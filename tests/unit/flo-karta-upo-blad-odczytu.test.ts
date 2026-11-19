@@ -61,9 +61,13 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { runNotifySuccess } from '@/lib/jobs/runners/notify-user';
 import { createJobStep } from '@/lib/jobs/step-shim';
 import { SupabaseTimeoutError, WORKER_READ_TIMEOUT_MS } from '@/lib/supabase/fetch-timeout';
+import { Constants, type Database } from '@/types/database';
 
 const T = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ID = '11111111-1111-4111-8111-111111111111';
+/** Inna firma i inna faktura tej firmy: ich UPO nie mówi nic o fakturze `ID`. */
+const OTHER_TENANT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const OTHER_INVOICE = '22222222-2222-4222-8222-222222222222';
 const OWNER = '33333333-3333-4333-8333-333333333333';
 const OWNER_EMAIL = 'wlasciciel@example.test';
 const NUMBER = 'FV/2026/11/16';
@@ -76,11 +80,20 @@ const MIN = 60_000;
 const TITLE_DONE = `Faktura ${NUMBER} przyjęta przez KSeF`;
 const TITLE_WAITING = `Faktura ${NUMBER} przyjęta — czekam na poświadczenie`;
 
-/** Stan wiersza `upo_receipts` (enum `upo_status_enum`, 00015); `brak` = wiersza nie ma. */
-type Upo = 'brak' | 'pending' | 'failed' | 'downloaded' | 'archived';
-const UPO_STATES: Upo[] = ['brak', 'pending', 'failed', 'downloaded', 'archived'];
-/** Pobrane: plik UPO jest w magazynie (`downloaded`) albo już w archiwum (`archived`). */
-const DOWNLOADED = new Set<Upo>(['downloaded', 'archived']);
+type UpoStatus = Database['public']['Enums']['upo_status_enum'];
+
+/**
+ * Pobrane: plik UPO jest w magazynie (`downloaded`) albo już w archiwum
+ * (`archived`). Mapa obejmuje cały enum `upo_status_enum` (00015), więc nowy
+ * stan w typach bazy nie przejdzie typechecku, dopóki ktoś nie rozstrzygnie,
+ * czy to „pobrane”, a test od razu sprawdzi go na runnerze.
+ */
+const IS_DOWNLOADED: Record<UpoStatus, boolean> = { pending: false, downloaded: true, failed: false, archived: true };
+
+/** Stan wiersza `upo_receipts`; `brak` = wiersza nie ma. */
+type Upo = 'brak' | UpoStatus;
+const UPO_STATES: Upo[] = ['brak', ...Constants.public.Enums.upo_status_enum];
+const DOWNLOADED = new Set<Upo>(Constants.public.Enums.upo_status_enum.filter((status) => IS_DOWNLOADED[status]));
 
 /**
  * Karta tego tematu w bazie przed przebiegiem:
@@ -307,6 +320,18 @@ function upoRow(status: Exclude<Upo, 'brak'>, now: number): Row {
   };
 }
 
+/** Pobrane UPO, które do faktury `ID` w firmie `T` nie należy. */
+function foreignUpoRow(id: string, tenantId: string, invoiceId: string, now: number): Row {
+  return {
+    ...upoRow('downloaded', now),
+    id,
+    tenant_id: tenantId,
+    invoice_id: invoiceId,
+    upo_xml_path: `${tenantId}/upo/${invoiceId}.xml`,
+    upo_pdf_path: `${tenantId}/upo/${invoiceId}.pdf`,
+  };
+}
+
 function cardRow(card: Exclude<Card, 'brak'>, now: number): Row {
   const downloaded = card !== 'otwarta-czekam';
   return {
@@ -341,7 +366,16 @@ function seed({ upo, card, mode }: { upo: Upo; card: Card; mode: Mode }) {
         updated_at: new Date(now - 3 * MIN).toISOString(),
       },
     ],
-    upo_receipts: upo === 'brak' ? [] : [upoRow(upo, now)],
+    // Obok wiersza tej faktury leżą pobrane UPO, które do niej nie należą:
+    // innej faktury tej firmy, a gdy ta faktura nie ma swojego wiersza
+    // (`UNIQUE (invoice_id)`), też wiersz z jej id w innej firmie. Odczyt karty
+    // bez filtra po fakturze albo po firmie powiedziałby wtedy „pobrane”.
+    upo_receipts: [
+      ...(upo === 'brak'
+        ? [foreignUpoRow('66666666-6666-4666-8666-666666666666', OTHER_TENANT, ID, now)]
+        : [upoRow(upo, now)]),
+      foreignUpoRow('77777777-7777-4777-8777-777777777777', T, OTHER_INVOICE, now),
+    ],
     memberships: [{ organization_id: T, user_id: OWNER, role: 'owner', status: 'active', joined_at: '2026-01-05T09:00:00.000Z' }],
     global_feature_flags: [{ flag: 'killFloAgent', enabled: false }],
     // Konto we wczesnym dostępie (wpis operatora przebija kanarka). Bez wpisu
@@ -379,18 +413,23 @@ const liveCards = (tables: Record<string, Row[]>) =>
     (row) => row.topic_key === TOPIC && (row.status === 'open' || row.status === 'approved'),
   );
 
-/** Wpis o nieudanej karcie: `step FAIL` workera, ostrzeżenie `floCard` i Sentry z nazwą kroku. */
+/**
+ * Wpis o nieudanej karcie: `step FAIL` workera, ostrzeżenie `floCard` i Sentry
+ * z nazwą kroku. Błąd ma pochodzić ze sprawdzenia odczytu karty („… do karty
+ * Flo …”), a nie z innego miejsca kroku.
+ */
 function expectCardFailureReported(logs: LogEntry[]) {
   expect(logs.some((l) => l.level === 'error' && l.msg === 'step FAIL: flo-status-card')).toBe(true);
-  expect(
-    logs.some(
-      (l) =>
-        l.level === 'warn' &&
-        (l.extra as Row | undefined)?.step === 'flo-status-card' &&
-        (l.extra as Row | undefined)?.invoiceId === ID,
-    ),
-  ).toBe(true);
+  const warn = logs.find(
+    (l) =>
+      l.level === 'warn' &&
+      (l.extra as Row | undefined)?.step === 'flo-status-card' &&
+      (l.extra as Row | undefined)?.invoiceId === ID,
+  );
+  expect(warn).toBeDefined();
+  expect(String((warn!.extra as Row).error)).toContain('do karty Flo');
   expect(m.captureException).toHaveBeenCalledTimes(1);
+  expect(String(m.captureException.mock.calls[0]![0])).toContain('do karty Flo');
   expect(m.captureException.mock.calls[0]![1]).toMatchObject({ tags: { job: 'notify-user', step: 'flo-status-card' } });
 }
 
@@ -496,6 +535,7 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
     expect(fingerprints.downloaded).not.toBe(fingerprints.brak);
   });
 
+  // 100 pełnych przebiegów runnera, więc jawny limit czasu zamiast domyślnych 5 s.
   it('niezmiennik dla dowolnego wiersza UPO, karty, trybu i awarii odczytu', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -542,5 +582,5 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
       ),
       opcje(100),
     );
-  });
+  }, 60_000);
 });
