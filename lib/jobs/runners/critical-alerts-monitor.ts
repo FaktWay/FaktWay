@@ -30,6 +30,11 @@
  * Odpalony alarm zakłada też issue na GitHubie (`lib/alerts/github-issue.ts`,
  * plan usprawnień 3.5): jedno na kod, sam kod i liczniki, bez danych.
  *
+ * Kontrola, która nie mogła sprawdzić (błąd odczytu albo odpowiedź bazy bez
+ * danych), nie udaje „nic do alarmu”: rzuca, a osobny alarm „Monitor alarmów:
+ * kontrole bez wyniku” wymienia takie kontrole (`alertUncheckedChecks`,
+ * ustalenie z #802).
+ *
  * Wszystkie progi konserwatywne — wolimy false-positive niż przegapić
  * critical incident. Operator może zignorować, ale nie chcemy gubić alertów.
  */
@@ -94,16 +99,51 @@ interface AlertCheckResult {
   reason?: string;
 }
 
+/**
+ * Odczyt, który się nie udał, to nie „nic do alarmu” (ustalenie z #802).
+ * PostgREST oddaje błąd w `error`, a odpowiedź spoza umowy (pusta treść
+ * bramki, 404 bez treści, licznik bez sumy w Content-Range) jako `data: null`
+ * albo `count: null`/`NaN` bez `error`. W obu przypadkach kontrola rzuca,
+ * `captureAndReturn` oddaje `reason: 'check-error'`, a `alertUncheckedChecks`
+ * mówi operatorowi, której kontroli nie było.
+ */
+function readFailed(what: string, error: { code?: string; message: string } | null): Error {
+  return error
+    ? new Error(`${what}: odczyt nie udał się (${error.code || 'bez kodu'}: ${error.message})`)
+    : new Error(`${what}: odpowiedź bazy bez danych i bez błędu`);
+}
+
+/** Wiersze z odczytu PostgREST albo wyjątek, gdy odczyt nie dał listy. */
+function rowsOrThrow<T>(
+  what: string,
+  res: { data: unknown; error: { code?: string; message: string } | null },
+): T[] {
+  if (res.error || !Array.isArray(res.data)) throw readFailed(what, res.error);
+  return res.data as T[];
+}
+
+/** Licznik z `count: 'exact', head: true` albo wyjątek, gdy liczby nie ma. */
+function countOrThrow(
+  what: string,
+  res: { count: number | null; error: { code?: string; message: string } | null },
+): number {
+  if (res.error || typeof res.count !== 'number' || !Number.isInteger(res.count)) {
+    throw readFailed(what, res.error);
+  }
+  return res.count;
+}
+
 async function checkKsefDowntime(): Promise<AlertCheckResult> {
   const supabase = createAdminClient();
   const cutoffIso = new Date(Date.now() - 10 * 60 * 1000).toISOString(); // 10 min window
-  const { data } = await supabase
-    .from('ksef_health_log')
-    .select('level, recorded_at')
-    .gte('recorded_at', cutoffIso)
-    .order('recorded_at', { ascending: true });
-
-  const rows = (data ?? []) as Array<{ level: string; recorded_at: string }>;
+  const rows = rowsOrThrow<{ level: string; recorded_at: string }>(
+    'ksef_health_log',
+    await supabase
+      .from('ksef_health_log')
+      .select('level, recorded_at')
+      .gte('recorded_at', cutoffIso)
+      .order('recorded_at', { ascending: true }),
+  );
   if (rows.length === 0) return { type: 'ksef_down', fired: false };
 
   // Policz minut spędzonych w `down`.
@@ -222,13 +262,14 @@ export async function checkBlockedKsefOfflineQueue(): Promise<AlertCheckResult> 
 async function checkInngestFailures(): Promise<AlertCheckResult> {
   const supabase = createAdminClient();
   const cutoffIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  const { count } = await supabase
-    .from('inngest_run_log')
-    .select('*', { count: 'exact', head: true })
-    .in('status', ['error', 'failed'])
-    .gte('created_at', cutoffIso);
-
-  const failures = count ?? 0;
+  const failures = countOrThrow(
+    'inngest_run_log failed count',
+    await supabase
+      .from('inngest_run_log')
+      .select('*', { count: 'exact', head: true })
+      .in('status', ['error', 'failed'])
+      .gte('created_at', cutoffIso),
+  );
   if (failures < 10) return { type: 'inngest_failures', fired: false };
 
   const shouldSend = await shouldSendAlert('inngest_failures');
@@ -256,13 +297,14 @@ async function checkInngestFailures(): Promise<AlertCheckResult> {
 async function checkPaymentFailures(): Promise<AlertCheckResult> {
   const supabase = createAdminClient();
   const cutoffIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const { count } = await supabase
-    .from('stripe_payments')
-    .select('*', { count: 'exact', head: true })
-    .eq('status', 'failed')
-    .gte('created_at', cutoffIso);
-
-  const failures = count ?? 0;
+  const failures = countOrThrow(
+    'stripe_payments failed count',
+    await supabase
+      .from('stripe_payments')
+      .select('*', { count: 'exact', head: true })
+      .eq('status', 'failed')
+      .gte('created_at', cutoffIso),
+  );
   if (failures < 5) return { type: 'payment_failures', fired: false };
 
   const shouldSend = await shouldSendAlert('payment_failures');
@@ -788,9 +830,11 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
 export async function checkKsefLifecycleViolations(): Promise<AlertCheckResult> {
   const { data, error } = await createAdminClient().rpc('ksef_lifecycle_violations');
   if (error) throw new Error(`ksef_lifecycle_violations: ${error.message}`);
+  // Odpowiedź bez listy wierszy to nie „brak naruszeń” (ustalenie z #802).
+  const violations = rowsOrThrow<{ invariant: string; detail?: unknown }>('ksef_lifecycle_violations', { data, error });
   const environment = configuredKsefEnvironment();
   const now = Date.now();
-  const alerting = ((data ?? []) as Array<{ invariant: string; detail?: unknown }>)
+  const alerting = violations
     .map((row) => alertingInvariant(row, environment, now))
     .filter((inv): inv is string => inv !== null);
   if (alerting.length === 0) {
@@ -1060,11 +1104,13 @@ export async function checkStaleKsefHistorySync(): Promise<AlertCheckResult> {
       .eq('environment', environment),
     supabase.from('ksef_inbox_cursor').select('tenant_id, last_page_at'),
   ]);
-  for (const r of [tenantsRes, streamsRes, cursorsRes]) if (r.error) throw r.error;
+  // Każdy z trzech odczytów musi dać listę. Brak danych bez błędu nie znaczy
+  // „nic nie stoi”: bez firm alarm milknie, bez strumieni liczy fałszywe
+  // „bez startu” (ustalenie z #802).
   const classes = ksefHistoryStaleClasses({
-    tenants: (tenantsRes.data ?? []) as Array<{ id: string; ksef_verified_at: string | null }>,
-    streams: (streamsRes.data ?? []) as HistoryStreamAlertRow[],
-    cursors: (cursorsRes.data ?? []) as Array<{ tenant_id: string; last_page_at: string | null }>,
+    tenants: rowsOrThrow<{ id: string; ksef_verified_at: string | null }>('tenants (historia KSeF)', tenantsRes),
+    streams: rowsOrThrow<HistoryStreamAlertRow>('ksef_history_sync', streamsRes),
+    cursors: rowsOrThrow<{ tenant_id: string; last_page_at: string | null }>('ksef_inbox_cursor', cursorsRes),
     now: Date.now(),
   });
   const total = Object.values(classes).reduce((a, b) => a + b, 0);
@@ -1108,12 +1154,13 @@ export async function checkKsefHistoryBlocked(): Promise<AlertCheckResult> {
       .eq('environment', environment)
       .eq('backfill_issue', 'capacity'),
   ]);
-  if (countsRes.error) throw countsRes.error;
+  // Brak listy wierszy to nie „nic zablokowanego” (ustalenie z #802).
+  const countRows = rowsOrThrow<{ reason_code: string | null; item_count: number }>('ksef_history_item_counts', countsRes);
   if (capacityRes.error || typeof capacityRes.count !== 'number') {
     throw capacityRes.error ?? new Error('ksef_history_sync capacity count unavailable');
   }
   const byReason = new Map<string, number>();
-  for (const row of (countsRes.data ?? []) as Array<{ reason_code: string | null; item_count: number }>) {
+  for (const row of countRows) {
     if (!row.reason_code) continue;
     byReason.set(row.reason_code, (byReason.get(row.reason_code) ?? 0) + (Number(row.item_count) || 0));
   }
@@ -1233,15 +1280,22 @@ export async function runCriticalAlertsMonitor({ step }: JobContext) {
       ),
     ]);
 
+    // Ustalenie z #802: kontrola bez wyniku nie może nic zgłosić, więc mówi
+    // o tym osobny alarm (bez bazy, z deduplikacją per kontrola).
+    const unchecked = results.filter((r) => r.reason === 'check-error').map((r) => r.type);
+    const uncheckedAlerted =
+      unchecked.length > 0 &&
+      (await step.run('alert-unchecked-checks', () => alertUncheckedChecks(unchecked, results.length)));
+
     // Plan usprawnień 3.5: odpalone alarmy zakładają issue na GitHubie, obok
     // Slacka i Telegrama (te poszły już w kontrolach). Do GitHuba idzie tylko
     // kod i źródło; moduł nigdy nie rzuca, a `.catch` chroni wynik monitora.
     const fired = results.filter((r) => r.fired);
-    if (fired.length > 0) {
+    const issues = fired.map((r) => ({ code: r.type, source: CRITICAL_ISSUE_SOURCE_MONITOR }));
+    if (uncheckedAlerted) issues.push({ code: MONITOR_CHECK_ERROR, source: CRITICAL_ISSUE_SOURCE_MONITOR });
+    if (issues.length > 0) {
       await step.run('report-github-issues', () =>
-        reportCriticalIssues(
-          fired.map((r) => ({ code: r.type, source: CRITICAL_ISSUE_SOURCE_MONITOR })),
-        ).catch((err: unknown) => {
+        reportCriticalIssues(issues).catch((err: unknown) => {
           Sentry.captureException(err, { tags: { area: 'observability.critical-alerts.github' } });
           return null;
         }),
@@ -1253,6 +1307,56 @@ export async function runCriticalAlertsMonitor({ step }: JobContext) {
       fired: fired.length,
       details: results,
     };
+}
+
+/** Kod alarmu „kontrole bez wyniku” (Sentry `alertType`, issue na GitHubie). */
+const MONITOR_CHECK_ERROR = 'monitor_check_error';
+/** Przypomnienie, gdy kontrola dalej nie ma wyniku: raz na 6 h na kontrolę. */
+const CHECK_ERROR_DEDUP_TTL_SECONDS = 6 * 60 * 60;
+
+/**
+ * Kontrola, która nie mogła sprawdzić (odczyt z bazy albo wysyłka jej alarmu
+ * się nie udały), nie zgłosi swojego alarmu. Dotąd wiedział o tym tylko
+ * Sentry, a job kończył się sukcesem, więc monitor ślepł po cichu (ustalenie
+ * z #802). Ten alarm idzie tą samą drogą co pozostałe (Slack i Telegram przez
+ * HTTP, znaczniki w Redisie albo w pamięci procesu), bez bazy, więc dochodzi
+ * także wtedy, gdy baza leży.
+ *
+ * Bez zalewu: znacznik na każdą kontrolę osobno. Alarm idzie, gdy choć jedna
+ * kontrola bez wyniku nie ma znacznika, i wymienia wszystkie bez wyniku; po
+ * wysłaniu znacznik dostają wszystkie, więc trwała awaria przypomina się
+ * jednym alarmem co 6 h, a nowa kontrola bez wyniku od razu. Alarm, który
+ * nie doszedł, nie zapisuje znaczników (następny przebieg spróbuje znowu)
+ * i trafia do Sentry jako `monitor_check_error`.
+ *
+ * Job nie rzuca: ponowienie pg-boss powtórzyłoby wszystkie kontrole do pięciu
+ * razy w środku awarii, a nieudane przebiegi trafiłyby do `inngest_run_log`
+ * i /admin/system, które same potrzebują bazy.
+ */
+async function alertUncheckedChecks(unchecked: string[], checked: number): Promise<boolean> {
+  try {
+    const keys = unchecked.map((type) => `check_error:${type}`);
+    const due = await Promise.all(keys.map((key) => shouldSendAlert(key)));
+    if (!due.some(Boolean)) return false;
+    await alertCritical(
+      'Monitor alarmów: kontrole bez wyniku',
+      `Monitor nie dokończył ${unchecked.length} z ${checked} kontroli: odczyt z bazy albo wysyłka alarmu się nie udały. Dopóki to trwa, alarmy tych kontroli nie przyjdą. Przyczyna jest w Sentry (tag \`alertType\` to kod kontroli); co robić: \`docs/runbooks/joby-pg-boss.md\`, „Typowe sytuacje”. Przypomnienie co 6 h, nowa kontrola bez wyniku od razu.`,
+      {
+        fields: [{ label: 'Kontrole bez wyniku', value: unchecked.join(', ') }],
+        link: {
+          label: 'Otwórz /admin/system',
+          url: (process.env.NEXT_PUBLIC_APP_URL ?? '') + '/admin/system',
+        },
+      },
+    );
+    await Promise.all(keys.map((key) => markAlertDelivered(key, CHECK_ERROR_DEDUP_TTL_SECONDS)));
+    return true;
+  } catch (err) {
+    Sentry.captureException(err, {
+      tags: { area: 'observability.critical-alerts', alertType: MONITOR_CHECK_ERROR },
+    });
+    return false;
+  }
 }
 
 function captureAndReturn(type: string): (err: unknown) => AlertCheckResult {

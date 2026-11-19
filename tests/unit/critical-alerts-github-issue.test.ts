@@ -98,6 +98,58 @@ describe('monitor alarmów → issue na GitHubie', () => {
     expect(result.details).toContainEqual({ type: 'stale_backup', fired: true });
   });
 
+  // Ustalenie z #802: kontrola bez wyniku to osobny alarm, więc i osobne issue.
+  it('kontrola bez wyniku: alarm „kontrole bez wyniku”, potem issue z kodem monitor_check_error', async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    const query = queryWithStaleBackup();
+    query.maybeSingle.mockResolvedValue({ data: { started_at: new Date().toISOString() }, error: null });
+    // Każdy odczyt bez `maybeSingle` pada; kopia bazy jest świeża, więc nic nie odpala.
+    query.then.mockImplementation((resolve: (value: unknown) => void) =>
+      Promise.resolve({ count: null, data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+        .then(resolve));
+    mocks.from.mockReturnValue(query);
+    mocks.cacheGet.mockResolvedValue(null);
+    mocks.cacheSet.mockResolvedValue(true);
+    mocks.alertCritical.mockResolvedValue(undefined);
+    mocks.reportCriticalIssues.mockResolvedValue({ enabled: true });
+    const step = stepRecorder();
+
+    const result = await runCriticalAlertsMonitor({ step } as JobContext);
+
+    expect(result).toMatchObject({ checked: 21, fired: 0 });
+    expect(mocks.alertCritical).toHaveBeenCalledTimes(1);
+    expect(mocks.alertCritical).toHaveBeenCalledWith('Monitor alarmów: kontrole bez wyniku', expect.any(String), expect.anything());
+    expect(mocks.reportCriticalIssues).toHaveBeenCalledTimes(1);
+    expect(mocks.reportCriticalIssues.mock.calls[0]![0]).toEqual([
+      { code: 'monitor_check_error', source: 'cron.critical-alerts-monitor' },
+    ]);
+    expect(mocks.alertCritical.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.reportCriticalIssues.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('alarm „kontrole bez wyniku” nie doszedł: bez issue, błąd w Sentry', async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    const query = queryWithStaleBackup();
+    query.maybeSingle.mockResolvedValue({ data: { started_at: new Date().toISOString() }, error: null });
+    query.then.mockImplementation((resolve: (value: unknown) => void) =>
+      Promise.resolve({ count: null, data: null, error: { code: 'PGRST001', message: 'Database client error' } })
+        .then(resolve));
+    mocks.from.mockReturnValue(query);
+    mocks.cacheGet.mockResolvedValue(null);
+    mocks.alertCritical.mockRejectedValue(new Error('Critical Slack delivery was not confirmed'));
+    mocks.reportCriticalIssues.mockResolvedValue({ enabled: true });
+
+    const result = await runCriticalAlertsMonitor({ step: stepRecorder() } as JobContext);
+
+    expect(result).toMatchObject({ checked: 21, fired: 0 });
+    expect(mocks.reportCriticalIssues).not.toHaveBeenCalled();
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
+    expect(mocks.captureException).toHaveBeenCalledWith(expect.any(Error), {
+      tags: { area: 'observability.critical-alerts', alertType: 'monitor_check_error' },
+    });
+  });
+
   it('bez odpalonych alarmów nie zgłasza niczego', async () => {
     vi.stubEnv('KSEF_ENV', 'test');
     const query = queryWithStaleBackup();
