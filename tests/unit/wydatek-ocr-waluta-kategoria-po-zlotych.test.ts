@@ -1,0 +1,554 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { MobileCaller } from '@/lib/api/mobile/auth';
+import { Constants } from '@/types/database';
+
+/**
+ * Kategoria kosztu OCR w walucie obcej po potwierdzeniu złotych (R1, obszar `koszty`).
+ *
+ * Job OCR bez kursu NBP zapisuje koszt poza KPiR i kategoryzuje go bez kwoty
+ * w złotych (#816, `plnAmountUnknown`): reguła firmy z widełkami (w złotych)
+ * i model wtedy nie rozstrzygają, więc koszt dostaje często kategorię
+ * domyślną („Pozostałe wydatki”, kolumna 13, metoda `manual`, pewność 0,3).
+ * Gdy klient wpisze kwoty w złotych i to potwierdzi (`confirmPlnAmounts`,
+ * E17b), koszt wchodzi do KPiR. Do tej poprawki z kategorią, której
+ * klasyfikator nie liczył od kwoty w złotych.
+ *
+ * Niezmiennik: po potwierdzeniu złotych koszt ma kategorię, którą
+ * klasyfikator daje dla kwoty w złotych z wiersza (tej, która idzie do KPiR),
+ * chyba że kategorię wybrał klient. Gdy przeliczona kategoria jest inna niż
+ * ta, którą klient widział, koszt zostaje „do opisania” (decyzja Igora
+ * z 20.11.2026), jak każdy koszt OCR z kategorią od automatu.
+ *
+ * Prawdziwa ścieżka: akcja strony `reviewExpenseAction` i trasa telefonu
+ * `reviewExpenseFromMobile` → `reviewExpense` → prawdziwy `categorizeExpense`
+ * (reguły NIP i nazwy z widełkami, słowa kluczowe, heurystyki, model)
+ * i prawdziwy `learnFromCorrection`. Atrapy tylko dla bazy (tabele w pamięci,
+ * filtry jak w PostgREST, sesja i budżet AI firmy) i HTTP (Anthropic).
+ */
+
+const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const USER = '33333333-3333-4333-8333-333333333333';
+const RULE_ID = '44444444-4444-4444-8444-444444444444';
+const EXPENSE = '55555555-5555-4555-8555-555555555555';
+/** Fikcyjny NIP testowy (AGENTS.md, „KSeF-specific”). */
+const NIP = '1234567890';
+
+const db = vi.hoisted(() => {
+  type Row = Record<string, unknown>;
+  type Filter = { op: 'eq' | 'gt' | 'notNull'; column: string; value?: unknown };
+
+  const tables: Record<string, Row[]> = {};
+  const writes: { table: string; action: 'update' | 'upsert'; values: Row }[] = [];
+  const reads: string[] = [];
+
+  /** Zapytanie supabase-js na tabelach w pamięci: tyle, ile używa ta ścieżka. */
+  function from(table: string) {
+    const filters: Filter[] = [];
+    let action: 'select' | 'update' | 'upsert' = 'select';
+    let values: Row = {};
+    let returning = false;
+    let max: number | null = null;
+    let byId = false;
+
+    const matching = (): Row[] => {
+      const rows = (tables[table] ?? []).filter((row) =>
+        filters.every((f) => {
+          if (f.op === 'eq') return row[f.column] === f.value;
+          if (f.op === 'gt') return String(row[f.column]) > String(f.value);
+          return row[f.column] !== null && row[f.column] !== undefined;
+        }),
+      );
+      if (byId) rows.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      return max === null ? rows : rows.slice(0, max);
+    };
+    const settle = (): { data: Row[] | null; error: null } => {
+      if (action === 'update') {
+        const rows = matching();
+        for (const row of rows) Object.assign(row, structuredClone(values));
+        writes.push({ table, action, values });
+        return { data: returning ? rows.map((row) => ({ ...row })) : null, error: null };
+      }
+      if (action === 'upsert') {
+        writes.push({ table, action, values });
+        return { data: null, error: null };
+      }
+      reads.push(table);
+      return { data: matching().map((row) => ({ ...row })), error: null };
+    };
+
+    const query = {
+      select: () => {
+        if (action !== 'select') returning = true;
+        return query;
+      },
+      eq: (column: string, value: unknown) => {
+        filters.push({ op: 'eq', column, value });
+        return query;
+      },
+      gt: (column: string, value: unknown) => {
+        filters.push({ op: 'gt', column, value });
+        return query;
+      },
+      not: (column: string, operator: string, value: unknown) => {
+        if (operator !== 'is' || value !== null) {
+          throw new Error(`atrapa bazy: nieobsłużone not(${column}, ${operator})`);
+        }
+        filters.push({ op: 'notNull', column });
+        return query;
+      },
+      order: (column: string) => {
+        byId = column === 'id';
+        return query;
+      },
+      limit: (n: number) => {
+        max = n;
+        return query;
+      },
+      update: (patch: Row) => {
+        action = 'update';
+        values = patch;
+        return query;
+      },
+      upsert: (row: Row) => {
+        action = 'upsert';
+        values = row;
+        return query;
+      },
+      maybeSingle: async () => {
+        const { data } = settle();
+        if (data === null) return { data: null, error: null };
+        return data.length > 1
+          ? { data: null, error: { message: `atrapa bazy: ${data.length} wierszy w ${table}` } }
+          : { data: data[0] ?? null, error: null };
+      },
+      then: (ok: (value: unknown) => unknown, fail?: (reason: unknown) => unknown) =>
+        Promise.resolve(settle()).then(ok, fail),
+    };
+    return query;
+  }
+
+  return { tables, writes, reads, from, ai: vi.fn(), budget: vi.fn() };
+});
+
+// Baza: sesja i członkostwo w firmie (bramka akcji strony).
+vi.mock('@/lib/supabase/auth-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/auth-context')>()),
+  requireUserAndActiveOrg: async () => ({
+    supabase: { from: db.from },
+    user: { id: USER },
+    tenantId: TENANT,
+    role: 'owner',
+  }),
+}));
+// Baza: klient z sesji (RLS) i klient serwisowy klasyfikatora; ta sama baza.
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: db.from }) }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: db.from }) }));
+// Baza: budżet AI firmy (AUD-107); test liczy, o co ścieżka pytała.
+vi.mock('@/lib/ai/tenant-ai-budget', () => ({
+  checkTenantAiBudget: db.budget,
+  recordTenantAiUsage: async () => undefined,
+}));
+// HTTP: wywołanie modelu w klasyfikatorze kosztów (`classifyByAI`).
+vi.mock('@/lib/anthropic/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/anthropic/client')>()),
+  getAnthropic: () => ({ messages: { create: db.ai } }),
+}));
+// Baza i HTTP spoza ścieżki zapisu: kolejka jobów i magazyn plików (trasy telefonu).
+vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: vi.fn() }));
+vi.mock('@/lib/storage/expenses', () => ({ uploadExpensePhoto: vi.fn(), deleteExpensePhoto: vi.fn() }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+import { reviewExpenseAction } from '@/app/actions/expenses';
+import { reviewExpenseFromMobile } from '@/lib/api/mobile/wydatki';
+
+type Updates = Parameters<typeof reviewExpenseAction>[1];
+
+/** Ślad OCR faktury z Dubaju: AED, NBP nie publikuje kursu w tabeli A. */
+function aedTrace(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    seller_name: 'Kontrahent Testowy FZE',
+    seller_nip: NIP,
+    seller_address: null,
+    document_number: 'INV-2026-0042',
+    document_type: 'invoice',
+    issue_date: '2026-10-20',
+    currency: 'AED',
+    net_amount: 95.24,
+    vat_amount: 4.76,
+    gross_amount: 100,
+    vat_rate: 'mixed',
+    line_items: null,
+    ocr_confidence: 0.93,
+    notes: null,
+    ...fields,
+  };
+}
+
+/** Kategoria domyślna klasyfikatora (`categorizeExpense`, ostatnia warstwa). */
+const DOMYSLNA = {
+  kpir_column: 'col_13',
+  category_label: 'Pozostałe wydatki',
+  categorization_method: 'manual',
+  categorization_confidence: 0.3,
+} as const;
+
+/** Wiersz `expenses` tak, jak zapisuje go job OCR przy braku kursu (#816, E17b). */
+function ocrAed(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: EXPENSE,
+    tenant_id: TENANT,
+    source: 'ocr_photo',
+    ksef_invoice_id: null,
+    seller_name: 'Kontrahent Testowy FZE',
+    seller_nip: NIP,
+    document_number: 'INV-2026-0042',
+    issue_date: '2026-10-20',
+    net_amount: 95.24,
+    vat_amount: 4.76,
+    gross_amount: 100,
+    vat_deductible_amount: 0,
+    is_deductible: false,
+    is_reviewed: false,
+    ...DOMYSLNA,
+    updated_at: '2026-10-20T10:00:00Z',
+    ocr_extracted_data: aedTrace(),
+    ...fields,
+  };
+}
+
+/** Kwoty po przeliczeniu przez klienta (kurs przykładowy 1,08 zł za 1 AED). */
+const plnAmounts = { net_amount: 102.86, vat_amount: 5.14, gross_amount: 108 };
+
+/** To, co wysyła formularz: kwoty w złotych, kategoria, którą klient widzi, potwierdzenie złotych. */
+const zatwierdzenie = (fields: Record<string, unknown> = {}): Updates =>
+  ({
+    ...plnAmounts,
+    kpir_column: DOMYSLNA.kpir_column,
+    category_label: DOMYSLNA.category_label,
+    is_deductible: true,
+    confirmPlnAmounts: true,
+    ...fields,
+  }) as Updates;
+
+/** Reguła firmy po NIP z widełkami w złotych (migracja 00063). */
+function regulaNip(widelki: { min_amount: number | null; max_amount: number | null }) {
+  return {
+    id: RULE_ID,
+    tenant_id: TENANT,
+    match_type: 'nip',
+    match_value: NIP,
+    hit_count: 3,
+    kpir_column: 'col_10',
+    category_label: 'Towary handlowe',
+    ...widelki,
+  };
+}
+
+/** Jedyny zapis wydatku (patch akcji). */
+function zapis(): Record<string, unknown> {
+  const rows = db.writes.filter((w) => w.table === 'expenses');
+  expect(rows).toHaveLength(1);
+  return rows[0]!.values;
+}
+
+/** Wiersz wydatku po zapisie. */
+const wiersz = () => db.tables.expenses![0]!;
+
+/** Zapisy „reguła użyta” (`hit_count`): reguła rozstrzygnęła kategorię. */
+const uzyciaReguly = () => db.writes.filter((w) => w.table === 'categorization_rules' && w.action === 'update');
+
+/** Nauka reguły z poprawki klienta (`learnFromCorrection`). */
+const naukaReguly = () => db.writes.filter((w) => w.table === 'categorization_rules' && w.action === 'upsert');
+
+/** Blok danych faktury z promptu klasyfikatora (`wrapAsData`: jedna linia JSON). */
+function daneDlaModelu(): Record<string, unknown> {
+  expect(db.ai).toHaveBeenCalledTimes(1);
+  const params = db.ai.mock.calls[0]![0] as { messages: { content: string }[] };
+  const line = params.messages[0]!.content.split('\n').find((l) => l.startsWith('{"sprzedawca"'));
+  if (!line) throw new Error('brak bloku danych faktury w prompcie klasyfikatora');
+  return JSON.parse(line) as Record<string, unknown>;
+}
+
+const zaakceptuj = (updates: Updates) => reviewExpenseAction(EXPENSE, updates);
+
+beforeEach(() => {
+  Object.assign(db.tables, {
+    expenses: [ocrAed()],
+    categorization_rules: [],
+    kpir_global_rules: [],
+  });
+  db.writes.length = 0;
+  db.reads.length = 0;
+  db.ai.mockReset().mockResolvedValue({
+    content: [{ type: 'text', text: '{"kpir_column":"col_13","category_label":"Usługi obce","reasoning":"atrapa"}' }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  db.budget.mockReset().mockResolvedValue({ allowed: true });
+});
+
+describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w złotych', () => {
+  it('reguła NIP firmy z widełkami obejmującymi kwotę w złotych: kategoria z reguły, koszt w KPiR i do opisania', async () => {
+    // 100 AED poza widełkami, 108 zł w widełkach: rozstrzyga kwota w złotych.
+    db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({
+      ...plnAmounts,
+      kpir_column: 'col_10',
+      category_label: 'Towary handlowe',
+      categorization_method: 'learned',
+      categorization_confidence: 0.98,
+      is_deductible: true,
+      is_reviewed: false,
+    });
+    expect(zapis().ocr_extracted_data).toMatchObject({
+      currency: 'AED',
+      gross_amount: 100,
+      pln_confirmation: { confirmed_by: USER, confirmed_at: expect.any(String) },
+    });
+    expect(uzyciaReguly()).toHaveLength(1);
+    // Przeliczenie to nie poprawka klienta: bez nauki reguły i bez modelu.
+    expect(naukaReguly()).toEqual([]);
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('widełki obejmują kwotę w walucie, nie w złotych: reguła się nie stosuje, model ocenia złote', async () => {
+    // 100 AED w widełkach 90–105, 108 zł poza nimi.
+    db.tables.categorization_rules = [regulaNip({ min_amount: 90, max_amount: 105 })];
+
+    await zaakceptuj(zatwierdzenie());
+
+    expect(uzyciaReguly()).toEqual([]);
+    expect(daneDlaModelu()).toMatchObject({ kwota_brutto_pln: 108, nip: NIP });
+    expect(zapis()).toMatchObject({
+      kpir_column: 'col_13',
+      category_label: 'Usługi obce',
+      categorization_method: 'ai_claude',
+      categorization_confidence: 0.7,
+      is_deductible: true,
+      is_reviewed: false,
+    });
+  });
+
+  it('bez reguł model dostaje kwotę w złotych wpisaną przez klienta', async () => {
+    await zaakceptuj(zatwierdzenie());
+
+    expect(db.budget).toHaveBeenCalledWith(TENANT, 'classify');
+    expect(daneDlaModelu()).toMatchObject({
+      sprzedawca: 'Kontrahent Testowy FZE',
+      numer_faktury: 'INV-2026-0042',
+      kwota_brutto_pln: 108,
+    });
+    expect(zapis()).toMatchObject({ category_label: 'Usługi obce', categorization_method: 'ai_claude', is_reviewed: false });
+  });
+
+  it('reguła nazwy z widełkami po kategorii z heurystyki: paragon bez NIP', async () => {
+    // Heurystyka „hotel” dała „Podróże służbowe”; reguła nazwy z poprawki klienta ma widełki w złotych.
+    db.tables.expenses = [
+      ocrAed({
+        seller_name: 'Hotel Marina LLC',
+        seller_nip: null,
+        kpir_column: 'col_13',
+        category_label: 'Podróże służbowe',
+        categorization_method: 'ml_heuristic',
+        categorization_confidence: 0.75,
+        ocr_extracted_data: aedTrace({ seller_name: 'Hotel Marina LLC', seller_nip: null, document_type: 'receipt' }),
+      }),
+    ];
+    db.tables.categorization_rules = [
+      {
+        id: RULE_ID,
+        tenant_id: TENANT,
+        match_type: 'name_exact',
+        match_value: 'Hotel Marina LLC',
+        hit_count: 1,
+        kpir_column: 'col_13',
+        category_label: 'Szkolenia i konferencje',
+        min_amount: 105,
+        max_amount: 500,
+      },
+    ];
+
+    await zaakceptuj(
+      zatwierdzenie({ seller_name: 'Hotel Marina LLC', seller_nip: null, category_label: 'Podróże służbowe' }),
+    );
+
+    expect(zapis()).toMatchObject({
+      kpir_column: 'col_13',
+      category_label: 'Szkolenia i konferencje',
+      categorization_method: 'learned',
+      categorization_confidence: 0.96,
+      is_deductible: true,
+      is_reviewed: false,
+    });
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('przeliczenie daje tę samą kategorię: koszt opisany jak dotąd', async () => {
+    // Budżet AI firmy wyczerpany: klasyfikator kończy na kategorii domyślnej.
+    db.budget.mockResolvedValue({ allowed: false });
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('telefon: ta sama zasada, odpowiedź mówi, że koszt czeka na opis', async () => {
+    db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
+    const caller = {
+      requestId: 'req-1',
+      headers: {},
+      user: { id: USER, email: null, providers: ['email'] },
+      org: { tenantId: TENANT, role: 'owner' },
+      db: { from: db.from },
+    } as unknown as MobileCaller;
+    const body = {
+      zmiany: {
+        seller_name: 'Kontrahent Testowy FZE',
+        seller_nip: NIP,
+        issue_date: '2026-10-20',
+        ...plnAmounts,
+        kpir_column: 'col_13',
+        category_label: 'Pozostałe wydatki',
+        is_deductible: true,
+        confirmPlnAmounts: true,
+      },
+    };
+
+    const response = await reviewExpenseFromMobile(
+      caller,
+      EXPENSE,
+      new Request(`https://app.example.test/api/mobile/v1/wydatki/${EXPENSE}/zatwierdzenie`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ wydatek: { id: EXPENSE, opisany: false, wKpir: true } });
+    expect(wiersz()).toMatchObject({ kpir_column: 'col_10', category_label: 'Towary handlowe', categorization_method: 'learned' });
+  });
+});
+
+describe('kategorii wybranej przez klienta przeliczenie nie rusza', () => {
+  beforeEach(() => {
+    // Reguła, która po przeliczeniu dałaby inną kategorię niż wybór klienta.
+    db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
+  });
+
+  it('klient zmienia kategorię w tym zapisie: jego wybór, nauka reguły, bez klasyfikatora', async () => {
+    await zaakceptuj(zatwierdzenie({ category_label: 'Usługi obce' }));
+
+    expect(zapis()).toMatchObject({
+      kpir_column: 'col_13',
+      category_label: 'Usługi obce',
+      categorization_method: 'manual',
+      is_deductible: true,
+      is_reviewed: true,
+    });
+    expect(uzyciaReguly()).toEqual([]);
+    expect(naukaReguly()).toHaveLength(1);
+    expect(naukaReguly()[0]!.values).toMatchObject({ match_type: 'nip', match_value: NIP, category_label: 'Usługi obce' });
+  });
+
+  it('klient zmienił kategorię wcześniej (zapis poza KPiR bez potwierdzenia)', async () => {
+    // Zmiana klienta ustawia metodę `manual`, pewność zostaje z odczytu.
+    db.tables.expenses = [ocrAed({ category_label: 'Usługi obce' })];
+
+    await zaakceptuj(zatwierdzenie({ category_label: 'Usługi obce' }));
+
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Usługi obce', is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(uzyciaReguly()).toEqual([]);
+  });
+
+  it('kategoria z heurystyki zmieniona wcześniej przez klienta na „Pozostałe wydatki”', async () => {
+    // Pewność 0,75 z heurystyki: to nie kategoria domyślna, tylko wybór klienta.
+    db.tables.expenses = [ocrAed({ categorization_confidence: 0.75 })];
+
+    await zaakceptuj(zatwierdzenie());
+
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(uzyciaReguly()).toEqual([]);
+  });
+});
+
+describe('bez przeliczenia albo bez szkody dla zapisu', () => {
+  beforeEach(() => {
+    db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
+  });
+
+  it('zapis poza KPiR bez potwierdzenia złotych: kategoria bez zmian, koszt do opisania (E17b)', async () => {
+    const result = await zaakceptuj(zatwierdzenie({ is_deductible: false, confirmPlnAmounts: undefined }));
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: false, is_reviewed: false });
+    expect(uzyciaReguly()).toEqual([]);
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('koszt w złotych: zapis bez klasyfikatora', async () => {
+    db.tables.expenses = [ocrAed({ is_deductible: true, ocr_extracted_data: aedTrace({ currency: 'PLN' }) })];
+
+    await zaakceptuj(zatwierdzenie({ confirmPlnAmounts: undefined }));
+
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
+    expect(db.reads.filter((t) => t === 'categorization_rules' || t === 'kpir_global_rules')).toEqual([]);
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('awaria klasyfikatora: stara kategoria, koszt zapisany w złotych jak dotąd', async () => {
+    db.tables.categorization_rules = [];
+    db.budget.mockRejectedValue(new Error('atrapa: baza budżetu niedostępna'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({
+      ...plnAmounts,
+      kpir_column: 'col_13',
+      category_label: 'Pozostałe wydatki',
+      is_deductible: true,
+      is_reviewed: true,
+    });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
+    // Log bez treści wyjątku (może zawierać dane dokumentu albo odpowiedź bazy).
+    expect(JSON.stringify(error.mock.calls)).not.toContain('atrapa: baza budżetu niedostępna');
+    error.mockRestore();
+  });
+
+  it('metoda spoza enumu bazy (globalna reguła NIP) nie psuje zapisu', async () => {
+    // Paragon bez NIP w odczycie; klient dopisuje NIP, dla którego jest reguła globalna.
+    db.tables.categorization_rules = [];
+    db.tables.kpir_global_rules = [{ nip: NIP, keyword: null, kpir_column: 'col_13', category_label: 'Paliwo' }];
+    db.tables.expenses = [ocrAed({ seller_nip: null, ocr_extracted_data: aedTrace({ seller_nip: null }) })];
+
+    const result = await zaakceptuj(zatwierdzenie({ seller_nip: NIP }));
+
+    expect(result).toEqual({ success: true });
+    // `rule_global_nip` wchodzi do enumu bazy dopiero z migracją 00205 (#762).
+    // Do tego czasu zapis z tą metodą by padł, więc kategoria zostaje.
+    const dbMethods: readonly string[] = Constants.public.Enums.categorization_method;
+    if (dbMethods.includes('rule_global_nip')) {
+      expect(zapis()).toMatchObject({
+        category_label: 'Paliwo',
+        categorization_method: 'rule_global_nip',
+        categorization_confidence: 0.95,
+        is_reviewed: false,
+      });
+    } else {
+      expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
+      expect(zapis()).not.toHaveProperty('categorization_method');
+    }
+  });
+});
