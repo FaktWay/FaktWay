@@ -86,7 +86,9 @@ type UpoStatus = Database['public']['Enums']['upo_status_enum'];
  * Pobrane: plik UPO jest w magazynie (`downloaded`) albo już w archiwum
  * (`archived`). Mapa obejmuje cały enum `upo_status_enum` (00015), więc nowy
  * stan w typach bazy nie przejdzie typechecku, dopóki ktoś nie rozstrzygnie,
- * czy to „pobrane”, a test od razu sprawdzi go na runnerze.
+ * czy to „pobrane”, a test od razu sprawdzi go na runnerze. Działa to od
+ * odświeżenia `types/database.ts` po migracji; do tego czasu runner liczy
+ * nowy stan jako niepobrany, czyli karta mówi „czekam”, a nie „pobrane”.
  */
 const IS_DOWNLOADED: Record<UpoStatus, boolean> = { pending: false, downloaded: true, failed: false, archived: true };
 
@@ -142,9 +144,39 @@ const FAULTS = {
 type Fault = keyof typeof FAULTS;
 const FAULT_NAMES = Object.keys(FAULTS) as Fault[];
 
+/**
+ * Treść błędu, którą biblioteka oddaje w `error` dla danej awarii, a `null`,
+ * gdy oddaje `data: null` bez `error`. Ta treść ma trafić do komunikatu karty:
+ * to źródło błędu dla operatora w logu i w Sentry.
+ */
+const FAULT_CAUSE: Record<Fault, string | null> = {
+  'limit czasu zapytania (57014)': 'canceling statement due to statement timeout',
+  'bramka 503 ze stroną HTML': '503 Service Temporarily Unavailable',
+  'baza niedostępna (PGRST001)': 'Database client error',
+  'brak uprawnień (42501)': 'permission denied for table',
+  'limit czasu klienta (SupabaseTimeoutError)': 'Supabase nie odpowiedział',
+  'pusta odpowiedź 200 bramki': null,
+  '404 bez treści (biblioteka zgłasza 204)': null,
+};
+
 /** Który odczyt karty pada: faktura (`invoices`) albo poświadczenie (`upo_receipts`). */
 type Target = 'faktura' | 'upo';
 const TARGETS: Target[] = ['faktura', 'upo'];
+
+/** Awaria jednego odczytu karty. */
+type Failure = { target: Target; fault: Fault };
+
+/**
+ * Fragmenty komunikatu błędu karty: który odczyt padł i dlaczego. Gdy
+ * biblioteka oddaje `error`, komunikat niesie jego treść. Gdy oddaje
+ * `data: null` bez `error`, komunikat mówi, że wiersza albo listy nie było.
+ */
+function cardErrorFragments({ target, fault }: Failure): string[] {
+  const read = target === 'faktura' ? 'faktury do karty Flo' : 'poświadczenia odbioru do karty Flo';
+  const cause = FAULT_CAUSE[fault];
+  if (cause !== null) return [`Nie można odczytać ${read}: `, cause];
+  return [read, target === 'faktura' ? 'bez wiersza i bez błędu' : 'bez listy wierszy'];
+}
 
 function columnValue(row: Row, column: string): unknown {
   const [root, ...path] = column.split(/->>?/);
@@ -415,10 +447,11 @@ const liveCards = (tables: Record<string, Row[]>) =>
 
 /**
  * Wpis o nieudanej karcie: `step FAIL` workera, ostrzeżenie `floCard` i Sentry
- * z nazwą kroku. Błąd ma pochodzić ze sprawdzenia odczytu karty („… do karty
- * Flo …”), a nie z innego miejsca kroku.
+ * z nazwą kroku. Błąd ma pochodzić ze sprawdzenia tego odczytu, który padł,
+ * i nieść przyczynę z biblioteki (`cardErrorFragments`), a nie pochodzić
+ * z innego miejsca kroku.
  */
-function expectCardFailureReported(logs: LogEntry[]) {
+function expectCardFailureReported(logs: LogEntry[], failure: Failure) {
   expect(logs.some((l) => l.level === 'error' && l.msg === 'step FAIL: flo-status-card')).toBe(true);
   const warn = logs.find(
     (l) =>
@@ -427,9 +460,13 @@ function expectCardFailureReported(logs: LogEntry[]) {
       (l.extra as Row | undefined)?.invoiceId === ID,
   );
   expect(warn).toBeDefined();
-  expect(String((warn!.extra as Row).error)).toContain('do karty Flo');
   expect(m.captureException).toHaveBeenCalledTimes(1);
-  expect(String(m.captureException.mock.calls[0]![0])).toContain('do karty Flo');
+  const logged = String((warn!.extra as Row).error);
+  const reported = String(m.captureException.mock.calls[0]![0]);
+  for (const fragment of cardErrorFragments(failure)) {
+    expect(logged).toContain(fragment);
+    expect(reported).toContain(fragment);
+  }
   expect(m.captureException.mock.calls[0]![1]).toMatchObject({ tags: { job: 'notify-user', step: 'flo-status-card' } });
 }
 
@@ -486,7 +523,7 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
       const { logs } = await run(tables);
 
       expect(tables.flo_proposals).toEqual([]);
-      expectCardFailureReported(logs);
+      expectCardFailureReported(logs, { target, fault });
       expectNotifiedOnce();
     });
 
@@ -497,7 +534,7 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
       const { logs, before } = await run(tables);
 
       expect(tables.flo_proposals).toEqual(before.proposals);
-      expectCardFailureReported(logs);
+      expectCardFailureReported(logs, { target, fault });
       expectNotifiedOnce();
     });
 
@@ -509,7 +546,7 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
 
       expect(tables.flo_shadow).toEqual([]);
       expect(tables.flo_proposals).toEqual([]);
-      expectCardFailureReported(logs);
+      expectCardFailureReported(logs, { target, fault });
       expectNotifiedOnce();
     });
   });
@@ -559,7 +596,7 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
             // Błąd odczytu: nic nie powstaje i nic się nie zmienia.
             expect(tables.flo_proposals).toEqual(before.proposals);
             expect(tables.flo_shadow).toEqual(before.shadow);
-            expectCardFailureReported(logs);
+            expectCardFailureReported(logs, failure);
             return;
           }
 
