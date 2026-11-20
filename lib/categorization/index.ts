@@ -38,6 +38,19 @@ function normalizeNipDigits(raw: string): string | null {
   return digits.length === 10 ? digits : null;
 }
 
+/**
+ * Kategoria domyślna: żadna warstwa nie rozstrzygnęła albo model był
+ * niedostępny. Pewność 0,3 daje tylko ona. Po tym podpisie zapis kosztu
+ * (`lib/expenses/review.ts`) odróżnia `manual` z klasyfikatora od kategorii
+ * wybranej przez klienta.
+ */
+export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.freeze({
+  kpir_column: 'col_13',
+  category_label: 'Pozostałe wydatki',
+  confidence: 0.3,
+  method: 'manual',
+});
+
 /** Jak klasyfikator ma traktować kwoty z `data`. */
 export interface CategorizeOptions {
   /**
@@ -97,12 +110,7 @@ export async function categorizeExpense(
     }
   }
 
-  return {
-    kpir_column: 'col_13',
-    category_label: 'Pozostałe wydatki',
-    confidence: 0.3,
-    method: 'manual',
-  };
+  return { ...DEFAULT_CATEGORIZATION };
 }
 
 /**
