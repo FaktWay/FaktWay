@@ -57,6 +57,16 @@ export function ocrAmountsAwaitingPln(raw: Json | null | undefined): string | nu
   return currency;
 }
 
+/**
+ * Klient potwierdził już, że kwoty kosztu OCR w walucie obcej są w złotych
+ * (`withPlnConfirmation`). Żądanie, które niesie to potwierdzenie jeszcze raz,
+ * przyszło z ekranu otwartego przed tamtym zapisem (`lib/expenses/review.ts`).
+ */
+export function ocrPlnConfirmed(raw: Json | null | undefined): boolean {
+  if (!ocrForeignCurrency(raw)) return false;
+  return asObject(asObject(raw)![PLN_CONFIRMATION_KEY]) !== null;
+}
+
 /** Kwota brutto z dokumentu (w jego walucie), jeśli ślad ją ma. */
 export function ocrDocumentGross(raw: Json | null | undefined): number | null {
   const gross = asObject(raw)?.gross_amount;

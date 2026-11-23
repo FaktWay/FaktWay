@@ -90,6 +90,24 @@ export function zmianyWydatku(f: FormularzWydatku, waluta: string | null): Zmian
 }
 
 /**
+ * Uwaga po udanym zapisie kosztu (`zatwierdzKoszt`); ekran pokazuje ją pod
+ * tytułem „Wydatek zapisany poza KPiR”. `null` = bez uwagi.
+ *
+ * Koszt nieopisany po zapisie z potwierdzeniem złotych jest w KPiR w złotych:
+ * serwer policzył kategorię od złotych i zmienił ją (`lib/expenses/review.ts`),
+ * więc koszt czeka na opis z nową kategorią, a nie na kwoty w złotych.
+ */
+export function uwagaPoZapisie(
+  opisany: boolean,
+  waluta: string | null,
+  f: Pick<FormularzWydatku, 'zlotePotwierdzone'>,
+): string | null {
+  if (opisany) return null;
+  if (waluta !== null && f.zlotePotwierdzone) return null;
+  return 'Wydatek zapisany poza KPiR: kwoty są w walucie dokumentu. Wpisz je w złotych i zaznacz, że są w złotych.';
+}
+
+/**
  * Firma ekranu (zapamiętana przy otwarciu arkusza albo wydatku) różna od
  * wybranej teraz: odmowa przed wysłaniem, jak `bladFirmyZapisu` przy fakturze
  * (M8, na stronie `expectedTenantId`, UX-01). `null`, gdy firma ta sama.

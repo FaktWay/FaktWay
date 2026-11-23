@@ -12,6 +12,8 @@
  *    zmieniają się po drodze (grosze i z powrotem), więc odliczenie VAT nie
  *    liczy się od nowa.
  * 4. Czekanie na odczyt: stan nieznany (sieć, 503) nie kończy czekania.
+ * 5. Uwaga po zapisie: „poza KPiR, kwoty w walucie” tylko wtedy, gdy kwoty
+ *    zostały w walucie, nie przy koszcie do opisania po potwierdzeniu złotych.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -25,6 +27,7 @@ import {
   formularzZKosztu,
   sprawdzFormularz,
   stanOdczytuZOdpowiedzi,
+  uwagaPoZapisie,
   zmianyWydatku,
   type StanOdczytuTelefonu,
 } from '../../mobile/src/lib/wydatek/zatwierdzenie';
@@ -191,6 +194,27 @@ describe('treść zatwierdzenia', () => {
     expect(sprawdzFormularz({ ...f, brutto: 0 })?.pole).toBe('brutto');
     expect(sprawdzFormularz({ ...f, netto: Number.NaN })?.pole).toBe('netto');
     expect(sprawdzFormularz({ ...f, data: '' })?.pole).toBe('data');
+  });
+});
+
+describe('uwaga po zapisie kosztu', () => {
+  const f = formularzZKosztu(wydatekZBazy({ ...WIERSZ, slad_waluta: 'EUR' }));
+
+  it('koszt opisany: bez uwagi', () => {
+    expect(uwagaPoZapisie(true, null, f)).toBeNull();
+    expect(uwagaPoZapisie(true, 'EUR', { ...f, zlotePotwierdzone: true })).toBeNull();
+  });
+
+  it('zapis bez potwierdzenia złotych: uwaga, że kwoty są w walucie dokumentu', () => {
+    expect(uwagaPoZapisie(false, 'EUR', f)).toContain('kwoty są w walucie dokumentu');
+    // Telefon miał koszt za złotówkowy, a serwer widział walutę: zapis poza KPiR.
+    expect(uwagaPoZapisie(false, null, f)).toContain('kwoty są w walucie dokumentu');
+  });
+
+  it('złote potwierdzone, a koszt zostaje do opisania (kategoria policzona od złotych): bez uwagi o walucie', () => {
+    // Serwer (`lib/expenses/review.ts`) włączył koszt do KPiR w złotych i zmienił
+    // kategorię od automatu; uwaga „poza KPiR, kwoty w walucie” byłaby nieprawdą.
+    expect(uwagaPoZapisie(false, 'EUR', { ...f, zlotePotwierdzone: true })).toBeNull();
   });
 });
 

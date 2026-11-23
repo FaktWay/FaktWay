@@ -63,7 +63,7 @@ import { pamiec } from '@/lib/dane/pamiec-plikow';
 import { pobierzFaktury, pobierzSkrzynke, pobierzWydatki } from '@/lib/dane/zapytania';
 import { daneTokenu } from '@/lib/logowanie/token';
 import { supabase, ustawienia } from '@/lib/supabase';
-import { bladFirmyWydatku, czekaNaZlote, stanOdczytuZOdpowiedzi, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
+import { bladFirmyWydatku, czekaNaZlote, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { PodmienStan, type Stan, type StanDanych, type WynikWgrania, type WynikZapisu } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
 
@@ -704,10 +704,11 @@ function DaneZBazy({ children }: { children: ReactNode }) {
         wydatekNaStronie(k.id);
         return { ok: false, komunikat: 'Wydatek z KSeF opiszesz na faktway.pl.' };
       }
+      const waluta = czekaNaZlote(k);
       const w = await zapytajApi<ZatwierdzenieWydatkuOdpowiedz>(`wydatki/${encodeURIComponent(k.id)}/zatwierdzenie`, {
         metoda: 'POST',
         firma,
-        cialo: { zmiany: zmianyWydatku(f, czekaNaZlote(k)) },
+        cialo: { zmiany: zmianyWydatku(f, waluta) },
       });
       if (!w.ok) return bladZapisu(w.blad);
       // Od razu na liście (bez kropki „do opisania”), potem lista z bazy w tle.
@@ -719,7 +720,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
           : d.wydatki,
       }));
       void odswiezWydatki();
-      return { ok: true, id: k.id, ...(opisany ? {} : { uwaga: 'Wydatek zapisany poza KPiR: kwoty są w walucie dokumentu. Wpisz je w złotych i zaznacz, że są w złotych.' }) };
+      const uwaga = uwagaPoZapisie(opisany, waluta, f);
+      return { ok: true, id: k.id, ...(uwaga ? { uwaga } : {}) };
     },
   });
 

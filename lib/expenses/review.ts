@@ -16,6 +16,7 @@ import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
   ocrForeignCurrency,
+  ocrPlnConfirmed,
   withPlnConfirmation,
 } from '@/lib/expenses/ocr-currency-review';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
@@ -242,7 +243,8 @@ async function categoryInPln(
 
   let result: CategorizationResult;
   try {
-    result = await categorizeExpense(tenantId, input.data);
+    // W żądaniu klienta: model z krótszym limitem (telefon przerywa po 15 s).
+    result = await categorizeExpense(tenantId, input.data, { interactive: true });
   } catch {
     // Wyjątek może zawierać dane dokumentu albo odpowiedź bazy.
     console.error('[expenses] kategoria po potwierdzeniu złotych bez zmian: klasyfikator niedostępny');
@@ -355,6 +357,22 @@ export async function reviewExpense(
     updates.category_label !== undefined &&
     updates.category_label !== existing.category_label;
   const categoryChanged = kpirChanged || labelChanged;
+
+  // Potwierdzenie złotych drugi raz: ekran sprzed zapisu, który je przyjął
+  // (odpowiedź nie doszła, telefon przerwał żądanie po 15 s, druga karta).
+  // Kategoria z takiego ekranu jest sprzed przeliczenia od złotych, więc zapis
+  // cofnąłby ją, a `learnFromCorrection` nadpisałby nią regułę firmy.
+  if (
+    updates.confirmPlnAmounts === true &&
+    categoryChanged &&
+    !isKsefExpense &&
+    ocrPlnConfirmed(existing.ocr_extracted_data)
+  ) {
+    return refuse(
+      'conflict',
+      'Ten wydatek zapisał się już z kwotami w złotych i ma teraz inną kategorię niż na Twoim ekranie. Otwórz go jeszcze raz i sprawdź kategorię.',
+    );
+  }
 
   const patch = buildExpenseUpdatePatch(updates, categoryChanged);
   if (excludedWithoutCurrencyReview || missingKsefFxRate) patch.is_reviewed = false;

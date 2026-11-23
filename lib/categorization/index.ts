@@ -62,6 +62,12 @@ export interface CategorizeOptions {
    * i heurystyki. Gdy żadna nie pasuje, zostaje kategoria domyślna.
    */
   plnAmountUnknown?: boolean;
+  /**
+   * Kategoryzacja w żądaniu klienta (zapis kosztu na stronie albo w telefonie,
+   * `lib/expenses/review.ts`), nie w jobie: model ma krótsze limity czasu
+   * (`classifyByAI`), bo telefon przerywa żądanie po 15 s.
+   */
+  interactive?: boolean;
 }
 
 export async function categorizeExpense(
@@ -104,7 +110,7 @@ export async function categorizeExpense(
     const budget = await checkTenantAiBudget(tenantId, 'classify');
     if (budget.allowed) {
       let usage: { inputTokens: number; outputTokens: number } | null = null;
-      const aiResult = await classifyByAI(data, (u) => { usage = u; });
+      const aiResult = await classifyByAI(data, (u) => { usage = u; }, { interactive: options.interactive });
       if (usage) await recordTenantAiUsage(tenantId, usage);
       if (aiResult) return aiResult;
     }

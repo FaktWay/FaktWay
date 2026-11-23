@@ -356,8 +356,10 @@ export interface ZatwierdzenieWydatkuZadanie {
 
 /**
  * `POST /api/mobile/v1/wydatki/{id}/zatwierdzenie`, 200. `opisany: false`, gdy koszt został
- * poza KPiR do wyjaśnienia (kwoty w walucie bez potwierdzenia złotych). Ponowienie zapisuje
- * to samo drugi raz (bez drugiego kosztu), więc nie potrzebuje klucza.
+ * poza KPiR do wyjaśnienia (kwoty w walucie bez potwierdzenia złotych) albo gdy po
+ * potwierdzeniu złotych serwer policzył kategorię od złotych i ją zmienił (koszt w KPiR,
+ * `wKpir: true`, czeka na opis). Ponowienie nie tworzy drugiego kosztu, więc nie potrzebuje
+ * klucza; ponowione potwierdzenie złotych z kategorią sprzed przeliczenia dostaje 409.
  */
 export interface ZatwierdzenieWydatkuOdpowiedz {
   wydatek: { id: string; opisany: boolean; wKpir: boolean };

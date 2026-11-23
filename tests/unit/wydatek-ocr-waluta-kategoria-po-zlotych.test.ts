@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { Constants } from '@/types/database';
@@ -162,6 +162,8 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 import { reviewExpenseAction } from '@/app/actions/expenses';
 import { reviewExpenseFromMobile } from '@/lib/api/mobile/wydatki';
 
+import { uwagaPoZapisie } from '../../mobile/src/lib/wydatek/zatwierdzenie';
+
 type Updates = Parameters<typeof reviewExpenseAction>[1];
 
 /** Ślad OCR faktury z Dubaju: AED, NBP nie publikuje kursu w tabeli A. */
@@ -271,6 +273,38 @@ function daneDlaModelu(): Record<string, unknown> {
 }
 
 const zaakceptuj = (updates: Updates) => reviewExpenseAction(EXPENSE, updates);
+
+/** Treść z telefonu (`zmianyWydatku` w aplikacji): kategoria, którą klient widzi, i potwierdzenie złotych. */
+const zmianyTelefonu = {
+  seller_name: 'Kontrahent Testowy FZE',
+  seller_nip: NIP,
+  issue_date: '2026-10-20',
+  ...plnAmounts,
+  kpir_column: 'col_13',
+  category_label: 'Pozostałe wydatki',
+  is_deductible: true,
+  confirmPlnAmounts: true,
+};
+
+/** `POST /api/mobile/v1/wydatki/{id}/zatwierdzenie` za bramką telefonu (sesja i firma). */
+function zTelefonu(zmiany: Record<string, unknown> = zmianyTelefonu): Promise<Response> {
+  const caller = {
+    requestId: 'req-1',
+    headers: {},
+    user: { id: USER, email: null, providers: ['email'] },
+    org: { tenantId: TENANT, role: 'owner' },
+    db: { from: db.from },
+  } as unknown as MobileCaller;
+  return reviewExpenseFromMobile(
+    caller,
+    EXPENSE,
+    new Request(`https://app.example.test/api/mobile/v1/wydatki/${EXPENSE}/zatwierdzenie`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ zmiany }),
+    }),
+  );
+}
 
 beforeEach(() => {
   Object.assign(db.tables, {
@@ -401,39 +435,16 @@ describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w 
 
   it('telefon: ta sama zasada, odpowiedź mówi, że koszt czeka na opis', async () => {
     db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
-    const caller = {
-      requestId: 'req-1',
-      headers: {},
-      user: { id: USER, email: null, providers: ['email'] },
-      org: { tenantId: TENANT, role: 'owner' },
-      db: { from: db.from },
-    } as unknown as MobileCaller;
-    const body = {
-      zmiany: {
-        seller_name: 'Kontrahent Testowy FZE',
-        seller_nip: NIP,
-        issue_date: '2026-10-20',
-        ...plnAmounts,
-        kpir_column: 'col_13',
-        category_label: 'Pozostałe wydatki',
-        is_deductible: true,
-        confirmPlnAmounts: true,
-      },
-    };
 
-    const response = await reviewExpenseFromMobile(
-      caller,
-      EXPENSE,
-      new Request(`https://app.example.test/api/mobile/v1/wydatki/${EXPENSE}/zatwierdzenie`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-    );
+    const response = await zTelefonu();
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ wydatek: { id: EXPENSE, opisany: false, wKpir: true } });
+    const odpowiedz = (await response.json()) as { wydatek: { opisany: boolean } };
+    expect(odpowiedz).toEqual({ wydatek: { id: EXPENSE, opisany: false, wKpir: true } });
     expect(wiersz()).toMatchObject({ kpir_column: 'col_10', category_label: 'Towary handlowe', categorization_method: 'learned' });
+    // Telefon po tej odpowiedzi (`zatwierdzKoszt`): koszt jest w KPiR z kwotami
+    // w złotych, więc bez uwagi „zapisany poza KPiR, kwoty w walucie dokumentu”.
+    expect(uwagaPoZapisie(odpowiedz.wydatek.opisany, 'AED', { zlotePotwierdzone: true })).toBeNull();
   });
 });
 
@@ -478,6 +489,59 @@ describe('kategorii wybranej przez klienta przeliczenie nie rusza', () => {
     expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
     expect(zapis()).not.toHaveProperty('categorization_method');
     expect(uzyciaReguly()).toEqual([]);
+  });
+});
+
+describe('ten sam zapis drugi raz z ekranu sprzed zapisu (odpowiedź nie doszła)', () => {
+  beforeEach(() => {
+    db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
+  });
+
+  it('strona: odmowa ze zdaniem, co zrobić; kategoria z przeliczenia zostaje, bez nauki reguły', async () => {
+    expect(await zaakceptuj(zatwierdzenie())).toEqual({ success: true });
+    db.writes.length = 0;
+
+    // Formularz sprzed zapisu: kategoria sprzed przeliczenia i potwierdzenie złotych jeszcze raz.
+    // Zapis cofnąłby kategorię, a `learnFromCorrection` nadpisałby regułę firmy „Pozostałymi wydatkami”.
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: false, error: expect.stringContaining('Otwórz go jeszcze raz') });
+    expect(db.writes).toEqual([]);
+    expect(wiersz()).toMatchObject({
+      kpir_column: 'col_10',
+      category_label: 'Towary handlowe',
+      categorization_method: 'learned',
+      is_deductible: true,
+      is_reviewed: false,
+    });
+  });
+
+  it('telefon przerwał żądanie po 15 s, klient zapisuje jeszcze raz: 409 ze zdaniem z serwera', async () => {
+    expect((await zTelefonu()).status).toBe(200);
+    db.writes.length = 0;
+
+    const response = await zTelefonu();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: { code: 'expense_invalid', message: expect.stringContaining('inną kategorię niż na Twoim ekranie') },
+    });
+    expect(db.writes).toEqual([]);
+    expect(wiersz()).toMatchObject({ kpir_column: 'col_10', category_label: 'Towary handlowe', is_reviewed: false });
+  });
+
+  it('ponowienie bez zmiany kategorii przechodzi jak dotąd', async () => {
+    // Przeliczenie dało tę samą kategorię (bez reguły, budżet AI wyczerpany): nie ma czego cofać.
+    db.tables.categorization_rules = [];
+    db.budget.mockResolvedValue({ allowed: false });
+    expect(await zaakceptuj(zatwierdzenie())).toEqual({ success: true });
+    db.writes.length = 0;
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+    expect(naukaReguly()).toEqual([]);
   });
 });
 
@@ -550,5 +614,83 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
       expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
       expect(zapis()).not.toHaveProperty('categorization_method');
     }
+  });
+});
+
+describe('model nie odpowiada w zapisie kosztu (LIM-05)', () => {
+  // Telefon przerywa żądanie po 15 s (`LIMIT_ZADANIA_MS` w
+  // `mobile/src/lib/api/polaczenie.ts`), a przeliczenie kategorii woła model
+  // w tym żądaniu. Reszta zapisu (sesja, odczyty, reguły, zapis, dziennik)
+  // i sieć telefonu potrzebują zapasu, więc model ma najwyżej 10 s, nie 45 s
+  // jak w jobie (`lib/categorization/ai-classifier.ts`).
+  const ZAPIS_MAX_MS = 10_000;
+  let logBledow: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    // Połączenie, które stanęło: błąd dopiero po przerwaniu sygnałem wywołującego.
+    db.ai.mockReset().mockImplementation(
+      (_params: unknown, opcje?: { signal?: AbortSignal }) =>
+        new Promise((_, reject) => {
+          opcje?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('This operation was aborted', 'AbortError')),
+            { once: true },
+          );
+        }),
+    );
+    logBledow = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logBledow.mockRestore();
+    vi.useRealTimers();
+  });
+
+  /** Przesuwa udawany zegar od timera do timera, aż zapis się skończy; mówi, po ilu udawanych milisekundach. */
+  async function czasZapisu<T>(praca: Promise<T>): Promise<{ wynik: T; ms: number }> {
+    const start = Date.now();
+    const stan: { wynik?: { ok: true; wartosc: T } | { ok: false; blad: unknown } } = {};
+    void praca.then(
+      (wartosc) => {
+        stan.wynik = { ok: true, wartosc };
+      },
+      (blad: unknown) => {
+        stan.wynik = { ok: false, blad };
+      },
+    );
+    for (let krok = 0; !stan.wynik && krok < 1_000; krok++) {
+      // Prawdziwe `setImmediate` (bez atrapy): odczyt treści żądania i praca bez timerów.
+      await new Promise<void>((gotowe) => setImmediate(gotowe));
+      if (!stan.wynik && vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync();
+    }
+    if (!stan.wynik) throw new Error('zapis nie skończył się mimo przesuwania zegara');
+    if (!stan.wynik.ok) throw stan.wynik.blad;
+    return { wynik: stan.wynik.wartosc, ms: Date.now() - start };
+  }
+
+  it('telefon: koszt zapisany w złotych przed limitem telefonu, kategoria bez zmian', async () => {
+    const { wynik: response, ms } = await czasZapisu(zTelefonu());
+
+    expect(ms, 'telefon przerywa żądanie po 15 s, a model czekał 45 s').toBeLessThanOrEqual(ZAPIS_MAX_MS);
+    expect(db.ai).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ wydatek: { id: EXPENSE, opisany: true, wKpir: true } });
+    expect(zapis()).toMatchObject({
+      ...plnAmounts,
+      kpir_column: 'col_13',
+      category_label: 'Pozostałe wydatki',
+      is_deductible: true,
+      is_reviewed: true,
+    });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+  });
+
+  it('strona: ten sam sufit', async () => {
+    const { wynik, ms } = await czasZapisu(zaakceptuj(zatwierdzenie()));
+
+    expect(ms).toBeLessThanOrEqual(ZAPIS_MAX_MS);
+    expect(wynik).toEqual({ success: true });
+    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
   });
 });
