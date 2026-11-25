@@ -27,11 +27,18 @@ import { Constants } from '@/types/database';
  * drugi telefon). Jego kwoty, KPiR i kategoria są sprzed zapisu, więc serwer
  * odmawia (409 w telefonie) i niczego nie zapisuje.
  *
+ * Klasyfikator, który nie rozstrzyga od złotych (żadna reguła ani heurystyka
+ * nie pasuje, a model odmówił, nie odpowiedział albo odpowiedział spoza
+ * listy), kończy na kategorii domyślnej. To „nie wiadomo”, nie kategoria od
+ * złotych, więc zostaje kategoria, którą klient widział i zatwierdził.
+ *
  * Prawdziwa ścieżka: akcja strony `reviewExpenseAction` i trasa telefonu
  * `reviewExpenseFromMobile` → `reviewExpense` → prawdziwy `categorizeExpense`
  * (reguły NIP i nazwy z widełkami, słowa kluczowe, heurystyki, model)
  * i prawdziwy `learnFromCorrection`. Atrapy tylko dla bazy (tabele w pamięci,
  * filtry jak w PostgREST, sesja i budżet AI firmy) i HTTP (Anthropic).
+ * Wyjątek: atrapa `categorizeExpense` przekazuje wywołanie prawdziwej
+ * funkcji, a jeden test podaje przez nią metodę spoza enumu bazy.
  */
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -161,6 +168,12 @@ vi.mock('@/lib/anthropic/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/anthropic/client')>()),
   getAnthropic: () => ({ messages: { create: db.ai } }),
 }));
+// Klasyfikator prawdziwy: atrapa tylko przekazuje wywołanie. Jeden test podaje
+// przez nią metodę, której enum bazy jeszcze nie zna (klasyfikator przed migracją).
+vi.mock('@/lib/categorization', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/categorization')>();
+  return { ...actual, categorizeExpense: vi.fn(actual.categorizeExpense) };
+});
 // Baza i HTTP spoza ścieżki zapisu: kolejka jobów i magazyn plików (trasy telefonu).
 vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: vi.fn() }));
 vi.mock('@/lib/storage/expenses', () => ({ uploadExpensePhoto: vi.fn(), deleteExpensePhoto: vi.fn() }));
@@ -168,6 +181,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 import { reviewExpenseAction } from '@/app/actions/expenses';
 import { reviewExpenseFromMobile } from '@/lib/api/mobile/wydatki';
+import { categorizeExpense, type CategorizationResult } from '@/lib/categorization';
 
 import { uwagaPoZapisie } from '../../mobile/src/lib/wydatek/zatwierdzenie';
 
@@ -200,6 +214,14 @@ const DOMYSLNA = {
   category_label: 'Pozostałe wydatki',
   categorization_method: 'manual',
   categorization_confidence: 0.3,
+} as const;
+
+/** Kategoria od modelu w koszcie sprzed #816: job pytał model z kwotą w walucie jako złotymi. */
+const Z_MODELU = {
+  kpir_column: 'col_13',
+  category_label: 'Usługi obce',
+  categorization_method: 'ai_claude',
+  categorization_confidence: 0.7,
 } as const;
 
 /** Wiersz `expenses` tak, jak zapisuje go job OCR przy braku kursu (#816, E17b). */
@@ -270,6 +292,20 @@ const uzyciaReguly = () => db.writes.filter((w) => w.table === 'categorization_r
 /** Nauka reguły z poprawki klienta (`learnFromCorrection`). */
 const naukaReguly = () => db.writes.filter((w) => w.table === 'categorization_rules' && w.action === 'upsert');
 
+/** Ślad potwierdzenia złotych w zapisie wydatku. */
+const potwierdzenieWZapisie = () => (zapis().ocr_extracted_data as { pln_confirmation: object }).pln_confirmation;
+
+/**
+ * Cała treść logu, argument po argumencie. Wyjątek z komunikatem i stosem:
+ * `JSON.stringify` daje z niego „{}”, więc nie pokazałby wycieku.
+ */
+function trescLogu(spy: { mock: { calls: unknown[][] } }): string {
+  return spy.mock.calls
+    .flat()
+    .map((a) => (a instanceof Error ? `${a.message}\n${a.stack ?? ''}` : typeof a === 'string' ? a : JSON.stringify(a)))
+    .join('\n');
+}
+
 /** Blok danych faktury z promptu klasyfikatora (`wrapAsData`: jedna linia JSON). */
 function daneDlaModelu(): Record<string, unknown> {
   expect(db.ai).toHaveBeenCalledTimes(1);
@@ -326,6 +362,8 @@ beforeEach(() => {
     usage: { input_tokens: 10, output_tokens: 5 },
   });
   db.budget.mockReset().mockResolvedValue({ allowed: true });
+  // Z powrotem prawdziwy klasyfikator, także po teście, który nie zużył swojej odpowiedzi.
+  vi.mocked(categorizeExpense).mockReset();
 });
 
 describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w złotych', () => {
@@ -438,7 +476,53 @@ describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w 
     expect(db.ai).not.toHaveBeenCalled();
   });
 
-  it('przeliczenie daje tę samą kategorię: koszt opisany jak dotąd', async () => {
+  it('reguła firmy z tą samą nazwą kategorii w innej kolumnie: zmiana kolumny, koszt do opisania', async () => {
+    // Sama nazwa się nie zmienia, więc o zmianie mówi kolumna KPiR.
+    db.tables.categorization_rules = [
+      { ...regulaNip({ min_amount: 105, max_amount: 500 }), kpir_column: 'col_10', category_label: 'Pozostałe wydatki' },
+    ];
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({
+      kpir_column: 'col_10',
+      category_label: 'Pozostałe wydatki',
+      categorization_method: 'learned',
+      is_deductible: true,
+      is_reviewed: false,
+    });
+    expect(potwierdzenieWZapisie()).toMatchObject({
+      category_before: { kpir_column: 'col_13', category_label: 'Pozostałe wydatki', categorization_method: 'manual' },
+    });
+  });
+
+  it('przeliczenie daje tę samą kategorię (heurystyka hotelu): koszt opisany, bez śladu kategorii', async () => {
+    db.tables.categorization_rules = [];
+    db.tables.expenses = [
+      ocrAed({
+        seller_name: 'Hotel Marina LLC',
+        seller_nip: null,
+        category_label: 'Podróże służbowe',
+        categorization_method: 'ml_heuristic',
+        categorization_confidence: 0.75,
+        ocr_extracted_data: aedTrace({ seller_name: 'Hotel Marina LLC', seller_nip: null, document_type: 'receipt' }),
+      }),
+    ];
+
+    const result = await zaakceptuj(
+      zatwierdzenie({ seller_name: 'Hotel Marina LLC', seller_nip: null, category_label: 'Podróże służbowe' }),
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Podróże służbowe', is_deductible: true, is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
+    expect(categorizeExpense).toHaveBeenCalledTimes(1);
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('klasyfikator nie rozstrzyga, a koszt ma kategorię domyślną: koszt opisany jak dotąd', async () => {
     // Budżet AI firmy wyczerpany: klasyfikator kończy na kategorii domyślnej.
     db.budget.mockResolvedValue({ allowed: false });
 
@@ -448,7 +532,7 @@ describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w 
     expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
     expect(zapis()).not.toHaveProperty('categorization_method');
     expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
-    expect((zapis().ocr_extracted_data as { pln_confirmation: object }).pln_confirmation).not.toHaveProperty('category_before');
+    expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
     expect(db.ai).not.toHaveBeenCalled();
   });
 
@@ -508,6 +592,50 @@ describe('kategorii wybranej przez klienta przeliczenie nie rusza', () => {
     expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
     expect(zapis()).not.toHaveProperty('categorization_method');
     expect(uzyciaReguly()).toEqual([]);
+  });
+});
+
+describe('klasyfikator nie rozstrzyga od złotych: zostaje kategoria, którą klient widział', () => {
+  // Koszt sprzed #816 z kategorią od modelu. Po potwierdzeniu złotych nie
+  // pasuje żadna reguła ani heurystyka, a model nie daje odpowiedzi. Kategoria
+  // domyślna znaczy wtedy „nie wiadomo”: nie zastępuje kategorii, którą klient
+  // zatwierdzał, i nie zostawia kosztu „do opisania”.
+  let logBledow: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    db.tables.expenses = [ocrAed(Z_MODELU)];
+    // Błąd modelu klasyfikator loguje sam (`AI categorization failed`).
+    logBledow = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logBledow.mockRestore();
+  });
+
+  it.each([
+    ['budżet AI firmy wyczerpany', () => db.budget.mockResolvedValue({ allowed: false })],
+    ['model zwraca błąd', () => db.ai.mockRejectedValue(new Error('atrapa: model przeciążony'))],
+    [
+      'model odpowiada kolumną spoza listy',
+      () =>
+        db.ai.mockResolvedValue({
+          content: [{ type: 'text', text: '{"kpir_column":"col_99","category_label":"Inne","reasoning":"atrapa"}' }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+    ],
+  ])('%s: kategoria bez zmian, koszt opisany w złotych', async (_przyczyna, ustaw) => {
+    ustaw();
+
+    const result = await zaakceptuj(zatwierdzenie({ category_label: Z_MODELU.category_label }));
+
+    expect(result).toEqual({ success: true });
+    expect(categorizeExpense).toHaveBeenCalledTimes(1);
+    expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Usługi obce', is_deductible: true, is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(zapis()).not.toHaveProperty('categorization_confidence');
+    expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
+    expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
+    expect(wiersz()).toMatchObject({ ...Z_MODELU, is_reviewed: true });
   });
 });
 
@@ -657,7 +785,7 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
       expect(uzyciaReguly()).toEqual([]);
       expect(db.ai).not.toHaveBeenCalled();
       expect(ostrzezenie).toHaveBeenCalledTimes(1);
-      const log = JSON.stringify(ostrzezenie.mock.calls);
+      const log = trescLogu(ostrzezenie);
       expect(log).not.toContain(NIP);
       expect(log).not.toContain('Kontrahent Testowy');
     } finally {
@@ -693,10 +821,30 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
       expect(zapis()).not.toHaveProperty('categorization_method');
       expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
       // Log bez treści wyjątku (może zawierać dane dokumentu albo odpowiedź bazy).
-      expect(JSON.stringify(error.mock.calls)).not.toContain('atrapa: baza budżetu niedostępna');
+      expect(error).toHaveBeenCalledWith('[expenses] kategoria po potwierdzeniu złotych bez zmian: klasyfikator niedostępny');
+      expect(trescLogu(error)).not.toContain('atrapa: baza budżetu niedostępna');
     } finally {
       error.mockRestore();
     }
+  });
+
+  it('metoda, której enum bazy nie zna (klasyfikator nowszy niż migracja): kategoria bez zmian', async () => {
+    // Bez warunku na typy bazy: dotyczy każdej przyszłej metody przed jej migracją.
+    vi.mocked(categorizeExpense).mockResolvedValueOnce({
+      kpir_column: 'col_10',
+      category_label: 'Towary handlowe',
+      confidence: 0.9,
+      // Metoda spoza typu: tak wygląda klasyfikator nowszy niż enum w bazie.
+      method: 'rule_future' as unknown as CategorizationResult['method'],
+    });
+
+    const result = await zaakceptuj(zatwierdzenie());
+
+    expect(result).toEqual({ success: true });
+    expect(categorizeExpense).toHaveBeenCalledTimes(1);
+    expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
   });
 
   it('metoda spoza enumu bazy (globalna reguła NIP) nie psuje zapisu', async () => {
@@ -792,6 +940,19 @@ describe('model nie odpowiada w zapisie kosztu (LIM-05)', () => {
       is_reviewed: true,
     });
     expect(zapis()).not.toHaveProperty('categorization_method');
+  });
+
+  it('telefon: model nie odpowiada przy kategorii od modelu sprzed #816, kategoria bez zmian', async () => {
+    db.tables.expenses = [ocrAed(Z_MODELU)];
+
+    const { wynik: response } = await czasZapisu(zTelefonu({ ...zmianyTelefonu, category_label: Z_MODELU.category_label }));
+
+    expect(response.status).toBe(200);
+    // Kategoria, którą klient zatwierdzał, zostaje, więc koszt jest opisany.
+    expect(await response.json()).toEqual({ wydatek: { id: EXPENSE, opisany: true, wKpir: true } });
+    expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Usługi obce', is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
   });
 
   it('strona: ten sam sufit', async () => {
