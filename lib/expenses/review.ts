@@ -195,6 +195,21 @@ function categoryFromClassifier(row: {
   );
 }
 
+/**
+ * Klasyfikator nic nie rozstrzygnął i oddał kategorię domyślną (ostatnia
+ * warstwa `categorizeExpense`): żadna reguła ani heurystyka nie pasuje, a
+ * model odmówił w budżecie AI firmy, nie odpowiedział albo odpowiedział
+ * spoza listy. Pełny podpis jak w `categoryFromClassifier`.
+ */
+function isDefaultCategorization(result: CategorizationResult): boolean {
+  return (
+    result.method === DEFAULT_CATEGORIZATION.method &&
+    result.confidence === DEFAULT_CATEGORIZATION.confidence &&
+    result.kpir_column === DEFAULT_CATEGORIZATION.kpir_column &&
+    result.category_label === DEFAULT_CATEGORIZATION.category_label
+  );
+}
+
 /** NIP dla klasyfikatora: 10 cyfr albo brak (jak w `lib/categorization`). */
 function nipDigits(raw: string | null | undefined): string | null {
   const digits = raw?.replace(/\D/g, '') ?? '';
@@ -209,9 +224,13 @@ function nipDigits(raw: string | null | undefined): string | null {
  * (kwoty w złotych, sprzedawca i numer z formularza) i pozycje z odczytu
  * dokumentu, jak w jobie OCR przy koszcie przeliczonym kursem NBP.
  *
- * `null` = kategoria bez zmian: odczyt nie pasuje do schematu, klasyfikator
- * padł albo zwrócił metodę, której kolumna enum w bazie jeszcze nie przyjmuje
- * (`rule_global_*` przed migracją 00205, #762). Zapis kosztu by wtedy padł.
+ * `null` = kategoria bez zmian:
+ * - odczyt dokumentu nie pasuje do schematu;
+ * - klasyfikator padł albo nic nie rozstrzygnął (`isDefaultCategorization`).
+ *   Kategoria domyślna to wtedy „nie wiadomo”, nie kategoria od złotych, więc
+ *   zostaje ta, którą klient widział i zatwierdził;
+ * - metoda, której kolumna enum w bazie jeszcze nie przyjmuje (`rule_global_*`
+ *   przed migracją 00205, #762): zapis kosztu by padł.
  */
 async function categoryInPln(
   tenantId: string,
@@ -254,6 +273,7 @@ async function categoryInPln(
     console.error('[expenses] kategoria po potwierdzeniu złotych bez zmian: klasyfikator niedostępny');
     return null;
   }
+  if (isDefaultCategorization(result)) return null;
   const { method } = result;
   return isDbCategorizationMethod(method) ? { ...result, method } : null;
 }
@@ -394,7 +414,8 @@ export async function reviewExpense(
       let categoryBefore: PlnConfirmationCategoryBefore | undefined;
       // Kategorię od automatu job liczył bez kwoty w złotych (#816), więc
       // liczymy ją od nowa od złotych, które idą do KPiR. Kategoria wybrana
-      // przez klienta (w tym zapisie albo wcześniej) zostaje bez zmian.
+      // przez klienta (w tym zapisie albo wcześniej) zostaje bez zmian, tak
+      // samo gdy klasyfikator od złotych nic nie rozstrzyga.
       if (!categoryChanged && categoryFromClassifier(existing)) {
         const inPln = await categoryInPln(tenantId, existing, updates);
         if (
