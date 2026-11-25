@@ -30,10 +30,10 @@ import { runCriticalAlertsMonitor } from '@/lib/jobs/runners/critical-alerts-mon
 function queryWithStaleBackup() {
   const query = {
     select: vi.fn(), eq: vi.fn(), not: vi.fn(), is: vi.fn(),
-    in: vi.fn(), gte: vi.fn(), lt: vi.fn(), order: vi.fn(),
+    in: vi.fn(), gte: vi.fn(), lt: vi.fn(), lte: vi.fn(), order: vi.fn(),
     or: vi.fn(), limit: vi.fn(), maybeSingle: vi.fn(), then: vi.fn(),
   };
-  for (const name of ['select', 'eq', 'not', 'is', 'in', 'gte', 'lt', 'or', 'limit', 'order'] as const) {
+  for (const name of ['select', 'eq', 'not', 'is', 'in', 'gte', 'lt', 'lte', 'or', 'limit', 'order'] as const) {
     query[name].mockReturnValue(query);
   }
   // Ostatnia udana kopia sprzed 3 dni: alarm `stale_backup` musi odpalić.
@@ -81,7 +81,10 @@ describe('monitor alarmów → issue na GitHubie', () => {
     expect(mocks.alertCritical.mock.invocationCallOrder[0]!).toBeLessThan(
       mocks.reportCriticalIssues.mock.invocationCallOrder[0]!,
     );
-    expect(result).toMatchObject({ checked: 21 });
+    // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
+    expect(result).toMatchObject({ checked: 22 });
+    // Kontrola OCR liczy do końca, a nie kończy się błędem na brakującej metodzie atrapy.
+    expect(result.details).toContainEqual({ type: 'ocr_failures', fired: false });
   });
 
   it('awaria zgłoszenia do GitHuba nie psuje wyniku monitora', async () => {
@@ -94,7 +97,8 @@ describe('monitor alarmów → issue na GitHubie', () => {
 
     const result = await runCriticalAlertsMonitor({ step: stepRecorder() } as JobContext);
 
-    expect(result).toMatchObject({ checked: 21 });
+    // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
+    expect(result).toMatchObject({ checked: 22 });
     expect(result.details).toContainEqual({ type: 'stale_backup', fired: true });
   });
 

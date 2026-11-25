@@ -26,6 +26,10 @@
  *  16. **Historia KSeF: faktury do operatora** — pozycje zablokowane z powodem
  *      operatorskim i strumienie przy limicie (raz na dobę)
  *  17. **Historia KSeF: 429 u wielu firm** — globalny bezpiecznik fan-outu
+ *  18. **OCR: seria nieudanych odczytów** w ostatniej godzinie: błąd konta
+ *      u dostawcy modelu, co najmniej 3 limity czasu albo 5 porażek i więcej
+ *      niż udanych odczytów; bez odmów z limitu firmy i porażek zależnych od
+ *      dokumentu (LIM-05, ustalenie z #800)
  *
  * Odpalony alarm zakłada też issue na GitHubie (`lib/alerts/github-issue.ts`,
  * plan usprawnień 3.5): jedno na kod, sam kod i liczniki, bez danych.
@@ -49,6 +53,7 @@ import { configuredKsefEnvironment, requireConfiguredKsefEnvironment } from '@/l
 import { INBOX_ALARM_OVERDUE_MS } from '@/lib/ksef/inbox-schedule';
 import { readInboxAlarmCounts } from '@/lib/ksef/inbox-schedule-db';
 import { GLOBAL_429_TENANTS } from '@/lib/ksef/history-sync/constants';
+import { OCR_TIMEOUT_ERROR_PATTERN } from '@/lib/observability/business-metrics';
 
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -1163,6 +1168,174 @@ export async function checkKsefHistoryRateLimited(): Promise<AlertCheckResult> {
   return { type, fired: true };
 }
 
+// ═══════════════════════════════════════════════════════════════
+// OCR: seria nieudanych odczytów (LIM-05, ustalenie z #800)
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * Okno alarmu OCR, liczone po końcu odczytu: `completed_at` ustawiają oba
+ * zapisy porażki i oba zapisy sukcesu w `process-ocr.ts`, więc zdjęcie
+ * wgrane przed oknem, a skończone w nim, też się liczy. Górna granica okna
+ * (teraz) nie wpuszcza wierszy z datą z przyszłości. Kolejka
+ * `ocr.process-photo` czyta zdjęcia po kolei, a zawieszone wywołanie trzyma
+ * ją ok. 241 s (2 próby po 120 s, `ANTHROPIC_WORKER_LIMITS`): w 5 min
+ * (okno `inngest_failures`) mieszczą się 1–2 porażki, w godzinie do ok. 15.
+ */
+const OCR_ALARM_WINDOW_MS = 60 * 60 * 1000;
+/**
+ * Tyle limitów czasu w oknie to zawieszony dostawca modelu albo magazyn
+ * plików (gniazdo bez ruchu), nie jeden duży plik.
+ */
+const OCR_TIMEOUT_ALARM_MIN = 3;
+/**
+ * Pozostałe porażki niezależne od dokumentu (529 i 5xx po ponowieniu, 429,
+ * błąd magazynu plików albo bazy): jedna czy dwie bywają przejściowe, stąd
+ * próg 5. Do tego porażek musi być więcej niż udanych odczytów, żeby zwykły
+ * odsetek porażek w ruchliwej godzinie milczał. Jedno zdjęcie to jeden
+ * wiersz (`accept-upload.ts`; ponowienie joba zmienia ten sam), a porażki
+ * zależne od dokumentu do licznika nie wchodzą.
+ */
+const OCR_FAILURE_ALARM_MIN = 5;
+/**
+ * Błąd konta u dostawcy (klucz, środki, model) nie mija sam, więc alarm od
+ * pierwszej porażki.
+ */
+const OCR_PROVIDER_ACCOUNT_ALARM_MIN = 1;
+/**
+ * Odmowy z dziennego i miesięcznego limitu firmy (`checkTenantAiBudget`):
+ * zachowanie produktu, nie awaria (paczka paragonów ponad 40 odczytów w dobie
+ * daje serię takich odmów u jednej firmy). Odmowa po błędzie odczytu zużycia
+ * („chwilowo niedostępne”) dotyka wszystkich firm i się liczy. Wzorzec ILIKE;
+ * `tests/unit/alarm-ocr-na-biezaco.test.ts` sprawdza go na prawdziwych
+ * komunikatach budżetu.
+ */
+export const OCR_TENANT_LIMIT_ERROR_PATTERN = 'Wykorzystano%limit odczytu dokumentów%';
+/**
+ * Porażki zależne od dokumentu, nie od dostawcy: model nie oddał danych
+ * w umówionej postaci (brak tekstu, zły JSON, niezgodność ze schematem) albo
+ * zdjęcie ma ponad 8000 px. Seria takich porażek to paczka nieczytelnych
+ * dokumentów jednej firmy, nie awaria. Model jest przypięty (`OCR_MODEL`),
+ * więc zmiana jego odpowiedzi przychodzi z wdrożeniem albo zmianą zmiennych,
+ * nie sama w nocy. Wzorce ILIKE na początek komunikatów z `lib/ocr/engine.ts`
+ * i `IMAGE_TOO_LARGE_MESSAGE`; test sprawdza je na komunikatach z prawdziwej
+ * ścieżki silnika.
+ */
+export const OCR_DOCUMENT_ERROR_PATTERNS = [
+  'Brak text response z Claude%',
+  'Claude zwrócił nieprawidłowy JSON:%',
+  'Schema validation:%',
+  'Zdjęcie ma ponad 8000 px%',
+] as const;
+/**
+ * Błąd konta u dostawcy modelu. Komunikat SDK to „<status> <treść odpowiedzi
+ * w JSON>”: 401 zły albo odwołany klucz, 402 płatności, 403 brak uprawnień,
+ * 404 model niedostępny (także zły `ANTHROPIC_OCR_MODEL`), 400 z „credit
+ * balance” brak środków, 429 z `enforced_spend_limit_reached` miesięczny limit
+ * wydatków (zwykłe 429 mija samo i liczy się do porażek). Do tego brak klucza
+ * w zmiennych (`getAnthropic`). Wzorce idą do `or` PostgREST, więc bez znaków
+ * `,.:()` (jego składnia) i bez `_` (w ILIKE dowolny znak).
+ */
+export const OCR_PROVIDER_ACCOUNT_ERROR_PATTERNS = [
+  '401 %',
+  '402 %',
+  '403 %',
+  '404 %',
+  '400 %credit balance%',
+  '429 %enforced%spend%limit%reached%',
+  'ANTHROPIC%API%KEY missing',
+] as const;
+
+interface OcrCountResponse {
+  count: number | null;
+  error: { code?: string } | null;
+  status: number;
+}
+
+/**
+ * Błąd albo brak liczby to nie zero: kontrola rzuca, a `captureAndReturn`
+ * zgłasza to do Sentry. postgrest-js przy `head: true` daje przy błędzie pusty
+ * komunikat bez kodu, więc przyczynę niesie status HTTP.
+ */
+function ocrCount(metric: string, res: OcrCountResponse): number {
+  if (res.error || !Number.isInteger(res.count)) {
+    const code = res.error?.code ? ', ' + res.error.code : '';
+    throw new Error('Licznik OCR ' + metric + ' bez danych (HTTP ' + res.status + code + ')');
+  }
+  return res.count as number;
+}
+
+/**
+ * Seria nieudanych odczytów OCR. `inngest_failures` jej nie widzi, bo job po
+ * `mark-failed` kończy się sukcesem. Same liczby: `error_message` (bywa w nim
+ * treść paragonu) służy tylko filtrom w bazie i nie trafia do alarmu.
+ */
+export async function checkOcrFailures(): Promise<AlertCheckResult> {
+  const type = 'ocr_failures';
+  const supabase = createAdminClient();
+  const nowMs = Date.now();
+  const sinceIso = new Date(nowMs - OCR_ALARM_WINDOW_MS).toISOString();
+  const untilIso = new Date(nowMs).toISOString();
+  const ended = (status: 'failed' | 'completed') =>
+    supabase
+      .from('ocr_jobs')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', status)
+      .gte('completed_at', sinceIso)
+      .lte('completed_at', untilIso);
+  // Porażki, które mówią coś o dostawcy albo infrastrukturze: bez odmów
+  // z limitu firmy i bez porażek zależnych od dokumentu. Kolejne filtry
+  // na tej samej kolumnie PostgREST łączy przez AND.
+  const counted = () => {
+    let query = ended('failed').not('error_message', 'ilike', OCR_TENANT_LIMIT_ERROR_PATTERN);
+    for (const pattern of OCR_DOCUMENT_ERROR_PATTERNS) {
+      query = query.not('error_message', 'ilike', pattern);
+    }
+    return query;
+  };
+
+  const failed = ocrCount('failed', await counted());
+  // Najniższy próg to jeden błąd konta, więc godzina bez takich porażek to jedno zapytanie.
+  if (failed < OCR_PROVIDER_ACCOUNT_ALARM_MIN) return { type, fired: false };
+
+  const [timedOutRes, accountRes, completedRes] = await Promise.all([
+    counted().ilike('error_message', OCR_TIMEOUT_ERROR_PATTERN),
+    counted().or(OCR_PROVIDER_ACCOUNT_ERROR_PATTERNS.map((p) => 'error_message.ilike.' + p).join(',')),
+    ended('completed'),
+  ]);
+  const timedOut = ocrCount('timed_out', timedOutRes);
+  const accountErrors = ocrCount('provider_account', accountRes);
+  const completed = ocrCount('completed', completedRes);
+  const account = accountErrors >= OCR_PROVIDER_ACCOUNT_ALARM_MIN;
+  const hung = timedOut >= OCR_TIMEOUT_ALARM_MIN;
+  const failing = failed >= OCR_FAILURE_ALARM_MIN && failed > completed;
+  if (!account && !hung && !failing) return { type, fired: false };
+
+  if (!(await shouldSendAlert(type))) return { type, fired: false, reason: 'dedup' };
+  await alertCritical(
+    'OCR: seria nieudanych odczytów',
+    'Odczyty zdjęć kosztów z ostatniej godziny padają: błąd konta u dostawcy modelu (klucz, ' +
+      'środki, model), co najmniej ' + OCR_TIMEOUT_ALARM_MIN + ' z limitem czasu albo co najmniej ' +
+      OCR_FAILURE_ALARM_MIN + ' porażek i więcej porażek niż udanych odczytów. Nie liczą się ' +
+      'odmowy z limitu firmy ani porażki zależne od dokumentu (nieczytelny dokument, za duże ' +
+      'zdjęcie). Sprawdź dostawcę modelu (status Anthropic, klucz API, środki i limit wydatków ' +
+      'na koncie), magazyn plików i logi workera (`ocr.process-photo`).',
+    {
+      fields: [
+        { label: 'Nieudane (60 min)', value: String(failed) },
+        { label: 'W tym limit czasu', value: String(timedOut) },
+        { label: 'W tym błąd konta (klucz, środki, model)', value: String(accountErrors) },
+        { label: 'Udane (60 min)', value: String(completed) },
+      ],
+      link: {
+        label: 'Otwórz /admin/system',
+        url: (process.env.NEXT_PUBLIC_APP_URL ?? '') + '/admin/system',
+      },
+    },
+  );
+  await markAlertDelivered(type);
+  return { type, fired: true };
+}
+
 /**
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
@@ -1230,6 +1403,10 @@ export async function runCriticalAlertsMonitor({ step }: JobContext) {
       ),
       step.run('check-ksef-history-rate-limited', () =>
         checkKsefHistoryRateLimited().catch(captureAndReturn('ksef_history_rate_limited')),
+      ),
+      // Seria nieudanych odczytów OCR (LIM-05, ustalenie z #800): 21 → 22.
+      step.run('check-ocr-failures', () =>
+        checkOcrFailures().catch(captureAndReturn('ocr_failures')),
       ),
     ]);
 
