@@ -359,7 +359,8 @@ export interface ZatwierdzenieWydatkuZadanie {
  * poza KPiR do wyjaśnienia (kwoty w walucie bez potwierdzenia złotych) albo gdy po
  * potwierdzeniu złotych serwer policzył kategorię od złotych i ją zmienił (koszt w KPiR,
  * `wKpir: true`, czeka na opis). Ponowienie nie tworzy drugiego kosztu, więc nie potrzebuje
- * klucza; ponowione potwierdzenie złotych z kategorią sprzed przeliczenia dostaje 409.
+ * klucza. Pole potwierdzenia złotych (tak albo nie) przy koszcie, który ma już potwierdzone
+ * złote, to ekran sprzed zapisu: 409 bez zapisu, a telefon wczytuje wtedy listę od nowa.
  */
 export interface ZatwierdzenieWydatkuOdpowiedz {
   wydatek: { id: string; opisany: boolean; wKpir: boolean };

@@ -18,6 +18,7 @@ import {
   ocrForeignCurrency,
   ocrPlnConfirmed,
   withPlnConfirmation,
+  type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -31,7 +32,9 @@ import { Constants, type Database, type Json } from '@/types/database';
  * swojej bramce (sesja, 2FA, członkostwo w firmie `tenantId`). Zmiana
  * kategorii uczy regułę dla sprzedawcy (`learnFromCorrection`). Potwierdzenie
  * kwot w złotych przy koszcie OCR w walucie bez kursu NBP liczy od nowa
- * kategorię od automatu (`categoryInPln`).
+ * kategorię od automatu (`categoryInPln`). Złote potwierdza się raz: żądanie
+ * z polem potwierdzenia przy koszcie, który je już ma, to ekran sprzed zapisu
+ * (odmowa `conflict`).
  *
  * NIE eksportuj tego z pliku `'use server'`: `tenantId` i `userId` przychodzą
  * z argumentu, a koszt KSeF zapisuje się kluczem serwisowym (RPC).
@@ -84,7 +87,8 @@ export interface ExpenseReviewOptions {
  * - `read_failed`: odczyt wydatku nieudany (strona mówi wtedy „nie istnieje”, jak dotąd);
  * - `invalid`: dane spoza schematu kosztu KSeF;
  * - `refused`: zasada zapisu (waluta, kurs, niespójne powiązanie z KSeF), `error` mówi co zrobić;
- * - `conflict`: koszt KSeF zmienił się w międzyczasie;
+ * - `conflict`: koszt KSeF zmienił się w międzyczasie albo koszt OCR ma już
+ *   potwierdzone złote, a żądanie przyszło z ekranu sprzed tamtego zapisu;
  * - `write_failed`: zapis w bazie nieudany;
  * - `ksef`: koszt z KSeF przy `refuseKsef`.
  */
@@ -334,6 +338,25 @@ export async function reviewExpense(
     }
   }
 
+  // Złote potwierdza się raz. Formularz strony i telefonu wysyła pole
+  // `confirmPlnAmounts` tylko przy kwotach w walucie, więc żądanie z nim (tak
+  // albo nie) przy koszcie z potwierdzonymi już złotymi przyszło z ekranu
+  // otwartego przed tamtym zapisem: odpowiedź nie doszła (telefon przerywa po
+  // 15 s), druga karta, drugi telefon. Kwoty, KPiR i kategoria z takiego ekranu
+  // są sprzed zapisu. Bez odmowy kwoty w walucie weszłyby do KPiR jako złote,
+  // kategoria z przeliczenia by się cofnęła, a `learnFromCorrection` nadpisałby
+  // nią regułę firmy. Telefon po tej odmowie (409) wczytuje listę od nowa.
+  if (
+    updates.confirmPlnAmounts !== undefined &&
+    !isKsefExpense &&
+    ocrPlnConfirmed(existing.ocr_extracted_data)
+  ) {
+    return refuse(
+      'conflict',
+      'Ten wydatek zapisał się już z kwotami w złotych. Otwórz go jeszcze raz: zobaczysz zapisane kwoty i kategorię.',
+    );
+  }
+
   // E17b: koszt OCR w walucie bez kursu NBP ma kwoty w walucie dokumentu.
   // Do KPiR wejdzie dopiero po jawnym potwierdzeniu, że klient wpisał złote;
   // bez niego KPiR liczyłaby np. 100 AED jako 100 zł. Ścieżka KSeF wyżej.
@@ -358,22 +381,6 @@ export async function reviewExpense(
     updates.category_label !== existing.category_label;
   const categoryChanged = kpirChanged || labelChanged;
 
-  // Potwierdzenie złotych drugi raz: ekran sprzed zapisu, który je przyjął
-  // (odpowiedź nie doszła, telefon przerwał żądanie po 15 s, druga karta).
-  // Kategoria z takiego ekranu jest sprzed przeliczenia od złotych, więc zapis
-  // cofnąłby ją, a `learnFromCorrection` nadpisałby nią regułę firmy.
-  if (
-    updates.confirmPlnAmounts === true &&
-    categoryChanged &&
-    !isKsefExpense &&
-    ocrPlnConfirmed(existing.ocr_extracted_data)
-  ) {
-    return refuse(
-      'conflict',
-      'Ten wydatek zapisał się już z kwotami w złotych i ma teraz inną kategorię niż na Twoim ekranie. Otwórz go jeszcze raz i sprawdź kategorię.',
-    );
-  }
-
   const patch = buildExpenseUpdatePatch(updates, categoryChanged);
   if (excludedWithoutCurrencyReview || missingKsefFxRate) patch.is_reviewed = false;
 
@@ -383,11 +390,8 @@ export async function reviewExpense(
       // OCR obiecują: „wejdzie z kwotą w złotych”), chyba że klient świadomie
       // odznaczył KPiR. Ślad potwierdzenia dochodzi obok oryginału z dokumentu.
       patch.is_deductible = updates.is_deductible ?? true;
-      patch.ocr_extracted_data = withPlnConfirmation(
-        existing.ocr_extracted_data,
-        userId,
-        new Date().toISOString(),
-      );
+      const confirmedAt = new Date().toISOString();
+      let categoryBefore: PlnConfirmationCategoryBefore | undefined;
       // Kategorię od automatu job liczył bez kwoty w złotych (#816), więc
       // liczymy ją od nowa od złotych, które idą do KPiR. Kategoria wybrana
       // przez klienta (w tym zapisie albo wcześniej) zostaje bez zmian.
@@ -405,8 +409,22 @@ export async function reviewExpense(
           // KPiR z nową kategorią i zostaje „do opisania”, jak każdy koszt
           // OCR z kategorią od automatu (decyzja z 20.11.2026).
           patch.is_reviewed = false;
+          // Kolumna KPiR zmieniła się bez wyboru klienta: przy koszcie zostaje,
+          // jaka była (ten sam zapis co kwoty, więc nie rozjedzie się z nimi).
+          categoryBefore = {
+            kpir_column: existing.kpir_column,
+            category_label: existing.category_label,
+            categorization_method: existing.categorization_method,
+            categorization_confidence: existing.categorization_confidence,
+          };
         }
       }
+      patch.ocr_extracted_data = withPlnConfirmation(
+        existing.ocr_extracted_data,
+        userId,
+        confirmedAt,
+        categoryBefore,
+      );
     } else {
       // Zapis poza KPiR bez potwierdzenia: kwoty dalej w walucie, koszt
       // zostaje „do opisania” (jak koszt KSeF bez potwierdzonego kursu).

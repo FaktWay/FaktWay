@@ -18,7 +18,14 @@ import { Constants } from '@/types/database';
  * klasyfikator daje dla kwoty w złotych z wiersza (tej, która idzie do KPiR),
  * chyba że kategorię wybrał klient. Gdy przeliczona kategoria jest inna niż
  * ta, którą klient widział, koszt zostaje „do opisania” (decyzja Igora
- * z 20.11.2026), jak każdy koszt OCR z kategorią od automatu.
+ * z 20.11.2026), jak każdy koszt OCR z kategorią od automatu. Ślad
+ * potwierdzenia przy koszcie ma wtedy kategorię sprzed przeliczenia.
+ *
+ * Drugi niezmiennik: złote potwierdza się raz. Żądanie z `confirmPlnAmounts`
+ * (tak albo nie) przy koszcie, który ma już potwierdzone złote, przyszło z
+ * ekranu otwartego przed tamtym zapisem (odpowiedź nie doszła, druga karta,
+ * drugi telefon). Jego kwoty, KPiR i kategoria są sprzed zapisu, więc serwer
+ * odmawia (409 w telefonie) i niczego nie zapisuje.
  *
  * Prawdziwa ścieżka: akcja strony `reviewExpenseAction` i trasa telefonu
  * `reviewExpenseFromMobile` → `reviewExpense` → prawdziwy `categorizeExpense`
@@ -341,7 +348,17 @@ describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w 
     expect(zapis().ocr_extracted_data).toMatchObject({
       currency: 'AED',
       gross_amount: 100,
-      pln_confirmation: { confirmed_by: USER, confirmed_at: expect.any(String) },
+      pln_confirmation: {
+        confirmed_by: USER,
+        confirmed_at: expect.any(String),
+        // Automat zmienił kategorię w zapisie klienta: przy koszcie zostaje, jaka była.
+        category_before: {
+          kpir_column: 'col_13',
+          category_label: 'Pozostałe wydatki',
+          categorization_method: 'manual',
+          categorization_confidence: 0.3,
+        },
+      },
     });
     expect(uzyciaReguly()).toHaveLength(1);
     // Przeliczenie to nie poprawka klienta: bez nauki reguły i bez modelu.
@@ -430,6 +447,8 @@ describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w 
     expect(result).toEqual({ success: true });
     expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
     expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
+    expect((zapis().ocr_extracted_data as { pln_confirmation: object }).pln_confirmation).not.toHaveProperty('category_before');
     expect(db.ai).not.toHaveBeenCalled();
   });
 
@@ -492,7 +511,23 @@ describe('kategorii wybranej przez klienta przeliczenie nie rusza', () => {
   });
 });
 
-describe('ten sam zapis drugi raz z ekranu sprzed zapisu (odpowiedź nie doszła)', () => {
+describe('zapis z ekranu otwartego przed potwierdzeniem złotych (odpowiedź nie doszła, druga karta, drugi telefon)', () => {
+  /** Zdanie odmowy: co się stało i co zrobić (protokół naprawy, punkt 4). */
+  const ODMOWA = 'Ten wydatek zapisał się już z kwotami w złotych. Otwórz go jeszcze raz: zobaczysz zapisane kwoty i kategorię.';
+
+  /** Koszt po pierwszym zapisie: w KPiR w złotych, kategoria z reguły, do opisania. */
+  const poPierwszymZapisie = {
+    ...plnAmounts,
+    kpir_column: 'col_10',
+    category_label: 'Towary handlowe',
+    categorization_method: 'learned',
+    is_deductible: true,
+    is_reviewed: false,
+  };
+
+  /** Formularz sprzed zapisu, na którym klient nie zaznaczył złotych: kwoty z odczytu (AED). */
+  const kwotyWAed = { net_amount: 95.24, vat_amount: 4.76, gross_amount: 100 };
+
   beforeEach(() => {
     db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
   });
@@ -505,15 +540,9 @@ describe('ten sam zapis drugi raz z ekranu sprzed zapisu (odpowiedź nie doszła
     // Zapis cofnąłby kategorię, a `learnFromCorrection` nadpisałby regułę firmy „Pozostałymi wydatkami”.
     const result = await zaakceptuj(zatwierdzenie());
 
-    expect(result).toEqual({ success: false, error: expect.stringContaining('Otwórz go jeszcze raz') });
+    expect(result).toEqual({ success: false, error: ODMOWA });
     expect(db.writes).toEqual([]);
-    expect(wiersz()).toMatchObject({
-      kpir_column: 'col_10',
-      category_label: 'Towary handlowe',
-      categorization_method: 'learned',
-      is_deductible: true,
-      is_reviewed: false,
-    });
+    expect(wiersz()).toMatchObject(poPierwszymZapisie);
   });
 
   it('telefon przerwał żądanie po 15 s, klient zapisuje jeszcze raz: 409 ze zdaniem z serwera', async () => {
@@ -523,25 +552,64 @@ describe('ten sam zapis drugi raz z ekranu sprzed zapisu (odpowiedź nie doszła
     const response = await zTelefonu();
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: { code: 'expense_invalid', message: expect.stringContaining('inną kategorię niż na Twoim ekranie') },
-    });
+    expect(await response.json()).toEqual({ error: { code: 'expense_invalid', message: ODMOWA } });
     expect(db.writes).toEqual([]);
-    expect(wiersz()).toMatchObject({ kpir_column: 'col_10', category_label: 'Towary handlowe', is_reviewed: false });
+    expect(wiersz()).toMatchObject(poPierwszymZapisie);
   });
 
-  it('ponowienie bez zmiany kategorii przechodzi jak dotąd', async () => {
-    // Przeliczenie dało tę samą kategorię (bez reguły, budżet AI wyczerpany): nie ma czego cofać.
+  it('ponowienie z tą samą kategorią też odmowa: kwoty, KPiR i notatka z ekranu są sprzed zapisu', async () => {
+    // Przeliczenie dało tę samą kategorię (bez reguły, budżet AI wyczerpany), więc
+    // kategoria nie odróżnia ekranu sprzed zapisu. Odróżnia go potwierdzenie złotych.
     db.tables.categorization_rules = [];
     db.budget.mockResolvedValue({ allowed: false });
     expect(await zaakceptuj(zatwierdzenie())).toEqual({ success: true });
     db.writes.length = 0;
 
-    const result = await zaakceptuj(zatwierdzenie());
+    const result = await zaakceptuj(zatwierdzenie({ gross_amount: 110, notes: 'z drugiej karty' }));
+
+    expect(result).toEqual({ success: false, error: ODMOWA });
+    expect(db.writes).toEqual([]);
+    expect(wiersz()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+  });
+
+  it('strona, druga karta bez zaznaczonych złotych: odmowa, kwoty w walucie nie wchodzą do KPiR jako złote', async () => {
+    expect(await zaakceptuj(zatwierdzenie())).toEqual({ success: true });
+    db.writes.length = 0;
+
+    // Bez odmowy: 100 AED zapisane jako 100 zł w KPiR, koszt „opisany”, kategoria
+    // cofnięta i reguła firmy nadpisana „Pozostałymi wydatkami”.
+    const result = await zaakceptuj(zatwierdzenie({ ...kwotyWAed, confirmPlnAmounts: false }));
+
+    expect(result).toEqual({ success: false, error: ODMOWA });
+    expect(db.writes).toEqual([]);
+    expect(naukaReguly()).toEqual([]);
+    expect(wiersz()).toMatchObject(poPierwszymZapisie);
+  });
+
+  it('telefon sprzed zapisu, zapis poza KPiR bez złotych: 409, koszt zostaje w KPiR w złotych', async () => {
+    expect((await zTelefonu()).status).toBe(200);
+    db.writes.length = 0;
+
+    const response = await zTelefonu({ ...zmianyTelefonu, ...kwotyWAed, is_deductible: false, confirmPlnAmounts: false });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: { code: 'expense_invalid', message: ODMOWA } });
+    expect(db.writes).toEqual([]);
+    expect(wiersz()).toMatchObject(poPierwszymZapisie);
+  });
+
+  it('zwykła poprawka po potwierdzeniu (formularz już bez pola złotych): zapis jak dotąd', async () => {
+    expect(await zaakceptuj(zatwierdzenie())).toEqual({ success: true });
+    db.writes.length = 0;
+
+    // Formularz otwarty po zapisie: kwoty w złotych, bez `confirmPlnAmounts`.
+    const result = await zaakceptuj(
+      zatwierdzenie({ kpir_column: 'col_10', category_label: 'Towary handlowe', confirmPlnAmounts: undefined, notes: 'sprawdzone' }),
+    );
 
     expect(result).toEqual({ success: true });
-    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
-    expect(naukaReguly()).toEqual([]);
+    expect(zapis()).toMatchObject({ ...plnAmounts, notes: 'sprawdzone', is_deductible: true, is_reviewed: true });
+    expect(db.ai).not.toHaveBeenCalled();
   });
 });
 
@@ -550,13 +618,51 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
     db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];
   });
 
-  it('zapis poza KPiR bez potwierdzenia złotych: kategoria bez zmian, koszt do opisania (E17b)', async () => {
-    const result = await zaakceptuj(zatwierdzenie({ is_deductible: false, confirmPlnAmounts: undefined }));
+  it.each([false, undefined])(
+    'zapis poza KPiR bez potwierdzenia złotych (confirmPlnAmounts: %s): kategoria bez zmian, koszt do opisania (E17b)',
+    async (confirmPlnAmounts) => {
+      // Oba formularze wysyłają `false`, gdy klient nie zaznaczył złotych: to nie ekran sprzed zapisu.
+      const result = await zaakceptuj(zatwierdzenie({ is_deductible: false, confirmPlnAmounts }));
+
+      expect(result).toEqual({ success: true });
+      expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: false, is_reviewed: false });
+      expect(zapis()).not.toHaveProperty('ocr_extracted_data');
+      expect(uzyciaReguly()).toEqual([]);
+      expect(db.ai).not.toHaveBeenCalled();
+    },
+  );
+
+  it('koszt bez metody kategoryzacji (sprzed kategoryzacji): kategoria bez zmian, bez klasyfikatora', async () => {
+    db.tables.expenses = [ocrAed({ categorization_method: null, categorization_confidence: null })];
+
+    const result = await zaakceptuj(zatwierdzenie());
 
     expect(result).toEqual({ success: true });
-    expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: false, is_reviewed: false });
-    expect(uzyciaReguly()).toEqual([]);
+    expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+    expect(zapis()).not.toHaveProperty('categorization_method');
+    expect(db.reads.filter((t) => t === 'categorization_rules' || t === 'kpir_global_rules')).toEqual([]);
     expect(db.ai).not.toHaveBeenCalled();
+  });
+
+  it('odczyt dokumentu spoza schematu: kategoria bez zmian, koszt w złotych, log bez danych dokumentu', async () => {
+    // Stawka spoza listy schematu odczytu (np. ślad sprzed zmiany formatu).
+    db.tables.expenses = [ocrAed({ ocr_extracted_data: aedTrace({ vat_rate: '7' }) })];
+    const ostrzezenie = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const result = await zaakceptuj(zatwierdzenie());
+
+      expect(result).toEqual({ success: true });
+      expect(zapis()).toMatchObject({ ...plnAmounts, kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true });
+      expect(zapis()).not.toHaveProperty('categorization_method');
+      expect(uzyciaReguly()).toEqual([]);
+      expect(db.ai).not.toHaveBeenCalled();
+      expect(ostrzezenie).toHaveBeenCalledTimes(1);
+      const log = JSON.stringify(ostrzezenie.mock.calls);
+      expect(log).not.toContain(NIP);
+      expect(log).not.toContain('Kontrahent Testowy');
+    } finally {
+      ostrzezenie.mockRestore();
+    }
   });
 
   it('koszt w złotych: zapis bez klasyfikatora', async () => {
@@ -573,22 +679,24 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
     db.tables.categorization_rules = [];
     db.budget.mockRejectedValue(new Error('atrapa: baza budżetu niedostępna'));
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await zaakceptuj(zatwierdzenie());
 
-    const result = await zaakceptuj(zatwierdzenie());
-
-    expect(result).toEqual({ success: true });
-    expect(zapis()).toMatchObject({
-      ...plnAmounts,
-      kpir_column: 'col_13',
-      category_label: 'Pozostałe wydatki',
-      is_deductible: true,
-      is_reviewed: true,
-    });
-    expect(zapis()).not.toHaveProperty('categorization_method');
-    expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
-    // Log bez treści wyjątku (może zawierać dane dokumentu albo odpowiedź bazy).
-    expect(JSON.stringify(error.mock.calls)).not.toContain('atrapa: baza budżetu niedostępna');
-    error.mockRestore();
+      expect(result).toEqual({ success: true });
+      expect(zapis()).toMatchObject({
+        ...plnAmounts,
+        kpir_column: 'col_13',
+        category_label: 'Pozostałe wydatki',
+        is_deductible: true,
+        is_reviewed: true,
+      });
+      expect(zapis()).not.toHaveProperty('categorization_method');
+      expect(zapis().ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER } });
+      // Log bez treści wyjątku (może zawierać dane dokumentu albo odpowiedź bazy).
+      expect(JSON.stringify(error.mock.calls)).not.toContain('atrapa: baza budżetu niedostępna');
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('metoda spoza enumu bazy (globalna reguła NIP) nie psuje zapisu', async () => {

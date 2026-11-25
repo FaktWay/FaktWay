@@ -63,7 +63,7 @@ import { pamiec } from '@/lib/dane/pamiec-plikow';
 import { pobierzFaktury, pobierzSkrzynke, pobierzWydatki } from '@/lib/dane/zapytania';
 import { daneTokenu } from '@/lib/logowanie/token';
 import { supabase, ustawienia } from '@/lib/supabase';
-import { bladFirmyWydatku, czekaNaZlote, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
+import { bladFirmyWydatku, odswiezPoBledzieZatwierdzenia, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { PodmienStan, type Stan, type StanDanych, type WynikWgrania, type WynikZapisu } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
 
@@ -695,7 +695,7 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       return { stan: 'nieznany' };
     },
     odswiezWydatki,
-    zatwierdzKoszt: async (k, f, firmaEkranu) => {
+    zatwierdzKoszt: async (k, f, firmaEkranu, waluta) => {
       const firma = dane.firmaId;
       if (!firma) return { ok: false, komunikat: 'Wybierz firmę w Więcej i spróbuj ponownie.' };
       const zlaFirma = bladFirmyWydatku(firmaEkranu, firma);
@@ -704,13 +704,20 @@ function DaneZBazy({ children }: { children: ReactNode }) {
         wydatekNaStronie(k.id);
         return { ok: false, komunikat: 'Wydatek z KSeF opiszesz na faktway.pl.' };
       }
-      const waluta = czekaNaZlote(k);
+      // Waluta z ekranu (z chwili otwarcia, jak pola), nie z `k`: lista
+      // odświeżona w tle może mieć już koszt w złotych, a pola są sprzed tego
+      // zapisu. Potwierdzenie złotych w treści pozwala serwerowi to rozpoznać.
       const w = await zapytajApi<ZatwierdzenieWydatkuOdpowiedz>(`wydatki/${encodeURIComponent(k.id)}/zatwierdzenie`, {
         metoda: 'POST',
         firma,
         cialo: { zmiany: zmianyWydatku(f, waluta) },
       });
-      if (!w.ok) return bladZapisu(w.blad);
+      if (!w.ok) {
+        // Koszt na serwerze mógł się zmienić (409, brak odpowiedzi, 5xx): lista
+        // od nowa, żeby ponownie otwarty ekran miał zapisany stan.
+        if (odswiezPoBledzieZatwierdzenia(w.blad)) void odswiezWydatki();
+        return bladZapisu(w.blad);
+      }
       // Od razu na liście (bez kropki „do opisania”), potem lista z bazy w tle.
       const { opisany, wKpir } = w.dane.wydatek;
       setDane((d) => ({
