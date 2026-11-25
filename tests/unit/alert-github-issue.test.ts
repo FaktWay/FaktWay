@@ -465,7 +465,8 @@ describe('issue z alarmu: brak danych osobowych (lista dozwolonych pól)', () =>
       'utf8',
     );
     const types = [...source.matchAll(/captureAndReturn\('([a-z0-9_]+)'\)/g)].map((m) => m[1]!);
-    expect(types.length).toBeGreaterThanOrEqual(21);
+    // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
+    expect(types.length).toBeGreaterThanOrEqual(22);
     for (const type of types) expect(Object.keys(CRITICAL_ISSUE_CODES)).toContain(type);
     for (const description of Object.values(CRITICAL_ISSUE_CODES)) {
       expect(description).not.toMatch(/\d{10}|@/);

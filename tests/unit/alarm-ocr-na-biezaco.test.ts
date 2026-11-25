@@ -193,8 +193,10 @@ const engine = {
   permission: '',
   /** 404: model niedostępny (np. zły `ANTHROPIC_OCR_MODEL`). */
   modelGone: '',
-  /** 429 z `enforced_spend_limit_reached`: miesięczny limit wydatków. */
+  /** 429 z `enforced_spend_limit_reached`: miesięczny limit wydatków (kształt z dokumentu błędów API). */
   spendCap: '',
+  /** 400 z „specified API usage limits”: limit wydatków bez `details` (kształt sprzed dokumentu, założenie). */
+  usageLimits: '',
   /** Zwykłe 429 po ponowieniach: mija samo. */
   rateLimited: '',
   /** 529 po ponowieniach: mija samo. */
@@ -208,6 +210,7 @@ const engine = {
 
 const accountMessages = () => [
   engine.missingKey, engine.auth, engine.billing, engine.credits, engine.permission, engine.modelGone, engine.spendCap,
+  engine.usageLimits,
 ];
 const documentMessages = () => [engine.noText, engine.invalidJson, engine.schema, IMAGE_TOO_LARGE_MESSAGE];
 const transientMessages = () => [engine.overloaded, engine.rateLimited, engine.badPdf];
@@ -219,68 +222,78 @@ beforeAll(async () => {
   const transport = vi.fn<(input: unknown, init?: unknown) => Promise<Response>>();
   vi.stubGlobal('fetch', transport);
   vi.stubEnv('E2E_MOCK_ANTHROPIC', '');
-  const { extractInvoiceFromImage } = await import('@/lib/ocr/engine');
+  try {
+    const { extractInvoiceFromImage } = await import('@/lib/ocr/engine');
 
-  const read = async (): Promise<string> => {
-    const result = await extractInvoiceFromImage(Buffer.from('%PDF-1.4 atrapa').toString('base64'), 'application/pdf');
-    if (result.success || !result.error) throw new Error('silnik OCR miał zwrócić porażkę');
-    return result.error;
-  };
-  // `x-should-retry: false`: bez czekania na ponowienie, które i tak dałoby ten sam komunikat.
-  const apiError = (status: number, error: Record<string, unknown>) =>
-    transport.mockResolvedValueOnce(new Response(
-      JSON.stringify({ type: 'error', error, request_id: 'req_atrapa' }),
-      { status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } },
-    ));
-  const modelReply = (content: Array<{ type: 'text'; text: string }>) =>
-    transport.mockResolvedValueOnce(new Response(
-      JSON.stringify({
-        id: 'msg_atrapa', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6', content,
-        stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 40 },
-      }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    ));
+    const read = async (): Promise<string> => {
+      const result = await extractInvoiceFromImage(Buffer.from('%PDF-1.4 atrapa').toString('base64'), 'application/pdf');
+      if (result.success || !result.error) throw new Error('silnik OCR miał zwrócić porażkę');
+      return result.error;
+    };
+    // `x-should-retry: false`: bez czekania na ponowienie, które i tak dałoby ten sam komunikat.
+    const apiError = (status: number, error: Record<string, unknown>) =>
+      transport.mockResolvedValueOnce(new Response(
+        JSON.stringify({ type: 'error', error, request_id: 'req_atrapa' }),
+        { status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } },
+      ));
+    const modelReply = (content: Array<{ type: 'text'; text: string }>) =>
+      transport.mockResolvedValueOnce(new Response(
+        JSON.stringify({
+          id: 'msg_atrapa', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6', content,
+          stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 40 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ));
 
-  vi.stubEnv('ANTHROPIC_API_KEY', '');
-  engine.missingKey = await read();
-  vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-atrapa');
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    engine.missingKey = await read();
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-atrapa');
 
-  apiError(401, { type: 'authentication_error', message: 'invalid x-api-key' });
-  engine.auth = await read();
-  apiError(402, { type: 'billing_error', message: 'There is an issue with your billing information.' });
-  engine.billing = await read();
-  apiError(400, {
-    type: 'invalid_request_error',
-    message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.',
-  });
-  engine.credits = await read();
-  apiError(403, { type: 'permission_error', message: 'Your API key does not have permission to use the specified resource.' });
-  engine.permission = await read();
-  apiError(404, { type: 'not_found_error', message: 'model: claude-sonnet-4-6' });
-  engine.modelGone = await read();
-  apiError(429, {
-    type: 'rate_limit_error',
-    message: 'You have reached your specified API usage limits.',
-    details: { error_code: 'enforced_spend_limit_reached' },
-  });
-  engine.spendCap = await read();
-  apiError(429, { type: 'rate_limit_error', message: 'Number of request tokens has exceeded your per-minute rate limit.' });
-  engine.rateLimited = await read();
-  apiError(529, { type: 'overloaded_error', message: 'Overloaded' });
-  engine.overloaded = await read();
-  apiError(400, { type: 'invalid_request_error', message: 'The PDF specified was not valid.' });
-  engine.badPdf = await read();
+    apiError(401, { type: 'authentication_error', message: 'invalid x-api-key' });
+    engine.auth = await read();
+    apiError(402, { type: 'billing_error', message: 'There is an issue with your billing information.' });
+    engine.billing = await read();
+    apiError(400, {
+      type: 'invalid_request_error',
+      message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.',
+    });
+    engine.credits = await read();
+    apiError(403, { type: 'permission_error', message: 'Your API key does not have permission to use the specified resource.' });
+    engine.permission = await read();
+    apiError(404, { type: 'not_found_error', message: 'model: claude-sonnet-4-6' });
+    engine.modelGone = await read();
+    // Dokument błędów API: 429 z `error.details.error_code`; treści komunikatu nie podaje.
+    apiError(429, {
+      type: 'rate_limit_error',
+      message: 'You have reached your specified API usage limits.',
+      details: { error_code: 'enforced_spend_limit_reached' },
+    });
+    engine.spendCap = await read();
+    // Ten sam limit jako 400 z samym tekstem, bez `details`: dokument tego wariantu nie opisuje.
+    apiError(400, {
+      type: 'invalid_request_error',
+      message: 'You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.',
+    });
+    engine.usageLimits = await read();
+    apiError(429, { type: 'rate_limit_error', message: 'Number of request tokens has exceeded your per-minute rate limit.' });
+    engine.rateLimited = await read();
+    apiError(529, { type: 'overloaded_error', message: 'Overloaded' });
+    engine.overloaded = await read();
+    apiError(400, { type: 'invalid_request_error', message: 'The PDF specified was not valid.' });
+    engine.badPdf = await read();
 
-  modelReply([{ type: 'text', text: RECEIPT_TEXT }]);
-  engine.invalidJson = await read();
-  modelReply([{ type: 'text', text: '{"seller_name":null,"document_number":null}' }]);
-  engine.schema = await read();
-  modelReply([]);
-  engine.noText = await read();
+    modelReply([{ type: 'text', text: RECEIPT_TEXT }]);
+    engine.invalidJson = await read();
+    modelReply([{ type: 'text', text: '{"seller_name":null,"document_number":null}' }]);
+    engine.schema = await read();
+    modelReply([]);
+    engine.noText = await read();
 
-  expect(transport).toHaveBeenCalledTimes(12);
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+    expect(transport).toHaveBeenCalledTimes(13);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
 
 const failed = (message: string, minutesAgo: number, tenant = 't1'): Row => ({
@@ -333,6 +346,8 @@ describe('alarm OCR na bieżąco: wzorce na komunikatach z prawdziwego silnika',
     expect(engine.missingKey).toBe('ANTHROPIC_API_KEY missing');
     expect(engine.auth).toMatch(/^401 \{/);
     expect(engine.spendCap).toContain('enforced_spend_limit_reached');
+    expect(engine.usageLimits).toMatch(/^400 \{.*specified API usage limits/);
+    expect(engine.usageLimits).not.toContain('enforced_spend_limit_reached');
     for (const message of accountMessages()) {
       expect(matchesAny(OCR_PROVIDER_ACCOUNT_ERROR_PATTERNS, message), message).toBe(true);
       expect(matchesAny(OCR_DOCUMENT_ERROR_PATTERNS, message), message).toBe(false);
@@ -357,12 +372,17 @@ describe('alarm OCR na bieżąco: wzorce na komunikatach z prawdziwego silnika',
 
 describe('alarm OCR na bieżąco: zawieszony dostawca', () => {
   it('3 porażki z limitem czasu w godzinie dają alarm, nawet gdy udanych odczytów jest więcej', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://faktway.test');
     ocrJobs([...times(3, (i) => failed(TIMEOUT, 5 + i * 4)), ...times(10, (i) => completed(2 + i))]);
 
     await expect(checkOcrFailures()).resolves.toEqual({ type: 'ocr_failures', fired: true });
 
     expect(mocks.alertCritical.mock.calls[0]![0]).toBe('OCR: seria nieudanych odczytów');
     expect(alertFields()).toEqual(fields(3, 3, 0, 10));
+    // Panel systemu jak w pozostałych alarmach jobów (porażek z `mark-failed` w nim nie ma: runbook).
+    expect(mocks.alertCritical.mock.calls[0]![2]).toMatchObject({
+      link: { label: 'Otwórz /admin/system', url: 'https://faktway.test/admin/system' },
+    });
     // Deduplikacja jak w innych alarmach: znacznik dopiero po wysłaniu, 30 min.
     expect(mocks.cacheSet).toHaveBeenCalledWith('alerts:critical:lastsent:ocr_failures', expect.any(String), 30 * 60);
   });
@@ -508,15 +528,18 @@ describe('alarm OCR na bieżąco: okno i koszt zapytań', () => {
 describe('alarm OCR na bieżąco: błędy i deduplikacja', () => {
   it('błąd zapytania nie udaje zera: kontrola rzuca, alarm nie idzie', async () => {
     ocrJobs(times(5, (i) => failed(engine.auth, 1 + i)));
-    // postgrest-js przy `head: true`: pusty komunikat bez kodu, przyczyna tylko w statusie.
+    // Kształty z postgrest-js przy `head: true`: błąd HTTP bez treści to pusty
+    // komunikat bez kodu (kod Postgresa, np. 57014, tu nie dochodzi), a błąd
+    // sieci albo limit czasu klienta to status 0 z komunikatem klienta.
     db.failWhen = () => true;
     db.failure = { status: 503, error: { message: '' } };
-    await expect(checkOcrFailures()).rejects.toThrow(/HTTP 503/);
+    await expect(checkOcrFailures()).rejects.toThrow('Licznik OCR failed bez danych (HTTP 503)');
 
-    db.failure = { status: 500, error: { message: 'canceling statement due to statement timeout', code: '57014' } };
-    await expect(checkOcrFailures()).rejects.toThrow(/57014/);
+    db.failure = { status: 0, error: { message: 'TypeError: fetch failed', code: '' } };
+    await expect(checkOcrFailures()).rejects.toThrow('Licznik OCR failed bez danych (HTTP 0: TypeError: fetch failed)');
 
     // Pierwsze zapytanie w porządku, padł jeden z kolejnych liczników.
+    db.failure = { status: 500, error: { message: '' } };
     for (const failing of [
       (query: { filters: string[] }) => query.filters.includes('status=eq.completed'),
       (query: { filters: string[] }) => query.filters.some((f) => f.startsWith('error_message=ilike.')),
@@ -558,7 +581,31 @@ describe('alarm OCR na bieżąco: w monitorze co 5 minut', () => {
     expect(step.run).toHaveBeenCalledWith('check-ocr-failures', expect.any(Function));
     expect(result.details).toContainEqual({ type: 'ocr_failures', fired: true });
     expect(result).toMatchObject({ checked: 22, fired: 1 });
-    expect(mocks.alertCritical).toHaveBeenCalledWith('OCR: seria nieudanych odczytów', expect.any(String), expect.anything());
+    // Pozostałe kontrole na atrapie bazy kończą się bez błędu, więc nic nie zasłania wyniku OCR.
+    expect(result.details.filter((d) => d.reason === 'check-error')).toEqual([]);
+    expect(mocks.alertCritical).toHaveBeenCalledWith('OCR: seria nieudanych odczytów', expect.any(String), expect.objectContaining({
+      fields: fields(5, 0, 5, 1),
+      link: expect.objectContaining({ url: expect.stringMatching(/\/admin\/system$/) }),
+    }));
     expect(mocks.reportCriticalIssues).toHaveBeenCalledWith([{ code: 'ocr_failures', source: 'cron.critical-alerts-monitor' }]);
+  });
+
+  it('błąd bazy w kontroli OCR to check-error z kodem alarmu w Sentry, a monitor liczy dalej', async () => {
+    ocrJobs(times(5, (i) => failed(engine.auth, 1 + i)));
+    db.failWhen = (query) => query.table === 'ocr_jobs';
+    const step = { run: vi.fn(async (_name: string, fn: () => Promise<unknown>) => fn()) } as unknown as JobContext['step'];
+
+    const result = await runCriticalAlertsMonitor({ step } as JobContext);
+
+    expect(result).toMatchObject({ checked: 22, fired: 0 });
+    expect(result.details.filter((d) => d.reason === 'check-error')).toEqual([
+      { type: 'ocr_failures', fired: false, reason: 'check-error' },
+    ]);
+    expect(mocks.captureException).toHaveBeenCalledOnce();
+    const [error, context] = mocks.captureException.mock.calls[0]!;
+    expect(error).toEqual(new Error('Licznik OCR failed bez danych (HTTP 500)'));
+    expect(context).toEqual({ tags: { area: 'observability.critical-alerts', alertType: 'ocr_failures' } });
+    expect(mocks.alertCritical).not.toHaveBeenCalled();
+    expect(mocks.reportCriticalIssues).not.toHaveBeenCalled();
   });
 });

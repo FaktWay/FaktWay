@@ -1184,15 +1184,18 @@ export async function checkKsefHistoryRateLimited(): Promise<AlertCheckResult> {
 const OCR_ALARM_WINDOW_MS = 60 * 60 * 1000;
 /**
  * Tyle limitów czasu w oknie to zawieszony dostawca modelu albo magazyn
- * plików (gniazdo bez ruchu), nie jeden duży plik.
+ * plików, który stanął w trakcie przesyłania (gniazdo bez ruchu), nie jeden
+ * duży plik. Magazyn, który w ogóle nie odpowiada (`StorageTimeoutError`,
+ * bez „timed out” w treści), liczy się tylko do zwykłych porażek.
  */
 const OCR_TIMEOUT_ALARM_MIN = 3;
 /**
  * Pozostałe porażki niezależne od dokumentu (529 i 5xx po ponowieniu, 429,
  * błąd magazynu plików albo bazy): jedna czy dwie bywają przejściowe, stąd
  * próg 5. Do tego porażek musi być więcej niż udanych odczytów, żeby zwykły
- * odsetek porażek w ruchliwej godzinie milczał. Jedno zdjęcie to jeden
- * wiersz (`accept-upload.ts`; ponowienie joba zmienia ten sam), a porażki
+ * odsetek porażek w ruchliwej godzinie milczał. Jedno wgranie to jeden
+ * wiersz (`accept-upload.ts`): ponowienie joba i powtórka z telefonu z tym
+ * samym kluczem zmieniają ten sam, a ponowne wgranie zakłada nowy. Porażki
  * zależne od dokumentu do licznika nie wchodzą.
  */
 const OCR_FAILURE_ALARM_MIN = 5;
@@ -1231,9 +1234,13 @@ export const OCR_DOCUMENT_ERROR_PATTERNS = [
  * w JSON>”: 401 zły albo odwołany klucz, 402 płatności, 403 brak uprawnień,
  * 404 model niedostępny (także zły `ANTHROPIC_OCR_MODEL`), 400 z „credit
  * balance” brak środków, 429 z `enforced_spend_limit_reached` miesięczny limit
- * wydatków (zwykłe 429 mija samo i liczy się do porażek). Do tego brak klucza
- * w zmiennych (`getAnthropic`). Wzorce idą do `or` PostgREST, więc bez znaków
- * `,.:()` (jego składnia) i bez `_` (w ILIKE dowolny znak).
+ * wydatków (dokument błędów API: `error.details.error_code`; zwykłe 429 mija
+ * samo i liczy się do porażek). Dokument nie podaje treści komunikatu ani nie
+ * opisuje limitu ustawionego przez organizację, więc limit wydatków łapie też
+ * sam tekst „specified API usage limits”, bez względu na status (wcześniej API
+ * oddawało go jako 400). Do tego brak klucza w zmiennych (`getAnthropic`).
+ * Wzorce idą do `or` PostgREST, więc bez znaków `,.:()` (jego składnia) i bez
+ * `_` (w ILIKE dowolny znak).
  */
 export const OCR_PROVIDER_ACCOUNT_ERROR_PATTERNS = [
   '401 %',
@@ -1242,24 +1249,28 @@ export const OCR_PROVIDER_ACCOUNT_ERROR_PATTERNS = [
   '404 %',
   '400 %credit balance%',
   '429 %enforced%spend%limit%reached%',
+  '%specified API usage limits%',
   'ANTHROPIC%API%KEY missing',
 ] as const;
 
 interface OcrCountResponse {
   count: number | null;
-  error: { code?: string } | null;
+  error: { message?: string } | null;
   status: number;
 }
 
 /**
  * Błąd albo brak liczby to nie zero: kontrola rzuca, a `captureAndReturn`
- * zgłasza to do Sentry. postgrest-js przy `head: true` daje przy błędzie pusty
- * komunikat bez kodu, więc przyczynę niesie status HTTP.
+ * zgłasza to do Sentry. Przy `head: true` odpowiedź nie ma treści, więc
+ * postgrest-js przy błędzie HTTP daje pusty komunikat bez kodu (kod Postgresa,
+ * np. 57014, widać tylko w logu PostgREST), a 404 zamienia w 204 bez liczby.
+ * Niepusty komunikat pochodzi więc tylko od klienta (status 0: błąd sieci albo
+ * limit czasu z `lib/supabase/fetch-timeout.ts`), nigdy z wierszy.
  */
 function ocrCount(metric: string, res: OcrCountResponse): number {
   if (res.error || !Number.isInteger(res.count)) {
-    const code = res.error?.code ? ', ' + res.error.code : '';
-    throw new Error('Licznik OCR ' + metric + ' bez danych (HTTP ' + res.status + code + ')');
+    const cause = res.error?.message ? ': ' + res.error.message.slice(0, 200) : '';
+    throw new Error('Licznik OCR ' + metric + ' bez danych (HTTP ' + res.status + cause + ')');
   }
   return res.count as number;
 }
@@ -1268,6 +1279,11 @@ function ocrCount(metric: string, res: OcrCountResponse): number {
  * Seria nieudanych odczytów OCR. `inngest_failures` jej nie widzi, bo job po
  * `mark-failed` kończy się sukcesem. Same liczby: `error_message` (bywa w nim
  * treść paragonu) służy tylko filtrom w bazie i nie trafia do alarmu.
+ * Liczniki zakładają niepusty `error_message` przy statusie `failed` (dają go
+ * oba zapisy porażki w `process-ocr.ts`): NULL nie spełnia `NOT ILIKE`, więc
+ * taki wiersz wypadłby z liczników. Zadań porzuconych przez pg-boss (wiersz
+ * zostaje w `processing`, bez `completed_at`) kontrola nie widzi; pilnuje ich
+ * heartbeat (`lib/jobs/jobs-health.ts`).
  */
 export async function checkOcrFailures(): Promise<AlertCheckResult> {
   const type = 'ocr_failures';
