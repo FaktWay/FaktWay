@@ -590,6 +590,11 @@ const OWNER_AFTER_ACCOUNTANT: Member[] = [
   { role: 'accountant', status: 'active' },
   { role: 'owner', status: 'active' },
 ];
+/** Firma bez aktywnego właściciela: autorem kosztu jest aktywny członek (drugi odczyt). */
+const NO_ACTIVE_OWNER: Member[] = [
+  { role: 'owner', status: 'revoked' },
+  { role: 'accountant', status: 'active' },
+];
 
 beforeEach(() => {
   m.r2.clear();
@@ -674,16 +679,53 @@ describe('skrzynka: błąd odczytu członków firmy to nie firma bez użytkownik
     expect(first.message).toMatch(/nie można odczytać właściciela firmy do kosztu faktury \S+ \(bez kodu: TimeoutError: /);
   });
 
-  it('wiersz członkostwa bez user_id (odpowiedź spoza umowy): krok pada do ponowienia, kosztu nie ma', async () => {
-    const { tables } = scenario(OWNER_AFTER_ACCOUNTANT);
-    const srv = server(tables);
-    m.client = srv.client;
-    srv.intercept = (site) => (site === 'czlonek-wlasciciel' ? Response.json([{ user_id: null }]) : null);
+  /**
+   * Odpowiedzi spoza umowy PostgREST w odczytach członków, bez `error`: wiersz
+   * bez poprawnego `user_id` i obiekt zamiast listy. `expenses.created_by`
+   * dopuszcza NULL (00113), więc runner jest jedyną ochroną przed kosztem bez
+   * autora albo z autorem z drugiego odczytu: każda z nich pada do ponowienia.
+   * Członek z poprawnym `user_id` w obu firmach to `membership[1]`.
+   */
+  const OUTSIDE_CONTRACT = [
+    ['wiersz z user_id null', () => [{ user_id: null }]],
+    ['wiersz bez kolumny user_id', () => [{}]],
+    ['wiersz z pustym user_id', () => [{ user_id: '' }]],
+    ['wiersz z liczbą zamiast user_id', () => [{ user_id: 7 }]],
+    ['null zamiast wiersza', () => [null]],
+  ] as const;
+  const MEMBER_READS = [
+    ['czlonek-wlasciciel', 'właściciela', OWNER_AFTER_ACCOUNTANT],
+    ['czlonek-dowolny', 'aktywnych członków', NO_ACTIVE_OWNER],
+  ] as const;
 
-    const first = await attempt();
-    expect(first.kind).toBe('retry');
-    expect(first.message).toMatch(/nie można odczytać właściciela firmy do kosztu faktury \S+ \(wiersz członkostwa bez user_id\)/);
-    expect(tables.expenses).toEqual([]);
+  describe.each(MEMBER_READS)('odpowiedź spoza umowy w odczycie %s', (site, who, members) => {
+    it.each(OUTSIDE_CONTRACT)('%s: krok pada do ponowienia, kosztu nie ma', async (_name, body) => {
+      const { tables } = scenario(members);
+      const srv = server(tables);
+      m.client = srv.client;
+      srv.intercept = (s) => (s === site ? Response.json(body()) : null);
+
+      const first = await attempt();
+      expect(first.kind).toBe('retry');
+      expect(first.message).toContain(`nie można odczytać ${who} firmy do kosztu faktury ${INVOICE} (wiersz członkostwa bez user_id)`);
+      expect(tables.expenses).toEqual([]);
+      expect(srv.notifications).toEqual([]);
+      expect(pending(tables)).toBe(true);
+    });
+
+    it('obiekt zamiast listy, z poprawnym user_id: krok pada do ponowienia, kosztu nie ma', async () => {
+      const { tables, membership } = scenario(members);
+      const srv = server(tables);
+      m.client = srv.client;
+      srv.intercept = (s) => (s === site ? Response.json({ user_id: membership[1]!.user_id }) : null);
+
+      const first = await attempt();
+      expect(first.kind).toBe('retry');
+      expect(first.message).toContain(
+        `nie można odczytać ${who} firmy do kosztu faktury ${INVOICE} (odpowiedź bazy bez listy wierszy i bez błędu)`,
+      );
+      expect(tables.expenses).toEqual([]);
+    });
   });
 
   it('firma bez aktywnego członka (odczyty udane, puste listy): NonRetriableError jak dotąd, kosztu nie ma', async () => {
@@ -799,6 +841,8 @@ describe('skrzynka: błąd odczytu stanu faktury nie gubi warunków płatności 
       m.r2Down = false;
       srv.fault = (site) => (site === 'faktura-stan' ? fault : null);
       await expect(attempt()).resolves.toEqual({ kind: 'ok', message: '' });
+      // Błąd naprawdę trafił w odczyt stanu (inaczej próba szłaby gałęzią zastanego kosztu).
+      expect(srv.faulted.has('faktura-stan')).toBe(true);
       expect(costs(tables)).toHaveLength(1);
       expect(costs(tables)[0]).toMatchObject(TERMS);
       expect(srv.notifications).toHaveLength(1);
@@ -815,13 +859,16 @@ describe('skrzynka: błąd odczytu stanu faktury nie gubi warunków płatności 
     m.r2Down = false;
     srv.fault = (site) => (site === 'faktura-stan' ? 'limit czasu zapytania (57014)' : null);
     await attempt();
+    expect(srv.faulted.has('faktura-stan')).toBe(true);
     expect(costs(tables)[0]).toMatchObject(TERMS);
     const written = structuredClone(costs(tables)[0]!);
 
     // Duplikat zadania, znowu z błędem odczytu stanu, a plik mówi już co innego:
     // pełna droga nie nadpisuje warunków (`payment_terms IS NULL`).
+    srv.faulted.clear();
     m.r2.set(XML_PATH, XML.replace('2026-12-02', '2026-12-09'));
     await expect(attempt()).resolves.toEqual({ kind: 'ok', message: '' });
+    expect(srv.faulted.has('faktura-stan')).toBe(true);
     expect(costs(tables)).toEqual([written]);
     expect(srv.notifications).toHaveLength(1);
   });
@@ -834,12 +881,44 @@ describe('skrzynka: błąd odczytu stanu faktury nie gubi warunków płatności 
     const ctx = context();
 
     await expect(attempt(ctx)).resolves.toEqual({ kind: 'ok', message: '' });
+    expect(srv.faulted.has('faktura-stan')).toBe(true);
     expect(ctx.logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('nie można odczytać stanu faktury'),
       expect.objectContaining({ invoiceId: INVOICE, error: expect.stringMatching(/^42501: /) }),
     );
     expect(costs(tables)).toHaveLength(1);
     expect(costs(tables)[0]).toMatchObject(TERMS);
+    expect(pending(tables)).toBe(false);
+  });
+
+  it('przegrany wyścig o zapis kosztu (23505): warunki płatności z pliku trafiają na koszt dubla przed zgaszeniem znacznika', async () => {
+    const { tables, membership } = scenario(OWNER_AFTER_ACCOUNTANT);
+    const srv = server(tables);
+    m.client = srv.client;
+    // Dubel zadania zapisał koszt tej faktury między odczytem kosztu a zapisem
+    // w tej próbie. Jego odczyt pliku padł, więc koszt nie ma warunków płatności.
+    const RIVAL = uuid(5, 900);
+    let raced = false;
+    srv.intercept = (site) => {
+      if (site !== 'koszt-istniejacy' || raced) return null;
+      raced = true;
+      tables.expenses.push({
+        id: RIVAL,
+        tenant_id: TENANT,
+        source: 'ksef_inbox',
+        ksef_invoice_id: INVOICE,
+        created_by: membership[1]!.user_id,
+        payment_terms: null,
+      });
+      return Response.json([]);
+    };
+
+    await expect(attempt()).resolves.toEqual({ kind: 'ok', message: '' });
+    expect(raced).toBe(true);
+    expect(costs(tables)).toHaveLength(1);
+    expect(costs(tables)[0]).toMatchObject({ id: RIVAL, ...TERMS });
+    // Wpis w dzwonku należy do zadania, które zapisało koszt; ta próba go nie dubluje.
+    expect(srv.notifications).toEqual([]);
     expect(pending(tables)).toBe(false);
   });
 });
