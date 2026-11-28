@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
  * Plan kompletnej aplikacji, krok 1.6 część 2b, zabezpieczenia (00224, D23):
@@ -22,6 +23,8 @@ const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment
   ? createClient(environment.url, environment.serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
   : (null as unknown as SupabaseClient);
+
+let boss: PgBoss;
 
 const ORG = '00223223-0000-4000-8000-00000000000a';
 const OTHER_ORG = '00223223-0000-4000-8000-00000000000b';
@@ -83,15 +86,25 @@ async function usunSesja(client: SupabaseClient, id: string): Promise<{ usuniete
   return { usuniete: data?.length ?? 0, odmowa: error?.message ?? null };
 }
 
+/**
+ * Wyzwalacze 00132 odmawiają DELETE faktury z śladami wysyłki (submitted_to_ksef_at)
+ * także roli service_role, a test „zwykła faktura przyjęta” zostawia taki wiersz.
+ * To baza testowa, więc sprzątamy bezpośrednio pod rolą replica (jak
+ * tests/rls-oryginal-data-nadania.test.ts), nie przez PostgREST.
+ */
 async function sprzataj() {
-  for (const org of [ORG, OTHER_ORG]) {
-    const { error } = await admin.from('invoices').delete().eq('tenant_id', org);
-    if (error) throw new Error(`sprzątanie invoices: ${error.message}`);
-  }
+  await boss.getDb().executeSql(
+    `BEGIN;
+     SET LOCAL session_replication_role = replica;
+     DELETE FROM public.invoices WHERE tenant_id IN ('${ORG}', '${OTHER_ORG}');
+     COMMIT;`,
+  );
 }
 
 describe.skipIf(!hasDatabase)('00224: właściciel usuwa wpis spoza KSeF sesją klienta (D23)', () => {
   beforeAll(async () => {
+    boss = new PgBoss({ connectionString: getRlsTestDatabaseUrl(), schema: 'pgboss', schedule: false, supervise: false });
+    await boss.start();
     for (const who of Object.keys(EMAILS) as Who[]) ids[who] = await userId(EMAILS[who]);
     await sprzataj();
     await admin.from('memberships').delete().in('organization_id', [ORG, OTHER_ORG]);
@@ -120,6 +133,7 @@ describe.skipIf(!hasDatabase)('00224: właściciel usuwa wpis spoza KSeF sesją 
     if (!hasDatabase) return;
     await sprzataj();
     await admin.from('memberships').delete().in('organization_id', [ORG, OTHER_ORG]);
+    await boss.stop({ graceful: false, close: true });
   });
 
   it('właściciel usuwa własny wpis spoza KSeF, pozycje znikają kaskadą', async () => {
