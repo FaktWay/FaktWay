@@ -1,0 +1,85 @@
+/**
+ * Okres VAT sprzedaży w JPK_V7M (C6, decyzja D71-agent z 28.11.2026).
+ *
+ * Do tej pory plik brał sprzedaż po dacie wystawienia, więc sprzedaż z 30.10
+ * z fakturą z 3.11 szła do pliku za listopad. Obowiązek podatkowy powstaje
+ * w dniu dostawy (art. 19a ust. 1 ustawy o VAT), a ewidencję prowadzi się za
+ * okres, w którym powstał (numery przepisów wyjątków: z pamięci, do
+ * potwierdzenia przez księgową przed odwieszeniem eksportu).
+ *
+ * Reguła (jedno źródło dla wyboru faktur w `data-fetcher` i dla generatora):
+ * - zwykła faktura: miesiąc daty sprzedaży (P_6), a bez niej miesiąc
+ *   wystawienia (sprzedaż w dniu wystawienia);
+ * - sprzedaż wcześniejsza niż wystawienie: miesiąc sprzedaży;
+ * - sprzedaż późniejsza niż wystawienie (faktura przed dostawą), metoda
+ *   kasowa (P_16) i data sprzedaży niejasna: ODMOWA, bo okres zależy od
+ *   zapłaty albo wyjątków, których FaktWay tu nie zna;
+ * - faktura do paragonu (art. 109 ust. 3d), zaliczka, rozliczenie, korekta
+ *   i dokumenty z importu bez pełnych danych: miesiąc wystawienia (korekta
+ *   ma własną regułę D35 w generatorze).
+ *
+ * Okres VAT nie zastępuje dat w KPiR (PIT: art. 14 ust. 1c, inna reguła).
+ * Czysta funkcja, bez bazy.
+ */
+
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+
+import { JPK_DOCUMENT_REFUSAL_PREFIX, JpkDocumentNotSupportedError, isPlainReceiptInvoice, type JpkInvoice } from './jpk-fa-generator';
+
+export type PowodOdmowyOkresuVat = 'przed_dostawa' | 'metoda_kasowa' | 'data_niejasna';
+
+export type OkresVatSprzedazy = { okres: string } | { odmowa: PowodOdmowyOkresuVat };
+
+export type OkresVatWejscie = Pick<
+  JpkInvoice,
+  'invoiceType' | 'issueDate' | 'saleDate' | 'annotations' | 'importedSaleDateUnclear' | 'ksefMarkers' | 'importedDocumentType'
+>;
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Miesiąc `YYYY-MM` okresu VAT faktury albo powód odmowy. */
+export function okresVatSprzedazy(inv: OkresVatWejscie): OkresVatSprzedazy {
+  const wystawienie = inv.issueDate.slice(0, 7);
+  // Pozostałe rodzaje dokumentów idą po swoich regułach (FP, zaliczka, ROZ, korekta).
+  if (inv.invoiceType !== 'regular' || inv.importedDocumentType || isPlainReceiptInvoice(inv)) {
+    return { okres: wystawienie };
+  }
+  if (inv.annotations?.cashMethod === true) return { odmowa: 'metoda_kasowa' };
+  if (inv.importedSaleDateUnclear === true) return { odmowa: 'data_niejasna' };
+  const data = inv.saleDate?.trim() ?? '';
+  const sprzedaz = ISO_DAY.test(data) ? data.slice(0, 7) : wystawienie;
+  if (sprzedaz > wystawienie) return { odmowa: 'przed_dostawa' };
+  return { okres: sprzedaz };
+}
+
+/** Czy faktura należy do okresu (miesiące `YYYY-MM` z granic pliku); odmowa też „należy”, bo generator ma ją pokazać. */
+export function nalezyDoOkresuVat(inv: OkresVatWejscie, periodStart: string, periodEnd: string): boolean {
+  const wynik = okresVatSprzedazy(inv);
+  if ('odmowa' in wynik) {
+    // Odmowa wyłącznie wtedy, gdy faktura wpada do pliku choćby datą wystawienia albo sprzedaży.
+    const dni = [inv.issueDate, inv.saleDate ?? inv.issueDate].map((d) => d.slice(0, 7));
+    return dni.some((m) => m >= periodStart.slice(0, 7) && m <= periodEnd.slice(0, 7));
+  }
+  return wynik.okres >= periodStart.slice(0, 7) && wynik.okres <= periodEnd.slice(0, 7);
+}
+
+const WYJSCIE = 'JPK_V7M za ten miesiąc przygotuj z księgową albo, jeśli data sprzedaży na fakturze jest błędna, popraw ją.';
+
+export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
+  constructor(inv: Pick<JpkInvoice, 'invoiceNumber' | 'ksefNumber' | 'issueDate' | 'saleDate'>, readonly powod: PowodOdmowyOkresuVat) {
+    super(inv.invoiceNumber, inv.ksefNumber, 'ma okres VAT, którego FaktWay nie rozstrzyga.');
+    const numer = `${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''}`;
+    const sprzedaz = inv.saleDate ? formatIsoDatePl(inv.saleDate) : formatIsoDatePl(inv.issueDate);
+    const opis: Record<PowodOdmowyOkresuVat, string> = {
+      przed_dostawa:
+        `faktura ${numer} jest z ${formatIsoDatePl(inv.issueDate)}, a sprzedaż z ${sprzedaz}, czyli faktura wystawiona przed dostawą. ` +
+        'Okres zależy wtedy od zapłaty przed dostawą (zaliczka) i od wyjątków, których FaktWay nie zna.',
+      metoda_kasowa:
+        `faktura ${numer} jest rozliczana metodą kasową (P_16). Okres zależy wtedy od daty zapłaty, której FaktWay w tym pliku nie rozstrzyga.`,
+      data_niejasna:
+        `faktura ${numer} ma w KSeF kilka dat sprzedaży albo okres zamiast jednej daty, więc FaktWay nie wie, do którego miesiąca należy.`,
+    };
+    this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} ${opis[powod]} Plik nie powstał, żeby faktura nie trafiła do złego okresu. ${WYJSCIE} (KPiR i CSV z FaktWay działają).`;
+    this.name = 'JpkV7mOkresVatError';
+  }
+}

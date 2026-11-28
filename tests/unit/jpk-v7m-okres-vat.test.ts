@@ -1,0 +1,136 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { MemoryTables } from './helpers/baza-w-pamieci';
+
+const db = vi.hoisted(() => ({ tables: {} as MemoryTables }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient: client } = await import('./helpers/baza-w-pamieci');
+  return { createAdminClient: () => client(db.tables) };
+});
+vi.mock('@/lib/supabase/server', async () => {
+  const { memoryClient: client } = await import('./helpers/baza-w-pamieci');
+  return { createAdminClient: () => client(db.tables) };
+});
+
+import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
+import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from '@/lib/exports/okres-vat';
+
+/**
+ * C6 (plan zero zgubionych faktur; decyzja D71-agent, 28.11.2026): JPK_V7M
+ * wybiera sprzedaż według okresu VAT (data sprzedaży), a nie daty wystawienia.
+ * Czerwony przypadek z planu: sprzedaż 30.10, faktura 3.11 ma być w pliku za
+ * październik. Faktura przed dostawą, metoda kasowa i niejasna data sprzedaży:
+ * odmowa z numerem faktury i wyjściem. Prawdziwa ścieżka: baza w pamięci →
+ * `fetchInvoicesForExport` → `generateJpkV7m`. NIP fikcyjny (AGENTS.md).
+ */
+
+const T = 'firma-a';
+const NIP = '1234567890';
+
+type Row = Record<string, unknown>;
+let n = 0;
+function faktura(numer: string, issue: string, sale: string | null, o: Row = {}): Row {
+  n += 1;
+  return {
+    id: `inv-${String(n).padStart(3, '0')}`, tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test',
+    invoice_kind: 'regular', origin: 'faktway', internal_number: numer, ksef_number: `${NIP}-20261103-0100A0B0C0D${n}-AF`.slice(0, 35),
+    currency: 'PLN', issue_date: issue, sale_date: sale, buyer_data: { name: 'Klient', nip: '5252241585' }, seller_data: {},
+    net_total: 1000, vat_total: 230, gross_total: 1230, fa3_data: null, ...o,
+  };
+}
+function linia(invoiceId: unknown): Row {
+  return { id: `li-${String(invoiceId)}`, invoice_id: invoiceId, tenant_id: T, ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: 1000, net_amount: 1000, vat_rate: '23', vat_amount: 230 };
+}
+function wstaw(...rows: Row[]) {
+  db.tables.invoices = rows;
+  db.tables.invoice_line_items = rows.map((r) => linia(r.id));
+}
+
+async function plik(od: string, doo: string): Promise<string> {
+  const data = await fetchInvoicesForExport({ tenantId: T, periodStart: od, periodEnd: doo, direction: 'issued', okresVat: true });
+  return generateJpkV7m({
+    issuer: { nip: NIP, name: 'Firma testowa', email: 'biuro@example.test', taxOfficeCode: '1433' },
+    periodStart: od, periodEnd: doo, issuedInvoices: data.issuedInvoices, generatedAt: new Date('2026-11-05T10:00:00Z'),
+  });
+}
+const pazdziernik = () => plik('2026-10-01', '2026-10-31');
+const listopad = () => plik('2026-11-01', '2026-11-30');
+const odmowa = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e as Error);
+
+beforeEach(() => {
+  vi.stubEnv('KSEF_ENV', 'test');
+  n = 0;
+  db.tables = { tenants: [{ id: T, nip: NIP, name: 'Firma testowa', address_json: null }], invoices: [], invoice_line_items: [], contractors: [], products: [], expenses: [], xml_documents: [] };
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('C6: okres VAT sprzedaży w JPK_V7M', () => {
+  it('sprzedaż 30.10, faktura 3.11: w pliku za październik z DataSprzedazy, nie w listopadowym', async () => {
+    wstaw(faktura('FV/1/11', '2026-11-03', '2026-10-30'));
+    const paz = await pazdziernik();
+    expect(paz).toContain('FV/1/11');
+    expect(paz).toContain('<DataWystawienia>2026-11-03</DataWystawienia>');
+    expect(paz).toContain('<DataSprzedazy>2026-10-30</DataSprzedazy>');
+    expect(await listopad()).not.toContain('FV/1/11');
+  });
+
+  it('bez daty sprzedaży: okres wystawienia', async () => {
+    wstaw(faktura('FV/2/10', '2026-10-15', null));
+    expect(await pazdziernik()).toContain('FV/2/10');
+    expect(await listopad()).not.toContain('FV/2/10');
+  });
+
+  it('faktura przed dostawą (sprzedaż 5.11, faktura 28.10): odmowa z numerem i wyjściem, w obu miesiącach', async () => {
+    wstaw(faktura('FV/3/10', '2026-10-28', '2026-11-05'));
+    for (const p of [pazdziernik(), listopad()]) {
+      const e = await odmowa(p);
+      expect(e).toBeInstanceOf(JpkV7mOkresVatError);
+      expect(e).toBeInstanceOf(JpkDocumentNotSupportedError);
+      expect(e!.message).toContain('FV/3/10');
+      expect(e!.message).toContain('przed dostawą');
+      expect(e!.message).toContain('z księgową');
+    }
+  });
+
+  it('metoda kasowa (P_16): odmowa z numerem faktury', async () => {
+    wstaw(faktura('FV/4/10', '2026-10-10', '2026-10-10', { fa3_data: { annotations: { cashMethod: 1 } } }));
+    const e = await odmowa(pazdziernik());
+    expect(e).toBeInstanceOf(JpkV7mOkresVatError);
+    expect(e!.message).toContain('FV/4/10');
+    expect(e!.message).toContain('metodą kasową');
+  });
+
+  it('niejasna data sprzedaży z importu (OkresFa): odmowa z numerem faktury', async () => {
+    wstaw(faktura('FV/5/10', '2026-10-10', '2026-10-31', { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true } } }));
+    // Odmawia już liczenie kwot (`amountsOf`), zanim dojdzie do okresu; ważne, że z numerem faktury.
+    const e = await odmowa(pazdziernik());
+    expect(e).toBeInstanceOf(JpkDocumentNotSupportedError);
+    expect(e!.message).toContain('FV/5/10');
+  });
+
+  it('inne formaty bez okresVat zostają po dacie wystawienia (KPiR, CSV, JPK_FA)', async () => {
+    wstaw(faktura('FV/6/11', '2026-11-03', '2026-10-30'));
+    const dane = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued' });
+    expect(dane.issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/6/11']);
+  });
+});
+
+describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
+  const baza = { invoiceType: 'regular' as const, issueDate: '2026-11-03' };
+  it('reguły', () => {
+    expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30' })).toEqual({ okres: '2026-10' });
+    expect(okresVatSprzedazy({ ...baza, saleDate: '2026-11-01' })).toEqual({ okres: '2026-11' });
+    expect(okresVatSprzedazy({ ...baza })).toEqual({ okres: '2026-11' });
+    expect(okresVatSprzedazy({ ...baza, saleDate: '2026-12-02' })).toEqual({ odmowa: 'przed_dostawa' });
+    expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30', annotations: { cashMethod: true } })).toEqual({ odmowa: 'metoda_kasowa' });
+    expect(okresVatSprzedazy({ ...baza, importedSaleDateUnclear: true })).toEqual({ odmowa: 'data_niejasna' });
+  });
+  it('zaliczka, ROZ, korekta i FP: okres wystawienia', () => {
+    for (const invoiceType of ['advance', 'final', 'correction'] as const) {
+      expect(okresVatSprzedazy({ invoiceType, issueDate: '2026-11-03', saleDate: '2026-10-30' })).toEqual({ okres: '2026-11' });
+    }
+    expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30', ksefMarkers: { fp: true } })).toEqual({ okres: '2026-11' });
+  });
+});

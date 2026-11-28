@@ -360,6 +360,8 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
           direction: scope.invoiceDirection,
           includeCorrections: scope.includeCorrections,
           includeExpenses: scope.includeExpenses,
+          // C6: JPK_V7M wybiera sprzedaż po okresie VAT (data sprzedaży), reszta formatów po wystawieniu.
+          okresVat: job.format === 'jpk_v7m',
         });
       } catch (error) {
         // Ponowienie nie zmieni waluty kosztu — to czeka na przegląd (C-11).

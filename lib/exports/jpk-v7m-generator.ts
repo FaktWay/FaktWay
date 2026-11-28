@@ -19,6 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -705,6 +706,10 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
+    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);
