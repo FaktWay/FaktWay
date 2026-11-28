@@ -321,6 +321,8 @@ export type AuditAction =
   | 'product.archived'
   | 'product.restored'
   | 'product.deleted'
+  | 'product.contractor_price_set'
+  | 'product.contractor_price_deleted'
   | 'retention.deletion_requested'
   | 'retention.deletion_executed'
   // FZ-005: fakturę trzyma korekta albo koszt, więc usunięcie czeka (nowy termin w metadanych).
