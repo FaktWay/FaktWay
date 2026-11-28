@@ -3,7 +3,7 @@ title: "Faktury wystawione poza KSeF"
 category: "faktury"
 order: 5
 summary: "Jak dopisać do historii FaktWay fakturę wystawioną w 2026 roku poza KSeF, co z nią robi aplikacja i czego nie ujmie w księgach."
-updated: "2026-11-27"
+updated: "2026-11-28"
 ---
 
 To informacja ogólna, nie porada podatkowa. Funkcja jest dostępna tylko wtedy, gdy jest włączona na Twoim koncie, i tylko dla właściciela oraz administratora firmy.
@@ -15,6 +15,14 @@ Faktura dodana tutaj trafia tylko do historii FaktWay: liczy się w KPiR albo w 
 Na liście faktur wybierz „Dodaj fakturę spoza KSeF” i uzupełnij numer faktury, datę wystawienia (od 1 stycznia do 31 grudnia 2026 r.), nabywcę i pozycje. Data sprzedaży może być wcześniejsza niż data wystawienia. Kwoty podajesz w złotych tak, jak na fakturze; kwotę VAT FaktWay podpowiada ze stawki, ale możesz wpisać tę z dokumentu.
 
 Przy takiej fakturze na liście, w szczegółach i na wydruku PDF stoi napis „Poza KSeF”. W KPiR jej numer trafia do kolumny 4, a kolumna z numerem KSeF zostaje pusta. W JPK_V7M faktura ma oznaczenie BFK.
+
+## Wczytanie danych z PDF
+
+Na ekranie dopisywania możesz wskazać PDF faktury: FaktWay odczyta z niego dane i wypełni formularz. Odczyt tylko podpowiada, więc sprawdź każde pole z dokumentem, zanim dodasz fakturę; zapisujesz ją Ty. Wgrany PDF zostaje zapisany przy fakturze, na tak długo jak dane faktury, i trafia do archiwum ZIP. Odczyt PDF ma ten sam dzienny i miesięczny limit co odczyt kosztów.
+
+## Wlicz do ksiąg faktury z pliku CSV
+
+Pod formularzem możesz wgrać plik CSV wyeksportowany z jednego z czterech programów: Fakturownia, inFakt, wFirma i iFirma. Najpierw FaktWay pokazuje podgląd i niczego nie zapisuje; dopiero przycisk „Wlicz do ksiąg” dopisuje faktury. Do ksiąg wchodzą tylko te, których kwoty da się sprawdzić ze stawką VAT. Pozostałe zostają poza księgami, a przy każdej widzisz numer i powód: dopisz taką fakturę ręcznie albo ujmij ją poza FaktWay. Gdy plik ma daty w innym formacie niż RRRR-MM-DD albo DD.MM.RRRR, FaktWay odmawia całego pliku, żeby nie przypisać faktury do złego miesiąca. Plik może mieć do 1 MB i 500 faktur.
 
 ## Co FaktWay przyjmuje
 

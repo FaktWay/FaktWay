@@ -21,7 +21,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ role: mocks.rola }) }));
 vi.mock('@/lib/import/outside-ksef-wylacznik', () => ({ spozaKsefDostepne: async () => mocks.dostepne }));
-vi.mock('@/app/actions/faktury-spoza-ksef', () => ({ dodajFakturaSpozaKsefAction: vi.fn(), removeOutsideKsefInvoiceAction: vi.fn() }));
+vi.mock('@/app/actions/faktury-spoza-ksef', () => ({ dodajFakturaSpozaKsefAction: vi.fn(), removeOutsideKsefInvoiceAction: vi.fn(), wliczCsvDoKsiegAction: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 import OutsideKsefPage from '@/app/(dashboard)/invoices/spoza-ksef/page';
