@@ -7,6 +7,7 @@ import MonthSelector from '@/components/expenses/finora/month-selector';
 import { ShareTargetNoticeAlert } from '@/components/expenses/share-target-notice';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { buttonVariants } from '@/components/ui/button';
+import { loadAcceptanceStatuses } from '@/lib/expenses/acceptance-list-load';
 import { listaDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { wczytajKosztyDoZaplaty } from '@/lib/expenses/do-zaplaty-dane';
 import { grupyDoIdentyfikatora, mozeTworzycIdentyfikator } from '@/lib/expenses/identyfikator-zbiorczy';
@@ -126,7 +127,16 @@ export default async function ExpensesPage({
   const { data: expenses, error } = await expensesQuery;
   // FZ-022, D29 (00215): kopie połączone z fakturą z KSeF dostają dopisek na liście (są poza KPiR).
   const kopie = new Set(expenses?.length ? await loadLinkedKsefCopyIds(supabase, tenantId, expenses.map((e) => e.id)) : []);
-  const wiersze = (expenses ?? []).map((e) => (kopie.has(e.id) ? { ...e, ksef_copy: true } : e));
+  // Krok 6.2, część 5b (00226): stan akceptacji księgowej przy kosztach listy. Błąd odczytu nie chowa listy:
+  // kolumny akceptacji nie ma, a nad tabelą stoi komunikat (nie „wszystko czeka” i nie „zaakceptowane”).
+  const akceptacje = expenses?.length
+    ? await loadAcceptanceStatuses(supabase, expenses.map((e) => e.id))
+    : ({ ok: true, statuses: new Map() } as const);
+  const wiersze = (expenses ?? []).map((e) => ({
+    ...e,
+    ...(kopie.has(e.id) ? { ksef_copy: true } : {}),
+    ...(akceptacje.ok ? { acceptance: akceptacje.statuses.get(e.id) } : {}),
+  }));
 
   // Bez dolnego odstępu pod pływającym „+ Dodaj wydatek”: karta ma sięgać stopki
   // jak w Skrzynce KSeF, a na końcu przewijania stopka z `py-6` powłoki i tak
@@ -147,6 +157,14 @@ export default async function ExpensesPage({
       {shareNotice ? (
         <div className="px-4 pb-2">
           <ShareTargetNoticeAlert notice={shareNotice} />
+        </div>
+      ) : null}
+
+      {!akceptacje.ok ? (
+        <div className="px-4 pb-2">
+          <Alert variant="destructive">
+            <AlertTitle>{akceptacje.error}</AlertTitle>
+          </Alert>
         </div>
       ) : null}
 

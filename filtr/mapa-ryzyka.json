@@ -609,7 +609,8 @@
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
         "app/api/mobile/v1/wydatki/**",
-        "supabase/migrations/00202_*.sql"
+        "supabase/migrations/00202_*.sql",
+        "supabase/migrations/00226_*.sql"
       ]
     },
     {
