@@ -20,9 +20,10 @@ import {
   type ProductVatRate,
 } from '@/lib/produkty/model';
 
+import { ContractorPricesDialog } from './contractor-prices-dialog';
 import { ProductFormDialog } from './product-form-dialog';
 
-function RowActions({ product, grossPrices }: { product: ProductListItem; grossPrices: boolean }) {
+function RowActions({ product, grossPrices, contractorPrices }: { product: ProductListItem; grossPrices: boolean; contractorPrices: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
 
@@ -49,6 +50,16 @@ function RowActions({ product, grossPrices }: { product: ProductListItem; grossP
           </Button>
         }
       />
+      {contractorPrices && !product.isArchived ? (
+        <ContractorPricesDialog
+          product={product}
+          trigger={
+            <Button variant='ghost' size='sm' disabled={pending}>
+              Ceny kontrahentów
+            </Button>
+          }
+        />
+      ) : null}
       {product.isArchived ? (
         <Button variant='ghost' size='sm' disabled={pending} onClick={() => run(() => restoreProductAction(product.id), 'Przywrócono produkt.')}>
           Przywróć
@@ -81,7 +92,16 @@ function RowActions({ product, grossPrices }: { product: ProductListItem; grossP
  * Lista katalogu produktów i usług (krok 2.6). Usuwanie tylko nieużytych, reszta
  * do archiwum. Kolumna ceny brutto tylko przy włączonym wyłączniku cen brutto.
  */
-export function ProductsList({ rows, grossPrices = false }: { rows: ProductListItem[]; grossPrices?: boolean }) {
+export function ProductsList({
+  rows,
+  grossPrices = false,
+  contractorPrices = false,
+}: {
+  rows: ProductListItem[];
+  grossPrices?: boolean;
+  /** Wyłącznik `contractorPricesEnabled` włączony (odczyt na stronie): przycisk cen kontrahentów. */
+  contractorPrices?: boolean;
+}) {
   return (
     <Table>
       <TableHeader>
@@ -120,7 +140,7 @@ export function ProductsList({ rows, grossPrices = false }: { rows: ProductListI
             <TableCell>{p.gtuCode ?? 'brak'}</TableCell>
             <TableCell className='text-right tabular-nums'>{p.useCount}</TableCell>
             <TableCell>
-              <RowActions product={p} grossPrices={grossPrices} />
+              <RowActions product={p} grossPrices={grossPrices} contractorPrices={contractorPrices} />
             </TableCell>
           </TableRow>
         ))}

@@ -262,6 +262,7 @@
         "lib/produkty/**",
         "supabase/migrations/00204_*.sql",
         "supabase/migrations/00213_*.sql",
+        "supabase/migrations/00227_*.sql",
         "lib/invoices/ceny-brutto-wylacznik.ts",
         "lib/invoices/ceny-brutto-wylacznik-wspolne.ts",
         "scripts/ops/ceny-brutto.sh"
@@ -276,7 +277,7 @@
         "lib/xml/fa3-limits.ts",
         "lib/xml/fa3-pola.ts",
         "lib/xml/schemas/fa3/**",
-        "lib/invoices/{annotations,vat-exemption,vat-ue,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
+        "lib/invoices/{annotations,vat-exemption,vat-ue,kody-krajow,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
         "lib/invoices/line-codes.ts",
         "lib/ksef/special-invoice-data.ts",
         "lib/ksef/xml-generated-at.ts",
@@ -610,7 +611,8 @@
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
         "app/api/mobile/v1/wydatki/**",
-        "supabase/migrations/00202_*.sql"
+        "supabase/migrations/00202_*.sql",
+        "supabase/migrations/00226_*.sql"
       ]
     },
     {
@@ -1035,7 +1037,8 @@
       "poziom": "R1",
       "opis": "SQL: faktura FaktWay za abonament (create_billing_vat_invoice) i jej strażnicy.",
       "sciezki": [
-        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql"
+        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql",
+        "supabase/migrations/00230_*.sql"
       ]
     },
     {
@@ -1045,7 +1048,7 @@
       "sciezki": [
         "supabase/migrations/{00028,00117,00118,00119,00122,00125,00132,00133,00135,00137,00154,00164,00184,00186,00193,00198}_*.sql",
         "supabase/migrations/00203_*.sql",
-        "supabase/migrations/{00221,00223}_*.sql"
+        "supabase/migrations/{00221,00223,00224}_*.sql"
       ]
     },
     {
