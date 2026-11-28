@@ -414,6 +414,7 @@
       "opis": "Wysyłka faktur do KSeF: kolejka, blokady, dziennik prób, uzgodnienie z KSeF.",
       "sciezki": [
         "lib/ksef/{submit,submit-invoice-full,submission-log,submission-holds,submit-reference-boundary,submit-reconciliation,send-attempt-ledger,send-error-classes,send-error-codes,idempotency,kind-holds,roz-submission-hold}.ts",
+        "lib/ksef/submit-batch.ts",
         "lib/invoices/ksef-{send-policy,send-step,submit-enqueue,requeue-event}.ts",
         "lib/jobs/runners/submit-invoice{.ts,/**}",
         "supabase/migrations/00131_*.sql",
