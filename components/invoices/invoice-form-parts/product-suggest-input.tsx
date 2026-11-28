@@ -30,6 +30,7 @@ function details(p: ProductSuggestion, pricesGross: boolean): string {
   return [
     p.unit,
     price,
+    p.contractorPrice ? 'cena kontrahenta' : null,
     p.vatRate ? `VAT ${PRODUCT_VAT_RATE_LABELS[p.vatRate]}` : null,
   ]
     .filter(Boolean)
@@ -58,6 +59,7 @@ export function ProductSuggestInput({
   field,
   onChoose,
   pricesGross = false,
+  buyerNip,
   multiline = false,
   id,
   ariaLabel,
@@ -72,6 +74,8 @@ export function ProductSuggestInput({
   /** Wstawia produkt do formularza dokumentu; zwraca uwagę dla klienta albo `null`. */
   onChoose: (p: ProductSuggestion) => string | null;
   pricesGross?: boolean;
+  /** NIP nabywcy: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
+  buyerNip?: string;
   multiline?: boolean;
   id?: string;
   ariaLabel?: string;
@@ -128,7 +132,7 @@ export function ProductSuggestInput({
     const mine = request.current;
     timer.current = setTimeout(() => {
       timer.current = null;
-      void suggestProductsAction(phrase)
+      void (buyerNip ? suggestProductsAction(phrase, buyerNip) : suggestProductsAction(phrase))
         .catch(() => ({ ok: false as const }))
         .then((res) => {
           if (mine !== request.current) return;

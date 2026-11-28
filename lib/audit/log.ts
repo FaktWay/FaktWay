@@ -274,6 +274,8 @@ export type AuditAction =
   | 'billing.refund.reconciliation_required'
   | 'billing.trial.will_end'
   | 'billing.vat_invoice.queued'
+  | 'billing.refund_correction.queued'
+  | 'billing.refund_correction.blocked'
   // Plik dokumentu kosztu w portalu księgowej (krok 6.2): metadane niosą `accessId`
   // i rodzaj pliku (`photo` albo `xml`), bez treści dokumentu i bez ścieżki magazynu.
   | 'accountant.expense_file_viewed'
@@ -321,6 +323,8 @@ export type AuditAction =
   | 'product.archived'
   | 'product.restored'
   | 'product.deleted'
+  | 'product.contractor_price_set'
+  | 'product.contractor_price_deleted'
   | 'retention.deletion_requested'
   | 'retention.deletion_executed'
   // FZ-005: fakturę trzyma korekta albo koszt, więc usunięcie czeka (nowy termin w metadanych).

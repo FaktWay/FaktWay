@@ -184,6 +184,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'product.archived': 'Ukryto produkt lub usługę',
   'product.restored': 'Przywrócono produkt lub usługę',
   'product.deleted': 'Usunięto produkt lub usługę',
+  'product.contractor_price_set': 'Ustawiono cenę produktu dla kontrahenta',
+  'product.contractor_price_deleted': 'Usunięto cenę produktu dla kontrahenta',
   'document_archive.requested': 'Zlecono archiwum dokumentów',
   'document_archive.downloaded': 'Pobrano archiwum dokumentów',
   'document_archive.file_deleted': 'Usunięto plik wygasłego archiwum',
@@ -217,6 +219,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'billing.refund.reconciliation_required': 'Zwrot za abonament czeka na uzgodnienie',
   'billing.trial.will_end': 'Okres próbny kończy się wkrótce',
   'billing.vat_invoice.queued': 'Zlecono fakturę VAT za abonament',
+  'billing.refund_correction.queued': 'Zlecono korektę faktury za abonament po zwrocie',
+  'billing.refund_correction.blocked': 'Korekta faktury za abonament po zwrocie wymaga ręcznej obsługi',
   // Księgowa i operator.
   'accountant.portal_export': 'Księgowa wygenerowała eksport w portalu',
   'admin.flag.toggled': 'Operator FaktWay zmienił dostępność funkcji w firmie',

@@ -41,7 +41,9 @@ export function fakeSupabase(db: MemoryDb) {
         if (failure) return { data: null, count: null, error: failure };
         if (op === 'upsert') {
           const row = payload as Row;
-          const hit = rows().find((r) => r[conflictKey] === row[conflictKey]);
+          // `onConflict` może wymieniać kilka kolumn po przecinku (klucz złożony).
+          const keys = conflictKey.split(',').map((k) => k.trim());
+          const hit = rows().find((r) => keys.every((k) => r[k] === row[k]));
           if (hit) {
             Object.assign(hit, row);
             return { data: [hit], count: null, error: null };

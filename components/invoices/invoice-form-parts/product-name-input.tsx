@@ -10,6 +10,10 @@ import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { ProductSuggestInput } from './product-suggest-input';
 
 /** Produkt bez ceny brutto w fakturze w cenach brutto (plan cen brutto, PR (d)). */
+const CONTRACTOR_PRICE_USED = 'Cena z cennika tego kontrahenta; możesz ją zmienić w polu ceny.';
+/** Cennik kontrahenta nie ma ceny w metodzie tej faktury: cena z katalogu nie jest podstawiana. */
+const CONTRACTOR_PRICE_MISSING_NET = 'Cennik tego kontrahenta nie ma ceny netto tego produktu, więc cenę netto wpiszesz sam.';
+const CONTRACTOR_PRICE_MISSING_GROSS = 'Cennik tego kontrahenta nie ma ceny brutto tego produktu, więc cenę brutto wpiszesz sam.';
 const NO_GROSS_PRICE = 'Produkt nie ma w katalogu ceny brutto, więc cenę brutto pozycji wpiszesz albo sprawdzisz w polu ceny.';
 
 /** Firma zwolniona z VAT, produkt ze stawką z podatkiem: stawka pozycji zostaje, klient widzi dlaczego. */
@@ -70,6 +74,9 @@ export function ProductNameInput({
   const catalogGross = useRef<number | null>(null);
   const pricesGross = useWatch({ control: form.control, name: 'pricesGross' }) === true;
 
+  /** NIP nabywcy z formularza: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
+  const buyerNip = useWatch({ control: form.control, name: 'buyerNip' });
+
   const field = form.register(`lines.${index}.name`);
 
   function choose(p: ProductSuggestion): string | null {
@@ -87,9 +94,16 @@ export function ProductNameInput({
           form.setValue(`lines.${index}.unitPriceGross`, undefined, opts);
         }
         catalogGross.current = null;
-        grossNote = NO_GROSS_PRICE;
+        grossNote = p.contractorPrice ? CONTRACTOR_PRICE_MISSING_GROSS : NO_GROSS_PRICE;
       }
     }
+    // Cennik kontrahenta zastępuje cenę z katalogu w całości: brak ceny netto nie zostawia
+    // ceny z poprzedniej podpowiedzi bez słowa.
+    const contractorNote = p.contractorPrice
+      ? [CONTRACTOR_PRICE_USED, !form.getValues('pricesGross') && p.priceNet === null ? CONTRACTOR_PRICE_MISSING_NET : null]
+          .filter(Boolean)
+          .join(' ')
+      : null;
     const keepExemptRate = vatExempt && p.vatRate !== null && TAXED_VAT_RATES.includes(p.vatRate);
     if (p.vatRate && !keepExemptRate) form.setValue(`lines.${index}.vatRate`, p.vatRate, opts);
     // Krok 2.6, część 2b-1: PKWiU z katalogu, gdy produkt je ma. Produkt bez
@@ -117,7 +131,7 @@ export function ProductNameInput({
       catalogGtu.current = null;
     }
     const exemptNote = keepExemptRate ? exemptRateText(p) : null;
-    return [exemptNote, grossNote].filter(Boolean).join(' ') || null;
+    return [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
   }
 
   return (
@@ -125,6 +139,7 @@ export function ProductNameInput({
       field={field}
       onChoose={choose}
       pricesGross={pricesGross}
+      buyerNip={buyerNip}
       id={id}
       ariaLabel={ariaLabel}
       placeholder={placeholder}
