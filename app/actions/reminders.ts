@@ -29,6 +29,8 @@ export type ReminderSettingsPayload = Partial<
     | 'stage_2_days_after_due'
     | 'stage_3_enabled'
     | 'stage_3_days_after_due'
+    | 'stage_4_enabled'
+    | 'stage_4_days_after_due'
     | 'sender_name'
     | 'sender_email'
     | 'reply_to_email'

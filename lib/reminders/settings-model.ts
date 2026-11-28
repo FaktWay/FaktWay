@@ -17,6 +17,9 @@ export interface ReminderSettings {
   stage_2_days_after_due: number;
   stage_3_enabled: boolean;
   stage_3_days_after_due: number;
+  /** Czwarty etap (ostateczne wezwanie, 2.9 PR3, 00235): domyślnie wyłączony. */
+  stage_4_enabled: boolean;
+  stage_4_days_after_due: number;
   sender_name: string | null;
   /**
    * Dawne „Adres From”. Nie trafia już do „Od:” (Resend wysyła tylko z domen
@@ -51,6 +54,8 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   stage_2_days_after_due: 7,
   stage_3_enabled: true,
   stage_3_days_after_due: 14,
+  stage_4_enabled: false,
+  stage_4_days_after_due: 30,
   sender_name: null,
   sender_email: null,
   reply_to_email: null,
@@ -76,6 +81,9 @@ export function reminderSettingsFromRow(row: ReminderSettingsRow, tenantName: st
     stage_2_days_after_due: row.stage_2_days_after_due,
     stage_3_enabled: row.stage_3_enabled,
     stage_3_days_after_due: row.stage_3_days_after_due,
+    // Wiersz sprzed 00235 nie ma tych pól: czwarty etap zostaje wyłączony.
+    stage_4_enabled: row.stage_4_enabled === true,
+    stage_4_days_after_due: row.stage_4_days_after_due ?? 30,
     sender_name:
       typeof row.sender_name === 'string' && row.sender_name.trim()
         ? row.sender_name.trim()

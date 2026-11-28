@@ -41,6 +41,8 @@ function toPayload(s: Settings): ReminderSettingsPayload {
     stage_2_days_after_due: days(s.stage_2_days_after_due),
     stage_3_enabled: s.stage_3_enabled,
     stage_3_days_after_due: days(s.stage_3_days_after_due),
+    stage_4_enabled: s.stage_4_enabled,
+    stage_4_days_after_due: days(s.stage_4_days_after_due),
     sender_name: s.sender_name?.trim() || null,
     sender_email: s.sender_email?.trim() || null,
     reply_to_email: s.reply_to_email?.trim() || null,
@@ -73,6 +75,12 @@ const STAGE_META = [
     days: 'stage_3_days_after_due',
     name: 'Etap 3: Przedsądowe wezwanie',
     desc: 'Z PDF, ostrzeżenie o sądzie',
+  },
+  {
+    enabled: 'stage_4_enabled',
+    days: 'stage_4_days_after_due',
+    name: 'Etap 4: Ostateczne wezwanie',
+    desc: 'Z PDF, termin 3 dni roboczych; wymaga limitu przypomnień co najmniej 4',
   },
 ] as const;
 
