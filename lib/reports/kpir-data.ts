@@ -1,5 +1,5 @@
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { komunikatDublaKosztu, zdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
@@ -121,11 +121,11 @@ export async function getKpirData(
     currencyError = error instanceof Error ? error.message : 'Nie można potwierdzić walut kosztów KSeF';
   }
 
-  const invoices = await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+  const fetchedInvoices = await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('invoices')
       .select(
-        `id, internal_number, issue_date, sale_date, gross_total, net_total, buyer_data, invoice_kind, advance_invoice_ids, currency, ${RECEIPT_REVENUE_COLUMNS}`,
+        `id, internal_number, issue_date, sale_date, gross_total, net_total, buyer_data, invoice_kind, advance_invoice_ids, currency, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${RECEIPT_REVENUE_COLUMNS}`,
         count ? { count: 'exact', head } : undefined,
       )
       .eq('tenant_id', tenantId)
@@ -137,12 +137,14 @@ export async function getKpirData(
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit);
   });
-  invoices.sort((a, b) =>
+  fetchedInvoices.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
+  // Krok 2.1 (D56): faktura w walucie obcej z kursem z faktury wchodzi w złotych; bez kursu odmowa.
+  let invoices = fetchedInvoices;
   let outgoingCurrencyError: string | null = null;
   try {
-    assertOutgoingInvoicesInPln(invoices);
+    invoices = outgoingRowsToPln(fetchedInvoices);
   } catch (error) {
     outgoingCurrencyError = error instanceof Error ? error.message : 'Nie można potwierdzić walut sprzedaży';
   }
