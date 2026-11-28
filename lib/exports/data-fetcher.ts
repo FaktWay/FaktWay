@@ -561,6 +561,7 @@ function mapInvoiceRow(
   return {
     invoiceNumber: row.internal_number ?? row.ksef_number ?? '',
     currency: row.currency,
+    ...exchangeRateOf(row.fa3_data),
     invoiceType: mapInvoiceKind(row.invoice_kind),
     importedDocumentType: importedDocumentType(row),
     importedFromKsef: row.origin === 'ksef_import',
@@ -707,6 +708,12 @@ function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: Jp
   if (!before || !after) return null;
   const amounts = correctionStateAmounts(before, after);
   return { before: jpkLines(before, amounts.before), after: jpkLines(after, amounts.after) };
+}
+
+/** Kurs z faktury w walucie obcej (`fa3_data.exchangeRate.rate`, krok 2.1, D56): brak albo zły kurs to brak klucza. */
+function exchangeRateOf(fa3: Json | null): { exchangeRate?: number } {
+  const rate = isRecordJson(fa3) && isRecordJson(fa3.exchangeRate) ? fa3.exchangeRate.rate : undefined;
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? { exchangeRate: rate } : {};
 }
 
 /** Adnotacje z `fa3_data.annotations` (#60, #75, #79; C5b: import KSeF) — JPK_FA: P_16–P_19C. */
