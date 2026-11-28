@@ -37,3 +37,6 @@ Decyzja: `docs/koordynacja/DECYZJE-2026-11-25.md`, D14.
    a nowej nie utworzy. Przycisku w panelu admina jeszcze nie ma (osobny krok
    przed włączeniem wyłącznika u klientów); do tego czasu operator woła akcję
    z konsoli albo wystawia korektę ręcznie.
+5. Gdy akcja zwraca korektę „istniejącą” (`existing`) z ustawionym `ksef_enqueued_at`,
+   niczego nie wysyła ponownie: ponowną wysyłkę do KSeF robi zwykła ścieżka faktury
+   (Centrum, błędy wysyłki: `docs/runbooks/centrum-bledy-wysylki.md`).

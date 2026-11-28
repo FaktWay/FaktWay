@@ -1036,7 +1036,8 @@
       "poziom": "R1",
       "opis": "SQL: faktura FaktWay za abonament (create_billing_vat_invoice) i jej strażnicy.",
       "sciezki": [
-        "supabase/migrations/{00079,00080,00110,00152,00162,00230}_*.sql"
+        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql",
+        "supabase/migrations/00230_*.sql"
       ]
     },
     {

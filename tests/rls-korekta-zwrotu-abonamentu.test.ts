@@ -92,7 +92,7 @@ async function refundedPayment(refundCents = GROSS_CENTS): Promise<Scenario> {
   const inserted = await insertSelfInvoice(draft.invoice, OPERATOR, stripeInvoiceId, paymentId, CUSTOMER);
 
   const accepted = await admin.from('invoices')
-    .update({ ksef_status: 'accepted', ksef_number: `1234567890-20261002-${ref.toUpperCase()}-AB` })
+    .update({ ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `1234567890-20261002-${ref.toUpperCase()}-AB` })
     .eq('id', inserted.invoiceId);
   if (accepted.error) throw new Error(`accept parent: ${accepted.error.message}`);
 

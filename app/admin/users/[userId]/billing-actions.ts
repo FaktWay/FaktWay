@@ -210,17 +210,10 @@ export async function listUserPayments(userId: string): Promise<UserPaymentRow[]
  * Bezpieczne do wielokrotnego wywołania: jeden zwrot to najwyżej jedna korekta.
  */
 export async function issueRefundCorrectionAction(refundId: string): Promise<AdminBillingActionResult> {
-  const admin = await requireAdmin();
+  await requireAdmin();
   const result = await issueRefundCorrection(refundId);
   if ('invoiceId' in result) {
-    await logAuditSystem({
-      action: 'billing.refund_correction.queued',
-      tenantId: null,
-      userId: admin.userId,
-      entityType: 'stripe_refund',
-      entityId: refundId,
-      metadata: { adminEmail: admin.email, invoiceId: result.invoiceId },
-    });
+    // Wpis audytu 'billing.refund_correction.queued' robi już issueRefundCorrection.
     return { success: true, message: 'Korekta zapisana i zlecona do KSeF.' };
   }
   return { success: false, error: result.message };
