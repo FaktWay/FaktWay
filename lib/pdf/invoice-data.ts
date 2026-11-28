@@ -6,7 +6,7 @@ import { isReceiptInvoiceColumns, receiptFromJson } from '@/lib/invoices/receipt
 import { correctionEnvelopeVatRates } from '@/lib/invoices/vat-ue';
 import type { CorrectedInvoiceRef } from '@/lib/pdf/invoice-renderer';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
-import { isTenantStoragePath } from '@/lib/storage/tenant-path';
+import { readXmlEvidenceHash } from '@/lib/storage/xml-evidence';
 import { createAdminClient } from '@/lib/supabase/server';
 import type {
   Invoice,
@@ -289,7 +289,7 @@ export async function loadInvoiceForPdf(
     internalNumberMissing: row.internal_number == null,
     offlineIdempotencyKey: row.offline_idempotency_key,
     sellerNip: row.seller_nip ?? (invoice.seller as { nip?: string } | null)?.nip ?? null,
-    xmlSha256Hex: await readXmlHash(admin, row),
+    xmlSha256Hex: await readXmlEvidenceHash(admin, row),
     correctedInvoice: await readCorrectedInvoice(admin, row),
     correctionVatRates: correctionEnvelopeVatRates(row.special_data),
     receiptInvoiceMarker: receiptInvoice && !receipt,
@@ -318,42 +318,6 @@ export async function invoiceHasOfflineQueueEntry(
     .maybeSingle();
   if (error) throw new Error('Could not verify offline queue before invoice PDF');
   return data !== null;
-}
-
-/**
- * SHA-256 pliku XML faktury (ten sam plik, który poszedł do KSeF) — jak trasa
- * pobierania XML w portalu księgowej: po ścieżce zapisanej przy fakturze,
- * z filtrem firmy i faktury. Brak pliku (szkic) albo błąd → `null`: PDF
- * powstaje bez kodu QR zamiast z kodem, który prowadzi donikąd.
- */
-async function readXmlHash(
-  admin: ReturnType<typeof createAdminClient>,
-  row: Pick<InvoiceRow, 'id' | 'tenant_id' | 'xml_storage_path'>,
-): Promise<string | null> {
-  if (!row.xml_storage_path || !isTenantStoragePath(row.xml_storage_path, row.tenant_id)) return null;
-  const { data, error } = await (
-    admin as unknown as {
-      from: (n: string) => {
-        select: (c: string) => {
-          eq: (k: string, v: string) => {
-            eq: (k: string, v: string) => {
-              eq: (k: string, v: string) => {
-                maybeSingle: () => Promise<{ data: { sha256_hash: string | null } | null; error: unknown }>;
-              };
-            };
-          };
-        };
-      };
-    }
-  )
-    .from('xml_documents')
-    .select('sha256_hash')
-    .eq('storage_path', row.xml_storage_path)
-    .eq('tenant_id', row.tenant_id)
-    .eq('invoice_id', row.id)
-    .maybeSingle();
-  if (error || !data?.sha256_hash) return null;
-  return data.sha256_hash;
 }
 
 /**
