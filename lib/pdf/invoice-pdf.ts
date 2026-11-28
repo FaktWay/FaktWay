@@ -7,6 +7,8 @@ import {
   uploadInvoicePdf,
 } from './pdf-storage';
 import { renderInvoicePdf } from './invoice-renderer';
+import { wydrukZKursemMozliwy } from './waluta-wydruk';
+import { czyWalutyWlaczone } from '@/lib/invoices/waluty-wylacznik';
 import { loadPdfLogo, readTenantLogoKey } from './logo-odczyt';
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { DUPLICATE_DECISION_TEXTS } from '@/lib/ksef/duplicate-decision';
@@ -99,6 +101,21 @@ async function checkQrAvailability(
   // trwałego XML, więc KODU I nie da się zbudować. Do czasu zapisu oryginału
   // wydajemy podgląd z dopiskiem; wysyłkę nabywcy blokuje akcja e-mail.
   return { qrPayload, failure: null, missingKodI: !!data.ksefNumber && !qrPayload };
+}
+
+/**
+ * Krok 2.1: wydruk faktury w walucie obcej tylko przy włączonym wyłączniku walut
+ * (`foreignCurrencyEnabled`) i z kursem zapisanym przy fakturze. Inaczej (wyłącznik
+ * wyłączony, błąd jego odczytu, faktura zakupu z KSeF bez kursu, korekta) zostaje
+ * odmowa FZ-021 z wyjściem.
+ */
+async function currencyPdfAllowed(data: InvoicePdfData): Promise<boolean> {
+  if (!wydrukZKursemMozliwy(data.invoice, data.currency ?? 'PLN')) return false;
+  try {
+    return await czyWalutyWlaczone();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -221,7 +238,7 @@ export async function generateInvoicePdf(
   }
   // FZ-021: wydruk ma kwoty i „Do zapłaty” w złotych na sztywno, więc faktura w innej walucie (np. faktura
   // zakupu z KSeF w paczce archiwum) dostaje odmowę z wyjściem, zanim powstanie wydruk albo wyjdzie zapisany plik.
-  if ((data.currency ?? 'PLN') !== 'PLN') return currencyRefusal(data);
+  if ((data.currency ?? 'PLN') !== 'PLN' && !(await currencyPdfAllowed(data))) return currencyRefusal(data);
   // FZ-037: faktura zakupu ze Skrzynki KSeF nie ma w wierszu danych stron ani płatności (`inbox-polling.ts` ich nie
   // zapisuje), a wydruk czyta sprzedawcę i nabywcę z adresem oraz płatność wprost: bez nich renderer padał (trasa 500).
   // Odmowa z wyjściem, zanim powstanie wydruk albo wyjdzie zapisany plik.

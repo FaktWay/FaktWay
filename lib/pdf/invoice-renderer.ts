@@ -1,3 +1,6 @@
+import { kursNaWydruku } from '@/lib/pdf/waluta-wydruk';
+import { KURS_WPISANY_RECZNIE } from '@/lib/invoices/waluty-wylacznik-wspolne';
+import { roundToCents, vatInPln } from '@/lib/xml/invoice-calculator';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
@@ -20,7 +23,6 @@ import { vatSummaryAgreesWithGross } from '@/lib/invoices/vat-summary';
 import { sellerIdentifier } from '@/lib/invoices/vat-ue';
 import { drawPdfLogo, type PdfLogo } from '@/lib/pdf/logo';
 import { PUBLIC_SITE_DOMAIN, PUBLIC_SITE_URL } from '@/lib/site';
-import { roundToCents } from '@/lib/xml/invoice-calculator';
 
 /**
  * Renderer PDF faktury FA(3) (Faza 33 Krok 1-2).
@@ -582,11 +584,17 @@ function drawVatSummary(
     !CORRECTION_TYPES.has(invoice.type) ||
     vatSummaryAgreesWithGross([...byRate].map(([rate, sums]) => ({ rate, ...sums })), invoice.grossTotal);
   const rateRows = showRates ? [...byRate] : [];
+  // Krok 2.1 (D56): faktura w walucie obcej: kwoty w walucie, podatek w złotych obok
+  // (art. 106e ust. 11) i wiersz z kursem; złote bez zmian.
+  const currency = invoice.payment?.currency ?? 'PLN';
+  const fx = currency !== 'PLN' && invoice.exchangeRate ? invoice.exchangeRate : null;
+  const code = fx ? currency : 'PLN';
+  const rateLine = fx ? exchangeRateLine(currency, fx) : null;
 
   const boxW = 250;
   const boxX = left + width - boxW;
   // Nagłówek + stawki + zaliczki + „Do zapłaty” — całość na jednej stronie.
-  ensureSpace(doc, 13 + rateRows.length * 12 + 16 + 22);
+  ensureSpace(doc, 13 + rateRows.length * 12 + (rateLine ? 12 : 0) + 16 + 22);
   let y = doc.y;
 
   doc.font('bold').fontSize(8).fillColor('#888888');
@@ -598,7 +606,8 @@ function drawVatSummary(
   doc.font('body').fontSize(8).fillColor('#333333');
   for (const [rate, sums] of rateRows) {
     doc.text(
-      `${vatRateLabel(rate)}  netto ${money(sums.net)}  VAT ${money(sums.vat)}`,
+      `${vatRateLabel(rate)}  netto ${money(sums.net)}  VAT ${money(sums.vat)}` +
+        (fx ? ` ${code}  (VAT ${money(vatInPln(roundToCents(sums.vat), fx.rate))} PLN)` : ''),
       boxX,
       y,
       { width: boxW, align: 'right' },
@@ -607,17 +616,30 @@ function drawVatSummary(
   }
 
   y += 4;
+  if (rateLine) {
+    doc.text(rateLine, boxX, y, { width: boxW, align: 'right' });
+    y += 12;
+  }
   const advancesLine = settledAdvancesLine(invoice);
   if (advancesLine) {
     doc.text(advancesLine, boxX, y, { width: boxW, align: 'right' });
     y += 12;
   }
   doc.font('bold').fontSize(11).fillColor('#111111');
-  doc.text(`Do zapłaty: ${money(amountDueOnPdf(invoice))} PLN`, boxX, y, {
+  doc.text(`Do zapłaty: ${money(amountDueOnPdf(invoice))} ${code}`, boxX, y, {
     width: boxW,
     align: 'right',
   });
   doc.y = y + 22;
+}
+
+/** Wiersz z kursem na wydruku: kurs, tabela NBP i dzień (art. 31a ust. 1 i 2 ustawy o VAT). */
+export function exchangeRateLine(currency: string, fx: { rate: number; tableNo: string; tableDate: string }): string {
+  const source =
+    fx.tableNo === KURS_WPISANY_RECZNIE
+      ? `kurs wpisany ręcznie, dzień kursu ${fmtDate(fx.tableDate)}`
+      : `tabela NBP nr ${fx.tableNo} z dnia ${fmtDate(fx.tableDate)}`;
+  return `Kurs: 1 ${currency} = ${kursNaWydruku(fx.rate)} PLN (${source})`;
 }
 
 function drawPayment(
