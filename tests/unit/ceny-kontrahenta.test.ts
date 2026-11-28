@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeSupabase, memoryDb, type MemoryDb } from '../helpers/fake-supabase-memory';
 
 /**
- * Ceny produktów dla kontrahenta (plan kompletnej aplikacji, krok 2.6; migracja 00226).
+ * Ceny produktów dla kontrahenta (plan kompletnej aplikacji, krok 2.6; migracja 00227).
  * Wyłącznik `contractorPricesEnabled` (brak wiersza, `false` albo błąd odczytu = wyłączone),
  * schemat ceny, podpowiedź z ceną kontrahenta (nabywca rozpoznany po NIP-ie w firmie z sesji),
  * akcje zapisu i usunięcia z audytem. Atrapy tylko dla flagi, sesji i bazy (w pamięci);

@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00226: ceny produktów dla konkretnego kontrahenta (plan kompletnej
+-- 00227: ceny produktów dla konkretnego kontrahenta (plan kompletnej
 -- aplikacji, docs/koordynacja/PLAN-KOMPLETNA-APLIKACJA.md, krok 2.6).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa tabela z RLS i jeden

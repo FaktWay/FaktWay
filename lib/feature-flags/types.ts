@@ -51,7 +51,7 @@ export type GlobalFlag =
    */
   | 'foreignCurrencyEnabled'
   /**
-   * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00226). Bez migracji wiersza: brak
+   * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
    * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
    */
   | 'contractorPricesEnabled';

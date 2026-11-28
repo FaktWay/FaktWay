@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00226 na prawdziwym Postgresie i PostgREST: ceny produktów dla kontrahenta
+ * 00227 na prawdziwym Postgresie i PostgREST: ceny produktów dla kontrahenta
  * (plan kompletnej aplikacji, krok 2.6).
  *
  * - członek firmy czyta i zapisuje ceny swojej firmy; obcy (inna firma) ich nie
@@ -16,7 +16,7 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  *   cena ujemna to 23514;
  * - usunięcie produktu albo kontrahenta usuwa jego ceny (ON DELETE CASCADE).
  *
- * Czerwień przed 00226: tabeli nie ma (42P01 / PGRST205).
+ * Czerwień przed 00227: tabeli nie ma (42P01 / PGRST205).
  */
 
 const hasDatabase = Boolean(
@@ -113,7 +113,7 @@ const cena = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-describe.skipIf(!hasDatabase)('00226: ceny produktów dla kontrahenta na prawdziwym PostgREST', () => {
+describe.skipIf(!hasDatabase)('00227: ceny produktów dla kontrahenta na prawdziwym PostgREST', () => {
   beforeAll(async () => {
     for (const who of Object.keys(EMAILS) as Kto[]) users[who] = await userId(EMAILS[who]);
     await cleanup();

@@ -4,7 +4,7 @@ import { parseProductPrice } from '@/lib/produkty/model';
 
 /**
  * Ceny produktów dla konkretnego kontrahenta (plan kompletnej aplikacji, krok 2.6;
- * migracja 00226). Część wspólna dla serwera i przeglądarki: nazwa wyłącznika,
+ * migracja 00227). Część wspólna dla serwera i przeglądarki: nazwa wyłącznika,
  * schemat ceny i komunikaty. Odczyt wyłącznika i bazy: `ceny-kontrahenta.ts`.
  */
 

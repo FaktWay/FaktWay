@@ -263,7 +263,7 @@ export type ProductSuggestResult = { ok: true; items: ProductSuggestion[] } | { 
  * informację, a nazwę pozycji dalej można wpisać ręcznie.
  *
  * Z NIP-em nabywcy i włączonym wyłącznikiem `contractorPricesEnabled` produkty z ceną
- * dla tego kontrahenta (00226) dostają jego cenę zamiast ceny z katalogu. Wyłączony
+ * dla tego kontrahenta (00227) dostają jego cenę zamiast ceny z katalogu. Wyłączony
  * albo nieczytelny wyłącznik to cena z katalogu (jak przed funkcją); błąd odczytu cen
  * kontrahenta przy włączonym wyłączniku to `ok: false`, nie po cichu cena z katalogu.
  */

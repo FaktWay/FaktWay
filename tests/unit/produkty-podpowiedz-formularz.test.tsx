@@ -425,7 +425,7 @@ describe('podpowiedź produktów w polu nazwy pozycji', () => {
   });
 });
 
-describe('cennik kontrahenta w podpowiedzi (krok 2.6, 00226)', () => {
+describe('cennik kontrahenta w podpowiedzi (krok 2.6, 00227)', () => {
   it('z NIP-em nabywcy w formularzu pyta o ceny tego kontrahenta, wstawia jego cenę i mówi skąd', async () => {
     m.suggest.mockResolvedValue({ ok: true, items: [{ ...SZKOLENIE, priceNet: 120, contractorPrice: true }] });
     await pokaz(false, { initialValues: { buyerNip: '5260001246' } });

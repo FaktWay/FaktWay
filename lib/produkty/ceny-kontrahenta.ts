@@ -8,7 +8,7 @@ import { isProductVatRate, type ProductSuggestion } from '@/lib/produkty/model';
 import { GROSS_PRICES_UNTAXED_RATES } from '@/lib/xml/invoice-calculator';
 
 /**
- * Ceny produktów dla kontrahenta (krok 2.6; migracja 00226), strona serwera.
+ * Ceny produktów dla kontrahenta (krok 2.6; migracja 00227), strona serwera.
  *
  * WŁĄCZNIK `contractorPricesEnabled` (bez migracji wiersza): brak wiersza, `false`,
  * zły typ albo błąd odczytu znaczą, że ceny dla kontrahentów nie działają. Zapis
