@@ -609,7 +609,8 @@
         "app/api/uploads/expense/route.ts",
         "app/actions/expense-thread.ts",
         "app/actions/expense-acceptance.ts",
-        "lib/api/mobile/{wydatki,wydatki-akceptacja}.ts",
+        "lib/api/mobile/wydatki.ts",
+        "lib/api/mobile/wydatki-akceptacja.ts",
         "app/api/mobile/v1/wydatki/**",
         "supabase/migrations/00202_*.sql",
         "supabase/migrations/00226_*.sql"
