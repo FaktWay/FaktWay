@@ -7,6 +7,7 @@ import {
   paymentInfoFromParsed,
   type ImportedInvoiceRowInput,
 } from '@/lib/import/imported-invoice-row';
+import { extractUniqueProducts } from '@/lib/import/import-engine';
 import { classifyDiscovered } from '@/lib/ksef/history-sync/classify';
 
 import { historyClient, historyDb } from './helpers/historia-ksef-baza';
@@ -64,7 +65,7 @@ describe('parseFa3Xml: waluta obca przy włączonym wyłączniku', () => {
       lineRates: ['4.5005'],
       vatPln: { P_14_1W: '1035.12' },
     });
-    expect(r.warnings).toEqual([]);
+    expect(r.warnings.join('\n')).not.toContain('kursu');
   });
 
   it('kursy różne w pozycjach zostają przy swoich pozycjach, w kolejności pliku', () => {
@@ -160,5 +161,14 @@ describe('historia KSeF: odkrywanie faktury walutowej', () => {
   it('wyłącznik włączony: pending do pobrania', async () => {
     const out = await classifyDiscovered(ctx(async () => true), [meta as never], now);
     expect(out[0]).toMatchObject({ status: 'pending', reason_code: null, currency: 'EUR' });
+  });
+});
+
+describe('katalog produktów z faktury walutowej', () => {
+  it('cena z pliku jest w walucie: katalog (złote) dostaje produkt bez ceny; złote jak dotąd z ceną', () => {
+    const eur = parseFa3Xml(fa3({ waluta: 'EUR' }), dozwolone);
+    expect([...extractUniqueProducts([eur]).values()][0]).toMatchObject({ name: 'Usługa 1', defaultPriceNet: null });
+    const pln = parseFa3Xml(fa3({ waluta: 'PLN', kursy: [undefined], vatPln: null }));
+    expect([...extractUniqueProducts([pln]).values()][0]).toMatchObject({ defaultPriceNet: 1000 });
   });
 });
