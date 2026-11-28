@@ -227,8 +227,8 @@ describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w wa
     const html = renderToStaticMarkup(
       <AccountantExpenseList
         rows={[
-          { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml', amount_currency: 'EUR' },
-          { ...PHOTO_COST, id: 'e9', net_amount: 55.5, ksef_number: null, file_kind: null, amount_currency: null },
+          { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml', amount_currency: 'EUR', acceptance: 'awaiting' as const },
+          { ...PHOTO_COST, id: 'e9', net_amount: 55.5, ksef_number: null, file_kind: null, amount_currency: null, acceptance: null },
         ]}
         page={{ page: 1, pages: 1, total: 2, pageSize: 50 }}
         canDownload={false}
@@ -246,9 +246,9 @@ describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w wa
 
 describe('portal księgowej: lista kosztów (widok)', () => {
   const rows = [
-    { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml' as const, amount_currency: 'PLN' },
-    { ...PHOTO_COST, ksef_number: null, file_kind: 'photo' as const, amount_currency: 'PLN' },
-    { ...NO_FILE_COST, ksef_number: null, file_kind: null, amount_currency: 'PLN' },
+    { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml' as const, amount_currency: 'PLN', acceptance: 'awaiting' as const },
+    { ...PHOTO_COST, ksef_number: null, file_kind: 'photo' as const, amount_currency: 'PLN', acceptance: 'awaiting' as const },
+    { ...NO_FILE_COST, ksef_number: null, file_kind: null, amount_currency: 'PLN', acceptance: 'awaiting' as const },
   ];
   const page = { page: 1, pages: 1, total: 3, pageSize: 50 };
   const render = (canDownload: boolean) =>

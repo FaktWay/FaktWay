@@ -14,11 +14,16 @@ import {
 import { amountUnit, expenseAmountsCurrency } from '@/lib/expenses/ocr-currency-review';
 import { formatPlMoney } from '@/lib/format/pl';
 import { shortenLegalForm } from '@/lib/format/legal-form';
+import type { ExpenseAcceptanceStatus } from '@/lib/expenses/acceptance';
 import { cn } from '@/lib/utils';
 import type { Database } from '@/types/database';
 
 /** Wiersz kosztu; `ksef_copy`: kopia połączona z fakturą z KSeF (FZ-022, D29, 00215), poza KPiR. */
-export type ExpenseRow = Database['public']['Tables']['expenses']['Row'] & { ksef_copy?: boolean };
+export type ExpenseRow = Database['public']['Tables']['expenses']['Row'] & {
+  ksef_copy?: boolean;
+  /** Stan akceptacji księgowej (krok 6.2, część 5b, 00226); brak: stanu nie odczytano. */
+  acceptance?: ExpenseAcceptanceStatus;
+};
 
 /** Dopisek przy kopii połączonej z fakturą z KSeF (lista kosztów, D29). */
 export const KSEF_COPY_LABEL = 'Kopia faktury z KSeF';
