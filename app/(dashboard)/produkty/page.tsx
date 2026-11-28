@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { cenyBruttoDostepne } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { sanitizeSearch } from '@/lib/invoices/list-query';
 import { listProducts } from '@/lib/produkty/baza';
+import { cenyKontrahentaDostepne } from '@/lib/produkty/ceny-kontrahenta';
 import type { ProductListItem } from '@/lib/produkty/model';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -40,6 +41,7 @@ export default async function ProductsPage({
 
   // Odczyt wyłącznika równolegle z listą; `cenyBruttoDostepne` nie rzuca.
   const grossPricesRead = cenyBruttoDostepne();
+  const contractorPricesRead = cenyKontrahentaDostepne();
   let rows: ProductListItem[] = [];
   let readFailed = false;
   try {
@@ -49,6 +51,7 @@ export default async function ProductsPage({
     readFailed = true;
   }
   const grossPrices = await grossPricesRead;
+  const contractorPrices = await contractorPricesRead;
 
   const qParam = q ? `q=${encodeURIComponent(q)}` : '';
   const toggleHref = archived
@@ -108,7 +111,7 @@ export default async function ProductsPage({
         </Card>
       ) : (
         <Card className='flex-1 shadow-none'>
-          <ProductsList rows={rows} grossPrices={grossPrices} />
+          <ProductsList rows={rows} grossPrices={grossPrices} contractorPrices={contractorPrices} />
         </Card>
       )}
     </div>

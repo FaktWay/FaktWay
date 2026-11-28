@@ -37,6 +37,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'balanceConfirmationsEnabled',
   'outsideKsefImportEnabled',
   'foreignCurrencyEnabled',
+  'contractorPricesEnabled',
 ] as const;
 
 /** Kill-switch musi reagować szybko, ale nie kosztem zapytania na każdy request. */
