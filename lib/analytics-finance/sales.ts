@@ -1,6 +1,6 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { assertAcceptedEnvironmentKnown } from '@/lib/dashboard/monthly-figures';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { fetchSettledAdvancesTotals } from '@/lib/invoices/settled-advances';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import type { PageContext } from '@/lib/supabase/page-context';
@@ -46,7 +46,7 @@ export interface SaleInvoice {
 }
 
 const SALES_COLUMNS =
-  'id, issue_date, internal_number, net_total, gross_total, invoice_kind, advance_invoice_ids, currency, buyer_nip, buyer_data, is_b2c, origin, invoice_type';
+  'id, issue_date, internal_number, net_total, gross_total, invoice_kind, advance_invoice_ids, currency, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
 
 function amount(value: number | string | null | undefined): number {
   const n = Number(value ?? 0);
@@ -79,7 +79,7 @@ export async function getSalesInvoices(
 ): Promise<SaleInvoice[]> {
   const environment = requireConfiguredKsefEnvironment();
   await assertAcceptedEnvironmentKnown(supabase, tenantId, range.from, range.toExclusive);
-  const rows = await readCompletePages(SALES_INVOICES_READ_ERROR, (start, end) => supabase
+  const fetched = await readCompletePages(SALES_INVOICES_READ_ERROR, (start, end) => supabase
     .from('invoices')
     .select(SALES_COLUMNS, { count: 'exact' })
     .eq('tenant_id', tenantId)
@@ -90,7 +90,8 @@ export async function getSalesInvoices(
     .lt('issue_date', range.toExclusive)
     .order('id', { ascending: true })
     .range(start, end));
-  assertOutgoingInvoicesInPln(rows);
+  // Krok 2.1 (D56): faktura w walucie obcej z kursem z faktury wchodzi w złotych; bez kursu odmowa.
+  const rows = outgoingRowsToPln(fetched);
   if (rows.length === 0) return [];
 
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, rows);

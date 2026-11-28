@@ -135,22 +135,6 @@ describe('KPiR w Raportach po kursie z faktury (getKpirData)', () => {
     const data = await getKpirData(client([faktura({ fx_rate: undefined })]), TENANT, { month: '9', year: '2026' });
     expect(data.currencyBlocked).toMatch(/waluty PLN/);
   });
-
-  it('plik Excel KPiR liczy przychód w złotych po kursie', async () => {
-    const data = await getKpirData(client([faktura({})]), TENANT, { month: '9', year: '2026' });
-    const buffer = await generateKpirXlsx({
-      issuer: { name: 'Firma', nip: '1234567890' },
-      periodStart: data.periodStart,
-      periodEnd: data.periodEnd,
-      issuedInvoices: data.invoices as never,
-      expenses: [],
-    } as never);
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buffer as never);
-    const tekst = JSON.stringify(wb.worksheets.map((s) => s.getSheetValues()));
-    expect(tekst).toContain(String(NETTO_PLN));
-    expect(tekst).not.toContain('1500');
-  });
 });
 
 function jpk(o: Partial<JpkInvoice> = {}): JpkInvoice {
@@ -188,5 +172,27 @@ describe('JPK_V7M po kursie z faktury (summarizeJpkV7m)', () => {
   it('złote bez zmian: 230 + 40 = 270 zł', () => {
     const s = summarizeJpkV7m({ ...baza, issuedInvoices: [jpk({ currency: 'PLN', exchangeRate: undefined })] });
     expect(s.vatDue).toBe(270);
+  });
+});
+
+describe('plik Excel KPiR po kursie z faktury (generateKpirXlsx)', () => {
+  const dane = (issuedInvoices: JpkInvoice[]) => ({
+    issuer: { name: 'Firma', nip: '1234567890' },
+    periodStart: '2026-09-01',
+    periodEnd: '2026-09-30',
+    issuedInvoices,
+    expenses: [],
+  });
+
+  it('przychód w kolumnie 7 to netto w złotych po kursie', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await generateKpirXlsx(dane([jpk()]))) as never);
+    const tekst = JSON.stringify(wb.worksheets.map((sheet) => sheet.getSheetValues()));
+    expect(tekst).toContain(String(NETTO_PLN));
+    expect(tekst).not.toContain('1500');
+  });
+
+  it('bez kursu odmawia', async () => {
+    await expect(generateKpirXlsx(dane([jpk({ exchangeRate: undefined })]))).rejects.toThrow(OutgoingInvoiceCurrencyNotSupportedError);
   });
 });
