@@ -39,6 +39,12 @@ export type GlobalFlag =
    */
   | 'balanceConfirmationsEnabled'
   /**
+   * WŁĄCZNIK noty odsetkowej z rekompensatą (krok 2.9, D37; ujęcie przychodu w KPiR to
+   * decyzja agenta do potwierdzenia przez księgową). Wiersz wyłączony z 00234; brak wiersza,
+   * `false` albo błąd odczytu = wyłączone. Odczyt: `lib/odsetki/wylacznik.ts`.
+   */
+  | 'interestNotesEnabled'
+  /**
    * WŁĄCZNIK faktur wystawionych w 2026 r. poza KSeF, dopisywanych do historii
    * (krok 1.6 część 2b; D22 i D23 potwierdza księgowa, D24 i D25 prawnik). Bez
    * migracji: brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt:
