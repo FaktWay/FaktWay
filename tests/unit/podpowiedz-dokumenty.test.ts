@@ -82,7 +82,7 @@ describe('notaKodowKorekty', () => {
 });
 
 describe('wyłącznik podpowiedzi w dokumentach', () => {
-  beforeEach(() => m.flag.mockReset());
+  beforeEach(() => { m.flag.mockReset(); });
   it('flaga jest znana i nazywa się catalogHintsDocumentsEnabled', () => {
     expect(FLAGA_PODPOWIEDZI_DOKUMENTOW).toBe('catalogHintsDocumentsEnabled');
     expect(GLOBAL_FLAGS).toContain('catalogHintsDocumentsEnabled');
@@ -97,7 +97,7 @@ describe('wyłącznik podpowiedzi w dokumentach', () => {
     await expect(podpowiedziDokumentowDostepne()).resolves.toBe(false);
   });
   it('błąd odczytu: nie (nie wiem to nie tak)', async () => {
-    m.flag.mockRejectedValue(new Error('baza'));
+    m.flag.mockImplementation(() => Promise.reject(new Error('baza')));
     await expect(podpowiedziDokumentowDostepne()).resolves.toBe(false);
   });
 });

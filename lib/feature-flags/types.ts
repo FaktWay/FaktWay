@@ -49,4 +49,10 @@ export type GlobalFlag =
    * WŁĄCZNIK faktury w walucie obcej (krok 2.1, część 3, D56). Bez migracji: brak wiersza,
    * `false` albo błąd odczytu = wyłączone. Odczyt: `lib/invoices/waluty-wylacznik.ts`.
    */
-  | 'foreignCurrencyEnabled';
+  | 'foreignCurrencyEnabled'
+  /**
+   * WŁĄCZNIK podpowiedzi produktów z katalogu w proformie, zaliczce i korekcie (krok 2.6,
+   * decyzja agenta zamiast księgowej, do potwierdzenia). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/podpowiedz-wylacznik.ts`.
+   */
+  | 'catalogHintsDocumentsEnabled';
