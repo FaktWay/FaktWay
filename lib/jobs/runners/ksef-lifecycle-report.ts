@@ -132,6 +132,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     const pending: ClientDecisionPendingSummary = { count: 0, otherEnv: 0, oldestAttemptAt: null };
     let oldestMs = Infinity;
     for (const row of (data ?? []) as Array<{ invariant: string; detail?: unknown }>) {
+      if (row.invariant === 'I3W') continue; // 00225 (D1): ostrzeżenie, poza liczbą naruszeń
       if (row.invariant !== 'I5D') {
         out[row.invariant] = (out[row.invariant] ?? 0) + 1;
         continue;

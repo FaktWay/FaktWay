@@ -134,6 +134,7 @@ export async function downloadUpoFromKsef(
   // przeczytaniu treści odpowiedzi. Tam też czekamy na zapis pauzy po 429.
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let pauseWrite: Promise<unknown> | undefined;
+  let rateLimitRetryAfterMs: number | null = null;
   try {
     let auth;
     try {
@@ -240,18 +241,17 @@ export async function downloadUpoFromKsef(
       if (response.status === 429) {
         // L1a: 429 z samego żądania UPO zatrzymuje całą firmę na pełny
         // `Retry-After` (to żądanie omija `ksefFetch`, więc zapis jest tutaj).
-        // Wynik dla TEGO 429 zostaje jak dotąd (błąd ostateczny `HTTP_429`
-        // niżej; UPO wraca z `upo-retry-stale`, gdy wpis ma ponad 24 h i pauza
-        // minęła): zmiana jego klasyfikacji to sesja D1 planu „zero zgubionych
-        // faktur” (decyzja sesji nadrzędnej L1a).
+        // D1 (rejestr UPO-429): 429 nie jest błędem trwałym. Wynik to pauza
+        // firmy do ponowienia (`KSEF_RATE_LIMIT_PAUSE` z `retryAfterMs`), którą
+        // runner traktuje jak czekanie: bez `failed` i bez zużycia limitu prób.
         // Pamięć procesu dostaje pauzę od razu (część synchroniczna), zapis
         // w Redisie (do ok. 1 s) idzie równolegle z odczytem treści, a czeka
         // na niego `finally`. Inaczej 429 tuż przed limitem kończyłoby się
         // przerwaniem w trakcie zapisu, czyli `TIMEOUT` zamiast `HTTP_429`.
         // `catch` tylko na wszelki wypadek (funkcja z umowy nie rzuca): bez niego
         // odrzucenie w trakcie odczytu treści byłoby nieobsłużone.
-        pauseWrite = recordKsefRateLimit(env, auth.nip, parseRetryAfterMs(response.headers.get('retry-after')))
-          .catch(() => undefined);
+        rateLimitRetryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+        pauseWrite = recordKsefRateLimit(env, auth.nip, rateLimitRetryAfterMs).catch(() => undefined);
       }
 
       // Treść odpowiedzi czytamy tylko po kody KSeF. Komunikat idzie do
@@ -264,6 +264,8 @@ export async function downloadUpoFromKsef(
       // i `TIMEOUT` do ponowienia (na `main` ten sam wynik do ponowienia
       // przychodził po 300 s); ponowienie trafia w zapisaną pauzę firmy.
       writeAudit(response.status, `HTTP ${response.status}`);
+      // D1: wynik 429 to czekanie na pauzę firmy (do ponowienia), nie `HTTP_429` ostateczny.
+      if (response.status === 429) return rateLimitPaused(ksefPauseLengthMs(rateLimitRetryAfterMs));
       return {
         success: false,
         error: upoHttpErrorMessage(response.status, codes),

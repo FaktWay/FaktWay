@@ -296,6 +296,14 @@ describe('D-A4-1b-3 PR C: I5R i I3K w monitorze alarmów', () => {
     vi.unstubAllEnvs();
   });
 
+  it('D1: I3W (brak UPO do 24 h) nie alarmuje z monitora, I3 (po 24 h) tak', async () => {
+    m.violations = [{ invariant: 'I3W', detail: {} }];
+    await expect(checkKsefLifecycleViolations()).resolves.toEqual({ type: 'ksef_lifecycle_violations', fired: false });
+    expect(m.alertCritical).not.toHaveBeenCalled();
+    m.violations = [{ invariant: 'I3', detail: {} }];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: true });
+  });
+
   it('I3K nie alarmuje z monitora (sygnał trwały w raporcie i KPI; alarm Sentry idzie z akcji)', async () => {
     m.violations = [i3k(), i3k({ no_session: false, no_date: true })];
 

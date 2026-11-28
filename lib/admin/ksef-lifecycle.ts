@@ -45,6 +45,8 @@ export const INVARIANT_LABELS: Record<string, string> = {
   I5D: 'czeka na decyzję klienta: nierozstrzygnięty 440 z danymi oryginału (no-own-file, known-number, faktflow-original z oceną pliku) — bez automatu i bez alarmu; e-mail idzie raz i nie jest ponawiany; gdy nie doszedł — operator: „Przypomnij klientowi”',
   // 00156 (D-A4-1b-3 PR C, spec v3 6.6): naruszenia (KPI i „Naruszenia strażnika”), nie I5D.
   I5R: 'przegląd pliku z oznaczeniem FaktWay przez operatora (faktflow-original z oceną review) — klient czeka na „damy znać”; alarm krytyczny po 72 h od ostatniego sprawdzenia',
+  // 00225 (plan zero, D1): ten sam brak UPO przed upływem 24 h od przyjęcia — ostrzeżenie, nie naruszenie.
+  I3W: 'przyjęta faktura bez wiersza UPO od mniej niż 24 h (ostrzeżenie; po 24 h to I3, a cron pobiera UPO sam)',
   I3K: 'faktura zapisana z KSeF decyzją bez sesji UPO albo bez daty nadania — UPO ręcznie albo skrypt daty (runbook)',
 };
 

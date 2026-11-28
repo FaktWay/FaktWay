@@ -4,6 +4,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
+import { nextUpoDownloadAttempts, upoLastError } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -121,9 +122,13 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     }
     await step.run('mark-failed', async () => {
       const { receipt } = await requireUpoBoundary(identity, upoRecord.id);
+      // D1: błąd trwały zamyka wpis od razu, a po limicie prób zostaje kod
+      // UPO_RETRY_EXHAUSTED (cron go pomija; wyjście: „Pobierz UPO ponownie”
+      // w /admin/ksef). Ponowienie kroku liczy się od odczytanego `receipt`.
+      const attempts = nextUpoDownloadAttempts(receipt.download_attempts, downloadResult.retryable);
       const { data: updated, error } = await createAdminClient().from('upo_receipts')
-        .update({ status: 'failed', last_error: downloadResult.error,
-          download_attempts: receipt.download_attempts + 1 })
+        .update({ status: 'failed', last_error: upoLastError(downloadResult.error, attempts),
+          download_attempts: attempts })
         .eq('id', upoRecord.id).eq('tenant_id', tenantId)
         .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
         .in('status', ['pending', 'failed'])

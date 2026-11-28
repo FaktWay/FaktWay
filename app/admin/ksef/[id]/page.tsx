@@ -12,7 +12,11 @@ import {
   operatorDuplicateRefusalReason,
 } from '@/lib/admin/ksef-operator-policy';
 
+import { upoRetriesExhausted } from '@/lib/ksef/upo-limits';
+import { createAdminClient } from '@/lib/supabase/admin';
+
 import { OperatorActions } from '../_components/operator-actions';
+import { OperatorUpoRetry } from '../_components/operator-upo-retry';
 
 export const dynamic = 'force-dynamic';
 
@@ -134,6 +138,12 @@ export default async function AdminKsefInvoicePage(props: { params: Promise<{ id
   const { invoice, submissions, audit, openSent, evidence, resendFacts, environment, duplicateDecision, duplicateNotice, originalRecordable } = data;
   // Chwila odczytu dla reguły 24 h „Przypomnij klientowi” — ta sama w renderze serwera i klienta.
   const now = new Date();
+  // D1: stan UPO faktury i wyjście operatora po wyczerpaniu limitu prób.
+  const showUpo = data.invoice.direction === 'outgoing' && data.invoice.ksefStatus === 'accepted';
+  const { data: upoRow } = showUpo
+    ? await createAdminClient().from('upo_receipts')
+      .select('status, download_attempts, last_error').eq('invoice_id', id).maybeSingle()
+    : { data: null };
 
   return (
     <div className="space-y-8">
@@ -200,6 +210,20 @@ export default async function AdminKsefInvoicePage(props: { params: Promise<{ id
           now={now}
         />
       </section>
+
+      {showUpo ? (
+        <section className="space-y-3">
+          <h2 className="font-semibold text-lg">UPO</h2>
+          <p className="text-sm text-muted-foreground">
+            {upoRow
+              ? `Status ${upoRow.status}, prób pobrania: ${upoRow.download_attempts}${upoRetriesExhausted(upoRow.download_attempts) ? ' (limit wyczerpany, cron już nie ponawia)' : ''}${upoRow.last_error ? `. Błąd: ${upoRow.last_error}` : '.'}`
+              : 'Brak wiersza UPO (cron zleci pobranie sam po 24 h od przyjęcia).'}
+          </p>
+          {upoRow && upoRow.status !== 'downloaded' && upoRow.status !== 'archived' ? (
+            <OperatorUpoRetry invoiceId={invoice.id} internalNumber={invoice.internalNumber} />
+          ) : null}
+        </section>
+      ) : null}
 
       <section className="space-y-3">
         <h2 className="font-semibold text-lg">

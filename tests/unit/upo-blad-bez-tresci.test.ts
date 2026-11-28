@@ -42,10 +42,11 @@ vi.mock('@/lib/ksef/session-cache', () => ({
 vi.mock('@/lib/ksef/upo-storage', () => ({ uploadUpoXml: mocks.xml, uploadUpoPdf: mocks.pdf }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
 
-import { NonRetriableError } from '@/lib/jobs/errors';
+import { NonRetriableError, RetryAfterError } from '@/lib/jobs/errors';
 import { runDownloadUpo } from '@/lib/jobs/runners/download-upo';
 import { resetKsefRateLimitPausesForTests } from '@/lib/ksef/rate-limit-pause';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const INVOICE = '11111111-1111-4111-8111-111111111111';
@@ -178,9 +179,10 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
 
     const row = receipt();
     expect(row.status).toBe('failed');
-    expect(row.download_attempts).toBe(1);
+    // D1: błąd trwały (400) zamyka wpis od razu: limit prób i kod UPO_RETRY_EXHAUSTED.
+    expect(row.download_attempts).toBe(UPO_MAX_DOWNLOAD_ATTEMPTS);
     expectNoPrivateData(row.last_error);
-    expect(row.last_error).toBe(error.message);
+    expect(row.last_error).toBe(`${UPO_RETRY_EXHAUSTED}: ${error.message}`);
   });
 
   it('500 z danymi w treści: ponowienie zostaje, treść nie przechodzi', async () => {
@@ -203,7 +205,7 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
     expect(error.message).toBe(
       'KSeF zwrócił HTTP 400 kody:21405,30001,30002,30003,30004,30005,30006,30007,30008,30009',
     );
-    expect(receipt().last_error).toBe(error.message);
+    expect(receipt().last_error).toBe(`${UPO_RETRY_EXHAUSTED}: ${error.message}`);
   });
 
   it('treść nie-JSON (strona HTML bramki) daje „kody:-”, bez fragmentu strony', async () => {
@@ -219,14 +221,13 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
 describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
   // Stan sprzed naprawy, przepisany z `lib/ksef/upo-client.ts`: 404 i 401 mają
   // własne gałęzie, reszta to `retryable: status >= 500`. 429 jest dziś bez
-  // ponowień (UPO wraca dopiero przez cron `upo-retry-stale`) — to osobne
-  // ustalenie, nie część tej naprawy. Zmiana któregoś wiersza ma być świadoma.
+  // ponowień do D1; od D1 jest czekaniem na pauzę firmy (test niżej), nie błędem.
+  // Zmiana któregoś wiersza ma być świadoma.
   it.each([
     { status: 400, retryable: false, errorCode: 'HTTP_400' },
     { status: 403, retryable: false, errorCode: 'HTTP_403' },
     { status: 409, retryable: false, errorCode: 'HTTP_409' },
     { status: 422, retryable: false, errorCode: 'HTTP_422' },
-    { status: 429, retryable: false, errorCode: 'HTTP_429' },
     { status: 500, retryable: true, errorCode: 'HTTP_500' },
     { status: 502, retryable: true, errorCode: 'HTTP_502' },
     { status: 503, retryable: true, errorCode: 'HTTP_503' },
@@ -249,8 +250,24 @@ describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
     // a bez ponowień kończy się tylko `NonRetriableError`.
     const error = await runFailing();
     expect(error.message).toBe(result.error);
-    expect(receipt().last_error).toBe(result.error);
+    // D1: błąd trwały zamyka wpis od razu, z kodem; przejściowy zostawia komunikat i liczy próbę.
+    expect(receipt().last_error).toBe(retryable ? result.error : `${UPO_RETRY_EXHAUSTED}: ${result.error}`);
     expect(error instanceof NonRetriableError).toBe(!retryable);
     if (status === 401) expect(mocks.invalidate).toHaveBeenCalledWith('1234567890', 'test');
+  });
+});
+
+describe('D1: 429 z UPO to pauza firmy, nie błąd trwały (rejestr UPO-429)', () => {
+  it('klient zwraca pauzę do ponowienia, a runner czeka bez failed i bez zużycia limitu prób', async () => {
+    replyWith(429, PROBLEM_BODY);
+    const result = await downloadUpoFromKsef(TENANT, KSEF_NUMBER, { env: 'test', sessionReferenceNumber: SESSION_REF });
+    expect(result).toMatchObject({ success: false, retryable: true, errorCode: 'KSEF_RATE_LIMIT_PAUSE' });
+    expectNoPrivateData(JSON.stringify(result));
+    resetKsefRateLimitPausesForTests();
+
+    replyWith(429, PROBLEM_BODY);
+    const error = await runFailing();
+    expect(error).toBeInstanceOf(RetryAfterError);
+    expect(receipt()).toMatchObject({ status: 'pending', download_attempts: 0 });
   });
 });

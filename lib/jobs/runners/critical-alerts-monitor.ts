@@ -765,6 +765,9 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
       return environment !== null && detail?.env === environment ? null : I5D_ENV_INVARIANT;
     case 'I3K':
       return null;
+    case 'I3W':
+      // 00225 (D1): brak UPO do 24 h od przyjęcia to ostrzeżenie; po 24 h wiersz jest już I3.
+      return null;
     case 'I5R': {
       const checkedAt = typeof detail?.checked_at === 'string' ? Date.parse(detail.checked_at) : Number.NaN;
       return Number.isNaN(checkedAt) || now - checkedAt >= I5R_ALARM_AFTER_MS ? I5R_ALARM_INVARIANT : null;

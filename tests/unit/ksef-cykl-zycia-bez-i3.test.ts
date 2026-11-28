@@ -61,7 +61,8 @@ describe('ksef_lifecycle_violations_without_i3 = pełna funkcja bez I3', () => {
   });
 
   it('bloki znak w znak jak w pełnej, w tej samej kolejności, bez I3 (I3K zostaje)', () => {
-    expect(light.blocks).toEqual(full.blocks.filter((b) => !b.startsWith("SELECT 'I3'::text")));
+    // 00225 (D1): I3W to drugi blok liczący UPO wiersz po wierszu, więc lekka funkcja go nie ma.
+    expect(light.blocks).toEqual(full.blocks.filter((b) => !b.startsWith("SELECT 'I3'::text") && !b.startsWith("SELECT 'I3W'::text")));
     expect(light.blocks.some((b) => b.startsWith("SELECT 'I3K'::text"))).toBe(true);
   });
 

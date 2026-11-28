@@ -22,6 +22,7 @@ import * as Sentry from '@sentry/nextjs';
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS } from '@/lib/ksef/upo-limits';
 import { ksefPausedUntil } from '@/lib/ksef/rate-limit-pause';
 import { assertJobIdentity } from './tenant-boundary';
 import { assertUpoIdentity, assertUpoReceipt, matchesUpoInvoice, requireAcceptedUpoInvoice, UpoIdentityMismatchError, UPO_IDENTITY_MISMATCH } from './upo-identity';
@@ -127,6 +128,9 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     const { data, error } = await createAdminClient().from('upo_receipts')
       .select(STALE_SCAN_COLUMNS).in('status', ['pending', 'failed'])
       .eq('ksef_environment', environment)
+      // D1: wpis po limicie prób (błąd trwały albo wyczerpane ponowienia) nie
+      // zajmuje budżetu przebiegu; ponowić może operator (zeruje licznik).
+      .lt('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
       .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
       .or('last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH)
       .lt('created_at', cutoffIso).order('created_at', { ascending: true })
@@ -179,7 +183,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     const { data, error } = await createAdminClient().from('upo_receipts')
       .select(RETRY_COLUMNS).eq('id', candidate.id).eq('tenant_id', identity.tenantId)
       .eq('invoice_id', identity.invoiceId).eq('ksef_number', identity.ksefNumber)
-      .in('status', ['pending', 'failed'])
+      .in('status', ['pending', 'failed']).lt('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
       .or('last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH).maybeSingle();
     if (error) throw new Error('Nie można ponownie sprawdzić zaległego UPO');
     if (!data) continue;
