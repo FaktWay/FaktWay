@@ -219,6 +219,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'billing.refund.reconciliation_required': 'Zwrot za abonament czeka na uzgodnienie',
   'billing.trial.will_end': 'Okres próbny kończy się wkrótce',
   'billing.vat_invoice.queued': 'Zlecono fakturę VAT za abonament',
+  'billing.refund_correction.queued': 'Zlecono korektę faktury za abonament po zwrocie',
+  'billing.refund_correction.blocked': 'Korekta faktury za abonament po zwrocie wymaga ręcznej obsługi',
   // Księgowa i operator.
   'accountant.portal_export': 'Księgowa wygenerowała eksport w portalu',
   'admin.flag.toggled': 'Operator FaktWay zmienił dostępność funkcji w firmie',
