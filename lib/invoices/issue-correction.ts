@@ -24,6 +24,7 @@ import {
 } from '@/lib/validators/invoice-validators';
 import { calculateCorrectionTotals, correctionStateAmounts, lineAmounts, negatedAmounts } from '@/lib/invoices/calculator';
 import { issueDateNotTodayError } from '@/lib/invoices/issue-date';
+import { czyFakturaWWalucie, korektaWWalucieOdmowa, walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import { isReceiptInvoiceColumns, receiptCorrectionRefusal } from '@/lib/invoices/receipt-invoice';
 import {
   resolveAmountChangeVatRate,
@@ -774,7 +775,7 @@ async function readAcceptedCorrectionParent(
   const { data: row, error } = await supabase
     .from('invoices')
     // Krok 1.2: FP z FaktWay (`receipt`) i FP z importu KSeF (`ksefMarkers.fp`), tylko te dwie gałęzie fa3_data.
-    .select('id, tenant_id, issue_date, internal_number, ksef_number, net_total, vat_total, gross_total, seller_data, buyer_data, origin, fp_paragon:fa3_data->receipt, fp_ksef:fa3_data->ksefMarkers->>fp')
+    .select('id, tenant_id, issue_date, internal_number, ksef_number, net_total, vat_total, gross_total, currency, seller_data, buyer_data, origin, fp_paragon:fa3_data->receipt, fp_ksef:fa3_data->ksefMarkers->>fp')
     .eq('id', parentId)
     .eq('tenant_id', tenantId)
     .eq('direction', 'outgoing')
@@ -794,6 +795,10 @@ async function readAcceptedCorrectionParent(
   // korekta faktury do paragonu zostaje na później (krok 1.2, plan kompletnej aplikacji).
   if (isReceiptInvoiceColumns(row.fp_paragon, row.fp_ksef)) {
     throw new Error(receiptCorrectionRefusal(row.internal_number as string | null));
+  }
+  // Krok 2.1 (G29): faktura w walucie obcej, korekta po decyzji księgowej; dotyczy podglądu, zapisu i wysyłki.
+  if (czyFakturaWWalucie(row)) {
+    throw new Error(korektaWWalucieOdmowa(row.internal_number as string | null, walutaDokumentu(row)));
   }
   // K4 — łańcuch korekt: kolejna korekta liczy różnicę od stanu PO
   // poprzednich przyjętych korektach, a druga korekta w toku jest
