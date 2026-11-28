@@ -424,3 +424,29 @@ describe('podpowiedź produktów w polu nazwy pozycji', () => {
     expect(container.querySelector<HTMLInputElement>('#line-0-pkwiu')?.value).toBe('62.01.11.0');
   });
 });
+
+describe('cennik kontrahenta w podpowiedzi (krok 2.6, 00226)', () => {
+  it('z NIP-em nabywcy w formularzu pyta o ceny tego kontrahenta, wstawia jego cenę i mówi skąd', async () => {
+    m.suggest.mockResolvedValue({ ok: true, items: [{ ...SZKOLENIE, priceNet: 120, contractorPrice: true }] });
+    await pokaz(false, { initialValues: { buyerNip: '5260001246' } });
+    const p = pola(false);
+    await wpisz(p.nazwa, 'Szk');
+    expect(m.suggest).toHaveBeenCalledWith('Szk', '5260001246');
+    expect(opcje()[0]!.textContent).toContain('cena kontrahenta');
+    await act(async () => {
+      opcje()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(p.cena.value).toBe('120');
+    expect(container.textContent).toContain('Cena z cennika tego kontrahenta');
+  });
+
+  it('cennik kontrahenta bez ceny netto mówi, że cenę wpisuje klient, a cena z katalogu nie wraca', async () => {
+    m.suggest.mockResolvedValue({ ok: true, items: [{ ...SZKOLENIE, priceNet: null, contractorPrice: true }] });
+    await pokaz(false, { initialValues: { buyerNip: '5260001246' } });
+    await wpisz(pola(false).nazwa, 'Szk');
+    await act(async () => {
+      opcje()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Cennik tego kontrahenta nie ma ceny netto');
+  });
+});

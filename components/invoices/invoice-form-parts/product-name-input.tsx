@@ -21,6 +21,10 @@ const DEBOUNCE_MS = 250;
 const UNAVAILABLE = 'Podpowiedzi z katalogu są chwilowo niedostępne, nazwę wpiszesz ręcznie.';
 
 /** Produkt bez ceny brutto w fakturze w cenach brutto (plan cen brutto, PR (d)). */
+const CONTRACTOR_PRICE_USED = 'Cena z cennika tego kontrahenta; możesz ją zmienić w polu ceny.';
+/** Cennik kontrahenta nie ma ceny w metodzie tej faktury: cena z katalogu nie jest podstawiana. */
+const CONTRACTOR_PRICE_MISSING_NET = 'Cennik tego kontrahenta nie ma ceny netto tego produktu, więc cenę netto wpiszesz sam.';
+const CONTRACTOR_PRICE_MISSING_GROSS = 'Cennik tego kontrahenta nie ma ceny brutto tego produktu, więc cenę brutto wpiszesz sam.';
 const NO_GROSS_PRICE = 'Produkt nie ma w katalogu ceny brutto, więc cenę brutto pozycji wpiszesz albo sprawdzisz w polu ceny.';
 
 /**
@@ -34,6 +38,7 @@ function details(p: ProductSuggestion, pricesGross: boolean): string {
   return [
     p.unit,
     price,
+    p.contractorPrice ? 'cena kontrahenta' : null,
     p.vatRate ? `VAT ${PRODUCT_VAT_RATE_LABELS[p.vatRate]}` : null,
   ]
     .filter(Boolean)
@@ -109,6 +114,8 @@ export function ProductNameInput({
   /** Cena brutto wstawiona z katalogu do tej pozycji (do cofnięcia przy produkcie bez ceny brutto). */
   const catalogGross = useRef<number | null>(null);
   const pricesGross = useWatch({ control: form.control, name: 'pricesGross' }) === true;
+  /** NIP nabywcy z formularza: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
+  const buyerNip = useWatch({ control: form.control, name: 'buyerNip' });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -148,7 +155,7 @@ export function ProductNameInput({
     const mine = request.current;
     timer.current = setTimeout(() => {
       timer.current = null;
-      void suggestProductsAction(phrase)
+      void (buyerNip ? suggestProductsAction(phrase, buyerNip) : suggestProductsAction(phrase))
         .catch(() => ({ ok: false as const }))
         .then((res) => {
           if (mine !== request.current) return;
@@ -184,9 +191,16 @@ export function ProductNameInput({
           form.setValue(`lines.${index}.unitPriceGross`, undefined, opts);
         }
         catalogGross.current = null;
-        grossNote = NO_GROSS_PRICE;
+        grossNote = p.contractorPrice ? CONTRACTOR_PRICE_MISSING_GROSS : NO_GROSS_PRICE;
       }
     }
+    // Cennik kontrahenta zastępuje cenę z katalogu w całości: brak ceny netto nie zostawia
+    // ceny z poprzedniej podpowiedzi bez słowa.
+    const contractorNote = p.contractorPrice
+      ? [CONTRACTOR_PRICE_USED, !form.getValues('pricesGross') && p.priceNet === null ? CONTRACTOR_PRICE_MISSING_NET : null]
+          .filter(Boolean)
+          .join(' ')
+      : null;
     const keepExemptRate = vatExempt && p.vatRate !== null && TAXED_VAT_RATES.includes(p.vatRate);
     if (p.vatRate && !keepExemptRate) form.setValue(`lines.${index}.vatRate`, p.vatRate, opts);
     // Krok 2.6, część 2b-1: PKWiU z katalogu, gdy produkt je ma. Produkt bez
@@ -216,7 +230,7 @@ export function ProductNameInput({
     setItems([]);
     close();
     const exemptNote = keepExemptRate ? exemptRateText(p) : null;
-    const noteText = [exemptNote, grossNote].filter(Boolean).join(' ') || null;
+    const noteText = [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
     setNote(noteText);
     setStatus(noteText ? `Wstawiono z katalogu: ${p.name}. ${noteText}` : `Wstawiono z katalogu: ${p.name}.`);
   }

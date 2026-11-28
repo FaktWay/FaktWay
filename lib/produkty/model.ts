@@ -220,6 +220,8 @@ export interface ProductSuggestion {
   pkwiuCode: string | null;
   /** GTU z katalogu (krok 2.6, część 2b-2); spoza listy GTU_01-GTU_13 albo brak to `null`. */
   gtuCode: GtuCode | null;
+  /** Cena (netto i brutto) pochodzi z cennika tego kontrahenta, nie z katalogu (krok 2.6, 00226). */
+  contractorPrice?: true;
 }
 
 /** Czy wartość z bazy jest stawką z listy formularza faktury (`vatRateEnum`). */

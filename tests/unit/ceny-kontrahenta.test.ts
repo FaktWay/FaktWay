@@ -149,6 +149,7 @@ describe('suggestProductsAction z NIP-em nabywcy', () => {
   });
 
   it('przy wyłączonym wyłączniku albo błędzie odczytu flagi cena z katalogu, bez czytania cen kontrahenta', async () => {
+    db.touched.length = 0;
     mocks.flag.mockResolvedValueOnce(false);
     const off = await suggestProductsAction('Szkolenie', '1234567890');
     if (!off.ok) throw new Error('ok');
@@ -157,8 +158,9 @@ describe('suggestProductsAction z NIP-em nabywcy', () => {
     const unknown = await suggestProductsAction('Szkolenie', '1234567890');
     if (!unknown.ok) throw new Error('ok');
     expect(unknown.items[0]).toMatchObject({ priceNet: 150 });
-    // Cen kontrahenta nie czytano ani razu przy wyłączonym i nieznanym wyłączniku (jedyny odczyt to beforeEach: zapis).
-    expect(db.touched.slice(db.touched.length - 4).every((t) => t !== 'product_contractor_prices')).toBe(true);
+    // Cen kontrahenta nie czytano ani razu przy wyłączonym i nieznanym wyłączniku.
+    expect(db.touched).not.toContain('product_contractor_prices');
+    expect(db.touched).not.toContain('contractors');
   });
 
   it('błąd odczytu cen kontrahenta przy włączonym wyłączniku to ok:false, nie cena z katalogu', async () => {
