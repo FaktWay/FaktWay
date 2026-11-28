@@ -22,8 +22,11 @@ vi.mock('@/lib/supabase/server', () => ({
         select: (columns: string) => (mocks.selections.push([table, columns]), q),
         eq: (k: string, v: unknown) => (mocks.filters.push([table, k, v]), q),
         limit: () => q,
+        in: () => q,
+        not: () => q,
+        order: () => q,
         maybeSingle: async () => ({
-          data: table === 'invoices' ? mocks.invoiceRow : table === 'ksef_offline_queue' ? mocks.queueRow : mocks.xmlRow,
+          data: table === 'invoices' ? mocks.invoiceRow : table === 'ksef_offline_queue' ? mocks.queueRow : table === 'ksef_submissions' ? null : mocks.xmlRow,
           error: table === 'ksef_offline_queue' && mocks.queueError ? { message: 'unavailable' } : null,
         }),
       };

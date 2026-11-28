@@ -364,13 +364,26 @@ export function wholeZloty(n: number): number {
 }
 
 /**
+ * Waluta sprzedaży: złote bez zmian; faktura w walucie obcej tylko zwykła z kursem z faktury
+ * (krok 2.1, D56): `amountsOf` z `foreignToPln` wykaże ją w złotych. Reszta odmawia jak dotąd.
+ */
+function assertSalesCurrencyConvertible(invoices: readonly JpkInvoice[]): void {
+  assertOutgoingInvoicesInPln(
+    invoices.map((inv) => ({
+      currency:
+        inv.invoiceType === 'regular' && typeof inv.exchangeRate === 'number' && inv.exchangeRate > 0 ? 'PLN' : inv.currency,
+    })),
+  );
+}
+
+/**
  * Sumuje sprzedaż wg stawek VAT do deklaracji: wiersze bez FP (art. 109
  * ust. 3d, `receiptInvoiceRow`). Każda faktura, także FP, przechodzi przez te
  * same odmowy co jej wiersz w ewidencji, więc rozliczenie w module i plik mówią
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertOutgoingInvoicesInPln(invoices);
+  assertSalesCurrencyConvertible(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
@@ -401,7 +414,7 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  * raz. VAT pozycji jest ten z faktury, a nie przeliczany od nowa z netto.
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
-  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, tpInRow: true });
+  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, tpInRow: true, foreignToPln: true });
   if (
     inv.invoiceType === 'correction' &&
     (inv.correctionCause === 'blad_rachunkowy' || inv.correctionCause === 'blad_w_dniu_sprzedazy') &&

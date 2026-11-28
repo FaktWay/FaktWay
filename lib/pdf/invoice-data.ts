@@ -4,9 +4,10 @@ import { documentLineCodes, type DocumentLineCodes } from '@/lib/invoices/line-c
 import { orderFromJson } from '@/lib/invoices/order-reference';
 import { isReceiptInvoiceColumns, receiptFromJson } from '@/lib/invoices/receipt-invoice';
 import { correctionEnvelopeVatRates } from '@/lib/invoices/vat-ue';
+import { kursZDokumentu } from '@/lib/pdf/waluta-wydruk';
 import type { CorrectedInvoiceRef } from '@/lib/pdf/invoice-renderer';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
-import { isTenantStoragePath } from '@/lib/storage/tenant-path';
+import { readXmlEvidenceHash } from '@/lib/storage/xml-evidence';
 import { createAdminClient } from '@/lib/supabase/server';
 import type {
   Invoice,
@@ -115,6 +116,8 @@ interface InvoiceRow {
   document_lines?: unknown;
   /** `fa3_data->pricesGross`: faktura FaktWay w cenach brutto (plan cen brutto). */
   prices_gross?: unknown;
+  /** `fa3_data->exchangeRate`: kurs faktury w walucie obcej (krok 2.1, D56). */
+  exchange_rate?: unknown;
   /** `fa3_data->ksefMarkers->>fp`: FP z pliku KSeF (import, C5b). */
   ksef_fp?: string | null;
   updated_at: string | null;
@@ -139,6 +142,7 @@ const SELECT = `
   ksef_line_fields:fa3_data->ksefLineFields,
   document_lines:fa3_data->lines,
   prices_gross:fa3_data->pricesGross,
+  exchange_rate:fa3_data->exchangeRate,
   invoice_line_items(
     ordinal, name, unit, quantity, unit_price_net,
     net_amount, vat_rate, vat_amount, gross_amount
@@ -260,6 +264,8 @@ export async function loadInvoiceForPdf(
   const receiptInvoice = isReceiptInvoiceColumns(row.receipt, row.ksef_fp);
   // Krok 2.8: numer zamówienia tylko w pełnym kształcie; zły zapis to brak wiersza na wydruku.
   const order = orderFromJson(row.order_ref);
+  // Krok 2.1: kurs tylko w pełnym kształcie; bez niego faktura w walucie nie ma wydruku.
+  const exchangeRate = kursZDokumentu(row.exchange_rate);
 
   const invoice: Invoice = {
     internalNumber: row.internal_number ?? row.id.slice(0, 8),
@@ -277,6 +283,7 @@ export async function loadInvoiceForPdf(
     annotations: readAnnotations(row.annotations),
     ...(receipt ? { receipt } : {}),
     ...(order ? { order } : {}),
+    ...(exchangeRate ? { exchangeRate } : {}),
   };
 
   return {
@@ -289,7 +296,7 @@ export async function loadInvoiceForPdf(
     internalNumberMissing: row.internal_number == null,
     offlineIdempotencyKey: row.offline_idempotency_key,
     sellerNip: row.seller_nip ?? (invoice.seller as { nip?: string } | null)?.nip ?? null,
-    xmlSha256Hex: await readXmlHash(admin, row),
+    xmlSha256Hex: await readXmlEvidenceHash(admin, row),
     correctedInvoice: await readCorrectedInvoice(admin, row),
     correctionVatRates: correctionEnvelopeVatRates(row.special_data),
     receiptInvoiceMarker: receiptInvoice && !receipt,
@@ -318,42 +325,6 @@ export async function invoiceHasOfflineQueueEntry(
     .maybeSingle();
   if (error) throw new Error('Could not verify offline queue before invoice PDF');
   return data !== null;
-}
-
-/**
- * SHA-256 pliku XML faktury (ten sam plik, który poszedł do KSeF) — jak trasa
- * pobierania XML w portalu księgowej: po ścieżce zapisanej przy fakturze,
- * z filtrem firmy i faktury. Brak pliku (szkic) albo błąd → `null`: PDF
- * powstaje bez kodu QR zamiast z kodem, który prowadzi donikąd.
- */
-async function readXmlHash(
-  admin: ReturnType<typeof createAdminClient>,
-  row: Pick<InvoiceRow, 'id' | 'tenant_id' | 'xml_storage_path'>,
-): Promise<string | null> {
-  if (!row.xml_storage_path || !isTenantStoragePath(row.xml_storage_path, row.tenant_id)) return null;
-  const { data, error } = await (
-    admin as unknown as {
-      from: (n: string) => {
-        select: (c: string) => {
-          eq: (k: string, v: string) => {
-            eq: (k: string, v: string) => {
-              eq: (k: string, v: string) => {
-                maybeSingle: () => Promise<{ data: { sha256_hash: string | null } | null; error: unknown }>;
-              };
-            };
-          };
-        };
-      };
-    }
-  )
-    .from('xml_documents')
-    .select('sha256_hash')
-    .eq('storage_path', row.xml_storage_path)
-    .eq('tenant_id', row.tenant_id)
-    .eq('invoice_id', row.id)
-    .maybeSingle();
-  if (error || !data?.sha256_hash) return null;
-  return data.sha256_hash;
 }
 
 /**
