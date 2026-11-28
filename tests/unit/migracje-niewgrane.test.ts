@@ -56,7 +56,11 @@ describe('migracje-niewgrane', () => {
       .map((file) => ({ file, sql: readFileSync(join(dir, file), 'utf8') }));
     const { after } = missingMigrations(files, []);
     // Nowa migracja „PO wdrożeniu” dopisuje się tutaj świadomie.
-    expect(after).toEqual(['00128_ksef_expense_full_update_guard.sql', '00132_ksef_lifecycle_guard_tighten.sql']);
+    expect(after).toEqual([
+      '00128_ksef_expense_full_update_guard.sql',
+      '00132_ksef_lifecycle_guard_tighten.sql',
+      '00225_zero_d1_upo_i3.sql',
+    ]);
     expect(missingMigrations(files, files.map(({ file }) => file.slice(0, 5)))).toEqual({ before: [], after: [] });
   });
 
