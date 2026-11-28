@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln, plnConversionRate } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -27,7 +27,7 @@ import {
   type JpkInvoice,
   type JpkInvoiceLine,
 } from './jpk-fa-generator';
-import { roundToCents } from '@/lib/xml/invoice-calculator';
+import { roundToCents, vatInPln } from '@/lib/xml/invoice-calculator';
 
 const JPK_V7M_NAMESPACE = 'http://crd.gov.pl/wzor/2025/12/19/14090/';
 const ETD_NAMESPACE = 'http://crd.gov.pl/xml/schematy/dziedzinowe/mf/2022/09/13/eD/DefinicjeTypy/';
@@ -370,7 +370,7 @@ export function wholeZloty(n: number): number {
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertOutgoingInvoicesInPln(invoices);
+  assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
@@ -409,7 +409,13 @@ function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
   ) {
     throw new JpkV7mCorrectionPeriodError(inv);
   }
-  for (const { rate, net, vat } of rates) {
+  const kurs = plnConversionRate(inv);
+  for (const row of rates) {
+    const { rate } = row;
+    // Krok 2.1, D56 punkt 5: waluta obca. Podstawa to netto stawki razy kurs, podatek to `P_14_xW`
+    // (podatek stawki w walucie razy kurs, art. 106e ust. 11). Ten sam rachunek co `vatInPln` w FA(3).
+    const net = kurs === null ? row.net : vatInPln(row.net, kurs);
+    const vat = kurs === null ? row.vat : vatInPln(row.vat, kurs);
     switch (rate) {
       case '23':
         b.net23 += net;

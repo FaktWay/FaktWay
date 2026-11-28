@@ -561,6 +561,7 @@ function mapInvoiceRow(
   return {
     invoiceNumber: row.internal_number ?? row.ksef_number ?? '',
     currency: row.currency,
+    exchangeRate: exchangeRateOf(row.fa3_data),
     invoiceType: mapInvoiceKind(row.invoice_kind),
     importedDocumentType: importedDocumentType(row),
     importedFromKsef: row.origin === 'ksef_import',
@@ -707,6 +708,15 @@ function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: Jp
   if (!before || !after) return null;
   const amounts = correctionStateAmounts(before, after);
   return { before: jpkLines(before, amounts.before), after: jpkLines(after, amounts.after) };
+}
+
+/** Kurs NBP faktury w walucie z `fa3_data.exchangeRate` (krok 2.1); nieczytelny zapis to `undefined`, a JPK odmówi. */
+function exchangeRateOf(fa3: Json | null): JpkInvoice['exchangeRate'] {
+  const raw = isRecordJson(fa3) ? fa3.exchangeRate : undefined;
+  if (!isRecordJson(raw)) return undefined;
+  const { rate, tableNo, tableDate } = raw;
+  if (typeof rate !== 'number' || typeof tableNo !== 'string' || typeof tableDate !== 'string') return undefined;
+  return { rate, tableNo, tableDate };
 }
 
 /** Adnotacje z `fa3_data.annotations` (#60, #75, #79; C5b: import KSeF) — JPK_FA: P_16–P_19C. */

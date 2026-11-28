@@ -25,7 +25,7 @@ import {
   exportsGenerateRequested,
 } from '@/lib/jobs/events';
 import { generateComarchOptimaXml } from '@/lib/exports/comarch-optima-generator';
-import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
+import { JPK_V7M_CURRENCY_REFUSAL_PREFIX, OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { EDI_REFUSAL_PREFIX, generateEdiPlusPlus } from '@/lib/exports/edi-plus-plus-generator';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { ODMOWA_JPK_V7M_PREFIX, OdmowaJpkV7mError, sprawdzJpkV7m } from '@/lib/bezpieczniki/jpk-v7m';
@@ -275,6 +275,8 @@ export async function onExportsGenerateExhausted(
     failure.message.startsWith(CSV_REFUSAL_PREFIX) ||
     // F13 część 2b: odmowa strażnika pliku JPK_V7M ma w treści kod alarmu.
     failure.message.startsWith(ODMOWA_JPK_V7M_PREFIX) ||
+    // Krok 2.1: odmowa JPK_V7M przy fakturze w walucie (bez kursu, zaliczka, korekta, import) ma jej numer.
+    failure.message.startsWith(JPK_V7M_CURRENCY_REFUSAL_PREFIX) ||
     // FZ-022: odmowa przy tym samym dokumencie kosztu dwa razy ma w treści jego numer.
     failure.message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);

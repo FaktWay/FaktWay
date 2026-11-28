@@ -83,6 +83,8 @@ export interface JpkInvoice {
   invoiceNumber: string;
   /** Waluta kwot dokumentu; brak w starych ręcznie budowanych danych oznacza PLN. */
   currency?: string | null;
+  /** Kurs NBP faktury w walucie obcej z dokumentu (`fa3_data.exchangeRate`, krok 2.1); brak dla złotówek. */
+  exchangeRate?: { rate: number; tableNo: string; tableDate: string } | null;
   invoiceType: 'regular' | 'correction' | 'advance' | 'final';
   /**
    * Rodzaj z pliku KSeF dokumentu z importu zapisanego jako zwykły (import nie

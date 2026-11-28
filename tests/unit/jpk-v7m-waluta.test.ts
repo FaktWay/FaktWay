@@ -152,7 +152,7 @@ async function bezUwag(xml: string) {
 
 /**
  * JPK_V7M(3) z fakturami w walucie obcej: plan kompletnej aplikacji, krok 2.1,
- * decyzja D56 punkt 5 (RP-WAL-02). Podstawa (K_19 i dalej) to netto w walucie
+ * decyzja D56 punkt 5 (RP-WAL-01). Podstawa (K_19 i dalej) to netto w walucie
  * razy kurs z faktury (art. 31a ustawy o VAT), podatek (K_20 i dalej) to kwota
  * podatku w złotych `P_14_xW`: podatek stawki w walucie razy kurs, do grosza
  * (art. 106e ust. 11; przykład MF nr 20: 3118,80 x 4,5005 = 14 036,16).
