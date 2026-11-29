@@ -176,6 +176,7 @@ describe.skipIf(!hasDatabase)('00238: skrzynka mailowa na koszty na prawdziwym P
     expect((await admin.from('expense_inbox_allowed_senders').insert(rows)).error).toBeNull();
     const over = await admin.from('expense_inbox_allowed_senders').insert({ tenant_id: ORG_A, email: 'n50@dostawca.pl' });
     expect(over.error?.code).toBe('23514');
+    expect(over.error?.message).toContain('najwyżej 50 nadawców na firmę');
   });
 
   it('token skrzynki: zły format to 23514', async () => {

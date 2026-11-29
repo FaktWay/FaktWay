@@ -626,6 +626,8 @@
         "lib/jobs/runners/{auto-categorize-inbox,process-ocr}.ts",
         "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match,kopia-faktury-ksef}.ts",
         "app/api/uploads/expense/route.ts",
+        "app/api/email/expense-inbox/route.ts",
+        "supabase/migrations/00238_*.sql",
         "app/actions/expense-thread.ts",
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
