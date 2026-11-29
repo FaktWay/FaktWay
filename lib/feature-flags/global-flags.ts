@@ -44,6 +44,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'retentionEndOfYearEnabled',
   'retentionKsefInvoicesEnabled',
   'retentionOutsideKsefDocsEnabled',
+  'readOnlyAfterCancelEnabled',
 ] as const;
 
 /** Kill-switch musi reagować szybko, ale nie kosztem zapytania na każdy request. */
