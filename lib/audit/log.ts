@@ -354,6 +354,10 @@ export type AuditAction =
   | 'document_archive.file_deleted'
   // Profil podatkowy (00166, plan księgowości JDG K2): wersja przed i po zapisie.
   | 'tax_profile.saved'
+  // Kadry i płace (00298, K2): osoba i umowa zleceniobiorcy zapisane albo zmienione. Zapisuje wyzwalacz
+  // bazy; metadane niosą operację i nazwy zmienionych pól (szyfrogram jako `dane_osobowe`), nigdy wartości.
+  | 'kadry.osoba_zapisana'
+  | 'kadry.umowa_zapisana'
   // Ewidencja przychodów (00167, K3): wpis ręczny dodany albo usunięty (cała
   // treść wpisu) i pobrany plik JPK_EWP (okres i sumy, bez danych osoby).
   | 'ledger_entry.created'

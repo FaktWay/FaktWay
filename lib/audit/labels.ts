@@ -191,6 +191,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'document_archive.file_deleted': 'Usunięto plik wygasłego archiwum',
   // Księgowość: profil podatkowy, ewidencja, KPiR, rozliczenie miesiąca, JPK.
   'tax_profile.saved': 'Zapisano profil podatkowy',
+  'kadry.osoba_zapisana': 'Zapisano dane zleceniobiorcy',
+  'kadry.umowa_zapisana': 'Zapisano umowę zleceniobiorcy',
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
