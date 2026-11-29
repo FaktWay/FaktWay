@@ -51,6 +51,12 @@ export type GlobalFlag =
    */
   | 'foreignCurrencyEnabled'
   /**
+   * WŁĄCZNIK podpowiedzi produktów z katalogu w proformie, zaliczce i korekcie (krok 2.6,
+   * decyzja agenta zamiast księgowej, do potwierdzenia). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/podpowiedz-wylacznik.ts`.
+   */
+  | 'catalogHintsDocumentsEnabled'
+  /**
    * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
    * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
    */
