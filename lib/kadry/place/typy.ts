@@ -46,6 +46,11 @@ export interface WejsciePlacy {
   stopaWypadkowaPb: number | null;
   dotychczas: DotychczasPracownika;
   potracenia: Potracenie[];
+  /**
+   * Wpłaty PPK finansowane przez pracodawcę (K12): przychód pracownika, który
+   * zwiększa podstawę zaliczki, ale nie składek ZUS. Brak pola znaczy zero.
+   */
+  przychodZPpkPracodawcyGr?: number;
 }
 
 export interface Ostrzezenie {

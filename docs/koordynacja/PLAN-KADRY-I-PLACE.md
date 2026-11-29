@@ -241,6 +241,7 @@ korektą; ZR2 PIT-4R z wieloma osobami i tytułami; ZR3 DRA korygująca.
 | 28.11.2026 | plan 9.1 | (ten PR) | do scalenia | sam dokument, R0; K0 dopiero po zgodzie z sekcji 8 |
 | 29.11.2026 | K10 | (ten PR, stos na K9) | do przeglądu | lista płac z umowy o pracę i potrącenia za wyłącznikiem kadry: silnik `lib/kadry/place/`, zapis `lib/kadry/lista-plac.ts`, migracja 00303; ekranu jeszcze nie ma (osobny PR po K9), chorobowe i nieobecności czekają na pytanie 11 |
 | 29.11.2026 | K11 | (ten PR, stos na K10) | do przeglądu | zgłoszenia ZUS (ZUA, ZWUA jako zestawienie danych do e-Płatnika, ZCNA odmawia do czasu danych członków rodziny) w `lib/kadry/zgloszenia/`, rejestr niepodpisany więc produkcyjnie odmowa; wpisy o badaniach i szkoleniach BHP z przypomnieniami `lib/kadry/bhp/`, migracja 00304; ekranu i zadania w tle jeszcze nie ma, wyniki badań czekają na pytanie 11 |
+| 29.11.2026 | K12 | (ten PR, stos na K11) | do przeglądu | PPK w `lib/kadry/ppk/`: wpłaty podstawowe i dodatkowe, obniżona wpłata, limit podstawy, przychód z wpłaty pracodawcy w zaliczce PIT (`przychodZPpkPracodawcyGr` w `WejsciePlacy`), termin przelewu; rejestr niepodpisany więc produkcyjnie odmowa; deklaracja pracownika w `kadry_ppk_deklaracje`, migracja 00305; ekranu jeszcze nie ma, potrącenia i ulga dla młodych z PPK odmawiają do decyzji księgowej |
 
 ## 11. Źródła (do rejestru)
 

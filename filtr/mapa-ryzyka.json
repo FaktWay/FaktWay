@@ -218,7 +218,8 @@
         "supabase/migrations/00298_*.sql",
         "supabase/migrations/00302_*.sql",
         "supabase/migrations/00303_*.sql",
-        "supabase/migrations/00304_*.sql"
+        "supabase/migrations/00304_*.sql",
+        "supabase/migrations/00305_*.sql"
       ]
     },
     {
@@ -246,6 +247,14 @@
       "sciezki": [
         "lib/kadry/zgloszenia/**",
         "lib/kadry/bhp/**"
+      ]
+    },
+    {
+      "id": "kadry.ppk",
+      "poziom": "R1",
+      "opis": "PPK w kadrach (plan kadr, K12): wpłaty podstawowe i dodatkowe pracodawcy i pracownika, obniżona wpłata, limit podstawy, przychód z wpłaty pracodawcy w zaliczce PIT, termin przelewu do instytucji finansowej; parametry z rejestru z podpisem księgowej, deklaracja pracownika w kartotece.",
+      "sciezki": [
+        "lib/kadry/ppk/**"
       ]
     },
     {
