@@ -93,11 +93,13 @@ function obietnice(): string[] {
   );
   const wynik: string[] = [];
   for (const plik of pliki) {
-    if (WYJATKI.includes(relative(ROOT, plik))) continue;
+    // `relative` daje na Windowsie `\`, a WYJATKI mają `/`.
+    const sciezka = relative(ROOT, plik).replaceAll('\\', '/');
+    if (WYJATKI.includes(sciezka)) continue;
     const surowa = readFileSync(plik, 'utf8');
     const tresc = CZY_KOD.test(plik) ? bezKomentarzy(surowa) : surowa;
     for (const linia of tresc.split('\n')) {
-      if (OBIETNICA_WPISU.test(linia)) wynik.push(`${relative(ROOT, plik)}: ${linia.trim().slice(0, 100)}`);
+      if (OBIETNICA_WPISU.test(linia)) wynik.push(`${sciezka}: ${linia.trim().slice(0, 100)}`);
     }
   }
   return wynik;
