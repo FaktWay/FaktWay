@@ -138,6 +138,8 @@ const VAT_RATE_LABEL: Record<VatRate, string> = {
   np: 'np.',
   // AUD-70: usługa z art. 100 ust. 1 pkt 4 (FA(3) „np II”) — odróżniona od „np” (np I).
   np_ii: 'np. II',
+  wdt: '0% WDT',
+  ex: '0% EX',
 };
 
 /**

@@ -9,6 +9,7 @@ import type {
 } from '@/types/invoice';
 import { receiptBuyerKind, receiptInvoiceIssues } from '@/lib/invoices/receipt-invoice';
 import { isSaleDateWithinLimit, SALE_DATE_TOO_LATE_MESSAGE } from '@/lib/invoices/sale-date';
+import { EU_COUNTRY_CODES } from '@/lib/validation/vies-client';
 import { addressCountryForKodUE, isNpIiBuyerVat, parseVatUe } from '@/lib/invoices/vat-ue';
 
 // ═══════════════════════════════════════════════════════════════
@@ -125,6 +126,8 @@ export function getVatPercentage(rate: VatRate): number {
     case 'oo':
     case 'np':
     case 'np_ii':
+    case 'wdt':
+    case 'ex':
       return 0;
   }
 }
@@ -967,6 +970,30 @@ function buyerVatUeErrors(invoice: Invoice): string[] {
         'Dla nabywcy z NIP, z polskim VAT-UE, z Irlandii Płn. (XI — numer tylko dla towarów) ' +
         'albo bez numeru wybierz inną stawkę.'
     );
+  }
+
+  // Krok 2.3: „0 WDT” tylko dla nabywcy z numerem VAT-UE innego państwa UE (art. 13 ust. 2 ustawy
+  // o VAT), „0 EX” tylko dla nabywcy spoza UE (art. 2 pkt 8 i art. 41 ust. 4). Inaczej stawka 0 %
+  // byłaby nieuzasadniona: odmowa z wyjściem (inna stawka), nie wysyłka do KSeF.
+  const wdtOrdinals = invoice.lines.filter((l) => l.vatRate === 'wdt').map((l) => l.ordinal);
+  if (wdtOrdinals.length > 0 && !(parsed && parsed.kodUE !== 'PL')) {
+    errors.push(
+      `${wdtOrdinals.length === 1 ? 'Pozycja' : 'Pozycje'} ${wdtOrdinals.join(', ')}: stawka „0 WDT” ` +
+        '(wewnątrzwspólnotowa dostawa towarów) wymaga nabywcy z numerem VAT-UE innego państwa UE ' +
+        '(np. „DE123456789”). Dla nabywcy z NIP, z polskim VAT-UE albo bez numeru wybierz inną stawkę.'
+    );
+  }
+  const exOrdinals = invoice.lines.filter((l) => l.vatRate === 'ex').map((l) => l.ordinal);
+  if (exOrdinals.length > 0) {
+    const country = (invoice.buyer.address?.countryCode ?? '').trim().toUpperCase();
+    const buyerInPolandOrEu = !country || country === 'PL' || country === 'GR' || (EU_COUNTRY_CODES as readonly string[]).includes(country); // GR: Grecja w adresie (ISO), EL w numerze VAT
+    if (invoice.buyer.nip || invoice.buyer.vatUeNumber || buyerInPolandOrEu) {
+      errors.push(
+        `${exOrdinals.length === 1 ? 'Pozycja' : 'Pozycje'} ${exOrdinals.join(', ')}: stawka „0 EX” ` +
+          '(eksport towarów) wymaga nabywcy z kraju spoza UE, bez polskiego NIP i bez numeru VAT-UE. ' +
+          'Dla nabywcy z Polski albo z UE wybierz inną stawkę (dostawa do UE to „0 WDT”).'
+      );
+    }
   }
 
   if (parsed && parsed.kodUE !== 'PL') {
