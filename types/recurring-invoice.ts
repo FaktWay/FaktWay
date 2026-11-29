@@ -17,7 +17,7 @@ export type RecurringStatus = 'active' | 'paused' | 'due';
 export interface RecurringInvoiceRow {
   id: string;
   tenant_id: string;
-  template_invoice_id: string;
+  template_invoice_id: string | null;
   name: string;
   frequency: RecurringFrequency;
   /** 1–28. */

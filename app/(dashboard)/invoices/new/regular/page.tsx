@@ -111,6 +111,18 @@ async function loadSource(
         },
       };
     }
+    if (pozycja.template_invoice_id === null) {
+      // D41 (00239): faktura-wzór zniknęła po okresie przechowywania, cykl zostaje z kopią danych.
+      return {
+        source: null,
+        notice: {
+          tone: 'error',
+          title: `Faktura-wzór dla „${pozycja.name}” została usunięta po okresie przechowywania`,
+          text: 'Dane wzoru zostały w tej fakturze cyklicznej, ale formularz nie wypełnia się z kopii. Wystaw zwykłą fakturę albo utwórz cykl z nowej faktury-wzoru; stary cykl możesz usunąć na liście faktur cyklicznych.',
+          link: { href: '/invoices/recurring', label: 'Przejdź do faktur cyklicznych' },
+        },
+      };
+    }
     const prefill = await prefillFromInvoiceAction(pozycja.template_invoice_id).catch(() => null);
     if (!prefill) {
       return {

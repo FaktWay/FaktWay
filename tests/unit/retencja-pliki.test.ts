@@ -30,6 +30,10 @@ vi.mock('@/lib/storage/glacier', () => ({
     s.glacierDeleted.push(key);
   },
 }));
+vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => false }));
+vi.mock('@/lib/retention/uprzedzenia-baza', () => ({
+  uprzedzeniaZBazy: { czyWlaczone: async () => false, pobierz: async () => [], wyslij: async () => 'wyslano', zapisz: async () => undefined },
+}));
 vi.mock('@/lib/audit/log-system', () => ({
   logAuditSystem: async (entry: Row) => {
     s.audits.push(entry);
@@ -37,6 +41,7 @@ vi.mock('@/lib/audit/log-system', () => ({
 }));
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
+    rpc: async () => ({ data: 0, error: null }),
     from(table: string) {
       const predicates: Array<(r: Row) => boolean> = [];
       let op: 'select' | 'delete' = 'select';
@@ -54,6 +59,7 @@ vi.mock('@/lib/supabase/server', () => ({
           predicates.push((r) => v.includes(r[k]));
           return q;
         },
+        is: () => q,
         not: () => q,
         lt: () => q,
         gt: () => q,

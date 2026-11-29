@@ -63,3 +63,24 @@ export function terminUsunieciaPoArchiwizacji(teraz: Date = new Date()): string 
   if (nastepnyDzien === null) throw new Error(`Retencja: nieprawidłowa data "${ostatniDzien}"`);
   return warsawMidnightIso(nastepnyDzien);
 }
+
+/** D40: ile dni przed usunięciem firma dostaje uprzedzenie z linkiem do eksportu. */
+export const DNI_UPRZEDZENIA = 90;
+
+/**
+ * D40: najwcześniejsza chwila usunięcia faktury klienta przy włączonym wyłączniku
+ * `retentionEndOfYearEnabled`: północ w Polsce po 31 grudnia roku „rok wystawienia
+ * plus 10”, czyli 10 lat od KOŃCA roku wystawienia, jak w KSeF (art. 112aa ustawy
+ * o VAT). Dłużej niż 10 lat od dnia wystawienia, więc nie krócej niż dotychczasowa reguła.
+ */
+export function terminUsunieciaFaktury(dataWystawienia: string): string {
+  const m = DATA.exec(dataWystawienia);
+  if (!m || addDaysToIsoDate(dataWystawienia, 0) === null) throw new Error(`Retencja: nieprawidłowa data "${dataWystawienia}"`);
+  const rok = Number(m[1]) + LATA_PRZECHOWYWANIA_FAKTUR + 1;
+  return warsawMidnightIso(`${String(rok).padStart(4, '0')}-01-01`);
+}
+
+/** Faktury z terminem usunięcia do tej chwili dostają uprzedzenie: teraz plus 90 dni. */
+export function granicaUprzedzenia(teraz: Date = new Date()): string {
+  return new Date(teraz.getTime() + DNI_UPRZEDZENIA * 86_400_000).toISOString();
+}

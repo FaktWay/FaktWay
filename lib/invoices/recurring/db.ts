@@ -29,7 +29,7 @@ export function recurringDb(supabase: SupabaseClient<Database> | SupabaseClient)
 }
 
 /** Wiersz `recurring_invoices` tak, jak go zwraca baza (`frequency` jako tekst). */
-export type RecurringInvoiceDbRow = Database['public']['Tables']['recurring_invoices']['Row'];
+export type RecurringInvoiceDbRow = Omit<Database['public']['Tables']['recurring_invoices']['Row'], 'template_snapshot'>;
 
 function isRecurringFrequency(value: string): value is RecurringFrequency {
   return (RECURRING_FREQUENCIES as readonly string[]).includes(value);

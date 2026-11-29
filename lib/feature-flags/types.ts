@@ -70,4 +70,10 @@ export type GlobalFlag =
    * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
    * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
    */
-  | 'kadryEnabled';
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK retencji D40 (krok O3): usunięcie faktury 10 lat od końca roku wystawienia i 90 dni po
+   * uprzedzeniu mailem. Bez migracji wiersza: brak wiersza, `false` albo błąd odczytu = dotychczasowa
+   * reguła. Odczyt: `lib/retention/wylacznik.ts`.
+   */
+  | 'retentionEndOfYearEnabled';

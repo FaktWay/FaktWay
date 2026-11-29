@@ -10,6 +10,10 @@ import {
   type RetainedInvoice,
 } from '@/lib/retention/invoice-files';
 import { blokadaKsef, planUsuniecia, type KorektaTrzymajaca, type PowodOdroczenia } from '@/lib/retention/plan-usuniecia';
+import { wyslijUprzedzenia } from '@/lib/retention/uprzedzenia';
+import { uprzedzeniaZBazy } from '@/lib/retention/uprzedzenia-baza';
+import { wstepnyFiltr, type PowodD40 } from '@/lib/retention/warunki-d40';
+import { czyRetencjaD40Wlaczona } from '@/lib/retention/wylacznik';
 
 /**
  * Cron codziennie o 4:00 PL: usuwa faktury, których `scheduled_deletion_at`
@@ -34,7 +38,10 @@ import { blokadaKsef, planUsuniecia, type KorektaTrzymajaca, type PowodOdroczeni
  * Rejestracja pg-boss: lib/jobs/handlers/package-a.ts (kolejka cron.retention-delete).
  */
 /** Powód odroczenia w `audit_logs` (`retention.deletion_postponed`). */
-const POWODY: Readonly<Record<PowodOdroczenia, string>> = {
+const POWODY: Readonly<Record<PowodOdroczenia | PowodD40, string>> = {
+  cykl: 'recurring invoice template without its own copy (00239, D41)',
+  rok: 'less than 10 years from end of issue year (D40)',
+  uprzedzenie: 'no notice sent 90 days earlier (D40)',
   korekta: 'correction still retained',
   koszt: 'linked expense',
   platnosc: 'matched bank import',
@@ -44,6 +51,15 @@ const POWODY: Readonly<Record<PowodOdroczenia, string>> = {
 export async function runRetentionDelete({ step, logger }: JobContext) {
     const teraz = new Date();
     const nowIso = teraz.toISOString();
+
+    // D40: wyłącznik czytany raz na przebieg; błąd odczytu rzuca (ponowienie), bo przy „nie wiem”
+    // nie wolno usuwać według łagodniejszej reguły.
+    const d40 = await step.run('flag-d40', async () => czyRetencjaD40Wlaczona());
+    // Uprzedzenia (mail 90 dni przed) idą przed usuwaniem; bez wyłącznika zadanie nic nie robi.
+    const uprzedzenia = await step.run('notices-d40', async () => wyslijUprzedzenia(uprzedzeniaZBazy, teraz));
+    if (uprzedzenia.wyslane > 0 || uprzedzenia.bezAdresu > 0) {
+      logger.info(`Retencja: uprzedzenia wysłane dla ${uprzedzenia.wyslane} firm, bez adresu ${uprzedzenia.bezAdresu}`);
+    }
 
     const candidates = await step.run('find-candidates', async () => {
       const supabase = createAdminClient();
@@ -60,10 +76,57 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
 
     if (candidates.length === 0) return { deleted: 0 };
 
+    // D40 i D41: co czeka przed planem usunięcia (koniec roku, uprzedzenie, cykl bez kopii).
+    const filtr = await step.run('filter-d40', async () => {
+      const supabase = createAdminClient();
+      const ids = candidates.map((c) => c.id as string);
+      // D41: kopię cyklu uzupełnia baza (00239), dopiero potem sprawdzamy, które wzory jej nie mają.
+      const { error: backfillError } = await supabase.rpc('recurring_snapshot_backfill', { p_template_invoice_ids: ids });
+      if (backfillError) throw new Error(`Retencja: uzupełnienie kopii cykli nie powiodło się: ${backfillError.message}`);
+      const { data: cykle, error: cykleError } = await supabase
+        .from('recurring_invoices')
+        .select('template_invoice_id')
+        .in('template_invoice_id', ids)
+        .is('template_snapshot', null);
+      if (cykleError) throw new Error(`Retencja: odczyt cykli kandydatek nie powiódł się: ${cykleError.message}`);
+      const uprz = new Map<string, string>();
+      if (d40) {
+        const { data: wiersze, error } = await supabase.from('retention_notices').select('invoice_id, sent_at').in('invoice_id', ids);
+        if (error) throw new Error(`Retencja: odczyt uprzedzeń nie powiódł się: ${error.message}`);
+        for (const w of wiersze ?? []) uprz.set(w.invoice_id as string, w.sent_at as string);
+      }
+      return wstepnyFiltr({
+        kandydaci: candidates.map((c) => ({ id: c.id as string, issue_date: (c.issue_date as string | null) ?? null })),
+        wlaczone: d40,
+        uprzedzenia: uprz,
+        cyklBezKopii: new Set((cykle ?? []).map((c) => c.template_invoice_id as string)),
+        teraz,
+      });
+    });
+    const poId0 = new Map(candidates.map((c) => [c.id as string, c]));
+    for (const o of filtr.odroczone) {
+      await step.run(`postpone-d40-${o.id}`, async () => {
+        const invoice = poId0.get(o.id)!;
+        const { error } = await createAdminClient().from('invoices').update({ scheduled_deletion_at: o.termin }).eq('id', o.id);
+        if (error) throw new Error(`Postpone deletion failed for ${o.id}: ${error.message}`);
+        await logAuditSystem({
+          action: 'retention.deletion_postponed',
+          tenantId: invoice.tenant_id,
+          entityType: 'invoice',
+          entityId: o.id,
+          metadata: { internalNumber: invoice.internal_number, reason: POWODY[o.powod], until: o.termin },
+        });
+      });
+    }
+    if (filtr.odroczone.length > 0) logger.warn(`Retencja: ${filtr.odroczone.length} faktur czeka (D40: koniec roku, uprzedzenie; D41: cykl bez kopii)`);
+    const dalej = new Set(filtr.dalej);
+    const doPlanu = candidates.filter((c) => dalej.has(c.id as string));
+    if (doPlanu.length === 0) return { deleted: 0, postponed: filtr.odroczone.length };
+
     // Przed usunięciem plików: co trzyma kandydatki kluczem bez kaskady.
     const plan = await step.run('plan', async () => {
       const supabase = createAdminClient();
-      const ids = candidates.map((c) => c.id as string);
+      const ids = doPlanu.map((c) => c.id as string);
       const korekty = await readAllByIdInList<KorektaTrzymajaca>('Retencja: korekty kandydatek', ids, (values, afterId, limit) => {
         let query = supabase.from('invoices').select('id, parent_invoice_id, scheduled_deletion_at').in('parent_invoice_id', values);
         if (afterId) query = query.gt('id', afterId);
@@ -87,7 +150,7 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
         return query.order('id', { ascending: true }).limit(limit);
       });
       const blokady: Array<{ id: string; powod: Exclude<PowodOdroczenia, 'korekta'> }> = [
-        ...candidates.filter((c) => blokadaKsef(c)).map((c) => ({ id: c.id as string, powod: 'ksef' as const })),
+        ...doPlanu.filter((c) => blokadaKsef(c)).map((c) => ({ id: c.id as string, powod: 'ksef' as const })),
         ...koszty.map((k) => ({ id: k.ksef_invoice_id, powod: 'koszt' as const })),
         ...importy.map((i) => ({ id: fakturaPlatnosci.get(i.matched_payment_id)!, powod: 'platnosc' as const })),
       ];
@@ -160,5 +223,5 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
     // w trakcie przebiegu): ponowienie zaplanuje go od nowa.
     if (bledyWierszy > 0) throw new Error(`Retencja: ${bledyWierszy} faktur bez usuniętego wiersza po usunięciu plików`);
 
-    return { deleted, pending: plan.kolejnosc.length - deleted, postponed: plan.odroczone.length };
+    return { deleted, pending: plan.kolejnosc.length - deleted, postponed: plan.odroczone.length + filtr.odroczone.length };
 }

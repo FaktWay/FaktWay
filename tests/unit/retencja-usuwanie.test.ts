@@ -15,6 +15,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 type Row = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   tabele: { invoices: [] as Row[], expenses: [] as Row[], payments: [] as Row[], payment_imports: [] as Row[] } as Record<string, Row[]>,
+  d40: false,
   pliki: [] as string[],
   dziennik: [] as Array<{ action: string; entityId: string }>,
 }));
@@ -25,6 +26,10 @@ vi.mock('@/lib/retention/invoice-files', () => ({
     m.pliki.push(...keys.r2);
     return keys.r2.length;
   },
+}));
+vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => m.d40 }));
+vi.mock('@/lib/retention/uprzedzenia-baza', () => ({
+  uprzedzeniaZBazy: { czyWlaczone: async () => false, pobierz: async () => [], wyslij: async () => 'wyslano', zapisz: async () => undefined },
 }));
 vi.mock('@/lib/audit/log-system', () => ({
   logAuditSystem: async (e: { action: string; entityId: string }) => {
@@ -48,6 +53,8 @@ const strazKsef = (r: Row) =>
 
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
+    // D41: uzupełnienie kopii cykli (00239) nie dotyczy tych scenariuszy.
+    rpc: async () => ({ data: 0, error: null }),
     from: (table: string) => {
       const predicates: Array<(r: Row) => boolean> = [];
       let tryb: 'select' | 'update' | 'delete' = 'select';
@@ -58,6 +65,7 @@ vi.mock('@/lib/supabase/server', () => ({
         select: () => q,
         update: (p: Row) => { tryb = 'update'; patch = p; return q; },
         delete: () => { tryb = 'delete'; return q; },
+        is: (k: string, v: unknown) => { predicates.push((r) => r[k] === v); return q; },
         not: (k: string, op: string, v: unknown) => { expect([op, v]).toEqual(['is', null]); predicates.push((r) => r[k] != null); return q; },
         lt: (k: string, v: string) => { predicates.push((r) => r[k] != null && Date.parse(String(r[k])) < Date.parse(v)); return q; },
         gt: (k: string, v: string) => { predicates.push((r) => String(r[k]) > v); return q; },
@@ -128,6 +136,9 @@ beforeEach(() => {
   m.dziennik = [];
   m.tabele.payments = [];
   m.tabele.payment_imports = [];
+  m.tabele.recurring_invoices = [];
+  m.tabele.retention_notices = [];
+  m.d40 = false;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -227,5 +238,73 @@ describe('plan usunięcia (FZ-005, funkcja czysta)', () => {
 
   it('korekta przed oryginałem także przy odwrotnej kolejności kandydatów', () => {
     expect(planUsuniecia({ kandydaci: ['o', 'k'], korekty: [k('k', 'o', PO_TERMINIE)], blokady: [], teraz }).kolejnosc).toEqual(['k', 'o']);
+  });
+});
+
+describe('retention-delete: D40 (koniec roku, uprzedzenie 90 dni) i D41 (cykl bez kopii)', () => {
+  const STARE_UPRZEDZENIE = '2034-08-01T04:00:00.000Z'; // plus 90 dni: 30.10.2034, przed TERAZ
+  const uprzedzenie = (n: number, sent = STARE_UPRZEDZENIE) => ({ id: `n-${n}`, invoice_id: id(n), sent_at: sent });
+
+  it('D41: faktura-wzór cyklu bez kopii danych zostaje (pliki i wiersz) i czeka 30 dni, także przy wyłączonym wyłączniku', async () => {
+    m.tabele.invoices = [faktura(1), faktura(2)];
+    m.tabele.recurring_invoices = [{ id: 'c-1', template_invoice_id: id(1), template_snapshot: null }];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([id(1)]);
+    expect(m.pliki).toEqual([id(2)]);
+    expect(Date.parse(termin(1))).toBe(Date.parse(TERAZ) + DNI_ODROCZENIA * DZIEN);
+    expect(m.dziennik).toContainEqual({ action: 'retention.deletion_postponed', entityId: id(1) });
+  });
+
+  it('D41: wzór cyklu z kopią danych jest usuwany jak każda faktura', async () => {
+    m.tabele.invoices = [faktura(1)];
+    m.tabele.recurring_invoices = [{ id: 'c-1', template_invoice_id: id(1), template_snapshot: { lines: [] } }];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([]);
+  });
+
+  it('D40 wyłączony: dotychczasowa reguła, faktura z 2024 po terminie z archiwizacji jest usuwana', async () => {
+    m.tabele.invoices = [faktura(1, { issue_date: '2024-11-15' })];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([]);
+  });
+
+  it('D40 włączony: faktura sprzed końca roku wystawienia plus 10 lat czeka do północy 1 stycznia', async () => {
+    m.d40 = true;
+    m.tabele.invoices = [faktura(1, { issue_date: '2024-11-15' }), faktura(2, { issue_date: '2023-05-05' })];
+    m.tabele.retention_notices = [uprzedzenie(1), uprzedzenie(2)];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([id(1)]);
+    expect(m.pliki).toEqual([id(2)]);
+    expect(termin(1)).toBe('2034-12-31T23:00:00.000Z');
+  });
+
+  it('D40 włączony: bez uprzedzenia faktura zostaje, nawet gdy koniec roku minął', async () => {
+    m.d40 = true;
+    m.tabele.invoices = [faktura(1, { issue_date: '2023-05-05' })];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([id(1)]);
+    expect(m.pliki).toEqual([]);
+    expect(Date.parse(termin(1))).toBe(Date.parse(TERAZ) + DNI_ODROCZENIA * DZIEN);
+  });
+
+  it('D40 włączony: uprzedzenie sprzed mniej niż 90 dni odsuwa usunięcie o resztę okresu', async () => {
+    m.d40 = true;
+    m.tabele.invoices = [faktura(1, { issue_date: '2023-05-05' })];
+    m.tabele.retention_notices = [uprzedzenie(1, '2034-09-01T04:00:00.000Z')];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([id(1)]);
+    expect(termin(1)).toBe(new Date(Date.parse('2034-09-01T04:00:00.000Z') + 90 * DZIEN).toISOString());
+  });
+
+  it('D40 włączony, oryginał po końcu roku, jego korekta czeka na koniec roku: oryginał też czeka', async () => {
+    m.d40 = true;
+    m.tabele.invoices = [
+      faktura(1, { issue_date: '2023-05-05' }),
+      faktura(2, { issue_date: '2024-11-15', parent_invoice_id: id(1) }),
+    ];
+    m.tabele.retention_notices = [uprzedzenie(1), uprzedzenie(2)];
+    await runRetentionDelete(ctx);
+    expect(zostaly()).toEqual([id(1), id(2)]);
+    expect(m.pliki).toEqual([]);
   });
 });
