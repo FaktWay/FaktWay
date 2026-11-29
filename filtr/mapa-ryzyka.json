@@ -414,6 +414,7 @@
       "opis": "Wysyłka faktur do KSeF: kolejka, blokady, dziennik prób, uzgodnienie z KSeF.",
       "sciezki": [
         "lib/ksef/{submit,submit-invoice-full,submission-log,submission-holds,submit-reference-boundary,submit-reconciliation,send-attempt-ledger,send-error-classes,send-error-codes,idempotency,kind-holds,roz-submission-hold}.ts",
+        "lib/ksef/submit-batch.ts",
         "lib/invoices/ksef-{send-policy,send-step,submit-enqueue,requeue-event}.ts",
         "lib/jobs/runners/submit-invoice{.ts,/**}",
         "supabase/migrations/00131_*.sql",
@@ -548,6 +549,7 @@
       "sciezki": [
         "lib/exports/{jpk-v7m-generator,jpk-v7m-validator,jpk-fa-generator,jpk-fa-validator,jpk-fa-readiness,jpk-schema-check,suspended-formats,taxpayer-email,tax-office,tax-offices,issuer-address,export-scope,data-fetcher}.ts",
         "lib/exports/eksport-reczny.ts",
+        "lib/exports/okres-vat.ts",
         "lib/exports/schemas/{jpk-v7m3,jpk-fa4}/**"
       ]
     },
@@ -609,6 +611,7 @@
         "app/actions/expense-thread.ts",
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
+        "lib/api/mobile/wydatki-akceptacja.ts",
         "app/api/mobile/v1/wydatki/**",
         "supabase/migrations/00202_*.sql",
         "supabase/migrations/00226_*.sql"

@@ -60,4 +60,9 @@ export type GlobalFlag =
    * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
    * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
    */
-  | 'contractorPricesEnabled';
+  | 'contractorPricesEnabled'
+  /**
+   * WŁĄCZNIK sesji wsadowej KSeF (krok 2.8, `lib/ksef/submit-batch.ts`). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (`submitInvoicesBatch` odmawia).
+   */
+  | 'ksefBatchSessionEnabled';
