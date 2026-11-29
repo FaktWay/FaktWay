@@ -41,7 +41,7 @@ export interface WejscieListy {
 }
 
 export type WynikPrzygotowania =
-  | { ok: true; listaId: string; pozycji: number }
+  | { ok: true; listaId: string; pozycji: number; ostrzezenia: string[] }
   | { ok: false; listaId: string; odmowy: Array<{ pracownikId: string; odmowa: OdmowaListy }> };
 
 interface Wiersz { [klucz: string]: unknown }
@@ -80,6 +80,23 @@ async function odczytaj(zapytanie: PromiseLike<{ data: unknown; error: { message
   return Array.isArray(data) ? (data as Wiersz[]) : [];
 }
 
+/** PostgREST tnie odpowiedź do 1000 wierszy; ucięte pozycje po cichu zaniżyłyby sumy narastające (limity składek, próg podatkowy). */
+const STRONA = 1000;
+const MAKS_STRON = 200;
+
+async function odczytajWszystko(
+  budujZapytanie: (od: number, doIdx: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<Wiersz[]> {
+  const wszystkie: Wiersz[] = [];
+  for (let strona = 0; strona < MAKS_STRON; strona++) {
+    const wiersze = await odczytaj(budujZapytanie(strona * STRONA, strona * STRONA + STRONA - 1));
+    wszystkie.push(...wiersze);
+    if (wiersze.length < STRONA) return wszystkie;
+  }
+  // Fail-closed: nie liczymy z niepełnych danych.
+  throw blad('blad_bazy', 'Do listy płac jest zbyt wiele rekordów, żeby policzyć ją bezpiecznie. Zgłoś to wsparciu.', SCIEZKA_BAZA);
+}
+
 interface NaglowekListy { id: string; okres: string; status: string; koryguje_id: string | null }
 
 async function nagłówki(klient: SupabaseClient, tenantId: string): Promise<NaglowekListy[]> {
@@ -111,6 +128,29 @@ function sumyNarastajace(
     });
   }
   return wynik;
+}
+
+/**
+ * Sumy narastające liczą tylko listy zatwierdzone w FaktWay. Gdy za wcześniejszy
+ * miesiąc roku nie ma zatwierdzonej listy, a umowa na liście trwała już wtedy
+ * (firma zaczyna w FaktWay w środku roku), sumy zaniżają limit składek emerytalnej
+ * i rentowej, próg podatkowy i limit ulgi dla młodych. Miejsca na sumy początkowe
+ * jeszcze nie ma: ostrzeżenie wskazuje brakujące miesiące, a pytanie do księgowej
+ * kadrowej o sposób wprowadzenia sum początkowych zostaje otwarte (opis PR).
+ */
+function ostrzezeniaSum(listy: NaglowekListy[], okres: string, umowyOd: string[]): string[] {
+  const [rok, miesiac] = okres.split('-');
+  const zatwierdzone = new Set(listy.filter((l) => l.status === 'zatwierdzona').map((l) => l.okres));
+  const brakujace: string[] = [];
+  for (let m = 1; m < Number(miesiac); m++) {
+    const kod = `${rok}-${String(m).padStart(2, '0')}`;
+    if (zatwierdzone.has(kod)) continue;
+    if (umowyOd.some((od) => od <= ostatniDzienOkresu(kod))) brakujace.push(kod);
+  }
+  if (brakujace.length === 0) return [];
+  return [
+    `Sumy narastające od początku roku nie obejmują miesięcy bez zatwierdzonej listy w FaktWay: ${brakujace.join(', ')}. Limit składek emerytalnej i rentowej, próg podatkowy i limit ulgi dla młodych mogą być zaniżone, sprawdź je z księgową kadrową przed zatwierdzeniem.`,
+  ];
 }
 
 export async function przygotujListePlac(
@@ -152,20 +192,28 @@ export async function przygotujListePlac(
   const listy = await nagłówki(klient, kontekst.tenantId);
   const zatwierdzoneId = listy.filter((l) => l.status === 'zatwierdzona').map((l) => l.id);
   const [pracownicy, umowy, potracenia, pozycjeSum] = await Promise.all([
-    odczytaj(klient.from('kadry_pracownicy').select('id, koszty_uzyskania, pit2_zlozony, ulga_dla_mlodych').eq('tenant_id', kontekst.tenantId)),
-    odczytaj(
+    odczytajWszystko((od, doIdx) =>
+      klient.from('kadry_pracownicy').select('id, koszty_uzyskania, pit2_zlozony, ulga_dla_mlodych').eq('tenant_id', kontekst.tenantId).order('id').range(od, doIdx),
+    ),
+    odczytajWszystko((od, doIdx) =>
       klient
         .from('kadry_umowy_o_prace')
         .select('id, pracownik_id, data_rozpoczecia_pracy, data_do, etat_licznik, etat_mianownik, wynagrodzenie_zasadnicze_gr')
-        .eq('tenant_id', kontekst.tenantId),
+        .eq('tenant_id', kontekst.tenantId)
+        .order('id')
+        .range(od, doIdx),
     ),
-    odczytaj(klient.from('kadry_potracenia').select('pracownik_id, rodzaj, kwota_gr, obowiazuje_od, obowiazuje_do').eq('tenant_id', kontekst.tenantId)),
-    odczytaj(
+    odczytajWszystko((od, doIdx) =>
+      klient.from('kadry_potracenia').select('pracownik_id, rodzaj, kwota_gr, obowiazuje_od, obowiazuje_do').eq('tenant_id', kontekst.tenantId).order('id').range(od, doIdx),
+    ),
+    odczytajWszystko((od, doIdx) =>
       klient
         .from('kadry_listy_plac_pozycje')
         .select('lista_id, pracownik_id, podstawa_spoleczna_gr, podstawa_zaliczki_gr, zwolniony_z_pit_gr')
         .eq('tenant_id', kontekst.tenantId)
-        .in('lista_id', [...zatwierdzoneId, listaId]),
+        .in('lista_id', [...zatwierdzoneId, listaId])
+        .order('id')
+        .range(od, doIdx),
     ),
   ]);
   const dotychczas = sumyNarastajace(listy, pozycjeSum, okres);
@@ -242,7 +290,7 @@ export async function przygotujListePlac(
     const { error } = await klient.from('kadry_listy_plac_pozycje').upsert(wiersze, { onConflict: 'lista_id,pracownik_id' });
     if (error) throw blad('blad_bazy', 'Nie udało się zapisać pozycji listy płac. Spróbuj ponownie.', SCIEZKA_BAZA);
   }
-  return { ok: true, listaId, pozycji: wiersze.length };
+  return { ok: true, listaId, pozycji: wiersze.length, ostrzezenia: ostrzezeniaSum(listy, okres, wiersze.map((w) => String((w.wejscie as WejsciePlacy).umowaOd))) };
 }
 
 export async function zatwierdzListePlac(

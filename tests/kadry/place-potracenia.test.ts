@@ -52,6 +52,35 @@ describe('potrącenia z wynagrodzenia', () => {
     expect(p.potracenia[1].potraconoGr).toBe(128_391);
   });
 
+  it('alimenty i egzekucja przy wysokim netto: egzekucja nie przekracza połowy netto (art. 87 §3), łącznie do trzech piątych', () => {
+    const p = lista(
+      [
+        { rodzaj: 'alimenty', kwotaGr: 10_000 },
+        { rodzaj: 'egzekucja', kwotaGr: 10_000_000 },
+      ],
+      REJESTR_PLAC_PODPISANY,
+      { wynagrodzenieGr: 2_000_000 },
+    );
+    const netto = p.nettoGr;
+    expect(p.potracenia[0].potraconoGr).toBe(10_000);
+    expect(p.potracenia[1].potraconoGr).toBe(Math.floor(netto / 2));
+    expect(p.potraconeRazemGr).toBeLessThanOrEqual(Math.floor((netto * 3) / 5));
+  });
+
+  it('alimenty, egzekucja i kara: wszystkie należności inne niż alimenty razem do połowy netto', () => {
+    const p = lista(
+      [
+        { rodzaj: 'alimenty', kwotaGr: 10_000 },
+        { rodzaj: 'egzekucja', kwotaGr: 400_000 },
+        { rodzaj: 'kara_porzadkowa', kwotaGr: 10_000_000 },
+      ],
+      REJESTR_PLAC_PODPISANY,
+      { wynagrodzenieGr: 2_000_000 },
+    );
+    const inne = p.potracenia.filter((x) => x.rodzaj !== 'alimenty').reduce((a, x) => a + x.potraconoGr, 0);
+    expect(inne).toBeLessThanOrEqual(Math.floor(p.nettoGr / 2));
+  });
+
   it('kara porządkowa: do jednej trzeciej netto', () => {
     const p = lista([{ rodzaj: 'kara_porzadkowa', kwotaGr: 300_000 }]);
     expect(p.potraconeRazemGr).toBe(192_777);

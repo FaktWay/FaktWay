@@ -106,7 +106,16 @@ const pozycja = (listaId: string, extra: Record<string, unknown> = {}) => ({
   zwolniony_z_pit_gr: 0,
   koszt_pracodawcy_gr: 963840,
   wejscie: { okres: 'x' },
-  wynik: { nettoGr: 578391 },
+  wynik: {
+    bruttoGr: 800000,
+    nettoGr: 578391,
+    doWyplatyGr: 578391,
+    zaliczkaGr: 49800,
+    podstawaSpolecznaGr: 800000,
+    podstawaZaliczkiGr: 665300,
+    zwolnionyZPitGr: 0,
+    kosztPracodawcyGr: 963840,
+  },
   ...extra,
 });
 
@@ -271,6 +280,20 @@ describe.skipIf(!hasDatabase)('00303: lista płac i potrącenia na prawdziwym Po
     expect(komunikat(await admin.from('kadry_listy_plac_pozycje').insert(pozycja(id, { pracownik_id: ids.pracownikA2, umowa_id: ids.umowaA2 })))).toMatch(/pozycje zatwierdzonej listy płac są niezmienne/);
     expect(komunikat(await admin.from('kadry_listy_plac_pozycje').delete().eq('lista_id', id))).toMatch(/pozycje zatwierdzonej listy płac są niezmienne/);
     expect(komunikat(await admin.from('kadry_listy_plac').delete().eq('id', id))).toMatch(/lista płac zatwierdzona nie podlega usunięciu/);
+  });
+
+  it('kwoty pozycji szkicu muszą zgadzać się z wynikiem silnika (I-12), także przy ręcznej zmianie przez klienta', async () => {
+    const id = await nowaLista(`${nowyRok()}-01`);
+    expect(komunikat(await s.owner.from('kadry_listy_plac_pozycje').update({ do_wyplaty_gr: 1000 }).eq('lista_id', id))).toMatch(/kwoty pozycji listy płac muszą wynikać z przeliczenia/);
+    expect(komunikat(await admin.from('kadry_listy_plac_pozycje').insert(pozycja(id, { pracownik_id: ids.pracownikA2, umowa_id: ids.umowaA2, netto_gr: 1, do_wyplaty_gr: 1 })))).toMatch(/kwoty pozycji listy płac muszą wynikać z przeliczenia/);
+  });
+
+  it('zmiana kartoteki po przeliczeniu unieważnia szkic: zatwierdzenie wymaga ponownego przeliczenia', async () => {
+    const id = await nowaLista(`${nowyRok()}-01`);
+    expect((await admin.from('kadry_potracenia').insert({ tenant_id: ORG_A, pracownik_id: ids.pracownikA, rodzaj: 'egzekucja', kwota_gr: 1000, obowiazuje_od: '2026-01' })).error).toBeNull();
+    expect(komunikat(await zatwierdz(admin, id))).toMatch(/po ostatnim przeliczeniu zmieniono dane pracownika, umowę albo potrącenie/);
+    expect((await admin.from('kadry_listy_plac').update({ stopa_wypadkowa_pb: 168 }).eq('id', id)).error).toBeNull();
+    expect((await zatwierdz(admin, id)).error).toBeNull();
   });
 
   it('szkic można usunąć kluczem serwisowym razem z pozycjami (sprzątanie)', async () => {

@@ -24,8 +24,8 @@ const UMOWA = '44444444-4444-4444-8444-444444444444';
 const LISTA = '55555555-5555-4555-8555-555555555555';
 const kontekst = { tenantId: TENANT };
 
-interface Wywolanie { tabela: string; operacja: string; wiersz?: unknown; opcje?: unknown }
-type Odpowiedzi = Record<string, { data?: unknown; error?: { code: string; message: string } | null }>;
+interface Wywolanie { tabela: string; operacja: string; wiersz?: unknown; opcje?: unknown; zakres?: [number, number] }
+type Odpowiedzi = Record<string, { data?: unknown | ((zakres: [number, number] | null) => unknown); error?: { code: string; message: string } | null }>;
 
 function atrapa(odpowiedzi: Odpowiedzi = {}) {
   const wywolania: Wywolanie[] = [];
@@ -36,7 +36,8 @@ function atrapa(odpowiedzi: Odpowiedzi = {}) {
       const lancuch: Record<string, unknown> = {};
       const wynik = () => {
         const o = odpowiedzi[`${tabela}:${rekord.operacja}`] ?? {};
-        return Promise.resolve({ data: o.data ?? [], error: o.error ?? null });
+        const dane = typeof o.data === 'function' ? (o.data as (z: [number, number] | null) => unknown)(rekord.zakres ?? null) : o.data;
+        return Promise.resolve({ data: dane ?? [], error: o.error ?? null });
       };
       const jeden = () => wynik().then((r) => ({ data: Array.isArray(r.data) ? (r.data[0] ?? null) : r.data, error: r.error }));
       Object.assign(lancuch, {
@@ -48,6 +49,7 @@ function atrapa(odpowiedzi: Odpowiedzi = {}) {
         in: () => lancuch,
         neq: () => lancuch,
         order: () => lancuch,
+        range: (od: number, doIdx: number) => { rekord.zakres = [od, doIdx]; return lancuch; },
         maybeSingle: jeden,
         single: jeden,
         then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => wynik().then(ok, ko),
@@ -151,6 +153,36 @@ describe('przygotowanie listy płac', () => {
     const w2 = await przygotujListePlac(czesc.klient, kontekst, wejscie, REJESTR_PLAC_PODPISANY);
     expect(w2.ok).toBe(false);
     if (!w2.ok) expect(w2.odmowy[0].odmowa.powod).toBe('niepelny_miesiac');
+  });
+
+  it('odczyty stronicowane po 1000 wierszy: pełna strona wymusza kolejne zapytanie (PostgREST tnie odpowiedź)', async () => {
+    const dodatkowe = Array.from({ length: 1200 }, (_, i) => ({ ...pracownik, id: `p-${i}` }));
+    const a = atrapa({
+      ...BAZOWE,
+      'kadry_pracownicy:select': { data: (zakres: [number, number] | null) => (zakres ? dodatkowe.slice(zakres[0], zakres[1] + 1) : dodatkowe) },
+    });
+    const wynik = await przygotujListePlac(a.klient, kontekst, wejscie, REJESTR_PLAC_PODPISANY);
+    const zapytania = a.wywolania.filter((w) => w.tabela === 'kadry_pracownicy' && w.operacja === 'select');
+    expect(zapytania.map((z) => z.zakres)).toEqual([[0, 999], [1000, 1999]]);
+    expect(wynik.ok).toBe(true);
+  });
+
+  it('brak zatwierdzonej listy za wcześniejszy miesiąc roku przy trwającej umowie: ostrzeżenie o zaniżonych sumach', async () => {
+    const a = atrapa(BAZOWE);
+    const wynik = await przygotujListePlac(a.klient, kontekst, wejscie, REJESTR_PLAC_PODPISANY);
+    expect(wynik.ok).toBe(true);
+    if (wynik.ok) {
+      expect(wynik.ostrzezenia).toHaveLength(1);
+      expect(wynik.ostrzezenia[0]).toContain('2026-01, 2026-02, 2026-03, 2026-04, 2026-05');
+    }
+  });
+
+  it('styczeń nie ma ostrzeżenia o sumach, a umowa od czerwca nie ostrzega o miesiącach sprzed umowy', async () => {
+    const styczen = await przygotujListePlac(atrapa(BAZOWE).klient, kontekst, { ...wejscie, okres: '2026-01', dataWyplaty: '2026-02-10' }, REJESTR_PLAC_PODPISANY);
+    expect(styczen.ok && styczen.ostrzezenia).toEqual([]);
+    const od = atrapa({ ...BAZOWE, 'kadry_umowy_o_prace:select': { data: [{ ...umowa, data_rozpoczecia_pracy: '2026-06-01' }] } });
+    const czerwiec = await przygotujListePlac(od.klient, kontekst, wejscie, REJESTR_PLAC_PODPISANY);
+    expect(czerwiec.ok && czerwiec.ostrzezenia).toEqual([]);
   });
 
   it('sumy narastające z zatwierdzonych list tego roku (limit podstawy), bez list skorygowanych i z innego roku', async () => {

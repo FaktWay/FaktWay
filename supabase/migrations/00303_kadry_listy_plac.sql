@@ -227,6 +227,13 @@ BEGIN
         RAISE EXCEPTION 'po ostatnim przeliczeniu zatwierdzono inną listę płac tego roku, przelicz szkic i zatwierdź go ponownie'
           USING ERRCODE = '23514';
       END IF;
+      -- Zmiana kartoteki po ostatnim przeliczeniu (pracownik, umowa, potrącenie) unieważnia szkic.
+      IF EXISTS (SELECT 1 FROM public.kadry_pracownicy x WHERE x.tenant_id = NEW.tenant_id AND x.updated_at > OLD.updated_at)
+         OR EXISTS (SELECT 1 FROM public.kadry_umowy_o_prace x WHERE x.tenant_id = NEW.tenant_id AND x.updated_at > OLD.updated_at)
+         OR EXISTS (SELECT 1 FROM public.kadry_potracenia x WHERE x.tenant_id = NEW.tenant_id AND x.updated_at > OLD.updated_at) THEN
+        RAISE EXCEPTION 'po ostatnim przeliczeniu zmieniono dane pracownika, umowę albo potrącenie, przelicz szkic i zatwierdź go ponownie'
+          USING ERRCODE = '23514';
+      END IF;
       NEW.zatwierdzona_at := now();
       NEW.zatwierdzona_by := auth.uid();
       v_akcja := 'kadry.lista_plac_zatwierdzona';
@@ -274,6 +281,20 @@ BEGIN
   END IF;
   IF v_lista.status <> 'szkic' THEN
     RAISE EXCEPTION 'pozycje zatwierdzonej listy płac są niezmienne, popraw listę listą korygującą'
+      USING ERRCODE = '23514';
+  END IF;
+  -- Kolumny kwotowe muszą zgadzać się z wynikiem silnika zapisanym w JSON (I-12):
+  -- ręczna zmiana samej kwoty przez PostgREST jest odrzucana.
+  IF jsonb_typeof(NEW.wynik) <> 'object'
+     OR NEW.brutto_gr IS DISTINCT FROM (NEW.wynik->>'bruttoGr')::BIGINT
+     OR NEW.netto_gr IS DISTINCT FROM (NEW.wynik->>'nettoGr')::BIGINT
+     OR NEW.do_wyplaty_gr IS DISTINCT FROM (NEW.wynik->>'doWyplatyGr')::BIGINT
+     OR NEW.zaliczka_gr IS DISTINCT FROM (NEW.wynik->>'zaliczkaGr')::BIGINT
+     OR NEW.podstawa_spoleczna_gr IS DISTINCT FROM (NEW.wynik->>'podstawaSpolecznaGr')::BIGINT
+     OR NEW.podstawa_zaliczki_gr IS DISTINCT FROM (NEW.wynik->>'podstawaZaliczkiGr')::BIGINT
+     OR NEW.zwolniony_z_pit_gr IS DISTINCT FROM (NEW.wynik->>'zwolnionyZPitGr')::BIGINT
+     OR NEW.koszt_pracodawcy_gr IS DISTINCT FROM (NEW.wynik->>'kosztPracodawcyGr')::BIGINT THEN
+    RAISE EXCEPTION 'kwoty pozycji listy płac muszą wynikać z przeliczenia, przygotuj listę ponownie zamiast zmieniać kwoty ręcznie'
       USING ERRCODE = '23514';
   END IF;
   IF TG_OP = 'UPDATE' AND (
