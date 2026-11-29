@@ -330,6 +330,7 @@ export type AuditAction =
   // FZ-005: fakturę trzyma korekta albo koszt, więc usunięcie czeka (nowy termin w metadanych).
   | 'retention.deletion_postponed'
   | 'retention.notice_sent'
+  | 'retention.document_deleted'
   | 'invitation.created'
   | 'invitation.revoked'
   | 'invitation.accepted'
