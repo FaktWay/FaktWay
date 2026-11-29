@@ -23,8 +23,9 @@ describe('brak stawek w kodzie (I-4)', () => {
 
   it.each(pliki)('%s: tylko dozwolone literały liczbowe', (plik) => {
     const kod = bezKomentarzy(readFileSync(join(KATALOG, plik), 'utf8'));
-    const bezIdentyfikatorow = kod.replace(/[A-Za-z_$][A-Za-z0-9_$]*/g, ' ');
-    const liczby = (bezIdentyfikatorow.match(/\d[\d_]*(?:\.\d+)?/g) ?? []).map((l) => l.replace(/_/g, ''));
+    const bezSeparatorow = kod.replace(/(\d)_(?=\d)/g, '$1');
+    const bezIdentyfikatorow = bezSeparatorow.replace(/[A-Za-z_$][A-Za-z0-9_$]*/g, ' ');
+    const liczby = (bezIdentyfikatorow.match(/\d[\d_]*(?:\.\d+)?/g) ?? []);
     const niedozwolone = liczby.filter((l) => !DOZWOLONE.has(l));
     expect(niedozwolone, `${plik}: ${niedozwolone.join(', ')}`).toEqual([]);
   });

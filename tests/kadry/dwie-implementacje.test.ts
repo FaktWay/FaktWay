@@ -32,8 +32,8 @@ const P = {
 };
 
 /** Zaokrąglenie ułamka licznik/mianownik do najbliższej całości, połowa w górę (liczby nieujemne). */
-const polowaWGore = (l: bigint, m: bigint): bigint => (2n * l + m) / (2n * m);
-const procent = (kwota: bigint, pb: bigint): bigint => polowaWGore(kwota * pb, 10000n);
+const polowaWGore = (l: bigint, m: bigint): bigint => (BigInt(2) * l + m) / (BigInt(2) * m);
+const procent = (kwota: bigint, pb: bigint): bigint => polowaWGore(kwota * pb, BigInt(10000));
 const min2 = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const max2 = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 
@@ -45,7 +45,7 @@ function wzor(w: WejscieRachunku): Wzor {
   if (przychod <= P.zryczalt || w.naRzeczWlasnegoPracodawcy) return null;
   const zlecenie = w.typUmowy === 'zlecenie';
 
-  let bazaSpol = 0n;
+  let bazaSpol = BigInt(0);
   let zdrowotna = false;
   let chorobowePrawo = false;
   if (zlecenie) {
@@ -58,14 +58,14 @@ function wzor(w: WejscieRachunku): Wzor {
     }
   }
   const zChorobowym = chorobowePrawo && w.chorobowe === true;
-  const miejsce = max2(0n, P.limit - BigInt(d.podstawaLimituSpolecznychGr));
+  const miejsce = max2(BigInt(0), P.limit - BigInt(d.podstawaLimituSpolecznychGr));
   const bazaEmRt = min2(bazaSpol, miejsce);
   const er = procent(bazaEmRt, P.er);
   const rt = procent(bazaEmRt, P.rt);
-  const ch = zChorobowym ? procent(bazaSpol, P.ch) : 0n;
+  const ch = zChorobowym ? procent(bazaSpol, P.ch) : BigInt(0);
   const spol = er + rt + ch;
 
-  const zd = zdrowotna ? procent(przychod - spol, P.zd) : 0n;
+  const zd = zdrowotna ? procent(przychod - spol, P.zd) : BigInt(0);
 
   let koszty: bigint;
   if (w.koszty === 'autorskie') {
@@ -74,19 +74,19 @@ function wzor(w: WejscieRachunku): Wzor {
   } else {
     koszty = procent(przychod - spol, P.k20);
   }
-  const podstawa = max2(0n, przychod - spol - koszty);
-  const podZal = polowaWGore(podstawa, 100n) * 100n;
+  const podstawa = max2(BigInt(0), przychod - spol - koszty);
+  const podZal = polowaWGore(podstawa, BigInt(100)) * BigInt(100);
 
   let zal: bigint;
   if (w.ulgaDlaMlodych) {
     if (BigInt(d.przychodZwolnionyGr) + przychod > P.mlodzi) return null;
-    zal = 0n;
+    zal = BigInt(0);
   } else {
     const wczesniej = BigInt(d.podstawaZaliczkiGr);
-    const nizej = min2(podZal, max2(0n, P.prog - wczesniej));
+    const nizej = min2(podZal, max2(BigInt(0), P.prog - wczesniej));
     const wyzej = podZal - nizej;
     const podatek = procent(nizej, P.s1) + procent(wyzej, P.s2);
-    zal = polowaWGore(podatek, 100n) * 100n;
+    zal = polowaWGore(podatek, BigInt(100)) * BigInt(100);
   }
   return { er, rt, ch, zd, zal, netto: przychod - spol - zd - zal, podZal };
 }
