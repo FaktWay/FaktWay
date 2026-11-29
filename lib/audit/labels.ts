@@ -195,6 +195,10 @@ export const ACTION_LABELS: Record<string, string> = {
   'kadry.umowa_zapisana': 'Zapisano umowę zleceniobiorcy',
   'kadry.pracownik_zapisany': 'Zapisano kartotekę pracownika',
   'kadry.umowa_o_prace_zapisana': 'Zapisano umowę o pracę',
+  'kadry.lista_plac_zapisana': 'Zapisano listę płac',
+  'kadry.lista_plac_zatwierdzona': 'Zatwierdzono listę płac',
+  'kadry.lista_plac_pozycja_zapisana': 'Zapisano pozycję listy płac',
+  'kadry.potracenie_zapisane': 'Zapisano potrącenie z wynagrodzenia',
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
@@ -283,6 +287,9 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
  * niczego klientowi nie mówi), więc wpis niesie sam rodzaj.
  */
 export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
+  kadry_lista_plac: 'Lista płac',
+  kadry_lista_plac_pozycja: 'Pozycja listy płac',
+  kadry_potracenie: 'Potrącenie z wynagrodzenia',
   invoice: 'Faktura',
   recurring_invoice: 'Faktura cykliczna',
   sales_quote: 'Proforma lub oferta',
