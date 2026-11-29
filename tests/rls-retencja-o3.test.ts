@@ -84,11 +84,14 @@ describe.skipIf(!hasDatabase)('O3: retencja faktur wysłanych do KSeF (D42) i do
   });
 
   it('D42: service_role usuwa po terminie fakturę wysłaną do KSeF, razem z pozycjami', async () => {
-    const id = await faktura(wyslana());
+    // Pozycje wchodzą przed wysyłką: po submitted_to_ksef_at wyzwalacz 00119 zamraża pozycje (42501).
+    const id = await faktura();
     const { error } = await admin.from('invoice_line_items').insert({
       invoice_id: id, ordinal: 1, name: 'Usługa', quantity: 1, unit: 'szt.', unit_price_net: 1000, vat_rate: '23', net_amount: 1000, vat_amount: 230, gross_amount: 1230,
     });
     if (error) throw new Error(`insert pozycji: ${error.message}`);
+    const { error: errWysylka } = await admin.from('invoices').update(wyslana()).eq('id', id);
+    if (errWysylka) throw new Error(`oznaczenie jako wysłana: ${errWysylka.message}`);
     const wynik = await usun(id);
     expect(wynik.error).toBeNull();
     expect(wynik.data).toHaveLength(1);
