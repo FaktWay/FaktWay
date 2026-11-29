@@ -712,6 +712,72 @@
       "zrodlo_planu": "plan zero zgubionych faktur, karta C2, W8",
       "stan": "dziala",
       "uwagi": "Szczegóły faktury w aplikacji i strona faktury dla nabywcy pokazują NIP sprzedawcy bez prefiksu (poza zakresem W8, który obejmuje PDF, plik FA(3) i JPK_FA)."
+    },
+    {
+      "id": "RP-EX-01",
+      "regula": "Stawka 0 % w eksporcie towarów tylko z dowodami wywozu poza UE otrzymanymi przed upływem terminu deklaracji za okres dostawy (art. 41 ust. 6). Bez dowodów w tym terminie dostawa nie wchodzi do ewidencji za ten okres, tylko za następny, ze stawką 0 %, gdy dowody są przed terminem deklaracji za następny okres (ust. 7); bez dowodów także wtedy stawka krajowa (ust. 7a); dowody otrzymane później to korekta podatku należnego w okresie ich otrzymania (ust. 9). Zapłata przed eksportem: 0 % dla otrzymanej zapłaty, gdy wywóz nastąpi w 6 miesięcy od końca miesiąca zapłaty i w tym terminie są dowody (ust. 9a).",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 41 ust. 4, 5, 6, 6a, 6c, 7, 7a, 9 i 9a (ust. 8 i 11 uchylone)"
+        },
+        {
+          "akt": "ustawa z 8.10.2026 r. o zmianie ustawy o podatku od towarów i usług, Dz.U. 2026 poz. 1446",
+          "przepis": "art. 1 pkt 6 i art. 3 (przepis przejściowy)",
+          "url": "https://api.sejm.gov.pl/eli/acts/DU/2026/1446"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-11-18",
+        "do": null
+      },
+      "obszary": [
+        "faktury.fa3",
+        "faktury.kwoty",
+        "jpk.vat-fa",
+        "ksiegowosc.vat"
+      ],
+      "kod": [
+        "lib/invoices/eksport-dowody.ts#rozliczEksport",
+        "lib/invoices/eksport-dowody.ts#zaliczkaEksport",
+        "lib/invoices/eksport-dowody.ts#EKSPORT_NOWE_ZASADY_OD"
+      ],
+      "testy": [
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: stała daty wejścia przepisów",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: ust. 6, dowody przed terminem deklaracji za okres dostawy",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: ust. 7 i 7a, dostawa w następnym okresie",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: rozliczenie kwartalne",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: art. 3 ustawy, przepis przejściowy",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: odmowy zamiast zgadywania",
+        "tests/unit/eksport-dowody-rp-ex-01.test.ts > RP-EX-01: ust. 9a, zapłata przed eksportem"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 4,
+        "opis": "tekst aktu w Dz.U. 2026 poz. 1446 (oficjalny PDF, odczyt z notatek koordynatora); brzmienie przepisu wysokiej pewności, sposób pokazania przesunięcia, stawki krajowej i korekty w ewidencji do potwierdzenia przez księgową (G21)",
+        "sprawdzono": "2026-11-13"
+      },
+      "interpretacja": "Termin deklaracji to 25. dzień miesiąca po okresie (przy rozliczeniu kwartalnym po kwartale), przesunięty na dzień roboczy (kalendarz modułu); dowody otrzymane w ostatnim dniu terminu liczą się. Okres to miesiąc albo kwartał według rozliczenia podatnika. Przepis przejściowy: nowe zasady dla eksportu, dla którego termin deklaracji nie upłynął przed 18.11.2026; starych zasad program nie rozstrzyga (stan „stare_zasady”, odmowa z wyjściem do księgowej). Ust. 9a: sformułowanie „w tym terminie są dowody” program czyta ostrożnie jako dowody otrzymane najpóźniej w ostatnim dniu 6-miesięcznego terminu wywozu; zapłata sprzed 18.11.2026 przy wywozie od tego dnia podlega ust. 9a. Wybór najbezpieczniejszy przy niskiej pewności: brak dowodów w terminie oznacza stawkę krajową, nigdy 0 %.",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Jak program ma prowadzić eksport bez dowodów (przesunięcie do następnego okresu, potem stawka krajowa) i korektę po późniejszych dowodach; czy termin dowodów liczy się od terminu deklaracji miesięcznej i kwartalnej oraz jak czytać „w tym terminie są dowody” w ust. 9a.",
+        "przypadki": [
+          "Dostawa 10.12.2026, rozliczenie miesięczne, dowody 20.01.2027: 0 % w grudniu 2026",
+          "Dostawa 10.12.2026, brak dowodów do 25.01.2027: dostawa w styczniu 2027, 0 % przy dowodach do 25.02.2027, inaczej stawka krajowa",
+          "Dowody 10.03.2027 do dostawy z 10.12.2026: stawka krajowa w styczniu 2027 i korekta w marcu 2027",
+          "Zapłata 10.12.2026, wywóz 05.03.2027, dowody 20.03.2027: zaliczka z 0 %"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-13",
+      "zrodlo_planu": "plan kompletnej aplikacji, krok 2.3 (RP-EX-01 w REJESTR-PRZEPISOW-KOMPLETNA.md)",
+      "stan": "dziala",
+      "uwagi": "Krok 2.3, PR1: rejestr i czerwone testy. Moduł lib/invoices/eksport-dowody.ts, stawki 0 EX w generatorach, pola dowodów i przypomnienia wchodzą w kolejnych PR, nowa funkcja za wyłącznikiem domyślnie wyłączonym."
     }
   ]
 }
