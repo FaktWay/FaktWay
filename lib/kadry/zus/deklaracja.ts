@@ -223,7 +223,7 @@ function procent(podstawaGr: number, stopaPb: number): number {
   return Math.floor((2 * podstawaGr * stopaPb + PB) / (2 * PB));
 }
 
-function rachunekSpojny(r: Rachunek): boolean {
+export function rachunekSpojny(r: Rachunek): boolean {
   const pola = [r.przychodGr, r.emerytalnaGr, r.rentowaGr, r.chorobowaGr, r.zdrowotnaGr, r.zaliczkaGr, r.podstawaSpolecznaGr, r.podstawaZdrowotnejGr];
   if (!pola.every(calkowita)) return false;
   if (!Number.isSafeInteger(r.nettoGr)) return false;
