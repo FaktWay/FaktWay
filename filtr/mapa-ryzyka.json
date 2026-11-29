@@ -227,6 +227,14 @@
       ]
     },
     {
+      "id": "koszty.podroze",
+      "poziom": "R1",
+      "opis": "Kalkulator podróży służbowych (krok 3.8 cz. 3): diety, noclegi, dojazdy według rejestru stawek z rozporządzenia, kolumna KPiR; za wyłącznikiem podrozeSluzboweEnabled.",
+      "sciezki": [
+        "lib/podroze/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
