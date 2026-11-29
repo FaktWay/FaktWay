@@ -70,4 +70,9 @@ export type GlobalFlag =
    * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
    * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
    */
-  | 'kadryEnabled';
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK kalkulatora podróży służbowych (krok 3.8 cz. 3, `lib/podroze/`). Bez migracji:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (kalkulator odmawia).
+   */
+  | 'podrozeSluzboweEnabled';

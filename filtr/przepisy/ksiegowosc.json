@@ -3272,6 +3272,59 @@
       "zrodlo_planu": "FZ-022 (docs/filtr/USTALENIA.md), F11-C1, D29 i D30 (docs/koordynacja/DECYZJE-2026-11-25.md)",
       "stan": "dziala",
       "uwagi": "Zapis przy drugim źródle według D29: migracja 00215 (funkcje link_ksef_expense_copy, decide_ksef_expense_copy, guard_linked_ksef_copy_expense, expense_document_key, expense_period_filed; SQL, więc poza polem kod, które sprawdza eksporty TypeScript), poprawka miesiąca złożonego 00220 (D65), decyzja klienta w 00217 (czeka na PR z interfejsem); runnery Skrzynki i zdjęć za przełącznikiem KOSZTY_LACZ_KOPIE_KSEF (domyślnie wyłączony; kod łączy tylko przy KSEF_ENV=production, D68; warunki włączenia w kolejności: runbook docs/runbooks/koszt-dwa-razy.md). Bez przełącznika odmowa przy odczycie jak dotąd. Odpowiedź D30 Bartosza (pewność średnia) w interpretacji i w pytaniu, do potwierdzenia przez księgową."
+    },
+    {
+      "id": "RP-PODROZ-01",
+      "regula": "Rozliczenie podróży służbowej w kraju liczy dietę, noclegi i dojazdy według stawek rejestru z rozporządzenia o należnościach z tytułu podróży służbowej; podróż zagraniczna, brak stawki i wyłączony kalkulator to odmowa z wyjściem; kolumnę 13 KPiR kalkulator podpowiada tylko dla pracownika, dla właściciela firmy kwoty bez podpowiedzi KPiR.",
+      "podstawa": [
+        {
+          "akt": "rozporządzenie Ministra Pracy i Polityki Społecznej w sprawie należności przysługujących pracownikowi zatrudnionemu w państwowej lub samorządowej jednostce sfery budżetowej z tytułu podróży służbowej",
+          "przepis": "Dz.U. 2013 poz. 167, § 2, § 7-10"
+        },
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 23 ust. 1 pkt 52"
+        },
+        {
+          "akt": "zasada programu",
+          "przepis": "krok 3.8 cz. 3 planu kompletnej aplikacji (decyzja agenta zamiast księgowej)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "koszty.podroze"
+      ],
+      "kod": [
+        "lib/podroze/kalkulator.ts#policzPodroz",
+        "lib/podroze/wylacznik.ts#policzPodrozZaWylacznikiem"
+      ],
+      "testy": [
+        "tests/podroze/kalkulator.test.ts > kalkulator podróży w kraju: dieta (§ 7, dieta 45 zł)",
+        "tests/podroze/kalkulator.test.ts > noclegi, dojazdy, przejazdy",
+        "tests/podroze/kalkulator.test.ts > odmowy z wyjściem i KPiR",
+        "tests/podroze/wylacznik.test.ts > wyłącznik podrozeSluzboweEnabled (domyślnie wyłączony)"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": null,
+      "interpretacja": "Stawki z rozporządzenia z 29.01.2013 przytoczone z pamięci (dieta krajowa 45 zł; do 8 godzin brak, 8 do 12 godzin 50 procent, ponad 12 godzin 100 procent; za każdą rozpoczętą dobę po pierwszej 100 procent, a za rozpoczętą dobę do 8 godzin 50 procent; posiłki 25, 50 i 25 procent diety; nocleg bez rachunku ryczałt 150 procent diety, z rachunkiem do 20-krotności diety; ryczałt na dojazdy 20 procent diety). Dokładnie 8 albo 12 godzin: kwota niższa z ostrzeżeniem. Dla pracodawców spoza sfery budżetowej stawki może ustalić regulamin, kalkulator liczy według wzorca rozporządzenia. Zagranica: bez stawek, odmowa. Za wyłącznikiem podrozeSluzboweEnabled, domyślnie wyłączonym.",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Potwierdzenie stawek diet krajowych i zasad z rozporządzenia z 29.01.2013 (treść paragrafów przytoczona z pamięci) oraz zasady dla właściciela firmy: czy i w jakiej części diety i noclegi właściciela JDG wolno zaliczyć do kosztów (art. 23 ust. 1 pkt 52 ustawy o PIT) i w której kolumnie KPiR. Do tego czasu kalkulator nie podpowiada kolumny dla właściciela.",
+        "przypadki": []
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "PLAN-KOMPLETNA-APLIKACJA, krok 3.8 cz. 3",
+      "stan": "dziala",
+      "uwagi": "Bez wołającego (ekran i akcja w kolejnym kroku). Stawki zagraniczne celowo bez wartości: dopisze je PR z załącznikiem do rozporządzenia i podpisem księgowej."
     }
   ]
 }
