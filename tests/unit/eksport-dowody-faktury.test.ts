@@ -39,7 +39,7 @@ const wiersz = (nad: Partial<{ dataDostawy: string; rozliczenie: 'miesieczne' | 
 
 describe('ocena wiersza faktury eksportowej', () => {
   it('brak dowodów po obu terminach to stawka krajowa, nie 0 %', () => {
-    const w = ocenWierszEksportu(wiersz(), '2027-02-10');
+    const w = ocenWierszEksportu(wiersz(), '2027-03-01');
     expect(w.stan).toBe('stawka_krajowa');
     expect(w.stawka).toBe('krajowa');
   });
@@ -68,23 +68,23 @@ describe('etapy przypomnień', () => {
     const w1 = ocenWierszEksportu(wiersz(), '2027-01-27');
     expect(w1.stan).toBe('przesuniete_na_nastepny_okres');
     expect(etapPrzypomnienia(w1, '2027-01-27')?.etap).toBe('przesuniete');
-    const w2 = ocenWierszEksportu(wiersz(), '2027-02-10');
-    expect(etapPrzypomnienia(w2, '2027-02-10')?.etap).toBe('krajowa');
+    const w2 = ocenWierszEksportu(wiersz(), '2027-03-01');
+    expect(etapPrzypomnienia(w2, '2027-03-01')?.etap).toBe('krajowa');
   });
   it('dowody otrzymane i stare zasady: bez przypomnień', () => {
-    expect(etapPrzypomnienia(ocenWierszEksportu(wiersz({ dataDowodow: '2027-01-20' }), '2027-02-10'), '2027-02-10')).toBeNull();
+    expect(etapPrzypomnienia(ocenWierszEksportu(wiersz({ dataDowodow: '2027-01-20' }), '2027-03-01'), '2027-03-01')).toBeNull();
     expect(etapPrzypomnienia(ocenWierszEksportu(wiersz({ dataDostawy: '2026-09-10' }), '2026-12-01'), '2026-12-01')).toBeNull();
   });
 });
 
 describe('treści dla klienta', () => {
   it('nazywa dokument, mówi co zrobić i prowadzi do faktury', () => {
-    const w = ocenWierszEksportu(wiersz(), '2027-02-10');
-    const e = etapPrzypomnienia(w, '2027-02-10');
+    const w = ocenWierszEksportu(wiersz(), '2027-03-01');
+    const e = etapPrzypomnienia(w, '2027-03-01');
     expect(e).not.toBeNull();
     const t = trescPrzypomnieniaEksportu({ etap: e!.etap, numerFaktury: 'FV/12/2026', invoiceId: 'abc-1', terminDowodow: e!.terminDowodow });
     expect(t.tytul).toContain('FV/12/2026');
-    expect(t.tresc).toMatch(/stawk\w+ krajow/i);
+    expect(t.tresc).toMatch(/stawk. krajow/i);
     expect(t.tresc).toMatch(/dowod/i);
     expect(t.adres).toBe('/invoices/abc-1');
     expect(`${t.tytul}${t.tresc}`).not.toMatch(/—|–/);
@@ -154,24 +154,24 @@ describe('runner przypomnień', () => {
   it('wyłącznik wyłączony: nic nie czyta i nie publikuje', async () => {
     flaga.wartosc = false;
     const db = atrapaBazy([wierszBazy()]);
-    expect(await przypomnijOEksporcie(db, '2027-02-10')).toEqual({ sprawdzone: 0, wyslane: 0, wylaczone: true });
+    expect(await przypomnijOEksporcie(db, '2027-03-01')).toEqual({ sprawdzone: 0, wyslane: 0, wylaczone: true });
     expect(publikacje.lista).toHaveLength(0);
   });
   it('publikuje wpis w dzwonku z kluczem etapu (ponowienie nie dubluje dzięki UNIQUE kind+objectKey)', async () => {
     const db = atrapaBazy([wierszBazy()]);
-    const w = await przypomnijOEksporcie(db, '2027-02-10');
+    const w = await przypomnijOEksporcie(db, '2027-03-01');
     expect(w).toMatchObject({ sprawdzone: 1, wyslane: 1 });
     expect(publikacje.lista[0]).toMatchObject({ tenantId: 't1', kind: 'tax_deadline', objectKey: 'eksport-dowody:f1:krajowa' });
-    const drugi = await przypomnijOEksporcie(db, '2027-02-10');
+    const drugi = await przypomnijOEksporcie(db, '2027-03-01');
     expect(publikacje.lista[1]?.objectKey).toBe(publikacje.lista[0]?.objectKey);
     expect(drugi.wyslane).toBe(1);
   });
   it('błąd odczytu rzuca (pg-boss ponowi), nie udaje braku faktur', async () => {
-    await expect(przypomnijOEksporcie(atrapaBazy([], 'timeout'), '2027-02-10')).rejects.toThrow(/timeout/);
+    await expect(przypomnijOEksporcie(atrapaBazy([], 'timeout'), '2027-03-01')).rejects.toThrow(/timeout/);
   });
   it('zły wiersz (data nie do odczytu) nie zatrzymuje pozostałych, a zadanie kończy się błędem po przejściu całości', async () => {
     const db = atrapaBazy([wierszBazy({ id: 'p0', invoice_id: 'f0', delivery_date: 'zla' }), wierszBazy()]);
-    await expect(przypomnijOEksporcie(db, '2027-02-10')).rejects.toThrow(/1/);
+    await expect(przypomnijOEksporcie(db, '2027-03-01')).rejects.toThrow(/1/);
     expect(publikacje.lista.map((p) => p.objectKey)).toEqual(['eksport-dowody:f1:krajowa']);
   });
 });

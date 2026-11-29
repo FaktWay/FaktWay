@@ -241,7 +241,9 @@ describe('CRON_JOBS', () => {
     // Ta liczba jest celowo wpisana na sztywno: cron dokłada się cicho,
     // a każdy nowy kosztuje przebiegi na produkcji. Zmiana tu ma być
     // świadoma, nie automatyczna.
-    expect(CRON_JOBS.length).toBe(34);
+    // 34 → 35: `cron.eksport-dowody` (krok 2.3, PR3b, 00246): raz na dobę o 08:30 jedno SELECT otwartych dowodów
+    // wywozu; przy wyłączonym eksportDowodyEnabled kończy się na odczycie flagi (bez zapytania o dane).
+    expect(CRON_JOBS.length).toBe(35);
     const queues = CRON_JOBS.map((c) => c.queue);
     expect(new Set(queues).size).toBe(queues.length);
     for (const c of CRON_JOBS) {

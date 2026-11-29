@@ -255,7 +255,9 @@ describe('rejestr jobów', () => {
     // 62: od 16.11.2026 (krok 2.8, 00207) +1 job `cleanup-invoice-form-drafts` (cron
     // `cron.cleanup-invoice-form-drafts` raz na dobę o 03:30: retencja 30 dni kopii roboczych
     // formularza faktury z danymi nabywcy). Worker: 65 kolejek, „34/34 cronów”.
-    expect(registered.length).toBe(62);
+    // 63: od 29.11.2026 (krok 2.3, PR3b, 00246) +1 job `eksport-dowody` (cron `cron.eksport-dowody` o 08:30):
+    // przypomnienia o dowodach wywozu, za wyłącznikiem eksportDowodyEnabled.
+    expect(registered.length).toBe(63);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {

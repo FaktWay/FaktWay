@@ -75,4 +75,9 @@ export type GlobalFlag =
    * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
    * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
    */
-  | 'readOnlyAfterCancelEnabled';
+  | 'readOnlyAfterCancelEnabled'
+  /**
+   * WŁĄCZNIK dowodów wywozu przy fakturze eksportowej i przypomnień (krok 2.3, RP-EX-01, 00246).
+   * Bez migracji wiersza: brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/invoices/eksport-dowody-baza.ts`.
+   */
+  | 'eksportDowodyEnabled';

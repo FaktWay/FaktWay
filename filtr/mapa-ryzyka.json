@@ -240,7 +240,9 @@
       "opis": "Kwoty faktury: netto, VAT, brutto, zaokrąglenia, do zapłaty, zapis pozycji.",
       "sciezki": [
         "lib/xml/invoice-calculator.ts",
-        "lib/invoices/{calculator,vat-summary,amount-due,eksport-dowody}.ts",
+        "lib/invoices/{calculator,vat-summary,amount-due,eksport-dowody,eksport-dowody-faktury,eksport-dowody-baza}.ts",
+        "lib/jobs/runners/eksport-dowody-przypomnienia.ts",
+        "supabase/migrations/00246_*.sql",
         "components/invoices/actions.ts",
         "components/invoices/invoice-form-parts/calculations.ts",
         "components/invoices/invoice-totals.tsx",
