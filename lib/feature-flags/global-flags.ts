@@ -37,6 +37,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'balanceConfirmationsEnabled',
   'outsideKsefImportEnabled',
   'foreignCurrencyEnabled',
+  'catalogHintsDocumentsEnabled',
   'contractorPricesEnabled',
   'ksefBatchSessionEnabled',
   'kadryEnabled',
