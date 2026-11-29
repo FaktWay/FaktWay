@@ -86,6 +86,7 @@ const EXEMPT_FILES: Record<string, string> = {
   'lib/import/import-engine.ts': 'import dokumentów w jobach (plik, historia KSeF); firma z danych joba',
   'lib/jobs/runners/inbox-polling.ts': 'job: zapis faktur odebranych z KSeF; firma z danych joba',
   'lib/jobs/runners/auto-categorize-inbox.ts': 'job: koszt z faktury odebranej (expenses); firma z danych joba',
+  'lib/retention/uprzedzenia-baza.ts': 'job retencji (D40): odczyt faktur z terminem usunięcia i zapis uprzedzenia w retention_notices; nie wystawia dokumentu; firma z danych faktury',
   'lib/flo/functions/payment-confirm.ts': 'potwierdzenie wpłaty (payments); firma z zapisanej propozycji',
   'app/actions/recurring-invoices.ts': 'harmonogram faktur cyklicznych (recurring_invoices); z invoices tylko odczyt szablonu',
   'lib/reminders/prepare-preview.ts': 'podgląd przypomnienia o płatności (flo_proposals, od M10a wspólny dla strony i telefonu); z invoices tylko odczyt',

@@ -72,6 +72,12 @@ export type GlobalFlag =
    */
   | 'kadryEnabled'
   /**
+   * WŁĄCZNIK retencji D40 (krok O3): usunięcie faktury 10 lat od końca roku wystawienia i 90 dni po
+   * uprzedzeniu mailem. Bez migracji wiersza: brak wiersza, `false` albo błąd odczytu = dotychczasowa
+   * reguła. Odczyt: `lib/retention/wylacznik.ts`.
+   */
+  | 'retentionEndOfYearEnabled'
+  /**
    * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
    * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
    */

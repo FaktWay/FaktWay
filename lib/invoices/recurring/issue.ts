@@ -91,7 +91,7 @@ export async function loadRecurringIssueLink(
 ): Promise<RecurringIssueLinkResult> {
   const { data, error } = await recurringDb(supabase)
     .from('recurring_invoices')
-    .select('id, name, template_invoice_id, active, next_run_date, frequency, day_of_month')
+    .select('id, name, template_invoice_id, template_snapshot, active, next_run_date, frequency, day_of_month')
     .eq('id', recurringInvoiceId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -107,6 +107,11 @@ export async function loadRecurringIssueLink(
   let rates: readonly string[];
   if (lineRates) {
     rates = lineRates;
+  } else if (data.template_invoice_id === null) {
+    // D41: wzór usunięty po okresie przechowywania, stawki z kopii w cyklu (00239).
+    const snap = data.template_snapshot as { lines?: Array<{ vat_rate?: unknown }> } | null;
+    if (!snap || !Array.isArray(snap.lines)) return { ok: false, error: RECURRING_READ_ERROR_MESSAGE };
+    rates = snap.lines.map((l) => String(l.vat_rate));
   } else {
     // Wiersze pozycji nie mają `tenant_id`: najpierw wzór z warunkiem firmy.
     const db = recurringDb(supabase);

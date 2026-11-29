@@ -29,6 +29,11 @@ vi.mock('@/lib/retention/invoice-files', () => ({
   },
 }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => undefined }));
+// D40: wyłącznik wyłączony (dotychczasowa reguła); testy D40 i D41 na bazie: `tests/rls-retencja-d40-d41.test.ts`.
+vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => false }));
+vi.mock('@/lib/retention/uprzedzenia-baza', () => ({
+  uprzedzeniaZBazy: { czyWlaczone: async () => false, pobierz: async () => [], wyslij: async () => 'wyslano', zapisz: async () => undefined },
+}));
 
 import { runRetentionDelete } from '@/lib/jobs/runners/retention-delete';
 

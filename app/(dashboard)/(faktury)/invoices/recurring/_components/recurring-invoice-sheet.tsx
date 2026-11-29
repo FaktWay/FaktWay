@@ -173,7 +173,7 @@ function RecurringInvoiceSheetBody({
     resolver: zodResolver(recurringInvoiceSchema),
     defaultValues: editing
       ? {
-          templateInvoiceId: editing.template_invoice_id,
+          templateInvoiceId: editing.template_invoice_id ?? '',
           name: editing.name,
           frequency: editing.frequency,
           dayOfMonth: editing.day_of_month,

@@ -90,7 +90,7 @@ export async function listRecurringInvoices(
     throw new Error('Nie udało się wczytać faktur cyklicznych. Odśwież stronę za chwilę.');
   }
 
-  const templateIds = [...new Set(rows.map((r) => r.template_invoice_id))];
+  const templateIds = [...new Set(rows.map((r) => r.template_invoice_id).filter((id): id is string => id !== null))];
   const templates = new Map<
     string,
     { internal_number: string | null; gross_total: number | null; buyer_data: Json | null; issue_date: string | null }
@@ -105,18 +105,35 @@ export async function listRecurringInvoices(
     for (const t of data ?? []) templates.set(t.id, t);
   }
 
+  // D41 (00239): wzór usunięty po okresie przechowywania, cykl trzyma kopię (numer, nabywca).
+  const bezWzoru = rows.filter((r) => r.template_invoice_id === null).map((r) => r.id);
+  const kopie = new Map<string, { numer: string | null; nabywca: Json | null }>();
+  for (let i = 0; i < bezWzoru.length; i += IN_CHUNK) {
+    const { data, error } = await db
+      .from('recurring_invoices')
+      .select('id, template_snapshot')
+      .eq('tenant_id', tenantId)
+      .in('id', bezWzoru.slice(i, i + IN_CHUNK));
+    if (error) throw new Error('Nie udało się wczytać kopii faktur-wzorów. Odśwież stronę za chwilę.');
+    for (const c of data ?? []) {
+      const snap = c.template_snapshot as { source_number?: string | null; buyer_data?: Json | null } | null;
+      kopie.set(c.id, { numer: snap?.source_number ?? null, nabywca: snap?.buyer_data ?? null });
+    }
+  }
+
   const issued = await readIssuedPeriods(db, tenantId, rows.map((r) => r.id));
 
   return rows
     .map((row) => {
-      const t = templates.get(row.template_invoice_id);
+      const t = row.template_invoice_id ? templates.get(row.template_invoice_id) : undefined;
+      const kopia = kopie.get(row.id);
       const ownIssued = issued?.get(row.id) ?? [];
       return {
         ...row,
         status: statusOf(row, today),
         period: recurringPeriodKey(row.next_run_date, row.frequency),
-        contractorName: t ? buyerName(t.buyer_data) : null,
-        templateNumber: t?.internal_number ?? null,
+        contractorName: t ? buyerName(t.buyer_data) : kopia?.nabywca ? buyerName(kopia.nabywca) : null,
+        templateNumber: t?.internal_number ?? kopia?.numer ?? null,
         templateGrossTotal: t?.gross_total == null ? null : Number(t.gross_total),
         ...(issued ? { coveredThrough: coveredThroughDate(t?.issue_date ?? null, ownIssued) } : {}),
       };
@@ -170,7 +187,10 @@ export async function readCoveredThrough(
 ): Promise<{ ok: true; coveredThrough: string | null } | { ok: false }> {
   const db = recurringDb(supabase);
   const [template, issued] = await Promise.all([
-    db.from('invoices').select('issue_date').eq('id', item.template_invoice_id).eq('tenant_id', tenantId).maybeSingle(),
+    // Wzór usunięty po okresie przechowywania (D41): okres pokryty liczymy tylko z faktur cyklu.
+    item.template_invoice_id === null
+      ? Promise.resolve({ data: null, error: null })
+      : db.from('invoices').select('issue_date').eq('id', item.template_invoice_id).eq('tenant_id', tenantId).maybeSingle(),
     db
       .from('invoices')
       .select('recurring_period, issue_date')

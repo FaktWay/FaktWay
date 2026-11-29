@@ -125,6 +125,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'gdpr.deletion_executed': 'Usunięto konto',
   'gdpr.deletion_failed': 'Nie udało się usunąć konta',
   'retention.deletion_postponed': 'Odroczono usunięcie danych',
+  'retention.notice_sent': 'Wysłano uprzedzenie o usunięciu faktur po okresie przechowywania',
   'legal.terms_accepted': 'Zaakceptowano regulamin',
   'legal.checkout_statement_accepted': 'Potwierdzono oświadczenia przy płatności',
   'legal.email_consent_granted': 'Wyrażono zgodę na wiadomości e-mail',

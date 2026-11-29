@@ -5820,7 +5820,8 @@ export type Database = {
           id: string
           name: string
           next_run_date: string
-          template_invoice_id: string
+          template_invoice_id: string | null
+          template_snapshot: Json | null
           tenant_id: string
           updated_at: string
         }
@@ -5833,7 +5834,8 @@ export type Database = {
           id?: string
           name: string
           next_run_date: string
-          template_invoice_id: string
+          template_invoice_id?: string | null
+          template_snapshot?: Json | null
           tenant_id: string
           updated_at?: string
         }
@@ -5846,7 +5848,8 @@ export type Database = {
           id?: string
           name?: string
           next_run_date?: string
-          template_invoice_id?: string
+          template_invoice_id?: string | null
+          template_snapshot?: Json | null
           tenant_id?: string
           updated_at?: string
         }
@@ -5895,6 +5898,44 @@ export type Database = {
           },
           {
             foreignKeyName: "recurring_invoices_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      retention_notices: {
+        Row: {
+          batch_key: string
+          created_at: string
+          deletion_at: string
+          id: string
+          invoice_id: string
+          sent_at: string
+          tenant_id: string
+        }
+        Insert: {
+          batch_key: string
+          created_at?: string
+          deletion_at: string
+          id?: string
+          invoice_id: string
+          sent_at?: string
+          tenant_id: string
+        }
+        Update: {
+          batch_key?: string
+          created_at?: string
+          deletion_at?: string
+          id?: string
+          invoice_id?: string
+          sent_at?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "retention_notices_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -9320,6 +9361,10 @@ export type Database = {
       }
       purge_ksef_health_log_batch: {
         Args: { p_limit?: number }
+        Returns: number
+      }
+      recurring_snapshot_backfill: {
+        Args: { p_template_invoice_ids: string[] }
         Returns: number
       }
       record_accounting_note_email: {
