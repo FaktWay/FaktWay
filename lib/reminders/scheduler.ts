@@ -210,6 +210,10 @@ export async function decideNextReminder(
     // jawnym włączeniu (domyślnie wyłączony) i w granicach limitu na fakturę.
     !stagesQueuedOrFinished.has('stage_4') &&
     settings.stage_4_enabled === true &&
+    // Nietypowe ustawienia (np. etap 1 po 40 dniach, etap 4 po 30): etap 4
+    // nigdy przed włączonymi etapami 1-3.
+    ([1, 2, 3] as const).every((n) =>
+      !settings[`stage_${n}_enabled`] || stagesQueuedOrFinished.has(`stage_${n}`)) &&
     daysOverdue >= settings.stage_4_days_after_due
   ) {
     nextStage = 'stage_4';

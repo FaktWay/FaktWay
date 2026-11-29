@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import {
   REMINDER_LIMITS,
+  STAGE_4_MIN_PER_INVOICE,
   reminderSettingsFromRow,
   type ReminderSettings,
   type ReminderSettingsRow,
@@ -187,6 +188,13 @@ export function ReminderSettingsForm({
           </div>
         </div>
       ))}
+
+      {settings.stage_4_enabled && settings.max_reminders_per_invoice < STAGE_4_MIN_PER_INVOICE && (
+        <p role="alert" className="text-destructive text-sm">
+          Etap 4 wymaga limitu przypomnień na fakturę co najmniej {STAGE_4_MIN_PER_INVOICE}. Zwiększ limit poniżej albo
+          wyłącz etap 4, bo przy obecnym limicie ostateczne wezwanie nie zostanie wysłane.
+        </p>
+      )}
 
       <Separator />
 

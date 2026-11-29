@@ -100,3 +100,34 @@ export function reminderSettingsFromRow(row: ReminderSettingsRow, tenantName: st
     ),
   };
 }
+
+/** Limit przypomnień na fakturę, od którego czwarty etap może w ogóle pójść. */
+export const STAGE_4_MIN_PER_INVOICE = 4;
+
+/**
+ * Walidacja zapisu ustawień po stronie serwera (przed bazą): liczby dni 1-90,
+ * godzina 6-18, limit 1-20 (jak CHECK-i i `REMINDER_LIMITS`) oraz etap 4 tylko
+ * z limitem co najmniej 4 (inaczej scheduler by go cicho nie zaplanował).
+ * Zwraca komunikat dla klienta albo null.
+ */
+export function reminderSettingsRefusal(patch: Record<string, unknown>): string | null {
+  const inRange = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  for (const key of ['stage_1_days_after_due', 'stage_2_days_after_due', 'stage_3_days_after_due', 'stage_4_days_after_due']) {
+    if (patch[key] !== undefined && !inRange(patch[key], REMINDER_LIMITS.days.min, REMINDER_LIMITS.days.max)) {
+      return 'Liczba dni po terminie musi być całkowita, od 1 do 90.';
+    }
+  }
+  if (patch.send_hour !== undefined && !inRange(patch.send_hour, REMINDER_LIMITS.hour.min, REMINDER_LIMITS.hour.max)) {
+    return 'Godzina wysyłki musi być od 6 do 18.';
+  }
+  if (patch.max_reminders_per_invoice !== undefined &&
+      !inRange(patch.max_reminders_per_invoice, REMINDER_LIMITS.perInvoice.min, REMINDER_LIMITS.perInvoice.max)) {
+    return 'Limit przypomnień na fakturę musi być od 1 do 20.';
+  }
+  if (patch.stage_4_enabled === true && typeof patch.max_reminders_per_invoice === 'number' &&
+      patch.max_reminders_per_invoice < STAGE_4_MIN_PER_INVOICE) {
+    return 'Etap 4 (ostateczne wezwanie) wymaga limitu przypomnień na fakturę co najmniej 4. Zwiększ limit albo wyłącz etap 4.';
+  }
+  return null;
+}

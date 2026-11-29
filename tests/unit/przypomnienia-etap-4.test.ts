@@ -38,7 +38,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 import { decideNextReminder, type InvoiceForScheduling } from '@/lib/reminders/scheduler';
-import { DEFAULT_REMINDER_SETTINGS, reminderSettingsFromRow } from '@/lib/reminders/settings-model';
+import { DEFAULT_REMINDER_SETTINGS, reminderSettingsFromRow, reminderSettingsRefusal } from '@/lib/reminders/settings-model';
 
 const NOW = new Date('2026-12-01T08:00:00Z');
 const faktura = (dueDate: string): InvoiceForScheduling => ({
@@ -89,11 +89,57 @@ describe('czwarty etap przypomnień w harmonogramie (krok 2.9, PR3)', () => {
   });
 });
 
+describe('kolejność etapów i limit (poprawki po drugim czytelniku)', () => {
+  it('etap 1 po 40 dniach, etap 4 po 30: etap 4 nie wyprzedza etapu 1', async () => {
+    db.settings = ustawienia({ stage_1_days_after_due: 40, stage_4_days_after_due: 30, stage_2_enabled: false, stage_3_enabled: false });
+    db.reminders = [];
+    // 35 dni po terminie: etap 1 jeszcze nie nadszedł, etap 4 nie może pójść przed nim
+    const d = await decideNextReminder(faktura('2026-10-27'));
+    expect(d.shouldSend).toBe(false);
+  });
+
+  it('wyłączone etapy 1-3 nie blokują etapu 4', async () => {
+    db.settings = ustawienia({ stage_1_enabled: false, stage_2_enabled: false, stage_3_enabled: false });
+    db.reminders = [];
+    expect(await decideNextReminder(faktura('2026-10-01'))).toMatchObject({ stage: 'stage_4' });
+  });
+
+  it('domyślny limit 3 przypomnień: po etapach 1-3 etap 4 nie idzie', async () => {
+    db.settings = ustawienia({ max_reminders_per_invoice: DEFAULT_REMINDER_SETTINGS.max_reminders_per_invoice });
+    db.reminders = wyslane('stage_1', 'stage_2', 'stage_3');
+    expect(DEFAULT_REMINDER_SETTINGS.max_reminders_per_invoice).toBe(3);
+    expect((await decideNextReminder(faktura('2026-10-01'))).shouldSend).toBe(false);
+  });
+});
+
+describe('walidacja zapisu ustawień po stronie serwera', () => {
+  it('odrzuca dni poza 1-90, ułamki, godzinę i limit spoza zakresu', () => {
+    expect(reminderSettingsRefusal({ stage_4_days_after_due: 0 })).toMatch(/od 1 do 90/);
+    expect(reminderSettingsRefusal({ stage_4_days_after_due: 91 })).toMatch(/od 1 do 90/);
+    expect(reminderSettingsRefusal({ stage_1_days_after_due: 2.5 })).toMatch(/od 1 do 90/);
+    expect(reminderSettingsRefusal({ send_hour: 20 })).toMatch(/6 do 18/);
+    expect(reminderSettingsRefusal({ max_reminders_per_invoice: 21 })).toMatch(/1 do 20/);
+  });
+  it('etap 4 z limitem 3 jest odmową z wyjściem, z limitem 4 przechodzi', () => {
+    expect(reminderSettingsRefusal({ stage_4_enabled: true, max_reminders_per_invoice: 3 })).toMatch(/co najmniej 4/);
+    expect(reminderSettingsRefusal({ stage_4_enabled: true, max_reminders_per_invoice: 4 })).toBeNull();
+    expect(reminderSettingsRefusal({ stage_4_enabled: false, max_reminders_per_invoice: 3 })).toBeNull();
+  });
+  it('akcja zapisu woła walidację przed zapisem do bazy', () => {
+    const src = readFileSync(join(process.cwd(), 'app/actions/reminders.ts'), 'utf8');
+    expect(src.indexOf('reminderSettingsRefusal(patch)')).toBeGreaterThan(0);
+    expect(src.indexOf('reminderSettingsRefusal(patch)')).toBeLessThan(src.indexOf(".from('reminder_settings').upsert"));
+  });
+});
+
 describe('ustawienia czwartego etapu', () => {
-  it('domyślnie wyłączony, 30 dni; wiersz bez kolumn (stara baza) też daje wyłączony', () => {
+  it('domyślnie wyłączony, 30 dni; wiersz z włączonym etapem 4 go zachowuje', () => {
     expect(DEFAULT_REMINDER_SETTINGS).toMatchObject({ stage_4_enabled: false, stage_4_days_after_due: 30 });
-    const stary = reminderSettingsFromRow({ ...ustawienia(), tenant_id: 't', sender_name: null } as never, 'Firma');
-    expect(stary.stage_4_enabled).toBe(true);
+    const wlaczony = reminderSettingsFromRow({ ...ustawienia(), tenant_id: 't', sender_name: null } as never, 'Firma');
+    expect(wlaczony.stage_4_enabled).toBe(true);
+  });
+
+  it('wiersz bez kolumn etapu 4 (stara baza) daje wyłączony, 30 dni', () => {
     const bez = reminderSettingsFromRow({ ...ustawienia(), stage_4_enabled: undefined, stage_4_days_after_due: undefined } as never, 'Firma');
     expect(bez).toMatchObject({ stage_4_enabled: false, stage_4_days_after_due: 30 });
   });

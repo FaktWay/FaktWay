@@ -44,6 +44,11 @@ export interface DemandLetterData {
   amountDue: number;
   bankAccount: string;
   daysOverdue: number;
+  /**
+   * Etap przypomnień. `stage_4` (ostateczne wezwanie) ma własny nagłówek
+   * i termin 3 dni robocze, zgodny z mailem (`templates.ts`). Domyślnie etap 3.
+   */
+  stage?: 'stage_3' | 'stage_4';
 
   // Sender info
   senderName: string;
@@ -52,6 +57,21 @@ export interface DemandLetterData {
   // Place + date
   placeOfIssue: string; // np. "Warszawa"
   letterDate: string; // ISO dzisiaj
+}
+
+/** Nagłówek pisma zależny od etapu (ten sam układ, inny ton i termin). */
+export function demandLetterHeading(stage: DemandLetterData['stage']): string {
+  return stage === 'stage_4' ? 'OSTATECZNE PRZEDSĄDOWE WEZWANIE DO ZAPŁATY' : 'PRZEDSĄDOWE WEZWANIE DO ZAPŁATY';
+}
+
+/**
+ * Termin zapłaty w piśmie. Etap 4: 3 dni robocze, jak w mailu stage_4
+ * (dwa różne terminy w jednym wezwaniu to ryzyko prawne). Etap 3: 7 dni.
+ */
+export function demandLetterDeadline(stage: DemandLetterData['stage']): string {
+  return stage === 'stage_4'
+    ? '3 dni robocze od daty otrzymania niniejszego wezwania'
+    : '7 dni od daty otrzymania niniejszego wezwania';
 }
 
 type PdfKitDoc = InstanceType<typeof PDFDocument>;
@@ -150,7 +170,7 @@ export async function generateDemandLetterPdf(
         .fontSize(16)
         .font('bold')
         .fillColor('#000')
-        .text('PRZEDSĄDOWE WEZWANIE DO ZAPŁATY', { align: 'center' });
+        .text(demandLetterHeading(data.stage), { align: 'center' });
 
       doc.moveDown(0.3).fontSize(10).font('body').fillColor('#666').text(
         `dotyczy faktury VAT nr ${data.invoiceNumber} z dnia ${formatDate(data.issueDate)}`,
@@ -222,7 +242,7 @@ export async function generateDemandLetterPdf(
         .fontSize(13)
         .font('bold')
         .fillColor('#cc0000')
-        .text('7 dni od daty otrzymania niniejszego wezwania', {
+        .text(demandLetterDeadline(data.stage), {
           align: 'center',
         });
 

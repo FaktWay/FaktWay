@@ -116,7 +116,7 @@ To jest ostateczne wezwanie do zapłaty. Faktura {numerFaktury} pozostaje nieure
 
 Kwota: {kwotaDoZaplaty}
 
-Jeżeli nie otrzymamy wpłaty w ciągu 3 dni roboczych od otrzymania tego e-maila, możemy skierować sprawę do sądu, np. w elektronicznym postępowaniu upominawczym (e-EPU). Przysługują nam odsetki ustawowe za opóźnienie, a w razie sporu sąd może obciążyć stronę przegrywającą kosztami postępowania.
+Jeżeli nie otrzymamy wpłaty w ciągu 3 dni roboczych od otrzymania tego wezwania, możemy skierować sprawę do sądu, np. w elektronicznym postępowaniu upominawczym (e-EPU). Przysługują nam odsetki ustawowe za opóźnienie, a w razie sporu sąd może obciążyć stronę przegrywającą kosztami postępowania.
 
 Zależy nam na polubownym rozwiązaniu. Prosimy o pilny kontakt lub zapłatę.
 
