@@ -25,6 +25,7 @@ vi.mock('next/headers', () => ({
 vi.mock('@/lib/auth/panel-mfa-request', () => ({
   getRequestPanelMfaState: async () => ({ status: 'verified', user: { id: 'u1', email: 'u@example.test' } }),
 }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: vi.fn() }));
 vi.mock('@/lib/invoices/invoice-defaults', async (orig) => ({
   ...(await orig<typeof import('@/lib/invoices/invoice-defaults')>()),
@@ -53,6 +54,9 @@ vi.mock('@/lib/supabase/server', () => {
   return { createClient: async () => ({}), createAdminClient: () => admin };
 });
 
+import { deleteExpenseAction, reviewExpenseAction } from '@/app/actions/expenses';
+import { decideKsefCopyAction } from '@/app/actions/kopia-faktury-ksef';
+import { decideReceiptMatchAction } from '@/app/actions/receipt-invoice-match';
 import { saveInvoiceDefaultsAction } from '@/app/actions/invoice-defaults';
 import {
   czyPoKoncuAbonamentu,
@@ -99,6 +103,18 @@ describe('bramka zapisu we wspólnym wejściu akcji', () => {
     expect(result).toEqual({ success: false, error: KOMUNIKAT_TYLKO_ODCZYT });
     expect(KOMUNIKAT_TYLKO_ODCZYT).toContain('Ustawienia > Abonament');
     expect(h.written).not.toHaveBeenCalled();
+  });
+
+  it('akcje z własnym catch wokół wejścia (wydatki, kopia KSeF, dopasowanie paragonu) oddają komunikat trybu odczytu, nie "Brak autoryzacji"', async () => {
+    const id = '22222222-2222-4222-8222-222222222222';
+    const id2 = '33333333-3333-4333-8333-333333333333';
+    const wyniki = [
+      await reviewExpenseAction(id, {}),
+      await deleteExpenseAction(id),
+      await decideKsefCopyAction(id, null),
+      await decideReceiptMatchAction(id, id2),
+    ];
+    for (const w of wyniki) expect(w).toEqual({ success: false, error: KOMUNIKAT_TYLKO_ODCZYT });
   });
 
   it('akcje odczytu i eksportu (allowReadOnly) działają po rezygnacji', async () => {

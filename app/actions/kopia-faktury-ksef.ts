@@ -7,6 +7,7 @@ import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { isUuid } from '@/lib/supabase/active-org';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireUserAndActiveOrg } from '@/lib/supabase/auth-context';
+import { komunikatWejsciaAkcji } from '@/lib/supabase/komunikat-wejscia';
 
 /** Funkcja 00215 jeszcze nie jest w wygenerowanych typach bazy (types/database.ts po wgraniu migracji). */
 interface DecyzjaKopiiRpc {
@@ -38,8 +39,13 @@ export async function decideKsefCopyAction(ksefExpenseId: string, copyExpenseId:
   let auth;
   try {
     auth = await requireUserAndActiveOrg();
-  } catch {
-    return { success: false as const, error: 'Brak autoryzacji' };
+  } catch (e) {
+    // Komunikat z wejścia akcji (np. tryb tylko do odczytu po końcu abonamentu z wyjściem
+    // Ustawienia > Abonament) trafia do klienta; inne błędy dostają ogólny tekst.
+    return {
+      success: false as const,
+      error: komunikatWejsciaAkcji(e),
+    };
   }
   const { user, tenantId } = auth;
   const environment = configuredKsefEnvironment();

@@ -127,13 +127,6 @@ export interface FormTenantCheck {
 }
 
 /**
- * Wymaga zalogowanego usera + ważnej aktywnej organizacji
- * (cookie + aktywne membership). Rzuca `ActionAuthError` w razie problemu.
- *
- * Z `formTenant` (akcje tworzące dokument z formularza) dodatkowo wymaga,
- * żeby formularz był wyrenderowany dla tej samej firmy, co aktywna teraz.
- */
-/**
  * Krok 6.4 (D38 pkt 3): domyślnie wejście akcji jest wejściem ZAPISU i po końcu
  * abonamentu (flaga `readOnlyAfterCancelEnabled`) odmawia. `allowReadOnly: true`
  * dają tylko akcje, które D38 zostawia działające: odczyt, eksport, archiwum,
@@ -144,6 +137,13 @@ export interface AccessOptions {
   allowReadOnly?: boolean;
 }
 
+/**
+ * Wymaga zalogowanego usera + ważnej aktywnej organizacji
+ * (cookie + aktywne membership). Rzuca `ActionAuthError` w razie problemu.
+ *
+ * Z `formTenant` (akcje tworzące dokument z formularza) dodatkowo wymaga,
+ * żeby formularz był wyrenderowany dla tej samej firmy, co aktywna teraz.
+ */
 export async function requireUserAndActiveOrg(
   formTenant?: FormTenantCheck,
   options: AccessOptions = {},
