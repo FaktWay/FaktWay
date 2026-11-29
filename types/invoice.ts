@@ -81,6 +81,8 @@ export type VatRate =
   | 'zw' // zwolniona z VAT (wymaga P_19 z podstawą prawną zamiast P_19N)
   | 'oo' // odwrotne obciążenie (wymaga P_18=1)
   | 'np' // nie podlega opodatkowaniu w kraju — XSD 'np I' (P_13_8)
+  | 'wdt' // wewnątrzwspólnotowa dostawa towarów 0 % — XSD '0 WDT' (P_13_6_2); krok 2.3, bez wyboru w formularzu do czasu wyłącznika
+  | 'ex' // eksport towarów 0 % — XSD '0 EX' (P_13_6_3); krok 2.3, RP-EX-01
   | 'np_ii'; // usługi z art. 100 ust. 1 pkt 4 (art. 28b, nabywca z UE) — XSD 'np II' (P_13_9, P_18=1); AUD-70
 
 /**

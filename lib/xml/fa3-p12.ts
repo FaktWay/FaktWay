@@ -21,14 +21,23 @@
 import type { VatRate } from '@/types/invoice';
 
 const VAT_RATE_SET: Readonly<Record<VatRate, true>> = {
-  '23': true, '8': true, '5': true, '0': true, zw: true, oo: true, np: true, np_ii: true,
+  '23': true, '8': true, '5': true, '0': true, zw: true, oo: true, np: true, np_ii: true, wdt: true, ex: true,
 };
 
-/** Stawki FaktWay (lustro `VatRate`, kompletność pilnuje `Record`). */
-export const VAT_RATES = Object.keys(VAT_RATE_SET) as readonly VatRate[];
+/**
+ * Stawki FaktWay znane importowi i zapisowi oryginału (osiem stawek sprzed kroku 2.3).
+ * „wdt” i „ex” (krok 2.3) tylko się wystawia: import zapisuje „0 WDT” i „0 EX” dosłownie,
+ * a JPK ich jeszcze nie wykazuje, więc `VAT_RATES` i `isVatRate` ich nie obejmują.
+ */
+export const ISSUED_ONLY_VAT_RATES = ['wdt', 'ex'] as const;
+
+/** Stawki FaktWay z importu (lustro `VatRate` bez stawek tylko wystawianych, kompletność pilnuje `Record`). */
+export const VAT_RATES = (Object.keys(VAT_RATE_SET) as VatRate[]).filter(
+  (rate) => !(ISSUED_ONLY_VAT_RATES as readonly string[]).includes(rate),
+) as readonly VatRate[];
 
 export function isVatRate(value: unknown): value is VatRate {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(VAT_RATE_SET, value);
+  return typeof value === 'string' && (VAT_RATES as readonly string[]).includes(value);
 }
 
 /** Stawka FaktWay → `P_12` FA(3) — te same pary co w generatorach (test je spina). */
@@ -41,10 +50,16 @@ export const FA3_P12_BY_VAT_RATE: Readonly<Record<VatRate, string>> = {
   oo: 'oo',
   np: 'np I',
   np_ii: 'np II',
+  wdt: '0 WDT',
+  ex: '0 EX',
 };
 
 const VAT_RATE_BY_FA3_P12: ReadonlyMap<string, VatRate> = new Map(
-  (Object.entries(FA3_P12_BY_VAT_RATE) as Array<[VatRate, string]>).map(([rate, p12]) => [p12, rate]),
+  (Object.entries(FA3_P12_BY_VAT_RATE) as Array<[VatRate, string]>)
+    // „0 WDT” i „0 EX” z importu zostają dosłownie (JPK odmawia z nazwą dokumentu): zamiana na
+    // stawkę FaktWay zmieniłaby zapis historii, a ta zmiana dotyczy tylko wystawiania (krok 2.3).
+    .filter(([rate]) => (VAT_RATES as readonly string[]).includes(rate))
+    .map(([rate, p12]) => [p12, rate]),
 );
 
 /** Kody FA(3) bez odpowiednika w FaktWay — zapisywane dosłownie, JPK ich nie wykazuje. */
