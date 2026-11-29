@@ -54,6 +54,7 @@
 | `JWT_SECRET` → `ANON_KEY`, `SERVICE_ROLE_KEY` | brak (generator) | usługa Supabase, `id=1`, `id=2`, zmienna repo w GitHub | **tak, aplikacja** (anon jest zmienną builda) | tak: wylogowanie, kilka do kilkunastu minut |
 | `KSEF_CREDENTIALS_ENCRYPTION_KEY` | brak (generator) | `id=1`, `id=2` (`_PREVIOUS` na czas rotacji) | nie | brak |
 | `WEBHOOK_SECRETS_ENCRYPTION_KEY` (webhooki API, 00187) | brak (generator) | `id=1`, `id=2` (`_PREVIOUS`: odczyt sekretów zaszyfrowanych starym kluczem) | nie | brak, dopóki `_PREVIOUS` zostaje; skryptu przeszyfrowania jeszcze nie ma, więc bez niego klient musi dodać webhook od nowa |
+| `KADRY_DANE_OSOBOWE_KEY` (PESEL, adres i rachunek zleceniobiorców, 00298) | brak (generator: `openssl rand -base64 32`) | `id=1`, `id=2` (`_PREVIOUS`: odczyt zapisów sprzed rotacji) | nie | brak, dopóki `_PREVIOUS` zostaje; skryptu przeszyfrowania jeszcze nie ma (przed włączeniem modułu klientom dopisać), a utrata klucza bez `_PREVIOUS` oznacza nieczytelne dane osób |
 
 ## 0. Przygotowanie
 

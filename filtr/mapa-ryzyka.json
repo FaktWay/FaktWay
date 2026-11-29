@@ -210,11 +210,14 @@
     },
     {
       "id": "kadry.wylacznik",
-      "poziom": "R2",
-      "opis": "Moduł kadr i płac (plan kadr i płac, K1): wyłącznik i strona „wkrótce”; od K2 dochodzą tu silniki i ekrany (R1 dla obliczeń, wpisy dopisze ich PR).",
+      "poziom": "R1",
+      "opis": "Moduł kadr i płac (plan kadr i płac, K1, K2, K4): wyłącznik, strona „wkrótce”, osoby i umowy zleceniobiorców z szyfrowaniem danych osobowych (przechowywanie danych osobowych), rachunki z niezmiennym zatwierdzeniem (kwoty składek i zaliczek).",
       "sciezki": [
         "lib/kadry/**",
-        "app/(dashboard)/kadry/**"
+        "app/(dashboard)/kadry/**",
+        "app/actions/kadry-*.ts",
+        "supabase/migrations/00298_*.sql",
+        "supabase/migrations/00299_*.sql"
       ]
     },
     {

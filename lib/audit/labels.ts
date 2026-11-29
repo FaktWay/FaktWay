@@ -191,6 +191,10 @@ export const ACTION_LABELS: Record<string, string> = {
   'document_archive.file_deleted': 'Usunięto plik wygasłego archiwum',
   // Księgowość: profil podatkowy, ewidencja, KPiR, rozliczenie miesiąca, JPK.
   'tax_profile.saved': 'Zapisano profil podatkowy',
+  'kadry.osoba_zapisana': 'Zapisano dane zleceniobiorcy',
+  'kadry.umowa_zapisana': 'Zapisano umowę zleceniobiorcy',
+  'kadry.rachunek_zapisany': 'Zapisano szkic rachunku do umowy',
+  'kadry.rachunek_zatwierdzony': 'Zatwierdzono rachunek do umowy',
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
@@ -283,6 +287,7 @@ export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
   recurring_invoice: 'Faktura cykliczna',
   sales_quote: 'Proforma lub oferta',
   accounting_note: 'Nota',
+  kadry_rachunek: 'Rachunek do umowy zlecenia lub o dzieło',
   balance_confirmation: 'Potwierdzenie salda',
   expense: 'Koszt',
   contractor: 'Kontrahent',
