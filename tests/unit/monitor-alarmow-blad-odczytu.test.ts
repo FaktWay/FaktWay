@@ -147,6 +147,13 @@ const FAULTS: Fault[] = [
       ),
   },
   {
+    // Treść błędu to dowolny JSON, który przyszedł: tu bez `message` i `code`.
+    name: 'bramka 502 z JSON-em bez pola message',
+    headName: 'bramka 502 (HEAD bez treści)',
+    status: 502,
+    respond: () => Response.json({ error: 'upstream' }, { status: 502 }),
+  },
+  {
     // Odrzucony `fetch`: biblioteka nie ponawia i oddaje `error` bez kodu, ze statusem 0.
     name: 'limit czasu klienta (SupabaseTimeoutError)',
     status: 0,
@@ -325,12 +332,13 @@ const telegram = { posts: [] as Array<{ html: string; delivered: boolean }>, sta
 /**
  * Nakładka SRH w pamięci (API zgodne z Upstash, kodowanie base64): GET, SET
  * z EX i DEL. `down`: każde polecenie dostaje 500; `readsFail`: GET dostaje
- * 500, zapis działa (stan mieszany).
+ * 500, zapis działa; `writesFail`: SET dostaje 500, odczyt działa (stany
+ * mieszane).
  */
 const redis = {
   store: new Map<string, { value: string; expiresAt: number | null }>(),
   commands: [] as string[][],
-  mode: 'ok' as 'ok' | 'down' | 'readsFail',
+  mode: 'ok' as 'ok' | 'down' | 'readsFail' | 'writesFail',
 };
 /** Żądania poza znanymi usługami. */
 let unexpectedFetches: string[] = [];
@@ -356,7 +364,11 @@ function redisSrh(init?: RequestInit): Response {
   const command = (JSON.parse(String(init?.body)) as unknown[]).map(String);
   redis.commands.push(command);
   const name = command[0]!.toLowerCase();
-  if (redis.mode === 'down' || (redis.mode === 'readsFail' && name === 'get')) {
+  if (
+    redis.mode === 'down' ||
+    (redis.mode === 'readsFail' && name === 'get') ||
+    (redis.mode === 'writesFail' && name === 'set')
+  ) {
     return Response.json(
       { error: 'SRH: Unable to connect to the Redis server. See SRH logs for more information.' },
       { status: 500 },
@@ -507,11 +519,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  expect(unexpectedFetches).toEqual([]);
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  // Sprzątanie przed asercją: jej błąd nie może zostawić atrap kolejnym testom.
+  expect(unexpectedFetches).toEqual([]);
 });
 
 /** Odczyt monitora, który po błędzie milczał albo brał brak danych za pustą listę. */
@@ -730,6 +743,36 @@ describe('monitor alarmów: alarm „kontrole bez wyniku” bez budzenia na darm
     ]);
     // Kontrola zgłasza błąd w każdym przebiegu (Sentry, wynik), choć operator dostaje go raz na 6 h.
     expect(sentryCheckErrors().filter((t) => t === 'ksef_down')).toHaveLength(6 * 12 + 3);
+  }, 30_000);
+
+  it('przerwa w przebiegach dłuższa niż 12 min zeruje „z rzędu”; równo 12 min jeszcze się liczy', async () => {
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    srv.fault = failing(['ksef_down']);
+    const monitor = await freshMonitor();
+    await tick(monitor);
+
+    at(13);
+    expect((await tick(monitor)).posts).toEqual([]);
+
+    at(25);
+    const third = await tick(monitor);
+    expect(metaAlarms(third.posts).map((p) => named(p, third.types))).toEqual([['ksef_down']]);
+  });
+
+  it('wiadomość i wyciszenie obejmują tylko kontrole potwierdzone: druga, świeżo padła, nie milknie na 6 h', async () => {
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    const monitor = await freshMonitor();
+
+    const sent = await runEveryFiveMinutes(monitor, 0, 45, (minute) => {
+      srv.fault = failing(minute < 5 ? ['ksef_down'] : ['ksef_down', 'payment_failures']);
+    });
+
+    expect(sent).toEqual([
+      { minute: 5, named: ['ksef_down'] },
+      { minute: 35, named: ['ksef_down', 'payment_failures'] },
+    ]);
   });
 
   it('kontrola odzyskała wynik i znów go straciła: alarm od nowa, bez czekania 6 godzin', async () => {
@@ -806,7 +849,7 @@ describe('monitor alarmów: alarm „kontrole bez wyniku” bez budzenia na darm
     expect((await tick(monitor)).posts).toEqual([]);
   });
 
-  it('cała baza niedostępna: job się nie wywraca, po drugim przebiegu jeden alarm wymienia wszystkie 21 kontroli', async () => {
+  it('PostgREST nie odpowiada na żaden odczyt: job się nie wywraca, po drugim przebiegu jeden alarm wymienia wszystkie 21 kontroli', async () => {
     const srv = database(healthyDb());
     m.client = srv.client;
     srv.fault = () => DB_DOWN;
@@ -927,5 +970,77 @@ describe('monitor alarmów: stan alarmu „kontrole bez wyniku” w Redisie', ()
     });
 
     expect(sent).toEqual([{ minute: 5, named: ['inngest_failures'] }]);
+  });
+
+  it('nieudany zapis po powrocie kontroli: następny zdrowy przebieg nadrabia, restart nie przywraca wyciszenia', async () => {
+    useRedis();
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    const monitor = await freshMonitor();
+
+    await runEveryFiveMinutes(monitor, 0, 30, (minute) => {
+      srv.fault = minute <= 5 ? failing(['ksef_down']) : null;
+      redis.mode = minute === 10 ? 'writesFail' : 'ok';
+    });
+    expect(storedState()).toMatchObject({ unchecked: [], muted: {} });
+
+    // Restart workera (np. wdrożenie), potem ta sama kontrola znów pada.
+    const restarted = await freshMonitor();
+    const sent = await runEveryFiveMinutes(restarted, 35, 40, () => {
+      srv.fault = failing(['ksef_down']);
+    });
+    expect(sent).toEqual([{ minute: 40, named: ['ksef_down'] }]);
+  });
+
+  it('stan w Redisie nowszy niż kopia procesu wygrywa', async () => {
+    useRedis();
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    srv.fault = failing(['ksef_down']);
+    const monitor = await freshMonitor();
+    await tick(monitor);
+
+    // Inny proces zdążył wysłać alarm i wyciszyć tę kontrolę.
+    const at1 = NOW.getTime() + MINUTE;
+    redis.store.set(STATE_KEY, {
+      value: JSON.stringify({ at: at1, unchecked: ['ksef_down'], muted: { ksef_down: at1 + 6 * HOUR }, floorUntil: 0 }),
+      expiresAt: null,
+    });
+
+    at(5);
+    expect((await tick(monitor)).posts).toEqual([]);
+  });
+
+  it('kopia procesu nowsza niż stan w Redisie wygrywa: zapis padł, bez powtórki alarmu', async () => {
+    useRedis();
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    const monitor = await freshMonitor();
+
+    const sent = await runEveryFiveMinutes(monitor, 0, 20, (minute) => {
+      srv.fault = failing(['inngest_failures']);
+      redis.mode = minute === 5 ? 'writesFail' : 'ok';
+    });
+
+    expect(sent).toEqual([{ minute: 5, named: ['inngest_failures'] }]);
+  });
+
+  it.each([
+    ['pusty obiekt', {}],
+    ['lista', []],
+    ['unchecked nie jest listą', { at: 1, unchecked: 'ksef_down', muted: {}, floorUntil: 0 }],
+    ['napis', 'popsute'],
+  ])('popsuty stan w Redisie (%s): monitor liczy od zera i dalej alarmuje', async (_nazwa, garbage) => {
+    useRedis();
+    redis.store.set(STATE_KEY, { value: JSON.stringify(garbage), expiresAt: null });
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    const monitor = await freshMonitor();
+
+    const sent = await runEveryFiveMinutes(monitor, 0, 10, () => {
+      srv.fault = failing(['ksef_down']);
+    });
+
+    expect(sent).toEqual([{ minute: 5, named: ['ksef_down'] }]);
   });
 });

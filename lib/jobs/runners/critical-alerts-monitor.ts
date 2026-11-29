@@ -106,8 +106,9 @@ interface AlertCheckResult {
 
 /** Wynik odczytu PostgREST w tym, czego potrzebują `rowsOrThrow` i `countOrThrow`. */
 interface ReadResult {
-  error: { code?: string; message: string } | null;
-  /** Status HTTP po przeróbkach biblioteki: 0 to żądanie, które nie doszło. */
+  /** Biblioteka oddaje tu dowolny JSON z treści błędu (bramka: bez `message`). */
+  error: { code?: unknown; message?: unknown } | null;
+  /** Status HTTP po przeróbkach biblioteki: 0 to brak odpowiedzi (sieć, limit czasu). */
   status?: number;
 }
 
@@ -128,7 +129,10 @@ const READ_ERROR_MESSAGE_MAX = 200;
 function readFailed(what: string, res: ReadResult): Error {
   const status = res.status ?? 'nieznany';
   if (res.error) {
-    const { code, message } = res.error;
+    const code = typeof res.error.code === 'string' ? res.error.code : '';
+    // Obcy JSON bez `message` (np. {"error":"…"}) nie może zgubić statusu.
+    const message =
+      typeof res.error.message === 'string' ? res.error.message : (JSON.stringify(res.error) ?? '');
     const text = message.length > READ_ERROR_MESSAGE_MAX ? `${message.slice(0, READ_ERROR_MESSAGE_MAX)}…` : message;
     return new Error(`${what}: odczyt nie udał się (HTTP ${status}, ${code || 'bez kodu'}${text ? `: ${text}` : ''})`);
   }
@@ -1381,8 +1385,10 @@ function isQuietState(state: CheckErrorState): boolean {
  * się nie udały), nie zgłosi swojego alarmu. Dotąd wiedział o tym tylko
  * Sentry, a job kończył się sukcesem, więc monitor ślepł po cichu (ustalenie
  * z #802). Ten alarm idzie tą samą drogą co pozostałe (Slack i Telegram przez
- * HTTP, stan w Redisie albo w pamięci procesu), bez bazy, więc dochodzi także
- * wtedy, gdy baza leży.
+ * HTTP, stan w Redisie albo w pamięci procesu), bez odczytu z bazy, więc
+ * dochodzi także wtedy, gdy zawodzi PostgREST, schemat, uprawnienia albo pula.
+ * Gdy leży cały Postgres, stoi też pg-boss i monitor się nie uruchamia: to
+ * zgłasza strażnik heartbeatu (brak pinga).
  *
  * Bez budzenia na darmo i bez zalewu:
  * - kontrola alarmuje dopiero po dwóch przebiegach bez wyniku z rzędu, więc
@@ -1399,6 +1405,8 @@ function isQuietState(state: CheckErrorState): boolean {
  * Stan to jeden klucz w Redisie (zdrowy przebieg: jeden odczyt, bez zapisu)
  * i kopia w pamięci procesu. Wygrywa nowszy: Redis przenosi stan przez
  * restart workera, kopia ratuje, gdy Redis nie odpowiada albo nie zapisuje.
+ * Gdy Redis trzyma coś innego niż spokój (np. nie przyjął zapisu po powrocie
+ * kontroli), zdrowy przebieg dopisuje, żeby restart nie przywrócił wyciszenia.
  *
  * Job nie rzuca: ponowienie pg-boss powtórzyłoby wszystkie kontrole do pięciu
  * razy w środku awarii, a nieudane przebiegi trafiłyby do `inngest_run_log`
@@ -1447,7 +1455,9 @@ async function alertUncheckedChecks(unchecked: string[], checked: number): Promi
 
     const next: CheckErrorState = { at: now, unchecked, muted, floorUntil };
     checkErrorStateLocal = next;
-    if (!(isQuietState(state) && isQuietState(next) && next.floorUntil === state.floorUntil)) {
+    // `state` bywa kopią z pamięci, a Redis może mieć starszy stan z wyciszeniem.
+    const redisBehind = stored !== null && !(isQuietState(stored) && stored.floorUntil === next.floorUntil);
+    if (redisBehind || !(isQuietState(state) && isQuietState(next) && next.floorUntil === state.floorUntil)) {
       await cacheSet(CHECK_ERROR_STATE_KEY, next, CHECK_ERROR_STATE_TTL_SECONDS);
     }
     return delivered;
