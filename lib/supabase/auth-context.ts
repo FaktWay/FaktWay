@@ -30,6 +30,7 @@ import {
 // Bramka panelu: sesja po biometrii przechodzi jak `verified`. Operacje wrażliwe
 // dokładają `getVerifiedMfaState` wprost (certyfikat, 2FA, hasło) albo `assertSensitiveMfa`.
 import { getRequestPanelMfaState } from '@/lib/auth/panel-mfa-request';
+import { TrybOdczytuError, wymagajDostepuDoZapisu } from '@/lib/billing/dostep-tylko-odczyt';
 import { createAdminClient, createClient } from './server';
 import { ACTIVE_ORG_COOKIE, isUuid } from './active-org';
 
@@ -132,7 +133,21 @@ export interface FormTenantCheck {
  * Z `formTenant` (akcje tworzące dokument z formularza) dodatkowo wymaga,
  * żeby formularz był wyrenderowany dla tej samej firmy, co aktywna teraz.
  */
-export async function requireUserAndActiveOrg(formTenant?: FormTenantCheck): Promise<AuthContext> {
+/**
+ * Krok 6.4 (D38 pkt 3): domyślnie wejście akcji jest wejściem ZAPISU i po końcu
+ * abonamentu (flaga `readOnlyAfterCancelEnabled`) odmawia. `allowReadOnly: true`
+ * dają tylko akcje, które D38 zostawia działające: odczyt, eksport, archiwum,
+ * paczka na kontrolę, powiadomienia o koncie. Nowa akcja bez opcji jest więc
+ * zamknięta (fail-closed), a nie otwarta.
+ */
+export interface AccessOptions {
+  allowReadOnly?: boolean;
+}
+
+export async function requireUserAndActiveOrg(
+  formTenant?: FormTenantCheck,
+  options: AccessOptions = {},
+): Promise<AuthContext> {
   const supabase = await createClient();
   const state = await actionMfaState(supabase);
   if (state.status === 'unauthenticated') throw new ActionAuthError('Niezalogowany');
@@ -174,6 +189,15 @@ export async function requireUserAndActiveOrg(formTenant?: FormTenantCheck): Pro
   // też dostaje odmowę, niezależnie od tego, czy ID akcji się zmieni.
   if (formTenant && formTenant.expectedTenantId !== activeOrg) {
     throw new ActionAuthError(tenantChangedMessage(await activeOrgName(admin, activeOrg)));
+  }
+
+  if (!options.allowReadOnly) {
+    try {
+      await wymagajDostepuDoZapisu(activeOrg);
+    } catch (error) {
+      if (error instanceof TrybOdczytuError) throw new ActionAuthError(error.message);
+      throw error;
+    }
   }
 
   return {
@@ -276,8 +300,9 @@ export async function resolveApiUserAndActiveOrg(): Promise<ApiOrgContext> {
  */
 export async function requireOrgRole(
   roles: UserRole | UserRole[],
+  options: AccessOptions = {},
 ): Promise<AuthContext> {
-  const ctx = await requireUserAndActiveOrg();
+  const ctx = await requireUserAndActiveOrg(undefined, options);
   const allowed = Array.isArray(roles) ? roles : [roles];
   if (!allowed.includes(ctx.role)) {
     throw new ActionAuthError(
@@ -292,8 +317,8 @@ export async function requireOrgRole(
 /**
  * Wymaga zalogowanego owner-a aktywnej organizacji.
  */
-export async function requireOwner(): Promise<AuthContext> {
-  return requireOrgRole('owner');
+export async function requireOwner(options: AccessOptions = {}): Promise<AuthContext> {
+  return requireOrgRole('owner', options);
 }
 
 /**

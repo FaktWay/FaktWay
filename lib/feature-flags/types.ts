@@ -70,4 +70,9 @@ export type GlobalFlag =
    * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
    * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
    */
-  | 'kadryEnabled';
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';

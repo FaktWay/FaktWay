@@ -11,6 +11,12 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: mocks.createClient, createAdminClient: mocks.createAdminClient,
 }));
 vi.mock('next/headers', () => ({ cookies: mocks.cookies }));
+// Bramka trybu odczytu (krok 6.4) ma własny test (`tryb-odczytu-po-rezygnacji.test.ts`);
+// tu granica sesji i firmy jest sprawdzana bez jej zapytań do bazy.
+vi.mock('@/lib/billing/dostep-tylko-odczyt', () => ({
+  TrybOdczytuError: class TrybOdczytuError extends Error {},
+  wymagajDostepuDoZapisu: async () => undefined,
+}));
 
 import {
   ActionAuthError, requireOwner, requireUserAndActiveOrg,

@@ -34,7 +34,7 @@ type ActionResult<T> = ({ success: true } & T) | { success: false; error: string
 
 async function ownerOrAdmin() {
   try {
-    return await requireOrgRole(['owner', 'admin']);
+    return await requireOrgRole(['owner', 'admin'], { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) return null;
     throw e;
