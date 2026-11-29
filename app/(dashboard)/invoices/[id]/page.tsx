@@ -3,12 +3,14 @@ import { notFound } from 'next/navigation';
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { amountDueOf, outstandingOf } from '@/lib/invoices/amount-due';
 import { parentsWithOpenCorrection } from '@/lib/invoices/correction-parents';
+import { correctionEnvelopeVatRates } from '@/lib/invoices/vat-ue';
 import {
   parseInvoicePaymentsRpc,
   paymentsMatchInvoice,
   type InvoicePaymentEntry,
   type InvoicePaymentsData,
 } from '@/lib/invoices/invoice-payments';
+import { cenyBruttoDostepne } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { canCorrectInvoice, canMarkInvoicePaid, correctionRefusalFromLines } from '@/lib/invoices/list-row-facts';
 import { canChangeInvoicePayment } from '@/lib/invoices/manual-payment';
 import { documentGrossPrices } from '@/lib/invoices/document-lines';
@@ -34,6 +36,7 @@ import { loadDuplicateDecisionFacts, loadLastDuplicateRecheckAt } from '@/lib/ks
 import { duplicateRecheckView, type DuplicateRecheckView } from '@/lib/ksef/duplicate-recheck';
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
 import {
@@ -214,7 +217,7 @@ export default async function InvoiceDetailPage({
   // z wyjściem, ten sam tekst co odmowa formularza (`correctionRefusalFromLines`).
   const correctable = await loadCanCorrect(supabase, invoice, env);
   const correctionRefusal = correctable
-    ? correctionRefusalFromLines(lines, grossPrices, internalNumber?.trim() || String(invoice.id).slice(0, 8))
+    ? correctionRefusalFromLines(lines, grossPrices, internalNumber?.trim() || String(invoice.id).slice(0, 8), await cenyBruttoDostepne())
     : null;
   const canCorrect = correctable && correctionRefusal === null;
   const paymentPanel = await loadPaymentPanel(supabase, invoice, env, membership?.role ?? null);
@@ -304,10 +307,14 @@ export default async function InvoiceDetailPage({
     // D-A4-1b-3 PR C: panel odsyła do akcji środowisko, które zobaczył (INV-8); karta K — skąd faktura się wzięła (6.5).
     ksef_server_environment: env,
     ksef_imported_original: importedOriginalProvenance(invoice.fa3_data),
+    outside_ksef: jestFakturaSpozaKsef(invoice.origin as string | null),
+    can_remove_outside_ksef: membership?.role === 'owner' || membership?.role === 'admin',
     // Krok 1.2: oznaczenie FP i dane paragonu jako gotowy tekst, fa3_data zostaje na serwerze.
     receipt_invoice: receiptInvoiceView(invoice.fa3_data),
     // Krok 2.8: numer zamówienia jako gotowy wiersz, reszta `fa3_data` zostaje na serwerze.
     order_reference: orderReferenceView(invoice.fa3_data),
+    // Ustalenie 28: stawki stanów przed i po korekty do prefiksu PL sprzedawcy; sama koperta zostaje na serwerze.
+    correction_vat_rates: correctionEnvelopeVatRates(invoice.special_data),
   };
 
   return <InvoiceDetailView key={initial.id} initial={initial} />;

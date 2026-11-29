@@ -6,6 +6,7 @@ import { CorrectionInvoiceForm } from '@/components/invoices/correction-form';
 import { sanitizeSearch } from '@/lib/invoices/list-query';
 import { loadCorrectionPicker, type CorrectionPicker } from '@/lib/invoices/correction-picker';
 import { loadNumberingForForm } from '@/lib/numeracja/strona';
+import { podpowiedziDokumentowDostepne } from '@/lib/produkty/podpowiedz-wylacznik';
 
 export default async function NewCorrectionPage({
   searchParams,
@@ -26,6 +27,8 @@ export default async function NewCorrectionPage({
   // Krok 2.5: seria domyślna korekty i podpowiedź numeru; błąd = formularz bez podpowiedzi.
   const numbering = tenantId ? await loadNumberingForForm(supabase, tenantId, 'correction') : null;
 
+  const catalogHints = await podpowiedziDokumentowDostepne();
+
   return (
     <CorrectionPageFrame>
       {/* UX-01: firma listy faktur pierwotnych — zapis korekty sprawdzi, że to wciąż aktywna firma;
@@ -39,6 +42,7 @@ export default async function NewCorrectionPage({
         truncated={picker.truncated}
         tenantId={tenantId ?? ''}
         {...(numbering ? { numbering } : {})}
+        catalogHints={catalogHints}
       />
     </CorrectionPageFrame>
   );

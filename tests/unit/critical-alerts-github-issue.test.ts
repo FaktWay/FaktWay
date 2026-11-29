@@ -46,6 +46,21 @@ function queryWithStaleBackup() {
   return query;
 }
 
+/** Każdy odczyt bez `maybeSingle` pada; kopia bazy jest świeża, więc nic nie odpala. */
+function failingReads(error: { code: string; message: string }) {
+  const query = queryWithStaleBackup();
+  query.maybeSingle.mockResolvedValue({ data: { started_at: new Date().toISOString() }, error: null });
+  query.then.mockImplementation((resolve: (value: unknown) => void) =>
+    Promise.resolve({ count: null, data: null, error }).then(resolve));
+  return query;
+}
+
+/** Monitor z pustą pamięcią modułu, jak w świeżym procesie workera. */
+async function freshMonitor() {
+  vi.resetModules();
+  return (await import('@/lib/jobs/runners/critical-alerts-monitor')).runCriticalAlertsMonitor;
+}
+
 function stepRecorder() {
   return {
     run: vi.fn(async (_name: string, fn: () => Promise<unknown>) => fn()),
@@ -100,6 +115,63 @@ describe('monitor alarmów → issue na GitHubie', () => {
     // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
     expect(result).toMatchObject({ checked: 22 });
     expect(result.details).toContainEqual({ type: 'stale_backup', fired: true });
+  });
+
+  // Ustalenie z #802: kontrola bez wyniku to osobny alarm, więc i osobne issue.
+  // Alarm idzie po drugim przebiegu z rzędu, a jego stan żyje w pamięci modułu,
+  // więc każdy z tych testów ładuje monitor od nowa (jak świeży proces workera).
+  it('kontrola bez wyniku w dwóch przebiegach z rzędu: alarm „kontrole bez wyniku”, potem issue z kodem monitor_check_error', async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    mocks.from.mockReturnValue(failingReads({ code: '57014', message: 'canceling statement due to statement timeout' }));
+    mocks.cacheGet.mockResolvedValue(null);
+    mocks.cacheSet.mockResolvedValue(true);
+    mocks.alertCritical.mockResolvedValue(undefined);
+    mocks.reportCriticalIssues.mockResolvedValue({ enabled: true });
+    const run = await freshMonitor();
+
+    // Pierwszy przebieg bez wyniku to jeszcze nie alarm.
+    expect(await run({ step: stepRecorder() } as JobContext)).toMatchObject({ checked: 22, fired: 0 });
+    expect(mocks.alertCritical).not.toHaveBeenCalled();
+    expect(mocks.reportCriticalIssues).not.toHaveBeenCalled();
+
+    const result = await run({ step: stepRecorder() } as JobContext);
+
+    expect(result).toMatchObject({ checked: 22, fired: 0 });
+    expect(mocks.alertCritical).toHaveBeenCalledTimes(1);
+    expect(mocks.alertCritical).toHaveBeenCalledWith('Monitor alarmów: kontrole bez wyniku', expect.any(String), expect.anything());
+    expect(mocks.reportCriticalIssues).toHaveBeenCalledTimes(1);
+    expect(mocks.reportCriticalIssues.mock.calls[0]![0]).toEqual([
+      { code: 'monitor_check_error', source: 'cron.critical-alerts-monitor' },
+    ]);
+    expect(mocks.alertCritical.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.reportCriticalIssues.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('alarm „kontrole bez wyniku” nie doszedł: bez issue, błąd w Sentry, następny przebieg wysyła znowu', async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    mocks.from.mockReturnValue(failingReads({ code: 'PGRST001', message: 'Database client error' }));
+    mocks.cacheGet.mockResolvedValue(null);
+    mocks.cacheSet.mockResolvedValue(true);
+    mocks.alertCritical.mockRejectedValue(new Error('Critical Slack delivery was not confirmed'));
+    mocks.reportCriticalIssues.mockResolvedValue({ enabled: true });
+    const run = await freshMonitor();
+    await run({ step: stepRecorder() } as JobContext);
+
+    const result = await run({ step: stepRecorder() } as JobContext);
+
+    expect(result).toMatchObject({ checked: 22, fired: 0 });
+    expect(mocks.alertCritical).toHaveBeenCalledTimes(1);
+    expect(mocks.reportCriticalIssues).not.toHaveBeenCalled();
+    expect(mocks.captureException).toHaveBeenCalledWith(expect.any(Error), {
+      tags: { area: 'observability.critical-alerts', alertType: 'monitor_check_error' },
+    });
+
+    // Niedostarczony alarm niczego nie wycisza: następny przebieg wysyła znowu.
+    mocks.alertCritical.mockResolvedValue(undefined);
+    await run({ step: stepRecorder() } as JobContext);
+    expect(mocks.alertCritical).toHaveBeenCalledTimes(2);
+    expect(mocks.reportCriticalIssues).toHaveBeenCalledTimes(1);
   });
 
   it('bez odpalonych alarmów nie zgłasza niczego', async () => {

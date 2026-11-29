@@ -3143,6 +3143,7 @@ export type Database = {
           buyer_vat_status_at_issue:
             | Database["public"]["Enums"]["vat_status_enum"]
             | null
+          correction_cause: string | null
           correction_reason: string | null
           correction_type:
             | Database["public"]["Enums"]["correction_type_enum"]
@@ -3179,6 +3180,9 @@ export type Database = {
           offline_qr_certyfikat: string | null
           offline_qr_offline: string | null
           origin: string
+          outside_ksef_original_path: string | null
+          outside_ksef_original_sha256: string | null
+          outside_ksef_original_size: number | null
           paid_amount: number
           paid_at: string | null
           parent_invoice_id: string | null
@@ -3222,6 +3226,7 @@ export type Database = {
           buyer_vat_status_at_issue?:
             | Database["public"]["Enums"]["vat_status_enum"]
             | null
+          correction_cause?: string | null
           correction_reason?: string | null
           correction_type?:
             | Database["public"]["Enums"]["correction_type_enum"]
@@ -3258,6 +3263,9 @@ export type Database = {
           offline_qr_certyfikat?: string | null
           offline_qr_offline?: string | null
           origin?: string
+          outside_ksef_original_path?: string | null
+          outside_ksef_original_sha256?: string | null
+          outside_ksef_original_size?: number | null
           paid_amount?: number
           paid_at?: string | null
           parent_invoice_id?: string | null
@@ -3301,6 +3309,7 @@ export type Database = {
           buyer_vat_status_at_issue?:
             | Database["public"]["Enums"]["vat_status_enum"]
             | null
+          correction_cause?: string | null
           correction_reason?: string | null
           correction_type?:
             | Database["public"]["Enums"]["correction_type_enum"]
@@ -3337,6 +3346,9 @@ export type Database = {
           offline_qr_certyfikat?: string | null
           offline_qr_offline?: string | null
           origin?: string
+          outside_ksef_original_path?: string | null
+          outside_ksef_original_sha256?: string | null
+          outside_ksef_original_size?: number | null
           paid_amount?: number
           paid_at?: string | null
           parent_invoice_id?: string | null

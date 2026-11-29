@@ -533,10 +533,10 @@ describe('alarm OCR na bieżąco: błędy i deduplikacja', () => {
     // sieci albo limit czasu klienta to status 0 z komunikatem klienta.
     db.failWhen = () => true;
     db.failure = { status: 503, error: { message: '' } };
-    await expect(checkOcrFailures()).rejects.toThrow('Licznik OCR failed bez danych (HTTP 503)');
+    await expect(checkOcrFailures()).rejects.toThrow('ocr_jobs (porażki): odczyt nie udał się (HTTP 503, bez kodu)');
 
     db.failure = { status: 0, error: { message: 'TypeError: fetch failed', code: '' } };
-    await expect(checkOcrFailures()).rejects.toThrow('Licznik OCR failed bez danych (HTTP 0: TypeError: fetch failed)');
+    await expect(checkOcrFailures()).rejects.toThrow('ocr_jobs (porażki): odczyt nie udał się (HTTP 0, bez kodu: TypeError: fetch failed)');
 
     // Pierwsze zapytanie w porządku, padł jeden z kolejnych liczników.
     db.failure = { status: 500, error: { message: '' } };
@@ -603,7 +603,7 @@ describe('alarm OCR na bieżąco: w monitorze co 5 minut', () => {
     ]);
     expect(mocks.captureException).toHaveBeenCalledOnce();
     const [error, context] = mocks.captureException.mock.calls[0]!;
-    expect(error).toEqual(new Error('Licznik OCR failed bez danych (HTTP 500)'));
+    expect(error).toEqual(new Error('ocr_jobs (porażki): odczyt nie udał się (HTTP 500, bez kodu)'));
     expect(context).toEqual({ tags: { area: 'observability.critical-alerts', alertType: 'ocr_failures' } });
     expect(mocks.alertCritical).not.toHaveBeenCalled();
     expect(mocks.reportCriticalIssues).not.toHaveBeenCalled();

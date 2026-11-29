@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 
 import { issueRefund } from '@/lib/admin/refunds';
+import { issueRefundCorrection } from '@/lib/billing/refund-correction-issue';
 import { STALE_REFUND_OPERATION_MS } from '@/lib/billing/refund-operations';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { requireAdmin } from '@/lib/auth/admin-guard';
@@ -201,4 +202,19 @@ export async function listUserPayments(userId: string): Promise<UserPaymentRow[]
         && operationAgeMs >= STALE_REFUND_OPERATION_MS,
     };
   });
+}
+
+/**
+ * Wyjście operatora (D14): ponowienie korekty faktury za abonament dla zwrotu
+ * (`stripe_refunds.id`), gdy automat odmówił albo zlecenie KSeF nie doszło.
+ * Bezpieczne do wielokrotnego wywołania: jeden zwrot to najwyżej jedna korekta.
+ */
+export async function issueRefundCorrectionAction(refundId: string): Promise<AdminBillingActionResult> {
+  await requireAdmin();
+  const result = await issueRefundCorrection(refundId);
+  if ('invoiceId' in result) {
+    // Wpis audytu 'billing.refund_correction.queued' robi już issueRefundCorrection.
+    return { success: true, message: 'Korekta zapisana i zlecona do KSeF.' };
+  }
+  return { success: false, error: result.message };
 }

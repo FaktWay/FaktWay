@@ -113,8 +113,11 @@ export type Stan = {
   stanOdczytu: (odczytId: string, firma?: string | null) => Promise<StanOdczytuTelefonu>;
   /** Lista wydatków od nowa (po odczycie, żeby szczegół widział nowy wydatek). */
   odswiezWydatki: () => Promise<void>;
-  /** Opis i akceptacja wydatku z formularza (na koncie `POST /wydatki/{id}/zatwierdzenie`, M9). */
-  zatwierdzKoszt: (k: Koszt, f: FormularzWydatku, firma?: string | null) => Promise<WynikZapisu>;
+  /**
+   * Opis i akceptacja wydatku z formularza (na koncie `POST /wydatki/{id}/zatwierdzenie`, M9).
+   * `waluta`: `czekaNaZlote` z chwili otwarcia ekranu, jak pola formularza.
+   */
+  zatwierdzKoszt: (k: Koszt, f: FormularzWydatku, firma: string | null | undefined, waluta: string | null) => Promise<WynikZapisu>;
   /** Proste przełączniki ekranów ustawień i list (np. wstrzymane przypomnienia). */
   flagi: Record<string, boolean>;
   ustawFlage: (klucz: string, wartosc: boolean) => void;

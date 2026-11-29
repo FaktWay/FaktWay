@@ -1212,6 +1212,15 @@ KSeF”), w Sentry tag `area: ksef.xml-documents`. Akceptacja i numer KSeF zosta
 brakuje tylko dowodu pliku. Wiersz raz zapisany się nie zmienia, więc automat
 go nie naprawi.
 
+Plan zero D2: przy pierwszym PDF albo pobraniu XML w portalu księgowej aplikacja
+sama odtwarza wiersz ze skrótu próby, która dostała numer KSeF
+(`ksef_submissions.request_payload_hash`, ta sama ścieżka pliku), ale dopiero po
+porównaniu bajtów pliku w magazynie (`lib/storage/xml-evidence.ts`). Sentry:
+`area: ksef.xml-evidence`, `kind: restored-from-attempt` (naprawione samo),
+`no-attempt-hash` (próba bez skrótu, historia sprzed 01.10.2026) albo
+`bytes-not-verified` (plik nie zgadza się ze skrótem próby albo magazyn
+niedostępny): w dwóch ostatnich przypadkach dalej tabela niżej.
+
 | W Sentry | Co to znaczy |
 |---|---|
 | `kind: no-payload-hash` | wpis `sent` bez skrótu; kod zapisuje skrót od pierwszego zapisu `sent` (01.10.2026), więc to historia albo ręczna zmiana |

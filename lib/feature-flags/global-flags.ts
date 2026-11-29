@@ -35,6 +35,14 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'ksefPermissionsEnabled',
   'grossPricesEnabled',
   'balanceConfirmationsEnabled',
+  'outsideKsefImportEnabled',
+  'foreignCurrencyEnabled',
+  'catalogHintsDocumentsEnabled',
+  'contractorPricesEnabled',
+  'ksefBatchSessionEnabled',
+  'kadryEnabled',
+  'expenseMailboxEnabled',
+  'readOnlyAfterCancelEnabled',
 ] as const;
 
 /** Kill-switch musi reagować szybko, ale nie kosztem zapytania na każdy request. */

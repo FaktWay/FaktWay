@@ -55,6 +55,7 @@ export const CRITICAL_ISSUE_CODES = {
   ksef_history_blocked: 'Historia KSeF: faktury do operatora',
   ksef_history_rate_limited: 'Historia KSeF: limit 429 u wielu firm',
   ocr_failures: 'OCR: seria nieudanych odczytów',
+  monitor_check_error: 'Monitor alarmów: kontrole bez wyniku',
 } as const satisfies Record<string, string>;
 
 export const CRITICAL_ISSUE_SOURCE_MONITOR = 'cron.critical-alerts-monitor';
