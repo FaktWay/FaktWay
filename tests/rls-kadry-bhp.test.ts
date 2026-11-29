@@ -203,6 +203,7 @@ describe.skipIf(!hasDatabase)('00304: badania i szkolenia BHP na prawdziwym Post
     await zle({ rodzaj: 'badanie_okresowe', wazne_do: null });
     await zle({ rodzaj: 'szkolenie_bhp_okresowe', wazne_do: null });
     await zle({ pracownik_id: ids.pracownikB });
+    expect((await admin.from('kadry_badania_bhp').insert(wpis({ pracownik_id: ids.pracownikB }))).error?.message).toContain('pracownik spoza firmy wpisu BHP');
     expect((await admin.from('kadry_badania_bhp').insert(wpis({ rodzaj: 'badanie_wstepne', wazne_do: null }))).error).toBeNull();
   });
 
@@ -210,7 +211,9 @@ describe.skipIf(!hasDatabase)('00304: badania i szkolenia BHP na prawdziwym Post
     const ins = await admin.from('kadry_badania_bhp').insert(wpis()).select('id');
     const id = (ins.data as { id: string }[])[0].id;
     expect((await admin.from('kadry_badania_bhp').update({ tenant_id: ORG_B }).eq('id', id)).error?.code).toBe('23514');
-    expect((await admin.from('kadry_badania_bhp').update({ pracownik_id: ids.pracownikB }).eq('id', id)).error?.code).toBe('23514');
+    const zmiana = await admin.from('kadry_badania_bhp').update({ pracownik_id: ids.pracownikB }).eq('id', id);
+    expect(zmiana.error?.code).toBe('23514');
+    expect(zmiana.error?.message).toContain('wpisu BHP są niezmienne');
   });
 
   it('każda zmiana zostawia wpis w audit_logs z samymi nazwami pól', async () => {
