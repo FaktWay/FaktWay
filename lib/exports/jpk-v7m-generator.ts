@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -365,26 +365,13 @@ export function wholeZloty(n: number): number {
 }
 
 /**
- * Waluta sprzedaży: złote bez zmian; faktura w walucie obcej tylko zwykła z kursem z faktury
- * (krok 2.1, D56): `amountsOf` z `foreignToPln` wykaże ją w złotych. Reszta odmawia jak dotąd.
- */
-function assertSalesCurrencyConvertible(invoices: readonly JpkInvoice[]): void {
-  assertOutgoingInvoicesInPln(
-    invoices.map((inv) => ({
-      currency:
-        inv.invoiceType === 'regular' && typeof inv.exchangeRate === 'number' && inv.exchangeRate > 0 ? 'PLN' : inv.currency,
-    })),
-  );
-}
-
-/**
  * Sumuje sprzedaż wg stawek VAT do deklaracji: wiersze bez FP (art. 109
  * ust. 3d, `receiptInvoiceRow`). Każda faktura, także FP, przechodzi przez te
  * same odmowy co jej wiersz w ewidencji, więc rozliczenie w module i plik mówią
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertSalesCurrencyConvertible(invoices);
+  assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
