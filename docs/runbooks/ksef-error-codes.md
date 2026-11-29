@@ -45,8 +45,8 @@ wystawienia — B2a) × dowód kontaktu × otwarty wpis); ślepe uliczki z kolum
 | `KSEF_SESSION` | transient | 401/403, 21184 | jak wyżej | I6 (KOR/ZAL¹ i zwykła² jak wyżej) | jak wyżej | — |
 | `INFRA` | transient | baza / PostgREST / R2 przed POST; inny plik pod kluczem próby (`xml-archive-conflict` w Sentry, C-12: nic nie poszło do KSeF, nowa próba ma nowy klucz) | jak wyżej | I6 (KOR/ZAL¹ i zwykła² jak wyżej) | jak wyżej | — |
 | `CREDENTIALS_UNAVAILABLE` | transient | klucz po rotacji, deszyfrowanie | Wyślij ponownie / szkic (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem); komunikat: bez automatu | — (alarm) | napraw klucz → Wyślij ponownie (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
-| `TRANSIENT_EXHAUSTED` | transient | 24 h ponowień bez skutku | jak wyżej | — | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
-| `NOT_IN_KSEF` | transient | „tylko uzgodnij”: KSeF nie ma faktury (A2b) | Wyślij ponownie / Wróć do szkicu (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem) | — (ewentualny automat do terminu zwykłej faktury: B2b) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
+| `TRANSIENT_EXHAUSTED` | transient | stare wiersze: dawny limit 24 ponowień (od B2b cron go nie nadaje) | jak wyżej | — | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
+| `NOT_IN_KSEF` | transient | „tylko uzgodnij”: KSeF nie ma faktury (A2b) | Wyślij ponownie / Wróć do szkicu (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem) | — (bez automatu także po B2b) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
 | `KSEF_PAUSED` | hold | wyłącznik operatora | czeka, bez przycisków (zwykła² — automat po zdjęciu, jeśli zdjęcie przyjdzie w terminie; KOR/ZAL¹ tylko dziś); bez danych (także zwykła), dokument po terminie albo wstrzymany rodzaj — Wróć do szkicu z powodem | I7: po zdjęciu hamulca (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
 | `KOR_HOLD` | hold | hamulec korekt | brak przycisków (decyzja a); komunikat: sami nie wyślemy, napisz do pomocy FaktFlow | — (I7 wznawia tylko `KSEF_PAUSED`) | TEST: „Wyślij ponownie”¹; PROD: Wróć do szkicu (bez dowodu) | PROD z dowodem kontaktu — C4 |
 | `ROZ_HOLD_RECONCILE` | hold | hamulec ROZ | brak przycisków (decyzja a); komunikat: sami nie wyślemy, napisz do pomocy FaktFlow | — (jak wyżej) | Wróć do szkicu (bez dowodu) | z dowodem kontaktu — C4 |
@@ -139,9 +139,8 @@ i zgłoś Bartoszowi.
   `TRANSIENT_EXHAUSTED`, `NOT_IN_KSEF`). Każda obietnica automatu w tekście
   zwykłej faktury mówi, do kiedy: „do końca następnego dnia roboczego po
   dacie wystawienia” (strażnik: test (c2) w `ksef-wyjscia-kodow.test.ts`).
-  Obietnica automatu to górna granica: cron kończy wcześniej po 24 próbach
-  (`LIFECYCLE_REQUEUE_MAX`, kod `TRANSIENT_EXHAUSTED`, tekst bez automatu) —
-  ponawianie do samego terminu to B2b.
+  Od B2b cron nie ma limitu liczby prób: ponawia do terminu przesłania
+  (zwykła faktura) albo do północy dnia wystawienia (KOR/ZAL).
 - Aplikacja (id=1) bez poprawnego `KSEF_ENV`: przy kodach transient, hold
   i setup jeden komunikat „Nie możemy teraz potwierdzić środowiska KSeF…”,
   bez przycisków — napraw zmienną w Coolify.
@@ -212,12 +211,12 @@ Operator (`/admin/ksef/<id>`, `lib/admin/ksef-operator-policy.ts`):
 Zastrzeżenia:
 - Termin przy ogłoszonej awarii KSeF (7 dni roboczych od jej końca, art. 106nf
   ust. 4) nie jest jeszcze liczony — bezpiecznik stosuje krótszy termin
-  zwykły, czyli odmawia wcześniej, a nie później (przedłużenie z Latarni: B2b
+  zwykły, czyli odmawia wcześniej, a nie później (przedłużenie z Latarni: B2b-3
   po B3). Tryb offline24 jest wyłączony.
-- Cron ponawia najwyżej 24 razy (`LIFECYCLE_REQUEUE_MAX`), więc faktura
-  z piątkowego wieczoru może stanąć na `TRANSIENT_EXHAUSTED` przed terminem
-  w poniedziałek; klient może wtedy wysłać ją ręcznie do końca terminu.
-  Ponawianie do terminu, alarm i mail — B2b.
+- Cron ponawia do końca terminu (B2b). Po terminie przestaje bez alarmu
+  i bez zmiany kodu — faktura zostaje z kodem przejściowym (np.
+  `KSEF_UNAVAILABLE`) i widać ją w `/admin/ksef`. Alarm przed terminem
+  i mail — B2b-2.
 
 ### Klient pisze do pomocy FaktFlow (pomoc@faktflow.pl)
 
