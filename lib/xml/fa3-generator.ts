@@ -4,13 +4,15 @@ import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 import type { Invoice, InvoiceLineItem, VatRate, BuyerParty } from '@/types/invoice';
 import {
   calculateInvoiceTotals,
+  formatExchangeRate,
   normalizeIban,
   summarizeVatPerRate,
   validateInvoice,
+  vatInPln,
   ZW_WITHOUT_BASIS_MESSAGE,
 } from './invoice-calculator';
 import { RECEIPT_ONLY_REGULAR_MESSAGE, RECEIPT_XML_KEYS } from '@/lib/invoices/receipt-invoice';
-import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { parseVatUe, SELLER_VAT_UE_PREFIX, sellerNeedsVatUePrefix } from '@/lib/invoices/vat-ue';
 import {
   assertFa3TextLimits,
   FA3_TEXT_LIMITS,
@@ -140,13 +142,25 @@ export interface GenerateXmlOptions {
 }
 
 export class InvoiceValidationError extends Error {
-  constructor(public readonly errors: string[]) {
+  /**
+   * `true`: komunikat sam podaje przyczynę i wyjście („usuń szkic”, „wystaw w
+   * cenach netto”, „napisz do nas”), a w danych faktury nie ma pola do poprawy.
+   * Tekst dla klienta nie dokleja wtedy „Popraw wskazane dane.”
+   * (`komunikat-klienta.ts`).
+   */
+  public readonly ownExit: boolean;
+
+  constructor(
+    public readonly errors: string[],
+    options?: { ownExit?: boolean },
+  ) {
     super(
       `Faktura zawiera ${errors.length} ${
         errors.length === 1 ? 'błąd' : 'błędów'
       } walidacji:\n${errors.join('\n')}`,
     );
     this.name = 'InvoiceValidationError';
+    this.ownExit = options?.ownExit === true;
   }
 }
 
@@ -288,6 +302,12 @@ function buildPodmiot1(
   invoice: Invoice,
 ): void {
   const podmiot1 = root.ele('Podmiot1');
+  // W8 (plan zero C2): usługa z art. 28b dla podatnika z innego państwa UE („np II”)
+  // wymaga NIP-u sprzedawcy z prefiksem PL (art. 97 ust. 10 pkt 3, RP-FA-VATUE-01);
+  // w XSD pierwszy element `Podmiot1`.
+  if (sellerNeedsVatUePrefix(invoice.lines.map((line) => line.vatRate))) {
+    podmiot1.ele('PrefiksPodatnika').txt(SELLER_VAT_UE_PREFIX);
+  }
 
   const daneId = podmiot1.ele('DaneIdentyfikacyjne');
   daneId.ele('NIP').txt(requireText(invoice.seller.nip, 'seller.nip'));
@@ -383,6 +403,10 @@ function buildFa(
 ): void {
   const fa = root.ele('Fa');
 
+  // Waluta obca (krok 2.1, decyzja D56): P_13_x i P_14_x w walucie, podatek
+  // stawek także w złotych (P_14_xW) i kurs w każdej pozycji (FaWiersz/KursWaluty).
+  const rate = foreignCurrencyRate(invoice);
+
   fa.ele('KodWaluty').txt(invoice.payment.currency);
   fa.ele('P_1').txt(formatDate(invoice.issueDate));
   // P_1M (miejsce wystawienia) – pomijamy w MVP.
@@ -394,7 +418,7 @@ function buildFa(
   }
 
   // Sumy per stawka w kolejności XSD-sequence.
-  buildVatSummaries(fa, invoice.lines);
+  buildVatSummaries(fa, invoice.lines, rate);
 
   // Suma brutto faktury (P_15 jest obowiązkowe).
   const totals = calculateInvoiceTotals(invoice.lines);
@@ -408,7 +432,7 @@ function buildFa(
   buildFakturaDoParagonu(fa, invoice);
 
   for (const line of invoice.lines) {
-    buildFaWiersz(fa, line);
+    buildFaWiersz(fa, line, invoice.pricesGross === true, rate);
   }
 
   buildPlatnosc(fa, invoice);
@@ -416,7 +440,27 @@ function buildFa(
   buildWarunkiTransakcji(fa, invoice);
 }
 
-function buildVatSummaries(fa: XMLBuilder, lines: InvoiceLineItem[]): void {
+/**
+ * Kurs faktury w walucie obcej; `undefined` przy złotych. Bez kursu nie ma pliku:
+ * `validateInvoice` odmawia wcześniej z przyczyną i wyjściem, tu ostatnia linia
+ * obrony przy `validate: false` (zamiast pliku bez P_14_xW).
+ */
+function foreignCurrencyRate(invoice: Invoice): number | undefined {
+  if (invoice.payment.currency === 'PLN') return undefined;
+  const rate = invoice.exchangeRate?.rate;
+  if (rate === undefined || !Number.isFinite(rate) || rate <= 0) {
+    throw new Error(`FA(3): faktura w ${invoice.payment.currency} bez kursu waluty (FaWiersz/KursWaluty, P_14_xW).`);
+  }
+  return rate;
+}
+
+/**
+ * Sumy stawek: P_13_x i P_14_x w walucie faktury; przy walucie obcej zaraz po
+ * P_14_x jego kwota w złotych P_14_xW (XSD: P_14_1W, P_14_2W, P_14_3W), podatek
+ * w walucie razy kurs do grosza (art. 106e ust. 11, `vatInPln`). P_15 dalej
+ * sumuje tylko P_13_x i P_14_x.
+ */
+function buildVatSummaries(fa: XMLBuilder, lines: InvoiceLineItem[], rate?: number): void {
   const summaries = summarizeVatPerRate(lines);
 
   // Zbieramy wszystkie emisje, a potem iterujemy w kolejności XSD.
@@ -441,6 +485,9 @@ function buildVatSummaries(fa: XMLBuilder, lines: InvoiceLineItem[]): void {
     fa.ele(em.netElement).txt(formatDecimal(em.netSum));
     if (em.vatElement) {
       fa.ele(em.vatElement).txt(formatDecimal(em.vatSum));
+      if (rate !== undefined) {
+        fa.ele(`${em.vatElement}W`).txt(formatDecimal(vatInPln(em.vatSum, rate)));
+      }
     }
   }
 }
@@ -483,7 +530,7 @@ function buildAdnotacje(
   if (hasZwLine) {
     const basis = a.vatExemptionBasis?.trim();
     if (!basis) {
-      throw new InvoiceValidationError([ZW_WITHOUT_BASIS_MESSAGE]);
+      throw new InvoiceValidationError([ZW_WITHOUT_BASIS_MESSAGE], { ownExit: true });
     }
     zwolnienie.ele('P_19').txt('1');
     // C5b: rodzaj podstawy z importu KSeF (P_19B dyrektywa, P_19C inna); brak = P_19A.
@@ -498,7 +545,7 @@ function buildAdnotacje(
   if (a.newMeansOfTransport === 1) {
     throw new InvoiceValidationError([
       'FaktWay nie wystawia faktur dostawy nowych środków transportu (P_22) — tej faktury nie da się utworzyć w FaktWay z oryginału KSeF.',
-    ]);
+    ], { ownExit: true });
   }
   adn.ele('NoweSrodkiTransportu').ele('P_22N').txt('1');
 
@@ -510,7 +557,7 @@ function buildAdnotacje(
   if (a.marginScheme) {
     throw new InvoiceValidationError([
       `FaktWay nie wystawia faktur w procedurze marży (${a.marginScheme}) — tej faktury nie da się utworzyć w FaktWay z oryginału KSeF.`,
-    ]);
+    ], { ownExit: true });
   }
   adn.ele('PMarzy').ele('P_PMarzyN').txt('1');
 }
@@ -534,7 +581,7 @@ function buildFakturaDoParagonu(fa: XMLBuilder, invoice: Invoice): void {
   const receipt = invoice.receipt;
   if (!receipt) return;
   if (invoice.type !== 'VAT') {
-    throw new InvoiceValidationError([RECEIPT_ONLY_REGULAR_MESSAGE]);
+    throw new InvoiceValidationError([RECEIPT_ONLY_REGULAR_MESSAGE], { ownExit: true });
   }
   fa.ele('FP').txt('1');
   const entries: Array<[string, string]> = [
@@ -556,6 +603,8 @@ function buildFakturaDoParagonu(fa: XMLBuilder, invoice: Invoice): void {
 function buildFaWiersz(
   fa: XMLBuilder,
   line: InvoiceLineItem,
+  pricesGross = false,
+  rate?: number,
 ): void {
   const wiersz = fa.ele('FaWiersz');
 
@@ -578,8 +627,21 @@ function buildFaWiersz(
   wiersz.ele('P_8A').txt(requireText(line.unit, `line[${line.ordinal}].unit`));
   wiersz.ele('P_8B').txt(formatDecimal(line.quantity, 4));
 
-  wiersz.ele('P_9A').txt(formatDecimal(line.unitPriceNet, 4));
-  wiersz.ele('P_11').txt(formatDecimal(line.netAmount));
+  if (pricesGross) {
+    // Art. 106e ust. 8: zamiast ceny i wartości netto cena jednostkowa brutto
+    // i wartość sprzedaży brutto (XSD: P_9B i P_11A „w przypadku zastosowania
+    // art. 106e ust. 7 i 8”). Sumy stawek (P_13_x, P_14_x) z podziału VAT stawki.
+    // Bez ceny brutto nie ma pliku (bramka `validateInvoice` odmawia wcześniej z numerem
+    // pozycji); tu ostatnia linia obrony przy `validate: false`, zamiast ceny 0 zł.
+    if (line.unitPriceGross === undefined || !Number.isFinite(line.unitPriceGross)) {
+      throw new Error(`FA(3): pozycja ${line.ordinal} faktury w cenach brutto nie ma ceny brutto.`);
+    }
+    wiersz.ele('P_9B').txt(formatDecimal(line.unitPriceGross, 4));
+    wiersz.ele('P_11A').txt(formatDecimal(line.grossAmount));
+  } else {
+    wiersz.ele('P_9A').txt(formatDecimal(line.unitPriceNet, 4));
+    wiersz.ele('P_11').txt(formatDecimal(line.netAmount));
+  }
 
   const mapping = VAT_RATE_MAP[line.vatRate];
   if (!mapping) {
@@ -594,6 +656,12 @@ function buildFaWiersz(
   // oznaczenie trafia do wiersza tej faktury w JPK_V7M (`gtuOfRow`).
   if (line.gtuCode) {
     wiersz.ele('GTU').txt(line.gtuCode);
+  }
+
+  // Kurs przy każdej pozycji, także gdy jest jeden (D56, jak przykłady MF 20 i 21);
+  // XSD FaWiersz: …, GTU, Procedura, KursWaluty, StanPrzed.
+  if (rate !== undefined) {
+    wiersz.ele('KursWaluty').txt(formatExchangeRate(rate));
   }
 }
 

@@ -47,8 +47,10 @@ describe('A-02 / T-2: formularz korekty', () => {
     for (const pole of ['name', 'unit', 'quantity', 'unitPriceNet']) {
       const i = src.indexOf('`${name}.${index}.' + pole + '`');
       expect(i, pole).toBeGreaterThan(0);
-      const poczatek = src.lastIndexOf('<Input', i);
-      expect(src.slice(poczatek, i), pole).toMatch(/aria-label=\{`[^`]*\$\{index \+ 1\}/);
+      // Nazwa pozycji może iść przez <ProductSuggestInput ariaLabel=…> (katalog); komponent
+      // przekazuje ariaLabel do <input aria-label> (product-suggest-input.tsx).
+      const poczatek = Math.max(src.lastIndexOf('<Input', i), src.lastIndexOf('<ProductSuggestInput', i));
+      expect(src.slice(poczatek, i), pole).toMatch(/(aria-label|ariaLabel)=\{`[^`]*\$\{index \+ 1\}/);
     }
   });
 

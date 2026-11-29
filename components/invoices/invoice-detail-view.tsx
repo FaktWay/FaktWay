@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { StatusBadge } from '@/components/invoices/status-badge';
+import { OutsideKsefRemove } from '@/components/invoices/outside-ksef-remove';
+import { SPOZA_KSEF_OPIS, SPOZA_KSEF_OZNACZENIE } from '@/lib/import/outside-ksef-teksty';
 import { InvoiceActions } from '@/components/invoices/invoice-actions';
 import { InvoicePaymentPanel, type InvoicePaymentPanelData } from '@/components/invoices/invoice-payment-panel';
 import { InvoicePaymentsSection } from '@/components/invoices/invoice-payments-section';
@@ -27,6 +29,7 @@ import { tytulPrzelewuNaDokumencie } from '@/lib/invoices/tytul-przelewu';
 import type { KsefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { automaticResendExpected } from '@/lib/invoices/ksef-send-policy';
 import type { ReceiptInvoiceView } from '@/lib/invoices/receipt-invoice';
+import { sellerIdentifier } from '@/lib/invoices/vat-ue';
 import { vatSummaryAgreesWithGross, vatSummaryByRate } from '@/lib/invoices/vat-summary';
 import type { DuplicateOriginalView } from '@/lib/ksef/duplicate-check';
 import type { DuplicateDecisionView, ImportedOriginalProvenance, RetiredDraftView } from '@/lib/ksef/duplicate-decision';
@@ -49,6 +52,8 @@ export interface InvoiceDetailLine {
   /** Krok 2.6, część 2b-3c: poprawne PKWiU i GTU pozycji z dokumentu faktury (jak w pliku FA(3)). */
   pkwiu_code?: string;
   gtu_code?: string;
+  /** Ceny brutto: cena jednostkowa brutto (P_9B) z dokumentu, gdy ceny netto nie ma. */
+  unit_price_gross?: number;
 }
 
 interface AddressSnapshot {
@@ -105,6 +110,12 @@ export interface InvoiceDetailInitial {
   /** E3 / P4: pokazać link „Korekta” (ten sam predykat co lista faktur + brak korekty w toku). */
   can_correct: boolean;
   /**
+   * Ustalenie 17: powód, dla którego formularz korekty odmówi (pozycja bez ceny
+   * netto albo ilości, np. faktura w cenach brutto), z wyjściem. Zamiast linku
+   * „Korekta”. Brak pola albo `null` = bez powodu.
+   */
+  correction_refusal?: string | null;
+  /**
    * N1: pokazać „Ustaw jako cykliczną” (faktura spełnia warunki wzoru faktury
    * cyklicznej — liczy serwer tym samym predykatem co akcja tworzenia).
    * Brak pola = przycisk ukryty.
@@ -148,10 +159,19 @@ export interface InvoiceDetailInitial {
    * Brak pola = `null`.
    */
   ksef_imported_original?: ImportedOriginalProvenance | null;
+  /** Krok 1.6: wpis dopisany poza KSeF (`origin = outside_ksef`). Brak pola = nie. */
+  outside_ksef?: boolean;
+  /** Krok 1.6: czy zalogowany może usunąć wpis spoza KSeF (właściciel albo administrator). */
+  can_remove_outside_ksef?: boolean;
   /** Krok 1.2: faktura do paragonu, oznaczenie i dane paragonu liczone na serwerze. Brak pola = `null`. */
   receipt_invoice?: ReceiptInvoiceView | null;
   /** Krok 2.8: gotowy wiersz „Zamówienie: …” z `fa3_data.order` (liczy serwer). Brak pola = `null`. */
   order_reference?: string | null;
+  /**
+   * Ustalenie 28: stawki pozycji stanów przed i po korekty (`correctionEnvelopeVatRates`, liczy
+   * serwer z `special_data`), bo prefiks PL sprzedawcy zależy też od stanu przed. Brak = `[]`.
+   */
+  correction_vat_rates?: string[];
 }
 
 interface PaymentSnapshot {
@@ -305,12 +325,15 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
                 'last_error_code' in row
                   ? row.last_error_code as string | null
                   : prev.last_error_code,
+              // Nowy stan wiersza zastępuje pole także wartością null (inaczej zostaje stara podpowiedź).
               last_error_field:
-                (row.last_error_field as string | null | undefined) ??
-                prev.last_error_field,
+                'last_error_field' in row
+                  ? (row.last_error_field as string | null)
+                  : prev.last_error_field,
               last_error_suggestion:
-                (row.last_error_suggestion as string | null | undefined) ??
-                prev.last_error_suggestion,
+                'last_error_suggestion' in row
+                  ? (row.last_error_suggestion as string | null)
+                  : prev.last_error_suggestion,
             };
           });
         },
@@ -387,6 +410,7 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
     ksef_duplicate_panel: duplicatePanel,
     ksef_retired: retired ? { deletable: retired.deletable, ...(retired.imported ? { imported: retired.imported } : {}) } : null,
     can_correct: inv.can_correct,
+    correction_refusal: inv.correction_refusal ?? null,
     can_set_recurring: inv.can_set_recurring ?? false,
     can_duplicate: inv.can_duplicate ?? false,
     can_share_with_buyer: inv.can_share_with_buyer ?? false,
@@ -414,6 +438,7 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
               <StatusBadge
                 status={inv.ksef_status}
                 errorCode={inv.last_error_code}
+                outsideKsef={inv.outside_ksef === true}
                 automaticResend={automaticResendExpected({
                   status: inv.ksef_status,
                   errorCode: inv.last_error_code,
@@ -424,6 +449,14 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
                 })}
               />
             </div>
+
+            {inv.outside_ksef && (
+              <OutsideKsefRemove
+                invoiceId={inv.id}
+                number={inv.internal_number}
+                canRemove={inv.can_remove_outside_ksef === true}
+              />
+            )}
 
             {inv.ksef_status === 'accepted' && inv.ksef_number && (
               <UpoDownload
@@ -530,7 +563,10 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
               <div className="text-muted-foreground space-y-1 text-sm">
                 {seller.address?.addressLine1 && <p>{seller.address.addressLine1}</p>}
                 {seller.address?.addressLine2 && <p>{seller.address.addressLine2}</p>}
-                {seller.nip && <p>NIP: {seller.nip}</p>}
+                {seller.nip && (() => {
+                  const id = sellerIdentifier(seller.nip, [...lines.map((line) => line.vat_rate), ...(inv.correction_vat_rates ?? [])]);
+                  return <p>{id.label}: {id.value}</p>;
+                })()}
               </div>
             </div>
             <div className="space-y-4 sm:text-right">
@@ -650,7 +686,11 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(line.quantity, 4)}</TableCell>
                     <TableCell className="text-muted-foreground">{line.unit ?? ''}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(line.unit_price_net, 4)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {line.unit_price_net == null && line.unit_price_gross != null
+                        ? `${formatNumber(line.unit_price_gross, 4)} brutto`
+                        : formatNumber(line.unit_price_net, 4)}
+                    </TableCell>
                     <TableCell className="text-right">{vatRateLabel(line.vat_rate)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(line.net_amount)}</TableCell>
                     <TableCell className="pr-4 text-right font-medium tabular-nums">
@@ -717,6 +757,16 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
                   <span className="font-medium">Uwagi:</span>{' '}
                   <span className="text-muted-foreground whitespace-pre-wrap">{inv.notes}</span>
                 </p>
+              </>
+            )}
+
+            {inv.outside_ksef && (
+              <>
+                <Separator />
+                <div data-testid="poza-ksef-dokument" className="space-y-1 text-sm">
+                  <p className="font-medium">{SPOZA_KSEF_OZNACZENIE}</p>
+                  <p className="text-muted-foreground text-xs">{SPOZA_KSEF_OPIS}</p>
+                </div>
               </>
             )}
 

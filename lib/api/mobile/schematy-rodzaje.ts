@@ -27,12 +27,17 @@ export const nabywcaRodzajuSchema = z.strictObject({
   email: z.string(),
 });
 
+/**
+ * Pozycja rozliczenia i korekty. „zw” od planu zero C3 (korekta faktury firmy
+ * zwolnionej z VAT); w rozliczeniu „zw” odrzuca schemat strony swoim zdaniem
+ * (`finalInvoiceSchema`), jak zakłada telefon (`mobile/src/lib/faktura/rodzaje.ts`).
+ */
 export const pozycjaRodzajuSchema = z.strictObject({
   name: z.string(),
   unit: z.string(),
   quantity: z.number(),
   unitPriceNet: z.number(),
-  vatRate: z.enum(['23', '8', '5', '0', 'oo', 'np', 'np_ii']),
+  vatRate: z.enum(['23', '8', '5', '0', 'oo', 'np', 'np_ii', 'zw']),
 });
 
 const dokument = {
@@ -213,5 +218,8 @@ export function korektaDoFormularza(k: KorektaTelefonu, kontekst: KontekstKorekt
     ...(k.correctionType === 'amount_change' && k.amountChange
       ? { amountChange: { ...k.amountChange, ...(kontekst.amountChangeVatRate ? { vatRate: kontekst.amountChangeVatRate } : {}) } }
       : {}),
+    // Faktura w cenach brutto (D6): znacznik z kontekstu serwera (z bazy), jak w formularzu strony.
+    // Telefon go nie zna; bez niego korekta takiej faktury odmawiała ogólnym komunikatem o kwotach.
+    ...(kontekst.pricesGross ? { pricesGross: true as const } : {}),
   };
 }

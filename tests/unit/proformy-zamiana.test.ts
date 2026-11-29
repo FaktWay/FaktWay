@@ -27,8 +27,14 @@ vi.mock('@/components/invoices/actions', () => ({
   prefillFromLastInvoiceAction: vi.fn().mockResolvedValue({ contractorName: 'Ostatni', values: {} }),
   prefillFromInvoiceAction: vi.fn(),
 }));
+// Krok 2.6: wyłącznik podpowiedzi katalogu (domyślnie wyłączony), bez bazy w tym teście.
+vi.mock('@/lib/produkty/podpowiedz-wylacznik', () => ({ podpowiedziDokumentowDostepne: vi.fn(async () => false) }));
 vi.mock('@/lib/invoices/recurring/queries', () => ({ getRecurringInvoice: vi.fn() }));
-vi.mock('@/lib/invoices/vat-exemption', () => ({ readTenantVatExemption: vi.fn().mockResolvedValue(null) }));
+// Prawdziwy moduł (strona woła też `isSubjectiveVatExemption`), podmieniony tylko odczyt zwolnienia.
+vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
+  ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
+  readTenantVatExemption: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@/lib/invoices/next-number', () => ({
   suggestNextInvoiceNumberForTenant: vi.fn().mockResolvedValue('FV/1/11/2026'),
 }));
@@ -344,7 +350,7 @@ describe('/invoices/new/advance?proforma=<id>', () => {
 
   it('bez parametru: formularz zaliczki jak dotąd', async () => {
     const html = await stronaZaliczki({});
-    expect(m.advanceProps.at(-1)).toEqual({ initialSeller: expect.any(Object), tenantId: TENANT });
+    expect(m.advanceProps.at(-1)).toEqual({ initialSeller: expect.any(Object), tenantId: TENANT, catalogHints: false });
     expect(html).not.toMatch(/proform/i);
   });
 });

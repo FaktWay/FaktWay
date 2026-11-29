@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { readTenantVatExemption } from '@/lib/invoices/vat-exemption';
+import { podpowiedziDokumentowDostepne } from '@/lib/produkty/podpowiedz-wylacznik';
 import { getQuote, listContractorOptions } from '@/lib/proformy/baza';
 import type { QuoteContractorOption, SalesQuote } from '@/lib/proformy/model';
 import { quoteToDraftInput } from '@/lib/proformy/schemat';
@@ -53,6 +55,11 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
     );
   }
 
+  const [catalogHints, vatExemptionBasis] = await Promise.all([
+    podpowiedziDokumentowDostepne(),
+    readTenantVatExemption(supabase, tenantId).catch(() => null),
+  ]);
+
   return (
     <div className='flex flex-col gap-6'>
       <div>
@@ -67,6 +74,8 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
         today={todayInWarsaw()}
         quoteId={quote.id}
         initial={quoteToDraftInput(quote)}
+        vatExempt={vatExemptionBasis !== null}
+        catalogHints={catalogHints}
       />
     </div>
   );

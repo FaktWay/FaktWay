@@ -14,16 +14,18 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
+import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
+import { nalezyDoOkresuVat, type OkresVatWejscie } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
-import { calculateLineItem } from '@/lib/xml/invoice-calculator';
-import type { VatRate } from '@/types/invoice';
+import { correctionStateAmounts, lineAmounts } from '@/lib/invoices/calculator';
+import type { InvoiceLine } from '@/types/invoice-types';
 
 type InvoiceRow = Database['public']['Tables']['invoices']['Row'];
 type LineItemRow = Database['public']['Tables']['invoice_line_items']['Row'];
@@ -36,6 +38,11 @@ export interface FetchInvoicesParams {
   includeCorrections?: boolean;
   /** KPiR/JPK_V7M need deductible costs even when received invoices are omitted. */
   includeExpenses?: boolean;
+  /**
+   * C6: sprzedaż wybierana według okresu VAT (`okres-vat.ts`), nie daty
+   * wystawienia. Tylko JPK_V7M; KPiR, JPK_FA i CSV zostają po dacie wystawienia.
+   */
+  okresVat?: boolean;
 }
 
 /**
@@ -119,6 +126,7 @@ export async function fetchInvoicesForExport(
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
           includeCorrections: params.includeCorrections,
+          okresVat: params.okresVat,
         })
       : Promise.resolve<InvoiceRow[]>([]),
     needReceived
@@ -198,6 +206,20 @@ async function fetchExpensesForExport(
   );
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+  // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
+  // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
+  assertJedenKosztNaDokument(eligible.map((row) => ({
+    seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
+    document_number: typeof row.document_number === 'string' ? row.document_number : null,
+    issue_date: String(row.issue_date),
+    seller_name: typeof row.seller_name === 'string' ? row.seller_name : null,
+    source: typeof row.source === 'string' ? row.source : null,
+    ksef_invoice_id: typeof row.ksef_invoice_id === 'string' ? row.ksef_invoice_id : null,
+    document_type: typeof row.document_type === 'string' ? row.document_type : null,
+    ocr_extracted_data: row.ocr_extracted_data,
+    gross_amount: Number(row.gross_amount ?? 0),
+    kpir_column: typeof row.kpir_column === 'string' ? row.kpir_column : null,
+  })));
   const out = eligible.map((row) => ({
     id: String(row.id),
     issueDate: String(row.issue_date),
@@ -290,8 +312,12 @@ async function fetchInvoiceRows(
     periodStart: string;
     periodEnd: string;
     includeCorrections?: boolean;
+    okresVat?: boolean;
   },
 ): Promise<InvoiceRow[]> {
+  // C6: sprzedaż po okresie VAT. Zapytanie bierze faktury z datą wystawienia
+  // albo sprzedaży w okresie, a ostateczny wybór robi `okres-vat.ts`.
+  const poOkresieVat = params.okresVat === true && params.direction === 'issued';
   const rows = await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('invoices')
@@ -299,9 +325,15 @@ async function fetchInvoiceRows(
       .eq('tenant_id', params.tenantId)
       .eq('direction', params.direction === 'issued' ? 'outgoing' : 'incoming')
       .eq('ksef_status', 'accepted')
-      .eq('ksef_environment', params.environment)
-      .gte('issue_date', params.periodStart)
-      .lte('issue_date', params.periodEnd);
+      .eq('ksef_environment', params.environment);
+    // Okres VAT: faktura z wystawieniem albo sprzedażą w okresie (nadzbiór; dokładny
+    // wybór robi `okres-vat.ts`). Faktura przed dostawą ma wystawienie przed
+    // okresem, a sprzedaż w nim, więc granice sprawdzamy na obu datach.
+    query = poOkresieVat
+      ? query
+          .or(`issue_date.gte.${params.periodStart},sale_date.gte.${params.periodStart}`)
+          .or(`issue_date.lte.${params.periodEnd},sale_date.lte.${params.periodEnd}`)
+      : query.gte('issue_date', params.periodStart).lte('issue_date', params.periodEnd);
 
     if (params.includeCorrections === false) {
       query = query.eq('invoice_kind', 'regular');
@@ -309,8 +341,26 @@ async function fetchInvoiceRows(
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit);
   });
+  if (poOkresieVat) {
+    const wybrane = rows.filter((row) => nalezyDoOkresuVat(okresVatWejscieZWiersza(row), params.periodStart, params.periodEnd));
+    return wybrane.sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+  }
   return rows.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+}
+
+/** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
+function okresVatWejscieZWiersza(row: InvoiceRow): OkresVatWejscie {
+  const flags = importedContentFlags(row.origin, row.fa3_data);
+  return {
+    invoiceType: mapInvoiceKind(row.invoice_kind),
+    importedDocumentType: importedDocumentType(row),
+    issueDate: row.issue_date,
+    saleDate: row.sale_date ?? undefined,
+    annotations: annotationsFromFa3(row.fa3_data),
+    importedSaleDateUnclear: flags.importedSaleDateUnclear,
+    ksefMarkers: flags.ksefMarkers,
+  };
 }
 
 // ============================================================================
@@ -546,6 +596,7 @@ function mapInvoiceRow(
   return {
     invoiceNumber: row.internal_number ?? row.ksef_number ?? '',
     currency: row.currency,
+    ...exchangeRateOf(row.fa3_data),
     invoiceType: mapInvoiceKind(row.invoice_kind),
     importedDocumentType: importedDocumentType(row),
     importedFromKsef: row.origin === 'ksef_import',
@@ -573,6 +624,7 @@ function mapInvoiceRow(
     ...(correctedLines.length ? { correctedInvoiceLines: correctedLines } : {}),
     ...correctionStatesFields(row),
     ...correctionGtuSourceFields(row),
+    ...(row.invoice_kind === 'correction' ? { correctionCause: correctionCauseOf(row.correction_cause) } : {}),
     ksefNumber: row.ksef_number ?? undefined,
     annotations: annotationsFromFa3(row.fa3_data),
     ...contentFlags,
@@ -589,9 +641,13 @@ function mapInvoiceRow(
 function correctionStatesFields(row: InvoiceRow): Pick<JpkInvoice, 'correctionStates' | 'correctionStatesMissing'> {
   if (row.invoice_kind !== 'correction' || row.correction_type !== 'before_after') return {};
   const envelope = correctionEnvelope(row);
-  const before = correctionStateLines(envelope?.linesBefore);
-  const after = correctionStateLines(envelope?.linesAfter);
-  return before && after ? { correctionStates: { before, after } } : { correctionStatesMissing: true };
+  const states = correctionStatesOf(envelope?.linesBefore, envelope?.linesAfter);
+  return states ? { correctionStates: states } : { correctionStatesMissing: true };
+}
+
+/** D35: przyczyna korekty z kolumny (00222); wartość spoza listy to „nieznana”. */
+function correctionCauseOf(value: string | null | undefined): JpkInvoice['correctionCause'] {
+  return value === 'blad_rachunkowy' || value === 'blad_w_dniu_sprzedazy' || value === 'nowa_okolicznosc' ? value : null;
 }
 
 /** Koperta korekty FaktWay (`special_data.correctionData`, A4b) albo `undefined`. */
@@ -611,43 +667,88 @@ function correctionGtuSourceFields(row: InvoiceRow): Pick<JpkInvoice, 'correctio
   const type = row.correction_type;
   if (type !== 'cancellation' && type !== 'before_after' && type !== 'amount_change') return {};
   const envelope = correctionEnvelope(row);
+  const before = envelopeLines(envelope?.linesBefore);
+  const states = type === 'before_after' ? correctionStatesOf(envelope?.linesBefore, envelope?.linesAfter) : null;
   return {
     correctionGtuSource: {
       correctionType: type,
-      linesBefore: correctionStateLines(envelope?.linesBefore),
-      linesAfter: type === 'before_after' ? correctionStateLines(envelope?.linesAfter) : null,
+      linesBefore: states?.before ?? (before ? jpkLines(before, before.map(lineAmounts)) : null),
+      linesAfter: type === 'before_after' ? states?.after ?? null : null,
     },
   };
 }
 
-/** Pozycje stanu korekty z koperty: kwoty z kalkulatora faktury, jak w generatorze FA(3) KOR. */
-function correctionStateLines(raw: unknown): JpkInvoiceLine[] | null {
+/** Pozycja stanu korekty z koperty z numerem pozycji (`ordinal` albo kolejność). */
+type EnvelopeLine = InvoiceLine & { position: number };
+
+/**
+ * Pozycje stanu korekty z koperty (z kwotami z zapisu stanu przed,
+ * `recordedAmounts`, i ceną brutto pozycji od brutto) albo `null`, gdy koperta
+ * ich nie ma albo są nieczytelne.
+ */
+function envelopeLines(raw: unknown): EnvelopeLine[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
-  const lines: JpkInvoiceLine[] = [];
+  const lines: EnvelopeLine[] = [];
   for (const [i, item] of raw.entries()) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-    const o = item as Record<string, unknown>;
-    const quantity = Number(o.quantity);
-    const unitPriceNet = Number(o.unitPriceNet);
-    const vatRate = String(o.vatRate ?? '');
+    if (!isRecordJson(item)) return null;
+    const quantity = Number(item.quantity);
+    const unitPriceNet = Number(item.unitPriceNet);
+    const vatRate = String(item.vatRate ?? '');
     if (!Number.isFinite(quantity) || !Number.isFinite(unitPriceNet) || !vatRate) return null;
-    // Faktura liczona od brutto: kwoty pozycji od ceny brutto z koperty, jak w pliku FA(3) KOR.
-    const unitPriceGross = typeof o.unitPriceGross === 'number' && o.unitPriceGross > 0 ? o.unitPriceGross : undefined;
-    const { netAmount, vatAmount } = calculateLineItem({ quantity, unitPriceNet, vatRate: vatRate as VatRate }, { unitPriceGross });
+    const recorded = isRecordJson(item.recordedAmounts) ? item.recordedAmounts : undefined;
+    const recordedAmounts = recorded && [recorded.netAmount, recorded.vatAmount, recorded.grossAmount].every((v) => typeof v === 'number' && Number.isFinite(v))
+      ? { netAmount: recorded.netAmount as number, vatAmount: recorded.vatAmount as number, grossAmount: recorded.grossAmount as number }
+      : undefined;
     lines.push({
-      position: typeof o.ordinal === 'number' ? o.ordinal : i + 1,
-      name: typeof o.name === 'string' ? o.name : '',
-      unit: typeof o.unit === 'string' ? o.unit : 'szt.',
+      position: typeof item.ordinal === 'number' ? item.ordinal : i + 1,
+      name: typeof item.name === 'string' ? item.name : '',
+      unit: typeof item.unit === 'string' ? item.unit : 'szt.',
       quantity,
       unitPriceNet,
-      netAmount,
-      vatRate,
-      vatAmount,
+      vatRate: vatRate as InvoiceLine['vatRate'],
+      ...(recordedAmounts ? { recordedAmounts } : {}),
+      // Faktura liczona od brutto w kopercie bez kwot zapisu: kwoty od ceny brutto, jak w pliku FA(3) KOR.
+      ...(typeof item.unitPriceGross === 'number' && item.unitPriceGross > 0 ? { unitPriceGross: item.unitPriceGross } : {}),
       // Krok 2.6, część 2b-3: GTU pozycji faktury korygowanej z koperty (tylko kod z listy).
-      ...(isGtuCode(o.gtuCode) ? { gtuCode: o.gtuCode } : {}),
+      ...(isGtuCode(item.gtuCode) ? { gtuCode: item.gtuCode } : {}),
     });
   }
   return lines;
+}
+
+function jpkLines(lines: EnvelopeLine[], amounts: ReadonlyArray<{ netAmount: number; vatAmount: number }>): JpkInvoiceLine[] {
+  return lines.map((line, i) => ({
+    position: line.position,
+    name: line.name,
+    unit: line.unit,
+    quantity: line.quantity,
+    unitPriceNet: line.unitPriceNet,
+    ...(line.unitPriceGross !== undefined ? { unitPriceGross: line.unitPriceGross } : {}),
+    netAmount: amounts[i]!.netAmount,
+    vatRate: line.vatRate,
+    vatAmount: amounts[i]!.vatAmount,
+    ...(isGtuCode(line.gtuCode) ? { gtuCode: line.gtuCode } : {}),
+  }));
+}
+
+/**
+ * Stany korekty „przed/po” z koperty z kwotami jak w pliku FA(3) KOR
+ * (`correctionStateAmounts`): stan przed z kwot zapisu faktury korygowanej,
+ * pozycja bez zmian z tymi samymi kwotami w stanie po. Koperta sprzed zapisu
+ * kwot (bez `recordedAmounts`) liczy stan przed od ilości × ceny.
+ */
+function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] } | null {
+  const before = envelopeLines(rawBefore);
+  const after = envelopeLines(rawAfter);
+  if (!before || !after) return null;
+  const amounts = correctionStateAmounts(before, after);
+  return { before: jpkLines(before, amounts.before), after: jpkLines(after, amounts.after) };
+}
+
+/** Kurs z faktury w walucie obcej (`fa3_data.exchangeRate.rate`, krok 2.1, D56): brak albo zły kurs to brak klucza. */
+function exchangeRateOf(fa3: Json | null): { exchangeRate?: number } {
+  const rate = isRecordJson(fa3) && isRecordJson(fa3.exchangeRate) ? fa3.exchangeRate.rate : undefined;
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? { exchangeRate: rate } : {};
 }
 
 /** Adnotacje z `fa3_data.annotations` (#60, #75, #79; C5b: import KSeF) — JPK_FA: P_16–P_19C. */
@@ -760,6 +861,7 @@ function linesFromFa3Data(fa3: Json | null): JpkInvoiceLine[] {
   if (!fa3 || typeof fa3 !== 'object' || Array.isArray(fa3)) return [];
   const rawLines = (fa3 as Record<string, unknown>).lines;
   if (!Array.isArray(rawLines)) return [];
+  const pricesGross = (fa3 as Record<string, unknown>).pricesGross === true;
 
   const out: JpkInvoiceLine[] = [];
   for (let i = 0; i < rawLines.length; i++) {
@@ -791,6 +893,11 @@ function linesFromFa3Data(fa3: Json | null): JpkInvoiceLine[] {
       // Krok 2.6, część 2b-2: GTU pozycji z dokumentu faktury (JPK_V7M, `gtuOfRow`).
       // Kod spoza listy nie przeszedłby XSD FA(3), więc przyjęta faktura go nie ma.
       ...(isGtuCode(o.gtuCode) ? { gtuCode: o.gtuCode } : {}),
+      // Faktura FaktWay w cenach brutto: JPK_FA podaje to, co faktura (P_9B, P_11A
+      // zamiast netto, art. 106e ust. 8), jak wiersz importu od brutto (C5c).
+      ...(pricesGross && typeof o.unitPriceGross === 'number' && typeof o.grossAmount === 'number'
+        ? { ksefFields: { P_8B: Number(o.quantity) || 0, P_9B: o.unitPriceGross, P_11A: o.grossAmount } }
+        : {}),
     });
   }
   return out;

@@ -10,15 +10,21 @@ import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 import type { InvoiceLineItem, VatRate } from '@/types/invoice';
 import {
   calculateInvoiceTotals,
-  calculateLineItem,
   differenceSummaries,
   roundToCents,
   summarizeVatPerRate,
 } from '@/lib/xml/invoice-calculator';
 import type { BuyerEU, CorrectionInvoiceData, InvoiceLine } from '@/types/invoice-types';
+import { correctionStateAmounts, lineAmounts, negatedAmounts } from '@/lib/invoices/calculator';
 import { resolveAmountChangeVatRate } from '@/lib/invoices/correction-amount-change';
 import { isGtuCode, lineCodesOf } from '@/lib/invoices/line-codes';
-import { addressCountryForKodUE, parseVatUe, type ParsedVatUe } from '@/lib/invoices/vat-ue';
+import {
+  addressCountryForKodUE,
+  parseVatUe,
+  SELLER_VAT_UE_PREFIX,
+  sellerNeedsVatUePrefix,
+  type ParsedVatUe,
+} from '@/lib/invoices/vat-ue';
 import { correctionNpIiBuyerError } from '@/lib/validators/invoice-validators';
 import {
   assertFa3TextLimits,
@@ -128,6 +134,8 @@ export interface CorrectionPairLine {
   unit: string;
   quantity: number;
   unitPriceNet: number;
+  /** Cena brutto pozycji faktury w cenach brutto: zmiana ceny brutto to korekta pozycji (D6). */
+  unitPriceGross?: number;
   vatRate: string;
 }
 
@@ -142,6 +150,7 @@ function sameLine(a: CorrectionPairLine, b: CorrectionPairLine): boolean {
     a.unit === b.unit &&
     a.quantity === b.quantity &&
     a.unitPriceNet === b.unitPriceNet &&
+    a.unitPriceGross === b.unitPriceGross &&
     a.vatRate === b.vatRate
   );
 }
@@ -237,36 +246,45 @@ export function withCodesFromBefore(before: readonly InvoiceLine[], after: reado
  * korygowana, więc do XML nie trafia; pozycja dopisana ma tylko wiersz „po”,
  * usunięta — tylko „przed”. Parowanie: `correctionLinePairs`.
  */
-function beforeAfterRows(before: InvoiceLine[], after: InvoiceLine[]): CorrectionRow[] {
+function beforeAfterRows(
+  before: InvoiceLine[],
+  after: InvoiceLine[],
+  prepared: { before: InvoiceLineItem[]; after: InvoiceLineItem[] },
+): CorrectionRow[] {
   const { pairOf, usedAfter, unchanged } = correctionLinePairs(before, after);
 
   const rows: CorrectionRow[] = [];
-  before.forEach((b, bi) => {
+  before.forEach((_b, bi) => {
     if (unchanged.has(bi)) return;
-    rows.push({ ...toPreparedLineItems([b])[0]!, stanPrzed: true });
+    rows.push({ ...prepared.before[bi]!, stanPrzed: true });
     const ai = pairOf.get(bi);
-    if (ai != null) rows.push(toPreparedLineItems([after[ai]!])[0]!);
+    if (ai != null) rows.push(prepared.after[ai]!);
   });
-  after.forEach((a, ai) => {
-    if (!usedAfter.has(ai)) rows.push(toPreparedLineItems([a])[0]!);
+  after.forEach((_a, ai) => {
+    if (!usedAfter.has(ai)) rows.push(prepared.after[ai]!);
   });
   return rows.map((row, idx) => ({ ...row, ordinal: idx + 1 }));
 }
 
-function toPreparedLineItems(lines: InvoiceLine[]): InvoiceLineItem[] {
+/**
+ * Wiersze pozycji z kwotami podanymi z zewnątrz: stan przed z zapisu faktury
+ * korygowanej, stan po z `correctionStateAmounts` (`lib/invoices/calculator.ts`),
+ * anulowanie z kwotami stanu przed z minusem. Bez kwot: `lineAmounts`.
+ */
+function toPreparedLineItems(
+  lines: InvoiceLine[],
+  amounts: ReadonlyArray<Pick<InvoiceLineItem, 'netAmount' | 'vatAmount' | 'grossAmount'>> = lines.map(lineAmounts),
+): InvoiceLineItem[] {
   return lines.map((line, idx) => {
-    // Faktura liczona od brutto: kwoty pozycji od ceny brutto, jak na fakturze.
-    const { netAmount, vatAmount, grossAmount } = calculateLineItem({
-      quantity: line.quantity,
-      unitPriceNet: line.unitPriceNet,
-      vatRate: line.vatRate as VatRate,
-    }, { unitPriceGross: line.unitPriceGross });
+    const { netAmount, vatAmount, grossAmount } = amounts[idx]!;
     return {
       ordinal: idx + 1,
       name: line.name,
       unit: line.unit,
       quantity: line.quantity,
       unitPriceNet: line.unitPriceNet,
+      // Cena brutto pozycji (D6): wiersz korekty faktury w cenach brutto ma P_9B i P_11A.
+      ...(line.unitPriceGross !== undefined ? { unitPriceGross: line.unitPriceGross } : {}),
       vatRate: line.vatRate as VatRate,
       // Krok 2.6, część 2b-3: PKWiU bez spacji na brzegach, sprawdzone schematem
       // pozycji (`pkwiuCodeSchema`); dotąd filtr gubił kody z kropkami. GTU
@@ -333,6 +351,13 @@ function correctionRates(data: CorrectionInvoiceData, rows: readonly InvoiceLine
   ]);
 }
 
+/**
+ * Plan zero C3: korekta pozycji „zw” bez podstawy zwolnienia w fakturze korygowanej
+ * (stara faktura albo plik bez P_19A/B/C). Bez podstawy plik nie powstaje.
+ */
+export const CORRECTION_ZW_WITHOUT_BASIS_MESSAGE =
+  'Korekta ma pozycję zwolnioną z VAT („zw”), a faktura korygowana nie ma zapisanej podstawy zwolnienia, więc korekty nie przygotujemy w aplikacji. Napisz do nas, a przygotujemy korektę z Tobą.';
+
 function buildAdnotacjeMinimal(
   fa: XMLBuilder,
   lines: InvoiceLineItem[],
@@ -343,11 +368,13 @@ function buildAdnotacjeMinimal(
   // P_18=1 dla „oo” i „np II” (VAT rozlicza nabywca; AUD-70) — jak w zwykłej
   // fakturze, liczone z pozycji przed i po korekcie (`correctionRates`).
   const p18 = reverseCharge ? 1 : 2;
+  // Plan zero C3: pozycja „zw” (stan przed, po albo wiersz korekty) ma blok Zwolnienie
+  // z podstawą zwolnienia faktury korygowanej (P_19A, z pliku KSeF też P_19B albo
+  // P_19C), jak zwykła faktura (`fa3-generator.ts`). Bez podstawy: odmowa, bez pliku.
   const hasZwLine = lines.some((l) => l.vatRate === 'zw');
-  if (hasZwLine) {
-    throw new Error(
-      'FA(3) KOR: stawka "zw" wymaga bloków Zwolnienia (P_19*) — MVP nieobsługiwane w generatorze korekt.',
-    );
+  const exemptionBasis = annotations.vatExemptionBasis?.trim();
+  if (hasZwLine && !exemptionBasis) {
+    throw new Error(CORRECTION_ZW_WITHOUT_BASIS_MESSAGE);
   }
 
   // P_16 i P_18A z faktury pierwotnej (AUD-23) — do 02.10 zawsze 2.
@@ -356,7 +383,12 @@ function buildAdnotacjeMinimal(
   adn.ele('P_18').txt(String(p18));
   adn.ele('P_18A').txt(String(annotations.splitPayment === 1 ? 1 : 2));
   const zwolnienie = adn.ele('Zwolnienie');
-  zwolnienie.ele('P_19N').txt('1');
+  if (hasZwLine && exemptionBasis) {
+    zwolnienie.ele('P_19').txt('1');
+    zwolnienie.ele(annotations.vatExemptionBasisKind ?? 'P_19A').txt(exemptionBasis);
+  } else {
+    zwolnienie.ele('P_19N').txt('1');
+  }
   adn.ele('NoweSrodkiTransportu').ele('P_22N').txt('1');
   adn.ele('P_23').txt('2');
   adn.ele('PMarzy').ele('P_PMarzyN').txt('1');
@@ -415,7 +447,7 @@ function euBuyerAddressCountry(buyer: BuyerEU, vat: ParsedVatUe): string {
   return country;
 }
 
-function appendFaWiersze(fa: XMLBuilder, lines: CorrectionRow[]): void {
+function appendFaWiersze(fa: XMLBuilder, lines: CorrectionRow[], pricesGross = false): void {
   for (const line of lines) {
     const wiersz = fa.ele('FaWiersz');
 
@@ -430,8 +462,18 @@ function appendFaWiersze(fa: XMLBuilder, lines: CorrectionRow[]): void {
 
     wiersz.ele('P_8A').txt(requireText(line.unit, `line[${line.ordinal}].unit`));
     wiersz.ele('P_8B').txt(formatDecimal(line.quantity, 4));
-    wiersz.ele('P_9A').txt(formatDecimal(line.unitPriceNet, 4));
-    wiersz.ele('P_11').txt(formatDecimal(line.netAmount));
+    if (pricesGross) {
+      // Art. 106e ust. 8 (D6): korekta faktury w cenach brutto, jak ta faktura: cena
+      // jednostkowa brutto i wartość sprzedaży brutto zamiast netto (XSD: P_9B, P_11A).
+      if (line.unitPriceGross === undefined || !Number.isFinite(line.unitPriceGross)) {
+        throw new Error(`FA(3) KOR: pozycja ${line.ordinal} korekty faktury w cenach brutto nie ma ceny brutto.`);
+      }
+      wiersz.ele('P_9B').txt(formatDecimal(line.unitPriceGross, 4));
+      wiersz.ele('P_11A').txt(formatDecimal(line.grossAmount));
+    } else {
+      wiersz.ele('P_9A').txt(formatDecimal(line.unitPriceNet, 4));
+      wiersz.ele('P_11').txt(formatDecimal(line.netAmount));
+    }
 
     const mapping = VAT_RATE_MAP[line.vatRate];
     if (!mapping) {
@@ -486,12 +528,14 @@ function correctionAmounts(
   domainLines: InvoiceLine[],
 ): { preparedLines: CorrectionRow[]; summaries: ReturnType<typeof summarizeVatPerRate>; grossTotal: number } {
   if (data.correctionType === 'before_after') {
-    const before = toPreparedLineItems(data.linesBefore ?? []);
-    const after = toPreparedLineItems(data.linesAfter ?? []);
+    // Stan przed z zapisu faktury korygowanej, pozycja bez zmian z tymi samymi kwotami w stanie po.
+    const states = correctionStateAmounts(data.linesBefore ?? [], data.linesAfter ?? []);
+    const before = toPreparedLineItems(data.linesBefore ?? [], states.before);
+    const after = toPreparedLineItems(data.linesAfter ?? [], states.after);
     if (before.length === 0 && after.length === 0) {
       throw new Error('FA(3) KOR: brak pozycji — uzupełnij linie wg typu korekty.');
     }
-    const preparedLines = beforeAfterRows(data.linesBefore ?? [], data.linesAfter ?? []);
+    const preparedLines = beforeAfterRows(data.linesBefore ?? [], data.linesAfter ?? [], { before, after });
     if (preparedLines.length === 0) {
       throw new Error('FA(3) KOR: korekta przed/po nie zmienia żadnej pozycji — nie ma czego korygować.');
     }
@@ -517,6 +561,8 @@ function correctionAmounts(
         unit: 'szt.',
         quantity: 1,
         unitPriceNet: roundToCents(ac.netDelta),
+        // Korekta kwotowa faktury w cenach brutto: wiersz z różnicą brutto (P_9B, P_11A).
+        ...(data.pricesGross === true ? { unitPriceGross: roundToCents(ac.grossDelta) } : {}),
         vatRate: rate,
         netAmount: roundToCents(ac.netDelta),
         vatAmount: roundToCents(ac.vatDelta),
@@ -524,7 +570,8 @@ function correctionAmounts(
       },
     ];
   } else {
-    preparedLines = toPreparedLineItems(domainLines);
+    // Anulowanie: kwoty stanu przed z zapisu faktury z minusem (`domainLinesForCorrection`).
+    preparedLines = toPreparedLineItems(domainLines, (data.linesBefore ?? []).map((l) => negatedAmounts(lineAmounts(l))));
   }
   return {
     preparedLines,
@@ -623,6 +670,11 @@ export function generateCorrectionInvoiceXml(
   naglowek.ele('SystemInfo').txt(systemInfo);
 
   const podmiot1 = root.ele('Podmiot1');
+  // W8 (plan zero C2): korekta usługi „np II” ma NIP sprzedawcy z prefiksem PL, jak
+  // faktura (art. 97 ust. 10 pkt 3, RP-FA-VATUE-01); stawki stanu przed, po i wierszy XML.
+  if (sellerNeedsVatUePrefix(correctionRates(data, preparedLines))) {
+    podmiot1.ele('PrefiksPodatnika').txt(SELLER_VAT_UE_PREFIX);
+  }
   const dane1 = podmiot1.ele('DaneIdentyfikacyjne');
   dane1.ele('NIP').txt(requireText(data.seller.nip, 'seller.nip'));
   dane1.ele('Nazwa').txt(requireText(data.seller.name, 'seller.name'));
@@ -708,7 +760,7 @@ export function generateCorrectionInvoiceXml(
     daneKor.ele('NrKSeFN').txt('1');
   }
 
-  appendFaWiersze(fa, preparedLines);
+  appendFaWiersze(fa, preparedLines, data.pricesGross === true);
 
   buildPlatnosc(fa, data);
 

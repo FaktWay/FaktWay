@@ -326,6 +326,40 @@ export interface OdczytWydatkuOdpowiedz {
   odczyt: { id: string; stan: StanOdczytu; wydatekId: string | null; blad: string | null };
 }
 
+/**
+ * Stan akceptacji kosztu przez księgową (6.2, część 5b), te same pięć stanów co strona:
+ * decyzja dotyczy tylko treści, którą księgowa widziała (`changed_after_*`: koszt zmieniono po decyzji).
+ * Akceptacja jest informacyjna: nie zmienia kosztu, KPiR, VAT ani raportów.
+ */
+export type StanAkceptacjiKosztu = 'awaiting' | 'accepted' | 'needs_changes' | 'changed_after_acceptance' | 'changed_after_needs_changes';
+
+/**
+ * `GET /api/mobile/v1/wydatki/akceptacja?ids=a,b` (do 100 identyfikatorów, 400 `invalid_request` przy
+ * złych). Wszystkie podane koszty wracają w tej kolejności; koszt, którego baza nie zwróciła, ma
+ * `awaiting`. `pokazAkceptacje: false`, gdy żaden koszt nie ma decyzji księgowej: firma bez księgowej
+ * w FaktWay nie dostaje „Czeka na akceptację” przy każdym koszcie (jak kolumna listy na stronie).
+ * 503: nie udało się sprawdzić, telefon pokazuje listę bez akceptacji i ponawia.
+ */
+export interface AkceptacjeKosztowOdpowiedz {
+  pokazAkceptacje: boolean;
+  akceptacje: Array<{ wydatekId: string; stan: StanAkceptacjiKosztu; etykieta: string }>;
+}
+
+/**
+ * `GET /api/mobile/v1/wydatki/{id}/akceptacja`: ekran kosztu. `powod` tylko przy „Do poprawy” (też po
+ * zmianie kosztu: to, co księgowa chciała poprawić); `decydowala`: „Ty”, imię osoby, „Księgowy” albo
+ * „Konto usunięte”; `null` bez decyzji. 404 `not_found`: kosztu nie ma w tej firmie.
+ */
+export interface AkceptacjaKosztuOdpowiedz {
+  akceptacja: {
+    stan: StanAkceptacjiKosztu;
+    etykieta: string;
+    powod: string | null;
+    decydowala: string | null;
+    decyzjaZ: string | null;
+  };
+}
+
 /** Kolumna KPiR jak enum `kpir_column` (ta sama lista co formularz kosztu na stronie). */
 export type KolumnaKpirTelefonu = 'col_7' | 'col_8' | 'col_10' | 'col_11' | 'col_12' | 'col_13' | 'col_15' | 'col_16';
 
@@ -760,14 +794,18 @@ export interface ZaliczkaTelefonu extends DokumentRodzajuTelefonu {
   description: string;
 }
 
-/** Pozycja rozliczenia i korekty „przed / po” (`invoiceLineSchema` strony, bez „zw”). */
+/** Pozycja rozliczenia i korekty „przed / po” (`invoiceLineSchema` strony; rozliczenie bez „zw”). */
 export interface PozycjaRodzajuTelefonu {
   name: string;
   unit: string;
   quantity: number;
   unitPriceNet: number;
-  /** Korekta faktury dla firmy z UE dopuszcza też `np_ii`. */
-  vatRate: '23' | '8' | '5' | '0' | 'oo' | 'np' | 'np_ii';
+  /**
+   * Korekta faktury dla firmy z UE dopuszcza też `np_ii`, a korekta faktury
+   * firmy zwolnionej z VAT `zw` (plan zero C3, podstawa zwolnienia z faktury
+   * korygowanej). Rozliczenie z `zw` odrzuca serwer zdaniem strony.
+   */
+  vatRate: '23' | '8' | '5' | '0' | 'oo' | 'np' | 'np_ii' | 'zw';
 }
 
 /**
@@ -876,7 +914,7 @@ export interface KontekstKorektyOdpowiedz {
   dozwolone: 'all' | 'amount_change_only';
   poprzedniaKorekta: { numer: string | null; typ: string | null } | null;
   /** Wspólna stawka bez VAT pozycji (VAT 0, brutto równe netto w korekcie kwotowej). */
-  stawkaBezVat: 'np' | 'np_ii' | 'oo' | null;
+  stawkaBezVat: 'np' | 'np_ii' | 'oo' | 'zw' | null;
   npIiDozwolone: boolean;
   pozycje: PozycjaRodzajuTelefonu[];
 }

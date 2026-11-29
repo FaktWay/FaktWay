@@ -13,12 +13,13 @@
 import { create } from 'xmlbuilder2';
 import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 
+import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { MissingIssuerAddressError, type RegisteredAddress } from '@/lib/exports/issuer-address';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
 import { REVERSE_CHARGE_RATES } from '@/lib/invoices/annotations';
 import { isGtuCode } from '@/lib/invoices/line-codes';
-import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { parseVatUe, SELLER_VAT_UE_PREFIX, sellerNeedsVatUePrefix } from '@/lib/invoices/vat-ue';
 import {
   settlementVatSummaries,
   type AdvanceInvoiceSettlementRow,
@@ -33,7 +34,7 @@ import {
   type Fa3Markers,
   type MarginScheme,
 } from '@/lib/xml/fa3-annotations';
-import { differenceSummaries, roundToCents, summarizeVatPerRate } from '@/lib/xml/invoice-calculator';
+import { differenceSummaries, roundToCents, summarizeVatPerRate, vatFromNetCents, vatInPln } from '@/lib/xml/invoice-calculator';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import type { GtuCode, InvoiceLineItem, VatRate } from '@/types/invoice';
 
@@ -83,6 +84,11 @@ export interface JpkInvoice {
   invoiceNumber: string;
   /** Waluta kwot dokumentu; brak w starych ręcznie budowanych danych oznacza PLN. */
   currency?: string | null;
+  /**
+   * Kurs z faktury w walucie obcej (`fa3_data.exchangeRate.rate`, krok 2.1, D56).
+   * Czyta go tylko JPK_V7M (`AmountsOptions.foreignToPln`); pozostałe pliki odmawiają waluty.
+   */
+  exchangeRate?: number;
   invoiceType: 'regular' | 'correction' | 'advance' | 'final';
   /**
    * Rodzaj z pliku KSeF dokumentu z importu zapisanego jako zwykły (import nie
@@ -172,6 +178,12 @@ export interface JpkInvoice {
   correctionStates?: { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] };
   /** KOR „przed/po” bez zapisanych stanów: JPK odmawia z nazwą dokumentu, zamiast wykazać stan po (S-01). */
   correctionStatesMissing?: boolean;
+  /**
+   * D35 (00222): przyczyna korekty wybrana przez klienta (`invoices.correction_cause`);
+   * null albo brak: nieznana (korekta sprzed pola). JPK_V7M odmawia korekty zwiększającej
+   * z przyczyną istniejącą w dniu sprzedaży (`JpkV7mCorrectionPeriodError`).
+   */
+  correctionCause?: 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc' | null;
 
   // Numer KSeF (informacyjnie)
   ksefNumber?: string;
@@ -237,6 +249,8 @@ export interface JpkInvoiceLine {
   unit: string;
   quantity: number;
   unitPriceNet: number;
+  /** Cena brutto pozycji stanu korekty faktury w cenach brutto (D6): parowanie pozycji zmienionych (`correctionLinePairs`). */
+  unitPriceGross?: number;
   netAmount: number;
   vatRate: string; // '23', '8', '5', '0', 'zw', 'oo', 'np', 'np_ii'
   /** VAT pozycji z faktury — P_14_x musi się zgadzać z fakturą co do grosza. */
@@ -488,13 +502,13 @@ export function importedLinesMismatch(inv: Pick<JpkInvoice, 'importedFromKsef' |
   const sum = inv.lines.reduce((s, l) => s + (Number.isFinite(l.netAmount) ? l.netAmount : 0), 0);
   if (Math.abs(roundToCents(sum) - roundToCents(inv.netTotal)) > 0.01 * Math.max(1, inv.lines.length) + 0.01) return true;
   // C5c: VAT pozycji = VAT faktury co do grosza (JPK P_14_x i V7M K_20 z pozycji), liczony jak w `toLineItem`.
-  const vat = inv.lines.reduce((s, l) => s + (l.vatAmount ?? roundToCents(l.netAmount * linePct(l.vatRate))), 0);
+  const vat = inv.lines.reduce((s, l) => s + (l.vatAmount ?? vatFromNetCents(l.netAmount, linePct(l.vatRate))), 0);
   return Math.abs(roundToCents(vat) - roundToCents(inv.vatTotal)) >= 0.005;
 }
 
 function linePct(vatRate: string): number {
   const rate = vatRate.trim().toLowerCase();
-  return rate === '23' || rate === '8' || rate === '5' ? Number(rate) / 100 : 0;
+  return rate === '23' || rate === '8' || rate === '5' ? Number(rate) : 0;
 }
 
 /** Jedyną przeszkodą w pliku bez oznaczenia FP jest sama FP (`JpkFaReceiptInvoiceNotSupportedError`). */
@@ -517,6 +531,12 @@ export interface AmountsOptions {
    * je wstrzymuje (osobna decyzja; własna faktura FaktWay z GTU nie).
    */
   gtuInRow?: boolean;
+  /**
+   * Krok 2.1 (D56): faktura w walucie obcej z kursem wykazana w złotych: netto stawki
+   * razy kurs, podatek stawki razy kurs do grosza (`P_14_xW`). Tylko JPK_V7M; bez tej opcji
+   * kwoty zostają w walucie dokumentu (JPK_FA, CSV i EDI++ odmawiają waluty wcześniej).
+   */
+  foreignToPln?: boolean;
 }
 
 /** Faktura do paragonu, którą JPK_V7M wykazuje typem FP: zwykła faktura (korekty FP FaktWay nie wystawia). */
@@ -605,6 +625,17 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
     .map((s) => ({ rate: String(s.rate), net: s.netSum, vat: s.vatSum }))
     .sort((a, b) => RATE_ORDER.indexOf(a.rate) - RATE_ORDER.indexOf(b.rate));
 
+  if (options.foreignToPln === true && inv.currency?.trim().toUpperCase() !== 'PLN') {
+    // Tylko zwykła faktura VAT z kursem (zaliczka, rozliczenie i korekta czekają na G29).
+    const rate = inv.exchangeRate;
+    if (inv.invoiceType !== 'regular' || rate === undefined) throw new OutgoingInvoiceCurrencyNotSupportedError();
+    const inPln = rates.map((r) => ({ ...r, net: vatInPln(r.net, rate), vat: vatInPln(r.vat, rate) }));
+    return {
+      rates: inPln,
+      p15: roundToCents(inPln.reduce((sum, r) => sum + r.net + r.vat, 0)),
+    };
+  }
+
   const advancesGross = (inv.advanceSettlement ?? []).reduce((s, a) => s + roundToCents(a.advance_amount), 0);
   const p15 =
     inv.invoiceType === 'final'
@@ -616,8 +647,8 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
 function toLineItem(line: JpkInvoiceLine, inv: JpkInvoice): InvoiceLineItem {
   const rate = line.vatRate.trim().toLowerCase();
   if (!Object.prototype.hasOwnProperty.call(RATE_FIELDS, rate)) throw unsupportedRate(inv, line.vatRate.trim());
-  const pct = rate === '23' || rate === '8' || rate === '5' ? Number(rate) / 100 : 0;
-  const vat = line.vatAmount ?? roundToCents(line.netAmount * pct);
+  const pct = linePct(rate);
+  const vat = line.vatAmount ?? vatFromNetCents(line.netAmount, pct);
   return {
     ordinal: line.position,
     name: line.name,
@@ -656,6 +687,14 @@ function buildFaktura(
   if (inv.buyerAddress?.trim()) f.ele('P_3B').txt(znaki(inv.buyerAddress));
   f.ele('P_3C').txt(znaki(inv.sellerName || issuer.name));
   f.ele('P_3D').txt(znaki(sellerAddress ?? ''));
+  // W8 (plan zero C2): faktura z usługą „np II” ma NIP sprzedawcy z prefiksem PL, jak plik
+  // FA(3) (art. 97 ust. 10 pkt 3, RP-FA-VATUE-01); korekta liczy też stawki stanów przed i po.
+  const pozycjeStawek = [
+    ...inv.lines,
+    ...(inv.correctionStates?.before ?? []),
+    ...(inv.correctionStates?.after ?? []),
+  ].map((line) => line.vatRate);
+  if (sellerNeedsVatUePrefix(pozycjeStawek)) f.ele('P_4A').txt(SELLER_VAT_UE_PREFIX);
   f.ele('P_4B').txt(inv.sellerNip || issuer.nip);
   // Nabywca z UE bez NIP-u (AUD-70): P_5A = prefiks (TKodyKrajowUE, Grecja
   // „EL”), P_5B = numer bez prefiksu. Numer spoza listy krajów UE — bez obu

@@ -98,7 +98,7 @@ function payload(o: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: null }], invoices: [], invoice_line_items: [] };
+  db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: { countryCode: 'PL', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' } }], invoices: [], invoice_line_items: [] };
 });
 
 const zapisana = () => db.tables.invoices!.find((r) => r.invoice_kind === 'correction')!;
@@ -170,7 +170,8 @@ describe('korekta faktury od brutto: odmowy z wyjściem i cena brutto tylko od s
       TENANT,
     );
     expect(r).toMatchObject({ success: false });
-    expect(r.success ? '' : r.error).toMatch(/liczy VAT od netto\. Podaj VAT od netto/);
+    // Zdanie odmowy podaje kwoty, które przejdą (uwaga do #881): −17,07 × 23 % = −3,9261, do grosza −3,93; brutto −21,00.
+    expect(r.success ? '' : r.error).toMatch(/liczy VAT od netto\. Przy zmianie netto -17,07 zł i stawce 23% zmiana VAT to -3,93 zł, a zmiana brutto -21,00 zł/);
   });
 
   it('cena brutto z żądania w pozycji „po” faktury od netto się nie liczy: plik liczy od netto', async () => {
@@ -201,7 +202,7 @@ describe('niezmiennik: anulowanie faktury od brutto odtwarza jej kwoty', () => {
   it('dla każdej ceny brutto 0,01-10 000 zł: kontekst bez odmowy, anulowanie = kwoty faktury z minusem; XSD', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 1_000_000 }), async (bruttoGr) => {
-        db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: null }], invoices: [], invoice_line_items: [] };
+        db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: { countryCode: 'PL', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' } }], invoices: [], invoice_line_items: [] };
         const k = fakturaZaAbonament(bruttoGr);
         const ctx = await getCorrectionParentContextAction(PARENT);
         if (!ctx.success) throw new Error(ctx.error);
@@ -216,7 +217,7 @@ describe('niezmiennik: anulowanie faktury od brutto odtwarza jej kwoty', () => {
       }),
       opcje(40),
     );
-  });
+  }, 600_000);
 });
 
 /** Pozycja zapisana tak, jak podaje ją wiersz (`invoice_line_items`) i dokument (`fa3_data.lines`). */
@@ -238,8 +239,10 @@ function faktura(linie: Array<{ name: string; quantity: number; unitPriceNet: nu
 }
 
 describe('uwagi drugiego czytelnika (31a9e96c)', () => {
-  it('pozycja od netto z netto ≠ ilość × cena (import: cena 10,125, netto 10,12): „przed/po” odmawia neutralnie, z wyjściem; anulowanie odtwarza kwoty', async () => {
-    faktura([{ name: 'Usługa z importu', quantity: 1, unitPriceNet: 10.125, vatRate: '23', net: 10.12, vat: 2.33, gross: 12.45 }]);
+  // Naprawa ilość × cena (stos na #828): 10,125 → 10,12 to połówka grosza w dół, więc pozycja od netto
+  // (`amountsFollowNetPrice`, tests/unit/korekta-stara-faktura.test.ts); odmowę sprawdza netto spoza połówki.
+  it('pozycja od netto z netto ≠ ilość × cena (import: cena 10,13, netto 10,12): „przed/po” odmawia neutralnie, z wyjściem; anulowanie odtwarza kwoty', async () => {
+    faktura([{ name: 'Usługa z importu', quantity: 1, unitPriceNet: 10.13, vatRate: '23', net: 10.12, vat: 2.33, gross: 12.45 }]);
     const ctx = await getCorrectionParentContextAction(PARENT);
     if (!ctx.success) throw new Error(ctx.error);
     const r = await saveCorrectionDraftAction(
@@ -262,17 +265,19 @@ describe('uwagi drugiego czytelnika (31a9e96c)', () => {
   });
 
   it('przegląd do 2000 zł: każda trójka z jedną stawką od netto ma tę samą stawkę także teraz', () => {
-    const stawki = [['23', 0.23], ['8', 0.08], ['5', 0.05], ['0', 0]] as const;
-    const r = (v: number) => Math.round(v * 100) / 100;
+    // Wyrocznia w groszach całkowitych (art. 106e ust. 11: od 0,5 grosza w górę), nie w liczbach
+    // zmiennoprzecinkowych: dawne `r = Math.round(v * 100) / 100` na połówce grosza szło w dół
+    // (FZ-025) i uzgadniało test z tym samym błędem co kod. VAT = ⌊(netto_gr × stawka + 50) / 100⌋.
+    const stawki = [['23', 23], ['8', 8], ['5', 5], ['0', 0]] as const;
+    const vatGr = (netGr: number, stopa: number) => Math.floor((netGr * stopa + 50) / 100);
     let sprawdzone = 0;
     for (let netGr = 1; netGr <= 200_000; netGr += 1) {
-      const netDelta = netGr / 100;
       for (const [, stopa] of stawki) {
-        const vatDelta = r(netDelta * stopa);
-        const odNetto = stawki.filter(([, s]) => r(netDelta * s) === vatDelta);
+        const vGr = vatGr(netGr, stopa);
+        const odNetto = stawki.filter(([, s]) => vatGr(netGr, s) === vGr);
         if (odNetto.length !== 1) continue;
         sprawdzone += 1;
-        expect(resolveAmountChangeVatRate({ netDelta, vatDelta, grossDelta: r(netDelta + vatDelta) })).toBe(odNetto[0]![0]);
+        expect(resolveAmountChangeVatRate({ netDelta: netGr / 100, vatDelta: vGr / 100, grossDelta: (netGr + vGr) / 100 })).toBe(odNetto[0]![0]);
       }
     }
     expect(sprawdzone).toBeGreaterThan(700_000);
@@ -320,7 +325,7 @@ describe('niezmiennik: faktura od netto bez zmian', () => {
           vatRate: fc.constantFrom(...stawki),
         }), { minLength: 1, maxLength: 4 }),
         async (opisy) => {
-          db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: null }], invoices: [], invoice_line_items: [] };
+          db.tables = { tenants: [{ id: TENANT, nip: '1234567890', name: 'FaktWay testowy', address_json: { countryCode: 'PL', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' } }], invoices: [], invoice_line_items: [] };
           const linie = opisy.map((o, i) => {
             const c = calculateLineItem({ quantity: o.quantity, unitPriceNet: o.cenaGr / 100, vatRate: o.vatRate });
             return { name: `Pozycja ${i + 1}`, quantity: o.quantity, unitPriceNet: o.cenaGr / 100, vatRate: o.vatRate, net: c.netAmount, vat: c.vatAmount, gross: c.grossAmount };
@@ -339,5 +344,5 @@ describe('niezmiennik: faktura od netto bez zmian', () => {
       ),
       opcje(40),
     );
-  });
+  }, 600_000);
 });

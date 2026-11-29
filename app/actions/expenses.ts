@@ -9,6 +9,7 @@ import { reviewExpense, type ExpenseReviewUpdates } from '@/lib/expenses/review'
 import { isUuid } from '@/lib/supabase/active-org';
 import { createClient } from '@/lib/supabase/server';
 import { requireUserAndActiveOrg } from '@/lib/supabase/auth-context';
+import { komunikatWejsciaAkcji } from '@/lib/supabase/komunikat-wejscia';
 
 /**
  * Sprawdź status OCR joba (do pollowania z UI). Logika i trzy wyniki
@@ -34,8 +35,13 @@ export async function reviewExpenseAction(
   let auth;
   try {
     auth = await requireUserAndActiveOrg();
-  } catch {
-    return { success: false as const, error: 'Brak autoryzacji' };
+  } catch (e) {
+    // Komunikat z wejścia akcji (np. tryb tylko do odczytu po końcu abonamentu z wyjściem
+    // Ustawienia > Abonament) trafia do klienta; inne błędy dostają ogólny tekst.
+    return {
+      success: false as const,
+      error: komunikatWejsciaAkcji(e),
+    };
   }
   const { supabase, user, tenantId } = auth;
 
@@ -50,8 +56,13 @@ export async function deleteExpenseAction(expenseId: string) {
   let auth;
   try {
     auth = await requireUserAndActiveOrg();
-  } catch {
-    return { success: false as const, error: 'Brak autoryzacji' };
+  } catch (e) {
+    // Komunikat z wejścia akcji (np. tryb tylko do odczytu po końcu abonamentu z wyjściem
+    // Ustawienia > Abonament) trafia do klienta; inne błędy dostają ogólny tekst.
+    return {
+      success: false as const,
+      error: komunikatWejsciaAkcji(e),
+    };
   }
   const { supabase, tenantId } = auth;
 
