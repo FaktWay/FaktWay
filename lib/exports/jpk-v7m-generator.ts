@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesConvertibleToPln, plnConversionRate } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -19,6 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -27,7 +28,7 @@ import {
   type JpkInvoice,
   type JpkInvoiceLine,
 } from './jpk-fa-generator';
-import { roundToCents, vatInPln } from '@/lib/xml/invoice-calculator';
+import { roundToCents } from '@/lib/xml/invoice-calculator';
 
 const JPK_V7M_NAMESPACE = 'http://crd.gov.pl/wzor/2025/12/19/14090/';
 const ETD_NAMESPACE = 'http://crd.gov.pl/xml/schematy/dziedzinowe/mf/2022/09/13/eD/DefinicjeTypy/';
@@ -401,7 +402,7 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  * raz. VAT pozycji jest ten z faktury, a nie przeliczany od nowa z netto.
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
-  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true });
+  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
   if (
     inv.invoiceType === 'correction' &&
     (inv.correctionCause === 'blad_rachunkowy' || inv.correctionCause === 'blad_w_dniu_sprzedazy') &&
@@ -409,13 +410,7 @@ function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
   ) {
     throw new JpkV7mCorrectionPeriodError(inv);
   }
-  const kurs = plnConversionRate(inv);
-  for (const row of rates) {
-    const { rate } = row;
-    // Krok 2.1, D56 punkt 5: waluta obca. Podstawa to netto stawki razy kurs, podatek to `P_14_xW`
-    // (podatek stawki w walucie razy kurs, art. 106e ust. 11). Ten sam rachunek co `vatInPln` w FA(3).
-    const net = kurs === null ? row.net : vatInPln(row.net, kurs);
-    const vat = kurs === null ? row.vat : vatInPln(row.vat, kurs);
+  for (const { rate, net, vat } of rates) {
     switch (rate) {
       case '23':
         b.net23 += net;
@@ -698,6 +693,10 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
+    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);

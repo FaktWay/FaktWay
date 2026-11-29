@@ -1,6 +1,6 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { assertAcceptedEnvironmentKnown } from '@/lib/dashboard/monthly-figures';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import {
   EXCEEDED,
   forecast,
@@ -41,7 +41,7 @@ import { roundToCents } from '@/lib/xml/invoice-calculator';
  *   aktywne; przyjęta faktura bez środowiska zatrzymuje kartę;
  * - WSZYSTKIE rodzaje: korekta to różnica (ujemna obniża), zaliczka liczy
  *   się w swojej dacie, z ROZ tylko reszta ponad przyjęte zaliczki;
- * - tylko złotówki (`assertOutgoingInvoicesInPln`), komplet stron.
+ * - złotówki albo waluta obca po kursie z faktury (`outgoingRowsToPln`), komplet stron.
  *
  * DATA: dzień zdarzenia według VAT (`vatLimitEventDate`) — data sprzedaży
  * (dostawy, wykonania usługi), gdy jest poprawną datą, a bez niej data
@@ -118,12 +118,15 @@ export interface VatLimitInvoiceRow {
   advance_invoice_ids: string[] | null;
   net_total: number | string | null;
   currency: string | null;
+  /** `fa3_data->exchangeRate` i `fa3_data->lines` (krok 2.1): kurs i pozycje do przeliczenia waluty obcej. */
+  fx_rate?: unknown;
+  fx_lines?: unknown;
 }
 
 const OUTGOING = 'outgoing' as const;
 
 const INVOICE_COLUMNS =
-  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, currency';
+  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, currency, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
 
 /**
  * Poziom karty ze sprzedaży i limitu w złotych: 100 tylko przy przekroczeniu
@@ -318,7 +321,7 @@ export async function getVatLimit(
   const environment = requireConfiguredKsefEnvironment();
 
   await assertAcceptedEnvironmentKnown(supabase, tenantId, plan.from, plan.toExclusive);
-  const [rows, startedOn] = await Promise.all([
+  const [fetched, startedOn] = await Promise.all([
     readCompletePages<VatLimitInvoiceRow>(VAT_LIMIT_READ_ERROR, (from, to) =>
       supabase
         .from('invoices')
@@ -333,8 +336,8 @@ export async function getVatLimit(
         .range(from, to)),
     readTenantBusinessStart(supabase, tenantId),
   ]);
-  // C-11: limit w złotych — faktura walutowa albo bez waluty zatrzymuje kartę.
-  assertOutgoingInvoicesInPln(rows);
+  // C-11 i krok 2.1 (D56): limit w złotych — waluta obca z kursem z faktury w złotych, bez kursu albo waluty odmowa.
+  const rows = outgoingRowsToPln(fetched);
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, rows);
 
   return buildVatLimitOverview(rows, settled, startedOn, plan.today, plan.annualLimit);

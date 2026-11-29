@@ -502,6 +502,58 @@
       "uwagi": null
     },
     {
+      "id": "RP-WAL-02",
+      "regula": "Faktura sprzedaży w walucie obcej wchodzi do raportów w złotych po kursie zapisanym przy fakturze (art. 31a ust. 1 i 2 ustawy o VAT): netto razy kurs, podatek każdej stawki razy kurs do grosza (P_14_xW, art. 106e ust. 11), brutto jako suma; bez kursu, pozycji albo przy zaliczce, rozliczeniu i korekcie w walucie raport odmawia.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 31a ust. 1 i 2, art. 106e ust. 11"
+        },
+        {
+          "akt": "decyzja wewnętrzna",
+          "przepis": "D56 pkt 1, 4 i 5 (docs/koordynacja/DECYZJE-2026-11-25.md)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "waluty",
+        "raporty.kpir",
+        "jpk.vat-fa",
+        "szacunki"
+      ],
+      "kod": [
+        "lib/exports/currency-guard.ts#foreignAmountsInPln",
+        "lib/exports/currency-guard.ts#outgoingRowToPln",
+        "lib/exports/jpk-fa-generator.ts#amountsOf"
+      ],
+      "testy": [
+        "tests/unit/raporty-po-kursie.test.ts > outgoingRowToPln: wiersz faktury sprzedaży w złotych po kursie z faktury",
+        "tests/unit/raporty-po-kursie.test.ts > JPK_V7M po kursie z faktury (summarizeJpkV7m)",
+        "tests/unit/raporty-po-kursie.test.ts > KPiR w Raportach po kursie z faktury (getKpirData)"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": null,
+      "interpretacja": "Raporty (KPiR w Raportach i w pliku Excel, Pulpit, analizy, JPK_V7M) biorą kurs zapisany przy fakturze (dzień obowiązku podatkowego w VAT), także jako kurs przychodu w KPiR; ewidencja przychodów w module Księgowość dalej liczy kursem NBP sprzed dnia przychodu (art. 11a ust. 1 ustawy o PIT).",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy kurs z faktury (art. 31a VAT) wystarcza jako kurs przychodu w KPiR, gdy dzień obowiązku podatkowego różni się od dnia przychodu (art. 11a ust. 1 PIT), oraz czy podział K_19 (netto razy kurs) i K_20 (P_14_xW) w JPK_V7M jest zgodny z jej praktyką (G29)?",
+        "przypadki": []
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-28",
+      "zrodlo_planu": "krok 2.1",
+      "stan": "dziala",
+      "uwagi": "Funkcja dla klientów za wyłącznikiem foreignCurrencyEnabled (domyślnie wyłączony); faktura w walucie powstaje tylko po jego włączeniu."
+    },
+    {
       "id": "RP-ODCZYT-01",
       "regula": "Sumy po wielu wierszach czyta się stronami do końca (PostgREST ucina wynik po 1000 wierszach); niepełny odczyt to błąd, nie mniejsza suma.",
       "podstawa": [

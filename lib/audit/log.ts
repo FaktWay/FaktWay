@@ -274,6 +274,8 @@ export type AuditAction =
   | 'billing.refund.reconciliation_required'
   | 'billing.trial.will_end'
   | 'billing.vat_invoice.queued'
+  | 'billing.refund_correction.queued'
+  | 'billing.refund_correction.blocked'
   // Plik dokumentu kosztu w portalu księgowej (krok 6.2): metadane niosą `accessId`
   // i rodzaj pliku (`photo` albo `xml`), bez treści dokumentu i bez ścieżki magazynu.
   | 'accountant.expense_file_viewed'

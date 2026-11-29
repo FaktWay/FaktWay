@@ -224,11 +224,11 @@ describe('JPK_V7M(3): faktura w walucie obcej (krok 2.1, D56)', () => {
     db.tables.invoices!.push(wEur('FV/6/11/2026', [pozycja()]), zFormularza('FV/7/11/2026', [pozycja()]));
     const [eur, pln] = (await dane()).issuedInvoices;
     expect(eur!.currency).toBe('EUR');
-    expect(eur!.exchangeRate).toEqual({ rate: 4.5005, tableNo: '214/A/NBP/2026', tableDate: '2026-11-04' });
+    expect(eur!.exchangeRate).toBe(4.5005);
     expect(pln!.exchangeRate).toBeUndefined();
   });
 
-  const odmowa = (numer: string) => new RegExp(`^${JPK_V7M_CURRENCY_REFUSAL_PREFIX} ${numer.replace(/\//g, '\\/')}`);
+  const odmowa = (numer: string) => new RegExp(`^${JPK_V7M_CURRENCY_REFUSAL_PREFIX} ${numer.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`);
 
   it('EUR bez kursu w dokumencie: odmowa z numerem i wyjściem, nie zgadywanie złotych', async () => {
     db.tables.invoices!.push(wEur('FV/8/11/2026', [pozycja()], null));
