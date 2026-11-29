@@ -1,0 +1,789 @@
+{
+  "wersja": 1,
+  "obszar": "kadry i płace",
+  "opis": "Rejestr przepisów żelaznego filtra: kadry i płace (zlecenie, dzieło, umowa o pracę, ZUS, PIT płatnika, PPK). Plan: docs/koordynacja/PLAN-KADRY-I-PLACE.md, krok K0. Wpisy BEZ liczb (I-4): wartości roku pójdą do rejestru parametrów ze źródłem i podpisem księgowej. Wszystkie wpisy spisane z pamięci agenta i czekają na potwierdzenie. Każda zmiana wymaga etykiety zgoda:wiedza-prawna i źródła w karcie PR.",
+  "przepisy": [
+    {
+      "id": "RP-KADRY-TYTUL-01",
+      "regula": "Tytuł ubezpieczenia zleceniobiorcy zależy od typu umowy i okoliczności: zbieg z etatem, status ucznia lub studenta w wieku z przepisu, emerytura lub renta, umowa z własnym pracodawcą. Brak danych do wyboru tytułu oznacza brak wyliczenia (I-3), nie tytuł domyślny.",
+      "podstawa": [
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 6, 8, 9 i 18 (zbieg tytułów, podstawa wymiaru składek)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Jak zbieg tytułów (etat, kilka zleceń, własny pracodawca) wyznacza kod tytułu i podstawę składek; które okoliczności zwalniają ze składek.",
+        "przypadki": [
+          "Z1",
+          "Z2",
+          "Z3",
+          "Z4",
+          "Z7"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§3, §4 I-3",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-KOSZTY-01",
+      "regula": "Koszty uzyskania przychodu ze zlecenia i dzieła: zwykłe albo podwyższone przy prawach autorskich; przy zleceniu koszty zwykłe liczy się od podstawy po odliczeniu składek pracownika. Wybór kosztów wynika z oświadczenia osoby, nie z domysłu programu.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 22 ust. 9 (koszty autorskie), art. 13 pkt 8 i art. 10 ust. 1 pkt 2 (kwalifikacja przychodu)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Wysokość i sposób liczenia kosztów (zwykłe i autorskie), kolejność odliczeń od podstawy zaliczki.",
+        "przypadki": [
+          "Z5",
+          "Z6"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-4, §9",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-PRZYCHOD-DATA-01",
+      "regula": "Przychód ze zlecenia i dzieła przypada na dzień wypłaty albo postawienia do dyspozycji; od tej daty zależy rok parametrów i termin zaliczki (I-2, I-5).",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 11 ust. 1 i 2, art. 14 ust. 1"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy wypłata w styczniu za grudzień liczy się na parametrach nowego roku w podatku i w składkach (składki mogą mieć inną regułę niż PIT).",
+        "przypadki": [
+          "Z8"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-2, I-5",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-ZALICZKA-01",
+      "regula": "Płatnik pobiera zaliczkę na PIT od wypłat dla zleceniobiorcy i pracownika według skali albo stawki dla danego tytułu; ulga i kwota zmniejszająca zależą od oświadczenia (PIT-2). Brak oświadczenia oznacza brak kwoty, nie domyślną ulgę (I-9).",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 31, 32, 38, 41 i 42 (zaliczki płatnika)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Reguły obliczania zaliczki płatnika przy zleceniu, dziele i etacie, zaokrąglenia na każdym kroku.",
+        "przypadki": [
+          "Z1",
+          "Z5",
+          "P1",
+          "P8"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-1, I-9",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-ZDROWOTNA-01",
+      "regula": "Składka zdrowotna zleceniobiorcy i pracownika liczona od podstawy z przepisów o świadczeniach opieki zdrowotnej, z odliczeniem tej części, która nie obciąża dochodu, jak wynika z ustawy o PIT; podstawa zależy od tytułu.",
+      "podstawa": [
+        {
+          "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
+          "przepis": "art. 79 i 81"
+        },
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 27b (część składki odliczana, o ile dotyczy)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy w 2026 r. składka zdrowotna od zlecenia i etatu jest w całości z wynagrodzenia pracownika, czy część podlega odliczeniu; sposób zaokrąglenia.",
+        "przypadki": [
+          "Z1",
+          "Z2",
+          "P1"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-1",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-PLACA-MIN-01",
+      "regula": "Płaca minimalna za pracę i minimalna stawka godzinowa dla zleceń są ogłaszane na rok; program porównuje wynagrodzenie z wartością z rejestru parametrów i ostrzega, gdy jest niższe (nie blokuje wypłaty, I-15).",
+      "podstawa": [
+        {
+          "akt": "ustawa o minimalnym wynagrodzeniu za pracę",
+          "przepis": "art. 2 i art. 8a (stawka godzinowa dla zleceń)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Które zlecenia podlegają minimalnej stawce godzinowej i jak liczyć przy rozliczeniu godzinowym lub ryczałtowym.",
+        "przypadki": [
+          "Z10",
+          "P2"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-4, §9 Z10",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-LIMIT-PODSTAWY-01",
+      "regula": "Roczny limit podstawy składek emerytalnej i rentowych: po przekroczeniu składki te przestają być naliczane do końca roku; limit liczony narastająco po wszystkich wypłatach osoby u płatnika i u innych płatników (oświadczenie).",
+      "podstawa": [
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 19 ust. 1"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Sposób liczenia narastająco przy zleceniu, etacie i kilku płatnikach; skutek dla składki zdrowotnej i PPK.",
+        "przypadki": [
+          "Z9",
+          "P4",
+          "PPK5"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-4, §9 Z9",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-DRA-RCA-01",
+      "regula": "Składki za okres rozlicza się dokumentami ZUS DRA i RCA przekazywanymi w e-Płatniku (plik KEDU); suma składek na DRA równa sumie po rachunkach i listach płac okresu co do grosza (I-7), a rozbieżność blokuje generowanie z komunikatem.",
+      "podstawa": [
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 47 i 47a (dokumenty rozliczeniowe, termin)"
+        },
+        {
+          "akt": "rozporządzenie w sprawie zgłoszeń do ubezpieczeń i rozliczeń składek",
+          "przepis": "przepisy o dokumentach rozliczeniowych oraz dokumentacja KEDU"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Kody tytułu, typy dokumentów, korekty (DRA i RCA korygujące) i termin przekazania zależny od rodzaju płatnika.",
+        "przypadki": [
+          "ZR3"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-6, I-7",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-PIT-ROCZNE-01",
+      "regula": "Roczne dokumenty płatnika: PIT-4R (informacja o zaliczkach) i PIT-11 (dla osoby) z sumami zgodnymi z wypłatami roku (I-8); korekta jako nowy dokument z odwołaniem do pierwotnego.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 42 ust. 2 (terminy i zakres informacji)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Pola PIT-11 dla zlecenia, dzieła i etatu oraz sposób ujęcia korekt i wypłat z przełomu roku.",
+        "przypadki": [
+          "ZR1",
+          "ZR2"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-8",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-ULGA-01",
+      "regula": "Ulga i kwota zmniejszająca zaliczkę, zwolnienia z zaliczki (na przykład dla osób do wieku z przepisu) stosuje się tylko na podstawie oświadczenia osoby, ze śledzeniem limitu w roku; brak oświadczenia oznacza brak ulgi.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku dochodowym od osób fizycznych",
+          "przepis": "art. 21 ust. 1 pkt 148, art. 32 i 34"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Aktualne zwolnienia z zaliczki i ulgi dla młodych i rodzin w roku wypłaty, warunki i oświadczenia.",
+        "przypadki": [
+          "P9"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-9, §9 P9",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-CHOROBA-01",
+      "regula": "Wynagrodzenie chorobowe i zasiłek chorobowy: okresy, podstawa i procent z przepisów o świadczeniach z ubezpieczenia chorobowego. Dane o zdrowiu wymagają odpowiedzi prawnika na pytanie 11, więc do tego czasu moduł przyjmuje wyłącznie kwoty wpisane wprost przez klienta.",
+      "podstawa": [
+        {
+          "akt": "ustawa o świadczeniach pieniężnych z ubezpieczenia społecznego w razie choroby i macierzyństwa",
+          "przepis": "art. 92 (wynagrodzenie chorobowe), przepisy o zasiłku chorobowym"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "prawnik",
+        "pytanie": "Pytanie 11 (dane o zdrowiu, odpowiedzialność, umowa powierzenia) oraz zasady liczenia podstawy i okresów u księgowej.",
+        "przypadki": [
+          "P5",
+          "P6"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§5 etap B pkt 3, §8",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-POTRACENIA-01",
+      "regula": "Potrącenia z wynagrodzenia (alimenty, egzekucja, zaliczki, kary): kolejność i limity z Kodeksu pracy i Kodeksu postępowania cywilnego; część wolna od potrąceń zależy od płacy minimalnej.",
+      "podstawa": [
+        {
+          "akt": "Kodeks pracy",
+          "przepis": "art. 87, 871 i 881"
+        },
+        {
+          "akt": "Kodeks postępowania cywilnego",
+          "przepis": "art. 833 (zakres wolny od egzekucji)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Kolejność i limity przy zbiegu potrąceń oraz wpływ zaliczki i składek na kwotę podlegającą potrąceniu.",
+        "przypadki": [
+          "P7"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§5 etap B pkt 4",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-PPK-01",
+      "regula": "Pracownicze plany kapitałowe: zasady uczestnictwa i rezygnacji, wpłaty pracodawcy i pracownika, termin przelewu do instytucji finansowej, wpływ na podstawę zaliczki. Wybór instytucji i umowa to sprawa klienta; FaktWay liczy i przypomina.",
+      "podstawa": [
+        {
+          "akt": "ustawa o pracowniczych planach kapitałowych",
+          "przepis": "art. 15, 26, 27 i 29 (wpłaty, terminy, rezygnacja)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Stopy wpłat, obniżenie przy niskiej płacy, limit podstawy, termin przelewu i opodatkowanie wpłaty pracodawcy.",
+        "przypadki": [
+          "PPK1",
+          "PPK2",
+          "PPK3",
+          "PPK4",
+          "PPK5"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§5 etap C",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-ZGLOSZENIA-01",
+      "regula": "Zgłoszenia do ubezpieczeń (ZUA, ZWUA, ZCNA) w terminie z ustawy, generowane jako pliki do wczytania w e-Płatniku; program nie wysyła ich za klienta.",
+      "podstawa": [
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 36 (zgłoszenia i terminy)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Terminy, kody tytułu i sytuacje wymagające wyrejestrowania lub zmiany danych.",
+        "przypadki": [
+          "Z2",
+          "P10"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§5 etap B pkt 5",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-PRZECHOWYWANIE-01",
+      "regula": "Dokumentacja płacowa i pracownicza podlega przechowywaniu przez okres z przepisów; po upływie okresu dane osobowe usuwa się. Dane osobowe (PESEL, adres, rachunek, zdrowie) są szyfrowane i nie trafiają do logów (I-11).",
+      "podstawa": [
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 125a (dokumentacja płacowa)"
+        },
+        {
+          "akt": "Kodeks pracy",
+          "przepis": "art. 94 pkt 9b (akta osobowe)"
+        },
+        {
+          "akt": "rozporządzenie (UE) 2016/679",
+          "przepis": "art. 5 i 32 (minimalizacja i bezpieczeństwo danych)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "prawnik",
+        "pytanie": "Okresy przechowywania dla zleceniobiorców i pracowników, moment liczenia okresu i usuwanie po wyjściu klienta z programu.",
+        "przypadki": [
+          "Z1",
+          "P1"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-11",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-TERMINY-01",
+      "regula": "Terminy zaliczki PIT, DRA, PIT-4R, PIT-11, zgłoszeń i przelewu PPK liczy się z kalendarza z dniami wolnymi w strefie Europe/Warsaw; termin przypadający na dzień wolny przesuwa się według reguły dla danego zobowiązania (I-16).",
+      "podstawa": [
+        {
+          "akt": "Ordynacja podatkowa",
+          "przepis": "art. 12 § 5 (przesunięcie terminu)"
+        },
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 47 (termin DRA i RCA)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy przesunięcie na dzień roboczy dotyczy każdego z terminów (składki ZUS, PPK, zaliczki, dokumenty roczne).",
+        "przypadki": [
+          "Z8"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-16",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    },
+    {
+      "id": "RP-KADRY-ZAOKR-01",
+      "regula": "Reguły zaokrągleń są osobne dla podstawy, składki i zaliczki; kwoty liczone w groszach (I-1), każda reguła ma test na granicy zaokrąglenia.",
+      "podstawa": [
+        {
+          "akt": "Ordynacja podatkowa",
+          "przepis": "art. 63 § 1 (zaokrąglanie w podatkach)"
+        },
+        {
+          "akt": "ustawa o systemie ubezpieczeń społecznych",
+          "przepis": "art. 22 (zaokrąglanie składek)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kadry.modul"
+      ],
+      "kod": [],
+      "testy": [],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": {
+        "poziom": 3,
+        "opis": "z pamięci agenta, do potwierdzenia: tekst aktu w ISAP i niezależne policzenie przez księgową kadrową",
+        "sprawdzono": "2026-11-29"
+      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Dla każdego składnika: w którym momencie i w którą stronę zaokrąglać oraz czy na poziomie osoby czy płatnika.",
+        "przypadki": [
+          "Z1",
+          "Z5",
+          "P1"
+        ]
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "§4 I-1",
+      "stan": "poza-v1",
+      "uwagi": "Decyzja agenta zamiast księgowej: wpis spisany z pamięci, bez liczb (I-4); wartości roku trafią do rejestru parametrów w K3. Do potwierdzenia przed włączeniem u klientów."
+    }
+  ]
+}

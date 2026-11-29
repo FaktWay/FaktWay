@@ -238,7 +238,8 @@ korektą; ZR2 PIT-4R z wieloma osobami i tytułami; ZR3 DRA korygująca.
 
 | Data | Krok | PR | Stan | Uwagi |
 |---|---|---|---|---|
-| 28.11.2026 | plan 9.1 | (ten PR) | do scalenia | sam dokument, R0; K0 dopiero po zgodzie z sekcji 8 |
+| 28.11.2026 | plan 9.1 | #1000 | scalone | sam dokument, R0; K0 dopiero po zgodzie z sekcji 8 |
+| 29.11.2026 | K0 | (PR z gałęzi `claude/kadry-k0`) | do scalenia | rejestr `filtr/przepisy/kadry.json` (17 wpisów bez liczb, pewność średnia i niska, stan poza-v1, nic nie podpisane), obszar mapy `kadry.modul` (R1, `lib/kadry/**`), pusty arkusz `ZLOTE-PRZYPADKI-KADRY.md` (28 przypadków), test `tests/kadry/rejestr-kadry.test.ts`. Decyzja agenta zamiast księgowej: przepisy z pamięci, do potwierdzenia. Rozpoznanie w sekcji 12. Następny krok: K1 |
 
 ## 11. Źródła (do rejestru)
 
@@ -248,3 +249,11 @@ ubezpieczeń społecznych, o świadczeniach z ubezpieczenia społecznego, o PIT
 (zaliczki, koszty, ulgi, PIT-11, PIT-4R), o PPK, Kodeksu pracy i
 rozporządzeń wykonawczych, tabel ZUS i obwieszczeń o płacy minimalnej oraz
 schematów XSD PIT-11, PIT-4R i dokumentacji KEDU.
+
+## 12. Rozpoznanie K0 (29.11.2026, z kodu na `main`)
+
+- Rejestr parametrów roku (`lib/ksiegowosc/parametry/`): sekcje mają pole `sprawdzila` (księgowa, D7) i kontrolę braków w `index.ts`; typy są dla przedsiębiorcy (ryczałt, ZUS właściciela). Parametry płacowe wymagają osobnego pliku i sekcji w K3, bez mieszania z parametrami właściciela. W K0 nie dodano żadnej liczby.
+- Wyłącznik `lib/ksiegowosc/wylacznik.ts`: typ `ObszarModulu` i tablica `BLOKADY` dotyczą wyłącznie księgowości, flaga firmy to `tenant_feature_flags.ksiegowosc_enabled`. Obszaru `kadry` tam nie ma: decyzja do K1 (osobny obszar z osobną flagą firmy, żeby włączenie księgowości nie włączało płac; domyślnie wyłączony, fail-closed).
+- Silniki składek przedsiębiorcy (`lib/ksiegowosc/ryczalt.ts`, `lib/ksiegowosc/zus.ts`) liczą składki właściciela. Pracownik i zleceniobiorca mają inne zasady (tytuł, zbieg, koszty, limit podstawy), więc silnik kadr powstaje od zera w K3 z drugą implementacją (I-12); wspólne tylko zaokrąglenie do groszy i odczyt parametrów.
+- Reuse potwierdzony istnieniem plików: `lib/accounting/read-complete-pages.ts`, `lib/format/warsaw-date.ts`, `lib/audit/log.ts`. Generatorów XML e-Deklaracji (PIT-4R, PIT-11) i KEDU w repo jeszcze nie ma: do K5 i K6.
+- Mapa ryzyka: `lib/kadry/**` jako R1 (obszar `kadry.modul`); ścieżki ekranów i akcji dopisze K1 razem z kodem (martwy wzorzec jest błędem testu mapy).
