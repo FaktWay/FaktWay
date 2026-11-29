@@ -78,6 +78,16 @@ export type GlobalFlag =
    */
   | 'retentionEndOfYearEnabled'
   /**
+   * WŁĄCZNIK usuwania po terminie faktur wysłanych do KSeF (O3, D42, migracja 00240). Brak
+   * wiersza, `false`, błąd odczytu albo wyłączony `retentionEndOfYearEnabled` (D40) = job retencji ich nie usuwa. Odczyt: `lib/jobs/runners/retention-delete.ts`.
+   */
+  | 'retentionKsefInvoicesEnabled'
+  /**
+   * WŁĄCZNIK usuwania po 10 latach od końca roku wystawienia not, proform, ofert i potwierdzeń
+   * salda (O3, D60, migracja 00240). Sprawdzany w bazie, w `retention_delete_outside_ksef_documents`.
+   */
+  | 'retentionOutsideKsefDocsEnabled'
+  /**
    * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
    * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
    */

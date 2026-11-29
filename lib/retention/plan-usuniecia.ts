@@ -48,9 +48,20 @@ export interface PlanUsuniecia {
 /** Statusy, w których strażnik cyklu KSeF (00132) nie da usunąć faktury. */
 const W_WYSYLCE = new Set(['queued', 'offline_queued', 'sending']);
 
-/** Ten sam warunek co gałąź DELETE w `guard_invoice_pending_content` (00132): wiersza nie usunie żadna rola. */
-export function blokadaKsef(f: { ksef_status?: unknown; submitted_to_ksef_at?: unknown; offline_idempotency_key?: unknown }): boolean {
-  return W_WYSYLCE.has(String(f.ksef_status)) || f.submitted_to_ksef_at != null || f.offline_idempotency_key != null;
+/**
+ * Ten sam warunek co gałąź DELETE w `guard_invoice_pending_content` (00132, po 00240).
+ * Bez `usuwajWyslane` (wyłącznik `retentionKsefInvoicesEnabled` wyłączony) wiersza nie
+ * usunie żadna rola, gdy faktura była wysłana do KSeF, ma klucz trybu offline albo jest
+ * w trakcie wysyłki. Z `usuwajWyslane` (O3, D42) po terminie `scheduled_deletion_at`
+ * service_role usuwa także fakturę ze śladem wysyłki; zostaje blokada kolejki,
+ * kolejki offline i wysyłki.
+ */
+export function blokadaKsef(
+  f: { ksef_status?: unknown; submitted_to_ksef_at?: unknown; offline_idempotency_key?: unknown },
+  usuwajWyslane = false,
+): boolean {
+  if (W_WYSYLCE.has(String(f.ksef_status))) return true;
+  return !usuwajWyslane && (f.submitted_to_ksef_at != null || f.offline_idempotency_key != null);
 }
 
 export function planUsuniecia(w: {

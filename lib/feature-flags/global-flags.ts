@@ -42,6 +42,8 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'ksefBatchSessionEnabled',
   'kadryEnabled',
   'retentionEndOfYearEnabled',
+  'retentionKsefInvoicesEnabled',
+  'retentionOutsideKsefDocsEnabled',
   'readOnlyAfterCancelEnabled',
 ] as const;
 
