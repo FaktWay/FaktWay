@@ -46,6 +46,12 @@ export type GlobalFlag =
    */
   | 'outsideKsefImportEnabled'
   /**
+   * WŁĄCZNIK sprawdzania numeru VAT-UE w VIES w formularzu faktury (krok 2.3, PR3a; treść
+   * komunikatów o WDT: decyzja agenta zamiast księgowej). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/validation/vies-wylacznik.ts`.
+   */
+  | 'viesFormEnabled'
+  /**
    * WŁĄCZNIK faktury w walucie obcej (krok 2.1, część 3, D56). Bez migracji: brak wiersza,
    * `false` albo błąd odczytu = wyłączone. Odczyt: `lib/invoices/waluty-wylacznik.ts`.
    */

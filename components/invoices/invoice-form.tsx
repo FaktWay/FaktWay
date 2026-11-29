@@ -79,6 +79,7 @@ export function InvoiceForm({
   restoredDraft = null,
   grossPricesAvailable = false,
   foreignCurrencyAvailable = false,
+  viesCheckAvailable = false,
 }: {
   /**
    * Firma, dla której strona wyrenderowała formularz (UX-01). Zapis odsyła ją
@@ -158,6 +159,8 @@ export function InvoiceForm({
    * odmawia waluty innej niż złote, a zapis na serwerze sprawdza wyłącznik sam.
    */
   foreignCurrencyAvailable?: boolean;
+  /** Krok 2.3, PR3a: wyłącznik `viesFormEnabled` (`viesFormularzaDostepny()` na serwerze strony; domyślnie wyłączony). */
+  viesCheckAvailable?: boolean;
 }) {
   const newLine: InvoiceFormValues['lines'][number] = vatExempt
     ? { ...defaultLine, vatRate: 'zw' }
@@ -613,6 +616,7 @@ export function InvoiceForm({
               buyerVatStatus={buyerVatStatus}
               setBuyerVatStatus={setBuyerVatStatus}
               wyslanoRaz={wyslanoRaz}
+              viesCheckAvailable={viesCheckAvailable}
             />
 
             {/* PŁATNOŚĆ (Finora: „Bill To:”) — termin jest w nagłówku, jak „Date Due”. */}
