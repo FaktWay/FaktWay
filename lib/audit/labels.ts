@@ -199,6 +199,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'kadry.lista_plac_zatwierdzona': 'Zatwierdzono listę płac',
   'kadry.lista_plac_pozycja_zapisana': 'Zapisano pozycję listy płac',
   'kadry.potracenie_zapisane': 'Zapisano potrącenie z wynagrodzenia',
+  'kadry.ppk_deklaracja_zapisana': 'Zapisano deklarację PPK pracownika',
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',

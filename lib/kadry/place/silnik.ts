@@ -41,6 +41,7 @@ function daneSaPoprawne(w: WejsciePlacy): boolean {
   if (w.umowaDo !== null && !czyDzien(w.umowaDo)) return false;
   if (w.dataWyplaty < pierwszyDzienOkresu(w.okres)) return false;
   if (w.stopaWypadkowaPb !== null && !calkowita(w.stopaWypadkowaPb)) return false;
+  if (w.przychodZPpkPracodawcyGr !== undefined && !calkowita(w.przychodZPpkPracodawcyGr)) return false;
   return w.potracenia.every((p) => calkowita(p.kwotaGr) && p.kwotaGr > 0);
 }
 
@@ -98,7 +99,9 @@ export function policzPozycje(
   const kosztyGr = p('podatek', w.koszty === 'podwyzszone' ? 'kosztyPracowniczePodwyzszone' : 'kosztyPracowniczeZwykle');
 
   // 4. Podstawa zaliczki i zaliczka.
-  const podstawaZaliczkiGr = doZlotych(Math.max(0, podstawaZdrowotnejGr - kosztyGr));
+  // Wpłata PPK pracodawcy jest przychodem pracownika (K12): podstawa zaliczki rośnie, składki i zdrowotna bez zmian.
+  const przychodZPpkGr = w.przychodZPpkPracodawcyGr ?? 0;
+  const podstawaZaliczkiGr = doZlotych(Math.max(0, podstawaZdrowotnejGr + przychodZPpkGr - kosztyGr));
   let zaliczkaGr = 0;
   let zwolnionyZPitGr = 0;
   if (w.ulgaDlaMlodych) {

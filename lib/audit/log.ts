@@ -366,6 +366,8 @@ export type AuditAction =
   | 'kadry.lista_plac_zatwierdzona'
   | 'kadry.lista_plac_pozycja_zapisana'
   | 'kadry.potracenie_zapisane'
+  // Deklaracja PPK pracownika (00305, K12): zapisuje wyzwalacz bazy; operacja i nazwy pól, bez wartości.
+  | 'kadry.ppk_deklaracja_zapisana'
   // Ewidencja przychodów (00167, K3): wpis ręczny dodany albo usunięty (cała
   // treść wpisu) i pobrany plik JPK_EWP (okres i sumy, bez danych osoby).
   | 'ledger_entry.created'
