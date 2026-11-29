@@ -174,3 +174,35 @@ describe('I-9: fail-closed na parametrach', () => {
     if (!w.ok) expect(w.odmowa.powod).toBe('parametry_kadr_niepotwierdzone');
   });
 });
+
+describe('roczny limit podstawy i korekty między miesiącami', () => {
+  it('osoba przy rocznym limicie podstawy (emerytalna i rentowa ograniczone): odmowa limit_podstawy, nie zawyżone składki płatnika', () => {
+    const przy = zatwierdzony(A, { dotychczas: { podstawaLimituSpolecznychGr: 28_260_000 - 100_000, kosztyAutorskieGr: 0, podstawaZaliczkiGr: 0, przychodZwolnionyGr: 0 } });
+    expect(przy.wynik.podstawaSpolecznaGr).toBe(500_000);
+    expect(przy.wynik.emerytalnaGr).toBeLessThan(48_800 / 2);
+    const w = przygotujDeklaracje(wejscieDra([przy, zatwierdzony(B)]), ZUS_PODPISANY, KADRY_PODPISANE);
+    expect(w.ok).toBe(false);
+    if (!w.ok) {
+      expect(w.odmowa.powod).toBe('limit_podstawy');
+      expect(w.odmowa.komunikat).toMatch(/Deklaracja DRA/);
+      expect(w.odmowa.operator.length).toBeGreaterThan(10);
+    }
+  });
+
+  it.each([
+    ['korekta w czerwcu poprawia rachunek z maja', '2026-06', '2026-05-10', '2026-06-10'],
+    ['korekta w lipcu poprawia rachunek z czerwca', '2026-06', '2026-06-10', '2026-07-10'],
+  ])('%s: odmowa korekta_inny_miesiac', (_nazwa, okres, dataPierwotnego, dataKorekty) => {
+    const pierwotny = zatwierdzony(A, { dataWyplaty: dataPierwotnego });
+    const korekta = zatwierdzony(A, { dataWyplaty: dataKorekty }, { korygujeId: pierwotny.rachunekId });
+    const w = przygotujDeklaracje(wejscieDra([pierwotny, korekta], { okres }), ZUS_PODPISANY, KADRY_PODPISANE);
+    expect(w.ok).toBe(false);
+    if (!w.ok) expect(w.odmowa.powod).toBe('korekta_inny_miesiac');
+  });
+
+  it('korekta w tym samym miesiącu nadal zastępuje pierwotny rachunek', () => {
+    const pierwotny = zatwierdzony(A, { dataWyplaty: '2026-06-05' });
+    const korekta = zatwierdzony(A, { dataWyplaty: '2026-06-25', przychodGr: 400_000 }, { korygujeId: pierwotny.rachunekId });
+    expect(ok([pierwotny, korekta]).rca[0].podstawaSpolecznaGr).toBe(400_000);
+  });
+});

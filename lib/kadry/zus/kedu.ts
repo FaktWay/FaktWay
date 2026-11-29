@@ -1,6 +1,6 @@
 import { walidujPesel } from '@/lib/kadry/dane-osobowe';
 import { odmowaZus, type Deklaracja, type OdmowaZus } from './deklaracja';
-import { NAGLOWEK_XML, brakujacySchematZus, type ParametryZus } from './parametry';
+import { DLUGOSC_NIP, NAGLOWEK_XML, brakujacySchematZus, type ParametryZus } from './parametry';
 
 /**
  * Plik RCA i DRA dla e-Płatnika (plan kadr i płac, K5). UWAGA: schematu XSD ZUS
@@ -48,7 +48,7 @@ export function zbudujKedu(
 ): WynikKedu {
   const brak = brakujacySchematZus(zus);
   if (brak) return { ok: false, odmowa: odmowaZus(brak === 'brak_schematu' ? 'brak_schematu' : 'niesprawdzony_schemat') };
-  if (!platnik.nip || !/^\d+$/.test(platnik.nip) || !platnik.nazwa.trim()) return { ok: false, odmowa: odmowaZus('dane_platnika') };
+  if (!platnik.nip || !/^\d+$/.test(platnik.nip) || platnik.nip.length !== DLUGOSC_NIP || !platnik.nazwa.trim()) return { ok: false, odmowa: odmowaZus('dane_platnika') };
 
   const osoby: string[] = [];
   let numer = 1;

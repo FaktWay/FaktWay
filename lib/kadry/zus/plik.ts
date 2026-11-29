@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { KeysetPageError, readAllById } from '@/lib/pagination/keyset';
 import { PARAMETRY_KADR, type ParametryKadr } from '@/lib/kadry/parametry';
 import { KadryOdmowaError, odczytajDaneOsoby } from '@/lib/kadry/osoby';
 import type { Rachunek, TytulZlecenia, TypUmowy } from '@/lib/kadry/rachunek/typy';
@@ -16,7 +17,7 @@ import {
   type RodzajDeklaracji,
 } from './deklaracja';
 import { zbudujKedu, type DaneUbezpieczonego } from './kedu';
-import { LIMIT_RACHUNKOW_ROKU, PARAMETRY_ZUS, type ParametryZus } from './parametry';
+import { LIMIT_RACHUNKOW_ROKU, PARAMETRY_ZUS, STRONA_RACHUNKOW, type ParametryZus } from './parametry';
 
 /**
  * Warstwa bazy dla pliku RCA i DRA (plan kadr i płac, K5): czyta zatwierdzone
@@ -92,15 +93,28 @@ export async function przygotujPlikZus(
   if (!czyOkres(wejscie.okres)) throw blad('zle_dane_wejscia');
   const rok = rokOkresu(wejscie.okres);
 
-  const { data, error } = await klient
-    .from('kadry_rachunki')
-    .select('id, osoba_id, koryguje_id, data_przychodu, wejscie, wynik')
-    .eq('tenant_id', kontekst.tenantId)
-    .eq('status', 'zatwierdzony')
-    .eq('rok', rok)
-    .limit(LIMIT_RACHUNKOW_ROKU + 1);
-  if (error) throw blad('blad_bazy');
-  const wiersze = (data ?? []) as WierszRachunku[];
+  // PostgREST ucina odpowiedź do 1000 wierszy bez błędu, więc rok czytamy stronami
+  // po `id` (lib/pagination/keyset.ts); przekroczenie limitu to odmowa, nie ucięcie.
+  let wiersze: WierszRachunku[];
+  try {
+    wiersze = await readAllById<WierszRachunku>(
+      'kadry_rachunki (ZUS)',
+      (po, limit) => {
+        let q = klient
+          .from('kadry_rachunki')
+          .select('id, osoba_id, koryguje_id, data_przychodu, wejscie, wynik')
+          .eq('tenant_id', kontekst.tenantId)
+          .eq('status', 'zatwierdzony')
+          .eq('rok', rok);
+        if (po) q = q.gt('id', po);
+        return q.order('id', { ascending: true }).limit(limit);
+      },
+      { pageSize: STRONA_RACHUNKOW, maxPages: Math.ceil(LIMIT_RACHUNKOW_ROKU / STRONA_RACHUNKOW) },
+    );
+  } catch (e) {
+    if (e instanceof KeysetPageError && e.reason.startsWith('ponad')) throw blad('za_duzo_rachunkow');
+    throw blad('blad_bazy');
+  }
   if (wiersze.length > LIMIT_RACHUNKOW_ROKU) throw blad('za_duzo_rachunkow');
 
   const rachunki: RachunekZatwierdzony[] = wiersze.map((w) => ({

@@ -38,6 +38,12 @@ export const NAGLOWEK_XML = '<?xml version="1.0" encoding="UTF-8"?>';
 /** Ile zatwierdzonych rachunków roku wczytuje jedno generowanie; powyżej: odmowa, nie ucięcie. */
 export const LIMIT_RACHUNKOW_ROKU = 5_000;
 
+/** Rozmiar strony odczytu rachunków roku (połowa limitu odpowiedzi PostgREST). */
+export const STRONA_RACHUNKOW = 500;
+
+/** Długość NIP płatnika w pliku: dziesięć cyfr, bez myślników i prefiksu kraju. */
+export const DLUGOSC_NIP = 10;
+
 const PRZYPIS = { odczyt: '2026-11-29' } as const;
 const SUS_PLATNIK = 'ustawa o systemie ubezpieczeń społecznych, art. 22 ust. 1 i art. 18 (stopy po stronie płatnika); z pamięci, do potwierdzenia';
 const SUS_WYPADKOWA = 'ustawa o systemie ubezpieczeń społecznych, art. 28; z pamięci, do potwierdzenia';

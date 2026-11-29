@@ -11,13 +11,15 @@ import { brakujaceSkladkiZus, type ParametryZus } from './parametry';
  * - Składki ubezpieczonego i zdrowotna to kwoty z rachunków K3 (potrącone
  *   przy wypłacie); składki płatnika liczone od sumy podstawy osoby w miesiącu
  *   stopami z rejestru, każda zaokrąglona do grosza (od połowy w górę).
+ * - Korekta z datą w innym miesiącu niż pierwotny rachunek: odmowa. Rachunek z
+ *   emerytalną lub rentową ograniczoną rocznym limitem podstawy (K3): odmowa.
  * - Miesiąc składkowy = miesiąc przychodu rachunku. Rachunek korygujący
  *   zastępuje pierwotny (I-6): pierwotny nie wchodzi do sum.
  * - Zakres: tylko zlecenie z jedynym tytułem. Rachunek bez składek (dzieło,
  *   uczeń lub student) jest pominięty jawnie; inny tytuł ze składkami to
  *   odmowa (I-3, I-9): kodu tytułu nie zgadujemy.
- * - Suma kontrolna (I-7): DRA liczona dwiema drogami (po rachunkach i po RCA)
- *   i porównana; rachunek, w którym netto nie zgadza się ze składnikami, blokuje.
+ * - Suma kontrolna (I-7): część ubezpieczonych liczona dwiema drogami (po rachunkach
+ *   i po RCA) i porównana, składki płatnika tylko z RCA (jedna droga); rachunek, w którym netto nie zgadza się ze składnikami, blokuje.
  * Teksty bez cyfr i bez porad (D8, I-15).
  */
 
@@ -38,6 +40,8 @@ export type PowodOdmowyZus =
   | 'niesprawdzony_schemat'
   | 'brak_pesel'
   | 'za_duzo_rachunkow'
+  | 'limit_podstawy'
+  | 'korekta_inny_miesiac'
   | 'dane_platnika'
   | 'blad_bazy'
   | 'brak_klucza';
@@ -172,8 +176,16 @@ const TEKSTY: Record<PowodOdmowyZus, { komunikat: string; operator: string }> = 
     komunikat: `${DOKUMENT} nie powstała: w tym roku jest zbyt wiele rachunków do jednoczesnego przetworzenia. Napisz do wsparcia FaktWay.`,
     operator: 'LIMIT_RACHUNKOW_ROKU w lib/kadry/zus/parametry.ts; zapytanie po miesiącu zamiast po roku.',
   },
+  limit_podstawy: {
+    komunikat: `${DOKUMENT} nie powstała: u jednego ze zleceniobiorców składki emerytalna i rentowa zostały ograniczone rocznym limitem podstawy, a plik jeszcze tego nie obsługuje. Wpisz tę deklarację w e-Płatniku ręcznie.`,
+    operator: 'Rachunek K3 ma emerytalną albo rentową niższą niż wynika z pełnej podstawy (limit roczny, silnik.ts); wyznaczenie podstawy emerytalno-rentowej do RCA wymaga decyzji księgowej, PR do lib/kadry/zus/deklaracja.ts.',
+  },
+  korekta_inny_miesiac: {
+    komunikat: `${DOKUMENT} nie powstała: rachunek korygujący ma datę przychodu w innym miesiącu niż poprawiany rachunek, a plik jeszcze nie obsługuje takiej korekty. Wpisz deklarację w e-Płatniku ręcznie albo popraw rachunek z datą z tego samego miesiąca.`,
+    operator: 'Miesiąc składkowy to miesiąc przychodu; korekta z przeniesieniem miesiąca wymaga deklaracji korygującej za miesiąc pierwotny i decyzji księgowej; poza zakresem K5.',
+  },
   dane_platnika: {
-    komunikat: `${DOKUMENT} nie powstała: brakuje danych firmy (NIP albo nazwa). Uzupełnij je w ustawieniach firmy.`,
+    komunikat: `${DOKUMENT} nie powstała: brakuje danych firmy albo NIP ma zły format. Wpisz w ustawieniach firmy nazwę i NIP jako same cyfry, bez myślników i bez prefiksu kraju.`,
     operator: 'Tabela tenants: kolumny nip i name.',
   },
   blad_bazy: {
@@ -272,7 +284,21 @@ export function przygotujDeklaracje(
   }
   const zus = rejestrZus[rok];
   const stopy = zus.platnik.liczby;
+  const skladkiKadr = rejestrKadr[rok].skladki.liczby;
+  const stopaEmerytalnaPracownik = skladkiKadr.emerytalnaPracownik.wartosc as number;
+  const stopaRentowaPracownik = skladkiKadr.rentowaPracownik.wartosc as number;
   const minimalneGr = rejestrKadr[rok].placa.liczby.minimalneWynagrodzenie.wartosc as number;
+
+  // Korekta w innym miesiącu niż pierwotny rachunek przeniosłaby osobę między miesiącami: odmowa.
+  const poId = new Map(wejscie.rachunki.map((r) => [r.rachunekId, r]));
+  for (const r of wejscie.rachunki) {
+    const pierwotny = r.korygujeId ? poId.get(r.korygujeId) : undefined;
+    if (!pierwotny) continue;
+    const m = (d: string) => d.slice(0, okres.length);
+    if (m(r.dataPrzychodu) !== m(pierwotny.dataPrzychodu) && (m(r.dataPrzychodu) === okres || m(pierwotny.dataPrzychodu) === okres)) {
+      return { ok: false, odmowa: odmowaZus('korekta_inny_miesiac') };
+    }
+  }
 
   const zastapione = new Set(wejscie.rachunki.map((r) => r.korygujeId).filter((id): id is string => id !== null));
   const wOkresie = wejscie.rachunki.filter((r) => r.dataPrzychodu.slice(0, okres.length) === okres && !zastapione.has(r.rachunekId));
@@ -288,6 +314,14 @@ export function przygotujDeklaracje(
     }
     if (r.typUmowy !== 'zlecenie' || r.tytul !== 'jedyny') {
       return { ok: false, odmowa: odmowaZus('tytul_nieobslugiwany') };
+    }
+    // Silnik K3 ogranicza emerytalną i rentową rocznym limitem, a w rachunku jest pełna podstawa:
+    // gdy kwoty odbiegają od stopy z pełnej podstawy, składek płatnika nie liczymy (fail-closed).
+    if (
+      r.wynik.emerytalnaGr !== procent(r.wynik.podstawaSpolecznaGr, stopaEmerytalnaPracownik) ||
+      r.wynik.rentowaGr !== procent(r.wynik.podstawaSpolecznaGr, stopaRentowaPracownik)
+    ) {
+      return { ok: false, odmowa: odmowaZus('limit_podstawy') };
     }
     doRca.push(r);
   }

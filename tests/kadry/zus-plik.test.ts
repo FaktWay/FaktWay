@@ -135,6 +135,68 @@ describe('plik RCA i DRA', () => {
   });
 });
 
+/** Klient jak PostgREST na produkcji: odpowiedź o rachunkach ucięta do 1000 wierszy bez błędu, `gt`/`order`/`limit` respektowane. */
+function klientZUcieciem(db: MemoryDb) {
+  const reszta = fakeSupabase(db) as unknown as { from: (t: string) => unknown };
+  return {
+    from(tabela: string) {
+      if (tabela !== 'kadry_rachunki') return reszta.from(tabela);
+      const filtry: ((r: Record<string, unknown>) => boolean)[] = [];
+      let limit = 1000;
+      const q = {
+        select: () => q,
+        eq: (k: string, v: unknown) => (filtry.push((r) => r[k] === v), q),
+        gt: (k: string, v: string) => (filtry.push((r) => String(r[k]) > v), q),
+        order: () => q,
+        limit: (n: number) => ((limit = n), q),
+        then: (ok: (v: unknown) => unknown, fail?: (e: unknown) => unknown) => {
+          const wiersze = (db.tables.kadry_rachunki as Record<string, unknown>[])
+            .filter((r) => filtry.every((f) => f(r)))
+            .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
+            .slice(0, Math.min(limit, 1000));
+          return Promise.resolve({ data: wiersze, error: null }).then(ok, fail);
+        },
+      };
+      return q;
+    },
+  } as never;
+}
+
+function wielu(n: number) {
+  const wzor = wiersz('x');
+  return Array.from({ length: n }, (_, i) => ({ ...wzor, id: `r${String(i).padStart(6, '0')}`, wynik: { ...wzor.wynik } }));
+}
+
+describe('odczyt rachunków roku przy ucinaniu odpowiedzi do 1000 wierszy', () => {
+  it('firma z ponad 1000 rachunków w roku: deklaracja dostaje wszystkie, nie pierwsze 1000', async () => {
+    const db = baza(wielu(1200));
+    const w = await przygotujPlikZus(klientZUcieciem(db), { tenantId: TENANT }, wejscie, ZUS_PODPISANY, KADRY_PODPISANE);
+    expect(w.deklaracja.rca[0].rachunki).toHaveLength(1200);
+  });
+
+  it('więcej rachunków niż limit: odmowa za_duzo_rachunkow, nie ucięcie', async () => {
+    const db = baza(wielu(5001));
+    const e = await przygotujPlikZus(klientZUcieciem(db), { tenantId: TENANT }, wejscie, ZUS_PODPISANY, KADRY_PODPISANE).then(
+      () => null,
+      (x: unknown) => x,
+    );
+    expect((e as ZusOdmowaError).kod).toBe('za_duzo_rachunkow');
+  });
+});
+
+describe('dane płatnika', () => {
+  it.each(['123-456-78-90', 'PL1234567890', '12345'])('NIP %s: odmowa z komunikatem o formacie', async (nip) => {
+    const db = baza([wiersz('r1')]);
+    (db.tables.tenants[0] as Record<string, unknown>).nip = nip;
+    const e = await przygotujPlikZus(klient(db), { tenantId: TENANT }, wejscie, ZUS_PODPISANY, KADRY_PODPISANE).then(
+      () => null,
+      (x: unknown) => x,
+    );
+    expect((e as ZusOdmowaError).kod).toBe('dane_platnika');
+    expect((e as ZusOdmowaError).komunikat).toMatch(/same cyfry/);
+  });
+});
+
 describe('I-17: wyłącznik kadry', () => {
   it.each([false, new Error('baza')])('wyłączony obszar (%s) odmawia przed dotknięciem bazy', async (wartosc) => {
     wlaczone.wartosc = wartosc;
