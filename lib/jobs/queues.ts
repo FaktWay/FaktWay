@@ -149,6 +149,8 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   // tax_notifications, 00169) i codziennie przypomnienia o terminach.
   { queue: 'cron.ksiegowosc-miesiac', cron: '0 7 1-3 * *', tz: TZ },
   { queue: 'cron.ksiegowosc-terminy', cron: '0 8 * * *', tz: TZ },
+  // Krok 2.3 (RP-EX-01): przypomnienia o dowodach wywozu przy fakturach eksportowych, za wyłącznikiem eksportDowodyEnabled.
+  { queue: 'cron.eksport-dowody', cron: '30 8 * * *', tz: TZ },
   // Heartbeat dla zewnętrznego strażnika (lib/jobs/heartbeat.ts): ping co minutę
   // tylko wtedy, gdy harmonogram, worker i baza działają. Brak pinga = alarm.
   { queue: 'cron.ops-heartbeat', cron: '* * * * *', tz: TZ },

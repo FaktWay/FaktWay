@@ -20,6 +20,7 @@ import { runDailyAnalyticsDigest } from '../runners/daily-analytics-digest';
 import { runDailySummaryEmail } from '../runners/daily-summary-email';
 import { runDunningPaymentFailed } from '../runners/dunning-payment-failed';
 import { PONOWIENIA_MIESIACA, runKsiegowoscMiesiac } from '../runners/ksiegowosc-miesiac';
+import { runEksportDowody } from '../runners/eksport-dowody-przypomnienia';
 import { PONOWIENIA_TERMINOW, runKsiegowoscTerminy } from '../runners/ksiegowosc-terminy';
 import {
   runEmailDay1,
@@ -84,6 +85,7 @@ cronJob('cron.daily-summary-email', runDailySummaryEmail);
 // Moduł księgowości (K5): firmy w pilotażu, idempotencja w tax_notifications (00169).
 cronJob('cron.ksiegowosc-miesiac', runKsiegowoscMiesiac, PONOWIENIA_MIESIACA);
 cronJob('cron.ksiegowosc-terminy', runKsiegowoscTerminy, PONOWIENIA_TERMINOW);
+cronJob('cron.eksport-dowody', runEksportDowody);
 cronJob('cron.reminder-scheduler', runReminderScheduler);
 cronJob('cron.trial-countdown-emails', runTrialCountdownEmails);
 cronJob('cron.weekly-business-review', runWeeklyBusinessReview);
