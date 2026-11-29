@@ -287,6 +287,7 @@ export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
   recurring_invoice: 'Faktura cykliczna',
   sales_quote: 'Proforma lub oferta',
   accounting_note: 'Nota',
+  kadry_rachunek: 'Rachunek do umowy zlecenia lub o dzieło',
   balance_confirmation: 'Potwierdzenie salda',
   expense: 'Koszt',
   contractor: 'Kontrahent',
