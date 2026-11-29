@@ -42,6 +42,8 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'ksefBatchSessionEnabled',
   'kadryEnabled',
   'retentionEndOfYearEnabled',
+  'retentionKsefInvoicesEnabled',
+  'retentionOutsideKsefDocsEnabled',
 ] as const;
 
 /** Kill-switch musi reagować szybko, ale nie kosztem zapytania na każdy request. */
