@@ -36,7 +36,8 @@ export type KodOdmowy =
   | 'pracownik_istnieje'
   | 'zly_etat'
   | 'brak_daty_konca'
-  | 'brak_stanowiska';
+  | 'brak_stanowiska'
+  | 'brak_daty_waznosci';
 
 /** Odmowa z wyjściem: `komunikat` dla klienta (co zrobić), `operator` dla wsparcia (ścieżka). */
 export class KadryOdmowaError extends Error {
