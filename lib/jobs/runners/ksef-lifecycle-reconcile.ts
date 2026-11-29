@@ -56,9 +56,10 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * roboczego po dacie wystawienia (`regularSendableIssueDateFrom` w zapytaniu,
  * `ksefResendFacts` przy zleceniu); po terminie worker sam kończy ponowienie
  * kodem `ISSUE_DATE_PASSED`, a I5 uzgadnia jak dotąd bez względu na datę.
- * B2b: to jedyny koniec automatu. Dawny limit 24 ponowień w 25 h (kod
- * `TRANSIENT_EXHAUSTED`) przy fakturze z piątku mógł kończyć automat przed terminem
- * w poniedziałek; kod zostaje w katalogu dla starych wierszy.
+ * B2b: to jedyny koniec automatu. Zdjęty limit 24 ponowień w 25 h (kod
+ * `TRANSIENT_EXHAUSTED`) zapalał się tylko przy odstępach około godziny (przy
+ * 75 min mieści się ich około 20) i wtedy kończył automat przed terminem. Kod
+ * zostaje w katalogu dla starych wierszy. Alarm o niewysłanej fakturze: B2b-2.
  *
  * Każde ponowienie to RPC w jednej transakcji ze zleceniem pg-boss (jak
  * kolejkowanie z akcji klienta), z aktorem NULL — po tym cron rozpoznaje
