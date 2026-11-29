@@ -287,6 +287,9 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
  * niczego klientowi nie mówi), więc wpis niesie sam rodzaj.
  */
 export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
+  kadry_lista_plac: 'Lista płac',
+  kadry_lista_plac_pozycja: 'Pozycja listy płac',
+  kadry_potracenie: 'Potrącenie z wynagrodzenia',
   invoice: 'Faktura',
   recurring_invoice: 'Faktura cykliczna',
   sales_quote: 'Proforma lub oferta',
