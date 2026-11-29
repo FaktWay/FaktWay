@@ -18,7 +18,7 @@ Historia: `PLAN-ZERO-ZGUBIONYCH-FAKTUR-DZIENNIK.md` (dziennik sesji), `PLAN-ZERO
 
 **Następny krok (08.11.2026):**
 1. #409, #336, #411, #412 i #189 scalone 08.11 w #460 (na `main` przez #472). Workflow „KSeF TEST (wysyłka)” (#411) nie zależy od wdrożenia: pierwszy przebieg z harmonogramu w poniedziałek 09.11 o 06:17 UTC, ręcznie można go uruchomić od razu.
-2. Sesja **B2a** w PR #797 (15.11.2026): bezpiecznik terminu zwykłej faktury we wszystkich miejscach z karty. Po jego scaleniu sesja D1a (UPO, też zmienia `ksef-operator-policy.ts`), potem B2b (po B3).
+2. Sesja **B2a** w PR #797 (15.11.2026): bezpiecznik terminu zwykłej faktury we wszystkich miejscach z karty. Po jego scaleniu sesja D1a (UPO, też zmienia `ksef-operator-policy.ts`), potem B2b (osobny mały PR) (osobny mały PR) (osobny mały PR) (po B3).
 3. Do akceptacji Bartosza: nowe karty **L1a** (pauza firmy po 429, w bramce) i **L1b** (budżet na żądanie, po bramce, warunkowo), propozycja Igora z 08.11. Liczba slotów wysyłki zostaje przy sesji 15 planu skalowania (po pomiarze, kolejność Bartosza z 03.11).
 
 Stan sprawdzony w kodzie 05.11.2026, wiersze A4-D, B3, G2, H1a, L1a i L1b 08.11.2026 (także F-093 w sekcji 8). „Nieustalone” znaczy, że sprawdzenie nie dało pewnego wyniku. Wdrożenia #460 ta sesja nie sprawdzała.
@@ -30,7 +30,7 @@ Stan sprawdzony w kodzie 05.11.2026, wiersze A4-D, B3, G2, H1a, L1a i L1b 08.11.
 | A4-D (D-A4-1b-3 PR D) | scalone | #336, w #460 08.11.2026 |
 | B1 | założenia robocze | `cykl-zycia-faktury-ksef.md` §9 (D7–D9); prawnik na końcu (sekcja 9) |
 | B2a | w PR | bezpiecznik terminu zwykłej faktury w PR #797 (15.11.2026): runner, hak sesji, `ksefResendFacts`, cron I6/I7, klient, operator, teksty i runbook; po końcu następnego dnia roboczego po dacie wystawienia `ISSUE_DATE_PASSED` także dla zwykłej faktury; z przeglądu B2a-SLEPA, B2a-D3, B2a-REJESTR, B2a-BAZA i B2a-ABONAMENT w sekcji 8 |
-| B2b | nie | automat kończy po 24 próbach (`LIFECYCLE_REQUEUE_MAX`, okno 25 h), bez alarmu i maila przed terminem |
+| B2b | w PR (1 z 3) | #1054: zdjęty limit 24 ponowień: automat ponawia do terminu przesłania (29.11.2026). W praktyce limit się nie zapalał (job sam próbuje ok. 82 min), a po terminie nie ma żadnego alarmu — to B2b-2; `/messages` i 7 dni roboczych — B2b-3 |
 | B3 | scalone | #412, w #460 08.11.2026: stan MF z Latarni w cronie i na banerze |
 | C1 | w PR | moduł granic `lib/xml/fa3-limits.ts` w PR #736 (14.11.2026): formularze, walidatory ZAL/KOR/ROZ i 3 generatory z bramką przed XML; z przeglądu C1-KOLEJNOSC i C1-EMAIL w sekcji 8 |
 | C2 | nie | sprzedawca korekty z przeglądarki (`correction-actions.ts:259`); generator bez `PrefiksPodatnika`; S7, S8 częściowo |
@@ -204,8 +204,10 @@ Założenia:
   albo tekst o północy, który przestał być prawdą.
 
 ### B2b. Automat do terminu, alarm i mail
-- Dziś automat kończy po 24 próbach (`LIFECYCLE_REQUEUE_MAX`), więc faktura z piątkowego wieczoru stoi od soboty, choć termin mija w poniedziałek. Zakres: ponawianie do terminu, alarm dla klienta i operatora przed terminem, mail.
-- Przedłużenie o ogłoszoną awarię: `/messages` z Latarni, po scaleniu B3. Termin przy awarii: 7 dni roboczych od jej końca (art. 106nf ust. 4), `calculateOfflineDeadline` liczy dziś od daty wystawienia.
+- **B2b-1 (#1054, 29.11.2026):** cron I6 nie ma limitu liczby prób (`LIFECYCLE_REQUEUE_MAX` zdjęty). Koniec wyznacza termin B2a (`regularSendableIssueDateFrom`, `ksefResendFacts`); KOR/ZAL tylko w dniu wystawienia. Po terminie jak w B2a: kod zostaje, klient wraca do szkicu.
+- Ustalenie z B2b-1: dawny opis („faktura z piątku stoi od soboty”) nie zgadza się z czasami joba. Job wysyłki sam próbuje ok. 82 min, a cron zleca go ponownie najwcześniej godzinę po porażce, czyli ok. 10 razy na dobę. Limit 24 osiągnąłby tylko przy porażkach natychmiastowych, więc `TRANSIENT_EXHAUSTED` i jego alarm operatora praktycznie nie powstawały.
+- **B2b-2. Alarm i mail przed terminem:** alarm dla klienta i operatora, gdy faktura z błędem wysyłki zbliża się do terminu, oraz sygnał dla operatora o zwykłej fakturze, która minęła termin niewysłana (dziś znika z crona bez licznika i bez Sentry). Z drugiego czytelnika B2b-1 (do sprawdzenia): każde wyczerpanie joba wysyła `invoice/submit.failed`, a push „Faktura odrzucona przez KSeF” (`notify-user.ts`) nie ma deduplikacji i obejmuje też karty FLO — przy awarii przez weekend klient dostaje ich serię (tak było już przed B2b-1). Zapytanie I6 nie ma górnej granicy daty wystawienia: dziś nieosiągalne, bo wysyłkę przyjmują tylko z dzisiejszą datą (A1).
+- **B2b-3. Awaria KSeF:** `/messages` z Latarni (po B3) i termin 7 dni roboczych od końca awarii (art. 106nf ust. 4); `calculateOfflineDeadline` liczy dziś od daty wystawienia.
 - Osobne małe PR z rejestru: `-PDF`, `-XEDIT`, `OFFLINE`, tekst `draft-invoice-actions.tsx:48` (obiecuje kolejkę offline, która jest wyłączona).
 
 ### B3. Stan KSeF: Latarnia i własna sonda

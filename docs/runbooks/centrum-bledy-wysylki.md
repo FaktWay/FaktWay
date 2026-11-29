@@ -102,7 +102,7 @@ trafiają do dziennika jako `refused` od #257 (#252).
 
 | Brak | Gdzie zamiast |
 |---|---|
-| decyzje crona cyklu życia bez joba wysyłki: `ENQUEUE_LOST`, `TRANSIENT_EXHAUSTED` | `/admin/ksef` (lista `failed` wg kodu); audyt tych przejść — luka #1 (migracja) |
+| decyzje crona cyklu życia bez joba wysyłki: `ENQUEUE_LOST` (`TRANSIENT_EXHAUSTED` tylko na starych wierszach — od B2b cron go nie nadaje) | `/admin/ksef` (lista `failed` wg kodu); audyt tych przejść — luka #1 (migracja) |
 | faktury w `offline_queued` | sekcja 4a skryptu kontroli, `offline24-zalegle.md` (od #257); luka #5 |
 | próby sprzed dziennika (przed wdrożeniem 00150 i workera z #249) | tylko ostatni błąd na fakturze |
 | alarmy | monitor alarmów, Sentry, Telegram — dashboard nic nie wysyła |
