@@ -361,6 +361,11 @@ export type AuditAction =
   // Kartoteka pracownika i umowa o pracę (00302, K9): jak wyżej, tylko nazwy pól.
   | 'kadry.pracownik_zapisany'
   | 'kadry.umowa_o_prace_zapisana'
+  // Lista płac i potrącenia (00303, K10): zapisuje wyzwalacz bazy; operacja, status, okres i nazwy pól, bez kwot.
+  | 'kadry.lista_plac_zapisana'
+  | 'kadry.lista_plac_zatwierdzona'
+  | 'kadry.lista_plac_pozycja_zapisana'
+  | 'kadry.potracenie_zapisane'
   // Ewidencja przychodów (00167, K3): wpis ręczny dodany albo usunięty (cała
   // treść wpisu) i pobrany plik JPK_EWP (okres i sumy, bez danych osoby).
   | 'ledger_entry.created'

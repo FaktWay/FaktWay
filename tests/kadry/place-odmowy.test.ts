@@ -24,7 +24,7 @@ const ZAKAZANE = /zapłać|zaplac|wybierz umow|zalecamy|radzimy|opłaca się|opl
 
 const PRZYPADKI: Array<[string, ReturnType<typeof wejsciePlacy>]> = [
   ['brak_oswiadczenia_o_kosztach', wejsciePlacy({ koszty: null })],
-  ['brak_oswiadczenia_pit2', wejsciePlacy({ pit2Zlozony: null })],
+  ['brak_informacji_podatkowej', wejsciePlacy({ pit2Zlozony: null })],
   ['brak_ulgi_dla_mlodych', wejsciePlacy({ ulgaDlaMlodych: null })],
   ['brak_stopy_wypadkowej', wejsciePlacy({ stopaWypadkowaPb: null })],
   ['nieprawidlowe_dane', wejsciePlacy({ wynagrodzenieGr: 0 })],

@@ -73,7 +73,8 @@ describe('potrącenia z wynagrodzenia', () => {
   });
 
   it('sekcja potrąceń bez podpisu księgowej: odmowa, także gdy reszta parametrów jest podpisana', () => {
-    const rejestr = { 2026: { ...REJESTR_PLAC_PODPISANY[2026], potracenia: PARAMETRY_PLAC[2026].potracenia } };
+    const podpisane = REJESTR_PLAC_PODPISANY[2026];
+    const rejestr = { 2026: { ...podpisane, potracenia: { liczby: podpisane.potracenia.liczby, sprawdzila: null } } };
     const w = policzPozycje(wejsciePlacy({ potracenia: [{ rodzaj: 'alimenty', kwotaGr: 1_000 }] }), rejestr);
     expect(w.ok).toBe(false);
     if (!w.ok) expect(w.odmowa.powod).toBe('potracenia_niesprawdzone');

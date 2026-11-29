@@ -239,6 +239,7 @@ korektą; ZR2 PIT-4R z wieloma osobami i tytułami; ZR3 DRA korygująca.
 | Data | Krok | PR | Stan | Uwagi |
 |---|---|---|---|---|
 | 28.11.2026 | plan 9.1 | (ten PR) | do scalenia | sam dokument, R0; K0 dopiero po zgodzie z sekcji 8 |
+| 29.11.2026 | K10 | (ten PR, stos na K9) | do przeglądu | lista płac z umowy o pracę i potrącenia za wyłącznikiem kadry: silnik `lib/kadry/place/`, zapis `lib/kadry/lista-plac.ts`, migracja 00303; ekranu jeszcze nie ma (osobny PR po K9), chorobowe i nieobecności czekają na pytanie 11 |
 
 ## 11. Źródła (do rejestru)
 

@@ -216,7 +216,8 @@
         "lib/kadry/**",
         "app/(dashboard)/kadry/**",
         "supabase/migrations/00298_*.sql",
-        "supabase/migrations/00302_*.sql"
+        "supabase/migrations/00302_*.sql",
+        "supabase/migrations/00303_*.sql"
       ]
     },
     {
@@ -226,6 +227,15 @@
       "sciezki": [
         "lib/kadry/rachunek/**",
         "lib/kadry/parametry/**"
+      ]
+    },
+    {
+      "id": "kadry.lista-plac",
+      "poziom": "R1",
+      "opis": "Lista płac z umowy o pracę i potrącenia (plan kadr, K10): składki pracownika i pracodawcy, zdrowotna, zaliczka PIT, netto, kolejność i limity potrąceń; parametry z rejestru z podpisem księgowej, zatwierdzenie niezmienne.",
+      "sciezki": [
+        "lib/kadry/place/**",
+        "lib/kadry/lista-plac.ts"
       ]
     },
     {

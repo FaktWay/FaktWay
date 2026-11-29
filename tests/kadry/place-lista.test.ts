@@ -103,7 +103,7 @@ describe('lista płac: próg podatkowy i PIT-2', () => {
   it('przekroczenie progu z PIT-2: odmowa, bo rozliczenie kwoty zmniejszającej wymaga księgowej', () => {
     const w = policzPozycje(wejsciePlacy({ dotychczas: { podstawaLimituSpolecznychGr: 0, podstawaZaliczkiGr: 11_900_000, przychodZwolnionyGr: 0 } }), REJESTR_PLAC_PODPISANY);
     expect(w.ok).toBe(false);
-    if (!w.ok) expect(w.odmowa.powod).toBe('prog_z_pit2');
+    if (!w.ok) expect(w.odmowa.powod).toBe('prog_przy_zmniejszeniu_zaliczki');
   });
 });
 

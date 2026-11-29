@@ -4,35 +4,35 @@ import { REJESTR_PLAC_PODPISANY, wejsciePlacy } from './pomocnicze-place';
 
 /**
  * I-12 dla listy płac: druga implementacja netto napisana od zera, na
- * arytmetyce BigInt i ułamkach, bez wspólnego kodu z silnikiem. Parametry
+ * arytmetyce całkowitej (Math.floor) i własnych funkcjach zaokrągleń, bez wspólnego kodu z silnikiem. Parametry
  * wpisane w teście jako liczby (to wzorzec do porównania, nie kod produkcyjny).
  * Porównanie na zestawie ręcznym i na losowych kwotach (ziarno stałe).
  */
-const S = { emer: 976n, rent: 150n, chor: 245n, zdr: 900n, limit: 28_260_000n, p12: 1200n, p32: 3200n, prog: 12_000_000n, kz: 25_000n, kp: 30_000n, pit2: 30_000n };
+const S = { emer: 976, rent: 150, chor: 245, zdr: 900, limit: 28_260_000, p12: 1200, p32: 3200, prog: 12_000_000, kz: 25_000, kp: 30_000, pit2: 30_000 };
 
 /** Połowa w górę: round(a / b) dla a >= 0. */
-const r = (a: bigint, b: bigint): bigint => (2n * a + b) / (2n * b);
-const pb = (kwota: bigint, stopa: bigint): bigint => r(kwota * stopa, 10_000n);
-const zl = (gr: bigint): bigint => r(gr, 100n) * 100n;
+const r = (a: number, b: number): number => Math.floor((2 * a + b) / (2 * b));
+const pb = (kwota: number, stopa: number): number => r(kwota * stopa, 10_000);
+const zl = (gr: number): number => r(gr, 100) * 100;
 
-interface Wej { brutto: bigint; dotLimit: bigint; dotPodstawa: bigint; pit2: boolean; podwyzszone: boolean; wypadkowa: bigint }
+interface Wej { brutto: number; dotLimit: number; dotPodstawa: number; pit2: boolean; podwyzszone: boolean; wypadkowa: number }
 
-function wzorzec(w: Wej): { netto: bigint; zaliczka: bigint; kosztPracodawcy: bigint } | null {
-  const miejsce = w.dotLimit >= S.limit ? 0n : S.limit - w.dotLimit;
+function wzorzec(w: Wej): { netto: number; zaliczka: number; kosztPracodawcy: number } | null {
+  const miejsce = w.dotLimit >= S.limit ? 0 : S.limit - w.dotLimit;
   const podst = w.brutto < miejsce ? w.brutto : miejsce;
   const spol = pb(podst, S.emer) + pb(podst, S.rent) + pb(w.brutto, S.chor);
   const zdr = pb(w.brutto - spol, S.zdr);
   const koszty = w.podwyzszone ? S.kp : S.kz;
   const baza = w.brutto - spol - koszty;
-  const podstawaZal = zl(baza > 0n ? baza : 0n);
-  const wolneDoProgu = w.dotPodstawa >= S.prog ? 0n : S.prog - w.dotPodstawa;
+  const podstawaZal = zl(baza > 0 ? baza : 0);
+  const wolneDoProgu = w.dotPodstawa >= S.prog ? 0 : S.prog - w.dotPodstawa;
   const nizej = podstawaZal < wolneDoProgu ? podstawaZal : wolneDoProgu;
   const wyzej = podstawaZal - nizej;
-  if (w.pit2 && wyzej > 0n) return null;
+  if (w.pit2 && wyzej > 0) return null;
   let podatek = pb(nizej, S.p12) + pb(wyzej, S.p32);
-  if (w.pit2) podatek = podatek > S.pit2 ? podatek - S.pit2 : 0n;
+  if (w.pit2) podatek = podatek > S.pit2 ? podatek - S.pit2 : 0;
   const zaliczka = zl(podatek);
-  const pracodawca = pb(podst, S.emer) + pb(podst, 650n) + pb(w.brutto, w.wypadkowa) + pb(w.brutto, 245n) + pb(w.brutto, 10n);
+  const pracodawca = pb(podst, S.emer) + pb(podst, 650) + pb(w.brutto, w.wypadkowa) + pb(w.brutto, 245) + pb(w.brutto, 10);
   return { netto: w.brutto - spol - zdr - zaliczka, zaliczka, kosztPracodawcy: w.brutto + pracodawca };
 }
 
@@ -58,24 +58,24 @@ function porownaj(w: Wej) {
   const oczekiwany = wzorzec(w);
   if (oczekiwany === null) {
     expect(wynik.ok).toBe(false);
-    if (!wynik.ok) expect(wynik.odmowa.powod).toBe('prog_z_pit2');
+    if (!wynik.ok) expect(wynik.odmowa.powod).toBe('prog_przy_zmniejszeniu_zaliczki');
     return;
   }
   expect(wynik.ok).toBe(true);
   if (!wynik.ok) return;
-  expect(BigInt(wynik.pozycja.nettoGr)).toBe(oczekiwany.netto);
-  expect(BigInt(wynik.pozycja.zaliczkaGr)).toBe(oczekiwany.zaliczka);
-  expect(BigInt(wynik.pozycja.kosztPracodawcyGr)).toBe(oczekiwany.kosztPracodawcy);
+  expect(wynik.pozycja.nettoGr).toBe(oczekiwany.netto);
+  expect(wynik.pozycja.zaliczkaGr).toBe(oczekiwany.zaliczka);
+  expect(wynik.pozycja.kosztPracodawcyGr).toBe(oczekiwany.kosztPracodawcy);
 }
 
 describe('dwie niezależne implementacje listy płac (I-12)', () => {
   it.each([
-    [480_600n, 0n, 0n, true, false, 167n],
-    [800_000n, 0n, 0n, true, false, 167n],
-    [800_000n, 0n, 0n, false, true, 167n],
-    [1_234_567n, 5_000_000n, 3_000_000n, false, false, 180n],
-    [2_000_000n, 28_000_000n, 11_900_000n, false, false, 167n],
-    [800_000n, 0n, 11_900_000n, true, false, 167n],
+    [480_600, 0, 0, true, false, 167],
+    [800_000, 0, 0, true, false, 167],
+    [800_000, 0, 0, false, true, 167],
+    [1_234_567, 5_000_000, 3_000_000, false, false, 180],
+    [2_000_000, 28_000_000, 11_900_000, false, false, 167],
+    [800_000, 0, 11_900_000, true, false, 167],
   ])('zestaw ręczny brutto %s: ten sam wynik', (brutto, dotLimit, dotPodstawa, pit2, podwyzszone, wypadkowa) => {
     porownaj({ brutto, dotLimit, dotPodstawa, pit2, podwyzszone, wypadkowa });
   });
@@ -84,12 +84,12 @@ describe('dwie niezależne implementacje listy płac (I-12)', () => {
     const rnd = los(20_261_129);
     for (let i = 0; i < 500; i++) {
       porownaj({
-        brutto: 480_600n + BigInt(Math.floor(rnd() * 2_500_000)),
-        dotLimit: BigInt(Math.floor(rnd() * 29_000_000)),
-        dotPodstawa: BigInt(Math.floor(rnd() * 13_000_000)),
+        brutto: 480_600 + Number(Math.floor(rnd() * 2_500_000)),
+        dotLimit: Number(Math.floor(rnd() * 29_000_000)),
+        dotPodstawa: Number(Math.floor(rnd() * 13_000_000)),
         pit2: rnd() < 0.5,
         podwyzszone: rnd() < 0.5,
-        wypadkowa: BigInt(67 + Math.floor(rnd() * 100)),
+        wypadkowa: Number(67 + Math.floor(rnd() * 100)),
       });
     }
   });
