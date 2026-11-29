@@ -358,6 +358,9 @@ export type AuditAction =
   // bazy; metadane niosą operację i nazwy zmienionych pól (szyfrogram jako `dane_osobowe`), nigdy wartości.
   | 'kadry.osoba_zapisana'
   | 'kadry.umowa_zapisana'
+  // Kartoteka pracownika i umowa o pracę (00302, K9): jak wyżej, tylko nazwy pól.
+  | 'kadry.pracownik_zapisany'
+  | 'kadry.umowa_o_prace_zapisana'
   // Ewidencja przychodów (00167, K3): wpis ręczny dodany albo usunięty (cała
   // treść wpisu) i pobrany plik JPK_EWP (okres i sumy, bez danych osoby).
   | 'ledger_entry.created'

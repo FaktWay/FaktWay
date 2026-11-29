@@ -32,7 +32,11 @@ export type KodOdmowy =
   | 'zle_daty'
   | 'prawa_autorskie_tylko_dzielo'
   | 'blad_bazy'
-  | 'nie_znaleziono';
+  | 'nie_znaleziono'
+  | 'pracownik_istnieje'
+  | 'zly_etat'
+  | 'brak_daty_konca'
+  | 'brak_stanowiska';
 
 /** Odmowa z wyjściem: `komunikat` dla klienta (co zrobić), `operator` dla wsparcia (ścieżka). */
 export class KadryOdmowaError extends Error {
@@ -82,7 +86,7 @@ const SCIEZKA_KLUCZ = `Operator: ustaw ${KADRY_KLUCZ_ENV} (min. 32 znaki, np. op
 const SCIEZKA_BAZA = 'Operator: sprawdź błąd w logach aplikacji i wiersze w tabelach kadry_osoby i kadry_umowy (service_role), runbook docs/runbooks/wdrozenie-produkcji.md.';
 const SCIEZKA_DANE = 'Operator: brak, to błąd danych wpisanych przez klienta.';
 
-async function wymagajWlaczonego(): Promise<void> {
+export async function wymagajWlaczonego(): Promise<void> {
   // Błąd odczytu wyłącznika leci dalej: „nie wiem” to nie „tak”.
   if (!(await czyKadryWlaczone())) {
     throw new KadryOdmowaError(
