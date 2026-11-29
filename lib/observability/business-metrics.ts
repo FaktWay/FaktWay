@@ -83,14 +83,16 @@ type DbResult = { error: { code?: string; message?: string } | null; status?: nu
  * Bez wierszy i bez `details`/`hint` (przy zerwanym połączeniu postgrest-js
  * wkłada tam stos wywołań). Przy `head: true` odpowiedź z błędem nie ma
  * treści, więc postgrest-js daje pusty komunikat bez kodu: przyczynę widać
- * wtedy tylko po statusie HTTP.
+ * wtedy tylko po statusie HTTP. Komunikat idzie w jednej linii i najwyżej
+ * 200 znaków: przy 502 bywa nim cała strona HTML proxy.
  */
 function logMissing(metric: string, res: DbResult, withoutError: string): void {
+  const errorMessage = res.error?.message?.replace(/\s+/g, ' ').slice(0, 200);
   logger.warn('[business-metrics] licznik bez danych', {
     metric,
     status: res.status ?? null,
     code: res.error?.code || null,
-    message: res.error ? res.error.message || null : withoutError,
+    message: res.error ? errorMessage || null : withoutError,
   });
 }
 

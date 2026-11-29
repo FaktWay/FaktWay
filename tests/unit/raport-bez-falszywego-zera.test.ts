@@ -293,6 +293,8 @@ describe('metryki dzienne: błąd bazy to brak danych, nie 0', () => {
 
     for (const field of CASES.flatMap((c) => c.fields)) expect(metrics[field], field).toBeNull();
     expect(metrics.ocrJobsCompleted).toBeNull();
+    expect(metrics.ocrJobsFailed).toBeNull();
+    expect(metrics.ocrJobsTimedOut).toBeNull();
     // Te dwa nie pytają bazy (stałe 0 w kodzie): osobne ustalenie, nie ta naprawa.
     expect(metrics.firstInvoiceCount).toBe(0);
     expect(metrics.totalAuditErrors).toBe(0);
@@ -343,6 +345,29 @@ describe('metryki dzienne: błąd bazy to brak danych, nie 0', () => {
     expect(metrics[field]).toBeNull();
     expect(missingLogs()).toEqual([{ metric, ...log }]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('stos-wywolan');
+  });
+
+  it('długi komunikat błędu (np. strona HTML przy 502): w logu jedna linia, najwyżej 200 znaków', async () => {
+    const html = [
+      '<html>',
+      '<head><title>502 Bad Gateway</title></head>',
+      '<body>',
+      'x'.repeat(500),
+      '</body>',
+      '</html>',
+    ].join('\r\n');
+    db.respond = (q) =>
+      QUERY['stripe_payments.succeeded']!(q)
+        ? { data: null, count: null, error: { message: html }, status: 502, statusText: 'Bad Gateway' }
+        : undefined;
+
+    await getDailyMetrics(24);
+
+    const [entry] = missingLogs() as { message: string }[];
+    expect(entry!.message).toMatch(/^<html> <head><title>502 Bad Gateway/);
+    expect(entry!.message).not.toContain('\n');
+    expect(entry!.message).not.toContain('\r');
+    expect(entry!.message.length).toBeLessThanOrEqual(200);
   });
 
   it('wiersze płatności bez błędu i bez tablicy: brak danych, nie doba bez płatności', async () => {
