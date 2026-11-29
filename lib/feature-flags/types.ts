@@ -76,4 +76,9 @@ export type GlobalFlag =
    * brak wiersza, `false` albo błąd odczytu = wyłączone (trasa wejścia odmawia `disabled`).
    * Odczyt: `lib/expenses/skrzynka/wylacznik.ts`.
    */
-  | 'expenseMailboxEnabled';
+  | 'expenseMailboxEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';

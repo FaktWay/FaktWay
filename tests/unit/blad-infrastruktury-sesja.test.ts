@@ -27,6 +27,12 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers(),
 }));
 
+// Bramka trybu odczytu (krok 6.4) ma własny test; tu liczą się tylko żądania sesji i firmy.
+vi.mock('@/lib/billing/dostep-tylko-odczyt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
+  wymagajDostepuDoZapisu: async () => undefined,
+}));
+
 import { getVerifiedUserContext } from '@/lib/auth/verified-user';
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { ACTIVE_ORG_COOKIE } from '@/lib/supabase/active-org';
