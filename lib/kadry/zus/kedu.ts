@@ -28,13 +28,13 @@ export interface DaneUbezpieczonego {
 
 const SETNA = 100;
 
-function zloty(gr: number): string {
+export function zloty(gr: number): string {
   const z = Math.floor(gr / SETNA);
   const g = String(gr % SETNA).padStart(2, '0');
   return `${z}.${g}`;
 }
 
-function ucieknij(t: string): string {
+export function ucieknij(t: string): string {
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
