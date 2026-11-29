@@ -63,8 +63,10 @@ const WZORZEC_DATY = /^\d{4}-\d{2}-\d{2}$/;
 
 function poprawnaData(dzien: string): boolean {
   if (!WZORZEC_DATY.test(dzien)) return false;
-  const d = new Date(`${dzien}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === dzien;
+  const [rok, miesiac, dzienMiesiaca] = dzien.split('-').map(Number);
+  // Sprawdzenie, czy dzień istnieje w kalendarzu (bez strefy: to nie jest „dziś”, tylko wpisany napis).
+  const d = new Date(Date.UTC(rok, miesiac - 1, dzienMiesiaca));
+  return d.getUTCFullYear() === rok && d.getUTCMonth() === miesiac - 1 && d.getUTCDate() === dzienMiesiaca;
 }
 
 export async function zapiszPracownika(
