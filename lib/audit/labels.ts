@@ -193,6 +193,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'tax_profile.saved': 'Zapisano profil podatkowy',
   'kadry.osoba_zapisana': 'Zapisano dane zleceniobiorcy',
   'kadry.umowa_zapisana': 'Zapisano umowę zleceniobiorcy',
+  'kadry.rachunek_zapisany': 'Zapisano szkic rachunku do umowy',
+  'kadry.rachunek_zatwierdzony': 'Zatwierdzono rachunek do umowy',
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',

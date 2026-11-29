@@ -358,6 +358,9 @@ export type AuditAction =
   // bazy; metadane niosą operację i nazwy zmienionych pól (szyfrogram jako `dane_osobowe`), nigdy wartości.
   | 'kadry.osoba_zapisana'
   | 'kadry.umowa_zapisana'
+  // Rachunek do zlecenia i dzieła (00299, K4): szkic zapisany albo przeliczony i zatwierdzenie. Metadane: rok i okres, bez kwot.
+  | 'kadry.rachunek_zapisany'
+  | 'kadry.rachunek_zatwierdzony'
   // Ewidencja przychodów (00167, K3): wpis ręczny dodany albo usunięty (cała
   // treść wpisu) i pobrany plik JPK_EWP (okres i sumy, bez danych osoby).
   | 'ledger_entry.created'
