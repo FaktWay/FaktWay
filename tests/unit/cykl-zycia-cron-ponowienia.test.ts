@@ -1266,8 +1266,9 @@ describe('B2b: zwykłą fakturę automat ponawia do terminu przesłania, nie do 
   const DEADLINE_END = Date.parse('2026-11-16T23:00:00.000Z');
 
   // Odstęp ponowień zależy od tego, kiedy worker zapisze porażkę względem przebiegu crona:
-  // zapis po przebiegu daje 75 min, a przebieg spóźniony o więcej niż trwała porażka — 60 min
-  // (25 prób w oknie 25 h, czyli ponad dawny limit 24).
+  // przy natychmiastowej porażce zapisanej po przebiegu to 75 min (ten wariant przechodził
+  // też przed B2b i pilnuje tylko końca w terminie), a przy przebiegu spóźnionym o więcej niż
+  // trwała porażka — 60 min (25 prób w oknie 25 h, ponad dawny limit 24; czerwony przed B2b).
   it.each([
     ['co 75 min (porażka zapisana po przebiegu crona)', 0, 48],
     ['co 60 min (najkrótszy odstęp, na jaki pozwala próg wieku)', -1000, 60],
