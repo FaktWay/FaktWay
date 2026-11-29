@@ -39,10 +39,38 @@ export function parseInboxToken(recipients: readonly string[], domain: string): 
   return null;
 }
 
+const MAX_ADDRESS_LENGTH = 320;
+const FORBIDDEN_CHAR = /[\s@<>]/;
+
+/** Gołe local@domena.tld bez białych znaków i nawiasów; liniowo, bez regexu z nawrotami. */
+function isPlainAddress(email: string): boolean {
+  if (email.length > MAX_ADDRESS_LENGTH) return false;
+  const parts = email.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts as [string, string];
+  if (!local || FORBIDDEN_CHAR.test(local) || /[\s<>]/.test(domain)) return false;
+  const dot = domain.lastIndexOf('.');
+  return dot > 0 && dot < domain.length - 1;
+}
+
+/** Zawartość pierwszych nawiasów „<…>” bez zagnieżdżeń i spacji; inaczej null. */
+function angleContent(value: string): string | null {
+  let from = 0;
+  for (;;) {
+    const open = value.indexOf('<', from);
+    if (open === -1) return null;
+    const close = value.indexOf('>', open + 1);
+    if (close === -1) return null;
+    const inner = value.slice(open + 1, close);
+    if (!inner.includes('<') && !/\s/.test(inner) && isPlainAddress(inner)) return inner;
+    from = open + 1;
+  }
+}
+
 /** Sam adres małymi literami z „Nazwa <adres>” albo z gołego adresu; inaczej null. */
 export function normalizeSender(value: string): string | null {
-  const angle = /<([^<>\s]+@[^<>\s]+)>/.exec(value);
-  const candidate = (angle ? angle[1] : value.trim()) ?? '';
+  if (value.length > 2 * MAX_ADDRESS_LENGTH) return null;
+  const candidate = angleContent(value) ?? value.trim();
   const email = candidate.toLowerCase();
-  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : null;
+  return isPlainAddress(email) ? email : null;
 }
