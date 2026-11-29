@@ -13,8 +13,8 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('next/headers', () => ({ cookies: mocks.cookies }));
 // Bramka trybu odczytu (krok 6.4) ma własny test (`tryb-odczytu-po-rezygnacji.test.ts`);
 // tu granica sesji i firmy jest sprawdzana bez jej zapytań do bazy.
-vi.mock('@/lib/billing/dostep-tylko-odczyt', () => ({
-  TrybOdczytuError: class TrybOdczytuError extends Error {},
+vi.mock('@/lib/billing/dostep-tylko-odczyt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,
 }));
 

@@ -28,8 +28,8 @@ vi.mock('next/headers', () => ({
 }));
 
 // Bramka trybu odczytu (krok 6.4) ma własny test; tu liczą się tylko żądania sesji i firmy.
-vi.mock('@/lib/billing/dostep-tylko-odczyt', () => ({
-  TrybOdczytuError: class TrybOdczytuError extends Error {},
+vi.mock('@/lib/billing/dostep-tylko-odczyt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,
 }));
 
