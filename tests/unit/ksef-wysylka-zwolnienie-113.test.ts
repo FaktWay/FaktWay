@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(), audit: vi.fn(), environment: vi.fn(), refusal: vi.fn(),
   basis: null as string | null,
   basisReads: 0,
+  basisEmpty: false,
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth/ksef-verification-guard', () => ({
@@ -56,6 +57,7 @@ const supabase = {
       single: async () => ({ data: { ksef_credentials_encrypted: 'ZmFrZQ==' }, error: null }),
       maybeSingle: async () => {
         if (columns.includes('vat_exemption_basis')) mocks.basisReads += 1;
+        if (mocks.basisEmpty) return { data: null, error: null };
         return { data: { vat_exemption_basis: mocks.basis }, error: null };
       },
       update: () => query,
@@ -82,6 +84,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.basis = null;
   mocks.basisReads = 0;
+  mocks.basisEmpty = false;
   mocks.decrypt.mockReturnValue({ type: 'xades', certificatePem: 'fixture-pem' });
   mocks.environment.mockReturnValue('test');
 });
@@ -128,5 +131,18 @@ describe('wysyłka do KSeF: zwolnienie z art. 113 a stawka z podatkiem (F12-G6b)
     await enqueueKsefSubmitAfterDraft({ ...base, invoice: invoice(['zw', 'np']), auditKind: 'regular' }).catch(() => undefined);
     expect(mocks.basisReads).toBe(0);
     expect(mocks.send).toHaveBeenCalled();
+  });
+
+  it('nieudany odczyt zwolnienia: odmowa z numerem faktury i wyjściem, bez kolejki', async () => {
+    mocks.basisEmpty = true;
+    const result = await enqueueKsefSubmitAfterDraft({ ...base, invoice: invoice(['23']), auditKind: 'regular' });
+    expect(result).toMatchObject({ ok: false });
+    const error = result.ok ? '' : result.error;
+    expect(error).toContain('Nie można sprawdzić ustawień VAT firmy');
+    expect(error).toContain('FV/11/2026');
+    expect(error).toContain('pomoc@faktway.pl');
+    expect(error).not.toContain('odpowiedź bazy');
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.refusal).toHaveBeenCalledWith(expect.objectContaining({ code: 'INFRA' }));
   });
 });

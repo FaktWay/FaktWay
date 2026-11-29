@@ -13,6 +13,7 @@ import type { Wysylka } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 
 const mocks = vi.hoisted(() => ({
   zwolnienie: null as string | null,
+  pustyOdczytZwolnienia: false,
   wysylki: [] as unknown[],
   srodowisko: null as 'test' | 'produkcja' | null,
   rozliczenia: [] as unknown[],
@@ -30,10 +31,18 @@ vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
     return { issuedInvoices: [], receivedInvoices: [], expenses: [] };
   },
 }));
-vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
-  ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
-  readTenantVatExemption: async () => mocks.zwolnienie,
-}));
+vi.mock('@/lib/invoices/vat-exemption', async (orig) => {
+  const prawdziwy = await orig<typeof import('@/lib/invoices/vat-exemption')>();
+  const pusty = { select: () => pusty, eq: () => pusty, maybeSingle: async () => ({ data: null, error: null }) };
+  return {
+    ...prawdziwy,
+    // Pusta odpowiedź idzie przez prawdziwy odczyt.
+    readTenantVatExemption: async () =>
+      mocks.pustyOdczytZwolnienia
+        ? prawdziwy.readTenantVatExemption({ from: () => pusty } as never, 't1')
+        : mocks.zwolnienie,
+  };
+});
 vi.mock('@/lib/ksiegowosc/wysylka-jpk/zapis', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wysylka-jpk/zapis')>()),
   czytajWysylki: async () => mocks.wysylki,
@@ -88,6 +97,7 @@ const przyjetaZaWrzesien = (p62: number): Wysylka =>
 
 beforeEach(() => {
   mocks.zwolnienie = null;
+  mocks.pustyOdczytZwolnienia = false;
   mocks.wysylki = [];
   mocks.srodowisko = null;
   mocks.rozliczenia = [];
@@ -95,6 +105,14 @@ beforeEach(() => {
   mocks.filtry = [];
   mocks.bladFaktur = null;
   mocks.sentry.captureException.mockClear();
+});
+
+describe('zwolnienie z VAT w odczycie', () => {
+  it('pusta odpowiedź to błąd odczytu, nie VAT liczony jak dla czynnego podatnika', async () => {
+    mocks.pustyOdczytZwolnienia = true;
+    const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
+    expect(await czytajVat(client, 't1', '2026-10', null)).toEqual({ ok: false, komunikat: BLAD_ODCZYTU_VAT });
+  });
 });
 
 describe('nadwyżka z poprzedniej deklaracji (P_39)', () => {

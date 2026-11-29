@@ -57,7 +57,7 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
 
   const [catalogHints, vatExemptionBasis] = await Promise.all([
     podpowiedziDokumentowDostepne(),
-    readTenantVatExemption(supabase, tenantId).catch(() => null),
+    readTenantVatExemption(supabase, tenantId),
   ]);
 
   return (
