@@ -79,8 +79,7 @@ async function signedIn(who: Kto, activeOrg?: string): Promise<SupabaseClient> {
 const s = {} as Record<'owner' | 'admin' | 'ksiegowa' | 'member' | 'obcyNaA' | 'obcyB', SupabaseClient>;
 
 async function cleanup() {
-  const audit = await admin.from('audit_logs').delete().in('tenant_id', [ORG_A, ORG_B]).like('action', 'kadry.%');
-  if (audit.error) throw new Error(`sprzątanie audytu: ${audit.error.message}`);
+  // audit_logs jest append-only (00052): nie sprzątamy go. Asercje audytu zawężamy po entity_id z danego uruchomienia.
   const umowy = await admin.from('kadry_umowy').delete().in('tenant_id', [ORG_A, ORG_B]);
   if (umowy.error) throw new Error(`sprzątanie umów: ${umowy.error.message}`);
   const osoby = await admin.from('kadry_osoby').delete().in('tenant_id', [ORG_A, ORG_B]);
@@ -232,6 +231,7 @@ describe.skipIf(!hasDatabase)('00298: osoby i umowy zlecenia na prawdziwym Postg
     const idUmowy = (data as { id: string }[])[0].id;
     const o = await admin.from('kadry_umowy').update({ osoba_id: ids.osobaB }).eq('id', idUmowy);
     expect(o.error?.code).toBe('23514');
+    expect(o.error?.message).toContain('firma, osoba i identyfikator umowy są niezmienne');
   });
 
   it('typ umowy, kwoty i daty są sprawdzane (CHECK)', async () => {
@@ -246,8 +246,13 @@ describe.skipIf(!hasDatabase)('00298: osoby i umowy zlecenia na prawdziwym Postg
     const ins = await s.owner.from('kadry_osoby').insert(osoba(ORG_A, { nazwisko: 'Audytowy' })).select('id');
     const idOsoby = (ins.data as { id: string }[])[0].id;
     await s.owner.from('kadry_osoby').update({ imie: 'Zmienione', dane_osobowe_enc: `${SZYFROGRAM}x` }).eq('id', idOsoby);
-    await s.owner.from('kadry_umowy').insert(umowa({ osoba_id: idOsoby }));
-    const log = await admin.from('audit_logs').select('action, user_id, entity_type, entity_id, metadata').eq('tenant_id', ORG_A).like('action', 'kadry.%');
+    const um = await s.owner.from('kadry_umowy').insert(umowa({ osoba_id: idOsoby })).select('id');
+    const idUmowy = (um.data as { id: string }[])[0].id;
+    const log = await admin
+      .from('audit_logs')
+      .select('action, user_id, entity_type, entity_id, metadata')
+      .in('entity_id', [idOsoby, idUmowy])
+      .like('action', 'kadry.%');
     expect(log.error).toBeNull();
     const akcje = (log.data ?? []).map((w) => w.action);
     expect(akcje).toContain('kadry.osoba_zapisana');
