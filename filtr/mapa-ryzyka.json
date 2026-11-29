@@ -209,6 +209,15 @@
       ]
     },
     {
+      "id": "kadry.wylacznik",
+      "poziom": "R2",
+      "opis": "Moduł kadr i płac (plan kadr i płac, K1): wyłącznik i strona „wkrótce”; od K2 dochodzą tu silniki i ekrany (R1 dla obliczeń, wpisy dopisze ich PR).",
+      "sciezki": [
+        "lib/kadry/**",
+        "app/(dashboard)/kadry/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
