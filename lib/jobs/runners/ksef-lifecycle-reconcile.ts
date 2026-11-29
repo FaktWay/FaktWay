@@ -29,9 +29,10 @@ import { createAdminClient } from '@/lib/supabase/admin';
  *       `failed ENQUEUE_LOST` (klasa reconcile — operator).
  *   I6  `failed` z kodem klasy transient z listy `AUTO_REQUEUE_CODES` (lustro
  *       `auto_requeue`: awaria KSeF, limit, sesja, nasza baza) →
- *       `requeue_ksef_send` nie częściej niż co godzinę; po 24 automatycznych
- *       ponowieniach w ciągu doby `TRANSIENT_EXHAUSTED` (decyzja D1) — dalej
- *       klient albo operator.
+ *       `requeue_ksef_send` nie częściej niż co godzinę, aż do terminu
+ *       przesłania (B2b: bez limitu liczby prób — koniec wyznacza data
+ *       wystawienia, niżej). Po terminie automat faktury nie bierze; kod
+ *       zostaje, dalej klient (wraca do szkicu) albo operator.
  *   I7  `failed KSEF_PAUSED` po zdjęciu wyłącznika operatora → ponowienie.
  *       KOR_HOLD i ROZ_HOLD zostają operatorowi (zdejmuje je C4).
  *   I5  (A3) otwarty wpis `sent` albo zamiar `intent` starszy niż 48 h przy
@@ -55,10 +56,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * roboczego po dacie wystawienia (`regularSendableIssueDateFrom` w zapytaniu,
  * `ksefResendFacts` przy zleceniu); po terminie worker sam kończy ponowienie
  * kodem `ISSUE_DATE_PASSED`, a I5 uzgadnia jak dotąd bez względu na datę.
+ * B2b: to jedyny koniec automatu. Dawny limit 24 ponowień w 25 h (kod
+ * `TRANSIENT_EXHAUSTED`) przy fakturze z piątku mógł kończyć automat przed terminem
+ * w poniedziałek; kod zostaje w katalogu dla starych wierszy.
  *
  * Każde ponowienie to RPC w jednej transakcji ze zleceniem pg-boss (jak
  * kolejkowanie z akcji klienta), z aktorem NULL — po tym cron rozpoznaje
- * swoje ponowienia w `audit_logs` i liczy je do limitu. Przy włączonym
+ * swoje uzgodnienia w `audit_logs` i liczy je do limitu I5. Przy włączonym
  * hamulcu (albo gdy nie da się go odczytać) cron niczego nie ponawia;
  * I1 obsługuje zawsze, bo to porządkowanie, nie wysyłka.
  *
@@ -72,8 +76,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * zostaje po nich nic. Log nazywa fakturę (`invoiceId`, inwariant, powód)
  * w każdym przebiegu, który do niej dochodzi, a zbiorczy Sentry niesie obok
  * pełnych liczników do `LIFECYCLE_SENTRY_IDS_MAX` identyfikatorów na rodzaj
- * (`<licznik>Ids`). ENQUEUE_LOST i TRANSIENT_EXHAUSTED zostawiają kod na
- * wierszu (audyt tych przejść: luka #1).
+ * (`<licznik>Ids`). ENQUEUE_LOST zostawia kod na wierszu (audyt tego
+ * przejścia: luka #1).
  *
  * Paczka (A5, zagłodzenie): `LIFECYCLE_BATCH` liczy faktury, przy których
  * automat działa, nie odczytane wiersze. Faktura, której nie ruszy (odmowa
@@ -87,10 +91,6 @@ import { createAdminClient } from '@/lib/supabase/admin';
 
 /** Nie częściej niż raz na godzinę dla jednej faktury. */
 export const LIFECYCLE_REQUEUE_MIN_AGE_MS = 60 * 60 * 1000;
-/** 24 automatyczne ponowienia ≈ doba (D1). */
-export const LIFECYCLE_REQUEUE_MAX = 24;
-/** Okno zliczania ponowień w audycie — doba z zapasem na przesunięcia przebiegów. */
-export const LIFECYCLE_REQUEUE_WINDOW_MS = 25 * 60 * 60 * 1000;
 /**
  * Paczka na przebieg (na zapytanie) — faktury, przy których automat działa;
  * przy zaległości kolejne przebiegi dobiorą resztę.
@@ -112,8 +112,6 @@ export const LIFECYCLE_SENTRY_IDS_MAX = 20;
 /** Stany, z których `requeue_ksef_send` przyjmuje tryb uzgodnienia (00131). */
 const RECONCILABLE_STATUSES: readonly string[] = ['failed', 'rejected'];
 
-export const TRANSIENT_EXHAUSTED_MESSAGE =
-  'Automatyczne ponowienia przez 24 godziny nie powiodły się. Wyślij fakturę ponownie ręcznie albo wróć do szkicu.';
 export const ENQUEUE_LOST_MESSAGE =
   'Zlecenie wysyłki zaginęło, a faktura ma ślad kontaktu z KSeF — wymaga uzgodnienia przez operatora.';
 export const I1_RELEASE_REASON = 'I1: queued ponad 15 min bez zlecenia w pg-boss';
@@ -126,7 +124,6 @@ export interface LifecycleReconcileReport {
   i1Released: number;
   i1Lost: number;
   requeued: number;
-  exhausted: number;
   resumedAfterPause: number;
   /** Brak danych do odtworzenia zdarzenia: zwykła bez pozycji albo stary dokument specjalny. */
   skippedNoData: number;
@@ -162,7 +159,7 @@ type IdCounter = Extract<ReportCounter,
  * 96 zdarzeń na dobę we wspólnej kwocie Sentry (osobne ustalenie). Ich
  * identyfikatory są w logu i w `extra`, gdy zdarzenie idzie z innego powodu.
  */
-const OPERATOR_COUNTERS = ['exhausted', 'i1Lost', 'i5NeedsOperator'] as const satisfies readonly ReportCounter[];
+const OPERATOR_COUNTERS = ['i1Lost', 'i5NeedsOperator'] as const satisfies readonly ReportCounter[];
 
 interface ViolationRow {
   invariant: string;
@@ -193,7 +190,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   const env = requireConfiguredKsefEnvironment();
   const supabase = createAdminClient();
   const report: LifecycleReconcileReport = {
-    paused: null, i1Released: 0, i1Lost: 0, requeued: 0, exhausted: 0, resumedAfterPause: 0,
+    paused: null, i1Released: 0, i1Lost: 0, requeued: 0, resumedAfterPause: 0,
     skippedNoData: 0, skippedHeld: 0, skippedIssueDate: 0, skippedNoNip: 0, skippedConflict: 0,
     i5Reconciled: 0, i5Deferred: 0, i5NeedsOperator: 0, i5Other: 0, scanCapped: 0, errors: 0,
   };
@@ -359,48 +356,8 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
       'I6',
     ));
 
-    const autoCounts = transient.length === 0
-      ? new Map<string, number>()
-      : await step.run('count-auto-requeues', async (): Promise<Map<string, number>> => {
-        const sinceIso = new Date(Date.now() - LIFECYCLE_REQUEUE_WINDOW_MS).toISOString();
-        const ids = transient.map((row) => row.id);
-        const counts = new Map<string, number>();
-        // Paczkami: zwykłe + specjalne to do 200 identyfikatorów — za długi adres dla jednego zapytania.
-        for (let i = 0; i < ids.length; i += LIFECYCLE_BATCH) {
-          const { data, error } = await supabase
-            .from('audit_logs')
-            .select('entity_id')
-            .eq('action', 'invoice.send_requeued')
-            .is('user_id', null)
-            .in('entity_id', ids.slice(i, i + LIFECYCLE_BATCH))
-            .gte('created_at', sinceIso);
-          if (error) throw new Error(`Cykl życia: nie można policzyć ponowień: ${error.message}`);
-          for (const row of (data ?? []) as Array<{ entity_id: string | null }>) {
-            if (row.entity_id) counts.set(row.entity_id, (counts.get(row.entity_id) ?? 0) + 1);
-          }
-        }
-        return counts;
-      });
-
     for (const row of transient) {
       try {
-        if ((autoCounts.get(row.id) ?? 0) >= LIFECYCLE_REQUEUE_MAX) {
-          await step.run(`exhaust-${row.id}`, async () => {
-            const { error } = await supabase
-              .from('invoices')
-              .update({
-                last_error_code: SEND_ERROR_CODES.TRANSIENT_EXHAUSTED,
-                last_error: TRANSIENT_EXHAUSTED_MESSAGE,
-              })
-              .eq('id', row.id)
-              .eq('tenant_id', row.tenant_id)
-              .eq('ksef_status', 'failed')
-              .eq('last_error_code', row.last_error_code ?? '');
-            if (error) throw new Error(`TRANSIENT_EXHAUSTED: ${error.message}`);
-          });
-          report.exhausted += 1;
-          continue;
-        }
         const outcome = await step.run(`requeue-${row.id}`, () => requeue(row, { invariant: 'I6' }));
         if (outcome === 'sent') report.requeued += 1;
         else countSkip(outcome, row.id);
