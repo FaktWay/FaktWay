@@ -549,6 +549,8 @@ const TARGETS: Target[] = [
     method: 'HEAD',
     match: (url) => url.searchParams.get('status') === 'eq.failed',
   },
+  // Seria porażek OCR (LIM-05): pierwszy licznik, przy zdrowej bazie jedyny.
+  { name: 'licznik ocr_jobs', type: 'ocr_failures', path: 'ocr_jobs', method: 'HEAD' },
   // Ten sam błąd w tym pliku: `error` sprawdzony, ale `data: null` to pusta lista.
   // Bez `rpc/ksef_inbox_alarm_counts`: brak wiersza zamienia na zera `readInboxAlarmCounts`
   // w `lib/ksef/inbox-schedule-db.ts` (R1), osobne ustalenie w PR.
@@ -588,7 +590,8 @@ describe('monitor alarmów: odczyt z bazy, który się nie udał, to nie „nic 
 
       expect(srv.unexpected).toEqual([]);
       expect(srv.faulted).toBeGreaterThan(0);
-      expect(first.result.checked).toBe(21);
+      // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
+      expect(first.result.checked).toBe(22);
       // Kontrola nie udaje, że sprawdziła, i nie alarmuje na podstawie śmieci.
       expect(first.result.details.filter((d) => d.reason === 'check-error')).toEqual([
         { type: target.type, fired: false, reason: 'check-error' },
@@ -649,7 +652,7 @@ describe('monitor alarmów: kontrole bez błędu działają jak dotąd', () => {
       at(minute);
       const { result, posts } = await tick(monitor);
       expect(srv.unexpected).toEqual([]);
-      expect(result).toMatchObject({ checked: 21, fired: 0 });
+      expect(result).toMatchObject({ checked: 22, fired: 0 });
       for (const detail of result.details) expect(detail).toEqual({ type: detail.type, fired: false });
       expect(posts).toEqual([]);
     }
@@ -862,7 +865,7 @@ describe('monitor alarmów: alarm „kontrole bez wyniku” bez budzenia na darm
     expect((await tick(monitor)).posts).toEqual([]);
   });
 
-  it('PostgREST nie odpowiada na żaden odczyt: job się nie wywraca, po drugim przebiegu jeden alarm wymienia wszystkie 21 kontroli', async () => {
+  it('PostgREST nie odpowiada na żaden odczyt: job się nie wywraca, po drugim przebiegu jeden alarm wymienia wszystkie 22 kontrole', async () => {
     const srv = database(healthyDb());
     m.client = srv.client;
     srv.fault = () => DB_DOWN;
@@ -874,7 +877,7 @@ describe('monitor alarmów: alarm „kontrole bez wyniku” bez budzenia na darm
     at(5);
     const { result, posts, types } = await tick(monitor);
 
-    expect(result.checked).toBe(21);
+    expect(result.checked).toBe(22);
     expect(result.fired).toBe(0);
     for (const detail of result.details) expect(detail).toEqual({ type: detail.type, fired: false, reason: 'check-error' });
     expect(new Set(sentryCheckErrors())).toEqual(new Set(types));
