@@ -227,6 +227,19 @@ export function unsignedForCategorization(extracted: ExtractedInvoice): Extracte
   };
 }
 
+/** Odpowiedź bez wiersza i bez błędu (np. pusta odpowiedź bramki przed PostgREST). */
+const NO_ROW = 'odpowiedź bazy bez wiersza i bez błędu';
+/** Odpowiedź bez listy wierszy i bez błędu. */
+const NO_ROWS = 'odpowiedź bazy bez listy wierszy i bez błędu';
+
+/**
+ * Powód nieudanego odczytu do komunikatu błędu: kod i treść z PostgREST
+ * („bez kodu”, gdy klient sam przerwał żądanie) albo opis odpowiedzi bez danych.
+ */
+function readFailure(error: { code?: string | null; message: string } | null, empty: string): string {
+  return error ? `${error.code || 'bez kodu'}: ${error.message}` : empty;
+}
+
 /**
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-c.ts
@@ -250,7 +263,16 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         .eq('id', invoiceId)
         .eq('tenant_id', tenantId)
         .maybeSingle();
-      // Błąd odczytu nie jest powodem do pominięcia: pełna droga sama zapyta o stan.
+      // Błąd odczytu nie jest powodem do pominięcia ani do przerwania: pełna
+      // droga sama sprawdza koszt przed zapisem (`create-expense`) i zastanemu
+      // kosztowi dopisuje warunki płatności jak gałąź niżej (ustalenie z #802).
+      // Kosztuje to najwyżej drugie liczenie kategorii.
+      if (error) {
+        logger.warn('Skrzynka: nie można odczytać stanu faktury na starcie, job idzie pełną drogą', {
+          invoiceId,
+          error: readFailure(error, NO_ROW),
+        });
+      }
       if (error || !row) return { processed: false, hasExpense: false, expenseId: null };
       const fa3 = fa3Record(row.fa3_data);
       const expenses = (row as unknown as { expenses: unknown }).expenses;
@@ -344,8 +366,14 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         .eq('id', invoiceId)
         .single();
 
-      if (error || !data) {
+      // `.single()`: PGRST116 to udany odczyt bez wiersza, faktury nie ma.
+      // Inny błąd albo odpowiedź bez wiersza i bez błędu (pusta odpowiedź
+      // bramki) to awaria odczytu: zwykły błąd, pg-boss ponawia (ustalenie z #802).
+      if (error?.code === 'PGRST116') {
         throw new NonRetriableError('Faktura nie istnieje');
+      }
+      if (error || !data) {
+        throw new Error(`Skrzynka: nie można odczytać faktury ${invoiceId} do kosztu (${readFailure(error, NO_ROW)})`);
       }
 
       const row = data as InvoiceWithLines;
@@ -407,10 +435,17 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         .eq('origin', 'ksef_inbox')
         .eq('ksef_status', 'accepted')
         .eq('ksef_environment', environment)
-        .maybeSingle();
-      if (currentError) throw new Error('Cannot verify current KSeF expense invoice');
-      if (!current) {
+        .single();
+      // PGRST116: udany odczyt, faktura nie spełnia już warunków kosztu (firma,
+      // kierunek, źródło, status KSeF, środowisko). Inny błąd albo odpowiedź
+      // bez wiersza i bez błędu to awaria odczytu do ponowienia (ustalenie z #802).
+      if (currentError?.code === 'PGRST116') {
         throw new NonRetriableError('KSeF expense invoice identity requires reconciliation');
+      }
+      if (currentError || !current) {
+        throw new Error(
+          `Skrzynka: nie można sprawdzić faktury ${invoiceId} przed zapisem kosztu (${readFailure(currentError, NO_ROW)})`,
+        );
       }
 
       // Odczyt oszczędza ponownego insertu, ale nie rozstrzyga wyścigu.
@@ -430,29 +465,17 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         return { skipped: true as const, expenseId: existing.id };
       }
 
-      const { data: ownerMembership } = await supabase
-        .from('memberships')
-        .select('user_id')
-        .eq('organization_id', tenantId)
-        .eq('role', 'owner')
-        .eq('status', 'active')
-        .limit(1)
-        .maybeSingle();
+      // Autor kosztu: aktywny właściciel, a gdy go nie ma, aktywny członek.
+      // Błąd odczytu przerywa krok do ponowienia i nie spada na drugi odczyt,
+      // więc nie daje kosztu z innym autorem ani „braku użytkownika” (#802).
+      const createdById =
+        (await readActiveMemberUserId(supabase, { tenantId, invoiceId, ownerOnly: true }))
+        ?? (await readActiveMemberUserId(supabase, { tenantId, invoiceId, ownerOnly: false }));
 
-      let createdById = ownerMembership?.user_id;
+      // Prawdziwy brak (udane odczyty, zero aktywnych członków). Zgłoszenie ma
+      // numer faktury, bo NonRetriableError nie idzie do Sentry.
       if (!createdById) {
-        const { data: anyMembership } = await supabase
-          .from('memberships')
-          .select('user_id')
-          .eq('organization_id', tenantId)
-          .eq('status', 'active')
-          .limit(1)
-          .maybeSingle();
-        createdById = anyMembership?.user_id;
-      }
-
-      if (!createdById) {
-        throw new NonRetriableError('Brak użytkownika w tenancie — nie tworzę expense');
+        throw new NonRetriableError(`Brak użytkownika w tenancie — nie tworzę expense (faktura ${invoiceId})`);
       }
 
       // Firma zwolniona z VAT (#60) nie odlicza VAT-u: koszt w KPiR wychodzi
@@ -551,6 +574,15 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         { db: supabase, logger },
       );
     }
+    // Koszt był już przed tym przebiegiem (błąd odczytu stanu na starcie albo
+    // przegrany wyścig 23505): warunki z pliku dochodzą jak w gałęzi
+    // `hasExpense`, raz (`payment_terms IS NULL`), zanim znacznik zgaśnie.
+    // Bez tego koszt utworzony bez pliku zostawał bez terminu i rachunku (#802).
+    if (created.skipped && platnosc?.stan === 'odczytano') {
+      const { warunki } = platnosc;
+      await step.run('apply-payment-terms', () =>
+        zapiszWarunkiNaKoszcie(supabase, { tenantId, invoiceId, warunki }));
+    }
     // Krok 1.3: faktura do paragonu łączy się z wgranym paragonem z NIP przed
     // domknięciem, więc awaria tutaj zostawia znacznik i ponowienie wraca.
     await matchReceiptForFpInvoice({ supabase, tenantId, invoiceId, expenseId: created.expenseId, step, logger });
@@ -569,6 +601,36 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
     }
 
     return { success: true as const };
+}
+
+/**
+ * Pierwszy aktywny członek firmy (`ownerOnly`: tylko właściciel) jako autor
+ * kosztu ze skrzynki. `null` tylko po udanym odczycie pustej listy. Błąd
+ * odczytu, odpowiedź bez listy wierszy (pusta odpowiedź bramki) i wiersz bez
+ * `user_id` rzucają zwykły błąd z kodem: pg-boss ponawia krok, a po
+ * wyczerpaniu prób fakturę wznawia cron `inbox-backfill` (ustalenie z #802).
+ */
+async function readActiveMemberUserId(
+  supabase: ReturnType<typeof createAdminClient>,
+  input: { tenantId: string; invoiceId: string; ownerOnly: boolean },
+): Promise<string | null> {
+  const { tenantId, invoiceId, ownerOnly } = input;
+  const fail = (why: string) => new Error(
+    `Skrzynka: nie można odczytać ${ownerOnly ? 'właściciela' : 'aktywnych członków'} firmy do kosztu faktury ${invoiceId} (${why}); koszt nie powstaje bez autora`,
+  );
+  let query = supabase
+    .from('memberships')
+    .select('user_id')
+    .eq('organization_id', tenantId)
+    .eq('status', 'active');
+  if (ownerOnly) query = query.eq('role', 'owner');
+  const { data: rows, error } = await query.limit(1);
+  if (error || !Array.isArray(rows)) throw fail(readFailure(error, NO_ROWS));
+  const row: unknown = rows[0];
+  if (row === undefined) return null;
+  const userId = row && typeof row === 'object' ? (row as { user_id?: unknown }).user_id : undefined;
+  if (typeof userId !== 'string' || userId === '') throw fail('wiersz członkostwa bez user_id');
+  return userId;
 }
 
 /** Przy próbie crona: chwila emisji, za którą próbę już oddano (`_backfillAt` z `bumpInboxBackfillAttempt`). */
@@ -670,9 +732,16 @@ async function matchReceiptForFpInvoice(input: {
       .select('id, issue_date, currency, gross_total, seller_nip, seller_data, fa3_data, xml_storage_path')
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
-      .maybeSingle();
-    if (error) throw new Error('Nie można odczytać faktury do dopasowania paragonu');
-    if (!invoice) return null;
+      .single();
+    // PGRST116: udany odczyt, faktury już nie ma, więc nie ma czego dopasować.
+    // Inny błąd albo odpowiedź bez wiersza i bez błędu to awaria odczytu: krok
+    // pada do ponowienia przed domknięciem zamiast „bez paragonu” (#802).
+    if (error?.code === 'PGRST116') return null;
+    if (error || !invoice) {
+      throw new Error(
+        `Skrzynka: nie można odczytać faktury ${invoiceId} do dopasowania paragonu (${readFailure(error, NO_ROW)})`,
+      );
+    }
     const facts = fpInvoiceFacts(invoice, resolveSellerNip(invoice as unknown as InvoiceWithLines));
     if (!facts) return null;
 
@@ -688,8 +757,13 @@ async function matchReceiptForFpInvoice(input: {
       .lte('issue_date', window.to)
       .order('id', { ascending: true })
       .limit(RECEIPT_MATCH_LIMIT);
-    if (rowsError) throw new Error('Nie można sprawdzić paragonów do faktury');
-    const candidates = receiptCandidates(facts, (rows ?? []) as ReceiptCandidateRow[]);
+    // Pusta lista to udany odczyt bez paragonów; brak listy to awaria odczytu.
+    if (rowsError || !Array.isArray(rows)) {
+      throw new Error(
+        `Skrzynka: nie można odczytać paragonów z NIP do faktury ${invoiceId} (${readFailure(rowsError, NO_ROWS)})`,
+      );
+    }
+    const candidates = receiptCandidates(facts, rows as ReceiptCandidateRow[]);
     if (candidates.length === 0) return null;
     return {
       issueDay: facts.issueDay,

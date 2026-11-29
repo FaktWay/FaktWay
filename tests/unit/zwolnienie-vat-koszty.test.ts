@@ -68,7 +68,13 @@ vi.mock('@/lib/supabase/admin', () => ({
           pagedById = column === 'id';
           return q;
         },
-        limit: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        limit: () => (table === 'memberships' ? Promise.resolve({ data: [{ user_id: USER }], error: null }) : q),
+        // Krok 1.3 (00175): paragony z NIP do faktury (lista kosztów po `id`, pusta niżej w `then`).
+        is: () => q,
+        neq: () => q,
+        gte: () => q,
+        lte: () => q,
         update: () => q,
         insert: (r: Row) => {
           insertRow = r;
@@ -108,10 +114,10 @@ vi.mock('@/lib/supabase/admin', () => ({
         maybeSingle: async () => {
           if (table === 'invoices') return { data: { id: INVOICE }, error: null };
           if (table === 'tenants') return { data: { vat_exemption_basis: db.basis }, error: null };
-          if (table === 'memberships') return { data: { user_id: USER }, error: null };
           return { data: null, error: null };
         },
-        // Strona historii: pusta lista, jak sprzedawca bez wcześniejszych kosztów.
+        // Strona historii i lista paragonów (obie po `id`): pusta lista, jak
+        // sprzedawca bez wcześniejszych kosztów i bez wgranego paragonu.
         then: (ok: (v: { data?: Row[]; error: null }) => unknown) =>
           Promise.resolve(pagedById ? { data: [], error: null } : { error: null }).then(ok),
       });
