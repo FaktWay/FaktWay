@@ -70,6 +70,7 @@ const SKUTKI: Record<string, { test?: string; uwaga: string }> = {
   recalculate_invoice_paid_amount: { test: 'rls-wplaty-czesciowe.test.ts', uwaga: 'paid_amount z sumy wpłat' },
   invoice_number_release: { test: 'rls-numeracja.test.ts', uwaga: 'numer wraca po usunięciu ostatniego szkicu' },
   ksef_inbox_schedule_on_tenant_change: { test: 'rls-skrzynka-harmonogram.test.ts', uwaga: 'harmonogram skrzynki KSeF po zapisaniu poświadczeń' },
+  kadry_audyt_zmiany: { test: 'rls-kadry-izolacja.test.ts', uwaga: 'wpisy audytu kadry.osoba_zapisana i kadry.umowa_zapisana: operacja i nazwy pól, bez wartości' },
   reopen_reviewed_financial_cases_for_payment: { uwaga: 'bez testu na bazie: ponowne otwarcie sprawy finansowej abonamentu po zmianie płatności Stripe' },
 };
 
