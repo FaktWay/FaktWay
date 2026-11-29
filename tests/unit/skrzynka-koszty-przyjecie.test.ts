@@ -179,7 +179,7 @@ describe('processInboundMail', () => {
       accept: async () => (++n === 2 ? { success: false, status: 500, error: 'x' } : { success: true, ocrJobId: 'o' }),
     });
     await expect(processInboundMail(mail({ attachments: att }), d)).rejects.toThrow();
-    expect(progress).toHaveBeenCalledWith(expect.anything(), 1);
+    expect(progress).toHaveBeenCalledWith(undefined, 1);
   });
 
   it('odmowa 4xx jednego załącznika nie gubi pozostałych', async () => {
