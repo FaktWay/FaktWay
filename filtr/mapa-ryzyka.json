@@ -217,7 +217,8 @@
         "app/(dashboard)/kadry/**",
         "supabase/migrations/00298_*.sql",
         "supabase/migrations/00302_*.sql",
-        "supabase/migrations/00303_*.sql"
+        "supabase/migrations/00303_*.sql",
+        "supabase/migrations/00304_*.sql"
       ]
     },
     {
@@ -236,6 +237,15 @@
       "sciezki": [
         "lib/kadry/place/**",
         "lib/kadry/lista-plac.ts"
+      ]
+    },
+    {
+      "id": "kadry.zgloszenia-zus",
+      "poziom": "R1",
+      "opis": "Zgłoszenia do ZUS z umowy o pracę (plan kadr, K11): ZUA, ZWUA, ZCNA jako zestawienie danych do e-Płatnika, kod tytułu ubezpieczenia i termin zgłoszenia z rejestru z podpisem księgowej; przypomnienia o badaniach i szkoleniach BHP (R2) liczą tylko z dat wpisanych przez klienta.",
+      "sciezki": [
+        "lib/kadry/zgloszenia/**",
+        "lib/kadry/bhp/**"
       ]
     },
     {
