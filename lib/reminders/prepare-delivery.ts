@@ -123,7 +123,7 @@ export async function buildReminderDelivery(
       buyerName: text(buyer.name), buyerNip: text(buyer.nip) || text(invoice.buyer_nip) || undefined,
       buyerAddress: address(buyer.address), invoiceNumber: invoiceLabel, transferTitle, issueDate: invoice.issue_date,
       dueDate: invoice.payment_due_date!, grossAmount: gross, paidAmount: paid, amountDue: outstanding,
-      bankAccount, daysOverdue, senderName, senderEmail: replyTo ?? fromEmail,
+      bankAccount, daysOverdue, stage, senderName, senderEmail: replyTo ?? fromEmail,
       placeOfIssue: sellerAddress.match(/\d{2}-\d{3}\s+([^,]+)/)?.[1]?.trim() || 'Polska',
       letterDate: preparedAt.toISOString().slice(0, 10),
     });

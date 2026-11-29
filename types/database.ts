@@ -5921,6 +5921,8 @@ export type Database = {
           stage_2_enabled: boolean
           stage_3_days_after_due: number
           stage_3_enabled: boolean
+          stage_4_days_after_due: number
+          stage_4_enabled: boolean
           tenant_id: string
           updated_at: string
         }
@@ -5942,6 +5944,8 @@ export type Database = {
           stage_2_enabled?: boolean
           stage_3_days_after_due?: number
           stage_3_enabled?: boolean
+          stage_4_days_after_due?: number
+          stage_4_enabled?: boolean
           tenant_id: string
           updated_at?: string
         }
@@ -5963,6 +5967,8 @@ export type Database = {
           stage_2_enabled?: boolean
           stage_3_days_after_due?: number
           stage_3_enabled?: boolean
+          stage_4_days_after_due?: number
+          stage_4_enabled?: boolean
           tenant_id?: string
           updated_at?: string
         }

@@ -45,6 +45,11 @@ export type GlobalFlag =
    */
   | 'interestNotesEnabled'
   /**
+   * WŁĄCZNIK kompensaty, czyli potrącenia wzajemnych należności (krok 2.9, PR3). Bez migracji:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/kompensata/wylacznik.ts`.
+   */
+  | 'offsetStatementsEnabled'
+  /**
    * WŁĄCZNIK faktur wystawionych w 2026 r. poza KSeF, dopisywanych do historii
    * (krok 1.6 część 2b; D22 i D23 potwierdza księgowa, D24 i D25 prawnik). Bez
    * migracji: brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt:

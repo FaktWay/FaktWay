@@ -185,7 +185,7 @@ export async function decideNextReminder(
     invoice.tenant_id,
   );
 
-  let nextStage: 'stage_1' | 'stage_2' | 'stage_3' | null = null;
+  let nextStage: ReminderStage | null = null;
 
   if (
     !stagesQueuedOrFinished.has('stage_1') &&
@@ -205,6 +205,18 @@ export async function decideNextReminder(
     daysOverdue >= settings.stage_3_days_after_due
   ) {
     nextStage = 'stage_3';
+  } else if (
+    // Czwarty etap (2.9, PR3): tylko po etapie 3 (kolejność łańcucha), tylko po
+    // jawnym włączeniu (domyślnie wyłączony) i w granicach limitu na fakturę.
+    !stagesQueuedOrFinished.has('stage_4') &&
+    settings.stage_4_enabled === true &&
+    // Nietypowe ustawienia (np. etap 1 po 40 dniach, etap 4 po 30): etap 4
+    // nigdy przed włączonymi etapami 1-3.
+    ([1, 2, 3] as const).every((n) =>
+      !settings[`stage_${n}_enabled`] || stagesQueuedOrFinished.has(`stage_${n}`)) &&
+    daysOverdue >= settings.stage_4_days_after_due
+  ) {
+    nextStage = 'stage_4';
   }
 
   if (!nextStage) {

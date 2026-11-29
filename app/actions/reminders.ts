@@ -16,6 +16,7 @@ import {
   type PrepareReminderInput,
   type PrepareReminderResult,
 } from '@/lib/reminders/prepare-preview';
+import { reminderSettingsRefusal } from '@/lib/reminders/settings-model';
 import { reminderPauseInputRefusal, setInvoiceRemindersPaused } from '@/lib/reminders/pause';
 import type { Database } from '@/types/database';
 
@@ -29,6 +30,8 @@ export type ReminderSettingsPayload = Partial<
     | 'stage_2_days_after_due'
     | 'stage_3_enabled'
     | 'stage_3_days_after_due'
+    | 'stage_4_enabled'
+    | 'stage_4_days_after_due'
     | 'sender_name'
     | 'sender_email'
     | 'reply_to_email'
@@ -115,6 +118,8 @@ export async function updateReminderSettingsAction(
   const { supabase, tenantId } = ctx;
 
   const patch = pickDefined(settings as Record<string, unknown>);
+  const refusal = reminderSettingsRefusal(patch);
+  if (refusal) return { success: false, error: refusal };
 
   const { error } = await supabase.from('reminder_settings').upsert(
     {

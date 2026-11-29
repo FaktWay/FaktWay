@@ -260,7 +260,7 @@ describe('read-only reminder preview preparation', () => {
   it.each(['stage_3', 'stage_4'] as const)('prepares the actual %s attachment before consent with frozen dates and figures', async (stage) => {
     const delivery = await buildReminderDelivery(tenantId, invoiceId, stage);
     expect(delivery.attachment).toEqual({ filename: 'Wezwanie-FV-1-2026.pdf', contentBase64: Buffer.from('%PDF-1.4\nfixture').toString('base64') });
-    expect(mocks.pdf).toHaveBeenCalledWith(expect.objectContaining({ amountDue: 100, letterDate: '2026-09-23', invoiceNumber: 'FV/1/2026', buyerName: 'Fixture buyer' }));
+    expect(mocks.pdf).toHaveBeenCalledWith(expect.objectContaining({ amountDue: 100, letterDate: '2026-09-23', invoiceNumber: 'FV/1/2026', buyerName: 'Fixture buyer', stage }));
   });
   it('prepares a real PDF with the existing generator and no external requests', async () => {
     const actual = await vi.importActual<typeof import('@/lib/reminders/pdf-demand-letter')>('@/lib/reminders/pdf-demand-letter');
