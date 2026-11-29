@@ -128,6 +128,17 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  -- Szkic korekty zostaje w roku poprawianego rachunku (inaczej sumy narastające dwóch lat się rozjadą).
+  IF NEW.koryguje_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.kadry_rachunki r
+     WHERE r.id = NEW.koryguje_id
+       AND r.tenant_id = NEW.tenant_id
+       AND r.rok = NEW.rok
+  ) THEN
+    RAISE EXCEPTION 'korekta musi zostać w roku poprawianego rachunku'
+      USING ERRCODE = '23514';
+  END IF;
+
   IF NEW.status = 'zatwierdzony' THEN
     IF NEW.wynik IS DISTINCT FROM OLD.wynik
        OR NEW.wejscie IS DISTINCT FROM OLD.wejscie

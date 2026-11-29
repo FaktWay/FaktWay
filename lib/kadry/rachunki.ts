@@ -384,6 +384,33 @@ async function zapiszWiersz(
   return id;
 }
 
+/**
+ * Szkic korekty zostaje w roku poprawianego rachunku: inaczej po zatwierdzeniu pierwotny rachunek
+ * zniknąłby z sum narastających swojego roku, a korekta wpadłaby do innego (błędne składki i zaliczki
+ * następnych rachunków). Sprawdzane przed silnikiem, żeby odmowa miała właściwą przyczynę.
+ */
+async function wymagajRokuPoprawianego(
+  klient: SupabaseClient,
+  tenantId: string,
+  korygowanyId: string,
+  dataWyplaty: string,
+  dataPostawienia: string | null,
+): Promise<void> {
+  if (!czyDzien(dataWyplaty) || (dataPostawienia !== null && !czyDzien(dataPostawienia))) return;
+  const rokNowy = rokDnia(dataPrzychodu(dataWyplaty, dataPostawienia));
+  const x = await wiersz<{ rok: number }>(
+    klient.from('kadry_rachunki').select('rok').eq('tenant_id', tenantId).eq('id', korygowanyId).maybeSingle(),
+  );
+  if (!x) throw nieZnaleziono();
+  if (x.rok !== rokNowy) {
+    throw blad(
+      'zmiana_roku_korekty',
+      `${DOKUMENT}: korekta nie może przenieść wypłaty do innego roku, bo zmienia się wtedy zestaw zasad i sum. Zachowaj rok poprawianego rachunku.`,
+      SCIEZKA_KOREKTA,
+    );
+  }
+}
+
 /** Nowy szkic albo przeliczenie istniejącego (z `rachunekId`). Odmowa silnika nic nie zapisuje. */
 export async function zapiszSzkicRachunku(
   klient: SupabaseClient,
@@ -411,6 +438,7 @@ export async function zapiszSzkicRachunku(
       );
     }
     pomin = istniejacy.koryguje_id;
+    if (pomin) await wymagajRokuPoprawianego(klient, kontekst.tenantId, pomin, wejscie.dataWyplaty, wejscie.dataPostawieniaDoDyspozycji);
   }
   const p = await przygotuj(klient, kontekst.tenantId, wejscie, rejestr, pomin);
   const rachunekId = await zapiszWiersz(klient, kontekst.tenantId, p, wejscie.umowaId, { rachunekId: wejscie.rachunekId });
@@ -437,6 +465,9 @@ export async function zatwierdzRachunek(
   if (r.status === 'zatwierdzony') return { rachunekId, rachunek: r.wynik, juzZatwierdzony: true };
 
   const w = r.wejscie;
+  if (r.koryguje_id) {
+    await wymagajRokuPoprawianego(klient, kontekst.tenantId, r.koryguje_id, w.dataWyplaty, w.dataPostawieniaDoDyspozycji);
+  }
   const p = await przygotuj(
     klient,
     kontekst.tenantId,

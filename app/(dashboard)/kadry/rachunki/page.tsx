@@ -58,6 +58,8 @@ function domyslne(r: RachunekWiersz): DomyslneWartosci {
   };
 }
 
+const LIMIT_LISTY = 200;
+
 export default async function RachunkiPage({ searchParams }: { searchParams: Promise<{ szkic?: string; korekta?: string }> }) {
   if (!(await kadryDostepne())) notFound();
   let ctx;
@@ -78,7 +80,7 @@ export default async function RachunkiPage({ searchParams }: { searchParams: Pro
       .select('id, osoba_id, umowa_id, status, data_przychodu, koryguje_id, wejscie, wynik')
       .eq('tenant_id', ctx.tenantId)
       .order('data_przychodu', { ascending: false })
-      .limit(200),
+      .limit(LIMIT_LISTY + 1),
   ]);
   if (osobyR.error || umowyR.error || rachunkiR.error) {
     return (
@@ -96,8 +98,13 @@ export default async function RachunkiPage({ searchParams }: { searchParams: Pro
     id: u.id as string,
     etykieta: `${osoby.get(u.osoba_id as string) ?? 'Osoba'}, ${u.typ === 'dzielo' ? 'umowa o dzieło' : 'umowa zlecenia'}${u.numer ? ` ${u.numer as string}` : ''}`,
   }));
-  const rachunki = (rachunkiR.data ?? []) as unknown as RachunekWiersz[];
-  const zastapione = new Set(rachunki.map((r) => r.koryguje_id).filter((x): x is string => x !== null));
+  const wszystkie = (rachunkiR.data ?? []) as unknown as RachunekWiersz[];
+  const ucieta = wszystkie.length > LIMIT_LISTY;
+  const rachunki = ucieta ? wszystkie.slice(0, LIMIT_LISTY) : wszystkie;
+  // Zastąpiony jest tylko rachunek z zatwierdzoną korektą (tak liczy to program w sumach narastających);
+  // korekta będąca szkicem nic jeszcze nie zastępuje, więc sumy nadal liczą pierwotny rachunek.
+  const zastapione = new Set(rachunki.filter((r) => r.status === 'zatwierdzony').map((r) => r.koryguje_id).filter((x): x is string => x !== null));
+  const maSzkicKorekty = new Set(rachunki.filter((r) => r.status === 'szkic').map((r) => r.koryguje_id).filter((x): x is string => x !== null));
 
   const doPrzeliczenia = szkic ? rachunki.find((r) => r.id === szkic && r.status === 'szkic') : undefined;
   const doKorekty = korekta ? rachunki.find((r) => r.id === korekta && r.status === 'zatwierdzony') : undefined;
@@ -135,6 +142,9 @@ export default async function RachunkiPage({ searchParams }: { searchParams: Pro
 
       <section className='space-y-3'>
         <h2 className='text-lg font-medium'>Rachunki</h2>
+        {ucieta ? (
+          <p className='text-sm text-muted-foreground'>Pokazano ostatnie {LIMIT_LISTY} rachunków. Starsze są zapisane, ale ta lista ich nie wyświetla.</p>
+        ) : null}
         {rachunki.length === 0 ? (
           <p className='text-sm text-muted-foreground'>Nie ma jeszcze żadnego rachunku.</p>
         ) : (
@@ -146,7 +156,7 @@ export default async function RachunkiPage({ searchParams }: { searchParams: Pro
                     {osoby.get(r.osoba_id) ?? 'Osoba'}, {r.data_przychodu}
                   </p>
                   <p className='text-sm text-muted-foreground'>
-                    {r.status === 'szkic' ? 'Szkic' : zastapione.has(r.id) ? 'Zatwierdzony, zastąpiony korektą' : r.koryguje_id ? 'Zatwierdzona korekta' : 'Zatwierdzony'}
+                    {r.status === 'szkic' ? 'Szkic' : zastapione.has(r.id) ? 'Zatwierdzony, zastąpiony korektą' : maSzkicKorekty.has(r.id) ? 'Zatwierdzony, ma szkic korekty' : r.koryguje_id ? 'Zatwierdzona korekta' : 'Zatwierdzony'}
                     {' · '}
                     do wypłaty {formatPlMoney(r.wynik.nettoGr / 100)} zł
                   </p>
@@ -166,7 +176,7 @@ export default async function RachunkiPage({ searchParams }: { searchParams: Pro
                           Przelicz
                         </Link>
                       </>
-                    ) : zastapione.has(r.id) ? null : (
+                    ) : zastapione.has(r.id) || maSzkicKorekty.has(r.id) ? null : (
                       <Link href={`/kadry/rachunki?korekta=${r.id}`} className={buttonVariants({ size: 'sm', variant: 'ghost' })}>
                         Popraw korektą
                       </Link>

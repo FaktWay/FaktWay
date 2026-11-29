@@ -216,4 +216,32 @@ describe('korekta zatwierdzonego rachunku (I-6)', () => {
     expect(e.kod).toBe('pozniejsze_rachunki');
     expect(e.komunikat).toMatch(/późniejsz/);
   });
+
+  it('szkic korekty nie przenosi się do innego roku: przeliczenie i zatwierdzenie odmawiają (zmiana_roku_korekty)', async () => {
+    const db = baza();
+    const a = await zapiszSzkicRachunku(klient(db), kontekst, szkic(), REJESTR_PODPISANY);
+    await zatwierdzRachunek(klient(db), kontekst, a.rachunekId, REJESTR_PODPISANY);
+    const k = await utworzKorekteRachunku(klient(db), kontekst, a.rachunekId, szkic({ przychodGr: 450_000 }), REJESTR_PODPISANY);
+    const przed = JSON.stringify(db.tables.kadry_rachunki.find((r) => r.id === k.rachunekId));
+    const e = await odmowa(zapiszSzkicRachunku(klient(db), kontekst, szkic({ rachunekId: k.rachunekId, dataWyplaty: '2027-02-10' }), REJESTR_PODPISANY));
+    expect(e.kod).toBe('zmiana_roku_korekty');
+    expect(JSON.stringify(db.tables.kadry_rachunki.find((r) => r.id === k.rachunekId))).toBe(przed);
+    // Szkic korekty podmieniony poza programem (inny rok w wejściu) nie przejdzie zatwierdzenia.
+    const wiersz = db.tables.kadry_rachunki.find((r) => r.id === k.rachunekId)!;
+    wiersz.wejscie = { ...(wiersz.wejscie as Record<string, unknown>), dataWyplaty: '2027-02-10' };
+    const z = await odmowa(zatwierdzRachunek(klient(db), kontekst, k.rachunekId, REJESTR_PODPISANY));
+    expect(z.kod).toBe('zmiana_roku_korekty');
+    expect(wiersz.status).toBe('szkic');
+  });
+
+  it('korekta musi dotyczyć tej samej umowy co poprawiany rachunek (zla_umowa)', async () => {
+    const db = baza();
+    const a = await zapiszSzkicRachunku(klient(db), kontekst, szkic(), REJESTR_PODPISANY);
+    await zatwierdzRachunek(klient(db), kontekst, a.rachunekId, REJESTR_PODPISANY);
+    const e = await odmowa(
+      utworzKorekteRachunku(klient(db), kontekst, a.rachunekId, szkic({ umowaId: '44444444-4444-4444-8444-444444444444' }), REJESTR_PODPISANY),
+    );
+    expect(e.kod).toBe('zla_umowa');
+    expect(db.tables.kadry_rachunki).toHaveLength(1);
+  });
 });

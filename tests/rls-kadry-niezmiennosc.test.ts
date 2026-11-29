@@ -254,6 +254,24 @@ describe.skipIf(!hasDatabase)('00299: rachunki zlecenia i dzieła na prawdziwym 
     expect(druga.error?.code).toBe('23505');
   });
 
+  it('szkic korekty nie może zmienić roku ani daty na inny rok niż poprawiany rachunek', async () => {
+    const osoba = ids.osoba2A;
+    const umowa = ids.umowa2A;
+    const pierwotny = await nowySzkic(s.owner, { osoba_id: osoba, umowa_id: umowa });
+    expect((await s.owner.from('kadry_rachunki').update({ status: 'zatwierdzony' }).eq('id', pierwotny)).error).toBeNull();
+    const korekta = await s.owner
+      .from('kadry_rachunki')
+      .insert(rachunek({ koryguje_id: pierwotny, osoba_id: osoba, umowa_id: umowa }))
+      .select('id');
+    expect(korekta.error).toBeNull();
+    const kid = (korekta.data as { id: string }[])[0].id;
+    const zly = await s.owner.from('kadry_rachunki').update({ rok: 2027, data_przychodu: '2027-02-10' }).eq('id', kid);
+    expect(zly.error?.code).toBe('23514');
+    expect(zly.error?.message).toContain('korekta musi zostać w roku poprawianego rachunku');
+    const dobry = await s.owner.from('kadry_rachunki').update({ wynik: wynik(123456) }).eq('id', kid);
+    expect(dobry.error).toBeNull();
+  });
+
   it('wpisy audytu: zapis i zatwierdzenie, okres bez kwot', async () => {
     const id = await nowySzkic(s.admin, { osoba_id: ids.osoba2A, umowa_id: ids.umowa2A });
     expect((await s.admin.from('kadry_rachunki').update({ status: 'zatwierdzony' }).eq('id', id)).error).toBeNull();
