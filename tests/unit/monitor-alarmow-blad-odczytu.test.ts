@@ -760,6 +760,19 @@ describe('monitor alarmów: alarm „kontrole bez wyniku” bez budzenia na darm
     expect(metaAlarms(third.posts).map((p) => named(p, third.types))).toEqual([['ksef_down']]);
   });
 
+  it('po przerwie w przebiegach wyciszenie nie obowiązuje: nie wiadomo, czy kontrola w tym czasie wróciła', async () => {
+    const srv = database(healthyDb());
+    m.client = srv.client;
+    srv.fault = failing(['ksef_down']);
+    const monitor = await freshMonitor();
+    await runEveryFiveMinutes(monitor, 0, 5);
+
+    // Dwie godziny bez przebiegów (np. stojący worker), potem znów bez wyniku.
+    const sent = await runEveryFiveMinutes(monitor, 125, 135);
+
+    expect(sent).toEqual([{ minute: 130, named: ['ksef_down'] }]);
+  });
+
   it('wiadomość i wyciszenie obejmują tylko kontrole potwierdzone: druga, świeżo padła, nie milknie na 6 h', async () => {
     const srv = database(healthyDb());
     m.client = srv.client;

@@ -1381,8 +1381,8 @@ function isQuietState(state: CheckErrorState): boolean {
 }
 
 /**
- * Kontrola, która nie mogła sprawdzić (odczyt z bazy albo wysyłka jej alarmu
- * się nie udały), nie zgłosi swojego alarmu. Dotąd wiedział o tym tylko
+ * Kontrola, która nie mogła sprawdzić (np. nieudany odczyt z bazy albo
+ * nieudana wysyłka jej alarmu), nie zgłosi swojego alarmu. Dotąd wiedział o tym tylko
  * Sentry, a job kończył się sukcesem, więc monitor ślepł po cichu (ustalenie
  * z #802). Ten alarm idzie tą samą drogą co pozostałe (Slack i Telegram przez
  * HTTP, stan w Redisie albo w pamięci procesu), bez odczytu z bazy, więc
@@ -1397,7 +1397,8 @@ function isQuietState(state: CheckErrorState): boolean {
  *   idzie, gdy choć jedna nie jest wyciszona, i najwyżej raz na 30 min (gdy ten
  *   limit trzyma, nic się nie wycisza, więc pierwszy przebieg po nim wysyła);
  * - kontrola, która odzyskała wynik, traci wyciszenie: gdy znów padnie,
- *   alarm przyjdzie od nowa, a nie dopiero po 6 h.
+ *   alarm przyjdzie od nowa, a nie dopiero po 6 h;
+ * - przerwa w przebiegach dłuższa niż 12 min też zdejmuje wyciszenia.
  * Alarm, który nie doszedł, niczego nie wycisza (następny przebieg spróbuje
  * znowu) i trafia do Sentry jako `monitor_check_error`. Kontrola, która pada
  * co drugi przebieg, nie alarmuje wcale: jej błędy są tylko w Sentry.
@@ -1421,11 +1422,13 @@ async function alertUncheckedChecks(unchecked: string[], checked: number): Promi
       (stored && local ? (stored.at > local.at ? stored : local) : (stored ?? local)) ??
       { at: 0, unchecked: [], muted: {}, floorUntil: 0 };
 
-    const previous = now - state.at <= CHECK_ERROR_PREVIOUS_MAX_AGE_MS ? state.unchecked : [];
+    // Starszy stan to przerwa w przebiegach: nie wiadomo, co się wtedy działo.
+    const recent = now - state.at <= CHECK_ERROR_PREVIOUS_MAX_AGE_MS;
+    const previous = recent ? state.unchecked : [];
     const confirmed = unchecked.filter((type) => previous.includes(type));
-    // Wyciszenie trzyma tylko kontroli, która dalej nie ma wyniku.
+    // Wyciszenie trzyma tylko kontroli, która od ostatniego alarmu nie ma wyniku.
     const muted = Object.fromEntries(
-      Object.entries(state.muted).filter(([type, until]) => until > now && unchecked.includes(type)),
+      Object.entries(recent ? state.muted : {}).filter(([type, until]) => until > now && unchecked.includes(type)),
     );
     let floorUntil = state.floorUntil;
     let delivered = false;
@@ -1434,7 +1437,7 @@ async function alertUncheckedChecks(unchecked: string[], checked: number): Promi
       try {
         await alertCritical(
           'Monitor alarmów: kontrole bez wyniku',
-          `Monitor nie dokończył ${confirmed.length} z ${checked} kontroli w dwóch przebiegach z rzędu: odczyt z bazy albo wysyłka alarmu się nie udały. Dopóki to trwa, alarmy tych kontroli nie przyjdą. Przyczyna jest w Sentry (tag \`alertType\` to kod kontroli); co robić: \`docs/runbooks/joby-pg-boss.md\`, „Typowe sytuacje”. Przypomnienie co 6 h; kontrola, która odzyska wynik i znów go straci, alarmuje od nowa (najwyżej jedna wiadomość na 30 min).`,
+          `Monitor nie dokończył ${confirmed.length} z ${checked} kontroli w dwóch przebiegach z rzędu (np. nieudany odczyt z bazy albo wysyłka alarmu). Dopóki to trwa, alarmy tych kontroli nie przyjdą. Przyczyna jest w Sentry (tag \`alertType\` to kod kontroli); co robić: \`docs/runbooks/joby-pg-boss.md\`, „Typowe sytuacje”. Przypomnienie co 6 h; kontrola, która odzyska wynik i znów go straci, alarmuje od nowa (najwyżej jedna wiadomość na 30 min).`,
           {
             fields: [{ label: 'Kontrole bez wyniku', value: confirmed.join(', ') }],
             link: {
