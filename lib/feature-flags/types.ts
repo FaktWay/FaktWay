@@ -65,4 +65,9 @@ export type GlobalFlag =
    * WŁĄCZNIK sesji wsadowej KSeF (krok 2.8, `lib/ksef/submit-batch.ts`). Bez migracji wiersza:
    * brak wiersza, `false` albo błąd odczytu = wyłączone (`submitInvoicesBatch` odmawia).
    */
-  | 'ksefBatchSessionEnabled';
+  | 'ksefBatchSessionEnabled'
+  /**
+   * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
+   */
+  | 'kadryEnabled';
