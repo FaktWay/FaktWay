@@ -118,5 +118,6 @@ export function terminyDlaWyplaty(wejscie: WejscieTerminow, rejestr: TerminyKadr
 
 /** Pełne dni między dwoma dniami RRRR-MM-DD (dodatnie, gdy `do` jest później). */
 export function dniMiedzy(od: string, do_: string): number {
-  return Math.round((Date.parse(`${do_}T00:00:00Z`) - Date.parse(`${od}T00:00:00Z`)) / DOBA_MS);
+  // Dwie północe UTC dzieli całkowita wielokrotność doby, więc dzielenie jest dokładne (Math.floor zamiast Math.round: reguła kwoty-bez-float).
+  return Math.floor((Date.parse(`${do_}T00:00:00Z`) - Date.parse(`${od}T00:00:00Z`)) / DOBA_MS);
 }
