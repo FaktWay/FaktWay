@@ -50,7 +50,7 @@ function toItem(row: Row): AppNotificationItem | null {
 export async function loadAppNotificationsAction(): Promise<AppNotificationsResult> {
   let ctx;
   try {
-    ctx = await requireUserAndActiveOrg();
+    ctx = await requireUserAndActiveOrg(undefined, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -99,7 +99,7 @@ export async function markAppNotificationsReadAction(ids?: string[]): Promise<Ma
 
   let ctx;
   try {
-    ctx = await requireUserAndActiveOrg();
+    ctx = await requireUserAndActiveOrg(undefined, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
