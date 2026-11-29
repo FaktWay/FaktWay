@@ -150,7 +150,7 @@ describe('I-17: wyłącznik kadry', () => {
 
 describe('I-4 i I-11 dla kodu pliku', () => {
   const KATALOG = join(process.cwd(), 'lib/kadry/zus');
-  const DOZWOLONE = new Set(['0', '1', '2', '10', '60', '100', '10000']);
+  const DOZWOLONE = new Set(['0', '1', '2', '60', '100', '10000']);
   const bez = (z: string) => z.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const pliki = () => readdirSync(KATALOG).filter((p) => p.endsWith('.ts'));
 
