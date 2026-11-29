@@ -72,7 +72,7 @@ export type GlobalFlag =
    */
   | 'kadryEnabled'
   /**
-   * WŁĄCZNIK skrzynki mailowej na koszty (krok 3.8, część 2, 00238). Bez migracji wiersza:
+   * WŁĄCZNIK skrzynki mailowej na koszty (krok 3.8, część 2, 00241). Bez migracji wiersza:
    * brak wiersza, `false` albo błąd odczytu = wyłączone (trasa wejścia odmawia `disabled`).
    * Odczyt: `lib/expenses/skrzynka/wylacznik.ts`.
    */

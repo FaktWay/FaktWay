@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00238 na prawdziwym Postgresie i PostgREST: skrzynka mailowa na koszty
+ * 00241 na prawdziwym Postgresie i PostgREST: skrzynka mailowa na koszty
  * (plan kompletnej aplikacji, krok 3.8, część 2).
  *
  * - członek firmy czyta skrzynkę i dziennik swojej firmy, ale ich nie zapisuje
@@ -14,7 +14,7 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  *   jeden adres raz (23505); najwyżej 50 na firmę (23514);
  * - token skrzynki ma 20 znaków z alfabetu bez znaków mylących (23514).
  *
- * Czerwień przed 00238: tabel nie ma (42P01 / PGRST205).
+ * Czerwień przed 00241: tabel nie ma (42P01 / PGRST205).
  */
 
 const hasDatabase = Boolean(
@@ -92,7 +92,7 @@ async function seed() {
   if (msgs.error) throw new Error(`dziennik: ${msgs.error.message}`);
 }
 
-describe.skipIf(!hasDatabase)('00238: skrzynka mailowa na koszty na prawdziwym PostgREST', () => {
+describe.skipIf(!hasDatabase)('00241: skrzynka mailowa na koszty na prawdziwym PostgREST', () => {
   beforeAll(async () => {
     for (const who of Object.keys(EMAILS) as Kto[]) users[who] = await userId(EMAILS[who]);
     await cleanup();

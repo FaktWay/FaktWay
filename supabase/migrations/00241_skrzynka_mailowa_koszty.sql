@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00238: skrzynka mailowa na koszty (plan kompletnej aplikacji,
+-- 00241: skrzynka mailowa na koszty (plan kompletnej aplikacji,
 -- docs/koordynacja/PLAN-KOMPLETNA-APLIKACJA.md, krok 3.8, część 2).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: trzy nowe tabele z RLS i jeden
