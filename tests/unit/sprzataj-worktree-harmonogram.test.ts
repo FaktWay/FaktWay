@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -54,7 +54,7 @@ describe('sprzataj-worktree.sh --zainstaluj-harmonogram', () => {
     const r = spawnSync('bash', [SCRIPT, '--zainstaluj-harmonogram'], {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: home },
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, HOME: home },
     });
     expect(r.status, r.stderr).toBe(0);
 
