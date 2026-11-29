@@ -641,7 +641,8 @@
       "opis": "Walidacja kontrahenta: suma kontrolna NIP, biała lista (prawo do kosztu), VIES (stawka 0 % WDT).",
       "sciezki": [
         "lib/validators/invoice-validators.ts",
-        "lib/validation/{vies-client,vies-formularz,vies-wylacznik,whitelist-client,cache,contractor-update}.ts",
+        "lib/validation/{vies-client,whitelist-client,cache,contractor-update}.ts",
+        "lib/validation/{vies-formularz,vies-wylacznik}.ts",
         "app/actions/validation.ts",
         "lib/jobs/runners/{nightly-validation-recheck,bulk-validate-contractors}.ts"
       ]
