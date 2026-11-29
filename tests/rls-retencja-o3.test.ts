@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * O3 na prawdziwej bazie (migracja 00238):
+ * O3 na prawdziwej bazie (migracja 00240):
  *  - D42: service_role usuwa fakturę wysłaną do KSeF dopiero po terminie
  *    `scheduled_deletion_at`, a faktury w kolejce, w trybie offline i w wysyłce
  *    nie usuwa nigdy (strażnik 00132); klient dalej nie usuwa niczego, co przeszło

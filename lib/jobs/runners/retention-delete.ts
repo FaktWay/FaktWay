@@ -3,6 +3,7 @@
 import type { JobContext } from '@/lib/jobs/registry';
 import { createAdminClient } from '@/lib/supabase/server';
 import { logAuditSystem } from '@/lib/audit/log-system';
+import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import {
   collectInvoiceStorageKeys,
@@ -32,6 +33,9 @@ import { czyRetencjaD40Wlaczona } from '@/lib/retention/wylacznik';
  * i dostaje nowy termin, reszta idzie po kolei (korekta przed oryginałem),
  * każda faktura osobnym DELETE, a wpis `retention.deletion_executed` dopiero
  * po usunięciu wiersza.
+ *
+ * O3: po fakturach job usuwa też dokumenty spoza KSeF (`usunDokumentySpozaKsef`, D60); faktury
+ * wysłane do KSeF idą pod wyłącznikiem `retentionKsefInvoicesEnabled` (D42, `blokadaKsef`).
  */
 /**
  * Runner joba (worker pg-boss).
@@ -45,16 +49,28 @@ const POWODY: Readonly<Record<PowodOdroczenia | PowodD40, string>> = {
   korekta: 'correction still retained',
   koszt: 'linked expense',
   platnosc: 'matched bank import',
-  ksef: 'KSeF lifecycle guard (00132)',
+  ksef: 'KSeF lifecycle guard (00132): in queue, offline queue or sending, or KSeF invoice while retentionKsefInvoicesEnabled is off',
 };
 
-export async function runRetentionDelete({ step, logger }: JobContext) {
+async function usunFaktury({ step, logger }: JobContext) {
     const teraz = new Date();
     const nowIso = teraz.toISOString();
 
     // D40: wyłącznik czytany raz na przebieg; błąd odczytu rzuca (ponowienie), bo przy „nie wiem”
     // nie wolno usuwać według łagodniejszej reguły.
     const d40 = await step.run('flag-d40', async () => czyRetencjaD40Wlaczona());
+    // D42 (O3): faktury wysłane do KSeF usuwamy tylko przy włączonym wyłączniku. Błąd odczytu
+    // znaczy „wyłączone” (fail-closed: faktura wysłana zostaje), a reszta paczki idzie dalej.
+    const usuwajWyslane = await step.run('flag-ksef-invoices', async () => {
+      try {
+        return await getGlobalFlagForExecution('retentionKsefInvoicesEnabled');
+      } catch (e) {
+        logger.warn('Retencja: nie udało się odczytać wyłącznika retentionKsefInvoicesEnabled, faktury wysłane do KSeF zostają', {
+          error: e instanceof Error ? e.message : String(e),
+        });
+        return false;
+      }
+    });
     // Uprzedzenia (mail 90 dni przed) idą przed usuwaniem; bez wyłącznika zadanie nic nie robi.
     const uprzedzenia = await step.run('notices-d40', async () => wyslijUprzedzenia(uprzedzeniaZBazy, teraz));
     if (uprzedzenia.wyslane > 0 || uprzedzenia.bezAdresu > 0) {
@@ -150,7 +166,7 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
         return query.order('id', { ascending: true }).limit(limit);
       });
       const blokady: Array<{ id: string; powod: Exclude<PowodOdroczenia, 'korekta'> }> = [
-        ...doPlanu.filter((c) => blokadaKsef(c)).map((c) => ({ id: c.id as string, powod: 'ksef' as const })),
+        ...doPlanu.filter((c) => blokadaKsef(c, usuwajWyslane)).map((c) => ({ id: c.id as string, powod: 'ksef' as const })),
         ...koszty.map((k) => ({ id: k.ksef_invoice_id, powod: 'koszt' as const })),
         ...importy.map((i) => ({ id: fakturaPlatnosci.get(i.matched_payment_id)!, powod: 'platnosc' as const })),
       ];
@@ -208,7 +224,7 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
             tenantId: invoice.tenant_id,
             entityType: 'invoice',
             entityId: invoice.id,
-            metadata: { internalNumber: invoice.internal_number, reason: '10-year retention expired', filesDeleted, foreignKeysSkipped: foreign },
+            metadata: { internalNumber: invoice.internal_number, reason: '10-year retention expired', ksefSubmitted: invoice.submitted_to_ksef_at != null || invoice.offline_idempotency_key != null, filesDeleted, foreignKeysSkipped: foreign },
           });
         } catch (e) {
           logger.error('Retencja: faktura usunięta, wpis audytu nie zapisał się', { invoiceId: invoice.id, error: e instanceof Error ? e.message : String(e) });
@@ -224,4 +240,31 @@ export async function runRetentionDelete({ step, logger }: JobContext) {
     if (bledyWierszy > 0) throw new Error(`Retencja: ${bledyWierszy} faktur bez usuniętego wiersza po usunięciu plików`);
 
     return { deleted, pending: plan.kolejnosc.length - deleted, postponed: plan.odroczone.length + filtr.odroczone.length };
+}
+
+/**
+ * O3, D60: po fakturach dokumenty spoza KSeF (noty, proformy i oferty, potwierdzenia salda)
+ * po końcu dziesiątego roku po roku wystawienia. Całość robi funkcja bazy
+ * `retention_delete_outside_ksef_documents` (00240): wyłącznik `retentionOutsideKsefDocsEnabled`
+ * sprawdza baza, wpis audytu `retention.document_deleted` powstaje w tej samej transakcji co
+ * usunięcie, więc ponowienie od zera niczego nie dubluje. Błąd funkcji rzuca (ponowienie), ale
+ * dopiero po fakturach, żeby błąd dokumentów nie zatrzymywał ich usuwania.
+ */
+async function usunDokumentySpozaKsef({ step, logger }: JobContext) {
+  return step.run('delete-outside-ksef-documents', async () => {
+    const { data, error } = await createAdminClient().rpc('retention_delete_outside_ksef_documents', { p_limit: 200 });
+    if (error) throw new Error(`Retencja: usunięcie dokumentów spoza KSeF nie powiodło się: ${error.message}`);
+    const wynik = (data ?? {}) as { status?: string; deleted?: Record<string, number> };
+    if (wynik.status === 'ok') {
+      const razem = Object.values(wynik.deleted ?? {}).reduce((suma, n) => suma + n, 0);
+      if (razem > 0) logger.info(`Retencja: usunięto ${razem} dokumentów spoza KSeF`, wynik.deleted);
+    }
+    return wynik;
+  });
+}
+
+export async function runRetentionDelete(ctx: JobContext) {
+  const faktury = await usunFaktury(ctx);
+  const dokumenty = await usunDokumentySpozaKsef(ctx);
+  return { ...faktury, documents: dokumenty };
 }

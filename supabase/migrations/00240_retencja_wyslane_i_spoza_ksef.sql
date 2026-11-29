@@ -1,4 +1,4 @@
--- 00238_retencja_wyslane_i_spoza_ksef.sql
+-- 00240_retencja_wyslane_i_spoza_ksef.sql
 -- KIEDY WGRAĆ: PRZED wdrożeniem (addytywna: dwa wiersze wyłączników domyślnie wyłączonych, poluzowanie strażnika tylko dla service_role po terminie i nowa funkcja tylko dla service_role; stary kod niczego z tego nie woła, a nowy kod stoi za wyłącznikami).
 --
 -- Plan kompletnej aplikacji, krok O3 (decyzje D42 i D60 w docs/koordynacja/DECYZJE-2026-11-25.md):
@@ -45,12 +45,12 @@ VALUES
   (
     'retentionKsefInvoicesEnabled',
     false,
-    'Retencja O3, D42: job usuwa po terminie także faktury wysłane do KSeF (migracja 00238). Średnia pewność, do potwierdzenia przez prawnika; przed włączeniem muszą działać maile z uprzedzeniem 90 dni (D40).'
+    'Retencja O3, D42: job usuwa po terminie także faktury wysłane do KSeF (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika; włączać razem z retentionEndOfYearEnabled (maile z uprzedzeniem 90 dni, D40).'
   ),
   (
     'retentionOutsideKsefDocsEnabled',
     false,
-    'Retencja O3, D60: job usuwa po 10 latach od końca roku wystawienia noty, proformy, oferty i potwierdzenia salda (migracja 00238). Średnia pewność, do potwierdzenia przez prawnika; przed włączeniem muszą działać maile z uprzedzeniem 90 dni (D40).'
+    'Retencja O3, D60: job usuwa po 10 latach od końca roku wystawienia noty, proformy, oferty i potwierdzenia salda (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika; włączać razem z retentionEndOfYearEnabled (maile z uprzedzeniem 90 dni, D40).'
   )
 ON CONFLICT (flag) DO NOTHING;
 
@@ -82,7 +82,7 @@ BEGIN
   END IF;
 
   IF TG_OP = 'DELETE' THEN
-    -- 00238 (D42): job retencji (service_role) usuwa fakturę po terminie
+    -- 00240 (D42): job retencji (service_role) usuwa fakturę po terminie
     -- `scheduled_deletion_at` także wtedy, gdy była wysłana do KSeF. Faktura w
     -- kolejce albo w wysyłce zostaje zablokowana każdej roli, a klient dalej nie usuwa
     -- niczego, co przeszło przez KSeF.
@@ -250,6 +250,6 @@ REVOKE ALL ON FUNCTION public.retention_delete_outside_ksef_documents(integer)
 GRANT EXECUTE ON FUNCTION public.retention_delete_outside_ksef_documents(integer) TO service_role;
 
 COMMENT ON FUNCTION public.retention_delete_outside_ksef_documents(integer) IS
-  '00238 (O3, D60): usuwa noty, proformy, oferty i potwierdzenia salda po końcu dziesiątego roku po roku wystawienia; za wyłącznikiem retentionOutsideKsefDocsEnabled; wpis audytu w tej samej transakcji; tylko service_role.';
+  '00240 (O3, D60): usuwa noty, proformy, oferty i potwierdzenia salda po końcu dziesiątego roku po roku wystawienia; za wyłącznikiem retentionOutsideKsefDocsEnabled; wpis audytu w tej samej transakcji; tylko service_role.';
 
 COMMIT;

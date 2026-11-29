@@ -8,7 +8,7 @@ import type { JobContext } from '@/lib/jobs/registry';
  * wyłącznikiem `retentionKsefInvoicesEnabled` (średnia pewność, do potwierdzenia
  * przez prawnika). Faktura w kolejce albo w wysyłce zostaje zawsze (strażnik
  * 00132 odmawia jej każdej roli). Atrapa bazy odwzorowuje strażnika po
- * migracji 00238: service_role usuwa wiersz po terminie, chyba że faktura jest
+ * migracji 00240: service_role usuwa wiersz po terminie, chyba że faktura jest
  * w kolejce, w trybie offline albo w wysyłce. Ta sama ścieżka na prawdziwej bazie:
  * `tests/rls-retencja-o3.test.ts`.
  */
@@ -28,6 +28,10 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
     return m.flaga.stan;
   },
 }));
+vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => false }));
+vi.mock('@/lib/retention/uprzedzenia-baza', () => ({
+  uprzedzeniaZBazy: { czyWlaczone: async () => false, pobierz: async () => [], wyslij: async () => 'wyslano', zapisz: async () => undefined },
+}));
 vi.mock('@/lib/retention/invoice-files', () => ({
   collectInvoiceStorageKeys: async (_c: unknown, invoice: { id: string }) => ({ r2: [invoice.id], glacier: [], foreign: 0 }),
   deleteInvoiceStorage: async (keys: { r2: string[] }) => {
@@ -41,11 +45,13 @@ vi.mock('@/lib/audit/log-system', () => ({
   },
 }));
 
-/** Strażnik cyklu KSeF po 00238: po terminie service_role omija tylko ślady wysyłki, nie kolejkę i wysyłkę. */
+/** Strażnik cyklu KSeF po 00240: po terminie service_role omija tylko ślady wysyłki, nie kolejkę i wysyłkę. */
 const strazKsef = (r: Row) => ['queued', 'offline_queued', 'sending'].includes(String(r.ksef_status));
 
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
+    // D41: uzupełnienie kopii cykli (00239) nie dotyczy tych scenariuszy.
+    rpc: async () => ({ data: 0, error: null }),
     from: (table: string) => {
       const predicates: Array<(r: Row) => boolean> = [];
       let tryb: 'select' | 'update' | 'delete' = 'select';
@@ -55,6 +61,7 @@ vi.mock('@/lib/supabase/server', () => ({
         select: () => q,
         update: (p: Row) => { tryb = 'update'; patch = p; return q; },
         delete: () => { tryb = 'delete'; return q; },
+        is: (k: string, v: unknown) => { predicates.push((r) => r[k] === v); return q; },
         not: (k: string) => { predicates.push((r) => r[k] != null); return q; },
         lt: (k: string, v: string) => { predicates.push((r) => r[k] != null && Date.parse(String(r[k])) < Date.parse(v)); return q; },
         gt: (k: string, v: string) => { predicates.push((r) => String(r[k]) > v); return q; },

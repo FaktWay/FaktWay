@@ -5,13 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { GLOBAL_FLAGS } from '@/lib/feature-flags/global-flags';
 
 /**
- * O3 (D42 i D60): migracja 00238 i wyłączniki. Zachowanie na bazie sprawdza
+ * O3 (D42 i D60): migracja 00240 i wyłączniki. Zachowanie na bazie sprawdza
  * `tests/rls-retencja-o3.test.ts`; tu to, co widać w pliku: nagłówek dla
  * kontroli migracji, wyłączniki domyślnie wyłączone, brak uprawnień klienta.
  */
-const sql = readFileSync(join(__dirname, '../../supabase/migrations/00238_retencja_wyslane_i_spoza_ksef.sql'), 'utf8');
+const sql = readFileSync(join(__dirname, '../../supabase/migrations/00240_retencja_wyslane_i_spoza_ksef.sql'), 'utf8');
 
-describe('migracja 00238', () => {
+describe('migracja 00240', () => {
   it('ma nagłówek „KIEDY WGRAĆ” i nie robi niczego, czego kontrola odmawia', () => {
     expect(sql).toMatch(/^-- KIEDY WGRAĆ: PRZED wdrożeniem/m);
   });
