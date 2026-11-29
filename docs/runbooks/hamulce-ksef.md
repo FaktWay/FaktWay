@@ -185,8 +185,8 @@ widzi pauzę z Redisa z opóźnieniem do 5 s.
 - Budżet łańcucha pauz jednej wysyłki: doba od pierwszej pauzy
   (`MAX_PAUSE_CHAIN_MS`, `lib/jobs/retry.ts`). Potem każda pauza liczy się
   jak zwykła próba, a po wyczerpaniu prób faktura dostaje `failed
-  KSEF_RATE_LIMIT` (TRANSIENT): cron I6 ponawia ją co 60 min przez 24 h,
-  potem `TRANSIENT_EXHAUSTED` i alarm (`cykl-zycia-faktury-ksef.md`, I6).
+  KSEF_RATE_LIMIT` (TRANSIENT): cron I6 ponawia ją co 60 min do terminu
+  przesłania (B2b), bez alarmu po terminie (`cykl-zycia-faktury-ksef.md`, I6).
 - Dokument specjalny (KOR, ZAL, ROZ), który przez pauzę dojdzie do wysyłki po
   północy, kończy się `ISSUE_DATE_PASSED` (00147), jak każde ponowienie po
   dacie wystawienia.
