@@ -209,6 +209,24 @@
       ]
     },
     {
+      "id": "kadry.wylacznik",
+      "poziom": "R2",
+      "opis": "Moduł kadr i płac (plan kadr i płac, K1): wyłącznik i strona „wkrótce”; od K2 dochodzą tu silniki i ekrany (R1 dla obliczeń, wpisy dopisze ich PR).",
+      "sciezki": [
+        "lib/kadry/**",
+        "app/(dashboard)/kadry/**"
+      ]
+    },
+    {
+      "id": "kadry.rachunek",
+      "poziom": "R1",
+      "opis": "Rachunek do umowy zlecenia i o dzieło (plan kadr, K3): składki ubezpieczonego, zdrowotna, koszty, zaliczka PIT, netto; parametry płacowe roku z podpisem księgowej.",
+      "sciezki": [
+        "lib/kadry/rachunek/**",
+        "lib/kadry/parametry/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
@@ -262,6 +280,7 @@
         "lib/produkty/**",
         "supabase/migrations/00204_*.sql",
         "supabase/migrations/00213_*.sql",
+        "supabase/migrations/00227_*.sql",
         "lib/invoices/ceny-brutto-wylacznik.ts",
         "lib/invoices/ceny-brutto-wylacznik-wspolne.ts",
         "scripts/ops/ceny-brutto.sh"
@@ -276,7 +295,7 @@
         "lib/xml/fa3-limits.ts",
         "lib/xml/fa3-pola.ts",
         "lib/xml/schemas/fa3/**",
-        "lib/invoices/{annotations,vat-exemption,vat-ue,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
+        "lib/invoices/{annotations,vat-exemption,vat-ue,kody-krajow,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
         "lib/invoices/line-codes.ts",
         "lib/ksef/special-invoice-data.ts",
         "lib/ksef/xml-generated-at.ts",
@@ -306,7 +325,7 @@
         "components/invoices/correction-actions.ts",
         "lib/invoices/issue-correction.ts",
         "components/invoices/correction-form.tsx",
-        "supabase/migrations/{00133,00135}_*.sql"
+        "supabase/migrations/{00133,00135,00222}_*.sql"
       ]
     },
     {
@@ -413,6 +432,7 @@
       "opis": "Wysyłka faktur do KSeF: kolejka, blokady, dziennik prób, uzgodnienie z KSeF.",
       "sciezki": [
         "lib/ksef/{submit,submit-invoice-full,submission-log,submission-holds,submit-reference-boundary,submit-reconciliation,send-attempt-ledger,send-error-classes,send-error-codes,idempotency,kind-holds,roz-submission-hold}.ts",
+        "lib/ksef/submit-batch.ts",
         "lib/invoices/ksef-{send-policy,send-step,submit-enqueue,requeue-event}.ts",
         "lib/jobs/runners/submit-invoice{.ts,/**}",
         "supabase/migrations/00131_*.sql",
@@ -474,10 +494,13 @@
         "lib/jobs/runners/{inbox-polling,ksef-history-sync}.ts",
         "lib/import/*.ts",
         "lib/api/mobile/import.ts",
+        "app/api/uploads/faktura-pdf/route.ts",
+        "lib/uploads/client.ts",
         "app/api/mobile/v1/import/**",
         "lib/ksef/{hwm,history-fetcher}.ts",
         "lib/jobs/runners/{inbox-backfill,bulk-import}.ts",
         "app/actions/import-danych.ts",
+        "app/actions/faktury-spoza-ksef.ts",
         "app/api/uploads/import/route.ts"
       ]
     },
@@ -528,6 +551,9 @@
       "sciezki": [
         "lib/nbp/client.ts",
         "lib/invoices/exchange-rate.ts",
+        "lib/invoices/waluta-faktury.ts",
+        "lib/invoices/waluty-wylacznik.ts",
+        "lib/invoices/waluty-wylacznik-wspolne.ts",
         "lib/flo/nbp.ts",
         "lib/ocr/currency.ts",
         "lib/expenses/ksef-currency-review.ts",
@@ -541,6 +567,7 @@
       "sciezki": [
         "lib/exports/{jpk-v7m-generator,jpk-v7m-validator,jpk-fa-generator,jpk-fa-validator,jpk-fa-readiness,jpk-schema-check,suspended-formats,taxpayer-email,tax-office,tax-offices,issuer-address,export-scope,data-fetcher}.ts",
         "lib/exports/eksport-reczny.ts",
+        "lib/exports/okres-vat.ts",
         "lib/exports/schemas/{jpk-v7m3,jpk-fa4}/**"
       ]
     },
@@ -597,13 +624,17 @@
         "lib/ocr/**",
         "app/actions/expenses.ts",
         "lib/jobs/runners/{auto-categorize-inbox,process-ocr}.ts",
-        "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match}.ts",
+        "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match,kopia-faktury-ksef}.ts",
         "app/api/uploads/expense/route.ts",
+        "app/api/email/expense-inbox/route.ts",
+        "supabase/migrations/00241_*.sql",
         "app/actions/expense-thread.ts",
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
+        "lib/api/mobile/wydatki-akceptacja.ts",
         "app/api/mobile/v1/wydatki/**",
-        "supabase/migrations/00202_*.sql"
+        "supabase/migrations/00202_*.sql",
+        "supabase/migrations/00226_*.sql"
       ]
     },
     {
@@ -1019,7 +1050,8 @@
       "opis": "SQL: status zapłaty, kwota zapłacona, należności po terminie (update_invoice_payment_status, recalculate_invoice_paid_amount, invoices_overdue, mark_invoice_paid).",
       "sciezki": [
         "supabase/migrations/{00012,00014,00023,00068,00073,00082,00126,00145,00158,00176,00180,00183,00189,00191,00194,00200}_*.sql",
-        "supabase/migrations/00216_*.sql"
+        "supabase/migrations/00216_*.sql",
+        "supabase/migrations/00218_*.sql"
       ]
     },
     {
@@ -1027,7 +1059,8 @@
       "poziom": "R1",
       "opis": "SQL: faktura FaktWay za abonament (create_billing_vat_invoice) i jej strażnicy.",
       "sciezki": [
-        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql"
+        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql",
+        "supabase/migrations/00230_*.sql"
       ]
     },
     {
@@ -1036,7 +1069,8 @@
       "opis": "SQL: integralność dokumentów (blokady zmian wystawionych faktur, korekty, numeracja, plik logo na wydruku tylko z katalogu firmy i tylko od serwera).",
       "sciezki": [
         "supabase/migrations/{00028,00117,00118,00119,00122,00125,00132,00133,00135,00137,00154,00164,00184,00186,00193,00198}_*.sql",
-        "supabase/migrations/00203_*.sql"
+        "supabase/migrations/00203_*.sql",
+        "supabase/migrations/{00221,00223,00224}_*.sql"
       ]
     },
     {
@@ -1054,7 +1088,9 @@
       "sciezki": [
         "supabase/migrations/{00034,00123,00127,00128,00175,00177,00196,00206}_*.sql",
         "supabase/migrations/00212_*.sql",
-        "supabase/migrations/00215_*.sql"
+        "supabase/migrations/00215_*.sql",
+        "supabase/migrations/00217_*.sql",
+        "supabase/migrations/00220_*.sql"
       ]
     },
     {

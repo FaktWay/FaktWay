@@ -37,6 +37,8 @@ export const SNAPSHOT_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
   ['calendar_feed_tokens', ['tenant_id']],
   // Akceptacja kosztu przez księgową (00214, krok 6.2 część 5a): jeden wiersz na koszt, kluczem jest koszt.
   ['expense_acceptances', ['expense_id']],
+  // Skrzynka mailowa na koszty (00241, krok 3.8): jeden wiersz na firmę, kluczem jest firma.
+  ['expense_inbox_mailboxes', ['tenant_id']],
   ['flo_decisions', ['tenant_id', 'kind']],
   ['flo_kind_flags', ['tenant_id', 'kind']],
   ['flo_prefs', ['tenant_id']],

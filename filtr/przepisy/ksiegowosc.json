@@ -98,7 +98,7 @@
     },
     {
       "id": "RP-KOR-01",
-      "regula": "Korekta przychodu wchodzi różnicą (także ujemną) w okresie wystawienia faktury korygującej, chyba że wynika z błędu rachunkowego albo oczywistej omyłki (wtedy okres pierwotny).",
+      "regula": "Korekta przychodu wchodzi różnicą (także ujemną) w okresie wystawienia faktury korygującej, chyba że klient wskazał przyczynę „błąd rachunkowy albo oczywista omyłka” (wtedy okres pierwotny). Przyczynę klient wybiera przy korekcie (D35, kolumna correction_cause); brak przyczyny (korekta sprzed pola) oznacza okres wystawienia.",
       "podstawa": [
         {
           "akt": "ustawa o podatku dochodowym od osób fizycznych",
@@ -119,21 +119,23 @@
         "faktury.korekty"
       ],
       "kod": [
+        "lib/ksiegowosc/ewidencja.ts#dzienPrzychodu",
         "lib/ksiegowosc/ewidencja.ts#zbudujEwidencje",
         "lib/ksiegowosc/kpir.ts#zbudujKpir"
       ],
       "testy": [
         "tests/unit/ksiegowosc-ewidencja.test.ts > korekta wchodzi różnicą (także ujemną) w dniu swojego wystawienia",
+        "tests/unit/ksiegowosc-ewidencja.test.ts > D35 (RP-KOR-01): korekta z błędu rachunkowego wchodzi w dniu przychodu faktury pierwotnej, inne przyczyny w dniu wystawienia",
         "tests/unit/ksiegowosc-kpir.test.ts > korekta w dniu wystawienia"
       ],
       "parametry": [],
       "niezmienniki": [],
       "pewnosc": "srednia",
       "wzorzec": null,
-      "interpretacja": "Program nie rozpozna korekty z powodu błędu rachunkowego: każdą korektę ujmuje w dniu jej wystawienia.",
+      "interpretacja": "Program ujmuje korektę w okresie pierwotnym tylko wtedy, gdy klient wybrał przyczynę „błąd rachunkowy albo oczywista omyłka”; każdą inną korektę, także bez wskazanej przyczyny, w dniu jej wystawienia. Wybór przyczyny należy do klienta.",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Korekta z powodu błędu rachunkowego albo oczywistej omyłki zmienia okres pierwotny; program tego nie rozpozna. Czy wystarczy komunikat dla klienta, czy potrzebny jest znacznik przy korekcie?",
+        "pytanie": "Program ujmuje korektę w okresie pierwotnym tylko po wyborze przez klienta przyczyny „błąd rachunkowy albo oczywista omyłka”, a resztę w dniu wystawienia korekty. Czy ta klasyfikacja przyczyn (błąd rachunkowy, inny błąd z dnia sprzedaży, nowa okoliczność) jest zgodna z praktyką, w tym dla korekty zwiększającej z błędu z dnia sprzedaży w PIT i ryczałcie?",
         "przypadki": []
       },
       "sprawdzil": {
@@ -498,6 +500,58 @@
       "zrodlo_planu": "§4 pkt 3",
       "stan": "dziala",
       "uwagi": null
+    },
+    {
+      "id": "RP-WAL-02",
+      "regula": "Faktura sprzedaży w walucie obcej wchodzi do raportów w złotych po kursie zapisanym przy fakturze (art. 31a ust. 1 i 2 ustawy o VAT): netto razy kurs, podatek każdej stawki razy kurs do grosza (P_14_xW, art. 106e ust. 11), brutto jako suma; bez kursu, pozycji albo przy zaliczce, rozliczeniu i korekcie w walucie raport odmawia.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 31a ust. 1 i 2, art. 106e ust. 11"
+        },
+        {
+          "akt": "decyzja wewnętrzna",
+          "przepis": "D56 pkt 1, 4 i 5 (docs/koordynacja/DECYZJE-2026-11-25.md)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "waluty",
+        "raporty.kpir",
+        "jpk.vat-fa",
+        "szacunki"
+      ],
+      "kod": [
+        "lib/exports/currency-guard.ts#foreignAmountsInPln",
+        "lib/exports/currency-guard.ts#outgoingRowToPln",
+        "lib/exports/jpk-fa-generator.ts#amountsOf"
+      ],
+      "testy": [
+        "tests/unit/raporty-po-kursie.test.ts > outgoingRowToPln: wiersz faktury sprzedaży w złotych po kursie z faktury",
+        "tests/unit/raporty-po-kursie.test.ts > JPK_V7M po kursie z faktury (summarizeJpkV7m)",
+        "tests/unit/raporty-po-kursie.test.ts > KPiR w Raportach po kursie z faktury (getKpirData)"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": null,
+      "interpretacja": "Raporty (KPiR w Raportach i w pliku Excel, Pulpit, analizy, JPK_V7M) biorą kurs zapisany przy fakturze (dzień obowiązku podatkowego w VAT), także jako kurs przychodu w KPiR; ewidencja przychodów w module Księgowość dalej liczy kursem NBP sprzed dnia przychodu (art. 11a ust. 1 ustawy o PIT).",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy kurs z faktury (art. 31a VAT) wystarcza jako kurs przychodu w KPiR, gdy dzień obowiązku podatkowego różni się od dnia przychodu (art. 11a ust. 1 PIT), oraz czy podział K_19 (netto razy kurs) i K_20 (P_14_xW) w JPK_V7M jest zgodny z jej praktyką (G29)?",
+        "przypadki": []
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-28",
+      "zrodlo_planu": "krok 2.1",
+      "stan": "dziala",
+      "uwagi": "Funkcja dla klientów za wyłącznikiem foreignCurrencyEnabled (domyślnie wyłączony); faktura w walucie powstaje tylko po jego włączeniu."
     },
     {
       "id": "RP-ODCZYT-01",
@@ -2178,6 +2232,60 @@
       "uwagi": null
     },
     {
+      "id": "RP-VAT-KOR-01",
+      "regula": "Korekta zwiększająca podstawę albo podatek z przyczyną istniejącą w dniu sprzedaży (błąd rachunkowy albo inny błąd z dnia sprzedaży, wybór klienta przy korekcie) należy do rozliczenia za okres sprzedaży, a nie za miesiąc wystawienia korekty, więc JPK_V7M za miesiąc wystawienia odmawia z wyjściem. Korekta zmniejszająca idzie do okresu wystawienia korekty; nowa okoliczność po sprzedaży i brak przyczyny (korekta sprzed pola) zostają w okresie wystawienia.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 29a ust. 13, 14 i 17",
+          "url": "https://api.sejm.gov.pl/eli/acts/DU/2026/1263/text.pdf"
+        },
+        {
+          "akt": "MF, objaśnienia podatkowe do pakietu Slim VAT z 23.04.2021 (kopia archiwalna; pierwotny adres zwraca błąd 404)",
+          "przepis": "rozdział 1.3.1, korekta zwiększająca a przyczyna korekty",
+          "url": "http://web.archive.org/web/20240330231824/https://www.podatki.gov.pl/media/6939/objasnienia-slim-vat-23-04-2021.pdf"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "jpk.vat-fa",
+        "ksiegowosc.vat",
+        "faktury.korekty"
+      ],
+      "kod": [
+        "lib/exports/jpk-v7m-generator.ts#JpkV7mCorrectionPeriodError",
+        "lib/exports/jpk-v7m-generator.ts#summarizeJpkV7m",
+        "lib/exports/data-fetcher.ts#fetchInvoicesForExport"
+      ],
+      "testy": [
+        "tests/unit/jpk-v7m-okres-korekty.test.ts > korekta zwiększająca, przyczyna",
+        "tests/unit/jpk-v7m-okres-korekty.test.ts > odmowa obowiązuje też podsumowanie (rozliczenie w module VAT)",
+        "tests/unit/jpk-v7m-okres-korekty.test.ts > korekta zmniejszająca z tą samą przyczyną: okres wystawienia, plik powstaje",
+        "tests/unit/jpk-v7m-okres-korekty.test.ts > korekta zwiększająca z nową okolicznością albo bez przyczyny: jak dotąd"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "srednia",
+      "wzorzec": null,
+      "interpretacja": "Eksport bierze korekty według daty wystawienia, więc plik za miesiąc wystawienia nie może wykazać korekty zwiększającej z przyczyną z dnia sprzedaży (art. 29a ust. 17). Program odmawia z nazwą dokumentu i wyjściem (JPK_V7M za okres sprzedaży poza FaktWay, KPiR i CSV działają). Korektę zwiększającą rozpoznaje po dodatniej różnicy netto albo VAT. Przyczynę wybiera klient (kolumna correction_cause, D35). Odmowa obowiązuje w pliku i w rozliczeniu modułu VAT (wspólne addRowAmounts).",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Czy odmowa dla korekty zwiększającej z przyczyną „błąd rachunkowy” albo „błąd z dnia sprzedaży” jest właściwym zachowaniem do czasu obsługi korekt za okres sprzedaży w FaktWay, czy plik ma powstawać z ostrzeżeniem? Czy klasyfikacja przyczyn (D35) jest zgodna z praktyką?",
+        "przypadki": []
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-28",
+      "zrodlo_planu": "NZ-VAT-05, D35 (docs/koordynacja/DECYZJE-2026-11-25.md)",
+      "stan": "dziala",
+      "uwagi": "Odwieszenie eksportu JPK_V7M poza zakresem (decyzja Bartosza)."
+    },
+    {
       "id": "RP-VAT-01",
       "regula": "Czynny podatnik VAT składa JPK_V7M(3) i płaci VAT do 25. dnia następnego miesiąca; nadwyżkę z poprzedniego miesiąca (P_39) bierze się z deklaracji przyjętej przez MF, potem z wpisu klienta, potem z zatwierdzonego rozliczenia; bez źródła jest brak.",
       "podstawa": [
@@ -3086,7 +3194,7 @@
     },
     {
       "id": "RP-KOSZT-01",
-      "regula": "Jeden dokument kosztu to jeden koszt w KPiR i jedno odliczenie VAT: ten sam dokument (NIP sprzedawcy, numer i rok wystawienia, bez względu na rodzaj) z KSeF i spoza KSeF (zdjęcie, wpis ręczny, import) albo jako kopia spoza KSeF nie wchodzi do kosztów okresu dwa razy; odczyt okresu odmawia z numerem, datą, źródłami i wyjściem.",
+      "regula": "Jeden dokument kosztu to jeden koszt w KPiR i jedno odliczenie VAT: ten sam dokument (NIP sprzedawcy, numer i rok wystawienia, bez względu na rodzaj) z KSeF i spoza KSeF (zdjęcie, wpis ręczny, import) albo jako kopia spoza KSeF nie wchodzi do kosztów okresu dwa razy; odczyt okresu odmawia z numerem, datą, źródłami i wyjściem, a pewna kopia faktury z KSeF (jedna kopia z tym samym brutto przy jednym koszcie z KSeF, miesiące niezłożone) łączy się z kosztem z KSeF (do KPiR, VAT i JPK_V7M idzie koszt z KSeF, kopia zostaje poza KPiR).",
       "podstawa": [
         {
           "akt": "ustawa o podatku od towarów i usług",
@@ -3095,6 +3203,10 @@
         {
           "akt": "ustawa o podatku od towarów i usług",
           "przepis": "art. 106e ust. 1 pkt 2"
+        },
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 106na ust. 3"
         },
         {
           "akt": "ustawa o podatku dochodowym od osób fizycznych",
@@ -3106,7 +3218,7 @@
         },
         {
           "akt": "zasada programu",
-          "przepis": "F11-C1 (KPiR modułu), FZ-022"
+          "przepis": "F11-C1 (KPiR modułu), FZ-022, D29 i D30 (docs/koordynacja/DECYZJE-2026-11-25.md)"
         }
       ],
       "obowiazuje": {
@@ -3124,32 +3236,42 @@
       "kod": [
         "lib/expenses/jeden-koszt-dokumentu.ts#zdublowanyDokument",
         "lib/expenses/jeden-koszt-dokumentu.ts#kluczDokumentuKosztu",
-        "lib/expenses/jeden-koszt-dokumentu.ts#assertJedenKosztNaDokument"
+        "lib/expenses/jeden-koszt-dokumentu.ts#assertJedenKosztNaDokument",
+        "lib/expenses/kopia-faktury-ksef.ts#polaczKopieFakturyKsef",
+        "lib/expenses/kopia-faktury-ksef.ts#laczenieKopiiWlaczone"
       ],
       "testy": [
         "tests/unit/koszt-jeden-dokument.test.ts > KPiR i JPK_V7M okresu nie liczą faktury dwa razy",
         "tests/unit/koszt-jeden-dokument.test.ts > dubel z lutego nie zatrzymuje stycznia",
         "tests/unit/jeden-koszt-dokumentu.test.ts > faktura z tym samym NIP-em i numerem w innym roku to inna faktura",
-        "tests/unit/jeden-koszt-dokumentu.test.ts > dwa koszty z KSeF z tym samym kluczem"
+        "tests/unit/jeden-koszt-dokumentu.test.ts > dwa koszty z KSeF z tym samym kluczem",
+        "tests/unit/koszt-jeden-dokument.test.ts > jeden koszt z numerem KSeF w KPiR i JPK_V7M, bez odmowy",
+        "tests/unit/koszt-jeden-dokument.test.ts > bez przełącznika nic się nie łączy",
+        "tests/rls-kopia-faktury-ksef.test.ts > jedna kopia (numer małymi literami ze spacją)",
+        "tests/rls-kopia-faktury-ksef.test.ts > bezpiecznik D29: miesiąc złożony daje zadanie",
+        "tests/rls-kopia-faktury-ksef.test.ts > D65 (00220): zgłoszenie za późniejszy miesiąc składa też miesiące wcześniejsze",
+        "tests/rls-kopia-faktury-ksef.test.ts > inne brutto kopii",
+        "tests/unit/jeden-koszt-dokumentu.test.ts > koszty spoza KSeF z różnymi kwotami (dokument rozpisany na dwie kolumny KPiR)",
+        "tests/unit/jeden-koszt-dokumentu.test.ts > paragon: ten sam numer z innego dnia albo z inną kwotą to inny paragon"
       ],
       "parametry": [],
       "niezmienniki": [],
       "pewnosc": "srednia",
       "wzorzec": null,
-      "interpretacja": "Klucz: NIP sprzedawcy (10 cyfr), numer bez odstępów i wielkości liter oraz rok wystawienia (sprzedawca może co rok zaczynać numerację od nowa); rodzaju w kluczu nie ma, bo faktura uproszczona z KSeF ma rodzaj „invoice”, a jej zdjęcie z OCR „simplified_invoice”. Dubel: koszt z KSeF i koszt spoza KSeF dowolnego rodzaju; dwa koszty spoza KSeF z tą samą kwotą brutto albo, przy fakturach, w tej samej kolumnie KPiR; dwa paragony tylko przy tym samym dniu i kwocie brutto (wiele kas pod jednym NIP-em). Bez odmowy: dwa koszty z KSeF (dla KSeF to dwa dokumenty, np. faktura i korekta) i faktura spoza KSeF rozpisana na dwie kolumny KPiR z różnymi kwotami. Odmowa dotyczy odczytu okresu, w którym są oba koszty; para w dwóch okresach albo przez przełom roku, numer zapisany inaczej niż odstępami i wielkością liter oraz dwie kopie spoza KSeF z różną kwotą i kolumną przechodzą bez odmowy.",
+      "interpretacja": "Klucz: NIP sprzedawcy (10 cyfr), numer bez odstępów i wielkości liter oraz rok wystawienia (sprzedawca może co rok zaczynać numerację od nowa); rodzaju w kluczu nie ma, bo faktura uproszczona z KSeF ma rodzaj „invoice”, a jej zdjęcie z OCR „simplified_invoice”. Dubel: koszt z KSeF i koszt spoza KSeF dowolnego rodzaju; dwa koszty spoza KSeF z tą samą kwotą brutto albo, przy fakturach, w tej samej kolumnie KPiR; dwa paragony tylko przy tym samym dniu i kwocie brutto (wiele kas pod jednym NIP-em). Bez odmowy: dwa koszty z KSeF (dla KSeF to dwa dokumenty, np. faktura i korekta) i faktura spoza KSeF rozpisana na dwie kolumny KPiR z różnymi kwotami. Odmowa dotyczy odczytu okresu, w którym są oba koszty; para w dwóch okresach albo przez przełom roku, numer zapisany inaczej niż odstępami i wielkością liter oraz dwie kopie spoza KSeF z różną kwotą i kolumną przechodzą bez odmowy. D29 (zapis przy drugim źródle, 00215): jedyna kopia spoza KSeF z tym samym kluczem łączy się z kosztem z KSeF, gdy miesiąc wystawienia żadnego z nich nie jest złożony; kopia wypada z KPiR i odliczenia, kategoria nadana jej ręcznie przechodzi na koszt z KSeF. Od 2026 r. fakturą jest dokument w KSeF (otrzymany w dniu nadania numeru), a zdjęcie to kopia. Ponad literę D29 (dopowiedziane w kodzie, decyzje D65 i D66 z 25.11.2026, pewność wysoka co do zasady): to samo brutto obu kosztów (D66: przy innym brutto zwykle źle odczytana kwota albo numer, więc decyduje klient przez zadanie), oba koszty liczą się dziś w KPiR, dokładnie jeden koszt z KSeF z faktury przyjętej w środowisku KSeF aplikacji; miesiąc złożony według D65 (00220, funkcja expense_period_filed): z rozliczeń modułu liczą się zaliczka PIT, VAT i składka zdrowotna, do tego udany eksport KPiR albo JPK_V7M obejmujący miesiąc i wysyłka JPK_V7M na bramkę produkcyjną w każdym stanie poza odrzuconą i przerwaną (także w toku); złożony jest też miesiąc, za który albo za którykolwiek późniejszy miesiąc jest takie zgłoszenie, bo zaliczkę PIT za dalsze miesiące ustala się jako różnicę narastającą (art. 44 ust. 3f ustawy o PIT), a nadwyżkę VAT przenosi się na następne okresy (art. 87 ust. 1 ustawy o VAT); sprawdzane są miesiące wystawienia obu kosztów. Zadanie dla klienta powstaje przy kilku kopiach, innym brutto, kopii czekającej już na decyzję albo miesiącu złożonym; w pozostałych przypadkach (dwa koszty z KSeF z tym numerem, koszt z KSeF poza KPiR albo z innego środowiska, brak kopii) zostaje sama odmowa odczytu. Łączą runner Skrzynki (koszt z KSeF po zdjęciu, wpisie ręcznym albo imporcie) i runner zdjęć (zdjęcie po koszcie z KSeF); wpis ręczny i import po koszcie z KSeF nie łączą się same, zostaje odmowa. Za przełącznikiem KOSZTY_LACZ_KOPIE_KSEF, domyślnie wyłączonym i działającym tylko przy KSEF_ENV=production (D68: dokumenty z KSeF TEST nie są fakturami, więc nie wyjmują prawdziwego kosztu z KPiR i JPK_V7M; przy innym środowisku ostrzeżenie w logu). Decyzje klienta po połączeniu (D67: „to osobne koszty”, „Rozłącz”, wybór jednej z kilku kopii; para bez decyzji odmawia w obu miesiącach) wchodzą z PR z interfejsem i strażnikiem odczytu, nie z tym wpisem. D30: jedną fakturę kosztową można rozpisać na dwa wiersze KPiR z tym samym numerem dowodu (np. towar w kolumnie 10, transport w 11) i program jej nie odrzuca przy różnych kwotach; paragon z tym samym numerem, dniem i kwotą brutto to ten sam dokument, a fałszywa odmowa ma wyjście („Uwzględnij w KPiR”).",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Czy jedną fakturę kosztową można wpisać do KPiR jako dwa wiersze z tym samym numerem dowodu (np. towar w kolumnie 10, transport w kolumnie 11), i czy paragon z tym samym numerem, dniem i kwotą brutto wgrany dwa razy zawsze jest tym samym dokumentem?",
+        "pytanie": "Potwierdzenie decyzji D29 i D30 (Bartosz, pewność średnia) przed włączeniem u klientów: (1) czy zamiast zdjęcia albo wpisu ręcznego tej samej faktury (ten sam NIP, numer i rok, to samo brutto) do KPiR i odliczenia VAT ma iść koszt z KSeF z jego kwotami i datą; (2) czy jedną fakturę kosztową można wpisać do KPiR jako dwa wiersze z tym samym numerem dowodu (np. towar w kolumnie 10, transport w kolumnie 11), czyli decyzja D30: tak, a program jej nie odrzuca; (3) czy paragon z tym samym numerem, dniem i kwotą brutto wgrany dwa razy zawsze jest tym samym dokumentem (decyzja D30: tak, fałszywa odmowa ma wyjście „Uwzględnij w KPiR”). Pytanie o późniejsze miesiące rozstrzygnęła D65 (ostrzejszy bezpiecznik, bez opinii księgowej).",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-17",
-      "zrodlo_planu": "FZ-022 (docs/filtr/USTALENIA.md), F11-C1",
+      "odczyt": "2026-11-25",
+      "zrodlo_planu": "FZ-022 (docs/filtr/USTALENIA.md), F11-C1, D29 i D30 (docs/koordynacja/DECYZJE-2026-11-25.md)",
       "stan": "dziala",
-      "uwagi": "Zapis jednego kosztu przy drugim źródle czeka na decyzję Bartosza (FZ-022); do tego czasu odmowa przy odczycie."
+      "uwagi": "Zapis przy drugim źródle według D29: migracja 00215 (funkcje link_ksef_expense_copy, decide_ksef_expense_copy, guard_linked_ksef_copy_expense, expense_document_key, expense_period_filed; SQL, więc poza polem kod, które sprawdza eksporty TypeScript), poprawka miesiąca złożonego 00220 (D65), decyzja klienta w 00217 (czeka na PR z interfejsem); runnery Skrzynki i zdjęć za przełącznikiem KOSZTY_LACZ_KOPIE_KSEF (domyślnie wyłączony; kod łączy tylko przy KSEF_ENV=production, D68; warunki włączenia w kolejności: runbook docs/runbooks/koszt-dwa-razy.md). Bez przełącznika odmowa przy odczycie jak dotąd. Odpowiedź D30 Bartosza (pewność średnia) w interpretacji i w pytaniu, do potwierdzenia przez księgową."
     }
   ]
 }

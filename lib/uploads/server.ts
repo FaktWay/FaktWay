@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { AUTH_BUSY_MESSAGE, SESSION_RETRY_MESSAGE } from '@/lib/auth/gotrue-errors';
 import { isMaintenanceMode } from '@/lib/feature-flags/maintenance';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { KOMUNIKAT_BLAD_ABONAMENTU } from '@/lib/billing/dostep-tylko-odczyt';
 import {
   ActionAuthError,
   MEMBERSHIP_RETRY_MESSAGE,
@@ -38,7 +39,7 @@ import { formatUploadSize, UPLOAD_BODY_LIMIT_BYTES, UPLOAD_FILE_LIMIT_LABEL } fr
  * w toaście, `/share-target` zamienia ją na komunikat na Kosztach.
  */
 
-export type UploadKind = 'expense' | 'import' | 'logo';
+export type UploadKind = 'expense' | 'import' | 'logo' | 'outside_ksef';
 
 export type UploadRefusalReason =
   | 'bad_type'
@@ -76,7 +77,7 @@ export const UPLOAD_RATE_WINDOW_SECONDS = 600;
  * a nie człowieka; odczyty OCR ma osobno budżet AI firmy
  * (`lib/ai/tenant-ai-budget.ts`).
  */
-export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10 };
+export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10, outside_ksef: 20 };
 
 /**
  * Budżet bajtów wgrań naraz w procesie web: cztery największe pliki albo
@@ -192,6 +193,7 @@ const RETRY_LATER_MESSAGES: ReadonlySet<string> = new Set([
   AUTH_BUSY_MESSAGE,
   SESSION_RETRY_MESSAGE,
   MEMBERSHIP_RETRY_MESSAGE,
+  KOMUNIKAT_BLAD_ABONAMENTU,
 ]);
 
 /**

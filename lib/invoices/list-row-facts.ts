@@ -6,6 +6,8 @@ import {
   type ReceivableBaseRow,
   type ReceivableContext,
 } from '@/lib/dashboard/receivables';
+import { cenyBruttoDostepne } from '@/lib/invoices/ceny-brutto-wylacznik';
+import { documentGrossPrices } from '@/lib/invoices/document-lines';
 import { outstandingOf } from '@/lib/invoices/amount-due';
 import { parentsWithOpenCorrection } from '@/lib/invoices/correction-parents';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -79,7 +81,17 @@ export interface CorrectionLineFacts {
   ordinal: number;
   quantity: unknown;
   unit_price_net: unknown;
+  /** Potrzebne tylko przy włączonym wyłączniku cen brutto (stawka bez podatku, zapisane kwoty). */
+  vat_rate?: unknown;
+  net_amount?: unknown;
+  vat_amount?: unknown;
+  gross_amount?: unknown;
 }
+
+/** Stawki bez podatku w bazie (także dawne zapisy „np I”, „np II”): faktura w cenach brutto ich nie przyjmuje. */
+const UNTAXED_DB_RATES: ReadonlyMap<string, string> = new Map([
+  ['zw', 'zw'], ['oo', 'oo'], ['np', 'np'], ['np I', 'np'], ['np II', 'np_ii'], ['np_ii', 'np_ii'],
+]);
 
 /**
  * Powód, dla którego formularz korekty odmówi tej faktury z powodu pozycji:
@@ -89,13 +101,32 @@ export interface CorrectionLineFacts {
  * FaktWay). Szczegóły faktury pokazują go zamiast przycisku „Korekta”
  * (ustalenie 17). `label` jak w odmowie: numer faktury albo początek id.
  * `null`, gdy pozycje korekty nie blokują.
+ *
+ * `grossEnabled` (wyłącznik `grossPricesEnabled`, decyzja D6): faktura, której KAŻDA
+ * pozycja ma cenę brutto w dokumencie, przechodzi, o ile żadna pozycja nie ma stawki
+ * bez podatku i każda ma zapisane kwoty (jak `fetchParentInvoiceLines`). Wyłączony
+ * wyłącznik albo błąd jego odczytu (`false`) to odmowa jak dotąd.
  */
 export function correctionRefusalFromLines(
   lines: readonly CorrectionLineFacts[],
   grossPrices: ReadonlyMap<number, number>,
   label: string,
+  grossEnabled = false,
 ): string | null {
   const sorted = [...lines].sort((a, b) => a.ordinal - b.ordinal);
+  const isGross = (line: CorrectionLineFacts) => line.unit_price_net == null && grossPrices.has(line.ordinal);
+  if (grossEnabled && sorted.length > 0 && sorted.every(isGross)) {
+    for (const line of sorted) {
+      const rate = UNTAXED_DB_RATES.get(typeof line.vat_rate === 'string' ? line.vat_rate.trim() : '');
+      if (rate !== undefined) {
+        return `Faktura ${label} jest w cenach brutto, a pozycja ze stawką „${rate}” nie ma podatku, więc takiej korekty aplikacja nie przygotowuje. ${CORRECTION_HELP_STEP}`;
+      }
+      if (line.net_amount == null || line.vat_amount == null || line.gross_amount == null) {
+        return `Faktura ${label} ma pozycję, której korekta w aplikacji nie przyjmie (np. pusta nazwa, jednostka albo cena brutto). ${CORRECTION_HELP_STEP}`;
+      }
+    }
+    return null;
+  }
   for (const line of sorted) {
     if (line.unit_price_net == null && grossPrices.has(line.ordinal)) {
       return `Faktura ${label} jest w cenach brutto (pozycje mają cenę brutto zamiast ceny netto), a korekty takiej faktury aplikacja jeszcze nie przygotowuje. ${CORRECTION_HELP_STEP}`;
@@ -245,6 +276,7 @@ async function loadPageChildren(
 async function loadCorrectionLineGaps(
   supabase: PageContext['supabase'],
   ids: readonly string[],
+  grossEnabled: boolean,
 ): Promise<Set<string>> {
   const gaps = new Set<string>();
   for (const chunk of chunks(ids, LOOKUP_CHUNK)) {
@@ -257,7 +289,44 @@ async function loadCorrectionLineGaps(
       .range(from, to));
     for (const line of lines) gaps.add(line.invoice_id);
   }
-  return gaps;
+  return grossEnabled && gaps.size > 0 ? releaseGrossPricedParents(supabase, gaps) : gaps;
+}
+
+/**
+ * Wyłącznik cen brutto włączony (D6): faktura, której formularz korekty przyjmie
+ * (`correctionRefusalFromLines` z `grossEnabled`), przestaje być „luką” listy.
+ * Odczyt pełny; błąd rzuca jak przy pozostałych odczytach listy.
+ */
+async function releaseGrossPricedParents(
+  supabase: PageContext['supabase'],
+  gaps: ReadonlySet<string>,
+): Promise<Set<string>> {
+  const remaining = new Set(gaps);
+  for (const chunk of chunks([...gaps], LOOKUP_CHUNK)) {
+    const invoices = await readCompletePages('Nie można odczytać dokumentów faktur na liście', (from, to) => supabase
+      .from('invoices')
+      .select('id, internal_number, document_lines:fa3_data->lines, prices_gross:fa3_data->pricesGross, ksef_line_fields:fa3_data->ksefLineFields', { count: 'exact' })
+      .in('id', chunk)
+      .order('id', { ascending: true })
+      .range(from, to));
+    const lines = await readCompletePages('Nie można odczytać pozycji faktur na liście', (from, to) => supabase
+      .from('invoice_line_items')
+      .select('id, invoice_id, ordinal, quantity, unit_price_net, vat_rate, net_amount, vat_amount, gross_amount', { count: 'exact' })
+      .in('invoice_id', chunk)
+      .order('id', { ascending: true })
+      .range(from, to));
+    for (const invoice of invoices) {
+      const own = lines.filter((line) => line.invoice_id === invoice.id) as unknown as CorrectionLineFacts[];
+      const grossPrices = documentGrossPrices({
+        pricesGross: invoice.prices_gross,
+        lines: invoice.document_lines,
+        ksefLineFields: invoice.ksef_line_fields,
+      });
+      const label = (typeof invoice.internal_number === 'string' && invoice.internal_number.trim()) || String(invoice.id).slice(0, 8);
+      if (correctionRefusalFromLines(own, grossPrices, label, true) === null) remaining.delete(invoice.id);
+    }
+  }
+  return remaining;
 }
 
 export async function loadInvoiceListRowFacts(
@@ -284,7 +353,7 @@ export async function loadInvoiceListRowFacts(
     lookupIds.length > 0
       ? loadPageChildren(supabase, tenantId, lookupIds)
       : Promise.resolve<PageChildren>({ childIds: new Set(), openCorrectionParents: new Set(), corrections: new Map() }),
-    correctionIds.length > 0 ? loadCorrectionLineGaps(supabase, correctionIds) : Promise.resolve(new Set<string>()),
+    correctionIds.length > 0 ? loadCorrectionLineGaps(supabase, correctionIds, await cenyBruttoDostepne()) : Promise.resolve(new Set<string>()),
   ]);
 
   const receivableCtx: ReceivableContext = { environment, childIds: children.childIds };

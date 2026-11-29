@@ -19,8 +19,10 @@ import { MissingTaxOfficeError, readTenantTaxOffice } from '@/lib/exports/tax-of
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { generateInvoicePdf } from '@/lib/pdf/invoice-pdf';
+import { pobierzOryginalSpozaKsef } from '@/lib/import/outside-ksef-oryginal';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import { downloadFromR2, downloadInvoiceXml } from '@/lib/storage/r2';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -87,6 +89,8 @@ const UPO_NOT_YET =
 const UPO_FOREIGN =
   'faktura trafiła do KSeF spoza FaktWay (pobrana z historii KSeF), więc UPO ma program, z którego ją wysłano.';
 const UPO_MISSING = 'pliku UPO nie ma w magazynie FaktWay. Napisz do nas; UPO pobierzesz też na stronie faktury.';
+const ORIGINAL_MISSING =
+  'oryginału PDF nie ma w magazynie FaktWay. Napisz do nas, sprawdzimy kopię; oryginał masz też w programie, w którym wystawiono fakturę.';
 const PHOTO_MISSING = 'zdjęcia nie ma w magazynie FaktWay. Napisz do nas, sprawdzimy kopię.';
 /** FZ-032: faktura bez danych stron (np. zakup ze Skrzynki KSeF z samymi metadanymi). */
 const PDF_NO_PARTIES =
@@ -99,6 +103,34 @@ const PHOTO_NONE =
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/** Moduł księgowości (ewidencja, KPiR, JPK_EWP i JPK_PKPIR) obejmuje lata od 2026. */
+const KSIEGI_FROM = '2026-01-01';
+const KSIEGI_MISSING: ArchiveMissing = {
+  dokument: 'JPK_EWP albo JPK_PKPIR za okres',
+  plik: 'JPK_EWP / JPK_PKPIR',
+  powod:
+    'FaktWay nie zapisuje imienia, nazwiska i daty urodzenia podatnika, a plik JPK_EWP (ryczałt) i JPK_PKPIR (skala i liniowy) ich wymaga, ' +
+    'więc nie złoży go sam w tle. Pobierzesz go w FaktWay w Raportach: Ewidencja przychodów (ryczałt) albo KPiR (skala i liniowy), ' +
+    'po podaniu tych danych. Plik obejmuje rok od 1 stycznia do wybranego miesiąca.',
+};
+const JPK_KSIEGI_NOTE =
+  'JPK_EWP i JPK_PKPIR: wymagają danych podatnika, których FaktWay nie przechowuje, więc są w części „Braki” z opisem, gdzie je pobrać. JPK_ST jeszcze nie powstaje: ' +
+  'na żądanie urzędu przygotuje go program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/**
+ * Czy paczka na kontrolę ma wskazać pobranie JPK_EWP i JPK_PKPIR: firma jest
+ * w module księgowości, a okres sięga 2026 r. Błąd odczytu wyłącznika nie
+ * przerywa paczki (to tylko wskazówka): wraca dotychczasowa informacja.
+ */
+async function ksiegiDoPobrania(db: SupabaseClient, order: ArchiveOrderInput): Promise<boolean> {
+  if (order.periodEnd < KSIEGI_FROM) return false;
+  try {
+    return (await czyKsiegowoscWlaczona(db, order.tenantId, 'ewidencja')).wlaczony;
+  } catch {
+    return false;
+  }
+}
 
 function notInKsefReason(status: string | null): string {
   switch (status) {
@@ -152,10 +184,11 @@ interface InvoiceRow {
   seller_nip: string | null;
   buyer_nip: string | null;
   xml_storage_path: string | null;
+  outside_ksef_original_path: string | null;
 }
 const INVOICE_COLUMNS =
   'id, direction, internal_number, ksef_number, ksef_status, ksef_environment, origin, issue_date, sale_date, payment_due_date, ' +
-  'net_total, vat_total, gross_total, currency, seller_data, buyer_data, seller_nip, buyer_nip, xml_storage_path';
+  'net_total, vat_total, gross_total, currency, seller_data, buyer_data, seller_nip, buyer_nip, xml_storage_path, outside_ksef_original_path';
 
 interface ExpenseRow {
   id: string;
@@ -445,6 +478,8 @@ export async function buildArchivePackage(
     const partyNip = (sale ? inv.buyer_nip : inv.seller_nip)?.trim() || partyField(party, 'nip');
     const label = sale ? `Faktura sprzedaży ${number}` : `Faktura zakupu ${number}${partyNip ? ` (NIP ${partyNip})` : ''}`;
     const inKsef = inv.ksef_status === 'accepted' || (!sale && inv.ksef_status === 'received');
+    // D25 b: faktura wystawiona poza KSeF nie ma XML ani UPO z KSeF (i nie będzie ich mieć); jej plikiem jest wydruk FaktWay i oryginał PDF klienta, jeśli go wgrał.
+    const outsideKsef = inv.origin === 'outside_ksef';
     const included: string[] = [];
     let incomplete = false;
 
@@ -454,10 +489,12 @@ export async function buildArchivePackage(
     } else {
       if (sale) salesCount++;
       else purchaseCount++;
-      const base = reserve(folder, `${inv.issue_date}_${sale ? '' : `${safePart(partyNip, 'bez-NIP')}_`}${safePart(number, inv.id.slice(0, 8))}`, ['.xml', '.pdf', '.upo.xml']);
+      const base = reserve(folder, `${inv.issue_date}_${sale ? '' : `${safePart(partyNip, 'bez-NIP')}_`}${safePart(number, inv.id.slice(0, 8))}`, ['.xml', '.pdf', '.upo.xml', '.oryginal.pdf']);
 
       const hash = inv.xml_storage_path ? hashes.get(`${inv.id}|${inv.xml_storage_path}`) : null;
-      if (!inv.xml_storage_path) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_FILE });
+      if (outsideKsef) {
+        // bez XML z KSeF
+      } else if (!inv.xml_storage_path) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_FILE });
       else if (!hash) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_HASH });
       else {
         try {
@@ -494,7 +531,17 @@ export async function buildArchivePackage(
         }
       }
 
-      if (sale) {
+      if (outsideKsef && inv.outside_ksef_original_path) {
+        try {
+          add(`${folder}/${base}.oryginal.pdf`, await pobierzOryginalSpozaKsef(tenantId, inv.outside_ksef_original_path));
+          included.push('oryginał PDF');
+        } catch (error) {
+          if (!isMissingObject(error)) throw error;
+          missing.push({ dokument: label, plik: 'oryginał PDF', powod: ORIGINAL_MISSING });
+        }
+      }
+
+      if (sale && !outsideKsef) {
         const upo = (uposByInvoice.get(inv.id) ?? []).find((u) => (u.status === 'downloaded' || u.status === 'archived') && u.upo_xml_path);
         if (!upo?.upo_xml_path) {
           missing.push({ dokument: label, plik: 'UPO', powod: inv.origin === 'ksef_import' ? UPO_FOREIGN : UPO_NOT_YET });
@@ -508,7 +555,7 @@ export async function buildArchivePackage(
           }
         }
       }
-      incomplete = included.length < (sale ? 3 : 2);
+      incomplete = included.length < (outsideKsef ? 1 : sale ? 3 : 2);
     }
 
     invoiceRows.push([
@@ -524,7 +571,7 @@ export async function buildArchivePackage(
       amount(inv.vat_total),
       amount(inv.gross_total),
       cell(inv.currency ?? ''),
-      cell(STATUS_LABELS[inv.ksef_status ?? ''] ?? 'nieznany'),
+      cell(outsideKsef ? 'wystawiona poza KSeF' : (STATUS_LABELS[inv.ksef_status ?? ''] ?? 'nieznany')),
       cell(`${included.join(', ') || 'brak'}${incomplete ? ' (braki w CO-JEST-W-PACZCE.txt)' : ''}`),
     ]);
   }
@@ -571,6 +618,8 @@ export async function buildArchivePackage(
   const jpk = audit ? await buildJpkFa(db, order, nip) : null;
   if (jpk?.file) add(jpk.file.filename, jpk.file.content);
   if (jpk?.missing) missing.push(jpk.missing);
+  const ksiegi = audit && (await ksiegiDoPobrania(db, order));
+  if (ksiegi) missing.push(KSIEGI_MISSING);
   const filesCount = files.length;
 
   const lines: string[] = [
@@ -593,7 +642,7 @@ export async function buildArchivePackage(
     'Oryginałem faktury z KSeF jest plik XML. PDF to wydruk z danych zapisanych w FaktWay.',
     'Szkice faktur nie wchodzą do paczki.',
     ...(otherEnvironment > 0 ? [`Faktury z innego środowiska KSeF nie wchodzą do paczki (pominięte: ${otherEnvironment}).`] : []),
-    ...(jpk ? ['', 'Pliki JPK', jpk.note, JPK_LATER] : []),
+    ...(jpk ? ['', 'Pliki JPK', jpk.note, ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
     '',
     ...(missing.length === 0
       ? ['Braki: nie ma. Każdy dokument z okresu ma swoje pliki.']

@@ -13,6 +13,7 @@
 import { create } from 'xmlbuilder2';
 import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 
+import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { MissingIssuerAddressError, type RegisteredAddress } from '@/lib/exports/issuer-address';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
@@ -33,7 +34,7 @@ import {
   type Fa3Markers,
   type MarginScheme,
 } from '@/lib/xml/fa3-annotations';
-import { differenceSummaries, roundToCents, summarizeVatPerRate, vatFromNetCents } from '@/lib/xml/invoice-calculator';
+import { differenceSummaries, roundToCents, summarizeVatPerRate, vatFromNetCents, vatInPln } from '@/lib/xml/invoice-calculator';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import type { GtuCode, InvoiceLineItem, VatRate } from '@/types/invoice';
 
@@ -83,6 +84,11 @@ export interface JpkInvoice {
   invoiceNumber: string;
   /** Waluta kwot dokumentu; brak w starych ręcznie budowanych danych oznacza PLN. */
   currency?: string | null;
+  /**
+   * Kurs z faktury w walucie obcej (`fa3_data.exchangeRate.rate`, krok 2.1, D56).
+   * Czyta go tylko JPK_V7M (`AmountsOptions.foreignToPln`); pozostałe pliki odmawiają waluty.
+   */
+  exchangeRate?: number;
   invoiceType: 'regular' | 'correction' | 'advance' | 'final';
   /**
    * Rodzaj z pliku KSeF dokumentu z importu zapisanego jako zwykły (import nie
@@ -172,6 +178,12 @@ export interface JpkInvoice {
   correctionStates?: { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] };
   /** KOR „przed/po” bez zapisanych stanów: JPK odmawia z nazwą dokumentu, zamiast wykazać stan po (S-01). */
   correctionStatesMissing?: boolean;
+  /**
+   * D35 (00222): przyczyna korekty wybrana przez klienta (`invoices.correction_cause`);
+   * null albo brak: nieznana (korekta sprzed pola). JPK_V7M odmawia korekty zwiększającej
+   * z przyczyną istniejącą w dniu sprzedaży (`JpkV7mCorrectionPeriodError`).
+   */
+  correctionCause?: 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc' | null;
 
   // Numer KSeF (informacyjnie)
   ksefNumber?: string;
@@ -237,6 +249,8 @@ export interface JpkInvoiceLine {
   unit: string;
   quantity: number;
   unitPriceNet: number;
+  /** Cena brutto pozycji stanu korekty faktury w cenach brutto (D6): parowanie pozycji zmienionych (`correctionLinePairs`). */
+  unitPriceGross?: number;
   netAmount: number;
   vatRate: string; // '23', '8', '5', '0', 'zw', 'oo', 'np', 'np_ii'
   /** VAT pozycji z faktury — P_14_x musi się zgadzać z fakturą co do grosza. */
@@ -517,6 +531,12 @@ export interface AmountsOptions {
    * je wstrzymuje (osobna decyzja; własna faktura FaktWay z GTU nie).
    */
   gtuInRow?: boolean;
+  /**
+   * Krok 2.1 (D56): faktura w walucie obcej z kursem wykazana w złotych: netto stawki
+   * razy kurs, podatek stawki razy kurs do grosza (`P_14_xW`). Tylko JPK_V7M; bez tej opcji
+   * kwoty zostają w walucie dokumentu (JPK_FA, CSV i EDI++ odmawiają waluty wcześniej).
+   */
+  foreignToPln?: boolean;
 }
 
 /** Faktura do paragonu, którą JPK_V7M wykazuje typem FP: zwykła faktura (korekty FP FaktWay nie wystawia). */
@@ -604,6 +624,17 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
   const rates = byRate
     .map((s) => ({ rate: String(s.rate), net: s.netSum, vat: s.vatSum }))
     .sort((a, b) => RATE_ORDER.indexOf(a.rate) - RATE_ORDER.indexOf(b.rate));
+
+  if (options.foreignToPln === true && inv.currency?.trim().toUpperCase() !== 'PLN') {
+    // Tylko zwykła faktura VAT z kursem (zaliczka, rozliczenie i korekta czekają na G29).
+    const rate = inv.exchangeRate;
+    if (inv.invoiceType !== 'regular' || rate === undefined) throw new OutgoingInvoiceCurrencyNotSupportedError();
+    const inPln = rates.map((r) => ({ ...r, net: vatInPln(r.net, rate), vat: vatInPln(r.vat, rate) }));
+    return {
+      rates: inPln,
+      p15: roundToCents(inPln.reduce((sum, r) => sum + r.net + r.vat, 0)),
+    };
+  }
 
   const advancesGross = (inv.advanceSettlement ?? []).reduce((s, a) => s + roundToCents(a.advance_amount), 0);
   const p15 =

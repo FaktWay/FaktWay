@@ -37,4 +37,48 @@ export type GlobalFlag =
    * pewnością). Wiersz wyłączony z 00216; brak wiersza, `false` albo błąd odczytu =
    * wyłączone, a funkcje bazy odmawiają `disabled`. Odczyt: `lib/saldo/wylacznik.ts`.
    */
-  | 'balanceConfirmationsEnabled';
+  | 'balanceConfirmationsEnabled'
+  /**
+   * WŁĄCZNIK faktur wystawionych w 2026 r. poza KSeF, dopisywanych do historii
+   * (krok 1.6 część 2b; D22 i D23 potwierdza księgowa, D24 i D25 prawnik). Bez
+   * migracji: brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt:
+   * `lib/import/outside-ksef-wylacznik.ts`.
+   */
+  | 'outsideKsefImportEnabled'
+  /**
+   * WŁĄCZNIK faktury w walucie obcej (krok 2.1, część 3, D56). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = wyłączone. Odczyt: `lib/invoices/waluty-wylacznik.ts`.
+   */
+  | 'foreignCurrencyEnabled'
+  /**
+   * WŁĄCZNIK podpowiedzi produktów z katalogu w proformie, zaliczce i korekcie (krok 2.6,
+   * decyzja agenta zamiast księgowej, do potwierdzenia). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/podpowiedz-wylacznik.ts`.
+   */
+  | 'catalogHintsDocumentsEnabled'
+  /**
+   * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
+   * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
+   */
+  | 'contractorPricesEnabled'
+  /**
+   * WŁĄCZNIK sesji wsadowej KSeF (krok 2.8, `lib/ksef/submit-batch.ts`). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (`submitInvoicesBatch` odmawia).
+   */
+  | 'ksefBatchSessionEnabled'
+  /**
+   * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
+   */
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK skrzynki mailowej na koszty (krok 3.8, część 2, 00241). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (trasa wejścia odmawia `disabled`).
+   * Odczyt: `lib/expenses/skrzynka/wylacznik.ts`.
+   */
+  | 'expenseMailboxEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';
