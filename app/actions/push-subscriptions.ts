@@ -23,7 +23,7 @@ export async function subscribePushAction(input: SubscribeInput) {
   // powiadomienia `sendPushToTenant` idą do subskrypcji z tym `tenant_id`.
   let ctx: Awaited<ReturnType<typeof requireUserAndActiveOrg>>;
   try {
-    ctx = await requireUserAndActiveOrg();
+    ctx = await requireUserAndActiveOrg(undefined, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false as const, error: e.message };
     throw e;

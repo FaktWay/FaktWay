@@ -75,4 +75,9 @@ export type GlobalFlag =
    * WŁĄCZNIK kalkulatora podróży służbowych (krok 3.8 cz. 3, `lib/podroze/`). Bez migracji:
    * brak wiersza, `false` albo błąd odczytu = wyłączone (kalkulator odmawia).
    */
-  | 'podrozeSluzboweEnabled';
+  | 'podrozeSluzboweEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';

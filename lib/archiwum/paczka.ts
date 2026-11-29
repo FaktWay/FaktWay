@@ -19,6 +19,7 @@ import { MissingTaxOfficeError, readTenantTaxOffice } from '@/lib/exports/tax-of
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { generateInvoicePdf } from '@/lib/pdf/invoice-pdf';
 import { pobierzOryginalSpozaKsef } from '@/lib/import/outside-ksef-oryginal';
@@ -102,6 +103,34 @@ const PHOTO_NONE =
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/** Moduł księgowości (ewidencja, KPiR, JPK_EWP i JPK_PKPIR) obejmuje lata od 2026. */
+const KSIEGI_FROM = '2026-01-01';
+const KSIEGI_MISSING: ArchiveMissing = {
+  dokument: 'JPK_EWP albo JPK_PKPIR za okres',
+  plik: 'JPK_EWP / JPK_PKPIR',
+  powod:
+    'FaktWay nie zapisuje imienia, nazwiska i daty urodzenia podatnika, a plik JPK_EWP (ryczałt) i JPK_PKPIR (skala i liniowy) ich wymaga, ' +
+    'więc nie złoży go sam w tle. Pobierzesz go w FaktWay w Raportach: Ewidencja przychodów (ryczałt) albo KPiR (skala i liniowy), ' +
+    'po podaniu tych danych. Plik obejmuje rok od 1 stycznia do wybranego miesiąca.',
+};
+const JPK_KSIEGI_NOTE =
+  'JPK_EWP i JPK_PKPIR: wymagają danych podatnika, których FaktWay nie przechowuje, więc są w części „Braki” z opisem, gdzie je pobrać. JPK_ST jeszcze nie powstaje: ' +
+  'na żądanie urzędu przygotuje go program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/**
+ * Czy paczka na kontrolę ma wskazać pobranie JPK_EWP i JPK_PKPIR: firma jest
+ * w module księgowości, a okres sięga 2026 r. Błąd odczytu wyłącznika nie
+ * przerywa paczki (to tylko wskazówka): wraca dotychczasowa informacja.
+ */
+async function ksiegiDoPobrania(db: SupabaseClient, order: ArchiveOrderInput): Promise<boolean> {
+  if (order.periodEnd < KSIEGI_FROM) return false;
+  try {
+    return (await czyKsiegowoscWlaczona(db, order.tenantId, 'ewidencja')).wlaczony;
+  } catch {
+    return false;
+  }
+}
 
 function notInKsefReason(status: string | null): string {
   switch (status) {
@@ -589,6 +618,8 @@ export async function buildArchivePackage(
   const jpk = audit ? await buildJpkFa(db, order, nip) : null;
   if (jpk?.file) add(jpk.file.filename, jpk.file.content);
   if (jpk?.missing) missing.push(jpk.missing);
+  const ksiegi = audit && (await ksiegiDoPobrania(db, order));
+  if (ksiegi) missing.push(KSIEGI_MISSING);
   const filesCount = files.length;
 
   const lines: string[] = [
@@ -611,7 +642,7 @@ export async function buildArchivePackage(
     'Oryginałem faktury z KSeF jest plik XML. PDF to wydruk z danych zapisanych w FaktWay.',
     'Szkice faktur nie wchodzą do paczki.',
     ...(otherEnvironment > 0 ? [`Faktury z innego środowiska KSeF nie wchodzą do paczki (pominięte: ${otherEnvironment}).`] : []),
-    ...(jpk ? ['', 'Pliki JPK', jpk.note, JPK_LATER] : []),
+    ...(jpk ? ['', 'Pliki JPK', jpk.note, ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
     '',
     ...(missing.length === 0
       ? ['Braki: nie ma. Każdy dokument z okresu ma swoje pliki.']

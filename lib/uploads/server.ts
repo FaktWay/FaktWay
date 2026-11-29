@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { AUTH_BUSY_MESSAGE, SESSION_RETRY_MESSAGE } from '@/lib/auth/gotrue-errors';
 import { isMaintenanceMode } from '@/lib/feature-flags/maintenance';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { KOMUNIKAT_BLAD_ABONAMENTU } from '@/lib/billing/dostep-tylko-odczyt';
 import {
   ActionAuthError,
   MEMBERSHIP_RETRY_MESSAGE,
@@ -192,6 +193,7 @@ const RETRY_LATER_MESSAGES: ReadonlySet<string> = new Set([
   AUTH_BUSY_MESSAGE,
   SESSION_RETRY_MESSAGE,
   MEMBERSHIP_RETRY_MESSAGE,
+  KOMUNIKAT_BLAD_ABONAMENTU,
 ]);
 
 /**
