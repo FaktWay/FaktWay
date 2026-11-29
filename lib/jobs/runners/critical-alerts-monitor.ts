@@ -1310,7 +1310,7 @@ export async function checkOcrFailures(): Promise<AlertCheckResult> {
   };
 
   const failed = ocrCount('failed', await counted());
-  // Najniższy próg to jeden błąd konta, więc godzina bez takich porażek to jedno zapytanie.
+  // Najniższy próg to jeden błąd konta, więc godzina bez porażek liczonych to jedno zapytanie.
   if (failed < OCR_PROVIDER_ACCOUNT_ALARM_MIN) return { type, fired: false };
 
   const [timedOutRes, accountRes, completedRes] = await Promise.all([
