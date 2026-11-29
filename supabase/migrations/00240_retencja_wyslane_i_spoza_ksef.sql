@@ -45,12 +45,12 @@ VALUES
   (
     'retentionKsefInvoicesEnabled',
     false,
-    'Retencja O3, D42: job usuwa po terminie także faktury wysłane do KSeF (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika; włączać razem z retentionEndOfYearEnabled (maile z uprzedzeniem 90 dni, D40).'
+    'Retencja O3, D42: job usuwa po terminie także faktury wysłane do KSeF (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika; działa tylko przy włączonym retentionEndOfYearEnabled (D40: koniec roku plus 10 lat i mail uprzedzający 90 dni), przy wyłączonym faktury wysłane zostają.'
   ),
   (
     'retentionOutsideKsefDocsEnabled',
     false,
-    'Retencja O3, D60: job usuwa po 10 latach od końca roku wystawienia noty, proformy, oferty i potwierdzenia salda (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika; włączać razem z retentionEndOfYearEnabled (maile z uprzedzeniem 90 dni, D40).'
+    'Retencja O3, D60: job usuwa po 10 latach od końca roku wystawienia noty, proformy, oferty i potwierdzenia salda (migracja 00240). Średnia pewność, do potwierdzenia przez prawnika. NIE WŁĄCZAĆ, dopóki dla not, proform, ofert i potwierdzeń salda nie istnieje uprzedzenie 90 dni przed usunięciem: maile D40 (retentionEndOfYearEnabled) dotyczą tylko faktur, więc ten wyłącznik nie jest nimi osłonięty.'
   )
 ON CONFLICT (flag) DO NOTHING;
 

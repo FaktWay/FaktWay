@@ -23,3 +23,9 @@ Faktura-wzór, której cykl (`recurring_invoices`) nie ma kopii (`template_snaps
 | Błąd zadania „Retencja: …” | odczyt wyłącznika, cykli albo uprzedzeń padł | ponowienie samo; po trzech próbach `docs/runbooks/joby-pg-boss.md` |
 
 Każda blokada ma wyjście: komunikat w audycie z numerem faktury i tą tabelą. Pełna ścieżka dla faktur wysłanych do KSeF (strażnik 00132) zostaje do D42.
+
+## O3: wyłączniki D42 i D60 (migracja 00240)
+
+- **D42 `retentionKsefInvoicesEnabled`** działa tylko razem z `retentionEndOfYearEnabled` (D40). Przy wyłączonym D40 runner zostawia faktury wysłane do KSeF i ostrzega w logu.
+- **D60 `retentionOutsideKsefDocsEnabled`**: nie włączać, dopóki noty, proformy, oferty i potwierdzenia salda nie mają uprzedzenia 90 dni. Maile D40 dotyczą tylko faktur.
+- **Strażnik 00240 nie czyta wyłączników.** `service_role` może usunąć fakturę ze śladem wysyłki po `scheduled_deletion_at` niezależnie od flag, więc każda inna ścieżka tej roli (np. kaskada przy usunięciu firmy) po terminie też przejdzie. Wyłączniki chroni tylko job retencji.

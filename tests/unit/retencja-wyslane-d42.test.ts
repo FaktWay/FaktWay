@@ -17,6 +17,9 @@ type Row = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   invoices: [] as Row[],
   flaga: { stan: false as boolean | 'blad' },
+  d40: false,
+  rpcWywolania: [] as string[],
+  rpcDokumenty: { data: { status: 'ok', deleted: { proforma: 2 } } as unknown, error: null as { message: string } | null },
   pliki: [] as string[],
   dziennik: [] as Array<{ action: string; entityId: string; metadata?: Record<string, unknown> }>,
 }));
@@ -28,7 +31,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
     return m.flaga.stan;
   },
 }));
-vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => false }));
+vi.mock('@/lib/retention/wylacznik', () => ({ czyRetencjaD40Wlaczona: async () => m.d40 }));
 vi.mock('@/lib/retention/uprzedzenia-baza', () => ({
   uprzedzeniaZBazy: { czyWlaczone: async () => false, pobierz: async () => [], wyslij: async () => 'wyslano', zapisz: async () => undefined },
 }));
@@ -51,7 +54,11 @@ const strazKsef = (r: Row) => ['queued', 'offline_queued', 'sending'].includes(S
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
     // D41: uzupełnienie kopii cykli (00239) nie dotyczy tych scenariuszy.
-    rpc: async () => ({ data: 0, error: null }),
+    rpc: async (nazwa: string) => {
+      m.rpcWywolania.push(nazwa);
+      if (nazwa === 'retention_delete_outside_ksef_documents') return m.rpcDokumenty;
+      return { data: 0, error: null };
+    },
     from: (table: string) => {
       const predicates: Array<(r: Row) => boolean> = [];
       let tryb: 'select' | 'update' | 'delete' = 'select';
@@ -70,6 +77,10 @@ vi.mock('@/lib/supabase/server', () => ({
         order: () => q,
         limit: (n: number) => { limit = n; return q; },
         then: (ok: (v: unknown) => unknown) => {
+          // D40: uprzedzenie wysłane dawno temu (więcej niż 90 dni przed TERAZ) dla każdej faktury.
+          if (table === 'retention_notices') {
+            return Promise.resolve({ data: m.invoices.map((r) => ({ invoice_id: r.id, sent_at: '2034-01-01T00:00:00.000Z' })), error: null }).then(ok);
+          }
           const wiersze = table === 'invoices' ? m.invoices : [];
           const trafione = wiersze.filter((r) => predicates.every((p) => p(r)));
           if (tryb === 'delete') {
@@ -105,7 +116,7 @@ const TERAZ = '2034-11-20T03:00:00.000Z';
 const PO_TERMINIE = '2034-11-19T23:00:00.000Z';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const faktura = (n: number, z: Row = {}): Row => ({
-  id: id(n), tenant_id: 't-1', internal_number: `FV/${n}`, issue_date: '2024-11-15', xml_storage_path: `t-1/${n}.xml`,
+  id: id(n), tenant_id: 't-1', internal_number: `FV/${n}`, issue_date: '2023-11-15', xml_storage_path: `t-1/${n}.xml`,
   pdf_storage_path: null, archive_storage_path: null, parent_invoice_id: null, scheduled_deletion_at: PO_TERMINIE,
   ksef_status: 'accepted', submitted_to_ksef_at: '2024-11-15T10:00:00.000Z', offline_idempotency_key: null, ...z,
 });
@@ -117,6 +128,9 @@ beforeEach(() => {
   m.pliki = [];
   m.dziennik = [];
   m.flaga.stan = false;
+  m.d40 = true;
+  m.rpcWywolania = [];
+  m.rpcDokumenty = { data: { status: 'ok', deleted: { proforma: 2 } }, error: null };
 });
 afterEach(() => vi.useRealTimers());
 
@@ -162,11 +176,37 @@ describe('retention-delete a faktury wysłane do KSeF (D42)', () => {
     expect(m.pliki).toEqual([id(4)]);
   });
 
+  it('D42 włączony, D40 wyłączony: faktura wysłana do KSeF zostaje, a reszta paczki idzie po staremu (fail-closed)', async () => {
+    m.flaga.stan = true;
+    m.d40 = false;
+    m.invoices = [faktura(1), faktura(2, { ksef_status: 'draft', submitted_to_ksef_at: null })];
+    await expect(runRetentionDelete(ctx)).resolves.toMatchObject({ deleted: 1, postponed: 1 });
+    expect(m.invoices.map((r) => r.id)).toEqual([id(1)]);
+    expect(m.pliki).toEqual([id(2)]);
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('retentionEndOfYearEnabled'), expect.anything());
+  });
+
   it('błąd odczytu wyłącznika: fail-closed (faktura wysłana zostaje), reszta paczki idzie, jest ostrzeżenie', async () => {
     m.flaga.stan = 'blad';
     m.invoices = [faktura(1), faktura(2, { ksef_status: 'draft', submitted_to_ksef_at: null })];
     await expect(runRetentionDelete(ctx)).resolves.toMatchObject({ deleted: 1, postponed: 1 });
     expect(m.invoices.map((r) => r.id)).toEqual([id(1)]);
     expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('wyłącznik'), expect.anything());
+  });
+});
+
+describe('retention-delete a dokumenty spoza KSeF (D60)', () => {
+  it('woła RPC po fakturach i zwraca jej wynik', async () => {
+    m.invoices = [];
+    const wynik = await runRetentionDelete(ctx);
+    expect(m.rpcWywolania).toContain('retention_delete_outside_ksef_documents');
+    expect(wynik).toMatchObject({ documents: { status: 'ok', deleted: { proforma: 2 } } });
+  });
+
+  it('błąd RPC rzuca (ponowienie), ale dopiero po usunięciu faktur', async () => {
+    m.invoices = [faktura(1, { ksef_status: 'draft', submitted_to_ksef_at: null })];
+    m.rpcDokumenty = { data: null, error: { message: 'boom' } };
+    await expect(runRetentionDelete(ctx)).rejects.toThrow(/dokumentów spoza KSeF/);
+    expect(m.invoices).toEqual([]);
   });
 });

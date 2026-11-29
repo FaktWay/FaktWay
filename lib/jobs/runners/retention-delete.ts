@@ -61,9 +61,16 @@ async function usunFaktury({ step, logger }: JobContext) {
     const d40 = await step.run('flag-d40', async () => czyRetencjaD40Wlaczona());
     // D42 (O3): faktury wysłane do KSeF usuwamy tylko przy włączonym wyłączniku. Błąd odczytu
     // znaczy „wyłączone” (fail-closed: faktura wysłana zostaje), a reszta paczki idzie dalej.
+    // D42 wymaga D40 (koniec roku wystawienia plus 10 lat i uprzedzenie 90 dni): przy wyłączonym
+    // D40 faktury wysłane zostają, żeby wyłącznik D42 sam nie skracał terminu.
     const usuwajWyslane = await step.run('flag-ksef-invoices', async () => {
       try {
-        return await getGlobalFlagForExecution('retentionKsefInvoicesEnabled');
+        const flaga = await getGlobalFlagForExecution('retentionKsefInvoicesEnabled');
+        if (flaga && !d40) {
+          logger.warn('Retencja: retentionKsefInvoicesEnabled jest włączony, ale retentionEndOfYearEnabled (D40) wyłączony, faktury wysłane do KSeF zostają', {});
+          return false;
+        }
+        return flaga;
       } catch (e) {
         logger.warn('Retencja: nie udało się odczytać wyłącznika retentionKsefInvoicesEnabled, faktury wysłane do KSeF zostają', {
           error: e instanceof Error ? e.message : String(e),
@@ -248,7 +255,8 @@ async function usunFaktury({ step, logger }: JobContext) {
  * `retention_delete_outside_ksef_documents` (00240): wyłącznik `retentionOutsideKsefDocsEnabled`
  * sprawdza baza, wpis audytu `retention.document_deleted` powstaje w tej samej transakcji co
  * usunięcie, więc ponowienie od zera niczego nie dubluje. Błąd funkcji rzuca (ponowienie), ale
- * dopiero po fakturach, żeby błąd dokumentów nie zatrzymywał ich usuwania.
+ * dopiero po fakturach, żeby błąd dokumentów nie zatrzymywał ich usuwania. Odwrotnie nie: wyjątek z faktur
+ * (np. `bledyWierszy` po usunięciu plików) wstrzymuje usunięcie dokumentów na ten przebieg, do ponowienia.
  */
 async function usunDokumentySpozaKsef({ step, logger }: JobContext) {
   return step.run('delete-outside-ksef-documents', async () => {

@@ -79,7 +79,7 @@ export type GlobalFlag =
   | 'retentionEndOfYearEnabled'
   /**
    * WŁĄCZNIK usuwania po terminie faktur wysłanych do KSeF (O3, D42, migracja 00240). Brak
-   * wiersza, `false` albo błąd odczytu = job retencji ich nie usuwa. Odczyt: `lib/jobs/runners/retention-delete.ts`.
+   * wiersza, `false`, błąd odczytu albo wyłączony `retentionEndOfYearEnabled` (D40) = job retencji ich nie usuwa. Odczyt: `lib/jobs/runners/retention-delete.ts`.
    */
   | 'retentionKsefInvoicesEnabled'
   /**
