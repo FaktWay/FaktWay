@@ -139,6 +139,10 @@ się rozjechał, albo ktoś próbuje fake'ować webhook.
 2. Dla `429` z naszej strony — patrz `lib/jobs/runners/process-ocr.ts` concurrency.
 3. Dla `invalid_request` — sprawdź size zdjęcia w `expenses.image_path`.
 
+Seria nieudanych odczytów OCR (błąd konta, limity czasu albo przewaga porażek
+w godzinie) budzi alarm `ocr_failures`. Co sprawdzić i co zrobić:
+`docs/runbooks/joby-pg-boss.md`, „Typowe sytuacje”.
+
 ## §7. ChunkLoadError / "Loading chunk N failed"
 
 **Co to:** Klient ma starą wersję JS, kliknął coś co prosi o chunk którego już

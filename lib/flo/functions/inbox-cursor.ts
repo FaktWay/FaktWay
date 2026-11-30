@@ -9,14 +9,17 @@
  *
  * Kolumny z 00063, bez migracji: `window_to` = HWM (początek następnego
  * okna), `window_from` = początek ostatniego pełnego okna, `announced_count`
- * = pobrane w nim faktury, `saved_count` = nowo zapisane. `continuation_token`
- * nie jest używany — `/invoices/query/metadata` nie ma tokenu kontynuacji.
+ * = pobrane w nim faktury, `saved_count` = nowo zapisane.
+ * `/invoices/query/metadata` nie ma tokenu kontynuacji, więc kolumna
+ * `continuation_token` trzyma chwilę pushu wysłanego w trakcie nadrabiania
+ * (E1-W10-d); `null` = nadrabianie skończone.
  */
 
 import { createAdminClient } from '@/lib/supabase/admin';
 
 interface CursorRow {
   window_to: string | null;
+  continuation_token?: string | null;
 }
 
 interface CursorClient {
@@ -54,17 +57,39 @@ export async function readInboxHwm(
   return data?.window_to ?? null;
 }
 
+/** Kiedy w trwającym nadrabianiu wyszedł push o nowych fakturach (E1-W10-d). */
+export async function readInboxCatchUpSignal(
+  tenantId: string,
+  client: CursorClient = createAdminClient() as unknown as CursorClient,
+): Promise<string | null> {
+  const { data, error } = await client
+    .from('ksef_inbox_cursor')
+    .select('continuation_token')
+    .eq('tenant_id', tenantId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  return data?.continuation_token ?? null;
+}
+
 /** Zapis PO zapisaniu faktur z okna — HWM nie może wyprzedzić bazy. */
 export async function saveInboxHwm(
   tenantId: string,
-  state: { windowFrom: string; hwm: string; fetched: number; saved: number },
+  state: {
+    windowFrom: string;
+    hwm: string;
+    fetched: number;
+    saved: number;
+    /** Pominięte = kolumna zostaje bez zmian. */
+    catchUpSignalAt?: string | null;
+  },
   client: CursorClient = createAdminClient() as unknown as CursorClient,
 ): Promise<void> {
   const now = new Date().toISOString();
   const { error } = await client.from('ksef_inbox_cursor').upsert(
     {
       tenant_id: tenantId,
-      continuation_token: null,
+      ...(state.catchUpSignalAt === undefined ? {} : { continuation_token: state.catchUpSignalAt }),
       window_from: state.windowFrom,
       window_to: state.hwm,
       announced_count: state.fetched,

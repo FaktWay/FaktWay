@@ -86,7 +86,10 @@ function FormularzKosztu({ k, zdjecie }: { k: Koszt; zdjecie?: string }) {
 
   const zKsef = k.zrodlo === 'ksef';
   const nowy = !k.id;
-  const waluta = czekaNaZlote(k);
+  // Waluta kwot z chwili otwarcia, jak pola wyżej: lista odświeżona w tle
+  // zmienia `k`, ale nie pola. Zapis z kwotami sprzed potwierdzenia złotych
+  // niesie wtedy to potwierdzenie, a serwer odmawia zamiast zapisać je jako złote.
+  const [waluta] = useState(() => czekaNaZlote(k));
   // Kwoty w walucie dokumentu, dopóki klient nie potwierdzi, że wpisał złote.
   const jednostka = waluta && !zlote ? waluta : 'zł';
   const opisNaStronie = naKoncie && zKsef;
@@ -122,7 +125,7 @@ function FormularzKosztu({ k, zdjecie }: { k: Koszt; zdjecie?: string }) {
       return router.back();
     }
     setTrwa(true);
-    const w = await zatwierdzKoszt(k, f, firmaWydatku);
+    const w = await zatwierdzKoszt(k, f, firmaWydatku, waluta);
     setTrwa(false);
     if (!w.ok) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);

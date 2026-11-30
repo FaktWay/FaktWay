@@ -13,6 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -39,6 +40,8 @@ import {
   KOR_HOLD_MESSAGE,
   KSEF_PAUSED_MESSAGE,
 } from '@/lib/ksef/submission-holds';
+import { odmowaCenBrutto } from '@/lib/invoices/ceny-brutto-wylacznik';
+import { odmowaWaluty } from '@/lib/invoices/waluty-wylacznik';
 import { describeKsefSendError, ksefSendTransactionStep, type KsefSendMode } from '@/lib/invoices/ksef-send-step';
 import { recordSendRefusal, type SendRefusalCode } from '@/lib/ksef/send-attempt-ledger';
 import {
@@ -239,16 +242,48 @@ async function decideKsefSubmitEnqueue(
   ) {
     return { ok: false, refusal: 'KOR_HOLD', error: KOR_HOLD_MESSAGE };
   }
+  // Wyłącznik cen brutto (RP-FA-BRUTTO-01, B4.0 zasada 2): każde zlecenie klienta,
+  // także szkic i „Wyślij ponownie” z zapisanego `fa3_data` (strona, telefon, API).
+  // Przed Offline24 i kolejką. „Sprawdź ponownie” nic nie wysyła, więc bez odmowy:
+  // uzgadnia fakturę, która mogła trafić do KSeF przy włączonym wyłączniku.
+  if (!reconcileOnly) {
+    const gross = await odmowaCenBrutto(resend ? 'ponowienie' : 'wysylka', invoice);
+    if (gross) {
+      return { ok: false, refusal: gross.powod === 'wylaczone' ? 'INVALID_DOCUMENT' : 'INFRA', error: gross.tekst };
+    }
+  }
+  // Wyłącznik waluty obcej (krok 2.1, część 3): szkic w walucie z wyłączonym wyłącznikiem
+  // nie idzie do KSeF. „Sprawdź ponownie” nic nie wysyła, więc przechodzi.
+  if (!reconcileOnly) {
+    const waluta = await odmowaWaluty('wysylka', invoice);
+    if (waluta) {
+      return { ok: false, refusal: waluta.powod === 'wylaczone' ? 'INVALID_DOCUMENT' : 'INFRA', error: waluta.tekst };
+    }
+  }
   // F12-G6b: firma zwolniona podmiotowo (art. 113) nie wysyła faktury ze
   // stawką z podatkiem, bo podatek wykazany na fakturze trzeba zapłacić
   // (art. 108 ust. 1). Jedno miejsce dla formularza, szkicu, zaliczki, strony
   // faktury i API. Korekta poprawia fakturę pierwotną, a „Sprawdź ponownie”
   // nic nie wysyła, więc obie zostają poza odmową. Ustawienia czytamy tylko
-  // przy stawce z podatkiem; błąd odczytu rzuca (wyżej ENQUEUE_ERROR, bez wysyłki).
+  // przy stawce z podatkiem; nieudany odczyt to odmowa (INFRA), bez wysyłki.
   if (!reconcileOnly && !isCorrectionSubmission({ invoiceType: invoice.type, auditKind, correctionData })) {
     const rates = (invoice.lines ?? []).map((l) => l.vatRate);
     if (rates.some((r) => TAXED_VAT_RATES.includes(r))) {
-      const taxed = taxedRateUnderSubjectiveExemption(await readTenantVatExemption(params.supabase, tenantId), rates);
+      let basis: string | null;
+      try {
+        basis = await readTenantVatExemption(params.supabase, tenantId);
+      } catch (error) {
+        Sentry.captureException(error, { tags: { area: 'ksef.enqueue' }, extra: { tenantId, invoiceId } });
+        // Początek „Nie można sprawdzić ustawień” rozpoznaje `issue-regular.ts` (wpis audytu o szkicu).
+        return {
+          ok: false,
+          refusal: 'INFRA',
+          error:
+            `Nie można sprawdzić ustawień VAT firmy, więc faktura ${documentNumber} nie została wysłana do KSeF. ` +
+            'Spróbuj wysłać ją ponownie za chwilę, a jeśli to się powtórzy, napisz na pomoc@faktway.pl.',
+        };
+      }
+      const taxed = taxedRateUnderSubjectiveExemption(basis, rates);
       if (taxed) {
         return { ok: false, refusal: 'INVALID_DOCUMENT', error: exemptTenantTaxedInvoiceMessage(documentNumber, taxed) };
       }

@@ -13,6 +13,7 @@ import type { Wysylka } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 
 const mocks = vi.hoisted(() => ({
   zwolnienie: null as string | null,
+  pustyOdczytZwolnienia: false,
   wysylki: [] as unknown[],
   srodowisko: null as 'test' | 'produkcja' | null,
   rozliczenia: [] as unknown[],
@@ -30,10 +31,18 @@ vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
     return { issuedInvoices: [], receivedInvoices: [], expenses: [] };
   },
 }));
-vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
-  ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
-  readTenantVatExemption: async () => mocks.zwolnienie,
-}));
+vi.mock('@/lib/invoices/vat-exemption', async (orig) => {
+  const prawdziwy = await orig<typeof import('@/lib/invoices/vat-exemption')>();
+  const pusty = { select: () => pusty, eq: () => pusty, maybeSingle: async () => ({ data: null, error: null }) };
+  return {
+    ...prawdziwy,
+    // Pusta odpowiedź idzie przez prawdziwy odczyt.
+    readTenantVatExemption: async () =>
+      mocks.pustyOdczytZwolnienia
+        ? prawdziwy.readTenantVatExemption({ from: () => pusty } as never, 't1')
+        : mocks.zwolnienie,
+  };
+});
 vi.mock('@/lib/ksiegowosc/wysylka-jpk/zapis', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wysylka-jpk/zapis')>()),
   czytajWysylki: async () => mocks.wysylki,
@@ -88,6 +97,7 @@ const przyjetaZaWrzesien = (p62: number): Wysylka =>
 
 beforeEach(() => {
   mocks.zwolnienie = null;
+  mocks.pustyOdczytZwolnienia = false;
   mocks.wysylki = [];
   mocks.srodowisko = null;
   mocks.rozliczenia = [];
@@ -95,6 +105,14 @@ beforeEach(() => {
   mocks.filtry = [];
   mocks.bladFaktur = null;
   mocks.sentry.captureException.mockClear();
+});
+
+describe('zwolnienie z VAT w odczycie', () => {
+  it('pusta odpowiedź to błąd odczytu, nie VAT liczony jak dla czynnego podatnika', async () => {
+    mocks.pustyOdczytZwolnienia = true;
+    const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
+    expect(await czytajVat(client, 't1', '2026-10', null)).toEqual({ ok: false, komunikat: BLAD_ODCZYTU_VAT });
+  });
 });
 
 describe('nadwyżka z poprzedniej deklaracji (P_39)', () => {
@@ -168,6 +186,28 @@ describe('F11-A4: stany trwałe z odczytu faktur to osobne komunikaty z wyjście
     const w = await czytajVat(client, 'firma-1', '2026-10', 0);
     expect(w).toMatchObject({ ok: false, komunikat: expect.stringContaining('Przegląd jest w Kosztach') });
     expect(w).not.toEqual({ ok: false, komunikat: BLAD_ODCZYTU_VAT });
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('ten sam dokument kosztu dwa razy (FZ-022): komunikat z numerem i wyjściem w Kosztach, bez Sentry', async () => {
+    const { ZdublowanyKosztError } = await import('@/lib/expenses/jeden-koszt-dokumentu');
+    mocks.bladFaktur = new ZdublowanyKosztError({ numer: 'FV/7/02/2027', sprzedawca: 'Sklep Przykład', ile: 2, zKsef: true });
+    const w = await czytajVat(client, 'firma-1', '2026-10', 0);
+    expect(w).toMatchObject({ ok: false, komunikat: expect.stringContaining('FV/7/02/2027') });
+    expect(w).toMatchObject({ komunikat: expect.stringContaining('Uwzględnij w KPiR') });
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('koszt w walucie bez potwierdzonych złotych (FZ-042): komunikat z numerem i wyjściem, bez Sentry', async () => {
+    const { KosztBezPotwierdzonychZlotychError } = await import('@/lib/expenses/ocr-currency-review');
+    mocks.bladFaktur = new KosztBezPotwierdzonychZlotychError(
+      { source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-10-12', document_number: 'INV-77' },
+      'EUR',
+      1,
+    );
+    const w = await czytajVat(client, 'firma-1', '2026-10', 0);
+    expect(w).toMatchObject({ ok: false, komunikat: expect.stringContaining('INV-77 z 12.10.2026 (kwoty w EUR)') });
+    expect(w).toMatchObject({ komunikat: expect.stringContaining('w złotych') });
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
 

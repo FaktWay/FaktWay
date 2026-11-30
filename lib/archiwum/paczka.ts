@@ -2,7 +2,10 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
+import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { ocrAmountsAwaitingPln } from '@/lib/expenses/ocr-currency-review';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
@@ -18,10 +21,14 @@ import { MissingTaxOfficeError, readTenantTaxOffice } from '@/lib/exports/tax-of
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { generateInvoicePdf } from '@/lib/pdf/invoice-pdf';
+import { pobierzOryginalSpozaKsef } from '@/lib/import/outside-ksef-oryginal';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import { downloadFromR2, downloadInvoiceXml } from '@/lib/storage/r2';
 import { createAdminClient } from '@/lib/supabase/admin';
+import type { Json } from '@/types/database';
 
 import { archivePlDate, type ArchiveKind } from './okres';
 
@@ -72,9 +79,6 @@ export interface BuiltArchive {
   missing: ArchiveMissing[];
 }
 
-const PAGE = 1000;
-const CHUNK = 200;
-
 const XML_NO_FILE =
   'FaktWay nie ma zapisanego pliku XML tej faktury. Oryginał jest w KSeF: pobierzesz go po numerze KSeF w Aplikacji Podatnika KSeF.';
 const XML_MISSING =
@@ -88,12 +92,53 @@ const UPO_NOT_YET =
 const UPO_FOREIGN =
   'faktura trafiła do KSeF spoza FaktWay (pobrana z historii KSeF), więc UPO ma program, z którego ją wysłano.';
 const UPO_MISSING = 'pliku UPO nie ma w magazynie FaktWay. Napisz do nas; UPO pobierzesz też na stronie faktury.';
+const ORIGINAL_MISSING =
+  'oryginału PDF nie ma w magazynie FaktWay. Napisz do nas, sprawdzimy kopię; oryginał masz też w programie, w którym wystawiono fakturę.';
 const PHOTO_MISSING = 'zdjęcia nie ma w magazynie FaktWay. Napisz do nas, sprawdzimy kopię.';
+/** FZ-032: faktura bez danych stron (np. zakup ze Skrzynki KSeF z samymi metadanymi). */
+const PDF_NO_PARTIES =
+  'w FaktWay nie ma pełnych danych sprzedawcy i nabywcy tej faktury (tak jest np. przy fakturze zakupu pobranej ze Skrzynki KSeF, która ma tylko dane z KSeF), więc nie zrobiliśmy jej wydruku PDF. Oryginałem faktury jest plik XML z KSeF.';
+/** Nieprzewidziany błąd wydruku: PDF to wizualizacja, więc paczka powstaje bez niego. */
+const PDF_FAILED =
+  'nie udało się zrobić wydruku PDF tej faktury, więc nie trafił do paczki. Oryginałem faktury jest plik XML z KSeF. Napisz do nas, sprawdzimy wydruk.';
 const PHOTO_NONE =
   'w FaktWay nie ma zdjęcia ani pliku tego dokumentu. Jeśli jest na papierze, trzeba go dołączyć do dokumentów osobno.';
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/** Waluty kwot kosztu nie da się potwierdzić (koszt z KSeF bez waluty faktury): nie piszemy PLN. */
+const CURRENCY_UNKNOWN = 'nieustalona';
+const EXPENSES_CURRENCY_NOTE =
+  'Kwoty w koszty.csv są w walucie z kolumny „Waluta”, nie zawsze w złotych. „nieustalona” znaczy, że FaktWay nie zna waluty tych kwot. Walutę podaje faktura albo dokument tego kosztu, a gdy go brakuje, można ją ustalić z nami przez pomoc FaktWay.';
+
+/** Moduł księgowości (ewidencja, KPiR, JPK_EWP i JPK_PKPIR) obejmuje lata od 2026. */
+const KSIEGI_FROM = '2026-01-01';
+const KSIEGI_MISSING: ArchiveMissing = {
+  dokument: 'JPK_EWP albo JPK_PKPIR za okres',
+  plik: 'JPK_EWP / JPK_PKPIR',
+  powod:
+    'FaktWay nie zapisuje imienia, nazwiska i daty urodzenia podatnika, a plik JPK_EWP (ryczałt) i JPK_PKPIR (skala i liniowy) ich wymaga, ' +
+    'więc nie złoży go sam w tle. Pobierzesz go w FaktWay w Raportach: Ewidencja przychodów (ryczałt) albo KPiR (skala i liniowy), ' +
+    'po podaniu tych danych. Plik obejmuje rok od 1 stycznia do wybranego miesiąca.',
+};
+const JPK_KSIEGI_NOTE =
+  'JPK_EWP i JPK_PKPIR: wymagają danych podatnika, których FaktWay nie przechowuje, więc są w części „Braki” z opisem, gdzie je pobrać. JPK_ST jeszcze nie powstaje: ' +
+  'na żądanie urzędu przygotuje go program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/**
+ * Czy paczka na kontrolę ma wskazać pobranie JPK_EWP i JPK_PKPIR: firma jest
+ * w module księgowości, a okres sięga 2026 r. Błąd odczytu wyłącznika nie
+ * przerywa paczki (to tylko wskazówka): wraca dotychczasowa informacja.
+ */
+async function ksiegiDoPobrania(db: SupabaseClient, order: ArchiveOrderInput): Promise<boolean> {
+  if (order.periodEnd < KSIEGI_FROM) return false;
+  try {
+    return (await czyKsiegowoscWlaczona(db, order.tenantId, 'ewidencja')).wlaczony;
+  } catch {
+    return false;
+  }
+}
 
 function notInKsefReason(status: string | null): string {
   switch (status) {
@@ -147,10 +192,11 @@ interface InvoiceRow {
   seller_nip: string | null;
   buyer_nip: string | null;
   xml_storage_path: string | null;
+  outside_ksef_original_path: string | null;
 }
 const INVOICE_COLUMNS =
   'id, direction, internal_number, ksef_number, ksef_status, ksef_environment, origin, issue_date, sale_date, payment_due_date, ' +
-  'net_total, vat_total, gross_total, currency, seller_data, buyer_data, seller_nip, buyer_nip, xml_storage_path';
+  'net_total, vat_total, gross_total, currency, seller_data, buyer_data, seller_nip, buyer_nip, xml_storage_path, outside_ksef_original_path';
 
 interface ExpenseRow {
   id: string;
@@ -166,50 +212,115 @@ interface ExpenseRow {
   source_file_path: string | null;
   source_file_mime: string | null;
   ksef_invoice_id: string | null;
+  is_deductible: boolean | null;
+  ocr_extracted_data: Json | null;
 }
 const EXPENSE_COLUMNS =
-  'id, issue_date, document_number, document_type, seller_name, seller_nip, net_amount, vat_amount, gross_amount, source, source_file_path, source_file_mime, ksef_invoice_id';
+  'id, issue_date, document_number, document_type, seller_name, seller_nip, net_amount, vat_amount, gross_amount, source, source_file_path, source_file_mime, ksef_invoice_id, is_deductible, ocr_extracted_data';
+
+const XML_DOC_COLUMNS = 'id, invoice_id, storage_path, sha256_hash';
+const UPO_COLUMNS = 'id, invoice_id, status, upo_xml_path, created_at';
 
 interface XmlDocRow {
+  id: string;
   invoice_id: string;
   storage_path: string;
   sha256_hash: string | null;
 }
 interface UpoRow {
+  id: string;
   invoice_id: string;
   status: string;
   upo_xml_path: string | null;
   created_at: string | null;
 }
 
-async function readPeriodRows<T>(db: SupabaseClient, table: string, columns: string, order: ArchiveOrderInput): Promise<T[]> {
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db
-      .from(table)
-      .select(columns)
-      .eq('tenant_id', order.tenantId)
-      .gte('issue_date', order.periodStart)
-      .lte('issue_date', order.periodEnd)
-      .order('issue_date')
-      .order('id')
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(`${table}: ${error.message}`);
-    const page = (data ?? []) as unknown as T[];
-    rows.push(...page);
-    if (page.length < PAGE) return rows;
-  }
+/** Strona odczytu po kluczu w typie helpera: kolumny ze stałej sklejanej `+`, więc supabase-js nie zna typu wiersza. */
+type KeyPage<T> = PromiseLike<{ data: T[] | null; count?: number | null; error: { message: string } | null }>;
+
+/** Kolejność w paczce jak przed odczytem po kluczu: data wystawienia, potem `id`. */
+function byIssueDate<T extends { id: string; issue_date: string }>(rows: T[]): T[] {
+  return rows.sort((a, b) =>
+    a.issue_date < b.issue_date ? -1 : a.issue_date > b.issue_date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
 }
 
-async function readByInvoice<T>(db: SupabaseClient, table: string, columns: string, tenantId: string, ids: string[]): Promise<T[]> {
-  const rows: T[] = [];
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const { data, error } = await db.from(table).select(columns).eq('tenant_id', tenantId).in('invoice_id', ids.slice(i, i + CHUNK));
-    // „Nie wiem, jakie pliki ma faktura” to nie „nie ma plików”.
-    if (error) throw new Error(`${table}: ${error.message}`);
-    rows.push(...((data ?? []) as unknown as T[]));
+/*
+ * Odczyty paczki: komplet albo wyjątek (FZ-033, ten sam wzór co FZ-018). Serwer
+ * ucina odpowiedź do 1000 wierszy bez błędu, a dokument zapisany w trakcie
+ * budowania paczki przesuwał strony zakresów (wypadał z ZIP albo był w nim dwa
+ * razy). Wiersze okresu idą stronami po `id` z licznikiem (`readCompletePagesByKey`),
+ * pliki faktur (XML, UPO) paczkami `in()`, każda stronami po `id`
+ * (`readAllByIdInList`); zmiana w trakcie daje wyjątek i ponowienie joba.
+ * „Nie wiem, jakie pliki ma faktura” to nie „nie ma plików”: błąd odczytu rzuca.
+ * Jedna funkcja na tabelę z nazwą tabeli wprost, bo niezmiennik NZ-WSP-08
+ * (`tests/filtr/niezmienniki/strony.test.ts`) sprawdza każde zapytanie po nazwie.
+ */
+
+async function readPeriodInvoices(db: SupabaseClient, order: ArchiveOrderInput): Promise<InvoiceRow[]> {
+  const rows = await readCompletePagesByKey<InvoiceRow>('invoices', ({ afterId, limit, count, head }) => {
+    let query = db
+      .from('invoices')
+      .select(INVOICE_COLUMNS, count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', order.tenantId)
+      .gte('issue_date', order.periodStart)
+      .lte('issue_date', order.periodEnd);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<InvoiceRow>;
+  });
+  return byIssueDate(rows);
+}
+
+async function readPeriodExpenses(db: SupabaseClient, order: ArchiveOrderInput): Promise<ExpenseRow[]> {
+  const rows = await readCompletePagesByKey<ExpenseRow>('expenses', ({ afterId, limit, count, head }) => {
+    let query = db
+      .from('expenses')
+      .select(EXPENSE_COLUMNS, count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', order.tenantId)
+      .gte('issue_date', order.periodStart)
+      .lte('issue_date', order.periodEnd);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<ExpenseRow>;
+  });
+  return byIssueDate(rows);
+}
+
+async function readXmlDocuments(db: SupabaseClient, tenantId: string, ids: string[]): Promise<XmlDocRow[]> {
+  return readAllByIdInList<XmlDocRow>('xml_documents', ids, (values, afterId, limit) => {
+    let query = db.from('xml_documents').select(XML_DOC_COLUMNS).eq('tenant_id', tenantId).in('invoice_id', values);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<XmlDocRow>;
+  });
+}
+
+async function readUpoReceipts(db: SupabaseClient, tenantId: string, ids: string[]): Promise<UpoRow[]> {
+  return readAllByIdInList<UpoRow>('upo_receipts', ids, (values, afterId, limit) => {
+    let query = db.from('upo_receipts').select(UPO_COLUMNS).eq('tenant_id', tenantId).in('invoice_id', values);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<UpoRow>;
+  });
+}
+
+/** Waluty faktur zakupu powiązanych z kosztami: po `id`, bo faktura bywa spoza okresu paczki. */
+async function readKsefCurrencies(db: SupabaseClient, tenantId: string, ids: string[]): Promise<Map<string, string | null>> {
+  const rows = await readAllByIdInList<{ id: string; currency: string | null }>('invoices', ids, (values, afterId, limit) => {
+    let query = db.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', values);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; currency: string | null }>;
+  });
+  return new Map(rows.map((r) => [r.id, r.currency]));
+}
+
+/**
+ * Waluta kwot kosztu w `koszty.csv` (LIM-05): koszt z KSeF według waluty faktury
+ * i kursu NBP, koszt ze zdjęcia jak na listach w aplikacji
+ * (`ocrAmountsAwaitingPln`). Bez potwierdzonej waluty nigdy PLN.
+ */
+function expenseCurrency(exp: ExpenseRow, ksefCurrencies: ReadonlyMap<string, string | null>): string {
+  if (exp.source === 'ksef_inbox' || exp.ksef_invoice_id) {
+    return expenseAmountsCurrency({ ...exp, source: exp.source ?? '' }, ksefCurrencies.get(exp.ksef_invoice_id ?? '')) ?? CURRENCY_UNKNOWN;
   }
-  return rows;
+  return ocrAmountsAwaitingPln(exp.ocr_extracted_data) ?? 'PLN';
 }
 
 /** Brak obiektu w magazynie (S3/MinIO) albo pusta odpowiedź: to brak, a nie awaria. */
@@ -258,6 +369,18 @@ function text(value: unknown): string {
 
 function partyField(party: unknown, field: 'name' | 'nip'): string {
   return party && typeof party === 'object' && !Array.isArray(party) ? text((party as Record<string, unknown>)[field]) : '';
+}
+
+/** Strona faktury, którą wydrukuje renderer PDF: nazwa i adres (`lib/pdf/invoice-renderer.ts`, bloki stron). */
+function isPrintableParty(party: unknown): boolean {
+  if (!party || typeof party !== 'object' || Array.isArray(party)) return false;
+  const p = party as Record<string, unknown>;
+  return text(p.name) !== '' && !!p.address && typeof p.address === 'object' && !Array.isArray(p.address);
+}
+
+/** FZ-032: wydruk PDF tylko faktury z danymi sprzedawcy i nabywcy. */
+function hasPrintableParties(inv: { seller_data: unknown; buyer_data: unknown }): boolean {
+  return isPrintableParty(inv.seller_data) && isPrintableParty(inv.buyer_data);
 }
 
 /** Komórka CSV (separator „;”): cudzysłów przy „;” i „"”, bez formuł arkusza. */
@@ -343,16 +466,16 @@ export async function buildArchivePackage(
   const companyName = text((tenant as { name?: unknown }).name);
 
   const [invoices, expenses] = await Promise.all([
-    readPeriodRows<InvoiceRow>(db, 'invoices', INVOICE_COLUMNS, order),
-    readPeriodRows<ExpenseRow>(db, 'expenses', EXPENSE_COLUMNS, order),
+    readPeriodInvoices(db, order),
+    readPeriodExpenses(db, order),
   ]);
   const listed = invoices.filter((inv) => inv.ksef_status !== 'draft');
   const documents = listed.filter((inv) => !inv.ksef_environment || inv.ksef_environment === environment);
   const otherEnvironment = listed.length - documents.length;
   const ids = documents.map((inv) => inv.id);
   const [xmlDocs, upos] = await Promise.all([
-    readByInvoice<XmlDocRow>(db, 'xml_documents', 'invoice_id, storage_path, sha256_hash', tenantId, ids),
-    readByInvoice<UpoRow>(db, 'upo_receipts', 'invoice_id, status, upo_xml_path, created_at', tenantId, ids),
+    readXmlDocuments(db, tenantId, ids),
+    readUpoReceipts(db, tenantId, ids),
   ]);
   const hashes = new Map(xmlDocs.map((d) => [`${d.invoice_id}|${d.storage_path}`, d.sha256_hash]));
   const uposByInvoice = new Map<string, UpoRow[]>();
@@ -387,6 +510,8 @@ export async function buildArchivePackage(
     const partyNip = (sale ? inv.buyer_nip : inv.seller_nip)?.trim() || partyField(party, 'nip');
     const label = sale ? `Faktura sprzedaży ${number}` : `Faktura zakupu ${number}${partyNip ? ` (NIP ${partyNip})` : ''}`;
     const inKsef = inv.ksef_status === 'accepted' || (!sale && inv.ksef_status === 'received');
+    // D25 b: faktura wystawiona poza KSeF nie ma XML ani UPO z KSeF (i nie będzie ich mieć); jej plikiem jest wydruk FaktWay i oryginał PDF klienta, jeśli go wgrał.
+    const outsideKsef = inv.origin === 'outside_ksef';
     const included: string[] = [];
     let incomplete = false;
 
@@ -396,10 +521,12 @@ export async function buildArchivePackage(
     } else {
       if (sale) salesCount++;
       else purchaseCount++;
-      const base = reserve(folder, `${inv.issue_date}_${sale ? '' : `${safePart(partyNip, 'bez-NIP')}_`}${safePart(number, inv.id.slice(0, 8))}`, ['.xml', '.pdf', '.upo.xml']);
+      const base = reserve(folder, `${inv.issue_date}_${sale ? '' : `${safePart(partyNip, 'bez-NIP')}_`}${safePart(number, inv.id.slice(0, 8))}`, ['.xml', '.pdf', '.upo.xml', '.oryginal.pdf']);
 
       const hash = inv.xml_storage_path ? hashes.get(`${inv.id}|${inv.xml_storage_path}`) : null;
-      if (!inv.xml_storage_path) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_FILE });
+      if (outsideKsef) {
+        // bez XML z KSeF
+      } else if (!inv.xml_storage_path) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_FILE });
       else if (!hash) missing.push({ dokument: label, plik: 'XML z KSeF', powod: XML_NO_HASH });
       else {
         try {
@@ -412,15 +539,41 @@ export async function buildArchivePackage(
         }
       }
 
-      const pdf = await generateInvoicePdf(inv.id, tenantId);
-      if (pdf.success) {
-        add(`${folder}/${base}.pdf`, pdf.pdf);
-        included.push('PDF');
+      // FZ-032: wydruk tylko faktury z danymi sprzedawcy i nabywcy. Faktura zakupu ze
+      // Skrzynki KSeF ma w wierszu same metadane (`inbox-polling` nie zapisuje stron),
+      // a renderer czyta strony wprost, więc dotąd jedna taka faktura kończyła całą
+      // paczkę błędem. Teraz brak PDF idzie do spisu z powodem, a XML z KSeF zostaje.
+      // Inny rzut renderera (np. brak danych płatności) też nie kończy paczki: wydruk
+      // to wizualizacja, a oryginał (XML z KSeF) zostaje.
+      if (!hasPrintableParties(inv)) {
+        missing.push({ dokument: label, plik: 'PDF', powod: PDF_NO_PARTIES });
       } else {
-        missing.push({ dokument: label, plik: 'PDF', powod: pdf.error });
+        let pdf: Awaited<ReturnType<typeof generateInvoicePdf>> | null = null;
+        try {
+          pdf = await generateInvoicePdf(inv.id, tenantId);
+        } catch (error) {
+          console.error('[archiwum] wydruk PDF faktury', inv.id, error instanceof Error ? error.message : error);
+          missing.push({ dokument: label, plik: 'PDF', powod: PDF_FAILED });
+        }
+        if (pdf?.success) {
+          add(`${folder}/${base}.pdf`, pdf.pdf);
+          included.push('PDF');
+        } else if (pdf) {
+          missing.push({ dokument: label, plik: 'PDF', powod: pdf.error });
+        }
       }
 
-      if (sale) {
+      if (outsideKsef && inv.outside_ksef_original_path) {
+        try {
+          add(`${folder}/${base}.oryginal.pdf`, await pobierzOryginalSpozaKsef(tenantId, inv.outside_ksef_original_path));
+          included.push('oryginał PDF');
+        } catch (error) {
+          if (!isMissingObject(error)) throw error;
+          missing.push({ dokument: label, plik: 'oryginał PDF', powod: ORIGINAL_MISSING });
+        }
+      }
+
+      if (sale && !outsideKsef) {
         const upo = (uposByInvoice.get(inv.id) ?? []).find((u) => (u.status === 'downloaded' || u.status === 'archived') && u.upo_xml_path);
         if (!upo?.upo_xml_path) {
           missing.push({ dokument: label, plik: 'UPO', powod: inv.origin === 'ksef_import' ? UPO_FOREIGN : UPO_NOT_YET });
@@ -434,7 +587,7 @@ export async function buildArchivePackage(
           }
         }
       }
-      incomplete = included.length < (sale ? 3 : 2);
+      incomplete = included.length < (outsideKsef ? 1 : sale ? 3 : 2);
     }
 
     invoiceRows.push([
@@ -450,11 +603,12 @@ export async function buildArchivePackage(
       amount(inv.vat_total),
       amount(inv.gross_total),
       cell(inv.currency ?? ''),
-      cell(STATUS_LABELS[inv.ksef_status ?? ''] ?? 'nieznany'),
+      cell(outsideKsef ? 'wystawiona poza KSeF' : (STATUS_LABELS[inv.ksef_status ?? ''] ?? 'nieznany')),
       cell(`${included.join(', ') || 'brak'}${incomplete ? ' (braki w CO-JEST-W-PACZCE.txt)' : ''}`),
     ]);
   }
 
+  const ksefCurrencies = await readKsefCurrencies(db, tenantId, expenses.flatMap((exp) => (exp.ksef_invoice_id ? [exp.ksef_invoice_id] : [])));
   const expenseRows: string[][] = [];
   let photoCount = 0;
   for (const exp of expenses) {
@@ -489,6 +643,7 @@ export async function buildArchivePackage(
       amount(exp.net_amount),
       amount(exp.vat_amount),
       amount(exp.gross_amount),
+      cell(expenseCurrency(exp, ksefCurrencies)),
       cell(where),
     ]);
   }
@@ -497,6 +652,8 @@ export async function buildArchivePackage(
   const jpk = audit ? await buildJpkFa(db, order, nip) : null;
   if (jpk?.file) add(jpk.file.filename, jpk.file.content);
   if (jpk?.missing) missing.push(jpk.missing);
+  const ksiegi = audit && (await ksiegiDoPobrania(db, order));
+  if (ksiegi) missing.push(KSIEGI_MISSING);
   const filesCount = files.length;
 
   const lines: string[] = [
@@ -512,14 +669,15 @@ export async function buildArchivePackage(
     `- faktury-zakupu: faktury zakupu (${purchaseCount}), każda jako plik XML z KSeF i wydruk PDF`,
     `- koszty: zdjęcia i pliki dokumentów kosztowych (${photoCount})`,
     '- faktury.csv: lista faktur (numer, numer KSeF, daty, kontrahent, kwoty, status, pliki w paczce)',
-    '- koszty.csv: lista kosztów z plikiem dokumentu',
+    '- koszty.csv: lista kosztów (kwoty z walutą, plik dokumentu)',
     ...(jpk?.file ? [`- ${jpk.file.filename}: JPK_FA za okres`] : []),
     `Plików dokumentów w paczce: ${filesCount}.`,
     '',
     'Oryginałem faktury z KSeF jest plik XML. PDF to wydruk z danych zapisanych w FaktWay.',
     'Szkice faktur nie wchodzą do paczki.',
+    ...(expenses.length > 0 ? [EXPENSES_CURRENCY_NOTE] : []),
     ...(otherEnvironment > 0 ? [`Faktury z innego środowiska KSeF nie wchodzą do paczki (pominięte: ${otherEnvironment}).`] : []),
-    ...(jpk ? ['', 'Pliki JPK', jpk.note, JPK_LATER] : []),
+    ...(jpk ? ['', 'Pliki JPK', jpk.note, ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
     '',
     ...(missing.length === 0
       ? ['Braki: nie ma. Każdy dokument z okresu ma swoje pliki.']
@@ -537,7 +695,7 @@ export async function buildArchivePackage(
     },
     {
       filename: 'koszty.csv',
-      content: csv(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Plik w paczce'], expenseRows),
+      content: csv(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Plik w paczce'], expenseRows),
     },
     { filename: 'CO-JEST-W-PACZCE.txt', content: Buffer.from(`${lines.map(plainText).join('\r\n')}\r\n`, 'utf8') },
   ]);

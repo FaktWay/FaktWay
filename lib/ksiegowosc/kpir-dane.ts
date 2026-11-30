@@ -4,7 +4,8 @@
  * - faktury sprzedaży jak ewidencja przychodów (`czytajFakturyRoku`, K3);
  * - koszty jak KPiR w aplikacji (`lib/reports/kpir-data.ts`): uznane za
  *   koszt (`is_deductible`), pełne strony, filtr środowiska KSeF, a koszt
- *   z KSeF w walucie obcej bez przeglądu zatrzymuje księgę (C-11);
+ *   z KSeF w walucie obcej bez przeglądu zatrzymuje księgę (C-11), tak jak
+ *   koszt ze zdjęcia w walucie bez potwierdzonych złotych (FZ-042);
  * - wpisy ręczne z kolumną KPiR (00171) i wersje profilu (chyba że poda je
  *   wołający, który już je przeczytał);
  * - zapłacone składki społeczne z `tax_settlements` (K7.3, D21): Fundusz Pracy
@@ -18,10 +19,13 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { attachKsefNumbers, type ExportExpense } from '@/lib/exports/data-fetcher';
 import { assertKsefExpensesReadyForPln, KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { zdublowanyDokument, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
+import { assertOcrExpensesReadyForPln, KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, type OpcjeOdczytu } from '@/lib/ksiegowosc/ewidencja-dane';
-import { zaplatyFunduszuPracy, zbudujKpir, type KosztKpir, type Kpir, type WpisKpir, type ZaplaconeSkladki } from '@/lib/ksiegowosc/kpir';
+import { zaplatyFunduszuPracy, zbudujKpir, zmianyPodzialu, type KosztKpir, type Kpir, type WpisKpir, type ZaplaconeSkladki } from '@/lib/ksiegowosc/kpir';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajSpisy, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { czytajWpisyKpir, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
@@ -65,41 +69,14 @@ function identyfikator(nip: string | null): { kraj: string | null; identyfikator
 }
 
 /**
- * Klucz dokumentu kosztu: NIP sprzedawcy (10 cyfr, bez kresek) i numer bez
- * spacji, wielkimi literami. Numer faktury jest jednoznaczny u wystawcy
- * (art. 106e ust. 1 pkt 2 ustawy o VAT). Bez NIP-u albo numeru: brak klucza.
+ * Brak KPiR przy zdublowanym dokumencie kosztu: numer, data i źródła (gdy są),
+ * sprzedawca i co dalej (bez trybu rozkazującego, D8).
  */
-function kluczDokumentu(w: { seller_nip: string | null; document_number: string | null }): string | null {
-  const nip = (w.seller_nip ?? '').replace(/\D/g, '');
-  const numer = (w.document_number ?? '').replace(/\s+/g, '').toUpperCase();
-  return nip.length === 10 && numer ? `${nip}|${numer}` : null;
-}
-
-interface DubelKosztu {
-  numer: string;
-  sprzedawca: string;
-  ile: number;
-}
-
-/** Pierwszy dokument, który jest wśród kosztów więcej niż raz (F11-C1), np. zdjęcie i ta sama faktura ze Skrzynki. */
-function zdublowanyDokument(wiersze: readonly WierszKosztu[]): DubelKosztu | null {
-  const grupy = new Map<string, WierszKosztu[]>();
-  for (const w of wiersze) {
-    const klucz = kluczDokumentu(w);
-    if (klucz) grupy.set(klucz, [...(grupy.get(klucz) ?? []), w]);
-  }
-  for (const grupa of grupy.values()) {
-    if (grupa.length > 1) {
-      return { numer: (grupa[0].document_number ?? '').trim(), sprzedawca: grupa[0].seller_name?.trim() || 'sprzedawcy bez nazwy', ile: grupa.length };
-    }
-  }
-  return null;
-}
-
-/** Brak KPiR przy zdublowanym dokumencie kosztu: numer, sprzedawca i co dalej (bez trybu rozkazującego, D8). */
-export function komunikatDublaKosztu(d: DubelKosztu): string {
+export function komunikatDublaKosztu(d: Pick<ZdublowanyDokument, 'numer' | 'sprzedawca' | 'ile' | 'data' | 'zrodla'>): string {
+  const data = d.data ? ` z ${formatIsoDatePl(d.data)}` : '';
+  const zrodla = d.zrodla && d.zrodla.length > 0 ? d.zrodla.join(' i ') : 'np. zdjęcie i ta sama faktura ze Skrzynki KSeF';
   return (
-    `Dokument ${d.numer} od ${d.sprzedawca} jest w kosztach ${d.ile} razy (np. zdjęcie i ta sama faktura ze Skrzynki KSeF), więc KPiR teraz nie liczymy, żeby nie wpisać kosztu podwójnie. ` +
+    `Dokument ${d.numer}${data} od ${d.sprzedawca} jest w kosztach ${d.ile} razy (${zrodla}), więc KPiR teraz nie liczymy, żeby nie wpisać kosztu podwójnie. ` +
     'Do KPiR wchodzi jeden koszt tego dokumentu, a przy pozostałych w Kosztach wyłącza się „Uwzględnij w KPiR”. Dokument celowo podzielony na kilka kosztów sprawdzimy po zgłoszeniu w Pomocy.'
   );
 }
@@ -137,7 +114,15 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number): Pr
     if (e instanceof KsefExpenseCurrencyNotSupportedError) return { komunikat: KOMUNIKAT_WALUTA_KOSZTU };
     throw e;
   }
-  // F11-C1: KPiR ma jeden wiersz na dowód; ten sam dokument dwa razy to podwójny koszt.
+  // FZ-042: kwot w walucie bez potwierdzonych złotych nie wpisujemy do księgi jako złotych.
+  try {
+    assertOcrExpensesReadyForPln(widoczne);
+  } catch (e) {
+    if (e instanceof KosztBezPotwierdzonychZlotychError) return { komunikat: e.message };
+    throw e;
+  }
+  // F11-C1: KPiR ma jeden wiersz na dowód; ten sam dokument dwa razy to podwójny koszt
+  // (np. zdjęcie i ta sama faktura ze Skrzynki). Klucz wspólny z eksportem (FZ-022).
   const dubel = zdublowanyDokument(widoczne);
   if (dubel) return { komunikat: komunikatDublaKosztu(dubel) };
 
@@ -237,7 +222,13 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
   const [k, wpisy, wersje, skladki, spisy] = odczyt.r;
   if (!Array.isArray(k)) return { ok: false, komunikat: k.komunikat };
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
-  return { ok: true, kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k, wpisy, zaplatyFp, wersje, kursy: faktury.kursy }), wpisy, wersje, spisy };
+  return {
+    ok: true,
+    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), wersje, kursy: faktury.kursy }),
+    wpisy,
+    wersje,
+    spisy,
+  };
 }
 
 /**

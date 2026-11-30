@@ -10,6 +10,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/ca
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { AccountantExpenseRow } from '@/lib/accountant/load-accountant-expenses';
 import type { PortalPage } from '@/lib/accountant/portal-access';
+import { ACCEPTANCE_LIST_LABELS, PORTAL_ACCEPTANCE_UNAVAILABLE_LABEL } from '@/lib/expenses/acceptance-list';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt, formatPlMoney } from '@/lib/format/pl';
@@ -64,6 +65,11 @@ const kpirLabel = (column: string | null) => (column ? kpirShortLabel(column) : 
 function ReviewBadge({ row }: { row: AccountantExpenseRow }) {
   const status = reviewStatus(row);
   return <Badge className={cn('font-normal', REVIEW_STYLES[status])}>{REVIEW_LABELS[status]}</Badge>;
+}
+
+/** Stan akceptacji księgowej (krok 6.2, część 5b): sama nazwa stanu, bez powodu „Do poprawy”. */
+function acceptanceLabel(row: AccountantExpenseRow): string {
+  return row.acceptance ? ACCEPTANCE_LIST_LABELS[row.acceptance] : PORTAL_ACCEPTANCE_UNAVAILABLE_LABEL;
 }
 
 /**
@@ -140,6 +146,7 @@ function ExpenseTableRow({ row, canDownload, token }: { row: AccountantExpenseRo
       <TableCell>
         <ReviewBadge row={row} />
       </TableCell>
+      <TableCell className="text-muted-foreground">{acceptanceLabel(row)}</TableCell>
       <TableCell className="pr-4">
         <FileLinks row={row} canDownload={canDownload} token={token} />
       </TableCell>
@@ -185,6 +192,7 @@ export function AccountantExpenseList({ rows, page, canDownload, token, month, f
               <TableHead className="text-muted-foreground text-right">Brutto</TableHead>
               <TableHead className="text-muted-foreground">Kolumna KPiR</TableHead>
               <TableHead className="text-muted-foreground">Status</TableHead>
+              <TableHead className="text-muted-foreground">Akceptacja</TableHead>
               <TableHead className="text-muted-foreground pr-4">Plik</TableHead>
             </TableRow>
           </TableHeader>
@@ -220,6 +228,7 @@ export function AccountantExpenseList({ rows, page, canDownload, token, month, f
               <p className="text-muted-foreground text-xs tabular-nums">
                 {`${details} · KPiR: ${kpirLabel(row.kpir_column)}`}
               </p>
+              <p className="text-muted-foreground text-xs">{`Akceptacja: ${acceptanceLabel(row)}`}</p>
               <div className="flex items-center justify-between gap-3">
                 <ReviewBadge row={row} />
                 <FileLinks row={row} canDownload={canDownload} token={token} />

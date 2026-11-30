@@ -1,6 +1,8 @@
 import { KsefPurchaseCurrencyError } from '@/lib/dashboard/costs';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 
 /**
  * Treść wyjątku dla klienta: Pulpit, lista faktur i kontrahenci na stronie
@@ -26,7 +28,11 @@ export function customerErrorDetail(error: unknown): string | null {
     error instanceof OutgoingInvoiceCurrencyNotSupportedError ||
     error instanceof KsefExpenseCurrencyNotSupportedError ||
     // E10: faktura zakupu z KSeF w walucie obcej bez wydatku — komunikat z numerem dokumentu.
-    error instanceof KsefPurchaseCurrencyError
+    error instanceof KsefPurchaseCurrencyError ||
+    // FZ-042: koszt w walucie bez potwierdzonych złotych — komunikat z numerem dokumentu i wyjściem.
+    error instanceof KosztBezPotwierdzonychZlotychError ||
+    // FZ-022: ten sam dokument kosztu dwa razy — komunikat z numerem dokumentu i wyjściem.
+    error instanceof ZdublowanyKosztError
   ) {
     return error.message;
   }

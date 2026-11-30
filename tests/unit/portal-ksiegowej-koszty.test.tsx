@@ -193,8 +193,8 @@ describe('portal księgowej: lista kosztów (dane)', () => {
 });
 
 describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w walucie obcej)', () => {
-  const ksef = { source: 'ksef_inbox', ksef_invoice_id: 'inv-1', issue_date: '2026-10-05', is_deductible: false, ocr_extracted_data: null };
-  const ocr = { source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-10-05', is_deductible: true, ocr_extracted_data: null };
+  const ksef = { source: 'ksef_inbox', ksef_invoice_id: 'inv-1', issue_date: '2026-10-05', ocr_extracted_data: null };
+  const ocr = { source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-10-05', ocr_extracted_data: null };
 
   it('koszt z KSeF: waluta faktury; w walucie obcej złote tylko ze śladem kursu NBP; brak waluty to „nie wiadomo”', () => {
     expect(expenseAmountsCurrency(ksef, 'PLN')).toBe('PLN');
@@ -205,11 +205,11 @@ describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w wa
     expect(expenseAmountsCurrency({ ...ksef, ksef_invoice_id: null }, null)).toBeNull();
   });
 
-  it('koszt ze zdjęcia: kwoty w walucie dokumentu, dopóki nie ma kursu i koszt jest poza KPiR', () => {
+  it('koszt ze zdjęcia: kwoty w walucie dokumentu, dopóki nie ma kursu ani potwierdzenia złotych', () => {
     expect(expenseAmountsCurrency(ocr, null)).toBe('PLN');
     expect(expenseAmountsCurrency({ ...ocr, ocr_extracted_data: { currency: 'PLN' } }, null)).toBe('PLN');
-    expect(expenseAmountsCurrency({ ...ocr, is_deductible: false, ocr_extracted_data: { currency: 'USD' } }, null)).toBe('USD');
-    expect(expenseAmountsCurrency({ ...ocr, is_deductible: false, ocr_extracted_data: { currency: 'USD', fx: { mid: 3.9 } } }, null)).toBe('PLN');
+    expect(expenseAmountsCurrency({ ...ocr, ocr_extracted_data: { currency: 'USD' } }, null)).toBe('USD');
+    expect(expenseAmountsCurrency({ ...ocr, ocr_extracted_data: { currency: 'USD', fx: { mid: 3.9 } } }, null)).toBe('PLN');
   });
 
   it('ładowarka bierze walutę z faktury KSeF tej firmy i nie przekazuje śladu odczytu do widoku', async () => {
@@ -227,8 +227,8 @@ describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w wa
     const html = renderToStaticMarkup(
       <AccountantExpenseList
         rows={[
-          { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml', amount_currency: 'EUR' },
-          { ...PHOTO_COST, id: 'e9', net_amount: 55.5, ksef_number: null, file_kind: null, amount_currency: null },
+          { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml', amount_currency: 'EUR', acceptance: 'awaiting' as const },
+          { ...PHOTO_COST, id: 'e9', net_amount: 55.5, ksef_number: null, file_kind: null, amount_currency: null, acceptance: null },
         ]}
         page={{ page: 1, pages: 1, total: 2, pageSize: 50 }}
         canDownload={false}
@@ -246,9 +246,9 @@ describe('portal księgowej: waluta kwot kosztu (bez „zł” przy kwotach w wa
 
 describe('portal księgowej: lista kosztów (widok)', () => {
   const rows = [
-    { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml' as const, amount_currency: 'PLN' },
-    { ...PHOTO_COST, ksef_number: null, file_kind: 'photo' as const, amount_currency: 'PLN' },
-    { ...NO_FILE_COST, ksef_number: null, file_kind: null, amount_currency: 'PLN' },
+    { ...KSEF_COST, ksef_number: LINKED_INVOICE.ksef_number, file_kind: 'xml' as const, amount_currency: 'PLN', acceptance: 'awaiting' as const },
+    { ...PHOTO_COST, ksef_number: null, file_kind: 'photo' as const, amount_currency: 'PLN', acceptance: 'awaiting' as const },
+    { ...NO_FILE_COST, ksef_number: null, file_kind: null, amount_currency: 'PLN', acceptance: 'awaiting' as const },
   ];
   const page = { page: 1, pages: 1, total: 3, pageSize: 50 };
   const render = (canDownload: boolean) =>
