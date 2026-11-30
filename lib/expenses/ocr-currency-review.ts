@@ -57,21 +57,50 @@ export function ocrAmountsAwaitingPln(raw: Json | null | undefined): string | nu
   return currency;
 }
 
+/**
+ * Klient potwierdził już, że kwoty kosztu OCR w walucie obcej są w złotych
+ * (`withPlnConfirmation`). Żądanie, które niesie pole potwierdzenia jeszcze raz
+ * (tak albo nie), przyszło z ekranu otwartego przed tamtym zapisem: formularz
+ * strony i telefonu wysyła je tylko przy kwotach w walucie
+ * (`lib/expenses/review.ts`).
+ */
+export function ocrPlnConfirmed(raw: Json | null | undefined): boolean {
+  if (!ocrForeignCurrency(raw)) return false;
+  return asObject(asObject(raw)![PLN_CONFIRMATION_KEY]) !== null;
+}
+
 /** Kwota brutto z dokumentu (w jego walucie), jeśli ślad ją ma. */
 export function ocrDocumentGross(raw: Json | null | undefined): number | null {
   const gross = asObject(raw)?.gross_amount;
   return typeof gross === 'number' && Number.isFinite(gross) ? gross : null;
 }
 
+/**
+ * Kategoria kosztu sprzed przeliczenia od złotych (`lib/expenses/review.ts`).
+ * Gdy automat zmienia kategorię w zapisie klienta, ślad potwierdzenia ją
+ * zachowuje: kolumna KPiR kosztu zmieniła się bez wyboru klienta.
+ */
+export type PlnConfirmationCategoryBefore = {
+  kpir_column: string | null;
+  category_label: string | null;
+  categorization_method: string | null;
+  categorization_confidence: number | null;
+};
+
 /** Ślad z potwierdzeniem, że kwoty są w złotych; oryginalny odczyt bez zmian. */
 export function withPlnConfirmation(
   raw: Json | null | undefined,
   confirmedBy: string,
   confirmedAt: string,
+  categoryBefore?: PlnConfirmationCategoryBefore,
 ): Json {
   return {
     ...(asObject(raw) ?? {}),
-    [PLN_CONFIRMATION_KEY]: { confirmed_by: confirmedBy, confirmed_at: confirmedAt },
+    [PLN_CONFIRMATION_KEY]: {
+      confirmed_by: confirmedBy,
+      confirmed_at: confirmedAt,
+      ...(categoryBefore ? { category_before: { ...categoryBefore } } : {}),
+    },
   };
 }
 

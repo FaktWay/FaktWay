@@ -199,7 +199,18 @@ vi.mock('@/lib/supabase/admin', () => ({
         select: (cols?: string) => { selected = cols ?? ''; return q; },
         eq: (column: string, value: unknown) => { filters.push([column, value]); return q; },
         is: (column: string, value: unknown) => { filters.push([`is:${column}`, value]); return q; },
-        limit: () => q,
+        neq: () => q,
+        gte: () => q,
+        lte: () => q,
+        order: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        // Krok 1.3 (00175): paragony z NIP do faktury to lista kosztów, tu pusta.
+        limit: () =>
+          table === 'memberships'
+            ? Promise.resolve({ data: [{ user_id: 'u-1' }], error: null })
+            : table === 'expenses'
+              ? Promise.resolve({ data: [], error: null })
+              : q,
         insert: (row: Row) => { inserted = true; db.inserts.push({ table, row }); return q; },
         update: (p: Row) => { patch = p; return q; },
         single: async () => {
@@ -231,7 +242,6 @@ vi.mock('@/lib/supabase/admin', () => ({
               error: null,
             };
           }
-          if (table === 'memberships') return { data: { user_id: 'u-1' }, error: null };
           return { data: null, error: null };
         },
         then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => {
