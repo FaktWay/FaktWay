@@ -1,5 +1,6 @@
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
-import { documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
+import { ocrAmountsAwaitingPln } from '@/lib/expenses/ocr-currency-review';
+import { HOME_CURRENCY } from '@/lib/ocr/currency';
 import type { Json } from '@/types/database';
 
 /**
@@ -14,20 +15,16 @@ import type { Json } from '@/types/database';
  * kod waluty faktury to `null`.
  *
  * Koszt ze zdjęcia: bez kursu NBP odczyt zapisuje kwoty w walucie dokumentu
- * i wyłącza koszt z KPiR (`process-ocr`, `costInPln`). Złote są więc przy
- * walucie PLN, przy śladzie kursu (`fx`) albo gdy koszt liczy się do KPiR
- * (włączyć go mógł tylko człowiek po poprawie kwot).
+ * (`process-ocr`, `costInPln`). Reguła jak na listach w aplikacji
+ * (`ocrAmountsAwaitingPln`): złote przy walucie PLN, przy śladzie kursu (`fx`)
+ * albo po potwierdzeniu klienta (`pln_confirmation`), także gdy koszt jest
+ * poza KPiR. Samo włączenie do KPiR nie dowodzi, że kwoty są w złotych.
  */
 export interface ExpenseAmountsFields {
   source: string;
   ksef_invoice_id: string | null;
   issue_date: string;
-  is_deductible: boolean | null | undefined;
   ocr_extracted_data: Json | null | undefined;
-}
-
-function objectOf(value: Json | null | undefined): Record<string, Json | undefined> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 export function expenseAmountsCurrency(
@@ -44,9 +41,5 @@ export function expenseAmountsCurrency(
       : currency;
   }
 
-  const trail = objectOf(expense.ocr_extracted_data);
-  const rawCurrency = trail?.currency;
-  const currency = documentCurrency({ currency: typeof rawCurrency === 'string' ? rawCurrency : null });
-  if (currency === HOME_CURRENCY || trail?.fx || expense.is_deductible === true) return HOME_CURRENCY;
-  return currency;
+  return ocrAmountsAwaitingPln(expense.ocr_extracted_data) ?? HOME_CURRENCY;
 }
