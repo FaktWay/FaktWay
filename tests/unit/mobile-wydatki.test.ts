@@ -12,7 +12,15 @@
  *    zmieniają się po drodze (grosze i z powrotem), więc odliczenie VAT nie
  *    liczy się od nowa.
  * 4. Czekanie na odczyt: stan nieznany (sieć, 503) nie kończy czekania.
+ * 5. Uwaga po zapisie: „poza KPiR, kwoty w walucie” tylko wtedy, gdy kwoty
+ *    zostały w walucie, nie przy koszcie do opisania po potwierdzeniu złotych.
+ * 6. Ekran otwarty przed potwierdzeniem złotych: zapis niesie walutę z chwili
+ *    otwarcia (jak pola formularza), więc serwer go rozpozna i odmówi (409),
+ *    a po odmowie albo bez odpowiedzi lista wydatków wczytuje się od nowa.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { zmianyWydatkuSchema } from '../../lib/api/mobile/schematy';
@@ -23,8 +31,10 @@ import {
   czekaNaZlote,
   czekajNaOdczyt,
   formularzZKosztu,
+  odswiezPoBledzieZatwierdzenia,
   sprawdzFormularz,
   stanOdczytuZOdpowiedzi,
+  uwagaPoZapisie,
   zmianyWydatku,
   type StanOdczytuTelefonu,
 } from '../../mobile/src/lib/wydatek/zatwierdzenie';
@@ -191,6 +201,78 @@ describe('treść zatwierdzenia', () => {
     expect(sprawdzFormularz({ ...f, brutto: 0 })?.pole).toBe('brutto');
     expect(sprawdzFormularz({ ...f, netto: Number.NaN })?.pole).toBe('netto');
     expect(sprawdzFormularz({ ...f, data: '' })?.pole).toBe('data');
+  });
+});
+
+describe('uwaga po zapisie kosztu', () => {
+  const f = formularzZKosztu(wydatekZBazy({ ...WIERSZ, slad_waluta: 'EUR' }));
+
+  it('koszt opisany: bez uwagi', () => {
+    expect(uwagaPoZapisie(true, null, f)).toBeNull();
+    expect(uwagaPoZapisie(true, 'EUR', { ...f, zlotePotwierdzone: true })).toBeNull();
+  });
+
+  it('zapis bez potwierdzenia złotych: uwaga, że kwoty są w walucie dokumentu', () => {
+    expect(uwagaPoZapisie(false, 'EUR', f)).toContain('kwoty są w walucie dokumentu');
+    // Telefon miał koszt za złotówkowy, a serwer widział walutę: zapis poza KPiR.
+    expect(uwagaPoZapisie(false, null, f)).toContain('kwoty są w walucie dokumentu');
+  });
+
+  it('złote potwierdzone, a koszt zostaje do opisania (kategoria policzona od złotych): bez uwagi o walucie', () => {
+    // Serwer (`lib/expenses/review.ts`) włączył koszt do KPiR w złotych i zmienił
+    // kategorię od automatu; uwaga „poza KPiR, kwoty w walucie” byłaby nieprawdą.
+    expect(uwagaPoZapisie(false, 'EUR', { ...f, zlotePotwierdzone: true })).toBeNull();
+  });
+});
+
+describe('ekran otwarty przed potwierdzeniem złotych', () => {
+  it.each([
+    ['409: koszt zapisał się już inaczej (np. złote z drugiego ekranu)', { rodzaj: 'odmowa', status: 409 }, true],
+    ['bez odpowiedzi (sieć, limit 15 s): zapis mógł dojść', { rodzaj: 'polaczenie', status: 0 }, true],
+    ['500: wyjątek mógł paść po zapisie', { rodzaj: 'serwer', status: 500 }, true],
+    ['503 po zapisie (odczyt po zapisie nieudany)', { rodzaj: 'ponow', status: 503 }, true],
+    ['504 z bramki przed aplikacją', { rodzaj: 'ponow', status: 504 }, true],
+    ['422: zasada zapisu, bez zapisu', { rodzaj: 'odmowa', status: 422 }, false],
+    ['404: kosztu nie ma, bez zapisu', { rodzaj: 'odmowa', status: 404 }, false],
+    ['400: treść spoza kontraktu, bez zapisu', { rodzaj: 'serwer', status: 400 }, false],
+    ['429: limit zapytań, bez zapisu', { rodzaj: 'ponow', status: 429 }, false],
+    ['401: sesja (reaguje `bladZapisu`)', { rodzaj: 'sesja', status: 401 }, false],
+    ['403: kod 2FA (reaguje `bladZapisu`)', { rodzaj: 'kod', status: 403 }, false],
+  ] as const)('lista od nowa po nieudanym zapisie: %s', (_nazwa, blad, odswiez) => {
+    expect(odswiezPoBledzieZatwierdzenia(blad)).toBe(odswiez);
+  });
+
+  // Ekran i stan są w osobnym workspace (React Native), więc test czyta ich
+  // źródło, jak `mobile-wybor-rodzaju-stopka.test.ts`.
+  const MOBILE = join(__dirname, '../../mobile/src');
+  const EKRAN = readFileSync(join(MOBILE, 'app/(zakladki)/koszty/[id].tsx'), 'utf8');
+  const STAN = readFileSync(join(MOBILE, 'stan/dane.tsx'), 'utf8');
+
+  /** Ciało `zatwierdzKoszt` w stanie konta: od nazwy do zamknięcia właściwości. */
+  function zatwierdzKosztWStanie(): string {
+    const start = STAN.indexOf('zatwierdzKoszt: async (');
+    expect(start, 'zatwierdzKoszt w mobile/src/stan/dane.tsx').toBeGreaterThan(-1);
+    const koniec = STAN.indexOf('\n    },', start);
+    expect(koniec).toBeGreaterThan(start);
+    return STAN.slice(start, koniec);
+  }
+
+  it('ekran: waluta kwot z chwili otwarcia, jak pola formularza, i ta sama idzie do zapisu', () => {
+    // Lista odświeżona w tle (po zapisie z drugiej karty albo po odmowie) zmienia
+    // `k`, ale nie pola. Waluta liczona od `k` przy każdym rysowaniu znikała wtedy
+    // z treści, a pola z kwotami w AED szły na serwer jako złote.
+    expect(EKRAN).toMatch(/const \[waluta\] = useState\(\(\) => czekaNaZlote\(k\)\);/);
+    expect(EKRAN).not.toMatch(/const waluta = czekaNaZlote\(k\)/);
+    expect(EKRAN).toContain('zatwierdzKoszt(k, f, firmaWydatku, waluta)');
+  });
+
+  it('stan: treść i uwaga z waluty ekranu, nie z listy; po odmowie 409 i bez odpowiedzi lista od nowa', () => {
+    const cialo = zatwierdzKosztWStanie();
+    expect(cialo).toMatch(/^zatwierdzKoszt: async \(k, f, firmaEkranu, waluta\) =>/);
+    expect(cialo).not.toContain('czekaNaZlote(');
+    expect(cialo).toContain('zmianyWydatku(f, waluta)');
+    expect(cialo).toContain('uwagaPoZapisie(opisany, waluta, f)');
+    expect(cialo).toMatch(/if \(odswiezPoBledzieZatwierdzenia\(w\.blad\)\) void odswiezWydatki\(\);\s*return bladZapisu\(w\.blad\);/);
   });
 });
 

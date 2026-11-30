@@ -139,7 +139,7 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   // same pobrania mają własny budżet i ustępują skrzynce i wysyłce. 96 przebiegów na dobę.
   { queue: 'cron.ksef-history-sync', cron: '11,26,41,56 * * * *', tz: TZ },
   // Cykl życia faktury (PR 4b): co 15 min — I1 (queued bez zlecenia),
-  // automatyczne ponowienia klasy transient (co godzinę, 24 h), wznowienie
+  // automatyczne ponowienia klasy transient (co godzinę, do terminu przesłania), wznowienie
   // po hamulcu. 96 lekkich przebiegów na dobę.
   { queue: 'cron.ksef-lifecycle-reconcile', cron: '3,18,33,48 * * * *', tz: TZ },
   // Raport dzienny cyklu życia dla operatora — 07:30, po pulsie FLO.
