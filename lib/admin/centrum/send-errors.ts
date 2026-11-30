@@ -212,7 +212,8 @@ export function recoveryState(
     case 'rejected':
       return 'open';
     case 'sending': {
-      // Nikt jej nie rozstrzygnie sam: onExhausted padł albo pg-boss wyczerpał retryLimit — operator.
+      // onExhausted padł albo pg-boss wyczerpał retryLimit: cron cyklu życia zdejmie ją do
+      // failed RESULT_UNCERTAIN (G1-LIMIT); dłużej widoczna = cron nie działa albo zlecenie żyje.
       const at = submittedAt ? Date.parse(submittedAt) : NaN;
       return !Number.isFinite(at) || now.getTime() - at > STUCK_SENDING_AFTER_MS ? 'stuck' : 'in_progress';
     }

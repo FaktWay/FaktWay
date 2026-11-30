@@ -264,8 +264,14 @@ przyciski wyłączone („tylko failed”).
 
 | Inwariant | Stan | Kiedy | Kto sprząta |
 |---|---|---|---|
-| I2 | `sending` | przejęta ponad 30 min temu (dzierżawa 15 min + 15 min) albo bez znacznika przejęcia | **nikt automatycznie** — strażnik tylko alarmuje; RPC operatora przyjmują wyłącznie `failed`/`rejected` |
+| I2 | `sending` | przejęta ponad 30 min temu (dzierżawa 15 min + 15 min) albo bez znacznika przejęcia | cron cyklu życia co 15 min, gdy nie ma żywego zlecenia (`failed RESULT_UNCERTAIN`, G1-LIMIT); skrypt — gdy cron nie działa |
 | I1 | `queued` | ponad 15 min bez zlecenia w pg-boss | cron cyklu życia co 15 min (szkic albo `ENQUEUE_LOST`); skrypt — gdy cron nie działa |
+
+Cron (G1-LIMIT) robi przy I2 to co skrypt poniżej: `failed RESULT_UNCERTAIN`,
+przejęcie zdjęte, audyt `invoice.send_lease_released`
+(`metadata.source = cron.ksef-lifecycle-reconcile`), zbiorczy Sentry
+(`i2ReleasedIds`). Niczego nie wysyła, działa także przy włączonym wyłączniku
+wysyłek. Dalej jak w „I2” niżej: `/admin/ksef/<id>`.
 
 Przyczyny I2: worker przerwany w trakcie wysyłki (wdrożenie, OOM), a zlecenie
 w pg-boss nie wróciło; nieudany zapis wyniku. Dopóki w pg-boss żyje zlecenie

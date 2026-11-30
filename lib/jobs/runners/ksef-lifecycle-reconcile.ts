@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import * as Sentry from '@sentry/nextjs';
 
+import { logAuditSystem } from '@/lib/audit/log-system';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import {
   buildKsefRequeueEvent,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/invoices/ksef-requeue-event';
 import { isOpenCorrectionConflict, ksefSendTransactionStep } from '@/lib/invoices/ksef-send-step';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
+import { findWaitingJobsByDataField } from '@/lib/jobs/pending-jobs';
 import type { JobContext } from '@/lib/jobs/registry';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { sendableSpecialKinds } from '@/lib/ksef/kind-holds';
@@ -27,6 +29,11 @@ import { createAdminClient } from '@/lib/supabase/admin';
  *   I1  `queued` ponad 15 min bez zlecenia w pg-boss → `release_ksef_enqueue`
  *       (powrót do szkicu, gdy nie ma dowodu kontaktu z KSeF); gdy dowód jest,
  *       `failed ENQUEUE_LOST` (klasa reconcile — operator).
+ *   I2  (G1-LIMIT) `sending` ponad 30 min bez żywego zadania w pg-boss
+ *       (trzecie przerwanie joba kończy go jako `failed` bez `onExhausted`,
+ *       tak samo wyjątek w samym `onExhausted`) → `failed RESULT_UNCERTAIN`,
+ *       jak `scripts/ops/zwolnij-utknieta-wysylke.sh`. Cron niczego tu nie
+ *       wysyła: dalej I5 (otwarty wpis) albo operator.
  *   I6  `failed` z kodem klasy transient z listy `AUTO_REQUEUE_CODES` (lustro
  *       `auto_requeue`: awaria KSeF, limit, sesja, nasza baza) →
  *       `requeue_ksef_send` nie częściej niż co godzinę, aż do terminu
@@ -66,9 +73,9 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * kolejkowanie z akcji klienta), z aktorem NULL — po tym cron rozpoznaje
  * swoje uzgodnienia w `audit_logs` i liczy je do limitu I5. Przy włączonym
  * hamulcu (albo gdy nie da się go odczytać) cron niczego nie ponawia;
- * I1 obsługuje zawsze, bo to porządkowanie, nie wysyłka.
+ * I1 i I2 obsługuje zawsze, bo to porządkowanie, nie wysyłka.
  *
- * Pozostałe naruszenia (I2–I4, I9 oraz I5 przy fakturze w innym stanie)
+ * Pozostałe naruszenia (I3, I4, I9 oraz I5 przy fakturze w innym stanie)
  * alarmuje monitor alarmów (`checkKsefLifecycleViolations`) — tam nie ma
  * bezpiecznej akcji automatu; cron I5 w innym stanie tylko liczy i loguje
  * (`i5Other`).
@@ -114,6 +121,10 @@ export const LIFECYCLE_SENTRY_IDS_MAX = 20;
 /** Stany, z których `requeue_ksef_send` przyjmuje tryb uzgodnienia (00131). */
 const RECONCILABLE_STATUSES: readonly string[] = ['failed', 'rejected'];
 
+/** I2: ten sam próg co strażnik (dzierżawa 15 min + 15 min). */
+export const LIFECYCLE_STUCK_SENDING_MS = 30 * 60 * 1000;
+export const I2_UNCERTAIN_MESSAGE =
+  'Wysyłka do KSeF została przerwana i nie wiemy, czy faktura tam dotarła. Nie wystawiaj jej ponownie.';
 export const ENQUEUE_LOST_MESSAGE =
   'Zlecenie wysyłki zaginęło, a faktura ma ślad kontaktu z KSeF — wymaga uzgodnienia przez operatora.';
 export const I1_RELEASE_REASON = 'I1: queued ponad 15 min bez zlecenia w pg-boss';
@@ -125,6 +136,8 @@ export interface LifecycleReconcileReport {
   paused: boolean | null;
   i1Released: number;
   i1Lost: number;
+  /** I2: przerwana wysyłka bez żywego zadania — `failed RESULT_UNCERTAIN`. */
+  i2Released: number;
   requeued: number;
   resumedAfterPause: number;
   /** Brak danych do odtworzenia zdarzenia: zwykła bez pozycji albo stary dokument specjalny. */
@@ -153,7 +166,7 @@ export interface LifecycleReconcileReport {
 type ReportCounter = Exclude<keyof LifecycleReconcileReport, 'paused'>;
 /** Liczniki decyzji bez zmiany wiersza faktury — z identyfikatorami w Sentry. */
 type IdCounter = Extract<ReportCounter,
-  'i5NeedsOperator' | 'i5Other' | 'skippedNoData' | 'skippedNoNip' | 'skippedHeld' | 'skippedIssueDate' | 'skippedConflict'>;
+  'i2Released' | 'i5NeedsOperator' | 'i5Other' | 'skippedNoData' | 'skippedNoNip' | 'skippedHeld' | 'skippedIssueDate' | 'skippedConflict'>;
 /**
  * Liczniki, które wysyłają zbiorczy Sentry (bez zmian od A3). Stany trwałe
  * bez wyjścia automatu (`i5Other`, `skippedNoData`, `skippedNoNip`) go nie
@@ -161,7 +174,7 @@ type IdCounter = Extract<ReportCounter,
  * 96 zdarzeń na dobę we wspólnej kwocie Sentry (osobne ustalenie). Ich
  * identyfikatory są w logu i w `extra`, gdy zdarzenie idzie z innego powodu.
  */
-const OPERATOR_COUNTERS = ['i1Lost', 'i5NeedsOperator'] as const satisfies readonly ReportCounter[];
+const OPERATOR_COUNTERS = ['i1Lost', 'i2Released', 'i5NeedsOperator'] as const satisfies readonly ReportCounter[];
 
 interface ViolationRow {
   invariant: string;
@@ -192,7 +205,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   const env = requireConfiguredKsefEnvironment();
   const supabase = createAdminClient();
   const report: LifecycleReconcileReport = {
-    paused: null, i1Released: 0, i1Lost: 0, requeued: 0, resumedAfterPause: 0,
+    paused: null, i1Released: 0, i1Lost: 0, i2Released: 0, requeued: 0, resumedAfterPause: 0,
     skippedNoData: 0, skippedHeld: 0, skippedIssueDate: 0, skippedNoNip: 0, skippedConflict: 0,
     i5Reconciled: 0, i5Deferred: 0, i5NeedsOperator: 0, i5Other: 0, scanCapped: 0, errors: 0,
   };
@@ -295,7 +308,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   });
 
   // ── I1: queued bez zlecenia ───────────────────────────────────────
-  // Cron czyta tylko I1 i I5, więc strażnik bez I3 (00186): I3 to najdroższy
+  // Cron czyta tylko I1, I2 i I5, więc strażnik bez I3 (00186): I3 to najdroższy
   // blok (wszystkie przyjęte faktury wychodzące). Bez migracji (PGRST202 —
   // funkcji nie ma) pełna funkcja jak dotąd, z ostrzeżeniem w logu.
   const violations = await step.run('read-violations', async (): Promise<ViolationRow[]> => {
@@ -342,6 +355,33 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
       report.errors += 1;
       logger.error('Cykl życia: I1 nieobsłużone', { invoiceId: v.invoice_id, error: e instanceof Error ? e.message : String(e) });
       Sentry.captureException(e, { tags: { job: 'ksef-lifecycle-reconcile', invariant: 'I1' }, extra: { invoiceId: v.invoice_id } });
+    }
+  }
+
+  // ── I2: sending bez żywego zadania (G1-LIMIT) ─────────────────────
+  const stuck = violations.filter((row) => row.invariant === 'I2').slice(0, LIFECYCLE_BATCH);
+  let orphans: ViolationRow[] = [];
+  try {
+    orphans = await step.run('i2-find-orphans', async (): Promise<ViolationRow[]> => {
+      // Zadanie czekające na ponowienie (np. po 5xx) trzyma fakturę w `sending` — to nie sierota.
+      const alive = await findWaitingJobsByDataField('invoice.submit.requested', 'invoiceId', stuck.map((v) => v.invoice_id));
+      return stuck.filter((v) => !alive.has(v.invoice_id));
+    });
+  } catch (e) {
+    report.errors += 1;
+    logger.error('Cykl życia: I2 — nie można sprawdzić zadań w kolejce', { error: e instanceof Error ? e.message : String(e) });
+    Sentry.captureException(e, { tags: { job: 'ksef-lifecycle-reconcile', invariant: 'I2' } });
+  }
+  for (const v of orphans) {
+    try {
+      const released = await step.run(`i2-release-${v.invoice_id}`, () => releaseInterruptedSend(v));
+      if (!released) continue;
+      count('i2Released', v.invoice_id);
+      logger.warn('Cykl życia: I2 — przerwana wysyłka bez żywego zadania, wynik do uzgodnienia', { invoiceId: v.invoice_id, invariant: 'I2' });
+    } catch (e) {
+      report.errors += 1;
+      logger.error('Cykl życia: I2 nieobsłużone', { invoiceId: v.invoice_id, error: e instanceof Error ? e.message : String(e) });
+      Sentry.captureException(e, { tags: { job: 'ksef-lifecycle-reconcile', invariant: 'I2' }, extra: { invoiceId: v.invoice_id } });
     }
   }
 
@@ -498,6 +538,42 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   }
   logger.info('Cykl życia: przebieg zakończony', { ...report });
   return report;
+
+  /**
+   * I2: `sending` → `failed RESULT_UNCERTAIN` ze zwolnionym przejęciem;
+   * `submitted_to_ksef_at` zostaje jako ślad. Zawsze ten kod: nie zgadujemy,
+   * co dotarło do KSeF. Zapis warunkowy — świeże przejęcie i akceptacja
+   * wygrywają (`false`).
+   */
+  async function releaseInterruptedSend(v: ViolationRow): Promise<boolean> {
+    const cutoffIso = new Date(Date.now() - LIFECYCLE_STUCK_SENDING_MS).toISOString();
+    const { data, error } = await supabase
+      .from('invoices')
+      .update({
+        ksef_status: 'failed',
+        last_error_code: SEND_ERROR_CODES.RESULT_UNCERTAIN,
+        last_error: I2_UNCERTAIN_MESSAGE,
+        last_error_field: null,
+        last_error_suggestion: null,
+        ksef_send_owner: null,
+      })
+      .eq('id', v.invoice_id)
+      .eq('tenant_id', v.tenant_id)
+      .eq('ksef_status', 'sending')
+      .or(`submitted_to_ksef_at.is.null,submitted_to_ksef_at.lt.${cutoffIso}`)
+      .select('id');
+    if (error) throw new Error(`I2: zapis stanu faktury: ${error.message}`);
+    if ((data ?? []).length === 0) return false;
+    await logAuditSystem({
+      action: 'invoice.send_lease_released',
+      tenantId: v.tenant_id,
+      userId: null,
+      entityType: 'invoice',
+      entityId: v.invoice_id,
+      metadata: { invariant: 'I2', code: SEND_ERROR_CODES.RESULT_UNCERTAIN, source: 'cron.ksef-lifecycle-reconcile' },
+    });
+    return true;
+  }
 
   /**
    * Odmowa budowy zlecenia przed zajęciem miejsca w paczce (A5) — ten sam builder
