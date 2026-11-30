@@ -115,6 +115,7 @@ import { runKsefUnsentAlarm } from '@/lib/jobs/runners/ksef-unsent-alarm';
 import { runNotifyFailure } from '@/lib/jobs/runners/notify-user';
 import { getRegisteredJobs } from '@/lib/jobs/registry';
 import { CRON_JOBS } from '@/lib/jobs/queues';
+import { unsentTexts } from '@/lib/ksef/unsent-invoice';
 import '@/lib/jobs/handlers/package-a';
 
 const ctx = (): JobContext => ({
@@ -268,9 +269,9 @@ describe('cron alarmu (runKsefUnsentAlarm)', () => {
     expect(mails()[0]).toMatchObject({ variant });
   });
 
-  it('faktura w kolejce: po 30 minutach bez postępu alarm, świeższa jeszcze nie', async () => {
+  it('faktura w kolejce: po 2 godzinach bez postępu alarm, świeższa jeszcze nie', async () => {
     seed(
-      invoice({ ksef_status: 'queued', last_error_code: null, updated_at: iso('2026-11-20T11:20') }),
+      invoice({ ksef_status: 'queued', last_error_code: null, updated_at: iso('2026-11-20T09:50') }),
       invoice({ id: ID2, internal_number: 'FV/2', ksef_status: 'sending', last_error_code: null, updated_at: iso('2026-11-20T11:50') }),
     );
 
@@ -281,7 +282,7 @@ describe('cron alarmu (runKsefUnsentAlarm)', () => {
   });
 
   it('faktura utknęła w wysyłce: nie twierdzimy, że nie dotarła', async () => {
-    seed(invoice({ ksef_status: 'sending', last_error_code: null, updated_at: iso('2026-11-20T11:00') }));
+    seed(invoice({ ksef_status: 'sending', last_error_code: null, updated_at: iso('2026-11-20T09:00') }));
 
     await runKsefUnsentAlarm(ctx());
 
@@ -296,6 +297,22 @@ describe('cron alarmu (runKsefUnsentAlarm)', () => {
     expect((await runKsefUnsentAlarm(ctx())).pending).toBe(50);
     expect((await runKsefUnsentAlarm(ctx())).pending).toBe(10);
     expect(m.alert).toHaveBeenCalledTimes(2);
+  });
+
+  it('czekanie na kolejną próbę (godzina z harmonogramu i Retry-After) to jeszcze nie alarm', async () => {
+    seed(invoice({ ksef_status: 'sending', last_error_code: null, updated_at: iso('2026-11-20T10:55') }));
+
+    await runKsefUnsentAlarm(ctx());
+
+    expect(m.unsentEmail).not.toHaveBeenCalled();
+    expect(m.alert).not.toHaveBeenCalled();
+  });
+
+  it('obietnica automatu nie ucisza klienta: tekst mówi, że drugiej wiadomości nie będzie', async () => {
+    await runNotifyFailure(event(), ctx());
+
+    const texts = unsentTexts('auto', NUMBER, '2026-11-23');
+    expect(texts.todo).toContain('Nie wyślemy drugiej wiadomości o tym terminie');
   });
 
   it('piątek przed północą: wystarczy 5 minut bez postępu, alarm nie czeka do soboty', async () => {

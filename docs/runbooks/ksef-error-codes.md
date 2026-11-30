@@ -1331,7 +1331,7 @@ roboczym, to otwarte pytanie do prawnika, kod liczy ją jako wolną).
 - **Klient** dostaje mail i push „jeszcze nie wyszła” najwyżej raz na fakturę
   i termin. Awaria i brak certyfikatu: od razu po wyczerpaniu zadania. Reszta
   (blokada, stan niepewny, zgubione zlecenie, faktura w `queued`/`sending`
-  bez zmiany 30 min, od 23:00 5 min): z crona. Odrzucenie treści, powrót do
+  bez zmiany 2 godziny, od 23:00 5 min): z crona. Odrzucenie treści, powrót do
   szkicu i decyzja o duplikacie mają własne powiadomienia; blokady ROZ klient
   nie dostaje.
 - **Operator** dostaje alarm krytyczny z identyfikatorami: osobno „przed

@@ -87,7 +87,7 @@ export function unsentTexts(variant: UnsentVariant, invoiceNumber: string, deadl
       return {
         ...withConsequence,
         what: 'Wysyłka do KSeF się nie udała. Ponawiamy ją automatycznie.',
-        todo: 'Nie musisz nic robić. Przed końcem terminu sprawdź na karcie faktury, czy dostała numer KSeF.',
+        todo: 'Na razie nie musisz nic robić. Nie wyślemy drugiej wiadomości o tym terminie, więc przed jego końcem sprawdź na karcie faktury, czy dostała numer KSeF.',
       };
     case 'manual':
       return {

@@ -41,8 +41,12 @@ import { readTenantOwnerContact } from '@/lib/supabase/admin-queries';
 
 export const UNSENT_NOTICE_ACTION = 'invoice.unsent_notice';
 export const UNSENT_OPERATOR_ACTION = 'invoice.unsent_operator_alert';
-/** `queued`/`sending` bez zmiany tak długo = wysyłka się nie udaje. */
-export const UNSENT_STALE_MS = 30 * 60 * 1000;
+/**
+ * `queued`/`sending` bez zmiany tak długo = wysyłka stoi. Dłużej niż najdłuższe
+ * czekanie na kolejną próbę (1 h z `retry-schedule.ts` i z `Retry-After`):
+ * zwykłe ponowienia kończą się zdarzeniem, nie alarmem z crona.
+ */
+export const UNSENT_STALE_MS = 2 * 60 * 60 * 1000;
 /** Od 23:00 czasu polskiego próg jest krótki, żeby alarm nie przeszedł na następny dzień. */
 export const UNSENT_LATE_STALE_MS = 5 * 60 * 1000;
 /** Starsze faktury to historia sprzed alarmu — zostają w `/admin/ksef`. */
