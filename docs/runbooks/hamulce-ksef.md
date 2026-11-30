@@ -268,8 +268,9 @@ przyciski wyłączone („tylko failed”).
 | I1 | `queued` | ponad 15 min bez zlecenia w pg-boss | cron cyklu życia co 15 min (szkic albo `ENQUEUE_LOST`); skrypt — gdy cron nie działa |
 
 Cron (G1-LIMIT) robi przy I2 to co skrypt poniżej: `failed RESULT_UNCERTAIN`,
-przejęcie zdjęte, audyt `invoice.submit_failed`
-(`metadata.reason = job-lost`, `metadata.invariant = I2`), zbiorczy Sentry
+przejęcie zdjęte, audyt `invoice.send_lease_released`
+(`metadata.source = cron.ksef-lifecycle-reconcile`, poprzedni właściciel
+przejęcia), zbiorczy Sentry
 (`i2ReleasedIds`). Niczego nie wysyła, działa także przy włączonym wyłączniku
 wysyłek. Dalej jak w „I2” niżej: `/admin/ksef/<id>`.
 

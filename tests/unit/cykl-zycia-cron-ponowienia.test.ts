@@ -378,7 +378,10 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
     ksef_status: 'sending', last_error_code: null, last_error: null,
     submitted_to_ksef_at: CLAIMED_LONG_AGO, ksef_send_owner: 'proba-1', ...extra,
   });
-  const i2 = (id: string) => ({ invariant: 'I2', invoice_id: id, tenant_id: TENANT });
+  const i2 = (id: string) => ({
+    invariant: 'I2', invoice_id: id, tenant_id: TENANT,
+    detail: { submitted_to_ksef_at: CLAIMED_LONG_AGO, owner: 'proba-1' },
+  });
 
   it.each([
     ['ze znacznikiem przejęcia', CLAIMED_LONG_AGO],
@@ -396,8 +399,12 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
     expect(report).toMatchObject({ i2Released: 1, requeued: 0, errors: 0 });
     expect(m.updates[0]!.filters).toEqual(expect.arrayContaining([['id', ID1], ['tenant_id', TENANT], ['ksef_status', 'sending']]));
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'invoice.submit_failed', tenantId: TENANT, entityId: ID1,
-      metadata: { finalStatus: 'failed', errorCode: 'RESULT_UNCERTAIN', reason: 'job-lost', invariant: 'I2' },
+      // Nie `invoice.submit_failed`: klient widzi tę akcję jako „odrzucona przez KSeF”.
+      action: 'invoice.send_lease_released', tenantId: TENANT, entityId: ID1,
+      metadata: {
+        invariant: 'I2', code: 'RESULT_UNCERTAIN', source: 'cron.ksef-lifecycle-reconcile',
+        previous_owner: 'proba-1', submitted_to_ksef_at: CLAIMED_LONG_AGO,
+      },
     }));
     expect(m.captureMessage).toHaveBeenCalled();
     expect(m.send).not.toHaveBeenCalled();

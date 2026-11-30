@@ -180,6 +180,8 @@ interface ViolationRow {
   invariant: string;
   invoice_id: string;
   tenant_id: string;
+  /** I2: znacznik i właściciel przejęcia ze strażnika (do audytu). */
+  detail?: { submitted_to_ksef_at?: string | null; owner?: string | null } | null;
 }
 
 type CandidateRow = KsefRequeueSourceRow & { last_error_code: string | null; updated_at: string | null; ksef_status?: string | null };
@@ -544,7 +546,10 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
    * I2: `sending` → `failed RESULT_UNCERTAIN` ze zwolnionym przejęciem;
    * `submitted_to_ksef_at` zostaje jako ślad. Zawsze ten kod: nie zgadujemy,
    * co dotarło do KSeF. Zapis warunkowy — świeże przejęcie i akceptacja
-   * wygrywają (`false`).
+   * wygrywają (`false`). Między odczytem kolejki a zapisem nie ma blokady:
+   * wystarcza, bo z `sending` nikt nie zleca wysyłki (RPC przyjmują tylko
+   * draft, failed i rejected), a ponowienie z `run-job.ts` powstaje przed
+   * końcem starego zadania. Kto to zmieni, musi zmienić też to zwolnienie.
    */
   async function releaseInterruptedSend(v: ViolationRow): Promise<boolean> {
     const cutoffIso = new Date(Date.now() - LIFECYCLE_STUCK_SENDING_MS).toISOString();
@@ -566,12 +571,15 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
     if (error) throw new Error(`I2: zapis stanu faktury: ${error.message}`);
     if ((data ?? []).length === 0) return false;
     await logAuditSystem({
-      action: 'invoice.submit_failed',
+      action: 'invoice.send_lease_released',
       tenantId: v.tenant_id,
       userId: null,
       entityType: 'invoice',
       entityId: v.invoice_id,
-      metadata: { finalStatus: 'failed', errorCode: SEND_ERROR_CODES.RESULT_UNCERTAIN, reason: 'job-lost', invariant: 'I2' },
+      metadata: {
+        invariant: 'I2', code: SEND_ERROR_CODES.RESULT_UNCERTAIN, source: 'cron.ksef-lifecycle-reconcile',
+        previous_owner: v.detail?.owner ?? null, submitted_to_ksef_at: v.detail?.submitted_to_ksef_at ?? null,
+      },
     });
     return true;
   }
