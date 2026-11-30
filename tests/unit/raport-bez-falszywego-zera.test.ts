@@ -71,6 +71,8 @@ vi.mock('@/lib/supabase/admin', () => ({
           predicates.push((r) => String(r[k] ?? '').toLowerCase().includes(needle));
           return q;
         },
+        gt: (k: string, v: string) => { predicates.push((r) => String(r[k]) > v); return q; },
+        limit: () => q,
         order: () => q,
         then: (ok: (v: unknown) => unknown, fail?: (e: unknown) => unknown) => {
           db.queries.push(query);
@@ -138,9 +140,9 @@ function healthyTables(): Record<string, Row[]> {
     ],
     // 10 minut w stanie `down`, najdłuższa seria: 2 nieudane próby.
     ksef_health_log: [
-      { level: 'operational', response_time_ms: 200, consecutive_failures: 0, recorded_at: ago(3 * HOUR) },
-      { level: 'down', response_time_ms: null, consecutive_failures: 2, recorded_at: ago(2 * HOUR) },
-      { level: 'operational', response_time_ms: 210, consecutive_failures: 0, recorded_at: ago(2 * HOUR - 10 * 60_000) },
+      { id: 'zdrowie-1', level: 'operational', response_time_ms: 200, consecutive_failures: 0, recorded_at: ago(3 * HOUR) },
+      { id: 'zdrowie-2', level: 'down', response_time_ms: null, consecutive_failures: 2, recorded_at: ago(2 * HOUR) },
+      { id: 'zdrowie-3', level: 'operational', response_time_ms: 210, consecutive_failures: 0, recorded_at: ago(2 * HOUR - 10 * 60_000) },
     ],
     inngest_run_log: [
       { id: 'job-nieudany', status: 'failed', created_at: ago(HOUR) },

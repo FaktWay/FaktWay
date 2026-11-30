@@ -8,6 +8,7 @@
 
 import { MONTHLY_NET_PLN } from '@/lib/billing/pricing';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { KeysetPageError, readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 
@@ -111,14 +112,36 @@ function countOrNull(metric: string, res: DbResult & { count: number | null }): 
 }
 
 /**
- * Wiersze z zapytania albo `null`, gdy baza nie odpowiedziała: pusta lista
- * przy błędzie wyglądałaby jak doba bez zdarzeń (np. KSeF bez awarii).
+ * Wszystkie wiersze, stronami po `id` (QAL-09: serwer ucina odpowiedź do 1000
+ * bez błędu), albo `null`, gdy którejś strony nie dało się odczytać: pusta albo
+ * częściowa lista wyglądałaby jak doba bez zdarzeń (np. KSeF bez awarii).
+ * Wiersze przychodzą w kolejności `id`, nie w czasie.
  */
-function rowsOrNull<T>(metric: string, res: DbResult & { data: unknown }): T[] | null {
-  if (!res.error && Array.isArray(res.data)) return res.data as T[];
-  logMissing(metric, res, 'odpowiedź bez wierszy');
-  return null;
+async function allRowsOrNull<T extends { id: string }>(
+  metric: string,
+  fetchPage: (afterId: string | null, limit: number) => PromiseLike<DbResult & { data: unknown }>,
+): Promise<T[] | null> {
+  let last: DbResult & { data: unknown } = { error: null, data: null };
+  try {
+    return await readAllById<T>(metric, async (afterId, limit) => {
+      const res = await fetchPage(afterId, limit);
+      last = res;
+      return { data: res.data as T[] | null, error: res.error && { message: res.error.message ?? '' } };
+    });
+  } catch (error) {
+    if (!(error instanceof KeysetPageError)) throw error;
+    logMissing(metric, last, Array.isArray(last.data) ? error.reason : 'odpowiedź bez wierszy');
+    return null;
+  }
 }
+
+type HealthRow = {
+  id: string;
+  level: 'operational' | 'degraded' | 'down';
+  response_time_ms: number | null;
+  consecutive_failures: number;
+  recorded_at: string;
+};
 
 export async function getDailyMetrics(hours = 24): Promise<DailyMetrics> {
   const supabase = createAdminClient();
@@ -136,9 +159,9 @@ export async function getDailyMetrics(hours = 24): Promise<DailyMetrics> {
     ocrRes,
     ocrFailedRes,
     ocrTimedOutRes,
-    healthRes,
+    healthRows,
     inngestFailRes,
-    paymentsRes,
+    payments,
     paymentsFailedRes,
   ] = await Promise.all([
     supabase
@@ -197,21 +220,29 @@ export async function getDailyMetrics(hours = 24): Promise<DailyMetrics> {
       .eq('status', 'failed')
       .gte('completed_at', fromIso)
       .ilike('error_message', OCR_TIMEOUT_ERROR_PATTERN),
-    supabase
-      .from('ksef_health_log')
-      .select('level, response_time_ms, consecutive_failures, recorded_at')
-      .gte('recorded_at', fromIso)
-      .order('recorded_at', { ascending: true }),
+    // Tydzień to ok. 2000 wpisów, więc stronami.
+    allRowsOrNull<HealthRow>('ksef_health_log.downtime', (afterId, limit) => {
+      let query = supabase
+        .from('ksef_health_log')
+        .select('id, level, response_time_ms, consecutive_failures, recorded_at')
+        .gte('recorded_at', fromIso);
+      if (afterId) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    }),
     supabase
       .from('inngest_run_log')
       .select('id', { count: 'exact', head: true })
       .in('status', ['error', 'failed'])
       .gte('created_at', fromIso),
-    supabase
-      .from('stripe_payments')
-      .select('amount_cents, status')
-      .eq('status', 'succeeded')
-      .gte('paid_at', fromIso),
+    allRowsOrNull<{ id: string; amount_cents: number }>('stripe_payments.succeeded', (afterId, limit) => {
+      let query = supabase
+        .from('stripe_payments')
+        .select('id, amount_cents, status')
+        .eq('status', 'succeeded')
+        .gte('paid_at', fromIso);
+      if (afterId) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    }),
     supabase
       .from('stripe_payments')
       .select('id', { count: 'exact', head: true })
@@ -221,16 +252,12 @@ export async function getDailyMetrics(hours = 24): Promise<DailyMetrics> {
 
   // KSeF downtime — sumujemy minuty spędzone w `down` level. Bez wierszy
   // (błąd bazy) obie liczby to `null`: doba bez odczytu to nie doba bez awarii.
-  const healthRows = rowsOrNull<{
-    level: 'operational' | 'degraded' | 'down';
-    response_time_ms: number | null;
-    consecutive_failures: number;
-    recorded_at: string;
-  }>('ksef_health_log.downtime', healthRes);
-
   let ksefDowntimeMs = 0;
   let maxConsecutiveFailures = 0;
-  const healthWindow = healthRows ?? [];
+  // Awaria trwa od wpisu do następnego, więc najpierw kolejność w czasie.
+  const healthWindow = [...(healthRows ?? [])].sort(
+    (a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime(),
+  );
   for (let i = 0; i < healthWindow.length; i++) {
     const cur = healthWindow[i]!;
     if (cur.consecutive_failures > maxConsecutiveFailures) {
@@ -244,7 +271,6 @@ export async function getDailyMetrics(hours = 24): Promise<DailyMetrics> {
   }
 
   // Sumuj gross w PLN (cents → PLN).
-  const payments = rowsOrNull<{ amount_cents: number }>('stripe_payments.succeeded', paymentsRes);
   const totalGrossCents = payments === null ? null : payments.reduce((s, p) => s + (p.amount_cents ?? 0), 0);
 
   // Signups: liczba nowych userów = approximation z nowych tenantów (każdy

@@ -311,6 +311,8 @@ nadążać; to argument za `max_slot_wal_keep_size` 2–4 GB (sesja 25).
 | 15.11.2026 | Wdrożenie (Bartosz): worker, potem aplikacja, z obrazów GHCR na `631fe072` (do #777 i #783 włącznie) | — | oba kontenery zdrowe, worker 33/33 cronów, `/api/health` 200; migracji nie było (00206 już na bazie). W logach GoTrue 0 wpisów „already used” i „reuse” tuż po starcie; powtórny odczyt po dobie |
 | 15.11.2026 | Ustalenie Bartosza: `tests/rls-mobile-naleznosci.test.ts` pada między 23:00 a 24:00 UTC, bo daty liczy w strefie Europe/Warsaw, a widok `invoices_overdue` i `days_overdue()` według `CURRENT_DATE` bazy (UTC) | brak | naprawa testu osobnym PR; dzień „po terminie” w produkcie według UTC, nie Europe/Warsaw, to osobne ustalenie R1 (`windykacja`) do decyzji Bartosza |
 | 15.11.2026 | Decyzje Bartosza: straż wariant 1 (#772); #193 i #197 zostają szkicami; 28 z migracją jak 21; `zloz-scalenie.sh` bez poprawki, bo kolejka scalania zastąpiła PR zbiorcze; RP-ODCZYT-01 rozszerzona (#784); termin próby 14 na KSeF TEST ustala sesja główna | — | termin w „Następnym kroku” |
+| 30.11.2026 | Sesja 28a (QAL-09, bez migracji): raport tygodniowy (`ksef_health_log`, udane płatności), `/admin/system` (oś KSeF i joby) i `/admin/users` (konta, organizacje, liczby faktur i wydatków) czytają komplet stronami po kluczu albo liczą w bazie | #NUMER | PR otwarty 30.11; R3 i R0, bez migracji. Zostaje 28b: monitor alarmów, raport i uzgadnianie cyklu życia KSeF, `/admin/ksef`, zliczanie jobów funkcją z GROUP BY (dziś `/admin/system` pobiera całą dobę po 500, przy dziesiątkach tysięcy przebiegów to dużo zapytań) |
+| 30.11.2026 | Ustalenia z 28a, osobne: (1) `lib/flo/metrics.ts` (R2 `flo.agent`) czyta `flo_proposals` i `flo_usage` jednym zapytaniem, więc panel Flo przy ponad 1000 wierszy liczy z kawałka; (2) `getAdminUserDetail` pomija błąd odczytu `memberships`, `audit_logs` i notatek (pusta lista zamiast błędu); (3) `getRecentSignups` bierze najwyżej 100 najnowszych kont i pomija błąd `memberships`; (4) przestój KSeF w raportach nie filtruje `env` | brak | osobne naprawy |
 
 **Następny krok:** do kolejki scalania gotowe są #776, #781 i #782 (CI
 zielone). W toku, jeszcze bez PR: część R1 sesji 7 (wgrywanie,
@@ -319,10 +321,9 @@ kosztów i odczyty OCR w raporcie (oba z #782). Od razu, bez kolizji
 z otwartymi PR i gałęziami w toku (sprawdzone 15.11): naprawa runnera
 archiwum (ustalenie z 14.11), test `rls-mobile-naleznosci` (ustalenie
 z 15.11) i limity czasu `S3Client` (`lib/storage/r2-client.ts`,
-`lib/storage/glacier.ts`, R1 `retencja`). 28 (z migracją z RPC, jak 21)
-po scaleniu B2a z planu zero zgubionych faktur (zmienia
-`ksef-lifecycle-reconcile.ts`) i odczytów OCR (zmieniają
-`business-metrics.ts`). JOB-07 (limit czasu joba) po G1 z planu zero
+`lib/storage/glacier.ts`, R1 `retencja`). 28a (bez migracji) zrobiona 30.11; 28b (z migracją z RPC,
+jak 21) po scaleniu #1005, bo oba zmieniają te same pliki cyklu życia KSeF.
+JOB-07 (limit czasu joba) po G1 z planu zero
 zgubionych faktur, bo oba zmieniają uruchamianie jobów. Osobne ustalenie
 z #758: pętle OFFSET w `lib/exports/jpk-fa-readiness.ts`. Próba 14 na KSeF
 TEST: środa 18.11.2026, gdy #781 i poprawka UPO będą w `main`, rano (poza
