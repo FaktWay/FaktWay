@@ -13,6 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -264,11 +265,25 @@ async function decideKsefSubmitEnqueue(
   // (art. 108 ust. 1). Jedno miejsce dla formularza, szkicu, zaliczki, strony
   // faktury i API. Korekta poprawia fakturę pierwotną, a „Sprawdź ponownie”
   // nic nie wysyła, więc obie zostają poza odmową. Ustawienia czytamy tylko
-  // przy stawce z podatkiem; błąd odczytu rzuca (wyżej ENQUEUE_ERROR, bez wysyłki).
+  // przy stawce z podatkiem; nieudany odczyt to odmowa (INFRA), bez wysyłki.
   if (!reconcileOnly && !isCorrectionSubmission({ invoiceType: invoice.type, auditKind, correctionData })) {
     const rates = (invoice.lines ?? []).map((l) => l.vatRate);
     if (rates.some((r) => TAXED_VAT_RATES.includes(r))) {
-      const taxed = taxedRateUnderSubjectiveExemption(await readTenantVatExemption(params.supabase, tenantId), rates);
+      let basis: string | null;
+      try {
+        basis = await readTenantVatExemption(params.supabase, tenantId);
+      } catch (error) {
+        Sentry.captureException(error, { tags: { area: 'ksef.enqueue' }, extra: { tenantId, invoiceId } });
+        // Początek „Nie można sprawdzić ustawień” rozpoznaje `issue-regular.ts` (wpis audytu o szkicu).
+        return {
+          ok: false,
+          refusal: 'INFRA',
+          error:
+            `Nie można sprawdzić ustawień VAT firmy, więc faktura ${documentNumber} nie została wysłana do KSeF. ` +
+            'Spróbuj wysłać ją ponownie za chwilę, a jeśli to się powtórzy, napisz na pomoc@faktway.pl.',
+        };
+      }
+      const taxed = taxedRateUnderSubjectiveExemption(basis, rates);
       if (taxed) {
         return { ok: false, refusal: 'INVALID_DOCUMENT', error: exemptTenantTaxedInvoiceMessage(documentNumber, taxed) };
       }

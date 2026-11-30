@@ -42,6 +42,7 @@ vi.mock('@/lib/supabase/admin', () => ({
       const answer = () => {
         db.reads.push(table);
         db.selects.push({ table, columns });
+        if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
         if (table === 'invoices') {
           if (patch) return { data: { id: INVOICE }, error: null };
           return { data: db.invoiceRow, error: null };
