@@ -3,7 +3,9 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
+import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { ocrAmountsAwaitingPln } from '@/lib/expenses/ocr-currency-review';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
@@ -26,6 +28,7 @@ import { pobierzOryginalSpozaKsef } from '@/lib/import/outside-ksef-oryginal';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import { downloadFromR2, downloadInvoiceXml } from '@/lib/storage/r2';
 import { createAdminClient } from '@/lib/supabase/admin';
+import type { Json } from '@/types/database';
 
 import { archivePlDate, type ArchiveKind } from './okres';
 
@@ -103,6 +106,11 @@ const PHOTO_NONE =
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
+
+/** Waluty kwot kosztu nie da się potwierdzić (koszt z KSeF bez waluty faktury): nie piszemy PLN. */
+const CURRENCY_UNKNOWN = 'nieustalona';
+const EXPENSES_CURRENCY_NOTE =
+  'Kwoty w koszty.csv są w walucie z kolumny „Waluta”, nie zawsze w złotych. „nieustalona” znaczy, że FaktWay nie zna waluty tych kwot. Walutę podaje faktura albo dokument tego kosztu, a gdy go brakuje, można ją ustalić z nami przez pomoc FaktWay.';
 
 /** Moduł księgowości (ewidencja, KPiR, JPK_EWP i JPK_PKPIR) obejmuje lata od 2026. */
 const KSIEGI_FROM = '2026-01-01';
@@ -204,9 +212,11 @@ interface ExpenseRow {
   source_file_path: string | null;
   source_file_mime: string | null;
   ksef_invoice_id: string | null;
+  is_deductible: boolean | null;
+  ocr_extracted_data: Json | null;
 }
 const EXPENSE_COLUMNS =
-  'id, issue_date, document_number, document_type, seller_name, seller_nip, net_amount, vat_amount, gross_amount, source, source_file_path, source_file_mime, ksef_invoice_id';
+  'id, issue_date, document_number, document_type, seller_name, seller_nip, net_amount, vat_amount, gross_amount, source, source_file_path, source_file_mime, ksef_invoice_id, is_deductible, ocr_extracted_data';
 
 const XML_DOC_COLUMNS = 'id, invoice_id, storage_path, sha256_hash';
 const UPO_COLUMNS = 'id, invoice_id, status, upo_xml_path, created_at';
@@ -289,6 +299,28 @@ async function readUpoReceipts(db: SupabaseClient, tenantId: string, ids: string
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<UpoRow>;
   });
+}
+
+/** Waluty faktur zakupu powiązanych z kosztami: po `id`, bo faktura bywa spoza okresu paczki. */
+async function readKsefCurrencies(db: SupabaseClient, tenantId: string, ids: string[]): Promise<Map<string, string | null>> {
+  const rows = await readAllByIdInList<{ id: string; currency: string | null }>('invoices', ids, (values, afterId, limit) => {
+    let query = db.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', values);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; currency: string | null }>;
+  });
+  return new Map(rows.map((r) => [r.id, r.currency]));
+}
+
+/**
+ * Waluta kwot kosztu w `koszty.csv` (LIM-05): koszt z KSeF według waluty faktury
+ * i kursu NBP, koszt ze zdjęcia jak na listach w aplikacji
+ * (`ocrAmountsAwaitingPln`). Bez potwierdzonej waluty nigdy PLN.
+ */
+function expenseCurrency(exp: ExpenseRow, ksefCurrencies: ReadonlyMap<string, string | null>): string {
+  if (exp.source === 'ksef_inbox' || exp.ksef_invoice_id) {
+    return expenseAmountsCurrency({ ...exp, source: exp.source ?? '' }, ksefCurrencies.get(exp.ksef_invoice_id ?? '')) ?? CURRENCY_UNKNOWN;
+  }
+  return ocrAmountsAwaitingPln(exp.ocr_extracted_data) ?? 'PLN';
 }
 
 /** Brak obiektu w magazynie (S3/MinIO) albo pusta odpowiedź: to brak, a nie awaria. */
@@ -576,6 +608,7 @@ export async function buildArchivePackage(
     ]);
   }
 
+  const ksefCurrencies = await readKsefCurrencies(db, tenantId, expenses.flatMap((exp) => (exp.ksef_invoice_id ? [exp.ksef_invoice_id] : [])));
   const expenseRows: string[][] = [];
   let photoCount = 0;
   for (const exp of expenses) {
@@ -610,6 +643,7 @@ export async function buildArchivePackage(
       amount(exp.net_amount),
       amount(exp.vat_amount),
       amount(exp.gross_amount),
+      cell(expenseCurrency(exp, ksefCurrencies)),
       cell(where),
     ]);
   }
@@ -635,12 +669,13 @@ export async function buildArchivePackage(
     `- faktury-zakupu: faktury zakupu (${purchaseCount}), każda jako plik XML z KSeF i wydruk PDF`,
     `- koszty: zdjęcia i pliki dokumentów kosztowych (${photoCount})`,
     '- faktury.csv: lista faktur (numer, numer KSeF, daty, kontrahent, kwoty, status, pliki w paczce)',
-    '- koszty.csv: lista kosztów z plikiem dokumentu',
+    '- koszty.csv: lista kosztów (kwoty z walutą, plik dokumentu)',
     ...(jpk?.file ? [`- ${jpk.file.filename}: JPK_FA za okres`] : []),
     `Plików dokumentów w paczce: ${filesCount}.`,
     '',
     'Oryginałem faktury z KSeF jest plik XML. PDF to wydruk z danych zapisanych w FaktWay.',
     'Szkice faktur nie wchodzą do paczki.',
+    ...(expenses.length > 0 ? [EXPENSES_CURRENCY_NOTE] : []),
     ...(otherEnvironment > 0 ? [`Faktury z innego środowiska KSeF nie wchodzą do paczki (pominięte: ${otherEnvironment}).`] : []),
     ...(jpk ? ['', 'Pliki JPK', jpk.note, ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
     '',
@@ -660,7 +695,7 @@ export async function buildArchivePackage(
     },
     {
       filename: 'koszty.csv',
-      content: csv(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Plik w paczce'], expenseRows),
+      content: csv(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Plik w paczce'], expenseRows),
     },
     { filename: 'CO-JEST-W-PACZCE.txt', content: Buffer.from(`${lines.map(plainText).join('\r\n')}\r\n`, 'utf8') },
   ]);

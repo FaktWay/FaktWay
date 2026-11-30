@@ -38,10 +38,12 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
   private headMode = false;
   private sortById = false;
   private take: number | null = null;
+  private columns: string[] | null = null;
   constructor(rows: Row[]) {
     this.rows = [...rows];
   }
-  select(_cols?: string, opts?: { count?: string; head?: boolean }) {
+  select(cols?: string, opts?: { count?: string; head?: boolean }) {
+    this.columns = cols ? cols.split(',').map((c) => c.trim()) : null;
     this.countMode = opts?.count === 'exact';
     this.headMode = opts?.head === true;
     return this;
@@ -78,8 +80,12 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
     this.rows = this.rows.slice(from, to + 1);
     return this;
   }
+  /** Tylko pola z `select`: zapytanie, które pola nie pobiera, go nie dostaje. */
+  private project(row: Row): Row {
+    return this.columns ? Object.fromEntries(this.columns.map((c) => [c, row[c]])) : row;
+  }
   maybeSingle() {
-    return Promise.resolve({ data: this.rows[0] ?? null, error: null });
+    return Promise.resolve({ data: this.rows[0] ? this.project(this.rows[0]) : null, error: null });
   }
   then<A, B>(
     ok?: ((v: { data: Row[] | null; count: number | null; error: null }) => A | PromiseLike<A>) | null,
@@ -87,7 +93,7 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
   ) {
     const all = this.sortById ? [...this.rows].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0)) : this.rows;
     const count = this.countMode ? all.length : null;
-    const data = this.headMode ? null : this.take === null ? all : all.slice(0, this.take);
+    const data = this.headMode ? null : (this.take === null ? all : all.slice(0, this.take)).map((r) => this.project(r));
     return Promise.resolve({ data, count, error: null as null }).then(ok, bad);
   }
 }
@@ -269,7 +275,7 @@ describe('archiwum dokumentów: składanie paczki', () => {
     expect(csv).toContain('sprzedaż;FV/1/2026;1234567890-20260305-0100A1-AB;2026-03-05;2026-03-05;2026-03-19;"Nabywca; Sp. z o.o.";5260001246;1000,00;230,00;1230,00;PLN;przyjęta w KSeF');
     expect(csv).toContain('zakup;ZK/7;5260001246-20260307-0200B2-CD;2026-03-07;;;Hurtownia;5260001246;100,00;23,00;123,00;PLN;przyjęta w KSeF');
     expect(csv).not.toContain('d1');
-    expect(files.get('koszty.csv')!.toString('utf8')).toContain('2026-03-09;PAR/12;paragon;Sklep;;10,00;2,30;12,30;koszty/2026-03-09_PAR_12.jpg');
+    expect(files.get('koszty.csv')!.toString('utf8')).toContain('2026-03-09;PAR/12;paragon;Sklep;;10,00;2,30;12,30;PLN;koszty/2026-03-09_PAR_12.jpg');
   });
 
   it('brak pliku w magazynie nie przerywa paczki: trafia do spisu z powodem i wyjściem', async () => {
@@ -487,5 +493,68 @@ describe('6.4: JPK_EWP i JPK_PKPIR w paczce na kontrolę (firma w module księgo
     h.ksiegi.mockResolvedValue({ wlaczony: true });
     await buildArchivePackage({ ...ORDER, kind: 'archive' }, { now: NOW });
     expect(h.ksiegi).not.toHaveBeenCalled();
+  });
+});
+
+describe('LIM-05: koszty.csv mówi, w jakiej walucie są kwoty kosztu', () => {
+  // Kwoty kosztu w walucie obcej bez przeliczenia leżą w wierszu w walucie dokumentu, więc lista bez waluty czyta je jak złote.
+  const FX = { currency: 'EUR', mid: 4.3, tableNo: '047/A/NBP/2026', effectiveDate: '2026-03-06', appliedFor: '2026-03-09' };
+  const zdjecie = (id: string, trace: unknown, pola: Row = {}): Row => ({
+    id, tenant_id: T, issue_date: '2026-03-09', document_number: id, document_type: 'invoice', seller_name: 'Sprzedawca', seller_nip: null,
+    net_amount: 100, vat_amount: 0, gross_amount: 100, source: 'ocr_photo', source_file_path: null, source_file_mime: null,
+    ksef_invoice_id: null, is_deductible: false, ocr_extracted_data: trace, ...pola,
+  });
+  const zKsef = (id: string, invoiceId: string | null, trace: unknown = null): Row =>
+    zdjecie(id, trace, { source: 'ksef_inbox', ksef_invoice_id: invoiceId });
+  // Faktury kosztów mają datę spoza okresu paczki: walutę czyta się po `id`, nie z listy faktur okresu.
+  const faktura = (id: string, currency: string | null, tenant = T): Row => ({ id, tenant_id: tenant, direction: 'incoming', issue_date: '2026-02-27', currency });
+
+  async function waluty(expenses: Row[], invoices: Row[] = []) {
+    h.tables.invoices = invoices;
+    h.tables.xml_documents = [];
+    h.tables.upo_receipts = [];
+    h.tables.expenses = expenses;
+    const files = rozpakuj((await buildArchivePackage({ ...ORDER, kind: 'archive' }, { now: NOW })).zip);
+    const [header, ...rows] = files.get('koszty.csv')!.toString('utf8').replace(/^\uFEFF/, '').trim().split('\r\n').map((l) => l.split(';'));
+    expect(header).toEqual(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Plik w paczce']);
+    return {
+      kolumna: Object.fromEntries(rows.map((r) => [r[1], r[8]])),
+      spis: files.get('CO-JEST-W-PACZCE.txt')!.toString('utf8'),
+    };
+  }
+
+  it('koszt ze zdjęcia: waluta dokumentu bez kursu i potwierdzenia, PLN z kursem, po potwierdzeniu i przy złotych', async () => {
+    const { kolumna } = await waluty([
+      zdjecie('bez-kursu', { currency: 'AED' }),
+      // Samo włączenie do KPiR nie dowodzi, że kwoty są w złotych.
+      zdjecie('w-kpir', { currency: 'AED' }, { is_deductible: true }),
+      zdjecie('z-kursem', { currency: 'EUR', fx: FX }),
+      zdjecie('potwierdzony', { currency: 'AED', pln_confirmation: { confirmed_by: 'u', confirmed_at: '2026-03-10T10:00:00Z' } }),
+      zdjecie('zlotowy', { currency: 'PLN' }),
+      zdjecie('reczny', null, { source: 'manual' }),
+    ]);
+    expect(kolumna).toEqual({ 'bez-kursu': 'AED', 'w-kpir': 'AED', 'z-kursem': 'PLN', potwierdzony: 'PLN', zlotowy: 'PLN', reczny: 'PLN' });
+  });
+
+  it('koszt z KSeF: waluta faktury, PLN tylko z kursem NBP; bez potwierdzonej waluty nigdy PLN', async () => {
+    const { kolumna, spis } = await waluty(
+      [
+        zKsef('ksef-pln', 'p-pln'),
+        zKsef('ksef-eur', 'p-eur'),
+        zKsef('ksef-eur-kurs', 'p-eur2', { source: 'ksef_inbox', currency: 'EUR', fx: FX }),
+        zKsef('ksef-bez-waluty', 'p-null'),
+        zKsef('ksef-bez-faktury', 'p-nie-ma'),
+        zKsef('ksef-bez-id', null),
+        zKsef('ksef-cudza', 'p-cudza'),
+        zdjecie('powiazany', null, { ksef_invoice_id: 'p-eur' }),
+      ],
+      [faktura('p-pln', 'PLN'), faktura('p-eur', 'EUR'), faktura('p-eur2', 'EUR'), faktura('p-null', null), faktura('p-cudza', 'PLN', 'inna-firma')],
+    );
+    expect(kolumna).toEqual({
+      'ksef-pln': 'PLN', 'ksef-eur': 'EUR', 'ksef-eur-kurs': 'PLN', 'ksef-bez-waluty': 'nieustalona',
+      'ksef-bez-faktury': 'nieustalona', 'ksef-bez-id': 'nieustalona', 'ksef-cudza': 'nieustalona', powiazany: 'EUR',
+    });
+    expect(spis).toContain('nie zawsze w złotych');
+    expect(spis).toContain('„nieustalona”');
   });
 });
