@@ -30,7 +30,7 @@ Stan sprawdzony w kodzie 05.11.2026, wiersze A4-D, B3, G2, H1a, L1a i L1b 08.11.
 | A4-D (D-A4-1b-3 PR D) | scalone | #336, w #460 08.11.2026 |
 | B1 | założenia robocze | `cykl-zycia-faktury-ksef.md` §9 (D7–D9); prawnik na końcu (sekcja 9) |
 | B2a | w PR | bezpiecznik terminu zwykłej faktury w PR #797 (15.11.2026): runner, hak sesji, `ksefResendFacts`, cron I6/I7, klient, operator, teksty i runbook; po końcu następnego dnia roboczego po dacie wystawienia `ISSUE_DATE_PASSED` także dla zwykłej faktury; z przeglądu B2a-SLEPA, B2a-D3, B2a-REJESTR, B2a-BAZA i B2a-ABONAMENT w sekcji 8 |
-| B2b | w PR (2 z 3) | #1054 (B2b-1): automat ponawia do terminu przesłania (29.11.2026). #1062 (B2b-2): mail i push „jeszcze nie wyszła” najwyżej raz na fakturę i termin zamiast „odrzucona” przy awarii, cron `cron.ksef-unsent-alarm` z alarmem operatora przed terminem i po nim (30.11.2026). `/messages` i 7 dni roboczych — B2b-3 |
+| B2b | w PR (3 z 3) | #1054 (B2b-1): automat ponawia do terminu przesłania (29.11.2026). #1062 (B2b-2): mail i push „jeszcze nie wyszła” najwyżej raz na fakturę i termin zamiast „odrzucona” przy awarii, cron `cron.ksef-unsent-alarm` z alarmem operatora przed terminem i po nim (30.11.2026). ten PR (B2b-3): `/messages` z Latarni i 7 dni roboczych od końca awarii dla zwykłej faktury; ustalenia B2b-3-* w sekcji 8. Z karty zostają osobne małe PR: `-PDF`, `-XEDIT`, `OFFLINE`, tekst kolejki offline |
 | B3 | scalone | #412, w #460 08.11.2026: stan MF z Latarni w cronie i na banerze |
 | C1 | w PR | moduł granic `lib/xml/fa3-limits.ts` w PR #736 (14.11.2026): formularze, walidatory ZAL/KOR/ROZ i 3 generatory z bramką przed XML; z przeglądu C1-KOLEJNOSC i C1-EMAIL w sekcji 8 |
 | C2 | nie | sprzedawca korekty z przeglądarki (`correction-actions.ts:259`); generator bez `PrefiksPodatnika`; S7, S8 częściowo |
@@ -209,6 +209,7 @@ Założenia:
 - **B2b-2. Alarm i mail przed terminem:** alarm dla klienta i operatora, gdy faktura z błędem wysyłki zbliża się do terminu, oraz sygnał dla operatora o zwykłej fakturze, która minęła termin niewysłana (dziś znika z crona bez licznika i bez Sentry). Z drugiego czytelnika B2b-1 (do sprawdzenia): każde wyczerpanie joba wysyła `invoice/submit.failed`, a push „Faktura odrzucona przez KSeF” (`notify-user.ts`) nie ma deduplikacji i obejmuje też karty FLO — przy awarii przez weekend klient dostaje ich serię (tak było już przed B2b-1). Zapytanie I6 nie ma górnej granicy daty wystawienia: dziś nieosiągalne, bo wysyłkę przyjmują tylko z dzisiejszą datą (A1).
 - **B2b-2 zrobione w #1062 (30.11.2026).** Założenia: sobota jest wolna (pytanie do prawnika przy `RP-TERM-05` otwarte); klient dostaje jedną wiadomość o danym terminie, także gdy stan się potem zmieni albo termin minie (drugi mail po terminie: decyzja produktowa); alarm z crona dla stojącej wysyłki po 2 godzinach, od 23:00 po 5 minutach. Górnej granicy daty w zapytaniu I6 nie dodano (dziś nieosiągalne).
 - **B2b-3. Awaria KSeF:** `/messages` z Latarni (po B3) i termin 7 dni roboczych od końca awarii (art. 106nf ust. 4); `calculateOfflineDeadline` liczy dziś od daty wystawienia.
+- **B2b-3 zrobione w ten PR (30.11.2026).** Decyzje Igora: 7 dni roboczych dostaje zwykła faktura wystawiona w czasie awarii (art. 106nf) albo taka, której awarię ogłoszono przed upływem terminu (art. 106nha pkt 1), kolejna awaria w terminie liczy od swojego końca (ust. 5); bez danych z Latarni krótki termin (ostatni udany odczyt w Redisie, bez migracji); awaria całkowita tylko znosi przedłużenie; panelu operatora (`ksef-lifecycle.ts`, #1005) nie ruszano. Reguły w rejestrze nie dodano. Tekst ustawy: t.j. Dz.U. 2026 poz. 1263.
 - Osobne małe PR z rejestru: `-PDF`, `-XEDIT`, `OFFLINE`, tekst `draft-invoice-actions.tsx:48` (obiecuje kolejkę offline, która jest wyłączona).
 
 ### B3. Stan KSeF: Latarnia i własna sonda
@@ -523,6 +524,13 @@ Dotąd leżały w kolumnie „co zostało” dziennika, bez właściciela. Przyd
 | D-A4-1b-3-XEDIT | treść szkicu wycofanego zmienialna surowym PATCH | B2b | sprawdzone: otwarte |
 | D-A4-1b-3-PDF | PDF szkicu bez oznaczenia „nie jest fakturą” | B2b | sprawdzone: otwarte |
 | OFFLINE | kody `OFFLINE_*` poza katalogiem, `offline_queued` bez wyjścia (luka #5) | B2b | sprawdzone: otwarte |
+| B2b-3-CALKOWITA | przy awarii całkowitej faktury nie przesyła się do KSeF (art. 106nha pkt 2, art. 106nf ust. 7), a aplikacja w zwykłym terminie ją wyśle; dziś tylko ręczny hamulec (runbook). Potrzebna blokada z komunikatem i wyjściem | osobna sesja (decyzja Igora 30.11) | sprawdzone 30.11: otwarte |
+| B2b-3-PANEL | `lib/admin/ksef-lifecycle.ts:490` woła `ksefResendFacts` bez awarii: panel operatora może pokazać „po terminie”, choć klient, cron i akcja operatora wysyłają | po scaleniu #1005 | sprawdzone 30.11: otwarte |
+| B2b-3-GODZINA | data wystawienia nie ma godziny: faktura z dniem końca awarii, wystawiona już po nim, dostaje 7 dni roboczych | prawnik (sekcja 9) | sprawdzone 30.11: otwarte |
+| B2b-3-NIEDOSTEPNOSC | niedostępność (art. 106nh ust. 2 i 3: następny dzień roboczy po jej końcu) nie wchodzi do terminu; odmowa przychodzi wcześniej | po bramce, decyzja | sprawdzone 30.11: otwarte |
+| B2b-3-SPECJALNE | KOR, ZAL, ROZ przy awarii zostają przy dniu wystawienia (decyzja 06.10), choć art. 106nf ust. 12 daje korekcie z awarii 7 dni | Bartosz | sprawdzone 30.11: otwarte |
+| B2b-3-REJESTR | RP-TERM-05 nie obejmuje art. 106nf ust. 5 i 7 ani art. 106nha | osobny PR z `zgoda:wiedza-prawna` (decyzja Bartosza) | sprawdzone 30.11: otwarte |
+| B2b-3-ALARM | każda zmiana terminu (zwykły, „trwa awaria”, data) to nowy mail; gdy odczyt trwającej awarii starzeje się ponad dobę, termin wraca do krótkiego (możliwy mail „po terminie” i ostateczna odmowa); alarm patrzy 30 dni wstecz | po bramce | sprawdzone 30.11: otwarte |
 | ZAP-01-f | KPiR bez `assertAcceptedEnvironmentKnown`: przyjęte bez środowiska znikają po cichu | F2 | sprawdzone: otwarte |
 | S10 | portal księgowej bez filtra środowiska | F2 | sprawdzone: brak filtra |
 | D-A4-2 | `ksef_submissions` bez środowiska, I5 uzgadnia dokument z TEST w bieżącym środowisku | F2 | do sprawdzenia |

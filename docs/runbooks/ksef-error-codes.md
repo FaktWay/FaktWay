@@ -224,6 +224,8 @@ Zastrzeżenia:
   w tej sekcji (powrót do szkicu albo zgłoszenie Bartoszowi). Gdy komunikatu
   nie da się odczytać, przychodzi błąd Sentry
   `ksef-latarnia-nieczytelny-komunikat`.
+  Gdy przed wysyłką po zwykłym terminie Redis nie odpowiada, zadanie nie
+  odmawia, tylko ponawia (błąd przejściowy).
 - Panel `/admin/ksef` (opis stanu faktury) liczy jeszcze krótszy termin i może
   pokazać „po terminie”, choć klient i cron wysyłają (ustalenie B2b-3-PANEL);
   sama akcja operatora „Wyślij ponownie” liczy termin z awarią.

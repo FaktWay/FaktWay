@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OPEN_DEADLINE_DAY, outagesFromMessages, type KsefOutage } from '@/lib/ksef/offline-awarie';
-import { loadKsefOutages, refreshKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
+import { assertSendDeadline, loadKsefOutages, refreshKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import {
   assertIssueDateSendable,
   regularIssueDateSendable,
@@ -17,6 +17,18 @@ import { unsentTexts } from '@/lib/ksef/unsent-invoice';
  */
 
 const store = vi.hoisted(() => new Map<string, unknown>());
+const redis = vi.hoisted(() => ({ down: false }));
+const sentry = vi.hoisted(() => vi.fn());
+vi.mock('@sentry/nextjs', () => ({ captureMessage: sentry }));
+vi.mock('@/lib/cache/redis', () => ({
+  isRedisConfigured: () => true,
+  getRedis: () => ({
+    get: async (key: string) => {
+      if (redis.down) throw new Error('Redis nie odpowiada');
+      return store.get(key) ?? null;
+    },
+  }),
+}));
 vi.mock('@/lib/cache', () => ({
   cacheGet: async (key: string) => store.get(key) ?? null,
   cacheSet: async (key: string, value: unknown) => {
@@ -44,6 +56,8 @@ describe('termin przesłania przy awarii', () => {
     ['kolejna awaria po przedłużonym terminie już nie',
       [failure('2026-11-16', '2026-11-17'), failure('2026-11-27', '2026-11-30')], '2026-11-26'],
     ['awaria trwa: daty jeszcze nie ma', [failure('2026-11-16', null)], OPEN_DEADLINE_DAY],
+    // Data wystawienia nie ma godziny: dzień końca awarii liczymy jako czas awarii (pytanie do prawnika).
+    ['wystawiona w dniu końca awarii', [failure('2026-11-12', '2026-11-13')], '2026-11-24'],
     ['awaria całkowita w terminie znosi przedłużenie',
       [failure('2026-11-16', '2026-11-17'), total('2026-11-19', '2026-11-20')], '2026-11-16'],
     ['awaria całkowita po terminie przedłużonym nie ma znaczenia',
@@ -117,6 +131,23 @@ describe('komunikaty Latarni', () => {
     expect(outagesFromMessages([message({ id: 'K/9', type: 'FAILURE_END', end: null })])).toEqual([]);
   });
 
+  it('awaria całkowita: ogłoszenie nie później niż jej początek, a cudzy koniec jej nie skraca', () => {
+    const category = 'TOTAL_FAILURE';
+    const updated = message({ category, version: 2, end: '2026-11-20T12:00:00+00:00', published: '2026-11-20T12:05:00+00:00' });
+    expect(outagesFromMessages([updated])).toEqual([{ ...total('2026-11-16', '2026-11-20') }]);
+    const otherEnd = message({ id: 'K/9', category, type: 'FAILURE_END', eventId: 7, start: '2026-11-17T08:00:00+00:00', end: '2026-11-17T12:00:00+00:00' });
+    expect(outagesFromMessages([message({ category }), otherEnd])).toContainEqual(total('2026-11-16', null));
+  });
+
+  it('koniec powiązany identyfikatorem zdarzenia także po zmianie kategorii', () => {
+    const end = message({ id: 'K/9', category: 'TOTAL_FAILURE', type: 'FAILURE_END', start: '2026-11-17T08:00:00+00:00', end: '2026-11-17T12:00:00+00:00' });
+    expect(outagesFromMessages([message({}), end])!.every((o) => o.endDay !== null)).toBe(true);
+  });
+
+  it('znacznik czasu bez strefy = nie znamy dnia', () => {
+    expect(outagesFromMessages([message({ end: '2026-11-17T23:30:00' })])).toBeNull();
+  });
+
   it('komunikat o awarii bez czytelnego początku = nie znamy obrazu', () => {
     expect(outagesFromMessages([message({ start: null })])).toBeNull();
   });
@@ -126,7 +157,11 @@ describe('odczyt i zapis', () => {
   const respond = (body: unknown, ok = true) =>
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok, json: async () => body })));
 
-  beforeEach(() => store.clear());
+  beforeEach(() => {
+    store.clear();
+    redis.down = false;
+    sentry.mockClear();
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it('zapisany odczyt przeżywa brak odpowiedzi Latarni; otwarta awaria wygasa po dobie', async () => {
@@ -139,6 +174,27 @@ describe('odczyt i zapis', () => {
     expect(await loadKsefOutages('production', now)).toHaveLength(2);
     const later = await loadKsefOutages('production', new Date('2026-11-19T10:00:01Z'));
     expect(later).toEqual([failure('2026-11-17', '2026-11-17', '2026-11-16')]);
+  });
+
+  it('odpowiedź o nieznanym kształcie daje sygnał operatorowi, brak odpowiedzi nie', async () => {
+    respond(null, false);
+    await refreshKsefOutages('production');
+    expect(sentry).not.toHaveBeenCalled();
+    respond([{ id: 1 }]);
+    await refreshKsefOutages('production');
+    expect(sentry).toHaveBeenCalledTimes(1);
+  });
+
+  it('przed wysyłką: błąd Redisa po zwykłym terminie to ponowienie, nie ostateczna odmowa', async () => {
+    redis.down = true;
+    const late = new Date('2026-11-18T10:00:00Z');
+    await expect(assertSendDeadline('regular', P1, 'production', late)).rejects.toThrow('Redis nie odpowiada');
+    // W zwykłym terminie Redis nie jest potrzebny.
+    await expect(assertSendDeadline('regular', P1, 'production', new Date('2026-11-16T10:00:00Z'))).resolves.toBeUndefined();
+    redis.down = false;
+    await expect(assertSendDeadline('regular', P1, 'production', late)).rejects.toThrow('ISSUE_DATE_PASSED');
+    store.set('ksef:latarnia:outages:production', { fetchedAt: late.toISOString(), outages: [failure('2026-11-16', '2026-11-17')] });
+    await expect(assertSendDeadline('regular', P1, 'production', late)).resolves.toBeUndefined();
   });
 
   it('bez odczytu i poza produkcją nie ma żadnej awarii', async () => {

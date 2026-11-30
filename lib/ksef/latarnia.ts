@@ -59,10 +59,15 @@ export async function fetchKsefOfficialStatus(env: KsefEnvironment): Promise<Kse
   return { status, end };
 }
 
-/** Komunikaty MF o przerwach i awariach (trzymane 30 dni po końcu zdarzenia); `null` = nie wiadomo. */
-export async function fetchKsefMessages(env: KsefEnvironment): Promise<LatarniaMessage[] | null> {
-  const parsed = messagesSchema.safeParse(await getLatarnia(env, '/messages'));
-  return parsed.success ? parsed.data : null;
+/**
+ * Komunikaty MF o przerwach i awariach (trzymane 30 dni po końcu zdarzenia);
+ * `null` = brak odpowiedzi, `'unreadable'` = odpowiedź o nieznanym kształcie.
+ */
+export async function fetchKsefMessages(env: KsefEnvironment): Promise<LatarniaMessage[] | 'unreadable' | null> {
+  const body = await getLatarnia(env, '/messages');
+  if (body === null) return null;
+  const parsed = messagesSchema.safeParse(body);
+  return parsed.success ? parsed.data : 'unreadable';
 }
 
 /** Odpowiedź Latarni jako JSON; `null` przy każdym błędzie i poza produkcją. */

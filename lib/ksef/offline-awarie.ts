@@ -33,8 +33,9 @@ export interface KsefOutage {
 /** Termin, którego jeszcze nie ma: awaria trwa (7 dni roboczych liczy się od jej końca). */
 export const OPEN_DEADLINE_DAY = '9999-12-31';
 
+/** Dzień w Polsce; znacznik bez strefy czasowej odrzucamy (przy północy przesunąłby dzień). */
 const day = (instant: string | null | undefined): string | null => {
-  const at = Date.parse(instant ?? '');
+  const at = /(Z|[+-]\d{2}:?\d{2})$/.test(instant ?? '') ? Date.parse(instant!) : Number.NaN;
   return Number.isNaN(at) ? null : todayInWarsaw(new Date(at));
 };
 
@@ -54,19 +55,22 @@ export function outagesFromMessages(messages: LatarniaMessage[]): KsefOutage[] |
   const ends = all.filter((m) => m.type === 'FAILURE_END');
   const starts = all.filter((m) => m.type !== 'FAILURE_END');
   const linked = (start: LatarniaMessage, end: LatarniaMessage) =>
-    start.category === end.category &&
-    ((start.eventId != null && start.eventId === end.eventId) || (!!start.start && start.start === end.start));
+    (start.eventId != null && start.eventId === end.eventId) ||
+    (start.category === end.category && !!start.start && start.start === end.start);
   // Koniec bez swojego początku (np. początek wypadł z listy) też opisuje okres,
   // ale tylko z datą końca: inaczej powstałaby awaria bez końca.
   const orphans = ends.filter((end) => !!end.end && !starts.some((start) => linked(start, end)));
-  // Powiązany koniec; bez powiązania pierwszy koniec tej kategorii po starcie
-  // (krótsza awaria to bezpieczny kierunek: nie przedłużamy po cichu).
+  // Powiązany koniec; zwykłej awarii bez powiązania — pierwszy koniec tej kategorii
+  // po starcie (krótsza awaria = nie przedłużamy po cichu). Awarii całkowitej tak
+  // nie skracamy: ona przedłużenie znosi, więc tu krócej znaczyłoby dłuższy termin.
   const endOf = (start: LatarniaMessage) =>
     ends.find((end) => !!end.end && linked(start, end))?.end ??
-    ends
-      .filter((end) => end.category === start.category && Date.parse(end.end ?? '') >= Date.parse(start.start ?? ''))
-      .map((end) => end.end!)
-      .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ??
+    (start.category === 'FAILURE'
+      ? ends
+          .filter((end) => end.category === 'FAILURE' && Date.parse(end.end ?? '') >= Date.parse(start.start ?? ''))
+          .map((end) => end.end!)
+          .sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+      : undefined) ??
     null;
 
   const outages: KsefOutage[] = [];
@@ -75,10 +79,13 @@ export function outagesFromMessages(messages: LatarniaMessage[]): KsefOutage[] |
     const end = message.end ?? endOf(message);
     const endDay = end ? day(end) : null;
     if (!startDay || (end && !endDay)) return null;
+    const total = message.category === 'TOTAL_FAILURE';
+    const published = day(message.published) ?? startDay;
     outages.push({
-      kind: message.category === 'TOTAL_FAILURE' ? 'total' : 'failure',
+      kind: total ? 'total' : 'failure',
       startDay,
-      announcedDay: day(message.published) ?? startDay,
+      // Nowsza wersja komunikatu może mieć późniejsze `published`; awarii całkowitej to nie odsuwa.
+      announcedDay: total && startDay < published ? startDay : published,
       endDay,
     });
   }
