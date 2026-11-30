@@ -1,5 +1,7 @@
 import 'server-only';
 
+import * as Sentry from '@sentry/nextjs';
+
 import { logAudit } from '@/lib/audit/log';
 import {
   buildInvoiceFromForm,
@@ -328,15 +330,32 @@ async function rateForSave(
   return found.ok ? { ok: true, rate: found.rate } : { ok: false, error: found.error };
 }
 
+const VAT_READ_FAILED =
+  'Nie udało się odczytać ustawień VAT firmy, więc faktury nie zapisaliśmy. Spróbuj ponownie za chwilę, ' +
+  'a jeśli to się powtórzy, napisz na pomoc@faktway.pl.';
+
+/** Status VAT firmy do treści faktury; nieudany odczyt to odmowa przed zapisem, nie „czynny podatnik”. */
+async function exemptionForIssue(
+  supabase: SessionDb,
+  tenantId: string,
+): Promise<{ ok: true; basis: string | null } | { ok: false; error: string }> {
+  try {
+    return { ok: true, basis: await readTenantVatExemption(supabase, tenantId) };
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'invoices.issue' }, extra: { tenantId } });
+    return { ok: false, error: VAT_READ_FAILED };
+  }
+}
+
 /**
  * Szkic zwykłej faktury (`saveDraftAction`). Wołający odmawia wcześniej
  * szkicu z pozycji cyklicznej (C2) i sprawdza schemat.
  */
 export async function saveRegularDraft(ctx: RegularIssueContext, values: InvoiceFormValues): Promise<RegularIssueResult> {
   const { supabase, tenant, userId } = ctx;
-  // Odpornie: przed wgraniem 00091 kolumny nie ma — zwykła faktura nie może
-  // od niej zależeć.
-  const vatExemptionBasis = await readTenantVatExemption(supabase, tenant.id);
+  const exemption = await exemptionForIssue(supabase, tenant.id);
+  if (!exemption.ok) return { success: false, error: exemption.error };
+  const vatExemptionBasis = exemption.basis;
   // Bez 00094 nie znamy prawnej adnotacji P_16; nie zapisujemy dokumentu.
   const cashMethod = await readTenantCashMethodForIssuance(supabase, tenant.id);
 
@@ -396,9 +415,9 @@ export async function saveAndSendRegularInvoice(
   // reguła dla wszystkich dokumentów. Inną datę można zapisać jako szkic.
   const notToday = issueDateNotTodayError(values.issueDate, 'form');
   if (notToday) return { success: false, error: notToday };
-  // Odpornie: przed wgraniem 00091 kolumny nie ma — zwykła faktura nie może
-  // od niej zależeć.
-  const vatExemptionBasis = await readTenantVatExemption(supabase, tenant.id);
+  const exemption = await exemptionForIssue(supabase, tenant.id);
+  if (!exemption.ok) return { success: false, error: exemption.error };
+  const vatExemptionBasis = exemption.basis;
   // Bez 00094 nie znamy prawnej adnotacji P_16; nie zapisujemy dokumentu.
   const cashMethod = await readTenantCashMethodForIssuance(supabase, tenant.id);
   // Krok 2.1: waluta obca: wyłącznik i kurs NBP przed zapisem (jeden kurs na fakturę).

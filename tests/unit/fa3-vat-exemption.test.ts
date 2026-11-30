@@ -111,8 +111,18 @@ describe('podstawa zwolnienia — ustawienie firmy', () => {
     return { from: () => q } as unknown as SupabaseClient;
   }
 
-  it('przed migracją (brak kolumny, 42703) = „nie zwolniona”, a nie wywrócona strona', async () => {
-    await expect(readTenantVatExemption(klient({ data: null, error: { code: '42703', message: 'column does not exist' } }), 't')).resolves.toBeNull();
+  it('brak kolumny (42703) to też błąd odczytu, nie „czynny podatnik”', async () => {
+    await expect(readTenantVatExemption(klient({ data: null, error: { code: '42703', message: 'column does not exist' } }), 't')).rejects.toThrow('42703');
+  });
+
+  it('pusta odpowiedź (bez wiersza i bez błędu) rzuca komunikat z wyjściem', async () => {
+    await expect(readTenantVatExemption(klient({ data: null, error: null }), 't')).rejects.toThrow(
+      /Nie można odczytać ustawień VAT firmy.*pomoc@faktway\.pl.*: odpowiedź bazy bez wiersza i bez błędu/,
+    );
+  });
+
+  it('wiersz firmy bez zwolnienia = czynny podatnik', async () => {
+    await expect(readTenantVatExemption(klient({ data: { vat_exemption_basis: null }, error: null }), 't')).resolves.toBeNull();
   });
 
   it('każdy inny błąd odczytu rzuca — błąd to nie „czynny podatnik”', async () => {

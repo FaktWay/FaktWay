@@ -44,7 +44,7 @@ export default async function NewQuotePage() {
   }
   const [lastAccount, vatExemptionBasis, catalogHints] = await Promise.all([
     lastQuoteBankAccount(supabase, tenantId),
-    readTenantVatExemption(supabase, tenantId).catch(() => null),
+    readTenantVatExemption(supabase, tenantId),
     podpowiedziDokumentowDostepne(),
   ]);
 

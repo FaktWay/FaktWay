@@ -97,7 +97,7 @@ function from(name: string) {
 }
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const m = vi.hoisted(() => ({ exempt: null as string | null, audit: vi.fn() }));
+const m = vi.hoisted(() => ({ exempt: null as string | null, exemptError: false, audit: vi.fn() }));
 
 vi.mock('@/lib/supabase/auth-context', () => ({
   requireUserAndActiveOrg: vi.fn(async (check?: { expectedTenantId?: string }) => {
@@ -110,7 +110,10 @@ vi.mock('@/lib/supabase/auth-context', () => ({
 }));
 vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
   ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
-  readTenantVatExemption: async () => m.exempt,
+  readTenantVatExemption: async () => {
+    if (m.exemptError) throw new Error('Nie można odczytać ustawień VAT firmy: 57014');
+    return m.exempt;
+  },
 }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -146,6 +149,7 @@ beforeEach(() => {
   insertFail.on = false;
   insertFail.code = undefined;
   m.exempt = null;
+  m.exemptError = false;
   m.audit.mockReset();
 });
 
@@ -191,6 +195,14 @@ describe('koszt wpisany ręcznie: zapis', () => {
     const w = wiersze()[0]!;
     expect(w.vat_deductible_amount).toBe(0);
     expect(kpirCostAmount(w as never)).toBe(123);
+  });
+
+  it('nieudany odczyt zwolnienia: komunikat z wyjściem i bez zapisu', async () => {
+    m.exemptError = true;
+    const r = await createManualExpenseAction({ ...OK, documentType: 'invoice', netAmount: 100, vatAmount: 23, grossAmount: 123 }, TENANT);
+    expect(r).toEqual({ success: false, error: expect.stringContaining('pomoc@faktway.pl') });
+    expect(rpcCalls).toEqual([]);
+    expect(m.audit).not.toHaveBeenCalled();
   });
 
   it('firma zwolniona z VAT nie odlicza VAT nawet z faktury', async () => {

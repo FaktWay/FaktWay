@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 /**
  * Uruchomienie PRAWDZIWEGO `scripts/ops/kontrola-faktur-ksef.sh` bez serwerów.
@@ -69,7 +69,7 @@ export function createScriptHarness(fakeDocker: string): ScriptHarness {
         timeout: 120_000,
         env: {
           NODE_ENV: 'test',
-          PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`,
+          PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
           HOME: dir,
           LANG: 'C.UTF-8',
           FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'),
