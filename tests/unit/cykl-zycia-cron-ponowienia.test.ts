@@ -52,6 +52,11 @@ const m = vi.hoisted(() => ({
   env: vi.fn((): KsefEnvironment => 'test'),
   captureMessage: vi.fn(),
   captureException: vi.fn(),
+  /** Faktury z żywym zadaniem w pg-boss (odpowiedź na odczyt `pgboss.job`). */
+  liveJobs: [] as string[],
+  jobQuery: vi.fn(),
+  contact: vi.fn(),
+  audit: vi.fn(),
   updates: [] as Array<{ table: string; patch: Row; filters: Recorded }>,
   /** Każde `select(kolumny)` — test sprawdza, co cron naprawdę pobiera. */
   selects: [] as Array<{ table: string; columns: string }>,
@@ -125,6 +130,7 @@ function fakeAdmin() {
       }
       if (fn === 'ksef_lifecycle_violations') return { data: m.violations, error: null };
       if (fn === 'release_ksef_enqueue') return { data: await m.release(args), error: null };
+      if (fn === 'ksef_has_contact_evidence') return m.contact(args);
       throw new Error(`rpc ${fn}`);
     },
     from: (table: 'invoices' | 'audit_logs') => {
@@ -180,6 +186,8 @@ function fakeAdmin() {
         or: (expr: string) => {
           m.ors.push({ table, expr });
           const term = (t: string): ((r: Row) => boolean) => {
+            const isNull = /^(\w+)\.is\.null$/.exec(t);
+            if (isNull) return (r) => r[isNull[1]!] === null || r[isNull[1]!] === undefined;
             const and = /^and\(([\s\S]*)\)$/.exec(t);
             if (and) {
               const parts = splitColumns(and[1]!).map(term);
@@ -189,6 +197,7 @@ function fakeAdmin() {
             if (!cmp) throw new Error(`or: nieobsługiwany warunek ${t}`);
             const [, col, op, value] = cmp;
             return (r) => {
+              if (r[col!] === null) return false;
               const x = String(r[col!]);
               return op === 'gt' ? x > value! : op === 'lt' ? x < value! : x === value;
             };
@@ -211,6 +220,8 @@ function fakeAdmin() {
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeAdmin() }));
 vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: m.send }));
+vi.mock('@/lib/jobs/boss', () => ({ startBoss: async () => ({ getDb: () => ({ executeSql: m.jobQuery }) }) }));
+vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: m.audit }));
 vi.mock('@/lib/ksef/submission-holds', () => ({ isKsefSubmissionPaused: m.paused }));
 vi.mock('@/lib/ksef/claim-environment', () => ({ requireConfiguredKsefEnvironment: m.env }));
 vi.mock('@sentry/nextjs', () => ({ captureMessage: m.captureMessage, captureException: m.captureException }));
@@ -299,6 +310,11 @@ beforeEach(() => {
   m.env.mockImplementation(() => 'test');
   m.paused.mockResolvedValue(false);
   m.release.mockResolvedValue(true);
+  m.liveJobs = [];
+  m.contact.mockResolvedValue({ data: false, error: null });
+  m.jobQuery.mockImplementation(async (_sql: string, [, ids]: [string, string[]]) => ({
+    rows: ids.filter((id) => m.liveJobs.includes(id)).map((value) => ({ value })),
+  }));
   m.send.mockImplementation(async (_event: unknown, options?: { inTransaction?: (tx: Tx) => Promise<void> }) => {
     const tx: Tx = { executeSql: vi.fn(async (sql: string, values: unknown[]) => { sqlCalls.push([sql, values]); return { rows: [], rowCount: 1 }; }) };
     await options?.inTransaction?.(tx);
@@ -348,6 +364,133 @@ describe('I1 — queued bez zlecenia', () => {
     ]);
     const warned = (ctx.logger.warn as ReturnType<typeof vi.fn>).mock.calls.map(([message]) => String(message));
     expect(warned.some((message) => message.includes('00186'))).toBe(true);
+  });
+});
+
+/**
+ * G1-LIMIT: trzecie przerwanie tego samego joba (`retryLimit: 2`) kończy go w
+ * pg-boss jako `failed` bez `onExhausted`, a faktura zostaje w `sending`.
+ * Niezmiennik: `sending` ponad 30 min bez żywego zadania dostaje wyjście,
+ * które nigdy nie jest ślepym drugim POST.
+ */
+describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
+  const CLAIMED_LONG_AGO = '2026-10-03T11:00:00.000Z';
+  const sendingRow = (id: string, extra: Row = {}) => failedRow(id, 'x', {
+    ksef_status: 'sending', last_error_code: null, last_error: null,
+    submitted_to_ksef_at: CLAIMED_LONG_AGO, ksef_send_owner: 'proba-1', ...extra,
+  });
+  const i2 = (id: string) => ({ invariant: 'I2', invoice_id: id, tenant_id: TENANT });
+
+  it('bez dowodu kontaktu: failed INFRA, przejęcie zwolnione, ślad w audycie, bez zlecenia w tym przebiegu', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'INFRA', ksef_send_owner: null });
+    expect(report).toMatchObject({ i2Interrupted: 1, i2Uncertain: 0, errors: 0 });
+    expect(m.contact).toHaveBeenCalledWith({ p_invoice_id: ID1, p_tenant_id: TENANT });
+    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'invoice.submit_failed', tenantId: TENANT, entityId: ID1,
+      metadata: expect.objectContaining({ errorCode: 'INFRA', reason: 'job-lost' }),
+    }));
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('z dowodem kontaktu: failed RESULT_UNCERTAIN (klasa reconcile), zero zleceń i alarm operatora', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+    m.contact.mockResolvedValue({ data: true, error: null });
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN', ksef_send_owner: null });
+    expect(report).toMatchObject({ i2Uncertain: 1, i2Interrupted: 0, errors: 0 });
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.captureMessage).toHaveBeenCalled();
+  });
+
+  it('zadanie jeszcze żyje (czeka na ponowienie z fakturą w sending): faktura bez zmian', async () => {
+    m.violations = [i2(ID1), i2(ID2)];
+    m.tables.invoices = [sendingRow(ID1), sendingRow(ID2)];
+    m.liveJobs = [ID1];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending', ksef_send_owner: 'proba-1' });
+    expect(m.tables.invoices[1]).toMatchObject({ ksef_status: 'failed' });
+    expect(report).toMatchObject({ i2Interrupted: 1 });
+    const [sql, values] = m.jobQuery.mock.calls[0]!;
+    expect(sql).toContain("state IN ('created', 'retry', 'active')");
+    expect(values).toEqual(['invoice.submit.requested', [ID1, ID2]]);
+  });
+
+  it('nowe przejęcie między odczytem strażnika a zapisem: nie nadpisuje trwającej wysyłki', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: new Date(NOW.getTime() - 60_000).toISOString() })];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
+    expect(report).toMatchObject({ i2Interrupted: 0, i2Uncertain: 0, errors: 0 });
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('brak znacznika przejęcia (stary wiersz): RESULT_UNCERTAIN także bez dowodu kontaktu', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: null })];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN' });
+    expect(report).toMatchObject({ i2Uncertain: 1 });
+  });
+
+  it('przerwane „tylko uzgodnij” bez dowodu kontaktu: RESULT_UNCERTAIN, automat nie wyśle od nowa', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+    m.tables.audit_logs = [
+      { action: 'invoice.send_requeued', entity_id: ID1, created_at: '2026-10-03T07:00:00.000Z', details_json: { reconcile_only: false } },
+      { action: 'invoice.send_requeued', entity_id: ID1, created_at: '2026-10-03T10:00:00.000Z', details_json: { reconcile_only: true } },
+    ];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ last_error_code: 'RESULT_UNCERTAIN' });
+    expect(report).toMatchObject({ i2Uncertain: 1 });
+  });
+
+  it('nie da się sprawdzić zadań w kolejce: nic nie zmienia, błąd w raporcie, reszta crona idzie dalej', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1), failedRow(ID2, 'INFRA')];
+    m.jobQuery.mockRejectedValue(new Error('baza zadań niedostępna'));
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ errors: 1, requeued: 1, i2Interrupted: 0 });
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
+  });
+
+  it('błąd odczytu dowodu kontaktu: faktura zostaje w sending do następnego przebiegu', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+    m.contact.mockResolvedValue({ data: null, error: { message: 'timeout' } });
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ errors: 1, i2Interrupted: 0, i2Uncertain: 0 });
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
+  });
+
+  it('wyłącznik wysyłek nie blokuje porządkowania (nic nie wysyła)', async () => {
+    m.paused.mockResolvedValue(true);
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ i2Interrupted: 1 });
+    expect(m.send).not.toHaveBeenCalled();
   });
 });
 
