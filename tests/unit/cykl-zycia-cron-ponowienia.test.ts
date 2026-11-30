@@ -396,8 +396,8 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
     expect(report).toMatchObject({ i2Released: 1, requeued: 0, errors: 0 });
     expect(m.updates[0]!.filters).toEqual(expect.arrayContaining([['id', ID1], ['tenant_id', TENANT], ['ksef_status', 'sending']]));
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'invoice.send_lease_released', tenantId: TENANT, entityId: ID1,
-      metadata: { invariant: 'I2', code: 'RESULT_UNCERTAIN', source: 'cron.ksef-lifecycle-reconcile' },
+      action: 'invoice.submit_failed', tenantId: TENANT, entityId: ID1,
+      metadata: { finalStatus: 'failed', errorCode: 'RESULT_UNCERTAIN', reason: 'job-lost', invariant: 'I2' },
     }));
     expect(m.captureMessage).toHaveBeenCalled();
     expect(m.send).not.toHaveBeenCalled();
@@ -453,6 +453,18 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
 
     expect(report).toMatchObject({ i2Released: 1 });
     expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('paczka liczy sieroty, nie wiersze strażnika: 100 faktur z żywym zadaniem nie zasłania sieroty', async () => {
+    const alive = Array.from({ length: LIFECYCLE_BATCH }, (_, n) => uuidN(n + 1));
+    m.violations = [...alive, ID1].map(i2);
+    m.tables.invoices = [...alive, ID1].map((id) => sendingRow(id));
+    m.liveJobs = alive;
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices.at(-1)).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN' });
+    expect(report).toMatchObject({ i2Released: 1, errors: 0 });
   });
 
   it('bez naruszeń I2 cron nie pyta kolejki o zadania', async () => {

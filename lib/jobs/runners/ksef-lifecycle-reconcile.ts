@@ -359,13 +359,14 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   }
 
   // ── I2: sending bez żywego zadania (G1-LIMIT) ─────────────────────
-  const stuck = violations.filter((row) => row.invariant === 'I2').slice(0, LIFECYCLE_BATCH);
+  const stuck = violations.filter((row) => row.invariant === 'I2');
   let orphans: ViolationRow[] = [];
   try {
     orphans = await step.run('i2-find-orphans', async (): Promise<ViolationRow[]> => {
       // Zadanie czekające na ponowienie (np. po 5xx) trzyma fakturę w `sending` — to nie sierota.
       const alive = await findWaitingJobsByDataField('invoice.submit.requested', 'invoiceId', stuck.map((v) => v.invoice_id));
-      return stuck.filter((v) => !alive.has(v.invoice_id));
+      // Paczka po odsianiu żywych: inaczej czekające na ponowienie zasłoniłyby sieroty.
+      return stuck.filter((v) => !alive.has(v.invoice_id)).slice(0, LIFECYCLE_BATCH);
     });
   } catch (e) {
     report.errors += 1;
@@ -565,12 +566,12 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
     if (error) throw new Error(`I2: zapis stanu faktury: ${error.message}`);
     if ((data ?? []).length === 0) return false;
     await logAuditSystem({
-      action: 'invoice.send_lease_released',
+      action: 'invoice.submit_failed',
       tenantId: v.tenant_id,
       userId: null,
       entityType: 'invoice',
       entityId: v.invoice_id,
-      metadata: { invariant: 'I2', code: SEND_ERROR_CODES.RESULT_UNCERTAIN, source: 'cron.ksef-lifecycle-reconcile' },
+      metadata: { finalStatus: 'failed', errorCode: SEND_ERROR_CODES.RESULT_UNCERTAIN, reason: 'job-lost', invariant: 'I2' },
     });
     return true;
   }
