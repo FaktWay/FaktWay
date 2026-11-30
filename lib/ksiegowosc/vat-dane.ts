@@ -21,6 +21,7 @@ import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/d
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
@@ -97,6 +98,8 @@ export async function czytajVat(
     ]);
   } catch (e) {
     if (e instanceof KsefExpenseCurrencyNotSupportedError) return { ok: false, komunikat: KOMUNIKAT_WALUTA_VAT };
+    // FZ-042: koszt w walucie bez potwierdzonych złotych (numer i wyjście w treści).
+    if (e instanceof KosztBezPotwierdzonychZlotychError) return { ok: false, komunikat: e.message };
     // FZ-022: ten sam dokument kosztu dwa razy (numer i wyjście w treści).
     if (e instanceof ZdublowanyKosztError) return { ok: false, komunikat: e.message };
     if (e instanceof AcceptedInvoiceEnvironmentIncompleteError) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO_VAT };

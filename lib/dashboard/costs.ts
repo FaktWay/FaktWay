@@ -3,6 +3,7 @@ import { documentKey, nip10 } from '@/lib/expenses/document-identity';
 import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard/ksef-invoice-cost';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
+import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
@@ -90,7 +91,9 @@ const EXPENSE_COLUMNS =
  * - koszt KSeF w walucie obcej bez przeglądu i kursu —
  *   `KsefExpenseCurrencyNotSupportedError` bez zmian;
  * - ten sam dokument kosztu dwa razy (zdjęcie i Skrzynka KSeF) —
- *   `ZdublowanyKosztError` z numerem dokumentu (FZ-022).
+ *   `ZdublowanyKosztError` z numerem dokumentu (FZ-022);
+ * - koszt ze zdjęcia w walucie bez potwierdzonych złotych —
+ *   `KosztBezPotwierdzonychZlotychError` z numerem dokumentu (FZ-042).
  */
 export async function getCosts(
   supabase: PageContext['supabase'],
@@ -141,6 +144,9 @@ export async function getCosts(
       return new Map((data ?? []).map((row) => [row.id as string, row.currency as string | null]));
     },
   );
+
+  // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje kartę.
+  assertOcrExpensesReadyForPln(visible);
 
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; karta zatrzymuje się z numerem dokumentu zamiast liczyć go dwa razy.

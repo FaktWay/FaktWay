@@ -4,7 +4,8 @@
  * - faktury sprzedaży jak ewidencja przychodów (`czytajFakturyRoku`, K3);
  * - koszty jak KPiR w aplikacji (`lib/reports/kpir-data.ts`): uznane za
  *   koszt (`is_deductible`), pełne strony, filtr środowiska KSeF, a koszt
- *   z KSeF w walucie obcej bez przeglądu zatrzymuje księgę (C-11);
+ *   z KSeF w walucie obcej bez przeglądu zatrzymuje księgę (C-11), tak jak
+ *   koszt ze zdjęcia w walucie bez potwierdzonych złotych (FZ-042);
  * - wpisy ręczne z kolumną KPiR (00171) i wersje profilu (chyba że poda je
  *   wołający, który już je przeczytał);
  * - zapłacone składki społeczne z `tax_settlements` (K7.3, D21): Fundusz Pracy
@@ -20,6 +21,7 @@ import { attachKsefNumbers, type ExportExpense } from '@/lib/exports/data-fetche
 import { assertKsefExpensesReadyForPln, KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { zdublowanyDokument, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
+import { assertOcrExpensesReadyForPln, KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, type OpcjeOdczytu } from '@/lib/ksiegowosc/ewidencja-dane';
@@ -110,6 +112,13 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number): Pr
   } catch (e) {
     // Do Kosztów odsyła tylko koszt w walucie bez przeglądu; błąd zapytania to błąd odczytu (`czytajKpir`).
     if (e instanceof KsefExpenseCurrencyNotSupportedError) return { komunikat: KOMUNIKAT_WALUTA_KOSZTU };
+    throw e;
+  }
+  // FZ-042: kwot w walucie bez potwierdzonych złotych nie wpisujemy do księgi jako złotych.
+  try {
+    assertOcrExpensesReadyForPln(widoczne);
+  } catch (e) {
+    if (e instanceof KosztBezPotwierdzonychZlotychError) return { komunikat: e.message };
     throw e;
   }
   // F11-C1: KPiR ma jeden wiersz na dowód; ten sam dokument dwa razy to podwójny koszt

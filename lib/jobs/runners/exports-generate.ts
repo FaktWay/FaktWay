@@ -41,6 +41,7 @@ import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
   generateJpkFa,
@@ -277,6 +278,8 @@ export async function onExportsGenerateExhausted(
     failure.message.startsWith(ODMOWA_JPK_V7M_PREFIX) ||
     // Krok 2.1: odmowa JPK_V7M przy fakturze w walucie (bez kursu, zaliczka, korekta, import) ma jej numer.
     failure.message.startsWith(JPK_V7M_CURRENCY_REFUSAL_PREFIX) ||
+    // FZ-042: odmowa przy koszcie w walucie bez potwierdzonych złotych ma w treści jego numer.
+    failure.message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
     // FZ-022: odmowa przy tym samym dokumencie kosztu dwa razy ma w treści jego numer.
     failure.message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
@@ -368,6 +371,10 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
       } catch (error) {
         // Ponowienie nie zmieni waluty kosztu — to czeka na przegląd (C-11).
         if (error instanceof KsefExpenseCurrencyNotSupportedError) {
+          throw new NonRetriableError(error.message);
+        }
+        // FZ-042: koszt bez potwierdzonych złotych czeka na klienta w Kosztach.
+        if (error instanceof KosztBezPotwierdzonychZlotychError) {
           throw new NonRetriableError(error.message);
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.

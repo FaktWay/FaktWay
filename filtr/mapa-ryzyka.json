@@ -1043,7 +1043,8 @@
         "scripts/verify-migration-00200.sh",
         "scripts/ops/{kontrola-faktur-ksef,ksef-historia,pojemnosc-db,faktway-inwentarz}.sh",
         "scripts/ops/kontrola-go-live-ksef.sh",
-        "scripts/ops/koszt-dwa-razy.{sh,sql}"
+        "scripts/ops/koszt-dwa-razy.{sh,sql}",
+        "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}"
       ]
     },
     {

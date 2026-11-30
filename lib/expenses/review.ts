@@ -410,6 +410,9 @@ export async function reviewExpense(
       // OCR obiecują: „wejdzie z kwotą w złotych”), chyba że klient świadomie
       // odznaczył KPiR. Ślad potwierdzenia dochodzi obok oryginału z dokumentu.
       patch.is_deductible = updates.is_deductible ?? true;
+      // FZ-042: wiersz sprzed obsługi walut mógł mieć do odliczenia VAT
+      // z dokumentu w walucie; ten nie idzie do odliczenia automatycznie.
+      patch.vat_deductible_amount = 0;
       const confirmedAt = new Date().toISOString();
       let categoryBefore: PlnConfirmationCategoryBefore | undefined;
       // Kategorię od automatu job liczył bez kwoty w złotych (#816), więc

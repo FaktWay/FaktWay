@@ -15,6 +15,7 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -206,6 +207,15 @@ async function fetchExpensesForExport(
   );
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+  // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
+  // eksport, zamiast wejść do KPiR i JPK_V7M z kwotami w walucie jako złote.
+  assertOcrExpensesReadyForPln(eligible.map((row) => ({
+    source: typeof row.source === 'string' ? row.source : null,
+    ksef_invoice_id: typeof row.ksef_invoice_id === 'string' ? row.ksef_invoice_id : null,
+    issue_date: String(row.issue_date),
+    document_number: typeof row.document_number === 'string' ? row.document_number : null,
+    ocr_extracted_data: (row.ocr_extracted_data ?? null) as Json,
+  })));
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
   assertJedenKosztNaDokument(eligible.map((row) => ({
