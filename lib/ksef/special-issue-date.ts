@@ -11,7 +11,9 @@
  *     do końca następnego dnia roboczego w czasie polskim (art. 106nda ust. 2,
  *     `calculateOfflineDeadline`; sobota i dni wolne od pracy się nie liczą).
  *     KSeF przyjmie ją też po terminie (scenariusz 13b), więc pilnuje go
- *     aplikacja. Data nieczytelna = odmowa.
+ *     aplikacja. Data nieczytelna = odmowa. Awaria KSeF ogłoszona przez MF
+ *     wydłuża ten termin (B2b-3, `offline-awarie.ts`); bez przekazanych
+ *     komunikatów obowiązuje krótszy.
  *
  * Dwa sprawdzenia: runner przed całą wysyłką (ponowienie, przejęcie) i hak
  * otwarcia sesji tuż przed plikiem — uwierzytelnienie, archiwum i sesja
@@ -24,6 +26,7 @@
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
 import { calculateOfflineDeadline, lastBusinessDayBefore } from './idempotency';
+import { deadlineWithOutages, outageIssueDateFrom, type KsefOutage } from './offline-awarie';
 import { SEND_ERROR_CODES } from './send-error-classes';
 
 /** Treść błędu ze znacznikiem kodu — klasyfikator czyta znacznik, klient dostaje resztę. */
@@ -60,16 +63,22 @@ function isCalendarDay(value: unknown): value is string {
 
 /**
  * B2a: ostatni dzień (czas polski), w którym zwykła faktura z tą datą
- * wystawienia może wyjść do KSeF — następny dzień roboczy po niej;
+ * wystawienia może wyjść do KSeF — następny dzień roboczy po niej, przy
+ * awarii KSeF 7 dni roboczych od jej końca (`OPEN_DEADLINE_DAY`, gdy trwa);
  * `null` = data nieczytelna.
  */
-export function regularSendDeadlineDay(issueDate: unknown): string | null {
-  return isCalendarDay(issueDate) ? todayInWarsaw(calculateOfflineDeadline(issueDate, false)) : null;
+export function regularSendDeadlineDay(issueDate: unknown, outages: readonly KsefOutage[] = []): string | null {
+  if (!isCalendarDay(issueDate)) return null;
+  return deadlineWithOutages(issueDate, todayInWarsaw(calculateOfflineDeadline(issueDate, false)), outages);
 }
 
 /** B2a jako predykat: zwykłą fakturę wolno wysłać do końca dnia `regularSendDeadlineDay` włącznie. */
-export function regularIssueDateSendable(issueDate: unknown, now: Date = new Date()): boolean {
-  const deadline = regularSendDeadlineDay(issueDate);
+export function regularIssueDateSendable(
+  issueDate: unknown,
+  now: Date = new Date(),
+  outages: readonly KsefOutage[] = [],
+): boolean {
+  const deadline = regularSendDeadlineDay(issueDate, outages);
   return deadline !== null && todayInWarsaw(now) <= deadline;
 }
 
@@ -79,15 +88,23 @@ export function regularIssueDateSendable(issueDate: unknown, now: Date = new Dat
  * Dla poprawnej daty `regularIssueDateSendable(d, now)` ⟺ `d >= ta data`
  * (termin to następny dzień roboczy po `d`, więc mija dopiero wtedy, gdy
  * między `d` a dziś leży dzień roboczy; pilnuje tego test własności).
+ * Przy awarii granica cofa się (luźno: dokładnie sprawdza `ksefResendFacts`).
  */
-export function regularSendableIssueDateFrom(now: Date = new Date()): string {
-  return lastBusinessDayBefore(todayInWarsaw(now));
+export function regularSendableIssueDateFrom(now: Date = new Date(), outages: readonly KsefOutage[] = []): string {
+  const today = todayInWarsaw(now);
+  const regular = lastBusinessDayBefore(today);
+  const outage = outageIssueDateFrom(outages, today);
+  return outage !== null && outage < regular ? outage : regular;
 }
 
 /** Treść odmowy zwykłej faktury po terminie (B2a) — znacznik kodu jak w `issueDatePassedMessage`. */
-export function regularIssueDatePassedMessage(issueDate: string): string {
-  const deadline = regularSendDeadlineDay(issueDate);
-  const why = deadline
+export function regularIssueDatePassedMessage(issueDate: string, outages: readonly KsefOutage[] = []): string {
+  const deadline = regularSendDeadlineDay(issueDate, outages);
+  const extended = deadline !== regularSendDeadlineDay(issueDate);
+  const why = deadline && extended
+    ? `ma datę wystawienia ${issueDate}, po awarii KSeF wysyłamy ją najpóźniej 7 dni roboczych od jej końca, ` +
+      `a ten termin minął z końcem dnia ${deadline}.`
+    : deadline
     ? `ma datę wystawienia ${issueDate}, a fakturę, która nie wyszła w dniu wystawienia, wysyłamy do KSeF ` +
       `najpóźniej do końca następnego dnia roboczego, a ten termin minął z końcem dnia ${deadline}.`
     : `nie ma poprawnej daty wystawienia (${issueDate || 'brak'}), więc nie sprawdzimy terminu jej przesłania do KSeF.`;
@@ -105,17 +122,31 @@ export function issueDateRuleOf(kind: unknown): IssueDateRule {
 }
 
 /** Czy dokument z tą datą wystawienia wolno teraz wysłać do KSeF (00147 albo B2a). */
-export function issueDateSendable(rule: IssueDateRule, issueDate: unknown, now: Date = new Date()): boolean {
-  return rule === 'regular' ? regularIssueDateSendable(issueDate, now) : specialIssueDateIsToday(issueDate, now);
+export function issueDateSendable(
+  rule: IssueDateRule,
+  issueDate: unknown,
+  now: Date = new Date(),
+  outages: readonly KsefOutage[] = [],
+): boolean {
+  return rule === 'regular'
+    ? regularIssueDateSendable(issueDate, now, outages)
+    : specialIssueDateIsToday(issueDate, now);
 }
 
 /**
  * Bezpiecznik runnera i haka sesji: `IssueDatePassedError` z treścią dla
  * klienta, gdy dokumentu z tą datą nie wolno już wysłać.
  */
-export function assertIssueDateSendable(rule: IssueDateRule, issueDate: string, now: Date = new Date()): void {
-  if (issueDateSendable(rule, issueDate, now)) return;
+export function assertIssueDateSendable(
+  rule: IssueDateRule,
+  issueDate: string,
+  now: Date = new Date(),
+  outages: readonly KsefOutage[] = [],
+): void {
+  if (issueDateSendable(rule, issueDate, now, outages)) return;
   const today = todayInWarsaw(now);
-  const message = rule === 'regular' ? regularIssueDatePassedMessage(issueDate) : issueDatePassedMessage(issueDate, today);
+  const message = rule === 'regular'
+    ? regularIssueDatePassedMessage(issueDate, outages)
+    : issueDatePassedMessage(issueDate, today);
   throw new IssueDatePassedError(issueDate, today, message);
 }

@@ -4,6 +4,7 @@
  * Bez efektów. Alarm i ślady: `lib/jobs/runners/ksef-unsent-alarm.ts`.
  */
 import { sendableSpecialKinds } from '@/lib/ksef/kind-holds';
+import { OPEN_DEADLINE_DAY, type KsefOutage } from '@/lib/ksef/offline-awarie';
 import { SEND_ERROR_CODES, isAutoRequeueable, sendErrorClassOf } from '@/lib/ksef/send-error-classes';
 import { regularSendDeadlineDay } from '@/lib/ksef/special-issue-date';
 import { SUPPORT_EMAIL } from '@/lib/site';
@@ -22,10 +23,14 @@ export interface UnsentFacts {
  * Ostatni dzień (czas polski), w którym faktura może wyjść: zwykła do końca
  * następnego dnia roboczego (B2a, sobota wolna — RP-TERM-05, pytanie do
  * prawnika otwarte), dokument specjalny w dniu wystawienia (00147).
- * `null` = brak poprawnej daty.
+ * Awaria KSeF wydłuża termin zwykłej faktury (B2b-3); dopóki trwa, zwraca
+ * `OPEN_DEADLINE_DAY`. `null` = brak poprawnej daty.
  */
-export function unsentDeadlineDay(facts: Pick<UnsentFacts, 'invoice_kind' | 'issue_date'>): string | null {
-  const regular = regularSendDeadlineDay(facts.issue_date);
+export function unsentDeadlineDay(
+  facts: Pick<UnsentFacts, 'invoice_kind' | 'issue_date'>,
+  outages: readonly KsefOutage[] = [],
+): string | null {
+  const regular = regularSendDeadlineDay(facts.issue_date, outages);
   if (regular === null) return null;
   return facts.invoice_kind === 'regular' ? regular : facts.issue_date;
 }
@@ -79,7 +84,9 @@ export function unsentTexts(variant: UnsentVariant, invoiceNumber: string, deadl
   const pending = {
     subject: `Faktura ${invoiceNumber} jeszcze nie wyszła do KSeF`,
     pushTitle: 'Faktura jeszcze nie wyszła do KSeF',
-    deadlineNote: `Termin przesłania: koniec dnia ${plDay(deadline)}.`,
+    deadlineNote: deadline === OPEN_DEADLINE_DAY
+      ? 'Trwa awaria KSeF: termin przesłania to 7 dni roboczych od jej zakończenia.'
+      : `Termin przesłania: koniec dnia ${plDay(deadline)}.`,
   };
   const withConsequence = { ...pending, deadlineNote: `${pending.deadlineNote} ${AFTER_DEADLINE}` };
   switch (variant) {

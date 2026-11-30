@@ -15,6 +15,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { sendableSpecialKinds } from '@/lib/ksef/kind-holds';
 import { AUTO_REQUEUE_CODES, SEND_ERROR_CODES } from '@/lib/ksef/send-error-classes';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
 import { regularSendableIssueDateFrom } from '@/lib/ksef/special-issue-date';
 import { isKsefSubmissionPaused } from '@/lib/ksef/submission-holds';
 import { applyCursorFilter, type CursorPayload } from '@/lib/pagination/cursor';
@@ -191,6 +192,8 @@ const SKIP_COUNTER: Record<Exclude<RequeueOutcome, 'sent'>, IdCounter> = {
 export async function runKsefLifecycleReconcile({ step, logger }: JobContext): Promise<LifecycleReconcileReport> {
   const env = requireConfiguredKsefEnvironment();
   const supabase = createAdminClient();
+  // B2b-3: ogłoszona awaria KSeF wydłuża termin zwykłych faktur; bez danych zostaje krótszy.
+  const outages = await loadKsefOutages(env);
   const report: LifecycleReconcileReport = {
     paused: null, i1Released: 0, i1Lost: 0, requeued: 0, resumedAfterPause: 0,
     skippedNoData: 0, skippedHeld: 0, skippedIssueDate: 0, skippedNoNip: 0, skippedConflict: 0,
@@ -220,7 +223,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
   ): Promise<CandidateRow[]> => {
     // B2a: zwykłe tylko w terminie przesłania (data wystawienia od ostatniego dnia
     // roboczego przed dziś) — przeterminowane nie zajmują paczki (jak specjalne, A5).
-    const sendableFrom = regularSendableIssueDateFrom();
+    const sendableFrom = regularSendableIssueDateFrom(new Date(), outages);
     const regular = await collect(
       () => narrow(baseCandidates()).eq('invoice_kind', 'regular').gte('issue_date', sendableFrom),
       { invariant, kind: 'regular' }, errorText);
@@ -507,7 +510,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
     row: CandidateRow,
     options: { invariant: 'I5' | 'I6' | 'I7'; reconcileOnly: boolean },
   ): KsefRequeueRefusal | null {
-    const built = buildKsefRequeueEvent(row, env, randomUUID(), { reconcileOnly: options.reconcileOnly });
+    const built = buildKsefRequeueEvent(row, env, randomUUID(), { reconcileOnly: options.reconcileOnly, outages });
     if (built.ok) return null;
     logRefusal(row, options.invariant, built.reason);
     return built.reason;
@@ -532,7 +535,7 @@ export async function runKsefLifecycleReconcile({ step, logger }: JobContext): P
     options: { invariant: 'I5' | 'I6' | 'I7'; reconcileOnly?: boolean },
   ): Promise<RequeueOutcome> {
     const reconcileOnly = options.reconcileOnly ?? false;
-    const built = buildKsefRequeueEvent(row, env, randomUUID(), { reconcileOnly });
+    const built = buildKsefRequeueEvent(row, env, randomUUID(), { reconcileOnly, outages });
     if (!built.ok) {
       logRefusal(row, options.invariant, built.reason);
       return built.reason;

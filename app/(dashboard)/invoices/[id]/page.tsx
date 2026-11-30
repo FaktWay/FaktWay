@@ -22,6 +22,7 @@ import { buyerLinkRefusal, canManageBuyerLinks } from '@/lib/invoice-share/polic
 import { KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { canManageKsefSend } from '@/lib/invoices/ksef-send-policy';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
 import { describeDuplicateOriginal, parseDuplicateCheck } from '@/lib/ksef/duplicate-check';
 import {
   duplicateDecisionOptions,
@@ -126,7 +127,7 @@ export default async function InvoiceDetailPage({
     : { data: null };
 
   const canManageSend = canManageKsefSend(membership?.role ?? null);
-  const resendFacts = ksefResendFacts(invoice, env);
+  const resendFacts = ksefResendFacts(invoice, env, undefined, await loadKsefOutages(env));
   const internalNumber = (invoice.internal_number as string | null) ?? null;
 
   // D-A4-1b-3 (00144, PR B 00148): KSeF ma już fakturę o tym numerze, a automat

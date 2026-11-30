@@ -34,6 +34,7 @@ import {
 } from '@/lib/ksef/duplicate-decision-notice';
 import { readDuplicateDecisionBlocker } from '@/lib/ksef/duplicate-decision-rpc';
 import { SEND_ERROR_CODES, sendErrorClassOf } from '@/lib/ksef/send-error-classes';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
 import { unsentDeadlineDay, unsentVariant } from '@/lib/ksef/unsent-invoice';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { notifyUnsentInvoice, UNSENT_COLUMNS, type UnsentInvoiceRow } from './ksef-unsent-alarm';
@@ -457,7 +458,7 @@ async function notifyIfUnsent(invoiceId: string, tenantId: string, eventCode: st
   const env = configuredKsefEnvironment();
   const variant = env ? unsentVariant(row, env) : null;
   if (!variant) return null;
-  const day = unsentDeadlineDay(row);
+  const day = unsentDeadlineDay(row, await loadKsefOutages(env));
   const passed = day === null || todayInWarsaw() > day;
   const notice = await notifyUnsentInvoice(row, passed ? 'missed' : variant, day ?? 'brak');
   return { unsent: true as const, ...notice };

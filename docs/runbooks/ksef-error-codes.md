@@ -209,10 +209,25 @@ Operator (`/admin/ksef/<id>`, `lib/admin/ksef-operator-policy.ts`):
   Bartoszowi (ustalenie B2a-ABONAMENT w planie).
 
 Zastrzeżenia:
-- Termin przy ogłoszonej awarii KSeF (7 dni roboczych od jej końca, art. 106nf
-  ust. 4) nie jest jeszcze liczony — bezpiecznik stosuje krótszy termin
-  zwykły, czyli odmawia wcześniej, a nie później (przedłużenie z Latarni: B2b-3
-  po B3). Tryb offline24 jest wyłączony.
+- Awaria KSeF ogłoszona w Latarni (B2b-3, `lib/ksef/offline-awarie.ts`):
+  zwykła faktura wystawiona w czasie awarii albo taka, której awarię ogłoszono
+  przed upływem terminu, ma 7 dni roboczych od końca awarii (art. 106nf ust. 4
+  i 5, art. 106nha); dopóki awaria trwa, wysyłka jest dozwolona. Awaria
+  całkowita znosi przedłużenie. Odczyt zapisuje cron `ksef-health-check` w Redisie
+  (klucz `ksef:latarnia:outages:production`, 30 dni; trwającą awarię uznajemy
+  tylko z odczytu młodszego niż doba). **Bez odczytu obowiązuje krótszy termin
+  zwykły.** Gdy klient dostał `ISSUE_DATE_PASSED`, a MF ogłosiło awarię:
+  sprawdź `https://api-latarnia.ksef.mf.gov.pl/messages` i logi workera; po
+  powrocie odczytu przycisk „Wyślij ponownie” i cron same liczą dłuższy
+  termin (faktura nadal `failed`).
+- Panel `/admin/ksef` (opis stanu faktury) liczy jeszcze krótszy termin i może
+  pokazać „po terminie”, choć klient i cron wysyłają (ustalenie B2b-3-PANEL);
+  sama akcja operatora „Wyślij ponownie” liczy termin z awarią.
+- Awaria całkowita: przepis mówi, że takiej faktury nie wysyła się do KSeF
+  (art. 106nha pkt 2), a aplikacja w terminie zwykłym nadal ją wyśle
+  (ustalenie B2b-3-CALKOWITA). Przy ogłoszonej awarii całkowitej włącz
+  hamulec wysyłki. Niedostępność (art. 106nh) i dokumenty specjalne nie mają
+  dłuższego terminu. Tryb offline24 i kody QR są wyłączone.
 - Cron ponawia do końca terminu (B2b). Po terminie przestaje bez alarmu
   i bez zmiany kodu — faktura zostaje z kodem przejściowym (np.
   `KSEF_UNAVAILABLE`) i widać ją w `/admin/ksef`. Alarm przed terminem
