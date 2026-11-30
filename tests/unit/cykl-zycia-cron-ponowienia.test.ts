@@ -55,7 +55,6 @@ const m = vi.hoisted(() => ({
   /** Faktury z żywym zadaniem w pg-boss (odpowiedź na odczyt `pgboss.job`). */
   liveJobs: [] as string[],
   jobQuery: vi.fn(),
-  contact: vi.fn(),
   audit: vi.fn(),
   updates: [] as Array<{ table: string; patch: Row; filters: Recorded }>,
   /** Każde `select(kolumny)` — test sprawdza, co cron naprawdę pobiera. */
@@ -130,7 +129,6 @@ function fakeAdmin() {
       }
       if (fn === 'ksef_lifecycle_violations') return { data: m.violations, error: null };
       if (fn === 'release_ksef_enqueue') return { data: await m.release(args), error: null };
-      if (fn === 'ksef_has_contact_evidence') return m.contact(args);
       throw new Error(`rpc ${fn}`);
     },
     from: (table: 'invoices' | 'audit_logs') => {
@@ -229,6 +227,7 @@ vi.mock('@sentry/nextjs', () => ({ captureMessage: m.captureMessage, captureExce
 import {
   ENQUEUE_LOST_MESSAGE,
   I1_RELEASE_REASON,
+  I2_UNCERTAIN_MESSAGE,
   LIFECYCLE_BATCH,
   LIFECYCLE_RECONCILE_MAX,
   LIFECYCLE_SCAN_MAX_PAGES,
@@ -311,7 +310,6 @@ beforeEach(() => {
   m.paused.mockResolvedValue(false);
   m.release.mockResolvedValue(true);
   m.liveJobs = [];
-  m.contact.mockResolvedValue({ data: false, error: null });
   m.jobQuery.mockImplementation(async (_sql: string, [, ids]: [string, string[]]) => ({
     rows: ids.filter((id) => m.liveJobs.includes(id)).map((value) => ({ value })),
   }));
@@ -370,8 +368,9 @@ describe('I1 — queued bez zlecenia', () => {
 /**
  * G1-LIMIT: trzecie przerwanie tego samego joba (`retryLimit: 2`) kończy go w
  * pg-boss jako `failed` bez `onExhausted`, a faktura zostaje w `sending`.
- * Niezmiennik: `sending` ponad 30 min bez żywego zadania dostaje wyjście,
- * które nigdy nie jest ślepym drugim POST.
+ * Niezmiennik: `sending` ponad 30 min bez żywego zadania wychodzi do
+ * `failed RESULT_UNCERTAIN` (jak `zwolnij-utknieta-wysylke.sh`), a cron
+ * niczego przy tym nie wysyła.
  */
 describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
   const CLAIMED_LONG_AGO = '2026-10-03T11:00:00.000Z';
@@ -381,33 +380,27 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
   });
   const i2 = (id: string) => ({ invariant: 'I2', invoice_id: id, tenant_id: TENANT });
 
-  it('bez dowodu kontaktu: failed INFRA, przejęcie zwolnione, ślad w audycie, bez zlecenia w tym przebiegu', async () => {
+  it.each([
+    ['ze znacznikiem przejęcia', CLAIMED_LONG_AGO],
+    ['bez znacznika przejęcia', null],
+  ])('%s: failed RESULT_UNCERTAIN, przejęcie zwolnione, audyt, alarm, zero zleceń', async (_label, claimedAt) => {
     m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1)];
+    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: claimedAt })];
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'INFRA', ksef_send_owner: null });
-    expect(report).toMatchObject({ i2Interrupted: 1, i2Uncertain: 0, errors: 0 });
-    expect(m.contact).toHaveBeenCalledWith({ p_invoice_id: ID1, p_tenant_id: TENANT });
+    expect(m.tables.invoices[0]).toMatchObject({
+      ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN', last_error: I2_UNCERTAIN_MESSAGE,
+      ksef_send_owner: null, submitted_to_ksef_at: claimedAt,
+    });
+    expect(report).toMatchObject({ i2Released: 1, requeued: 0, errors: 0 });
+    expect(m.updates[0]!.filters).toEqual(expect.arrayContaining([['id', ID1], ['tenant_id', TENANT], ['ksef_status', 'sending']]));
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'invoice.submit_failed', tenantId: TENANT, entityId: ID1,
-      metadata: expect.objectContaining({ errorCode: 'INFRA', reason: 'job-lost' }),
+      action: 'invoice.send_lease_released', tenantId: TENANT, entityId: ID1,
+      metadata: { invariant: 'I2', code: 'RESULT_UNCERTAIN', source: 'cron.ksef-lifecycle-reconcile' },
     }));
-    expect(m.send).not.toHaveBeenCalled();
-  });
-
-  it('z dowodem kontaktu: failed RESULT_UNCERTAIN (klasa reconcile), zero zleceń i alarm operatora', async () => {
-    m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1)];
-    m.contact.mockResolvedValue({ data: true, error: null });
-
-    const report = await runKsefLifecycleReconcile(ctx);
-
-    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN', ksef_send_owner: null });
-    expect(report).toMatchObject({ i2Uncertain: 1, i2Interrupted: 0, errors: 0 });
-    expect(m.send).not.toHaveBeenCalled();
     expect(m.captureMessage).toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
   });
 
   it('zadanie jeszcze żyje (czeka na ponowienie z fakturą w sending): faktura bez zmian', async () => {
@@ -419,45 +412,25 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
 
     expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending', ksef_send_owner: 'proba-1' });
     expect(m.tables.invoices[1]).toMatchObject({ ksef_status: 'failed' });
-    expect(report).toMatchObject({ i2Interrupted: 1 });
+    expect(report).toMatchObject({ i2Released: 1 });
     const [sql, values] = m.jobQuery.mock.calls[0]!;
     expect(sql).toContain("state IN ('created', 'retry', 'active')");
     expect(values).toEqual(['invoice.submit.requested', [ID1, ID2]]);
   });
 
-  it('nowe przejęcie między odczytem strażnika a zapisem: nie nadpisuje trwającej wysyłki', async () => {
+  it.each([
+    ['świeże przejęcie po odczycie strażnika', { submitted_to_ksef_at: '2026-10-03T11:59:00.000Z' }],
+    ['faktura przyjęta po odczycie strażnika', { ksef_status: 'accepted' }],
+  ])('%s: nie nadpisuje i nie zostawia audytu', async (_label, change) => {
     m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: new Date(NOW.getTime() - 60_000).toISOString() })];
+    m.tables.invoices = [sendingRow(ID1, change)];
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
-    expect(report).toMatchObject({ i2Interrupted: 0, i2Uncertain: 0, errors: 0 });
+    expect(m.tables.invoices[0]).toMatchObject(change);
+    expect(m.tables.invoices[0]!.last_error_code).toBeNull();
+    expect(report).toMatchObject({ i2Released: 0, errors: 0 });
     expect(m.audit).not.toHaveBeenCalled();
-  });
-
-  it('brak znacznika przejęcia (stary wiersz): RESULT_UNCERTAIN także bez dowodu kontaktu', async () => {
-    m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: null })];
-
-    const report = await runKsefLifecycleReconcile(ctx);
-
-    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN' });
-    expect(report).toMatchObject({ i2Uncertain: 1 });
-  });
-
-  it('przerwane „tylko uzgodnij” bez dowodu kontaktu: RESULT_UNCERTAIN, automat nie wyśle od nowa', async () => {
-    m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1)];
-    m.tables.audit_logs = [
-      { action: 'invoice.send_requeued', entity_id: ID1, created_at: '2026-10-03T07:00:00.000Z', details_json: { reconcile_only: false } },
-      { action: 'invoice.send_requeued', entity_id: ID1, created_at: '2026-10-03T10:00:00.000Z', details_json: { reconcile_only: true } },
-    ];
-
-    const report = await runKsefLifecycleReconcile(ctx);
-
-    expect(m.tables.invoices[0]).toMatchObject({ last_error_code: 'RESULT_UNCERTAIN' });
-    expect(report).toMatchObject({ i2Uncertain: 1 });
   });
 
   it('nie da się sprawdzić zadań w kolejce: nic nie zmienia, błąd w raporcie, reszta crona idzie dalej', async () => {
@@ -467,18 +440,7 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(report).toMatchObject({ errors: 1, requeued: 1, i2Interrupted: 0 });
-    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
-  });
-
-  it('błąd odczytu dowodu kontaktu: faktura zostaje w sending do następnego przebiegu', async () => {
-    m.violations = [i2(ID1)];
-    m.tables.invoices = [sendingRow(ID1)];
-    m.contact.mockResolvedValue({ data: null, error: { message: 'timeout' } });
-
-    const report = await runKsefLifecycleReconcile(ctx);
-
-    expect(report).toMatchObject({ errors: 1, i2Interrupted: 0, i2Uncertain: 0 });
+    expect(report).toMatchObject({ errors: 1, requeued: 1, i2Released: 0 });
     expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
   });
 
@@ -489,8 +451,13 @@ describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(report).toMatchObject({ i2Interrupted: 1 });
+    expect(report).toMatchObject({ i2Released: 1 });
     expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('bez naruszeń I2 cron nie pyta kolejki o zadania', async () => {
+    await runKsefLifecycleReconcile(ctx);
+    expect(m.jobQuery).not.toHaveBeenCalled();
   });
 });
 
