@@ -22,7 +22,7 @@ import {
   operatorRequeueRefusal,
   type OperatorRefusal,
 } from '@/lib/admin/ksef-operator-policy';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { buildKsefRequeueEvent, KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { describeResetError } from '@/lib/invoices/ksef-send-policy';
 import { sendJobEvent } from '@/lib/jobs/enqueue';

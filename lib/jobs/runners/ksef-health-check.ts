@@ -20,7 +20,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { checkKsefAvailability } from '@/lib/ksef/health-check';
 import { recordKsefPing } from '@/lib/ksef/health-status';
 import { fetchKsefOfficialStatus } from '@/lib/ksef/latarnia';
-import { refreshKsefOutages } from '@/lib/ksef/offline-awarie';
+import { refreshKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import type { KsefEnvironment } from '@/types/ksef';
 
 function getCurrentEnv(): KsefEnvironment {

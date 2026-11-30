@@ -34,7 +34,7 @@ import {
 } from '@/lib/ksef/duplicate-decision-notice';
 import { readDuplicateDecisionBlocker } from '@/lib/ksef/duplicate-decision-rpc';
 import { SEND_ERROR_CODES, sendErrorClassOf } from '@/lib/ksef/send-error-classes';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { unsentDeadlineDay, unsentVariant } from '@/lib/ksef/unsent-invoice';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { notifyUnsentInvoice, UNSENT_COLUMNS, type UnsentInvoiceRow } from './ksef-unsent-alarm';

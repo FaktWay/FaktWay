@@ -5,7 +5,8 @@ import { sendInvoiceUnsentEmail } from '@/lib/email/send';
 import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
-import { loadKsefOutages, OPEN_DEADLINE_DAY } from '@/lib/ksef/offline-awarie';
+import { OPEN_DEADLINE_DAY } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import {
   unsentDeadlineDay,
   unsentTexts,

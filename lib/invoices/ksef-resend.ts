@@ -15,7 +15,7 @@ import {
   describeResetError,
   KSEF_SEND_MESSAGES,
 } from '@/lib/invoices/ksef-send-policy';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ActionAuthError, type requireUserAndActiveOrg, type UserRole } from '@/lib/supabase/auth-context';

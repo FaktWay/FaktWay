@@ -209,17 +209,21 @@ Operator (`/admin/ksef/<id>`, `lib/admin/ksef-operator-policy.ts`):
   Bartoszowi (ustalenie B2a-ABONAMENT w planie).
 
 Zastrzeżenia:
-- Awaria KSeF ogłoszona w Latarni (B2b-3, `lib/ksef/offline-awarie.ts`):
+- Awaria KSeF ogłoszona w Latarni (B2b-3, `lib/ksef/offline-awarie.ts`
+  i `offline-awarie-odczyt.ts`):
   zwykła faktura wystawiona w czasie awarii albo taka, której awarię ogłoszono
   przed upływem terminu, ma 7 dni roboczych od końca awarii (art. 106nf ust. 4
   i 5, art. 106nha); dopóki awaria trwa, wysyłka jest dozwolona. Awaria
   całkowita znosi przedłużenie. Odczyt zapisuje cron `ksef-health-check` w Redisie
   (klucz `ksef:latarnia:outages:production`, 30 dni; trwającą awarię uznajemy
   tylko z odczytu młodszego niż doba). **Bez odczytu obowiązuje krótszy termin
-  zwykły.** Gdy klient dostał `ISSUE_DATE_PASSED`, a MF ogłosiło awarię:
-  sprawdź `https://api-latarnia.ksef.mf.gov.pl/messages` i logi workera; po
-  powrocie odczytu przycisk „Wyślij ponownie” i cron same liczą dłuższy
-  termin (faktura nadal `failed`).
+  zwykły.** Faktura z kodem przejściowym po powrocie odczytu sama dostaje
+  dłuższy termin (przycisk i cron). Faktura, której worker już odmówił
+  (`ISSUE_DATE_PASSED`, kod ostateczny), nie wróci do wysyłki: gdy MF ogłosiło
+  wtedy awarię (`https://api-latarnia.ksef.mf.gov.pl/messages`), wyjścia są jak
+  w tej sekcji (powrót do szkicu albo zgłoszenie Bartoszowi). Gdy komunikatu
+  nie da się odczytać, przychodzi błąd Sentry
+  `ksef-latarnia-nieczytelny-komunikat`.
 - Panel `/admin/ksef` (opis stanu faktury) liczy jeszcze krótszy termin i może
   pokazać „po terminie”, choć klient i cron wysyłają (ustalenie B2b-3-PANEL);
   sama akcja operatora „Wyślij ponownie” liczy termin z awarią.

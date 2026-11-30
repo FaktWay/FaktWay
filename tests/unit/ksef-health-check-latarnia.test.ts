@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@sentry/nextjs', () => ({ addBreadcrumb: vi.fn() }));
 vi.mock('@/lib/ksef/health-check', () => ({ checkKsefAvailability: mocks.availability }));
 vi.mock('@/lib/ksef/latarnia', () => ({ fetchKsefOfficialStatus: mocks.official }));
-vi.mock('@/lib/ksef/offline-awarie', () => ({ refreshKsefOutages: mocks.outages }));
+vi.mock('@/lib/ksef/offline-awarie-odczyt', () => ({ refreshKsefOutages: mocks.outages }));
 vi.mock('@/lib/ksef/health-status', () => ({ recordKsefPing: mocks.record }));
 
 const context = {

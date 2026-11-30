@@ -15,7 +15,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { sendableSpecialKinds } from '@/lib/ksef/kind-holds';
 import { AUTO_REQUEUE_CODES, SEND_ERROR_CODES } from '@/lib/ksef/send-error-classes';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { regularSendableIssueDateFrom } from '@/lib/ksef/special-issue-date';
 import { isKsefSubmissionPaused } from '@/lib/ksef/submission-holds';
 import { applyCursorFilter, type CursorPayload } from '@/lib/pagination/cursor';

@@ -14,7 +14,7 @@ import { assertSpecialInvoiceData } from '@/lib/ksef/special-invoice-data';
 import { isRozSubmission, ROZ_SUBMISSION_HOLD_MESSAGE } from '@/lib/ksef/roz-submission-hold';
 import { CENY_BRUTTO_WYLACZONE, czyCenyBruttoWlaczone, czyFakturaWCenachBrutto } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { RECEIPT_ONLY_REGULAR_MESSAGE } from '@/lib/invoices/receipt-invoice';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { assertIssueDateSendable } from '@/lib/ksef/special-issue-date';
 import { InvoiceXmlSchemaError, validateInvoiceXml } from '@/lib/xml/validator';
 import { describeFa3SchemaErrors } from '@/lib/xml/fa3-pola';

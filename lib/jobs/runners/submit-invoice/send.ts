@@ -4,7 +4,7 @@
  */
 import * as Sentry from '@sentry/nextjs';
 import { NonRetriableError, RetryAfterError } from '../../errors';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { assertIssueDateSendable, IssueDatePassedError, issueDateRuleOf } from '@/lib/ksef/special-issue-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { submitInvoiceFullFlow } from '@/lib/ksef/submit-invoice-full';

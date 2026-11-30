@@ -22,7 +22,7 @@ import { buyerLinkRefusal, canManageBuyerLinks } from '@/lib/invoice-share/polic
 import { KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { canManageKsefSend } from '@/lib/invoices/ksef-send-policy';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
-import { loadKsefOutages } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { describeDuplicateOriginal, parseDuplicateCheck } from '@/lib/ksef/duplicate-check';
 import {
   duplicateDecisionOptions,

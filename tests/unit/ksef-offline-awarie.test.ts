@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  loadKsefOutages,
-  OPEN_DEADLINE_DAY,
-  outagesFromMessages,
-  refreshKsefOutages,
-  type KsefOutage,
-} from '@/lib/ksef/offline-awarie';
+import { OPEN_DEADLINE_DAY, outagesFromMessages, type KsefOutage } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages, refreshKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import {
   assertIssueDateSendable,
   regularIssueDateSendable,
@@ -82,6 +77,11 @@ describe('termin przesłania przy awarii', () => {
     expect(regularSendableIssueDateFrom(new Date('2026-12-15T11:00:00Z'), outages)).toBe('2026-12-14');
   });
 
+  it('wygasła, niepołączona awaria nie cofa granicy crona', () => {
+    const outages = [failure('2026-10-05', '2026-10-06'), failure('2026-11-16', '2026-11-17')];
+    expect(regularSendableIssueDateFrom(new Date('2026-11-20T11:00:00Z'), outages)).toBe('2026-11-13');
+  });
+
   it('tekst alarmu przy trwającej awarii nie pokazuje sztucznej daty', () => {
     const texts = unsentTexts('auto', 'FV/1', OPEN_DEADLINE_DAY);
     expect(texts.deadlineNote).toContain('7 dni roboczych');
@@ -108,6 +108,13 @@ describe('komunikaty Latarni', () => {
     expect(outagesFromMessages([message({}), older, end, maintenance])).toEqual([
       failure('2026-11-16', '2026-11-17'),
     ]);
+  });
+
+  it('niepowiązany koniec zamyka otwartą awarię; koniec bez daty nie tworzy awarii bez końca', () => {
+    const unlinked = message({ id: 'K/9', type: 'FAILURE_END', eventId: 7, start: '2026-11-17T12:00:00+00:00', end: '2026-11-17T12:00:00+00:00' });
+    expect(outagesFromMessages([message({}), unlinked])).toContainEqual(failure('2026-11-16', '2026-11-17'));
+    expect(outagesFromMessages([message({}), unlinked])!.every((o) => o.endDay !== null)).toBe(true);
+    expect(outagesFromMessages([message({ id: 'K/9', type: 'FAILURE_END', end: null })])).toEqual([]);
   });
 
   it('komunikat o awarii bez czytelnego początku = nie znamy obrazu', () => {
