@@ -300,3 +300,63 @@ describe('LIM-05: kategoryzacja kosztu w jobie OCR i skrzynki', () => {
     expect(logBledow, 'limit próby, a nie sufit').toHaveBeenCalledWith('AI categorization failed:', expect.anything());
   });
 });
+
+/**
+ * Kategoryzacja w żądaniu klienta (`interactive`): przeliczenie kategorii od
+ * złotych przy zapisie kosztu (`lib/expenses/review.ts`) woła model w żądaniu
+ * strony albo telefonu, a telefon przerywa żądanie po 15 s. Jedna próba 8 s
+ * bez ponowienia i sufit 9 s; po porażce kolumna 13, a koszt i tak czeka na opis.
+ */
+describe('LIM-05: kategoryzacja w żądaniu klienta (zapis kosztu)', () => {
+  it('zawieszone połączenie: jedna próba 8 s bez ponowienia, kolumna 13', async () => {
+    podstawTransport(zawieszone);
+    const { categorizeExpense } = await import('@/lib/categorization');
+
+    const { wynik, ms } = await przesuwajZegar(categorizeExpense('ten-1', KOSZT, { interactive: true }));
+
+    expect.soft(ms, 'telefon przerywa żądanie po 15 s').toBe(8_000);
+    expect.soft(proby).toEqual([{ limitS: '8', ponowienie: '0' }]);
+    expect(wynik).toEqual({ ok: true, wartosc: KOLUMNA_13 });
+    expect(logBledow, 'limit próby, a nie sufit').toHaveBeenCalledWith('AI categorization failed:', expect.anything());
+    expect(budzet.zapisz).not.toHaveBeenCalled();
+  });
+
+  it('429 z retry-after 600 s: bez ponowienia, od razu kolumna 13', async () => {
+    podstawTransport(limitZapytan(600));
+    const { categorizeExpense } = await import('@/lib/categorization');
+
+    const { wynik, ms } = await przesuwajZegar(categorizeExpense('ten-1', KOSZT, { interactive: true }));
+
+    expect.soft(ms).toBe(0);
+    expect.soft(proby).toEqual([{ limitS: '8', ponowienie: '0' }]);
+    expect(wynik).toEqual({ ok: true, wartosc: KOLUMNA_13 });
+  });
+
+  it('nagłówki przyszły, treść stanęła: sufit 9 s', async () => {
+    podstawTransport(trescStoi);
+    const { categorizeExpense } = await import('@/lib/categorization');
+
+    const { wynik, ms } = await przesuwajZegar(categorizeExpense('ten-1', KOSZT, { interactive: true }));
+
+    expect(wynik).toEqual({ ok: true, wartosc: KOLUMNA_13 });
+    expect(ms).toBe(9_000);
+    expect(logBledow).toHaveBeenCalledWith('AI categorization failed: deadline 9 s', expect.anything());
+  });
+
+  it('uczciwa odpowiedź w 5 s przechodzi', async () => {
+    podstawTransport(
+      wiadomoscPo(5_000, JSON.stringify({ kpir_column: 'col_10', category_label: 'Towary handlowe', reasoning: 'Zakup do odsprzedaży.' })),
+    );
+    const { categorizeExpense } = await import('@/lib/categorization');
+
+    const { wynik, ms } = await przesuwajZegar(categorizeExpense('ten-1', KOSZT, { interactive: true }));
+
+    expect(wynik).toEqual({
+      ok: true,
+      wartosc: { kpir_column: 'col_10', category_label: 'Towary handlowe', confidence: 0.7, method: 'ai_claude' },
+    });
+    expect(ms).toBe(5_000);
+    expect(budzet.zapisz).toHaveBeenCalledWith('ten-1', { inputTokens: 620, outputTokens: 48 });
+    expect(vi.getTimerCount(), 'sufit sprzątnięty po odpowiedzi').toBe(0);
+  });
+});

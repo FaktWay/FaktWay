@@ -36,14 +36,36 @@ function fmtPln(n: number): string {
   return n.toLocaleString('pl-PL', { style: 'currency', currency: 'PLN' });
 }
 
+/** Licznik, którego baza nie podała (`null`): napis zamiast fałszywego 0. */
+function fmtOrMissing(n: number | null): string {
+  return n === null ? 'brak danych' : fmtNum(n);
+}
+
+/** Styl kafelka bez progu: brak danych na żółto, liczba bez zmian. */
+function missingStyle(n: number | null): string {
+  return n === null ? ' style="color:#f59e0b"' : '';
+}
+
+/** Kolor kafelka z progiem: brak danych na żółto, powyżej progu czerwony, reszta czarna. */
+function thresholdColor(n: number | null, limit: number): string {
+  if (n === null) return '#f59e0b';
+  return n > limit ? '#dc2626' : '#111';
+}
+
+/**
+ * Licznik w Slacku: brak danych z ostrzeżeniem, bo kolorów tam nie ma
+ * (szablon i `String()` wkleiłyby „null”).
+ */
+function slackCount(n: number | null): string {
+  return n === null ? '⚠️ brak danych' : String(n);
+}
+
 function buildHtml(m: WeeklyMetrics): string {
+  const churned = m.churnedSubscriptions;
+  // Odsetek tylko przy znanym churnie: bez liczby przegląd go nie zgaduje.
   const churnPct =
-    m.activeSubscriptions + m.churnedSubscriptions > 0
-      ? Math.round(
-          (m.churnedSubscriptions /
-            (m.activeSubscriptions + m.churnedSubscriptions)) *
-            100,
-        )
+    churned !== null && m.activeSubscriptions + churned > 0
+      ? Math.round((churned / (m.activeSubscriptions + churned)) * 100)
       : 0;
 
   return `
@@ -81,22 +103,22 @@ function buildHtml(m: WeeklyMetrics): string {
     <div class="grid">
       <div class="stat"><p class="stat-label">Aktywne</p><p class="stat-value">${fmtNum(m.activeSubscriptions)}</p></div>
       <div class="stat"><p class="stat-label">W trialu</p><p class="stat-value">${fmtNum(m.trialingSubscriptions)}</p></div>
-      <div class="stat"><p class="stat-label">Churned (7d)</p><p class="stat-value" style="color:${m.churnedSubscriptions > 5 ? '#dc2626' : '#111'}">${fmtNum(m.churnedSubscriptions)} (${churnPct}%)</p></div>
+      <div class="stat"><p class="stat-label">Churned (7d)</p><p class="stat-value" style="color:${thresholdColor(churned, 5)}">${churned === null ? fmtOrMissing(churned) : `${fmtNum(churned)} (${churnPct}%)`}</p></div>
       <div class="stat"><p class="stat-label">ARPU</p><p class="stat-value">${fmtPln(m.arpu)}</p></div>
     </div>
 
     <h2>Acquisition (7d)</h2>
     <div class="grid">
-      <div class="stat"><p class="stat-label">Signups</p><p class="stat-value">${fmtNum(m.signups)}</p></div>
-      <div class="stat"><p class="stat-label">Onboarding ukończony</p><p class="stat-value">${fmtNum(m.onboardingCompletions)}</p></div>
+      <div class="stat"><p class="stat-label">Signups</p><p class="stat-value"${missingStyle(m.signups)}>${fmtOrMissing(m.signups)}</p></div>
+      <div class="stat"><p class="stat-label">Onboarding ukończony</p><p class="stat-value"${missingStyle(m.onboardingCompletions)}>${fmtOrMissing(m.onboardingCompletions)}</p></div>
     </div>
 
     <h2>Operations (7d)</h2>
     <div class="grid">
-      <div class="stat"><p class="stat-label">Faktur wystawionych</p><p class="stat-value">${fmtNum(m.invoicesIssued)}</p></div>
-      <div class="stat"><p class="stat-label">Płatności OK</p><p class="stat-value">${fmtNum(m.paymentsSucceeded)}</p></div>
-      <div class="stat"><p class="stat-label">KSeF downtime</p><p class="stat-value" style="color:${m.ksefDowntimeMinutes > 60 ? '#dc2626' : '#111'}">${fmtNum(m.ksefDowntimeMinutes)} min</p></div>
-      <div class="stat"><p class="stat-label">Job failures</p><p class="stat-value" style="color:${m.totalInngestFailures > 50 ? '#dc2626' : '#111'}">${fmtNum(m.totalInngestFailures)}</p></div>
+      <div class="stat"><p class="stat-label">Faktur wystawionych</p><p class="stat-value"${missingStyle(m.invoicesIssued)}>${fmtOrMissing(m.invoicesIssued)}</p></div>
+      <div class="stat"><p class="stat-label">Płatności OK</p><p class="stat-value"${missingStyle(m.paymentsSucceeded)}>${fmtOrMissing(m.paymentsSucceeded)}</p></div>
+      <div class="stat"><p class="stat-label">KSeF downtime</p><p class="stat-value" style="color:${thresholdColor(m.ksefDowntimeMinutes, 60)}">${m.ksefDowntimeMinutes === null ? fmtOrMissing(m.ksefDowntimeMinutes) : `${fmtNum(m.ksefDowntimeMinutes)} min`}</p></div>
+      <div class="stat"><p class="stat-label">Job failures</p><p class="stat-value" style="color:${thresholdColor(m.totalInngestFailures, 50)}">${fmtOrMissing(m.totalInngestFailures)}</p></div>
     </div>
 
     <p class="footer">FaktWay weekly review · Generowany ${new Date().toLocaleString('pl-PL')}</p>
@@ -118,7 +140,9 @@ export async function runWeeklyBusinessReview({ step, logger }: JobContext) {
 
     const metrics = await step.run('aggregate-weekly', () => getWeeklyMetrics());
     const html = buildHtml(metrics);
-    const subject = `📈 FaktWay weekly: MRR ${metrics.mrrPln} zł, ${metrics.signups} nowych`;
+    // Brak danych w temacie wprost: „0 nowych” przy błędzie bazy wyglądałoby na pusty tydzień.
+    const newcomers = metrics.signups === null ? '⚠️ brak danych o rejestracjach' : `${metrics.signups} nowych`;
+    const subject = `📈 FaktWay weekly: MRR ${metrics.mrrPln} zł, ${newcomers}`;
 
     // Email do każdego admina.
     await step.run('send-emails', async () => {
@@ -143,7 +167,7 @@ export async function runWeeklyBusinessReview({ step, logger }: JobContext) {
     await step.run('post-slack', async () => {
       await alertMetrics(
         '📈 Weekly review',
-        `Tydzień zamknięty — *${metrics.signups}* signups, *${metrics.invoicesIssued}* faktur, churn *${metrics.churnedSubscriptions}*`,
+        `Tydzień zamknięty — *${slackCount(metrics.signups)}* signups, *${slackCount(metrics.invoicesIssued)}* faktur, churn *${slackCount(metrics.churnedSubscriptions)}*`,
         [
           { label: 'MRR', value: `${metrics.mrrPln} zł` },
           { label: 'Active', value: String(metrics.activeSubscriptions) },
@@ -151,9 +175,12 @@ export async function runWeeklyBusinessReview({ step, logger }: JobContext) {
           { label: 'ARPU', value: `${metrics.arpu} zł` },
           {
             label: 'KSeF downtime',
-            value: `${metrics.ksefDowntimeMinutes} min`,
+            value:
+              metrics.ksefDowntimeMinutes === null
+                ? slackCount(metrics.ksefDowntimeMinutes)
+                : `${metrics.ksefDowntimeMinutes} min`,
           },
-          { label: 'Inngest fails', value: String(metrics.totalInngestFailures) },
+          { label: 'Inngest fails', value: slackCount(metrics.totalInngestFailures) },
         ],
       );
     });
