@@ -1,4 +1,5 @@
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
 import type { Json } from '@/types/database';
 
 /**
@@ -102,6 +103,57 @@ export function withPlnConfirmation(
       ...(categoryBefore ? { category_before: { ...categoryBefore } } : {}),
     },
   };
+}
+
+/** Początek odmowy: rozpoznają ją zadanie eksportu, historia eksportu i raport KPiR. */
+export const ODMOWA_KOSZTU_W_WALUCIE = 'Koszt w walucie obcej nie ma potwierdzonych złotych: ';
+
+export interface KosztDoSumyWZlotych {
+  source: string | null;
+  ksef_invoice_id: string | null;
+  issue_date: string;
+  document_number: string | null;
+  ocr_extracted_data?: Json | null;
+}
+
+/**
+ * Odmowa odczytu okresu (FZ-042): numer, data i waluta najstarszego takiego
+ * kosztu, co zrobić (potwierdzić złote w formularzu kosztu albo wyłączyć
+ * z KPiR) i ile ich jest. Bez nazwy sprzedawcy: treść odmowy eksportu trafia
+ * też do dziennika zadań. Ścieżka operatora:
+ * `docs/runbooks/koszt-waluta-bez-zlotych.md`.
+ */
+export class KosztBezPotwierdzonychZlotychError extends Error {
+  constructor(koszt: KosztDoSumyWZlotych, waluta: string, ile: number) {
+    const numer = koszt.document_number?.trim() || 'bez numeru';
+    const inne = ile > 1 ? ` Takich kosztów w tym okresie jest ${ile}.` : '';
+    super(
+      `${ODMOWA_KOSZTU_W_WALUCIE}${numer} z ${formatIsoDatePl(koszt.issue_date)} (kwoty w ${waluta}), ` +
+        'więc kosztów tego okresu teraz nie liczymy, żeby nie wpisać waluty jako złotych. ' +
+        'Po otwarciu tego kosztu w Kosztach wpisuje się kwoty w złotych, zaznacza „Kwoty netto, VAT i brutto są w złotych” i zapisuje (VAT z dokumentu w walucie nie idzie wtedy do odliczenia); ' +
+        `koszt spoza firmy wystarczy zapisać z wyłączonym „Uwzględnij w KPiR”.${inne}`,
+    );
+    this.name = 'KosztBezPotwierdzonychZlotychError';
+  }
+}
+
+/**
+ * Wiersze, które mają wejść do sumy w złotych (KPiR, eksport, karty kosztów).
+ * Koszt spoza KSeF z kwotami w walucie bez potwierdzenia rzuca
+ * `KosztBezPotwierdzonychZlotychError`: sam `is_deductible` nie dowodzi
+ * złotych, bo przed 9.11.2026 formularz włączał taki koszt bez potwierdzenia.
+ * Koszty z KSeF sprawdza `assertKsefExpensesReadyForPln`.
+ */
+export function assertOcrExpensesReadyForPln(koszty: readonly KosztDoSumyWZlotych[]): void {
+  const wWalucie = koszty
+    .filter((k) => k.source !== 'ksef_inbox' && k.ksef_invoice_id === null)
+    .flatMap((koszt) => {
+      const waluta = ocrAmountsAwaitingPln(koszt.ocr_extracted_data);
+      return waluta ? [{ koszt, waluta }] : [];
+    })
+    .sort((a, b) => a.koszt.issue_date.localeCompare(b.koszt.issue_date));
+  const pierwszy = wWalucie[0];
+  if (pierwszy) throw new KosztBezPotwierdzonychZlotychError(pierwszy.koszt, pierwszy.waluta, wWalucie.length);
 }
 
 export interface ExpenseAmountsSource {

@@ -180,6 +180,19 @@ describe('F11-A4: stany trwałe z odczytu faktur to osobne komunikaty z wyjście
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
 
+  it('koszt w walucie bez potwierdzonych złotych (FZ-042): komunikat z numerem i wyjściem, bez Sentry', async () => {
+    const { KosztBezPotwierdzonychZlotychError } = await import('@/lib/expenses/ocr-currency-review');
+    mocks.bladFaktur = new KosztBezPotwierdzonychZlotychError(
+      { source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-10-12', document_number: 'INV-77' },
+      'EUR',
+      1,
+    );
+    const w = await czytajVat(client, 'firma-1', '2026-10', 0);
+    expect(w).toMatchObject({ ok: false, komunikat: expect.stringContaining('INV-77 z 12.10.2026 (kwoty w EUR)') });
+    expect(w).toMatchObject({ komunikat: expect.stringContaining('w złotych') });
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
   it('przyjęte faktury bez środowiska KSeF: komunikat o zgłoszeniu w Pomocy, bez Sentry', async () => {
     const { AcceptedInvoiceEnvironmentIncompleteError } = await import('@/lib/ksef/accounting-provenance');
     mocks.bladFaktur = new AcceptedInvoiceEnvironmentIncompleteError();

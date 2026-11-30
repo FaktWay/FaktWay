@@ -3,6 +3,7 @@ import { RiErrorWarningLine } from '@remixicon/react';
 
 import { buttonVariants } from '@/components/ui/button';
 import { ODMOWA_DUBLA_KOSZTU } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 
 const PREFIX = 'Raport wstrzymany: ';
@@ -45,8 +46,13 @@ export function KpirBlocked({
   blockingInvoices: readonly { id: string; number: string }[];
 }) {
   // Bez faktur na liście jedyną możliwą przyczyną jest koszt KSeF; ten sam dokument
-  // kosztu dwa razy (FZ-022) ma wyjście w kosztach miesiąca także obok faktur z listy.
-  const costCause = KSEF_COST_CAUSE.test(message) || message.startsWith(ODMOWA_DUBLA_KOSZTU) || blockingInvoices.length === 0;
+  // kosztu dwa razy (FZ-022) i koszt bez potwierdzonych złotych (FZ-042) mają wyjście
+  // w kosztach miesiąca także obok faktur z listy.
+  const costCause =
+    KSEF_COST_CAUSE.test(message) ||
+    message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
+    message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
+    blockingInvoices.length === 0;
 
   return (
     <div className="flex flex-1 items-center justify-center p-6">
