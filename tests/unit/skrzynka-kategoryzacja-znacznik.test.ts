@@ -78,6 +78,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           return { data: inserted ? { id: 'exp-1' } : null, error: null };
         },
         maybeSingle: async () => {
+          if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
           if (table === 'invoices') {
             if (patch) return { data: { id: '11111111-1111-4111-8111-111111111111' }, error: null };
             return {

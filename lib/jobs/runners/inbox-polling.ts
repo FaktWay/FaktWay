@@ -36,7 +36,8 @@ import {
   buildInboxSummaryProposal,
   classifyInboxDocuments,
 } from '@/lib/flo/functions/expense-inbox';
-import { readInboxHwm, saveInboxHwm } from '@/lib/flo/functions/inbox-cursor';
+import { readInboxCatchUpSignal, readInboxHwm, saveInboxHwm } from '@/lib/flo/functions/inbox-cursor';
+import { readCarriedInboxDocuments } from '@/lib/flo/functions/inbox-card';
 import { inListChunks } from '@/lib/pagination/in-list';
 import { forEachPageById } from '@/lib/pagination/keyset';
 import { sendPushToTenant } from '@/lib/push/sender';
@@ -76,6 +77,9 @@ export { INBOX_MAX_WINDOW_MS, nextInboxHwm };
 
 /** Numer KSeF ma ~35 znaków — 100 w `in.(…)` to ~3,6 KB adresu. */
 export const KSEF_NUMBERS_PER_QUERY = 100;
+
+/** E1-W10-d: nadrabianie dłuższe niż tyle po pushu może zadzwonić jeszcze raz. */
+export const INBOX_CATCH_UP_SIGNAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Pierwszy przebieg firmy: tyle wstecz. Wcześniejszą historię zakupów pobiera
@@ -381,6 +385,11 @@ async function pollTenantInbox(
     });
     const { invoices: newInvoices, hwm, requests } = query;
     const resumeFrom = query.resumeFrom ?? null;
+    // Reszta okna (budżet zapytań) albo okno skończone przed „teraz” (limit zakresu
+    // API): zaległość nadrabiają kolejne przebiegi, bez czekania na rytm poziomu firmy.
+    const catchingUp = resumeFrom !== null || Date.parse(window.to) < Date.now() - INBOX_CATCH_UP_INTERVAL_MS;
+    /** Ustawione, gdy ten przebieg wysłał push (E1-W10-d). */
+    let signalledAt: string | undefined;
 
     // HWM przesuwamy dopiero po zapisie faktur — na każdej ścieżce, także bez
     // nowych faktur. Błąd wcześniej = HWM stoi, kolejny przebieg zapyta o to
@@ -396,7 +405,14 @@ async function pollTenantInbox(
       // także wtedy, gdy któryś z kolejnych przebiegów dostanie 429.
       const nextHwm = nextInboxHwm(resumeFrom ?? hwm, window);
       await step.run('advance-hwm', () =>
-        saveInboxHwm(tenantId, { windowFrom: window.from, hwm: nextHwm, fetched, saved: newlyAdded }),
+        saveInboxHwm(tenantId, {
+          windowFrom: window.from,
+          hwm: nextHwm,
+          fetched,
+          saved: newlyAdded,
+          // Koniec nadrabiania czyści znacznik, następne faktury znów dzwonią.
+          catchUpSignalAt: catchingUp ? signalledAt : null,
+        }),
       );
       if (resumeFrom) {
         logger.info('Skrzynka: przebieg skończony na budżecie zapytań, reszta okna w następnym', {
@@ -405,9 +421,6 @@ async function pollTenantInbox(
           resumeFrom: nextHwm,
         });
       }
-      // Reszta okna (budżet zapytań) albo okno skończone przed „teraz” (limit zakresu
-      // API): zaległość nadrabiają kolejne przebiegi, bez czekania na rytm poziomu firmy.
-      const catchingUp = resumeFrom !== null || Date.parse(window.to) < Date.now() - INBOX_CATCH_UP_INTERVAL_MS;
       return { fetched, newlyAdded, hwmMissing: false, catchingUp };
     };
 
@@ -679,12 +692,20 @@ async function pollTenantInbox(
             issueDate: inv.issueDate,
           }));
 
-        const proposal = buildInboxSummaryProposal({
-          tenantId,
-          documents: classifyInboxDocuments(documents, known),
-          periodKey: new Date().toISOString().slice(0, 10),
-        });
+        const fresh = classifyInboxDocuments(documents, known);
+        const periodKey = new Date().toISOString().slice(0, 10);
+        let proposal = buildInboxSummaryProposal({ tenantId, documents: fresh, periodKey });
+        if (!proposal) return;
 
+        // E1-W10-d: karta dnia zbiera wszystkie paczki, nie tylko ostatnią.
+        const carried = await readCarriedInboxDocuments(
+          tenantId,
+          proposal.topicKey,
+          new Set(fresh.map((doc) => doc.id)),
+        );
+        if (carried.length > 0) {
+          proposal = buildInboxSummaryProposal({ tenantId, documents: [...carried, ...fresh], periodKey });
+        }
         if (proposal) await createProposal(proposal);
       });
     }
@@ -699,7 +720,23 @@ async function pollTenantInbox(
           ? `${first.invoiceNumber} · ${first.seller.name}`
           : `${n} faktur, m.in. ${first.invoiceNumber}`;
 
-      return sendPushToTenant(tenantId, 'inbox_new', {
+      // E1-W10-d: w trakcie nadrabiania telefon dzwoni raz (ten sam `tag`
+      // z `renotify` dzwoniłby przy każdej paczce). Błąd odczytu znacznika =
+      // dzwonimy: dubel jest lepszy niż cisza.
+      let signal: string | null = null;
+      try {
+        signal = await readInboxCatchUpSignal(tenantId);
+      } catch (e) {
+        logger.warn('Skrzynka: nie odczytano znacznika pushu z nadrabiania', {
+          tenantId,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+      if (signal && Date.now() - Date.parse(signal) < INBOX_CATCH_UP_SIGNAL_TTL_MS) {
+        return { skipped: true as const };
+      }
+
+      const result = await sendPushToTenant(tenantId, 'inbox_new', {
         title:
           n === 1
             ? 'Nowa faktura w skrzynce KSeF'
@@ -708,6 +745,8 @@ async function pollTenantInbox(
         url: '/inbox',
         tag: `inbox-new-${tenantId}`,
       });
+      if (result.sent > 0) signalledAt = new Date().toISOString();
+      return result;
     });
 
     // Fan-out do listenerów (np. notify-user w Fazie 6 UI dla real-time toast).

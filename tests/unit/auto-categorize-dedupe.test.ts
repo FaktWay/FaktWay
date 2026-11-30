@@ -85,6 +85,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           return { data: insertRow ? { id: 'exp-1' } : null, error: null };
         },
         maybeSingle: async () => {
+          if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
           if (table === 'invoices') {
             const row = db.currentInvoice;
             return { data: row && [...filters].every(([key, value]) => row[key] === value) ? row : null, error: null };

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -45,7 +45,7 @@ function uruchomZ(dodatkowe: Record<string, string>, ...args: string[]) {
   const r = spawnSync('bash', [SKRYPT, ...args], {
     encoding: 'utf8',
     timeout: 60_000,
-    env: { NODE_ENV: 'test', PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`, HOME: dir, FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'), FAKE_DIR: dir, ...dodatkowe },
+    env: { NODE_ENV: 'test', PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`, HOME: dir, FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'), FAKE_DIR: dir, ...dodatkowe },
   });
   const ssh = existsSync(join(dir, 'ssh.log')) ? readFileSync(join(dir, 'ssh.log'), 'utf8') : '';
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, ssh };

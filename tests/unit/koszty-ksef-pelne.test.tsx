@@ -102,7 +102,8 @@ function wydatekSkrzynki(id: string, invoiceId: string, fields: Row = {}): Row {
 }
 
 function sb(tables: Record<string, Row[]>) {
-  return fakePostgrest({ invoices: [], expenses: [], ...tables });
+  // Wiersz firmy czynnej (bez zwolnienia); test zwolnienia podaje własny.
+  return fakePostgrest({ tenants: [{ id: TENANT, vat_exemption_basis: null }], invoices: [], expenses: [], ...tables });
 }
 
 const spacje = (s: string) => s.replace(/[  ]/g, ' ');
