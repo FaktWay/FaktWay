@@ -63,12 +63,14 @@ describe('rejestr jobów', () => {
       'cron.ksef-health-check',
       'cron.ksef-lifecycle-reconcile',
       'cron.ksef-lifecycle-report',
+      // +1 (B2b-2, 30.11.2026): alarm o fakturze, która nie poszła do KSeF.
+      'cron.ksef-unsent-alarm',
       'cron.nightly-validation-recheck',
       'cron.retention-delete',
       'cron.support-chat-retention',
       'cron.verify-backup',
     ];
-    expect(packageA.length).toBe(15);
+    expect(packageA.length).toBe(16);
     for (const q of packageA) expect(queues, `brak ${q}`).toContain(q);
   });
 
@@ -255,7 +257,8 @@ describe('rejestr jobów', () => {
     // 62: od 16.11.2026 (krok 2.8, 00207) +1 job `cleanup-invoice-form-drafts` (cron
     // `cron.cleanup-invoice-form-drafts` raz na dobę o 03:30: retencja 30 dni kopii roboczych
     // formularza faktury z danymi nabywcy). Worker: 65 kolejek, „34/34 cronów”.
-    expect(registered.length).toBe(62);
+    // +1: od B2b-2 (30.11.2026) z `cron.ksef-unsent-alarm`.
+    expect(registered.length).toBe(63);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {

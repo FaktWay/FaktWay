@@ -1321,6 +1321,34 @@ wysłaniem pliku. Jeśli został otwarty, odpowiedź na wysyłkę nie dotarła
 
 ---
 
+## Alarm „Faktury, które nie poszły do KSeF” (B2b-2)
+
+Cron `cron.ksef-unsent-alarm` (:03, :18, :33, :48, :58) i powiadomienie po
+nieudanej wysyłce (`invoice.submit.failed.notify`). Podstawa: RP-TERM-05
+(mail i alarm w dniu nieudanej wysyłki, przed sobotą; czy sobota jest dniem
+roboczym, to otwarte pytanie do prawnika, kod liczy ją jako wolną).
+
+- **Klient** dostaje mail i push „jeszcze nie wyszła” najwyżej raz na fakturę
+  i termin. Awaria i brak certyfikatu: od razu po wyczerpaniu zadania. Reszta
+  (blokada, stan niepewny, zgubione zlecenie, faktura w `queued`/`sending`
+  bez zmiany 2 godziny, od 23:00 5 min): z crona. Odrzucenie treści, powrót do
+  szkicu i decyzja o duplikacie mają własne powiadomienia; blokady ROZ klient
+  nie dostaje.
+- **Operator** dostaje alarm krytyczny z identyfikatorami: osobno „przed
+  terminem” i „po terminie, nadal niewysłane”, po razie na fakturę, termin
+  i etap, najwyżej 40 faktur na etap w jednym alarmie (reszta w następnym
+  przebiegu).
+
+Co robić: otwórz `/admin/ksef/<id>` i postępuj według kodu błędu. Po terminie
+przed jakąkolwiek zmianą sprawdź w KSeF, czy faktura tam jest. Jeśli jest
+„Klient bez powiadomienia” > 0, sprawdź log workera („klient niepowiadomiony”),
+Resend i listę odbić.
+
+Ślady: `audit_logs`, akcje `invoice.unsent_notice` (`metadata.deadline`,
+`channel`) i `invoice.unsent_operator_alert` (`deadline`, `stage`). Cron nie
+patrzy na faktury z datą wystawienia starszą niż 30 dni. Faktura nieudana
+w ostatnich minutach dnia (po przebiegu o 23:58) daje alarm po północy.
+
 ## Aktualizacja `error_translations`
 
 Po większym release KSeF (zwykle co kwartał MF publikuje nowe kody):

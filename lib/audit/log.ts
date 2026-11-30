@@ -122,6 +122,9 @@ export type AuditAction =
   // zapis bezpośredni (`lib/ksef/duplicate-decision-notice.ts`), raz na (fakturę, K).
   // PR C: metadane niosą `variant` (`pair` / `record` / `released` / `review`).
   | 'invoice.ksef_duplicate_decision_notified'
+  // B2b-2: ślady alarmu o fakturze, która nie poszła do KSeF.
+  | 'invoice.unsent_notice'
+  | 'invoice.unsent_operator_alert'
   // D-A4-1b-3 PR C (00156, spec v3 6.6): zapis oryginału z KSeF decyzją (RPC `decide_ksef_duplicate_original`,
   // tryb `import`), oddanie decyzji klientowi po przeglądzie pliku (RPC `release_ksef_original_review`) i trwały
   // znacznik „sprawdź ponownie” (RPC `flag_ksef_original_recheck`) — zapisuje baza (`ksef_send_audit`), nie aplikacja.

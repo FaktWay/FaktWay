@@ -22,6 +22,7 @@ import { runJobsWatchdog } from '../runners/jobs-watchdog';
 import { runKsefHealthCheck } from '../runners/ksef-health-check';
 import { runKsefLifecycleReconcile } from '../runners/ksef-lifecycle-reconcile';
 import { runKsefLifecycleReport } from '../runners/ksef-lifecycle-report';
+import { runKsefUnsentAlarm } from '../runners/ksef-unsent-alarm';
 import { runNightlyValidationRecheck } from '../runners/nightly-validation-recheck';
 import { runRetentionDelete } from '../runners/retention-delete';
 import { runSupportChatRetention } from '../runners/support-chat-retention';
@@ -64,6 +65,8 @@ cronJob('cron.ksef-health-check', runKsefHealthCheck);
 // więc ponowienie po błędzie nie dubluje zleceń; 1 retry wystarczy.
 cronJob('cron.ksef-lifecycle-reconcile', runKsefLifecycleReconcile, 1);
 cronJob('cron.ksef-lifecycle-report', runKsefLifecycleReport, 1);
+// B2b-2: ślady w audit_logs i klucz Resend — ponowienie nie dubluje maili.
+cronJob('cron.ksef-unsent-alarm', runKsefUnsentAlarm, 1);
 cronJob(
   'cron.nightly-validation-recheck',
   runNightlyValidationRecheck,

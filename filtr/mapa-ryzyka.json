@@ -438,6 +438,8 @@
         "supabase/migrations/00131_*.sql",
         "lib/ksef/normalize-status-code.ts",
         "lib/jobs/runners/ksef-lifecycle-reconcile.ts",
+        "lib/ksef/unsent-invoice.ts",
+        "lib/jobs/runners/ksef-unsent-alarm.ts",
         "app/admin/ksef/actions.ts",
         "lib/admin/ksef-operator-policy.ts",
         "scripts/ops/zwolnij-utknieta-wysylke.{sh,sql}",
