@@ -192,6 +192,16 @@ describe('zdarzenie „wysyłka nieudana” (runNotifyFailure)', () => {
     expect(m.failedEmail).not.toHaveBeenCalled();
   });
 
+  it('klient wrócił już do szkicu: o starej awarii nie piszemy', async () => {
+    seed(invoice({ ksef_status: 'draft', last_error_code: null }));
+
+    await runNotifyFailure(event(), ctx());
+
+    expect(m.failedEmail).not.toHaveBeenCalled();
+    expect(m.unsentEmail).not.toHaveBeenCalled();
+    expect(m.push).not.toHaveBeenCalled();
+  });
+
   it('odrzucenie treści przez KSeF zostaje jak dotąd', async () => {
     seed(invoice({ ksef_status: 'rejected', last_error_code: 'KSEF_REJECTED' }));
 

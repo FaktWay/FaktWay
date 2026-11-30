@@ -142,6 +142,9 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   // automatyczne ponowienia klasy transient (co godzinę, do terminu przesłania), wznowienie
   // po hamulcu. 96 lekkich przebiegów na dobę.
   { queue: 'cron.ksef-lifecycle-reconcile', cron: '3,18,33,48 * * * *', tz: TZ },
+  // B2b-2: alarm o fakturze, która nie poszła do KSeF (klient i operator); :58,
+  // żeby porażka z końca dnia nie czekała do następnego. 120 lekkich przebiegów na dobę.
+  { queue: 'cron.ksef-unsent-alarm', cron: '3,18,33,48,58 * * * *', tz: TZ },
   // Raport dzienny cyklu życia dla operatora — 07:30, po pulsie FLO.
   { queue: 'cron.ksef-lifecycle-report', cron: '30 7 * * *', tz: TZ },
   // Moduł księgowości (K5, tylko firmy w pilotażu): 1-3. dnia miesiąca push

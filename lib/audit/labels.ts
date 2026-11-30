@@ -152,6 +152,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice.duplicate_recheck': 'Sprawdzono ponownie duplikat faktury w KSeF',
   'invoice.ksef_duplicate_decided': 'Zapisano decyzję o duplikacie faktury w KSeF',
   'invoice.ksef_duplicate_decision_notified': 'Powiadomiono o duplikacie faktury w KSeF',
+  'invoice.unsent_notice': 'Powiadomiono, że faktura nie wyszła do KSeF',
+  'invoice.unsent_operator_alert': 'Alarm operatora: faktura nie wyszła do KSeF',
   'invoice.ksef_original_imported': 'Zapisano oryginał faktury z KSeF',
   'invoice.ksef_original_review_released': 'Oddano decyzję o oryginale z KSeF klientowi',
   'invoice.ksef_original_recheck_flagged': 'Oznaczono oryginał z KSeF do ponownego sprawdzenia',
