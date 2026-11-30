@@ -110,7 +110,7 @@ const JPK_LATER =
 /** Waluty kwot kosztu nie da się potwierdzić (koszt z KSeF bez waluty faktury): nie piszemy PLN. */
 const CURRENCY_UNKNOWN = 'nieustalona';
 const EXPENSES_CURRENCY_NOTE =
-  'Kwoty w koszty.csv są w walucie z kolumny „Waluta”, nie zawsze w złotych. „nieustalona” znaczy, że FaktWay nie zna waluty tych kwot: sprawdź ją na fakturze albo dokumencie tego kosztu, a gdy go nie masz, napisz do nas.';
+  'Kwoty w koszty.csv są w walucie z kolumny „Waluta”, nie zawsze w złotych. „nieustalona” znaczy, że FaktWay nie zna waluty tych kwot. Walutę podaje faktura albo dokument tego kosztu, a gdy go brakuje, można ją ustalić z nami przez pomoc FaktWay.';
 
 /** Moduł księgowości (ewidencja, KPiR, JPK_EWP i JPK_PKPIR) obejmuje lata od 2026. */
 const KSIEGI_FROM = '2026-01-01';
