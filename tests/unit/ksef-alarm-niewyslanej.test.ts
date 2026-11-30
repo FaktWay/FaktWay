@@ -174,6 +174,7 @@ describe('zdarzenie „wysyłka nieudana” (runNotifyFailure)', () => {
     expect(m.unsentEmail).toHaveBeenCalledTimes(1);
     expect(m.unsentEmail.mock.calls[0]![0]).toBe(OWNER_EMAIL);
     expect(mails()[0]).toMatchObject({ invoiceId: ID, invoiceNumber: NUMBER, deadline: '2026-11-23', variant: 'auto' });
+    expect(m.proposal).not.toHaveBeenCalled();
     expect(m.push).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(m.push.mock.calls[0])).not.toMatch(/odrzuc/i);
     expect(JSON.stringify(m.push.mock.calls[0])).toContain(NUMBER);
@@ -277,6 +278,24 @@ describe('cron alarmu (runKsefUnsentAlarm)', () => {
 
     expect(mails().map((p) => p.invoiceId)).toEqual([ID]);
     expect(mails()[0]).toMatchObject({ variant: 'in-progress' });
+  });
+
+  it('faktura utknęła w wysyłce: nie twierdzimy, że nie dotarła', async () => {
+    seed(invoice({ ksef_status: 'sending', last_error_code: null, updated_at: iso('2026-11-20T11:00') }));
+
+    await runKsefUnsentAlarm(ctx());
+
+    expect(mails()[0]).toMatchObject({ variant: 'uncertain' });
+  });
+
+  it('duża awaria: alarm podaje pełną liczbę, wymienia partię, reszta idzie w następnym przebiegu', async () => {
+    seed(...Array.from({ length: 50 }, (_, n) => invoice({
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, internal_number: `FV/${n}`,
+    })));
+
+    expect((await runKsefUnsentAlarm(ctx())).pending).toBe(50);
+    expect((await runKsefUnsentAlarm(ctx())).pending).toBe(10);
+    expect(m.alert).toHaveBeenCalledTimes(2);
   });
 
   it('piątek przed północą: wystarczy 5 minut bez postępu, alarm nie czeka do soboty', async () => {

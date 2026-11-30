@@ -493,6 +493,15 @@ export async function runNotifyFailure(data: Parameters<typeof invoiceSubmitFail
       return { skipped: true as const, reason: suppression };
     }
 
+    // B2b-2: awaria albo brak certyfikatu to nie odrzucenie — „jeszcze nie
+    // wyszła”, najwyżej raz na fakturę i termin (wspólny ślad z cronem), więc
+    // kolejne wyczerpania zadania nie dają serii maili i pushy. Przed kartą
+    // agenta, bo ona mówi o odrzuceniu. Offline24 ma własną ścieżkę niżej.
+    const unsent = fromOfflineQueue
+      ? null
+      : await step.run('notify-unsent', () => notifyIfUnsent(invoiceId, tenantId, data.errorCode));
+    if (unsent) return unsent;
+
     // Karta agenta (X-02). Tłumaczy odrzucenie i — gdy rozwiązanie jest
     // jedno — pokazuje gotową poprawkę z podglądem różnicy.
     await floCard(ctx, 'flo-fix-card', { tenantId, invoiceId }, async () => {
@@ -538,12 +547,6 @@ export async function runNotifyFailure(data: Parameters<typeof invoiceSubmitFail
         reason: 'offline-queue-retry' as const,
       };
     }
-
-    // B2b-2: awaria albo brak certyfikatu to nie odrzucenie — „jeszcze nie
-    // wyszła”, najwyżej raz na fakturę i termin (wspólny ślad z cronem), więc
-    // kolejne wyczerpania zadania nie dają serii maili i pushy.
-    const unsent = await step.run('notify-unsent', () => notifyIfUnsent(invoiceId, tenantId, data.errorCode));
-    if (unsent) return unsent;
 
     // Ścisły odczyt — jak przy przyjęciu.
     const { ownerUserId, email } = await step.run('get-owner-contact', () =>

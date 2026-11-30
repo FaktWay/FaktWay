@@ -36,7 +36,9 @@ export function unsentDeadlineDay(facts: Pick<UnsentFacts, 'invoice_kind' | 'iss
  * pisać do klienta (blokada ROZ: starszy worker mógł fakturę wysłać).
  */
 export function unsentVariant(facts: UnsentFacts, env: KsefEnvironment): Exclude<UnsentVariant, 'missed'> | null {
-  if (facts.ksef_status === 'queued' || facts.ksef_status === 'sending') return 'in-progress';
+  if (facts.ksef_status === 'queued') return 'in-progress';
+  // `sending`: plik mógł już dotrzeć do KSeF.
+  if (facts.ksef_status === 'sending') return 'uncertain';
   if (facts.ksef_status !== 'failed') return null;
   const code = facts.last_error_code;
   if (code === SEND_ERROR_CODES.ROZ_HOLD_RECONCILE || code === SEND_ERROR_CODES.KSEF_DUPLICATE_RECONCILE) return null;
@@ -124,7 +126,9 @@ export function unsentTexts(variant: UnsentVariant, invoiceNumber: string, deadl
         subject: `Faktura ${invoiceNumber} nie wyszła do KSeF w terminie`,
         pushTitle: 'Faktura nie wyszła do KSeF w terminie',
         deadlineNote: null,
-        what: `Termin przesłania do KSeF minął z końcem dnia ${plDay(deadline)}, a faktura nie ma potwierdzenia wysyłki.`,
+        what: /^\d{4}-/.test(deadline)
+          ? `Termin przesłania do KSeF minął z końcem dnia ${plDay(deadline)}, a faktura nie ma potwierdzenia wysyłki.`
+          : 'Nie możemy ustalić terminu przesłania do KSeF, a faktura nie ma potwierdzenia wysyłki.',
         todo: `Otwórz fakturę i sprawdź jej stan, zanim wystawisz nową. W razie wątpliwości napisz na ${SUPPORT_EMAIL}.`,
       };
   }

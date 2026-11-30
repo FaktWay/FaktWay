@@ -179,9 +179,9 @@ export interface UnsentAlarmReport {
   scanned: number;
   emailed: number;
   undelivered: number;
-  /** Nowe alarmy operatora: faktury przed terminem. */
+  /** Faktury przed terminem bez alarmu operatora (w alarmie wymienia najwyżej partię). */
   pending: number;
-  /** Nowe alarmy operatora: faktury po terminie, nadal niewysłane. */
+  /** Faktury po terminie, nadal niewysłane, bez alarmu operatora. */
   missed: number;
   errors: number;
   /** Odczyt przerwany na bezpieczniku stron. */
@@ -274,11 +274,9 @@ export async function runKsefUnsentAlarm({ logger }: JobContext): Promise<Unsent
         }
       }
 
-      if (
-        operator[stage].length < UNSENT_OPERATOR_BATCH &&
-        !marked(markers, row, UNSENT_OPERATOR_ACTION, { deadline, stage })
-      ) {
-        operator[stage].push({ row, deadline });
+      if (!marked(markers, row, UNSENT_OPERATOR_ACTION, { deadline, stage })) {
+        report[stage] += 1;
+        if (operator[stage].length < UNSENT_OPERATOR_BATCH) operator[stage].push({ row, deadline });
       }
     }
 
@@ -287,8 +285,6 @@ export async function runKsefUnsentAlarm({ logger }: JobContext): Promise<Unsent
     cursor = { sortValue: last.updated_at, id: last.id };
   }
 
-  report.pending = operator.pending.length;
-  report.missed = operator.missed.length;
   if (report.pending + report.missed > 0) {
     const list = (items: OperatorEntry[]) =>
       items
