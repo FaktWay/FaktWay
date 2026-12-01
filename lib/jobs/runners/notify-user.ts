@@ -38,14 +38,8 @@ import { unsentDeadlineDay, unsentVariant } from '@/lib/ksef/unsent-invoice';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { notifyUnsentInvoice, UNSENT_COLUMNS, type UnsentInvoiceRow } from './ksef-unsent-alarm';
 import { createProposal } from '@/lib/flo/proposals';
-import {
-  buildKsefStatusProposal,
-  evaluateSubmission,
-} from '@/lib/flo/functions/ksef-status';
+import { writeKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { buildKsefFixProposal } from '@/lib/flo/functions/ksef-fix';
-import type { Database } from '@/types/database';
-
-type UpoStatus = Database['public']['Enums']['upo_status_enum'];
 
 /**
  * Notyfikacje per-użytkownik po zakończeniu wysyłki faktury.
@@ -77,15 +71,6 @@ export const NOTIFY_RETRY_DELAYS = ['5m', '30m'] as const;
 export function notifyRetryDelayMs(attempt: number): number {
   return parseDurationMs(NOTIFY_RETRY_DELAYS[Math.min(attempt, NOTIFY_RETRY_DELAYS.length - 1)]!);
 }
-
-/**
- * Stany `upo_receipts`, w których UPO jest pobrane: plik w magazynie
- * (`downloaded`) albo już w archiwum (`archived`). Wiersz `pending` powstaje
- * przed pierwszą próbą pobrania (`download-upo.ts`, krok `upsert-upo-record`),
- * a `failed` zostaje po nieudanej, więc sam wiersz niczego nie dowodzi. Ten sam
- * zbiór liczy przegląd dokumentów (`UPO_PRESENT` w `lib/flo/functions/audit-sweep.ts`).
- */
-const UPO_DOWNLOADED: ReadonlySet<unknown> = new Set<UpoStatus>(['downloaded', 'archived']);
 
 /** Karta agenta to dodatek: jej błąd idzie do logu i Sentry, e-mail i push wychodzą dalej. */
 async function floCard(
@@ -149,44 +134,9 @@ export async function runNotifySuccess(data: Parameters<typeof invoiceSubmitSucc
     // nie powstaje i nie nadpisuje otwartej: zgadywany stan UPO byłby nieprawdą.
     // E-mail i push idą dalej. Zadanie nie ponawia się z powodu karty, bo
     // ponowienie wysłałoby drugi push.
-    await floCard(ctx, 'flo-status-card', { tenantId, invoiceId }, async () => {
-      const supabase = createAdminClient();
-      const { data: invoice, error: invoiceError } = await supabase
-        .from('invoices')
-        .select('internal_number, ksef_status, updated_at')
-        .eq('id', invoiceId)
-        .eq('tenant_id', tenantId)
-        .maybeSingle();
-      if (invoiceError) throw new Error(`Nie można odczytać faktury do karty Flo: ${invoiceError.message}`);
-      // Granica firmy przed chwilą znalazła fakturę, więc brak wiersza to
-      // odpowiedź spoza umowy (np. pusta odpowiedź bramki), nie stan danych.
-      if (!invoice) throw new Error('Odczyt faktury do karty Flo bez wiersza i bez błędu');
-
-      const { data: receipts, error: upoError } = await supabase
-        .from('upo_receipts')
-        .select('status')
-        .eq('invoice_id', invoiceId)
-        .eq('tenant_id', tenantId);
-      if (upoError) throw new Error(`Nie można odczytać poświadczenia odbioru do karty Flo: ${upoError.message}`);
-      // Pusta lista to „poświadczenia nie ma”, a brak listy to awaria odczytu.
-      if (!Array.isArray(receipts)) throw new Error('Odczyt poświadczenia odbioru do karty Flo bez listy wierszy');
-
-      const snapshot = {
-        invoiceId,
-        invoiceNumber: invoice.internal_number ?? ksefNumber ?? 'bez numeru',
-        state: 'accepted' as const,
-        hasUpo: receipts.some((receipt: { status: unknown }) => UPO_DOWNLOADED.has(receipt.status)),
-        since: invoice.updated_at ?? new Date().toISOString(),
-        attempts: 1,
-      };
-
-      const proposal = buildKsefStatusProposal({
-        tenantId,
-        snapshot,
-        verdict: evaluateSubmission(snapshot, new Date()),
-      });
-      if (proposal) await createProposal(proposal);
-    });
+    await floCard(ctx, 'flo-status-card', { tenantId, invoiceId }, () =>
+      writeKsefStatusCard({ tenantId, invoiceId, ksefNumber }),
+    );
 
     // Ścisły odczyt: błąd bazy albo GoTrue ponawia zadanie zamiast udawać
     // „firma bez adresu”; prawdziwy brak właściciela albo adresu = null.
