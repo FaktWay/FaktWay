@@ -672,6 +672,55 @@ describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
     expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it('powrót po ponad minucie od wgrania → komunikat i odświeżona lista, bez przerzucania na wydatek', async () => {
+    mocks.getStatus.mockResolvedValue(job('processing'));
+    await renderAndUpload();
+
+    act(() => root!.unmount());
+    root = null;
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    mocks.getStatus.mockResolvedValue(job('completed', EXPENSE_ID));
+    await reload();
+
+    expect(mocks.toast.success).toHaveBeenCalledOnce();
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(buttonText()).toContain('Dodaj wydatek');
+  });
+
+  it('wgranie porzucone przy zmianie strony nie nadpisuje nowszego zadania', async () => {
+    const NEWER_JOB = '33333333-3333-4333-8333-333333333333';
+    let finishOlder!: (value: unknown) => void;
+    mocks.upload.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOlder = resolve;
+      }),
+    );
+    mocks.getStatus.mockResolvedValue(job('processing'));
+    await renderAndUpload();
+
+    // Klient zmienił stronę, wrócił i wgrał drugie zdjęcie; ono kończy się pierwsze.
+    await advance(1000);
+    mocks.upload.mockResolvedValue({ success: true, ocrJobId: NEWER_JOB });
+    await reload();
+    const input = host!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', {
+      value: [new File(['y'], 'drugi.jpg', { type: 'image/jpeg' })],
+      configurable: true,
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {});
+    await act(async () => {
+      finishOlder({ success: true, ocrJobId: JOB_ID });
+    });
+
+    mocks.getStatus.mockClear();
+    await reload();
+    expect(mocks.getStatus).toHaveBeenLastCalledWith(NEWER_JOB);
+  });
+
   it('zablokowana pamięć przeglądarki: wgranie i odczyt działają jak dotąd', async () => {
     const blocked = () => {
       throw new DOMException('blocked', 'SecurityError');

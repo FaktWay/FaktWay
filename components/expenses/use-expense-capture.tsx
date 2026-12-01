@@ -42,6 +42,8 @@ const DEPLOY_REFRESH_COOLDOWN_MS = 30_000;
 interface PendingJob {
   jobId: string;
   savedAt: number;
+  /** Chwila wyboru pliku: starsze, porzucone wgranie nie nadpisuje nowszego. */
+  startedAt: number;
   refreshedAt?: number;
 }
 
@@ -73,9 +75,11 @@ function writePendingJob(job: PendingJob) {
   }
 }
 
-function rememberPendingJob(jobId: string) {
+function rememberPendingJob(jobId: string, startedAt: number) {
   settledJobs.delete(jobId);
-  writePendingJob({ jobId, savedAt: Date.now() });
+  const current = readPendingJob();
+  if (current && current.startedAt > startedAt) return;
+  writePendingJob({ jobId, savedAt: Date.now(), startedAt });
 }
 
 /** Ile jeszcze trzeba poczekać z odświeżeniem po nieznanej akcji; 0 = można od razu. */
@@ -107,8 +111,12 @@ function settlePendingJob(jobId: string): boolean {
 export type CaptureState =
   | { kind: 'idle' }
   | { kind: 'uploading' }
-  /** `resumed`: zadanie przejęte po przeładowaniu strony, nie z tego wgrania. */
-  | { kind: 'processing'; jobId: string; resumed?: boolean }
+  /**
+   * `resumed`: zadanie przejęte po przeładowaniu strony, nie z tego wgrania.
+   * `redirect`: jeszcze w czasie pierwotnego czekania, koniec przenosi na
+   * wydatek; `stay`: później, koniec to komunikat i odświeżona lista.
+   */
+  | { kind: 'processing'; jobId: string; resumed?: 'redirect' | 'stay' }
   | { kind: 'failed'; error: string };
 
 /**
@@ -119,7 +127,7 @@ export type CaptureState =
  * Nowe wdrożenie i bramka logowania w trakcie czekania kończą się
  * odświeżeniem strony, a nie komunikatem o czasie. Po przeładowaniu (albo
  * powrocie na stronę w ciągu 10 minut) hak wraca do czekania na to samo
- * zadanie.
+ * zadanie; po ponad minucie od wgrania nie przenosi już na wydatek.
  *
  * `inputs` trzeba wyrenderować: to ukryte pola pliku, które otwierają aparat
  * i galerię. `click()` na nich musi paść w obsłudze dotknięcia, inaczej iOS
@@ -139,14 +147,15 @@ export function useExpenseCapture({
 
   const processingJobId =
     state.kind === 'processing' ? state.jobId : null;
-  const resumed = state.kind === 'processing' && state.resumed === true;
+  const resumed = state.kind === 'processing' ? state.resumed : undefined;
 
   // Po hydracji, bo serwer nie zna `sessionStorage`.
   useEffect(() => {
     const pending = readPendingJob();
     if (!pending) return;
+    const resumedAs = Date.now() - pending.savedAt < OCR_TIMEOUT_MS ? 'redirect' : 'stay';
     // eslint-disable-next-line react-hooks/set-state-in-effect -- stan początkowy jak na serwerze (spoczynek)
-    setState((s) => (s.kind === 'idle' ? { kind: 'processing', jobId: pending.jobId, resumed: true } : s));
+    setState((s) => (s.kind === 'idle' ? { kind: 'processing', jobId: pending.jobId, resumed: resumedAs } : s));
   }, []);
 
   useEffect(() => {
@@ -236,7 +245,9 @@ export function useExpenseCapture({
         stopTicks();
         if (settlePendingJob(jobId)) {
           toast.success('Wydatek rozpoznany!');
-          router.push(`/expenses/${status.job.expense_id}`);
+          // Powrót po czasie: klient robi już coś innego, więc go nie przenosimy.
+          if (resumed === 'stay') router.refresh();
+          else router.push(`/expenses/${status.job.expense_id}`);
         }
         setState({ kind: 'idle' });
         return;
@@ -301,6 +312,7 @@ export function useExpenseCapture({
   const handleFile = (file: File) => {
     onFileChosen?.();
     setState({ kind: 'uploading' });
+    const startedAt = Date.now();
 
     startUpload(async () => {
       // Zdjęcie zmniejszone, plik ponad limit zatrzymany z komunikatem
@@ -315,7 +327,7 @@ export function useExpenseCapture({
       }
 
       // Przed `setState`: także gdy klient opuścił stronę w trakcie wgrywania.
-      rememberPendingJob(result.ocrJobId);
+      rememberPendingJob(result.ocrJobId, startedAt);
       setState({ kind: 'processing', jobId: result.ocrJobId });
     });
   };
