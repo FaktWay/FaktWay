@@ -180,7 +180,7 @@ describe('KOR-05: korekta faktury w walucie obcej', () => {
     expect(st.inserted[0]).toEqual(expect.objectContaining({ currency: 'PLN', net_total: -200, vat_total: -46, gross_total: -246 }));
   });
 
-  it('stary wiersz bez waluty (null) to złote, jak w całej aplikacji', async () => {
+  it('stary wiersz bez waluty (null): korekta w złotych bez zmian (domyślna wartość kolumny to PLN)', async () => {
     st.currency = null;
     const r = await saveCorrectionDraftAction(beforeAfter(), TENANT);
     expect(r).toMatchObject({ success: true });
