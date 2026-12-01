@@ -19,6 +19,12 @@ Od 18 sierpnia 2026 wszystkie joby chodzą na **pg-boss** w naszym Postgresie
 Wdrożenie zawsze obejmuje **web (id=1) i worker (id=2)** — worker importuje
 szeroki przekrój `lib/**`, a stan mieszany psuje joby (AGENTS.md, pułapka 3).
 
+W logu workera, `inngest_run_log.error_message` i Sentry NIP-y są zasłonięte
+(`[NIP]`), także w numerze KSeF i w ścieżce pliku, np.
+`<firma>/ksef-import/[NIP]-<data>-<reszta numeru>.xml`. Fakturę znajdziesz po
+id z nazwy kroku albo po reszcie numeru (`ksef_number LIKE '%-<data>-<reszta>'`).
+Wpisy sprzed wdrożenia tej maski mają pełny numer.
+
 ## Stan kolejek
 
 Najszybciej: bramka Telegrama, `/kolejki` (funkcja `ops.queues()`, 00100) —
