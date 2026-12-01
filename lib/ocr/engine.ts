@@ -188,8 +188,9 @@ export async function extractInvoiceFromImage(
         success: false,
         // Zapis trafia do `ocr_jobs.error_message`: odpowiedź modelu to odczyt
         // dokumentu (dane osobowe, kwoty), więc zostaje tylko jej długość
-        // i powód zatrzymania. Komunikat parsera też cytuje treść.
-        error: `Claude zwrócił nieprawidłowy JSON (znaków: ${textBlock.text.length}, stop_reason: ${response.stop_reason})`,
+        // i powód zatrzymania. Komunikat parsera też cytuje treść. Początek
+        // z dwukropkiem rozpoznaje alarm OCR (`OCR_DOCUMENT_ERROR_PATTERNS`).
+        error: `Claude zwrócił nieprawidłowy JSON: znaków ${textBlock.text.length}, stop_reason ${response.stop_reason}`,
         inputTokens: response.usage.input_tokens,
         outputTokens: response.usage.output_tokens,
         processingTimeMs,

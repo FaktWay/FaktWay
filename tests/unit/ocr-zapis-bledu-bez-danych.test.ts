@@ -95,7 +95,7 @@ describe('zapis błędu odczytu nie niesie danych dokumentu', () => {
     const zapis = await zapisSilnika();
 
     bezDanychDokumentu(zapis);
-    expect(zapis).toBe(`Claude zwrócił nieprawidłowy JSON (znaków: ${tekst.length}, stop_reason: ${powod})`);
+    expect(zapis).toBe(`Claude zwrócił nieprawidłowy JSON: znaków ${tekst.length}, stop_reason ${powod}`);
   });
 
   it('uszkodzona odpowiedź API: komunikat parsera nie cytuje jej treści', async () => {
