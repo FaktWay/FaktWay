@@ -93,6 +93,8 @@ export type AuditAction =
   | 'flo.proposal.executed'
   | 'flo.proposal.failed'
   | 'flo.proposal.undone'
+  // Przerwana wysyłka bez żywego zadania (I2): cron cyklu życia albo skrypt operatora.
+  | 'invoice.send_lease_released'
   | 'invoice.outside_ksef_created'
   | 'invoice.outside_ksef_deleted'
   | 'invoice.outside_ksef_csv_imported'
