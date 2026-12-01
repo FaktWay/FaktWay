@@ -721,6 +721,27 @@ describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
     expect(mocks.getStatus).toHaveBeenLastCalledWith(NEWER_JOB);
   });
 
+  it('cofnięty zegar: odświeżenie czeka najwyżej 30 s, a stary wpis o godzinę „w przyszłości” nie wraca', async () => {
+    mocks.getStatus.mockRejectedValue(UNRECOGNIZED());
+    await renderAndUpload();
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
+
+    act(() => root!.unmount());
+    root = null;
+    vi.setSystemTime(Date.now() - 5 * 60_000);
+    await reload();
+    await advance(30_000);
+    expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
+
+    act(() => root!.unmount());
+    root = null;
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+    mocks.getStatus.mockClear();
+    await reload();
+    expect(mocks.getStatus).not.toHaveBeenCalled();
+    expect(buttonText()).toContain('Dodaj wydatek');
+  });
+
   it('zablokowana pamięć przeglądarki: wgranie i odczyt działają jak dotąd', async () => {
     const blocked = () => {
       throw new DOMException('blocked', 'SecurityError');

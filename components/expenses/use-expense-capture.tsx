@@ -27,7 +27,8 @@ const OCR_REJECTIONS_BEFORE_REFRESH = 3;
  * Zadanie odczytu w toku, zapamiętane w karcie przeglądarki: przeładowanie
  * strony (nowe wdrożenie, bramka logowania, F5) nie może zgubić czekania, bo
  * klient wgrałby to samo zdjęcie drugi raz i powstałby drugi wydatek.
- * `sessionStorage`, nie `localStorage`: druga karta nie przejmuje czekania.
+ * `sessionStorage`, nie `localStorage`: nowa karta zaczyna od zera (zduplikowana
+ * kopiuje pamięć i też wraca do czekania, co niczego nie psuje).
  */
 const PENDING_JOB_KEY = 'faktway:odczyt-wydatku';
 /** Starszego zadania nie wznawiamy: odczyt dawno się skończył. */
@@ -60,7 +61,8 @@ function readPendingJob(): PendingJob | null {
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<PendingJob> | null;
     if (typeof value?.jobId !== 'string' || typeof value.savedAt !== 'number') return null;
-    return Date.now() - value.savedAt < PENDING_JOB_MAX_AGE_MS ? (value as PendingJob) : null;
+    // Wartość bezwzględna: wpis „z przyszłości” po cofnięciu zegara też wygasa.
+    return Math.abs(Date.now() - value.savedAt) < PENDING_JOB_MAX_AGE_MS ? (value as PendingJob) : null;
   } catch {
     // Zablokowana albo zepsuta pamięć: czekanie działa, tylko bez wznowienia.
     return null;
@@ -86,7 +88,8 @@ function rememberPendingJob(jobId: string, startedAt: number) {
 function refreshCooldownLeft(jobId: string): number {
   const job = readPendingJob();
   if (job?.jobId !== jobId || !job.refreshedAt) return 0;
-  return Math.max(0, job.refreshedAt + DEPLOY_REFRESH_COOLDOWN_MS - Date.now());
+  const left = job.refreshedAt + DEPLOY_REFRESH_COOLDOWN_MS - Date.now();
+  return Math.min(DEPLOY_REFRESH_COOLDOWN_MS, Math.max(0, left));
 }
 
 function markRefreshed(jobId: string) {
@@ -153,6 +156,7 @@ export function useExpenseCapture({
   useEffect(() => {
     const pending = readPendingJob();
     if (!pending) return;
+    // Próg liczony przy wznowieniu; potem biegnie nowe 60 s czekania.
     const resumedAs = Date.now() - pending.savedAt < OCR_TIMEOUT_MS ? 'redirect' : 'stay';
     // eslint-disable-next-line react-hooks/set-state-in-effect -- stan początkowy jak na serwerze (spoczynek)
     setState((s) => (s.kind === 'idle' ? { kind: 'processing', jobId: pending.jobId, resumed: resumedAs } : s));
@@ -326,7 +330,8 @@ export function useExpenseCapture({
         return;
       }
 
-      // Przed `setState`: także gdy klient opuścił stronę w trakcie wgrywania.
+      // Przed `setState`: także gdy klient opuścił stronę w trakcie wgrywania
+      // (czekanie wróci przy następnym zamontowaniu; samo wgrywanie nie jest chronione).
       rememberPendingJob(result.ocrJobId, startedAt);
       setState({ kind: 'processing', jobId: result.ocrJobId });
     });
