@@ -15,6 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * 3 s, 4,5 s, 6,75 s i co 10 s, a ostatnie pytanie 2 s przed limitem, jak
  * dawniej (10 pytań do 58 s). Limit 60 s bez zmian.
  *
+ * Gdy odświeżenie nie przeładuje karty (dwa buildy naraz), po 30 s pytamy
+ * znowu, najwyżej trzy razy, a potem odsyłamy do listy wydatków: przycisk
+ * nigdy nie zostaje zablokowany na stałe.
+ *
  * Nowe wdrożenie i bramka logowania w trakcie czekania: odrzucenie akcji nie
  * może po cichu dociągnąć do komunikatu o czasie, bo odczyt mógł już utworzyć
  * wydatek. Akcja nieznana serwerowi (inny build) kończy pytania jednym
@@ -207,7 +211,7 @@ describe('CaptureButton — odpytywanie stanu odczytu (E16)', () => {
     expect(unhandled).toEqual([]);
   });
 
-  it('nowe wdrożenie w trakcie czekania (akcja nieznana serwerowi) → jedno router.refresh(), koniec pytań, bez komunikatu o czasie', async () => {
+  it('nowe wdrożenie w trakcie czekania (akcja nieznana serwerowi) → jedno router.refresh(), przez 30 s bez pytań i bez komunikatu o czasie', async () => {
     mocks.getStatus
       .mockResolvedValueOnce(job('processing'))
       .mockResolvedValueOnce(job('processing'))
@@ -223,16 +227,15 @@ describe('CaptureButton — odpytywanie stanu odczytu (E16)', () => {
     expect(mocks.getStatus).toHaveBeenCalledTimes(3);
     expect(mocks.router.refresh).toHaveBeenCalledOnce();
 
-    // Odświeżenie wykryje inny build i przeładuje kartę. Do tego czasu ani
+    // Odświeżenie wykryje inny build i przeładuje kartę. Przez 30 s ani
     // pytań, ani „Przekroczono czas oczekiwania”: odczyt mógł już utworzyć
     // wydatek, a drugie wgranie zdjęcia dałoby drugi. Przycisk czeka zablokowany.
-    await advance(70_000);
+    await advance(29_999);
     expect(mocks.getStatus).toHaveBeenCalledTimes(3);
     expect(mocks.router.refresh).toHaveBeenCalledOnce();
     expect(mocks.toast.error).not.toHaveBeenCalled();
     expect(mocks.router.push).not.toHaveBeenCalled();
     expect(buttonText()).toContain('Rozpoznaję');
-    expect(vi.getTimerCount()).toBe(0);
 
     vi.useRealTimers();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -511,6 +514,13 @@ function buttonDisabled() {
 }
 
 const UNRECOGNIZED = () => new UnrecognizedActionError('Server Action "00ab" was not found on the server.');
+const BUILD_UNREADABLE = 'Nie udało się sprawdzić odczytu zdjęcia. Przed ponownym dodaniem sprawdź listę wydatków.';
+
+/** Takt zegara z przerwą na efekty: po zmianie stanu w timerze pytanie rusza w następnym `act`. */
+async function step(ms: number) {
+  await advance(ms);
+  await act(async () => {});
+}
 
 describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
   it('po przeładowaniu przycisk wraca do „Rozpoznaję...” (zablokowany), pyta o to samo zadanie i kończy przejściem do wydatku', async () => {
@@ -653,9 +663,56 @@ describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
     await reload(TWO_BUTTONS);
     expect(mocks.router.refresh).toHaveBeenCalledOnce();
 
-    await advance(70_000);
+    await advance(10_000);
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
     expect(mocks.toast.error).not.toHaveBeenCalled();
     expect(mocks.getStatus).toHaveBeenCalledTimes(2);
+
+    // Strona się nie przeładowała: oba ponawiają, a kończy je jeden komunikat.
+    for (let i = 0; i < 8; i++) await step(30_000);
+    expect(mocks.toast.error).toHaveBeenCalledOnce();
+    expect(mocks.toast.error).toHaveBeenCalledWith(BUILD_UNREADABLE);
+    for (const button of host!.querySelectorAll('button')) expect(button.textContent).toContain('Dodaj wydatek');
+  });
+
+  it('odświeżenie nie przeładowało strony (ten sam build) → po 30 s pytamy znowu i kończymy przejściem do wydatku', async () => {
+    mocks.getStatus.mockRejectedValueOnce(UNRECOGNIZED()).mockResolvedValue(job('completed', EXPENSE_ID));
+    await renderAndUpload();
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
+
+    await step(30_000);
+    expect(mocks.getStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.toast.success).toHaveBeenCalledOnce();
+    expect(mocks.router.push).toHaveBeenCalledWith(`/expenses/${EXPENSE_ID}`);
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
+    expect(buttonText()).toContain('Dodaj wydatek');
+  });
+
+  it('akcja nieznana po każdym odświeżeniu → trzy ponowienia co 30 s, potem komunikat o liście wydatków i wolny przycisk', async () => {
+    mocks.getStatus.mockRejectedValue(UNRECOGNIZED());
+    await renderAndUpload();
+    for (let i = 0; i < 3; i++) await step(30_000);
+    expect(mocks.getStatus).toHaveBeenCalledTimes(4);
+    expect(mocks.router.refresh).toHaveBeenCalledTimes(4);
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(buttonText()).toContain('Rozpoznaję');
+
+    await step(30_000);
+    expect(mocks.toast.error).toHaveBeenCalledOnce();
+    expect(mocks.toast.error).toHaveBeenCalledWith(BUILD_UNREADABLE);
+    expect(buttonText()).toContain('Dodaj wydatek');
+    expect(buttonDisabled()).toBe(false);
+
+    await step(120_000);
+    expect(mocks.getStatus).toHaveBeenCalledTimes(4);
+    expect(mocks.router.refresh).toHaveBeenCalledTimes(4);
+    expect(mocks.toast.error).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Czekanie zakończone, więc przeładowanie niczego nie wznawia.
+    mocks.getStatus.mockClear();
+    await reload();
+    expect(mocks.getStatus).not.toHaveBeenCalled();
   });
 
   it('stary build po przeładowaniu: drugie odświeżenie dopiero po 30 s, bez pętli przeładowań', async () => {

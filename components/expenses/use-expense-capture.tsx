@@ -39,6 +39,13 @@ const PENDING_JOB_MAX_AGE_MS = 10 * 60_000;
  * i przeładowywać się w kółko.
  */
 const DEPLOY_REFRESH_COOLDOWN_MS = 30_000;
+/**
+ * Tyle ponowień po odświeżeniu, które nie przeładowało karty; potem koniec
+ * czekania i odesłanie do listy, żeby przycisk nie został zablokowany na stałe.
+ */
+const OCR_BUILD_RETRIES = 3;
+const OCR_BUILD_UNREADABLE =
+  'Nie udało się sprawdzić odczytu zdjęcia. Przed ponownym dodaniem sprawdź listę wydatków.';
 
 interface PendingJob {
   jobId: string;
@@ -119,7 +126,13 @@ export type CaptureState =
    * `redirect`: jeszcze w czasie pierwotnego czekania, koniec przenosi na
    * wydatek; `stay`: później, koniec to komunikat i odświeżona lista.
    */
-  | { kind: 'processing'; jobId: string; resumed?: 'redirect' | 'stay' }
+  | {
+      kind: 'processing';
+      jobId: string;
+      resumed?: 'redirect' | 'stay';
+      /** Która to próba po odświeżeniu, które nie przeładowało karty. */
+      retry?: number;
+    }
   | { kind: 'failed'; error: string };
 
 /**
@@ -128,7 +141,8 @@ export type CaptureState =
  * wydatek” na Kosztach i plusa dolnego paska telefonu — obie drogi muszą
  * zachowywać się tak samo (E16: chwilowy błąd nie kończy czekania).
  * Nowe wdrożenie i bramka logowania w trakcie czekania kończą się
- * odświeżeniem strony, a nie komunikatem o czasie. Po przeładowaniu (albo
+ * odświeżeniem strony, a nie komunikatem o czasie (gdy karta się nie
+ * przeładuje: ponowienia co 30 s, potem odesłanie do listy). Po przeładowaniu (albo
  * powrocie na stronę w ciągu 10 minut) hak wraca do czekania na to samo
  * zadanie; po ponad minucie od wgrania nie przenosi już na wydatek.
  *
@@ -151,6 +165,7 @@ export function useExpenseCapture({
   const processingJobId =
     state.kind === 'processing' ? state.jobId : null;
   const resumed = state.kind === 'processing' ? state.resumed : undefined;
+  const retry = state.kind === 'processing' ? (state.retry ?? 0) : 0;
 
   // Po hydracji, bo serwer nie zna `sessionStorage`.
   useEffect(() => {
@@ -171,6 +186,7 @@ export function useExpenseCapture({
       tick?: ReturnType<typeof setTimeout>;
       deadline?: ReturnType<typeof setTimeout>;
       refresh?: ReturnType<typeof setTimeout>;
+      retry?: ReturnType<typeof setTimeout>;
     } = {};
     const stopTicks = () => {
       if (timers.tick) clearTimeout(timers.tick);
@@ -182,6 +198,24 @@ export function useExpenseCapture({
     let inFlight = false;
     // Odrzucone pytania z rzędu; odpowiedź serwera liczy od nowa.
     let rejections = 0;
+
+    // Karta stoi po odświeżeniu: kolejna próba (nowy limit 60 s), a po
+    // `OCR_BUILD_RETRIES` próbach koniec z komunikatem.
+    function retryOrGiveUp() {
+      if (retry < OCR_BUILD_RETRIES) {
+        setState((s) =>
+          s.kind === 'processing' && s.jobId === jobId ? { ...s, retry: retry + 1 } : s,
+        );
+        return;
+      }
+      const first = settlePendingJob(jobId);
+      setState((s) =>
+        s.kind === 'processing' && s.jobId === jobId
+          ? { kind: 'failed', error: OCR_BUILD_UNREADABLE }
+          : s,
+      );
+      if (first) toast.error(OCR_BUILD_UNREADABLE);
+    }
 
     async function pollOnce() {
       if (cancelled || inFlight) return;
@@ -198,13 +232,15 @@ export function useExpenseCapture({
           // dalsze pytania nic nie dadzą, a komunikat o czasie po 60 s
           // skłoniłby klienta do drugiego wgrania, choć odczyt mógł już
           // utworzyć wydatek. Odświeżenie wykryje inny build i przeładuje
-          // kartę; do tego czasu przycisk czeka zablokowany.
+          // kartę; do tego czasu przycisk czeka zablokowany. Gdy karta zostaje
+          // (serwer oddał ten sam build), po 30 s pytamy od nowa.
           cancelled = true;
           stopTicks();
           clearTimeout(timers.deadline);
           const refresh = () => {
             markRefreshed(jobId);
             router.refresh();
+            timers.retry = setTimeout(retryOrGiveUp, DEPLOY_REFRESH_COOLDOWN_MS);
           };
           // Karta odświeżona przed chwilą znów trafiła na inny build: jeszcze
           // raz dopiero po odstępie, żeby nie przeładowywać się w kółko.
@@ -310,8 +346,9 @@ export function useExpenseCapture({
       stopTicks();
       clearTimeout(timers.deadline);
       clearTimeout(timers.refresh);
+      clearTimeout(timers.retry);
     };
-  }, [processingJobId, resumed, router]);
+  }, [processingJobId, resumed, retry, router]);
 
   const handleFile = (file: File) => {
     onFileChosen?.();
