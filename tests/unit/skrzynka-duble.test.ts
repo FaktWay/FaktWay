@@ -42,18 +42,19 @@ vi.mock('@/lib/supabase/admin', () => ({
       const answer = () => {
         db.reads.push(table);
         db.selects.push({ table, columns });
+        if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
         if (table === 'invoices') {
           if (patch) return { data: { id: INVOICE }, error: null };
           return { data: db.invoiceRow, error: null };
         }
         if (table === 'expenses') return { data: db.expenses[0] ?? null, error: null };
-        if (table === 'memberships') return { data: { user_id: 'u-1' }, error: null };
         return { data: null, error: null };
       };
       Object.assign(q, {
         select: (cols: string) => { columns = cols; return q; },
         eq: () => q,
-        limit: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        limit: () => (table === 'memberships' ? Promise.resolve({ data: [{ user_id: 'u-1' }], error: null }) : q),
         // Krok 1.3 (00175): runner szuka paragonu z NIP do faktury (lista
         // kosztów). Tu nie ma żadnego, więc lista jest pusta.
         is: () => q,

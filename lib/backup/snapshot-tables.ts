@@ -35,12 +35,18 @@ export const SNAPSHOT_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
   ['billing_invoice_counters', ['operator_tenant_id', 'period']],
   // Adres kalendarza (00182, krok 7.3): jeden wiersz na firmę, kluczem jest firma.
   ['calendar_feed_tokens', ['tenant_id']],
+  // Akceptacja kosztu przez księgową (00214, krok 6.2 część 5a): jeden wiersz na koszt, kluczem jest koszt.
+  ['expense_acceptances', ['expense_id']],
+  // Skrzynka mailowa na koszty (00241, krok 3.8): jeden wiersz na firmę, kluczem jest firma.
+  ['expense_inbox_mailboxes', ['tenant_id']],
   ['flo_decisions', ['tenant_id', 'kind']],
   ['flo_kind_flags', ['tenant_id', 'kind']],
   ['flo_prefs', ['tenant_id']],
   ['flo_rollout', ['kind']],
   ['flo_usage', ['tenant_id', 'day']],
   ['global_feature_flags', ['flag']],
+  // Szablon maila z fakturą (00208, krok 2.8): jeden wiersz na firmę, kluczem jest firma.
+  ['invoice_email_templates', ['tenant_id']],
   ['ksef_error_codes', ['code']],
   ['ksef_inbox_cursor', ['tenant_id']],
   ['ksef_inbox_schedule', ['tenant_id']],
@@ -49,6 +55,8 @@ export const SNAPSHOT_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
   ['stripe_refund_operations', ['payment_id']],
   ['stripe_subscription_sync_leases', ['stripe_subscription_id']],
   ['tenant_feature_flags', ['tenant_id']],
+  // Domyślne ustawienia nowej faktury (00209, krok 2.8): jeden wiersz na firmę, kluczem jest firma.
+  ['tenant_invoice_defaults', ['tenant_id']],
 ]);
 
 const DOMYSLNY_KLUCZ: readonly string[] = ['id'];

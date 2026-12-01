@@ -6,7 +6,7 @@ konfiguracji, która nie pozwala jobom zniknąć po cichu.
 
 | Hamulec | Kiedy działa | Co widzi użytkownik |
 |---|---|---|
-| Wyłącznik `killAllKsefSubmissions` | operator włącza go SQL-em | „Wysyłka faktur do KSeF jest chwilowo wstrzymana…”: pierwsza wysyłka — faktura zostaje szkicem; „Wyślij ponownie” — „tej wysyłki nie wykonaliśmy”, faktura zostaje z błędem wysyłki; w jobie (`KSEF_PAUSED`) — zwykła wyjdzie automatycznie po zdjęciu, KOR/ZAL tylko w dniu wystawienia |
+| Wyłącznik `killAllKsefSubmissions` | operator włącza go SQL-em | „Wysyłka faktur do KSeF jest chwilowo wstrzymana…”: pierwsza wysyłka — faktura zostaje szkicem; „Wyślij ponownie” — „tej wysyłki nie wykonaliśmy”, faktura zostaje z błędem wysyłki; w jobie (`KSEF_PAUSED`) — zwykłą automat (I7) wznowi po zdjęciu tylko do końca następnego dnia roboczego po dacie wystawienia (B2a; po terminie klient wystawia ją od nowa), KOR/ZAL tylko w dniu wystawienia |
 | Blokada korekt (`KOR_HOLD`) | zawsze przy `KSEF_ENV=production` | „Wysyłka faktur korygujących… wstrzymana do czasu poprawki ich kwot”: przy wysyłce korekta zostaje szkicem; w jobie — „po zdjęciu blokady tej korekty sami nie wyślemy”, bez przycisków, napisz do pomocy FaktFlow (pomoc@faktflow.pl) |
 | Blokada ROZ (`ROZ_HOLD_RECONCILE`) | zawsze (wcześniejsza zmiana) | „Wysyłka faktur rozliczeniowych… wstrzymana”: przy wysyłce dokument zostaje szkicem; w jobie — „po zdjęciu blokady tej faktury sami nie wyślemy”, bez przycisków, napisz do pomocy FaktFlow |
 | `JOBS_BACKEND` jawny | poza lokalnym środowiskiem | brak zmiennej = zlecenie odrzucone, worker nie startuje |
@@ -185,8 +185,8 @@ widzi pauzę z Redisa z opóźnieniem do 5 s.
 - Budżet łańcucha pauz jednej wysyłki: doba od pierwszej pauzy
   (`MAX_PAUSE_CHAIN_MS`, `lib/jobs/retry.ts`). Potem każda pauza liczy się
   jak zwykła próba, a po wyczerpaniu prób faktura dostaje `failed
-  KSEF_RATE_LIMIT` (TRANSIENT): cron I6 ponawia ją co 60 min przez 24 h,
-  potem `TRANSIENT_EXHAUSTED` i alarm (`cykl-zycia-faktury-ksef.md`, I6).
+  KSEF_RATE_LIMIT` (TRANSIENT): cron I6 ponawia ją co 60 min do terminu
+  przesłania (B2b), bez alarmu po terminie (`cykl-zycia-faktury-ksef.md`, I6).
 - Dokument specjalny (KOR, ZAL, ROZ), który przez pauzę dojdzie do wysyłki po
   północy, kończy się `ISSUE_DATE_PASSED` (00147), jak każde ponowienie po
   dacie wystawienia.

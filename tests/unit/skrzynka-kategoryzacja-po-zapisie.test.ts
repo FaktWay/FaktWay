@@ -44,6 +44,7 @@ vi.mock('@/lib/ksef/inbox-schedule-db', () => ({
   readInboxPollState: async () => null,
   finishInboxPoll: async () => undefined,
 }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: () => { const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }) }; return q; } }) }));
 vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: async () => ({
     from: () => {
@@ -54,6 +55,7 @@ vi.mock('@/lib/supabase/server', () => ({
         eq: () => q,
         in: () => q,
         limit: () => q,
+        maybeSingle: async () => ({ data: null, error: null }),
         insert: (r: Row[]) => {
           op = 'insert';
           rows = r;

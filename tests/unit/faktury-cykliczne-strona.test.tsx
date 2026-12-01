@@ -17,14 +17,18 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/supabase/page-context', () => ({
-  getPageContext: vi.fn().mockResolvedValue({ supabase: {}, tenantId: 'tenant-a' }),
+  getPageContext: vi.fn().mockResolvedValue({ supabase: {}, user: { id: 'user-a' }, tenantId: 'tenant-a' }),
 }));
 vi.mock('@/components/invoices/actions', () => ({
   prefillFromLastInvoiceAction: vi.fn().mockResolvedValue({ contractorName: 'Ostatni', values: {} }),
   prefillFromInvoiceAction: m.prefillFromInvoice,
 }));
 vi.mock('@/lib/invoices/recurring/queries', () => ({ getRecurringInvoice: m.getRecurring }));
-vi.mock('@/lib/invoices/vat-exemption', () => ({ readTenantVatExemption: vi.fn().mockResolvedValue(null) }));
+// Prawdziwy moduł (strona woła też `isSubjectiveVatExemption`), podmieniony tylko odczyt zwolnienia.
+vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
+  ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
+  readTenantVatExemption: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@/lib/invoices/next-number', () => ({
   suggestNextInvoiceNumberForTenant: vi.fn().mockResolvedValue('FV/1/10/2026'),
 }));

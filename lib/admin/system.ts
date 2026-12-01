@@ -11,6 +11,7 @@ import 'server-only';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { readAllById } from '@/lib/pagination/keyset';
 import type { KsefEnvironment } from '@/types/ksef';
 
 // Osobno, pod importami typów: wydanie 25.09 dokłada 'server-only' i
@@ -36,19 +37,20 @@ export async function getKsefHealthHistory(
   const supabase = createAdminClient();
   const cutoffIso = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
 
-  const { data, error } = await supabase
-    .from('ksef_health_log')
-    .select('recorded_at, level, response_time_ms, consecutive_failures, is_mf_outage, error_short')
-    .eq('env', env)
-    .gte('recorded_at', cutoffIso)
-    .order('recorded_at', { ascending: true })
-    .limit(1000); // 24h * 288 max = ~1000 z dużym zapasem
+  // Stronami po `id` (QAL-09): serwer ucina odpowiedź do 1000 wierszy.
+  const rows = await readAllById('ksef_health_log lookup failed', (afterId, limit) => {
+    let query = supabase
+      .from('ksef_health_log')
+      .select('id, recorded_at, level, response_time_ms, consecutive_failures, is_mf_outage, error_short')
+      .eq('env', env)
+      .gte('recorded_at', cutoffIso);
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
+  // Wykres czyta wpisy po kolei w czasie.
+  rows.sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
 
-  if (error) {
-    throw new Error(`ksef_health_log lookup failed: ${error.message}`);
-  }
-
-  return (data ?? []).map((row) => ({
+  return rows.map((row) => ({
     recordedAt: row.recorded_at,
     // DB CHECK constraint gwarantuje że jeden z 3, ale TS o tym nie wie.
     level: row.level as HealthLogEntry['level'],
@@ -77,16 +79,17 @@ export async function getInngestJobStats(
   const supabase = createAdminClient();
   const cutoffIso = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
 
-  const { data, error } = await supabase
-    .from('inngest_run_log')
-    .select('event_name, status, duration_ms, created_at')
-    .gte('created_at', cutoffIso)
-    .order('created_at', { ascending: false })
-    .limit(10_000);
-
-  if (error) {
-    throw new Error(`inngest_run_log query failed: ${error.message}`);
-  }
+  // Wszystkie przebiegi okna, stronami po `id` (QAL-09: `.limit(10_000)` serwer
+  // i tak ucinał do 1000). Liczenie w bazie wymaga funkcji, czyli migracji
+  // (sesja 28b).
+  const rows = await readAllById('inngest_run_log query failed', (afterId, limit) => {
+    let query = supabase
+      .from('inngest_run_log')
+      .select('id, event_name, status, duration_ms, created_at')
+      .gte('created_at', cutoffIso);
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
 
   // Agregacja in-memory (PostgREST nie ma natywnego GROUP BY).
   const byEvent = new Map<string, {
@@ -98,7 +101,7 @@ export async function getInngestJobStats(
     lastRunAt: string;
   }>();
 
-  for (const row of data ?? []) {
+  for (const row of rows) {
     const key = row.event_name;
     const bucket =
       byEvent.get(key) ??
@@ -137,7 +140,7 @@ export async function getInngestJobStats(
       avgDurationMs: b.durationCount > 0 ? Math.round(b.durationSum / b.durationCount) : null,
       lastRunAt: b.lastRunAt,
     }))
-    .sort((a, b) => b.totalRuns - a.totalRuns);
+    .sort((a, b) => b.totalRuns - a.totalRuns || b.lastRunAt.localeCompare(a.lastRunAt));
 }
 
 // ─── 3. DB stats ──────────────────────────────────────────────────────

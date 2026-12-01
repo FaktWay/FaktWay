@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createScriptHarness, labelRows, scriptSection, type ScriptHarness } from '../helpers/kontrola-skrypt';
@@ -70,7 +70,7 @@ function runScript(env: Record<string, string> = {}, args: string[] = []) {
     timeout: 120_000,
     env: {
       NODE_ENV: 'test',
-      PATH: `${join(harness.dir, 'bin')}:${process.env.PATH ?? ''}`,
+      PATH: `${join(harness.dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
       HOME: harness.dir,
       LANG: 'C.UTF-8',
       FAKTFLOW_INFRA_ENV: join(harness.dir, 'infra.env'),

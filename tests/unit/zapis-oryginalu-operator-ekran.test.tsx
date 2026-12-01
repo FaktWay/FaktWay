@@ -223,15 +223,21 @@ describe('PR C: „Zapisz decyzję klienta” przy faktflow-original — karta w
 });
 
 describe('PR C: przegląd pliku (widok review, I5R) — „Zapisz fakturę z KSeF w FaktWay” i „Oddaj decyzję klientowi”', () => {
-  it('reviewRecordHint (D-A4-1b-3-KORZW): mówi też o korektach (zw do C3, stawka spoza FaktWay, brak ceny netto) i odsyła do pomocy FaktWay, bez adresu w treści', () => {
+  it('reviewRecordHint (D-A4-1b-3-KORZW): mówi też o korektach (stawka spoza FaktWay, brak ceny netto; pozycję zw FaktWay koryguje od planu zero C3) i odsyła do pomocy FaktWay, bez adresu w treści', () => {
     const hint = M.reviewRecordHint;
-    expect(hint).toContain('Korekty faktury z pozycją zw');
+    expect(hint).toContain('Korekty faktury ze stawką spoza FaktWay');
+    expect(hint).toContain('Pozycję zw FaktWay koryguje');
+    expect(hint).not.toContain('do czasu C3');
     expect(hint).toContain('ze stawką spoza FaktWay');
     expect(hint).toContain('bez ceny netto');
     expect(hint).toContain('przez pomoc FaktWay');
     expect(hint).not.toMatch(/@/);
-    // Zdanie o JPK zostaje (ten sam tekst co wcześniej).
-    expect(hint).toContain('wstrzymają JPK za ten miesiąc');
+    // Zdanie o JPK mówi to, co robią generatory (test `import-ostrzezenie-gtu-fp.test.ts`): TP, procedury i kod GTU
+    // spoza listy wstrzymują oba pliki, a FP i poprawne GTU tylko JPK_FA (JPK_V7M wykazuje je w wierszu sprzedaży).
+    expect(hint).not.toContain('oznaczenia FP/TP/GTU/procedury wstrzymają JPK');
+    expect(hint).toMatch(/TP, procedury i kod GTU spoza listy wstrzymają JPK_FA i JPK_V7M/);
+    expect(hint).toMatch(/FP i poprawne GTU wstrzymują tylko JPK_FA/);
+    expect(hint).toContain('z komunikatem nazywającym fakturę i plik');
   });
 
   it('review-pair, plik zapisywalny: oba przyciski włączone; zapis wysyła ofertę review-pair z trybem import i środowiskiem', async () => {

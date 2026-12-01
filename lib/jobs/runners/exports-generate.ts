@@ -25,7 +25,7 @@ import {
   exportsGenerateRequested,
 } from '@/lib/jobs/events';
 import { generateComarchOptimaXml } from '@/lib/exports/comarch-optima-generator';
-import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
+import { JPK_V7M_CURRENCY_REFUSAL_PREFIX, OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { EDI_REFUSAL_PREFIX, generateEdiPlusPlus } from '@/lib/exports/edi-plus-plus-generator';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { ODMOWA_JPK_V7M_PREFIX, OdmowaJpkV7mError, sprawdzJpkV7m } from '@/lib/bezpieczniki/jpk-v7m';
@@ -40,6 +40,8 @@ import {
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
   generateJpkFa,
@@ -274,6 +276,12 @@ export async function onExportsGenerateExhausted(
     failure.message.startsWith(CSV_REFUSAL_PREFIX) ||
     // F13 część 2b: odmowa strażnika pliku JPK_V7M ma w treści kod alarmu.
     failure.message.startsWith(ODMOWA_JPK_V7M_PREFIX) ||
+    // Krok 2.1: odmowa JPK_V7M przy fakturze w walucie (bez kursu, zaliczka, korekta, import) ma jej numer.
+    failure.message.startsWith(JPK_V7M_CURRENCY_REFUSAL_PREFIX) ||
+    // FZ-042: odmowa przy koszcie w walucie bez potwierdzonych złotych ma w treści jego numer.
+    failure.message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
+    // FZ-022: odmowa przy tym samym dokumencie kosztu dwa razy ma w treści jego numer.
+    failure.message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
   const message = human
     ? failure.message
@@ -357,10 +365,20 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
           direction: scope.invoiceDirection,
           includeCorrections: scope.includeCorrections,
           includeExpenses: scope.includeExpenses,
+          // C6: JPK_V7M wybiera sprzedaż po okresie VAT (data sprzedaży), reszta formatów po wystawieniu.
+          okresVat: job.format === 'jpk_v7m',
         });
       } catch (error) {
         // Ponowienie nie zmieni waluty kosztu — to czeka na przegląd (C-11).
         if (error instanceof KsefExpenseCurrencyNotSupportedError) {
+          throw new NonRetriableError(error.message);
+        }
+        // FZ-042: koszt bez potwierdzonych złotych czeka na klienta w Kosztach.
+        if (error instanceof KosztBezPotwierdzonychZlotychError) {
+          throw new NonRetriableError(error.message);
+        }
+        // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
+        if (error instanceof ZdublowanyKosztError) {
           throw new NonRetriableError(error.message);
         }
         throw error;

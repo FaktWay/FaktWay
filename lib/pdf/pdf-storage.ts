@@ -27,7 +27,15 @@ import {
 // v7 (08.11): tytuł przelewu z numerem KSeF w sekcji płatności (plan
 // kompletnej aplikacji, krok 1.4). Bez podbicia przyjęte faktury z cache
 // zostałyby bez tego wiersza.
-const PDF_RENDERER_VERSION = 7;
+// v8 (17.11): PKWiU i GTU pod nazwą pozycji (plan kompletnej aplikacji, krok 2.6,
+// część 2b-3c). Bez podbicia faktura z kodami dostałaby z pamięci PDF bez kodów (NZ-FA-11).
+// v9 (17.11): wiersz „Zamówienie” przy fakturze z numerem zamówienia (plan
+// kompletnej aplikacji, krok 2.8). Faktura bez numeru ma ten sam wydruk, a wersja
+// w kluczu zapobiega oddaniu z pamięci PDF sprzed zmiany renderera.
+// v10 (24.11): numer VAT UE sprzedawcy (NIP z prefiksem PL) przy usłudze „np II”
+// (plan zero, karta C2, W8). Faktura bez „np II” ma ten sam wydruk.
+// v11 (27.11): prefiks PL sprzedawcy korekty liczony też ze stanu przed (ustalenie 28)
+const PDF_RENDERER_VERSION = 11;
 
 function parseYearMonth(issueDate: string): { year: string; month: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) {

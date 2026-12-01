@@ -8,6 +8,11 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient, createAdminClient: mocks.createAdminClient }));
 vi.mock('next/headers', () => ({ cookies: mocks.cookies }));
+// Bramka trybu odczytu (krok 6.4) ma własny test; tu liczą się tylko zapytania granicy MFA i członkostwa.
+vi.mock('@/lib/billing/dostep-tylko-odczyt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
+  wymagajDostepuDoZapisu: async () => undefined,
+}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: mocks.audit }));
 vi.mock('@/lib/invoices/ksef-submit-enqueue', () => ({ enqueueKsefSubmitAfterDraft: mocks.enqueue }));

@@ -7,9 +7,11 @@ import MonthSelector from '@/components/expenses/finora/month-selector';
 import { ShareTargetNoticeAlert } from '@/components/expenses/share-target-notice';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { buttonVariants } from '@/components/ui/button';
+import { loadAcceptanceStatuses } from '@/lib/expenses/acceptance-list-load';
 import { listaDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { wczytajKosztyDoZaplaty } from '@/lib/expenses/do-zaplaty-dane';
 import { grupyDoIdentyfikatora, mozeTworzycIdentyfikator } from '@/lib/expenses/identyfikator-zbiorczy';
+import { loadLinkedKsefCopyIds } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { wczytajZapisaneIdentyfikatory } from '@/lib/expenses/identyfikator-zbiorczy-dane';
 import { readTenantBankAccount } from '@/lib/expenses/rachunek-firmy';
 import { monthRange, parseExpenseMonth } from '@/lib/expenses/month';
@@ -123,6 +125,18 @@ export default async function ExpensesPage({
   }
 
   const { data: expenses, error } = await expensesQuery;
+  // FZ-022, D29 (00215): kopie połączone z fakturą z KSeF dostają dopisek na liście (są poza KPiR).
+  const kopie = new Set(expenses?.length ? await loadLinkedKsefCopyIds(supabase, tenantId, expenses.map((e) => e.id)) : []);
+  // Krok 6.2, część 5b (00226): stan akceptacji księgowej przy kosztach listy. Błąd odczytu nie chowa listy:
+  // kolumny akceptacji nie ma, a nad tabelą stoi komunikat (nie „wszystko czeka” i nie „zaakceptowane”).
+  const akceptacje = expenses?.length
+    ? await loadAcceptanceStatuses(supabase, expenses.map((e) => e.id))
+    : ({ ok: true, statuses: new Map() } as const);
+  const wiersze = (expenses ?? []).map((e) => ({
+    ...e,
+    ...(kopie.has(e.id) ? { ksef_copy: true } : {}),
+    ...(akceptacje.ok ? { acceptance: akceptacje.statuses.get(e.id) } : {}),
+  }));
 
   // Bez dolnego odstępu pod pływającym „+ Dodaj wydatek”: karta ma sięgać stopki
   // jak w Skrzynce KSeF, a na końcu przewijania stopka z `py-6` powłoki i tak
@@ -146,6 +160,14 @@ export default async function ExpensesPage({
         </div>
       ) : null}
 
+      {!akceptacje.ok ? (
+        <div className="px-4 pb-2">
+          <Alert variant="destructive">
+            <AlertTitle>{akceptacje.error}</AlertTitle>
+          </Alert>
+        </div>
+      ) : null}
+
       {error ? (
         // Błąd w karcie sekcji — rząd zakładek nad nim prowadzi do Skrzynki KSeF.
         <div className="flex flex-col gap-4 px-4 pt-2">
@@ -160,7 +182,7 @@ export default async function ExpensesPage({
       ) : (
         <div className="flex w-full flex-1 flex-col">
           <ExpensesTable
-            expenses={expenses ?? []}
+            expenses={wiersze}
             listVariant={unreviewedOnly ? 'unreviewed' : 'month'}
           />
         </div>

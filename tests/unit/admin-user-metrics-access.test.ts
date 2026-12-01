@@ -36,7 +36,7 @@ const user = {
   email_confirmed_at: '2026-09-01T10:01:00.000Z',
 };
 const memberships = ['a', 'b'].map((suffix) => ({
-  user_id: user.id, organization_id: 'tenant-' + suffix,
+  id: 'membership-' + suffix, user_id: user.id, organization_id: 'tenant-' + suffix,
   joined_at: '2026-09-02T10:00:00.000Z', role: 'owner', status: 'active',
   tenants: { name: 'Company ' + suffix, nip: '1234567890', ksef_verified_at: null },
 }));
@@ -63,14 +63,23 @@ const rows: Record<string, object[]> = {
 };
 
 function query(table: string) {
-  const data = rows[table] ?? [];
-  const result = { data, count: data.length, error: null };
+  let data = rows[table] ?? [];
+  const result = () => ({ data, count: data.length, error: null });
   const chain = {
-    select: vi.fn(() => chain), eq: vi.fn(() => chain), in: vi.fn(() => chain),
+    // Liczniki firmy (`eq` po `tenant_id`) i druga strona odczytu po `id` filtrują wiersze.
+    select: vi.fn(() => chain), in: vi.fn(() => chain),
+    eq: vi.fn((column: string, value: unknown) => {
+      if (column === 'tenant_id') data = data.filter((row) => (row as Record<string, unknown>)[column] === value);
+      return chain;
+    }),
+    gt: vi.fn((column: string, value: string) => {
+      data = data.filter((row) => String((row as Record<string, unknown>)[column]) > value);
+      return chain;
+    }),
     is: vi.fn(() => chain), not: vi.fn(() => chain), gte: vi.fn(() => chain),
     order: vi.fn(() => chain), limit: vi.fn(() => chain),
     maybeSingle: vi.fn(async () => ({ data: data[0] ?? null, error: null })),
-    then: <T>(resolve: (value: typeof result) => T | PromiseLike<T>) => Promise.resolve(result).then(resolve),
+    then: <T>(resolve: (value: ReturnType<typeof result>) => T | PromiseLike<T>) => Promise.resolve(result()).then(resolve),
   };
   return chain;
 }

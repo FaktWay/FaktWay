@@ -101,6 +101,9 @@
       "sciezki": [
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
         "app/actions/ksiegowosc-ewidencja.ts",
+        "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",
+        "lib/ksiegowosc/ewidencja-zapis.ts",
+        "lib/api/mobile/ksiegowosc-zapisy.ts",
         "components/ksiegowosc/wpis-reczny-form.tsx",
         "supabase/migrations/00167_*.sql"
       ]
@@ -131,6 +134,7 @@
         "lib/ksiegowosc/{vat,vat-dane}.ts",
         "app/actions/ksiegowosc-vat.ts",
         "lib/ksiegowosc/vat-plik.ts",
+        "lib/ksiegowosc/ewidencja-pliki.ts",
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts"
       ]
     },
@@ -205,6 +209,24 @@
       ]
     },
     {
+      "id": "kadry.wylacznik",
+      "poziom": "R2",
+      "opis": "Moduł kadr i płac (plan kadr i płac, K1): wyłącznik i strona „wkrótce”; od K2 dochodzą tu silniki i ekrany (R1 dla obliczeń, wpisy dopisze ich PR).",
+      "sciezki": [
+        "lib/kadry/**",
+        "app/(dashboard)/kadry/**"
+      ]
+    },
+    {
+      "id": "kadry.rachunek",
+      "poziom": "R1",
+      "opis": "Rachunek do umowy zlecenia i o dzieło (plan kadr, K3): składki ubezpieczonego, zdrowotna, koszty, zaliczka PIT, netto; parametry płacowe roku z podpisem księgowej.",
+      "sciezki": [
+        "lib/kadry/rachunek/**",
+        "lib/kadry/parametry/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
@@ -238,6 +260,9 @@
         "lib/invoices/build-from-form.ts",
         "app/actions/noty.ts",
         "lib/noty/**",
+        "app/actions/saldo.ts",
+        "lib/saldo/**",
+        "app/api/saldo/**",
         "lib/api/v1/invoice-create.ts",
         "lib/invoices/{issue-regular,send-draft}.ts",
         "lib/invoices/{ksef-resend,delete-draft,lookup-buyer}.ts",
@@ -253,7 +278,12 @@
         "app/api/proformy/**",
         "app/actions/produkty.ts",
         "lib/produkty/**",
-        "supabase/migrations/00204_*.sql"
+        "supabase/migrations/00204_*.sql",
+        "supabase/migrations/00213_*.sql",
+        "supabase/migrations/00227_*.sql",
+        "lib/invoices/ceny-brutto-wylacznik.ts",
+        "lib/invoices/ceny-brutto-wylacznik-wspolne.ts",
+        "scripts/ops/ceny-brutto.sh"
       ]
     },
     {
@@ -263,12 +293,14 @@
       "sciezki": [
         "lib/xml/{fa3-generator,fa3-annotations,fa3-p12,validator}.ts",
         "lib/xml/fa3-limits.ts",
+        "lib/xml/fa3-pola.ts",
         "lib/xml/schemas/fa3/**",
-        "lib/invoices/{annotations,vat-exemption,vat-ue,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
+        "lib/invoices/{annotations,vat-exemption,vat-ue,kody-krajow,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
         "lib/invoices/line-codes.ts",
         "lib/ksef/special-invoice-data.ts",
         "lib/ksef/xml-generated-at.ts",
-        "lib/invoices/receipt-invoice.ts"
+        "lib/invoices/receipt-invoice.ts",
+        "lib/invoices/order-reference.ts"
       ]
     },
     {
@@ -293,7 +325,7 @@
         "components/invoices/correction-actions.ts",
         "lib/invoices/issue-correction.ts",
         "components/invoices/correction-form.tsx",
-        "supabase/migrations/{00133,00135}_*.sql"
+        "supabase/migrations/{00133,00135,00222}_*.sql"
       ]
     },
     {
@@ -347,6 +379,39 @@
       ]
     },
     {
+      "id": "faktury.autozapis",
+      "poziom": "R2",
+      "opis": "Autozapis formularza zwykłej faktury (krok 2.8): kopia robocza surowych wartości, także danych nabywcy, w tabeli invoice_form_drafts (dane osobowe, retencja 30 dni, limity, eksport RODO). To nie jest faktura ani szkic faktury (bez numeru, poza listami, KSeF i JPK); kwoty i zapis faktury zostają w obszarach faktury.kwoty i faktury.wystawianie, a nocne sprzątanie jest w obszarze retencja.",
+      "sciezki": [
+        "lib/invoices/form-autosave.ts",
+        "app/actions/invoice-autosave.ts",
+        "components/invoices/invoice-form-parts/use-form-autosave.ts",
+        "supabase/migrations/00207_invoice_form_drafts.sql"
+      ]
+    },
+    {
+      "id": "poczta.szablon-faktury",
+      "poziom": "R2",
+      "opis": "Własny szablon maila z fakturą (krok 2.8): temat i treść, które widzi nabywca, pola z numerem, kwotą i terminem. Kwota, termin i tytuł przelewu w tabeli maila oraz stopka zostają stałe (sendInvoiceEmail), a wartość pola kwota to kwota z PDF.",
+      "sciezki": [
+        "lib/email/invoice-email-template.ts",
+        "lib/email/invoice-email-template-store.ts",
+        "app/actions/invoice-email-template.ts",
+        "supabase/migrations/00208_invoice_email_templates.sql"
+      ]
+    },
+    {
+      "id": "faktury.ustawienia-domyslne",
+      "poziom": "R2",
+      "opis": "Domyślne ustawienia firmy dla nowej faktury (krok 2.8): forma i termin płatności jako podpowiedź formularza oraz adres księgowej dla kopii maila z fakturą (osobna wiadomość z tym samym PDF). Nie zmieniają kwot ani zapisanych faktur; kwota, termin i tytuł przelewu w mailu pochodzą z tych samych funkcji co mail do nabywcy.",
+      "sciezki": [
+        "lib/invoices/invoice-defaults.ts",
+        "lib/invoices/invoice-copy-email.ts",
+        "app/actions/invoice-defaults.ts",
+        "supabase/migrations/00209_tenant_invoice_defaults.sql"
+      ]
+    },
+    {
       "id": "faktury.pdf",
       "poziom": "R1",
       "opis": "PDF faktury, kody QR weryfikacji, PDF UPO.",
@@ -357,7 +422,8 @@
         "app/accountant/[token]/download/**",
         "app/faktura/[token]/**",
         "components/invoices/buyer-link-actions.ts",
-        "lib/invoice-share/**"
+        "lib/invoice-share/**",
+        "lib/invoices/document-lines.ts"
       ]
     },
     {
@@ -366,11 +432,14 @@
       "opis": "Wysyłka faktur do KSeF: kolejka, blokady, dziennik prób, uzgodnienie z KSeF.",
       "sciezki": [
         "lib/ksef/{submit,submit-invoice-full,submission-log,submission-holds,submit-reference-boundary,submit-reconciliation,send-attempt-ledger,send-error-classes,send-error-codes,idempotency,kind-holds,roz-submission-hold}.ts",
+        "lib/ksef/submit-batch.ts",
         "lib/invoices/ksef-{send-policy,send-step,submit-enqueue,requeue-event}.ts",
         "lib/jobs/runners/submit-invoice{.ts,/**}",
         "supabase/migrations/00131_*.sql",
         "lib/ksef/normalize-status-code.ts",
         "lib/jobs/runners/ksef-lifecycle-reconcile.ts",
+        "lib/ksef/unsent-invoice.ts",
+        "lib/jobs/runners/ksef-unsent-alarm.ts",
         "app/admin/ksef/actions.ts",
         "lib/admin/ksef-operator-policy.ts",
         "scripts/ops/zwolnij-utknieta-wysylke.{sh,sql}",
@@ -427,10 +496,13 @@
         "lib/jobs/runners/{inbox-polling,ksef-history-sync}.ts",
         "lib/import/*.ts",
         "lib/api/mobile/import.ts",
+        "app/api/uploads/faktura-pdf/route.ts",
+        "lib/uploads/client.ts",
         "app/api/mobile/v1/import/**",
         "lib/ksef/{hwm,history-fetcher}.ts",
         "lib/jobs/runners/{inbox-backfill,bulk-import}.ts",
         "app/actions/import-danych.ts",
+        "app/actions/faktury-spoza-ksef.ts",
         "app/api/uploads/import/route.ts"
       ]
     },
@@ -460,6 +532,7 @@
         "lib/ksef/{application-url,auth-errors,auth-refresh,auth-token,auth,certificate-files,connect-credentials,owner-claim,reencrypt-credentials,poll-audit,mock-fixtures}.ts",
         "lib/auth/ksef-verification-guard.ts",
         "components/settings/actions.ts",
+        "lib/ksef/upload-certificate.ts",
         "app/(dashboard)/settings/ksef/**",
         "app/actions/ksef-inbox.ts",
         "scripts/reencrypt-ksef-credentials.ts"
@@ -479,6 +552,10 @@
       "opis": "Kursy NBP i reguła dnia kursu (art. 31a ustawy o VAT, art. 11a ustawy o PIT).",
       "sciezki": [
         "lib/nbp/client.ts",
+        "lib/invoices/exchange-rate.ts",
+        "lib/invoices/waluta-faktury.ts",
+        "lib/invoices/waluty-wylacznik.ts",
+        "lib/invoices/waluty-wylacznik-wspolne.ts",
         "lib/flo/nbp.ts",
         "lib/ocr/currency.ts",
         "lib/expenses/ksef-currency-review.ts",
@@ -491,6 +568,8 @@
       "opis": "JPK_V7M i JPK_FA: generatory, walidatory, dane, schematy.",
       "sciezki": [
         "lib/exports/{jpk-v7m-generator,jpk-v7m-validator,jpk-fa-generator,jpk-fa-validator,jpk-fa-readiness,jpk-schema-check,suspended-formats,taxpayer-email,tax-office,tax-offices,issuer-address,export-scope,data-fetcher}.ts",
+        "lib/exports/eksport-reczny.ts",
+        "lib/exports/okres-vat.ts",
         "lib/exports/schemas/{jpk-v7m3,jpk-fa4}/**"
       ]
     },
@@ -500,7 +579,9 @@
       "opis": "Okres i zakres eksportu (miesiąc, kwartał, od-do), formaty i poprawki przed eksportem: zły okres to JPK albo KPiR za inny miesiąc.",
       "sciezki": [
         "components/exports/{export-period,export-formats,export-fixes}.ts",
-        "app/actions/exports.ts"
+        "app/actions/exports.ts",
+        "lib/api/mobile/ksiegowosc-eksport.ts",
+        "app/api/mobile/v1/eksport/**"
       ]
     },
     {
@@ -513,6 +594,7 @@
         "lib/exports/kpir-generator.ts",
         "lib/categorization/{kpir-revenue,kpir-cost}.ts",
         "app/(dashboard)/reports/kpir/**",
+        "app/api/mobile/v1/raport-kpir/**",
         "lib/invoices/receipt-revenue-guard.ts"
       ]
     },
@@ -544,12 +626,17 @@
         "lib/ocr/**",
         "app/actions/expenses.ts",
         "lib/jobs/runners/{auto-categorize-inbox,process-ocr}.ts",
-        "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match}.ts",
+        "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match,kopia-faktury-ksef}.ts",
         "app/api/uploads/expense/route.ts",
+        "app/api/email/expense-inbox/route.ts",
+        "supabase/migrations/00241_*.sql",
         "app/actions/expense-thread.ts",
+        "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
+        "lib/api/mobile/wydatki-akceptacja.ts",
         "app/api/mobile/v1/wydatki/**",
-        "supabase/migrations/00202_*.sql"
+        "supabase/migrations/00202_*.sql",
+        "supabase/migrations/00226_*.sql"
       ]
     },
     {
@@ -621,6 +708,7 @@
       "poziom": "R1",
       "opis": "Przechowywanie i usuwanie danych: faktury, UPO, kopie, RODO.",
       "sciezki": [
+        "lib/jobs/runners/cleanup-invoice-form-drafts.ts",
         "lib/retention/**",
         "lib/gdpr/**",
         "lib/backup/**",
@@ -658,7 +746,11 @@
         "app/api/mobile/v1/ustawienia/**",
         "lib/settings/company-settings.ts",
         "lib/api/mobile/ustawienia-zapis.ts",
-        "lib/api/mobile/kontrakt-ustawienia.ts"
+        "lib/api/mobile/kontrakt-ustawienia.ts",
+        "lib/api/mobile/ustawienia-bezpieczenstwo.ts",
+        "lib/api/mobile/ustawienia-2fa.ts",
+        "lib/api/mobile/ustawienia-ksef.ts",
+        "lib/api/mobile/kontrakt-bezpieczenstwo.ts"
       ]
     },
     {
@@ -725,6 +817,8 @@
       "poziom": "R2",
       "opis": "Treści o podatkach: FLO, czat pomocy, pomoc, blog, strona, maile (D8: bez porad podatkowych).",
       "sciezki": [
+        "lib/zmiany-2027/okno.ts",
+        "components/dashboard/zmiany-2027-baner.tsx",
         "lib/flo/{tax-topic,llm}.ts",
         "lib/support/chat.ts",
         "lib/help/articles.ts",
@@ -786,7 +880,8 @@
         "app/(dashboard)/settings/accountant/**",
         "app/accountant/**",
         "components/settings/accountant-actions.ts",
-        "supabase/migrations/00192_*.sql"
+        "supabase/migrations/00192_*.sql",
+        "supabase/migrations/00214_*.sql"
       ]
     },
     {
@@ -827,6 +922,7 @@
         "mobile/src/app/(zakladki)/faktury/index.tsx",
         "mobile/src/app/(zakladki)/faktury/przypomnienie.tsx",
         "mobile/src/lib/naleznosci.ts",
+        "mobile/src/lib/status-faktury.ts",
         "mobile/src/stan/naleznosci.tsx"
       ]
     },
@@ -839,8 +935,10 @@
         "mobile/src/app/(zakladki)/ksiegowosc/**",
         "mobile/src/stan/ksiegowosc.tsx",
         "mobile/src/komponenty/zaplaty-spoza-wyliczenia.tsx",
+        "mobile/src/komponenty/zapisy-ksiegi.tsx",
         "mobile/src/lib/{plik-jpk,miesiace}.ts",
         "mobile/src/lib/api/kontrakt-ksiegowosc.ts",
+        "mobile/src/lib/api/kontrakt-ksiegi.ts",
         "mobile/src/stan/ustawienia.tsx",
         "mobile/src/app/(zakladki)/wiecej/kontrahenci/**",
         "mobile/src/stan/kontrahenci.tsx",
@@ -848,7 +946,8 @@
         "mobile/src/app/(zakladki)/wiecej/ustawienia/{abonament,ksiegowa}.tsx",
         "mobile/src/app/(zakladki)/wiecej/ustawienia/{firma,firma-zmiana,przypomnienia,powiadomienia}.tsx",
         "mobile/src/stan/ustawienia-zapis.tsx",
-        "mobile/src/lib/api/kontrakt-ustawienia.ts"
+        "mobile/src/lib/api/kontrakt-ustawienia.ts",
+        "mobile/src/lib/ustawienia/**"
       ]
     },
     {
@@ -943,7 +1042,9 @@
         "scripts/{verify-fa3-all-types,test-fa3-generation,test-jpk-mf,test-ksef-wysylka,test-submit-full,seed-test-invoice}.ts",
         "scripts/verify-migration-00200.sh",
         "scripts/ops/{kontrola-faktur-ksef,ksef-historia,pojemnosc-db,faktway-inwentarz}.sh",
-        "scripts/ops/kontrola-go-live-ksef.sh"
+        "scripts/ops/kontrola-go-live-ksef.sh",
+        "scripts/ops/koszt-dwa-razy.{sh,sql}",
+        "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}"
       ]
     },
     {
@@ -951,7 +1052,9 @@
       "poziom": "R1",
       "opis": "SQL: status zapłaty, kwota zapłacona, należności po terminie (update_invoice_payment_status, recalculate_invoice_paid_amount, invoices_overdue, mark_invoice_paid).",
       "sciezki": [
-        "supabase/migrations/{00012,00014,00023,00068,00073,00082,00126,00145,00158,00176,00180,00183,00189,00191,00194,00200}_*.sql"
+        "supabase/migrations/{00012,00014,00023,00068,00073,00082,00126,00145,00158,00176,00180,00183,00189,00191,00194,00200}_*.sql",
+        "supabase/migrations/00216_*.sql",
+        "supabase/migrations/00218_*.sql"
       ]
     },
     {
@@ -959,7 +1062,8 @@
       "poziom": "R1",
       "opis": "SQL: faktura FaktWay za abonament (create_billing_vat_invoice) i jej strażnicy.",
       "sciezki": [
-        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql"
+        "supabase/migrations/{00079,00080,00110,00152,00162}_*.sql",
+        "supabase/migrations/00230_*.sql"
       ]
     },
     {
@@ -968,7 +1072,8 @@
       "opis": "SQL: integralność dokumentów (blokady zmian wystawionych faktur, korekty, numeracja, plik logo na wydruku tylko z katalogu firmy i tylko od serwera).",
       "sciezki": [
         "supabase/migrations/{00028,00117,00118,00119,00122,00125,00132,00133,00135,00137,00154,00164,00184,00186,00193,00198}_*.sql",
-        "supabase/migrations/00203_*.sql"
+        "supabase/migrations/00203_*.sql",
+        "supabase/migrations/{00221,00223,00224}_*.sql"
       ]
     },
     {
@@ -984,7 +1089,11 @@
       "poziom": "R1",
       "opis": "SQL: pochodzenie kosztów i prawo do odliczenia (expenses.is_deductible).",
       "sciezki": [
-        "supabase/migrations/{00034,00123,00127,00128,00175,00177,00196,00206}_*.sql"
+        "supabase/migrations/{00034,00123,00127,00128,00175,00177,00196,00206}_*.sql",
+        "supabase/migrations/00212_*.sql",
+        "supabase/migrations/00215_*.sql",
+        "supabase/migrations/00217_*.sql",
+        "supabase/migrations/00220_*.sql"
       ]
     },
     {
@@ -1008,7 +1117,9 @@
       "poziom": "R1",
       "opis": "SQL: dostęp do danych firmy spoza zwykłej sesji: klucze API, link do faktury dla nabywcy, adres kalendarza, sesje kont, podsumowanie firm księgowej i uprawnienia biura w KSeF (funkcje SECURITY DEFINER z tokenem albo rolą).",
       "sciezki": [
-        "supabase/migrations/{00174,00179,00181,00182,00185,00195}_*.sql"
+        "supabase/migrations/{00174,00179,00181,00182,00185,00195}_*.sql",
+        "supabase/migrations/00210_invoice_share_view_line_codes.sql",
+        "supabase/migrations/00211_invoice_share_view_gross_price.sql"
       ]
     },
     {
