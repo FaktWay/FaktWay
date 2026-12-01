@@ -23,10 +23,92 @@ const OCR_LAST_POLL_MS = OCR_TIMEOUT_MS - 2000;
  */
 const OCR_REJECTIONS_BEFORE_REFRESH = 3;
 
+/**
+ * Zadanie odczytu w toku, zapamiętane w karcie przeglądarki: przeładowanie
+ * strony (nowe wdrożenie, bramka logowania, F5) nie może zgubić czekania, bo
+ * klient wgrałby to samo zdjęcie drugi raz i powstałby drugi wydatek.
+ * `sessionStorage`, nie `localStorage`: druga karta nie przejmuje czekania.
+ */
+const PENDING_JOB_KEY = 'faktway:odczyt-wydatku';
+/** Starszego zadania nie wznawiamy: odczyt dawno się skończył. */
+const PENDING_JOB_MAX_AGE_MS = 10 * 60_000;
+/**
+ * Najkrótszy odstęp między odświeżeniami po akcji nieznanej serwerowi. Gdy
+ * przez chwilę działają dwa buildy, wznowiona karta mogłaby trafiać na starszy
+ * i przeładowywać się w kółko.
+ */
+const DEPLOY_REFRESH_COOLDOWN_MS = 30_000;
+
+interface PendingJob {
+  jobId: string;
+  savedAt: number;
+  refreshedAt?: number;
+}
+
+/**
+ * Zadania, których wynik ktoś już obsłużył. Na Kosztach stoją dwa przyciski
+ * (pływający i w tabeli) i po przeładowaniu oba wracają do tego samego
+ * zadania: toast i przejście robi tylko pierwszy.
+ */
+const settledJobs = new Set<string>();
+
+function readPendingJob(): PendingJob | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_JOB_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<PendingJob> | null;
+    if (typeof value?.jobId !== 'string' || typeof value.savedAt !== 'number') return null;
+    return Date.now() - value.savedAt < PENDING_JOB_MAX_AGE_MS ? (value as PendingJob) : null;
+  } catch {
+    // Zablokowana albo zepsuta pamięć: czekanie działa, tylko bez wznowienia.
+    return null;
+  }
+}
+
+function writePendingJob(job: PendingJob) {
+  try {
+    window.sessionStorage.setItem(PENDING_JOB_KEY, JSON.stringify(job));
+  } catch {
+    // Jak wyżej.
+  }
+}
+
+function rememberPendingJob(jobId: string) {
+  settledJobs.delete(jobId);
+  writePendingJob({ jobId, savedAt: Date.now() });
+}
+
+/** Ile jeszcze trzeba poczekać z odświeżeniem po nieznanej akcji; 0 = można od razu. */
+function refreshCooldownLeft(jobId: string): number {
+  const job = readPendingJob();
+  if (job?.jobId !== jobId || !job.refreshedAt) return 0;
+  return Math.max(0, job.refreshedAt + DEPLOY_REFRESH_COOLDOWN_MS - Date.now());
+}
+
+function markRefreshed(jobId: string) {
+  const job = readPendingJob();
+  if (job?.jobId === jobId) writePendingJob({ ...job, refreshedAt: Date.now() });
+}
+
+/** Kończy czekanie na zadanie; `true` tylko dla pierwszego wołającego. */
+function settlePendingJob(jobId: string): boolean {
+  if (settledJobs.has(jobId)) return false;
+  settledJobs.add(jobId);
+  if (readPendingJob()?.jobId === jobId) {
+    try {
+      window.sessionStorage.removeItem(PENDING_JOB_KEY);
+    } catch {
+      // Jak wyżej.
+    }
+  }
+  return true;
+}
+
 export type CaptureState =
   | { kind: 'idle' }
   | { kind: 'uploading' }
-  | { kind: 'processing'; jobId: string }
+  /** `resumed`: zadanie przejęte po przeładowaniu strony, nie z tego wgrania. */
+  | { kind: 'processing'; jobId: string; resumed?: boolean }
   | { kind: 'failed'; error: string };
 
 /**
@@ -35,7 +117,9 @@ export type CaptureState =
  * wydatek” na Kosztach i plusa dolnego paska telefonu — obie drogi muszą
  * zachowywać się tak samo (E16: chwilowy błąd nie kończy czekania).
  * Nowe wdrożenie i bramka logowania w trakcie czekania kończą się
- * odświeżeniem strony, a nie komunikatem o czasie.
+ * odświeżeniem strony, a nie komunikatem o czasie. Po przeładowaniu (albo
+ * powrocie na stronę w ciągu 10 minut) hak wraca do czekania na to samo
+ * zadanie.
  *
  * `inputs` trzeba wyrenderować: to ukryte pola pliku, które otwierają aparat
  * i galerię. `click()` na nich musi paść w obsłudze dotknięcia, inaczej iOS
@@ -55,6 +139,15 @@ export function useExpenseCapture({
 
   const processingJobId =
     state.kind === 'processing' ? state.jobId : null;
+  const resumed = state.kind === 'processing' && state.resumed === true;
+
+  // Po hydracji, bo serwer nie zna `sessionStorage`.
+  useEffect(() => {
+    const pending = readPendingJob();
+    if (!pending) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- stan początkowy jak na serwerze (spoczynek)
+    setState((s) => (s.kind === 'idle' ? { kind: 'processing', jobId: pending.jobId, resumed: true } : s));
+  }, []);
 
   useEffect(() => {
     if (!processingJobId) return;
@@ -64,6 +157,7 @@ export function useExpenseCapture({
     const timers: {
       tick?: ReturnType<typeof setTimeout>;
       deadline?: ReturnType<typeof setTimeout>;
+      refresh?: ReturnType<typeof setTimeout>;
     } = {};
     const stopTicks = () => {
       if (timers.tick) clearTimeout(timers.tick);
@@ -95,7 +189,15 @@ export function useExpenseCapture({
           cancelled = true;
           stopTicks();
           clearTimeout(timers.deadline);
-          router.refresh();
+          const refresh = () => {
+            markRefreshed(jobId);
+            router.refresh();
+          };
+          // Karta odświeżona przed chwilą znów trafiła na inny build: jeszcze
+          // raz dopiero po odstępie, żeby nie przeładowywać się w kółko.
+          const wait = refreshCooldownLeft(jobId);
+          if (wait > 0) timers.refresh = setTimeout(refresh, wait);
+          else refresh();
           return;
         }
         // Brak sieci (`fetch` rzuca `TypeError`): pytamy przy następnym takcie.
@@ -118,26 +220,36 @@ export function useExpenseCapture({
         // dalej; limit 60 s niżej i tak zakończy czekanie.
         if (status.retryable) return;
         stopTicks();
+        const first = settlePendingJob(jobId);
+        // Wznowionego zadania to konto może nie widzieć (inna firma albo
+        // użytkownik w tej samej karcie): wracamy do spoczynku bez komunikatu.
+        if (resumed) {
+          setState({ kind: 'idle' });
+          return;
+        }
         setState({ kind: 'failed', error: status.error });
-        toast.error(status.error);
+        if (first) toast.error(status.error);
         return;
       }
 
       if (status.job.status === 'completed' && status.job.expense_id) {
         stopTicks();
-        toast.success('Wydatek rozpoznany!');
-        router.push(`/expenses/${status.job.expense_id}`);
+        if (settlePendingJob(jobId)) {
+          toast.success('Wydatek rozpoznany!');
+          router.push(`/expenses/${status.job.expense_id}`);
+        }
         setState({ kind: 'idle' });
         return;
       }
 
       if (status.job.status === 'failed') {
         stopTicks();
+        const first = settlePendingJob(jobId);
         setState({
           kind: 'failed',
           error: status.job.error_message ?? 'Nieznany błąd',
         });
-        toast.error('Nie udało się rozpoznać');
+        if (first) toast.error('Nie udało się rozpoznać');
       }
     }
 
@@ -166,6 +278,7 @@ export function useExpenseCapture({
     timers.deadline = setTimeout(() => {
       cancelled = true;
       stopTicks();
+      const first = settlePendingJob(jobId);
       setState((s) =>
         s.kind === 'processing' && s.jobId === jobId
           ? {
@@ -174,15 +287,16 @@ export function useExpenseCapture({
             }
           : s,
       );
-      toast.error('Przekroczono czas oczekiwania');
+      if (first) toast.error('Przekroczono czas oczekiwania');
     }, OCR_TIMEOUT_MS);
 
     return () => {
       cancelled = true;
       stopTicks();
       clearTimeout(timers.deadline);
+      clearTimeout(timers.refresh);
     };
-  }, [processingJobId, router]);
+  }, [processingJobId, resumed, router]);
 
   const handleFile = (file: File) => {
     onFileChosen?.();
@@ -200,6 +314,8 @@ export function useExpenseCapture({
         return;
       }
 
+      // Przed `setState`: także gdy klient opuścił stronę w trakcie wgrywania.
+      rememberPendingJob(result.ocrJobId);
       setState({ kind: 'processing', jobId: result.ocrJobId });
     });
   };
