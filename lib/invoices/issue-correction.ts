@@ -25,6 +25,7 @@ import {
 import { calculateCorrectionTotals, correctionStateAmounts, lineAmounts, negatedAmounts } from '@/lib/invoices/calculator';
 import { issueDateNotTodayError } from '@/lib/invoices/issue-date';
 import { isReceiptInvoiceColumns, receiptCorrectionRefusal } from '@/lib/invoices/receipt-invoice';
+import { czyFakturaWWalucie, walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import {
   resolveAmountChangeVatRate,
   zeroVatRateFromParentLines,
@@ -170,6 +171,17 @@ function correctionZwBasisError(envelope: CorrectionInvoiceData): string | null 
 
 /** Następny krok, gdy klient nie ma jak sam rozwiązać odmowy korekty (F12-D6). */
 const CORRECTION_HELP_STEP = 'Napisz do nas, a przygotujemy korektę z Tobą.';
+
+/**
+ * KOR-05: korekta faktury w walucie obcej czeka na złoty przypadek G29 (kurs przy
+ * korekcie, D56; `currencyErrors` w `lib/xml/invoice-calculator.ts`). Zapis korekty
+ * i jej plik FA(3) są w złotych, więc bez tej odmowy korekta faktury w EUR wyszłaby
+ * jako dokument w PLN z kwotami w euro, bez kursu i bez P_14_xW (art. 106e ust. 11,
+ * art. 31a ustawy o VAT).
+ */
+function currencyCorrectionRefusal(internalNumber: string | null, currency: string): string {
+  return `Faktura ${internalNumber ?? '(bez numeru)'} jest w walucie ${currency}. Korekty faktury w walucie obcej FaktWay jeszcze nie wystawia, więc korekty nie przygotujemy w aplikacji. ${CORRECTION_HELP_STEP}`;
+}
 
 /** Numer faktury do komunikatów: numer wewnętrzny, a gdy go brak, 8 znaków id. */
 function parentLabelOf(parent: { id: string; internal_number: string | null }): string {
@@ -774,7 +786,7 @@ async function readAcceptedCorrectionParent(
   const { data: row, error } = await supabase
     .from('invoices')
     // Krok 1.2: FP z FaktWay (`receipt`) i FP z importu KSeF (`ksefMarkers.fp`), tylko te dwie gałęzie fa3_data.
-    .select('id, tenant_id, issue_date, internal_number, ksef_number, net_total, vat_total, gross_total, seller_data, buyer_data, origin, fp_paragon:fa3_data->receipt, fp_ksef:fa3_data->ksefMarkers->>fp')
+    .select('id, tenant_id, issue_date, internal_number, ksef_number, net_total, vat_total, gross_total, currency, seller_data, buyer_data, origin, fp_paragon:fa3_data->receipt, fp_ksef:fa3_data->ksefMarkers->>fp')
     .eq('id', parentId)
     .eq('tenant_id', tenantId)
     .eq('direction', 'outgoing')
@@ -794,6 +806,10 @@ async function readAcceptedCorrectionParent(
   // korekta faktury do paragonu zostaje na później (krok 1.2, plan kompletnej aplikacji).
   if (isReceiptInvoiceColumns(row.fp_paragon, row.fp_ksef)) {
     throw new Error(receiptCorrectionRefusal(row.internal_number as string | null));
+  }
+  // KOR-05: pozycje i sumy faktury w walucie są w walucie, a korekta w złotych.
+  if (czyFakturaWWalucie({ currency: row.currency })) {
+    throw new Error(currencyCorrectionRefusal(row.internal_number as string | null, walutaDokumentu({ currency: row.currency })));
   }
   // K4 — łańcuch korekt: kolejna korekta liczy różnicę od stanu PO
   // poprzednich przyjętych korektach, a druga korekta w toku jest
