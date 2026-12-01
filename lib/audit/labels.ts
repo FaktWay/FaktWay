@@ -147,6 +147,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice.send_requeued': 'Ponownie zlecono wysyłkę faktury do KSeF',
   'invoice.send_reset': 'Faktura wróciła do szkicu po nieudanej wysyłce',
   'invoice.enqueue_released': 'Faktura wróciła do szkicu, wysyłka nie ruszyła',
+  'invoice.send_lease_released': 'Przerwana wysyłka faktury, wynik do sprawdzenia w KSeF',
   'invoice.submit_redirected_offline': 'Faktura czeka w kolejce offline na wysyłkę do KSeF',
   'invoice.upo_downloaded': 'Zapisano UPO faktury',
   'invoice.duplicate_recheck': 'Sprawdzono ponownie duplikat faktury w KSeF',
