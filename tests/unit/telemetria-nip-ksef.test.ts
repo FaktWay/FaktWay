@@ -111,6 +111,8 @@ describe('scrubTelemetryText: NIP i numer KSeF', () => {
     'epoka ms 1764547200123, rachunek 12345678901234567890123456',
     'PESEL-owy ciąg 12345678901 i 123456789',
     'faktura FV/2026/01/15, kwota 1 234 567,89',
+    // Numer referencyjny sesji / faktury KSeF: segmenty po 10 znaków to nie NIP.
+    'sesja 20261001-SO-0000000000-0000000000-01, UPO 20250626-EG-1234567890-C529F710D8-D2',
   ])('zostawia: %s', (input) => {
     expect(scrubTelemetryText(input)).toBe(input);
   });

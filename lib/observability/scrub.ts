@@ -4,8 +4,9 @@ const REDACTED = '[REDACTED]';
 const PRIVATE_KEY = /password|passwd|secret|token|authorization|cookie|api.?key|credential|private.?key|^email$|^nip$|^iban$|bank.?account|^address$|^phone$|^ip_address$|^query_string$|^query$|^search$|^hash$|^db\.statement$|^db\.query\.text$|(?:request|response)[._]body|^payload$/i;
 const URL_KEY = /^(url|uri|from|to|referrer|referer)$|[._](url|uri)$/i;
 // Osobny ciąg 10 cyfr (także po „PL”) albo NIP z kreskami. `_` rozdziela, bo
-// nazwy plików eksportu mają NIP między podkreśleniami.
-const TAX_ID = /(?<![A-Za-z0-9])(PL)?(?:\d{10}|\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3})(?![A-Za-z0-9])/g;
+// nazwy plików eksportu mają NIP między podkreśleniami. Wyjątek: segmenty numeru
+// referencyjnego KSeF (RRRRMMDD-XX-….), potrzebne przy zgłoszeniu do MF.
+const TAX_ID = /(?<![A-Za-z0-9])(?<!\d{8}-[A-Z]{2}-(?:[0-9A-F]{10}-)?)(PL)?(?:\d{10}|\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3})(?![A-Za-z0-9])/g;
 
 /**
  * NIP osoby prowadzącej firmę to dane osobowe, a numer KSeF zaczyna się od
