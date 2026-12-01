@@ -47,6 +47,9 @@
  * błąd i robi to samo.
  * To NIE znaczy, że cała aplikacja działa bez Redisa. Bez niego (i przy jego
  * awarii) odmawiają — to jedyna pełna lista, inne pliki odsyłają tutaj:
+ *   - wysyłka zwykłej faktury po zwykłym terminie przesłania na produkcji
+ *     (`assertSendDeadline`, lib/ksef/offline-awarie-odczyt.ts): ponowienie
+ *     zadania zamiast ostatecznej odmowy;
  *   - limitery MFA i hasła (`lib/rate-limit/mfa.ts`, `password.ts`,
  *     fail-closed): kod TOTP (przy logowaniu i przy potwierdzeniu po biometrii),
  *     włączanie 2FA, zmiana i reset hasła, ponowne uwierzytelnienie

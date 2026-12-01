@@ -223,7 +223,10 @@ Zastrzeżenia:
   wtedy awarię (`https://api-latarnia.ksef.mf.gov.pl/messages`), wyjścia są jak
   w tej sekcji (powrót do szkicu albo zgłoszenie Bartoszowi). Gdy komunikatu
   nie da się odczytać, przychodzi błąd Sentry
-  `ksef-latarnia-nieczytelny-komunikat`.
+  `ksef-latarnia-nieczytelny-komunikat`, a do następnego czytelnego odczytu
+  nic się nie przedłuża (tak samo, gdy otwarta awaria całkowita ma odczyt
+  starszy niż doba); worker po zwykłym terminie wtedy nie odmawia ostatecznie,
+  tylko ponawia.
   Gdy przed wysyłką po zwykłym terminie Redis nie odpowiada, zadanie nie
   odmawia, tylko ponawia (błąd przejściowy).
 - Panel `/admin/ksef` (opis stanu faktury) liczy jeszcze krótszy termin i może

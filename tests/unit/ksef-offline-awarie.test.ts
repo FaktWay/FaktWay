@@ -141,7 +141,12 @@ describe('komunikaty Latarni', () => {
 
   it('koniec powiązany identyfikatorem zdarzenia także po zmianie kategorii', () => {
     const end = message({ id: 'K/9', category: 'TOTAL_FAILURE', type: 'FAILURE_END', start: '2026-11-17T08:00:00+00:00', end: '2026-11-17T12:00:00+00:00' });
-    expect(outagesFromMessages([message({}), end])!.every((o) => o.endDay !== null)).toBe(true);
+    // Zwykła awaria podniesiona do całkowitej: przedłużenia nie ma (art. 106nf ust. 7).
+    expect(outagesFromMessages([message({}), end])).toEqual([total('2026-11-16', '2026-11-17')]);
+  });
+
+  it('nieczytelna data ogłoszenia = nie znamy obrazu', () => {
+    expect(outagesFromMessages([message({ published: '2026-11-16T09:05:00' })])).toBeNull();
   });
 
   it('znacznik czasu bez strefy = nie znamy dnia', () => {
@@ -195,6 +200,37 @@ describe('odczyt i zapis', () => {
     await expect(assertSendDeadline('regular', P1, 'production', late)).rejects.toThrow('ISSUE_DATE_PASSED');
     store.set('ksef:latarnia:outages:production', { fetchedAt: late.toISOString(), outages: [failure('2026-11-16', '2026-11-17')] });
     await expect(assertSendDeadline('regular', P1, 'production', late)).resolves.toBeUndefined();
+  });
+
+  const late = new Date('2026-11-18T10:00:00Z');
+  const retryable = async (now: Date) => {
+    const error = await assertSendDeadline('regular', P1, 'production', now).then(() => null, (e: Error) => e);
+    expect(error).not.toBeNull();
+    expect(error!.message).not.toContain('ISSUE_DATE_PASSED');
+  };
+
+  it('nieczytelna odpowiedź: stare dane nie przedłużają, a wysyłka się ponawia zamiast ostatecznej odmowy', async () => {
+    respond([message({})]);
+    await refreshKsefOutages('production', late);
+    expect(await loadKsefOutages('production', late)).toHaveLength(1);
+    respond([{ id: 1 }]);
+    await refreshKsefOutages('production', late);
+    expect(await loadKsefOutages('production', late)).toEqual([]);
+    await retryable(late);
+    // Następny czytelny odczyt przywraca terminy.
+    respond([message({})]);
+    await refreshKsefOutages('production', late);
+    await expect(assertSendDeadline('regular', P1, 'production', late)).resolves.toBeUndefined();
+  });
+
+  it('stary odczyt z otwartą awarią całkowitą nie przywraca przedłużenia', async () => {
+    store.set('ksef:latarnia:outages:production', {
+      fetchedAt: late.toISOString(),
+      outages: [failure('2026-11-16', '2026-11-17'), total('2026-11-18', null)],
+    });
+    const dayLater = new Date(late.getTime() + 86_400_001);
+    expect(await loadKsefOutages('production', dayLater)).toEqual([]);
+    await retryable(dayLater);
   });
 
   it('bez odczytu i poza produkcją nie ma żadnej awarii', async () => {

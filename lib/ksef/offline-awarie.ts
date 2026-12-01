@@ -79,8 +79,12 @@ export function outagesFromMessages(messages: LatarniaMessage[]): KsefOutage[] |
     const end = message.end ?? endOf(message);
     const endDay = end ? day(end) : null;
     if (!startDay || (end && !endDay)) return null;
-    const total = message.category === 'TOTAL_FAILURE';
-    const published = day(message.published) ?? startDay;
+    // Powiązany koniec w cięższej kategorii = awaria stała się całkowita.
+    const total =
+      message.category === 'TOTAL_FAILURE' ||
+      ends.some((candidate) => candidate.category === 'TOTAL_FAILURE' && linked(message, candidate));
+    const published = message.published ? day(message.published) : startDay;
+    if (!published) return null;
     outages.push({
       kind: total ? 'total' : 'failure',
       startDay,
