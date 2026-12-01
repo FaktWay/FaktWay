@@ -526,7 +526,7 @@ Dotąd leżały w kolumnie „co zostało” dziennika, bez właściciela. Przyd
 | OFFLINE | kody `OFFLINE_*` poza katalogiem, `offline_queued` bez wyjścia (luka #5) | B2b | sprawdzone: otwarte |
 | B2b-3-CALKOWITA | przy awarii całkowitej faktury nie przesyła się do KSeF (art. 106nha pkt 2, art. 106nf ust. 7), a aplikacja w zwykłym terminie ją wyśle; dziś tylko ręczny hamulec (runbook). Potrzebna blokada z komunikatem i wyjściem | osobna sesja (decyzja Igora 30.11) | sprawdzone 30.11: otwarte |
 | B2b-3-PANEL | `lib/admin/ksef-lifecycle.ts:490` woła `ksefResendFacts` bez awarii: panel operatora może pokazać „po terminie”, choć klient, cron i akcja operatora wysyłają | po scaleniu #1005 | sprawdzone 30.11: otwarte |
-| B2b-3-GODZINA | data wystawienia nie ma godziny: faktura z dniem końca awarii, wystawiona już po nim, dostaje 7 dni roboczych | prawnik (sekcja 9) | sprawdzone 30.11: otwarte |
+| B2b-3-GODZINA | data wystawienia nie ma godziny: faktura z dniem końca awarii, wystawiona już po nim, dostaje 7 dni roboczych | prawnik (sekcja 9) | 01.12: Igor zdecydował, że zostaje 7 dni; pytanie do prawnika otwarte |
 | B2b-3-NIEDOSTEPNOSC | niedostępność (art. 106nh ust. 2 i 3: następny dzień roboczy po jej końcu) nie wchodzi do terminu; odmowa przychodzi wcześniej | po bramce, decyzja | sprawdzone 30.11: otwarte |
 | B2b-3-SPECJALNE | KOR, ZAL, ROZ przy awarii zostają przy dniu wystawienia (decyzja 06.10), choć art. 106nf ust. 12 daje korekcie z awarii 7 dni | Bartosz | sprawdzone 30.11: otwarte |
 | B2b-3-REJESTR | RP-TERM-05 nie obejmuje art. 106nf ust. 5 i 7 ani art. 106nha | osobny PR z `zgoda:wiedza-prawna` (decyzja Bartosza) | sprawdzone 30.11: otwarte |
@@ -576,6 +576,7 @@ Pokazujemy, gdy reszta bramki jest gotowa. Poprawki po przeglądzie idą osobnym
    - Czy termin z art. 106nda ust. 2 obowiązuje fakturę z ust. 16, skoro ust. 16 go nie wymienia? Działamy, jakby obowiązywał.
    - Czy po terminie wolno wystawić dokument z nową datą, gdy nabywca nie dostał poprzedniego?
    - Czy wysłanie takiej faktury z `offlineMode: false`, gdy KSeF sam przypisuje tryb, jest wystarczające?
+   - Czy fakturze z datą wystawienia równą dniowi zakończenia awarii należy się 7 dni roboczych, także gdy wystawiono ją już po zakończeniu (data nie ma godziny)? Działamy, jakby się należało (B2b-3-GODZINA, decyzja Igora 01.12).
 2. Teksty dla klienta: migawka `tests/unit/__snapshots__/ksef-duplikat-decyzja-teksty.txt` (D-A4-1b-3 PR B, PR C, PR D; szczegółowa lista: archiwum, sekcja 8) oraz teksty o terminie i awarii z B2 i B3.
 3. Do księgowej lub doradcy: reguła okresu VAT w JPK (C6) i C5c-c (`P_14_x` z sumy VAT pozycji).
 4. Sprawdzenie, czy projekt odroczenia kar został uchwalony i czy jest nowszy tekst jednolity ustawy.
