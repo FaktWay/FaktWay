@@ -41,6 +41,7 @@ const m = vi.hoisted(() => ({
   push: vi.fn(),
   captureException: vi.fn(),
   captureMessage: vi.fn(),
+  upoDownload: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => m.client }));
@@ -51,6 +52,18 @@ vi.mock('@/lib/email/send', () => ({
   sendInvoiceDuplicateDecisionEmail: vi.fn(),
 }));
 vi.mock('@/lib/push/sender', () => ({ sendPushToUser: m.push, sendPushToTenant: vi.fn() }));
+// Wyjścia joba UPO: KSeF, magazyn plików, PDF, pauza po 429 (Redis) i audyt.
+vi.mock('@/lib/ksef/upo-client', () => ({ downloadUpoFromKsef: m.upoDownload }));
+vi.mock('@/lib/ksef/upo-storage', () => ({
+  uploadUpoXml: vi.fn(async () => 'upo.xml'),
+  uploadUpoPdf: vi.fn(async () => 'upo.pdf'),
+}));
+vi.mock('@/lib/ksef/upo-pdf-generator', () => ({ generateUpoPdf: vi.fn(async () => Buffer.from('pdf')) }));
+vi.mock('@/lib/ksef/rate-limit-pause', async (original) => ({
+  ...(await original<typeof import('@/lib/ksef/rate-limit-pause')>()),
+  ksefPausedUntil: vi.fn(async () => null),
+}));
+vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: vi.fn() }));
 vi.mock('@sentry/nextjs', () => ({
   captureException: m.captureException,
   captureMessage: m.captureMessage,
@@ -58,6 +71,7 @@ vi.mock('@sentry/nextjs', () => ({
 }));
 
 import type { JobContext } from '@/lib/jobs/registry';
+import { runDownloadUpo } from '@/lib/jobs/runners/download-upo';
 import { runNotifySuccess } from '@/lib/jobs/runners/notify-user';
 import { createJobStep } from '@/lib/jobs/step-shim';
 import { SupabaseTimeoutError, WORKER_READ_TIMEOUT_MS } from '@/lib/supabase/fetch-timeout';
@@ -78,7 +92,7 @@ const MIN = 60_000;
 
 /** Tytuł karty „gotowe” (`lib/flo/copy.ts`) i karty „czekam” (`ksef-status.ts`), przepisane ręcznie. */
 const TITLE_DONE = `Faktura ${NUMBER} przyjęta przez KSeF`;
-const TITLE_WAITING = `Faktura ${NUMBER} przyjęta — czekam na poświadczenie`;
+const TITLE_WAITING = `Faktura ${NUMBER} przyjęta, czekam na poświadczenie`;
 
 type UpoStatus = Database['public']['Enums']['upo_status_enum'];
 
@@ -233,10 +247,20 @@ function targetOf(table: string, method: string, select: string | null): Target 
   return null;
 }
 
+/** `.single()` prosi o jeden obiekt zamiast listy. */
+const asObject = (headers: Headers) => (headers.get('accept') ?? '').includes('vnd.pgrst.object');
+
 /** PostgREST i GoTrue w pamięci, za prawdziwym klientem Supabase. */
 function server(tables: Record<string, Row[]>) {
-  const srv = { fault: null as null | { target: Target; fault: Fault } };
-  const handle = async (input: unknown, init?: RequestInit): Promise<Response> => {
+  const srv = {
+    fault: null as null | { target: Target; fault: Fault },
+    /** Tabela, której każde zapytanie kończy się błędem 500. */
+    broken: null as string | null,
+    /** Wołane po obsłużeniu żądania, przed oddaniem odpowiedzi: miejsce na drugi job. */
+    after: null as null | (() => Promise<void>),
+    requests: 0,
+  };
+  const respond = async (input: unknown, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = (init?.method ?? 'GET').toUpperCase();
     const headers = new Headers(init?.headers);
@@ -264,6 +288,8 @@ function server(tables: Record<string, Row[]>) {
       // Odpowiedź na HEAD nie ma treści (tak oddaje ją prawdziwy `fetch`).
       return method === 'HEAD' ? new Response(null, { status: res.status, headers: res.headers }) : res;
     }
+
+    if (srv.broken === table) return pgError(500, 'XX000', `awaria tabeli ${table}`);
 
     const rows = (tables[table] ??= []);
     let filters: Array<(row: Row) => boolean>;
@@ -312,17 +338,26 @@ function server(tables: Record<string, Row[]>) {
         rows.push(row);
         inserted.push(row);
       }
-      return representation
-        ? Response.json(inserted.map((row) => project(row, select)), { status: 201 })
-        : new Response(null, { status: 201 });
+      if (!representation) return new Response(null, { status: 201 });
+      const created = inserted.map((row) => project(row, select));
+      return Response.json(asObject(headers) ? created[0] : created, { status: 201 });
     }
 
     if (method === 'PATCH' && body && !Array.isArray(body)) {
       for (const row of matching) Object.assign(row, body);
-      return representation ? Response.json(matching.map((row) => project(row, select))) : new Response(null, { status: 204 });
+      if (!representation) return new Response(null, { status: 204 });
+      const updated = matching.map((row) => project(row, select));
+      return Response.json(asObject(headers) ? updated[0] : updated);
     }
 
     return pgError(400, 'PGRST000', `atrapa PostgREST: nieobsługiwane ${method} ${table}`);
+  };
+
+  const handle = async (input: unknown, init?: RequestInit): Promise<Response> => {
+    const response = await respond(input, init);
+    srv.requests += 1;
+    await srv.after?.();
+    return response;
   };
 
   m.client = createClient('https://database.example.invalid', 'synthetic-local-key', {
@@ -339,6 +374,7 @@ function upoRow(status: Exclude<Upo, 'brak'>, now: number): Row {
     tenant_id: T,
     invoice_id: ID,
     ksef_number: KSEF_NUMBER,
+    ksef_environment: 'test',
     status,
     download_attempts: status === 'failed' ? 1 : 0,
     last_error: status === 'failed' ? 'UPO jeszcze niedostępne w KSeF' : null,
@@ -395,6 +431,7 @@ function seed({ upo, card, mode }: { upo: Upo; card: Card; mode: Mode }) {
         internal_number: NUMBER,
         ksef_number: KSEF_NUMBER,
         ksef_status: 'accepted',
+        ksef_environment: 'test',
         updated_at: new Date(now - 3 * MIN).toISOString(),
       },
     ],
@@ -484,6 +521,14 @@ function expectNotifiedOnce() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('KSEF_ENV', 'test');
+  m.upoDownload.mockResolvedValue({
+    success: true,
+    upoXml: '<UPO/>',
+    upoXmlHash: 'skrot',
+    upoId: 'UPO-1',
+    acceptanceTimestamp: new Date().toISOString(),
+  });
   m.acceptedEmail.mockResolvedValue({ sent: true });
   m.push.mockResolvedValue({ sent: 1, failed: 0 });
 });
@@ -619,5 +664,118 @@ describe('karta Flo po przyjęciu faktury: UPO tylko, gdy jest pobrane (flo-stat
       ),
       opcje(100),
     );
+  }, 60_000);
+});
+
+async function runUpo() {
+  const logs: LogEntry[] = [];
+  const log = (level: LogEntry['level']) => (msg: string, extra?: unknown) => logs.push({ level, msg, extra });
+  const logger = { info: log('info'), warn: log('warn'), error: log('error'), debug: log('debug') };
+  const result = await runDownloadUpo(
+    { tenantId: T, invoiceId: ID, ksefNumber: KSEF_NUMBER, environment: 'test', nip: '1234567890', sessionReferenceNumber: 'SESJA-1' },
+    { step: createJobStep(logger), logger, attempt: 0 },
+  );
+  return { logs, result };
+}
+
+function expectDoneCard(tables: Record<string, Row[]>) {
+  const cards = liveCards(tables);
+  expect(cards).toHaveLength(1);
+  expect((cards[0]!.payload as Row).hasUpo).toBe(true);
+  expect(cards[0]!.title).toBe(TITLE_DONE);
+}
+
+/**
+ * `submit-invoice` wysyła `invoice/upo.requested` i `invoice/submit.succeeded`
+ * tuż po sobie. Karta „czekam” powstawała w `notify-user` i nic jej potem nie
+ * ruszało. Niezmiennik: gdy oba zadania się skończyły i UPO jest pobrane,
+ * żywa karta mówi o poświadczeniu, w każdej kolejności zadań.
+ */
+describe('karta Flo po pobraniu UPO (download-upo)', () => {
+  it.each(['brak', 'pending', 'failed'] as const)('karta „czekam” i wiersz UPO „%s”: po pobraniu karta mówi „pobrane”', async (upo) => {
+    // `brak` to pierwsze pobranie, `failed` to powrót przez `upo-retry-stale`.
+    const { tables } = seed({ upo, card: 'otwarta-czekam', mode: 'karta' });
+    if (upo === 'brak') {
+      // Bez obcego wiersza z tym id faktury: atrapa nie ma `UNIQUE (invoice_id)`.
+      tables.upo_receipts = tables.upo_receipts!.filter((row) => row.invoice_id !== ID);
+    }
+
+    await runUpo();
+
+    expectDoneCard(tables);
+    expect(m.captureException).not.toHaveBeenCalled();
+  });
+
+  it('ponowienie po `finalize-upo-record` (UPO już pobrane) też odświeża kartę, a drugie nic nie dokłada', async () => {
+    const { tables } = seed({ upo: 'downloaded', card: 'otwarta-czekam', mode: 'karta' });
+
+    await runUpo();
+    await runUpo();
+
+    expectDoneCard(tables);
+    expect(tables.flo_proposals).toHaveLength(1);
+    expect(m.upoDownload).not.toHaveBeenCalled();
+  });
+
+  it.each(['brak', 'zamknięta'] as const)('karta %s: pobranie UPO nie stawia nowej', async (state) => {
+    const { tables } = seed({ upo: 'pending', card: state === 'brak' ? 'brak' : 'otwarta-czekam', mode: 'karta' });
+    if (state === 'zamknięta') tables.flo_proposals![0]!.status = 'dismissed';
+    const before = structuredClone(tables.flo_proposals);
+
+    await runUpo();
+
+    expect(tables.flo_proposals).toEqual(before);
+  });
+
+  it('błąd karty nie psuje pobrania UPO: log, Sentry, wiersz „downloaded”', async () => {
+    const { tables, srv } = seed({ upo: 'pending', card: 'otwarta-czekam', mode: 'karta' });
+    srv.broken = 'flo_proposals';
+
+    const { logs, result } = await runUpo();
+
+    expect(result).toMatchObject({ success: true });
+    expect(tables.upo_receipts!.find((row) => row.invoice_id === ID && row.tenant_id === T)!.status).toBe('downloaded');
+    expect(logs.some((l) => l.level === 'warn' && (l.extra as Row | undefined)?.step === 'flo-status-card')).toBe(true);
+    expect(m.captureException).toHaveBeenCalledTimes(1);
+    expect(m.captureException.mock.calls[0]![1]).toMatchObject({ tags: { job: 'download-upo', step: 'flo-status-card' } });
+  });
+
+  it('wyścig: pobranie UPO wchodzi po dowolnym zapytaniu `notify-user`', async () => {
+    const probe = seed({ upo: 'pending', card: 'brak', mode: 'karta' });
+    await run(probe.tables);
+    const total = probe.srv.requests;
+    expect(total).toBeGreaterThan(3);
+
+    for (let at = 1; at <= total; at++) {
+      const { tables, srv } = seed({ upo: 'pending', card: 'brak', mode: 'karta' });
+      srv.after = async () => {
+        if (srv.requests !== at) return;
+        srv.after = null;
+        await runUpo();
+      };
+      await run(tables);
+      // Przebieg bez zapytania nr `at`: UPO po powiadomieniu.
+      if (srv.after) await runUpo();
+      expectDoneCard(tables);
+    }
+  }, 60_000);
+
+  it('wyścig: `notify-user` wchodzi po dowolnym zapytaniu pobrania UPO', async () => {
+    const probe = seed({ upo: 'pending', card: 'brak', mode: 'karta' });
+    await runUpo();
+    const total = probe.srv.requests;
+    expect(total).toBeGreaterThan(5);
+
+    for (let at = 1; at <= total; at++) {
+      const { tables, srv } = seed({ upo: 'pending', card: 'brak', mode: 'karta' });
+      srv.after = async () => {
+        if (srv.requests !== at) return;
+        srv.after = null;
+        await run(tables);
+      };
+      await runUpo();
+      if (srv.after) await run(tables);
+      expectDoneCard(tables);
+    }
   }, 60_000);
 });
