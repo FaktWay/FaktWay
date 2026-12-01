@@ -37,6 +37,8 @@ const KNOWN: Record<string, string> = {
   'lib/analytics/attribution.ts': 'skąd do nas trafiłeś',
   // To samo ciasteczko: po rejestracji serwer zostawia w nim sam znacznik bez danych.
   'lib/analytics/funnel.ts': 'sam znacznik',
+  // Odczyt zdjęcia wydatku w toku: powrót po przeładowaniu strony.
+  'components/expenses/use-expense-capture.tsx': 'faktway:odczyt-wydatku',
   'components/auth/passkey-enroll-offer.tsx': 'faktway.passkey_offer_dismissed',
   'components/auth/passkey-enroll-offer-gate.tsx': 'ksef.passkey_offer',
   // Klucze biometrii tego telefonu: logowanie bez kodu QR (03.11.2026).
