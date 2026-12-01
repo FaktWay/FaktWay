@@ -755,7 +755,7 @@ describe('karta Flo po pobraniu UPO (download-upo)', () => {
       };
       await run(tables);
       // Przebieg bez zapytania nr `at`: UPO po powiadomieniu.
-      if (srv.after) await runUpo();
+      if (srv.after !== null) await runUpo();
       expectDoneCard(tables);
     }
   }, 60_000);
@@ -774,7 +774,7 @@ describe('karta Flo po pobraniu UPO (download-upo)', () => {
         await run(tables);
       };
       await runUpo();
-      if (srv.after) await run(tables);
+      if (srv.after !== null) await run(tables);
       expectDoneCard(tables);
     }
   }, 60_000);
