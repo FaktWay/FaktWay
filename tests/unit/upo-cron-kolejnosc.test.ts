@@ -4,8 +4,9 @@ import type { JobContext } from '@/lib/jobs/registry';
 /**
  * UPO-02 (nocny zespół, 02.12.2026): cron „UPO zaległe” (`upo-retry-stale`)
  * bierze co godzinę najwyżej 50 wpisów `pending`/`failed` starszych niż 24 h,
- * od najstarszego. Wpis, który nie ma szans (np. firma bez poświadczeń KSeF,
- * 404 po wygaśnięciu UPO w sesji), zostaje `failed` na zawsze, a cron ponawia
+ * od najstarszego. Wpis, który nie ma szans (np. firma bez poświadczeń KSeF:
+ * NO_CREDENTIALS, albo brak numeru sesji: NO_SESSION_REFERENCE), zostaje
+ * `failed` na zawsze, a cron ponawia
  * go w każdym przebiegu („nie odpuszczamy”). Gdy takich wpisów jest 50, nowsza
  * zaległość, np. po chwilowej awarii KSeF w innej firmie, nigdy nie wchodzi
  * do okna i klient nie dostaje UPO. Kolejka ma najpierw brać wpisy z najmniejszą
@@ -135,7 +136,7 @@ function wpisyBezSzans(liczba = 50, proby = 30): void {
     tables.invoices.push(faktura({ id }));
     tables.upo_receipts.push(wpis({
       id: '55555555-5555-4555-8555-' + String(i).padStart(12, '0'),
-      invoice_id: id, download_attempts: proby, last_error: 'KSeF zwrócił HTTP 404 kody:-',
+      invoice_id: id, download_attempts: proby, last_error: 'Brak aktywnej sesji KSeF — sprawdź certyfikat',
     }));
   }
 }
@@ -184,6 +185,34 @@ describe('UPO-02: cron zaległych UPO nie głodzi nowszych zaległości', () => 
     expect(wyslane).toHaveLength(4);
     expect(wyslane[0]).toBe(NOWA);
   });
+
+  it.each([51, 60, 100, 149])(
+    'niezmiennik: gdy nieudane próby podbijają licznik, każdy z %i wpisów bez szans dostaje próbę w ceil(N/50) przebiegach',
+    async (liczba) => {
+      for (let i = 0; i < liczba; i++) {
+        const id = '66666666-6666-4666-8666-' + String(i).padStart(12, '0');
+        tables.invoices.push(faktura({ id }));
+        tables.upo_receipts.push(wpis({
+          id: '77777777-7777-4777-8777-' + String(i).padStart(12, '0'), invoice_id: id,
+          download_attempts: 30, created_at: new Date(Date.UTC(2001, 0, 1, 0, 0, i)).toISOString(),
+        }));
+      }
+      const dostaly = new Set<string>();
+
+      for (let przebieg = 0; przebieg < Math.ceil(liczba / 50); przebieg++) {
+        sendEvent.mockClear();
+        await runUpoRetryStale(context);
+        for (const invoiceId of wyslaneFaktury()) {
+          dostaly.add(invoiceId);
+          // Jak `mark-failed` w `download-upo`: nieudana próba podbija licznik.
+          const w = tables.upo_receipts.find((r) => r.invoice_id === invoiceId)!;
+          w.download_attempts = (w.download_attempts as number) + 1;
+        }
+      }
+
+      expect(tables.upo_receipts.filter((w) => !dostaly.has(w.invoice_id as string))).toHaveLength(0);
+    },
+  );
 
   it('przy równej liczbie prób pierwszeństwo ma starszy wpis', async () => {
     const STARSZA = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
