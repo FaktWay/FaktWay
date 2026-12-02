@@ -29,7 +29,9 @@ const m = vi.hoisted(() => ({
   captureMessage: vi.fn(),
   recordXml: vi.fn(),
   audit: vi.fn(),
-  auditRow: null as Record<string, unknown> | null,
+  auditRows: [] as Array<{ action: string }>,
+  auditInsert: vi.fn(),
+  auditInsertError: null as { message: string } | null,
   invoice: {} as Record<string, unknown>,
 }));
 
@@ -94,9 +96,12 @@ vi.mock('@/lib/supabase/server', () => ({
         m.invoiceUpdate(patch);
         return q;
       },
-      limit: () => q,
-      maybeSingle: async () => ({ data: table === 'audit_logs' ? m.auditRow : { ...m.invoice }, error: null }),
-      then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(resolve),
+      insert: (row: Record<string, unknown>) => {
+        m.auditInsert(row);
+        return Promise.resolve({ error: m.auditInsertError });
+      },
+      maybeSingle: async () => ({ data: { ...m.invoice }, error: null }),
+      then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: table === 'audit_logs' ? m.auditRows : null, error: null }).then(resolve),
     };
     return { from: (t: string) => { table = t; return q; }, rpc: async () => ({ data: '2026-10-03T12:00:00.000000+00:00', error: null }) };
   },
@@ -153,7 +158,8 @@ const events = () => (ctx.step.sendEvent as ReturnType<typeof vi.fn>).mock.calls
 
 describe('G1-POAKCEPT: śmierć workera po zapisie akceptacji', () => {
   beforeEach(() => {
-    m.auditRow = null;
+    m.auditRows = [{ action: 'invoice.submit_requested' }];
+    m.auditInsertError = null;
     m.invoice = {
       id: ID, direction: 'outgoing', ksef_status: 'accepted', ksef_number: 'K-1', ksef_environment: 'test',
       xml_storage_path: ATTEMPT_KEY, invoice_type: 'VAT', invoice_kind: 'regular', fa3_data: {},
@@ -166,7 +172,7 @@ describe('G1-POAKCEPT: śmierć workera po zapisie akceptacji', () => {
 
     expect(result).toMatchObject({ alreadyAccepted: true, ksefNumber: 'K-1' });
     expect(events()).toEqual(['invoice/upo.requested', 'invoice/submit.succeeded']);
-    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'invoice.submit_succeeded', entityId: ID }));
+    expect(m.auditInsert).toHaveBeenCalledWith(expect.objectContaining({ action: 'invoice.submit_succeeded', entity_id: ID }));
     expect(m.recordXml).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: ID, storagePath: ATTEMPT_KEY, sha256Hash: HASH, verifyStoredBytes: true }));
     expect(m.submit).not.toHaveBeenCalled();
   });
@@ -175,16 +181,16 @@ describe('G1-POAKCEPT: śmierć workera po zapisie akceptacji', () => {
     await runSubmitInvoice(event(), ctx);
 
     const lastEvent = Math.max(...(ctx.step.sendEvent as ReturnType<typeof vi.fn>).mock.invocationCallOrder);
-    expect(m.audit.mock.invocationCallOrder[0]).toBeGreaterThan(lastEvent);
+    expect(m.auditInsert.mock.invocationCallOrder[0]).toBeGreaterThan(lastEvent);
   });
 
   it('ogon już ukończony (jest audyt sukcesu): powtórka zdarzenia nie wysyła nic drugi raz', async () => {
-    m.auditRow = { id: 'a1' };
+    m.auditRows = [{ action: 'invoice.submit_requested' }, { action: 'invoice.submit_succeeded' }];
 
     await runSubmitInvoice(event(), ctx);
 
     expect(events()).toEqual([]);
-    expect(m.audit).not.toHaveBeenCalled();
+    expect(m.auditInsert).not.toHaveBeenCalled();
     expect(m.recordXml).not.toHaveBeenCalled();
   });
 
@@ -193,6 +199,23 @@ describe('G1-POAKCEPT: śmierć workera po zapisie akceptacji', () => {
 
     const sent = (ctx.step.sendEvent as ReturnType<typeof vi.fn>).mock.calls.find((c) => (c[1] as { name: string }).name === 'invoice/submit.succeeded');
     expect((sent?.[1] as { data: Record<string, unknown> }).data.fromOfflineQueue).toBeUndefined();
+  });
+
+  it('znacznik, którego zapis się nie udał, nie ginie po cichu: job rzuca i ponowi ogon', async () => {
+    m.auditInsertError = { message: 'db down' };
+
+    await expect(runSubmitInvoice(event(), ctx)).rejects.toThrow();
+  });
+
+  it('faktura przyjęta inną drogą (brak naszego wpisu wysyłki): zlecenie niczego nie emituje', async () => {
+    m.auditRows = [];
+
+    const result = await runSubmitInvoice(event(), ctx);
+
+    expect(result).toMatchObject({ alreadyAccepted: true });
+    expect(events()).toEqual([]);
+    expect(m.auditInsert).not.toHaveBeenCalled();
+    expect(m.recordXml).not.toHaveBeenCalled();
   });
 
   it('brak dowodu pliku w historii: ogon idzie dalej, wiersza nie zgadujemy, alarm ostrzegawczy', async () => {
