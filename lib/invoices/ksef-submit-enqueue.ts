@@ -23,6 +23,7 @@ import {
   KsefNotVerifiedError,
   requireKsefVerification,
 } from '@/lib/auth/ksef-verification-guard';
+import { KsefVerificationReadError } from '@/lib/auth/ksef-verification-read-error';
 import { decryptCredentials } from '@/lib/ksef/credentials-crypto';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -344,6 +345,18 @@ async function decideKsefSubmitEnqueue(
         code: 'KSEF_NOT_VERIFIED',
         error:
           'Twoja organizacja musi najpierw zweryfikować certyfikat KSeF w Ustawieniach → KSeF.',
+      };
+    }
+    // WER-01: błąd odczytu znacznika to nie brak weryfikacji. Początek
+    // „Nie można sprawdzić ustawień” rozpoznaje `issue-regular.ts` (wpis audytu o szkicu).
+    if (e instanceof KsefVerificationReadError) {
+      Sentry.captureException(e, { tags: { area: 'ksef.enqueue' }, extra: { tenantId, invoiceId, code: e.code } });
+      return {
+        ok: false,
+        refusal: 'INFRA',
+        error:
+          `Nie można sprawdzić ustawień KSeF firmy, więc faktura ${documentNumber} nie została wysłana do KSeF. ` +
+          'Spróbuj wysłać ją ponownie za chwilę, a jeśli to się powtórzy, napisz na pomoc@faktway.pl.',
       };
     }
     throw e;

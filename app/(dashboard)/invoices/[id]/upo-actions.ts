@@ -11,6 +11,7 @@ import {
   KsefNotVerifiedError,
   requireKsefVerification,
 } from '@/lib/auth/ksef-verification-guard';
+import { KsefVerificationReadError } from '@/lib/auth/ksef-verification-read-error';
 import { createClient } from '@/lib/supabase/server';
 import { downloadUpoPdf, downloadUpoXml } from '@/lib/ksef/upo-storage';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -79,6 +80,11 @@ export async function getUpoPdfAction(
         error:
           'Weryfikacja KSeF wymagana przed pobraniem UPO (PDF). Uzupełnij ją w Ustawieniach → KSeF.',
       };
+    }
+    // WER-01: błąd odczytu znacznika to nie brak weryfikacji.
+    if (e instanceof KsefVerificationReadError) {
+      console.warn('[upo] Odczyt weryfikacji KSeF nie powiódł się', { code: e.code });
+      return { success: false, error: 'Nie udało się sprawdzić weryfikacji KSeF. Spróbuj ponownie za chwilę.' };
     }
     throw e;
   }
