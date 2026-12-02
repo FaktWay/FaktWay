@@ -33,6 +33,16 @@ function dane(zmiany: Partial<UpoPdfData> = {}): UpoPdfData {
   };
 }
 
+/**
+ * Strefa procesu dla przypadku. Działa w osobnym procesie (`pool: 'forks'`);
+ * w wątku przypisanie `TZ` nie zmienia strefy i test zzieleniałby po cichu
+ * na starym kodzie, więc sprawdzamy, że zmiana weszła.
+ */
+function serwerWStrefie(strefa: string): void {
+  process.env.TZ = strefa;
+  expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(strefa);
+}
+
 /** Teksty narysowane na stronie PDF, po kolei. */
 async function teksty(zmiany: Partial<UpoPdfData> = {}): Promise<string[]> {
   const text = vi.spyOn(PDFDocument.prototype, 'text');
@@ -53,29 +63,35 @@ afterEach(() => {
   else process.env.TZ = poprzedniaStrefa;
 });
 
-describe('UPO-01: PDF UPO podaje chwilę przyjęcia w KSeF w czasie polskim', () => {
+describe('UPO-01: PDF UPO drukuje „Data i czas akceptacji” i stopkę w czasie polskim', () => {
   it.each(STREFY_SERWERA)('zimą 23:30 UTC to 00:30 następnego dnia w Polsce (serwer %s)', async (strefa) => {
-    process.env.TZ = strefa;
+    serwerWStrefie(strefa);
     const t = await teksty({ acceptanceTimestamp: '2026-01-05T23:30:00Z' });
     expect(t).toContain('06.01.2026, 00:30:00');
     expect(t).not.toContain('05.01.2026, 23:30:00');
   });
 
   it.each(STREFY_SERWERA)('latem 22:15 UTC to 00:15 następnego dnia w Polsce (serwer %s)', async (strefa) => {
-    process.env.TZ = strefa;
+    serwerWStrefie(strefa);
     const t = await teksty({ acceptanceTimestamp: '2026-07-14T22:15:00Z' });
     expect(t).toContain('15.07.2026, 00:15:00');
   });
 
   it('w środku dnia godzina też jest polska, nie godzina serwera w UTC', async () => {
-    process.env.TZ = 'UTC';
+    serwerWStrefie('UTC');
     const t = await teksty({ acceptanceTimestamp: '2026-11-02T10:00:00Z' });
     expect(t).toContain('02.11.2026, 11:00:00');
     expect(t).not.toContain('02.11.2026, 10:00:00');
   });
 
+  it('noc zmiany czasu na letni: 01:00 UTC to 03:00 w Polsce (serwer UTC)', async () => {
+    serwerWStrefie('UTC');
+    const t = await teksty({ acceptanceTimestamp: '2026-03-29T01:00:00Z' });
+    expect(t).toContain('29.03.2026, 03:00:00');
+  });
+
   it('stopka „Wygenerowano” podaje czas polski (serwer UTC, noc zmiany miesiąca)', async () => {
-    process.env.TZ = 'UTC';
+    serwerWStrefie('UTC');
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-03-31T22:45:00Z'));
     const stopka = (await teksty()).find((x) => x.startsWith('Wygenerowano:'));
@@ -86,7 +102,7 @@ describe('UPO-01: PDF UPO podaje chwilę przyjęcia w KSeF w czasie polskim', ()
 
 describe('UPO-01: data wystawienia to dzień z kalendarza na każdym serwerze', () => {
   it.each(STREFY_SERWERA)('2026-01-05 zostaje 5 stycznia (serwer %s)', async (strefa) => {
-    process.env.TZ = strefa;
+    serwerWStrefie(strefa);
     const t = await teksty({ issueDate: '2026-01-05' });
     expect(t).toContain('5.01.2026');
     expect(t).not.toContain('4.01.2026');
