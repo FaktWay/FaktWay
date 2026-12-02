@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto';
 
 import * as Sentry from '@sentry/nextjs';
+import { SUPPORT_EMAIL } from '@/lib/site';
 import { revalidatePath } from 'next/cache';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -23,6 +24,7 @@ import {
   KsefNotVerifiedError,
   requireKsefVerification,
 } from '@/lib/auth/ksef-verification-guard';
+import { KsefVerificationReadError } from '@/lib/auth/ksef-verification-read-error';
 import { decryptCredentials } from '@/lib/ksef/credentials-crypto';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -344,6 +346,26 @@ async function decideKsefSubmitEnqueue(
         code: 'KSEF_NOT_VERIFIED',
         error:
           'Twoja organizacja musi najpierw zweryfikować certyfikat KSeF w Ustawieniach → KSeF.',
+      };
+    }
+    // WER-01: błąd odczytu znacznika to nie brak weryfikacji. Tekst według trybu:
+    // „Sprawdź ponownie” (duplikat 440) nie może namawiać do wysyłki, bo KSeF może
+    // już mieć ten dokument; ponowienie mówi, że tej wysyłki nie wykonaliśmy.
+    // Początek „Nie można sprawdzić ustawień” rozpoznaje `issue-regular.ts`
+    // (wpis audytu o szkicu).
+    if (e instanceof KsefVerificationReadError) {
+      Sentry.captureException(e, { tags: { area: 'ksef.enqueue' }, extra: { tenantId, invoiceId, code: e.code } });
+      return {
+        ok: false,
+        refusal: 'INFRA',
+        error: reconcileOnly
+          ? `Nie można teraz sprawdzić ustawień KSeF firmy, więc dokumentu ${documentNumber} nie sprawdziliśmy ponownie. ` +
+            'Spróbuj ponownie za chwilę. Nie wystawiaj go ponownie.'
+          : resend
+          ? `Nie można sprawdzić ustawień KSeF firmy, więc tej wysyłki dokumentu ${documentNumber} nie wykonaliśmy ` +
+            `i zostaje on z błędem wysyłki. Spróbuj ponownie za chwilę, a jeśli to się powtórzy, napisz na ${SUPPORT_EMAIL}.`
+          : `Nie można sprawdzić ustawień KSeF firmy, więc faktura ${documentNumber} nie została wysłana do KSeF. ` +
+            `Spróbuj wysłać ją ponownie za chwilę, a jeśli to się powtórzy, napisz na ${SUPPORT_EMAIL}.`,
       };
     }
     throw e;

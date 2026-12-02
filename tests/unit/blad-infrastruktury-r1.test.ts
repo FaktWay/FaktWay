@@ -572,3 +572,38 @@ describe.each(UPO_ACTIONS)('UPO %s: awaria to „spróbuj ponownie”, nie „Ni
     await expect(action(invoiceId)).resolves.toMatchObject({ success: true });
   });
 });
+
+// WER-01 (nocny zespół, 02.12.2026): błąd odczytu znacznika weryfikacji KSeF
+// (`tenants`) przy pobraniu UPO (PDF) to „spróbuj ponownie” z wpisem w logu,
+// a nie „Weryfikacja KSeF wymagana… Uzupełnij ją w Ustawieniach”.
+describe('WER-01: UPO PDF przy błędzie odczytu weryfikacji KSeF', () => {
+  it.each([
+    [500, '57014'],
+    [403, '42501'],
+  ])('HTTP %i, %s: „spróbuj ponownie”, a nie „Weryfikacja KSeF wymagana”', async (status, code) => {
+    tables.invoices = [{
+      id: invoiceId, tenant_id: org, internal_number: 'FV/1/2026', ksef_status: 'accepted',
+      ksef_number: 'KSEF-FIXTURE-1', ksef_environment: 'test',
+    }];
+    failures.push({
+      path: '/rest/v1/tenants',
+      respond: () => Response.json({ code, message: 'fixture', details: null, hint: null }, { status }),
+    });
+    await expect(getUpoPdfAction(invoiceId)).resolves.toEqual({
+      success: false, error: 'Nie udało się sprawdzić weryfikacji KSeF. Spróbuj ponownie za chwilę.',
+    });
+    expect(logged('[upo] Odczyt weryfikacji KSeF nie powiódł się')).toEqual([{ code }]);
+  });
+
+  it('firma bez weryfikacji zostaje „Weryfikacja KSeF wymagana…”', async () => {
+    tables.invoices = [{
+      id: invoiceId, tenant_id: org, internal_number: 'FV/1/2026', ksef_status: 'accepted',
+      ksef_number: 'KSEF-FIXTURE-1', ksef_environment: 'test',
+    }];
+    tables.tenants = [{ ksef_verified_at: null, ksef_verified_environment: null }];
+    const wynik = await getUpoPdfAction(invoiceId);
+    expect(wynik).toMatchObject({ success: false });
+    expect(wynik.success ? '' : wynik.error).toMatch(/^Weryfikacja KSeF wymagana przed pobraniem UPO/);
+    expect(logged('[upo] Odczyt weryfikacji KSeF nie powiódł się')).toEqual([]);
+  });
+});
