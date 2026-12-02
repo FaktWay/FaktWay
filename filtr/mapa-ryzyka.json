@@ -227,6 +227,14 @@
       ]
     },
     {
+      "id": "kadry.modul",
+      "poziom": "R1",
+      "opis": "Kadry i płace: rachunki do zleceń i dzieł, listy płac, składki, zaliczki płatnika, ZUS DRA i RCA, PIT-4R, PIT-11, PPK. Moduł za wyłącznikiem kadry, domyślnie wyłączonym.",
+      "sciezki": [
+        "lib/kadry/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
