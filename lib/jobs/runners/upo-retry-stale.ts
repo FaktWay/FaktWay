@@ -129,7 +129,14 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
       .eq('ksef_environment', environment)
       .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
       .or('last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH)
-      .lt('created_at', cutoffIso).order('created_at', { ascending: true })
+      .lt('created_at', cutoffIso)
+      // UPO-02: najpierw najmniej prób, wśród nich najstarszy. Wpis bez szans
+      // (np. firma bez poświadczeń, 404 po wygaśnięciu UPO w sesji) zostaje
+      // `failed` i wraca co przebieg; samo `created_at` dawało mu na zawsze
+      // miejsce w 50 pierwszych, a nowsza zaległość nie wchodziła do okna.
+      // Nieudana próba podbija `download_attempts`, więc kolejka się obraca.
+      .order('download_attempts', { ascending: true })
+      .order('created_at', { ascending: true })
       .limit(STALE_RETRY_BUDGET);
     if (error) throw new Error('Nie można sprawdzić zaległych UPO');
     return (data ?? []) as unknown as StaleUpoRow[];
