@@ -74,4 +74,4 @@ overrides:
   'postcss-selector-parser@<6.1.5': '^6.1.6'
   # Poprawka tylko w nowej wersji głównej (glob 14 / minimatch 11); rodzice (Sentry, Serwist, archiver, ESLint) jej jeszcze nie mają.
   'glob@>=9.0.0 <14.0.2': '14.0.4'
-  'minimatch@<11.0.1': '11.0.5'
+  'minimatch@<11.0.1': '11.0.10'
