@@ -49,6 +49,7 @@ import { resolveSubmissionIntents } from './submit-invoice/intents';
 import { reconcilePreviousSubmission } from './submit-invoice/reconcile';
 import { submitToKsef } from './submit-invoice/send';
 import { saveAcceptedInvoice } from './submit-invoice/save-accepted';
+import { finishAcceptedAfterRestart, sendAcceptedTail } from './submit-invoice/accepted-tail';
 import {
   KSEF_RATE_LIMIT_PAUSE,
   releaseOwnClaimBeforeWait,
@@ -158,6 +159,12 @@ export async function runSubmitInvoice(
     // istniejący wynik. To uzupełnia: deterministyczny generator FA(3) (ten sam
     // XML), idempotencję R2 (HEAD + IfNoneMatch) oraz unikalność numeru P_2 po
     // stronie MF. Trzy niezależne warstwy ochrony przed duplikatem w KSeF.
+    const tailArgs = (ksefNumber: string) => ({
+      step, tenantId, invoiceId, nip, env, ksefNumber,
+      // Bez fromOfflineQueue: kolejkę offline uzgodniło już reconcileAcceptedOfflineQueue
+      // (wiersz `sent`), a odbiorca zdarzenia wymaga `sending` i rzuciłby fałszywą porażką.
+      via: 'restart-recovery' as const,
+    });
     const alreadyDone = await step.run('idempotency-guard', async () => {
       const supabase = await createAdminClient();
       const { data, error } = await supabase
@@ -179,6 +186,8 @@ export async function runSubmitInvoice(
       // Ponowienie po awarii tuż po zapisie akceptacji: kroki niżej już się nie wykonają,
       // a pierwszej faktury firmy nie wolno zgubić (powtórka ma ten sam uuid).
       await recordFirstInvoiceAccepted({ tenantId, invoiceId });
+      // G1-POAKCEPT: zabity worker mógł nie dojść do UPO, zdarzenia sukcesu i audytu.
+      await finishAcceptedAfterRestart(tailArgs(alreadyDone.ksef_number), logger);
       return {
         alreadyAccepted: true as const,
         ksefNumber: alreadyDone.ksef_number,
@@ -201,6 +210,7 @@ export async function runSubmitInvoice(
     }
     if (current.ksef_status === 'accepted' && current.ksef_number) {
       await reconcileAcceptedOfflineQueue(parsed.data);
+      await finishAcceptedAfterRestart(tailArgs(current.ksef_number), logger);
       return { alreadyAccepted: true as const, ksefNumber: current.ksef_number };
     }
     // D-A4-1b-3 PR B (§2.7.2): szkic wycofany (wpis `number_taken`) — przed
@@ -553,44 +563,14 @@ export async function runSubmitInvoice(
       await recordFirstInvoiceAccepted({ tenantId, invoiceId });
     });
 
-    await step.sendEvent('trigger-upo-download', {
-      name: 'invoice/upo.requested',
-      // Limit „3 naraz per NIP” w pg-boss działa tylko z grupą (AUD-92).
-      groupId: nip,
-      data: {
-        invoiceId,
-        tenantId,
-        // `nip` powędruje do `downloadUpoJob` jako klucz concurrency
-        // (`{ key: 'data.nip', limit: 3 }`) — limit per-tenant zapobiega
-        // zalaniu KSeF /upo żądaniami z jednego podmiotu.
-        nip,
-        ksefNumber: result.ksefNumber,
-        environment: env,
-        // KSeF 2.0 trzyma UPO w zasobach sesji (AUD-17).
-        sessionReferenceNumber: result.sessionReferenceNumber,
-      },
-    });
-
-    await step.run('audit-success', async () => {
-      await logAuditSystem({
-        action: 'invoice.submit_succeeded',
-        tenantId,
-        entityType: 'invoice',
-        entityId: invoiceId,
-        metadata: { ksefNumber: result.ksefNumber, via: result.via },
-      });
-    });
-
-    await step.sendEvent('emit-success', {
-      name: 'invoice/submit.succeeded',
-      data: {
-        invoiceId,
-        tenantId,
-        ksefNumber: result.ksefNumber,
-        environment: env,
-        fromOfflineQueue: data.fromOfflineQueue,
-        offlineQueueId: parsed.data.offlineQueueId,
-      },
+    // UPO, zdarzenie sukcesu, a na końcu audyt (znacznik ukończenia, G1-POAKCEPT).
+    await sendAcceptedTail({
+      step, tenantId, invoiceId, nip, env,
+      ksefNumber: result.ksefNumber,
+      via: result.via,
+      sessionReferenceNumber: result.sessionReferenceNumber,
+      fromOfflineQueue: data.fromOfflineQueue,
+      offlineQueueId: parsed.data.offlineQueueId,
     });
 
     logger.info('Faktura wysłana', {
