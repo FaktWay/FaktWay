@@ -13,6 +13,7 @@
  * (`invoice-accepted/<id>`), UPO i dzwonek znoszą powtórkę.
  */
 import * as Sentry from '@sentry/nextjs';
+import { logAuditSystem } from '@/lib/audit/log-system';
 import { createAdminClient } from '@/lib/supabase/server';
 import { findSubmissionPayloads } from '@/lib/ksef/submission-log';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
@@ -69,26 +70,22 @@ export async function sendAcceptedTail(a: AcceptedTailArgs): Promise<void> {
     },
   });
 
-  // Zapis ścisły (nie `logAuditSystem`, który połyka błąd): ten wpis jest znacznikiem
-  // ukończenia, więc jego brak po cichu powtarzałby ogon przy każdym zleceniu. Błąd
-  // kończy próbę, ponowienie dokończy ogon (zdarzenia co najmniej raz).
+  // Zapis ścisły: ten wpis jest znacznikiem ukończenia, więc jego brak po cichu
+  // powtarzałby ogon przy każdym zleceniu. Błąd kończy próbę, ponowienie dokończy
+  // ogon (zdarzenia co najmniej raz).
   await step.run('audit-success', async () => {
-    const { error } = await (await createAdminClient()).from('audit_logs').insert({
-      tenant_id: tenantId,
-      user_id: null,
+    await logAuditSystem({
       action: 'invoice.submit_succeeded',
-      entity_type: 'invoice',
-      entity_id: invoiceId,
-      metadata: { ksefNumber, via: a.via, source: 'system' },
-      ip_address: null,
-      user_agent: 'inngest-job',
-    });
-    if (error) throw new Error('Nie zapisano audytu sukcesu akceptacji faktury');
+      tenantId,
+      entityType: 'invoice',
+      entityId: invoiceId,
+      metadata: { ksefNumber, via: a.via },
+    }, { throwOnError: true });
   });
 }
 
 /**
- * Stan ogona z audytu: `started` = ten runner wysyłał fakturę (wpis `invoice.submit_requested`),
+ * Stan ogona z audytu: `started` = wysyłkę tej faktury zlecono (wpis `invoice.submit_requested`: z kolejkowania w UI albo z runnera),
  * `done` = ogon skończony (wpis sukcesu). Błąd odczytu rzuca.
  */
 async function tailState(tenantId: string, invoiceId: string): Promise<{ started: boolean; done: boolean }> {
