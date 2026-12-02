@@ -5,6 +5,8 @@ import { sendInvoiceUnsentEmail } from '@/lib/email/send';
 import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { OPEN_DEADLINE_DAY } from '@/lib/ksef/offline-awarie';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import {
   unsentDeadlineDay,
   unsentTexts,
@@ -216,6 +218,7 @@ export async function runKsefUnsentAlarm({ logger }: JobContext): Promise<Unsent
   const today = todayInWarsaw(now);
   const staleBefore = now.getTime() - staleThresholdMs(now);
   const issuedFrom = addDaysToIsoDate(today, -UNSENT_LOOKBACK_DAYS)!;
+  const outages = await loadKsefOutages(env, now);
   const report: UnsentAlarmReport = {
     scanned: 0, emailed: 0, undelivered: 0, pending: 0, missed: 0, errors: 0, scanCapped: false,
   };
@@ -249,7 +252,7 @@ export async function runKsefUnsentAlarm({ logger }: JobContext): Promise<Unsent
       const inFlight = row.ksef_status !== 'failed';
       if (inFlight && !(Date.parse(row.updated_at ?? '') <= staleBefore)) continue;
       report.scanned += 1;
-      const day = unsentDeadlineDay(row);
+      const day = unsentDeadlineDay(row, outages);
       const deadline = day ?? 'brak';
       const stage: Stage = day !== null && today <= day ? 'pending' : 'missed';
 
@@ -292,7 +295,10 @@ export async function runKsefUnsentAlarm({ logger }: JobContext): Promise<Unsent
   if (report.pending + report.missed > 0) {
     const list = (items: OperatorEntry[]) =>
       items
-        .map((e) => `${e.row.id} (${e.row.last_error_code ?? e.row.ksef_status}, termin ${e.deadline})`)
+        .map((e) => {
+          const term = e.deadline === OPEN_DEADLINE_DAY ? 'po awarii KSeF, jeszcze bez daty' : e.deadline;
+          return `${e.row.id} (${e.row.last_error_code ?? e.row.ksef_status}, termin ${term})`;
+        })
         .join('\n');
     const body = [
       report.missed > 0 ? `Po terminie, nadal niewysłane:\n${list(operator.missed)}` : '',

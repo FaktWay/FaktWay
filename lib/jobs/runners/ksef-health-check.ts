@@ -20,6 +20,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { checkKsefAvailability } from '@/lib/ksef/health-check';
 import { recordKsefPing } from '@/lib/ksef/health-status';
 import { fetchKsefOfficialStatus } from '@/lib/ksef/latarnia';
+import { refreshKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import type { KsefEnvironment } from '@/types/ksef';
 
 function getCurrentEnv(): KsefEnvironment {
@@ -31,8 +32,13 @@ function getCurrentEnv(): KsefEnvironment {
 }
 
 async function pingAndRecord(env: KsefEnvironment): Promise<void> {
-  // Sonda mierzy odpowiedź KSeF, Latarnia mówi, co ogłosiło MF. Oba pytania nie rzucają.
-  const [result, official] = await Promise.all([checkKsefAvailability(env), fetchKsefOfficialStatus(env)]);
+  // Sonda mierzy odpowiedź KSeF, Latarnia mówi, co ogłosiło MF. Żadne pytanie nie rzuca.
+  // Komunikaty o awariach (B2b-3) wydłużają termin przesłania faktur.
+  const [result, official] = await Promise.all([
+    checkKsefAvailability(env),
+    fetchKsefOfficialStatus(env),
+    refreshKsefOutages(env),
+  ]);
   await recordKsefPing(env, {
     available: result.available,
     responseTimeMs: result.responseTime ?? null,

@@ -67,6 +67,8 @@ const m = vi.hoisted(() => ({
   orIgnored: false,
   /** Hak po wykonaniu zapytania (np. przesunięcie zegara między odczytem a zleceniem). */
   afterQuery: undefined as undefined | ((query: { table: string; filters: Recorded }) => void),
+  /** Pamięć podręczna (Redis) — tu zapis awarii z Latarni (B2b-3). */
+  cache: new Map<string, unknown>(),
 }));
 
 /** Kolumny z `select('a, b, rel(c, d)')` — podział po przecinkach najwyższego poziomu. */
@@ -217,6 +219,10 @@ function fakeAdmin() {
 }
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeAdmin() }));
+vi.mock('@/lib/cache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/cache')>()),
+  cacheGet: async (key: string) => m.cache.get(key) ?? null,
+}));
 vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: m.send }));
 vi.mock('@/lib/jobs/boss', () => ({ startBoss: async () => ({ getDb: () => ({ executeSql: m.jobQuery }) }) }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: m.audit }));
@@ -305,6 +311,7 @@ beforeEach(() => {
   m.ors = [];
   m.orIgnored = false;
   m.afterQuery = undefined;
+  m.cache.clear();
   sqlCalls.length = 0;
   m.env.mockImplementation(() => 'test');
   m.paused.mockResolvedValue(false);
@@ -1436,5 +1443,30 @@ describe('B2b: zwykłą fakturę automat ponawia do terminu przesłania, nie do 
       direction: 'outgoing', status: 'failed', errorCode: row.last_error_code as string,
       invoiceKind: 'regular', facts, environmentKnown: true,
     })).toMatchObject({ allowed: false, reason: 'issue-date' });
+  });
+});
+
+describe('B2b-3: ogłoszona awaria KSeF daje 7 dni roboczych od jej końca (art. 106nf ust. 4, art. 106nha)', () => {
+  /** Faktura z piątku 13.11; awaria ogłoszona w poniedziałek 16.11 (przed terminem), koniec we wtorek 17.11. */
+  const regular = () => failedRow(ID1, 'KSEF_UNAVAILABLE', {
+    issue_date: '2026-11-13',
+    fa3_data: { internalNumber: 'FV/11', type: 'VAT', issueDate: '2026-11-13', lines: [{ ordinal: 1 }], seller: { nip: '5260001246' } },
+  });
+  const outage = { kind: 'failure', startDay: '2026-11-16', announcedDay: '2026-11-16', endDay: '2026-11-17' };
+
+  it.each([
+    ['komunikat o awarii, ostatni dzień terminu 26.11', [outage], '2026-11-26T11:00:00.000Z', 1],
+    ['komunikat o awarii, dzień po terminie 27.11', [outage], '2026-11-27T11:00:00.000Z', 0],
+    ['bez danych z Latarni zostaje krótki termin', null, '2026-11-19T11:00:00.000Z', 0],
+  ])('%s', async (_label, outages, at, expected) => {
+    vi.setSystemTime(new Date(at as string));
+    m.env.mockImplementation(() => 'production');
+    if (outages) m.cache.set('ksef:latarnia:outages:production', { fetchedAt: at, outages });
+    m.tables.invoices = [regular()];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ requeued: expected, errors: 0 });
+    expect(m.send).toHaveBeenCalledTimes(expected as number);
   });
 });

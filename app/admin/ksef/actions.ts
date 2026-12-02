@@ -22,6 +22,7 @@ import {
   operatorRequeueRefusal,
   type OperatorRefusal,
 } from '@/lib/admin/ksef-operator-policy';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { buildKsefRequeueEvent, KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { describeResetError } from '@/lib/invoices/ksef-send-policy';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
@@ -183,7 +184,8 @@ async function decideOperatorRequeue(
   options: { reconcileOnly: boolean },
 ): Promise<OperatorRequeueDecision> {
   const environment = configuredKsefEnvironment();
-  const facts = ksefResendFacts(row, environment);
+  const outages = await loadKsefOutages(environment);
+  const facts = ksefResendFacts(row, environment, new Date(), outages);
   const common = {
     direction: row.direction, status: row.ksef_status, invoiceKind: row.invoice_kind,
     facts, environmentKnown: environment !== null,
@@ -217,7 +219,7 @@ async function decideOperatorRequeue(
   }
 
   // Zdarzenie z kopii na wierszu — ta sama definicja co cron (A4b PR2a).
-  const built = buildKsefRequeueEvent(row, environment, randomUUID(), { reconcileOnly: options.reconcileOnly });
+  const built = buildKsefRequeueEvent(row, environment, randomUUID(), { reconcileOnly: options.reconcileOnly, outages });
   if (!built.ok) return { ok: false, refusal: operatorRequeueEventRefusal(built.reason, row.invoice_kind) };
   const mode: KsefSendMode = { kind: 'requeue', actorUserId, reconcileOnly: options.reconcileOnly };
 
