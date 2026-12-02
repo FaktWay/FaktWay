@@ -240,7 +240,7 @@
       "opis": "Kwoty faktury: netto, VAT, brutto, zaokrąglenia, do zapłaty, zapis pozycji.",
       "sciezki": [
         "lib/xml/invoice-calculator.ts",
-        "lib/invoices/{calculator,vat-summary,amount-due}.ts",
+        "lib/invoices/{calculator,vat-summary,amount-due,eksport-dowody}.ts",
         "components/invoices/actions.ts",
         "components/invoices/invoice-form-parts/calculations.ts",
         "components/invoices/invoice-totals.tsx",
