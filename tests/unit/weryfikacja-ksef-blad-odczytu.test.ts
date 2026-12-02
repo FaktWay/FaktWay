@@ -34,6 +34,9 @@ vi.mock('@/lib/ksef/submission-holds', async (orig) => ({
   isKsefSubmissionPaused: async () => false,
 }));
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => baza, createClient: async () => baza }));
+// Flagi globalne (m.in. 2FA przy wysyłce): wyłączone, bez odczytu z bazy
+// (wzór: tests/unit/ksef-wysylka-sesja-tokenu.test.ts).
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => false }));
 
 import {
   KsefNotVerifiedError,
@@ -41,6 +44,7 @@ import {
   requireKsefVerificationForBackgroundJob,
 } from '@/lib/auth/ksef-verification-guard';
 import { enqueueKsefSubmitAfterDraft } from '@/lib/invoices/ksef-submit-enqueue';
+import { classifySendError } from '@/lib/ksef/send-error-codes';
 
 const invoiceId = '11111111-1111-4111-8111-111111111111';
 const tenantId = '22222222-2222-4222-8222-222222222222';
@@ -79,6 +83,13 @@ describe('WER-01: błąd odczytu weryfikacji KSeF to nie „firma niezweryfikowa
     const blad = await requireKsefVerificationForBackgroundJob(tenantId).then(() => null, (e: unknown) => e);
     expect(blad).toBeInstanceOf(Error);
     expect(blad).not.toBeInstanceOf(KsefNotVerifiedError);
+    // Runner zamienia na NonRetriableError tylko KsefNotVerifiedError
+    // (`submit-invoice.ts`, krok `verify-ksef-claimed`; `send.ts`), resztę ponawia.
+    // Po wyczerpaniu prób klasyfikator daje awarię (INFRA, cron ponawia sam),
+    // a nie brak weryfikacji (NOT_VERIFIED, bez automatu), i treść bez kodu technicznego.
+    expect(blad).toMatchObject({ name: 'KsefVerificationReadError', code: '57014' });
+    expect(classifySendError(blad).code).toBe('INFRA');
+    expect((blad as Error).message).not.toMatch(/[A-Z_]{8,}/);
   });
 
   it('strona i telefon (sesja klienta): błąd bazy nie jest KsefNotVerifiedError', async () => {
@@ -92,6 +103,29 @@ describe('WER-01: błąd odczytu weryfikacji KSeF to nie „firma niezweryfikowa
     expect(wynik.ok).toBe(false);
     expect(wynik).not.toHaveProperty('code', 'KSEF_NOT_VERIFIED');
     expect(wynik.ok ? '' : wynik.error).toMatch(/^Nie można sprawdzić ustawień KSeF firmy, więc faktura TEST-1 nie została wysłana do KSeF\./);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('„Sprawdź ponownie” (duplikat w KSeF): bez namawiania do wysyłki, z „Nie wystawiaj go ponownie”', async () => {
+    const wynik = await enqueueKsefSubmitAfterDraft({
+      ...wysylka, mode: { kind: 'requeue', actorUserId: wysylka.userId, reconcileOnly: true },
+    });
+    expect(wynik.ok).toBe(false);
+    expect(wynik).not.toHaveProperty('code', 'KSEF_NOT_VERIFIED');
+    const tekst = wynik.ok ? '' : wynik.error;
+    expect(tekst).toContain('dokumentu TEST-1 nie sprawdziliśmy ponownie');
+    expect(tekst).toMatch(/Nie wystawiaj go ponownie\.$/);
+    expect(tekst).not.toMatch(/wysłana|wysłać|zweryfikować certyfikat/);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('ponowienie wysyłki: „tej wysyłki nie wykonaliśmy”, bez „zweryfikuj certyfikat”', async () => {
+    const wynik = await enqueueKsefSubmitAfterDraft({
+      ...wysylka, mode: { kind: 'requeue', actorUserId: wysylka.userId },
+    });
+    expect(wynik.ok).toBe(false);
+    expect(wynik).not.toHaveProperty('code', 'KSEF_NOT_VERIFIED');
+    expect(wynik.ok ? '' : wynik.error).toMatch(/^Nie można sprawdzić ustawień KSeF firmy, więc tej wysyłki dokumentu TEST-1 nie wykonaliśmy/);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 });

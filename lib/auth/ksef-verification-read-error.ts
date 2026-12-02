@@ -12,7 +12,10 @@ export class KsefVerificationReadError extends Error {
   readonly code: string | null;
 
   constructor(code: string | null) {
-    super('KSEF_VERIFICATION_READ_FAILED');
+    // Treść trafia do klienta, gdy job wyczerpie próby (`onSubmitInvoiceExhausted`):
+    // po polsku i bez fraz o braku certyfikatu, które klasyfikator wysyłki
+    // zamienia na NOT_VERIFIED (`lib/ksef/send-error-codes.ts`); kod to INFRA.
+    super('Nie udało się sprawdzić weryfikacji KSeF firmy (chwilowy błąd bazy danych).');
     this.name = 'KsefVerificationReadError';
     this.code = code;
   }
