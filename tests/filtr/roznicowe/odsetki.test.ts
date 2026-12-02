@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { calculateInterest, INTEREST_RATES, RATES_VERIFIED, type InterestKind } from '@/lib/flo/interest';
+import { calculateInterest, COMMERCIAL_COVERED_UNTIL, INTEREST_RATES, RATES_VERIFIED, type InterestKind } from '@/lib/flo/interest';
 import { recoveryCompensationEur } from '@/lib/reminders/pdf-demand-letter';
 
 import { opcje } from '../generatory/ustawienia';
@@ -21,8 +21,7 @@ import * as wyrocznia from '../wyrocznia/odsetki';
  *   tabeli stawek; tolerancja 0,5 gr na podokres (kod zaokrągla podokresy).
  * - Straże tabeli stawek: „sprawdzone” tylko ze źródłem przy każdej pozycji;
  *   każda sprawdzona pozycja z 1.01 albo 1.07 spełnia niezmiennik z SPEC
- *   (handlowe − ustawowe = 4,5 pp). Stawki są dziś placeholderami bez źródeł
- *   i niezmiennika nie spełniają (4,0 pp), co jest stanem znanym i zablokowanym.
+ *   (handlowe − ustawowe = 4,5 pp). Od kroku 2.9 stawki mają źródła (M.P.) i spełniają niezmiennik.
  */
 
 const NA_GROSZE = 100;
@@ -60,7 +59,9 @@ describe('Odsetki: mechanika = wyrocznia na tej samej tabeli stawek', () => {
         fc.constantFrom<InterestKind>('statutory_late', 'commercial'),
         (gr, start, dlugosc, rodzaj) => {
           const od = dzien(start);
-          const doDnia = dzien(start + dlugosc);
+          // Handlowe znamy tylko do COMMERCIAL_COVERED_UNTIL (dalej luka, nie przedłużenie stawki).
+          const koniecDni = rodzaj === 'commercial' ? numer(COMMERCIAL_COVERED_UNTIL) + 1 : Infinity;
+          const doDnia = dzien(Math.min(start + dlugosc, koniecDni));
           const kod = calculateInterest({ principal: gr / NA_GROSZE, from: od, to: doDnia, kind: rodzaj });
           const wzor = wyrocznia.odsetkiDokladne(gr, od, doDnia, tabela(rodzaj));
           expect(kod.periods.reduce((s, p) => s + p.days, 0)).toBe(wzor.dni);
@@ -72,7 +73,7 @@ describe('Odsetki: mechanika = wyrocznia na tej samej tabeli stawek', () => {
     );
   });
 
-  it.fails('FZ-004: przed pierwszą pozycją tabeli stawek nie ma odsetek (kod bierze pierwszą stawkę)', () => {
+  it('FZ-004: przed pierwszą pozycją tabeli stawek nie ma odsetek (luka, nie pierwsza stawka)', () => {
     const od = dzien(numer(PIERWSZA) - 30);
     const kod = calculateInterest({ principal: 1000, from: od, to: PIERWSZA, kind: 'statutory_late' });
     const wzor = wyrocznia.odsetkiDokladne(100_000, od, PIERWSZA, tabela('statutory_late'));

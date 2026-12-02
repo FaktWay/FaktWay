@@ -199,11 +199,12 @@ describe('K-02 — trzecia warstwa obrony jest w treści maila', () => {
 // ═══════════════════════════════════════════════════════════════
 
 describe('K-05 — bezpiecznik na niesprawdzone stawki', () => {
-  it('agent NIE proponuje odsetek, dopóki stawki nie są potwierdzone', () => {
-    // Wartości stóp to dane prawne. Wyliczanie klientowi kwoty, której nie
-    // umiemy obronić, jest gorsze niż brak funkcji.
-    expect(RATES_VERIFIED).toBe(false);
-    expect(shouldOfferInterest({ total: 500, clientOptedIn: true })).toBe(false);
+  it('agent proponuje odsetki tylko przy sprawdzonych stawkach i pełnym pokryciu', () => {
+    // Wartości stóp to dane prawne. Od kroku 2.9 rejestr ma źródła (M.P.),
+    // więc flaga stoi na true, ale luka w pokryciu nadal blokuje propozycję.
+    expect(RATES_VERIFIED).toBe(true);
+    expect(shouldOfferInterest({ total: 500, clientOptedIn: true, complete: false })).toBe(false);
+    expect(shouldOfferInterest({ total: 500, clientOptedIn: true, complete: true })).toBe(true);
   });
 
   it('każda pozycja tabeli ma pole źródła — puste znaczy niesprawdzone', () => {
@@ -225,12 +226,12 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
   it('pełny rok przy jednej stawce', () => {
     const result = calculateInterest({
       principal: 10000,
-      from: '2026-01-01',
-      to: '2027-01-01',
+      from: '2026-08-01',
+      to: '2027-08-01',
       kind: 'statutory_late',
     });
-    // 10000 × 0,105 × 365/365 = 1050,00
-    expect(result.total).toBeCloseTo(1050, 2);
+    // 10000 × 0,0925 × 365/365 = 925,00
+    expect(result.total).toBeCloseTo(925, 2);
     expect(result.periods).toHaveLength(1);
   });
 
@@ -241,8 +242,8 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
       to: '2026-08-31',
       kind: 'statutory_late',
     });
-    // 4300 × 0,105 × 30/365 = 37,11
-    expect(result.total).toBeCloseTo(37.11, 2);
+    // 4300 × 0,0925 × 30/365 = 32,69
+    expect(result.total).toBeCloseTo(32.69, 2);
   });
 
   it('stawka handlowa jest wyższa od ustawowej', () => {
@@ -250,8 +251,8 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
     const statutory = calculateInterest({ ...args, kind: 'statutory_late' });
     const commercial = calculateInterest({ ...args, kind: 'commercial' });
     expect(commercial.total).toBeGreaterThan(statutory.total);
-    // 4300 × 0,145 × 30/365 = 51,25
-    expect(commercial.total).toBeCloseTo(51.25, 2);
+    // 4300 × 0,1375 × 30/365 = 48,60
+    expect(commercial.total).toBeCloseTo(48.6, 2);
   });
 
   it('PRZEŁOM ZMIANY STOPY dzieli naliczenie na podokresy', () => {
@@ -259,18 +260,18 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
     // której klient nie obroni przed kontrahentem.
     const result = calculateInterest({
       principal: 10000,
-      from: '2025-12-17',
-      to: '2026-01-16',
+      from: '2025-11-27',
+      to: '2025-12-11',
       kind: 'statutory_late',
     });
 
     expect(result.periods).toHaveLength(2);
-    expect(result.periods[0]!.rate).toBeCloseTo(0.115, 5);
-    expect(result.periods[1]!.rate).toBeCloseTo(0.105, 5);
-    // 10000×0,115×15/365 = 47,26 ; 10000×0,105×15/365 = 43,15
-    expect(result.periods[0]!.amount).toBeCloseTo(47.26, 2);
-    expect(result.periods[1]!.amount).toBeCloseTo(43.15, 2);
-    expect(result.total).toBeCloseTo(90.41, 2);
+    expect(result.periods[0]!.rate).toBeCloseTo(0.0975, 5);
+    expect(result.periods[1]!.rate).toBeCloseTo(0.095, 5);
+    // 10000×0,0975×7/365 = 18,70 ; 10000×0,095×7/365 = 18,22
+    expect(result.periods[0]!.amount).toBeCloseTo(18.7, 2);
+    expect(result.periods[1]!.amount).toBeCloseTo(18.22, 2);
+    expect(result.total).toBeCloseTo(36.92, 2);
   });
 
   it('ROK PRZESTĘPNY liczony po dniach rzeczywistych', () => {
@@ -282,19 +283,19 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
       kind: 'statutory_late',
     });
     expect(result.periods[0]!.days).toBe(29);
-    // 10000 × 0,105 × 29/365 = 83,42
-    expect(result.total).toBeCloseTo(83.42, 2);
+    // 10000 × 0,0925 × 29/365 = 73,49
+    expect(result.total).toBeCloseTo(73.49, 2);
   });
 
   it('jeden dzień opóźnienia', () => {
     const result = calculateInterest({
-      principal: 36500,
+      principal: 40000,
       from: '2026-08-01',
       to: '2026-08-02',
       kind: 'statutory_late',
     });
-    // 36500 × 0,105 × 1/365 = 10,50
-    expect(result.total).toBeCloseTo(10.5, 2);
+    // 40000 × 0,0925 × 1/365 = 10,14
+    expect(result.total).toBeCloseTo(10.14, 2);
   });
 
   it('dzień płatności nie jest dniem opóźnienia', () => {
@@ -338,21 +339,22 @@ describe('K-05 — naliczanie (złoty zbiór)', () => {
     ).toBe(0);
   });
 
-  it('okres przez DWIE zmiany stopy daje trzy podokresy', () => {
+  it('okres przez DWIE zmiany stawki handlowej daje trzy podokresy, zmiany samej stawki ustawowej go nie dzielą', () => {
     const result = calculateInterest({
       principal: 10000,
-      from: '2024-12-01',
+      from: '2025-06-01',
       to: '2026-02-01',
       kind: 'commercial',
     });
     expect(result.periods).toHaveLength(3);
-    expect(result.periods.map((p) => p.rate)).toEqual([0.165, 0.155, 0.145]);
+    expect(result.periods.map((p) => p.rate)).toEqual([0.1575, 0.1525, 0.14]);
+    expect(result.complete).toBe(true);
   });
 
   it('suma podokresów równa się sumie całkowitej', () => {
     const result = calculateInterest({
       principal: 7777.77,
-      from: '2024-06-15',
+      from: '2025-06-15',
       to: '2026-03-20',
       kind: 'statutory_late',
     });
@@ -371,14 +373,14 @@ describe('K-05 — kiedy w ogóle proponować', () => {
       kind: 'statutory_late',
     });
     expect(result.total).toBeLessThan(MIN_INTEREST_PLN);
-    expect(shouldOfferInterest({ total: result.total, clientOptedIn: true })).toBe(
+    expect(shouldOfferInterest({ total: result.total, clientOptedIn: true, complete: result.complete })).toBe(
       false,
     );
   });
 
   it('bez zgody klienta odsetek nie ma, choćby kwota była duża', () => {
     // Domyślnie WYŁĄCZONE: agent nie zaostrza tonu w cudzym imieniu.
-    expect(shouldOfferInterest({ total: 5000, clientOptedIn: false })).toBe(false);
+    expect(shouldOfferInterest({ total: 5000, clientOptedIn: false, complete: true })).toBe(false);
   });
 });
 
@@ -388,15 +390,16 @@ describe('K-05 — rozliczenie dla kontrahenta', () => {
     // z którym da się dyskutować albo je przyjąć.
     const result = calculateInterest({
       principal: 10000,
-      from: '2025-12-17',
-      to: '2026-01-16',
+      from: '2026-02-19',
+      to: '2026-03-21',
       kind: 'statutory_late',
     });
     const lines = formatInterestBreakdown(result);
 
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('2025-12-17');
-    expect(lines[0]).toContain('11.5%');
-    expect(lines[0]).toContain('47.26');
+    expect(lines[0]).toContain('2026-02-19');
+    expect(lines[0]).toContain('9.5%');
+    expect(lines[0]).toContain('36.44');
+    expect(lines[1]).toContain('9.25%');
   });
 });

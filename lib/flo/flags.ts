@@ -50,9 +50,8 @@ const BLOCKED: Partial<Record<FloProposalKind, FloKindStatus>> = {
     enabled: false,
     reason: 'unverified_data',
     note:
-      'K-05: stawki odsetek to dane prawne, których nie wolno brać z pamięci ' +
-      'modelu. Patrz RATES_VERIFIED w lib/flo/interest.ts — flaga i tabela ' +
-      'muszą zostać potwierdzone razem.',
+      'K-05: rejestr stawek w lib/flo/interest.ts ma źródła (M.P., krok 2.9), ' +
+      'ale FLO jest nieaktywne; włączenie wymaga przeglądu całej funkcji.',
   },
   'tax.simulate': {
     enabled: false,
