@@ -29,6 +29,7 @@ vitest.filtr.config.ts
 # Importuje tests/helpers, których tu nie ma: wywrócił build obrazu (wdrożenie #363, 03.11).
 scripts/test-ksef-kreator.ts
 scripts/test-ksef-wysylka.ts
+scripts/test-ksef-odswiezanie-sesji.ts
 
 # Dokumentacja i materiały wewnętrzne.
 docs
