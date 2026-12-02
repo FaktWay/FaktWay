@@ -69,7 +69,7 @@ Status: ✅ zrobione · 🔄 w toku · ⏳ czeka na kogoś · ⬜ do zrobienia
 | E10 | Formularze faktur VAT/KOR/ZAL/ROZ — przypadki brzegowe dat i kwot (art. 106i, 106e) | ✅ przegląd 01.10 + poprawka | KOREKTA przeglądu: reguły sprawdzane tylko przy wysyłce (`validateInvoice` w jobie) — rachunek przy przelewie, format IBAN wymagający „PL” (zwykłe 26 cyfr odrzucane), zakres daty wystawienia — przepuszczały fakturę przez zapis, a wysyłka padała bez możliwości poprawki; #134. Ograniczenia produktowe w 4.4. Formularz i akcje VAT/KOR/ZAL/ROZ w stosie Codexa |
 | E11 | Ustawienia firmy i KSeF — zmiana NIP, danych sprzedawcy, certyfikatu; co dzieje się z wystawionymi fakturami | ✅ przegląd 01.10 | PDF bierze sprzedawcę z migawki faktury (`seller_data`); NIP firmy ustawia się tylko w szkicu; ponowna wysyłka wstrzymana do ręcznego uzgodnienia |
 | E12 | Koszty samochodu osobowego (50% VAT, 75% PIT) — aplikacja odlicza 100% VAT i nie stosuje limitu | ⏳ decyzja | 4.4 |
-| E15 | Job OCR po B4: ponowienie bez płatnego OCR, karta i powiadomienie z zapisanego wydatku, `onProcessOcrExhausted` bez „nieudane” w ciemno | ✅ 03.10 | #192 (razem z B4) |
+| E15 | Job OCR po B4: ponowienie bez płatnego OCR, karta i powiadomienie z zapisanego wydatku, `onProcessOcrExhausted` bez „nieudane” w ciemno | ✅ 03.10, reszta (zawieszony odczyt) 02.12 | #192 (razem z B4); zawieszony odczyt: krok `recoverAbandonedOcrJobs` w `jobs-watchdog` (gałąź `claude/e15-ocr-porzucony-odczyt`) |
 | E16 | Resztki OCR i karty wydatku: karta przy braku kursu (`deductible: 1` → „stale”, kwota w walucie jako „zł”, `unknown_seller` nieosiągalne); status odczytu OCR (błąd bazy = „Job nie istnieje”); baner „odczytany” nad kartą porażki; zawieszone „przetwarzanie” (decyzja); dubel przy ponownym wgraniu zdjęcia (decyzja) | ✅ 03.10 kod / ⏳ decyzje | #198; decyzje Bartosza w 5 |
 | E17 | Podpięcie E16 w `process-ocr` (po scaleniu #192 i #198): waluta kwot i `is_deductible` do karty (świeża ścieżka i `reviewSourceFromSaved`), `ocrJobId` w karcie sukcesu (baner bez wniosku z czasu), karta porażki w `onProcessOcrExhausted` | ✅ 05.11 kod / ⏳ scalenie | #416 (osobne ustalenia w opisie PR) |
 
@@ -256,7 +256,7 @@ aktualizacji z `main` (03.10 po południu: #187–#189 i #192 zaktualizowane).
    dopiero po E17; (c)–(e) działają od razu.
    **Decyzje Bartosza (E16, dalej otwarte):** zawieszone „przetwarzanie” —
    po wyczerpaniu ponowień samego pg-boss `onExhausted` się nie wywołuje,
-   a `findStuckOcrJobs` nie jest podpięty, choć `share-target/route.ts`
+   a `findStuckOcrJobs` nie jest podpięty (02.12: zamyka to krok w `jobs-watchdog` po stanie pg-boss, bez nowego crona i bez migracji), choć `share-target/route.ts`
    i baner obiecują kartę „po 3 min” (technicznie: krok w `jobs-watchdog`,
    bez nowego crona, rozstrzygany stanem pg-boss, nie czasem); ponowne
    wgranie tego samego zdjęcia (także po 60 s limitu w przycisku) daje
