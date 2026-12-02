@@ -582,13 +582,22 @@ describe.each(UPO_ACTIONS)('UPO %s: awaria to „spróbuj ponownie”, nie „Ni
     tables.tenants = [{ ksef_verified_at: '2026-01-02T00:00:00Z', ksef_verified_environment: 'test' }];
   };
 
-  it('UPO-03: błąd odczytu UPO: „spróbuj ponownie”, a nie „UPO jeszcze nie zostało pobrane”', async () => {
+  // Każdy błąd PostgREST, który postgrest-js oddaje od razu: limit czasu zapytania,
+  // brak uprawnienia do kolumny (np. po grancie kolumnowym) i tabela poza schematem.
+  it.each([
+    [500, '57014'],
+    [403, '42501'],
+    [404, 'PGRST205'],
+  ])('UPO-03: błąd odczytu UPO (HTTP %i, %s): „spróbuj ponownie”, a nie „UPO jeszcze nie zostało pobrane”', async (status, code) => {
     zaakceptowanaFaktura();
-    failures.push({ path: '/rest/v1/upo_receipts', respond: statementTimeout });
+    failures.push({
+      path: '/rest/v1/upo_receipts',
+      respond: () => Response.json({ code, message: 'fixture', details: null, hint: null }, { status }),
+    });
     await expect(action(invoiceId)).resolves.toEqual({
       success: false, error: 'Nie udało się odczytać UPO. Spróbuj ponownie za chwilę.',
     });
-    expect(logged('[upo] Odczyt UPO nie powiódł się')).toEqual([{ code: '57014' }]);
+    expect(logged('[upo] Odczyt UPO nie powiódł się')).toEqual([{ code }]);
   });
 
   it('UPO-03: brak wpisu UPO zostaje „UPO jeszcze nie zostało pobrane”, bez wpisu o awarii', async () => {
