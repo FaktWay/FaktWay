@@ -374,7 +374,7 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('429 tuż przed limitem, zapis pauzy w Redisie czeka swój 1 s → dalej HTTP_429 jak dotąd, nie TIMEOUT', async () => {
+  it('429 tuż przed limitem, zapis pauzy w Redisie czeka swój 1 s → dalej pauza firmy (D1), nie TIMEOUT', async () => {
     // Zapis pauzy w Redisie nie trzyma odczytu treści: limit żądania mija
     // w trakcie zapisu, a pełna treść 429 przyszła razem z nagłówkami.
     mocks.redis.configured = true;
@@ -402,12 +402,8 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     // Wynik po zapisie pauzy (nagłówki + 1 s limitu zapisu w Redisie).
     const state = await settlesAt(LIMIT_MS + 500, download());
 
-    expect(state.value).toEqual({
-      success: false,
-      error: 'KSeF zwrócił HTTP 429 kody:21405',
-      errorCode: 'HTTP_429',
-      retryable: false,
-    });
+    // D1: 429 to pauza firmy do ponowienia (UPO-429), nie `HTTP_429` ostateczny.
+    expect(state.value).toMatchObject({ success: false, errorCode: 'KSEF_RATE_LIMIT_PAUSE', retryable: true });
     expect(vi.getTimerCount()).toBe(0);
     // Czas w audycie liczy się dopiero po imporcie modułu dziennika, a zegar
     // biegł w tym czasie do końca zapisu pauzy: sprawdzamy tylko wiersz.
@@ -549,18 +545,14 @@ describe('zwykłe odpowiedzi działają jak dotąd', () => {
     expect(await auditAfter(1)).toEqual([auditRow({ httpStatus: 401, durationMs: 0, error: 'HTTP 401' })]);
   });
 
-  it('429 z Retry-After → HTTP_429 jak dotąd i pauza firmy: następna próba bez żądania do KSeF', async () => {
+  it('429 z Retry-After → pauza firmy do ponowienia (D1): następna próba bez żądania do KSeF', async () => {
     const fetchMock = reply('{"errors":[{"code":21405}]}', 429, {
       'content-type': 'application/problem+json',
       'retry-after': '45',
     });
 
-    await expect(download()).resolves.toEqual({
-      success: false,
-      error: 'KSeF zwrócił HTTP 429 kody:21405',
-      errorCode: 'HTTP_429',
-      retryable: false,
-    });
+    // D1: 429 to pauza firmy do ponowienia (UPO-429), nie `HTTP_429` ostateczny.
+    await expect(download()).resolves.toMatchObject({ success: false, errorCode: 'KSEF_RATE_LIMIT_PAUSE', retryable: true });
     expect(await auditAfter(1)).toEqual([auditRow({ httpStatus: 429, durationMs: 0, error: 'HTTP 429' })]);
 
     await expect(download()).resolves.toMatchObject({

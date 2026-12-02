@@ -311,7 +311,7 @@ describe.skipIf(!hasDatabase)('cykl życia faktury KSeF — RPC i dowód kontakt
     await sentSubmission(duplicate, 'duplicate');
     expect((await evidence(duplicate)).data).toBe(true);
 
-    const numbered = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000001-00', ksef_environment: 'test', xml_storage_path: 'x.xml' });
+    const numbered = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000001-00', ksef_environment: 'test', xml_storage_path: 'x.xml', ksef_accepted_at: '2026-10-01T10:00:00Z' }); // D1 (00225): brak UPO do 24 h to I3W, starszy to I3
     expect((await evidence(numbered)).data).toBe(true);
   });
 
@@ -487,7 +487,8 @@ describe.skipIf(!hasDatabase)('cykl życia faktury KSeF — RPC i dowód kontakt
 
   it('strażnik: widzi I2, I3, I4, I5 i I9; zdrowe wiersze pomija; tylko dla serwisu', async () => {
     const sendingNoClaim = await invoice({ ksef_status: 'sending' });
-    const acceptedNoUpo = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000003-00', ksef_environment: 'test', xml_storage_path: 'x.xml' });
+    const acceptedNoUpo = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000003-00', ksef_environment: 'test', xml_storage_path: 'x.xml', ksef_accepted_at: '2026-10-01T10:00:00Z' });
+    const acceptedFresh = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000099-00', ksef_environment: 'test', xml_storage_path: 'z.xml', ksef_accepted_at: new Date().toISOString() });
     const acceptedOk = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000004-00', ksef_environment: 'test', xml_storage_path: 'y.xml' });
     // 00117: UPO przyjętej faktury niesie środowisko KSeF; bez niego wyzwalacz
     // odrzuca INSERT, a faktura „zdrowa” wyglądałaby jak bez UPO (I3).
@@ -514,6 +515,8 @@ describe.skipIf(!hasDatabase)('cykl życia faktury KSeF — RPC i dowód kontakt
     }
     expect(byInvoice.get(sendingNoClaim)).toEqual(['I2']);
     expect(byInvoice.get(acceptedNoUpo)).toEqual(['I3']);
+    // D1 (00225): ta sama przyjęta faktura bez UPO, ale świeża (dziś), to ostrzeżenie I3W, nie naruszenie I3.
+    expect(byInvoice.get(acceptedFresh)).toEqual(['I3W']);
     expect(byInvoice.get(acceptedOk)).toBeUndefined();
     expect(byInvoice.get(failedOwner)).toEqual(['I4']);
     expect(byInvoice.get(failedUnknownCode)).toEqual(['I4']);
@@ -532,8 +535,8 @@ describe.skipIf(!hasDatabase)('cykl życia faktury KSeF — RPC i dowód kontakt
   it('strażnik I3 (00155): historia z KSeF bez UPO pominięta; bez XML, z oryginałem 440 i z FaktWay — zgłaszane', async () => {
     const historyNoUpo = await invoice({ origin: 'ksef_import', ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000155-00', ksef_environment: 'test', xml_storage_path: 'h.xml' });
     const historyNoXml = await invoice({ origin: 'ksef_import', ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000156-00', ksef_environment: 'test' });
-    const historyLinked = await invoice({ origin: 'ksef_import', ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000157-00', ksef_environment: 'test', xml_storage_path: 'l.xml' });
-    const appNoUpo = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000158-00', ksef_environment: 'test', xml_storage_path: 'a.xml' });
+    const historyLinked = await invoice({ origin: 'ksef_import', ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000157-00', ksef_environment: 'test', xml_storage_path: 'l.xml', ksef_accepted_at: '2026-10-01T10:00:00Z' });
+    const appNoUpo = await invoice({ ksef_status: 'accepted', ksef_number: '9480000014-20261001-000000000158-00', ksef_environment: 'test', xml_storage_path: 'a.xml', ksef_accepted_at: '2026-10-01T10:00:00Z' });
     // Oryginał 440 (PR C): nasza próba wysyłki szkicu wskazuje numer KSeF tej faktury.
     const draft = await invoice({});
     const { error: subError } = await admin.from('ksef_submissions').insert({

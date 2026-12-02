@@ -247,9 +247,9 @@ describe.skipIf(!hasDatabase)('00155: historia KSeF na prawdziwej bazie', () => 
 
   describe('ksef_upo_expected i filtry PostgREST', () => {
     beforeAll(async () => {
-      await invoice(INV_APP, ORG_A, { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: ksefNumber(101), xml_storage_path: 'a.xml', origin: 'app' });
+      await invoice(INV_APP, ORG_A, { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: ksefNumber(101), xml_storage_path: 'a.xml', origin: 'app', ksef_accepted_at: '2026-10-01T10:00:00Z' });
       await invoice(INV_IMPORT, ORG_A, { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: ksefNumber(102), xml_storage_path: 'b.xml', origin: 'ksef_import', internal_number: 'FV/H/IMP' });
-      await invoice(INV_IMPORT_LINKED, ORG_A, { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: ksefNumber(103), xml_storage_path: 'c.xml', origin: 'ksef_import', internal_number: 'FV/H/LINK' });
+      await invoice(INV_IMPORT_LINKED, ORG_A, { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: ksefNumber(103), xml_storage_path: 'c.xml', origin: 'ksef_import', ksef_accepted_at: '2026-10-01T10:00:00Z', internal_number: 'FV/H/LINK' });
       // Oryginał 440 (PR C): nasza próba wysyłki innego dokumentu wskazuje jego numer KSeF.
       await invoice(INV_LINK_SOURCE, ORG_A, { ksef_status: 'draft', internal_number: 'FV/H/SRC' });
       const sub = await admin.from('ksef_submissions').insert({

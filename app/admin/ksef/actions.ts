@@ -25,6 +25,7 @@ import {
 import { buildKsefRequeueEvent, KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { describeResetError } from '@/lib/invoices/ksef-send-policy';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
+import { invoiceUpoRequested } from '@/lib/jobs/events';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { KSEF_ORIGINAL_ALARM_KINDS, parseDuplicateCheck, type OriginalRecheckKind } from '@/lib/ksef/duplicate-check';
 import {
@@ -68,6 +69,8 @@ import {
 import type { KsefOriginalImportProjection } from '@/lib/ksef/duplicate-original-projection';
 import { recordSendRefusal, type SendRefusalCode } from '@/lib/ksef/send-attempt-ledger';
 import { isKsefSubmissionPaused } from '@/lib/ksef/submission-holds';
+import { OPERATOR_UPO_MESSAGES } from '@/lib/ksef/upo-limits';
+import { UPO_IDENTITY_MISMATCH } from '@/lib/jobs/runners/upo-identity';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { readTenantOwnerContact } from '@/lib/supabase/admin-queries';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -260,6 +263,66 @@ export async function operatorResetAction(invoiceId: string): Promise<OperatorAc
   });
   revalidateViews(row.id);
   return { success: true, message: OPERATOR_MESSAGES.reset };
+}
+
+/**
+ * D1: „Pobierz UPO ponownie” — wyjście operatora dla wpisu, który wyczerpał
+ * limit prób (`UPO_RETRY_EXHAUSTED`) i wypadł z crona `upo-retry-stale`.
+ * Zeruje licznik prób i zleca pobranie. Ponowienie od zera jest bezpieczne:
+ * zerowanie jest idempotentne (warunek na status), a runner UPO ma własne
+ * sprawdzenie „już pobrane”; drugie zdarzenie najwyżej pobiera UPO drugi raz.
+ */
+export async function operatorRetryUpoAction(invoiceId: string): Promise<OperatorActionResult> {
+  const admin = await requireAdmin();
+  const environment = configuredKsefEnvironment();
+  if (environment === null) return { success: false, error: OPERATOR_MESSAGES.envUnknown };
+  const supabase = createAdminClient();
+  const { data: invoice, error } = await supabase.from('invoices')
+    .select('id, tenant_id, direction, ksef_status, ksef_number, ksef_environment, seller_nip, tenants(nip)')
+    .eq('id', invoiceId).maybeSingle();
+  if (error) throw new Error(`invoice lookup: ${error.message}`);
+  if (!invoice) return { success: false, error: OPERATOR_MESSAGES.notFound };
+  if (invoice.direction !== 'outgoing') return { success: false, error: OPERATOR_MESSAGES.incoming };
+  if (invoice.ksef_status !== 'accepted' || !invoice.ksef_number || invoice.ksef_environment !== environment) {
+    return { success: false, error: OPERATOR_UPO_MESSAGES.notAccepted };
+  }
+  const tenant = Array.isArray(invoice.tenants) ? invoice.tenants[0] : invoice.tenants;
+  const nip = (tenant?.nip ?? invoice.seller_nip ?? '').trim();
+  if (!nip) return { success: false, error: OPERATOR_MESSAGES.noNip };
+  const { data: receipt, error: receiptError } = await supabase.from('upo_receipts')
+    .select('id, status, last_error').eq('invoice_id', invoice.id).eq('tenant_id', invoice.tenant_id).maybeSingle();
+  if (receiptError) throw new Error(`upo lookup: ${receiptError.message}`);
+  if (!receipt) return { success: false, error: OPERATOR_UPO_MESSAGES.noReceipt };
+  if (receipt.status === 'downloaded' || receipt.status === 'archived') {
+    return { success: false, error: OPERATOR_UPO_MESSAGES.downloaded };
+  }
+  if (receipt.last_error?.startsWith(UPO_IDENTITY_MISMATCH)) return { success: false, error: OPERATOR_UPO_MESSAGES.mismatch };
+  const { data: reset, error: resetError } = await supabase.from('upo_receipts')
+    .update({ status: 'pending', download_attempts: 0, last_error: null })
+    .eq('id', receipt.id).eq('tenant_id', invoice.tenant_id).eq('invoice_id', invoice.id)
+    .in('status', ['pending', 'failed']).select('id');
+  if (resetError) throw new Error(`upo reset: ${resetError.message}`);
+  if (!reset?.length) return { success: false, error: OPERATOR_UPO_MESSAGES.downloaded };
+  try {
+    await sendJobEvent({
+      ...invoiceUpoRequested.create({
+        invoiceId: invoice.id, tenantId: invoice.tenant_id, ksefNumber: invoice.ksef_number, nip, environment,
+      }),
+      groupId: nip,
+    });
+  } catch (e) {
+    return { success: false, error: `Licznik prób wyzerowany, ale zlecenie nie wyszło (${e instanceof Error ? e.message : 'błąd kolejki'}). Spróbuj jeszcze raz.` };
+  }
+  await logAuditSystem({
+    action: 'invoice.operator_retry_upo',
+    tenantId: invoice.tenant_id,
+    userId: admin.userId,
+    entityType: 'invoice',
+    entityId: invoice.id,
+    metadata: { operator: admin.email, previousStatus: receipt.status, previousError: receipt.last_error },
+  });
+  revalidateViews(invoice.id);
+  return { success: true, message: OPERATOR_UPO_MESSAGES.queued };
 }
 
 /** Wejście „Zapisz decyzję klienta” (decyzja przekazana przez klienta). */

@@ -161,6 +161,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice.operator_requeue': 'Operator FaktWay ponowił wysyłkę faktury do KSeF',
   'invoice.operator_reconcile': 'Operator FaktWay sprawdził status faktury w KSeF',
   'invoice.operator_reset': 'Operator FaktWay przywrócił fakturę do szkicu',
+  'invoice.operator_retry_upo': 'Operator FaktWay ponowił pobranie UPO faktury',
   'invoice.operator_duplicate_decision': 'Operator FaktWay zapisał decyzję o duplikacie w KSeF',
   'invoice.operator_original_release': 'Operator FaktWay oddał decyzję o oryginale z KSeF',
   'recurring_invoice.created': 'Dodano fakturę cykliczną',

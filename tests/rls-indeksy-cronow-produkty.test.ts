@@ -259,12 +259,12 @@ describe.skipIf(!hasDatabase)('00186: indeksy cronów, predykat UPO i katalog pr
     beforeAll(async () => {
       f.sending = await invoice(ORG, { ksef_status: 'sending' });
       f.queuedOld = await invoice(ORG, { ksef_status: 'queued', updated_at: '2026-09-01T10:00:00Z' });
-      f.appNoUpo = await invoice(ORG, { ksef_status: 'accepted', ksef_number: ksefNumber(1), ksef_environment: 'test', xml_storage_path: 'a.xml' });
+      f.appNoUpo = await invoice(ORG, { ksef_status: 'accepted', ksef_number: ksefNumber(1), ksef_environment: 'test', xml_storage_path: 'a.xml', ksef_accepted_at: '2026-10-01T10:00:00Z' });
       f.appUpo = await invoice(ORG, { ksef_status: 'accepted', ksef_number: ksefNumber(2), ksef_environment: 'test', xml_storage_path: 'b.xml' });
       await upo(ORG, f.appUpo, ksefNumber(2));
       const history = (n: number, patch: Record<string, unknown> = {}) => invoice(ORG, {
         origin: 'ksef_import', ksef_status: 'accepted', ksef_number: ksefNumber(n), ksef_environment: 'test',
-        xml_storage_path: `h${n}.xml`, ...patch,
+        xml_storage_path: `h${n}.xml`, ksef_accepted_at: '2026-10-01T10:00:00Z', ...patch,
       });
       f.historyAlone = await history(3);
       f.historyByOriginal = await history(4);
@@ -308,7 +308,7 @@ describe.skipIf(!hasDatabase)('00186: indeksy cronów, predykat UPO i katalog pr
       });
 
       expect(r.after).toEqual(r.before);
-      expect(r.light).toEqual(r.after.filter((v) => v.invariant !== 'I3'));
+      expect(r.light).toEqual(r.after.filter((v) => v.invariant !== 'I3' && v.invariant !== 'I3W'));
       expect(r.expectedAfter).toEqual(r.expectedBefore);
 
       // Porównanie ma treść: nasze fikstury dają spodziewane naruszenia.

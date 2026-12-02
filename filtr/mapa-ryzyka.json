@@ -461,8 +461,9 @@
       "opis": "Tryb offline, termin ponownej wysyłki (dni robocze), UPO jako dowód wysyłki.",
       "sciezki": [
         "lib/ksef/offline*.ts",
-        "lib/ksef/{idempotency,upo-client,upo-storage,upo-pdf-generator}.ts",
+        "lib/ksef/{idempotency,upo-client,upo-limits,upo-storage,upo-pdf-generator}.ts",
         "lib/jobs/runners/{download-upo,upo-retry-stale,upo-identity,process-offline-queue}.ts",
+        "supabase/migrations/00225_*.sql",
         "app/(dashboard)/invoices/[id]/upo-actions.ts"
       ]
     },

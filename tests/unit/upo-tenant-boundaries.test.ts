@@ -38,6 +38,7 @@ import { UPO_IDENTITY_MISMATCH } from '@/lib/jobs/runners/upo-identity';
 import { RetryAfterError } from '@/lib/jobs/errors';
 import { decideRetry } from '@/lib/jobs/retry';
 import { recordKsefRateLimit } from '@/lib/ksef/rate-limit-pause';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -121,7 +122,10 @@ function client() {
       eq: (key: string, value: unknown) => { q.filters.push([key, value]); predicates.push((r) => r[key] === value); return builder; },
       gt: (key: string, value: string) => { q.filters.push([key, value]); predicates.push((r) => String(r[key]) > value); return builder; },
       in: (key: string, value: unknown[]) => { q.filters.push([key, value]); predicates.push((r) => value.includes(r[key])); return builder; },
-      lt: (key: string, value: string) => { predicates.push((r) => String(r[key]) < value); return builder; },
+      lt: (key: string, value: string | number) => {
+        predicates.push((r) => (typeof value === 'number' ? Number(r[key]) < value : String(r[key]) < value));
+        return builder;
+      },
       not: (key: string, operator: string, value: unknown) => {
         expect(operator).toBe('is'); expect(value).toBeNull();
         predicates.push((r) => r[key] != null); return builder;
@@ -289,9 +293,42 @@ describe('UPO worker boundaries', () => {
     await runDownloadUpo(event, context);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
   });
+  it('D1: błąd trwały (4xx, brak sesji) zamyka wpis od razu kodem UPO_RETRY_EXHAUSTED, a ostatnia próba z limitu też', async () => {
+    tables.upo_receipts = [receipt({ status: 'failed', download_attempts: 1 })];
+    mocks.download.mockResolvedValue({ success: false, error: 'brak sesji', retryable: false, errorCode: 'NO_SESSION_REFERENCE' });
+    await expect(runDownloadUpo(event, context)).rejects.toThrow('brak sesji');
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS });
+    expect(String(tables.upo_receipts[0].last_error)).toContain(UPO_RETRY_EXHAUSTED);
+
+    tables.upo_receipts = [receipt({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS - 1 })];
+    mocks.download.mockResolvedValue({ success: false, error: 'KSeF 503', retryable: true });
+    await expect(runDownloadUpo(event, context)).rejects.toThrow('KSeF 503');
+    expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS });
+    expect(String(tables.upo_receipts[0].last_error)).toContain(UPO_RETRY_EXHAUSTED);
+  });
 });
 
 describe('UPO retry cron boundaries', () => {
+  // D1: 50 wpisów po limicie prób (trwałe 4xx) zajmowało cały budżet skanu (50)
+  // i 10 świeżych UPO nigdy nie dostawało zlecenia.
+  it('D1: wpisy po limicie prób nie wypychają świeżych UPO z budżetu przebiegu', async () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    tables.invoices = []; tables.upo_receipts = [];
+    for (let n = 1; n <= 60; n++) {
+      const ksef = `${REF}-${n}`;
+      tables.invoices.push(oldInvoice({ id: uuid(n), ksef_number: ksef }));
+      tables.upo_receipts.push(receipt({
+        id: uuid(1000 + n), invoice_id: uuid(n), ksef_number: ksef, status: 'failed',
+        download_attempts: n <= 50 ? UPO_MAX_DOWNLOAD_ATTEMPTS : 1,
+        last_error: n <= 50 ? `${UPO_RETRY_EXHAUSTED}: 400` : 'KSeF 503',
+        created_at: n <= 50 ? '2000-01-01' : '2001-01-01',
+      }));
+    }
+    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ dispatched: 10 });
+    const sent = sendEvent.mock.calls[0][1] as Array<{ data: { invoiceId: string } }>;
+    expect(sent.map((e) => e.data.invoiceId).sort()).toEqual(
+      Array.from({ length: 10 }, (_, i) => uuid(51 + i)).sort());
+  });
   // 00155 (decyzja Bartosza 22.10.2026): historia z KSeF nie ma UPO — przed
   // poprawką cron co godzinę zlecał pobranie UPO dla każdej takiej faktury.
   it('does not request UPO for an accepted invoice downloaded from KSeF history without our send', async () => {
