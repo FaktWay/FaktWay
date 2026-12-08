@@ -202,7 +202,11 @@ export async function countRecurringInvoicesDue(
   return count;
 }
 
-/** Jedna pozycja tej firmy albo `null` (brak, obca, błąd odczytu). */
+/**
+ * Jedna pozycja tej firmy albo `null` (brak albo obca). Błąd odczytu rzuca
+ * (REC-01): „nie wiem” to nie „nie ma”, więc wołający mówi „nie udało się
+ * wczytać”, a nie „mogła zostać usunięta”.
+ */
 export async function getRecurringInvoice(
   supabase: AnyClient,
   tenantId: string,
@@ -214,7 +218,8 @@ export async function getRecurringInvoice(
     .eq('id', id)
     .eq('tenant_id', tenantId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw new Error(`Nie można odczytać faktury cyklicznej: ${error.message}`);
+  if (!data) return null;
   return toRow(data);
 }
 

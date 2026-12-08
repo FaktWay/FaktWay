@@ -1,5 +1,6 @@
 'use server';
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 
 import { logAudit } from '@/lib/audit/log';
@@ -36,6 +37,7 @@ const RECURRING_COLUMNS =
   'id, tenant_id, template_invoice_id, name, frequency, day_of_month, next_run_date, active, created_by, created_at, updated_at';
 
 const NOT_FOUND = 'Nie znaleziono tej faktury cyklicznej — mogła zostać usunięta. Odśwież stronę.';
+const READ_FAILED = 'Nie udało się wczytać faktury cyklicznej, więc nic się nie zmieniło. Spróbuj ponownie za chwilę.';
 const CHANGED_MEANWHILE = 'Faktura cykliczna zmieniła się w międzyczasie. Odśwież stronę i spróbuj ponownie.';
 const SAVE_FAILED = 'Nie udało się zapisać faktury cyklicznej. Spróbuj ponownie za chwilę.';
 const DB_PENDING = 'Faktury cykliczne czekają jeszcze na aktualizację bazy danych. Spróbuj ponownie później.';
@@ -106,6 +108,23 @@ function isSchemaPending(code: string | undefined): boolean {
 
 function saveError(code: string | undefined): string {
   return isSchemaPending(code) ? DB_PENDING : SAVE_FAILED;
+}
+
+/**
+ * Pozycja do zmiany. Brak albo obca: „nie znaleziono”; błąd odczytu: osobny
+ * komunikat i zgłoszenie w Sentry, bo „nie wiem” to nie „usunięta” (REC-01).
+ */
+async function currentItem(
+  ctx: AuthContext,
+  id: string,
+): Promise<{ ok: true; row: RecurringInvoiceRow } | { ok: false; error: string }> {
+  try {
+    const row = await getRecurringInvoice(ctx.supabase, ctx.tenantId, id);
+    return row ? { ok: true, row } : { ok: false, error: NOT_FOUND };
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'recurring.read' }, extra: { tenantId: ctx.tenantId, recurringInvoiceId: id } });
+    return { ok: false, error: READ_FAILED };
+  }
 }
 
 async function context(): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
@@ -244,8 +263,9 @@ export async function updateRecurringInvoiceAction(
   const { ctx } = auth;
   const values = parsed.data;
 
-  const current = await getRecurringInvoice(ctx.supabase, ctx.tenantId, idOk.data);
-  if (!current) return { success: false, error: NOT_FOUND };
+  const odczyt = await currentItem(ctx, idOk.data);
+  if (!odczyt.ok) return { success: false, error: odczyt.error };
+  const current = odczyt.row;
 
   const templateChanged = values.templateInvoiceId !== current.template_invoice_id;
   if (templateChanged) {
@@ -345,8 +365,9 @@ async function setActive(id: string, active: boolean): Promise<RecurringInvoiceA
   if (!auth.ok) return { success: false, error: auth.error };
   const { ctx } = auth;
 
-  const current = await getRecurringInvoice(ctx.supabase, ctx.tenantId, idOk.data);
-  if (!current) return { success: false, error: NOT_FOUND };
+  const odczyt = await currentItem(ctx, idOk.data);
+  if (!odczyt.ok) return { success: false, error: odczyt.error };
+  const current = odczyt.row;
   if (current.active === active) return { success: true, recurringInvoice: current };
 
   const nextRun = active

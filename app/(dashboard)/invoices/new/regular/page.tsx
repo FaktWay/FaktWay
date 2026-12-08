@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs';
 import Link from 'next/link';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -88,9 +89,23 @@ async function loadSource(
 ): Promise<{ source: Source | null; notice: Notice | null }> {
   const cyklicznaId = param(params, 'cykliczna');
   if (cyklicznaId) {
-    const pozycja = UUID.test(cyklicznaId)
-      ? await getRecurringInvoice(ctx.supabase, ctx.tenantId, cyklicznaId)
-      : null;
+    let pozycja: Awaited<ReturnType<typeof getRecurringInvoice>> = null;
+    if (UUID.test(cyklicznaId)) {
+      try {
+        pozycja = await getRecurringInvoice(ctx.supabase, ctx.tenantId, cyklicznaId);
+      } catch (error) {
+        // REC-01: błąd odczytu to nie „mogła zostać usunięta”.
+        Sentry.captureException(error, { tags: { area: 'recurring.read' }, extra: { tenantId: ctx.tenantId, recurringInvoiceId: cyklicznaId } });
+        return {
+          source: null,
+          notice: {
+            tone: 'error',
+            title: 'Nie udało się wczytać faktury cyklicznej',
+            text: 'Formularz jest pusty, bo nie udało się odczytać faktury cyklicznej. Odśwież stronę za chwilę albo wystaw zwykłą fakturę.',
+          },
+        };
+      }
+    }
     if (!pozycja) {
       return {
         source: null,
