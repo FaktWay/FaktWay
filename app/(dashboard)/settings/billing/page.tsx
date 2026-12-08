@@ -223,7 +223,7 @@ export default async function BillingPage(props: {
         <Banner
           icon={RiAlertLine}
           tone="danger"
-          title="Nie udało się odczytać abonamentu"
+          title="Nie udało się wczytać abonamentu"
           description={SUBSCRIPTION_READ_FAILED}
         />
       ) : subscription ? (

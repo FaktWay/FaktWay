@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   isStripeConfigured: vi.fn(),
   listSubscriptionInvoices: vi.fn(),
   captureException: vi.fn(),
+  adminClient: {} as unknown,
 }));
 
 vi.mock('server-only', () => ({}));
@@ -34,7 +35,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => undefined, set: vi.fn() }),
 }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: mocks.pageContext }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => mocks.adminClient }));
 vi.mock('@/lib/stripe/client', () => ({ isStripeConfigured: mocks.isStripeConfigured }));
 vi.mock('@/lib/stripe/subscription', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/stripe/subscription')>()),
@@ -58,7 +59,9 @@ import BillingPage from '@/app/(dashboard)/settings/billing/page';
 /** Oferta dla firmy bez abonamentu: baner triala i karty planów (lista funkcji planu). */
 const OFERTA_TRIALA = '30 dni za darmo';
 const KARTA_PLANU = 'Faktury sprzedaż + zakupy bez limitu';
-const KOMUNIKAT_BLEDU = 'Nie udało się odczytać abonamentu';
+const KOMUNIKAT_BLEDU = 'Nie udało się wczytać abonamentu';
+/** Lista faktur za abonament nie zależy od odczytu subskrypcji i zostaje przy błędzie. */
+const LISTA_FAKTUR = 'Faktury za abonament';
 
 const ROLE = ['owner', 'admin', 'member', 'accountant'] as const;
 
@@ -92,6 +95,7 @@ beforeEach(() => {
   mocks.isStripeConfigured.mockReturnValue(true);
   mocks.getLatestPaymentFailureReason.mockResolvedValue(null);
   mocks.listSubscriptionInvoices.mockResolvedValue([]);
+  mocks.adminClient = {};
 });
 
 async function stronaHtml(): Promise<string> {
@@ -110,11 +114,37 @@ describe('ABO-01: błąd odczytu abonamentu to nie „brak abonamentu”', () =>
         expect(html).not.toContain(OFERTA_TRIALA);
         expect(html).not.toContain(KARTA_PLANU);
         expect(html).toContain(KOMUNIKAT_BLEDU);
+        expect(html).toContain(LISTA_FAKTUR);
         expect(mocks.captureException).toHaveBeenCalledTimes(1);
         expect(mocks.captureException.mock.calls[0]?.[0]).toBe(blad);
       });
     }
   }
+
+  it('prawdziwy odczyt z błędem bazy (getActiveSubscription rzuca po odpowiedzi PostgREST z błędem): komunikat, bez oferty', async () => {
+    const prawdziwy = await vi.importActual<typeof import('@/lib/stripe/subscription')>('@/lib/stripe/subscription');
+    const zapytania: string[] = [];
+    const odpowiedz = { data: null, error: { message: 'canceling statement due to statement timeout' } };
+    const lancuch: Record<string, unknown> = {};
+    for (const metoda of ['select', 'eq', 'not', 'order', 'limit']) lancuch[metoda] = () => lancuch;
+    lancuch.maybeSingle = async () => odpowiedz;
+    mocks.adminClient = {
+      from: (tabela: string) => {
+        zapytania.push(tabela);
+        return lancuch;
+      },
+    };
+    mocks.getActiveSubscription.mockImplementation((tenantId: string) => prawdziwy.getActiveSubscription(tenantId));
+
+    const html = await stronaHtml();
+
+    expect(zapytania).toEqual(['subscriptions']);
+    expect(html).not.toContain(OFERTA_TRIALA);
+    expect(html).not.toContain(KARTA_PLANU);
+    expect(html).toContain(KOMUNIKAT_BLEDU);
+    expect(mocks.captureException).toHaveBeenCalledTimes(1);
+    expect(String(mocks.captureException.mock.calls[0]?.[0])).toContain('subscription lookup failed');
+  });
 
   it('błąd odczytu nie pyta o przyczynę nieudanej płatności (nie wiemy, czy jest zaległość)', async () => {
     mocks.getActiveSubscription.mockRejectedValue(new Error('subscription lookup failed: boom'));
