@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs';
 import Link from 'next/link';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -80,6 +81,7 @@ interface Source {
  * z `&kolejna=1` (potwierdzenie na ekranie dokumentu), inaczej pusty formularz.
  *
  * Nieznane, obce albo wstrzymane id: pusty formularz z komunikatem, nie 500.
+ * Błąd odczytu faktury cyklicznej: osobny komunikat i zgłoszenie (REC-01).
  * Żaden z tych parametrów niczego nie zapisuje — fakturę wystawia człowiek.
  */
 async function loadSource(
@@ -88,9 +90,26 @@ async function loadSource(
 ): Promise<{ source: Source | null; notice: Notice | null }> {
   const cyklicznaId = param(params, 'cykliczna');
   if (cyklicznaId) {
-    const pozycja = UUID.test(cyklicznaId)
-      ? await getRecurringInvoice(ctx.supabase, ctx.tenantId, cyklicznaId)
-      : null;
+    let pozycja: Awaited<ReturnType<typeof getRecurringInvoice>> = null;
+    if (UUID.test(cyklicznaId)) {
+      try {
+        pozycja = await getRecurringInvoice(ctx.supabase, ctx.tenantId, cyklicznaId);
+      } catch (error) {
+        // REC-01: błąd odczytu to nie „mogła zostać usunięta”.
+        Sentry.captureException(error, { tags: { area: 'recurring.read' }, extra: { tenantId: ctx.tenantId, recurringInvoiceId: cyklicznaId } });
+        return {
+          source: null,
+          notice: {
+            tone: 'error',
+            title: 'Nie udało się wczytać faktury cyklicznej',
+            // Bez rady „wystaw zwykłą fakturę”: pozycja zwykle istnieje, a zwykła
+            // faktura nie zajmuje okresu, więc po powrocie bazy powstałaby druga.
+            text: 'Formularz jest pusty. Odśwież stronę za chwilę, a jeśli to się powtarza, sprawdź pozycję na liście faktur cyklicznych.',
+            link: { href: '/invoices/recurring', label: 'Przejdź do faktur cyklicznych' },
+          },
+        };
+      }
+    }
     if (!pozycja) {
       return {
         source: null,
