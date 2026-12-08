@@ -15,6 +15,7 @@ import { readTenantTaxOffice } from '@/lib/exports/tax-office';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { srodowiskoMf, type SrodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { daneAutoryzujaceSchema } from '@/lib/ksiegowosc/wysylka-jpk/dane-autoryzujace';
 import type { DeklaracjaVat } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
@@ -65,11 +66,15 @@ export function bladPlikuVat(parsed: { error: z.ZodError }) {
   return { success: false as const, error: issue?.message ?? 'Nieprawidłowe dane do pliku.', pole: issue?.path.join('.') };
 }
 
-async function wlaczonyVat(client: SupabaseClient, tenantId: string): Promise<boolean> {
+/**
+ * Stan obszaru `vat`. Błąd odczytu wyłącznika to `'blad'` ze zgłoszeniem
+ * w Sentry, a nie „wyłączony” (KSW-01); wynik porównuje się z `'wlaczony'`.
+ */
+async function stanVat(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
   try {
-    return (await czyKsiegowoscWlaczona(client, tenantId, 'vat')).wlaczony;
-  } catch {
-    return false;
+    return (await czyKsiegowoscWlaczona(client, tenantId, 'vat')).wlaczony ? 'wlaczony' : 'wylaczony';
+  } catch (error) {
+    return bladOdczytuWylacznika(error, tenantId, 'vat');
   }
 }
 
@@ -181,7 +186,8 @@ export async function plikJpkV7m(ctx: KontekstVat, w: z.infer<typeof plikVatSche
 export async function pobierzJpkV7m(ctx: KontekstVat, wejscie: z.input<typeof plikVatSchema>): Promise<WynikPlikuVat> {
   const parsed = plikVatSchema.safeParse(wejscie);
   if (!parsed.success) return bladPlikuVat(parsed);
-  if (!(await wlaczonyVat(ctx.client, ctx.tenantId))) return { success: false, error: VAT_NIEDOSTEPNY };
+  const stan = await stanVat(ctx.client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, VAT_NIEDOSTEPNY) };
 
   const plik = await plikJpkV7m(ctx, parsed.data, srodowiskoMf());
   if (!plik.ok) return { success: false, error: plik.error };

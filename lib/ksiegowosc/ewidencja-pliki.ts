@@ -21,6 +21,7 @@ import { brakiKpirOkresu, sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/k
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku } from '@/lib/ksiegowosc/spis-z-natury';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 
 /**
  * Pliki JPK_EWP(4) i JPK_PKPIR(3) od 1 stycznia (plan księgowości JDG, K3,
@@ -47,16 +48,22 @@ export const EWIDENCJA_NIEDOSTEPNA = 'Ewidencja przychodów nie jest jeszcze dos
 export const KPIR_NIEDOSTEPNA = 'KPiR w module księgowości jest chwilowo niedostępna dla tej firmy.';
 const NIEDOSTEPNE = EWIDENCJA_NIEDOSTEPNA;
 
-export async function wlaczona(client: SupabaseClient, tenantId: string): Promise<boolean> {
+/**
+ * Stan obszaru `ewidencja`. Błąd odczytu wyłącznika to `'blad'` ze zgłoszeniem
+ * w Sentry, a nie „wyłączona” (KSW-01); wynik porównuje się z `'wlaczony'`.
+ */
+export async function stanEwidencji(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
   try {
-    return (await czyKsiegowoscWlaczona(client, tenantId, 'ewidencja')).wlaczony;
-  } catch {
-    return false;
+    return (await czyKsiegowoscWlaczona(client, tenantId, 'ewidencja')).wlaczony ? 'wlaczony' : 'wylaczony';
+  } catch (error) {
+    return bladOdczytuWylacznika(error, tenantId, 'ewidencja');
   }
 }
 
-/** KPiR (K7): obszar `ewidencja` (globalny stop, flaga firmy) i blokada w kodzie obszaru `kpir`. */
-export const kpirWlaczona = async (client: SupabaseClient, tenantId: string) => statusObszaru('kpir').wlaczony && (await wlaczona(client, tenantId));
+/** KPiR (K7): blokada w kodzie obszaru `kpir`, potem obszar `ewidencja` (globalny stop, flaga firmy). */
+export async function stanKpir(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
+  return statusObszaru('kpir').wlaczony ? stanEwidencji(client, tenantId) : 'wylaczony';
+}
 
 export const pobranieSchema = z.object({
   rok: z.number().int().min(2026).max(2100),
@@ -84,7 +91,8 @@ export async function pobierzJpkEwp(ctx: KontekstPliku, wejscie: z.input<typeof 
   const { rok, doMiesiaca, imie, nazwisko, dataUrodzenia } = parsed.data;
 
   const client = ctx.client;
-  if (!(await wlaczona(client, ctx.tenantId))) return { success: false, error: NIEDOSTEPNE };
+  const stan = await stanEwidencji(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
 
   const dzis = todayInWarsaw();
   const od = `${rok}-01-01`;
@@ -161,7 +169,8 @@ export async function pobierzJpkPkpir(ctx: KontekstPliku, wejscie: z.input<typeo
   }
   const { rok, doMiesiaca, imie, nazwisko, dataUrodzenia } = parsed.data;
   const client = ctx.client;
-  if (!(await kpirWlaczona(client, ctx.tenantId))) return { success: false, error: KPIR_NIEDOSTEPNA };
+  const stan = await stanKpir(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, KPIR_NIEDOSTEPNA) };
 
   const dzis = todayInWarsaw();
   const od = `${rok}-01-01`;
