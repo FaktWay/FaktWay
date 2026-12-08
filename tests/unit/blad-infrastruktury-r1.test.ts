@@ -571,4 +571,40 @@ describe.each(UPO_ACTIONS)('UPO %s: awaria to „spróbuj ponownie”, nie „Ni
     tables.tenants = [{ ksef_verified_at: '2026-01-02T00:00:00Z', ksef_verified_environment: 'test' }];
     await expect(action(invoiceId)).resolves.toMatchObject({ success: true });
   });
+
+  // UPO-03 (nocny zespół, 02.12.2026): błąd bazy przy odczycie `upo_receipts` to też
+  // „spróbuj ponownie” z wpisem w logu, a nie „UPO jeszcze nie zostało pobrane”.
+  const zaakceptowanaFaktura = () => {
+    tables.invoices = [{
+      id: invoiceId, tenant_id: org, internal_number: 'FV/1/2026', ksef_status: 'accepted',
+      ksef_number: 'KSEF-FIXTURE-1', ksef_environment: 'test',
+    }];
+    tables.tenants = [{ ksef_verified_at: '2026-01-02T00:00:00Z', ksef_verified_environment: 'test' }];
+  };
+
+  // Każdy błąd PostgREST, który postgrest-js oddaje od razu: limit czasu zapytania,
+  // brak uprawnienia do kolumny (np. po grancie kolumnowym) i tabela poza schematem.
+  it.each([
+    [500, '57014'],
+    [403, '42501'],
+    [404, 'PGRST205'],
+  ])('UPO-03: błąd odczytu UPO (HTTP %i, %s): „spróbuj ponownie”, a nie „UPO jeszcze nie zostało pobrane”', async (status, code) => {
+    zaakceptowanaFaktura();
+    failures.push({
+      path: '/rest/v1/upo_receipts',
+      respond: () => Response.json({ code, message: 'fixture', details: null, hint: null }, { status }),
+    });
+    await expect(action(invoiceId)).resolves.toEqual({
+      success: false, error: 'Nie udało się odczytać UPO. Spróbuj ponownie za chwilę.',
+    });
+    expect(logged('[upo] Odczyt UPO nie powiódł się')).toEqual([{ code }]);
+  });
+
+  it('UPO-03: brak wpisu UPO zostaje „UPO jeszcze nie zostało pobrane”, bez wpisu o awarii', async () => {
+    zaakceptowanaFaktura();
+    const wynik = await action(invoiceId);
+    expect(wynik).toMatchObject({ success: false });
+    expect(wynik.error).toMatch(/^UPO jeszcze nie zostało pobrane\./);
+    expect(logged('[upo] Odczyt UPO nie powiódł się')).toEqual([]);
+  });
 });
