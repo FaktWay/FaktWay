@@ -22,7 +22,8 @@ import {
   zWierszaRozliczenia,
 } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { bladDatyZaplatyRecznej, wejsciaZaplatyRecznej, zaplataRecznaSchema, type ZaplataRecznaWejscie } from '@/lib/ksiegowosc/zaplata-reczna';
-import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 
 /**
  * Zapis „Ten miesiąc” (plan księgowości JDG, K4, D6, K7.2): zatwierdzenie miesiąca,
@@ -53,9 +54,16 @@ const ZMIANA_OD_OTWARCIA =
   'Dane miesiąca zmieniły się od otwarcia, więc nic nie zatwierdziliśmy. Pokazujemy teraz aktualne kwoty do sprawdzenia.';
 const STRONA = '/reports/ten-miesiac';
 
-/** Odmowa wyłącznika obszaru `ten_miesiac` albo `null`; błąd odczytu ma osobne zdanie i zgłoszenie (KSW-01). */
-function odmowaObszaru(client: SupabaseClient, tenantId: string): Promise<string | null> {
-  return odmowaWylacznika(client, tenantId, 'ten_miesiac', NIEDOSTEPNE);
+/**
+ * Stan obszaru `ten_miesiac`. Błąd odczytu wyłącznika to `'blad'` ze zgłoszeniem
+ * w Sentry, a nie „wyłączony” (KSW-01); wynik porównuje się z `'wlaczony'`.
+ */
+async function wlaczony(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
+  try {
+    return (await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac')).wlaczony ? 'wlaczony' : 'wylaczony';
+  } catch (error) {
+    return bladOdczytuWylacznika(error, tenantId, 'ten_miesiac');
+  }
 }
 
 const skrotSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -83,8 +91,8 @@ export async function zatwierdzMiesiac(ctx: RozliczeniaKontekst, wejscie: z.inpu
   if (!miesiacZakonczony(miesiac, todayInWarsaw())) return { success: false, error: PO_KONCU_MIESIACA };
 
   const client = ctx.client;
-  const odmowa = await odmowaObszaru(client, ctx.tenantId);
-  if (odmowa) return { success: false, error: odmowa };
+  const stan = await wlaczony(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
 
   const dane = await czytajTenMiesiac(client, ctx.tenantId, miesiac, { nadwyzkaVat: nadwyzkaVat ?? null });
   if (!dane.ok) return { success: false, error: dane.braki[0] ?? BLAD };
@@ -156,8 +164,8 @@ export async function oznaczZaplacone(ctx: RozliczeniaKontekst, wejscie: z.input
   }
 
   const client = ctx.client;
-  const odmowa = await odmowaObszaru(client, ctx.tenantId);
-  if (odmowa) return { success: false, error: odmowa };
+  const stan = await wlaczony(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
 
   const { data: wiersz, error: bladOdczytu } = await client
     .from('tax_settlements')
@@ -223,8 +231,8 @@ export async function dodajZaplateReczna(ctx: RozliczeniaKontekst, wejscie: Zapl
   if (bladDaty) return { success: false, ...bladDaty };
 
   const client = ctx.client;
-  const odmowa = await odmowaObszaru(client, ctx.tenantId);
-  if (odmowa) return { success: false, error: odmowa };
+  const stan = await wlaczony(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
 
   const okres = `${z.zaMiesiac}-01`;
   const { data: ostatnia, error: bladOdczytu } = await client

@@ -20,8 +20,8 @@ import { generujJpkPkpir, nazwaPlikuJpkPkpir } from '@/lib/ksiegowosc/jpk-pkpir'
 import { brakiKpirOkresu, sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku } from '@/lib/ksiegowosc/spis-z-natury';
-import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
-import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
+import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 
 /**
  * Pliki JPK_EWP(4) i JPK_PKPIR(3) od 1 stycznia (plan księgowości JDG, K3,
@@ -46,19 +46,23 @@ export type WynikPobrania = { success: true; xml: string; nazwa: string } | { su
 
 export const EWIDENCJA_NIEDOSTEPNA = 'Ewidencja przychodów nie jest jeszcze dostępna dla tej firmy.';
 export const KPIR_NIEDOSTEPNA = 'KPiR w module księgowości jest chwilowo niedostępna dla tej firmy.';
+const NIEDOSTEPNE = EWIDENCJA_NIEDOSTEPNA;
 
 /**
- * Odmowa wyłącznika obszaru `ewidencja` albo `null`, gdy działa. Błąd odczytu
- * wyłącznika ma osobne zdanie i zgłoszenie w Sentry, a nie „niedostępna” (KSW-01).
+ * Stan obszaru `ewidencja`. Błąd odczytu wyłącznika to `'blad'` ze zgłoszeniem
+ * w Sentry, a nie „wyłączona” (KSW-01); wynik porównuje się z `'wlaczony'`.
  */
-export function odmowaEwidencji(client: SupabaseClient, tenantId: string): Promise<string | null> {
-  return odmowaWylacznika(client, tenantId, 'ewidencja', EWIDENCJA_NIEDOSTEPNA);
+export async function stanEwidencji(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
+  try {
+    return (await czyKsiegowoscWlaczona(client, tenantId, 'ewidencja')).wlaczony ? 'wlaczony' : 'wylaczony';
+  } catch (error) {
+    return bladOdczytuWylacznika(error, tenantId, 'ewidencja');
+  }
 }
 
-/** KPiR (K7): blokada w kodzie obszaru `kpir`, potem obszar `ewidencja` (globalny stop, flaga firmy); jak `odmowaEwidencji`. */
-export async function odmowaKpir(client: SupabaseClient, tenantId: string): Promise<string | null> {
-  if (!statusObszaru('kpir').wlaczony) return KPIR_NIEDOSTEPNA;
-  return odmowaWylacznika(client, tenantId, 'ewidencja', KPIR_NIEDOSTEPNA);
+/** KPiR (K7): blokada w kodzie obszaru `kpir`, potem obszar `ewidencja` (globalny stop, flaga firmy). */
+export async function stanKpir(client: SupabaseClient, tenantId: string): Promise<StanWylacznika> {
+  return statusObszaru('kpir').wlaczony ? stanEwidencji(client, tenantId) : 'wylaczony';
 }
 
 export const pobranieSchema = z.object({
@@ -87,8 +91,8 @@ export async function pobierzJpkEwp(ctx: KontekstPliku, wejscie: z.input<typeof 
   const { rok, doMiesiaca, imie, nazwisko, dataUrodzenia } = parsed.data;
 
   const client = ctx.client;
-  const odmowa = await odmowaEwidencji(client, ctx.tenantId);
-  if (odmowa) return { success: false, error: odmowa };
+  const stan = await stanEwidencji(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
 
   const dzis = todayInWarsaw();
   const od = `${rok}-01-01`;
@@ -165,8 +169,8 @@ export async function pobierzJpkPkpir(ctx: KontekstPliku, wejscie: z.input<typeo
   }
   const { rok, doMiesiaca, imie, nazwisko, dataUrodzenia } = parsed.data;
   const client = ctx.client;
-  const odmowa = await odmowaKpir(client, ctx.tenantId);
-  if (odmowa) return { success: false, error: odmowa };
+  const stan = await stanKpir(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, KPIR_NIEDOSTEPNA) };
 
   const dzis = todayInWarsaw();
   const od = `${rok}-01-01`;
