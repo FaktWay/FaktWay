@@ -81,6 +81,7 @@ interface Source {
  * z `&kolejna=1` (potwierdzenie na ekranie dokumentu), inaczej pusty formularz.
  *
  * Nieznane, obce albo wstrzymane id: pusty formularz z komunikatem, nie 500.
+ * Błąd odczytu faktury cyklicznej: osobny komunikat i zgłoszenie (REC-01).
  * Żaden z tych parametrów niczego nie zapisuje — fakturę wystawia człowiek.
  */
 async function loadSource(
@@ -101,7 +102,10 @@ async function loadSource(
           notice: {
             tone: 'error',
             title: 'Nie udało się wczytać faktury cyklicznej',
-            text: 'Formularz jest pusty, bo nie udało się odczytać faktury cyklicznej. Odśwież stronę za chwilę albo wystaw zwykłą fakturę.',
+            // Bez rady „wystaw zwykłą fakturę”: pozycja zwykle istnieje, a zwykła
+            // faktura nie zajmuje okresu, więc po powrocie bazy powstałaby druga.
+            text: 'Formularz jest pusty. Odśwież stronę za chwilę, a jeśli to się powtarza, sprawdź pozycję na liście faktur cyklicznych.',
+            link: { href: '/invoices/recurring', label: 'Przejdź do faktur cyklicznych' },
           },
         };
       }

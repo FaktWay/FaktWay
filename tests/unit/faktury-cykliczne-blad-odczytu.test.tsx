@@ -162,6 +162,9 @@ describe('REC-01: „Wystaw teraz” (/invoices/new/regular?cykliczna=<id>) przy
     expect(html).toContain('Nie udało się wczytać faktury cyklicznej');
     expect(html).not.toContain('Nie znaleziono faktury cyklicznej');
     expect(html).not.toContain('Mogła zostać usunięta');
+    // Wyjście: lista faktur cyklicznych, bez rady „wystaw zwykłą fakturę” (druga faktura za okres po powrocie bazy).
+    expect(html).toContain('href="/invoices/recurring"');
+    expect(html).not.toContain('wystaw zwykłą fakturę');
     expect(mocks.formProps.at(-1)).not.toHaveProperty('recurringInvoiceId');
     expect(mocks.prefillFromInvoice).not.toHaveBeenCalled();
     expect(mocks.captureException).toHaveBeenCalledTimes(1);

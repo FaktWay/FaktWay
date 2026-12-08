@@ -218,7 +218,7 @@ export async function getRecurringInvoice(
     .eq('id', id)
     .eq('tenant_id', tenantId)
     .maybeSingle();
-  if (error) throw new Error(`Nie można odczytać faktury cyklicznej: ${error.message}`);
+  if (error) throw new Error(`Nie można odczytać faktury cyklicznej: ${error.message}`, { cause: error });
   if (!data) return null;
   return toRow(data);
 }
