@@ -66,7 +66,7 @@ async function kontekst(role: UserRole[]): Promise<AuthContext | string> {
  * Stan obszaru. Błąd odczytu wyłącznika to `'blad'` ze zgłoszeniem w Sentry,
  * a nie „wyłączony” (KSW-01); wynik porównuje się z `'wlaczony'`.
  */
-async function wlaczony(client: SupabaseClient, tenantId: string, obszar: ObszarModulu): Promise<StanWylacznika> {
+async function stanObszaru(client: SupabaseClient, tenantId: string, obszar: ObszarModulu): Promise<StanWylacznika> {
   try {
     return (await czyKsiegowoscWlaczona(client, tenantId, obszar)).wlaczony ? 'wlaczony' : 'wylaczony';
   } catch (error) {
@@ -87,11 +87,11 @@ export async function wyslijJpkV7mAction(wejscie: z.input<typeof wysylkaSchema>)
   const parsed = wysylkaSchema.safeParse(wejscie);
   if (!parsed.success) return bladPlikuVat(parsed);
   const client = ctx.supabase as unknown as SupabaseClient;
-  const stan = await wlaczony(client, ctx.tenantId, 'vat');
+  const stan = await stanObszaru(client, ctx.tenantId, 'vat');
   if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, VAT_NIEDOSTEPNY) };
   const srodowisko = srodowiskoMf();
   if (!srodowisko) return { success: false, error: WYSYLKA_NIEDOSTEPNA };
-  const stanWysylki = await wlaczony(client, ctx.tenantId, 'wysylka_jpk');
+  const stanWysylki = await stanObszaru(client, ctx.tenantId, 'wysylka_jpk');
   if (stanWysylki !== 'wlaczony') return { success: false, error: odmowaWylacznika(stanWysylki, WYSYLKA_NIEDOSTEPNA) };
 
   try {
@@ -163,7 +163,7 @@ export async function sprawdzStatusJpkAction(wejscie: { id: string }): Promise<W
   const id = z.string().uuid().safeParse(wejscie.id);
   if (!id.success) return { success: false, error: 'Nie ma takiej wysyłki.' };
   const client = ctx.supabase as unknown as SupabaseClient;
-  const stan = await wlaczony(client, ctx.tenantId, 'vat');
+  const stan = await stanObszaru(client, ctx.tenantId, 'vat');
   if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, VAT_NIEDOSTEPNY) };
 
   const w = await czytajWysylke(client, ctx.tenantId, id.data);
@@ -221,7 +221,7 @@ export async function pobierzUpoJpkAction(wejscie: { id: string }): Promise<Wyni
   const id = z.string().uuid().safeParse(wejscie.id);
   if (!id.success) return { success: false, error: 'Nie ma takiej wysyłki.' };
   const client = ctx.supabase as unknown as SupabaseClient;
-  const stan = await wlaczony(client, ctx.tenantId, 'vat');
+  const stan = await stanObszaru(client, ctx.tenantId, 'vat');
   if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, VAT_NIEDOSTEPNY) };
   const w = await czytajWysylke(client, ctx.tenantId, id.data);
   if (!w?.upoSciezka || !w.numerReferencyjny) return { success: false, error: 'Ta wysyłka nie ma UPO.' };

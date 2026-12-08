@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -205,6 +208,7 @@ describe('KSW-01: błąd odczytu wyłącznika Księgowości to nie „niedostęp
       expect(wynik.error).not.toMatch(/dostępn/);
       expect(wynik.error).toMatch(/^Nie udało się sprawdzić/);
       expect(mocks.captureException).toHaveBeenCalledTimes(1);
+      expect(mocks.captureException.mock.calls[0]?.[1]).toMatchObject({ tags: { area: 'ksiegowosc.wylacznik' }, extra: { tenantId: TENANT } });
       expect(zapytania).toEqual(['tenant_feature_flags']);
     });
 
@@ -229,4 +233,23 @@ describe('KSW-01: błąd odczytu wyłącznika Księgowości to nie „niedostęp
       expect(zapytania).toEqual(['tenant_feature_flags']);
     });
   }
+});
+
+/**
+ * Pomocnicy zwracają stan z trzech (napis), nie boolean: `if (!(await pomocnik(…)))`
+ * skompilowałoby się, a przepuściło każdy stan. Pilnujemy źródła pięciu plików.
+ */
+describe('KSW-01: pomocnicy wyłącznika nie są używani jak boolean', () => {
+  const PLIKI = [
+    'lib/ksiegowosc/ten-miesiac-zapis.ts',
+    'lib/ksiegowosc/ewidencja-pliki.ts',
+    'lib/ksiegowosc/ewidencja-zapis.ts',
+    'lib/ksiegowosc/vat-plik.ts',
+    'app/actions/ksiegowosc-vat.ts',
+  ];
+  it.each(PLIKI)('%s: każde wywołanie pomocnika porównuje stan z „wlaczony”, bez `!(await …)`', (plik) => {
+    const zrodlo = readFileSync(join(process.cwd(), plik), 'utf8');
+    expect(zrodlo).not.toMatch(/!\(await (wlaczony|wlaczona|kpirWlaczona|wlaczonyVat|stanEwidencji|stanKpir|stanVat|stanObszaru)\(/);
+    expect(zrodlo).toMatch(/!== 'wlaczony'/);
+  });
 });
