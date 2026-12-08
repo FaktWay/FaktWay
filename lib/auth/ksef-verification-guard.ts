@@ -14,6 +14,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { isUuid } from '@/lib/supabase/active-org';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { KsefVerificationReadError } from './ksef-verification-read-error';
+
+export { KsefVerificationReadError };
 
 export class KsefNotVerifiedError extends Error {
   constructor(message = 'KSeF_NOT_VERIFIED') {
@@ -32,7 +35,8 @@ export interface KsefVerificationStatus {
 
 /**
  * Sprawdź, czy organizacja ma aktywną weryfikację KSeF.
- * Rzuca {@link KsefNotVerifiedError}, jeśli nie ma.
+ * Rzuca {@link KsefNotVerifiedError}, jeśli nie ma, a
+ * {@link KsefVerificationReadError}, gdy nie da się tego odczytać.
  *
  * Wywołuj PRZED m.in.:
  * - wysłaniem faktury do KSeF,
@@ -58,8 +62,9 @@ export async function requireKsefVerification(
     .eq('id', tenantId)
     .maybeSingle();
 
+  if (error) throw new KsefVerificationReadError(error.code ?? null);
   const env = configuredKsefEnvironment();
-  if (error || !tenant?.ksef_verified_at || !env ||
+  if (!tenant?.ksef_verified_at || !env ||
       tenant.ksef_verified_environment !== env) {
     throw new KsefNotVerifiedError();
   }
@@ -120,8 +125,9 @@ export async function requireKsefVerificationForBackgroundJob(
     .eq('id', tenantId)
     .maybeSingle();
 
+  if (error) throw new KsefVerificationReadError(error.code ?? null);
   const env = configuredKsefEnvironment();
-  if (error || !tenant?.ksef_verified_at || !env ||
+  if (!tenant?.ksef_verified_at || !env ||
       tenant.ksef_verified_environment !== env) {
     throw new KsefNotVerifiedError();
   }
