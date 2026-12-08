@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import * as Sentry from '@sentry/nextjs';
 import {
   RiAlertLine,
   RiCheckboxCircleLine,
@@ -66,6 +67,29 @@ interface SearchParams {
 
 const fmtDate = formatSettingsDate;
 
+/**
+ * Odczyt abonamentu, w którym błąd to „nie wiem”, a nie „firma nie ma
+ * abonamentu” (ABO-01, lista kontrolna, pytanie 11). Dawniej
+ * `.catch(() => null)` dawał przy błędzie bazy ofertę triala i karty planów
+ * firmie z opłaconym albo zaległym abonamentem, a informacja o nieudanej
+ * płatności znikała bez słowa. Błąd idzie do Sentry, klient widzi komunikat.
+ */
+type SubscriptionRead =
+  | { ok: true; subscription: ActiveSubscription | null }
+  | { ok: false };
+
+async function readSubscription(tenantId: string): Promise<SubscriptionRead> {
+  try {
+    return { ok: true, subscription: await getActiveSubscription(tenantId) };
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'billing.subscription-read' }, extra: { tenantId } });
+    return { ok: false };
+  }
+}
+
+const SUBSCRIPTION_READ_FAILED =
+  'Nie wiemy teraz, czy firma ma abonament, więc nie pokazujemy planu ani oferty. Odśwież stronę za chwilę, a jeśli to nie pomoże, napisz do pomocy FaktWay.';
+
 function fmtPlan(plan: ActiveSubscription['plan']): string {
   return plan === 'monthly' ? `${subscriptionPlanName(plan)} (${PRICE_PER_MONTH})` : subscriptionPlanName(plan);
 }
@@ -113,9 +137,10 @@ export default async function BillingPage(props: {
   const ctx = await getPageContext();
 
   const stripeConfigured = isStripeConfigured();
-  const subscription = stripeConfigured
-    ? await getActiveSubscription(ctx.tenantId).catch(() => null)
-    : null;
+  const subscriptionRead: SubscriptionRead = stripeConfigured
+    ? await readSubscription(ctx.tenantId)
+    : { ok: true, subscription: null };
+  const subscription = subscriptionRead.ok ? subscriptionRead.subscription : null;
   // Przyczyna tylko do podpowiedzi: jej brak daje tekst ogólny, nie błąd strony.
   const paymentFailureReason =
     subscription?.status === 'past_due' || subscription?.status === 'unpaid'
@@ -193,7 +218,15 @@ export default async function BillingPage(props: {
       ) : null}
 
       {/* Active subscription view */}
-      {subscription ? (
+      {!subscriptionRead.ok ? (
+        // Błąd odczytu: bez oferty triala i kart planów, bo firma może już płacić (ABO-01).
+        <Banner
+          icon={RiAlertLine}
+          tone="danger"
+          title="Nie udało się odczytać abonamentu"
+          description={SUBSCRIPTION_READ_FAILED}
+        />
+      ) : subscription ? (
         <ActiveSubscriptionSection
           subscription={subscription}
           canManage={canManage}
