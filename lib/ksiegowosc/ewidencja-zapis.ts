@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { logAudit } from '@/lib/audit/log';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, kpirWlaczona, wlaczona, type KontekstPliku } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { odmowaEwidencji, odmowaKpir, type KontekstPliku } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
 import {
@@ -42,7 +42,6 @@ import {
 export type KontekstZapisu = KontekstPliku;
 export type WynikWpisu = { success: true } | { success: false; error: string; pole?: string };
 
-const NIEDOSTEPNE = EWIDENCJA_NIEDOSTEPNA;
 export const BLAD_ZAPISU = 'Nie udało się zapisać wpisu i nic się nie zmieniło. Można spróbować jeszcze raz.';
 export const BLAD_USUNIECIA = 'Nie udało się usunąć wpisu i nic się nie zmieniło. Można spróbować jeszcze raz.';
 const PROFIL_TEKST = 'Ustawienia są w Księgowości, w zakładce „Ustawienia podatkowe”.';
@@ -59,7 +58,8 @@ export async function dodajWpisReczny(ctx: KontekstZapisu, wejscie: WpisWejscie)
   }
 
   const client = ctx.client;
-  if (!(await wlaczona(client, ctx.tenantId))) return { success: false, error: NIEDOSTEPNE };
+  const odmowa = await odmowaEwidencji(client, ctx.tenantId);
+  if (odmowa) return { success: false, error: odmowa };
 
   let wersje;
   try {
@@ -109,7 +109,8 @@ export async function usunWpisReczny(ctx: KontekstZapisu, id: string): Promise<W
   if (!z.string().uuid().safeParse(id).success) return { success: false, error: BLAD_USUNIECIA };
 
   const client = ctx.client;
-  if (!(await wlaczona(client, ctx.tenantId))) return { success: false, error: NIEDOSTEPNE };
+  const odmowa = await odmowaEwidencji(client, ctx.tenantId);
+  if (odmowa) return { success: false, error: odmowa };
 
   const { data, error } = await client
     .from('ledger_manual_entries')
@@ -145,7 +146,8 @@ export async function dodajWpisKpir(ctx: KontekstZapisu, wejscie: WpisKpirWejsci
     return { success: false, error: 'Data zdarzenia nie może być późniejsza niż dziś.', pole: 'dataPrzychodu' };
   }
   const client = ctx.client;
-  if (!(await kpirWlaczona(client, ctx.tenantId))) return { success: false, error: KPIR_NIEDOSTEPNA };
+  const odmowa = await odmowaKpir(client, ctx.tenantId);
+  if (odmowa) return { success: false, error: odmowa };
 
   let wersje;
   try {
@@ -186,7 +188,8 @@ export async function dodajSpis(ctx: KontekstZapisu, wejscie: SpisWejscie): Prom
   const spis = parsed.data;
   if (spis.data > todayInWarsaw()) return { success: false, error: 'Data spisu nie może być późniejsza niż dziś.', pole: 'data' };
   const client = ctx.client;
-  if (!(await kpirWlaczona(client, ctx.tenantId))) return { success: false, error: KPIR_NIEDOSTEPNA };
+  const odmowa = await odmowaKpir(client, ctx.tenantId);
+  if (odmowa) return { success: false, error: odmowa };
 
   const { data, error } = await client
     .from('ledger_inventory_counts')
@@ -213,7 +216,8 @@ export async function dodajSpis(ctx: KontekstZapisu, wejscie: SpisWejscie): Prom
 export async function usunSpis(ctx: KontekstZapisu, id: string): Promise<WynikWpisu> {
   if (!z.string().uuid().safeParse(id).success) return { success: false, error: BLAD_USUNIECIA };
   const client = ctx.client;
-  if (!(await kpirWlaczona(client, ctx.tenantId))) return { success: false, error: KPIR_NIEDOSTEPNA };
+  const odmowa = await odmowaKpir(client, ctx.tenantId);
+  if (odmowa) return { success: false, error: odmowa };
 
   const { data, error } = await client.from('ledger_inventory_counts').delete().eq('id', id).eq('tenant_id', ctx.tenantId).select(KOLUMNY_SPISU);
   if (error) return { success: false, error: BLAD_USUNIECIA };

@@ -14,7 +14,7 @@ import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTenantTaxOffice } from '@/lib/exports/tax-office';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
-import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { srodowiskoMf, type SrodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { daneAutoryzujaceSchema } from '@/lib/ksiegowosc/wysylka-jpk/dane-autoryzujace';
 import type { DeklaracjaVat } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
@@ -63,14 +63,6 @@ export const plikVatSchema = z.object({
 export function bladPlikuVat(parsed: { error: z.ZodError }) {
   const issue = parsed.error.issues[0];
   return { success: false as const, error: issue?.message ?? 'Nieprawidłowe dane do pliku.', pole: issue?.path.join('.') };
-}
-
-async function wlaczonyVat(client: SupabaseClient, tenantId: string): Promise<boolean> {
-  try {
-    return (await czyKsiegowoscWlaczona(client, tenantId, 'vat')).wlaczony;
-  } catch {
-    return false;
-  }
 }
 
 export type PlikVat =
@@ -181,7 +173,9 @@ export async function plikJpkV7m(ctx: KontekstVat, w: z.infer<typeof plikVatSche
 export async function pobierzJpkV7m(ctx: KontekstVat, wejscie: z.input<typeof plikVatSchema>): Promise<WynikPlikuVat> {
   const parsed = plikVatSchema.safeParse(wejscie);
   if (!parsed.success) return bladPlikuVat(parsed);
-  if (!(await wlaczonyVat(ctx.client, ctx.tenantId))) return { success: false, error: VAT_NIEDOSTEPNY };
+  // KSW-01: błąd odczytu wyłącznika ma osobne zdanie i zgłoszenie, a nie „niedostępny”.
+  const odmowa = await odmowaWylacznika(ctx.client, ctx.tenantId, 'vat', VAT_NIEDOSTEPNY);
+  if (odmowa) return { success: false, error: odmowa };
 
   const plik = await plikJpkV7m(ctx, parsed.data, srodowiskoMf());
   if (!plik.ok) return { success: false, error: plik.error };
