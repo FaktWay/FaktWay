@@ -1,5 +1,6 @@
 'use server';
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 
 import type { createClient } from '@/lib/supabase/server';
@@ -223,7 +224,7 @@ export async function prefillFromLastInvoiceAction(): Promise<PrefillFromLastInv
     return null;
   }
 
-  const { data: ostatnia } = await supabase
+  const { data: ostatnia, error } = await supabase
     .from('invoices')
     .select('id, fa3_data')
     .eq('tenant_id', tenantId)
@@ -233,19 +234,49 @@ export async function prefillFromLastInvoiceAction(): Promise<PrefillFromLastInv
     .limit(1)
     .maybeSingle();
 
+  // REC-03: podpowiedź to tylko skrót, więc przy błędzie odczytu znika jak
+  // dotąd, ale ze zgłoszeniem w Sentry. Strona czeka na nią w `Promise.all`
+  // bez `.catch`, więc ta funkcja nie rzuca; inny wyjątek też idzie do Sentry.
+  if (error) {
+    zglosBladPodkladu(error, null, 'invoices');
+    return null;
+  }
   if (!ostatnia) return null;
-  const core = await prefillCore(supabase, ostatnia);
+  let core: PrefillFromLastInvoice | null;
+  try {
+    core = await prefillCore(supabase, ostatnia);
+  } catch (blad) {
+    if (!(blad instanceof BladOdczytuPodkladu)) Sentry.captureException(blad, { tags: { area: 'invoices.prefill' } });
+    return null;
+  }
   // N6: baner niczego nie mówi o cenach, więc nie podsuwa podkładu z pustymi
   // cenami (faktura w cenach brutto); taki podkład daje tylko „Duplikuj”
   // i „Wystaw teraz”, z komunikatem nad formularzem.
   return core?.priceNotice ? null : core;
 }
 
+/** Błąd odczytu faktury-wzoru albo jej pozycji, już zgłoszony w Sentry (REC-03). */
+class BladOdczytuPodkladu extends Error {}
+
+/**
+ * Błąd odczytu faktury-wzoru albo jej pozycji (REC-03): zgłoszenie dla
+ * operatora i wyjątek do rzucenia. Wcześniej taki błąd po cichu dawał `null`,
+ * czyli „nie ma takiej faktury” (błąd odczytu pozycji przez pustą listę
+ * pozycji), a „Duplikuj” mówił „nie znaleziono, mogła zostać usunięta”.
+ */
+function zglosBladPodkladu(error: { code?: string; message?: string }, invoiceId: string | null, tabela: string): Error {
+  // postgrest-js przy błędzie sieci daje pusty `code`, stąd `||`, nie `??`.
+  const blad = new BladOdczytuPodkladu(`Nie udało się wczytać faktury-wzoru (${tabela}, ${error.code || 'bez kodu'})`);
+  Sentry.captureException(blad, { tags: { area: 'invoices.prefill' }, extra: { invoiceId, tabela, code: error.code || null } });
+  return blad;
+}
+
 /**
  * Wspólny rdzeń podkładu (ostatnia faktura i wskazana faktura): nabywca,
  * pozycje i sposób zapłaty z faktury `row` tej firmy. Bez numeru i bez dat —
  * zasady w opisie `prefillFromLastInvoiceAction`. `null`, gdy faktura nie ma
- * nabywcy albo czytelnych pozycji.
+ * nabywcy albo czytelnych pozycji. Błąd odczytu pozycji rzuca (ze zgłoszeniem
+ * w Sentry): „nie wiem” to nie pusta lista pozycji (REC-03).
  */
 async function prefillCore(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -257,11 +288,12 @@ async function prefillCore(
   const buyer = faktura.buyer;
   if (!buyer?.name) return null;
 
-  const { data: pozycje } = await supabase
+  const { data: pozycje, error: bladPozycji } = await supabase
     .from('invoice_line_items')
     .select('ordinal, name, unit, quantity, unit_price_net, vat_rate')
     .eq('invoice_id', row.id)
     .order('ordinal', { ascending: true });
+  if (bladPozycji) throw zglosBladPodkladu(bladPozycji, row.id, 'invoice_line_items');
 
   // Krok 2.6, część 2b: PKWiU i GTU pozycji są w dokumencie faktury (`fa3_data`),
   // nie w `invoice_line_items`; tylko poprawne kody wracają do formularza.
@@ -428,7 +460,11 @@ type ConsumerIdType = (typeof CONSUMER_ID_TYPES)[number];
  *
  * Odczyt klientem sesji (RLS) i z `eq('tenant_id')`; faktura obca, kosztowa
  * albo nieistniejąca daje `null` — strona pokazuje wtedy pusty formularz
- * z komunikatem.
+ * z komunikatem. Błąd odczytu faktury albo jej pozycji rzuca, ze zgłoszeniem
+ * w Sentry (REC-03): strona mówi wtedy „nie udało się wczytać”, a nie „nie
+ * znaleziono”. Wyjątek z sesji albo z odczytu firmy (`getTenantContext`) daje
+ * dalej `null` (REC-04, osobne ustalenie: odróżnienie braku dostępu od błędu
+ * odczytu to zmiana w strażniku sesji).
  */
 export async function prefillFromInvoiceAction(invoiceId: string): Promise<PrefillFromInvoice | null> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(invoiceId)) return null;
@@ -443,7 +479,7 @@ export async function prefillFromInvoiceAction(invoiceId: string): Promise<Prefi
     return null;
   }
 
-  const { data: wzor } = await supabase
+  const { data: wzor, error } = await supabase
     .from('invoices')
     .select(
       'id, fa3_data, internal_number, issue_date, payment_due_date, days_to_payment, is_b2c, buyer_id_type, buyer_pesel, buyer_id_number',
@@ -452,6 +488,8 @@ export async function prefillFromInvoiceAction(invoiceId: string): Promise<Prefi
     .eq('tenant_id', tenantId)
     .eq('direction', 'outgoing')
     .maybeSingle();
+  // REC-03: błąd odczytu faktury rzuca (wołający mówi „nie udało się wczytać”), a jej brak daje `null`.
+  if (error) throw zglosBladPodkladu(error, invoiceId, 'invoices');
   if (!wzor) return null;
 
   const core = await prefillCore(supabase, wzor);
