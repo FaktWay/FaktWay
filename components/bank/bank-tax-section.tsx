@@ -37,8 +37,9 @@ import { formatPaymentMoney } from '@/lib/invoices/invoice-payments';
 
 /**
  * „Zapłaty do ZUS i urzędu skarbowego” na ekranie „Bank” (plan kompletnej
- * aplikacji, krok 3.2, część 2). Widać ją tylko przy włączonym module
- * księgowości dla firmy. Przelew do ZUS albo na mikrorachunek dostaje
+ * aplikacji, krok 3.2, część 2). Widać ją przy włączonym module księgowości
+ * dla firmy, a przy błędzie odczytu (także wyłącznika, KSW-02) z komunikatem
+ * błędu. Przelew do ZUS albo na mikrorachunek dostaje
  * propozycję rozliczenia z „Ten miesiąc”; zapłata zapisuje się dopiero po
  * „Potwierdź” albo wyborze z listy, a „Cofnij” oddaje rozliczeniom stan.
  * Dane i propozycje liczy serwer (`lib/import/bank/podatki-dane.ts`), zapisy
