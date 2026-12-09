@@ -113,6 +113,9 @@ const ZRODLA_BLEDU = [
 /** Zdanie o wyłączonym module (`TAX_UNAVAILABLE`): przy błędzie odczytu nie wolno go pokazać. */
 const WYLACZONY = 'nie jest dostępne';
 
+/** Zgłoszenie dla operatora: wyjątek wyłącznika z tagiem obszaru i firmą, bez danych osobowych. */
+const ZGLOSZENIE = [expect.any(Error), { tags: { area: 'bank.zaplaty-podatkow' }, extra: { tenantId: TENANT, obszar: 'ten_miesiac' } }] as const;
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -135,7 +138,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
       expect(ops).toHaveLength(1);
       expect(ops[0]).not.toHaveProperty('tax_kind');
       expect(result).toMatchObject({ success: true, inserted: 1, taxUnavailable: true });
-      expect(m.captureException).toHaveBeenCalledWith(expect.any(Error), expect.anything());
+      expect(m.captureException).toHaveBeenCalledWith(...ZGLOSZENIE);
     });
 
     it('potwierdzenie zapłaty: odmowa bez RPC, ze zdaniem o błędzie odczytu zamiast „nie jest dostępne”, zgłoszenie w Sentry', async () => {
@@ -149,7 +152,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
       expect(error).not.toContain(WYLACZONY);
       expect(error).toContain('Nie udało się sprawdzić');
       expect(error).toContain('nic się nie zmieniło');
-      expect(m.captureException).toHaveBeenCalledWith(expect.any(Error), expect.anything());
+      expect(m.captureException).toHaveBeenCalledWith(...ZGLOSZENIE);
     });
 
     it('cofnięcie zapłaty: odmowa bez RPC, ze zdaniem o błędzie odczytu zamiast „nie jest dostępne”, zgłoszenie w Sentry', async () => {
@@ -163,7 +166,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
       expect(error).not.toContain(WYLACZONY);
       expect(error).toContain('Nie udało się sprawdzić');
       expect(error).toContain('nic się nie zmieniło');
-      expect(m.captureException).toHaveBeenCalledWith(expect.any(Error), expect.anything());
+      expect(m.captureException).toHaveBeenCalledWith(...ZGLOSZENIE);
     });
 
     it('ekran „Bank”: sekcja nie znika, tylko pokazuje komunikat błędu (bez odczytu przelewów), zgłoszenie w Sentry', async () => {
@@ -174,7 +177,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
       expect(dane).not.toBeNull();
       expect(dane).toEqual({ ok: false, error: expect.stringContaining('Nie udało się wczytać przelewów') });
       expect(m.rpc).not.toHaveBeenCalled();
-      expect(m.captureException).toHaveBeenCalledWith(expect.any(Error), expect.anything());
+      expect(m.captureException).toHaveBeenCalledWith(...ZGLOSZENIE);
     });
   });
 
