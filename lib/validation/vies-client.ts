@@ -130,6 +130,22 @@ export async function checkVatInVies(
     const data: unknown = await response.json();
     const parsed = parseViesBody(data);
 
+    // RP-VIES-01: odpowiedź nierozstrzygnięta to „nie wiemy”, nie „nieaktywny”.
+    if (parsed.kind === 'unavailable') {
+      return {
+        success: false,
+        error: 'VIES nie rozstrzygnął numeru (państwo nabywcy nie odpowiada albo limit zapytań)',
+        errorCode: 'SERVICE_DOWN',
+      };
+    }
+    if (parsed.kind === 'malformed') {
+      return {
+        success: false,
+        error: 'VIES zwrócił odpowiedź, której nie da się odczytać',
+        errorCode: 'API_ERROR',
+      };
+    }
+
     return {
       success: true,
       countryCode: country,
@@ -189,18 +205,26 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function parseViesBody(data: unknown): {
-  isValid: boolean;
-  legalName?: string;
-  registeredAddress?: string;
-  requestDate: string;
-} {
-  if (!isRecord(data)) {
-    return { isValid: false, requestDate: new Date().toISOString() };
+/** Wartości `userError` oznaczające rozstrzygniętą odpowiedź (reszta to awaria). */
+const ROZSTRZYGNIETE_USER_ERROR = new Set(['VALID', 'INVALID']);
+
+type ParsedVies =
+  | { kind: 'ok'; isValid: boolean; legalName?: string; registeredAddress?: string; requestDate: string }
+  | { kind: 'unavailable' }
+  | { kind: 'malformed' };
+
+function parseViesBody(data: unknown): ParsedVies {
+  if (!isRecord(data) || typeof data.isValid !== 'boolean') {
+    return { kind: 'malformed' };
+  }
+  const userError = optionalString(data.userError);
+  if (userError !== undefined && !ROZSTRZYGNIETE_USER_ERROR.has(userError.toUpperCase())) {
+    return { kind: 'unavailable' };
   }
 
   return {
-    isValid: data.isValid === true,
+    kind: 'ok',
+    isValid: data.isValid,
     legalName: optionalString(data.name),
     registeredAddress: optionalString(data.address),
     requestDate:

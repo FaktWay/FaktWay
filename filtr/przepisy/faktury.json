@@ -712,6 +712,50 @@
       "zrodlo_planu": "plan zero zgubionych faktur, karta C2, W8",
       "stan": "dziala",
       "uwagi": "Szczegóły faktury w aplikacji i strona faktury dla nabywcy pokazują NIP sprzedawcy bez prefiksu (poza zakresem W8, który obejmuje PDF, plik FA(3) i JPK_FA)."
+    },
+    {
+      "id": "RP-VIES-01",
+      "regula": "Odpowiedź VIES, której nie da się rozstrzygnąć (serwis albo państwo nabywcy nie odpowiada, ciało nieczytelne), to „brak odpowiedzi”, nigdy „numer nieaktywny” ani „potwierdzony”, i nie jest zapisywana w pamięci podręcznej. Formularz faktury pokazuje stan potwierdzony, nieaktywny albo brak odpowiedzi z instrukcją dla klienta; funkcja jest za wyłącznikiem viesFormEnabled (domyślnie wyłączony) i niczego nie blokuje ani nie zapisuje.",
+      "podstawa": [
+        {
+          "akt": "ustawa o podatku od towarów i usług",
+          "przepis": "art. 42 ust. 1 pkt 3 (stawka 0 % dla WDT wymaga numeru VAT UE nabywcy podanego w ustalonym terminie i potwierdzenia, z pamięci, do potwierdzenia przez księgową)"
+        }
+      ],
+      "obowiazuje": {
+        "od": "2026-01-01",
+        "do": null
+      },
+      "obszary": [
+        "kontrahent"
+      ],
+      "kod": [
+        "lib/validation/vies-formularz.ts#ocenaViesDlaFormularza",
+        "lib/validation/vies-client.ts#checkVatInVies"
+      ],
+      "testy": [
+        "tests/unit/vies-fail-closed.test.ts > ciało bez pola isValid to błąd API, nie „nieaktywny”",
+        "tests/unit/vies-formularz.test.ts > brak odpowiedzi VIES (unavailable) to „brak-odpowiedzi”",
+        "tests/unit/vies-formularz.test.ts > przy wyłączniku odmawia i nie pyta VIES"
+      ],
+      "parametry": [],
+      "niezmienniki": [],
+      "pewnosc": "niska",
+      "wzorzec": null,
+      "interpretacja": "D (decyzja agenta zamiast księgowej, do potwierdzenia przed włączeniem u klientów): przy niepewnej odpowiedzi odmowa z instrukcją (fail-closed), bez blokady wystawienia faktury. Komunikat „nieaktywny” mówi wprost, że bez aktywnego numeru nie stosuje się stawki 0 % WDT; to stwierdzenie z pamięci. Blokadę stawki WDT dokłada osobny krok.",
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Potwierdzić, że stawka 0 % dla WDT wymaga aktywnego numeru VAT UE nabywcy w VIES w dniu wystawienia faktury i jak dokumentować brak odpowiedzi VIES.",
+        "przypadki": []
+      },
+      "sprawdzil": {
+        "ksiegowa": null,
+        "prawnik": null
+      },
+      "odczyt": "2026-11-29",
+      "zrodlo_planu": "plan kompletnej aplikacji, krok 2.3 (VIES w formularzu)",
+      "stan": "dziala",
+      "uwagi": "Poprawka klienta VIES działa od razu dla wszystkich firm (nocna re-walidacja, walidacja zbiorcza), poza wyłącznikiem."
     }
   ]
 }

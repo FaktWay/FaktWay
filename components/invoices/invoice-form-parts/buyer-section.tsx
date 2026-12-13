@@ -1,8 +1,10 @@
-import type { ChangeEvent } from 'react';
+import { useState, useTransition, type ChangeEvent } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { AlertCircle } from 'lucide-react';
 
+import { sprawdzViesNabywcyAction } from '@/app/actions/validation';
 import { DocumentSection } from '@/components/invoices/finora/invoice-document';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -17,6 +19,7 @@ import { addressCountryForKodUE, parseVatUe } from '@/lib/invoices/vat-ue';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { cn } from '@/lib/utils';
 import type { CachedValidationResult } from '@/lib/validation/cache';
+import type { OcenaVies } from '@/lib/validation/vies-formularz';
 
 import { BuyerLookup } from '../buyer-lookup';
 import { buildVatUeHint } from './calculations';
@@ -47,6 +50,7 @@ export function BuyerSection({
   buyerVatStatus,
   setBuyerVatStatus,
   wyslanoRaz,
+  viesCheckAvailable = false,
 }: {
   form: UseFormReturn<InvoiceFormValues>;
   buyerKind: BuyerKind;
@@ -58,8 +62,31 @@ export function BuyerSection({
   setBuyerVatStatus: (status: CachedValidationResult | null) => void;
   /** Po pierwszej próbie zapisu (`formState.isSubmitted`) — zmiany sprawdzają formularz od nowa. */
   wyslanoRaz: boolean;
+  /** Wyłącznik `viesFormEnabled` (odczyt na serwerze strony): przycisk „Sprawdź w VIES”. */
+  viesCheckAvailable?: boolean;
 }) {
   const vatUeHint = buildVatUeHint(buyerVatUeWatch);
+  // Wynik dotyczy numeru, o który pytaliśmy: po zmianie numeru znika (nie wisi przy innym).
+  const [viesWynik, setViesWynik] = useState<
+    { numer: string; ocena: OcenaVies } | { numer: string; blad: string } | null
+  >(null);
+  const [viesTrwa, startVies] = useTransition();
+  const viesNumer = parseVatUe(buyerVatUeWatch)?.normalized ?? null;
+  const viesPokaz = viesWynik && viesWynik.numer === viesNumer ? viesWynik : null;
+  const sprawdzVies = () => {
+    if (!viesNumer) return;
+    const numer = viesNumer;
+    startVies(async () => {
+      try {
+        const r = await sprawdzViesNabywcyAction(numer);
+        setViesWynik(
+          r.success ? { numer, ocena: r.ocena } : { numer, blad: r.error },
+        );
+      } catch {
+        setViesWynik({ numer, blad: 'Nie udało się sprawdzić numeru w VIES. Spróbuj ponownie za chwilę.' });
+      }
+    });
+  };
 
   const handleBuyerSelected = (data: {
     nip: string;
@@ -221,6 +248,35 @@ export function BuyerSection({
                 {vatUeHint.text}
               </p>
             )}
+            {viesCheckAvailable ? (
+              <div className="mt-2 space-y-1.5" data-testid="vies-sprawdzenie">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!viesNumer || viesNumer.startsWith('PL') || viesTrwa}
+                  onClick={sprawdzVies}
+                >
+                  {viesTrwa ? 'Sprawdzam w VIES…' : 'Sprawdź w VIES'}
+                </Button>
+                {viesPokaz ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className={cn(
+                      'text-xs',
+                      'ocena' in viesPokaz && viesPokaz.ocena.stan === 'potwierdzony'
+                        ? 'text-foreground'
+                        : 'text-amber-700 dark:text-amber-400',
+                    )}
+                  >
+                    {'ocena' in viesPokaz
+                      ? `${viesPokaz.ocena.komunikat}${viesPokaz.ocena.zCache ? ' (wynik z ostatnich 24 godzin)' : ''}`
+                      : viesPokaz.blad}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           <div>
             <Label htmlFor="buyer-country" className={labelClass}>

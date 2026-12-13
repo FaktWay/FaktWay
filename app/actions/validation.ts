@@ -16,6 +16,16 @@ import {
 import { checkBankAccountInWhitelist } from '@/lib/validation/whitelist-client';
 import { contractorValidationPatch } from '@/lib/validation/contractor-update';
 import { extractCountryFromVatNumber } from '@/lib/validation/vies-client';
+import { parseVatUeInput } from '@/lib/invoices/vat-ue';
+import {
+  OCENA_VIES_BRAK_ODPOWIEDZI,
+  ocenaViesDlaFormularza,
+  type OcenaVies,
+} from '@/lib/validation/vies-formularz';
+import {
+  czyViesFormularzaWlaczony,
+  VIES_FORMULARZA_WYLACZONE,
+} from '@/lib/validation/vies-wylacznik';
 
 /**
  * Zalogowany członek aktywnej firmy po drugim kroku MFA (gdy go ma).
@@ -64,6 +74,49 @@ export async function validateNipLiveAction(
       success: false,
       error: e instanceof Error ? e.message : 'Błąd walidacji',
     };
+  }
+}
+
+// ============================================================================
+// VIES w formularzu faktury (krok 2.3, PR3a)
+// ============================================================================
+
+/**
+ * Sprawdzenie numeru VAT-UE nabywcy z innego państwa UE w VIES. Za wyłącznikiem
+ * `viesFormEnabled`. Fail-closed: brak odpowiedzi VIES (także wyjątek) to stan
+ * „brak-odpowiedzi”, nigdy „potwierdzony”. Nic nie zapisuje (ani kontrahenta,
+ * ani faktury), więc ponowienie jest bezpieczne.
+ */
+export async function sprawdzViesNabywcyAction(
+  vatUe: string,
+): Promise<{ success: true; ocena: OcenaVies } | { success: false; error: string }> {
+  const auth = await authorize();
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  try {
+    if (!(await czyViesFormularzaWlaczony())) {
+      return { success: false, error: VIES_FORMULARZA_WYLACZONE };
+    }
+  } catch {
+    return {
+      success: false,
+      error: 'Nie udało się sprawdzić, czy sprawdzanie w VIES jest dostępne. Spróbuj ponownie za chwilę.',
+    };
+  }
+
+  const parsed = parseVatUeInput(vatUe);
+  if (!parsed) {
+    return { success: false, error: 'Niepoprawny numer VAT-UE: dwuliterowy prefiks kraju UE i numer w formacie tego kraju.' };
+  }
+  if (parsed.kodUE === 'PL') {
+    return { success: false, error: 'To polski numer. Dla firmy z Polski wybierz „Firma z Polski (NIP)”: status sprawdzamy w wykazie podatników VAT.' };
+  }
+
+  try {
+    const result = await validateNipCached(parsed.numer, parsed.kodUE);
+    return { success: true, ocena: ocenaViesDlaFormularza(result) };
+  } catch {
+    return { success: true, ocena: OCENA_VIES_BRAK_ODPOWIEDZI };
   }
 }
 
