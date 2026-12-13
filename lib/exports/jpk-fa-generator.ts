@@ -339,7 +339,11 @@ export class JpkFaReceiptInvoiceNotSupportedError extends JpkDocumentNotSupporte
   }
 }
 
-function unsupportedRate(inv: JpkInvoice, rate: string): JpkDocumentNotSupportedError {
+/** Stawki wystawiane od kroku 2.3 (`wdt`, `ex`) nazywamy kodem FA(3), jak w imporcie: „0 WDT”, „0 EX”. */
+const ISSUED_FA3_RATE_NAME: Readonly<Record<string, string>> = { wdt: '0 WDT', ex: '0 EX' };
+
+function unsupportedRate(inv: JpkInvoice, rawRate: string): JpkDocumentNotSupportedError {
+  const rate = ISSUED_FA3_RATE_NAME[rawRate.toLowerCase()] ?? rawRate;
   const label = importedVatRateLabel(rate);
   return new JpkDocumentNotSupportedError(
     inv.invoiceNumber,

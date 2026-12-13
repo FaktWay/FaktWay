@@ -32,7 +32,7 @@ import type { ImportLineAmounts } from '@/lib/import/fa3-line-amounts';
 import { parseFa3Xml, type ParsedInvoice, type ParsedParty } from '@/lib/import/fa3-parser';
 import { importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import { exemptionMismatch } from '@/lib/xml/fa3-annotations';
-import { FA3_P12_BY_VAT_RATE } from '@/lib/xml/fa3-p12';
+import { FA3_P12_BY_VAT_RATE, VAT_RATES } from '@/lib/xml/fa3-p12';
 
 import {
   ORIGINAL_GATE_PROBLEMS,
@@ -72,8 +72,14 @@ const PREVIEW_NAME_MAX = 120;
 /** NIP nabywcy: dokładnie tyle cyfr (reguła 7 `buyer-id`, `buyerIdentityFromParsed`). */
 const BUYER_NIP_DIGITS = 10;
 
-/** Wartości `P_12`, które pisze generator FaktWay (`VAT_RATE_MAP`) — reguła 11 `rates`. */
-const GENERATOR_P12: ReadonlySet<string> = new Set(Object.values(FA3_P12_BY_VAT_RATE));
+/**
+ * Wartości `P_12`, które pisze generator FaktWay (`VAT_RATE_MAP`) i które zapis oryginału odtwarza
+ * — reguła 11 `rates`. „0 WDT” i „0 EX” (krok 2.3, tylko wystawianie) zostają poza zbiorem:
+ * kopia faktury z importu z tą stawką wymaga decyzji operatora, jak dotąd.
+ */
+const GENERATOR_P12: ReadonlySet<string> = new Set(
+  VAT_RATES.map((rate) => FA3_P12_BY_VAT_RATE[rate]),
+);
 
 const present = (value: string | undefined): boolean => value !== undefined && value.trim() !== '';
 const digitsOf = (value: string | undefined): string => (value ?? '').replace(/\D/g, '');

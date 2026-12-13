@@ -81,6 +81,9 @@ const FULL_VAT_RATE_MAP: Record<VatRate, VatRateMapping> = {
   np: { netElement: 'P_13_8', p12Value: 'np I' },
   // AUD-70: usługi z art. 100 ust. 1 pkt 4 (nabywca z UE rozlicza VAT).
   np_ii: { netElement: 'P_13_9', p12Value: 'np II' },
+  // Krok 2.3: dostawa wewnątrzwspólnotowa (0 WDT) i eksport towarów (0 EX), bez VAT.
+  wdt: { netElement: 'P_13_6_2', p12Value: '0 WDT' },
+  ex: { netElement: 'P_13_6_3', p12Value: '0 EX' },
 };
 
 const P_13_ORDER: readonly string[] = [
