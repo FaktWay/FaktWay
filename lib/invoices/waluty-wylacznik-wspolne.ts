@@ -44,3 +44,18 @@ export function tekstOdmowyWaluty(etap: EtapOdmowyWaluty, powod: 'wylaczone' | '
     ? `Nie udało się sprawdzić, czy faktura w walucie obcej jest dostępna w FaktWay, ${CO_SIE_STALO[etap]}. Spróbuj ponownie za chwilę.`
     : `Faktura w walucie obcej nie jest jeszcze dostępna w FaktWay, ${CO_SIE_STALO[etap]}. ${WYJSCIE[etap]}`;
 }
+
+/**
+ * Korekta faktury w walucie obcej (krok 2.1, decyzja agenta G29, do potwierdzenia
+ * przez księgową). Kursy korekty (`KursWalutyZK`, `KursWalutyZW`) i różnice kursowe
+ * czekają na księgową, a korekta wpisywałaby kwoty w walucie jako złote, więc
+ * FaktWay jej nie przygotowuje (fail-closed). Wyjście: korekta poza FaktWay.
+ */
+export function korektaWWalucieOdmowa(numer: string | null, waluta: string): string {
+  const label = numer?.trim() ? `Faktura ${numer.trim()}` : 'Ta faktura';
+  return (
+    `${label} jest wystawiona w walucie obcej (${waluta}), a FaktWay nie przygotowuje jeszcze korekt takich faktur, ` +
+    'bo kurs korekty i różnice kursowe czekają na potwierdzenie księgowej. ' +
+    'Korektę wystaw poza FaktWay, na przykład w bezpłatnej Aplikacji Podatnika KSeF, a przyjętą fakturę korygującą zaimportuj z KSeF.'
+  );
+}
