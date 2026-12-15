@@ -92,6 +92,10 @@ let host: HTMLDivElement | null = null;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // `clearAllMocks` nie czyści kolejki `mock*Once`: przerwany test nie może jej zostawić następnemu.
+  mocks.getContext.mockReset();
+  mocks.saveDraft.mockReset();
+  mocks.saveAndSend.mockReset();
   // React zapisuje błąd złapany przez granicę w konsoli; tu liczy się tylko, co widzi klient.
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
