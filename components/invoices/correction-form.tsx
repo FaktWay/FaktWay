@@ -66,7 +66,23 @@ import {
   getCorrectionParentContextAction,
   saveCorrectionDraftAction,
   saveAndSendCorrectionAction,
+  type CorrectionActionResult,
 } from '@/components/invoices/correction-actions';
+
+/*
+ * KOR-07: akcje same zamieniają błędy serwera na `{ success: false, error }`, więc wyjątek
+ * w przeglądarce to brak połączenia, nowa wersja aplikacji po wdrożeniu albo awaria serwera.
+ * Komunikat zamiast cichej listy i zamiast granicy błędu, która zabrałaby wpisane dane.
+ * Ponowny zapis jest bezpieczny: klucz żądania numeru (`numberRequestKey`) zwraca numer
+ * korekty, która już się zapisała, zamiast zapisać drugą.
+ */
+function contextThrowMessage(label: string): string {
+  return `Nie udało się wczytać faktury ${label}: brak połączenia z FaktWay. Wybierz ją jeszcze raz, a gdy błąd się powtarza, odśwież stronę.`;
+}
+const SAVE_THROW_MESSAGE =
+  'Nie udało się połączyć z FaktWay, więc nie wiemy, czy szkic korekty się zapisał. Wpisane dane są nadal w formularzu: zapisz jeszcze raz (jeśli szkic już jest, zobaczysz jego numer). Gdy błąd się powtarza, odśwież stronę.';
+const SEND_THROW_MESSAGE =
+  'Nie udało się połączyć z FaktWay, więc nie wiemy, czy korekta się zapisała i trafiła do wysyłki. Wpisane dane są nadal w formularzu: wyślij jeszcze raz (jeśli korekta już jest, zobaczysz jej numer). Gdy błąd się powtarza, odśwież stronę.';
 
 type CorrectionFormIn = z.input<typeof correctionInvoiceSchema>;
 type CorrectionFormParsed = CorrectionInvoiceSchemaIn;
@@ -385,6 +401,15 @@ export function CorrectionInvoiceForm({
         setSelectedParent(parent);
         setStep('fill-correction');
         return true;
+      } catch {
+        // KOR-07: wyjątek akcji (brak połączenia, nowa wersja aplikacji): komunikat jak przy odmowie.
+        if (gen !== loadGenerationRef.current) return false;
+        const message = contextThrowMessage(parent.internal_number ?? parent.id.slice(0, 8));
+        setContextError(message);
+        toast.error(message);
+        setStep('select-parent');
+        setSelectedParent(null);
+        return false;
       } finally {
         if (gen === loadGenerationRef.current) setContextLoading(false);
       }
@@ -731,7 +756,13 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
         );
         return;
       }
-      const result = await saveCorrectionDraftAction(parsed.data, tenantId);
+      let result: CorrectionActionResult;
+      try {
+        result = await saveCorrectionDraftAction(parsed.data, tenantId);
+      } catch {
+        toast.error(SAVE_THROW_MESSAGE);
+        return;
+      }
       if (result.success) {
         toast.success('Zapisano szkic');
         router.push(`/invoices/${result.invoiceId}`);
@@ -750,7 +781,13 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
           return
         }
         startSending(async () => {
-          const result = await saveAndSendCorrectionAction(data, tenantId);
+          let result: CorrectionActionResult;
+          try {
+            result = await saveAndSendCorrectionAction(data, tenantId);
+          } catch {
+            toast.error(SEND_THROW_MESSAGE);
+            return;
+          }
           if (result.success) {
             toast.success('Korekta wysłana do kolejki KSeF');
             router.push(`/invoices/${result.invoiceId}`);
