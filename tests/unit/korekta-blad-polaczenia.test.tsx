@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * KOR-07 (nocny zespół, 15.12.2026): formularz korekty nie łapał wyjątku z akcji
  * serwera. Akcje same zamieniają błędy serwera na `{ success: false, error }`,
- * więc wyjątek po stronie przeglądarki to brak połączenia, nowa wersja aplikacji
- * po wdrożeniu albo awaria serwera. Wtedy:
+ * więc wyjątek po stronie przeglądarki to brak połączenia, awaria serwera albo nowa
+ * wersja aplikacji po wdrożeniu (serwer nie zna akcji ze starej karty). Wtedy:
  * - wczytanie faktury pierwotnej (adres `?parentId=` albo „Wybierz” na liście)
  *   kończyło się cichą listą: znikało „Ładowanie…”, a komunikatu nie było;
  * - „Zapisz szkic” i „Wystaw korektę i wyślij” rzucały w przejściu Reacta, więc
@@ -15,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * Formularz zwykłej faktury (`invoice-form.tsx`) ma tu `try/catch`.
  *
  * Niezmiennik: wyjątek z każdej akcji formularza korekty kończy się komunikatem
- * dla klienta, a wpisane dane zostają na ekranie.
+ * dla klienta (przy nowej wersji aplikacji: że nic się nie zapisało i trzeba
+ * odświeżyć stronę), zgłoszeniem w Sentry, a wpisane dane zostają na ekranie;
+ * ponowny zapis idzie z tym samym kluczem żądania numeru.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -25,10 +27,17 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  capture: vi.fn(),
 }));
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, refresh: vi.fn() }) }));
+// `unstable_isUnrecognizedActionError` prawdziwy: rozpoznaje akcję nieznaną serwerowi po nowym wdrożeniu.
+vi.mock('next/navigation', async () => ({
+  useRouter: () => ({ push: mocks.push, refresh: vi.fn() }),
+  unstable_isUnrecognizedActionError: (await import('next/dist/client/components/unrecognized-action-error'))
+    .unstable_isUnrecognizedActionError,
+}));
 vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
+vi.mock('@sentry/nextjs', () => ({ captureException: mocks.capture }));
 vi.mock('@/components/invoices/correction-actions', () => ({
   getCorrectionParentContextAction: mocks.getContext,
   saveCorrectionDraftAction: mocks.saveDraft,
@@ -40,6 +49,7 @@ vi.mock('@/lib/xml/invoice-calculator', async (importOriginal) => ({
   validateNipChecksum: () => true,
 }));
 
+import { UnrecognizedActionError } from 'next/dist/client/components/unrecognized-action-error';
 import { CorrectionInvoiceForm, type CorrectionParentInvoiceRow } from '@/components/invoices/correction-form';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,7 +74,7 @@ const context = {
 /** Tak rzuca akcja serwera przy zerwanym połączeniu (fetch w przeglądarce). */
 const brakPolaczenia = () => new TypeError('Failed to fetch');
 /** Tak rzuca akcja serwera ze starej karty po wdrożeniu nowej wersji. */
-const nowaWersja = () => new Error('Server Action "7f3a" was not found on the server.');
+const nowaWersja = () => new UnrecognizedActionError('Server Action "7f3a" was not found on the server.');
 
 /** Granica błędu jak `error.tsx` strony: gdy się pokaże, formularz z danymi zniknął. */
 class Granica extends Component<{ children: ReactNode }, { blad: Error | null }> {
@@ -152,17 +162,36 @@ function ostatniToast(): string {
   return String(wywolania.at(-1)![0]);
 }
 
+/** Zgłoszenie do Sentry z obszarem formularza korekty i rodzajem akcji. */
+function zgloszono(akcja: 'context' | 'save' | 'send') {
+  expect(mocks.capture).toHaveBeenCalledWith(
+    expect.any(Error),
+    expect.objectContaining({ tags: expect.objectContaining({ obszar: 'korekta-formularz', akcja }) }),
+  );
+}
+
+const WCZYTANIE = [
+  { przypadek: 'brak połączenia', blad: brakPolaczenia, tekst: 'Nie udało się wczytać faktury FV 7/11/2026, bo FaktWay nie odpowiedział' },
+  { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja, tekst: 'FaktWay ma nową wersję, a ta karta jest starsza, więc faktury FV 7/11/2026 nie wczytaliśmy' },
+];
+const ZAPIS = [
+  { przypadek: 'brak połączenia', blad: brakPolaczenia, tekst: 'nie wiemy, czy szkic korekty się zapisał' },
+  { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja, tekst: 'FaktWay ma nową wersję, a ta karta jest starsza, więc szkic korekty się nie zapisał' },
+];
+const WYSYLKA = [
+  { przypadek: 'brak połączenia', blad: brakPolaczenia, tekst: 'nie wiemy, czy korekta się zapisała i trafiła do wysyłki' },
+  { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja, tekst: 'FaktWay ma nową wersję, a ta karta jest starsza, więc korekta się nie zapisała i nie trafiła do wysyłki' },
+];
+
 describe('KOR-07: wyjątek z akcji serwera w formularzu korekty', () => {
-  it.each([
-    { przypadek: 'brak połączenia', blad: brakPolaczenia },
-    { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja },
-  ])('wczytanie faktury z adresu (?parentId), $przypadek: komunikat z numerem faktury, nie cicha lista', async ({ blad }) => {
+  it.each(WCZYTANIE)('wczytanie faktury z adresu (?parentId), $przypadek: komunikat z numerem faktury, nie cicha lista', async ({ blad, tekst }) => {
     mocks.getContext.mockRejectedValue(blad());
     const el = await render(PARENT_ID);
 
     expect(el.textContent).not.toContain('Granica błędu strony');
-    expect(el.textContent).toContain('Nie udało się wczytać faktury FV 7/11/2026');
-    expect(ostatniToast()).toContain('Nie udało się wczytać faktury FV 7/11/2026');
+    expect(el.textContent).toContain(tekst);
+    expect(ostatniToast()).toContain(tekst);
+    zgloszono('context');
     // Lista zostaje, więc fakturę da się wybrać jeszcze raz.
     expect(przycisk(el, 'Wybierz')).toBeDefined();
   });
@@ -173,18 +202,34 @@ describe('KOR-07: wyjątek z akcji serwera w formularzu korekty', () => {
 
     await act(async () => przycisk(el, 'Wybierz')!.click());
     await act(async () => {});
-    expect(el.textContent).toContain('Nie udało się wczytać faktury FV 7/11/2026');
-    expect(ostatniToast()).toContain('Nie udało się wczytać faktury FV 7/11/2026');
+    expect(el.textContent).toContain(WCZYTANIE[0]!.tekst);
+    expect(ostatniToast()).toContain(WCZYTANIE[0]!.tekst);
 
     await act(async () => przycisk(el, 'Wybierz')!.click());
     await act(async () => {});
     expect(el.textContent).toContain('Korekta faktury FV 7/11/2026');
   });
 
-  it.each([
-    { przypadek: 'brak połączenia', blad: brakPolaczenia },
-    { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja },
-  ])('„Zapisz szkic”, $przypadek: komunikat, a wpisane dane zostają w formularzu', async ({ blad }) => {
+  it('spóźniony wyjątek pierwszego wyboru po nowszym wyborze: bez komunikatu, formularz zostaje', async () => {
+    const el = await render();
+    let odrzuc: (e: unknown) => void = () => {};
+    mocks.getContext
+      .mockImplementationOnce(() => new Promise((_, reject) => { odrzuc = reject; }))
+      .mockResolvedValueOnce(context);
+
+    await act(async () => przycisk(el, 'Wybierz')!.click());
+    await act(async () => przycisk(el, 'Wybierz')!.click());
+    await act(async () => {});
+    expect(el.textContent).toContain('Korekta faktury FV 7/11/2026');
+
+    await act(async () => odrzuc(brakPolaczenia()));
+    await act(async () => {});
+    expect(el.textContent).toContain('Korekta faktury FV 7/11/2026');
+    expect(el.textContent).not.toContain('Nie udało się wczytać');
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it.each(ZAPIS)('„Zapisz szkic”, $przypadek: komunikat, a wpisane dane zostają w formularzu', async ({ blad, tekst }) => {
     mocks.getContext.mockResolvedValue(context);
     mocks.saveDraft.mockRejectedValue(blad());
     const el = await render(PARENT_ID);
@@ -196,16 +241,15 @@ describe('KOR-07: wyjątek z akcji serwera w formularzu korekty', () => {
     expect(mocks.saveDraft).toHaveBeenCalledTimes(1);
     expect(el.textContent).not.toContain('Granica błędu strony');
     expect(przyczyna(el)?.value).toBe('Zmiana ceny po reklamacji');
-    const komunikat = ostatniToast();
-    expect(komunikat).toContain('nie wiemy, czy szkic korekty się zapisał');
-    expect(komunikat).not.toMatch(/Failed to fetch|Server Action/);
+    expect(ostatniToast()).toContain(tekst);
+    // Komunikat zostaje przy przyciskach (toast znika), bez technicznego tekstu.
+    expect(el.textContent).toContain(tekst);
+    expect(ostatniToast()).not.toMatch(/Failed to fetch|Server Action/);
+    zgloszono('save');
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { przypadek: 'brak połączenia', blad: brakPolaczenia },
-    { przypadek: 'nowa wersja aplikacji po wdrożeniu', blad: nowaWersja },
-  ])('„Wystaw korektę i wyślij”, $przypadek: komunikat, a wpisane dane zostają w formularzu', async ({ blad }) => {
+  it.each(WYSYLKA)('„Wystaw korektę i wyślij”, $przypadek: komunikat, a wpisane dane zostają w formularzu', async ({ blad, tekst }) => {
     mocks.getContext.mockResolvedValue(context);
     mocks.saveAndSend.mockRejectedValue(blad());
     const el = await render(PARENT_ID);
@@ -217,13 +261,36 @@ describe('KOR-07: wyjątek z akcji serwera w formularzu korekty', () => {
     expect(mocks.saveAndSend).toHaveBeenCalledTimes(1);
     expect(el.textContent).not.toContain('Granica błędu strony');
     expect(przyczyna(el)?.value).toBe('Zmiana ceny po reklamacji');
-    const komunikat = ostatniToast();
-    expect(komunikat).toContain('nie wiemy, czy korekta się zapisała');
-    expect(komunikat).not.toMatch(/Failed to fetch|Server Action/);
+    expect(ostatniToast()).toContain(tekst);
+    expect(el.textContent).toContain(tekst);
+    expect(ostatniToast()).not.toMatch(/Failed to fetch|Server Action/);
+    zgloszono('send');
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
-  it('odpowiedź akcji bez wyjątku działa jak dotąd: szkic zapisany, przejście do korekty', async () => {
+  it('po wyjątku przycisk znów działa, a ponowny zapis idzie z tym samym kluczem żądania numeru', async () => {
+    mocks.getContext.mockResolvedValue(context);
+    mocks.saveDraft.mockRejectedValueOnce(brakPolaczenia()).mockResolvedValueOnce({ success: true, invoiceId: 'kor-1' });
+    const el = await render(PARENT_ID);
+    await wypelnij(el);
+
+    await act(async () => przycisk(el, 'Zapisz szkic')!.click());
+    await act(async () => {});
+    const ponownie = przycisk(el, 'Zapisz szkic');
+    expect(ponownie).toBeDefined();
+    expect(ponownie!.disabled).toBe(false);
+
+    await act(async () => ponownie!.click());
+    await act(async () => {});
+
+    expect(mocks.saveDraft).toHaveBeenCalledTimes(2);
+    const klucz = (n: number) => (mocks.saveDraft.mock.calls[n]![0] as { numberRequestKey?: string }).numberRequestKey;
+    expect(klucz(0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(klucz(1)).toBe(klucz(0));
+    expect(mocks.push).toHaveBeenCalledWith('/invoices/kor-1');
+  });
+
+  it('odpowiedź akcji bez wyjątku działa jak dotąd: szkic zapisany, przejście do korekty, bez zgłoszenia', async () => {
     mocks.getContext.mockResolvedValue(context);
     mocks.saveDraft.mockResolvedValue({ success: true, invoiceId: 'kor-1' });
     const el = await render(PARENT_ID);
@@ -234,5 +301,6 @@ describe('KOR-07: wyjątek z akcji serwera w formularzu korekty', () => {
 
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Zapisano szkic');
     expect(mocks.push).toHaveBeenCalledWith('/invoices/kor-1');
+    expect(mocks.capture).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { unstable_isUnrecognizedActionError, useRouter } from 'next/navigation';
+import * as Sentry from '@sentry/nextjs';
 import {
   ArrowLeft,
   AlertCircle,
@@ -61,6 +62,7 @@ import { CORRECTION_TYPE_LABELS } from '@/types/invoice-types';
 import type { CorrectionInvoiceData, InvoiceLine, ZeroVatAmountChangeRate } from '@/types/invoice-types';
 import type { InvoiceNumbering } from '@/lib/numeracja/model';
 import { hasSeriesChoice, numberingDefaults, SeriesSelect, useSeriesNumber } from './numeracja/series-select-row';
+import { ERROR_TOAST_MS } from './invoice-form-parts/form-error-summary';
 
 import {
   getCorrectionParentContextAction,
@@ -71,18 +73,34 @@ import {
 
 /*
  * KOR-07: akcje same zamieniają błędy serwera na `{ success: false, error }`, więc wyjątek
- * w przeglądarce to brak połączenia, nowa wersja aplikacji po wdrożeniu albo awaria serwera.
- * Komunikat zamiast cichej listy i zamiast granicy błędu, która zabrałaby wpisane dane.
- * Ponowny zapis jest bezpieczny: klucz żądania numeru (`numberRequestKey`) zwraca numer
- * korekty, która już się zapisała, zamiast zapisać drugą.
+ * w przeglądarce to brak połączenia, awaria serwera albo nowa wersja aplikacji po wdrożeniu
+ * (serwer nie zna akcji ze starej karty, więc nic nie zapisał). Komunikat zamiast cichej listy
+ * i zamiast granicy błędu, która zabrałaby wpisane dane; wyjątek idzie do Sentry jak z granicy.
+ * Ponowny zapis nie da drugiej korekty: korekta w toku blokuje następną (K4, z numerem
+ * i statusem), a ten sam klucz żądania numeru (`numberRequestKey`) zwraca numer już zapisanej.
  */
-function contextThrowMessage(label: string): string {
-  return `Nie udało się wczytać faktury ${label}: brak połączenia z FaktWay. Wybierz ją jeszcze raz, a gdy błąd się powtarza, odśwież stronę.`;
+const REFRESH_LOSES_DATA = 'Odświeżenie strony wyczyści formularz, więc wpisane dane trzeba będzie wpisać jeszcze raz.';
+
+function actionThrowMessage(error: unknown, kind: 'context' | 'save' | 'send', label?: string): string {
+  if (unstable_isUnrecognizedActionError(error)) {
+    const what =
+      kind === 'context' ? `faktury ${label ?? ''} nie wczytaliśmy`
+      : kind === 'save' ? 'szkic korekty się nie zapisał'
+      : 'korekta się nie zapisała i nie trafiła do wysyłki';
+    return `FaktWay ma nową wersję, a ta karta jest starsza, więc ${what}. Odśwież stronę. ${kind === 'context' ? '' : REFRESH_LOSES_DATA}`.trim();
+  }
+  if (kind === 'context') {
+    return `Nie udało się wczytać faktury ${label ?? ''}, bo FaktWay nie odpowiedział. Wybierz ją jeszcze raz, a gdy błąd się powtarza, odśwież stronę.`;
+  }
+  const what = kind === 'save'
+    ? 'nie wiemy, czy szkic korekty się zapisał. Wpisane dane są nadal w formularzu: zapisz jeszcze raz (jeśli szkic już jest, zobaczysz jego numer).'
+    : 'nie wiemy, czy korekta się zapisała i trafiła do wysyłki. Wpisane dane są nadal w formularzu: wyślij jeszcze raz (jeśli korekta już jest, zobaczysz jej numer).';
+  return `FaktWay nie odpowiedział, więc ${what} Gdy błąd się powtarza, odśwież stronę. ${REFRESH_LOSES_DATA}`;
 }
-const SAVE_THROW_MESSAGE =
-  'Nie udało się połączyć z FaktWay, więc nie wiemy, czy szkic korekty się zapisał. Wpisane dane są nadal w formularzu: zapisz jeszcze raz (jeśli szkic już jest, zobaczysz jego numer). Gdy błąd się powtarza, odśwież stronę.';
-const SEND_THROW_MESSAGE =
-  'Nie udało się połączyć z FaktWay, więc nie wiemy, czy korekta się zapisała i trafiła do wysyłki. Wpisane dane są nadal w formularzu: wyślij jeszcze raz (jeśli korekta już jest, zobaczysz jej numer). Gdy błąd się powtarza, odśwież stronę.';
+
+function reportActionThrow(error: unknown, kind: 'context' | 'save' | 'send'): void {
+  Sentry.captureException(error, { tags: { obszar: 'korekta-formularz', akcja: kind } });
+}
 
 type CorrectionFormIn = z.input<typeof correctionInvoiceSchema>;
 type CorrectionFormParsed = CorrectionInvoiceSchemaIn;
@@ -386,7 +404,20 @@ export function CorrectionInvoiceForm({
       setContextError(null);
       setDefaults(null);
       try {
-        const res = await getCorrectionParentContextAction(parent.id);
+        let res: Awaited<ReturnType<typeof getCorrectionParentContextAction>>;
+        try {
+          res = await getCorrectionParentContextAction(parent.id);
+        } catch (error) {
+          // KOR-07: wyjątek akcji (brak połączenia, awaria, nowa wersja aplikacji): komunikat jak przy odmowie.
+          if (gen !== loadGenerationRef.current) return false;
+          reportActionThrow(error, 'context');
+          const message = actionThrowMessage(error, 'context', parent.internal_number ?? parent.id.slice(0, 8));
+          setContextError(message);
+          toast.error(message, { duration: ERROR_TOAST_MS });
+          setStep('select-parent');
+          setSelectedParent(null);
+          return false;
+        }
         if (gen !== loadGenerationRef.current) return false;
         if (!res.success) {
           setContextError(res.error);
@@ -401,15 +432,6 @@ export function CorrectionInvoiceForm({
         setSelectedParent(parent);
         setStep('fill-correction');
         return true;
-      } catch {
-        // KOR-07: wyjątek akcji (brak połączenia, nowa wersja aplikacji): komunikat jak przy odmowie.
-        if (gen !== loadGenerationRef.current) return false;
-        const message = contextThrowMessage(parent.internal_number ?? parent.id.slice(0, 8));
-        setContextError(message);
-        toast.error(message);
-        setStep('select-parent');
-        setSelectedParent(null);
-        return false;
       } finally {
         if (gen === loadGenerationRef.current) setContextLoading(false);
       }
@@ -747,6 +769,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
 
   const handleSaveDraft = () => {
     startSaving(async () => {
+      form.clearErrors('root');
       await form.trigger();
       const raw = form.getValues();
       const parsed = correctionInvoiceSchema.safeParse(raw);
@@ -759,8 +782,11 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
       let result: CorrectionActionResult;
       try {
         result = await saveCorrectionDraftAction(parsed.data, tenantId);
-      } catch {
-        toast.error(SAVE_THROW_MESSAGE);
+      } catch (error) {
+        reportActionThrow(error, 'save');
+        const message = actionThrowMessage(error, 'save');
+        form.setError('root', { message });
+        toast.error(message, { duration: ERROR_TOAST_MS });
         return;
       }
       if (result.success) {
@@ -773,6 +799,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
   };
 
   const handleSend = () => {
+    form.clearErrors('root');
     form.handleSubmit(
       async (data) => {
         if (!data.correctionCause) {
@@ -784,8 +811,11 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
           let result: CorrectionActionResult;
           try {
             result = await saveAndSendCorrectionAction(data, tenantId);
-          } catch {
-            toast.error(SEND_THROW_MESSAGE);
+          } catch (error) {
+            reportActionThrow(error, 'send');
+            const message = actionThrowMessage(error, 'send');
+            form.setError('root', { message });
+            toast.error(message, { duration: ERROR_TOAST_MS });
             return;
           }
           if (result.success) {
