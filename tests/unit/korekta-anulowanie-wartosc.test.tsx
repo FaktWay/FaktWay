@@ -10,11 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * nieznanej kwocie na liście `0.00 PLN`. Serwer anuluje stan po przyjętych korektach
  * (`correctionBaseline`: pozycje „Było” z bazy, `grossTotal` kontekstu = brutto
  * faktury i jej przyjętych korekt). Po korekcie „przed / po” z 1230,00 do 615,00
- * ramka mówiła więc „1230.00 PLN”, a korekta odwraca 615,00.
+ * ramka mówiła więc „1230.00 PLN” i „na podstawie pozycji pierwotnych”, a korekta
+ * odwraca 615,00, czyli pozycje po tamtej korekcie.
  *
  * Niezmiennik: wartość referencyjna w ramce anulowania to brutto stanu bieżącego
- * z kontekstu serwera, niezależnie od kwoty faktury pierwotnej na liście i od tego,
- * czy reszta formularza jest już wypełniona.
+ * z kontekstu serwera (bez kwoty: „nieznana”), a zdanie nazywa ten stan, niezależnie
+ * od kwoty faktury pierwotnej na liście i od tego, czy reszta formularza jest już
+ * wypełniona.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -67,7 +69,7 @@ function parentRow(grossTotal: number | null): CorrectionParentInvoiceRow {
   };
 }
 
-function context(grossTotal: number, lines: typeof PIERWOTNA, previousCorrection?: { internalNumber: string; correctionType: string }) {
+function context(grossTotal: number | null, lines: typeof PIERWOTNA, previousCorrection?: { internalNumber: string | null; correctionType: string }) {
   return {
     success: true, issueDate: '2026-11-02', internalNumber: 'FV 7/11/2026', ksefNumber: KSEF, grossTotal,
     seller, buyer, allowedCorrectionTypes: 'all', linesBefore: lines, linesAfter: structuredClone(lines),
@@ -129,31 +131,84 @@ function cancellationBox(el: HTMLElement): string {
 }
 
 const KOREKTA_PRZED_PO = { internalNumber: 'KOR/2026/11/001', correctionType: 'before_after' };
+const PO_KOREKCIE = 'na podstawie pozycji po korekcie KOR/2026/11/001';
+const PIERWOTNE = 'na podstawie pozycji pierwotnych';
+
+function setValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Numer, przyczyna i „czego dotyczy korekta”: formularz przechodzi walidację. */
+async function wypelnij(el: HTMLElement) {
+  await act(async () => {
+    setValue(el.querySelector<HTMLInputElement>('input[placeholder="KOR/2026/04/001"]')!, 'KOR/2026/12/001');
+    setValue(el.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Np. błąd"]')!, 'Zwrot całej usługi');
+  });
+  const trigger = [...el.querySelectorAll<HTMLElement>('[role="combobox"]')].find((t) =>
+    /Wybierz, czego dotyczy/.test(t.textContent ?? ''),
+  );
+  expect(trigger).toBeDefined();
+  await act(async () => {
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      trigger!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+    }
+  });
+  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (o) => o.textContent?.trim().startsWith('Nowa okoliczność po sprzedaży'),
+  );
+  expect(option).toBeDefined();
+  await act(async () => {
+    option!.click();
+  });
+}
 
 describe('KOR-06: wartość referencyjna brutto przy anulowaniu to stan po przyjętych korektach', () => {
   it.each([
     {
       przypadek: 'faktura bez korekt: kwota z listy i stan bieżący są równe',
-      row: parentRow(1230), ctx: context(1230, PIERWOTNA), oczekiwane: '1230.00 PLN', nie: null,
+      row: parentRow(1230), ctx: context(1230, PIERWOTNA), oczekiwane: '1230.00 PLN', podstawa: PIERWOTNE, nie: null,
     },
     {
       przypadek: 'po przyjętej korekcie „przed / po”, która obniżyła kwotę do 615,00',
-      row: parentRow(1230), ctx: context(615, PO_OBNIZCE, KOREKTA_PRZED_PO), oczekiwane: '615.00 PLN', nie: '1230.00',
+      row: parentRow(1230), ctx: context(615, PO_OBNIZCE, KOREKTA_PRZED_PO), oczekiwane: '615.00 PLN', podstawa: PO_KOREKCIE, nie: '1230.00',
     },
     {
       przypadek: 'po przyjętej korekcie „przed / po”, która podniosła kwotę do 1446,00',
-      row: parentRow(1230), ctx: context(1446, PO_PODWYZCE, KOREKTA_PRZED_PO), oczekiwane: '1446.00 PLN', nie: '1230.00',
+      row: parentRow(1230), ctx: context(1446, PO_PODWYZCE, KOREKTA_PRZED_PO), oczekiwane: '1446.00 PLN', podstawa: PO_KOREKCIE, nie: '1230.00',
     },
     {
       przypadek: 'kwota faktury na liście nieznana: nie 0,00 zamiast braku',
-      row: parentRow(null), ctx: context(615, PO_OBNIZCE, KOREKTA_PRZED_PO), oczekiwane: '615.00 PLN', nie: '0.00 PLN',
+      row: parentRow(null), ctx: context(615, PO_OBNIZCE, KOREKTA_PRZED_PO), oczekiwane: '615.00 PLN', podstawa: PO_KOREKCIE, nie: '0.00 PLN',
     },
-  ])('$przypadek', async ({ row, ctx, oczekiwane, nie }) => {
+    {
+      przypadek: 'kontekst bez kwoty: „nieznana”, nie kwota faktury z listy',
+      row: parentRow(1230), ctx: context(null, PO_OBNIZCE, KOREKTA_PRZED_PO), oczekiwane: 'nieznana', podstawa: PO_KOREKCIE, nie: '1230.00',
+    },
+    {
+      przypadek: 'przyjęta korekta bez numeru: stan po ostatniej przyjętej korekcie',
+      row: parentRow(1230), ctx: context(615, PO_OBNIZCE, { internalNumber: null, correctionType: 'before_after' }),
+      oczekiwane: '615.00 PLN', podstawa: 'na podstawie pozycji po ostatniej przyjętej korekcie', nie: '1230.00',
+    },
+  ])('$przypadek', async ({ row, ctx, oczekiwane, podstawa, nie }) => {
     const el = await render(row, ctx);
     await chooseCancellation(el);
 
     const ramka = cancellationBox(el);
     expect(ramka).toContain(`wartość referencyjna brutto ${oczekiwane}`);
+    expect(ramka).toContain(podstawa);
     if (nie) expect(ramka).not.toContain(nie);
+  });
+
+  it('po wypełnieniu formularza (walidacja przechodzi) ramka dalej pokazuje stan po przyjętej korekcie', async () => {
+    const el = await render(parentRow(1230), context(615, PO_OBNIZCE, KOREKTA_PRZED_PO));
+    await chooseCancellation(el);
+    await wypelnij(el);
+
+    const ramka = cancellationBox(el);
+    expect(ramka).toContain('wartość referencyjna brutto 615.00 PLN');
+    expect(ramka).toContain(PO_KOREKCIE);
+    expect(ramka).not.toContain('1230.00');
   });
 });
