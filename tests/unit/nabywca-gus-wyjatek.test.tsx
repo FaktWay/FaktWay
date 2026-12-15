@@ -60,6 +60,8 @@ const onSelected = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // `clearAllMocks` nie czyści kolejki `mock*Once`: przerwany test nie może jej zostawić następnemu.
+  mocks.lookup.mockReset();
   // React zapisuje błąd złapany przez granicę w konsoli; tu liczy się tylko, co widzi klient.
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -102,14 +104,18 @@ describe('GUS-01: wyjątek z wyszukiwania nabywcy nie zabiera formularza faktury
       przypadek: 'brak połączenia',
       blad: () => new TypeError('Failed to fetch'),
       tekst: 'Nie udało się pobrać danych nabywcy, bo FaktWay nie odpowiedział',
+      wyjscie: 'Wpisz je ręcznie albo kliknij lupę jeszcze raz',
     },
     {
+      // Po wdrożeniu stara karta nie zna żadnej akcji, więc i faktury z niej się nie zapisze.
       przypadek: 'nowa wersja aplikacji po wdrożeniu',
       blad: () => new UnrecognizedActionError('Server Action "9c1d" was not found on the server.'),
       tekst: 'FaktWay ma nową wersję, a ta karta jest starsza, więc danych nabywcy nie pobraliśmy',
+      wyjscie: 'faktury z tej karty nie zapiszesz. Odśwież stronę.',
     },
-  ])('$przypadek: komunikat z wyjściem, formularz zostaje, lupa działa dalej', async ({ blad, tekst }) => {
-    mocks.lookup.mockRejectedValue(blad());
+  ])('$przypadek: komunikat z wyjściem, formularz zostaje, lupa działa dalej', async ({ blad, tekst, wyjscie }) => {
+    const data = { nip: NIP, name: 'Klient Testowy', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' };
+    mocks.lookup.mockRejectedValueOnce(blad()).mockResolvedValueOnce({ success: true, data, source: 'gus' });
     const el = await render();
 
     await kliknijLupe(el);
@@ -118,16 +124,23 @@ describe('GUS-01: wyjątek z wyszukiwania nabywcy nie zabiera formularza faktury
     expect(el.textContent).not.toContain('Granica błędu strony');
     expect(el.textContent).toContain('Formularz faktury: pozycje wpisane');
     expect(mocks.toastError).toHaveBeenCalledTimes(1);
-    const komunikat = String(mocks.toastError.mock.calls[0]![0]);
-    expect(komunikat).toContain(tekst);
-    expect(komunikat).toContain('Wpisz je ręcznie');
-    expect(komunikat).not.toMatch(/Failed to fetch|Server Action/);
+    const [komunikat, opcje] = mocks.toastError.mock.calls[0]!;
+    expect(String(komunikat)).toContain(tekst);
+    expect(String(komunikat)).toContain(wyjscie);
+    expect(String(komunikat)).not.toMatch(/Failed to fetch|Server Action/);
+    // Dłuższy komunikat trwa jak błędy formularza faktury (10 s), nie domyślne 4 s.
+    expect(opcje).toEqual(expect.objectContaining({ duration: 10000 }));
     expect(mocks.capture).toHaveBeenCalledWith(
       expect.any(Error),
       expect.objectContaining({ tags: expect.objectContaining({ obszar: 'nabywca-gus' }) }),
     );
     expect(onSelected).not.toHaveBeenCalled();
+
+    // Lupa działa dalej: drugie kliknięcie uzupełnia dane nabywcy.
     expect(lupa(el)!.disabled).toBe(false);
+    await kliknijLupe(el);
+    expect(mocks.lookup).toHaveBeenCalledTimes(2);
+    expect(onSelected).toHaveBeenCalledWith(data);
   });
 
   it('odpowiedź bez wyjątku działa jak dotąd: dane nabywcy uzupełnione, bez zgłoszenia', async () => {

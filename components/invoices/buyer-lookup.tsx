@@ -20,8 +20,10 @@ import { ERROR_TOAST_MS } from './invoice-form-parts/form-error-summary';
  * formularz faktury znika z wpisanymi danymi; teraz komunikat z wyjściem (dane ręcznie).
  */
 function lookupThrowMessage(error: unknown): string {
+  // Po wdrożeniu stara karta nie zna żadnej akcji (identyfikatory zmieniają się z każdym
+  // obrazem), więc faktury z niej też się nie zapisze: jedyne wyjście to odświeżenie.
   if (unstable_isUnrecognizedActionError(error)) {
-    return 'FaktWay ma nową wersję, a ta karta jest starsza, więc danych nabywcy nie pobraliśmy. Wpisz je ręcznie albo odśwież stronę (odświeżenie wyczyści formularz).';
+    return 'FaktWay ma nową wersję, a ta karta jest starsza, więc danych nabywcy nie pobraliśmy, a faktury z tej karty nie zapiszesz. Odśwież stronę.';
   }
   return 'Nie udało się pobrać danych nabywcy, bo FaktWay nie odpowiedział. Wpisz je ręcznie albo kliknij lupę jeszcze raz.';
 }
