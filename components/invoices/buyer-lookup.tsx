@@ -1,6 +1,8 @@
 'use client';
 
 import { useId, useTransition } from 'react';
+import { unstable_isUnrecognizedActionError } from 'next/navigation';
+import * as Sentry from '@sentry/nextjs';
 import { Search, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -10,6 +12,19 @@ import { Button } from '@/components/ui/button';
 import type { CachedValidationResult } from '@/lib/validation/cache';
 
 import { lookupBuyerAction } from './actions';
+import { ERROR_TOAST_MS } from './invoice-form-parts/form-error-summary';
+
+/**
+ * GUS-01: wyjątek akcji w przeglądarce (brak połączenia, awaria serwera, nowa wersja
+ * aplikacji po wdrożeniu). Bez `catch` React 19 oddaje go granicy błędu strony i cały
+ * formularz faktury znika z wpisanymi danymi; teraz komunikat z wyjściem (dane ręcznie).
+ */
+function lookupThrowMessage(error: unknown): string {
+  if (unstable_isUnrecognizedActionError(error)) {
+    return 'FaktWay ma nową wersję, a ta karta jest starsza, więc danych nabywcy nie pobraliśmy. Wpisz je ręcznie albo odśwież stronę (odświeżenie wyczyści formularz).';
+  }
+  return 'Nie udało się pobrać danych nabywcy, bo FaktWay nie odpowiedział. Wpisz je ręcznie albo kliknij lupę jeszcze raz.';
+}
 
 interface Props {
   nip: string;
@@ -41,7 +56,14 @@ export function BuyerLookup({
 
   const handleLookup = () => {
     startLoading(async () => {
-      const result = await lookupBuyerAction(nip);
+      let result: Awaited<ReturnType<typeof lookupBuyerAction>>;
+      try {
+        result = await lookupBuyerAction(nip);
+      } catch (error) {
+        Sentry.captureException(error, { tags: { obszar: 'nabywca-gus' } });
+        toast.error(lookupThrowMessage(error), { duration: ERROR_TOAST_MS });
+        return;
+      }
       if (result.success) {
         onSelected(result.data);
         toast.success(
