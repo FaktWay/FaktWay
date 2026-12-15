@@ -76,6 +76,12 @@ type ParentContextSuccess = Exclude<
   { success: false }
 >;
 
+/** Stan, który odwraca anulowanie (KOR-06): brutto faktury i jej przyjętych korekt oraz ostatnia przyjęta korekta. */
+type CancellationBase = {
+  grossTotal: ParentContextSuccess['grossTotal'];
+  previousCorrection: NonNullable<ParentContextSuccess['previousCorrection']> | null;
+};
+
 export type { CorrectionParentInvoiceRow };
 
 type CorrectionFormBuyer = CorrectionFormIn['buyer'];
@@ -358,6 +364,8 @@ export function CorrectionInvoiceForm({
 
   const [contextLoading, setContextLoading] = useState(() => !!validPreselect);
   const [defaults, setDefaults] = useState<CorrectionFormIn | null>(null);
+  /** Stan, który odwraca anulowanie (KOR-06): brutto faktury i jej przyjętych korekt z kontekstu. */
+  const [cancellationBase, setCancellationBase] = useState<CancellationBase | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   /** Gdy jest `parentId` w URL, zapobiega ponownemu otwieraniu formularza po cofnięciu do listy. */
   const userDismissedPrefillRef = useRef(false);
@@ -369,6 +377,7 @@ export function CorrectionInvoiceForm({
       setContextLoading(true);
       setContextError(null);
       setDefaults(null);
+      setCancellationBase(null);
       try {
         const res = await getCorrectionParentContextAction(parent.id);
         if (gen !== loadGenerationRef.current) return false;
@@ -382,6 +391,7 @@ export function CorrectionInvoiceForm({
 
         const formDefaults = buildDefaultCorrectionFormValues(parent, res);
         setDefaults(formDefaults);
+        setCancellationBase({ grossTotal: res.grossTotal, previousCorrection: res.previousCorrection ?? null });
         setSelectedParent(parent);
         setStep('fill-correction');
         return true;
@@ -402,6 +412,7 @@ export function CorrectionInvoiceForm({
     setStep('select-parent');
     setSelectedParent(null);
     setDefaults(null);
+    setCancellationBase(null);
     setContextError(null);
   };
 
@@ -583,6 +594,7 @@ export function CorrectionInvoiceForm({
       key={selectedParent.id}
       parentRow={selectedParent}
       defaults={defaults}
+      cancellationBase={cancellationBase}
       onPickOther={handleBackToPick}
       tenantId={tenantId}
       numbering={numbering}
@@ -644,13 +656,15 @@ function CorrectionTotalsPreview({
 interface CorrectionFillFormProps {
   parentRow: CorrectionParentInvoiceRow;
   defaults: CorrectionFormIn;
+  /** Stan bieżący z serwera (faktura i jej przyjęte korekty), który odwraca anulowanie. */
+  cancellationBase: CancellationBase | null;
   onPickOther: () => void;
   tenantId: string;
   numbering: InvoiceNumbering | null;
   catalogHints: boolean;
 }
 
-function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, numbering, catalogHints }: CorrectionFillFormProps) {
+function CorrectionFillForm({ parentRow, defaults, cancellationBase, onPickOther, tenantId, numbering, catalogHints }: CorrectionFillFormProps) {
   const router = useRouter();
   const [isSaving, startSaving] = useTransition();
   const [isSending, startSending] = useTransition();
@@ -973,7 +987,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
         <AmountChangeSection form={form} zeroVatRate={parentZeroVatRate} />
       : null}
       {correctionType === 'cancellation' ?
-        <CancellationConfirmation parentInvoice={parentRow} form={form} />
+        <CancellationConfirmation parentInvoice={parentRow} base={cancellationBase} />
       : null}
 
       {/* Płatność */}
@@ -1483,23 +1497,19 @@ function AmountChangeSection({
 
 function CancellationConfirmation({
   parentInvoice,
-  form,
+  base,
 }: {
   parentInvoice: CorrectionParentInvoiceRow;
-  form: UseFormReturn<CorrectionFormIn, unknown, CorrectionFormParsed>;
+  base: CancellationBase | null;
 }) {
-  const linesBeforeWatch = useWatch({ control: form.control, name: 'linesBefore' });
-  let previewTotal = Number(parentInvoice.gross_total) || 0;
-  if (linesBeforeWatch?.length) {
-    const parsed = correctionInvoiceSchema.safeParse(form.getValues());
-    if (parsed.success) {
-      try {
-        previewTotal = calculateCorrectionTotals(correctionDataFromForm(parsed.data)).grossBefore;
-      } catch {
-        /* noop */
-      }
-    }
-  }
+  // KOR-06: anulowanie odwraca stan po przyjętych korektach (serwer bierze pozycje „Było”
+  // z bazy), więc wartość referencyjna to brutto tego stanu z kontekstu, nie kwota faktury
+  // pierwotnej z listy; bez kwoty pokazujemy brak, nie 0,00.
+  const grossTotal = base?.grossTotal ?? null;
+  const after = base?.previousCorrection ?? null;
+  const basis = after
+    ? after.internalNumber ? `pozycji po korekcie ${after.internalNumber}` : 'pozycji po ostatniej przyjętej korekcie'
+    : 'pozycji pierwotnych';
 
   return (
     <section className="rounded-3xl border border-red-500/25 bg-red-500/[0.07] p-7 shadow-[0_8px_32px_0_rgba(31,38,135,0.08)] backdrop-blur-xl lg:p-8">
@@ -1512,8 +1522,8 @@ function CancellationConfirmation({
           <p className="text-sm leading-relaxed">
             Wybierzesz{' '}
             <strong>korektę</strong>{' '}
-            z negacją wartości na podstawie pozycji pierwotnych (wartość referencyjna brutto{' '}
-            <strong>{previewTotal.toFixed(2)} PLN</strong>).
+            z negacją wartości na podstawie {basis} (wartość referencyjna brutto{' '}
+            <strong>{grossTotal != null ? <>{grossTotal.toFixed(2)} PLN</> : 'nieznana'}</strong>).
           </p>
           <p className="mt-3 text-xs text-muted-foreground">
             Po akceptacji w KSeF skutek faktury {parentInvoice.internal_number ?? 'pierwotnej'} jest
