@@ -166,7 +166,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A2 | czeka na właściciela | #1098 | pliki w PR; `zgoda:zmiana-filtra` i kroki 1 do 5 z `docs/runbooks/odebranie-dostepu.md` po stronie właściciela |
 | A3 | w toku | #1100 | 22 PR zamknięte, 8 PR sesji zostaje, 18 nocnych i 6 Renovate czeka na nową bramkę; szczegóły w raporcie A |
 | A4 | czeka na kolejkę | #1099 | drugi czytelnik bez uwag |
-| A5 | zrobione (bez głównego katalogu) | bez PR | 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
+| A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | do zrobienia | | |
 | B2 | do zrobienia | | |
 | B3 | do zrobienia | | |
