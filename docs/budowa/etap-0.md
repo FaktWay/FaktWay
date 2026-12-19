@@ -163,7 +163,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 |---|---|---|---|
 | plan (ten plik) | czeka na właściciela | #1097 | drugi czytelnik bez uwag, `scal` czeka na politykę Actions (raport A) |
 | A1 | zrobione | bez PR | zmienna `NOCNY_STOP=1`, etykieta `nocny:stop` na #810 (bramka nocy: STOP), workflow „Agent kodu” wyłączony |
-| A2 | czeka na właściciela | #1098 | pliki w PR; `zgoda:zmiana-filtra` i kroki 1 do 5 z `docs/runbooks/odebranie-dostepu.md` po stronie właściciela |
+| A2 | w toku | #1098 | pliki w PR, `zgoda:zmiana-filtra` nadana 20.12; konto `bielczyk17` usunięte z repo 20.12; `masloigor` do usunięcia z organizacji (token agenta bez `admin:org`); rotacja kluczy (krok 5 runbooka) niepotrzebna: decyzja właściciela z 20.12 |
 | A3 | w toku | #1100 | 22 PR zamknięte, 8 PR sesji zostaje, 18 nocnych i 6 Renovate czeka na nową bramkę; szczegóły w raporcie A |
 | A4 | czeka na kolejkę | #1099 | drugi czytelnik bez uwag |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
@@ -188,7 +188,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 
 ### Grupa A (sesja z 19 i 20 grudnia 2026)
 
-**Najważniejsze: od 8 grudnia nic nie wchodzi do `main`.** GitHub domyślnie
+**Najważniejsze: od 8 grudnia nic nie wchodziło do `main`** (odblokowane 20.12 polityką Actions `beznzawy`, lista zdarzeń: `pull_request_target`, `pull_request`, `push`, `merge_group`, `schedule`, `workflow_dispatch`, `issues`; nowy workflow z innym zdarzeniem trzeba dopisać do tej listy). GitHub domyślnie
 blokuje zdarzenie `pull_request_target` w publicznych repozytoriach. Na nim
 stoją wymagane kontrole „Agent guard” i „Filtr: straż” oraz workflow
 „Scalanie na etykietę”, więc każde ich uruchomienie kończy się „Startup
