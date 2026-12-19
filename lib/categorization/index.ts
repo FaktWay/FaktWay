@@ -38,15 +38,52 @@ function normalizeNipDigits(raw: string): string | null {
   return digits.length === 10 ? digits : null;
 }
 
+/**
+ * Kategoria domyślna: żadna warstwa nie rozstrzygnęła albo model był
+ * niedostępny. Pewność 0,3 daje tylko ona. Po tym podpisie zapis kosztu
+ * (`lib/expenses/review.ts`) odróżnia `manual` z klasyfikatora od kategorii
+ * wybranej przez klienta, a przy przeliczeniu od złotych brak rozstrzygnięcia
+ * od nowej kategorii.
+ */
+export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.freeze({
+  kpir_column: 'col_13',
+  category_label: 'Pozostałe wydatki',
+  confidence: 0.3,
+  method: 'manual',
+});
+
+/** Jak klasyfikator ma traktować kwoty z `data`. */
+export interface CategorizeOptions {
+  /**
+   * Kwoty w `data` są w walucie dokumentu, a kwoty w złotych nie ma (koszt
+   * z OCR w walucie obcej bez kursu NBP). Widełki reguł firmy i prompt modelu
+   * (`kwota_brutto_pln`) są w złotych, więc reguła z widełkami się nie
+   * stosuje, a modelu klasyfikator nie pyta. Rozstrzygają warstwy niezależne
+   * od kwoty: reguły bez widełek, globalna reguła NIP, słowa kluczowe
+   * i heurystyki. Gdy żadna nie pasuje, zostaje kategoria domyślna.
+   */
+  plnAmountUnknown?: boolean;
+  /**
+   * Kategoryzacja w żądaniu klienta (zapis kosztu na stronie albo w telefonie,
+   * `lib/expenses/review.ts`), nie w jobie: model ma krótsze limity czasu
+   * (`classifyByAI`), bo telefon przerywa żądanie po 15 s.
+   */
+  interactive?: boolean;
+}
+
 export async function categorizeExpense(
   tenantId: string,
-  data: ExtractedInvoice
+  data: ExtractedInvoice,
+  options: CategorizeOptions = {},
 ): Promise<CategorizationResult> {
+  // Kwota brutto w złotych do widełek reguł; `null` = nieznana.
+  const grossPln = options.plnAmountUnknown ? null : (data.gross_amount ?? undefined);
+
   if (data.seller_nip) {
     const nipResult = await classifyByNip(
       tenantId,
       data.seller_nip,
-      data.gross_amount ?? undefined,
+      grossPln,
     );
     if (nipResult) return nipResult;
   }
@@ -56,7 +93,7 @@ export async function categorizeExpense(
   const nameResult = await classifyByExactName(
     tenantId,
     data.seller_name,
-    data.gross_amount ?? undefined,
+    grossPln,
   );
   if (nameResult) return nameResult;
 
@@ -66,22 +103,21 @@ export async function categorizeExpense(
   const heuristicResult = classifyByHeuristics(data);
   if (heuristicResult) return heuristicResult;
 
-  // AUD-107: model tylko w budżecie AI firmy; po odmowie kategoria domyślna
-  // do ręcznej poprawki (koszt i tak wymaga przeglądu).
-  const budget = await checkTenantAiBudget(tenantId, 'classify');
-  if (budget.allowed) {
-    let usage: { inputTokens: number; outputTokens: number } | null = null;
-    const aiResult = await classifyByAI(data, (u) => { usage = u; });
-    if (usage) await recordTenantAiUsage(tenantId, usage);
-    if (aiResult) return aiResult;
+  // Bez kwoty w złotych modelu nie pytamy: dostałby liczbę w walucie
+  // dokumentu jako `kwota_brutto_pln` (`ai-classifier.ts`).
+  if (!options.plnAmountUnknown) {
+    // AUD-107: model tylko w budżecie AI firmy; po odmowie kategoria domyślna
+    // do ręcznej poprawki (koszt i tak wymaga przeglądu).
+    const budget = await checkTenantAiBudget(tenantId, 'classify');
+    if (budget.allowed) {
+      let usage: { inputTokens: number; outputTokens: number } | null = null;
+      const aiResult = await classifyByAI(data, (u) => { usage = u; }, { interactive: options.interactive });
+      if (usage) await recordTenantAiUsage(tenantId, usage);
+      if (aiResult) return aiResult;
+    }
   }
 
-  return {
-    kpir_column: 'col_13',
-    category_label: 'Pozostałe wydatki',
-    confidence: 0.3,
-    method: 'manual',
-  };
+  return { ...DEFAULT_CATEGORIZATION };
 }
 
 /**

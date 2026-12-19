@@ -51,6 +51,12 @@ najlepszych aplikacji finansowych i płynności, którą daje system.
 | Wyszukiwanie | pole wyszukiwania w pasku nawigacji listy | osobny ekran wyszukiwarki |
 | Podzakładki sekcji | pigułki (`Segmenty`, wzór Revolut Business, D14): wybrana w kolorze marki, pozostałe białe, liczba przy pigułce („Po terminie 2”) | systemowy przełącznik segmentowy, zakładki z kreską |
 
+Pasek zakładek jest wyjątkiem od pełnego skalowania tekstu (obchód U39 i U40,
+20.11.2026): system nie skaluje jego napisów sam, więc etykiety rosną na iOS od
+10 do 12 pt (`wyglad/zakladki.ts`, sufit, żeby „Księgowość” mieściła się w
+jednej piątej paska), a od skali 1,5 pasek się nie minimalizuje (kółko
+zasłaniało róg treści). Przy zwykłym tekście nic się nie zmienia.
+
 Główna akcja sekcji ma jedno stałe miejsce: szeroki bloczek u góry listy, pod
 podsumowaniem (decyzja D7, 09.11.2026: „Nowa faktura” w bloczku, nie plus w pasku).
 
@@ -85,6 +91,11 @@ SF, bo menu iOS przyjmuje tylko je.
 - **Dynamic Type obowiązkowo.** Każdy ekran działa przy największym tekście
   z ustawień dostępności: tekst się zawija, nic się nie ucina, układ może przejść
   z poziomego w pionowy (wiersze, kafle po jednym w rzędzie).
+  Wyjątek: przycisk w dolnym pasku formularza faktury (obchód U38, 20.11.2026).
+  Napis ma sufit skali 1,6 (`MAKS_SKALA_TEKSTU_PASKA`), a od skali 1,5 niesie
+  sam czasownik bez kwoty (kwotę pokazuje „Podsumowanie”, czytnik ekranu czyta
+  ją w etykiecie), bo pasek przypięty nad treścią zabierał jej ćwierć ekranu.
+  Miejsce pod paskiem wynika z jego zmierzonej wysokości.
 - **Kwoty** w listach wyrównane do prawej, format z `lib/format`
   („1 234,56 zł”, twarda spacja przed „zł”).
 - **Duże kwoty** (nagłówek ekranu, suma „Do zapłaty”, szczegół dokumentu,
@@ -258,6 +269,21 @@ Bez wibracji przy przewijaniu, zwykłych wierszach i nawigacji.
 Ten sam kod i ten sam wygląd treści (karty, czcionki, ikony, wykresy rysowane
 w SVG), ale konwencje Androida w zachowaniu: systemowy przycisk wstecz, górny
 pasek Material, efekt fali przy dotknięciu, menu Material w polach wyboru.
+
+Jak to wygląda w kodzie (M12a, 14.11.2026; iOS bez zmian):
+
+| Element | Android | Gdzie |
+|---|---|---|
+| Górny pasek | tytuł po lewej, strzałka Material; bez dużego tytułu. Na ekranach z gradientem pasek ma kolor `gradientGora`, biały tytuł i białe ikony na okręgu 20% bieli, a gradient w treści zaczyna się od tego samego koloru | `wyglad/pasek-android.ts`, `useOpcjeGradientu`, `useOpcjeSzczegoluNaGradiencie`, `useKoloryPaska` |
+| Pasek stanu | styl podany na każdym ekranie (ciemne ikony w jasnym motywie, jasne na gradiencie) | `useOpcjeStosu` |
+| Przyciski z napisem w pasku | zamknięcie to ikona X po lewej (pełnoekranowy formularz Material), akcja („Szkic”, „Zapisz”, „Wyślij”) to napis w kolorze marki po prawej | `komponenty/przycisk-paska.tsx` |
+| Menu w pasku | menu Compose na białej karcie z ciemnym tekstem; grupy filtrów jako podmenu z tytułem | `Stack.Toolbar.Menu`, `GRUPY_MENU_W_LINII` |
+| Pole wyboru | nasze pole jak na iOS, lista w menu Material pod polem | `komponenty/menu-wyboru.android.tsx` |
+| Dotyk | fala Material przycięta do zaokrąglenia zamiast zmniejszenia | `Dotyk`, `DotykFala`, `android_ripple` w wierszach |
+| Wstecz | systemowy przycisk wstecz cofa stos i zamyka arkusz; formularz z niezapisanymi zmianami pyta „Odrzucić zmiany?”; przy blokadzie wychodzi z aplikacji | `usePreventRemove`, `komponenty/blokada.tsx` |
+| Zdjęcie wydatku | systemowy aparat i galeria (skaner VisionKit jest tylko na iPhonie) | `koszty/dodaj.tsx` |
+| Biometria | systemowe okno Androida, nazwa „odcisk palca”, gdy telefon ma czytnik; ikona odcisku z Remix | `lib/logowanie/supabase.ts` |
+| Wklej kod | zwykły przycisk „Wklej” (Android nie pyta o zgodę na schowek) | `PoleKodu` |
 
 ## 11. Wzorce
 

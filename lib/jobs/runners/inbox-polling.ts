@@ -10,6 +10,7 @@ import {
 import { classifyInboxPollError } from '@/lib/ksef/inbox-poll-errors';
 import {
   INBOX_CATCH_UP_INTERVAL_MS,
+  INBOX_METADATA_REQUESTS_PER_RUN,
   inboxActivityTier,
   inboxDispatchLimit,
   inboxOldestLagSeconds,
@@ -35,7 +36,8 @@ import {
   buildInboxSummaryProposal,
   classifyInboxDocuments,
 } from '@/lib/flo/functions/expense-inbox';
-import { readInboxHwm, saveInboxHwm } from '@/lib/flo/functions/inbox-cursor';
+import { readInboxCatchUpSignal, readInboxHwm, saveInboxHwm } from '@/lib/flo/functions/inbox-cursor';
+import { readCarriedInboxDocuments } from '@/lib/flo/functions/inbox-card';
 import { inListChunks } from '@/lib/pagination/in-list';
 import { forEachPageById } from '@/lib/pagination/keyset';
 import { sendPushToTenant } from '@/lib/push/sender';
@@ -60,7 +62,9 @@ export { INBOX_MAX_WINDOW_MS, nextInboxHwm };
  *
  * Idempotencja:
  *   - KSeF zwraca tę samą fakturę przy kolejnych pollach jeśli w zakresie dat
- *   - `filter-existing` ogranicza odczyt do tenant + incoming + środowisko.
+ *   - `filter-existing` czyta faktury przychodzące firmy ze wszystkich środowisk:
+ *     inne środowisko pomija, wiersz bez środowiska zatrzymuje przebieg (S12,
+ *     `findExistingInboxNumbers`).
  *   - 00120 rozstrzyga wyścig w bazie po (tenant, environment, KSeF number).
  *     Po konflikcie odczytujemy istniejący dokument i ponawiamy atomowy batch
  *     bez potwierdzonych duplikatów. Wymaga wdrożenia 00120 przed tym kodem.
@@ -74,6 +78,9 @@ export { INBOX_MAX_WINDOW_MS, nextInboxHwm };
 /** Numer KSeF ma ~35 znaków — 100 w `in.(…)` to ~3,6 KB adresu. */
 export const KSEF_NUMBERS_PER_QUERY = 100;
 
+/** E1-W10-d: nadrabianie dłuższe niż tyle po pushu może zadzwonić jeszcze raz. */
+export const INBOX_CATCH_UP_SIGNAL_TTL_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Pierwszy przebieg firmy: tyle wstecz. Wcześniejszą historię zakupów pobiera
  * `ksef-history-sync` (strumień zakupów do HWM skrzynki z chwili założenia,
@@ -82,10 +89,10 @@ export const KSEF_NUMBERS_PER_QUERY = 100;
 export const INBOX_INITIAL_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 
 /**
- * Okno zapytania skrzynki (AUD-18): od HWM ostatniego pełnego przebiegu,
- * więc przerwa dowolnej długości jest nadrabiana; bez HWM — 48 h wstecz.
- * Zaległość ponad 90 dni nadrabiają kolejne przebiegi. `null` = nie ma
- * czego pytać (HWM nie starszy niż „teraz”).
+ * Okno zapytania skrzynki (AUD-18): od HWM ostatniego przebiegu, więc przerwa
+ * dowolnej długości jest nadrabiana; bez HWM — 48 h wstecz. Zaległość ponad
+ * 90 dni albo ponad budżet zapytań przebiegu (E1-W10-b) nadrabiają kolejne
+ * przebiegi. `null` = nie ma czego pytać (HWM nie starszy niż „teraz”).
  */
 export function inboxQueryWindow(
   hwm: string | null,
@@ -141,6 +148,14 @@ async function findExistingInboxNumbers(
     for (const row of existing ?? []) {
       const invoice = byNumber.get(row.ksef_number as string);
       if (!invoice) continue;
+      // S12: zapytanie celowo czyta wszystkie środowiska, żeby zobaczyć wiersz
+      // bez środowiska. Gdyby go pominąć, faktura z KSeF poszłaby do zapisu jako
+      // nowa, a indeks 00120 nie obejmuje wierszy bez środowiska: ten sam numer
+      // wszedłby drugi raz. Dlatego przebieg staje. Po 00120 takiego wiersza nie
+      // ma, bo reguła `invoices_incoming_ksef_environment_required` odrzuca go
+      // przy każdej roli (tests/rls-skrzynka-bez-srodowiska.test.ts). Stan bazy:
+      // scripts/ops/kontrola-faktur-ksef.sh, sekcja 6; wyjście operatora:
+      // docs/runbooks/skrzynka-ksef-pojemnosc.md.
       if (row.ksef_environment == null) {
         throw new Error('Historyczna faktura KSeF bez środowiska wymaga ręcznego uzgodnienia');
       }
@@ -213,7 +228,10 @@ interface InboxPollOutcome {
   newlyAdded: number;
   /** KSeF nie podał HWM: okno stoi, więc to nie jest sukces. */
   hwmMissing: boolean;
-  /** Okno ucięte limitem zakresu API: reszta zaległości czeka na następne okno. */
+  /**
+   * Okno ucięte limitem zakresu API albo przebieg skończony na budżecie zapytań:
+   * reszta zaległości czeka na następny przebieg za `INBOX_CATCH_UP_INTERVAL_MS`.
+   */
   catchingUp: boolean;
 }
 
@@ -351,18 +369,27 @@ async function pollTenantInbox(
       return { fetched: 0, newlyAdded: 0, hwmMissing: false, catchingUp: false };
     }
 
-    const { invoices: newInvoices, hwm, requests } = await step.run('query-ksef', async () => {
+    const query = await step.run('query-ksef', async () => {
       const credentials = await getTenantKsefCredentials(tenantId);
       // Faza 23 sekcja 3 + EXT-03: strona `/invoices/query/metadata` trafia do
       // audytu tylko przy błędzie; przebieg, który dodał faktury — niżej.
+      // E1-W10-b: budżet zapytań na przebieg, bo MF liczy 16/min i 20/h na NIP.
       return queryReceivedInvoices(
         credentials,
         new Date(window.from),
         new Date(window.to),
         env,
         { tenantId },
+        { maxRequests: INBOX_METADATA_REQUESTS_PER_RUN },
       );
     });
+    const { invoices: newInvoices, hwm, requests } = query;
+    const resumeFrom = query.resumeFrom ?? null;
+    // Reszta okna (budżet zapytań) albo okno skończone przed „teraz” (limit zakresu
+    // API): zaległość nadrabiają kolejne przebiegi, bez czekania na rytm poziomu firmy.
+    const catchingUp = resumeFrom !== null || Date.parse(window.to) < Date.now() - INBOX_CATCH_UP_INTERVAL_MS;
+    /** Ustawione, gdy ten przebieg wysłał push (E1-W10-d). */
+    let signalledAt: string | undefined;
 
     // HWM przesuwamy dopiero po zapisie faktur — na każdej ścieżce, także bez
     // nowych faktur. Błąd wcześniej = HWM stoi, kolejny przebieg zapyta o to
@@ -372,13 +399,28 @@ async function pollTenantInbox(
         logger.warn('KSeF nie podał HWM skrzynki — okno zostaje na miejscu', { tenantId });
         return { fetched, newlyAdded, hwmMissing: true, catchingUp: false };
       }
-      const nextHwm = nextInboxHwm(hwm, window);
+      // E1-W10-b: przebieg skończony na budżecie zapytań przesuwa HWM tylko do
+      // daty ostatniej pobranej faktury (nie dalej niż HWM KSeF, opis
+      // `resumeFrom`). Następny przebieg zaczyna od niej, więc postęp zostaje
+      // także wtedy, gdy któryś z kolejnych przebiegów dostanie 429.
+      const nextHwm = nextInboxHwm(resumeFrom ?? hwm, window);
       await step.run('advance-hwm', () =>
-        saveInboxHwm(tenantId, { windowFrom: window.from, hwm: nextHwm, fetched, saved: newlyAdded }),
+        saveInboxHwm(tenantId, {
+          windowFrom: window.from,
+          hwm: nextHwm,
+          fetched,
+          saved: newlyAdded,
+          // Koniec nadrabiania czyści znacznik, następne faktury znów dzwonią.
+          catchUpSignalAt: catchingUp ? signalledAt : null,
+        }),
       );
-      // Okno skończyło się przed „teraz” (limit zakresu API): zaległość ponad 90 dni
-      // nadrabiają kolejne przebiegi, bez czekania na rytm poziomu firmy.
-      const catchingUp = Date.parse(window.to) < Date.now() - INBOX_CATCH_UP_INTERVAL_MS;
+      if (resumeFrom) {
+        logger.info('Skrzynka: przebieg skończony na budżecie zapytań, reszta okna w następnym', {
+          tenantId,
+          requests,
+          resumeFrom: nextHwm,
+        });
+      }
       return { fetched, newlyAdded, hwmMissing: false, catchingUp };
     };
 
@@ -517,6 +559,8 @@ async function pollTenantInbox(
           windowFrom: window.from,
           windowTo: window.to,
           hwm,
+          // E1-W10-b: przebieg częściowy kończy się tutaj (`null` = całe okno).
+          resumeFrom,
           requests,
           fetched: newInvoices.length,
           added: insertedInvoices.length,
@@ -648,12 +692,20 @@ async function pollTenantInbox(
             issueDate: inv.issueDate,
           }));
 
-        const proposal = buildInboxSummaryProposal({
-          tenantId,
-          documents: classifyInboxDocuments(documents, known),
-          periodKey: new Date().toISOString().slice(0, 10),
-        });
+        const fresh = classifyInboxDocuments(documents, known);
+        const periodKey = new Date().toISOString().slice(0, 10);
+        let proposal = buildInboxSummaryProposal({ tenantId, documents: fresh, periodKey });
+        if (!proposal) return;
 
+        // E1-W10-d: karta dnia zbiera wszystkie paczki, nie tylko ostatnią.
+        const carried = await readCarriedInboxDocuments(
+          tenantId,
+          proposal.topicKey,
+          new Set(fresh.map((doc) => doc.id)),
+        );
+        if (carried.length > 0) {
+          proposal = buildInboxSummaryProposal({ tenantId, documents: [...carried, ...fresh], periodKey });
+        }
         if (proposal) await createProposal(proposal);
       });
     }
@@ -668,7 +720,23 @@ async function pollTenantInbox(
           ? `${first.invoiceNumber} · ${first.seller.name}`
           : `${n} faktur, m.in. ${first.invoiceNumber}`;
 
-      return sendPushToTenant(tenantId, 'inbox_new', {
+      // E1-W10-d: w trakcie nadrabiania telefon dzwoni raz (ten sam `tag`
+      // z `renotify` dzwoniłby przy każdej paczce). Błąd odczytu znacznika =
+      // dzwonimy: dubel jest lepszy niż cisza.
+      let signal: string | null = null;
+      try {
+        signal = await readInboxCatchUpSignal(tenantId);
+      } catch (e) {
+        logger.warn('Skrzynka: nie odczytano znacznika pushu z nadrabiania', {
+          tenantId,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+      if (signal && Date.now() - Date.parse(signal) < INBOX_CATCH_UP_SIGNAL_TTL_MS) {
+        return { skipped: true as const };
+      }
+
+      const result = await sendPushToTenant(tenantId, 'inbox_new', {
         title:
           n === 1
             ? 'Nowa faktura w skrzynce KSeF'
@@ -677,6 +745,8 @@ async function pollTenantInbox(
         url: '/inbox',
         tag: `inbox-new-${tenantId}`,
       });
+      if (result.sent > 0) signalledAt = new Date().toISOString();
+      return result;
     });
 
     // Fan-out do listenerów (np. notify-user w Fazie 6 UI dla real-time toast).

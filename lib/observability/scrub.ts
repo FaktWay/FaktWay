@@ -3,10 +3,25 @@ import type { Breadcrumb } from '@sentry/nextjs';
 const REDACTED = '[REDACTED]';
 const PRIVATE_KEY = /password|passwd|secret|token|authorization|cookie|api.?key|credential|private.?key|^email$|^nip$|^iban$|bank.?account|^address$|^phone$|^ip_address$|^query_string$|^query$|^search$|^hash$|^db\.statement$|^db\.query\.text$|(?:request|response)[._]body|^payload$/i;
 const URL_KEY = /^(url|uri|from|to|referrer|referer)$|[._](url|uri)$/i;
+// Osobny ciąg 10 cyfr (także po „PL”) albo NIP z kreskami. `_` rozdziela, bo
+// nazwy plików eksportu mają NIP między podkreśleniami. Wyjątek: segmenty numeru
+// referencyjnego KSeF (RRRRMMDD-XX-….), potrzebne przy zgłoszeniu do MF.
+const TAX_ID = /(?<![A-Za-z0-9])(?<!\d{8}-[A-Z]{2}-(?:[0-9A-F]{10}-)?)(PL)?(?:\d{10}|\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3})(?![A-Za-z0-9])/g;
 
-/** Redact access links even inside exception messages and span descriptions. */
+/**
+ * NIP osoby prowadzącej firmę to dane osobowe, a numer KSeF zaczyna się od
+ * NIP-u sprzedawcy (AUD-98). Bez sprawdzania sumy kontrolnej: NIP z literówką
+ * też jest czyjś. Kosztem tego znika też inna liczba o 10 cyfrach, np. czas
+ * w sekundach. Data i część techniczna numeru KSeF zostają, żeby dało się
+ * znaleźć fakturę.
+ */
+export function maskTaxIds(value: string): string {
+  return value.replace(TAX_ID, '$1[NIP]');
+}
+
+/** Redact access links and tax IDs even inside exception messages and span descriptions. */
 export function scrubTelemetryText(value: string): string {
-  return value
+  const withoutSecrets = value
     .replace(/(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi, '$1' + REDACTED + '@')
     // Tokeny w ścieżce: portal księgowej, zaproszenie, strona faktury dla nabywcy (krok 2.10).
     .replace(/\/(accountant|invite|faktura)\/[^/?#\s"'<>]+/gi, '/$1/' + REDACTED)
@@ -15,6 +30,7 @@ export function scrubTelemetryText(value: string): string {
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer ' + REDACTED)
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, REDACTED)
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, REDACTED);
+  return maskTaxIds(withoutSecrets);
 }
 
 /**

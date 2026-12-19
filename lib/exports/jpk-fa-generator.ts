@@ -13,11 +13,13 @@
 import { create } from 'xmlbuilder2';
 import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 
+import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { MissingIssuerAddressError, type RegisteredAddress } from '@/lib/exports/issuer-address';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
 import { REVERSE_CHARGE_RATES } from '@/lib/invoices/annotations';
-import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { isGtuCode } from '@/lib/invoices/line-codes';
+import { parseVatUe, SELLER_VAT_UE_PREFIX, sellerNeedsVatUePrefix } from '@/lib/invoices/vat-ue';
 import {
   settlementVatSummaries,
   type AdvanceInvoiceSettlementRow,
@@ -32,9 +34,9 @@ import {
   type Fa3Markers,
   type MarginScheme,
 } from '@/lib/xml/fa3-annotations';
-import { differenceSummaries, roundToCents, summarizeVatPerRate } from '@/lib/xml/invoice-calculator';
+import { differenceSummaries, roundToCents, summarizeVatPerRate, vatFromNetCents, vatInPln } from '@/lib/xml/invoice-calculator';
 import { SUPPORT_EMAIL } from '@/lib/site';
-import type { InvoiceLineItem, VatRate } from '@/types/invoice';
+import type { GtuCode, InvoiceLineItem, VatRate } from '@/types/invoice';
 
 const TNS = 'http://jpk.mf.gov.pl/wzor/2022/02/17/02171/';
 /** Typy wspólne, które importuje JPK_FA(4) — wersja 2018/08/24, nie nowsza. */
@@ -82,6 +84,11 @@ export interface JpkInvoice {
   invoiceNumber: string;
   /** Waluta kwot dokumentu; brak w starych ręcznie budowanych danych oznacza PLN. */
   currency?: string | null;
+  /**
+   * Kurs z faktury w walucie obcej (`fa3_data.exchangeRate.rate`, krok 2.1, D56).
+   * Czyta go tylko JPK_V7M (`AmountsOptions.foreignToPln`); pozostałe pliki odmawiają waluty.
+   */
+  exchangeRate?: number;
   invoiceType: 'regular' | 'correction' | 'advance' | 'final';
   /**
    * Rodzaj z pliku KSeF dokumentu z importu zapisanego jako zwykły (import nie
@@ -138,6 +145,32 @@ export interface JpkInvoice {
   correctedInvoiceNumber?: string;
   correctionReason?: string;
   /**
+   * Krok 2.6, część 2b-2: oznaczenia GTU z pozycji faktury korygowanej
+   * (`fa3_data.lines[].gtuCode` faktury FaktWay, `fa3_data.ksefMarkers.gtu`
+   * faktury z importu), tak jak są zapisane. Brak = faktura korygowana bez GTU,
+   * więc korekta też bez oznaczeń (`gtuOfCorrection` w JPK_V7M).
+   */
+  correctedInvoiceGtu?: string[];
+  /**
+   * Krok 2.6, część 2b-3: pozycje dokumentu faktury korygowanej (nazwa i GTU,
+   * tak jak są zapisane). Po nich JPK_V7M rozpoznaje pozycję stanu przed bez
+   * kodu: pozycja faktury bez GTU albo pozycja, której oznaczeń FaktWay nie zna
+   * (dopisana wcześniejszą korektą, korekta sprzed zapisu kodów).
+   */
+  correctedInvoiceLines?: Array<{ name: string; gtuCode?: string }>;
+  /**
+   * Krok 2.6, część 2b-3: korekta FaktWay: rodzaj i stany z koperty
+   * (`special_data.correctionData`) z GTU pozycji faktury korygowanej, do
+   * oznaczeń GTU jej wiersza w JPK_V7M (`gtuOfCorrection`). Stan `null`: brak
+   * albo nieczytelna koperta.
+   */
+  correctionGtuSource?: {
+    correctionType: 'cancellation' | 'before_after' | 'amount_change';
+    linesBefore: JpkInvoiceLine[] | null;
+    /** Tylko korekta „przed/po”. */
+    linesAfter: JpkInvoiceLine[] | null;
+  };
+  /**
    * KOR „przed/po”: oba stany pozycji (z `special_data.correctionData`).
    * Pozycje zapisane na wierszu korekty to stan PO, więc kwoty JPK liczy się
    * z różnicy stanów, tak jak P_13/P_14 korekty w KSeF (S-01).
@@ -145,6 +178,12 @@ export interface JpkInvoice {
   correctionStates?: { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] };
   /** KOR „przed/po” bez zapisanych stanów: JPK odmawia z nazwą dokumentu, zamiast wykazać stan po (S-01). */
   correctionStatesMissing?: boolean;
+  /**
+   * D35 (00222): przyczyna korekty wybrana przez klienta (`invoices.correction_cause`);
+   * null albo brak: nieznana (korekta sprzed pola). JPK_V7M odmawia korekty zwiększającej
+   * z przyczyną istniejącą w dniu sprzedaży (`JpkV7mCorrectionPeriodError`).
+   */
+  correctionCause?: 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc' | null;
 
   // Numer KSeF (informacyjnie)
   ksefNumber?: string;
@@ -210,10 +249,19 @@ export interface JpkInvoiceLine {
   unit: string;
   quantity: number;
   unitPriceNet: number;
+  /** Cena brutto pozycji stanu korekty faktury w cenach brutto (D6): parowanie pozycji zmienionych (`correctionLinePairs`). */
+  unitPriceGross?: number;
   netAmount: number;
   vatRate: string; // '23', '8', '5', '0', 'zw', 'oo', 'np', 'np_ii'
   /** VAT pozycji z faktury — P_14_x musi się zgadzać z fakturą co do grosza. */
   vatAmount?: number;
+  /**
+   * Krok 2.6, część 2b-2: oznaczenie GTU pozycji faktury FaktWay
+   * (`fa3_data.lines[].gtuCode`; w stanach korekty z koperty, część 2b-3).
+   * JPK_V7M wpisuje je do wiersza faktury (`gtuOfRow`); JPK_FA(4) nie ma
+   * takiego pola.
+   */
+  gtuCode?: GtuCode;
   /**
    * C5c: pola pozycji z pliku KSeF (import historii). FakturaWiersz zapisuje
    * je zamiast wyliczonych — przy cenach brutto P_9B/P_11A, nie nasze netto.
@@ -454,13 +502,13 @@ export function importedLinesMismatch(inv: Pick<JpkInvoice, 'importedFromKsef' |
   const sum = inv.lines.reduce((s, l) => s + (Number.isFinite(l.netAmount) ? l.netAmount : 0), 0);
   if (Math.abs(roundToCents(sum) - roundToCents(inv.netTotal)) > 0.01 * Math.max(1, inv.lines.length) + 0.01) return true;
   // C5c: VAT pozycji = VAT faktury co do grosza (JPK P_14_x i V7M K_20 z pozycji), liczony jak w `toLineItem`.
-  const vat = inv.lines.reduce((s, l) => s + (l.vatAmount ?? roundToCents(l.netAmount * linePct(l.vatRate))), 0);
+  const vat = inv.lines.reduce((s, l) => s + (l.vatAmount ?? vatFromNetCents(l.netAmount, linePct(l.vatRate))), 0);
   return Math.abs(roundToCents(vat) - roundToCents(inv.vatTotal)) >= 0.005;
 }
 
 function linePct(vatRate: string): number {
   const rate = vatRate.trim().toLowerCase();
-  return rate === '23' || rate === '8' || rate === '5' ? Number(rate) / 100 : 0;
+  return rate === '23' || rate === '8' || rate === '5' ? Number(rate) : 0;
 }
 
 /** Jedyną przeszkodą w pliku bez oznaczenia FP jest sama FP (`JpkFaReceiptInvoiceNotSupportedError`). */
@@ -474,6 +522,21 @@ export interface AmountsOptions {
    * CSV i EDI++ takiego oznaczenia nie mają (domyślnie odmowa).
    */
   receiptInvoiceAsFp?: boolean;
+  /**
+   * Krok 2.6, część 2b-2: plik ma pola GTU_01..GTU_13 w wierszu sprzedaży
+   * (JPK_V7M(3)), więc oznaczenia GTU z pliku KSeF faktury z importu
+   * (`ksefMarkers.gtu`) nie są przeszkodą, gdy każde jest kodem z listy
+   * (`isGtuCode`); generator wpisuje je do wiersza. Kod spoza listy dalej
+   * odmawia. JPK_FA(4) i EDI++ bez zmian: zaimportowana faktura z GTU dalej
+   * je wstrzymuje (osobna decyzja; własna faktura FaktWay z GTU nie).
+   */
+  gtuInRow?: boolean;
+  /**
+   * Krok 2.1 (D56): faktura w walucie obcej z kursem wykazana w złotych: netto stawki
+   * razy kurs, podatek stawki razy kurs do grosza (`P_14_xW`). Tylko JPK_V7M; bez tej opcji
+   * kwoty zostają w walucie dokumentu (JPK_FA, CSV i EDI++ odmawiają waluty wcześniej).
+   */
+  foreignToPln?: boolean;
 }
 
 /** Faktura do paragonu, którą JPK_V7M wykazuje typem FP: zwykła faktura (korekty FP FaktWay nie wystawia). */
@@ -499,7 +562,12 @@ function importedContentRefusal(inv: JpkInvoice, options: AmountsOptions): strin
   // Krok 1.2: JPK_V7M wykazuje zwykłą FP typem dokumentu FP; korekty FP i plik
   // bez oznaczenia FP (JPK_FA) dalej odmawiają.
   const fpInFile = options.receiptInvoiceAsFp === true && isPlainReceiptInvoice(inv);
-  const markers = fpInFile ? { ...inv.ksefMarkers, fp: undefined } : inv.ksefMarkers;
+  // Krok 2.6, część 2b-2: JPK_V7M wpisuje poprawne GTU z pliku do wiersza (`gtuInRow`).
+  const fileGtu = inv.ksefMarkers?.gtu ?? [];
+  const gtuInFile = options.gtuInRow === true && fileGtu.length > 0 && fileGtu.every(isGtuCode);
+  const markers = fpInFile || gtuInFile
+    ? { ...inv.ksefMarkers, ...(fpInFile ? { fp: undefined } : {}), ...(gtuInFile ? { gtu: undefined } : {}) }
+    : inv.ksefMarkers;
   const cannot = [...annotationsJpkCannotExpress(inv.annotations), ...markersJpkCannotExpress(markers)];
   if (cannot.length === 1 && markers?.fp && options.receiptInvoiceAsFp !== true) return RECEIPT_INVOICE_ONLY;
   if (cannot.length) return `ma w KSeF oznaczenie, którego FaktWay nie wykazuje w JPK: ${cannot.join(', ')}.`;
@@ -557,6 +625,17 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
     .map((s) => ({ rate: String(s.rate), net: s.netSum, vat: s.vatSum }))
     .sort((a, b) => RATE_ORDER.indexOf(a.rate) - RATE_ORDER.indexOf(b.rate));
 
+  if (options.foreignToPln === true && inv.currency?.trim().toUpperCase() !== 'PLN') {
+    // Tylko zwykła faktura VAT z kursem (zaliczka, rozliczenie i korekta czekają na G29).
+    const rate = inv.exchangeRate;
+    if (inv.invoiceType !== 'regular' || rate === undefined) throw new OutgoingInvoiceCurrencyNotSupportedError();
+    const inPln = rates.map((r) => ({ ...r, net: vatInPln(r.net, rate), vat: vatInPln(r.vat, rate) }));
+    return {
+      rates: inPln,
+      p15: roundToCents(inPln.reduce((sum, r) => sum + r.net + r.vat, 0)),
+    };
+  }
+
   const advancesGross = (inv.advanceSettlement ?? []).reduce((s, a) => s + roundToCents(a.advance_amount), 0);
   const p15 =
     inv.invoiceType === 'final'
@@ -568,8 +647,8 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
 function toLineItem(line: JpkInvoiceLine, inv: JpkInvoice): InvoiceLineItem {
   const rate = line.vatRate.trim().toLowerCase();
   if (!Object.prototype.hasOwnProperty.call(RATE_FIELDS, rate)) throw unsupportedRate(inv, line.vatRate.trim());
-  const pct = rate === '23' || rate === '8' || rate === '5' ? Number(rate) / 100 : 0;
-  const vat = line.vatAmount ?? roundToCents(line.netAmount * pct);
+  const pct = linePct(rate);
+  const vat = line.vatAmount ?? vatFromNetCents(line.netAmount, pct);
   return {
     ordinal: line.position,
     name: line.name,
@@ -608,6 +687,14 @@ function buildFaktura(
   if (inv.buyerAddress?.trim()) f.ele('P_3B').txt(znaki(inv.buyerAddress));
   f.ele('P_3C').txt(znaki(inv.sellerName || issuer.name));
   f.ele('P_3D').txt(znaki(sellerAddress ?? ''));
+  // W8 (plan zero C2): faktura z usługą „np II” ma NIP sprzedawcy z prefiksem PL, jak plik
+  // FA(3) (art. 97 ust. 10 pkt 3, RP-FA-VATUE-01); korekta liczy też stawki stanów przed i po.
+  const pozycjeStawek = [
+    ...inv.lines,
+    ...(inv.correctionStates?.before ?? []),
+    ...(inv.correctionStates?.after ?? []),
+  ].map((line) => line.vatRate);
+  if (sellerNeedsVatUePrefix(pozycjeStawek)) f.ele('P_4A').txt(SELLER_VAT_UE_PREFIX);
   f.ele('P_4B').txt(inv.sellerNip || issuer.nip);
   // Nabywca z UE bez NIP-u (AUD-70): P_5A = prefiks (TKodyKrajowUE, Grecja
   // „EL”), P_5B = numer bez prefiksu. Numer spoza listy krajów UE — bez obu

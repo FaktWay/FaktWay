@@ -212,7 +212,7 @@
     "plakietki": 0
   },
   "components/import-danych/import-center.tsx": {
-    "myslniki": 2,
+    "myslniki": 1,
     "plakietki": 0
   },
   "components/import-danych/import-history.tsx": {
@@ -243,19 +243,11 @@
     "myslniki": 2,
     "plakietki": 0
   },
-  "components/invoices/correction-actions.ts": {
-    "myslniki": 1,
-    "plakietki": 0
-  },
   "components/invoices/correction-form.tsx": {
     "myslniki": 9,
     "plakietki": 0
   },
   "components/invoices/draft-invoice-actions.tsx": {
-    "myslniki": 1,
-    "plakietki": 0
-  },
-  "components/invoices/final-actions.ts": {
     "myslniki": 1,
     "plakietki": 0
   },
@@ -511,10 +503,6 @@
     "myslniki": 1,
     "plakietki": 0
   },
-  "lib/import/fa3-content.ts": {
-    "myslniki": 1,
-    "plakietki": 0
-  },
   "lib/import/fa3-parser.ts": {
     "myslniki": 3,
     "plakietki": 0
@@ -524,7 +512,7 @@
     "plakietki": 0
   },
   "lib/import/imported-invoice-row.ts": {
-    "myslniki": 8,
+    "myslniki": 2,
     "plakietki": 0
   },
   "lib/import/jpk-fa-parser.ts": {
@@ -540,6 +528,10 @@
     "plakietki": 0
   },
   "lib/invoices/display-date.ts": {
+    "myslniki": 1,
+    "plakietki": 0
+  },
+  "lib/invoices/issue-final.ts": {
     "myslniki": 1,
     "plakietki": 0
   },
@@ -801,10 +793,6 @@
   },
   "lib/support/support-actions.ts": {
     "myslniki": 1,
-    "plakietki": 0
-  },
-  "lib/xml/fa3-annotations.ts": {
-    "myslniki": 4,
     "plakietki": 0
   },
   "lib/xml/fa3-generator.ts": {

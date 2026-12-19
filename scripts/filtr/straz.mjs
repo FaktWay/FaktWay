@@ -238,6 +238,21 @@ export function idPrzepisow(json, zbior = new Set()) {
   return zbior;
 }
 
+/**
+ * Obszary z mapy (`obszary` przepisu), dla których rejestr ma choć jedną regułę
+ * `RP-…`. Obszar poza tym zbiorem nie ma czego przytoczyć w karcie R1.
+ */
+export function obszaryPrzepisow(json, zbior = new Set()) {
+  if (Array.isArray(json)) for (const element of json) obszaryPrzepisow(element, zbior);
+  else if (json && typeof json === 'object') {
+    if (typeof json.id === 'string' && /^RP-[A-Z0-9-]+$/.test(json.id) && Array.isArray(json.obszary)) {
+      for (const obszar of json.obszary) if (typeof obszar === 'string') zbior.add(obszar);
+    }
+    for (const wartosc of Object.values(json)) obszaryPrzepisow(wartosc, zbior);
+  }
+  return zbior;
+}
+
 const pasuje = (wzorce, plik) => wzorce.some((wzorzec) => pasujeDoWzorca(wzorzec, plik));
 
 // ---------------------------------------------------------------------------
@@ -246,10 +261,10 @@ const pasuje = (wzorce, plik) => wzorce.some((wzorzec) => pasujeDoWzorca(wzorzec
 /**
  * @param {{
  *   pliki: { plik: string, status: string, poprzedni?: string, patch?: string, tresc?: string }[],
- *   mapaMain: object | null, mapaPR: object | null,
- *   zapadkaMain?: object | null, zapadkaPR?: object | null,
+ *   mapaMain: object | null, mapaPR: object | null, mapaBazyPR?: object | null,
+ *   zapadkaMain?: object | null, zapadkaPR?: object | null, zapadkaBazyPR?: object | null,
  *   opis: string, etykiety: string[], zdarzenia: object[], osoby: string[], ostatniPush?: string,
- *   plikiRepo: string[], przepisy: Set<string>,
+ *   plikiRepo: string[], przepisy: Set<string>, obszaryPrzepisow?: Set<string>,
  * }} dane
  */
 export function ocenPR(dane) {
@@ -328,13 +343,25 @@ export function ocenPR(dane) {
   // 3. Zmiany chronione.
   const maszyneria = dane.pliki.filter((p) => pasuje(MASZYNERIA, p.plik) || (p.poprzedni && pasuje(MASZYNERIA, p.poprzedni)));
   if (maszyneria.length > 0) wymagaj(ZGODA_FILTRA, `maszyneria filtra: ${maszyneria.map((p) => p.plik).join(', ')}`);
-  if (mapaPRPoprawna && dane.mapaMain) {
-    for (const oslabienie of porownajMapy(dane.mapaMain, dane.mapaPR, [...istniejace])) {
-      wymagaj(ZGODA_FILTRA, `osłabienie mapy: ${oslabienie}`);
+  // Osłabienie i wzrost zapadki liczymy względem punktu rozejścia PR z main
+  // (mapaBazyPR, zapadkaBazyPR), nie względem nowszego main: scalenie
+  // trójstronne zachowuje wpisy dopisane w main po rozejściu, więc ich brak
+  // w głowie PR nie jest zmianą z PR (przegląd #786, kolejka bez „strict”).
+  // Bez punktu rozejścia porównanie zostaje względem main, czyli ostrzej.
+  if (mapaPRPoprawna && (dane.mapaBazyPR || dane.mapaMain)) {
+    let oslabienia;
+    try {
+      oslabienia = porownajMapy(dane.mapaBazyPR ?? dane.mapaMain, dane.mapaPR, [...istniejace]);
+    } catch (blad) {
+      // Mapa z punktu rozejścia w starszym układzie: wracamy do main (ostrzej).
+      if (!dane.mapaBazyPR || !dane.mapaMain) throw blad;
+      oslabienia = porownajMapy(dane.mapaMain, dane.mapaPR, [...istniejace]);
     }
+    for (const oslabienie of oslabienia) wymagaj(ZGODA_FILTRA, `osłabienie mapy: ${oslabienie}`);
   }
   if (dane.zapadkaPR) {
-    for (const wzrost of wzrostZapadki(dane.zapadkaMain ?? {}, dane.zapadkaPR)) wymagaj(ZGODA_FILTRA, `wzrost zapadki: ${wzrost}`);
+    const zapadkaOdniesienia = dane.zapadkaBazyPR ?? dane.zapadkaMain ?? {};
+    for (const wzrost of wzrostZapadki(zapadkaOdniesienia, dane.zapadkaPR)) wymagaj(ZGODA_FILTRA, `wzrost zapadki: ${wzrost}`);
   }
   for (const p of dane.pliki) {
     if (!pasujeDoWzorca(TESTY_FILTRA, p.plik) && !(p.poprzedni && pasujeDoWzorca(TESTY_FILTRA, p.poprzedni))) continue;
@@ -442,8 +469,26 @@ function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }) {
     } else if (dane.przepisy.size > 0) {
       const podane = karta.przepisy.match(/RP-[A-Z0-9-]+/g) ?? [];
       const nieznane = podane.filter((id) => !dane.przepisy.has(id));
-      if (podane.length === 0 && !/nowy przepis/i.test(karta.przepisy)) {
-        blad('karta zmiany: R1 bez id reguły z rejestru', 'Wskaż id reguł (RP-…) z filtr/przepisy/ albo napisz „nowy przepis:” ze źródłem.');
+      // Obszar R1 bez żadnej reguły w rejestrze nie ma czego przytoczyć: wystarczy
+      // uzasadniony brak („brak reguły w rejestrze dla obszaru …”). Gdy choć jeden
+      // obszar R1 w PR ma regułę, id nadal obowiązuje. Bez danych o obszarach
+      // (`obszaryPrzepisow`) straż działa jak dotąd.
+      // Liczą się tylko obszary, które w mapie (PR albo main) mają poziom R1: wiersz
+      // pliku R1 niesie też obszary niższego poziomu (np. `tresci` R2 z regułą).
+      const idObszarowR1 = new Set(
+        [dane.mapaMain, dane.mapaPR].flatMap((mapa) => (mapa?.obszary ?? []).filter((o) => o.poziom === 'R1').map((o) => o.id)),
+      );
+      const obszaryR1 = new Set(wiersze.filter((w) => w.poziom === 'R1').flatMap((w) => w.obszary).filter((obszar) => idObszarowR1.has(obszar)));
+      // Pusty zbiór to brak danych z rejestru, a nie „żaden obszar nie ma reguły”.
+      const znaObszary = dane.obszaryPrzepisow instanceof Set && dane.obszaryPrzepisow.size > 0;
+      const zRegula = znaObszary ? [...obszaryR1].filter((obszar) => dane.obszaryPrzepisow.has(obszar)) : [];
+      const bezReguly = znaObszary && obszaryR1.size > 0 && zRegula.length === 0 && /regu/i.test(karta.przepisy);
+      if (podane.length === 0 && !/nowy przepis/i.test(karta.przepisy) && !bezReguly) {
+        blad(
+          'karta zmiany: R1 bez id reguły z rejestru',
+          'Wskaż id reguł (RP-…) z filtr/przepisy/ albo napisz „nowy przepis:” ze źródłem. Gdy żaden obszar R1 w PR nie ma reguły w rejestrze, napisz „brak reguły w rejestrze dla obszaru …”.' +
+            (zRegula.length > 0 ? ` Obszary R1 z regułą w rejestrze: ${zRegula.join(', ')}. Dla nich wskaż id.` : ''),
+        );
       }
       if (nieznane.length > 0) {
         blad(`karta zmiany: nieznane id w rejestrze: ${nieznane.join(', ')}`, 'Popraw id albo dodaj regułę do rejestru w tym PR (zgoda:wiedza-prawna).');
@@ -532,11 +577,14 @@ function zDysku(sciezka) {
 function przepisyZDysku() {
   const katalog = join(KATALOG_REPO, 'filtr/przepisy');
   const zbior = new Set();
-  if (!existsSync(katalog)) return zbior;
+  const obszary = new Set();
+  if (!existsSync(katalog)) return { zbior, obszary };
   for (const plik of readdirSync(katalog).filter((p) => p.endsWith('.json'))) {
-    idPrzepisow(JSON.parse(readFileSync(join(katalog, plik), 'utf8')), zbior);
+    const json = JSON.parse(readFileSync(join(katalog, plik), 'utf8'));
+    idPrzepisow(json, zbior);
+    obszaryPrzepisow(json, obszary);
   }
-  return zbior;
+  return { zbior, obszary };
 }
 
 /** Zbiera dane PR przez API. Kod z PR nie jest pobierany: tylko JSON mapy, rejestru i zapadki. */
@@ -572,20 +620,49 @@ export async function zbierzDane({ repo, numer, token }) {
       return { blad: `niepoprawny JSON w ${sciezka}` };
     }
   };
-  const przepisy = przepisyZDysku();
+  const { zbior: przepisy, obszary: obszaryReguly } = przepisyZDysku();
   for (const sciezka of zmienioneSciezki) {
-    if (pasujeDoWzorca('filtr/przepisy/*.json', sciezka)) idPrzepisow(await json(sciezka), przepisy);
+    if (pasujeDoWzorca('filtr/przepisy/*.json', sciezka)) {
+      const zPR = await json(sciezka);
+      idPrzepisow(zPR, przepisy);
+      obszaryPrzepisow(zPR, obszaryReguly);
+    }
   }
   const zgody = zDysku(SCIEZKA_ZGOD) ?? { osoby: [] };
   const ostatni = commity.at(-1);
+  // Punkt rozejścia PR z gałęzią bazową: mapa i zapadka z niego są
+  // odniesieniem dla osłabień (ocenPR). Bez niego (błąd API) zostaje main.
+  let mapaBazyPR = null;
+  let zapadkaBazyPR = null;
+  if (zmienioneSciezki.has(SCIEZKA_MAPY) || zmienioneSciezki.has(SCIEZKA_ZAPADKI)) {
+    // SHA bazy zamiast nazwy gałęzi (stos PR na gałęzi z „/” dałby 404);
+    // per_page=1, bo potrzebny jest tylko merge_base_commit, nie lista commitów.
+    const porownanie = await gh(`${baza}/compare/${pr.base.sha}...${sha}?per_page=1`, { token, brak404: true }).catch(() => null);
+    const shaBazy = porownanie?.merge_base_commit?.sha;
+    if (shaBazy) {
+      const zBazy = async (sciezka) => {
+        const tekst = await plikZPR(baza, sciezka, shaBazy, token);
+        if (tekst === null) return null;
+        try {
+          return JSON.parse(tekst);
+        } catch {
+          return null;
+        }
+      };
+      if (zmienioneSciezki.has(SCIEZKA_MAPY)) mapaBazyPR = await zBazy(SCIEZKA_MAPY);
+      if (zmienioneSciezki.has(SCIEZKA_ZAPADKI)) zapadkaBazyPR = await zBazy(SCIEZKA_ZAPADKI);
+    }
+  }
   return {
     pr,
     dane: {
       pliki,
       mapaMain,
       mapaPR: (await json(SCIEZKA_MAPY)) ?? mapaMain,
+      mapaBazyPR,
       zapadkaMain: zDysku(SCIEZKA_ZAPADKI),
       zapadkaPR: await json(SCIEZKA_ZAPADKI),
+      zapadkaBazyPR,
       opis: pr.body ?? '',
       etykiety: (pr.labels ?? []).map((l) => l.name),
       zdarzenia,
@@ -593,6 +670,7 @@ export async function zbierzDane({ repo, numer, token }) {
       ostatniPush: ostatni?.commit?.committer?.date,
       plikiRepo: plikiRepozytorium(),
       przepisy,
+      obszaryPrzepisow: obszaryReguly,
     },
   };
 }
@@ -614,7 +692,7 @@ async function glowna(argumenty) {
     numer = zdarzenie.pull_request?.number;
   } else if (argumenty.includes('--pr')) {
     numer = Number(argumenty[argumenty.indexOf('--pr') + 1]);
-    repo = process.env.GITHUB_REPOSITORY ?? 'ezior8888-cpu/FaktWay';
+    repo = process.env.GITHUB_REPOSITORY ?? 'FaktWay/FaktWay';
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !Number.isInteger(numer) || numer <= 0) {
     console.error('Użycie: node scripts/filtr/straz.mjs --github | --pr <N> [--tylko-raport]');

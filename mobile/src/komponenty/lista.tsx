@@ -6,7 +6,7 @@
  * Okrągłe ikony Remix, liczby cyframi tabelarycznymi, statusy jako plakietki
  * (docs/mobile/ZASADY-DESIGNU.md, sekcja 5).
  */
-import { Children, Fragment, isValidElement, useState, type ReactElement, type ReactNode } from 'react';
+import { Fragment, useState, type ReactElement, type ReactNode } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps } from 'react-native';
 
 import { GradientNaglowka } from '@/komponenty/gradient-naglowka';
@@ -15,6 +15,7 @@ import { Kategoria } from '@/komponenty/kategoria';
 import { Ikona, KoloIkony, type NazwaIkony } from '@/komponenty/ikona';
 import { Tekst } from '@/komponenty/tekst';
 import { Znacznik } from '@/komponenty/znacznik';
+import { splaszcz } from '@/lib/splaszcz';
 import { tonKoloru, useKolory, type Kolory } from '@/wyglad/kolory';
 import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 
@@ -51,10 +52,19 @@ export function EkranListy({
       style={{ backgroundColor: kolory.tloGrupowane }}
       contentContainerStyle={styles.tresc}
       refreshControl={
-        onOdswiez ? <RefreshControl refreshing={odswiezam} onRefresh={() => void odswiez()} tintColor={gradient ? kolory.naGradiencie : kolory.etykietaDrugorzedna} /> : undefined
+        onOdswiez ? (
+          <RefreshControl
+            refreshing={odswiezam}
+            onRefresh={() => void odswiez()}
+            tintColor={gradient ? kolory.naGradiencie : kolory.etykietaDrugorzedna}
+            // Android (M12): kółko Material w kolorze marki na karcie; iOS tych opcji nie czyta.
+            colors={[kolory.akcent]}
+            progressBackgroundColor={kolory.tloKomorki}
+          />
+        ) : undefined
       }
       {...reszta}>
-      {gradient ? <GradientNaglowka podPaskiem={gradient === 'pod-paskiem'} /> : null}
+      {gradient ? <GradientNaglowka podPaskiem={gradient === 'pod-paskiem'} podPaskiemAndroid={Platform.OS === 'android' && gradient === true} /> : null}
       {children}
     </ScrollView>
   );
@@ -85,13 +95,6 @@ type ZPolem = { pole?: boolean };
 
 function jestPolem(el: ReactElement): boolean {
   return typeof el.type !== 'string' && (el.type as ZPolem).pole === true;
-}
-
-/** Dzieci z rozwiniętymi fragmentami (`<>...</>`), żeby linie szły między wszystkimi wierszami. */
-function splaszcz(children: ReactNode): ReactElement[] {
-  return Children.toArray(children)
-    .filter(isValidElement)
-    .flatMap((el) => (el.type === Fragment ? splaszcz((el as ReactElement<{ children?: ReactNode }>).props.children) : [el]));
 }
 
 export function Sekcja({ naglowek, opis, naglowekAkcja, naglowekWartosc, stopka, swobodna, bezKarty, linie, children }: SekcjaProps) {
@@ -174,7 +177,12 @@ function NaglowekSekcji({ tytul, opis, akcja, wartosc, wKarcie }: NaglowekSekcji
           {tytul}
         </Tekst>
         {akcja ? (
-          <Pressable onPress={akcja.onPress} hitSlop={ODSTEP.s} accessibilityRole="button" style={styles.akcjaNaglowka}>
+          <Pressable
+            onPress={akcja.onPress}
+            hitSlop={ODSTEP.s}
+            accessibilityRole="button"
+            android_ripple={{ color: kolory.fala, borderless: true }}
+            style={styles.akcjaNaglowka}>
             <Tekst styl="subheadline" kolor="akcent" waga="medium">
               {akcja.tytul}
             </Tekst>
@@ -256,7 +264,8 @@ export function Wiersz({
 }: WierszProps) {
   const kolory = useKolory();
   const { fontScale } = useWindowDimensions();
-  // Przy dużym tekście z ustawień wartość schodzi pod tytuł, żeby nic się nie ucinało.
+  // Przy dużym tekście z ustawień wartość schodzi pod tytuł, a podtytuł nie ma limitu linii
+  // (adres firmy z drugą linią ucinał się do „00-001 Warsza…”, obchód U37): nic się nie ucina.
   const duzyTekst = fontScale >= SKALA_PIONOWA;
   const pionowo = duzyTekst && Boolean(wartosc || wartoscPodpis);
   const tresc = (
@@ -274,13 +283,13 @@ export function Wiersz({
           <View style={styles.zKategoria}>
             <Kategoria nazwa={kategoria} />
             {podtytul ? (
-              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={pionowo ? 6 : 4} selectable={zaznaczalna} style={styles.rozciagniety}>
+              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna} style={styles.rozciagniety}>
                 {podtytul}
               </Tekst>
             ) : null}
           </View>
         ) : podtytul ? (
-          <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={pionowo ? 6 : 4} selectable={zaznaczalna}>
+          <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna}>
             {podtytul}
           </Tekst>
         ) : null}

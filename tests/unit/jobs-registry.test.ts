@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 
 import { allEventQueues, CRON_JOBS } from '@/lib/jobs/queues';
 import { getRegisteredJobs } from '@/lib/jobs/registry';
+import { PONOWIENIA_MIESIACA } from '@/lib/jobs/runners/ksiegowosc-miesiac';
+import { PONOWIENIA_TERMINOW } from '@/lib/jobs/runners/ksiegowosc-terminy';
 
 // Side-effect: rejestracje paczek.
 import '@/lib/jobs/handlers/package-a';
@@ -61,12 +63,14 @@ describe('rejestr jobów', () => {
       'cron.ksef-health-check',
       'cron.ksef-lifecycle-reconcile',
       'cron.ksef-lifecycle-report',
+      // +1 (B2b-2, 30.11.2026): alarm o fakturze, która nie poszła do KSeF.
+      'cron.ksef-unsent-alarm',
       'cron.nightly-validation-recheck',
       'cron.retention-delete',
       'cron.support-chat-retention',
       'cron.verify-backup',
     ];
-    expect(packageA.length).toBe(15);
+    expect(packageA.length).toBe(16);
     for (const q of packageA) expect(queues, `brak ${q}`).toContain(q);
   });
 
@@ -116,6 +120,10 @@ describe('rejestr jobów', () => {
     // Pliki paczek archiwum (00190): przebieg idempotentny, ponowienie po błędzie magazynu
     // bierze tylko pliki bez znacznika, więc domyślne 4 próby.
     expect(byQueue.get('cron.document-archive-cleanup')?.maxRetries).toBe(4);
+    // Przypomnienia o terminach (FZ-030, D32): ostatnia próba (`attempt === PONOWIENIA_TERMINOW`) wysyła przypomnienie
+    // mimo błędu odczytu VAT, więc liczba ponowień w rejestracji musi być tą samą stałą.
+    expect(byQueue.get('cron.ksiegowosc-terminy')?.maxRetries).toBe(PONOWIENIA_TERMINOW);
+    expect(byQueue.get('cron.ksiegowosc-miesiac')?.maxRetries).toBe(PONOWIENIA_MIESIACA);
   });
 
   it('dunning ma limit równoległości per tenant (grupa pg-boss)', () => {
@@ -246,7 +254,11 @@ describe('rejestr jobów', () => {
     // 61: od 11.11.2026 (krok 8.1, część 3, 00197) +1 kolejka dzwonka
     // `invoice.payment.received.bell`: drugi odbiorca zdarzenia „wpłata zapisana” (obok
     // pusha), po jednym jobie na zapisaną wpłatę, bez cronów. Worker: 64 kolejki, „33/33 cronów”.
-    expect(registered.length).toBe(61);
+    // 62: od 16.11.2026 (krok 2.8, 00207) +1 job `cleanup-invoice-form-drafts` (cron
+    // `cron.cleanup-invoice-form-drafts` raz na dobę o 03:30: retencja 30 dni kopii roboczych
+    // formularza faktury z danymi nabywcy). Worker: 65 kolejek, „34/34 cronów”.
+    // +1: od B2b-2 (30.11.2026) z `cron.ksef-unsent-alarm`.
+    expect(registered.length).toBe(63);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {

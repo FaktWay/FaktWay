@@ -10,17 +10,26 @@ name: Agent guard
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  # Kolejka scalania: agent guard ocenił PR przed wejściem do kolejki (wymagana
+  # kontrola PR). Na commicie grupy zadanie jest pominięte, a pominięte
+  # zadanie GitHub liczy jako zaliczoną wymaganą kontrolę.
+  merge_group:
 
 permissions:
   contents: read
 
+# Jak w „Filtr: straż”: anuluje się tylko przebieg z poprzedniego pushu. Zdarzenia
+# etykiet nie anulują niczego, bo anulowany przebieg zostaje na SHA głowy jako
+# osobna, czerwona pozycja `statusCheckRollup`. Bez `if:` na etykiety: pominięte
+# zadanie liczy się jako zaliczone.
 concurrency:
-  group: agent-guard-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: agent-guard-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'synchronize' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   agent-guard:
     name: Agent guard
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

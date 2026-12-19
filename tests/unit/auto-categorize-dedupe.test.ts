@@ -32,13 +32,32 @@ vi.mock('@/lib/supabase/admin', () => ({
       Object.assign(q, {
         select: () => q,
         eq: (column: string, value: unknown) => { filters.set(column, value); return q; },
-        limit: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        // Krok 1.3 (00175): paragony z NIP do faktury to lista kosztów, tu pusta.
+        limit: () =>
+          table === 'memberships'
+            ? Promise.resolve({ data: [{ user_id: 'u-1' }], error: null })
+            : table === 'expenses'
+              ? Promise.resolve({ data: [], error: null })
+              : q,
+        is: () => q,
+        neq: () => q,
+        gte: () => q,
+        lte: () => q,
+        order: () => q,
         insert: (r: Row) => {
           insertRow = r;
           db.inserts.push(r);
           return q;
         },
         single: async () => {
+          // Sprawdzenie faktury przed zapisem kosztu (`.single()`): brak wiersza to PGRST116.
+          if (table === 'invoices' && filters.has('origin')) {
+            const row = db.currentInvoice;
+            return row && [...filters].every(([key, value]) => row[key] === value)
+              ? { data: row, error: null }
+              : { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } };
+          }
           if (table === 'invoices') {
             return {
               data: {
@@ -66,6 +85,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           return { data: insertRow ? { id: 'exp-1' } : null, error: null };
         },
         maybeSingle: async () => {
+          if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
           if (table === 'invoices') {
             const row = db.currentInvoice;
             return { data: row && [...filters].every(([key, value]) => row[key] === value) ? row : null, error: null };
@@ -77,7 +97,6 @@ vi.mock('@/lib/supabase/admin', () => ({
               error: db.existingError,
             };
           }
-          if (table === 'memberships') return { data: { user_id: 'u-1' }, error: null };
           return { data: null, error: null };
         },
       });

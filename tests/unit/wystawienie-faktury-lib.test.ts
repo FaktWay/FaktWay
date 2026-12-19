@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   enqueue: vi.fn(),
   calls: [] as Array<{ table: string; op: string; payload?: unknown; filters: Array<[string, unknown]> }>,
   draftRow: null as Record<string, unknown> | null,
+  pusteUstawieniaVat: false,
 }));
 
 const TENANT_ROW = {
@@ -35,8 +36,12 @@ function fakeSupabase() {
     from(table: string) {
       const call: (typeof mocks.calls)[number] = { table, op: 'select', filters: [] };
       mocks.calls.push(call);
+      let columns = '';
       const q = {
-        select: () => q,
+        select: (c?: string) => {
+          columns = c ?? '';
+          return q;
+        },
         eq: (column: string, value: unknown) => {
           call.filters.push([column, value]);
           return q;
@@ -51,7 +56,10 @@ function fakeSupabase() {
           return q;
         },
         maybeSingle: async () => ({
-          data: table === 'tenants' ? TENANT_ROW : table === 'invoices' ? mocks.draftRow : null,
+          data:
+            mocks.pusteUstawieniaVat && columns === 'vat_exemption_basis'
+              ? null
+              : table === 'tenants' ? TENANT_ROW : table === 'invoices' ? mocks.draftRow : null,
           error: null,
         }),
         single: async () => ({ data: call.op === 'insert' ? { id: 'inv-new' } : null, error: null }),
@@ -140,6 +148,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.calls = [];
   mocks.draftRow = null;
+  mocks.pusteUstawieniaVat = false;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   mocks.auth.mockImplementation(async () => ({ supabase: fakeSupabase(), user: { id: 'user-1' }, tenantId: 'ten-1', role: 'owner' }));
@@ -224,6 +233,22 @@ describe('szkic: akcja strony i lib robią to samo', () => {
   });
 });
 
+describe('nieudany odczyt zwolnienia z VAT', () => {
+  it.each([
+    ['szkic', saveDraftAction, saveRegularDraft],
+    ['„Wystaw i wyślij”', saveAndSendInvoiceAction, saveAndSendRegularInvoice],
+  ] as const)('%s: komunikat z wyjściem, bez zapisu i bez kolejki', async (_n, akcja, lib) => {
+    mocks.pusteUstawieniaVat = true;
+    const zAkcji = await akcja(form(), 'ten-1');
+    const zLib = await lib(await kontekst(), form());
+    expect(zAkcji).toEqual({ success: false, error: expect.stringContaining('pomoc@faktway.pl') });
+    expect(zAkcji.success === false && zAkcji.error).not.toContain('odpowiedź bazy');
+    expect(zLib).toEqual(zAkcji);
+    expect(mocks.calls.filter((c) => c.op === 'insert')).toEqual([]);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+});
+
 describe('wysyłka szkicu: akcja strony i lib robią to samo', () => {
   const szkic = {
     id: 'inv-1',
@@ -270,7 +295,7 @@ describe('wysyłka szkicu: akcja strony i lib robią to samo', () => {
     mocks.draftRow = null;
     const zAkcji = await sendDraftInvoiceAction('inv-1');
     const zLib = await sendRegularDraft({ supabase: fakeSupabase() as never, userId: 'user-1', tenantId: 'ten-1' }, 'inv-1');
-    expect(zAkcji).toEqual({ success: false, error: 'Nie znaleziono faktury w tej organizacji.' });
+    expect(zAkcji).toEqual({ success: false, error: 'Nie znaleziono faktury w tej firmie. Mogła zostać usunięta albo w innej karcie wybrano inną firmę. Odśwież listę faktur.' });
     expect(zLib).toEqual({ ...zAkcji, reason: 'not_found' });
   });
 });

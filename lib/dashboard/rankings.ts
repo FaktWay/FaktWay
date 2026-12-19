@@ -1,7 +1,7 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { assertAcceptedEnvironmentKnown } from '@/lib/dashboard/monthly-figures';
 import { normalizeProductName } from '@/lib/dashboard/product-name';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesInPln, outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { shortCompanyName } from '@/lib/format/company-name';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { fetchSettledAdvancesTotals } from '@/lib/invoices/settled-advances';
@@ -388,9 +388,9 @@ export async function getTopClients(
   const { from: currentFrom } = warsawMonthWindow(now, 12);
 
   await assertAcceptedEnvironmentKnown(supabase, tenantId, from, toExclusive);
-  const rows = await readCompletePages(CLIENT_INVOICES_READ_ERROR, (start, end) => supabase
+  const fetched = await readCompletePages(CLIENT_INVOICES_READ_ERROR, (start, end) => supabase
     .from('invoices')
-    .select('id, issue_date, net_total, invoice_kind, advance_invoice_ids, currency, buyer_nip, buyer_data, is_b2c', { count: 'exact' })
+    .select('id, issue_date, net_total, invoice_kind, advance_invoice_ids, currency, buyer_nip, buyer_data, is_b2c, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines', { count: 'exact' })
     .eq('tenant_id', tenantId)
     .eq('direction', 'outgoing')
     .eq('ksef_status', 'accepted')
@@ -399,7 +399,8 @@ export async function getTopClients(
     .lt('issue_date', toExclusive)
     .order('id', { ascending: true })
     .range(start, end));
-  assertOutgoingInvoicesInPln(rows);
+  // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
+  const rows = outgoingRowsToPln(fetched);
   if (rows.length === 0) return [];
 
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, rows);

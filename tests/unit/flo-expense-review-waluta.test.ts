@@ -415,9 +415,27 @@ function fakeClient(result: {
     columns: [] as string[],
     eq: [] as Array<[string, string]>,
   };
+  // Strony po `id` jak w bazie (sesja 29 planu skalowania): `gt` pomija już
+  // przeczytane, `limit` ucina stronę; odczyt kończy pusta strona.
+  const page = (afterId: string | null, limit: number) => {
+    if (!result.data) return result;
+    const data = [...result.data]
+      .sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0))
+      .filter((row) => afterId === null || String(row.id) > afterId)
+      .slice(0, limit);
+    return { data, error: result.error };
+  };
   const client = {
     from: (table: string) => {
       calls.table.push(table);
+      let afterId: string | null = null;
+      const query = {
+        gt: (_column: string, value: string) => {
+          afterId = value;
+          return query;
+        },
+        order: () => ({ limit: async (limit: number) => page(afterId, limit) }),
+      };
       return {
         select: (columns: string) => {
           calls.columns.push(columns);
@@ -425,9 +443,9 @@ function fakeClient(result: {
             eq: (column: string, value: string) => {
               calls.eq.push([column, value]);
               return {
-                eq: async (column2: string, value2: string) => {
+                eq: (column2: string, value2: string) => {
                   calls.eq.push([column2, value2]);
-                  return result;
+                  return query;
                 },
               };
             },
@@ -450,9 +468,9 @@ describe('readSellerHistory', () => {
       expect.arrayContaining([
         'id',
         'gross_amount',
-        'is_deductible',
         'currency:ocr_extracted_data->>currency',
         'fx:ocr_extracted_data->fx',
+        'pln_confirmation:ocr_extracted_data->pln_confirmation',
       ]),
     );
     expect(calls.eq).toEqual([
@@ -496,24 +514,23 @@ describe('readSellerHistory', () => {
     expect(history.medianGross).toBe(200);
   });
 
-  it('koszt bez kursu poprawiony ręcznie na złotówki i włączony do KPiR wchodzi do mediany', async () => {
+  it('FZ-042: do mediany wchodzą złote potwierdzone; sam udział w KPiR nie dowodzi złotych', async () => {
     const { client } = fakeClient({
       data: [
-        // Ślad OCR dalej mówi „EUR” bez kursu, ale klient wpisał kwotę
-        // w złotych i włączył koszt do KPiR.
-        { id: 'a', gross_amount: 430.5, is_deductible: true, currency: 'EUR', fx: null },
-        // Wciąż poza KPiR — kwota w euro.
-        { id: 'b', gross_amount: 100, is_deductible: false, currency: 'EUR', fx: null },
-        // Złotówki wyłączone z KPiR (np. wydatek prywatny) — dalej złotówki.
-        { id: 'c', gross_amount: 80, is_deductible: false, currency: 'PLN', fx: null },
+        // Wiersz sprzed E17b: w KPiR, ale nikt nie potwierdził złotych.
+        { id: 'a', gross_amount: 100, is_deductible: true, currency: 'EUR', fx: null, pln_confirmation: null },
+        // Potwierdzone złote, także gdy koszt jest poza KPiR.
+        { id: 'b', gross_amount: 430.5, is_deductible: false, currency: 'EUR', fx: null, pln_confirmation: { confirmed_by: 'u-1' } },
+        // Złotówki wyłączone z KPiR (np. wydatek prywatny): dalej złotówki.
+        { id: 'c', gross_amount: 80, is_deductible: false, currency: 'PLN', fx: null, pln_confirmation: null },
       ],
       error: null,
     });
     const history = await readSellerHistory('ten-1', 'Sklep Testowy', client);
 
     expect(history.entries).toEqual([
-      { expenseId: 'a', grossPln: 430.5 },
-      { expenseId: 'b', grossPln: null },
+      { expenseId: 'a', grossPln: null },
+      { expenseId: 'b', grossPln: 430.5 },
       { expenseId: 'c', grossPln: 80 },
     ]);
   });
