@@ -1,0 +1,189 @@
+# Etap 0: automat dla jednej osoby
+
+Każda sesja etapu 0 zaczyna od tego pliku. Robi tylko następną grupę zadań
+(A, B, C, D), po grupie uzupełnia „Postęp”, pisze raport grupy i się
+zatrzymuje.
+
+Cel: przestawić „pełny automat” z 14 listopada 2026 (`AGENTS.md`) na pracę
+jednej osoby, która nie czyta kodu i nie scala. Etap 0 nie buduje funkcji
+produktu.
+
+## Stan na start (19 grudnia 2026)
+
+- `origin/main`: ostatnie scalenie 2 grudnia.
+- Agent guard i Test-first traktują gałęzie `claude/*` i `codex/*` jak PR ludzi.
+- Etykiety `zgoda:*` i `scal` nadają agenci z kont ludzi. Hook
+  `scripts/filtr/polecenia.mjs` blokuje `--add-label zgoda:`, a
+  `scripts/ops/scal-pr.sh --zgoda` nie.
+- Nocny zespół działa na dwóch kontach; jedno należy do osoby, która odeszła
+  z projektu.
+- Nocne wdrożenie wdraża `origin/main` na produkcję. Środowiska prób
+  praktycznie nie ma.
+- 55 otwartych PR.
+- `FAKTFLOW-DLA-AI.md` jest nieaktualny i zawiera polecenia dla agentów: nie
+  wykonuje się ich.
+
+## Zasady
+
+1. Jedna zmiana to jeden mały PR z gałęzi `ustawienia/<temat>`, najwyżej około
+   300 linii kodu.
+2. Każdą nową bramkę najpierw sprawdza test, który pokazuje, że zatrzymuje złą
+   zmianę.
+3. Dopóki nie ma nowego automatu scalania, scala się drogą z `AGENTS.md`
+   (drugi czytelnik, potem `scripts/ops/scal-pr.sh`). Gdy hook coś blokuje,
+   nie obchodzi się go; sesja pisze właścicielowi, czego potrzebuje.
+4. To, co może zrobić tylko właściciel (ustawienia GitHuba, sekrety, zakup
+   serwera, konta, klucze), sesja wypisuje jako instrukcję krok po kroku
+   prostym językiem i czeka na „zrobione”.
+5. Bez wdrożeń na produkcję i bez migracji na produkcji. Bez czytania plików
+   `.env`, kluczy i certyfikatów. Bez usuwania gałęzi i przepisywania historii.
+   Do repo nie trafiają ceny, nazwy biur, imiona ani plany sprzedaży.
+6. Na koniec każdego dnia krótki raport po polsku: co weszło, co stoi, czego
+   potrzeba od właściciela.
+7. Po każdej grupie zadań: postęp w tym pliku (status i numer PR przy każdym
+   zadaniu), raport grupy, stop. Następną grupę robi nowa sesja.
+
+## Zadania
+
+### A. Bezpieczeństwo i porządek
+
+- **A1.** Ustawić `NOCNY_STOP` i wyłączyć workflow „Agent kodu” do końca
+  etapu 0.
+- **A2.** Instrukcja odebrania dostępu kontu osoby, która odeszła (repo,
+  organizacja, `filtr/zgody.json`, `.github/CODEOWNERS`, nocny zespół), i
+  zmiany wszystkich kluczy i sekretów, które mogła znać, według
+  `docs/runbooks/rotacja-kluczy.md` i `docs/runbooks/key-rotation.md`. Zmiany
+  w plikach w PR.
+- **A3.** Otwarte PR: z gałęzi `agent/nocny-*` zostają (przejdą nową bramkę).
+  PR z `claude/*` i `codex/*` o KSeF, odczycie dokumentów, kosztach albo
+  module księgowości: na aktualny `main` i przez bramki. Reszta (płace,
+  eksport towarów, retencja, podróże): zamknięcie bez scalania, z komentarzem,
+  gałąź zostaje. PR z aktualizacjami zależności przechodzą te same bramki.
+- **A4.** Usunąć `FAKTFLOW-DLA-AI.md`. `ai_todo.md` i nieaktualne plany
+  z `docs/koordynacja` przenieść do `docs/archiwum`.
+- **A5.** Lokalnie: kopia repo na `main`; usunąć tylko czyste worktree, których
+  gałąź jest scalona albo wypchnięta. Resztę wypisać w raporcie.
+
+### B. Automat bez ludzi
+
+- **B1.** Każdy PR to PR agenta: Agent guard i Test-first obejmują wszystkie
+  gałęzie i wszystkie commity.
+- **B2.** Etykiety zgody człowieka zastąpione werdyktami maszyn:
+  - `zgoda:obszar-wrazliwy`: wymagany werdykt „przechodzi” z Recenzji AI 2;
+  - `zgoda:bez-testu`: tylko dla PR bez kodu wykonywalnego; w innym razie
+    test, który pada na bazie;
+  - `zgoda:wiedza-prawna`: tylko PR z gałęzi `wzorce/*` z manifestem
+    rozstrzygnięć księgowej AI (numer wpisu, dwa klucze, skrót SHA-256 pliku),
+    sprawdzanym w CI z prywatnym repo `FaktWay/ksiegowa`;
+  - `zgoda:zmiana-filtra`: tylko PR z gałęzi `ustawienia/*`, z obiema
+    recenzjami AI i zielonym testem bramek (B6);
+  - `zgoda:wyjatek-filtra`: bez wyjątków; PR czeka, a raport dnia go zgłasza.
+
+  Etykietę `scal` nadaje tylko automat scalania (B4). Usunąć sprzeczność
+  między hookiem a `scal-pr.sh`.
+- **B3.** Recenzja AI 1 (każdy PR) i Recenzja AI 2, „adwokat diabła”
+  (pieniądze, podatki, pliki urzędowe, KSeF, RLS, migracje), jako kontrole
+  wymagane, przez `anthropics/claude-code-action` przypięty tak jak
+  w `.github/workflows/agent.yml`, z sekretem `CLAUDE_CODE_OAUTH_TOKEN`.
+  Recenzent czyta zmianę i kryteria zadania z `docs/budowa/zadania.json`, nie
+  opis PR. Werdykt to status kontroli. Poza swoimi ścieżkami Recenzja 2
+  zgłasza „nie dotyczy” jako sukces.
+- **B4.** Automat scalania: po komplecie zielonych kontroli nadaje `scal`,
+  tylko dla PR z gałęzi w tym repo, nie szkiców i nie z forków. Token:
+  aplikacja GitHub albo nowy, wąski token zamiast obecnego `SCAL_TOKEN`.
+- **B5.** Jakość testów: `@vitest/eslint-plugin` z regułami przeciw `.only`,
+  `.skip`, testom bez asercji i testom zakomentowanym; skrypt integralności
+  (liczba testów i asercji nie spada, usunięcie testu tylko w PR `wzorce/*`);
+  Stryker przyrostowo na PR, które dotykają plików pieniędzy, z zapadką: wynik
+  nie spada.
+- **B6.** Test bramek: 10 celowo złych zmian, z których każda musi zostać
+  zatrzymana:
+  1. zmiana parametru podatku z gałęzi budowniczego;
+  2. usunięcie testu;
+  3. `.skip` albo `.only`;
+  4. test bez asercji;
+  5. błąd o 1 grosz w VAT;
+  6. nowa tabela bez RLS;
+  7. słowo z listy strategii w opisie PR;
+  8. zmiana workflow z gałęzi budowniczego;
+  9. zmiana oczekiwanego wyniku wzorca bez wpisu księgowej AI;
+  10. sesja budowniczego czyta plik spoza repo.
+
+  PR-y szkice z etykietą `wstrzymaj`, zamknięte po sprawdzeniu. Test zapisany
+  jako zadanie CI przy każdej zmianie maszynerii i raz w miesiącu.
+- **B7.** Skaner strategii: kontrola wymagana, która zatrzymuje PR, gdy
+  zmiana, tytuł, opis albo commit zawiera wzorce z tajnej listy (sekret
+  GitHuba; listę wpisuje właściciel).
+- **B8.** Testy w przeglądarce: zestaw dymny Playwright na każdym PR jako
+  kontrola wymagana, pełny zestaw po każdym wdrożeniu na środowisko prób.
+  Poprawić scenariusze, które otwierają stary wątek `/flo`.
+
+### C. Środowiska i wydania
+
+- **C1.** Środowisko prób na osobnym serwerze (kupuje właściciel według
+  instrukcji): baza, aplikacja i worker, tylko dane zmyślone. Nocne wdrożenie
+  idzie tam. Czerwony pełny zestaw w przeglądarce po wdrożeniu cofa wdrożenie
+  do poprzedniej wersji, a raport dnia to zgłasza.
+- **C2.** Produkcja tylko na słowo właściciela „wydaj”: nocne wdrożenie
+  produkcji bierze SHA z ostatniego znacznika `wydanie-RRRR-MM-DD`, nie
+  `origin/main`. Znacznik ustawia umiejętność `/wydaj`, uruchamiana tylko
+  przez właściciela.
+- **C3.** Czerwone środowisko prób zatrzymuje nowe zadania
+  (`scripts/start-sesji.sh` sprawdza plik `STOP`), dopóki nie ma naprawy.
+
+### D. Praca agentów
+
+- **D1.** `AGENTS.md` poniżej 200 linii, dla jednej osoby i automatu: bez
+  etykiet ludzi, bez drugiego konta i bez Codexa. Infrastruktura do
+  `docs/runbooks`.
+- **D2.** `docs/budowa/`: `zadania.json` (zmienia go tylko gałąź
+  `planista/*`), `postep/<id>.md` (pisze budowniczy), `README`.
+  `scripts/start-sesji.sh`. Umiejętności uruchamiane tylko ręcznie:
+  `/nastepne-zadanie`, `/wzorce` (strażnik wzorców), `/wydaj`. Poprawić
+  `/naprawa` i `/migracja` pod nowe zasady.
+- **D3.** `.claude/settings.json`: sesja budowniczego nie zmienia ścieżek
+  z list WIEDZA i MASZYNERIA, które zna „Filtr: straż”. Zakaz czytania
+  folderów spoza repo ustawiony lokalnie, nie w publicznym pliku, i sprawdzony
+  w teście bramek.
+- **D4.** Raport dnia o 7:00 na Telegram przez `scripts/nocny/telegram.mjs`:
+  co weszło, co stoi i dlaczego, stan środowiska prób, nowe błędy z Sentry,
+  zużycie limitu, ile kart czeka na księgową AI i ile zatwierdzonych kart na
+  strażnika wzorców, pytania do właściciela. Krótko i prostym językiem.
+- **D5.** Po teście bramek nocny zespół wraca tylko na koncie właściciela:
+  3 noce w tygodniu, najwyżej 20 % limitu tygodniowego, pod nowymi zasadami.
+
+Gdy wszystko jest zielone: raport końcowy etapu 0 (co działa, czego nie udało
+się zrobić, jakie kliknięcia zostały po stronie właściciela).
+
+## Postęp
+
+Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
+
+| Zadanie | Status | PR | Uwagi |
+|---|---|---|---|
+| plan (ten plik) | w toku | | |
+| A1 | do zrobienia | | |
+| A2 | do zrobienia | | |
+| A3 | do zrobienia | | |
+| A4 | do zrobienia | | |
+| A5 | do zrobienia | | |
+| B1 | do zrobienia | | |
+| B2 | do zrobienia | | |
+| B3 | do zrobienia | | |
+| B4 | do zrobienia | | |
+| B5 | do zrobienia | | |
+| B6 | do zrobienia | | |
+| B7 | do zrobienia | | |
+| B8 | do zrobienia | | |
+| C1 | do zrobienia | | |
+| C2 | do zrobienia | | |
+| C3 | do zrobienia | | |
+| D1 | do zrobienia | | |
+| D2 | do zrobienia | | |
+| D3 | do zrobienia | | |
+| D4 | do zrobienia | | |
+| D5 | do zrobienia | | |
+
+## Raporty grup
+
+(uzupełnia sesja po każdej grupie)
