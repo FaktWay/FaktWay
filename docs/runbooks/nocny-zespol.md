@@ -21,7 +21,7 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 
 | | |
 |---|---|
-| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza, wt., czw., sob. na koncie Igora (Masło). Niedziela bez AI |
+| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza. Wt., czw., sob. bez nocy (drugie konto odpięte 19.12.2026). Niedziela bez AI. Do końca etapu 0 noce stoją (`NOCNY_STOP=1`, `docs/budowa/etap-0.md`) |
 | Ile | najwyżej 20 % tygodniowego limitu na konto; stały przydział ok. 2 do 2,5 godziny pracy na noc |
 | Co robi | przegląd wczorajszych zmian, audyt modułu dnia, porcja zaległości, czerwony test, naprawa, PR, bramka, etykieta `scal`, raport |
 | Kto scala i wdraża | kolejka scalania GitHuba (po etykiecie `scal`), potem nocne wdrożenie o 03:30 na `ops-1` |
@@ -60,7 +60,7 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 | Dzień (start 01:00, Europe/Warsaw) | Konto | Wyrażenie cron w zadaniu cyklicznym |
 |---|---|---|
 | poniedziałek, środa, piątek | Bartosz | `CRON_TZ=Europe/Warsaw 0 1 * * 1,3,5` |
-| wtorek, czwartek, sobota | Igor (Masło) | `CRON_TZ=Europe/Warsaw 0 1 * * 2,4,6` |
+| wtorek, czwartek, sobota | bez nocy (drugie konto odpięte 19.12.2026, `docs/runbooks/odebranie-dostepu.md`) | brak |
 | niedziela | bez AI | testy mutacyjne na GitHubie (niżej) |
 
 - „Poniedziałek 01:00” to noc z niedzieli na poniedziałek. Bez prefiksu
@@ -589,7 +589,7 @@ wprowadza człowiek w zwykłym PR do tego pliku.
      `scal` nie wejdą do kolejki;
    - konto GitHub połączone z claude.ai i aplikacja Claude zainstalowana na
      `FaktWay/FaktWay`. PR i etykiety z nocy idą jako właściciel konta, które
-     musi być w `filtr/zgody.json` (dziś `ezior8888-cpu` i `masloigor`), bo
+     musi być w `filtr/zgody.json` (od 19.12.2026 tylko `ezior8888-cpu`), bo
      tylko od tych kont workflow przyjmuje `scal`.
 3. **Etykiety i dziennik (Bartosz, raz):**
 
