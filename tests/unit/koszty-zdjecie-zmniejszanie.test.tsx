@@ -162,6 +162,8 @@ function imgFallback({ ok, width = 0, height = 0 }: { ok: boolean; width?: numbe
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // Odczyt z poprzedniego testu nie może wznowić się w następnym.
+  window.sessionStorage.clear();
   unhandled.length = 0;
   process.on('unhandledRejection', onUnhandled);
   vi.spyOn(console, 'error').mockImplementation(() => {});

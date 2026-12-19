@@ -1138,7 +1138,7 @@
               "string",
               "null"
             ],
-            "description": "Waluta kwot: PLN, waluta faktury, gdy koszt ze skrzynki KSeF nie ma potwierdzonego kursu NBP, albo null, gdy waluty nie da się potwierdzić (sprawdź koszt w FaktWay)."
+            "description": "Waluta kwot: PLN; waluta faktury, gdy koszt ze skrzynki KSeF nie ma potwierdzonego kursu NBP; waluta dokumentu, gdy koszt spoza skrzynki KSeF nie ma kursu NBP ani potwierdzenia kwot w złotych; albo null, gdy waluty nie da się potwierdzić (sprawdź koszt w FaktWay)."
           },
           "net_amount": {
             "$ref": "#/components/schemas/Decimal"

@@ -120,6 +120,12 @@ describe('odczyt KPiR', () => {
     expect(await czytajKpir(client, 'firma-1', 2026)).toEqual({ ok: false, komunikat: KOMUNIKAT_WALUTA_KOSZTU });
   });
 
+  it('FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje księgę z numerem i wyjściem', async () => {
+    mocks.koszty = [{ ...KOSZT_KSEF, source: 'ocr_photo', ksef_invoice_id: null, ocr_extracted_data: { currency: 'EUR' } }];
+    const wynik = await czytajKpir(client, 'firma-1', 2026, { wersje: [SKALA] });
+    expect(wynik).toEqual({ ok: false, komunikat: expect.stringContaining('FZ/1 z 12.03.2026 (kwoty w EUR)') });
+  });
+
   it('wersje profilu od wołającego nie są czytane drugi raz', async () => {
     mocks.waluty = { data: [{ id: 'f-ksef-1', currency: 'PLN' }], error: null };
     const wynik = await czytajKpir(client, 'firma-1', 2026, { wersje: [SKALA] });

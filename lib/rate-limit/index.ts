@@ -45,7 +45,9 @@ export type RateLimitBucket =
   | 'mobile_api_user'
   /** Logowanie hasłem z telefonu (`POST /api/mobile/v1/logowanie`, M6b): próby z adresu i na konto. */
   | 'mobile_login_ip'
-  | 'mobile_login_email';
+  | 'mobile_login_email'
+  /** Skrzynka mailowa na koszty (krok 3.8, cz. 2): klucz `tenant:<id>` albo `sender:<id>:<adres>`. */
+  | 'expense_mailbox';
 
 export interface RateLimitConfig {
   /** Logiczny kubełek — jednoczęściowy prefix klucza Redis. */

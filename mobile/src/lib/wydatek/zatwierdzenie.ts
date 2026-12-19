@@ -14,6 +14,7 @@
  * w walucie bez kursu NBP. Zasady zapisu sprawdza serwer.
  */
 import type { KolumnaKpir, Koszt } from '../../dane-przykladowe';
+import type { BladApi } from '../api/bledy';
 import type { OdczytWydatkuOdpowiedz, ZmianyWydatkuTelefonu } from '../api/kontrakt';
 
 /** Pola ekranu sprawdzenia odczytu; kwoty w groszach. */
@@ -87,6 +88,40 @@ export function zmianyWydatku(f: FormularzWydatku, waluta: string | null): Zmian
     ...(notatki ? { notes: notatki } : {}),
     ...(waluta !== null ? { confirmPlnAmounts: f.zlotePotwierdzone } : {}),
   };
+}
+
+/**
+ * Uwaga po udanym zapisie kosztu (`zatwierdzKoszt`); ekran pokazuje ją pod
+ * tytułem „Wydatek zapisany poza KPiR”. `null` = bez uwagi.
+ *
+ * Koszt nieopisany po zapisie z potwierdzeniem złotych jest w KPiR w złotych:
+ * serwer policzył kategorię od złotych i zmienił ją (`lib/expenses/review.ts`),
+ * więc koszt czeka na opis z nową kategorią, a nie na kwoty w złotych.
+ */
+export function uwagaPoZapisie(
+  opisany: boolean,
+  waluta: string | null,
+  f: Pick<FormularzWydatku, 'zlotePotwierdzone'>,
+): string | null {
+  if (opisany) return null;
+  if (waluta !== null && f.zlotePotwierdzone) return null;
+  return 'Wydatek zapisany poza KPiR: kwoty są w walucie dokumentu. Wpisz je w złotych i zaznacz, że są w złotych.';
+}
+
+/**
+ * Lista wydatków od nowa po nieudanym zapisie kosztu (`zatwierdzKoszt`), gdy
+ * koszt na serwerze mógł się zmienić albo serwer mówi, że ekran jest sprzed
+ * zapisu:
+ * - 409: koszt zapisał się już inaczej, np. złote potwierdzone z innego ekranu
+ *   (`lib/expenses/review.ts`);
+ * - bez odpowiedzi (status 0) i 5xx: zapis mógł dojść do bazy.
+ *
+ * Bez tego lista i ponownie otwarty ekran mają koszt sprzed zapisu, a każdy
+ * następny zapis z nich dostaje tę samą odmowę. Inne odmowy (400, 404, 422,
+ * 429) przychodzą bez zapisu; sesją, kodem 2FA i firmą zajmuje się `bladZapisu`.
+ */
+export function odswiezPoBledzieZatwierdzenia(b: Pick<BladApi, 'status'>): boolean {
+  return b.status === 409 || b.status === 0 || b.status >= 500;
 }
 
 /**

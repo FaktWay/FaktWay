@@ -38,6 +38,20 @@ function normalizeNipDigits(raw: string): string | null {
   return digits.length === 10 ? digits : null;
 }
 
+/**
+ * Kategoria domyślna: żadna warstwa nie rozstrzygnęła albo model był
+ * niedostępny. Pewność 0,3 daje tylko ona. Po tym podpisie zapis kosztu
+ * (`lib/expenses/review.ts`) odróżnia `manual` z klasyfikatora od kategorii
+ * wybranej przez klienta, a przy przeliczeniu od złotych brak rozstrzygnięcia
+ * od nowej kategorii.
+ */
+export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.freeze({
+  kpir_column: 'col_13',
+  category_label: 'Pozostałe wydatki',
+  confidence: 0.3,
+  method: 'manual',
+});
+
 /** Jak klasyfikator ma traktować kwoty z `data`. */
 export interface CategorizeOptions {
   /**
@@ -49,6 +63,12 @@ export interface CategorizeOptions {
    * i heurystyki. Gdy żadna nie pasuje, zostaje kategoria domyślna.
    */
   plnAmountUnknown?: boolean;
+  /**
+   * Kategoryzacja w żądaniu klienta (zapis kosztu na stronie albo w telefonie,
+   * `lib/expenses/review.ts`), nie w jobie: model ma krótsze limity czasu
+   * (`classifyByAI`), bo telefon przerywa żądanie po 15 s.
+   */
+  interactive?: boolean;
 }
 
 export async function categorizeExpense(
@@ -91,18 +111,13 @@ export async function categorizeExpense(
     const budget = await checkTenantAiBudget(tenantId, 'classify');
     if (budget.allowed) {
       let usage: { inputTokens: number; outputTokens: number } | null = null;
-      const aiResult = await classifyByAI(data, (u) => { usage = u; });
+      const aiResult = await classifyByAI(data, (u) => { usage = u; }, { interactive: options.interactive });
       if (usage) await recordTenantAiUsage(tenantId, usage);
       if (aiResult) return aiResult;
     }
   }
 
-  return {
-    kpir_column: 'col_13',
-    category_label: 'Pozostałe wydatki',
-    confidence: 0.3,
-    method: 'manual',
-  };
+  return { ...DEFAULT_CATEGORIZATION };
 }
 
 /**

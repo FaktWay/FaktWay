@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -19,6 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -370,7 +371,7 @@ export function wholeZloty(n: number): number {
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertOutgoingInvoicesInPln(invoices);
+  assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
@@ -401,7 +402,7 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  * raz. VAT pozycji jest ten z faktury, a nie przeliczany od nowa z netto.
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
-  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true });
+  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
   if (
     inv.invoiceType === 'correction' &&
     (inv.correctionCause === 'blad_rachunkowy' || inv.correctionCause === 'blad_w_dniu_sprzedazy') &&
@@ -692,6 +693,10 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
+    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);

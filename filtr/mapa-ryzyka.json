@@ -209,6 +209,24 @@
       ]
     },
     {
+      "id": "kadry.wylacznik",
+      "poziom": "R2",
+      "opis": "Moduł kadr i płac (plan kadr i płac, K1): wyłącznik i strona „wkrótce”; od K2 dochodzą tu silniki i ekrany (R1 dla obliczeń, wpisy dopisze ich PR).",
+      "sciezki": [
+        "lib/kadry/**",
+        "app/(dashboard)/kadry/**"
+      ]
+    },
+    {
+      "id": "kadry.rachunek",
+      "poziom": "R1",
+      "opis": "Rachunek do umowy zlecenia i o dzieło (plan kadr, K3): składki ubezpieczonego, zdrowotna, koszty, zaliczka PIT, netto; parametry płacowe roku z podpisem księgowej.",
+      "sciezki": [
+        "lib/kadry/rachunek/**",
+        "lib/kadry/parametry/**"
+      ]
+    },
+    {
       "id": "bezpieczniki",
       "poziom": "R1",
       "opis": "Strażnicy w działającej aplikacji (F13, plan B4.10): ostatnia kontrola spójności kwot i terminów przed pokazaniem, zatwierdzeniem i przypomnieniem; pozycja z błędem to brak z komunikatem i alarm FILTR-RT dla operatora. Zły strażnik przepuszcza złą kwotę albo zabiera dobrą.",
@@ -414,11 +432,14 @@
       "opis": "Wysyłka faktur do KSeF: kolejka, blokady, dziennik prób, uzgodnienie z KSeF.",
       "sciezki": [
         "lib/ksef/{submit,submit-invoice-full,submission-log,submission-holds,submit-reference-boundary,submit-reconciliation,send-attempt-ledger,send-error-classes,send-error-codes,idempotency,kind-holds,roz-submission-hold}.ts",
+        "lib/ksef/submit-batch.ts",
         "lib/invoices/ksef-{send-policy,send-step,submit-enqueue,requeue-event}.ts",
         "lib/jobs/runners/submit-invoice{.ts,/**}",
         "supabase/migrations/00131_*.sql",
         "lib/ksef/normalize-status-code.ts",
         "lib/jobs/runners/ksef-lifecycle-reconcile.ts",
+        "lib/ksef/unsent-invoice.ts",
+        "lib/jobs/runners/ksef-unsent-alarm.ts",
         "app/admin/ksef/actions.ts",
         "lib/admin/ksef-operator-policy.ts",
         "scripts/ops/zwolnij-utknieta-wysylke.{sh,sql}",
@@ -549,6 +570,7 @@
       "sciezki": [
         "lib/exports/{jpk-v7m-generator,jpk-v7m-validator,jpk-fa-generator,jpk-fa-validator,jpk-fa-readiness,jpk-schema-check,suspended-formats,taxpayer-email,tax-office,tax-offices,issuer-address,export-scope,data-fetcher}.ts",
         "lib/exports/eksport-reczny.ts",
+        "lib/exports/okres-vat.ts",
         "lib/exports/schemas/{jpk-v7m3,jpk-fa4}/**"
       ]
     },
@@ -607,9 +629,12 @@
         "lib/jobs/runners/{auto-categorize-inbox,process-ocr}.ts",
         "app/actions/{expense-payments,plik-przelewow,receipt-invoice-match,kopia-faktury-ksef}.ts",
         "app/api/uploads/expense/route.ts",
+        "app/api/email/expense-inbox/route.ts",
+        "supabase/migrations/00241_*.sql",
         "app/actions/expense-thread.ts",
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
+        "lib/api/mobile/wydatki-akceptacja.ts",
         "app/api/mobile/v1/wydatki/**",
         "supabase/migrations/00202_*.sql",
         "supabase/migrations/00226_*.sql"
@@ -1019,7 +1044,9 @@
         "scripts/verify-migration-00200.sh",
         "scripts/ops/{kontrola-faktur-ksef,ksef-historia,pojemnosc-db,faktway-inwentarz}.sh",
         "scripts/ops/kontrola-go-live-ksef.sh",
-        "scripts/ops/koszt-dwa-razy.{sh,sql}"
+        "scripts/ops/koszt-dwa-razy.{sh,sql}",
+        "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}",
+        "scripts/test-ksef-odswiezanie-sesji.ts"
       ]
     },
     {

@@ -23,6 +23,8 @@ vi.mock('@/lib/supabase/admin', () => ({
           predicates.push((r) => String(r[k] ?? '').toLowerCase().includes(needle));
           return q;
         },
+        gt: (k: string, v: string) => { predicates.push((r) => String(r[k]) > v); return q; },
+        limit: () => q,
         order: () => q,
         then: (ok: (v: unknown) => unknown) => {
           const rows = (db.tables[table] ?? []).filter((r) => predicates.every((p) => p(r)));

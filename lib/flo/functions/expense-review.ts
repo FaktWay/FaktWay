@@ -532,8 +532,8 @@ function medianAmounts(amounts: ReadonlyArray<number | null>): number[] {
  * Waluta i kurs pochodzą ze śladu OCR (`ocr_extracted_data`): wiersz w walucie
  * obcej bez kursu ma w `gross_amount` kwotę w tej walucie, nie w złotych.
  * Wiersze bez śladu waluty (wpisane ręcznie, z KSeF, sprzed obsługi walut)
- * liczymy jak dotąd — w złotych; tak samo wiersze włączone do KPiR
- * (`is_deductible`), bo tam kwota jest w złotych niezależnie od śladu.
+ * liczymy jak dotąd — w złotych. Wiersz w walucie wchodzi tylko z kursem
+ * albo potwierdzeniem złotych: sam `is_deductible` ich nie dowodzi (FZ-042).
  */
 export async function readSellerHistory(
   tenantId: string,
@@ -551,7 +551,7 @@ export async function readSellerHistory(
     let query = client
       .from('expenses')
       .select(
-        'id, gross_amount, is_deductible, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx',
+        'id, gross_amount, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation',
       )
       .eq('tenant_id', tenantId)
       .eq('seller_name', sellerName);
@@ -568,16 +568,14 @@ function historyEntryFromRow(row: Record<string, unknown>): SellerHistoryEntry {
   });
   // Kurs zapisany przy koszcie = kwota w `gross_amount` jest już w złotych.
   const converted = typeof row.fx === 'object' && row.fx !== null;
-  // Koszt w KPiR liczy się w złotych. Wydatek bez kursu zapisujemy poza
-  // KPiR, więc włączony to taki, który ktoś poprawił ręcznie na złotówki —
-  // ślad OCR dalej mówi „EUR” i nie ma kursu, ale kwota jest już w złotych.
-  const inKpir = row.is_deductible === true;
+  // Złote potwierdzone przez klienta w formularzu kosztu (`pln_confirmation`).
+  const confirmed = typeof row.pln_confirmation === 'object' && row.pln_confirmation !== null;
   const gross = Number(row.gross_amount ?? 0);
 
   return {
     expenseId: String(row.id),
     grossPln:
-      (currency === HOME_CURRENCY || converted || inKpir) && Number.isFinite(gross)
+      (currency === HOME_CURRENCY || converted || confirmed) && Number.isFinite(gross)
         ? gross
         : null,
   };

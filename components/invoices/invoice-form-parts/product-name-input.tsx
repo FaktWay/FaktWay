@@ -1,24 +1,13 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef } from 'react';
 import { useWatch, type UseFormReturn } from 'react-hook-form';
 
-import { suggestProductsAction } from '@/app/actions/produkty';
-import { Input } from '@/components/ui/input';
-import { formatPlMoney } from '@/lib/format/pl';
 import { TAXED_VAT_RATES } from '@/lib/invoices/vat-exemption';
-import {
-  PRODUCT_SUGGESTIONS_MIN_QUERY,
-  PRODUCT_VAT_RATE_LABELS,
-  type ProductSuggestion,
-} from '@/lib/produkty/model';
+import { PRODUCT_VAT_RATE_LABELS, type ProductSuggestion } from '@/lib/produkty/model';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
-import { cn } from '@/lib/utils';
 
-/** Przerwa po ostatnim znaku, zanim pójdzie zapytanie do katalogu. */
-const DEBOUNCE_MS = 250;
-
-const UNAVAILABLE = 'Podpowiedzi z katalogu są chwilowo niedostępne, nazwę wpiszesz ręcznie.';
+import { ProductSuggestInput } from './product-suggest-input';
 
 /** Produkt bez ceny brutto w fakturze w cenach brutto (plan cen brutto, PR (d)). */
 const CONTRACTOR_PRICE_USED = 'Cena z cennika tego kontrahenta; możesz ją zmienić w polu ceny.';
@@ -27,32 +16,10 @@ const CONTRACTOR_PRICE_MISSING_NET = 'Cennik tego kontrahenta nie ma ceny netto 
 const CONTRACTOR_PRICE_MISSING_GROSS = 'Cennik tego kontrahenta nie ma ceny brutto tego produktu, więc cenę brutto wpiszesz sam.';
 const NO_GROSS_PRICE = 'Produkt nie ma w katalogu ceny brutto, więc cenę brutto pozycji wpiszesz albo sprawdzisz w polu ceny.';
 
-/**
- * Druga linia podpowiedzi: jednostka, cena i stawka, jeśli produkt je ma. Cena
- * według metody faktury: w cenach brutto cena brutto z katalogu, inaczej netto.
- */
-function details(p: ProductSuggestion, pricesGross: boolean): string {
-  const price = pricesGross
-    ? p.priceGross !== null ? `${formatPlMoney(p.priceGross)} zł brutto` : null
-    : p.priceNet !== null ? `${formatPlMoney(p.priceNet)} zł netto` : null;
-  return [
-    p.unit,
-    price,
-    p.contractorPrice ? 'cena kontrahenta' : null,
-    p.vatRate ? `VAT ${PRODUCT_VAT_RATE_LABELS[p.vatRate]}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
 /** Firma zwolniona z VAT, produkt ze stawką z podatkiem: stawka pozycji zostaje, klient widzi dlaczego. */
 function exemptRateText(p: ProductSuggestion): string {
   const rate = p.vatRate ? PRODUCT_VAT_RATE_LABELS[p.vatRate] : '';
   return `Produkt ma w katalogu stawkę ${rate}, a firma ma ustawione zwolnienie z VAT, więc stawka pozycji została bez zmian. Stawkę zmienisz w polu VAT pozycji.`;
-}
-
-function countText(n: number): string {
-  return `${n} ${n === 1 ? 'podpowiedź' : 'podpowiedzi'} z katalogu. Strzałki wybierają, Enter wstawia.`;
 }
 
 /**
@@ -99,14 +66,6 @@ export function ProductNameInput({
   /** Firma zwolniona z VAT: stawka z podatkiem z katalogu nie zastępuje stawki pozycji. */
   vatExempt?: boolean;
 }) {
-  const listId = `${useId()}-podpowiedzi`;
-  const [items, setItems] = useState<ProductSuggestion[]>([]);
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  const [unavailable, setUnavailable] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const [status, setStatus] = useState('');
-  const request = useRef(0);
   /** PKWiU wstawione z katalogu do tej pozycji (do cofnięcia przy produkcie bez PKWiU). */
   const catalogPkwiu = useRef<string | null>(null);
   /** GTU wstawione z katalogu do tej pozycji (do cofnięcia przy produkcie bez GTU). */
@@ -114,69 +73,13 @@ export function ProductNameInput({
   /** Cena brutto wstawiona z katalogu do tej pozycji (do cofnięcia przy produkcie bez ceny brutto). */
   const catalogGross = useRef<number | null>(null);
   const pricesGross = useWatch({ control: form.control, name: 'pricesGross' }) === true;
+
   /** NIP nabywcy z formularza: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
   const buyerNip = useWatch({ control: form.control, name: 'buyerNip' });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
 
   const field = form.register(`lines.${index}.name`);
 
-  function close() {
-    setOpen(false);
-    setActive(-1);
-  }
-
-  /** Unieważnia zaplanowane i trwające zapytanie: ich wynik już się nie pokaże. */
-  function cancelPending() {
-    request.current += 1;
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-  }
-
-  function schedule(value: string) {
-    cancelPending();
-    setNote(null);
-    const phrase = value.trim();
-    if (phrase.length < PRODUCT_SUGGESTIONS_MIN_QUERY) {
-      setItems([]);
-      close();
-      setUnavailable(false);
-      setStatus('');
-      return;
-    }
-    const mine = request.current;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      void (buyerNip ? suggestProductsAction(phrase, buyerNip) : suggestProductsAction(phrase))
-        .catch(() => ({ ok: false as const }))
-        .then((res) => {
-          if (mine !== request.current) return;
-          if (!res.ok) {
-            setItems([]);
-            close();
-            setUnavailable(true);
-            setStatus('');
-            return;
-          }
-          setUnavailable(false);
-          setItems(res.items);
-          setActive(-1);
-          setOpen(res.items.length > 0);
-          setStatus(res.items.length > 0 ? countText(res.items.length) : '');
-        });
-    }, DEBOUNCE_MS);
-  }
-
-  function choose(p: ProductSuggestion) {
-    cancelPending();
+  function choose(p: ProductSuggestion): string | null {
     const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
     form.setValue(`lines.${index}.name`, p.name, opts);
     form.setValue(`lines.${index}.unit`, p.unit, opts);
@@ -227,97 +130,19 @@ export function ProductNameInput({
       }
       catalogGtu.current = null;
     }
-    setItems([]);
-    close();
     const exemptNote = keepExemptRate ? exemptRateText(p) : null;
-    const noteText = [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
-    setNote(noteText);
-    setStatus(noteText ? `Wstawiono z katalogu: ${p.name}. ${noteText}` : `Wstawiono z katalogu: ${p.name}.`);
-  }
-
-  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'ArrowDown') {
-      if (items.length === 0) return;
-      e.preventDefault();
-      if (!open) {
-        setOpen(true);
-        setActive(0);
-        return;
-      }
-      setActive((a) => (a + 1) % items.length);
-    } else if (e.key === 'ArrowUp') {
-      if (!open || items.length === 0) return;
-      e.preventDefault();
-      setActive((a) => (a <= 0 ? items.length - 1 : a - 1));
-    } else if (e.key === 'Enter') {
-      const picked = open && active >= 0 ? items[active] : undefined;
-      if (picked) {
-        e.preventDefault();
-        choose(picked);
-      }
-    } else if (e.key === 'Escape') {
-      if (open) {
-        e.preventDefault();
-        close();
-      }
-    }
+    return [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
   }
 
   return (
-    <div className="min-w-0">
-      <Input
-        id={id}
-        aria-label={ariaLabel}
-        placeholder={placeholder}
-        autoComplete="off"
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
-        {...field}
-        onChange={(e) => {
-          void field.onChange(e);
-          schedule(e.target.value);
-        }}
-        onBlur={(e) => {
-          void field.onBlur(e);
-          // Zapytanie w locie nie otworzy już listy pod polem, którego klient nie edytuje.
-          cancelPending();
-          close();
-        }}
-        onKeyDown={onKeyDown}
-      />
-      {open ? (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Produkty z katalogu"
-          className="border-border bg-background mt-1 max-h-60 overflow-y-auto border text-sm shadow-sm"
-        >
-          {items.map((p, i) => (
-            <li
-              key={p.id}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === active}
-              className={cn('cursor-pointer px-2 py-1.5', i === active ? 'bg-muted' : 'hover:bg-muted/60')}
-              // Fokus zostaje w polu: kliknięcie nie zamyka listy przez `blur`.
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => choose(p)}
-            >
-              <span className="block truncate">{p.name}</span>
-              <span className="text-muted-foreground block truncate text-xs">{details(p, pricesGross)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {unavailable ? <p className="text-muted-foreground mt-1 text-xs">{UNAVAILABLE}</p> : null}
-      {note ? <p className="text-muted-foreground mt-1 text-xs">{note}</p> : null}
-      <span role="status" className="sr-only">
-        {status}
-      </span>
-    </div>
+    <ProductSuggestInput
+      field={field}
+      onChoose={choose}
+      pricesGross={pricesGross}
+      buyerNip={buyerNip}
+      id={id}
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+    />
   );
 }
