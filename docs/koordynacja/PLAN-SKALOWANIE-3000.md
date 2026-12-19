@@ -311,6 +311,9 @@ nadążać; to argument za `max_slot_wal_keep_size` 2–4 GB (sesja 25).
 | 15.11.2026 | Wdrożenie (Bartosz): worker, potem aplikacja, z obrazów GHCR na `631fe072` (do #777 i #783 włącznie) | — | oba kontenery zdrowe, worker 33/33 cronów, `/api/health` 200; migracji nie było (00206 już na bazie). W logach GoTrue 0 wpisów „already used” i „reuse” tuż po starcie; powtórny odczyt po dobie |
 | 15.11.2026 | Ustalenie Bartosza: `tests/rls-mobile-naleznosci.test.ts` pada między 23:00 a 24:00 UTC, bo daty liczy w strefie Europe/Warsaw, a widok `invoices_overdue` i `days_overdue()` według `CURRENT_DATE` bazy (UTC) | brak | naprawa testu osobnym PR; dzień „po terminie” w produkcie według UTC, nie Europe/Warsaw, to osobne ustalenie R1 (`windykacja`) do decyzji Bartosza |
 | 15.11.2026 | Decyzje Bartosza: straż wariant 1 (#772); #193 i #197 zostają szkicami; 28 z migracją jak 21; `zloz-scalenie.sh` bez poprawki, bo kolejka scalania zastąpiła PR zbiorcze; RP-ODCZYT-01 rozszerzona (#784); termin próby 14 na KSeF TEST ustala sesja główna | — | termin w „Następnym kroku” |
+| 30.11.2026 | Sesja 28a (QAL-09, bez migracji): raport tygodniowy (`ksef_health_log`, udane płatności), `/admin/system` (oś KSeF i joby) i `/admin/users` (konta, organizacje, liczby faktur i wydatków) czytają komplet stronami po kluczu albo liczą w bazie | #1067 | PR otwarty 30.11; R3 i R0, bez migracji. Zostaje 28b: monitor alarmów, raport i uzgadnianie cyklu życia KSeF, `/admin/ksef`, zliczanie jobów funkcją z GROUP BY (dziś `/admin/system` pobiera całą dobę po 500, przy dziesiątkach tysięcy przebiegów to dużo zapytań) |
+| 30.11.2026 | Ustalenia z 28a, osobne: (1) `lib/flo/metrics.ts` (R2 `flo.agent`) czyta `flo_proposals` i `flo_usage` jednym zapytaniem, więc panel Flo przy ponad 1000 wierszy liczy z kawałka; (2) `getAdminUserDetail` pomija błąd odczytu `memberships`, `audit_logs` i notatek (pusta lista zamiast błędu); (3) `getRecentSignups` bierze najwyżej 100 najnowszych kont i pomija błąd `memberships`; (4) przestój KSeF w raportach nie filtruje `env` | brak | osobne naprawy |
+| 01.12.2026 | Sesja 14: próba odświeżania sesji na KSeF TEST (`scripts/test-ksef-odswiezanie-sesji.ts`, przebieg A081B436, 17:03:59–17:19:10 UTC, fikcyjne NIP-y i certyfikaty z biegu; 128 żądań, przez `SessionCache` 5 logowań XAdES i 5 odświeżeń) | #1076 | 8/8 OK. Token dostępu 15 min, refresh token 168 h. (1) W buforze 5 min i po wygaśnięciu tylko `POST /auth/token/refresh` 200, XAdES 0. (2) Sesja unieważniona (`DELETE /auth/sessions/current` 204): refresh 400, kod 21301 („Brak autoryzacji.”, status uwierzytelnienia 425), `isRefreshRejected` tak, w cache jedno pełne logowanie XAdES. Sprawdzone wprost, nie przez cache: losowy napis i podrobiony podpis 401 bez kodu, token dostępu jako refresh 403 z pustą treścią, wszystkie `isRefreshRejected` tak. (3) Limity 13 grup obniżone przez `POST /testdata/rate-limits` nie zatrzymały odświeżenia (200); 429 wymusiła seria 80 odświeżeń (58 × 200, 22 × 429, `Retry-After` 1 s, limit 60 żądań na sekundę). W cache: 429 idzie wyżej, drugie wywołanie staje na lokalnej pauzie L1a bez żądania, po pauzie odświeżenie 200, XAdES 0. Tylko fakt: `GET /rate-limits` przyjął token dostępu po unieważnieniu sesji i ok. 2 s po `validUntil`. Bez zmian w kodzie produktu. Osobne: `session-cache.ts` nie zapisuje, czy było odświeżenie, czy XAdES (R1); `docs/runbooks/ksef-error-codes.md` opisuje 21301 jako „Invoice not found” |
 
 **Następny krok:** do kolejki scalania gotowe są #776, #781 i #782 (CI
 zielone). W toku, jeszcze bez PR: część R1 sesji 7 (wgrywanie,
@@ -319,18 +322,14 @@ kosztów i odczyty OCR w raporcie (oba z #782). Od razu, bez kolizji
 z otwartymi PR i gałęziami w toku (sprawdzone 15.11): naprawa runnera
 archiwum (ustalenie z 14.11), test `rls-mobile-naleznosci` (ustalenie
 z 15.11) i limity czasu `S3Client` (`lib/storage/r2-client.ts`,
-`lib/storage/glacier.ts`, R1 `retencja`). 28 (z migracją z RPC, jak 21)
-po scaleniu B2a z planu zero zgubionych faktur (zmienia
-`ksef-lifecycle-reconcile.ts`) i odczytów OCR (zmieniają
-`business-metrics.ts`). JOB-07 (limit czasu joba) po G1 z planu zero
+`lib/storage/glacier.ts`, R1 `retencja`). 28a (bez migracji) zrobiona 30.11; 28b (z migracją z RPC,
+jak 21) po scaleniu #1005, bo oba zmieniają te same pliki cyklu życia KSeF.
+JOB-07 (limit czasu joba) po G1 z planu zero
 zgubionych faktur, bo oba zmieniają uruchamianie jobów. Osobne ustalenie
 z #758: pętle OFFSET w `lib/exports/jpk-fa-readiness.ts`. Próba 14 na KSeF
-TEST: środa 18.11.2026, gdy #781 i poprawka UPO będą w `main`, rano (poza
-oknem serwisowym TEST 16:00–18:00). Bez sekretów: fikcyjny NIP i certyfikat
-samopodpisany tworzy skrypt, jak w `pnpm ksef:test-wysylka`
-(`docs/runbooks/ksef-test-wysylka.md`). Logi tego nie zastąpią, bo
-`lib/ksef/session-cache.ts` nie zapisuje, czy było odświeżenie, czy pełne
-logowanie. Na decyzję
+TEST zrobiona 01.12.2026, 8/8 OK: w buforze 5 min i po wygaśnięciu jest samo
+odświeżenie, pełne logowanie XAdES dopiero po odrzuceniu refresh tokenu,
+a 429 na odświeżeniu zostawia sesję (wiersz w dzienniku). Na decyzję
 Bartosza czekają `load-tenant-seller` i fail-open `assertSensitiveMfa`
 (#783, ustalenia 1 i 13). Dalej 24 (`Dockerfile`; #193 i #197 zostają
 szkicami), po pomiarze 15 i 16.

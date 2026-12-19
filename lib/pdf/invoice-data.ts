@@ -4,6 +4,7 @@ import { documentLineCodes, type DocumentLineCodes } from '@/lib/invoices/line-c
 import { orderFromJson } from '@/lib/invoices/order-reference';
 import { isReceiptInvoiceColumns, receiptFromJson } from '@/lib/invoices/receipt-invoice';
 import { correctionEnvelopeVatRates } from '@/lib/invoices/vat-ue';
+import { kursZDokumentu } from '@/lib/pdf/waluta-wydruk';
 import type { CorrectedInvoiceRef } from '@/lib/pdf/invoice-renderer';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
 import { readXmlEvidenceHash } from '@/lib/storage/xml-evidence';
@@ -115,6 +116,8 @@ interface InvoiceRow {
   document_lines?: unknown;
   /** `fa3_data->pricesGross`: faktura FaktWay w cenach brutto (plan cen brutto). */
   prices_gross?: unknown;
+  /** `fa3_data->exchangeRate`: kurs faktury w walucie obcej (krok 2.1, D56). */
+  exchange_rate?: unknown;
   /** `fa3_data->ksefMarkers->>fp`: FP z pliku KSeF (import, C5b). */
   ksef_fp?: string | null;
   updated_at: string | null;
@@ -139,6 +142,7 @@ const SELECT = `
   ksef_line_fields:fa3_data->ksefLineFields,
   document_lines:fa3_data->lines,
   prices_gross:fa3_data->pricesGross,
+  exchange_rate:fa3_data->exchangeRate,
   invoice_line_items(
     ordinal, name, unit, quantity, unit_price_net,
     net_amount, vat_rate, vat_amount, gross_amount
@@ -260,6 +264,8 @@ export async function loadInvoiceForPdf(
   const receiptInvoice = isReceiptInvoiceColumns(row.receipt, row.ksef_fp);
   // Krok 2.8: numer zamówienia tylko w pełnym kształcie; zły zapis to brak wiersza na wydruku.
   const order = orderFromJson(row.order_ref);
+  // Krok 2.1: kurs tylko w pełnym kształcie; bez niego faktura w walucie nie ma wydruku.
+  const exchangeRate = kursZDokumentu(row.exchange_rate);
 
   const invoice: Invoice = {
     internalNumber: row.internal_number ?? row.id.slice(0, 8),
@@ -277,6 +283,7 @@ export async function loadInvoiceForPdf(
     annotations: readAnnotations(row.annotations),
     ...(receipt ? { receipt } : {}),
     ...(order ? { order } : {}),
+    ...(exchangeRate ? { exchangeRate } : {}),
   };
 
   return {

@@ -53,13 +53,29 @@ const aiClassificationResponseSchema = z.object({
  */
 const CLASSIFIER_DEADLINE_MS = 45_000;
 
+/**
+ * Limity w żądaniu klienta (LIM-05, `interactive`): przeliczenie kategorii od
+ * złotych przy zapisie kosztu (`lib/expenses/review.ts`) woła model w żądaniu
+ * strony albo telefonu, a telefon przerywa żądanie po 15 s (`LIMIT_ZADANIA_MS`
+ * w `mobile/src/lib/api/polaczenie.ts`). Jedna próba 8 s bez ponowienia
+ * (przerwa przed ponowieniem z `retry-after` przekroczyłaby limit telefonu)
+ * i sufit 9 s na odczyt treści. Zostaje zapas na sieć i resztę zapisu, a po
+ * porażce kolumna 13, jak w jobie.
+ */
+const INTERACTIVE_REQUEST_LIMITS = { timeout: 8_000, maxRetries: 0 } as const;
+const INTERACTIVE_DEADLINE_MS = 9_000;
+
 export async function classifyByAI(
   data: ExtractedInvoice,
   /** Zużycie tokenów — do budżetu AI firmy (AUD-107). */
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void,
+  /** `interactive`: wywołanie w żądaniu klienta, krótsze limity (wyżej). */
+  options: { interactive?: boolean } = {},
 ): Promise<CategorizationResult | null> {
+  const requestLimits = options.interactive ? INTERACTIVE_REQUEST_LIMITS : ANTHROPIC_REQUEST_LIMITS;
+  const deadlineMs = options.interactive ? INTERACTIVE_DEADLINE_MS : CLASSIFIER_DEADLINE_MS;
   const deadline = new AbortController();
-  const deadlineTimer = setTimeout(() => deadline.abort(), CLASSIFIER_DEADLINE_MS);
+  const deadlineTimer = setTimeout(() => deadline.abort(), deadlineMs);
   try {
     const response = await getAnthropic().messages.create(
       {
@@ -95,7 +111,7 @@ ZWRACAJ TYLKO JSON.`,
           },
         ],
       },
-      { ...ANTHROPIC_REQUEST_LIMITS, signal: deadline.signal },
+      { ...requestLimits, signal: deadline.signal },
     );
 
     onUsage?.({ inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens });
@@ -130,7 +146,7 @@ ZWRACAJ TYLKO JSON.`,
     // z fetch), więc log mówi wprost, że to sufit.
     console.error(
       deadline.signal.aborted
-        ? `AI categorization failed: deadline ${CLASSIFIER_DEADLINE_MS / 1000} s`
+        ? `AI categorization failed: deadline ${deadlineMs / 1000} s`
         : 'AI categorization failed:',
       e,
     );

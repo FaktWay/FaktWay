@@ -8,6 +8,9 @@ import type { GlobalFlag } from '@/lib/feature-flags/types';
 
 export const FLAGA_WALUT = 'foreignCurrencyEnabled' as const satisfies GlobalFlag;
 
+/** Wartość `tableNo` kursu wpisanego przez klienta (nie tabela NBP); drukuje ją też PDF. */
+export const KURS_WPISANY_RECZNIE = 'wpisany ręcznie';
+
 export type EtapOdmowyWaluty = 'zapis' | 'wysylka';
 
 /**

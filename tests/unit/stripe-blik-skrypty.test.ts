@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -138,7 +138,7 @@ function runWholeScript(
       encoding: 'utf8',
       env: {
         NODE_ENV: 'test',
-        PATH: [dir, dirname(process.execPath), process.env.PATH].join(':'),
+        PATH: [dir, dirname(process.execPath), process.env.PATH].join(delimiter),
         FAKTFLOW_INFRA_ENV: infra,
         NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, // adres, nie ścieżka, jak w runContainerPart
         STRIPE_SECRET_KEY: WARTOSC_KLUCZA,

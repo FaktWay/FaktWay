@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -19,6 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -113,6 +114,31 @@ export class JpkV7mReceiptSaleInPeriodError extends JpkDocumentNotSupportedError
       'Raportów z kasy FaktWay nie wykazuje w JPK_V7M, więc plik nie powstał, żeby nie zaniżyć podatku należnego. ' +
       'JPK_V7M za ten miesiąc trzeba przygotować poza FaktWay, np. z księgową.';
     this.name = 'JpkV7mReceiptSaleInPeriodError';
+  }
+}
+
+/**
+ * D35, NZ-VAT-05: korekta zwiększająca podstawę albo podatek z przyczyną, która
+ * istniała w dniu sprzedaży (błąd rachunkowy, inny błąd z dnia sprzedaży),
+ * wchodzi do rozliczenia za okres sprzedaży (art. 29a ust. 17 ustawy o VAT;
+ * objaśnienia MF do Slim VAT z 23.04.2021, rozdz. 1.3.1), a eksport bierze
+ * korekty według daty wystawienia. Plik za miesiąc wystawienia wykazałby ją za
+ * późno, więc odmowa z wyjściem. Korekta zmniejszająca idzie do okresu
+ * wystawienia (ust. 13 i 14), nowa okoliczność i brak przyczyny zostają jak dotąd.
+ */
+export class JpkV7mCorrectionPeriodError extends JpkDocumentNotSupportedError {
+  constructor(inv: JpkInvoice) {
+    super(inv.invoiceNumber, inv.ksefNumber, 'to korekta zwiększająca z przyczyną istniejącą w dniu sprzedaży.');
+    const przyczyna = inv.correctionCause === 'blad_rachunkowy' ? 'błąd rachunkowy albo oczywistą omyłkę' : 'błąd istniejący w dniu sprzedaży';
+    const sprzedaz = inv.saleDate ? ` (${formatIsoDatePl(inv.saleDate)})` : '';
+    this.message =
+      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''} jest korektą zwiększającą` +
+      `${inv.correctedInvoiceNumber ? ` faktury ${inv.correctedInvoiceNumber}` : ''}, a jako przyczynę wskazano ${przyczyna}. ` +
+      `Taką korektę ujmuje się w rozliczeniu za okres sprzedaży${sprzedaz}, a nie za miesiąc wystawienia korekty ` +
+      '(art. 29a ust. 17 ustawy o VAT), więc FaktWay nie wykaże jej w tym pliku. Plik nie powstał, żeby korekta nie trafiła do złego okresu. ' +
+      'Korektę za okres sprzedaży i JPK_V7M za ten okres trzeba przygotować poza FaktWay, np. z księgową ' +
+      '(KPiR i CSV z FaktWay działają). Jeśli przyczyna to nowa okoliczność po sprzedaży, popraw ją w korekcie.';
+    this.name = 'JpkV7mCorrectionPeriodError';
   }
 }
 
@@ -345,7 +371,7 @@ export function wholeZloty(n: number): number {
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertOutgoingInvoicesInPln(invoices);
+  assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
@@ -376,7 +402,15 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  * raz. VAT pozycji jest ten z faktury, a nie przeliczany od nowa z netto.
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
-  for (const { rate, net, vat } of amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true }).rates) {
+  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
+  if (
+    inv.invoiceType === 'correction' &&
+    (inv.correctionCause === 'blad_rachunkowy' || inv.correctionCause === 'blad_w_dniu_sprzedazy') &&
+    (rates.reduce((s, r) => s + r.net, 0) > 0 || rates.reduce((s, r) => s + r.vat, 0) > 0)
+  ) {
+    throw new JpkV7mCorrectionPeriodError(inv);
+  }
+  for (const { rate, net, vat } of rates) {
     switch (rate) {
       case '23':
         b.net23 += net;
@@ -659,6 +693,10 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
+    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);

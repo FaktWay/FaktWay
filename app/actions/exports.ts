@@ -60,7 +60,7 @@ export async function startExportAction(params: {
 > {
   let ctx;
   try {
-    ctx = await requireUserAndTenant();
+    ctx = await requireUserAndTenant(undefined, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };
@@ -84,7 +84,7 @@ export async function downloadExportFileAction(
 > {
   let ctx;
   try {
-    ctx = await requireUserAndTenant();
+    ctx = await requireUserAndTenant(undefined, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };

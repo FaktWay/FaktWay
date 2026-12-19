@@ -29,7 +29,10 @@ import { toast } from 'sonner';
 import type { z } from 'zod';
 
 import { Button } from '@/components/ui/button';
+import { ProductSuggestInput } from '@/components/invoices/invoice-form-parts/product-suggest-input';
 import { Input } from '@/components/ui/input';
+import type { ProductSuggestion } from '@/lib/produkty/model';
+import { cenaZKatalogu, notaKodowKorekty, stawkaZKatalogu } from '@/lib/produkty/podpowiedz-dokumenty';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -198,6 +201,12 @@ export interface CorrectionInvoiceFormProps {
   truncated?: boolean;
   /** Krok 2.5: serie numeracji z serią domyślną korekty i podpowiedzią numeru. */
   numbering?: InvoiceNumbering | null;
+  /**
+   * Wyłącznik `catalogHintsDocumentsEnabled` (krok 2.6): podpowiedź produktów z katalogu
+   * w nazwie pozycji tabeli „Jest” (stan po korekcie). Tabela „Było” to stan faktury
+   * korygowanej i podpowiedzi nie ma. Domyślnie wyłączona.
+   */
+  catalogHints?: boolean;
 }
 
 // D35: przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
@@ -329,6 +338,7 @@ export function CorrectionInvoiceForm({
   searchQuery = '',
   truncated = false,
   numbering = null,
+  catalogHints = false,
 }: CorrectionInvoiceFormProps) {
   const validPreselect = useMemo(() => {
     const id = preselectedParentId?.trim();
@@ -576,6 +586,7 @@ export function CorrectionInvoiceForm({
       onPickOther={handleBackToPick}
       tenantId={tenantId}
       numbering={numbering}
+      catalogHints={catalogHints}
     />
   );
 }
@@ -636,9 +647,10 @@ interface CorrectionFillFormProps {
   onPickOther: () => void;
   tenantId: string;
   numbering: InvoiceNumbering | null;
+  catalogHints: boolean;
 }
 
-function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, numbering }: CorrectionFillFormProps) {
+function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, numbering, catalogHints }: CorrectionFillFormProps) {
   const router = useRouter();
   const [isSaving, startSaving] = useTransition();
   const [isSending, startSending] = useTransition();
@@ -955,7 +967,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
       </section>
 
       {correctionType === 'before_after' ?
-        <BeforeAfterSection form={form} npIiBlock={npIiBlock} />
+        <BeforeAfterSection form={form} npIiBlock={npIiBlock} catalogHints={catalogHints} />
       : null}
       {correctionType === 'amount_change' ?
         <AmountChangeSection form={form} zeroVatRate={parentZeroVatRate} />
@@ -1104,8 +1116,11 @@ function CorrectionLinesTable(props: {
   name: 'linesBefore' | 'linesAfter';
   /** `null` — np. II dozwolona; inaczej komunikat dla pozycji z np. II. */
   npIiBlock: string | null;
+  /** Podpowiedź katalogu w nazwie pozycji; tylko w tabeli „Jest” (`linesAfter`). */
+  catalogHints?: boolean;
 }) {
   const { title, subtitle, form, name, npIiBlock } = props;
+  const catalogHere = props.catalogHints === true && name === 'linesAfter';
   const { fields, append, remove } = useFieldArray({
     control: form.control,
     name,
@@ -1128,6 +1143,27 @@ function CorrectionLinesTable(props: {
   const c = linesTableClasses();
   const lineErrors =
     name === 'linesBefore' ? form.formState.errors.linesBefore : form.formState.errors.linesAfter;
+
+  /**
+   * Wybór produktu z katalogu w tabeli „Jest” (krok 2.6): nazwa, jednostka, cena
+   * (brutto przy fakturze w cenach brutto, inaczej netto) i stawka, którą lista
+   * wyboru tej tabeli przyjmuje. „zw” tylko przy fakturze z „zw”, np. II tylko
+   * u nabywcy, który ją dopuszcza. Ilości nie ruszamy. Kody PKWiU i GTU produktu
+   * nie idą do korekty (bierze je z faktury korygowanej): uwaga pod polem.
+   */
+  const chooseProduct = (index: number, p: ProductSuggestion): string | null => {
+    const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
+    form.setValue(`linesAfter.${index}.name`, p.name, opts);
+    form.setValue(`linesAfter.${index}.unit`, p.unit, opts);
+    const price = cenaZKatalogu(p, grossPrices);
+    if (price.value !== null) {
+      form.setValue(grossPrices ? `linesAfter.${index}.unitPriceGross` : `linesAfter.${index}.unitPriceNet`, price.value, opts);
+    }
+    const dozwolone = ['23', '8', '5', '0', 'oo', 'np', ...(npIiBlock === null ? ['np_ii'] : []), ...(zwAllowed ? ['zw'] : [])];
+    const rate = stawkaZKatalogu(p, dozwolone, zwAllowed);
+    if (rate.rate) form.setValue(`linesAfter.${index}.vatRate`, rate.rate, opts);
+    return [price.note, rate.note, notaKodowKorekty(p)].filter(Boolean).join(' ') || null;
+  };
 
   /**
    * Błąd stawki pozycji: ze schematu, a bez niego — np. II u nabywcy, który jej
@@ -1176,7 +1212,17 @@ function CorrectionLinesTable(props: {
                 <tr key={field.id} className={c.tdRow}>
                   <td className="py-3 text-muted-foreground">{index + 1}</td>
                   <td className="py-3 pr-2">
-                    <Input className="h-9 min-w-[8rem]" aria-label={`Nazwa pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.name`)} />
+                    {catalogHere ? (
+                      <ProductSuggestInput
+                        className="h-9 min-w-[8rem]"
+                        ariaLabel={`Nazwa pozycji ${index + 1} (${title})`}
+                        field={form.register(`${name}.${index}.name`)}
+                        pricesGross={grossPrices}
+                        onChoose={(p) => chooseProduct(index, p)}
+                      />
+                    ) : (
+                      <Input className="h-9 min-w-[8rem]" aria-label={`Nazwa pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.name`)} />
+                    )}
                   </td>
                   <td className="py-3 pr-2">
                     <Input className="h-9 w-20" aria-label={`Jednostka pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.unit`)} />
@@ -1276,9 +1322,11 @@ function CorrectionLinesTable(props: {
 function BeforeAfterSection({
   form,
   npIiBlock,
+  catalogHints,
 }: {
   form: UseFormReturn<CorrectionFormIn, unknown, CorrectionFormParsed>;
   npIiBlock: string | null;
+  catalogHints: boolean;
 }) {
   const copyLines = () => {
     const lines = structuredClone(form.getValues('linesBefore') ?? []);
@@ -1318,6 +1366,7 @@ function BeforeAfterSection({
         title="Jest"
         subtitle="Stan po korekcie"
         npIiBlock={npIiBlock}
+        catalogHints={catalogHints}
       />
     </section>
   );

@@ -8,6 +8,12 @@ import { CaptureButton } from '@/components/expenses/capture-button'
 import { ExpenseDayCards, ExpensesEmptyState, KSEF_COPY_LABEL, type ExpenseRow } from '@/components/expenses/expenses-list'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
+import {
+  ACCEPTANCE_LIST_LABELS,
+  ACCEPTANCE_LIST_UNKNOWN,
+  ACCEPTANCE_LIST_UNKNOWN_LABEL,
+  showAcceptanceColumn
+} from '@/lib/expenses/acceptance-list'
 import { amountUnit, expenseAmountsCurrency } from '@/lib/expenses/ocr-currency-review'
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form'
 import { formatPlMoney } from '@/lib/format/pl'
@@ -40,7 +46,7 @@ import { TransactionDatatable } from './transaction-datatable'
 
 const reviewStatus = (expense: ExpenseRow): ReviewStatus => (expense.is_reviewed ? 'reviewed' : 'unreviewed')
 
-export const expenseColumns: ColumnDef<ExpenseRow>[] = [
+const baseColumns: ColumnDef<ExpenseRow>[] = [
   {
     header: 'Data',
     accessorKey: 'issue_date',
@@ -159,6 +165,36 @@ export const expenseColumns: ColumnDef<ExpenseRow>[] = [
   }
 ]
 
+/** Wartość kolumny i filtra akceptacji: stan albo `unknown`, gdy go nie odczytano. */
+const acceptanceValue = (expense: ExpenseRow): string => expense.acceptance ?? ACCEPTANCE_LIST_UNKNOWN
+
+const acceptanceColumn: ColumnDef<ExpenseRow> = {
+  header: 'Akceptacja',
+  id: 'acceptance',
+  accessorFn: acceptanceValue,
+  filterFn: 'equalsString',
+  cell: ({ row }) => (
+    <span className='text-muted-foreground text-xs'>
+      {row.original.acceptance ? ACCEPTANCE_LIST_LABELS[row.original.acceptance] : ACCEPTANCE_LIST_UNKNOWN_LABEL}
+    </span>
+  ),
+  size: 150,
+  meta: {
+    filterVariant: 'select'
+  }
+}
+
+/**
+ * Kolumny listy: kolumna „Akceptacja” (krok 6.2, część 5b) stoi przed „Akcje”
+ * i tylko wtedy, gdy któryś koszt ma decyzję księgowej.
+ */
+export function expensesColumnsFor(expenses: ReadonlyArray<Pick<ExpenseRow, 'acceptance'>>): ColumnDef<ExpenseRow>[] {
+  if (!showAcceptanceColumn(expenses)) return baseColumns
+  return [...baseColumns.slice(0, -1), acceptanceColumn, ...baseColumns.slice(-1)]
+}
+
+export const expenseColumns = baseColumns
+
 export function searchExpenseText(expense: ExpenseRow): string {
   return [expense.seller_name, expense.seller_nip, expense.document_number, expense.category_label, expense.notes]
     .filter(Boolean)
@@ -172,19 +208,30 @@ export function ExpensesTable({
   expenses: ExpenseRow[]
   listVariant: 'month' | 'unreviewed'
 }) {
+  const withAcceptance = showAcceptanceColumn(expenses)
+  const columns = useMemo(() => expensesColumnsFor(expenses), [expenses])
   const filters = useMemo(
     () => [
       { columnId: 'source', allLabel: 'Wszystkie źródła', labels: SOURCE_LABELS },
       { columnId: 'category', allLabel: 'Wszystkie kategorie' },
-      { columnId: 'status', allLabel: 'Wszystkie statusy', labels: REVIEW_LABELS }
+      { columnId: 'status', allLabel: 'Wszystkie statusy', labels: REVIEW_LABELS },
+      ...(withAcceptance
+        ? [
+            {
+              columnId: 'acceptance',
+              allLabel: 'Wszystkie akceptacje',
+              labels: { ...ACCEPTANCE_LIST_LABELS, [ACCEPTANCE_LIST_UNKNOWN]: ACCEPTANCE_LIST_UNKNOWN_LABEL }
+            }
+          ]
+        : [])
     ],
-    []
+    [withAcceptance]
   )
 
   return (
     <TransactionDatatable
       data={expenses}
-      columns={expenseColumns}
+      columns={columns}
       filters={filters}
       searchId='expense-search'
       searchPlaceholder='Szukaj: sprzedawca, NIP, numer…'
