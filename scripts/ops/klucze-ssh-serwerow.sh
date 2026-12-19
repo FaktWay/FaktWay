@@ -9,7 +9,8 @@
 #
 # Dla app-1, ops-1 i db-1 wypisuje odciski kluczy publicznych z
 # /root/.ssh/authorized_keys (`ssh-keygen -lf`: długość, odcisk SHA256,
-# komentarz, typ) i ostatnie udane logowania SSH z dziennika systemu.
+# komentarz, typ) i ostatnie udane logowania SSH z dziennika systemu, z odciskiem
+# klucza, którym ktoś wszedł (do porównania z listą kluczy).
 # Treść kluczy nie wychodzi z serwera, tylko odciski. Niczego nie zmienia.
 #
 # Skrypt sam ładuje `.agents/infra.env` (wymagane K, APP, OPS, DB).
@@ -52,7 +53,7 @@ for para in "app-1:$APP" "ops-1:$OPS" "db-1:$DB"; do
     ssh-keygen -lf /root/.ssh/authorized_keys 2>&1 || echo "(nie da się odczytać)"
     echo "-- ostatnie udane logowania SSH (30 dni):"
     journalctl -u ssh -u sshd --since "30 days ago" --no-pager -o short-iso 2>/dev/null \
-      | grep "Accepted publickey" | tail -n 15 | sed -E "s/ ssh2: .*//"
+      | grep "Accepted publickey" | tail -n 15 | sed -E "s/ port [0-9]+ ssh2:/ ssh2:/"
   '; then
     echo "(brak połączenia z $nazwa)"
     kod=1
