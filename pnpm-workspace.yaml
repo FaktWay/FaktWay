@@ -48,7 +48,11 @@ overrides:
   'postcss@<8.5.23': '^8.5.32'
   'source-map-js@<1.2.2': '^1.2.2'
   'qs@>=6.0.0 <6.16.0': '^6.17.1'
-  'dompurify@>=3.0.0 <3.4.17': '3.4.17'
+  'dompurify@>=3.0.0 <3.5.0': '^3.5.1'
+  # GHSA-2756-j7rr-9464: exceljs 4.4.0 chce unzipper ^0.10.11, poprawka dopiero w 0.12.5. FaktWay
+  # tylko zapisuje XLSX (lib/exports/kpir-generator.ts); unzipper służy w exceljs wyłącznie do
+  # strumieniowego odczytu (stream/xlsx/workbook-reader.js), którego nie używamy.
+  'unzipper@<0.12.5': '0.12.5'
   'brace-expansion@>=1.0.0 <1.1.20': '^5.0.12'
   'brace-expansion@>=2.0.0 <2.1.6': '^5.0.12'
   'brace-expansion@>=5.0.0 <5.0.11': '^5.0.12'
