@@ -161,12 +161,12 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 
 | Zadanie | Status | PR | Uwagi |
 |---|---|---|---|
-| plan (ten plik) | w toku | | |
-| A1 | do zrobienia | | |
-| A2 | do zrobienia | | |
-| A3 | do zrobienia | | |
-| A4 | do zrobienia | | |
-| A5 | do zrobienia | | |
+| plan (ten plik) | czeka na właściciela | #1097 | drugi czytelnik bez uwag, `scal` czeka na politykę Actions (raport A) |
+| A1 | zrobione | bez PR | zmienna `NOCNY_STOP=1`, etykieta `nocny:stop` na #810 (bramka nocy: STOP), workflow „Agent kodu” wyłączony |
+| A2 | czeka na właściciela | #1098 | pliki w PR; `zgoda:zmiana-filtra` i kroki 1 do 5 z `docs/runbooks/odebranie-dostepu.md` po stronie właściciela |
+| A3 | w toku | #1100 | 22 PR zamknięte, 8 PR sesji zostaje, 18 nocnych i 6 Renovate czeka na nową bramkę; szczegóły w raporcie A |
+| A4 | czeka na kolejkę | #1099 | drugi czytelnik bez uwag |
+| A5 | zrobione (bez głównego katalogu) | bez PR | 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | do zrobienia | | |
 | B2 | do zrobienia | | |
 | B3 | do zrobienia | | |
@@ -186,4 +186,34 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 
 ## Raporty grup
 
-(uzupełnia sesja po każdej grupie)
+### Grupa A (sesja z 19 i 20 grudnia 2026)
+
+**Najważniejsze: od 8 grudnia nic nie wchodzi do `main`.** GitHub domyślnie
+blokuje zdarzenie `pull_request_target` w publicznych repozytoriach. Na nim
+stoją wymagane kontrole „Agent guard” i „Filtr: straż” oraz workflow
+„Scalanie na etykietę”, więc każde ich uruchomienie kończy się „Startup
+failure” i żaden PR nie przejdzie kolejki. Odblokowanie to ustawienie GitHuba
+(polityka Actions), czyli krok właściciela.
+
+Do tego od 15 grudnia każdy PR miał czerwone CI: wygasł przegląd alarmu CodeQL
+w `lib/auth/breach-check.ts`, a `pnpm audit` zgłosił dwie luki wysokie
+(dompurify, unzipper). Naprawa: #1100 (zielone kontrole, drugi czytelnik bez
+uwag, `scal` nadany).
+
+A3, otwarte PR:
+
+- zamknięte bez scalania, gałęzie zostają: eksport towarów #1043 do #1046,
+  retencja #1041 i #1042, podróże #1038, kadry i płace #1025, #1027, #1029 do
+  #1031, #1033 do #1036, noty odsetkowe i kompensata #1022 do #1024, stare
+  szkice Codexa #193 i #197, duplikat #1019 (tę samą naprawę robi nocny #1071);
+- zostają i idą przez bramki: KSeF i UPO #1083, #1069, #1005; odczyt
+  dokumentów #1081; koszty #762 (scalony z `main`, konflikty rozwiązane);
+  księgowość #1004, #998, #1007. Po wejściu #1100 i odblokowaniu
+  `pull_request_target` każdy dostaje świeże scalenie z `main`;
+- #1004, #998 i #1005 potrzebują etykiet `zgoda:*`, których hook nie pozwala
+  agentowi nadać. Czekają na B2 (werdykty maszyn), nie na ręczne etykiety;
+- PR z `agent/nocny-*` (18) i Renovate (6) czekają na nową bramkę (B).
+
+Uwagi do grupy B: bramka nocy chroni `docs/koordynacja/**`, ale nie nowe
+`docs/archiwum/**`; `scripts/ci/agent-guard.test.mjs` ma w danych testowych
+odpięte konto (bez skutku, do uporządkowania przy B1).
