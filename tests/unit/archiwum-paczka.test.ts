@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   jpk: vi.fn(),
   xsd: vi.fn(),
   oryginal: vi.fn(),
+  ksiegi: vi.fn(),
 }));
 
 /**
@@ -37,10 +38,12 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
   private headMode = false;
   private sortById = false;
   private take: number | null = null;
+  private columns: string[] | null = null;
   constructor(rows: Row[]) {
     this.rows = [...rows];
   }
-  select(_cols?: string, opts?: { count?: string; head?: boolean }) {
+  select(cols?: string, opts?: { count?: string; head?: boolean }) {
+    this.columns = cols ? cols.split(',').map((c) => c.trim()) : null;
     this.countMode = opts?.count === 'exact';
     this.headMode = opts?.head === true;
     return this;
@@ -77,8 +80,12 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
     this.rows = this.rows.slice(from, to + 1);
     return this;
   }
+  /** Tylko pola z `select`: zapytanie, które pola nie pobiera, go nie dostaje. */
+  private project(row: Row): Row {
+    return this.columns ? Object.fromEntries(this.columns.map((c) => [c, row[c]])) : row;
+  }
   maybeSingle() {
-    return Promise.resolve({ data: this.rows[0] ?? null, error: null });
+    return Promise.resolve({ data: this.rows[0] ? this.project(this.rows[0]) : null, error: null });
   }
   then<A, B>(
     ok?: ((v: { data: Row[] | null; count: number | null; error: null }) => A | PromiseLike<A>) | null,
@@ -86,7 +93,7 @@ class Query implements PromiseLike<{ data: Row[] | null; count: number | null; e
   ) {
     const all = this.sortById ? [...this.rows].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0)) : this.rows;
     const count = this.countMode ? all.length : null;
-    const data = this.headMode ? null : this.take === null ? all : all.slice(0, this.take);
+    const data = this.headMode ? null : (this.take === null ? all : all.slice(0, this.take)).map((r) => this.project(r));
     return Promise.resolve({ data, count, error: null as null }).then(ok, bad);
   }
 }
@@ -97,6 +104,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 vi.mock('@/lib/storage/r2', () => ({ downloadInvoiceXml: h.xml, downloadFromR2: h.r2 }));
 vi.mock('@/lib/storage/expenses', () => ({ downloadExpensePhoto: h.photo }));
 vi.mock('@/lib/import/outside-ksef-oryginal', () => ({ pobierzOryginalSpozaKsef: h.oryginal }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: h.ksiegi }));
 vi.mock('@/lib/pdf/invoice-pdf', () => ({ generateInvoicePdf: h.pdf }));
 vi.mock('@/lib/exports/data-fetcher', () => ({ fetchInvoicesForExport: h.fetchJpk }));
 vi.mock('@/lib/exports/tax-office', async (orig) => ({ ...(await orig<object>()), readTenantTaxOffice: h.office }));
@@ -188,6 +196,7 @@ beforeEach(() => {
   h.office.mockResolvedValue('1471');
   h.address.mockResolvedValue({ wojewodztwo: 'mazowieckie' });
   h.xsd.mockResolvedValue(undefined);
+  h.ksiegi.mockResolvedValue({ wlaczony: false });
 });
 
 describe('archiwum dokumentów: faktura wystawiona poza KSeF (D25 b, D40)', () => {
@@ -266,7 +275,7 @@ describe('archiwum dokumentów: składanie paczki', () => {
     expect(csv).toContain('sprzedaż;FV/1/2026;1234567890-20260305-0100A1-AB;2026-03-05;2026-03-05;2026-03-19;"Nabywca; Sp. z o.o.";5260001246;1000,00;230,00;1230,00;PLN;przyjęta w KSeF');
     expect(csv).toContain('zakup;ZK/7;5260001246-20260307-0200B2-CD;2026-03-07;;;Hurtownia;5260001246;100,00;23,00;123,00;PLN;przyjęta w KSeF');
     expect(csv).not.toContain('d1');
-    expect(files.get('koszty.csv')!.toString('utf8')).toContain('2026-03-09;PAR/12;paragon;Sklep;;10,00;2,30;12,30;koszty/2026-03-09_PAR_12.jpg');
+    expect(files.get('koszty.csv')!.toString('utf8')).toContain('2026-03-09;PAR/12;paragon;Sklep;;10,00;2,30;12,30;PLN;koszty/2026-03-09_PAR_12.jpg');
   });
 
   it('brak pliku w magazynie nie przerywa paczki: trafia do spisu z powodem i wyjściem', async () => {
@@ -437,3 +446,115 @@ describe('FZ-032: faktura zakupu ze Skrzynki KSeF bez danych stron', () => {
   });
 });
 
+describe('6.4: JPK_EWP i JPK_PKPIR w paczce na kontrolę (firma w module księgowości)', () => {
+  beforeEach(() => {
+    h.fetchJpk.mockResolvedValue({ issuer: { nip: '1234567890', name: 'Firma Testowa', address: {} }, issuedInvoices: [], receivedInvoices: [], expenses: [] });
+  });
+
+  it('firma w pilotażu: brak JPK_EWP albo JPK_PKPIR idzie do braków z powodem i wyjściem, a spis nie twierdzi, że moduł jest w pilotażu', async () => {
+    h.ksiegi.mockResolvedValue({ wlaczony: true });
+    const built = await buildArchivePackage({ ...ORDER, kind: 'audit' }, { now: NOW });
+    const spis = rozpakuj(built.zip).get('CO-JEST-W-PACZCE.txt')!.toString('utf8');
+
+    expect(h.ksiegi).toHaveBeenCalledWith(expect.anything(), T, 'ewidencja');
+    expect(built.missing).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          dokument: 'JPK_EWP albo JPK_PKPIR za okres',
+          powod: expect.stringMatching(/imienia, nazwiska i daty urodzenia.*Raportach/),
+        }),
+      ]),
+    );
+    expect(spis).toContain('JPK_EWP albo JPK_PKPIR za okres');
+    expect(spis).not.toContain('moduł księgowości FaktWay jest w pilotażu');
+    expect(spis).not.toMatch(/[—–]/);
+  });
+
+  it('firma poza modułem: zostaje dotychczasowa informacja, bez nowego braku', async () => {
+    h.ksiegi.mockResolvedValue({ wlaczony: false });
+    const built = await buildArchivePackage({ ...ORDER, kind: 'audit' }, { now: NOW });
+    expect(built.missing.some((m) => m.dokument.startsWith('JPK_EWP'))).toBe(false);
+    expect(rozpakuj(built.zip).get('CO-JEST-W-PACZCE.txt')!.toString('utf8')).toContain('JPK_PKPIR, JPK_EWP i JPK_ST');
+  });
+
+  it('okres sprzed 2026: moduł nie obejmuje tych lat, więc bez nowego braku', async () => {
+    h.ksiegi.mockResolvedValue({ wlaczony: true });
+    const built = await buildArchivePackage({ ...ORDER, kind: 'audit', periodStart: '2025-03-01', periodEnd: '2025-03-31' }, { now: NOW });
+    expect(built.missing.some((m) => m.dokument.startsWith('JPK_EWP'))).toBe(false);
+  });
+
+  it('błąd odczytu wyłącznika nie przerywa paczki: wraca dotychczasowa informacja', async () => {
+    h.ksiegi.mockRejectedValue(new Error('baza'));
+    const built = await buildArchivePackage({ ...ORDER, kind: 'audit' }, { now: NOW });
+    expect(built.missing.some((m) => m.dokument.startsWith('JPK_EWP'))).toBe(false);
+  });
+
+  it('archiwum zwykłe nie pyta o moduł księgowości', async () => {
+    h.ksiegi.mockResolvedValue({ wlaczony: true });
+    await buildArchivePackage({ ...ORDER, kind: 'archive' }, { now: NOW });
+    expect(h.ksiegi).not.toHaveBeenCalled();
+  });
+});
+
+describe('LIM-05: koszty.csv mówi, w jakiej walucie są kwoty kosztu', () => {
+  // Kwoty kosztu w walucie obcej bez przeliczenia leżą w wierszu w walucie dokumentu, więc lista bez waluty czyta je jak złote.
+  const FX = { currency: 'EUR', mid: 4.3, tableNo: '047/A/NBP/2026', effectiveDate: '2026-03-06', appliedFor: '2026-03-09' };
+  const zdjecie = (id: string, trace: unknown, pola: Row = {}): Row => ({
+    id, tenant_id: T, issue_date: '2026-03-09', document_number: id, document_type: 'invoice', seller_name: 'Sprzedawca', seller_nip: null,
+    net_amount: 100, vat_amount: 0, gross_amount: 100, source: 'ocr_photo', source_file_path: null, source_file_mime: null,
+    ksef_invoice_id: null, is_deductible: false, ocr_extracted_data: trace, ...pola,
+  });
+  const zKsef = (id: string, invoiceId: string | null, trace: unknown = null): Row =>
+    zdjecie(id, trace, { source: 'ksef_inbox', ksef_invoice_id: invoiceId });
+  // Faktury kosztów mają datę spoza okresu paczki: walutę czyta się po `id`, nie z listy faktur okresu.
+  const faktura = (id: string, currency: string | null, tenant = T): Row => ({ id, tenant_id: tenant, direction: 'incoming', issue_date: '2026-02-27', currency });
+
+  async function waluty(expenses: Row[], invoices: Row[] = []) {
+    h.tables.invoices = invoices;
+    h.tables.xml_documents = [];
+    h.tables.upo_receipts = [];
+    h.tables.expenses = expenses;
+    const files = rozpakuj((await buildArchivePackage({ ...ORDER, kind: 'archive' }, { now: NOW })).zip);
+    const [header, ...rows] = files.get('koszty.csv')!.toString('utf8').replace(/^\uFEFF/, '').trim().split('\r\n').map((l) => l.split(';'));
+    expect(header).toEqual(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Plik w paczce']);
+    return {
+      kolumna: Object.fromEntries(rows.map((r) => [r[1], r[8]])),
+      spis: files.get('CO-JEST-W-PACZCE.txt')!.toString('utf8'),
+    };
+  }
+
+  it('koszt ze zdjęcia: waluta dokumentu bez kursu i potwierdzenia, PLN z kursem, po potwierdzeniu i przy złotych', async () => {
+    const { kolumna } = await waluty([
+      zdjecie('bez-kursu', { currency: 'AED' }),
+      // Samo włączenie do KPiR nie dowodzi, że kwoty są w złotych.
+      zdjecie('w-kpir', { currency: 'AED' }, { is_deductible: true }),
+      zdjecie('z-kursem', { currency: 'EUR', fx: FX }),
+      zdjecie('potwierdzony', { currency: 'AED', pln_confirmation: { confirmed_by: 'u', confirmed_at: '2026-03-10T10:00:00Z' } }),
+      zdjecie('zlotowy', { currency: 'PLN' }),
+      zdjecie('reczny', null, { source: 'manual' }),
+    ]);
+    expect(kolumna).toEqual({ 'bez-kursu': 'AED', 'w-kpir': 'AED', 'z-kursem': 'PLN', potwierdzony: 'PLN', zlotowy: 'PLN', reczny: 'PLN' });
+  });
+
+  it('koszt z KSeF: waluta faktury, PLN tylko z kursem NBP; bez potwierdzonej waluty nigdy PLN', async () => {
+    const { kolumna, spis } = await waluty(
+      [
+        zKsef('ksef-pln', 'p-pln'),
+        zKsef('ksef-eur', 'p-eur'),
+        zKsef('ksef-eur-kurs', 'p-eur2', { source: 'ksef_inbox', currency: 'EUR', fx: FX }),
+        zKsef('ksef-bez-waluty', 'p-null'),
+        zKsef('ksef-bez-faktury', 'p-nie-ma'),
+        zKsef('ksef-bez-id', null),
+        zKsef('ksef-cudza', 'p-cudza'),
+        zdjecie('powiazany', null, { ksef_invoice_id: 'p-eur' }),
+      ],
+      [faktura('p-pln', 'PLN'), faktura('p-eur', 'EUR'), faktura('p-eur2', 'EUR'), faktura('p-null', null), faktura('p-cudza', 'PLN', 'inna-firma')],
+    );
+    expect(kolumna).toEqual({
+      'ksef-pln': 'PLN', 'ksef-eur': 'EUR', 'ksef-eur-kurs': 'PLN', 'ksef-bez-waluty': 'nieustalona',
+      'ksef-bez-faktury': 'nieustalona', 'ksef-bez-id': 'nieustalona', 'ksef-cudza': 'nieustalona', powiazany: 'EUR',
+    });
+    expect(spis).toContain('nie zawsze w złotych');
+    expect(spis).toContain('„nieustalona”');
+  });
+});

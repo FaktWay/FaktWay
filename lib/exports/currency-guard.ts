@@ -33,6 +33,68 @@ export function assertOutgoingInvoicesInPln(
   }
 }
 
+/** Początek komunikatu odmowy JPK_V7M przy fakturze w walucie: job eksportu pokazuje go klientowi. */
+export const JPK_V7M_CURRENCY_REFUSAL_PREFIX = 'Raport wstrzymany: faktura w walucie';
+
+export class JpkV7mCurrencyRefusalError extends OutgoingInvoiceCurrencyNotSupportedError {
+  constructor(number: string, reason: string) {
+    super(
+      `${JPK_V7M_CURRENCY_REFUSAL_PREFIX} ${number || 'bez numeru'}: ${reason} ` +
+        'Wystaw dokument w złotych albo napisz do nas przez Pomoc, a ustawimy go z księgową.',
+    );
+    this.name = 'JpkV7mCurrencyRefusalError';
+  }
+}
+
+export interface InvoiceForPlnConversion {
+  invoiceNumber: string;
+  currency?: string | null;
+  invoiceType: string;
+  importedFromKsef?: boolean;
+  exchangeRate?: number;
+}
+
+/**
+ * Faktury sprzedaży dla JPK_V7M (krok 2.1, D56 punkt 5): złotówki bez zmian, waluta
+ * obca tylko na zwykłej fakturze z kursem z dokumentu (dodatnim, najwyżej 6 miejsc
+ * po przecinku). Brak waluty nie potwierdza złotówek. Zaliczka, rozliczenie, korekta
+ * i import z KSeF w walucie czekają na G29: odmowa z numerem faktury i wyjściem.
+ */
+export function assertOutgoingInvoicesConvertibleToPln(invoices: readonly InvoiceForPlnConversion[]): void {
+  for (const inv of invoices) {
+    const currency = inv.currency?.trim().toUpperCase();
+    if (currency === 'PLN') continue;
+    if (!currency || !/^[A-Z]{3}$/.test(currency)) throw new OutgoingInvoiceCurrencyNotSupportedError();
+    if (inv.invoiceType !== 'regular') {
+      throw new JpkV7mCurrencyRefusalError(
+        inv.invoiceNumber,
+        `zaliczka, faktura końcowa i korekta w ${currency} czekają na uzgodnienie kursu z księgową.`,
+      );
+    }
+    if (inv.importedFromKsef) {
+      throw new JpkV7mCurrencyRefusalError(
+        inv.invoiceNumber,
+        `faktura zaimportowana z KSeF w ${currency} nie ma kursu z dokumentu wystawcy.`,
+      );
+    }
+    let usable = false;
+    if (typeof inv.exchangeRate === 'number') {
+      try {
+        vatInPln(1, inv.exchangeRate);
+        usable = true;
+      } catch {
+        usable = false;
+      }
+    }
+    if (!usable) {
+      throw new JpkV7mCurrencyRefusalError(
+        inv.invoiceNumber,
+        `dokument w ${currency} nie ma zapisanego kursu NBP większego od zera (najwyżej 6 miejsc po przecinku).`,
+      );
+    }
+  }
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const VAT_RATES: readonly string[] = ['23', '8', '5', '0', 'zw', 'oo', 'np', 'np_ii'];

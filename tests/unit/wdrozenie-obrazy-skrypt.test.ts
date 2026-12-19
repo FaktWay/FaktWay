@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -235,7 +235,7 @@ function run(script: 'wdroz-produkcje.sh' | 'coolify-zrodlo.sh', args: string[] 
     timeout: SCRIPT_TIMEOUT,
     env: {
       NODE_ENV: 'test',
-      PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`,
+      PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
       HOME: dir,
       FAKE_DIR: fakeDir,
       FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'),

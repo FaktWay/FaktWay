@@ -2,6 +2,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
+import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { komunikatDublaKosztu, zdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { RECEIPT_REVENUE_COLUMNS, ReceiptInvoiceRevenueError, receiptInvoiceNumbers, receiptRevenueRow } from '@/lib/invoices/receipt-revenue-guard';
@@ -19,7 +20,8 @@ import type { PageContext } from '@/lib/supabase/page-context';
  *   kontrola proweniencji przyjętych faktur okresu — obie RZUCAJĄ;
  * - koszty: `is_deductible = true`, pełne strony, filtr środowiska KSeF,
  *   koszt KSeF w walucie obcej zatrzymuje raport (C-11) — baner, nie kwoty;
- *   ten sam dokument kosztu dwa razy (zdjęcie i Skrzynka KSeF) też (FZ-022);
+ *   ten sam dokument kosztu dwa razy (zdjęcie i Skrzynka KSeF) też (FZ-022),
+ *   i koszt ze zdjęcia w walucie bez potwierdzonych złotych (FZ-042);
  * - przychody: sprzedaż przyjęta w aktywnym środowisku, waluta PLN, a ROZ
  *   liczy tylko resztę ponad zaliczki (`fetchSettledAdvancesNet`).
  *
@@ -45,7 +47,7 @@ export interface KpirData {
   periodEnd: string;
   expenses: KpirExpenseRow[];
   invoices: KpirInvoiceRow[];
-  /** Waluty nie do potwierdzenia, FP albo ten sam dokument kosztu dwa razy: raport wstrzymany (bez tabeli). */
+  /** Waluty nie do potwierdzenia (także koszt bez złotych, FZ-042), FP albo ten sam dokument kosztu dwa razy: raport wstrzymany (bez tabeli). */
   currencyBlocked: string | null;
   /** Zaliczek ROZ nie dało się odczytać: baner nad tabelą. */
   settledError: string | null;
@@ -119,6 +121,13 @@ export async function getKpirData(
     });
   } catch (error) {
     currencyError = error instanceof Error ? error.message : 'Nie można potwierdzić walut kosztów KSeF';
+  }
+
+  // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych też zatrzymuje raport.
+  try {
+    assertOcrExpensesReadyForPln(visibleExpenses);
+  } catch (error) {
+    currencyError ??= error instanceof Error ? error.message : 'Nie można potwierdzić walut kosztów';
   }
 
   const fetchedInvoices = await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {

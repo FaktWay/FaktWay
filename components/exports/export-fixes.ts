@@ -1,4 +1,5 @@
 import { ODMOWA_DUBLA_KOSZTU } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import {
   isExportFormatSuspended,
   replacementForFormat,
@@ -96,6 +97,10 @@ export function exportFixFor(job: FixableJob): ExportFix | null {
   }
   if (message.includes(FIX_MARKERS.jpkCorrections)) {
     return { kind: 'link', label: 'Wybierz CSV', href: presetHref('csv_universal', job.period_start, job.period_end) };
+  }
+  // FZ-042: koszt w walucie bez potwierdzonych złotych; potwierdzenie w formularzu kosztu, od miesiąca okresu.
+  if (message.startsWith(ODMOWA_KOSZTU_W_WALUCIE)) {
+    return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${job.period_start.slice(0, 7)}` };
   }
   // FZ-022: ten sam dokument kosztu dwa razy; wyjście w Kosztach („Uwzględnij w KPiR”), od miesiąca okresu.
   if (message.startsWith(ODMOWA_DUBLA_KOSZTU)) {

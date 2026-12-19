@@ -51,7 +51,34 @@ export type GlobalFlag =
    */
   | 'foreignCurrencyEnabled'
   /**
+   * WŁĄCZNIK podpowiedzi produktów z katalogu w proformie, zaliczce i korekcie (krok 2.6,
+   * decyzja agenta zamiast księgowej, do potwierdzenia). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/podpowiedz-wylacznik.ts`.
+   */
+  | 'catalogHintsDocumentsEnabled'
+  /**
    * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
    * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
    */
-  | 'contractorPricesEnabled';
+  | 'contractorPricesEnabled'
+  /**
+   * WŁĄCZNIK sesji wsadowej KSeF (krok 2.8, `lib/ksef/submit-batch.ts`). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (`submitInvoicesBatch` odmawia).
+   */
+  | 'ksefBatchSessionEnabled'
+  /**
+   * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
+   */
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK skrzynki mailowej na koszty (krok 3.8, część 2, 00241). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (trasa wejścia odmawia `disabled`).
+   * Odczyt: `lib/expenses/skrzynka/wylacznik.ts`.
+   */
+  | 'expenseMailboxEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';

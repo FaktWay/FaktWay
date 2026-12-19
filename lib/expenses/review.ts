@@ -5,16 +5,24 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { isCalendarDate } from '@/lib/api/v1/pagination';
-import { learnFromCorrection } from '@/lib/categorization';
+import {
+  categorizeExpense,
+  DEFAULT_CATEGORIZATION,
+  learnFromCorrection,
+  type CategorizationResult,
+} from '@/lib/categorization';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
   ocrForeignCurrency,
+  ocrPlnConfirmed,
   withPlnConfirmation,
+  type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
+import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { Database } from '@/types/database';
+import { Constants, type Database, type Json } from '@/types/database';
 
 /**
  * Zatwierdzenie albo poprawka kosztu (opis, kwoty, kolumna KPiR, kategoria,
@@ -22,7 +30,11 @@ import type { Database } from '@/types/database';
  * `reviewExpenseAction` (`app/actions/expenses.ts`); teraz woła je akcja
  * strony i trasa `POST /api/mobile/v1/wydatki/{id}/zatwierdzenie`, obie po
  * swojej bramce (sesja, 2FA, członkostwo w firmie `tenantId`). Zmiana
- * kategorii uczy regułę dla sprzedawcy (`learnFromCorrection`).
+ * kategorii uczy regułę dla sprzedawcy (`learnFromCorrection`). Potwierdzenie
+ * kwot w złotych przy koszcie OCR w walucie bez kursu NBP liczy od nowa
+ * kategorię od automatu (`categoryInPln`). Złote potwierdza się raz: żądanie
+ * z polem potwierdzenia przy koszcie, który je już ma, to ekran sprzed zapisu
+ * (odmowa `conflict`).
  *
  * NIE eksportuj tego z pliku `'use server'`: `tenantId` i `userId` przychodzą
  * z argumentu, a koszt KSeF zapisuje się kluczem serwisowym (RPC).
@@ -75,7 +87,8 @@ export interface ExpenseReviewOptions {
  * - `read_failed`: odczyt wydatku nieudany (strona mówi wtedy „nie istnieje”, jak dotąd);
  * - `invalid`: dane spoza schematu kosztu KSeF;
  * - `refused`: zasada zapisu (waluta, kurs, niespójne powiązanie z KSeF), `error` mówi co zrobić;
- * - `conflict`: koszt KSeF zmienił się w międzyczasie;
+ * - `conflict`: koszt KSeF zmienił się w międzyczasie albo koszt OCR ma już
+ *   potwierdzone złote, a żądanie przyszło z ekranu sprzed tamtego zapisu;
  * - `write_failed`: zapis w bazie nieudany;
  * - `ksef`: koszt z KSeF przy `refuseKsef`.
  */
@@ -150,6 +163,121 @@ function buildExpenseUpdatePatch(
   return patch;
 }
 
+type DbCategorizationMethod = Database['public']['Enums']['categorization_method'];
+
+/** Metoda, którą przyjmuje kolumna enum `expenses.categorization_method`. */
+function isDbCategorizationMethod(method: string): method is DbCategorizationMethod {
+  return (Constants.public.Enums.categorization_method as readonly string[]).includes(method);
+}
+
+/**
+ * Kategoria kosztu przyszła z klasyfikatora, a nie od klienta. Zmiana klienta
+ * ustawia metodę `manual` (`buildExpenseUpdatePatch`) i nie rusza pewności.
+ * Kategoria domyślna klasyfikatora też ma `manual`, ale z pewnością 0,3,
+ * której nie daje żadna inna warstwa, więc rozpoznaje ją pełny podpis. Koszt
+ * bez metody (sprzed kategoryzacji) nie ma kategorii z klasyfikatora.
+ */
+function categoryFromClassifier(row: {
+  kpir_column: string | null;
+  category_label: string | null;
+  categorization_method: string | null;
+  categorization_confidence: number | null;
+}): boolean {
+  const method = row.categorization_method;
+  if (method == null) return false;
+  if (method !== 'manual') return true;
+  return (
+    method === DEFAULT_CATEGORIZATION.method &&
+    row.categorization_confidence != null &&
+    Number(row.categorization_confidence) === DEFAULT_CATEGORIZATION.confidence &&
+    row.kpir_column === DEFAULT_CATEGORIZATION.kpir_column &&
+    row.category_label === DEFAULT_CATEGORIZATION.category_label
+  );
+}
+
+/**
+ * Klasyfikator nic nie rozstrzygnął i oddał kategorię domyślną (ostatnia
+ * warstwa `categorizeExpense`): żadna reguła ani heurystyka nie pasuje, a
+ * model odmówił w budżecie AI firmy, nie odpowiedział albo odpowiedział
+ * spoza listy. Pełny podpis jak w `categoryFromClassifier`.
+ */
+function isDefaultCategorization(result: CategorizationResult): boolean {
+  return (
+    result.method === DEFAULT_CATEGORIZATION.method &&
+    result.confidence === DEFAULT_CATEGORIZATION.confidence &&
+    result.kpir_column === DEFAULT_CATEGORIZATION.kpir_column &&
+    result.category_label === DEFAULT_CATEGORIZATION.category_label
+  );
+}
+
+/** NIP dla klasyfikatora: 10 cyfr albo brak (jak w `lib/categorization`). */
+function nipDigits(raw: string | null | undefined): string | null {
+  const digits = raw?.replace(/\D/g, '') ?? '';
+  return digits.length === 10 ? digits : null;
+}
+
+/**
+ * Kategoria od nowa dla kosztu OCR w walucie bez kursu NBP, którego kwoty
+ * klient właśnie potwierdził w złotych. Job OCR kategoryzował go bez kwoty
+ * w złotych (#816, `plnAmountUnknown`): reguła firmy z widełkami (w złotych)
+ * i model wtedy nie rozstrzygają. Klasyfikator dostaje wiersz po tym zapisie
+ * (kwoty w złotych, sprzedawca i numer z formularza) i pozycje z odczytu
+ * dokumentu, jak w jobie OCR przy koszcie przeliczonym kursem NBP.
+ *
+ * `null` = kategoria bez zmian:
+ * - odczyt dokumentu nie pasuje do schematu;
+ * - klasyfikator padł albo nic nie rozstrzygnął (`isDefaultCategorization`).
+ *   Kategoria domyślna to wtedy „nie wiadomo”, nie kategoria od złotych, więc
+ *   zostaje ta, którą klient widział i zatwierdził;
+ * - metoda, której kolumna enum w bazie jeszcze nie przyjmuje (`rule_global_*`
+ *   przed migracją 00205, #762): zapis kosztu by padł.
+ */
+async function categoryInPln(
+  tenantId: string,
+  existing: {
+    seller_name: string;
+    seller_nip: string | null;
+    document_number: string | null;
+    issue_date: string;
+    net_amount: number;
+    vat_amount: number;
+    gross_amount: number;
+    ocr_extracted_data: Json | null;
+  },
+  updates: ExpenseReviewUpdates,
+): Promise<(CategorizationResult & { method: DbCategorizationMethod }) | null> {
+  const trace = existing.ocr_extracted_data;
+  const documentNumber = updates.document_number ?? existing.document_number;
+  const input = extractedInvoiceSchema.safeParse({
+    ...(trace !== null && typeof trace === 'object' && !Array.isArray(trace) ? trace : {}),
+    seller_name: updates.seller_name ?? existing.seller_name,
+    seller_nip: nipDigits(updates.seller_nip !== undefined ? updates.seller_nip : existing.seller_nip),
+    ...(documentNumber != null ? { document_number: documentNumber } : {}),
+    issue_date: updates.issue_date ?? existing.issue_date,
+    currency: 'PLN',
+    net_amount: updates.net_amount ?? existing.net_amount,
+    vat_amount: updates.vat_amount ?? existing.vat_amount,
+    gross_amount: updates.gross_amount ?? existing.gross_amount,
+  });
+  if (!input.success) {
+    console.warn('[expenses] kategoria po potwierdzeniu złotych bez zmian: odczyt dokumentu nie pasuje do schematu');
+    return null;
+  }
+
+  let result: CategorizationResult;
+  try {
+    // W żądaniu klienta: model z krótszym limitem (telefon przerywa po 15 s).
+    result = await categorizeExpense(tenantId, input.data, { interactive: true });
+  } catch {
+    // Wyjątek może zawierać dane dokumentu albo odpowiedź bazy.
+    console.error('[expenses] kategoria po potwierdzeniu złotych bez zmian: klasyfikator niedostępny');
+    return null;
+  }
+  if (isDefaultCategorization(result)) return null;
+  const { method } = result;
+  return isDbCategorizationMethod(method) ? { ...result, method } : null;
+}
+
 const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResult => ({ success: false, error, reason });
 
 const MISSING = 'Wydatek nie istnieje';
@@ -162,7 +290,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, kpir_column, category_label, vat_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -230,6 +358,25 @@ export async function reviewExpense(
     }
   }
 
+  // Złote potwierdza się raz. Formularz strony i telefonu wysyła pole
+  // `confirmPlnAmounts` tylko przy kwotach w walucie, więc żądanie z nim (tak
+  // albo nie) przy koszcie z potwierdzonymi już złotymi przyszło z ekranu
+  // otwartego przed tamtym zapisem: odpowiedź nie doszła (telefon przerywa po
+  // 15 s), druga karta, drugi telefon. Kwoty, KPiR i kategoria z takiego ekranu
+  // są sprzed zapisu. Bez odmowy kwoty w walucie weszłyby do KPiR jako złote,
+  // kategoria z przeliczenia by się cofnęła, a `learnFromCorrection` nadpisałby
+  // nią regułę firmy. Telefon po tej odmowie (409) wczytuje listę od nowa.
+  if (
+    updates.confirmPlnAmounts !== undefined &&
+    !isKsefExpense &&
+    ocrPlnConfirmed(existing.ocr_extracted_data)
+  ) {
+    return refuse(
+      'conflict',
+      'Ten wydatek zapisał się już z kwotami w złotych. Otwórz go jeszcze raz: zobaczysz zapisane kwoty i kategorię.',
+    );
+  }
+
   // E17b: koszt OCR w walucie bez kursu NBP ma kwoty w walucie dokumentu.
   // Do KPiR wejdzie dopiero po jawnym potwierdzeniu, że klient wpisał złote;
   // bez niego KPiR liczyłaby np. 100 AED jako 100 zł. Ścieżka KSeF wyżej.
@@ -263,10 +410,44 @@ export async function reviewExpense(
       // OCR obiecują: „wejdzie z kwotą w złotych”), chyba że klient świadomie
       // odznaczył KPiR. Ślad potwierdzenia dochodzi obok oryginału z dokumentu.
       patch.is_deductible = updates.is_deductible ?? true;
+      // FZ-042: wiersz sprzed obsługi walut mógł mieć do odliczenia VAT
+      // z dokumentu w walucie; ten nie idzie do odliczenia automatycznie.
+      patch.vat_deductible_amount = 0;
+      const confirmedAt = new Date().toISOString();
+      let categoryBefore: PlnConfirmationCategoryBefore | undefined;
+      // Kategorię od automatu job liczył bez kwoty w złotych (#816), więc
+      // liczymy ją od nowa od złotych, które idą do KPiR. Kategoria wybrana
+      // przez klienta (w tym zapisie albo wcześniej) zostaje bez zmian, tak
+      // samo gdy klasyfikator od złotych nic nie rozstrzyga.
+      if (!categoryChanged && categoryFromClassifier(existing)) {
+        const inPln = await categoryInPln(tenantId, existing, updates);
+        if (
+          inPln &&
+          (inPln.kpir_column !== existing.kpir_column || inPln.category_label !== existing.category_label)
+        ) {
+          patch.kpir_column = inPln.kpir_column;
+          patch.category_label = inPln.category_label;
+          patch.categorization_method = inPln.method;
+          patch.categorization_confidence = inPln.confidence;
+          // Klient zatwierdzał kategorię, której już nie ma: koszt wchodzi do
+          // KPiR z nową kategorią i zostaje „do opisania”, jak każdy koszt
+          // OCR z kategorią od automatu (decyzja z 20.11.2026).
+          patch.is_reviewed = false;
+          // Kolumna KPiR zmieniła się bez wyboru klienta: przy koszcie zostaje,
+          // jaka była (ten sam zapis co kwoty, więc nie rozjedzie się z nimi).
+          categoryBefore = {
+            kpir_column: existing.kpir_column,
+            category_label: existing.category_label,
+            categorization_method: existing.categorization_method,
+            categorization_confidence: existing.categorization_confidence,
+          };
+        }
+      }
       patch.ocr_extracted_data = withPlnConfirmation(
         existing.ocr_extracted_data,
         userId,
-        new Date().toISOString(),
+        confirmedAt,
+        categoryBefore,
       );
     } else {
       // Zapis poza KPiR bez potwierdzenia: kwoty dalej w walucie, koszt

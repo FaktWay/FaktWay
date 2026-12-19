@@ -95,6 +95,7 @@ const EXEMPT_FILES: Record<string, string> = {
   'lib/ksef/duplicate-decision-rpc.ts': 'decyzja o duplikacie istniejącego dokumentu wskazanego id (RPC decide_ksef_duplicate*); firmę podaje wołający — decideKsefDuplicateAction albo operator',
   'lib/invoices/ksef-requeue-event.ts': 'definicja zdarzenia ponowienia wysyłki; firma z wiersza faktury',
   'lib/jobs/runners/ksef-lifecycle-reconcile.ts': 'job: domykanie cyklu wysyłki; firma z wiersza faktury',
+  'lib/jobs/runners/ksef-unsent-alarm.ts': 'job: alarm o niewysłanej fakturze; faktur tylko czyta, pisze ślady w audit_logs; firma z wiersza faktury',
   'app/admin/ksef/actions.ts': 'operator w /admin: ponowienie wysyłki i decyzja o duplikacie istniejącego dokumentu; firma z wiersza faktury',
   'lib/jobs/runners/bulk-import.ts': 'job: import z pliku (silnik importu); firma z danych joba',
   'lib/jobs/runners/ksef-history-sync.ts': 'job: pobranie historii z KSeF (silnik importu); firma z danych joba',

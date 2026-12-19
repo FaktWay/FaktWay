@@ -10,7 +10,7 @@ import { create } from 'xmlbuilder2';
 
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { isKnownTaxOffice } from '@/lib/exports/tax-offices';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesConvertibleToPln } from '@/lib/exports/currency-guard';
 import { documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
@@ -19,6 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
+import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -364,26 +365,13 @@ export function wholeZloty(n: number): number {
 }
 
 /**
- * Waluta sprzedaży: złote bez zmian; faktura w walucie obcej tylko zwykła z kursem z faktury
- * (krok 2.1, D56): `amountsOf` z `foreignToPln` wykaże ją w złotych. Reszta odmawia jak dotąd.
- */
-function assertSalesCurrencyConvertible(invoices: readonly JpkInvoice[]): void {
-  assertOutgoingInvoicesInPln(
-    invoices.map((inv) => ({
-      currency:
-        inv.invoiceType === 'regular' && typeof inv.exchangeRate === 'number' && inv.exchangeRate > 0 ? 'PLN' : inv.currency,
-    })),
-  );
-}
-
-/**
  * Sumuje sprzedaż wg stawek VAT do deklaracji: wiersze bez FP (art. 109
  * ust. 3d, `receiptInvoiceRow`). Każda faktura, także FP, przechodzi przez te
  * same odmowy co jej wiersz w ewidencji, więc rozliczenie w module i plik mówią
  * to samo.
  */
 function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
-  assertSalesCurrencyConvertible(invoices);
+  assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
     if (receiptInvoiceRow(inv)) {
@@ -705,6 +693,10 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
+    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);

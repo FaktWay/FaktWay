@@ -106,7 +106,7 @@ export const SEND_ERROR_CLASS: Record<SendErrorCode, SendErrorClass> = {
   NOT_VERIFIED: 'setup',
 };
 
-/** Kody, które cron cyklu życia ponawia sam (co 60 min przez 24 h — decyzja D1). */
+/** Kody, które cron cyklu życia ponawia sam (co 60 min do terminu przesłania — D1, limit 24 h zdjęty w B2b). */
 export const AUTO_REQUEUE_CODES: readonly SendErrorCode[] = [
   SEND_ERROR_CODES.KSEF_UNAVAILABLE,
   SEND_ERROR_CODES.KSEF_RATE_LIMIT,

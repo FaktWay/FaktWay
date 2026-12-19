@@ -241,7 +241,9 @@ describe('CRON_JOBS', () => {
     // Ta liczba jest celowo wpisana na sztywno: cron dokłada się cicho,
     // a każdy nowy kosztuje przebiegi na produkcji. Zmiana tu ma być
     // świadoma, nie automatyczna.
-    expect(CRON_JOBS.length).toBe(34);
+    // +1: `cron.ksef-unsent-alarm` (B2b-2, 30.11.2026), 5 razy na godzinę — alarm
+    // o fakturze, która nie poszła do KSeF (RP-TERM-05); 120 lekkich przebiegów na dobę.
+    expect(CRON_JOBS.length).toBe(35);
     const queues = CRON_JOBS.map((c) => c.queue);
     expect(new Set(queues).size).toBe(queues.length);
     for (const c of CRON_JOBS) {
