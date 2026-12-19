@@ -6,13 +6,10 @@
 >
 > | Hasło | Plan |
 > |---|---|
-> | „Kontynuuj plan z agentem” (sesje Igora z Claude) | [`PLAN-AGENTA-CLAUDE.md`](docs/koordynacja/PLAN-AGENTA-CLAUDE.md) |
 > | „Kontynuuj plan aplikacji mobilnej” | [`PLAN-APLIKACJA-MOBILNA.md`](docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md), tylko etap z „Następny krok”, dziennik w sekcji 9, zasady wyglądu w [`docs/mobile/ZASADY-DESIGNU.md`](docs/mobile/ZASADY-DESIGNU.md), potem raport i STOP |
 > | „Kontynuuj plan zero zgubionych faktur, sesja N” | [`PLAN-ZERO-ZGUBIONYCH-FAKTUR.md`](docs/koordynacja/PLAN-ZERO-ZGUBIONYCH-FAKTUR.md), tylko sesja N, dziennik w `PLAN-ZERO-ZGUBIONYCH-FAKTUR-DZIENNIK.md` |
-> | „Kontynuuj plan Finora” | [`PLAN-FINORA.md`](docs/koordynacja/PLAN-FINORA.md), dziennik w sekcji 12 |
 > | „Kontynuuj plan skalowania 3000, sesja N” | [`PLAN-SKALOWANIE-3000.md`](docs/koordynacja/PLAN-SKALOWANIE-3000.md), tylko sesja N, dziennik w sekcji 6 |
 > | „Kontynuuj plan księgowość JDG” | [`PLAN-KSIEGOWOSC-JDG.md`](docs/koordynacja/PLAN-KSIEGOWOSC-JDG.md), tylko krok z „Następny krok”, dziennik w sekcji 15, potem raport i STOP |
-> | „Kontynuuj plan usprawnień” | [`PLAN-USPRAWNIENIA-PRACY.md`](docs/koordynacja/PLAN-USPRAWNIENIA-PRACY.md), dziennik w sekcji 7 |
 > | „Kontynuuj plan żelazny filtr” | [`PLAN-ZELAZNY-FILTR.md`](docs/koordynacja/PLAN-ZELAZNY-FILTR.md), tylko krok z „Następny krok”, dziennik w sekcji B12 |
 > | „Kontynuuj plan kompletnej aplikacji” | [`PLAN-KOMPLETNA-APLIKACJA.md`](docs/koordynacja/PLAN-KOMPLETNA-APLIKACJA.md), tylko krok z „Następny krok”, dziennik w sekcji 12, potem raport i STOP |
 >
