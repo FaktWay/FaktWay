@@ -6,6 +6,7 @@ import { spozaKsefDostepne } from '@/lib/import/outside-ksef-wylacznik';
 import { SPOZA_KSEF_OPIS } from '@/lib/import/outside-ksef-teksty';
 import { getPageContext } from '@/lib/supabase/page-context';
 
+import { OutsideKsefCsvImport } from './_components/outside-ksef-csv';
 import { OutsideKsefForm } from './_components/outside-ksef-form';
 
 export const dynamic = 'force-dynamic';
@@ -39,5 +40,10 @@ export default async function OutsideKsefPage() {
     );
   }
 
-  return <OutsideKsefForm opis={SPOZA_KSEF_OPIS} />;
+  return (
+    <>
+      <OutsideKsefForm opis={SPOZA_KSEF_OPIS} />
+      <OutsideKsefCsvImport />
+    </>
+  );
 }

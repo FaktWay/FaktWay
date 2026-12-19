@@ -61,6 +61,7 @@ const EXPENSE_SELECT = [
   'net_amount::text', 'vat_amount::text', 'gross_amount::text', 'vat_deductible_amount::text', 'vat_rate',
   'is_deductible', 'is_reviewed', 'category_label', 'kpir_column', 'source', 'ksef_invoice_id',
   'ocr_source:ocr_extracted_data->>source', 'ocr_currency:ocr_extracted_data->>currency', 'ocr_fx:ocr_extracted_data->fx',
+  'ocr_pln_confirmation:ocr_extracted_data->pln_confirmation',
   'created_at', 'updated_at',
 ].join(',');
 
@@ -72,10 +73,15 @@ const text = (value: unknown): string | null => {
   return trimmed === '' ? null : trimmed;
 };
 
-/** Ślad waluty w kształcie, który czyta `hasKsefCurrencyRate`. */
+/** Ślad waluty w kształcie, który czyta `expenseAmountsCurrency`. */
 function currencyTrace(row: Row): Json | null {
   if (row.ocr_source === null && row.ocr_currency === null && row.ocr_fx === null) return null;
-  return { source: text(row.ocr_source), currency: text(row.ocr_currency), fx: (row.ocr_fx ?? null) as Json };
+  return {
+    source: text(row.ocr_source),
+    currency: text(row.ocr_currency),
+    fx: (row.ocr_fx ?? null) as Json,
+    pln_confirmation: (row.ocr_pln_confirmation ?? null) as Json,
+  };
 }
 
 export function toApiExpense(row: Row, ksefInvoiceCurrency: string | null | undefined): ApiExpense {

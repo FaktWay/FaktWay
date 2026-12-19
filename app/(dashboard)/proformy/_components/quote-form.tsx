@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 
 import { addQuoteContractorAction, saveQuoteDraftAction } from '@/app/actions/proformy';
 import { vatSelectClass } from '@/components/invoices/invoice-form-parts/constants';
+import { ProductSuggestInput } from '@/components/invoices/invoice-form-parts/product-suggest-input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -35,6 +36,8 @@ import {
   type QuoteTotals,
   type QuoteVatRate,
 } from '@/lib/proformy/model';
+import { stawkaZKatalogu } from '@/lib/produkty/podpowiedz-dokumenty';
+import type { ProductSuggestion } from '@/lib/produkty/model';
 import { quoteDraftSchema, type QuoteDraft, type QuoteDraftInput } from '@/lib/proformy/schemat';
 import { quoteNotInvoiceNotice } from '@/lib/proformy/teksty';
 
@@ -51,6 +54,8 @@ export interface QuoteFormProps {
   defaultBankAccount?: string | null;
   /** Firma zwolniona z VAT: nowe pozycje dostają „zw”, jak w formularzu faktury. */
   vatExempt?: boolean;
+  /** Wyłącznik `catalogHintsDocumentsEnabled` (krok 2.6): podpowiedź produktów z katalogu w nazwie pozycji. Domyślnie wyłączona. */
+  catalogHints?: boolean;
 }
 
 type ItemInput = QuoteDraftInput['items'][number];
@@ -118,6 +123,7 @@ export function QuoteForm({
   initial = null,
   defaultBankAccount = null,
   vatExempt = false,
+  catalogHints = false,
 }: QuoteFormProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -132,12 +138,28 @@ export function QuoteForm({
     handleSubmit,
     control,
     setValue,
-    formState: { errors },
+    formState: { errors, isSubmitted },
   } = useForm<QuoteDraftInput, unknown, QuoteDraft>({
     resolver: zodResolver(quoteDraftSchema),
     defaultValues: initial ?? emptyValues(today, defaultBankAccount, vatExempt),
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
+
+  /**
+   * Wybór produktu z katalogu (krok 2.6): nazwa, jednostka, cena netto i stawka
+   * dozwolona w proformie; ilości nie ruszamy. Stawka, której proforma nie
+   * przyjmuje, i stawka z podatkiem przy zwolnieniu z VAT zostają przy pozycji,
+   * z uwagą pod polem.
+   */
+  function chooseProduct(index: number, p: ProductSuggestion): string | null {
+    const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: isSubmitted };
+    setValue(`items.${index}.name`, p.name, opts);
+    setValue(`items.${index}.unit`, p.unit, opts);
+    if (p.priceNet !== null) setValue(`items.${index}.unitPriceNet`, p.priceNet, opts);
+    const { rate, note } = stawkaZKatalogu(p, QUOTE_VAT_RATES, vatExempt);
+    if (rate) setValue(`items.${index}.vatRate`, rate as QuoteVatRate, opts);
+    return note;
+  }
   const kind = useWatch({ control, name: 'kind' });
   const items = useWatch({ control, name: 'items' });
   const contractorId = useWatch({ control, name: 'contractorId' });
@@ -328,12 +350,23 @@ export function QuoteForm({
                         Nazwa pozycji {index + 1}
                       </FieldLabel>
                       <FieldContent>
-                        <Input
-                          id={`${formId}-item-${index}-name`} aria-describedby={itemErrors?.name ? `${formId}-item-${index}-name-error` : undefined}
-                          maxLength={512}
-                          aria-invalid={!!itemErrors?.name}
-                          {...register(`items.${index}.name`)}
-                        />
+                        {catalogHints ? (
+                          <ProductSuggestInput
+                            id={`${formId}-item-${index}-name`}
+                            describedBy={itemErrors?.name ? `${formId}-item-${index}-name-error` : undefined}
+                            maxLength={512}
+                            invalid={!!itemErrors?.name}
+                            field={register(`items.${index}.name`)}
+                            onChoose={(p) => chooseProduct(index, p)}
+                          />
+                        ) : (
+                          <Input
+                            id={`${formId}-item-${index}-name`} aria-describedby={itemErrors?.name ? `${formId}-item-${index}-name-error` : undefined}
+                            maxLength={512}
+                            aria-invalid={!!itemErrors?.name}
+                            {...register(`items.${index}.name`)}
+                          />
+                        )}
                         <FieldError id={`${formId}-item-${index}-name-error`} errors={[itemErrors?.name]} />
                       </FieldContent>
                     </Field>

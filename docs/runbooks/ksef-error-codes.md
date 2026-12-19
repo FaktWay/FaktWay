@@ -45,13 +45,13 @@ wystawienia — B2a) × dowód kontaktu × otwarty wpis); ślepe uliczki z kolum
 | `KSEF_SESSION` | transient | 401/403, 21184 | jak wyżej | I6 (KOR/ZAL¹ i zwykła² jak wyżej) | jak wyżej | — |
 | `INFRA` | transient | baza / PostgREST / R2 przed POST; inny plik pod kluczem próby (`xml-archive-conflict` w Sentry, C-12: nic nie poszło do KSeF, nowa próba ma nowy klucz) | jak wyżej | I6 (KOR/ZAL¹ i zwykła² jak wyżej) | jak wyżej | — |
 | `CREDENTIALS_UNAVAILABLE` | transient | klucz po rotacji, deszyfrowanie | Wyślij ponownie / szkic (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem); komunikat: bez automatu | — (alarm) | napraw klucz → Wyślij ponownie (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
-| `TRANSIENT_EXHAUSTED` | transient | 24 h ponowień bez skutku | jak wyżej | — | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
-| `NOT_IN_KSEF` | transient | „tylko uzgodnij”: KSeF nie ma faktury (A2b) | Wyślij ponownie / Wróć do szkicu (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem) | — (ewentualny automat do terminu zwykłej faktury: B2b) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
+| `TRANSIENT_EXHAUSTED` | transient | stare wiersze: dawny limit 24 ponowień (od B2b cron go nie nadaje) | jak wyżej | — | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
+| `NOT_IN_KSEF` | transient | „tylko uzgodnij”: KSeF nie ma faktury (A2b) | Wyślij ponownie / Wróć do szkicu (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem) | — (bez automatu także po B2b) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
 | `KSEF_PAUSED` | hold | wyłącznik operatora | czeka, bez przycisków (zwykła² — automat po zdjęciu, jeśli zdjęcie przyjdzie w terminie; KOR/ZAL¹ tylko dziś); bez danych (także zwykła), dokument po terminie albo wstrzymany rodzaj — Wróć do szkicu z powodem | I7: po zdjęciu hamulca (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) | Wyślij ponownie / szkic (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
 | `KOR_HOLD` | hold | hamulec korekt | brak przycisków (decyzja a); komunikat: sami nie wyślemy, napisz do pomocy FaktFlow | — (I7 wznawia tylko `KSEF_PAUSED`) | TEST: „Wyślij ponownie”¹; PROD: Wróć do szkicu (bez dowodu) | PROD z dowodem kontaktu — C4 |
 | `ROZ_HOLD_RECONCILE` | hold | hamulec ROZ | brak przycisków (decyzja a); komunikat: sami nie wyślemy, napisz do pomocy FaktFlow | — (jak wyżej) | Wróć do szkicu (bez dowodu) | z dowodem kontaktu — C4 |
 | `KSEF_DUPLICATE_RECONCILE` | reconcile | 440, którego automat nie rozstrzygnął: oryginał z innego programu bez naszego pliku do porównania (`no-own-file`), oryginał z oznaczeniem naszego programu o innym pliku (`faktflow-original`; od 00156 z oceną pliku), numer KSeF w innej fakturze firmy (`known-number`), oryginału nie da się pobrać (403 — token bez `InvoiceRead`; po ponowieniach 5xx/429/21164/21165) | Decyzja klienta (no-own-file, known-number, `faktflow-original` z oceną „importable”; zwykła faktura): przycisk na karcie faktury — „To ta sama sprzedaż” / „To inna sprzedaż” (właściciel albo administrator; 00148 i 00156, D-A4-1b-3 PR B i PR C; e-mail „czeka na Twoją decyzję” raz). Przy `faktflow-original` oba przyciski zapisują fakturę z KSeF w FaktWay (numer przechodzi na nią), a dla pliku z historii tego dokumentu albo o tej samej treści jest jeden przycisk „Zapisz fakturę z KSeF w FaktWay”. Plik do przeglądu operatora (I5R): tekst `provenance-review` (sprawdzamy, nie wystawiaj ponownie, damy znać), bez przycisku. Bez danych oryginału (pobranie 403/5xx, magazyn, archiwum, brak zapisu sprawdzenia `no-check`, dane z innego środowiska KSeF): przycisk „Sprawdź ponownie” (właściciel albo administrator, PR D; `requeue_ksef_send(p_reconcile_only)`, nigdy nie wysyła; cooldown 10 minut; przy 403 wskazówka o uprawnieniu `InvoiceRead`). Pozostałe powody i rodzaje: dane oryginału z KSeF na karcie faktury (00144), „nie wystawiaj ponownie”, pytania do pomocy FaktFlow | I5D: bez automatu i bez alarmu (`I5D-env`: alarm); I5R (przegląd pliku): bez automatu, alarm krytyczny `I5R-72h` po 72 h od ostatniego sprawdzenia pliku; I5 dla pozostałych powodów: przy otwartym wpisie > 48 h weryfikacja od nowa, także dla `faktflow-original` bez oceny pliku albo z `recheckNeeded` (`recheck-needed`) i dla `known-now` (cron sam robi nowy werdykt) | „Zapisz decyzję klienta” (tylko decyzja przekazana przez klienta, notatka: kanał, data, osoba) i „Przypomnij klientowi” (raz na 24 h, decyzja 07.10 (12); nie przy `provenance-review` ani `recheck-needed`); w przeglądzie (I5R) „Zapisz fakturę z KSeF w FaktWay” (po rozmowie z klientem, tylko gdy plik da się zapisać) albo „Oddaj decyzję klientowi (plik nie z FaktWay)”; „Tylko uzgodnij” przy otwartym wpisie (powtarza weryfikację); karta `/admin/ksef/[id]`: `original_check` (powód, dane, skrót, archiwum, decyzja, powiadomienie) | bez otwartego wpisu: **ślepa uliczka** → ręczny werdykt D-A4-1b; `cross-tenant` (K albo numer dokumentu ma faktura innej firmy z tym NIP): martwy koniec → „Oryginał w innej firmie” (D-A4-1b-3 PR C), decyzja Bartosza; bez decyzji w panelu: `same-content-other-program` → D-A4-1b-2, KOR/ZAL/ROZ → D-A4-1b-3-S; `download-*`/`storage-pending`/`archive-pending`/`no-check`/inne środowisko mają przycisk klienta „Sprawdź ponownie” (PR D), a I5 i „Tylko uzgodnij” są drugim wyjściem |
-| `RESULT_UNCERTAIN` | reconcile | niepewny wynik, KSeF nie odpowiada | „nie wystawiaj ponownie” | I5 (A3): „tylko uzgodnij” raz na dobę, także KOR/ZAL¹ i zwykła² bez względu na datę | „Tylko uzgodnij” (każdego dnia) / **Wyślij ponownie** (A4; KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) | po terminie daty wystawienia bez otwartego wpisu: dokument specjalny — do B2; zwykła faktura — sprawdź w KSeF i zgłoś Bartoszowi („ISSUE_DATE_PASSED — zwykła faktura (B2a)” niżej) |
+| `RESULT_UNCERTAIN` | reconcile | niepewny wynik, KSeF nie odpowiada; wysyłka przerwana bez żywego zlecenia (I2, cron cyklu życia, G1-LIMIT) | „nie wystawiaj ponownie” | I5 (A3): „tylko uzgodnij” raz na dobę, także KOR/ZAL¹ i zwykła² bez względu na datę | „Tylko uzgodnij” (każdego dnia) / **Wyślij ponownie** (A4; KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) | po terminie daty wystawienia bez otwartego wpisu: dokument specjalny — do B2; zwykła faktura — sprawdź w KSeF i zgłoś Bartoszowi („ISSUE_DATE_PASSED — zwykła faktura (B2a)” niżej) |
 | `INVALID_EVENT` | reconcile | zły payload zdarzenia | „zajmujemy się” | — | **Wyślij ponownie** (A4) — zdarzenie odtworzone z wiersza (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) | jak wyżej |
 | `ENQUEUE_LOST` | reconcile | `queued` bez zlecenia, z dowodem kontaktu (I1) | „zajmujemy się” | I5 przy otwartym wpisie > 48 h (także KOR/ZAL¹ i zwykła² bez względu na datę) | **Wyślij ponownie** (A4; KOR/ZAL¹ tylko w dniu wystawienia, zwykła² w terminie) / „Tylko uzgodnij” | jak wyżej |
 | `NO_CERTIFICATE` | setup | brak certyfikatu | Ustawienia → Wyślij ponownie (KOR/ZAL¹ tylko w dniu wystawienia, zwykła² do końca terminu; po terminie, bez danych albo przy wstrzymanym rodzaju — tylko Wróć do szkicu z powodem) | — | Wyślij ponownie (KOR/ZAL¹ w dniu wystawienia, zwykła² w terminie) | — |
@@ -139,9 +139,8 @@ i zgłoś Bartoszowi.
   `TRANSIENT_EXHAUSTED`, `NOT_IN_KSEF`). Każda obietnica automatu w tekście
   zwykłej faktury mówi, do kiedy: „do końca następnego dnia roboczego po
   dacie wystawienia” (strażnik: test (c2) w `ksef-wyjscia-kodow.test.ts`).
-  Obietnica automatu to górna granica: cron kończy wcześniej po 24 próbach
-  (`LIFECYCLE_REQUEUE_MAX`, kod `TRANSIENT_EXHAUSTED`, tekst bez automatu) —
-  ponawianie do samego terminu to B2b.
+  Od B2b cron nie ma limitu liczby prób: ponawia do terminu przesłania
+  (zwykła faktura) albo do północy dnia wystawienia (KOR/ZAL).
 - Aplikacja (id=1) bez poprawnego `KSEF_ENV`: przy kodach transient, hold
   i setup jeden komunikat „Nie możemy teraz potwierdzić środowiska KSeF…”,
   bez przycisków — napraw zmienną w Coolify.
@@ -212,12 +211,12 @@ Operator (`/admin/ksef/<id>`, `lib/admin/ksef-operator-policy.ts`):
 Zastrzeżenia:
 - Termin przy ogłoszonej awarii KSeF (7 dni roboczych od jej końca, art. 106nf
   ust. 4) nie jest jeszcze liczony — bezpiecznik stosuje krótszy termin
-  zwykły, czyli odmawia wcześniej, a nie później (przedłużenie z Latarni: B2b
+  zwykły, czyli odmawia wcześniej, a nie później (przedłużenie z Latarni: B2b-3
   po B3). Tryb offline24 jest wyłączony.
-- Cron ponawia najwyżej 24 razy (`LIFECYCLE_REQUEUE_MAX`), więc faktura
-  z piątkowego wieczoru może stanąć na `TRANSIENT_EXHAUSTED` przed terminem
-  w poniedziałek; klient może wtedy wysłać ją ręcznie do końca terminu.
-  Ponawianie do terminu, alarm i mail — B2b.
+- Cron ponawia do końca terminu (B2b). Po terminie przestaje bez alarmu
+  i bez zmiany kodu — faktura zostaje z kodem przejściowym (np.
+  `KSEF_UNAVAILABLE`) i widać ją w `/admin/ksef`. Alarm przed terminem
+  i mail — B2b-2.
 
 ### Klient pisze do pomocy FaktFlow (pomoc@faktflow.pl)
 
@@ -1212,6 +1211,15 @@ KSeF”), w Sentry tag `area: ksef.xml-documents`. Akceptacja i numer KSeF zosta
 brakuje tylko dowodu pliku. Wiersz raz zapisany się nie zmienia, więc automat
 go nie naprawi.
 
+Plan zero D2: przy pierwszym PDF albo pobraniu XML w portalu księgowej aplikacja
+sama odtwarza wiersz ze skrótu próby, która dostała numer KSeF
+(`ksef_submissions.request_payload_hash`, ta sama ścieżka pliku), ale dopiero po
+porównaniu bajtów pliku w magazynie (`lib/storage/xml-evidence.ts`). Sentry:
+`area: ksef.xml-evidence`, `kind: restored-from-attempt` (naprawione samo),
+`no-attempt-hash` (próba bez skrótu, historia sprzed 01.10.2026) albo
+`bytes-not-verified` (plik nie zgadza się ze skrótem próby albo magazyn
+niedostępny): w dwóch ostatnich przypadkach dalej tabela niżej.
+
 | W Sentry | Co to znaczy |
 |---|---|
 | `kind: no-payload-hash` | wpis `sent` bez skrótu; kod zapisuje skrót od pierwszego zapisu `sent` (01.10.2026), więc to historia albo ręczna zmiana |
@@ -1312,6 +1320,34 @@ wysłaniem pliku. Jeśli został otwarty, odpowiedź na wysyłkę nie dotarła
   kontenera.
 
 ---
+
+## Alarm „Faktury, które nie poszły do KSeF” (B2b-2)
+
+Cron `cron.ksef-unsent-alarm` (:03, :18, :33, :48, :58) i powiadomienie po
+nieudanej wysyłce (`invoice.submit.failed.notify`). Podstawa: RP-TERM-05
+(mail i alarm w dniu nieudanej wysyłki, przed sobotą; czy sobota jest dniem
+roboczym, to otwarte pytanie do prawnika, kod liczy ją jako wolną).
+
+- **Klient** dostaje mail i push „jeszcze nie wyszła” najwyżej raz na fakturę
+  i termin. Awaria i brak certyfikatu: od razu po wyczerpaniu zadania. Reszta
+  (blokada, stan niepewny, zgubione zlecenie, faktura w `queued`/`sending`
+  bez zmiany 2 godziny, od 23:00 5 min): z crona. Odrzucenie treści, powrót do
+  szkicu i decyzja o duplikacie mają własne powiadomienia; blokady ROZ klient
+  nie dostaje.
+- **Operator** dostaje alarm krytyczny z identyfikatorami: osobno „przed
+  terminem” i „po terminie, nadal niewysłane”, po razie na fakturę, termin
+  i etap, najwyżej 40 faktur na etap w jednym alarmie (reszta w następnym
+  przebiegu).
+
+Co robić: otwórz `/admin/ksef/<id>` i postępuj według kodu błędu. Po terminie
+przed jakąkolwiek zmianą sprawdź w KSeF, czy faktura tam jest. Jeśli jest
+„Klient bez powiadomienia” > 0, sprawdź log workera („klient niepowiadomiony”),
+Resend i listę odbić.
+
+Ślady: `audit_logs`, akcje `invoice.unsent_notice` (`metadata.deadline`,
+`channel`) i `invoice.unsent_operator_alert` (`deadline`, `stage`). Cron nie
+patrzy na faktury z datą wystawienia starszą niż 30 dni. Faktura nieudana
+w ostatnich minutach dnia (po przebiegu o 23:58) daje alarm po północy.
 
 ## Aktualizacja `error_translations`
 

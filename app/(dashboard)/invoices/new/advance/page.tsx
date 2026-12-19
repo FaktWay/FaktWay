@@ -5,6 +5,7 @@ import { SellerProfileBlock } from '@/components/invoices/seller-profile-block';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { loadTenantSellerForForms } from '@/lib/invoices/load-tenant-seller';
 import { loadNumberingForForm } from '@/lib/numeracja/strona';
+import { podpowiedziDokumentowDostepne } from '@/lib/produkty/podpowiedz-wylacznik';
 import {
   advanceInvoiceFromQuote,
   loadQuoteSource,
@@ -60,6 +61,7 @@ export default async function NewAdvanceInvoicePage({
     }
   }
   const numbering = await loadNumberingForForm(null, loaded.tenantId, 'advance');
+  const catalogHints = await podpowiedziDokumentowDostepne();
 
   // P5: szerokość daje siatka Finory w formularzu (dokument + kolumna 18rem).
   // UX-01: firma sprzedawcy idzie do formularza — zapis sprawdzi, że to wciąż aktywna firma;
@@ -70,6 +72,7 @@ export default async function NewAdvanceInvoicePage({
       initialSeller={loaded.seller}
       tenantId={loaded.tenantId}
       {...(numbering ? { numbering } : {})}
+      catalogHints={catalogHints}
       {...(fromQuote
         ? { initialValues: fromQuote.initialValues, salesQuoteId: fromQuote.salesQuoteId, salesQuoteSeq: fromQuote.salesQuoteSeq }
         : {})}

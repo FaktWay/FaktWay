@@ -11,6 +11,8 @@ const USER = '33333333-3333-4333-8333-333333333333';
 
 const db = vi.hoisted(() => ({
   basis: null as string | null,
+  /** Odpowiedź na odczyt zwolnienia inna niż wiersz firmy (null = zwykły wiersz). */
+  tenants: null as { data: null; error: { code: string; message: string } | null } | null,
   inserts: [] as Record<string, unknown>[],
 }));
 
@@ -68,7 +70,13 @@ vi.mock('@/lib/supabase/admin', () => ({
           pagedById = column === 'id';
           return q;
         },
-        limit: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        limit: () => (table === 'memberships' ? Promise.resolve({ data: [{ user_id: USER }], error: null }) : q),
+        // Krok 1.3 (00175): paragony z NIP do faktury (lista kosztów po `id`, pusta niżej w `then`).
+        is: () => q,
+        neq: () => q,
+        gte: () => q,
+        lte: () => q,
         update: () => q,
         insert: (r: Row) => {
           insertRow = r;
@@ -107,11 +115,11 @@ vi.mock('@/lib/supabase/admin', () => ({
         },
         maybeSingle: async () => {
           if (table === 'invoices') return { data: { id: INVOICE }, error: null };
-          if (table === 'tenants') return { data: { vat_exemption_basis: db.basis }, error: null };
-          if (table === 'memberships') return { data: { user_id: USER }, error: null };
+          if (table === 'tenants') return db.tenants ?? { data: { vat_exemption_basis: db.basis }, error: null };
           return { data: null, error: null };
         },
-        // Strona historii: pusta lista, jak sprzedawca bez wcześniejszych kosztów.
+        // Strona historii i lista paragonów (obie po `id`): pusta lista, jak
+        // sprzedawca bez wcześniejszych kosztów i bez wgranego paragonu.
         then: (ok: (v: { data?: Row[]; error: null }) => unknown) =>
           Promise.resolve(pagedById ? { data: [], error: null } : { error: null }).then(ok),
       });
@@ -137,6 +145,7 @@ const ctx: JobContext = {
 
 beforeEach(() => {
   db.basis = null;
+  db.tenants = null;
   db.inserts = [];
 });
 
@@ -169,5 +178,20 @@ describe.each([
     db.basis = 'art. 113 ust. 9 ustawy o VAT';
     await run();
     expect(db.inserts[0]).toMatchObject({ vat_deductible_amount: 0 });
+  });
+
+  // Art. 86 ust. 1 ustawy o VAT: nieudany odczyt statusu firmy nie daje kosztu z pełnym
+  // odliczeniem. Job rzuca zwykły błąd z kodem, więc pg-boss ponawia.
+  it.each([
+    ['pusta odpowiedź', { data: null, error: null }, 'odpowiedź bazy bez wiersza i bez błędu'],
+    ['błąd bazy', { data: null, error: { code: '57014', message: 'canceling statement' } }, '57014'],
+    ['brak kolumny', { data: null, error: { code: '42703', message: 'column does not exist' } }, '42703'],
+  ] as const)('%s: bez kosztu, zwykły błąd z kodem do ponowienia', async (_n, odpowiedz, kod) => {
+    db.tenants = odpowiedz;
+    const blad = await run().then(() => null, (e: unknown) => e);
+    expect(blad).toBeInstanceOf(Error);
+    expect((blad as Error).name).toBe('Error');
+    expect((blad as Error).message).toContain(kod);
+    expect(db.inserts).toHaveLength(0);
   });
 });

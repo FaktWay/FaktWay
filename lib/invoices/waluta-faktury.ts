@@ -2,7 +2,7 @@ import 'server-only';
 
 import { describeMissingRate } from '@/lib/flo/nbp';
 import { invoiceRateReferenceDate, exchangeRateFromNbp, nbpRateForInvoice } from '@/lib/invoices/exchange-rate';
-import { walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
+import { KURS_WPISANY_RECZNIE, walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import type { InvoiceExchangeRate } from '@/types/invoice';
 
 /**
@@ -18,7 +18,7 @@ import type { InvoiceExchangeRate } from '@/types/invoice';
  * kurs „w przybliżeniu” ani 1.
  */
 
-export const KURS_WPISANY_RECZNIE = 'wpisany ręcznie';
+export { KURS_WPISANY_RECZNIE };
 
 export interface WartosciKursu {
   currency?: string;

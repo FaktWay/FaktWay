@@ -93,8 +93,11 @@ export type AuditAction =
   | 'flo.proposal.executed'
   | 'flo.proposal.failed'
   | 'flo.proposal.undone'
+  // Przerwana wysyłka bez żywego zadania (I2): cron cyklu życia albo skrypt operatora.
+  | 'invoice.send_lease_released'
   | 'invoice.outside_ksef_created'
   | 'invoice.outside_ksef_deleted'
+  | 'invoice.outside_ksef_csv_imported'
   | 'invoice.outside_ksef_original_saved'
   | 'invoice.draft_created'
   | 'invoice.draft_updated'
@@ -121,6 +124,9 @@ export type AuditAction =
   // zapis bezpośredni (`lib/ksef/duplicate-decision-notice.ts`), raz na (fakturę, K).
   // PR C: metadane niosą `variant` (`pair` / `record` / `released` / `review`).
   | 'invoice.ksef_duplicate_decision_notified'
+  // B2b-2: ślady alarmu o fakturze, która nie poszła do KSeF.
+  | 'invoice.unsent_notice'
+  | 'invoice.unsent_operator_alert'
   // D-A4-1b-3 PR C (00156, spec v3 6.6): zapis oryginału z KSeF decyzją (RPC `decide_ksef_duplicate_original`,
   // tryb `import`), oddanie decyzji klientowi po przeglądzie pliku (RPC `release_ksef_original_review`) i trwały
   // znacznik „sprawdź ponownie” (RPC `flag_ksef_original_recheck`) — zapisuje baza (`ksef_send_audit`), nie aplikacja.
@@ -273,6 +279,8 @@ export type AuditAction =
   | 'billing.refund.reconciliation_required'
   | 'billing.trial.will_end'
   | 'billing.vat_invoice.queued'
+  | 'billing.refund_correction.queued'
+  | 'billing.refund_correction.blocked'
   // Plik dokumentu kosztu w portalu księgowej (krok 6.2): metadane niosą `accessId`
   // i rodzaj pliku (`photo` albo `xml`), bez treści dokumentu i bez ścieżki magazynu.
   | 'accountant.expense_file_viewed'
@@ -320,6 +328,8 @@ export type AuditAction =
   | 'product.archived'
   | 'product.restored'
   | 'product.deleted'
+  | 'product.contractor_price_set'
+  | 'product.contractor_price_deleted'
   | 'retention.deletion_requested'
   | 'retention.deletion_executed'
   // FZ-005: fakturę trzyma korekta albo koszt, więc usunięcie czeka (nowy termin w metadanych).

@@ -1,5 +1,7 @@
 import 'server-only';
 
+import * as Sentry from '@sentry/nextjs';
+
 import { logAudit } from '@/lib/audit/log';
 import { normalizujRachunekFirmy } from '@/lib/expenses/rachunek-firmy';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -153,7 +155,17 @@ export async function saveVatExemption(
   }
 
   const admin = createAdminClient();
-  const before = await readTenantVatExemption(admin, actor.tenantId);
+  let before: string | null;
+  try {
+    before = await readTenantVatExemption(admin, actor.tenantId);
+  } catch (error) {
+    // Bez poprzedniej wartości dziennik audytu nie powie, z czego zmieniono: nie zapisujemy.
+    Sentry.captureException(error, { tags: { area: 'settings.vat-exemption' }, extra: { tenantId: actor.tenantId } });
+    return unavailable(
+      'Nie udało się odczytać obecnego ustawienia VAT, więc nic nie zmieniliśmy. Spróbuj ponownie za chwilę, ' +
+        'a jeśli to się powtórzy, napisz na pomoc@faktway.pl.',
+    );
+  }
   const { error } = await admin.from('tenants').update({ vat_exemption_basis: basis }).eq('id', actor.tenantId);
   if (error) return unavailable(error.code === '42703' ? MIGRATION_PENDING : 'Nie udało się zapisać ustawienia VAT.');
 

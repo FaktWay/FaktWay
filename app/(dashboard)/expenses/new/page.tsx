@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Koszt wpisany ręcznie (plan kompletnej aplikacji, krok 3.8, część 1):
- * formularz dla aktywnej firmy. Zwolnienie z VAT (odczyt odporny przed 00091)
+ * formularz dla aktywnej firmy. Zwolnienie z VAT (nieudany odczyt to granica błędu panelu)
  * tylko do podpowiedzi o odliczeniu; zapis liczy to samo po stronie serwera.
  */
 export default async function NewManualExpensePage() {

@@ -10,6 +10,7 @@ import {
   type InvoicePaymentEntry,
   type InvoicePaymentsData,
 } from '@/lib/invoices/invoice-payments';
+import { cenyBruttoDostepne } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { canCorrectInvoice, canMarkInvoicePaid, correctionRefusalFromLines } from '@/lib/invoices/list-row-facts';
 import { canChangeInvoicePayment } from '@/lib/invoices/manual-payment';
 import { documentGrossPrices } from '@/lib/invoices/document-lines';
@@ -216,7 +217,7 @@ export default async function InvoiceDetailPage({
   // z wyjściem, ten sam tekst co odmowa formularza (`correctionRefusalFromLines`).
   const correctable = await loadCanCorrect(supabase, invoice, env);
   const correctionRefusal = correctable
-    ? correctionRefusalFromLines(lines, grossPrices, internalNumber?.trim() || String(invoice.id).slice(0, 8))
+    ? correctionRefusalFromLines(lines, grossPrices, internalNumber?.trim() || String(invoice.id).slice(0, 8), await cenyBruttoDostepne())
     : null;
   const canCorrect = correctable && correctionRefusal === null;
   const paymentPanel = await loadPaymentPanel(supabase, invoice, env, membership?.role ?? null);
