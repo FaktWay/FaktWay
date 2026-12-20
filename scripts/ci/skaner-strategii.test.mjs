@@ -1,0 +1,82 @@
+// Testy bramki „Skaner strategii” (B7 etapu 0, docs/budowa/etap-0.md). Każdy
+// test pokazuje złą zmianę, którą skaner zatrzymuje: słowo z tajnej listy
+// w tytule, opisie, commicie, dodanej linii albo nazwie pliku. Raport nigdy
+// nie pokazuje samego wzorca.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { czytajListe, normalizuj, raport, skanuj } from './skaner-strategii.mjs';
+
+const WORKFLOW = readFileSync(new URL('../../.github/workflows/skaner-strategii.yml', import.meta.url), 'utf8');
+const LISTA = czytajListe('# komentarz\n\nBiuro Wzorcowe\nplan Sprzedaży Q3\n  \n');
+
+const pr = (zmiany = {}) => ({
+  tytul: 'ustawienia(B7): skaner',
+  opis: 'Zwykły opis.',
+  commity: [{ sha: 'a'.repeat(40), wiadomosc: 'ustawienia(B7): skaner' }],
+  pliki: [{ plik: 'lib/a.ts', status: 'modified', patch: '@@ -1 +1 @@\n-stara\n+nowa linia' }],
+  ...zmiany,
+});
+
+test('lista: puste linie i komentarze pominięte, normalizacja bez wielkości liter i ogonków', () => {
+  assert.equal(LISTA.length, 2);
+  assert.equal(normalizuj('  PLAN   sprzedaży\tq3 '), 'plan sprzedazy q3');
+  assert.deepEqual(czytajListe(''), []);
+  assert.deepEqual(czytajListe(undefined), []);
+  // Wzorzec to zwykły tekst bez odmiany: „biuro wzorcowe” nie łapie „biura wzorcowego”, więc listę piszemy rdzeniem jednego słowa.
+  assert.equal(skanuj(pr({ tytul: 'dla biura wzorcowego' }), czytajListe('wzorcow')).length, 1);
+});
+
+test('czysty PR przechodzi', () => {
+  assert.deepEqual(skanuj(pr(), LISTA), []);
+});
+
+test('słowo z listy w tytule, opisie, commicie, dodanej linii i nazwie pliku zatrzymuje PR', () => {
+  const przypadki = [
+    [{ tytul: 'dla Biuro Wzorcowe' }, 'tytuł'],
+    [{ opis: 'Zrobione pod BIURO   wzorcowe.' }, 'opis'],
+    [{ commity: [{ sha: 'b'.repeat(40), wiadomosc: 'x\n\nplan sprzedaży q3' }] }, 'commit bbbbbbb'],
+    [{ pliki: [{ plik: 'docs/a.md', status: 'modified', patch: '@@ -1,2 +1,2 @@\n kontekst\n+Plan sprzedazy Q3 na luty' }] }, 'docs/a.md, dodana linia 2'],
+    [{ pliki: [{ plik: 'docs/biuro-wzorcowe.md', status: 'added', patch: '+x' }] }, 'nazwa pliku docs/biuro-wzorcowe.md'],
+    [{ pliki: [{ plik: 'docs/b.md', status: 'added', tresc: 'linia\nbiuro wzorcowe' }] }, 'docs/b.md, linia 2'],
+  ];
+  for (const [zmiany, miejsce] of przypadki) {
+    const trafienia = skanuj(pr(zmiany), LISTA);
+    assert.equal(trafienia.length, 1, JSON.stringify(zmiany));
+    assert.equal(trafienia[0].miejsce, miejsce);
+  }
+});
+
+test('usunięta linia i kontekst nie zatrzymują (usunięcie słowa to dobra zmiana)', () => {
+  const patch = '@@ -1,2 +1,1 @@\n-biuro wzorcowe\n plan sprzedaży q3 w kontekście';
+  assert.deepEqual(skanuj(pr({ pliki: [{ plik: 'docs/a.md', status: 'modified', patch }] }), LISTA), []);
+});
+
+test('plik bez fragmentu i bez treści (nie binarny) zatrzymuje PR: skaner go nie widzi', () => {
+  const trafienia = skanuj(pr({ pliki: [{ plik: 'docs/duzy.md', status: 'modified' }] }), LISTA);
+  assert.equal(trafienia.length, 1);
+  assert.match(trafienia[0].miejsce, /docs\/duzy\.md/);
+  assert.equal(trafienia[0].wzorzec, null);
+  assert.deepEqual(skanuj(pr({ pliki: [{ plik: 'public/logo.png', status: 'added' }, { plik: 'docs/stary.md', status: 'removed' }] }), LISTA), []);
+});
+
+test('raport nie zdradza wzorca ani treści z PR, tylko miejsce i numer wzorca', () => {
+  const tekst = raport(skanuj(pr({ opis: 'Zrobione pod biuro wzorcowe, tajne', tytul: 'plan sprzedaży q3' }), LISTA));
+  assert.doesNotMatch(tekst, /wzorcow|sprzeda.y q3|tajne\b/i);
+  assert.match(tekst, /tytuł: wzorzec nr 2/);
+  assert.match(tekst, /opis: wzorzec nr 1/);
+});
+
+test('pusta lista: skaner nieaktywny (zwraca null), nie udaje zielonej oceny', () => {
+  assert.equal(skanuj(pr(), []), null);
+});
+
+test('workflow: pull_request_target z edycją opisu, kod z bazy, sekret tylko w zmiennej środowiska', () => {
+  assert.match(WORKFLOW, /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited, ready_for_review\]/);
+  assert.match(WORKFLOW, /merge_group:/);
+  assert.match(WORKFLOW, /name: Skaner strategii/);
+  assert.doesNotMatch(WORKFLOW, /ref: \$\{\{ github\.event\.pull_request\.head/);
+  assert.match(WORKFLOW, /STRATEGIA_WZORCE: \$\{\{ secrets\.STRATEGIA_WZORCE \}\}/);
+  assert.equal((WORKFLOW.match(/secrets\./g) ?? []).length, 1, 'sekret użyty tylko raz');
+});
