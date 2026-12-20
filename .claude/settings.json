@@ -57,6 +57,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/przygotuj-worktree.sh\"",
             "timeout": 300
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/start-sesji-hook.sh\"",
+            "timeout": 60
           }
         ]
       }

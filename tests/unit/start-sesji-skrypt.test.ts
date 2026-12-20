@@ -112,7 +112,8 @@ describe('start-sesji.sh: plik STOP na origin/main', () => {
     zapiszIWypchnij(inny, { STOP: stopZPowodem(POWOD) }, 'środowisko prób czerwone');
     const r = uruchom();
     expect(r.status, r.out).toBe(3);
-    expect(r.out).toContain(`Środowisko prób jest czerwone: ${POWOD}`);
+    expect(r.out).toContain(`Nocny pełny zestaw E2E jest czerwony (plik STOP): ${POWOD}`);
+    expect(r.out).not.toMatch(/środowisk\w* prób/i);
     expect(r.out).toContain('Nowe zadania stoją');
     expect(r.out).toContain('https://github.com/przyklad/repo/actions/runs/1');
     expect(r.out).toContain('--naprawa');
