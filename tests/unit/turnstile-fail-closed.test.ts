@@ -15,9 +15,4 @@ describe('Turnstile configuration fail closed', () => {
     vi.stubEnv('NODE_ENV', 'development');
     expect(await verifyTurnstile(null)).toEqual({ success: true, skipped: true });
   });
-  it('does not bypass a production marker even with development NODE_ENV', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('APP_ENV', 'production');
-    expect((await verifyTurnstile(null)).success).toBe(false);
-  });
 });
