@@ -50,7 +50,10 @@ test('PR, który steruje Strykerem w kodzie albo teście (wyłączenie mutantów
   assert.deepEqual(sterowanieStrykerem('diff --git a/lib/a.ts b/lib/a.ts\n+++ b/lib/a.ts\n@@ -1,2 +1 @@\n-// Stryker disable all\n kontekst\n'), [], 'usunięcie wyłączenia jest w porządku');
   // Maszyneria filtra (ta bramka, workflowy) zmienia się tylko za zgodą właściciela w „Filtr: straż”.
   assert.deepEqual(sterowanieStrykerem('+++ b/scripts/ci/mutacje-przyrostowo.mjs\n+const X = /__stryker__/;\n'), []);
-  assert.match(sterowanieStrykerem('+++ b/tests/setup.ts\n+if (globalThis.__stryker__) process.exit(1);\n').join(''), /tests\/setup\.ts/);
+  assert.match(sterowanieStrykerem('diff --git a/tests/setup.ts b/tests/setup.ts\n+++ b/tests/setup.ts\n@@ -0,0 +1 @@\n+if (globalThis.__stryker__) process.exit(1);\n').join(''), /tests\/setup\.ts/);
+  // Linia treści „++ b/scripts/ci/x” w hunku wygląda jak nagłówek „+++ b/…”: nie może przełączyć pliku na maszynerię.
+  const podstep = 'diff --git a/lib/a.ts b/lib/a.ts\n+++ b/lib/a.ts\n@@ -0,0 +1,2 @@\n+++ b/scripts/ci/x.mjs\n+// Stryker disable all\n';
+  assert.match(sterowanieStrykerem(podstep).join(''), /lib\/a\.ts/);
 });
 
 test('spadek wyniku zmienionego pliku pieniędzy zatrzymuje PR; równy albo wyższy przechodzi', () => {

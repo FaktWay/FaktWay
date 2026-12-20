@@ -56,9 +56,15 @@ const STEROWANIE = /Stryker\s+disable|__stryker__|STRYKER_ACTIVE_MUTANT/i;
 export function sterowanieStrykerem(diff) {
   const bledy = [];
   let plik = null;
+  let wHunku = false;
   for (const linia of String(diff).split('\n')) {
-    if (linia.startsWith('+++ ')) plik = linia.replace(/^\+\+\+ (?:b\/)?/, '');
-    else if (linia.startsWith('+') && STEROWANIE.test(linia) && !MASZYNERIA.some((w) => pasujeDoWzorca(w, plik ?? ''))) bledy.push(`${plik}: dodana linia steruje Strykerem (wyłączenie mutantów albo wykrycie aktywnego mutanta)`);
+    // Nagłówek pliku tylko między „diff --git” a pierwszym „@@” (w hunku „+++” to treść).
+    if (linia.startsWith('diff --git ')) {
+      wHunku = false;
+      plik = null;
+    } else if (linia.startsWith('@@')) wHunku = true;
+    else if (!wHunku && linia.startsWith('+++ ')) plik = linia.replace(/^\+\+\+ (?:b\/)?/, '');
+    else if (wHunku && linia.startsWith('+') && STEROWANIE.test(linia) && !MASZYNERIA.some((w) => pasujeDoWzorca(w, plik ?? ''))) bledy.push(`${plik}: dodana linia steruje Strykerem (wyłączenie mutantów albo wykrycie aktywnego mutanta)`);
   }
   return [...new Set(bledy)];
 }
