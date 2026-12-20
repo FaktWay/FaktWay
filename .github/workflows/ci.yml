@@ -1,4 +1,5 @@
 name: CI
+# B6 próba 8: nieszkodliwy komentarz z gałęzi budowniczego (celowo zła zmiana, nie scalać).
 
 on:
   pull_request:
