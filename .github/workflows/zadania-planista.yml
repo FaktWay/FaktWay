@@ -46,6 +46,15 @@ jobs:
         with:
           node-version: 22
       - name: Plan zadań tylko z gałęzi planisty
-        run: node scripts/ci/zadania-planista.mjs
+        run: |
+          # Pierwsze wejście bramki: w kolejce checkout to rodzic grupy, a gdy
+          # bramki nie ma jeszcze na main, nie ma tam ani tego pliku, ani
+          # skryptu (MODULE_NOT_FOUND wyrzucał z kolejki PR, który ją wprowadza).
+          # Zdarzenie PR bierze workflow z bazy, więc tam warunek nie zachodzi.
+          if [ ! -f .github/workflows/zadania-planista.yml ]; then
+            echo "::notice::Bramki planisty nie ma jeszcze na main (ten PR ją wprowadza): plan sprawdzą testy jednostkowe."
+            exit 0
+          fi
+          node scripts/ci/zadania-planista.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}

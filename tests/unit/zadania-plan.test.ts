@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { czytajZadania, nastepneZadanie, sprawdzZadania } from '../../scripts/ci/zadania.mjs';
@@ -211,5 +212,24 @@ describe('workflow zadania-planista.yml', () => {
     expect(yml).not.toMatch(/:\s*write/);
     expect(yml).toMatch(/pull-requests: read/);
     expect(yml).toContain('node scripts/ci/zadania-planista.mjs');
+  });
+
+  it('kolejka: grupa z PR, który wprowadza bramkę, nie pada na brak skryptu w bazie', () => {
+    // W merge_group checkout to merge_group.base_sha (main bez tego PR). Gdy
+    // bramki nie ma jeszcze na main, nie ma tam ani workflow, ani skryptu, a
+    // „node scripts/ci/zadania-planista.mjs” kończył się MODULE_NOT_FOUND,
+    // więc PR wprowadzający bramkę wypadał z kolejki (#1122, 20.12.2026).
+    const krok = yml.match(/- name: Plan zadań tylko z gałęzi planisty\n\s*run: \|\n((?:\s{10}.*\n?)+)/);
+    expect(krok).not.toBeNull();
+    const skrypt = (krok as RegExpMatchArray)[1].replace(/^ {10}/gm, '');
+    const uruchom = (cwd: string) => spawnSync('bash', ['-e', '-c', skrypt], { cwd, encoding: 'utf8' });
+    const pusty = mkdtempSync(join(tmpdir(), 'planista-'));
+    const przedBramka = uruchom(pusty);
+    expect(przedBramka.status).toBe(0);
+    expect(przedBramka.stdout).toContain('::notice::');
+    // Workflow już na main, a skryptu brak: to nie pierwsze wejście, więc pada.
+    mkdirSync(join(pusty, '.github/workflows'), { recursive: true });
+    writeFileSync(join(pusty, '.github/workflows/zadania-planista.yml'), 'name: x\n');
+    expect(uruchom(pusty).status).not.toBe(0);
   });
 });
