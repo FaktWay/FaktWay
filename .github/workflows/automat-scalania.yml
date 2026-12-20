@@ -1,0 +1,47 @@
+name: Automat scalania
+
+# B4 etapu 0 (docs/budowa/etap-0.md): co 10 minut wpisuje do kolejki scalania
+# każdy PR z gałęzi tego repo, który ma komplet zielonych kontroli, i nadaje
+# mu etykietę `scal`. Zasady: scripts/ci/automat-scalania.mjs.
+#
+# Harmonogram, bo zdarzenia check_suite i workflow_run nie są na liście
+# polityki Actions repo (lista: docs/budowa/etap-0.md, raport grupy A).
+# Kod z PR nie jest
+# pobierany ani uruchamiany. Odczyt idzie tokenem Actions, a wpis do kolejki
+# i etykieta wąskim tokenem właściciela z sekretu AUTOMAT_SCALANIA_TOKEN
+# (wpis tokenem Actions nie uruchamia kontroli grupy). Bez sekretu automat
+# tylko wypisuje, co by zrobił.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automat-scalania
+  cancel-in-progress: false
+
+jobs:
+  automat:
+    name: Automat scalania
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Wpisz gotowe PR do kolejki
+        run: node scripts/ci/automat-scalania.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AUTOMAT_SCALANIA_TOKEN: ${{ secrets.AUTOMAT_SCALANIA_TOKEN }}
