@@ -57,19 +57,23 @@ i wpis w raporcie dnia dochodzą w osobnych PR.
 ## Znane błędy
 
 Każdy to osobna naprawa. Po naprawie usuń znacznik w teście i wiersz tutaj.
+W pełnym zestawie nie ma żadnego `test.fail`.
 
-`test.fail`: test przechodzi, póki błąd jest, a robi się czerwony, gdy zniknie.
+Bez pokrycia (do osobnych zadań):
 
-| Test | Powód |
-|---|---|
-| `08-analizy`: dwa testy pustych stanów | błąd testu: firma bez weryfikacji KSeF widzi dane przykładowe; test potrzebuje firmy po weryfikacji |
+- puste stany Analiz po weryfikacji KSeF: świeża firma testu widzi dane
+  przykładowe (`lib/demo/tryb-danych.ts`), więc `08-analizy` sprawdza tryb
+  przykładowy; pustych stanów nie da się sprawdzić bez zasiania firmy po
+  weryfikacji KSeF;
+- komunikat „sprawdź skrzynkę” po rejestracji: lokalny Supabase nie wymaga
+  potwierdzenia e-maila (`supabase/config.toml`), więc `01-auth` sprawdza tu,
+  że konto powstaje i loguje się od razu.
 
 Pominięte w tym środowisku (`test.skip`; `test.fail` przyjąłby każdą porażkę,
-także prawdziwy błąd logowania):
+także prawdziwy błąd logowania). Naprawa (https w CI) to osobne zadanie:
 
 | Test | Powód |
 |---|---|
-| `01-auth`: rejestracja (na lokalnym Supabase) | lokalny Supabase nie wymaga potwierdzenia e-maila (`supabase/config.toml`), a test sprawdza potwierdzenie; biegnie na stagingu |
 | `01-auth`: reset hasła; `09-biometria`: sześć testów z dodaniem urządzenia | build produkcyjny pod `http://localhost`, a zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) wymaga wtedy https. Tylko przy `E2E_BUILD_PRODUKCYJNY=1` (`PRODUKCJA_NA_HTTP` w `e2e/helpers/test-data.ts`); naprawa: https w CI |
 
 Pominięte elementy w skanie a11y (`ZNANE_BLEDY` w `e2e/tests/06-accessibility.spec.ts`;
