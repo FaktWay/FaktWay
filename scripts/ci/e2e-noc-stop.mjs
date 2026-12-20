@@ -60,7 +60,13 @@ export function trescStop({ wynik, data }) {
     'PR naprawy usuwa ten plik (git rm STOP), gdy pełny zestaw jest znów zielony; link do zielonego przebiegu w opisie PR.',
     'Pełny zestaw na gałęzi naprawy: gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref naprawa/<temat>',
   );
-  return `${linie.join('\n')}\n`;
+  // start-sesji.sh tnie bajty, nie znaki: każda linia najwyżej 300 bajtów UTF-8 (także z emoji).
+  const wBajtach = linie.map((l) => {
+    const znaki = Array.from(l);
+    while (Buffer.byteLength(znaki.join('')) > 300) znaki.splice(-2, 2, '…');
+    return znaki.join('');
+  });
+  return `${wBajtach.join('\n')}\n`;
 }
 
 /**

@@ -85,7 +85,7 @@ function main([wejscie, wyjscie]) {
   console.log(`E2E noc: ${wynik.status}, ${wynik.failed.length} czerwonych z ${wynik.total}`);
   for (const tytul of wynik.failed) console.log(`  - ${tytul}`);
   if (wynik.powod) console.log(`  powód: ${wynik.powod}`);
-  if (env.GITHUB_ACTIONS) console.log(adnotacja(wynik));
+  if (process.env.GITHUB_ACTIONS) console.log(adnotacja(wynik));
   // Czerwony wynik to czerwony krok, także gdy sam Playwright skończył kodem 0.
   if (wynik.status !== 'zielony') process.exitCode = 1;
 }

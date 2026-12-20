@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -184,6 +186,18 @@ describe('e2e-noc-wynik: podsumowanie', () => {
     const wynik = podsumuj(raport(['expected', 'unexpected']), 'failure');
     expect(adnotacja(wynik)).toBe('::notice title=e2e-noc-wynik::{"status":"czerwony","failed":1,"total":2}');
     expect(adnotacja({ status: 'zielony', failed: [], total: 5 })).toBe('::notice title=e2e-noc-wynik::{"status":"zielony","failed":0,"total":5}');
+  });
+
+  it('skrypt w Actions: zielony wynik kończy kodem 0 i wypisuje adnotację, którą czyta raport dnia', () => {
+    const katalog = mkdtempSync(join(tmpdir(), 'e2e-noc-wynik-'));
+    writeFileSync(join(katalog, 'wyniki.json'), JSON.stringify(raport(['expected', 'expected'])));
+    const wyjscie = execFileSync(process.execPath, ['scripts/ci/e2e-noc-wynik.mjs', join(katalog, 'wyniki.json'), join(katalog, 'e2e-noc-wynik.json')], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_ACTIONS: 'true', E2E_KROK: 'success' },
+    });
+    expect(wyjscie).toContain('::notice title=e2e-noc-wynik::{"status":"zielony","failed":0,"total":2}');
+    expect(JSON.parse(readFileSync(join(katalog, 'e2e-noc-wynik.json'), 'utf8'))).toMatchObject({ status: 'zielony', total: 2 });
   });
 
   it('czerwony bez wyników, bez testów, z błędem poza testami albo przy nieudanym kroku', () => {

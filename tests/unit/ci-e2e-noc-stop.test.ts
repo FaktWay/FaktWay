@@ -107,6 +107,8 @@ describe('zapis STOP: treść pliku', () => {
     // Bajty, nie znaki: start-sesji.sh tnie przez LC_ALL=C cut -c1-300.
     const polskie = trescStop({ wynik: { ...CZERWONY, failed: ['ąę › '.repeat(200)] }, data: '2026-12-21' });
     for (const l of polskie.split('\n')) expect(Buffer.byteLength(l)).toBeLessThanOrEqual(300);
+    const emoji = trescStop({ wynik: { ...CZERWONY, failed: ['😀'.repeat(200)] }, data: '2026-12-21' });
+    for (const l of emoji.split('\n')) expect(Buffer.byteLength(l)).toBeLessThanOrEqual(300);
     expect(tresc).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
     expect(tresc).not.toMatch(/—/);
   });
