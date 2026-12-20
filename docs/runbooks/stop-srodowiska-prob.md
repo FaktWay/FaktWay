@@ -50,12 +50,24 @@ nie wystarcza: bez udanego pobrania odmawia (kod 2), także przy `--naprawa`.
 ## Sesja naprawy
 
 1. Start: `bash scripts/start-sesji.sh --naprawa` albo praca na gałęzi
-   `naprawa/<temat>` (od `origin/main`). Skrypt pokaże powód i link.
+   `naprawa/<temat>` (od `origin/main`). Skrypt pokaże powód i link. PR
+   naprawy idzie zawsze z gałęzi `naprawa/<temat>`, także po starcie z
+   `--naprawa`.
 2. Czerwony test na prawdziwej ścieżce, naprawa przyczyny (protokół naprawy
    błędu z `AGENTS.md`).
 3. Ten sam PR usuwa plik `STOP` (`git rm STOP`), gdy pełny zestaw na
    środowisku prób jest zielony. W opisie PR: link do zielonego przebiegu.
 4. Po scaleniu `bash scripts/start-sesji.sh` daje kod 0 i nowe zadania ruszają.
+
+PR naprawy nie musi wskazywać zadania z `docs/budowa/zadania.json`, także
+przy `"wymagajZadania": true`: Recenzja AI 1 i 2 oceniają go zasadami
+ogólnymi (zmiana ma tylko naprawiać przyczynę). Wyjątek działa wyłącznie dla
+gałęzi `naprawa/<temat>` i tylko wtedy, gdy `STOP` leży na `main` w chwili
+przebiegu recenzji (`scripts/ci/recenzja-ai.mjs`, `naprawaStop`). Bez `STOP`
+na `main` gałąź `naprawa/*` potrzebuje zadania jak każda inna, także gdy jej
+PR usuwa `STOP`. Recenzja widzi stan `main` z ostatniego pushu: gdy `STOP`
+zniknie wcześniej (inny PR), drugi PR naprawy dostaje nowy push przed
+scaleniem albo zadanie.
 
 Gdy `STOP` okazał się fałszywym alarmem (np. awaria samego środowiska prób),
 PR usuwa go z opisem, dlaczego zestaw był czerwony bez błędu w kodzie.
