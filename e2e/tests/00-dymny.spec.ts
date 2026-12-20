@@ -67,8 +67,9 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
   test('lista faktur się wyświetla', async () => {
     await page.goto('/invoices');
     await expect(page.getByRole('heading', { name: 'Faktury wystawione' })).toBeAttached();
-    // Pusty stan pojawia się dopiero po udanym odczycie listy.
-    await expect(page.getByText('Brak faktur wystawionych')).toBeVisible();
+    // Pusty stan pojawia się dopiero po udanym odczycie listy. W trakcie
+    // przejścia trasy w drzewie bywają dwie kopie treści, stąd `first()`.
+    await expect(page.locator('#tresc').getByText('Brak faktur wystawionych').first()).toBeVisible();
   });
 
   test('wylogowanie zamyka sesję', async () => {
