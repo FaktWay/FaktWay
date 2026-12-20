@@ -69,6 +69,8 @@ jobs:
         run: node --test scripts/security/check-codeql-results.test.mjs scripts/security/print-codeql-locations.test.mjs
       - name: Test agent guard rules
         run: node --test scripts/ci/agent-guard.test.mjs
+      - name: Test Recenzja AI (bramka forka, zakres, werdykt)
+        run: node --test scripts/ci/recenzja-ai.test.mjs
       - name: Test Telegram gate (ops/bramka)
         run: node --test ops/bramka/test/*.test.mjs
       - name: Test support mail worker (ops/poczta)
