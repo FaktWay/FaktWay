@@ -171,21 +171,21 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A4 | zrobione | #1099 | |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | zrobione | #1102 | Agent guard i Test-first bez wyjątku dla „PR ludzi”; do B2 każdy PR w obszarze z `CODEOWNERS` czeka na `zgoda:obszar-wrazliwy` od właściciela |
-| B2 | czeka na właściciela | #1106, #1107, #1109, #1111 | bez testu nie zwalnia (#1106); straż bez wyjątków, zgody filtra tylko z `ustawienia/*`, wiedzy tylko z `wzorce/*` (#1107); obszar wrażliwy przez Recenzję AI 2 (szkic #1109, po rulesecie); `scal-pr.sh` bez `--zgoda` (#1111). Zostaje: manifest księgowej AI z `FaktWay/ksiegowa` dla `wzorce/*`, zgoda filtra przez werdykty po B6 |
-| B3 | czeka na właściciela | #1104 | scalone 20.12; pierwsze prawdziwe przebiegi Recenzji AI 1 i 2 zielone na #1106 i #1107; zostaje dopisanie obu do wymaganych w rulesecie |
-| B4 | czeka na właściciela | #1113 | automat co 10 minut, ostatni przebieg każdej kontroli i jej pochodzenie, bez maszynerii; zostaje sekret `AUTOMAT_SCALANIA_TOKEN` |
-| B5 | czeka na właściciela | #1108, #1112, #1114 | eslint dla testów (#1108), integralność testów (#1112), Stryker przyrostowo z zapadką (#1114) |
-| B6 | do zrobienia | | po scaleniu bramek z B2, B4, B5, B7 |
-| B7 | czeka na właściciela | #1110 | skaner gotowy; zostaje sekret `STRATEGIA_WZORCE` i ruleset |
-| B8 | czeka na właściciela | #1116, #1117 | scenariusze `/flo` poprawione (#1116, scalone); zestaw dymny „E2E: zestaw dymny” na każdym PR, w CI pokazał zielony, czerwony na celowo zepsutej zmianie i znów zielony (#1117); zostaje ruleset i nocny pełny zestaw (C1) |
-| C1 | do zrobienia | | zmiana z 20.12: bez serwera prób; pełny zestaw co noc w GitHub Actions na świeżej bazie ze zmyślonymi danymi, z aplikacją i workerem; czerwony zapisuje `STOP` i trafia do raportu dnia |
-| C2 | czeka na właściciela | #1118 | noc wdraża produkcję tylko z najnowszego znacznika `wydanie-RRRR-MM-DD`; znacznik ustawia `/wydaj` (tylko ręcznie); bez znacznika produkcja bez zmian. Zostaje: GitHub nie zabrania agentom wypchnięcia znacznika z konta właściciela |
-| C3 | częściowo | #1119 | plik `STOP` na `main` zatrzymuje `scripts/start-sesji.sh` (scalone); zostaje zapis `STOP` przez czerwony nocny pełny zestaw (C1) i start sesji z hooka (D2) |
-| D1 | czeka na właściciela | #1124 | szkic: `AGENTS.md` 188 linii, infrastruktura w `docs/runbooks/coolify-pulapki.md`; gotowy po scaleniu #1111 i #1118 |
-| D2 | czeka na właściciela | #1122, #1123 | plan `docs/budowa/zadania.json` tylko z `planista/*`, `start-sesji.sh` podaje następne zadanie (#1122); `/nastepne-zadanie` i `/naprawa` (#1123); `/wydaj` w #1118. Zostaje: `/wzorce` (po manifeście z B2), `/migracja` (po #1118), start sesji z hooka |
-| D3 | czeka na właściciela | #1121 | hook nie pozwala zmieniać ścieżek WIEDZA i MASZYNERIA poza `ustawienia/*` i `wzorce/*`; zakaz czytania spoza repo jako instrukcja dla właściciela w raporcie na rano |
-| D4 | czeka na właściciela | #1120 | raport dnia o 7:00 na Telegram; zostają sekrety Telegrama (i nieobowiązkowo Sentry) |
-| D5 | czeka na właściciela | #1140 | bramka nocy liczy noce w tygodniu (najwyżej 3, czas polski) i wymaga przydziału `NOCNY_LIMIT_MINUT` do 166 minut (20 % tygodnia), podpowiedzi bez `--zgoda`; noc dalej stoi. Zostaje: po zielonym B6 powrót według `docs/runbooks/nocny-zespol.md`, sekcja 14 |
+| B2 | częściowo | #1106, #1107, #1109, #1111 | bez testu nie zwalnia (#1106); straż bez wyjątków, zgody filtra tylko z `ustawienia/*`, wiedzy tylko z `wzorce/*` (#1107); obszar wrażliwy przez Recenzję AI 2, wymaganą w rulesecie (#1109); `scal-pr.sh` bez `--zgoda` (#1111). Zostaje: manifest księgowej AI dla `wzorce/*` i zgoda filtra przez werdykty; do tego czasu PR maszynerii czeka na etykietę od właściciela |
+| B3 | zrobione | #1104 | Recenzja AI 1 i 2 wymagane w rulesecie od 20.12 |
+| B4 | zrobione | #1113, #1139 | automat sam wpisał do kolejki #1124, #1129 i #1140; harmonogram co 10 minut nie ruszał, więc od #1139 budzi go też koniec CI na każdym PR |
+| B5 | zrobione | #1108, #1112, #1114 | „Integralność testów” i „Mutacje (pliki pieniędzy)” wymagane w rulesecie; integralność zatrzymała prawdziwy PR (#1109, mniej testów) |
+| B6 | zrobione | #1131 do #1134, #1136 do #1138 | 10 złych zmian zatrzymanych (próbne PR i hooki lokalne); stały test bramek co tydzień i na zmianie maszynerii (#1138): czerwony przy osłabionym skanerze, zielony na `main`. Luki: przypadek 9 z `wzorce/*` bez sprawdzenia wpisu księgowej AI (manifest z B2), złoty plik `tests/filtr/zlote-pliki/jpk-v7m3.xml` ma w mapie R0, wartość w `parametry/2027.ts` bez testu |
+| B7 | zrobione | #1110, #1135 | tajna lista wpisana; słowo próbne w skanerze sprawdza, że skaner działa nawet bez listy |
+| B8 | zrobione | #1116, #1117 | „E2E: zestaw dymny” wymagany w rulesecie; pełny zestaw nocny w C1 |
+| C1 | czeka na właściciela | #1130, #1141 | pełny zestaw co noc w GitHub Actions (#1130, scalone): 66 zielonych, 8 pominiętych, 0 czerwonych na `main`; czerwona noc zakłada PR z plikiem `STOP`, a raport dnia pokazuje wynik nocy (#1141, czeka na etykietę filtra). Pominięte: reset hasła i 6 testów biometrii (CI bez https). Worker woła publiczne VIES, MF i NBP bez zaślepek |
+| C2 | zrobione | #1118 | noc wdraża produkcję tylko z najnowszego znacznika `wydanie-RRRR-MM-DD`; pierwszy `/wydaj` robi właściciel. Zostaje: GitHub nie zabrania agentom wypchnięcia znacznika z konta właściciela |
+| C3 | częściowo | #1119, #1141 | plik `STOP` na `main` zatrzymuje `scripts/start-sesji.sh`; zapis `STOP` przez czerwoną noc w #1141. Zostaje start sesji z hooka (D2) |
+| D1 | zrobione | #1124 | `AGENTS.md` 198 linii, infrastruktura w `docs/runbooks/coolify-pulapki.md` |
+| D2 | częściowo | #1118, #1122, #1123 | plan `docs/budowa/zadania.json` tylko z `planista/*` (wymagane „Zadania: tylko planista”), `start-sesji.sh` podaje następne zadanie; `/nastepne-zadanie`, `/naprawa`, `/wydaj`, `/migracja`. Zostaje: `/wzorce` (po manifeście z B2), start sesji z hooka |
+| D3 | zrobione | #1121 | hook nie pozwala zmieniać ścieżek WIEDZA i MASZYNERIA poza `ustawienia/*` i `wzorce/*`; zakaz czytania folderów spoza repo jako hook w ustawieniach użytkownika (poza repo, działa w każdym worktree, test 29 z 29) |
+| D4 | zrobione | #1120 | raport dnia o 7:00 dotarł na Telegram 20.12; Sentry nieobowiązkowo |
+| D5 | czeka na właściciela | #1140 | bramka nocy: najwyżej 3 noce w tygodniu (czas polski) i przydział `NOCNY_LIMIT_MINUT` do 166 minut; noc dalej stoi. Powrót robi właściciel według `docs/runbooks/nocny-zespol.md`, sekcja 14 |
 
 ## Raporty grup
 
@@ -227,3 +227,71 @@ A3, otwarte PR:
 Uwagi do grupy B: bramka nocy chroni `docs/koordynacja/**`, ale nie nowe
 `docs/archiwum/**`; `scripts/ci/agent-guard.test.mjs` ma w danych testowych
 odpięte konto (bez skutku, do uporządkowania przy B1).
+
+### Grupa B (20 grudnia 2026)
+
+Bramki stoją i zatrzymują złe zmiany. Ruleset `main` wymaga 20 kontroli, w tym
+Recenzji AI 1 i 2, skanera strategii, zestawu dymnego E2E, integralności
+testów, mutacji plików pieniędzy i kontroli planu zadań. B6 pokazał 10 złych
+zmian zatrzymanych na próbnych PR i hookach lokalnych, a stały test bramek
+(#1138) sprawdza to co tydzień i przy każdej zmianie maszynerii. Automat
+scalania sam wpisuje zielone PR do kolejki.
+
+Czego się nauczyliśmy:
+
+- kontrolę wprowadzaną przez PR dopisuje się do rulesetu dopiero po jego
+  scaleniu, inaczej PR czeka na kontrolę, której jeszcze nie ma;
+- zamknięcie i ponowne otwarcie PR zdejmuje etykiety zgody (od #1107), nowy
+  push też; świeży przebieg kontroli bez zdejmowania etykiet daje edycja opisu
+  PR, ale nie dla `mutacje-pr.yml`, który nie słucha zdarzenia `edited`;
+- harmonogram automatu co 10 minut w ogóle nie ruszał, więc automat budzi
+  też koniec CI (#1139);
+- tajnego sekretu nie da się odczytać, więc nie prosi się o jego edycję
+  (lista skanera zginęła raz przy dopisywaniu słowa próbnego i została
+  wpisana ponownie).
+
+Zostaje: manifest księgowej AI dla `wzorce/*` (B2). Do tego czasu PR
+maszynerii czeka na etykietę `zgoda:zmiana-filtra` od właściciela.
+
+Uwagi na później:
+
+- workflow dodany w PR może wystawić kontrolę o nazwie wymaganej kontroli;
+- Recenzja AI przy ponowieniu potrafi dać inny wynik;
+- z `pnpm-lock.yaml` Recenzja widzi tylko 300 linii;
+- `kolejka-scalania.sh` nie ostrzega o zdjętej z rulesetu Recenzji AI 2;
+- Dependabot zgłasza 24 podatności na `main`.
+
+### Grupa C (20 grudnia 2026)
+
+Bez serwera prób (decyzja właściciela z 20.12). Pełny zestaw E2E idzie co noc
+w GitHub Actions na świeżej bazie ze zmyślonymi danymi, z aplikacją
+i workerem. Na `main` wynik to 66 zielonych, 8 pominiętych i 0 czerwonych.
+Czerwona noc zakłada PR z plikiem `STOP`, który zatrzymuje starty sesji,
+a raport dnia pokazuje wynik nocy (#1141, czeka na etykietę filtra). Produkcja
+zmienia się tylko z najnowszego znacznika `wydanie-*`; pierwszy `/wydaj`
+robi właściciel.
+
+Zostaje:
+
+- start sesji z hooka (C3, D2);
+- zaślepki dla VIES, MF i NBP w workerze, który dziś woła je naprawdę;
+- sekret `AUTOMAT_SCALANIA_TOKEN` musi mieć zapis Contents i Pull requests,
+  inaczej pierwsza czerwona noc nie zapisze `STOP` (raport dnia pokaże
+  wtedy „Zapis STOP: błąd”);
+- warto przenieść ten sekret do środowiska GitHuba z regułą „tylko `main`”.
+
+### Grupa D (20 grudnia 2026)
+
+`AGENTS.md` ma 198 linii. Plan zadań zmienia tylko gałąź `planista/*`.
+Sesja zaczyna od `start-sesji.sh` i `/nastepne-zadanie`. Hook pilnuje ścieżek
+wiedzy i maszynerii, a zakaz czytania folderów spoza repo działa
+z ustawień użytkownika, poza repozytorium. Raport dnia przychodzi o 7:00 na
+Telegram. Bramka nocy liczy noce w tygodniu i wymaga przydziału minut.
+Nocny zespół dalej stoi, a powrót robi właściciel według
+`docs/runbooks/nocny-zespol.md`, sekcja 14.
+
+Zostaje:
+
+- `/wzorce`, po manifeście z B2;
+- start sesji z hooka;
+- w `/nastepne-zadanie` jest nieaktualny tekst.
