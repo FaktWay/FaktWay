@@ -11,21 +11,20 @@ import { test, expect } from '../fixtures';
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
 /**
- * `test.fail` robi się czerwony, gdy test zacznie przechodzić: wtedy usuń
- * znacznik. Lista w `docs/runbooks/e2e-noc.md`.
+ * Świeża firma testu nie ma weryfikacji KSeF, więc Analizy pokazują dane
+ * przykładowe z plakietką (`lib/demo/tryb-danych.ts`, decyzja z 21.10.2026),
+ * a nie puste stany. Puste stany po weryfikacji wymagają zasiania firmy po
+ * weryfikacji KSeF: osobne zadanie (C1, `docs/runbooks/e2e-noc.md`).
  */
-const DANE_PRZYKLADOWE =
-  'C1: znany błąd testu: firma bez weryfikacji KSeF widzi dane przykładowe (lib/demo/tryb-danych.ts), a nie puste stany; test potrzebuje firmy po weryfikacji KSeF, do osobnej naprawy';
+const PLAKIETKA = 'Dane przykładowe';
 
 test.describe('Analizy (plan Finora E7)', () => {
-  test('/analizy/sprzedaz bez faktur: puste stany i „Wystaw fakturę”', async ({ authenticatedContext }) => {
-    test.fail(true, DANE_PRZYKLADOWE);
+  test('/analizy/sprzedaz przed weryfikacją KSeF: dane przykładowe z plakietką', async ({ authenticatedContext }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/analizy/sprzedaz');
     await expect(page.getByRole('heading', { level: 1, name: 'Analiza sprzedaży' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Wybierz miesiąc' })).toBeVisible();
-    await expect(page.getByText('Pokażemy to, gdy wystawisz pierwszą fakturę').first()).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Wystaw fakturę' }).first()).toBeVisible();
+    await expect(page.getByText(PLAKIETKA, { exact: true }).first()).toBeVisible();
     // Świadoma zmiana: Analizy 1:1 z Finory (21.10.2026) — dodatkowy wiersz
     // („Klienci: rośnie” / „Klienci: spada”) nie jest renderowany; siatka to
     // 9 kart Monthly Analytics.
@@ -49,14 +48,13 @@ test.describe('Analizy (plan Finora E7)', () => {
     await page.close();
   });
 
-  test('/analizy/koszty bez wydatków: puste stany, miesiąc z adresu', async ({ authenticatedContext }) => {
-    test.fail(true, DANE_PRZYKLADOWE);
+  test('/analizy/koszty przed weryfikacją KSeF: dane przykładowe, miesiąc z adresu', async ({ authenticatedContext }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/analizy/koszty?miesiac=1999-01');
     await expect(page.getByRole('heading', { level: 1, name: 'Analiza kosztów' })).toBeVisible();
     // Miesiąc spoza wyboru → bieżący, bez błędu strony.
     await expect(page.getByText('Trend wydatków')).toBeVisible();
-    await expect(page.getByText('Stałe koszty pokażemy, gdy ten sam dostawca wystąpi w 3 z 4 ostatnich miesięcy')).toBeVisible();
+    await expect(page.getByText(PLAKIETKA, { exact: true }).first()).toBeVisible();
     await page.close();
   });
 
