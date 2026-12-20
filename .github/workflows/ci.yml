@@ -71,6 +71,8 @@ jobs:
         run: node --test scripts/ci/agent-guard.test.mjs
       - name: Test Recenzja AI (bramka forka, zakres, werdykt)
         run: node --test scripts/ci/recenzja-ai.test.mjs
+      - name: Test Skaner strategii (B7)
+        run: node --test scripts/ci/skaner-strategii.test.mjs
       - name: Test Telegram gate (ops/bramka)
         run: node --test ops/bramka/test/*.test.mjs
       - name: Test support mail worker (ops/poczta)
