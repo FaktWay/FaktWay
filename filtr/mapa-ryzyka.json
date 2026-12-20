@@ -1049,6 +1049,14 @@
       ]
     },
     {
+      "id": "raport.dnia",
+      "poziom": "R3",
+      "opis": "Raport dnia na Telegram dla właściciela: tylko odczyt GitHuba i Sentry (co weszło, co stoi, błędy), wysyła podsumowanie stanu repozytorium. Nie dotyka faktur, kwot, terminów ani danych klientów; sekrety tylko w kroku z harmonogramu, nigdy w przebiegu z PR.",
+      "sciezki": [
+        "scripts/nocny/raport-dnia.mjs"
+      ]
+    },
+    {
       "id": "sql.platnosci",
       "poziom": "R1",
       "opis": "SQL: status zapłaty, kwota zapłacona, należności po terminie (update_invoice_payment_status, recalculate_invoice_paid_amount, invoices_overdue, mark_invoice_paid).",

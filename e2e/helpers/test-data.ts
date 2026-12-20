@@ -29,6 +29,25 @@ export const TEST_BUYER = {
   country: 'PL',
 } as const;
 
+const NIP_WAGI = [6, 5, 7, 2, 3, 4, 5, 6, 7];
+
+/**
+ * Losowy NIP, który nie może należeć do żadnej firmy: suma kontrolna
+ * pierwszych dziewięciu cyfr daje resztę 10, a takiego NIP-u urząd nie nadaje
+ * (tak samo jak `TEST_NIP_SELLER`). Nigdy nie zwraca `TEST_NIP_SELLER`, bo pod
+ * nim stoi lokalna firma dev (`scripts/dev/baza-lokalna.sh`), a sprzątanie
+ * testu usuwa wszystkie firmy swojego konta.
+ */
+export function fictionalNip(): string {
+  for (;;) {
+    const digits = Array.from({ length: 9 }, (_, i) => (i === 0 ? 1 + Math.floor(Math.random() * 9) : Math.floor(Math.random() * 10)));
+    const sum = digits.reduce((acc, d, i) => acc + d * NIP_WAGI[i]!, 0);
+    if (sum % 11 !== 10) continue;
+    const nip = `${digits.join('')}${Math.floor(Math.random() * 10)}`;
+    if (nip !== TEST_NIP_SELLER) return nip;
+  }
+}
+
 export function uniqueEmail(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@ksef-saas.test`;
 }

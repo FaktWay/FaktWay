@@ -21,8 +21,8 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 
 | | |
 |---|---|
-| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza. Wt., czw., sob. bez nocy (drugie konto odpięte 19.12.2026). Niedziela bez AI. Do końca etapu 0 noce stoją (`NOCNY_STOP=1`, `docs/budowa/etap-0.md`) |
-| Ile | najwyżej 20 % tygodniowego limitu na konto; stały przydział ok. 2 do 2,5 godziny pracy na noc |
+| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza. Wt., czw., sob. bez nocy. Niedziela bez AI. Do końca etapu 0 noce stoją (`NOCNY_STOP=1`, `docs/budowa/etap-0.md`) |
+| Ile | najwyżej 20 % tygodniowego limitu konta Bartosza; stały przydział ok. 2 do 2,5 godziny pracy na noc |
 | Co robi | przegląd wczorajszych zmian, audyt modułu dnia, porcja zaległości, czerwony test, naprawa, PR, bramka, etykieta `scal`, raport |
 | Kto scala i wdraża | kolejka scalania GitHuba (po etykiecie `scal`), potem nocne wdrożenie o 03:30 na `ops-1` |
 | Czego nie robi | migracji, wdrożeń, DROP, DELETE, TRUNCATE, force push, zmian własnych zasad, etykiet `zgoda:*`, obchodzenia hooków, znaczników `refs/tags/wydanie-*` (tworzy, przesuwa i usuwa je tylko właściciel przez `/wydaj`) |
@@ -31,10 +31,10 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 
 ## 1. Budżet
 
-- **Sufit:** najwyżej 20 % tygodniowego limitu na każde konto, osobno dla
-  Bartosza i dla Igora (Masło).
+- **Sufit:** najwyżej 20 % tygodniowego limitu konta Bartosza, jedynego
+  konta nocy.
 - **Przydział na noc:** ok. 2 do 2,5 godziny pracy, czyli ok. 6,5 % tygodnia.
-  Trzy noce w tygodniu na konto dają ok. 19,5 %.
+  Trzy noce w tygodniu dają ok. 19,5 %.
 - **Pomiar z 14.11.2026:** pełne okno 5 godzin to ok. 12 % tygodnia, więc
   godzina pracy to ok. 2,4 %. Pierwszy tydzień to kalibracja (sekcja 11).
 - **Jak sesja pilnuje budżetu.** Sesja nie widzi licznika konta, więc liczy
@@ -60,7 +60,7 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 | Dzień (start 01:00, Europe/Warsaw) | Konto | Wyrażenie cron w zadaniu cyklicznym |
 |---|---|---|
 | poniedziałek, środa, piątek | Bartosz | `CRON_TZ=Europe/Warsaw 0 1 * * 1,3,5` |
-| wtorek, czwartek, sobota | bez nocy (drugie konto odpięte 19.12.2026, `docs/runbooks/odebranie-dostepu.md`) | brak |
+| wtorek, czwartek, sobota | bez nocy | brak |
 | niedziela | bez AI | testy mutacyjne na GitHubie (niżej) |
 
 - „Poniedziałek 01:00” to noc z niedzieli na poniedziałek. Bez prefiksu
@@ -71,8 +71,7 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
   niczego nie przyspiesza ręcznie.
 - **Start.** Tydzień konta Bartosza był 14.11.2026 na 69 %, więc zadanie na
   jego koncie zakładamy po resecie 16.11.2026 (ok. 18:00). Pierwsza noc to
-  środa 18.11.2026. Konto Igora rusza od pierwszej nocy po jego zgodzie,
-  najwcześniej we wtorek 17.11.2026.
+  środa 18.11.2026.
 - **Niedziela.** Testy mutacyjne na GitHubie to krok F16 planu filtra
   (`filtr-mutacje.yml`, `docs/koordynacja/PLAN-ZELAZNY-FILTR.md`, B4.11).
   Na 15.11.2026 tego workflow jeszcze nie ma (czeka na zgodę na Stryker,
@@ -404,7 +403,7 @@ na później (sekcja 13).
 - Obchodzenia hooków: bez `SKIP_PREPUSH`, bez `--no-verify`. Gdy hook blokuje,
   naprawia przyczynę albo zostawia sprawę w raporcie.
 - Scalania czegokolwiek poza `agent/nocny-*` i bez TAK z bramki. Nie rusza
-  cudzych PR i gałęzi (Bartosza, Igora, Codexa, innych sesji).
+  cudzych PR i gałęzi (Bartosza i innych sesji).
 - Zależności: nie dodaje paczek i nie zmienia `package.json`.
 - Danych klientów i sekretów: żadnych NIP-ów, nazw firm, e-maili ani kwot
   z prawdziwych faktur w testach, commitach, PR, dzienniku i raporcie
@@ -424,7 +423,7 @@ na później (sekcja 13).
 | zatrzymać PR, który już ma `scal` | etykieta `wstrzymaj` na tym PR (wyjmuje go z kolejki) |
 | wznowić | zdejmij etykietę `nocny:stop` albo `gh variable delete NOCNY_STOP --repo FaktWay/FaktWay` |
 | przerwać trwającą noc | zatrzymaj sesję albo zadanie cykliczne na claude.ai/code (lista zadań: claude.ai/code/routines) |
-| wyłączyć na dłużej | wstrzymaj albo usuń zadanie cykliczne na obu kontach |
+| wyłączyć na dłużej | wstrzymaj albo usuń zadanie cykliczne na koncie Bartosza |
 | nie wdrażać nocą | to inny wyłącznik: `./scripts/ops/zainstaluj-nocne-wdrozenie.sh --wstrzymaj` |
 
 - Sesja sprawdza wyłącznik na starcie i przed każdym krokiem nocy
@@ -505,7 +504,7 @@ Czeka na Ciebie
   gh pr edit 813 --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh 813 --czekaj
 
 Zużycie i jutro
-Praca 2 h 10 min, szacunek 5,2 % tygodnia. Jutro konto Igora: KSeF, wysyłka w zadaniach w tle.
+Praca 2 h 10 min, szacunek 5,2 % tygodnia. Następna noc: KSeF, wysyłka w zadaniach w tle.
 ```
 
 ## 10. Dziennik
@@ -547,7 +546,7 @@ Limit na następną noc: 150 minut.
 
 Pierwszy tydzień od pierwszej nocy (18.11.2026 na koncie Bartosza) to
 kalibracja:
-- **zużycie:** rano Bartosz albo Igor dopisuje w dzienniku jedną linię
+- **zużycie:** rano Bartosz dopisuje w dzienniku jedną linię
   „Kalibracja: noc RRRR-MM-DD zużyła X % tygodnia” (claude.ai/settings/usage,
   różnica przed i po nocy). Następna noc ustawia „Limit na następną noc”:
   `limit × 6,5 / X`, zaokrąglony w dół do 10 minut, nie więcej niż
@@ -563,28 +562,27 @@ kalibracja:
 Po tygodniu Bartosz decyduje o liczbie minut, wagach obchodu i progach; zmiany
 wprowadza człowiek w zwykłym PR do tego pliku.
 
-## 12. Konfiguracja jednorazowa (Bartosz i Igor)
+## 12. Konfiguracja jednorazowa (Bartosz)
 
 1. **Osobny bot do raportów nocy (Bartosz).** @BotFather, `/newbot`, nazwa np.
-   `faktway_noc_bot`; `/setjoingroups` → Disable. Bartosz (i Igor, jeśli chce
-   raporty) wysyła do niego `/start`; ich prywatne identyfikatory czatów idą
-   do `TELEGRAM_CHAT_IDS` (grup nie). Token tego bota to sekret tylko do środowisk
-   w chmurze; Igor dostaje go od Bartosza prywatnie (menedżer haseł), nigdy
-   przez czat z AI ani repo. Wyciek: BotFather → `/revoke` dotyczy tylko bota
+   `faktway_noc_bot`; `/setjoingroups` → Disable. Bartosz wysyła do niego
+   `/start`; jego prywatny identyfikator czatu idzie do `TELEGRAM_CHAT_IDS`
+   (grup nie). Token tego bota to sekret tylko do środowiska w chmurze, nigdy
+   do czatu z AI ani do repo. Wyciek: BotFather → `/revoke` dotyczy tylko bota
    nocy, bramka operatorów działa dalej.
-2. **Środowisko w chmurze (każde konto osobno)**, w claude.ai/code przy
+2. **Środowisko w chmurze (konto Bartosza)**, w claude.ai/code przy
    wyborze środowiska:
    - dostęp do sieci: **Limited** z „Allow package managers” i w Allowed
      domains `api.telegram.org` (bez tego raport nie wyjdzie);
    - zmienne środowiska: `NOCNY_TELEGRAM_TOKEN=…` (bot z punktu 1),
-     `TELEGRAM_CHAT_IDS=…` (prywatne czaty z punktu 1),
+     `TELEGRAM_CHAT_IDS=…` (prywatny czat z punktu 1),
      `NOCNY_LIMIT_MINUT=150`. **Bez `TELEGRAM_BOT_TOKEN`**: to bot bramki
      operatorów (skrypt ostrzega, gdy go widzi). Wpisujesz je w ustawieniach
      środowiska, nie w czacie i nie w repo. „Network secrets” nie pasują:
      Telegram ma token w adresie, a nie w nagłówku;
    - bez `GH_TOKEN`: GitHub uwierzytelnia proxy (GraphQL i tak jest
      zablokowany);
-   - sekret repozytorium `SCAL_TOKEN` (Bartosz, raz dla obu kont;
+   - sekret repozytorium `SCAL_TOKEN` (Bartosz, raz;
      `docs/runbooks/scalanie-pr.md`, krok 4): bez niego nocne PR z etykietą
      `scal` nie wejdą do kolejki;
    - konto GitHub połączone z claude.ai i aplikacja Claude zainstalowana na
@@ -608,7 +606,7 @@ wprowadza człowiek w zwykłym PR do tego pliku.
    Potem w GitHubie przy tym zgłoszeniu: „Pin issue” i „Lock conversation”.
    Bez etykiety `nocny:stop` wyłącznik przez etykietę nie działa (bramka pisze
    wtedy uwagę w każdym raporcie).
-4. **Zadanie cykliczne (każde konto osobno)**, claude.ai/code/routines albo
+4. **Zadanie cykliczne (konto Bartosza)**, claude.ai/code/routines albo
    `/schedule`: repozytorium `FaktWay/FaktWay`, środowisko z punktu 2,
    model Opus, polecenie z `docs/nocny/PROMPT.md`, harmonogram „Custom” z
    wyrażeniem z sekcji 2. Z zakładki Connectors usuń wszystkie konektory:
@@ -618,9 +616,6 @@ wprowadza człowiek w zwykłym PR do tego pliku.
    a na inną gałąź tylko wtedy, gdy każe mu polecenie. Gdy push na
    `agent/nocny-*` zostanie odrzucony, sesja nie przechodzi na `claude/*`
    (bramka i tak powie NIE), tylko zapisuje to w raporcie.
-5. **Zgoda Igora.** Igor potwierdza, że oddaje do 20 % tygodnia swojego konta
-   na wtorek, czwartek i sobotę, i sam zakłada punkty 2 i 4 na swoim koncie.
-   Do tego czasu działają tylko noce Bartosza.
 
 ## 13. Decyzje na później
 
