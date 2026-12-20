@@ -16,12 +16,14 @@ on:
     # (03:30), poza pełną godziną.
     - cron: '17 0 * * *'
   workflow_dispatch:
-  # PR, który zmienia sam ten zestaw, dowodzi, że on działa.
+  # PR, który zmienia sam zestaw albo testy przeglądarkowe, dostaje pełny przebieg.
   pull_request:
     paths:
       - .github/workflows/e2e-noc.yml
       - scripts/ci/e2e-dymny.sh
       - scripts/ci/e2e-noc-wynik.mjs
+      - 'e2e/**'
+      - playwright.config.ts
 
 permissions:
   contents: read

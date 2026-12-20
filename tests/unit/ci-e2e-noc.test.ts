@@ -31,6 +31,8 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(workflow).toMatch(/^ {2}workflow_dispatch:\n/m);
     expect(workflow).toMatch(/^ {2}pull_request:\n {4}paths:\n/m);
     expect(workflow).toContain('- scripts/ci/e2e-dymny.sh');
+    expect(workflow).toContain("- 'e2e/**'");
+    expect(workflow).toContain('- playwright.config.ts');
   });
 
   it('bez sekretów i bez produkcji, tylko odczyt repozytorium', () => {

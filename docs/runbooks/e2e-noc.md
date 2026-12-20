@@ -20,10 +20,18 @@ z `E2E_ZESTAW=pelny`. Konta i firmy zakładają same testy, z adresami
 `@ksef-saas.test` i zmyślonym NIP-em (`fictionalNip`). Bez sekretów
 repozytorium, bez produkcji. KSeF, poczta, GUS i AI są atrapami (`E2E_MOCK_*`).
 
-Workflow biegnie też na PR, który zmienia sam workflow albo jego skrypty
-(także `scripts/ci/e2e-dymny.sh`). Kontrola nie jest wymagana, ale
+Workflow biegnie też na PR, który zmienia sam workflow, jego skrypty (także
+`scripts/ci/e2e-dymny.sh`), testy w `e2e/` albo `playwright.config.ts`. Kontrola nie jest wymagana, ale
 `scal-pr.sh` odmawia przy każdej czerwonej, więc taki PR przechodzi dopiero
 przy zielonym pełnym zestawie.
+
+Bramka Turnstile działa na publicznych kluczach testowych Cloudflare (zawsze
+przechodzą), więc przebieg wychodzi do `challenges.cloudflare.com` (widżet
+i siteverify). Zestaw dymny ich nie ma i omija bramkę nagłówkiem tylko przy
+logowaniu.
+
+Joby workera, które pytają VIES, białą listę MF i NBP, nie mają atrapy, więc
+mogą wysłać zmyślone NIP-y do tych publicznych usług (osobne ustalenie).
 
 Czego środowisko nie ma: magazynu plików (`R2_*`) i Redisa. Ścieżki, które
 zapisują XML, UPO albo pliki, mogą tu paść z braku magazynu, a testy wymagające
