@@ -1057,6 +1057,14 @@
       ]
     },
     {
+      "id": "nocny.limit",
+      "poziom": "R3",
+      "opis": "Limit nocnego zespołu (D5 etapu 0): liczy noce w tygodniu z dat komentarzy dziennika i PR nocy (czas polski) i sprawdza przydział minut w procentach limitu tygodnia konta. Nie dotyka faktur, kwot podatku, terminów urzędowych ani danych klientów.",
+      "sciezki": [
+        "scripts/nocny/tydzien-nocy.mjs"
+      ]
+    },
+    {
       "id": "sql.platnosci",
       "poziom": "R1",
       "opis": "SQL: status zapłaty, kwota zapłacona, należności po terminie (update_invoice_payment_status, recalculate_invoice_paid_amount, invoices_overdue, mark_invoice_paid).",

@@ -185,7 +185,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | D2 | czeka na właściciela | #1122, #1123 | plan `docs/budowa/zadania.json` tylko z `planista/*`, `start-sesji.sh` podaje następne zadanie (#1122); `/nastepne-zadanie` i `/naprawa` (#1123); `/wydaj` w #1118. Zostaje: `/wzorce` (po manifeście z B2), `/migracja` (po #1118), start sesji z hooka |
 | D3 | czeka na właściciela | #1121 | hook nie pozwala zmieniać ścieżek WIEDZA i MASZYNERIA poza `ustawienia/*` i `wzorce/*`; zakaz czytania spoza repo jako instrukcja dla właściciela w raporcie na rano |
 | D4 | czeka na właściciela | #1120 | raport dnia o 7:00 na Telegram; zostają sekrety Telegrama (i nieobowiązkowo Sentry) |
-| D5 | do zrobienia | | po teście bramek (B6); poprawić też podpowiedź `--zgoda` w bramce nocy |
+| D5 | czeka na właściciela | #1140 | bramka nocy liczy noce w tygodniu (najwyżej 3, czas polski) i wymaga przydziału `NOCNY_LIMIT_MINUT` do 166 minut (20 % tygodnia), podpowiedzi bez `--zgoda`; noc dalej stoi. Zostaje: po zielonym B6 powrót według `docs/runbooks/nocny-zespol.md`, sekcja 14 |
 
 ## Raporty grup
 
