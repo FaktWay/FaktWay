@@ -79,6 +79,8 @@ jobs:
         run: node --test ops/bramka/test/*.test.mjs
       - name: Test support mail worker (ops/poczta)
         run: node --test ops/poczta/worker.test.mjs
+      - name: Test Mutacje przyrostowo (B5)
+        run: node --test scripts/ci/mutacje-przyrostowo.test.mjs
 
   vitest:
     name: Vitest (część ${{ matrix.shard }}/3)
