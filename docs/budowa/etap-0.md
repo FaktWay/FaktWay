@@ -115,20 +115,23 @@ produktu.
   zmiana, tytuł, opis albo commit zawiera wzorce z tajnej listy (sekret
   GitHuba; listę wpisuje właściciel).
 - **B8.** Testy w przeglądarce: zestaw dymny Playwright na każdym PR jako
-  kontrola wymagana, pełny zestaw po każdym wdrożeniu na środowisko prób.
+  kontrola wymagana, pełny zestaw co noc (C1).
   Poprawić scenariusze, które otwierają stary wątek `/flo`.
 
 ### C. Środowiska i wydania
 
-- **C1.** Środowisko prób na osobnym serwerze (kupuje właściciel według
-  instrukcji): baza, aplikacja i worker, tylko dane zmyślone. Nocne wdrożenie
-  idzie tam. Czerwony pełny zestaw w przeglądarce po wdrożeniu cofa wdrożenie
-  do poprzedniej wersji, a raport dnia to zgłasza.
+- **C1.** Na razie bez serwera prób (decyzja właściciela z 20.12.2026).
+  Pełny zestaw testów w przeglądarce idzie co noc w GitHub Actions, tak jak
+  zestaw dymny (`scripts/ci/e2e-dymny.sh`): świeża baza z migracjami z repo
+  i zmyślonymi danymi, aplikacja i worker na maszynie GitHuba. Czerwony wynik
+  zapisuje `STOP` (C3) i trafia do raportu dnia (D4). Środowiska prób nie
+  stawia się na `app-1`, `ops-1` ani `db-1`. Serwer `proby-1` właściciel kupi
+  dopiero, gdy będzie potrzebny pokaz pod stałym adresem.
 - **C2.** Produkcja tylko na słowo właściciela „wydaj”: nocne wdrożenie
   produkcji bierze SHA z ostatniego znacznika `wydanie-RRRR-MM-DD`, nie
   `origin/main`. Znacznik ustawia umiejętność `/wydaj`, uruchamiana tylko
   przez właściciela.
-- **C3.** Czerwone środowisko prób zatrzymuje nowe zadania
+- **C3.** Czerwony nocny pełny zestaw (C1) zatrzymuje nowe zadania
   (`scripts/start-sesji.sh` sprawdza plik `STOP`), dopóki nie ma naprawy.
 
 ### D. Praca agentów
@@ -146,7 +149,7 @@ produktu.
   folderów spoza repo ustawiony lokalnie, nie w publicznym pliku, i sprawdzony
   w teście bramek.
 - **D4.** Raport dnia o 7:00 na Telegram przez `scripts/nocny/telegram.mjs`:
-  co weszło, co stoi i dlaczego, stan środowiska prób, nowe błędy z Sentry,
+  co weszło, co stoi i dlaczego, wynik nocnego pełnego zestawu (C1), nowe błędy z Sentry,
   zużycie limitu, ile kart czeka na księgową AI i ile zatwierdzonych kart na
   strażnika wzorców, pytania do właściciela. Krótko i prostym językiem.
 - **D5.** Po teście bramek nocny zespół wraca tylko na koncie właściciela:
@@ -174,10 +177,10 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | B5 | czeka na właściciela | #1108, #1112, #1114 | eslint dla testów (#1108), integralność testów (#1112), Stryker przyrostowo z zapadką (#1114) |
 | B6 | do zrobienia | | po scaleniu bramek z B2, B4, B5, B7 |
 | B7 | czeka na właściciela | #1110 | skaner gotowy; zostaje sekret `STRATEGIA_WZORCE` i ruleset |
-| B8 | czeka na właściciela | #1116, #1117 | scenariusze `/flo` poprawione (#1116, scalone); zestaw dymny „E2E: zestaw dymny” na każdym PR, w CI pokazał zielony, czerwony na celowo zepsutej zmianie i znów zielony (#1117); zostaje ruleset i pełny zestaw po wdrożeniu na środowisko prób (C1) |
-| C1 | czeka na właściciela | | instrukcja zakupu serwera `proby-1` w raporcie na rano; potem baza, aplikacja i worker ze zmyślonymi danymi |
+| B8 | czeka na właściciela | #1116, #1117 | scenariusze `/flo` poprawione (#1116, scalone); zestaw dymny „E2E: zestaw dymny” na każdym PR, w CI pokazał zielony, czerwony na celowo zepsutej zmianie i znów zielony (#1117); zostaje ruleset i nocny pełny zestaw (C1) |
+| C1 | do zrobienia | | zmiana z 20.12: bez serwera prób; pełny zestaw co noc w GitHub Actions na świeżej bazie ze zmyślonymi danymi, z aplikacją i workerem; czerwony zapisuje `STOP` i trafia do raportu dnia |
 | C2 | czeka na właściciela | #1118 | noc wdraża produkcję tylko z najnowszego znacznika `wydanie-RRRR-MM-DD`; znacznik ustawia `/wydaj` (tylko ręcznie); bez znacznika produkcja bez zmian. Zostaje: GitHub nie zabrania agentom wypchnięcia znacznika z konta właściciela |
-| C3 | częściowo | #1119 | plik `STOP` na `main` zatrzymuje `scripts/start-sesji.sh` (scalone); zostaje zapis `STOP` przez wdrożenie na środowisko prób (C1) i start sesji z hooka (D2) |
+| C3 | częściowo | #1119 | plik `STOP` na `main` zatrzymuje `scripts/start-sesji.sh` (scalone); zostaje zapis `STOP` przez czerwony nocny pełny zestaw (C1) i start sesji z hooka (D2) |
 | D1 | czeka na właściciela | #1124 | szkic: `AGENTS.md` 188 linii, infrastruktura w `docs/runbooks/coolify-pulapki.md`; gotowy po scaleniu #1111 i #1118 |
 | D2 | czeka na właściciela | #1122, #1123 | plan `docs/budowa/zadania.json` tylko z `planista/*`, `start-sesji.sh` podaje następne zadanie (#1122); `/nastepne-zadanie` i `/naprawa` (#1123); `/wydaj` w #1118. Zostaje: `/wzorce` (po manifeście z B2), `/migracja` (po #1118), start sesji z hooka |
 | D3 | czeka na właściciela | #1121 | hook nie pozwala zmieniać ścieżek WIEDZA i MASZYNERIA poza `ustawienia/*` i `wzorce/*`; zakaz czytania spoza repo jako instrukcja dla właściciela w raporcie na rano |

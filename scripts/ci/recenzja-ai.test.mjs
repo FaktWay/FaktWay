@@ -10,6 +10,7 @@ import { wczytajMape } from '../filtr/mapa.mjs';
 import {
   dotyczyRecenzji2,
   LIMIT_ZMIANY,
+  naprawaStop,
   obszarWrazliwy,
   ocenWerdykt,
   odpowiedzZPliku,
@@ -135,6 +136,30 @@ test('plik zadań: zły format zatrzymuje, brak zadania tylko gdy wymagajZadania
     const z = zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: null, zadania: { ...ZADANIA, wymagajZadania: true }, galaz });
     assert.equal(z.blad, null, galaz);
   }
+});
+
+test('naprawa czerwonego środowiska prób (STOP) idzie bez zadania, inne gałęzie i naprawa bez STOP nie', () => {
+  const wymagaj = { ...ZADANIA, wymagajZadania: true };
+  const polecenie = (galaz, stopNaBazie, zadania = wymagaj) =>
+    zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: zadanieDlaGalezi(galaz, zadania), zadania, galaz, stopNaBazie });
+
+  const zeStopem = polecenie('naprawa/x', true);
+  assert.equal(zeStopem.blad, null, 'naprawa/x przy STOP na main: bez zadania');
+  assert.match(zeStopem.tekst, /naprawy czerwonego środowiska prób/, 'recenzja dalej działa, z opisem naprawy');
+  assert.match(polecenie('naprawa/x', false).blad ?? '', /nie wskazuje zadania/, 'naprawa/x bez STOP: jak każda gałąź');
+  assert.match(polecenie('claude/x', true).blad ?? '', /nie wskazuje zadania/, 'inna gałąź przy STOP: dalej zadanie');
+  for (const galaz of ['naprawa/', 'xnaprawa/x', 'Naprawa/x']) {
+    assert.match(polecenie(galaz, true).blad ?? '', /nie wskazuje zadania/, galaz);
+  }
+  // PR naprawy usuwa STOP, póki ten leży na main: ta sama sytuacja co STOP na bazie.
+  assert.equal(naprawaStop({ galaz: 'naprawa/x', stopNaBazie: true }), true);
+  // Usunięcie STOP w PR bez STOP na main (gałąź od starego commitu z STOP) nie zwalnia z zadania.
+  assert.equal(naprawaStop({ galaz: 'naprawa/x', stopNaBazie: false, pliki: [{ filename: 'STOP', status: 'removed' }] }), false);
+  // Gałąź naprawy z zadaniem dalej dostaje jego kryteria, a bez wymogu zadania opis naprawy.
+  assert.match(polecenie('naprawa/b3-x', true).tekst, /Zadanie B3: Recenzje AI/);
+  const bezWymogu = polecenie('naprawa/x', true, ZADANIA);
+  assert.equal(bezWymogu.blad, null);
+  assert.match(bezWymogu.tekst, /naprawy czerwonego środowiska prób/);
 });
 
 test('polecenie: kryteria zadania, zmiana w granicy, której PR nie zgadnie', () => {

@@ -22,7 +22,9 @@
 // PR wskazuje zadanie nazwą gałęzi <prefiks>/<id>-<temat> (np.
 // ustawienia/b3-recenzja-ai). Bez pliku albo bez wskazania recenzent ocenia
 // według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi
-// (poza renovate/* i agent/nocny-*, które zadania nie wskażą).
+// (poza renovate/* i agent/nocny-*, które zadania nie wskażą, oraz naprawą
+// czerwonego środowiska prób: gałąź naprawa/<temat>, gdy plik STOP leży na
+// main; C3, docs/runbooks/stop-srodowiska-prob.md).
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +64,21 @@ const SCIEZKI_RECENZJI_2 = [
 ];
 // Gałęzie, które nigdy nie wskażą zadania; przy "wymagajZadania": true idą zasadami ogólnymi.
 const BEZ_ZADANIA = ['renovate/', 'agent/nocny-'];
+// C3: czerwone środowisko prób zostawia STOP w katalogu głównym main; naprawa idzie na naprawa/<temat>
+// (scripts/start-sesji.sh). Bez tego wyjątku jej PR nie przeszedłby przy "wymagajZadania": true.
+const PLIK_STOP = 'STOP';
+const GALAZ_NAPRAWY = /^naprawa\/./;
+
+/**
+ * PR naprawy czerwonego środowiska prób: gałąź naprawa/<temat> i STOP na main (stopNaBazie).
+ * Sama nazwa gałęzi nie wystarcza, żeby nie omijać wymogu zadania. Samo usunięcie STOP w PR też
+ * nie: lista plików PR to diff od wspólnego przodka, więc gałąź od starego commitu z STOP
+ * „usuwa” go także wtedy, gdy na main już go nie ma. PR naprawy usuwa STOP, póki ten leży na main,
+ * więc warunek stopNaBazie obejmuje go w całości.
+ */
+export function naprawaStop({ galaz = '', stopNaBazie = false } = {}) {
+  return GALAZ_NAPRAWY.test(galaz) && stopNaBazie === true;
+}
 
 export const SCHEMAT_WERDYKTU = {
   type: 'object',
@@ -205,12 +222,15 @@ i zależności bez potrzeby. Ta recenzja zastępuje zgodę człowieka na taką z
 Werdykt „przechodzi” tylko wtedy, gdy po rzetelnej próbie nie znajdziesz konkretnego błędu.`,
 };
 
-export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '' }) {
+export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', stopNaBazie = false }) {
   let kryteria;
   if (zadanie) {
     kryteria = `Zadanie ${zadanie.id}: ${zadanie.tytul}\nKryteria zadania:\n${zadanie.kryteria.map((k) => `- ${k}`).join('\n')}`;
   } else if (!zadania) {
     kryteria = `Plik ${ZADANIA} jeszcze nie istnieje: oceniasz według zasad ogólnych.`;
+  } else if (naprawaStop({ galaz, stopNaBazie })) {
+    kryteria = `PR naprawy czerwonego środowiska prób (plik ${PLIK_STOP} na main): gałąź nie wskazuje zadania z ${ZADANIA}, oceniasz według zasad ogólnych.
+Zmiana ma naprawiać przyczynę czerwonego zestawu testów; nowa funkcja albo zmiana spoza naprawy to uwaga blokująca.`;
   } else if (zadania.wymagajZadania && !BEZ_ZADANIA.some((prefiks) => galaz.startsWith(prefiks))) {
     return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. ustawienia/b3-temat.` };
   } else {
@@ -360,11 +380,14 @@ async function przygotuj(rodzaj) {
   const zadanie = zadanieDlaGalezi(pr.head.ref, zadania);
   const zmiana = zlozZmiane(pliki);
   if (zmiana.blad) return zakoncz(false, zmiana.blad);
-  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref });
+  // Checkout to gałąź bazowa z commitu zdarzenia (pull_request_target), ta sama, z której jest plik zadań.
+  const stopNaBazie = existsSync(`${KATALOG_REPO}/${PLIK_STOP}`);
+  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref, stopNaBazie });
   if (polecenie.blad) return zakoncz(false, polecenie.blad);
   if (Buffer.byteLength(JSON.stringify(polecenie.tekst)) > LIMIT_POLECENIA) return zakoncz(false, 'Polecenie dla recenzenta za duże. Podziel PR na mniejsze.');
   wyjscie('polecenie', polecenie.tekst);
-  console.log(`Recenzja AI ${rodzaj}: ${pliki.length} plików, zadanie: ${zadanie ? zadanie.id : 'brak (zasady ogólne)'}`);
+  const bezZadania = naprawaStop({ galaz: pr.head.ref, stopNaBazie }) ? 'brak (naprawa STOP, zasady ogólne)' : 'brak (zasady ogólne)';
+  console.log(`Recenzja AI ${rodzaj}: ${pliki.length} plików, zadanie: ${zadanie ? zadanie.id : bezZadania}`);
 }
 
 function werdykt(rodzaj) {
