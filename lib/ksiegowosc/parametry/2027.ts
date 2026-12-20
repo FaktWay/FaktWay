@@ -37,7 +37,7 @@ export const PARAMETRY_2027: ParametryRoku = {
       stawka10: liczba(1000, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
       stawka8_5: liczba(850, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
       stawka5_5: liczba(550, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
-      stawka3: liczba(300, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stawka3: liczba(310, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
       progStawki8_5: liczba(10_000_000, 'gr', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
       stawkaPonadProg8_5: liczba(1250, 'pb', PIT_STAWKI_I_LIMITY, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
       odliczenieZdrowotnej: liczba(5000, 'pb', ODLICZENIE_ZDROWOTNEJ, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
