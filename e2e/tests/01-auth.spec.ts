@@ -36,9 +36,6 @@ test.describe('Auth flow', () => {
   });
 
   test('rejestracja tworzy konto i pokazuje komunikat „check email"', async ({ page }) => {
-    // Produkcja wymaga potwierdzenia adresu, lokalny Supabase nie
-    // (`enable_confirmations = false` w supabase/config.toml), więc konto loguje się od razu.
-    test.skip(isLocalDatabase(), 'C1: lokalny Supabase nie wymaga potwierdzenia e-maila, a test sprawdza potwierdzenie jak na produkcji; biegnie na stagingu');
     const email = uniqueEmail('e2e-register');
     const auth = new AuthPage(page);
 
@@ -46,6 +43,12 @@ test.describe('Auth flow', () => {
       await auth.gotoRegister();
       await auth.submitRegister(email, TEST_PASSWORD);
 
+      if (isLocalDatabase()) {
+        // Lokalny Supabase nie wymaga potwierdzenia adresu (`enable_confirmations
+        // = false` w supabase/config.toml): konto powstaje i od razu się loguje.
+        await expect(page).toHaveURL(/\/(onboarding|dashboard)/);
+        return;
+      }
       await expect(page).toHaveURL(/\/login\?success=check_email/);
       await expect(page.getByText(/sprawdź swoją skrzynkę/i)).toBeVisible();
     } finally {
