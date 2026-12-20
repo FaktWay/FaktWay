@@ -83,6 +83,7 @@ function dane(nadpisz: Partial<Parameters<typeof ocenPR>[0]> = {}) {
     zdarzenia: [] as Zdarzenie[],
     osoby: [BARTOSZ],
     ostatniPush: PUSH,
+    galaz: 'ustawienia/test',
     plikiRepo: ['lib/podatki/ryczalt.ts', 'tests/unit/ryczalt.test.ts', 'lib/pulpit/a.ts'],
     przepisy: new Set<string>(),
     ...nadpisz,
@@ -224,10 +225,13 @@ describe('test przy kodzie R1', () => {
     expect(wymogi(wynik)).toMatch(/zgoda:wyjatek-filtra/);
   });
 
-  it('z etykietą Bartosza i powodem w karcie wyjątek przechodzi', () => {
+  it('B2: wyjątku od filtra nie ma, także z etykietą Bartosza i powodem w karcie', () => {
     const karta = KARTA_R1.replace('albo brak: brak', 'albo brak: zgoda:wyjatek-filtra, sama zmiana komentarza');
-    const wynik = ocenPR(dane({ pliki: [zmianaR1], opis: karta, etykiety: [ZGODA_WYJATKU], zdarzenia: [zgoda(ZGODA_WYJATKU)] }));
-    expect(wynik.ok).toBe(true);
+    for (const galaz of ['ustawienia/test', 'wzorce/test', 'claude/test']) {
+      const wynik = ocenPR(dane({ pliki: [zmianaR1], opis: karta, etykiety: [ZGODA_WYJATKU], zdarzenia: [zgoda(ZGODA_WYJATKU)], galaz }));
+      expect(wynik.ok, galaz).toBe(false);
+      expect(wymogi(wynik)).toMatch(/wyjątków od filtra nie ma/);
+    }
   });
 
   it('wyjątek bez powodu w karcie nie przechodzi', () => {
@@ -267,8 +271,28 @@ describe('zmiany chronione', () => {
     const bezZrodla = ocenPR(dane({ pliki: [plik, testR1], opis: KARTA_R1, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)] }));
     expect(wymogi(bezZrodla)).toMatch(/zmiana wiedzy bez źródła/);
     const karta = KARTA_R1.replace('albo n/d: n/d', 'albo n/d: Dz.U. 2026 poz. 1213');
-    const zeZrodlem = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)] }));
+    const zeZrodlem = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)], galaz: 'wzorce/d36' }));
     expect(zeZrodlem.ok).toBe(true);
+  });
+
+  it('B2: zgoda:wiedza-prawna liczy się tylko na gałęzi wzorce/*', () => {
+    const plik: Plik = { plik: 'lib/ksiegowosc/parametry/2027.ts', status: 'added', patch: patch('export const x = 1;') };
+    const karta = KARTA_R1.replace('albo n/d: n/d', 'albo n/d: Dz.U. 2026 poz. 1213');
+    for (const galaz of ['ustawienia/test', 'claude/filtr-d36', 'agent/nocny-1', 'wzorce', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)], galaz }));
+      expect(wynik.ok, String(galaz)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/tylko na gałęzi wzorce\//);
+    }
+  });
+
+  it('B2: zgoda:zmiana-filtra liczy się tylko na gałęzi ustawienia/*', () => {
+    const plik: Plik = { plik: 'scripts/filtr/mapa.mjs', status: 'modified', patch: patch('x') };
+    for (const galaz of ['claude/hamulce', 'codex/x', 'agent/nocny-1', 'renovate/actions', 'wzorce/x', 'ustawienia', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [plik], etykiety: [ZGODA_FILTRA], zdarzenia: [zgoda(ZGODA_FILTRA)], galaz }));
+      expect(wynik.ok, String(galaz)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/tylko na gałęzi ustawienia\//);
+    }
+    expect(ocenPR(dane({ pliki: [plik], etykiety: [ZGODA_FILTRA], zdarzenia: [zgoda(ZGODA_FILTRA)], galaz: 'ustawienia/b2' })).ok).toBe(true);
   });
 
   it('dopisanie testu filtra jest wolne, zmiana albo usunięcie linii wymaga zgody', () => {
@@ -289,7 +313,7 @@ describe('zmiany chronione', () => {
 });
 
 describe('etykiety zgody', () => {
-  const kontekst = (zdarzenia: Zdarzenie[], obecne = [ZGODA_FILTRA]) => ({ obecne, zdarzenia, osoby: [BARTOSZ], ostatniPush: PUSH });
+  const kontekst = (zdarzenia: Zdarzenie[], obecne = [ZGODA_FILTRA]) => ({ obecne, zdarzenia, osoby: [BARTOSZ], ostatniPush: PUSH, galaz: 'ustawienia/test' });
 
   it('ważna: Bartosz, po ostatnim pushu', () => {
     expect(etykietaWazna(ZGODA_FILTRA, kontekst([zgoda(ZGODA_FILTRA)]))).toMatchObject({ wazna: true, kto: BARTOSZ });

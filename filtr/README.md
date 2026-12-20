@@ -62,9 +62,9 @@ kodem i mapą z `main`; z PR czyta tylko dane przez API. Wymaga:
 | Zmiana | Wymaga |
 |---|---|
 | plik z sygnałem poza mapą | dopisania do mapy |
-| maszyneria filtra (`.github/workflows/**`, `scripts/filtr/**`, `scripts/ci/**`, `.githooks/**`, `.claude/**`, szablon PR, `filtr/zgody.json`), osłabienie mapy, wzrost zapadki, zmieniona albo usunięta linia w `tests/filtr/**` | `zgoda:zmiana-filtra` |
-| wiedza prawna (`filtr/przepisy/**`, `lib/ksiegowosc/parametry/**`, złote przypadki, przykłady urzędowe, wyrocznia, schematy `lib/**/schemas/**`) | `zgoda:wiedza-prawna` i źródło w karcie |
-| nowy komentarz `filtr-wyjatek`, kod R1 bez nowego albo zmienionego testu | `zgoda:wyjatek-filtra` i powód w karcie |
+| maszyneria filtra (`.github/workflows/**`, `scripts/filtr/**`, `scripts/ci/**`, `.githooks/**`, `.claude/**`, szablon PR, `filtr/zgody.json`), osłabienie mapy, wzrost zapadki, zmieniona albo usunięta linia w `tests/filtr/**` | `zgoda:zmiana-filtra`, tylko na gałęzi `ustawienia/*` (B2 etapu 0) |
+| wiedza prawna (`filtr/przepisy/**`, `lib/ksiegowosc/parametry/**`, złote przypadki, przykłady urzędowe, wyrocznia, schematy `lib/**/schemas/**`) | `zgoda:wiedza-prawna` i źródło w karcie, tylko na gałęzi `wzorce/*` (B2 etapu 0) |
+| nowy komentarz `filtr-wyjatek`, kod R1 bez nowego albo zmienionego testu | od B2 etapu 0 nic tego nie zwalnia: dodaj test albo usuń komentarz; PR czeka |
 | PR R1 albo R2 | karta zmiany prawnej z szablonu PR, każde pole wypełnione |
 
 Etykieta liczy się tylko od osoby z `zgody.json` (z `main`) i tylko nadana po
