@@ -16,7 +16,8 @@ bez `--teraz`, bez `wdroz-produkcje.sh`, bez SSH.
 1. **Stan.** W katalogu repo:
    `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie` (pobiera `main` i znaczniki,
    wypisuje ostatnie wydanie i jego SHA albo `brak`; ostrzega o pominiętych
-   znacznikach, przekaż to właścicielowi). Potem `git rev-parse origin/main`.
+   znacznikach, przekaż to właścicielowi). Kod 1 znaczy, że ostatni znacznik
+   leży poza `main`: pokaż komunikat i skończ. Potem `git rev-parse origin/main`.
    Jeśli ostatnie wydanie to już `origin/main`: powiedz „nic nowego do wydania” i skończ.
 2. **Co wejdzie.** `git log --first-parent --format='%h %s' <SHA ostatniego wydania>..origin/main`
    (przy `brak`: `git log --first-parent -30 --format='%h %s' origin/main`).

@@ -509,6 +509,14 @@ echo "KOD=$?"
       expect(t).toContain('wydanie-2999-01-01');
     });
 
+    itJq('nieistniejąca data (31 listopada, 29 lutego w roku zwykłym) to zły format', () => {
+      const r = uruchom({ poWydaniu: true, znaczniki: { 'wydanie-2026-11-30': 'B', 'wydanie-2026-11-31': 'D', 'wydanie-2026-02-29': 'A' } });
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      const t = r.telegram.join('\n');
+      expect(t).toContain('wydanie-2026-11-31 (zły format)');
+      expect(t).toContain('wydanie-2026-02-29 (zły format)');
+    });
+
     itJq('drugie wydanie tego samego dnia: przyrostek liczony jako liczba (.10 po .9)', () => {
       const r = uruchom({ poWydaniu: true, znaczniki: { 'wydanie-2026-12-19.10': 'B', 'wydanie-2026-12-19.9': 'D' } });
       expect(r.calls).toEqual([`wdroz ${shaB}`]);
@@ -531,6 +539,24 @@ echo "KOD=$?"
       expect(r.kod).toBe(0);
       expect(r.stdout).toContain(`wydanie-2026-12-19 ${shaB}`);
     });
+  });
+
+  itJq('--pokaz-wydanie: znacznik poza main jest zgłaszany kodem 1', () => {
+    const r = uruchom({ znaczniki: { 'wydanie-2026-12-20': 'poza' }, args: ['--pokaz-wydanie'] });
+    expect(r.kod).toBe(1);
+    expect(r.out).toMatch(/wydanie-2026-12-20 poza main/);
+  });
+
+  itJq('/wydaj: ci_stan działa w trybie biblioteki bez infra.env (krok 3 umiejętności)', () => {
+    writeFileSync(join(fake, 'ci.json'), JSON.stringify(CI_ZIELONE));
+    const r = spawnSync(
+      'bash',
+      ['-c', `curl() { cat '${fake}/ci.json'; }; NOCNE_BIBLIOTEKA=1; source '${SKRYPT}'; ci_stan "$1"`, '_', 'a'.repeat(40)],
+      { encoding: 'utf8', env: { ...process.env, NOCNE_BIBLIOTEKA: '1' } },
+    );
+    expect(r.stdout.trim(), r.stderr).toBe('zielone');
+    const skill = readFileSync(resolve(__dirname, '../../.claude/skills/wydaj/SKILL.md'), 'utf8');
+    expect(skill).toContain(`NOCNE_BIBLIOTEKA=1 bash -c 'source scripts/ops/nocne-wdrozenie.sh; ci_stan "$1"'`);
   });
 
   describe('--sucho', () => {

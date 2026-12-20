@@ -112,6 +112,24 @@ skrot() { printf '%s' "${1:0:8}"; }
 
 dzis_warszawa() { TZ=Europe/Warsaw date +%F; }
 
+# RRRR-MM-DD to prawdziwy dzień kalendarza (bez date -d: GNU i macOS się różnią).
+data_istnieje() {
+  local r=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) max=31
+  case "$m" in
+    4|6|9|11) max=30 ;;
+    2) if [ $((r % 4)) = 0 ] && { [ $((r % 100)) != 0 ] || [ $((r % 400)) = 0 ]; }; then max=29; else max=28; fi ;;
+  esac
+  [ "$d" -le "$max" ]
+}
+
+# SHA commitu znacznika, gdy leży na origin/main; inaczej pusto i kod 1.
+sha_wydania() {
+  local sha
+  sha=$(git -C "$ROOT" rev-parse --verify --quiet "refs/tags/$1^{commit}") || return 1
+  jest_sha "$sha" && git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null || return 1
+  printf '%s' "$sha"
+}
+
 # Znaczniki wydania z GitHuba: --prune usuwa lokalne, których na GitHubie już
 # nie ma, a „+” przyjmuje przesunięte (ops-1 trzyma kopię repo między nocami).
 pobierz_main_i_wydania() {
@@ -129,7 +147,7 @@ wybierz_wydanie() {
   while IFS= read -r nazwa; do
     nazwa=${nazwa#refs/tags/}
     [ -n "$nazwa" ] || continue
-    if ! [[ "$nazwa" =~ $WZOR_WYDANIA ]]; then
+    if ! [[ "$nazwa" =~ $WZOR_WYDANIA ]] || ! data_istnieje "${BASH_REMATCH[1]}"; then
       POMINIETE+="${POMINIETE:+, }$nazwa (zły format)"
       continue
     fi
@@ -264,7 +282,9 @@ glowna() {
     wybierz_wydanie
     [ -z "$POMINIETE" ] || echo "Pominięte znaczniki: $POMINIETE" >&2
     if [ -z "$WYDANIE" ]; then echo "brak"; return 0; fi
-    printf '%s %s\n' "$WYDANIE" "$(git -C "$ROOT" rev-parse --verify --quiet "refs/tags/$WYDANIE^{commit}")"
+    local sha_w
+    sha_w=$(sha_wydania "$WYDANIE") || { echo "Znacznik $WYDANIE poza main: noc go odrzuci. Usuń go i wydaj ponownie." >&2; return 1; }
+    printf '%s %s\n' "$WYDANIE" "$sha_w"
     return 0
   fi
 
@@ -322,9 +342,8 @@ glowna() {
       ping_hc ""
       return 0
     fi
-    sha=$(git -C "$ROOT" rev-parse --verify --quiet "refs/tags/$WYDANIE^{commit}") || sha=""
-    if ! jest_sha "$sha" || ! git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
-      raport blad "znacznik $WYDANIE poza main" "Wskazuje „${sha:-nie commit}”, a to nie jest commit z origin/main. Nic nie zmieniłem. Usuń znacznik (git push origin :refs/tags/$WYDANIE) i wydaj ponownie przez /wydaj."
+    if ! sha=$(sha_wydania "$WYDANIE"); then
+      raport blad "znacznik $WYDANIE poza main" "Nie wskazuje commitu z origin/main. Nic nie zmieniłem. Usuń znacznik (git push origin :refs/tags/$WYDANIE) i wydaj ponownie przez /wydaj."
       ping_hc /fail
       return 1
     fi

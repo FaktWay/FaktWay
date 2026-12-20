@@ -10,8 +10,9 @@
 ## Jak to działa
 
 Co noc o 03:30 czasu Warszawy timer systemd na `ops-1` uruchamia
-`scripts/ops/nocne-wdrozenie.sh` na świeżej kopii repo (publiczne, bez
-poświadczeń). Skrypt przypina na cały przebieg commit z najnowszego znacznika
+`scripts/ops/nocne-wdrozenie.sh` z kopii repo w `/opt/faktway-nocne/repo`
+(publiczne, bez poświadczeń), odświeżanej do `origin/main` przed każdym
+przebiegiem; kopia zostaje między nocami. Skrypt przypina na cały przebieg commit z najnowszego znacznika
 wydania (sekcja „Wydanie” niżej), nie `origin/main`, i idzie po kolei. Każda bramka, która nie przepuści, kończy przebieg bez zmian na
 produkcji i wysyła powód na Telegram.
 
@@ -116,7 +117,7 @@ PR czeka na `main`, dopóki właściciel nie wpisze `/wydaj`
 wydania, sprawdza CI na `origin/main`, ustawia znacznik z opisem na tym
 commicie i wypycha tylko ten znacznik.
 
-- Nazwa: `wydanie-RRRR-MM-DD` (data w Warszawie), drugie i dalsze wydanie tego
+- Nazwa: `wydanie-RRRR-MM-DD` (data w Warszawie, prawdziwy dzień kalendarza), drugie i dalsze wydanie tego
   samego dnia: `wydanie-RRRR-MM-DD.2` … `.99`. Najnowsze = najpóźniejsza data,
   potem najwyższy przyrostek (liczbowo, `.10` po `.9`).
 - Noc pobiera znaczniki z GitHuba z `--prune`: znacznik usunięty na GitHubie
