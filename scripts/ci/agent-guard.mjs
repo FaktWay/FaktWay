@@ -5,8 +5,11 @@
 // (claude/*, codex/*, ustawienia/*, renovate/*, …) i każdy autor commitów.
 // Projekt prowadzi jedna osoba, która nie czyta kodu, więc „PR człowieka”
 // nie jest już powodem, żeby bramka nie działała. Dla każdego PR:
-//   1. zmiana ścieżki z .github/CODEOWNERS (czytanego z GAŁĘZI BAZOWEJ) wymaga
-//      etykiety `zgoda:obszar-wrazliwy` nadanej przez właściciela tej ścieżki,
+//   1. zmiana ścieżki z .github/CODEOWNERS (czytanego z GAŁĘZI BAZOWEJ) jest
+//      tylko wypisywana (`sensitive`). Od B2 etapu 0 werdykt daje wymagana
+//      kontrola „Recenzja AI 2”, która obejmuje każdą taką ścieżkę
+//      (scripts/ci/recenzja-ai.mjs, obszarWrazliwy); etykieta
+//      `zgoda:obszar-wrazliwy` niczego nie zmienia,
 //   2. zmiana kodu w lib/, app/, components/ albo proxy.ts wymaga testu
 //      w tests/, który pada na kodzie bazowym (Test-first). Od B2 etapu 0
 //      etykieta `zgoda:bez-testu` niczego nie zwalnia: zwolnienie z testu
@@ -22,6 +25,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+// Dawna zgoda na obszar wrażliwy (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const SENSITIVE_LABEL = 'zgoda:obszar-wrazliwy';
 // Dawna zgoda na kod bez testu (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const NO_TEST_LABEL = 'zgoda:bez-testu';
@@ -76,35 +80,18 @@ export function isAgentPr() {
   return true;
 }
 
-/** Kto ostatni nadał etykietę (zdarzenia issue w kolejności chronologicznej). */
-export function lastLabeler(events, label) {
-  let actor = null;
-  for (const e of events ?? []) {
-    if (e.event === 'labeled' && e.label?.name === label) actor = e.actor?.login?.toLowerCase() ?? null;
-  }
-  return actor;
-}
-
 /**
  * Decyzja dla PR. `files`: [{ filename, status }], `labels`: nazwy etykiet
  * obecnych na PR, `events`: zdarzenia issue, `rules`: CODEOWNERS z bazy.
  */
-export function evaluate({ files, labels, events, rules }) {
+export function evaluate({ files, rules }) {
   // Bez wyjątku dla „PR człowieka” (B1 etapu 0): parametr `agent` jest pomijany.
+  // Etykiety i zdarzenia (`labels`, `events`) od B2 nie wpływają na ocenę.
   const reasons = [];
-  const present = new Set(labels ?? []);
   const paths = files.map((f) => f.filename);
 
+  // Obszar wrażliwy ocenia wymagana „Recenzja AI 2” (B2 etapu 0); tu tylko lista.
   const sensitive = paths.filter((p) => ownersFor(p, rules) !== null);
-  if (sensitive.length > 0) {
-    const approver = present.has(SENSITIVE_LABEL) ? lastLabeler(events, SENSITIVE_LABEL) : null;
-    const notApproved = sensitive.filter((p) => !approver || !ownersFor(p, rules).includes(approver));
-    if (notApproved.length > 0) {
-      reasons.push(
-        `Zmiana obszaru wrażliwego bez zgody właściciela (etykieta ${SENSITIVE_LABEL}): ${notApproved.join(', ')}`,
-      );
-    }
-  }
 
   const tests = files
     .filter((f) => f.status !== 'removed' && TEST_FILE.test(f.filename))
@@ -187,11 +174,9 @@ async function guard() {
     { token, allow404: true },
   );
   const rules = owners ? parseCodeowners(Buffer.from(owners.content, 'base64').toString('utf8')) : [];
-  const events = await paginate(`${base}/issues/${pr.number}/events`, token);
-
-  const result = evaluate({ files, labels, events, rules });
+  const result = evaluate({ files, rules });
   const summary = result.ok
-    ? `Zgody kompletne. Obszary wrażliwe: ${result.sensitive.length}, testy: ${result.tests.length}.`
+    ? `Bramka przechodzi. Obszary wrażliwe (ocenia je „Recenzja AI 2”): ${result.sensitive.length}, testy: ${result.tests.length}.`
     : `PR ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);

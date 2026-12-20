@@ -7,10 +7,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { wczytajMape } from '../filtr/mapa.mjs';
+import { ownersFor } from './agent-guard.mjs';
 import {
   dotyczyRecenzji2,
   LIMIT_ZMIANY,
   naprawaStop,
+  obszarWrazliwy,
   ocenWerdykt,
   odpowiedzZPliku,
   SCHEMAT_WERDYKTU,
@@ -240,6 +242,64 @@ test('Recenzja AI 2: pieniądze, podatki, KSeF, RLS i migracje tak, reszta „ni
   assert.equal(dotyczyRecenzji2(pliki('docs/budowa/etap-0.md', 'README.md'), mapa).dotyczy, false);
   const zmianaNazwy = [{ filename: 'lib/inne.ts', previous_filename: 'lib/invoices/calculator.ts', status: 'renamed' }];
   assert.equal(dotyczyRecenzji2(zmianaNazwy, MAPA).dotyczy, true, 'przeniesienie pliku z obszaru też liczy się');
+});
+
+test('B2: Recenzja 2 obejmuje każdą ścieżkę z CODEOWNERS (zastępuje zgoda:obszar-wrazliwy)', () => {
+  const pliki = (...nazwy) => nazwy.map((filename) => ({ filename, status: 'modified' }));
+  const wrazliwe = obszarWrazliwy();
+  assert.ok(wrazliwe.length > 10, 'reguły z .github/CODEOWNERS gałęzi bazowej');
+  const mapa = wczytajMape();
+  for (const plik of [
+    '.github/workflows/ci.yml',
+    '.github/CODEOWNERS',
+    'scripts/ci/agent-guard.mjs',
+    'lib/auth/session.ts',
+    'lib/security/x.ts',
+    'app/api/health/route.ts',
+    'proxy.ts',
+    'package.json',
+    'pnpm-lock.yaml',
+    'Dockerfile',
+    'scripts/ops/scal-pr.sh',
+    'lib/jobs/runners/x.ts',
+    'AGENTS.md',
+  ]) {
+    const wynik = dotyczyRecenzji2(pliki(plik), mapa, wrazliwe);
+    assert.equal(wynik.dotyczy, true, `obszar wrażliwy: ${plik}`);
+  }
+  assert.equal(dotyczyRecenzji2(pliki('docs/budowa/etap-0.md', 'components/ui/button.tsx'), mapa, wrazliwe).dotyczy, false);
+  const przeniesienie = [{ filename: 'lib/inne/x.ts', previous_filename: 'lib/auth/x.ts', status: 'renamed' }];
+  assert.equal(dotyczyRecenzji2(przeniesienie, mapa, wrazliwe).dotyczy, true, 'przeniesienie z obszaru wrażliwego');
+  assert.throws(() => obszarWrazliwy('/nie-ma-takiego-katalogu'), /ENOENT/, 'bez CODEOWNERS na bazie: błąd, nie pusta lista');
+});
+
+// Przykładowa ścieżka dla wzorca CODEOWNERS: katalog dostaje plik, gwiazdki literę.
+const przykladDla = (wzorzec) => {
+  let sciezka = wzorzec.replace(/^\//, '');
+  if (sciezka.endsWith('/')) sciezka += 'x.ts';
+  return sciezka.replace(/\*\*/g, 'x').replace(/\*/g, 'x');
+};
+
+test('B2: każda reguła z prawdziwego CODEOWNERS ma Recenzję 2, nie „nie dotyczy”', () => {
+  const pliki = (...nazwy) => nazwy.map((filename) => ({ filename, status: 'modified' }));
+  const wrazliwe = obszarWrazliwy();
+  const mapa = wczytajMape();
+  for (const regula of wrazliwe) {
+    const plik = przykladDla(regula.pattern);
+    assert.notEqual(ownersFor(plik, wrazliwe), null, `przykład ${plik} pasuje do ${regula.pattern}`);
+    assert.equal(dotyczyRecenzji2(pliki(plik), mapa, wrazliwe).dotyczy, true, `reguła ${regula.pattern}: ${plik}`);
+  }
+});
+
+test('B2: usunięcie albo wyniesienie pliku z obszaru wrażliwego też idzie do Recenzji 2', () => {
+  const wrazliwe = obszarWrazliwy();
+  const mapa = wczytajMape();
+  const usuniecie = [{ filename: '.github/CODEOWNERS', status: 'removed' }];
+  assert.equal(dotyczyRecenzji2(usuniecie, mapa, wrazliwe).dotyczy, true, 'usunięcie CODEOWNERS');
+  const wyniesienie = [{ filename: 'docs/stary-guard.md', previous_filename: 'scripts/ci/agent-guard.mjs', status: 'renamed' }];
+  const wynik = dotyczyRecenzji2(wyniesienie, mapa, wrazliwe);
+  assert.equal(wynik.dotyczy, true, 'przeniesienie maszynerii do docs');
+  assert.match(wynik.powody.join('\n'), /scripts\/ci\/agent-guard\.mjs/);
 });
 
 test('werdykt: tylko poprawny „przechodzi” bez uwag blokujących daje sukces', () => {
