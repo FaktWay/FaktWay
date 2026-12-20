@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { ocen, plikiPieniedzy, wynikPliku } from './mutacje-przyrostowo.mjs';
+import { ocen, plikiPieniedzy, sterowanieStrykerem, wynikPliku } from './mutacje-przyrostowo.mjs';
 
 const ZAPADKA = JSON.parse(readFileSync(new URL('./mutacje-zapadka.json', import.meta.url), 'utf8'));
 const STRYKER = JSON.parse(readFileSync(new URL('../../stryker.config.json', import.meta.url), 'utf8'));
@@ -31,9 +31,26 @@ test('zapadka obejmuje dokładnie pliki mutowane w stryker.config.json, z wyniki
   for (const w of Object.values(ZAPADKA.pliki)) assert.ok(w > 0 && w <= 100);
 });
 
-test('pliki pieniędzy w PR: tylko z listy Strykera, bez usuniętych', () => {
-  assert.deepEqual(plikiPieniedzy(['lib/ksiegowosc/vat.ts', 'docs/a.md', 'lib/ksiegowosc/inne.ts'], STRYKER.mutate), ['lib/ksiegowosc/vat.ts']);
-  assert.deepEqual(plikiPieniedzy(['docs/a.md'], STRYKER.mutate), []);
+test('pliki pieniędzy w PR: tylko z listy Strykera; usunięcie albo przeniesienie pliku z listy zatrzymuje PR', () => {
+  const z = (status, plik, zrodlo) => ({ status, plik, zrodlo });
+  assert.deepEqual(plikiPieniedzy([z('M', 'lib/ksiegowosc/vat.ts'), z('M', 'docs/a.md'), z('A', 'lib/ksiegowosc/inne.ts')], STRYKER.mutate), {
+    pliki: ['lib/ksiegowosc/vat.ts'],
+    bledy: [],
+  });
+  assert.deepEqual(plikiPieniedzy([z('M', 'docs/a.md')], STRYKER.mutate), { pliki: [], bledy: [] });
+  assert.match(plikiPieniedzy([z('D', 'lib/ksiegowosc/vat.ts')], STRYKER.mutate).bledy.join('\n'), /vat\.ts: plik pieniędzy usunięty albo przeniesiony/);
+  assert.match(plikiPieniedzy([z('R', 'lib/ksiegowosc/vat2.ts', 'lib/ksiegowosc/vat.ts')], STRYKER.mutate).bledy.join('\n'), /vat\.ts: plik pieniędzy usunięty albo przeniesiony/);
+});
+
+test('PR, który steruje Strykerem w kodzie albo teście (wyłączenie mutantów, wykrycie aktywnego mutanta), zatrzymany', () => {
+  for (const linia of ['// Stryker disable next-line all', '/* Stryker disable all */', 'if (globalThis.__stryker__) throw 1;', "process.env.STRYKER_ACTIVE_MUTANT"]) {
+    const diff = `diff --git a/lib/a.ts b/lib/a.ts\n+++ b/lib/a.ts\n@@ -1 +1,2 @@\n kontekst\n+${linia}\n`;
+    assert.match(sterowanieStrykerem(diff).join('\n'), /lib\/a\.ts/, linia);
+  }
+  assert.deepEqual(sterowanieStrykerem('diff --git a/lib/a.ts b/lib/a.ts\n+++ b/lib/a.ts\n@@ -1,2 +1 @@\n-// Stryker disable all\n kontekst\n'), [], 'usunięcie wyłączenia jest w porządku');
+  // Maszyneria filtra (ta bramka, workflowy) zmienia się tylko za zgodą właściciela w „Filtr: straż”.
+  assert.deepEqual(sterowanieStrykerem('+++ b/scripts/ci/mutacje-przyrostowo.mjs\n+const X = /__stryker__/;\n'), []);
+  assert.match(sterowanieStrykerem('+++ b/tests/setup.ts\n+if (globalThis.__stryker__) process.exit(1);\n').join(''), /tests\/setup\.ts/);
 });
 
 test('spadek wyniku zmienionego pliku pieniędzy zatrzymuje PR; równy albo wyższy przechodzi', () => {
@@ -44,6 +61,7 @@ test('spadek wyniku zmienionego pliku pieniędzy zatrzymuje PR; równy albo wyż
   const spadek = ocen(raport(7, 3), zapadka, ['lib/ksiegowosc/vat.ts']);
   assert.equal(spadek.ok, false);
   assert.match(spadek.bledy.join('\n'), /vat\.ts: wynik mutacji spada: 80 → 70/);
+  assert.match(ocen(raport(9, 1), zapadka, ['lib/ksiegowosc/vat.ts']).wiersze.join('\n'), /wyżej o 10: podnieś zapadkę/);
 });
 
 test('plik bez wyniku w raporcie albo bez wpisu w zapadce: zatrzymany (fail-closed)', () => {
@@ -58,4 +76,6 @@ test('workflow: każdy PR (wymagana kontrola bez filtra ścieżek), punkt odnies
   assert.match(WORKFLOW, /git show "origin\/\$BAZA:scripts\/ci\/mutacje-zapadka\.json"/);
   assert.match(WORKFLOW, /git show "origin\/\$BAZA:stryker\.config\.json"/, "lista plików pieniędzy też z bazy");
   assert.match(WORKFLOW, /merge_group:/);
+  assert.match(WORKFLOW, /if: github\.event_name != 'merge_group'/, 'w kolejce BAZA byłaby pusta');
+  assert.match(WORKFLOW, /git show "origin\/\$BAZA:stryker\.config\.json" > stryker\.config\.json/, 'Stryker z konfiguracją z bazy, nie z PR');
 });

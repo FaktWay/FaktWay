@@ -14,6 +14,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { pasujeDoWzorca } from '../filtr/mapa.mjs';
+import { MASZYNERIA } from '../filtr/straz.mjs';
+
 const ZALICZONE = new Set(['Killed', 'Timeout']);
 const LICZONE = new Set(['Killed', 'Timeout', 'Survived', 'NoCoverage']);
 
@@ -24,9 +27,40 @@ export function wynikPliku(mutanty) {
   return Math.round((liczone.filter((m) => ZALICZONE.has(m.status)).length / liczone.length) * 10000) / 100;
 }
 
-export function plikiPieniedzy(zmienione, mutate) {
+/**
+ * `zmiany`: [{ status: 'A'|'M'|'D'|'R'|…, plik, zrodlo? }] z `git diff --name-status`.
+ * Plik z listy usunięty albo przeniesiony wypadłby spod bramki po cichu: błąd.
+ */
+export function plikiPieniedzy(zmiany, mutate) {
   const lista = new Set(mutate);
-  return zmienione.filter((p) => lista.has(p));
+  const pliki = [];
+  const bledy = [];
+  for (const z of zmiany) {
+    const zrodlo = z.status.startsWith('R') ? z.zrodlo : z.status === 'D' ? z.plik : null;
+    if (zrodlo && lista.has(zrodlo)) {
+      bledy.push(`${zrodlo}: plik pieniędzy usunięty albo przeniesiony; przenieś też wpis w stryker.config.json i w zapadce (PR z gałęzi ustawienia/*)`);
+    } else if (z.status !== 'D' && lista.has(z.plik)) {
+      pliki.push(z.plik);
+    }
+  }
+  return { pliki, bledy };
+}
+
+// Komentarz wyłączający mutanty albo kod, który wykrywa aktywny mutant (i np.
+// zabija każdy), zrobiłby z bramki atrapę. Dotyczy każdej dodanej linii w PR
+// poza maszynerią filtra (ta bramka sama ma te słowa; jej zmianę zatwierdza
+// właściciel w „Filtr: straż”).
+const STEROWANIE = /Stryker\s+disable|__stryker__|STRYKER_ACTIVE_MUTANT/i;
+
+/** Pliki z dodaną linią sterującą Strykerem, z unified diff całego PR. */
+export function sterowanieStrykerem(diff) {
+  const bledy = [];
+  let plik = null;
+  for (const linia of String(diff).split('\n')) {
+    if (linia.startsWith('+++ ')) plik = linia.replace(/^\+\+\+ (?:b\/)?/, '');
+    else if (linia.startsWith('+') && STEROWANIE.test(linia) && !MASZYNERIA.some((w) => pasujeDoWzorca(w, plik ?? ''))) bledy.push(`${plik}: dodana linia steruje Strykerem (wyłączenie mutantów albo wykrycie aktywnego mutanta)`);
+  }
+  return [...new Set(bledy)];
 }
 
 export function ocen(raport, zapadka, pliki) {
@@ -38,7 +72,8 @@ export function ocen(raport, zapadka, pliki) {
     if (typeof prog !== 'number') bledy.push(`${plik}: brak wpisu w zapadce (scripts/ci/mutacje-zapadka.json na main)`);
     else if (wynik === null) bledy.push(`${plik}: Stryker nie dał wyniku (brak mutantów w raporcie)`);
     else if (wynik < prog) bledy.push(`${plik}: wynik mutacji spada: ${prog} → ${wynik}`);
-    wiersze.push(`${plik}: zapadka ${prog ?? 'brak'}, teraz ${wynik ?? 'brak'}`);
+    const wyzej = typeof prog === 'number' && wynik !== null && wynik > prog ? ` (wyżej o ${Math.round((wynik - prog) * 100) / 100}: podnieś zapadkę w osobnym PR z gałęzi ustawienia/*)` : '';
+    wiersze.push(`${plik}: zapadka ${prog ?? 'brak'}, teraz ${wynik ?? 'brak'}${wyzej}`);
   }
   return { ok: bledy.length === 0, bledy, wiersze };
 }
@@ -52,10 +87,20 @@ function main() {
   if (tryb === 'pliki') {
     const [konfiguracja, baza] = arg;
     const mutate = JSON.parse(readFileSync(konfiguracja, 'utf8')).mutate ?? [];
-    const zmienione = execFileSync('git', ['diff', '--name-only', '--diff-filter=AMR', `${baza}...HEAD`], { encoding: 'utf8' })
+    const zmiany = execFileSync('git', ['diff', '--name-status', '-M', `${baza}...HEAD`], { encoding: 'utf8' })
       .split('\n')
-      .filter(Boolean);
-    const pliki = plikiPieniedzy(zmienione, mutate);
+      .filter(Boolean)
+      .map((l) => {
+        const [status, a, b] = l.split('\t');
+        return status.startsWith('R') || status.startsWith('C') ? { status, zrodlo: a, plik: b } : { status, plik: a };
+      });
+    const { pliki, bledy } = plikiPieniedzy(zmiany, mutate);
+    bledy.push(...sterowanieStrykerem(execFileSync('git', ['diff', '-M', `${baza}...HEAD`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })));
+    if (bledy.length) {
+      console.log(['Mutacje: PR ZATRZYMANY.', ...bledy.map((b) => `- ${b}`)].join('\n'));
+      process.exitCode = 1;
+      return;
+    }
     console.log(pliki.length ? `Pliki pieniędzy w PR: ${pliki.join(', ')}` : 'PR nie zmienia plików pieniędzy: mutacje nie dotyczą.');
     wyjscie('pliki', pliki.join(','));
     return;
@@ -66,7 +111,11 @@ function main() {
     const tekst = [
       wynik.ok ? 'Mutacje: wynik nie spadł.' : 'Mutacje: PR ZATRZYMANY.',
       ...wynik.bledy.map((b) => `- ${b}`),
-      ...(wynik.ok ? [] : ['Co zrobić: dopisz testy, które zabiją przeżyte mutanty (lista w raporcie Strykera w logu), albo uprość zmieniony kod.']),
+      ...(wynik.ok
+        ? []
+        : [
+            'Co zrobić: dopisz testy, które zabiją przeżyte mutanty (lista w raporcie Strykera w logu), albo uprość zmieniony kod. Spadek uzasadniony (usunięty dobrze przetestowany kod, mutant równoważny): obniż zapadkę w osobnym PR z gałęzi ustawienia/* z uzasadnieniem; zatwierdza go właściciel etykietą zgoda:zmiana-filtra.',
+          ]),
       '',
       ...wynik.wiersze,
     ].join('\n');

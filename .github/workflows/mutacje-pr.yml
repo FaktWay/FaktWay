@@ -55,7 +55,10 @@ jobs:
         run: bash scripts/ci/zainstaluj-xmllint.sh
       - name: Stryker na zmienionych plikach pieniędzy
         if: steps.pliki.outputs.pliki != ''
-        run: pnpm exec stryker run --mutate "$PLIKI"
+        # Konfiguracja z bazy: PR nie wyłączy mutantów ani nie podmieni runnera.
+        run: |
+          git show "origin/$BAZA:stryker.config.json" > stryker.config.json
+          pnpm exec stryker run --mutate "$PLIKI"
         env:
           PLIKI: ${{ steps.pliki.outputs.pliki }}
       - name: Zapadka
