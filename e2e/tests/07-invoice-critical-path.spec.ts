@@ -42,7 +42,7 @@ test.describe('Faktura — krytyczna ścieżka (szkic → PDF)', () => {
 
     // Domyślna płatność to przelew, a przy przelewie formularz wymaga rachunku
     // (`lib/schemas/invoice-form.ts`). Zmyślony numer z poprawną sumą IBAN.
-    await page.locator('#bank-account').fill('54 1111 1111 0000 0000 0000 0001');
+    await page.locator('#bank-account').fill('54111111110000000000000001');
 
     // ── Zapis szkicu → redirect na szczegół ──
     await page.getByRole('button', { name: 'Zapisz szkic' }).click();
