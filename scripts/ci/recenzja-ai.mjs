@@ -84,9 +84,12 @@ export function naprawaStop({ galaz = '', stopNaBazie = false } = {}) {
 // C1: czerwona noc otwiera PR z gałęzi stop/<…>, który tylko dodaje STOP (scripts/ci/e2e-noc-stop.mjs).
 const GALAZ_ZAPISU_STOP = /^stop\/./;
 
-/** PR zapisu STOP: gałąź stop/<…>, a jedyna zmiana to nowy plik STOP w katalogu głównym. */
-export function zapisStop({ galaz = '', pliki = [] } = {}) {
-  return GALAZ_ZAPISU_STOP.test(galaz) && pliki.length === 1 && pliki[0].filename === PLIK_STOP && pliki[0].status === 'added';
+/**
+ * PR zapisu STOP: gałąź stop/<…> z tego repozytorium (nie z forka), a jedyna zmiana to nowy plik
+ * STOP w katalogu głównym. przygotuj() i tak kończy PR z forka przed recenzją; tu warunek jest jawny.
+ */
+export function zapisStop({ galaz = '', pliki = [], zTegoRepo = false } = {}) {
+  return zTegoRepo === true && GALAZ_ZAPISU_STOP.test(galaz) && pliki.length === 1 && pliki[0].filename === PLIK_STOP && pliki[0].status === 'added';
 }
 
 export const SCHEMAT_WERDYKTU = {
@@ -231,9 +234,9 @@ i zależności bez potrzeby. Ta recenzja zastępuje zgodę człowieka na taką z
 Werdykt „przechodzi” tylko wtedy, gdy po rzetelnej próbie nie znajdziesz konkretnego błędu.`,
 };
 
-export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', stopNaBazie = false, pliki = [] }) {
+export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', stopNaBazie = false, pliki = [], zTegoRepo = false }) {
   let kryteria;
-  if (zapisStop({ galaz, pliki })) {
+  if (zapisStop({ galaz, pliki, zTegoRepo })) {
     kryteria = `PR zapisu STOP po czerwonym nocnym pełnym zestawie E2E (C1, scripts/ci/e2e-noc-stop.mjs): gałąź stop/<…> tylko dodaje
 plik ${PLIK_STOP} i nie wskazuje zadania z ${ZADANIA}. Oceniasz, czy to zwykły tekst (powód, link do przebiegu, lista czerwonych
 testów, co robić) bez kodu. Czerwone testy w treści opisują błąd na main, nie są błędem tej zmiany.`;
@@ -395,7 +398,7 @@ async function przygotuj(rodzaj) {
   if (zmiana.blad) return zakoncz(false, zmiana.blad);
   // Checkout to gałąź bazowa z commitu zdarzenia (pull_request_target), ta sama, z której jest plik zadań.
   const stopNaBazie = existsSync(`${KATALOG_REPO}/${PLIK_STOP}`);
-  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref, stopNaBazie, pliki });
+  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref, stopNaBazie, pliki, zTegoRepo: !zFroka(zdarzenie) });
   if (polecenie.blad) return zakoncz(false, polecenie.blad);
   if (Buffer.byteLength(JSON.stringify(polecenie.tekst)) > LIMIT_POLECENIA) return zakoncz(false, 'Polecenie dla recenzenta za duże. Podziel PR na mniejsze.');
   wyjscie('polecenie', polecenie.tekst);

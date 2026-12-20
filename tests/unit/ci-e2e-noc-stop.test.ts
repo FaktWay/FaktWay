@@ -180,6 +180,15 @@ describe('zapis STOP: przebieg z atrapą GitHuba', () => {
 
   it('błąd przy otwieraniu PR albo brak tokenu: wyjątek (czerwony job), nie cisza', async () => {
     await expect(uruchom(CZERWONY, { padaPr: true }).wynik).rejects.toThrow(/HTTP 403/);
+    // Artefakt „zielony” przy czerwonym jobie testów: czerwona noc, STOP idzie.
+    const sprzeczny = atrapa();
+    const wynikSprzeczny = await glowna([plikWyniku({ ...CZERWONY, status: 'zielony', failed: [] })], {
+      api: sprzeczny.api,
+      env: { GH_TOKEN: 'ghp_atrapa', GITHUB_REPOSITORY: REPO, WYNIK_TESTOW: 'failure' },
+      teraz: TERAZ,
+      wypisz: () => {},
+    });
+    expect(wynikSprzeczny.akcja).toBe('utworz');
     // Zielona noc bez tokenu i bez API: nic, bez błędu.
     const zielona = atrapa();
     await expect(glowna([plikWyniku({ ...CZERWONY, status: 'zielony' })], { api: zielona.api, env: {}, teraz: TERAZ, wypisz: () => {} })).resolves.toMatchObject({ akcja: 'nic' });

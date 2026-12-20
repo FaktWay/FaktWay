@@ -108,6 +108,10 @@ export async function glowna(argv, { api = utworzApi(), env = process.env, teraz
   const wynik = czytajWynik(plik, env);
   // Link do przebiegu z tego joba, nie z artefaktu, który pisał job uruchamiający kod z paczek.
   wynik.run_url = adresPrzebiegu(env) || wynik.run_url;
+  // Czerwony job testów to czerwona noc, cokolwiek mówi artefakt (pisał go job z kodem z paczek).
+  if (wynik.status === 'zielony' && env.WYNIK_TESTOW && env.WYNIK_TESTOW !== 'success') {
+    Object.assign(wynik, { status: 'czerwony', powod: `job testów: ${linia(env.WYNIK_TESTOW, 20)}, a podsumowanie mówi „zielony”` });
+  }
   if (wynik.status === 'zielony') {
     wypisz('Zapis STOP: nic do zrobienia (pełny zestaw zielony).');
     return { akcja: 'nic', powod: 'pełny zestaw zielony' };

@@ -167,8 +167,8 @@ test('naprawa czerwonego środowiska prób (STOP) idzie bez zadania, inne gałę
 test('PR zapisu STOP z czerwonej nocy (stop/*, tylko nowy plik STOP) idzie bez zadania, inne zmiany nie', () => {
   const wymagaj = { ...ZADANIA, wymagajZadania: true };
   const STOP_DODANY = [{ filename: 'STOP', status: 'added' }];
-  const polecenie = (galaz, pliki, zadania = wymagaj) =>
-    zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: zadanieDlaGalezi(galaz, zadania), zadania, galaz, pliki });
+  const polecenie = (galaz, pliki, zadania = wymagaj, zTegoRepo = true) =>
+    zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: zadanieDlaGalezi(galaz, zadania), zadania, galaz, pliki, zTegoRepo });
 
   const zapis = polecenie('stop/e2e-noc-2026-12-21', STOP_DODANY);
   assert.equal(zapis.blad, null, 'stop/* z samym nowym STOP: bez zadania');
@@ -179,8 +179,11 @@ test('PR zapisu STOP z czerwonej nocy (stop/*, tylko nowy plik STOP) idzie bez z
   assert.match(polecenie('stop/x', [{ filename: 'STOP', status: 'modified' }]).blad ?? '', /nie wskazuje zadania/);
   assert.match(polecenie('stop/x', [{ filename: 'docs/STOP', status: 'added' }]).blad ?? '', /nie wskazuje zadania/);
   assert.match(polecenie('claude/x', STOP_DODANY).blad ?? '', /nie wskazuje zadania/);
-  for (const galaz of ['stop/', 'xstop/x', 'Stop/x']) assert.equal(zapisStop({ galaz, pliki: STOP_DODANY }), false, galaz);
-  assert.equal(zapisStop({ galaz: 'stop/x', pliki: STOP_DODANY }), true);
+  for (const galaz of ['stop/', 'xstop/x', 'Stop/x']) assert.equal(zapisStop({ galaz, pliki: STOP_DODANY, zTegoRepo: true }), false, galaz);
+  assert.equal(zapisStop({ galaz: 'stop/x', pliki: STOP_DODANY, zTegoRepo: true }), true);
+  // PR z forka (gałąź stop/x w obcym repo) nie dostaje wyjątku; bez informacji o repo też nie.
+  assert.match(polecenie('stop/x', STOP_DODANY, wymagaj, false).blad ?? '', /nie wskazuje zadania/);
+  assert.equal(zapisStop({ galaz: 'stop/x', pliki: STOP_DODANY }), false);
 });
 
 test('polecenie: kryteria zadania, zmiana w granicy, której PR nie zgadnie', () => {
