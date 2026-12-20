@@ -32,6 +32,13 @@ describe('AGENTS.md (etap 0, D1)', () => {
     expect(tekst).toMatch(/`zgoda:\*`[^\n]*tylko właściciel|tylko właściciel[^\n]*`zgoda:\*`/);
   });
 
+  it('etykiety `wstrzymaj` nie zdejmuje się cudzemu PR (AGENTS.md i scalanie-pr.md)', () => {
+    expect(tekst).toMatch(/`wstrzymaj`[^\n]*nie zdejmujesz jej cudzemu PR/);
+    const runbook = readFileSync(join(ROOT, 'docs/runbooks/scalanie-pr.md'), 'utf8');
+    const kiedy = runbook.slice(runbook.indexOf('## Kiedy wolno scalić PR'), runbook.indexOf('## Procedura'));
+    expect(kiedy).toMatch(/`wstrzymaj`[^\n]*nie zdejmujesz jej cudzemu PR/);
+  });
+
   it('wskazuje start sesji i runbook infrastruktury', () => {
     expect(tekst).toContain('bash scripts/start-sesji.sh');
     expect(tekst).toContain('docs/runbooks/coolify-pulapki.md');

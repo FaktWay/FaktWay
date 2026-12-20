@@ -16,8 +16,8 @@ Coolify NIE są w śledzonych plikach. Leżą w `.agents/infra.env` (poza gitem;
 w worktree dowiązuje go `scripts/dev/przygotuj-worktree.sh`). Sesję
 operacyjną zaczynasz od `source .agents/infra.env`, co daje `$K` (klucz SSH),
 `$APP`, `$OPS`, `$DB` (serwery), `$PGC`, `$RESTC` (kontenery), `$APP_PREFIX`,
-`$WORKER_PREFIX` (prefiksy Coolify). Brak pliku (świeży klon, chmura) =
-poproś właściciela. Nie odtwarzaj adresów z historii gita i nie wpisuj ich do
+`$WORKER_PREFIX` (prefiksy Coolify). Brak pliku (świeży klon, chmura):
+sesja bez operacji na serwerach; gdy zadanie ich wymaga, poproś właściciela. Nie odtwarzaj adresów z historii gita i nie wpisuj ich do
 śledzonych plików (pilnuje tego `.githooks/pre-push`). Adresy są w publicznej
 historii, więc realną ochroną jest logowanie root tylko kluczem i zapora
 chmurowa Hetznera (`ufw` jest wyłączony).
