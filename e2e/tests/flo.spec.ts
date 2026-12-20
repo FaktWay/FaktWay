@@ -74,6 +74,7 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
     // Po odświeżeniu lista dalej jest pusta: przywrócenie trafiło do bazy.
     await page.reload();
     await expect(page.getByText(/nic nie jest wyciszone/i).first()).toBeVisible();
+    await expect(entry).toHaveCount(0);
   });
 
   test('ustawienia agenta nie mają naruszeń WCAG A/AA', async ({
