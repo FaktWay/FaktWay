@@ -63,8 +63,8 @@ describe('CI: pełny zestaw E2E w nocy', () => {
   it('zapis STOP: osobny job po testach, sekret tylko w jednym kroku, nigdy na PR i tylko na main', () => {
     expect(jobStop).toContain('needs: pelny');
     // Raport dnia szuka jobów po nazwie: nazwy w workflowie i w raporcie muszą być te same.
-    expect(jobPelny).toMatch(new RegExp(`^ {4}name: '${JOB_TESTOW.replace(/[()]/g, '\\$&')}'$`, 'm'));
-    expect(jobStop).toMatch(new RegExp(`^ {4}name: '${JOB_ZAPISU_STOP}'$`, 'm'));
+    expect(jobPelny).toContain(`\n    name: '${JOB_TESTOW}'\n`);
+    expect(jobStop).toContain(`\n    name: '${JOB_ZAPISU_STOP}'\n`);
     expect(jobStop).toMatch(/\n {4}if: \$\{\{ !cancelled\(\) && \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) \}\}\n/);
     // Jedyny sekret całego workflowu, w jednym kroku, który nie biegnie na PR.
     expect(workflow.match(/secrets\.\w+/g)).toEqual(['secrets.AUTOMAT_SCALANIA_TOKEN']);
