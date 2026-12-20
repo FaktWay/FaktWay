@@ -81,18 +81,11 @@ To naprawia PR zostawiony w stanie sprzed tej zmiany, o ile nie ma konfliktu
 potem skrypt od nowa) i nie został już wpisany do kolejki przez bota (wtedy ręcznie,
 patrz „Wpis w kolejce stoi w AWAITING_CHECKS”).
 
-PR wymagający etykiet zgody (straż ich żąda), po drugim czytelniku:
-
-```bash
-./scripts/ops/scal-pr.sh 757 --zgoda zmiana-filtra --po-drugim-czytelniku
-```
-
-`--zgoda` przyjmuje `zmiana-filtra`, `wiedza-prawna`, `wyjatek-filtra` i można
-go powtórzyć. Etykiety zgody są nadawane PRZED `scal`, a skrypt czeka, aż
-„Filtr: straż” przestanie być czerwona. Bez `--po-drugim-czytelniku` odmawia:
-flaga jest świadomym potwierdzeniem, którego skrypt nie umie sprawdzić.
-Etykiety nadajesz z konta swojego człowieka (straż przyjmuje je tylko od kont
-z `filtr/zgody.json`).
+PR wymagający etykiet zgody (straż albo Agent guard ich żąda): od B2 etapu 0
+(`docs/budowa/etap-0.md`) etykiety zgody nadaje tylko właściciel na GitHubie.
+Skrypt ich nie nadaje: flagi zgody kończą się odmową (kod 2), tak samo jak
+hook `scripts/filtr/polecenia.mjs`. Agent zapisuje prośbę w raporcie dnia,
+a po etykietach właściciela uruchamia `./scripts/ops/scal-pr.sh N`.
 
 Chcesz zobaczyć wynik (do 45 min, co 30 s): dopisz `--czekaj`. Wypisze
 `MERGED` albo powód: PR zamknięty bez scalenia, workflow zdjął `scal`

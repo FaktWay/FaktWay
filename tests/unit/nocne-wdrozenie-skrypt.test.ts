@@ -23,9 +23,11 @@ const jqProbe = spawnSync('bash', ['-c', `printf '{"a":1}' | jq -r .a`], { encod
 const hasJq = jqProbe.status === 0 && jqProbe.stdout === '1\n';
 const onCi = !['', '0', 'false'].includes(process.env.CI ?? '');
 const itJq = (name: string, fn: () => void) =>
+  // eslint-disable-next-line vitest/expect-expect -- opakowanie testu: asercje są w fn
   it(name, (ctx) => {
     if (!hasJq) {
       if (onCi) throw new Error('brak jq w bashu: nocne wdrożenie czyta nim odpowiedź GitHuba i plan migracji');
+      // eslint-disable-next-line vitest/no-disabled-tests -- pominięcie tylko poza CI; na CI brak jq rzuca błąd linię wyżej
       ctx.skip('brak jq w bashu');
     }
     fn();

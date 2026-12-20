@@ -60,7 +60,7 @@ przechodzą bramkę bez zmian.
 | Etykieta | Kiedy | Kto może nadać |
 |---|---|---|
 | `zgoda:obszar-wrazliwy` | PR agenta zmienia ścieżkę z `.github/CODEOWNERS` (KSeF, migracje, billing, auth, CI, zależności…) | właściciel tej ścieżki w CODEOWNERS |
-| `zgoda:bez-testu` | zmiana kodu, dla której test nie ma sensu (np. same teksty) | dowolna osoba z CODEOWNERS |
+| `zgoda:bez-testu` | od B2 etapu 0 (`docs/budowa/etap-0.md`) bez skutku: kod w `lib/`, `app/`, `components/` i `proxy.ts` zawsze potrzebuje testu, który pada na kodzie bazowym | nikt |
 
 Nadaj etykietę dopiero po przeczytaniu diffu. Każdy nowy push agenta ją zdejmuje.
 
