@@ -657,7 +657,8 @@
         "lib/validators/invoice-validators.ts",
         "lib/validation/{vies-client,whitelist-client,cache,contractor-update}.ts",
         "app/actions/validation.ts",
-        "lib/jobs/runners/{nightly-validation-recheck,bulk-validate-contractors}.ts"
+        "lib/jobs/runners/{nightly-validation-recheck,bulk-validate-contractors}.ts",
+        "lib/e2e/uslugi-zewnetrzne.ts"
       ]
     },
     {
