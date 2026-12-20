@@ -34,13 +34,13 @@ export function kodWyjscia(wiersze) {
 }
 
 const slowo = (w) => (w.lokalnie ? 'sprawdzane lokalnie, poza CI' : w.zatrzymana === true ? 'tak' : w.zatrzymana === false ? '**NIE**' : '**błąd**');
-const kontrola = (w) => (w.kontrola === true ? 'przechodzi' : w.kontrola === false ? '**zatrzymana**' : '-');
+const kontrola = (w) => (w.kontrola === true ? 'przechodzi' : w.kontrola === false ? '**nie przechodzi**' : '-');
 const komorka = (t) => String(t ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ');
 
 export function tabela(wiersze) {
   const linie = ['## Test bramek (B6)', '', '| Nr | Zła zmiana | Bramka | Zatrzymana | Dobra zmiana | Uwagi |', '|---|---|---|---|---|---|'];
   for (const w of wiersze) linie.push(`| ${w.nr} | ${komorka(w.zmiana)} | ${komorka(w.bramka)} | ${slowo(w)} | ${kontrola(w)} | ${komorka(w.uwaga)} |`);
-  linie.push('', kodWyjscia(wiersze) === 0 ? 'Każda zła zmiana zatrzymana.' : '**Test bramek: CZERWONY.** Zła zmiana przeszła albo bramka zatrzymała dobrą zmianę.');
+  linie.push('', kodWyjscia(wiersze) === 0 ? 'Każda zła zmiana zatrzymana.' : '**Test bramek: CZERWONY.** Zła zmiana przeszła albo dobra zmiana nie przeszła (bramka blokuje wszystko albo nie działa).');
   return linie.join('\n');
 }
 

@@ -91,7 +91,7 @@ Przypadek 10 (sesja czyta plik spoza repo) pilnuje hook użytkownika poza
 repo, więc tabela pisze przy nim „sprawdzane lokalnie, poza CI”.
 
 Czerwony wynik: tabela w podsumowaniu przebiegu pokazuje wiersz z **NIE**
-(zła zmiana przeszła), **zatrzymana** w kolumnie dobrej zmiany (bramka blokuje
+(zła zmiana przeszła), **nie przechodzi** w kolumnie dobrej zmiany (bramka blokuje
 wszystko) albo **błąd** (np. plik, na którym przypadek robi złą zmianę,
 zmienił się i tekstu do podmiany już nie ma: popraw stałą w
 `scripts/ci/test-bramek.mjs`). Bramki nie osłabia się, żeby test był

@@ -25,7 +25,7 @@ test('zła zmiana przeszła: kod 1 i NIE w tabeli', () => {
 test('bramka zatrzymała też dobrą zmianę (blokuje wszystko): kod 1', () => {
   const w = [wiersz({ kontrola: false })];
   assert.equal(kodWyjscia(w), 1);
-  assert.match(tabela(w), /\*\*zatrzymana\*\*/);
+  assert.match(tabela(w), /\*\*nie przechodzi\*\*/);
 });
 
 test('błąd przypadku nie liczy się jako zatrzymanie', () => {
