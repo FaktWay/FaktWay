@@ -181,17 +181,19 @@ Dostęp: `ssh -i $K root@$DB` (i analogicznie `$APP`, `$OPS`).
 4. **Wdrożenie: co noc samo, w dzień na polecenie Bartosza.** Repo nie ma
    webhooka, więc push do `main` niczego nie wdraża. Co noc o 03:30 (Warszawa)
    timer na `ops-1` (`scripts/ops/nocne-wdrozenie.sh`, runbook
-   `docs/runbooks/nocne-wdrozenie.md`) bierze `origin/main`, sprawdza bramki
-   (CI zielone, obrazy w GHCR, kopia bazy, migracje po kontroli), wgrywa
+   `docs/runbooks/nocne-wdrozenie.md`) bierze commit z najnowszego znacznika
+   `wydanie-RRRR-MM-DD` (ustawia go tylko właściciel przez `/wydaj`; bez
+   znacznika produkcja zostaje bez zmian), sprawdza bramki (CI zielone,
+   obrazy w GHCR, kopia bazy, migracje po kontroli), wgrywa
    migracje „przed”, wdraża worker (`id=2`), potem aplikację (`id=1`), wgrywa
    migracje „po”, przy porażce wraca na poprzedni SHA i raportuje na Telegram.
    Wdrożenie w dzień: `scripts/ops/zainstaluj-nocne-wdrozenie.sh --teraz` albo
    `scripts/ops/wdroz-produkcje.sh`, tylko na polecenie Bartosza. Wstrzymanie
    nocy: `zainstaluj-nocne-wdrozenie.sh --wstrzymaj`.
 5. **Sesja bez `.agents/infra.env` i klucza SSH** (chmura) nie wgrywa
-   migracji i nie wdraża. Nie musi: scalony PR wdroży noc, a migracje „przed”
-   i „po” wgra sama, jeśli nagłówek migracji mówi, kiedy. Klucza SSH nie
-   kopiuje się do chmury.
+   migracji i nie wdraża. Nie musi: scalony PR wdroży noc po `/wydaj`,
+   a migracje „przed” i „po” wgra sama, jeśli nagłówek migracji mówi, kiedy.
+   Klucza SSH nie kopiuje się do chmury.
 6. **Lokalny `.env.local` celuje w lokalną bazę** (`pnpm db:local`, Supabase
    w Colimie), nigdy w `db-1`.
 7. **`proxy.ts` przepuszcza tylko wymienione rozszerzenia plików;** reszta

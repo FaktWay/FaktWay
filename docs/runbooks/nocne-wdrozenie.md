@@ -11,14 +11,14 @@
 
 Co noc o 03:30 czasu Warszawy timer systemd na `ops-1` uruchamia
 `scripts/ops/nocne-wdrozenie.sh` na świeżej kopii repo (publiczne, bez
-poświadczeń). Skrypt przypina SHA `origin/main` na cały przebieg i idzie po
-kolei. Każda bramka, która nie przepuści, kończy przebieg bez zmian na
+poświadczeń). Skrypt przypina na cały przebieg commit z najnowszego znacznika
+wydania (sekcja „Wydanie” niżej), nie `origin/main`, i idzie po kolei. Każda bramka, która nie przepuści, kończy przebieg bez zmian na
 produkcji i wysyła powód na Telegram.
 
 | Krok | Co sprawdza albo robi | Gdy nie przejdzie |
 |---|---|---|
 | 1 | Plik `/etc/faktway-nocne/STOP`, okno 01:00 do 05:59, blokada przed drugim przebiegiem | koniec, raport „wstrzymane” |
-| 2 | Co działa na app-1 (worker i aplikacja na jednym SHA); cel już wdrożony? | koniec; stan mieszany to 🔴 |
+| 2 | Najnowszy znacznik `wydanie-RRRR-MM-DD[.N]` na commicie z `origin/main`; co działa na app-1 (worker i aplikacja na jednym SHA); cel już wdrożony? | brak znacznika: ℹ️ „brak wydania, produkcja bez zmian”; znacznik poza main 🔴; stan mieszany 🔴 |
 | 3 | CI na SHA zielone (w tym obecne „Typecheck + Lint + Unit tests”, „Next build”, „RLS isolation”), oba obrazy w GHCR, brak wdrożeń w Coolify, 4 GB wolne na app-1 | koniec, raport ⚠️ z powodem |
 | 4 | Migracje z SHA, których nie ma w `schema_migrations`: kontrola (`kontrola-migracji.mjs`), kolejność, kopia bazy do 26 h | koniec, 🔴 z listą i poleceniem |
 | 5 | Migracje „PRZED” (`wgraj-migracje.sh`, pliki z tego SHA, `lock_timeout` 15 s) | koniec bez wdrożenia, 🔴 |
@@ -35,7 +35,10 @@ z nowym schematem. Migracje „PO wdrożeniu” przy porażce w ogóle nie rusza
 |---|---|---|
 | ✅ wdrożono `abcd1234` | wszystko poszło, kontenery na nowym SHA | nic |
 | ⚠️ wstrzymane | jest plik STOP | `--wznow`, gdy chcesz wdrażać |
-| ⚠️ CI na `…` nie jest zielone | czerwony lub niekompletny `main` | napraw `main`; jutro noc spróbuje z nowym SHA |
+| ℹ️ brak wydania, produkcja bez zmian | nie ma znacznika wydania | nic, albo `/wydaj`, gdy chcesz wydać |
+| ⚠️ pominięte znaczniki wydania | znacznik `wydanie-…` w złym formacie albo z datą z przyszłości; nie jest wdrażany | sprawdź, kto go ustawił; usuń: `git push origin :refs/tags/<nazwa>` |
+| 🔴 znacznik `wydanie-…` poza main | znacznik wskazuje commit spoza `origin/main`; nic nie wdrożono | usuń znacznik i wydaj ponownie przez `/wydaj` |
+| ⚠️ CI na `…` nie jest zielone | czerwone lub niekompletne CI na wydanym commicie | napraw `main` i wydaj ponownie (`/wydaj`) |
 | ⚠️ obrazów `…` nie ma w GHCR | build po scaleniu nie skończył się albo pakiet jest prywatny | „Packages” w organizacji: pakiety `faktway-runner` i `faktway-worker` muszą być Public; build: `gh run list --workflow obrazy.yml` |
 | ⚠️ Coolify ma aktywne wdrożenia | ktoś wdrażał ręcznie w nocy | nic, jutro ponowi |
 | ⚠️ za mało miejsca na app-1 | dysk poniżej 4 GB | `docker image prune` na app-1, zostaw poprzednią wersję |
@@ -95,13 +98,36 @@ Brak linii fazy albo zła kolejność numerów to poprawka nagłówka albo numer
 | wznowić | `--wznow` |
 | wdrożyć teraz, z tymi samymi bramkami i raportem | `--teraz` (dzienne wdrożenie jest decyzją Bartosza, `AGENTS.md`, niezmiennik 4) |
 | tylko zobaczyć plan, nic nie zmieniając | `./scripts/ops/nocne-wdrozenie.sh --sucho` (z Maca albo z ops-1) |
-| wdrożyć konkretny SHA z main | `/usr/local/sbin/faktway-nocne-wdrozenie --teraz --sha <40 znaków>` na ops-1 |
+| wydać (noc wdroży to wydanie) | `/wydaj` w Claude Code, tylko właściciel (sekcja „Wydanie”) |
+| zobaczyć ostatnie wydanie | `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie` |
+| plan dla konkretnego SHA z main | `./scripts/ops/nocne-wdrozenie.sh --sucho --sha <40 znaków>`; `--sha` bez `--sucho` jest odrzucane |
 | log ostatniego przebiegu | `/var/log/faktway-nocne/` na ops-1, `journalctl -u faktway-nocne-wdrozenie` |
 | odinstalować | `--odinstaluj` (timer, wrapper, env, klucz) |
 
 Ręczne `wdroz-produkcje.sh --obraz` nadal działa i nie koliduje z nocą: bramka
 „Coolify ma aktywne wdrożenia” i blokada przebiegu chronią przed nakładaniem.
 Po ręcznym wdrożeniu noc zobaczy, że produkcja już jest na celu.
+
+## Wydanie (`/wydaj`)
+
+Od zadania C2 etapu 0 produkcja dostaje tylko to, co wydał właściciel. Scalony
+PR czeka na `main`, dopóki właściciel nie wpisze `/wydaj`
+(`.claude/skills/wydaj/SKILL.md`). Umiejętność pokazuje zmiany od ostatniego
+wydania, sprawdza CI na `origin/main`, ustawia znacznik z opisem na tym
+commicie i wypycha tylko ten znacznik.
+
+- Nazwa: `wydanie-RRRR-MM-DD` (data w Warszawie), drugie i dalsze wydanie tego
+  samego dnia: `wydanie-RRRR-MM-DD.2` … `.99`. Najnowsze = najpóźniejsza data,
+  potem najwyższy przyrostek (liczbowo, `.10` po `.9`).
+- Noc pobiera znaczniki z GitHuba z `--prune`: znacznik usunięty na GitHubie
+  przestaje się liczyć także na ops-1.
+- Inna nazwa zaczynająca się od `wydanie-` albo data z przyszłości: pomijana
+  i zgłaszana (⚠️). Znacznik na commicie spoza `origin/main`: odmowa (🔴).
+- Kod runnera (ten skrypt) noc nadal bierze z `origin/main`; z wydania bierze
+  tylko commit do wdrożenia.
+- Ograniczenie: agenci pracują na koncie GitHub właściciela, więc nic na
+  GitHubie nie odróżnia znacznika ustawionego przez agenta od znacznika
+  właściciela. Opis PR C2 podaje, co da się z tym zrobić.
 
 ## Instalacja jednorazowa (Bartosz)
 
@@ -145,5 +171,6 @@ Kolejność ma znaczenie.
 - Nie wgrywa migracji z `DROP`, `TRUNCATE`, `DELETE`, `UPDATE` (powyżej) ani bez fazy w nagłówku.
 - Nie cofa kodu na starszy SHA, gdy produkcja jest nowsza od celu.
 - Nie zmienia zmiennych środowiskowych w Coolify ani nie rusza bramki Telegram (`ops/bramka`).
-- Nie wdraża, gdy CI na `main` jest czerwone, niekompletne albo w toku po 20 minutach.
+- Nie wdraża commitu bez znacznika wydania, nawet gdy jest na `main`.
+- Nie wdraża, gdy CI na wydanym commicie jest czerwone, niekompletne albo w toku po 20 minutach.
 - Nie wdraża aplikacji mobilnej (`mobile/`): to osobny tor ze sklepami.
