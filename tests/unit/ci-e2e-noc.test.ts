@@ -146,5 +146,6 @@ describe('e2e-noc-wynik: podsumowanie', () => {
     expect(podsumuj(raport([]), 'success')).toMatchObject({ status: 'czerwony', powod: expect.any(String) });
     expect(podsumuj(raport(['expected'], [{ message: 'x' }]), 'success')).toMatchObject({ status: 'czerwony' });
     expect(podsumuj(raport(['expected']), 'cancelled')).toMatchObject({ status: 'czerwony' });
+    expect(podsumuj(raport(['skipped', 'skipped']), 'success')).toMatchObject({ status: 'czerwony', powod: 'wszystkie testy pominięte' });
   });
 });

@@ -44,6 +44,9 @@ export function podsumuj(raport, krok) {
   if (failed.length > 0) return { ...wynik, status: 'czerwony' };
   if (bledy > 0) return { ...wynik, status: 'czerwony', powod: `${bledy} błędów poza testami (konfiguracja, setup)` };
   if (wszystkie.length === 0) return { ...wynik, status: 'czerwony', powod: 'zestaw nie znalazł żadnego testu' };
+  if (wszystkie.every((t) => t.status === 'skipped')) {
+    return { ...wynik, status: 'czerwony', powod: 'wszystkie testy pominięte' };
+  }
   if (krok !== 'success') return { ...wynik, status: 'czerwony', powod: `krok z testami: ${krok || 'nieznany'}` };
   return wynik;
 }
