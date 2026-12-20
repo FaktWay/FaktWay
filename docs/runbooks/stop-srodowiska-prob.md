@@ -30,9 +30,12 @@ Data: 2026-12-20
 - Pusty plik też zatrzymuje (skrypt pisze „powód nie podany”).
 - Bez cen, nazw biur i imion (zasada 5 etapu 0): plik jest publiczny.
 
-Kto zapisuje: wdrożenie na środowisko prób z zadania C1 (commit albo PR z
-`STOP` po czerwonym zestawie). Do czasu C1 plik może dodać ręcznie właściciel
-albo sesja, która widzi czerwone środowisko, zwykłym PR.
+Kto zapisuje: job „Zapis STOP” nocnego pełnego zestawu (C1,
+[`e2e-noc.md`](e2e-noc.md)). Po czerwonej nocy otwiera PR z gałęzi
+`stop/e2e-noc-RRRR-MM-DD-<przebieg>`, który tylko dodaje `STOP`, a automat scalania
+wpisuje go do kolejki. `STOP` działa dopiero po scaleniu tego PR; otwarty PR
+`stop/…` widać w raporcie dnia. Gdy zapis padnie (raport: „Zapis STOP: błąd”),
+plik dodaje ręcznie właściciel albo sesja zwykłym PR.
 
 ## `scripts/start-sesji.sh`
 
@@ -73,8 +76,10 @@ zdarzy (np. kontrola nie była wymagana), wyjściem jest PR planisty.
    `--naprawa`.
 2. Czerwony test na prawdziwej ścieżce, naprawa przyczyny (protokół naprawy
    błędu z `AGENTS.md`).
-3. Ten sam PR usuwa plik `STOP` (`git rm STOP`), gdy pełny zestaw na
-   środowisku prób jest zielony. W opisie PR: link do zielonego przebiegu.
+3. Ten sam PR usuwa plik `STOP` (`git rm STOP`), gdy pełny zestaw jest
+   zielony: `gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref naprawa/<temat>`
+   (na tej gałęzi zapis `STOP` jest pominięty). W opisie PR: link do
+   zielonego przebiegu.
 4. Po scaleniu `bash scripts/start-sesji.sh` daje kod 0 i nowe zadania ruszają.
 
 PR naprawy nie musi wskazywać zadania z `docs/budowa/zadania.json`, także
@@ -93,6 +98,10 @@ PR usuwa go z opisem, dlaczego zestaw był czerwony bez błędu w kodzie.
 ## Ścieżka właściciela
 
 - Zatrzymać nowe zadania ręcznie: PR dodający `STOP` z powodem.
+- PR `stop/…` przechodzi te same kontrole co każdy PR. Gdy to, co zepsuło
+  nocny zestaw, psuje też kontrolę wymaganą (np. zestaw dymny albo build),
+  PR zapisu stoi w „Co stoi” raportu dnia. Wtedy pierwsza jest naprawa
+  (`naprawa/<temat>`), a PR zapisu właściciel zamyka albo scala sam.
 - Puścić pracę mimo czerwonego (np. naprawa trwa, a pilna jest inna sprawa):
   PR usuwający `STOP`, z powodem w opisie. Nie ma przełącznika obok repo.
 
