@@ -3,7 +3,8 @@
 > Etap 0, zadanie C3 (`docs/budowa/etap-0.md`). Jedną linią: `bash scripts/start-sesji.sh`
 > (sesja naprawy: `--naprawa`). Na razie nic nie uruchamia go samo: sesja woła
 > go ręcznie przed wzięciem zadania. Samo uruchamianie na starcie sesji (hook
-> SessionStart) dochodzi w zadaniu D2, nocny zespół w osobnym PR.
+> SessionStart) dochodzi w drugiej części zadania D2, nocny zespół w osobnym PR.
+> Od D2 skrypt pokazuje też następne zadanie z planu (sekcja „Plan zadań”).
 > Powiązane: [`nocne-wdrozenie.md`](nocne-wdrozenie.md), [`nocny-zespol.md`](nocny-zespol.md).
 
 ## Jak to działa
@@ -39,13 +40,30 @@ albo sesja, która widzi czerwone środowisko, zwykłym PR.
 |---|---|---|
 | 0 | brak `STOP` albo sesja naprawy | pracuje |
 | 3 | `STOP` na `origin/main` | nie bierze nowego zadania; kończy albo przechodzi w naprawę |
-| 2 | nie da się sprawdzić (brak sieci, brak dostępu do GitHuba, błąd odczytu repo, zły argument) | traktuje jak stop; sprawdza połączenie i uruchamia skrypt jeszcze raz |
+| 2 | nie da się sprawdzić (brak sieci, brak dostępu do GitHuba, błąd odczytu repo, zły argument, niepoprawny plan zadań, brak `node`) | traktuje jak stop; sprawdza połączenie i uruchamia skrypt jeszcze raz; przy planie zob. niżej |
 
 Każdy kod inny niż 0 to stop, także kod, którego nie ma w tabeli. `--pomoc`
 kończy kodem 0, ale tylko wypisuje opis i niczego nie sprawdza.
 
 Skrypt zawsze najpierw pobiera świeży `origin/main`. Stara kopia lokalna
 nie wystarcza: bez udanego pobrania odmawia (kod 2), także przy `--naprawa`.
+
+## Plan zadań (D2)
+
+Gdy `STOP` nie ma i to nie sesja naprawy, skrypt pokazuje następne zadanie
+z `origin/main:docs/budowa/zadania.json` (format i role:
+[`docs/budowa/README.md`](../budowa/README.md)).
+
+| Sytuacja | Kod | Co zrobić |
+|---|---|---|
+| jest zadanie do wzięcia | 0 | budowniczy bierze je na gałęzi `budowa/<id>-<temat>`; gdy na `main` jest `docs/budowa/postep/<id>.md`, czyta go i kontynuuje |
+| brak pliku planu albo pusta lista | 0 | „Brak zadań w planie”: poprosić planistę o PR z gałęzi `planista/*` |
+| nic do wzięcia (zrobione, w toku, wstrzymane, zależności) | 0 | jak wyżej |
+| plan niepoprawny (zły JSON, nieznany status, cykl, brak zależności) | 2 | nowego zadania nie zaczynać; planista poprawia plan PR-em z `planista/*` według powodu z komunikatu, sprawdzenie: `node scripts/ci/zadania.mjs docs/budowa/zadania.json` |
+
+Niepoprawny plan na `main` nie powinien się zdarzyć, bo kontrola „Zadania:
+tylko planista” sprawdza go w każdym PR, który go zmienia. Gdy jednak się
+zdarzy (np. kontrola nie była wymagana), wyjściem jest PR planisty.
 
 ## Sesja naprawy
 

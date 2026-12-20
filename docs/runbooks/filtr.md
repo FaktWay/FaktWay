@@ -9,6 +9,7 @@
 |---|---|---|
 | hook Claude po edycji | `[FILTR] … jest poza mapą ryzyka` (kod 2) | dopisać plik do obszaru w `filtr/mapa-ryzyka.json`; sprawdzić `pnpm filtr:mapa <plik>` |
 | hook Claude przed poleceniem | `[FILTR] Polecenie zablokowane (…)` | nie omijać; etykiety i ustawienia GitHuba robi Bartosz |
+| hook Claude przed edycją | `[FILTR] Zmiana zablokowana: … to ścieżka maszynerii/wiedzy` | zmienić w osobnej sesji ustawiacza na gałęzi `ustawienia/*` (wiedza: `wzorce/*`); niżej „Ścieżki maszynerii i wiedzy w sesji” |
 | pre-push | `pre-push: żelazny filtr…` albo `testy żelaznego filtra … czerwone` | poprawić i wypchnąć ponownie; `pnpm filtr:lokalnie` pokazuje to samo |
 | „Filtr: straż” w PR | lista wymogów: plik, co zrobić, kto daje wyjątek | uzupełnić kartę, mapę albo testy; o etykietę poprosić Bartosza po ostatnim pushu |
 | test `tests/filtr/mapa.test.ts` | plik z sygnałem poza mapą albo martwy wzorzec | dopisać plik do mapy; martwy wzorzec poprawić albo usunąć |
@@ -22,6 +23,55 @@ pnpm filtr:lokalnie
 ```bash
 node scripts/filtr/straz.mjs --pr 488 --tylko-raport
 ```
+
+## Ścieżki maszynerii i wiedzy w sesji (etap 0, D3)
+
+Hook `scripts/filtr/przed-edycja.sh` (logika `sciezki-chronione.mjs`, wpięty
+w `.claude/settings.json` przed Edit, Write, MultiEdit, NotebookEdit i Bash)
+odmawia zmiany pliku z listy `MASZYNERIA` albo `WIEDZA` w
+`scripts/filtr/straz.mjs`, chyba że repozytorium tego pliku jest na gałęzi
+`ustawienia/*` (maszyneria) albo `wzorce/*` (wiedza). Listy czyta wprost
+ze straży, więc nie ma drugiej kopii.
+
+- Gałąź: `HEAD` repozytorium, w którym leży plik; w trakcie rebase gałąź
+  z `rebase-merge/head-name` albo `rebase-apply/head-name`. Gałęzi nie da się
+  ustalić (odłączony HEAD, katalog bez gita): odmowa.
+- Obowiązuje w repozytorium projektu (ten sam `git rev-parse --git-common-dir`
+  co `CLAUDE_PROJECT_DIR`), czyli w głównej kopii i we wszystkich worktree;
+  inne repozytoria są wolne.
+- Pliki ignorowane przez git (np. `.claude/launch.json`, `.claude/worktrees/`)
+  są wolne, bo straż ich nie zobaczy. Wyjątek: `.claude/settings.local.json`
+  zostaje chroniony, bo może wyłączyć hooki.
+- Wielkość liter w ścieżce nie omija listy (także nad katalogiem repo).
+- Awaria hooka (brak `node` albo skryptu, błąd w skrypcie albo w `straz.mjs`,
+  wejście nie-JSON): edycja jest blokowana, a Bash przepuszczany, żeby dało się
+  naprawić hook poleceniem w sesji ustawiacza. Wyjątek: przekroczenie limitu
+  czasu hooka (15 s) Claude Code traktuje jako błąd nieblokujący, więc wtedy
+  edycja przejdzie.
+- Ochrona zależy od nazwy bieżącej gałęzi. Sesja, która sama przełączy się na
+  `ustawienia/*` albo `wzorce/*` (`git switch -c …`), przejdzie przez hook; to
+  świadoma granica warstwy ostrzegawczej, a PR i tak ocenia straż.
+
+Co zrobić po odmowie: nie obchodzić. Zmianę maszynerii robi osobna sesja
+ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
+`wzorce/<temat>`; budowniczy pisze w raporcie, czego potrzebuje.
+
+Bash jest sprawdzany tylko częściowo: przekierowania `>` i `>>`, `tee`,
+`sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`
+(z `git -C`), także katalog nadrzędny chronionych ścieżek (`rm -rf scripts`)
+i korzeń repozytorium (`rm -rf .`, `git checkout main -- .`, `git restore .`;
+odmowa na każdej gałęzi, bo korzeń zawiera i maszynerię, i wiedzę; przywracaj
+konkretne ścieżki). Worktree to też korzeń repozytorium: usuwa się go
+`git worktree remove` albo `bash scripts/dev/sprzataj-worktree.sh`, nie
+`rm -rf`. Rozwija `~`, `$HOME`, `$PWD` i `$CLAUDE_PROJECT_DIR`; pomija treść
+here-doc (gdy tag zamykający się nie pojawia, linie są sprawdzane).
+Nie widzi: `cd` w poleceniu, innych zmiennych, globów (`rm .claude/settings.*`
+porównywane dosłownie), skryptów, interpreterów (`node -e`, `python`),
+`git apply`, `patch`, `git reset --hard`, `git stash` i `git stash pop`,
+`git clean` (usuwa też `.claude/settings.local.json`), `git switch` i
+`git checkout <gałąź>`, przekierowania `>&plik` ani dowiązań (`ln -s` do
+ścieżki chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr:
+straż” w CI.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 

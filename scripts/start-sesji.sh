@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ════════════════════════════════════════════════════════════════
-# Start sesji agenta (etap 0, C3): czy wolno brać nowe zadanie
+# Start sesji agenta (etap 0, C3 i D2): czy wolno brać nowe zadanie i które
 # ────────────────────────────────────────────────────────────────
 #   bash scripts/start-sesji.sh            # zwykła sesja
 #   bash scripts/start-sesji.sh --naprawa  # sesja naprawy czerwonego środowiska prób
@@ -12,21 +12,27 @@
 # Liczy się świeży `origin/main`, nie kopia lokalna, więc najpierw `git fetch`;
 # gdy się nie uda, skrypt odmawia (fail-closed).
 #
+# Gdy STOP nie ma (i to nie sesja naprawy), skrypt pokazuje następne zadanie
+# z `origin/main:docs/budowa/zadania.json` (walidator `scripts/ci/zadania.mjs`)
+# i mówi, czy na `origin/main` jest już `docs/budowa/postep/<id>.md`. Brak
+# pliku planu albo pusta lista: kod 0 i prośba do planisty (gałąź planista/*).
+#
 # Kody wyjścia:
 #   0  można pracować (brak STOP albo sesja naprawy)
-#   2  nie da się sprawdzić (brak gita, nieudane pobranie, zły argument): traktuj jak stop
+#   2  nie da się sprawdzić (brak gita, nieudane pobranie, zły argument,
+#      niepoprawny plan zadań na origin/main, brak node): traktuj jak stop
 #   3  STOP: środowisko prób czerwone, nowe zadania stoją
 #   Każdy kod inny niż 0 to stop. `--pomoc` (kod 0) tylko wypisuje użycie i niczego nie sprawdza.
 #
-# Runbook: docs/runbooks/stop-srodowiska-prob.md
-# D2 rozbuduje ten skrypt o pełny start sesji (docs/budowa/zadania.json);
-# kolejne sprawdzenia dopisuj jako osobne funkcje wołane w `main`.
+# Runbook: docs/runbooks/stop-srodowiska-prob.md (plan zadań: docs/budowa/README.md)
+# Kolejne sprawdzenia dopisuj jako osobne funkcje wołane w `main`.
 set -uo pipefail
 
 RUNBOOK='docs/runbooks/stop-srodowiska-prob.md'
 ZDALNE='origin'
 GALAZ='main'
 PLIK_STOP='STOP'
+PLIK_PLANU='docs/budowa/zadania.json'
 REF="refs/remotes/$ZDALNE/$GALAZ"
 
 KATALOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -111,10 +117,58 @@ sprawdz_stop() {
   exit 3
 }
 
+# Następne zadanie z planu na świeżym origin/main. Plan to dane: walidator z tej
+# kopii czyta go ze stdin (JSON.parse), niczego z planu nie wykonuje.
+pokaz_zadanie() {
+  local commit wpis tresc wynik rodzaj id postep bledy_planu powod
+  commit="$(g rev-parse --verify -q "$REF^{commit}")" || blad "po pobraniu nie ma $REF."
+  wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_PLANU" 2>&1)" \
+    || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
+  if [ -z "$wpis" ]; then
+    echo "Brak zadań w planie: poproś planistę (gałąź planista/*)"
+    return 0
+  fi
+  command -v node >/dev/null 2>&1 || blad "brak node: bez niego nie da się sprawdzić planu $PLIK_PLANU."
+  [ -f "$KATALOG/scripts/ci/zadania.mjs" ] || blad "w tej kopii nie ma scripts/ci/zadania.mjs; zacznij od świeżego $ZDALNE/$GALAZ."
+  tresc="$(g cat-file -p "$commit:$PLIK_PLANU" 2>&1)" || blad "nie da się odczytać $PLIK_PLANU: $(skrot "$tresc")"
+  # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
+  bledy_planu="$(mktemp)" || blad "nie da się utworzyć pliku tymczasowego."
+  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne 2>"$bledy_planu")"; then
+    powod="$(head -n 20 "$bledy_planu" | czysc)"
+    rm -f "$bledy_planu"
+    blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Poprawia go planista (gałąź planista/*).
+$powod"
+  fi
+  rm -f "$bledy_planu"
+  rodzaj="$(printf '%s\n' "$wynik" | head -n 1)"
+  case "$rodzaj" in
+    pusty)
+      echo "Brak zadań w planie: poproś planistę (gałąź planista/*)" ;;
+    brak)
+      echo "W planie nie ma zadania do wzięcia (zrobione, w toku, wstrzymane albo czekają na zależności): poproś planistę (gałąź planista/*)." ;;
+    'zadanie Z-'[0-9][0-9][0-9]*)
+      id="${rodzaj#zadanie }"
+      case "$id" in *[!Z0-9-]*) blad "walidator podał dziwne id zadania." ;; esac
+      echo "Następne zadanie z $PLIK_PLANU:"
+      printf '%s\n' "$wynik" | tail -n +2 | head -n 40 | czysc | sed 's/^/  /'
+      postep="docs/budowa/postep/$id.md"
+      wpis="$(g ls-tree --full-tree "$commit" -- "$postep" 2>&1)" \
+        || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
+      if [ -n "$wpis" ]; then
+        echo "Na $ZDALNE/$GALAZ jest już $postep: przeczytaj go i kontynuuj od miejsca, w którym skończyła poprzednia sesja."
+      else
+        echo "Postępu jeszcze nie ma: budowniczy zakłada $postep na gałęzi budowa/$id-<temat>."
+      fi ;;
+    *)
+      blad "walidator planu zwrócił nieoczekiwany wynik." ;;
+  esac
+}
+
 main() {
   czytaj_argumenty "$@"
   pobierz_main
   sprawdz_stop
+  sesja_naprawy || pokaz_zadanie
 }
 
 main "$@"
