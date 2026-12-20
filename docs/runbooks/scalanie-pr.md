@@ -1,10 +1,12 @@
 # Scalanie PR do main
 
 > Od 14.11.2026 repo jest w organizacji FaktWay (`FaktWay/FaktWay`) z kolejką
-> scalania GitHuba, a **agent sam scala PR** bez pytania Bartosza
-> (niezmiennik 1 w `AGENTS.md`). Główna droga to **etykieta `scal`**:
-> jedna linia `./scripts/ops/scal-pr.sh N`, ta sama w sesji lokalnej
-> i w chmurze. Scalony PR wejdzie na produkcję po najbliższym `/wydaj`
+> scalania GitHuba. Główna droga to **etykieta `scal`**. Od etapu 0 (B4)
+> nadaje ją **automat scalania** (`.github/workflows/automat-scalania.yml`,
+> co 10 minut, `scripts/ci/automat-scalania.mjs`) każdemu PR z kompletem
+> zielonych kontroli (niezmiennik 1 w `AGENTS.md`). PR zmieniający maszynerię
+> filtra automat pomija: taki PR agent scala jedną linią `./scripts/ops/scal-pr.sh N`
+> (ta sama w sesji lokalnej i w chmurze) po zgodach właściciela. Scalony PR wejdzie na produkcję po najbliższym `/wydaj`
 > właściciela; migracje i wdrożenie robi potem nocny przebieg
 > ([`nocne-wdrozenie.md`](nocne-wdrozenie.md), „Po scaleniu” niżej).
 > Powiązane: [`filtr.md`](filtr.md).
@@ -18,7 +20,9 @@
    scala, a PR za nim liczą się od nowa bez niego. Dlatego nie ma już
    `gh pr update-branch` ani PR zbiorczych. Dwa PR z tym samym numerem migracji
    nie przejdą razem (`tests/unit/migracje-rejestr.test.ts` na commicie grupy).
-2. Agent uruchamia `scripts/ops/scal-pr.sh N`: etykieta `scal` przez REST, potem
+2. Scalanie włącza automat scalania (PR bez maszynerii filtra) albo agent przez
+   `scripts/ops/scal-pr.sh N` (PR z maszynerią, po zgodach właściciela). Skrypt:
+   etykieta `scal` przez REST, potem
    `gh pr merge N` z konta człowieka (przy kolejce włącza auto-merge, a gdy
    kontrole już przeszły, wstawia PR do kolejki). PR wchodzi do kolejki sam, gdy
    kontrole są zielone (w eksperymencie z 15.11: 33 s po ostatniej kontroli), więc
@@ -35,7 +39,8 @@
    `SCAL_TOKEN` niczego nie włącza i komentuje, co zrobić (etykieta zostaje).
 4. Nowy push do PR zdejmuje `scal`, wyłącza scalanie i wyjmuje PR z kolejki
    (jak etykiety `zgoda:*` w „Filtr: straż”): zgoda dotyczy tego, co przeczytał
-   drugi czytelnik. Po poprawce nadajesz `scal` jeszcze raz.
+   drugi czytelnik. Po poprawce `scal` nadaje znów automat (albo `scal-pr.sh` przy
+   maszynerii).
 5. Etykieta `wstrzymaj` (może ją dodać każdy z prawem zapisu) wyłącza scalanie
    i wyjmuje PR z kolejki. Po jej zdjęciu nadajesz `scal` od nowa.
 

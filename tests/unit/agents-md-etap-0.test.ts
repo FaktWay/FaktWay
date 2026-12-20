@@ -39,6 +39,19 @@ describe('AGENTS.md (etap 0, D1)', () => {
     expect(kiedy).toMatch(/`wstrzymaj`[^\n]*nie zdejmujesz jej cudzemu PR/);
   });
 
+  it('`scal` nadaje automat scalania, a `scal-pr.sh` zostaje dla maszynerii filtra (B4)', () => {
+    expect(tekst).toContain('.github/workflows/automat-scalania.yml');
+    expect(existsSync(join(ROOT, '.github/workflows/automat-scalania.yml'))).toBe(true);
+    expect(tekst).toMatch(/Automat pomija PR, który zmienia maszynerię filtra/);
+    expect(tekst).not.toMatch(/Do tego czasu agent/);
+  });
+
+  it('produkcja tylko z wydania, nocny zespół stoi (C2, A1)', () => {
+    expect(tekst).toContain('`wydanie-RRRR-MM-DD`');
+    expect(tekst).toMatch(/poza nią agent nigdy nie tworzy, nie przesuwa i nie usuwa `refs\/tags\/wydanie-\*`/);
+    expect(tekst).toContain('`NOCNY_STOP=1`');
+  });
+
   it('wskazuje start sesji i runbook infrastruktury', () => {
     expect(tekst).toContain('bash scripts/start-sesji.sh');
     expect(tekst).toContain('docs/runbooks/coolify-pulapki.md');
