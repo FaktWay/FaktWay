@@ -120,7 +120,7 @@ sprawdz_stop() {
 # Następne zadanie z planu na świeżym origin/main. Plan to dane: walidator z tej
 # kopii czyta go ze stdin (JSON.parse), niczego z planu nie wykonuje.
 pokaz_zadanie() {
-  local commit wpis tresc wynik rodzaj id postep
+  local commit wpis tresc wynik rodzaj id postep bledy_planu powod
   commit="$(g rev-parse --verify -q "$REF^{commit}")" || blad "po pobraniu nie ma $REF."
   wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_PLANU" 2>&1)" \
     || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
@@ -131,10 +131,15 @@ pokaz_zadanie() {
   command -v node >/dev/null 2>&1 || blad "brak node: bez niego nie da się sprawdzić planu $PLIK_PLANU."
   [ -f "$KATALOG/scripts/ci/zadania.mjs" ] || blad "w tej kopii nie ma scripts/ci/zadania.mjs; zacznij od świeżego $ZDALNE/$GALAZ."
   tresc="$(g cat-file -p "$commit:$PLIK_PLANU" 2>&1)" || blad "nie da się odczytać $PLIK_PLANU: $(skrot "$tresc")"
-  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne 2>&1)"; then
+  # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
+  bledy_planu="$(mktemp)" || blad "nie da się utworzyć pliku tymczasowego."
+  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne 2>"$bledy_planu")"; then
+    powod="$(head -n 20 "$bledy_planu" | czysc)"
+    rm -f "$bledy_planu"
     blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Poprawia go planista (gałąź planista/*).
-$(printf '%s\n' "$wynik" | head -n 20 | czysc)"
+$powod"
   fi
+  rm -f "$bledy_planu"
   rodzaj="$(printf '%s\n' "$wynik" | head -n 1)"
   case "$rodzaj" in
     pusty)

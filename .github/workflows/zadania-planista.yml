@@ -12,21 +12,24 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited, ready_for_review]
     branches: [main]
-  # Kolejka scalania: PR był oceniony na swojej głowie; zadanie pominięte
-  # w grupie liczy się jako zaliczone, więc kontrolę można dodać do wymaganych.
+  # Kolejka scalania: plan po złożeniu grupy (merge_group.head_sha, czytany
+  # przez API jako dane) też musi przejść walidator; kolejka nie wymaga
+  # aktualnej gałęzi, więc dwa poprawne PR planisty mogą razem dać zły plan.
+  # Zasadę gałęzi planista/* sprawdza zdarzenie PR.
   merge_group:
 
 permissions:
   contents: read
 
+# Anuluje się tylko przebieg z poprzedniego pushu; „edited” na tym samym SHA
+# nie anuluje niczego (anulowany przebieg GitHub pokazuje jako czerwony).
 concurrency:
-  group: zadania-planista-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: zadania-planista-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'synchronize' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   planista:
     name: 'Zadania: tylko planista'
-    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -36,7 +39,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          # Domyślnie gałąź bazowa, świadomie NIE kod z PR.
+          # PR: domyślnie gałąź bazowa, świadomie NIE kod z PR.
+          # Kolejka: rodzic grupy (main z wpisami przed PR), NIE commit grupy.
+          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

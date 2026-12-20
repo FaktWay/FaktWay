@@ -85,7 +85,8 @@ export function czytajZadania(tekst) {
   try {
     dane = JSON.parse(tekst);
   } catch (e) {
-    return { dane: null, bledy: [`plik nie jest poprawnym JSON: ${e.message}`] };
+    // Komunikat V8 cytuje kawałek treści (z nowymi liniami): bez znaków sterujących.
+    return { dane: null, bledy: [`plik nie jest poprawnym JSON: ${e.message.replace(/[\u0000-\u001f\u007f]/g, '?')}`] };
   }
   return { dane, bledy: sprawdzZadania(dane) };
 }

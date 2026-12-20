@@ -271,6 +271,16 @@ describe('start-sesji.sh: następne zadanie z origin/main:docs/budowa/zadania.js
     expect(r.out).toContain('jest już docs/budowa/postep/Z-001.md');
   });
 
+  it('ostrzeżenie node na stderr nie psuje wyniku walidatora', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'do-zrobienia')) }, 'plan');
+    sklonujSesje();
+    const ostrzezenie = join(dir, 'ostrzezenie.cjs');
+    writeFileSync(ostrzezenie, "process.stderr.write('Uwaga: ostrzeżenie node\\n');\n");
+    const r = uruchom([], { NODE_OPTIONS: `--require ${ostrzezenie}` });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-001: Zadanie Z-001');
+  });
+
   it('wszystko zrobione albo wstrzymane: kod 0, brak zadania do wzięcia', () => {
     zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'zrobione'), zadanie('Z-002', 'wstrzymane')) }, 'plan');
     sklonujSesje();

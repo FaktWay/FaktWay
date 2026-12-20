@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { nastepneZadanie, sprawdzZadania } from '../../scripts/ci/zadania.mjs';
-import { ocenPR } from '../../scripts/ci/zadania-planista.mjs';
+import { czytajZadania, nastepneZadanie, sprawdzZadania } from '../../scripts/ci/zadania.mjs';
+import { ocenKolejke, ocenPR, zbierzPR } from '../../scripts/ci/zadania-planista.mjs';
 
 /**
  * Etap 0, D2 (docs/budowa/etap-0.md): plan zadań `docs/budowa/zadania.json`,
@@ -158,6 +158,44 @@ describe('ocenPR: bramka „Zadania: tylko planista”', () => {
   });
 });
 
+describe('dane z PR i kolejka scalania', () => {
+  const REPO = 'FaktWay/FaktWay';
+  const zdarzenie = { repository: { full_name: REPO } };
+  const pr = (glowa: string | null, changed_files = 1) => ({
+    changed_files,
+    head: { ref: 'planista/a', sha: 'abc', repo: glowa === null ? null : { full_name: glowa } },
+  });
+
+  it('plan przeniesiony pod inną nazwę: stara nazwa na liście, treści nie ma (czyli „usuwa”)', () => {
+    const d = zbierzPR(zdarzenie, pr(REPO), [{ filename: 'docs/budowa/inne.json', previous_filename: PLIK, status: 'renamed' }]);
+    expect(d.pliki).toContain(PLIK);
+    expect(d.refTresci).toBeNull();
+  });
+
+  it('fork: inna nazwa repo albo usunięty fork (head.repo null); treści planu nie czyta', () => {
+    expect(zbierzPR(zdarzenie, pr('ktos/FaktWay'), [{ filename: PLIK, status: 'modified' }])).toMatchObject({ zForka: true, refTresci: null });
+    expect(zbierzPR(zdarzenie, pr(null), [{ filename: PLIK, status: 'modified' }]).zForka).toBe(true);
+    expect(zbierzPR(zdarzenie, pr(REPO), [{ filename: PLIK, status: 'modified' }])).toMatchObject({ zForka: false, refTresci: 'abc', galaz: 'planista/a' });
+  });
+
+  it('lista plików obcięta przez API: błąd (bramka nie widzi całego PR)', () => {
+    expect(() => zbierzPR(zdarzenie, pr(REPO, 3001), [{ filename: 'a', status: 'added' }])).toThrow(/z 3001/);
+  });
+
+  it('kolejka: plan złożony z kilku PR musi być poprawny; brak planu przechodzi', () => {
+    expect(ocenKolejke(null).ok).toBe(true);
+    expect(ocenKolejke(JSON.stringify(plan(z('Z-001')))).ok).toBe(true);
+    expect(ocenKolejke(JSON.stringify(plan(z('Z-001'), z('Z-001')))).ok).toBe(false);
+  });
+
+  it('błąd JSON z treścią planu nie wstrzykuje polecenia do logu Actions', () => {
+    const { bledy } = czytajZadania('\n::error::PWNED');
+    expect(bledy.join('')).not.toMatch(/[\u0000-\u001f]/);
+    const w = ocenPR({ galaz: 'planista/a', zForka: false, pliki: [PLIK], trescZadan: '\n::error::PWNED' });
+    expect(w.powod.split('\n').some((l) => l.startsWith('::'))).toBe(false);
+  });
+});
+
 describe('workflow zadania-planista.yml', () => {
   const yml = readFileSync(resolve(__dirname, '../../.github/workflows/zadania-planista.yml'), 'utf8');
 
@@ -165,7 +203,9 @@ describe('workflow zadania-planista.yml', () => {
     expect(yml).toMatch(/pull_request_target:\s*\n\s*types: \[opened, synchronize, reopened, edited, ready_for_review\]/);
     expect(yml).toContain("name: 'Zadania: tylko planista'");
     expect(yml).toContain('persist-credentials: false');
-    expect(yml).not.toMatch(/^\s*ref:/m);
+    // Jedyny ref: rodzic grupy w kolejce (main), nigdy kod z PR.
+    expect(yml.match(/^\s*ref:.*$/gm)).toEqual(["          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}"]);
+    expect(yml).not.toMatch(/if: github.event_name != 'merge_group'/);
     expect(yml).not.toMatch(/head\.(sha|ref)/);
     expect(yml).not.toMatch(/pnpm|npm (ci|install)/);
     expect(yml).not.toMatch(/:\s*write/);
