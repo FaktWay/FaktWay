@@ -42,4 +42,26 @@ describe('umiejętności tylko ręczne', () => {
     expect(t).not.toMatch(/--add-label\s+zgoda:/);
     expect(t).not.toMatch(/scal-pr\.sh[^\n`]*--zgoda/);
   });
+
+  // Od 20.12 automat scalania działa (B4), plan zadań działa (D2), a `STOP`
+  // zapisuje czerwony nocny pełny zestaw E2E w GitHub Actions, bez serwera prób (C1).
+  it.each(['nastepne-zadanie', 'naprawa'])('%s nie opisuje stanu sprzed końca etapu 0', (nazwa) => {
+    const t = tresc(nazwa);
+    expect(t).not.toMatch(/środowisk\w* prób/);
+    expect(t).not.toMatch(/dopóki (?:automatu nie ma|nie działa automat)/i);
+    expect(t).not.toContain('plan zadań jeszcze nie działa');
+    expect(t).toContain('nocny pełny zestaw');
+  });
+
+  it('docs/budowa/README.md nie opisuje serwera prób', () => {
+    const t = readFileSync(resolve(__dirname, '../../docs/budowa/README.md'), 'utf8');
+    expect(t).not.toMatch(/środowisk\w* prób/);
+  });
+
+  it('nastepne-zadanie mówi, kto scala i co robi PR wyrzucony z kolejki', () => {
+    const t = tresc('nastepne-zadanie');
+    expect(t).toContain('automat scalania');
+    expect(t).toContain('wyrzucony z kolejki');
+    expect(t).not.toMatch(/scal-pr\.sh/);
+  });
 });
