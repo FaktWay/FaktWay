@@ -51,7 +51,7 @@ export const test = base.extend<Fixtures>({
 
   authenticatedContext: async ({ browser, seededUser, baseURL }, use) => {
     const context = await browser.newContext({ baseURL });
-    await injectSupabaseSession(context, seededUser.userId);
+    await injectSupabaseSession(context, seededUser.userId, baseURL);
     await use(context);
     await context.close();
   },
@@ -65,7 +65,7 @@ export const test = base.extend<Fixtures>({
 
   noOrgContext: async ({ browser, noOrgUser, baseURL }, use) => {
     const context = await browser.newContext({ baseURL });
-    await injectSupabaseSession(context, noOrgUser.userId);
+    await injectSupabaseSession(context, noOrgUser.userId, baseURL);
     await use(context);
     await context.close();
   },

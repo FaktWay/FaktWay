@@ -14,6 +14,7 @@ const root = process.cwd();
 const workflow = readFileSync(join(root, '.github/workflows/e2e-noc.yml'), 'utf8').replace(/\r\n/g, '\n');
 const script = readFileSync(join(root, 'scripts/ci/e2e-dymny.sh'), 'utf8');
 const fixtures = readFileSync(join(root, 'e2e/fixtures.ts'), 'utf8');
+const authHelper = readFileSync(join(root, 'e2e/helpers/auth.ts'), 'utf8');
 
 /** Gałąź skryptu dla danego zestawu: od `if` pełnego do `else`, potem do `fi`. */
 function wywolaniePlaywrighta(): { pelny: string; dymny: string } {
@@ -81,6 +82,13 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     // Klucze wchodzą do builda (NEXT_PUBLIC_*), więc stoją przed nim.
     expect(script.indexOf('NEXT_PUBLIC_TURNSTILE_SITE_KEY')).toBeLessThan(script.indexOf('pnpm build'));
     expect(script.match(/TURNSTILE_SECRET_KEY=/g)).toHaveLength(1);
+  });
+
+  it('wstrzyknięta sesja idzie do ciasteczek @supabase/ssr, nie do localStorage', () => {
+    expect(authHelper).toContain("import { createServerClient } from '@supabase/ssr';");
+    expect(authHelper).toContain('context.addCookies(');
+    expect(authHelper).not.toContain('localStorage.setItem');
+    expect(fixtures.match(/injectSupabaseSession\(context, \w+\.userId, baseURL\)/g)).toHaveLength(2);
   });
 
   it('dane testowe: firmy z fixtures dostają zmyślony NIP, nie losowe 10 cyfr', () => {
