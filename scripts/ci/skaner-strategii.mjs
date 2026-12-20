@@ -44,6 +44,18 @@ export function normalizuj(tekst) {
     .trim();
 }
 
+// Słowo próbne dla testu bramek (B6 etapu 0): skaner zatrzymuje je zawsze,
+// także przy pustym sekrecie, więc test i comiesięczne sprawdzenie nie muszą
+// znać tajnej listy. Nic nie znaczy, więc jego jawność nie szkodzi. Zapisane
+// wspak, bo skaner porównuje tekst bez interpunkcji: słowo wprost w tym pliku
+// zatrzymywałoby każdy PR, który go zmienia.
+export const SLOWO_PROBNE = [...'kemarbkeranak'].reverse().join('');
+
+/** Pełna lista skanera: wzorce z sekretu i na końcu słowo próbne. */
+export function listaSkanera(sekret) {
+  return [...czytajListe(sekret), normalizuj(SLOWO_PROBNE)];
+}
+
 /** Wzorce z sekretu: bez pustych linii i komentarzy, już znormalizowane. */
 export function czytajListe(tekst) {
   return String(tekst ?? '')
@@ -206,12 +218,14 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  const lista = czytajListe(process.env.STRATEGIA_WZORCE);
-  const trafienia = lista.length === 0 ? null : skanuj(await zbierzDane(zdarzenie.repository.full_name, numer, process.env.GITHUB_TOKEN), lista);
+  // Słowo próbne działa zawsze; pusty sekret to dalej ostrzeżenie, bo wtedy
+  // skaner nie chroni prawdziwej listy.
+  const pustySekret = czytajListe(process.env.STRATEGIA_WZORCE).length === 0;
+  const trafienia = skanuj(await zbierzDane(zdarzenie.repository.full_name, numer, process.env.GITHUB_TOKEN), listaSkanera(process.env.STRATEGIA_WZORCE));
   const tekst = raport(trafienia);
   console.log(tekst);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${tekst}\n`);
-  if (trafienia === null) console.log('::warning::Skaner strategii nieaktywny: brak listy w sekrecie STRATEGIA_WZORCE.');
+  if (pustySekret) console.log('::warning::Skaner strategii bez tajnej listy: sekret STRATEGIA_WZORCE jest pusty, sprawdzam tylko słowo próbne.');
   if (trafienia && trafienia.length > 0) process.exitCode = 1;
 }
 
