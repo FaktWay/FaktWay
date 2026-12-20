@@ -69,6 +69,8 @@ jobs:
         run: node --test scripts/security/check-codeql-results.test.mjs scripts/security/print-codeql-locations.test.mjs
       - name: Test Integralność testów (B5)
         run: node --test scripts/ci/integralnosc-testow.test.mjs
+      - name: Test Wpis księgowej AI (B2)
+        run: node --test scripts/ci/wpis-ksiegowej.test.mjs
       - name: Test agent guard rules
         run: node --test scripts/ci/agent-guard.test.mjs
       - name: Test Recenzja AI (bramka forka, zakres, werdykt)
