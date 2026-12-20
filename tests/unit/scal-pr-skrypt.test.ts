@@ -31,9 +31,11 @@ const NO_JQ = 'brak jq w bashu: atrapa gh stosuje wyrażenia --jq prawdziwym jq'
 if (!hasJq && !onCi) console.warn(`${NO_JQ}: testy skryptów scalania są pominięte.`);
 
 function itJq(name: string, fn: () => void) {
+  // eslint-disable-next-line vitest/expect-expect -- opakowanie testu: asercje są w fn
   it(name, (ctx) => {
     if (!hasJq) {
       if (onCi) throw new Error(`${NO_JQ}. Na CI to błąd obrazu runnera.`);
+      // eslint-disable-next-line vitest/no-disabled-tests -- pominięcie tylko poza CI; na CI brak jq rzuca błąd linię wyżej
       ctx.skip(NO_JQ);
     }
     fn();
