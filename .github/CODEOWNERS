@@ -2,15 +2,15 @@
 #
 # Dwa zastosowania:
 # 1. GitHub prosi wymienione osoby o recenzję PR, który zmienia te ścieżki.
-# 2. scripts/ci/agent-guard.mjs czyta TEN plik z gałęzi bazowej. PR agenta kodu
-#    (gałąź agent/* albo commity claude[bot]), który dotyka tych ścieżek,
-#    wymaga etykiety `zgoda:obszar-wrazliwy` nadanej przez osobę z tej listy.
-#    Od etapu 0 (B1, docs/budowa/etap-0.md) każdy PR, z każdej gałęzi, jest PR agenta.
+# 2. scripts/ci/agent-guard.mjs czyta TEN plik z gałęzi bazowej. Każdy PR
+#    (od etapu 0, B1 w docs/budowa/etap-0.md: z każdej gałęzi), który dotyka
+#    tych ścieżek, wymaga etykiety `zgoda:obszar-wrazliwy` nadanej przez osobę
+#    z tej listy.
 #    Zgoda wygasa przy każdym nowym pushu.
 #
 # Recenzja właściciela NIE jest wymagana w rulesecie: w zespole dwuosobowym
 # autor nie może zatwierdzić własnego PR, więc blokowałoby to zwykłą pracę.
-# Twardą bramką jest agent-guard, który dotyczy wyłącznie PR agenta.
+# Twardą bramką jest agent-guard, który dotyczy każdego PR.
 
 # Konfiguracja repo, CI i instrukcje dla agentów — agent nie zmienia własnych reguł
 /.github/                    @ezior8888-cpu
