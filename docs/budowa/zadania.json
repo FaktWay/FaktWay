@@ -1,4 +1,119 @@
 {
   "wersja": 1,
-  "zadania": []
+  "zadania": [
+    {
+      "id": "Z-001",
+      "tytul": "Zaślepki VIES, białej listy MF i NBP dla nocnego zestawu E2E",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Naprawa po etapie 0. W nocnym pełnym zestawie E2E worker (np. lib/jobs/runners/process-ocr.ts, lib/jobs/runners/auto-categorize-inbox.ts, lib/jobs/handlers/package-c.ts) woła publiczne usługi przez lib/validation/vies-client.ts, lib/validation/whitelist-client.ts i lib/nbp/client.ts bez zaślepek (docs/runbooks/e2e-noc.md:33), więc awaria cudzej usługi daje czerwoną noc i plik STOP. Dodaj tryb zaślepek w tych trzech klientach, włączany zmienną środowiskową (np. USLUGI_ZEWNETRZNE=zaslepki): deterministyczne odpowiedzi dla zmyślonych NIP-ów i kursów, bez żadnego wywołania sieci. Tryb nie może się włączyć na produkcji: gdy zmienna jest ustawiona przy NODE_ENV=production bez znacznika środowiska testowego, klient rzuca błąd przy starcie. Ustawienie zmiennej w workflow nocy robi ustawiacz (ścieżka maszynerii), nie Ty. Zaktualizuj docs/runbooks/e2e-noc.md. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test jednostkowy dla każdego z trzech klientów: w trybie zaślepek nie ma żadnego wywołania fetch (mock fetch rzuca przy wywołaniu), a odpowiedź jest stała dla tego samego wejścia.",
+        "Test: zmienna zaślepek przy NODE_ENV=production bez znacznika środowiska testowego kończy się błędem, nie cichym przełączeniem.",
+        "Bez zmiennej zachowanie klientów jest bez zmian (istniejące testy klientów zielone bez zmian w nich).",
+        "docs/runbooks/e2e-noc.md opisuje zmienną i to, że ustawia ją workflow nocy.",
+        "Sprawdzenie: pnpm vitest run na nowych testach i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-002",
+      "tytul": "Koszt opisany regułą globalną zapisuje się (przeniesienie poprawki z #762)",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Naprawa zatrzymanego PR. PR #762 (gałąź claude/738u1-enum-kategoryzacji) poprawia błąd: koszt skategoryzowany regułą globalną nie zapisuje się, bo wartości brakuje w enum categorization_method. PR stoi od listopada, ma migrację 00205, a main ma już migracje do 00241. Zrób poprawkę od nowa na świeżym main: nowa migracja z kolejnym numerem (ALTER TYPE ... ADD VALUE IF NOT EXISTS), lib/categorization/methods.ts i rule-engine.ts, formularz components/expenses/expense-edit-form.tsx, typy types/database.ts. Weź testy z #762 (tests/rls-kategoryzacja-reguly-globalne.test.ts, tests/unit/kategoryzacja-enum-bazy.test.ts, tests/unit/wydatek-regula-globalna-formularz.test.tsx) i najpierw pokaż je czerwone na main. Bez pliku docs/koordynacja/CLAUDE-DO-CODEXA.md. Gdy straż wymaga wpisu w filtr/mapa-ryzyka.json, dopisz nowe pliki do obszaru (to wolno bez zgody). W opisie PR napisz, że zastępuje #762; zamknięcie #762 robi ustawiacz. Reguły kategoryzacji są potrzebne pod przycisk „Zawsze tak?” (Z-006, Z-007). Potrzebna karta reguły: nie (to błąd zapisu, nie reguła księgowa).",
+      "kryteria": [
+        "Trzy testy z #762 czerwone na main przed zmianą (zapis w postępie) i zielone po zmianie.",
+        "Nowa migracja ma numer większy niż ostatni na main i jest idempotentna (drugie uruchomienie nie zmienia nic).",
+        "Test RLS: reguła globalna nie odsłania kosztów innej firmy.",
+        "Sprawdzenie: pnpm vitest run na trzech testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-003",
+      "tytul": "Biuro w najprostszej postaci: tabele, RLS, flaga",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Dziś nie ma biura jako bytu: księgowa jest członkiem (memberships.role = 'accountant') każdej firmy osobno, a jedyne logo to tenants.logo_storage_key firmy. Dodaj migracją: tabelę biura (id, nazwa, logo_storage_key, demo boolean default false, created_at), biuro_pracownicy (biuro_id, user_id, rola 'wlasciciel'|'pracownik') i biuro_klienci (biuro_id, tenant_id unikalny, rodzaj 'dzialalnosc'|'spolka'). RLS na wszystkich trzech: pracownik biura czyta swoje biuro, jego pracowników i listę klientów; członek firmy klienta czyta tylko nazwę i logo biura swojej firmy; nikt spoza biura nic. Zapis tylko przez funkcje SECURITY DEFINER z kontrolą roli (wzór: 00103_org_role_guards.sql). Członkostwo w biurze NIE daje dostępu do danych firm: dostęp do firm zostaje przez memberships, jak dziś. Flaga globalna biuroEnabled (types.ts, GLOBAL_FLAGS, wiersz z false w migracji, wzór 00216). Typy w types/database.ts. Bez ekranów. Zadanie ma najwyżej około 300 linii; gdy wychodzi więcej, w postępie zaproponuj podział. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test RLS: pracownik biura A nie widzi biura B, jego pracowników ani klientów.",
+        "Test RLS: członek firmy klienta widzi nazwę i logo swojego biura, ale nie listę innych klientów biura.",
+        "Test RLS: członkostwo w biurze bez membership w firmie nie daje odczytu faktur ani kosztów tej firmy.",
+        "Test: zapis do tabel biura poza funkcjami z kontrolą roli jest odrzucony.",
+        "Flaga biuroEnabled istnieje i domyślnie jest wyłączona (test odczytu flagi).",
+        "Sprawdzenie: pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-004",
+      "tytul": "Nazwa i logo biura w aplikacji klienta",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-003"],
+      "opis": "Gdy flaga biuroEnabled jest włączona, a firma klienta jest w biuro_klienci, aplikacja klienta w przeglądarce telefonu (app/(dashboard)) pokazuje w nagłówku nazwę i logo biura obok nazwy firmy, a powiadomienia w aplikacji i push mają nadawcę „Biuro <nazwa>”. Gdy flaga jest wyłączona albo firma nie ma biura, wszystko wygląda jak dziś. Logo czytaj z pamięci plików tym samym sposobem co tenants.logo_storage_key (00203_tenant_logo.sql); brak logo to sama nazwa, bez pustego obrazka. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test komponentu: z biurem i włączoną flagą nagłówek pokazuje nazwę i logo biura; bez biura albo z wyłączoną flagą nagłówek jest taki jak dziś.",
+        "Test: tytuł powiadomienia dla firmy z biurem zaczyna się od „Biuro <nazwa>”; dla firmy bez biura jest bez zmian.",
+        "Test: brak logo nie renderuje elementu obrazka.",
+        "Zestaw dymny E2E zielony bez zmian w nim.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-005",
+      "tytul": "Dane demo, część 1: biuro demo z 60 firmami i polecenie resetu",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-003"],
+      "opis": "Skrypt scripts/demo/biuro-demo.ts tworzy na bazie testowej biuro z demo = true, nazwą „Biuro Demo”, jednym kontem pracownika biura i 60 firmami klientów: 25 działalności na ryczałcie, 20 działalności na KPiR (12 skala, 8 liniowy) i 15 spółek (biuro_klienci.rodzaj = 'spolka'). Pracownik biura dostaje membership 'accountant' w każdej firmie, więc firmy widać w „Moi klienci”. Dane zmyślone i deterministyczne (stałe ziarno): te same NIP-y z poprawną sumą kontrolną spoza zakresu prawdziwych firm, te same nazwy przy każdym uruchomieniu. Opcja --reset usuwa tylko dane biura z demo = true i jego firm, nic poza nimi. Opcje --nazwa i --logo zmieniają nazwę i logo biura demo. Skrypt odmawia pracy, gdy adres bazy wskazuje produkcję (lista adresów produkcji z istniejącej konfiguracji, nie z nowej). Bez dokumentów, kosztów i operacji: to część 2 w następnym tygodniu. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test na sztucznej bazie (lib/demo/fake-postgrest.ts albo baza testowa z vitest.rls.config.ts): po uruchomieniu jest 1 biuro demo, 60 firm, podział 25/12/8/15 i 60 membership pracownika.",
+        "Test: drugie uruchomienie nie tworzy duplikatów (idempotencja).",
+        "Test: --reset usuwa dane biura demo, a firma spoza biura demo zostaje nietknięta.",
+        "Test: adres bazy produkcji kończy skrypt błędem przed pierwszym zapisem.",
+        "Krótka instrukcja uruchomienia w docs/runbooks/biuro-demo.md.",
+        "Sprawdzenie: pnpm vitest run na nowych testach i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-006",
+      "tytul": "Odbiór silnika FLO dla kart expense.review, expense.rule i expense.missing",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-002"],
+      "opis": "Odbiór starego kodu przed budową. Karty pytań do klienta wracają na ekran w Z-007, a od 19 października 2026 (commit b12f09d2) żaden ekran ich nie pokazuje. Tylko dla trzech rodzajów z types/flo.ts: expense.review (lib/flo/functions/expense-review.ts), expense.rule (expense-rules.ts, przycisk „Tak, zawsze tak księguj”) i expense.missing (expense-missing-producer.ts). Napisz testy charakteryzujące na prawdziwej ścieżce: producent tworzy kartę przez lib/flo/proposals.ts (createProposal), listOpen ją zwraca, decyzja zapisuje się w flo_decisions i zamyka kartę, druga decyzja na tej samej karcie jest odrzucona, karta jednej firmy jest niewidoczna dla drugiej (test RLS na flo_proposals i flo_decisions). Sprawdź, jak bramkują je killFloAgent, BLOCKED w lib/flo/flags.ts, flo_kind_flags i lib/flo/rollout.ts, i opisz to w postępie. Błąd znaleziony przy odbiorze: test czerwony i poprawka w tym zadaniu tylko wtedy, gdy mieści się w około 300 liniach; inaczej opis w postępie dla planisty. Bez zmian w ekranach. Potrzebna karta reguły: nie w tym zadaniu (skutki odpowiedzi w księgach nie wchodzą do etapu 1).",
+      "kryteria": [
+        "Dla każdego z trzech rodzajów test: utworzenie, odczyt na liście otwartych, decyzja, zamknięcie, odrzucenie drugiej decyzji.",
+        "Test RLS: karta i decyzja firmy A są niewidoczne dla członka firmy B.",
+        "Test: wyłączenie rodzaju w flo_kind_flags albo killFloAgent zatrzymuje tworzenie karty.",
+        "Postęp opisuje bramki tych rodzajów i listę znalezionych błędów (albo „brak”).",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-007",
+      "tytul": "Pytania do klienta w aplikacji: lista kart i odpowiedź",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-006"],
+      "opis": "Pierwszy plaster pytań w telefonie. Za nową flagą globalną pytaniaKlientaEnabled (domyślnie wyłączona) aplikacja klienta w przeglądarce telefonu pokazuje na pulpicie (app/(dashboard)/dashboard/page.tsx) kafelek „N pytań od biura” i ekran /pytania z otwartymi kartami expense.review, expense.rule i expense.missing. Klient odpowiada jednym dotknięciem; odpowiedź idzie przez istniejące akcje w app/actions/flo.ts i zamyka kartę. Użyj istniejących komponentów z components/flo/ (proposal-card.tsx, variants/), jeśli działają po odbiorze z Z-006; martwych modułów nie ożywiaj w całości, weź tylko to, czego wymaga ten ekran. Bez pytań o przelew (następny tydzień). Odpowiedź w tym zadaniu nie zmienia kwot w księgach ani w module ksiegowosc. Potrzebna karta reguły: tak, w repo księgowej AI (paliwo „do którego auta”, granice „Zawsze tak?”); do jej zatwierdzenia odpowiedź jest tylko zapisaną informacją.",
+      "kryteria": [
+        "Test komponentu: kafelek pokazuje liczbę otwartych kart trzech rodzajów i znika, gdy nie ma żadnej.",
+        "Test: odpowiedź z ekranu /pytania zapisuje decyzję i zamyka kartę (ta sama ścieżka co w testach Z-006).",
+        "Test: z wyłączoną flagą kafelka nie ma, a ekran /pytania zwraca notFound.",
+        "Test: odpowiedź nie zmienia wyniku tenMiesiac() dla tej firmy.",
+        "Scenariusz E2E (nie w zestawie dymnym): karta zasiana przez e2e/helpers/flo-seed.ts, odpowiedź w widoku telefonu, karta znika.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck, pnpm build i nowy scenariusz Playwright zielone."
+      ]
+    },
+    {
+      "id": "Z-008",
+      "tytul": "Odbiór listy „Moi klienci” i wyszukiwanie",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Odbiór starego kodu pod ekran „Dziś” i tablicę miesiąca (następny tydzień). Lista: app/(dashboard)/moi-klienci/page.tsx, lib/dashboard/moi-klienci.ts, RPC my_organizations_summary (00185_my_organizations_summary.sql, SECURITY DEFINER). Najpierw testy charakteryzujące: RPC zwraca tylko firmy, w których użytkownik ma aktywne membership (test RLS z użytkownikiem bez dostępu i z membership nieaktywnym), liczby na karcie (koszty do opisania, zaległe, najbliższy termin tylko z włączonym modułem ksiegowosc, stan KSeF) zgadzają się z danymi, próg MIN_FIRM_Z_ROLA_KSIEGOWEJ = 2 działa. Potem wyszukiwanie po nazwie i NIP po stronie klienta (bez zmiany RPC), działające dla 60 firm. Bez statusów miesiąca. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test RLS: RPC nie zwraca firmy bez membership ani z membership nieaktywnym.",
+        "Test: liczby na karcie firmy zgadzają się z danymi testowymi; termin podatkowy jest tylko przy włączonym module ksiegowosc.",
+        "Test: link „Moi klienci” pojawia się od 2 firm z rolą accountant.",
+        "Test komponentu: wyszukiwanie po fragmencie nazwy i po NIP (z kreskami i bez) zawęża listę; pusty wynik ma komunikat.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    }
+  ]
 }
