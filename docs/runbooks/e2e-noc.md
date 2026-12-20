@@ -1,0 +1,45 @@
+# Pełny zestaw E2E w nocy
+
+> Etap 0, zadanie C1 (`docs/budowa/etap-0.md`). Bez serwera prób: pełny zestaw
+> w przeglądarce biegnie co noc w GitHub Actions. Powiązane:
+> [`stop-srodowiska-prob.md`](stop-srodowiska-prob.md) (C3).
+
+## Co biegnie i kiedy
+
+Workflow „E2E: pełny zestaw (noc)” (`.github/workflows/e2e-noc.yml`) co noc
+o 00:17 UTC (01:17 zimą, 02:17 latem w Warszawie), na `main`:
+
+1. świeży lokalny Supabase na maszynie GitHuba i migracje z repo,
+2. build produkcyjny aplikacji i `next start`,
+3. worker pg-boss (`pnpm worker:dev`, ten sam CMD co na produkcji) na tej
+   samej bazie, bez cronów,
+4. cały projekt `chromium` Playwrighta (z `setup`), bez ponowień.
+
+Skrypt to ten sam `scripts/ci/e2e-dymny.sh` co zestaw dymny na PR, tylko
+z `E2E_ZESTAW=pelny`. Konta i firmy zakładają same testy, z adresami
+`@ksef-saas.test` i zmyślonym NIP-em (`fictionalNip`). Bez sekretów
+repozytorium, bez produkcji. KSeF, poczta, GUS i AI są atrapami (`E2E_MOCK_*`).
+
+Workflow biegnie też na PR, który zmienia sam workflow albo jego skrypty.
+
+## Gdzie wynik
+
+Przebieg w zakładce Actions, workflow „E2E: pełny zestaw (noc)”. Artefakt
+`e2e-noc` (14 dni):
+
+- `wyniki.json`: pełny raport JSON Playwrighta,
+- `e2e-noc-wynik.json`: `{status, failed, total, sha, run_url}`, a przy
+  czerwonym bez listy testów także `powod`. `status` to `zielony` albo
+  `czerwony`; czerwony jest też wtedy, gdy testy w ogóle nie ruszyły.
+
+Przy czerwonym log joba ma końcówki logów aplikacji i workera. Zapis `STOP`
+i wpis w raporcie dnia dochodzą w osobnych PR.
+
+## Ręcznie
+
+```
+gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref main
+```
+
+Albo w Actions przycisk „Run workflow”. Lokalnie (Mac 16 GB) zestawu nie
+puszczamy: Supabase, build i Playwright naraz to za dużo pamięci.

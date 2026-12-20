@@ -8,7 +8,7 @@ import {
   type SeededUser,
   type SeedOptions,
 } from './helpers/db-seed';
-import { uniqueEmail, TEST_NIP_SELLER } from './helpers/test-data';
+import { fictionalNip, uniqueEmail, TEST_NIP_SELLER } from './helpers/test-data';
 
 type Fixtures = {
   /**
@@ -36,16 +36,13 @@ type Fixtures = {
   noOrgContext: BrowserContext;
 };
 
-function randomNip(): string {
-  return String(Math.floor(1_000_000_000 + Math.random() * 8_999_999_999));
-}
-
 export const test = base.extend<Fixtures>({
   seededUser: async ({}, use, testInfo) => {
     const email = uniqueEmail('e2e');
     const opts: SeedOptions = {
       email,
-      nip: testInfo.project.name === 'setup' ? TEST_NIP_SELLER : randomNip(),
+      // Losowe 10 cyfr bywały prawdziwym NIP-em; `fictionalNip` nigdy nim nie jest.
+      nip: testInfo.project.name === 'setup' ? TEST_NIP_SELLER : fictionalNip(),
     };
     const user = await seedUserWithOrg(opts);
     await use(user);

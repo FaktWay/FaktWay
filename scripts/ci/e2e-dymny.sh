@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Etap 0, B8: zestaw dymny Playwright (`@dymny`) na każdym PR.
+# Etap 0, C1: ten sam skrypt z `E2E_ZESTAW=pelny` puszcza co noc cały projekt
+# `chromium` (workflow `e2e-noc.yml`), a obok aplikacji także worker pg-boss.
+# Bez zmiennej (job „E2E: zestaw dymny”) działa jak dotąd: tylko `@dymny`.
 #
 # Lokalny Supabase na maszynie GitHuba (jak job RLS, `scripts/ci/rls-local.sh`),
 # migracje z repo, build produkcyjny aplikacji wskazujący na ten Supabase,
@@ -11,10 +14,21 @@
 # więc schemat pg-boss musi powstać PRZED migracjami.
 set -euo pipefail
 
+ZESTAW="${E2E_ZESTAW:-dymny}"
+case "${ZESTAW}" in
+  dymny | pelny) ;;
+  *) echo "::error::E2E_ZESTAW to dymny albo pelny, nie '${ZESTAW}'"; exit 2 ;;
+esac
+if [ "${ZESTAW}" = "pelny" ]; then
+  : "${E2E_WYNIKI_JSON:?E2E_WYNIKI_JSON: bezwzględna ścieżka pliku z wynikami JSON}"
+fi
+
 PORT=3100
 BASE_URL="http://localhost:${PORT}"
 LOG_DIR="${RUNNER_TEMP:-/tmp}"
-SERVER_LOG="${LOG_DIR}/e2e-dymny-serwer.log"
+SERVER_LOG="${LOG_DIR}/e2e-${ZESTAW}-serwer.log"
+WORKER_LOG="${LOG_DIR}/e2e-${ZESTAW}-worker.log"
+WORKER_PORT=8181
 
 # Przywraca migracje także po nieudanym `supabase start`: wtedy obok kopii
 # stoi pusty katalog zastępczy i `mv` wsadziłby kopię do jego środka.
@@ -72,7 +86,13 @@ pnpm build
 # Własna grupa procesów (`setsid`): sprzątanie zatrzymuje `pnpm` razem z `next`.
 setsid pnpm start --port "${PORT}" >"${SERVER_LOG}" 2>&1 &
 SERVER_PID=$!
-trap 'kill -- "-${SERVER_PID}" 2>/dev/null || true; cleanup' EXIT
+WORKER_PID=""
+zatrzymaj() {
+  if [ -n "${WORKER_PID}" ]; then kill -- "-${WORKER_PID}" 2>/dev/null || true; fi
+  kill -- "-${SERVER_PID}" 2>/dev/null || true
+  cleanup
+}
+trap zatrzymaj EXIT
 
 for _ in $(seq 1 60); do
   if curl -fsS -o /dev/null "${BASE_URL}/login"; then break; fi
@@ -83,15 +103,46 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null "${BASE_URL}/login" || { echo "::error::/login nie odpowiada"; tail -n 100 "${SERVER_LOG}"; exit 1; }
 
+if [ "${ZESTAW}" = "pelny" ]; then
+  # Worker jak drugi kontener na produkcji (ten sam CMD, NODE_ENV=production)
+  # na tej samej lokalnej bazie. Bez cronów: harmonogram (kopie, skrzynka KSeF,
+  # retencja) mieszałby w danych testów; joby zlecone przez aplikację bierze.
+  NODE_ENV=production WORKER_HEALTH_PORT="${WORKER_PORT}" WORKER_DISABLE_SCHEDULES=true \
+    setsid pnpm worker:dev >"${WORKER_LOG}" 2>&1 &
+  WORKER_PID=$!
+  for _ in $(seq 1 60); do
+    if curl -fsS -o /dev/null "http://127.0.0.1:${WORKER_PORT}/health"; then break; fi
+    if ! kill -0 "${WORKER_PID}" 2>/dev/null; then
+      echo "::error::Worker pg-boss nie wstał"; tail -n 100 "${WORKER_LOG}"; exit 1
+    fi
+    sleep 2
+  done
+  curl -fsS "http://127.0.0.1:${WORKER_PORT}/health" || { echo "::error::Worker nie odpowiada na /health"; tail -n 100 "${WORKER_LOG}"; exit 1; }
+  echo
+fi
+
 # Bez ponowień: test, który przechodzi dopiero za drugim razem, ma być
 # czerwony, a nie po cichu zielony.
 status=0
-E2E_SKIP_WEBSERVER=1 E2E_BASE_URL="${BASE_URL}" \
-  pnpm exec playwright test --project=chromium --grep @dymny --retries=0 --reporter=list || status=$?
+if [ "${ZESTAW}" = "pelny" ]; then
+  # Cały projekt `chromium` (z zależnością `setup`), bez filtra tagów. Wynik
+  # JSON czyta potem `scripts/ci/e2e-noc-wynik.mjs`.
+  mkdir -p "$(dirname "${E2E_WYNIKI_JSON}")"
+  E2E_SKIP_WEBSERVER=1 E2E_BASE_URL="${BASE_URL}" PLAYWRIGHT_JSON_OUTPUT_FILE="${E2E_WYNIKI_JSON}" \
+    pnpm exec playwright test --project=chromium --retries=0 --reporter=list,json || status=$?
+else
+  E2E_SKIP_WEBSERVER=1 E2E_BASE_URL="${BASE_URL}" \
+    pnpm exec playwright test --project=chromium --grep @dymny --retries=0 --reporter=list || status=$?
+fi
 
 if [ "${status}" -ne 0 ]; then
   echo "::group::Log serwera aplikacji (ostatnie 200 linii)"
   tail -n 200 "${SERVER_LOG}"
   echo "::endgroup::"
+  if [ -n "${WORKER_PID}" ]; then
+    echo "::group::Log workera pg-boss (ostatnie 200 linii)"
+    tail -n 200 "${WORKER_LOG}"
+    echo "::endgroup::"
+  fi
 fi
 exit "${status}"

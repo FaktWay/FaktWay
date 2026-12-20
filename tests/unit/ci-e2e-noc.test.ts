@@ -1,0 +1,116 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { podsumuj } from '../../scripts/ci/e2e-noc-wynik.mjs';
+
+/**
+ * Etap 0, C1: pełny zestaw Playwright co noc w GitHub Actions, na świeżej
+ * lokalnej bazie, z aplikacją i workerem. Workflow nie może po cichu stracić
+ * harmonogramu, zacząć używać sekretów ani ponawiać testów, a zestaw dymny na
+ * PR ma dalej biec tylko ze scenariuszami `@dymny`.
+ */
+const root = process.cwd();
+const workflow = readFileSync(join(root, '.github/workflows/e2e-noc.yml'), 'utf8').replace(/\r\n/g, '\n');
+const script = readFileSync(join(root, 'scripts/ci/e2e-dymny.sh'), 'utf8');
+const fixtures = readFileSync(join(root, 'e2e/fixtures.ts'), 'utf8');
+
+/** Gałąź skryptu dla danego zestawu: od `if` pełnego do `else`, potem do `fi`. */
+function wywolaniePlaywrighta(): { pelny: string; dymny: string } {
+  const start = script.lastIndexOf('if [ "${ZESTAW}" = "pelny" ]; then', script.indexOf('playwright test'));
+  const elseAt = script.indexOf('\nelse\n', start);
+  const fiAt = script.indexOf('\nfi\n', elseAt);
+  return { pelny: script.slice(start, elseAt), dymny: script.slice(elseAt, fiAt) };
+}
+
+describe('CI: pełny zestaw E2E w nocy', () => {
+  it('workflow biegnie co noc, ręcznie i na PR zmieniającym sam zestaw', () => {
+    expect(workflow).toMatch(/^name: 'E2E: pełny zestaw \(noc\)'\n/m);
+    expect(workflow).toMatch(/^ {2}schedule:\n {4}# .*\n(?: {4}# .*\n)* {4}- cron: '17 0 \* \* \*'\n/m);
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:\n/m);
+    expect(workflow).toMatch(/^ {2}pull_request:\n {4}paths:\n/m);
+    expect(workflow).toContain('- scripts/ci/e2e-dymny.sh');
+  });
+
+  it('bez sekretów i bez produkcji, tylko odczyt repozytorium', () => {
+    expect(workflow).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
+    expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
+    expect(workflow).not.toMatch(/write/);
+    expect(script).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl/);
+    // Każda akcja przypięta do SHA.
+    for (const uses of workflow.match(/uses: \S+/g) ?? []) expect(uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it('krok uruchamia skrypt dymny w trybie pełnym, a podsumowanie i artefakt powstają zawsze', () => {
+    expect(workflow).toContain('run: scripts/ci/e2e-dymny.sh');
+    expect(workflow).toContain('E2E_ZESTAW: pelny');
+    expect(workflow).toContain('node scripts/ci/e2e-noc-wynik.mjs');
+    expect(workflow.match(/if: always\(\)/g)).toHaveLength(2);
+    expect(workflow).toContain('retention-days: 14');
+    expect(workflow).not.toContain('continue-on-error');
+  });
+
+  it('skrypt: pełny zestaw to cały chromium bez ponowień i bez filtra tagów, z wynikiem JSON', () => {
+    const { pelny, dymny } = wywolaniePlaywrighta();
+    expect(pelny).toContain('playwright test --project=chromium --retries=0 --reporter=list,json');
+    expect(pelny).not.toContain('--grep');
+    expect(pelny).toContain('PLAYWRIGHT_JSON_OUTPUT_FILE="${E2E_WYNIKI_JSON}"');
+    // Zestaw dymny na PR bez zmian: tylko @dymny.
+    expect(dymny).toContain('playwright test --project=chromium --grep @dymny --retries=0 --reporter=list');
+    expect(script).toContain('ZESTAW="${E2E_ZESTAW:-dymny}"');
+  });
+
+  it('skrypt: w trybie pełnym startuje worker pg-boss, czeka na /health i sprząta go jak serwer', () => {
+    expect(script).toMatch(/setsid pnpm worker:dev >"\$\{WORKER_LOG\}" 2>&1 &/);
+    expect(script).toContain('WORKER_DISABLE_SCHEDULES=true');
+    expect(script).toContain('http://127.0.0.1:${WORKER_PORT}/health');
+    expect(script).toContain('kill -- "-${WORKER_PID}"');
+    // Worker po serwerze aplikacji, testy po workerze.
+    expect(script.indexOf('pnpm worker:dev')).toBeGreaterThan(script.indexOf('pnpm start --port'));
+    expect(script.indexOf('pnpm worker:dev')).toBeLessThan(script.indexOf('playwright test'));
+  });
+
+  it('dane testowe: firmy z fixtures dostają zmyślony NIP, nie losowe 10 cyfr', () => {
+    expect(fixtures).toContain('fictionalNip()');
+    expect(fixtures).not.toContain('Math.random');
+  });
+});
+
+describe('e2e-noc-wynik: podsumowanie', () => {
+  const raport = (statusy: string[], errors: unknown[] = []) => ({
+    errors,
+    suites: [
+      {
+        title: 'tests/01-auth.spec.ts',
+        specs: [],
+        suites: [
+          {
+            title: 'Logowanie',
+            specs: statusy.map((status, i) => ({ title: `test ${i}`, tests: [{ projectName: 'chromium', status }] })),
+          },
+        ],
+      },
+    ],
+  });
+
+  it('zielony tylko przy udanym kroku, testach i braku porażek', () => {
+    expect(podsumuj(raport(['expected', 'skipped']), 'success')).toEqual({ status: 'zielony', failed: [], total: 2 });
+  });
+
+  it('czerwony z tytułami testów, które padły', () => {
+    const wynik = podsumuj(raport(['expected', 'unexpected', 'flaky']), 'failure');
+    expect(wynik.status).toBe('czerwony');
+    expect(wynik.total).toBe(3);
+    expect(wynik.failed).toEqual([
+      '[chromium] tests/01-auth.spec.ts › Logowanie › test 1',
+      '[chromium] tests/01-auth.spec.ts › Logowanie › test 2',
+    ]);
+  });
+
+  it('czerwony bez wyników, bez testów, z błędem poza testami albo przy nieudanym kroku', () => {
+    expect(podsumuj(null, 'failure')).toMatchObject({ status: 'czerwony', total: 0 });
+    expect(podsumuj(raport([]), 'success')).toMatchObject({ status: 'czerwony', powod: expect.any(String) });
+    expect(podsumuj(raport(['expected'], [{ message: 'x' }]), 'success')).toMatchObject({ status: 'czerwony' });
+    expect(podsumuj(raport(['expected']), 'cancelled')).toMatchObject({ status: 'czerwony' });
+  });
+});
