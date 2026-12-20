@@ -41,8 +41,8 @@ test.describe('Faktura — krytyczna ścieżka (szkic → PDF)', () => {
     await page.locator('input[name="lines.0.unitPriceNet"]').fill('100');
 
     // Domyślna płatność to przelew, a przy przelewie formularz wymaga rachunku
-    // (`lib/schemas/invoice-form.ts`). Zmyślony numer z poprawną sumą IBAN.
-    await page.locator('#bank-account').fill('54111111110000000000000001');
+    // (`lib/schemas/invoice-form.ts`). Zmyślony NRB (26 cyfr) z poprawną sumą IBAN.
+    await page.locator('#bank-account').fill('35111111110000000000000001');
 
     // ── Zapis szkicu → redirect na szczegół ──
     await page.getByRole('button', { name: 'Zapisz szkic' }).click();
