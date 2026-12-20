@@ -168,13 +168,13 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A4 | zrobione | #1099 | |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | zrobione | #1102 | Agent guard i Test-first bez wyjątku dla „PR ludzi”; do B2 każdy PR w obszarze z `CODEOWNERS` czeka na `zgoda:obszar-wrazliwy` od właściciela |
-| B2 | do zrobienia | | |
-| B3 | do zrobienia | | |
-| B4 | do zrobienia | | |
-| B5 | do zrobienia | | |
-| B6 | do zrobienia | | |
-| B7 | do zrobienia | | |
-| B8 | do zrobienia | | |
+| B2 | czeka na właściciela | #1106, #1107, #1109, #1111 | bez testu nie zwalnia (#1106); straż bez wyjątków, zgody filtra tylko z `ustawienia/*`, wiedzy tylko z `wzorce/*` (#1107); obszar wrażliwy przez Recenzję AI 2 (szkic #1109, po rulesecie); `scal-pr.sh` bez `--zgoda` (#1111). Zostaje: manifest księgowej AI z `FaktWay/ksiegowa` dla `wzorce/*`, zgoda filtra przez werdykty po B6 |
+| B3 | czeka na właściciela | #1104 | scalone 20.12; pierwsze prawdziwe przebiegi Recenzji AI 1 i 2 zielone na #1106 i #1107; zostaje dopisanie obu do wymaganych w rulesecie |
+| B4 | czeka na właściciela | #1113 | automat co 10 minut, ostatni przebieg każdej kontroli i jej pochodzenie, bez maszynerii; zostaje sekret `AUTOMAT_SCALANIA_TOKEN` |
+| B5 | czeka na właściciela | #1108, #1112, #1114 | eslint dla testów (#1108), integralność testów (#1112), Stryker przyrostowo z zapadką (#1114) |
+| B6 | do zrobienia | | po scaleniu bramek z B2, B4, B5, B7 |
+| B7 | czeka na właściciela | #1110 | skaner gotowy; zostaje sekret `STRATEGIA_WZORCE` i ruleset |
+| B8 | do zrobienia | | `/flo` od 30.08 przekierowuje na `/dashboard`, a `e2e/tests/flo-{a11y,basic,critical}.spec.ts` dalej szukają tam wątku |
 | C1 | do zrobienia | | |
 | C2 | do zrobienia | | |
 | C3 | do zrobienia | | |
