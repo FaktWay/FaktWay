@@ -81,4 +81,4 @@
 /lib/alerts/                 @ezior8888-cpu
 
 # Agent FLO (wyłączniki, budżet, narzędzia)
-/lib/flo/                    @ezior8888-cpu @masloigor
+/lib/flo/                    @ezior8888-cpu
