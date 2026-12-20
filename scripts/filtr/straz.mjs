@@ -11,9 +11,13 @@
 //   2. plik z sygnałem poza mapą zatrzymuje PR;
 //   3. zmiany chronione wymagają etykiety: maszyneria filtra i osłabienie mapy
 //      (zgoda:zmiana-filtra), wiedza prawna (zgoda:wiedza-prawna i źródło
-//      w karcie), wyjątek (zgoda:wyjatek-filtra i powód w karcie);
+//      w karcie); nowy komentarz filtr-wyjatek i kod R1 bez testu zatrzymują
+//      PR bez wyjścia przez etykietę (punkt 4);
 //   4. etykieta liczy się tylko od osoby z filtr/zgody.json (z `main`) i tylko
-//      nadana po ostatnim pushu; każdy push zdejmuje etykiety zgody;
+//      nadana po ostatnim pushu; każdy push zdejmuje etykiety zgody. Od B2
+//      etapu 0 (docs/budowa/etap-0.md): zgoda:zmiana-filtra tylko na gałęzi
+//      ustawienia/*, zgoda:wiedza-prawna tylko na wzorce/*, a
+//      zgoda:wyjatek-filtra nie liczy się nigdy (PR czeka);
 //   5. PR R1 i R2 ma wypełnioną kartę zmiany prawnej; R1 wskazuje przepisy
 //      z rejestru i pliki testów, a zmiana kodu R1 ma nowy albo zmieniony test.
 //
@@ -49,6 +53,14 @@ export const ZGODA_WYJATKU = 'zgoda:wyjatek-filtra';
 export const ETYKIETY_ZGODY = [ZGODA_FILTRA, ZGODA_WIEDZY, ZGODA_WYJATKU];
 export const SCIEZKA_ZGOD = 'filtr/zgody.json';
 export const SCIEZKA_ZAPADKI = 'filtr/zapadka.json';
+
+/** B2 etapu 0: gałąź, na której zgoda w ogóle może się liczyć. */
+export const GALAZ_ZGODY = { [ZGODA_FILTRA]: 'ustawienia/', [ZGODA_WIEDZY]: 'wzorce/' };
+
+/** Nazwa gałęzi PR tylko wtedy, gdy gałąź jest z tego repo (fork nazwie się dowolnie). */
+export function galazPR(pr, repo) {
+  return pr?.head?.repo?.full_name === repo ? pr?.head?.ref : undefined;
+}
 
 /** Maszyneria filtra: zmiana wymaga zgoda:zmiana-filtra (plan B5.4, tabela zmian chronionych). */
 export const MASZYNERIA = [
@@ -179,9 +191,15 @@ export function plikiTestowWPolu(wartosc) {
  * Etykieta zgody jest ważna, gdy jest na PR, ostatnio nadała ją osoba z listy
  * zgód i stało się to po ostatnim pushu.
  * @param {string} nazwa
- * @param {{ obecne: string[], zdarzenia: {event: string, label?: {name: string}, actor?: {login: string}, created_at?: string}[], osoby: string[], ostatniPush?: string }} kontekst
+ * @param {{ obecne: string[], zdarzenia: {event: string, label?: {name: string}, actor?: {login: string}, created_at?: string}[], osoby: string[], ostatniPush?: string, galaz?: string }} kontekst
  */
-export function etykietaWazna(nazwa, { obecne, zdarzenia, osoby, ostatniPush }) {
+export function etykietaWazna(nazwa, { obecne, zdarzenia, osoby, ostatniPush, galaz }) {
+  if (nazwa === ZGODA_WYJATKU) return { wazna: false, powod: 'od B2 etapu 0 wyjątków od filtra nie ma' };
+  const prefiks = GALAZ_ZGODY[nazwa];
+  // Bez nazwy gałęzi (stare dane) zgoda się nie liczy: fail-closed.
+  if (prefiks && !(typeof galaz === 'string' && galaz.startsWith(prefiks) && galaz.length > prefiks.length)) {
+    return { wazna: false, powod: `ta zgoda liczy się tylko na gałęzi ${prefiks}*, a PR jest z ${galaz || 'nieznanej gałęzi'}` };
+  }
   if (!obecne.includes(nazwa)) return { wazna: false, powod: 'brak etykiety' };
   let ostatnie = null;
   for (const zdarzenie of zdarzenia ?? []) {
@@ -263,7 +281,7 @@ const pasuje = (wzorce, plik) => wzorce.some((wzorzec) => pasujeDoWzorca(wzorzec
  *   pliki: { plik: string, status: string, poprzedni?: string, patch?: string, tresc?: string }[],
  *   mapaMain: object | null, mapaPR: object | null, mapaBazyPR?: object | null,
  *   zapadkaMain?: object | null, zapadkaPR?: object | null, zapadkaBazyPR?: object | null,
- *   opis: string, etykiety: string[], zdarzenia: object[], osoby: string[], ostatniPush?: string,
+ *   opis: string, etykiety: string[], zdarzenia: object[], osoby: string[], ostatniPush?: string, galaz?: string,
  *   plikiRepo: string[], przepisy: Set<string>, obszaryPrzepisow?: Set<string>,
  * }} dane
  */
@@ -403,7 +421,7 @@ export function ocenPR(dane) {
   }
 
   // 4. Ważność etykiet.
-  const kontekst = { obecne: dane.etykiety, zdarzenia: dane.zdarzenia, osoby: dane.osoby, ostatniPush: dane.ostatniPush };
+  const kontekst = { obecne: dane.etykiety, zdarzenia: dane.zdarzenia, osoby: dane.osoby, ostatniPush: dane.ostatniPush, galaz: dane.galaz };
   for (const [etykieta, powody] of wymaganeZgody) {
     const wynik = etykietaWazna(etykieta, kontekst);
     if (!wynik.wazna) {
@@ -412,11 +430,16 @@ export function ocenPR(dane) {
         pliki: powody,
         coZrobic:
           etykieta === ZGODA_WIEDZY
-            ? 'Wpisz źródło w karcie (pole „Źródło zmiany”) i poproś Bartosza o etykietę po ostatnim pushu.'
+            ? 'Zmiana wiedzy prawnej idzie tylko z gałęzi wzorce/*: wpisz źródło w karcie (pole „Źródło zmiany”) i poproś właściciela o etykietę po ostatnim pushu.'
             : etykieta === ZGODA_WYJATKU
-              ? 'Dodaj test w tests/ albo uzasadnij wyjątek w karcie (pole „Wyjątki od filtra”) i poproś Bartosza o etykietę.'
-              : 'Poproś Bartosza o etykietę po ostatnim pushu; agenci etykiet zgody nie nadają.',
-        wyjatek: `etykietę nadaje tylko ${dane.osoby.join(', ')} (filtr/zgody.json na main)`,
+              ? 'Dodaj test w tests/ albo usuń komentarz filtr-wyjatek. Wyjątków nie ma: PR czeka, a raport dnia go zgłasza.'
+              : 'Zmiana maszynerii idzie tylko z gałęzi ustawienia/*: poproś właściciela o etykietę po ostatnim pushu; agenci etykiet zgody nie nadają.',
+        wyjatek:
+          etykieta === ZGODA_WYJATKU
+            ? 'brak: wyjątków od filtra nie ma (B2 etapu 0)'
+            : wynik.powod.startsWith('ta zgoda liczy się')
+              ? `otwórz PR z gałęzi ${GALAZ_ZGODY[etykieta]}* w tym repo; etykietę nadaje tylko ${dane.osoby.join(', ')}`
+              : `etykietę nadaje tylko ${dane.osoby.join(', ')} (filtr/zgody.json na main)`,
       });
     }
   }
@@ -461,7 +484,7 @@ function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }) {
     blad('karta zmiany: zmiana wiedzy bez źródła', 'Wpisz źródło (Dz.U. z pozycją, ISAP, MF, ZUS albo podpis księgowej) w polu „Źródło zmiany wiedzy”.');
   }
   if (wymaganeZgody.has(ZGODA_WYJATKU) && polePuste(karta.wyjatki ?? '')) {
-    blad('karta zmiany: wyjątek bez uzasadnienia', 'Opisz w polu „Wyjątki od filtra”, dlaczego zmiana nie ma testu albo ma komentarz filtr-wyjatek.');
+    blad('karta zmiany: wyjątek bez uzasadnienia', 'Wyjątków nie ma (B2 etapu 0): dodaj test albo usuń komentarz filtr-wyjatek.');
   }
   if (poziom === 'R1') {
     if (polePuste(karta.przepisy ?? '')) {
@@ -668,6 +691,7 @@ export async function zbierzDane({ repo, numer, token }) {
       zdarzenia,
       osoby: zgody.osoby ?? [],
       ostatniPush: ostatni?.commit?.committer?.date,
+      galaz: galazPR(pr, repo),
       plikiRepo: plikiRepozytorium(),
       przepisy,
       obszaryPrzepisow: obszaryReguly,
