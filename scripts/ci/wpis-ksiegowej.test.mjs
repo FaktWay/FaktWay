@@ -57,8 +57,14 @@ function swiat({
   manifestMain = null,
   statusPorownania = 'ahead',
   glowa = GLOWA,
+  regulaNaMain = plikReguly,
+  nastepnaNaMain = null,
+  dostepDoKsiegowej = true,
+  zmienPoPlikach = false,
+  zmienionePliki = pliki.length,
 } = {}) {
-  const pr = { number: 5, changed_files: pliki.length, head: { sha: glowa, ref: galaz, repo: { full_name: zRepo } }, base: { ref: baza } };
+  const pr = { number: 5, changed_files: zmienionePliki, head: { sha: glowa, ref: galaz, repo: { full_name: zRepo } }, base: { ref: baza } };
+  let odczytyPR = 0;
   const glowy = manifestGlowy === undefined ? manifest({ [PARAMETR]: [wpis(plikReguly)] }) : manifestGlowy;
   const wywolania = [];
   const odp = (status, cialo) => ({
@@ -75,8 +81,15 @@ function swiat({
     const u = new URL(url);
     const sciezka = u.pathname;
     wywolania.push({ sciezka, auth: opcje?.headers?.Authorization });
-    if (sciezka === `/repos/${REPO}/pulls/5`) return odp(200, pr);
-    if (sciezka === `/repos/${REPO}/pulls/5/files`) return odp(200, u.searchParams.get('page') === '1' ? pliki : []);
+    if (sciezka === `/repos/${REPO}/pulls/5`) {
+      odczytyPR++;
+      return odp(200, zmienPoPlikach && odczytyPR > 1 ? { ...pr, head: { ...pr.head, sha: 'f'.repeat(40) } } : pr);
+    }
+    if (sciezka === `/repos/${REPO}/pulls/5/files`) {
+      const strona = Number(u.searchParams.get('page'));
+      return odp(200, pliki.slice((strona - 1) * 100, strona * 100));
+    }
+    if (sciezka === '/repos/FaktWay/ksiegowa') return dostepDoKsiegowej ? odp(200, { private: true }) : odp(404, 'Not Found');
     if (sciezka === `/repos/${REPO}/contents/${SCIEZKA_MANIFESTU}`) {
       const tresc = u.searchParams.get('ref') === GLOWA ? glowy : manifestMain;
       return tresc == null ? odp(404, 'Not Found') : odp(200, tresc);
@@ -87,7 +100,11 @@ function swiat({
       return odp(200, { status: statusPorownania });
     }
     if (sciezka === '/repos/FaktWay/ksiegowa/contents/rejestr/R-0007-v2.json') {
-      return plikReguly == null ? odp(404, 'Not Found') : odp(200, plikReguly);
+      const tresc = u.searchParams.get('ref') === 'main' ? regulaNaMain : plikReguly;
+      return tresc == null ? odp(404, 'Not Found') : odp(200, tresc);
+    }
+    if (sciezka === '/repos/FaktWay/ksiegowa/contents/rejestr/R-0007-v3.json' && u.searchParams.get('ref') === 'main') {
+      return nastepnaNaMain == null ? odp(404, 'Not Found') : odp(200, nastepnaNaMain);
     }
     return odp(404, `nieznane ${sciezka}`);
   };
@@ -263,12 +280,13 @@ test('workflow: pull_request_target, kod z main, sekret tylko w kroku skryptu, �
   assert.match(CI, /node --test scripts\/ci\/wpis-ksiegowej\.test\.mjs/);
 });
 
-test('sam manifest bez nowych wpisów (usunięty wpis): dobrze, nic do sprawdzenia w FaktWay/ksiegowa', async () => {
+test('sam manifest bez nowych wpisów (inny układ tekstu): dobrze, nic do sprawdzenia w FaktWay/ksiegowa', async () => {
   const b = bajty(regula());
+  const pliki = { [PARAMETR]: [wpis(b)] };
   const w = await uruchom({
     pliki: [{ filename: SCIEZKA_MANIFESTU, status: 'modified' }],
-    manifestGlowy: manifest({}),
-    manifestMain: manifest({ [PARAMETR]: [wpis(b)] }),
+    manifestGlowy: JSON.stringify({ wersja: 1, pliki }, null, 2),
+    manifestMain: manifest(pliki),
   });
   assert.equal(w.ok, true, w.tekst);
   assert.ok(w.wywolania.every((x) => !x.sciezka.includes('ksiegowa')));
@@ -283,4 +301,109 @@ test('błąd API FaktWay/ksiegowa: wyjątek bez treści odpowiedzi', async () =>
     assert.ok(!blad.message.includes(TAJNE));
     return true;
   });
+});
+
+// ── Po drugim czytelniku ────────────────────────────────────────────────
+
+test('ponowne użycie reguły z main: inny commit, inna ścieżka, usunięcie i ponowne dodanie: porażka', async () => {
+  const b = bajty(regula());
+  const zMain = manifest({ [PARAMETR]: [wpis(b)] });
+  const INNA = 'lib/ksiegowosc/parametry/pit-2027.ts';
+  const przypadki = [
+    ['inny commit', manifest({ [PARAMETR]: [wpis(b), wpis(b, { commit: 'e'.repeat(40) })] }), [{ filename: PARAMETR, status: 'modified' }]],
+    ['inna ścieżka', manifest({ [PARAMETR]: [wpis(b)], [INNA]: [wpis(b)] }), [{ filename: INNA, status: 'modified' }]],
+  ];
+  for (const [opis, manifestGlowy, zmiany] of przypadki) {
+    const w = await uruchom({ manifestMain: zMain, manifestGlowy, pliki: [...zmiany, { filename: SCIEZKA_MANIFESTU, status: 'modified' }] });
+    assert.equal(w.ok, false, opis);
+    assert.match(w.tekst, /R-0007 v2 już użyta/, opis);
+  }
+  const usuniecie = await uruchom({ manifestMain: zMain, manifestGlowy: manifest({}), pliki: [{ filename: SCIEZKA_MANIFESTU, status: 'modified' }] });
+  assert.equal(usuniecie.ok, false, 'usunięcie wpisu z manifestu');
+  assert.match(usuniecie.tekst, /tylko do dopisywania/);
+});
+
+test('reguła zmieniona albo zastąpiona na main FaktWay/ksiegowa po przypiętym commicie: porażka', async () => {
+  const zmieniona = await uruchom({ regulaNaMain: bajty(regula({ zastapiona_przez: 'R-0007-v3' })) });
+  assert.equal(zmieniona.ok, false);
+  assert.match(zmieniona.tekst, /na main FaktWay\/ksiegowa plik reguły jest inny/);
+  assert.equal((await uruchom({ regulaNaMain: null })).ok, false, 'plik usunięty z main');
+  const nastepna = await uruchom({ nastepnaNaMain: bajty(regula({ wersja: 3 })) });
+  assert.equal(nastepna.ok, false);
+  assert.match(nastepna.tekst, /nowsza wersja v3/);
+});
+
+test('token bez dostępu do FaktWay/ksiegowa: porażka z odesłaniem do tokenu, nie „commit nieosiągalny”', async () => {
+  const w = await uruchom({ dostepDoKsiegowej: false });
+  assert.equal(w.ok, false);
+  assert.match(w.tekst, /token nie widzi FaktWay\/ksiegowa/);
+  assert.doesNotMatch(w.tekst, /nieosiągalny/);
+});
+
+test('sesje różne tylko wielkością liter albo znakiem niewidocznym: ta sama sesja', () => {
+  for (const sesja of ['S-1', 's-1\u200b', ' s-1 ']) {
+    const b = bajty(regula({ klucz_2: { decyzja: 'zgoda', sesja } }));
+    assert.match(ocenRegule(wpis(b), { osiagalny: true, bajty: b }).wiersz, /ta sama sesja/, JSON.stringify(sesja));
+  }
+});
+
+test('stronicowanie listy plików, obcięta lista i zmiana głowy po pobraniu plików', async () => {
+  const duzo = [...Array.from({ length: 150 }, (_, i) => ({ filename: `lib/a${i}.ts`, status: 'modified' })), { filename: PARAMETR, status: 'modified' }, { filename: SCIEZKA_MANIFESTU, status: 'modified' }];
+  const w = await uruchom({ pliki: duzo });
+  assert.equal(w.ok, true, w.tekst);
+  assert.ok(w.wywolania.some((x) => x.sciezka.endsWith('/files')));
+  const uciete = await uruchom({ pliki: [{ filename: 'lib/a.ts', status: 'modified' }], zmienionePliki: 3001 });
+  assert.equal(uciete.ok, false);
+  assert.match(uciete.tekst, /obcięło listę plików/);
+  const zmiana = await uruchom({ zmienPoPlikach: true, galaz: 'claude/x', pliki: [{ filename: 'lib/a.ts', status: 'modified' }] });
+  assert.equal(zmiana.ok, false, 'nawet „nie dotyczy” wymaga stałej głowy');
+  assert.match(zmiana.tekst, /zmieniła się w trakcie/);
+});
+
+test('commit równy main (identical) i kopia pliku wiedzy (copied)', async () => {
+  assert.equal((await uruchom({ statusPorownania: 'identical' })).ok, true);
+  const kopia = [{ filename: 'lib/ksiegowosc/parametry/kopia.ts', previous_filename: PARAMETR, status: 'copied' }, { filename: SCIEZKA_MANIFESTU, status: 'modified' }];
+  const w = await uruchom({ pliki: kopia });
+  assert.equal(w.ok, false, 'kopia bez wpisu dla nowej ścieżki');
+  assert.match(w.tekst, /kopia\.ts/);
+});
+
+test('przeniesienie między dwiema ścieżkami wiedzy: wpis potrzebny dla obu', async () => {
+  const NOWA = 'lib/ksiegowosc/parametry/zus-nowe.ts';
+  const pliki = [{ filename: NOWA, previous_filename: PARAMETR, status: 'renamed' }, { filename: SCIEZKA_MANIFESTU, status: 'modified' }];
+  const b = bajty(regula());
+  const tylkoNowa = await uruchom({ pliki, manifestGlowy: manifest({ [NOWA]: [wpis(b)] }) });
+  assert.equal(tylkoNowa.ok, false);
+  assert.match(tylkoNowa.tekst, /zus-2027\.ts/);
+  assert.equal((await uruchom({ pliki, manifestGlowy: manifest({ [NOWA]: [wpis(b)], [PARAMETR]: [wpis(b)] }) })).ok, true);
+});
+
+test('błąd sieci i odpowiedź porównania, która nie jest JSON: wyjątek bez treści', async () => {
+  const s = swiat();
+  const zSiecia = async (url, opcje) => {
+    if (url.includes('/compare/')) return { ok: true, status: 200, json: async () => JSON.parse(`{${TAJNE}`) };
+    return s.fetch(url, opcje);
+  };
+  await assert.rejects(sprawdz({ repo: REPO, numer: 5, glowa: GLOWA, token: 'tp', tokenKsiegowej: 'tk', fetch: zSiecia }), (blad) => !blad.message.includes(TAJNE));
+  const bezSieci = async (url, opcje) => (url.includes('/ksiegowa') ? Promise.reject(new TypeError('fetch failed')) : s.fetch(url, opcje));
+  await assert.rejects(sprawdz({ repo: REPO, numer: 5, glowa: GLOWA, token: 'tp', tokenKsiegowej: 'tk', fetch: bezSieci }), /fetch failed/);
+});
+
+test('manifest: klucze z prototypu, ścieżki spoza repo, rozmiar i limit błędów', async () => {
+  for (const sciezka of ['constructor', '/etc/x', 'lib/../x', '']) {
+    assert.ok(czytajManifest(manifest({ [sciezka]: [] })).bledy.length > 0, sciezka);
+  }
+  const b = bajty(regula());
+  const w = await uruchom({ manifestMain: manifest({ [PARAMETR]: [wpis(b, { regula: 'R-0001' })] }), manifestGlowy: manifest({ [PARAMETR]: [wpis(b, { regula: 'R-0001' }), wpis(b)] }) });
+  assert.equal(w.ok, true, `ścieżka zwykła z wpisem z main: ${w.tekst}`);
+  const duzo = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`lib/x${i}.ts`, [{ regula: 'zle' }]]));
+  const bledy = czytajManifest(manifest(duzo)).bledy;
+  assert.ok(bledy.length <= 21, String(bledy.length));
+  assert.match(bledy.at(-1), /i jeszcze \d+/);
+  assert.match(czytajManifest('x'.repeat(1_100_000)).bledy[0], /za duży/);
+});
+
+test('workflow: tylko PR do main, w kolejce zadanie pominięte', () => {
+  assert.match(WORKFLOW, /branches: \[main\]/);
+  assert.match(WORKFLOW, /if: github\.event_name != 'merge_group'/);
 });
