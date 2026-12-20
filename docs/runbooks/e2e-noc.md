@@ -1,0 +1,96 @@
+# Pełny zestaw E2E w nocy
+
+> Etap 0, zadanie C1 (`docs/budowa/etap-0.md`). Bez serwera prób: pełny zestaw
+> w przeglądarce biegnie co noc w GitHub Actions. Powiązane:
+> [`stop-srodowiska-prob.md`](stop-srodowiska-prob.md) (C3).
+
+## Co biegnie i kiedy
+
+Workflow „E2E: pełny zestaw (noc)” (`.github/workflows/e2e-noc.yml`) co noc
+o 00:17 UTC (01:17 zimą, 02:17 latem w Warszawie), na `main`:
+
+1. świeży lokalny Supabase na maszynie GitHuba i migracje z repo,
+2. build produkcyjny aplikacji i `next start`,
+3. worker pg-boss (`pnpm worker:dev`, ten sam CMD co na produkcji) na tej
+   samej bazie, bez cronów,
+4. cały projekt `chromium` Playwrighta (z `setup`), bez ponowień.
+
+Skrypt to ten sam `scripts/ci/e2e-dymny.sh` co zestaw dymny na PR, tylko
+z `E2E_ZESTAW=pelny`. Konta i firmy zakładają same testy, z adresami
+`@ksef-saas.test` i zmyślonym NIP-em (`fictionalNip`). Bez sekretów
+repozytorium, bez produkcji. KSeF, poczta, GUS i AI są atrapami (`E2E_MOCK_*`).
+
+Workflow biegnie też na PR, który zmienia sam workflow, jego skrypty (także
+`scripts/ci/e2e-dymny.sh`), testy w `e2e/` albo `playwright.config.ts`. Kontrola nie jest wymagana, ale
+`scal-pr.sh` odmawia przy każdej czerwonej, więc taki PR przechodzi dopiero
+przy zielonym pełnym zestawie.
+
+Bramka Turnstile działa na publicznych kluczach testowych Cloudflare (zawsze
+przechodzą), więc przebieg wychodzi do `challenges.cloudflare.com` (widżet
+i siteverify). Zestaw dymny ich nie ma i omija bramkę nagłówkiem tylko przy
+logowaniu.
+
+Joby workera, które pytają VIES, białą listę MF i NBP, nie mają atrapy, więc
+mogą wysłać zmyślone NIP-y do tych publicznych usług (osobne ustalenie).
+
+Redis jak na produkcji: `redis:7.2` z nakładką `hiett/serverless-redis-http`
+(kontenery Dockera na maszynie GitHuba, port tylko na 127.0.0.1). Bez niego
+reset hasła, kod 2FA i kreator KSeF odmawiają (`lib/cache/redis.ts`).
+
+Czego środowisko nie ma: magazynu plików (`R2_*`). Ścieżki, które zapisują
+XML, UPO albo pliki, mogą tu paść z braku magazynu.
+
+## Gdzie wynik
+
+Przebieg w zakładce Actions, workflow „E2E: pełny zestaw (noc)”. Artefakt
+`e2e-noc` (14 dni):
+
+- `wyniki.json`: pełny raport JSON Playwrighta,
+- `test-results/`: zrzuty ekranu i nagrania testów, które padły,
+- `e2e-noc-wynik.json`: `{status, failed, total, sha, run_url}`, a przy
+  czerwonym bez listy testów także `powod`. `status` to `zielony` albo
+  `czerwony`; czerwony jest też wtedy, gdy testy w ogóle nie ruszyły.
+
+Przy czerwonym log joba ma końcówki logów aplikacji i workera. Zapis `STOP`
+i wpis w raporcie dnia dochodzą w osobnych PR.
+
+## Znane błędy
+
+Każdy to osobna naprawa. Po naprawie usuń znacznik w teście i wiersz tutaj.
+W pełnym zestawie nie ma żadnego `test.fail`.
+
+Bez pokrycia (do osobnych zadań):
+
+- puste stany Analiz po weryfikacji KSeF: świeża firma testu widzi dane
+  przykładowe (`lib/demo/tryb-danych.ts`), więc `08-analizy` sprawdza tryb
+  przykładowy; pustych stanów nie da się sprawdzić bez zasiania firmy po
+  weryfikacji KSeF;
+- komunikat „sprawdź skrzynkę” po rejestracji: lokalny Supabase nie wymaga
+  potwierdzenia e-maila (`supabase/config.toml`), więc `01-auth` sprawdza tu,
+  że konto powstaje i loguje się od razu.
+
+Pominięte w tym środowisku (`test.skip`; `test.fail` przyjąłby każdą porażkę,
+także prawdziwy błąd logowania). Naprawa (https w CI) to osobne zadanie:
+
+| Test | Powód |
+|---|---|
+| `01-auth`: reset hasła; `09-biometria`: sześć testów z dodaniem urządzenia | build produkcyjny pod `http://localhost`, a zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) wymaga wtedy https. Tylko przy `E2E_BUILD_PRODUKCYJNY=1` (`PRODUKCJA_NA_HTTP` w `e2e/helpers/test-data.ts`); naprawa: https w CI |
+
+Pominięte elementy w skanie a11y (`ZNANE_BLEDY` w `e2e/tests/06-accessibility.spec.ts`;
+reszta strony jest sprawdzana):
+
+| Strona | Błąd produktu |
+|---|---|
+| `/` | data nowej faktury w ozdobnym podglądzie (`app/(home)/_components/hero-preview.tsx`), kontrast 3,74 |
+| `/dashboard` | link „Źródło: Ministerstwo Finansów” w banerze zmian 2027 (`components/dashboard/zmiany-2027-baner.tsx`), kontrast 4,45 |
+| `/invoices`, `/invoices/recurring` | nieaktywne zakładki list (`components/lists/section-tabs.tsx`), kontrast 3,74 |
+| `/settings` | przełączniki metody kasowej i zwolnienia z VAT (`components/settings/cash-method-form.tsx`, `vat-exemption-form.tsx`) bez nazwy dostępnej |
+
+## Ręcznie
+
+```
+gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref main
+```
+
+Albo w Actions przycisk „Run workflow”. Lokalnie (Mac 16 GB) zestawu nie
+puszczamy: Supabase, build i Playwright naraz to za dużo pamięci.
