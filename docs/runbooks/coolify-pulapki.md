@@ -2,8 +2,40 @@
 
 > Wydzielone z `AGENTS.md` 05.11.2026 (plan usprawnień, 2.1), treść bez zmian.
 > Każda kosztowała nas awarię. Czytaj przed zmianą `Dockerfile`, Coolify, zmiennych albo serwerów.
-> Adresy: `source .agents/infra.env` (`AGENTS.md`, „Skąd wziąć adresy”).
+> Adresy: `source .agents/infra.env` (sekcja „Serwery i dostęp” niżej).
 > Powiązane: [`scalanie-pr.md`](scalanie-pr.md), [`wgrywanie-migracji.md`](wgrywanie-migracji.md), [`wdrozenie-produkcji.md`](wdrozenie-produkcji.md), [`coolify-pulapki.md`](coolify-pulapki.md).
+
+## Serwery i dostęp
+
+> Wydzielone z `AGENTS.md` 20.12.2026 (etap 0, D1, `docs/budowa/etap-0.md`),
+> treść dawnej sekcji „Infrastruktura i dostępy”. Operacje na serwerach robi
+> tylko sesja z `.agents/infra.env` i tylko wtedy, gdy zadanie ich wymaga.
+
+**Repozytorium jest publiczne**, więc adresy IP, nazwy kontenerów i prefiksy
+Coolify NIE są w śledzonych plikach. Leżą w `.agents/infra.env` (poza gitem;
+w worktree dowiązuje go `scripts/dev/przygotuj-worktree.sh`). Sesję
+operacyjną zaczynasz od `source .agents/infra.env`, co daje `$K` (klucz SSH),
+`$APP`, `$OPS`, `$DB` (serwery), `$PGC`, `$RESTC` (kontenery), `$APP_PREFIX`,
+`$WORKER_PREFIX` (prefiksy Coolify). Brak pliku (świeży klon, chmura) =
+poproś właściciela. Nie odtwarzaj adresów z historii gita i nie wpisuj ich do
+śledzonych plików (pilnuje tego `.githooks/pre-push`). Adresy są w publicznej
+historii, więc realną ochroną jest logowanie root tylko kluczem i zapora
+chmurowa Hetznera (`ufw` jest wyłączony).
+
+| Serwer (Hetzner NBG1) | Co tam działa |
+|---|---|
+| `app-1` (`$APP`) | aplikacja Next.js + worker pg-boss + Redis z nakładką SRH (API zgodne z Upstash); tu też budują się obrazy |
+| `ops-1` (`$OPS`) | panel Coolify (port 8000, filtr IP, wejście tunelem), MinIO z plikami aplikacji (`R2_ENDPOINT`), timer nocnego wdrożenia |
+| `db-1` (`$DB`) | Supabase self-hosted: Postgres (`$PGC`), GoTrue, Kong, PostgREST (`$RESTC`), Logflare; drugi MinIO tylko z pustym `stub` |
+
+Dostęp: `ssh -i $K root@$DB` (i analogicznie `$APP`, `$OPS`). Panel Coolify
+tunelem: `ssh -i $K -N -L 8000:localhost:8000 root@$OPS`, potem
+`http://localhost:8000`.
+
+Wdrożenie z obrazu GHCR: `./scripts/ops/wdroz-produkcje.sh --obraz <sha>`,
+stan źródła w Coolify: `./scripts/ops/coolify-zrodlo.sh stan`
+([`wdrozenie-produkcji.md`](wdrozenie-produkcji.md)). Wdrożenie w dzień tylko
+na polecenie właściciela (`AGENTS.md`, niezmiennik 4).
 
 ## Pułapki, które kosztowały nas awarie
 
