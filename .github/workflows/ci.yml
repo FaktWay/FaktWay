@@ -71,12 +71,12 @@ jobs:
         run: node --test scripts/ci/agent-guard.test.mjs
       - name: Test Recenzja AI (bramka forka, zakres, werdykt)
         run: node --test scripts/ci/recenzja-ai.test.mjs
-      - name: Test Mutacje przyrostowo (B5)
-        run: node --test scripts/ci/mutacje-przyrostowo.test.mjs
       - name: Test Telegram gate (ops/bramka)
         run: node --test ops/bramka/test/*.test.mjs
       - name: Test support mail worker (ops/poczta)
         run: node --test ops/poczta/worker.test.mjs
+      - name: Test Mutacje przyrostowo (B5)
+        run: node --test scripts/ci/mutacje-przyrostowo.test.mjs
 
   vitest:
     name: Vitest (część ${{ matrix.shard }}/3)
