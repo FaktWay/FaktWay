@@ -24,7 +24,11 @@ import { glowna as telegram, ukryjToken } from './telegram.mjs';
 export const GODZINA_RAPORTU = 7;
 const NAJWYZEJ_WESZLO = 8;
 const NAJWYZEJ_SPRAWDZANYCH_PR = 60;
-/** Kontrole, które czerwienieją, gdy PR czeka tylko na etykiety zgody od właściciela. */
+/**
+ * Kontrole, które czerwienieją m.in. bez etykiet zgody od właściciela. Straż pada też z innych
+ * powodów (karta, czerwony test R1, osłabiona mapa), a jej powód jest tylko w dzienniku przebiegu,
+ * więc raport pisze „czerwone tylko kontrole zgód” i prosi o sprawdzenie, nie o nadanie etykiet.
+ */
 export const KONTROLE_ZGOD = ['Filtr: straż', 'Agent guard'];
 const CZERWONE = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
 const SEKRETY = ['GH_TOKEN', 'GITHUB_TOKEN', 'SENTRY_AUTH_TOKEN', 'NOCNY_TELEGRAM_TOKEN'];
@@ -79,6 +83,7 @@ export function powodPostoju({ pr, przebiegi, recenzje }) {
   const inne = czerwone.filter((nazwa) => !KONTROLE_ZGOD.includes(nazwa));
   if (inne.length > 0) return { numer, rodzaj: 'czerwone', kontrole: inne };
   if (czerwone.length > 0) return { numer, rodzaj: 'zgody' };
+  if (najnowsze.length === 0) return { numer, rodzaj: 'nie ruszyły' };
   if (najnowsze.some((p) => p.status !== 'completed')) return { numer, rodzaj: 'w toku' };
   return { numer, rodzaj: 'gotowe' };
 }
@@ -88,8 +93,9 @@ const GRUPY_POSTOJU = [
   ['konflikt', 'konflikt z main'],
   ['poprawki', 'prośba o poprawki'],
   ['czerwone', 'czerwone kontrole'],
-  ['zgody', 'brak etykiet zgody'],
+  ['zgody', 'czerwone tylko kontrole zgód (straż, Agent guard)'],
   ['w toku', 'kontrole w toku'],
+  ['nie ruszyły', 'kontrole jeszcze nie ruszyły'],
   ['gotowe', 'zielone, czekają na scalenie'],
 ];
 
@@ -137,9 +143,14 @@ export function sekcjaKarty(karty) {
 }
 
 export function sekcjaPytania({ pytania, oceny }) {
-  const linie = pytania.slice(0, 3).map((p) => `#${p.number} ${skroc(p.title)}`);
+  const linie = pytania
+    .filter((p) => !p.pull_request)
+    .slice(0, 3)
+    .map((p) => `#${p.number} ${skroc(p.title)}`);
+  const prZPytaniem = pytania.filter((p) => p.pull_request).map((p) => ({ numer: p.number }));
+  if (prZPytaniem.length > 0) linie.push(`PR z pytaniem: ${numery(prZPytaniem)}`);
   const zgody = oceny.filter((o) => o.rodzaj === 'zgody');
-  if (zgody.length > 0) linie.push(`nadaj etykiety zgody: ${numery(zgody)}`);
+  if (zgody.length > 0) linie.push(`sprawdź, czy czekają na Twoje etykiety: ${numery(zgody)}`);
   return linie.length === 0 ? 'Pytania do właściciela: brak' : ['Pytania do właściciela:', ...linie].join('\n');
 }
 
@@ -168,6 +179,7 @@ export function zbudujRaport({ teraz, wyniki }) {
 // Źródła
 
 async function weszlo({ api, repo, teraz }) {
+  // Okno kończy się w chwili z harmonogramu (`teraz` z glowna), więc okna kolejnych dni stykają się mimo opóźnień.
   const od = teraz.getTime() - 24 * 3600 * 1000;
   // Lista po dacie zmiany: kolejne strony, dopóki ostatni PR na stronie zmienił się w ostatniej dobie.
   const zamkniete = [];
@@ -177,7 +189,7 @@ async function weszlo({ api, repo, teraz }) {
     if (partia.length < 100 || Date.parse(partia.at(-1).updated_at) < od) break;
   }
   return zamkniete
-    .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= od)
+    .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= od && Date.parse(pr.merged_at) < teraz.getTime())
     .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at));
 }
 
@@ -186,8 +198,8 @@ async function stoi({ api, repo }) {
   const oceny = [];
   for (const krotki of otwarte.slice(0, NAJWYZEJ_SPRAWDZANYCH_PR)) {
     const pr = await api(`repos/${repo}/pulls/${krotki.number}`);
-    const { check_runs: przebiegi } = await api(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`);
-    const recenzje = await api(`repos/${repo}/pulls/${krotki.number}/reviews?per_page=100`);
+    const przebiegi = await wszystkieStrony(api, `repos/${repo}/commits/${pr.head.sha}/check-runs`, 'check_runs');
+    const recenzje = await wszystkieStrony(api, `repos/${repo}/pulls/${krotki.number}/reviews`);
     oceny.push(powodPostoju({ pr, przebiegi, recenzje }));
   }
   return { oceny, wszystkich: otwarte.length };
@@ -272,7 +284,8 @@ export async function glowna(argv, zaleznosci = {}) {
     wypisz(`Nie pora na raport: w Warszawie godzina ${godzinaWarszawy(chwila)} (z harmonogramu albo zegara), raport idzie o ${GODZINA_RAPORTU}.`);
     return 0;
   }
-  const tekst = ukryjSekrety(zbudujRaport({ teraz, wyniki: await zbierz({ api, repo, env, fetch, teraz }) }), env);
+  // Raport liczy dobę do chwili z harmonogramu (bez crona: do teraz).
+  const tekst = ukryjSekrety(zbudujRaport({ teraz: chwila, wyniki: await zbierz({ api, repo, env, fetch, teraz: chwila }) }), env);
   const opcje = { wejscie: tekst, env, wypisz: (t) => wypisz(ukryjSekrety(t, env)), bledy: (t) => bledy(ukryjSekrety(t, env)) };
   if (podglad) return wyslijTelegram(['--podglad'], opcje);
   if (!String(env.NOCNY_TELEGRAM_TOKEN ?? '').trim() || !String(env.TELEGRAM_CHAT_IDS ?? '').trim()) {

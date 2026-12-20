@@ -64,7 +64,10 @@ function atrapaApi(dane: {
       return (dane.otwarte ?? []).find((p) => p.number === numer);
     }
     const sha = /commits\/(\w+)\/check-runs/.exec(sciezka);
-    if (sha) return { check_runs: dane.przebiegi?.[Number(sha[1].replace('sha', ''))] ?? [] };
+    if (sha) {
+      const strona = Number(/[?&]page=(\d+)/.exec(sciezka)?.[1] ?? 1);
+      return { check_runs: (dane.przebiegi?.[Number(sha[1].replace('sha', ''))] ?? []).slice((strona - 1) * 100, strona * 100) };
+    }
     if (sciezka.includes('/contents/STOP')) {
       if (dane.stop == null) {
         if (opcje.dopusc404) return null;
@@ -134,6 +137,39 @@ describe('bramka godziny: opóźniony cron nie wysyła drugi raz', () => {
   });
 });
 
+describe('bramka z crona: lato i dzień zmiany czasu 25.10', () => {
+  async function wysylki(cron: string, teraz: string) {
+    let ile = 0;
+    await glowna([], {
+      env: { NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1', ZAPLANOWANY_CRON: cron },
+      teraz: new Date(teraz),
+      api: atrapaApi({}),
+      wypisz: () => {},
+      bledy: () => {},
+      wyslijTelegram: async () => {
+        ile++;
+        return 0;
+      },
+    });
+    return ile;
+  }
+
+  it('latem wysyła cron 05:07 UTC (także opóźniony), a cron 06:07 UTC nie', async () => {
+    expect(await wysylki('7 5 * * *', '2026-07-15T06:20:00Z')).toBe(1);
+    expect(await wysylki('7 6 * * *', '2026-07-15T06:20:00Z')).toBe(0);
+  });
+
+  it('25.10.2026 (powrót do czasu zimowego) wysyła już tylko cron 06:07 UTC', async () => {
+    expect(await wysylki('7 5 * * *', '2026-10-25T05:30:00Z')).toBe(0);
+    expect(await wysylki('7 6 * * *', '2026-10-25T06:30:00Z')).toBe(1);
+  });
+
+  it('dzień przed zmianą (24.10.2026) jeszcze czas letni', async () => {
+    expect(await wysylki('7 5 * * *', '2026-10-24T05:30:00Z')).toBe(1);
+    expect(await wysylki('7 6 * * *', '2026-10-24T06:30:00Z')).toBe(0);
+  });
+});
+
 describe('sekcje', () => {
   it('co weszło: numer i tytuł, najwyżej 8, potem „i N więcej”', () => {
     const prs = Array.from({ length: 11 }, (_, i) => ({ number: 100 + i, title: `Zmiana ${i}` }));
@@ -174,6 +210,8 @@ describe('sekcje', () => {
     expect(powodPostoju({ pr: otwartyPr(5), przebiegi: [czerwony('Filtr: straż'), czerwony('Agent guard'), zielony('Vitest')], recenzje: [] }).rodzaj).toBe('zgody');
     expect(powodPostoju({ pr: otwartyPr(6), przebiegi: [{ id: 1, name: 'Vitest', status: 'in_progress', conclusion: null }], recenzje: [] }).rodzaj).toBe('w toku');
     expect(powodPostoju({ pr: otwartyPr(7), przebiegi: ok, recenzje: [] }).rodzaj).toBe('gotowe');
+    // Bez żadnego przebiegu PR nie jest „zielony”: kontrole jeszcze nie ruszyły.
+    expect(powodPostoju({ pr: otwartyPr(9), przebiegi: [], recenzje: [] }).rodzaj).toBe('nie ruszyły');
   });
 
   it('powód postoju: liczy się najnowszy przebieg kontroli (ponowienie zielone)', () => {
@@ -190,7 +228,9 @@ describe('sekcje', () => {
       { numer: 5, rodzaj: 'wstrzymane' },
     ]);
     expect(tekst).toContain('Co stoi: 5');
-    expect(tekst).toContain('brak etykiet zgody: #1, #2');
+    expect(tekst).toContain('czerwone tylko kontrole zgód (straż, Agent guard): #1, #2');
+    expect(tekst).not.toContain('brak etykiet zgody');
+    expect(sekcjaStoi([{ numer: 6, rodzaj: 'nie ruszyły' }])).toContain('kontrole jeszcze nie ruszyły: #6');
     expect(tekst).toContain('czerwone kontrole „Next build”: #3');
     expect(tekst).toContain('konflikt z main: #4');
     expect(tekst).toContain('wstrzymane etykietą: #5');
@@ -222,14 +262,21 @@ describe('sekcje', () => {
 
   it('pytania do właściciela: issue z etykietą question i PR czekające tylko na zgody', () => {
     const tekst = sekcjaPytania({
-      pytania: [{ number: 9, title: 'Czy włączyć X?' }],
+      pytania: [
+        { number: 9, title: 'Czy włączyć X?' },
+        { number: 12, title: 'PR z pytaniem', pull_request: { url: 'x' } },
+      ],
       oceny: [
         { numer: 1, rodzaj: 'zgody' },
         { numer: 2, rodzaj: 'czerwone', kontrole: ['Vitest'] },
       ],
     });
     expect(tekst).toContain('#9 Czy włączyć X?');
-    expect(tekst).toContain('nadaj etykiety zgody: #1');
+    expect(tekst).toContain('sprawdź, czy czekają na Twoje etykiety: #1');
+    expect(tekst).not.toContain('nadaj etykiety');
+    // PR z etykietą question osobno, nie jako issue z tytułem.
+    expect(tekst).not.toContain('#12 PR z pytaniem');
+    expect(tekst).toContain('PR z pytaniem: #12');
     expect(tekst).not.toContain('#2');
     expect(sekcjaPytania({ pytania: [], oceny: [] })).toBe('Pytania do właściciela: brak');
   });
@@ -352,6 +399,34 @@ describe('raport w całości', () => {
     });
     expect(kod).toBe(0);
     expect(wywolania).toEqual([['--podglad']]);
+  });
+
+  it('kontrole PR czytane wszystkimi stronami: czerwona kontrola na drugiej stronie', async () => {
+    const przebiegi = { 300: [...Array.from({ length: 100 }, (_, i) => zielony(`K${i}`, i + 1)), czerwony('Next build', 500)] };
+    const wyniki = await zbierz({ api: atrapaApi({ otwarte: [otwartyPr(300)], przebiegi }), repo: REPO, env: {}, teraz: TERAZ });
+    expect((wyniki.stoi as { dane: { oceny: unknown[] } }).dane.oceny).toEqual([{ numer: 300, rodzaj: 'czerwone', kontrole: ['Next build'] }]);
+  });
+
+  it('okno „co weszło” kończy się w chwili z harmonogramu, nie w chwili opóźnionego startu', async () => {
+    const zamkniete = [
+      { number: 1, title: 'po chwili z harmonogramu', merged_at: '2026-12-20T06:30:00Z', updated_at: '2026-12-20T06:30:00Z' },
+      { number: 2, title: 'w oknie', merged_at: '2026-12-19T06:10:00Z', updated_at: '2026-12-19T06:10:00Z' },
+      { number: 3, title: 'przed oknem', merged_at: '2026-12-19T06:00:00Z', updated_at: '2026-12-19T06:00:00Z' },
+    ];
+    const wyslane: string[] = [];
+    await glowna([], {
+      env: { NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1', ZAPLANOWANY_CRON: '7 6 * * *' },
+      teraz: new Date('2026-12-20T07:30:00Z'),
+      api: atrapaApi({ zamkniete }),
+      wypisz: () => {},
+      bledy: () => {},
+      wyslijTelegram: async (_argv: string[], { wejscie }: { wejscie: string }) => {
+        wyslane.push(wejscie);
+        return 0;
+      },
+    });
+    expect(wyslane).toHaveLength(1);
+    expect(wyslane[0]).toContain('Co weszło (24 h): 1\n#2 w oknie');
   });
 
   it('poza 7:00 bez --zawsze nic nie wysyła', async () => {
