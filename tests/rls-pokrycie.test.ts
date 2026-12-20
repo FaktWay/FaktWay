@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import rlsConfig from '../vitest.rls.config';
 import { getRlsTestDatabaseUrl } from './helpers/rls-environment';
 
 /**
@@ -24,6 +25,11 @@ import { getRlsTestDatabaseUrl } from './helpers/rls-environment';
  *  - `relkind = 'f'`: tabela obca. PostgREST ją wystawia, a RLS się na niej
  *    nie włączy, więc każda musi być w `WYJATKI` z powodem (dziś żadnej nie ma).
  * Widoki (`v`, `m`) RLS nie mają; ich ryzyko opisuje plik 01 w sekcji 1.3.
+ *
+ * Granice: lista schematów pochodzi z repo. Produkcja może wystawiać inne
+ * schematy (ustawienie PostgREST na `db-1`), więc ta bramka nie zastępuje
+ * kontroli `scripts/security/sql/01-rls-pokrycie.sql` na produkcji. Schemat
+ * tworzony dynamicznie (`EXECUTE 'CREATE SCHEMA …'`) nie trafi na listę.
  *
  * Tylko odczyt katalogu, bez danych. Wyjątki są jawne i z powodem
  * (`WYJATKI` niżej); wyjątek, który przestał być potrzebny, też barwi test
@@ -54,13 +60,20 @@ function schematyApi(configToml: string): string[] {
   return schematy;
 }
 
-/** Schematy tworzone przez migracje z repo (`CREATE SCHEMA [IF NOT EXISTS] nazwa`). */
+/**
+ * Schematy tworzone przez migracje z repo (`CREATE SCHEMA [IF NOT EXISTS] nazwa`).
+ * Nazwa w cudzysłowie zachowuje wielkość liter, bez cudzysłowu idzie małymi
+ * (tak jak w Postgresie). `CREATE SCHEMA AUTHORIZATION rola` (nazwa = rola)
+ * bierze nazwę roli. Pomyłka parsera kończy się czerwienią (schemat, którego
+ * nie ma w bazie), nie zielenią.
+ */
 function schematyZMigracji(pliki: Array<{ nazwa: string; sql: string }>): string[] {
   const wynik = new Set<string>();
   for (const { sql } of pliki) {
-    const bezKomentarzy = sql.replace(/--[^\n]*/g, '');
-    for (const m of bezKomentarzy.matchAll(/\bCREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([A-Za-z_][\w$]*)"?/gi)) {
-      wynik.add(m[1].toLowerCase());
+    const bezKomentarzy = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, '');
+    const wzor = /\bCREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:AUTHORIZATION\s+)?(?:"([^"]+)"|([A-Za-z_][\w$]*))/gi;
+    for (const m of bezKomentarzy.matchAll(wzor)) {
+      wynik.add(m[1] ?? m[2].toLowerCase());
     }
   }
   return [...wynik].sort();
@@ -94,6 +107,30 @@ describe('B6: pokrycie RLS, warunki przebiegu', () => {
     ).toBe(true);
   });
 
+  it('ten plik biegnie w jobie CI „RLS isolation” z bazą (include, setup, skrypt CI)', () => {
+    // Bez tego bramka mogłaby być zielona tylko dlatego, że plik nie trafia do
+    // przebiegu z bazą. Łańcuch: scripts/ci/rls-local.sh eksportuje
+    // RLS_TEST_DATABASE_URL i woła `pnpm test:rls`, ten bierze
+    // vitest.rls.config.ts, a jego include łapie ten plik.
+    const include = rlsConfig.test?.include ?? [];
+    const pasuje = include.some((wzorzec) =>
+      new RegExp(`^${wzorzec.split('*').map((c) => c.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`).test(
+        'tests/rls-pokrycie.test.ts',
+      ),
+    );
+    expect(pasuje, `tests/rls-pokrycie.test.ts poza include vitest.rls.config.ts: ${include.join(', ')}`).toBe(true);
+    expect(rlsConfig.test?.setupFiles).toContain('./tests/setup-rls.ts');
+
+    const pakiet = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    expect(pakiet.scripts['test:rls']).toMatch(/--config vitest\.rls\.config\.ts/);
+
+    const skrypt = readFileSync(join(REPO, 'scripts/ci/rls-local.sh'), 'utf8');
+    const eksport = skrypt.search(/^export RLS_TEST_DATABASE_URL=/m);
+    const uruchomienie = skrypt.search(/^pnpm test:rls\b/m);
+    expect(eksport, 'scripts/ci/rls-local.sh nie eksportuje RLS_TEST_DATABASE_URL').toBeGreaterThanOrEqual(0);
+    expect(uruchomienie, 'scripts/ci/rls-local.sh nie woła pnpm test:rls po eksporcie bazy').toBeGreaterThan(eksport);
+  });
+
   it('lista schematów do sprawdzenia zawiera public i schematy z migracji', () => {
     const schematy = sprawdzaneSchematy();
     expect(schematy).toContain('public');
@@ -106,7 +143,16 @@ const db = () => boss.getDb() as unknown as SqlRunner;
 
 describe.skipIf(!hasDatabase)('B6: każda tabela widoczna dla API ma włączony RLS', () => {
   beforeAll(async () => {
-    boss = new PgBoss({ connectionString: getRlsTestDatabaseUrl(), schema: 'pgboss', schedule: false, supervise: false });
+    // Tylko połączenie: bez migracji i bez tworzenia schematu pg-boss (zrobił je
+    // scripts/ci/rls-local.sh przed migracjami), więc test niczego w bazie nie zmienia.
+    boss = new PgBoss({
+      connectionString: getRlsTestDatabaseUrl(),
+      schema: 'pgboss',
+      schedule: false,
+      supervise: false,
+      migrate: false,
+      createSchema: false,
+    });
     await boss.start();
   }, 60_000);
 
