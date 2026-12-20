@@ -306,3 +306,25 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: never
+
+  # B4 etapu 0: automat scalania ma harmonogram co 10 minut, ale GitHub go
+  # pomija (20.12 od 17:01 do 18:48 ani jednego przebiegu), a zdarzeń
+  # workflow_run i check_suite polityka Actions repo nie dopuszcza. Dlatego
+  # po skończeniu wszystkich jobów CI na PR z tego repo CI wywołuje automat
+  # (workflow_dispatch tokenem Actions tworzy nowy przebieg). Automat biegnie
+  # na kodzie z main i sam sprawdza wszystkie warunki; ten job tylko go budzi.
+  automat-po-ci:
+    name: 'Automat scalania: obudź po CI'
+    needs: [static, vitest, ci, build, rls, e2e-dymny, test-first, offline-inventory, dependency-review]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Wywołaj automat scalania
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Porażka budzenia nie może barwić PR na czerwono: zostaje ostrzeżenie,
+        # a automat i tak ruszy z harmonogramu albo przy następnym CI.
+        run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main || echo "::warning::Nie udało się obudzić automatu scalania."
