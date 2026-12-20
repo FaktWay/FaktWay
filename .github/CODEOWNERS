@@ -34,6 +34,12 @@
 /Dockerfile                  @ezior8888-cpu
 /.dockerignore               @ezior8888-cpu
 /next.config.ts              @ezior8888-cpu
+# Co i jak uruchamiają testy (B5 etapu 0: wycięcie testu z uruchomienia = usunięcie)
+/vitest.config.ts            @ezior8888-cpu
+/vitest.rls.config.ts        @ezior8888-cpu
+/vitest.filtr.config.ts      @ezior8888-cpu
+/playwright.config.ts        @ezior8888-cpu
+/tests/setup.ts              @ezior8888-cpu
 /scripts/hetzner/            @ezior8888-cpu
 # Agent uruchamia go bez pytania (.claude/settings.json): zmiana tylko z recenzją
 /scripts/ops/kontrola-faktur-ksef.sh  @ezior8888-cpu

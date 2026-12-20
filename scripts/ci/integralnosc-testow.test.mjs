@@ -50,18 +50,59 @@ test('przeniesienie testów między plikami w jednym PR: przechodzi (liczy się 
   assert.equal(ocen({ pliki, galaz: 'claude/x' }).ok, true);
 });
 
-test('usunięty plik testu albo przeniesiony poza testy: zatrzymany poza gałęzią wzorce/*', () => {
+test('usunięty plik testu, przeniesiony poza testy albo tam, gdzie nic go nie uruchamia: zatrzymany', () => {
   for (const p of [
     { plik: 'tests/unit/a.test.ts', status: 'removed', przed: JEDEN },
     { plik: 'tests/unit/a.ts', poprzedni: 'tests/unit/a.test.ts', status: 'renamed', przed: JEDEN, po: JEDEN },
+    { plik: 'lib/a.test.ts', poprzedni: 'tests/unit/a.test.ts', status: 'renamed', przed: JEDEN, po: JEDEN },
+    { plik: 'tests/unit/a.test.js', poprzedni: 'tests/unit/a.test.ts', status: 'renamed', przed: JEDEN, po: JEDEN },
   ]) {
     for (const galaz of ['claude/x', 'ustawienia/x', 'wzorce', undefined]) {
       const w = ocen({ pliki: [p], galaz });
-      assert.equal(w.ok, false, `${p.status} ${galaz}`);
-      assert.match(w.bledy.join('\n'), /plik testu usunięty/);
+      assert.equal(w.ok, false, `${p.plik} ${galaz}`);
+      assert.match(w.bledy.join('\n'), /liczba testów spada/);
     }
-    assert.equal(ocen({ pliki: [p], galaz: 'wzorce/stary-wzorzec' }).ok, true, 'wzorce/* może usuwać');
   }
+});
+
+test('B5 po drugim czytelniku: rozbicie pliku testu na dwa (usunięty + dodane) przechodzi, gdy suma nie spada', () => {
+  const pliki = [
+    { plik: 'tests/unit/a.test.ts', status: 'removed', przed: DWA },
+    { plik: 'tests/unit/a1.test.ts', status: 'added', po: JEDEN },
+    { plik: 'tests/unit/a2.test.ts', status: 'added', po: "import { expect, it } from 'vitest';\nit('b', () => { expect(3).toBe(3); });\n" },
+  ];
+  assert.equal(ocen({ pliki, galaz: 'claude/x' }).ok, true);
+});
+
+test('B5 po drugim czytelniku: gałąź wzorce/* zwalnia tylko PR bez zmian poza testami i wzorcami', () => {
+  const usuniety = { plik: 'tests/unit/a.test.ts', status: 'removed', przed: JEDEN };
+  assert.equal(ocen({ pliki: [usuniety], galaz: 'wzorce/stary-wzorzec' }).ok, true, 'same testy');
+  assert.equal(ocen({ pliki: [usuniety, { plik: 'tests/fixtures/ksiegowosc/zlote/a.json', status: 'removed' }], galaz: 'wzorce/x' }).ok, true);
+  const zKodem = ocen({ pliki: [usuniety, { plik: 'lib/podatki/ryczalt.ts', status: 'modified' }], galaz: 'wzorce/x' });
+  assert.equal(zKodem.ok, false, 'wzorce/* ze zmianą kodu nie zwalnia');
+  assert.match(zKodem.bledy.join('\n'), /liczba testów spada/);
+});
+
+test('B5 po drugim czytelniku: napisy z /* i // nie psują liczenia; napisy się nie liczą', () => {
+  const kod = `import { expect, it } from 'vitest';
+const glob = '**/*.test.ts';
+it('a', () => { expect(glob).toBe('**/*.test.ts'); });
+const url = 'a//b';
+it('b', () => { expect(url).toContain('//'); });
+const s = 'it( expect(';
+it(\`c \${'x'}\`, () => { expect('app/**/*.tsx').toBeTruthy(); });
+`;
+  assert.deepEqual(policz(kod), { testy: 3, asercje: 3 });
+  const regex = "const POZA = [/^app\\/admin\\//, /'/]; it('a', () => { expect(POZA.length).toBe(2); });\nconst x = a / b / c; it('b', () => { expect(x).toBe(1); });\n";
+  assert.deepEqual(policz(regex), { testy: 2, asercje: 2 }, 'literał wyrażenia regularnego i dzielenie');
+});
+
+test('B5 po drugim czytelniku: e2e Playwright liczony; PR z bazą inną niż main zatrzymany', () => {
+  const e2e = { plik: 'e2e/dymne.spec.ts', status: 'removed', przed: "import { test, expect } from '@playwright/test';\ntest('x', async () => { expect(1).toBe(1); });" };
+  assert.equal(ocen({ pliki: [e2e], galaz: 'claude/x' }).ok, false);
+  const w = ocen({ pliki: [plik()], galaz: 'claude/x', baza: 'claude/stos' });
+  assert.equal(w.ok, false);
+  assert.match(w.bledy.join('\n'), /tylko PR do main/);
 });
 
 test('treść, której nie dało się pobrać: zatrzymany (fail-closed)', () => {
@@ -78,7 +119,7 @@ test('raport: co zrobić i bez znaków sterujących z nazw plików', () => {
 });
 
 test('workflow: pull_request_target, kod z bazy, bez sekretów', () => {
-  assert.match(WORKFLOW, /pull_request_target:\n\s+types: \[opened, synchronize, reopened, ready_for_review\]/);
+  assert.match(WORKFLOW, /pull_request_target:\n\s+types: \[opened, synchronize, reopened, edited, ready_for_review\]/);
   assert.match(WORKFLOW, /name: Integralność testów/);
   assert.match(WORKFLOW, /merge_group:/);
   assert.doesNotMatch(WORKFLOW, /ref: \$\{\{ github\.event\.pull_request\.head/);

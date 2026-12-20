@@ -9,22 +9,79 @@
 // uruchamiany: skrypt czyta przez API listę plików i treść plików testów
 // z punktu rozejścia i z głowy PR (dane, nie wykonanie).
 //
-// Liczenie jest przybliżone (wyrażenia regularne po usunięciu komentarzy):
-// test to wywołanie it(…)/test(…) (także .each, .concurrent, .skipIf(…)…),
-// asercja to expect(…), expect.soft(…), expectTypeOf(…), assert(…), assert.x(…).
-// Zakomentowany test zatrzymuje eslint (vitest/no-commented-out-tests).
+// Liczenie jest przybliżone (wyrażenia regularne po usunięciu komentarzy
+// i treści napisów): test to wywołanie it(…)/test(…) (także .each, .concurrent,
+// .skipIf(…)…), asercja to expect(…), expect.soft(…), expectTypeOf(…),
+// assert(…), assert.x(…). Plik liczy się „po zmianie” tylko w ścieżce, którą
+// coś uruchamia (URUCHAMIANE); wyjście z niej to usunięcie. Czego liczenie nie
+// złapie: osłabionej asercji (expect(true).toBe(true)), pustego testu w zamian
+// za ważny, `it.skip` (zatrzymuje go eslint, vitest/no-disabled-tests). To
+// ocenia Recenzja AI i (trzecia część B5) Stryker. Zakomentowany test obniża
+// liczbę, a do tego zatrzymuje go eslint.
 //
 // Kod wyjścia: 0 dobrze, 1 PR zatrzymany, 2 błąd.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const PLIK_TESTU = /(^|\/)[^/]+\.test\.(?:ts|tsx|js|mjs|cjs)$/;
+export const PLIK_TESTU = /(^|\/)[^/]+\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs)$/;
+// Ścieżki, które naprawdę uruchamiają vitest.config.ts, vitest.rls.config.ts,
+// vitest.filtr.config.ts, `pnpm test` (lib/xml) i `node --test` w ci.yml, oraz
+// e2e Playwright. Listy uruchomień są w CODEOWNERS i w maszynerii filtra.
+export const URUCHAMIANE = [
+  /^tests\/.+\.test\.tsx?$/,
+  /^lib\/xml\/(?:invoice-calculator|fa3-generator|validator)\.test\.ts$/,
+  /^(?:scripts\/(?:ci|security)|ops)\/.+\.test\.mjs$/,
+  /^e2e\/.+\.spec\.ts$/,
+];
+const uruchamiany = (plik) => URUCHAMIANE.some((w) => w.test(plik));
 const GALAZ_WZORCOW = 'wzorce/';
+// PR z gałęzi wzorce/* zwalnia ze spadku tylko wtedy, gdy zmienia wyłącznie
+// testy, dane testów i wzorce (do czasu manifestu księgowej AI z B2).
+const TYLKO_WZORCE = /^(?:tests\/|e2e\/|filtr\/przepisy\/)/;
 
+/** Kod bez komentarzy i bez treści napisów (cudzysłowy zostają), mały lekser. */
 export function bezKomentarzy(kod) {
-  return String(kod ?? '')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+  const z = String(kod ?? '');
+  let wynik = '';
+  // Ostatni znak kodu (bez odstępów): po nim „/” zaczyna wyrażenie regularne, nie dzielenie.
+  const przedRegexem = (w) => /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/.test(w.slice(-20));
+  for (let i = 0; i < z.length; ) {
+    const c = z[i];
+    const n = z[i + 1];
+    if (c === '/' && n !== '/' && n !== '*' && przedRegexem(wynik)) {
+      wynik += '/';
+      i++;
+      let klasa = false;
+      while (i < z.length && z[i] !== '\n' && (klasa || z[i] !== '/')) {
+        if (z[i] === '\\') i++;
+        else if (z[i] === '[') klasa = true;
+        else if (z[i] === ']') klasa = false;
+        i++;
+      }
+      wynik += '/';
+      i++;
+    } else if (c === '/' && n === '/') {
+      while (i < z.length && z[i] !== '\n') i++;
+    } else if (c === '/' && n === '*') {
+      const koniec = z.indexOf('*/', i + 2);
+      i = koniec === -1 ? z.length : koniec + 2;
+      wynik += ' ';
+    } else if (c === '"' || c === "'" || c === '`') {
+      wynik += c;
+      i++;
+      while (i < z.length && z[i] !== c) {
+        if (z[i] === '\\') i++;
+        else if (c !== '`' && z[i] === '\n') break;
+        i++;
+      }
+      wynik += c;
+      i++;
+    } else {
+      wynik += c;
+      i++;
+    }
+  }
+  return wynik;
 }
 
 /** { testy, asercje } w treści pliku testu. */
@@ -37,17 +94,22 @@ export function policz(kod) {
 
 /**
  * @param {{ pliki: {plik: string, status: string, poprzedni?: string, przed?: string | null, po?: string | null}[],
- *   galaz?: string }} dane `przed`: treść z punktu rozejścia (pliku poprzedniego przy zmianie nazwy),
+ *   galaz?: string, baza?: string }} dane `baza`: gałąź bazowa PR (domyślnie main) `przed`: treść z punktu rozejścia (pliku poprzedniego przy zmianie nazwy),
  *   `po`: treść z głowy PR; null = nie udało się pobrać.
  */
 export function ocen(dane) {
   const bledy = [];
   const wiersze = [];
-  const wzorce = typeof dane.galaz === 'string' && dane.galaz.startsWith(GALAZ_WZORCOW) && dane.galaz.length > GALAZ_WZORCOW.length;
+  if ((dane.baza ?? 'main') !== 'main') bledy.push(`oceniam tylko PR do main, a baza to ${dane.baza} (po zmianie bazy przebieg rusza sam)`);
+  const wzorce =
+    typeof dane.galaz === 'string' &&
+    dane.galaz.startsWith(GALAZ_WZORCOW) &&
+    dane.galaz.length > GALAZ_WZORCOW.length &&
+    dane.pliki.every((p) => TYLKO_WZORCE.test(p.plik) && (!p.poprzedni || TYLKO_WZORCE.test(p.poprzedni)));
   const suma = { przed: { testy: 0, asercje: 0 }, po: { testy: 0, asercje: 0 } };
   for (const p of dane.pliki) {
     const byl = p.status !== 'added' && PLIK_TESTU.test(p.poprzedni ?? p.plik);
-    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.plik);
+    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.plik) && uruchamiany(p.plik);
     if (!byl && !jest) continue;
     if ((byl && p.przed == null) || (jest && p.po == null)) {
       bledy.push(`${p.plik}: nie udało się pobrać treści, więc nie da się policzyć testów (fail-closed)`);
@@ -60,7 +122,6 @@ export function ocen(dane) {
       suma.po[k] += po[k];
     }
     wiersze.push(`${p.plik}: testy ${przed.testy} → ${po.testy}, asercje ${przed.asercje} → ${po.asercje}`);
-    if (byl && !jest && !wzorce) bledy.push(`${p.poprzedni ?? p.plik}: plik testu usunięty (wolno tylko w PR z gałęzi wzorce/*)`);
   }
   if (!wzorce) {
     if (suma.po.testy < suma.przed.testy) bledy.push(`liczba testów spada: ${suma.przed.testy} → ${suma.po.testy}`);
@@ -70,14 +131,14 @@ export function ocen(dane) {
 }
 
 // Znaki sterujące z nazw plików z PR nie trafiają do logu jako polecenia `::`.
-const widoczne = (tekst) => String(tekst).replace(/[\u0000-\u001f\u007f]/g, '?');
+const widoczne = (tekst) => String(tekst).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
 
 export function raport(wynik) {
   const linie = [wynik.ok ? 'Integralność testów: dobrze.' : 'Integralność testów: PR ZATRZYMANY.'];
   for (const b of wynik.bledy) linie.push(`- ${widoczne(b)}`);
   if (!wynik.ok) {
     linie.push(
-      'Co zrobić: przywróć usunięte testy i asercje albo zastąp je mocniejszymi w tym samym PR. Usunięcie testu (np. przestarzałego wzorca) idzie tylko PR z gałęzi wzorce/*.',
+      'Co zrobić: przywróć usunięte testy i asercje albo zastąp je mocniejszymi w tym samym PR (przeniesienie do innego uruchamianego pliku jest w porządku). Usunięcie testu przestarzałego wzorca idzie tylko PR z gałęzi wzorce/*, który zmienia wyłącznie testy i wzorce.',
     );
   }
   if (wynik.wiersze.length) linie.push('', 'Zmienione pliki testów:', ...wynik.wiersze.map((w) => `  ${widoczne(w)}`));
@@ -123,8 +184,11 @@ async function zbierzDane(repo, numer, token) {
   for (const p of pliki) {
     const poprzedni = p.previous_filename;
     const byl = p.status !== 'added' && PLIK_TESTU.test(poprzedni ?? p.filename);
-    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.filename);
-    if (!byl && !jest) continue;
+    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.filename) && uruchamiany(p.filename);
+    if (!byl && !jest) {
+      wynik.push({ plik: p.filename, status: p.status, poprzedni });
+      continue;
+    }
     wynik.push({
       plik: p.filename,
       status: p.status,
@@ -134,7 +198,7 @@ async function zbierzDane(repo, numer, token) {
     });
   }
   const zTegoRepo = pr.head?.repo?.full_name === repo;
-  return { pliki: wynik, galaz: zTegoRepo ? pr.head.ref : undefined };
+  return { pliki: wynik, galaz: zTegoRepo ? pr.head.ref : undefined, baza: pr.base?.ref };
 }
 
 async function main() {
@@ -150,7 +214,7 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((blad) => {
-    console.error(`Integralność testów: błąd: ${blad.message}`);
+    console.error(`Integralność testów: błąd: ${blad.message}. Przy 403 albo przekroczeniu czasu: za dużo plików testów w jednym PR, podziel go.`);
     process.exitCode = 2;
   });
 }
