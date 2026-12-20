@@ -96,6 +96,18 @@ test('B2: kod bez testu — blokada; etykieta zgoda:bez-testu już nie zwalnia, 
   }
 });
 
+test('B2: każda ścieżka z reguł CODEOWNERS trafia na listę obszaru wrażliwego, inne nie', () => {
+  const r = evaluate({
+    agent: true,
+    files: [file('.github/workflows/ci.yml'), file('lib/ksef/a.ts'), file('proxy.ts'), file('lib/flo/b.ts'), file('lib/inne/c.ts'), file('tests/unit/a.test.ts', 'added')],
+    labels: [],
+    events: [],
+    rules: RULES,
+  });
+  assert.deepEqual(r.sensitive, ['.github/workflows/ci.yml', 'lib/ksef/a.ts', 'proxy.ts', 'lib/flo/b.ts']);
+  assert.equal(r.ok, true, r.reasons.join('; '));
+});
+
 test('usunięty test się nie liczy; sama dokumentacja nie wymaga testu', () => {
   const removed = evaluate({ agent: true, files: [file('lib/utils/a.ts'), file('tests/unit/a.test.ts', 'removed')], labels: [], events: [], rules: RULES });
   assert.equal(removed.ok, false);
