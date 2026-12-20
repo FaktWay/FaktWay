@@ -6,6 +6,7 @@ import {
   ZGODA_WYJATKU,
   czytajKarte,
   etykietaWazna,
+  galazPR,
   idPrzepisow,
   liniePatcha,
   obszaryPrzepisow,
@@ -283,6 +284,14 @@ describe('zmiany chronione', () => {
       expect(wynik.ok, String(galaz)).toBe(false);
       expect(wymogi(wynik)).toMatch(/tylko na gałęzi wzorce\//);
     }
+  });
+
+  it('B2: gałąź z forka się nie liczy, nawet nazwana ustawienia/*', () => {
+    const repo = 'FaktWay/FaktWay';
+    expect(galazPR({ head: { ref: 'ustawienia/b2', repo: { full_name: repo } } }, repo)).toBe('ustawienia/b2');
+    expect(galazPR({ head: { ref: 'ustawienia/b2', repo: { full_name: 'obcy/FaktWay' } } }, repo)).toBeUndefined();
+    expect(galazPR({ head: { ref: 'wzorce/x', repo: null } }, repo)).toBeUndefined();
+    expect(galazPR({}, repo)).toBeUndefined();
   });
 
   it('B2: zgoda:zmiana-filtra liczy się tylko na gałęzi ustawienia/*', () => {

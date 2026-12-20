@@ -56,6 +56,11 @@ export const SCIEZKA_ZAPADKI = 'filtr/zapadka.json';
 /** B2 etapu 0: gałąź, na której zgoda w ogóle może się liczyć. */
 export const GALAZ_ZGODY = { [ZGODA_FILTRA]: 'ustawienia/', [ZGODA_WIEDZY]: 'wzorce/' };
 
+/** Nazwa gałęzi PR tylko wtedy, gdy gałąź jest z tego repo (fork nazwie się dowolnie). */
+export function galazPR(pr, repo) {
+  return pr?.head?.repo?.full_name === repo ? pr?.head?.ref : undefined;
+}
+
 /** Maszyneria filtra: zmiana wymaga zgoda:zmiana-filtra (plan B5.4, tabela zmian chronionych). */
 export const MASZYNERIA = [
   '.github/workflows/**',
@@ -185,7 +190,7 @@ export function plikiTestowWPolu(wartosc) {
  * Etykieta zgody jest ważna, gdy jest na PR, ostatnio nadała ją osoba z listy
  * zgód i stało się to po ostatnim pushu.
  * @param {string} nazwa
- * @param {{ obecne: string[], zdarzenia: {event: string, label?: {name: string}, actor?: {login: string}, created_at?: string}[], osoby: string[], ostatniPush?: string }} kontekst
+ * @param {{ obecne: string[], zdarzenia: {event: string, label?: {name: string}, actor?: {login: string}, created_at?: string}[], osoby: string[], ostatniPush?: string, galaz?: string }} kontekst
  */
 export function etykietaWazna(nazwa, { obecne, zdarzenia, osoby, ostatniPush, galaz }) {
   if (nazwa === ZGODA_WYJATKU) return { wazna: false, powod: 'od B2 etapu 0 wyjątków od filtra nie ma' };
@@ -428,7 +433,12 @@ export function ocenPR(dane) {
             : etykieta === ZGODA_WYJATKU
               ? 'Dodaj test w tests/ albo usuń komentarz filtr-wyjatek. Wyjątków nie ma: PR czeka, a raport dnia go zgłasza.'
               : 'Zmiana maszynerii idzie tylko z gałęzi ustawienia/*: poproś właściciela o etykietę po ostatnim pushu; agenci etykiet zgody nie nadają.',
-        wyjatek: `etykietę nadaje tylko ${dane.osoby.join(', ')} (filtr/zgody.json na main)`,
+        wyjatek:
+          etykieta === ZGODA_WYJATKU
+            ? 'brak: wyjątków od filtra nie ma (B2 etapu 0)'
+            : wynik.powod.startsWith('ta zgoda liczy się')
+              ? `otwórz PR z gałęzi ${GALAZ_ZGODY[etykieta]}* w tym repo; etykietę nadaje tylko ${dane.osoby.join(', ')}`
+              : `etykietę nadaje tylko ${dane.osoby.join(', ')} (filtr/zgody.json na main)`,
       });
     }
   }
@@ -473,7 +483,7 @@ function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }) {
     blad('karta zmiany: zmiana wiedzy bez źródła', 'Wpisz źródło (Dz.U. z pozycją, ISAP, MF, ZUS albo podpis księgowej) w polu „Źródło zmiany wiedzy”.');
   }
   if (wymaganeZgody.has(ZGODA_WYJATKU) && polePuste(karta.wyjatki ?? '')) {
-    blad('karta zmiany: wyjątek bez uzasadnienia', 'Opisz w polu „Wyjątki od filtra”, dlaczego zmiana nie ma testu albo ma komentarz filtr-wyjatek.');
+    blad('karta zmiany: wyjątek bez uzasadnienia', 'Wyjątków nie ma (B2 etapu 0): dodaj test albo usuń komentarz filtr-wyjatek.');
   }
   if (poziom === 'R1') {
     if (polePuste(karta.przepisy ?? '')) {
@@ -680,7 +690,7 @@ export async function zbierzDane({ repo, numer, token }) {
       zdarzenia,
       osoby: zgody.osoby ?? [],
       ostatniPush: ostatni?.commit?.committer?.date,
-      galaz: pr.head?.ref,
+      galaz: galazPR(pr, repo),
       plikiRepo: plikiRepozytorium(),
       przepisy,
       obszaryPrzepisow: obszaryReguly,
