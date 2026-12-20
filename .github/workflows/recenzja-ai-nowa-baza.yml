@@ -1,0 +1,48 @@
+name: Recenzja AI - nowa baza
+
+# B3 etapu 0. Po zmianie bazy PR (np. stos przestawiony na main) zmienia się
+# diff, a commit głowy nie. Recenzja AI z poprzedniej bazy zostałaby zielona,
+# więc ten workflow ponawia ostatni przebieg „Recenzja AI” dla głowy PR;
+# skrypt pobiera pliki PR przez API, czyli już względem nowej bazy.
+#
+# Osobny workflow, bo zdarzenie `edited` w recenzja-ai.yml musiałoby albo
+# uruchamiać recenzję przy każdej zmianie tytułu i opisu, albo pomijać zadania,
+# a pominięte zadanie GitHub liczy jako zaliczone i przykryłoby czerwony wynik.
+# Bez checkoutu, bez kodu z PR i bez sekretów.
+on:
+  pull_request_target:
+    types: [edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ponow:
+    name: Recenzja AI - nowa baza
+    if: github.event.changes.base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # ponowienie przebiegu
+    steps:
+      - name: Ponów Recenzję AI względem nowej bazy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GLOWA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          id=$(gh run list --workflow recenzja-ai.yml --event pull_request_target --commit "$GLOWA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$id" ]; then
+            echo "Brak przebiegu Recenzji AI dla $GLOWA (szkic): recenzja ruszy po oznaczeniu PR jako gotowy."
+            exit 0
+          fi
+          # Trwający przebieg mógł pobrać pliki względem starej bazy: przerwij i ponów.
+          if [ "$(gh run view "$id" --json status --jq .status)" != completed ]; then
+            gh run cancel "$id" || true
+            for _ in $(seq 1 30); do
+              [ "$(gh run view "$id" --json status --jq .status)" = completed ] && break
+              sleep 5
+            done
+          fi
+          gh run rerun "$id"
+          echo "Ponowiony przebieg $id dla $GLOWA."

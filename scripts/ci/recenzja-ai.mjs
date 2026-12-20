@@ -21,17 +21,22 @@
 //     "zadania": [{ "id": "B3", "tytul": "…", "kryteria": ["…"] }] }
 // PR wskazuje zadanie nazwą gałęzi <prefiks>/<id>-<temat> (np.
 // ustawienia/b3-recenzja-ai). Bez pliku albo bez wskazania recenzent ocenia
-// według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi.
+// według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi
+// (poza renovate/* i agent/nocny-*, które zadania nie wskażą).
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { KATALOG_REPO, pasujeDoWzorca } from '../filtr/mapa.mjs';
+import { KATALOG_REPO, pasujeDoWzorca, sygnalyNazwy, wczytajMape } from '../filtr/mapa.mjs';
 
-export const LIMIT_ZMIANY = 90_000; // bajtów diffu; prompt idzie zmienną środowiska (limit 128 KiB)
-const LIMIT_POLECENIA = 120_000;
+// Prompt idzie do akcji zmienną środowiska, także drugi raz jako JSON (ALL_INPUTS);
+// Linux pozwala na 128 KiB na jedną zmienną, więc liczymy bajty po JSON.stringify.
+export const LIMIT_ZMIANY = 90_000;
+export const LIMIT_POLECENIA = 120_000;
 const ZADANIA = 'docs/budowa/zadania.json';
-const POMIJANE = new Set(['pnpm-lock.yaml']);
+const BLOKADA = /(^|\/)pnpm-lock\.yaml$/;
+// Z pliku blokady: zmienione linie bez samych skrótów integrity (nazwy, wersje, overrides, tarball).
+const LINIA_BLOKADY = (l) => /^[+-](?![+-])/.test(l) && !/^[+-]\s*resolution: \{integrity: [^,}]+\}$/.test(l);
 const BINARNE = /\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|otf)$/i;
 
 // Recenzja 2: obszary R1 i R2 z filtr/mapa-ryzyka.json oraz ścieżki niżej.
@@ -39,11 +44,21 @@ const SCIEZKI_RECENZJI_2 = [
   'supabase/migrations/**',
   'lib/supabase/**',
   'lib/{ksef,xml,billing,stripe,exports,ksiegowosc,kadry}/**',
+  'supabase/**',
   'filtr/**',
+  'tests/filtr/**',
+  'tests/helpers/**',
   'tests/rls-*',
   'tests/**/rls-*',
+  'vitest.rls.config.ts',
+  'app/actions/ksef*',
+  'scripts/ops/{kontrola-migracji.mjs,wgraj-migracje.sh,nocne-wdrozenie.sh}',
+  'scripts/ci/{migracje-niewgrane.mjs,rls-local.sh}',
+  'scripts/security/sql/**',
+  'scripts/*ksef*',
 ];
-const TEST_Z_OBSZARU = /^tests\/.*(ksef|fa3|jpk|vat|pit|zus|kpir|ryczalt|ksiegow|podat|skladk|faktur|invoice|billing|stripe|rls|migrac|kwot|walut|upo)/i;
+// Gałęzie, które nigdy nie wskażą zadania; przy "wymagajZadania": true idą zasadami ogólnymi.
+const BEZ_ZADANIA = ['renovate/', 'agent/nocny-'];
 
 export const SCHEMAT_WERDYKTU = {
   type: 'object',
@@ -101,6 +116,7 @@ export function zadanieDlaGalezi(galaz, zadania) {
   return pasujace.sort((a, b) => b.id.length - a.id.length)[0] ?? null;
 }
 
+/** `mapa` z wczytajMape (z sygnałami nazw) albo surowa (tylko obszary i ścieżki). */
 export function dotyczyRecenzji2(pliki, mapa) {
   const powody = [];
   for (const p of pliki) {
@@ -109,11 +125,17 @@ export function dotyczyRecenzji2(pliki, mapa) {
         (o) => (o.poziom === 'R1' || o.poziom === 'R2') && o.sciezki.some((w) => pasujeDoWzorca(w, nazwa)),
       );
       if (obszar) powody.push(`${nazwa} (${obszar.poziom}, ${obszar.id})`);
-      else if (SCIEZKI_RECENZJI_2.some((w) => pasujeDoWzorca(w, nazwa)) || TEST_Z_OBSZARU.test(nazwa)) powody.push(nazwa);
+      else if (SCIEZKI_RECENZJI_2.some((w) => pasujeDoWzorca(w, nazwa))) powody.push(nazwa);
+      else if (mapa._nazwy && sygnalyNazwy(mapa, nazwa).length > 0) powody.push(`${nazwa} (${sygnalyNazwy(mapa, nazwa).join(', ')})`);
     }
   }
   return { dotyczy: powody.length > 0, powody };
 }
+
+// \r i inne znaki sterujące z PR (nazwy plików, treść) jako widoczne symbole: runner dzieli
+// linie logu także na \r, więc linia z PR mogłaby zacząć się od polecenia `::`.
+export const widoczne = (tekst) =>
+  String(tekst).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (z) => `<0x${z.charCodeAt(0).toString(16).padStart(2, '0')}>`);
 
 export function zlozZmiane(pliki) {
   if (pliki.length === 0) return { blad: 'PR nie ma zmienionych plików (brak plików do recenzji).' };
@@ -123,8 +145,10 @@ export function zlozZmiane(pliki) {
     const stara = p.previous_filename ?? p.filename;
     czesci.push(`diff --git a/${stara} b/${p.filename}\nstatus: ${p.status}`);
     if (p.previous_filename) czesci.push(`zmiana nazwy: ${p.previous_filename} → ${p.filename}`);
-    if (POMIJANE.has(p.filename)) {
-      czesci.push(`${p.filename}: pominięty (plik generowany przez pnpm; wersje zależności widać w package.json)`);
+    if (BLOKADA.test(p.filename)) {
+      const linie = typeof p.patch === 'string' ? p.patch.split('\n').filter(LINIA_BLOKADY) : [];
+      czesci.push(`${p.filename}: plik generowany przez pnpm; niżej zmienione linie bez skrótów integrity${typeof p.patch === 'string' ? '' : ' (GitHub nie podał fragmentu)'}`);
+      czesci.push(...linie.slice(0, 300), ...(linie.length > 300 ? [`(… i ${linie.length - 300} linii więcej)`] : []));
     } else if (typeof p.patch === 'string') {
       czesci.push(`--- a/${stara}\n+++ b/${p.filename}\n${p.patch}`);
     } else if (p.status === 'removed' || BINARNE.test(p.filename) || (p.status === 'renamed' && !(p.changes > 0))) {
@@ -134,9 +158,9 @@ export function zlozZmiane(pliki) {
     }
   }
   if (niewidoczne.length > 0) {
-    return { blad: `Recenzent nie widzi zmiany w plikach: ${niewidoczne.join(', ')} (GitHub nie podaje fragmentu, zwykle za duży plik). Podziel PR na mniejsze.` };
+    return { blad: `Recenzent nie widzi zmiany w plikach: ${widoczne(niewidoczne.join(', '))} (GitHub nie podaje fragmentu, zwykle za duży plik). Podziel PR na mniejsze.` };
   }
-  const tekst = czesci.join('\n');
+  const tekst = widoczne(czesci.join('\n'));
   const bajty = Buffer.byteLength(tekst);
   if (bajty > LIMIT_ZMIANY) {
     return { blad: `Zmiana za duża do recenzji AI (${Math.round(bajty / 1000)} KB, limit ${LIMIT_ZMIANY / 1000} KB). Podziel PR na mniejsze.` };
@@ -159,13 +183,13 @@ zależy od czegoś, czego zmiana nie pokazuje i nie sprawdza testem, to uwaga bl
 Werdykt „przechodzi” tylko wtedy, gdy po rzetelnej próbie nie znajdziesz konkretnego błędu.`,
 };
 
-export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania }) {
+export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '' }) {
   let kryteria;
   if (zadanie) {
     kryteria = `Zadanie ${zadanie.id}: ${zadanie.tytul}\nKryteria zadania:\n${zadanie.kryteria.map((k) => `- ${k}`).join('\n')}`;
   } else if (!zadania) {
     kryteria = `Plik ${ZADANIA} jeszcze nie istnieje: oceniasz według zasad ogólnych.`;
-  } else if (zadania.wymagajZadania) {
+  } else if (zadania.wymagajZadania && !BEZ_ZADANIA.some((prefiks) => galaz.startsWith(prefiks))) {
     return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. ustawienia/b3-temat.` };
   } else {
     kryteria = `Gałąź nie wskazuje zadania z ${ZADANIA}: oceniasz według zasad ogólnych.`;
@@ -209,7 +233,7 @@ export function odpowiedzZPliku(tresc) {
   return t.startsWith('{') && t.endsWith('}') ? t : '';
 }
 
-const czysc = (tekst) => String(tekst).replaceAll('::', ': :'); // bez poleceń dla runnera w logu
+const czysc = (tekst) => widoczne(tekst).replaceAll('::', ': :'); // bez poleceń dla runnera w logu
 
 export function ocenWerdykt(surowy) {
   let w;
@@ -262,14 +286,18 @@ function wyjscie(nazwa, wartosc) {
   appendFileSync(process.env.GITHUB_OUTPUT, `${nazwa}<<${koniec}\n${wartosc}\n${koniec}\n`);
 }
 
-async function plikiPr(repo, numer, token) {
+async function api(sciezka) {
+  const odp = await fetch(`https://api.github.com${sciezka}`, {
+    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' },
+  });
+  if (!odp.ok) throw new Error(`GitHub API ${odp.status}: ${sciezka}`);
+  return odp.json();
+}
+
+async function plikiPr(repo, numer) {
   const pliki = [];
   for (let strona = 1; strona <= 30; strona++) {
-    const odp = await fetch(`https://api.github.com/repos/${repo}/pulls/${numer}/files?per_page=100&page=${strona}`, {
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
-    });
-    if (!odp.ok) throw new Error(`GitHub API ${odp.status} przy liście plików PR #${numer}`);
-    const czesc = await odp.json();
+    const czesc = await api(`/repos/${repo}/pulls/${numer}/files?per_page=100&page=${strona}`);
     pliki.push(...czesc);
     if (czesc.length < 100) return pliki;
   }
@@ -282,13 +310,18 @@ async function przygotuj(rodzaj) {
     return zakoncz(false, 'PR z forka: recenzje AI wymagają sekretu, więc się nie uruchamiają. Przenieś zmianę na gałąź w tym repozytorium.');
   }
   const pr = zdarzenie.pull_request;
-  const pliki = await plikiPr(zdarzenie.repository.full_name, pr.number, process.env.GITHUB_TOKEN);
+  // Werdykt dotyczy commitu ze zdarzenia: gdy PR ma już nowszy, ten przebieg nie ocenia innego diffu.
+  const glowa = await api(`/repos/${zdarzenie.repository.full_name}/pulls/${pr.number}`);
+  if (glowa.head.sha !== pr.head.sha) {
+    return zakoncz(false, `PR ma nowszy commit (${glowa.head.sha.slice(0, 7)}) niż ten przebieg (${pr.head.sha.slice(0, 7)}); oceni go przebieg nowszego pushu.`);
+  }
+  const pliki = await plikiPr(zdarzenie.repository.full_name, pr.number);
   if (rodzaj === 2) {
-    const mapa = JSON.parse(readFileSync(`${KATALOG_REPO}/filtr/mapa-ryzyka.json`, 'utf8'));
+    const mapa = wczytajMape();
     const zakres = dotyczyRecenzji2(pliki, mapa);
     wyjscie('dotyczy', String(zakres.dotyczy));
     if (!zakres.dotyczy) return zakoncz(true, 'Recenzja AI 2: nie dotyczy (PR nie zmienia pieniędzy, podatków, plików urzędowych, KSeF, RLS ani migracji).');
-    console.log(`Recenzja AI 2 dotyczy:\n- ${zakres.powody.join('\n- ')}`);
+    console.log(`Recenzja AI 2 dotyczy:\n- ${widoczne(zakres.powody.join('\n- '))}`);
   } else {
     wyjscie('dotyczy', 'true');
   }
@@ -301,9 +334,9 @@ async function przygotuj(rodzaj) {
   const zadanie = zadanieDlaGalezi(pr.head.ref, zadania);
   const zmiana = zlozZmiane(pliki);
   if (zmiana.blad) return zakoncz(false, zmiana.blad);
-  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania });
+  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref });
   if (polecenie.blad) return zakoncz(false, polecenie.blad);
-  if (Buffer.byteLength(polecenie.tekst) > LIMIT_POLECENIA) return zakoncz(false, 'Polecenie dla recenzenta za duże. Podziel PR na mniejsze.');
+  if (Buffer.byteLength(JSON.stringify(polecenie.tekst)) > LIMIT_POLECENIA) return zakoncz(false, 'Polecenie dla recenzenta za duże. Podziel PR na mniejsze.');
   wyjscie('polecenie', polecenie.tekst);
   console.log(`Recenzja AI ${rodzaj}: ${pliki.length} plików, zadanie: ${zadanie ? zadanie.id : 'brak (zasady ogólne)'}`);
 }
