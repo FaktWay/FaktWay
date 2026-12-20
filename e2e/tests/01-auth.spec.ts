@@ -1,5 +1,5 @@
 import { AuthPage } from '../pages/auth-page';
-import { TEST_PASSWORD, uniqueEmail } from '../helpers/test-data';
+import { POWOD_PRODUKCJA_NA_HTTP, PRODUKCJA_NA_HTTP, TEST_PASSWORD, uniqueEmail } from '../helpers/test-data';
 import { cleanupUser } from '../helpers/db-seed';
 import { test, expect } from '../fixtures';
 
@@ -50,6 +50,7 @@ test.describe('Auth flow', () => {
   });
 
   test('forgot-password przyjmuje email i pokazuje confirmation', async ({ page, seededUser }) => {
+    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const auth = new AuthPage(page);
     await auth.gotoForgotPassword();
     await page.locator('#email').fill(seededUser.email);
