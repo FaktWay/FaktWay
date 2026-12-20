@@ -102,10 +102,10 @@ if [ "${ZESTAW}" = "pelny" ]; then
     hiett/serverless-redis-http:0.0.10 >/dev/null
   export UPSTASH_REDIS_REST_URL="http://127.0.0.1:8079" UPSTASH_REDIS_REST_TOKEN="${SRH_TOKEN}"
   for _ in $(seq 1 30); do
-    if curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" 2>/dev/null | grep -q PONG; then break; fi
+    if curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -H "Content-Type: application/json" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" 2>/dev/null | grep -q PONG; then break; fi
     sleep 1
   done
-  curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" | grep -q PONG \
+  curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -H "Content-Type: application/json" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" | grep -q PONG \
     || { echo "::error::Redis (SRH) nie odpowiada"; docker logs e2e-srh 2>&1 | tail -n 50; exit 1; }
 fi
 
