@@ -64,7 +64,9 @@ export const KSEF_MOCK_NUMBER = '1234567890-20260512-AAAAAA000001-AB';
  * Zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) przyjmuje wtedy tylko
  * https, więc biometria i reset hasła odmawiają. Testy tych ścieżek mają tu
  * `test.fail`: zrobią się czerwone, gdy środowisko dostanie https.
+ * `E2E_BUILD_PRODUKCYJNY=1` ustawia `scripts/ci/e2e-dymny.sh` (build i `next start`).
  */
-export const PRODUKCJA_NA_HTTP = Boolean(process.env.CI) && /^http:\/\//.test(process.env.E2E_BASE_URL ?? '');
+export const PRODUKCJA_NA_HTTP =
+  process.env.E2E_BUILD_PRODUKCYJNY === '1' && /^http:\/\//.test(process.env.E2E_BASE_URL ?? '');
 export const POWOD_PRODUKCJA_NA_HTTP =
   'C1: ograniczenie środowiska: build produkcyjny na http://localhost, a zaufany adres aplikacji (lib/auth/trusted-origin.ts) wymaga wtedy https; do osobnej naprawy (https w CI)';

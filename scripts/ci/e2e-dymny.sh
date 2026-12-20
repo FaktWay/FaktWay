@@ -70,6 +70,8 @@ export NEXT_PUBLIC_APP_ENV="development"
 # Jawny znacznik środowiska nie-produkcyjnego (`lib/security/environment.ts`).
 export APP_ENV="test"
 export KSEF_ENV="test"
+# Testy wiedzą, że serwer to build produkcyjny (`e2e/helpers/test-data.ts`).
+export E2E_BUILD_PRODUKCYJNY=1
 # Klucz jednorazowy na ten przebieg: nic nie jest nim jeszcze zaszyfrowane.
 KSEF_CREDENTIALS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export KSEF_CREDENTIALS_ENCRYPTION_KEY
@@ -96,10 +98,11 @@ if [ "${ZESTAW}" = "pelny" ]; then
   # maszyna GitHuba znika po jobie, więc kontenerów nie sprzątamy.
   SRH_TOKEN="$(openssl rand -hex 24)"
   docker network create e2e-redis >/dev/null
-  docker run -d --name e2e-redis --network e2e-redis redis:7.2 >/dev/null
+  docker run -d --name e2e-redis --network e2e-redis \
+    redis:7.2@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5 >/dev/null
   docker run -d --name e2e-srh --network e2e-redis -p 127.0.0.1:8079:80 \
     -e SRH_MODE=env -e SRH_TOKEN="${SRH_TOKEN}" -e SRH_CONNECTION_STRING=redis://e2e-redis:6379 \
-    hiett/serverless-redis-http:0.0.10 >/dev/null
+    hiett/serverless-redis-http:0.0.10@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 >/dev/null
   export UPSTASH_REDIS_REST_URL="http://127.0.0.1:8079" UPSTASH_REDIS_REST_TOKEN="${SRH_TOKEN}"
   for _ in $(seq 1 30); do
     if curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -H "Content-Type: application/json" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" 2>/dev/null | grep -q PONG; then break; fi
