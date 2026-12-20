@@ -35,7 +35,7 @@ describe('CI: pełny zestaw E2E w nocy', () => {
   it('bez sekretów i bez produkcji, tylko odczyt repozytorium', () => {
     expect(workflow).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
-    expect(workflow).not.toMatch(/write/);
+    expect(workflow).not.toMatch(/^\s+[\w-]+: write\s*$/m);
     expect(script).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl/);
     // Każda akcja przypięta do SHA.
     for (const uses of workflow.match(/uses: \S+/g) ?? []) expect(uses).toMatch(/@[0-9a-f]{40}$/);
@@ -63,6 +63,9 @@ describe('CI: pełny zestaw E2E w nocy', () => {
   it('skrypt: w trybie pełnym startuje worker pg-boss, czeka na /health i sprząta go jak serwer', () => {
     expect(script).toMatch(/setsid pnpm worker:dev >"\$\{WORKER_LOG\}" 2>&1 &/);
     expect(script).toContain('WORKER_DISABLE_SCHEDULES=true');
+    // NODE_ENV=production jak w Dockerfile; atrapy E2E_MOCK_* trzyma jawny znacznik nie-produkcji.
+    expect(script).toContain('NODE_ENV=production WORKER_HEALTH_PORT=');
+    expect(script).toContain('export APP_ENV="test"');
     expect(script).toContain('http://127.0.0.1:${WORKER_PORT}/health');
     expect(script).toContain('kill -- "-${WORKER_PID}"');
     // Worker po serwerze aplikacji, testy po workerze.

@@ -55,6 +55,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Supabase + migracje + build + aplikacja + worker + pełny zestaw
         id: zestaw
+        # Krótszy niż job: przy zawieszeniu podsumowanie i artefakt i tak powstaną.
+        timeout-minutes: 60
         run: scripts/ci/e2e-dymny.sh
         env:
           E2E_ZESTAW: pelny
@@ -76,5 +78,6 @@ jobs:
           path: |
             e2e-noc/wyniki.json
             e2e-noc/e2e-noc-wynik.json
+            test-results/
           retention-days: 14
           if-no-files-found: warn

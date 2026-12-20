@@ -20,7 +20,14 @@ z `E2E_ZESTAW=pelny`. Konta i firmy zakładają same testy, z adresami
 `@ksef-saas.test` i zmyślonym NIP-em (`fictionalNip`). Bez sekretów
 repozytorium, bez produkcji. KSeF, poczta, GUS i AI są atrapami (`E2E_MOCK_*`).
 
-Workflow biegnie też na PR, który zmienia sam workflow albo jego skrypty.
+Workflow biegnie też na PR, który zmienia sam workflow albo jego skrypty
+(także `scripts/ci/e2e-dymny.sh`). Kontrola nie jest wymagana, ale
+`scal-pr.sh` odmawia przy każdej czerwonej, więc taki PR przechodzi dopiero
+przy zielonym pełnym zestawie.
+
+Czego środowisko nie ma: magazynu plików (`R2_*`) i Redisa. Ścieżki, które
+zapisują XML, UPO albo pliki, mogą tu paść z braku magazynu, a testy wymagające
+Redisa same się pomijają.
 
 ## Gdzie wynik
 
@@ -28,6 +35,7 @@ Przebieg w zakładce Actions, workflow „E2E: pełny zestaw (noc)”. Artefakt
 `e2e-noc` (14 dni):
 
 - `wyniki.json`: pełny raport JSON Playwrighta,
+- `test-results/`: zrzuty ekranu i nagrania testów, które padły,
 - `e2e-noc-wynik.json`: `{status, failed, total, sha, run_url}`, a przy
   czerwonym bez listy testów także `powod`. `status` to `zielony` albo
   `czerwony`; czerwony jest też wtedy, gdy testy w ogóle nie ruszyły.
