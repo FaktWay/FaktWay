@@ -25,7 +25,7 @@ Oznaczenia: 🔴 bloker startu · 🟠 przed pierwszym płacącym klientem · �
   zakup i zachować dowód (faktura/e-mail z Framera) albo kupić. Licencja
   obejmuje jeden projekt i tylko po zapłacie; bez tego ilustracje, filmy
   i zdjęcia z `public/landing/` naruszają prawa autorskie. — Bartosz
-- [ ] 🔴 **Szablon panelu Finora** (`docs/koordynacja/PLAN-FINORA.md`) —
+- [ ] 🔴 **Szablon panelu Finora** (`docs/archiwum/koordynacja/PLAN-FINORA.md`) —
   sprawdzić warunki licencji (czy obejmuje produkt SaaS dla klientów)
   i zachować dowód zakupu. — Bartosz
 - [ ] 🟠 **Zrzuty prawdziwego panelu FaktWay** na stronę główną (zrzuty
