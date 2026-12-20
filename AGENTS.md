@@ -117,7 +117,7 @@ Dawne sekcje tego pliku leżą w runbookach; odnośniki typu `AGENTS.md, „Wgry
 | blokada „ten sam koszt dwa razy” (FZ-022) | [`koszt-dwa-razy.md`](docs/runbooks/koszt-dwa-razy.md) | `./scripts/ops/koszt-dwa-razy.sh` (odczyt) |
 
 Skille w `.claude/skills/`: `/wdrozenie`, `/wydaj` (tylko właściciel), `/migracja`, `/naprawa`, `/nastepne-zadanie`,
-`/fa3-ksef`, `/telefon-review`, `/telefon-app`, `/filtr`; operacyjne tylko na polecenie.
+`/wzorce` (strażnik wzorców), `/fa3-ksef`, `/telefon-review`, `/telefon-app`, `/filtr`; operacyjne tylko na polecenie.
 
 ## Praca w worktree
 
