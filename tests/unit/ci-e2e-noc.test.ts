@@ -77,8 +77,10 @@ describe('CI: pełny zestaw E2E w nocy', () => {
   });
 
   it('Turnstile: publiczne klucze testowe Cloudflare tylko w trybie pełnym', () => {
-    const blok = script.slice(script.indexOf('NEXT_PUBLIC_TURNSTILE_SITE_KEY') - 600, script.indexOf('TURNSTILE_SECRET_KEY=') + 80);
-    expect(blok).toContain('if [ "${ZESTAW}" = "pelny" ]; then');
+    const at = script.indexOf('export NEXT_PUBLIC_TURNSTILE_SITE_KEY=');
+    const blok = script.lastIndexOf('if [ "${ZESTAW}" = "pelny" ]; then', at);
+    expect(blok).toBeGreaterThan(-1);
+    expect(script.slice(blok, script.indexOf('export TURNSTILE_SECRET_KEY='))).not.toMatch(/\nfi\n/);
     expect(script).toContain('export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"');
     expect(script).toContain('export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"');
     // Klucze wchodzą do builda (NEXT_PUBLIC_*), więc stoją przed nim.
@@ -95,6 +97,15 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(script).toContain('-p 127.0.0.1:8079:80');
     // Redis przed startem aplikacji i workera, żeby oba go dostały.
     expect(start).toBeLessThan(script.indexOf('pnpm start --port'));
+  });
+
+  it('znacznik buildu produkcyjnego tylko w trybie pełnym (dymny niczego przez niego nie pomija)', () => {
+    const at = script.indexOf('export E2E_BUILD_PRODUKCYJNY=1');
+    expect(at).toBeGreaterThan(-1);
+    expect(script.match(/E2E_BUILD_PRODUKCYJNY=1/g)).toHaveLength(1);
+    const blok = script.lastIndexOf('if [ "${ZESTAW}" = "pelny" ]; then', at);
+    expect(blok).toBeGreaterThan(-1);
+    expect(script.slice(blok, at)).not.toMatch(/\nfi\n/);
   });
 
   it('wstrzyknięta sesja idzie do ciasteczek @supabase/ssr, nie do localStorage', () => {

@@ -70,8 +70,6 @@ export NEXT_PUBLIC_APP_ENV="development"
 # Jawny znacznik środowiska nie-produkcyjnego (`lib/security/environment.ts`).
 export APP_ENV="test"
 export KSEF_ENV="test"
-# Testy wiedzą, że serwer to build produkcyjny (`e2e/helpers/test-data.ts`).
-export E2E_BUILD_PRODUKCYJNY=1
 # Klucz jednorazowy na ten przebieg: nic nie jest nim jeszcze zaszyfrowane.
 KSEF_CREDENTIALS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export KSEF_CREDENTIALS_ENCRYPTION_KEY
@@ -83,6 +81,9 @@ export E2E_MOCK_KSEF=1 E2E_MOCK_ANTHROPIC=1 E2E_MOCK_RESEND=1 E2E_MOCK_GUS=1
 # Limity prób w pamięci serwera (bez Redisa), jak w `playwright.config.ts`.
 export UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""
 if [ "${ZESTAW}" = "pelny" ]; then
+  # Testy wiedzą, że serwer to build produkcyjny pod http (`e2e/helpers/test-data.ts`).
+  # Tylko pełny zestaw: wymagana kontrola dymna nie pomija przez to żadnego testu.
+  export E2E_BUILD_PRODUKCYJNY=1
   # Pełny zestaw loguje, rejestruje i resetuje hasło formularzem, a bramkę
   # Turnstile omija nagłówek tylko przy logowaniu. Publiczne klucze testowe
   # Cloudflare z dokumentacji (nie sekrety): widżet zawsze daje token, a
