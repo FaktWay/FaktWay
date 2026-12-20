@@ -68,7 +68,8 @@ const ZNANE_BLEDY: Record<string, { pomin: string; powod: string }> = {
     powod: 'jak /invoices: nieaktywne zakładki list mają kontrast 3,74',
   },
   '/settings': {
-    pomin: '[data-slot="switch"]',
+    // Tylko te dwa przełączniki (po etykiecie pola), nie każdy na stronie.
+    pomin: '[data-slot="field"]:is(:has(label[for="cash-method"]), :has(label[for="vat-exempt"])) [data-slot="switch"]',
     powod: 'przełączniki metody kasowej i zwolnienia z VAT (components/settings/cash-method-form.tsx, vat-exemption-form.tsx) nie mają nazwy dostępnej',
   },
 };
