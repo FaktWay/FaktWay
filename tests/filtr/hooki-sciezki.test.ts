@@ -8,6 +8,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { KATALOG_REPO } from '@/scripts/filtr/mapa.mjs';
 import { celeZapisuBash } from '@/scripts/filtr/sciezki-chronione.mjs';
 
+const BEZ_ROZROZNIANIA_LITER = tmpdir() !== tmpdir().toUpperCase() && existsSync(tmpdir().toUpperCase());
+
 // Ten plik zakłada repozytoria tymczasowe. Procesy dostają środowisko bez
 // zmiennych gita, więc `git init` nie trafi do prawdziwego repo, gdy vitest
 // uruchamia hook przed pushem (`tests/unit/testy-git-izolacja.test.ts`).
@@ -228,10 +230,12 @@ describe('repozytorium, wielkość liter, pliki ignorowane, rebase', () => {
     expect(zDrzewa.kod).toBe(2);
   });
 
-  it('zmiana wielkości liter nad katalogiem repo nie omija listy (system plików bez rozróżniania liter)', (kontekst) => {
+  // Tylko na systemie plików bez rozróżniania liter (macOS); na Linuksie (CI)
+  // druga pisownia to inny, nieistniejący katalog, więc przypadku nie ma.
+  it.runIf(BEZ_ROZROZNIANIA_LITER)('zmiana wielkości liter nad katalogiem repo nie omija listy (system plików bez rozróżniania liter)', () => {
     const k = repo('claude/x');
     const inaczej = k.replace(/filtr-sciezki-/, 'FILTR-SCIEZKI-');
-    if (!existsSync(inaczej)) kontekst.skip();
+    expect(existsSync(inaczej)).toBe(true);
     const wynik = hook({ tool_name: 'Write', tool_input: { file_path: join(inaczej, '.claude/settings.json') }, cwd: k }, k);
     expect(wynik.kod).toBe(2);
   });
