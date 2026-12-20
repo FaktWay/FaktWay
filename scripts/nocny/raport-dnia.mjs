@@ -1,0 +1,274 @@
+#!/usr/bin/env node
+// Raport dnia o 7:00 na Telegram (docs/runbooks/raport-dnia.md, zadanie D4 z docs/budowa/etap-0.md).
+//
+// Co weszło do main w 24 h, co stoi i dlaczego, stan środowiska prób, nowe
+// błędy z Sentry, zużycie limitu, karty, pytania do właściciela. Krótko,
+// prostym językiem, zwykły tekst. Awaria jednego źródła daje w jego sekcji
+// „brak danych: <powód>”, reszta raportu idzie dalej. Wysyła przez
+// scripts/nocny/telegram.mjs (NOCNY_TELEGRAM_TOKEN, TELEGRAM_CHAT_IDS); bez
+// nich wypisuje raport do dziennika i kończy kodem 0 z ostrzeżeniem.
+// GitHub tylko przez REST (`gh api`, w Actions token z GH_TOKEN).
+// Tokenów nie wypisuje nigdzie.
+//
+// Użycie:
+//   node scripts/nocny/raport-dnia.mjs --podglad    raport na ekran, bez wysyłki i bez bramki godziny
+//   node scripts/nocny/raport-dnia.mjs              wysyła tylko o 7:00 w Warszawie (harmonogram ma dwa crony UTC)
+//   node scripts/nocny/raport-dnia.mjs --zawsze     wysyła o każdej porze (ręczne uruchomienie)
+//   opcja --repo właściciel/nazwa (domyślnie GITHUB_REPOSITORY albo FaktWay/FaktWay)
+
+import { pathToFileURL } from 'node:url';
+
+import { lista, najnowszePrzebiegi, utworzApi, wszystkieStrony } from './bramka-scalenia.mjs';
+import { glowna as telegram, ukryjToken } from './telegram.mjs';
+
+export const GODZINA_RAPORTU = 7;
+const NAJWYZEJ_WESZLO = 8;
+const NAJWYZEJ_SPRAWDZANYCH_PR = 60;
+/** Kontrole, które czerwienieją, gdy PR czeka tylko na etykiety zgody od właściciela. */
+export const KONTROLE_ZGOD = ['Filtr: straż', 'Agent guard'];
+const CZERWONE = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
+const SEKRETY = ['GH_TOKEN', 'GITHUB_TOKEN', 'SENTRY_AUTH_TOKEN', 'NOCNY_TELEGRAM_TOKEN'];
+
+const zegarWarszawy = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Warsaw', hour: '2-digit', hourCycle: 'h23' });
+const dataWarszawy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+export const godzinaWarszawy = (data) => Number(zegarWarszawy.format(data));
+export const czasNaRaport = (data) => godzinaWarszawy(data) === GODZINA_RAPORTU;
+
+export function skroc(tekst, ile = 60) {
+  const jedna = String(tekst ?? '').replace(/\s+/g, ' ').trim();
+  return jedna.length > ile ? `${jedna.slice(0, ile - 1).trimEnd()}…` : jedna;
+}
+
+const numery = (oceny) => lista(oceny.map((o) => `#${o.numer}`), 10);
+
+// ---------------------------------------------------------------------------
+// Sekcje (czyste funkcje: dane wchodzą, tekst wychodzi)
+
+export function sekcjaWeszlo(prs) {
+  if (prs.length === 0) return 'Co weszło (24 h): nic';
+  const linie = prs.slice(0, NAJWYZEJ_WESZLO).map((pr) => `#${pr.number} ${skroc(pr.title)}`);
+  if (prs.length > NAJWYZEJ_WESZLO) linie.push(`i ${prs.length - NAJWYZEJ_WESZLO} więcej`);
+  return [`Co weszło (24 h): ${prs.length}`, ...linie].join('\n');
+}
+
+/** Dlaczego otwarty PR stoi: pierwszy powód w kolejności ważności. */
+export function powodPostoju({ pr, przebiegi, recenzje }) {
+  const numer = pr.number;
+  if ((pr.labels ?? []).some((e) => e.name === 'wstrzymaj')) return { numer, rodzaj: 'wstrzymane' };
+  if (pr.mergeable === false || pr.mergeable_state === 'dirty') return { numer, rodzaj: 'konflikt' };
+  const ostatniaOsoby = new Map();
+  for (const r of [...(recenzje ?? [])].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) {
+    if (r.state !== 'COMMENTED') ostatniaOsoby.set(r.user?.login, r.state);
+  }
+  if ([...ostatniaOsoby.values()].includes('CHANGES_REQUESTED')) return { numer, rodzaj: 'poprawki' };
+  const najnowsze = [...najnowszePrzebiegi(przebiegi).values()];
+  const czerwone = najnowsze.filter((p) => p.status === 'completed' && CZERWONE.has(p.conclusion)).map((p) => p.name);
+  const inne = czerwone.filter((nazwa) => !KONTROLE_ZGOD.includes(nazwa));
+  if (inne.length > 0) return { numer, rodzaj: 'czerwone', kontrole: inne };
+  if (czerwone.length > 0) return { numer, rodzaj: 'zgody' };
+  if (najnowsze.some((p) => p.status !== 'completed')) return { numer, rodzaj: 'w toku' };
+  return { numer, rodzaj: 'gotowe' };
+}
+
+const GRUPY_POSTOJU = [
+  ['wstrzymane', 'wstrzymane etykietą'],
+  ['konflikt', 'konflikt z main'],
+  ['poprawki', 'prośba o poprawki'],
+  ['czerwone', 'czerwone kontrole'],
+  ['zgody', 'brak etykiet zgody'],
+  ['w toku', 'kontrole w toku'],
+  ['gotowe', 'zielone, czekają na scalenie'],
+];
+
+/** `wszystkich`: liczba otwartych PR, gdy sprawdzono tylko część z nich. */
+export function sekcjaStoi(oceny, wszystkich = oceny.length) {
+  if (wszystkich === 0) return 'Co stoi: nic';
+  const linie = [`Co stoi: ${wszystkich}${wszystkich > oceny.length ? ` (sprawdzone ${oceny.length})` : ''}`];
+  for (const [rodzaj, opis] of GRUPY_POSTOJU) {
+    const grupa = oceny.filter((o) => o.rodzaj === rodzaj);
+    if (rodzaj !== 'czerwone') {
+      if (grupa.length > 0) linie.push(`${opis}: ${numery(grupa)}`);
+      continue;
+    }
+    // Czerwone według pierwszej czerwonej kontroli: najwyżej 3 linie, reszta razem.
+    const wedlugKontroli = new Map();
+    for (const o of grupa) wedlugKontroli.set(o.kontrole[0], [...(wedlugKontroli.get(o.kontrole[0]) ?? []), o]);
+    const grupy = [...wedlugKontroli].sort((a, b) => b[1].length - a[1].length);
+    for (const [kontrola, prs] of grupy.slice(0, 3)) linie.push(`${opis} „${skroc(kontrola, 40)}”: ${numery(prs)}`);
+    const reszta = grupy.slice(3).flatMap(([, prs]) => prs);
+    if (reszta.length > 0) linie.push(`${opis}, inne: ${numery(reszta)}`);
+  }
+  return linie.join('\n');
+}
+
+// Rozszerzenie po C1: kolejne źródła stanu (serwer prób, testy dymne) dopisuje się tutaj.
+export function sekcjaSrodowisko(stop) {
+  if (stop == null) return 'Środowisko prób: brak środowiska prób (C1 czeka na serwer)';
+  const pierwsza = String(stop).split('\n').map((l) => l.trim()).find(Boolean) ?? 'bez opisu';
+  return `Środowisko prób: STOP, ${skroc(pierwsza, 120)}`;
+}
+
+export function sekcjaSentry(problemy) {
+  if (problemy == null) return 'Nowe błędy z Sentry: brak dostępu (sekret do dodania)';
+  if (problemy.length === 0) return 'Nowe błędy z Sentry: brak';
+  const top = [...problemy].sort((a, b) => Number(b.count) - Number(a.count)).slice(0, 3);
+  const ile = problemy.length >= 100 ? '100 lub więcej' : String(problemy.length);
+  return [`Nowe błędy z Sentry: ${ile}`, ...top.map((p) => `${skroc(p.title)} (${p.count} razy)`)].join('\n');
+}
+
+export const sekcjaLimit = (limit) => `Zużycie limitu: ${limit ? skroc(limit, 100) : 'brak danych'}`;
+
+export function sekcjaKarty(karty) {
+  if (karty == null) return 'Karty: brak dostępu do repo kart';
+  return `Karty: ${karty.czekaNaKsiegowa} czeka na księgową AI, ${karty.zatwierdzone} zatwierdzonych dla strażnika wzorców`;
+}
+
+export function sekcjaPytania({ pytania, oceny }) {
+  const linie = pytania.slice(0, 3).map((p) => `#${p.number} ${skroc(p.title)}`);
+  const zgody = oceny.filter((o) => o.rodzaj === 'zgody');
+  if (zgody.length > 0) linie.push(`nadaj etykiety zgody: ${numery(zgody)}`);
+  return linie.length === 0 ? 'Pytania do właściciela: brak' : ['Pytania do właściciela:', ...linie].join('\n');
+}
+
+/** Cały raport. `wyniki`: dla każdego źródła { ok: true, dane } albo { ok: false, powod }. */
+export function zbudujRaport({ teraz, wyniki }) {
+  const sekcja = (klucz, naglowek, rysuj) => {
+    const wynik = wyniki[klucz];
+    return wynik?.ok ? rysuj(wynik.dane) : `${naglowek}: brak danych: ${skroc(wynik?.powod ?? 'brak źródła', 80)}`;
+  };
+  const oceny = wyniki.stoi?.ok ? wyniki.stoi.dane.oceny : [];
+  return [
+    `FaktWay, raport dnia ${dataWarszawy.format(teraz)}`,
+    sekcja('weszlo', 'Co weszło (24 h)', sekcjaWeszlo),
+    sekcja('stoi', 'Co stoi', ({ oceny: o, wszystkich }) => sekcjaStoi(o, wszystkich)),
+    [
+      sekcja('srodowisko', 'Środowisko prób', sekcjaSrodowisko),
+      sekcja('sentry', 'Nowe błędy z Sentry', sekcjaSentry),
+      sekcja('limit', 'Zużycie limitu', sekcjaLimit),
+      sekcja('karty', 'Karty', sekcjaKarty),
+    ].join('\n'),
+    sekcja('pytania', 'Pytania do właściciela', (pytania) => sekcjaPytania({ pytania, oceny })),
+  ].join('\n\n');
+}
+
+// ---------------------------------------------------------------------------
+// Źródła
+
+async function weszlo({ api, repo, teraz }) {
+  const od = teraz.getTime() - 24 * 3600 * 1000;
+  const zamkniete = await api(`repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`);
+  return zamkniete
+    .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= od)
+    .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at));
+}
+
+async function stoi({ api, repo }) {
+  const otwarte = (await wszystkieStrony(api, `repos/${repo}/pulls?state=open&base=main`)).filter((pr) => !pr.draft);
+  const oceny = [];
+  for (const krotki of otwarte.slice(0, NAJWYZEJ_SPRAWDZANYCH_PR)) {
+    const pr = await api(`repos/${repo}/pulls/${krotki.number}`);
+    const { check_runs: przebiegi } = await api(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`);
+    const recenzje = await api(`repos/${repo}/pulls/${krotki.number}/reviews?per_page=100`);
+    oceny.push(powodPostoju({ pr, przebiegi, recenzje }));
+  }
+  return { oceny, wszystkich: otwarte.length };
+}
+
+async function srodowisko({ api, repo }) {
+  const plik = await api(`repos/${repo}/contents/STOP?ref=main`, { dopusc404: true });
+  return plik ? Buffer.from(plik.content ?? '', 'base64').toString('utf8') : null;
+}
+
+/** Problemy Sentry widziane pierwszy raz w ostatnich 24 h (API tylko do odczytu). Bez konfiguracji: null. */
+async function sentry({ env, fetch }) {
+  const { SENTRY_AUTH_TOKEN: token, SENTRY_ORG: org, SENTRY_PROJECT: projekt } = env;
+  if (!token || !org || !projekt) return null;
+  const baza = (env.SENTRY_URL || 'https://sentry.io').replace(/\/+$/, '');
+  const zapytanie = new URLSearchParams({ query: 'is:unresolved firstSeen:-24h', statsPeriod: '24h', limit: '100' });
+  const odpowiedz = await fetch(`${baza}/api/0/projects/${encodeURIComponent(org)}/${encodeURIComponent(projekt)}/issues/?${zapytanie}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!odpowiedz.ok) throw new Error(`Sentry HTTP ${odpowiedz.status}`);
+  return odpowiedz.json();
+}
+
+// Zużycia limitu planu Claude nie da się odczytać z GitHub Actions: zmienna repo RAPORT_LIMIT (tekst) albo „brak danych”.
+const limit = async ({ env }) => String(env.RAPORT_LIMIT ?? '').trim() || null;
+
+// Karty księgowej AI i strażnika wzorców leżą w prywatnym repo, do którego raport nie ma jeszcze dostępu.
+// Po nadaniu dostępu źródło zwraca { czekaNaKsiegowa, zatwierdzone }; do tego czasu null („brak dostępu”).
+const karty = async () => null;
+
+async function pytania({ api, repo }) {
+  return api(`repos/${repo}/issues?state=open&labels=question&per_page=20`);
+}
+
+const ZRODLA = { weszlo, stoi, srodowisko, sentry, limit, karty, pytania };
+
+/**
+ * Każde źródło osobno; błąd jednego daje { ok: false, powod } tylko w jego sekcji.
+ * @returns {Promise<Record<string, { ok: boolean, dane?: unknown, powod?: string }>>}
+ */
+export async function zbierz({ api, repo, env, fetch = globalThis.fetch, teraz }) {
+  const wyniki = {};
+  for (const [klucz, zrodlo] of Object.entries(ZRODLA)) {
+    try {
+      wyniki[klucz] = { ok: true, dane: await zrodlo({ api, repo, env, fetch, teraz }) };
+    } catch (blad) {
+      const opis = blad instanceof Error ? blad.message : String(blad);
+      wyniki[klucz] = { ok: false, powod: ukryjSekrety(opis.split('\n')[0], env) };
+    }
+  }
+  return wyniki;
+}
+
+export function ukryjSekrety(tekst, env) {
+  let wynik = String(tekst);
+  for (const nazwa of SEKRETY) {
+    const wartosc = String(env[nazwa] ?? '').trim();
+    if (wartosc.length >= 8) wynik = ukryjToken(wynik, wartosc);
+  }
+  return wynik.replace(/\b(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_\w{8,}|sntry[su]_[A-Za-z0-9_=]{8,}|\d{6,}:[A-Za-z0-9_-]{20,})/g, '[token]');
+}
+
+export async function glowna(argv, zaleznosci = {}) {
+  const {
+    env = process.env,
+    api = utworzApi(),
+    fetch = globalThis.fetch,
+    teraz = new Date(),
+    wypisz = (tekst) => console.log(tekst),
+    bledy = (tekst) => console.error(tekst),
+    wyslijTelegram = telegram,
+  } = zaleznosci;
+  const podglad = argv.includes('--podglad');
+  const indeksRepo = argv.indexOf('--repo');
+  const repo = indeksRepo >= 0 ? argv[indeksRepo + 1] : env.GITHUB_REPOSITORY || 'FaktWay/FaktWay';
+  if (!podglad && !argv.includes('--zawsze') && !czasNaRaport(teraz)) {
+    wypisz(`Nie pora na raport: w Warszawie jest godzina ${godzinaWarszawy(teraz)}, raport idzie o ${GODZINA_RAPORTU}.`);
+    return 0;
+  }
+  const tekst = ukryjSekrety(zbudujRaport({ teraz, wyniki: await zbierz({ api, repo, env, fetch, teraz }) }), env);
+  const opcje = { wejscie: tekst, env, wypisz: (t) => wypisz(ukryjSekrety(t, env)), bledy: (t) => bledy(ukryjSekrety(t, env)) };
+  if (podglad) return wyslijTelegram(['--podglad'], opcje);
+  if (!String(env.NOCNY_TELEGRAM_TOKEN ?? '').trim() || !String(env.TELEGRAM_CHAT_IDS ?? '').trim()) {
+    const uwaga = 'Brak NOCNY_TELEGRAM_TOKEN albo TELEGRAM_CHAT_IDS: raport tylko w dzienniku (docs/runbooks/raport-dnia.md).';
+    bledy(env.GITHUB_ACTIONS ? `::warning::${uwaga}` : uwaga);
+    await wyslijTelegram(['--podglad'], opcje);
+    return 0;
+  }
+  return wyslijTelegram([], opcje);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  glowna(process.argv.slice(2))
+    .then((kod) => {
+      process.exitCode = kod;
+    })
+    .catch((blad) => {
+      console.error(`raport-dnia: ${ukryjSekrety(blad instanceof Error ? blad.message : 'nieznany błąd', process.env)}`);
+      process.exitCode = 1;
+    });
+}

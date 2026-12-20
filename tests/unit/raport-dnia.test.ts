@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  czasNaRaport,
+  glowna,
+  godzinaWarszawy,
+  powodPostoju,
+  sekcjaPytania,
+  sekcjaSentry,
+  sekcjaSrodowisko,
+  sekcjaStoi,
+  sekcjaWeszlo,
+  zbierz,
+  zbudujRaport,
+} from '@/scripts/nocny/raport-dnia.mjs';
+
+/**
+ * Raport dnia o 7:00 na Telegram (docs/runbooks/raport-dnia.md, zadanie D4
+ * z docs/budowa/etap-0.md). GitHub, Sentry i Telegram tylko przez atrapy.
+ */
+
+const REPO = 'FaktWay/FaktWay';
+const TERAZ = new Date('2026-12-20T06:05:00Z');
+const GH_TOKEN = 'ghs_FakeGithubToken0123456789abcdef';
+const SENTRY_TOKEN = 'sntrys_FakeSentryToken0123456789';
+const TG_TOKEN = '123456789:AAFake_token-for-tests_0123456789';
+
+const zielony = (name: string, id = 1) => ({ id, name, status: 'completed', conclusion: 'success' });
+const czerwony = (name: string, id = 1) => ({ id, name, status: 'completed', conclusion: 'failure' });
+
+type Pr = { number: number; title: string; draft?: boolean; labels?: { name: string }[]; head?: { sha: string }; mergeable?: boolean | null; mergeable_state?: string; merged_at?: string | null };
+
+function atrapaApi(dane: {
+  zamkniete?: Pr[];
+  otwarte?: Pr[];
+  przebiegi?: Record<number, unknown[]>;
+  recenzje?: Record<number, unknown[]>;
+  stop?: string | null;
+  pytania?: unknown[];
+  padaja?: RegExp;
+}) {
+  return async (sciezka: string, opcje: { dopusc404?: boolean } = {}) => {
+    if (dane.padaja?.test(sciezka)) throw new Error(`GitHub API ${sciezka.split('?')[0]}: HTTP 502 token ${GH_TOKEN}`);
+    if (sciezka.startsWith(`repos/${REPO}/pulls?state=closed`)) return dane.zamkniete ?? [];
+    if (sciezka.startsWith(`repos/${REPO}/pulls?state=open`)) return sciezka.includes('page=1') ? (dane.otwarte ?? []) : [];
+    const pr = /pulls\/(\d+)(\/reviews)?/.exec(sciezka);
+    if (pr) {
+      const numer = Number(pr[1]);
+      if (pr[2]) return dane.recenzje?.[numer] ?? [];
+      return (dane.otwarte ?? []).find((p) => p.number === numer);
+    }
+    const sha = /commits\/(\w+)\/check-runs/.exec(sciezka);
+    if (sha) return { check_runs: dane.przebiegi?.[Number(sha[1].replace('sha', ''))] ?? [] };
+    if (sciezka.includes('/contents/STOP')) {
+      if (dane.stop == null) {
+        if (opcje.dopusc404) return null;
+        throw new Error('HTTP 404');
+      }
+      return { content: Buffer.from(dane.stop).toString('base64'), encoding: 'base64' };
+    }
+    if (sciezka.includes('/issues?')) return dane.pytania ?? [];
+    throw new Error(`nieznana ścieżka ${sciezka}`);
+  };
+}
+
+const otwartyPr = (number: number, reszta: Partial<Pr> = {}): Pr => ({
+  number,
+  title: `PR ${number}`,
+  draft: false,
+  labels: [],
+  head: { sha: `sha${number}` },
+  mergeable: true,
+  mergeable_state: 'blocked',
+  ...reszta,
+});
+
+describe('bramka godziny (7:00 w Warszawie)', () => {
+  it('zimą (CET, UTC+1) wysyła o 06:00 UTC, a o 05:00 UTC nie', () => {
+    expect(godzinaWarszawy(new Date('2026-12-20T06:00:00Z'))).toBe(7);
+    expect(czasNaRaport(new Date('2026-12-20T06:07:00Z'))).toBe(true);
+    expect(czasNaRaport(new Date('2026-12-20T05:07:00Z'))).toBe(false);
+  });
+
+  it('latem (CEST, UTC+2) wysyła o 05:00 UTC, a o 06:00 UTC nie', () => {
+    expect(godzinaWarszawy(new Date('2026-07-15T05:00:00Z'))).toBe(7);
+    expect(czasNaRaport(new Date('2026-07-15T05:20:00Z'))).toBe(true);
+    expect(czasNaRaport(new Date('2026-07-15T06:20:00Z'))).toBe(false);
+  });
+
+  it('w dniu zmiany czasu (29.03.2026) liczy już czas letni', () => {
+    expect(czasNaRaport(new Date('2026-03-29T05:00:00Z'))).toBe(true);
+    expect(czasNaRaport(new Date('2026-03-29T06:00:00Z'))).toBe(false);
+  });
+});
+
+describe('sekcje', () => {
+  it('co weszło: numer i tytuł, najwyżej 8, potem „i N więcej”', () => {
+    const prs = Array.from({ length: 11 }, (_, i) => ({ number: 100 + i, title: `Zmiana ${i}` }));
+    const tekst = sekcjaWeszlo(prs);
+    expect(tekst).toContain('Co weszło (24 h): 11');
+    expect(tekst).toContain('#100 Zmiana 0');
+    expect(tekst).toContain('#107 Zmiana 7');
+    expect(tekst).not.toContain('#108');
+    expect(tekst).toContain('i 3 więcej');
+    expect(sekcjaWeszlo([])).toBe('Co weszło (24 h): nic');
+  });
+
+  it('co weszło: długi tytuł jest ucięty', () => {
+    const tekst = sekcjaWeszlo([{ number: 1, title: 'x'.repeat(200) }]);
+    expect(tekst.split('\n')[1].length).toBeLessThan(80);
+  });
+
+  it('powód postoju: wstrzymaj, konflikt, poprawki, czerwone, zgody, w toku, gotowe', () => {
+    const ok = [zielony('Vitest')];
+    expect(powodPostoju({ pr: otwartyPr(1, { labels: [{ name: 'wstrzymaj' }] }), przebiegi: ok, recenzje: [] }).rodzaj).toBe('wstrzymane');
+    expect(powodPostoju({ pr: otwartyPr(2, { mergeable: false, mergeable_state: 'dirty' }), przebiegi: ok, recenzje: [] }).rodzaj).toBe('konflikt');
+    expect(
+      powodPostoju({ pr: otwartyPr(3), przebiegi: ok, recenzje: [{ user: { login: 'a' }, state: 'CHANGES_REQUESTED', id: 1 }] }).rodzaj,
+    ).toBe('poprawki');
+    // Późniejsza akceptacja tej samej osoby zdejmuje prośbę o poprawki.
+    expect(
+      powodPostoju({
+        pr: otwartyPr(3),
+        przebiegi: ok,
+        recenzje: [
+          { user: { login: 'a' }, state: 'CHANGES_REQUESTED', id: 1 },
+          { user: { login: 'a' }, state: 'APPROVED', id: 2 },
+        ],
+      }).rodzaj,
+    ).toBe('gotowe');
+    const czerwone = powodPostoju({ pr: otwartyPr(4), przebiegi: [czerwony('Next build'), czerwony('Filtr: straż')], recenzje: [] });
+    expect(czerwone).toEqual({ numer: 4, rodzaj: 'czerwone', kontrole: ['Next build'] });
+    expect(powodPostoju({ pr: otwartyPr(5), przebiegi: [czerwony('Filtr: straż'), czerwony('Agent guard'), zielony('Vitest')], recenzje: [] }).rodzaj).toBe('zgody');
+    expect(powodPostoju({ pr: otwartyPr(6), przebiegi: [{ id: 1, name: 'Vitest', status: 'in_progress', conclusion: null }], recenzje: [] }).rodzaj).toBe('w toku');
+    expect(powodPostoju({ pr: otwartyPr(7), przebiegi: ok, recenzje: [] }).rodzaj).toBe('gotowe');
+  });
+
+  it('powód postoju: liczy się najnowszy przebieg kontroli (ponowienie zielone)', () => {
+    const przebiegi = [czerwony('Next build', 1), zielony('Next build', 2)];
+    expect(powodPostoju({ pr: otwartyPr(8), przebiegi, recenzje: [] }).rodzaj).toBe('gotowe');
+  });
+
+  it('co stoi: grupy według powodu, prostym językiem', () => {
+    const tekst = sekcjaStoi([
+      { numer: 1, rodzaj: 'zgody' },
+      { numer: 2, rodzaj: 'zgody' },
+      { numer: 3, rodzaj: 'czerwone', kontrole: ['Next build', 'Vitest (część 1/3)', 'CodeQL'] },
+      { numer: 4, rodzaj: 'konflikt' },
+      { numer: 5, rodzaj: 'wstrzymane' },
+    ]);
+    expect(tekst).toContain('Co stoi: 5');
+    expect(tekst).toContain('brak etykiet zgody: #1, #2');
+    expect(tekst).toContain('czerwone kontrole „Next build”: #3');
+    expect(tekst).toContain('konflikt z main: #4');
+    expect(tekst).toContain('wstrzymane etykietą: #5');
+    expect(sekcjaStoi([])).toBe('Co stoi: nic');
+    expect(sekcjaStoi([{ numer: 1, rodzaj: 'gotowe' }], 55)).toContain('Co stoi: 55 (sprawdzone 1)');
+    const wieleCzerwonych = sekcjaStoi(
+      ['A', 'A', 'B', 'C', 'D', 'E'].map((kontrola, i) => ({ numer: 10 + i, rodzaj: 'czerwone', kontrole: [kontrola] })),
+    );
+    expect(wieleCzerwonych).toContain('czerwone kontrole „A”: #10, #11');
+    expect(wieleCzerwonych).toContain('czerwone kontrole, inne: #14, #15');
+  });
+
+  it('środowisko prób: pierwsza linia pliku STOP albo brak serwera', () => {
+    expect(sekcjaSrodowisko(null)).toBe('Środowisko prób: brak środowiska prób (C1 czeka na serwer)');
+    expect(sekcjaSrodowisko('\nczerwone: testy dymne padły\nszczegóły')).toBe('Środowisko prób: STOP, czerwone: testy dymne padły');
+  });
+
+  it('Sentry: bez konfiguracji brak dostępu, z danymi liczba i 3 tytuły', () => {
+    expect(sekcjaSentry(null)).toBe('Nowe błędy z Sentry: brak dostępu (sekret do dodania)');
+    expect(sekcjaSentry([])).toBe('Nowe błędy z Sentry: brak');
+    const tekst = sekcjaSentry([
+      { title: 'A', count: '2' },
+      { title: 'B', count: '50' },
+      { title: 'C', count: '7' },
+      { title: 'D', count: '1' },
+    ]);
+    expect(tekst).toBe('Nowe błędy z Sentry: 4\nB (50 razy)\nC (7 razy)\nA (2 razy)');
+  });
+
+  it('pytania do właściciela: issue z etykietą question i PR czekające tylko na zgody', () => {
+    const tekst = sekcjaPytania({
+      pytania: [{ number: 9, title: 'Czy włączyć X?' }],
+      oceny: [
+        { numer: 1, rodzaj: 'zgody' },
+        { numer: 2, rodzaj: 'czerwone', kontrole: ['Vitest'] },
+      ],
+    });
+    expect(tekst).toContain('#9 Czy włączyć X?');
+    expect(tekst).toContain('nadaj etykiety zgody: #1');
+    expect(tekst).not.toContain('#2');
+    expect(sekcjaPytania({ pytania: [], oceny: [] })).toBe('Pytania do właściciela: brak');
+  });
+});
+
+describe('raport w całości', () => {
+  it('awaria jednego źródła daje „brak danych”, reszta raportu zostaje', () => {
+    const tekst = zbudujRaport({
+      teraz: TERAZ,
+      wyniki: {
+        weszlo: { ok: false, powod: 'GitHub API: HTTP 502' },
+        stoi: { ok: true, dane: { oceny: [], wszystkich: 0 } },
+        srodowisko: { ok: true, dane: null },
+        sentry: { ok: true, dane: null },
+        limit: { ok: true, dane: null },
+        karty: { ok: true, dane: null },
+        pytania: { ok: true, dane: [] },
+      },
+    });
+    expect(tekst.split('\n')[0]).toBe('FaktWay, raport dnia 2026-12-20');
+    expect(tekst).toContain('Co weszło (24 h): brak danych: GitHub API: HTTP 502');
+    expect(tekst).toContain('Co stoi: nic');
+    expect(tekst).toContain('Zużycie limitu: brak danych');
+    expect(tekst).toContain('Karty: brak dostępu do repo kart');
+    expect(tekst).not.toMatch(/—/);
+  });
+
+  it('zbiera dane z atrapy API i mieści się w 1500 znakach', async () => {
+    const otwarte = Array.from({ length: 20 }, (_, i) => otwartyPr(200 + i, { title: `Długi tytuł zmiany numer ${i} `.repeat(3) }));
+    const przebiegi = Object.fromEntries(otwarte.map((p, i) => [p.number, i % 2 ? [czerwony('Filtr: straż')] : [czerwony('Next build')]]));
+    const zamkniete = Array.from({ length: 15 }, (_, i) => ({
+      number: 100 + i,
+      title: `Scalona zmiana ${i} `.repeat(4),
+      merged_at: i < 12 ? '2026-12-19T20:00:00Z' : i < 14 ? null : '2026-12-10T10:00:00Z',
+    }));
+    const wyniki = await zbierz({ api: atrapaApi({ otwarte, przebiegi, zamkniete, stop: null }), repo: REPO, env: {}, teraz: TERAZ });
+    expect(wyniki.weszlo).toMatchObject({ ok: true });
+    const tekst = zbudujRaport({ teraz: TERAZ, wyniki });
+    expect(tekst).toContain('Co weszło (24 h): 12');
+    expect(tekst).toContain('i 4 więcej');
+    expect(tekst).toContain('Co stoi: 20');
+    expect(tekst.length).toBeLessThan(1500);
+  });
+
+  it('błąd jednego źródła w zbierz nie zabija innych i nie wypisuje tokenów', async () => {
+    const env = { GH_TOKEN, SENTRY_AUTH_TOKEN: SENTRY_TOKEN, SENTRY_ORG: 'org', SENTRY_PROJECT: 'proj', NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1' };
+    const fetch = async () => {
+      throw new Error(`connect failed Bearer ${SENTRY_TOKEN}`);
+    };
+    const wypisane: string[] = [];
+    const wyslane: string[] = [];
+    const kod = await glowna(['--zawsze'], {
+      env,
+      teraz: TERAZ,
+      api: atrapaApi({ padaja: /state=closed/ }),
+      fetch,
+      wypisz: (t: string) => wypisane.push(t),
+      bledy: (t: string) => wypisane.push(t),
+      wyslijTelegram: async (_argv: string[], { wejscie }: { wejscie: string }) => {
+        wyslane.push(wejscie);
+        return 0;
+      },
+    });
+    expect(kod).toBe(0);
+    const tekst = wyslane.join('\n');
+    expect(tekst).toContain('Co weszło (24 h): brak danych');
+    expect(tekst).toContain('Nowe błędy z Sentry: brak danych');
+    expect(tekst).toContain('Co stoi: nic');
+    for (const token of [GH_TOKEN, SENTRY_TOKEN, TG_TOKEN]) {
+      expect(tekst).not.toContain(token);
+      expect(wypisane.join('\n')).not.toContain(token);
+    }
+  });
+
+  it('poza 7:00 bez --zawsze nic nie wysyła', async () => {
+    const wyslane: string[] = [];
+    const kod = await glowna([], {
+      env: { NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1' },
+      teraz: new Date('2026-12-20T05:00:00Z'),
+      api: atrapaApi({}),
+      wypisz: () => {},
+      bledy: () => {},
+      wyslijTelegram: async (_argv: string[], { wejscie }: { wejscie: string }) => {
+        wyslane.push(wejscie);
+        return 0;
+      },
+    });
+    expect(kod).toBe(0);
+    expect(wyslane).toHaveLength(0);
+  });
+
+  it('bez sekretów Telegrama: podgląd w dzienniku, ostrzeżenie i kod 0', async () => {
+    const wywolania: string[][] = [];
+    const wypisane: string[] = [];
+    const kod = await glowna(['--zawsze'], {
+      env: { GITHUB_ACTIONS: 'true' },
+      teraz: TERAZ,
+      api: atrapaApi({}),
+      wypisz: (t: string) => wypisane.push(t),
+      bledy: (t: string) => wypisane.push(t),
+      wyslijTelegram: async (argv: string[]) => {
+        wywolania.push(argv);
+        return 0;
+      },
+    });
+    expect(kod).toBe(0);
+    expect(wywolania).toEqual([['--podglad']]);
+    expect(wypisane.join('\n')).toContain('::warning::');
+  });
+});
