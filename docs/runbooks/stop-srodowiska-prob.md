@@ -1,9 +1,9 @@
 # STOP: czerwone środowisko prób
 
 > Etap 0, zadanie C3 (`docs/budowa/etap-0.md`). Jedną linią: `bash scripts/start-sesji.sh`
-> (sesja naprawy: `--naprawa`). Na razie nic nie uruchamia go samo: sesja woła
-> go ręcznie przed wzięciem zadania. Samo uruchamianie na starcie sesji (hook
-> SessionStart) dochodzi w drugiej części zadania D2, nocny zespół w osobnym PR.
+> (sesja naprawy: `--naprawa`). Każda sesja Claude Code dostaje jego wynik na
+> starcie i przy wznowieniu (hook SessionStart, `scripts/dev/start-sesji-hook.sh`);
+> `/nastepne-zadanie` i `/naprawa` uruchamiają go jeszcze raz przed pracą.
 > Od D2 skrypt pokazuje też następne zadanie z planu (sekcja „Plan zadań”).
 > Powiązane: [`nocne-wdrozenie.md`](nocne-wdrozenie.md), [`nocny-zespol.md`](nocny-zespol.md).
 

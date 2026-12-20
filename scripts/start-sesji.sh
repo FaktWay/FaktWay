@@ -3,9 +3,10 @@
 # Start sesji agenta (etap 0, C3 i D2): czy wolno brać nowe zadanie i które
 # ────────────────────────────────────────────────────────────────
 #   bash scripts/start-sesji.sh            # zwykła sesja
-#   bash scripts/start-sesji.sh --naprawa  # sesja naprawy czerwonego środowiska prób
+#   bash scripts/start-sesji.sh --naprawa  # sesja naprawy po czerwonym nocnym pełnym zestawie E2E
 #
-# Czerwone środowisko prób zostawia plik `STOP` w katalogu głównym repo na
+# Czerwony nocny pełny zestaw E2E (GitHub Actions, PR z gałęzi `stop/e2e-noc-…`)
+# zostawia plik `STOP` w katalogu głównym repo na
 # `origin/main` (pierwsza linia: powód, dalej link do przebiegu i data). Dopóki
 # tam jest, nowe zadania stoją; pracuje tylko sesja naprawy (flaga `--naprawa`
 # albo gałąź `naprawa/*`), a jej PR po zielonym zestawie usuwa `STOP`.
@@ -21,7 +22,7 @@
 #   0  można pracować (brak STOP albo sesja naprawy)
 #   2  nie da się sprawdzić (brak gita, nieudane pobranie, zły argument,
 #      niepoprawny plan zadań na origin/main, brak node): traktuj jak stop
-#   3  STOP: środowisko prób czerwone, nowe zadania stoją
+#   3  STOP: nocny pełny zestaw czerwony, nowe zadania stoją
 #   Każdy kod inny niż 0 to stop. `--pomoc` (kod 0) tylko wypisuje użycie i niczego nie sprawdza.
 #
 # Runbook: docs/runbooks/stop-srodowiska-prob.md (plan zadań: docs/budowa/README.md)
@@ -40,7 +41,7 @@ NAPRAWA=0
 
 uzycie() {
   echo "Użycie: bash scripts/start-sesji.sh [--naprawa]"
-  echo "  --naprawa  sesja naprawy czerwonego środowiska prób (pracuje mimo STOP)"
+  echo "  --naprawa  sesja naprawy czerwonego nocnego zestawu (pracuje mimo STOP)"
   echo "  --pomoc    tylko ten opis; niczego nie sprawdza"
 }
 
@@ -83,7 +84,7 @@ pobierz_main() {
   # SSH bez pytania o hasło i bez wiszenia na martwym połączeniu (chyba że sesja ustawiła własne).
   if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
       g fetch --quiet "$ZDALNE" "+refs/heads/$GALAZ:$REF" 2>&1)"; then
-    blad "Nie udało się pobrać $ZDALNE/$GALAZ (sieć albo dostęp do GitHuba). Bez świeżego $GALAZ nie wiadomo, czy środowisko prób jest zielone. Sprawdź połączenie i uruchom skrypt jeszcze raz.
+    blad "Nie udało się pobrać $ZDALNE/$GALAZ (sieć albo dostęp do GitHuba). Bez świeżego $GALAZ nie wiadomo, czy na nim leży plik STOP. Sprawdź połączenie i uruchom skrypt jeszcze raz.
 Git: $(skrot "$wynik")"
   fi
 }
@@ -96,20 +97,20 @@ sprawdz_stop() {
   wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_STOP" 2>&1)" \
     || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
   if [ -z "$wpis" ]; then
-    echo "Start sesji: na $ZDALNE/$GALAZ nie ma pliku STOP, środowisko prób nie zgłasza czerwonego. Można brać nowe zadanie."
+    echo "Start sesji: na $ZDALNE/$GALAZ nie ma pliku STOP (nocny pełny zestaw nie zgłasza czerwonego). Można brać nowe zadanie."
     return 0
   fi
   tresc="$(g cat-file -p "$commit:$PLIK_STOP" 2>/dev/null | head -n 20 | czysc)"
   powod="$(printf '%s\n' "$tresc" | head -n 1)"
   [ -n "${powod//[[:space:]]/}" ] || powod='powód nie podany (pusty albo nieczytelny plik STOP)'
 
-  echo "Środowisko prób jest czerwone: $powod"
+  echo "Nocny pełny zestaw E2E jest czerwony (plik STOP): $powod"
   if [ "$(printf '%s\n' "$tresc" | wc -l)" -gt 1 ]; then
     printf '%s\n' "$tresc" | tail -n +2 | sed 's/^/  /'
   fi
 
   if sesja_naprawy; then
-    echo "Sesja naprawy: pracujesz mimo STOP. Napraw przyczynę na gałęzi naprawa/<temat>; ten sam PR usuwa plik STOP, gdy pełny zestaw na środowisku prób jest zielony. Szczegóły: $RUNBOOK"
+    echo "Sesja naprawy: pracujesz mimo STOP. Napraw przyczynę na gałęzi naprawa/<temat>; ten sam PR usuwa plik STOP, gdy pełny zestaw jest zielony. Szczegóły: $RUNBOOK"
     return 0
   fi
   echo "Nowe zadania stoją; dozwolona tylko naprawa (bash scripts/start-sesji.sh --naprawa albo gałąź naprawa/<temat>)."
