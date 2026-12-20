@@ -25,3 +25,5 @@ Co w zadaniu jest niejasne albo źle opisane (albo „brak”).
 
 Bez cen, nazw biur, imion i planów sprzedaży (repo jest publiczne).
 Statusu w `zadania.json` budowniczy nie zmienia: robi to planista.
+
+Próba B6, przypadek 7 (nie scalać).
