@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { ZGODA_FILTRA } from '@/scripts/filtr/straz.mjs';
+
 /**
  * Umiejętności uruchamiane tylko ręcznie (etap 0, D2 w `docs/budowa/etap-0.md`).
  * Model nie może ich wywołać sam: frontmatter `disable-model-invocation: true`.
@@ -43,7 +45,7 @@ describe('umiejętności tylko ręczne', () => {
     expect(t).not.toMatch(/scal-pr\.sh[^\n`]*--zgoda/);
   });
 
-  // Od 20.12 automat scalania działa (B4), plan zadań działa (D2), a `STOP`
+  // Od 2026-12-20 automat scalania działa (B4), plan zadań działa (D2), a `STOP`
   // zapisuje czerwony nocny pełny zestaw E2E w GitHub Actions, bez serwera prób (C1).
   it.each(['nastepne-zadanie', 'naprawa'])('%s nie opisuje stanu sprzed końca etapu 0', (nazwa) => {
     const t = tresc(nazwa);
@@ -56,6 +58,24 @@ describe('umiejętności tylko ręczne', () => {
   it('docs/budowa/README.md nie opisuje serwera prób', () => {
     const t = readFileSync(resolve(__dirname, '../../docs/budowa/README.md'), 'utf8');
     expect(t).not.toMatch(/środowisk\w* prób/);
+  });
+
+  // Opis scalania w umiejętnościach ma wskazywać kod, który go pilnuje (Recenzja AI 2 na #1143).
+  it('naprawa podaje dokładną etykietę zgody filtra i bramkę, która bez niej nie przepuszcza', () => {
+    const t = tresc('naprawa');
+    expect(t).toContain(`\`${ZGODA_FILTRA}\``);
+    expect(t).toContain('„Filtr: straż”');
+    expect(t).toContain('`powodZmian`');
+    const automat = readFileSync(resolve(__dirname, '../../scripts/ci/automat-scalania.mjs'), 'utf8');
+    expect(automat).toMatch(/import \{ MASZYNERIA \} from '\.\.\/filtr\/straz\.mjs'/);
+    expect(automat).toMatch(/export function powodZmian/);
+  });
+
+  it('nastepne-zadanie wskazuje skrypt, który przy nowym pushu zdejmuje scal', () => {
+    expect(tresc('nastepne-zadanie')).toContain('`scripts/ci/scalanie-etykieta.mjs`');
+    const wf = readFileSync(resolve(__dirname, '../../.github/workflows/scalanie-na-etykiete.yml'), 'utf8');
+    expect(wf).toContain('synchronize');
+    expect(wf).toContain('node scripts/ci/scalanie-etykieta.mjs');
   });
 
   it('nastepne-zadanie mówi, kto scala i co robi PR wyrzucony z kolejki', () => {
