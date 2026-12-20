@@ -87,6 +87,9 @@ export const WIEDZA = [
   'tests/filtr/przyklady-urzedowe/**',
   'tests/filtr/wyrocznia/**',
   'lib/**/schemas/**',
+  // Manifest rozstrzygnięć księgowej AI (B2 etapu 0): wpisy dopisuje strażnik wzorców,
+  // a sprawdza je kontrola „Wpis księgowej AI” (scripts/ci/wpis-ksiegowej.mjs).
+  'filtr/wzorce/**',
 ];
 
 /** Testy filtra: dopisywanie wolne, usunięta albo zmieniona linia wymaga zgody. */

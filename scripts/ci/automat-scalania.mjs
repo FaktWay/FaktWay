@@ -57,6 +57,7 @@ export const CHRONIONE = {
   'Recenzja AI 2': '.github/workflows/recenzja-ai.yml',
   'Skaner strategii': '.github/workflows/skaner-strategii.yml',
   'Integralność testów': '.github/workflows/integralnosc-testow.yml',
+  'Wpis księgowej AI': '.github/workflows/wpis-ksiegowej.yml',
 };
 export const widoczne = (tekst) => String(tekst).replace(/[\u0000-\u001f\u007f]/g, '?');
 
