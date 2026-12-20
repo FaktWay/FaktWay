@@ -73,6 +73,37 @@ porównywane dosłownie), skryptów, interpreterów (`node -e`, `python`),
 ścieżki chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr:
 straż” w CI.
 
+## Test bramek (etap 0, B6)
+
+Workflow „Test bramek” (`.github/workflows/test-bramek.yml`) robi 10 celowo
+złych zmian i sprawdza, że prawdziwy kod bramki każdą zatrzymuje. Biegnie
+przy każdym PR, który zmienia maszynerię (lista MASZYNERIA w
+`scripts/filtr/straz.mjs`, `filtr/**`, konfiguracje eslint i vitest, pliki
+przypadków), 1. dnia miesiąca i ręcznie (Actions, „Run workflow”).
+
+Zła zmiana powstaje w tymczasowej kopii repo (`git worktree` w katalogu
+tymczasowym), nigdy w PR. Straż, agent guard, integralność testów i skaner
+dostają dane z prawdziwego diffu kopii, eslint i vitest biegną w kopii z
+konfiguracją z PR. Przy każdej złej zmianie jest dobra zmiana kontrolna, więc
+bramka, która zatrzymuje wszystko, też daje czerwień. Przypadek 6 (tabela bez
+RLS) ma osobne zadanie z lokalnym Supabase (`scripts/ci/test-bramek-rls.sh`).
+Przypadek 10 (sesja czyta plik spoza repo) pilnuje hook użytkownika poza
+repo, więc tabela pisze przy nim „sprawdzane lokalnie, poza CI”.
+
+Czerwony wynik: tabela w podsumowaniu przebiegu pokazuje wiersz z **NIE**
+(zła zmiana przeszła), **nie przechodzi** w kolumnie dobrej zmiany (bramka blokuje
+wszystko) albo **błąd** (np. plik, na którym przypadek robi złą zmianę,
+zmienił się i tekstu do podmiany już nie ma: popraw stałą w
+`scripts/ci/test-bramek.mjs`). Bramki nie osłabia się, żeby test był
+zielony. Lokalnie bez Supabase: `node scripts/ci/test-bramek.mjs`
+(przypadki 1-5 i 7-10, ok. 10 s). Eslint i vitest biegną w kopii z `HEAD`,
+więc lokalną zmianę konfiguracji najpierw zacommituj. Przypadek 6 biegnie
+tylko w GitHub Actions.
+
+Granica: test woła kod bramek wprost, więc nie widzi, czy kontrola jest
+wymagana w rulesecie. Że workflow bramek dalej wołają swoje skrypty bez
+`continue-on-error`, pilnuje `scripts/ci/test-bramek.test.mjs`.
+
 ## Karta R1 w obszarze bez reguły w rejestrze
 
 Straż przy R1 wymaga w polu „Przepisy z rejestru” id `RP-…` z `filtr/przepisy/`
