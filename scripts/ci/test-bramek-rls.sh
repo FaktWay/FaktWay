@@ -3,9 +3,14 @@
 # w jobie „RLS isolation” (scripts/ci/rls-local.sh): Supabase bez migracji,
 # schemat pg-boss, migracje z repo. Potem scripts/ci/test-bramek.mjs sprawdza
 # tests/rls-pokrycie.test.ts najpierw na czystej bazie (musi przejść), potem
-# z migracją tabeli bez RLS w tymczasowej kopii repo (musi paść).
+# z migracją tabeli bez RLS w tymczasowej kopii repo (musi paść), a po
+# migracji włączającej RLS na tej tabeli znów przejść.
 # Wszystko lokalnie (127.0.0.1), bez sekretów.
 set -euo pipefail
+
+# Tylko na maszynie GitHuba: lokalnie skrypt przestawiłby supabase/migrations
+# i zostawił tabelę bez RLS w bazie deweloperskiej.
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "test-bramek-rls.sh biegnie tylko w GitHub Actions" >&2; exit 2; }
 
 cleanup() { [ -d supabase/migrations.ci ] && mv supabase/migrations.ci supabase/migrations || true; }
 trap cleanup EXIT

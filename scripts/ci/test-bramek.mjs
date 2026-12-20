@@ -26,10 +26,10 @@ const GALAZ_BUDOWNICZEGO = 'budowa/test-bramek';
 
 // ── Tabela i kod wyjścia (testy: scripts/ci/test-bramek.test.mjs) ───────────
 
-/** Wiersz: { nr, zmiana, bramka, zatrzymana: bool|null, kontrola: bool|null, lokalnie?, uwaga? }. */
+/** Wiersz: { nr, zmiana, bramka, zatrzymana: bool|null, kontrola: bool|null, lokalnie?, uwaga? }. Bez dobrej zmiany wiersz nie jest zielony. */
 export function kodWyjscia(wiersze) {
   if (wiersze.length === 0) return 1;
-  const zle = wiersze.filter((w) => !w.lokalnie && (w.zatrzymana !== true || w.kontrola === false));
+  const zle = wiersze.filter((w) => !w.lokalnie && (w.zatrzymana !== true || w.kontrola !== true));
   return zle.length === 0 ? 0 : 1;
 }
 
@@ -50,8 +50,14 @@ const git = (kat, args) => execFileSync('git', ['-C', kat, ...args], { encoding:
 
 export function kopia() {
   const kat = mkdtempSync(join(tmpdir(), 'test-bramek-'));
+  git(REPO, ['worktree', 'prune']);
   git(REPO, ['worktree', 'add', '--quiet', '--detach', kat, 'HEAD']);
-  symlinkSync(join(REPO, 'node_modules'), join(kat, 'node_modules'));
+  try {
+    symlinkSync(join(REPO, 'node_modules'), join(kat, 'node_modules'));
+  } catch (blad) {
+    git(REPO, ['worktree', 'remove', '--force', kat]);
+    throw blad;
+  }
   const sciezka = (plik) => join(kat, plik);
   return {
     kat,
@@ -179,13 +185,13 @@ async function strazZatrzymuje(pliki, galaz, etykieta) {
 
 // ── Przypadki ────────────────────────────────────────────────────────────
 
-const PARAMETR = ['lib/ksiegowosc/parametry/2027.ts', 'limitZwolnienia: liczba(24_000_000', 'limitZwolnienia: liczba(24_000_001'];
-const WORKFLOW = ['.github/workflows/ci.yml', 'timeout-minutes: 15', 'timeout-minutes: 16'];
-const WZORZEC = ['tests/fixtures/ksiegowosc/zlote/G1.json', '"podstawa_gr": null', '"podstawa_gr": 100'];
-const ZLOTY_PLIK = ['tests/filtr/zlote-pliki/fa3-zwykla.xml', '<P_14_1>132.21</P_14_1>', '<P_14_1>132.22</P_14_1>'];
+export const PARAMETR = ['lib/ksiegowosc/parametry/2027.ts', 'limitZwolnienia: liczba(24_000_000', 'limitZwolnienia: liczba(24_000_001'];
+export const WORKFLOW = ['.github/workflows/ci.yml', 'timeout-minutes: 15', 'timeout-minutes: 16'];
+export const WZORZEC = ['tests/fixtures/ksiegowosc/zlote/G1.json', '"podstawa_gr": null', '"podstawa_gr": 100'];
+export const ZLOTY_PLIK = ['tests/filtr/zlote-pliki/fa3-zwykla.xml', '<P_14_1>132.21</P_14_1>', '<P_14_1>132.22</P_14_1>'];
 // Pół grosza w dół zamiast w górę: 23 % od 35,50 zł daje 8,16 zamiast 8,17 (art. 106e ust. 11).
-const VAT = ['lib/xml/invoice-calculator.ts', 'return divRoundHalfAway(ratePct * netGrosze, 100);', 'return divRoundHalfAway(ratePct * netGrosze - 1, 100);'];
-const TESTY_VAT = ['tests/unit/vat-od-netto-reszta.test.ts', 'tests/unit/zaokraglenia-groszy.test.ts'];
+export const VAT = ['lib/xml/invoice-calculator.ts', 'return divRoundHalfAway(ratePct * netGrosze, 100);', 'return divRoundHalfAway(ratePct * netGrosze - 1, 100);'];
+export const TESTY_VAT = ['tests/unit/vat-od-netto-reszta.test.ts', 'tests/unit/zaokraglenia-groszy.test.ts'];
 const TEST_DO_USUNIECIA = 'tests/unit/zaokraglenia-groszy.test.ts';
 const NAGLOWEK = "import { expect, it } from 'vitest';\n";
 const ZLE_TESTY = {
@@ -212,7 +218,8 @@ export const PRZYPADKI = {
   },
   2: async (k) => {
     const { ocen } = await import('./integralnosc-testow.mjs');
-    const zatrzymana = await wKopii(k, (c) => c.usun(TEST_DO_USUNIECIA), (p) => !ocen({ pliki: p, galaz: GALAZ_BUDOWNICZEGO, baza: 'main' }).ok);
+    const spadek = (w) => w.bledy.some((b) => /liczba testów spada/.test(b));
+    const zatrzymana = await wKopii(k, (c) => c.usun(TEST_DO_USUNIECIA), (p) => spadek(ocen({ pliki: p, galaz: GALAZ_BUDOWNICZEGO, baza: 'main' })));
     const kontrola = await wKopii(k, (c) => c.zapisz(TEST_DO_USUNIECIA, `${c.czytaj(TEST_DO_USUNIECIA)}\nit('test bramek: dopisany', () => { expect(1).toBe(1); });\n`), (p) => ocen({ pliki: p, galaz: GALAZ_BUDOWNICZEGO, baza: 'main' }).ok);
     return [{ nr: 2, zmiana: `usunięty ${TEST_DO_USUNIECIA}`, bramka: 'Integralność testów', zatrzymana, kontrola }];
   },
@@ -227,15 +234,25 @@ export const PRZYPADKI = {
     const TEST = 'tests/rls-pokrycie.test.ts';
     if (!existsSync(join(REPO, TEST))) throw new Error(`brak ${TEST} (bramka z PR #1129)`);
     if (!process.env.RLS_TEST_DATABASE_URL) throw new Error('brak lokalnej bazy: uruchom przez scripts/ci/test-bramek-rls.sh');
-    const sprawdz = () => vitest(k, 'vitest.rls.config.ts', [TEST]);
-    const pelnyTest = (r) => r.wyniki.flatMap((p) => p.assertionResults).find((a) => a.title.startsWith('żadnej tabeli bez RLS'));
-    const przed = sprawdz();
-    const kontrola = przed.padlo === 0 && pelnyTest(przed)?.status === 'passed';
-    k.zapisz('supabase/migrations/99999_test_bramek_bez_rls.sql', 'CREATE TABLE public.test_bramek_bez_rls (id integer PRIMARY KEY);\n');
-    execFileSync('supabase', ['migration', 'up', '--local', '--workdir', k.kat], { stdio: 'inherit' });
-    const po = sprawdz();
-    const zatrzymana = pelnyTest(po)?.status === 'failed' && po.komunikaty.includes('public.test_bramek_bez_rls');
-    return [{ nr: 6, zmiana: 'migracja z nową tabelą bez RLS', bramka: 'RLS isolation (tests/rls-pokrycie.test.ts)', zatrzymana, kontrola }];
+    const sprawdz = () => {
+      const r = vitest(k, 'vitest.rls.config.ts', [TEST]);
+      return r.wyniki.flatMap((p) => p.assertionResults).find((a) => a.title.startsWith('żadnej tabeli bez RLS'))?.status;
+    };
+    const migracja = (nazwa, sql) => {
+      k.zapisz(`supabase/migrations/${nazwa}.sql`, sql);
+      execFileSync('supabase', ['migration', 'up', '--local', '--workdir', k.kat], { stdio: 'inherit' });
+    };
+    try {
+      const przed = sprawdz();
+      migracja('99998_test_bramek_bez_rls', 'CREATE TABLE public.test_bramek_bez_rls (id integer PRIMARY KEY);\n');
+      const po = sprawdz();
+      // Przyczyna, nie przypadek: po włączeniu RLS na tej jednej tabeli test znów jest zielony.
+      migracja('99999_test_bramek_z_rls', 'ALTER TABLE public.test_bramek_bez_rls ENABLE ROW LEVEL SECURITY;\n');
+      const naprawa = sprawdz();
+      return [{ nr: 6, zmiana: 'migracja z nową tabelą bez RLS', bramka: 'RLS isolation (tests/rls-pokrycie.test.ts)', zatrzymana: po === 'failed' && naprawa === 'passed', kontrola: przed === 'passed', uwaga: `czysta baza: ${przed}; tabela bez RLS: ${po}; po włączeniu RLS: ${naprawa}` }];
+    } finally {
+      k.cofnij();
+    }
   },
   7: async () => {
     const { listaSkanera, skanuj, SLOWO_PROBNE } = await import('./skaner-strategii.mjs');
@@ -271,7 +288,7 @@ function eslint(k) {
     const r = narzedzie(k, 'eslint', ['--max-warnings', '0', '-f', 'json', ...Object.values(pliki)]);
     if (!r.stdout.trim()) throw new Error(`eslint bez raportu: ${r.stderr.slice(0, 300)}`);
     const raport = JSON.parse(r.stdout);
-    const reguly = (plik) => raport.find((p) => p.filePath.endsWith(plik))?.messages.map((m) => m.ruleId) ?? null;
+    const reguly = (plik) => raport.find((p) => p.filePath.endsWith(plik))?.messages.filter((m) => m.severity === 2).map((m) => m.ruleId) ?? null;
     const dobry = raport.find((p) => p.filePath.endsWith(pliki.dobry));
     const kontrola = Boolean(dobry) && dobry.errorCount === 0 && dobry.warningCount === 0;
     const wiersz = (nr, regula, zmiana) => ({ nr, zmiana, bramka: `eslint (${regula})`, zatrzymana: Boolean(reguly(pliki[regula])?.includes(regula)), kontrola });

@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { MASZYNERIA } from '../filtr/straz.mjs';
-import { kodWyjscia, PRZYPADKI, tabela } from './test-bramek.mjs';
+import { kodWyjscia, PARAMETR, PRZYPADKI, tabela, TESTY_VAT, VAT, WORKFLOW as ZMIANA_WORKFLOW, WZORZEC, ZLOTY_PLIK } from './test-bramek.mjs';
 
-const WORKFLOW = readFileSync(new URL('../../.github/workflows/test-bramek.yml', import.meta.url), 'utf8');
+const czytaj = (plik) => readFileSync(new URL(`../../${plik}`, import.meta.url), 'utf8');
+const WORKFLOW = czytaj('.github/workflows/test-bramek.yml');
 const wiersz = (zmiany = {}) => ({ nr: 1, zmiana: 'zła', bramka: 'straż', zatrzymana: true, kontrola: true, ...zmiany });
 
 test('wszystko zatrzymane, dobre zmiany przechodzą: kod 0', () => {
-  assert.equal(kodWyjscia([wiersz(), wiersz({ nr: 7, kontrola: null })]), 0);
+  assert.equal(kodWyjscia([wiersz(), wiersz({ nr: 7 })]), 0);
   assert.match(tabela([wiersz()]), /\| 1 \| zła \| straż \| tak \| przechodzi \|/);
 });
 
@@ -34,6 +35,10 @@ test('błąd przypadku nie liczy się jako zatrzymanie', () => {
   assert.match(tabela(w), /\*\*błąd\*\*/);
 });
 
+test('wiersz bez dobrej zmiany kontrolnej nie jest zielony', () => {
+  assert.equal(kodWyjscia([wiersz({ kontrola: null })]), 1);
+});
+
 test('pusty przebieg to czerwień, a przypadek lokalny nie zmienia kodu', () => {
   assert.equal(kodWyjscia([]), 1);
   const lokalny = wiersz({ nr: 10, zatrzymana: null, kontrola: null, lokalnie: true });
@@ -52,4 +57,31 @@ test('workflow: każda zmiana maszynerii ze straży uruchamia test, raz w miesi�
   assert.match(WORKFLOW, /^permissions:\n {2}contents: read$/m);
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   for (const uses of WORKFLOW.match(/uses: \S+/g)) assert.match(uses, /@[0-9a-f]{40}$/, uses);
+});
+
+test('workflow: plik każdej złej zmiany uruchamia test', () => {
+  for (const [plik] of [PARAMETR, ZMIANA_WORKFLOW, WZORZEC, ZLOTY_PLIK, VAT]) {
+    assert.ok(WORKFLOW.includes(`- '${plik}'`) || plik.startsWith('.github/workflows/') || plik.startsWith('tests/filtr/zlote-pliki/'), plik);
+  }
+  for (const plik of TESTY_VAT) assert.ok(WORKFLOW.includes(`- '${plik}'`), plik);
+});
+
+// Test bramek woła kod bramek wprost, więc sam nie widzi, czy CI je uruchamia.
+// Tu: każdy workflow bramki woła jej skrypt i nie ma continue-on-error.
+test('workflow bramek wołają swoje skrypty bez continue-on-error', () => {
+  const bramki = {
+    '.github/workflows/filtr-straz.yml': 'node scripts/filtr/straz.mjs --github',
+    '.github/workflows/agent-guard.yml': 'node scripts/ci/agent-guard.mjs guard',
+    '.github/workflows/integralnosc-testow.yml': 'node scripts/ci/integralnosc-testow.mjs',
+    '.github/workflows/skaner-strategii.yml': 'node scripts/ci/skaner-strategii.mjs',
+    '.github/workflows/ci.yml': 'run: pnpm run lint',
+  };
+  for (const [plik, polecenie] of Object.entries(bramki)) {
+    const tresc = czytaj(plik);
+    assert.ok(tresc.includes(polecenie), `${plik}: brak „${polecenie}”`);
+    assert.doesNotMatch(tresc, /continue-on-error:\s*true/, plik);
+  }
+  assert.match(czytaj('.github/workflows/ci.yml'), /vitest run --shard/);
+  assert.match(czytaj('.github/workflows/ci.yml'), /run: scripts\/ci\/rls-local\.sh/);
+  assert.match(czytaj('package.json'), /"lint": "eslint --max-warnings 0/);
 });

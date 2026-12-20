@@ -96,7 +96,13 @@ wszystko) albo **błąd** (np. plik, na którym przypadek robi złą zmianę,
 zmienił się i tekstu do podmiany już nie ma: popraw stałą w
 `scripts/ci/test-bramek.mjs`). Bramki nie osłabia się, żeby test był
 zielony. Lokalnie bez Supabase: `node scripts/ci/test-bramek.mjs`
-(przypadki 1-5 i 7-10, ok. 10 s).
+(przypadki 1-5 i 7-10, ok. 10 s). Eslint i vitest biegną w kopii z `HEAD`,
+więc lokalną zmianę konfiguracji najpierw zacommituj. Przypadek 6 biegnie
+tylko w GitHub Actions.
+
+Granica: test woła kod bramek wprost, więc nie widzi, czy kontrola jest
+wymagana w rulesecie. Że workflow bramek dalej wołają swoje skrypty bez
+`continue-on-error`, pilnuje `scripts/ci/test-bramek.test.mjs`.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 

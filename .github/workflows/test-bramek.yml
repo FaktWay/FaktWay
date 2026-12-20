@@ -29,8 +29,13 @@ on:
       - '.githooks/**'
       - '.claude/**'
       - 'filtr/**'
-      # Pliki, na których przypadki robią złą zmianę albo które są bramką.
+      # Pliki, na których przypadki robią złą zmianę, które są bramką
+      # albo od których bramki zależą (wersje eslint i vitest, setup testów).
       - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tsconfig.json'
+      - 'tests/setup.ts'
+      - 'tests/setup-rls.ts'
       - 'supabase/config.toml'
       - 'lib/xml/invoice-calculator.ts'
       - 'lib/ksiegowosc/parametry/2027.ts'
