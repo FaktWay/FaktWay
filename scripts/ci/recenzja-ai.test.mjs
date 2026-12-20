@@ -10,6 +10,7 @@ import { wczytajMape } from '../filtr/mapa.mjs';
 import {
   dotyczyRecenzji2,
   LIMIT_ZMIANY,
+  obszarWrazliwy,
   ocenWerdykt,
   odpowiedzZPliku,
   SCHEMAT_WERDYKTU,
@@ -215,6 +216,34 @@ test('Recenzja AI 2: pieniądze, podatki, KSeF, RLS i migracje tak, reszta „ni
   assert.equal(dotyczyRecenzji2(pliki('docs/budowa/etap-0.md', 'README.md'), mapa).dotyczy, false);
   const zmianaNazwy = [{ filename: 'lib/inne.ts', previous_filename: 'lib/invoices/calculator.ts', status: 'renamed' }];
   assert.equal(dotyczyRecenzji2(zmianaNazwy, MAPA).dotyczy, true, 'przeniesienie pliku z obszaru też liczy się');
+});
+
+test('B2: Recenzja 2 obejmuje każdą ścieżkę z CODEOWNERS (zastępuje zgoda:obszar-wrazliwy)', () => {
+  const pliki = (...nazwy) => nazwy.map((filename) => ({ filename, status: 'modified' }));
+  const wrazliwe = obszarWrazliwy();
+  assert.ok(wrazliwe.length > 10, 'reguły z .github/CODEOWNERS gałęzi bazowej');
+  const mapa = wczytajMape();
+  for (const plik of [
+    '.github/workflows/ci.yml',
+    '.github/CODEOWNERS',
+    'scripts/ci/agent-guard.mjs',
+    'lib/auth/session.ts',
+    'lib/security/x.ts',
+    'app/api/health/route.ts',
+    'proxy.ts',
+    'package.json',
+    'pnpm-lock.yaml',
+    'Dockerfile',
+    'scripts/ops/scal-pr.sh',
+    'lib/jobs/runners/x.ts',
+    'AGENTS.md',
+  ]) {
+    const wynik = dotyczyRecenzji2(pliki(plik), mapa, wrazliwe);
+    assert.equal(wynik.dotyczy, true, `obszar wrażliwy: ${plik}`);
+  }
+  assert.equal(dotyczyRecenzji2(pliki('docs/budowa/etap-0.md', 'components/ui/button.tsx'), mapa, wrazliwe).dotyczy, false);
+  const przeniesienie = [{ filename: 'lib/inne/x.ts', previous_filename: 'lib/auth/x.ts', status: 'renamed' }];
+  assert.equal(dotyczyRecenzji2(przeniesienie, mapa, wrazliwe).dotyczy, true, 'przeniesienie z obszaru wrażliwego');
 });
 
 test('werdykt: tylko poprawny „przechodzi” bez uwag blokujących daje sukces', () => {
