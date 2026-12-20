@@ -143,12 +143,13 @@ export function skanuj(dane, lista) {
   return trafienia;
 }
 
-export function raport(trafienia) {
+export function raport(trafienia, { numerProbny = 0 } = {}) {
   if (trafienia === null) {
     return 'Skaner strategii NIEAKTYWNY: sekret STRATEGIA_WZORCE jest pusty albo go nie ma. Właściciel wpisuje listę w Settings → Secrets and variables → Actions.';
   }
   if (trafienia.length === 0) return 'Skaner strategii: czysto.';
-  const linie = trafienia.map((t) => `- ${t.miejsce}${t.wzorzec ? `: wzorzec nr ${t.wzorzec}` : ''}`);
+  const opisz = (nr) => (nr === numerProbny ? ': słowo próbne testu bramek (nie z tajnej listy)' : `: wzorzec nr ${nr}`);
+  const linie = trafienia.map((t) => `- ${t.miejsce}${t.wzorzec ? opisz(t.wzorzec) : ''}`);
   return [
     'Skaner strategii: PR ZATRZYMANY. Repo jest publiczne, a w PR jest tekst z tajnej listy albo coś, czego skaner nie widzi.',
     ...linie,
@@ -221,8 +222,9 @@ async function main() {
   // Słowo próbne działa zawsze; pusty sekret to dalej ostrzeżenie, bo wtedy
   // skaner nie chroni prawdziwej listy.
   const pustySekret = czytajListe(process.env.STRATEGIA_WZORCE).length === 0;
-  const trafienia = skanuj(await zbierzDane(zdarzenie.repository.full_name, numer, process.env.GITHUB_TOKEN), listaSkanera(process.env.STRATEGIA_WZORCE));
-  const tekst = raport(trafienia);
+  const lista = listaSkanera(process.env.STRATEGIA_WZORCE);
+  const trafienia = skanuj(await zbierzDane(zdarzenie.repository.full_name, numer, process.env.GITHUB_TOKEN), lista);
+  const tekst = raport(trafienia, { numerProbny: lista.length });
   console.log(tekst);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${tekst}\n`);
   if (pustySekret) console.log('::warning::Skaner strategii bez tajnej listy: sekret STRATEGIA_WZORCE jest pusty, sprawdzam tylko słowo próbne.');

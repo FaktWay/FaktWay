@@ -143,6 +143,18 @@ test('B6: kod skanera i testu nie zawiera słowa próbnego wprost (inaczej każd
   assert.ok(SLOWO_PROBNE.length >= 5);
   for (const plik of ['./skaner-strategii.mjs', './skaner-strategii.test.mjs']) {
     const tresc = readFileSync(new URL(plik, import.meta.url), 'utf8');
-    for (const linia of tresc.split('\n')) assert.ok(!zbitka(linia).includes(zbitka(SLOWO_PROBNE)), `${plik}: ${linia}`);
+    const linie = tresc.split('\n');
+    // Skaner łączy też pary sąsiednich linii, więc sprawdzamy pary.
+    linie.forEach((linia, i) => {
+      const para = `${linia}\n${linie[i + 1] ?? ''}`;
+      assert.ok(!zbitka(para).includes(zbitka(SLOWO_PROBNE)), `${plik}, linia ${i + 1}: ${linia}`);
+    });
   }
+});
+
+test('B6: raport podpisuje słowo próbne zamiast numeru z tajnej listy', () => {
+  const lista = listaSkanera('Biuro Wzorcowe');
+  const tekst = raport(skanuj(pr({ opis: SLOWO_PROBNE, tytul: 'biuro wzorcowe' }), lista), { numerProbny: lista.length });
+  assert.match(tekst, /opis: słowo próbne testu bramek/);
+  assert.match(tekst, /tytuł: wzorzec nr 1/);
 });
