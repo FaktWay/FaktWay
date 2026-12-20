@@ -3,7 +3,7 @@
 //
 // Czyta wynik JSON Playwrighta i zapisuje `e2e-noc-wynik.json`:
 // { status, failed, total, sha, run_url, powod? }. Plik czytają następne kroki
-// (zapis `STOP`, raport dnia), więc status jest „zielony” tylko wtedy, gdy krok
+// (zapis `STOP`, raport dnia z adnotacji), więc status jest „zielony” tylko wtedy, gdy krok
 // z testami przeszedł, testy w ogóle biegły i żaden nie padł. Brak wyników
 // (padł start Supabase, build, serwer, worker) to „czerwony” z powodem.
 //
@@ -51,6 +51,16 @@ export function podsumuj(raport, krok) {
   return wynik;
 }
 
+/**
+ * Adnotacja przebiegu z samymi liczbami: raport dnia czyta ją przez API
+ * (check-runs/<job>/annotations), bez pobierania artefaktu. Tytułów testów
+ * w niej nie ma (te są w artefakcie i w pliku STOP).
+ */
+export function adnotacja(wynik) {
+  const liczby = { status: wynik.status, failed: (wynik.failed ?? []).length, total: Number(wynik.total) || 0 };
+  return `::notice title=e2e-noc-wynik::${JSON.stringify(liczby)}`;
+}
+
 function main([wejscie, wyjscie]) {
   if (!wejscie || !wyjscie) {
     console.error('Użycie: node scripts/ci/e2e-noc-wynik.mjs <wyniki.json> <e2e-noc-wynik.json>');
@@ -75,6 +85,7 @@ function main([wejscie, wyjscie]) {
   console.log(`E2E noc: ${wynik.status}, ${wynik.failed.length} czerwonych z ${wynik.total}`);
   for (const tytul of wynik.failed) console.log(`  - ${tytul}`);
   if (wynik.powod) console.log(`  powód: ${wynik.powod}`);
+  if (process.env.GITHUB_ACTIONS) console.log(adnotacja(wynik));
   // Czerwony wynik to czerwony krok, także gdy sam Playwright skończył kodem 0.
   if (wynik.status !== 'zielony') process.exitCode = 1;
 }

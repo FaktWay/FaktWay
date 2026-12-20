@@ -35,7 +35,7 @@ bash scripts/start-sesji.sh
 
 Skrypt pobiera świeży `origin/main` i:
 
-1. Sprawdza plik `STOP` (czerwone środowisko prób). Jest: kod 3, nowe zadania
+1. Sprawdza plik `STOP` (czerwony nocny pełny zestaw E2E). Jest: kod 3, nowe zadania
    stoją ([`stop-srodowiska-prob.md`](../runbooks/stop-srodowiska-prob.md)).
 2. Pokazuje następne zadanie: pierwsze o statusie `do-zrobienia`, którego
    wszystkie zależności są `zrobione`. Mówi też, czy na `origin/main` jest już
@@ -44,7 +44,7 @@ Skrypt pobiera świeży `origin/main` i:
    Plan niepoprawny: kod 2 z powodem; poprawia go planista.
 
 Sesja naprawy (`--naprawa` albo gałąź `naprawa/*`) planu nie dostaje: naprawia
-to, co zatrzymało środowisko prób.
+to, co zatrzymało nocny pełny zestaw.
 
 ## Format `zadania.json`
 

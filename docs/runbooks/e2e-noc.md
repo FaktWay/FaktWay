@@ -51,8 +51,32 @@ Przebieg w zakładce Actions, workflow „E2E: pełny zestaw (noc)”. Artefakt
   czerwonym bez listy testów także `powod`. `status` to `zielony` albo
   `czerwony`; czerwony jest też wtedy, gdy testy w ogóle nie ruszyły.
 
-Przy czerwonym log joba ma końcówki logów aplikacji i workera. Zapis `STOP`
-i wpis w raporcie dnia dochodzą w osobnych PR.
+Przy czerwonym log joba ma końcówki logów aplikacji i workera. Job testów
+zostawia też adnotację `e2e-noc-wynik` z samymi liczbami
+(`{"status","failed","total"}`); z niej raport dnia bierze sekcję „Nocny
+pełny zestaw E2E” (wynik, liczby, link, PR zapisu STOP).
+
+## Czerwona noc zapisuje `STOP`
+
+Po jobie testów biegnie job „Zapis STOP” (`scripts/ci/e2e-noc-stop.mjs`).
+Gdy noc jest czerwona (także bez podsumowania), `STOP` nie leży na `main`
+i nie ma otwartego PR z gałęzi `stop/…`, job zakłada gałąź
+`stop/e2e-noc-RRRR-MM-DD-<przebieg>` od `main` z plikiem `STOP` (powód, link, data,
+najwyżej 10 czerwonych testów, co robić) i otwiera PR do `main`. Automat
+scalania wpisuje go do kolejki, gdy kontrole są zielone. Ponowienie niczego
+nie dubluje: istniejąca gałąź i plik zostają, otwarty PR zatrzymuje kolejny.
+
+- Token: PAT automatu scalania (`AUTOMAT_SCALANIA_TOKEN`), bo PR otwarty
+  tokenem Actions nie dostaje kontroli. Dostaje go tylko krok zapisu, w jobie
+  bez instalacji zależności, tylko w nocy i przy ręcznym uruchomieniu na `main`.
+- Na PR job robi sam podgląd (`--sucho`, token Actions do odczytu): wypisuje,
+  co by zrobił, i niczego nie zapisuje.
+- Błąd zapisu (brak sekretu, odmowa API) to czerwony job; raport dnia pisze
+  „Zapis STOP: błąd”. Wtedy `STOP` dodaje ręcznie właściciel albo sesja
+  zwykłym PR (`stop-srodowiska-prob.md`).
+- Recenzja AI 1 ocenia PR `stop/…` z samym nowym `STOP` bez zadania
+  (`zapisStop` w `scripts/ci/recenzja-ai.mjs`); Recenzja AI 2, filtr
+  i Agent guard go nie dotyczą (plik w katalogu głównym, bez kodu).
 
 ## Znane błędy
 
@@ -92,5 +116,7 @@ reszta strony jest sprawdzana):
 gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref main
 ```
 
-Albo w Actions przycisk „Run workflow”. Lokalnie (Mac 16 GB) zestawu nie
+Albo w Actions przycisk „Run workflow”. Na `main` czerwony przebieg ręczny
+też zapisuje `STOP`; na innej gałęzi (np. `naprawa/<temat>`) job zapisu jest
+pominięty, więc tak sprawdza się naprawę. Lokalnie (Mac 16 GB) zestawu nie
 puszczamy: Supabase, build i Playwright naraz to za dużo pamięci.

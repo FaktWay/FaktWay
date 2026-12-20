@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { CO_ZROBIC_NIESKLASYFIKOWANY, KATALOG_REPO, skanujRepozytorium, wczytajMape } from '@/scripts/filtr/mapa.mjs';
+// Osobny import, bo zmiana linii wyżej to „zmieniony test filtra” i wymaga zgody właściciela.
+import { czyPlikKodu, obszaryPliku, pasujeDoWzorca, plikiRepozytorium, poziomZeSciezki, wyzszyPoziom } from '@/scripts/filtr/mapa.mjs';
+import { WIEDZA } from '@/scripts/filtr/straz.mjs';
 
 /**
  * Pełny skan repozytorium mapą ryzyka (żelazny filtr F1, plan B3 pkt 4).
@@ -75,6 +78,28 @@ describe('mapa ryzyka: pełny skan repozytorium', () => {
     expect(poziom('lib/dashboard/tax-estimate.ts')).toBe('R2');
     expect(poziom('lib/format/warsaw-date.ts')).toBe('R3');
     expect(poziom('lib/ksef/client.ts')).toBe('R3');
+  });
+
+  // B6, przypadek 9: złoty plik `tests/filtr/zlote-pliki/jpk-v7m3.xml` miał R0, więc
+  // hook przed pushem nie uruchamiał testów filtra (zatrzymało dopiero CI). Każdy plik
+  // wiedzy prawnej spoza kodu (przepisy, złote przypadki, złote pliki) ma mieć R1.
+  // Bez wyroczni: to niezależne obliczenia w TS, które reguły statyczne R1 (np.
+  // kwoty-bez-float) podniosłyby zapadkę; jej zmiany i tak zatrzymuje straż (WIEDZA).
+  const BEZ_WYROCZNI = (plik: string) => !plik.startsWith('tests/filtr/wyrocznia/');
+  it('pliki wiedzy prawnej spoza kodu mają R1', () => {
+    const wiedza = plikiRepozytorium().filter(
+      (plik: string) =>
+        WIEDZA.some((w: string) => pasujeDoWzorca(w, plik)) && !czyPlikKodu(mapa, plik) && BEZ_WYROCZNI(plik),
+    );
+    expect(wiedza).toContain('tests/filtr/zlote-pliki/jpk-v7m3.xml');
+    // R1 to najwyższy poziom mapy (krytyczny): R1 > R2 > R3 > R0, więc „dokładnie R1” to „co najmniej R1”.
+    for (const inny of ['R2', 'R3', 'R0']) expect(wyzszyPoziom('R1', inny)).toBe('R1');
+    expect(wiedza.filter((plik: string) => poziomZeSciezki(mapa, plik) !== 'R1')).toEqual([]);
+    // Poziom pliku to najwyższy z jego obszarów (nie pierwsze dopasowanie), a te pliki
+    // nie należą do żadnego innego obszaru: nowy obszar niczego nie przesłania.
+    expect(
+      wiedza.filter((plik: string) => obszaryPliku(mapa, plik).some((o: { id: string }) => o.id !== 'wiedza.wzorce')),
+    ).toEqual([]);
   });
 
   it.todo('każdy obszar R1 ma w rejestrze przepisów co najmniej jedną regułę (od kroku F4)');

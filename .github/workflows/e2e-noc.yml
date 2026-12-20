@@ -7,8 +7,9 @@ name: 'E2E: pełny zestaw (noc)'
 # repozytorium i bez produkcji: wszystko na 127.0.0.1 maszyny GitHuba.
 #
 # Wynik: artefakt `e2e-noc` z wynikami JSON i podsumowaniem `e2e-noc-wynik.json`
-# ({status, failed, total, sha, run_url}). Zapis `STOP` (C3) i raport dnia
-# czytają je w osobnych krokach, nie tutaj.
+# ({status, failed, total, sha, run_url}) oraz adnotacja z liczbami (czyta ją
+# raport dnia). Job „Zapis STOP” (C3) po czerwonej nocy otwiera PR z plikiem
+# `STOP` (scripts/ci/e2e-noc-stop.mjs); tylko on dostaje sekret, i tylko poza PR.
 # Zdarzenia (schedule, workflow_dispatch, pull_request) są na liście polityki Actions.
 on:
   schedule:
@@ -22,6 +23,7 @@ on:
       - .github/workflows/e2e-noc.yml
       - scripts/ci/e2e-dymny.sh
       - scripts/ci/e2e-noc-wynik.mjs
+      - scripts/ci/e2e-noc-stop.mjs
       - 'e2e/**'
       - playwright.config.ts
 
@@ -83,3 +85,45 @@ jobs:
             test-results/
           retention-days: 14
           if-no-files-found: warn
+
+  # C3: czerwona noc otwiera PR z plikiem STOP do main (docs/runbooks/stop-srodowiska-prob.md).
+  # Osobny job bez instalacji zależności i bez aplikacji: PAT właściciela nie trafia do joba,
+  # który uruchamia kod z paczek. Na PR tylko podgląd (--sucho) z tokenem Actions do odczytu.
+  # Ręczne uruchomienie na innej gałęzi niż main pomija job (kod z gałęzi nie dostaje PAT).
+  stop:
+    name: 'Zapis STOP'
+    needs: pelny
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Token Actions tylko do podglądu na PR (STOP na main, otwarte PR); zapis idzie z PAT.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Podsumowanie z joba testów
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: e2e-noc
+          path: pobrane
+      - name: Podgląd zapisu STOP (PR, bez zapisu)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WYNIK_TESTOW: ${{ needs.pelny.result }}
+        run: node scripts/ci/e2e-noc-stop.mjs pobrane --sucho
+      # PR otwarty tokenem Actions nie dostaje kontroli, więc PR zapisu idzie z PAT automatu scalania.
+      # Błąd (brak sekretu, odmowa API) to czerwony job: raport dnia go pokazuje.
+      - name: Zapis STOP (noc)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMAT_SCALANIA_TOKEN }}
+          WYNIK_TESTOW: ${{ needs.pelny.result }}
+        run: node scripts/ci/e2e-noc-stop.mjs pobrane
