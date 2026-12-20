@@ -169,7 +169,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | zrobione | #1102 | Agent guard i Test-first bez wyjątku dla „PR ludzi”; do B2 każdy PR w obszarze z `CODEOWNERS` czeka na `zgoda:obszar-wrazliwy` od właściciela |
 | B2 | do zrobienia | | |
-| B3 | do zrobienia | | |
+| B3 | czeka na właściciela | #1104 | „Recenzja AI 1” i „Recenzja AI 2” (`.github/workflows/recenzja-ai.yml`, ponowienie po zmianie bazy: `recenzja-ai-nowa-baza.yml`); drugi czytelnik przechodzi; czeka na `zgoda:obszar-wrazliwy` i `zgoda:zmiana-filtra`, potem na pierwszy prawdziwy przebieg na następnym PR i dopisanie obu kontroli do wymaganych w rulesecie; format `docs/budowa/zadania.json` dla D2 w nagłówku `scripts/ci/recenzja-ai.mjs` |
 | B4 | do zrobienia | | |
 | B5 | do zrobienia | | |
 | B6 | do zrobienia | | |
