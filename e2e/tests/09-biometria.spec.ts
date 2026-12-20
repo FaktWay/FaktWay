@@ -134,7 +134,7 @@ function passkeyCookies(context: BrowserContext) {
 
 test.describe('Logowanie biometrią', () => {
   test('konto z TOTP: dodanie, wylogowanie, logowanie bez kodu, operacja wrażliwa z kodem', async ({ page, context, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     skipWithoutMfaLimiter();
     const secret = await enableTotp(seededUser.email, seededUser.password);
     const authenticator = await addVirtualAuthenticator(page);
@@ -205,7 +205,7 @@ test.describe('Logowanie biometrią', () => {
   });
 
   test('podrobiony znacznik: kolejne wejście kończy się prośbą o kod', async ({ page, context, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     skipWithoutMfaLimiter();
     const secret = await enableTotp(seededUser.email, seededUser.password);
     await addVirtualAuthenticator(page);
@@ -234,7 +234,7 @@ test.describe('Logowanie biometrią', () => {
   });
 
   test('konto bez 2FA: dodanie bez kodu; usunięcie wylogowuje pozostałe urządzenia', async ({ browser, page, baseURL, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const authenticator = await addVirtualAuthenticator(page);
     await submitPassword(page, seededUser.email, seededUser.password);
     await page.waitForURL(PANEL_URL);
@@ -273,7 +273,7 @@ test.describe('Logowanie biometrią', () => {
   });
 
   test('anulowanie okna systemowego: komunikat po polsku, można spróbować hasłem', async ({ page, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const authenticator = await addVirtualAuthenticator(page);
     await submitPassword(page, seededUser.email, seededUser.password);
     await page.waitForURL(PANEL_URL);
@@ -293,7 +293,7 @@ test.describe('Logowanie biometrią', () => {
   });
 
   test('podpowiedź w polu e-mail: wybranie passkey loguje bez przycisku i bez hasła', async ({ browser, baseURL, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const context = await browser.newContext({ baseURL });
     await prepareContext(context, { autofill: true });
     const page = await context.newPage();
@@ -353,7 +353,7 @@ test.describe('Propozycja na telefonie', () => {
   });
 
   test('przyjęcie dodaje urządzenie; pole „Zapamiętaj mnie” domyślnie włączone, cele dotyku co najmniej 44 px', async ({ browser, baseURL, seededUser }) => {
-    test.fail(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const context = await browser.newContext({ ...devices['Pixel 7'], baseURL });
     // Telefon bez zapamiętanego klucza pokazuje przycisk tylko z podpowiedzią w polu e-mail
     // (`components/auth/passkey-login.tsx`), więc tu jej nie wyłączamy.
