@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { cleanupUser, seedUserWithOrg, type SeededUser } from '../helpers/db-seed';
-import { TEST_NIP_SELLER, uniqueEmail } from '../helpers/test-data';
+import { fictionalNip, uniqueEmail } from '../helpers/test-data';
 
 /**
  * Zestaw dymny (etap 0, B8): job „E2E: zestaw dymny” w CI uruchamia na
@@ -9,22 +9,28 @@ import { TEST_NIP_SELLER, uniqueEmail } from '../helpers/test-data';
  *
  * Jedna ścieżka klienta po kolei, na jednej karcie: strona logowania,
  * logowanie hasłem, pulpit, lista faktur, wylogowanie. Konto i firma są
- * fikcyjne (NIP 1234567890) i znikają po przebiegu.
+ * fikcyjne i znikają po przebiegu. NIP losowy z sumą kontrolną, której urząd
+ * nie nadaje (`fictionalNip`), nigdy 1234567890: pod nim stoi lokalna firma
+ * dev, a `cleanupUser` usuwa wszystkie firmy konta, także firmę przejętą
+ * przez `seedUserWithOrg` po tym samym NIP-ie.
  *
- * Tylko Chromium: wszystkie projekty dzieliłyby jedną firmę o tym samym NIP,
- * a sprzątanie jednego projektu kasowałoby ją drugiemu.
+ * Tylko Chromium: zestaw sprawdza ścieżkę, nie przeglądarki.
  */
 test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
   test.describe.configure({ mode: 'serial' });
 
+  // Adres znany przed sianiem: gdy sianie padnie po założeniu konta,
+  // `afterAll` i tak znajdzie i usunie to konto.
+  let email: string | undefined;
   let user: SeededUser;
   let page: Page;
 
   test.beforeAll(async ({ browser, baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'chromium', 'zestaw dymny biegnie tylko w Chromium');
+    email = uniqueEmail('e2e-dymny');
     user = await seedUserWithOrg({
-      email: uniqueEmail('e2e-dymny'),
-      nip: TEST_NIP_SELLER,
+      email,
+      nip: fictionalNip(),
       companyName: 'E2E Dymny Sp. z o.o.',
     });
     page = await browser.newPage({ baseURL });
@@ -40,7 +46,7 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
 
   test.afterAll(async () => {
     await page?.close();
-    if (user) await cleanupUser(user.email);
+    if (email) await cleanupUser(email);
   });
 
   test('strona logowania się wyświetla', async () => {

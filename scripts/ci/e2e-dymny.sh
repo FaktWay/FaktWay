@@ -5,7 +5,7 @@
 # migracje z repo, build produkcyjny aplikacji wskazujący na ten Supabase,
 # `next start` i scenariusze z tagiem `@dymny` w Chromium. Wszystko na
 # 127.0.0.1 i localhost: bez sekretów repozytorium, bez produkcji, dane
-# testowe fikcyjne (konto zakłada sam test, NIP 1234567890).
+# testowe fikcyjne (konto i firmę z losowym fikcyjnym NIP-em zakłada sam test).
 #
 # Kolejność jak w jobie RLS: funkcje `ops.*` z 00100 czytają `pgboss.job`,
 # więc schemat pg-boss musi powstać PRZED migracjami.
@@ -16,7 +16,14 @@ BASE_URL="http://localhost:${PORT}"
 LOG_DIR="${RUNNER_TEMP:-/tmp}"
 SERVER_LOG="${LOG_DIR}/e2e-dymny-serwer.log"
 
-cleanup() { [ -d supabase/migrations.ci ] && mv supabase/migrations.ci supabase/migrations || true; }
+# Przywraca migracje także po nieudanym `supabase start`: wtedy obok kopii
+# stoi pusty katalog zastępczy i `mv` wsadziłby kopię do jego środka.
+cleanup() {
+  if [ -d supabase/migrations.ci ]; then
+    rmdir supabase/migrations 2>/dev/null || true
+    mv supabase/migrations.ci supabase/migrations
+  fi
+}
 trap cleanup EXIT
 
 mv supabase/migrations supabase/migrations.ci
@@ -62,9 +69,10 @@ export UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""
 
 pnpm build
 
-pnpm start --port "${PORT}" >"${SERVER_LOG}" 2>&1 &
+# Własna grupa procesów (`setsid`): sprzątanie zatrzymuje `pnpm` razem z `next`.
+setsid pnpm start --port "${PORT}" >"${SERVER_LOG}" 2>&1 &
 SERVER_PID=$!
-trap 'kill "${SERVER_PID}" 2>/dev/null || true; cleanup' EXIT
+trap 'kill -- "-${SERVER_PID}" 2>/dev/null || true; cleanup' EXIT
 
 for _ in $(seq 1 60); do
   if curl -fsS -o /dev/null "${BASE_URL}/login"; then break; fi
@@ -75,9 +83,11 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null "${BASE_URL}/login" || { echo "::error::/login nie odpowiada"; tail -n 100 "${SERVER_LOG}"; exit 1; }
 
+# Bez ponowień: test, który przechodzi dopiero za drugim razem, ma być
+# czerwony, a nie po cichu zielony.
 status=0
 E2E_SKIP_WEBSERVER=1 E2E_BASE_URL="${BASE_URL}" \
-  pnpm exec playwright test --project=chromium --grep @dymny --reporter=list || status=$?
+  pnpm exec playwright test --project=chromium --grep @dymny --retries=0 --reporter=list || status=$?
 
 if [ "${status}" -ne 0 ]; then
   echo "::group::Log serwera aplikacji (ostatnie 200 linii)"

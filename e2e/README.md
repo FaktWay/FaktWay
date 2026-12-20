@@ -61,7 +61,9 @@ Job „E2E: zestaw dymny” w `.github/workflows/ci.yml` biegnie na każdym PR
 z repo, build produkcyjny aplikacji, `next start` na porcie 3100 i testy
 z tagiem `@dymny` w Chromium (`tests/00-dymny.spec.ts`: strona logowania,
 logowanie hasłem, pulpit, lista faktur, wylogowanie). Konto i firmę
-(NIP 1234567890) zakłada i usuwa sam test. Bez sekretów repozytorium.
+z losowym fikcyjnym NIP-em (`fictionalNip` w `helpers/test-data.ts`, nigdy
+1234567890 lokalnej firmy dev) zakłada i usuwa sam test. Bez sekretów
+repozytorium. Zestaw biegnie bez ponowień, więc niestabilny test jest czerwony.
 
 Nowy scenariusz dymny: dopisz tag `@dymny` do testu, który ma pilnować
 podstawowej ścieżki, i trzymaj cały zestaw krótki (job ma limit 25 minut).
