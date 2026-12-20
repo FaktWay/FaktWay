@@ -99,6 +99,8 @@ test('B7 po drugim czytelniku: dokumenty biurowe, PDF i archiwa skaner traktuje 
     assert.match(t[0].miejsce, /skaner nie widzi/);
   }
   assert.deepEqual(skanuj(pr({ pliki: [{ plik: 'public/a.png', status: 'added' }, { plik: 'public/f.woff2', status: 'added' }, { plik: 'docs/a.pdf', status: 'removed' }] }), LISTA), []);
+  const svg = skanuj(pr({ pliki: [{ plik: 'docs/schemat.svg', status: 'added', patch: '@@ -0,0 +1,1 @@\n+<text>Biuro Wzorcowe</text>' }] }), LISTA);
+  assert.equal(svg[0]?.miejsce, 'docs/schemat.svg, dodana linia 1', 'SVG to tekst: skanowany');
 });
 
 test('B7 po drugim czytelniku: obcięta lista plików albo commitów z API zatrzymuje PR', () => {

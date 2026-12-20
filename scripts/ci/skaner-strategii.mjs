@@ -4,7 +4,9 @@
 // Tajną listę wzorców wpisuje właściciel w sekret GitHuba STRATEGIA_WZORCE:
 // jeden wzorzec w linii, `#` na początku to komentarz. Wzorzec to zwykły tekst
 // (nie wyrażenie regularne), porównywany bez wielkości liter, polskich znaków
-// i różnic w odstępach.
+// i różnic w odstępach. Porównanie idzie bez spacji, więc krótki wpis trafia
+// też na styku słów: wpisy mają co najmniej 5 znaków i nie są gołą liczbą.
+// Odmiany skaner nie zna: wpisuj rdzeń jednego słowa.
 //
 // Skaner czyta przez API tylko DANE z PR: tytuł, opis, wiadomości commitów,
 // nazwy plików i dodane linie (plik bez fragmentu: treść z głowy PR). Kodu
@@ -18,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 // Obrazy i fonty nie niosą tekstu: pomijane. PDF, dokumenty biurowe i archiwa
 // niosą tekst, którego skaner nie przeczyta: zatrzymują PR (fail-closed).
-const POMIJANE = /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf)$/i;
+const POMIJANE = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf)$/i;
 const NIECZYTELNE = /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|zip|gz|tgz|7z|rar)$/i;
 
 /**
