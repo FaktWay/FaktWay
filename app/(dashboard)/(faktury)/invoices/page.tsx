@@ -118,7 +118,7 @@ export default async function InvoicesPage({
   const { data: invoices, error, count } = paymentFilterError
     ? { data: null, error: null, count: 0 }
     : await query
-      .order('created_at_zepsute', { ascending: false })
+      .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(rangeFrom, rangeTo);
   // Klient widzi polski alert bez treści błędu PostgREST-a; pełny błąd idzie do logu.
