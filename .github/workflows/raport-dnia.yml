@@ -6,7 +6,7 @@ name: Raport dnia
 # jest godzina 7. Ręczne uruchomienie (Run workflow) wysyła o każdej porze.
 # Bez sekretów NOCNY_TELEGRAM_TOKEN i TELEGRAM_CHAT_IDS raport ląduje tylko
 # w dzienniku przebiegu (ostrzeżenie, przebieg zielony). W PR, który zmienia
-# ten plik albo skrypt, przebieg robi sam podgląd, bez wysyłki.
+# ten plik albo skrypt, przebieg robi sam podgląd, bez wysyłki i bez sekretów.
 on:
   schedule:
     - cron: '0 5 * * *'
@@ -38,7 +38,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      # PR: kod skryptu pochodzi z PR, więc krok nie dostaje żadnego sekretu, tylko token do odczytu GitHuba.
+      - name: Podgląd (PR, bez sekretów)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/nocny/raport-dnia.mjs --podglad
       - name: Raport
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           NOCNY_TELEGRAM_TOKEN: ${{ secrets.NOCNY_TELEGRAM_TOKEN }}
@@ -48,10 +55,12 @@ jobs:
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
           SENTRY_URL: ${{ vars.SENTRY_URL }}
           RAPORT_LIMIT: ${{ vars.RAPORT_LIMIT }}
+          # Godzinę bramki liczy z harmonogramu, nie z chwili startu (opóźniony cron nie wyśle drugi raz).
+          ZAPLANOWANY_CRON: ${{ github.event.schedule }}
           TRYB: ${{ github.event_name }}
         run: |
-          case "$TRYB" in
-            pull_request) node scripts/nocny/raport-dnia.mjs --podglad ;;
-            workflow_dispatch) node scripts/nocny/raport-dnia.mjs --zawsze ;;
-            *) node scripts/nocny/raport-dnia.mjs ;;
-          esac
+          if [ "$TRYB" = workflow_dispatch ]; then
+            node scripts/nocny/raport-dnia.mjs --zawsze
+          else
+            node scripts/nocny/raport-dnia.mjs
+          fi

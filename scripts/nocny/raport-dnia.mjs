@@ -35,6 +35,18 @@ const dataWarszawy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw
 export const godzinaWarszawy = (data) => Number(zegarWarszawy.format(data));
 export const czasNaRaport = (data) => godzinaWarszawy(data) === GODZINA_RAPORTU;
 
+/**
+ * Chwila z harmonogramu („M H * * *”, UTC) w dniu `teraz`. Bramka liczy godzinę
+ * z niej, nie z chwili startu: cron 05:00 UTC opóźniony zimą o ponad godzinę
+ * nie wyśle raportu drugi raz obok crona 06:00 UTC.
+ */
+export function czasZCronu(cron, teraz) {
+  const pola = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(String(cron ?? '').trim());
+  if (!pola) return null;
+  const chwila = new Date(Date.UTC(teraz.getUTCFullYear(), teraz.getUTCMonth(), teraz.getUTCDate(), Number(pola[2]), Number(pola[1])));
+  return chwila > teraz ? new Date(chwila.getTime() - 24 * 3600 * 1000) : chwila;
+}
+
 export function skroc(tekst, ile = 60) {
   const jedna = String(tekst ?? '').replace(/\s+/g, ' ').trim();
   return jedna.length > ile ? `${jedna.slice(0, ile - 1).trimEnd()}…` : jedna;
@@ -157,7 +169,13 @@ export function zbudujRaport({ teraz, wyniki }) {
 
 async function weszlo({ api, repo, teraz }) {
   const od = teraz.getTime() - 24 * 3600 * 1000;
-  const zamkniete = await api(`repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`);
+  // Lista po dacie zmiany: kolejne strony, dopóki ostatni PR na stronie zmienił się w ostatniej dobie.
+  const zamkniete = [];
+  for (let strona = 1; strona <= 10; strona++) {
+    const partia = await api(`repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=${strona}`);
+    zamkniete.push(...partia);
+    if (partia.length < 100 || Date.parse(partia.at(-1).updated_at) < od) break;
+  }
   return zamkniete
     .filter((pr) => pr.merged_at && Date.parse(pr.merged_at) >= od)
     .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at));
@@ -209,6 +227,9 @@ const ZRODLA = { weszlo, stoi, srodowisko, sentry, limit, karty, pytania };
 
 /**
  * Każde źródło osobno; błąd jednego daje { ok: false, powod } tylko w jego sekcji.
+ * @typedef {(adres: string, opcje: { headers: Record<string, string>, signal?: AbortSignal })
+ *   => Promise<{ ok: boolean, status: number, json: () => Promise<unknown> }>} FetchSentry
+ * @param {{ api: Function, repo: string, env: Record<string, string | undefined>, fetch?: FetchSentry, teraz: Date }} opcje
  * @returns {Promise<Record<string, { ok: boolean, dane?: unknown, powod?: string }>>}
  */
 export async function zbierz({ api, repo, env, fetch = globalThis.fetch, teraz }) {
@@ -246,8 +267,9 @@ export async function glowna(argv, zaleznosci = {}) {
   const podglad = argv.includes('--podglad');
   const indeksRepo = argv.indexOf('--repo');
   const repo = indeksRepo >= 0 ? argv[indeksRepo + 1] : env.GITHUB_REPOSITORY || 'FaktWay/FaktWay';
-  if (!podglad && !argv.includes('--zawsze') && !czasNaRaport(teraz)) {
-    wypisz(`Nie pora na raport: w Warszawie jest godzina ${godzinaWarszawy(teraz)}, raport idzie o ${GODZINA_RAPORTU}.`);
+  const chwila = czasZCronu(env.ZAPLANOWANY_CRON, teraz) ?? teraz;
+  if (!podglad && !argv.includes('--zawsze') && !czasNaRaport(chwila)) {
+    wypisz(`Nie pora na raport: w Warszawie godzina ${godzinaWarszawy(chwila)} (z harmonogramu albo zegara), raport idzie o ${GODZINA_RAPORTU}.`);
     return 0;
   }
   const tekst = ukryjSekrety(zbudujRaport({ teraz, wyniki: await zbierz({ api, repo, env, fetch, teraz }) }), env);

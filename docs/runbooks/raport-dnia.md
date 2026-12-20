@@ -24,9 +24,14 @@ Awaria jednego źródła psuje tylko jego sekcję. Raport ma zwykle poniżej
 
 Cron GitHuba liczy w UTC, a Polska zmienia czas, więc workflow ma dwa crony:
 05:00 UTC (7:00 latem) i 06:00 UTC (7:00 zimą). Skrypt wysyła tylko wtedy, gdy
-w Warszawie jest godzina 7; drugi przebieg kończy się bez wysyłki. GitHub
-potrafi opóźnić harmonogram o kilkadziesiąt minut; opóźnienie powyżej godziny
-oznacza brak raportu tego dnia.
+w Warszawie jest godzina 7; drugi przebieg kończy się bez wysyłki. Godzinę
+liczy z harmonogramu (`github.event.schedule`), nie z chwili startu, więc
+opóźniony przebieg (GitHub potrafi spóźnić się o godzinę) i tak wysyła raport
+najwyżej raz dziennie.
+
+W przebiegu z PR (zmiana workflow albo skryptu) krok dostaje tylko token
+GitHuba do odczytu, bez sekretów Telegrama i Sentry: kod skryptu pochodzi
+wtedy z PR.
 
 ## Co ustawia właściciel
 

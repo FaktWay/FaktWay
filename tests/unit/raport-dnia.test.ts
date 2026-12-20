@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   czasNaRaport,
+  czasZCronu,
   glowna,
   godzinaWarszawy,
   powodPostoju,
@@ -28,7 +29,17 @@ const TG_TOKEN = '123456789:AAFake_token-for-tests_0123456789';
 const zielony = (name: string, id = 1) => ({ id, name, status: 'completed', conclusion: 'success' });
 const czerwony = (name: string, id = 1) => ({ id, name, status: 'completed', conclusion: 'failure' });
 
-type Pr = { number: number; title: string; draft?: boolean; labels?: { name: string }[]; head?: { sha: string }; mergeable?: boolean | null; mergeable_state?: string; merged_at?: string | null };
+type Pr = {
+  number: number;
+  title: string;
+  draft?: boolean;
+  labels?: { name: string }[];
+  head?: { sha: string };
+  mergeable?: boolean | null;
+  mergeable_state?: string;
+  merged_at?: string | null;
+  updated_at?: string;
+};
 
 function atrapaApi(dane: {
   zamkniete?: Pr[];
@@ -41,7 +52,10 @@ function atrapaApi(dane: {
 }) {
   return async (sciezka: string, opcje: { dopusc404?: boolean } = {}) => {
     if (dane.padaja?.test(sciezka)) throw new Error(`GitHub API ${sciezka.split('?')[0]}: HTTP 502 token ${GH_TOKEN}`);
-    if (sciezka.startsWith(`repos/${REPO}/pulls?state=closed`)) return dane.zamkniete ?? [];
+    if (sciezka.startsWith(`repos/${REPO}/pulls?state=closed`)) {
+      const strona = Number(/[?&]page=(\d+)/.exec(sciezka)?.[1] ?? 1);
+      return (dane.zamkniete ?? []).slice((strona - 1) * 100, strona * 100);
+    }
     if (sciezka.startsWith(`repos/${REPO}/pulls?state=open`)) return sciezka.includes('page=1') ? (dane.otwarte ?? []) : [];
     const pr = /pulls\/(\d+)(\/reviews)?/.exec(sciezka);
     if (pr) {
@@ -90,6 +104,33 @@ describe('bramka godziny (7:00 w Warszawie)', () => {
   it('w dniu zmiany czasu (29.03.2026) liczy już czas letni', () => {
     expect(czasNaRaport(new Date('2026-03-29T05:00:00Z'))).toBe(true);
     expect(czasNaRaport(new Date('2026-03-29T06:00:00Z'))).toBe(false);
+  });
+});
+
+describe('bramka godziny: opóźniony cron nie wysyła drugi raz', () => {
+  it('chwila z crona to dzisiejsza godzina z harmonogramu w UTC', () => {
+    expect(czasZCronu('0 5 * * *', new Date('2026-12-20T06:40:00Z'))?.toISOString()).toBe('2026-12-20T05:00:00.000Z');
+    expect(czasZCronu('zly cron', new Date('2026-12-20T06:40:00Z'))).toBeNull();
+  });
+
+  it('zimą cron 05:00 UTC opóźniony do 7:40 w Warszawie nie wysyła, cron 06:00 UTC wysyła', async () => {
+    const wyslane: string[] = [];
+    const uruchom = (cron: string) =>
+      glowna([], {
+        env: { NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1', ZAPLANOWANY_CRON: cron },
+        teraz: new Date('2026-12-20T06:40:00Z'),
+        api: atrapaApi({}),
+        wypisz: () => {},
+        bledy: () => {},
+        wyslijTelegram: async (_argv: string[], { wejscie }: { wejscie: string }) => {
+          wyslane.push(wejscie);
+          return 0;
+        },
+      });
+    expect(await uruchom('0 5 * * *')).toBe(0);
+    expect(wyslane).toHaveLength(0);
+    expect(await uruchom('0 6 * * *')).toBe(0);
+    expect(wyslane).toHaveLength(1);
   });
 });
 
@@ -261,6 +302,56 @@ describe('raport w całości', () => {
       expect(tekst).not.toContain(token);
       expect(wypisane.join('\n')).not.toContain(token);
     }
+  });
+
+  it('co weszło: czyta kolejne strony, dopóki zamknięte PR są z ostatniej doby', async () => {
+    const zamkniete = Array.from({ length: 150 }, (_, i) => ({
+      number: 1000 - i,
+      title: `PR ${i}`,
+      updated_at: '2026-12-20T05:00:00Z',
+      merged_at: i >= 120 ? '2026-12-19T12:00:00Z' : null,
+    }));
+    const wyniki = await zbierz({ api: atrapaApi({ zamkniete }), repo: REPO, env: {}, teraz: TERAZ });
+    expect(wyniki.weszlo).toMatchObject({ ok: true });
+    expect((wyniki.weszlo as { dane: unknown[] }).dane).toHaveLength(30);
+  });
+
+  it('Sentry: adres z SENTRY_URL, token w nagłówku, problemy w raporcie; zły status daje „brak danych”', async () => {
+    const zapytania: { url: string; auth: string }[] = [];
+    const env = { SENTRY_AUTH_TOKEN: SENTRY_TOKEN, SENTRY_ORG: 'org', SENTRY_PROJECT: 'proj', SENTRY_URL: 'https://de.sentry.io/' };
+    const fetch = async (url: string, opcje: { headers: Record<string, string> }) => {
+      zapytania.push({ url, auth: opcje.headers.Authorization });
+      return { ok: true, status: 200, json: async () => [{ title: 'TypeError: x is undefined', count: '12' }] };
+    };
+    const wyniki = await zbierz({ api: atrapaApi({}), repo: REPO, env, fetch, teraz: TERAZ });
+    expect(zapytania[0].url).toMatch(/^https:\/\/de\.sentry\.io\/api\/0\/projects\/org\/proj\/issues\/\?/);
+    expect(decodeURIComponent(zapytania[0].url.replace(/\+/g, ' '))).toContain('firstSeen:-24h');
+    expect(zapytania[0].auth).toBe(`Bearer ${SENTRY_TOKEN}`);
+    const tekst = zbudujRaport({ teraz: TERAZ, wyniki });
+    expect(tekst).toContain('Nowe błędy z Sentry: 1\nTypeError: x is undefined (12 razy)');
+    expect(tekst).not.toContain(SENTRY_TOKEN);
+
+    const odmowa = async () => ({ ok: false, status: 401, json: async () => ({}) });
+    const zle = await zbierz({ api: atrapaApi({}), repo: REPO, env, fetch: odmowa, teraz: TERAZ });
+    expect(zbudujRaport({ teraz: TERAZ, wyniki: zle })).toContain('Nowe błędy z Sentry: brak danych: Sentry HTTP 401');
+  });
+
+  it('--podglad: raport na ekran przez telegram.mjs --podglad, także poza 7:00 i z sekretami', async () => {
+    const wywolania: string[][] = [];
+    const kod = await glowna(['--podglad'], {
+      env: { NOCNY_TELEGRAM_TOKEN: TG_TOKEN, TELEGRAM_CHAT_IDS: '1' },
+      teraz: new Date('2026-12-20T11:00:00Z'),
+      api: atrapaApi({}),
+      wypisz: () => {},
+      bledy: () => {},
+      wyslijTelegram: async (argv: string[], { wejscie }: { wejscie: string }) => {
+        wywolania.push(argv);
+        expect(wejscie).toContain('FaktWay, raport dnia 2026-12-20');
+        return 0;
+      },
+    });
+    expect(kod).toBe(0);
+    expect(wywolania).toEqual([['--podglad']]);
   });
 
   it('poza 7:00 bez --zawsze nic nie wysyła', async () => {

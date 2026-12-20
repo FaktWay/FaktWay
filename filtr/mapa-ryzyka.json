@@ -1037,7 +1037,7 @@
     {
       "id": "weryfikacja",
       "poziom": "R3",
-      "opis": "Skrypty weryfikacji i kontroli tylko do odczytu (FA(3) wszystkich rodzajów, JPK w bramce testowej MF, KSeF TEST, kontrola faktur na produkcji): ich wynik jest dowodem w karcie zmiany. Także raport dnia na Telegram (tylko odczyt GitHuba i Sentry, bez danych faktur).",
+      "opis": "Skrypty weryfikacji i kontroli tylko do odczytu (FA(3) wszystkich rodzajów, JPK w bramce testowej MF, KSeF TEST, kontrola faktur na produkcji): ich wynik jest dowodem w karcie zmiany.",
       "sciezki": [
         "scripts/{verify-fa3-all-types,test-fa3-generation,test-jpk-mf,test-ksef-wysylka,test-submit-full,seed-test-invoice}.ts",
         "scripts/verify-migration-00200.sh",
@@ -1045,7 +1045,14 @@
         "scripts/ops/kontrola-go-live-ksef.sh",
         "scripts/ops/koszt-dwa-razy.{sh,sql}",
         "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}",
-        "scripts/test-ksef-odswiezanie-sesji.ts",
+        "scripts/test-ksef-odswiezanie-sesji.ts"
+      ]
+    },
+    {
+      "id": "raport.dnia",
+      "poziom": "R3",
+      "opis": "Raport dnia na Telegram dla właściciela: tylko odczyt GitHuba i Sentry (co weszło, co stoi, błędy), wysyła podsumowanie stanu repozytorium. Nie dotyka faktur, kwot, terminów ani danych klientów; sekrety tylko w kroku z harmonogramu, nigdy w przebiegu z PR.",
+      "sciezki": [
         "scripts/nocny/raport-dnia.mjs"
       ]
     },
