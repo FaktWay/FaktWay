@@ -137,3 +137,19 @@ test('workflow: harmonogram i ręczne uruchomienie, bez kodu z PR, token zapisu 
   assert.equal((WORKFLOW.match(/secrets\./g) ?? []).length, 1);
   assert.match(WORKFLOW, /concurrency:\n\s+group: automat-scalania\n\s+cancel-in-progress: false/);
 });
+
+test('B4: po skończonym CI na PR z tego repo CI wywołuje automat (harmonogram */10 GitHub pomija)', () => {
+  const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const start = ci.search(/^ {2}automat-po-ci:\n/m);
+  assert.ok(start > -1, 'job automat-po-ci w ci.yml');
+  const reszta = ci.slice(start + 1);
+  const dalej = reszta.search(/^ {2}[a-z][\w-]*:\n/m);
+  const job = dalej === -1 ? reszta : reszta.slice(0, dalej);
+  const idJobow = [...ci.slice(ci.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z][\w-]*):\n/gm)].map((m) => m[1]).filter((id) => id !== 'automat-po-ci');
+  for (const id of idJobow) assert.match(job, new RegExp(`needs:[^\\n]*\\b${id}\\b`), `czeka na ${id}`);
+  assert.match(job, /if: always\(\) && github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.match(job, /permissions:\n\s+actions: write\n/);
+  assert.doesNotMatch(job, /secrets\.|actions\/checkout|contents: write|pull-requests: write/);
+  assert.match(job, /gh workflow run automat-scalania\.yml --repo "\$\{\{ github\.repository \}\}" --ref main/);
+  assert.match(WORKFLOW, /workflow_dispatch:/);
+});
