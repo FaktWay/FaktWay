@@ -183,8 +183,9 @@ jobs:
       - name: Supabase + migracje + testy RLS
         run: scripts/ci/rls-local.sh
 
-  # Krok 7 planu automatyzacji: testy z PR agenta kodu muszą PAŚĆ na kodzie
-  # bazowym (scripts/ci/test-first.sh). PR ludzi: job kończy się od razu.
+  # Krok 7 planu automatyzacji: nowe testy z PR muszą PAŚĆ na kodzie bazowym
+  # (scripts/ci/test-first.sh). Od etapu 0 (B1) dotyczy każdego PR, z każdej
+  # gałęzi; job kończy się od razu tylko, gdy PR nie zmienia kodu albo testów.
   test-first:
     name: Test-first (agent)
     if: github.event_name == 'pull_request'
