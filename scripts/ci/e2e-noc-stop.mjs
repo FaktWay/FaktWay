@@ -4,7 +4,7 @@
 //
 // Czyta `e2e-noc-wynik.json` nocnego pełnego zestawu. Gdy wynik jest czerwony,
 // `STOP` nie leży jeszcze na main i nie ma otwartego PR z gałęzi `stop/…`,
-// zakłada gałąź `stop/e2e-noc-RRRR-MM-DD` od main z plikiem `STOP` i otwiera
+// zakłada gałąź `stop/e2e-noc-RRRR-MM-DD-<przebieg>` od main z plikiem `STOP` i otwiera
 // PR do main. Automat scalania wpisze go do kolejki, gdy kontrole są zielone.
 // Ponowienie niczego nie dubluje: istniejąca gałąź i plik na niej zostają,
 // otwarty PR zatrzymuje kolejny.
@@ -83,7 +83,8 @@ export function czytajWynik(sciezka, env = {}) {
         .sort((a, b) => a.split(sep).length - b.split(sep).length);
       plik = znalezione.length > 0 ? join(sciezka, znalezione[0]) : '';
     }
-    if (plik && existsSync(plik)) return JSON.parse(readFileSync(plik, 'utf8'));
+    const dane = plik && existsSync(plik) ? JSON.parse(readFileSync(plik, 'utf8')) : null;
+    if (dane && typeof dane === 'object' && !Array.isArray(dane)) return dane;
   } catch {
     // Zły JSON to też brak podsumowania.
   }
@@ -118,7 +119,10 @@ export async function glowna(argv, { api = utworzApi(), env = process.env, teraz
     .map((pr) => pr.number);
   const { akcja, powod } = decyzja({ wynik, stopNaMain, otwartePrStop });
   const data = dataWarszawy.format(teraz);
-  const galaz = `${PREFIKS_GALEZI}e2e-noc-${data}`;
+  // Numer przebiegu w nazwie: ponowienie tego przebiegu trafia w tę samą gałąź, a nowa noc w nową,
+  // także gdy gałąź z wcześniejszego, już scalonego STOP została (POST /pulls dałby 422).
+  const przebieg = /^\d+$/.test(env.GITHUB_RUN_ID ?? '') ? `-${env.GITHUB_RUN_ID}` : '';
+  const galaz = `${PREFIKS_GALEZI}e2e-noc-${data}${przebieg}`;
   if (akcja === 'nic') {
     wypisz(`Zapis STOP: nic do zrobienia (${powod}).`);
     return { akcja, powod };

@@ -234,7 +234,9 @@ async function srodowisko({ api, repo }) {
   return plik ? Buffer.from(plik.content ?? '', 'base64').toString('utf8') : null;
 }
 
-const JOB_TESTOW = 'E2E: pełny zestaw (noc)';
+// Nazwy jobów z .github/workflows/e2e-noc.yml (tests/unit/ci-e2e-noc.test.ts pilnuje zgodności).
+export const JOB_TESTOW = 'E2E: pełny zestaw (noc)';
+export const JOB_ZAPISU_STOP = 'Zapis STOP';
 
 async function noc({ api, repo, teraz }) {
   const od = teraz.getTime() - 24 * 3600 * 1000;
@@ -249,7 +251,7 @@ async function noc({ api, repo, teraz }) {
     const { jobs = [] } = await api(`repos/${repo}/actions/runs/${przebieg.id}/jobs?per_page=20`);
     const testy = jobs.find((j) => j.name === JOB_TESTOW);
     zestaw = testy?.conclusion ?? null;
-    zapisStop = jobs.find((j) => j.name === 'Zapis STOP')?.conclusion ?? null;
+    zapisStop = jobs.find((j) => j.name === JOB_ZAPISU_STOP)?.conclusion ?? null;
     if (testy) {
       const adnotacja = (await api(`repos/${repo}/check-runs/${testy.id}/annotations?per_page=50`)).find((a) => a.title === 'e2e-noc-wynik');
       try {

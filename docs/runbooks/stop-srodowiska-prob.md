@@ -32,7 +32,7 @@ Data: 2026-12-20
 
 Kto zapisuje: job „Zapis STOP” nocnego pełnego zestawu (C1,
 [`e2e-noc.md`](e2e-noc.md)). Po czerwonej nocy otwiera PR z gałęzi
-`stop/e2e-noc-RRRR-MM-DD`, który tylko dodaje `STOP`, a automat scalania
+`stop/e2e-noc-RRRR-MM-DD-<przebieg>`, który tylko dodaje `STOP`, a automat scalania
 wpisuje go do kolejki. `STOP` działa dopiero po scaleniu tego PR; otwarty PR
 `stop/…` widać w raporcie dnia. Gdy zapis padnie (raport: „Zapis STOP: błąd”),
 plik dodaje ręcznie właściciel albo sesja zwykłym PR.

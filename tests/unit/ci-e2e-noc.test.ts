@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { adnotacja, podsumuj } from '../../scripts/ci/e2e-noc-wynik.mjs';
+import { JOB_TESTOW, JOB_ZAPISU_STOP } from '../../scripts/nocny/raport-dnia.mjs';
 
 /**
  * Etap 0, C1: pełny zestaw Playwright co noc w GitHub Actions, na świeżej
@@ -61,6 +62,9 @@ describe('CI: pełny zestaw E2E w nocy', () => {
 
   it('zapis STOP: osobny job po testach, sekret tylko w jednym kroku, nigdy na PR i tylko na main', () => {
     expect(jobStop).toContain('needs: pelny');
+    // Raport dnia szuka jobów po nazwie: nazwy w workflowie i w raporcie muszą być te same.
+    expect(jobPelny).toMatch(new RegExp(`^ {4}name: '${JOB_TESTOW.replace(/[()]/g, '\\$&')}'$`, 'm'));
+    expect(jobStop).toMatch(new RegExp(`^ {4}name: '${JOB_ZAPISU_STOP}'$`, 'm'));
     expect(jobStop).toMatch(/\n {4}if: \$\{\{ !cancelled\(\) && \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) \}\}\n/);
     // Jedyny sekret całego workflowu, w jednym kroku, który nie biegnie na PR.
     expect(workflow.match(/secrets\.\w+/g)).toEqual(['secrets.AUTOMAT_SCALANIA_TOKEN']);

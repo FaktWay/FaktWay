@@ -83,6 +83,10 @@ describe('zapis STOP: decyzja', () => {
     const plaski = mkdtempSync(join(tmpdir(), 'e2e-noc-artefakt-'));
     writeFileSync(join(plaski, 'e2e-noc-wynik.json'), JSON.stringify({ status: 'zielony' }));
     expect(czytajWynik(plaski)).toEqual({ status: 'zielony' });
+    // JSON bez obiektu (null, lista) to brak podsumowania, nie TypeError.
+    const zly = mkdtempSync(join(tmpdir(), 'e2e-noc-zly-'));
+    writeFileSync(join(zly, 'e2e-noc-wynik.json'), 'null');
+    expect(czytajWynik(zly)).toMatchObject({ status: 'czerwony' });
     expect(czytajWynik(mkdtempSync(join(tmpdir(), 'e2e-noc-pusty-')))).toMatchObject({ status: 'czerwony', powod: expect.stringContaining('brak podsumowania') });
   });
 });
@@ -133,6 +137,8 @@ describe('zapis STOP: przebieg z atrapą GitHuba', () => {
     });
     expect(zEnv.zapisy().at(-1)?.pola.body).toContain('https://github.com/FaktWay/FaktWay/actions/runs/99');
     expect(zEnv.zapisy().at(-1)?.pola.body).not.toContain('zly.example');
+    // Z numerem przebiegu gałąź ma go w nazwie (ponowienie tego przebiegu: ta sama gałąź).
+    expect(zEnv.zapisy()[0].pola.ref).toBe('refs/heads/stop/e2e-noc-2026-12-21-99');
     expect(r.zapisy()).toHaveLength(3);
   });
 

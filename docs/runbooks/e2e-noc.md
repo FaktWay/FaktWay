@@ -61,7 +61,7 @@ pełny zestaw E2E” (wynik, liczby, link, PR zapisu STOP).
 Po jobie testów biegnie job „Zapis STOP” (`scripts/ci/e2e-noc-stop.mjs`).
 Gdy noc jest czerwona (także bez podsumowania), `STOP` nie leży na `main`
 i nie ma otwartego PR z gałęzi `stop/…`, job zakłada gałąź
-`stop/e2e-noc-RRRR-MM-DD` od `main` z plikiem `STOP` (powód, link, data,
+`stop/e2e-noc-RRRR-MM-DD-<przebieg>` od `main` z plikiem `STOP` (powód, link, data,
 najwyżej 10 czerwonych testów, co robić) i otwiera PR do `main`. Automat
 scalania wpisuje go do kolejki, gdy kontrole są zielone. Ponowienie niczego
 nie dubluje: istniejąca gałąź i plik zostają, otwarty PR zatrzymuje kolejny.
