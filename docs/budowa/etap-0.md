@@ -161,11 +161,11 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 
 | Zadanie | Status | PR | Uwagi |
 |---|---|---|---|
-| plan (ten plik) | czeka na właściciela | #1097 | drugi czytelnik bez uwag, `scal` czeka na politykę Actions (raport A) |
+| plan (ten plik) | zrobione | #1097 | |
 | A1 | zrobione | bez PR | zmienna `NOCNY_STOP=1`, etykieta `nocny:stop` na #810 (bramka nocy: STOP), workflow „Agent kodu” wyłączony |
-| A2 | w toku | #1098 | pliki w PR, `zgoda:zmiana-filtra` nadana 20.12; konto `bielczyk17` usunięte z repo 20.12; `masloigor` do usunięcia z organizacji (token agenta bez `admin:org`); rotacja kluczy (krok 5 runbooka) niepotrzebna: decyzja właściciela z 20.12 |
-| A3 | w toku | #1100 | 22 PR zamknięte, 8 PR sesji zostaje, 18 nocnych i 6 Renovate czeka na nową bramkę; szczegóły w raporcie A |
-| A4 | czeka na kolejkę | #1099 | drugi czytelnik bez uwag |
+| A2 | zrobione | #1098 | konta `masloigor` (organizacja i repo) i `bielczyk17` (repo) usunięte 20.12; pliki w #1098; rotacja kluczy niepotrzebna (decyzja właściciela z 20.12) |
+| A3 | zrobione | #1100 | 22 PR zamknięte; #1083 i #1081 scalone po drugim czytelniku; #1069 nie przeszedł (uwaga blokująca w PR); #1007 wstrzymany; #1005, #1004, #998, #762 czekają na B2; 18 nocnych i 6 Renovate na nową bramkę |
+| A4 | zrobione | #1099 | |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | do zrobienia | | |
 | B2 | do zrobienia | | |
@@ -213,6 +213,13 @@ A3, otwarte PR:
 - #1004, #998 i #1005 potrzebują etykiet `zgoda:*`, których hook nie pozwala
   agentowi nadać. Czekają na B2 (werdykty maszyn), nie na ręczne etykiety;
 - PR z `agent/nocny-*` (18) i Renovate (6) czekają na nową bramkę (B).
+- 20.12, drudzy czytelnicy: #1083 i #1081 przechodzą (scalone, uwagi drobne
+  w komentarzach PR); #1069 nie przechodzi: przy nowszej wersji komunikatu
+  o zwykłej awarii termin wraca do zwykłego i faktura w terminie dostaje
+  ostateczną odmowę, a rejestr `RP-TERM-05` podaje 7 dni zamiast następnego
+  dnia roboczego dla niedostępności (szczegóły w komentarzu PR). #1007
+  („decyzje agenta zamiast księgowej i prawnika”) wstrzymany: wiedza prawna
+  idzie od etapu 0 tylko gałęzią `wzorce/*` z wpisem księgowej AI (B2).
 
 Uwagi do grupy B: bramka nocy chroni `docs/koordynacja/**`, ale nie nowe
 `docs/archiwum/**`; `scripts/ci/agent-guard.test.mjs` ma w danych testowych
