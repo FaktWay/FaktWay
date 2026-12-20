@@ -66,14 +66,14 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
     await entry.getByRole('button', { name: 'Przywróć' }).click();
     await expect(entry).toHaveCount(0);
     // Na buildzie produkcyjnym napis bywa przez chwilę dwa razy (także zaraz
-    // po przeładowaniu), choć gotowa strona ma go raz. Sprawdzamy treść listy,
-    // a nie liczbę kopii w trakcie renderowania.
-    await expect(page.getByText(/nic nie jest wyciszone/i).first()).toBeVisible();
+    // po przeładowaniu), choć gotowa strona ma go raz. `toHaveCount(1)` czeka
+    // na gotową stronę, a stałe zdublowanie dalej wykryje.
+    await expect(page.getByText(/nic nie jest wyciszone/i)).toHaveCount(1);
     await expect.poll(() => readMutedUntil(seededUser.tenantId, 'payment.score')).toBeNull();
 
     // Po odświeżeniu lista dalej jest pusta: przywrócenie trafiło do bazy.
     await page.reload();
-    await expect(page.getByText(/nic nie jest wyciszone/i).first()).toBeVisible();
+    await expect(page.getByText(/nic nie jest wyciszone/i)).toHaveCount(1);
     await expect(entry).toHaveCount(0);
   });
 
