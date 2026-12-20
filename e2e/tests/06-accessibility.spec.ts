@@ -51,7 +51,8 @@ const AUTHENTICATED_PAGES = [
 const ZNANE_BLEDY: Record<string, { pomin: string; powod: string }> = {
   '/': {
     // Ozdobny podgląd faktur (`aria-hidden`) w `app/(home)/_components/hero-preview.tsx`.
-    pomin: '[aria-hidden="true"].isolate',
+    // `max-w-5xl`: sam podgląd, nie makieta telefonu niżej (też `aria-hidden` i `isolate`).
+    pomin: '[aria-hidden="true"].isolate.max-w-5xl',
     powod: 'data nowej faktury w podglądzie strony głównej ma kontrast 3,74 zamiast 4,5 (podgląd jest ozdobny i animowany)',
   },
   '/dashboard': {
