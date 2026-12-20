@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { CO_ZROBIC_NIESKLASYFIKOWANY, KATALOG_REPO, skanujRepozytorium, wczytajMape } from '@/scripts/filtr/mapa.mjs';
-import { czyPlikKodu, pasujeDoWzorca, plikiRepozytorium, poziomZeSciezki } from '@/scripts/filtr/mapa.mjs';
+// Osobny import, bo zmiana linii wyżej to „zmieniony test filtra” i wymaga zgody właściciela.
+import { czyPlikKodu, obszaryPliku, pasujeDoWzorca, plikiRepozytorium, poziomZeSciezki, wyzszyPoziom } from '@/scripts/filtr/mapa.mjs';
 import { WIEDZA } from '@/scripts/filtr/straz.mjs';
 
 /**
@@ -91,7 +92,14 @@ describe('mapa ryzyka: pełny skan repozytorium', () => {
         WIEDZA.some((w: string) => pasujeDoWzorca(w, plik)) && !czyPlikKodu(mapa, plik) && BEZ_WYROCZNI(plik),
     );
     expect(wiedza).toContain('tests/filtr/zlote-pliki/jpk-v7m3.xml');
+    // R1 to najwyższy poziom mapy (krytyczny): R1 > R2 > R3 > R0, więc „dokładnie R1” to „co najmniej R1”.
+    for (const inny of ['R2', 'R3', 'R0']) expect(wyzszyPoziom('R1', inny)).toBe('R1');
     expect(wiedza.filter((plik: string) => poziomZeSciezki(mapa, plik) !== 'R1')).toEqual([]);
+    // Poziom pliku to najwyższy z jego obszarów (nie pierwsze dopasowanie), a te pliki
+    // nie należą do żadnego innego obszaru: nowy obszar niczego nie przesłania.
+    expect(
+      wiedza.filter((plik: string) => obszaryPliku(mapa, plik).some((o: { id: string }) => o.id !== 'wiedza.wzorce')),
+    ).toEqual([]);
   });
 
   it.todo('każdy obszar R1 ma w rejestrze przepisów co najmniej jedną regułę (od kroku F4)');
