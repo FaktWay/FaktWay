@@ -1,0 +1,51 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * Etap 0, D1 (docs/budowa/etap-0.md): `AGENTS.md` dla jednej osoby i automatu.
+ * Krótki (poniżej 200 linii), bez drugiego konta, bez Codexa i bez reguły,
+ * że agent nadaje etykiety zgody (od B2 nadaje je tylko właściciel).
+ * Infrastruktura leży w runbooku, a każdy odnośnik w pliku prowadzi do
+ * istniejącego pliku.
+ */
+
+const ROOT = process.cwd();
+const PLIK = 'AGENTS.md';
+const tekst = readFileSync(join(ROOT, PLIK), 'utf8');
+
+describe('AGENTS.md (etap 0, D1)', () => {
+  it('ma mniej niż 200 linii', () => {
+    expect(tekst.trimEnd().split('\n').length).toBeLessThan(200);
+  });
+
+  it.each(['Codex', 'codex', 'masloigor', 'Igor'])('nie zawiera „%s”', (slowo) => {
+    expect(tekst).not.toContain(slowo);
+  });
+
+  it('nie każe agentowi nadawać etykiet zgody', () => {
+    expect(tekst).not.toMatch(/nadaje agent/i);
+    expect(tekst).not.toMatch(/--add-label\s+zgoda:/);
+    expect(tekst).not.toMatch(/--zgoda\b/);
+    expect(tekst).not.toMatch(/nadajesz je jeszcze raz/);
+    // Reguła wprost: etykiety `zgoda:*` nadaje tylko właściciel.
+    expect(tekst).toMatch(/`zgoda:\*`[^\n]*tylko właściciel|tylko właściciel[^\n]*`zgoda:\*`/);
+  });
+
+  it('wskazuje start sesji i runbook infrastruktury', () => {
+    expect(tekst).toContain('bash scripts/start-sesji.sh');
+    expect(tekst).toContain('docs/runbooks/coolify-pulapki.md');
+  });
+
+  it('zostawia blok Next.js dopisywany przez `next dev`', () => {
+    expect(tekst).toContain('<!-- BEGIN:nextjs-agent-rules -->');
+    expect(tekst.trimEnd().endsWith('<!-- END:nextjs-agent-rules -->')).toBe(true);
+  });
+
+  it('każdy odnośnik do pliku w repo prowadzi do istniejącego pliku', () => {
+    const odnosniki = [...tekst.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((m) => m[1]).filter((cel) => !/^[a-z]+:/.test(cel));
+    expect(odnosniki.length).toBeGreaterThan(0);
+    const brakujace = odnosniki.filter((cel) => !existsSync(join(ROOT, dirname(PLIK), cel)));
+    expect(brakujace).toEqual([]);
+  });
+});
