@@ -20,7 +20,7 @@
 //   { "wersja": 1, "wymagajZadania": false,
 //     "zadania": [{ "id": "Z-001", "tytul": "…", "kryteria": ["…"] }] }
 // PR wskazuje zadanie nazwą gałęzi <prefiks>/<id>-<temat> (np.
-// ustawienia/b3-recenzja-ai). Bez pliku albo bez wskazania recenzent ocenia
+// budowa/Z-001-lista-faktur). Bez pliku albo bez wskazania recenzent ocenia
 // według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi
 // (poza renovate/* i agent/nocny-*, które zadania nie wskażą, PR zapisu STOP z gałęzi stop/<…>
 // z samym nowym plikiem STOP (C1) oraz naprawą
@@ -249,7 +249,7 @@ testów, co robić) bez kodu. Czerwone testy w treści opisują błąd na main, 
     kryteria = `PR naprawy czerwonego środowiska prób (plik ${PLIK_STOP} na main): gałąź nie wskazuje zadania z ${ZADANIA}, oceniasz według zasad ogólnych.
 Zmiana ma naprawiać przyczynę czerwonego zestawu testów; nowa funkcja albo zmiana spoza naprawy to uwaga blokująca.`;
   } else if (zadania.wymagajZadania && !BEZ_ZADANIA.some((prefiks) => galaz.startsWith(prefiks))) {
-    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. ustawienia/b3-temat.` };
+    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. budowa/Z-001-temat.` };
   } else {
     kryteria = `Gałąź nie wskazuje zadania z ${ZADANIA}: oceniasz według zasad ogólnych.`;
   }

@@ -109,7 +109,7 @@ test('zmiana bazy PR ponawia recenzję, bez kodu z PR i bez sekretu', () => {
   assert.doesNotMatch(WORKFLOW, /edited/);
 });
 
-test('zadanie z nazwy gałęzi: prefiks/<id>-temat, najdłuższy identyfikator', () => {
+test('zadanie z nazwy gałęzi: prefiks/<id>-temat, bez dopasowania do dłuższego identyfikatora', () => {
   assert.equal(zadanieDlaGalezi('budowa/Z-001-temat', ZADANIA).id, 'Z-001');
   assert.equal(zadanieDlaGalezi('budowa/z-012-x', ZADANIA).id, 'Z-012');
   assert.equal(zadanieDlaGalezi('budowa/Z-001', ZADANIA).id, 'Z-001');
