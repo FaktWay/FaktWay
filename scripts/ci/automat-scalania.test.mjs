@@ -151,5 +151,17 @@ test('B4: po skończonym CI na PR z tego repo CI wywołuje automat (harmonogram 
   assert.match(job, /permissions:\n\s+actions: write\n/);
   assert.doesNotMatch(job, /secrets\.|actions\/checkout|contents: write|pull-requests: write/);
   assert.match(job, /gh workflow run automat-scalania\.yml --repo "\$\{\{ github\.repository \}\}" --ref main/);
+  assert.match(job, /--ref main \|\| echo "::warning::/, 'porażka budzenia nie barwi PR na czerwono');
   assert.match(WORKFLOW, /workflow_dispatch:/);
+});
+
+test('B4: automat pomija własny budzik z ci.yml (w toku albo czerwony), ale nie budzik z innego workflowu', () => {
+  const reszta = [przebieg('Agent guard', 'success'), przebieg('Next build', 'success'), przebieg('Recenzja AI 1', 'success'), przebieg('Recenzja AI 2', 'success')];
+  const ci = { event: 'pull_request', path: '.github/workflows/ci.yml' };
+  const wToku = przebieg('Automat scalania: obudź po CI', null, '2026-12-20T05:10:00Z', 'in_progress', ci);
+  assert.equal(powodKontroli([wToku, ...reszta], [], WYMAGANE, runy()), null);
+  const czerwony = przebieg('Automat scalania: obudź po CI', 'failure', '2026-12-20T05:10:00Z', 'completed', ci);
+  assert.equal(powodKontroli([czerwony, ...reszta], [], WYMAGANE, runy()), null);
+  const obcy = przebieg('Automat scalania: obudź po CI', 'failure', '2026-12-20T05:10:00Z', 'completed', { event: 'pull_request', path: '.github/workflows/x.yml' });
+  assert.match(powodKontroli([obcy, ...reszta], [], WYMAGANE, runy()) ?? '', /Automat scalania: obudź po CI \(failure\)/);
 });

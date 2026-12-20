@@ -82,8 +82,15 @@ function zrodlo(p, poSuite) {
  * Powód, dla którego kontrole nie są kompletnie zielone, albo null.
  * `runy`: przebiegi workflowów dla SHA głowy ({ check_suite_id, event, path }).
  */
-export function powodKontroli(przebiegi, statusy, wymagane, runy = []) {
+// Budzik automatu na końcu ci.yml (job „Automat scalania: obudź po CI”): bywa
+// jeszcze w toku, gdy automat, którego obudził, startuje, a jego porażka nie
+// mówi nic o PR. Automat pomija go, ale tylko z pull_request w ci.yml.
+const BUDZIK = 'Automat scalania: obudź po CI';
+const ZRODLO_BUDZIKA = 'pull_request:.github/workflows/ci.yml';
+
+export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
   const poSuite = new Map(runy.map((r) => [r.check_suite_id, r]));
+  const przebiegi = wszystkie.filter((p) => !(p.name === BUDZIK && zrodlo(p, poSuite) === ZRODLO_BUDZIKA));
   const zrodlaNazwy = new Map();
   for (const p of przebiegi) {
     if (!zrodlaNazwy.has(p.name)) zrodlaNazwy.set(p.name, new Set());

@@ -323,4 +323,6 @@ jobs:
       - name: Wywołaj automat scalania
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main
+        # Porażka budzenia nie może barwić PR na czerwono: zostaje ostrzeżenie,
+        # a automat i tak ruszy z harmonogramu albo przy następnym CI.
+        run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main || echo "::warning::Nie udało się obudzić automatu scalania."
