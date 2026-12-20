@@ -5,6 +5,7 @@
 # 2. scripts/ci/agent-guard.mjs czyta TEN plik z gałęzi bazowej. PR agenta kodu
 #    (gałąź agent/* albo commity claude[bot]), który dotyka tych ścieżek,
 #    wymaga etykiety `zgoda:obszar-wrazliwy` nadanej przez osobę z tej listy.
+#    Od etapu 0 (B1, docs/budowa/etap-0.md) każdy PR, z każdej gałęzi, jest PR agenta.
 #    Zgoda wygasa przy każdym nowym pushu.
 #
 # Recenzja właściciela NIE jest wymagana w rulesecie: w zespole dwuosobowym
@@ -41,7 +42,7 @@
 /scripts/ops/odswiez-pr.sh   @ezior8888-cpu
 /scripts/ci/scalanie-etykieta.mjs  @ezior8888-cpu
 # Nocny zespół: bramka nadaje `scal` bez człowieka (docs/runbooks/nocny-zespol.md), więc jej pliki,
-# testy i instrukcja zmieniają się tylko z recenzją; agent-guard blokuje je na gałęziach agent/*
+# testy i instrukcja zmieniają się tylko z recenzją; agent-guard blokuje je na każdej gałęzi bez zgody
 /scripts/nocny/                  @ezior8888-cpu
 /tests/unit/nocny-*              @ezior8888-cpu
 /docs/nocny/                     @ezior8888-cpu

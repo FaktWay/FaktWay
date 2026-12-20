@@ -41,7 +41,7 @@ test('ostatnia pasująca reguła wygrywa', () => {
   assert.equal(ownersFor('app/page.tsx', rules), null);
 });
 
-test('PR agenta: gałąź agent/* albo commit claude[bot]', () => {
+test('dawne kryteria (gałąź agent/*, commit claude[bot]) dalej dają PR agenta', () => {
   assert.equal(isAgentPr({ headRef: 'agent/issue-12', commits: [] }), true);
   assert.equal(isAgentPr({ headRef: 'claude/hamulce', commits: [{ commit: { author: { name: 'BartoszGierszewski' } } }] }), true);
   assert.equal(isAgentPr({ headRef: 'fix/x', commits: [{ author: { login: 'claude[bot]' } }] }), true);
