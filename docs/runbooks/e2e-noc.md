@@ -54,6 +54,21 @@ Przebieg w zakładce Actions, workflow „E2E: pełny zestaw (noc)”. Artefakt
 Przy czerwonym log joba ma końcówki logów aplikacji i workera. Zapis `STOP`
 i wpis w raporcie dnia dochodzą w osobnych PR.
 
+## Znane błędy (`test.fail`)
+
+Te testy mają `test.fail`: przechodzą, póki błąd jest, a robią się czerwone,
+gdy zniknie. Wtedy usuń znacznik w teście i wiersz tutaj. Każdy to osobna
+naprawa.
+
+| Test | Powód |
+|---|---|
+| `06-accessibility` a11y `/` | błąd produktu: data nowej faktury w podglądzie strony głównej (`app/(home)/_components/hero-preview.tsx`) ma kontrast 3,74 zamiast 4,5 |
+| `06-accessibility` a11y `/dashboard` | błąd produktu: link „Źródło: Ministerstwo Finansów” w banerze zmian 2027 (`components/dashboard/zmiany-2027-baner.tsx`) ma kontrast 4,45 |
+| `06-accessibility` a11y `/settings` | błąd produktu: przełączniki metody kasowej i zwolnienia z VAT (`components/settings/cash-method-form.tsx`, `vat-exemption-form.tsx`) bez nazwy dostępnej |
+| `08-analizy`: dwa testy pustych stanów | błąd testu: firma bez weryfikacji KSeF widzi dane przykładowe; test potrzebuje firmy po weryfikacji |
+| `01-auth`: rejestracja | błąd testu: lokalny Supabase nie wymaga potwierdzenia e-maila (`supabase/config.toml`), a test zakłada potwierdzenie |
+| `01-auth`: reset hasła; `09-biometria`: sześć testów z dodaniem urządzenia | ograniczenie środowiska: build produkcyjny pod `http://localhost`, a zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) wymaga wtedy https. Tylko w CI (`PRODUKCJA_NA_HTTP` w `e2e/helpers/test-data.ts`) |
+
 ## Ręcznie
 
 ```
