@@ -76,7 +76,7 @@ export function SectionTabs<T extends string>({
               'after:bg-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:opacity-0 after:transition-opacity',
               current
                 ? 'text-foreground after:opacity-100'
-                : 'text-muted-foreground hover:text-foreground',
+                : 'text-foreground/60 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground',
             )}
           >
             {tab.label}
