@@ -28,6 +28,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { KATALOG_REPO, pasujeDoWzorca, sygnalyNazwy, wczytajMape } from '../filtr/mapa.mjs';
+import { ownersFor, parseCodeowners } from './agent-guard.mjs';
 
 // Prompt idzie do akcji zmienną środowiska, także drugi raz jako JSON (ALL_INPUTS);
 // Linux pozwala na 128 KiB na jedną zmienną, więc liczymy bajty po JSON.stringify.
@@ -118,8 +119,21 @@ export function zadanieDlaGalezi(galaz, zadania) {
   return pasujace.sort((a, b) => b.id.length - a.id.length)[0] ?? null;
 }
 
-/** `mapa` z wczytajMape (z sygnałami nazw) albo surowa (tylko obszary i ścieżki). */
-export function dotyczyRecenzji2(pliki, mapa) {
+/**
+ * Obszar wrażliwy (B2 etapu 0): reguły z .github/CODEOWNERS gałęzi bazowej.
+ * Recenzja 2 obejmuje każdą taką ścieżkę i zastępuje etykietę
+ * `zgoda:obszar-wrazliwy`, którą Agent guard już pomija. Bez pliku: błąd
+ * (fail-closed), bo Recenzja 2 przestałaby widzieć obszar wrażliwy.
+ */
+export function obszarWrazliwy(katalog = KATALOG_REPO) {
+  return parseCodeowners(readFileSync(`${katalog}/.github/CODEOWNERS`, 'utf8'));
+}
+
+/**
+ * `mapa` z wczytajMape (z sygnałami nazw) albo surowa (tylko obszary i ścieżki);
+ * `wrazliwe`: reguły z obszarWrazliwy().
+ */
+export function dotyczyRecenzji2(pliki, mapa, wrazliwe = []) {
   const powody = [];
   for (const p of pliki) {
     for (const nazwa of [p.filename, p.previous_filename].filter(Boolean)) {
@@ -129,6 +143,7 @@ export function dotyczyRecenzji2(pliki, mapa) {
       if (obszar) powody.push(`${nazwa} (${obszar.poziom}, ${obszar.id})`);
       else if (SCIEZKI_RECENZJI_2.some((w) => pasujeDoWzorca(w, nazwa))) powody.push(nazwa);
       else if (mapa._nazwy && sygnalyNazwy(mapa, nazwa).length > 0) powody.push(`${nazwa} (${sygnalyNazwy(mapa, nazwa).join(', ')})`);
+      else if (ownersFor(nazwa, wrazliwe) !== null) powody.push(`${nazwa} (obszar wrażliwy, CODEOWNERS)`);
     }
   }
   return { dotyczy: powody.length > 0, powody };
@@ -184,6 +199,9 @@ i szukasz go: kwoty i zaokrąglenia do grosza, stawki, progi i terminy bez źró
 idempotencja wysyłki i ponowienie zadania od zera, polityki RLS, migracje usuwające albo zmieniające dane,
 testy osłabione albo oczekiwane wyniki zmienione pod kod. Gdy poprawność kwoty, terminu, dokumentu albo dostępu
 zależy od czegoś, czego zmiana nie pokazuje i nie sprawdza testem, to uwaga blokująca.
+W obszarze wrażliwym (CI i bramki scalania, uwierzytelnianie, uprawnienia, sekrety, zależności, wdrożenie,
+zadania w tle) szukasz też osłabionej bramki albo testu, ominięcia logowania, 2FA lub RLS, wycieku sekretu
+i zależności bez potrzeby. Ta recenzja zastępuje zgodę człowieka na taką zmianę.
 Werdykt „przechodzi” tylko wtedy, gdy po rzetelnej próbie nie znajdziesz konkretnego błędu.`,
 };
 
@@ -326,9 +344,9 @@ async function przygotuj(rodzaj) {
   const pliki = await plikiPr(zdarzenie.repository.full_name, pr.number);
   if (rodzaj === 2) {
     const mapa = wczytajMape();
-    const zakres = dotyczyRecenzji2(pliki, mapa);
+    const zakres = dotyczyRecenzji2(pliki, mapa, obszarWrazliwy());
     wyjscie('dotyczy', String(zakres.dotyczy));
-    if (!zakres.dotyczy) return zakoncz(true, 'Recenzja AI 2: nie dotyczy (PR nie zmienia pieniędzy, podatków, plików urzędowych, KSeF, RLS ani migracji).');
+    if (!zakres.dotyczy) return zakoncz(true, 'Recenzja AI 2: nie dotyczy (PR nie zmienia pieniędzy, podatków, plików urzędowych, KSeF, RLS, migracji ani obszaru wrażliwego z CODEOWNERS).');
     console.log(`Recenzja AI 2 dotyczy:\n- ${widoczne(zakres.powody.join('\n- '))}`);
   } else {
     wyjscie('dotyczy', 'true');

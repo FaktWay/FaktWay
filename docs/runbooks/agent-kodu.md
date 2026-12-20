@@ -31,7 +31,7 @@ sequenceDiagram
 |---|---|---|
 | Uruchomienie | tylko etykieta `agent:napraw` od osoby z prawem zapisu | `.github/workflows/agent.yml` |
 | Narzędzia agenta | pliki, `vitest`, `typecheck`, `eslint`, odczyt gita; bez sieci i dowolnej powłoki | `agent.yml` (`--allowedTools`) |
-| Obszary wrażliwe | PR agenta zmieniający ścieżkę z CODEOWNERS wymaga etykiety `zgoda:obszar-wrazliwy` od właściciela tej ścieżki | `scripts/ci/agent-guard.mjs`, `agent-guard.yml` |
+| Obszary wrażliwe | PR zmieniający ścieżkę z CODEOWNERS ocenia wymagana kontrola „Recenzja AI 2” (od B2 etapu 0, `docs/budowa/etap-0.md`) | `scripts/ci/recenzja-ai.mjs`, `recenzja-ai.yml` |
 | Najpierw test | PR agenta zmieniający kod musi zawierać test w `tests/`, a ten test musi **paść na kodzie bazowym** | `agent-guard.mjs`, `scripts/ci/test-first.sh`, job „Test-first (agent)” |
 | Wygasanie zgody | każdy nowy push agenta zdejmuje etykiety zgody | `agent-guard.mjs guard` |
 | Scalanie | ruleset `main`: PR + wymagane kontrole; agent nie ma wyjątku | ustawienia repo |
@@ -59,7 +59,7 @@ przechodzą bramkę bez zmian.
 
 | Etykieta | Kiedy | Kto może nadać |
 |---|---|---|
-| `zgoda:obszar-wrazliwy` | PR agenta zmienia ścieżkę z `.github/CODEOWNERS` (KSeF, migracje, billing, auth, CI, zależności…) | właściciel tej ścieżki w CODEOWNERS |
+| `zgoda:obszar-wrazliwy` | od B2 etapu 0 bez skutku: zmianę ścieżki z `.github/CODEOWNERS` ocenia „Recenzja AI 2” | nikt |
 | `zgoda:bez-testu` | od B2 etapu 0 (`docs/budowa/etap-0.md`) bez skutku: kod w `lib/`, `app/`, `components/` i `proxy.ts` zawsze potrzebuje testu, który pada na kodzie bazowym | nikt |
 
 Nadaj etykietę dopiero po przeczytaniu diffu. Każdy nowy push agenta ją zdejmuje.
