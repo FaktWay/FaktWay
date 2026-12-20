@@ -170,6 +170,8 @@ describe('nocne-wdrozenie.sh', () => {
     if (s.stop) writeFileSync(join(fake, 'STOP'), '');
     if (s.brakMiejsca) writeFileSync(join(fake, 'brak-miejsca'), '');
 
+    // Argumenty „B” i „D” w scenariuszu to skróty: podmieniamy je na pełne SHA z atrapy.
+    const podmianySha: Record<string, string> = { B: shaB, D: shaD };
     const skrypt = `
 set -uo pipefail
 export NOCNE_BIBLIOTEKA=1 NOCNE_ENV=/nie/ma NOCNE_STOP="${fake}/STOP" NOCNE_LOG_DIR="${fake}/log" NOCNE_CI_CZEKAJ_MIN=0 NOCNE_OBRAZY_CZEKAJ_MIN=0
@@ -218,7 +220,7 @@ wdroz() {
     *) return 1 ;;
   esac
 }
-glowna ${(s.args ?? ['--teraz']).map((a) => ({ B: shaB, D: shaD })[a] ?? a).join(' ')}
+glowna ${(s.args ?? ['--teraz']).map((a) => podmianySha[a] ?? a).join(' ')}
 echo "KOD=$?"
 `;
     const wynik = spawnSync('bash', ['-c', skrypt], { encoding: 'utf8', timeout: 60_000 });
