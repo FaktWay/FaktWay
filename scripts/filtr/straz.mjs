@@ -132,6 +132,9 @@ export const WIEDZA = [
 /** Testy filtra: dopisywanie wolne, usunięta albo zmieniona linia wymaga zgody. */
 export const TESTY_FILTRA = 'tests/filtr/**';
 
+/** Pliki danych wiedzy w tests/filtr/ (złote .xml i .json): jedyne, które zwalnia zgoda wiedzy zamiast zgody filtra. */
+const DANE_WIEDZY = /\.(?:xml|json)$/;
+
 // Test to plik `*.test.*` (w tests/ albo obok kodu, np. lib/xml/); fixture to nie test.
 const TEST = /\.test\.(?:tsx|ts|mjs|js)$/;
 
@@ -424,9 +427,10 @@ export function ocenPR(dane) {
   }
   for (const p of dane.pliki) {
     if (!pasujeDoWzorca(TESTY_FILTRA, p.plik) && !(p.poprzedni && pasujeDoWzorca(TESTY_FILTRA, p.poprzedni))) continue;
-    // Dane wiedzy w tests/filtr/ (złote pliki .xml i .json) zmienia tylko wzorce/* zgodą wiedzy
-    // albo wpisem (niżej). Kod testów filtra, także w katalogach wiedzy, dalej wymaga zgody filtra.
-    if (!TEST.test(p.plik) && pasuje(WIEDZA, p.plik) && (!p.poprzedni || pasuje(WIEDZA, p.poprzedni))) continue;
+    // Dane wiedzy w tests/filtr/ (tylko .xml i .json, DANE_WIEDZY) zmienia tylko wzorce/* zgodą
+    // wiedzy albo wpisem (niżej). Każdy inny plik, także kod wyroczni, dalej wymaga zgody filtra.
+    const daneWiedzy = (sciezka) => DANE_WIEDZY.test(sciezka) && pasuje(WIEDZA, sciezka);
+    if (daneWiedzy(p.plik) && (!p.poprzedni || daneWiedzy(p.poprzedni))) continue;
     const { usuniete } = liniePatcha(p.patch);
     if (p.status === 'removed' || p.status === 'renamed' || usuniete.length > 0) {
       wymagaj(ZGODA_FILTRA, `zmieniony albo usunięty test filtra: ${p.plik}`);

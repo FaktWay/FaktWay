@@ -652,7 +652,9 @@ describe('B2: wpis księgowej AI zamiast etykiety wiedzy', () => {
     const naZewnatrz: Plik = { plik: 'tests/filtr/inne/a.xml', poprzedni: 'tests/filtr/zlote-pliki/a.xml', status: 'renamed' };
     const doWiedzy: Plik = { plik: 'tests/filtr/wyrocznia/x.test.ts', poprzedni: 'tests/filtr/straz.test.ts', status: 'renamed' };
     const kodZlotego: Plik = { plik: 'tests/filtr/zlote-pliki/fa3.test.ts', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-expect(a).toBe(1);\n+expect(a).toBe(2);' };
-    for (const p of [naZewnatrz, doWiedzy, kodZlotego]) {
+    const pomocnikWyroczni: Plik = { plik: 'tests/filtr/wyrocznia/pomocnik.ts', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-export const a = 1;\n+export const a = 2;' };
+    const opisWyroczni: Plik = { plik: 'tests/filtr/wyrocznia/SPEC-pit.md', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-a\n+b' };
+    for (const p of [naZewnatrz, doWiedzy, kodZlotego, pomocnikWyroczni, opisWyroczni]) {
       const wynik = ocenPR(dane({ pliki: [p], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
       expect(wynik.wymaganeZgody.map((z) => z.etykieta), p.plik).toContain(ZGODA_FILTRA);
     }
