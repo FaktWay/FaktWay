@@ -1,0 +1,46 @@
+name: Zadania tylko planista
+
+# D2 etapu 0 (docs/budowa/README.md): plan docs/budowa/zadania.json zmienia
+# tylko PR z gałęzi planista/* w tym repo, a nowy plan przechodzi walidator
+# scripts/ci/zadania.mjs. Zasady: scripts/ci/zadania-planista.mjs.
+#
+# pull_request_target: workflow i skrypt są z gałęzi bazowej, więc PR nie
+# osłabi kontroli, która go ocenia. Kod z PR NIE jest pobierany ani
+# uruchamiany: skrypt czyta przez API listę plików i treść planu (dane,
+# tylko JSON.parse). Bez sekretów. „edited”: zmiana bazy PR ocenia go od nowa.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    branches: [main]
+  # Kolejka scalania: PR był oceniony na swojej głowie; zadanie pominięte
+  # w grupie liczy się jako zaliczone, więc kontrolę można dodać do wymaganych.
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zadania-planista-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  planista:
+    name: 'Zadania: tylko planista'
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # Domyślnie gałąź bazowa, świadomie NIE kod z PR.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Plan zadań tylko z gałęzi planisty
+        run: node scripts/ci/zadania-planista.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  */
 
 const SKRYPT = resolve(__dirname, '../../scripts/start-sesji.sh');
+const WALIDATOR = resolve(__dirname, '../../scripts/ci/zadania.mjs');
+const PLAN = 'docs/budowa/zadania.json';
 const RUNBOOK = 'docs/runbooks/stop-srodowiska-prob.md';
 const POWOD = 'Pełny zestaw w przeglądarce czerwony po wdrożeniu abc1234';
 
@@ -48,7 +50,10 @@ function git(cwd: string, ...args: string[]): string {
 function zapiszIWypchnij(kopia: string, pliki: Record<string, string | null>, opis: string): void {
   for (const [nazwa, tresc] of Object.entries(pliki)) {
     if (tresc === null) git(kopia, 'rm', '-q', nazwa);
-    else writeFileSync(join(kopia, nazwa), tresc);
+    else {
+      mkdirSync(dirname(join(kopia, nazwa)), { recursive: true });
+      writeFileSync(join(kopia, nazwa), tresc);
+    }
   }
   git(kopia, 'add', '-A');
   git(kopia, 'commit', '-q', '-m', opis);
@@ -89,8 +94,9 @@ afterEach(() => {
 function sklonujSesje(galaz = 'main'): void {
   git(dir, 'clone', '-q', origin, sesja);
   if (galaz !== 'main') git(sesja, 'checkout', '-q', '-b', galaz);
-  mkdirSync(join(sesja, 'scripts'), { recursive: true });
+  mkdirSync(join(sesja, 'scripts/ci'), { recursive: true });
   copyFileSync(SKRYPT, join(sesja, 'scripts/start-sesji.sh'));
+  copyFileSync(WALIDATOR, join(sesja, 'scripts/ci/zadania.mjs'));
 }
 
 describe('start-sesji.sh: plik STOP na origin/main', () => {
@@ -211,5 +217,99 @@ describe('start-sesji.sh: plik STOP na origin/main', () => {
     const r = uruchom(['--cos']);
     expect(r.status, r.out).toBe(2);
     expect(r.out).toContain('Użycie');
+  });
+});
+
+const zadanie = (id: string, status: string, zalezy_od: string[] = [], tytul = `Zadanie ${id}`) => ({
+  id,
+  tytul,
+  status,
+  zalezy_od,
+  opis: `Opis ${id}`,
+  kryteria: [`Kryterium ${id}`],
+});
+const planZ = (...zadania: unknown[]) => `${JSON.stringify({ wersja: 1, zadania }, null, 2)}\n`;
+
+describe('start-sesji.sh: następne zadanie z origin/main:docs/budowa/zadania.json (D2)', () => {
+  it('bez pliku planu: kod 0 i prośba do planisty', () => {
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Brak zadań w planie: poproś planistę (gałąź planista/*)');
+  });
+
+  it('pusta lista zadań: kod 0 i prośba do planisty', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ() }, 'pusty plan');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Brak zadań w planie: poproś planistę (gałąź planista/*)');
+  });
+
+  it('plan wypchnięty po starcie kopii: pokazuje pierwsze zadanie z zależnościami zrobionymi', () => {
+    sklonujSesje();
+    zapiszIWypchnij(
+      inny,
+      { [PLAN]: planZ(zadanie('Z-001', 'zrobione'), zadanie('Z-002', 'do-zrobienia', ['Z-003']), zadanie('Z-003', 'do-zrobienia', ['Z-001'], 'Trzecie')) },
+      'plan',
+    );
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Następne zadanie');
+    expect(r.out).toContain('Z-003: Trzecie');
+    expect(r.out).toContain('Kryterium Z-003');
+    expect(r.out).not.toContain('Z-002:');
+    expect(r.out).toContain('Postępu jeszcze nie ma');
+    expect(r.out).not.toContain('jest już');
+  });
+
+  it('postęp zadania już jest na origin/main: mówi o tym', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'do-zrobienia')), 'docs/budowa/postep/Z-001.md': '# Z-001\n' }, 'postęp');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('jest już docs/budowa/postep/Z-001.md');
+  });
+
+  it('wszystko zrobione albo wstrzymane: kod 0, brak zadania do wzięcia', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'zrobione'), zadanie('Z-002', 'wstrzymane')) }, 'plan');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('nie ma zadania do wzięcia');
+  });
+
+  it('niepoprawny plan: kod 2 z powodem z walidatora i runbookiem', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'w-toku', ['Z-404'])) }, 'zły plan');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(2);
+    expect(r.out).toContain('Z-404');
+    expect(r.out).toContain(RUNBOOK);
+  });
+
+  it('plan, który nie jest JSON-em: kod 2', () => {
+    zapiszIWypchnij(inny, { [PLAN]: '{ nie json' }, 'zły plan');
+    sklonujSesje();
+    expect(uruchom().status).toBe(2);
+  });
+
+  it('tytuł zadania bez znaków sterujących', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'do-zrobienia', [], '\u001b[2JTytuł z ESC')) }, 'plan');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Tytuł z ESC');
+    expect(r.out).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
+  });
+
+  it('sesja naprawy i STOP: planu nie pokazuje', () => {
+    zapiszIWypchnij(inny, { [PLAN]: planZ(zadanie('Z-001', 'do-zrobienia')) }, 'plan');
+    sklonujSesje();
+    expect(uruchom(['--naprawa']).out).not.toContain('Z-001');
+    zapiszIWypchnij(inny, { STOP: stopZPowodem(POWOD) }, 'czerwone');
+    const r = uruchom();
+    expect(r.status).toBe(3);
+    expect(r.out).not.toContain('Z-001');
   });
 });
