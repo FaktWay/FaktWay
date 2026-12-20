@@ -80,6 +80,15 @@ export LOAD_TEST_MODE="true"
 export E2E_MOCK_KSEF=1 E2E_MOCK_ANTHROPIC=1 E2E_MOCK_RESEND=1 E2E_MOCK_GUS=1
 # Limity prób w pamięci serwera (bez Redisa), jak w `playwright.config.ts`.
 export UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""
+if [ "${ZESTAW}" = "pelny" ]; then
+  # Pełny zestaw loguje, rejestruje i resetuje hasło formularzem, a bramkę
+  # Turnstile omija nagłówek tylko przy logowaniu. Publiczne klucze testowe
+  # Cloudflare z dokumentacji (nie sekrety): widżet zawsze daje token, a
+  # siteverify na challenges.cloudflare.com zawsze go przyjmuje. Zestaw dymny
+  # zostaje bez nich, żeby wymagana kontrola nie zależała od Cloudflare.
+  export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
+  export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
+fi
 
 pnpm build
 

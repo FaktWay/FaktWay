@@ -73,6 +73,16 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(script.indexOf('pnpm worker:dev')).toBeLessThan(script.indexOf('playwright test'));
   });
 
+  it('Turnstile: publiczne klucze testowe Cloudflare tylko w trybie pełnym', () => {
+    const blok = script.slice(script.indexOf('NEXT_PUBLIC_TURNSTILE_SITE_KEY') - 600, script.indexOf('TURNSTILE_SECRET_KEY=') + 80);
+    expect(blok).toContain('if [ "${ZESTAW}" = "pelny" ]; then');
+    expect(script).toContain('export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"');
+    expect(script).toContain('export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"');
+    // Klucze wchodzą do builda (NEXT_PUBLIC_*), więc stoją przed nim.
+    expect(script.indexOf('NEXT_PUBLIC_TURNSTILE_SITE_KEY')).toBeLessThan(script.indexOf('pnpm build'));
+    expect(script.match(/TURNSTILE_SECRET_KEY=/g)).toHaveLength(1);
+  });
+
   it('dane testowe: firmy z fixtures dostają zmyślony NIP, nie losowe 10 cyfr', () => {
     expect(fixtures).toContain('fictionalNip()');
     expect(fixtures).not.toContain('Math.random');
