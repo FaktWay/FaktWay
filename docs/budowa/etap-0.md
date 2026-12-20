@@ -168,21 +168,21 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A4 | zrobione | #1099 | |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
 | B1 | zrobione | #1102 | Agent guard i Test-first bez wyjątku dla „PR ludzi”; do B2 każdy PR w obszarze z `CODEOWNERS` czeka na `zgoda:obszar-wrazliwy` od właściciela |
-| B2 | do zrobienia | | |
-| B3 | do zrobienia | | |
-| B4 | do zrobienia | | |
-| B5 | do zrobienia | | |
-| B6 | do zrobienia | | |
-| B7 | do zrobienia | | |
-| B8 | do zrobienia | | |
-| C1 | do zrobienia | | |
-| C2 | do zrobienia | | |
-| C3 | do zrobienia | | |
-| D1 | do zrobienia | | |
-| D2 | do zrobienia | | |
-| D3 | do zrobienia | | |
-| D4 | do zrobienia | | |
-| D5 | do zrobienia | | |
+| B2 | czeka na właściciela | #1106, #1107, #1109, #1111 | bez testu nie zwalnia (#1106); straż bez wyjątków, zgody filtra tylko z `ustawienia/*`, wiedzy tylko z `wzorce/*` (#1107); obszar wrażliwy przez Recenzję AI 2 (szkic #1109, po rulesecie); `scal-pr.sh` bez `--zgoda` (#1111). Zostaje: manifest księgowej AI z `FaktWay/ksiegowa` dla `wzorce/*`, zgoda filtra przez werdykty po B6 |
+| B3 | czeka na właściciela | #1104 | scalone 20.12; pierwsze prawdziwe przebiegi Recenzji AI 1 i 2 zielone na #1106 i #1107; zostaje dopisanie obu do wymaganych w rulesecie |
+| B4 | czeka na właściciela | #1113 | automat co 10 minut, ostatni przebieg każdej kontroli i jej pochodzenie, bez maszynerii; zostaje sekret `AUTOMAT_SCALANIA_TOKEN` |
+| B5 | czeka na właściciela | #1108, #1112, #1114 | eslint dla testów (#1108), integralność testów (#1112), Stryker przyrostowo z zapadką (#1114) |
+| B6 | do zrobienia | | po scaleniu bramek z B2, B4, B5, B7 |
+| B7 | czeka na właściciela | #1110 | skaner gotowy; zostaje sekret `STRATEGIA_WZORCE` i ruleset |
+| B8 | czeka na właściciela | #1116, #1117 | scenariusze `/flo` poprawione (#1116, scalone); zestaw dymny „E2E: zestaw dymny” na każdym PR, w CI pokazał zielony, czerwony na celowo zepsutej zmianie i znów zielony (#1117); zostaje ruleset i pełny zestaw po wdrożeniu na środowisko prób (C1) |
+| C1 | czeka na właściciela | | instrukcja zakupu serwera `proby-1` w raporcie na rano; potem baza, aplikacja i worker ze zmyślonymi danymi |
+| C2 | czeka na właściciela | #1118 | noc wdraża produkcję tylko z najnowszego znacznika `wydanie-RRRR-MM-DD`; znacznik ustawia `/wydaj` (tylko ręcznie); bez znacznika produkcja bez zmian. Zostaje: GitHub nie zabrania agentom wypchnięcia znacznika z konta właściciela |
+| C3 | częściowo | #1119 | plik `STOP` na `main` zatrzymuje `scripts/start-sesji.sh` (scalone); zostaje zapis `STOP` przez wdrożenie na środowisko prób (C1) i start sesji z hooka (D2) |
+| D1 | czeka na właściciela | #1124 | szkic: `AGENTS.md` 188 linii, infrastruktura w `docs/runbooks/coolify-pulapki.md`; gotowy po scaleniu #1111 i #1118 |
+| D2 | czeka na właściciela | #1122, #1123 | plan `docs/budowa/zadania.json` tylko z `planista/*`, `start-sesji.sh` podaje następne zadanie (#1122); `/nastepne-zadanie` i `/naprawa` (#1123); `/wydaj` w #1118. Zostaje: `/wzorce` (po manifeście z B2), `/migracja` (po #1118), start sesji z hooka |
+| D3 | czeka na właściciela | #1121 | hook nie pozwala zmieniać ścieżek WIEDZA i MASZYNERIA poza `ustawienia/*` i `wzorce/*`; zakaz czytania spoza repo jako instrukcja dla właściciela w raporcie na rano |
+| D4 | czeka na właściciela | #1120 | raport dnia o 7:00 na Telegram; zostają sekrety Telegrama (i nieobowiązkowo Sentry) |
+| D5 | do zrobienia | | po teście bramek (B6); poprawić też podpowiedź `--zgoda` w bramce nocy |
 
 ## Raporty grup
 

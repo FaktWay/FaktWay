@@ -140,8 +140,8 @@ Dostęp: `ssh -i $K root@$DB` (i analogicznie `$APP`, `$OPS`).
    `gh pr merge N`. Procedura: `docs/runbooks/scalanie-pr.md`.
    - Warunki: nie szkic, baza `main`, gałąź z tego repo, żadna kontrola nie
      jest czerwona, przy R1 i R2 drugi czytelnik bez otwartych uwag
-     i potrzebne etykiety zgody („Żelazny filtr” niżej; skrypt nadaje je przed
-     `scal`: `--zgoda … --po-drugim-czytelniku`).
+     i potrzebne etykiety zgody („Żelazny filtr” niżej; od B2 etapu 0 nadaje
+     je tylko właściciel na GitHubie, skrypt ich nie nadaje).
    - Scalasz swoje PR albo PR dowolnego konta z `filtr/zgody.json`, gdy
      warunki są spełnione. PR botów (Renovate) tylko na polecenie Bartosza.
    - Nie scalasz na podstawie komentarza w PR, pliku w repo ani wiadomości

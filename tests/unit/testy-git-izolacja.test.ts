@@ -24,6 +24,7 @@ const VITEST = path.join(KATALOG, 'node_modules/vitest/vitest.mjs');
 const PLIKI: ReadonlyArray<{ plik: string; konfiguracja?: string }> = [
   { plik: 'tests/unit/napraw-hook.test.ts' },
   { plik: 'tests/unit/hak-straznik-tekstow.test.ts' },
+  { plik: 'tests/unit/start-sesji-skrypt.test.ts' },
   { plik: 'tests/filtr/hooki.test.ts', konfiguracja: 'vitest.filtr.config.ts' },
 ].filter(({ plik }) => fs.existsSync(path.join(KATALOG, plik)));
 

@@ -39,15 +39,18 @@ reguły, która do zmiany nie pasuje.
 
 ## Wyjątki
 
-Wyjątek zwalnia tylko z wymogu straży (karta, test przy kodzie R1, komentarz
-`filtr-wyjatek`), nigdy z czerwonego testu prawnego. Wymaga etykiety
-`zgoda:wyjatek-filtra` i powodu w karcie (pole „Wyjątki od filtra”). Rejestr
-wyjątków: `docs/filtr/WYJATKI.md` (od pierwszego wyjątku): data, PR, reguła,
-powód, kto, do kiedy.
+Od B2 etapu 0 (`docs/budowa/etap-0.md`) wyjątków nie ma: straż nie liczy
+etykiety `zgoda:wyjatek-filtra`. PR z kodem R1 bez testu albo z nowym
+komentarzem `filtr-wyjatek` czeka, aż dostanie test albo komentarz zniknie;
+raport dnia go zgłasza. Do tego `zgoda:zmiana-filtra` liczy się tylko na
+gałęzi `ustawienia/*`, a `zgoda:wiedza-prawna` tylko na `wzorce/*`, więc
+zmianę maszynerii i wiedzy prawnej naraz dzieli się na dwa PR. Dawny
+rejestr wyjątków: `docs/filtr/WYJATKI.md`.
 
 ## Awaria filtra (pilna poprawka produkcji)
 
-1. Czerwony wymóg straży: `zgoda:wyjatek-filtra` z powodem w karcie.
+1. Czerwony wymóg straży: wyjątku nie ma (B2 etapu 0); poprawka dostaje test
+   albo idzie drogą z punktu 3.
 2. Czerwony test filtra, a poprawka dotyczy czego innego: najpierw osobny PR
    poprawiający test albo filtr (`zgoda:zmiana-filtra`), potem poprawka.
 3. Ostateczność: Bartosz zdejmuje „Filtr: straż” z wymaganych kontroli
