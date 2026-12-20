@@ -65,7 +65,9 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
 
     await entry.getByRole('button', { name: 'Przywróć' }).click();
     await expect(entry).toHaveCount(0);
-    await expect(page.getByText(/nic nie jest wyciszone/i)).toBeVisible();
+    // Przez chwilę po przywróceniu napis bywa dwa razy (stara i nowa wersja
+    // sekcji przy odświeżeniu). Po przeładowaniu niżej test sprawdza go ściśle.
+    await expect(page.getByText(/nic nie jest wyciszone/i).first()).toBeVisible();
     await expect.poll(() => readMutedUntil(seededUser.tenantId, 'payment.score')).toBeNull();
 
     // Po odświeżeniu lista dalej jest pusta: przywrócenie trafiło do bazy.
