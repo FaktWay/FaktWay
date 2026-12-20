@@ -18,9 +18,9 @@
 // Plik zadań docs/budowa/zadania.json (powstaje w D2, zmienia go tylko gałąź
 // planista/*):
 //   { "wersja": 1, "wymagajZadania": false,
-//     "zadania": [{ "id": "B3", "tytul": "…", "kryteria": ["…"] }] }
+//     "zadania": [{ "id": "Z-001", "tytul": "…", "kryteria": ["…"] }] }
 // PR wskazuje zadanie nazwą gałęzi <prefiks>/<id>-<temat> (np.
-// ustawienia/b3-recenzja-ai). Bez pliku albo bez wskazania recenzent ocenia
+// budowa/Z-001-lista-faktur). Bez pliku albo bez wskazania recenzent ocenia
 // według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi
 // (poza renovate/* i agent/nocny-*, które zadania nie wskażą, PR zapisu STOP z gałęzi stop/<…>
 // z samym nowym plikiem STOP (C1) oraz naprawą
@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { KATALOG_REPO, pasujeDoWzorca, sygnalyNazwy, wczytajMape } from '../filtr/mapa.mjs';
 import { ownersFor, parseCodeowners } from './agent-guard.mjs';
+import { ID_ZADANIA } from './zadania.mjs';
 
 // Prompt idzie do akcji zmienną środowiska, także drugi raz jako JSON (ALL_INPUTS);
 // Linux pozwala na 128 KiB na jedną zmienną, więc liczymy bajty po JSON.stringify.
@@ -126,7 +127,7 @@ export function sprawdzZadania(dane) {
   const bledy = [];
   const widziane = new Set();
   for (const z of dane.zadania) {
-    if (typeof z?.id !== 'string' || !/^[A-Za-z0-9.]+$/.test(z.id)) bledy.push(`zły identyfikator zadania: ${JSON.stringify(z?.id)}`);
+    if (typeof z?.id !== 'string' || !ID_ZADANIA.test(z.id)) bledy.push(`zły identyfikator zadania: ${JSON.stringify(z?.id)}`);
     else if (widziane.has(z.id.toLowerCase())) bledy.push(`powtórzony identyfikator: ${z.id}`);
     else widziane.add(z.id.toLowerCase());
     if (typeof z?.tytul !== 'string' || !z.tytul) bledy.push(`zadanie ${z?.id}: brak tytułu`);
@@ -248,7 +249,7 @@ testów, co robić) bez kodu. Czerwone testy w treści opisują błąd na main, 
     kryteria = `PR naprawy czerwonego środowiska prób (plik ${PLIK_STOP} na main): gałąź nie wskazuje zadania z ${ZADANIA}, oceniasz według zasad ogólnych.
 Zmiana ma naprawiać przyczynę czerwonego zestawu testów; nowa funkcja albo zmiana spoza naprawy to uwaga blokująca.`;
   } else if (zadania.wymagajZadania && !BEZ_ZADANIA.some((prefiks) => galaz.startsWith(prefiks))) {
-    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. ustawienia/b3-temat.` };
+    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. budowa/Z-001-temat.` };
   } else {
     kryteria = `Gałąź nie wskazuje zadania z ${ZADANIA}: oceniasz według zasad ogólnych.`;
   }

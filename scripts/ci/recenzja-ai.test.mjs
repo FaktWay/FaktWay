@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { wczytajMape } from '../filtr/mapa.mjs';
 import { ownersFor } from './agent-guard.mjs';
+import { sprawdzZadania as walidatorPlanu } from './zadania.mjs';
 import {
   dotyczyRecenzji2,
   LIMIT_ZMIANY,
@@ -38,8 +39,8 @@ const ZADANIA = {
   wersja: 1,
   wymagajZadania: false,
   zadania: [
-    { id: 'B3', tytul: 'Recenzje AI', kryteria: ['werdykt to status kontroli'] },
-    { id: 'B3.1', tytul: 'Podzadanie', kryteria: ['inne kryterium'] },
+    { id: 'Z-001', tytul: 'Recenzje AI', kryteria: ['werdykt to status kontroli'] },
+    { id: 'Z-012', tytul: 'Podzadanie', kryteria: ['inne kryterium'] },
   ],
 };
 
@@ -108,14 +109,14 @@ test('zmiana bazy PR ponawia recenzję, bez kodu z PR i bez sekretu', () => {
   assert.doesNotMatch(WORKFLOW, /edited/);
 });
 
-test('zadanie z nazwy gałęzi: prefiks/<id>-temat, najdłuższy identyfikator', () => {
-  assert.equal(zadanieDlaGalezi('ustawienia/b3-recenzja-ai', ZADANIA).id, 'B3');
-  assert.equal(zadanieDlaGalezi('ustawienia/B3.1-x', ZADANIA).id, 'B3.1');
-  assert.equal(zadanieDlaGalezi('ustawienia/b3', ZADANIA).id, 'B3');
-  assert.equal(zadanieDlaGalezi('ustawienia/b31-x', ZADANIA), null);
+test('zadanie z nazwy gałęzi: prefiks/<id>-temat, bez dopasowania do dłuższego identyfikatora', () => {
+  assert.equal(zadanieDlaGalezi('budowa/Z-001-temat', ZADANIA).id, 'Z-001');
+  assert.equal(zadanieDlaGalezi('budowa/z-012-x', ZADANIA).id, 'Z-012');
+  assert.equal(zadanieDlaGalezi('budowa/Z-001', ZADANIA).id, 'Z-001');
+  assert.equal(zadanieDlaGalezi('budowa/z-0011-x', ZADANIA), null);
   assert.equal(zadanieDlaGalezi('renovate/next-16', ZADANIA), null);
-  assert.equal(zadanieDlaGalezi('b3-bez-prefiksu', ZADANIA), null);
-  assert.equal(zadanieDlaGalezi('ustawienia/b3-x', null), null, 'brak pliku zadań');
+  assert.equal(zadanieDlaGalezi('Z-001-bez-prefiksu', ZADANIA), null);
+  assert.equal(zadanieDlaGalezi('budowa/Z-001-x', null), null, 'brak pliku zadań');
 });
 
 test('plik zadań w repo (gdy jest) ma poprawny format, bo zły zablokowałby każdy PR', () => {
@@ -126,7 +127,7 @@ test('plik zadań w repo (gdy jest) ma poprawny format, bo zły zablokowałby ka
 test('plik zadań: zły format zatrzymuje, brak zadania tylko gdy wymagajZadania', () => {
   assert.deepEqual(sprawdzZadania(ZADANIA), []);
   assert.ok(sprawdzZadania({ wersja: 2, zadania: [] }).length > 0);
-  assert.ok(sprawdzZadania({ wersja: 1, zadania: [{ id: 'B3', tytul: 'x', kryteria: [] }] }).length > 0, 'zadanie bez kryteriów');
+  assert.ok(sprawdzZadania({ wersja: 1, zadania: [{ id: 'Z-001', tytul: 'x', kryteria: [] }] }).length > 0, 'zadanie bez kryteriów');
   assert.ok(sprawdzZadania({ wersja: 1, zadania: [{ id: 'B 3', tytul: 'x', kryteria: ['k'] }] }).length > 0, 'zły identyfikator');
   assert.ok(sprawdzZadania({ wersja: 1, zadania: [ZADANIA.zadania[0], ZADANIA.zadania[0]] }).length > 0, 'powtórzony identyfikator');
   const bez = zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: null, zadania: ZADANIA });
@@ -158,7 +159,7 @@ test('naprawa czerwonego środowiska prób (STOP) idzie bez zadania, inne gałę
   // Usunięcie STOP w PR bez STOP na main (gałąź od starego commitu z STOP) nie zwalnia z zadania.
   assert.equal(naprawaStop({ galaz: 'naprawa/x', stopNaBazie: false, pliki: [{ filename: 'STOP', status: 'removed' }] }), false);
   // Gałąź naprawy z zadaniem dalej dostaje jego kryteria, a bez wymogu zadania opis naprawy.
-  assert.match(polecenie('naprawa/b3-x', true).tekst, /Zadanie B3: Recenzje AI/);
+  assert.match(polecenie('naprawa/z-001-x', true).tekst, /Zadanie Z-001: Recenzje AI/);
   const bezWymogu = polecenie('naprawa/x', true, ZADANIA);
   assert.equal(bezWymogu.blad, null);
   assert.match(bezWymogu.tekst, /naprawy czerwonego środowiska prób/);
@@ -358,4 +359,20 @@ test('schemat werdyktu w poleceniu, ścisły', () => {
   assert.equal(SCHEMAT_WERDYKTU.additionalProperties, false);
   assert.doesNotMatch(WORKFLOW, /json-schema|structured_output/, 'werdykt z pliku wykonania');
   assert.equal((WORKFLOW.match(/PLIK_WYKONANIA: \$\{\{ steps\.recenzent\.outputs\.execution_file \}\}/g) ?? []).length, 2);
+});
+
+// U0: identyfikator zadania ten sam co w walidatorze planu (`scripts/ci/zadania.mjs`).
+// Dwa różne wzory zablokowały PR planisty #1148: żaden identyfikator nie spełniał obu.
+test('identyfikator zadania: recenzja i walidator planu zgadzają się (Z-001)', () => {
+  const plan = (id) => ({
+    wersja: 1,
+    zadania: [{ id, tytul: 't', status: 'do-zrobienia', zalezy_od: [], opis: 'o', kryteria: ['k'] }],
+  });
+  for (const id of ['Z-001', 'Z-1234', 'Z-01', 'B3', 'z-001', 'Z-001-x', 'B3.1']) {
+    const wRecenzji = sprawdzZadania(plan(id)).some((b) => b.includes('identyfikator'));
+    const wPlanie = walidatorPlanu(plan(id)).some((b) => b.includes(' id '));
+    assert.equal(wRecenzji, wPlanie, `${id}: recenzja ${wRecenzji ? 'odrzuca' : 'przyjmuje'}, plan ${wPlanie ? 'odrzuca' : 'przyjmuje'}`);
+  }
+  assert.deepEqual(sprawdzZadania(plan('Z-001')), []);
+  assert.equal(zadanieDlaGalezi('budowa/Z-001-temat', plan('Z-001')).id, 'Z-001');
 });
