@@ -16,6 +16,7 @@
 #   0  można pracować (brak STOP albo sesja naprawy)
 #   2  nie da się sprawdzić (brak gita, nieudane pobranie, zły argument): traktuj jak stop
 #   3  STOP: środowisko prób czerwone, nowe zadania stoją
+#   Każdy kod inny niż 0 to stop. `--pomoc` (kod 0) tylko wypisuje użycie i niczego nie sprawdza.
 #
 # Runbook: docs/runbooks/stop-srodowiska-prob.md
 # D2 rozbuduje ten skrypt o pełny start sesji (docs/budowa/zadania.json);
@@ -26,6 +27,7 @@ RUNBOOK='docs/runbooks/stop-srodowiska-prob.md'
 ZDALNE='origin'
 GALAZ='main'
 PLIK_STOP='STOP'
+REF="refs/remotes/$ZDALNE/$GALAZ"
 
 KATALOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAPRAWA=0
@@ -33,6 +35,7 @@ NAPRAWA=0
 uzycie() {
   echo "Użycie: bash scripts/start-sesji.sh [--naprawa]"
   echo "  --naprawa  sesja naprawy czerwonego środowiska prób (pracuje mimo STOP)"
+  echo "  --pomoc    tylko ten opis; niczego nie sprawdza"
 }
 
 blad() {
@@ -63,22 +66,36 @@ sesja_naprawy() {
   return 1
 }
 
+# Tekst z repo albo z gita na ekran: bez znaków sterujących (ESC, BEL, CR), linie najwyżej 300 znaków.
+czysc() { LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-300; }
+# Pierwsze 3 niepuste linie komunikatu gita (tam jest „fatal: …”), oczyszczone.
+skrot() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | head -n 3 | czysc; }
+
 pobierz_main() {
+  local wynik
   g rev-parse --git-dir >/dev/null 2>&1 || blad "$KATALOG nie jest repozytorium gita."
-  if ! GIT_TERMINAL_PROMPT=0 g fetch --quiet "$ZDALNE" "+refs/heads/$GALAZ:refs/remotes/$ZDALNE/$GALAZ" 2>/dev/null; then
-    blad "Nie udało się pobrać $ZDALNE/$GALAZ (sieć albo dostęp do GitHuba). Bez świeżego $GALAZ nie wiadomo, czy środowisko prób jest zielone. Sprawdź połączenie i uruchom skrypt jeszcze raz."
+  # SSH bez pytania o hasło i bez wiszenia na martwym połączeniu (chyba że sesja ustawiła własne).
+  if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
+      g fetch --quiet "$ZDALNE" "+refs/heads/$GALAZ:$REF" 2>&1)"; then
+    blad "Nie udało się pobrać $ZDALNE/$GALAZ (sieć albo dostęp do GitHuba). Bez świeżego $GALAZ nie wiadomo, czy środowisko prób jest zielone. Sprawdź połączenie i uruchom skrypt jeszcze raz.
+Git: $(skrot "$wynik")"
   fi
 }
 
 sprawdz_stop() {
-  local ref="$ZDALNE/$GALAZ:$PLIK_STOP" tresc powod
-  if ! g cat-file -e "$ref" 2>/dev/null; then
+  local commit wpis tresc powod
+  # Pełna nazwa i SHA: znacznik albo gałąź lokalna `origin/main` nie przesłoni zdalnej.
+  commit="$(g rev-parse --verify -q "$REF^{commit}")" || blad "po pobraniu nie ma $REF."
+  # Błąd odczytu to nie „brak STOP”: odmowa (kod 2), nie zielone światło.
+  wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_STOP" 2>&1)" \
+    || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
+  if [ -z "$wpis" ]; then
     echo "Start sesji: na $ZDALNE/$GALAZ nie ma pliku STOP, środowisko prób nie zgłasza czerwonego. Można brać nowe zadanie."
     return 0
   fi
-  tresc="$(g show "$ref" 2>/dev/null | head -n 20)"
+  tresc="$(g cat-file -p "$commit:$PLIK_STOP" 2>/dev/null | head -n 20 | czysc)"
   powod="$(printf '%s\n' "$tresc" | head -n 1)"
-  [ -n "${powod//[[:space:]]/}" ] || powod='powód nie podany (pusty plik STOP)'
+  [ -n "${powod//[[:space:]]/}" ] || powod='powód nie podany (pusty albo nieczytelny plik STOP)'
 
   echo "Środowisko prób jest czerwone: $powod"
   if [ "$(printf '%s\n' "$tresc" | wc -l)" -gt 1 ]; then

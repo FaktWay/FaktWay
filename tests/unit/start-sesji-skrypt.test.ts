@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -55,11 +55,11 @@ function zapiszIWypchnij(kopia: string, pliki: Record<string, string | null>, op
   git(kopia, 'push', '-q', 'origin', 'HEAD:main');
 }
 
-function uruchom(args: string[] = []) {
+function uruchom(args: string[] = [], dodatkowe: Record<string, string> = {}) {
   const r = spawnSync('bash', [join(sesja, 'scripts/start-sesji.sh'), ...args], {
     cwd: sesja,
     encoding: 'utf8',
-    env,
+    env: { ...env, ...dodatkowe },
     timeout: 60_000,
   });
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -159,6 +159,7 @@ describe('start-sesji.sh: plik STOP na origin/main', () => {
     const r = uruchom();
     expect(r.status, r.out).toBe(2);
     expect(r.out).toContain('Nie udało się pobrać origin/main');
+    expect(r.out).toContain('nie-ma-takiego.git'); // komunikat gita, nie tylko nasz
     expect(r.out).toContain(RUNBOOK);
   });
 
@@ -166,6 +167,43 @@ describe('start-sesji.sh: plik STOP na origin/main', () => {
     sklonujSesje();
     git(sesja, 'remote', 'set-url', 'origin', join(dir, 'nie-ma-takiego.git'));
     expect(uruchom(['--naprawa']).status).toBe(2);
+  });
+
+  it('znacznik albo gałąź lokalna o nazwie origin/main nie przesłania prawdziwego origin/main', () => {
+    sklonujSesje();
+    git(sesja, 'tag', 'origin/main');
+    git(sesja, 'branch', 'origin/main');
+    zapiszIWypchnij(inny, { STOP: stopZPowodem(POWOD) }, 'czerwone');
+    const r = uruchom();
+    expect(r.status, r.out).toBe(3);
+    expect(r.out).toContain(POWOD);
+  });
+
+  it('błąd odczytu drzewa origin/main to nie „brak STOP”: kod 2', () => {
+    sklonujSesje();
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const prawdziwy = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8', env }).stdout.trim();
+    // Atrapa gita: każde polecenie idzie do prawdziwego, tylko odczyt drzewa (ls-tree, cat-file) pada.
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in ls-tree|cat-file) echo "fatal: zepsute repo" >&2; exit 128 ;; esac; done\nexec "${prawdziwy}" "$@"\n`,
+    );
+    chmodSync(join(bin, 'git'), 0o755);
+    const r = uruchom([], { PATH: `${bin}${delimiter}${env.PATH ?? ''}` });
+    expect(r.status, r.out).toBe(2);
+    expect(r.out).toContain('zepsute repo');
+  });
+
+  it('treść STOP bez znaków sterujących i z przyciętymi liniami', () => {
+    const dluga = 'x'.repeat(1000);
+    zapiszIWypchnij(inny, { STOP: `\u001b[2J\u001b]0;tytul\u0007Powód z ESC\n${dluga}\n` }, 'czerwone');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(3);
+    expect(r.out).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
+    expect(r.out).toContain('Powód z ESC');
+    expect(r.out).not.toContain('x'.repeat(301));
   });
 
   it('nieznany argument: kod 2 i sposób użycia', () => {

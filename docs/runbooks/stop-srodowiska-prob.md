@@ -1,7 +1,9 @@
 # STOP: czerwone środowisko prób
 
-> Etap 0, zadanie C3 (`docs/budowa/etap-0.md`). Jedną linią na starcie każdej
-> sesji: `bash scripts/start-sesji.sh` (sesja naprawy: `--naprawa`).
+> Etap 0, zadanie C3 (`docs/budowa/etap-0.md`). Jedną linią: `bash scripts/start-sesji.sh`
+> (sesja naprawy: `--naprawa`). Na razie nic nie uruchamia go samo: sesja woła
+> go ręcznie przed wzięciem zadania. Samo uruchamianie na starcie sesji (hook
+> SessionStart) dochodzi w zadaniu D2, nocny zespół w osobnym PR.
 > Powiązane: [`nocne-wdrozenie.md`](nocne-wdrozenie.md), [`nocny-zespol.md`](nocny-zespol.md).
 
 ## Jak to działa
@@ -22,7 +24,8 @@ Data: 2026-12-20
 ```
 
 - Pierwsza linia: powód w jednym zdaniu (skrypt pokazuje ją jako powód).
-- Dalej: link do czerwonego przebiegu i data. Skrypt pokazuje najwyżej 20 linii.
+- Dalej: link do czerwonego przebiegu i data. Skrypt pokazuje najwyżej 20 linii,
+  każdą najwyżej 300 znaków, bez znaków sterujących.
 - Pusty plik też zatrzymuje (skrypt pisze „powód nie podany”).
 - Bez cen, nazw biur i imion (zasada 5 etapu 0): plik jest publiczny.
 
@@ -36,7 +39,10 @@ albo sesja, która widzi czerwone środowisko, zwykłym PR.
 |---|---|---|
 | 0 | brak `STOP` albo sesja naprawy | pracuje |
 | 3 | `STOP` na `origin/main` | nie bierze nowego zadania; kończy albo przechodzi w naprawę |
-| 2 | nie da się sprawdzić (brak sieci, brak dostępu do GitHuba, zły argument) | traktuje jak stop; sprawdza połączenie i uruchamia skrypt jeszcze raz |
+| 2 | nie da się sprawdzić (brak sieci, brak dostępu do GitHuba, błąd odczytu repo, zły argument) | traktuje jak stop; sprawdza połączenie i uruchamia skrypt jeszcze raz |
+
+Każdy kod inny niż 0 to stop, także kod, którego nie ma w tabeli. `--pomoc`
+kończy kodem 0, ale tylko wypisuje opis i niczego nie sprawdza.
 
 Skrypt zawsze najpierw pobiera świeży `origin/main`. Stara kopia lokalna
 nie wystarcza: bez udanego pobrania odmawia (kod 2), także przy `--naprawa`.
