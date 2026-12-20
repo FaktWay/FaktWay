@@ -1,6 +1,7 @@
 import { AuthPage } from '../pages/auth-page';
 import { POWOD_PRODUKCJA_NA_HTTP, PRODUKCJA_NA_HTTP, TEST_PASSWORD, uniqueEmail } from '../helpers/test-data';
 import { cleanupUser } from '../helpers/db-seed';
+import { isLocalDatabase } from '../helpers/konto-dev';
 import { test, expect } from '../fixtures';
 
 test.describe('Auth flow', () => {
@@ -37,7 +38,7 @@ test.describe('Auth flow', () => {
   test('rejestracja tworzy konto i pokazuje komunikat „check email"', async ({ page }) => {
     // Produkcja wymaga potwierdzenia adresu, lokalny Supabase nie
     // (`enable_confirmations = false` w supabase/config.toml), więc konto loguje się od razu.
-    test.fail(true, 'C1: znany błąd testu: lokalny Supabase nie wymaga potwierdzenia e-maila, a test zakłada potwierdzenie jak na produkcji; do osobnej naprawy');
+    test.fail(isLocalDatabase(), 'C1: znany błąd testu: lokalny Supabase nie wymaga potwierdzenia e-maila, a test zakłada potwierdzenie jak na produkcji; do osobnej naprawy');
     const email = uniqueEmail('e2e-register');
     const auth = new AuthPage(page);
 
