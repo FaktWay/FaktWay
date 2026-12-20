@@ -53,7 +53,7 @@ export const SLOWO_PROBNE = [...'kemarbkeranak'].reverse().join('');
 
 /** Pełna lista skanera: wzorce z sekretu i na końcu słowo próbne. */
 export function listaSkanera(sekret) {
-  return [...czytajListe(sekret)];
+  return [...czytajListe(sekret), normalizuj(SLOWO_PROBNE)];
 }
 
 /** Wzorce z sekretu: bez pustych linii i komentarzy, już znormalizowane. */
