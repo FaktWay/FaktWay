@@ -21,6 +21,8 @@ import { getRlsTestDatabaseUrl } from './helpers/rls-environment';
  *    `ENABLE ROW LEVEL SECURITY` i polityk;
  *  - `relkind = 'p'`: tabela partycjonowana (rodzic), polityki rodzica działają
  *    przy zapytaniach przez rodzica.
+ *  - `relkind = 'f'`: tabela obca. PostgREST ją wystawia, a RLS się na niej
+ *    nie włączy, więc każda musi być w `WYJATKI` z powodem (dziś żadnej nie ma).
  * Widoki (`v`, `m`) RLS nie mają; ich ryzyko opisuje plik 01 w sekcji 1.3.
  *
  * Tylko odczyt katalogu, bez danych. Wyjątki są jawne i z powodem
@@ -128,7 +130,7 @@ describe.skipIf(!hasDatabase)('B6: każda tabela widoczna dla API ma włączony 
          FROM pg_catalog.pg_class AS c
          JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
         WHERE n.nspname = ANY($1::text[])
-          AND c.relkind IN ('r', 'p')
+          AND c.relkind IN ('r', 'p', 'f')
         ORDER BY 1, 2`,
       [schematy],
     );
@@ -143,7 +145,14 @@ describe.skipIf(!hasDatabase)('B6: każda tabela widoczna dla API ma włączony 
       .filter((r) => r.rls !== true)
       .map((r) => ({
         nazwa: `${String(r.schemat)}.${String(r.tabela)}`,
-        opis: r.partycja === true ? 'partycja' : r.rodzaj === 'p' ? 'tabela partycjonowana' : 'tabela',
+        opis:
+          r.partycja === true
+            ? 'partycja'
+            : r.rodzaj === 'p'
+              ? 'tabela partycjonowana'
+              : r.rodzaj === 'f'
+                ? 'tabela obca (RLS niemożliwy, tylko wyjątek z powodem albo usunięcie)'
+                : 'tabela',
       }));
 
     const nowe = bezRls
