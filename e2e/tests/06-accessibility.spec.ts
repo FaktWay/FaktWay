@@ -96,6 +96,9 @@ test.describe('Accessibility — axe-core WCAG 2.1 AA', () => {
       test.fail(path in ZNANE_BLEDY, ZNANE_BLEDY[path]);
       const page = await authenticatedContext.newPage();
       await page.goto(path);
+      // Skan po hydratacji: przed nią część kontrolek ma inne atrybuty
+      // (np. przełączniki na /settings), a wynik zależał od chwili skanu.
+      await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
       const results = await new AxeBuilder({ page })
         .withTags(WCAG_TAGS)
         .analyze();
