@@ -11,7 +11,9 @@
 //      (scripts/ci/recenzja-ai.mjs, obszarWrazliwy); etykieta
 //      `zgoda:obszar-wrazliwy` niczego nie zmienia,
 //   2. zmiana kodu w lib/, app/, components/ albo proxy.ts wymaga testu
-//      w tests/ (albo etykiety `zgoda:bez-testu` od właściciela),
+//      w tests/, który pada na kodzie bazowym (Test-first). Od B2 etapu 0
+//      etykieta `zgoda:bez-testu` niczego nie zwalnia: zwolnienie z testu
+//      mają tylko PR bez kodu wykonywalnego,
 //   3. każdy nowy push zdejmuje etykiety zgody — zgoda dotyczy tego, co
 //      człowiek widział.
 //
@@ -25,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 // Dawna zgoda na obszar wrażliwy (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const SENSITIVE_LABEL = 'zgoda:obszar-wrazliwy';
+// Dawna zgoda na kod bez testu (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const NO_TEST_LABEL = 'zgoda:bez-testu';
 
 const TEST_FILE = /^tests\/.+\.test\.tsx?$/;
@@ -94,13 +97,9 @@ export function evaluate({ files, rules }) {
     .filter((f) => f.status !== 'removed' && TEST_FILE.test(f.filename))
     .map((f) => f.filename);
   const code = paths.filter((p) => CODE_FILE.test(p) && !TEST_FILE.test(p));
-  // Zwolnienie z testu (np. sama zmiana tekstów) nadaje ktokolwiek z CODEOWNERS.
-  const maintainers = new Set(rules.flatMap((r) => r.owners));
-  const testWaived = present.has(NO_TEST_LABEL) && maintainers.has(lastLabeler(events, NO_TEST_LABEL) ?? '');
-  if (code.length > 0 && tests.length === 0 && !testWaived) {
-    reasons.push(
-      `Zmiana kodu bez testu w tests/ (najpierw test, który pada bez poprawki; wyjątek: etykieta ${NO_TEST_LABEL}): ${code.join(', ')}`,
-    );
+  // B2 etapu 0: bez zwolnień. Kod wykonywalny zawsze potrzebuje testu.
+  if (code.length > 0 && tests.length === 0) {
+    reasons.push(`Zmiana kodu bez testu w tests/ (najpierw test, który pada bez poprawki): ${code.join(', ')}`);
   }
 
   const unsafe = tests.filter((t) => !SAFE_PATH.test(t));

@@ -84,13 +84,16 @@ test('B2: obszar wrażliwy bez etykiety nie blokuje Agent guard (werdykt daje wy
   assert.deepEqual(r.sensitive, ['lib/ksef/submit.ts']);
 });
 
-test('kod bez testu — blokada; zwolnienie od właściciela odblokowuje', () => {
+test('B2: kod bez testu — blokada; etykieta zgoda:bez-testu już nie zwalnia, nawet od właściciela', () => {
   const base = { agent: true, files: [file('components/x.tsx')], rules: RULES };
   assert.equal(evaluate({ ...base, labels: [], events: [] }).ok, false);
   assert.equal(evaluate({ ...base, labels: [NO_TEST_LABEL], events: [labeled(NO_TEST_LABEL, 'claude[bot]')] }).ok, false);
-  const waived = evaluate({ ...base, labels: [NO_TEST_LABEL], events: [labeled(NO_TEST_LABEL, 'drugi-wlasciciel')] });
-  assert.equal(waived.ok, true);
-  assert.equal(waived.runTestFirst, false);
+  for (const wlasciciel of ['drugi-wlasciciel', 'ezior8888-cpu']) {
+    const r = evaluate({ ...base, labels: [NO_TEST_LABEL], events: [labeled(NO_TEST_LABEL, wlasciciel)] });
+    assert.equal(r.ok, false, `etykieta od ${wlasciciel} nie może zwolnić z testu`);
+    assert.match(r.reasons.join('\n'), /bez testu/);
+    assert.doesNotMatch(r.reasons.join('\n'), /wyjątek: etykieta/);
+  }
 });
 
 test('usunięty test się nie liczy; sama dokumentacja nie wymaga testu', () => {
