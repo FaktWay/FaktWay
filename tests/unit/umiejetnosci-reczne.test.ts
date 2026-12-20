@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { powodZmian } from '@/scripts/ci/automat-scalania.mjs';
+import { decyduj } from '@/scripts/ci/scalanie-etykieta.mjs';
+
 /**
  * Umiejętności uruchamiane tylko ręcznie (etap 0, D2 w `docs/budowa/etap-0.md`).
  * Model nie może ich wywołać sam: frontmatter `disable-model-invocation: true`.
@@ -41,5 +44,45 @@ describe('umiejętności tylko ręczne', () => {
     const t = tresc(nazwa);
     expect(t).not.toMatch(/--add-label\s+zgoda:/);
     expect(t).not.toMatch(/scal-pr\.sh[^\n`]*--zgoda/);
+  });
+
+  // Od 2026-12-20 automat scalania działa (B4), plan zadań działa (D2), a `STOP`
+  // zapisuje czerwony nocny pełny zestaw E2E w GitHub Actions, bez serwera prób (C1).
+  it.each(['nastepne-zadanie', 'naprawa'])('%s nie opisuje stanu sprzed końca etapu 0', (nazwa) => {
+    const t = tresc(nazwa);
+    expect(t).not.toMatch(/środowisk\w* prób/);
+    expect(t).not.toMatch(/dopóki (?:automatu nie ma|nie działa automat)/i);
+    expect(t).not.toContain('plan zadań jeszcze nie działa');
+    expect(t).toContain('nocny pełny zestaw');
+  });
+
+  it('docs/budowa/README.md nie opisuje serwera prób', () => {
+    const t = readFileSync(resolve(__dirname, '../../docs/budowa/README.md'), 'utf8');
+    expect(t).not.toMatch(/środowisk\w* prób/);
+  });
+
+  // Opis scalania w umiejętnościach ma się zgadzać z zachowaniem kodu (Recenzja AI 2 na #1143).
+  it('automat pomija PR z maszynerią filtra, tak jak mówi /naprawa', () => {
+    expect(tresc('naprawa')).toContain('`powodZmian`');
+    for (const plik of ['.claude/skills/naprawa/SKILL.md', '.github/workflows/ci.yml', 'scripts/ci/x.mjs']) {
+      expect(powodZmian([{ filename: plik }], []), plik).toMatch(/maszyneria/);
+    }
+    expect(powodZmian([{ filename: 'lib/faktury/lista.ts' }], [])).toBeNull();
+  });
+
+  it('nowy push zdejmuje scal, tak jak mówi /nastepne-zadanie', () => {
+    expect(tresc('nastepne-zadanie')).toContain('`decyduj` w `scripts/ci/scalanie-etykieta.mjs`');
+    const d = decyduj(
+      { action: 'synchronize', sender: { login: 'ktos' }, pull_request: { labels: [{ name: 'scal' }] } },
+      [],
+    );
+    expect(d).toMatchObject({ akcja: 'wylacz', zdejmijEtykiete: true });
+  });
+
+  it('nastepne-zadanie mówi, kto scala i co robi PR wyrzucony z kolejki', () => {
+    const t = tresc('nastepne-zadanie');
+    expect(t).toContain('automat scalania');
+    expect(t).toContain('wyrzucony z kolejki');
+    expect(t).not.toMatch(/scal-pr\.sh/);
   });
 });

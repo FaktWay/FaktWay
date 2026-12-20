@@ -74,6 +74,7 @@ test('workflow bramek wołają swoje skrypty bez continue-on-error', () => {
     '.github/workflows/agent-guard.yml': 'node scripts/ci/agent-guard.mjs guard',
     '.github/workflows/integralnosc-testow.yml': 'node scripts/ci/integralnosc-testow.mjs',
     '.github/workflows/skaner-strategii.yml': 'node scripts/ci/skaner-strategii.mjs',
+    '.github/workflows/wpis-ksiegowej.yml': 'node scripts/ci/wpis-ksiegowej.mjs',
     '.github/workflows/ci.yml': 'run: pnpm run lint',
   };
   for (const [plik, polecenie] of Object.entries(bramki)) {

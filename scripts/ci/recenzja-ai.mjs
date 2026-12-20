@@ -18,11 +18,12 @@
 // Plik zadań docs/budowa/zadania.json (powstaje w D2, zmienia go tylko gałąź
 // planista/*):
 //   { "wersja": 1, "wymagajZadania": false,
-//     "zadania": [{ "id": "B3", "tytul": "…", "kryteria": ["…"] }] }
+//     "zadania": [{ "id": "Z-001", "tytul": "…", "kryteria": ["…"] }] }
 // PR wskazuje zadanie nazwą gałęzi <prefiks>/<id>-<temat> (np.
-// ustawienia/b3-recenzja-ai). Bez pliku albo bez wskazania recenzent ocenia
+// budowa/Z-001-lista-faktur). Bez pliku albo bez wskazania recenzent ocenia
 // według zasad ogólnych; przy "wymagajZadania": true PR bez zadania nie przechodzi
-// (poza renovate/* i agent/nocny-*, które zadania nie wskażą, oraz naprawą
+// (poza renovate/* i agent/nocny-*, które zadania nie wskażą, PR zapisu STOP z gałęzi stop/<…>
+// z samym nowym plikiem STOP (C1) oraz naprawą
 // czerwonego środowiska prób: gałąź naprawa/<temat>, gdy plik STOP leży na
 // main; C3, docs/runbooks/stop-srodowiska-prob.md).
 import { randomUUID } from 'node:crypto';
@@ -31,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { KATALOG_REPO, pasujeDoWzorca, sygnalyNazwy, wczytajMape } from '../filtr/mapa.mjs';
 import { ownersFor, parseCodeowners } from './agent-guard.mjs';
+import { ID_ZADANIA } from './zadania.mjs';
 
 // Prompt idzie do akcji zmienną środowiska, także drugi raz jako JSON (ALL_INPUTS);
 // Linux pozwala na 128 KiB na jedną zmienną, więc liczymy bajty po JSON.stringify.
@@ -80,6 +82,17 @@ export function naprawaStop({ galaz = '', stopNaBazie = false } = {}) {
   return GALAZ_NAPRAWY.test(galaz) && stopNaBazie === true;
 }
 
+// C1: czerwona noc otwiera PR z gałęzi stop/<…>, który tylko dodaje STOP (scripts/ci/e2e-noc-stop.mjs).
+const GALAZ_ZAPISU_STOP = /^stop\/./;
+
+/**
+ * PR zapisu STOP: gałąź stop/<…> z tego repozytorium (nie z forka), a jedyna zmiana to nowy plik
+ * STOP w katalogu głównym. przygotuj() i tak kończy PR z forka przed recenzją; tu warunek jest jawny.
+ */
+export function zapisStop({ galaz = '', pliki = [], zTegoRepo = false } = {}) {
+  return zTegoRepo === true && GALAZ_ZAPISU_STOP.test(galaz) && pliki.length === 1 && pliki[0].filename === PLIK_STOP && pliki[0].status === 'added';
+}
+
 export const SCHEMAT_WERDYKTU = {
   type: 'object',
   additionalProperties: false,
@@ -114,7 +127,7 @@ export function sprawdzZadania(dane) {
   const bledy = [];
   const widziane = new Set();
   for (const z of dane.zadania) {
-    if (typeof z?.id !== 'string' || !/^[A-Za-z0-9.]+$/.test(z.id)) bledy.push(`zły identyfikator zadania: ${JSON.stringify(z?.id)}`);
+    if (typeof z?.id !== 'string' || !ID_ZADANIA.test(z.id)) bledy.push(`zły identyfikator zadania: ${JSON.stringify(z?.id)}`);
     else if (widziane.has(z.id.toLowerCase())) bledy.push(`powtórzony identyfikator: ${z.id}`);
     else widziane.add(z.id.toLowerCase());
     if (typeof z?.tytul !== 'string' || !z.tytul) bledy.push(`zadanie ${z?.id}: brak tytułu`);
@@ -222,9 +235,13 @@ i zależności bez potrzeby. Ta recenzja zastępuje zgodę człowieka na taką z
 Werdykt „przechodzi” tylko wtedy, gdy po rzetelnej próbie nie znajdziesz konkretnego błędu.`,
 };
 
-export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', stopNaBazie = false }) {
+export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', stopNaBazie = false, pliki = [], zTegoRepo = false }) {
   let kryteria;
-  if (zadanie) {
+  if (zapisStop({ galaz, pliki, zTegoRepo })) {
+    kryteria = `PR zapisu STOP po czerwonym nocnym pełnym zestawie E2E (C1, scripts/ci/e2e-noc-stop.mjs): gałąź stop/<…> tylko dodaje
+plik ${PLIK_STOP} i nie wskazuje zadania z ${ZADANIA}. Oceniasz, czy to zwykły tekst (powód, link do przebiegu, lista czerwonych
+testów, co robić) bez kodu. Czerwone testy w treści opisują błąd na main, nie są błędem tej zmiany.`;
+  } else if (zadanie) {
     kryteria = `Zadanie ${zadanie.id}: ${zadanie.tytul}\nKryteria zadania:\n${zadanie.kryteria.map((k) => `- ${k}`).join('\n')}`;
   } else if (!zadania) {
     kryteria = `Plik ${ZADANIA} jeszcze nie istnieje: oceniasz według zasad ogólnych.`;
@@ -232,7 +249,7 @@ export function zbudujPolecenie({ rodzaj, zmiana, zadanie, zadania, galaz = '', 
     kryteria = `PR naprawy czerwonego środowiska prób (plik ${PLIK_STOP} na main): gałąź nie wskazuje zadania z ${ZADANIA}, oceniasz według zasad ogólnych.
 Zmiana ma naprawiać przyczynę czerwonego zestawu testów; nowa funkcja albo zmiana spoza naprawy to uwaga blokująca.`;
   } else if (zadania.wymagajZadania && !BEZ_ZADANIA.some((prefiks) => galaz.startsWith(prefiks))) {
-    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. ustawienia/b3-temat.` };
+    return { blad: `Gałąź nie wskazuje zadania z ${ZADANIA}. Nazwij gałąź <prefiks>/<id>-<temat>, np. budowa/Z-001-temat.` };
   } else {
     kryteria = `Gałąź nie wskazuje zadania z ${ZADANIA}: oceniasz według zasad ogólnych.`;
   }
@@ -382,7 +399,7 @@ async function przygotuj(rodzaj) {
   if (zmiana.blad) return zakoncz(false, zmiana.blad);
   // Checkout to gałąź bazowa z commitu zdarzenia (pull_request_target), ta sama, z której jest plik zadań.
   const stopNaBazie = existsSync(`${KATALOG_REPO}/${PLIK_STOP}`);
-  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref, stopNaBazie });
+  const polecenie = zbudujPolecenie({ rodzaj, zmiana: zmiana.tekst, zadanie, zadania, galaz: pr.head.ref, stopNaBazie, pliki, zTegoRepo: !zFroka(zdarzenie) });
   if (polecenie.blad) return zakoncz(false, polecenie.blad);
   if (Buffer.byteLength(JSON.stringify(polecenie.tekst)) > LIMIT_POLECENIA) return zakoncz(false, 'Polecenie dla recenzenta za duże. Podziel PR na mniejsze.');
   wyjscie('polecenie', polecenie.tekst);
