@@ -40,6 +40,10 @@ test.describe('Faktura — krytyczna ścieżka (szkic → PDF)', () => {
     await page.locator('input[name="lines.0.name"]').fill('Usługa testowa E2E');
     await page.locator('input[name="lines.0.unitPriceNet"]').fill('100');
 
+    // Domyślna płatność to przelew, a przy przelewie formularz wymaga rachunku
+    // (`lib/schemas/invoice-form.ts`). Zmyślony numer z poprawną sumą IBAN.
+    await page.locator('#bank-account').fill('54 1111 1111 0000 0000 0000 0001');
+
     // ── Zapis szkicu → redirect na szczegół ──
     await page.getByRole('button', { name: 'Zapisz szkic' }).click();
     await page.waitForURL(/\/invoices\/[0-9a-f-]{36}$/);
