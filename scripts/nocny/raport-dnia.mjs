@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Raport dnia o 7:00 na Telegram (docs/runbooks/raport-dnia.md, zadanie D4 z docs/budowa/etap-0.md).
 //
-// Co weszło do main w 24 h, co stoi i dlaczego, stan środowiska prób, nowe
+// Co weszło do main w 24 h, co stoi i dlaczego, nocny pełny zestaw E2E i STOP, nowe
 // błędy z Sentry, zużycie limitu, karty, pytania do właściciela. Krótko,
 // prostym językiem, zwykły tekst. Awaria jednego źródła daje w jego sekcji
 // „brak danych: <powód>”, reszta raportu idzie dalej. Wysyła przez
@@ -120,11 +120,34 @@ export function sekcjaStoi(oceny, wszystkich = oceny.length) {
   return linie.join('\n');
 }
 
-// Rozszerzenie po C1: kolejne źródła stanu (serwer prób, testy dymne) dopisuje się tutaj.
 export function sekcjaSrodowisko(stop) {
-  if (stop == null) return 'Środowisko prób: brak środowiska prób (C1 czeka na serwer)';
+  if (stop == null) return 'STOP na main: nie';
   const pierwsza = String(stop).split('\n').map((l) => l.trim()).find(Boolean) ?? 'bez opisu';
-  return `Środowisko prób: STOP, ${skroc(pierwsza, 120)}`;
+  return `STOP na main: tak, ${skroc(pierwsza, 120)}`;
+}
+
+/**
+ * Nocny pełny zestaw E2E (C1): ostatni przebieg z 24 h, liczby z adnotacji joba testów
+ * (bez niej tylko wynik joba), błąd joba „Zapis STOP” i otwarty PR z gałęzi stop/*.
+ * @param {{ przebieg: { status: string, html_url: string } | null,
+ *   wynik?: { status: string, failed: number, total: number } | null,
+ *   zestaw?: string | null, zapisStop?: string | null, prStop: number[] }} dane
+ */
+export function sekcjaNoc({ przebieg, wynik = null, zestaw = null, zapisStop = null, prStop }) {
+  const naglowek = 'Nocny pełny zestaw E2E';
+  if (!przebieg) return `${naglowek}: brak przebiegu w 24 h`;
+  const link = skroc(przebieg.html_url, 120);
+  let stan;
+  if (przebieg.status !== 'completed') stan = 'w toku';
+  else if (wynik) {
+    const zielony = wynik.status === 'zielony';
+    const liczby = zielony ? `${wynik.total} testów` : wynik.total > 0 ? `${wynik.failed} z ${wynik.total} testów` : 'testy nie ruszyły';
+    stan = `${zielony ? 'zielony' : 'czerwony'}, ${liczby}`;
+  } else stan = zestaw === 'success' ? 'zielony' : 'czerwony';
+  const linie = [`${naglowek}: ${stan}, ${link}`];
+  if (zapisStop === 'failure') linie.push('Zapis STOP: błąd, PR z plikiem STOP nie powstał (szczegóły w przebiegu)');
+  if (prStop.length > 0) linie.push(`PR zapisu STOP czeka: ${lista(prStop.map((n) => `#${n}`), 5)}`);
+  return linie.join('\n');
 }
 
 export function sekcjaSentry(problemy) {
@@ -166,7 +189,8 @@ export function zbudujRaport({ teraz, wyniki }) {
     sekcja('weszlo', 'Co weszło (24 h)', sekcjaWeszlo),
     sekcja('stoi', 'Co stoi', ({ oceny: o, wszystkich }) => sekcjaStoi(o, wszystkich)),
     [
-      sekcja('srodowisko', 'Środowisko prób', sekcjaSrodowisko),
+      sekcja('noc', 'Nocny pełny zestaw E2E', sekcjaNoc),
+      sekcja('srodowisko', 'STOP na main', sekcjaSrodowisko),
       sekcja('sentry', 'Nowe błędy z Sentry', sekcjaSentry),
       sekcja('limit', 'Zużycie limitu', sekcjaLimit),
       sekcja('karty', 'Karty', sekcjaKarty),
@@ -210,6 +234,38 @@ async function srodowisko({ api, repo }) {
   return plik ? Buffer.from(plik.content ?? '', 'base64').toString('utf8') : null;
 }
 
+const JOB_TESTOW = 'E2E: pełny zestaw (noc)';
+
+async function noc({ api, repo, teraz }) {
+  const od = teraz.getTime() - 24 * 3600 * 1000;
+  const { workflow_runs: przebiegi = [] } = await api(`repos/${repo}/actions/workflows/e2e-noc.yml/runs?branch=main&per_page=30`);
+  const przebieg = przebiegi
+    .filter((p) => ['schedule', 'workflow_dispatch'].includes(p.event) && Date.parse(p.created_at) >= od && Date.parse(p.created_at) < teraz.getTime())
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+  let wynik = null;
+  let zestaw = null;
+  let zapisStop = null;
+  if (przebieg?.status === 'completed') {
+    const { jobs = [] } = await api(`repos/${repo}/actions/runs/${przebieg.id}/jobs?per_page=20`);
+    const testy = jobs.find((j) => j.name === JOB_TESTOW);
+    zestaw = testy?.conclusion ?? null;
+    zapisStop = jobs.find((j) => j.name === 'Zapis STOP')?.conclusion ?? null;
+    if (testy) {
+      const adnotacja = (await api(`repos/${repo}/check-runs/${testy.id}/annotations?per_page=50`)).find((a) => a.title === 'e2e-noc-wynik');
+      try {
+        const dane = adnotacja ? JSON.parse(adnotacja.message) : null;
+        if (dane && ['zielony', 'czerwony'].includes(dane.status)) wynik = { status: dane.status, failed: Number(dane.failed) || 0, total: Number(dane.total) || 0 };
+      } catch {
+        wynik = null;
+      }
+    }
+  }
+  const prStop = (await wszystkieStrony(api, `repos/${repo}/pulls?state=open&base=main`))
+    .filter((pr) => String(pr.head?.ref ?? '').startsWith('stop/') && pr.head?.repo?.full_name === repo)
+    .map((pr) => pr.number);
+  return { przebieg: przebieg ? { status: przebieg.status, html_url: przebieg.html_url } : null, wynik, zestaw, zapisStop, prStop };
+}
+
 /** Problemy Sentry widziane pierwszy raz w ostatnich 24 h (API tylko do odczytu). Bez konfiguracji: null. */
 async function sentry({ env, fetch }) {
   const { SENTRY_AUTH_TOKEN: token, SENTRY_ORG: org, SENTRY_PROJECT: projekt } = env;
@@ -235,7 +291,7 @@ async function pytania({ api, repo }) {
   return api(`repos/${repo}/issues?state=open&labels=question&per_page=20`);
 }
 
-const ZRODLA = { weszlo, stoi, srodowisko, sentry, limit, karty, pytania };
+const ZRODLA = { weszlo, stoi, noc, srodowisko, sentry, limit, karty, pytania };
 
 /**
  * Każde źródło osobno; błąd jednego daje { ok: false, powod } tylko w jego sekcji.

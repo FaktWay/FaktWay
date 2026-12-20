@@ -18,6 +18,7 @@ import {
   SCHEMAT_WERDYKTU,
   sprawdzZadania,
   zadanieDlaGalezi,
+  zapisStop,
   zbudujPolecenie,
   zFroka,
   widoczne,
@@ -161,6 +162,25 @@ test('naprawa czerwonego środowiska prób (STOP) idzie bez zadania, inne gałę
   const bezWymogu = polecenie('naprawa/x', true, ZADANIA);
   assert.equal(bezWymogu.blad, null);
   assert.match(bezWymogu.tekst, /naprawy czerwonego środowiska prób/);
+});
+
+test('PR zapisu STOP z czerwonej nocy (stop/*, tylko nowy plik STOP) idzie bez zadania, inne zmiany nie', () => {
+  const wymagaj = { ...ZADANIA, wymagajZadania: true };
+  const STOP_DODANY = [{ filename: 'STOP', status: 'added' }];
+  const polecenie = (galaz, pliki, zadania = wymagaj) =>
+    zbudujPolecenie({ rodzaj: 1, zmiana: 'diff', zadanie: zadanieDlaGalezi(galaz, zadania), zadania, galaz, pliki });
+
+  const zapis = polecenie('stop/e2e-noc-2026-12-21', STOP_DODANY);
+  assert.equal(zapis.blad, null, 'stop/* z samym nowym STOP: bez zadania');
+  assert.match(zapis.tekst, /PR zapisu STOP po czerwonym nocnym pełnym zestawie/);
+  assert.match(polecenie('stop/e2e-noc-2026-12-21', STOP_DODANY, null).tekst, /PR zapisu STOP/, 'także bez pliku zadań');
+  // Gałąź stop/* z inną zmianą, ze zmianą STOP albo inna gałąź z nowym STOP: jak każda gałąź.
+  assert.match(polecenie('stop/x', [...STOP_DODANY, { filename: 'lib/a.ts', status: 'modified' }]).blad ?? '', /nie wskazuje zadania/);
+  assert.match(polecenie('stop/x', [{ filename: 'STOP', status: 'modified' }]).blad ?? '', /nie wskazuje zadania/);
+  assert.match(polecenie('stop/x', [{ filename: 'docs/STOP', status: 'added' }]).blad ?? '', /nie wskazuje zadania/);
+  assert.match(polecenie('claude/x', STOP_DODANY).blad ?? '', /nie wskazuje zadania/);
+  for (const galaz of ['stop/', 'xstop/x', 'Stop/x']) assert.equal(zapisStop({ galaz, pliki: STOP_DODANY }), false, galaz);
+  assert.equal(zapisStop({ galaz: 'stop/x', pliki: STOP_DODANY }), true);
 });
 
 test('polecenie: kryteria zadania, zmiana w granicy, której PR nie zgadnie', () => {

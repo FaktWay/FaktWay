@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { podsumuj } from '../../scripts/ci/e2e-noc-wynik.mjs';
+import { adnotacja, podsumuj } from '../../scripts/ci/e2e-noc-wynik.mjs';
 
 /**
  * Etap 0, C1: pełny zestaw Playwright co noc w GitHub Actions, na świeżej
@@ -12,6 +12,9 @@ import { podsumuj } from '../../scripts/ci/e2e-noc-wynik.mjs';
  */
 const root = process.cwd();
 const workflow = readFileSync(join(root, '.github/workflows/e2e-noc.yml'), 'utf8').replace(/\r\n/g, '\n');
+// Job z testami (bez sekretów) i job zapisu STOP (C3) osobno.
+const jobPelny = workflow.slice(workflow.indexOf('\n  pelny:\n'), workflow.indexOf('\n  stop:\n'));
+const jobStop = workflow.slice(workflow.indexOf('\n  stop:\n'));
 const script = readFileSync(join(root, 'scripts/ci/e2e-dymny.sh'), 'utf8');
 const fixtures = readFileSync(join(root, 'e2e/fixtures.ts'), 'utf8');
 const authHelper = readFileSync(join(root, 'e2e/helpers/auth.ts'), 'utf8');
@@ -31,12 +34,15 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(workflow).toMatch(/^ {2}workflow_dispatch:\n/m);
     expect(workflow).toMatch(/^ {2}pull_request:\n {4}paths:\n/m);
     expect(workflow).toContain('- scripts/ci/e2e-dymny.sh');
+    expect(workflow).toContain('- scripts/ci/e2e-noc-stop.mjs');
     expect(workflow).toContain("- 'e2e/**'");
     expect(workflow).toContain('- playwright.config.ts');
   });
 
   it('bez sekretów i bez produkcji, tylko odczyt repozytorium', () => {
-    expect(workflow).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
+    expect(jobPelny.length).toBeGreaterThan(100);
+    expect(jobPelny).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
+    expect(workflow).not.toMatch(/faktway\.pl|faktflow\.pl|environment:/);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(workflow).not.toMatch(/^\s+[\w-]+: write\s*$/m);
     expect(script).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl/);
@@ -48,9 +54,27 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(workflow).toContain('run: scripts/ci/e2e-dymny.sh');
     expect(workflow).toContain('E2E_ZESTAW: pelny');
     expect(workflow).toContain('node scripts/ci/e2e-noc-wynik.mjs');
-    expect(workflow.match(/if: always\(\)/g)).toHaveLength(2);
+    expect(jobPelny.match(/if: always\(\)/g)).toHaveLength(2);
     expect(workflow).toContain('retention-days: 14');
-    expect(workflow).not.toContain('continue-on-error');
+    expect(jobPelny).not.toContain('continue-on-error');
+  });
+
+  it('zapis STOP: osobny job po testach, sekret tylko w jednym kroku, nigdy na PR i tylko na main', () => {
+    expect(jobStop).toContain('needs: pelny');
+    expect(jobStop).toMatch(/\n {4}if: \$\{\{ !cancelled\(\) && \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) \}\}\n/);
+    // Jedyny sekret całego workflowu, w jednym kroku, który nie biegnie na PR.
+    expect(workflow.match(/secrets\.\w+/g)).toEqual(['secrets.AUTOMAT_SCALANIA_TOKEN']);
+    const krokZapisu = jobStop.slice(jobStop.lastIndexOf('- name:', jobStop.indexOf('secrets.')));
+    expect(krokZapisu).toMatch(/^- name: Zapis STOP \(noc\)\n {8}if: github\.event_name != 'pull_request'\n/);
+    expect(krokZapisu).toContain('run: node scripts/ci/e2e-noc-stop.mjs pobrane\n');
+    // Na PR tylko podgląd bez zapisu, z tokenem Actions do odczytu.
+    expect(jobStop).toMatch(/if: github\.event_name == 'pull_request'\n {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {10}WYNIK_TESTOW: \$\{\{ needs\.pelny\.result \}\}\n {8}run: node scripts\/ci\/e2e-noc-stop\.mjs pobrane --sucho\n/);
+    // Job z tokenem nie instaluje zależności ani nie uruchamia aplikacji.
+    expect(jobStop).not.toMatch(/pnpm|e2e-dymny|cache:/);
+    expect(jobStop).toContain('persist-credentials: false');
+    // Brak artefaktu nie przerywa joba: skrypt liczy brak podsumowania jako czerwony.
+    expect(workflow.match(/continue-on-error: true/g)).toHaveLength(1);
+    expect(jobStop).toMatch(/uses: actions\/download-artifact@[0-9a-f]{40} # v4\.3\.0\n {8}continue-on-error: true\n/);
   });
 
   it('skrypt: pełny zestaw to cały chromium bez ponowień i bez filtra tagów, z wynikiem JSON', () => {
@@ -150,6 +174,12 @@ describe('e2e-noc-wynik: podsumowanie', () => {
       '[chromium] tests/01-auth.spec.ts › Logowanie › test 1',
       '[chromium] tests/01-auth.spec.ts › Logowanie › test 2',
     ]);
+  });
+
+  it('adnotacja dla raportu dnia: status i liczby w jednej linii, bez tytułów testów', () => {
+    const wynik = podsumuj(raport(['expected', 'unexpected']), 'failure');
+    expect(adnotacja(wynik)).toBe('::notice title=e2e-noc-wynik::{"status":"czerwony","failed":1,"total":2}');
+    expect(adnotacja({ status: 'zielony', failed: [], total: 5 })).toBe('::notice title=e2e-noc-wynik::{"status":"zielony","failed":0,"total":5}');
   });
 
   it('czerwony bez wyników, bez testów, z błędem poza testami albo przy nieudanym kroku', () => {

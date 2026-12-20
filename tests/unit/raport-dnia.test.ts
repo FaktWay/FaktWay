@@ -6,6 +6,7 @@ import {
   glowna,
   godzinaWarszawy,
   powodPostoju,
+  sekcjaNoc,
   sekcjaPytania,
   sekcjaSentry,
   sekcjaSrodowisko,
@@ -49,6 +50,7 @@ function atrapaApi(dane: {
   stop?: string | null;
   pytania?: unknown[];
   padaja?: RegExp;
+  noc?: { przebiegi: unknown[]; joby?: Record<number, unknown[]>; adnotacje?: Record<number, unknown[]> };
 }) {
   return async (sciezka: string, opcje: { dopusc404?: boolean } = {}) => {
     if (dane.padaja?.test(sciezka)) throw new Error(`GitHub API ${sciezka.split('?')[0]}: HTTP 502 token ${GH_TOKEN}`);
@@ -76,6 +78,11 @@ function atrapaApi(dane: {
       return { content: Buffer.from(dane.stop).toString('base64'), encoding: 'base64' };
     }
     if (sciezka.includes('/issues?')) return dane.pytania ?? [];
+    if (dane.noc && sciezka.startsWith(`repos/${REPO}/actions/workflows/e2e-noc.yml/runs?`)) return { workflow_runs: dane.noc.przebiegi };
+    const run = /actions\/runs\/(\d+)\/jobs/.exec(sciezka);
+    if (dane.noc && run) return { jobs: dane.noc.joby?.[Number(run[1])] ?? [] };
+    const adn = /check-runs\/(\d+)\/annotations/.exec(sciezka);
+    if (dane.noc && adn) return dane.noc.adnotacje?.[Number(adn[1])] ?? [];
     throw new Error(`nieznana ścieżka ${sciezka}`);
   };
 }
@@ -243,9 +250,24 @@ describe('sekcje', () => {
     expect(wieleCzerwonych).toContain('czerwone kontrole, inne: #14, #15');
   });
 
-  it('środowisko prób: pierwsza linia pliku STOP albo brak serwera', () => {
-    expect(sekcjaSrodowisko(null)).toBe('Środowisko prób: brak środowiska prób (C1 czeka na serwer)');
-    expect(sekcjaSrodowisko('\nczerwone: testy dymne padły\nszczegóły')).toBe('Środowisko prób: STOP, czerwone: testy dymne padły');
+  it('STOP na main: nie albo pierwsza linia pliku', () => {
+    expect(sekcjaSrodowisko(null)).toBe('STOP na main: nie');
+    expect(sekcjaSrodowisko('\nczerwone: testy dymne padły\nszczegóły')).toBe('STOP na main: tak, czerwone: testy dymne padły');
+  });
+
+  it('nocny pełny zestaw: brak, w toku, zielony i czerwony z liczbami, bez liczb z wyniku joba, błąd zapisu STOP, PR stop', () => {
+    const url = 'https://github.com/FaktWay/FaktWay/actions/runs/42';
+    const gotowy = { status: 'completed', html_url: url };
+    expect(sekcjaNoc({ przebieg: null, prStop: [] })).toBe('Nocny pełny zestaw E2E: brak przebiegu w 24 h');
+    expect(sekcjaNoc({ przebieg: { status: 'in_progress', html_url: url }, prStop: [] })).toBe(`Nocny pełny zestaw E2E: w toku, ${url}`);
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: { status: 'zielony', failed: 0, total: 120 }, prStop: [] })).toBe(`Nocny pełny zestaw E2E: zielony, 120 testów, ${url}`);
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: { status: 'czerwony', failed: 3, total: 120 }, prStop: [] })).toBe(`Nocny pełny zestaw E2E: czerwony, 3 z 120 testów, ${url}`);
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: { status: 'czerwony', failed: 0, total: 0 }, prStop: [] })).toBe(`Nocny pełny zestaw E2E: czerwony, testy nie ruszyły, ${url}`);
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: null, zestaw: 'success', prStop: [] })).toBe(`Nocny pełny zestaw E2E: zielony, ${url}`);
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: null, zestaw: 'failure', prStop: [] })).toBe(`Nocny pełny zestaw E2E: czerwony, ${url}`);
+    const zBledem = sekcjaNoc({ przebieg: gotowy, wynik: { status: 'czerwony', failed: 1, total: 9 }, zapisStop: 'failure', prStop: [] });
+    expect(zBledem).toContain('\nZapis STOP: błąd, PR z plikiem STOP nie powstał (szczegóły w przebiegu)');
+    expect(sekcjaNoc({ przebieg: gotowy, wynik: { status: 'czerwony', failed: 1, total: 9 }, zapisStop: 'success', prStop: [801] })).toContain('\nPR zapisu STOP czeka: #801');
   });
 
   it('Sentry: bez konfiguracji brak dostępu, z danymi liczba i 3 tytuły', () => {
@@ -349,6 +371,25 @@ describe('raport w całości', () => {
       expect(tekst).not.toContain(token);
       expect(wypisane.join('\n')).not.toContain(token);
     }
+  });
+
+  it('nocny zestaw z API: ostatni przebieg z nocy albo ręczny w 24 h, liczby z adnotacji, PR stop/*', async () => {
+    const przebiegi = [
+      { id: 5, event: 'pull_request', status: 'completed', created_at: '2026-12-20T03:00:00Z', html_url: 'u5' },
+      { id: 4, event: 'schedule', status: 'completed', created_at: '2026-12-20T00:17:00Z', html_url: 'u4' },
+      { id: 3, event: 'schedule', status: 'completed', created_at: '2026-12-19T00:17:00Z', html_url: 'u3' },
+    ];
+    const joby = { 4: [{ id: 40, name: 'E2E: pełny zestaw (noc)', conclusion: 'failure' }, { id: 41, name: 'Zapis STOP', conclusion: 'success' }] };
+    const adnotacje = { 40: [{ title: 'inna', message: 'x' }, { title: 'e2e-noc-wynik', message: '{"status":"czerwony","failed":2,"total":118}' }] };
+    const otwarte = [otwartyPr(801, { head: { sha: 'sha801' } }), { ...otwartyPr(802), head: { sha: 'sha802', ref: 'stop/e2e-noc-2026-12-20', repo: { full_name: REPO } } },
+      { ...otwartyPr(803), head: { sha: 'sha803', ref: 'stop/z-forka', repo: { full_name: 'obcy/FaktWay' } } },
+    ];
+    const wyniki = await zbierz({ api: atrapaApi({ noc: { przebiegi, joby, adnotacje }, otwarte, stop: 'Pełny zestaw E2E w nocy czerwony' }), repo: REPO, env: {}, teraz: TERAZ });
+    const tekst = zbudujRaport({ teraz: TERAZ, wyniki });
+    expect(tekst).toContain('Nocny pełny zestaw E2E: czerwony, 2 z 118 testów, u4\nPR zapisu STOP czeka: #802\nSTOP na main: tak, Pełny zestaw E2E w nocy czerwony');
+
+    const stare = await zbierz({ api: atrapaApi({ noc: { przebiegi: przebiegi.slice(2) } }), repo: REPO, env: {}, teraz: TERAZ });
+    expect(zbudujRaport({ teraz: TERAZ, wyniki: stare })).toContain('Nocny pełny zestaw E2E: brak przebiegu w 24 h\nSTOP na main: nie');
   });
 
   it('co weszło: czyta kolejne strony, dopóki zamknięte PR są z ostatniej doby', async () => {

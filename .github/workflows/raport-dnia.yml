@@ -23,6 +23,8 @@ permissions:
   pull-requests: read
   issues: read
   checks: read
+  # Przebiegi i joby nocnego pełnego zestawu E2E (sekcja „Nocny pełny zestaw E2E”).
+  actions: read
 
 concurrency:
   group: raport-dnia-${{ github.event_name }}-${{ github.head_ref || github.run_id }}
