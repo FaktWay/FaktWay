@@ -1,0 +1,67 @@
+name: Raport dnia
+
+# Raport dnia o 7:00 w Warszawie na Telegram (zadanie D4, docs/runbooks/raport-dnia.md).
+# Cron GitHuba liczy w UTC, a Polska zmienia czas: dwa crony (05:07 UTC to 7:07
+# latem, 06:07 UTC to 7:07 zimą; minuta 7, bo w pełnej godzinie GitHub najczęściej
+# opóźnia albo gubi przebiegi z harmonogramu), a skrypt wysyła tylko wtedy, gdy w Warszawie
+# jest godzina 7. Ręczne uruchomienie (Run workflow) wysyła o każdej porze.
+# Bez sekretów NOCNY_TELEGRAM_TOKEN i TELEGRAM_CHAT_IDS raport ląduje tylko
+# w dzienniku przebiegu (ostrzeżenie, przebieg zielony). W PR, który zmienia
+# ten plik albo skrypt, przebieg robi sam podgląd, bez wysyłki i bez sekretów.
+on:
+  schedule:
+    - cron: '7 5 * * *'
+    - cron: '7 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/raport-dnia.yml
+      - scripts/nocny/raport-dnia.mjs
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+
+concurrency:
+  group: raport-dnia-${{ github.event_name }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  raport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      # PR: kod skryptu pochodzi z PR, więc krok nie dostaje żadnego sekretu, tylko token do odczytu GitHuba.
+      - name: Podgląd (PR, bez sekretów)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/nocny/raport-dnia.mjs --podglad
+      - name: Raport
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOCNY_TELEGRAM_TOKEN: ${{ secrets.NOCNY_TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_URL: ${{ vars.SENTRY_URL }}
+          RAPORT_LIMIT: ${{ vars.RAPORT_LIMIT }}
+          # Godzinę bramki liczy z harmonogramu, nie z chwili startu (opóźniony cron nie wyśle drugi raz).
+          ZAPLANOWANY_CRON: ${{ github.event.schedule }}
+          TRYB: ${{ github.event_name }}
+        run: |
+          if [ "$TRYB" = workflow_dispatch ]; then
+            node scripts/nocny/raport-dnia.mjs --zawsze
+          else
+            node scripts/nocny/raport-dnia.mjs
+          fi
