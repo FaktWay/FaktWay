@@ -57,6 +57,11 @@ test('PR z forka nie dostaje recenzji ani sekretu', () => {
   assert.equal(zFroka({ repository: { full_name: 'FaktWay/FaktWay' } }), true, 'bez danych PR');
 });
 
+test('recenzja ocenia tylko PR do gałęzi domyślnej (bez zielonego wyniku ze stosu)', () => {
+  const zrodlo = readFileSync(new URL('./recenzja-ai.mjs', import.meta.url), 'utf8');
+  assert.match(zrodlo, /if \(glowa\.base\.ref !== zdarzenie\.repository\.default_branch\) \{\n\s+return zakoncz\(false,/);
+});
+
 test('workflow: sekret tylko w kroku akcji, po bramce forka, akcja przypięta jak w agent.yml', () => {
   assert.match(WORKFLOW, /^on:\n {2}pull_request_target:\n/m);
   assert.doesNotMatch(WORKFLOW, /^ {2}(pull_request|workflow_run|issue_comment):/m, 'tylko zdarzenia z polityki Actions');
@@ -89,10 +94,12 @@ test('workflow: sekret tylko w kroku akcji, po bramce forka, akcja przypięta ja
 
 test('zmiana bazy PR ponawia recenzję, bez kodu z PR i bez sekretu', () => {
   assert.match(NOWA_BAZA, /^on:\n {2}pull_request_target:\n {4}types: \[edited\]\n/m);
-  assert.match(NOWA_BAZA, /if: github\.event\.changes\.base\n/);
+  assert.match(NOWA_BAZA, /if: github\.event\.changes\.base && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\n/);
+  assert.match(NOWA_BAZA, /--commit "\$GLOWA" --branch "\$GALAZ"/);
   assert.match(NOWA_BAZA, /gh run rerun "\$id"/);
   assert.match(NOWA_BAZA, /--workflow recenzja-ai\.yml/);
-  assert.doesNotMatch(NOWA_BAZA, /secrets\.|actions\/checkout|\$\{\{[^}]*(title|body|head\.ref)/);
+  assert.doesNotMatch(NOWA_BAZA, /secrets\.|actions\/checkout|\$\{\{[^}]*(title|body)/);
+  assert.doesNotMatch(NOWA_BAZA.slice(NOWA_BAZA.indexOf('run: |')), /\$\{\{/, 'dane PR tylko przez env');
   // W recenzja-ai.yml nie ma `edited`: pominięte zadanie przykryłoby czerwony wynik.
   assert.doesNotMatch(WORKFLOW, /edited/);
 });
@@ -146,7 +153,7 @@ test('polecenie: kryteria zadania, zmiana w granicy, której PR nie zgadnie', ()
 test('zmiana: lockfile pominięty, plik bez fragmentu i za duża zmiana zatrzymują', () => {
   const ok = zlozZmiane([
     { filename: 'lib/a.ts', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' },
-    { filename: 'pnpm-lock.yaml', status: 'modified', patch: `${' x\n'.repeat(200_000)}+    resolution: {integrity: sha512-zly}\n+    resolution: {tarball: https://zly.example/a.tgz}\n+  hono@<4.13.5: ^9.9.9\n` },
+    { filename: 'pnpm-lock.yaml', status: 'modified', patch: `${' x\n'.repeat(200_000)}+    resolution: {integrity: sha512-zly}\n+  hono@<4.13.5: ^9.9.9\n${'+  a@1: 1\n'.repeat(400)}+    resolution: {tarball: https://zly.example/a.tgz}\n` },
     { filename: 'mobile/pnpm-lock.yaml', status: 'modified' },
     { filename: 'public/logo.png', status: 'added' },
     { filename: 'lib/stary.ts', status: 'removed' },
@@ -158,9 +165,10 @@ test('zmiana: lockfile pominięty, plik bez fragmentu i za duża zmiana zatrzymu
   assert.match(ok.tekst, /\+ {4}resolution: \{tarball: https:\/\/zly\.example\/a\.tgz\}/, 'zmieniony tarball widoczny');
   assert.match(ok.tekst, /\+ {2}hono@<4\.13\.5: \^9\.9\.9/, 'zmienione overrides widoczne');
   assert.doesNotMatch(ok.tekst, /sha512-zly/, 'same skróty integrity pominięte');
+  assert.match(ok.tekst, /i 101 linii więcej/, 'reszta obcięta, źródło za linią 300 i tak widoczne');
   assert.match(ok.tekst, /mobile\/pnpm-lock\.yaml: .*nie podał fragmentu/, 'blokada w podkatalogu nie zatrzymuje PR');
   assert.match(ok.tekst, /lib\/old\.ts → lib\/nowy\.ts/);
-  assert.ok(ok.tekst.length < 2000);
+  assert.ok(ok.tekst.length < 10_000, 'duży plik blokady nie rozdmuchuje polecenia');
   const niewidoczny = zlozZmiane([{ filename: 'lib/ksef/submit.ts', status: 'modified' }]);
   assert.match(niewidoczny.blad, /lib\/ksef\/submit\.ts/);
   const przeniesionyZeZmiana = zlozZmiane([{ filename: 'lib/b.ts', previous_filename: 'lib/a.ts', status: 'renamed', changes: 40 }]);

@@ -36,6 +36,8 @@ export const LIMIT_POLECENIA = 120_000;
 const ZADANIA = 'docs/budowa/zadania.json';
 const BLOKADA = /(^|\/)pnpm-lock\.yaml$/;
 // Z pliku blokady: zmienione linie bez samych skrótów integrity (nazwy, wersje, overrides, tarball).
+// Źródła pakietów (tarball, git, adresy) zawsze w całości; reszta najwyżej 300 linii.
+const ZRODLO_BLOKADY = /\b(tarball|repo|commit):|git\+|https?:\/\//;
 const LINIA_BLOKADY = (l) => /^[+-](?![+-])/.test(l) && !/^[+-]\s*resolution: \{integrity: [^,}]+\}$/.test(l);
 const BINARNE = /\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|otf)$/i;
 
@@ -148,7 +150,9 @@ export function zlozZmiane(pliki) {
     if (BLOKADA.test(p.filename)) {
       const linie = typeof p.patch === 'string' ? p.patch.split('\n').filter(LINIA_BLOKADY) : [];
       czesci.push(`${p.filename}: plik generowany przez pnpm; niżej zmienione linie bez skrótów integrity${typeof p.patch === 'string' ? '' : ' (GitHub nie podał fragmentu)'}`);
-      czesci.push(...linie.slice(0, 300), ...(linie.length > 300 ? [`(… i ${linie.length - 300} linii więcej)`] : []));
+      const zrodla = linie.filter((l) => ZRODLO_BLOKADY.test(l));
+      const reszta = linie.filter((l) => !ZRODLO_BLOKADY.test(l));
+      czesci.push(...zrodla, ...reszta.slice(0, 300), ...(reszta.length > 300 ? [`(… i ${reszta.length - 300} linii więcej)`] : []));
     } else if (typeof p.patch === 'string') {
       czesci.push(`--- a/${stara}\n+++ b/${p.filename}\n${p.patch}`);
     } else if (p.status === 'removed' || BINARNE.test(p.filename) || (p.status === 'renamed' && !(p.changes > 0))) {
@@ -314,6 +318,10 @@ async function przygotuj(rodzaj) {
   const glowa = await api(`/repos/${zdarzenie.repository.full_name}/pulls/${pr.number}`);
   if (glowa.head.sha !== pr.head.sha) {
     return zakoncz(false, `PR ma nowszy commit (${glowa.head.sha.slice(0, 7)}) niż ten przebieg (${pr.head.sha.slice(0, 7)}); oceni go przebieg nowszego pushu.`);
+  }
+  // Tylko PR do main: zielona recenzja diffu względem innej bazy (stos) nie może zostać po zmianie bazy.
+  if (glowa.base.ref !== zdarzenie.repository.default_branch) {
+    return zakoncz(false, `Recenzja AI ocenia tylko PR do ${zdarzenie.repository.default_branch}; ten ma bazę ${widoczne(glowa.base.ref)}. Po zmianie bazy przebieg ponowi się sam (albo nowy push).`);
   }
   const pliki = await plikiPr(zdarzenie.repository.full_name, pr.number);
   if (rodzaj === 2) {
