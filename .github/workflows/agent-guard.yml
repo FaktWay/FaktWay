@@ -1,9 +1,9 @@
 name: Agent guard
 
 # Krok 7 planu automatyzacji (docs/runbooks/agent-kodu.md). Od etapu 0 (B1,
-# docs/budowa/etap-0.md) każdy PR jest PR agenta, z każdej gałęzi: zmiana
-# obszaru z .github/CODEOWNERS albo kod bez testu wymaga zgody (etykiety).
-# Zgoda wygasa przy każdym nowym pushu.
+# docs/budowa/etap-0.md) każdy PR jest PR agenta, z każdej gałęzi: kod bez
+# testu zatrzymuje PR. Od B2 obszar z .github/CODEOWNERS ocenia wymagana
+# kontrola „Recenzja AI 2”, a etykiety zgody niczego nie zmieniają.
 #
 # pull_request_target: workflow i skrypt pochodzą z gałęzi bazowej, więc PR
 # nie może osłabić własnej kontroli. Kod z PR NIE jest tu pobierany ani

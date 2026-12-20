@@ -244,6 +244,7 @@ test('B2: Recenzja 2 obejmuje każdą ścieżkę z CODEOWNERS (zastępuje zgoda:
   assert.equal(dotyczyRecenzji2(pliki('docs/budowa/etap-0.md', 'components/ui/button.tsx'), mapa, wrazliwe).dotyczy, false);
   const przeniesienie = [{ filename: 'lib/inne/x.ts', previous_filename: 'lib/auth/x.ts', status: 'renamed' }];
   assert.equal(dotyczyRecenzji2(przeniesienie, mapa, wrazliwe).dotyczy, true, 'przeniesienie z obszaru wrażliwego');
+  assert.throws(() => obszarWrazliwy('/nie-ma-takiego-katalogu'), /ENOENT/, 'bez CODEOWNERS na bazie: błąd, nie pusta lista');
 });
 
 test('werdykt: tylko poprawny „przechodzi” bez uwag blokujących daje sukces', () => {

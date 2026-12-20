@@ -174,11 +174,9 @@ async function guard() {
     { token, allow404: true },
   );
   const rules = owners ? parseCodeowners(Buffer.from(owners.content, 'base64').toString('utf8')) : [];
-  const events = await paginate(`${base}/issues/${pr.number}/events`, token);
-
-  const result = evaluate({ files, labels, events, rules });
+  const result = evaluate({ files, rules });
   const summary = result.ok
-    ? `Zgody kompletne. Obszary wrażliwe: ${result.sensitive.length}, testy: ${result.tests.length}.`
+    ? `Bramka przechodzi. Obszary wrażliwe (ocenia je „Recenzja AI 2”): ${result.sensitive.length}, testy: ${result.tests.length}.`
     : `PR ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
