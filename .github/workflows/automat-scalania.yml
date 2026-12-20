@@ -8,7 +8,7 @@ name: Automat scalania
 # polityki Actions repo (lista: docs/budowa/etap-0.md, raport grupy A).
 # Kod z PR nie jest
 # pobierany ani uruchamiany. Odczyt idzie tokenem Actions, a wpis do kolejki
-# i etykieta wąskim tokenem właściciela z sekretu AUTOMAT_SCALANIA_TOKEN
+# i etykieta fine-grained PAT właściciela z sekretu AUTOMAT_SCALANIA_TOKEN
 # (wpis tokenem Actions nie uruchamia kontroli grupy). Bez sekretu automat
 # tylko wypisuje, co by zrobił.
 on:

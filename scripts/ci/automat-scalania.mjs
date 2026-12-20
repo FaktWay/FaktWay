@@ -18,15 +18,29 @@
 // kontrola wymagana z rulesetu `main` i z ZAWSZE_WYMAGANE obecna i `success`; statusy commitów
 // (stare API) bez `failure`, `error` i `pending`.
 //
-// Tożsamość: wpis do kolejki i etykieta idą z wąskiego tokenu właściciela
-// (sekret AUTOMAT_SCALANIA_TOKEN: fine-grained PAT tylko na to repo albo token
-// aplikacji GitHub). Wpis zrobiony `GITHUB_TOKEN` nie uruchamia kontroli grupy
-// (docs/runbooks/scalanie-pr.md, „Dlaczego PR nie wchodził do kolejki”). Bez
-// sekretu automat tylko wypisuje, co by zrobił.
+// Pochodzenie: workflow dodany w PR (zdarzenie pull_request, kod z PR) może
+// wystawić kontrolę o nazwie bramki. Dlatego bramki z CHRONIONE liczą się tylko
+// z `pull_request_target` i swojego pliku workflowu z main, a ta sama nazwa
+// z dwóch różnych workflowów zatrzymuje PR. PR, który zmienia maszynerię filtra
+// (MASZYNERIA ze straży: workflowy, skrypty CI, hooki), automat pomija: scala go
+// agent drogą z AGENTS.md po zgodzie właściciela. Pomija też PR z prośbą
+// o zmiany (CHANGES_REQUESTED).
+//
+// Tożsamość: wpis do kolejki i etykieta idą z fine-grained PAT właściciela tylko
+// na to repo (sekret AUTOMAT_SCALANIA_TOKEN). Nie token aplikacji: wygasa po
+// godzinie, a etykietę `scal` od `<app>[bot]` „Scalanie na etykietę” odrzuca
+// (nadawca spoza filtr/zgody.json) i wyjmuje PR z kolejki. Wpis zrobiony
+// `GITHUB_TOKEN` nie uruchamia kontroli grupy (docs/runbooks/scalanie-pr.md,
+// „Dlaczego PR nie wchodził do kolejki”). Bez sekretu automat tylko wypisuje,
+// co by zrobił. PR wyrzucony z kolejki bez nowego pushu zostaje z `scal`
+// i automat go pomija, dopóki ktoś nie zdejmie etykiety.
 //
 // Kod wyjścia: 0 dobrze (także „nic do zrobienia”), 1 błąd API.
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+import { pasujeDoWzorca } from '../filtr/mapa.mjs';
+import { MASZYNERIA } from '../filtr/straz.mjs';
 
 export const ETYKIETA_SCAL = 'scal';
 const BLOKUJACE_ETYKIETY = ['wstrzymaj', ETYKIETA_SCAL, 'nocny:stop'];
@@ -35,6 +49,15 @@ const ZIELONE = new Set(['success', 'skipped', 'neutral']);
 // Wymagane przez automat zawsze, także gdy ruleset ich nie wymaga: bez nich PR
 // sprzed B3 (np. z otwartą uwagą człowieka) miałby „komplet zielonych”.
 export const ZAWSZE_WYMAGANE = ['Recenzja AI 1', 'Recenzja AI 2'];
+/** Bramki z pull_request_target: nazwa kontroli → jedyny plik workflowu, z którego się liczy. */
+export const CHRONIONE = {
+  'Agent guard': '.github/workflows/agent-guard.yml',
+  'Filtr: straż': '.github/workflows/filtr-straz.yml',
+  'Recenzja AI 1': '.github/workflows/recenzja-ai.yml',
+  'Recenzja AI 2': '.github/workflows/recenzja-ai.yml',
+  'Skaner strategii': '.github/workflows/skaner-strategii.yml',
+  'Integralność testów': '.github/workflows/integralnosc-testow.yml',
+};
 export const widoczne = (tekst) => String(tekst).replace(/[\u0000-\u001f\u007f]/g, '?');
 
 /** Ostatni przebieg każdej kontroli po nazwie (najnowszy start, potem najwyższe id). */
@@ -48,11 +71,33 @@ export function ostatniePrzebiegi(przebiegi) {
   return wynik;
 }
 
-/** Powód, dla którego kontrole nie są kompletnie zielone, albo null. */
-export function powodKontroli(przebiegi, statusy, wymagane) {
+/** Źródło przebiegu: „zdarzenie:plik” workflowu z /actions/runs albo „app:slug” spoza Actions. */
+function zrodlo(p, poSuite) {
+  const run = poSuite.get(p.check_suite?.id);
+  if (run) return `${run.event}:${run.path}`;
+  return p.app?.slug && p.app.slug !== 'github-actions' ? `app:${p.app.slug}` : 'nieznane';
+}
+
+/**
+ * Powód, dla którego kontrole nie są kompletnie zielone, albo null.
+ * `runy`: przebiegi workflowów dla SHA głowy ({ check_suite_id, event, path }).
+ */
+export function powodKontroli(przebiegi, statusy, wymagane, runy = []) {
+  const poSuite = new Map(runy.map((r) => [r.check_suite_id, r]));
+  const zrodlaNazwy = new Map();
+  for (const p of przebiegi) {
+    if (!zrodlaNazwy.has(p.name)) zrodlaNazwy.set(p.name, new Set());
+    zrodlaNazwy.get(p.name).add(zrodlo(p, poSuite));
+  }
+  for (const [nazwa, zrodla] of zrodlaNazwy) {
+    const oczekiwane = CHRONIONE[nazwa] && `pull_request_target:${CHRONIONE[nazwa]}`;
+    if (oczekiwane && [...zrodla].some((z) => z !== oczekiwane)) return `kontrola ${nazwa} spoza ${CHRONIONE[nazwa]} (pull_request_target)`;
+    if (zrodla.size > 1) return `kontrola ${nazwa} z dwóch workflowów`;
+  }
+  const wToku = przebiegi.find((p) => p.status !== 'completed');
+  if (wToku) return `kontrola w toku: ${wToku.name}`;
   const ostatnie = ostatniePrzebiegi(przebiegi);
   for (const [nazwa, p] of ostatnie) {
-    if (p.status !== 'completed') return `kontrola w toku: ${nazwa}`;
     if (!ZIELONE.has(p.conclusion)) return `kontrola nie jest zielona: ${nazwa} (${p.conclusion})`;
   }
   for (const nazwa of wymagane) {
@@ -82,13 +127,26 @@ export function powodPR(pr, repo) {
   return null;
 }
 
+/** Powód z listy plików i recenzji PR (maszyneria, prośba o zmiany) albo null. */
+export function powodZmian(pliki, recenzje) {
+  const maszyneria = pliki.find((p) => [p.filename, p.previous_filename].some((n) => n && MASZYNERIA.some((w) => pasujeDoWzorca(w, n))));
+  if (maszyneria) return `maszyneria filtra (${maszyneria.filename}): scala agent drogą z AGENTS.md`;
+  const ostatnia = new Map();
+  for (const r of recenzje) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) ostatnia.set(r.user?.login, r.state);
+  if ([...ostatnia.values()].includes('CHANGES_REQUESTED')) return 'prośba o zmiany w recenzji';
+  return null;
+}
+
 /**
  * Decyzja dla jednego PR: { numer, sha, scal: boolean, powod }.
  * `kontrole`: { przebiegi, statusy } dla SHA głowy; `wymagane`: nazwy kontroli z rulesetu.
  */
 export function decyzja(pr, repo, kontrole, wymagane) {
   const komplet = [...new Set([...wymagane, ...ZAWSZE_WYMAGANE])];
-  const powod = powodPR(pr, repo) ?? powodKontroli(kontrole.przebiegi, kontrole.statusy, komplet);
+  const powod =
+    powodPR(pr, repo) ??
+    powodZmian(kontrole.pliki ?? [], kontrole.recenzje ?? []) ??
+    powodKontroli(kontrole.przebiegi, kontrole.statusy, komplet, kontrole.runy ?? []);
   return { numer: pr.number, sha: pr.head?.sha, scal: powod === null, powod: powod ?? 'komplet zielonych kontroli' };
 }
 
@@ -124,17 +182,41 @@ async function wymaganeKontrole(repo, token) {
   return reguly.filter((r) => r.type === 'required_status_checks').flatMap((r) => r.parameters.required_status_checks.map((c) => c.context));
 }
 
-async function wpiszDoKolejki(pr, token) {
+async function graphql(token, query, variables) {
   const res = await fetch('https://api.github.com/graphql', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query: 'mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { state } } }',
-      variables: { id: pr.node_id, sha: pr.head.sha },
-    }),
+    body: JSON.stringify({ query, variables }),
   });
   const dane = await res.json().catch(() => ({}));
-  if (!res.ok || dane.errors) throw new Error(`wpis do kolejki PR #${pr.number} odrzucony: ${(dane.errors ?? []).map((e) => e.message).join('; ') || res.status}`);
+  if (!res.ok || dane.errors) throw new Error(`GraphQL: ${(dane.errors ?? []).map((e) => e.message).join('; ') || res.status}`);
+  return dane.data;
+}
+
+async function wKolejce(pr, token) {
+  const dane = await graphql(token, 'query($id: ID!) { node(id: $id) { ... on PullRequest { mergeQueueEntry { id } } } }', { id: pr.node_id });
+  return Boolean(dane.node?.mergeQueueEntry);
+}
+
+async function wpiszDoKolejki(pr, token) {
+  await graphql(
+    token,
+    'mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { state } } }',
+    { id: pr.node_id, sha: pr.head.sha },
+  );
+}
+
+async function ocenJeden(numer, repo, czytaj, wymagane) {
+  const pr = await gh(`/repos/${repo}/pulls/${numer}`, czytaj);
+  const sha = pr.head.sha;
+  const [przebiegi, statusy, runy, pliki, recenzje] = await Promise.all([
+    strony(`/repos/${repo}/commits/${sha}/check-runs`, czytaj, 'check_runs'),
+    gh(`/repos/${repo}/commits/${sha}/status`, czytaj).then((s) => s.statuses ?? []),
+    strony(`/repos/${repo}/actions/runs?head_sha=${sha}`, czytaj, 'workflow_runs'),
+    strony(`/repos/${repo}/pulls/${numer}/files`, czytaj),
+    strony(`/repos/${repo}/pulls/${numer}/reviews`, czytaj),
+  ]);
+  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje }, wymagane) };
 }
 
 async function main() {
@@ -145,32 +227,27 @@ async function main() {
   const otwarte = await strony(`/repos/${repo}/pulls?state=open&base=main`, czytaj);
   const linie = [];
   for (const krotki of otwarte) {
-    // mergeable_state jest tylko w pojedynczym PR.
-    const pr = await gh(`/repos/${repo}/pulls/${krotki.number}`, czytaj);
-    const wstepny = powodPR(pr, repo);
+    // Wstępnie na liście (bez mergeable_state); pełny odczyt tylko dla kandydatów.
+    const wstepny = powodPR(krotki, repo);
     if (wstepny) {
-      linie.push(`#${pr.number}: pomijam (${wstepny})`);
-      continue;
-    }
-    const [przebiegi, statusy] = await Promise.all([
-      strony(`/repos/${repo}/commits/${pr.head.sha}/check-runs`, czytaj, 'check_runs'),
-      gh(`/repos/${repo}/commits/${pr.head.sha}/status`, czytaj).then((s) => s.statuses ?? []),
-    ]);
-    const d = decyzja(pr, repo, { przebiegi, statusy }, wymagane);
-    if (!d.scal) {
-      linie.push(`#${pr.number}: czeka (${d.powod})`);
-      continue;
-    }
-    if (!pisz) {
-      linie.push(`#${pr.number}: GOTOWY, ale brak sekretu AUTOMAT_SCALANIA_TOKEN: nic nie robię`);
+      linie.push(`#${krotki.number}: pomijam (${wstepny})`);
       continue;
     }
     try {
-      await wpiszDoKolejki(pr, pisz);
+      const { pr, d } = await ocenJeden(krotki.number, repo, czytaj, wymagane);
+      if (!d.scal) {
+        linie.push(`#${pr.number}: czeka (${d.powod})`);
+        continue;
+      }
+      if (!pisz) {
+        linie.push(`#${pr.number}: GOTOWY, ale brak sekretu AUTOMAT_SCALANIA_TOKEN: nic nie robię`);
+        continue;
+      }
+      if (!(await wKolejce(pr, czytaj))) await wpiszDoKolejki(pr, pisz);
       await gh(`/repos/${repo}/issues/${pr.number}/labels`, pisz, { metoda: 'POST', cialo: { labels: [ETYKIETA_SCAL] } });
-      linie.push(`#${pr.number}: wpisany do kolejki, etykieta scal (${d.sha.slice(0, 7)})`);
+      linie.push(`#${pr.number}: w kolejce, etykieta scal (${d.sha.slice(0, 7)})`);
     } catch (blad) {
-      linie.push(`#${pr.number}: BŁĄD: ${blad.message}`);
+      linie.push(`#${krotki.number}: BŁĄD: ${blad.message}`);
       process.exitCode = 1;
     }
   }
