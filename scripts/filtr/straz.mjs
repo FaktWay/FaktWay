@@ -11,7 +11,8 @@
 //   2. plik z sygnałem poza mapą zatrzymuje PR;
 //   3. zmiany chronione wymagają etykiety: maszyneria filtra i osłabienie mapy
 //      (zgoda:zmiana-filtra), wiedza prawna (zgoda:wiedza-prawna i źródło
-//      w karcie), wyjątek (zgoda:wyjatek-filtra i powód w karcie);
+//      w karcie); nowy komentarz filtr-wyjatek i kod R1 bez testu zatrzymują
+//      PR bez wyjścia przez etykietę (punkt 4);
 //   4. etykieta liczy się tylko od osoby z filtr/zgody.json (z `main`) i tylko
 //      nadana po ostatnim pushu; każdy push zdejmuje etykiety zgody. Od B2
 //      etapu 0 (docs/budowa/etap-0.md): zgoda:zmiana-filtra tylko na gałęzi
