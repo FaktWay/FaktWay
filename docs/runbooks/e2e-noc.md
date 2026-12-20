@@ -33,9 +33,12 @@ logowaniu.
 Joby workera, które pytają VIES, białą listę MF i NBP, nie mają atrapy, więc
 mogą wysłać zmyślone NIP-y do tych publicznych usług (osobne ustalenie).
 
-Czego środowisko nie ma: magazynu plików (`R2_*`) i Redisa. Ścieżki, które
-zapisują XML, UPO albo pliki, mogą tu paść z braku magazynu, a testy wymagające
-Redisa same się pomijają.
+Redis jak na produkcji: `redis:7.2` z nakładką `hiett/serverless-redis-http`
+(kontenery Dockera na maszynie GitHuba, port tylko na 127.0.0.1). Bez niego
+reset hasła, kod 2FA i kreator KSeF odmawiają (`lib/cache/redis.ts`).
+
+Czego środowisko nie ma: magazynu plików (`R2_*`). Ścieżki, które zapisują
+XML, UPO albo pliki, mogą tu paść z braku magazynu.
 
 ## Gdzie wynik
 

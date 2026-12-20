@@ -89,6 +89,25 @@ if [ "${ZESTAW}" = "pelny" ]; then
   export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
   export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
 fi
+if [ "${ZESTAW}" = "pelny" ]; then
+  # Redis jak na produkcji: redis:7.2 z nakładką SRH (API zgodne z Upstash).
+  # Bez niego limitery 2FA i hasła odmawiają (fail-closed, `lib/cache/redis.ts`):
+  # reset hasła, kod TOTP, kreator KSeF. Świeży dla przebiegu, tylko 127.0.0.1;
+  # maszyna GitHuba znika po jobie, więc kontenerów nie sprzątamy.
+  SRH_TOKEN="$(openssl rand -hex 24)"
+  docker network create e2e-redis >/dev/null
+  docker run -d --name e2e-redis --network e2e-redis redis:7.2 >/dev/null
+  docker run -d --name e2e-srh --network e2e-redis -p 127.0.0.1:8079:80 \
+    -e SRH_MODE=env -e SRH_TOKEN="${SRH_TOKEN}" -e SRH_CONNECTION_STRING=redis://e2e-redis:6379 \
+    hiett/serverless-redis-http:0.0.10 >/dev/null
+  export UPSTASH_REDIS_REST_URL="http://127.0.0.1:8079" UPSTASH_REDIS_REST_TOKEN="${SRH_TOKEN}"
+  for _ in $(seq 1 30); do
+    if curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" 2>/dev/null | grep -q PONG; then break; fi
+    sleep 1
+  done
+  curl -fsS -X POST -H "Authorization: Bearer ${SRH_TOKEN}" -d '["PING"]' "${UPSTASH_REDIS_REST_URL}" | grep -q PONG \
+    || { echo "::error::Redis (SRH) nie odpowiada"; docker logs e2e-srh 2>&1 | tail -n 50; exit 1; }
+fi
 
 pnpm build
 

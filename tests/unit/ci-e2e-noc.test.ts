@@ -86,6 +86,17 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(script.match(/TURNSTILE_SECRET_KEY=/g)).toHaveLength(1);
   });
 
+  it('Redis z nakładką SRH jak na produkcji, tylko w trybie pełnym i tylko na 127.0.0.1', () => {
+    const start = script.indexOf('docker network create e2e-redis');
+    expect(start).toBeGreaterThan(-1);
+    expect(script.lastIndexOf('if [ "${ZESTAW}" = "pelny" ]; then', start)).toBeGreaterThan(script.indexOf('UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""'));
+    expect(script).toContain('redis:7.2');
+    expect(script).toContain('hiett/serverless-redis-http:0.0.10');
+    expect(script).toContain('-p 127.0.0.1:8079:80');
+    // Redis przed startem aplikacji i workera, żeby oba go dostały.
+    expect(start).toBeLessThan(script.indexOf('pnpm start --port'));
+  });
+
   it('wstrzyknięta sesja idzie do ciasteczek @supabase/ssr, nie do localStorage', () => {
     expect(authHelper).toContain("import { createServerClient } from '@supabase/ssr';");
     expect(authHelper).toContain('context.addCookies(');
