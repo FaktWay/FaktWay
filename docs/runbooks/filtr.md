@@ -9,6 +9,7 @@
 |---|---|---|
 | hook Claude po edycji | `[FILTR] … jest poza mapą ryzyka` (kod 2) | dopisać plik do obszaru w `filtr/mapa-ryzyka.json`; sprawdzić `pnpm filtr:mapa <plik>` |
 | hook Claude przed poleceniem | `[FILTR] Polecenie zablokowane (…)` | nie omijać; etykiety i ustawienia GitHuba robi Bartosz |
+| hook Claude przed edycją | `[FILTR] Zmiana zablokowana: … to ścieżka maszynerii/wiedzy` | zmienić w osobnej sesji ustawiacza na gałęzi `ustawienia/*` (wiedza: `wzorce/*`); niżej „Ścieżki maszynerii i wiedzy w sesji” |
 | pre-push | `pre-push: żelazny filtr…` albo `testy żelaznego filtra … czerwone` | poprawić i wypchnąć ponownie; `pnpm filtr:lokalnie` pokazuje to samo |
 | „Filtr: straż” w PR | lista wymogów: plik, co zrobić, kto daje wyjątek | uzupełnić kartę, mapę albo testy; o etykietę poprosić Bartosza po ostatnim pushu |
 | test `tests/filtr/mapa.test.ts` | plik z sygnałem poza mapą albo martwy wzorzec | dopisać plik do mapy; martwy wzorzec poprawić albo usunąć |
@@ -22,6 +23,26 @@ pnpm filtr:lokalnie
 ```bash
 node scripts/filtr/straz.mjs --pr 488 --tylko-raport
 ```
+
+## Ścieżki maszynerii i wiedzy w sesji (etap 0, D3)
+
+Hook `scripts/filtr/przed-edycja.sh` (logika `sciezki-chronione.mjs`, wpięty
+w `.claude/settings.json` przed Edit, Write, MultiEdit, NotebookEdit i Bash)
+odmawia zmiany pliku z listy `MASZYNERIA` albo `WIEDZA` w
+`scripts/filtr/straz.mjs`, chyba że repozytorium tego pliku jest na gałęzi
+`ustawienia/*` (maszyneria) albo `wzorce/*` (wiedza). Listy czyta wprost
+ze straży, więc nie ma drugiej kopii. Gałęzi nie da się ustalić (odłączony
+HEAD, katalog bez gita): odmowa. Wielkość liter w ścieżce nie omija listy.
+
+Co zrobić po odmowie: nie obchodzić. Zmianę maszynerii robi osobna sesja
+ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
+`wzorce/<temat>`; budowniczy pisze w raporcie, czego potrzebuje.
+
+Bash jest sprawdzany tylko częściowo: przekierowania `>` i `>>`, `tee`,
+`sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`,
+względem katalogu sesji. Nie widzi `cd` w poleceniu, skryptów, interpreterów
+(`node -e`, `python`) ani `git apply`. Lokalny `settings.local.json` może
+hooki wyłączyć. Prawdziwą bramką jest „Filtr: straż” w CI.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 
