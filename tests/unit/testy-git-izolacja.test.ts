@@ -26,6 +26,7 @@ const PLIKI: ReadonlyArray<{ plik: string; konfiguracja?: string }> = [
   { plik: 'tests/unit/hak-straznik-tekstow.test.ts' },
   { plik: 'tests/unit/start-sesji-skrypt.test.ts' },
   { plik: 'tests/filtr/hooki.test.ts', konfiguracja: 'vitest.filtr.config.ts' },
+  { plik: 'tests/filtr/hooki-sciezki.test.ts', konfiguracja: 'vitest.filtr.config.ts' },
 ].filter(({ plik }) => fs.existsSync(path.join(KATALOG, plik)));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'izolacja-git-'));
