@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { czytajListe, normalizuj, raport, skanuj, zForka } from './skaner-strategii.mjs';
+import { czytajListe, listaSkanera, normalizuj, raport, skanuj, SLOWO_PROBNE, zbitka, zForka } from './skaner-strategii.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/skaner-strategii.yml', import.meta.url), 'utf8');
 const LISTA = czytajListe('# komentarz\n\nBiuro Wzorcowe\nplan Sprzedaży Q3\n  \n');
@@ -126,4 +126,35 @@ test('workflow: pull_request_target z edycją opisu, kod z bazy, sekret tylko w 
   assert.doesNotMatch(WORKFLOW, /ref: \$\{\{ github\.event\.pull_request\.head/);
   assert.match(WORKFLOW, /STRATEGIA_WZORCE: \$\{\{ secrets\.STRATEGIA_WZORCE \}\}/);
   assert.equal((WORKFLOW.match(/secrets\./g) ?? []).length, 1, 'sekret użyty tylko raz');
+});
+
+test('B6: słowo próbne zatrzymuje PR także przy pustym sekrecie, a sekret dalej działa obok niego', () => {
+  const opis = `Próba bramek: ${SLOWO_PROBNE} w opisie.`;
+  const przyPustym = skanuj(pr({ opis }), listaSkanera(''));
+  assert.equal(przyPustym.length, 1);
+  assert.equal(przyPustym[0].miejsce, 'opis');
+  assert.deepEqual(skanuj(pr(), listaSkanera('')), []);
+  const zSekretem = listaSkanera('Biuro Wzorcowe');
+  assert.equal(skanuj(pr({ tytul: 'biuro wzorcowe' }), zSekretem).length, 1);
+  assert.equal(skanuj(pr({ opis }), zSekretem).length, 1);
+});
+
+test('B6: kod skanera i testu nie zawiera słowa próbnego wprost (inaczej każdy PR z tymi plikami by stanął)', () => {
+  assert.ok(SLOWO_PROBNE.length >= 5);
+  for (const plik of ['./skaner-strategii.mjs', './skaner-strategii.test.mjs']) {
+    const tresc = readFileSync(new URL(plik, import.meta.url), 'utf8');
+    const linie = tresc.split('\n');
+    // Skaner łączy też pary sąsiednich linii, więc sprawdzamy pary.
+    linie.forEach((linia, i) => {
+      const para = `${linia}\n${linie[i + 1] ?? ''}`;
+      assert.ok(!zbitka(para).includes(zbitka(SLOWO_PROBNE)), `${plik}, linia ${i + 1}: ${linia}`);
+    });
+  }
+});
+
+test('B6: raport podpisuje słowo próbne zamiast numeru z tajnej listy', () => {
+  const lista = listaSkanera('Biuro Wzorcowe');
+  const tekst = raport(skanuj(pr({ opis: SLOWO_PROBNE, tytul: 'biuro wzorcowe' }), lista), { numerProbny: lista.length });
+  assert.match(tekst, /opis: słowo próbne testu bramek/);
+  assert.match(tekst, /tytuł: wzorzec nr 1/);
 });
