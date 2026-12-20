@@ -13,6 +13,10 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   # Kolejka scalania: PR był oceniony na swojej głowie (wymagana kontrola PR).
+  # Edycja tytułu albo opisu PR już w kolejce da czerwoną kontrolę PR, ale nie
+  # zatrzyma grupy (zadanie pominięte = zaliczone). Ryzyko małe: opis nie trafia
+  # do gita; tytuł może trafić do wiadomości commita scalenia.
+  # PR z forka: czerwono bez skanowania (sam wynik zdradzałby tajną listę).
   merge_group:
 
 permissions:

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { czytajListe, normalizuj, raport, skanuj } from './skaner-strategii.mjs';
+import { czytajListe, normalizuj, raport, skanuj, zForka } from './skaner-strategii.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/skaner-strategii.yml', import.meta.url), 'utf8');
 const LISTA = czytajListe('# komentarz\n\nBiuro Wzorcowe\nplan Sprzedaży Q3\n  \n');
@@ -66,6 +66,51 @@ test('raport nie zdradza wzorca ani treści z PR, tylko miejsce i numer wzorca',
   assert.doesNotMatch(tekst, /wzorcow|sprzeda.y q3|tajne\b/i);
   assert.match(tekst, /tytuł: wzorzec nr 2/);
   assert.match(tekst, /opis: wzorzec nr 1/);
+});
+
+test('B7 po drugim czytelniku: PR z forka nie jest skanowany (wynik zdradzałby listę)', () => {
+  const z = (glowa) => ({ repository: { full_name: 'FaktWay/FaktWay' }, pull_request: { head: { repo: glowa && { full_name: glowa } } } });
+  assert.equal(zForka(z('FaktWay/FaktWay')), false);
+  assert.equal(zForka(z('obcy/FaktWay')), true);
+  assert.equal(zForka(z(null)), true);
+});
+
+test('B7 po drugim czytelniku: wzorzec złamany na dwie linie, z interpunkcją, markdownem albo znakiem zerowej szerokości', () => {
+  const przypadki = [
+    ['@@ -0,0 +1,2 @@\n+dla Biuro\n+Wzorcowe i dalej', 'docs/a.md, dodana linia 1'],
+    ['@@ -0,0 +1,1 @@\n+to **Biuro** Wzorcowe', 'docs/a.md, dodana linia 1'],
+    ['@@ -0,0 +1,1 @@\n+to Biuro-Wzorcowe', 'docs/a.md, dodana linia 1'],
+    ['@@ -0,0 +1,1 @@\n+to BiuroWzorcowe', 'docs/a.md, dodana linia 1'],
+    ['@@ -0,0 +1,1 @@\n+to Biu\u200bro Wzorcowe', 'docs/a.md, dodana linia 1'],
+  ];
+  for (const [patch, miejsce] of przypadki) {
+    const t = skanuj(pr({ pliki: [{ plik: 'docs/a.md', status: 'added', patch }] }), LISTA);
+    assert.equal(t.length, 1, patch);
+    assert.equal(t[0].miejsce, miejsce);
+  }
+  const tresc = skanuj(pr({ pliki: [{ plik: 'docs/b.md', status: 'added', tresc: 'x\nplan sprzedaży\nQ3' }] }), LISTA);
+  assert.equal(tresc[0].miejsce, 'docs/b.md, linia 2');
+});
+
+test('B7 po drugim czytelniku: dokumenty biurowe, PDF i archiwa skaner traktuje jak niewidoczne; obrazy i fonty pomija', () => {
+  for (const plik of ['docs/cennik.xlsx', 'docs/umowa.docx', 'docs/a.pdf', 'docs/a.zip', 'docs/a.odt']) {
+    const t = skanuj(pr({ pliki: [{ plik, status: 'added', patch: '+x' }] }), LISTA);
+    assert.equal(t.length, 1, plik);
+    assert.match(t[0].miejsce, /skaner nie widzi/);
+  }
+  assert.deepEqual(skanuj(pr({ pliki: [{ plik: 'public/a.png', status: 'added' }, { plik: 'public/f.woff2', status: 'added' }, { plik: 'docs/a.pdf', status: 'removed' }] }), LISTA), []);
+});
+
+test('B7 po drugim czytelniku: obcięta lista plików albo commitów z API zatrzymuje PR', () => {
+  const t = skanuj(pr({ obciete: ['pliki: 3000 z 3200'] }), LISTA);
+  assert.equal(t.length, 1);
+  assert.match(t[0].miejsce, /3000 z 3200/);
+});
+
+test('B7 po drugim czytelniku: nazwa gałęzi jest skanowana, a znaki sterujące w nazwie pliku nie trafiają do logu', () => {
+  assert.equal(skanuj(pr({ galaz: 'claude/biuro-wzorcowe' }), LISTA)[0].miejsce, 'nazwa gałęzi');
+  const t = skanuj(pr({ pliki: [{ plik: 'docs/x\n::warning::biuro wzorcowe.md', status: 'added', patch: '+x' }] }), LISTA);
+  assert.doesNotMatch(raport(t), /\n::warning::/);
 });
 
 test('pusta lista: skaner nieaktywny (zwraca null), nie udaje zielonej oceny', () => {

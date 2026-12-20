@@ -16,16 +16,29 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const BINARNE = /\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|otf|zip|gz)$/i;
+// Obrazy i fonty nie niosą tekstu: pomijane. PDF, dokumenty biurowe i archiwa
+// niosą tekst, którego skaner nie przeczyta: zatrzymują PR (fail-closed).
+const POMIJANE = /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf)$/i;
+const NIECZYTELNE = /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|zip|gz|tgz|7z|rar)$/i;
+
+/**
+ * Tekst do porównania: bez wielkości liter, ogonków, znaków niewidocznych,
+ * interpunkcji i odstępów (zostają litery i cyfry). „**Biuro**-Wzorcowe”,
+ * „Biuro\u200bWzorcowe” i „biuro wzorcowe” dają to samo.
+ */
+export function zbitka(tekst) {
+  return normalizuj(tekst).replace(/ /g, '');
+}
 
 export function normalizuj(tekst) {
   return String(tekst ?? '')
+    .normalize('NFKC')
     .normalize('NFD')
-    .replace(/\p{M}/gu, '')
+    .replace(/[\p{M}\p{Cf}]/gu, '')
     .replace(/ł/g, 'l')
     .replace(/Ł/g, 'L')
     .toLowerCase()
-    .replace(/\s+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -39,14 +52,23 @@ export function czytajListe(tekst) {
     .filter(Boolean);
 }
 
-/** Numer pierwszego pasującego wzorca (od 1) albo 0. */
-function numerWzorca(tekst, lista) {
-  const n = normalizuj(tekst);
-  if (!n) return 0;
-  return lista.findIndex((w) => n.includes(w)) + 1;
+/** PR z forka: skaner go nie ocenia, bo sam wynik zdradzałby tajną listę. */
+export function zForka(zdarzenie) {
+  const glowa = zdarzenie?.pull_request?.head?.repo?.full_name;
+  return !glowa || glowa !== zdarzenie?.repository?.full_name;
 }
 
-/** Dodane linie z fragmentu zmiany z numerem linii w nowym pliku. */
+// Znaki sterujące z PR (np. nowa linia w nazwie pliku) nie trafiają do logu jako polecenia `::`.
+const widoczne = (tekst) => String(tekst).replace(/[\u0000-\u001f\u007f]/g, '?');
+
+/** Numer pierwszego pasującego wzorca (od 1) albo 0. */
+function numerWzorca(tekst, lista) {
+  const z = zbitka(tekst);
+  if (!z) return 0;
+  return lista.findIndex((w) => z.includes(w.replace(/ /g, ''))) + 1;
+}
+
+/** Dodane linie z fragmentu zmiany: [numer linii w nowym pliku, treść, czy następna dodana linia jest tuż za nią]. */
 function dodaneLinie(patch) {
   const wynik = [];
   let nr = 0;
@@ -62,9 +84,18 @@ function dodaneLinie(patch) {
   return wynik;
 }
 
+/** Linie z numerem: najpierw każda osobno, potem pary sąsiednich (wzorzec złamany na dwie linie). */
+function sprawdzLinie(linie, miejsce, sprawdz) {
+  for (const [nr, tekst] of linie) if (sprawdz(miejsce(nr), tekst)) return;
+  for (let i = 0; i + 1 < linie.length; i++) {
+    const [nr, tekst] = linie[i];
+    if (linie[i + 1][0] === nr + 1 && sprawdz(miejsce(nr), `${tekst} ${linie[i + 1][1]}`)) return;
+  }
+}
+
 /**
- * @param {{ tytul: string, opis: string, commity: {sha: string, wiadomosc: string}[],
- *   pliki: {plik: string, status: string, patch?: string, tresc?: string}[] }} dane
+ * @param {{ tytul: string, opis: string, galaz?: string, commity: {sha: string, wiadomosc: string}[],
+ *   pliki: {plik: string, status: string, patch?: string, tresc?: string}[], obciete?: string[] }} dane
  * @param {string[]} lista wzorce z czytajListe
  * @returns {{miejsce: string, wzorzec: number | null}[] | null} null: pusta lista (skaner nieaktywny)
  */
@@ -73,22 +104,26 @@ export function skanuj(dane, lista) {
   const trafienia = [];
   const sprawdz = (miejsce, tekst) => {
     const nr = numerWzorca(tekst, lista);
-    if (nr) trafienia.push({ miejsce, wzorzec: nr });
+    if (nr) trafienia.push({ miejsce: widoczne(miejsce), wzorzec: nr });
     return nr > 0;
   };
+  const niewidoczne = (miejsce) => trafienia.push({ miejsce: widoczne(miejsce), wzorzec: null });
+  for (const o of dane.obciete ?? []) niewidoczne(`API GitHuba obcięło listę (${o}): skaner nie widzi całego PR`);
   sprawdz('tytuł', dane.tytul);
   sprawdz('opis', dane.opis);
+  if (dane.galaz) sprawdz('nazwa gałęzi', dane.galaz);
   for (const c of dane.commity ?? []) sprawdz(`commit ${String(c.sha).slice(0, 7)}`, c.wiadomosc);
   for (const p of dane.pliki ?? []) {
-    sprawdz(`nazwa pliku ${p.plik}`, p.plik.replace(/[-_./]+/g, ' '));
-    if (p.status === 'removed') continue;
-    if (typeof p.patch === 'string') {
-      for (const [nr, linia] of dodaneLinie(p.patch)) if (sprawdz(`${p.plik}, dodana linia ${nr}`, linia)) break;
+    sprawdz(`nazwa pliku ${p.plik}`, p.plik);
+    if (p.status === 'removed' || POMIJANE.test(p.plik)) continue;
+    if (NIECZYTELNE.test(p.plik)) {
+      niewidoczne(`${p.plik}: skaner nie widzi zmiany (PDF, dokument biurowy albo archiwum)`);
+    } else if (typeof p.patch === 'string') {
+      sprawdzLinie(dodaneLinie(p.patch), (nr) => `${p.plik}, dodana linia ${nr}`, sprawdz);
     } else if (typeof p.tresc === 'string') {
-      const linie = p.tresc.split('\n');
-      for (let i = 0; i < linie.length; i++) if (sprawdz(`${p.plik}, linia ${i + 1}`, linie[i])) break;
-    } else if (!BINARNE.test(p.plik)) {
-      trafienia.push({ miejsce: `${p.plik}: skaner nie widzi zmiany (GitHub nie podał fragmentu ani treści)`, wzorzec: null });
+      sprawdzLinie(p.tresc.split('\n').map((t, i) => [i + 1, t]), (nr) => `${p.plik}, linia ${nr}`, sprawdz);
+    } else {
+      niewidoczne(`${p.plik}: skaner nie widzi zmiany (GitHub nie podał fragmentu ani treści)`);
     }
   }
   return trafienia;
@@ -101,9 +136,9 @@ export function raport(trafienia) {
   if (trafienia.length === 0) return 'Skaner strategii: czysto.';
   const linie = trafienia.map((t) => `- ${t.miejsce}${t.wzorzec ? `: wzorzec nr ${t.wzorzec}` : ''}`);
   return [
-    'Skaner strategii: PR ZATRZYMANY. Repo jest publiczne, a w PR jest tekst z tajnej listy (ceny, nazwy biur, imiona, plany sprzedaży).',
+    'Skaner strategii: PR ZATRZYMANY. Repo jest publiczne, a w PR jest tekst z tajnej listy albo coś, czego skaner nie widzi.',
     ...linie,
-    'Co zrobić: usuń ten tekst z PR (tytuł, opis, commity albo pliki). W commicie: nowy commit nie wystarczy, potrzebny nowy PR z czystą historią. Numer wzorca pokazuje właścicielowi, który wpis listy pasuje.',
+    'Co zrobić: usuń ten tekst z PR (tytuł, opis, gałąź, commity albo pliki). W commicie: nowy commit nie wystarczy, potrzebny nowy PR z czystą historią. Plik, którego skaner nie widzi: podziel PR albo zamień plik na tekst. Numer wzorca pokazuje właścicielowi, który wpis listy pasuje.',
   ].join('\n');
 }
 
@@ -141,15 +176,20 @@ async function zbierzDane(repo, numer, token) {
   const pliki = [];
   for (const p of plikiApi) {
     const wpis = { plik: p.filename, status: p.status, patch: p.patch };
-    if (typeof p.patch !== 'string' && p.status !== 'removed' && !BINARNE.test(p.filename)) {
+    if (typeof p.patch !== 'string' && p.status !== 'removed' && !POMIJANE.test(p.filename) && !NIECZYTELNE.test(p.filename)) {
       const tresc = await gh(`${baza}/contents/${p.filename.split('/').map(encodeURIComponent).join('/')}?ref=${pr.head.sha}`, token, { surowe: true }).catch(() => null);
       if (typeof tresc === 'string') wpis.tresc = tresc;
     }
     pliki.push(wpis);
   }
+  const obciete = [];
+  if (pr.changed_files > plikiApi.length) obciete.push(`pliki: ${plikiApi.length} z ${pr.changed_files}`);
+  if (pr.commits > commity.length) obciete.push(`commity: ${commity.length} z ${pr.commits}`);
   return {
     tytul: pr.title ?? '',
     opis: pr.body ?? '',
+    galaz: pr.head?.ref ?? '',
+    obciete,
     commity: commity.map((c) => ({ sha: c.sha, wiadomosc: c.commit?.message ?? '' })),
     pliki,
   };
@@ -159,6 +199,11 @@ async function main() {
   const zdarzenie = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const numer = zdarzenie.pull_request?.number;
   if (!numer) throw new Error('brak numeru PR w zdarzeniu');
+  if (zForka(zdarzenie)) {
+    console.log('Skaner strategii: PR z forka nie jest skanowany (wynik zdradzałby tajną listę). Przenieś zmianę na gałąź w tym repo.');
+    process.exitCode = 1;
+    return;
+  }
   const lista = czytajListe(process.env.STRATEGIA_WZORCE);
   const trafienia = lista.length === 0 ? null : skanuj(await zbierzDane(zdarzenie.repository.full_name, numer, process.env.GITHUB_TOKEN), lista);
   const tekst = raport(trafienia);
