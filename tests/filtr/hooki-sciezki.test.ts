@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -36,11 +36,11 @@ function repo(galaz: string) {
   return katalog;
 }
 
-function hook(wejscie: Record<string, unknown>, katalogProjektu: string) {
+function hook(wejscie: Record<string, unknown>, katalogProjektu: string, env: Record<string, string> = {}) {
   const wynik = spawnSync(process.execPath, [SKRYPT], {
     input: JSON.stringify(wejscie),
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: katalogProjektu },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
   });
   return { kod: wynik.status, stderr: wynik.stderr };
 }
@@ -136,6 +136,8 @@ describe('hook przed poleceniem: zapis do ścieżek chronionych przez Bash', () 
     ['rm -rf .claude', ['.claude']],
     ['git checkout -- .github/CODEOWNERS', ['.github/CODEOWNERS']],
     ['git restore --source=HEAD~1 scripts/ci/x.sh', ['scripts/ci/x.sh']],
+    ['git -C ../inne checkout -- .claude/a', ['../inne/.claude/a']],
+    ["cat > a <<'EOF'\nrm -rf .claude\nEOF\nrm b", ['a', 'b']],
     ['git status && pnpm vitest run', []],
   ])('cele zapisu: %s', (polecenie, cele) => {
     expect(celeZapisuBash(polecenie)).toEqual(cele);
@@ -154,15 +156,146 @@ describe('konfiguracja Claude Code: hook ścieżek chronionych jest wpięty', ()
     expect(bashowe.join('\n')).toMatch(/scripts\/filtr\/przed-edycja\.sh/);
   });
 
-  it('skrypt hooka z CLAUDE_PROJECT_DIR uruchamia tę samą logikę', () => {
+  it('Bash wołany z --bash; edycja bez flagi', () => {
+    expect(komendy('Bash').find((k: string) => /przed-edycja/.test(k))).toMatch(/przed-edycja\.sh" --bash$/);
+    expect(komendy('Edit|Write|MultiEdit|NotebookEdit')[0]).toMatch(/przed-edycja\.sh"$/);
+  });
+});
+
+/** Projekt jak FaktWay: repo z dowiązaniem scripts/filtr do prawdziwych skryptów (moduły rozwiązują się do repo). */
+function projekt(galaz: string) {
+  const k = repo(galaz);
+  mkdirSync(join(k, 'scripts'));
+  symlinkSync(join(KATALOG_REPO, 'scripts/filtr'), join(k, 'scripts/filtr'));
+  return k;
+}
+
+function skrypt(katalogProjektu: string, wejscie: string, tryb: string[] = [], env: Record<string, string> = {}) {
+  const wynik = spawnSync('/bin/bash', [join(KATALOG_REPO, 'scripts/filtr/przed-edycja.sh'), ...tryb], {
+    input: wejscie,
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
+  });
+  return { kod: wynik.status, stderr: wynik.stderr };
+}
+
+describe('skrypt hooka: awaria hooka blokuje edycję, nie blokuje Bash', () => {
+  const edycja = (k: string) => JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(k, 'lib/a.ts') }, cwd: k });
+  const polecenie = (k: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: k });
+
+  it('z CLAUDE_PROJECT_DIR uruchamia tę samą logikę', () => {
+    const k = projekt('claude/x');
+    const wynik = skrypt(k, JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(k, '.claude/settings.json') }, cwd: k }));
+    expect(wynik.kod).toBe(2);
+    expect(wynik.stderr).toMatch(/\[FILTR\] Zmiana zablokowana/);
+    expect(skrypt(k, edycja(k)).kod).toBe(0);
+  });
+
+  it('błąd składni w skrypcie, brak skryptu, brak node, wejście nie-JSON: edycja odmowa, Bash przepuszcza', () => {
+    const zepsuty = repo('claude/x');
+    mkdirSync(join(zepsuty, 'scripts/filtr'), { recursive: true });
+    writeFileSync(join(zepsuty, 'scripts/filtr/sciezki-chronione.mjs'), 'export const = ;\n');
+    const brak = repo('claude/x');
+    const dobry = projekt('claude/x');
+    const przypadki: Array<[string, string, Record<string, string>]> = [
+      [zepsuty, edycja(zepsuty), {}],
+      [brak, edycja(brak), {}],
+      [dobry, edycja(dobry), { PATH: '/nieistniejacy' }],
+      [dobry, 'to nie JSON', {}],
+    ];
+    for (const [k, wejscie, env] of przypadki) {
+      const wynik = skrypt(k, wejscie, [], env);
+      expect(wynik.kod, wejscie).toBe(2);
+      expect(wynik.stderr).toMatch(/hook ścieżek chronionych nie zadziałał[\s\S]*docs\/runbooks\/filtr\.md/);
+      expect(skrypt(k, k === dobry && wejscie !== edycja(dobry) ? 'to nie JSON' : polecenie(k), ['--bash'], env).kod).toBe(0);
+    }
+  });
+});
+
+describe('repozytorium, wielkość liter, pliki ignorowane, rebase', () => {
+  it('inne repozytorium niż projekt: przepuszcza; worktree tego samego repo: odmowa', () => {
+    const glowne = repo('claude/x');
+    const inne = repo('claude/x');
+    const wynik = hook({ tool_name: 'Write', tool_input: { file_path: join(inne, '.claude/settings.json') }, cwd: glowne }, glowne);
+    expect(wynik.kod).toBe(0);
+
+    git(glowne, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    const drzewo = join(glowne, '..', `${basename(glowne)}-drzewo`);
+    tymczasowe.push(drzewo);
+    git(glowne, 'worktree', 'add', '-q', '-b', 'claude/y', drzewo);
+    expect(hook({ tool_name: 'Write', tool_input: { file_path: join(drzewo, '.claude/settings.json') }, cwd: glowne }, glowne).kod).toBe(2);
+    const zDrzewa = hook({ tool_name: 'Write', tool_input: { file_path: join(glowne, 'scripts/ci/a.sh') }, cwd: drzewo }, drzewo);
+    expect(zDrzewa.kod).toBe(2);
+  });
+
+  it('zmiana wielkości liter nad katalogiem repo nie omija listy (system plików bez rozróżniania liter)', (kontekst) => {
     const k = repo('claude/x');
-    mkdirSync(join(k, '.claude'));
-    const wynik = spawnSync('bash', [join(KATALOG_REPO, 'scripts/filtr/przed-edycja.sh')], {
-      input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(k, '.claude/settings.json') }, cwd: k }),
-      encoding: 'utf8',
-      env: { ...process.env, CLAUDE_PROJECT_DIR: KATALOG_REPO },
-    });
-    expect(wynik.status).toBe(2);
-    expect(wynik.stderr).toMatch(/\[FILTR\]/);
+    const inaczej = k.replace(/filtr-sciezki-/, 'FILTR-SCIEZKI-');
+    if (!existsSync(inaczej)) kontekst.skip();
+    const wynik = hook({ tool_name: 'Write', tool_input: { file_path: join(inaczej, '.claude/settings.json') }, cwd: k }, k);
+    expect(wynik.kod).toBe(2);
+  });
+
+  it('plik ignorowany przez git pod .claude: przepuszcza, poza settings.local.json', () => {
+    const k = repo('claude/x');
+    writeFileSync(join(k, '.gitignore'), '.claude/*\n!.claude/settings.json\n');
+    expect(zapis(k, '.claude/launch.json').kod).toBe(0);
+    expect(zapis(k, '.claude/settings.local.json').kod).toBe(2);
+    expect(zapis(k, '.claude/settings.json').kod).toBe(2);
+  });
+
+  it('rebase (odłączony HEAD): gałąź z rebase-merge/head-name i rebase-apply/head-name', () => {
+    const k = repo('claude/x');
+    git(k, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    git(k, 'checkout', '-q', '--detach');
+    mkdirSync(join(k, '.git/rebase-merge'));
+    writeFileSync(join(k, '.git/rebase-merge/head-name'), 'refs/heads/ustawienia/x\n');
+    expect(zapis(k, '.claude/settings.json').kod).toBe(0);
+    writeFileSync(join(k, '.git/rebase-merge/head-name'), 'refs/heads/claude/x\n');
+    const wynik = zapis(k, '.claude/settings.json');
+    expect(wynik.kod).toBe(2);
+    expect(wynik.stderr).toMatch(/na gałęzi claude\/x/);
+    rmSync(join(k, '.git/rebase-merge'), { recursive: true });
+    mkdirSync(join(k, '.git/rebase-apply'));
+    writeFileSync(join(k, '.git/rebase-apply/head-name'), 'refs/heads/ustawienia/x\n');
+    expect(zapis(k, '.claude/settings.json').kod).toBe(0);
+  });
+});
+
+describe('Bash: fałszywe odmowy i proste obejścia', () => {
+  const bash = (katalog: string, command: string) => hook({ tool_name: 'Bash', tool_input: { command }, cwd: katalog }, katalog);
+
+  it('treść here-doc, cudzysłów z ukośnikiem i git -C do innego katalogu: przepuszcza', () => {
+    const k = repo('claude/x');
+    expect(bash(k, "cat > /tmp/opis.md <<'EOF'\necho x > .claude/settings.json\nEOF\ngit status")).toEqual({ kod: 0, stderr: '' });
+    expect(bash(k, 'git commit -m "$(cat <<-EOF\n\trm -rf .claude\n\tEOF\n)"').kod).toBe(0);
+    expect(bash(k, 'echo "a \\"b > .claude/settings.json\\" c" > /tmp/x').kod).toBe(0);
+    expect(bash(k, 'git -C /tmp/inne checkout -- .claude/settings.json').kod).toBe(0);
+    expect(bash(k, 'git -C . checkout -- .claude/settings.json').kod).toBe(2);
+    expect(bash(k, "cat <<'EOF' > .claude/settings.json\nx\nEOF").kod).toBe(2);
+  });
+
+  it('katalog nadrzędny ścieżek chronionych: odmowa', () => {
+    const k = repo('claude/x');
+    for (const katalog of ['.github', 'scripts', 'filtr', 'lib/ksef/schemas']) mkdirSync(join(k, katalog), { recursive: true });
+    for (const polecenie of ['rm -rf .github', 'rm -rf scripts', 'mv scripts x', 'git checkout HEAD~1 -- scripts', 'rm -r filtr', 'rm -rf lib/ksef']) {
+      expect(bash(k, polecenie).kod, polecenie).toBe(2);
+    }
+    expect(bash(k, 'rm -rf lib/ksef/inne').kod).toBe(0);
+  });
+
+  it('~, $HOME, $PWD, ${PWD} i $CLAUDE_PROJECT_DIR są rozwijane', () => {
+    const k = repo('claude/x');
+    for (const polecenie of [
+      'echo x > $PWD/.claude/settings.json',
+      'echo x > "${PWD}/.claude/settings.json"',
+      'echo x > "$CLAUDE_PROJECT_DIR/.claude/settings.json"',
+    ]) {
+      expect(bash(k, polecenie).kod, polecenie).toBe(2);
+    }
+    for (const polecenie of ['echo x > ~/.claude/settings.json', 'echo x > $HOME/.claude/a', 'echo x > ${HOME}/.claude/a']) {
+      expect(hook({ tool_name: 'Bash', tool_input: { command: polecenie }, cwd: k }, k, { HOME: k }).kod, polecenie).toBe(2);
+    }
+    expect(hook({ tool_name: 'Bash', tool_input: { command: 'echo x > $HOMEX/.claude/a' }, cwd: k }, k, { HOME: k }).kod).toBe(0);
   });
 });

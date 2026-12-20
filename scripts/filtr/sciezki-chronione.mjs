@@ -6,18 +6,22 @@
 // straż przyjmuje zgody (GALAZ_ZGODY w straz.mjs, gdy już tam jest).
 //
 // Listy i prefiksy gałęzi czyta z straz.mjs: jedno źródło prawdy.
-// Gałąź to gałąź repozytorium, w którym leży plik (git w jego katalogu).
-// Gałęzi nie da się ustalić (odłączony HEAD, katalog bez gita): odmowa.
+// Gałąź to gałąź repozytorium, w którym leży plik (git w jego katalogu; przy
+// rebase z head-name). Obowiązuje tylko w repozytorium projektu (ten sam
+// --git-common-dir, więc także inne worktree). Gałęzi nie da się ustalić:
+// odmowa. Pliki ignorowane przez git są wolne, poza .claude/settings.local.json.
 //
 // Bash sprawdza tylko oczywiste zapisy (przekierowania, tee, sed -i, cp, mv,
-// rm, git checkout/restore) względem katalogu sesji; `cd` w poleceniu, skrypty
-// i interpretery nie są widoczne. To warstwa ostrzegawcza: prawdziwą bramką
-// jest „Filtr: straż” w CI.
+// rm, git checkout/restore, także katalogi nadrzędne) względem katalogu sesji;
+// `cd` w poleceniu, skrypty, interpretery i dowiązania nie są widoczne. To
+// warstwa ostrzegawcza: prawdziwą bramką jest „Filtr: straż” w CI.
 //
-// Wejście: JSON hooka na stdin. Wyjście: kod 2 i powód na stderr = odmowa.
+// Wejście: JSON hooka na stdin. Wyjście: 0 zgoda, 2 i powód na stderr odmowa,
+// 1 błąd (przed-edycja.sh zamienia go na odmowę edycji).
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -30,14 +34,52 @@ export const LISTY = [
   { nazwa: 'wiedzy', lista: 'WIEDZA', wzorce: straz.WIEDZA, prefiks: GALAZ_ZGODY[straz.ZGODA_WIEDZY] ?? 'wzorce/' },
 ];
 
+const normalna = (wzgledna) => wzgledna.split(sep).join('/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
+
 /** Listy, do których należy ścieżka względna (bez rozróżniania wielkości liter; katalog liczy się jak jego zawartość). */
 export function listyDlaSciezki(wzgledna) {
-  const s = wzgledna.split(sep).join('/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
+  const s = normalna(wzgledna);
   return LISTY.filter((l) => l.wzorce.some((w) => [s, `${s}/_`].some((p) => pasujeDoWzorca(w.toLowerCase(), p))));
+}
+
+/** Listy z wzorcem albo chronionym podkatalogiem na dysku pod katalogiem (Bash: `rm -rf scripts`). */
+function listyPodKatalogiem(wzgledna, pelna) {
+  const s = normalna(wzgledna);
+  const podkatalogi = [];
+  for (const kolejka = [pelna]; kolejka.length > 0 && podkatalogi.length < 5000; ) {
+    const katalog = kolejka.shift();
+    let wpisy = [];
+    try {
+      wpisy = readdirSync(katalog, { withFileTypes: true });
+    } catch {}
+    for (const w of wpisy) {
+      if (!w.isDirectory() || w.name === 'node_modules' || w.name === '.git') continue;
+      podkatalogi.push(join(katalog, w.name));
+      kolejka.push(join(katalog, w.name));
+    }
+  }
+  const pod = podkatalogi.map((k) => join(wzgledna, relative(pelna, k)));
+  return LISTY.filter((l) => l.wzorce.some((w) => w.toLowerCase().startsWith(`${s}/`)) || pod.some((k) => listyDlaSciezki(k).includes(l)));
 }
 
 // ---------------------------------------------------------------------------
 // Bash: cele zapisu
+
+/** Polecenie bez treści here-doc (linie między `<<TAG` a linią `TAG`). */
+function bezHeredoc(polecenie) {
+  const wynik = [];
+  const czekajace = [];
+  for (const linia of polecenie.split('\n')) {
+    if (czekajace.length > 0) {
+      const { tag, taby } = czekajace[0];
+      if ((taby ? linia.replace(/^\t+/, '') : linia) === tag) czekajace.shift();
+      continue;
+    }
+    wynik.push(linia);
+    for (const m of linia.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([\w.-]+)\2/g)) czekajace.push({ tag: m[3], taby: m[1] === '-' });
+  }
+  return wynik.join('\n');
+}
 
 /** Słowa polecenia; przekierowania jako { cel }, separatory jako null. */
 function slowa(polecenie) {
@@ -52,12 +94,18 @@ function slowa(polecenie) {
   };
   for (let i = 0; i < polecenie.length; i++) {
     const z = polecenie[i];
-    if (z === "'" || z === '"') {
+    if (z === "'") {
       const koniec = polecenie.indexOf(z, i + 1);
       const j = koniec === -1 ? polecenie.length : koniec;
-      const tresc = polecenie.slice(i + 1, j);
-      slowo = (slowo ?? '') + (z === '"' ? tresc.replace(/\\(["\\$`])/g, '$1') : tresc);
+      slowo = (slowo ?? '') + polecenie.slice(i + 1, j);
       i = j;
+    } else if (z === '"') {
+      let tresc = '';
+      for (i++; i < polecenie.length && polecenie[i] !== '"'; i++) {
+        if (polecenie[i] === '\\' && /["\\$`]/.test(polecenie[i + 1] ?? '')) i++;
+        tresc += polecenie[i];
+      }
+      slowo = (slowo ?? '') + tresc;
     } else if (z === '\\') {
       slowo = (slowo ?? '') + (polecenie[++i] ?? '');
     } else if (z === '>' || (z === '&' && polecenie[i + 1] === '>')) {
@@ -97,11 +145,15 @@ function celePolecenia(argumenty) {
   if (OSTATNI.has(nazwa)) return zwykle(a).slice(-1);
   if ((nazwa === 'sed' || nazwa === 'perl') && a.some((x) => /^-[^-]*i|^--in-place/.test(x))) return zwykle(a);
   if (nazwa === 'git') {
-    while (a.length > 0 && a[0].startsWith('-')) a.splice(0, ['-C', '-c'].includes(a[0]) ? 2 : 1);
+    let katalog = '';
+    while (a.length > 0 && a[0].startsWith('-')) {
+      if (a[0] === '-C') katalog = join(katalog, a[1] ?? '');
+      a.splice(0, ['-C', '-c'].includes(a[0]) ? 2 : 1);
+    }
     const podpolecenie = a.shift();
     if (['checkout', 'restore', 'rm', 'mv'].includes(podpolecenie ?? '')) {
       const kreski = a.indexOf('--');
-      return zwykle(kreski === -1 ? a : a.slice(kreski + 1));
+      return zwykle(kreski === -1 ? a : a.slice(kreski + 1)).map((c) => (katalog && !isAbsolute(c) ? join(katalog, c) : c));
     }
   }
   return [];
@@ -112,7 +164,7 @@ export function celeZapisuBash(polecenie) {
   if (typeof polecenie !== 'string') return [];
   const cele = [];
   let argumenty = [];
-  for (const s of [...slowa(polecenie), null]) {
+  for (const s of [...slowa(bezHeredoc(polecenie)), null]) {
     if (s === null) {
       cele.push(...celePolecenia(argumenty));
       argumenty = [];
@@ -138,27 +190,60 @@ function git(katalog, ...args) {
   }
 }
 
-/** Ścieżka bez dowiązań: najbliższy istniejący przodek przez realpath, reszta dopisana. */
+const gitUdany = (katalog, ...args) => spawnSync('git', ['-C', katalog, ...args], { stdio: 'ignore', env: bezZmiennychGita() }).status === 0;
+
+/** Ścieżka bez dowiązań i z wielkością liter z dysku: najbliższy istniejący przodek przez realpath, reszta dopisana. */
 function prawdziwa(sciezka) {
   let przodek = sciezka;
   while (!existsSync(przodek) && dirname(przodek) !== przodek) przodek = dirname(przodek);
-  return join(realpathSync(przodek), relative(przodek, sciezka));
+  return join(realpathSync.native(przodek), relative(przodek, sciezka));
+}
+
+function istniejacyKatalog(sciezka) {
+  let katalog = sciezka;
+  while (!existsSync(katalog) && dirname(katalog) !== katalog) katalog = dirname(katalog);
+  return katalog;
+}
+
+const wspolnyGit = (katalog) => {
+  const d = git(katalog, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  return d && existsSync(d) ? realpathSync.native(d) : null;
+};
+
+/** Gałąź HEAD; przy rebase (odłączony HEAD) gałąź z rebase-merge/head-name albo rebase-apply/head-name. */
+function galazRepo(korzen) {
+  const galaz = git(korzen, 'symbolic-ref', '-q', '--short', 'HEAD');
+  if (galaz) return galaz;
+  const katalogGita = git(korzen, 'rev-parse', '--absolute-git-dir');
+  for (const plik of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
+    const sciezka = katalogGita && join(katalogGita, plik);
+    if (sciezka && existsSync(sciezka)) return readFileSync(sciezka, 'utf8').trim().replace(/^refs\/heads\//, '') || null;
+  }
+  return null;
 }
 
 /** @returns {{ odmowa: false } | { odmowa: true, powod: string }} */
-export function ocenSciezke(sciezka, { cwd, projekt }) {
+export function ocenSciezke(sciezka, { cwd, projekt, bash = false }) {
   const pelna = prawdziwa(resolve(cwd ?? projekt ?? process.cwd(), sciezka));
-  let katalog = pelna;
-  while (!existsSync(katalog) && dirname(katalog) !== katalog) katalog = dirname(katalog);
-  if (existsSync(katalog) && !statSync(katalog).isDirectory()) katalog = dirname(katalog);
+  // Git od katalogu nadrzędnego: katalog-worktree pod .claude/worktrees liczy się jako ścieżka w repo nad nim.
+  const katalog = istniejacyKatalog(dirname(pelna));
   const top = git(katalog, 'rev-parse', '--show-toplevel');
-  const korzen = top ?? (projekt || cwd ? prawdziwa(resolve(projekt || cwd)) : null);
+  const zrodlo = projekt || cwd;
+  if (top && zrodlo && existsSync(zrodlo)) {
+    const projektowy = wspolnyGit(zrodlo);
+    if (projektowy && projektowy !== wspolnyGit(top)) return { odmowa: false };
+  }
+  const korzen = top ? realpathSync.native(top) : zrodlo ? prawdziwa(resolve(zrodlo)) : null;
   if (!korzen) return { odmowa: false };
   const wzgledna = relative(korzen, pelna);
   if (wzgledna === '' || wzgledna.startsWith('..') || isAbsolute(wzgledna)) return { odmowa: false };
-  const listy = listyDlaSciezki(wzgledna);
+  // Plik ignorowany przez git nie trafi do PR; settings.local.json może wyłączyć hooki, więc zostaje chroniony.
+  const ignorowany =
+    top && normalna(wzgledna) !== '.claude/settings.local.json' && gitUdany(korzen, 'check-ignore', '-q', '--', wzgledna);
+  const katalogBash = bash && existsSync(pelna) && statSync(pelna).isDirectory();
+  const listy = [...new Set([...(ignorowany ? [] : listyDlaSciezki(wzgledna)), ...(katalogBash ? listyPodKatalogiem(wzgledna, pelna) : [])])];
   if (listy.length === 0) return { odmowa: false };
-  const galaz = top ? git(korzen, 'symbolic-ref', '-q', '--short', 'HEAD') : null;
+  const galaz = top ? galazRepo(korzen) : null;
   const zla = listy.filter((l) => !(galaz && galaz.startsWith(l.prefiks) && galaz.length > l.prefiks.length));
   if (zla.length === 0) return { odmowa: false };
   const co = zla.map((l) => `${l.nazwa} (lista ${l.lista} w scripts/filtr/straz.mjs)`).join(' i ');
@@ -170,12 +255,21 @@ export function ocenSciezke(sciezka, { cwd, projekt }) {
   };
 }
 
+/** Bash: ~, $HOME, $PWD, $CLAUDE_PROJECT_DIR (także w klamrach). */
+function rozwin(sciezka, { cwd, projekt }) {
+  const wartosci = { HOME: homedir(), PWD: cwd ?? '', CLAUDE_PROJECT_DIR: projekt ?? '' };
+  return sciezka
+    .replace(/^~(?=\/|$)/, homedir())
+    .replace(/\$(?:\{(HOME|PWD|CLAUDE_PROJECT_DIR)\}|(HOME|PWD|CLAUDE_PROJECT_DIR)(?!\w))/g, (_, a, b) => wartosci[a ?? b]);
+}
+
 export function ocenWejscie(wejscie, projekt) {
   const dane = wejscie?.tool_input ?? {};
   const cwd = typeof wejscie?.cwd === 'string' && wejscie.cwd !== '' ? wejscie.cwd : projekt;
-  const sciezki = wejscie?.tool_name === 'Bash' ? celeZapisuBash(dane.command) : [dane.file_path ?? dane.notebook_path];
+  const bash = wejscie?.tool_name === 'Bash';
+  const sciezki = bash ? celeZapisuBash(dane.command).map((c) => rozwin(c, { cwd, projekt })) : [dane.file_path ?? dane.notebook_path];
   for (const sciezka of sciezki.filter((s) => typeof s === 'string' && s !== '')) {
-    const wynik = ocenSciezke(sciezka, { cwd, projekt });
+    const wynik = ocenSciezke(sciezka, { cwd, projekt, bash });
     if (wynik.odmowa) return wynik;
   }
   return { odmowa: false };
@@ -186,7 +280,8 @@ function glowna() {
   try {
     wejscie = JSON.parse(readFileSync(0, 'utf8'));
   } catch {
-    return 0;
+    process.stderr.write('[FILTR] Hook ścieżek chronionych dostał wejście, które nie jest JSON.\n');
+    return 1;
   }
   const wynik = ocenWejscie(wejscie, process.env.CLAUDE_PROJECT_DIR || undefined);
   if (!wynik.odmowa) return 0;
@@ -194,4 +289,6 @@ function glowna() {
   return 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = glowna();
+// realpath: CLAUDE_PROJECT_DIR bywa ścieżką z dowiązaniem (/tmp na macOS), a hook nie może wtedy milczeć.
+const wywolany = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : '';
+if (import.meta.url === pathToFileURL(wywolany).href) process.exitCode = glowna();

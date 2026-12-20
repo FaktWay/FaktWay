@@ -89,7 +89,7 @@
           },
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/filtr/przed-edycja.sh\"",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/filtr/przed-edycja.sh\" --bash",
             "timeout": 15
           }
         ]

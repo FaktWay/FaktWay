@@ -31,18 +31,34 @@ w `.claude/settings.json` przed Edit, Write, MultiEdit, NotebookEdit i Bash)
 odmawia zmiany pliku z listy `MASZYNERIA` albo `WIEDZA` w
 `scripts/filtr/straz.mjs`, chyba że repozytorium tego pliku jest na gałęzi
 `ustawienia/*` (maszyneria) albo `wzorce/*` (wiedza). Listy czyta wprost
-ze straży, więc nie ma drugiej kopii. Gałęzi nie da się ustalić (odłączony
-HEAD, katalog bez gita): odmowa. Wielkość liter w ścieżce nie omija listy.
+ze straży, więc nie ma drugiej kopii.
+
+- Gałąź: `HEAD` repozytorium, w którym leży plik; w trakcie rebase gałąź
+  z `rebase-merge/head-name` albo `rebase-apply/head-name`. Gałęzi nie da się
+  ustalić (odłączony HEAD, katalog bez gita): odmowa.
+- Obowiązuje w repozytorium projektu (ten sam `git rev-parse --git-common-dir`
+  co `CLAUDE_PROJECT_DIR`), czyli w głównej kopii i we wszystkich worktree;
+  inne repozytoria są wolne.
+- Pliki ignorowane przez git (np. `.claude/launch.json`, `.claude/worktrees/`)
+  są wolne, bo straż ich nie zobaczy. Wyjątek: `.claude/settings.local.json`
+  zostaje chroniony, bo może wyłączyć hooki.
+- Wielkość liter w ścieżce nie omija listy (także nad katalogiem repo).
+- Awaria hooka (brak `node` albo skryptu, błąd w skrypcie albo w `straz.mjs`,
+  wejście nie-JSON): edycja jest blokowana, a Bash przepuszczany, żeby dało się
+  naprawić hook poleceniem w sesji ustawiacza.
 
 Co zrobić po odmowie: nie obchodzić. Zmianę maszynerii robi osobna sesja
 ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
 `wzorce/<temat>`; budowniczy pisze w raporcie, czego potrzebuje.
 
 Bash jest sprawdzany tylko częściowo: przekierowania `>` i `>>`, `tee`,
-`sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`,
-względem katalogu sesji. Nie widzi `cd` w poleceniu, skryptów, interpreterów
-(`node -e`, `python`) ani `git apply`. Lokalny `settings.local.json` może
-hooki wyłączyć. Prawdziwą bramką jest „Filtr: straż” w CI.
+`sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`
+(z `git -C`), także katalog nadrzędny chronionych ścieżek (`rm -rf scripts`).
+Rozwija `~`, `$HOME`, `$PWD` i `$CLAUDE_PROJECT_DIR`; pomija treść here-doc.
+Nie widzi `cd` w poleceniu, innych zmiennych, skryptów, interpreterów
+(`node -e`, `python`), `git apply`, `patch` ani dowiązań (`ln -s` do ścieżki
+chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr: straż”
+w CI.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 
