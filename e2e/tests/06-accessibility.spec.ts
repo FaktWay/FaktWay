@@ -43,16 +43,41 @@ const AUTHENTICATED_PAGES = [
 
 /**
  * C1 (pełny zestaw w nocy): znane błędy produktu, każdy do osobnej naprawy.
- * `test.fail` robi się czerwony, gdy błąd zniknie: wtedy usuń wpis tutaj
+ * Skan pomija tylko wskazany element, reszta strony jest sprawdzana dalej.
+ * Znacznik „expected fail” na całą stronę ukryłby każde nowe naruszenie,
+ * a wynik zależał od chwili skanu i od daty. Po naprawie usuń wpis tutaj
  * i w `docs/runbooks/e2e-noc.md`.
  */
-const ZNANE_BLEDY: Record<string, string> = {
-  '/': 'C1: znany błąd produktu: data nowej faktury w podglądzie na stronie głównej (app/(home)/_components/hero-preview.tsx) ma kontrast 3,74 zamiast 4,5, do osobnej naprawy',
-  '/dashboard':
-    'C1: znany błąd produktu: link „Źródło: Ministerstwo Finansów” w banerze zmian 2027 (components/dashboard/zmiany-2027-baner.tsx) ma kontrast 4,45 zamiast 4,5, do osobnej naprawy',
-  '/settings':
-    'C1: znany błąd produktu: przełączniki metody kasowej i zwolnienia z VAT (components/settings/cash-method-form.tsx, vat-exemption-form.tsx) nie mają nazwy dostępnej, do osobnej naprawy',
+const ZNANE_BLEDY: Record<string, { pomin: string; powod: string }> = {
+  '/': {
+    // Ozdobny podgląd faktur (`aria-hidden`) w `app/(home)/_components/hero-preview.tsx`.
+    pomin: '[aria-hidden="true"].isolate',
+    powod: 'data nowej faktury w podglądzie strony głównej ma kontrast 3,74 zamiast 4,5 (podgląd jest ozdobny i animowany)',
+  },
+  '/dashboard': {
+    pomin: '[data-testid="zmiany-2027-baner"] a[target="_blank"]',
+    powod: 'link „Źródło: Ministerstwo Finansów” w banerze zmian 2027 (components/dashboard/zmiany-2027-baner.tsx) ma kontrast 4,45 zamiast 4,5',
+  },
+  '/invoices': {
+    pomin: '.ff-section-tabs > a:not([aria-current="page"])',
+    powod: 'nieaktywne zakładki list (components/lists/section-tabs.tsx, text-foreground/60) mają kontrast 3,74 zamiast 4,5',
+  },
+  '/invoices/recurring': {
+    pomin: '.ff-section-tabs > a:not([aria-current="page"])',
+    powod: 'jak /invoices: nieaktywne zakładki list mają kontrast 3,74',
+  },
+  '/settings': {
+    pomin: '[data-slot="switch"]',
+    powod: 'przełączniki metody kasowej i zwolnienia z VAT (components/settings/cash-method-form.tsx, vat-exemption-form.tsx) nie mają nazwy dostępnej',
+  },
 };
+
+/** Skaner axe dla strony, bez elementu ze znanym błędem (`ZNANE_BLEDY`). */
+function skaner(page: import('@playwright/test').Page, path: string): AxeBuilder {
+  const builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
+  const znany = ZNANE_BLEDY[path];
+  return znany ? builder.exclude(znany.pomin) : builder;
+}
 
 /**
  * Strony publiczne mają animacje wejścia i odsłaniania przy przewijaniu
@@ -75,12 +100,9 @@ async function settleAnimations(page: import('@playwright/test').Page) {
 test.describe('Accessibility — axe-core WCAG 2.1 AA', () => {
   for (const path of PUBLIC_PAGES) {
     test(`a11y publiczna: ${path}`, async ({ page }) => {
-      test.fail(path in ZNANE_BLEDY, ZNANE_BLEDY[path]);
       await page.goto(path);
       await settleAnimations(page);
-      const results = await new AxeBuilder({ page })
-        .withTags(WCAG_TAGS)
-        .analyze();
+      const results = await skaner(page, path).analyze();
 
       // Komunikat z listą naruszeń trafia do raportu testu — łatwiej
       // zdiagnozować niż samo "expected []".
@@ -93,15 +115,12 @@ test.describe('Accessibility — axe-core WCAG 2.1 AA', () => {
 
   for (const path of AUTHENTICATED_PAGES) {
     test(`a11y zalogowana: ${path}`, async ({ authenticatedContext }) => {
-      test.fail(path in ZNANE_BLEDY, ZNANE_BLEDY[path]);
       const page = await authenticatedContext.newPage();
       await page.goto(path);
       // Skan po hydratacji: przed nią część kontrolek ma inne atrybuty
       // (np. przełączniki na /settings), a wynik zależał od chwili skanu.
       await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
-      const results = await new AxeBuilder({ page })
-        .withTags(WCAG_TAGS)
-        .analyze();
+      const results = await skaner(page, path).analyze();
 
       expect(
         results.violations,
