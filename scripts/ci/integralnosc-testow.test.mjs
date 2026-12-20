@@ -38,8 +38,8 @@ test('bez zmian liczby i z nowymi testami: przechodzi', () => {
 test('usunięty test albo asercja: zatrzymany', () => {
   const t = ocen({ pliki: [plik({ po: JEDEN })], galaz: 'claude/x' });
   assert.equal(t.ok, false);
-  assert.match(t.bledy.join('\n'), /liczba testów spada: 2 → 1/);
-  assert.match(t.bledy.join('\n'), /liczba asercji spada: 3 → 2/);
+  assert.match(t.bledy.join('\n'), /vitest: liczba testów spada: 2 → 1/);
+  assert.match(t.bledy.join('\n'), /vitest: liczba asercji spada: 3 → 2/);
   const a = ocen({ pliki: [plik({ po: DWA.replace('expect(2).toBe(2); ', '') })], galaz: 'claude/x' });
   assert.equal(a.ok, false);
   assert.match(a.bledy.join('\n'), /asercji spada: 3 → 2/);
@@ -95,6 +95,19 @@ it(\`c \${'x'}\`, () => { expect('app/**/*.tsx').toBeTruthy(); });
   assert.deepEqual(policz(kod), { testy: 3, asercje: 3 });
   const regex = "const POZA = [/^app\\/admin\\//, /'/]; it('a', () => { expect(POZA.length).toBe(2); });\nconst x = a / b / c; it('b', () => { expect(x).toBe(1); });\n";
   assert.deepEqual(policz(regex), { testy: 2, asercje: 2 }, 'literał wyrażenia regularnego i dzielenie');
+});
+
+test('B5 po drugim czytelniku: przeniesienie testu z vitest do e2e (którego PR nie uruchamia) zatrzymane: osobne sumy rodzin', () => {
+  const p = { plik: 'e2e/a.spec.ts', poprzedni: 'tests/unit/a.test.ts', status: 'renamed', przed: JEDEN, po: JEDEN };
+  const w = ocen({ pliki: [p], galaz: 'claude/x' });
+  assert.equal(w.ok, false);
+  assert.match(w.bledy.join('\n'), /vitest: liczba testów spada/);
+  const e2eZmiana = { plik: 'e2e/b.spec.ts', status: 'modified', przed: JEDEN, po: DWA };
+  assert.equal(ocen({ pliki: [e2eZmiana], galaz: 'claude/x' }).ok, true, 'zwykła zmiana e2e przechodzi');
+});
+
+test('B5 po drugim czytelniku: it.each<typ z nawiasem> i expectTypeOf<T>() się liczą', () => {
+  assert.deepEqual(policz("it.each<[(d: X) => string]>([[f]])('x', (f) => { expectTypeOf<X>().toBeObject(); });"), { testy: 1, asercje: 1 });
 });
 
 test('B5 po drugim czytelniku: e2e Playwright liczony; PR z bazą inną niż main zatrzymany', () => {

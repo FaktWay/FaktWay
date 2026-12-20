@@ -27,16 +27,23 @@ export const PLIK_TESTU = /(^|\/)[^/]+\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs)$/;
 // Ścieżki, które naprawdę uruchamiają vitest.config.ts, vitest.rls.config.ts,
 // vitest.filtr.config.ts, `pnpm test` (lib/xml) i `node --test` w ci.yml, oraz
 // e2e Playwright. Listy uruchomień są w CODEOWNERS i w maszynerii filtra.
-export const URUCHAMIANE = [
-  /^tests\/.+\.test\.tsx?$/,
-  /^lib\/xml\/(?:invoice-calculator|fa3-generator|validator)\.test\.ts$/,
-  /^(?:scripts\/(?:ci|security)|ops)\/.+\.test\.mjs$/,
-  /^e2e\/.+\.spec\.ts$/,
-];
-const uruchamiany = (plik) => URUCHAMIANE.some((w) => w.test(plik));
+// Sumy liczy się osobno dla każdej rodziny: test przeniesiony z vitest do e2e
+// (którego PR nie uruchamia) to spadek w vitest.
+export const URUCHAMIANE = {
+  vitest: /^tests\/.+\.test\.tsx?$/,
+  xml: /^lib\/xml\/(?:invoice-calculator|fa3-generator|validator)\.test\.ts$/,
+  node: /^(?:scripts\/(?:ci|security)|ops)\/.+\.test\.mjs$/,
+  e2e: /^e2e\/.+\.spec\.ts$/,
+};
+export function rodzina(plik) {
+  // Nowa linia w nazwie (git ją dopuszcza) nie może wyprowadzić pliku poza rodzinę.
+  const p = String(plik ?? '').replace(/[\r\n\u2028\u2029]/g, ' ');
+  return PLIK_TESTU.test(p) ? (Object.entries(URUCHAMIANE).find(([, w]) => w.test(p))?.[0] ?? null) : null;
+}
 const GALAZ_WZORCOW = 'wzorce/';
 // PR z gałęzi wzorce/* zwalnia ze spadku tylko wtedy, gdy zmienia wyłącznie
-// testy, dane testów i wzorce (do czasu manifestu księgowej AI z B2).
+// testy, dane testów i wzorce (do czasu manifestu księgowej AI z B2). Do tego
+// czasu taki PR może usunąć dowolny test z tests/: ostateczna granica to B2.
 const TYLKO_WZORCE = /^(?:tests\/|e2e\/|filtr\/przepisy\/)/;
 
 /** Kod bez komentarzy i bez treści napisów (cudzysłowy zostają), mały lekser. */
@@ -87,8 +94,8 @@ export function bezKomentarzy(kod) {
 /** { testy, asercje } w treści pliku testu. */
 export function policz(kod) {
   const czysty = bezKomentarzy(kod);
-  const testy = czysty.match(/(?<![\w.$])(?:it|test)(?:\.(?:each|concurrent|sequential|only|fails|todo|skip)(?:<[^()]*?>)?|\.(?:skipIf|runIf)\([^)]*\))*\s*[(`]/g) ?? [];
-  const asercje = czysty.match(/(?<![\w.$])(?:expect(?:\.soft)?|expectTypeOf|assert(?:\.\w+)?)\s*\(/g) ?? [];
+  const testy = czysty.match(/(?<![\w.$])(?:it|test)(?:\.(?:each|concurrent|sequential|only|fails|todo|skip)|\.(?:skipIf|runIf)\([^)]*\))*\s*[(`<]/g) ?? [];
+  const asercje = czysty.match(/(?<![\w.$])(?:expect(?:\.soft)?|expectTypeOf|assert(?:\.\w+)?)\s*[(<]/g) ?? [];
   return { testy: testy.length, asercje: asercje.length };
 }
 
@@ -106,10 +113,17 @@ export function ocen(dane) {
     dane.galaz.startsWith(GALAZ_WZORCOW) &&
     dane.galaz.length > GALAZ_WZORCOW.length &&
     dane.pliki.every((p) => TYLKO_WZORCE.test(p.plik) && (!p.poprzedni || TYLKO_WZORCE.test(p.poprzedni)));
-  const suma = { przed: { testy: 0, asercje: 0 }, po: { testy: 0, asercje: 0 } };
+  const suma = {};
+  const dodaj = (r, kiedy, w) => {
+    suma[r] ??= { przed: { testy: 0, asercje: 0 }, po: { testy: 0, asercje: 0 } };
+    suma[r][kiedy].testy += w.testy;
+    suma[r][kiedy].asercje += w.asercje;
+  };
   for (const p of dane.pliki) {
-    const byl = p.status !== 'added' && PLIK_TESTU.test(p.poprzedni ?? p.plik);
-    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.plik) && uruchamiany(p.plik);
+    const rPrzed = p.status !== 'added' ? rodzina(p.poprzedni ?? p.plik) : null;
+    const rPo = p.status !== 'removed' ? rodzina(p.plik) : null;
+    const byl = rPrzed !== null;
+    const jest = rPo !== null;
     if (!byl && !jest) continue;
     if ((byl && p.przed == null) || (jest && p.po == null)) {
       bledy.push(`${p.plik}: nie udało się pobrać treści, więc nie da się policzyć testów (fail-closed)`);
@@ -117,15 +131,15 @@ export function ocen(dane) {
     }
     const przed = byl ? policz(p.przed) : { testy: 0, asercje: 0 };
     const po = jest ? policz(p.po) : { testy: 0, asercje: 0 };
-    for (const k of ['testy', 'asercje']) {
-      suma.przed[k] += przed[k];
-      suma.po[k] += po[k];
-    }
+    if (byl) dodaj(rPrzed, 'przed', przed);
+    if (jest) dodaj(rPo, 'po', po);
     wiersze.push(`${p.plik}: testy ${przed.testy} → ${po.testy}, asercje ${przed.asercje} → ${po.asercje}`);
   }
   if (!wzorce) {
-    if (suma.po.testy < suma.przed.testy) bledy.push(`liczba testów spada: ${suma.przed.testy} → ${suma.po.testy}`);
-    if (suma.po.asercje < suma.przed.asercje) bledy.push(`liczba asercji spada: ${suma.przed.asercje} → ${suma.po.asercje}`);
+    for (const [r, { przed, po }] of Object.entries(suma)) {
+      if (po.testy < przed.testy) bledy.push(`${r}: liczba testów spada: ${przed.testy} → ${po.testy}`);
+      if (po.asercje < przed.asercje) bledy.push(`${r}: liczba asercji spada: ${przed.asercje} → ${po.asercje}`);
+    }
   }
   return { ok: bledy.length === 0, bledy, wiersze, suma, wzorce };
 }
@@ -183,8 +197,8 @@ async function zbierzDane(repo, numer, token) {
   const wynik = [];
   for (const p of pliki) {
     const poprzedni = p.previous_filename;
-    const byl = p.status !== 'added' && PLIK_TESTU.test(poprzedni ?? p.filename);
-    const jest = p.status !== 'removed' && PLIK_TESTU.test(p.filename) && uruchamiany(p.filename);
+    const byl = p.status !== 'added' && rodzina(poprzedni ?? p.filename) !== null;
+    const jest = p.status !== 'removed' && rodzina(p.filename) !== null;
     if (!byl && !jest) {
       wynik.push({ plik: p.filename, status: p.status, poprzedni });
       continue;
@@ -214,7 +228,8 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((blad) => {
-    console.error(`Integralność testów: błąd: ${blad.message}. Przy 403 albo przekroczeniu czasu: za dużo plików testów w jednym PR, podziel go.`);
+    const rada = / 403 /.test(blad.message) ? ' Za dużo plików testów w jednym PR (limit zapytań API): podziel go.' : '';
+    console.error(`Integralność testów: błąd: ${blad.message}.${rada}`);
     process.exitCode = 2;
   });
 }
