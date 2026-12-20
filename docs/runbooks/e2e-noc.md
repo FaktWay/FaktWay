@@ -63,8 +63,14 @@ Każdy to osobna naprawa. Po naprawie usuń znacznik w teście i wiersz tutaj.
 | Test | Powód |
 |---|---|
 | `08-analizy`: dwa testy pustych stanów | błąd testu: firma bez weryfikacji KSeF widzi dane przykładowe; test potrzebuje firmy po weryfikacji |
-| `01-auth`: rejestracja (na lokalnym Supabase) | błąd testu: lokalny Supabase nie wymaga potwierdzenia e-maila (`supabase/config.toml`), a test zakłada potwierdzenie |
-| `01-auth`: reset hasła; `09-biometria`: sześć testów z dodaniem urządzenia | ograniczenie środowiska: build produkcyjny pod `http://localhost`, a zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) wymaga wtedy https. Tylko przy `E2E_BUILD_PRODUKCYJNY=1` (`PRODUKCJA_NA_HTTP` w `e2e/helpers/test-data.ts`) |
+
+Pominięte w tym środowisku (`test.skip`; `test.fail` przyjąłby każdą porażkę,
+także prawdziwy błąd logowania):
+
+| Test | Powód |
+|---|---|
+| `01-auth`: rejestracja (na lokalnym Supabase) | lokalny Supabase nie wymaga potwierdzenia e-maila (`supabase/config.toml`), a test sprawdza potwierdzenie; biegnie na stagingu |
+| `01-auth`: reset hasła; `09-biometria`: sześć testów z dodaniem urządzenia | build produkcyjny pod `http://localhost`, a zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) wymaga wtedy https. Tylko przy `E2E_BUILD_PRODUKCYJNY=1` (`PRODUKCJA_NA_HTTP` w `e2e/helpers/test-data.ts`); naprawa: https w CI |
 
 Pominięte elementy w skanie a11y (`ZNANE_BLEDY` w `e2e/tests/06-accessibility.spec.ts`;
 reszta strony jest sprawdzana):
