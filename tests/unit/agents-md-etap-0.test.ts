@@ -52,6 +52,15 @@ describe('AGENTS.md (etap 0, D1)', () => {
     expect(tekst).toContain('`NOCNY_STOP=1`');
   });
 
+  it('hook ścieżek chronionych i plan zadań tylko z `planista/*` (D3, D2)', () => {
+    expect(tekst).toContain('scripts/filtr/przed-edycja.sh');
+    const ustawienia = readFileSync(join(ROOT, '.claude/settings.json'), 'utf8');
+    expect(ustawienia).toContain('scripts/filtr/przed-edycja.sh');
+    expect(tekst).toMatch(/`planista\/\*` \(jedyna, która zmienia plan zadań/);
+    expect(tekst).toContain('/nastepne-zadanie');
+    expect(existsSync(join(ROOT, 'docs/budowa/zadania.json'))).toBe(true);
+  });
+
   it('wskazuje start sesji i runbook infrastruktury', () => {
     expect(tekst).toContain('bash scripts/start-sesji.sh');
     expect(tekst).toContain('docs/runbooks/coolify-pulapki.md');

@@ -20,11 +20,10 @@ sekrety i wydania. Wszystko inne robią agenci według tego pliku.
 
 ## Start sesji
 
-1. `git status`; w worktree świeże zależności daje `bash scripts/dev/przygotuj-worktree.sh` (w Claude Code robi to hook SessionStart).
-2. `bash scripts/start-sesji.sh`: kod inny niż 0 to stop. Plik `STOP` na `origin/main` znaczy czerwone środowisko prób; pracuje wtedy tylko sesja naprawy (`--naprawa` albo gałąź `naprawa/*`), a jej PR usuwa `STOP` ([`stop-srodowiska-prob.md`](docs/runbooks/stop-srodowiska-prob.md)). Zadanie z planu bierze ręcznie uruchamiane `/nastepne-zadanie`; gdy skrypt nie wypisuje „Następne zadanie”, plan zadań jeszcze nie działa.
-3. Dopóki trwa etap 0, sesja zaczyna od [`docs/budowa/etap-0.md`](docs/budowa/etap-0.md) i jego zasad.
-4. Gałęzie: `ustawienia/*` (maszyneria i zasady), `wzorce/*` (wiedza prawna, usunięcie testu), `naprawa/*` (przy `STOP`),
-   `claude/<kod-ustalenia>-<temat>` (naprawa błędu), `budowa/<id>-<temat>` (zadanie z planu), `planista/*` (jedyna, która zmienia `docs/budowa/zadania.json`).
+1. `git status`; w worktree świeże zależności daje `bash scripts/dev/przygotuj-worktree.sh` (w Claude Code robi to hook SessionStart). Dopóki trwa etap 0, sesja zaczyna od [`docs/budowa/etap-0.md`](docs/budowa/etap-0.md) i jego zasad.
+2. `bash scripts/start-sesji.sh`: kod inny niż 0 to stop. Plik `STOP` na `origin/main` znaczy czerwone środowisko prób; pracuje wtedy tylko sesja naprawy (`--naprawa` albo gałąź `naprawa/*`), a jej PR usuwa `STOP` ([`stop-srodowiska-prob.md`](docs/runbooks/stop-srodowiska-prob.md)). Zwykłej sesji skrypt wypisuje też następne zadanie z planu [`zadania.json`](docs/budowa/zadania.json) ([`README`](docs/budowa/README.md)); bierze je ręcznie uruchamiane `/nastepne-zadanie`.
+3. Gałęzie: `ustawienia/*` (maszyneria i zasady), `wzorce/*` (wiedza prawna, usunięcie testu), `naprawa/*` (przy `STOP`),
+   `claude/<kod-ustalenia>-<temat>` (naprawa błędu), `budowa/<id>-<temat>` (zadanie z planu), `planista/*` (jedyna, która zmienia plan zadań; sprawdza to kontrola „Zadania: tylko planista”).
 
 ## Projekt
 
@@ -38,8 +37,7 @@ Aplikacja SaaS do wystawiania i odbierania faktur VAT w integracji z KSeF 2.0 (K
 - pg-boss: zadania w tle (worker to druga aplikacja w Coolify, `lib/jobs/`; lokalnie `pnpm worker:dev` z `DATABASE_URL`). Inngest odpięty 02.10.2026, bez powrotu.
 - Pliki przez API S3 (`lib/storage/r2.ts`, zmienne `R2_*`; produkcja: MinIO na `ops-1`): XML FA(3), UPO, zdjęcia.
 - Redis (`lib/cache/redis.ts`): własny redis:7.2 na `app-1` z nakładką `hiett/serverless-redis-http` udającą REST Upstash (stąd `UPSTASH_REDIS_REST_*` i `@upstash/redis`). To nie chmura Upstash i nie podprocesor (dane na Hetznerze). Bez Redisa m.in. 2FA i operacje na haśle odmawiają (fail-closed, pełna lista w nagłówku `lib/cache/redis.ts`).
-- Hosting: Hetzner i Coolify, jedyny od 14.09.2026 (szczegóły w „Infrastruktura i dostępy”).
-- **pnpm** (`pnpm-lock.yaml`); w katalogu głównym nie używaj `npm install`.
+- Hosting: Hetzner i Coolify, jedyny od 14.09.2026 (szczegóły w „Infrastruktura i dostępy”). **pnpm** (`pnpm-lock.yaml`); w katalogu głównym nie używaj `npm install`.
 
 ## Konwencje kodu
 
@@ -149,6 +147,8 @@ faktura, JPK, KSeF, przechowywanie danych), **R2** wprowadza w błąd (szacunki,
   Agent ich nie nadaje: ani przez `gh`, ani przez `scal-pr.sh`. W opisie PR i w raporcie wypisuje, których
   etykiet PR potrzebuje (raport dnia o 7:00 sam zgłasza PR czekające na zgody, [`raport-dnia.md`](docs/runbooks/raport-dnia.md)).
   Definicji etykiet nie zmieniasz. Gdy filtr blokuje: [`filtr.md`](docs/runbooks/filtr.md).
+- Hook `scripts/filtr/przed-edycja.sh` (`.claude/settings.json`): sesja na gałęzi innej niż `ustawienia/*` nie zmienia ścieżek
+  `MASZYNERIA`, a innej niż `wzorce/*` ścieżek `WIEDZA` (listy w `scripts/filtr/straz.mjs`). Hooka nie obchodzisz.
 - Inne bramki na PR: „Recenzja AI 1” (każdy PR) i „Recenzja AI 2” (pieniądze, podatki, pliki urzędowe, KSeF, RLS,
   migracje) czytają zmianę, nie opis PR; „Integralność testów” (liczba testów i asercji nie spada, usunięcie pliku
   testu tylko z `wzorce/*`); eslint przeciw `.only`, `.skip` i testom bez asercji; „Mutacje (pliki pieniędzy)”
