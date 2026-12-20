@@ -167,7 +167,7 @@ Statusy: `do zrobienia`, `w toku`, `czeka na właściciela`, `zrobione`.
 | A3 | zrobione | #1100 | 22 PR zamknięte; #1083 i #1081 scalone po drugim czytelniku; #1069 nie przeszedł (uwaga blokująca w PR); #1007 wstrzymany; #1005, #1004, #998, #762 czekają na B2; 18 nocnych i 6 Renovate na nową bramkę |
 | A4 | zrobione | #1099 | |
 | A5 | zrobione | bez PR | główny katalog na `main` (20.12); 123 worktree mniej, 47 zostaje (zmiany albo niewypchnięty commit) |
-| B1 | do zrobienia | | |
+| B1 | zrobione | #1102 | Agent guard i Test-first bez wyjątku dla „PR ludzi”; do B2 każdy PR w obszarze z `CODEOWNERS` czeka na `zgoda:obszar-wrazliwy` od właściciela |
 | B2 | do zrobienia | | |
 | B3 | do zrobienia | | |
 | B4 | do zrobienia | | |
