@@ -100,7 +100,7 @@ Brak linii fazy albo zła kolejność numerów to poprawka nagłówka albo numer
 | wdrożyć teraz, z tymi samymi bramkami i raportem | `--teraz` (dzienne wdrożenie jest decyzją Bartosza, `AGENTS.md`, niezmiennik 4) |
 | tylko zobaczyć plan, nic nie zmieniając | `./scripts/ops/nocne-wdrozenie.sh --sucho` (z Maca albo z ops-1) |
 | wydać (noc wdroży to wydanie) | `/wydaj` w Claude Code, tylko właściciel (sekcja „Wydanie”) |
-| zobaczyć ostatnie wydanie | `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie` |
+| zobaczyć ostatnie wydanie | `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie` (kod 1: znacznik poza main, 3: `git fetch` padł) |
 | plan dla konkretnego SHA z main | `./scripts/ops/nocne-wdrozenie.sh --sucho --sha <40 znaków>`; `--sha` bez `--sucho` jest odrzucane |
 | log ostatniego przebiegu | `/var/log/faktway-nocne/` na ops-1, `journalctl -u faktway-nocne-wdrozenie` |
 | odinstalować | `--odinstaluj` (timer, wrapper, env, klucz) |
@@ -123,7 +123,9 @@ commicie i wypycha tylko ten znacznik.
 - Noc pobiera znaczniki z GitHuba z `--prune`: znacznik usunięty na GitHubie
   przestaje się liczyć także na ops-1.
 - Inna nazwa zaczynająca się od `wydanie-` albo data z przyszłości: pomijana
-  i zgłaszana (⚠️). Znacznik na commicie spoza `origin/main`: odmowa (🔴).
+  i zgłaszana (⚠️). Znacznik na commicie spoza linii scaleń `origin/main`
+(pierwsi rodzice, czyli także commit z wnętrza scalonej gałęzi PR): odmowa (🔴).
+Agent nigdy nie tworzy, nie przesuwa i nie usuwa tych znaczników.
 - Kod runnera (ten skrypt) noc nadal bierze z `origin/main`; z wydania bierze
   tylko commit do wdrożenia.
 - Ograniczenie: agenci pracują na koncie GitHub właściciela, więc nic na

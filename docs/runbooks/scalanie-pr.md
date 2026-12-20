@@ -4,7 +4,8 @@
 > scalania GitHuba, a **agent sam scala PR** bez pytania Bartosza
 > (niezmiennik 1 w `AGENTS.md`). Główna droga to **etykieta `scal`**:
 > jedna linia `./scripts/ops/scal-pr.sh N`, ta sama w sesji lokalnej, w Codexie
-> i w chmurze. Migracje i wdrożenie robi nocny przebieg
+> i w chmurze. Scalony PR wejdzie na produkcję po najbliższym `/wydaj`
+> właściciela; migracje i wdrożenie robi potem nocny przebieg
 > ([`nocne-wdrozenie.md`](nocne-wdrozenie.md), „Po scaleniu” niżej).
 > Powiązane: [`filtr.md`](filtr.md).
 
@@ -232,11 +233,12 @@ gh api -X PATCH repos/FaktWay/FaktWay/pulls/N -f base=main
 
 ## Po scaleniu
 
-Scalenie niczego nie wdraża od razu: migracje i wdrożenie robi nocny przebieg
+Scalenie niczego nie wdraża: PR wejdzie na produkcję po najbliższym `/wydaj`
+właściciela, a migracje i wdrożenie robi potem nocny przebieg
 ([`nocne-wdrozenie.md`](nocne-wdrozenie.md)). Zasady migracji:
 [`wgrywanie-migracji.md`](wgrywanie-migracji.md), ręczne wdrożenie:
 [`wdrozenie-produkcji.md`](wdrozenie-produkcji.md). W raporcie podajesz PR,
-SHA w `main` i migracje, które wejdą z nocnym przebiegiem.
+SHA w `main` i migracje, które wejdą z nocnym przebiegiem po wydaniu.
 
 ## Konfiguracja jednorazowa (Bartosz)
 

@@ -16,8 +16,9 @@ bez `--teraz`, bez `wdroz-produkcje.sh`, bez SSH.
 1. **Stan.** W katalogu repo:
    `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie` (pobiera `main` i znaczniki,
    wypisuje ostatnie wydanie i jego SHA albo `brak`; ostrzega o pominiętych
-   znacznikach, przekaż to właścicielowi). Kod 1 znaczy, że ostatni znacznik
-   leży poza `main`: pokaż komunikat i skończ. Potem `git rev-parse origin/main`.
+   znacznikach, przekaż to właścicielowi). Kod 1: ostatni znacznik leży poza
+   `main`, pokaż komunikat i skończ. Kod 3: `git fetch` padł (sieć, GitHub),
+   nie wiadomo, co jest na GitHubie, powiedz to i skończ. Potem `git rev-parse origin/main`.
    Jeśli ostatnie wydanie to już `origin/main`: powiedz „nic nowego do wydania” i skończ.
 2. **Co wejdzie.** `git log --first-parent --format='%h %s' <SHA ostatniego wydania>..origin/main`
    (przy `brak`: `git log --first-parent -30 --format='%h %s' origin/main`).
@@ -30,16 +31,23 @@ bez `--teraz`, bez `wdroz-produkcje.sh`, bez SSH.
    spróbować za kilkanaście minut.
 4. **Potwierdzenie.** Napisz: „Wydać `<skrót SHA>` (<liczba> zmian)? Noc o 03:30
    wdroży to na produkcję.” Czekaj na wyraźne „tak” w tej rozmowie.
-5. **Nazwa.** `D=$(TZ=Europe/Warsaw date +%F)`. Gdy `git ls-remote --tags origin "refs/tags/wydanie-$D"`
-   nic nie zwraca: `wydanie-$D`. W przeciwnym razie pierwszy wolny
-   `wydanie-$D.2`, `wydanie-$D.3`, … (sprawdzaj tak samo, przez `ls-remote`).
+5. **Nazwa.** Najwyższy dzisiejszy numer na GitHubie plus jeden (nie pierwszy
+   wolny: po `.3` przychodzi `.4`, nawet gdy `.2` usunięto):
+   ```bash
+   D=$(TZ=Europe/Warsaw date +%F)
+   N=$(git ls-remote --tags origin "refs/tags/wydanie-$D*" | awk -v p="refs/tags/wydanie-$D" '$2==p{if(n<1)n=1} index($2,p".")==1{s=substr($2,length(p)+2); sub(/\^\{\}$/,"",s); if(s~/^[0-9]+$/ && s+0>n) n=s+0} END{print n+0}')
+   ```
+   `N=0`: `wydanie-$D`. W przeciwnym razie `wydanie-$D.$((N + 1))`. Przy
+   `N` równym 99 skończ: noc przyjmuje przyrostki do `.99`.
 6. **Znacznik.** Na dokładnym SHA z kroku 3, z opisem:
    `git tag -a <nazwa> <SHA> -m "Wydanie <nazwa>: <skrót SHA>, zatwierdził właściciel (/wydaj)"`,
    potem wypchnij tylko ten znacznik: `git push origin refs/tags/<nazwa>`.
    Żadnych gałęzi, `--tags`, `--force`, `--no-verify`. Gdy hook przed pushem
    coś zatrzyma, nie obchodź go: pokaż komunikat i skończ. Istniejących
    znaczników nie przesuwasz i nie usuwasz.
-7. **Sprawdzenie.** `git ls-remote origin "refs/tags/<nazwa>^{}"` musi pokazać ten SHA.
+7. **Sprawdzenie.** Uruchom jeszcze raz `./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie`.
+   Musi wypisać dokładnie `<nazwa> <SHA>` (to samo wybierze noc). Inny wynik albo
+   kod różny od 0: powiedz właścicielowi, że wydanie się nie udało, i pokaż wynik.
 8. **Raport.** Nazwa wydania, SHA, lista zmian, migracje. Dalej: noc o 03:30
    wdroży i napisze na Telegram. Jeśli właściciel chce od razu, sam uruchamia
    `./scripts/ops/zainstaluj-nocne-wdrozenie.sh --teraz` (te same bramki).

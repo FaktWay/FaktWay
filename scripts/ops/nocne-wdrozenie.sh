@@ -10,7 +10,7 @@
 #   ./scripts/ops/nocne-wdrozenie.sh --sucho          # tylko odczyty i plan
 #   ./scripts/ops/nocne-wdrozenie.sh --teraz          # prawdziwy przebieg poza oknem nocnym
 #   ./scripts/ops/nocne-wdrozenie.sh --sucho --sha <40 znaków> # plan dla tego SHA z main (tylko z --sucho)
-#   ./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie   # najnowsze wydanie i jego SHA (dla /wydaj)
+#   ./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie   # najnowsze wydanie i SHA (dla /wydaj); kod 1 = poza main, 3 = fetch padł
 #   ./scripts/ops/nocne-wdrozenie.sh --test-raportu    # jedna wiadomość próbna na Telegram
 #
 # Kolejność (docs/runbooks/nocne-wdrozenie.md):
@@ -122,11 +122,18 @@ data_istnieje() {
   [ "$d" -le "$max" ]
 }
 
-# SHA commitu znacznika, gdy leży na origin/main; inaczej pusto i kod 1.
+# Pełny SHA na linii pierwszych rodziców origin/main: stan main po scaleniu
+# któregoś PR, nie commit z wnętrza scalonej gałęzi. Here-string, nie potok
+# z `grep -q` (przy pipefail SIGPIPE dawał fałszywe „nie”).
+na_main() {
+  jest_sha "$1" && grep -qxF "$1" <<<"$(git -C "$ROOT" rev-list --first-parent origin/main 2>/dev/null)"
+}
+
+# SHA commitu znacznika, gdy leży na main (na_main); inaczej pusto i kod 1.
 sha_wydania() {
   local sha
   sha=$(git -C "$ROOT" rev-parse --verify --quiet "refs/tags/$1^{commit}") || return 1
-  jest_sha "$sha" && git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null || return 1
+  na_main "$sha" || return 1
   printf '%s' "$sha"
 }
 
@@ -278,7 +285,7 @@ glowna() {
     return 2
   fi
   if [ "$POKAZ_WYDANIE" = 1 ]; then
-    pobierz_main_i_wydania || { echo "git fetch padł" >&2; return 1; }
+    pobierz_main_i_wydania || { echo "git fetch padł: nie wiem, co jest na GitHubie." >&2; return 3; }
     wybierz_wydanie
     [ -z "$POMINIETE" ] || echo "Pominięte znaczniki: $POMINIETE" >&2
     if [ -z "$WYDANIE" ]; then echo "brak"; return 0; fi
@@ -343,13 +350,13 @@ glowna() {
       return 0
     fi
     if ! sha=$(sha_wydania "$WYDANIE"); then
-      raport blad "znacznik $WYDANIE poza main" "Nie wskazuje commitu z origin/main. Nic nie zmieniłem. Usuń znacznik (git push origin :refs/tags/$WYDANIE) i wydaj ponownie przez /wydaj."
+      raport blad "znacznik $WYDANIE poza main" "Nie wskazuje commitu z linii scaleń origin/main (pierwszy rodzic). Nic nie zmieniłem. Usuń znacznik (git push origin :refs/tags/$WYDANIE) i wydaj ponownie przez /wydaj."
       ping_hc /fail
       return 1
     fi
     log "Wydanie: $WYDANIE = $(skrot "$sha")"
-  elif ! jest_sha "$sha" || ! git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
-    raport blad "SHA poza main" "„$sha” nie jest pełnym SHA z origin/main. Nic nie zmieniłem."
+  elif ! na_main "$sha"; then
+    raport blad "SHA poza main" "„$sha” nie jest pełnym SHA z linii scaleń origin/main. Nic nie zmieniłem."
     ping_hc /fail
     return 1
   fi

@@ -177,7 +177,8 @@ Dostęp: `ssh -i $K root@$DB` (i analogicznie `$APP`, `$OPS`).
    `TRUNCATE`, `DELETE FROM`, `UPDATE` na wierszach, `RENAME`, zmiany typu
    kolumny. Te tylko za zgodą Bartosza, ręcznie. Nagłówek każdej migracji ma
    linię `-- KIEDY WGRAĆ: PRZED wdrożeniem …` albo `-- KIEDY WGRAĆ: PO wdrożeniu …`. `pnpm db:push:prod` nie działa
-   (wyłączony).
+   (wyłączony). Migrację „PO wdrożeniu” wgrywa się dopiero wtedy, gdy wydanie,
+   które ją zawiera, działa na produkcji (robi to sama noc), nigdy zaraz po scaleniu.
 4. **Wdrożenie: co noc samo, w dzień na polecenie Bartosza.** Repo nie ma
    webhooka, więc push do `main` niczego nie wdraża. Co noc o 03:30 (Warszawa)
    timer na `ops-1` (`scripts/ops/nocne-wdrozenie.sh`, runbook
@@ -189,7 +190,8 @@ Dostęp: `ssh -i $K root@$DB` (i analogicznie `$APP`, `$OPS`).
    migracje „po”, przy porażce wraca na poprzedni SHA i raportuje na Telegram.
    Wdrożenie w dzień: `scripts/ops/zainstaluj-nocne-wdrozenie.sh --teraz` albo
    `scripts/ops/wdroz-produkcje.sh`, tylko na polecenie Bartosza. Wstrzymanie
-   nocy: `zainstaluj-nocne-wdrozenie.sh --wstrzymaj`.
+   nocy: `zainstaluj-nocne-wdrozenie.sh --wstrzymaj`. Agent nigdy nie tworzy,
+   nie przesuwa i nie usuwa `refs/tags/wydanie-*`; robi to tylko właściciel przez `/wydaj`.
 5. **Sesja bez `.agents/infra.env` i klucza SSH** (chmura) nie wgrywa
    migracji i nie wdraża. Nie musi: scalony PR wdroży noc po `/wydaj`,
    a migracje „przed” i „po” wgra sama, jeśli nagłówek migracji mówi, kiedy.
@@ -223,7 +225,7 @@ Dawne sekcje tego pliku przeniesione są dosłownie; odnośniki typu
 | włączyć albo wyłączyć faktury w cenach brutto (tylko Bartosz, po warunkach z runbooka) | [`ceny-brutto-wylacznik.md`](docs/runbooks/ceny-brutto-wylacznik.md) | `./scripts/ops/ceny-brutto.sh stan`, potem `… wlacz --tak` |
 | sprawdzić, ilu firmom blokada „ten sam koszt dwa razy” zatrzyma KPiR i JPK (FZ-022) | [`koszt-dwa-razy.md`](docs/runbooks/koszt-dwa-razy.md) | `./scripts/ops/koszt-dwa-razy.sh` (tylko odczyt) |
 
-W Claude Code te same procedury otwierają skille `/wdrozenie`, `/migracja`,
+W Claude Code te same procedury otwierają skille `/wdrozenie`, `/wydaj`, `/migracja`,
 `/naprawa`, `/fa3-ksef`, `/telefon-review`, `/filtr` (`.claude/skills/`, odnośniki do
 runbooków; operacyjne tylko na polecenie).
 

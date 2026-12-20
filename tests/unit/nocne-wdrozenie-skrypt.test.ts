@@ -71,9 +71,13 @@ interface Scenariusz {
   lokalneZnaczniki?: Record<string, Cel>;
   /** Dodaje commit D na main po B (origin/main = D). */
   poWydaniu?: boolean;
+  /** Migracje dodane w commicie D (scalone, niewydane). */
+  migracjeD?: Record<string, string>;
+  /** Po B scala gałąź PR z commitem E (merge --no-ff): E jest przodkiem main, ale nie pierwszym rodzicem. */
+  galaz?: boolean;
 }
 
-type Cel = 'A' | 'B' | 'D' | 'poza';
+type Cel = 'A' | 'B' | 'D' | 'E' | 'poza';
 
 describe('nocne-wdrozenie.sh', () => {
   let dir = '';
@@ -82,6 +86,7 @@ describe('nocne-wdrozenie.sh', () => {
   let shaA = '';
   let shaB = '';
   let shaD = '';
+  let shaE = '';
   let shaPoza = '';
 
   const git = (cwd: string, ...args: string[]) => {
@@ -120,10 +125,22 @@ describe('nocne-wdrozenie.sh', () => {
     git(work, 'add', '-A');
     git(work, 'commit', '-q', '-m', 'Merge pull request #2 z testu: nowa funkcja');
     shaB = git(work, 'rev-parse', 'HEAD');
+    shaE = '';
+    if (s.galaz) {
+      git(work, 'checkout', '-q', '-b', 'pr-e');
+      writeFileSync(join(work, 'galaz.txt'), 'e\n');
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '-m', 'commit z gałęzi PR');
+      shaE = git(work, 'rev-parse', 'HEAD');
+      git(work, 'checkout', '-q', 'main');
+      git(work, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #4 z testu: gałąź', 'pr-e');
+    }
     shaD = '';
     if (s.poWydaniu) {
       writeFileSync(join(work, 'zmiana.txt'), 'd\n');
-      git(work, 'commit', '-q', '-am', 'Merge pull request #3 z testu: scalone, niewydane');
+      for (const [nazwa, tresc] of Object.entries(s.migracjeD ?? {})) writeFileSync(join(work, 'supabase/migrations', nazwa), tresc);
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '-m', 'Merge pull request #3 z testu: scalone, niewydane');
       shaD = git(work, 'rev-parse', 'HEAD');
     }
     git(work, 'push', '-q', 'origin', 'main');
@@ -134,7 +151,7 @@ describe('nocne-wdrozenie.sh', () => {
     git(work, 'commit', '-q', '-m', 'commit spoza main');
     shaPoza = git(work, 'rev-parse', 'HEAD');
     git(work, 'checkout', '-q', 'main');
-    const cel = (c: Cel) => ({ A: shaA, B: shaB, D: shaD, poza: shaPoza })[c];
+    const cel = (c: Cel) => ({ A: shaA, B: shaB, D: shaD, E: shaE, poza: shaPoza })[c];
     const znaczniki = s.znaczniki ?? { 'wydanie-2026-12-19': 'B' };
     for (const [nazwa, c] of Object.entries(znaczniki)) {
       git(work, 'tag', '-a', '-m', `Wydanie ${nazwa}`, nazwa, cel(c));
@@ -171,7 +188,7 @@ describe('nocne-wdrozenie.sh', () => {
     if (s.brakMiejsca) writeFileSync(join(fake, 'brak-miejsca'), '');
 
     // Argumenty „B” i „D” w scenariuszu to skróty: podmieniamy je na pełne SHA z atrapy.
-    const podmianySha: Record<string, string> = { B: shaB, D: shaD };
+    const podmianySha: Record<string, string> = { B: shaB, D: shaD, E: shaE };
     const skrypt = `
 set -uo pipefail
 export NOCNE_BIBLIOTEKA=1 NOCNE_ENV=/nie/ma NOCNE_STOP="${fake}/STOP" NOCNE_LOG_DIR="${fake}/log" NOCNE_CI_CZEKAJ_MIN=0 NOCNE_OBRAZY_CZEKAJ_MIN=0
@@ -536,10 +553,49 @@ echo "KOD=$?"
       expect(r.out).toMatch(/--sha tylko z --sucho/);
     });
 
-    itJq('--pokaz-wydanie wypisuje najnowsze wydanie i jego commit, bez infra.env', () => {
-      const r = uruchom({ znaczniki: { 'wydanie-2026-12-18': 'A', 'wydanie-2026-12-19': 'B' }, args: ['--pokaz-wydanie'] });
+    /** Prawdziwe uruchomienie skryptu z kopii w repo testowym: bez atrap i bez .agents/infra.env. */
+    function pokazWydanieWprost(s: Scenariusz, popsuj?: () => void) {
+      przygotujRepo({}, s);
+      copyFileSync(SKRYPT, join(work, 'scripts/ops/nocne-wdrozenie.sh'));
+      copyFileSync(resolve(__dirname, '../../scripts/ops/coolify-wspolne.sh'), join(work, 'scripts/ops/coolify-wspolne.sh'));
+      popsuj?.();
+      const env = { ...process.env };
+      for (const k of ['K', 'OPS', 'APP', 'DB', 'PGC', 'RESTC', 'APP_PREFIX', 'WORKER_PREFIX']) delete env[k];
+      return spawnSync('bash', [join(work, 'scripts/ops/nocne-wdrozenie.sh'), '--pokaz-wydanie'], { cwd: work, encoding: 'utf8', env });
+    }
+
+    itJq('--pokaz-wydanie wypisuje najnowsze wydanie i jego commit (prawdziwy skrypt, bez .agents/infra.env)', () => {
+      const r = pokazWydanieWprost({ znaczniki: { 'wydanie-2026-12-18': 'A', 'wydanie-2026-12-19': 'B' } });
+      expect(existsSync(join(work, '.agents/infra.env'))).toBe(false);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.trim()).toBe(`wydanie-2026-12-19 ${shaB}`);
+    });
+
+    itJq('--pokaz-wydanie: padnięty git fetch to kod 3 (inny niż znacznik poza main)', () => {
+      const r = pokazWydanieWprost({}, () => git(work, 'remote', 'set-url', 'origin', join(dir, 'nie-ma.git')));
+      expect(r.status).toBe(3);
+      expect(r.stderr).toMatch(/git fetch padł/);
+    });
+
+    itJq('migracja z commitu po wydaniu nie jest ani planowana, ani wgrywana', () => {
+      const r = uruchom({ poWydaniu: true, migracjeD: { '00300_x.sql': `${NAGL('PRZED')}CREATE TABLE x (id int);\n` } });
       expect(r.kod).toBe(0);
-      expect(r.stdout).toContain(`wydanie-2026-12-19 ${shaB}`);
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      expect(r.out).not.toContain('00300');
+      expect(r.telegram.join('\n')).toMatch(/przed=brak, po=brak/);
+    });
+
+    itJq('znacznik na commicie scalonej gałęzi PR (przodek main, ale nie pierwszy rodzic): odmowa', () => {
+      const r = uruchom({ galaz: true, znaczniki: { 'wydanie-2026-12-20': 'E' } });
+      expect(r.kod).toBe(1);
+      expect(r.calls).toEqual([]);
+      expect(r.telegram.join('\n')).toMatch(/🔴.*wydanie-2026-12-20 poza main/);
+    });
+
+    itJq('--sucho --sha na commicie scalonej gałęzi PR: odmowa', () => {
+      const r = uruchom({ galaz: true, args: ['--sucho', '--sha', 'E'] });
+      expect(r.kod).toBe(1);
+      expect(r.out).toMatch(/SHA poza main/);
     });
   });
 
