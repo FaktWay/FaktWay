@@ -69,16 +69,22 @@ function listyPodKatalogiem(wzgledna, pelna) {
 function bezHeredoc(polecenie) {
   const wynik = [];
   const czekajace = [];
+  let pominiete = [];
   for (const linia of polecenie.split('\n')) {
     if (czekajace.length > 0) {
       const { tag, taby } = czekajace[0];
-      if ((taby ? linia.replace(/^\t+/, '') : linia) === tag) czekajace.shift();
+      pominiete.push(linia);
+      if ((taby ? linia.replace(/^\t+/, '') : linia) === tag) {
+        czekajace.shift();
+        if (czekajace.length === 0) pominiete = [];
+      }
       continue;
     }
     wynik.push(linia);
     for (const m of linia.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([\w.-]+)\2/g)) czekajace.push({ tag: m[3], taby: m[1] === '-' });
   }
-  return wynik.join('\n');
+  // Tag się nie pojawił (np. `$((1<<2))`): to nie here-doc, linie wracają do sprawdzenia.
+  return [...wynik, ...pominiete].join('\n');
 }
 
 /** Słowa polecenia; przekierowania jako { cel }, separatory jako null. */
@@ -222,28 +228,7 @@ function galazRepo(korzen) {
   return null;
 }
 
-/** @returns {{ odmowa: false } | { odmowa: true, powod: string }} */
-export function ocenSciezke(sciezka, { cwd, projekt, bash = false }) {
-  const pelna = prawdziwa(resolve(cwd ?? projekt ?? process.cwd(), sciezka));
-  // Git od katalogu nadrzędnego: katalog-worktree pod .claude/worktrees liczy się jako ścieżka w repo nad nim.
-  const katalog = istniejacyKatalog(dirname(pelna));
-  const top = git(katalog, 'rev-parse', '--show-toplevel');
-  const zrodlo = projekt || cwd;
-  if (top && zrodlo && existsSync(zrodlo)) {
-    const projektowy = wspolnyGit(zrodlo);
-    if (projektowy && projektowy !== wspolnyGit(top)) return { odmowa: false };
-  }
-  const korzen = top ? realpathSync.native(top) : zrodlo ? prawdziwa(resolve(zrodlo)) : null;
-  if (!korzen) return { odmowa: false };
-  const wzgledna = relative(korzen, pelna);
-  if (wzgledna === '' || wzgledna.startsWith('..') || isAbsolute(wzgledna)) return { odmowa: false };
-  // Plik ignorowany przez git nie trafi do PR; settings.local.json może wyłączyć hooki, więc zostaje chroniony.
-  const ignorowany =
-    top && normalna(wzgledna) !== '.claude/settings.local.json' && gitUdany(korzen, 'check-ignore', '-q', '--', wzgledna);
-  const katalogBash = bash && existsSync(pelna) && statSync(pelna).isDirectory();
-  const listy = [...new Set([...(ignorowany ? [] : listyDlaSciezki(wzgledna)), ...(katalogBash ? listyPodKatalogiem(wzgledna, pelna) : [])])];
-  if (listy.length === 0) return { odmowa: false };
-  const galaz = top ? galazRepo(korzen) : null;
+function odmowa(listy, galaz, wzgledna) {
   const zla = listy.filter((l) => !(galaz && galaz.startsWith(l.prefiks) && galaz.length > l.prefiks.length));
   if (zla.length === 0) return { odmowa: false };
   const co = zla.map((l) => `${l.nazwa} (lista ${l.lista} w scripts/filtr/straz.mjs)`).join(' i ');
@@ -253,6 +238,33 @@ export function ocenSciezke(sciezka, { cwd, projekt, bash = false }) {
     odmowa: true,
     powod: `${wzgledna.split(sep).join('/')} to ścieżka ${co}; zmień ją w osobnej sesji ustawiacza na gałęzi ${gdzie}. ${stan}`,
   };
+}
+
+/** @returns {{ odmowa: false } | { odmowa: true, powod: string }} */
+export function ocenSciezke(sciezka, { cwd, projekt, bash = false }) {
+  const pelna = prawdziwa(resolve(cwd ?? projekt ?? process.cwd(), sciezka));
+  const zrodlo = projekt || cwd;
+  const projektowy = zrodlo && existsSync(zrodlo) ? wspolnyGit(zrodlo) : null;
+  const katalogBash = bash && existsSync(pelna) && statSync(pelna).isDirectory();
+  // Bash na korzeniu repo projektu (`rm -rf .`, `git checkout main -- .`, worktree): wszystkie listy.
+  const topCelu = katalogBash ? git(pelna, 'rev-parse', '--show-toplevel') : null;
+  if (topCelu && realpathSync.native(topCelu) === pelna) {
+    if (projektowy && projektowy !== wspolnyGit(pelna)) return { odmowa: false };
+    return odmowa(LISTY, galazRepo(pelna), relative(prawdziwa(resolve(cwd ?? pelna)), pelna) || '.');
+  }
+  // Git od katalogu nadrzędnego pliku.
+  const top = git(istniejacyKatalog(dirname(pelna)), 'rev-parse', '--show-toplevel');
+  if (top && projektowy && projektowy !== wspolnyGit(top)) return { odmowa: false };
+  const korzen = top ? realpathSync.native(top) : zrodlo ? prawdziwa(resolve(zrodlo)) : null;
+  if (!korzen) return { odmowa: false };
+  const wzgledna = relative(korzen, pelna);
+  if (wzgledna.startsWith('..') || isAbsolute(wzgledna)) return { odmowa: false };
+  if (wzgledna === '') return bash ? odmowa(LISTY, null, '.') : { odmowa: false };
+  // Plik ignorowany przez git nie trafi do PR; settings.local.json może wyłączyć hooki, więc zostaje chroniony.
+  if (top && normalna(wzgledna) !== '.claude/settings.local.json' && gitUdany(korzen, 'check-ignore', '-q', '--', wzgledna)) return { odmowa: false };
+  const listy = [...new Set([...listyDlaSciezki(wzgledna), ...(katalogBash ? listyPodKatalogiem(wzgledna, pelna) : [])])];
+  if (listy.length === 0) return { odmowa: false };
+  return odmowa(listy, top ? galazRepo(korzen) : null, wzgledna);
 }
 
 /** Bash: ~, $HOME, $PWD, $CLAUDE_PROJECT_DIR (także w klamrach). */

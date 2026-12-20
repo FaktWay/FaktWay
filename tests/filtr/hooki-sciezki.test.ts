@@ -8,10 +8,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { KATALOG_REPO } from '@/scripts/filtr/mapa.mjs';
 import { celeZapisuBash } from '@/scripts/filtr/sciezki-chronione.mjs';
 
-// Ten plik zakłada repozytoria tymczasowe. Bez zmiennych gita `git init` nie
-// trafi do prawdziwego repo, gdy vitest uruchamia hook przed pushem
-// (`tests/unit/testy-git-izolacja.test.ts`).
-for (const klucz of Object.keys(process.env)) if (klucz.startsWith('GIT_')) delete process.env[klucz];
+// Ten plik zakłada repozytoria tymczasowe. Procesy dostają środowisko bez
+// zmiennych gita, więc `git init` nie trafi do prawdziwego repo, gdy vitest
+// uruchamia hook przed pushem (`tests/unit/testy-git-izolacja.test.ts`).
+const BEZ_GIT = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))) as NodeJS.ProcessEnv;
 
 /**
  * Etap 0, D3: sesja budowniczego nie zmienia ścieżek z list MASZYNERIA
@@ -25,7 +25,7 @@ afterAll(() => {
   for (const k of tymczasowe) rmSync(k, { recursive: true, force: true });
 });
 
-const ENV_GIT = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+const ENV_GIT = { ...BEZ_GIT, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: ENV_GIT, stdio: 'pipe' });
 
 /** Repozytorium tymczasowe na podanej gałęzi (bez commita: HEAD wskazuje gałąź). */
@@ -40,7 +40,7 @@ function hook(wejscie: Record<string, unknown>, katalogProjektu: string, env: Re
   const wynik = spawnSync(process.execPath, [SKRYPT], {
     input: JSON.stringify(wejscie),
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
+    env: { ...BEZ_GIT, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
   });
   return { kod: wynik.status, stderr: wynik.stderr };
 }
@@ -174,7 +174,7 @@ function skrypt(katalogProjektu: string, wejscie: string, tryb: string[] = [], e
   const wynik = spawnSync('/bin/bash', [join(KATALOG_REPO, 'scripts/filtr/przed-edycja.sh'), ...tryb], {
     input: wejscie,
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
+    env: { ...BEZ_GIT, CLAUDE_PROJECT_DIR: katalogProjektu, ...env },
   });
   return { kod: wynik.status, stderr: wynik.stderr };
 }
@@ -282,6 +282,25 @@ describe('Bash: fałszywe odmowy i proste obejścia', () => {
       expect(bash(k, polecenie).kod, polecenie).toBe(2);
     }
     expect(bash(k, 'rm -rf lib/ksef/inne').kod).toBe(0);
+  });
+
+  it('korzeń repozytorium projektu: odmowa także na ustawienia/*; ignorowany katalog pod .claude: przepuszcza', () => {
+    const k = repo('ustawienia/x');
+    mkdirSync(join(k, 'scripts'));
+    for (const polecenie of ['rm -rf .', 'git checkout main -- .', 'git restore --source=HEAD~3 .', 'rm -rf "$CLAUDE_PROJECT_DIR"']) {
+      const wynik = bash(k, polecenie);
+      expect(wynik.kod, polecenie).toBe(2);
+      expect(wynik.stderr).toMatch(/to ścieżka wiedzy/);
+    }
+    expect(hook({ tool_name: 'Bash', tool_input: { command: 'rm -rf ..' }, cwd: join(k, 'scripts') }, k).kod).toBe(2);
+    writeFileSync(join(k, '.gitignore'), '.claude/*\n');
+    mkdirSync(join(k, '.claude/cache/a'), { recursive: true });
+    expect(bash(k, 'rm -rf .claude/cache').kod).toBe(0);
+  });
+
+  it('`<<` bez zamykającego tagu (arytmetyka) nie ukrywa dalszych linii', () => {
+    const k = repo('claude/x');
+    expect(bash(k, 'x=$((1<<2))\necho x > .claude/settings.json').kod).toBe(2);
   });
 
   it('~, $HOME, $PWD, ${PWD} i $CLAUDE_PROJECT_DIR są rozwijane', () => {

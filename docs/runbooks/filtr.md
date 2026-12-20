@@ -45,7 +45,12 @@ ze straży, więc nie ma drugiej kopii.
 - Wielkość liter w ścieżce nie omija listy (także nad katalogiem repo).
 - Awaria hooka (brak `node` albo skryptu, błąd w skrypcie albo w `straz.mjs`,
   wejście nie-JSON): edycja jest blokowana, a Bash przepuszczany, żeby dało się
-  naprawić hook poleceniem w sesji ustawiacza.
+  naprawić hook poleceniem w sesji ustawiacza. Wyjątek: przekroczenie limitu
+  czasu hooka (15 s) Claude Code traktuje jako błąd nieblokujący, więc wtedy
+  edycja przejdzie.
+- Ochrona zależy od nazwy bieżącej gałęzi. Sesja, która sama przełączy się na
+  `ustawienia/*` albo `wzorce/*` (`git switch -c …`), przejdzie przez hook; to
+  świadoma granica warstwy ostrzegawczej, a PR i tak ocenia straż.
 
 Co zrobić po odmowie: nie obchodzić. Zmianę maszynerii robi osobna sesja
 ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
@@ -53,12 +58,20 @@ ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
 
 Bash jest sprawdzany tylko częściowo: przekierowania `>` i `>>`, `tee`,
 `sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`
-(z `git -C`), także katalog nadrzędny chronionych ścieżek (`rm -rf scripts`).
-Rozwija `~`, `$HOME`, `$PWD` i `$CLAUDE_PROJECT_DIR`; pomija treść here-doc.
-Nie widzi `cd` w poleceniu, innych zmiennych, skryptów, interpreterów
-(`node -e`, `python`), `git apply`, `patch` ani dowiązań (`ln -s` do ścieżki
-chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr: straż”
-w CI.
+(z `git -C`), także katalog nadrzędny chronionych ścieżek (`rm -rf scripts`)
+i korzeń repozytorium (`rm -rf .`, `git checkout main -- .`, `git restore .`;
+odmowa na każdej gałęzi, bo korzeń zawiera i maszynerię, i wiedzę; przywracaj
+konkretne ścieżki). Worktree to też korzeń repozytorium: usuwa się go
+`git worktree remove` albo `bash scripts/dev/sprzataj-worktree.sh`, nie
+`rm -rf`. Rozwija `~`, `$HOME`, `$PWD` i `$CLAUDE_PROJECT_DIR`; pomija treść
+here-doc (gdy tag zamykający się nie pojawia, linie są sprawdzane).
+Nie widzi: `cd` w poleceniu, innych zmiennych, globów (`rm .claude/settings.*`
+porównywane dosłownie), skryptów, interpreterów (`node -e`, `python`),
+`git apply`, `patch`, `git reset --hard`, `git stash` i `git stash pop`,
+`git clean` (usuwa też `.claude/settings.local.json`), `git switch` i
+`git checkout <gałąź>`, przekierowania `>&plik` ani dowiązań (`ln -s` do
+ścieżki chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr:
+straż” w CI.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 
