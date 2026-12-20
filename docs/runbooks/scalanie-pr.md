@@ -4,7 +4,8 @@
 > scalania GitHuba, a **agent sam scala PR** bez pytania Bartosza
 > (niezmiennik 1 w `AGENTS.md`). Główna droga to **etykieta `scal`**:
 > jedna linia `./scripts/ops/scal-pr.sh N`, ta sama w sesji lokalnej, w Codexie
-> i w chmurze. Migracje i wdrożenie robi nocny przebieg
+> i w chmurze. Scalony PR wejdzie na produkcję po najbliższym `/wydaj`
+> właściciela; migracje i wdrożenie robi potem nocny przebieg
 > ([`nocne-wdrozenie.md`](nocne-wdrozenie.md), „Po scaleniu” niżej).
 > Powiązane: [`filtr.md`](filtr.md).
 
@@ -81,18 +82,11 @@ To naprawia PR zostawiony w stanie sprzed tej zmiany, o ile nie ma konfliktu
 potem skrypt od nowa) i nie został już wpisany do kolejki przez bota (wtedy ręcznie,
 patrz „Wpis w kolejce stoi w AWAITING_CHECKS”).
 
-PR wymagający etykiet zgody (straż ich żąda), po drugim czytelniku:
-
-```bash
-./scripts/ops/scal-pr.sh 757 --zgoda zmiana-filtra --po-drugim-czytelniku
-```
-
-`--zgoda` przyjmuje `zmiana-filtra`, `wiedza-prawna`, `wyjatek-filtra` i można
-go powtórzyć. Etykiety zgody są nadawane PRZED `scal`, a skrypt czeka, aż
-„Filtr: straż” przestanie być czerwona. Bez `--po-drugim-czytelniku` odmawia:
-flaga jest świadomym potwierdzeniem, którego skrypt nie umie sprawdzić.
-Etykiety nadajesz z konta swojego człowieka (straż przyjmuje je tylko od kont
-z `filtr/zgody.json`).
+PR wymagający etykiet zgody (straż albo Agent guard ich żąda): od B2 etapu 0
+(`docs/budowa/etap-0.md`) etykiety zgody nadaje tylko właściciel na GitHubie.
+Skrypt ich nie nadaje: flagi zgody kończą się odmową (kod 2), tak samo jak
+hook `scripts/filtr/polecenia.mjs`. Agent zapisuje prośbę w raporcie dnia,
+a po etykietach właściciela uruchamia `./scripts/ops/scal-pr.sh N`.
 
 Chcesz zobaczyć wynik (do 45 min, co 30 s): dopisz `--czekaj`. Wypisze
 `MERGED` albo powód: PR zamknięty bez scalenia, workflow zdjął `scal`
@@ -232,11 +226,12 @@ gh api -X PATCH repos/FaktWay/FaktWay/pulls/N -f base=main
 
 ## Po scaleniu
 
-Scalenie niczego nie wdraża od razu: migracje i wdrożenie robi nocny przebieg
+Scalenie niczego nie wdraża: PR wejdzie na produkcję po najbliższym `/wydaj`
+właściciela, a migracje i wdrożenie robi potem nocny przebieg
 ([`nocne-wdrozenie.md`](nocne-wdrozenie.md)). Zasady migracji:
 [`wgrywanie-migracji.md`](wgrywanie-migracji.md), ręczne wdrożenie:
 [`wdrozenie-produkcji.md`](wdrozenie-produkcji.md). W raporcie podajesz PR,
-SHA w `main` i migracje, które wejdą z nocnym przebiegiem.
+SHA w `main` i migracje, które wejdą z nocnym przebiegiem po wydaniu.
 
 ## Konfiguracja jednorazowa (Bartosz)
 

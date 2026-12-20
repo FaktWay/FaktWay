@@ -61,7 +61,23 @@ interface Scenariusz {
   wgrajKod?: Record<string, number>;
   args?: string[];
   bezTelegramu?: boolean;
+  /**
+   * Znaczniki wydania na GitHubie (origin): nazwa → commit. A i B jak wyżej,
+   * D: commit na main po B (scalony, ale niewydany), poza: commit spoza main.
+   * Domyślnie jedno wydanie na B, więc stare scenariusze wdrażają to co przedtem.
+   */
+  znaczniki?: Record<string, Cel>;
+  /** Znaczniki tylko w kopii roboczej (na GitHubie ich nie ma, np. usunięte). */
+  lokalneZnaczniki?: Record<string, Cel>;
+  /** Dodaje commit D na main po B (origin/main = D). */
+  poWydaniu?: boolean;
+  /** Migracje dodane w commicie D (scalone, niewydane). */
+  migracjeD?: Record<string, string>;
+  /** Po B scala gałąź PR z commitem E (merge --no-ff): E jest przodkiem main, ale nie pierwszym rodzicem. */
+  galaz?: boolean;
 }
+
+type Cel = 'A' | 'B' | 'D' | 'E' | 'poza';
 
 describe('nocne-wdrozenie.sh', () => {
   let dir = '';
@@ -69,6 +85,9 @@ describe('nocne-wdrozenie.sh', () => {
   let work = '';
   let shaA = '';
   let shaB = '';
+  let shaD = '';
+  let shaE = '';
+  let shaPoza = '';
 
   const git = (cwd: string, ...args: string[]) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -86,7 +105,7 @@ describe('nocne-wdrozenie.sh', () => {
   });
 
   /** Repozytorium: origin (bare) i kopia robocza z dwoma commitami na main: A (wdrożony) i B (cel). */
-  function przygotujRepo(migracjeB: Record<string, string>) {
+  function przygotujRepo(migracjeB: Record<string, string>, s: Scenariusz) {
     const origin = join(dir, 'origin.git');
     work = join(dir, 'work');
     git(dir, 'init', '--bare', '-b', 'main', origin);
@@ -106,14 +125,47 @@ describe('nocne-wdrozenie.sh', () => {
     git(work, 'add', '-A');
     git(work, 'commit', '-q', '-m', 'Merge pull request #2 z testu: nowa funkcja');
     shaB = git(work, 'rev-parse', 'HEAD');
+    shaE = '';
+    if (s.galaz) {
+      git(work, 'checkout', '-q', '-b', 'pr-e');
+      writeFileSync(join(work, 'galaz.txt'), 'e\n');
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '-m', 'commit z gałęzi PR');
+      shaE = git(work, 'rev-parse', 'HEAD');
+      git(work, 'checkout', '-q', 'main');
+      git(work, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #4 z testu: gałąź', 'pr-e');
+    }
+    shaD = '';
+    if (s.poWydaniu) {
+      writeFileSync(join(work, 'zmiana.txt'), 'd\n');
+      for (const [nazwa, tresc] of Object.entries(s.migracjeD ?? {})) writeFileSync(join(work, 'supabase/migrations', nazwa), tresc);
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '-m', 'Merge pull request #3 z testu: scalone, niewydane');
+      shaD = git(work, 'rev-parse', 'HEAD');
+    }
     git(work, 'push', '-q', 'origin', 'main');
+    // Commit spoza main (np. gałąź PR), wypchnięty tylko jako cel znacznika.
+    git(work, 'checkout', '-q', '--detach', shaA);
+    writeFileSync(join(work, 'zmiana.txt'), 'poza\n');
+    git(work, 'add', '-A');
+    git(work, 'commit', '-q', '-m', 'commit spoza main');
+    shaPoza = git(work, 'rev-parse', 'HEAD');
+    git(work, 'checkout', '-q', 'main');
+    const cel = (c: Cel) => ({ A: shaA, B: shaB, D: shaD, E: shaE, poza: shaPoza })[c];
+    const znaczniki = s.znaczniki ?? { 'wydanie-2026-12-19': 'B' };
+    for (const [nazwa, c] of Object.entries(znaczniki)) {
+      git(work, 'tag', '-a', '-m', `Wydanie ${nazwa}`, nazwa, cel(c));
+      git(work, 'push', '-q', 'origin', `refs/tags/${nazwa}`);
+      git(work, 'tag', '-d', nazwa);
+    }
+    for (const [nazwa, c] of Object.entries(s.lokalneZnaczniki ?? {})) git(work, 'tag', nazwa, cel(c));
     // Kopia robocza stoi na A: `git fetch` w skrypcie ma coś do zrobienia, a nowsze niż cel nie istnieje.
     git(work, 'reset', '-q', '--hard', shaA);
     git(work, 'update-ref', '-d', 'refs/remotes/origin/main');
   }
 
   function uruchom(s: Scenariusz = {}) {
-    przygotujRepo(s.migracje ?? {});
+    przygotujRepo(s.migracje ?? {}, s);
     const stan = s.stan ?? 'A';
     writeFileSync(join(fake, 'worker'), stan === 'A' || stan === 'mix' ? shaA : shaB);
     writeFileSync(join(fake, 'web'), stan === 'A' ? shaA : stan === 'mix' ? shaB : shaB);
@@ -134,11 +186,9 @@ describe('nocne-wdrozenie.sh', () => {
     writeFileSync(join(fake, 'wgraj-kody'), JSON.stringify(s.wgrajKod ?? {}));
     if (s.stop) writeFileSync(join(fake, 'STOP'), '');
     if (s.brakMiejsca) writeFileSync(join(fake, 'brak-miejsca'), '');
-    if (stan === 'nowszy') {
-      // Cel starszy od wdrożonego: pin SHA na A, wdrożony = B.
-      s.args = ['--sha', shaA, ...(s.args ?? [])];
-    }
 
+    // Argumenty „B” i „D” w scenariuszu to skróty: podmieniamy je na pełne SHA z atrapy.
+    const podmianySha: Record<string, string> = { B: shaB, D: shaD, E: shaE };
     const skrypt = `
 set -uo pipefail
 export NOCNE_BIBLIOTEKA=1 NOCNE_ENV=/nie/ma NOCNE_STOP="${fake}/STOP" NOCNE_LOG_DIR="${fake}/log" NOCNE_CI_CZEKAJ_MIN=0 NOCNE_OBRAZY_CZEKAJ_MIN=0
@@ -150,6 +200,7 @@ cd "$ROOT"
 zaladuj_infra_env() { K=k; OPS=o; APP=a; DB=d; PGC=pgc; RESTC=rest; APP_PREFIX=app; WORKER_PREFIX=wrk; }
 sha_dzialajacego() { if [ "$1" = "$WORKER_ID" ]; then cat "$FAKE/worker"; else cat "$FAKE/web"; fi; }
 godzina_warszawa() { cat "$FAKE/godzina"; }
+dzis_warszawa() { echo 2026-12-20; }
 czekaj_na_obrazy() { [ "$(cat "$FAKE/obrazy")" = ok ] || { echo "Brak obrazów (atrapa)" >&2; return 1; }; }
 aktywne_wdrozenia() { cat "$FAKE/aktywne"; }
 sprawdz_miejsce_app1() { [ ! -e "$FAKE/brak-miejsca" ]; }
@@ -186,7 +237,7 @@ wdroz() {
     *) return 1 ;;
   esac
 }
-glowna ${(s.args ?? ['--teraz']).join(' ')}
+glowna ${(s.args ?? ['--teraz']).map((a) => podmianySha[a] ?? a).join(' ')}
 echo "KOD=$?"
 `;
     const wynik = spawnSync('bash', ['-c', skrypt], { encoding: 'utf8', timeout: 60_000 });
@@ -295,7 +346,7 @@ echo "KOD=$?"
     });
 
     itJq('produkcja nowsza niż cel: nie cofa kodu', () => {
-      const r = uruchom({ stan: 'nowszy' });
+      const r = uruchom({ stan: 'nowszy', znaczniki: { 'wydanie-2026-12-19': 'A' } });
       expect(r.kod).toBe(0);
       expect(r.calls).toEqual([]);
       expect(r.telegram.join('\n')).toMatch(/nowszy/);
@@ -439,6 +490,133 @@ echo "KOD=$?"
     expect(r.calls).toEqual([`wgraj 00300 (ref=${shaB.slice(0, 8)})`]);
   });
 
+  describe('wydanie: produkcja tylko ze znacznika wydanie-RRRR-MM-DD (C2)', () => {
+    itJq('wdraża commit ze znacznika, nie nowszy origin/main', () => {
+      const r = uruchom({ poWydaniu: true });
+      expect(r.kod).toBe(0);
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      const t = r.telegram.join('\n');
+      expect(t).toContain('wydanie-2026-12-19');
+      expect(t).not.toContain('#3 z testu');
+    });
+
+    itJq('bez znacznika nic nie wdraża i spokojnie to mówi (kod 0)', () => {
+      const r = uruchom({ znaczniki: {}, poWydaniu: true });
+      expect(r.kod).toBe(0);
+      expect(r.calls).toEqual([]);
+      expect(r.telegram.join('\n')).toMatch(/brak wydania, produkcja bez zmian/);
+      expect(r.telegram.join('\n')).not.toMatch(/🔴/);
+    });
+
+    itJq('znacznik na commicie spoza main: odmowa, nic nie wdraża', () => {
+      const r = uruchom({ znaczniki: { 'wydanie-2026-12-19': 'B', 'wydanie-2026-12-20': 'poza' } });
+      expect(r.kod).toBe(1);
+      expect(r.calls).toEqual([]);
+      expect(r.telegram.join('\n')).toMatch(/🔴.*wydanie-2026-12-20 poza main/);
+    });
+
+    itJq('znacznik w złym formacie albo z datą z przyszłości jest pomijany i zgłaszany', () => {
+      const r = uruchom({
+        poWydaniu: true,
+        znaczniki: { 'wydanie-2026-12-18': 'B', 'wydanie-2026-12-20x': 'D', 'wydanie-20261220': 'D', 'wydanie-2999-01-01': 'D' },
+      });
+      expect(r.kod).toBe(0);
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      const t = r.telegram.join('\n');
+      expect(t).toMatch(/⚠️.*pominięte znaczniki/);
+      expect(t).toContain('wydanie-2026-12-20x');
+      expect(t).toContain('wydanie-2999-01-01');
+    });
+
+    itJq('nieistniejąca data (31 listopada, 29 lutego w roku zwykłym) to zły format', () => {
+      const r = uruchom({ poWydaniu: true, znaczniki: { 'wydanie-2026-11-30': 'B', 'wydanie-2026-11-31': 'D', 'wydanie-2026-02-29': 'A' } });
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      const t = r.telegram.join('\n');
+      expect(t).toContain('wydanie-2026-11-31 (zły format)');
+      expect(t).toContain('wydanie-2026-02-29 (zły format)');
+    });
+
+    itJq('drugie wydanie tego samego dnia: przyrostek liczony jako liczba (.10 po .9)', () => {
+      const r = uruchom({ poWydaniu: true, znaczniki: { 'wydanie-2026-12-19.10': 'B', 'wydanie-2026-12-19.9': 'D' } });
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+    });
+
+    itJq('znacznik tylko w lokalnej kopii (usunięty na GitHubie) się nie liczy', () => {
+      const r = uruchom({ poWydaniu: true, lokalneZnaczniki: { 'wydanie-2026-12-20': 'D' } });
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+    });
+
+    itJq('--sha w prawdziwym przebiegu jest odrzucane (nie omija znacznika)', () => {
+      const r = uruchom({ znaczniki: {}, args: ['--teraz', '--sha', 'B'] });
+      expect(r.kod).toBe(2);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toMatch(/--sha tylko z --sucho/);
+    });
+
+    /** Prawdziwe uruchomienie skryptu z kopii w repo testowym: bez atrap i bez .agents/infra.env. */
+    function pokazWydanieWprost(s: Scenariusz, popsuj?: () => void) {
+      przygotujRepo({}, s);
+      copyFileSync(SKRYPT, join(work, 'scripts/ops/nocne-wdrozenie.sh'));
+      copyFileSync(resolve(__dirname, '../../scripts/ops/coolify-wspolne.sh'), join(work, 'scripts/ops/coolify-wspolne.sh'));
+      popsuj?.();
+      const env = { ...process.env };
+      for (const k of ['K', 'OPS', 'APP', 'DB', 'PGC', 'RESTC', 'APP_PREFIX', 'WORKER_PREFIX']) delete env[k];
+      return spawnSync('bash', [join(work, 'scripts/ops/nocne-wdrozenie.sh'), '--pokaz-wydanie'], { cwd: work, encoding: 'utf8', env });
+    }
+
+    itJq('--pokaz-wydanie wypisuje najnowsze wydanie i jego commit (prawdziwy skrypt, bez .agents/infra.env)', () => {
+      const r = pokazWydanieWprost({ znaczniki: { 'wydanie-2026-12-18': 'A', 'wydanie-2026-12-19': 'B' } });
+      expect(existsSync(join(work, '.agents/infra.env'))).toBe(false);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.trim()).toBe(`wydanie-2026-12-19 ${shaB}`);
+    });
+
+    itJq('--pokaz-wydanie: padnięty git fetch to kod 3 (inny niż znacznik poza main)', () => {
+      const r = pokazWydanieWprost({}, () => git(work, 'remote', 'set-url', 'origin', join(dir, 'nie-ma.git')));
+      expect(r.status).toBe(3);
+      expect(r.stderr).toMatch(/git fetch padł/);
+    });
+
+    itJq('migracja z commitu po wydaniu nie jest ani planowana, ani wgrywana', () => {
+      const r = uruchom({ poWydaniu: true, migracjeD: { '00300_x.sql': `${NAGL('PRZED')}CREATE TABLE x (id int);\n` } });
+      expect(r.kod).toBe(0);
+      expect(r.calls).toEqual([`wdroz ${shaB}`]);
+      expect(r.out).not.toContain('00300');
+      expect(r.telegram.join('\n')).toMatch(/przed=brak, po=brak/);
+    });
+
+    itJq('znacznik na commicie scalonej gałęzi PR (przodek main, ale nie pierwszy rodzic): odmowa', () => {
+      const r = uruchom({ galaz: true, znaczniki: { 'wydanie-2026-12-20': 'E' } });
+      expect(r.kod).toBe(1);
+      expect(r.calls).toEqual([]);
+      expect(r.telegram.join('\n')).toMatch(/🔴.*wydanie-2026-12-20 poza main/);
+    });
+
+    itJq('--sucho --sha na commicie scalonej gałęzi PR: odmowa', () => {
+      const r = uruchom({ galaz: true, args: ['--sucho', '--sha', 'E'] });
+      expect(r.kod).toBe(1);
+      expect(r.out).toMatch(/SHA poza main/);
+    });
+  });
+
+  itJq('--pokaz-wydanie: znacznik poza main jest zgłaszany kodem 1', () => {
+    const r = uruchom({ znaczniki: { 'wydanie-2026-12-20': 'poza' }, args: ['--pokaz-wydanie'] });
+    expect(r.kod).toBe(1);
+    expect(r.out).toMatch(/wydanie-2026-12-20 poza main/);
+  });
+
+  itJq('/wydaj: ci_stan działa w trybie biblioteki bez infra.env (krok 3 umiejętności)', () => {
+    writeFileSync(join(fake, 'ci.json'), JSON.stringify(CI_ZIELONE));
+    const r = spawnSync(
+      'bash',
+      ['-c', `curl() { cat '${fake}/ci.json'; }; NOCNE_BIBLIOTEKA=1; source '${SKRYPT}'; ci_stan "$1"`, '_', 'a'.repeat(40)],
+      { encoding: 'utf8', env: { ...process.env, NOCNE_BIBLIOTEKA: '1' } },
+    );
+    expect(r.stdout.trim(), r.stderr).toBe('zielone');
+    const skill = readFileSync(resolve(__dirname, '../../.claude/skills/wydaj/SKILL.md'), 'utf8');
+    expect(skill).toContain(`NOCNE_BIBLIOTEKA=1 bash -c 'source scripts/ops/nocne-wdrozenie.sh; ci_stan "$1"'`);
+  });
+
   describe('--sucho', () => {
     itJq('pokazuje plan i nic nie zmienia: bez wgrania, wdrożenia, Telegramu i pingów', () => {
       const r = uruchom({
@@ -462,17 +640,24 @@ echo "KOD=$?"
   });
 
   describe('ci_stan i wybór SHA', () => {
-    itJq('nie przyjmuje SHA spoza main', () => {
-      const r = uruchom({ args: ['--teraz', '--sha', 'a'.repeat(40)] });
+    itJq('--sucho --sha: nie przyjmuje SHA spoza main', () => {
+      const r = uruchom({ args: ['--sucho', '--sha', 'a'.repeat(40)] });
       expect(r.kod).toBe(1);
       expect(r.calls).toEqual([]);
-      expect(r.telegram.join('\n')).toMatch(/SHA poza main/);
+      expect(r.out).toMatch(/SHA poza main/);
     });
 
-    itJq('nie przyjmuje skróconego SHA', () => {
-      const r = uruchom({ args: ['--teraz', '--sha', 'abc1234'] });
+    itJq('--sucho --sha: nie przyjmuje skróconego SHA', () => {
+      const r = uruchom({ args: ['--sucho', '--sha', 'abc1234'] });
       expect(r.kod).toBe(1);
       expect(r.calls).toEqual([]);
+    });
+
+    itJq('--sucho --sha pokazuje plan dla dowolnego SHA z main bez znacznika', () => {
+      const r = uruchom({ znaczniki: {}, poWydaniu: true, args: ['--sucho', '--sha', 'D'] });
+      expect(r.kod).toBe(0);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toMatch(/--sucho: koniec planu/);
     });
   });
 

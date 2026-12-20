@@ -25,7 +25,7 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 | Ile | najwyżej 20 % tygodniowego limitu na konto; stały przydział ok. 2 do 2,5 godziny pracy na noc |
 | Co robi | przegląd wczorajszych zmian, audyt modułu dnia, porcja zaległości, czerwony test, naprawa, PR, bramka, etykieta `scal`, raport |
 | Kto scala i wdraża | kolejka scalania GitHuba (po etykiecie `scal`), potem nocne wdrożenie o 03:30 na `ops-1` |
-| Czego nie robi | migracji, wdrożeń, DROP, DELETE, TRUNCATE, force push, zmian własnych zasad, etykiet `zgoda:*`, obchodzenia hooków |
+| Czego nie robi | migracji, wdrożeń, DROP, DELETE, TRUNCATE, force push, zmian własnych zasad, etykiet `zgoda:*`, obchodzenia hooków, znaczników `refs/tags/wydanie-*` (tworzy, przesuwa i usuwa je tylko właściciel przez `/wydaj`) |
 | Jak zatrzymać | etykieta `nocny:stop` na otwartym zgłoszeniu (np. na dzienniku) albo zmienna repozytorium `NOCNY_STOP=1`; PR już w kolejce: etykieta `wstrzymaj` |
 | Gdzie stan | zgłoszenie „Nocny zespół: dziennik” (etykieta `nocny:dziennik`), komentarz po każdej nocy |
 
@@ -65,10 +65,10 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 
 - „Poniedziałek 01:00” to noc z niedzieli na poniedziałek. Bez prefiksu
   `CRON_TZ=` zadanie cykliczne liczy godziny w UTC.
-- **Nocne wdrożenie o 03:30** bierze `main` z tej chwili. PR, które bramka
-  oznaczy `scal` do ok. 03:00, zwykle zdążą przejść kolejkę i wejdą na
-  produkcję tej samej nocy; późniejsze wdroży następna noc. Zespół niczego
-  nie przyspiesza ręcznie.
+- **Nocne wdrożenie o 03:30** wdraża tylko ostatnie wydanie (znacznik
+  `wydanie-RRRR-MM-DD` z `/wydaj`), nie `main`. PR, które bramka oznaczy
+  `scal`, wejdą na produkcję po najbliższym `/wydaj` właściciela. Zespół
+  niczego nie przyspiesza ręcznie.
 - **Start.** Tydzień konta Bartosza był 14.11.2026 na 69 %, więc zadanie na
   jego koncie zakładamy po resecie 16.11.2026 (ok. 18:00). Pierwsza noc to
   środa 18.11.2026. Konto Igora rusza od pierwszej nocy po jego zgodzie,
@@ -372,9 +372,9 @@ jest w drodze): gh pr merge N -R FaktWay/FaktWay --match-head-commit <SHA> &&
 się zmieniła, `gh pr merge` odmówi. Tę linię wpisujesz do „czeka na Ciebie”
 tylko przy PR, który na koniec nocy utknął.
 
-**Po scaleniu** zespół niczego nie wdraża i nie wgrywa: scalony kod wdroży
-nocne wdrożenie o 03:30 (albo następnej nocy), a jego wynik przychodzi od bota
-nocnego wdrożenia, w jego rozmowie (`docs/runbooks/nocne-wdrozenie.md`).
+**Po scaleniu** zespół niczego nie wdraża i nie wgrywa: scalony kod wejdzie na
+produkcję po najbliższym `/wydaj` (nocne wdrożenie o 03:30 po wydaniu), a wynik
+przychodzi od bota nocnego wdrożenia, w jego rozmowie (`docs/runbooks/nocne-wdrozenie.md`).
 
 **Etap 1 i etap 2.** Teraz (etap 1) `Agent guard` wymaga etykiety
 `zgoda:obszar-wrazliwy` od właściciela ścieżki z `.github/CODEOWNERS`
@@ -493,7 +493,7 @@ Co się stało
 Przejrzałem 4 wczorajsze zmiany i korekty faktur. Było 5 podejrzeń, 2 okazały się prawdziwymi błędami. Oba naprawiłem: jedna poprawka jest już w kolejce do scalenia, druga czeka na Ciebie.
 
 Błędy
-1. Korekta faktury w euro brała zły kurs. To jak kasjer, który liczy resztę po wczorajszym kursie. Naprawione, w kolejce (#812); wdroży ją nocne wdrożenie.
+1. Korekta faktury w euro brała zły kurs. To jak kasjer, który liczy resztę po wczorajszym kursie. Naprawione, w kolejce (#812); wejdzie na produkcję po najbliższym /wydaj.
 2. Powtórzona wysyłka do KSeF mogła wysłać drugi mail o tej samej fakturze. Jak dzwonek, który dzwoni dwa razy za jednego gościa. Naprawione, czeka na Ciebie (#813).
 
 Wartość napraw

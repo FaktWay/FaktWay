@@ -148,12 +148,17 @@ describe('scal-pr.sh: argumenty', () => {
     }
   });
 
-  it('--zgoda bez --po-drugim-czytelniku: odmowa przed jakimkolwiek wywołaniem GitHuba', () => {
-    const w = uruchom(SCAL, ['42', '--zgoda', 'zmiana-filtra']);
-    expect(w.status).toBe(1);
-    expect(w.stderr).toMatch(/po drugim czytelniku/);
-    expect(w.stderr).toContain('--po-drugim-czytelniku');
-    expect(w.calls).toEqual([]);
+  it('B2 etapu 0: --zgoda i --po-drugim-czytelniku odmawiają przed jakimkolwiek wywołaniem GitHuba (zgody nadaje tylko właściciel)', () => {
+    for (const args of [
+      ['42', '--zgoda', 'zmiana-filtra'],
+      ['42', '--zgoda', 'zmiana-filtra', '--po-drugim-czytelniku'],
+      ['42', '--po-drugim-czytelniku'],
+    ]) {
+      const w = uruchom(SCAL, args);
+      expect(w.status, args.join(' ')).toBe(2);
+      expect(w.stderr).toMatch(/zgody nadaje tylko właściciel/);
+      expect(w.calls).toEqual([]);
+    }
   });
 });
 
@@ -341,43 +346,6 @@ describe('scal-pr.sh: nadanie etykiety', () => {
     expect(w.status).toBe(1);
     expect(w.stderr).toMatch(/zdarzeń kolejki/);
     expect(w.calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE'))).toEqual([]);
-  });
-
-  itJq('--zgoda po drugim czytelniku: etykiety zgody PRZED scal, straż czerwona z braku etykiet nie blokuje', () => {
-    const w = uruchom(
-      SCAL,
-      ['42', '--zgoda', 'zmiana-filtra', '--zgoda', 'wiedza-prawna', '--po-drugim-czytelniku'],
-      {
-        [PR42]: pr(),
-        [`checks-${SHA}.1.json`]: { check_runs: [kontrola('Filtr: straż', 5, 'completed', 'failure'), kontrola('Next build', 1, 'completed', 'success')] },
-        // Po nadaniu etykiet straż ruszyła od nowa (nowy przebieg w toku).
-        [`checks-${SHA}.2.json`]: {
-          check_runs: [kontrola('Filtr: straż', 5, 'completed', 'failure'), kontrola('Filtr: straż', 9, 'in_progress', null), kontrola('Next build', 1, 'completed', 'success')],
-        },
-      },
-    );
-    expect(w.status).toBe(0);
-    expect(posty(w.calls)).toEqual(['labels[]=zgoda:zmiana-filtra', 'labels[]=zgoda:wiedza-prawna', 'labels[]=scal']);
-  });
-
-  itJq('--zgoda: inna czerwona kontrola niż straż nadal blokuje i nic nie nadaje', () => {
-    const w = uruchom(SCAL, ['42', '--zgoda', 'wyjatek-filtra', '--po-drugim-czytelniku'], {
-      [PR42]: pr(),
-      [CHECKS]: { check_runs: [kontrola('Next build', 1, 'completed', 'failure'), kontrola('Filtr: straż', 5, 'completed', 'failure')] },
-    });
-    expect(w.status).toBe(1);
-    expect(w.stderr).toContain('Next build (failure)');
-    expect(posty(w.calls)).toEqual([]);
-  });
-
-  itJq('--zgoda: straż nadal czerwona po etykietach: scal NIE jest nadane, zgody zostają', () => {
-    const w = uruchom(SCAL, ['42', '--zgoda', 'zmiana-filtra', '--po-drugim-czytelniku'], {
-      [PR42]: pr(),
-      [CHECKS]: { check_runs: [kontrola('Filtr: straż', 5, 'completed', 'failure')] },
-    });
-    expect(w.status).toBe(1);
-    expect(w.stderr).toMatch(/Filtr: straż.*nadal czerwona/);
-    expect(posty(w.calls)).toEqual(['labels[]=zgoda:zmiana-filtra']);
   });
 
   itJq('brak uprawnień do etykiety: komunikat o liście zgody.json i kod 1', () => {
