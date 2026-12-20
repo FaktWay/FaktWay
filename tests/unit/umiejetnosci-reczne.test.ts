@@ -13,7 +13,7 @@ import { decyduj } from '@/scripts/ci/scalanie-etykieta.mjs';
  */
 
 const KATALOG = resolve(__dirname, '../../.claude/skills');
-const RECZNE = ['nastepne-zadanie', 'naprawa', 'wdrozenie'];
+const RECZNE = ['nastepne-zadanie', 'naprawa', 'wdrozenie', 'wzorce'];
 const RECZNE_GDY_SA = ['wydaj'];
 
 function frontmatter(nazwa: string): string {
@@ -36,11 +36,11 @@ describe('umiejętności tylko ręczne', () => {
     expect(fm).toMatch(/^disable-model-invocation: true$/m);
   });
 
-  it.each(['nastepne-zadanie', 'naprawa'])('%s zaczyna od bash scripts/start-sesji.sh', (nazwa) => {
+  it.each(['nastepne-zadanie', 'naprawa', 'wzorce'])('%s zaczyna od bash scripts/start-sesji.sh', (nazwa) => {
     expect(tresc(nazwa)).toContain('bash scripts/start-sesji.sh');
   });
 
-  it.each(['nastepne-zadanie', 'naprawa'])('%s nie każe agentowi nadawać zgód', (nazwa) => {
+  it.each(['nastepne-zadanie', 'naprawa', 'wzorce'])('%s nie każe agentowi nadawać zgód', (nazwa) => {
     const t = tresc(nazwa);
     expect(t).not.toMatch(/--add-label\s+zgoda:/);
     expect(t).not.toMatch(/scal-pr\.sh[^\n`]*--zgoda/);
