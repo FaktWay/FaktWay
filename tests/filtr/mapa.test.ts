@@ -3,16 +3,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  CO_ZROBIC_NIESKLASYFIKOWANY,
-  KATALOG_REPO,
-  czyPlikKodu,
-  pasujeDoWzorca,
-  plikiRepozytorium,
-  poziomZeSciezki,
-  skanujRepozytorium,
-  wczytajMape,
-} from '@/scripts/filtr/mapa.mjs';
+import { CO_ZROBIC_NIESKLASYFIKOWANY, KATALOG_REPO, skanujRepozytorium, wczytajMape } from '@/scripts/filtr/mapa.mjs';
+import { czyPlikKodu, pasujeDoWzorca, plikiRepozytorium, poziomZeSciezki } from '@/scripts/filtr/mapa.mjs';
 import { WIEDZA } from '@/scripts/filtr/straz.mjs';
 
 /**
@@ -91,7 +83,7 @@ describe('mapa ryzyka: pełny skan repozytorium', () => {
   // hook przed pushem nie uruchamiał testów filtra (zatrzymało dopiero CI). Każdy plik
   // wiedzy prawnej spoza kodu (przepisy, złote przypadki, złote pliki) ma mieć R1.
   // Bez wyroczni: to niezależne obliczenia w TS, które reguły statyczne R1 (np.
-  // kwoty-bez-float) by odrzuciły; jej zmiany i tak zatrzymuje straż (WIEDZA).
+  // kwoty-bez-float) podniosłyby zapadkę; jej zmiany i tak zatrzymuje straż (WIEDZA).
   const BEZ_WYROCZNI = (plik: string) => !plik.startsWith('tests/filtr/wyrocznia/');
   it('pliki wiedzy prawnej spoza kodu mają R1', () => {
     const wiedza = plikiRepozytorium().filter(
