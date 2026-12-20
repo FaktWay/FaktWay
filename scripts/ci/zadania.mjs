@@ -14,7 +14,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const STATUSY = ['do-zrobienia', 'w-toku', 'zrobione', 'wstrzymane'];
-const ID = /^Z-\d{3,}$/;
+/** Identyfikator zadania (Z- i co najmniej 3 cyfry). Ten sam wzór sprawdza Recenzja AI (`recenzja-ai.mjs`). */
+export const ID_ZADANIA = /^Z-\d{3,}$/;
+const ID = ID_ZADANIA;
 const POLA = ['id', 'tytul', 'status', 'zalezy_od', 'opis', 'kryteria'];
 const tablicaTekstow = (w) => Array.isArray(w) && w.every((x) => typeof x === 'string');
 const opisz = (w) => JSON.stringify(w)?.slice(0, 60) ?? String(w);
