@@ -1,0 +1,67 @@
+name: Mutacje (pliki pieniędzy)
+
+# B5 etapu 0 (docs/budowa/etap-0.md): Stryker przyrostowo na PR, który zmienia
+# plik pieniędzy, z zapadką (wynik nie spada). Zasady:
+# scripts/ci/mutacje-przyrostowo.mjs. Lista plików (stryker.config.json)
+# i zapadka (scripts/ci/mutacje-zapadka.json) są brane z gałęzi bazowej, więc
+# PR nie obniży sobie progu. Bez filtra ścieżek: kontrola ma być wymagana,
+# a PR bez plików pieniędzy kończy ją od razu na zielono. Nocny pełny
+# przebieg: filtr-mutacje.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Kolejka scalania: PR był oceniony na swojej głowie (wymagana kontrola PR).
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutacje-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutacje:
+    name: Mutacje (pliki pieniędzy)
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BAZA: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pliki pieniędzy w PR
+        id: pliki
+        run: |
+          git show "origin/$BAZA:stryker.config.json" > "$RUNNER_TEMP/stryker-baza.json"
+          node scripts/ci/mutacje-przyrostowo.mjs pliki "$RUNNER_TEMP/stryker-baza.json" "origin/$BAZA"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.pliki.outputs.pliki != ''
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.pliki.outputs.pliki != ''
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        if: steps.pliki.outputs.pliki != ''
+        run: pnpm install --frozen-lockfile
+      - name: Install XML schema validator
+        if: steps.pliki.outputs.pliki != ''
+        run: bash scripts/ci/zainstaluj-xmllint.sh
+      - name: Stryker na zmienionych plikach pieniędzy
+        if: steps.pliki.outputs.pliki != ''
+        run: pnpm exec stryker run --mutate "$PLIKI"
+        env:
+          PLIKI: ${{ steps.pliki.outputs.pliki }}
+      - name: Zapadka
+        if: steps.pliki.outputs.pliki != ''
+        run: |
+          git show "origin/$BAZA:scripts/ci/mutacje-zapadka.json" > "$RUNNER_TEMP/zapadka.json"
+          node scripts/ci/mutacje-przyrostowo.mjs ocen reports/mutation/mutation.json "$RUNNER_TEMP/zapadka.json" "$PLIKI"
+        env:
+          PLIKI: ${{ steps.pliki.outputs.pliki }}
