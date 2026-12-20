@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Bramka dla PR agenta kodu (krok 7 planu automatyzacji, docs/runbooks/agent-kodu.md).
 //
-// PR agenta = gałąź `agent/*` albo commit autorstwa claude[bot]. PR ludzi
-// przechodzą bez zmian. Dla PR agenta:
+// Od etapu 0 (B1, docs/budowa/etap-0.md) KAŻDY PR to PR agenta: każda gałąź
+// (claude/*, codex/*, ustawienia/*, renovate/*, …) i każdy autor commitów.
+// Projekt prowadzi jedna osoba, która nie czyta kodu, więc „PR człowieka”
+// nie jest już powodem, żeby bramka nie działała. Dla każdego PR:
 //   1. zmiana ścieżki z .github/CODEOWNERS (czytanego z GAŁĘZI BAZOWEJ) wymaga
 //      etykiety `zgoda:obszar-wrazliwy` nadanej przez właściciela tej ścieżki,
 //   2. zmiana kodu w lib/, app/, components/ albo proxy.ts wymaga testu
@@ -18,8 +20,6 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const AGENT_BRANCH_PREFIX = 'agent/';
-export const AGENT_BOT = 'claude[bot]';
 export const SENSITIVE_LABEL = 'zgoda:obszar-wrazliwy';
 export const NO_TEST_LABEL = 'zgoda:bez-testu';
 
@@ -65,11 +65,12 @@ export function ownersFor(path, rules) {
   return owners;
 }
 
-export function isAgentPr({ headRef, commits }) {
-  if (headRef?.startsWith(AGENT_BRANCH_PREFIX)) return true;
-  return (commits ?? []).some((c) =>
-    [c.author?.login, c.committer?.login, c.commit?.author?.name, c.commit?.committer?.name]
-      .some((who) => typeof who === 'string' && who.toLowerCase() === AGENT_BOT));
+/**
+ * Czy PR podlega bramce. Od B1 etapu 0: zawsze tak, bez względu na gałąź
+ * i autorów commitów. Argument (`{ headRef, commits }`) jest pomijany.
+ */
+export function isAgentPr() {
+  return true;
 }
 
 /** Kto ostatni nadał etykietę (zdarzenia issue w kolejności chronologicznej). */
@@ -85,9 +86,8 @@ export function lastLabeler(events, label) {
  * Decyzja dla PR. `files`: [{ filename, status }], `labels`: nazwy etykiet
  * obecnych na PR, `events`: zdarzenia issue, `rules`: CODEOWNERS z bazy.
  */
-export function evaluate({ agent, files, labels, events, rules }) {
-  if (!agent) return { agent: false, ok: true, reasons: [], sensitive: [], tests: [] };
-
+export function evaluate({ files, labels, events, rules }) {
+  // Bez wyjątku dla „PR człowieka” (B1 etapu 0): parametr `agent` jest pomijany.
   const reasons = [];
   const present = new Set(labels ?? []);
   const paths = files.map((f) => f.filename);
@@ -166,15 +166,15 @@ async function loadContext(token) {
     paginate(`${base}/pulls/${pr.number}/files`, token),
     paginate(`${base}/pulls/${pr.number}/commits`, token),
   ]);
-  return { event, repo, pr, base, files, commits, agent: isAgentPr({ headRef: pr.head.ref, commits }) };
+  return { event, repo, pr, base, files, commits };
 }
 
 async function guard() {
   const token = process.env.GITHUB_TOKEN;
-  const { event, pr, base, files, agent } = await loadContext(token);
+  const { event, pr, base, files } = await loadContext(token);
   let labels = (pr.labels ?? []).map((l) => l.name);
 
-  if (agent && event.action === 'synchronize') {
+  if (event.action === 'synchronize') {
     for (const label of [SENSITIVE_LABEL, NO_TEST_LABEL].filter((l) => labels.includes(l))) {
       await gh(`${base}/issues/${pr.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE', token, allow404: true });
       console.log(`Nowy push — zdjęto etykietę ${label}; zgoda potrzebna ponownie.`);
@@ -188,14 +188,12 @@ async function guard() {
     { token, allow404: true },
   );
   const rules = owners ? parseCodeowners(Buffer.from(owners.content, 'base64').toString('utf8')) : [];
-  const events = agent ? await paginate(`${base}/issues/${pr.number}/events`, token) : [];
+  const events = await paginate(`${base}/issues/${pr.number}/events`, token);
 
-  const result = evaluate({ agent, files, labels, events, rules });
-  const summary = !result.agent
-    ? 'PR człowieka — bramka agenta nie dotyczy.'
-    : result.ok
-      ? `PR agenta — zgody kompletne. Obszary wrażliwe: ${result.sensitive.length}, testy: ${result.tests.length}.`
-      : `PR agenta — ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
+  const result = evaluate({ files, labels, events, rules });
+  const summary = result.ok
+    ? `Zgody kompletne. Obszary wrażliwe: ${result.sensitive.length}, testy: ${result.tests.length}.`
+    : `PR ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
   if (!result.ok) process.exitCode = 1;
@@ -203,12 +201,12 @@ async function guard() {
 
 async function detect() {
   const token = process.env.GITHUB_TOKEN;
-  const { files, agent } = await loadContext(token);
-  const result = evaluate({ agent, files, labels: [], events: [], rules: [] });
-  const run = Boolean(result.agent && result.runTestFirst);
+  const { files } = await loadContext(token);
+  const result = evaluate({ files, labels: [], events: [], rules: [] });
+  const run = Boolean(result.runTestFirst);
   const out = `run=${run}\ntests=${run ? result.tests.join(' ') : ''}\n`;
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, out);
-  console.log(agent ? `PR agenta; test-first: ${run ? result.tests.join(' ') : 'nie dotyczy'}` : 'PR człowieka — test-first nie dotyczy.');
+  console.log(`Test-first: ${run ? result.tests.join(' ') : 'nie dotyczy (bez zmian kodu albo bez testów)'}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
