@@ -31,7 +31,8 @@ test.describe('Welcome modal (Faza 19)', () => {
     const page = await authenticatedContext.newPage();
     await page.goto('/dashboard?welcome=1');
     await expect(page.getByRole('dialog')).toBeVisible();
-    await page.getByRole('button', { name: /pomin.*dashboard/i }).click();
+    // Przycisk „Pominę, pokaż mi panel” (`components/dashboard/welcome-modal.tsx`).
+    await page.getByRole('button', { name: /pomin.*panel/i }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible({ timeout: 5_000 });
     await page.waitForURL((url) => !url.search.includes('welcome'));
     expect(page.url()).not.toContain('welcome=1');

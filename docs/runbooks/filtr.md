@@ -9,6 +9,7 @@
 |---|---|---|
 | hook Claude po edycji | `[FILTR] … jest poza mapą ryzyka` (kod 2) | dopisać plik do obszaru w `filtr/mapa-ryzyka.json`; sprawdzić `pnpm filtr:mapa <plik>` |
 | hook Claude przed poleceniem | `[FILTR] Polecenie zablokowane (…)` | nie omijać; etykiety i ustawienia GitHuba robi Bartosz |
+| hook Claude przed edycją | `[FILTR] Zmiana zablokowana: … to ścieżka maszynerii/wiedzy` | zmienić w osobnej sesji ustawiacza na gałęzi `ustawienia/*` (wiedza: `wzorce/*`); niżej „Ścieżki maszynerii i wiedzy w sesji” |
 | pre-push | `pre-push: żelazny filtr…` albo `testy żelaznego filtra … czerwone` | poprawić i wypchnąć ponownie; `pnpm filtr:lokalnie` pokazuje to samo |
 | „Filtr: straż” w PR | lista wymogów: plik, co zrobić, kto daje wyjątek | uzupełnić kartę, mapę albo testy; o etykietę poprosić Bartosza po ostatnim pushu |
 | test `tests/filtr/mapa.test.ts` | plik z sygnałem poza mapą albo martwy wzorzec | dopisać plik do mapy; martwy wzorzec poprawić albo usunąć |
@@ -22,6 +23,86 @@ pnpm filtr:lokalnie
 ```bash
 node scripts/filtr/straz.mjs --pr 488 --tylko-raport
 ```
+
+## Ścieżki maszynerii i wiedzy w sesji (etap 0, D3)
+
+Hook `scripts/filtr/przed-edycja.sh` (logika `sciezki-chronione.mjs`, wpięty
+w `.claude/settings.json` przed Edit, Write, MultiEdit, NotebookEdit i Bash)
+odmawia zmiany pliku z listy `MASZYNERIA` albo `WIEDZA` w
+`scripts/filtr/straz.mjs`, chyba że repozytorium tego pliku jest na gałęzi
+`ustawienia/*` (maszyneria) albo `wzorce/*` (wiedza). Listy czyta wprost
+ze straży, więc nie ma drugiej kopii.
+
+- Gałąź: `HEAD` repozytorium, w którym leży plik; w trakcie rebase gałąź
+  z `rebase-merge/head-name` albo `rebase-apply/head-name`. Gałęzi nie da się
+  ustalić (odłączony HEAD, katalog bez gita): odmowa.
+- Obowiązuje w repozytorium projektu (ten sam `git rev-parse --git-common-dir`
+  co `CLAUDE_PROJECT_DIR`), czyli w głównej kopii i we wszystkich worktree;
+  inne repozytoria są wolne.
+- Pliki ignorowane przez git (np. `.claude/launch.json`, `.claude/worktrees/`)
+  są wolne, bo straż ich nie zobaczy. Wyjątek: `.claude/settings.local.json`
+  zostaje chroniony, bo może wyłączyć hooki.
+- Wielkość liter w ścieżce nie omija listy (także nad katalogiem repo).
+- Awaria hooka (brak `node` albo skryptu, błąd w skrypcie albo w `straz.mjs`,
+  wejście nie-JSON): edycja jest blokowana, a Bash przepuszczany, żeby dało się
+  naprawić hook poleceniem w sesji ustawiacza. Wyjątek: przekroczenie limitu
+  czasu hooka (15 s) Claude Code traktuje jako błąd nieblokujący, więc wtedy
+  edycja przejdzie.
+- Ochrona zależy od nazwy bieżącej gałęzi. Sesja, która sama przełączy się na
+  `ustawienia/*` albo `wzorce/*` (`git switch -c …`), przejdzie przez hook; to
+  świadoma granica warstwy ostrzegawczej, a PR i tak ocenia straż.
+
+Co zrobić po odmowie: nie obchodzić. Zmianę maszynerii robi osobna sesja
+ustawiacza na gałęzi `ustawienia/<temat>`, zmianę wiedzy sesja na
+`wzorce/<temat>`; budowniczy pisze w raporcie, czego potrzebuje.
+
+Bash jest sprawdzany tylko częściowo: przekierowania `>` i `>>`, `tee`,
+`sed -i`, `perl -i`, cele `cp` i `mv`, `rm`, `git checkout` i `git restore`
+(z `git -C`), także katalog nadrzędny chronionych ścieżek (`rm -rf scripts`)
+i korzeń repozytorium (`rm -rf .`, `git checkout main -- .`, `git restore .`;
+odmowa na każdej gałęzi, bo korzeń zawiera i maszynerię, i wiedzę; przywracaj
+konkretne ścieżki). Worktree to też korzeń repozytorium: usuwa się go
+`git worktree remove` albo `bash scripts/dev/sprzataj-worktree.sh`, nie
+`rm -rf`. Rozwija `~`, `$HOME`, `$PWD` i `$CLAUDE_PROJECT_DIR`; pomija treść
+here-doc (gdy tag zamykający się nie pojawia, linie są sprawdzane).
+Nie widzi: `cd` w poleceniu, innych zmiennych, globów (`rm .claude/settings.*`
+porównywane dosłownie), skryptów, interpreterów (`node -e`, `python`),
+`git apply`, `patch`, `git reset --hard`, `git stash` i `git stash pop`,
+`git clean` (usuwa też `.claude/settings.local.json`), `git switch` i
+`git checkout <gałąź>`, przekierowania `>&plik` ani dowiązań (`ln -s` do
+ścieżki chronionej i zapis przez dowiązanie). Prawdziwą bramką jest „Filtr:
+straż” w CI.
+
+## Test bramek (etap 0, B6)
+
+Workflow „Test bramek” (`.github/workflows/test-bramek.yml`) robi 10 celowo
+złych zmian i sprawdza, że prawdziwy kod bramki każdą zatrzymuje. Biegnie
+przy każdym PR, który zmienia maszynerię (lista MASZYNERIA w
+`scripts/filtr/straz.mjs`, `filtr/**`, konfiguracje eslint i vitest, pliki
+przypadków), 1. dnia miesiąca i ręcznie (Actions, „Run workflow”).
+
+Zła zmiana powstaje w tymczasowej kopii repo (`git worktree` w katalogu
+tymczasowym), nigdy w PR. Straż, agent guard, integralność testów i skaner
+dostają dane z prawdziwego diffu kopii, eslint i vitest biegną w kopii z
+konfiguracją z PR. Przy każdej złej zmianie jest dobra zmiana kontrolna, więc
+bramka, która zatrzymuje wszystko, też daje czerwień. Przypadek 6 (tabela bez
+RLS) ma osobne zadanie z lokalnym Supabase (`scripts/ci/test-bramek-rls.sh`).
+Przypadek 10 (sesja czyta plik spoza repo) pilnuje hook użytkownika poza
+repo, więc tabela pisze przy nim „sprawdzane lokalnie, poza CI”.
+
+Czerwony wynik: tabela w podsumowaniu przebiegu pokazuje wiersz z **NIE**
+(zła zmiana przeszła), **nie przechodzi** w kolumnie dobrej zmiany (bramka blokuje
+wszystko) albo **błąd** (np. plik, na którym przypadek robi złą zmianę,
+zmienił się i tekstu do podmiany już nie ma: popraw stałą w
+`scripts/ci/test-bramek.mjs`). Bramki nie osłabia się, żeby test był
+zielony. Lokalnie bez Supabase: `node scripts/ci/test-bramek.mjs`
+(przypadki 1-5 i 7-10, ok. 10 s). Eslint i vitest biegną w kopii z `HEAD`,
+więc lokalną zmianę konfiguracji najpierw zacommituj. Przypadek 6 biegnie
+tylko w GitHub Actions.
+
+Granica: test woła kod bramek wprost, więc nie widzi, czy kontrola jest
+wymagana w rulesecie. Że workflow bramek dalej wołają swoje skrypty bez
+`continue-on-error`, pilnuje `scripts/ci/test-bramek.test.mjs`.
 
 ## Karta R1 w obszarze bez reguły w rejestrze
 
@@ -39,15 +120,18 @@ reguły, która do zmiany nie pasuje.
 
 ## Wyjątki
 
-Wyjątek zwalnia tylko z wymogu straży (karta, test przy kodzie R1, komentarz
-`filtr-wyjatek`), nigdy z czerwonego testu prawnego. Wymaga etykiety
-`zgoda:wyjatek-filtra` i powodu w karcie (pole „Wyjątki od filtra”). Rejestr
-wyjątków: `docs/filtr/WYJATKI.md` (od pierwszego wyjątku): data, PR, reguła,
-powód, kto, do kiedy.
+Od B2 etapu 0 (`docs/budowa/etap-0.md`) wyjątków nie ma: straż nie liczy
+etykiety `zgoda:wyjatek-filtra`. PR z kodem R1 bez testu albo z nowym
+komentarzem `filtr-wyjatek` czeka, aż dostanie test albo komentarz zniknie;
+raport dnia go zgłasza. Do tego `zgoda:zmiana-filtra` liczy się tylko na
+gałęzi `ustawienia/*`, a `zgoda:wiedza-prawna` tylko na `wzorce/*`, więc
+zmianę maszynerii i wiedzy prawnej naraz dzieli się na dwa PR. Dawny
+rejestr wyjątków: `docs/filtr/WYJATKI.md`.
 
 ## Awaria filtra (pilna poprawka produkcji)
 
-1. Czerwony wymóg straży: `zgoda:wyjatek-filtra` z powodem w karcie.
+1. Czerwony wymóg straży: wyjątku nie ma (B2 etapu 0); poprawka dostaje test
+   albo idzie drogą z punktu 3.
 2. Czerwony test filtra, a poprawka dotyczy czego innego: najpierw osobny PR
    poprawiający test albo filtr (`zgoda:zmiana-filtra`), potem poprawka.
 3. Ostateczność: Bartosz zdejmuje „Filtr: straż” z wymaganych kontroli
