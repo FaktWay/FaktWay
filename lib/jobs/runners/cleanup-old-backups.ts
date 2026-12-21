@@ -9,10 +9,22 @@
 // od retention thresholdu → deleteSnapshot z R2 → DELETE backup_log row.
 //
 // Trigger: 04:00 PL codziennie (po snapshot + verify). Concurrency 1.
+//
+// LIM-05, wyłącznik: pierwszy limit czasu magazynu plików
+// (`StorageTimeoutError`, `lib/storage/s3-timeouts.ts`) kończy usuwanie kopii
+// w tym przebiegu. Pozostałe kopie, także wiersze bez pliku, nie dotykają ani
+// magazynu, ani bazy i czekają na następny przebieg. Bez wyłącznika zawieszony
+// magazyn trzymał workera na każdej kopii osobno (do 3 prób po 60 s). Przebieg
+// kończy się sukcesem z `storageTimeoutSkipped`: ponowienie trafiłoby w ten sam
+// magazyn, a cron wraca następnego dnia. Na przebieg operator dostaje jeden
+// wpis w logu workera i jedno zgłoszenie w Sentry, z liczbami i bez kluczy
+// plików (`docs/runbooks/joby-pg-boss.md`, „Typowe sytuacje”). Każdy inny błąd,
+// także zerwane połączenie, dotyczy tylko jednej kopii.
 
 import * as Sentry from '@sentry/nextjs';
 
 import { deleteSnapshot } from '@/lib/backup/r2-backup-client';
+import { StorageTimeoutError } from '@/lib/storage/s3-timeouts';
 import { createAdminClient } from '@/lib/supabase/server';
 
 import type { JobContext } from '@/lib/jobs/registry';
@@ -76,10 +88,29 @@ interface AdminBackupCleanup {
 }
 
 /**
+ * Limit czasu magazynu plików albo `null`. Rozpoznany po typie albo po `name`
+ * i `code`, nigdy po treści: błąd z innej instancji modułu nie przejdzie
+ * `instanceof`. Zerwane połączenie (biblioteka też nazywa je 'TimeoutError',
+ * ale z `code` ECONNRESET albo EPIPE) i limit Supabase (`code` ABORT_ERR) to
+ * nie zawieszony magazyn.
+ */
+function limitMagazynu(e: unknown): { operation: string; attempts: number } | null {
+  if (!(e instanceof StorageTimeoutError)) {
+    const { name, code } = (typeof e === 'object' && e !== null ? e : {}) as { name?: unknown; code?: unknown };
+    if (name !== 'TimeoutError' || code !== 'ETIMEDOUT') return null;
+  }
+  const { operation, attempts } = e as { operation?: unknown; attempts?: unknown };
+  return {
+    operation: typeof operation === 'string' ? operation : 'S3',
+    attempts: typeof attempts === 'number' ? attempts : 1,
+  };
+}
+
+/**
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-a.ts (kolejka cron.cleanup-old-backups).
  */
-export async function runCleanupOldBackups({ step }: JobContext) {
+export async function runCleanupOldBackups({ step, logger, attempt }: JobContext) {
     const now = new Date();
     const dailyCutoff = new Date(
       now.getTime() - DAILY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
@@ -127,8 +158,16 @@ export async function runCleanupOldBackups({ step }: JobContext) {
 
     let removed = 0;
     let failed = 0;
+    // Wyłącznik (LIM-05): kopia, przy której magazyn nie odpowiedział w limicie
+    // czasu. Po niej reszta przebiegu nie dotyka magazynu ani bazy.
+    let wylacznik: { backupId: string; operation: string; attempts: number } | null = null;
+    let skipped = 0;
     for (const row of toRemove) {
-      const ok = await step.run(`delete-${row.id}`, async () => {
+      if (wylacznik) {
+        skipped++;
+        continue;
+      }
+      const result = await step.run(`delete-${row.id}`, async () => {
         try {
           // r2_key w bazie jest "relative" (bez prefixu). Rebuild full key.
           if (row.r2_key) {
@@ -146,16 +185,37 @@ export async function runCleanupOldBackups({ step }: JobContext) {
           }
           return true;
         } catch (err) {
+          // Limit czasu: jedno zgłoszenie wyłącznika po pętli zamiast tego tutaj.
+          const limit = limitMagazynu(err);
+          if (limit) return { limit };
           Sentry.captureException(err, {
             tags: { job: 'cleanup-old-backups', backup_id: row.id },
           });
           return false;
         }
       });
-      if (ok) removed++;
+      if (result === true) removed++;
       else failed++;
+      if (typeof result === 'object') wylacznik = { backupId: row.id, ...result.limit };
     }
 
-    return { removed, failed, total: toRemove.length };
+    if (wylacznik) {
+      const { backupId, operation, attempts } = wylacznik;
+      const pending = toRemove.length - removed;
+      const liczby = { skipped, pending, removed, failed, operation, attempts, attempt };
+      logger.error(
+        `Sprzątanie kopii bazy: magazyn plików nie odpowiedział w limicie czasu (${operation}, prób: ${attempts}). ` +
+          `Wyłącznik: pominięte kopie: ${skipped}, czeka razem: ${pending}; wiersze zostają, następny przebieg ponowi`,
+        { backupId, ...liczby },
+      );
+      // Same liczby i nazwa operacji; kopia, przy której stanął magazyn, jest w logu workera.
+      Sentry.captureMessage('Sprzątanie kopii bazy: magazyn plików nie odpowiedział w limicie czasu, kopie czekają na następny przebieg', {
+        level: 'error',
+        tags: { job: 'cleanup-old-backups' },
+        extra: liczby,
+      });
+    }
+
+    return { removed, failed, total: toRemove.length, storageTimeoutSkipped: skipped };
 }
 

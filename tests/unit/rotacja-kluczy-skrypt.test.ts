@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -15,6 +15,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  */
 
 const SCRIPT = resolve(__dirname, '../../scripts/ops/rotacja-kluczy.sh');
+
+// Limity czasu. Jeden przebieg skryptu to kilkaset krótkich procesów (sed,
+// awk, sha256sum, atrapy). Na Linuksie (CI) cały plik trwa ok. 7 s, ale
+// w Git Bashu na Windowsie każdy start procesu kosztuje dziesiątki ms: jeden
+// przebieg trwa tam 20–30 s, a test z trzema przebiegami do 90 s (pomiar
+// 14.11.2026, także przy trzech przebiegach pliku naraz).
+// `spawnSync` blokuje wątek, więc Vitest porównuje czas z limitem testu
+// dopiero po końcu testu. Zawieszony skrypt przerywa zatem `RUN_TIMEOUT`,
+// a limit testu mieści najwięcej trzy przebiegi (tyle ma jeden test niżej:
+// nowy test z czwartym przebiegiem musi podnieść mnożnik).
+const RUN_TIMEOUT = 60_000;
+const TEST_TIMEOUT = 3 * RUN_TIMEOUT;
 
 const FAKE_SSH = `#!/usr/bin/env bash
 while [ $# -gt 0 ]; do
@@ -173,10 +185,10 @@ function run(opts: Opts = {}, args: string[] = []) {
 
   const result = spawnSync('bash', [SCRIPT, ...args], {
     encoding: 'utf8',
-    timeout: 60_000,
+    timeout: RUN_TIMEOUT,
     env: {
       NODE_ENV: 'test',
-      PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`,
+      PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
       HOME: dir,
       LANG: 'C.UTF-8',
       FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'),
@@ -184,6 +196,9 @@ function run(opts: Opts = {}, args: string[] = []) {
       FAKE_DIR: dir,
     },
   });
+  // Przerwany przebieg (ETIMEDOUT) albo brak basha: błąd wprost, zamiast
+  // niepełnego wyjścia i mylącej asercji w teście.
+  if (result.error) throw result.error;
   return { out: result.stdout + result.stderr, status: result.status };
 }
 
@@ -202,7 +217,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-describe('rotacja-kluczy.sh', () => {
+describe('rotacja-kluczy.sh', { timeout: TEST_TIMEOUT }, () => {
   it('wszystko spójne i działa: kod 0, odciski zamiast wartości, wiek kluczy z JWT', () => {
     const { out, status } = run();
     expect(out).toContain('Wszystko OK.');

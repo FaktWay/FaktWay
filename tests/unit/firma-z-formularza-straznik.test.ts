@@ -38,6 +38,7 @@ const EXEMPT: Record<string, string> = {
   lookupBuyerAction: 'odczyt nabywcy z bazy kontrahentów albo GUS; zapisuje tylko podpowiedź kontrahenta, nie dokument',
   prefillFromLastInvoiceAction: 'tylko odczyt podkładu formularza; nic nie zapisuje',
   prefillFromInvoiceAction: 'tylko odczyt podkładu formularza; nic nie zapisuje',
+  previewInvoiceRateAction: 'tylko odczyt kursu NBP do podglądu w formularzu; nic nie zapisuje, a zapis faktury w walucie sprawdza firmę formularza',
   getCorrectionParentContextAction: 'tylko odczyt faktury pierwotnej korekty; zapis korekty sprawdza firmę formularza',
   downloadInvoiceXmlAction: ID_BOUND,
   resendInvoiceAction: ID_BOUND,
@@ -56,6 +57,20 @@ const EXEMPT: Record<string, string> = {
 const ISSUING_FILES = Object.keys(ISSUING).map((file) => `components/invoices/${file}`);
 
 /**
+ * Od M8 (zwykła faktura) i M8b (zaliczka, rozliczenie, korekta) planu aplikacji
+ * mobilnej zapis dokumentu leży w `lib/invoices/issue-*.ts` (ta sama droga dla
+ * telefonu), a plik akcji podaje tylko sesję i firmę formularza. Skan widzi wtedy
+ * zapis w pliku z `lib/`, który plik akcji importuje; kontrolę firmy formularza
+ * w samej akcji sprawdzają dalej testy akcja po akcji.
+ */
+const ISSUING_LIB: Record<string, string> = {
+  'components/invoices/actions.ts': 'lib/invoices/issue-regular.ts',
+  'components/invoices/advance-actions.ts': 'lib/invoices/issue-advance.ts',
+  'components/invoices/final-actions.ts': 'lib/invoices/issue-final.ts',
+  'components/invoices/correction-actions.ts': 'lib/invoices/issue-correction.ts',
+};
+
+/**
  * Pliki z zapisem dokumentu albo zleceniem wysyłki (wg `writesDocument`), które
  * nie wystawiają dokumentu z formularza faktury. Powód mówi, czemu — i skąd
  * plik bierze firmę.
@@ -63,26 +78,34 @@ const ISSUING_FILES = Object.keys(ISSUING).map((file) => `components/invoices/${
 const EXEMPT_FILES: Record<string, string> = {
   'components/invoices/actions-detail.ts': 'akcje na istniejącym dokumencie wskazanym id (ponowienie, reset, duplikat, e-mail, XML) — patrz EXEMPT',
   'components/invoices/buyer-link-actions.ts': 'link dla nabywcy na istniejącej fakturze (odczyt, tworzenie, cofnięcie po id); firma z sesji, zapis klientem sesji (RLS)',
+  'lib/invoices/form-autosave.ts': 'kopia robocza formularza (invoice_form_drafts, 00207), nie dokument; z invoices tylko odczyt klucza zapisu; firmę podaje wołający z sesji (akcja z expectedTenantId albo strona)',
   'lib/invoices/ksef-submit-enqueue.ts': 'definicja zlecenia wysyłki; firmę podaje wołający (akcja albo job)',
   'lib/ksef/offline-queue.ts': 'kolejka offline wysyłki (ksef_offline_queue); firmę podaje wołający',
   'lib/ksef/submission-log.ts': 'dziennik prób wysyłki (ksef_submissions); firmę podaje wołający',
+  'lib/import/outside-ksef-zapis.ts': 'dopisanie i usunięcie faktury wystawionej poza KSeF (kopia dokumentu klienta, nie wystawianie); rolę i firmę podaje wołający (akcja po requireUserAndActiveOrg), klient sesji (RLS)',
   'lib/import/import-engine.ts': 'import dokumentów w jobach (plik, historia KSeF); firma z danych joba',
   'lib/jobs/runners/inbox-polling.ts': 'job: zapis faktur odebranych z KSeF; firma z danych joba',
   'lib/jobs/runners/auto-categorize-inbox.ts': 'job: koszt z faktury odebranej (expenses); firma z danych joba',
   'lib/flo/functions/payment-confirm.ts': 'potwierdzenie wpłaty (payments); firma z zapisanej propozycji',
   'app/actions/recurring-invoices.ts': 'harmonogram faktur cyklicznych (recurring_invoices); z invoices tylko odczyt szablonu',
   'lib/reminders/prepare-preview.ts': 'podgląd przypomnienia o płatności (flo_proposals, od M10a wspólny dla strony i telefonu); z invoices tylko odczyt',
+  'lib/billing/refund-correction-issue.ts': 'korekta (anulowanie) faktury za abonament po zwrocie Stripe (RPC create_billing_refund_correction); dane nabywcy kopiowane z faktury pierwotnej, bez formularza',
   'lib/billing/self-invoice.ts': 'faktura za abonament (RPC create_billing_vat_invoice); firma klienta z płatności Stripe, sprzedawca z konfiguracji operatora',
   'lib/jobs/runners/self-invoice-payment.ts': 'job: wysyłka faktury za abonament; firma z danych płatności',
   'lib/ksef/duplicate-decision-rpc.ts': 'decyzja o duplikacie istniejącego dokumentu wskazanego id (RPC decide_ksef_duplicate*); firmę podaje wołający — decideKsefDuplicateAction albo operator',
   'lib/invoices/ksef-requeue-event.ts': 'definicja zdarzenia ponowienia wysyłki; firma z wiersza faktury',
   'lib/jobs/runners/ksef-lifecycle-reconcile.ts': 'job: domykanie cyklu wysyłki; firma z wiersza faktury',
+  'lib/jobs/runners/ksef-unsent-alarm.ts': 'job: alarm o niewysłanej fakturze; faktur tylko czyta, pisze ślady w audit_logs; firma z wiersza faktury',
   'app/admin/ksef/actions.ts': 'operator w /admin: ponowienie wysyłki i decyzja o duplikacie istniejącego dokumentu; firma z wiersza faktury',
   'lib/jobs/runners/bulk-import.ts': 'job: import z pliku (silnik importu); firma z danych joba',
   'lib/jobs/runners/ksef-history-sync.ts': 'job: pobranie historii z KSeF (silnik importu); firma z danych joba',
   'lib/invoices/issue-regular.ts': 'logika „Wystaw i wyślij” i szkicu (M8 planu aplikacji mobilnej); firmę podaje wołający: akcje strony po requireUserAndActiveOrg z expectedTenantId (UX-01 w akcji, ISSUING), telefon po authenticateMobileRequest',
+  'lib/invoices/issue-advance.ts': 'logika zaliczki: szkic i „Wystaw i wyślij” (M8b planu aplikacji mobilnej); firmę podaje wołający: akcje strony po requireUserAndActiveOrg z expectedTenantId (UX-01 w akcji, ISSUING), telefon po authenticateMobileRequest',
+  'lib/invoices/issue-final.ts': 'logika faktury rozliczającej: szkic (wysyłka ROZ wstrzymana; M8b planu aplikacji mobilnej); firmę podaje wołający: akcje strony po requireUserAndActiveOrg z expectedTenantId (UX-01 w akcji, ISSUING), telefon po authenticateMobileRequest',
+  'lib/invoices/issue-correction.ts': 'logika korekty: szkic i „Wystaw i wyślij” (M8b planu aplikacji mobilnej); faktura pierwotna z bazy tej firmy; firmę podaje wołający: akcje strony po requireUserAndActiveOrg z expectedTenantId (UX-01 w akcji, ISSUING), telefon po authenticateMobileRequest',
+  'lib/invoices/ksef-resend.ts': 'ponowienie wysyłki istniejącego dokumentu wskazanego id (resendInvoiceAction, trasa telefonu, M8b); zapytanie filtruje tenant_id firmy z sesji, więc faktura innej firmy to „nie znaleziono”',
   'lib/invoices/send-draft.ts': 'wysyłka istniejącego szkicu wskazanego id (sendDraftInvoiceAction, trasa telefonu); zapytanie filtruje tenant_id firmy z sesji, więc szkic innej firmy to „nie znaleziono”',
-  'lib/api/mobile/faktury.ts': 'API telefonu (POST /api/mobile/v1/faktury, M8): bez ciasteczka firmy; firma z nagłówka X-Active-Org wysłanego z formularza, członkostwo sprawdzone tokenem w authenticateMobileRequest, zapis klientem z tym nagłówkiem (RLS get_current_tenant_id); telefon zapamiętuje firmę przy otwarciu formularza i odmawia zapisu w innej (bladFirmyZapisu w mobile/src/lib/faktura/wystawienie.ts, jak expectedTenantId)',
+  'lib/api/mobile/faktury-wspolne.ts': 'API telefonu (POST /api/mobile/v1/faktury, M8 i M8b; kroki klucza przeniesione z faktury.ts): bez ciasteczka firmy; firma z nagłówka X-Active-Org wysłanego z formularza, członkostwo sprawdzone tokenem w authenticateMobileRequest, zapis klientem z tym nagłówkiem (RLS get_current_tenant_id); telefon zapamiętuje firmę przy otwarciu formularza i odmawia zapisu w innej (bladFirmyZapisu w mobile/src/lib/faktura/wystawienie.ts, jak expectedTenantId)',
   'lib/api/v1/invoice-create.ts': 'publiczne API (POST /api/v1/invoices, krok 7.1): bez sesji i ciasteczka firmy; firmę ustala baza ze skrótu klucza w tokenie (api_create_invoice, 00184), a wysyłka dostaje firmę klucza z api_key_session',
 };
 
@@ -242,8 +265,13 @@ describe('UX-01 strażnik: akcje wystawiania sprawdzają firmę formularza', () 
   describe('pliki z zapisem dokumentu w app/, components/, lib/', () => {
     const writers = documentWriters();
 
-    it('skan widzi pliki akcji wystawiania', () => {
-      expect(ISSUING_FILES.filter((f) => !writers.includes(f))).toEqual([]);
+    it('skan widzi pliki akcji wystawiania (zapis w pliku akcji albo w jej pliku z lib/)', () => {
+      const delegates = (f: string) => {
+        const lib = ISSUING_LIB[f];
+        if (!lib || !writers.includes(lib)) return false;
+        return readFileSync(join(process.cwd(), f), 'utf8').includes(`'@/${lib.replace(/\.ts$/, '')}'`);
+      };
+      expect(ISSUING_FILES.filter((f) => !writers.includes(f) && !delegates(f))).toEqual([]);
     });
 
     it('skan migracji rozpoznaje funkcje SQL tworzące faktury (wprost i przez rdzeń)', () => {

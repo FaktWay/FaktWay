@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { CO_ZROBIC_NIESKLASYFIKOWANY, KATALOG_REPO, skanujRepozytorium, wczytajMape } from '@/scripts/filtr/mapa.mjs';
+// Osobny import, bo zmiana linii wyżej to „zmieniony test filtra” i wymaga zgody właściciela.
+import { czyPlikKodu, obszaryPliku, pasujeDoWzorca, plikiRepozytorium, poziomZeSciezki, wyzszyPoziom } from '@/scripts/filtr/mapa.mjs';
+import { WIEDZA } from '@/scripts/filtr/straz.mjs';
 
 /**
  * Pełny skan repozytorium mapą ryzyka (żelazny filtr F1, plan B3 pkt 4).
@@ -77,6 +80,28 @@ describe('mapa ryzyka: pełny skan repozytorium', () => {
     expect(poziom('lib/ksef/client.ts')).toBe('R3');
   });
 
+  // B6, przypadek 9: złoty plik `tests/filtr/zlote-pliki/jpk-v7m3.xml` miał R0, więc
+  // hook przed pushem nie uruchamiał testów filtra (zatrzymało dopiero CI). Każdy plik
+  // wiedzy prawnej spoza kodu (przepisy, złote przypadki, złote pliki) ma mieć R1.
+  // Bez wyroczni: to niezależne obliczenia w TS, które reguły statyczne R1 (np.
+  // kwoty-bez-float) podniosłyby zapadkę; jej zmiany i tak zatrzymuje straż (WIEDZA).
+  const BEZ_WYROCZNI = (plik: string) => !plik.startsWith('tests/filtr/wyrocznia/');
+  it('pliki wiedzy prawnej spoza kodu mają R1', () => {
+    const wiedza = plikiRepozytorium().filter(
+      (plik: string) =>
+        WIEDZA.some((w: string) => pasujeDoWzorca(w, plik)) && !czyPlikKodu(mapa, plik) && BEZ_WYROCZNI(plik),
+    );
+    expect(wiedza).toContain('tests/filtr/zlote-pliki/jpk-v7m3.xml');
+    // R1 to najwyższy poziom mapy (krytyczny): R1 > R2 > R3 > R0, więc „dokładnie R1” to „co najmniej R1”.
+    for (const inny of ['R2', 'R3', 'R0']) expect(wyzszyPoziom('R1', inny)).toBe('R1');
+    expect(wiedza.filter((plik: string) => poziomZeSciezki(mapa, plik) !== 'R1')).toEqual([]);
+    // Poziom pliku to najwyższy z jego obszarów (nie pierwsze dopasowanie), a te pliki
+    // nie należą do żadnego innego obszaru: nowy obszar niczego nie przesłania.
+    expect(
+      wiedza.filter((plik: string) => obszaryPliku(mapa, plik).some((o: { id: string }) => o.id !== 'wiedza.wzorce')),
+    ).toEqual([]);
+  });
+
   it.todo('każdy obszar R1 ma w rejestrze przepisów co najmniej jedną regułę (od kroku F4)');
   it.todo('każda ścieżka R1 jest w CODEOWNERS (od kroku F18)');
 });
@@ -97,6 +122,31 @@ describe('mapa ryzyka: polecenie', () => {
     expect(wynik.wyjscie).toContain('[FILTR] Poziom zmiany: R1 krytyczny');
     expect(wynik.wyjscie).toMatch(/R1 {2}lib\/ksiegowosc\/zus\.ts {2}\(ksiegowosc\.silniki/);
   });
+
+  // Runbook (`docs/runbooks/filtr.md`) i `filtr/README.md` zalecają ręczne
+  // `pnpm filtr:mapa <plik>`. W PowerShellu ścieżka ma `\` (podpowiedź Tab
+  // dokłada `.\`), a mapa i lista kodu znają tylko `/`: plik R1 wychodził
+  // jako „R0 bez ryzyka prawnego” z kodem 0.
+  // Limit 30 s jak w `vitest.filtr.config.ts`: trzy uruchomienia node trwają
+  // na Windowsie ok. 1 s, a ten plik zbiera też główna konfiguracja (domyślne
+  // 5 s), także w pełnym biegu pod obciążeniem.
+  it.each([
+    ['ukośnik wsteczny', 'lib\\ksiegowosc\\zus.ts'],
+    ['kropka i ukośnik wsteczny (podpowiedź Tab w PowerShellu)', '.\\lib\\ksiegowosc\\zus.ts'],
+    ['kropka i ukośnik', './lib/ksiegowosc/zus.ts'],
+    ['oba rodzaje ukośników', 'lib/ksiegowosc\\zus.ts'],
+    ['ścieżka bezwzględna', join(KATALOG_REPO, 'lib', 'ksiegowosc', 'zus.ts')],
+  ])('%s: ten sam wynik co ścieżka z „/”', (_opis, wariant) => {
+    const wzor = uruchom(['--json', 'lib/ksiegowosc/zus.ts']);
+    expect(wzor.kod).toBe(0);
+    const oczekiwany = JSON.parse(wzor.wyjscie);
+    expect(oczekiwany).toMatchObject({ poziom: 'R1', pliki: [{ plik: 'lib/ksiegowosc/zus.ts', status: 'obszar' }] });
+
+    const wynik = uruchom(['--json', wariant]);
+    expect(wynik.kod).toBe(0);
+    expect(JSON.parse(wynik.wyjscie)).toEqual(oczekiwany);
+    expect(uruchom([wariant]).wyjscie).toContain('[FILTR] Poziom zmiany: R1 krytyczny');
+  }, 30_000);
 
   it('JSON dla straży i hooków', () => {
     const wynik = uruchom(['--json', 'lib/format/pl.ts']);

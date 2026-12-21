@@ -12,6 +12,7 @@ import type { z } from 'zod';
 import { BuyerLookup } from '@/components/invoices/buyer-lookup';
 import { Button } from '@/components/ui/button';
 import { errorIdFor, fieldErrorProps } from '@/components/invoices/invoice-form-parts/field-error-text';
+import { ProductSuggestInput } from '@/components/invoices/invoice-form-parts/product-suggest-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -76,6 +77,13 @@ export interface AdvanceInvoiceFormProps {
   salesQuoteSeq?: string | null;
   /** Krok 2.5: serie numeracji z serią domyślną zaliczki i podpowiedzią numeru. */
   numbering?: InvoiceNumbering | null;
+  /**
+   * Wyłącznik `catalogHintsDocumentsEnabled` (krok 2.6): podpowiedź produktów z katalogu w
+   * opisie zaliczki. Wybór wstawia tylko nazwę produktu; kwoty i stawki zaliczki wybiera
+   * klient osobno (zaliczka to kwota brutto od wartości umowy, nie cena jednostkowa).
+   * Domyślnie wyłączona.
+   */
+  catalogHints?: boolean;
 }
 
 // E1: jedno źródło etykiet dla `items` i <SelectItem> (Base UI pokazuje surową wartość bez `items`)
@@ -97,6 +105,7 @@ export function AdvanceInvoiceForm({
   salesQuoteId = null,
   salesQuoteSeq = null,
   numbering = null,
+  catalogHints = false,
 }: AdvanceInvoiceFormProps) {
   const router = useRouter();
   const [saving, startSave] = useTransition();
@@ -489,7 +498,26 @@ export function AdvanceInvoiceForm({
                 <Label htmlFor="advance-description" className={labelClass}>
                   Opis
                 </Label>
-                <Textarea id="advance-description" rows={2} {...fieldErrorProps('advance-description', !!form.formState.errors.description)} {...form.register('description')} />
+                {catalogHints ? (
+                  <ProductSuggestInput
+                    multiline
+                    id="advance-description"
+                    rows={2}
+                    field={form.register('description')}
+                    invalid={!!form.formState.errors.description}
+                    describedBy={form.formState.errors.description ? errorIdFor('advance-description') : undefined}
+                    onChoose={(p) => {
+                      form.setValue('description', p.name, {
+                        shouldDirty: true,
+                        shouldTouch: true,
+                        shouldValidate: form.formState.isSubmitted,
+                      });
+                      return 'Wstawiono nazwę produktu do opisu. Kwotę i stawkę VAT zaliczki wybierasz osobno.';
+                    }}
+                  />
+                ) : (
+                  <Textarea id="advance-description" rows={2} {...fieldErrorProps('advance-description', !!form.formState.errors.description)} {...form.register('description')} />
+                )}
                 {form.formState.errors.description ? (
                   <p id={errorIdFor('advance-description')} role="alert" className={errorClass}>{form.formState.errors.description.message}</p>
                 ) : null}

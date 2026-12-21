@@ -30,11 +30,15 @@ const KNOWN: Record<string, string> = {
   'components/dashboard/theme-toggle.tsx': 'motyw jasny lub ciemny',
   'hooks/use-install-prompt.ts': 'install-prompt-dismissed-at',
   'app/(dashboard)/_components/ksef-health-banner-client.tsx': 'klucze zamkniętych komunikatów',
+  // Zamknięcie komunikatu o zmianach z 1 stycznia 2027 r. na pulpicie (krok 1.6, część 2a).
+  'components/dashboard/zmiany-2027-baner.tsx': 'faktway:zmiany-2027:',
   'lib/analytics/consent.ts': 'decyzji w sprawie analityki',
   // Pierwszy dotyk (FAKTWAY-1-0, pkt 7): tylko po zgodzie, 90 dni.
   'lib/analytics/attribution.ts': 'skąd do nas trafiłeś',
   // To samo ciasteczko: po rejestracji serwer zostawia w nim sam znacznik bez danych.
   'lib/analytics/funnel.ts': 'sam znacznik',
+  // Odczyt zdjęcia wydatku w toku: powrót po przeładowaniu strony.
+  'components/expenses/use-expense-capture.tsx': 'faktway:odczyt-wydatku',
   'components/auth/passkey-enroll-offer.tsx': 'faktway.passkey_offer_dismissed',
   'components/auth/passkey-enroll-offer-gate.tsx': 'ksef.passkey_offer',
   // Klucze biometrii tego telefonu: logowanie bez kodu QR (03.11.2026).

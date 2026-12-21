@@ -4,7 +4,7 @@ import { getCostsWithKsefPurchases, type CostEntry } from '@/lib/dashboard/costs
 import { assertAcceptedEnvironmentKnown } from '@/lib/dashboard/monthly-figures';
 import { buildMonthReport, type MonthReport } from '@/lib/dashboard/pulpit-report';
 import { estimateIncomeTaxThisYear, type TaxEstimate } from '@/lib/dashboard/tax-estimate';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { assertNoReceiptInvoicesInRevenue, RECEIPT_REVENUE_COLUMNS, receiptRevenueRow } from '@/lib/invoices/receipt-revenue-guard';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
@@ -87,7 +87,7 @@ export interface CashFlowData {
   costEntries: CostEntry[];
 }
 
-const INVOICE_COLUMNS = `id, issue_date, net_total, gross_total, invoice_kind, advance_invoice_ids, currency, internal_number, ${RECEIPT_REVENUE_COLUMNS}`;
+const INVOICE_COLUMNS = `id, issue_date, net_total, gross_total, invoice_kind, advance_invoice_ids, currency, internal_number, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${RECEIPT_REVENUE_COLUMNS}`;
 
 function monthKey(year: number, monthIndex: number): string {
   const d = new Date(Date.UTC(year, monthIndex, 1));
@@ -132,7 +132,7 @@ export async function getCashFlowData(
   const dataFrom = yearStart < chartStart ? yearStart : chartStart;
   const endExclusive = `${year + 1}-01-01`;
 
-  const [invoices, costEntries] = await Promise.all([
+  const [fetchedInvoices, costEntries] = await Promise.all([
     readCompletePages('Nie można odczytać przychodów', (from, to) =>
       supabase
         .from('invoices')
@@ -150,9 +150,10 @@ export async function getCashFlowData(
   // Przyjęta faktura bez środowiska mogłaby być z TEST albo z produkcji —
   // zero zamiast niej ukryłoby niejasność (jak na Pulpicie).
   await assertAcceptedEnvironmentKnown(supabase, tenantId, revenueFrom, endExclusive);
-  invoices.sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
-  // C-11: sumy w złotych — faktura sprzedaży w walucie obcej zatrzymuje odczyt.
-  assertOutgoingInvoicesInPln(invoices);
+  fetchedInvoices.sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+  // C-11 i krok 2.1 (D56): sumy w złotych — waluta obca z kursem z faktury w złotych, bez kursu odmowa.
+  // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
+  const invoices = outgoingRowsToPln(fetchedInvoices);
   // Krok 1.2: FP w oknie odczytu (12 miesięcy) wstrzymuje przychód, wykres i szacunek podatku.
   assertNoReceiptInvoicesInRevenue(invoices.map(receiptRevenueRow));
 

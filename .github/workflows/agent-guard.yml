@@ -1,8 +1,9 @@
 name: Agent guard
 
-# Krok 7 planu automatyzacji (docs/runbooks/agent-kodu.md). PR agenta kodu,
-# który zmienia obszar z .github/CODEOWNERS albo kod bez testu, wymaga zgody
-# człowieka (etykiety). Zgoda wygasa przy każdym nowym pushu.
+# Krok 7 planu automatyzacji (docs/runbooks/agent-kodu.md). Od etapu 0 (B1,
+# docs/budowa/etap-0.md) każdy PR jest PR agenta, z każdej gałęzi: kod bez
+# testu zatrzymuje PR. Od B2 obszar z .github/CODEOWNERS ocenia wymagana
+# kontrola „Recenzja AI 2”, a etykiety zgody niczego nie zmieniają.
 #
 # pull_request_target: workflow i skrypt pochodzą z gałęzi bazowej, więc PR
 # nie może osłabić własnej kontroli. Kod z PR NIE jest tu pobierany ani
@@ -10,17 +11,26 @@ name: Agent guard
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  # Kolejka scalania: agent guard ocenił PR przed wejściem do kolejki (wymagana
+  # kontrola PR). Na commicie grupy zadanie jest pominięte, a pominięte
+  # zadanie GitHub liczy jako zaliczoną wymaganą kontrolę.
+  merge_group:
 
 permissions:
   contents: read
 
+# Jak w „Filtr: straż”: anuluje się tylko przebieg z poprzedniego pushu. Zdarzenia
+# etykiet nie anulują niczego, bo anulowany przebieg zostaje na SHA głowy jako
+# osobna, czerwona pozycja `statusCheckRollup`. Bez `if:` na etykiety: pominięte
+# zadanie liczy się jako zaliczone.
 concurrency:
-  group: agent-guard-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: agent-guard-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'synchronize' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   agent-guard:
     name: Agent guard
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

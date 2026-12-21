@@ -2,6 +2,8 @@
 // SOAP API ale jest też REST wrapper: https://ec.europa.eu/taxation_customs/vies/rest-api/
 // Używamy REST endpointu udostępnionego przez KE
 
+import { zaslepkaVies, zaslepkiUslugWlaczone } from '@/lib/e2e/uslugi-zewnetrzne';
+
 const VIES_REST_API =
   'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/{country}/vat/{vatNumber}';
 const TIMEOUT_MS = 10_000;
@@ -90,6 +92,9 @@ export async function checkVatInVies(
       errorCode: 'INVALID_FORMAT',
     };
   }
+
+  // Nocny zestaw E2E (Z-001): stała odpowiedź bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) return zaslepkaVies(country, cleanVat);
 
   const url = VIES_REST_API.replace(
     '{country}',

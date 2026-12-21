@@ -33,12 +33,12 @@ import {
   recordDuplicateNotice,
 } from '@/lib/ksef/duplicate-decision-notice';
 import { readDuplicateDecisionBlocker } from '@/lib/ksef/duplicate-decision-rpc';
-import { SEND_ERROR_CODES } from '@/lib/ksef/send-error-classes';
+import { SEND_ERROR_CODES, sendErrorClassOf } from '@/lib/ksef/send-error-classes';
+import { unsentDeadlineDay, unsentVariant } from '@/lib/ksef/unsent-invoice';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { notifyUnsentInvoice, UNSENT_COLUMNS, type UnsentInvoiceRow } from './ksef-unsent-alarm';
 import { createProposal } from '@/lib/flo/proposals';
-import {
-  buildKsefStatusProposal,
-  evaluateSubmission,
-} from '@/lib/flo/functions/ksef-status';
+import { writeKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { buildKsefFixProposal } from '@/lib/flo/functions/ksef-fix';
 
 /**
@@ -129,37 +129,14 @@ export async function runNotifySuccess(data: Parameters<typeof invoiceSubmitSucc
     // Karta agenta (X-01). Powiadomienie znika, karta zostaje — i mówi
     // prawdę o tym, czy poświadczenie odbioru już jest. Przy kontroli
     // różnica między „wysłałem" a „mam UPO" jest całą różnicą.
-    await floCard(ctx, 'flo-status-card', { tenantId, invoiceId }, async () => {
-      const supabase = createAdminClient();
-      const { data: invoice } = await supabase
-        .from('invoices')
-        .select('internal_number, ksef_status, updated_at')
-        .eq('id', invoiceId)
-        .eq('tenant_id', tenantId)
-        .maybeSingle();
-
-      const { count } = await supabase
-        .from('upo_receipts')
-        .select('*', { count: 'exact', head: true })
-        .eq('invoice_id', invoiceId)
-        .eq('tenant_id', tenantId);
-
-      const snapshot = {
-        invoiceId,
-        invoiceNumber: invoice?.internal_number ?? ksefNumber ?? 'bez numeru',
-        state: 'accepted' as const,
-        hasUpo: (count ?? 0) > 0,
-        since: invoice?.updated_at ?? new Date().toISOString(),
-        attempts: 1,
-      };
-
-      const proposal = buildKsefStatusProposal({
-        tenantId,
-        snapshot,
-        verdict: evaluateSubmission(snapshot, new Date()),
-      });
-      if (proposal) await createProposal(proposal);
-    });
+    //
+    // Błąd odczytu rzuca. `floCard` zamienia go we wpis w logu i Sentry, a karta
+    // nie powstaje i nie nadpisuje otwartej: zgadywany stan UPO byłby nieprawdą.
+    // E-mail i push idą dalej. Zadanie nie ponawia się z powodu karty, bo
+    // ponowienie wysłałoby drugi push.
+    await floCard(ctx, 'flo-status-card', { tenantId, invoiceId }, () =>
+      writeKsefStatusCard({ tenantId, invoiceId, ksefNumber }),
+    );
 
     // Ścisły odczyt: błąd bazy albo GoTrue ponawia zadanie zamiast udawać
     // „firma bez adresu”; prawdziwy brak właściciela albo adresu = null.
@@ -434,6 +411,33 @@ async function notifyDuplicateDecision(
 }
 
 /**
+ * B2b-2: `null` = to nie jest „jeszcze nie wyszła” (odrzucenie, powrót do
+ * szkicu, kod spoza katalogu) i idzie dotychczasowe powiadomienie. Faktura już
+ * ponownie zlecona (`queued`) liczy się po kodzie ze zdarzenia.
+ */
+async function notifyIfUnsent(invoiceId: string, tenantId: string, eventCode: string | undefined) {
+  const { data, error } = await createAdminClient()
+    .from('invoices')
+    .select(UNSENT_COLUMNS)
+    .eq('id', invoiceId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle();
+  if (error || !data) throw new Error('Nie można sprawdzić statusu faktury przed powiadomieniem');
+  const row = data as unknown as UnsentInvoiceRow;
+  const errorClass = sendErrorClassOf(row.ksef_status === 'failed' ? row.last_error_code : eventCode);
+  if (errorClass !== 'transient' && errorClass !== 'setup') return null;
+  // Klient zdążył wrócić do szkicu: o awarii, którą sam zamknął, nie piszemy.
+  if (row.ksef_status === 'draft') return { unsent: true as const, emailed: false, pushed: false, undelivered: false };
+  const env = configuredKsefEnvironment();
+  const variant = env ? unsentVariant(row, env) : null;
+  if (!variant) return null;
+  const day = unsentDeadlineDay(row);
+  const passed = day === null || todayInWarsaw() > day;
+  const notice = await notifyUnsentInvoice(row, passed ? 'missed' : variant, day ?? 'brak');
+  return { unsent: true as const, ...notice };
+}
+
+/**
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
  */
@@ -462,6 +466,15 @@ export async function runNotifyFailure(data: Parameters<typeof invoiceSubmitFail
     if (suppression) {
       return { skipped: true as const, reason: suppression };
     }
+
+    // B2b-2: awaria albo brak certyfikatu to nie odrzucenie — „jeszcze nie
+    // wyszła”, najwyżej raz na fakturę i termin (wspólny ślad z cronem), więc
+    // kolejne wyczerpania zadania nie dają serii maili i pushy. Przed kartą
+    // agenta, bo ona mówi o odrzuceniu. Offline24 ma własną ścieżkę niżej.
+    const unsent = fromOfflineQueue
+      ? null
+      : await step.run('notify-unsent', () => notifyIfUnsent(invoiceId, tenantId, data.errorCode));
+    if (unsent) return unsent;
 
     // Karta agenta (X-02). Tłumaczy odrzucenie i — gdy rozwiązanie jest
     // jedno — pokazuje gotową poprawkę z podglądem różnicy.
