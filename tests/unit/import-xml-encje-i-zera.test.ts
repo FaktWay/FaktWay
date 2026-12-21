@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { XMLParser } from 'fast-xml-parser';
 import { describe, expect, it } from 'vitest';
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
@@ -8,7 +9,13 @@ import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
 
 /**
  * Regresja przy aktualizacji fast-xml-parser (5.7.1 → 5.12.1, nowy `strnum`
- * 2.5.1, `@nodable/entities` 3.1.0). Uzupełnia F-079
+ * 2.5.1, `@nodable/entities` 3.1.0). Powód aktualizacji: poprawki bezpieczeństwa
+ * GHSA-7cfw-w2rf-f3jc (kwadratowy czas w walidatorze atrybutów, wersje do 5.12.0)
+ * i GHSA-474x-hrwr-fgx4 (kwadratowy czas przy niezamkniętych znacznikach, do
+ * 5.11.2); 5.12.1 to pierwsza wersja z obiema. Nowe paczki pośrednie (`anynum`,
+ * `is-unsafe`, `xml-naming`) mają tego samego autora i opiekuna co
+ * fast-xml-parser (organizacja NaturalIntelligence), licencję MIT, nie mają
+ * zależności ani skryptów instalacji. Uzupełnia F-079
  * (`tests/unit/import-pola-tekstowe.test.ts`: numer faktury, rachunek):
  * NIP z zerem na początku zostaje tekstem, kwoty z zerami wiodącymi czyta
  * `parseNum` (nie parser), encje nazwane XML w nazwach dekodują się do znaków,
@@ -92,29 +99,32 @@ describe('import JPK_FA: NIP nabywcy, kwoty, encje i wariant z atrybutu', () => 
  * `fast-xml-parser` 5.12.1 wciąga też `fast-xml-builder` 1.3.2 i `@nodable/entities` 3.1.0
  * (escapowanie przy budowaniu XML). Dokumenty dla urzędu (FA(3), korekty, zaliczki,
  * JPK) buduje `xmlbuilder2`, a nie builder z `fast-xml-parser`, więc ta aktualizacja
- * nie zmienia ich bajtów. Test pilnuje, żeby tak zostało: z `fast-xml-parser` kod
- * bierze tylko `XMLParser`, a generatory dokumentów importują `xmlbuilder2`.
+ * nie zmienia ich bajtów. Test pilnuje, żeby tak zostało: każde odwołanie do
+ * `fast-xml-parser` w kodzie to import samego `XMLParser`, a generatory dokumentów
+ * importują `xmlbuilder2`.
  */
-describe('XML dokumentów nie powstaje przez fast-xml-parser', () => {
+const kod = (() => {
   const pliki = (katalog: string): string[] =>
     readdirSync(katalog).flatMap((nazwa) => {
       const sciezka = join(katalog, nazwa);
       if (statSync(sciezka).isDirectory()) return pliki(sciezka);
-      return /\.(ts|tsx|mjs|js)$/.test(nazwa) ? [sciezka] : [];
+      return /\.(ts|tsx|mjs|js|cjs)$/.test(nazwa) ? [sciezka] : [];
     });
-  const kod = ['lib', 'app', 'components', 'scripts'].flatMap(pliki);
+  return ['lib', 'app', 'components', 'scripts'].flatMap(pliki);
+})();
+const IMPORT = "import { XMLParser } from 'fast-xml-parser';";
+const komentarz = (linia: string) => /^\s*(\*|\/\/|\/\*)/.test(linia);
 
-  it('z fast-xml-parser kod importuje tylko XMLParser', () => {
-    const importy = kod.flatMap((plik) =>
-      [...readFileSync(plik, 'utf8').matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]fast-xml-parser['"]/g)].map((m) => ({
-        plik,
-        nazwy: m[1]!.split(',').map((n) => n.trim()).filter(Boolean),
-      })),
+describe('XML dokumentów nie powstaje przez fast-xml-parser', () => {
+  it('każde odwołanie do fast-xml-parser w kodzie to import samego XMLParser', () => {
+    const odwolania = kod.flatMap((plik) =>
+      readFileSync(plik, 'utf8')
+        .split('\n')
+        .filter((linia) => /fast-xml-|@nodable\/entities/.test(linia) && !komentarz(linia))
+        .map((linia) => ({ plik, linia: linia.trim() })),
     );
-    expect(importy.length).toBeGreaterThan(0);
-    expect(importy.filter((i) => i.nazwy.some((n) => n !== 'XMLParser'))).toEqual([]);
-    const inne = kod.filter((plik) => /from\s+['"]fast-xml-(?:builder|parser\/)|require\(['"]fast-xml-|@nodable\/entities/.test(readFileSync(plik, 'utf8')));
-    expect(inne).toEqual([]);
+    expect(odwolania.length).toBeGreaterThan(0);
+    expect(odwolania.filter((o) => o.linia !== IMPORT)).toEqual([]);
   });
 
   it.each([
@@ -129,5 +139,123 @@ describe('XML dokumentów nie powstaje przez fast-xml-parser', () => {
     const tresc = readFileSync(plik, 'utf8');
     expect(tresc).toMatch(/from ['"]xmlbuilder2['"]/);
     expect(tresc).not.toMatch(/fast-xml-parser/);
+  });
+});
+
+/**
+ * Każde miejsce z `new XMLParser` w kodzie, jego opcje i wynik na tej samej próbce
+ * (NIP, rachunek 26 cyfr, numer KSeF, numer referencyjny, kod statusu, kwota z zerami,
+ * wykładnik, hex, encje, atrybuty liczbowe). Oczekiwane wyniki to wynik
+ * fast-xml-parser 5.7.1 (sprzed aktualizacji); 5.12.1 musi dać to samo. Opcje
+ * w teście muszą zgadzać się z opcjami w pliku (bez `isArray`, które zmienia tylko
+ * kształt tablic): zmiana opcji w kodzie bez zmiany tego testu go zaczerwieni.
+ */
+const PROBKA = `<?xml version="1.0" encoding="UTF-8"?>
+<tns:Dokument xmlns:tns="http://crd.gov.pl/wzor/2025/06/25/13775/" kodSystemowy="FA (3)" wersjaSchemy="1-0E" wariantFormularza="3" kod="0012" rachunek="12345678901234567890123456" wykladnik="1e3" hex="0x1F" kwota="0012.50">
+  <NIP>0123456789</NIP>
+  <NrRB>12345678901234567890123456</NrRB>
+  <NrKSeF>5265877635-20250626-010080DD2B5E-26</NrKSeF>
+  <NrReferencyjny>20250625-EE-319D7EE000-B67F415CDF-2C</NrReferencyjny>
+  <KodStatusu>200</KodStatusu>
+  <Kwota Ccy="PLN">0012.50</Kwota>
+  <Wykladnik>1e3</Wykladnik>
+  <Hex>0x1F</Hex>
+  <Zero>-0.00</Zero>
+  <Nazwa>  Kowalski &amp; Syn &lt;Łódź&gt; &quot;Ż&quot; &apos;Ś&apos; &#x141;  </Nazwa>
+</tns:Dokument>`;
+
+const WARTOSCI = {
+  NIP: '0123456789',
+  NrRB: '12345678901234567890123456',
+  NrKSeF: '5265877635-20250626-010080DD2B5E-26',
+  NrReferencyjny: '20250625-EE-319D7EE000-B67F415CDF-2C',
+  KodStatusu: '200',
+};
+const OGON = { Wykladnik: '1e3', Hex: '0x1F', Zero: '-0.00', Nazwa: 'Kowalski & Syn <Łódź> "Ż" \'Ś\' &#x141;' };
+
+const Z_ATRYBUTAMI = { ignoreAttributes: false, attributeNamePrefix: '@_', parseAttributeValue: true, parseTagValue: false, trimValues: true, removeNSPrefix: true };
+const ATRYBUTY_TEKSTEM = { ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, parseAttributeValue: false, trimValues: true, removeNSPrefix: true };
+const BEZ_ATRYBUTOW = { ignoreAttributes: true, removeNSPrefix: true, parseTagValue: false, trimValues: true };
+const FA3_POLA = { preserveOrder: true, ignoreAttributes: true, ignoreDeclaration: true, removeNSPrefix: true, parseTagValue: false, trimValues: true, processEntities: true };
+const GUS = { parseTagValue: false };
+
+const WYNIK_Z_ATRYBUTAMI = {
+  '?xml': { '@_version': 1, '@_encoding': 'UTF-8' },
+  Dokument: {
+    ...WARTOSCI,
+    Kwota: { '#text': '0012.50', '@_Ccy': 'PLN' },
+    ...OGON,
+    // Atrybuty liczbowe stają się liczbami (także 26 cyfr i „0012”) w obu wersjach.
+    // Import czyta z atrybutów tylko `kodSystemowy` (tekst) i `wariantFormularza`.
+    '@_kodSystemowy': 'FA (3)',
+    '@_wersjaSchemy': '1-0E',
+    '@_wariantFormularza': 3,
+    '@_kod': 12,
+    '@_rachunek': 1.2345678901234568e25,
+    '@_wykladnik': 1000,
+    '@_hex': 31,
+    '@_kwota': 12.5,
+  },
+};
+const WYNIK_ATRYBUTY_TEKSTEM = {
+  '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
+  Dokument: {
+    ...WARTOSCI,
+    Kwota: { '#text': '0012.50', '@_Ccy': 'PLN' },
+    ...OGON,
+    '@_kodSystemowy': 'FA (3)',
+    '@_wersjaSchemy': '1-0E',
+    '@_wariantFormularza': '3',
+    '@_kod': '0012',
+    '@_rachunek': '12345678901234567890123456',
+    '@_wykladnik': '1e3',
+    '@_hex': '0x1F',
+    '@_kwota': '0012.50',
+  },
+};
+const WYNIK_BEZ_ATRYBUTOW = { '?xml': '', Dokument: { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
+const WYNIK_FA3_POLA = [
+  { Dokument: Object.entries({ ...WARTOSCI, Kwota: '0012.50', ...OGON }).map(([k, v]) => ({ [k]: [{ '#text': v }] })) },
+];
+const WYNIK_GUS = { '?xml': '', 'tns:Dokument': { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
+
+const MIEJSCA: Array<[string, Record<string, unknown>, unknown]> = [
+  ['lib/import/fa3-parser.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
+  ['lib/import/jpk-fa-parser.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
+  ['lib/expenses/platnosc-kosztu.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
+  ['lib/import/bank/camt053.ts', ATRYBUTY_TEKSTEM, WYNIK_ATRYBUTY_TEKSTEM],
+  ['lib/bezpieczniki/fa3.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
+  ['lib/bezpieczniki/jpk-ctrl.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
+  ['lib/bezpieczniki/jpk-v7m.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
+  ['lib/xml/fa3-pola.ts', FA3_POLA, WYNIK_FA3_POLA],
+  ['lib/gus/client.ts', GUS, WYNIK_GUS],
+];
+
+/** Opcje `new XMLParser({...})` z pliku jako obiekt (bez komentarzy i `isArray`). */
+function opcjeZPliku(plik: string): Record<string, unknown> {
+  const tresc = readFileSync(plik, 'utf8');
+  const m = tresc.match(/new XMLParser\((\{[\s\S]*?\})\)/);
+  if (!m) throw new Error(`${plik}: brak new XMLParser({...})`);
+  const json = m[1]!
+    .split('\n')
+    .filter((linia) => !komentarz(linia) && !/^\s*isArray\s*:/.test(linia))
+    .join('\n')
+    .replace(/([A-Za-z_]+)\s*:/g, '"$1":')
+    .replace(/'/g, '"')
+    .replace(/,\s*\}/g, '}');
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
+describe('każdy XMLParser w kodzie: te same opcje i ten sam wynik co w 5.7.1', () => {
+  it('lista miejsc jest pełna: w kodzie nie ma innego new XMLParser', () => {
+    const miejsca = kod.filter((plik) => /new XMLParser\(/.test(readFileSync(plik, 'utf8'))).sort();
+    expect(miejsca).toEqual(MIEJSCA.map(([plik]) => plik).sort());
+  });
+
+  it.each(MIEJSCA)('%s', (plik, opcje, wynik) => {
+    expect(opcjeZPliku(plik)).toEqual(opcje);
+    expect(opcje).not.toHaveProperty('numberParseOptions');
+    expect(opcje).not.toHaveProperty('htmlEntities');
+    expect(new XMLParser(opcje).parse(PROBKA)).toEqual(wynik);
   });
 });
