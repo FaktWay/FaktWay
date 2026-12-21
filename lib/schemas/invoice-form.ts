@@ -21,6 +21,7 @@ import {
 } from '@/lib/xml/fa3-limits';
 
 import { czyFakturaWCenachBrutto, tekstOdmowyCenBrutto } from '@/lib/invoices/ceny-brutto-wylacznik-wspolne';
+import { czyFakturaWWalucie, tekstOdmowyWaluty } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import {
   normalizeCashRegisterNumber,
   receiptInvoiceIssues,
@@ -45,7 +46,8 @@ import {
   ORDER_NUMBER_MAX,
 } from '@/lib/invoices/order-reference';
 import { isSaleDateWithinLimit, SALE_DATE_TOO_LATE_MESSAGE } from '@/lib/invoices/sale-date';
-import { addressCountryForKodUE, parseVatUe, type KodUE, isNpIiBuyerVat } from '@/lib/invoices/vat-ue';
+import { isKodKraju } from '@/lib/invoices/kody-krajow';
+import { addressCountryForKodUE, parseVatUe, parseVatUeInput, type KodUE, isNpIiBuyerVat } from '@/lib/invoices/vat-ue';
 import { numberingFormFields } from '@/lib/numeracja/pola';
 import type { InvoiceLineItem, ReceiptInvoiceData, VatRate } from '@/types/invoice';
 
@@ -358,7 +360,11 @@ export const invoiceFormSchema = z
     buyerIsEu: z.boolean().optional(),
     /** Numer VAT-UE z prefiksem kraju, np. `DE123456789` (Grecja: `EL`). */
     buyerVatUe: z.string().optional(),
-    /** Kraj adresu nabywcy z UE (`TKodKraju`, Grecja `GR`) — z `EU_BUYER_COUNTRIES`. */
+    /**
+     * Kraj adresu nabywcy (`TKodKraju`, Grecja `GR`). Firma z UE: z `EU_BUYER_COUNTRIES`.
+     * Osoba z dowodem albo paszportem (C2 S7): dowolny kraj z `KODY_KRAJOW`, pusty
+     * znaczy Polska. Przy PESEL i „bez numeru” pole jest pomijane (zawsze PL).
+     */
     buyerCountryCode: z.string().optional(),
     lines: z.array(invoiceLineItemSchema).min(1, 'Dodaj co najmniej jedną pozycję'),
     /**
@@ -368,6 +374,26 @@ export const invoiceFormSchema = z
      * netto, jak dotąd.
      */
     pricesGross: z.boolean().optional(),
+    /**
+     * Waluta faktury (krok 2.1, część 3; D56): kod ISO 4217 wielkimi literami; brak
+     * albo pusty to złote. Inną walutę przyjmuje tylko włączony wyłącznik
+     * (`invoiceFormSchemaFor`, `insertInvoiceAndLines`). Kurs NBP z art. 31a ust. 1
+     * pobiera serwer przy zapisie (`lib/invoices/waluta-faktury.ts`).
+     */
+    currency: z
+      .string()
+      .regex(/^([A-Z]{3})?$/, 'Kod waluty: trzy wielkie litery, np. EUR albo USD')
+      .optional(),
+    /**
+     * Kurs wpisany ręcznie (np. obowiązek podatkowy innego dnia niż domyślny):
+     * zastępuje kurs NBP, najwyżej 6 miejsc po przecinku (XSD `TIlosci`). Bez niego
+     * serwer bierze kurs z tabeli NBP.
+     */
+    exchangeRateManual: z
+      .number()
+      .positive('Kurs musi być większy od zera')
+      .refine((v) => /^\d+(\.\d{1,6})?$/.test(String(v)), 'Kurs: najwyżej 6 miejsc po przecinku')
+      .optional(),
     paymentMethod: z.enum(['transfer', 'cash', 'card', 'other']),
     paymentDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     bankAccount: z.string().optional(),
@@ -474,11 +500,12 @@ export const invoiceFormSchema = z
       });
     }
     if (d.buyerIsEu) {
-      const vat = parseVatUe(d.buyerVatUe);
+      // C2 S8: wzorzec kraju (Austria z „U”, Holandia z „B”, bez podwójnego prefiksu).
+      const vat = parseVatUeInput(d.buyerVatUe);
       if (!vat) {
         ctx.addIssue({
           code: 'custom',
-          message: 'Numer VAT-UE — prefiks kraju UE i numer, np. DE123456789 (Grecja: EL)',
+          message: 'Numer VAT-UE — prefiks kraju UE i numer według wzorca kraju, np. DE123456789; Austria zaczyna się od ATU (AT z U), Holandia ma literę B (NL…B01); Grecja: EL',
           path: ['buyerVatUe'],
         });
       } else if (vat.kodUE === 'PL') {
@@ -551,6 +578,17 @@ export const invoiceFormSchema = z
       ctx.addIssue({ code: 'custom', message: maxMessage(FA3_TEXT_LIMITS.nrId.max), path: ['buyerIdDocument'] });
     }
   })
+  // C2 S7: kraj nabywcy z dokumentem tożsamości trafia do `KodKraju` w adresie i
+  // w identyfikatorze (XSD: lista `TKodKraju`). Pusty = Polska.
+  .superRefine((d, ctx) => {
+    if (!d.buyerIsConsumer || d.buyerIsEu) return;
+    const t = d.buyerConsumerIdType;
+    if (t !== consumerIdChoices.id_card && t !== consumerIdChoices.passport) return;
+    const kraj = d.buyerCountryCode ?? '';
+    if (kraj !== '' && !isKodKraju(kraj)) {
+      ctx.addIssue({ code: 'custom', message: 'Wybierz kraj nabywcy z listy', path: ['buyerCountryCode'] });
+    }
+  })
   .refine((d) => new Date(d.paymentDueDate) >= new Date(d.issueDate), {
     message: 'Termin płatności nie może być przed datą wystawienia',
     path: ['paymentDueDate'],
@@ -565,6 +603,22 @@ export const invoiceFormSchema = z
       path: ['saleDate'],
     },
   )
+  .superRefine((d, ctx) => {
+    const waluta = d.currency && d.currency !== '' ? d.currency : 'PLN';
+    if (waluta === 'PLN') {
+      if (d.exchangeRateManual !== undefined) {
+        ctx.addIssue({ code: 'custom', message: 'Faktura w złotych nie ma kursu waluty. Usuń kurs albo wybierz walutę obcą.', path: ['exchangeRateManual'] });
+      }
+      return;
+    }
+    // D56: faktura w walucie obcej tylko w cenach netto (jedna metoda cen, bez brutto).
+    if (d.pricesGross === true) {
+      ctx.addIssue({ code: 'custom', message: 'Fakturę w walucie obcej wystawimy tylko w cenach netto. Wybierz ceny netto.', path: ['pricesGross'] });
+    }
+    if (d.receiptInvoice === true) {
+      ctx.addIssue({ code: 'custom', message: 'Faktury do paragonu nie wystawimy w walucie obcej, bo paragon jest w złotych. Wystaw ją w złotych.', path: ['currency'] });
+    }
+  })
   // Te same reguły co `validateInvoice` przy wysyłce do KSeF. Sprawdzane tylko
   // tam przepuszczały fakturę przez zapis, a job oznaczał ją jako nieudaną —
   // bez możliwości poprawki (ponowna wysyłka jest wstrzymana).
@@ -636,6 +690,11 @@ export interface InvoiceFormSchemaOptions {
    * odmowa zapisu (`insertInvoiceAndLines`).
    */
   cenyBrutto: boolean;
+  /**
+   * Wyłącznik faktury w walucie obcej (krok 2.1, część 3): wynik `walutyDostepne()`
+   * z serwera strony. Brak albo `false`: waluta inna niż złote dostaje odmowę z wyjściem.
+   */
+  waluty?: boolean;
 }
 
 /**
@@ -644,10 +703,13 @@ export interface InvoiceFormSchemaOptions {
  * wyłącznika ze strony, a zapis na serwerze i tak sprawdza go sam
  * (`insertInvoiceAndLines`, `lib/invoices/ceny-brutto-wylacznik.ts`).
  */
-export function invoiceFormSchemaFor({ cenyBrutto }: InvoiceFormSchemaOptions): typeof invoiceFormSchema {
-  if (cenyBrutto) return invoiceFormSchema;
+export function invoiceFormSchemaFor({ cenyBrutto, waluty = false }: InvoiceFormSchemaOptions): typeof invoiceFormSchema {
+  if (cenyBrutto && waluty) return invoiceFormSchema;
   return invoiceFormSchema.superRefine((d, ctx) => {
-    if (czyFakturaWCenachBrutto(d)) {
+    if (!waluty && czyFakturaWWalucie(d)) {
+      ctx.addIssue({ code: 'custom', message: tekstOdmowyWaluty('zapis', 'wylaczone'), path: ['currency'] });
+    }
+    if (!cenyBrutto && czyFakturaWCenachBrutto(d)) {
       ctx.addIssue({ code: 'custom', message: tekstOdmowyCenBrutto('zapis', 'wylaczone'), path: ['pricesGross'] });
     }
   });

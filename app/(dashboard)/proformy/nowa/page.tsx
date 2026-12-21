@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { readTenantVatExemption } from '@/lib/invoices/vat-exemption';
+import { podpowiedziDokumentowDostepne } from '@/lib/produkty/podpowiedz-wylacznik';
 import { lastQuoteBankAccount, listContractorOptions } from '@/lib/proformy/baza';
 import type { QuoteContractorOption } from '@/lib/proformy/model';
 import { getPageContext } from '@/lib/supabase/page-context';
@@ -41,9 +42,10 @@ export default async function NewQuotePage() {
       </div>
     );
   }
-  const [lastAccount, vatExemptionBasis] = await Promise.all([
+  const [lastAccount, vatExemptionBasis, catalogHints] = await Promise.all([
     lastQuoteBankAccount(supabase, tenantId),
-    readTenantVatExemption(supabase, tenantId).catch(() => null),
+    readTenantVatExemption(supabase, tenantId),
+    podpowiedziDokumentowDostepne(),
   ]);
 
   return (
@@ -60,6 +62,7 @@ export default async function NewQuotePage() {
         today={todayInWarsaw()}
         defaultBankAccount={lastAccount}
         vatExempt={vatExemptionBasis !== null}
+        catalogHints={catalogHints}
       />
     </div>
   );

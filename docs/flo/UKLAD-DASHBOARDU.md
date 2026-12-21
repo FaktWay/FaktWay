@@ -51,7 +51,7 @@ Mapa własności z części IV.2 planu obowiązuje dalej, z **jedną zmianą**:
   tego pliku. Zmiana jest jawna, opisana tutaj, w `DZIENNIK-BARTOSZ.md`
   i w części VIII planu Masła.
 - **`lib/dashboard-nav-config.ts` zmieniony w etapie E2 planu Finora**
-  (`docs/koordynacja/PLAN-FINORA.md`, §11 pkt 5) za potwierdzeniem Bartosza
+  (`docs/archiwum/koordynacja/PLAN-FINORA.md`, §11 pkt 5) za potwierdzeniem Bartosza
   z 17.10.2026. Plik był Masła; nowe sekcje (Pulpit, Sprzedaż, Koszty,
   Księgowość), ikony Remix i reguły `isActiveNavPath` pilnuje
   `tests/unit/dashboard-nav-config.test.ts`. Dolny pasek (Flo / Faktury /
@@ -304,7 +304,7 @@ z powrotem.
 **Data:** 19 października 2026 · **Napisał:** sesja planu Finora (E4) ·
 **Dla kogo:** Masło i każdy, kto siada do `/dashboard`.
 
-Plan: `docs/koordynacja/PLAN-FINORA.md`, P1 i §2.4.
+Plan: `docs/archiwum/koordynacja/PLAN-FINORA.md`, P1 i §2.4.
 
 | Szerokość | Co jest na `/dashboard` |
 |---|---|

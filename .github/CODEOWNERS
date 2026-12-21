@@ -2,14 +2,13 @@
 #
 # Dwa zastosowania:
 # 1. GitHub prosi wymienione osoby o recenzję PR, który zmienia te ścieżki.
-# 2. scripts/ci/agent-guard.mjs czyta TEN plik z gałęzi bazowej. PR agenta kodu
-#    (gałąź agent/* albo commity claude[bot]), który dotyka tych ścieżek,
-#    wymaga etykiety `zgoda:obszar-wrazliwy` nadanej przez osobę z tej listy.
-#    Zgoda wygasa przy każdym nowym pushu.
+# 2. scripts/ci/recenzja-ai.mjs czyta TEN plik z gałęzi bazowej. Każdy PR,
+#    który dotyka tych ścieżek, ocenia wymagana kontrola „Recenzja AI 2”
+#    (B2 w docs/budowa/etap-0.md). Etykieta `zgoda:obszar-wrazliwy` od B2
+#    niczego nie zmienia; scripts/ci/agent-guard.mjs tylko wypisuje ścieżki.
 #
-# Recenzja właściciela NIE jest wymagana w rulesecie: w zespole dwuosobowym
-# autor nie może zatwierdzić własnego PR, więc blokowałoby to zwykłą pracę.
-# Twardą bramką jest agent-guard, który dotyczy wyłącznie PR agenta.
+# Recenzja właściciela NIE jest wymagana w rulesecie: projekt prowadzi jedna
+# osoba, która nie czyta kodu i nie zatwierdzi własnego PR.
 
 # Konfiguracja repo, CI i instrukcje dla agentów — agent nie zmienia własnych reguł
 /.github/                    @ezior8888-cpu
@@ -33,6 +32,12 @@
 /Dockerfile                  @ezior8888-cpu
 /.dockerignore               @ezior8888-cpu
 /next.config.ts              @ezior8888-cpu
+# Co i jak uruchamiają testy (B5 etapu 0: wycięcie testu z uruchomienia = usunięcie)
+/vitest.config.ts            @ezior8888-cpu
+/vitest.rls.config.ts        @ezior8888-cpu
+/vitest.filtr.config.ts      @ezior8888-cpu
+/playwright.config.ts        @ezior8888-cpu
+/tests/setup.ts              @ezior8888-cpu
 /scripts/hetzner/            @ezior8888-cpu
 # Agent uruchamia go bez pytania (.claude/settings.json): zmiana tylko z recenzją
 /scripts/ops/kontrola-faktur-ksef.sh  @ezior8888-cpu
@@ -41,7 +46,7 @@
 /scripts/ops/odswiez-pr.sh   @ezior8888-cpu
 /scripts/ci/scalanie-etykieta.mjs  @ezior8888-cpu
 # Nocny zespół: bramka nadaje `scal` bez człowieka (docs/runbooks/nocny-zespol.md), więc jej pliki,
-# testy i instrukcja zmieniają się tylko z recenzją; agent-guard blokuje je na gałęziach agent/*
+# testy i instrukcja zmieniają się tylko z recenzją; ocenia je „Recenzja AI 2” na każdej gałęzi
 /scripts/nocny/                  @ezior8888-cpu
 /tests/unit/nocny-*              @ezior8888-cpu
 /docs/nocny/                     @ezior8888-cpu
@@ -81,4 +86,4 @@
 /lib/alerts/                 @ezior8888-cpu
 
 # Agent FLO (wyłączniki, budżet, narzędzia)
-/lib/flo/                    @ezior8888-cpu @masloigor
+/lib/flo/                    @ezior8888-cpu

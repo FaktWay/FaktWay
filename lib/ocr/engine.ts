@@ -186,7 +186,11 @@ export async function extractInvoiceFromImage(
     } catch {
       return {
         success: false,
-        error: `Claude zwrócił nieprawidłowy JSON: ${jsonText.slice(0, 200)}`,
+        // Zapis trafia do `ocr_jobs.error_message`: odpowiedź modelu to odczyt
+        // dokumentu (dane osobowe, kwoty), więc zostaje tylko jej długość
+        // i powód zatrzymania. Komunikat parsera też cytuje treść. Początek
+        // z dwukropkiem rozpoznaje alarm OCR (`OCR_DOCUMENT_ERROR_PATTERNS`).
+        error: `Claude zwrócił nieprawidłowy JSON: znaków ${textBlock.text.length}, stop_reason ${response.stop_reason}`,
         inputTokens: response.usage.input_tokens,
         outputTokens: response.usage.output_tokens,
         processingTimeMs,
@@ -217,9 +221,17 @@ export async function extractInvoiceFromImage(
       modelUsed: OCR_MODEL,
     };
   } catch (e) {
+    // `SyntaxError` pochodzi z parsowania odpowiedzi API w SDK, a jego
+    // komunikat cytuje fragment ciała, czyli możliwy odczyt dokumentu.
+    const message =
+      e instanceof SyntaxError
+        ? 'Odpowiedź API nie jest poprawnym JSON-em'
+        : e instanceof Error
+          ? e.message
+          : 'Nieznany błąd OCR';
     return {
       success: false,
-      error: e instanceof Error ? e.message : 'Nieznany błąd OCR',
+      error: message,
       inputTokens: 0,
       outputTokens: 0,
       processingTimeMs: elapsed(),

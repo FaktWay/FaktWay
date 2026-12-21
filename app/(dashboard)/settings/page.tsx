@@ -56,7 +56,7 @@ export default async function SettingsPage() {
       .select('name, nip, address_json')
       .eq('id', tenantId)
       .maybeSingle(),
-    // Osobno i odpornie — przed migracją 00091 kolumny nie ma.
+    // Nieudany odczyt rzuca: formularz nie pokaże „czynny podatnik” na ślepo.
     readTenantVatExemption(supabase, tenantId),
     // Odpornie — przed migracją 00094 kolumny nie ma.
     readTenantCashMethod(supabase, tenantId),

@@ -258,8 +258,12 @@ function StatusRozliczenia({
     ostatnia.status === 'zaplacone' && ostatnia.zaplaconeO
       ? `Zapłacono ${formatIsoDatePl(ostatnia.zaplaconeO)} (${wersja}: ${zl(ostatnia.kwotaGr)}).`
       : zaplaconoGr > 0
-        ? `Zatwierdzone (${wersja}: ${zl(ostatnia.kwotaGr)}); wcześniejsza wersja jest zapłacona (${zl(zaplaconoGr)}), ` +
-          `więc do dopłaty zostaje ${zl(Math.max(0, ostatnia.kwotaGr - zaplaconoGr))}.`
+        ? p.ok
+          ? `Zatwierdzone (${wersja}: ${zl(ostatnia.kwotaGr)}); wcześniejsza wersja jest zapłacona (${zl(zaplaconoGr)}), ` +
+            `więc do dopłaty zostaje ${zl(Math.max(0, ostatnia.kwotaGr - zaplaconoGr))}.`
+          : // FZ-030: przy braku w bieżących danych dopłata z kwoty zatwierdzonej wersji byłaby nieaktualna.
+            `Zatwierdzone (${wersja}: ${zl(ostatnia.kwotaGr)}); wcześniejsza wersja jest zapłacona (${zl(zaplaconoGr)}). ` +
+            'Według bieżących danych tej pozycji nie liczymy (powód wyżej), więc dopłaty też nie.'
         : `Zatwierdzone (${wersja}).`;
   const zmiana =
     p.ok && ostatnia.wejsciaHash !== p.wejsciaHash
@@ -349,7 +353,8 @@ function NadwyzkaVat({ vat, miesiac }: { vat: VatWyniku; miesiac: string }) {
 /**
  * Zapłaty spoza wyliczenia (K7.2, D15): składki za okres, którego moduł nie
  * liczy, z kwotą z PUE ZUS. Lista pokazuje zapłacone w tym miesiącu i te,
- * którym brakuje daty zapłaty (wtedy datę ustawia się tutaj).
+ * którym brakuje daty zapłaty (wtedy datę ustawia się tutaj); w pierwszym
+ * miesiącu ekranu także zapłacone wcześniej, bo strony za 2025 r. nie ma (FZ-036).
  */
 function ZaplatySpozaWyliczenia({ zaplaty, canEdit, dzis, miesiac }: { zaplaty: Rozliczenie[]; canEdit: boolean; dzis: string; miesiac: string }) {
   const koniec = monthRange(miesiac).to;

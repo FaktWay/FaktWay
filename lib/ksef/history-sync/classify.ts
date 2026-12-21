@@ -52,6 +52,11 @@ export interface ClassifyContext {
   direction: HistoryDirection;
   /** `ksef_history_sync.id` — pochodzenie zapisu silnika (`fa3_data.import.importJobId`). */
   streamId: string;
+  /**
+   * Wyłącznik walut (krok 2.1): `true` = faktura w walucie obcej idzie do pobrania. Brak
+   * funkcji, `false` i błąd odczytu zostawiają odmowę `currency_not_supported`.
+   */
+  allowForeignCurrency?: () => Promise<boolean>;
 }
 
 /** Numer KSeF ma ~35 znaków — 100 w `in.(…)` to ~3,6 KB adresu (jak skrzynka). */
@@ -139,6 +144,16 @@ function metadataColumns(ctx: ClassifyContext, inv: InvoiceMetadata) {
     currency: inv.currency ?? null,
     invoice_hash: inv.invoiceHash ?? null,
   };
+}
+
+/** Odczyt wyłącznika walut; każdy błąd to „nie” (fail-closed). */
+async function foreignAllowed(ctx: ClassifyContext): Promise<boolean> {
+  if (!ctx.allowForeignCurrency) return false;
+  try {
+    return (await ctx.allowForeignCurrency()) === true;
+  } catch {
+    return false;
+  }
 }
 
 async function readLocalByKsefNumbers(ctx: ClassifyContext, numbers: string[]): Promise<Map<string, LocalKsefRow[]>> {
@@ -259,7 +274,7 @@ export async function classifyDiscovered(
       rows.push({ ...base, status: 'skipped', reason_code: 'already_present', invoice_id: local.id, resolved_at: resolvedAt });
       continue;
     }
-    if (inv.currency && inv.currency.trim().toUpperCase() !== 'PLN') {
+    if (inv.currency && inv.currency.trim().toUpperCase() !== 'PLN' && !(await foreignAllowed(ctx))) {
       rows.push({ ...base, status: 'blocked', reason_code: 'currency_not_supported', invoice_id: null, resolved_at: resolvedAt });
       continue;
     }

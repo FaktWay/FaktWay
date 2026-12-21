@@ -42,6 +42,7 @@ import { DocumentHeaderFields } from './invoice-form-parts/document-header-field
 import { RecurringActionsCard, StickyFormActions } from './invoice-form-parts/form-actions';
 import { MobileFormHeader, PrefillBanner } from './invoice-form-parts/form-header';
 import { LineItemsSection } from './invoice-form-parts/line-items-section';
+import { CurrencyField } from './invoice-form-parts/currency-field';
 import { OrderNumberField } from './invoice-form-parts/order-number-field';
 import { PaymentSection } from './invoice-form-parts/payment-section';
 import { ReceiptInvoiceFields } from './invoice-form-parts/receipt-invoice-fields';
@@ -65,6 +66,7 @@ export function InvoiceForm({
   tenantId,
   prefill = null,
   vatExempt = false,
+  vatExemptSubjective = false,
   suggestedNumber = null,
   numbering = null,
   seller = null,
@@ -76,6 +78,7 @@ export function InvoiceForm({
   salesQuoteSeq = null,
   restoredDraft = null,
   grossPricesAvailable = false,
+  foreignCurrencyAvailable = false,
 }: {
   /**
    * Firma, dla której strona wyrenderowała formularz (UX-01). Zapis odsyła ją
@@ -103,6 +106,13 @@ export function InvoiceForm({
    * Nowe pozycje dostają wtedy „zw” — inaczej z przyzwyczajenia wpada 23%.
    */
   vatExempt?: boolean;
+  /**
+   * Zwolnienie podmiotowe (art. 113, `isSubjectiveVatExemption`): firma nie
+   * wystawi faktury w cenach brutto (pozycje „zw”, #880), więc formularz nie
+   * pokazuje wyboru metody cen. Zwolnienie przedmiotowe (art. 43) go zostawia:
+   * czynny podatnik sprzedaje też ze stawką 23, 8 albo 5 %.
+   */
+  vatExemptSubjective?: boolean;
   /**
    * Podkład wpisany od razu w formularz (plan Finora N1: `?wzor=` i
    * `?cykliczna=` — `prefillFromInvoiceAction`). Bez niego formularz pusty.
@@ -142,6 +152,12 @@ export function InvoiceForm({
    * sprawdza wyłącznik sam.
    */
   grossPricesAvailable?: boolean;
+  /**
+   * Krok 2.1, część 3: wyłącznik faktury w walucie obcej (`walutyDostepne()` na serwerze
+   * strony; domyślnie wyłączony). Przy `false` formularz nie ma wyboru waluty, schemat
+   * odmawia waluty innej niż złote, a zapis na serwerze sprawdza wyłącznik sam.
+   */
+  foreignCurrencyAvailable?: boolean;
 }) {
   const newLine: InvoiceFormValues['lines'][number] = vatExempt
     ? { ...defaultLine, vatRate: 'zw' }
@@ -184,7 +200,10 @@ export function InvoiceForm({
   const [numberRequestKey] = useState(() => crypto.randomUUID());
 
   // Ten sam schemat co serwer, z wyłącznikiem cen brutto (stan z serwera strony, stały przez życie formularza).
-  const schema = useMemo(() => invoiceFormSchemaFor({ cenyBrutto: grossPricesAvailable }), [grossPricesAvailable]);
+  const schema = useMemo(() => invoiceFormSchemaFor({ cenyBrutto: grossPricesAvailable, waluty: foreignCurrencyAvailable }), [grossPricesAvailable, foreignCurrencyAvailable]);
+  // Osobne ustalenie 13: firma zwolniona podmiotowo (art. 113, pozycje „zw”) nie wystawi faktury
+  // w cenach brutto (stawki bez podatku, #880), więc bez wyboru metody i bez podkładu w cenach brutto.
+  const cenyBruttoWFormularzu = grossPricesAvailable && !vatExemptSubjective;
   const form = useForm<InvoiceFormValues>({
     resolver: zodResolver(schema),
     // Fokus po nieudanym zapisie bierze blok błędów (A-05), z odnośnikami do pól.
@@ -232,7 +251,7 @@ export function InvoiceForm({
       ...(salesQuoteId && salesQuoteSeq ? { salesQuoteId, salesQuoteSeq } : {}),
       // Plan cen brutto, PR (b): ceny netto domyślnie, jak dotąd; ceny brutto tylko z podkładu
       // w cenach brutto i przy włączonym wyłączniku (bez niego zawsze ceny netto).
-      pricesGross: grossPricesAvailable && czyFakturaWCenachBrutto(initialValues),
+      pricesGross: cenyBruttoWFormularzu && czyFakturaWCenachBrutto(initialValues),
     },
   });
   /** Tryb „Wystaw teraz” z faktury cyklicznej — bez szkicu (C2). */
@@ -259,7 +278,7 @@ export function InvoiceForm({
     if (Array.isArray(lines) && lines.length > 0 && lines.every((l) => typeof l === 'object' && l !== null)) replace(lines);
     // Metoda cen z kopii; kopia sprzed cen brutto (bez metody) była w cenach netto,
     // a bez wyłącznika cen brutto formularz zostaje w cenach netto.
-    form.setValue('pricesGross', grossPricesAvailable && czyFakturaWCenachBrutto(rest));
+    form.setValue('pricesGross', cenyBruttoWFormularzu && czyFakturaWCenachBrutto(rest));
     cenyBruttoOdParagonu.current = false;
     // Kolejne autozapisy nadpisują tę samą kopię, a zapis faktury niesie jej klucz.
     form.setValue('numberRequestKey', restoreOffer.requestKey);
@@ -339,7 +358,7 @@ export function InvoiceForm({
       const bezCen = lines.every(
         (l) => !(Number(l?.unitPriceNet) > 0) && !(l?.vatRate !== undefined && GROSS_PRICES_UNTAXED_RATES.has(l.vatRate)),
       );
-      if (grossPricesAvailable && bezCen && form.getValues('pricesGross') !== true) {
+      if (cenyBruttoWFormularzu && bezCen && form.getValues('pricesGross') !== true) {
         ustawCenyBrutto(true);
         cenyBruttoOdParagonu.current = true;
       }
@@ -396,7 +415,7 @@ export function InvoiceForm({
     if (v.bankAccount) form.setValue('bankAccount', v.bankAccount);
     // Faktura-podkład w cenach brutto wraca w cenach brutto, z ceną brutto pozycji (N1);
     // bez wyłącznika cen brutto podkład jest w cenach netto (serwer daje go wtedy bez cen brutto).
-    form.setValue('pricesGross', grossPricesAvailable && czyFakturaWCenachBrutto(v));
+    form.setValue('pricesGross', cenyBruttoWFormularzu && czyFakturaWCenachBrutto(v));
     cenyBruttoOdParagonu.current = false;
     replace(v.lines);
     setPrefillUzyty(true);
@@ -610,7 +629,7 @@ export function InvoiceForm({
             onAddLine={() => append(newLine)}
             vatExempt={vatExempt}
             pricesGross={pricesGross}
-            pricesModeAvailable={grossPricesAvailable}
+            pricesModeAvailable={cenyBruttoWFormularzu}
             onPricesGrossChange={onPricesGrossChange}
             lineItems={lineItems}
           />
@@ -621,6 +640,8 @@ export function InvoiceForm({
           <InvoiceTotals totals={totals} lines={lineItems} />
 
           <Separator />
+
+          {foreignCurrencyAvailable ? <CurrencyField form={form} /> : null}
 
           <OrderNumberField form={form} />
 

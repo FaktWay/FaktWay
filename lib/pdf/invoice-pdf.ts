@@ -7,10 +7,13 @@ import {
   uploadInvoicePdf,
 } from './pdf-storage';
 import { renderInvoicePdf } from './invoice-renderer';
+import { wydrukZKursemMozliwy } from './waluta-wydruk';
+import { czyWalutyWlaczone } from '@/lib/invoices/waluty-wylacznik';
 import { loadPdfLogo, readTenantLogoKey } from './logo-odczyt';
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { DUPLICATE_DECISION_TEXTS } from '@/lib/ksef/duplicate-decision';
 import { findKsefNumberTaken, type KsefNumberTaken } from '@/lib/ksef/submission-log';
+import { SPOZA_KSEF_PDF_DOPISEK } from '@/lib/import/outside-ksef-teksty';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 
 export type GenerateInvoicePdfResult =
@@ -25,7 +28,7 @@ export type GenerateInvoicePdfResult =
   | {
       success: false;
       error: string;
-      code?: 'KSEF_NOT_VERIFIED' | 'NOT_FOUND' | 'FORBIDDEN' | 'OFFLINE_QR_UNAVAILABLE' | 'PDF_STATE_CHANGED' | 'RETIRED_DRAFT' | 'CURRENCY_NOT_SUPPORTED';
+      code?: 'KSEF_NOT_VERIFIED' | 'NOT_FOUND' | 'FORBIDDEN' | 'OFFLINE_QR_UNAVAILABLE' | 'PDF_STATE_CHANGED' | 'RETIRED_DRAFT' | 'CURRENCY_NOT_SUPPORTED' | 'PRINT_DATA_MISSING';
       /**
        * PR C (5.12): odmowa dla szkicu wycofanego po zapisie oryginału wskazuje PDF faktury K z KSeF
        * (ścieżka względna tej aplikacji) — trasa oddaje ją w odpowiedzi 409, a przycisk w toaście.
@@ -101,6 +104,21 @@ async function checkQrAvailability(
 }
 
 /**
+ * Krok 2.1: wydruk faktury w walucie obcej tylko przy włączonym wyłączniku walut
+ * (`foreignCurrencyEnabled`) i z kursem zapisanym przy fakturze. Inaczej (wyłącznik
+ * wyłączony, błąd jego odczytu, faktura zakupu z KSeF bez kursu, korekta) zostaje
+ * odmowa FZ-021 z wyjściem.
+ */
+async function currencyPdfAllowed(data: InvoicePdfData): Promise<boolean> {
+  if (!wydrukZKursemMozliwy(data.invoice, data.currency ?? 'PLN')) return false;
+  try {
+    return await czyWalutyWlaczone();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * FZ-021: odmowa PDF dla faktury w walucie innej niż PLN, z numerem, numerem
  * KSeF, walutą i wyjściem. Wydruk zna tylko złote (dopisek „PLN”, „Do
  * zapłaty”), a faktura w walucie obcej ma VAT w złotych obok kwot w walucie
@@ -114,6 +132,23 @@ function currencyRefusal(data: InvoicePdfData): PdfFailure {
     code: 'CURRENCY_NOT_SUPPORTED',
     error:
       `Faktura ${numer}${ksef} jest w walucie ${data.currency}. Wydruk PDF w FaktWay pokazuje kwoty tylko w złotych, więc go nie tworzymy. ` +
+      'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).',
+  };
+}
+
+/**
+ * FZ-037: odmowa PDF dla faktury bez pełnych danych sprzedawcy, nabywcy (z adresem) albo płatności, z numerem
+ * i wyjściem. Tak jest przy fakturze zakupu ze Skrzynki KSeF: wiersz ma NIP i nazwę z KSeF, ale nie strony
+ * z adresem ani płatność.
+ */
+function printDataRefusal(data: InvoicePdfData): PdfFailure {
+  const numer = data.internalNumberMissing ? (data.ksefNumber ?? 'bez numeru') : data.invoice.internalNumber;
+  const ksef = data.ksefNumber && data.ksefNumber !== numer ? ` (numer KSeF ${data.ksefNumber})` : '';
+  return {
+    success: false,
+    code: 'PRINT_DATA_MISSING',
+    error:
+      `Faktura ${numer}${ksef} nie ma w FaktWay pełnych danych sprzedawcy, nabywcy albo płatności (tak jest przy fakturze zakupu ze Skrzynki KSeF), więc wydruku PDF nie tworzymy. ` +
       'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).',
   };
 }
@@ -203,7 +238,11 @@ export async function generateInvoicePdf(
   }
   // FZ-021: wydruk ma kwoty i „Do zapłaty” w złotych na sztywno, więc faktura w innej walucie (np. faktura
   // zakupu z KSeF w paczce archiwum) dostaje odmowę z wyjściem, zanim powstanie wydruk albo wyjdzie zapisany plik.
-  if ((data.currency ?? 'PLN') !== 'PLN') return currencyRefusal(data);
+  if ((data.currency ?? 'PLN') !== 'PLN' && !(await currencyPdfAllowed(data))) return currencyRefusal(data);
+  // FZ-037: faktura zakupu ze Skrzynki KSeF nie ma w wierszu danych stron ani płatności (`inbox-polling.ts` ich nie
+  // zapisuje), a wydruk czyta sprzedawcę i nabywcę z adresem oraz płatność wprost: bez nich renderer padał (trasa 500).
+  // Odmowa z wyjściem, zanim powstanie wydruk albo wyjdzie zapisany plik.
+  if (!data.invoice.seller?.address || !data.invoice.buyer?.address || !data.invoice.payment) return printDataRefusal(data);
 
   // D-A4-1b-3 PR C (C8/T10): szkic BEZ numeru to dokument wycofany po zapisie oryginału z KSeF — numer
   // ma teraz faktura K, więc PDF z numerem zastępczym (`id.slice(0, 8)`) byłby fałszywym dokumentem.
@@ -265,9 +304,10 @@ export async function generateInvoicePdf(
       qrPayload,
       qrLabel: qrLabel(data.ksefNumber),
       correctedInvoice: data.correctedInvoice,
+      correctionVatRates: data.correctionVatRates,
       receiptInvoiceMarker: data.receiptInvoiceMarker,
       testWatermark: (process.env.KSEF_ENV ?? 'test') === 'test',
-      previewNotice: missingKodI ? PREVIEW_WITHOUT_KOD_I : null,
+      previewNotice: data.outsideKsef ? SPOZA_KSEF_PDF_DOPISEK : missingKodI ? PREVIEW_WITHOUT_KOD_I : null,
       logo,
     });
 

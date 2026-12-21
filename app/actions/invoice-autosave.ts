@@ -54,6 +54,8 @@ export async function discardInvoiceAutosaveAction(requestKey: string, expectedT
     const { supabase, user, tenantId } = await requireUserAndActiveOrg({ expectedTenantId });
     await discardInvoiceAutosave(supabase as unknown as SupabaseClient, tenantId, user.id, requestKey);
   } catch {
-    // Brak sesji albo inna firma: nie ma czego kasować.
+    // Brak sesji, inna firma albo tryb tylko do odczytu po końcu abonamentu (D38): nie ma czego
+    // kasować. Świadomie bez komunikatu: to pomocnicza kopia robocza, a klient i tak dostaje
+    // odmowę przy zapisie dokumentu.
   }
 }

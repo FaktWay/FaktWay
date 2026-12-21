@@ -35,7 +35,7 @@ import {
   vatLimitPlan,
   type VatLimitOverview,
 } from '@/lib/dashboard/vat-limit';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { assertOutgoingInvoicesInPln, outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { readTenantBusinessStart } from '@/lib/invoices/business-start';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
@@ -87,7 +87,7 @@ interface Range {
 
 /** Suma kolumn kart sprzedaży Pulpitu (Finanse, kafle, Przychód, VAT, limit VAT, rankingi). */
 const COLUMNS =
-  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type';
+  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
 
 export interface SalesHistoryRow {
   id: string;
@@ -105,6 +105,9 @@ export interface SalesHistoryRow {
   is_b2c: boolean | null;
   origin: string | null;
   invoice_type: string | null;
+  /** `fa3_data->exchangeRate` i `fa3_data->lines` (krok 2.1, D56): kurs i pozycje faktury w walucie obcej. */
+  fx_rate?: unknown;
+  fx_lines?: unknown;
 }
 
 /** Strona odczytu tak, jak widzą ją pomocnicy stron (wiersze typowane ręcznie, jak w `getVatLimit`). */
@@ -313,10 +316,7 @@ export async function pulpitMonthlyFigures(supabase: Supabase, tenantId: string,
   await assertWindowsEnvironmentKnown(history, supabase, tenantId, windows);
   // Jak w `getMonthlyFigures`: wiersze z walutą i liczba szkiców naraz, pierwszy błąd wygrywa.
   const [rows, draftCount] = await Promise.all([
-    windowRows(history, supabase, tenantId, windows).then(([found = []]) => {
-      assertOutgoingInvoicesInPln(found);
-      return found;
-    }),
+    windowRows(history, supabase, tenantId, windows).then(([found = []]) => outgoingRowsToPln(found)),
     countLocalDrafts(supabase, tenantId, range.monthStart, range.toExclusive),
   ]);
   return buildMonthlyFigures(now, rows, draftCount, await settledFor(history, supabase, tenantId, rows));
@@ -335,9 +335,10 @@ export async function pulpitSalesSeries(
   const windows = [plan.current, ...(plan.previous ? [plan.previous] : [])]
     .map((range) => ({ range, label: SALES_SERIES_READ_ERROR }));
   await assertWindowsEnvironmentKnown(history, supabase, tenantId, windows);
-  const [current = [], previous = []] = await windowRows(history, supabase, tenantId, windows);
-  assertOutgoingInvoicesInPln(current);
-  assertOutgoingInvoicesInPln(previous);
+  const [foundCurrent = [], foundPrevious = []] = await windowRows(history, supabase, tenantId, windows);
+  // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
+  const current = outgoingRowsToPln(foundCurrent);
+  const previous = outgoingRowsToPln(foundPrevious);
   return buildSalesSeries(plan, current, previous, await settledFor(history, supabase, tenantId, [...current, ...previous]));
 }
 
@@ -351,8 +352,8 @@ export async function pulpitSalesInvoices(
   const history = loadSalesHistory(supabase, tenantId, nowIso);
   const windows = [{ range, label: SALES_INVOICES_READ_ERROR }];
   await assertWindowsEnvironmentKnown(history, supabase, tenantId, windows);
-  const [rows = []] = await windowRows(history, supabase, tenantId, windows);
-  assertOutgoingInvoicesInPln(rows);
+  const [found = []] = await windowRows(history, supabase, tenantId, windows);
+  const rows = outgoingRowsToPln(found);
   if (rows.length === 0) return [];
   return saleInvoicesOf(rows, await settledFor(history, supabase, tenantId, rows));
 }
@@ -364,11 +365,11 @@ export async function pulpitVatLimit(supabase: Supabase, tenantId: string, nowIs
   const windows = [{ range: plan, label: VAT_LIMIT_READ_ERROR }];
   await assertWindowsEnvironmentKnown(history, supabase, tenantId, windows);
   // Jak w `getVatLimit`: wiersze i data rozpoczęcia działalności naraz, waluta po obu.
-  const [[rows = []], startedOn] = await Promise.all([
+  const [[found = []], startedOn] = await Promise.all([
     windowRows(history, supabase, tenantId, windows),
     readTenantBusinessStart(supabase, tenantId),
   ]);
-  assertOutgoingInvoicesInPln(rows);
+  const rows = outgoingRowsToPln(found);
   return buildVatLimitOverview(rows, await settledFor(history, supabase, tenantId, rows), startedOn, plan.today, plan.annualLimit);
 }
 
@@ -392,9 +393,11 @@ export async function pulpitRankings(
     { range: products, label: PRODUCT_INVOICES_READ_ERROR, kinds: PRODUCT_INVOICE_KINDS },
   ];
   await assertWindowsEnvironmentKnown(history, supabase, tenantId, windows);
-  const [clientRows = [], productInvoices = []] = await windowRows(history, supabase, tenantId, windows);
+  const [foundClientRows = [], productInvoices = []] = await windowRows(history, supabase, tenantId, windows);
+  // Produkty liczą kwoty pozycji w walucie dokumentu, więc waluta obca dalej je wstrzymuje;
+  // klienci po kursie z faktury (krok 2.1, D56).
   assertOutgoingInvoicesInPln(productInvoices);
-  assertOutgoingInvoicesInPln(clientRows);
+  const clientRows = outgoingRowsToPln(foundClientRows);
   // Pozycje idą równolegle z zaliczkami; błąd zaliczek wygrywa jak dawniej.
   const lines = handled(fetchLinesOfInvoices(supabase, productInvoices));
   const settled = clientRows.length > 0 ? await settledFor(history, supabase, tenantId, clientRows) : NO_SETTLEMENTS;
