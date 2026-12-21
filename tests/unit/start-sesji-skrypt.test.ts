@@ -22,6 +22,8 @@ let dir = '';
 let origin = '';
 let sesja = '';
 let inny = '';
+let ghOtwarte = '';
+let ghScalone = '';
 let env: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
 
 /** Bez zmiennych gita z otoczenia (hook przed pushem daje GIT_DIR prawdziwego repo) i bez konfiguracji komputera. */
@@ -77,6 +79,19 @@ beforeEach(() => {
   const gitconfig = join(dir, 'gitconfig');
   writeFileSync(gitconfig, '');
   env = srodowisko(gitconfig);
+  // Atrapa gh (U13): listy PR z plików; domyślnie puste. Prawdziwy gh pytałby GitHuba.
+  const bin = join(dir, 'gh-atrapa');
+  mkdirSync(bin);
+  ghOtwarte = join(dir, 'gh-otwarte.json');
+  ghScalone = join(dir, 'gh-scalone.json');
+  writeFileSync(ghOtwarte, '[]');
+  writeFileSync(ghScalone, '[]');
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/usr/bin/env bash\n[ -n "\${GH_ATRAPA_BLAD:-}" ] && { echo "gh: brak logowania" >&2; exit 4; }\ncase " $* " in *" --state open "*) cat "${ghOtwarte}" ;; *" --state merged "*) cat "${ghScalone}" ;; *) echo "atrapa: $*" >&2; exit 9 ;; esac\n`,
+  );
+  chmodSync(join(bin, 'gh'), 0o755);
+  env.START_SESJI_GH = join(bin, 'gh');
   origin = join(dir, 'origin.git');
   sesja = join(dir, 'sesja');
   inny = join(dir, 'inny');
@@ -322,5 +337,78 @@ describe('start-sesji.sh: następne zadanie z origin/main:docs/budowa/zadania.js
     const r = uruchom();
     expect(r.status).toBe(3);
     expect(r.out).not.toContain('Z-001');
+  });
+});
+
+describe('start-sesji.sh: zadanie z otwartym PR nie jest brane drugi raz (U13)', () => {
+  const trzy = () => planZ(zadanie('Z-001', 'do-zrobienia', [], 'Zaślepki'), zadanie('Z-002', 'do-zrobienia', [], 'Koszt'), zadanie('Z-003', 'do-zrobienia', [], 'Trzecie'));
+  const pr = (number: number, headRefName: string, wynik = 'SUCCESS', mergeable = 'MERGEABLE') => ({
+    number,
+    headRefName,
+    isDraft: false,
+    mergeable,
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'Testy', workflowName: 'CI', status: 'COMPLETED', conclusion: wynik, startedAt: '2026-12-21T01:00:00Z' }],
+  });
+
+  it('po PR zadania (jak #1151 dla Z-001) następna sesja bierze następne wolne zadanie', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    writeFileSync(ghOtwarte, JSON.stringify([pr(1151, 'budowa/Z-001-zaslepki-uslug')]));
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-002: Koszt');
+    expect(r.out).not.toContain('Z-001: Zaślepki');
+    expect(r.out).toMatch(/Z-001.*#1151/);
+  });
+
+  it('scalony PR, a planista jeszcze nie ustawił zrobione: też następne zadanie', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    writeFileSync(ghScalone, JSON.stringify([{ number: 1151, headRefName: 'budowa/Z-001-zaslepki-uslug' }]));
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-002: Koszt');
+  });
+
+  it('czerwony PR: pokazany osobno i przed następnym zadaniem', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    writeFileSync(ghOtwarte, JSON.stringify([pr(1151, 'budowa/Z-001-zaslepki-uslug'), pr(1160, 'budowa/Z-002-koszt', 'FAILURE')]));
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    const naprawa = r.out.indexOf('Najpierw napraw');
+    expect(naprawa, r.out).toBeGreaterThanOrEqual(0);
+    expect(r.out).toContain('Z-002 (PR #1160): Testy');
+    expect(naprawa).toBeLessThan(r.out.indexOf('Z-003: Trzecie'));
+  });
+
+  it('wypchnięta gałąź budowa/<id>-* bez PR: to samo zadanie, z poleceniem przejścia na gałąź', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    git(inny, 'push', '-q', 'origin', 'HEAD:refs/heads/budowa/Z-001-zaslepki-uslug');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-001: Zaślepki');
+    expect(r.out).toContain('git switch budowa/Z-001-zaslepki-uslug');
+  });
+
+  it('scalenie zadania w historii origin/main liczy się, choć gh go nie zwrócił', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    git(inny, 'commit', '-q', '--allow-empty', '-m', 'Merge pull request #900 from FaktWay/budowa/Z-001-dawno');
+    git(inny, 'push', '-q', 'origin', 'HEAD:main');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-002: Koszt');
+    expect(r.out).toMatch(/Z-001 \(#900, scalony/);
+  });
+
+  it('gh nie działa: kod 2 (bez listy PR nie wiadomo, czy zadanie nie jest już w toku)', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    sklonujSesje();
+    const r = uruchom([], { GH_ATRAPA_BLAD: '1' });
+    expect(r.status, r.out).toBe(2);
+    expect(r.out).toContain('brak logowania');
+    expect(r.out).not.toContain('Z-001: Zaślepki');
   });
 });

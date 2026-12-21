@@ -23,6 +23,10 @@ import { KATALOG_REPO, obszaryPliku, pasujeDoWzorca, plikiRepozytorium, wczytajM
 export const SCIEZKA_ZAPADKI = 'filtr/zapadka.json';
 const KOD = /\.(?:ts|tsx|mjs|js)$/;
 const TEST = /\.test\.(?:ts|tsx|mjs|js)$/;
+// U10: wyrocznia filtra ma R1 w mapie (hook przed pushem uruchamia testy filtra),
+// ale to niezależne obliczenia, celowo inne niż kod aplikacji: reguły kodu R1 i R3
+// jej nie obejmują, tak jak przy dawnym R0. Jej zmiany zatrzymuje straż (WIEDZA).
+const WYROCZNIA = 'tests/filtr/wyrocznia/';
 
 /**
  * Reguły. `zakres(plik, obszary, poziom)` mówi, czy reguła dotyczy pliku;
@@ -33,7 +37,7 @@ export const REGULY = [
   {
     id: 'kwoty-bez-float',
     opis: 'Math.round, toFixed i parseFloat na kwotach w kodzie R1: kwoty to grosze w liczbach całkowitych, a zaokrąglenia idą przez funkcje z rejestru (RP-ZAOKR-*).',
-    zakres: ({ poziom, plik }) => poziom === 'R1' && !TEST.test(plik) && !plik.startsWith('supabase/'),
+    zakres: ({ poziom, plik }) => poziom === 'R1' && !TEST.test(plik) && !plik.startsWith('supabase/') && !plik.startsWith(WYROCZNIA),
     wzorzec: /Math\.round\(|\.toFixed\(|parseFloat\(/g,
     tresc: 'bez-napisow',
   },
@@ -50,14 +54,14 @@ export const REGULY = [
   {
     id: 'data-warszawa',
     opis: 'Dzień z toISOString().slice(0, 10) albo lokalnego getMonth/getDate/getFullYear w kodzie R1 i R3: dzień i miesiąc w strefie Europe/Warsaw (lib/format/warsaw-date.ts, RP-MIES-01).',
-    zakres: ({ poziom, plik }) => (poziom === 'R1' || poziom === 'R3') && !TEST.test(plik) && !plik.startsWith('supabase/') && !plik.startsWith('scripts/'),
+    zakres: ({ poziom, plik }) => (poziom === 'R1' || poziom === 'R3') && !TEST.test(plik) && !plik.startsWith('supabase/') && !plik.startsWith('scripts/') && !plik.startsWith(WYROCZNIA),
     wzorzec: /toISOString\(\)\.slice\(0,\s?10\)|\.get(?:Month|Date|FullYear|Day)\(\)/g,
     tresc: 'bez-napisow',
   },
   {
     id: 'bez-trybu-testowego',
     opis: 'Gałęzie zależne od testów (process.env.VITEST, NODE_ENV === "test") w kodzie R1: kod liczy tak samo w testach i u klienta.',
-    zakres: ({ poziom, plik }) => poziom === 'R1' && !TEST.test(plik),
+    zakres: ({ poziom, plik }) => poziom === 'R1' && !TEST.test(plik) && !plik.startsWith(WYROCZNIA),
     wzorzec: /process\.env\.VITEST|NODE_ENV\s*[!=]==?\s*['"]test['"]|['"]test['"]\s*[!=]==?\s*process\.env\.NODE_ENV/g,
     tresc: 'kod',
   },
