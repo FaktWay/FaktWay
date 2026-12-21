@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { LIMIT_GODZIN, ocenBudzik, toNoc } from './budzik-nocy.mjs';
+import { budzik, LIMIT_GODZIN, ocenBudzik, toNoc } from './budzik-nocy.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/budzik-nocy.yml', import.meta.url), 'utf8');
+const NOC = readFileSync(new URL('../../.github/workflows/e2e-noc.yml', import.meta.url), 'utf8');
 const TERAZ = Date.parse('2026-12-21T20:00:00Z');
 const godzinTemu = (h) => new Date(TERAZ - h * 3_600_000).toISOString();
 
@@ -90,4 +91,69 @@ test('workflow: push do main, harmonogram, ręcznie; tylko actions: write, bez s
   assert.doesNotMatch(WORKFLOW, /contents: write|pull-requests: write/);
   assert.match(WORKFLOW, /cancel-in-progress: false/);
   assert.match(WORKFLOW, /node scripts\/ci\/budzik-nocy\.mjs/);
+});
+
+test('ręczny przebieg sprzed kilku minut (każdy stan, także anulowany) wstrzymuje drugi dispatch', () => {
+  for (const [status, conclusion] of [['queued', null], ['completed', 'cancelled'], ['completed', 'startup_failure']]) {
+    const przebiegi = [przebieg({ created_at: godzinTemu(30) }), przebieg({ event: 'workflow_dispatch', status, conclusion, created_at: godzinTemu(0.1) })];
+    const d = ocenBudzik({ przebiegi, teraz: TERAZ });
+    assert.equal(d.uruchom, false, `${status}/${conclusion}`);
+    assert.match(d.powod, /mniej niż 10 minut/);
+  }
+  // Starszy niż 10 minut anulowany ręczny nie wstrzymuje.
+  const stary = [przebieg({ created_at: godzinTemu(30) }), przebieg({ event: 'workflow_dispatch', conclusion: 'cancelled', created_at: godzinTemu(0.5) })];
+  assert.equal(ocenBudzik({ przebiegi: stary, teraz: TERAZ }).uruchom, true);
+});
+
+/** Atrapy API: lista przebiegów zmienia się po dispatchu, gdy `pokaz` jest prawdą. */
+function atrapy({ przebiegi, pokaz = true }) {
+  const stan = { lista: [...przebiegi], dispatche: 0, czekania: 0 };
+  return {
+    stan,
+    pobierzPrzebiegi: async () => stan.lista,
+    uruchomNoc: async () => {
+      stan.dispatche += 1;
+      if (pokaz) stan.lista.push(przebieg({ event: 'workflow_dispatch', status: 'queued', conclusion: null, created_at: new Date(TERAZ).toISOString() }));
+    },
+    czekaj: async () => {
+      stan.czekania += 1;
+    },
+    teraz: () => TERAZ,
+  };
+}
+
+test('budzik: stara noc, dispatch raz, przebieg widać: kod 0', async () => {
+  const a = atrapy({ przebiegi: [przebieg({ created_at: godzinTemu(30) })] });
+  const w = await budzik(a);
+  assert.equal(w.kod, 0);
+  assert.equal(a.stan.dispatche, 1);
+  assert.match(w.linie.join('\n'), /Uruchomiłem noc na main\./);
+});
+
+test('budzik: przebieg nie pokazał się po dispatchu: kod 1 z komunikatem', async () => {
+  const a = atrapy({ przebiegi: [przebieg({ created_at: godzinTemu(30) })], pokaz: false });
+  const w = await budzik({ ...a, proby: 3 });
+  assert.equal(w.kod, 1);
+  assert.equal(a.stan.dispatche, 1);
+  assert.equal(a.stan.czekania, 3);
+  assert.match(w.linie.join('\n'), /nie pokazał się/);
+});
+
+test('budzik: świeża noc albo tryb --sprawdz: bez dispatchu', async () => {
+  const swieza = atrapy({ przebiegi: [przebieg({ created_at: godzinTemu(2) })] });
+  assert.equal((await budzik(swieza)).kod, 0);
+  assert.equal(swieza.stan.dispatche, 0);
+  const sprawdz = atrapy({ przebiegi: [] });
+  const w = await budzik({ ...sprawdz, tylkoOdczyt: true });
+  assert.equal(sprawdz.stan.dispatche, 0);
+  assert.match(w.linie.join('\n'), /--sprawdz/);
+});
+
+test('noc z budzika to ta sama noc: e2e-noc.yml ma workflow_dispatch, a zapis STOP nie wymaga harmonogramu', () => {
+  assert.match(NOC, /^\s+workflow_dispatch:/m);
+  const stop = NOC.slice(NOC.indexOf('\n  stop:'));
+  assert.ok(stop.length > 10, 'brak jobu stop w e2e-noc.yml');
+  const warunek = stop.split('\n').find((l) => /^ {4}if:/.test(l)) ?? '';
+  assert.match(warunek, /github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(warunek, /schedule/);
 });

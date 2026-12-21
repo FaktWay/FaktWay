@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { CHRONIONE, decyzja, DOZWOLONE_PRZY_STOP, stopNaMain, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
+import { BladApi, CHRONIONE, decyzja, DOZWOLONE_PRZY_STOP, gh, stopNaMain, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/automat-scalania.yml', import.meta.url), 'utf8');
 const REPO = 'FaktWay/FaktWay';
@@ -304,18 +304,71 @@ test('STOP na main: automat wpisuje tylko naprawa/* i stop/*, reszta czeka z pow
   assert.match(powodPR(pr({ head: { ref: 'naprawa/x', sha: 'a', repo: { full_name: REPO } }, labels: [{ name: 'wstrzymaj' }] }), REPO, { stop: true }) ?? '', /wstrzymaj/);
 });
 
-test('odczyt STOP: plik jest, brak (404), błąd API to STOP z błędem (fail-closed)', async () => {
-  const sciezki = [];
-  const jest = await stopNaMain(REPO, 't', async (sciezka) => { sciezki.push(sciezka); return { name: 'STOP' }; });
-  assert.deepEqual(jest, { stop: true, blad: null });
-  assert.deepEqual(sciezki, ['/repos/FaktWay/FaktWay/contents/STOP?ref=main']);
-  const brak = await stopNaMain(REPO, 't', async () => { throw new Error('GitHub API 404 GET /repos/FaktWay/FaktWay/contents/STOP?ref=main'); });
-  assert.deepEqual(brak, { stop: false, blad: null });
-  for (const kod of ['403', '500', '502']) {
-    const blad = await stopNaMain(REPO, 't', async () => { throw new Error(`GitHub API ${kod} GET /x`); });
-    assert.equal(blad.stop, true, kod);
-    assert.match(blad.blad, new RegExp(kod));
+/** Podmienia globalne `fetch` na odpowiedzi według ścieżki; zwraca listę wołanych adresów. */
+async function zFetch(odpowiedzi, cialo) {
+  const prawdziwy = globalThis.fetch;
+  const wolane = [];
+  globalThis.fetch = async (url) => {
+    const sciezka = new URL(url).pathname + new URL(url).search;
+    wolane.push(sciezka);
+    const kod = odpowiedzi(sciezka);
+    if (kod instanceof Error) throw kod;
+    return new Response(kod === 204 ? null : JSON.stringify({ sciezka }), { status: kod });
+  };
+  try {
+    return { wynik: await cialo(), wolane };
+  } finally {
+    globalThis.fetch = prawdziwy;
   }
-  const siec = await stopNaMain(REPO, 't', async () => { throw new Error('fetch failed'); });
-  assert.equal(siec.stop, true);
+}
+
+const STOP_URL = '/repos/FaktWay/FaktWay/contents/STOP?ref=main';
+const AGENTS_URL = '/repos/FaktWay/FaktWay/contents/AGENTS.md?ref=main';
+
+test('gh rzuca BladApi z kodem HTTP (ta sama ścieżka, którą czyta stopNaMain)', async () => {
+  const { wynik } = await zFetch(() => 404, () => gh(STOP_URL, 't').catch((b) => b));
+  assert.ok(wynik instanceof BladApi);
+  assert.equal(wynik.status, 404);
+});
+
+test('odczyt STOP przez prawdziwe gh i fetch: 200 STOP, 404 + AGENTS.md 200 brak STOP, reszta fail-closed', async () => {
+  const jest = await zFetch(() => 200, () => stopNaMain(REPO, 't'));
+  assert.deepEqual(jest.wynik, { stop: true, blad: null });
+  assert.deepEqual(jest.wolane, [STOP_URL]);
+
+  const brak = await zFetch((u) => (u === STOP_URL ? 404 : 200), () => stopNaMain(REPO, 't'));
+  assert.deepEqual(brak.wynik, { stop: false, blad: null });
+  assert.deepEqual(brak.wolane, [STOP_URL, AGENTS_URL]);
+
+  // 404 także przy kontrolnym odczycie: token bez dostępu do treści, nie „brak STOP”.
+  const bezDostepu = await zFetch(() => 404, () => stopNaMain(REPO, 't'));
+  assert.equal(bezDostepu.wynik.stop, true);
+  assert.match(bezDostepu.wynik.blad, /kontrolny odczyt AGENTS\.md: GitHub API 404/);
+
+  for (const kod of [401, 403, 500, 502]) {
+    const { wynik } = await zFetch(() => kod, () => stopNaMain(REPO, 't'));
+    assert.equal(wynik.stop, true, String(kod));
+    assert.match(wynik.blad, new RegExp(`GitHub API ${kod}`));
+  }
+  const kontrolny500 = await zFetch((u) => (u === STOP_URL ? 404 : 500), () => stopNaMain(REPO, 't'));
+  assert.equal(kontrolny500.wynik.stop, true);
+
+  const siec = await zFetch(() => new TypeError('fetch failed'), () => stopNaMain(REPO, 't'));
+  assert.equal(siec.wynik.stop, true);
+  assert.match(siec.wynik.blad, /fetch failed/);
+});
+
+test('workflow automatu daje tokenowi odczyt treści repo (contents: read) do odczytu STOP', () => {
+  const job = WORKFLOW.slice(WORKFLOW.indexOf('\n  automat:'));
+  assert.match(job, /permissions:\n(?:\s+[a-z-]+: (?:read|write)\n)*\s+contents: read/);
+});
+
+test('komentarz po wyrzuceniu przy STOP: automat wpisze PR sam po usunięciu STOP', () => {
+  const sha = 'a'.repeat(40);
+  const przyStop = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: 'teraz', razy: 1, sha, zAutomatu: true, czekaNaStop: true });
+  assert.match(przyStop, /po usunięciu STOP/);
+  assert.doesNotMatch(przyStop, /nie automat/);
+  // Drugie wyrzucenie i powód ręczny dalej wymagają człowieka albo pushu, także przy STOP.
+  assert.match(komentarzWyrzucenia({ powod: 'failed_checks', kiedy: 'teraz', razy: 2, sha, zAutomatu: true, czekaNaStop: true }), /push/);
+  assert.doesNotMatch(komentarzWyrzucenia({ powod: 'manually_removed', kiedy: 'teraz', razy: 1, sha, zAutomatu: true, czekaNaStop: true }), /po usunięciu STOP/);
 });

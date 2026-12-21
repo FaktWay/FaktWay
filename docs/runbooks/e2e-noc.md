@@ -132,6 +132,9 @@ sprawdza ostatni przebieg nocy na `main`. Gdy ma ponad 24 godziny albo nie ma
 Nocą jest przebieg z harmonogramu albo ręczny, który trwa albo skończył się
 wynikiem (zielony, czerwony, przekroczony czas). Anulowany albo
 niewystartowany nocy nie zastępuje; przebieg z PR też nie.
+Ręczny przebieg sprzed mniej niż 10 minut (w każdym stanie) wstrzymuje budzik,
+żeby dwa pushe tuż po sobie nie uruchomiły dwóch nocy. Gdy po uruchomieniu
+przebieg nie pokaże się w ciągu minuty, budzik kończy się na czerwono.
 
 Noc z budzika to ta sama noc: czerwona zapisuje `STOP`, a raport dnia czyta jej
 wynik. Może przez to ruszyć w dzień, gdy harmonogram przepadł.

@@ -44,8 +44,11 @@ wpisuje do kolejki tylko PR z gałęzi `naprawa/*` (naprawa i usunięcie `STOP`)
 i `stop/*` (zapis `STOP`). Reszta czeka z powodem „STOP na main” w podsumowaniu
 przebiegu i wchodzi sama po scaleniu PR naprawy. PR, który już był w kolejce,
 zanim `STOP` trafił na `main`, zostaje w niej: automat nikogo z kolejki nie
-wyjmuje. Gdy automat nie może odczytać, czy `STOP` leży (błąd API), traktuje
-to jak `STOP` i kończy przebieg kodem 1; następny przebieg sprawdza od nowa.
+wyjmuje. Brak `STOP` automat przyjmuje tylko przy odpowiedzi 404 na `STOP`
+i udanym kontrolnym odczycie `AGENTS.md` z `main` (404 bywa też odpowiedzią
+na brak dostępu). Gdy nie może odczytać, czy `STOP` leży (inny błąd API, sieć,
+nieudany odczyt kontrolny), traktuje to jak `STOP` i kończy przebieg kodem 1;
+następny przebieg sprawdza od nowa.
 `/nastepne-zadanie` sprawdza `STOP` drugi raz tuż przed otwarciem PR.
 
 ## `scripts/start-sesji.sh`

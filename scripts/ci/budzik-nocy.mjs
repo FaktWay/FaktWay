@@ -14,6 +14,11 @@
 // noc nie zastępuje. Przebiegi z PR (`pull_request`) też nie: biegną na kodzie
 // z PR, a nie na `main`.
 //
+// Drugi dispatch: przebieg `workflow_dispatch` na `main` utworzony w ostatnich
+// 10 minutach (w dowolnym stanie, także anulowany) wstrzymuje budzik, żeby dwa
+// budziki tuż po sobie (dwa pushe) nie uruchomiły dwóch nocy. Gdy po dispatchu
+// nowy przebieg nie pokaże się w ciągu minuty, skrypt kończy się kodem 1.
+//
 // Kod nie pobiera kodu z PR i nie dostaje sekretów: tylko token Actions
 // z `actions: write` (odczyt przebiegów i `workflow_dispatch`).
 //
@@ -23,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 
 export const WORKFLOW_NOCY = 'e2e-noc.yml';
 export const LIMIT_GODZIN = 24;
+export const SWIEZY_DISPATCH_MS = 10 * 60 * 1000;
 const ZDARZENIA_NOCY = new Set(['schedule', 'workflow_dispatch']);
 const WYNIKI_NOCY = new Set(['success', 'failure', 'timed_out']);
 
@@ -45,6 +51,12 @@ export function ocenBudzik({ przebiegi = [], teraz = Date.now(), limitGodzin = L
     .filter(({ czas }) => Number.isFinite(czas))
     .sort((a, b) => b.czas - a.czas);
   const terazMs = typeof teraz === 'number' ? teraz : teraz.getTime();
+  const swiezy = przebiegi.find(
+    (p) => p?.head_branch === 'main' && p.event === 'workflow_dispatch' && terazMs - Date.parse(p.created_at) < SWIEZY_DISPATCH_MS,
+  );
+  if (swiezy) {
+    return { uruchom: false, powod: `ręczny przebieg nocy #${swiezy.run_number ?? swiezy.id} z ${swiezy.created_at} ma mniej niż 10 minut`, ostatni: swiezy };
+  }
   if (noce.length === 0) return { uruchom: true, powod: 'brak przebiegu nocy na main', ostatni: null };
   const { p, czas } = noce[0];
   const godzin = (terazMs - czas) / 3_600_000;
@@ -81,35 +93,47 @@ async function przebiegiNocy(repo, token) {
   return wynik;
 }
 
-const czekaj = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Jeden przebieg budzika: { kod, linie }. `pobierzPrzebiegi()` daje `workflow_runs`
+ * nocy na `main`, `uruchomNoc()` robi `workflow_dispatch`, `czekaj(ms)` czeka
+ * (w testach atrapy). Kod 1, gdy po dispatchu przebieg się nie pokazał.
+ */
+export async function budzik({ pobierzPrzebiegi, uruchomNoc, czekaj, teraz = () => Date.now(), tylkoOdczyt = false, proby = 12, odstepMs = 5_000 }) {
+  const d = ocenBudzik({ przebiegi: await pobierzPrzebiegi(), teraz: teraz() });
+  const linie = [`Budzik nocy: ${d.powod}.`];
+  if (!d.uruchom) return { kod: 0, linie: [...linie, 'Noc świeża: nic nie robię.'] };
+  if (tylkoOdczyt) return { kod: 0, linie: [...linie, 'Tryb --sprawdz: nic nie uruchamiam.'] };
+  const przed = teraz();
+  await uruchomNoc();
+  // Następny budzik (concurrency bez anulowania) ma już widzieć nowy przebieg,
+  // inaczej uruchomiłby noc drugi raz. GitHub tworzy go zwykle w kilka sekund.
+  for (let proba = 0; proba < proby; proba++) {
+    await czekaj(odstepMs);
+    const widac = (await pobierzPrzebiegi()).some(
+      (p) => p?.head_branch === 'main' && p.event === 'workflow_dispatch' && Date.parse(p.created_at) >= przed - 60_000,
+    );
+    if (widac) return { kod: 0, linie: [...linie, 'Uruchomiłem noc na main.'] };
+  }
+  return {
+    kod: 1,
+    linie: [...linie, `Uruchomiłem noc na main, ale przebieg nie pokazał się w ${Math.round((proby * odstepMs) / 1000)} s: sprawdź Actions („E2E: pełny zestaw (noc)”).`],
+  };
+}
 
 async function main() {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GITHUB_TOKEN;
   if (!repo || !token) throw new Error('brak GITHUB_REPOSITORY albo GITHUB_TOKEN');
-  const tylkoOdczyt = process.argv.includes('--sprawdz');
-  const d = ocenBudzik({ przebiegi: await przebiegiNocy(repo, token) });
-  const linie = [`Budzik nocy: ${d.powod}.`];
-  if (d.uruchom && tylkoOdczyt) {
-    linie.push('Tryb --sprawdz: nic nie uruchamiam.');
-  } else if (d.uruchom) {
-    const przed = Date.now();
-    await gh(`/repos/${repo}/actions/workflows/${WORKFLOW_NOCY}/dispatches`, token, { metoda: 'POST', cialo: { ref: 'main' } });
-    // Następny budzik (concurrency bez anulowania) ma już widzieć nowy przebieg,
-    // inaczej uruchomiłby noc drugi raz. GitHub tworzy go zwykle w kilka sekund.
-    let widac = false;
-    for (let proba = 0; proba < 12 && !widac; proba++) {
-      await czekaj(5_000);
-      const noce = (await przebiegiNocy(repo, token)).filter(toNoc);
-      widac = noce.some((p) => p.event === 'workflow_dispatch' && Date.parse(p.created_at) >= przed - 60_000);
-    }
-    linie.push(widac ? 'Uruchomiłem noc na main.' : 'Uruchomiłem noc na main; przebieg jeszcze się nie pokazał.');
-  } else {
-    linie.push('Noc świeża: nic nie robię.');
-  }
+  const { kod, linie } = await budzik({
+    pobierzPrzebiegi: () => przebiegiNocy(repo, token),
+    uruchomNoc: () => gh(`/repos/${repo}/actions/workflows/${WORKFLOW_NOCY}/dispatches`, token, { metoda: 'POST', cialo: { ref: 'main' } }),
+    czekaj: (ms) => new Promise((r) => setTimeout(r, ms)),
+    tylkoOdczyt: process.argv.includes('--sprawdz'),
+  });
   const tekst = linie.join('\n');
   console.log(tekst);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${tekst}\n`);
+  process.exitCode = kod;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

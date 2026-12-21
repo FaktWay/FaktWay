@@ -229,12 +229,14 @@ export function wyrzuceniaZKomentarzy(komentarze = [], sha = '') {
 }
 
 /** Komentarz automatu po zdjęciu `scal` z wyrzuconego PR; `razy` liczy to wyrzucenie. */
-export function komentarzWyrzucenia({ powod, kiedy, razy, sha, zAutomatu = true }) {
+export function komentarzWyrzucenia({ powod, kiedy, razy, sha, zAutomatu = true, czekaNaStop = false }) {
   const czysty = widoczne(powod).replaceAll('::', ': :');
   const opis = POWODY_WYRZUCENIA[powod] ?? `powód z GitHuba: ${czysty}`;
   let dalej;
   if (!zAutomatu) {
     dalej = 'Ten PR wpisuje do kolejki nie automat, tylko droga z AGENTS.md (scal-pr.sh po zgodzie właściciela, bramka nocy albo właściciel): ponowny wpis tą samą drogą, po naprawie (konflikt z main: scal main do gałęzi).';
+  } else if (czekaNaStop && powodTechniczny(powod) && razy < NAJWIECEJ_WYRZUCEN) {
+    dalej = 'Na main leży STOP (czerwona noc), więc teraz wpisuję do kolejki tylko naprawa/* i stop/*. Ten PR wpiszę jeszcze raz sam po usunięciu STOP, gdy wszystkie kontrole będą zielone, a konfliktu z main nie będzie.';
   } else if (!powodTechniczny(powod)) {
     dalej = 'To nie jest znany powód techniczny (np. ręczne wyjęcie z kolejki to decyzja człowieka), więc nie wpiszę go ponownie na tym commicie. Ponowny wpis: etykieta `scal` od człowieka albo push z poprawką.';
   } else if (razy >= NAJWIECEJ_WYRZUCEN) {
@@ -283,7 +285,15 @@ export function decyzja(pr, repo, kontrole, wymagane) {
 
 // ── GitHub API ───────────────────────────────────────────────────────────
 
-async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
+/** Błąd odpowiedzi GitHub API z kodem HTTP (`status`). */
+export class BladApi extends Error {
+  constructor(status, metoda, sciezka) {
+    super(`GitHub API ${status} ${metoda} ${sciezka}`);
+    this.status = status;
+  }
+}
+
+export async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
   const res = await fetch(`https://api.github.com${sciezka}`, {
     method: metoda,
     headers: {
@@ -294,7 +304,7 @@ async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
     },
     body: cialo ? JSON.stringify(cialo) : undefined,
   });
-  if (!res.ok) throw new Error(`GitHub API ${res.status} ${metoda} ${sciezka}`);
+  if (!res.ok) throw new BladApi(res.status, metoda, sciezka);
   return res.status === 204 ? null : res.json();
 }
 
@@ -357,27 +367,37 @@ async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz, stop) {
   const razy = wyrzuceniaZKomentarzy(komentarze, sha).razy + 1;
   // Czy automat sam wpisze PR ponownie: te same warunki co przy wpisie, bez etykiety `scal`.
   const bezScal = { ...krotki, labels: (krotki.labels ?? []).filter((l) => l.name !== ETYKIETA_SCAL) };
-  const poza = powodPR(bezScal, repo, { stop });
+  // Bez STOP: STOP tylko odkłada ponowny wpis, nie zmienia tego, kto wpisuje PR.
+  const poza = powodPR(bezScal, repo);
   const pliki = poza ? [] : await strony(`/repos/${repo}/pulls/${krotki.number}/files`, czytaj);
   const zAutomatu = !poza && !powodZmian(pliki, []);
+  const czekaNaStop = zAutomatu && powodPR(bezScal, repo, { stop }) !== null;
   // Najpierw etykieta: gdy komentarz się nie uda, następny przebieg go nie powieli (PR bez `scal`).
   await gh(`/repos/${repo}/issues/${krotki.number}/labels/${ETYKIETA_SCAL}`, pisz, { metoda: 'DELETE' });
-  await gh(`/repos/${repo}/issues/${krotki.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzWyrzucenia({ ...w, razy, sha, zAutomatu }) } });
+  await gh(`/repos/${repo}/issues/${krotki.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzWyrzucenia({ ...w, razy, sha, zAutomatu, czekaNaStop }) } });
   return `#${krotki.number}: wyrzucony z kolejki (${w.powod}, ${razy}. raz na tym commicie): zdjęta etykieta scal, komentarz z powodem`;
 }
 
 /**
- * Czy `STOP` leży na `main`: { stop, blad }. 404 to brak pliku; każdy inny błąd
- * odczytu to STOP z opisem błędu (fail-closed: bez odczytu nie wiadomo, czy wolno).
- * `pobierz` jak `gh` (w testach atrapa).
+ * Czy `STOP` leży na `main`: { stop, blad }. Plik jest (200): STOP. 404: GitHub
+ * odpowiada tak też wtedy, gdy token nie ma dostępu do treści repo, więc brak
+ * STOP liczy się dopiero po udanym kontrolnym odczycie `AGENTS.md` z `main`
+ * (plik, który zawsze jest). Każdy inny błąd, także kontrolnego odczytu: STOP
+ * z opisem błędu (fail-closed: bez odczytu nie wiadomo, czy wolno).
+ * `pobierz` jak `gh` (domyślnie `gh`, które woła globalne `fetch`).
  */
 export async function stopNaMain(repo, token, pobierz = gh) {
   try {
     await pobierz(`/repos/${repo}/contents/STOP?ref=main`, token);
     return { stop: true, blad: null };
   } catch (blad) {
-    if (/^GitHub API 404 /.test(blad.message)) return { stop: false, blad: null };
-    return { stop: true, blad: blad.message };
+    if (!(blad instanceof BladApi) || blad.status !== 404) return { stop: true, blad: blad.message };
+  }
+  try {
+    await pobierz(`/repos/${repo}/contents/AGENTS.md?ref=main`, token);
+    return { stop: false, blad: null };
+  } catch (blad) {
+    return { stop: true, blad: `kontrolny odczyt AGENTS.md: ${blad.message}` };
   }
 }
 
