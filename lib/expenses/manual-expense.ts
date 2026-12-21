@@ -24,6 +24,7 @@
  * osoba, sprzedawca, numer, data i brutto w ciągu 2 minut) zwraca istniejący
  * koszt zamiast drugiego. Po 2 minutach ten sam koszt to świadomie nowy wpis.
  */
+import * as Sentry from '@sentry/nextjs';
 import { z } from 'zod';
 
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
@@ -49,6 +50,19 @@ export const MANUAL_EXPENSE_DUPLICATE_WINDOW_MS = 2 * 60 * 1000;
 const escapeLike = (c: string) => (c === '\\' || c === '%' || c === '_' ? `\\${c}` : c);
 
 const SAVE_FAILED = 'Nie udało się zapisać kosztu. Sprawdź połączenie i spróbuj ponownie za chwilę.';
+/**
+ * Odmowy funkcji `expense_create_manual` (00212), przy których ponowienie nie pomoże
+ * (dalszy krok #834): 42501 to brak sesji, aktywnej firmy albo roli w firmie (np. firma
+ * zmieniona w innej karcie, rola odebrana), 23514 to dane, których baza nie przyjęła.
+ */
+const SAVE_FORBIDDEN = 'Nie zapisaliśmy kosztu, bo baza nie potwierdziła Twojego dostępu do tej firmy, np. zmieniła się wybrana firma albo Twoja rola w niej. Odśwież stronę i sprawdź wybraną firmę, a jeśli to się powtórzy, poproś właściciela firmy o sprawdzenie Twojej roli albo napisz do nas.';
+const SAVE_REJECTED_DATA = 'Nie zapisaliśmy kosztu, bo baza odrzuciła dane dokumentu (np. datę, kwoty albo kolumnę KPiR). Sprawdź pola formularza i zapisz ponownie, a jeśli to się powtórzy, napisz do nas.';
+
+function saveFailedMessage(error: { code?: string | null } | null): string {
+  if (error?.code === '42501') return SAVE_FORBIDDEN;
+  if (error?.code === '23514') return SAVE_REJECTED_DATA;
+  return SAVE_FAILED;
+}
 
 /** Podpowiedzi kategorii jak w edycji kosztu; można wpisać własną. */
 export const MANUAL_EXPENSE_CATEGORIES = [
@@ -113,12 +127,16 @@ export function firstManualExpenseIssue(error: z.ZodError): string {
 
 type SessionDb = Awaited<ReturnType<typeof createClient>>;
 
+const VAT_READ_FAILED =
+  'Nie udało się odczytać ustawień VAT firmy, więc kosztu nie zapisaliśmy. Spróbuj ponownie za chwilę, ' +
+  'a jeśli to się powtórzy, napisz na pomoc@faktway.pl.';
+
 /** Funkcja 00212 jeszcze nie jest w wygenerowanych typach bazy (types/database.ts po wgraniu migracji). */
 interface ExpenseCreateRpc {
   rpc(
     name: 'expense_create_manual',
     args: Record<string, string | number | boolean | null>,
-  ): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  ): PromiseLike<{ data: unknown; error: { message: string; code?: string | null } | null }>;
 }
 
 export interface ManualExpenseContext {
@@ -181,8 +199,14 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     }
   }
 
-  // Zwolnienie podmiotowe odbiera odliczenie VAT (jak w `process-ocr.ts`); odczyt odporny przed 00091.
-  const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  // Zwolnienie podmiotowe odbiera odliczenie VAT (jak w `process-ocr.ts`). Nieudany odczyt to odmowa zapisu.
+  let vatExempt: boolean;
+  try {
+    vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'expenses.manual' }, extra: { tenantId } });
+    return { success: false, error: VAT_READ_FAILED };
+  }
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const row: Database['public']['Tables']['expenses']['Insert'] = {
     tenant_id: tenantId,
@@ -220,6 +244,6 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_notes: row.notes ?? null,
     p_is_deductible: v.isDeductible,
   });
-  if (error || typeof data !== 'string' || data === '') return { success: false, error: SAVE_FAILED };
+  if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
   return { success: true, expenseId: data, duplicate: false, row };
 }

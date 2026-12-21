@@ -2,7 +2,11 @@
 // Nie ładujemy .env.local ani innych plików ze środowiskiem aplikacji.
 // Testy RLS mają osobny config, setup i jawne zmienne RLS_TEST_SUPABASE_*.
 import { afterAll, afterEach, beforeEach } from 'vitest';
+import { ustawBashZGita } from './helpers/bash-z-gita';
 import { sprawdzBlokadeSieci, zainstalujBlokadeSieci } from './helpers/blokada-sieci';
+
+// Windows: testy ze skryptami bash mają dostać Git Basha, nie launcher WSL.
+ustawBashZGita();
 
 /**
  * L1a: pauza firmy po 429 (`lib/ksef/rate-limit-pause.ts`) żyje w pamięci

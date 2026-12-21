@@ -531,10 +531,6 @@
     "myslniki": 1,
     "plakietki": 0
   },
-  "lib/invoices/issue-correction.ts": {
-    "myslniki": 1,
-    "plakietki": 0
-  },
   "lib/invoices/issue-final.ts": {
     "myslniki": 1,
     "plakietki": 0
@@ -797,10 +793,6 @@
   },
   "lib/support/support-actions.ts": {
     "myslniki": 1,
-    "plakietki": 0
-  },
-  "lib/xml/fa3-annotations.ts": {
-    "myslniki": 3,
     "plakietki": 0
   },
   "lib/xml/fa3-generator.ts": {

@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 
-import { getAnthropic, OCR_MODEL } from '@/lib/anthropic/client';
+import { ANTHROPIC_REQUEST_LIMITS, getAnthropic, OCR_MODEL } from '@/lib/anthropic/client';
 import { wrapAsData } from '@/lib/flo/tools';
 import type { ExtractedInvoice } from '@/lib/ocr/schema';
 
@@ -28,42 +28,54 @@ const aiClassificationResponseSchema = z.object({
 /**
  * Limity czasu wywołania klasyfikatora (LIM-05, plan skalowania 3000).
  *
- * Bez własnych opcji wywołanie brało limity klienta: domyślne SDK (600 s na
- * próbę i 2 ponowienia, przy połączeniu, które stanęło, ok. 30 min) albo
- * limit klienta dobrany pod najdłuższe wywołanie w jobach, odczyt zdjęcia
- * (minuty). Kategoryzacja woła model w jobie OCR (po odczycie zdjęcia) i w
- * jobie skrzynki, a worker przerabia paczkę zadań po kolei
- * (`lib/jobs/run-job.ts`), więc zawieszona klasyfikacja wstrzymywała resztę
- * paczki i kolejkę. Po porażce koszt i tak dostaje kolumnę 13 do ręcznej
- * poprawki (`categorizeExpense`), więc długie czekanie nic nie daje.
+ * Kategoryzacja woła model w jobie OCR (po odczycie zdjęcia) i w jobie
+ * skrzynki, a worker przerabia paczkę zadań po kolei (`lib/jobs/run-job.ts`),
+ * więc zawieszona klasyfikacja wstrzymywałaby resztę paczki i kolejkę. Po
+ * porażce koszt i tak dostaje kolumnę 13 do ręcznej poprawki
+ * (`categorizeExpense`), więc długie czekanie nic nie daje.
  *
- * Próba: odpowiedź to krótki JSON (`max_tokens` 256), który SDK szacuje
- * ostrożnie na 7,2 s (128 000 tokenów na godzinę); 20 s to prawie trzy takie
- * szacunki. Jedno ponowienie łapie chwilowy błąd połączenia; więcej tylko
- * wydłuża czekanie, a próba przerwana po limicie mogła zostać u dostawcy
- * policzona. Opcje wywołania mają pierwszeństwo przed opcjami klienta, więc
- * limity działają bez względu na ustawienia w `lib/anthropic/client.ts`.
- */
-const CLASSIFIER_REQUEST_LIMITS = { timeout: 20_000, maxRetries: 1 } as const;
-
-/**
- * Sufit na całe wywołanie (LIM-05). Limit próby w SDK liczy czas tylko do
- * nagłówków odpowiedzi. Nie obejmuje odczytu treści po nagłówkach ani przerwy
- * przed ponowieniem, którą przy odpowiedzi 429 albo 529 wyznacza dostawca
- * nagłówkiem `retry-after` (SDK czeka tyle, ile każe dostawca). Sufit
- * przerywa wywołanie razem z tą przerwą i odczytem. Same próby to w
- * najgorszym razie 2 × 20 s i ok. 0,5 s przerwy, czyli ok. 40,5 s, więc 45 s
- * nie skraca zwykłego ponowienia.
+ * Próba: wspólne limity wywołań z gotowym zapasem (`ANTHROPIC_REQUEST_LIMITS`
+ * w `lib/anthropic/client.ts`: 20 s na próbę i 1 ponowienie), a nie domyślne
+ * limity klienta, dobrane pod odczyt zdjęcia (minuty). Odpowiedź to krótki
+ * JSON (`max_tokens` 256), który SDK szacuje ostrożnie na 7,2 s (128 000
+ * tokenów na godzinę), więc 20 s to prawie trzy takie szacunki. Opcje
+ * wywołania mają pierwszeństwo przed opcjami klienta.
+ *
+ * Sufit na całe wywołanie, własny klasyfikatora. Limit próby w SDK liczy czas
+ * tylko do nagłówków odpowiedzi. Nie obejmuje odczytu treści po nagłówkach
+ * ani przerwy przed ponowieniem, którą przy odpowiedzi 429 albo 529 wyznacza
+ * dostawca nagłówkiem `retry-after` (SDK czeka tyle, ile każe dostawca).
+ * Sufit przerywa wywołanie razem z tą przerwą i odczytem. Same próby to przy
+ * obecnych wspólnych limitach w najgorszym razie 2 × 20 s i ok. 0,5 s
+ * przerwy, czyli ok. 40,5 s, więc 45 s nie skraca zwykłego ponowienia. Po
+ * zmianie wspólnych limitów ten rachunek trzeba sprawdzić od nowa: test
+ * `tests/unit/klasyfikator-limit-czasu.test.ts` pilnuje obu liczb.
  */
 const CLASSIFIER_DEADLINE_MS = 45_000;
+
+/**
+ * Limity w żądaniu klienta (LIM-05, `interactive`): przeliczenie kategorii od
+ * złotych przy zapisie kosztu (`lib/expenses/review.ts`) woła model w żądaniu
+ * strony albo telefonu, a telefon przerywa żądanie po 15 s (`LIMIT_ZADANIA_MS`
+ * w `mobile/src/lib/api/polaczenie.ts`). Jedna próba 8 s bez ponowienia
+ * (przerwa przed ponowieniem z `retry-after` przekroczyłaby limit telefonu)
+ * i sufit 9 s na odczyt treści. Zostaje zapas na sieć i resztę zapisu, a po
+ * porażce kolumna 13, jak w jobie.
+ */
+const INTERACTIVE_REQUEST_LIMITS = { timeout: 8_000, maxRetries: 0 } as const;
+const INTERACTIVE_DEADLINE_MS = 9_000;
 
 export async function classifyByAI(
   data: ExtractedInvoice,
   /** Zużycie tokenów — do budżetu AI firmy (AUD-107). */
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void,
+  /** `interactive`: wywołanie w żądaniu klienta, krótsze limity (wyżej). */
+  options: { interactive?: boolean } = {},
 ): Promise<CategorizationResult | null> {
+  const requestLimits = options.interactive ? INTERACTIVE_REQUEST_LIMITS : ANTHROPIC_REQUEST_LIMITS;
+  const deadlineMs = options.interactive ? INTERACTIVE_DEADLINE_MS : CLASSIFIER_DEADLINE_MS;
   const deadline = new AbortController();
-  const deadlineTimer = setTimeout(() => deadline.abort(), CLASSIFIER_DEADLINE_MS);
+  const deadlineTimer = setTimeout(() => deadline.abort(), deadlineMs);
   try {
     const response = await getAnthropic().messages.create(
       {
@@ -99,7 +111,7 @@ ZWRACAJ TYLKO JSON.`,
           },
         ],
       },
-      { ...CLASSIFIER_REQUEST_LIMITS, signal: deadline.signal },
+      { ...requestLimits, signal: deadline.signal },
     );
 
     onUsage?.({ inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens });
@@ -134,7 +146,7 @@ ZWRACAJ TYLKO JSON.`,
     // z fetch), więc log mówi wprost, że to sufit.
     console.error(
       deadline.signal.aborted
-        ? `AI categorization failed: deadline ${CLASSIFIER_DEADLINE_MS / 1000} s`
+        ? `AI categorization failed: deadline ${deadlineMs / 1000} s`
         : 'AI categorization failed:',
       e,
     );

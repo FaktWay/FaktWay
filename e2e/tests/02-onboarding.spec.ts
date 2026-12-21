@@ -26,7 +26,9 @@ test.describe('Onboarding — pierwszy organizacyjny flow', () => {
     const onboarding = new OnboardingPage(page);
     await onboarding.goto();
     await onboarding.createTab.click();
-    await onboarding.nipInput.fill('0000000000');
+    // Zła suma kontrolna (reszta 10). „0000000000” ma poprawną sumę, więc
+    // atrapa GUS go „znajdowała” i komunikatu o błędzie nie było.
+    await onboarding.nipInput.fill('1234567891');
     await page.locator('#nip').locator('..').getByRole('button').click();
     await expect(
       page.getByText(/suma kontrolna|nie znaleziono firmy|nieprawidłow/i),

@@ -81,13 +81,18 @@ export function exemptTenantTaxedInvoiceMessage(documentNumber: string, rate: st
   );
 }
 
-/** Kod PostgREST/Postgres „nie ma takiej kolumny” — przed wgraniem 00091. */
-const UNDEFINED_COLUMN = '42703';
+/**
+ * Zdanie dla klienta, gdy odczyt się nie udał. Zaczyna się od „Nie można ”
+ * i nie ma „: ”, więc `customerErrorDetail` pokazuje je bez technicznej reszty.
+ */
+export const VAT_EXEMPTION_READ_FAILED =
+  'Nie można odczytać ustawień VAT firmy. Spróbuj ponownie za chwilę, a jeśli to się powtórzy, napisz na pomoc@faktway.pl';
 
 /**
- * Odczyt odporny na kolejność wdrożenia: gdyby kod trafił na produkcję przed
- * migracją, brak kolumny znaczy „nie zwolniona”, a nie wywrócona strona.
- * Każdy inny błąd — rzuca (błąd to nie „czynny podatnik”).
+ * Status VAT firmy. `null` (czynny podatnik) tylko z odczytanego wiersza firmy.
+ * Błąd bazy i odpowiedź bez wiersza i bez błędu (np. pusta odpowiedź bramki
+ * albo wiersz niewidoczny przez RLS) rzucają zwykły `Error` z kodem: job go
+ * ponawia, a ekran i akcja pokazują zdanie wyżej albo własne.
  */
 export async function readTenantVatExemption(
   client: SupabaseClient,
@@ -98,10 +103,10 @@ export async function readTenantVatExemption(
     .select('vat_exemption_basis')
     .eq('id', tenantId)
     .maybeSingle();
-  if (error) {
-    if (error.code === UNDEFINED_COLUMN) return null;
-    throw new Error(`Nie można odczytać ustawień VAT firmy: ${error.message}`);
+  if (error || !data) {
+    const reason = error ? `${error.code || 'bez kodu'}: ${error.message}` : 'odpowiedź bazy bez wiersza i bez błędu';
+    throw new Error(`${VAT_EXEMPTION_READ_FAILED}: ${reason}`);
   }
-  const raw = (data as { vat_exemption_basis?: unknown } | null)?.vat_exemption_basis;
+  const raw = (data as { vat_exemption_basis?: unknown }).vat_exemption_basis;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }

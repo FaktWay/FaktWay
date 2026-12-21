@@ -3,6 +3,8 @@
  * (Odpowiednik `logger` z kontekstu Inngest w portowanych jobach.)
  */
 
+import { maskTaxIds } from '@/lib/observability/scrub';
+
 export interface JobLogger {
   info(msg: string, extra?: unknown): void;
   warn(msg: string, extra?: unknown): void;
@@ -21,8 +23,9 @@ function maskEmail(email: string): string {
   return at > 0 ? `${email[0]}***${email.slice(at)}` : '***';
 }
 
-// AUD-98: NIP osoby prowadzącej firmę i e-mail to dane osobowe. Maskujemy po
-// nazwie pola — liczby i identyfikatory w innych polach zostają czytelne.
+// AUD-98: NIP osoby prowadzącej firmę i e-mail to dane osobowe. Pola maskujemy
+// po nazwie, a w tekście (komunikat, błąd, inne napisy) zasłaniamy NIP-y,
+// także w numerze KSeF (`maskTaxIds`). Liczby i identyfikatory zostają czytelne.
 const NIP_KEY = /nip$/i;
 const EMAIL_KEY = /^(e-?mail\w*|email\w*|\w*email|to|recipients?)$/i;
 
@@ -32,12 +35,12 @@ function redact(key: string, value: unknown): unknown {
     if (typeof value === 'string') return maskEmail(value);
     if (Array.isArray(value)) return value.map((v) => (typeof v === 'string' ? maskEmail(v) : v));
   }
-  return value;
+  return typeof value === 'string' ? maskTaxIds(value) : value;
 }
 
 function fmt(extra: unknown): string {
   if (extra === undefined) return '';
-  if (extra instanceof Error) return ` :: ${extra.name}: ${extra.message}`;
+  if (extra instanceof Error) return ` :: ${extra.name}: ${maskTaxIds(extra.message)}`;
   try {
     return ` :: ${JSON.stringify(extra, redact)}`;
   } catch {
@@ -47,13 +50,14 @@ function fmt(extra: unknown): string {
 
 export function createJobLogger(scope: string): JobLogger {
   const prefix = () => `[${new Date().toISOString()}] [${scope}]`;
+  const text = (m: string, e: unknown) => `${maskTaxIds(m)}${fmt(e)}`;
   return {
-    info: (m, e) => console.log(`${prefix()} ${m}${fmt(e)}`),
-    warn: (m, e) => console.warn(`${prefix()} WARN ${m}${fmt(e)}`),
-    error: (m, e) => console.error(`${prefix()} ERROR ${m}${fmt(e)}`),
+    info: (m, e) => console.log(`${prefix()} ${text(m, e)}`),
+    warn: (m, e) => console.warn(`${prefix()} WARN ${text(m, e)}`),
+    error: (m, e) => console.error(`${prefix()} ERROR ${text(m, e)}`),
     debug: (m, e) => {
       if (process.env.JOBS_DEBUG === 'true') {
-        console.log(`${prefix()} DEBUG ${m}${fmt(e)}`);
+        console.log(`${prefix()} DEBUG ${text(m, e)}`);
       }
     },
   };
