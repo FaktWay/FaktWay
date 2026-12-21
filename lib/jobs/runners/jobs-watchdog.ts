@@ -15,6 +15,8 @@ import * as Sentry from '@sentry/nextjs';
 import type { JobContext } from '@/lib/jobs/registry';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { floDb } from '@/lib/flo/db-types';
+import { findWaitingJobsByDataField } from '@/lib/jobs/pending-jobs';
+import { onProcessOcrExhausted } from '@/lib/jobs/runners/process-ocr';
 
 /**
  * Próg dla `export_jobs` — generowanie typowego eksportu (JPK_FA, KPiR Excel,
@@ -119,12 +121,22 @@ export async function runJobsWatchdog({ step, logger }: JobContext) {
     const reminderRecovery = await step.run('classify-stuck-reminders', () =>
       classifyPendingReminders(stuckReminders.map((reminder) => reminder.id)));
 
+    // Błąd odczytu pg-boss/bazy nie może zagłuszyć alertów o eksportach i przypomnieniach niżej.
+    let abandonedOcr = 0;
+    try {
+      abandonedOcr = await recoverAbandonedOcrJobs(step, logger);
+    } catch (e) {
+      logger.error('Watchdog: kontrola porzuconych odczytów OCR nie powiodła się', e);
+      Sentry.captureException(e, { tags: { watchdog: 'ocr_jobs', step: 'scan' } });
+    }
+
     if (stuckExports.length === 0 && reminderScan.total === 0) {
       logger.info('Watchdog: brak zawieszonych jobów');
       return {
         ok: true as const,
         stuckExports: 0,
         stuckReminders: 0,
+        abandonedOcr,
       };
     }
 
@@ -184,6 +196,65 @@ export async function runJobsWatchdog({ step, logger }: JobContext) {
       ok: true as const,
       stuckExports: stuckExports.length,
       stuckReminders: reminderScan.total ?? stuckReminders.length,
+      abandonedOcr,
     };
+}
+
+/**
+ * Odczyt OCR bez żyjącego zadania (E15). pg-boss porzuca zadanie, gdy worker
+ * zginie trzy razy z rzędu albo zadanie wygaśnie, i wtedy NIE woła
+ * `onExhausted`: `ocr_jobs` zostaje „pending”/„processing”, a klient nie dostaje
+ * ani danych, ani błędu. Rozstrzyga stan pg-boss, nie sam czas: odczyt, dla
+ * którego zadanie czeka, czeka na ponowienie albo trwa, zostaje nietknięty.
+ * Reszta idzie do `onProcessOcrExhausted` (wydatek zapisany → „completed”,
+ * inaczej „failed” i karta z drogą wyjścia: zdjęcie jest w archiwum).
+ * Idempotentne: drugie wywołanie widzi już „failed”/„completed”.
+ */
+const ABANDONED_OCR_AFTER_MINUTES = 15;
+
+async function recoverAbandonedOcrJobs(step: JobContext['step'], logger: JobContext['logger']): Promise<number> {
+  const supabase = createAdminClient();
+  const candidates = await step.run('find-ocr-candidates', async () => {
+    const cutoff = new Date(Date.now() - ABANDONED_OCR_AFTER_MINUTES * 60 * 1000).toISOString();
+    const { data, error } = await supabase
+      .from('ocr_jobs')
+      .select('id, tenant_id')
+      .in('status', ['pending', 'processing'])
+      .neq('source_file_path', 'pending')
+      .lt('created_at', cutoff)
+      .order('created_at', { ascending: true })
+      .limit(MAX_ALERTS_PER_RUN);
+    if (error) throw new Error(`ocr-abandoned query: ${error.message}`);
+    return (data ?? []).map((row) => ({ id: String(row.id), tenantId: String(row.tenant_id) }));
+  });
+  if (candidates.length === 0) return 0;
+
+  const waiting = await step.run('find-live-ocr-queue-jobs', async () => [
+    ...(await findWaitingJobsByDataField('ocr.process-photo', 'ocrJobId', candidates.map((c) => c.id))),
+  ]);
+  const alive = new Set(waiting);
+  const abandoned = candidates.filter((c) => !alive.has(c.id));
+  if (abandoned.length === 0) return 0;
+
+  let failures = 0;
+  for (const job of abandoned) {
+    try {
+      await onProcessOcrExhausted(
+        new Error('Zadanie odczytu porzucone przez kolejkę (pg-boss: brak żyjącego zadania)'),
+        { ocrJobId: job.id, tenantId: job.tenantId },
+        { logger },
+      );
+    } catch (e) {
+      failures += 1;
+      logger.error('Watchdog: nie udało się zamknąć porzuconego odczytu OCR', e);
+    }
+  }
+  logger.error(`Watchdog: ${abandoned.length} porzuconych odczytów OCR (nieudane: ${failures})`);
+  Sentry.captureMessage('jobs-watchdog: abandoned ocr_jobs', {
+    level: 'error',
+    tags: { watchdog: 'ocr_jobs', count: String(abandoned.length), closeFailures: String(failures) },
+    extra: { thresholdMinutes: ABANDONED_OCR_AFTER_MINUTES, jobs: abandoned.map((j) => ({ id: j.id, tenantId: j.tenantId })) },
+  });
+  return abandoned.length;
 }
 

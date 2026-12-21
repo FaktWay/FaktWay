@@ -285,7 +285,7 @@ export function opisWzrostow(wzrosty) {
   return wzrosty
     .map(({ regula, plik, n, limit }) => {
       const r = REGULY.find((x) => x.id === regula);
-      return `[FILTR] ${plik}: reguła ${regula}, ${n} naruszeń przy dozwolonych ${limit}. ${r?.opis ?? ''} Wyjątek: komentarz „// filtr-wyjatek: ${regula} <powód>” i zgoda:wyjatek-filtra.`;
+      return `[FILTR] ${plik}: reguła ${regula}, ${n} naruszeń przy dozwolonych ${limit}. ${r?.opis ?? ''} Popraw kod: od B2 etapu 0 wyjątków (komentarz filtr-wyjatek) straż nie przepuszcza.`;
     })
     .join('\n');
 }
