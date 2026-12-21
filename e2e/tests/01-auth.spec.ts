@@ -1,6 +1,7 @@
 import { AuthPage } from '../pages/auth-page';
-import { TEST_PASSWORD, uniqueEmail } from '../helpers/test-data';
+import { POWOD_PRODUKCJA_NA_HTTP, PRODUKCJA_NA_HTTP, TEST_PASSWORD, uniqueEmail } from '../helpers/test-data';
 import { cleanupUser } from '../helpers/db-seed';
+import { isLocalDatabase } from '../helpers/konto-dev';
 import { test, expect } from '../fixtures';
 
 test.describe('Auth flow', () => {
@@ -42,6 +43,12 @@ test.describe('Auth flow', () => {
       await auth.gotoRegister();
       await auth.submitRegister(email, TEST_PASSWORD);
 
+      if (isLocalDatabase()) {
+        // Lokalny Supabase nie wymaga potwierdzenia adresu (`enable_confirmations
+        // = false` w supabase/config.toml): konto powstaje i od razu się loguje.
+        await expect(page).toHaveURL(/\/(onboarding|dashboard)/);
+        return;
+      }
       await expect(page).toHaveURL(/\/login\?success=check_email/);
       await expect(page.getByText(/sprawdź swoją skrzynkę/i)).toBeVisible();
     } finally {
@@ -50,6 +57,7 @@ test.describe('Auth flow', () => {
   });
 
   test('forgot-password przyjmuje email i pokazuje confirmation', async ({ page, seededUser }) => {
+    test.skip(PRODUKCJA_NA_HTTP, POWOD_PRODUKCJA_NA_HTTP);
     const auth = new AuthPage(page);
     await auth.gotoForgotPassword();
     await page.locator('#email').fill(seededUser.email);

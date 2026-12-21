@@ -9,16 +9,15 @@
 #
 #   ./scripts/ops/scal-pr.sh 776
 #   ./scripts/ops/scal-pr.sh 776 --czekaj
-#   ./scripts/ops/scal-pr.sh 757 --zgoda zmiana-filtra --po-drugim-czytelniku
 #
 # Co robi (docs/runbooks/scalanie-pr.md):
 #   a. czyta PR: ma być otwarty, nie szkic, baza `main`, głowa z tego repo,
 #      bez konfliktu z `main` i bez etykiety `wstrzymaj`;
 #   b. sprawdza kontrole na SHA głowy: czerwonej, anulowanej albo przeterminowanej
 #      NIE obchodzi (odmowa z jej nazwą), w toku jest w porządku, automat poczeka;
-#   c. `--zgoda X` nadaje etykietę `zgoda:X` PRZED `scal`. Wymaga flagi
-#      `--po-drugim-czytelniku`: potwierdzasz, że drugi czytelnik przeczytał zmianę
-#      i nie ma otwartych uwag. Skrypt tego nie sprawdzi, ale wymusza ten krok;
+#   c. etykiet zgody nie nadaje: od B2 etapu 0 (docs/budowa/etap-0.md) robi to
+#      tylko właściciel na GitHubie, a `--zgoda` i `--po-drugim-czytelniku`
+#      kończą się odmową (kod 2), jak hook scripts/filtr/polecenia.mjs;
 #   d. włącza scalanie z KONTA CZŁOWIEKA (`gh pr merge`: auto-merge, a gdy kontrole
 #      już przeszły, wpis do kolejki) i nadaje etykietę `scal`. Tylko tak PR wchodzi
 #      do kolejki bez ręcznego kroku: scalanie włączone albo wpis zrobiony przez
@@ -50,8 +49,7 @@ die() { printf '✘ %s\n' "$*" >&2; exit 1; }
 uzycie() {
   cat <<'TXT'
 Użycie:
-  ./scripts/ops/scal-pr.sh N [--zgoda zmiana-filtra|wiedza-prawna|wyjatek-filtra ...]
-                             [--po-drugim-czytelniku] [--czekaj]
+  ./scripts/ops/scal-pr.sh N [--czekaj]
 TXT
 }
 
@@ -65,20 +63,13 @@ case "$NUMER" in
   ''|*[!0-9]*) echo "Pierwszy argument to numer PR, jest: „$NUMER”." >&2; uzycie >&2; exit 2 ;;
 esac
 
-ZGODY=""
-PO_DRUGIM=0
 CZEKAJ=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --zgoda)
-      [ "$#" -ge 2 ] || { uzycie >&2; exit 2; }
-      case "$2" in
-        zmiana-filtra|wiedza-prawna|wyjatek-filtra) ZGODY="$ZGODY $2" ;;
-        *) echo "Nieznana zgoda „$2”. Dozwolone: zmiana-filtra, wiedza-prawna, wyjatek-filtra." >&2; exit 2 ;;
-      esac
-      shift 2
+    --zgoda|--po-drugim-czytelniku)
+      echo "Od B2 etapu 0 etykiety zgody nadaje tylko właściciel na GitHubie; skrypt ich nie nadaje. Poproś o nie w raporcie dnia. Nic nie zmieniłem." >&2
+      exit 2
       ;;
-    --po-drugim-czytelniku) PO_DRUGIM=1; shift ;;
     --czekaj) CZEKAJ=1; shift ;;
     -h|--help) uzycie; exit 0 ;;
     *) echo "Nieznana opcja „$1”." >&2; uzycie >&2; exit 2 ;;
@@ -86,10 +77,6 @@ while [ "$#" -gt 0 ]; do
 done
 
 command -v gh >/dev/null || die "Brak gh (GitHub CLI)."
-
-if [ -n "$ZGODY" ] && [ "$PO_DRUGIM" != 1 ]; then
-  die "Etykiety zgody nadaje się po drugim czytelniku (osobny agent z listą docs/filtr/LISTA-KONTROLNA.md), który nie zostawił otwartych uwag. Potwierdź to flagą --po-drugim-czytelniku. Nic nie zmieniłem."
-fi
 
 ODSTEP=${SCAL_ODSTEP:-30}
 LIMIT_MIN=${SCAL_LIMIT_MIN:-45}
@@ -151,13 +138,9 @@ say "✔ PR #$NUMER: otwarty, nie szkic, baza main, głowa ${sha:0:7}"
 
 # ─── b. kontrole ─────────────────────────────────────────────────
 red=$(czerwone "$sha") || die "Nie mogę odczytać kontroli PR #$NUMER."
-if [ -n "$ZGODY" ]; then
-  # Straż jest czerwona właśnie z braku etykiet, które za chwilę nadamy.
-  red=$(printf '%s\n' "$red" | grep -v '^Filtr: straż ' || true)
-fi
 if [ -n "$red" ]; then
   printf '%s\n' "$red" | sed 's/^/   czerwona kontrola: /' >&2
-  die "Czerwonej kontroli się nie obchodzi: napraw ją na swojej gałęzi (a brak etykiet zgody dla „Filtr: straż” uzupełnij flagą --zgoda … --po-drugim-czytelniku). Nic nie zmieniłem."
+  die "Czerwonej kontroli się nie obchodzi: napraw ją na swojej gałęzi (brak etykiet zgody dla „Filtr: straż” albo „Agent guard”: poproś właściciela w raporcie dnia). Nic nie zmieniłem."
 fi
 say "✔ kontrole: żadna nie jest czerwona (te w toku automat poczeka)"
 
@@ -168,22 +151,6 @@ wyrzucen_przed=$(printf '%s\n' "$kolejka" | grep -c '^removed_from_merge_queue$'
 w_drodze=0
 if [ "$automerge" = true ] || [ "$(printf '%s\n' "$kolejka" | tail -n 1)" = added_to_merge_queue ]; then
   w_drodze=1
-fi
-
-# ─── c. etykiety zgody (przed scal) ──────────────────────────────
-for z in $ZGODY; do
-  dodaj_etykiete "zgoda:$z" || die "Nie nadałem etykiety zgoda:$z (brak uprawnień? konto musi być na liście filtr/zgody.json)."
-  say "✔ etykieta zgoda:$z nadana"
-done
-if [ -n "$ZGODY" ]; then
-  # Straż liczy się od nowa po zdarzeniu labeled: czekamy, aż nie będzie czerwona.
-  zwlokaPrzedScal=${SCAL_ODSTEP_STRAZ:-10}
-  for proba in 1 2 3 4 5 6 7 8 9; do
-    sleep "$zwlokaPrzedScal"
-    straz=$(czerwone "$sha" | grep '^Filtr: straż ' || true)
-    [ -n "$straz" ] || break
-    [ "$proba" != 9 ] || die "„Filtr: straż” jest nadal czerwona po nadaniu etykiet (${straz}). Sprawdź jej raport w zakładce Checks PR #$NUMER. Etykiety zgody zostały, etykiety scal nie nadałem."
-  done
 fi
 
 # ─── d. scalanie z konta człowieka i etykieta scal ───────────────
