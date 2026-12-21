@@ -193,6 +193,21 @@ describe('wybierzZadanie: plan i stan PR (U13)', () => {
     expect(w.nastepne?.zadanie.id).toBe('Z-003');
   });
 
+  it('PR z forka z gałęzią budowa/<id>-* nie blokuje zadania ani nie trafia do naprawy (Recenzja AI 2 na #1155)', () => {
+    const zForka = { ...otwarty(9, 'budowa/Z-001-obcy', [kontrola('T', 'FAILURE')]), isCrossRepository: true };
+    const zielonyZForka = { ...otwarty(10, 'budowa/Z-002-obcy'), isCrossRepository: true };
+    const w = wybierzZadanie(dane, stanZadanZPR({ otwarte: [zForka, zielonyZForka], scalone: [{ number: 11, headRefName: 'budowa/Z-001-x', isCrossRepository: true }] }));
+    expect(w.doNaprawy).toEqual([]);
+    expect(w.czekajace).toEqual([]);
+    expect(w.nastepne?.zadanie.id).toBe('Z-001');
+  });
+
+  it('scalenia z historii main (poza oknem gh): zadanie nie wraca', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ scaloneZGita: ['Merge pull request #12 from FaktWay/budowa/Z-001-stare', 'Merge pull request #13 from FaktWay/planista/x', 'zwykły commit budowa/Z-002-x'] }));
+    expect(w.czekajace).toEqual([expect.objectContaining({ numer: 12, scalony: true })]);
+    expect(w.nastepne?.zadanie.id).toBe('Z-002');
+  });
+
   it('wszystkie wolne zadania mają PR: brak następnego', () => {
     const d = plan(z('Z-001'), z('Z-002', 'do-zrobienia', ['Z-001']));
     expect(wybierzZadanie(d, stanZadanZPR({ otwarte: [otwarty(5, 'budowa/Z-001-a')] })).nastepne).toBeNull();

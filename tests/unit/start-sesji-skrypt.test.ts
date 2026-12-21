@@ -392,6 +392,17 @@ describe('start-sesji.sh: zadanie z otwartym PR nie jest brane drugi raz (U13)',
     expect(r.out).toContain('git switch budowa/Z-001-zaslepki-uslug');
   });
 
+  it('scalenie zadania w historii origin/main liczy się, choć gh go nie zwrócił', () => {
+    zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
+    git(inny, 'commit', '-q', '--allow-empty', '-m', 'Merge pull request #900 from FaktWay/budowa/Z-001-dawno');
+    git(inny, 'push', '-q', 'origin', 'HEAD:main');
+    sklonujSesje();
+    const r = uruchom();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('Z-002: Koszt');
+    expect(r.out).toMatch(/Z-001 \(#900, scalony/);
+  });
+
   it('gh nie działa: kod 2 (bez listy PR nie wiadomo, czy zadanie nie jest już w toku)', () => {
     zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
     sklonujSesje();

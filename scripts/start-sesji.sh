@@ -139,12 +139,14 @@ pokaz_zadanie() {
   tresc="$(g cat-file -p "$commit:$PLIK_PLANU" 2>&1)" || blad "nie da się odczytać $PLIK_PLANU: $(skrot "$tresc")"
   TYMCZASOWY="$(mktemp -d)" || blad "nie da się utworzyć katalogu tymczasowego."
   tymczasowy="$TYMCZASOWY"
-  # Sprzątanie także po `blad` (exit); zmienna globalna, więc ścieżka bez cytowania w pułapce.
+  # Sprzątanie także po `blad` (exit). Jedyna pułapka EXIT w skrypcie; zmienna
+  # globalna w apostrofach, więc znaki ścieżki nie łamią polecenia pułapki.
   trap 'rm -rf "$TYMCZASOWY"' EXIT
-  zbierz_stan_pr "$tymczasowy"
+  zbierz_stan_pr "$tymczasowy" "$commit"
   # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
   if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
       --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
+      --scalone-git "$tymczasowy/scalone-git.txt" \
       2>"$tymczasowy/bledy")"; then
     powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
     blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
@@ -187,7 +189,7 @@ $powod"
 # bez tego zadanie z otwartym PR wyszłoby jako następne drugi raz. Fail-closed:
 # bez listy PR nie wiadomo, czy zadanie nie jest już w toku.
 zbierz_stan_pr() {
-  local katalog="$1" gh_bin wynik
+  local katalog="$1" commit="$2" gh_bin wynik
   gh_bin="${START_SESJI_GH:-gh}"
   if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
       g ls-remote --heads "$ZDALNE" 'refs/heads/budowa/*' 2>&1)"; then
@@ -196,12 +198,16 @@ zbierz_stan_pr() {
   printf '%s\n' "$wynik" | sed -n 's#^[0-9a-f]*[[:space:]]*refs/heads/##p' >"$katalog/galezie.txt"
   command -v "$gh_bin" >/dev/null 2>&1 || blad "brak gh: bez listy PR nie wiadomo, które zadanie ma już PR. Zainstaluj i zaloguj gh (gh auth login)."
   # gh w katalogu tej kopii: repo z jej origin, nie z katalogu, z którego ktoś uruchomił skrypt.
-  if ! (cd "$KATALOG" && "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isDraft,mergeable,statusCheckRollup \
+  # Scalenia z historii main: pełne, bez okna gh (tematy „Merge pull request #N from …/budowa/…”).
+  wynik="$(g log --format=%s "$commit" 2>&1)" || blad "nie da się odczytać historii $ZDALNE/$GALAZ: $(skrot "$wynik")"
+  printf '%s\n' "$wynik" | grep '^Merge pull request #[0-9]* from [^/ ]*/budowa/' >"$katalog/scalone-git.txt" || true
+  # isCrossRepository: PR z forka z gałęzią budowa/* nie blokuje zadania i nie trafia do naprawy.
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isCrossRepository,mergeable,statusCheckRollup \
       >"$katalog/otwarte.json" 2>"$katalog/gh-bledy"); then
     blad "nie da się pobrać otwartych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
   fi
   # Scalone: lekkie pola, szerokie okno (scalony PR, którego planista długo nie oznaczył).
-  if ! (cd "$KATALOG" && "$gh_bin" pr list --state merged --limit 1000 --json number,headRefName \
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state merged --limit 1000 --json number,headRefName,isCrossRepository \
       >"$katalog/scalone.json" 2>"$katalog/gh-bledy"); then
     blad "nie da się pobrać scalonych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
   fi

@@ -5,13 +5,14 @@
 // `scripts/start-sesji.sh`. Bez zależności spoza Node.
 //
 //   node scripts/ci/zadania.mjs [plik]          # walidacja (bez pliku: stdin)
-//   node scripts/ci/zadania.mjs --nastepne [--otwarte f] [--scalone f] [--galezie f] [plik]
+//   node scripts/ci/zadania.mjs --nastepne [--otwarte f] [--scalone f] [--galezie f] [--scalone-git f] [plik]
 //
 // `--nastepne` wypisuje w pierwszej linii `zadanie Z-NNN`, `pusty` (lista
 // pusta) albo `brak` (nic do wzięcia), w drugiej `galaz <nazwa>` albo
 // `galaz -` (wypchnięta gałąź zadania do kontynuacji), dalej tekst dla
 // człowieka. `--otwarte` i `--scalone` to wynik `gh pr list --json`, a
-// `--galezie` to nazwy gałęzi z origin, po jednej w linii (U13: zadanie
+// `--galezie` to nazwy gałęzi z origin, po jednej w linii, a `--scalone-git`
+// tematy commitów z origin/main (scalenia spoza okna gh) (U13: zadanie
 // z PR nie jest brane drugi raz, czerwony PR jest pierwszy do naprawy).
 // Kod wyjścia: 0 plan poprawny, 1 plan niepoprawny (powody na stderr).
 import { readFileSync } from 'node:fs';
@@ -122,24 +123,36 @@ export function czerwoneKontrole(rollup) {
  * Stan zadań z danych GitHuba: `otwarte` i `scalone` to wynik `gh pr list --json`,
  * `galezie` to nazwy gałęzi z origin. Wynik: Map id → { otwarte: [...], scalone: [numery], galezie: [...] }.
  * Liczą się tylko gałęzie `budowa/<id>-*`.
- * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[] }} [dane]
+ * `scaloneZGita` to tematy commitów z `origin/main` (scalenia spoza okna gh).
+ * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[], scaloneZGita?: string[] }} [dane]
  */
-export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [] } = {}) {
+/** Temat commitu scalenia z GitHuba: „Merge pull request #N from właściciel/gałąź”. */
+const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
+
+export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scaloneZGita = [] } = {}) {
   const stan = new Map();
   const wpis = (id) => {
     if (!stan.has(id)) stan.set(id, { otwarte: [], scalone: [], galezie: [] });
     return stan.get(id);
   };
+  // PR z forka może mieć gałąź o tej samej nazwie: nie blokuje zadania i nie trafia
+  // do naprawy (budowniczy nie pracuje na cudzym kodzie).
   for (const pr of otwarte) {
     const id = idZGalezi(pr?.headRefName);
-    if (!id || !Number.isInteger(pr.number)) continue;
+    if (!id || !Number.isInteger(pr.number) || pr.isCrossRepository === true) continue;
     const powody = czerwoneKontrole(pr.statusCheckRollup);
     if (pr.mergeable === 'CONFLICTING') powody.push('konflikt z main');
     wpis(id).otwarte.push({ numer: pr.number, powody });
   }
   for (const pr of scalone) {
     const id = idZGalezi(pr?.headRefName);
-    if (id && Number.isInteger(pr.number)) wpis(id).scalone.push(pr.number);
+    if (id && Number.isInteger(pr.number) && pr.isCrossRepository !== true) wpis(id).scalone.push(pr.number);
+  }
+  // Historia main: scalenia sprzed okna `gh pr list` (fail-closed także dla starych PR).
+  for (const temat of scaloneZGita) {
+    const m = SCALENIE.exec(typeof temat === 'string' ? temat : '');
+    const id = m ? idZGalezi(m[2]) : null;
+    if (id && !wpis(id).scalone.includes(Number(m[1]))) wpis(id).scalone.push(Number(m[1]));
   }
   for (const g of galezie) {
     const id = idZGalezi(g);
@@ -192,11 +205,11 @@ const NAJWIECEJ_POZYCJI = 5;
 
 /** Argumenty: `--nastepne`, `--otwarte plik`, `--scalone plik`, `--galezie plik`, opcjonalny plik planu. */
 function czytajArgumenty(argv) {
-  const opcje = { nastepne: false, otwarte: null, scalone: null, galezie: null, plik: null };
+  const opcje = { nastepne: false, otwarte: null, scalone: null, galezie: null, 'scalone-git': null, plik: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--nastepne') opcje.nastepne = true;
-    else if (a === '--otwarte' || a === '--scalone' || a === '--galezie') opcje[a.slice(2)] = argv[++i] ?? '';
+    else if (['--otwarte', '--scalone', '--galezie', '--scalone-git'].includes(a)) opcje[a.slice(2)] = argv[++i] ?? '';
     else opcje.plik = a;
   }
   return opcje;
@@ -210,8 +223,13 @@ function czytajStanPR(opcje) {
     if (!Array.isArray(dane)) throw new Error(`${co}: oczekiwana lista PR z gh`);
     return dane;
   };
-  const galezie = opcje.galezie === null ? [] : readFileSync(opcje.galezie, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-  return stanZadanZPR({ otwarte: lista('otwarte', 'otwarte PR'), scalone: lista('scalone', 'scalone PR'), galezie });
+  const linie = (plik) => (opcje[plik] === null ? [] : readFileSync(opcje[plik], 'utf8').split('\n').map((l) => l.trim()).filter(Boolean));
+  return stanZadanZPR({
+    otwarte: lista('otwarte', 'otwarte PR'),
+    scalone: lista('scalone', 'scalone PR'),
+    galezie: linie('galezie'),
+    scaloneZGita: linie('scalone-git'),
+  });
 }
 
 function main(argv) {
