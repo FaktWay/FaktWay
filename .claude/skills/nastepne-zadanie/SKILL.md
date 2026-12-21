@@ -19,7 +19,12 @@ Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protok
 5. Najpierw czerwony test na prawdziwej ścieżce (mocki tylko HTTP i baza; wyzwalacze, RPC i uprawnienia w `tests/rls-*.test.ts`). Uruchom i zobacz czerwony, dopiero potem kod. Każde kryterium zadania ma test albo w postępie piszesz, dlaczego się nie da.
 6. Załóż albo uzupełnij `docs/budowa/postep/<id>.md` (format w `docs/budowa/postep/README.md`): co zrobione, co zostało, co było czerwone przed zmianą.
 7. Przed PR: `pnpm typecheck`, `eslint` na zmienionych plikach, `pnpm vitest run`, przy zmianach w `app/` także `pnpm build`; przy plikach R1 i R2 z mapy ryzyka `/filtr`. Potem drugi czytelnik (`/code-review`).
-8. PR według `.github/pull_request_template.md`. Tytuł i opis podają id zadania, a opis cytuje jego `kryteria` i przy każdym mówi, czym jest spełnione (test, plik:linia).
+8. Tuż przed otwarciem PR drugi raz sprawdzasz `STOP`, bo noc mogła go zapisać w trakcie Twojej pracy: `git fetch origin main && git cat-file -e origin/main:STOP`.
+   - Nieudany `git fetch`: stop. Bez świeżego `main` nie wiadomo, czy `STOP` leży.
+   - `git cat-file` kończy się kodem 0, czyli `STOP` leży na `main`: PR nie otwierasz. Gałąź zostaje wypchnięta. W postępie i w raporcie piszesz „czeka na usunięcie STOP” z powodem z pierwszej linii pliku (`git show origin/main:STOP | head -n 1`) i stop. Automat scalania i tak nie wpisuje wtedy PR spoza `naprawa/*` i `stop/*` (`docs/runbooks/stop-srodowiska-prob.md`).
+   - Kod inny niż 0 po udanym `git fetch`: `STOP` nie ma, otwierasz PR.
+
+   PR według `.github/pull_request_template.md`. Tytuł i opis podają id zadania, a opis cytuje jego `kryteria` i przy każdym mówi, czym jest spełnione (test, plik:linia).
 9. Etykiet nie nadajesz żadnych i PR nie scalasz. Gdy wszystkie kontrole są zielone, automat scalania (`scripts/ci/automat-scalania.mjs`) sam nadaje `scal` i wpisuje PR do kolejki. Etykiety `zgoda:*` nadaje tylko właściciel. PR, który ich wymaga, czeka na właściciela, a raport to mówi. W opisie PR wypisz, których zgód potrzebuje i dlaczego. PR wyrzucony z kolejki (konflikt albo czerwony test w grupie) naprawiasz na tej samej gałęzi. Nowy push zdejmuje `scal` (`decyduj` w `scripts/ci/scalanie-etykieta.mjs`), a automat wpisze PR jeszcze raz po zielonych kontrolach.
 10. Nie zmieniasz:
     - `docs/budowa/zadania.json`: zmienia go tylko planista (gałąź `planista/*`). Gdy zadanie jest źle opisane, napisz to w postępie i w opisie PR.
