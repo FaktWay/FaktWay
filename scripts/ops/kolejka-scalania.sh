@@ -9,7 +9,7 @@
 #
 #   ./scripts/ops/kolejka-scalania.sh            # pokazuje, co zmieni, i pyta
 #   ./scripts/ops/kolejka-scalania.sh --tak      # bez pytania
-#   ./scripts/ops/kolejka-scalania.sh --sprawdz  # tylko stan, bez zmian
+#   ./scripts/ops/kolejka-scalania.sh --sprawdz  # tylko stan, bez zmian (ostrzega, gdy brak Recenzji AI)
 #
 # Zmienia ruleset „main - ochrona podstawowa”:
 # - dodaje regułę kolejki (merge, do 3 grup budowanych naraz, czekanie na CI do
@@ -52,8 +52,23 @@ pokaz() {
   ' <<<"$1"
 }
 
+# U6: Recenzje AI są wymagane zawsze (automat scalania: ZAWSZE_WYMAGANE w
+# scripts/ci/automat-scalania.mjs). Gdy znikną z rulesetu, kolejka scali PR
+# bez recenzji, jeśli wpisze go ktoś inny niż automat (scal-pr.sh, panel).
+RECENZJE=("Recenzja AI 1" "Recenzja AI 2")
+ostrzez_recenzje() {
+  local konteksty k
+  konteksty=$(jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' <<<"$1")
+  for k in "${RECENZJE[@]}"; do
+    if ! printf '%s\n' "$konteksty" | grep -qxF "$k"; then
+      echo "UWAGA: ruleset nie wymaga kontroli „$k”. Kolejka scali PR bez tej recenzji, jeśli wpisze go ktoś inny niż automat scalania. Dopisz ją w panelu (Settings → Rules → $NAZWA) albo wróć do kopii rulesetu." >&2
+    fi
+  done
+}
+
 echo "── Ruleset $id ($NAZWA), teraz:"
 pokaz "$obecny"
+ostrzez_recenzje "$obecny"
 if [ "$TRYB" = sprawdz ]; then
   # Sekret z kontem człowieka: bez niego workflow „Scalanie na etykietę” niczego
   # nie włącza (token Actions nie uruchamia kontroli grupy kolejki).
@@ -103,6 +118,7 @@ nowy=$(jq --argjson nowe "$NOWE_KONTROLE" --argjson app "$ACTIONS_APP" '
 
 echo "── Po zmianie:"
 pokaz "$nowy"
+ostrzez_recenzje "$nowy"
 
 if [ "$TRYB" = pytaj ]; then
   read -r -p "Zapisać tę ochronę main? [t/N] " odp
@@ -115,7 +131,9 @@ echo "── Kopia stanu sprzed zmiany: $kopia"
 
 gh api -X PUT "repos/$REPO/rulesets/$id" --input - <<<"$nowy" >/dev/null
 echo "── Zapisane. Stan z GitHuba:"
-pokaz "$(gh api "repos/$REPO/rulesets/$id")"
+zapisany=$(gh api "repos/$REPO/rulesets/$id")
+pokaz "$zapisany"
+ostrzez_recenzje "$zapisany"
 
 # Etykiety scalania na etykietę (workflow „Scalanie na etykietę”): `scal` włącza
 # automatyczne scalanie, `wstrzymaj` je wstrzymuje. Zakładane po zapisie ochrony.
