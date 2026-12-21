@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
@@ -82,5 +85,49 @@ describe('import JPK_FA: NIP nabywcy, kwoty, encje i wariant z atrybutu', () => 
     expect(f.buyer.nip).toBe('0123456789');
     expect(f.buyer.name).toBe(ODKODOWANA);
     expect(f.totals).toMatchObject({ grossTotal: 1230 });
+  });
+});
+
+/**
+ * `fast-xml-parser` 5.12.1 wciąga też `fast-xml-builder` 1.3.2 i `@nodable/entities` 3.1.0
+ * (escapowanie przy budowaniu XML). Dokumenty dla urzędu (FA(3), korekty, zaliczki,
+ * JPK) buduje `xmlbuilder2`, a nie builder z `fast-xml-parser`, więc ta aktualizacja
+ * nie zmienia ich bajtów. Test pilnuje, żeby tak zostało: z `fast-xml-parser` kod
+ * bierze tylko `XMLParser`, a generatory dokumentów importują `xmlbuilder2`.
+ */
+describe('XML dokumentów nie powstaje przez fast-xml-parser', () => {
+  const pliki = (katalog: string): string[] =>
+    readdirSync(katalog).flatMap((nazwa) => {
+      const sciezka = join(katalog, nazwa);
+      if (statSync(sciezka).isDirectory()) return pliki(sciezka);
+      return /\.(ts|tsx|mjs|js)$/.test(nazwa) ? [sciezka] : [];
+    });
+  const kod = ['lib', 'app', 'components', 'scripts'].flatMap(pliki);
+
+  it('z fast-xml-parser kod importuje tylko XMLParser', () => {
+    const importy = kod.flatMap((plik) =>
+      [...readFileSync(plik, 'utf8').matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]fast-xml-parser['"]/g)].map((m) => ({
+        plik,
+        nazwy: m[1]!.split(',').map((n) => n.trim()).filter(Boolean),
+      })),
+    );
+    expect(importy.length).toBeGreaterThan(0);
+    expect(importy.filter((i) => i.nazwy.some((n) => n !== 'XMLParser'))).toEqual([]);
+    const inne = kod.filter((plik) => /from\s+['"]fast-xml-(?:builder|parser\/)|require\(['"]fast-xml-|@nodable\/entities/.test(readFileSync(plik, 'utf8')));
+    expect(inne).toEqual([]);
+  });
+
+  it.each([
+    'lib/xml/fa3-generator.ts',
+    'lib/ksef/fa3-correction-generator.ts',
+    'lib/ksef/fa3-advance-generator.ts',
+    'lib/exports/jpk-fa-generator.ts',
+    'lib/exports/jpk-v7m-generator.ts',
+    'lib/ksiegowosc/jpk-pkpir.ts',
+    'lib/ksiegowosc/jpk-ewp.ts',
+  ])('%s buduje XML przez xmlbuilder2', (plik) => {
+    const tresc = readFileSync(plik, 'utf8');
+    expect(tresc).toMatch(/from ['"]xmlbuilder2['"]/);
+    expect(tresc).not.toMatch(/fast-xml-parser/);
   });
 });
