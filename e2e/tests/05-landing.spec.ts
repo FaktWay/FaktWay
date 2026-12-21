@@ -6,7 +6,8 @@ test.describe('Strona główna i strony marketingowe', () => {
   // sekcji („Problem/Solution”, kalkulator), których nie było już na stronie Zova.
   test('hero: zdanie oferty i główne CTA', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { level: 1, name: /faktury z\s+ksef, koszty i\s+należności/i })).toBeVisible();
+    // Hasło strony głównej: `HASLO` w `lib/marketing/oferta.ts` (hero w `app/(home)`).
+    await expect(page.getByRole('heading', { level: 1, name: /faktury w\s+ksef\s+z\s+głowy/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /wypróbuj za darmo/i }).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: /od faktury do księgowej/i })).toBeVisible();
   });

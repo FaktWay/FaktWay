@@ -1,42 +1,50 @@
 import type { BrowserContext, Page } from '@playwright/test';
+import { createServerClient } from '@supabase/ssr';
 
 import { generateSessionTokens } from './db-seed';
 
-const SUPABASE_PROJECT_REF = process.env.NEXT_PUBLIC_SUPABASE_URL?.match(
-  /https?:\/\/([^.]+)\./,
-)?.[1];
+type SsrCookie = { name: string; value: string };
 
 /**
- * Wstrzykuje sesję Supabase do `localStorage` przeglądarki Playwrighta — bez
- * tego musielibyśmy klikać UI logowania w każdym teście. Klucz w localStorage
- * to `sb-<project_ref>-auth-token`, format zgodny z @supabase/ssr.
+ * Wstrzykuje sesję Supabase do ciasteczek przeglądarki Playwrighta, bez
+ * klikania UI logowania w każdym teście. Proxy i strony czytają sesję
+ * z ciasteczek `@supabase/ssr` (`sb-<ref>-auth-token`, kodowanie `base64-`,
+ * dzielone na części `.0`, `.1`), więc ciasteczka składa ta sama biblioteka:
+ * `setSession` na kliencie serwerowym z adapterem, który je zbiera. Dawna
+ * wersja kładła sesję do `localStorage`, którego serwer nie widzi (C1).
  *
  * Wywołaj PRZED `page.goto()`. Po tym `goto('/dashboard')` od razu działa.
  */
 export async function injectSupabaseSession(
   context: BrowserContext,
   userId: string,
+  baseURL: string | undefined,
 ): Promise<void> {
-  if (!SUPABASE_PROJECT_REF) {
-    throw new Error('E2E auth: NEXT_PUBLIC_SUPABASE_URL not parseable');
-  }
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) throw new Error('E2E auth: brak NEXT_PUBLIC_SUPABASE_URL albo NEXT_PUBLIC_SUPABASE_ANON_KEY');
+  if (!baseURL) throw new Error('E2E auth: brak baseURL dla ciasteczek sesji');
 
   const { accessToken, refreshToken } = await generateSessionTokens(userId);
 
-  const storageKey = `sb-${SUPABASE_PROJECT_REF}-auth-token`;
-  const payload = JSON.stringify({
-    access_token: accessToken,
-    refresh_token: refreshToken,
-    token_type: 'bearer',
-    expires_in: 3600,
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
-  });
-
-  await context.addInitScript(
-    ({ key, value }) => {
-      window.localStorage.setItem(key, value);
+  const jar = new Map<string, string>();
+  const supabase = createServerClient(url, anonKey, {
+    cookies: {
+      getAll: (): SsrCookie[] => [...jar].map(([name, value]) => ({ name, value })),
+      setAll: (cookies) => {
+        for (const { name, value } of cookies) {
+          if (value) jar.set(name, value);
+          else jar.delete(name);
+        }
+      },
     },
-    { key: storageKey, value: payload },
+  });
+  const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+  if (error) throw new Error(`E2E auth: setSession: ${error.message}`);
+  if (jar.size === 0) throw new Error('E2E auth: @supabase/ssr nie zapisał ciasteczek sesji');
+
+  await context.addCookies(
+    [...jar].map(([name, value]) => ({ name, value, url: baseURL, sameSite: 'Lax' as const })),
   );
 }
 
