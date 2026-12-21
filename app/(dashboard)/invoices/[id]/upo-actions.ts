@@ -38,6 +38,15 @@ function invoiceReadFailed(error: { code?: string }): Refusal {
   return { success: false, error: 'Nie udało się odczytać faktury. Spróbuj ponownie za chwilę.' };
 }
 
+/**
+ * Błąd bazy przy odczycie UPO to nie „UPO jeszcze nie zostało pobrane” (UPO-03):
+ * plik może leżeć w magazynie, a klient czekałby na coś, co już jest.
+ */
+function upoReadFailed(error: { code?: string }): Refusal {
+  console.warn('[upo] Odczyt UPO nie powiódł się', { code: error.code ?? null });
+  return { success: false, error: 'Nie udało się odczytać UPO. Spróbuj ponownie za chwilę.' };
+}
+
 function upoPdfFilename(
   internalNumber: string | null | undefined,
   invoiceId: string,
@@ -101,7 +110,8 @@ export async function getUpoPdfAction(
     .eq('invoice_id', invoiceId)
     .maybeSingle();
 
-  if (upoError || !upo || upo.status !== 'downloaded' ||
+  if (upoError) return upoReadFailed(upoError);
+  if (!upo || upo.status !== 'downloaded' ||
       upo.tenant_id !== invoice.tenant_id ||
       upo.ksef_number !== invoice.ksef_number ||
       upo.ksef_environment !== environment) {
@@ -161,7 +171,8 @@ export async function getUpoXmlAction(
     .eq('invoice_id', invoiceId)
     .maybeSingle();
 
-  if (upoError || !upo || upo.status !== 'downloaded' ||
+  if (upoError) return upoReadFailed(upoError);
+  if (!upo || upo.status !== 'downloaded' ||
       upo.tenant_id !== invoice.tenant_id ||
       upo.ksef_number !== invoice.ksef_number ||
       upo.ksef_environment !== environment) {
