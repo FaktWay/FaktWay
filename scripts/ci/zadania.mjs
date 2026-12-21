@@ -108,7 +108,10 @@ export function czerwoneKontrole(rollup) {
     const nazwa = k?.name ?? k?.context;
     if (typeof nazwa !== 'string' || !nazwa) continue;
     const klucz = `${k.workflowName ?? ''}\u0000${nazwa}`;
-    const czas = String(k.startedAt ?? k.completedAt ?? '');
+    // Przebieg w kolejce albo w toku (gh podaje mu startedAt 0001-01-01) jest najnowszy:
+    // ponowienie po porażce nie zostawia PR czerwonego, zanim wystartuje.
+    const trwa = k.__typename === 'CheckRun' && k.status && k.status !== 'COMPLETED';
+    const czas = trwa ? '9999' : String(k.startedAt ?? k.completedAt ?? '');
     const poprzedni = ostatnie.get(klucz);
     if (!poprzedni || czas >= poprzedni.czas) ostatnie.set(klucz, { czas, nazwa, wynik: String(k.conclusion || k.state || '') });
   }

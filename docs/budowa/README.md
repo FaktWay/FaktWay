@@ -45,7 +45,9 @@ Skrypt pobiera świeży `origin/main` i:
    i czy na origin jest już gałąź zadania bez PR (wtedy na niej kontynuujesz).
    PR zadania z czerwoną kontrolą albo konfliktem z `main` pokazuje osobno,
    przed następnym zadaniem, jako pierwszy do naprawy. Listę PR bierze z `gh`;
-   bez działającego `gh` kończy kodem 2.
+   bez działającego `gh` kończy kodem 2. Scalony PR blokuje zadanie, dopóki
+   planista nie zmieni statusu: gdy po scaleniu zostaje jeszcze praca (np. drugi PR
+   po częściowym), planista dopisuje ją jako nowe zadanie.
 3. Brak planu albo pusta lista: „Brak zadań w planie: poproś planistę”, kod 0.
    Plan niepoprawny: kod 2 z powodem; poprawia go planista.
 

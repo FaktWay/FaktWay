@@ -137,9 +137,10 @@ pokaz_zadanie() {
   command -v node >/dev/null 2>&1 || blad "brak node: bez niego nie da się sprawdzić planu $PLIK_PLANU."
   [ -f "$KATALOG/scripts/ci/zadania.mjs" ] || blad "w tej kopii nie ma scripts/ci/zadania.mjs; zacznij od świeżego $ZDALNE/$GALAZ."
   tresc="$(g cat-file -p "$commit:$PLIK_PLANU" 2>&1)" || blad "nie da się odczytać $PLIK_PLANU: $(skrot "$tresc")"
-  tymczasowy="$(mktemp -d)" || blad "nie da się utworzyć katalogu tymczasowego."
-  # shellcheck disable=SC2064 # ścieżka znana teraz; sprzątanie także po `blad` (exit)
-  trap "rm -rf '$tymczasowy'" EXIT
+  TYMCZASOWY="$(mktemp -d)" || blad "nie da się utworzyć katalogu tymczasowego."
+  tymczasowy="$TYMCZASOWY"
+  # Sprzątanie także po `blad` (exit); zmienna globalna, więc ścieżka bez cytowania w pułapce.
+  trap 'rm -rf "$TYMCZASOWY"' EXIT
   zbierz_stan_pr "$tymczasowy"
   # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
   if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
@@ -194,12 +195,14 @@ zbierz_stan_pr() {
   fi
   printf '%s\n' "$wynik" | sed -n 's#^[0-9a-f]*[[:space:]]*refs/heads/##p' >"$katalog/galezie.txt"
   command -v "$gh_bin" >/dev/null 2>&1 || blad "brak gh: bez listy PR nie wiadomo, które zadanie ma już PR. Zainstaluj i zaloguj gh (gh auth login)."
-  if ! "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isDraft,mergeable,statusCheckRollup \
-      >"$katalog/otwarte.json" 2>"$katalog/gh-bledy"; then
+  # gh w katalogu tej kopii: repo z jej origin, nie z katalogu, z którego ktoś uruchomił skrypt.
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isDraft,mergeable,statusCheckRollup \
+      >"$katalog/otwarte.json" 2>"$katalog/gh-bledy"); then
     blad "nie da się pobrać otwartych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
   fi
-  if ! "$gh_bin" pr list --state merged --limit 300 --json number,headRefName \
-      >"$katalog/scalone.json" 2>"$katalog/gh-bledy"; then
+  # Scalone: lekkie pola, szerokie okno (scalony PR, którego planista długo nie oznaczył).
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state merged --limit 1000 --json number,headRefName \
+      >"$katalog/scalone.json" 2>"$katalog/gh-bledy"); then
     blad "nie da się pobrać scalonych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
   fi
 }

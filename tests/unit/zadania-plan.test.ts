@@ -120,6 +120,11 @@ describe('czerwoneKontrole: ostatni przebieg każdej kontroli', () => {
     expect(czerwoneKontrole(zepsuta)).toEqual(['Testy']);
   });
 
+  it('ponowienie w kolejce (startedAt 0001-01-01) nie zostawia starej porażki', () => {
+    const wKolejce = { ...kontrola('Recenzja AI 2', '', '0001-01-01T00:00:00Z'), status: 'QUEUED' };
+    expect(czerwoneKontrole([kontrola('Recenzja AI 2', 'FAILURE', '2026-12-20T23:00:00Z'), wKolejce])).toEqual([]);
+  });
+
   it('w toku, pominięta i neutralna nie są czerwone; status zewnętrzny z ERROR jest', () => {
     expect(czerwoneKontrole([kontrola('A', ''), kontrola('B', 'SKIPPED'), kontrola('C', 'NEUTRAL')])).toEqual([]);
     expect(czerwoneKontrole([{ __typename: 'StatusContext', context: 'zewn', state: 'ERROR' }, kontrola('D', 'TIMED_OUT')])).toEqual(['D', 'zewn']);
