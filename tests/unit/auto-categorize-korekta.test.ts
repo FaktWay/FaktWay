@@ -27,7 +27,8 @@ vi.mock('@/lib/supabase/admin', () => ({
       Object.assign(q, {
         select: () => q,
         eq: () => q,
-        limit: () => q,
+        // Autor kosztu: lista aktywnych członków (`.limit(1)` bez `maybeSingle`, #802).
+        limit: () => (table === 'memberships' ? Promise.resolve({ data: [{ user_id: 'u-1' }], error: null }) : q),
         // Krok 1.3 (00175): po zapisie kosztu runner szuka paragonu z NIP do
         // faktury (lista kosztów). Tu nie ma żadnego, więc lista jest pusta.
         is: () => q,
@@ -46,8 +47,8 @@ vi.mock('@/lib/supabase/admin', () => ({
           return { data: insertRow ? { id: 'exp-1' } : null, error: null };
         },
         maybeSingle: async () => {
+          if (table === 'tenants') return { data: { vat_exemption_basis: null }, error: null };
           if (table === 'invoices') return { data: db.invoice, error: null };
-          if (table === 'memberships') return { data: { user_id: 'u-1' }, error: null };
           return { data: null, error: null };
         },
       });

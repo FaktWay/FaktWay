@@ -11,9 +11,13 @@
 
 import 'server-only';
 
+import type { User } from '@supabase/supabase-js';
+
 import { requireAdmin } from '@/lib/auth/admin-guard';
+import { scanAuthUsers } from '@/lib/auth/auth-users';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
+import { readAllById } from '@/lib/pagination/keyset';
 
 export interface AdminUserListItem {
   userId: string;
@@ -42,13 +46,16 @@ export interface AdminUserListOptions {
 
 const DEFAULT_PAGE_SIZE = 50;
 
+/** Dla ilu firm naraz liczyć faktury i wydatki w szczegółach konta. */
+const COUNT_BATCH = 5;
+
 /**
  * Lista userów na potrzeby `/admin/users`. Łączy `auth.admin.listUsers`
  * z `memberships` + `tenants` żeby pokazać kontekst organizacyjny obok email'a.
  *
  * UWAGA: search w `auth.admin.listUsers` nie ma natywnego query API.
- * Filtrujemy in-memory po `q`, co dla < 5k userów jest OK. Dla większych
- * skali będziemy potrzebować RPC po `auth.users` (Faza 28 — pre-launch).
+ * Czytamy wszystkie konta i filtrujemy in-memory po `q`, co dla < 5k userów
+ * jest OK. Dla większych skali będziemy potrzebować RPC po `auth.users`.
  */
 export async function listAdminUsers(
   options: AdminUserListOptions = {},
@@ -65,27 +72,32 @@ export async function listAdminUsers(
   const q = options.q?.trim().toLowerCase() ?? '';
   const status = options.status ?? 'all';
 
-  // Krok 1: pobierz wszystkich userów (paginacja Supabase: max 1000/page).
-  // Dla MVP wystarczy — przy 5k+ zmieniamy na RPC z LIMIT/OFFSET.
-  const { data: authData, error } = await supabase.auth.admin.listUsers({
-    page: 1,
-    perPage: 1000,
-  });
-  if (error) {
-    throw new Error(`auth.admin.listUsers failed: ${error.message}`);
+  // Krok 1: wszystkie konta, strona po stronie (GoTrue oddaje najwyżej 1000
+  // naraz). Rejestracja w trakcie przesuwa strony, więc to samo konto może
+  // wrócić drugi raz: liczy się raz.
+  const accounts = new Map<string, User>();
+  try {
+    await scanAuthUsers(supabase, (user) => {
+      accounts.set(user.id, user);
+    });
+  } catch (e) {
+    throw new Error(`auth.admin.listUsers failed: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const allUsers = authData.users;
+  const allUsers = [...accounts.values()];
 
-  // Krok 2: pobierz wszystkie membership + tenant snapshots jednym zapytaniem.
-  const userIds = allUsers.map((u) => u.id);
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select(
-      'user_id, joined_at, organization_id, tenants(name, nip, ksef_verified_at, ksef_verified_environment)',
-    )
-    .in('user_id', userIds)
-    .eq('status', 'active')
-    .order('joined_at', { ascending: false });
+  // Krok 2: wszystkie aktywne membership + tenant snapshots, stronami po `id`
+  // (QAL-09). Bez `.in('user_id', …)`: lista wszystkich kont nie mieści się
+  // w adresie zapytania, a i tak potrzebne są wszystkie.
+  const memberships = await readAllById('memberships lookup failed', (afterId, limit) => {
+    let query = supabase
+      .from('memberships')
+      .select(
+        'id, user_id, joined_at, organization_id, tenants(name, nip, ksef_verified_at, ksef_verified_environment)',
+      )
+      .eq('status', 'active');
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
 
   // Krok 3: zbuduj indeks userId → membership[]
   type MembershipRow = {
@@ -108,7 +120,11 @@ export async function listAdminUsers(
       | null;
   };
   const membershipsByUser = new Map<string, MembershipRow[]>();
-  for (const m of (memberships ?? []) as MembershipRow[]) {
+  // Najnowsze pierwsze: z tej kolejności bierze się organizacja główna.
+  const newestFirst = (memberships as MembershipRow[]).sort(
+    (a, b) => new Date(b.joined_at).getTime() - new Date(a.joined_at).getTime(),
+  );
+  for (const m of newestFirst) {
     const arr = membershipsByUser.get(m.user_id) ?? [];
     arr.push(m);
     membershipsByUser.set(m.user_id, arr);
@@ -240,30 +256,31 @@ export async function getAdminUserDetail(
 
   const orgIds = (memberships ?? []).map((m) => m.organization_id);
 
-  // Faktury + expenses counts per org — jeden batch query każdy.
-  const [invCountsRes, expCountsRes] = await Promise.all([
-    orgIds.length > 0
-      ? supabase
-          .from('invoices')
-          .select('tenant_id', { count: 'exact' })
-          .in('tenant_id', orgIds)
-      : Promise.resolve({ data: [] as { tenant_id: string }[], count: null }),
-    orgIds.length > 0
-      ? supabase
-          .from('expenses')
-          .select('tenant_id', { count: 'exact' })
-          .in('tenant_id', orgIds)
-      : Promise.resolve({ data: [] as { tenant_id: string }[], count: null }),
-  ]);
-
-  // Zlicz per-tenant manualnie (count: 'exact' bez group_by w PostgREST).
+  // Faktury i wydatki każdej firmy liczy baza (QAL-09: pobrane wiersze serwer
+  // ucinał do 1000). Błąd to błąd strony, nie „0 faktur”.
+  const countRows = async (table: 'invoices' | 'expenses', tenantId: string): Promise<number> => {
+    const { count, error, status } = await supabase
+      .from(table)
+      .select('id', { count: 'exact', head: true })
+      .eq('tenant_id', tenantId);
+    if (error || typeof count !== 'number') {
+      throw new Error(`${table} count failed (HTTP ${status}): ${error?.message || 'brak liczby'}`);
+    }
+    return count;
+  };
   const invCounts = new Map<string, number>();
-  for (const row of (invCountsRes.data ?? []) as { tenant_id: string }[]) {
-    invCounts.set(row.tenant_id, (invCounts.get(row.tenant_id) ?? 0) + 1);
-  }
   const expCounts = new Map<string, number>();
-  for (const row of (expCountsRes.data ?? []) as { tenant_id: string }[]) {
-    expCounts.set(row.tenant_id, (expCounts.get(row.tenant_id) ?? 0) + 1);
+  for (let from = 0; from < orgIds.length; from += COUNT_BATCH) {
+    await Promise.all(
+      orgIds.slice(from, from + COUNT_BATCH).map(async (orgId) => {
+        const [invoices, expenses] = await Promise.all([
+          countRows('invoices', orgId),
+          countRows('expenses', orgId),
+        ]);
+        invCounts.set(orgId, invoices);
+        expCounts.set(orgId, expenses);
+      }),
+    );
   }
 
   const enrichedMemberships = ((memberships ?? []) as MembershipRow[]).map((m) => {

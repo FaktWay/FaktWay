@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, posix } from 'node:path';
 
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -22,12 +22,18 @@ const MODULY = ['lib/ksiegowosc/ten-miesiac-zapis.ts', 'lib/api/mobile/ksiegowos
 // M10d: plik JPK_V7M (`pobierzJpkV7m`) i API VAT telefonu same pytają o wyłącznik; akcja strony i trasy telefonu wołają je z importu.
 // Kolejność: `vat-plik` przed `ksiegowosc-vat`, które z niego korzysta.
 MODULY.push('lib/ksiegowosc/vat-plik.ts', 'lib/api/mobile/ksiegowosc-vat.ts');
+// M10d część 2: pliki JPK_EWP i JPK_PKPIR (`pobierzJpkEwp`, `pobierzJpkPkpir`) same pytają o wyłącznik.
+MODULY.push('lib/ksiegowosc/ewidencja-pliki.ts', 'lib/api/mobile/ksiegowosc-ksiegi.ts');
+// Raport KPiR i eksport (`raport-kpir`, `eksport` poza katalogiem `ksiegowosc`) na stronie też nie są za wyłącznikiem modułu.
+// M10d część 3: zapisy ksiąg (`dodajWpisReczny`, `dodajWpisKpir`, `dodajSpis`, usunięcia) same pytają o wyłącznik; trasy telefonu wołają je z importu.
+MODULY.push('lib/ksiegowosc/ewidencja-zapis.ts', 'lib/api/mobile/ksiegowosc-zapisy.ts');
 
+/** Ścieżki względne zawsze z `/` (`posix.join`), także na Windowsie: wzorce i listy niżej porównują napisy z `/`. */
 function pliki(katalog: string, wzorzec: RegExp): string[] {
   const wynik: string[] = [];
   const idz = (k: string) => {
     for (const n of readdirSync(join(KATALOG, k))) {
-      const sciezka = join(k, n);
+      const sciezka = posix.join(k, n);
       if (statSync(join(KATALOG, sciezka)).isDirectory()) idz(sciezka);
       else if (wzorzec.test(sciezka)) wynik.push(sciezka);
     }
@@ -121,7 +127,7 @@ describe('NZ-WYL-01: każde wejście do modułu księgowości pyta o wyłącznik
     const p = czytaj(sciezka);
     const z = zeStraza(p, obce);
     const bez = p.eksportowane.filter((f) => !z.has(f));
-    expect(bez.map((f) => `${relative(KATALOG, join(KATALOG, sciezka))}#${f}`)).toEqual([]);
+    expect(bez.map((f) => `${sciezka}#${f}`)).toEqual([]);
   });
 
   it('moduły współdzielone dochodzą do wyłącznika w funkcjach zapisu i odczytu dla telefonu', () => {

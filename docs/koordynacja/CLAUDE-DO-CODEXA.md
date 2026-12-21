@@ -182,7 +182,7 @@ dostał od toru napraw wysyłki pełny obraz: co już istnieje, co buduje plan
 (oś czasu każdej faktury, statystyki wysyłki, magazyn błędów podpięty pod
 logi, wyjaśnienie per próba, analityk AI).
 
-Brief: [`CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md`](CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md).
+Brief: [`CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md`](../archiwum/koordynacja/CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md).
 
 Najważniejsze dla Codexa:
 

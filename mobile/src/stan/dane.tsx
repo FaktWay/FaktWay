@@ -63,7 +63,7 @@ import { pamiec } from '@/lib/dane/pamiec-plikow';
 import { pobierzFaktury, pobierzSkrzynke, pobierzWydatki } from '@/lib/dane/zapytania';
 import { daneTokenu } from '@/lib/logowanie/token';
 import { supabase, ustawienia } from '@/lib/supabase';
-import { bladFirmyWydatku, czekaNaZlote, stanOdczytuZOdpowiedzi, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
+import { bladFirmyWydatku, odswiezPoBledzieZatwierdzenia, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { PodmienStan, type Stan, type StanDanych, type WynikWgrania, type WynikZapisu } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
 
@@ -120,6 +120,8 @@ export type KontoFirmy = {
    * wraca do ekranu ze zdaniem dla klienta.
    */
   zapytaj: <T>(sciezka: string, opcje?: OpcjeFirmy) => Promise<Wynik<T>>;
+  /** M10c, część 2b: stan konta (`dwaEtapy`) z serwera po włączeniu albo wyłączeniu 2FA, bez przeładowania firm i faktur. */
+  odswiezKonto: () => Promise<void>;
 };
 
 /**
@@ -514,6 +516,12 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       void laduj(uzytkownik, id);
     },
     zapytaj,
+    // M10c, część 2b.
+    odswiezKonto: async () => {
+      // Przez `zapytaj`: odmowa `mfa_required` otwiera ekran kodu, a koniec sesji wylogowuje, jak przy zapisach.
+      const k = await zapytaj<KontoOdpowiedz>('konto', { bezFirmy: true });
+      if (k.ok) setDane((d) => ({ ...d, konto: k.dane }));
+    },
   };
 
   const stanDanych: StanDanych = {
@@ -687,7 +695,7 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       return { stan: 'nieznany' };
     },
     odswiezWydatki,
-    zatwierdzKoszt: async (k, f, firmaEkranu) => {
+    zatwierdzKoszt: async (k, f, firmaEkranu, waluta) => {
       const firma = dane.firmaId;
       if (!firma) return { ok: false, komunikat: 'Wybierz firmę w Więcej i spróbuj ponownie.' };
       const zlaFirma = bladFirmyWydatku(firmaEkranu, firma);
@@ -696,12 +704,20 @@ function DaneZBazy({ children }: { children: ReactNode }) {
         wydatekNaStronie(k.id);
         return { ok: false, komunikat: 'Wydatek z KSeF opiszesz na faktway.pl.' };
       }
+      // Waluta z ekranu (z chwili otwarcia, jak pola), nie z `k`: lista
+      // odświeżona w tle może mieć już koszt w złotych, a pola są sprzed tego
+      // zapisu. Potwierdzenie złotych w treści pozwala serwerowi to rozpoznać.
       const w = await zapytajApi<ZatwierdzenieWydatkuOdpowiedz>(`wydatki/${encodeURIComponent(k.id)}/zatwierdzenie`, {
         metoda: 'POST',
         firma,
-        cialo: { zmiany: zmianyWydatku(f, czekaNaZlote(k)) },
+        cialo: { zmiany: zmianyWydatku(f, waluta) },
       });
-      if (!w.ok) return bladZapisu(w.blad);
+      if (!w.ok) {
+        // Koszt na serwerze mógł się zmienić (409, brak odpowiedzi, 5xx): lista
+        // od nowa, żeby ponownie otwarty ekran miał zapisany stan.
+        if (odswiezPoBledzieZatwierdzenia(w.blad)) void odswiezWydatki();
+        return bladZapisu(w.blad);
+      }
       // Od razu na liście (bez kropki „do opisania”), potem lista z bazy w tle.
       const { opisany, wKpir } = w.dane.wydatek;
       setDane((d) => ({
@@ -711,7 +727,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
           : d.wydatki,
       }));
       void odswiezWydatki();
-      return { ok: true, id: k.id, ...(opisany ? {} : { uwaga: 'Wydatek zapisany poza KPiR: kwoty są w walucie dokumentu. Wpisz je w złotych i zaznacz, że są w złotych.' }) };
+      const uwaga = uwagaPoZapisie(opisany, waluta, f);
+      return { ok: true, id: k.id, ...(uwaga ? { uwaga } : {}) };
     },
   });
 
