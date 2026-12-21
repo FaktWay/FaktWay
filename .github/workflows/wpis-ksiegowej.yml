@@ -1,0 +1,57 @@
+name: Wpis księgowej AI
+
+# B2 etapu 0 (docs/budowa/etap-0.md): PR, który zmienia wiedzę prawną (lista
+# WIEDZA ze straży filtra), przychodzi z gałęzi wzorce/* i ma w manifeście
+# filtr/wzorce/manifest.json nowy wpis rozstrzygnięcia księgowej AI z repo
+# FaktWay/ksiegowa (numer, wersja, commit, SHA-256, dwa klucze). Zasady:
+# scripts/ci/wpis-ksiegowej.mjs, runbook docs/runbooks/wpis-ksiegowej.md.
+#
+# pull_request_target: workflow i skrypt są z main, więc PR nie osłabi
+# kontroli, która go ocenia. Kod z PR NIE jest pobierany ani uruchamiany
+# (lista plików i manifest tylko jako dane przez API). Zdarzenia
+# (pull_request_target, merge_group) są na liście polityki Actions.
+#
+# Sekret KSIEGOWA_ODCZYT_TOKEN leży w środowisku „ksiegowa”, które właściciel
+# ogranicza do gałęzi main. pull_request_target biegnie na gałęzi bazowej PR
+# (main), więc reguła środowiska go przepuszcza; workflow wypchnięty na innej
+# gałęzi (push, workflow_dispatch) sekretu nie dostanie.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    branches: [main]
+  # Kolejka scalania: PR był oceniony na swojej głowie (wymagana kontrola PR),
+  # a grupa nie zmienia plików PR. Zadanie pominięte = zaliczone. Powtórzenia
+  # oceny tu nie ma: gałąź kolejki (gh-readonly-queue/main/…) nie przechodzi
+  # reguły środowiska „main”, więc sekretu i tak by nie było.
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wpis-ksiegowej-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+jobs:
+  wpis:
+    name: Wpis księgowej AI
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ksiegowa
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # Domyślnie gałąź bazowa — świadomie NIE ref z PR.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Sprawdź wpis księgowej AI
+        run: node scripts/ci/wpis-ksiegowej.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KSIEGOWA_TOKEN: ${{ secrets.KSIEGOWA_ODCZYT_TOKEN }}

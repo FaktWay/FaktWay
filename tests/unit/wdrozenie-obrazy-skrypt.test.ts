@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -59,9 +59,11 @@ if (!hasJq && !onCi) console.warn(`${NO_JQ_MESSAGE}: testy GHCR w tym pliku są 
 let ghcrTest = false;
 
 function itGhcr(name: string, fn: () => void | Promise<void>) {
+  // eslint-disable-next-line vitest/expect-expect -- opakowanie testu: asercje są w fn
   it(name, (ctx) => {
     if (!hasJq) {
       if (onCi) throw new Error(`${NO_JQ_MESSAGE}. Na CI to błąd obrazu runnera, a nie powód do pominięcia testu.`);
+      // eslint-disable-next-line vitest/no-disabled-tests -- pominięcie tylko poza CI; na CI brak jq rzuca błąd linię wyżej
       ctx.skip(NO_JQ_MESSAGE);
     }
     ghcrTest = true;
@@ -235,7 +237,7 @@ function run(script: 'wdroz-produkcje.sh' | 'coolify-zrodlo.sh', args: string[] 
     timeout: SCRIPT_TIMEOUT,
     env: {
       NODE_ENV: 'test',
-      PATH: `${join(dir, 'bin')}:${process.env.PATH ?? ''}`,
+      PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
       HOME: dir,
       FAKE_DIR: fakeDir,
       FAKTFLOW_INFRA_ENV: join(dir, 'infra.env'),

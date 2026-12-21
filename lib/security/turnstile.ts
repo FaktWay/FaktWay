@@ -2,6 +2,8 @@ import 'server-only';
 
 import { headers } from 'next/headers';
 
+import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
+
 import {
   isBypassAllowedEnv,
   isLocalDevEnv,
@@ -118,16 +120,19 @@ export async function verifyTurnstile(
   body.append('response', token);
   if (ip && ip !== 'unknown') body.append('remoteip', ip);
 
+  // Limit obejmuje nagłówki i treść odpowiedzi (LIM-05).
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const res = await fetch(TURNSTILE_VERIFY_URL, {
-      method: 'POST',
-      body,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
+    const res = bodyWithinTimeout(
+      await fetch(TURNSTILE_VERIFY_URL, {
+        method: 'POST',
+        body,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: controller.signal,
+      }),
+      controller.signal,
+    );
 
     if (!res.ok) {
       return { success: false, errors: ['verify-http-error'] };
@@ -145,5 +150,7 @@ export async function verifyTurnstile(
   } catch (err) {
     console.error('[turnstile] verify error:', err);
     return { success: false, errors: ['network'] };
+  } finally {
+    clearTimeout(timeout);
   }
 }

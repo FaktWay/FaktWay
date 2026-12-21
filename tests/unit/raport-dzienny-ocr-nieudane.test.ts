@@ -58,6 +58,8 @@ vi.mock('@/lib/supabase/admin', () => ({
           });
           return q;
         },
+        gt: (k: string, v: string) => { predicates.push((r) => String(r[k]) > v); return q; },
+        limit: () => q,
         order: () => q,
         then: (ok: (v: unknown) => unknown, fail?: (e: unknown) => unknown) => {
           db.queries.push(query);

@@ -752,3 +752,25 @@ describe('budżet pobrań, odstęp i termin', () => {
     });
   });
 });
+
+describe('waluta obca przy pobraniu (krok 2.1, wyłącznik walut)', () => {
+  const walutaBlad = () => { throw new Error('faktura w walucie EUR — import obsługuje tylko złote'); };
+  beforeEach(() => { db.tables.ksef_history_items = [itemRow({ tenant_id: TENANT })]; });
+
+  it('wyłącznik włączony: plik czytany ponownie z opcją i trafia do silnika', async () => {
+    db.tables.global_feature_flags = [{ flag: 'foreignCurrencyEnabled', enabled: true }];
+    m.parse.mockImplementationOnce(walutaBlad);
+    await runKsefHistorySyncTenant(event, ctx);
+    expect(m.parse).toHaveBeenCalledTimes(2);
+    expect(m.parse.mock.calls[1]![1]).toMatchObject({ allowForeignCurrency: true });
+    expect(m.engine).toHaveBeenCalled();
+  });
+
+  it('wyłącznik wyłączony: blocked currency_not_supported, bez silnika', async () => {
+    db.tables.global_feature_flags = [{ flag: 'foreignCurrencyEnabled', enabled: false }];
+    m.parse.mockImplementationOnce(walutaBlad);
+    await runKsefHistorySyncTenant(event, ctx);
+    expect(m.parse).toHaveBeenCalledTimes(1);
+    expect(m.engine).not.toHaveBeenCalled();
+  });
+});

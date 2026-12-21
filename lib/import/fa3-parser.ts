@@ -101,7 +101,25 @@ export interface ParsedInvoice {
    */
   ksefAcceptedAt?: string;
 
+  /**
+   * Kod waluty faktury (ISO 4217), tylko gdy inny niż PLN (krok 2.1, D56). Brak pola =
+   * złote. Kwoty `totals`, pozycji i sum nagłówka są w tej walucie, tak jak w pliku.
+   */
+  currency?: string;
+  /**
+   * Walutowe wartości z pliku, bez przeliczania (krok 2.1, D56): kurs z każdej pozycji
+   * (`FaWiersz/KursWaluty`, tekst z pliku, w kolejności pozycji) i podatek w złotych
+   * (`P_14_1W`…`P_14_5W`, tekst z pliku). Tylko przy `currency`.
+   */
+  foreignCurrency?: ForeignCurrencyFacts;
+
   warnings: string[];
+}
+
+export interface ForeignCurrencyFacts {
+  code: string;
+  lineRates: (string | undefined)[];
+  vatPln: Partial<Record<(typeof FA3_VAT_PLN_FIELDS)[number], string>>;
 }
 
 export interface ParsedParty {
@@ -158,6 +176,7 @@ export interface ParsedLine {
 
 export const FA3_LINE_FIELDS = ['P_8B', 'P_9A', 'P_9B', 'P_10', 'P_11', 'P_11A', 'P_11Vat'] as const;
 export type Fa3LineField = (typeof FA3_LINE_FIELDS)[number];
+const FA3_VAT_PLN_FIELDS = ['P_14_1W', 'P_14_2W', 'P_14_3W', 'P_14_4W', 'P_14_5W'] as const;
 const FA3_SUM_FIELDS = [...FA3_NET_FIELDS, 'P_14_1', 'P_14_2', 'P_14_3', 'P_14_4', 'P_14_5', 'P_15'] as const;
 
 /** Tekst elementu (liczba z parsera → tekst); element złożony albo powtórzony → „?”, czyli nieczytelny. */
@@ -252,7 +271,22 @@ export function assertPlnCurrency(code: unknown): void {
   }
 }
 
-export function parseFa3Xml(xmlContent: string, options?: { ksefNumber?: string }): ParsedInvoice {
+/**
+ * Waluta faktury z pliku. Złote (brak, pusty, PLN) → `null`. Waluta obca → kod, tylko gdy
+ * `allowForeign` (wyłącznik `foreignCurrencyEnabled`, krok 2.1) i kod ma 3 litery;
+ * inaczej ta sama odmowa co `assertPlnCurrency`.
+ */
+function readForeignCurrency(code: unknown, allowForeign: boolean | undefined): string | null {
+  const currency = code == null ? 'PLN' : String(code).trim().toUpperCase();
+  if (currency === '' || currency === 'PLN') return null;
+  if (!allowForeign || !/^[A-Z]{3}$/.test(currency)) assertPlnCurrency(currency);
+  return currency;
+}
+
+export function parseFa3Xml(
+  xmlContent: string,
+  options?: { ksefNumber?: string; /** Wyłącznik walut włączony: przyjmij fakturę w walucie obcej (krok 2.1). */ allowForeignCurrency?: boolean },
+): ParsedInvoice {
   const warnings: string[] = [];
   let parsed: unknown;
 
@@ -274,7 +308,7 @@ export function parseFa3Xml(xmlContent: string, options?: { ksefNumber?: string 
 
   const fa = faRaw as Record<string, unknown>;
 
-  assertPlnCurrency(fa.KodWaluty);
+  const foreignCode = readForeignCurrency(fa.KodWaluty, options?.allowForeignCurrency);
 
   const invoiceType = mapRodzajFaktury(String(fa.RodzajFaktury ?? 'VAT'));
 
@@ -358,6 +392,17 @@ export function parseFa3Xml(xmlContent: string, options?: { ksefNumber?: string 
   const totalsFromLines = summarizeTotalsFromLines(lines);
   const totals = pickTotals(totalsHeader, totalsFromLines, lines, warnings);
 
+  let foreignCurrency: ForeignCurrencyFacts | undefined;
+  if (foreignCode) {
+    const vatPln = rawFields(fa, FA3_VAT_PLN_FIELDS);
+    const lineRates = wierszeNodes.map((w) => readText(w.KursWaluty));
+    foreignCurrency = { code: foreignCode, lineRates, vatPln };
+    const hasVat = FA3_VAT_PLN_FIELDS.some((f) => fa[f.slice(0, -1)] !== undefined && Number(fa[f.slice(0, -1)]) !== 0);
+    if (hasVat && Object.keys(vatPln).length === 0 && lineRates.every((r) => r === undefined)) {
+      warnings.push(`Faktura w ${foreignCode} nie podaje kursu ani podatku w złotych; wartości w złotych nie zostały wyliczone`);
+    }
+  }
+
   const platnosc = fa.Platnosc;
   const { paymentDueDate, paidDate, paymentMethod, bankAccount } = parsePlatnosc(platnosc, warnings);
 
@@ -385,6 +430,7 @@ export function parseFa3Xml(xmlContent: string, options?: { ksefNumber?: string 
     ksefSums: rawFields(fa, FA3_SUM_FIELDS),
     ...(footerNote ? { footerNote } : {}),
     ...(invoiceTypeCode ? { invoiceTypeCode } : {}),
+    ...(foreignCurrency ? { currency: foreignCurrency.code, foreignCurrency } : {}),
     warnings,
   };
 }

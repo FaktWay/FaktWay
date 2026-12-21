@@ -422,7 +422,7 @@ async function readIssuer(db: SupabaseClient, tenantId: string): Promise<Issuer>
         name: String(data.name ?? ''),
         address: (data.address_json as TenantAddressSnapshot | null) ?? null,
       },
-      // Odpornie jak formularz: bez 00091 brak zwolnienia, bez 00094 odmowa (P_16).
+      // Jak formularz: nieudany odczyt zwolnienia i brak 00094 (P_16) to odmowa.
       vatExemptionBasis: await readTenantVatExemption(db, tenantId),
       cashMethod: await readTenantCashMethodForIssuance(db, tenantId),
     };

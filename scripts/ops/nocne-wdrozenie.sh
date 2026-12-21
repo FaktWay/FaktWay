@@ -9,12 +9,15 @@
 #
 #   ./scripts/ops/nocne-wdrozenie.sh --sucho          # tylko odczyty i plan
 #   ./scripts/ops/nocne-wdrozenie.sh --teraz          # prawdziwy przebieg poza oknem nocnym
-#   ./scripts/ops/nocne-wdrozenie.sh --sha <40 znaków> # ten SHA z main zamiast origin/main
+#   ./scripts/ops/nocne-wdrozenie.sh --sucho --sha <40 znaków> # plan dla tego SHA z main (tylko z --sucho)
+#   ./scripts/ops/nocne-wdrozenie.sh --pokaz-wydanie   # najnowsze wydanie i SHA (dla /wydaj); kod 1 = poza main, 3 = fetch padł
 #   ./scripts/ops/nocne-wdrozenie.sh --test-raportu    # jedna wiadomość próbna na Telegram
 #
 # Kolejność (docs/runbooks/nocne-wdrozenie.md):
 #   1. wstrzymanie (plik STOP), okno nocne, blokada przed drugim przebiegiem;
-#   2. SHA = origin/main pinowany na cały przebieg; jest już wdrożony? koniec;
+#   2. SHA = commit najnowszego znacznika wydanie-RRRR-MM-DD[.N] (ustawia go
+#      właściciel umiejętnością /wydaj), musi leżeć na origin/main; brak
+#      znacznika = produkcja bez zmian; jest już wdrożony? koniec;
 #   3. bramki: CI na SHA zielone, obrazy w GHCR, brak wdrożeń w Coolify,
 #      wolne miejsce na app-1; ktoś wdrożył nowszy kod ręcznie? koniec;
 #   4. migracje oczekujące: kontrola (kontrola-migracji.mjs); cokolwiek
@@ -51,7 +54,14 @@ NOCNE_WYMAGANE_CI=${NOCNE_WYMAGANE_CI:-"Typecheck + Lint + Unit tests|Next build
 SUCHO=0
 TERAZ=0
 TEST_RAPORTU=0
+POKAZ_WYDANIE=0
 SHA_ARG=""
+# Znacznik wydania: wydanie-RRRR-MM-DD, drugie i dalsze wydanie tego dnia z
+# przyrostkiem .2 do .99 (wydanie-2026-12-20.2). Inne nazwy z „wydanie-” są
+# pomijane i zgłaszane, nigdy wdrażane.
+WZOR_WYDANIA='^wydanie-([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))(\.([2-9]|[1-9][0-9]))?$'
+WYDANIE=""
+POMINIETE=""
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 
@@ -78,11 +88,12 @@ ping_hc() {
   curl -fsS --max-time 15 -o /dev/null "${NOCNE_HC_URL}${1:-}" >/dev/null 2>&1 || true
 }
 
-# raport <ok|uwaga|blad> <tytuł> <treść>: do logu zawsze, na Telegram poza --sucho.
+# raport <ok|info|uwaga|blad> <tytuł> <treść>: do logu zawsze, na Telegram poza --sucho.
 raport() {
   local poziom=$1 tytul=$2 tresc=${3:-} znak
   case "$poziom" in
     ok) znak="✅" ;;
+    info) znak="ℹ️" ;;
     uwaga) znak="⚠️" ;;
     *) znak="🔴" ;;
   esac
@@ -98,6 +109,65 @@ $tresc}"
 godzina_warszawa() { TZ=Europe/Warsaw date +%H | sed 's/^0//; s/^$/0/'; }
 
 skrot() { printf '%s' "${1:0:8}"; }
+
+dzis_warszawa() { TZ=Europe/Warsaw date +%F; }
+
+# RRRR-MM-DD to prawdziwy dzień kalendarza (bez date -d: GNU i macOS się różnią).
+data_istnieje() {
+  local r=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) max=31
+  case "$m" in
+    4|6|9|11) max=30 ;;
+    2) if [ $((r % 4)) = 0 ] && { [ $((r % 100)) != 0 ] || [ $((r % 400)) = 0 ]; }; then max=29; else max=28; fi ;;
+  esac
+  [ "$d" -le "$max" ]
+}
+
+# Pełny SHA na linii pierwszych rodziców origin/main: stan main po scaleniu
+# któregoś PR, nie commit z wnętrza scalonej gałęzi. Here-string, nie potok
+# z `grep -q` (przy pipefail SIGPIPE dawał fałszywe „nie”).
+na_main() {
+  jest_sha "$1" && grep -qxF "$1" <<<"$(git -C "$ROOT" rev-list --first-parent origin/main 2>/dev/null)"
+}
+
+# SHA commitu znacznika, gdy leży na main (na_main); inaczej pusto i kod 1.
+sha_wydania() {
+  local sha
+  sha=$(git -C "$ROOT" rev-parse --verify --quiet "refs/tags/$1^{commit}") || return 1
+  na_main "$sha" || return 1
+  printf '%s' "$sha"
+}
+
+# Znaczniki wydania z GitHuba: --prune usuwa lokalne, których na GitHubie już
+# nie ma, a „+” przyjmuje przesunięte (ops-1 trzyma kopię repo między nocami).
+pobierz_main_i_wydania() {
+  git -C "$ROOT" fetch --quiet --prune origin main '+refs/tags/wydanie-*:refs/tags/wydanie-*'
+}
+
+# Ustawia WYDANIE (nazwa najnowszego poprawnego znacznika, pusto = brak) i
+# POMINIETE (zły format albo data późniejsza niż dziś w Warszawie). Kolejność:
+# data, potem przyrostek jako liczba (bez przyrostka = 1).
+wybierz_wydanie() {
+  local dzis nazwa data nr kandydaci=""
+  dzis=$(dzis_warszawa)
+  WYDANIE=""
+  POMINIETE=""
+  while IFS= read -r nazwa; do
+    nazwa=${nazwa#refs/tags/}
+    [ -n "$nazwa" ] || continue
+    if ! [[ "$nazwa" =~ $WZOR_WYDANIA ]] || ! data_istnieje "${BASH_REMATCH[1]}"; then
+      POMINIETE+="${POMINIETE:+, }$nazwa (zły format)"
+      continue
+    fi
+    data=${BASH_REMATCH[1]}
+    nr=${BASH_REMATCH[5]:-1}
+    if [[ "$data" > "$dzis" ]]; then
+      POMINIETE+="${POMINIETE:+, }$nazwa (data z przyszłości)"
+      continue
+    fi
+    kandydaci+="$data $(printf '%02d' "$nr") $nazwa"$'\n'
+  done <<<"$(git -C "$ROOT" for-each-ref --format='%(refname)' 'refs/tags/wydanie-*')"
+  WYDANIE=$(printf '%s' "$kandydaci" | LC_ALL=C sort | tail -n 1 | cut -d' ' -f3)
+}
 
 # stdout: „zielone”, „w-toku:N”, „czerwone:nazwy”, „brak” albo „brak-odpowiedzi”.
 # Zielone = wszystkie kontrole ukończone bez czerwonych ORAZ obecne wymagane.
@@ -186,10 +256,11 @@ lista_zmian() {
 
 uzycie() {
   cat <<'TXT'
-Użycie: nocne-wdrozenie.sh [--sucho] [--teraz] [--sha <40 znaków>] [--test-raportu]
+Użycie: nocne-wdrozenie.sh [--sucho] [--teraz] [--sha <40 znaków>] [--pokaz-wydanie] [--test-raportu]
   --sucho  tylko odczyty i plan; nic nie zmienia, bez Telegramu i pingów
   --teraz  pomija okno nocne (01:00-05:59 czasu Warszawy)
-  --sha    wdraża ten SHA z main zamiast origin/main
+  --sha    tylko z --sucho: plan dla tego SHA z main zamiast ostatniego wydania
+  --pokaz-wydanie  wypisuje najnowszy znacznik wydania i jego SHA (albo „brak”) i kończy
   --test-raportu  wysyła jedną wiadomość próbną na Telegram i kończy (sprawdza token i czaty)
 TXT
 }
@@ -200,12 +271,29 @@ glowna() {
       --sucho) SUCHO=1 ;;
       --teraz) TERAZ=1 ;;
       --test-raportu) TEST_RAPORTU=1 ;;
+      --pokaz-wydanie) POKAZ_WYDANIE=1 ;;
       --sha) SHA_ARG=${2:-}; shift ;;
       -h|--help) uzycie; return 0 ;;
       *) uzycie >&2; return 2 ;;
     esac
     shift
   done
+  # Produkcja tylko ze znacznika wydania (/wydaj): --sha nie może go ominąć.
+  # Ręczne wdrożenie konkretnego SHA to wdroz-produkcje.sh, decyzja właściciela.
+  if [ -n "$SHA_ARG" ] && [ "$SUCHO" = 0 ]; then
+    echo "--sha tylko z --sucho: produkcja dostaje tylko commit ze znacznika wydania (/wydaj)." >&2
+    return 2
+  fi
+  if [ "$POKAZ_WYDANIE" = 1 ]; then
+    pobierz_main_i_wydania || { echo "git fetch padł: nie wiem, co jest na GitHubie." >&2; return 3; }
+    wybierz_wydanie
+    [ -z "$POMINIETE" ] || echo "Pominięte znaczniki: $POMINIETE" >&2
+    if [ -z "$WYDANIE" ]; then echo "brak"; return 0; fi
+    local sha_w
+    sha_w=$(sha_wydania "$WYDANIE") || { echo "Znacznik $WYDANIE poza main: noc go odrzuci. Usuń go i wydaj ponownie." >&2; return 1; }
+    printf '%s %s\n' "$WYDANIE" "$sha_w"
+    return 0
+  fi
 
   zaladuj_infra_env K OPS APP DB PGC RESTC APP_PREFIX WORKER_PREFIX
   # shellcheck source=/dev/null
@@ -248,11 +336,27 @@ glowna() {
   fi
   ping_hc /start
 
-  # ── 2. SHA na cały przebieg ──
-  git -C "$ROOT" fetch --quiet origin main || { raport blad "git fetch padł" "Nie sprawdzę, co jest na main. Nic nie zmieniłem."; ping_hc /fail; return 1; }
-  local sha=${SHA_ARG:-$(git -C "$ROOT" rev-parse origin/main)}
-  if ! jest_sha "$sha" || ! git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
-    raport blad "SHA poza main" "„$sha” nie jest pełnym SHA z origin/main. Nic nie zmieniłem."
+  # ── 2. SHA na cały przebieg: najnowsze wydanie (znacznik), nie origin/main ──
+  pobierz_main_i_wydania || { raport blad "git fetch padł" "Nie sprawdzę main ani znaczników wydania. Nic nie zmieniłem."; ping_hc /fail; return 1; }
+  local sha=$SHA_ARG
+  if [ -z "$sha" ]; then
+    wybierz_wydanie
+    if [ -n "$POMINIETE" ]; then
+      raport uwaga "pominięte znaczniki wydania" "Nie pasują do wydanie-RRRR-MM-DD[.N] albo mają datę z przyszłości: $POMINIETE. Nie wdrażam z nich. Wydanie ustawia /wydaj; zbędny znacznik usuwa właściciel: git push origin :refs/tags/<nazwa>"
+    fi
+    if [ -z "$WYDANIE" ]; then
+      raport info "brak wydania, produkcja bez zmian" "Nie ma znacznika wydanie-RRRR-MM-DD. Wydanie ustawia właściciel poleceniem /wydaj."
+      ping_hc ""
+      return 0
+    fi
+    if ! sha=$(sha_wydania "$WYDANIE"); then
+      raport blad "znacznik $WYDANIE poza main" "Nie wskazuje commitu z linii scaleń origin/main (pierwszy rodzic). Nic nie zmieniłem. Usuń znacznik (git push origin :refs/tags/$WYDANIE) i wydaj ponownie przez /wydaj."
+      ping_hc /fail
+      return 1
+    fi
+    log "Wydanie: $WYDANIE = $(skrot "$sha")"
+  elif ! na_main "$sha"; then
+    raport blad "SHA poza main" "„$sha” nie jest pełnym SHA z linii scaleń origin/main. Nic nie zmieniłem."
     ping_hc /fail
     return 1
   fi
@@ -299,7 +403,7 @@ glowna() {
   local ci
   ci=$(czekaj_na_ci "$sha" "$NOCNE_CI_CZEKAJ_MIN")
   if [ "$ci" != zielone ]; then
-    raport uwaga "CI na $(skrot "$sha") nie jest zielone: $ci" "Nie wdrażam. Jutro spróbuję ponownie z nowym main. Kontrole: https://github.com/$REPO/commit/$sha"
+    raport uwaga "CI na $(skrot "$sha") nie jest zielone: $ci" "Nie wdrażam. Jutro spróbuję ponownie (z nowym wydaniem, jeśli będzie). Kontrole: https://github.com/$REPO/commit/$sha"
     ping_hc ""
     return 0
   fi
@@ -422,7 +526,7 @@ ${zablokowane:+$zablokowane
   fi
 
   # ── 8. Raport ──
-  raport ok "wdrożono $(skrot "$sha")" "Było: $(skrot "$wdrozony"). Worker i aplikacja zweryfikowane na nowym SHA.
+  raport ok "wdrożono $(skrot "$sha")${WYDANIE:+ ($WYDANIE)}" "Było: $(skrot "$wdrozony"). Worker i aplikacja zweryfikowane na nowym SHA.
 Migracje: przed=${przed:-brak}, po=${po:-brak}.
 Zmiany:
 $(lista_zmian "$wdrozony" "$sha")"

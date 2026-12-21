@@ -29,7 +29,10 @@ import { toast } from 'sonner';
 import type { z } from 'zod';
 
 import { Button } from '@/components/ui/button';
+import { ProductSuggestInput } from '@/components/invoices/invoice-form-parts/product-suggest-input';
 import { Input } from '@/components/ui/input';
+import type { ProductSuggestion } from '@/lib/produkty/model';
+import { cenaZKatalogu, notaKodowKorekty, stawkaZKatalogu } from '@/lib/produkty/podpowiedz-dokumenty';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -43,9 +46,9 @@ import {
   correctionInvoiceSchema,
   correctionNpIiBuyerError,
   type CorrectionInvoiceSchemaIn,
-  type InvoiceLineSchema,
+  type CorrectionLineSchema,
 } from '@/lib/validators/invoice-validators';
-import { calculateCorrectionTotals } from '@/lib/invoices/calculator';
+import { calculateCorrectionTotals, correctionStateAmounts } from '@/lib/invoices/calculator';
 import {
   CORRECTION_PICKER_SIZE,
   type CorrectionParentInvoiceRow,
@@ -54,9 +57,8 @@ import { zeroVatRateFromParentLines } from '@/lib/invoices/correction-amount-cha
 import { addressCountryForKodUE, parseVatUe } from '@/lib/invoices/vat-ue';
 import { dueDateFrom, todayInWarsaw } from '@/lib/format/warsaw-date';
 import { EU_BUYER_COUNTRIES } from '@/lib/schemas/invoice-form';
-import { calculateLineItem } from '@/lib/xml/invoice-calculator';
 import { CORRECTION_TYPE_LABELS } from '@/types/invoice-types';
-import type { CorrectionInvoiceData, ZeroVatAmountChangeRate } from '@/types/invoice-types';
+import type { CorrectionInvoiceData, InvoiceLine, ZeroVatAmountChangeRate } from '@/types/invoice-types';
 import type { InvoiceNumbering } from '@/lib/numeracja/model';
 import { hasSeriesChoice, numberingDefaults, SeriesSelect, useSeriesNumber } from './numeracja/series-select-row';
 
@@ -174,6 +176,7 @@ const ZERO_VAT_RATE_LABELS = {
   np: 'np (nie podlega)',
   np_ii: NP_II_OPTION_LABEL,
   oo: 'oo (odwrotne obciążenie)',
+  zw: 'zw (zwolniona z VAT)',
 } satisfies Record<ZeroVatAmountChangeRate, string>;
 
 /** Etykiety MF `TypKorekty` (1–3) — uproszczony opis dla użytkownika. */
@@ -198,7 +201,20 @@ export interface CorrectionInvoiceFormProps {
   truncated?: boolean;
   /** Krok 2.5: serie numeracji z serią domyślną korekty i podpowiedzią numeru. */
   numbering?: InvoiceNumbering | null;
+  /**
+   * Wyłącznik `catalogHintsDocumentsEnabled` (krok 2.6): podpowiedź produktów z katalogu
+   * w nazwie pozycji tabeli „Jest” (stan po korekcie). Tabela „Było” to stan faktury
+   * korygowanej i podpowiedzi nie ma. Domyślnie wyłączona.
+   */
+  catalogHints?: boolean;
 }
+
+// D35: przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
+const PRZYCZYNA_KOREKTY_ITEMS = [
+  { value: 'blad_rachunkowy', label: 'Błąd rachunkowy albo oczywista omyłka' },
+  { value: 'blad_w_dniu_sprzedazy', label: 'Inny błąd, który istniał w dniu sprzedaży' },
+  { value: 'nowa_okolicznosc', label: 'Nowa okoliczność po sprzedaży (rabat, zwrot, zmiana ceny)' },
+]
 
 // Daty w czasie polskim, nie UTC (F-013).
 const TYPOLOGY_KOREKTY_ITEMS = (
@@ -240,10 +256,13 @@ function correctionDataFromForm(v: CorrectionFormParsed): CorrectionInvoiceData 
     parentKsefNumber: v.parentKsefNumber,
     correctionType: v.correctionType,
     correctionReason: v.correctionReason,
+    correctionCause: v.correctionCause ?? null,
     typKorekty: v.typKorekty,
     linesBefore: v.linesBefore,
     linesAfter: v.linesAfter,
     amountChange: v.amountChange,
+    // Faktura w cenach brutto (D6): znacznik z kontekstu; serwer sprawdza go sam i przy zapisie nadaje własny.
+    ...(v.pricesGross ? { pricesGross: true as const } : {}),
   };
 }
 
@@ -278,8 +297,11 @@ function buildDefaultCorrectionFormValues(
     parentInvoiceIssueDate: ctx.issueDate,
     parentKsefNumber: ctx.ksefNumber ?? undefined,
 
-    correctionType: 'before_after',
+    // Faktura z pozycją od brutto bez cen brutto na fakturze (np. abonament): korekty pozycji
+    // nie ma (serwer odmawia), domyślnie anulowanie. Faktura w cenach brutto ma ją (D6).
+    correctionType: ctx.beforeAfterRefusal ? 'cancellation' : 'before_after',
     correctionReason: '',
+    correctionCause: undefined,
     typKorekty: '2',
 
     seller: ctx.seller,
@@ -288,16 +310,17 @@ function buildDefaultCorrectionFormValues(
     linesBefore: ctx.linesBefore,
     linesAfter: structuredClone(ctx.linesAfter),
 
-    // Stawka np / np. II / oo nie wynika z kwot (VAT 0 to także „0 KR”) —
-    // korekta kwotowa bierze ją z pozycji faktury pierwotnej.
-    amountChange: emptyAmountChange(zeroVatRateFromParentLines(ctx.linesBefore)),
+    // Bez `amountChange`: pusty opis zmiany kwoty nie przechodzi schematu, więc szkic „przed / po”
+    // z pustym blokiem się nie zapisywał. Blok powstaje po wyborze korekty kwotowej
+    // (`handleCorrectionTypeChange`) i znika po wyborze innego rodzaju.
+    ...(ctx.pricesGross ? { pricesGross: true as const } : {}),
   };
 }
 
 const labelClass =
   'text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1.5 block';
 
-type InvoiceLineDraft = InvoiceLineSchema;
+type InvoiceLineDraft = CorrectionLineSchema;
 
 const defaultLineRow: InvoiceLineDraft = {
   name: 'Pozycja',
@@ -315,6 +338,7 @@ export function CorrectionInvoiceForm({
   searchQuery = '',
   truncated = false,
   numbering = null,
+  catalogHints = false,
 }: CorrectionInvoiceFormProps) {
   const validPreselect = useMemo(() => {
     const id = preselectedParentId?.trim();
@@ -562,6 +586,7 @@ export function CorrectionInvoiceForm({
       onPickOther={handleBackToPick}
       tenantId={tenantId}
       numbering={numbering}
+      catalogHints={catalogHints}
     />
   );
 }
@@ -622,9 +647,10 @@ interface CorrectionFillFormProps {
   onPickOther: () => void;
   tenantId: string;
   numbering: InvoiceNumbering | null;
+  catalogHints: boolean;
 }
 
-function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, numbering }: CorrectionFillFormProps) {
+function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, numbering, catalogHints }: CorrectionFillFormProps) {
   const router = useRouter();
   const [isSaving, startSaving] = useTransition();
   const [isSending, startSending] = useTransition();
@@ -649,7 +675,14 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
   });
 
   const correctionType = useWatch({ control: form.control, name: 'correctionType' });
+  // Pozycje od brutto bez cen brutto na fakturze (cena brutto nadana przez serwer): bez korekty
+  // „przed/po”, jak na serwerze. Faktura w cenach brutto (D6) ma ją z cenami brutto pozycji.
+  const linesBeforeWatched = useWatch({ control: form.control, name: 'linesBefore' });
+  const fakturaWCenachBrutto = useWatch({ control: form.control, name: 'pricesGross' }) === true;
+  const odBrutto = !fakturaWCenachBrutto && (linesBeforeWatched ?? []).some((l) => l?.unitPriceGross !== undefined);
+  const typeItems = odBrutto ? CORRECTION_TYPE_ITEMS.filter((o) => o.value !== 'before_after') : CORRECTION_TYPE_ITEMS;
   const typKorekty = useWatch({ control: form.control, name: 'typKorekty' }) ?? '2';
+  const correctionCause = useWatch({ control: form.control, name: 'correctionCause' });
   const paymentMethod = useWatch({ control: form.control, name: 'paymentMethod' });
   const issueDateWatch = useWatch({ control: form.control, name: 'issueDate' }) ?? defaults.issueDate;
 
@@ -678,8 +711,12 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
   const handleCorrectionTypeChange = (value: CorrectionFormParsed['correctionType']) => {
     form.setValue('correctionType', value);
     const current = form.getValues('amountChange');
+    // Stawka np / np. II / oo nie wynika z kwot (VAT 0 to także „0 KR”) —
+    // korekta kwotowa bierze ją z pozycji faktury pierwotnej.
     if (value === 'amount_change' && !current) {
       form.setValue('amountChange', emptyAmountChange(parentZeroVatRate));
+    } else if (value !== 'amount_change' && current) {
+      form.setValue('amountChange', undefined);
     }
   };
 
@@ -707,6 +744,11 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
   const handleSend = () => {
     form.handleSubmit(
       async (data) => {
+        if (!data.correctionCause) {
+          form.setError('correctionCause', { message: 'Wybierz, czego dotyczy korekta: od tego zależy, w którym okresie rozliczysz korektę.' });
+          toast.error('Wybierz, czego dotyczy korekta')
+          return
+        }
         startSending(async () => {
           const result = await saveAndSendCorrectionAction(data, tenantId);
           if (result.success) {
@@ -800,7 +842,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
           <Label htmlFor="kor-typ" className={labelClass}>Typ korekty</Label>
           <Select
             value={correctionType}
-            items={CORRECTION_TYPE_ITEMS}
+            items={typeItems}
             onValueChange={(v) => {
               if (v == null) return
               handleCorrectionTypeChange(v as CorrectionFormParsed['correctionType'])
@@ -814,13 +856,18 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
               <SelectValue placeholder="Typ" />
             </SelectTrigger>
             <SelectContent>
-              {CORRECTION_TYPE_ITEMS.map((o) => (
+              {typeItems.map((o) => (
                 <SelectItem key={o.value} value={o.value}>
                   {o.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+          {odBrutto ? (
+            <p className="text-xs text-muted-foreground mt-1.5">
+              Pozycje tej faktury liczą VAT od ceny brutto, więc korekta pozycji („przed / po”) jest niedostępna. Anuluj fakturę albo wystaw korektę kwotową.
+            </p>
+          ) : null}
           {form.formState.errors.correctionType && (
             <p id="kor-typ-error" role="alert" className="mt-1 text-xs text-red-600">
               {form.formState.errors.correctionType.message}
@@ -865,6 +912,42 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
         </div>
 
         <div>
+          <Label htmlFor="kor-przyczyna-rodzaj" className={labelClass}>Czego dotyczy korekta (obowiązkowe przy wysyłce)</Label>
+          <Select
+            value={correctionCause ?? ''}
+            items={PRZYCZYNA_KOREKTY_ITEMS}
+            onValueChange={(v) => {
+              if (v == null) return
+              form.setValue('correctionCause', v as CorrectionFormParsed['correctionCause'], { shouldDirty: true })
+              form.clearErrors('correctionCause')
+            }}
+          >
+            <SelectTrigger
+              id="kor-przyczyna-rodzaj"
+              aria-invalid={form.formState.errors.correctionCause ? true : undefined}
+              aria-describedby="kor-przyczyna-rodzaj-opis"
+            >
+              <SelectValue placeholder="Wybierz, czego dotyczy" />
+            </SelectTrigger>
+            <SelectContent>
+              {PRZYCZYNA_KOREKTY_ITEMS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p id="kor-przyczyna-rodzaj-opis" className="mt-1 text-xs text-muted-foreground">
+            Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. Gdy nie jesteś pewien, zapytaj księgowego.
+          </p>
+          {form.formState.errors.correctionCause ? (
+            <p role="alert" className="mt-1 text-xs text-red-600">
+              {form.formState.errors.correctionCause.message}
+            </p>
+          ) : null}
+        </div>
+
+        <div>
           <Label htmlFor="kor-przyczyna" className={labelClass}>Przyczyna korekty (obowiązkowe)</Label>
           <Textarea
             id="kor-przyczyna"
@@ -884,7 +967,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
       </section>
 
       {correctionType === 'before_after' ?
-        <BeforeAfterSection form={form} npIiBlock={npIiBlock} />
+        <BeforeAfterSection form={form} npIiBlock={npIiBlock} catalogHints={catalogHints} />
       : null}
       {correctionType === 'amount_change' ?
         <AmountChangeSection form={form} zeroVatRate={parentZeroVatRate} />
@@ -1005,6 +1088,27 @@ function linesTableClasses() {
   };
 }
 
+/** Pozycja formularza (pola mogą być puste w trakcie wpisywania) jako pozycja korekty do liczenia kwot. */
+function formLine(
+  line: (Partial<Omit<CorrectionLineSchema, 'recordedAmounts'>> & {
+    recordedAmounts?: Partial<NonNullable<CorrectionLineSchema['recordedAmounts']>>;
+  }) | undefined,
+): InvoiceLine {
+  const recorded = line?.recordedAmounts;
+  return {
+    name: line?.name ?? '',
+    unit: line?.unit ?? '',
+    quantity: Number(line?.quantity) || 0,
+    unitPriceNet: Number(line?.unitPriceNet) || 0,
+    // Faktura w cenach brutto (D6): cena brutto pozycji, od niej serwer liczy stan po.
+    ...(line?.unitPriceGross !== undefined ? { unitPriceGross: Number(line.unitPriceGross) || 0 } : {}),
+    vatRate: line?.vatRate ?? '23',
+    ...(recorded?.netAmount !== undefined && recorded.vatAmount !== undefined && recorded.grossAmount !== undefined
+      ? { recordedAmounts: { netAmount: recorded.netAmount, vatAmount: recorded.vatAmount, grossAmount: recorded.grossAmount } }
+      : {}),
+  };
+}
+
 function CorrectionLinesTable(props: {
   title: string;
   subtitle?: string;
@@ -1012,17 +1116,54 @@ function CorrectionLinesTable(props: {
   name: 'linesBefore' | 'linesAfter';
   /** `null` — np. II dozwolona; inaczej komunikat dla pozycji z np. II. */
   npIiBlock: string | null;
+  /** Podpowiedź katalogu w nazwie pozycji; tylko w tabeli „Jest” (`linesAfter`). */
+  catalogHints?: boolean;
 }) {
   const { title, subtitle, form, name, npIiBlock } = props;
+  const catalogHere = props.catalogHints === true && name === 'linesAfter';
   const { fields, append, remove } = useFieldArray({
     control: form.control,
     name,
     shouldUnregister: false,
   });
   const watched = useWatch({ control: form.control, name });
+  // Faktura w cenach brutto (D6): kolumna „Cena brutto” zamiast „Cena netto”.
+  const grossPrices = useWatch({ control: form.control, name: 'pricesGross' }) === true;
+  const watchedBefore = useWatch({ control: form.control, name: 'linesBefore' });
+  // Plan zero C3: „zw” tylko przy fakturze z pozycją „zw” (firma zwolniona z VAT), bo
+  // korekta bierze podstawę zwolnienia z faktury korygowanej; czynny podatnik jej nie wybierze.
+  const zwAllowed = (form.formState.defaultValues?.linesBefore ?? []).some((line) => line?.vatRate === 'zw');
+  // Kwoty jak na serwerze (`correctionStateAmounts`): pozycja „Było” bez zmian względem faktury
+  // ma kwoty z jej zapisu, pozycja „Jest” bez zmian względem „Było” też; zmieniona albo
+  // dopisana liczy się od ilości × ceny netto.
+  const amounts = correctionStateAmounts(
+    (name === 'linesBefore' ? form.formState.defaultValues?.linesBefore ?? [] : watchedBefore ?? []).map(formLine),
+    (watched ?? []).map(formLine),
+  ).after;
   const c = linesTableClasses();
   const lineErrors =
     name === 'linesBefore' ? form.formState.errors.linesBefore : form.formState.errors.linesAfter;
+
+  /**
+   * Wybór produktu z katalogu w tabeli „Jest” (krok 2.6): nazwa, jednostka, cena
+   * (brutto przy fakturze w cenach brutto, inaczej netto) i stawka, którą lista
+   * wyboru tej tabeli przyjmuje. „zw” tylko przy fakturze z „zw”, np. II tylko
+   * u nabywcy, który ją dopuszcza. Ilości nie ruszamy. Kody PKWiU i GTU produktu
+   * nie idą do korekty (bierze je z faktury korygowanej): uwaga pod polem.
+   */
+  const chooseProduct = (index: number, p: ProductSuggestion): string | null => {
+    const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
+    form.setValue(`linesAfter.${index}.name`, p.name, opts);
+    form.setValue(`linesAfter.${index}.unit`, p.unit, opts);
+    const price = cenaZKatalogu(p, grossPrices);
+    if (price.value !== null) {
+      form.setValue(grossPrices ? `linesAfter.${index}.unitPriceGross` : `linesAfter.${index}.unitPriceNet`, price.value, opts);
+    }
+    const dozwolone = ['23', '8', '5', '0', 'oo', 'np', ...(npIiBlock === null ? ['np_ii'] : []), ...(zwAllowed ? ['zw'] : [])];
+    const rate = stawkaZKatalogu(p, dozwolone, zwAllowed);
+    if (rate.rate) form.setValue(`linesAfter.${index}.vatRate`, rate.rate, opts);
+    return [price.note, rate.note, notaKodowKorekty(p)].filter(Boolean).join(' ') || null;
+  };
 
   /**
    * Błąd stawki pozycji: ze schematu, a bez niego — np. II u nabywcy, który jej
@@ -1044,7 +1185,7 @@ function CorrectionLinesTable(props: {
             <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
           : null}
         </div>
-        <Button type="button" variant="glass" size="sm" onClick={() => append(defaultLineRow)}>
+        <Button type="button" variant="glass" size="sm" onClick={() => append(grossPrices ? { ...defaultLineRow, unitPriceGross: 0 } : defaultLineRow)}>
           <Plus className="mr-2 h-4 w-4" />
           Dodaj pozycję
         </Button>
@@ -1054,7 +1195,7 @@ function CorrectionLinesTable(props: {
         <table className="w-full text-sm">
           <thead className={c.thead}>
             <tr className="">
-              {['#', 'Nazwa', 'J.m.', 'Ilość', 'Cena netto', 'VAT', 'Netto', 'Brutto', ''].map(
+              {['#', 'Nazwa', 'J.m.', 'Ilość', grossPrices ? 'Cena brutto' : 'Cena netto', 'VAT', 'Netto', 'Brutto', ''].map(
                 (h) => (
                   <th key={`${title}-${h}`} className={c.th}>
                     {h}
@@ -1066,16 +1207,22 @@ function CorrectionLinesTable(props: {
           <tbody>
             {fields.map((field, index) => {
               const wl = watched?.[index];
-              const calc = calculateLineItem({
-                quantity: Number(wl?.quantity) || 0,
-                unitPriceNet: Number(wl?.unitPriceNet) || 0,
-                vatRate: wl?.vatRate ?? '23',
-              });
+              const calc = amounts[index] ?? { netAmount: 0, vatAmount: 0, grossAmount: 0 };
               return (
                 <tr key={field.id} className={c.tdRow}>
                   <td className="py-3 text-muted-foreground">{index + 1}</td>
                   <td className="py-3 pr-2">
-                    <Input className="h-9 min-w-[8rem]" aria-label={`Nazwa pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.name`)} />
+                    {catalogHere ? (
+                      <ProductSuggestInput
+                        className="h-9 min-w-[8rem]"
+                        ariaLabel={`Nazwa pozycji ${index + 1} (${title})`}
+                        field={form.register(`${name}.${index}.name`)}
+                        pricesGross={grossPrices}
+                        onChoose={(p) => chooseProduct(index, p)}
+                      />
+                    ) : (
+                      <Input className="h-9 min-w-[8rem]" aria-label={`Nazwa pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.name`)} />
+                    )}
                   </td>
                   <td className="py-3 pr-2">
                     <Input className="h-9 w-20" aria-label={`Jednostka pozycji ${index + 1} (${title})`} {...form.register(`${name}.${index}.unit`)} />
@@ -1093,9 +1240,11 @@ function CorrectionLinesTable(props: {
                     <Input
                       type="number"
                       step="0.01"
-                      aria-label={`Cena netto pozycji ${index + 1} (${title})`}
+                      aria-label={`${grossPrices ? 'Cena brutto' : 'Cena netto'} pozycji ${index + 1} (${title})`}
                       className="h-9 w-28 tabular-nums"
-                      {...form.register(`${name}.${index}.unitPriceNet`, { valueAsNumber: true })}
+                      {...(grossPrices
+                        ? form.register(`${name}.${index}.unitPriceGross`, { valueAsNumber: true })
+                        : form.register(`${name}.${index}.unitPriceNet`, { valueAsNumber: true }))}
                     />
                   </td>
                   <td className="py-3 pr-2">
@@ -1115,6 +1264,7 @@ function CorrectionLinesTable(props: {
                       {npIiBlock === null || wl?.vatRate === 'np_ii' ?
                         <option value="np_ii">{NP_II_OPTION_LABEL}</option>
                       : null}
+                      {zwAllowed || wl?.vatRate === 'zw' ? <option value="zw">zw</option> : null}
                     </select>
                   </td>
                   <td className="py-3 pr-2 text-right tabular-nums">
@@ -1172,9 +1322,11 @@ function CorrectionLinesTable(props: {
 function BeforeAfterSection({
   form,
   npIiBlock,
+  catalogHints,
 }: {
   form: UseFormReturn<CorrectionFormIn, unknown, CorrectionFormParsed>;
   npIiBlock: string | null;
+  catalogHints: boolean;
 }) {
   const copyLines = () => {
     const lines = structuredClone(form.getValues('linesBefore') ?? []);
@@ -1214,6 +1366,7 @@ function BeforeAfterSection({
         title="Jest"
         subtitle="Stan po korekcie"
         npIiBlock={npIiBlock}
+        catalogHints={catalogHints}
       />
     </section>
   );

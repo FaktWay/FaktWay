@@ -52,7 +52,7 @@ export const MAX_WAIT_RETRIES = 24;
  * Budżet czasu łańcucha pauz po 429 (L1a): przez dobę pauzy nie zużywają
  * prób ani odczekań. Dłużej = MF blokuje trwale (podmiot albo zakres IP),
  * więc pauza liczy się jak zwykła próba i job dochodzi do `onExhausted`
- * (failed `KSEF_RATE_LIMIT`, dalej I6 i TRANSIENT_EXHAUSTED) — wyjście
+ * (failed `KSEF_RATE_LIMIT`, dalej I6 do terminu przesłania) — wyjście
  * zamiast nieskończonego czekania w `queued` (AGENTS.md, protokół pkt 4).
  */
 export const MAX_PAUSE_CHAIN_MS = 24 * 3_600_000;
