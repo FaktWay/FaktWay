@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ════════════════════════════════════════════════════════════════
-# „Najpierw test” dla PR agenta kodu (krok 7 planu automatyzacji)
+# „Najpierw test” dla każdego PR (krok 7 planu automatyzacji; od B1 etapu 0 każdy PR to PR agenta)
 # ────────────────────────────────────────────────────────────────
-# Testy dodane albo zmienione w PR agenta uruchamiamy na kodzie BAZOWYM.
+# Testy dodane albo zmienione w PR uruchamiamy na kodzie BAZOWYM.
 # Muszą tam paść: test, który przechodzi bez poprawki, nie dowodzi ani
 # naprawy błędu, ani nowej funkcji. Na kodzie z PR te same testy sprawdza
 # zwykły job „Typecheck + Lint + Unit tests”.
