@@ -24,7 +24,12 @@ if [ "${ZESTAW}" = "pelny" ]; then
 fi
 
 PORT=3100
+APP_URL_HTTP="http://localhost:${PORT}"
 BASE_URL="http://localhost:${PORT}"
+# U3: pełny zestaw biegnie po https (biometria i reset hasła wymagają zaufanego
+# adresu https w buildzie produkcyjnym, `lib/auth/trusted-origin.ts`). Pośrednik
+# `scripts/ci/e2e-https.mjs` na tym porcie przekazuje do `next start` na PORT.
+HTTPS_PORT=3443
 LOG_DIR="${RUNNER_TEMP:-/tmp}"
 SERVER_LOG="${LOG_DIR}/e2e-${ZESTAW}-serwer.log"
 WORKER_LOG="${LOG_DIR}/e2e-${ZESTAW}-worker.log"
@@ -65,6 +70,32 @@ export NEXT_PUBLIC_SUPABASE_ANON_KEY="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
 export SUPABASE_SERVICE_ROLE_KEY="${SERVICE_ROLE_KEY:-${SECRET_KEY:-}}"
 export SUPABASE_JWT_SECRET="${JWT_SECRET:-}"
 export DATABASE_URL="${DB_URL}"
+if [ "${ZESTAW}" = "pelny" ]; then
+  # U3: jednorazowe CA tylko dla tego przebiegu i certyfikat dla localhost.
+  # Klucz CA znika zaraz po podpisie, więc nikt nim nie podpisze innego adresu.
+  # Zaufanie: Chromium czyta bazę NSS użytkownika (~/.pki/nssdb), Node
+  # (aplikacja, worker, Playwright) NODE_EXTRA_CA_CERTS. Bez ignorowania błędów
+  # certyfikatu: WebAuthn działa tylko na prawdziwie zaufanym https.
+  TLS_DIR="${LOG_DIR}/e2e-tls"
+  mkdir -p "${TLS_DIR}"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=FaktWay E2E CA (jednorazowe)" \
+    -keyout "${TLS_DIR}/ca.key" -out "${TLS_DIR}/ca.pem" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" \
+    -keyout "${TLS_DIR}/localhost.key" -out "${TLS_DIR}/localhost.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' >"${TLS_DIR}/ext.cnf"
+  openssl x509 -req -in "${TLS_DIR}/localhost.csr" -CA "${TLS_DIR}/ca.pem" -CAkey "${TLS_DIR}/ca.key" -CAcreateserial \
+    -days 2 -sha256 -extfile "${TLS_DIR}/ext.cnf" -out "${TLS_DIR}/localhost.pem" 2>/dev/null
+  rm -f "${TLS_DIR}/ca.key"
+  if ! command -v certutil >/dev/null 2>&1; then
+    sudo apt-get install -y -qq libnss3-tools >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools >/dev/null; }
+  fi
+  mkdir -p "${HOME}/.pki/nssdb"
+  [ -f "${HOME}/.pki/nssdb/cert9.db" ] || certutil -d "sql:${HOME}/.pki/nssdb" -N --empty-password
+  certutil -d "sql:${HOME}/.pki/nssdb" -A -t "C,," -n "FaktWay E2E CA" -i "${TLS_DIR}/ca.pem"
+  export NODE_EXTRA_CA_CERTS="${TLS_DIR}/ca.pem"
+  BASE_URL="https://localhost:${HTTPS_PORT}"
+fi
 export NEXT_PUBLIC_APP_URL="${BASE_URL}"
 export NEXT_PUBLIC_APP_ENV="development"
 # Jawny znacznik środowiska nie-produkcyjnego (`lib/security/environment.ts`).
@@ -81,8 +112,8 @@ export E2E_MOCK_KSEF=1 E2E_MOCK_ANTHROPIC=1 E2E_MOCK_RESEND=1 E2E_MOCK_GUS=1
 # Limity prób w pamięci serwera (bez Redisa), jak w `playwright.config.ts`.
 export UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""
 if [ "${ZESTAW}" = "pelny" ]; then
-  # Testy wiedzą, że serwer to build produkcyjny pod http (`e2e/helpers/test-data.ts`).
-  # Tylko pełny zestaw: wymagana kontrola dymna nie pomija przez to żadnego testu.
+  # Testy wiedzą, że serwer to build produkcyjny (`e2e/helpers/test-data.ts`); po
+  # https (U3) nie pomijają już biometrii ani resetu hasła.
   export E2E_BUILD_PRODUKCYJNY=1
   # Pełny zestaw loguje, rejestruje i resetuje hasło formularzem, a bramkę
   # Turnstile omija nagłówek tylko przy logowaniu. Publiczne klucze testowe
@@ -119,7 +150,9 @@ pnpm build
 setsid pnpm start --port "${PORT}" >"${SERVER_LOG}" 2>&1 &
 SERVER_PID=$!
 WORKER_PID=""
+PROXY_PID=""
 zatrzymaj() {
+  if [ -n "${PROXY_PID}" ]; then kill -- "-${PROXY_PID}" 2>/dev/null || true; fi
   if [ -n "${WORKER_PID}" ]; then kill -- "-${WORKER_PID}" 2>/dev/null || true; fi
   kill -- "-${SERVER_PID}" 2>/dev/null || true
   cleanup
@@ -127,13 +160,43 @@ zatrzymaj() {
 trap zatrzymaj EXIT
 
 for _ in $(seq 1 60); do
-  if curl -fsS -o /dev/null "${BASE_URL}/login"; then break; fi
+  if curl -fsS -o /dev/null "${APP_URL_HTTP}/login"; then break; fi
   if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
     echo "::error::Serwer aplikacji nie wstał"; tail -n 100 "${SERVER_LOG}"; exit 1
   fi
   sleep 2
 done
-curl -fsS -o /dev/null "${BASE_URL}/login" || { echo "::error::/login nie odpowiada"; tail -n 100 "${SERVER_LOG}"; exit 1; }
+curl -fsS -o /dev/null "${APP_URL_HTTP}/login" || { echo "::error::/login nie odpowiada"; tail -n 100 "${SERVER_LOG}"; exit 1; }
+
+if [ "${ZESTAW}" = "pelny" ]; then
+  # U3: https przed `next start`. Gotowość przez curl z zaufaniem tylko do CA przebiegu.
+  PROXY_LOG="${LOG_DIR}/e2e-${ZESTAW}-https.log"
+  E2E_TLS_CERT="${TLS_DIR}/localhost.pem" E2E_TLS_KEY="${TLS_DIR}/localhost.key" \
+    E2E_HTTPS_PORT="${HTTPS_PORT}" E2E_CEL_PORT="${PORT}" \
+    setsid node scripts/ci/e2e-https.mjs >"${PROXY_LOG}" 2>&1 &
+  PROXY_PID=$!
+  for _ in $(seq 1 30); do
+    if curl -fsS --cacert "${TLS_DIR}/ca.pem" -o /dev/null "${BASE_URL}/login"; then break; fi
+    sleep 1
+  done
+  curl -fsS --cacert "${TLS_DIR}/ca.pem" -o /dev/null "${BASE_URL}/login" \
+    || { echo "::error::Pośrednik https nie odpowiada"; cat "${PROXY_LOG}"; exit 1; }
+  # Chromium musi ufać certyfikatowi (bez tego WebAuthn i ciasteczka Secure padną
+  # w połowie zestawu): goto bez ignorowania błędów, potem isSecureContext.
+  E2E_BASE_URL="${BASE_URL}" node --input-type=module -e "
+import { chromium } from '@playwright/test';
+const przegladarka = await chromium.launch();
+try {
+  const strona = await przegladarka.newPage();
+  await strona.goto(process.env.E2E_BASE_URL + '/login');
+  const bezpieczny = await strona.evaluate(() => window.isSecureContext && typeof PublicKeyCredential === 'function');
+  if (!bezpieczny) throw new Error('strona nie jest bezpiecznym kontekstem z WebAuthn');
+  console.log('Chromium ufa certyfikatowi przebiegu: ' + process.env.E2E_BASE_URL);
+} finally {
+  await przegladarka.close();
+}
+" || { echo "::error::Chromium nie ufa certyfikatowi https przebiegu (baza NSS)"; exit 1; }
+fi
 
 if [ "${ZESTAW}" = "pelny" ]; then
   # Worker jak drugi kontener na produkcji (ten sam CMD, NODE_ENV=production)

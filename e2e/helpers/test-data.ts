@@ -60,12 +60,12 @@ export const KSEF_MOCK_REFERENCE = '20260512-TEST-REF-0001';
 export const KSEF_MOCK_NUMBER = '1234567890-20260512-AAAAAA000001-AB';
 
 /**
- * C1: pełny zestaw w CI biegnie na buildzie produkcyjnym pod http://localhost.
- * Zaufany adres aplikacji (`lib/auth/trusted-origin.ts`) przyjmuje wtedy tylko
- * https, więc biometria i reset hasła odmawiają. Testy tych ścieżek są tu
- * pomijane (`test.skip`), a nie oznaczone `test.fail`: ten przyjąłby każdą
- * porażkę, także prawdziwy błąd logowania. Biegną lokalnie (`pnpm dev`)
- * i pobiegną w CI, gdy środowisko dostanie https.
+ * C1: build produkcyjny ufa tylko adresowi https (`lib/auth/trusted-origin.ts`),
+ * więc pod http://localhost biometria i reset hasła odmawiają. Od U3 nocny
+ * pełny zestaw biegnie po https (pośrednik `scripts/ci/e2e-https.mjs`
+ * i jednorazowe CA w `scripts/ci/e2e-dymny.sh`) i te testy biegną. Pomijanie
+ * zostaje tylko jako bezpiecznik, gdyby ktoś uruchomił build produkcyjny po
+ * http (`test.skip`, nie `test.fail`: ten przyjąłby każdą porażkę).
  * `E2E_BUILD_PRODUKCYJNY=1` ustawia `scripts/ci/e2e-dymny.sh` (build i `next start`).
  */
 export const PRODUKCJA_NA_HTTP =
@@ -73,4 +73,4 @@ export const PRODUKCJA_NA_HTTP =
   process.env.E2E_BUILD_PRODUKCYJNY === '1' &&
   /^http:\/\//.test(process.env.E2E_BASE_URL ?? '');
 export const POWOD_PRODUKCJA_NA_HTTP =
-  'C1: ograniczenie środowiska: build produkcyjny na http://localhost, a zaufany adres aplikacji (lib/auth/trusted-origin.ts) wymaga wtedy https; pobiegnie po https w CI';
+  'C1: build produkcyjny na http://localhost, a zaufany adres aplikacji (lib/auth/trusted-origin.ts) wymaga https; nocny zestaw biegnie po https (U3)';
