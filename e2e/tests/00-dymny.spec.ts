@@ -65,7 +65,10 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
 
   test('pulpit pokazuje karty bez błędów', async () => {
     await expect(page.getByRole('heading', { name: 'Pulpit' })).toBeAttached();
-    await expect(page.getByText('Faktury w KSeF')).toBeVisible();
+    // Tuż po wejściu na pulpit w drzewie bywają dwie kopie treści (jedna w `#tresc`,
+    // druga z przejścia trasy), więc goły `getByText` łamie tryb ścisły (przebieg
+    // 50888188526): tytuł karty w `#tresc`, pierwszy, jak w teście listy faktur niżej.
+    await expect(page.locator('#tresc').getByText('Faktury w KSeF').first()).toBeVisible();
     // Karta, której loader padł, pokazuje odnośnik do Przepływów.
     await expect(page.getByRole('link', { name: 'Sprawdź w Przepływach' })).toHaveCount(0);
   });
