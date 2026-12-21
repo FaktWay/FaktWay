@@ -155,6 +155,17 @@ test('B4: po skończonym CI na PR z tego repo CI wywołuje automat (harmonogram 
   assert.match(WORKFLOW, /workflow_dispatch:/);
 });
 
+test('U12: automat pomija też budzik z recenzja-ai.yml (w toku, gdy go budzi), ale nie z innego zdarzenia ani pliku', () => {
+  const reszta = [przebieg('Agent guard', 'success'), przebieg('Next build', 'success'), przebieg('Recenzja AI 1', 'success'), przebieg('Recenzja AI 2', 'success')];
+  const recenzja = { event: 'pull_request_target', path: '.github/workflows/recenzja-ai.yml' };
+  const wToku = przebieg('Automat scalania: obudź po recenzji', null, '2026-12-20T05:10:00Z', 'in_progress', recenzja);
+  assert.equal(powodKontroli([wToku, ...reszta], [], WYMAGANE, runy()), null);
+  const zPr = przebieg('Automat scalania: obudź po recenzji', 'failure', '2026-12-20T05:10:00Z', 'completed', { event: 'pull_request', path: '.github/workflows/recenzja-ai.yml' });
+  assert.match(powodKontroli([zPr, ...reszta], [], WYMAGANE, runy()) ?? '', /obudź po recenzji \(failure\)/);
+  const zCi = przebieg('Automat scalania: obudź po recenzji', 'failure', '2026-12-20T05:10:00Z', 'completed', { event: 'pull_request', path: '.github/workflows/ci.yml' });
+  assert.match(powodKontroli([zCi, ...reszta], [], WYMAGANE, runy()) ?? '', /obudź po recenzji \(failure\)/);
+});
+
 test('B4: automat pomija własny budzik z ci.yml (w toku albo czerwony), ale nie budzik z innego workflowu', () => {
   const reszta = [przebieg('Agent guard', 'success'), przebieg('Next build', 'success'), przebieg('Recenzja AI 1', 'success'), przebieg('Recenzja AI 2', 'success')];
   const ci = { event: 'pull_request', path: '.github/workflows/ci.yml' };

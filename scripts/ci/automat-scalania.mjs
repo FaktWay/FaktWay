@@ -83,15 +83,18 @@ function zrodlo(p, poSuite) {
  * Powód, dla którego kontrole nie są kompletnie zielone, albo null.
  * `runy`: przebiegi workflowów dla SHA głowy ({ check_suite_id, event, path }).
  */
-// Budzik automatu na końcu ci.yml (job „Automat scalania: obudź po CI”): bywa
-// jeszcze w toku, gdy automat, którego obudził, startuje, a jego porażka nie
-// mówi nic o PR. Automat pomija go, ale tylko z pull_request w ci.yml.
-const BUDZIK = 'Automat scalania: obudź po CI';
-const ZRODLO_BUDZIKA = 'pull_request:.github/workflows/ci.yml';
+// Budziki automatu: job „Automat scalania: obudź po CI” na końcu ci.yml i job
+// „Automat scalania: obudź po recenzji” w recenzja-ai.yml (U12). Bywają jeszcze
+// w toku, gdy automat, którego obudziły, startuje, a ich porażka nie mówi nic
+// o PR. Automat pomija je, ale tylko z ich własnego zdarzenia i pliku.
+const BUDZIKI = new Map([
+  ['Automat scalania: obudź po CI', 'pull_request:.github/workflows/ci.yml'],
+  ['Automat scalania: obudź po recenzji', 'pull_request_target:.github/workflows/recenzja-ai.yml'],
+]);
 
 export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
   const poSuite = new Map(runy.map((r) => [r.check_suite_id, r]));
-  const przebiegi = wszystkie.filter((p) => !(p.name === BUDZIK && zrodlo(p, poSuite) === ZRODLO_BUDZIKA));
+  const przebiegi = wszystkie.filter((p) => !(BUDZIKI.has(p.name) && zrodlo(p, poSuite) === BUDZIKI.get(p.name)));
   const zrodlaNazwy = new Map();
   for (const p of przebiegi) {
     if (!zrodlaNazwy.has(p.name)) zrodlaNazwy.set(p.name, new Set());

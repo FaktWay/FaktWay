@@ -29,12 +29,33 @@ concurrency:
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
+  # U12: po zielonych recenzjach budzi automat scalania, jak job „Automat
+  # scalania: obudź po CI” w ci.yml. Recenzja (zwłaszcza po powtórce) kończy
+  # się często po CI, a GitHub pomija częsty harmonogram automatu. Osobny job:
+  # token z `actions: write` nie trafia do kroków recenzenta. Bez always():
+  # domyślne success() budzi tylko, gdy obie recenzje są zielone.
+  automat-po-recenzji:
+    name: 'Automat scalania: obudź po recenzji'
+    needs: [recenzja-1, recenzja-2]
+    if: github.event_name != 'merge_group' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Wywołaj automat scalania
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Porażka budzenia nie barwi PR na czerwono (jak w ci.yml).
+        run: gh workflow run automat-scalania.yml --repo "$REPO" --ref main || echo "::warning::Nie udało się obudzić automatu scalania."
+
   recenzja-1:
     name: Recenzja AI 1
     # Szkic: recenzja rusza po „Ready for review” (szkicu i tak nie da się scalić).
     if: github.event_name != 'merge_group' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25 # U12: z jedną powtórką recenzenta
     permissions:
       contents: read
       pull-requests: read
@@ -68,17 +89,43 @@ jobs:
             --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
             --setting-sources user
             --strict-mcp-config
+      # U12: odpowiedź bez jednego obiektu JSON dostaje jedną powtórkę recenzenta.
+      - name: Format odpowiedzi
+        id: format
+        run: node scripts/ci/recenzja-ai.mjs format 1
+        env:
+          DOTYCZY: ${{ steps.przygotuj.outputs.dotyczy }}
+          PLIK_WYKONANIA: ${{ steps.recenzent.outputs.execution_file }}
+      - name: Recenzent (powtórka)
+        id: recenzent_powtorka
+        if: steps.przygotuj.outputs.dotyczy == 'true' && github.event.pull_request.head.repo.full_name == github.repository && steps.format.outputs.powtorz == 'true'
+        uses: anthropics/claude-code-action@61a9c274fa7110a66dfafc1bbbced03833eb25fe # v1.0.269
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: renovate[bot]
+          classify_inline_comments: 'false'
+          prompt: ${{ steps.przygotuj.outputs.polecenie }}
+          claude_args: |
+            --model claude-sonnet-5-5
+            --max-turns 4
+            --tools TodoWrite
+            --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
+            --setting-sources user
+            --strict-mcp-config
+      # Powtórka pominięta: zostaje plik pierwszej odpowiedzi (brak JSON dalej daje czerwone).
       - name: Werdykt
         run: node scripts/ci/recenzja-ai.mjs werdykt 1
         env:
           DOTYCZY: ${{ steps.przygotuj.outputs.dotyczy }}
-          PLIK_WYKONANIA: ${{ steps.recenzent.outputs.execution_file }}
+          POWTORKA: ${{ steps.format.outputs.powtorz }}
+          PLIK_WYKONANIA: ${{ steps.recenzent_powtorka.outputs.execution_file || steps.recenzent.outputs.execution_file }}
 
   recenzja-2:
     name: Recenzja AI 2
     if: github.event_name != 'merge_group' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35 # U12: z jedną powtórką recenzenta
     permissions:
       contents: read
       pull-requests: read
@@ -112,8 +159,34 @@ jobs:
             --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
             --setting-sources user
             --strict-mcp-config
+      # U12: odpowiedź bez jednego obiektu JSON dostaje jedną powtórkę recenzenta.
+      - name: Format odpowiedzi
+        id: format
+        run: node scripts/ci/recenzja-ai.mjs format 2
+        env:
+          DOTYCZY: ${{ steps.przygotuj.outputs.dotyczy }}
+          PLIK_WYKONANIA: ${{ steps.recenzent.outputs.execution_file }}
+      - name: Recenzent (adwokat diabła) (powtórka)
+        id: recenzent_powtorka
+        if: steps.przygotuj.outputs.dotyczy == 'true' && github.event.pull_request.head.repo.full_name == github.repository && steps.format.outputs.powtorz == 'true'
+        uses: anthropics/claude-code-action@61a9c274fa7110a66dfafc1bbbced03833eb25fe # v1.0.269
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: renovate[bot]
+          classify_inline_comments: 'false'
+          prompt: ${{ steps.przygotuj.outputs.polecenie }}
+          claude_args: |
+            --model claude-opus-5-5
+            --max-turns 4
+            --tools TodoWrite
+            --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
+            --setting-sources user
+            --strict-mcp-config
+      # Powtórka pominięta: zostaje plik pierwszej odpowiedzi (brak JSON dalej daje czerwone).
       - name: Werdykt
         run: node scripts/ci/recenzja-ai.mjs werdykt 2
         env:
           DOTYCZY: ${{ steps.przygotuj.outputs.dotyczy }}
-          PLIK_WYKONANIA: ${{ steps.recenzent.outputs.execution_file }}
+          POWTORKA: ${{ steps.format.outputs.powtorz }}
+          PLIK_WYKONANIA: ${{ steps.recenzent_powtorka.outputs.execution_file || steps.recenzent.outputs.execution_file }}
