@@ -17,6 +17,7 @@ on:
     paths:
       - .github/workflows/raport-dnia.yml
       - scripts/nocny/raport-dnia.mjs
+      - scripts/nocny/karty-ksiegowej.mjs
 
 permissions:
   contents: read
@@ -31,7 +32,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # U8: liczby kart księgowej AI (FaktWay/ksiegowa) dla sekcji „Karty”. Sekret
+  # KSIEGOWA_ODCZYT_TOKEN leży w środowisku `ksiegowa` (tylko main, tylko odczyt)
+  # i trafia tylko do tego joba: bez zależności z paczek i bez tokenów Telegrama
+  # i Sentry. Wyjścia to same liczby; nazwy i treść kart nie trafiają do logu.
+  karty:
+    # Tylko kod z main dostaje sekret (także przy ręcznym uruchomieniu z innej gałęzi);
+    # środowisko `ksiegowa` pilnuje tego drugi raz (polityka gałęzi: main).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ksiegowa
+    permissions:
+      contents: read
+    outputs:
+      czeka: ${{ steps.licz.outputs.czeka }}
+      zatwierdzone: ${{ steps.licz.outputs.zatwierdzone }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Policz karty
+        id: licz
+        env:
+          KSIEGOWA_TOKEN: ${{ secrets.KSIEGOWA_ODCZYT_TOKEN }}
+        run: node scripts/nocny/karty-ksiegowej.mjs
+
   raport:
+    # Raport idzie także wtedy, gdy job kart padnie albo jest pominięty (PR, inna
+    # gałąź): sekcja „Karty” mówi wtedy „brak dostępu do repo kart”. Po ręcznym
+    # anulowaniu przebiegu raportu nie ma.
+    needs: karty
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -60,6 +95,8 @@ jobs:
           RAPORT_LIMIT: ${{ vars.RAPORT_LIMIT }}
           # Godzinę bramki liczy z harmonogramu, nie z chwili startu (opóźniony cron nie wyśle drugi raz).
           ZAPLANOWANY_CRON: ${{ github.event.schedule }}
+          KARTY_CZEKA: ${{ needs.karty.outputs.czeka }}
+          KARTY_ZATWIERDZONE: ${{ needs.karty.outputs.zatwierdzone }}
           TRYB: ${{ github.event_name }}
         run: |
           if [ "$TRYB" = workflow_dispatch ]; then

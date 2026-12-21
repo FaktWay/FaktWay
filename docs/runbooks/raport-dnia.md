@@ -15,7 +15,7 @@ uruchamia `scripts/nocny/raport-dnia.mjs`, a ten wysyła krótki raport przez
 | STOP na main | pierwsza linia pliku `STOP` w `main` | „nie” |
 | Nowe błędy z Sentry | problemy widziane pierwszy raz w 24 h: liczba i 3 najczęstsze | „brak dostępu (sekret do dodania)” |
 | Zużycie limitu | zmienna repo `RAPORT_LIMIT` (tekst) | „brak danych” |
-| Karty | prywatne repo kart (jeszcze bez dostępu) | „brak dostępu do repo kart” |
+| Karty | liczba kart w `karty/do-sprawdzenia/` (czekają na księgową AI) i `karty/zatwierdzone/` (dla strażnika wzorców) w FaktWay/ksiegowa na `main`; liczy je job `karty` w środowisku `ksiegowa` (`scripts/nocny/karty-ksiegowej.mjs`), do raportu trafiają tylko liczby | „brak dostępu do repo kart” (brak sekretu, 404, job pominięty w PR albo padł) |
 | Pytania do właściciela | otwarte issue z etykietą `question`, osobno PR z tą etykietą, PR z czerwonymi tylko kontrolami zgód („sprawdź, czy czekają na Twoje etykiety”) | „brak” |
 
 Awaria jednego źródła psuje tylko jego sekcję. Raport ma zwykle poniżej

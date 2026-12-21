@@ -285,9 +285,16 @@ async function sentry({ env, fetch }) {
 // Zużycia limitu planu Claude nie da się odczytać z GitHub Actions: zmienna repo RAPORT_LIMIT (tekst) albo „brak danych”.
 const limit = async ({ env }) => String(env.RAPORT_LIMIT ?? '').trim() || null;
 
-// Karty księgowej AI i strażnika wzorców leżą w prywatnym repo, do którego raport nie ma jeszcze dostępu.
-// Po nadaniu dostępu źródło zwraca { czekaNaKsiegowa, zatwierdzone }; do tego czasu null („brak dostępu”).
-const karty = async () => null;
+// U8: karty księgowej AI leżą w prywatnym repo FaktWay/ksiegowa. Liczy je osobny job `karty`
+// (środowisko `ksiegowa`, scripts/nocny/karty-ksiegowej.mjs) i oddaje tu same liczby przez
+// KARTY_CZEKA i KARTY_ZATWIERDZONE. Brak albo nie-liczba: null („brak dostępu”).
+const LICZBA = /^\d{1,6}$/;
+const karty = async ({ env }) => {
+  const czeka = String(env.KARTY_CZEKA ?? '').trim();
+  const zatwierdzone = String(env.KARTY_ZATWIERDZONE ?? '').trim();
+  if (!LICZBA.test(czeka) || !LICZBA.test(zatwierdzone)) return null;
+  return { czekaNaKsiegowa: Number(czeka), zatwierdzone: Number(zatwierdzone) };
+};
 
 async function pytania({ api, repo }) {
   return api(`repos/${repo}/issues?state=open&labels=question&per_page=20`);
