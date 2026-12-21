@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { CHRONIONE, decyzja, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
+import { CHRONIONE, decyzja, DOZWOLONE_PRZY_STOP, stopNaMain, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/automat-scalania.yml', import.meta.url), 'utf8');
 const REPO = 'FaktWay/FaktWay';
@@ -287,3 +287,35 @@ test('U9: wyjście z kolejki młodsze niż 10 minut czeka (wyścig z pushem i zd
   assert.equal(ocena(wezly1142, { teraz: new Date(kiedy + 11 * 60_000) }).wyrzucony, true, '11 minut po wyjściu');
 });
 
+
+test('STOP na main: automat wpisuje tylko naprawa/* i stop/*, reszta czeka z powodem', () => {
+  assert.deepEqual(DOZWOLONE_PRZY_STOP, ['naprawa/', 'stop/']);
+  const zGalezi = (ref) => pr({ head: { ref, sha: 'a', repo: { full_name: REPO } } });
+  for (const ref of ['budowa/Z-009-zaslepki', 'claude/fix', 'ustawienia/x', 'planista/y', 'wzorce/z', 'naprawa', 'stopka/x']) {
+    assert.match(powodPR(zGalezi(ref), REPO, { stop: true }) ?? '', /STOP na main/, ref);
+    assert.equal(decyzja(zGalezi(ref), REPO, { przebiegi: ZIELONE, statusy: [], runy: runy(), stop: true }, WYMAGANE).scal, false, ref);
+  }
+  for (const ref of ['naprawa/e2e-pulpit', 'stop/e2e-noc-2026-12-21-17']) {
+    assert.equal(powodPR(zGalezi(ref), REPO, { stop: true }), null, ref);
+    assert.equal(decyzja(zGalezi(ref), REPO, { przebiegi: ZIELONE, statusy: [], runy: runy(), stop: true }, WYMAGANE).scal, true, ref);
+  }
+  // Bez STOP zwykła gałąź idzie jak dotąd; STOP nie zdejmuje innych powodów (nocne, wstrzymaj).
+  assert.equal(decyzja(zGalezi('budowa/Z-009-zaslepki'), REPO, { przebiegi: ZIELONE, statusy: [], runy: runy() }, WYMAGANE).scal, true);
+  assert.match(powodPR(pr({ head: { ref: 'naprawa/x', sha: 'a', repo: { full_name: REPO } }, labels: [{ name: 'wstrzymaj' }] }), REPO, { stop: true }) ?? '', /wstrzymaj/);
+});
+
+test('odczyt STOP: plik jest, brak (404), błąd API to STOP z błędem (fail-closed)', async () => {
+  const sciezki = [];
+  const jest = await stopNaMain(REPO, 't', async (sciezka) => { sciezki.push(sciezka); return { name: 'STOP' }; });
+  assert.deepEqual(jest, { stop: true, blad: null });
+  assert.deepEqual(sciezki, ['/repos/FaktWay/FaktWay/contents/STOP?ref=main']);
+  const brak = await stopNaMain(REPO, 't', async () => { throw new Error('GitHub API 404 GET /repos/FaktWay/FaktWay/contents/STOP?ref=main'); });
+  assert.deepEqual(brak, { stop: false, blad: null });
+  for (const kod of ['403', '500', '502']) {
+    const blad = await stopNaMain(REPO, 't', async () => { throw new Error(`GitHub API ${kod} GET /x`); });
+    assert.equal(blad.stop, true, kod);
+    assert.match(blad.blad, new RegExp(kod));
+  }
+  const siec = await stopNaMain(REPO, 't', async () => { throw new Error('fetch failed'); });
+  assert.equal(siec.stop, true);
+});

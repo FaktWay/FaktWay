@@ -81,6 +81,8 @@ jobs:
         run: node --test ops/bramka/test/*.test.mjs
       - name: Test Automat scalania (B4)
         run: node --test scripts/ci/automat-scalania.test.mjs
+      - name: Test Budzik nocy (U14)
+        run: node --test scripts/ci/budzik-nocy.test.mjs
       - name: Test support mail worker (ops/poczta)
         run: node --test ops/poczta/worker.test.mjs
       - name: Test Mutacje przyrostowo (B5)
