@@ -157,6 +157,19 @@ describe('koszt OCR w walucie bez kursu NBP', () => {
     expect(mocks.patches).toEqual([]);
   });
 
+  it('FZ-042: potwierdzenie historycznego kosztu bez zmiany VAT zeruje odliczenie VAT z dokumentu w walucie', async () => {
+    mocks.existing = ocrAed({ is_deductible: true, vat_deductible_amount: 4.76 });
+    const result = await reviewExpenseAction('exp-1', {
+      net_amount: 95.24,
+      vat_amount: 4.76,
+      gross_amount: 100,
+      confirmPlnAmounts: true,
+    } as Updates);
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.patches[0]).toMatchObject({ is_deductible: true, vat_deductible_amount: 0 });
+  });
+
   it('potwierdzenie z odznaczonym KPiR: kwoty w złotych, koszt świadomie poza KPiR', async () => {
     mocks.existing = ocrAed();
     const result = await reviewExpenseAction('exp-1', {

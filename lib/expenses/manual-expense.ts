@@ -24,6 +24,7 @@
  * osoba, sprzedawca, numer, data i brutto w ciągu 2 minut) zwraca istniejący
  * koszt zamiast drugiego. Po 2 minutach ten sam koszt to świadomie nowy wpis.
  */
+import * as Sentry from '@sentry/nextjs';
 import { z } from 'zod';
 
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
@@ -126,6 +127,10 @@ export function firstManualExpenseIssue(error: z.ZodError): string {
 
 type SessionDb = Awaited<ReturnType<typeof createClient>>;
 
+const VAT_READ_FAILED =
+  'Nie udało się odczytać ustawień VAT firmy, więc kosztu nie zapisaliśmy. Spróbuj ponownie za chwilę, ' +
+  'a jeśli to się powtórzy, napisz na pomoc@faktway.pl.';
+
 /** Funkcja 00212 jeszcze nie jest w wygenerowanych typach bazy (types/database.ts po wgraniu migracji). */
 interface ExpenseCreateRpc {
   rpc(
@@ -194,8 +199,14 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     }
   }
 
-  // Zwolnienie podmiotowe odbiera odliczenie VAT (jak w `process-ocr.ts`); odczyt odporny przed 00091.
-  const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  // Zwolnienie podmiotowe odbiera odliczenie VAT (jak w `process-ocr.ts`). Nieudany odczyt to odmowa zapisu.
+  let vatExempt: boolean;
+  try {
+    vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'expenses.manual' }, extra: { tenantId } });
+    return { success: false, error: VAT_READ_FAILED };
+  }
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const row: Database['public']['Tables']['expenses']['Insert'] = {
     tenant_id: tenantId,

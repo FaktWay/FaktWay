@@ -92,7 +92,7 @@ trafiają do dziennika jako `refused` od #257 (#252).
 | incydent przejściowy, stan teraz „przyjęte” | błąd był, automat go odzyskał | nic; przy dużej liczbie — czy KSeF nie miał awarii |
 | „nadal z błędem” | faktura `failed`/`rejected` | karta faktury `/admin/ksef/<id>`; wyjście według kodu: `ksef-error-codes.md` |
 | `XSD_INVALID` albo `INVALID_DOCUMENT`: karta pokazuje zdanie bez tekstu libxml | tak ma być (U3): `last_error` to tekst klienta z nazwą pola; pełny komunikat techniczny leży osobno | audyt `invoice.submit_failed` (`metadata.error`) albo log workera „klasyfikacja błędu” (`errorMessage`); skąd nazwa pola: `fa3-ksef.md`, „Co widzi klient, a co operator” |
-| „przerwane” albo „utknęła” | worker padł w trakcie wysyłki | stan faktury na karcie; `sending` ponad 30 min = I2 → `hamulce-ksef.md`, „Faktura utknęła w wysyłce (I1/I2)” (procedura `scripts/ops/zwolnij-utknieta-wysylke.sh` wchodzi z #260) |
+| „przerwane” albo „utknęła” | worker padł w trakcie wysyłki | stan faktury na karcie; `sending` ponad 30 min = I2 → `hamulce-ksef.md`, „Faktura utknęła w wysyłce (I1/I2)” (cron cyklu życia zwalnia ją sam; gdy nie działa: `scripts/ops/zwolnij-utknieta-wysylke.sh`) |
 | dużo „odmów przed kolejką” | hamulec, MFA, certyfikat albo KSeF niedostępny przy kliknięciu „Wyślij” | kod odmowy; hamulce: `hamulce-ksef.md` |
 | UPO `pending` ponad godzinę | pobranie albo zapis UPO nie skończył się | karta faktury; cron `upo-retry-stale` ponawia |
 | „Odczyt niepełny: … ksef_send_attempts …” | tabela niewidoczna dla PostgREST | czy 00150 jest w `schema_migrations`, `NOTIFY pgrst, 'reload schema'` (AGENTS.md, wgrywanie migracji) |
@@ -102,7 +102,7 @@ trafiają do dziennika jako `refused` od #257 (#252).
 
 | Brak | Gdzie zamiast |
 |---|---|
-| decyzje crona cyklu życia bez joba wysyłki: `ENQUEUE_LOST`, `TRANSIENT_EXHAUSTED` | `/admin/ksef` (lista `failed` wg kodu); audyt tych przejść — luka #1 (migracja) |
+| decyzje crona cyklu życia bez joba wysyłki: `ENQUEUE_LOST` (`TRANSIENT_EXHAUSTED` tylko na starych wierszach — od B2b cron go nie nadaje) | `/admin/ksef` (lista `failed` wg kodu); audyt tych przejść — luka #1 (migracja) |
 | faktury w `offline_queued` | sekcja 4a skryptu kontroli, `offline24-zalegle.md` (od #257); luka #5 |
 | próby sprzed dziennika (przed wdrożeniem 00150 i workera z #249) | tylko ostatni błąd na fakturze |
 | alarmy | monitor alarmów, Sentry, Telegram — dashboard nic nie wysyła |
@@ -118,4 +118,4 @@ trafiają do dziennika jako `refused` od #257 (#252).
 | strona | `app/admin/centrum/bledy/page.tsx` (Server Component, `requireAdmin()`) |
 | dostęp | `lib/auth/admin-guard.ts` |
 | testy | `tests/unit/centrum-bledy-wysylki.test.ts`, `tests/rls-dziennik-prob-wysylki.test.ts` |
-| projekt | `docs/koordynacja/CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md` (C-22), `PLAN-ZERO-ZGUBIONYCH-FAKTUR.md` (A5) |
+| projekt | `docs/archiwum/koordynacja/CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md` (C-22), `PLAN-ZERO-ZGUBIONYCH-FAKTUR.md` (A5) |

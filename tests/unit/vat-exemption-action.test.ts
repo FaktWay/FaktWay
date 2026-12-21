@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   updates: [] as unknown[],
   before: null as string | null,
+  emptyRead: false,
   updateError: null as { code?: string; message: string } | null,
 }));
 
@@ -26,7 +27,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           return q;
         },
         eq: () => q,
-        maybeSingle: async () => ({ data: { vat_exemption_basis: mocks.before }, error: null }),
+        maybeSingle: async () => ({ data: mocks.emptyRead ? null : { vat_exemption_basis: mocks.before }, error: null }),
         then: (ok: (v: unknown) => unknown) => {
           if (patch) mocks.updates.push(patch);
           return Promise.resolve({ error: mocks.updateError }).then(ok);
@@ -51,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.updates = [];
   mocks.before = null;
+  mocks.emptyRead = false;
   mocks.updateError = null;
   mocks.requireOrgRole.mockResolvedValue(CTX);
 });
@@ -100,6 +102,15 @@ describe('ustawienie zwolnienia z VAT', () => {
     const result = await updateVatExemptionAction('ab');
     expect(result.success).toBe(false);
     expect(mocks.updates).toEqual([]);
+  });
+
+  it('nieudany odczyt obecnego ustawienia: komunikat, bez zapisu i bez audytu', async () => {
+    mocks.emptyRead = true;
+    const result = await updateVatExemptionAction('');
+    expect(result).toMatchObject({ success: false });
+    expect(result.success === false && result.error).toContain('pomoc@faktway.pl');
+    expect(mocks.updates).toEqual([]);
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it('przed migracją 00091: czytelny komunikat, bez wpisu do audytu', async () => {

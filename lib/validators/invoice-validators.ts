@@ -90,6 +90,10 @@ const dateSchema = z
 // Pozycja faktury
 // ============================================================================
 
+/** D35: przyczyny korekty (kolumna `invoices.correction_cause`). */
+export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'] as const;
+export type CorrectionCause = (typeof CORRECTION_CAUSES)[number];
+
 export const invoiceLineSchema = z.object({
   name: z
     .string()
@@ -328,6 +332,13 @@ export const correctionInvoiceSchema = z
       .refine(notBlank, 'Wymagane uzasadnienie min. 5 znaków')
       .refine(isXmlSafe, NO_CONTROL_CHARS_MESSAGE),
 
+    /**
+     * D35 (00222): przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
+     * Formularz wymaga wyboru; brak (starsi klienci, aplikacja mobilna) zapisuje null
+     * i okres liczy się od dnia wystawienia korekty.
+     */
+    correctionCause: z.enum(CORRECTION_CAUSES).nullish(),
+
     /** MF `TTypKorekty`: 1 skutek okres pierwotny / 2 skutek data korekty / 3 inna. */
     typKorekty: z.enum(['1', '2', '3']).default('2'),
 
@@ -336,6 +347,9 @@ export const correctionInvoiceSchema = z
 
     linesBefore: z.array(correctionLineSchema).optional(),
     linesAfter: z.array(correctionLineSchema).optional(),
+
+    /** Faktura korygowana w cenach brutto (D6): nadaje ją serwer, z żądania się nie liczy. */
+    pricesGross: z.literal(true).optional(),
 
     amountChange: z
       .object({
@@ -351,6 +365,8 @@ export const correctionInvoiceSchema = z
           .refine(isXmlSafe, NO_CONTROL_CHARS_MESSAGE),
         /** Stawka bez VAT z faktury pierwotnej (np I / np II / oo) — nie wynika z kwot. */
         vatRate: z.enum(['np', 'np_ii', 'oo', 'zw']).optional(),
+        /** Stawka faktury w cenach brutto (D6): nadaje ją serwer, z żądania się nie liczy. */
+        grossRate: z.enum(['23', '8', '5', '0']).optional(),
       })
       .optional(),
   })
@@ -370,6 +386,10 @@ export const correctionInvoiceSchema = z
   )
   .refine((data) => {
     if (data.correctionType !== 'amount_change' || !data.amountChange) return true;
+    // Faktura w cenach brutto (D6): VAT korekty to wzór od sumy brutto stawki, nie od samej zmiany, więc
+    // stawki nie wyznaczają tu same kwoty. Znacznik z formularza tylko odracza tę kontrolę: serwer
+    // (`normalizePayload`) sam sprawdza fakturę i kwoty, a bez faktury w cenach brutto liczy jak dotąd.
+    if (data.pricesGross === true) return true;
     try {
       resolveAmountChangeVatRate(data.amountChange);
       return true;

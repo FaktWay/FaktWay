@@ -15,6 +15,7 @@ import * as Sentry from '@sentry/nextjs';
 import type Stripe from 'stripe';
 
 import { isSelfInvoicingConfigured } from '@/lib/billing/operator-config';
+import { issueRefundCorrection } from '@/lib/billing/refund-correction-issue';
 import { sendRefundIssuedEmail } from '@/lib/email/send';
 import { getStripe } from '@/lib/stripe/client';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -405,6 +406,17 @@ export async function issueRefund(input: RefundPaymentInput): Promise<RefundResu
     return needsReconciliation();
   }
   await settleFinancialCaseAfterRefund(supabase, payment.id, refund.id);
+  // D14: zwrot całej płatności daje korektę faktury za abonament (za wyłącznikiem).
+  // Nie rzuca; odmowa i błąd zostają w `billing_refund_corrections` i w Sentry,
+  // a operator ponawia akcją `issueRefundCorrectionAction`.
+  const correction = await issueRefundCorrection(refundId);
+  if (correction.status === 'error') {
+    Sentry.captureMessage('Korekta faktury za abonament po zwrocie nie powstała', {
+      level: 'error',
+      tags: { area: 'billing.refund.correction' },
+      extra: { paymentId: payment.id, refundId, message: correction.message },
+    });
+  }
   await notifyCustomerOfRefund({
     tenantId: payment.tenant_id,
     amountCents: refund.amount,

@@ -8,6 +8,7 @@
  * wyboru odrzuci tabelę z samego dnia i zbyt stary zapas.
  */
 
+import { zaslepkaTabelNbp, zaslepkiUslugWlaczone } from '@/lib/e2e/uslugi-zewnetrzne';
 import { rateBefore, type NbpRate, type RateLookup } from '@/lib/flo/nbp';
 
 const NBP_API = 'https://api.nbp.pl/api/exchangerates/rates/a';
@@ -36,6 +37,10 @@ interface NbpApiResponse {
 export async function fetchNbpTablesBefore(currency: string, date: string): Promise<NbpRate[]> {
   const code = currency.trim().toLowerCase();
   if (!/^[a-z]{3}$/.test(code)) return [];
+  // Nocny zestaw E2E (Z-001): stałe tabele bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) {
+    return zaslepkaTabelNbp(code, isoDayOffset(date, -WINDOW_DAYS), isoDayOffset(date, -1));
+  }
   const url = `${NBP_API}/${code}/${isoDayOffset(date, -WINDOW_DAYS)}/${isoDayOffset(date, -1)}/?format=json`;
 
   const response = await fetch(url, {

@@ -2,7 +2,13 @@
 // Endpoint: https://wl-api.mf.gov.pl/api/search/nip/{nip}?date={YYYY-MM-DD}
 // Dokumentacja: https://www.podatki.gov.pl/wykaz-podatnikow-vat-api/
 
+import {
+  zaslepkaBialejListy,
+  zaslepkaSprawdzeniaRachunku,
+  zaslepkiUslugWlaczone,
+} from '@/lib/e2e/uslugi-zewnetrzne';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
 
 const WHITELIST_API = 'https://wl-api.mf.gov.pl/api';
 const TIMEOUT_MS = 8000;
@@ -63,22 +69,25 @@ export async function checkNipInWhitelist(
 
   // Dzień w Polsce (FZ-003): w UTC między 0:00 a 1:00/2:00 byłby wczorajszy.
   const checkDate = date ?? todayInWarsaw();
+  // Nocny zestaw E2E (Z-001): stała odpowiedź bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) return zaslepkaBialejListy(cleanNip);
   const url = `${WHITELIST_API}/search/nip/${cleanNip}?date=${encodeURIComponent(checkDate)}`;
 
+  // Limit obejmuje nagłówki i treść odpowiedzi (LIM-05).
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'KSeF-SaaS/1.0',
-      },
-    });
-
-    clearTimeout(timeoutId);
+    const response = bodyWithinTimeout(
+      await fetch(url, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'KSeF-SaaS/1.0',
+        },
+      }),
+      controller.signal,
+    );
 
     if (response.status === 429) {
       return {
@@ -164,6 +173,8 @@ export async function checkNipInWhitelist(
       error: `Błąd połączenia: ${message}`,
       errorCode: 'API_ERROR',
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -308,19 +319,30 @@ export async function checkBankAccountAssignment(
     return { status: 'error', error: 'NIP, rachunek albo data w złym formacie', errorCode: 'INVALID_INPUT' };
   }
 
+  // Nocny zestaw E2E (Z-001): stała odpowiedź bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) return zaslepkaSprawdzeniaRachunku(cleanNip, cleanAccount, date);
+
   const url = `${WHITELIST_API}/check/nip/${cleanNip}/bank-account/${cleanAccount}?date=${encodeURIComponent(date)}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: { Accept: 'application/json', 'User-Agent': 'KSeF-SaaS/1.0' },
-    });
+    const response = bodyWithinTimeout(
+      await fetch(url, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: { Accept: 'application/json', 'User-Agent': 'KSeF-SaaS/1.0' },
+      }),
+      controller.signal,
+    );
     if (response.status === 429) {
       return { status: 'error', error: 'limit zapytań do wykazu przekroczony', errorCode: 'RATE_LIMIT' };
     }
-    const data: unknown = await response.json().catch(() => null);
+    // Zły JSON to brak danych, ale przerwana treść udanej odpowiedzi to limit
+    // czasu. Przy kodzie błędu status jest już znany i zostaje w komunikacie.
+    const data: unknown = await response.json().catch((error: unknown) => {
+      if (response.ok && controller.signal.aborted) throw error;
+      return null;
+    });
     if (!response.ok) {
       const code = isRecord(data) && typeof data.code === 'string' ? ` ${data.code}` : '';
       const message = isRecord(data) && typeof data.message === 'string' ? `: ${data.message}` : '';

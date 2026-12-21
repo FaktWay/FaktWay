@@ -83,7 +83,7 @@ export interface ImportedInvoiceInsert extends ImportedBuyerIdentity {
   issue_date: string;
   sale_date: string | null;
   seller_nip: string | null;
-  currency: 'PLN';
+  currency: string;
   net_total: number;
   vat_total: number;
   gross_total: number;
@@ -140,7 +140,7 @@ export function buildImportedInvoiceRow(
     sale_date: content.saleDate,
     seller_nip: inv.seller.nip?.replace(/\D/g, '').slice(0, 10) || null,
     buyer_nip: idCols.buyer_nip,
-    currency: 'PLN',
+    currency: inv.currency ?? 'PLN',
     // C5c: faktura bez sum stawek — netto i VAT z pozycji (sprawdzone z P_15), inaczej z nagłówka.
     net_total: amounts.totals?.netTotal ?? inv.totals.netTotal,
     vat_total: amounts.totals?.vatTotal ?? inv.totals.vatTotal,
@@ -403,7 +403,7 @@ function mapPaymentMethodLabel(raw?: string): PaymentInfo['method'] {
 export function paymentInfoFromParsed(inv: ParsedInvoice): PaymentInfo {
   return {
     amountDue: inv.totals.grossTotal,
-    currency: 'PLN',
+    currency: inv.currency ?? 'PLN',
     dueDate: inv.paymentDueDate ?? inv.issueDate,
     method: mapPaymentMethodLabel(inv.paymentMethod),
     bankAccount: inv.bankAccount,

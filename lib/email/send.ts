@@ -22,6 +22,7 @@ import {
   type InvoiceEmailTemplate,
   type InvoiceEmailValues,
 } from './invoice-email-template';
+import { unsentTexts } from '@/lib/ksef/unsent-invoice';
 import AccountDeletionConfirmation from './templates/AccountDeletionConfirmation';
 import CertExpiry from './templates/CertExpiry';
 import GdprDeletionScheduled from './templates/GdprDeletionScheduled';
@@ -30,6 +31,7 @@ import InvoiceDuplicateDecision, { duplicateDecisionSubject } from './templates/
 import InvoiceFailed from './templates/InvoiceFailed';
 import MagicImportCompleted from './templates/MagicImportCompleted';
 import NewLogin from './templates/NewLogin';
+import InvoiceUnsent, { type InvoiceUnsentProps } from './templates/InvoiceUnsent';
 import PaymentFailed from './templates/PaymentFailed';
 import RefundIssued from './templates/RefundIssued';
 import SupportEscalation, { type SupportEscalationProps } from './templates/SupportEscalation';
@@ -287,6 +289,25 @@ export async function sendInvoiceFailedEmail(
   return sendViaResend({
     to: email,
     subject: 'Faktura odrzucona przez KSeF',
+    html,
+    idempotencyKey: options.idempotencyKey,
+  });
+}
+
+/** B2b-2: faktura nie poszła do KSeF — numer, termin i co zrobić (transakcyjny). */
+export async function sendInvoiceUnsentEmail(
+  email: string,
+  payload: Omit<InvoiceUnsentProps, 'appUrl'>,
+  options: SendOptions = {},
+): Promise<EmailStubResult> {
+  if (!isResendConfigured()) {
+    logger.debug(`[email:stub] sendInvoiceUnsentEmail: faktura ${payload.invoiceId} (${payload.variant})`);
+    return { sent: false, reason: 'not-configured' };
+  }
+  const html = await render(InvoiceUnsent({ ...payload, appUrl: APP_URL }));
+  return sendViaResend({
+    to: email,
+    subject: unsentTexts(payload.variant, payload.invoiceNumber, payload.deadline).subject,
     html,
     idempotencyKey: options.idempotencyKey,
   });
