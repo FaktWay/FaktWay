@@ -32,8 +32,13 @@
 // (nadawca spoza filtr/zgody.json) i wyjmuje PR z kolejki. Wpis zrobiony
 // `GITHUB_TOKEN` nie uruchamia kontroli grupy (docs/runbooks/scalanie-pr.md,
 // „Dlaczego PR nie wchodził do kolejki”). Bez sekretu automat tylko wypisuje,
-// co by zrobił. PR wyrzucony z kolejki bez nowego pushu zostaje z `scal`
-// i automat go pomija, dopóki ktoś nie zdejmie etykiety.
+// co by zrobił.
+//
+// U9: PR wyrzucony z kolejki bez nowego pushu (niestabilny test, konflikt
+// z main) miał dawniej `scal` na zawsze i automat go pomijał. Teraz automat
+// zdejmuje wtedy `scal` i pisze komentarz z powodem z GitHuba. Po pierwszym
+// wyrzuceniu wpisze PR jeszcze raz przy komplecie zielonych kontroli; po
+// drugim od ostatniego pushu już nie (bez pętli wpis–wyrzucenie): czeka na push.
 //
 // Kod wyjścia: 0 dobrze (także „nic do zrobienia”), 1 błąd API.
 import { appendFileSync } from 'node:fs';
@@ -135,6 +140,68 @@ export function powodPR(pr, repo) {
   return null;
 }
 
+// ── U9: wyrzucenie z kolejki ───────────────────────────────────────────
+
+/** Ile wyrzuceń od ostatniego pushu zatrzymuje ponowny wpis. */
+export const NAJWIECEJ_WYRZUCEN = 2;
+const POWODY_WYRZUCENIA = {
+  failed_checks: 'czerwona kontrola w grupie kolejki (PR razem z main)',
+  merge_conflict: 'konflikt z main',
+  timed_out: 'kontrole grupy nie skończyły się w czasie',
+  manually_removed: 'ktoś wyjął PR z kolejki ręcznie',
+  invalid_merge_commit: 'GitHub nie złożył commitu grupy',
+};
+
+/** Węzły `timelineItems` z GraphQL → zdarzenia { typ, kiedy, powod?, etykieta? } (typ: dodany, usuniety, etykieta, push). */
+export function zdarzeniaZOsiCzasu(wezly = []) {
+  const wynik = [];
+  for (const w of Array.isArray(wezly) ? wezly : []) {
+    if (w?.__typename === 'AddedToMergeQueueEvent') wynik.push({ typ: 'dodany', kiedy: w.createdAt });
+    else if (w?.__typename === 'RemovedFromMergeQueueEvent') wynik.push({ typ: 'usuniety', kiedy: w.createdAt, powod: String(w.reason ?? '') });
+    else if (w?.__typename === 'LabeledEvent') wynik.push({ typ: 'etykieta', kiedy: w.createdAt, etykieta: w.label?.name });
+    else if (w?.__typename === 'PullRequestCommit') wynik.push({ typ: 'push', kiedy: w.commit?.committedDate });
+    else if (w?.__typename === 'HeadRefForcePushedEvent') wynik.push({ typ: 'push', kiedy: w.createdAt });
+  }
+  return wynik.filter((z) => typeof z.kiedy === 'string');
+}
+
+/**
+ * Czy PR z `scal` wypadł z kolejki bez nowego pushu: nie ma go w kolejce, a ostatnie
+ * wyjście z kolejki (inne niż scalenie) jest późniejsze od ostatniego wpisu i ostatniej
+ * etykiety `scal` (inaczej to wyścig z „Scalaniem na etykietę”). `razy`: wyrzucenia od
+ * ostatniego pushu, także bez etykiety (do decyzji o ponownym wpisie).
+ */
+export function ocenWyrzucenie({ etykiety = [], wKolejce = false, zdarzenia = [] }) {
+  const ostatni = (typ, warunek = () => true) =>
+    zdarzenia.filter((z) => z.typ === typ && warunek(z)).reduce((max, z) => (z.kiedy > max ? z.kiedy : max), '');
+  const push = ostatni('push');
+  const wyrzucenia = zdarzenia.filter((z) => z.typ === 'usuniety' && z.powod !== 'merged');
+  const razy = wyrzucenia.filter((z) => z.kiedy > push).length;
+  const nic = { wyrzucony: false, powod: null, kiedy: null, razy };
+  if (!etykiety.includes(ETYKIETA_SCAL) || wKolejce) return nic;
+  const wyjscie = zdarzenia.filter((z) => z.typ === 'usuniety').sort((a, b) => (a.kiedy < b.kiedy ? -1 : 1)).at(-1);
+  if (!wyjscie || wyjscie.powod === 'merged') return nic;
+  const pozniej = [ostatni('dodany'), ostatni('etykieta', (z) => z.etykieta === ETYKIETA_SCAL), push];
+  if (pozniej.some((kiedy) => kiedy >= wyjscie.kiedy)) return nic;
+  return { wyrzucony: true, powod: wyjscie.powod, kiedy: wyjscie.kiedy, razy };
+}
+
+/** Komentarz automatu przy zdjęciu `scal` z wyrzuconego PR. */
+export function komentarzWyrzucenia({ powod, kiedy, razy, zAutomatu = true }) {
+  const czysty = widoczne(powod).replaceAll('::', ': :');
+  const opis = POWODY_WYRZUCENIA[powod] ?? `powód z GitHuba: ${czysty}`;
+  const dalej = !zAutomatu
+    ? 'Ten PR wpisuje do kolejki nie automat, tylko droga z AGENTS.md (scal-pr.sh po zgodzie właściciela, bramka nocy albo właściciel): ponowny wpis tą samą drogą, po naprawie (konflikt z main: scal main do gałęzi).'
+    : razy >= NAJWIECEJ_WYRZUCEN
+      ? `To już ${razy}. wyrzucenie od ostatniego pushu, więc nie wpiszę go ponownie: potrzebny jest push na tej samej gałęzi z naprawą (konflikt z main: scal main do gałęzi; czerwony test w grupie: napraw go albo zgłoś jako niestabilny).`
+      : 'Gdy wszystkie kontrole PR są zielone, a konfliktu z main nie ma, wpiszę go jeszcze raz (jedna ponowna próba, np. po niestabilnym teście). Konflikt z main: scal main do gałęzi.';
+  return [
+    `Automat scalania: kolejka wyrzuciła ten PR (${widoczne(kiedy)}) bez nowego pushu: ${opis}. Zdejmuję etykietę \`scal\`, żeby PR nie wisiał po cichu.`,
+    '',
+    dalej,
+  ].join('\n');
+}
+
 /** Powód z listy plików i recenzji PR (maszyneria, prośba o zmiany) albo null. */
 export function powodZmian(pliki, recenzje) {
   const maszyneria = pliki.find((p) => [p.filename, p.previous_filename].some((n) => n && MASZYNERIA.some((w) => pasujeDoWzorca(w, n))));
@@ -151,8 +218,10 @@ export function powodZmian(pliki, recenzje) {
  */
 export function decyzja(pr, repo, kontrole, wymagane) {
   const komplet = [...new Set([...wymagane, ...ZAWSZE_WYMAGANE])];
+  const wyrzucenia = kontrole.wyrzucenia ?? 0;
   const powod =
     powodPR(pr, repo) ??
+    (wyrzucenia >= NAJWIECEJ_WYRZUCEN ? `kolejka wyrzuciła PR ${wyrzucenia} razy od ostatniego pushu: czeka na push z naprawą` : null) ??
     powodZmian(kontrole.pliki ?? [], kontrole.recenzje ?? []) ??
     powodKontroli(kontrole.przebiegi, kontrole.statusy, komplet, kontrole.runy ?? []);
   return { numer: pr.number, sha: pr.head?.sha, scal: powod === null, powod: powod ?? 'komplet zielonych kontroli' };
@@ -206,6 +275,40 @@ async function wKolejce(pr, token) {
   return Boolean(dane.node?.mergeQueueEntry);
 }
 
+const OS_CZASU = `query($id: ID!) { node(id: $id) { ... on PullRequest {
+  mergeQueueEntry { id }
+  timelineItems(last: 100, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, LABELED_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) {
+    nodes { __typename
+      ... on AddedToMergeQueueEvent { createdAt }
+      ... on RemovedFromMergeQueueEvent { createdAt reason }
+      ... on LabeledEvent { createdAt label { name } }
+      ... on PullRequestCommit { commit { committedDate } }
+      ... on HeadRefForcePushedEvent { createdAt }
+    } } } } }`;
+
+/** Stan kolejki i oś czasu PR (U9). */
+async function osCzasu(pr, token) {
+  const dane = await graphql(token, OS_CZASU, { id: pr.node_id });
+  return { wKolejce: Boolean(dane.node?.mergeQueueEntry), zdarzenia: zdarzeniaZOsiCzasu(dane.node?.timelineItems?.nodes) };
+}
+
+/** U9: PR z `scal` wyrzucony z kolejki bez pushu: zdejmuje etykietę i pisze komentarz. Zwraca linię logu albo null. */
+async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz) {
+  const etykiety = (krotki.labels ?? []).map((l) => l.name);
+  if (!etykiety.includes(ETYKIETA_SCAL)) return null;
+  const { wKolejce, zdarzenia } = await osCzasu(krotki, czytaj);
+  const w = ocenWyrzucenie({ etykiety, wKolejce, zdarzenia });
+  if (!w.wyrzucony) return null;
+  if (!pisz) return `#${krotki.number}: wyrzucony z kolejki (${w.powod}), ale brak sekretu AUTOMAT_SCALANIA_TOKEN: scal zostaje`;
+  // Czy automat sam wpisze PR ponownie: te same warunki co przy wpisie, bez etykiety `scal`.
+  const bezScal = { ...krotki, labels: (krotki.labels ?? []).filter((l) => l.name !== ETYKIETA_SCAL) };
+  const pliki = powodPR(bezScal, repo) ? [] : await strony(`/repos/${repo}/pulls/${krotki.number}/files`, czytaj);
+  const zAutomatu = !powodPR(bezScal, repo) && !powodZmian(pliki, []);
+  await gh(`/repos/${repo}/issues/${krotki.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzWyrzucenia({ ...w, zAutomatu }) } });
+  await gh(`/repos/${repo}/issues/${krotki.number}/labels/${ETYKIETA_SCAL}`, pisz, { metoda: 'DELETE' });
+  return `#${krotki.number}: wyrzucony z kolejki (${w.powod}, ${w.razy}. raz od pushu): zdjęta etykieta scal, komentarz z powodem`;
+}
+
 async function wpiszDoKolejki(pr, token) {
   await graphql(
     token,
@@ -217,14 +320,16 @@ async function wpiszDoKolejki(pr, token) {
 async function ocenJeden(numer, repo, czytaj, wymagane) {
   const pr = await gh(`/repos/${repo}/pulls/${numer}`, czytaj);
   const sha = pr.head.sha;
-  const [przebiegi, statusy, runy, pliki, recenzje] = await Promise.all([
+  const [przebiegi, statusy, runy, pliki, recenzje, os] = await Promise.all([
     strony(`/repos/${repo}/commits/${sha}/check-runs`, czytaj, 'check_runs'),
     gh(`/repos/${repo}/commits/${sha}/status`, czytaj).then((s) => s.statuses ?? []),
     strony(`/repos/${repo}/actions/runs?head_sha=${sha}`, czytaj, 'workflow_runs'),
     strony(`/repos/${repo}/pulls/${numer}/files`, czytaj),
     strony(`/repos/${repo}/pulls/${numer}/reviews`, czytaj),
+    osCzasu(pr, czytaj),
   ]);
-  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje }, wymagane) };
+  const { razy: wyrzucenia } = ocenWyrzucenie({ zdarzenia: os.zdarzenia });
+  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje, wyrzucenia }, wymagane) };
 }
 
 async function main() {
@@ -235,6 +340,18 @@ async function main() {
   const otwarte = await strony(`/repos/${repo}/pulls?state=open&base=main`, czytaj);
   const linie = [];
   for (const krotki of otwarte) {
+    // U9: najpierw PR z `scal`, który kolejka wyrzuciła bez pushu (każda gałąź, także nocna).
+    try {
+      const sprzatanie = await sprzatnijWyrzucony(krotki, repo, czytaj, pisz);
+      if (sprzatanie) {
+        linie.push(sprzatanie);
+        continue;
+      }
+    } catch (blad) {
+      linie.push(`#${krotki.number}: BŁĄD przy sprawdzaniu wyrzucenia z kolejki: ${blad.message}`);
+      process.exitCode = 1;
+      continue;
+    }
     // Wstępnie na liście (bez mergeable_state); pełny odczyt tylko dla kandydatów.
     const wstepny = powodPR(krotki, repo);
     if (wstepny) {
