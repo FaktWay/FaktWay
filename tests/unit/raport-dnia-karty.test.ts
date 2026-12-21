@@ -97,7 +97,11 @@ describe('karty-ksiegowej.mjs z wiersza poleceń i workflow (U8)', () => {
     expect(start).toBeGreaterThan(-1);
     const job = WORKFLOW.slice(start, WORKFLOW.indexOf('\n  raport:\n'));
     expect(job).toContain('environment: ksiegowa');
-    expect(job).toMatch(/if: github\.event_name != 'pull_request'\n/);
+    expect(job).toMatch(/if: github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'\n/);
+    // Checkout bez obcego refu i bez instalacji paczek: sekret widzi tylko skrypt z main.
+    expect(job).not.toMatch(/^\s+ref:/m);
+    expect(job).not.toMatch(/pnpm install|npm ci|npm install|yarn/);
+    expect(job).toContain('persist-credentials: false');
     expect(job).toContain('KSIEGOWA_TOKEN: ${{ secrets.KSIEGOWA_ODCZYT_TOKEN }}');
     expect(job).toContain('node scripts/nocny/karty-ksiegowej.mjs');
     expect(job).toMatch(/czeka: \$\{\{ steps\.\w+\.outputs\.czeka \}\}/);
@@ -107,7 +111,8 @@ describe('karty-ksiegowej.mjs z wiersza poleceń i workflow (U8)', () => {
   it('job `raport`: liczby z `needs.karty`, raport idzie także, gdy karty padną; sekret kart tylko w jobie kart', () => {
     const raport = WORKFLOW.slice(WORKFLOW.indexOf('\n  raport:\n'));
     expect(raport).toContain('needs: karty');
-    expect(raport).toMatch(/if: \$\{\{ always\(\) \}\}|if: always\(\)/);
+    expect(raport).toContain('if: ${{ !cancelled() }}');
+    expect(raport).not.toContain('always()');
     expect(raport).toContain('KARTY_CZEKA: ${{ needs.karty.outputs.czeka }}');
     expect(raport).toContain('KARTY_ZATWIERDZONE: ${{ needs.karty.outputs.zatwierdzone }}');
     expect(WORKFLOW.match(/secrets\.KSIEGOWA_ODCZYT_TOKEN/g)?.length).toBe(1);

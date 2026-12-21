@@ -37,7 +37,9 @@ jobs:
   # i trafia tylko do tego joba: bez zależności z paczek i bez tokenów Telegrama
   # i Sentry. Wyjścia to same liczby; nazwy i treść kart nie trafiają do logu.
   karty:
-    if: github.event_name != 'pull_request'
+    # Tylko kod z main dostaje sekret (także przy ręcznym uruchomieniu z innej gałęzi);
+    # środowisko `ksiegowa` pilnuje tego drugi raz (polityka gałęzi: main).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: ksiegowa
@@ -60,10 +62,11 @@ jobs:
         run: node scripts/nocny/karty-ksiegowej.mjs
 
   raport:
-    # Raport idzie także wtedy, gdy job kart padnie albo jest pominięty (PR):
-    # sekcja „Karty” mówi wtedy „brak dostępu do repo kart”.
+    # Raport idzie także wtedy, gdy job kart padnie albo jest pominięty (PR, inna
+    # gałąź): sekcja „Karty” mówi wtedy „brak dostępu do repo kart”. Po ręcznym
+    # anulowaniu przebiegu raportu nie ma.
     needs: karty
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
