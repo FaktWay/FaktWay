@@ -61,12 +61,67 @@ Import zapisuje je w `fa3_data.annotations` w kluczach FaktFlow, liczbami
 | `P_23 = 1` | `simplifiedProcedure` | **odmowa** | **odmowa** (bez TT_D) | |
 | `P_22 = 1` | `newMeansOfTransport` | **odmowa** | **odmowa** | szczegóły w archiwum XML |
 | `PMarzy` (`P_PMarzy_*`) | `marginScheme` | **odmowa** | **odmowa** (bez MR_T / MR_UZ) | |
-| `FP`, `TP`, podmiot upoważniony (`RolaPU`), `GTU`, `Procedura` | `fa3_data.ksefMarkers` | **odmowa** | **odmowa** | decyzja Bartosza 06.10: wykrywać i zatrzymywać |
+| `FP` | `fa3_data.ksefMarkers.fp` | **odmowa** | wiersz z `TypDokumentu` FP (krok 1.2); paragon z miesiąca pliku: **odmowa** | RP-FP-02 |
+| `GTU` w pozycjach | `fa3_data.ksefMarkers.gtu` | **odmowa** | `GTU_xx` = 1 w wierszu faktury, gdy każdy kod jest z listy GTU_01-GTU_13; inaczej **odmowa** | krok 2.6, część 2b-2 (RP-JPK-GTU-01); JPK_FA bez zmian |
+| `TP`, podmiot upoważniony (`RolaPU`), `Procedura` | `fa3_data.ksefMarkers` | **odmowa** | **odmowa** | decyzja Bartosza 06.10: wykrywać i zatrzymywać |
 | adnotacja nieczytelna | `annotationProblems` | **odmowa** | **odmowa** | |
 
 JPK_FA(4) umiałby wpisać `P_23` i `P_106E_*`, ale JPK_V7M (to samo
 `amountsOf`) nie ma tych oznaczeń ani kwot marży — odmowa obu plików jest
 celowa, nie „do poprawienia tylko w JPK_FA”.
+
+## Oznaczenia GTU w JPK_V7M (krok 2.6, części 2b-2 i 2b-3)
+
+Reguła RP-JPK-GTU-01 (`filtr/przepisy/ksiegowosc.json`): § 10 ust. 3
+rozporządzenia MFiR z 15.10.2019 (Dz.U. 2019 poz. 1988), sekwencja
+`GTU_01`-`GTU_13` w wierszu sprzedaży XSD JPK_V7M(3). Kod: `gtuOfRow`
+i `gtuOfCorrection` w `lib/exports/jpk-v7m-generator.ts`, GTU faktury
+korygowanej `gtuMarkingsOfFa3` w `lib/exports/data-fetcher.ts`, kody pozycji
+w korekcie `fetchParentInvoiceLines` w `lib/invoices/issue-correction.ts`
+i `withCodesFromBefore` w `lib/ksef/fa3-correction-generator.ts`.
+
+| Dokument | Skąd GTU | JPK_V7M | JPK_FA |
+|---|---|---|---|
+| zwykła faktura z FaktWay | pozycja (`fa3_data.lines[].gtuCode`, z formularza albo katalogu; to samo `GTU` jest w pliku FA(3)) | `GTU_xx` = 1 w wierszu faktury, każdy kod raz, w kolejności XSD | bez pola GTU, plik powstaje |
+| faktura do paragonu (FP) z FaktWay | jak wyżej | wiersz FP (`TypDokumentu` FP) z `GTU_xx` | **odmowa** FP jak dotąd (JPK_FA nie ma oznaczenia FP, RP-FP-02) |
+| faktura z importu | plik KSeF (`fa3_data.ksefMarkers.gtu`) | jak wyżej, gdy każdy kod jest z listy; inaczej **odmowa** | **odmowa** (decyzja 06.10, bez zmian) |
+| korekta FaktWay faktury z GTU | pozycje stanu przed z dokumentu faktury korygowanej (koperta korekty `special_data.correctionData`; to samo `GTU` jest w pliku FA(3) KOR) | `GTU_xx` pozycji, których korekta dotyczy: anulowanie wszystkich, „przed/po” zmienionych i usuniętych, kwotowa pozycji w stawce korekty, gdy mają jedno oznaczenie albo żadnego | odmowa korekt jak dotąd |
+| korekta faktury z GTU, której oznaczeń FaktWay nie zna: dopisuje pozycję albo zmienia nazwę pozycji, kwotowa w stawce z różnymi oznaczeniami albo z GTU i bez, korekta sprzed zapisu kodów w korektach, pozycja dopisana wcześniejszą korektą, faktura z importu | brak albo nieznane | **odmowa** z numerem korekty, faktury korygowanej i kodami | odmowa korekt jak dotąd |
+| korekta faktury bez GTU, także „przed/po”, która dopisuje pozycję z towarem albo usługą z GTU | brak (pozycja dopisana nie ma pola GTU) | wiersz bez GTU (pytanie do księgowej w RP-JPK-GTU-01) | odmowa korekt jak dotąd |
+| zaliczka, faktura rozliczająca | brak pola GTU w formularzu | wiersz bez GTU (pytanie do księgowej w RP-JPK-GTU-01) | jak dotąd |
+
+Pozycja ma jedno oznaczenie GTU (jak `FaWiersz/GTU` w FA(3)), a wiersz
+JPK_V7M dostaje kody wszystkich pozycji faktury. Towar z dwoma oznaczeniami
+(np. GTU_02 i GTU_03, MF, pytania i odpowiedzi, pyt. 14) wymaga więc dwóch
+pozycji z tymi kodami; przy jednej pozycji drugi kod nie trafi do JPK_V7M.
+
+**Korekta faktury z GTU: co widzi klient i co robi operator.** Fakturę
+korygującą oznacza się kodem GTU tylko wtedy, gdy dotyczy pozycji z GTU (MF,
+„Pytania i odpowiedzi JPK_VAT z deklaracją”, faktury korygujące). Korekta
+FaktWay niesie PKWiU i GTU pozycji faktury korygowanej (krok 2.6, część 2b-3),
+więc wiersz korekty dostaje kody pozycji, których dotyczy. Gdy FaktWay tego
+nie wie, nie zgaduje.
+
+1. Klient widzi w module VAT (zamiast kwoty i pliku) komunikat „JPK
+   wstrzymany: faktura KOR/… jest korektą faktury FV/…, która ma w pozycjach
+   oznaczenie GTU (…)” z powodem: korekta dopisuje pozycję albo zmienia nazwę
+   pozycji (taka pozycja nie ma w FaktWay kodów), korekta kwotowa w stawce z różnymi
+   oznaczeniami (z drogą: kolejną korektę wystaw jako korektę pozycji
+   „przed / po”) albo FaktWay nie zna oznaczeń pozycji (korekta sprzed
+   zapisu kodów w korektach, pozycja dopisana wcześniejszą korektą, faktura
+   z importu), i z tym, że JPK_V7M za ten miesiąc trzeba przygotować
+   poza FaktWay. Moduł VAT to dziś jedyna droga do JPK_V7M: w Centrum
+   eksportu JPK_V7M jest wyłączony (`lib/exports/suspended-formats.ts`),
+   a zadanie kończy się komunikatem o wyłączeniu, zanim dojdzie do generatora
+   (`lib/jobs/runners/exports-generate.ts`).
+2. Klientowi: JPK_V7M za ten miesiąc przygotowuje księgowa. Wiersz korekty
+   dostaje kody GTU pozycji, których korekta dotyczy; korekta samych pozycji
+   bez GTU idzie bez oznaczenia. KPiR i CSV z FaktWay działają.
+3. Nie dopisujesz ani nie usuwasz GTU w `fa3_data` faktury ani korekty ani
+   w kopercie korekty (`special_data`): to treść dokumentów przyjętych w KSeF.
+4. Pozycja dopisana w korekcie nie ma w FaktWay pola GTU: przy fakturze z GTU
+   odmowa zostaje, przy fakturze bez GTU wiersz idzie bez oznaczenia (pytanie
+   do księgowej w RP-JPK-GTU-01).
 
 ## Kwoty pozycji i ceny brutto (C5c)
 

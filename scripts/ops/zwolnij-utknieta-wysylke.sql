@@ -7,9 +7,9 @@
 --
 -- Warunki są lustrem strażnika `ksef_lifecycle_violations` (00148):
 --   I2 — `sending` bez znacznika przejęcia albo przejęta ponad 30 min temu
---        (dzierżawa 15 min + 15 min). Automat tylko alarmuje, a RPC operatora
---        (`requeue_ksef_send`, `reset_ksef_send`) przyjmują wyłącznie
---        failed/rejected — bez tego skryptu faktura nie ma wyjścia.
+--        (dzierżawa 15 min + 15 min). RPC operatora (`requeue_ksef_send`,
+--        `reset_ksef_send`) przyjmują wyłącznie failed/rejected. Od G1-LIMIT
+--        cron cyklu życia robi to samo sam; skrypt jest na wypadek, gdy nie działa.
 --   I1 — `queued` ponad 15 min. Cron cyklu życia robi to samo co ten skrypt
 --        co 15 min; skrypt jest dla sytuacji, gdy cron nie działa.
 -- Oba tylko wtedy, gdy w pg-boss nie ma żywego zlecenia wysyłki tej faktury

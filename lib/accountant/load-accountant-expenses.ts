@@ -9,6 +9,8 @@ import {
   type PortalAccess,
   type PortalPage,
 } from '@/lib/accountant/portal-access';
+import type { ExpenseAcceptanceStatus } from '@/lib/expenses/acceptance';
+import { parseAcceptanceListStates } from '@/lib/expenses/acceptance-list';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { monthRange, parseExpenseMonth } from '@/lib/expenses/month';
 import { createAdminClient } from '@/lib/supabase/server';
@@ -36,6 +38,11 @@ export interface AccountantExpenseRow {
   is_reviewed: boolean;
   /** `null`: koszt bez pliku w FaktWay (np. wpisany bez zdjęcia albo XML nie dotarł z KSeF). */
   file_kind: ExpenseFileKind | null;
+  /**
+   * Stan akceptacji księgowej (krok 6.2, część 5b, 00226), tylko nazwa stanu, bez powodu „Do poprawy”.
+   * `null`: stanu nie udało się odczytać (portal pokazuje „Stan akceptacji niedostępny”).
+   */
+  acceptance: ExpenseAcceptanceStatus | null;
 }
 
 export type AccountantExpensesList =
@@ -82,6 +89,31 @@ interface LinkedInvoiceRow extends LinkedInvoiceFile {
 }
 
 type AdminClient = ReturnType<typeof createAdminClient>;
+
+/**
+ * Stany akceptacji kosztów z tej strony listy: `portal_expense_acceptance_states` z firmą z wiersza dostępu.
+ * Informacja pomocnicza, więc błąd, wyjątek i zły kształt dają `null` (lista dalej się ładuje); koszt,
+ * którego baza nie zwróciła, czeka na akceptację, nigdy nie jest zaakceptowany z domysłu.
+ */
+async function readAcceptanceStates(
+  admin: AdminClient,
+  tenantId: string,
+  expenseIds: string[],
+): Promise<Map<string, ExpenseAcceptanceStatus> | null> {
+  if (expenseIds.length === 0) return new Map();
+  try {
+    const { data, error } = await admin.rpc('portal_expense_acceptance_states', {
+      p_tenant_id: tenantId,
+      p_expense_ids: expenseIds,
+    });
+    if (error) return null;
+    const known = parseAcceptanceListStates(data);
+    if (!known) return null;
+    return new Map(expenseIds.map((id) => [id, known.get(id) ?? 'awaiting']));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Koszty firmy z tokenu za miesiąc, strona po stronie (krok 6.2 planu
@@ -133,6 +165,8 @@ async function readExpensesPage(
     }
   }
 
+  const acceptance = await readAcceptanceStates(admin, tenantId, rows.map((row) => row.id));
+
   return {
     status: 'ok',
     page: { page: page.page, pages: page.pages, total: page.total, pageSize: page.pageSize },
@@ -154,6 +188,7 @@ async function readExpensesPage(
         kpir_column: row.kpir_column,
         is_reviewed: row.is_reviewed,
         file_kind: expenseFileKind(row, invoice, tenantId),
+        acceptance: acceptance?.get(row.id) ?? null,
       };
     }),
   };

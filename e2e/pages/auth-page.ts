@@ -41,8 +41,12 @@ export class AuthPage {
   }
 
   async submitRegister(email: string, password: string): Promise<void> {
+    // Formularz ma wymagane imię i nazwisko oraz zgodę na regulamin; bez
+    // nich przeglądarka nie wysyła go wcale.
+    await this.page.locator('#name').fill('Jan Testowy');
     await this.emailInput.fill(email);
     await this.passwordInput.fill(password);
+    await this.page.locator('input[name="terms"]').check();
     // Dokładna nazwa: przy włączonym Google obok stoi „Zarejestruj przez
     // Google”, które dawny wzorzec `/(zarejestruj|utwórz konto)/i` też łapał.
     await this.page.getByRole('button', { name: 'Utwórz konto', exact: true }).click();

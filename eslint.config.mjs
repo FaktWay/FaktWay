@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import vitest from "@vitest/eslint-plugin";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -63,6 +64,29 @@ const eslintConfig = defineConfig([
               message:
                 "Dane przykładowe tylko przez @/lib/demo/tryb-danych (kontekstDanych / trybDanych) — PLAN-PRAWDZIWE-DANE §5.2.",
             },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // B5 etapu 0 (docs/budowa/etap-0.md): test z `.only`, `.skip`, bez asercji
+    // albo zakomentowany zatrzymuje `pnpm lint`. Sprawdza to
+    // `tests/unit/eslint-jakosc-testow.test.ts`. Asercja przez pomocnika liczy
+    // się, gdy nazwa zaczyna się od `oczekuj` albo `sprawdz` (nowe pomocniki
+    // nazywaj tak); niżej z nazwy pomocniki starsze niż ta reguła.
+    files: ["**/*.test.{ts,tsx,js,mjs}"],
+    plugins: { vitest },
+    rules: {
+      "vitest/no-focused-tests": "error",
+      "vitest/no-disabled-tests": "error",
+      "vitest/no-commented-out-tests": "error",
+      "vitest/expect-expect": [
+        "error",
+        {
+          assertFunctionNames: [
+            "expect", "expect*", "assert", "assert*", "*.assert", "oczekuj*", "sprawdz*",
+            "jedenStan", "bezZgubIDubli", "zadanie", "xsdOk", "zaladowalGlowny", "rejects", "reserveAsOther",
           ],
         },
       ],
