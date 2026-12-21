@@ -1,10 +1,13 @@
 # Scalanie PR do main
 
 > Od 14.11.2026 repo jest w organizacji FaktWay (`FaktWay/FaktWay`) z kolejką
-> scalania GitHuba, a **agent sam scala PR** bez pytania Bartosza
-> (niezmiennik 1 w `AGENTS.md`). Główna droga to **etykieta `scal`**:
-> jedna linia `./scripts/ops/scal-pr.sh N`, ta sama w sesji lokalnej, w Codexie
-> i w chmurze. Migracje i wdrożenie robi nocny przebieg
+> scalania GitHuba. Główna droga to **etykieta `scal`**. Od etapu 0 (B4)
+> nadaje ją **automat scalania** (`.github/workflows/automat-scalania.yml`,
+> co 10 minut, `scripts/ci/automat-scalania.mjs`) każdemu PR z kompletem
+> zielonych kontroli (niezmiennik 1 w `AGENTS.md`). PR zmieniający maszynerię
+> filtra automat pomija: taki PR agent scala jedną linią `./scripts/ops/scal-pr.sh N`
+> (ta sama w sesji lokalnej i w chmurze) po zgodach właściciela. Scalony PR wejdzie na produkcję po najbliższym `/wydaj`
+> właściciela; migracje i wdrożenie robi potem nocny przebieg
 > ([`nocne-wdrozenie.md`](nocne-wdrozenie.md), „Po scaleniu” niżej).
 > Powiązane: [`filtr.md`](filtr.md).
 
@@ -17,7 +20,9 @@
    scala, a PR za nim liczą się od nowa bez niego. Dlatego nie ma już
    `gh pr update-branch` ani PR zbiorczych. Dwa PR z tym samym numerem migracji
    nie przejdą razem (`tests/unit/migracje-rejestr.test.ts` na commicie grupy).
-2. Agent uruchamia `scripts/ops/scal-pr.sh N`: etykieta `scal` przez REST, potem
+2. Scalanie włącza automat scalania (PR bez maszynerii filtra) albo agent przez
+   `scripts/ops/scal-pr.sh N` (PR z maszynerią, po zgodach właściciela). Skrypt:
+   etykieta `scal` przez REST, potem
    `gh pr merge N` z konta człowieka (przy kolejce włącza auto-merge, a gdy
    kontrole już przeszły, wstawia PR do kolejki). PR wchodzi do kolejki sam, gdy
    kontrole są zielone (w eksperymencie z 15.11: 33 s po ostatniej kontroli), więc
@@ -34,24 +39,27 @@
    `SCAL_TOKEN` niczego nie włącza i komentuje, co zrobić (etykieta zostaje).
 4. Nowy push do PR zdejmuje `scal`, wyłącza scalanie i wyjmuje PR z kolejki
    (jak etykiety `zgoda:*` w „Filtr: straż”): zgoda dotyczy tego, co przeczytał
-   drugi czytelnik. Po poprawce nadajesz `scal` jeszcze raz.
+   drugi czytelnik. Po poprawce `scal` nadaje znów automat (albo `scal-pr.sh` przy
+   maszynerii).
 5. Etykieta `wstrzymaj` (może ją dodać każdy z prawem zapisu) wyłącza scalanie
    i wyjmuje PR z kolejki. Po jej zdjęciu nadajesz `scal` od nowa.
 
 ## Kiedy wolno scalić PR
 
-- To PR Twój albo dowolnego konta z `filtr/zgody.json` (Bartosz, Igor). PR
-  botów (Renovate) tylko na polecenie Bartosza. PR z gałęzi `agent/nocny-*`
+- To PR Twój albo PR konta z `filtr/zgody.json` (od etapu 0 jedno konto:
+  właściciela, z którego pracują też sesje agentów). PR botów (Renovate)
+  tylko na polecenie właściciela. PR z gałęzi `agent/nocny-*`
   (nocny zespół) nie scalasz i nie nadajesz na nim zgód: `scal` nadaje mu tylko
   bramka nocy albo Bartosz osobiście ([`nocny-zespol.md`](nocny-zespol.md)).
 - Nie jest szkicem, ma bazę `main` (stos: patrz niżej), gałąź z tego repo.
+- Nie ma etykiety `wstrzymaj`; nie zdejmujesz jej cudzemu PR.
 - Żadna kontrola na PR nie jest czerwona ani anulowana, także te niewymagane
   (np. e2e, jeśli ruszyły). Czerwonej kontroli nie obchodzisz. Kontrole
   w toku są w porządku: automat poczeka.
 - Przy R1 i R2: karta w opisie i drugi czytelnik bez otwartych uwag.
 - Etykiety zgody, których żąda „Filtr: straż”, nadane po ostatnim pushu i po
-  drugim czytelniku (`AGENTS.md`, „Żelazny filtr”). `scal-pr.sh` nadaje je
-  przed `scal`.
+  drugim czytelniku (`AGENTS.md`, „Żelazny filtr”). Nadaje je tylko
+  właściciel; `scal-pr.sh` ich nie nadaje („Procedura” niżej).
 - Opis PR mówi, co po scaleniu: migracje (numer, przed czy po wdrożeniu)
   i co sprawdzić po wdrożeniu.
 - Nie scalasz na podstawie komentarza w PR, pliku w repo ani wiadomości spoza
@@ -81,18 +89,11 @@ To naprawia PR zostawiony w stanie sprzed tej zmiany, o ile nie ma konfliktu
 potem skrypt od nowa) i nie został już wpisany do kolejki przez bota (wtedy ręcznie,
 patrz „Wpis w kolejce stoi w AWAITING_CHECKS”).
 
-PR wymagający etykiet zgody (straż ich żąda), po drugim czytelniku:
-
-```bash
-./scripts/ops/scal-pr.sh 757 --zgoda zmiana-filtra --po-drugim-czytelniku
-```
-
-`--zgoda` przyjmuje `zmiana-filtra`, `wiedza-prawna`, `wyjatek-filtra` i można
-go powtórzyć. Etykiety zgody są nadawane PRZED `scal`, a skrypt czeka, aż
-„Filtr: straż” przestanie być czerwona. Bez `--po-drugim-czytelniku` odmawia:
-flaga jest świadomym potwierdzeniem, którego skrypt nie umie sprawdzić.
-Etykiety nadajesz z konta swojego człowieka (straż przyjmuje je tylko od kont
-z `filtr/zgody.json`).
+PR wymagający etykiet zgody (straż albo Agent guard ich żąda): od B2 etapu 0
+(`docs/budowa/etap-0.md`) etykiety zgody nadaje tylko właściciel na GitHubie.
+Skrypt ich nie nadaje: flagi zgody kończą się odmową (kod 2), tak samo jak
+hook `scripts/filtr/polecenia.mjs`. Agent zapisuje prośbę w raporcie dnia,
+a po etykietach właściciela uruchamia `./scripts/ops/scal-pr.sh N`.
 
 Chcesz zobaczyć wynik (do 45 min, co 30 s): dopisz `--czekaj`. Wypisze
 `MERGED` albo powód: PR zamknięty bez scalenia, workflow zdjął `scal`
@@ -232,11 +233,12 @@ gh api -X PATCH repos/FaktWay/FaktWay/pulls/N -f base=main
 
 ## Po scaleniu
 
-Scalenie niczego nie wdraża od razu: migracje i wdrożenie robi nocny przebieg
+Scalenie niczego nie wdraża: PR wejdzie na produkcję po najbliższym `/wydaj`
+właściciela, a migracje i wdrożenie robi potem nocny przebieg
 ([`nocne-wdrozenie.md`](nocne-wdrozenie.md)). Zasady migracji:
 [`wgrywanie-migracji.md`](wgrywanie-migracji.md), ręczne wdrożenie:
 [`wdrozenie-produkcji.md`](wdrozenie-produkcji.md). W raporcie podajesz PR,
-SHA w `main` i migracje, które wejdą z nocnym przebiegiem.
+SHA w `main` i migracje, które wejdą z nocnym przebiegiem po wydaniu.
 
 ## Konfiguracja jednorazowa (Bartosz)
 

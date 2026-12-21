@@ -416,7 +416,7 @@ iść po fazie I; funkcje R1 i R2 dopiero, gdy faza II obejmie ich obszar.
 | Arytmetyka FA(3) | `pnpm verify:fa3` sprawdza XSD i `P_15 = Σ(P_13 + P_14)` dla wszystkich rodzajów, ale nie jest w CI | `scripts/verify-fa3-all-types.ts` |
 | Zaokrąglenia | kilka funkcji o różnym zachowaniu: `ryczalt.ts:75` `doPelnychZlotych` (−1,50 zł daje −1 zł), `pit.ts:58` `doZlotych` (−1,50 zł daje −2 zł), `zus.ts:55` `procentGr`, `lib/xml/invoice-calculator.ts:32` (złote w liczbach zmiennoprzecinkowych z epsilonem), `lib/exports/jpk-v7m-generator.ts:117-126` | pliki obok |
 | Treści bez porad (D8) | sprawdzane punktowo w kilku testach (np. `ksiegowosc-parametry.test.ts:116`, `ksiegowosc-profil.test.ts:161`); strażnik tekstów pilnuje myślników, plakietek i nazwy, nie porad | `tests/unit/teksty-straznik.test.ts` |
-| Raport rewizji z 3.10 | `docs/automation/13_REWIZJA_2026-10-03.md` nie istnieje na dysku: katalog jest poza gitem, a kopia była w usuniętym worktree; wnioski zostały w `GOTOWOSC-DO-WYDANIA.md`, w protokole `AGENTS.md` i w pamięci sesji | `docs/koordynacja/GOTOWOSC-DO-WYDANIA.md` |
+| Raport rewizji z 3.10 | `docs/automation/13_REWIZJA_2026-10-03.md` nie istnieje na dysku: katalog jest poza gitem, a kopia była w usuniętym worktree; wnioski zostały w `GOTOWOSC-DO-WYDANIA.md`, w protokole `AGENTS.md` i w pamięci sesji | `docs/archiwum/koordynacja/GOTOWOSC-DO-WYDANIA.md` |
 
 Wnioski z rewizji, na których stoi ten plan: zielony Vitest z bazą w pamięci
 nie dowodzi niczego o wyzwalaczach; test, który przechodzi przed naprawą, nie

@@ -103,6 +103,11 @@ function hours(ms: number): number {
   return Math.max(1, Math.round(ms / 3_600_000));
 }
 
+/** Jedna karta na fakturę: pod tym kluczem powstaje i pod tym jest odświeżana. */
+export function ksefStatusTopicKey(invoiceId: string): string {
+  return `ksef.status:${invoiceId}`;
+}
+
 export function buildKsefStatusProposal(input: {
   tenantId: string;
   snapshot: SubmissionSnapshot;
@@ -118,7 +123,7 @@ export function buildKsefStatusProposal(input: {
     kind: 'ksef.status' as const,
     // Jedna karta na fakturę. Kolejne stany aktualizują ją w miejscu, zamiast
     // budować kronikę wysyłki w wątku klienta.
-    topicKey: `ksef.status:${snapshot.invoiceId}`,
+    topicKey: ksefStatusTopicKey(snapshot.invoiceId),
     fingerprint: fingerprintOf({
       invoice: snapshot.invoiceId,
       state: snapshot.state,
@@ -151,7 +156,7 @@ export function buildKsefStatusProposal(input: {
       // Nie mówimy „gotowe". Klient ma wiedzieć, że dowodu jeszcze nie ma.
       return {
         ...base,
-        title: `Faktura ${snapshot.invoiceNumber} przyjęta — czekam na poświadczenie`,
+        title: `Faktura ${snapshot.invoiceNumber} przyjęta, czekam na poświadczenie`,
         body: `KSeF przyjął dokument. Urzędowe poświadczenie odbioru jeszcze nie przyszło, czekam ${minutes(verdict.waitingMs)} min. Dam znać, jak będzie.`,
         priority: 65,
       };
