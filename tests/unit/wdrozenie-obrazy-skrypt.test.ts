@@ -59,9 +59,11 @@ if (!hasJq && !onCi) console.warn(`${NO_JQ_MESSAGE}: testy GHCR w tym pliku są 
 let ghcrTest = false;
 
 function itGhcr(name: string, fn: () => void | Promise<void>) {
+  // eslint-disable-next-line vitest/expect-expect -- opakowanie testu: asercje są w fn
   it(name, (ctx) => {
     if (!hasJq) {
       if (onCi) throw new Error(`${NO_JQ_MESSAGE}. Na CI to błąd obrazu runnera, a nie powód do pominięcia testu.`);
+      // eslint-disable-next-line vitest/no-disabled-tests -- pominięcie tylko poza CI; na CI brak jq rzuca błąd linię wyżej
       ctx.skip(NO_JQ_MESSAGE);
     }
     ghcrTest = true;

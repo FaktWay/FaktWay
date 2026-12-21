@@ -1,0 +1,12 @@
+{
+  "_opis": "Zapadka mutacji (B5 etapu 0): wynik Strykera pliku pieniędzy w PR nie spada poniżej tej liczby. Start: nocny przebieg „Filtr mutacje” z 13.12.2026. Podniesienie po lepszych testach: PR z gałęzi ustawienia/*.",
+  "wersja": 1,
+  "pliki": {
+    "lib/ksiegowosc/vat.ts": 73.33,
+    "lib/ksiegowosc/kpir.ts": 85.08,
+    "lib/ksiegowosc/ryczalt.ts": 83.87,
+    "lib/ksiegowosc/pit.ts": 84.21,
+    "lib/ksiegowosc/przelew.ts": 97.87,
+    "lib/ksiegowosc/mikrorachunek.ts": 75.56
+  }
+}

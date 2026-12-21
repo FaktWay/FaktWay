@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 // Bramka dla PR agenta kodu (krok 7 planu automatyzacji, docs/runbooks/agent-kodu.md).
 //
-// PR agenta = gałąź `agent/*` albo commit autorstwa claude[bot]. PR ludzi
-// przechodzą bez zmian. Dla PR agenta:
-//   1. zmiana ścieżki z .github/CODEOWNERS (czytanego z GAŁĘZI BAZOWEJ) wymaga
-//      etykiety `zgoda:obszar-wrazliwy` nadanej przez właściciela tej ścieżki,
+// Od etapu 0 (B1, docs/budowa/etap-0.md) KAŻDY PR to PR agenta: każda gałąź
+// (claude/*, codex/*, ustawienia/*, renovate/*, …) i każdy autor commitów.
+// Projekt prowadzi jedna osoba, która nie czyta kodu, więc „PR człowieka”
+// nie jest już powodem, żeby bramka nie działała. Dla każdego PR:
+//   1. zmiana ścieżki z .github/CODEOWNERS (czytanego z GAŁĘZI BAZOWEJ) jest
+//      tylko wypisywana (`sensitive`). Od B2 etapu 0 werdykt daje wymagana
+//      kontrola „Recenzja AI 2”, która obejmuje każdą taką ścieżkę
+//      (scripts/ci/recenzja-ai.mjs, obszarWrazliwy); etykieta
+//      `zgoda:obszar-wrazliwy` niczego nie zmienia,
 //   2. zmiana kodu w lib/, app/, components/ albo proxy.ts wymaga testu
-//      w tests/ (albo etykiety `zgoda:bez-testu` od właściciela),
+//      w tests/, który pada na kodzie bazowym (Test-first). Od B2 etapu 0
+//      etykieta `zgoda:bez-testu` niczego nie zwalnia: zwolnienie z testu
+//      mają tylko PR bez kodu wykonywalnego,
 //   3. każdy nowy push zdejmuje etykiety zgody — zgoda dotyczy tego, co
 //      człowiek widział.
 //
@@ -18,9 +25,9 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const AGENT_BRANCH_PREFIX = 'agent/';
-export const AGENT_BOT = 'claude[bot]';
+// Dawna zgoda na obszar wrażliwy (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const SENSITIVE_LABEL = 'zgoda:obszar-wrazliwy';
+// Dawna zgoda na kod bez testu (B2 etapu 0: bez skutku, zdejmowana przy pushu).
 export const NO_TEST_LABEL = 'zgoda:bez-testu';
 
 const TEST_FILE = /^tests\/.+\.test\.tsx?$/;
@@ -65,55 +72,34 @@ export function ownersFor(path, rules) {
   return owners;
 }
 
-export function isAgentPr({ headRef, commits }) {
-  if (headRef?.startsWith(AGENT_BRANCH_PREFIX)) return true;
-  return (commits ?? []).some((c) =>
-    [c.author?.login, c.committer?.login, c.commit?.author?.name, c.commit?.committer?.name]
-      .some((who) => typeof who === 'string' && who.toLowerCase() === AGENT_BOT));
-}
-
-/** Kto ostatni nadał etykietę (zdarzenia issue w kolejności chronologicznej). */
-export function lastLabeler(events, label) {
-  let actor = null;
-  for (const e of events ?? []) {
-    if (e.event === 'labeled' && e.label?.name === label) actor = e.actor?.login?.toLowerCase() ?? null;
-  }
-  return actor;
+/**
+ * Czy PR podlega bramce. Od B1 etapu 0: zawsze tak, bez względu na gałąź
+ * i autorów commitów. Argument (`{ headRef, commits }`) jest pomijany.
+ */
+export function isAgentPr() {
+  return true;
 }
 
 /**
  * Decyzja dla PR. `files`: [{ filename, status }], `labels`: nazwy etykiet
  * obecnych na PR, `events`: zdarzenia issue, `rules`: CODEOWNERS z bazy.
  */
-export function evaluate({ agent, files, labels, events, rules }) {
-  if (!agent) return { agent: false, ok: true, reasons: [], sensitive: [], tests: [] };
-
+export function evaluate({ files, rules }) {
+  // Bez wyjątku dla „PR człowieka” (B1 etapu 0): parametr `agent` jest pomijany.
+  // Etykiety i zdarzenia (`labels`, `events`) od B2 nie wpływają na ocenę.
   const reasons = [];
-  const present = new Set(labels ?? []);
   const paths = files.map((f) => f.filename);
 
+  // Obszar wrażliwy ocenia wymagana „Recenzja AI 2” (B2 etapu 0); tu tylko lista.
   const sensitive = paths.filter((p) => ownersFor(p, rules) !== null);
-  if (sensitive.length > 0) {
-    const approver = present.has(SENSITIVE_LABEL) ? lastLabeler(events, SENSITIVE_LABEL) : null;
-    const notApproved = sensitive.filter((p) => !approver || !ownersFor(p, rules).includes(approver));
-    if (notApproved.length > 0) {
-      reasons.push(
-        `Zmiana obszaru wrażliwego bez zgody właściciela (etykieta ${SENSITIVE_LABEL}): ${notApproved.join(', ')}`,
-      );
-    }
-  }
 
   const tests = files
     .filter((f) => f.status !== 'removed' && TEST_FILE.test(f.filename))
     .map((f) => f.filename);
   const code = paths.filter((p) => CODE_FILE.test(p) && !TEST_FILE.test(p));
-  // Zwolnienie z testu (np. sama zmiana tekstów) nadaje ktokolwiek z CODEOWNERS.
-  const maintainers = new Set(rules.flatMap((r) => r.owners));
-  const testWaived = present.has(NO_TEST_LABEL) && maintainers.has(lastLabeler(events, NO_TEST_LABEL) ?? '');
-  if (code.length > 0 && tests.length === 0 && !testWaived) {
-    reasons.push(
-      `Zmiana kodu bez testu w tests/ (najpierw test, który pada bez poprawki; wyjątek: etykieta ${NO_TEST_LABEL}): ${code.join(', ')}`,
-    );
+  // B2 etapu 0: bez zwolnień. Kod wykonywalny zawsze potrzebuje testu.
+  if (code.length > 0 && tests.length === 0) {
+    reasons.push(`Zmiana kodu bez testu w tests/ (najpierw test, który pada bez poprawki): ${code.join(', ')}`);
   }
 
   const unsafe = tests.filter((t) => !SAFE_PATH.test(t));
@@ -166,15 +152,15 @@ async function loadContext(token) {
     paginate(`${base}/pulls/${pr.number}/files`, token),
     paginate(`${base}/pulls/${pr.number}/commits`, token),
   ]);
-  return { event, repo, pr, base, files, commits, agent: isAgentPr({ headRef: pr.head.ref, commits }) };
+  return { event, repo, pr, base, files, commits };
 }
 
 async function guard() {
   const token = process.env.GITHUB_TOKEN;
-  const { event, pr, base, files, agent } = await loadContext(token);
+  const { event, pr, base, files } = await loadContext(token);
   let labels = (pr.labels ?? []).map((l) => l.name);
 
-  if (agent && event.action === 'synchronize') {
+  if (event.action === 'synchronize') {
     for (const label of [SENSITIVE_LABEL, NO_TEST_LABEL].filter((l) => labels.includes(l))) {
       await gh(`${base}/issues/${pr.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE', token, allow404: true });
       console.log(`Nowy push — zdjęto etykietę ${label}; zgoda potrzebna ponownie.`);
@@ -188,14 +174,10 @@ async function guard() {
     { token, allow404: true },
   );
   const rules = owners ? parseCodeowners(Buffer.from(owners.content, 'base64').toString('utf8')) : [];
-  const events = agent ? await paginate(`${base}/issues/${pr.number}/events`, token) : [];
-
-  const result = evaluate({ agent, files, labels, events, rules });
-  const summary = !result.agent
-    ? 'PR człowieka — bramka agenta nie dotyczy.'
-    : result.ok
-      ? `PR agenta — zgody kompletne. Obszary wrażliwe: ${result.sensitive.length}, testy: ${result.tests.length}.`
-      : `PR agenta — ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
+  const result = evaluate({ files, rules });
+  const summary = result.ok
+    ? `Bramka przechodzi. Obszary wrażliwe (ocenia je „Recenzja AI 2”): ${result.sensitive.length}, testy: ${result.tests.length}.`
+    : `PR ZABLOKOWANY:\n- ${result.reasons.join('\n- ')}`;
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
   if (!result.ok) process.exitCode = 1;
@@ -203,12 +185,12 @@ async function guard() {
 
 async function detect() {
   const token = process.env.GITHUB_TOKEN;
-  const { files, agent } = await loadContext(token);
-  const result = evaluate({ agent, files, labels: [], events: [], rules: [] });
-  const run = Boolean(result.agent && result.runTestFirst);
+  const { files } = await loadContext(token);
+  const result = evaluate({ files, labels: [], events: [], rules: [] });
+  const run = Boolean(result.runTestFirst);
   const out = `run=${run}\ntests=${run ? result.tests.join(' ') : ''}\n`;
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, out);
-  console.log(agent ? `PR agenta; test-first: ${run ? result.tests.join(' ') : 'nie dotyczy'}` : 'PR człowieka — test-first nie dotyczy.');
+  console.log(`Test-first: ${run ? result.tests.join(' ') : 'nie dotyczy (bez zmian kodu albo bez testów)'}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
