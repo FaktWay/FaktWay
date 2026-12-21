@@ -1,0 +1,44 @@
+name: Integralność testów
+
+# B5 etapu 0 (docs/budowa/etap-0.md): liczba testów i asercji w zmienionych
+# plikach testów nie spada, a plik testu usuwa tylko PR z gałęzi wzorce/*.
+# Zasady: scripts/ci/integralnosc-testow.mjs.
+#
+# pull_request_target: workflow i skrypt są z gałęzi bazowej, więc PR nie
+# osłabi kontroli, która go ocenia. Kod z PR NIE jest pobierany ani
+# uruchamiany (tylko dane przez API). Zdarzenia (pull_request_target,
+# merge_group) są na liście polityki Actions.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  # Kolejka scalania: PR był oceniony na swojej głowie (wymagana kontrola PR).
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integralnosc-testow-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+jobs:
+  integralnosc:
+    name: Integralność testów
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # Domyślnie gałąź bazowa — świadomie NIE ref z PR.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Policz testy i asercje
+        run: node scripts/ci/integralnosc-testow.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

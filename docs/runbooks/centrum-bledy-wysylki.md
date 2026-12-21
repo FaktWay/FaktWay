@@ -118,4 +118,4 @@ trafiają do dziennika jako `refused` od #257 (#252).
 | strona | `app/admin/centrum/bledy/page.tsx` (Server Component, `requireAdmin()`) |
 | dostęp | `lib/auth/admin-guard.ts` |
 | testy | `tests/unit/centrum-bledy-wysylki.test.ts`, `tests/rls-dziennik-prob-wysylki.test.ts` |
-| projekt | `docs/koordynacja/CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md` (C-22), `PLAN-ZERO-ZGUBIONYCH-FAKTUR.md` (A5) |
+| projekt | `docs/archiwum/koordynacja/CENTRUM-DOWODZENIA-BRIEF-DLA-CODEXA.md` (C-22), `PLAN-ZERO-ZGUBIONYCH-FAKTUR.md` (A5) |
