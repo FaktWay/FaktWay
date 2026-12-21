@@ -60,7 +60,8 @@
       "sciezki": [
         "filtr/przepisy/**",
         "tests/fixtures/ksiegowosc/zlote/**",
-        "tests/filtr/zlote-pliki/**"
+        "tests/filtr/zlote-pliki/**",
+        "tests/filtr/wyrocznia/**"
       ]
     },
     {
