@@ -233,6 +233,19 @@ describe('ocenPR: pliki', () => {
     expect(wynik.powody.join('\n')).toContain('Wiedza prawna i złote pliki');
   });
 
+  // U11: komunikat po B2 etapu 0. Wiedzę i złote pliki zmienia tylko strażnik wzorców
+  // (gałąź wzorce/*, wpis księgowej AI i zgoda:wiedza-prawna), nie „zgoda Bartosza” dla nocy.
+  it('złoty plik: komunikat mówi, że zmienia go tylko gałąź wzorce/*, a wynik zostaje NIE', () => {
+    const wynik = ocena(zPlikiem({ filename: 'tests/filtr/zlote-pliki/jpk.xml', status: 'modified', changes: 2, patch: '@@\n-a\n+b' }));
+    expect(wynik.wynik).toBe('NIE');
+    const tekst = wynik.powody.join('\n');
+    expect(tekst).toContain('Wiedza prawna i złote pliki');
+    expect(tekst).toContain('wzorce/*');
+    expect(tekst).toContain('Wpis księgowej AI');
+    expect(tekst).toContain('zgoda:wiedza-prawna');
+    expect(tekst).not.toContain('zgody Bartosza');
+  });
+
   it('rejestr przepisów (filtr/przepisy) jest zablokowany', () => {
     expect(ocena(zPlikiem({ filename: 'filtr/przepisy/ksiegowosc.json', status: 'modified', changes: 1, patch: '@@\n+x' })).wynik).toBe('NIE');
   });
