@@ -86,6 +86,7 @@ function dane(zmiany: Obiekt = {}): Obiekt {
   return {
     zrodlo: { zgodne: true },
     wylacznik: { wlaczony: false },
+    tydzien: { dozwolona: true },
     pr: pr(),
     pliki: [PLIK_TESTU, PLIK_KODU],
     przebiegi: przebiegi(),
@@ -128,6 +129,12 @@ describe('ocenPR: źródło bramki i wyłącznik', () => {
   it('wyłącznik włączony albo nieznany to NIE', () => {
     expect(powody({ wylacznik: { wlaczony: true, powod: 'otwarte zgłoszenie #5 z etykietą nocny:stop' } })).toContain('nocny:stop');
     expect(ocena({ wylacznik: undefined }).wynik).toBe('NIE');
+  });
+
+  it('limit nocy wyczerpany albo niepoliczony (D5) to NIE', () => {
+    expect(powody({ tydzien: { dozwolona: false, powod: 'w tym tygodniu były już 3 noce' } })).toContain('Limit nocy: w tym tygodniu były już 3 noce.');
+    // Brak oceny tygodnia nie jest „zero nocy”.
+    expect(powody({ tydzien: undefined })).toContain('Limit nocy: stan nieznany.');
   });
 });
 
@@ -226,6 +233,19 @@ describe('ocenPR: pliki', () => {
     expect(wynik.powody.join('\n')).toContain('Wiedza prawna i złote pliki');
   });
 
+  // U11: komunikat po B2 etapu 0. Wiedzę i złote pliki zmienia tylko strażnik wzorców
+  // (gałąź wzorce/*, wpis księgowej AI i zgoda:wiedza-prawna), nie „zgoda Bartosza” dla nocy.
+  it('złoty plik: komunikat mówi, że zmienia go tylko gałąź wzorce/*, a wynik zostaje NIE', () => {
+    const wynik = ocena(zPlikiem({ filename: 'tests/filtr/zlote-pliki/jpk.xml', status: 'modified', changes: 2, patch: '@@\n-a\n+b' }));
+    expect(wynik.wynik).toBe('NIE');
+    const tekst = wynik.powody.join('\n');
+    expect(tekst).toContain('Wiedza prawna i złote pliki');
+    expect(tekst).toContain('wzorce/*');
+    expect(tekst).toContain('Wpis księgowej AI');
+    expect(tekst).toContain('zgoda:wiedza-prawna');
+    expect(tekst).not.toContain('zgody Bartosza');
+  });
+
   it('rejestr przepisów (filtr/przepisy) jest zablokowany', () => {
     expect(ocena(zPlikiem({ filename: 'filtr/przepisy/ksiegowosc.json', status: 'modified', changes: 1, patch: '@@\n+x' })).wynik).toBe('NIE');
   });
@@ -235,22 +255,25 @@ describe('ocenPR: pliki', () => {
     expect(wynik.powody.join('\n')).toContain('Zasady i infrastruktura: nocny zespół nie zmienia własnych reguł, CI, zależności ani serwerów: docs/zapadka.json');
   });
 
-  it('obszar z CODEOWNERS: NIE z linią zgody i scalenia dla Bartosza', () => {
+  // Od B2 etapu 0 obszar wrażliwy ocenia „Recenzja AI 2”, a etykiet zgody nikt nie nadaje z terminala.
+  const SCAL_WLASCICIELA =
+    'obszar wrażliwy, noc go nie scala; gdy „Recenzja AI 2” na głowie PR jest zielona, właściciel osobiście: ./scripts/ops/scal-pr.sh 900 --czekaj';
+
+  it('obszar z CODEOWNERS: NIE z linią scalenia przez właściciela po Recenzji AI 2, bez etykiety zgody', () => {
     const wynik = ocena(zPlikiem({ filename: 'lib/ksef/submit.ts', status: 'modified', changes: 2, patch: '@@\n+x' }));
     expect(wynik.wynik).toBe('NIE');
-    expect(wynik.powody.join('\n')).toContain('Obszar wrażliwy z .github/CODEOWNERS: lib/ksef/submit.ts');
-    expect(wynik.linia).toBe(
-      'po przeczytaniu zmian: gh pr edit 900 --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh 900 --czekaj',
-    );
+    expect(wynik.powody.join('\n')).toContain('Obszar wrażliwy z .github/CODEOWNERS: lib/ksef/submit.ts. Noc go nie scala: ocenia go „Recenzja AI 2”');
+    expect(wynik.linia).toBe(SCAL_WLASCICIELA);
+    expect(`${wynik.linia}\n${wynik.powody.join('\n')}`).not.toMatch(/--add-label|--zgoda|sleep 30/);
   });
 
-  it('obszar z CODEOWNERS z nadaną już zgodą: linia bez nadawania etykiety', () => {
+  it('obszar z CODEOWNERS z dawną etykietą zgody: NIE, linia ta sama (etykieta niczego nie zmienia)', () => {
     const wynik = ocena({
       pliki: [PLIK_TESTU, PLIK_KODU, { filename: 'lib/ksef/submit.ts', status: 'modified', changes: 2, patch: '@@\n+x' }],
       pr: pr({ changed_files: 3, labels: [{ name: 'zgoda:obszar-wrazliwy' }] }),
     });
     expect(wynik.wynik).toBe('NIE');
-    expect(wynik.linia).toBe('po przeczytaniu zmian: ./scripts/ops/scal-pr.sh 900 --czekaj');
+    expect(wynik.linia).toBe(SCAL_WLASCICIELA);
   });
 
   it('fork albo cudza gałąź z obszarem wrażliwym: bez linii do scalenia', () => {
@@ -340,14 +363,16 @@ describe('ocenPR: pliki', () => {
     expect(wynik.uwagi.join('\n')).toContain('Nowe vi.mock, vi.spyOn albo before/after w istniejących testach (tests/unit/stary.test.ts)');
   });
 
-  it('linia zgody i scalenia tylko wtedy, gdy brak zgody to jedyna przeszkoda', () => {
+  it('linia scalenia tylko wtedy, gdy obszar wrażliwy to jedyna przeszkoda', () => {
     const wrazliwy = { filename: 'lib/ksef/submit.ts', status: 'modified', changes: 2, patch: '@@\n+x' };
-    const zgoda = 'po przeczytaniu zmian: gh pr edit 900 --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh 900 --czekaj';
-    const przejrzyj = 'czeka na zgodę, ale ma też inne powody NIE, przejrzyj ją i zdecyduj: gh pr view 900 --web';
+    const zgoda = SCAL_WLASCICIELA;
+    const przejrzyj = 'obszar wrażliwy, a do tego inne powody NIE, przejrzyj go i zdecyduj: gh pr view 900 --web';
     const z = (zmiany: Obiekt) => ocena({ pliki: [PLIK_TESTU, PLIK_KODU, wrazliwy], pr: pr({ changed_files: 3 }), ...zmiany }).linia;
-    // Skutki samego braku zgody: czerwony „Agent guard”, stan blocked.
+    // Skutek samego obszaru: stan blocked. Od B2 czerwony „Agent guard” albo „Recenzja AI 2” to prawdziwy powód.
     const agentCzerwony = [...przebiegi(), { id: 5000, name: 'Agent guard', status: 'completed', conclusion: 'failure' }];
-    expect(z({ przebiegi: agentCzerwony })).toBe(zgoda);
+    expect(z({ przebiegi: agentCzerwony })).toBe(przejrzyj);
+    const recenzjaCzerwona = [...przebiegi(), { id: 5000, name: 'Recenzja AI 2', status: 'completed', conclusion: 'failure' }];
+    expect(z({ przebiegi: recenzjaCzerwona })).toBe(przejrzyj);
     expect(z({ pr: pr({ changed_files: 3, mergeable_state: 'blocked' }) })).toBe(zgoda);
     // Inne powody: usunięty test, pominięty test na bazie, kontrole w toku, czerwony test jednostkowy.
     const usuniety = { filename: 'tests/unit/inny.test.ts', status: 'removed', changes: 9 };
@@ -373,11 +398,17 @@ describe('ocenPR: zgody, których zażąda „Filtr: straż”', () => {
   const zPlikiem = (plik: Obiekt) => ({ pliki: [PLIK_TESTU, PLIK_KODU, plik], pr: pr({ changed_files: 3 }) });
   const testFiltra = (zmiany: Obiekt) => ({ filename: 'tests/filtr/niezmienniki/kwoty.test.ts', status: 'modified', changes: 2, ...zmiany });
 
-  it('zmieniona albo usunięta linia testu filtra: NIE z dokładną etykietą i linią dla Bartosza', () => {
+  // Zgoda filtra tylko z ustawienia/*, wyjątku filtra nie ma (#1107), a scal-pr.sh odmawia --zgoda (#1111).
+  const BEZ_ZGODY =
+    'zmiana wymaga zgody filtra, której gałąź agent/nocny- nie dostanie: zamknij PR albo zleć tę zmianę sesji na gałęzi ustawienia/*: gh pr view 900 --web';
+
+  it('zmieniona albo usunięta linia testu filtra: NIE z dokładną etykietą, linia bez --zgoda', () => {
     const wynik = ocena(zPlikiem(testFiltra({ patch: "@@ -1,1 +1,1 @@\n-expect(a).toBe(1);\n+expect(a).toBe(2);" })));
     expect(wynik.wynik).toBe('NIE');
     expect(wynik.powody.join('\n')).toContain('„Filtr: straż” zażąda etykiety zgoda:zmiana-filtra (tests/filtr/niezmienniki/kwoty.test.ts)');
-    expect(wynik.linia).toBe('po przeczytaniu zmian: ./scripts/ops/scal-pr.sh 900 --zgoda zmiana-filtra --po-drugim-czytelniku --czekaj');
+    expect(wynik.powody.join('\n')).toContain('straż jej nie przyjmie');
+    expect(wynik.linia).toBe(BEZ_ZGODY);
+    expect(wynik.linia).not.toMatch(/--zgoda|--po-drugim-czytelniku|scal-pr\.sh/);
   });
 
   it('przeniesiony test filtra też wymaga zgody, same dopisane linie nie', () => {
@@ -390,17 +421,16 @@ describe('ocenPR: zgody, których zażąda „Filtr: straż”', () => {
   it('nowy komentarz wyjątku filtra: NIE z zgoda:wyjatek-filtra', () => {
     const wynik = ocena(zPlikiem({ filename: 'lib/invoices/inny.ts', status: 'modified', changes: 1, patch: `@@\n+// ${ZNACZNIK}: kwoty-bez-float powód` }));
     expect(wynik.powody.join('\n')).toContain('zgoda:wyjatek-filtra (lib/invoices/inny.ts)');
-    expect(wynik.linia).toBe('po przeczytaniu zmian: ./scripts/ops/scal-pr.sh 900 --zgoda wyjatek-filtra --po-drugim-czytelniku --czekaj');
+    expect(wynik.linia).toBe(BEZ_ZGODY);
   });
 
-  it('obszar z CODEOWNERS i zgoda straży naraz: etykieta obszaru, potem scal-pr.sh z flagą', () => {
+  it('obszar z CODEOWNERS i zgoda straży naraz: linia do przejrzenia, bez etykiety obszaru i bez --zgoda', () => {
     const wynik = ocena({
       pliki: [PLIK_TESTU, PLIK_KODU, testFiltra({ patch: '@@\n-a\n+b' }), { filename: 'lib/ksef/submit.ts', status: 'modified', changes: 2, patch: '@@\n+x' }],
       pr: pr({ changed_files: 4 }),
     });
-    expect(wynik.linia).toBe(
-      'po przeczytaniu zmian: gh pr edit 900 --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh 900 --zgoda zmiana-filtra --po-drugim-czytelniku --czekaj',
-    );
+    expect(wynik.linia).toBe(BEZ_ZGODY);
+    expect(wynik.linia).not.toMatch(/--add-label|--zgoda|sleep 30/);
   });
 });
 
@@ -436,6 +466,11 @@ describe('ocenPR: kontrole', () => {
       expect(powody({ przebiegi: bez(nazwa) })).toContain(`Brak kontroli na głowie PR: ${nazwa}`);
     },
   );
+
+  it.each(['Recenzja AI 1', 'Recenzja AI 2'])('brak werdyktu %s (B3, obszar wrażliwy od B2) to NIE', (nazwa) => {
+    expect(KONTROLE_WYMAGANE).toContain(nazwa);
+    expect(powody({ przebiegi: bez(nazwa) })).toContain(`Brak kontroli na głowie PR: ${nazwa}`);
+  });
 
   it('wymagana kontrola pominięta (skipped) to NIE', () => {
     const lista = przebiegi().map((p) => (p.name === 'Filtr: straż' ? { ...p, conclusion: 'skipped' } : p));
@@ -639,11 +674,25 @@ describe('GitHub przez gh api i git', () => {
 });
 
 describe('glowna', () => {
-  function router(stan: { pr?: Array<Obiekt | Error>; zgloszenia?: unknown[]; zdjecieScal?: 'ok' | 'blad'; wstrzymanie?: 'ok' | 'blad' } = {}) {
+  type Stan = {
+    pr?: Array<Obiekt | Error>;
+    zgloszenia?: unknown[];
+    zdjecieScal?: 'ok' | 'blad';
+    wstrzymanie?: 'ok' | 'blad';
+    dzienniki?: unknown;
+    komentarze?: unknown[];
+    prNocy?: unknown[];
+  };
+  function router(stan: Stan = {}) {
     const odpowiedziPr = stan.pr ?? [pr()];
     let ktoryPr = 0;
     const api = vi.fn(async (sciezka: string, opcje?: { metoda?: string; pola?: Record<string, string> }) => {
       if (sciezka === `repos/${REPO}`) return { full_name: REPO };
+      // Limit nocy (D5): dziennik #810, jego komentarze i lista PR.
+      if (sciezka.startsWith(`repos/${REPO}/issues?`) && sciezka.includes('labels=nocny%3Adziennik')) return stan.dzienniki ?? [{ number: 810 }];
+      if (sciezka.startsWith(`repos/${REPO}/issues/810/comments?since=`)) return stan.komentarze ?? [];
+      if (sciezka === `repos/${REPO}/issues/810/comments` && opcje?.metoda === 'POST') return { id: 1 };
+      if (sciezka.startsWith(`repos/${REPO}/pulls?state=all&sort=created&direction=desc`)) return stan.prNocy ?? [];
       if (sciezka.startsWith(`repos/${REPO}/issues?`)) return stan.zgloszenia ?? [];
       if (sciezka === `repos/${REPO}/labels/nocny%3Astop`) return { name: 'nocny:stop' };
       if (sciezka === `repos/${REPO}/actions/variables/NOCNY_STOP`) return null;
@@ -672,11 +721,22 @@ describe('glowna', () => {
 
   type Api = (sciezka: string, opcje?: { metoda?: string; pola?: Record<string, string> }) => Promise<unknown>;
 
-  async function uruchom(argv: string[], api: Api, uruchomScal: (numer: number) => string = vi.fn(() => '✔ etykieta scal nadana')) {
+  // Środa 23.12.2026, 01:30 w Warszawie; przydział 150 minut ze środowiska sesji.
+  const TERAZ = new Date('2026-12-23T00:30:00Z');
+  const ENV = { NOCNY_LIMIT_MINUT: '150' };
+
+  async function uruchom(
+    argv: string[],
+    api: Api,
+    uruchomScal: (numer: number) => string = vi.fn(() => '✔ etykieta scal nadana'),
+    { teraz = TERAZ, env = ENV }: { teraz?: Date; env?: Record<string, string> } = {},
+  ) {
     const wyjscie: string[] = [];
     const bledy: string[] = [];
     const czekaj = vi.fn(async () => {});
     const kod = await glowna(argv, {
+      teraz: () => teraz,
+      env,
       api,
       git: () => '',
       czytajCodeowners: () => '/lib/ksef/ @wlasciciel\n',
@@ -793,6 +853,73 @@ describe('glowna', () => {
     const stop = await uruchom(['--wylacznik'], router({ zgloszenia: [{ number: 7 }] }));
     expect(stop.kod).toBe(1);
     expect(stop.wyjscie).toContain('STOP: wyłącznik włączony (otwarte zgłoszenie #7 z etykietą nocny:stop)');
+  });
+
+  describe('limit nocy (D5): 3 noce w tygodniu, przydział w 20 % tygodnia', () => {
+    const noc = (created_at: string, naglowek = '## Noc (konto właściciela)') => ({ created_at, author_association: 'MEMBER', body: `${naglowek}\n\nraport` });
+    const prNocy = (created_at: string, ref = 'agent/nocny-x-n01', repo = REPO) => ({ created_at, head: { ref, repo: { full_name: repo } } });
+    // Poniedziałek 21.12 i wtorek 22.12 w dzienniku, niedziela 20.12 to poprzedni tydzień.
+    const dwieNoce = [noc('2026-12-20T00:10:00Z'), noc('2026-12-21T00:10:00Z'), noc('2026-12-22T00:10:00Z')];
+
+    it('czwarta noc w tygodniu: --wylacznik i --start mówią STOP (kod 1), bez wpisu w dzienniku', async () => {
+      const api = router({ komentarze: dwieNoce, prNocy: [prNocy('2026-12-24T01:00:00Z')] });
+      // Czwartek 24.12 jest już trzecią nocą, więc w piątek 25.12 to czwarta.
+      const piatek = new Date('2026-12-25T00:30:00Z');
+      const wynik = await uruchom(['--wylacznik'], api, undefined, { teraz: piatek });
+      expect(wynik.kod).toBe(1);
+      expect(wynik.wyjscie).toContain('STOP: limit nocy (w tym tygodniu (od 2026-12-21 do 2026-12-27, czas polski) były już 3 noce (2026-12-21, 2026-12-22, 2026-12-24)');
+      const start = await uruchom(['--start'], api, undefined, { teraz: piatek });
+      expect(start.kod).toBe(1);
+      expect(api.mock.calls.some((c) => (c[1] as { metoda?: string } | undefined)?.metoda === 'POST')).toBe(false);
+    });
+
+    it('trzecia noc: praca (kod 0); --start zapisuje start nocy w dzienniku', async () => {
+      const api = router({ komentarze: dwieNoce });
+      const wynik = await uruchom(['--wylacznik'], api);
+      expect(wynik.kod).toBe(0);
+      expect(wynik.wyjscie).toContain('noc 3 z 3 w tygodniu (od 2026-12-21 do 2026-12-27, czas polski), przydział 150 minut (szacunek 6 % tygodnia)');
+      const start = await uruchom(['--start'], api);
+      expect(start.kod).toBe(0);
+      const wpis = api.mock.calls.find((c) => c[0] === `repos/${REPO}/issues/810/comments` && (c[1] as { metoda?: string } | undefined)?.metoda === 'POST');
+      expect((wpis?.[1] as { pola: { body: string } }).pola.body).toMatch(/^## Noc 2026-12-23: start\n/);
+      expect(start.wyjscie).toContain('Start nocy zapisany w dzienniku #810.');
+    });
+
+    it('ten sam dzień: --wylacznik w trakcie nocy pracuje, drugi --start tego dnia to STOP', async () => {
+      const api = router({ komentarze: [...dwieNoce, noc('2026-12-23T00:05:00Z', '## Noc 2026-12-23: start')] });
+      expect((await uruchom(['--wylacznik'], api)).kod).toBe(0);
+      const drugi = await uruchom(['--start'], api);
+      expect(drugi.kod).toBe(1);
+      expect(drugi.wyjscie).toContain('noc 2026-12-23 już ruszyła');
+    });
+
+    it('limit wyczerpany blokuje też etykietę scal', async () => {
+      const skrypt = vi.fn(() => '');
+      const api = router({ komentarze: dwieNoce, prNocy: [prNocy('2026-12-24T01:00:00Z')] });
+      const wynik = await uruchom(['900', '--scal'], api, skrypt, { teraz: new Date('2026-12-25T00:30:00Z') });
+      expect(wynik.kod).toBe(1);
+      expect(wynik.wyjscie).toContain('Limit nocy: w tym tygodniu');
+      expect(skrypt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{}, 'brak NOCNY_LIMIT_MINUT w środowisku sesji'],
+      [{ NOCNY_LIMIT_MINUT: '' }, 'brak NOCNY_LIMIT_MINUT'],
+      [{ NOCNY_LIMIT_MINUT: '240' }, 'NOCNY_LIMIT_MINUT=240 to więcej niż 166 minut'],
+      [{ NOCNY_LIMIT_MINUT: 'dużo' }, 'to nie liczba minut'],
+    ])('przydział %j: STOP (bramka nie pilnuje 20 % tygodnia)', async (env, oczekiwany) => {
+      const wynik = await uruchom(['--wylacznik'], router(), undefined, { env });
+      expect(wynik.kod).toBe(1);
+      expect(wynik.wyjscie).toContain(oczekiwany);
+    });
+
+    it('bez dziennika albo z dwoma dziennikami nocy nie da się policzyć: kod 2, nie zero nocy', async () => {
+      for (const dzienniki of [[], [{ number: 810 }, { number: 811 }]]) {
+        const wynik = await uruchom(['--wylacznik'], router({ dzienniki }));
+        expect(wynik.kod).toBe(2);
+        expect(wynik.bledy).toContain('bez dziennika bramka nie policzy nocy w tygodniu');
+      }
+    });
   });
 
   it('wyłącznik włączony blokuje też etykietę scal', async () => {

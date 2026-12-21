@@ -54,6 +54,16 @@
       ]
     },
     {
+      "id": "wiedza.wzorce",
+      "poziom": "R1",
+      "opis": "Wiedza prawna spoza kodu: rejestr przepisów, złote przypadki i złote pliki. Zmienia ją tylko gałąź wzorce/* (WIEDZA w scripts/filtr/straz.mjs); R1, żeby hook przed pushem uruchamiał testy filtra (B6, przypadek 9).",
+      "sciezki": [
+        "filtr/przepisy/**",
+        "tests/fixtures/ksiegowosc/zlote/**",
+        "tests/filtr/zlote-pliki/**"
+      ]
+    },
+    {
       "id": "ksiegowosc.kalendarz",
       "poziom": "R1",
       "opis": "Terminy podatkowe i składkowe, święta, przesunięcie na dzień roboczy (art. 12 § 5 Ordynacji podatkowej).",
@@ -648,7 +658,8 @@
         "lib/validators/invoice-validators.ts",
         "lib/validation/{vies-client,whitelist-client,cache,contractor-update}.ts",
         "app/actions/validation.ts",
-        "lib/jobs/runners/{nightly-validation-recheck,bulk-validate-contractors}.ts"
+        "lib/jobs/runners/{nightly-validation-recheck,bulk-validate-contractors}.ts",
+        "lib/e2e/uslugi-zewnetrzne.ts"
       ]
     },
     {
@@ -1047,6 +1058,22 @@
         "scripts/ops/koszt-dwa-razy.{sh,sql}",
         "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}",
         "scripts/test-ksef-odswiezanie-sesji.ts"
+      ]
+    },
+    {
+      "id": "raport.dnia",
+      "poziom": "R3",
+      "opis": "Raport dnia na Telegram dla właściciela: tylko odczyt GitHuba i Sentry (co weszło, co stoi, błędy), wysyła podsumowanie stanu repozytorium. Nie dotyka faktur, kwot, terminów ani danych klientów; sekrety tylko w kroku z harmonogramu, nigdy w przebiegu z PR.",
+      "sciezki": [
+        "scripts/nocny/raport-dnia.mjs"
+      ]
+    },
+    {
+      "id": "nocny.limit",
+      "poziom": "R3",
+      "opis": "Limit nocnego zespołu (D5 etapu 0): liczy noce w tygodniu z dat komentarzy dziennika i PR nocy (czas polski) i sprawdza przydział minut w procentach limitu tygodnia konta. Nie dotyka faktur, kwot podatku, terminów urzędowych ani danych klientów.",
+      "sciezki": [
+        "scripts/nocny/tydzien-nocy.mjs"
       ]
     },
     {
