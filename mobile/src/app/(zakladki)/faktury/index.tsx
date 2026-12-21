@@ -16,12 +16,13 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { WierszFaktury } from '@/komponenty/wiersz-faktury';
 import { grosze } from '@/lib/dane/mapowanie';
 import { dataKrotka, dniMiedzy, kwota } from '@/lib/format';
-import { dni, doZaplaty, ileFaktur, pozostaloDoZaplaty, statusFaktury } from '@/lib/status-faktury';
+import { dni, doZaplaty, ileFaktur, kartaNaleznosci, statusFaktury, wZlotych } from '@/lib/status-faktury';
 import { useStanFaktur } from '@/stan/faktury';
 import { podpisPrzypomnien, useNaleznosci } from '@/stan/naleznosci';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKolory } from '@/wyglad/kolory';
+import { GRUPY_MENU_W_LINII, useKoloryPaska, useOpcjeWyszukiwarki } from '@/wyglad/naglowki';
 
 /** Widoki jak zakładki strony: Wystawione, Cykliczne, Po terminie. */
 const WIDOKI = ['Wystawione', 'Cykliczne', 'Po terminie'] as const;
@@ -52,16 +53,9 @@ function grupujPoMiesiacu(faktury: Faktura[]): [string, Faktura[]][] {
   return [...grupy.entries()];
 }
 
-const wZlotych = (f: Faktura) => !f.waluta || f.waluta === 'PLN';
-
 /** Suma w złotych; faktury w walutach obcych (z bazy) nie dodają się do złotówek. */
 function suma(faktury: Faktura[]): number {
   return faktury.reduce((s, f) => s + (wZlotych(f) ? f.brutto : 0), 0);
-}
-
-/** Ile klienci jeszcze winni w złotych: bez wpłat częściowych. */
-function sumaDoZaplaty(faktury: Faktura[]): number {
-  return faktury.reduce((s, f) => s + (wZlotych(f) ? pozostaloDoZaplaty(f) : 0), 0);
 }
 
 function pasujeStatusKsef(f: Faktura, filtr: (typeof STATUSY_KSEF)[number]): boolean {
@@ -90,7 +84,8 @@ function widokZParametru(parametr: string | undefined): number {
  * D7: „Nowa faktura” jako szeroki bloczek pod sumą, nie plus w pasku.
  */
 export default function EkranFaktur() {
-  const kolory = useKolory();
+  const pasek = useKoloryPaska(true);
+  const wyszukiwarka = useOpcjeWyszukiwarki();
   const router = useRouter();
   const { widok: widokParam } = useLocalSearchParams<{ widok?: string }>();
   const { faktury, cykliczne, flagi, dzis, dane } = useStanFaktur();
@@ -112,8 +107,7 @@ export default function EkranFaktur() {
   // Prawdziwe konto (M10a): „Po terminie” z serwera, jak strona (stan przypomnień, limit 100).
   const naleznosci = useNaleznosci(widok === 2);
 
-  const otwarte = faktury.filter(doZaplaty);
-  const zalegle = otwarte.filter((f) => statusFaktury(f, dzis).zalegla);
+  const { zalegle, razem, poTerminie: sumaPoTerminie } = kartaNaleznosci(faktury, dzis);
   // Licznik „Po terminie” na prawdziwym koncie z tej samej listy co widok (zasady strony), gdy już ją mamy.
   const zaplaconeTeraz = new Set(faktury.filter((f) => f.zaplacona).map((f) => f.id));
   const ilePoTerminie =
@@ -141,25 +135,25 @@ export default function EkranFaktur() {
 
   return (
     <>
-      <Stack.SearchBar placeholder="Numer albo kontrahent" onChangeText={(e) => setSzukaj(e.nativeEvent.text)} />
+      <Stack.SearchBar {...wyszukiwarka} placeholder="Numer albo kontrahent" onChangeText={(e) => setSzukaj(e.nativeEvent.text)} />
       {widok === 0 ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtrowAktywnych > 0 ? kolory.akcent : kolory.etykieta} title="Filtry">
-            <Stack.Toolbar.Menu title="Status KSeF" inline>
+        <Stack.Toolbar placement="right" {...pasek.narzedzia}>
+          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtrowAktywnych > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtry">
+            <Stack.Toolbar.Menu title="Status KSeF" inline={GRUPY_MENU_W_LINII}>
               {STATUSY_KSEF.map((s) => (
                 <Stack.Toolbar.MenuAction key={s} isOn={statusKsef === s} onPress={() => setStatusKsef(s)}>
                   {s}
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu title="Płatność" inline>
+            <Stack.Toolbar.Menu title="Płatność" inline={GRUPY_MENU_W_LINII}>
               {PLATNOSCI.map((p) => (
                 <Stack.Toolbar.MenuAction key={p} isOn={platnosc === p} onPress={() => setPlatnosc(p)}>
                   {p}
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu title="Rodzaj" inline>
+            <Stack.Toolbar.Menu title="Rodzaj" inline={GRUPY_MENU_W_LINII}>
               {RODZAJE.map((r) => (
                 <Stack.Toolbar.MenuAction key={r.etykieta} isOn={rodzaj === r.etykieta} onPress={() => setRodzaj(r.etykieta)}>
                   {r.etykieta}
@@ -177,7 +171,7 @@ export default function EkranFaktur() {
             {pierwszeWczytanie ? (
               <SzkieletKwoty />
             ) : bladBezDanych ? null : (
-              <KartaDoZaplaty otwarte={sumaDoZaplaty(otwarte)} poTerminie={sumaDoZaplaty(zalegle)} ilePoTerminie={zalegle.length} />
+              <KartaDoZaplaty otwarte={razem} poTerminie={sumaPoTerminie} ilePoTerminie={zalegle.length} />
             )}
             <NotaDanych dane={dane} />
             {/* D7 (Bartosz, 09.11.2026): „Nowa faktura” jako szeroki bloczek pod sumą, nie plus w pasku. */}
@@ -277,7 +271,7 @@ export default function EkranFaktur() {
           <>
             <Sekcja
               naglowek="Po terminie"
-              naglowekWartosc={kwota(sumaDoZaplaty(zalegle))}
+              naglowekWartosc={kwota(sumaPoTerminie)}
               stopka={`Od najdłużej zaległej. Przypomnień w tym miesiącu: ${wyslanePrzypomnienia}, wstrzymanych: ${wstrzymane}. Przypomnienia przygotowujemy do zatwierdzenia; nic nie wychodzi samo.`}>
               {poTerminie.length === 0
                 ? [<StanPusty key="pusto" ikona="checkbox-circle-line" tytul="Brak pozycji gotowych do przypomnienia" opis="Żadna faktura nie jest po terminie." />]

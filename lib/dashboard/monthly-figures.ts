@@ -6,7 +6,7 @@ import {
 import type { PageContext } from '@/lib/supabase/page-context';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
-import { assertOutgoingInvoicesInPln } from '@/lib/exports/currency-guard';
+import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -164,9 +164,9 @@ async function fetchAcceptedInvoices(
   endExclusive: string,
   errorMessage: string,
 ): Promise<InvoiceSummary[]> {
-  const rows = await readCompletePages(errorMessage, (from, to) => supabase
+  const fetched = await readCompletePages(errorMessage, (from, to) => supabase
       .from('invoices')
-      .select(`issue_date, gross_total, net_total, vat_total, currency, ${SETTLEMENT_COLUMNS}`, { count: 'exact' })
+      .select(`issue_date, gross_total, net_total, vat_total, currency, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${SETTLEMENT_COLUMNS}`, { count: 'exact' })
       .eq('tenant_id', tenantId)
       .eq('direction', OUTGOING)
       .eq('ksef_status', 'accepted')
@@ -176,8 +176,8 @@ async function fetchAcceptedInvoices(
       .order('id', { ascending: true })
       .range(from, to));
   // C-11: sumy w złotych — faktura walutowa albo bez waluty zatrzymuje pulpit.
-  assertOutgoingInvoicesInPln(rows);
-  return rows;
+  // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
+  return outgoingRowsToPln(fetched);
 }
 
 export async function countLocalDrafts(

@@ -178,10 +178,10 @@ describe('stale billing VAT enqueue alert', () => {
   it('runs the VAT check in the shared monitor used by both job backends', async () => {
     const query = {
       select: vi.fn(), eq: vi.fn(), not: vi.fn(), is: vi.fn(),
-      in: vi.fn(), gte: vi.fn(), lt: vi.fn(), order: vi.fn(),
+      in: vi.fn(), gte: vi.fn(), lt: vi.fn(), lte: vi.fn(), order: vi.fn(),
       or: vi.fn(), limit: vi.fn(), maybeSingle: vi.fn(), then: vi.fn(),
     };
-    for (const name of ['select', 'eq', 'not', 'is', 'in', 'gte', 'lt', 'or', 'limit', 'order'] as const) {
+    for (const name of ['select', 'eq', 'not', 'is', 'in', 'gte', 'lt', 'lte', 'or', 'limit', 'order'] as const) {
       query[name].mockReturnValue(query);
     }
     // Świeża kopia bazy — alarm o kopii ma milczeć (wcześniej test przechodził,
@@ -214,8 +214,13 @@ describe('stale billing VAT enqueue alert', () => {
     expect(step.run).toHaveBeenCalledWith('check-stale-ksef-history-sync', expect.any(Function));
     expect(step.run).toHaveBeenCalledWith('check-ksef-history-blocked', expect.any(Function));
     expect(step.run).toHaveBeenCalledWith('check-ksef-history-rate-limited', expect.any(Function));
-    expect(result).toMatchObject({ checked: 21, fired: 0 });
+    // 21 → 22: seria nieudanych odczytów OCR (LIM-05, ustalenie z #800).
+    expect(step.run).toHaveBeenCalledWith('check-ocr-failures', expect.any(Function));
+    expect(result).toMatchObject({ checked: 22, fired: 0 });
     expect(result.details).toContainEqual({ type: 'offline_environment_blocked', fired: false });
+    // Kontrola OCR liczy do końca, a nie kończy się błędem (`reason: 'check-error'`)
+    // na metodzie, której brakuje w atrapie.
+    expect(result.details).toContainEqual({ type: 'ocr_failures', fired: false });
   });
 });
 

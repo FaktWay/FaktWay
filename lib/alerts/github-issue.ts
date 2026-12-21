@@ -54,6 +54,8 @@ export const CRITICAL_ISSUE_CODES = {
   stale_ksef_history_sync: 'Historia KSeF stoi',
   ksef_history_blocked: 'Historia KSeF: faktury do operatora',
   ksef_history_rate_limited: 'Historia KSeF: limit 429 u wielu firm',
+  ocr_failures: 'OCR: seria nieudanych odczytów',
+  monitor_check_error: 'Monitor alarmów: kontrole bez wyniku',
 } as const satisfies Record<string, string>;
 
 export const CRITICAL_ISSUE_SOURCE_MONITOR = 'cron.critical-alerts-monitor';
@@ -61,7 +63,7 @@ const CRITICAL_ISSUE_SOURCES: readonly string[] = [CRITICAL_ISSUE_SOURCE_MONITOR
 
 export const ALERT_ISSUE_LABEL = 'alert-produkcji';
 
-const DEFAULT_REPO = 'ezior8888-cpu/FaktWay';
+const DEFAULT_REPO = 'FaktWay/FaktWay';
 const GITHUB_API = 'https://api.github.com';
 const TIMEOUT_MS = 5000;
 const COMMENT_MIN_INTERVAL_MS = 60 * 60 * 1000;

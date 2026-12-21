@@ -41,6 +41,7 @@ function db() {
       select: (selection: string, options?: { count?: 'exact' }) => { query.selection = selection; query.exactCount = options?.count === 'exact'; return builder; },
       eq: (key: string, expected: unknown) => { query.filters.push([key, expected]); filters.push((row) => value(row, key) === expected); return builder; },
       lt: (key: string, expected: string) => { query.filters.push([key, expected]); filters.push((row) => String(value(row, key)) < expected); return builder; },
+      neq: (key: string, expected: unknown) => { query.filters.push([key, expected]); filters.push((row) => value(row, key) !== expected); return builder; },
       in: (key: string, expected: string[]) => { query.filters.push([key, expected]); filters.push((row) => expected.includes(String(value(row, key)))); return builder; },
       is: (key: string, expected: null) => { query.filters.push([key, expected]); filters.push((row) => value(row, key) === expected); return builder; },
       order: () => builder,

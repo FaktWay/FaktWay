@@ -468,9 +468,9 @@ describe('readSellerHistory', () => {
       expect.arrayContaining([
         'id',
         'gross_amount',
-        'is_deductible',
         'currency:ocr_extracted_data->>currency',
         'fx:ocr_extracted_data->fx',
+        'pln_confirmation:ocr_extracted_data->pln_confirmation',
       ]),
     );
     expect(calls.eq).toEqual([
@@ -514,24 +514,23 @@ describe('readSellerHistory', () => {
     expect(history.medianGross).toBe(200);
   });
 
-  it('koszt bez kursu poprawiony ręcznie na złotówki i włączony do KPiR wchodzi do mediany', async () => {
+  it('FZ-042: do mediany wchodzą złote potwierdzone; sam udział w KPiR nie dowodzi złotych', async () => {
     const { client } = fakeClient({
       data: [
-        // Ślad OCR dalej mówi „EUR” bez kursu, ale klient wpisał kwotę
-        // w złotych i włączył koszt do KPiR.
-        { id: 'a', gross_amount: 430.5, is_deductible: true, currency: 'EUR', fx: null },
-        // Wciąż poza KPiR — kwota w euro.
-        { id: 'b', gross_amount: 100, is_deductible: false, currency: 'EUR', fx: null },
-        // Złotówki wyłączone z KPiR (np. wydatek prywatny) — dalej złotówki.
-        { id: 'c', gross_amount: 80, is_deductible: false, currency: 'PLN', fx: null },
+        // Wiersz sprzed E17b: w KPiR, ale nikt nie potwierdził złotych.
+        { id: 'a', gross_amount: 100, is_deductible: true, currency: 'EUR', fx: null, pln_confirmation: null },
+        // Potwierdzone złote, także gdy koszt jest poza KPiR.
+        { id: 'b', gross_amount: 430.5, is_deductible: false, currency: 'EUR', fx: null, pln_confirmation: { confirmed_by: 'u-1' } },
+        // Złotówki wyłączone z KPiR (np. wydatek prywatny): dalej złotówki.
+        { id: 'c', gross_amount: 80, is_deductible: false, currency: 'PLN', fx: null, pln_confirmation: null },
       ],
       error: null,
     });
     const history = await readSellerHistory('ten-1', 'Sklep Testowy', client);
 
     expect(history.entries).toEqual([
-      { expenseId: 'a', grossPln: 430.5 },
-      { expenseId: 'b', grossPln: null },
+      { expenseId: 'a', grossPln: null },
+      { expenseId: 'b', grossPln: 430.5 },
       { expenseId: 'c', grossPln: 80 },
     ]);
   });

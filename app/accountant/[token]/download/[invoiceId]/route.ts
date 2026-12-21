@@ -6,6 +6,7 @@ import { logAuditSystem } from '@/lib/audit/log-system';
 import { createAdminClient } from '@/lib/supabase/server';
 import { downloadInvoiceXml } from '@/lib/storage/r2';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
+import { readXmlEvidenceHash } from '@/lib/storage/xml-evidence';
 
 export async function GET(
   _request: Request,
@@ -41,7 +42,7 @@ export async function GET(
 
   const { data: invoice, error: invErr } = await supabase
     .from('invoices')
-    .select('id, internal_number, xml_storage_path')
+    .select('id, internal_number, xml_storage_path, ksef_number')
     .eq('id', invoiceId)
     .eq('tenant_id', access.tenant_id as string)
     .maybeSingle();
@@ -54,15 +55,15 @@ export async function GET(
     return NextResponse.json({ error: 'XML not found' }, { status: 404 });
   }
 
-  const { data: xmlDoc, error: xmlErr } = await supabase
-    .from('xml_documents')
-    .select('sha256_hash')
-    .eq('storage_path', invoice.xml_storage_path)
-    .eq('tenant_id', access.tenant_id as string)
-    .eq('invoice_id', invoice.id as string)
-    .maybeSingle();
-
-  if (xmlErr || !xmlDoc?.sha256_hash) {
+  // D2: bez wiersza xml_documents skrót z próby, która dostała numer KSeF
+  // (po sprawdzeniu bajtów pliku), zamiast 404 dla przyjętej faktury.
+  const xmlSha256 = await readXmlEvidenceHash(supabase, {
+    id: invoice.id as string,
+    tenant_id: access.tenant_id as string,
+    xml_storage_path: invoice.xml_storage_path,
+    ksef_number: (invoice.ksef_number as string | null) ?? null,
+  });
+  if (!xmlSha256) {
     return NextResponse.json({ error: 'XML not found' }, { status: 404 });
   }
 
@@ -70,7 +71,7 @@ export async function GET(
   try {
     xml = await downloadInvoiceXml(
       invoice.xml_storage_path,
-      xmlDoc.sha256_hash as string,
+      xmlSha256,
       access.tenant_id as string,
     );
   } catch (e) {

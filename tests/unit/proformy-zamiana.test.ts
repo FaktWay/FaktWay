@@ -19,7 +19,7 @@ const DOKUMENT = '5d0e8a8c-7a3b-4f61-9d2e-1c4b5a6f7e80';
 const m = vi.hoisted(() => ({
   formProps: [] as Array<Record<string, unknown>>,
   advanceProps: [] as Array<Record<string, unknown>>,
-  ctx: { supabase: null as unknown, tenantId: 'ten-1' },
+  ctx: { supabase: null as unknown, user: { id: 'user-1' }, tenantId: 'ten-1' },
 }));
 
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: vi.fn(async () => m.ctx) }));
@@ -27,8 +27,14 @@ vi.mock('@/components/invoices/actions', () => ({
   prefillFromLastInvoiceAction: vi.fn().mockResolvedValue({ contractorName: 'Ostatni', values: {} }),
   prefillFromInvoiceAction: vi.fn(),
 }));
+// Krok 2.6: wyłącznik podpowiedzi katalogu (domyślnie wyłączony), bez bazy w tym teście.
+vi.mock('@/lib/produkty/podpowiedz-wylacznik', () => ({ podpowiedziDokumentowDostepne: vi.fn(async () => false) }));
 vi.mock('@/lib/invoices/recurring/queries', () => ({ getRecurringInvoice: vi.fn() }));
-vi.mock('@/lib/invoices/vat-exemption', () => ({ readTenantVatExemption: vi.fn().mockResolvedValue(null) }));
+// Prawdziwy moduł (strona woła też `isSubjectiveVatExemption`), podmieniony tylko odczyt zwolnienia.
+vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
+  ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
+  readTenantVatExemption: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@/lib/invoices/next-number', () => ({
   suggestNextInvoiceNumberForTenant: vi.fn().mockResolvedValue('FV/1/11/2026'),
 }));
@@ -142,7 +148,7 @@ beforeEach(() => {
   m.formProps.length = 0;
   m.advanceProps.length = 0;
   db = memoryDb({ sales_quotes: [wiersz()], invoices: [] });
-  m.ctx = { supabase: fakeSupabase(db), tenantId: TENANT };
+  m.ctx = { supabase: fakeSupabase(db), user: { id: 'user-1' }, tenantId: TENANT };
 });
 
 describe('dane z dokumentu do formularza faktury', () => {
@@ -344,7 +350,7 @@ describe('/invoices/new/advance?proforma=<id>', () => {
 
   it('bez parametru: formularz zaliczki jak dotąd', async () => {
     const html = await stronaZaliczki({});
-    expect(m.advanceProps.at(-1)).toEqual({ initialSeller: expect.any(Object), tenantId: TENANT });
+    expect(m.advanceProps.at(-1)).toEqual({ initialSeller: expect.any(Object), tenantId: TENANT, catalogHints: false });
     expect(html).not.toMatch(/proform/i);
   });
 });

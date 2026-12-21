@@ -6,8 +6,10 @@ import {
   ZGODA_WYJATKU,
   czytajKarte,
   etykietaWazna,
+  galazPR,
   idPrzepisow,
   liniePatcha,
+  obszaryPrzepisow,
   ocenPR,
   plikiTestowWPolu,
   raport,
@@ -82,6 +84,7 @@ function dane(nadpisz: Partial<Parameters<typeof ocenPR>[0]> = {}) {
     zdarzenia: [] as Zdarzenie[],
     osoby: [BARTOSZ],
     ostatniPush: PUSH,
+    galaz: 'ustawienia/test',
     plikiRepo: ['lib/podatki/ryczalt.ts', 'tests/unit/ryczalt.test.ts', 'lib/pulpit/a.ts'],
     przepisy: new Set<string>(),
     ...nadpisz,
@@ -223,10 +226,13 @@ describe('test przy kodzie R1', () => {
     expect(wymogi(wynik)).toMatch(/zgoda:wyjatek-filtra/);
   });
 
-  it('z etykietą Bartosza i powodem w karcie wyjątek przechodzi', () => {
+  it('B2: wyjątku od filtra nie ma, także z etykietą Bartosza i powodem w karcie', () => {
     const karta = KARTA_R1.replace('albo brak: brak', 'albo brak: zgoda:wyjatek-filtra, sama zmiana komentarza');
-    const wynik = ocenPR(dane({ pliki: [zmianaR1], opis: karta, etykiety: [ZGODA_WYJATKU], zdarzenia: [zgoda(ZGODA_WYJATKU)] }));
-    expect(wynik.ok).toBe(true);
+    for (const galaz of ['ustawienia/test', 'wzorce/test', 'claude/test']) {
+      const wynik = ocenPR(dane({ pliki: [zmianaR1], opis: karta, etykiety: [ZGODA_WYJATKU], zdarzenia: [zgoda(ZGODA_WYJATKU)], galaz }));
+      expect(wynik.ok, galaz).toBe(false);
+      expect(wymogi(wynik)).toMatch(/wyjątków od filtra nie ma/);
+    }
   });
 
   it('wyjątek bez powodu w karcie nie przechodzi', () => {
@@ -266,8 +272,36 @@ describe('zmiany chronione', () => {
     const bezZrodla = ocenPR(dane({ pliki: [plik, testR1], opis: KARTA_R1, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)] }));
     expect(wymogi(bezZrodla)).toMatch(/zmiana wiedzy bez źródła/);
     const karta = KARTA_R1.replace('albo n/d: n/d', 'albo n/d: Dz.U. 2026 poz. 1213');
-    const zeZrodlem = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)] }));
+    const zeZrodlem = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)], galaz: 'wzorce/d36' }));
     expect(zeZrodlem.ok).toBe(true);
+  });
+
+  it('B2: zgoda:wiedza-prawna liczy się tylko na gałęzi wzorce/*', () => {
+    const plik: Plik = { plik: 'lib/ksiegowosc/parametry/2027.ts', status: 'added', patch: patch('export const x = 1;') };
+    const karta = KARTA_R1.replace('albo n/d: n/d', 'albo n/d: Dz.U. 2026 poz. 1213');
+    for (const galaz of ['ustawienia/test', 'claude/filtr-d36', 'agent/nocny-1', 'wzorce', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [plik, testR1], opis: karta, etykiety: [ZGODA_WIEDZY], zdarzenia: [zgoda(ZGODA_WIEDZY)], galaz }));
+      expect(wynik.ok, String(galaz)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/tylko na gałęzi wzorce\//);
+    }
+  });
+
+  it('B2: gałąź z forka się nie liczy, nawet nazwana ustawienia/*', () => {
+    const repo = 'FaktWay/FaktWay';
+    expect(galazPR({ head: { ref: 'ustawienia/b2', repo: { full_name: repo } } }, repo)).toBe('ustawienia/b2');
+    expect(galazPR({ head: { ref: 'ustawienia/b2', repo: { full_name: 'obcy/FaktWay' } } }, repo)).toBeUndefined();
+    expect(galazPR({ head: { ref: 'wzorce/x', repo: null } }, repo)).toBeUndefined();
+    expect(galazPR({}, repo)).toBeUndefined();
+  });
+
+  it('B2: zgoda:zmiana-filtra liczy się tylko na gałęzi ustawienia/*', () => {
+    const plik: Plik = { plik: 'scripts/filtr/mapa.mjs', status: 'modified', patch: patch('x') };
+    for (const galaz of ['claude/hamulce', 'codex/x', 'agent/nocny-1', 'renovate/actions', 'wzorce/x', 'ustawienia', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [plik], etykiety: [ZGODA_FILTRA], zdarzenia: [zgoda(ZGODA_FILTRA)], galaz }));
+      expect(wynik.ok, String(galaz)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/tylko na gałęzi ustawienia\//);
+    }
+    expect(ocenPR(dane({ pliki: [plik], etykiety: [ZGODA_FILTRA], zdarzenia: [zgoda(ZGODA_FILTRA)], galaz: 'ustawienia/b2' })).ok).toBe(true);
   });
 
   it('dopisanie testu filtra jest wolne, zmiana albo usunięcie linii wymaga zgody', () => {
@@ -288,7 +322,7 @@ describe('zmiany chronione', () => {
 });
 
 describe('etykiety zgody', () => {
-  const kontekst = (zdarzenia: Zdarzenie[], obecne = [ZGODA_FILTRA]) => ({ obecne, zdarzenia, osoby: [BARTOSZ], ostatniPush: PUSH });
+  const kontekst = (zdarzenia: Zdarzenie[], obecne = [ZGODA_FILTRA]) => ({ obecne, zdarzenia, osoby: [BARTOSZ], ostatniPush: PUSH, galaz: 'ustawienia/test' });
 
   it('ważna: Bartosz, po ostatnim pushu', () => {
     expect(etykietaWazna(ZGODA_FILTRA, kontekst([zgoda(ZGODA_FILTRA)]))).toMatchObject({ wazna: true, kto: BARTOSZ });
@@ -372,5 +406,149 @@ describe('komentarze HTML w opisie (CodeQL F2)', () => {
     expect(bezKomentarzyHtml('a<!--<!-- x -->-->b')).toBe('a-->b');
     expect(bezKomentarzyHtml('a<!-- bez końca')).toBe('a');
     expect(bezKomentarzyHtml('bez komentarzy')).toBe('bez komentarzy');
+  });
+});
+
+describe('R1 w obszarze bez reguły w rejestrze', () => {
+  // Rejestr (`filtr/przepisy/`) ma reguły tylko dla części obszarów R1. Karta
+  // w obszarze bez żadnej reguły nie ma czego przytoczyć, więc uczciwy „brak
+  // reguły w rejestrze” przechodzi, a obcy identyfikator nie jest wymuszany.
+  const kartaBezReguly = KARTA_R1.replace('RP-ZAOKR-01', 'brak reguły w rejestrze dla obszaru silniki, zmiana nie liczy kwot');
+  const pokryte = (...obszary: string[]) => ({ obszaryPrzepisow: new Set(obszary) });
+
+  it('obszar bez reguł: uzasadniony brak reguły przechodzi', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte('parametry') }));
+    expect(wymogi(wynik)).not.toMatch(/R1 bez id reguły/);
+    expect(wynik.ok).toBe(true);
+  });
+
+  it('obszar z regułą w rejestrze: nadal trzeba wskazać id', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte('silniki') }));
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('samo „brak” bez słowa o regule nie wystarcza', () => {
+    const karta = KARTA_R1.replace('RP-ZAOKR-01', 'brak, bo tak');
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: karta, przepisy: new Set(['RP-PIT-01']), ...pokryte('parametry') }));
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('obszary mieszane: skoro jeden ma regułę, id nadal obowiązuje', () => {
+    const m = mapa();
+    m.obszary.push({ id: 'platnosci', poziom: 'R1', opis: 'Płatności.', sciezki: ['lib/platnosci/**'] });
+    const platnosci: Plik = { plik: 'lib/platnosci/a.ts', status: 'modified', patch: patch('const y = 2;') };
+    const wynik = ocenPR(
+      dane({ mapaMain: m, mapaPR: m, pliki: [zmianaR1, platnosci, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte('silniki') }),
+    );
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('obszary bez reguł, ale PR ma też obszar z regułą w innym pliku: id nadal obowiązuje', () => {
+    const wynik = ocenPR(
+      dane({ pliki: [zmianaR1, testR1, { plik: 'lib/ksiegowosc/parametry/x.ts', status: 'modified', patch: patch('const z = 3;') }], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte('parametry') }),
+    );
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('bez informacji o obszarach reguł straż działa jak dotąd', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']) }));
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('pusty zbiór obszarów z rejestru to brak danych, nie „każdy obszar bez reguły”', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte() }));
+    expect(wymogi(wynik)).toMatch(/R1 bez id reguły z rejestru/);
+  });
+
+  it('plik w obszarze R1 i R2: reguła obszaru R2 nie zmusza do id (liczą się tylko obszary R1)', () => {
+    // Jak `lib/support/retention.ts`: `retencja` (R1, bez reguły) i `tresci` (R2, z regułą).
+    const m = mapa();
+    m.obszary.push({ id: 'retencja', poziom: 'R1', opis: 'Retencja danych fakturowych.', sciezki: ['lib/retencja/**'] });
+    m.obszary.push({ id: 'tresci', poziom: 'R2', opis: 'Treści dla klienta w ekranach.', sciezki: ['lib/retencja/teksty/**'] });
+    const plik: Plik = { plik: 'lib/retencja/teksty/a.ts', status: 'modified', patch: patch('const t = 1;') };
+    const karta = KARTA_R1.replace('R1, silniki', 'R1, retencja, tresci').replace('RP-ZAOKR-01', 'brak reguły w rejestrze dla obszaru retencja');
+    const wynik = ocenPR(dane({ mapaMain: m, mapaPR: m, pliki: [plik, testR1], opis: karta, przepisy: new Set(['RP-PIT-01']), ...pokryte('tresci') }));
+    expect(wymogi(wynik)).not.toMatch(/R1 bez id reguły/);
+  });
+
+  it('komunikat nazywa obszary R1, które mają regułę', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaR1, testR1], opis: kartaBezReguly, przepisy: new Set(['RP-PIT-01']), ...pokryte('silniki') }));
+    const blad = wynik.bledy.find((b) => /R1 bez id reguły/.test(b.wymog));
+    expect(blad?.coZrobic).toMatch(/Obszary R1 z regułą w rejestrze: silniki/);
+  });
+});
+
+describe('obszaryPrzepisow', () => {
+  it('zbiera obszary tylko z przepisów z id RP-…', () => {
+    const json = { przepisy: [{ id: 'RP-A-01', obszary: ['x.a', 'x.b'] }, { id: 'nie-regula', obszary: ['x.c'] }, { id: 'RP-B-01' }] };
+    expect([...obszaryPrzepisow(json)].sort()).toEqual(['x.a', 'x.b']);
+  });
+
+  it('prawdziwy rejestr: kpir ma regułę, obszar spoza mapy nie', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const obszary = new Set<string>();
+    for (const plik of readdirSync('filtr/przepisy').filter((p) => p.endsWith('.json'))) {
+      obszaryPrzepisow(JSON.parse(readFileSync(`filtr/przepisy/${plik}`, 'utf8')), obszary);
+    }
+    expect(obszary.has('ksiegowosc.kpir')).toBe(true);
+    expect(obszary.has('obszar-spoza-mapy')).toBe(false);
+  });
+});
+
+describe('mapa i zapadka PR liczone względem punktu rozejścia z main (przegląd #786)', () => {
+  // main poszedł dalej: dopisał obszar, którego mapa z głowy PR jeszcze nie ma.
+  const mapaMainNowsza = () => {
+    const m = mapa();
+    m.obszary.push({ id: 'nowe', poziom: 'R1', opis: 'Obszar dopisany w main po rozejściu.', sciezki: ['lib/nowe/**'] });
+    return m;
+  };
+  // PR dopisuje własny obszar do mapy z punktu rozejścia.
+  const mapaPRzWlasnymObszarem = () => {
+    const m = mapa();
+    m.obszary.push({ id: 'pr', poziom: 'R1', opis: 'Obszar z PR.', sciezki: ['lib/pr/**'] });
+    return m;
+  };
+  const zmianaMapy: Plik = { plik: 'filtr/mapa-ryzyka.json', status: 'modified', patch: patch('{}') };
+  const repo = ['lib/podatki/ryczalt.ts', 'tests/unit/ryczalt.test.ts', 'lib/pulpit/a.ts', 'lib/nowe/a.ts'];
+
+  it('wpisy dopisane w main po rozejściu nie są osłabieniem mapy z PR', () => {
+    const wynik = ocenPR(
+      dane({ pliki: [zmianaMapy], mapaMain: mapaMainNowsza(), mapaBazyPR: mapa(), mapaPR: mapaPRzWlasnymObszarem(), plikiRepo: repo }),
+    );
+    expect(wynik.wymaganeZgody).toEqual([]);
+  });
+
+  it('osłabienie zrobione w PR względem punktu rozejścia nadal wymaga zgody', () => {
+    const bezSilnikow = mapa();
+    bezSilnikow.obszary = bezSilnikow.obszary.filter((o) => o.id !== 'silniki');
+    const wynik = ocenPR(dane({ pliki: [zmianaMapy], mapaMain: mapaMainNowsza(), mapaBazyPR: mapa(), mapaPR: bezSilnikow, plikiRepo: repo }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toEqual([ZGODA_FILTRA]);
+  });
+
+  it('bez punktu rozejścia porównanie zostaje względem main (jak dotąd, ostrzej)', () => {
+    const wynik = ocenPR(dane({ pliki: [zmianaMapy], mapaMain: mapaMainNowsza(), mapaPR: mapaPRzWlasnymObszarem(), plikiRepo: repo }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toEqual([ZGODA_FILTRA]);
+  });
+
+  it('zapadka: spadek w main po rozejściu nie jest wzrostem w PR, własny wzrost PR jest', () => {
+    const bezZmiany = ocenPR(
+      dane({ zapadkaMain: { naruszenia: { roundToCents: 4 } }, zapadkaBazyPR: { naruszenia: { roundToCents: 5 } }, zapadkaPR: { naruszenia: { roundToCents: 5 } } }),
+    );
+    expect(bezZmiany.wymaganeZgody).toEqual([]);
+    const wzrost = ocenPR(
+      dane({ zapadkaMain: { naruszenia: { roundToCents: 4 } }, zapadkaBazyPR: { naruszenia: { roundToCents: 5 } }, zapadkaPR: { naruszenia: { roundToCents: 6 } } }),
+    );
+    expect(wzrost.wymaganeZgody.map((z) => z.etykieta)).toEqual([ZGODA_FILTRA]);
+  });
+});
+
+describe('mapa z punktu rozejścia w starszym układzie', () => {
+  it('nieczytelna mapa bazy PR: porównanie wraca do main, a nie wywraca straży', () => {
+    const zmianaMapy: Plik = { plik: 'filtr/mapa-ryzyka.json', status: 'modified', patch: patch('{}') };
+    const bezSilnikow = mapa();
+    bezSilnikow.obszary = bezSilnikow.obszary.filter((o) => o.id !== 'silniki');
+    const zepsuta = { wersja: 0, obszary: null } as unknown as ReturnType<typeof mapa>;
+    const wynik = ocenPR(dane({ pliki: [zmianaMapy], mapaBazyPR: zepsuta, mapaPR: bezSilnikow }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toEqual([ZGODA_FILTRA]);
   });
 });

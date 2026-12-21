@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   RiAlertLine,
   RiCheckboxCircleLine,
@@ -18,6 +19,11 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { paymentFailureAdvice } from '@/lib/billing/payment-failure';
+import {
+  subscriptionPlanName,
+  subscriptionStatusLabel as statusLabel,
+  type SubscriptionTone as Tone,
+} from '@/lib/billing/subscription-status';
 import { PRICE_PER_MONTH, PRICE_PER_MONTH_WITH_NET, TRIAL_DAYS } from '@/lib/billing/pricing';
 import {
   buildBlikDisclosure,
@@ -38,6 +44,9 @@ import { plural } from '@/lib/i18n/plural';
 import { getPageContext } from '@/lib/supabase/page-context';
 import { cn } from '@/lib/utils';
 
+import { SubscriptionInvoices } from '@/components/settings/subscription-invoices';
+import { listSubscriptionInvoices } from '@/lib/billing/faktury-abonamentu';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { BlikTerms } from './_components/blik-terms';
 import { PlanCards } from './_components/plan-cards';
 import { PortalButton } from './_components/portal-button';
@@ -58,36 +67,7 @@ interface SearchParams {
 const fmtDate = formatSettingsDate;
 
 function fmtPlan(plan: ActiveSubscription['plan']): string {
-  // Plan roczny nie jest już sprzedawany (decyzja z 1 października 2026);
-  // etykieta zostaje dla subskrypcji założonych wcześniej.
-  return plan === 'monthly' ? `Miesięczny (${PRICE_PER_MONTH})` : 'Roczny (plan wycofany)';
-}
-
-type Tone = 'success' | 'warning' | 'danger' | 'default';
-
-function statusLabel(status: ActiveSubscription['status']): {
-  label: string;
-  tone: Tone;
-} {
-  switch (status) {
-    case 'trialing':
-      return { label: 'Trial', tone: 'success' };
-    case 'active':
-      return { label: 'Aktywna', tone: 'success' };
-    case 'past_due':
-      return { label: 'Płatność opóźniona', tone: 'warning' };
-    case 'unpaid':
-      return { label: 'Nieopłacona', tone: 'danger' };
-    case 'canceled':
-      return { label: 'Anulowana', tone: 'danger' };
-    case 'incomplete':
-    case 'incomplete_expired':
-      return { label: 'Niedokończona', tone: 'warning' };
-    case 'paused':
-      return { label: 'Wstrzymana', tone: 'warning' };
-    default:
-      return { label: status, tone: 'default' };
-  }
+  return plan === 'monthly' ? `${subscriptionPlanName(plan)} (${PRICE_PER_MONTH})` : subscriptionPlanName(plan);
 }
 
 // Kolory odznak i komunikatów jak w Finorze (`bg-green-600/10 text-green-800`…).
@@ -141,6 +121,18 @@ export default async function BillingPage(props: {
     subscription?.status === 'past_due' || subscription?.status === 'unpaid'
       ? await getLatestPaymentFailureReason(ctx.tenantId).catch(() => null)
       : null;
+
+  // Krok 8.1: faktury za abonament (płatności z sesji, numery faktur operatora klientem
+  // serwisowym tylko dla tych płatności); błąd odczytu: komunikat zamiast listy.
+  const subscriptionInvoices = stripeConfigured
+    ? await (async () => {
+        try {
+          return await listSubscriptionInvoices(ctx.supabase as unknown as SupabaseClient, createAdminClient() as unknown as SupabaseClient, ctx.tenantId);
+        } catch {
+          return null;
+        }
+      })()
+    : undefined;
 
   const canManage = ctx.role === 'owner' || ctx.role === 'admin';
   const errorMsg = params.error ? ERROR_MESSAGES[params.error] : null;
@@ -225,6 +217,8 @@ export default async function BillingPage(props: {
           ) : null}
         </>
       ) : null}
+
+      {subscriptionInvoices !== undefined ? <SubscriptionInvoices rows={subscriptionInvoices} /> : null}
     </FieldGroup>
   );
 }

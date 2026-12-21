@@ -24,4 +24,61 @@ export type GlobalFlag =
    * WŁĄCZNIK uprawnień biura rachunkowego w KSeF nadawanych z FaktWay (00195,
    * krok 6.2, część 4). Odwrotnie niż `kill*`: brak wiersza albo błąd odczytu = wyłączone.
    */
-  | 'ksefPermissionsEnabled';
+  | 'ksefPermissionsEnabled'
+  /**
+   * WŁĄCZNIK faktury w cenach brutto (RP-FA-BRUTTO-01, B4.0 zasada 2 planu żelaznego
+   * filtra). Bez migracji: brak wiersza, `false` albo błąd odczytu = wyłączone.
+   * Odczyt i miejsca odmowy: `lib/invoices/ceny-brutto-wylacznik.ts`; włączenie:
+   * `docs/runbooks/ceny-brutto-wylacznik.md`.
+   */
+  | 'grossPricesEnabled'
+  /**
+   * WŁĄCZNIK potwierdzenia salda z kontrahentem (krok 2.9 cz. 2, D27 i D28 ze średnią
+   * pewnością). Wiersz wyłączony z 00216; brak wiersza, `false` albo błąd odczytu =
+   * wyłączone, a funkcje bazy odmawiają `disabled`. Odczyt: `lib/saldo/wylacznik.ts`.
+   */
+  | 'balanceConfirmationsEnabled'
+  /**
+   * WŁĄCZNIK faktur wystawionych w 2026 r. poza KSeF, dopisywanych do historii
+   * (krok 1.6 część 2b; D22 i D23 potwierdza księgowa, D24 i D25 prawnik). Bez
+   * migracji: brak wiersza, `false` albo błąd odczytu = wyłączone. Odczyt:
+   * `lib/import/outside-ksef-wylacznik.ts`.
+   */
+  | 'outsideKsefImportEnabled'
+  /**
+   * WŁĄCZNIK faktury w walucie obcej (krok 2.1, część 3, D56). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = wyłączone. Odczyt: `lib/invoices/waluty-wylacznik.ts`.
+   */
+  | 'foreignCurrencyEnabled'
+  /**
+   * WŁĄCZNIK podpowiedzi produktów z katalogu w proformie, zaliczce i korekcie (krok 2.6,
+   * decyzja agenta zamiast księgowej, do potwierdzenia). Bez migracji: brak wiersza, `false`
+   * albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/podpowiedz-wylacznik.ts`.
+   */
+  | 'catalogHintsDocumentsEnabled'
+  /**
+   * WŁĄCZNIK cen produktów dla kontrahenta (krok 2.6, 00227). Bez migracji wiersza: brak
+   * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/produkty/ceny-kontrahenta.ts`.
+   */
+  | 'contractorPricesEnabled'
+  /**
+   * WŁĄCZNIK sesji wsadowej KSeF (krok 2.8, `lib/ksef/submit-batch.ts`). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (`submitInvoicesBatch` odmawia).
+   */
+  | 'ksefBatchSessionEnabled'
+  /**
+   * WŁĄCZNIK modułu kadr i płac (plan kadr i płac, krok K1). Bez migracji: brak wiersza,
+   * `false` albo błąd odczytu = moduł zamknięty. Odczyt: `lib/kadry/wylacznik.ts`.
+   */
+  | 'kadryEnabled'
+  /**
+   * WŁĄCZNIK skrzynki mailowej na koszty (krok 3.8, część 2, 00241). Bez migracji wiersza:
+   * brak wiersza, `false` albo błąd odczytu = wyłączone (trasa wejścia odmawia `disabled`).
+   * Odczyt: `lib/expenses/skrzynka/wylacznik.ts`.
+   */
+  | 'expenseMailboxEnabled'
+  /**
+   * WŁĄCZNIK trybu tylko do odczytu po końcu abonamentu (krok 6.4, D38). Bez migracji: brak
+   * wiersza, `false` albo błąd odczytu = bramka zapisu nie działa. Odczyt: `lib/billing/dostep-tylko-odczyt.ts`.
+   */
+  | 'readOnlyAfterCancelEnabled';

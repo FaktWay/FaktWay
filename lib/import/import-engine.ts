@@ -299,7 +299,7 @@ interface ProductSummary {
   useCount: number;
 }
 
-function extractUniqueProducts(invoices: ParsedInvoice[]): Map<string, ProductSummary> {
+export function extractUniqueProducts(invoices: ParsedInvoice[]): Map<string, ProductSummary> {
   const map = new Map<string, ProductSummary>();
 
   for (const inv of invoices) {
@@ -315,7 +315,10 @@ function extractUniqueProducts(invoices: ParsedInvoice[]): Map<string, ProductSu
           name: line.name,
           unit: line.unit,
           // C5c: z pliku KSeF cena netto tylko z P_9A — przy cenach brutto jej nie ma (nie 0).
-          defaultPriceNet: line.ksef ? (line.ksef.P_9A !== undefined && Number.isFinite(Number(line.ksef.P_9A)) ? Number(line.ksef.P_9A) : null) : line.unitPriceNet,
+          // Faktura w walucie obcej (krok 2.1): cena z pliku jest w walucie, a katalog trzyma złote, więc nie podpowiadamy ceny.
+          defaultPriceNet: inv.currency
+            ? null
+            : line.ksef ? (line.ksef.P_9A !== undefined && Number.isFinite(Number(line.ksef.P_9A)) ? Number(line.ksef.P_9A) : null) : line.unitPriceNet,
           defaultVatRate: line.vatRate,
           useCount: 1,
         });

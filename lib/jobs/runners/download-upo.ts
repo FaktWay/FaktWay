@@ -1,8 +1,10 @@
 import type { Json } from '@/types/database';
 import { NonRetriableError, type RetryAfterError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
+import * as Sentry from '@sentry/nextjs';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
+import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
@@ -41,6 +43,25 @@ function upoPauseError(invoiceId: string, remainingMs: number): RetryAfterError 
 }
 
 /**
+ * Karta Flo „przyjęta, czekam na poświadczenie” (X-01) dowiaduje się tu, że
+ * UPO jest. Karta to dodatek: jej błąd idzie do logu i Sentry, a pobranie UPO
+ * zostaje udane. Ponowienie z tego powodu nie ma sensu, bo nic by nie pobrało.
+ */
+async function refreshStatusCard(
+  { step, logger }: JobContext,
+  ids: { tenantId: string; invoiceId: string; ksefNumber: string },
+): Promise<void> {
+  try {
+    await step.run('flo-status-card', () => refreshKsefStatusCard(ids));
+  } catch (e) {
+    logger.warn('Karta FLO po pobraniu UPO nieodświeżona', { tenantId: ids.tenantId, invoiceId: ids.invoiceId,
+      step: 'flo-status-card', error: e instanceof Error ? e.message : String(e) });
+    Sentry.captureException(e, { tags: { job: 'download-upo', step: 'flo-status-card' },
+      extra: { tenantId: ids.tenantId, invoiceId: ids.invoiceId } });
+  }
+}
+
+/**
  * Job: pobiera UPO XML z KSeF, wgrywa do R2, generuje PDF pomocniczy.
  *
  * Trigger: `invoice/upo.requested` (np. po `invoice.submit.succeeded`).
@@ -49,7 +70,8 @@ function upoPauseError(invoiceId: string, remainingMs: number): RetryAfterError 
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-d.ts
  */
-export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested.create>[0], { step, logger }: JobContext) {
+export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested.create>[0], ctx: JobContext) {
+  const { step, logger } = ctx;
   const { invoiceId, tenantId, ksefNumber } = data;
   if (data.environment !== requireConfiguredKsefEnvironment()) {
     throw new NonRetriableError('KSeF UPO event environment requires reconciliation');
@@ -61,6 +83,8 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
   logger.info('UPO download start', { invoiceId, tenantId });
   const existingUpo = await readUpoReceipt(identity);
   if (existingUpo?.status === 'downloaded') {
+    // Poprzednia próba mogła paść między zapisem UPO a odświeżeniem karty.
+    await refreshStatusCard(ctx, identity);
     return { skipped: true, reason: 'UPO already downloaded' };
   }
 
@@ -171,6 +195,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     if (error || !updated) throw new Error('Nie można zakończyć pobrania UPO');
     assertUpoReceipt(updated, identity, upoRecord.id);
   });
+  await refreshStatusCard(ctx, identity);
   await step.run('audit-log', async () => {
     await requireUpoBoundary(identity, upoRecord.id);
     await logAuditSystem({ tenantId, action: 'invoice.upo_downloaded', entityType: 'invoice',

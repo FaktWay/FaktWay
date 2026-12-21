@@ -106,6 +106,9 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   // Retencja dzienników paczkami (00157): codziennie, z budżetem czasu — przy
   // kadencji miesięcznej przebieg miał do usunięcia cały miesiąc wierszy naraz.
   { queue: 'cron.cleanup-audit-logs', cron: '0 3 * * *', tz: TZ },
+  // Kopie robocze formularza faktury (00207, krok 2.8): wiersze starsze niż 30 dni z danymi
+  // nabywcy znikają także wtedy, gdy nikt nie wraca do formularza. 03:30, raz na dobę.
+  { queue: 'cron.cleanup-invoice-form-drafts', cron: '30 3 * * *', tz: TZ },
   { queue: 'cron.cleanup-old-backups', cron: '0 4 * * *', tz: TZ },
   { queue: 'cron.co-pilot-monthly', cron: '0 8 * * *', tz: TZ },
   { queue: 'cron.critical-alerts-monitor', cron: '*/5 * * * *', tz: TZ },
@@ -136,9 +139,12 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   // same pobrania mają własny budżet i ustępują skrzynce i wysyłce. 96 przebiegów na dobę.
   { queue: 'cron.ksef-history-sync', cron: '11,26,41,56 * * * *', tz: TZ },
   // Cykl życia faktury (PR 4b): co 15 min — I1 (queued bez zlecenia),
-  // automatyczne ponowienia klasy transient (co godzinę, 24 h), wznowienie
+  // automatyczne ponowienia klasy transient (co godzinę, do terminu przesłania), wznowienie
   // po hamulcu. 96 lekkich przebiegów na dobę.
   { queue: 'cron.ksef-lifecycle-reconcile', cron: '3,18,33,48 * * * *', tz: TZ },
+  // B2b-2: alarm o fakturze, która nie poszła do KSeF (klient i operator); :58,
+  // żeby porażka z końca dnia nie czekała do następnego. 120 lekkich przebiegów na dobę.
+  { queue: 'cron.ksef-unsent-alarm', cron: '3,18,33,48,58 * * * *', tz: TZ },
   // Raport dzienny cyklu życia dla operatora — 07:30, po pulsie FLO.
   { queue: 'cron.ksef-lifecycle-report', cron: '30 7 * * *', tz: TZ },
   // Moduł księgowości (K5, tylko firmy w pilotażu): 1-3. dnia miesiąca push

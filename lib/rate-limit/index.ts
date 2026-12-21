@@ -14,10 +14,14 @@ export type RateLimitBucket =
   | 'ai_ocr'
   | 'ai_classify'
   | 'invoice_email'
+  // Autozapis formularza faktury (krok 2.8, `app/actions/invoice-autosave.ts`): klucz = osoba.
+  | 'invoice_autosave'
   // Noty obciążeniowe i uznaniowe mailem (00193, krok 2.9): limit na firmę jak przy fakturach.
   | 'accounting_note_email'
   // Proforma i oferta mailem (00198, krok 2.4): limit na firmę jak przy fakturach i notach.
   | 'sales_quote_email'
+  // Potwierdzenie salda mailem (00216, krok 2.9 cz. 2): limit na firmę jak przy notach.
+  | 'balance_confirmation_email'
   | 'invitation'
   // Portal księgowej: strony i pliki (`lib/rate-limit/accountant-portal.ts`, krok 6.2).
   | 'accountant_portal'
@@ -41,7 +45,9 @@ export type RateLimitBucket =
   | 'mobile_api_user'
   /** Logowanie hasłem z telefonu (`POST /api/mobile/v1/logowanie`, M6b): próby z adresu i na konto. */
   | 'mobile_login_ip'
-  | 'mobile_login_email';
+  | 'mobile_login_email'
+  /** Skrzynka mailowa na koszty (krok 3.8, cz. 2): klucz `tenant:<id>` albo `sender:<id>:<adres>`. */
+  | 'expense_mailbox';
 
 export interface RateLimitConfig {
   /** Logiczny kubełek — jednoczęściowy prefix klucza Redis. */
