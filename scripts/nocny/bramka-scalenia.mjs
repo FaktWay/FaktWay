@@ -184,7 +184,7 @@ const STANY_SCALENIA = {
 const KATEGORIE = [
   { id: 'migracje', wzorce: MIGRACJE, opis: 'Migracje: nocny zespół ich nie pisze, migrację przygotowuje i wgrywa człowiek' },
   { id: 'zasady', wzorce: ZASADY_I_INFRASTRUKTURA, opis: 'Zasady i infrastruktura: nocny zespół nie zmienia własnych reguł, CI, zależności ani serwerów' },
-  { id: 'wiedza', wzorce: WIEDZA_I_ZLOTE, opis: 'Wiedza prawna i złote pliki: zmiana wymaga źródła i zgody Bartosza' },
+  { id: 'wiedza', wzorce: WIEDZA_I_ZLOTE, opis: 'Wiedza prawna i złote pliki: zmienia je tylko strażnik wzorców z gałęzi wzorce/* (kontrola „Wpis księgowej AI” i zgoda:wiedza-prawna od właściciela), więc z nocnej gałęzi ta zmiana nie przejdzie' },
 ];
 
 /** Najwyżej `ile` elementów listy po przecinku. */
