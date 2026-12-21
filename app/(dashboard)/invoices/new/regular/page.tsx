@@ -158,7 +158,18 @@ async function loadSource(
 
   const wzorId = param(params, 'wzor');
   if (wzorId) {
-    const prefill = UUID.test(wzorId) ? await prefillFromInvoiceAction(wzorId).catch(() => null) : null;
+    // REC-03: wyjątek z akcji to błąd odczytu (zgłoszony w Sentry), nie „nie znaleziono”.
+    const prefill = UUID.test(wzorId) ? await prefillFromInvoiceAction(wzorId).catch(() => 'blad' as const) : null;
+    if (prefill === 'blad') {
+      return {
+        source: null,
+        notice: {
+          tone: 'error',
+          title: 'Nie udało się wczytać faktury do skopiowania',
+          text: 'Formularz jest pusty. To błąd odczytu po naszej stronie, faktura jest bez zmian. Odśwież stronę za chwilę, a jeśli to się powtórzy, napisz do nas przez Pomoc.',
+        },
+      };
+    }
     if (!prefill) {
       return {
         source: null,
