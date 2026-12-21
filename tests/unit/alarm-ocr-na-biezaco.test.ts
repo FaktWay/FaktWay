@@ -359,7 +359,9 @@ describe('alarm OCR na bieżąco: wzorce na komunikatach z prawdziwego silnika',
   });
 
   it('zależne od dokumentu: brak tekstu, zły JSON, niezgodność ze schematem, za duże zdjęcie', () => {
-    expect(engine.invalidJson).toContain('Sklep Testowy');
+    // Silnik nie zapisuje już fragmentu odpowiedzi modelu (LIM-05), tylko jej długość.
+    expect(engine.invalidJson).toMatch(/^Claude zwrócił nieprawidłowy JSON: znaków \d+/);
+    expect(engine.invalidJson).not.toContain('Sklep Testowy');
     expect(engine.schema).toMatch(/^Schema validation: /);
     for (const message of documentMessages()) {
       expect(matchesAny(OCR_DOCUMENT_ERROR_PATTERNS, message), message).toBe(true);

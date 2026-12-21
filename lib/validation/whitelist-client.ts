@@ -2,6 +2,11 @@
 // Endpoint: https://wl-api.mf.gov.pl/api/search/nip/{nip}?date={YYYY-MM-DD}
 // Dokumentacja: https://www.podatki.gov.pl/wykaz-podatnikow-vat-api/
 
+import {
+  zaslepkaBialejListy,
+  zaslepkaSprawdzeniaRachunku,
+  zaslepkiUslugWlaczone,
+} from '@/lib/e2e/uslugi-zewnetrzne';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
 
@@ -64,6 +69,8 @@ export async function checkNipInWhitelist(
 
   // Dzień w Polsce (FZ-003): w UTC między 0:00 a 1:00/2:00 byłby wczorajszy.
   const checkDate = date ?? todayInWarsaw();
+  // Nocny zestaw E2E (Z-001): stała odpowiedź bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) return zaslepkaBialejListy(cleanNip);
   const url = `${WHITELIST_API}/search/nip/${cleanNip}?date=${encodeURIComponent(checkDate)}`;
 
   // Limit obejmuje nagłówki i treść odpowiedzi (LIM-05).
@@ -311,6 +318,9 @@ export async function checkBankAccountAssignment(
   if (!/^\d{10}$/.test(cleanNip) || !/^\d{26}$/.test(cleanAccount) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return { status: 'error', error: 'NIP, rachunek albo data w złym formacie', errorCode: 'INVALID_INPUT' };
   }
+
+  // Nocny zestaw E2E (Z-001): stała odpowiedź bez sieci; poza testami rzuca.
+  if (zaslepkiUslugWlaczone()) return zaslepkaSprawdzeniaRachunku(cleanNip, cleanAccount, date);
 
   const url = `${WHITELIST_API}/check/nip/${cleanNip}/bank-account/${cleanAccount}?date=${encodeURIComponent(date)}`;
   const controller = new AbortController();
