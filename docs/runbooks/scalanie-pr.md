@@ -220,6 +220,13 @@ ją tylko według aktualnych reguł z `main`.
   albo z PR przed Tobą. Napraw na swojej gałęzi, nie w cudzej.
 - Cudzej gałęzi nie nadpisujesz i nie robisz `push --force` na wypchniętych
   gałęziach.
+- Wyrzucenie bez nowego pushu: automat scalania (co przebieg, po 10 minutach od
+  wyjścia z kolejki) zdejmuje `scal` i pisze w PR komentarz z powodem i znacznikiem
+  SHA głowy. Ponownie wpisze PR sam tylko po powodzie technicznym (`failed_checks`,
+  `timed_out`, `merge_conflict`) i tylko raz na tym samym commicie. Po drugim
+  wyrzuceniu, po ręcznym wyjęciu z kolejki albo przy nieznanym powodzie czeka na
+  push z naprawą albo na człowieka (etykieta `scal`). PR maszynerii, nocne
+  i Renovate wpisuje ponownie ta sama droga co za pierwszym razem.
 
 ## Stos PR
 

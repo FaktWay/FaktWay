@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { CHRONIONE, decyzja, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
+import { CHRONIONE, decyzja, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/automat-scalania.yml', import.meta.url), 'utf8');
 const REPO = 'FaktWay/FaktWay';
@@ -176,3 +176,114 @@ test('B4: automat pomija własny budzik z ci.yml (w toku albo czerwony), ale nie
   const obcy = przebieg('Automat scalania: obudź po CI', 'failure', '2026-12-20T05:10:00Z', 'completed', { event: 'pull_request', path: '.github/workflows/x.yml' });
   assert.match(powodKontroli([obcy, ...reszta], [], WYMAGANE, runy()) ?? '', /Automat scalania: obudź po CI \(failure\)/);
 });
+
+// ── U9: PR wyrzucony z kolejki bez nowego pushu ─────────────────────────
+// Prawdziwe osie czasu z GitHuba (GraphQL timelineItems): #1142 (failed_checks)
+// i #1146 (merge_conflict), 20 grudnia 2026. Etykieta `scal` została, a automat
+// po cichu pomijał PR. Push zawsze zdejmuje `scal` (scalanie-etykieta.mjs), więc
+// `scal` na PR znaczy: od etykiety nie było pushu.
+const wezly1142 = [
+  { __typename: 'AddedToMergeQueueEvent', createdAt: '2026-12-20T20:15:50Z' },
+  { __typename: 'LabeledEvent', createdAt: '2026-12-20T20:15:50Z', label: { name: 'scal' } },
+  { __typename: 'RemovedFromMergeQueueEvent', createdAt: '2026-12-20T20:25:11Z', reason: 'failed_checks' },
+];
+const wezly1146 = [
+  { __typename: 'LabeledEvent', createdAt: '2026-12-20T21:04:59Z', label: { name: 'zgoda:zmiana-filtra' } },
+  { __typename: 'LabeledEvent', createdAt: '2026-12-20T21:05:40Z', label: { name: 'scal' } },
+  { __typename: 'AddedToMergeQueueEvent', createdAt: '2026-12-20T21:05:42Z' },
+  { __typename: 'RemovedFromMergeQueueEvent', createdAt: '2026-12-20T21:22:02Z', reason: 'merge_conflict' },
+];
+const ocena = (wezly, zmiany = {}) => ocenWyrzucenie({ etykiety: ['scal'], wKolejce: false, zdarzenia: zdarzeniaZOsiCzasu(wezly), ...zmiany });
+const SHA = 'a'.repeat(40);
+const INNY_SHA = 'b'.repeat(40);
+
+test('U9: #1142 i #1146 (wyrzucone, scal został): automat rozpoznaje wyrzucenie i powód', () => {
+  assert.deepEqual(ocena(wezly1142), { wyrzucony: true, powod: 'failed_checks', kiedy: '2026-12-20T20:25:11Z' });
+  assert.deepEqual(ocena(wezly1146), { wyrzucony: true, powod: 'merge_conflict', kiedy: '2026-12-20T21:22:02Z' });
+});
+
+test('U9: bez wyrzucenia nic nie zdejmuje (w kolejce, bez scal, scalony, ponowny wpis, etykieta po wyrzuceniu)', () => {
+  assert.equal(ocena(wezly1142, { wKolejce: true }).wyrzucony, false, 'PR jest w kolejce');
+  assert.equal(ocena(wezly1142, { etykiety: ['wstrzymaj'] }).wyrzucony, false, 'bez etykiety scal');
+  const scalony = [...wezly1142, { __typename: 'RemovedFromMergeQueueEvent', createdAt: '2026-12-20T21:07:49Z', reason: 'merged' }];
+  assert.equal(ocena(scalony).wyrzucony, false, 'wyjście z kolejki przez scalenie');
+  const ponownie = [...wezly1142, { __typename: 'AddedToMergeQueueEvent', createdAt: '2026-12-20T20:58:40Z' }];
+  assert.equal(ocena(ponownie).wyrzucony, false, 'wpisany ponownie (wyścig: jeszcze nie w kolejce)');
+  const nowaEtykieta = [...wezly1142, { __typename: 'LabeledEvent', createdAt: '2026-12-20T20:58:40Z', label: { name: 'scal' } }];
+  assert.equal(ocena(nowaEtykieta).wyrzucony, false, 'etykieta po wyrzuceniu: „Scalanie na etykietę” właśnie wpisuje');
+  assert.equal(ocena([]).wyrzucony, false, 'scal bez żadnego wyjścia z kolejki (wyścig przy wpisie)');
+});
+
+const komentarz = (body, author_association = 'OWNER') => ({ body, author_association });
+test('U9: licznik wyrzuceń z komentarzy automatu, związany z SHA głowy (push zeruje), bez obcych komentarzy', () => {
+  const pierwszy = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: 'k', razy: 1, sha: SHA });
+  const reczny = komentarzWyrzucenia({ powod: 'manually_removed', kiedy: 'k', razy: 1, sha: SHA });
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(pierwszy)], SHA), { razy: 1, recznie: false });
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(pierwszy), komentarz(pierwszy)], SHA), { razy: 2, recznie: false });
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(pierwszy)], INNY_SHA), { razy: 0, recznie: false }, 'nowy push (inny SHA głowy) zeruje');
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(reczny)], SHA), { razy: 1, recznie: true });
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(pierwszy, 'NONE'), komentarz(pierwszy, 'CONTRIBUTOR')], SHA), { razy: 0, recznie: false }, 'znacznik w obcym komentarzu się nie liczy');
+});
+
+test('U9: drugie wyrzucenie dla tego samego SHA albo ręczne wyjęcie: automat nie wpisuje PR ponownie', () => {
+  const kontrole = (wyrzucenia) => ({ przebiegi: ZIELONE, statusy: [], runy: runy(), wyrzucenia });
+  assert.equal(decyzja(pr(), REPO, kontrole({ razy: 1, recznie: false }), WYMAGANE).scal, true, 'jedna ponowna próba (np. niestabilny test)');
+  const drugi = decyzja(pr(), REPO, kontrole({ razy: 2, recznie: false }), WYMAGANE);
+  assert.equal(drugi.scal, false);
+  assert.match(drugi.powod, /kolejka wyrzuciła PR 2 razy na tym commicie/);
+  const reczny = decyzja(pr(), REPO, kontrole({ razy: 1, recznie: true }), WYMAGANE);
+  assert.equal(reczny.scal, false, 'ręczne wyjęcie z kolejki to decyzja człowieka');
+  assert.match(reczny.powod, /wyjęty z kolejki ręcznie/);
+});
+
+test('U9: komentarz z powodem po polsku, z drogą wyjścia, znacznikiem SHA i bez znaków sterujących', () => {
+  const pierwszy = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: '2026-12-20T20:25:11Z', razy: 1, sha: SHA });
+  assert.match(pierwszy, /czerwona kontrola w grupie kolejki/);
+  assert.match(pierwszy, /Etykieta `scal` zdjęta/);
+  assert.match(pierwszy, /wpiszę go jeszcze raz/);
+  assert.ok(pierwszy.includes(`<!-- automat-scalania: wyrzucony ${SHA} failed_checks -->`));
+  const konflikt = komentarzWyrzucenia({ powod: 'merge_conflict', kiedy: '2026-12-20T21:22:02Z', razy: 1, sha: SHA });
+  assert.match(konflikt, /konflikt z main/);
+  const drugi = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: '2026-12-20T20:50:00Z', razy: 2, sha: SHA });
+  assert.match(drugi, /nie wpiszę go ponownie/);
+  assert.match(drugi, /push na tej samej gałęzi/);
+  const reczny = komentarzWyrzucenia({ powod: 'manually_removed', kiedy: 'k', razy: 1, sha: SHA });
+  assert.match(reczny, /nie wpiszę go ponownie/);
+  assert.doesNotMatch(reczny, /wpiszę go jeszcze raz/);
+  const nocny = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: '2026-12-20T20:25:11Z', razy: 1, zAutomatu: false, sha: SHA });
+  assert.match(nocny, /nie automat/);
+  assert.doesNotMatch(nocny, /wpiszę go jeszcze raz/, 'PR maszynerii, nocny albo Renovate: automat go nie wpisze');
+  const obcy = komentarzWyrzucenia({ powod: 'x\u001b[2J::error::y', kiedy: 'z', razy: 1, sha: SHA });
+  assert.doesNotMatch(obcy, /[\u0000-\u0009\u000b-\u001f]/, 'tylko nowe linie markdownu');
+  assert.doesNotMatch(obcy, /<!-- automat-scalania: wyrzucony \S+ [^-\w]/, 'znacznik bez cudzego tekstu');
+});
+
+test('U9: ścieżka wpisu do kolejki istnieje i po wpisie nakłada `scal` (drugie wyrzucenie da się rozpoznać)', () => {
+  const zrodlo = readFileSync(new URL('./automat-scalania.mjs', import.meta.url), 'utf8');
+  assert.match(zrodlo, /async function wpiszDoKolejki\(pr, token\) \{\n\s+await graphql\(\n\s+token,\n\s+'mutation\(\$id: ID!, \$sha: GitObjectID!\) \{ enqueuePullRequest\(/);
+  const wpis = zrodlo.indexOf('await wpiszDoKolejki(pr, pisz);');
+  const etykieta = zrodlo.indexOf("labels`, pisz, { metoda: 'POST', cialo: { labels: [ETYKIETA_SCAL] } }", wpis);
+  assert.ok(wpis > 0 && etykieta > wpis, 'po wpisie automat nakłada etykietę scal');
+  // Sprzątanie: najpierw DELETE etykiety, potem komentarz (bez powielania komentarza).
+  const usun = zrodlo.indexOf("labels/${ETYKIETA_SCAL}`, pisz, { metoda: 'DELETE' }");
+  const komentarz = zrodlo.indexOf('comments`, pisz, { metoda: \'POST\'');
+  assert.ok(usun > 0 && komentarz > usun, 'etykieta schodzi przed komentarzem');
+});
+
+test('U9: ponowny wpis tylko po znanym powodzie technicznym; nieznany, wielkimi literami ręczny i inny = decyzja człowieka', () => {
+  const znacznik = (powod) => ({ body: komentarzWyrzucenia({ powod, kiedy: 'k', razy: 1, sha: SHA }), author_association: 'OWNER' });
+  for (const powod of ['failed_checks', 'timed_out', 'merge_conflict', 'FAILED_CHECKS']) {
+    assert.equal(wyrzuceniaZKomentarzy([znacznik(powod)], SHA).recznie, false, powod);
+  }
+  for (const powod of ['manually_removed', 'MANUALLY_REMOVED', 'dequeued_by_user', 'cos_nowego', '']) {
+    assert.equal(wyrzuceniaZKomentarzy([znacznik(powod)], SHA).recznie, true, powod || 'pusty powód');
+  }
+  assert.doesNotMatch(komentarzWyrzucenia({ powod: 'cos_nowego', kiedy: 'k', razy: 1, sha: SHA }), /wpiszę go jeszcze raz/);
+});
+
+test('U9: wyjście z kolejki młodsze niż 10 minut czeka (wyścig z pushem i zdjęciem scal)', () => {
+  const kiedy = Date.parse('2026-12-20T20:25:11Z');
+  assert.equal(ocena(wezly1142, { teraz: new Date(kiedy + 5 * 60_000) }).wyrzucony, false, '5 minut po wyjściu');
+  assert.equal(ocena(wezly1142, { teraz: new Date(kiedy + 11 * 60_000) }).wyrzucony, true, '11 minut po wyjściu');
+});
+
