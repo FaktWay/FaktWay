@@ -108,3 +108,33 @@ export async function readProposalStatus(id: string): Promise<string | null> {
 
   return (data as { status: string } | null)?.status ?? null;
 }
+
+/**
+ * Wycisza cały rodzaj spraw (tak, jak robi to „Nigdy więcej takich”) wpisem
+ * w pamięci decyzji. Wiersz znika razem z firmą (ON DELETE CASCADE).
+ */
+export async function seedSilencedKind(
+  tenantId: string,
+  kind: string,
+  mutedUntil: string = new Date(Date.now() + 30 * 24 * HOUR).toISOString(),
+): Promise<void> {
+  const { error } = await adminClient()
+    .from('flo_decisions')
+    .upsert(
+      { tenant_id: tenantId, kind, dismissed: 1, muted_until: mutedUntil },
+      { onConflict: 'tenant_id,kind' },
+    );
+  if (error) throw new Error(`E2E seed FLO: wyciszenie nie weszło: ${error.message}`);
+}
+
+/** Do kiedy trwa cisza rodzaju; `null`, gdy nie trwa albo wiersza nie ma. */
+export async function readMutedUntil(tenantId: string, kind: string): Promise<string | null> {
+  const { data, error } = await adminClient()
+    .from('flo_decisions')
+    .select('muted_until')
+    .eq('tenant_id', tenantId)
+    .eq('kind', kind)
+    .maybeSingle();
+  if (error) throw new Error(`E2E seed FLO: odczyt wyciszenia: ${error.message}`);
+  return (data?.muted_until as string | null | undefined) ?? null;
+}

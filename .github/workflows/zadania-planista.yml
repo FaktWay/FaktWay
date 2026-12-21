@@ -1,0 +1,60 @@
+name: Zadania tylko planista
+
+# D2 etapu 0 (docs/budowa/README.md): plan docs/budowa/zadania.json zmienia
+# tylko PR z gałęzi planista/* w tym repo, a nowy plan przechodzi walidator
+# scripts/ci/zadania.mjs. Zasady: scripts/ci/zadania-planista.mjs.
+#
+# pull_request_target: workflow i skrypt są z gałęzi bazowej, więc PR nie
+# osłabi kontroli, która go ocenia. Kod z PR NIE jest pobierany ani
+# uruchamiany: skrypt czyta przez API listę plików i treść planu (dane,
+# tylko JSON.parse). Bez sekretów. „edited”: zmiana bazy PR ocenia go od nowa.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    branches: [main]
+  # Kolejka scalania: plan po złożeniu grupy (merge_group.head_sha, czytany
+  # przez API jako dane) też musi przejść walidator; kolejka nie wymaga
+  # aktualnej gałęzi, więc dwa poprawne PR planisty mogą razem dać zły plan.
+  # Zasadę gałęzi planista/* sprawdza zdarzenie PR.
+  merge_group:
+
+permissions:
+  contents: read
+
+# Anuluje się tylko przebieg z poprzedniego pushu; „edited” na tym samym SHA
+# nie anuluje niczego (anulowany przebieg GitHub pokazuje jako czerwony).
+concurrency:
+  group: zadania-planista-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'synchronize' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+jobs:
+  planista:
+    name: 'Zadania: tylko planista'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # PR: domyślnie gałąź bazowa, świadomie NIE kod z PR.
+          # Kolejka: rodzic grupy (main z wpisami przed PR), NIE commit grupy.
+          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Plan zadań tylko z gałęzi planisty
+        run: |
+          # Pierwsze wejście bramki: w kolejce checkout to rodzic grupy, a gdy
+          # bramki nie ma jeszcze na main, nie ma tam ani tego pliku, ani
+          # skryptu (MODULE_NOT_FOUND wyrzucał z kolejki PR, który ją wprowadza).
+          # Zdarzenie PR bierze workflow z bazy, więc tam warunek nie zachodzi.
+          if [ ! -f .github/workflows/zadania-planista.yml ]; then
+            echo "::notice::Bramki planisty nie ma jeszcze na main (ten PR ją wprowadza): plan sprawdzą testy jednostkowe."
+            exit 0
+          fi
+          node scripts/ci/zadania-planista.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

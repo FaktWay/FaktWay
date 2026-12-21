@@ -4,15 +4,18 @@ Instrukcja dla nocnej sesji Claude w chmurze, która co noc szuka błędów
 w FaktWay, potwierdza je testem, naprawia i sama prowadzi PR do scalenia. Rano
 Bartosz dostaje prosty raport na Telegram.
 
-Decyzja Bartosza z 14.11.2026: „Pełny automat”. Od tego dnia każdy agent
-scala swoje PR sam przez etykietę `scal` (`./scripts/ops/scal-pr.sh N`,
-kolejka scalania GitHuba; `AGENTS.md`, niezmiennik 1), a od 15.11 migracje
-i wdrożenie robi nocne wdrożenie o 03:30 (`docs/runbooks/nocne-wdrozenie.md`).
-Nocny zespół idzie tą samą drogą, ale ostrzej: etykietę `scal` nadaje tylko
-bramka (`scripts/nocny/bramka-scalenia.mjs N --scal`), gdy jej warunki
-(sekcja 6) mówią TAK. Nocna sesja nie nadaje etykiet `zgoda:*`: PR, który ich
-wymaga, odkłada do „czeka na Bartosza” z dokładną nazwą etykiety, a Bartosz
-nadaje ją osobiście. Zespół nie pisze migracji i nie wdraża.
+Od etapu 0 (`docs/budowa/etap-0.md`) PR scala kolejka GitHuba po etykiecie
+`scal`, a produkcję wdraża nocne wdrożenie o 03:30 tylko z najnowszego
+znacznika `wydanie-RRRR-MM-DD`, który ustawia właściciel przez `/wydaj`
+(`docs/runbooks/nocne-wdrozenie.md`). Nocny zespół idzie tą samą drogą, ale
+ostrzej: etykietę `scal` nadaje tylko bramka
+(`scripts/nocny/bramka-scalenia.mjs N --scal`), gdy jej warunki (sekcja 6)
+mówią TAK. Nocna sesja nie nadaje etykiet `zgoda:*` i nie podsuwa ich
+nikomu: obszar wrażliwy ocenia wymagana kontrola „Recenzja AI 2”, a PR, którego
+bramka nie przepuści, czeka na właściciela z linią z bramki. Zespół nie pisze
+migracji i niczego nie wdraża. Od zadania D5 noc pracuje tylko na koncie
+właściciela, najwyżej 3 noce w tygodniu i w 20 % limitu tygodnia; pilnuje
+tego bramka (sekcja „Powrót nocy (D5)”).
 
 Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 (bramka odrzuca PR, który ich dotyka). Zmienia je człowiek w zwykłym PR.
@@ -21,26 +24,28 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 
 | | |
 |---|---|
-| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza, wt., czw., sob. na koncie Igora (Masło). Niedziela bez AI |
-| Ile | najwyżej 20 % tygodniowego limitu na konto; stały przydział ok. 2 do 2,5 godziny pracy na noc |
+| Kiedy | 01:00 czasu polskiego: pon., śr., pt. na koncie Bartosza. Wt., czw., sob. bez nocy. Niedziela bez AI. Do końca etapu 0 noce stoją (`NOCNY_STOP=1`, `docs/budowa/etap-0.md`) |
+| Ile | najwyżej 20 % tygodniowego limitu konta Bartosza i najwyżej 3 noce w tygodniu (od poniedziałku do niedzieli, czas polski); przydział `NOCNY_LIMIT_MINUT` obowiązkowy, najwyżej 166 minut na noc; bramka (`--start`, `--wylacznik`, `--scal`) liczy noce i sprawdza przydział, a czas od startu odmierza sama sesja (sekcja 1) |
 | Co robi | przegląd wczorajszych zmian, audyt modułu dnia, porcja zaległości, czerwony test, naprawa, PR, bramka, etykieta `scal`, raport |
-| Kto scala i wdraża | kolejka scalania GitHuba (po etykiecie `scal`), potem nocne wdrożenie o 03:30 na `ops-1` |
-| Czego nie robi | migracji, wdrożeń, DROP, DELETE, TRUNCATE, force push, zmian własnych zasad, etykiet `zgoda:*`, obchodzenia hooków |
+| Kto scala i wdraża | kolejka scalania GitHuba (po etykiecie `scal`); na produkcję scalony kod wchodzi dopiero po `/wydaj` właściciela (nocne wdrożenie o 03:30 bierze tylko znacznik `wydanie-*`) |
+| Czego nie robi | migracji, wdrożeń, DROP, DELETE, TRUNCATE, force push, zmian własnych zasad, etykiet `zgoda:*`, obchodzenia hooków, znaczników `refs/tags/wydanie-*` (tworzy, przesuwa i usuwa je tylko właściciel przez `/wydaj`) |
 | Jak zatrzymać | etykieta `nocny:stop` na otwartym zgłoszeniu (np. na dzienniku) albo zmienna repozytorium `NOCNY_STOP=1`; PR już w kolejce: etykieta `wstrzymaj` |
 | Gdzie stan | zgłoszenie „Nocny zespół: dziennik” (etykieta `nocny:dziennik`), komentarz po każdej nocy |
 
 ## 1. Budżet
 
-- **Sufit:** najwyżej 20 % tygodniowego limitu na każde konto, osobno dla
-  Bartosza i dla Igora (Masło).
+- **Sufit:** najwyżej 20 % tygodniowego limitu konta Bartosza, jedynego
+  konta nocy.
 - **Przydział na noc:** ok. 2 do 2,5 godziny pracy, czyli ok. 6,5 % tygodnia.
-  Trzy noce w tygodniu na konto dają ok. 19,5 %.
+  Trzy noce w tygodniu dają ok. 19,5 %.
 - **Pomiar z 14.11.2026:** pełne okno 5 godzin to ok. 12 % tygodnia, więc
   godzina pracy to ok. 2,4 %. Pierwszy tydzień to kalibracja (sekcja 11).
-- **Jak sesja pilnuje budżetu.** Sesja nie widzi licznika konta, więc liczy
-  czas od startu. Limit minut bierze ze zmiennej środowiska
-  `NOCNY_LIMIT_MINUT` (domyślnie 150), a w czasie kalibracji z dziennika,
-  jeśli tam jest mniejszy. Po 80 % limitu nie zaczyna nowej pracy: kończy
+- **Jak sesja pilnuje budżetu.** Sesja nie widzi licznika konta (claude.ai
+  go nie udostępnia ani sesji, ani GitHubowi), więc liczy czas od startu.
+  Limit minut bierze ze zmiennej środowiska `NOCNY_LIMIT_MINUT` (obowiązkowa:
+  bez niej bramka mówi STOP), a w czasie kalibracji z dziennika, jeśli tam
+  jest mniejszy. Bramka odmawia też przydziału ponad 166 minut: przy pomiarze
+  2,4 % tygodnia na godzinę 3 noce po 167 minut przekroczyłyby 20 %. Po 80 % limitu nie zaczyna nowej pracy: kończy
   bieżącą naprawę, uruchamia bramkę i pisze raport. Po 100 % kończy od razu,
   a niedokończone zapisuje w dzienniku jako „na jutro”.
 - **Modele.** Główna sesja działa na Opusie: weryfikacja, naprawy, decyzje.
@@ -60,35 +65,39 @@ Ten plik, bramka i prompt to zasady zespołu: zespół ich nie zmienia
 | Dzień (start 01:00, Europe/Warsaw) | Konto | Wyrażenie cron w zadaniu cyklicznym |
 |---|---|---|
 | poniedziałek, środa, piątek | Bartosz | `CRON_TZ=Europe/Warsaw 0 1 * * 1,3,5` |
-| wtorek, czwartek, sobota | Igor (Masło) | `CRON_TZ=Europe/Warsaw 0 1 * * 2,4,6` |
+| wtorek, czwartek, sobota | bez nocy | brak |
 | niedziela | bez AI | testy mutacyjne na GitHubie (niżej) |
 
 - „Poniedziałek 01:00” to noc z niedzieli na poniedziałek. Bez prefiksu
   `CRON_TZ=` zadanie cykliczne liczy godziny w UTC.
-- **Nocne wdrożenie o 03:30** bierze `main` z tej chwili. PR, które bramka
-  oznaczy `scal` do ok. 03:00, zwykle zdążą przejść kolejkę i wejdą na
-  produkcję tej samej nocy; późniejsze wdroży następna noc. Zespół niczego
-  nie przyspiesza ręcznie.
+- **Nocne wdrożenie o 03:30** wdraża tylko ostatnie wydanie (znacznik
+  `wydanie-RRRR-MM-DD` z `/wydaj`), nie `main`. PR, które bramka oznaczy
+  `scal`, wejdą na produkcję po najbliższym `/wydaj` właściciela. Zespół
+  niczego nie przyspiesza ręcznie.
 - **Start.** Tydzień konta Bartosza był 14.11.2026 na 69 %, więc zadanie na
   jego koncie zakładamy po resecie 16.11.2026 (ok. 18:00). Pierwsza noc to
-  środa 18.11.2026. Konto Igora rusza od pierwszej nocy po jego zgodzie,
-  najwcześniej we wtorek 17.11.2026.
+  środa 18.11.2026.
 - **Niedziela.** Testy mutacyjne na GitHubie to krok F16 planu filtra
   (`filtr-mutacje.yml`, `docs/koordynacja/PLAN-ZELAZNY-FILTR.md`, B4.11).
   Na 15.11.2026 tego workflow jeszcze nie ma (czeka na zgodę na Stryker,
   D-F2), więc niedziela jest pusta. Następny krok: workflow `filtr-mutacje.yml`
   z harmonogramem na niedzielę i wynikiem w dzienniku.
 - Noce są niezależne. Stan między nocami jest w dzienniku, nie w sesji.
-  „Run now” tylko w dniu z harmonogramu i po sprawdzeniu, że w dzienniku nie
-  ma już komentarza z dzisiejszą datą.
+  „Run now” tylko w dniu z harmonogramu. Bramka sama odmawia drugiego startu
+  tego samego dnia i czwartej nocy w tygodniu (sekcja „Powrót nocy (D5)”).
 
 ## 3. Kolejność nocy
 
 Przed każdym krokiem: czas (sekcja 1) i wyłącznik (sekcja 8).
 
 **0. Start (do 10 minut).**
-1. `node scripts/nocny/bramka-scalenia.mjs --wylacznik`. Kod 1 albo 2: krótki
-   raport „Noc wstrzymana” z powodem (sekcja 9) i koniec.
+1. `node scripts/nocny/bramka-scalenia.mjs --start`: wyłącznik, limit nocy
+   w tygodniu i przydział minut, a przy TAK wpis „## Noc RRRR-MM-DD: start”
+   w dzienniku (dzięki niemu noc liczy się do limitu, nawet gdy sesja padnie
+   przed raportem). Kod 1 albo 2: krótki raport „Noc wstrzymana” z powodem
+   (sekcja 9) i koniec; w dzienniku wstrzymana noc nie pisze komentarza
+   zaczynającego się od „## Noc” (taki komentarz liczy się jako noc). Przed każdym następnym krokiem nocy: `--wylacznik`
+   (to samo bez wpisu).
 2. Zapisz godzinę startu (`date +%s > /tmp/nocny-start`) i limit minut.
 3. Gałąź robocza od świeżego `origin/main`, potem `pnpm install --frozen-lockfile`.
 4. Przeczytaj ostatni komentarz dziennika (sekcja 10): moduł na dziś,
@@ -148,7 +157,7 @@ bramka mówi przy nich NIE.
   decyduje człowiek (bramka mówi NIE). Nowy przypadek dopisujesz obok starych;
 - commitujesz pliki po nazwie (`git add <pliki>`), nigdy `git add -A`;
 - **naprawa w obszarze `.github/CODEOWNERS`:** PR powstaje normalnie, ale
-  czeka na Bartosza (etap 1, sekcja 6);
+  bramka go nie scala; czeka na właściciela z linią z bramki (sekcja 6);
 - **naprawa wymaga migracji** (i nie jest luką bezpieczeństwa): migracji nie
   piszesz. Czerwony test wypychasz na gałąź `agent/nocny-RRRR-MM-DD-<kod>-test`
   (bez PR), a w raporcie i dzienniku opisujesz potrzebną migrację jako „czeka
@@ -270,7 +279,8 @@ sprawdza, że głowa PR to ocenione SHA; gdy ktoś dopisał commit, `scal`
 zdejmuje (nowa ocena od zera).
 
 **TAK wymaga wszystkiego naraz:**
-1. wyłącznik jest wyłączony;
+1. wyłącznik jest wyłączony, a limit nocy pozwala (najwyżej 3 noce w tygodniu,
+   przydział minut w 20 % tygodnia; sekcja „Powrót nocy (D5)”);
 2. pliki bramki (`scripts/nocny/`, `scripts/filtr/`, `agent-guard.mjs`,
    `.github/CODEOWNERS`, `scripts/ops/scal-pr.sh`) są takie jak w
    `origin/main`, także bez nowych nieśledzonych plików (bramka sama to
@@ -281,14 +291,16 @@ zdejmuje (nowa ocena od zera).
    (nie z forka), gałąź zaczyna się od `agent/nocny-`, nie ma etykiety
    `wstrzymaj`;
 4. na PR nie ma żadnej etykiety `zgoda:*` i żadnej nie zażąda „Filtr: straż”.
-   Nocna sesja zgód nie nadaje: PR, który ich wymaga, odkłada do „czeka na
-   Bartosza” z dokładną nazwą etykiety, a Bartosz nadaje ją osobiście. Na
-   koncie Bartosza sesja działa jako on, więc bramka nie odróżniłaby jego
-   zgody od własnej i PR z jakąkolwiek etykietą `zgoda:*` prowadzi już on.
-   Bramka sama rozpoznaje dwie zgody straży: `zgoda:zmiana-filtra`
-   (zmieniona, usunięta albo przeniesiona linia testu w `tests/filtr/`)
-   i `zgoda:wyjatek-filtra` (nowy komentarz wyjątku filtra); inne powody
-   czerwonej straży widać w jej raporcie w zakładce Checks PR;
+   Nocna sesja zgód nie nadaje. Na koncie Bartosza sesja działa jako on, więc
+   bramka nie odróżniłaby jego etykiety od własnej i PR z jakąkolwiek
+   etykietą `zgoda:*` prowadzi już on. Bramka sama rozpoznaje dwie zgody
+   straży: `zgoda:zmiana-filtra` (zmieniona, usunięta albo przeniesiona linia
+   testu w `tests/filtr/`) i `zgoda:wyjatek-filtra` (nowy komentarz wyjątku
+   filtra). Od B2 straż przyjmuje zgodę filtra tylko z gałęzi `ustawienia/*`,
+   a wyjątku filtra nie przyjmuje wcale, więc taki PR z `agent/nocny-*` nigdy
+   nie przejdzie: właściciel go zamyka albo zleca zmianę sesji na
+   `ustawienia/*`. Inne powody czerwonej straży widać w jej raporcie
+   w zakładce Checks PR;
 5. żadnego pliku z:
    - migracji (`supabase/migrations/`);
    - zasad i infrastruktury: `AGENTS.md`, `CLAUDE.md` (także w `mobile/`),
@@ -307,7 +319,7 @@ zdejmuje (nowa ocena od zera).
      (`filtr/przepisy/`, `lib/ksiegowosc/parametry/`, `tests/filtr/wyrocznia/`,
      złote pliki, przykłady urzędowe, schematy) oraz migawki testów
      (`__snapshots__`) i złote przypadki;
-   - obszarów z `.github/CODEOWNERS` (etap 1, niżej);
+   - obszarów z `.github/CODEOWNERS` (akapit „Obszar wrażliwy” niżej);
    także po zmianie nazwy pliku (liczy się stara i nowa ścieżka);
 6. jest nowy albo zmieniony test w `tests/` (`*.test.ts`, `*.test.tsx`);
    żaden test nie znika ani nie przestaje być testem; istniejące pliki
@@ -321,10 +333,10 @@ zdejmuje (nowa ocena od zera).
 8. najnowszy przebieg **każdej** kontroli na głowie PR jest skończony
    i zielony (`success`; kontrola niewymagana może być `neutral` albo
    `skipped`), a te muszą być obecne i mieć `success`: każda wymagana
-   w rulesecie `main` (dziś 13, w tym `Filtr: straż`, `Filtr: testy prawne`,
+   w rulesecie `main` (bramka czyta je z rulesetu przy każdej ocenie, w tym `Filtr: straż`, `Filtr: testy prawne`,
    `RLS isolation (lokalny Supabase)`, `Mobile (typy i eslint)`) i lista
    bramki (`Agent guard`, `Test-first (agent)`, `Typecheck + Lint + Unit tests`,
-   `Next build` i pozostałe). Bramka czeka na koniec CI, choć kolejka by nie
+   `Next build`, `Recenzja AI 1`, `Recenzja AI 2` i pozostałe). Bramka czeka na koniec CI, choć kolejka by nie
    czekała: „Test-first (agent)” musi naprawdę wykonać krok
    „New tests must fail on base” (czerwony test na kodzie bazowym), a to widać
    dopiero po jego zakończeniu;
@@ -348,9 +360,9 @@ Bramka podaje ją w wierszu `Dla Bartosza:`, gdy umie:
 
 | Powód | Linia dla Bartosza |
 |---|---|
-| obszar z CODEOWNERS | `gh pr edit N --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh N --czekaj` (po przeczytaniu zmian; `sleep`: „Agent guard” liczy się od nowa po etykiecie) |
-| „Filtr: straż” żąda zgody | `./scripts/ops/scal-pr.sh N --zgoda zmiana-filtra --po-drugim-czytelniku --czekaj` (albo `wyjatek-filtra`; Bartosz osobiście, po przeczytaniu zmian) |
-| brak zgody i do tego inne powody NIE | `gh pr view N --web`: linii ze zgodą i scaleniem bramka wtedy nie podaje, bo reszty (usunięty test, brak sekcji, pominięty test na bazie) CI po zgodzie by nie złapało |
+| obszar z CODEOWNERS (jedyny powód NIE) | `./scripts/ops/scal-pr.sh N --czekaj`, właściciel osobiście, gdy „Recenzja AI 2” na głowie PR jest zielona. Bez etykiety zgody: od B2 obszar wrażliwy ocenia ta kontrola, a etykieta niczego nie zmienia |
+| obszar z CODEOWNERS i do tego inne powody NIE | `gh pr view N --web`: linii ze scaleniem bramka wtedy nie podaje, bo reszty (usunięty test, brak sekcji, pominięty test na bazie, czerwona recenzja) kolejka by nie złapała |
+| „Filtr: straż” żąda zgody | `gh pr view N --web`, potem zamknąć PR albo zlecić zmianę sesji na gałęzi `ustawienia/*`: z `agent/nocny-*` straż zgody nie przyjmie, a `scal-pr.sh` odmawia `--zgoda` |
 | migracja, zasady, wiedza prawna | `gh pr view N --web` (przejrzeć i zdecydować) |
 | naprawa wymaga migracji | „przygotuj migrację według opisu na gałęzi `agent/nocny-…-test`” |
 | czerwone CI albo konflikt po ponowieniach | `gh pr close N` albo nic: następna noc spróbuje jeszcze raz |
@@ -372,39 +384,41 @@ jest w drodze): gh pr merge N -R FaktWay/FaktWay --match-head-commit <SHA> &&
 się zmieniła, `gh pr merge` odmówi. Tę linię wpisujesz do „czeka na Ciebie”
 tylko przy PR, który na koniec nocy utknął.
 
-**Po scaleniu** zespół niczego nie wdraża i nie wgrywa: scalony kod wdroży
-nocne wdrożenie o 03:30 (albo następnej nocy), a jego wynik przychodzi od bota
-nocnego wdrożenia, w jego rozmowie (`docs/runbooks/nocne-wdrozenie.md`).
+**Po scaleniu** zespół niczego nie wdraża i nie wgrywa: scalony kod wejdzie na
+produkcję po najbliższym `/wydaj` (nocne wdrożenie o 03:30 po wydaniu), a wynik
+przychodzi od bota nocnego wdrożenia, w jego rozmowie (`docs/runbooks/nocne-wdrozenie.md`).
 
-**Etap 1 i etap 2.** Teraz (etap 1) `Agent guard` wymaga etykiety
-`zgoda:obszar-wrazliwy` od właściciela ścieżki z `.github/CODEOWNERS`
-(KSeF, XML, joby, billing, eksporty, auth, migracje, zasady), a nocny zespół
-jej nie nadaje, więc takie PR zawsze czekają na Bartosza. Etap 2 to decyzja
+**Obszar wrażliwy.** Od B2 etapu 0 obszar z `.github/CODEOWNERS` (KSeF, XML,
+joby, billing, eksporty, auth, migracje, zasady) ocenia wymagana kontrola
+„Recenzja AI 2”; etykieta zgody niczego nie zmienia i nikt jej nie nadaje.
+Bramka nocy mimo to takich PR nie scala: czekają na właściciela (linia
+w tabeli wyżej). Czy noc ma je scalać sama po zielonej recenzji, to decyzja
 na później (sekcja 13).
 
 ## 7. Czego nocny zespół nigdy nie robi
 
-- Migracji i wdrożeń: robi je nocne wdrożenie (`AGENTS.md`, punkty 3 i 4).
-  Zespół nie pisze plików w `supabase/migrations/`, nie uruchamia
-  `scripts/ops/` poza `scal-pr.sh` wołanym przez bramkę, a sesja w chmurze i tak
-  nie ma kluczy SSH (punkt 5).
+- Migracji i wdrożeń: produkcję wdraża tylko nocne wdrożenie ze znacznika
+  `wydanie-*`, który ustawia właściciel przez `/wydaj` (`AGENTS.md`, punkty 3
+  i 4). Zespół nie pisze plików w `supabase/migrations/`, nie tworzy znaczników
+  `wydanie-*`, nie uruchamia `scripts/ops/` poza `scal-pr.sh` wołanym przez
+  bramkę, a sesja w chmurze i tak nie ma kluczy SSH (punkt 5).
 - `DROP`, `DELETE FROM` i `TRUNCATE`: nie uruchamia i nie dopisuje, na żadnej
   bazie i w żadnym skrypcie.
 - Force push (`--force`, `--force-with-lease`), przepisywania historii
   wypchniętych gałęzi, pushu na `main`.
 - Zmian własnych zasad i bramki: ten plik, `docs/nocny/`, `scripts/nocny/`,
   `AGENTS.md`, CI, hooki, filtr (lista w sekcji 6).
-- Etykiet `zgoda:*`: nie nadaje i nie zdejmuje (`scal-pr.sh` nigdy z
-  `--zgoda`). PR, który ich wymaga, odkłada do „czeka na Bartosza” z dokładną
-  nazwą etykiety; Bartosz nadaje je osobiście. Nie dopisuje komentarzy
-  wyjątku filtra. Nie zdejmuje `nocny:stop` ani `wstrzymaj`. Etykietę `scal`
+- Etykiet `zgoda:*`: nie nadaje, nie zdejmuje i nie podsuwa ich w raporcie
+  (`scal-pr.sh` odmawia `--zgoda`). PR, którego bramka nie przepuści, odkłada
+  do „czeka na Bartosza” z linią z bramki. Nie dopisuje komentarzy wyjątku
+  filtra. Nie zdejmuje `nocny:stop` ani `wstrzymaj`. Etykietę `scal`
   nadaje tylko bramka.
 - Zmian oczekiwań w istniejących testach: stare testy tylko uzupełnia.
 - Pushu czegokolwiek przy luce bezpieczeństwa (sekcja 3, krok 5).
 - Obchodzenia hooków: bez `SKIP_PREPUSH`, bez `--no-verify`. Gdy hook blokuje,
   naprawia przyczynę albo zostawia sprawę w raporcie.
 - Scalania czegokolwiek poza `agent/nocny-*` i bez TAK z bramki. Nie rusza
-  cudzych PR i gałęzi (Bartosza, Igora, Codexa, innych sesji).
+  cudzych PR i gałęzi (Bartosza i innych sesji).
 - Zależności: nie dodaje paczek i nie zmienia `package.json`.
 - Danych klientów i sekretów: żadnych NIP-ów, nazw firm, e-maili ani kwot
   z prawdziwych faktur w testach, commitach, PR, dzienniku i raporcie
@@ -422,14 +436,15 @@ na później (sekcja 13).
 | zatrzymać noce | dodaj etykietę `nocny:stop` do dowolnego otwartego zgłoszenia, najprościej do dziennika (działa z telefonu) |
 | zatrzymać z terminala | `gh variable set NOCNY_STOP --body 1 --repo FaktWay/FaktWay` |
 | zatrzymać PR, który już ma `scal` | etykieta `wstrzymaj` na tym PR (wyjmuje go z kolejki) |
-| wznowić | zdejmij etykietę `nocny:stop` albo `gh variable delete NOCNY_STOP --repo FaktWay/FaktWay` |
+| wznowić | po etapie 0 według sekcji „Powrót nocy (D5)” (zdjęcie etykiety `nocny:stop` i zmiennej `NOCNY_STOP` to tylko część kroków) |
 | przerwać trwającą noc | zatrzymaj sesję albo zadanie cykliczne na claude.ai/code (lista zadań: claude.ai/code/routines) |
-| wyłączyć na dłużej | wstrzymaj albo usuń zadanie cykliczne na obu kontach |
+| wyłączyć na dłużej | wstrzymaj albo usuń zadanie cykliczne na koncie Bartosza |
 | nie wdrażać nocą | to inny wyłącznik: `./scripts/ops/zainstaluj-nocne-wdrozenie.sh --wstrzymaj` |
 
-- Sesja sprawdza wyłącznik na starcie i przed każdym krokiem nocy
+- Sesja sprawdza wyłącznik na starcie (`--start`) i przed każdym krokiem nocy
   (`node scripts/nocny/bramka-scalenia.mjs --wylacznik`: 0 praca, 1 stop,
-  2 błąd, czyli też stop). Bramka sprawdza go jeszcze raz przed każdą
+  2 błąd, czyli też stop). Oba sprawdzają też limit nocy w tygodniu
+  i przydział minut. Bramka sprawdza wszystko jeszcze raz przed każdą
   etykietą `scal`.
 - Zmienna `NOCNY_STOP` zatrzymuje przy każdej wartości poza pustą, `0`, `nie`,
   `no`, `false` i `off`.
@@ -493,7 +508,7 @@ Co się stało
 Przejrzałem 4 wczorajsze zmiany i korekty faktur. Było 5 podejrzeń, 2 okazały się prawdziwymi błędami. Oba naprawiłem: jedna poprawka jest już w kolejce do scalenia, druga czeka na Ciebie.
 
 Błędy
-1. Korekta faktury w euro brała zły kurs. To jak kasjer, który liczy resztę po wczorajszym kursie. Naprawione, w kolejce (#812); wdroży ją nocne wdrożenie.
+1. Korekta faktury w euro brała zły kurs. To jak kasjer, który liczy resztę po wczorajszym kursie. Naprawione, w kolejce (#812); wejdzie na produkcję po najbliższym /wydaj.
 2. Powtórzona wysyłka do KSeF mogła wysłać drugi mail o tej samej fakturze. Jak dzwonek, który dzwoni dwa razy za jednego gościa. Naprawione, czeka na Ciebie (#813).
 
 Wartość napraw
@@ -501,11 +516,11 @@ Wartość napraw
 2. Każdą firmę po przerwie w KSeF: kilka razy w miesiącu, mało poważne, bo to tylko drugi mail.
 
 Czeka na Ciebie
-- #813 (wysyłka KSeF, obszar wrażliwy): po przeczytaniu zmian
-  gh pr edit 813 --add-label zgoda:obszar-wrazliwy && sleep 30 && ./scripts/ops/scal-pr.sh 813 --czekaj
+- #813 (wysyłka KSeF, obszar wrażliwy): gdy „Recenzja AI 2” jest zielona
+  ./scripts/ops/scal-pr.sh 813 --czekaj
 
 Zużycie i jutro
-Praca 2 h 10 min, szacunek 5,2 % tygodnia. Jutro konto Igora: KSeF, wysyłka w zadaniach w tle.
+Praca 2 h 10 min, szacunek 5,2 % tygodnia. Następna noc: KSeF, wysyłka w zadaniach w tle.
 ```
 
 ## 10. Dziennik
@@ -547,7 +562,7 @@ Limit na następną noc: 150 minut.
 
 Pierwszy tydzień od pierwszej nocy (18.11.2026 na koncie Bartosza) to
 kalibracja:
-- **zużycie:** rano Bartosz albo Igor dopisuje w dzienniku jedną linię
+- **zużycie:** rano Bartosz dopisuje w dzienniku jedną linię
   „Kalibracja: noc RRRR-MM-DD zużyła X % tygodnia” (claude.ai/settings/usage,
   różnica przed i po nocy). Następna noc ustawia „Limit na następną noc”:
   `limit × 6,5 / X`, zaokrąglony w dół do 10 minut, nie więcej niż
@@ -563,33 +578,32 @@ kalibracja:
 Po tygodniu Bartosz decyduje o liczbie minut, wagach obchodu i progach; zmiany
 wprowadza człowiek w zwykłym PR do tego pliku.
 
-## 12. Konfiguracja jednorazowa (Bartosz i Igor)
+## 12. Konfiguracja jednorazowa (Bartosz)
 
 1. **Osobny bot do raportów nocy (Bartosz).** @BotFather, `/newbot`, nazwa np.
-   `faktway_noc_bot`; `/setjoingroups` → Disable. Bartosz (i Igor, jeśli chce
-   raporty) wysyła do niego `/start`; ich prywatne identyfikatory czatów idą
-   do `TELEGRAM_CHAT_IDS` (grup nie). Token tego bota to sekret tylko do środowisk
-   w chmurze; Igor dostaje go od Bartosza prywatnie (menedżer haseł), nigdy
-   przez czat z AI ani repo. Wyciek: BotFather → `/revoke` dotyczy tylko bota
+   `faktway_noc_bot`; `/setjoingroups` → Disable. Bartosz wysyła do niego
+   `/start`; jego prywatny identyfikator czatu idzie do `TELEGRAM_CHAT_IDS`
+   (grup nie). Token tego bota to sekret tylko do środowiska w chmurze, nigdy
+   do czatu z AI ani do repo. Wyciek: BotFather → `/revoke` dotyczy tylko bota
    nocy, bramka operatorów działa dalej.
-2. **Środowisko w chmurze (każde konto osobno)**, w claude.ai/code przy
+2. **Środowisko w chmurze (konto Bartosza)**, w claude.ai/code przy
    wyborze środowiska:
    - dostęp do sieci: **Limited** z „Allow package managers” i w Allowed
      domains `api.telegram.org` (bez tego raport nie wyjdzie);
    - zmienne środowiska: `NOCNY_TELEGRAM_TOKEN=…` (bot z punktu 1),
-     `TELEGRAM_CHAT_IDS=…` (prywatne czaty z punktu 1),
-     `NOCNY_LIMIT_MINUT=150`. **Bez `TELEGRAM_BOT_TOKEN`**: to bot bramki
+     `TELEGRAM_CHAT_IDS=…` (prywatny czat z punktu 1),
+     `NOCNY_LIMIT_MINUT=150` (obowiązkowa, najwyżej 166). **Bez `TELEGRAM_BOT_TOKEN`**: to bot bramki
      operatorów (skrypt ostrzega, gdy go widzi). Wpisujesz je w ustawieniach
      środowiska, nie w czacie i nie w repo. „Network secrets” nie pasują:
      Telegram ma token w adresie, a nie w nagłówku;
    - bez `GH_TOKEN`: GitHub uwierzytelnia proxy (GraphQL i tak jest
      zablokowany);
-   - sekret repozytorium `SCAL_TOKEN` (Bartosz, raz dla obu kont;
+   - sekret repozytorium `SCAL_TOKEN` (Bartosz, raz;
      `docs/runbooks/scalanie-pr.md`, krok 4): bez niego nocne PR z etykietą
      `scal` nie wejdą do kolejki;
    - konto GitHub połączone z claude.ai i aplikacja Claude zainstalowana na
      `FaktWay/FaktWay`. PR i etykiety z nocy idą jako właściciel konta, które
-     musi być w `filtr/zgody.json` (dziś `ezior8888-cpu` i `masloigor`), bo
+     musi być w `filtr/zgody.json` (od 19.12.2026 tylko `ezior8888-cpu`), bo
      tylko od tych kont workflow przyjmuje `scal`.
 3. **Etykiety i dziennik (Bartosz, raz):**
 
@@ -608,7 +622,7 @@ wprowadza człowiek w zwykłym PR do tego pliku.
    Potem w GitHubie przy tym zgłoszeniu: „Pin issue” i „Lock conversation”.
    Bez etykiety `nocny:stop` wyłącznik przez etykietę nie działa (bramka pisze
    wtedy uwagę w każdym raporcie).
-4. **Zadanie cykliczne (każde konto osobno)**, claude.ai/code/routines albo
+4. **Zadanie cykliczne (konto Bartosza)**, claude.ai/code/routines albo
    `/schedule`: repozytorium `FaktWay/FaktWay`, środowisko z punktu 2,
    model Opus, polecenie z `docs/nocny/PROMPT.md`, harmonogram „Custom” z
    wyrażeniem z sekcji 2. Z zakładki Connectors usuń wszystkie konektory:
@@ -618,24 +632,89 @@ wprowadza człowiek w zwykłym PR do tego pliku.
    a na inną gałąź tylko wtedy, gdy każe mu polecenie. Gdy push na
    `agent/nocny-*` zostanie odrzucony, sesja nie przechodzi na `claude/*`
    (bramka i tak powie NIE), tylko zapisuje to w raporcie.
-5. **Zgoda Igora.** Igor potwierdza, że oddaje do 20 % tygodnia swojego konta
-   na wtorek, czwartek i sobotę, i sam zakłada punkty 2 i 4 na swoim koncie.
-   Do tego czasu działają tylko noce Bartosza.
 
 ## 13. Decyzje na później
 
-- **Etap 2:** po 2 tygodniach dobrych wyników zdjęcie wymogu
-  `zgoda:obszar-wrazliwy` dla kodu domenowego (np. `lib/ksef/`, `lib/jobs/`,
-  `lib/xml/`, `lib/exports/`), z zostawieniem go dla migracji, logowania,
-  bezpieczeństwa, CI i płatności; razem z tym pytanie, czy noc może kiedyś
-  nadawać zgody sama (dziś nadaje je tylko Bartosz osobiście). Propozycja
-  kryteriów: co najmniej 10 scalonych PR bez cofnięcia, zero błędów na
-  produkcji z nocnych PR, trafność co najmniej 1 do 3. Wymaga zmiany
-  w `scripts/ci/agent-guard.mjs` i w tej bramce, w PR człowieka, za zgodą
-  Bartosza. Nie wprowadzamy teraz.
+- **Etap 2:** po 2 tygodniach dobrych wyników bramka nocy mogłaby scalać sama
+  kod domenowy z obszaru wrażliwego (np. `lib/ksef/`, `lib/jobs/`, `lib/xml/`,
+  `lib/exports/`) po zielonej „Recenzji AI 2”, z zostawieniem czekania na
+  właściciela dla migracji, logowania, bezpieczeństwa, CI i płatności.
+  Propozycja kryteriów: co najmniej 10 scalonych PR bez cofnięcia, zero
+  błędów na produkcji z nocnych PR, trafność co najmniej 1 do 3. Wymaga
+  zmiany w tej bramce, w PR z gałęzi `ustawienia/*`, za zgodą Bartosza. Nie
+  wprowadzamy teraz.
 - **Zapadka:** wyjątek w bramce dla `filtr/zapadka.json`, gdy liczby tylko
   maleją (sekcja 5).
 - **Niedziela:** krok F16 planu filtra (testy mutacyjne na GitHubie).
 - **Jeden skrypt wysyłki:** nocne wdrożenie mogłoby wysyłać przez
   `scripts/nocny/telegram.mjs` (dzielenie zamiast ucinania na 3900 znakach),
   dalej swoim botem; to zmiana w `scripts/ops/nocne-wdrozenie.sh`, osobny PR.
+
+## 14. Powrót nocy (D5)
+
+Od 19.12.2026 noc stoi (zadanie A1 w `docs/budowa/etap-0.md`: zmienna
+`NOCNY_STOP=1`, etykieta `nocny:stop` na dzienniku #810). Wraca dopiero po
+zielonym teście bramek (B6), tylko na koncie właściciela, najwyżej 3 noce
+w tygodniu i w 20 % limitu tygodnia. Decyzję o powrocie podejmuje właściciel;
+agent niczego z tej listy nie robi sam.
+
+**Co pilnuje bramka** (`scripts/nocny/tydzien-nocy.mjs`, przy `--start`,
+`--wylacznik` i przed każdą etykietą `scal`):
+- **3 noce w tygodniu.** Tydzień to poniedziałek do niedzieli w czasie
+  polskim (nie UTC). Noc to dzień, w którym jest komentarz dziennika od
+  współpracownika repo (OWNER, MEMBER, COLLABORATOR), zaczynający się od
+  „## Noc” (wpis startu albo raport), albo PR z gałęzi
+  `agent/nocny-*` z tego repozytorium; dzień liczy się z chwili utworzenia,
+  przeliczonej na Warszawę. Dzisiejszy dzień nie liczy się do limitu, ale
+  `--start` odmawia, gdy dziś noc już była (drugie „Run now”).
+- **20 % tygodnia.** Licznika konta nie widać ani z sesji, ani z GitHuba,
+  więc bramka pilnuje przydziału: `NOCNY_LIMIT_MINUT` w środowisku sesji jest
+  obowiązkowa i może mieć najwyżej 166 minut (3 noce razy 166 minut razy
+  2,4 % na godzinę to 19,9 %). Prawdziwe zużycie właściciel sprawdza na
+  claude.ai/settings/usage (kalibracja, sekcja 11).
+- **Bez zgadywania.** Brak dziennika, dwa dzienniki, błąd GitHuba albo zła
+  data to STOP (kod 2), nigdy „zero nocy”.
+
+**Powrót, krok po kroku (właściciel):**
+1. Sprawdź, że B6 ma status „zrobione” w tabeli postępu `docs/budowa/etap-0.md`.
+2. Na claude.ai/code, w środowisku nocy na swoim koncie (sekcja 12, punkt 2):
+   zmienna `NOCNY_LIMIT_MINUT=150` (najwyżej 166), do tego
+   `NOCNY_TELEGRAM_TOKEN` i `TELEGRAM_CHAT_IDS`, sieć Limited
+   z `api.telegram.org`.
+3. Na claude.ai/code/routines zostaw jedno zadanie nocy, na swoim koncie
+   (zadań na innych kontach nie ma być): polecenie wklej od nowa
+   z `docs/nocny/PROMPT.md` (pierwszy krok to teraz `--start`; stare polecenie
+   nie zapisuje startu, więc noc bez raportu i bez PR by się nie policzyła), model Opus,
+   harmonogram „Custom” `CRON_TZ=Europe/Warsaw 0 1 * * 1,3,5`.
+4. Zdejmij etykietę z dziennika:
+
+   ```bash
+   gh issue edit 810 --remove-label nocny:stop --repo FaktWay/FaktWay
+   ```
+
+5. Usuń zmienną:
+
+   ```bash
+   gh variable delete NOCNY_STOP --repo FaktWay/FaktWay
+   ```
+
+6. Sprawdź (niczego nie zapisuje). Ma wypisać „Wyłącznik wyłączony: noc może
+   pracować (noc 1 z 3 w tygodniu …)”:
+
+   ```bash
+   NOCNY_LIMIT_MINUT=150 node scripts/nocny/bramka-scalenia.mjs --wylacznik
+   ```
+
+7. Rano po pierwszej nocy: w dzienniku #810 są dwa komentarze („## Noc
+   RRRR-MM-DD: start” i raport), na Telegramie raport nocy. Zużycie z
+   claude.ai/settings/usage dopisz w dzienniku (sekcja 11).
+
+Workflow „Agent kodu” to nie nocny zespół (agent z etykiety na zgłoszeniu,
+`docs/runbooks/agent-kodu.md`): do powrotu nocy nie trzeba go włączać i zostaje
+wyłączony do końca etapu 0.
+
+**Zatrzymanie znowu:** etykieta `nocny:stop` na #810
+(`gh issue edit 810 --add-label nocny:stop --repo FaktWay/FaktWay`) albo
+`gh variable set NOCNY_STOP --body 1 --repo FaktWay/FaktWay`. Na dłużej:
+wstrzymaj zadanie na claude.ai/code/routines. Trwającą noc przerywa
+zatrzymanie sesji (sekcja 8).
