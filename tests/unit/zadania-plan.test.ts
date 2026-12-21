@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { czytajZadania, nastepneZadanie, sprawdzZadania } from '../../scripts/ci/zadania.mjs';
+import { czerwoneKontrole, czytajZadania, nastepneZadanie, sprawdzZadania, stanZadanZPR, wybierzZadanie } from '../../scripts/ci/zadania.mjs';
 import { ocenKolejke, ocenPR, zbierzPR } from '../../scripts/ci/zadania-planista.mjs';
 
 /**
@@ -92,6 +92,157 @@ describe('nastepneZadanie', () => {
   it('pusty plan, wszystko zrobione albo wstrzymane: null', () => {
     expect(nastepneZadanie(plan())).toBeNull();
     expect(nastepneZadanie(plan(z('Z-001', 'zrobione'), z('Z-002', 'wstrzymane')))).toBeNull();
+  });
+});
+
+// U13: zadanie z otwartym PR nie jest brane drugi raz; czerwony PR jest pierwszy do naprawy.
+const kontrola = (name: string, conclusion: string, startedAt = '2026-12-21T01:00:00Z', workflowName = 'CI') => ({
+  __typename: 'CheckRun',
+  name,
+  workflowName,
+  status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+  conclusion,
+  startedAt,
+});
+const otwarty = (number: number, headRefName: string, statusCheckRollup: unknown[] = [], mergeable = 'MERGEABLE') => ({
+  number,
+  headRefName,
+  isDraft: false,
+  mergeable,
+  statusCheckRollup,
+});
+
+describe('czerwoneKontrole: ostatni przebieg każdej kontroli', () => {
+  it('porażka, którą powtórka naprawiła, nie jest czerwona; porażka po sukcesie jest', () => {
+    const naprawiona = [kontrola('Recenzja AI 2', 'FAILURE', '2026-12-20T23:00:00Z'), kontrola('Recenzja AI 2', 'SUCCESS', '2026-12-21T01:00:00Z')];
+    expect(czerwoneKontrole(naprawiona)).toEqual([]);
+    const zepsuta = [kontrola('Testy', 'SUCCESS', '2026-12-20T23:00:00Z'), kontrola('Testy', 'FAILURE', '2026-12-21T01:00:00Z')];
+    expect(czerwoneKontrole(zepsuta)).toEqual(['Testy']);
+  });
+
+  it('ponowienie w kolejce (startedAt 0001-01-01) nie zostawia starej porażki', () => {
+    const wKolejce = { ...kontrola('Recenzja AI 2', '', '0001-01-01T00:00:00Z'), status: 'QUEUED' };
+    expect(czerwoneKontrole([kontrola('Recenzja AI 2', 'FAILURE', '2026-12-20T23:00:00Z'), wKolejce])).toEqual([]);
+  });
+
+  it('w toku, pominięta i neutralna nie są czerwone; status zewnętrzny z ERROR jest', () => {
+    expect(czerwoneKontrole([kontrola('A', ''), kontrola('B', 'SKIPPED'), kontrola('C', 'NEUTRAL')])).toEqual([]);
+    expect(czerwoneKontrole([{ __typename: 'StatusContext', context: 'zewn', state: 'ERROR' }, kontrola('D', 'TIMED_OUT')])).toEqual(['D', 'zewn']);
+    expect(czerwoneKontrole(null)).toEqual([]);
+  });
+});
+
+describe('wybierzZadanie: plan i stan PR (U13)', () => {
+  const dane = plan(z('Z-001'), z('Z-002'), z('Z-003', 'do-zrobienia', ['Z-001']), z('Z-004'));
+
+  it('bez PR i gałęzi: jak nastepneZadanie', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({}));
+    expect(w.nastepne?.zadanie.id).toBe('Z-001');
+    expect(w.nastepne?.galaz).toBeNull();
+    expect(w.doNaprawy).toEqual([]);
+  });
+
+  it('zadanie z otwartym zielonym PR nie jest brane drugi raz (po #1151 następne było znów Z-001)', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ otwarte: [otwarty(1151, 'budowa/Z-001-zaslepki-uslug', [kontrola('CI', 'SUCCESS')])] }));
+    expect(w.nastepne?.zadanie.id).toBe('Z-002');
+    expect(w.czekajace.map((c) => [c.zadanie.id, c.numer])).toEqual([['Z-001', 1151]]);
+    expect(w.doNaprawy).toEqual([]);
+  });
+
+  it('scalony PR, którego planista jeszcze nie oznaczył: też nie brane', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ scalone: [{ number: 1151, headRefName: 'budowa/Z-001-zaslepki-uslug' }] }));
+    expect(w.nastepne?.zadanie.id).toBe('Z-002');
+    expect(w.czekajace[0]).toMatchObject({ numer: 1151, scalony: true });
+  });
+
+  it('czerwony PR albo konflikt: osobno, jako pierwsze do naprawy, z nazwami kontroli', () => {
+    const w = wybierzZadanie(
+      dane,
+      stanZadanZPR({
+        otwarte: [otwarty(1160, 'budowa/Z-002-koszt', [kontrola('Testy', 'FAILURE'), kontrola('Lint', 'SUCCESS')]), otwarty(1161, 'budowa/Z-004-x', [], 'CONFLICTING')],
+      }),
+    );
+    expect(w.doNaprawy.map((n) => [n.zadanie.id, n.numer])).toEqual([
+      ['Z-002', 1160],
+      ['Z-004', 1161],
+    ]);
+    expect(w.doNaprawy[0].powody).toEqual(['Testy']);
+    expect(w.doNaprawy[1].powody).toEqual(['konflikt z main']);
+    expect(w.nastepne?.zadanie.id).toBe('Z-001');
+  });
+
+  it('wypchnięta gałąź bez PR: zadanie dalej do wzięcia, z nazwą gałęzi do kontynuacji', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ galezie: ['budowa/Z-001-lista', 'budowa/Z-0011-inne', 'budowa/Z-00x', 'claude/Z-001-a'] }));
+    expect(w.nastepne).toMatchObject({ zadanie: { id: 'Z-001' }, galaz: 'budowa/Z-001-lista' });
+  });
+
+  it('gałąź z zamkniętym (niescalonym) PR: kontynuacja, nie blokada', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ galezie: ['budowa/Z-001-lista'] }));
+    expect(w.nastepne?.galaz).toBe('budowa/Z-001-lista');
+  });
+
+  it('PR zadania zrobionego albo wstrzymanego nie trafia do naprawy; gałąź spoza budowa/* się nie liczy', () => {
+    const d = plan(z('Z-001', 'zrobione'), z('Z-002', 'wstrzymane'), z('Z-003'));
+    const w = wybierzZadanie(
+      d,
+      stanZadanZPR({
+        otwarte: [otwarty(1, 'budowa/Z-001-a', [kontrola('T', 'FAILURE')]), otwarty(2, 'budowa/Z-002-a', [kontrola('T', 'FAILURE')]), otwarty(3, 'claude/Z-003-a')],
+      }),
+    );
+    expect(w.doNaprawy).toEqual([]);
+    expect(w.nastepne?.zadanie.id).toBe('Z-003');
+  });
+
+  it('PR z forka z gałęzią budowa/<id>-* nie blokuje zadania ani nie trafia do naprawy (Recenzja AI 2 na #1155)', () => {
+    const zForka = { ...otwarty(9, 'budowa/Z-001-obcy', [kontrola('T', 'FAILURE')]), isCrossRepository: true };
+    const zielonyZForka = { ...otwarty(10, 'budowa/Z-002-obcy'), isCrossRepository: true };
+    const w = wybierzZadanie(dane, stanZadanZPR({ otwarte: [zForka, zielonyZForka], scalone: [{ number: 11, headRefName: 'budowa/Z-001-x', isCrossRepository: true }] }));
+    expect(w.doNaprawy).toEqual([]);
+    expect(w.czekajace).toEqual([]);
+    expect(w.nastepne?.zadanie.id).toBe('Z-001');
+  });
+
+  it('scalenia z historii main (poza oknem gh): zadanie nie wraca', () => {
+    const w = wybierzZadanie(dane, stanZadanZPR({ scaloneZGita: ['Merge pull request #12 from FaktWay/budowa/Z-001-stare', 'Merge pull request #13 from FaktWay/planista/x', 'zwykły commit budowa/Z-002-x'] }));
+    expect(w.czekajace).toEqual([expect.objectContaining({ numer: 12, scalony: true })]);
+    expect(w.nastepne?.zadanie.id).toBe('Z-002');
+  });
+
+  it('wszystkie wolne zadania mają PR: brak następnego', () => {
+    const d = plan(z('Z-001'), z('Z-002', 'do-zrobienia', ['Z-001']));
+    expect(wybierzZadanie(d, stanZadanZPR({ otwarte: [otwarty(5, 'budowa/Z-001-a')] })).nastepne).toBeNull();
+  });
+});
+
+describe('zadania.mjs --nastepne ze stanem PR (U13)', () => {
+  const katalog = mkdtempSync(join(tmpdir(), 'zadania-pr-'));
+  const zapisz = (nazwa: string, tresc: string) => {
+    const sciezka = join(katalog, nazwa);
+    writeFileSync(sciezka, tresc);
+    return sciezka;
+  };
+  const cli = (args: string[], wejscie: string) => spawnSync('node', [WALIDATOR, ...args], { input: wejscie, encoding: 'utf8' });
+
+  it('druga linia: gałąź do kontynuacji; potem sekcja do naprawy przed zadaniem', () => {
+    const otwarte = zapisz('otwarte.json', JSON.stringify([otwarty(1160, 'budowa/Z-002-koszt', [kontrola('Testy', 'FAILURE')])]));
+    const galezie = zapisz('galezie.txt', 'budowa/Z-001-lista\nbudowa/Z-002-koszt\n');
+    const scalone = zapisz('scalone.json', '[]');
+    const r = cli(['--nastepne', '--otwarte', otwarte, '--scalone', scalone, '--galezie', galezie], JSON.stringify(plan(z('Z-001'), z('Z-002'))));
+    expect(r.status, r.stderr).toBe(0);
+    const linie = r.stdout.split('\n');
+    expect(linie[0]).toBe('zadanie Z-001');
+    expect(linie[1]).toBe('galaz budowa/Z-001-lista');
+    const tekst = linie.slice(2).join('\n');
+    expect(tekst.indexOf('Najpierw napraw')).toBeGreaterThanOrEqual(0);
+    expect(tekst.indexOf('Najpierw napraw')).toBeLessThan(tekst.indexOf('Następne zadanie'));
+    expect(tekst).toContain('Z-002 (PR #1160): Testy');
+  });
+
+  it('zły JSON stanu PR: kod 1 (fail-closed)', () => {
+    const otwarte = zapisz('zle.json', '{');
+    const r = cli(['--nastepne', '--otwarte', otwarte], JSON.stringify(plan(z('Z-001'))));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/PR/);
   });
 });
 

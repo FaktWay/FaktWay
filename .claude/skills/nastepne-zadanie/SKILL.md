@@ -10,9 +10,10 @@ Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protok
    - 3: plik `STOP` na `origin/main`: nocny pełny zestaw E2E był czerwony (plik zapisuje PR z gałęzi `stop/e2e-noc-…`). Nowego zadania nie bierzesz; wolno tylko naprawić to, co go zatrzymało (`/naprawa`, `docs/runbooks/stop-srodowiska-prob.md`). Stop.
    - 2: sprawdzenie się nie udało (sieć, dostęp, niepoprawny plan). Najpierw napraw zgłoszony problem; zły plan poprawia planista, nie Ty. Bez kodu 0 nie zaczynasz.
    - 0: dalej.
-2. Weź zadanie, które skrypt wypisał pod „Następne zadanie”: jego id (`Z-…`), opis i `kryteria`. Gdy skrypt pisze „Brak zadań w planie” albo „nie ma zadania do wzięcia”, napisz to w raporcie i stop. Gdy nie wypisuje ani zadania, ani jednego z tych zdań, opisz w raporcie, co wypisał, i stop.
+2. Gdy skrypt wypisał „Najpierw napraw PR zadań…”, bierzesz pierwszy PR z tej listy (czerwona kontrola albo konflikt z `main`), nie nowe zadanie: pracujesz na jego gałęzi i naprawiasz go jak w kroku 9. Gdy czerwona jest tylko kontrola, która czeka na zgodę właściciela (`zgoda:*`), to nie jest do naprawy: napisz to w raporcie i weź następny PR z listy albo następne zadanie. Zadań z linii „Mają już PR” nie bierzesz.
+   Weź zadanie, które skrypt wypisał pod „Następne zadanie”: jego id (`Z-…`), opis i `kryteria`. Gdy skrypt pisze „Brak zadań w planie” albo „nie ma zadania do wzięcia”, napisz to w raporcie i stop. Gdy nie wypisuje ani zadania, ani jednego z tych zdań, opisz w raporcie, co wypisał, i stop.
 3. Gdy skrypt mówi, że na `origin/main` jest już `docs/budowa/postep/<id>.md`, przeczytaj go i kontynuuj od miejsca, w którym skończyła poprzednia sesja.
-4. Gałąź. Najpierw `gh pr list --search "<id>" --state open` i `git branch -r --list 'origin/budowa/<id>-*'`:
+4. Gałąź. Skrypt sam mówi „Na origin jest już gałąź budowa/<id>-… bez otwartego PR”, gdy taka jest. Dla pewności `gh pr list --search "<id>" --state open` i `git branch -r --list 'origin/budowa/<id>-*'`:
    - jest otwarty PR albo wypchnięta gałąź tego zadania: pracujesz na niej (`git switch <gałąź>`), bez drugiej gałęzi i drugiego PR;
    - nie ma: nowa od świeżego `origin/main`, `git switch -c budowa/<id>-<temat> origin/main` (np. `budowa/Z-001-lista-faktur`).
 5. Najpierw czerwony test na prawdziwej ścieżce (mocki tylko HTTP i baza; wyzwalacze, RPC i uprawnienia w `tests/rls-*.test.ts`). Uruchom i zobacz czerwony, dopiero potem kod. Każde kryterium zadania ma test albo w postępie piszesz, dlaczego się nie da.

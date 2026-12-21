@@ -3,7 +3,10 @@
 // zatrzymuje: PR z forka, werdykt bez dowodu, próbę wpływu na recenzenta,
 // zmianę, której recenzent nie widzi, i ścieżki pieniędzy poza Recenzją 2.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { wczytajMape } from '../filtr/mapa.mjs';
@@ -16,6 +19,7 @@ import {
   obszarWrazliwy,
   ocenWerdykt,
   odpowiedzZPliku,
+  potrzebnaPowtorka,
   SCHEMAT_WERDYKTU,
   sprawdzZadania,
   zadanieDlaGalezi,
@@ -71,23 +75,27 @@ test('workflow: sekret tylko w kroku akcji, po bramce forka, akcja przypięta ja
   assert.match(WORKFLOW, /^on:\n {2}pull_request_target:\n/m);
   assert.doesNotMatch(WORKFLOW, /^ {2}(pull_request|workflow_run|issue_comment):/m, 'tylko zdarzenia z polityki Actions');
   const sekrety = WORKFLOW.match(/secrets\.[A-Z_]+/g) ?? [];
-  assert.equal(sekrety.length, 2, 'po jednym użyciu sekretu w każdej recenzji');
+  // U12: 4, nie 2: w każdej recenzji krok recenzenta i jego jedna powtórka (zmiana świadoma).
+  assert.equal(sekrety.length, 4, 'sekret tylko w kroku recenzenta i w jego powtórce, w obu recenzjach');
   assert.ok(sekrety.every((s) => s === 'secrets.CLAUDE_CODE_OAUTH_TOKEN'));
   // Kod z PR nigdy nie jest pobierany: brak ref/repository z głowy PR.
   assert.doesNotMatch(WORKFLOW, /head\.(sha|ref)\s*}}/);
   assert.doesNotMatch(WORKFLOW, /repository:\s*\${{\s*github\.event\.pull_request\.head/);
   const pin = AGENT.match(/anthropics\/claude-code-action@([0-9a-f]{40})/)[1];
   const piny = [...WORKFLOW.matchAll(/anthropics\/claude-code-action@([0-9a-f]{40})/g)].map((m) => m[1]);
-  assert.deepEqual(piny, [pin, pin]);
+  assert.deepEqual(piny, [pin, pin, pin, pin]); // U12: recenzent i powtórka w każdej z dwóch recenzji
   for (const job of WORKFLOW.split(/\n {2}recenzja-/).slice(1)) {
     const przygotuj = job.indexOf('recenzja-ai.mjs przygotuj');
-    const akcja = job.indexOf('anthropics/claude-code-action@');
-    assert.ok(przygotuj > 0 && akcja > przygotuj, 'bramka forka przed akcją');
-    const krokAkcji = job.slice(job.lastIndexOf('- name:', akcja), job.indexOf('\n      - ', akcja));
-    assert.match(krokAkcji, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-    assert.doesNotMatch(krokAkcji, /always\(\)|failure\(\)|continue-on-error/);
-    assert.match(krokAkcji, /--tools TodoWrite/, 'recenzent bez plików, powłoki i sieci');
-    assert.match(krokAkcji, /--setting-sources user/, 'bez hooków z .claude/settings.json');
+    const akcje = [...job.matchAll(/anthropics\/claude-code-action@/g)].map((m) => m.index);
+    assert.equal(akcje.length, 2, 'recenzent i jedna powtórka');
+    for (const akcja of akcje) {
+      assert.ok(przygotuj > 0 && akcja > przygotuj, 'bramka forka przed akcją');
+      const krokAkcji = job.slice(job.lastIndexOf('- name:', akcja), job.indexOf('\n      - ', akcja));
+      assert.match(krokAkcji, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+      assert.doesNotMatch(krokAkcji, /always\(\)|failure\(\)|continue-on-error/);
+      assert.match(krokAkcji, /--tools TodoWrite/, 'recenzent bez plików, powłoki i sieci');
+      assert.match(krokAkcji, /--setting-sources user/, 'bez hooków z .claude/settings.json');
+    }
     assert.match(job, /persist-credentials: false/);
     const krokWerdyktu = job.slice(job.indexOf('- name: Werdykt'));
     assert.match(krokWerdyktu, /recenzja-ai.mjs werdykt/);
@@ -337,6 +345,80 @@ test('werdykt: tylko poprawny „przechodzi” bez uwag blokujących daje sukces
   assert.equal(ocenWerdykt('').ok, false, 'brak wyniku');
   assert.equal(ocenWerdykt('przechodzi').ok, false, 'tekst zamiast JSON');
   assert.equal(ocenWerdykt(JSON.stringify({ werdykt: 'przechodzi' })).ok, false, 'brak pól');
+});
+
+// U12: odpowiedź, która nie jest jednym obiektem JSON („Recenzent nie zwrócił werdyktu w formacie JSON.”,
+// #1151, 20 grudnia 2026), dostaje jedną powtórkę recenzenta. Parser się nie zmienia.
+test('powtórka tylko przy braku JSON; JSON niezgodny ze schematem i zły werdykt bez powtórki', () => {
+  assert.equal(potrzebnaPowtorka(''), true, 'brak wyniku (błąd recenzenta, pusty plik)');
+  assert.equal(potrzebnaPowtorka('Zmiana wygląda dobrze, przechodzi.'), true, 'proza zamiast JSON');
+  assert.equal(potrzebnaPowtorka(`${dobryWerdykt()} i jeszcze tekst`), true);
+  assert.equal(potrzebnaPowtorka(dobryWerdykt()), false);
+  assert.equal(potrzebnaPowtorka(dobryWerdykt({ werdykt: 'nie_przechodzi' })), false, 'czerwony werdykt nie dostaje drugiej szansy');
+  assert.equal(potrzebnaPowtorka(JSON.stringify({ werdykt: 'przechodzi' })), false, 'JSON spoza schematu: od razu czerwone');
+  assert.equal(ocenWerdykt('przechodzi').ok, false, 'parser bez luzowania');
+});
+
+const KROK_FORMATU = 'recenzja-ai.mjs format';
+test('workflow: sprawdzenie formatu, jedna powtórka recenzenta, werdykt z ostatniej odpowiedzi', () => {
+  for (const job of WORKFLOW.split(/\n {2}recenzja-/).slice(1)) {
+    const recenzent = job.indexOf('id: recenzent\n');
+    const format = job.indexOf(KROK_FORMATU);
+    const powtorka = job.indexOf('id: recenzent_powtorka\n');
+    const werdykt = job.indexOf('recenzja-ai.mjs werdykt');
+    assert.ok(recenzent > 0 && format > recenzent && powtorka > format && werdykt > powtorka, 'recenzent → format → powtórka → werdykt');
+    const krokFormatu = job.slice(job.lastIndexOf('- name:', format), job.indexOf('\n      - ', format));
+    assert.match(krokFormatu, /id: format\n/);
+    assert.match(krokFormatu, /PLIK_WYKONANIA: \$\{\{ steps\.recenzent\.outputs\.execution_file \}\}/);
+    assert.doesNotMatch(krokFormatu, /continue-on-error|always\(\)/);
+    const krokPowtorki = job.slice(job.lastIndexOf('- name:', powtorka), job.indexOf('\n      - ', powtorka));
+    assert.match(krokPowtorki, /if: .*steps\.format\.outputs\.powtorz == 'true'/);
+    assert.match(krokPowtorki, /if: steps\.przygotuj\.outputs\.dotyczy == 'true' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+    const krokWerdyktu = job.slice(job.lastIndexOf('- name:', werdykt));
+    // Bez powtórki (pominięta) zostaje plik pierwszej odpowiedzi, więc brak JSON dalej daje czerwone.
+    assert.match(krokWerdyktu, /PLIK_WYKONANIA: \$\{\{ steps\.recenzent_powtorka\.outputs\.execution_file \|\| steps\.recenzent\.outputs\.execution_file \}\}/);
+    assert.match(krokWerdyktu, /POWTORKA: \$\{\{ steps\.format\.outputs\.powtorz \}\}/);
+    assert.doesNotMatch(job, /actions: write/, 'token recenzenta bez prawa do Actions');
+  }
+});
+
+test('workflow: po zielonych recenzjach budzi automat scalania jak „obudź po CI” w ci.yml', () => {
+  const start = WORKFLOW.indexOf('\n  automat-po-recenzji:');
+  assert.ok(start > 0, 'job budzika');
+  const job = WORKFLOW.slice(start, WORKFLOW.indexOf('\n  recenzja-1:'));
+  assert.ok(WORKFLOW.indexOf('\n  recenzja-1:') > start, 'budzik przed recenzjami (test kroków dzieli plik po recenzja-)');
+  assert.match(job, /name: 'Automat scalania: obudź po recenzji'/);
+  assert.match(job, /needs: \[recenzja-1, recenzja-2\]/);
+  // Bez always(): domyślne success() — budzi tylko, gdy obie recenzje są zielone.
+  assert.match(job, /if: github\.event_name != 'merge_group' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\n/);
+  assert.doesNotMatch(job, /always\(\)|failure\(\)|secrets\.|actions\/checkout|claude-code-action/);
+  assert.match(job, /permissions:\n {6}actions: write\n/);
+  assert.match(job, /gh workflow run automat-scalania\.yml --repo "\$REPO" --ref main \|\| echo "::warning::/);
+});
+
+test('format z wiersza poleceń: powtorz=true tylko przy braku JSON, kod 0 (werdykt ocenia krok niżej)', () => {
+  const katalog = mkdtempSync(join(tmpdir(), 'recenzja-format-'));
+  const skrypt = new URL('./recenzja-ai.mjs', import.meta.url).pathname;
+  const uruchom = (wynik, dotyczy = 'true') => {
+    const plik = join(katalog, 'wykonanie.json');
+    const wyjscie = join(katalog, `wyjscie-${Math.random()}`);
+    writeFileSync(plik, JSON.stringify([{ type: 'result', subtype: 'success', is_error: false, result: wynik }]));
+    writeFileSync(wyjscie, '');
+    const r = spawnSync('node', [skrypt, 'format', '2'], {
+      encoding: 'utf8',
+      env: { ...process.env, PLIK_WYKONANIA: plik, GITHUB_OUTPUT: wyjscie, DOTYCZY: dotyczy, GITHUB_STEP_SUMMARY: '' },
+    });
+    return { status: r.status, out: r.stdout + r.stderr, wyjscie: readFileSync(wyjscie, 'utf8') };
+  };
+  const proza = uruchom('Wszystko w porządku.');
+  assert.equal(proza.status, 0, proza.out);
+  assert.match(proza.wyjscie, /^powtorz<<.*\ntrue\n/m);
+  assert.match(proza.out, /Powtarzam recenzję raz/);
+  const dobry = uruchom(dobryWerdykt());
+  assert.equal(dobry.status, 0);
+  assert.match(dobry.wyjscie, /\nfalse\n/);
+  assert.match(uruchom(dobryWerdykt({ werdykt: 'nie_przechodzi' })).wyjscie, /\nfalse\n/);
+  assert.match(uruchom('', 'false').wyjscie, /\nfalse\n/, 'Recenzja 2 nie dotyczy: bez powtórki');
 });
 
 test('odpowiedź z pliku wykonania: tylko udany wynik z jednym obiektem JSON', () => {

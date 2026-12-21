@@ -75,6 +75,13 @@ Recenzja jest pominięta. Dlatego zaraz po scaleniu ponów ostatni przebieg
 gh pr list --repo FaktWay/FaktWay --base main --state open --json headRefOid --jq '.[].headRefOid' | while read -r sha; do id=$(gh run list --repo FaktWay/FaktWay --workflow recenzja-ai.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$id" ] && gh run rerun "$id" --repo FaktWay/FaktWay; done
 ```
 
+**Recenzja AI bez werdyktu w JSON.** Gdy odpowiedź recenzenta nie jest jednym
+obiektem JSON („Recenzent nie zwrócił werdyktu w formacie JSON.”), krok „Format
+odpowiedzi” w `recenzja-ai.yml` sam powtarza recenzenta jeden raz; werdykt ocenia
+ostatnią odpowiedź (w logu: „po jednej powtórce recenzenta”). Czerwone po powtórce:
+ponów przebieg ręcznie raz (`gh run rerun <id> --failed`). Po zielonych recenzjach
+job „Automat scalania: obudź po recenzji” budzi automat scalania.
+
 Zmiana, która wymaga migracji: agent jej nie pisze. Opisuje potrzebę
 w komentarzu, a migrację przygotowuje człowiek według `AGENTS.md`.
 

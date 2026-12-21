@@ -38,8 +38,16 @@ Skrypt pobiera świeży `origin/main` i:
 1. Sprawdza plik `STOP` (czerwony nocny pełny zestaw E2E). Jest: kod 3, nowe zadania
    stoją ([`stop-srodowiska-prob.md`](../runbooks/stop-srodowiska-prob.md)).
 2. Pokazuje następne zadanie: pierwsze o statusie `do-zrobienia`, którego
-   wszystkie zależności są `zrobione`. Mówi też, czy na `origin/main` jest już
-   `postep/<id>.md` (wtedy czytasz go i kontynuujesz).
+   wszystkie zależności są `zrobione` i które nie ma jeszcze otwartego ani
+   scalonego PR z gałęzi `budowa/<id>-*` (status w planie zmienia tylko planista,
+   więc bez tego zadanie z PR wyszłoby drugi raz). Mówi też, czy na
+   `origin/main` jest już `postep/<id>.md` (wtedy czytasz go i kontynuujesz)
+   i czy na origin jest już gałąź zadania bez PR (wtedy na niej kontynuujesz).
+   PR zadania z czerwoną kontrolą albo konfliktem z `main` pokazuje osobno,
+   przed następnym zadaniem, jako pierwszy do naprawy. Listę PR bierze z `gh`;
+   bez działającego `gh` kończy kodem 2. Scalony PR blokuje zadanie, dopóki
+   planista nie zmieni statusu: gdy po scaleniu zostaje jeszcze praca (np. drugi PR
+   po częściowym), planista dopisuje ją jako nowe zadanie.
 3. Brak planu albo pusta lista: „Brak zadań w planie: poproś planistę”, kod 0.
    Plan niepoprawny: kod 2 z powodem; poprawia go planista.
 

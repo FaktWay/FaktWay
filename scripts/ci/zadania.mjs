@@ -5,10 +5,15 @@
 // `scripts/start-sesji.sh`. Bez zależności spoza Node.
 //
 //   node scripts/ci/zadania.mjs [plik]          # walidacja (bez pliku: stdin)
-//   node scripts/ci/zadania.mjs --nastepne [plik]
+//   node scripts/ci/zadania.mjs --nastepne [--otwarte f] [--scalone f] [--galezie f] [--scalone-git f] [plik]
 //
 // `--nastepne` wypisuje w pierwszej linii `zadanie Z-NNN`, `pusty` (lista
-// pusta) albo `brak` (nic do wzięcia), dalej tekst dla człowieka.
+// pusta) albo `brak` (nic do wzięcia), w drugiej `galaz <nazwa>` albo
+// `galaz -` (wypchnięta gałąź zadania do kontynuacji), dalej tekst dla
+// człowieka. `--otwarte` i `--scalone` to wynik `gh pr list --json`, a
+// `--galezie` to nazwy gałęzi z origin, po jednej w linii, a `--scalone-git`
+// tematy commitów z origin/main (scalenia spoza okna gh) (U13: zadanie
+// z PR nie jest brane drugi raz, czerwony PR jest pierwszy do naprawy).
 // Kod wyjścia: 0 plan poprawny, 1 plan niepoprawny (powody na stderr).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +86,109 @@ export function nastepneZadanie(dane) {
   return zadania.find((z) => z?.status === 'do-zrobienia' && (z.zalezy_od ?? []).every((d) => status.get(d) === 'zrobione')) ?? null;
 }
 
+// ── U13: stan PR i gałęzi budowniczego ──────────────────────────────────
+// Status w planie zmienia tylko planista, więc po PR zadania (zanim planista
+// ustawi `w-toku` albo `zrobione`) sam plan wskazałby je drugi raz. Start sesji
+// dokłada więc listy PR z `gh` i gałęzie `budowa/*` z origin.
+
+/** Gałąź budowniczego `budowa/<id>-<temat>` → id zadania albo null. */
+export const GALAZ_ZADANIA = /^budowa\/(Z-\d{3,})(?:-[A-Za-z0-9._/-]*)?$/;
+export const idZGalezi = (galaz) => (typeof galaz === 'string' ? (GALAZ_ZADANIA.exec(galaz)?.[1] ?? null) : null);
+
+const PORAZKI = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
+const bezSterujacych = (t) => String(t).replace(/[\u0000-\u001f\u007f]/g, '?');
+
+/**
+ * Nazwy czerwonych kontroli z `statusCheckRollup` (gh). Liczy się ostatni
+ * przebieg każdej kontroli (workflow + nazwa): porażka naprawiona powtórką nie
+ * jest czerwona. W toku, pominięta i neutralna nie są czerwone.
+ */
+export function czerwoneKontrole(rollup) {
+  const ostatnie = new Map();
+  for (const k of Array.isArray(rollup) ? rollup : []) {
+    const nazwa = k?.name ?? k?.context;
+    if (typeof nazwa !== 'string' || !nazwa) continue;
+    const klucz = `${k.workflowName ?? ''}\u0000${nazwa}`;
+    // Przebieg w kolejce albo w toku (gh podaje mu startedAt 0001-01-01) jest najnowszy:
+    // ponowienie po porażce nie zostawia PR czerwonego, zanim wystartuje.
+    const trwa = k.__typename === 'CheckRun' && k.status && k.status !== 'COMPLETED';
+    const czas = trwa ? '9999' : String(k.startedAt ?? k.completedAt ?? '');
+    const poprzedni = ostatnie.get(klucz);
+    if (!poprzedni || czas >= poprzedni.czas) ostatnie.set(klucz, { czas, nazwa, wynik: String(k.conclusion || k.state || '') });
+  }
+  return [...new Set([...ostatnie.values()].filter((o) => PORAZKI.has(o.wynik)).map((o) => bezSterujacych(o.nazwa)))].sort();
+}
+
+/** Temat commitu scalenia z GitHuba: „Merge pull request #N from właściciel/gałąź”. */
+const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
+
+/**
+ * Stan zadań z danych GitHuba: `otwarte` i `scalone` to wynik `gh pr list --json`,
+ * `galezie` to nazwy gałęzi z origin. Wynik: Map id → { otwarte: [...], scalone: [numery], galezie: [...] }.
+ * Liczą się tylko gałęzie `budowa/<id>-*`.
+ * `scaloneZGita` to tematy commitów z `origin/main` (scalenia spoza okna gh).
+ * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[], scaloneZGita?: string[] }} [dane]
+ */
+export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scaloneZGita = [] } = {}) {
+  const stan = new Map();
+  const wpis = (id) => {
+    if (!stan.has(id)) stan.set(id, { otwarte: [], scalone: [], galezie: [] });
+    return stan.get(id);
+  };
+  // PR z forka może mieć gałąź o tej samej nazwie: nie blokuje zadania i nie trafia
+  // do naprawy (budowniczy nie pracuje na cudzym kodzie).
+  for (const pr of otwarte) {
+    const id = idZGalezi(pr?.headRefName);
+    if (!id || !Number.isInteger(pr.number) || pr.isCrossRepository === true) continue;
+    const powody = czerwoneKontrole(pr.statusCheckRollup);
+    if (pr.mergeable === 'CONFLICTING') powody.push('konflikt z main');
+    wpis(id).otwarte.push({ numer: pr.number, powody });
+  }
+  for (const pr of scalone) {
+    const id = idZGalezi(pr?.headRefName);
+    if (id && Number.isInteger(pr.number) && pr.isCrossRepository !== true) wpis(id).scalone.push(pr.number);
+  }
+  // Historia main: scalenia sprzed okna `gh pr list` (fail-closed także dla starych PR).
+  for (const temat of scaloneZGita) {
+    const m = SCALENIE.exec(typeof temat === 'string' ? temat : '');
+    const id = m ? idZGalezi(m[2]) : null;
+    if (id && !wpis(id).scalone.includes(Number(m[1]))) wpis(id).scalone.push(Number(m[1]));
+  }
+  for (const g of galezie) {
+    const id = idZGalezi(g);
+    if (id) wpis(id).galezie.push(g);
+  }
+  for (const w of stan.values()) w.galezie.sort();
+  return stan;
+}
+
+/**
+ * Wybór dla startu sesji budowniczego (U13):
+ * - `doNaprawy`: otwarty PR zadania niezrobionego z czerwoną kontrolą albo konfliktem (pierwsze do roboty);
+ * - `czekajace`: zadania z otwartym zielonym (albo trwającym) PR albo ze scalonym PR, którego planista jeszcze nie oznaczył;
+ * - `nastepne`: pierwsze `do-zrobienia` z zależnościami `zrobione`, bez otwartego i bez scalonego PR;
+ *   `galaz` to wypchnięta gałąź `budowa/<id>-*` do kontynuacji (krok 4 `/nastepne-zadanie`) albo null.
+ */
+export function wybierzZadanie(dane, stan = new Map()) {
+  const zadania = Array.isArray(dane?.zadania) ? dane.zadania : [];
+  const status = new Map(zadania.map((z) => [z?.id, z?.status]));
+  const pusty = { otwarte: [], scalone: [], galezie: [] };
+  const doNaprawy = [];
+  const czekajace = [];
+  let nastepne = null;
+  for (const z of zadania) {
+    if (z?.status !== 'do-zrobienia' && z?.status !== 'w-toku') continue;
+    const s = stan.get(z.id) ?? pusty;
+    const czerwony = s.otwarte.find((p) => p.powody.length > 0);
+    if (czerwony) doNaprawy.push({ zadanie: z, numer: czerwony.numer, powody: czerwony.powody });
+    else if (s.otwarte.length > 0) czekajace.push({ zadanie: z, numer: s.otwarte[0].numer, scalony: false });
+    else if (s.scalone.length > 0) czekajace.push({ zadanie: z, numer: Math.max(...s.scalone), scalony: true });
+    else if (!nastepne && z.status === 'do-zrobienia' && (z.zalezy_od ?? []).every((d) => status.get(d) === 'zrobione'))
+      nastepne = { zadanie: z, galaz: s.galezie[0] ?? null };
+  }
+  return { doNaprawy, czekajace, nastepne };
+}
+
 /** Tekst pliku → { dane, bledy }. */
 export function czytajZadania(tekst) {
   let dane;
@@ -93,12 +201,42 @@ export function czytajZadania(tekst) {
   return { dane, bledy: sprawdzZadania(dane) };
 }
 
+const NAJWIECEJ_POZYCJI = 5;
+
+/** Argumenty: `--nastepne`, `--otwarte plik`, `--scalone plik`, `--galezie plik`, opcjonalny plik planu. */
+function czytajArgumenty(argv) {
+  const opcje = { nastepne: false, otwarte: null, scalone: null, galezie: null, 'scalone-git': null, plik: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--nastepne') opcje.nastepne = true;
+    else if (['--otwarte', '--scalone', '--galezie', '--scalone-git'].includes(a)) opcje[a.slice(2)] = argv[++i] ?? '';
+    else opcje.plik = a;
+  }
+  return opcje;
+}
+
+/** Stan PR z plików (fail-closed: zły plik to błąd, nie „brak PR”). */
+function czytajStanPR(opcje) {
+  const lista = (plik, co) => {
+    if (opcje[plik] === null) return [];
+    const dane = JSON.parse(readFileSync(opcje[plik], 'utf8'));
+    if (!Array.isArray(dane)) throw new Error(`${co}: oczekiwana lista PR z gh`);
+    return dane;
+  };
+  const linie = (plik) => (opcje[plik] === null ? [] : readFileSync(opcje[plik], 'utf8').split('\n').map((l) => l.trim()).filter(Boolean));
+  return stanZadanZPR({
+    otwarte: lista('otwarte', 'otwarte PR'),
+    scalone: lista('scalone', 'scalone PR'),
+    galezie: linie('galezie'),
+    scaloneZGita: linie('scalone-git'),
+  });
+}
+
 function main(argv) {
-  const nastepne = argv.includes('--nastepne');
-  const plik = argv.find((a) => a !== '--nastepne');
+  const opcje = czytajArgumenty(argv);
   let tekst;
   try {
-    tekst = readFileSync(plik ?? 0, 'utf8');
+    tekst = readFileSync(opcje.plik ?? 0, 'utf8');
   } catch (e) {
     console.error(`Nie da się odczytać planu zadań: ${e.message}`);
     return 1;
@@ -108,20 +246,45 @@ function main(argv) {
     console.error(`Plan zadań niepoprawny:\n${bledy.map((b) => `- ${b}`).join('\n')}`);
     return 1;
   }
-  if (!nastepne) {
+  if (!opcje.nastepne) {
     console.log(`Plan zadań poprawny (${dane.zadania.length} zadań).`);
     return 0;
   }
-  const z = nastepneZadanie(dane);
-  if (dane.zadania.length === 0) console.log('pusty');
-  else if (!z) console.log('brak');
-  else {
-    // Jedna linia na pole: nowa linia w tekście planu nie udaje pierwszej linii wyniku.
-    const linia = (t) => t.replace(/\s+/g, ' ').trim();
-    const kryteria = z.kryteria.map((k) => `  - ${linia(k)}`);
-    const opis = linia(z.opis);
-    console.log([`zadanie ${z.id}`, `${z.id}: ${linia(z.tytul)}`, ...(opis ? [`Opis: ${opis}`] : []), ...(kryteria.length ? ['Kryteria:', ...kryteria] : [])].join('\n'));
+  let stan;
+  try {
+    stan = czytajStanPR(opcje);
+  } catch (e) {
+    console.error(`Nie da się odczytać stanu PR zadań: ${bezSterujacych(e.message)}`);
+    return 1;
   }
+  const { doNaprawy, czekajace, nastepne } = wybierzZadanie(dane, stan);
+  // Jedna linia na pole: nowa linia w tekście planu nie udaje pierwszej linii wyniku.
+  const linia = (t) => t.replace(/\s+/g, ' ').trim();
+  const wyjscie = [];
+  if (dane.zadania.length === 0) wyjscie.push('pusty');
+  else if (!nastepne) wyjscie.push('brak');
+  else wyjscie.push(`zadanie ${nastepne.zadanie.id}`);
+  wyjscie.push(`galaz ${nastepne?.galaz ?? '-'}`);
+  if (doNaprawy.length > 0) {
+    wyjscie.push('Najpierw napraw PR zadań z czerwoną kontrolą albo konfliktem (ta sama gałąź, bez nowego PR):');
+    for (const n of doNaprawy.slice(0, NAJWIECEJ_POZYCJI)) wyjscie.push(`  - ${n.zadanie.id} (PR #${n.numer}): ${n.powody.join(', ')}`);
+    if (doNaprawy.length > NAJWIECEJ_POZYCJI) wyjscie.push(`  - i ${doNaprawy.length - NAJWIECEJ_POZYCJI} więcej`);
+  }
+  if (czekajace.length > 0) {
+    const opis = czekajace
+      .slice(0, NAJWIECEJ_POZYCJI)
+      .map((c) => `${c.zadanie.id} (#${c.numer}${c.scalony ? ', scalony, czeka na planistę' : ''})`)
+      .join(', ');
+    wyjscie.push(`Mają już PR, nie bierz ich drugi raz: ${opis}${czekajace.length > NAJWIECEJ_POZYCJI ? ' i więcej' : ''}.`);
+  }
+  if (nastepne) {
+    const z = nastepne.zadanie;
+    const opis = linia(z.opis);
+    wyjscie.push('Następne zadanie z docs/budowa/zadania.json:', `  ${z.id}: ${linia(z.tytul)}`);
+    if (opis) wyjscie.push(`  Opis: ${opis}`);
+    if (z.kryteria.length) wyjscie.push('  Kryteria:', ...z.kryteria.map((k) => `    - ${linia(k)}`));
+  }
+  console.log(wyjscie.join('\n'));
   return 0;
 }
 

@@ -299,7 +299,7 @@ export function ocenWerdykt(surowy) {
   try {
     w = JSON.parse(surowy);
   } catch {
-    return { ok: false, opis: 'Recenzent nie zwrócił werdyktu w formacie JSON.' };
+    return { ok: false, opis: 'Recenzent nie zwrócił werdyktu w formacie JSON.', brakJson: true };
   }
   const klucze = Object.keys(w ?? {}).sort().join(',');
   const uwagiPoprawne =
@@ -329,6 +329,15 @@ export function ocenWerdykt(surowy) {
     ...w.uwagi.map((u) => `- [${u.waga}] ${czysc(u.plik)}: ${czysc(u.opis)}`),
   ];
   return { ok, opis: linie.join('\n') };
+}
+
+/**
+ * U12: odpowiedź, która nie jest jednym obiektem JSON (albo jej brak), dostaje
+ * jedną powtórkę recenzenta. Parser się nie zmienia: JSON spoza schematu
+ * i werdykt „nie_przechodzi” powtórki nie dostają.
+ */
+export function potrzebnaPowtorka(surowy) {
+  return ocenWerdykt(surowy).brakJson === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -407,22 +416,38 @@ async function przygotuj(rodzaj) {
   console.log(`Recenzja AI ${rodzaj}: ${pliki.length} plików, zadanie: ${zadanie ? zadanie.id : bezZadania}`);
 }
 
+function czytajOdpowiedz() {
+  const plik = process.env.PLIK_WYKONANIA;
+  return plik && existsSync(plik) ? odpowiedzZPliku(readFileSync(plik, 'utf8')) : '';
+}
+
+/** Krok „Format”: mówi, czy powtórzyć recenzenta (wyjście `powtorz`). Nie barwi kontroli; ocenia krok „Werdykt”. */
+function format(rodzaj) {
+  const powtorz = process.env.DOTYCZY === 'true' && potrzebnaPowtorka(czytajOdpowiedz());
+  wyjscie('powtorz', String(powtorz));
+  console.log(
+    powtorz
+      ? `Recenzja AI ${rodzaj}: recenzent nie zwrócił werdyktu w formacie JSON. Powtarzam recenzję raz (ta sama zmiana, to samo polecenie).`
+      : `Recenzja AI ${rodzaj}: bez powtórki recenzenta.`,
+  );
+}
+
 function werdykt(rodzaj) {
   const zdarzenie = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   if (zFroka(zdarzenie)) return zakoncz(false, 'PR z forka: brak recenzji.');
   if (rodzaj === 2 && process.env.DOTYCZY === 'false') return zakoncz(true, 'Recenzja AI 2: nie dotyczy.');
   if (process.env.DOTYCZY !== 'true') return zakoncz(false, 'Brak wyniku kroku przygotowania.');
-  const plik = process.env.PLIK_WYKONANIA;
-  const ocena = ocenWerdykt(plik && existsSync(plik) ? odpowiedzZPliku(readFileSync(plik, 'utf8')) : '');
-  zakoncz(ocena.ok, `Recenzja AI ${rodzaj}\n${ocena.opis}`);
+  const ocena = ocenWerdykt(czytajOdpowiedz());
+  const poPowtorce = process.env.POWTORKA === 'true' ? ' (po jednej powtórce recenzenta)' : '';
+  zakoncz(ocena.ok, `Recenzja AI ${rodzaj}${poPowtorce}\n${ocena.opis}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [tryb, r] = process.argv.slice(2);
   const rodzaj = Number(r);
-  if (![1, 2].includes(rodzaj) || !['przygotuj', 'werdykt'].includes(tryb)) {
-    console.error('Użycie: recenzja-ai.mjs przygotuj|werdykt 1|2');
+  if (![1, 2].includes(rodzaj) || !['przygotuj', 'format', 'werdykt'].includes(tryb)) {
+    console.error('Użycie: recenzja-ai.mjs przygotuj|format|werdykt 1|2');
     process.exit(2);
   }
-  await (tryb === 'przygotuj' ? przygotuj(rodzaj) : werdykt(rodzaj));
+  await ({ przygotuj, format, werdykt })[tryb](rodzaj);
 }
