@@ -847,7 +847,7 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
     expect(potwierdzenieWZapisie()).not.toHaveProperty('category_before');
   });
 
-  it('metoda spoza enumu bazy (globalna reguła NIP) nie psuje zapisu', async () => {
+  it('globalna reguła NIP: kategoria i metoda zapisują się przy koszcie', async () => {
     // Paragon bez NIP w odczycie; klient dopisuje NIP, dla którego jest reguła globalna.
     db.tables.categorization_rules = [];
     db.tables.kpir_global_rules = [{ nip: NIP, keyword: null, kpir_column: 'col_13', category_label: 'Paliwo' }];
@@ -856,20 +856,14 @@ describe('bez przeliczenia albo bez szkody dla zapisu', () => {
     const result = await zaakceptuj(zatwierdzenie({ seller_nip: NIP }));
 
     expect(result).toEqual({ success: true });
-    // `rule_global_nip` wchodzi do enumu bazy dopiero z migracją 00205 (#762).
-    // Do tego czasu zapis z tą metodą by padł, więc kategoria zostaje.
-    const dbMethods: readonly string[] = Constants.public.Enums.categorization_method;
-    if (dbMethods.includes('rule_global_nip')) {
-      expect(zapis()).toMatchObject({
-        category_label: 'Paliwo',
-        categorization_method: 'rule_global_nip',
-        categorization_confidence: 0.95,
-        is_reviewed: false,
-      });
-    } else {
-      expect(zapis()).toMatchObject({ kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_reviewed: true });
-      expect(zapis()).not.toHaveProperty('categorization_method');
-    }
+    // Od 00242 enum bazy zna metody reguł globalnych, więc kategoria z reguły wchodzi do kosztu.
+    expect(Constants.public.Enums.categorization_method).toContain('rule_global_nip');
+    expect(zapis()).toMatchObject({
+      category_label: 'Paliwo',
+      categorization_method: 'rule_global_nip',
+      categorization_confidence: 0.95,
+      is_reviewed: false,
+    });
   });
 });
 

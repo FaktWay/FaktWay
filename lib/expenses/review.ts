@@ -229,8 +229,8 @@ function nipDigits(raw: string | null | undefined): string | null {
  * - klasyfikator padł albo nic nie rozstrzygnął (`isDefaultCategorization`).
  *   Kategoria domyślna to wtedy „nie wiadomo”, nie kategoria od złotych, więc
  *   zostaje ta, którą klient widział i zatwierdził;
- * - metoda, której kolumna enum w bazie jeszcze nie przyjmuje (`rule_global_*`
- *   przed migracją 00205, #762): zapis kosztu by padł.
+ * - metoda, której nie zna enum w bazie: zapis kosztu by padł. Od 00242 enum
+ *   zna wszystkie (`rule_global_*` też), to zabezpieczenie na nową wartość.
  */
 async function categoryInPln(
   tenantId: string,
