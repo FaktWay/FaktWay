@@ -21,6 +21,15 @@ vi.mock('@/lib/supabase/auth-context', () => {
   class ActionAuthError extends Error {}
   return { ActionAuthError, requireOrgRole: m.requireOrgRole };
 });
+// Ten plik sprawdza wpływy (krok 3.2, część 1), więc Księgowość jest tu wyłączona
+// (globalny stop) i przelewy do ZUS i urzędu nie wchodzą w grę; te sprawdza
+// `wyciag-podatki-akcje.test.ts`. Bez tej atrapy odczyt wyłącznika padał (globalny
+// stop czyta klient serwisowy bez zmiennych środowiska, a atrapa sesji nie ma
+// `from`), a do KSW-02 błąd odczytu znaczył po cichu „wyłączony”.
+vi.mock('@/lib/feature-flags/global-flags', () => ({
+  getGlobalFlag: async () => true,
+  getGlobalFlagForExecution: async () => true,
+}));
 
 const {
   importBankStatementAction,

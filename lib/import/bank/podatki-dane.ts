@@ -10,6 +10,7 @@
  * którego używa „Zapłacone” na ekranie rozliczeń (`ten_miesiac`).
  */
 
+import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
@@ -32,12 +33,22 @@ import {
 /** Obszar wyłącznika: ten sam, za którym jest oznaczanie zapłat rozliczeń (`oznaczZaplaconeAction`). */
 export const OBSZAR_ZAPLAT = 'ten_miesiac' as const;
 
-/** Czy firma ma moduł z zapłatami rozliczeń. Błąd odczytu to „nie” (bez przelewów podatkowych). */
-export async function zaplatyZWyciaguWlaczone(client: SupabaseClient, tenantId: string): Promise<boolean> {
+/** Stan zapłat z wyciągu po pytaniu o wyłącznik; to nie boolean, więc wynik porównuje się z `'wlaczony'`. */
+export type StanZaplatZWyciagu = 'wlaczony' | 'wylaczony' | 'blad';
+
+/**
+ * Czy firma ma moduł z zapłatami rozliczeń. `czyKsiegowoscWlaczona` rzuca przy
+ * błędzie odczytu flagi firmy albo globalnego stopu, bo „nie wiem” to nie „nie”
+ * (RP-WYL-01). Ten błąd to `'blad'` ze zgłoszeniem w Sentry, a nie „wyłączony”
+ * (KSW-02, jak KSW-01): wołający odmawia albo nie zgaduje przelewów, ale mówi
+ * klientowi, że to błąd odczytu, a nie wyłączony moduł.
+ */
+export async function zaplatyZWyciaguWlaczone(client: SupabaseClient, tenantId: string): Promise<StanZaplatZWyciagu> {
   try {
-    return (await czyKsiegowoscWlaczona(client, tenantId, OBSZAR_ZAPLAT)).wlaczony;
-  } catch {
-    return false;
+    return (await czyKsiegowoscWlaczona(client, tenantId, OBSZAR_ZAPLAT)).wlaczony ? 'wlaczony' : 'wylaczony';
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'bank.zaplaty-podatkow' }, extra: { tenantId, obszar: OBSZAR_ZAPLAT } });
+    return 'blad';
   }
 }
 
@@ -98,12 +109,15 @@ interface TaxReadRpc {
 
 /**
  * Dane sekcji „Zapłaty do ZUS i urzędu skarbowego”: `null`, gdy moduł jest
- * wyłączony dla firmy (sekcji nie ma, przelewów nie pokazujemy). Propozycje
+ * wyłączony dla firmy (sekcji nie ma, przelewów nie pokazujemy). Błąd odczytu
+ * wyłącznika to komunikat błędu w sekcji, a nie jej brak (KSW-02). Propozycje
  * liczy serwer przy każdym wejściu, więc rozliczenie zatwierdzone albo
  * zapłacone w międzyczasie zmienia propozycję.
  */
 export async function czytajPrzelewyPodatkowe(client: SupabaseClient, tenantId: string): Promise<PrzelewyPodatkoweEkranu | null> {
-  if (!(await zaplatyZWyciaguWlaczone(client, tenantId))) return null;
+  const stan = await zaplatyZWyciaguWlaczone(client, tenantId);
+  if (stan === 'wylaczony') return null;
+  if (stan === 'blad') return { ok: false, error: TAX_LOAD_FAILED };
 
   const rpc = await (client as unknown as TaxReadRpc).rpc('bank_tax_operations');
   if (rpc.error) console.error('[bank] bank_tax_operations', rpc.error.code);

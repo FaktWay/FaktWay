@@ -53,6 +53,7 @@ import {
   RODZAJE_PRZELEWU,
   TAX_NOT_CONFIRMED_TEXT,
   TAX_ROLE_REFUSAL,
+  TAX_SWITCH_READ_FAILED,
   TAX_UNAVAILABLE,
   rodzajPrzelewu,
   taxConfirmedText,
@@ -153,9 +154,9 @@ function operationRow(op: BankOperation, key: string): BankOperationRow {
 
 /**
  * Wypływy w złotych do ZUS i urzędu: tylko przy włączonym module dla firmy.
- * Rachunków nie udało się odczytać: żadnego wypływu nie zapisujemy (bez
- * zgadywania), a wgranie tego samego pliku później je doda (klucz duplikatu
- * pomija to, co już weszło).
+ * Rachunków albo wyłącznika modułu nie udało się odczytać (KSW-02): żadnego
+ * wypływu nie zapisujemy (bez zgadywania) i mówimy o tym, a wgranie tego samego
+ * pliku później je doda (klucz duplikatu pomija to, co już weszło).
  */
 async function taxDebits(
   client: SupabaseClient,
@@ -163,7 +164,10 @@ async function taxDebits(
   debits: readonly BankOperation[],
 ): Promise<{ ops: Array<{ op: BankOperation; kind: RodzajPrzelewu }>; unavailable: boolean }> {
   const pln = debits.filter((op) => op.currency === 'PLN');
-  if (pln.length === 0 || !(await zaplatyZWyciaguWlaczone(client, tenantId))) return { ops: [], unavailable: false };
+  if (pln.length === 0) return { ops: [], unavailable: false };
+  const stan = await zaplatyZWyciaguWlaczone(client, tenantId);
+  if (stan === 'blad') return { ops: [], unavailable: true };
+  if (stan === 'wylaczony') return { ops: [], unavailable: false };
   let konta: KontaPodatkowe;
   try {
     konta = await czytajKontaPodatkowe(client, tenantId);
@@ -416,7 +420,8 @@ export async function confirmBankTaxPaymentAction(input: {
   const auth = await authorizedTax();
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
-  if (!(await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId))) return { success: false, error: TAX_UNAVAILABLE };
+  const stan = await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: stan === 'blad' ? TAX_SWITCH_READ_FAILED : TAX_UNAVAILABLE };
 
   const { data, error } = await (supabase as unknown as BankRpc).rpc('confirm_bank_tax_payment', {
     p_operation_id: parsed.data.operationId,
@@ -461,7 +466,8 @@ export async function undoBankTaxPaymentAction(operationId: string): Promise<Ban
   const auth = await authorizedTax();
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
-  if (!(await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId))) return { success: false, error: TAX_UNAVAILABLE };
+  const stan = await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: stan === 'blad' ? TAX_SWITCH_READ_FAILED : TAX_UNAVAILABLE };
 
   const { data, error } = await (supabase as unknown as BankRpc).rpc('undo_bank_tax_payment', { p_operation_id: operationId });
   if (error || typeof data !== 'object' || data === null) {

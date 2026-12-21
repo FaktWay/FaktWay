@@ -72,7 +72,7 @@ export type ImportBankStatementResult =
       otherCurrencySkipped: number;
       /** Przelewy do ZUS i na mikrorachunek (moduł księgowości włączony, 00189): nowe i wgrane wcześniej. */
       tax?: { inserted: number; duplicates: number };
-      /** Moduł włączony, ale rachunków firmy nie udało się odczytać: przelewów podatkowych nie rozpoznaliśmy. */
+      /** Rachunków firmy albo wyłącznika modułu (KSW-02) nie udało się odczytać: przelewów podatkowych nie rozpoznaliśmy. */
       taxUnavailable?: true;
     }
   | { success: false; error: string };

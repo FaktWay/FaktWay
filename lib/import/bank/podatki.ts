@@ -620,6 +620,9 @@ export const TAX_SETTLEMENTS_LOAD_FAILED =
   'Nie udało się wczytać rozliczeń z „Ten miesiąc”, więc nie pokazujemy propozycji. Odśwież stronę; przelewy czekają bez zmian.';
 export const TAX_ROLE_REFUSAL = 'Zapłaty podatków i składek z wyciągu potwierdza właściciel albo administrator firmy.';
 export const TAX_UNAVAILABLE = 'Potwierdzanie zapłat podatków i składek z wyciągu nie jest dostępne dla tej firmy.';
+/** Błąd odczytu wyłącznika modułu (KSW-02): nie wiemy, czy moduł jest włączony, więc to nie `TAX_UNAVAILABLE`. */
+export const TAX_SWITCH_READ_FAILED =
+  'Nie udało się sprawdzić, czy potwierdzanie zapłat podatków i składek z wyciągu jest włączone dla firmy. To błąd odczytu po naszej stronie i nic się nie zmieniło; można spróbować za chwilę.';
 export const TAX_NOT_CONFIRMED_TEXT = 'Ta operacja nie ma już potwierdzonej zapłaty rozliczenia. Odśwież stronę.';
 
 export interface TaxRefusalContext {
