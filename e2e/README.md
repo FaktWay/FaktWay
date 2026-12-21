@@ -54,6 +54,24 @@ KSEF_CREDENTIALS_ENCRYPTION_KEY=...
 Playwright sam podnosi dev server na porcie 3100 (zob. `playwright.config.ts`).
 Jeśli już masz coś na 3100 — ustaw `E2E_PORT=3200` w env.
 
+## Zestaw dymny (CI)
+
+Job „E2E: zestaw dymny” w `.github/workflows/ci.yml` biegnie na każdym PR
+(`scripts/ci/e2e-dymny.sh`): lokalny Supabase na maszynie GitHuba, migracje
+z repo, build produkcyjny aplikacji, `next start` na porcie 3100 i testy
+z tagiem `@dymny` w Chromium (`tests/00-dymny.spec.ts`: strona logowania,
+logowanie hasłem, pulpit, lista faktur, wylogowanie). Konto i firmę
+z losowym fikcyjnym NIP-em (`fictionalNip` w `helpers/test-data.ts`, nigdy
+1234567890 lokalnej firmy dev) zakłada i usuwa sam test. Bez sekretów
+repozytorium. Zestaw biegnie bez ponowień, więc niestabilny test jest czerwony.
+
+Nowy scenariusz dymny: dopisz tag `@dymny` do testu, który ma pilnować
+podstawowej ścieżki, i trzymaj cały zestaw krótki (job ma limit 25 minut).
+Logowanie w buildzie produkcyjnym omija Turnstile nagłówkiem
+`x-turnstile-bypass`, który serwer przyjmuje tylko z `LOAD_TEST_MODE=true`
+i znacznikiem nie-produkcji (`APP_ENV=test`), więc ten przebieg sprawdzany
+jest w CI, nie lokalnie.
+
 ## Telefon
 
 `tests/telefon-ekrany.spec.ts` loguje lokalne konto dev (`pnpm db:local`),

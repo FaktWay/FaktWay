@@ -1,0 +1,50 @@
+name: Skaner strategii
+
+# B7 etapu 0 (docs/budowa/etap-0.md): zatrzymuje PR, gdy tytuł, opis, commit,
+# nazwa pliku albo dodana linia zawiera wzorzec z tajnej listy (ceny, nazwy
+# biur, imiona, plany sprzedaży). Listę wpisuje właściciel w sekret
+# STRATEGIA_WZORCE. Zasady i format: scripts/ci/skaner-strategii.mjs.
+#
+# pull_request_target, bo skaner potrzebuje sekretu: workflow i skrypt są
+# z gałęzi bazowej, kod z PR NIE jest pobierany ani uruchamiany (tylko dane
+# przez API). „edited”: zmiana tytułu albo opisu ocenia PR od nowa.
+# Zdarzenia (pull_request_target, merge_group) są na liście polityki Actions.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  # Kolejka scalania: PR był oceniony na swojej głowie (wymagana kontrola PR).
+  # Edycja tytułu albo opisu PR już w kolejce da czerwoną kontrolę PR, ale nie
+  # zatrzyma grupy (zadanie pominięte = zaliczone). Ryzyko małe: opis nie trafia
+  # do gita; tytuł może trafić do wiadomości commita scalenia.
+  # PR z forka: czerwono bez skanowania (sam wynik zdradzałby tajną listę).
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skaner-strategii-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  skaner:
+    name: Skaner strategii
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # Domyślnie gałąź bazowa — świadomie NIE ref z PR.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Skanuj PR
+        run: node scripts/ci/skaner-strategii.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STRATEGIA_WZORCE: ${{ secrets.STRATEGIA_WZORCE }}

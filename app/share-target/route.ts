@@ -40,8 +40,10 @@ const ROUTE = '/share-target';
  * Koszty z komunikatem (`components/expenses/share-target-notice.tsx`):
  * tam jest „Dodaj wydatek”, który zdjęcia zmniejsza sam.
  *
- * Gdy odczyt utknie, kartę z drogą wyjścia tworzy silnik po trzech minutach
- * (`findStuckOcrJobs`) — interfejs jej nie wymyśla, tylko wyświetla.
+ * Gdy odczyt utknie na stałe (zadanie porzucone przez kolejkę), kartę z drogą
+ * wyjścia tworzy watchdog zadań (`runJobsWatchdog`, po 15 min, E15) —
+ * interfejs jej nie wymyśla, tylko wyświetla. `findStuckOcrJobs` (3 min) nie
+ * jest podpięty.
  */
 export async function POST(req: NextRequest) {
   const to = (pathAndQuery: string) =>

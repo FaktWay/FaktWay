@@ -7,16 +7,19 @@
 // noc najpierw przechodzi ostrzejsze warunki niżej, a dopiero potem bramka woła
 // ten sam skrypt, a kolejka scalania GitHuba scala PR po zielonych kontrolach.
 // Każde NIE trafia do raportu jako „czeka na Bartosza”. TAK wymaga naraz:
-//    1. wyłącznik nocnego zespołu jest wyłączony;
+//    1. wyłącznik nocnego zespołu jest wyłączony, a limit nocy pozwala (D5 etapu 0,
+//       scripts/nocny/tydzien-nocy.mjs: najwyżej 3 noce w tygodniu, przydział minut
+//       mieszczący się w 20 % tygodnia);
 //    2. pliki bramki są takie jak w origin/main (PR nie zmieni reguł, którymi
 //       jest oceniany);
 //    3. PR jest otwarty, nie jest szkicem, idzie do main z tego repozytorium,
 //       z gałęzi zaczynającej się od `agent/nocny-`, bez etykiety `wstrzymaj`;
 //    4. na PR nie ma etykiet `zgoda:*`, a „Filtr: straż” żadnej nie zażąda
 //       (zmienione linie testów filtra, nowy komentarz wyjątku): nocna sesja
-//       zgód nie nadaje, taki PR czeka na Bartosza, który nadaje je osobiście;
+//       zgód nie nadaje, a od B2 etapu 0 straż nie przyjmie ich z `agent/nocny-*`;
 //    5. żadnego pliku z migracji, zasad i infrastruktury, wiedzy prawnej
-//       i złotych plików ani z obszarów `.github/CODEOWNERS` (etap 1);
+//       i złotych plików ani z obszarów `.github/CODEOWNERS` (ocenia je
+//       „Recenzja AI 2”, ale scala je właściciel osobiście, nie noc);
 //    6. jest nowy albo zmieniony test w tests/; żaden test nie znika, istniejące
 //       testy dostają tylko nowe linie (zmiana oczekiwań to decyzja człowieka),
 //       a dodane linie nie pomijają testów (`.skip`, `.only`, `.todo`, `.fails`);
@@ -35,7 +38,8 @@
 // Użycie:
 //   node scripts/nocny/bramka-scalenia.mjs <numer PR> [--repo właściciel/nazwa] [--json]
 //   node scripts/nocny/bramka-scalenia.mjs <numer PR> --scal   przy TAK: ./scripts/ops/scal-pr.sh <numer PR>
-//   node scripts/nocny/bramka-scalenia.mjs --wylacznik          czy noc może pracować
+//   node scripts/nocny/bramka-scalenia.mjs --wylacznik          czy noc może pracować (wyłącznik i limit nocy)
+//   node scripts/nocny/bramka-scalenia.mjs --start              to samo, a przy TAK wpis startu nocy w dzienniku
 // Kod wyjścia: 0 TAK (przy --scal: etykieta `scal` nadana) albo wyłącznik wyłączony;
 //              1 NIE albo wyłącznik włączony (także: `scal` niepewna, ale bramka dodała `wstrzymaj`);
 //              2 błąd (traktuj jak NIE i jak stop) albo `scal` może wisieć na nieocenionym
@@ -49,12 +53,12 @@ import { pathToFileURL } from 'node:url';
 import { ownersFor, parseCodeowners } from '../ci/agent-guard.mjs';
 import { KATALOG_REPO, pasujeDoWzorca } from '../filtr/mapa.mjs';
 import { MASZYNERIA, TESTY_FILTRA, WIEDZA, bezKomentarzyHtml, liniePatcha, plikiTestowWPolu } from '../filtr/straz.mjs';
+import { sprawdzTydzien } from './tydzien-nocy.mjs';
 
 export const PREFIKS_GALEZI = 'agent/nocny-';
 export const ETYKIETA_STOP = 'nocny:stop';
 export const ZMIENNA_STOP = 'NOCNY_STOP';
 export const PREFIKS_ZGODY = 'zgoda:';
-export const ETYKIETA_OBSZARU = 'zgoda:obszar-wrazliwy';
 export const ETYKIETA_SCAL = 'scal';
 export const ETYKIETA_WSTRZYMAJ = 'wstrzymaj';
 /** `scripts/ops/scal-pr.sh` ma to repozytorium wpisane na stałe. */
@@ -71,6 +75,9 @@ export const KONTROLE_WYMAGANE = [
   'Filtr: straż',
   'Filtr: testy prawne',
   'Mobile (typy i eslint)',
+  // B3 etapu 0: werdykty recenzji AI; Recenzja AI 2 ocenia też obszar wrażliwy (B2).
+  'Recenzja AI 1',
+  'Recenzja AI 2',
   'Secret scan',
   'Offline security inventory',
   'dependency-review',
@@ -156,8 +163,8 @@ const POMINIECIE_TESTU =
 export const POZA_VITEST = ['tests/rls-isolation.test.ts', 'tests/rls-uprawnienia.test.ts'];
 // Dodane linie, które w istniejącym pliku testu potrafią zmienić stare przypadki (uwaga dla czytelnika).
 const PRZESTAWIENIE_TESTOW = /\bvi\s*\.\s*(?:mock|doMock|spyOn|stubGlobal|stubEnv|useFakeTimers)\s*\(|\b(?:beforeEach|beforeAll|afterEach|afterAll)\s*\(/;
-/** Kontrole, które czerwienieją z samego braku zgody (CODEOWNERS albo filtra). */
-const KONTROLE_ZGODY = ['Agent guard', 'Filtr: straż'];
+/** Kontrola, która czerwienieje z samego braku zgody filtra (od B2 „Agent guard” zgody nie wymaga). */
+const KONTROLE_ZGODY = ['Filtr: straż'];
 /** Powód NIE: `zgoda` brak zgody, `skutek` jego skutek (czerwona kontrola zgody, blokada), `inny` reszta. */
 const wpis = (tekst, rodzaj = 'inny') => ({ tekst, rodzaj });
 const REPO = /^[\w.-]+\/[\w.-]+$/;
@@ -177,7 +184,7 @@ const STANY_SCALENIA = {
 const KATEGORIE = [
   { id: 'migracje', wzorce: MIGRACJE, opis: 'Migracje: nocny zespół ich nie pisze, migrację przygotowuje i wgrywa człowiek' },
   { id: 'zasady', wzorce: ZASADY_I_INFRASTRUKTURA, opis: 'Zasady i infrastruktura: nocny zespół nie zmienia własnych reguł, CI, zależności ani serwerów' },
-  { id: 'wiedza', wzorce: WIEDZA_I_ZLOTE, opis: 'Wiedza prawna i złote pliki: zmiana wymaga źródła i zgody Bartosza' },
+  { id: 'wiedza', wzorce: WIEDZA_I_ZLOTE, opis: 'Wiedza prawna i złote pliki: zmienia je tylko strażnik wzorców z gałęzi wzorce/* (kontrola „Wpis księgowej AI” i zgoda:wiedza-prawna od właściciela), więc z nocnej gałęzi ta zmiana nie przejdzie' },
 ];
 
 /** Najwyżej `ile` elementów listy po przecinku. */
@@ -270,7 +277,7 @@ export function ocenPliki(pliki, regulyCodeowners = []) {
   if (kategorie.wrazliwe.length > 0) {
     wpisy.push(
       wpis(
-        `Obszar wrażliwy z .github/CODEOWNERS: ${lista(kategorie.wrazliwe)}. Etap 1: zgodę (${ETYKIETA_OBSZARU}) nadaje Bartosz osobiście.`,
+        `Obszar wrażliwy z .github/CODEOWNERS: ${lista(kategorie.wrazliwe)}. Noc go nie scala: ocenia go „Recenzja AI 2”, a scala właściciel osobiście.`,
         'zgoda',
       ),
     );
@@ -299,7 +306,7 @@ export function ocenPliki(pliki, regulyCodeowners = []) {
   for (const zgoda of zgodyFiltra) {
     wpisy.push(
       wpis(
-        `„Filtr: straż” zażąda etykiety zgoda:${zgoda} (${lista(zgodyStrazy[zgoda])}). Nocna sesja zgód nie nadaje: czeka na Bartosza, który nadaje ją osobiście.`,
+        `„Filtr: straż” zażąda etykiety zgoda:${zgoda} (${lista(zgodyStrazy[zgoda])}). Z gałęzi ${PREFIKS_GALEZI} straż jej nie przyjmie (zgoda filtra tylko z ustawienia/*, wyjątku filtra nie ma), więc ten PR nie przejdzie.`,
         'zgoda',
       ),
     );
@@ -456,22 +463,22 @@ export function ocenStanPR(pr) {
 
 /**
  * Jedna linia do wykonania przez Bartosza, gdy da się ją podać; inaczej null.
- * Zgody nadaje Bartosz osobiście: `zgoda:obszar-wrazliwy` etykietą, zgody straży
- * flagą `--zgoda` w scal-pr.sh.
+ * Od B2 etapu 0 nikt nie nadaje etykiet zgody z terminala: obszar wrażliwy ocenia
+ * wymagana „Recenzja AI 2”, zgody filtra przyjmuje straż tylko z gałęzi ustawienia/*
+ * (wyjątku filtra nie ma), a `scal-pr.sh` odmawia `--zgoda` (#1111).
  */
-export function liniaDlaBartosza({ numer, kategorie, etykiety, zgodyFiltra = [], tylkoZgody = true }) {
+export function liniaDlaBartosza({ numer, kategorie, zgodyFiltra = [], tylkoZgody = true }) {
   if (kategorie.migracje.length + kategorie.zasady.length + kategorie.wiedza.length > 0) {
     return `zmiana poza zasięgiem nocnego zespołu, przejrzyj ją i zdecyduj: gh pr view ${numer} --web`;
   }
-  if (kategorie.wrazliwe.length === 0 && zgodyFiltra.length === 0) return null;
-  // Zgoda i scalenie tylko wtedy, gdy brak zgody to jedyna przeszkoda; reszty (usunięty test, brak
-  // sekcji, pominięty test na bazie) CI po zgodzie by nie złapało.
-  if (!tylkoZgody) return `czeka na zgodę, ale ma też inne powody NIE, przejrzyj ją i zdecyduj: gh pr view ${numer} --web`;
-  const flagi = zgodyFiltra.map((zgoda) => ` --zgoda ${zgoda}`).join('');
-  const scal = `./${SKRYPT_SCALANIA} ${numer}${flagi}${flagi ? ' --po-drugim-czytelniku' : ''} --czekaj`;
-  if (kategorie.wrazliwe.length === 0 || etykiety.includes(ETYKIETA_OBSZARU)) return `po przeczytaniu zmian: ${scal}`;
-  // `sleep`: „Agent guard” liczy się od nowa po nadaniu etykiety, a scal-pr.sh odmawia przy czerwonej kontroli.
-  return `po przeczytaniu zmian: gh pr edit ${numer} --add-label ${ETYKIETA_OBSZARU} && sleep 30 && ${scal}`;
+  if (zgodyFiltra.length > 0) {
+    return `zmiana wymaga zgody filtra, której gałąź ${PREFIKS_GALEZI} nie dostanie: zamknij PR albo zleć tę zmianę sesji na gałęzi ustawienia/*: gh pr view ${numer} --web`;
+  }
+  if (kategorie.wrazliwe.length === 0) return null;
+  // Scalenie tylko wtedy, gdy obszar wrażliwy to jedyna przeszkoda; reszty (usunięty test, brak
+  // sekcji, pominięty test na bazie) kolejka by nie złapała.
+  if (!tylkoZgody) return `obszar wrażliwy, a do tego inne powody NIE, przejrzyj go i zdecyduj: gh pr view ${numer} --web`;
+  return `obszar wrażliwy, noc go nie scala; gdy „Recenzja AI 2” na głowie PR jest zielona, właściciel osobiście: ./${SKRYPT_SCALANIA} ${numer} --czekaj`;
 }
 
 /** Ocena całego PR. Zwraca { wynik: 'TAK'|'NIE', numer, sha, galaz, powody, uwagi, linia }. */
@@ -483,6 +490,8 @@ export function ocenPR(dane) {
     wpisy.push(wpis(`Wyłącznik nocnego zespołu jest włączony: ${dane.wylacznik?.powod ?? 'stan nieznany'}.`));
   }
   if (dane.wylacznik?.uwaga) uwagi.push(dane.wylacznik.uwaga);
+  // Brak oceny tygodnia to też NIE: niepoliczona noc nie jest nocą zero.
+  if (!dane.tydzien?.dozwolona) wpisy.push(wpis(`Limit nocy: ${dane.tydzien?.powod ?? 'stan nieznany'}.`));
 
   wpisy.push(...ocenStanPR(dane.pr));
   const pliki = ocenPliki(dane.pliki, dane.codeowners);
@@ -503,7 +512,6 @@ export function ocenPR(dane) {
   );
 
   const wynik = wpisy.length === 0 ? 'TAK' : 'NIE';
-  const etykiety = (dane.pr.labels ?? []).map((etykieta) => etykieta.name);
   const tylkoZgody = wpisy.some((w) => w.rodzaj === 'zgoda') && wpisy.every((w) => w.rodzaj !== 'inny');
   return {
     wynik,
@@ -515,7 +523,7 @@ export function ocenPR(dane) {
     // Linia tylko dla własnego, otwartego PR nocnego zespołu: forka ani cudzej gałęzi nie podsuwamy do scalenia.
     linia:
       wynik === 'NIE' && ocenGalaz(dane.pr).length === 0
-        ? liniaDlaBartosza({ numer: dane.pr.number, kategorie: pliki.kategorie, etykiety, zgodyFiltra: pliki.zgodyFiltra, tylkoZgody })
+        ? liniaDlaBartosza({ numer: dane.pr.number, kategorie: pliki.kategorie, zgodyFiltra: pliki.zgodyFiltra, tylkoZgody })
         : null,
   };
 }
@@ -724,10 +732,11 @@ async function krokiTestu({ api, repo, przebiegi, uwagi, kto }) {
 const czekajMs = (ms) => new Promise((gotowe) => setTimeout(gotowe, ms));
 
 /** Wszystko, czego potrzebuje `ocenPR`, z GitHub (REST) i gita. */
-export async function zbierzDane({ numer, repo, api, git, codeowners, czekaj = czekajMs }) {
+export async function zbierzDane({ numer, repo, api, git, codeowners, czekaj = czekajMs, teraz = new Date(), env = process.env }) {
   const uwagi = [];
   const zrodlo = sprawdzZrodlo(git);
   const wylacznik = await sprawdzWylacznik({ api, repo });
+  const tydzien = await sprawdzTydzien({ api, repo, teraz, env });
   let pr = await api(`repos/${repo}/pulls/${numer}`);
   // `mergeable` GitHub liczy w tle po pierwszym zapytaniu: chwila i drugie podejście.
   for (let proba = 0; pr.state === 'open' && (pr.mergeable === null || pr.mergeable === undefined) && proba < 3; proba++) {
@@ -748,6 +757,7 @@ export async function zbierzDane({ numer, repo, api, git, codeowners, czekaj = c
   return {
     zrodlo,
     wylacznik,
+    tydzien,
     pr,
     pliki,
     przebiegi,
@@ -835,15 +845,20 @@ export async function oznaczDoScalenia({ api, repo, numer, sha, uruchomScal = ur
 
 const UZYCIE =
   'Użycie: node scripts/nocny/bramka-scalenia.mjs <numer PR> [--scal] [--json] [--repo właściciel/nazwa]\n' +
-  '        node scripts/nocny/bramka-scalenia.mjs --wylacznik [--repo właściciel/nazwa]';
+  '        node scripts/nocny/bramka-scalenia.mjs --wylacznik|--start [--repo właściciel/nazwa]';
 
 export function czytajArgumenty(argv) {
-  const opcje = { numer: undefined, repo: undefined, scal: false, json: false, wylacznik: false };
+  const opcje = { numer: undefined, repo: undefined, scal: false, json: false, wylacznik: false, start: false };
   for (let i = 0; i < argv.length; i++) {
     const argument = argv[i];
     if (argument === '--scal') opcje.scal = true;
     else if (argument === '--json') opcje.json = true;
     else if (argument === '--wylacznik') opcje.wylacznik = true;
+    else if (argument === '--start') {
+      // Start nocy to wyłącznik z wpisem w dzienniku.
+      opcje.wylacznik = true;
+      opcje.start = true;
+    }
     else if (argument === '--repo') {
       opcje.repo = argv[++i];
       if (!REPO.test(opcje.repo ?? '')) return { blad: 'Zła wartość --repo (oczekiwane: właściciel/nazwa).' };
@@ -852,7 +867,7 @@ export function czytajArgumenty(argv) {
       opcje.numer = Number(argument.replace('#', ''));
     } else return { blad: `Nieznany argument: ${argument}` };
   }
-  if (opcje.wylacznik && (opcje.numer !== undefined || opcje.scal)) return { blad: '--wylacznik działa bez numeru PR i bez --scal.' };
+  if (opcje.wylacznik && (opcje.numer !== undefined || opcje.scal)) return { blad: '--wylacznik i --start działają bez numeru PR i bez --scal.' };
   if (!opcje.wylacznik && opcje.numer === undefined) return { blad: 'Podaj numer PR.' };
   return opcje;
 }
@@ -875,6 +890,8 @@ export async function glowna(argv, zaleznosci = {}) {
     bledy = (tekst) => console.error(tekst),
     czekaj = czekajMs,
     uruchomScal = uruchomSkryptScalania,
+    teraz = () => new Date(),
+    env = process.env,
   } = zaleznosci;
   const opcje = czytajArgumenty(argv);
   if ('blad' in opcje) {
@@ -893,10 +910,25 @@ export async function glowna(argv, zaleznosci = {}) {
     if (opcje.wylacznik) {
       const wylacznik = await sprawdzWylacznik({ api, repo });
       if (wylacznik.uwaga) wypisz(`Uwaga: ${wylacznik.uwaga}`);
-      wypisz(wylacznik.wlaczony ? `STOP: wyłącznik włączony (${wylacznik.powod}).` : 'Wyłącznik wyłączony: noc może pracować.');
-      return wylacznik.wlaczony ? 1 : 0;
+      if (wylacznik.wlaczony) {
+        wypisz(`STOP: wyłącznik włączony (${wylacznik.powod}).`);
+        return 1;
+      }
+      const tydzien = await sprawdzTydzien({ api, repo, teraz: teraz(), env, start: opcje.start });
+      if (!tydzien.dozwolona) {
+        wypisz(`STOP: limit nocy (${tydzien.powod}).`);
+        return 1;
+      }
+      if (opcje.start) {
+        // Wpis startu liczy tę noc, także gdy sesja padnie przed raportem; bez wpisu noc nie rusza.
+        const tresc = `## Noc ${tydzien.tydzien.dzis}: start\n\nBramka nocy: ${tydzien.opis}. Raport z tej nocy przyjdzie osobnym komentarzem.`;
+        await api(`repos/${repo}/issues/${tydzien.dziennik}/comments`, { metoda: 'POST', pola: { body: tresc } });
+        wypisz(`Start nocy zapisany w dzienniku #${tydzien.dziennik}.`);
+      }
+      wypisz(`Wyłącznik wyłączony: noc może pracować (${tydzien.opis}).`);
+      return 0;
     }
-    const dane = await zbierzDane({ numer: opcje.numer, repo, api, git, codeowners: czytajCodeowners(), czekaj });
+    const dane = await zbierzDane({ numer: opcje.numer, repo, api, git, codeowners: czytajCodeowners(), czekaj, teraz: teraz(), env });
     const ocena = ocenPR(dane);
     let scal = null;
     let odmowa = null;
