@@ -30,8 +30,19 @@ przechodzą), więc przebieg wychodzi do `challenges.cloudflare.com` (widżet
 i siteverify). Zestaw dymny ich nie ma i omija bramkę nagłówkiem tylko przy
 logowaniu.
 
-Joby workera, które pytają VIES, białą listę MF i NBP, nie mają atrapy, więc
-mogą wysłać zmyślone NIP-y do tych publicznych usług (osobne ustalenie).
+VIES, biała lista MF i NBP mają zaślepki (Z-001): zmienna
+`USLUGI_ZEWNETRZNE=zaslepki` przełącza `lib/validation/vies-client.ts`,
+`lib/validation/whitelist-client.ts` i `lib/nbp/client.ts` na stałe odpowiedzi
+bez sieci (`lib/e2e/uslugi-zewnetrzne.ts`): każdy poprawny NIP to czynny
+podatnik z jednym rachunkiem, każdy numer VIES jest ważny, kursy NBP są stałe
+dla EUR, USD, GBP, CHF i CZK z dni od poniedziałku do piątku. Zmienną ustawia
+workflow nocy (`scripts/ci/e2e-dymny.sh`, dla aplikacji i workera). Skrypt
+to maszyneria, więc wpis dodaje osobny PR z gałęzi `ustawienia/*`; dopóki go
+nie ma na `main`, noc biegnie bez zaślepek i dalej woła te usługi. Zmienna działa tylko obok
+znacznika środowiska testowego (`APP_ENV=test`, który skrypt już ustawia). Bez
+niego, przy znaczniku produkcji albo przy innej wartości niż `zaslepki` każde
+wywołanie klienta kończy się błędem z nazwą zmiennej, a nie cichym wołaniem
+prawdziwej usługi. Gdy taki błąd wyjdzie poza nocą: usuń zmienną ze środowiska.
 
 Redis jak na produkcji: `redis:7.2` z nakładką `hiett/serverless-redis-http`
 (kontenery Dockera na maszynie GitHuba, port tylko na 127.0.0.1). Bez niego
