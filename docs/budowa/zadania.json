@@ -172,6 +172,20 @@
         "Test komponentu: wyszukiwanie po fragmencie nazwy i po NIP (z kreskami i bez) zawęża listę; pusty wynik ma komunikat.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
       ]
+    },
+    {
+      "id": "Z-013",
+      "tytul": "Import XML: odwołania liczbowe znaków i atrybuty jako tekst",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Naprawa z przeglądu fast-xml-parser (#1165); obie usterki są takie same w 5.7.1 i 5.12.1. (1) Import FA(3) i JPK_FA (lib/import/fa3-parser.ts, lib/import/jpk-fa-parser.ts, także lib/expenses/platnosc-kosztu.ts i lib/xml/fa3-pola.ts) dekoduje tylko pięć encji nazwanych, a odwołania liczbowe (np. &#x141; i &#321; dla „Ł”) zostają dosłownie w nazwach stron, opisach pozycji i adresach. Faktura od sprzedawcy, którego program tak zapisuje polskie litery, ma wtedy w aplikacji nazwę z „&#x141;”, co psuje wyszukiwanie, dopasowanie kontrahenta i reguły kategoryzacji po tekście. Dekoduj odwołania dziesiętne i szesnastkowe do znaków, tylko dla poprawnych punktów kodowych Unicode (bez surogatów i bez znaków spoza XML 1.0), bez włączania rozwijania encji z DTD i bez encji HTML. Jeśli opcja parsera tego nie zapewnia, zrób jedną wspólną funkcję w lib/xml/ i użyj jej we wszystkich czterech miejscach. (2) Przy parseAttributeValue: true (fa3-parser, jpk-fa-parser, platnosc-kosztu) atrybuty wyglądające jak liczby stają się liczbami: 26 cyfr daje 1.23e25, a \"0012\" daje 12. Dziś import czyta z atrybutów tylko @_kodSystemowy i @_wariantFormularza, więc szkody nie ma, ale każdy nowy odczyt atrybutu (np. numer, rachunek, kod) byłby zepsuty po cichu. Ustaw parseAttributeValue: false i w miejscach odczytu atrybutów zamieniaj wartość jawnie (np. wariantFormularza na liczbę przez Number z kontrolą). Nie zmieniaj camt053 (ma już parseAttributeValue: false) ani generatorów dokumentów (xmlbuilder2). Gdy #1165 jest już na main, jego test tests/unit/import-xml-encje-i-zera.test.ts porównuje opcje parserów z oczekiwanymi: zaktualizuj w nim oczekiwania razem ze zmianą (to zmiana zamierzona) i opisz to w postępie; gdy #1165 nie jest scalony, nie bierz jego plików. Gdy straż wymaga wpisu w filtr/mapa-ryzyka.json, dopisz nowe pliki do obszaru. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test: FA(3) i JPK_FA z nazwą sprzedawcy „&#x141;ód&#378; Sp. z o.o.” (szesnastkowo i dziesiętnie) dają po imporcie „Łódź Sp. z o.o.”; pięć encji nazwanych dalej działa; niepoprawne odwołanie (np. &#xD800; albo &#0;) nie wywraca importu i nie wstawia znaku sterującego.",
+        "Test: dokument z DTD deklarującym własną encję nie rozwija jej (bez zmiany zachowania wobec dzisiejszego).",
+        "Test: atrybut z 26 cyframi i atrybut \"0012\" zostają tekstem w drzewie parsera importu; kodSystemowy i wariantFormularza czytane jak dziś (wariant 3 z \"3\").",
+        "Złote pliki i testy filtra bez zmian: pnpm vitest run -c vitest.filtr.config.ts zielone.",
+        "Sprawdzenie: pnpm vitest run na testach importu FA(3), JPK_FA i płatności kosztu oraz pnpm typecheck zielone."
+      ]
     }
   ]
 }
