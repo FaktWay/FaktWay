@@ -1,0 +1,46 @@
+name: Budzik nocy
+
+# U14 (decyzja właściciela z 21.12.2026, sposób b; runbook docs/runbooks/e2e-noc.md,
+# „Budzik nocy”): harmonogram GitHuba spóźnia się o godziny albo przepada, więc
+# „E2E: pełny zestaw (noc)” budzi też ten workflow. Po każdym pushu do main
+# (każde scalenie z kolejki) i z własnego harmonogramu sprawdza ostatni przebieg
+# nocy na main; gdy ma ponad 24 godziny, uruchamia go (workflow_dispatch tokenem
+# Actions tworzy nowy przebieg). Zasady: scripts/ci/budzik-nocy.mjs.
+#
+# Bez sekretów i bez kodu z PR: kod z main, token Actions tylko z actions: write.
+# Zdarzenia (push, schedule, workflow_dispatch) są na liście polityki Actions.
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Co godzinę, poza pełną godziną; gdy harmonogram przepadnie, budzi push.
+    - cron: '41 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: budzik-nocy
+  cancel-in-progress: false
+
+jobs:
+  budzik:
+    name: Budzik nocy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Uruchom noc, gdy ostatnia ma ponad 24 godziny
+        run: node scripts/ci/budzik-nocy.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -121,6 +121,30 @@ reszta strony jest sprawdzana):
 | `/invoices`, `/invoices/recurring` | nieaktywne zakładki list (`components/lists/section-tabs.tsx`), kontrast 3,74 |
 | `/settings` | przełączniki metody kasowej i zwolnienia z VAT (`components/settings/cash-method-form.tsx`, `vat-exemption-form.tsx`) bez nazwy dostępnej |
 
+## Budzik nocy
+
+Harmonogram GitHuba spóźnia się o godziny albo przepada (pierwsza noc z crona
+00:17 UTC ruszyła 21.12.2026 o 05:32). Dlatego noc budzi też workflow „Budzik
+nocy” (`.github/workflows/budzik-nocy.yml`, zasady w
+`scripts/ci/budzik-nocy.mjs`): po każdym pushu do `main` i co godzinę (o :41)
+sprawdza ostatni przebieg nocy na `main`. Gdy ma ponad 24 godziny albo nie ma
+żadnego, uruchamia „E2E: pełny zestaw (noc)” na `main` (`workflow_dispatch`).
+Nocą jest przebieg z harmonogramu albo ręczny, który trwa albo skończył się
+wynikiem (zielony, czerwony, przekroczony czas). Anulowany albo
+niewystartowany nocy nie zastępuje; przebieg z PR też nie.
+
+Noc z budzika to ta sama noc: czerwona zapisuje `STOP`, a raport dnia czyta jej
+wynik. Może przez to ruszyć w dzień, gdy harmonogram przepadł.
+
+Stan bez uruchamiania:
+
+```
+GITHUB_REPOSITORY=FaktWay/FaktWay GITHUB_TOKEN=$(gh auth token) node scripts/ci/budzik-nocy.mjs --sprawdz
+```
+
+Decyzja z 21.12.2026: gdy w ciągu tygodnia mimo budzika przepadnie noc albo
+raport dnia, przychodzi timer na serwerze (`gh workflow run` z `ops-1`).
+
 ## Ręcznie
 
 ```
