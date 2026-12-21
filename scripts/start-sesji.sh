@@ -15,13 +15,18 @@
 #
 # Gdy STOP nie ma (i to nie sesja naprawy), skrypt pokazuje następne zadanie
 # z `origin/main:docs/budowa/zadania.json` (walidator `scripts/ci/zadania.mjs`)
-# i mówi, czy na `origin/main` jest już `docs/budowa/postep/<id>.md`. Brak
-# pliku planu albo pusta lista: kod 0 i prośba do planisty (gałąź planista/*).
+# i mówi, czy na `origin/main` jest już `docs/budowa/postep/<id>.md`. Zadanie
+# z otwartym albo scalonym PR z gałęzi `budowa/<id>-*` (gh) pomija, PR
+# z czerwoną kontrolą albo konfliktem pokazuje osobno jako pierwszy do naprawy,
+# a przy wypchniętej gałęzi zadania bez PR mówi, żeby na niej kontynuować (U13).
+# Brak pliku planu albo pusta lista: kod 0 i prośba do planisty (gałąź planista/*).
+# START_SESJI_GH: inne polecenie gh (tylko testy).
 #
 # Kody wyjścia:
 #   0  można pracować (brak STOP albo sesja naprawy)
 #   2  nie da się sprawdzić (brak gita, nieudane pobranie, zły argument,
-#      niepoprawny plan zadań na origin/main, brak node): traktuj jak stop
+#      niepoprawny plan zadań na origin/main, brak node, brak listy PR z gh):
+#      traktuj jak stop
 #   3  STOP: nocny pełny zestaw czerwony, nowe zadania stoją
 #   Każdy kod inny niż 0 to stop. `--pomoc` (kod 0) tylko wypisuje użycie i niczego nie sprawdza.
 #
@@ -121,7 +126,7 @@ sprawdz_stop() {
 # Następne zadanie z planu na świeżym origin/main. Plan to dane: walidator z tej
 # kopii czyta go ze stdin (JSON.parse), niczego z planu nie wykonuje.
 pokaz_zadanie() {
-  local commit wpis tresc wynik rodzaj id postep bledy_planu powod
+  local commit wpis tresc wynik rodzaj id postep powod tymczasowy galaz_zadania
   commit="$(g rev-parse --verify -q "$REF^{commit}")" || blad "po pobraniu nie ma $REF."
   wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_PLANU" 2>&1)" \
     || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
@@ -132,26 +137,34 @@ pokaz_zadanie() {
   command -v node >/dev/null 2>&1 || blad "brak node: bez niego nie da się sprawdzić planu $PLIK_PLANU."
   [ -f "$KATALOG/scripts/ci/zadania.mjs" ] || blad "w tej kopii nie ma scripts/ci/zadania.mjs; zacznij od świeżego $ZDALNE/$GALAZ."
   tresc="$(g cat-file -p "$commit:$PLIK_PLANU" 2>&1)" || blad "nie da się odczytać $PLIK_PLANU: $(skrot "$tresc")"
+  TYMCZASOWY="$(mktemp -d)" || blad "nie da się utworzyć katalogu tymczasowego."
+  tymczasowy="$TYMCZASOWY"
+  # Sprzątanie także po `blad` (exit). Jedyna pułapka EXIT w skrypcie; zmienna
+  # globalna w apostrofach, więc znaki ścieżki nie łamią polecenia pułapki.
+  trap 'rm -rf "$TYMCZASOWY"' EXIT
+  zbierz_stan_pr "$tymczasowy" "$commit"
   # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
-  bledy_planu="$(mktemp)" || blad "nie da się utworzyć pliku tymczasowego."
-  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne 2>"$bledy_planu")"; then
-    powod="$(head -n 20 "$bledy_planu" | czysc)"
-    rm -f "$bledy_planu"
-    blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Poprawia go planista (gałąź planista/*).
+  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
+      --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
+      --scalone-git "$tymczasowy/scalone-git.txt" \
+      2>"$tymczasowy/bledy")"; then
+    powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
+    blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
 $powod"
   fi
-  rm -f "$bledy_planu"
-  rodzaj="$(printf '%s\n' "$wynik" | head -n 1)"
+  rodzaj="$(printf '%s\n' "$wynik" | sed -n 1p)"
+  galaz_zadania="$(printf '%s\n' "$wynik" | sed -n 2p)"
+  galaz_zadania="${galaz_zadania#galaz }"
+  # Tekst walidatora (sekcja do naprawy, PR w toku, następne zadanie), oczyszczony.
+  printf '%s\n' "$wynik" | tail -n +3 | head -n 40 | czysc
   case "$rodzaj" in
     pusty)
       echo "Brak zadań w planie: poproś planistę (gałąź planista/*)" ;;
     brak)
-      echo "W planie nie ma zadania do wzięcia (zrobione, w toku, wstrzymane albo czekają na zależności): poproś planistę (gałąź planista/*)." ;;
+      echo "W planie nie ma zadania do wzięcia (zrobione, w toku, z PR, wstrzymane albo czekają na zależności): poproś planistę (gałąź planista/*)." ;;
     'zadanie Z-'[0-9][0-9][0-9]*)
       id="${rodzaj#zadanie }"
       case "$id" in *[!Z0-9-]*) blad "walidator podał dziwne id zadania." ;; esac
-      echo "Następne zadanie z $PLIK_PLANU:"
-      printf '%s\n' "$wynik" | tail -n +2 | head -n 40 | czysc | sed 's/^/  /'
       postep="docs/budowa/postep/$id.md"
       wpis="$(g ls-tree --full-tree "$commit" -- "$postep" 2>&1)" \
         || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
@@ -159,10 +172,45 @@ $powod"
         echo "Na $ZDALNE/$GALAZ jest już $postep: przeczytaj go i kontynuuj od miejsca, w którym skończyła poprzednia sesja."
       else
         echo "Postępu jeszcze nie ma: budowniczy zakłada $postep na gałęzi budowa/$id-<temat>."
-      fi ;;
+      fi
+      case "$galaz_zadania" in
+        -|'') ;;
+        "budowa/$id"*[!A-Za-z0-9._/-]*) blad "walidator podał dziwną nazwę gałęzi zadania." ;;
+        "budowa/$id"*)
+          echo "Na $ZDALNE jest już gałąź $galaz_zadania bez otwartego PR: pracuj na niej (git switch $galaz_zadania), bez drugiej gałęzi." ;;
+        *) blad "walidator podał gałąź innego zadania." ;;
+      esac ;;
     *)
       blad "walidator planu zwrócił nieoczekiwany wynik." ;;
   esac
+}
+
+# U13: PR i gałęzie budowniczego. Status w planie zmienia tylko planista, więc
+# bez tego zadanie z otwartym PR wyszłoby jako następne drugi raz. Fail-closed:
+# bez listy PR nie wiadomo, czy zadanie nie jest już w toku.
+zbierz_stan_pr() {
+  local katalog="$1" commit="$2" gh_bin wynik
+  gh_bin="${START_SESJI_GH:-gh}"
+  if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
+      g ls-remote --heads "$ZDALNE" 'refs/heads/budowa/*' 2>&1)"; then
+    blad "nie da się odczytać gałęzi budowa/* z $ZDALNE: $(skrot "$wynik")"
+  fi
+  printf '%s\n' "$wynik" | sed -n 's#^[0-9a-f]*[[:space:]]*refs/heads/##p' >"$katalog/galezie.txt"
+  command -v "$gh_bin" >/dev/null 2>&1 || blad "brak gh: bez listy PR nie wiadomo, które zadanie ma już PR. Zainstaluj i zaloguj gh (gh auth login)."
+  # gh w katalogu tej kopii: repo z jej origin, nie z katalogu, z którego ktoś uruchomił skrypt.
+  # Scalenia z historii main: pełne, bez okna gh (tematy „Merge pull request #N from …/budowa/…”).
+  wynik="$(g log --format=%s "$commit" 2>&1)" || blad "nie da się odczytać historii $ZDALNE/$GALAZ: $(skrot "$wynik")"
+  printf '%s\n' "$wynik" | grep '^Merge pull request #[0-9]* from [^/ ]*/budowa/' >"$katalog/scalone-git.txt" || true
+  # isCrossRepository: PR z forka z gałęzią budowa/* nie blokuje zadania i nie trafia do naprawy.
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isCrossRepository,mergeable,statusCheckRollup \
+      >"$katalog/otwarte.json" 2>"$katalog/gh-bledy"); then
+    blad "nie da się pobrać otwartych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
+  fi
+  # Scalone: lekkie pola, szerokie okno (scalony PR, którego planista długo nie oznaczył).
+  if ! (cd "$KATALOG" && "$gh_bin" pr list --state merged --limit 1000 --json number,headRefName,isCrossRepository \
+      >"$katalog/scalone.json" 2>"$katalog/gh-bledy"); then
+    blad "nie da się pobrać scalonych PR (gh pr list): $(skrot "$(cat "$katalog/gh-bledy")")"
+  fi
 }
 
 main() {
