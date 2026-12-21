@@ -5,9 +5,15 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { RiCheckLine, RiTimeLine } from '@remixicon/react'
 
 import { CaptureButton } from '@/components/expenses/capture-button'
-import { ExpenseDayCards, ExpensesEmptyState, type ExpenseRow } from '@/components/expenses/expenses-list'
+import { ExpenseDayCards, ExpensesEmptyState, KSEF_COPY_LABEL, type ExpenseRow } from '@/components/expenses/expenses-list'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
+import {
+  ACCEPTANCE_LIST_LABELS,
+  ACCEPTANCE_LIST_UNKNOWN,
+  ACCEPTANCE_LIST_UNKNOWN_LABEL,
+  showAcceptanceColumn
+} from '@/lib/expenses/acceptance-list'
 import { amountUnit, expenseAmountsCurrency } from '@/lib/expenses/ocr-currency-review'
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form'
 import { formatPlMoney } from '@/lib/format/pl'
@@ -40,7 +46,7 @@ import { TransactionDatatable } from './transaction-datatable'
 
 const reviewStatus = (expense: ExpenseRow): ReviewStatus => (expense.is_reviewed ? 'reviewed' : 'unreviewed')
 
-export const expenseColumns: ColumnDef<ExpenseRow>[] = [
+const baseColumns: ColumnDef<ExpenseRow>[] = [
   {
     header: 'Data',
     accessorKey: 'issue_date',
@@ -109,6 +115,7 @@ export const expenseColumns: ColumnDef<ExpenseRow>[] = [
       <div className='flex flex-col'>
         <span className='text-muted-foreground'>{documentLabel(row.original.document_type)}</span>
         <span className='text-muted-foreground font-mono text-xs'>{row.original.document_number ?? '—'}</span>
+        {row.original.ksef_copy ? <span className='text-muted-foreground text-xs'>{KSEF_COPY_LABEL}</span> : null}
       </div>
     ),
     size: 160
@@ -158,6 +165,36 @@ export const expenseColumns: ColumnDef<ExpenseRow>[] = [
   }
 ]
 
+/** Wartość kolumny i filtra akceptacji: stan albo `unknown`, gdy go nie odczytano. */
+const acceptanceValue = (expense: ExpenseRow): string => expense.acceptance ?? ACCEPTANCE_LIST_UNKNOWN
+
+const acceptanceColumn: ColumnDef<ExpenseRow> = {
+  header: 'Akceptacja',
+  id: 'acceptance',
+  accessorFn: acceptanceValue,
+  filterFn: 'equalsString',
+  cell: ({ row }) => (
+    <span className='text-muted-foreground text-xs'>
+      {row.original.acceptance ? ACCEPTANCE_LIST_LABELS[row.original.acceptance] : ACCEPTANCE_LIST_UNKNOWN_LABEL}
+    </span>
+  ),
+  size: 150,
+  meta: {
+    filterVariant: 'select'
+  }
+}
+
+/**
+ * Kolumny listy: kolumna „Akceptacja” (krok 6.2, część 5b) stoi przed „Akcje”
+ * i tylko wtedy, gdy któryś koszt ma decyzję księgowej.
+ */
+export function expensesColumnsFor(expenses: ReadonlyArray<Pick<ExpenseRow, 'acceptance'>>): ColumnDef<ExpenseRow>[] {
+  if (!showAcceptanceColumn(expenses)) return baseColumns
+  return [...baseColumns.slice(0, -1), acceptanceColumn, ...baseColumns.slice(-1)]
+}
+
+export const expenseColumns = baseColumns
+
 export function searchExpenseText(expense: ExpenseRow): string {
   return [expense.seller_name, expense.seller_nip, expense.document_number, expense.category_label, expense.notes]
     .filter(Boolean)
@@ -171,19 +208,30 @@ export function ExpensesTable({
   expenses: ExpenseRow[]
   listVariant: 'month' | 'unreviewed'
 }) {
+  const withAcceptance = showAcceptanceColumn(expenses)
+  const columns = useMemo(() => expensesColumnsFor(expenses), [expenses])
   const filters = useMemo(
     () => [
       { columnId: 'source', allLabel: 'Wszystkie źródła', labels: SOURCE_LABELS },
       { columnId: 'category', allLabel: 'Wszystkie kategorie' },
-      { columnId: 'status', allLabel: 'Wszystkie statusy', labels: REVIEW_LABELS }
+      { columnId: 'status', allLabel: 'Wszystkie statusy', labels: REVIEW_LABELS },
+      ...(withAcceptance
+        ? [
+            {
+              columnId: 'acceptance',
+              allLabel: 'Wszystkie akceptacje',
+              labels: { ...ACCEPTANCE_LIST_LABELS, [ACCEPTANCE_LIST_UNKNOWN]: ACCEPTANCE_LIST_UNKNOWN_LABEL }
+            }
+          ]
+        : [])
     ],
-    []
+    [withAcceptance]
   )
 
   return (
     <TransactionDatatable
       data={expenses}
-      columns={expenseColumns}
+      columns={columns}
       filters={filters}
       searchId='expense-search'
       searchPlaceholder='Szukaj: sprzedawca, NIP, numer…'
@@ -195,6 +243,8 @@ export function ExpensesTable({
         for (const row of filteredRows) {
           // Suma dnia w złotych: kwota w walucie bez kursu to nie złote (E17b).
           if (expenseAmountsCurrency(row.original) !== 'PLN') continue
+          // Kopia połączona z fakturą z KSeF (D29) to ten sam dokument co koszt z KSeF: bez drugiego liczenia w sumie dnia.
+          if (row.original.ksef_copy) continue
           const date = row.original.issue_date
           dayTotals.set(date, roundToCents((dayTotals.get(date) ?? 0) + Number(row.original.gross_amount)))
         }

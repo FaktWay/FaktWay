@@ -11,6 +11,8 @@ import type { JobContext } from '@/lib/jobs/registry';
 
 import { categorizeExpense } from '@/lib/categorization';
 import { createProposal } from '@/lib/flo/proposals';
+import { polaczKopieFakturyKsef } from '@/lib/expenses/kopia-faktury-ksef';
+import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import {
   buildExpenseReviewProposal,
   buildOcrFailedProposal,
@@ -19,6 +21,7 @@ import {
   type OcrFacts,
 } from '@/lib/flo/functions/expense-review';
 import { extractInvoiceFromImage } from '@/lib/ocr/engine';
+import { komunikatBleduOdczytu, OCR_NIEUDANY_PO_PROBACH, trescPowiadomienia } from '@/lib/ocr/komunikat-dla-klienta';
 import { checkTenantAiBudget, recordTenantAiUsage } from '@/lib/ai/tenant-ai-budget';
 import {
   extractedInvoiceSchema,
@@ -244,9 +247,7 @@ export async function onProcessOcrExhausted(
     .from('ocr_jobs')
     .update({
       status: 'failed',
-      error_message:
-        error.message?.slice(0, 500) ||
-        'Nie udało się rozpoznać paragonu. Spróbuj ponownie za kilka minut.',
+      error_message: error.message?.slice(0, 500) || OCR_NIEUDANY_PO_PROBACH,
       completed_at: new Date().toISOString(),
     })
     .eq('id', ocrJobId)
@@ -312,6 +313,24 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         | { kind: 'fresh'; trace: Database['public']['Tables']['ocr_jobs']['Update'] }
         | { kind: 'saved'; isReviewed: boolean },
     ) => {
+      // FZ-022, D29 (00215): zdjęcie faktury, która jest już w Kosztach z KSeF, łączy się z kosztem z KSeF, także po
+      // ponowieniu (drugie wywołanie nic nie zmienia). Fail-open: koszt ze zdjęcia jest zapisany, a odczyt okresu i tak
+      // odmawia przy dublu (#839), więc błąd idzie do logu i Sentry bez porażki zadania OCR. Bez przełącznika
+      // `KOSZTY_LACZ_KOPIE_KSEF` nic się nie dzieje.
+      await step.run('link-ksef-copy', async () => {
+        try {
+          const wynik = await polaczKopieFakturyKsef(supabase, { tenantId, expenseId, environment: configuredKsefEnvironment(), logger });
+          if (wynik !== 'wylaczone') logger.info('OCR: kopia faktury z KSeF', { ocrJobId, expenseId, wynik });
+        } catch (e) {
+          logger.warn('OCR: nie udało się połączyć kopii faktury z kosztem z KSeF', {
+            ocrJobId,
+            expenseId,
+            error: e instanceof Error ? e.message : String(e),
+          });
+          Sentry.captureException(e, { tags: { job: 'process-ocr', step: 'link-ksef-copy' }, extra: { ocrJobId, tenantId, expenseId } });
+        }
+      });
+
       await step.run('mark-completed', async () => {
         const { error } = await supabase
           .from('ocr_jobs')
@@ -462,12 +481,12 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         // „Nieudane” już zapisane, karta niżej zostaje — push jest dodatkiem.
         // Błąd (np. PushReadError: awaria bazy) nie może ponowić joba: ponowienie
         // od zera zapłaciłoby drugi raz za OCR i mogło nie dojść do karty.
+        // Treść to zdanie dla klienta w pełnych zdaniach do 80 znaków, nie zapis
+        // z zadania: ten zostaje techniczny dla operatora (LIM-05, punkt 9).
         try {
           await sendPushToUser(job.created_by, 'invoice_rejected', {
             title: '❌ Nie udało się rozpoznać paragonu',
-            body:
-              ocrResult.error?.slice(0, 80) ??
-              'Spróbuj ponownie z lepszym zdjęciem',
+            body: trescPowiadomienia(komunikatBleduOdczytu(ocrResult.error)),
             url: '/expenses',
             tag: `ocr-${ocrJobId}`,
           });
@@ -547,9 +566,26 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         ? { net: cost.net, vat: cost.vat, gross: cost.gross }
         : { net: extractedData.net_amount, vat: extractedData.vat_amount, gross: extractedData.gross_amount };
 
-    const categorization = await step.run('categorize', async () => {
-      return categorizeExpense(tenantId, extractedData);
-    });
+    // Klasyfikator liczy w złotych: widełki reguł firmy (`min_amount`,
+    // `max_amount`) i prompt modelu (`kwota_brutto_pln`). Z kursem dostaje
+    // więc kwoty po kursie NBP, te same, które idą do wydatku, jak w jobie
+    // skrzynki (`auto-categorize-inbox.ts`). Bez kursu kwoty w złotych nie ma:
+    // reguła z widełkami się nie stosuje, a modelu klasyfikator nie pyta
+    // (dostałby euro opisane jako złote). Warstwy niezależne od kwoty (reguły
+    // bez widełek, globalna reguła NIP, słowa kluczowe, heurystyki, w tym
+    // „Reprezentacja”) działają jak dotąd. Koszt jest wtedy poza KPiR, dopóki
+    // klient nie wpisze kwot w złotych w formularzu wydatku; tam, w karcie
+    // „Kategoryzacja KPiR”, może też zmienić kategorię.
+    const categorization = await step.run('categorize', () =>
+      cost.kind === 'pln'
+        ? categorizeExpense(tenantId, {
+            ...extractedData,
+            net_amount: cost.net,
+            vat_amount: cost.vat,
+            gross_amount: cost.gross,
+          })
+        : categorizeExpense(tenantId, extractedData, { plnAmountUnknown: true }),
+    );
 
     const created = await step.run(
       'create-expense',
@@ -564,7 +600,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         // (kolumna bez CHECK; `VAT_DEDUCTIBLE_DOCUMENTS` traktuje go jak fakturę).
         const docType = data.document_type;
         // Firma zwolniona z VAT (#60) nie odlicza VAT-u: koszt w KPiR wychodzi
-        // wtedy brutto (#65), a JPK nic nie odlicza. Odczyt odporny przed 00091.
+        // wtedy brutto (#65), a JPK nic nie odlicza. Nieudany odczyt rzuca (ponowienie).
         // Tylko zwolnienie podmiotowe (art. 113) odbiera odliczenie — I2, AUD-68.
         const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
 

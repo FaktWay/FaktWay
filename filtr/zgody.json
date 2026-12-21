@@ -1,5 +1,7 @@
 {
   "wersja": 1,
-  "opis": "Kto nadaje etykiety zgody filtra (zgoda:zmiana-filtra, zgoda:wiedza-prawna, zgoda:wyjatek-filtra). Straż czyta ten plik z main, więc PR nie dopisze sam siebie; zmiana pliku wymaga zgoda:zmiana-filtra. Agenci etykiet zgody nie nadają.",
-  "osoby": ["ezior8888-cpu"]
+  "opis": "Konta, od których straż przyjmuje etykiety zgody filtra (zgoda:zmiana-filtra, zgoda:wiedza-prawna, zgoda:wyjatek-filtra) i workflow etykietę scal. Straż czyta ten plik z main, więc PR nie dopisze sam siebie; zmiana pliku wymaga zgoda:zmiana-filtra. Od 19.12.2026 (etap 0, zadanie A2) jedno konto właściciela; drugie konto odpięte (docs/runbooks/odebranie-dostepu.md).",
+  "osoby": [
+    "ezior8888-cpu"
+  ]
 }

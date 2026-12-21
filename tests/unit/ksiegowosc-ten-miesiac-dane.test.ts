@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { miesiacZParametrow } from '@/lib/ksiegowosc/miesiac-strony';
 
 import type { Ewidencja, WierszEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import type { Brak } from '@/lib/ksiegowosc/parametry';
@@ -41,7 +42,10 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
     },
   };
 });
-vi.mock('@/lib/ksiegowosc/ewidencja-dane', () => ({ czytajEwidencje: async () => mocks.ewidencja }));
+vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
+  czytajEwidencje: async () => mocks.ewidencja,
+}));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
   const prawdziwy = await orig<typeof import('@/lib/ksiegowosc/wylacznik')>();
   return {
@@ -223,6 +227,24 @@ describe('zapłata spoza wyliczenia (K7.2, D15)', () => {
     const zBrakami = await czytajTenMiesiac(client, 't1', '2027-01');
     expect(zBrakami).toMatchObject({ ok: false, zaplatyReczne: [{ miesiac: '2025-12' }, { miesiac: '2026-11' }] });
   });
+
+  it('FZ-036: zapłata z datą sprzed pierwszego miesiąca strony (2025 r.) stoi na liście stycznia 2026, więc da się ją cofnąć; w lutym jej nie ma', async () => {
+    // Strony za 2025 r. nie ma (`miesiacZParametrow` od 2026 r.), a formularz przyjmuje datę z 2025 r.
+    mocks.wiersze = [
+      { ...rozliczenie('2025-11-01', 'zus_spoleczne', 192_676, '2025-12-10', 178_829), reczna: true },
+      { ...rozliczenie('2025-12-01', 'zdrowotna', 43_254, '2026-01-12'), reczna: true },
+      { ...rozliczenie('2025-12-01', 'zus_spoleczne', 192_676, '2026-02-05', 178_829), reczna: true },
+    ];
+    const lista = (d: Awaited<ReturnType<typeof czytajTenMiesiac>>) => d.zaplatyReczne.map((r) => [r.miesiac, r.rodzaj, r.zaplaconeO]);
+    expect(lista(await czytajTenMiesiac(client, 't1', '2026-01'))).toEqual([
+      ['2025-11', 'zus_spoleczne', '2025-12-10'],
+      ['2025-12', 'zdrowotna', '2026-01-12'],
+    ]);
+    expect(lista(await czytajTenMiesiac(client, 't1', '2026-02'))).toEqual([['2025-12', 'zus_spoleczne', '2026-02-05']]);
+    // Pierwszy miesiąc listy to pierwszy miesiąc ekranu: strony za grudzień 2025 r. nie ma (adres daje wtedy domyślny miesiąc).
+    expect(miesiacZParametrow({ month: '12', year: '2025' }, '2026-03-10')).toBe('2026-02');
+    expect(miesiacZParametrow({ month: '1', year: '2026' }, '2026-03-10')).toBe('2026-01');
+  });
 });
 
 describe('skrót wersji (D6)', () => {
@@ -368,3 +390,34 @@ describe('VAT w odczycie „Ten miesiąc” (K7.1)', () => {
   });
 });
 
+
+describe('D63 (FZ-030): błąd odczytu odróżniony od braku w danych', () => {
+  const SKALA: WersjaProfilu = { ...PROFIL, forma: 'skala', stawkaDomyslna: null };
+  const kpirBlad = (poprzedni: string) => (rok: number) =>
+    rok === 2026
+      ? { ok: false, komunikat: poprzedni }
+      : { ok: true, kpir: zbudujKpir({ rok, faktury: [], koszty: [], wpisy: [], wersje: [SKALA], kursy: new Map() }), wpisy: [], wersje: [SKALA] };
+
+  beforeEach(() => {
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2027, []), wersje: [SKALA], wpisy: [] };
+  });
+
+  it('styczeń: komunikat odczytu KPiR poprzedniego roku to bladOdczytuPoprzedniego, komunikat z danych (waluta) nie', async () => {
+    const { KOMUNIKAT_ODCZYT } = await import('@/lib/ksiegowosc/ewidencja-dane');
+    mocks.kpir = kpirBlad(KOMUNIKAT_ODCZYT);
+    const zBledem = await czytajTenMiesiac(client, 't1', '2027-01');
+    expect(zBledem).toMatchObject({ ok: true, bladOdczytuPoprzedniego: true });
+    mocks.kpir = kpirBlad('Część kosztów z KSeF jest w walucie obcej i czeka na przegląd kursu.');
+    expect(await czytajTenMiesiac(client, 't1', '2027-01')).not.toHaveProperty('bladOdczytuPoprzedniego');
+  });
+
+  it('błąd odczytu KPiR bieżącego roku i ewidencji to bladOdczytu, odmowa z danych nie', async () => {
+    const { KOMUNIKAT_ODCZYT } = await import('@/lib/ksiegowosc/ewidencja-dane');
+    mocks.kpir = () => ({ ok: false, komunikat: KOMUNIKAT_ODCZYT });
+    expect(await czytajTenMiesiac(client, 't1', '2027-02')).toMatchObject({ ok: false, bladOdczytu: true });
+    mocks.kpir = () => ({ ok: false, komunikat: 'Koszt jest zdublowany.' });
+    expect(await czytajTenMiesiac(client, 't1', '2027-02')).not.toHaveProperty('bladOdczytu');
+    mocks.ewidencja = { ok: false, komunikat: KOMUNIKAT_ODCZYT, wersje: [PROFIL] };
+    expect(await czytajTenMiesiac(client, 't1', '2027-02')).toMatchObject({ ok: false, bladOdczytu: true });
+  });
+});

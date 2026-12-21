@@ -34,6 +34,7 @@ import * as Sentry from '@sentry/nextjs';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
+import { czyWalutyWlaczone } from '@/lib/invoices/waluty-wylacznik';
 import { processImportedInvoicesDetailed, type CatalogPolicy } from '@/lib/import/import-engine';
 import {
   archiveImportedKsefXml,
@@ -132,6 +133,15 @@ interface TenantRow {
   ksef_verified_at: string | null;
   ksef_certificate_expiry: string | null;
   business_started_on: string | null;
+}
+
+/** Wyłącznik walut (krok 2.1); błąd odczytu to „wyłączony” (fail-closed, odmowa zostaje). */
+async function foreignCurrencyAllowed(): Promise<boolean> {
+  try {
+    return await czyWalutyWlaczone();
+  } catch {
+    return false;
+  }
 }
 
 function certificateExpired(expiry: string | null | undefined, now: Date): boolean {
@@ -551,6 +561,7 @@ async function runLeased(
   });
   const ctxFor = (stream: KsefHistorySyncRow): ClassifyContext => ({
     admin, tenantId, environment: env, direction: stream.direction, streamId: stream.id,
+    allowForeignCurrency: czyWalutyWlaczone,
   });
   const applyItem = async (item: KsefHistoryItemRow, patch: KsefHistoryItemPatch): Promise<boolean> => {
     const ok = await updateItemCas(history, item, patch);
@@ -903,7 +914,15 @@ async function processDownload(
   // c) odczyt FA(3)
   let parsed;
   try {
-    parsed = parseFa3Xml(decodeKsefXml(bytes), { ksefNumber: n });
+    const xml = decodeKsefXml(bytes);
+    try {
+      parsed = parseFa3Xml(xml, { ksefNumber: n });
+    } catch (error) {
+      // Krok 2.1: waluta obca przechodzi tylko przy włączonym wyłączniku walut;
+      // błąd odczytu wyłącznika albo „wyłączony” zostawia odmowę z powodem.
+      if (!(error instanceof Error && error.message.startsWith('faktura w walucie')) || !(await foreignCurrencyAllowed())) throw error;
+      parsed = parseFa3Xml(xml, { ksefNumber: n, allowForeignCurrency: true });
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await block(message.startsWith('faktura w walucie')

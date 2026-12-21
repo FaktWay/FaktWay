@@ -106,10 +106,10 @@ o zapłacie (podgląd, zgoda, wstrzymanie), PDF faktury i „Sprawdź teraz” w
 skrzynce KSeF; od M10b księgowość („Ten miesiąc”: terminy, kwoty, dane do
 przelewu, zatwierdzenie miesiąca, zapłata), ustawienia Firma, KSeF,
 Przypomnienia i Bezpieczeństwo (odczyt, zmiany na faktway.pl), wybór firmy
-wspólny ze stroną i usunięcie konta. Na danych przykładowych zostają
-Kontrahenci, Przepływy, Analizy i Import danych; karty
-ustawień bez API (Księgowa, Powiadomienia, Zespół, Abonament, Dziennik)
-otwierają stronę. Stopka w Więcej mówi o tym klientowi.
+wspólny ze stroną i usunięcie konta; od M10e Kontrahenci (lista, karta,
+dodanie, poprawka, usunięcie), Przepływy, Analizy, Import danych i karty
+Księgowa, Zespół, Abonament, Dziennik (odczyt). Karta Powiadomienia i zapisy
+ustawień otwierają stronę (M10c).
 
 | Strona (`app/(dashboard)/`) | Telefon | Trasy |
 |---|---|---|
@@ -224,8 +224,8 @@ a te czytają sesję z ciasteczek. Aplikacja natywna ich nie wywoła. Dlatego:
   trasa sama odrzuca żądanie bez ważnego tokenu (test na brak i zły token).
 - Limity prób jak na stronie (`lib/rate-limit`), wpis w `audit_logs` dla akcji
   istotnych, jak na stronie.
-- Tokeny push urządzeń: nowa tabela z `tenant_id` i RLS (migracja z rejestru
-  w `CLAUDE-DO-CODEXA.md`, w M11).
+- Tokeny push urządzeń: nowa tabela z `tenant_id` i RLS (migracja z numerem
+  z `node scripts/dev/nastepna-migracja.mjs`, w M11).
 
 **Stan po M6 (13.11.2026).** Szkielet w `lib/api/mobile/`, trasy w
 `app/api/mobile/v1/`:
@@ -424,6 +424,26 @@ a te czytają sesję z ciasteczek. Aplikacja natywna ich nie wywoła. Dlatego:
   serwera), nagłówek Księgowości mówił „Nic do zapłaty”, gdy żadnej kwoty nie
   dało się policzyć (stawki 2026 czekają na sprawdzenie, jak na stronie).
 
+**Stan po M8b (15.11.2026).** Zaliczka, rozliczenie, korekta, ponowienie, szkic, GUS:
+- Logika akcji strony w `lib/invoices/` bez zmiany zachowania (akcje strony podają
+  sesję leniwie, testy strony zielone): `issue-advance.ts`, `issue-final.ts`,
+  `issue-correction.ts` (z wyliczeniem bez zapisu), `ksef-resend.ts` („Wyślij
+  ponownie”, „Wróć do szkicu”), `delete-draft.ts`, `lookup-buyer.ts` (GUS).
+- Trasy: `POST /faktury` przyjmuje też `zaliczka`, `rozliczenie`, `korekta` (ten
+  sam klucz i `endpoint` z 00201, bez migracji; sprzedawca, faktura pierwotna,
+  pozycje „przed” i suma zaliczek z bazy), `POST /faktury/wyliczenie` (kwoty bez
+  zapisu), `GET /faktury/zaliczki`, `GET /faktury/{id}/korekta`, `POST
+  /faktury/{id}/{ponowienie,szkic,usuniecie}`, `GET /gus/{nip}`,
+  `?rodzaj=` i `wysylkaWstrzymana` w podpowiedzi. Zwykła faktura: firma z UE
+  („np II”) i osoba z PESEL albo dokumentem. Kod `invoice_change_refused`.
+- Jak na stronie: ze szkicu do KSeF tylko zwykła VAT; wysyłka faktury
+  rozliczającej wstrzymana (telefon zapisuje szkic); zmiana szkicu to usunięcie
+  i nowy zapis. Ponowienie żądania w trakcie wysyłki dopytuje o stan, zamiast
+  mówić „nie poszło”.
+- Dowód zamiast KSeF TEST z telefonu: koperty z tras przez generator FA(3) i XSD
+  MF (`tests/unit/mobile-api-faktury-rodzaje.test.ts`), test na bazie
+  `tests/rls-mobile-faktury-rodzaje.test.ts`.
+
 ### 4.4 Repozytorium (folder `mobile/`, jeśli D2 przyjęte)
 Dziś konfiguracja obejmuje całe repo, więc w M2 trzeba:
 - `tsconfig.json` (`include: **/*.ts`): dodać `mobile` do `exclude`;
@@ -498,8 +518,91 @@ częścią „gotowe” od M3.
 | M9 | Wydatek ze zdjęcia: skaner, OCR, sprawdzenie | wydatek zapisany ze skanu |
 | M10 | Pozostałe ekrany z 3a na prawdziwych danych (należności, przypomnienia, PDF, księgowość, ustawienia); usuwanie konta przez API, z 2FA i metodą logowania z serwera, nie z przełącznika przykładowego (przegląd M5b) | każdy ekran z 3a czyta i zapisuje bazę |
 | M11 | Powiadomienia push (D9), logowanie Apple; wymaga płatnego konta | powiadomienie o nowej fakturze na telefonie |
-| M12 | Android: dopasowanie konwencji (sekcja 10 zasad) | checklista na emulatorze Androida |
+| M12a | Android w kodzie, bez emulatora: konwencje z sekcji 10 zasad (pasek Material, wstecz, fala, menu w polach wyboru), `app.json` (pakiet, ikona, uprawnienia), decyzje dla funkcji tylko z iOS | pakiet JS i `expo prebuild` dla Androida bez błędów, test `mobile-android` czerwony przed zmianą, iOS bez zmian |
+| M12b | Android na emulatorze: build w Android Studio i checklista z sekcji 7a; wymaga instalacji Android Studio, SDK i obrazu emulatora (około 10 GB, decyzja Bartosza) | każdy punkt 7a sprawdzony ze zrzutem albo poprawiony |
 | M13 | Sklep: ikona, zrzuty, opisy, polityka i etykiety prywatności, konto dla recenzenta, beta TestFlight i zamknięty test Google | aplikacja zgłoszona do przeglądu |
+
+### 7a. M12b: checklista na emulatorze Androida
+
+Do sprawdzenia po zainstalowaniu Android Studio (emulator z Google Play,
+Android 15 albo nowszy; drugi obraz z Androidem 12 do punktu 13). Zrzuty do
+`docs/mobile/zrzuty/m12/`, jasny i ciemny motyw, największy tekst.
+
+1. **Build.** `pnpm run android` w `mobile/` buduje się bez błędów (Kotlin,
+   Compose z `@expo/ui`, moduły Expo). Moduł skanera ma tylko część iOS, więc
+   Android go pomija (`requireOptionalNativeModule`).
+2. **Start i pasek stanu.** Ekran startowy z logo (jasny i ciemny), potem
+   logowanie na gradiencie z jasnymi ikonami paska stanu. Po Pulpicie (jasny
+   pasek stanu) przejście na Finanse, Ustawienia, KPiR: ciemne ikony w jasnym
+   motywie, jasne w ciemnym.
+3. **Zakładki.** Pasek Material na dole: pięć zakładek z ikonami Remix, napisy
+   w Outfit, licznik przy Kosztach, kolor marki przy wybranej, bez nachodzenia
+   na pasek nawigacji systemu (gesty i trzy przyciski).
+4. **Górny pasek.** Faktury, Koszty, Księgowość, Więcej, Kontrahenci: pasek w
+   kolorze góry gradientu bez szwu z gradientem w treści, biały tytuł w Outfit
+   po lewej. Szczegół faktury, wydatku, faktury z KSeF i kontrahenta: to samo
+   ze strzałką wstecz. Ekrany bez gradientu: szary pasek, ciemny tytuł.
+5. **Ikony i menu w pasku.** Filtr, kalendarz, udostępnij, więcej: białe na
+   okręgu 20% bieli na niebieskim pasku, ciemne na zwykłym, bez kwadratu za
+   ikoną. Menu: biała karta, ciemny tekst, ptaszek przy wybranej pozycji; w
+   filtrach faktur podmenu „Status KSeF”, „Płatność”, „Rodzaj”; „Usuń” na
+   czerwono.
+6. **Wyszukiwarka w pasku.** Lupa biała na niebieskim pasku; po dotknięciu pole
+   z białym tekstem i podpowiedzią; strzałka zamyka wyszukiwanie.
+7. **Przyciski z napisem.** Nowa faktura (X zamyka arkusz, „Szkic” po prawej),
+   faktura otwarta z „Duplikuj” (X), cykliczna (X, „Zapisz”), e-mail (X,
+   „Wyślij”), przypomnienie (X), kontrahent („Edytuj”, „Gotowe” białe),
+   ekrany „Tylko na stronie” (X). Odstępy od krawędzi i tytułu, cel dotyku 48 dp.
+8. **Systemowy wstecz.** Cofa stos w każdej zakładce; zamyka arkusz (dane do
+   przelewu, dodaj wydatek, e-mail); w formularzu faktury ze zmianami pyta
+   „Odrzucić zmiany?”, bez zmian zamyka od razu; gest przewidywanego powrotu
+   (Android 14 i nowszy) pokazuje poprzedni ekran; przy blokadzie chowa
+   aplikację i nie cofa ekranów pod blokadą; na korzeniu zakładki wychodzi.
+9. **Fala.** Przycisk główny (jasna fala na niebieskim), tonalny, biały
+   z cieniem, pigułki pod nagłówkiem, rząd akcji szczegółu, kafle, wiersze kart
+   (rogi przycina karta), wiersz faktury, pole wyboru, „Wszystkie ›” przy
+   nagłówku, „Cofnij”, „Wklej”, oko hasła, awatar Pulpitu. Fala nie wychodzi
+   rogami poza zaokrąglenie, cień przycisku i kafla zostaje.
+10. **Pola formularza.** Bez kreski Material pod tekstem, kursor i zaznaczenie
+    w kolorze marki, obwódka przechodzi w niebieski przy pisaniu; pole wyboru
+    otwiera menu Material pod polem (wybrana w kolorze marki); data otwiera
+    systemowy kalendarz; przełącznik z białym kciukiem na niebieskim torze;
+    klawiatura nie zasłania aktywnego pola (formularz faktury, wydatek,
+    logowanie, kod 2FA).
+11. **Gesty i listy.** Przesunięcie wiersza faktury („Zapłacona”, „Cofnij”) z
+    wibracją; odświeżanie pociągnięciem z kółkiem w kolorze marki; przy
+    przytrzymaniu wiersza nie ma podglądu ani menu (`Link.Menu` działa tylko na
+    iOS), akcje są w szczególe; do oceny, czy dodać menu Material.
+12. **Logowanie i blokada.** Logowanie hasłem, kod 2FA z „Wklej” (Android
+    pokazuje komunikat o odczycie schowka), Google przez kartę przeglądarki
+    i powrót `faktway://`, propozycja odcisku palca, blokada z systemowym oknem
+    biometrii (odcisk rozpoznany, nierozpoznany, anulowany, kod telefonu),
+    zasłona w przełączniku aplikacji bez kwot.
+13. **Zdjęcie wydatku.** „Zrób zdjęcie” otwiera aparat systemowy (pytanie
+    o dostęp, odmowa z komunikatem), „Wybierz z galerii” otwiera systemowy
+    wybór zdjęć (także na Androidzie 12, bez uprawnienia do odczytu plików),
+    aparat na Androidzie 9 (pyta też o zapis plików), odczyt i sprawdzenie
+    odczytu jak na iOS.
+14. **PDF i udostępnianie.** PDF faktury w arkuszu udostępniania Androida,
+    „Dane do przelewu” udostępniają tekst.
+15. **Tryb ciemny i duży tekst.** Każdy ekran z punktów 2 do 14 w ciemnym
+    motywie i przy największym rozmiarze czcionki: nic się nie ucina, tło przy
+    przejściach nie miga bielą, tytuły w pasku mieszczą się albo skracają.
+16. **TalkBack.** Etykiety ikon w pasku (X: „Anuluj” albo „Zamknij”), stan
+    pigułek, pole wyboru „rozwinięte”, kwoty z groszami czytane w całości.
+17. **Z przeglądu kodu M12a (do sprawdzenia, a gdy się potwierdzi, do
+    naprawy):** (a) zasłona w przełączniku aplikacji opiera się na stanie
+    `inactive`, którego Android nie ma, więc miniatura w ostatnich aplikacjach
+    pokaże kwoty; odpowiednik to `FLAG_SECURE` (np. `expo-screen-capture`,
+    nowa paczka natywna); (b) blokada to na Androidzie zwykły widok w
+    korzeniu: sprawdzić, czy otwarty arkusz (dane do przelewu, dodaj wydatek)
+    nie zostaje nad nią po powrocie z tła; (c) aparat: gdy system ubije
+    aplikację w trakcie zdjęcia, wynik ginie (`getPendingResultAsync` nie jest
+    czytane); (d) aktywny filtr na niebieskim pasku ma tę samą białą ikonę co
+    nieaktywny (do rozważenia znacznik z liczbą).
+18. **Decyzja po M12b:** skaner dokumentów ML Kit (kod w Kotlinie, dane
+    o użyciu wysyłane do Google, wpis w formularzu bezpieczeństwa danych
+    Google Play) albo zostaje aparat systemowy.
 
 ---
 
@@ -518,10 +621,60 @@ częścią „gotowe” od M3.
 
 ## 9. Dziennik
 
-**Następny krok:** M12 (Android, wiersz M12 w sekcji 7; sekcja 10 zasad
-designu): dopasowanie konwencji i checklista na emulatorze Androida. M11
+**Następny krok:** M12b (Android na emulatorze, checklista w sekcji 7a), gdy
+Bartosz zgodzi się na Android Studio i zainstaluje SDK z obrazem emulatora
+(około 10 GB). Do tego czasu bez nowego kodu aplikacji. Obchód w
+symulatorze iPhone'a (M8b, M10c, M10d i M10e, tryb jasny, ciemny i duży tekst)
+i wysyłka korekty i zaliczki do KSeF TEST są zrobione 20.11.2026: lista
+ustaleń U1 do U41, naprawy i to, co zostaje, w
+[`docs/mobile/OBCHOD-2026-11-20.md`](../mobile/OBCHOD-2026-11-20.md), zrzuty w
+`docs/mobile/zrzuty/m10/`. To domyka punkty „obchód w symulatorze nie zrobiony” z
+list „Z M8b / M10c / M10d / M10e zostaje” niżej; zostają z nich pozycje bez
+obchodu (klucz dostępu w aplikacji, wklejanie PEM ze schowka na prawdziwym
+telefonie, M11 i M13) oraz ustalenia bez naprawy z dokumentu obchodu (m.in. U3
+surowy komunikat odrzucenia z workera, U30 dziennik bez zdarzeń bezpieczeństwa,
+U34 Pulpit na danych przykładowych, U36 do U41 duży tekst).
+M10d jest domknięte: części 1 do 4 w #809, #847, #849
+i #850 (zostają tylko „naprawy” z historii eksportu: ponowienie i odsyłacze
+strony). M11
 (powiadomienia push, logowanie Apple) i M13 (sklep) czekają na płatne konto
-Apple. Przed M12 scalić po kolei #716 (M8), #740 (mapa filtra dla telefonu), #738 (M9) i #752 (gałąź `claude/mobile-m10b-ksiegowosc-ustawienia-v2`: M10a, M10b i M9 w jednej gałęzi; zastępuje #739 i #751, bo w historii #751 gitleaks znalazł testowe hasło).
+Apple. M10c (zapisy ustawień z telefonu) jest domknięte: część 1 w #808
+(Firma, Przypomnienia, Powiadomienia), część 2a w #815 (hasło, klucze
+dostępu), część 2b w PR z dziennika (2FA, certyfikat KSeF).
+**Z M10c zostaje:** (1) dodanie klucza dostępu w aplikacji (WebAuthn i
+powiązana domena, czyli konto Apple; do tego czasu na faktway.pl); (2)
+certyfikat KSeF wkleja się dziś ze schowka (pliki .crt i .key w formacie PEM,
+bez nowej paczki natywnej; po wklejeniu klucza schowek jest czyszczony); do
+sprawdzenia na telefonie: na iOS plik .crt może otwierać instalację profilu, a
+.key nie ma podglądu tekstu, więc skopiowanie treści bywa kłopotliwe (druga
+droga: wgranie na faktway.pl); wybór pliku z Plików (`expo-document-picker`) wymaga
+nowego buildu i dojdzie z M12b albo M13; plik DER (binarny) wgrywa się na
+faktway.pl; (3) 2FA: bez kodu QR (telefon nie zeskanuje własnego ekranu):
+klucz do wpisania i przycisk otwierający aplikację uwierzytelniającą
+(`otpauth://`), bez kodów ratunkowych (strona też ich nie wydaje); po
+włączeniu telefon przyjmuje nową sesję z odpowiedzi (`setSession`; GoTrue
+unieważnia przy kodzie stary refresh token), po wyłączeniu odświeża token, a
+przy porażce prosi o kod jak zwykle; (4) obchód w symulatorze nie zrobiony dla
+żadnej części (trasy sprawdzone testami, zapisy firmy i przypomnień na bazie
+testem RLS w CI; rdzeń certyfikatu pokrywa `ksef-certificate-claim-action.test.ts`
+na tym samym kodzie co strona); (5) akcja strony `updateReminderSettingsAction`
+nie pisze do dziennika zdarzeń i nie ma schematu po stronie serwera (granice
+tylko w formularzu), telefon ma oba; (6) `tests/unit/anthropic-limit-czasu.test.ts`
+(LIM-05) bywa czerwony w pełnym Vitest i osobno (niestabilny czas), poza M10c.
+**Z M8b zostaje:** obchód w symulatorze i zrzuty (`docs/mobile/zrzuty/m8b/`)
+oraz zaliczka i korekta przyjęte w KSeF TEST z telefonu (dziś dowodem jest
+test tras z generatorem i XSD); nabywcy z UE i z PESEL nie trafiają jeszcze na
+listę nabywców z faktur ani do „Duplikuj” (dojdą z kontrahentami z M10e).
+**Z M10d (część 4) zostaje:** (1) obchód w symulatorze nie zrobiony (zakres, kwartał i pola z funkcji strony sprawdzone testem zgodności z `startExportAction`); (2) „naprawy” z historii eksportu (przyciski ponowienia i odsyłacze strony, `exportFixFor`); (3) zakres dat zaczyna od poprzedniego miesiąca z serwera, a nie od wybranego okresu jak na stronie (telefon nie liczy dat; daty miesięcy i kwartałów mogłyby przychodzić z serwera przy każdej pozycji listy); (4) eksport za zakres dat z przyszłości przechodzi jak na stronie.
+**Z M10d (część 3) zostaje:** (1) obchód w symulatorze nie zrobiony (ścieżka serwera w testach tras na atrapie PostgREST: prawdziwa funkcja zapisu, wiersz i audyt równe akcji strony); (2) eksport za kwartał i zakres dat oraz „naprawy” z historii eksportu (część 4); (3) dodanie wpisu i spisu bez klucza idempotencji, jak na stronie: po zerwanym połączeniu telefon odświeża listę, a nadmiarowy wpis usuwa się z audytem; (4) z przeglądu: `PoleDaty` bez górnej granicy „dziś” (serwer odmawia dat z przyszłości zdaniem strony pod polem); (5) wpis ręczny po zmianie formy opodatkowania i inne reguły dnia wpisu zostają po stronie serwera (zdanie odmowy z polem).
+**Z M10d (część 2) zostaje:** (1) obchód w symulatorze nie zrobiony (ścieżka serwera w testach tras 21 przypadków; pliki JPK przez tę samą funkcję co „Pobierz” strony); (2) wpisy ręczne i spis z natury tylko do odczytu (dodaje i usuwa się je na stronie), eksport tylko za miesiąc (kwartał i zakres dat na stronie), brak „napraw” z historii eksportu (ponowienie i odsyłacze strony); (3) raport KPiR i eksport poza katalogiem `ksiegowosc`, bo na stronie nie mają wyłącznika modułu (NZ-WYL-01 skanuje tylko `ksiegowosc/**`); (4) z przeglądu: `expires_at` joba eksportu ma domyślnie 90 dni (00024), a nie znaleziono runnera usuwającego pliki: telefon nie obiecuje terminu, strona („Pliki są dostępne 30 dni”) może mieć zdanie bez pokrycia; start eksportu za przyszły miesiąc strona dopuszcza, telefon nie (zgodność z listą miesięcy); (5) `Share.share({ url })` z plikiem działa na iOS, Android dopiero w M12b.
+**Z M10d (część 1, #809) zostaje:** (1) obchód w symulatorze nie zrobiony (ścieżka serwera w testach tras z prawdziwym generatorem JPK_V7M i XSD; plik bajt w bajt jak „Pobierz” strony); (2) wysyłka JPK_V7M do MF, status i UPO na stronie (obszar `wysylka_jpk` zablokowany do opinii prawnika), telefon pokazuje listę i otwiera stronę; (3) KPiR, ewidencja i eksport w części 2; (4) z przeglądu: zdania „Strona spróbuje ponownie” z `lib/ksiegowosc/{vat-dane,przelew}.ts` widzi też telefon; długi opis odmowy MF w podtytule wiersza wysyłki może się uciąć; `?nadwyzka=` na stronie zostaje po zmianie firmy w menu profilu (telefon zeruje stan); symbol formularza w przelewie VAT („JPK-V7M” w `przelew.ts`) bez przepisu w rejestrze, do sprawdzenia na podatki.gov.pl (czy MF chce „VAT-7”); (5) `Share.share({ url })` z plikiem działa na iOS, Android dopiero w M12b.
+**Z M10e zostaje:** (1) obchód w symulatorze nie zrobiony (trasy sprawdzone testami i na izolowanym stosie Supabase: RLS kontrahentów); (2) na telefonie bez kart Analiz strony „Udział klientów”, „Ruchy klientów”, limit kasy fiskalnej i próg OSS; (3) Zespół bez adresów e-mail członków (strona czyta je kluczem serwisowym); (4) przypomnienia dla kontrahenta, uprawnienia biura w KSeF, wgranie pliku importu i wstrzymanie historii KSeF na stronie (M10c); (5) lokalny `pnpm build` pada na braku pamięci (16 GB), build sprawdza CI.
+**Z M12a zostaje:** wszystko, czego nie widać bez emulatora (sekcja 7a), w tym
+cztery ryzyka z przeglądu kodu (7a, punkt 17: zasłona w ostatnich aplikacjach,
+blokada a arkusz, zdjęcie po ubiciu aplikacji, znacznik filtra); menu
+przy przytrzymaniu wiersza faktury na Androidzie (dziś go nie ma, akcje są w
+szczególe); decyzja o skanerze ML Kit (7a, punkt 18).
 **Z M9 zostaje:** obchód M9 w symulatorze iPhone 17 (wymaga zgody w panelu symulatora; build ze skanerem zainstalowany, drogę serwera sprawdzono przez API na osobnym stosie), zrzuty do `docs/mobile/zrzuty/m9/`. Osobno: błąd z `main`, enum `categorization_method` bez `rule_global_keyword` i `rule_global_nip` (paragon ze stacji, hotelu, Allegro nie zapisuje się po OCR, 3 płatne odczyty na próbę), osobna gałąź i PR.
 **Z M10b zostaje:** (1) zapisy ustawień (dane firmy, VAT, data rozpoczęcia,
 certyfikat KSeF, przypomnienia, hasło, 2FA, klucze dostępu) i karty Księgowa,
@@ -554,8 +707,8 @@ powrotu `faktway://**` w GoTrue (Google); logowanie hasłem przez `POST
 limity GoTrue na adres widzą przy logowaniu hasłem tylko adres app-1, kod 2FA
 z telefonu od M6c przez `POST /api/mobile/v1/kod`, z limitem prób i wpisami
 `auth.mfa_challenge_*` jak na stronie.
-**Z M8 zostaje:** zmiana szkicu, korekta, zaliczka, rozliczenie, ponowna
-wysyłka odrzuconej, nabywca z UE i z PESEL, dane z GUS po NIP, pole uwag z
+**Z M8 zostaje:** (zmiana szkicu, korekta, zaliczka, rozliczenie, ponowna
+wysyłka, nabywca z UE i z PESEL i GUS zrobione w M8b) pole uwag z
 polskimi znakami nie było sprawdzone wpisywaniem z Maca (symulator nie
 przyjmuje wklejenia). Z przeglądu #716: (8) `mobile/` zostaje poza mapą
 ryzyka żelaznego filtra (decyzja Bartosza, bez zmiany
@@ -593,3 +746,14 @@ dotknięciem (5.2), D4, D6.
 | 13.11.2026 | M10a | należności, przypomnienia, PDF i „Sprawdź teraz” z telefonu (4.3, „Stan po M10a”): logika strony wydzielona do `lib/` bez zmian zachowania (zapłata `lib/invoices/mark-paid.ts`, lista „Po terminie” `lib/overdue/load-overdue.ts`, podgląd i wstrzymanie przypomnienia, zatwierdzenie propozycji `lib/flo/approve-proposal.ts`, „Sprawdź teraz”), 8 tras w `app/api/mobile/v1` (lista, zapłata i cofnięcie, podgląd, zgoda tylko właściciela i administratora, wstrzymanie, PDF z firmą z bramki, skrzynka); w aplikacji zapłata z „Cofnij”, „Po terminie” z serwera, ekran przypomnienia jak okno strony, PDF w arkuszu udostępniania z „Podglądem”, „Sprawdź teraz” w Kosztach, nagłówek sekcji przy dużym tekście. Testy: trasy (48, czerwone przed zmianą), baza (`rls-mobile-naleznosci`, 5), testy strony bez zmian zielone. Sprawdzone w symulatorze 18 Pro na własnym stosie (zapłata i cofnięcie w bazie, podgląd i odmowy, wstrzymanie, PDF, limit 5 minut); 7 uwag z przeglądu poprawionych; ustalenie o zegarach w `assertDeliveryDeadline` do osobnej naprawy; zrzuty `docs/mobile/zrzuty/m10/` | #752 (zastąpił #739) |
 | 14.11.2026 | M9 | wydatek ze zdjęcia (4.3, „Stan po M9”): `lib/expenses/{review,ocr-status}.ts` (test zgodności także na starej akcji), trasy `/wydatki/zdjecie` (poza proxy, klucz 00202), `/wydatki/odczyt/{id}`, `/wydatki/{id}/zatwierdzenie`; skaner VisionKit (moduł lokalny), galeria, sprawdzenie odczytu, wydatki z bazy. Sprawdzone przez API na osobnym stosie z prawdziwym OCR: wgranie, ponowienie (to samo zadanie), wydatek w bazie, zatwierdzenie. Obchód w symulatorze czeka na zgodę | #738 |
 | 14.11.2026 | M10b | księgowość, ustawienia, wybór firmy i usunięcie konta z telefonu (4.3, „Stan po M10b”): logika strony wydzielona do `lib/` bez zmian zachowania (zapis „Ten miesiąc”, dane do przelewu, usunięcie konta RODO, sprawdzenie hasła, ostatnia firma, model ustawień przypomnień), 8 tras w `app/api/mobile/v1` (`firma`, `ksiegowosc` z zatwierdzeniem i zapłatą, `ustawienia`, `konto/usuniecie` z anulowaniem); w aplikacji „Ten miesiąc” z zatwierdzeniem i danymi do przelewu, Firma, KSeF, Przypomnienia i Bezpieczeństwo z konta (zmiany na faktway.pl), wybór firmy zapisany też dla strony, usunięcie konta hasłem albo świeżym logowaniem Google. Decyzje sesji w 4.3. Testy tras (konto i firma 13, księgowość 9, ustawienia 9; czerwone przed zmianą albo mutacją), testy strony bez zmian zielone; 6 uwag z przeglądu i 4 z obchodu poprawione; zrzuty `docs/mobile/zrzuty/m10/m10b-*` | #752 (zastąpił #751 po trafieniu gitleaks na testowe hasło) |
+| 14.11.2026 | M12a | Android w kodzie, bez emulatora (sekcja 10 zasad, rozpisana w tabeli): pasek Material z tytułem po lewej, na ekranach z gradientem w kolorze góry gradientu z białym tytułem i ikonami, gradient w treści od koloru paska (`wyglad/pasek-android.ts`, kontrast białego tekstu sprawdzony testem); styl paska stanu na każdym ekranie (po Pulpicie zostawał biały na jasnym); przyciski z napisem w pasku przez `PrzyciskPaska` (na Androidzie `Stack.Toolbar.Button` bez ikony nic nie rysował: nie dało się zapisać szkicu ani wysłać e-maila; teraz X po lewej i napis po prawej); menu Compose na białej karcie, grupy filtrów jako podmenu; wyszukiwarka biała na niebieskim pasku; pole wyboru: nasze pole z menu Material (było systemowe pole w naszej ramce); fala przycięta do zaokrągleń w `Dotyk`, pigułkach, wierszach, polach i przyciskach tekstowych; bez kreski Material pod polami; kciuk przełącznika w kolorach marki; wstecz przy blokadzie wychodzi z aplikacji; `app.json`: kolor marki, zablokowane uprawnienia (okno nad innymi, odczyt plików, mikrofon; zapis plików zostaje, bo aparat na Androidzie 7 do 9 go wymaga), pakiet i ikona adaptacyjna bez zmian. Decyzje: skaner na Androidzie to aparat systemowy i galeria (ML Kit wymaga Kotlina, którego nie zbudujemy bez Android Studio, i wysyła Google dane o użyciu; do decyzji po M12b), „Wklej” zwykłym przyciskiem (Android nie pyta o zgodę), biometria przez systemowe okno z nazwą „odcisk palca”. Sprawdzone: `expo export` Android i iOS, `expo prebuild --platform android` (manifest, uprawnienia, ikona, czcionki Outfit), `pnpm run sprawdz`, test `mobile-android` (9, czerwone przed zmianą), testy telefonu (487), filtr. Checklista M12b w sekcji 7a | #765 |
+| 15.11.2026 | M10e | ekrany Więcej i Pulpitu na prawdziwych danych (D3), trasy w `app/api/mobile/v1` na logice strony, klient z tokenem: Kontrahenci (lista z kaflami i należnościami po NIP, karta, dodanie z NIP, poprawka, usunięcie; zapis kontrahenta wydzielony do `lib/contractors/manage.ts`, akcje strony bez zmiany zachowania), Import danych (kafle i zdania modeli strony, `importStatValues`), Księgowa (tylko właściciel, formaty paczki jak wysyłka, `lib/exports/co-pilot-formats.ts`), Zespół, Abonament (bez cen, D5), Dziennik (`lib/audit/labels.ts`); Przepływy i Analizy przez `kontekstDanych` strony (tryb przykładowy oznaczony), każda karta osobno, kwoty, saldo, procenty i kalendarz (kwantyle strony) liczy serwer; w aplikacji wspólny magazyn odczytów `stan/odczyt.tsx` (pyta przy każdym otwarciu, odrzuca odpowiedź sprzed zapisu) i stany z M4f. Testy tras (kontrahenci 27, karty 19, przepływy i analizy 10, kontrakt 5), RLS kontrahentów na bazie (6). Drugi czytelnik: 12 uwag w części 1 i 4 w części 2, poprawione | #791, #792 |
+| 15.11.2026 | M8b | faktury z telefonu w zgodności ze stroną (4.3, „Stan po M8b”): zaliczka, rozliczenie zaliczek (szkic, wysyłka ROZ wstrzymana jak na stronie) i korekta (kwotowa, danych, anulowanie; faktura pierwotna z serwera) przez `POST /faktury`, kwoty z serwera (`/faktury/wyliczenie`), „Wyślij ponownie”, „Wróć do szkicu”, usunięcie i zmiana szkicu, nabywca z UE i z PESEL, GUS po NIP; logika akcji strony w `lib/invoices/` bez zmiany zachowania. Testy: trasy 41 (czerwone na main, z FA(3) przez XSD), formularz 9, baza 5, filtr zielony; pełny vitest znalazł 3 strażniki przeniesionego kodu (poprawione). Bez obchodu w symulatorze (port 8081 i limit użycia), bez KSeF TEST z telefonu | #789 |
+| 16.11.2026 | M10c (część 1) | zapisy ustawień z telefonu (D3) na logice strony: karta Firma (nazwa i adres, rachunek, data rozpoczęcia, zwolnienie z VAT, metoda kasowa; zapis wydzielony z akcji strony do `lib/settings/company-settings.ts` bez zmiany zachowania, właściciel i administrator, dziennik z `client: mobile`), Przypomnienia o zapłacie (cały formularz strony, granice `REMINDER_LIMITS`, tylko właściciel, upsert tokenem z RLS), e-maile w Powiadomieniach (zgoda i wypis wydzielone do `lib/email/settings-toggle.ts`, źródło `mobile_settings`); trasy `POST /ustawienia/firma`, `POST /ustawienia/przypomnienia`, `GET/POST /ustawienia/powiadomienia`, kod `settings_invalid` (422 z polem); w aplikacji arkusz `firma-zmiana` z „Odrzucić zmiany?”, formularz przypomnień, przełączniki e-mail. Naprawa z M10b (4): formularz przypomnień strony bez zapisu pokazuje „wyłączone”. Testy: trasy (37, brak i zły token, rola, schematy, audyt), formularz strony (czerwony na main), RLS zapisów w CI; drugi czytelnik z listą kontrolną, 6 uwag poprawionych. Bez migracji, bez obchodu w symulatorze | #808 |
+| 16.11.2026 | M10c (część 2a) | hasło i klucze dostępu z telefonu tymi samymi warunkami co strona: `POST /ustawienia/haslo` (2FA z bramki, aktualne hasło przez `confirmAccountPassword` ze wspólnym limitem prób, bez Redisa odmowa, `validatePassword`, zapis w GoTrue tokenem telefonu z `current_password`, kod z e-maila przy `reauthentication_needed`: `POST /ustawienia/haslo/kod` z limitem wysyłek), `GET /ustawienia/klucze` i usunięcie klucza (limit `passkey_manage`, RLS 00159, wylogowanie pozostałych sesji, dziennik), kod `password_code_required`; w aplikacji arkusz „Zmień hasło” i lista kluczy z usunięciem w arkuszu akcji. Testy tras (27, mutacja 4 czerwone), drugi czytelnik bez błędów (6 drobnych uwag, 5 poprawionych). Bez migracji, bez obchodu w symulatorze (limit użycia) | #815 |
+| 20.11.2026 | M10c (część 2b) | 2FA i certyfikat KSeF z telefonu tymi samymi warunkami co strona: włączanie TOTP (`POST /ustawienia/2fa/start` i `/potwierdzenie`: limit prób 2FA w Redisie fail-closed, stare niepotwierdzone czynniki usuwane, kod 6 cyfr, nowa sesja sprawdzona jako AAL2, wpis `auth.mfa_enrolled`), wyłączenie (`/2fa/wylaczenie`: sesja po kodzie, aktualne hasło ze wspólnym limitem, kody ratunkowe przed czynnikami, `auth.mfa_unenrolled`), certyfikat (`POST /ustawienia/ksef`: tylko właściciel z 2FA po kodzie, rdzeń WYDZIELONY z akcji strony do `lib/ksef/upload-certificate.ts` bez zmiany zachowania: limit 5 prób na godzinę, logowanie do KSeF, własność NIP, szyfrowanie, RPC z audytem); w aplikacji arkusze „Weryfikacja dwuetapowa” (klucz i przycisk `otpauth://`) i „Certyfikat KSeF” (PEM ze schowka, klucz nie jest pokazywany), wiersze w Bezpieczeństwie i KSeF. Testy tras (41, mutacje 4 czerwone), drugi czytelnik z listą kontrolną (9 uwag poprawionych, w tym nowa sesja zamiast odświeżania starym refresh tokenem po włączeniu 2FA). Naprawa z #815: wpis mapy ryzyka trafił do wyłączeń zamiast do obszaru (straż żądała `zgoda:zmiana-filtra`, #815 stał OPEN do 20.11). Bez migracji, bez obchodu w symulatorze | #848 |
+| 16.11.2026 | M10d, część 1 | VAT, nadwyżka VAT i zapłaty spoza wyliczenia z telefonu (D3): logika strony wydzielona do `lib/` bez zmiany zachowania (plik JPK_V7M `lib/ksiegowosc/vat-plik.ts`, zapłata spoza wyliczenia `dodajZaplateReczna` w `ten-miesiac-zapis.ts`, nazwy stanów wysyłki i opis odmowy MF w `wysylka-jpk/statusy.ts`); trasy `GET /ksiegowosc/vat`, `POST /ksiegowosc/vat/plik`, `POST /ksiegowosc/zaplaty-reczne`, „Ten miesiąc” z `?nadwyzka=` i nadwyżką w zatwierdzeniu; kontrakt `lib/api/mobile/kontrakt-ksiegowosc.ts`. Telefon: ekran VAT na prawdziwym koncie (kwoty, termin, przelew, nadwyżka z polem, plik w arkuszu udostępniania, lista wysyłek), w „Ten miesiąc” pole nadwyżki i zapłaty spoza wyliczenia. Testy: trasy 18 (czerwone przed zmianą; brak i zły token, kwoty równe `vatMiesiaca`, plik równy akcji strony, te same wywołania zapisu), pełny vitest zielony, filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 17 uwag, 2 blokujące poprawione. Bez obchodu w symulatorze (limit użycia) | #809 |
+| 20.11.2026 | M10d, część 2 | KPiR raportu, ewidencja i KPiR modułu z plikami JPK_EWP i JPK_PKPIR oraz ręczny eksport z telefonu (D3): logika wydzielona z akcji strony do `lib/` bez zmiany zachowania (`lib/ksiegowosc/ewidencja-pliki.ts`, `lib/exports/eksport-reczny.ts`); trasy `GET /raport-kpir`, `GET /ksiegowosc/ewidencja`, `POST /ksiegowosc/ewidencja/plik`, `GET` i `POST /eksport`, `GET /eksport/pliki/{id}`, kontrakt `lib/api/mobile/kontrakt-ksiegi.ts`, kod błędu `export_refused`. Telefon: ekrany KPiR, Ewidencja i Eksport na prawdziwym koncie (sumy, kolumny, zdania braków i pliki z serwera), „Rejestry i pliki” w „Ten miesiąc” prowadzi do nich. Filtr: po scaleniu `main` naprawione dwie kontrole (reguła `data-warszawa` przy przeniesieniu `koniecMiesiaca`, NZ-WSP-08 przy RPC licznika pobrań). Testy: trasy 21 (czerwone bez implementacji; brak i zły token, sumy równe funkcjom strony, ta sama funkcja i dane co akcje strony), pełny vitest zielony, filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 10 uwag, żadna blokująca, poprawione. Bez obchodu w symulatorze (limit użycia) | #847 |
+| 20.11.2026 | M10d, część 3 | zapisy ksiąg z telefonu (D3): wpis ręczny w ewidencji ryczałtu i w KPiR oraz spis z natury (dodanie i usunięcie), logika wydzielona z akcji strony do `lib/ksiegowosc/ewidencja-zapis.ts` bez zmiany zachowania; trasy `POST /ksiegowosc/ewidencja/{wpisy,spisy}` i `.../{id}/usuniecie` (`lib/api/mobile/ksiegowosc-zapisy.ts`), `formularz` w `GET /ksiegowosc/ewidencja` (stawki, kolumny, granice dat z tych samych stałych co strona), kod błędu `ledger_refused`. Telefon: `komponenty/zapisy-ksiegi.tsx` w ewidencji (formularze po dotknięciu „Dodaj”, usunięcie przez arkusz akcji, jedno żądanie naraz, zdanie serwera pod polem). Testy: trasy 12 (czerwone bez implementacji; brak i zły token, prawdziwa funkcja zapisu na atrapie PostgREST, wiersz i audyt równe akcji strony, role właściciel, administrator, księgowa, członek), pełny vitest zielony, filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 12 uwag, jedna blokująca (domyślna kolumna KPiR), wszystkie poprawione. Bez obchodu w symulatorze (limit użycia) | #849 |
+| 20.11.2026 | M10d, część 4 | eksport za kwartał i zakres dat z telefonu (D3): `POST /eksport` przyjmuje miesiąc, kwartał albo zakres dat i woła tę samą funkcję co strona (`startManualExport`, zakres z `quarterRange`, `monthRange`, `isIsoDate`, pola z `includesFor`); `GET /eksport` niesie kwartały, domyślny kwartał i zakres. Telefon: „Miesiąc / Kwartał / Zakres” w ekranie Eksport. Testy: 23 w teście ksiąg i eksportu (trzy przypadki czerwone przed zmianą; zgodność zakresu i pól z `startExportAction`, zły okres 422 „Popraw daty okresu.”, zły i przyszły kwartał 400), pełny vitest zielony (1199 plików), filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 5 uwag drobnych, poprawione 2 do 5 (komunikat odwróconego zakresu, typ wyłączny, dwa przypadki testu, komentarz), uwaga 1 przyjęta świadomie. Domyka M10d. Bez obchodu w symulatorze (limit użycia) | #850 |
+| 20.11.2026 | obchód M8b, M10c, M10d, M10e | obchód w symulatorze iPhone 18 Pro na lokalnej bazie (od zera) ze stroną, workerem i KSeF TEST, tryb jasny, ciemny i duży tekst (AX5), zrzuty `docs/mobile/zrzuty/m10/` (70 plików). KSeF TEST: zwykła faktura wystawiona w aplikacji (szkic, zmiana szkicu, wysyłka), korekta KOR/1/2026 i zaliczka ZAL/1/2026 przyjęte (tą samą trasą `POST /faktury` co telefon). Znaleziono 42 ustalenia (`docs/mobile/OBCHOD-2026-11-20.md`), każda naprawa osobno według protokołu (czerwony test, jedna gałąź, drugi czytelnik, kolejka): U1 stopka wyboru rodzaju #852, U6 klucze w `Sekcja` #851, U7 puste kwoty w wyliczeniu #853, U9 Zespół PGRST201 (też strona) #854, U10 nazwy w dzienniku #855, U26 „Do zapłaty” na rozliczeniu #856, U14 urząd skarbowy bez wyjścia #857, U12 procent w Przepływach #858, U19 zwolnienie z VAT bez podstawy (też strona) #859. Bez naprawy zostają m.in. U3 surowy komunikat odrzucenia z workera, U30 dziennik bez zdarzeń bezpieczeństwa, U34 Pulpit na danych przykładowych, U36 do U41 duży tekst, U42 podwójne liczenie zaliczki i rozliczenia w karcie „Do zapłaty od klientów” (R1). Lokalnie: baza po `reset`, start `supabase` ściąga obraz `realtime` (ok. godziny przy 85 KB/s) | #851 do #859 (naprawy), #860 (dokumenty i zrzuty) |

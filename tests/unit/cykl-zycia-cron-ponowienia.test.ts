@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ksefResendFacts, type KsefResendSourceRow } from '@/lib/invoices/ksef-requeue-event';
+import { decideResend } from '@/lib/invoices/ksef-send-policy';
 import type { JobContext } from '@/lib/jobs/registry';
 import type { KsefEnvironment } from '@/types/ksef';
 
 /**
  * Cykl życia faktury, PR 4b — cron `cron.ksef-lifecycle-reconcile`:
  *   I1  queued bez zlecenia → release (szkic) albo failed ENQUEUE_LOST;
- *   I6  failed klasy transient → ponowienie co godzinę, po 24 → TRANSIENT_EXHAUSTED;
+ *   I6  failed klasy transient → ponowienie co godzinę, do terminu przesłania (B2b);
  *   I7  failed KSEF_PAUSED po zdjęciu hamulca → ponowienie;
  *   hamulec włączony albo nieczytelny → żadnych ponowień, I1 nadal porządkowane;
  *   KOR/ZAL (A4b PR2a) → zdarzenie odtworzone z kopii na wierszu (ZAL:
@@ -50,6 +52,10 @@ const m = vi.hoisted(() => ({
   env: vi.fn((): KsefEnvironment => 'test'),
   captureMessage: vi.fn(),
   captureException: vi.fn(),
+  /** Faktury z żywym zadaniem w pg-boss (odpowiedź na odczyt `pgboss.job`). */
+  liveJobs: [] as string[],
+  jobQuery: vi.fn(),
+  audit: vi.fn(),
   updates: [] as Array<{ table: string; patch: Row; filters: Recorded }>,
   /** Każde `select(kolumny)` — test sprawdza, co cron naprawdę pobiera. */
   selects: [] as Array<{ table: string; columns: string }>,
@@ -178,6 +184,8 @@ function fakeAdmin() {
         or: (expr: string) => {
           m.ors.push({ table, expr });
           const term = (t: string): ((r: Row) => boolean) => {
+            const isNull = /^(\w+)\.is\.null$/.exec(t);
+            if (isNull) return (r) => r[isNull[1]!] === null || r[isNull[1]!] === undefined;
             const and = /^and\(([\s\S]*)\)$/.exec(t);
             if (and) {
               const parts = splitColumns(and[1]!).map(term);
@@ -187,6 +195,7 @@ function fakeAdmin() {
             if (!cmp) throw new Error(`or: nieobsługiwany warunek ${t}`);
             const [, col, op, value] = cmp;
             return (r) => {
+              if (r[col!] === null) return false;
               const x = String(r[col!]);
               return op === 'gt' ? x > value! : op === 'lt' ? x < value! : x === value;
             };
@@ -209,6 +218,8 @@ function fakeAdmin() {
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeAdmin() }));
 vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: m.send }));
+vi.mock('@/lib/jobs/boss', () => ({ startBoss: async () => ({ getDb: () => ({ executeSql: m.jobQuery }) }) }));
+vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: m.audit }));
 vi.mock('@/lib/ksef/submission-holds', () => ({ isKsefSubmissionPaused: m.paused }));
 vi.mock('@/lib/ksef/claim-environment', () => ({ requireConfiguredKsefEnvironment: m.env }));
 vi.mock('@sentry/nextjs', () => ({ captureMessage: m.captureMessage, captureException: m.captureException }));
@@ -216,12 +227,11 @@ vi.mock('@sentry/nextjs', () => ({ captureMessage: m.captureMessage, captureExce
 import {
   ENQUEUE_LOST_MESSAGE,
   I1_RELEASE_REASON,
+  I2_UNCERTAIN_MESSAGE,
   LIFECYCLE_BATCH,
   LIFECYCLE_RECONCILE_MAX,
-  LIFECYCLE_REQUEUE_MAX,
   LIFECYCLE_SCAN_MAX_PAGES,
   runKsefLifecycleReconcile,
-  TRANSIENT_EXHAUSTED_MESSAGE,
 } from '@/lib/jobs/runners/ksef-lifecycle-reconcile';
 
 const ctx: JobContext = {
@@ -239,7 +249,7 @@ function failedRow(id: string, code: string, extra: Row = {}): Row {
   return {
     id, tenant_id: TENANT, direction: 'outgoing', ksef_status: 'failed', invoice_kind: 'regular',
     last_error_code: code, updated_at: OLD, tenants: { nip: '5260001246' }, issue_date: TODAY, special_data: null,
-    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', lines: [{ ordinal: 1 }], seller: { nip: '5260001246' } },
+    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', issueDate: TODAY, lines: [{ ordinal: 1 }], seller: { nip: '5260001246' } },
     ...extra,
   };
 }
@@ -299,6 +309,10 @@ beforeEach(() => {
   m.env.mockImplementation(() => 'test');
   m.paused.mockResolvedValue(false);
   m.release.mockResolvedValue(true);
+  m.liveJobs = [];
+  m.jobQuery.mockImplementation(async (_sql: string, [, ids]: [string, string[]]) => ({
+    rows: ids.filter((id) => m.liveJobs.includes(id)).map((value) => ({ value })),
+  }));
   m.send.mockImplementation(async (_event: unknown, options?: { inTransaction?: (tx: Tx) => Promise<void> }) => {
     const tx: Tx = { executeSql: vi.fn(async (sql: string, values: unknown[]) => { sqlCalls.push([sql, values]); return { rows: [], rowCount: 1 }; }) };
     await options?.inTransaction?.(tx);
@@ -351,13 +365,128 @@ describe('I1 — queued bez zlecenia', () => {
   });
 });
 
+/**
+ * G1-LIMIT: trzecie przerwanie tego samego joba (`retryLimit: 2`) kończy go w
+ * pg-boss jako `failed` bez `onExhausted`, a faktura zostaje w `sending`.
+ * Niezmiennik: `sending` ponad 30 min bez żywego zadania wychodzi do
+ * `failed RESULT_UNCERTAIN` (jak `zwolnij-utknieta-wysylke.sh`), a cron
+ * niczego przy tym nie wysyła.
+ */
+describe('I2 — sending bez żywego zadania (G1-LIMIT)', () => {
+  const CLAIMED_LONG_AGO = '2026-10-03T11:00:00.000Z';
+  const sendingRow = (id: string, extra: Row = {}) => failedRow(id, 'x', {
+    ksef_status: 'sending', last_error_code: null, last_error: null,
+    submitted_to_ksef_at: CLAIMED_LONG_AGO, ksef_send_owner: 'proba-1', ...extra,
+  });
+  const i2 = (id: string) => ({
+    invariant: 'I2', invoice_id: id, tenant_id: TENANT,
+    detail: { submitted_to_ksef_at: CLAIMED_LONG_AGO, owner: 'proba-1' },
+  });
+
+  it.each([
+    ['ze znacznikiem przejęcia', CLAIMED_LONG_AGO],
+    ['bez znacznika przejęcia', null],
+  ])('%s: failed RESULT_UNCERTAIN, przejęcie zwolnione, audyt, alarm, zero zleceń', async (_label, claimedAt) => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1, { submitted_to_ksef_at: claimedAt })];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({
+      ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN', last_error: I2_UNCERTAIN_MESSAGE,
+      ksef_send_owner: null, submitted_to_ksef_at: claimedAt,
+    });
+    expect(report).toMatchObject({ i2Released: 1, requeued: 0, errors: 0 });
+    expect(m.updates[0]!.filters).toEqual(expect.arrayContaining([['id', ID1], ['tenant_id', TENANT], ['ksef_status', 'sending']]));
+    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
+      // Nie `invoice.submit_failed`: klient widzi tę akcję jako „odrzucona przez KSeF”.
+      action: 'invoice.send_lease_released', tenantId: TENANT, entityId: ID1,
+      metadata: {
+        invariant: 'I2', code: 'RESULT_UNCERTAIN', source: 'cron.ksef-lifecycle-reconcile',
+        previous_owner: 'proba-1', submitted_to_ksef_at: CLAIMED_LONG_AGO,
+      },
+    }));
+    expect(m.captureMessage).toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('zadanie jeszcze żyje (czeka na ponowienie z fakturą w sending): faktura bez zmian', async () => {
+    m.violations = [i2(ID1), i2(ID2)];
+    m.tables.invoices = [sendingRow(ID1), sendingRow(ID2)];
+    m.liveJobs = [ID1];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending', ksef_send_owner: 'proba-1' });
+    expect(m.tables.invoices[1]).toMatchObject({ ksef_status: 'failed' });
+    expect(report).toMatchObject({ i2Released: 1 });
+    const [sql, values] = m.jobQuery.mock.calls[0]!;
+    expect(sql).toContain("state IN ('created', 'retry', 'active')");
+    expect(values).toEqual(['invoice.submit.requested', [ID1, ID2]]);
+  });
+
+  it.each([
+    ['świeże przejęcie po odczycie strażnika', { submitted_to_ksef_at: '2026-10-03T11:59:00.000Z' }],
+    ['faktura przyjęta po odczycie strażnika', { ksef_status: 'accepted' }],
+  ])('%s: nie nadpisuje i nie zostawia audytu', async (_label, change) => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1, change)];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices[0]).toMatchObject(change);
+    expect(m.tables.invoices[0]!.last_error_code).toBeNull();
+    expect(report).toMatchObject({ i2Released: 0, errors: 0 });
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('nie da się sprawdzić zadań w kolejce: nic nie zmienia, błąd w raporcie, reszta crona idzie dalej', async () => {
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1), failedRow(ID2, 'INFRA')];
+    m.jobQuery.mockRejectedValue(new Error('baza zadań niedostępna'));
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ errors: 1, requeued: 1, i2Released: 0 });
+    expect(m.tables.invoices[0]).toMatchObject({ ksef_status: 'sending' });
+  });
+
+  it('wyłącznik wysyłek nie blokuje porządkowania (nic nie wysyła)', async () => {
+    m.paused.mockResolvedValue(true);
+    m.violations = [i2(ID1)];
+    m.tables.invoices = [sendingRow(ID1)];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ i2Released: 1 });
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('paczka liczy sieroty, nie wiersze strażnika: 100 faktur z żywym zadaniem nie zasłania sieroty', async () => {
+    const alive = Array.from({ length: LIFECYCLE_BATCH }, (_, n) => uuidN(n + 1));
+    m.violations = [...alive, ID1].map(i2);
+    m.tables.invoices = [...alive, ID1].map((id) => sendingRow(id));
+    m.liveJobs = alive;
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.tables.invoices.at(-1)).toMatchObject({ ksef_status: 'failed', last_error_code: 'RESULT_UNCERTAIN' });
+    expect(report).toMatchObject({ i2Released: 1, errors: 0 });
+  });
+
+  it('bez naruszeń I2 cron nie pyta kolejki o zadania', async () => {
+    await runKsefLifecycleReconcile(ctx);
+    expect(m.jobQuery).not.toHaveBeenCalled();
+  });
+});
+
 describe('I6 — automatyczne ponowienie klasy transient', () => {
   it('failed INFRA starszy niż godzina: requeue_ksef_send z aktorem NULL, zdarzenie z sendAttemptId', async () => {
     m.tables.invoices = [failedRow(ID1, 'INFRA')];
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(report).toMatchObject({ requeued: 1, exhausted: 0, errors: 0 });
+    expect(report).toMatchObject({ requeued: 1, errors: 0 });
     const event = m.send.mock.calls[0]![0] as { singletonKey: string; data: Record<string, unknown> };
     expect(event.singletonKey).toBe(ID1);
     expect(event.data).toMatchObject({ invoiceId: ID1, tenantId: TENANT, nip: '5260001246', environment: 'test' });
@@ -374,20 +503,16 @@ describe('I6 — automatyczne ponowienie klasy transient', () => {
     expect(m.send).not.toHaveBeenCalled();
   });
 
-  it('po 24 automatycznych ponowieniach w dobie: TRANSIENT_EXHAUSTED zamiast kolejnego', async () => {
-    m.tables.invoices = [failedRow(ID1, 'KSEF_SESSION'), failedRow(ID2, 'INFRA')];
-    for (let h = 1; h <= LIFECYCLE_REQUEUE_MAX; h++) m.tables.audit_logs.push(autoRequeueAudit(ID1, h));
-    // Ponowienia ludzi (aktor ≠ NULL) i stare (> 25 h) nie liczą się.
-    m.tables.audit_logs.push({ ...autoRequeueAudit(ID2, 2), user_id: 'operator' });
-    m.tables.audit_logs.push(autoRequeueAudit(ID2, 30));
+  it('B2b: liczba wcześniejszych ponowień nie zatrzymuje automatu — 30 w dobie, faktura w terminie nadal ponawiana', async () => {
+    m.tables.invoices = [failedRow(ID1, 'KSEF_SESSION')];
+    for (let n = 1; n <= 30; n++) m.tables.audit_logs.push(autoRequeueAudit(ID1, n * 0.75));
 
     const report = await runKsefLifecycleReconcile(ctx);
 
-    expect(report).toMatchObject({ exhausted: 1, requeued: 1 });
-    expect(m.tables.invoices[0]).toMatchObject({ last_error_code: 'TRANSIENT_EXHAUSTED', last_error: TRANSIENT_EXHAUSTED_MESSAGE, ksef_status: 'failed' });
+    expect(report).toMatchObject({ requeued: 1, errors: 0 });
     expect(m.send).toHaveBeenCalledTimes(1);
-    expect((m.send.mock.calls[0]![0] as { singletonKey: string }).singletonKey).toBe(ID2);
-    expect(m.captureMessage).toHaveBeenCalled();
+    expect(m.updates).toEqual([]);
+    expect(m.captureMessage).not.toHaveBeenCalled();
   });
 
   it('stara korekta bez special_data z dzisiejszą datą (TEST): wybrana i pominięta jako brak danych; kody spoza auto_requeue nie są wybierane', async () => {
@@ -443,20 +568,6 @@ describe('I6 — automatyczne ponowienie klasy transient', () => {
 
     expect(report).toMatchObject({ requeued: 0, skippedNoData: 1, errors: 0 });
     expect(m.send).not.toHaveBeenCalled();
-  });
-
-  it('liczenie ponowień paczkami po 100: 100 zwykłych + ZAL z dzisiaj po 24 ponowieniach → ZAL wyczerpana, 100 ponowionych', async () => {
-    const regular = Array.from({ length: 100 }, (_, i) => failedRow(uuidN(i + 1), 'INFRA'));
-    // Najmłodsza w kolejce (ale > 1 h) — w jednym zapytaniu z limitem 100 nie zmieściłaby się.
-    m.tables.invoices = [...regular, zalRow(ID1, 'INFRA', TODAY, { updated_at: '2026-10-03T10:30:00.000Z' })];
-    for (let h = 1; h <= LIFECYCLE_REQUEUE_MAX; h++) m.tables.audit_logs.push(autoRequeueAudit(ID1, h));
-
-    const report = await runKsefLifecycleReconcile(ctx);
-
-    expect(report).toMatchObject({ exhausted: 1, requeued: 100, errors: 0 });
-    expect(m.tables.invoices.find((r) => r.id === ID1)).toMatchObject({ last_error_code: 'TRANSIENT_EXHAUSTED' });
-    const counted = m.ins.filter((i) => i.table === 'audit_logs' && i.column === 'entity_id').map((i) => i.values.length);
-    expect(counted).toEqual([100, 1]);
   });
 
   it('północ między odczytem a zleceniem: ZAL wybrana o 23:59:59, zdarzenie budowane po północy — skippedIssueDate, bez zlecenia', async () => {
@@ -729,7 +840,7 @@ describe('A5: paczka liczy działania automatu, nie odczytane wiersze (zagłodze
   /** Brak NIP-u i w firmie, i w `fa3_data.seller` — builder zwraca `no-nip`. */
   const noNip = (id: string, code: string, extra: Row = {}) => failedRow(id, code, {
     tenants: { nip: null },
-    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', lines: [{ ordinal: 1 }], seller: {} },
+    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', issueDate: TODAY, lines: [{ ordinal: 1 }], seller: {} },
     ...extra,
   });
   const sentIds = () => m.send.mock.calls.map(([event]) => (event as { singletonKey: string }).singletonKey);
@@ -978,8 +1089,8 @@ describe('D-A4-1b-3 PR B: I5D — faktura czeka na decyzję klienta (00148)', ()
  * wiersza faktury (I5 po trzech próbach, I5 poza failed/rejected, odmowa
  * budowy zlecenia), nie zostawiają śladu w bazie — jedynym tropem jest log
  * workera i Sentry, więc oba muszą nazwać fakturę. ENQUEUE_LOST
- * i TRANSIENT_EXHAUSTED zostawiają kod na wierszu (audyt tych przejść: luka #1).
- * Zbiorczy Sentry wysyłają nadal tylko exhausted / i1Lost / i5NeedsOperator:
+ * zostawia kod na wierszu (audyt tego przejścia: luka #1).
+ * Zbiorczy Sentry wysyłają nadal tylko i1Lost / i5NeedsOperator:
  * stany trwałe bez deduplikacji zjadałyby kwotę Sentry (96 zdarzeń na dobę).
  */
 describe('A5: identyfikatory faktur w logu i Sentry', () => {
@@ -998,7 +1109,7 @@ describe('A5: identyfikatory faktur w logu i Sentry', () => {
   /** Brak NIP-u i w firmie, i w `fa3_data.seller` — builder zwraca `no-nip`. */
   const withoutNip = (id: string, code: string) => failedRow(id, code, {
     tenants: { nip: null },
-    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', lines: [{ ordinal: 1 }], seller: {} },
+    fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', issueDate: TODAY, lines: [{ ordinal: 1 }], seller: {} },
   });
   /** Faktura I5 po limicie prób z crona (wyzwala zbiorczy Sentry). */
   const needsOperator = (id: string) => {
@@ -1203,5 +1314,127 @@ describe('A5: identyfikatory faktur w logu i Sentry', () => {
     expect(done?.[1]).toEqual({ ...report });
     expect(done?.[1]).toHaveProperty('skippedNoNip', 0);
     expect(Object.keys(done?.[1] ?? {}).filter((key) => key.endsWith('Ids'))).toEqual([]);
+  });
+});
+
+describe('B2a: zwykła faktura tylko do końca następnego dnia roboczego po dacie wystawienia', () => {
+  /** Zwykła faktura z datą wystawienia w kolumnie i w `fa3_data` (jak zapisuje ją wystawienie). */
+  const regularOn = (id: string, code: string, issueDate: string, extra: Row = {}) =>
+    failedRow(id, code, {
+      issue_date: issueDate,
+      fa3_data: { internalNumber: `FV/${id.slice(0, 2)}`, type: 'VAT', issueDate, lines: [{ ordinal: 1 }], seller: { nip: '5260001246' } },
+      ...extra,
+    });
+
+  // Listopad 2026: czas zimowy (UTC+1), 11.11 to święto, 14–15.11 weekend.
+  it.each([
+    ['P_1 w piątek 13.11, sobota 14.11', 1, '2026-11-13', '2026-11-14T11:00:00.000Z'],
+    ['P_1 w piątek 13.11, poniedziałek 16.11 wieczorem', 1, '2026-11-13', '2026-11-16T22:30:00.000Z'],
+    ['P_1 w piątek 13.11, wtorek 17.11', 0, '2026-11-13', '2026-11-17T11:00:00.000Z'],
+    ['P_1 we wtorek 10.11 (w środę święto), czwartek 12.11', 1, '2026-11-10', '2026-11-12T11:00:00.000Z'],
+    ['P_1 we wtorek 10.11 (w środę święto), piątek 13.11', 0, '2026-11-10', '2026-11-13T11:00:00.000Z'],
+  ])('I6 failed INFRA, %s → ponowień: %i', async (_label, expected, issueDate, at) => {
+    vi.setSystemTime(new Date(at));
+    m.tables.invoices = [regularOn(ID1, 'INFRA', issueDate)];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ requeued: expected, errors: 0 });
+    expect(m.send).toHaveBeenCalledTimes(expected);
+    // Po terminie faktura odpada już w zapytaniu (A5: nie zajmuje paczki), nie w budowaniu zdarzenia.
+    expect(report.skippedIssueDate).toBe(0);
+  });
+
+  it('I7 failed KSEF_PAUSED po zdjęciu hamulca: w terminie wznowiona, po terminie nie', async () => {
+    vi.setSystemTime(new Date('2026-11-17T11:00:00.000Z'));
+    m.tables.invoices = [regularOn(ID1, 'KSEF_PAUSED', '2026-11-13'), regularOn(ID2, 'KSEF_PAUSED', '2026-11-16')];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    // skippedIssueDate 0: fakturę po terminie odfiltrowało zapytanie kandydatów, a nie dopiero odmowa przy budowie zdarzenia.
+    expect(report).toMatchObject({ resumedAfterPause: 1, requeued: 0, skippedIssueDate: 0, errors: 0 });
+    expect(m.send).toHaveBeenCalledTimes(1);
+    expect((m.send.mock.calls[0]![0] as { singletonKey: string }).singletonKey).toBe(ID2);
+  });
+
+  it('100 zwykłych po terminie (starsze updated_at) nie zajmują paczki — faktura w terminie zostaje ponowiona', async () => {
+    vi.setSystemTime(new Date('2026-11-17T11:00:00.000Z'));
+    const overdue = Array.from({ length: 100 }, (_, i) =>
+      regularOn(uuidN(i + 1), 'INFRA', '2026-11-13', { updated_at: '2026-11-16T07:00:00.000Z' }));
+    m.tables.invoices = [...overdue, regularOn(ID1, 'INFRA', '2026-11-16')];
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(m.send).toHaveBeenCalledTimes(1);
+    expect((m.send.mock.calls[0]![0] as { singletonKey: string }).singletonKey).toBe(ID1);
+    expect(report).toMatchObject({ requeued: 1, skippedIssueDate: 0, errors: 0 });
+  });
+
+  it('termin mija między odczytem a zleceniem: wybrana w poniedziałek 23:59:59, zdarzenie po północy — skippedIssueDate, bez zlecenia', async () => {
+    vi.setSystemTime(new Date('2026-11-16T22:59:59.000Z'));
+    m.tables.invoices = [regularOn(ID1, 'INFRA', '2026-11-13')];
+    m.afterQuery = ({ filters }) => {
+      if (filters.some(([column, value]) => column === 'invoice_kind' && value === 'regular')) {
+        vi.setSystemTime(new Date('2026-11-16T23:00:01.000Z'));
+      }
+    };
+
+    const report = await runKsefLifecycleReconcile(ctx);
+
+    expect(report).toMatchObject({ requeued: 0, skippedIssueDate: 1, errors: 0 });
+    expect(m.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('B2b: zwykłą fakturę automat ponawia do terminu przesłania, nie do stałej liczby prób', () => {
+  const QUARTER = 15 * 60_000;
+  /** Faktura wystawiona w piątek 13.11.2026, pierwsza porażka o 20:00 czasu polskiego. */
+  const ISSUED = '2026-11-13';
+  const FAILED_AT = '2026-11-13T19:00:00.000Z';
+  /** Koniec poniedziałku 16.11 w Polsce = 23:00 UTC. */
+  const DEADLINE_END = Date.parse('2026-11-16T23:00:00.000Z');
+
+  // Odstęp ponowień zależy od tego, kiedy worker zapisze porażkę względem przebiegu crona:
+  // przy natychmiastowej porażce zapisanej po przebiegu to 75 min (ten wariant przechodził
+  // też przed B2b i pilnuje tylko końca w terminie), a przy przebiegu spóźnionym o więcej niż
+  // trwała porażka — 60 min (25 prób w oknie 25 h, ponad dawny limit 24; czerwony przed B2b).
+  it.each([
+    ['co 75 min (porażka zapisana po przebiegu crona)', 0, 48],
+    ['co 60 min (najkrótszy odstęp, na jaki pozwala próg wieku)', -1000, 60],
+  ])('piątek 20:00 → przebiegi do wtorku, ponowienia %s: trwają do końca poniedziałku, potem ścieżka po terminie', async (_label, failureOffsetMs, minimum) => {
+    m.tables.invoices = [failedRow(ID1, 'KSEF_UNAVAILABLE', {
+      issue_date: ISSUED,
+      updated_at: FAILED_AT,
+      fa3_data: { internalNumber: 'FV/11', type: 'VAT', issueDate: ISSUED, lines: [{ ordinal: 1 }], seller: { nip: '1234567890' } },
+      tenants: { nip: '1234567890' },
+    })];
+    const row = m.tables.invoices[0]!;
+    const sentAt: number[] = [];
+
+    for (let at = Date.parse(FAILED_AT) + QUARTER; at <= Date.parse('2026-11-17T11:00:00.000Z'); at += QUARTER) {
+      vi.setSystemTime(new Date(at));
+      m.send.mockClear();
+      const report = await runKsefLifecycleReconcile(ctx);
+      expect(report.errors).toBe(0);
+      if (m.send.mock.calls.length > 0) {
+        sentAt.push(at);
+        // Worker znowu nie dowiózł wysyłki: ten sam błąd przejściowy, świeże updated_at, ślad ponowienia w audycie.
+        row.updated_at = new Date(at + (failureOffsetMs as number)).toISOString();
+        m.tables.audit_logs.push({ action: 'invoice.send_requeued', user_id: null, entity_id: ID1, created_at: new Date(at).toISOString() });
+      }
+    }
+
+    expect(sentAt.length).toBeGreaterThan(minimum as number);
+    expect(sentAt.at(-1)!).toBeGreaterThanOrEqual(DEADLINE_END - 2 * 60 * 60_000);
+    expect(sentAt.at(-1)!).toBeLessThan(DEADLINE_END);
+    expect(row).toMatchObject({ ksef_status: 'failed', last_error_code: 'KSEF_UNAVAILABLE' });
+
+    // Ścieżka B2a: klient nie wyśle jej ponownie (zostaje powrót do szkicu), cron też nie.
+    const now = new Date('2026-11-17T11:00:00.000Z');
+    const facts = ksefResendFacts(row as unknown as KsefResendSourceRow, 'test', now);
+    expect(decideResend({
+      direction: 'outgoing', status: 'failed', errorCode: row.last_error_code as string,
+      invoiceKind: 'regular', facts, environmentKnown: true,
+    })).toMatchObject({ allowed: false, reason: 'issue-date' });
   });
 });

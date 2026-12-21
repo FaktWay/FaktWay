@@ -3,6 +3,7 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Invoice } from '@/types/invoice';
+import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { FakeKsef, MemoryDb, Row } from './helpers/ksef-pelna-sciezka';
 
 /**
@@ -42,8 +43,11 @@ const ODRZUCENIE = { code: 450, description: OPIS, details: [SZCZEGOL] };
 const TRESC_KSEF = ['Wartownik', '9876543210', OPIS];
 /** Tekst operatora: status i kod, bez treści odpowiedzi. */
 const TEKST_OPERATORA = 'KSeF odrzucił fakturę (status 450)';
-/** Co klient widział na karcie faktury i w mailu przed naprawą; ma zostać bez zmian. */
-const TEKST_KLIENTA = `NonRetriableError: KSeF odrzucił fakturę: ${OPIS}. Szczegóły: ${SZCZEGOL}`;
+/**
+ * Co klient widzi na karcie faktury i w mailu: opis i szczegóły z KSeF jak przed naprawą
+ * F-093-STATUS, ale bez nazwy klasy błędu na początku (U3, obchód 20.11.2026).
+ */
+const TEKST_KLIENTA = `KSeF odrzucił fakturę: ${OPIS}. Szczegóły: ${SZCZEGOL}`;
 
 const m = vi.hoisted(() => ({
   ksef: null as unknown as FakeKsef,
@@ -199,15 +203,20 @@ const submitJob = getRegisteredJobs().find((j) => j.queue === 'invoice.submit.re
 if (!submitJob) throw new Error('fixture: brak joba invoice.submit.requested w rejestrze');
 const run = wrapHandler(submitJob);
 
+// B2a: zwykła faktura wychodzi do KSeF do końca następnego dnia roboczego po dacie
+// wystawienia, a bezpiecznik runnera i haka sesji liczy od prawdziwego zegara —
+// faktura przechodząca przez wysyłkę ma więc datę „dziś” w Polsce (stała data by się zestarzała).
+const TODAY_PL = todayInWarsaw();
+
 const faktura = () => finalizeInvoice({
   internalNumber: NUMBER,
   type: 'VAT',
-  issueDate: '2026-11-02',
-  saleDate: '2026-11-02',
+  issueDate: TODAY_PL,
+  saleDate: TODAY_PL,
   seller: { nip: '5260001246', name: 'ACME', address: { countryCode: 'PL', addressLine1: 'ul. A 1', addressLine2: '00-001 Warszawa' } },
   buyer: { nip: '5252241585', name: 'Klient', address: { countryCode: 'PL', addressLine1: 'ul. B 2', addressLine2: '02-001 Warszawa' } },
   lines: [{ ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unitPriceNet: 100, vatRate: '23' }],
-  payment: { currency: 'PLN', dueDate: '2026-11-16', method: 'transfer', bankAccount: 'PL61109010140000071219812874' },
+  payment: { currency: 'PLN', dueDate: addDaysToIsoDate(TODAY_PL, 14)!, method: 'transfer', bankAccount: 'PL61109010140000071219812874' },
 });
 
 function job(extra: Record<string, unknown> = {}) {

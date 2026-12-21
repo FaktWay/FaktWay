@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Kolejka scalania (organizacja FaktWay, od 14.11.2026): wymagane kontrole
+  # muszą się zgłosić także na commicie grupy z kolejki.
+  merge_group:
 
 permissions:
   contents: read
@@ -64,12 +67,26 @@ jobs:
         # Bez sekretów aplikacji i bez dostępu do bazy.
       - name: Test CodeQL gate and safe diagnostics
         run: node --test scripts/security/check-codeql-results.test.mjs scripts/security/print-codeql-locations.test.mjs
+      - name: Test Integralność testów (B5)
+        run: node --test scripts/ci/integralnosc-testow.test.mjs
+      - name: Test Wpis księgowej AI (B2)
+        run: node --test scripts/ci/wpis-ksiegowej.test.mjs
       - name: Test agent guard rules
         run: node --test scripts/ci/agent-guard.test.mjs
+      - name: Test Recenzja AI (bramka forka, zakres, werdykt)
+        run: node --test scripts/ci/recenzja-ai.test.mjs
+      - name: Test Skaner strategii (B7)
+        run: node --test scripts/ci/skaner-strategii.test.mjs
       - name: Test Telegram gate (ops/bramka)
         run: node --test ops/bramka/test/*.test.mjs
+      - name: Test Automat scalania (B4)
+        run: node --test scripts/ci/automat-scalania.test.mjs
       - name: Test support mail worker (ops/poczta)
         run: node --test ops/poczta/worker.test.mjs
+      - name: Test Mutacje przyrostowo (B5)
+        run: node --test scripts/ci/mutacje-przyrostowo.test.mjs
+      - name: Test bramek, tabela i kod wyjścia (B6)
+        run: node --test scripts/ci/test-bramek.test.mjs
 
   vitest:
     name: Vitest (część ${{ matrix.shard }}/3)
@@ -146,7 +163,8 @@ jobs:
           # stertą runnera (~4 GB) CI przechodziło, a build na app-1 padał
           # z „heap out of memory” (20.10.2026). Strażnik: tests/unit/build-pamiec-sterty.test.ts.
           # 11.11.2026: 5120 MB, gałąź zbiorcza z 30 PR przekracza 4096 MB.
-          NODE_OPTIONS: '--max-old-space-size=5120'
+          # 23.11.2026: 6144 MB, przy 5120 MB build padał losowo („heap out of memory”, 4 razy 22-23.11).
+          NODE_OPTIONS: '--max-old-space-size=6144'
         # Bez sekretów aplikacji — build ma przechodzić bez nich (jak lokalnie).
       # Plan usprawnień 4.5: Next 16 nie wypisuje już „First Load JS”, więc
       # skrypt liczy go z plików .next (gzip, per trasa) i porównuje z progiem
@@ -179,8 +197,42 @@ jobs:
       - name: Supabase + migracje + testy RLS
         run: scripts/ci/rls-local.sh
 
-  # Krok 7 planu automatyzacji: testy z PR agenta kodu muszą PAŚĆ na kodzie
-  # bazowym (scripts/ci/test-first.sh). PR ludzi: job kończy się od razu.
+  # Etap 0, B8: zestaw dymny Playwright (`@dymny`: logowanie, pulpit, lista
+  # faktur, wylogowanie) na lokalnym Supabase z migracjami z repo i na
+  # buildzie produkcyjnym aplikacji. Bez sekretów i bez dostępu do produkcji.
+  e2e-dymny:
+    name: 'E2E: zestaw dymny'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: pnpm
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.122.1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Przeglądarka Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Supabase + migracje + build + zestaw dymny
+        run: scripts/ci/e2e-dymny.sh
+        env:
+          CI: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+          # Ten sam pułap sterty co job „Next build” i Dockerfile.
+          NODE_OPTIONS: '--max-old-space-size=6144'
+
+  # Krok 7 planu automatyzacji: nowe testy z PR muszą PAŚĆ na kodzie bazowym
+  # (scripts/ci/test-first.sh). Od etapu 0 (B1) dotyczy każdego PR, z każdej
+  # gałęzi; job kończy się od razu tylko, gdy PR nie zmienia kodu albo testów.
   test-first:
     name: Test-first (agent)
     if: github.event_name == 'pull_request'
@@ -256,3 +308,25 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: never
+
+  # B4 etapu 0: automat scalania ma harmonogram co 10 minut, ale GitHub go
+  # pomija (20.12 od 17:01 do 18:48 ani jednego przebiegu), a zdarzeń
+  # workflow_run i check_suite polityka Actions repo nie dopuszcza. Dlatego
+  # po skończeniu wszystkich jobów CI na PR z tego repo CI wywołuje automat
+  # (workflow_dispatch tokenem Actions tworzy nowy przebieg). Automat biegnie
+  # na kodzie z main i sam sprawdza wszystkie warunki; ten job tylko go budzi.
+  automat-po-ci:
+    name: 'Automat scalania: obudź po CI'
+    needs: [static, vitest, ci, build, rls, e2e-dymny, test-first, offline-inventory, dependency-review]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Wywołaj automat scalania
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Porażka budzenia nie może barwić PR na czerwono: zostaje ostrzeżenie,
+        # a automat i tak ruszy z harmonogramu albo przy następnym CI.
+        run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main || echo "::warning::Nie udało się obudzić automatu scalania."

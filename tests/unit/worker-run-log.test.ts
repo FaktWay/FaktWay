@@ -19,6 +19,7 @@ vi.mock('@/lib/auth/admin-guard', () => ({ requireAdmin: vi.fn(async () => undef
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: () => {
+      let afterId = '';
       const q: Record<string, unknown> = {};
       Object.assign(q, {
         insert: async (row: Record<string, unknown>) => {
@@ -28,8 +29,9 @@ vi.mock('@/lib/supabase/admin', () => ({
         },
         select: () => q,
         gte: () => q,
+        gt: (_column: string, value: string) => { afterId = value; return q; },
         order: () => q,
-        limit: async () => ({ data: db.rows, error: null }),
+        limit: async () => ({ data: db.rows.filter((r) => String(r.id) > afterId), error: null }),
       });
       return q;
     },
@@ -82,8 +84,8 @@ describe('zapis przebiegu joba', () => {
 describe('panel /admin/system liczy zapisy workera', () => {
   it("'succeeded' to sukces, 'failed' to błąd", async () => {
     db.rows = [
-      { event_name: 'ocr.process-photo', status: 'succeeded', duration_ms: 100, created_at: '2026-10-01T10:00:00Z' },
-      { event_name: 'ocr.process-photo', status: 'failed', duration_ms: 50, created_at: '2026-10-01T10:05:00Z' },
+      { id: 'przebieg-1', event_name: 'ocr.process-photo', status: 'succeeded', duration_ms: 100, created_at: '2026-10-01T10:00:00Z' },
+      { id: 'przebieg-2', event_name: 'ocr.process-photo', status: 'failed', duration_ms: 50, created_at: '2026-10-01T10:05:00Z' },
     ];
     const [stat] = await getInngestJobStats();
     expect(stat).toMatchObject({ eventName: 'ocr.process-photo' });

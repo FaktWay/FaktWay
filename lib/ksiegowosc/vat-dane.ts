@@ -20,6 +20,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
+import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
@@ -96,6 +98,10 @@ export async function czytajVat(
     ]);
   } catch (e) {
     if (e instanceof KsefExpenseCurrencyNotSupportedError) return { ok: false, komunikat: KOMUNIKAT_WALUTA_VAT };
+    // FZ-042: koszt w walucie bez potwierdzonych złotych (numer i wyjście w treści).
+    if (e instanceof KosztBezPotwierdzonychZlotychError) return { ok: false, komunikat: e.message };
+    // FZ-022: ten sam dokument kosztu dwa razy (numer i wyjście w treści).
+    if (e instanceof ZdublowanyKosztError) return { ok: false, komunikat: e.message };
     if (e instanceof AcceptedInvoiceEnvironmentIncompleteError) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO_VAT };
     Sentry.captureException(e, { tags: { area: 'ksiegowosc.vat' }, extra: { tenantId, miesiac } });
     return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
@@ -204,7 +210,7 @@ export function nadwyzkaZAdresu(wartosc: string | undefined): number | null {
 export function brakNadwyzki(miesiac: string): string {
   return (
     `Do wyliczenia VAT za ${monthLabel(miesiac)} potrzebna jest nadwyżka z deklaracji za ${monthLabel(shiftMonth(miesiac, -1))} ` +
-    '(pole P_62 tamtej deklaracji, także 0 zł).'
+    '(pole P_62 tamtej deklaracji, także 0 zł), więc bez niej VAT nie liczymy.'
   );
 }
 
@@ -232,7 +238,7 @@ async function czytajPrzychodyReczne(client: SupabaseClient, tenantId: string, o
 
 /**
  * Brak VAT przy wpisach ręcznych przychodu (F11-A1): nazwy pierwszych trzech
- * wpisów i co zrobić. Takiej sprzedaży FaktWay nie wykazuje w JPK_V7M, a bez
+ * wpisów i co dalej (bez trybu rozkazującego, D8). Takiej sprzedaży FaktWay nie wykazuje w JPK_V7M, a bez
  * niej podatek należny byłby zaniżony.
  */
 export function komunikatPrzychodowRecznych(miesiac: string, wpisy: readonly PrzychodReczny[]): string {
@@ -244,7 +250,7 @@ export function komunikatPrzychodowRecznych(miesiac: string, wpisy: readonly Prz
   return (
     `W ewidencji za ${monthLabel(miesiac)} są wpisy ręczne przychodu: ${lista}${reszta}. ` +
     'Sprzedaży spoza faktur (np. z kasy rejestrującej) FaktWay nie wykazuje w JPK_V7M, więc nie pokazujemy kwot VAT, żeby nie zaniżyć podatku należnego. ' +
-    'JPK_V7M za ten miesiąc przygotuj poza FaktWay, np. z księgową. Jeśli wpis nie jest sprzedażą opodatkowaną VAT, napisz do nas.'
+    'JPK_V7M za ten miesiąc powstaje wtedy poza FaktWay, np. u księgowej. Wpis, który nie jest sprzedażą opodatkowaną VAT, sprawdzimy po zgłoszeniu w Pomocy.'
   );
 }
 
