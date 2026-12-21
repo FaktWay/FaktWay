@@ -119,6 +119,9 @@ export function czerwoneKontrole(rollup) {
   return [...new Set([...ostatnie.values()].filter((o) => PORAZKI.has(o.wynik)).map((o) => bezSterujacych(o.nazwa)))].sort();
 }
 
+/** Temat commitu scalenia z GitHuba: „Merge pull request #N from właściciel/gałąź”. */
+const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
+
 /**
  * Stan zadań z danych GitHuba: `otwarte` i `scalone` to wynik `gh pr list --json`,
  * `galezie` to nazwy gałęzi z origin. Wynik: Map id → { otwarte: [...], scalone: [numery], galezie: [...] }.
@@ -126,9 +129,6 @@ export function czerwoneKontrole(rollup) {
  * `scaloneZGita` to tematy commitów z `origin/main` (scalenia spoza okna gh).
  * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[], scaloneZGita?: string[] }} [dane]
  */
-/** Temat commitu scalenia z GitHuba: „Merge pull request #N from właściciel/gałąź”. */
-const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
-
 export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scaloneZGita = [] } = {}) {
   const stan = new Map();
   const wpis = (id) => {
