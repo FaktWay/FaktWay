@@ -258,3 +258,21 @@ test('U9: ścieżka wpisu do kolejki istnieje i po wpisie nakłada `scal` (drugi
   const komentarz = zrodlo.indexOf('comments`, pisz, { metoda: \'POST\'');
   assert.ok(usun > 0 && komentarz > usun, 'etykieta schodzi przed komentarzem');
 });
+
+test('U9: ponowny wpis tylko po znanym powodzie technicznym; nieznany, wielkimi literami ręczny i inny = decyzja człowieka', () => {
+  const znacznik = (powod) => ({ body: komentarzWyrzucenia({ powod, kiedy: 'k', razy: 1, sha: SHA }), author_association: 'OWNER' });
+  for (const powod of ['failed_checks', 'timed_out', 'merge_conflict', 'FAILED_CHECKS']) {
+    assert.equal(wyrzuceniaZKomentarzy([znacznik(powod)], SHA).recznie, false, powod);
+  }
+  for (const powod of ['manually_removed', 'MANUALLY_REMOVED', 'dequeued_by_user', 'cos_nowego', '']) {
+    assert.equal(wyrzuceniaZKomentarzy([znacznik(powod)], SHA).recznie, true, powod || 'pusty powód');
+  }
+  assert.doesNotMatch(komentarzWyrzucenia({ powod: 'cos_nowego', kiedy: 'k', razy: 1, sha: SHA }), /wpiszę go jeszcze raz/);
+});
+
+test('U9: wyjście z kolejki młodsze niż 10 minut czeka (wyścig z pushem i zdjęciem scal)', () => {
+  const kiedy = Date.parse('2026-12-20T20:25:11Z');
+  assert.equal(ocena(wezly1142, { teraz: new Date(kiedy + 5 * 60_000) }).wyrzucony, false, '5 minut po wyjściu');
+  assert.equal(ocena(wezly1142, { teraz: new Date(kiedy + 11 * 60_000) }).wyrzucony, true, '11 minut po wyjściu');
+});
+

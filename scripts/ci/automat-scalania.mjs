@@ -37,9 +37,10 @@
 // U9: PR wyrzucony z kolejki bez nowego pushu (niestabilny test, konflikt
 // z main) miał dawniej `scal` na zawsze i automat go pomijał. Teraz automat
 // zdejmuje wtedy `scal` i pisze komentarz z powodem z GitHuba i znacznikiem
-// SHA głowy. Po pierwszym wyrzuceniu wpisze PR jeszcze raz przy komplecie
-// zielonych kontroli; po drugim na tym samym commicie albo po ręcznym wyjęciu
-// z kolejki już nie (bez pętli wpis–wyrzucenie): czeka na push albo człowieka.
+// SHA głowy. Po pierwszym wyrzuceniu z powodu technicznego wpisze PR jeszcze
+// raz przy komplecie zielonych kontroli; po drugim na tym samym commicie albo
+// po innym powodzie (ręczne wyjęcie, nieznany) już nie (bez pętli
+// wpis–wyrzucenie): czeka na push albo człowieka.
 //
 // Kod wyjścia: 0 dobrze (także „nic do zrobienia”), 1 błąd API.
 import { appendFileSync } from 'node:fs';
@@ -152,7 +153,13 @@ const POWODY_WYRZUCENIA = {
   manually_removed: 'ktoś wyjął PR z kolejki ręcznie',
   invalid_merge_commit: 'GitHub nie złożył commitu grupy',
 };
-const RECZNIE = 'manually_removed';
+// Ponowny wpis tylko po znanych powodach technicznych (lista dozwolonych). Każdy inny
+// albo nieznany powód (np. ręczne wyjęcie, `manually_removed`) to decyzja człowieka.
+const POWODY_TECHNICZNE = new Set(['failed_checks', 'timed_out', 'merge_conflict']);
+export const powodTechniczny = (powod) => POWODY_TECHNICZNE.has(String(powod ?? '').toLowerCase());
+// Push na PR w kolejce wyjmuje go z kolejki, a `scal` zdejmuje asynchronicznie
+// scalanie-etykieta.mjs: automat czeka, zanim uzna wyjście za wyrzucenie bez pushu.
+export const ODCZEKAJ_MS = 10 * 60 * 1000;
 // Znacznik w komentarzu automatu: SHA głowy i powód (tylko [a-z_]). Licznik wyrzuceń
 // to liczba takich komentarzy dla bieżącego SHA, więc push z naprawą go zeruje.
 const ZNACZNIK = /<!-- automat-scalania: wyrzucony ([0-9a-f]{40}) ([a-z_]+) -->/g;
@@ -176,7 +183,7 @@ export function zdarzeniaZOsiCzasu(wezly = []) {
  * jest późniejsze od ostatniego wpisu i ostatniej etykiety `scal` (inaczej to wyścig
  * z „Scalaniem na etykietę”).
  */
-export function ocenWyrzucenie({ etykiety = [], wKolejce = false, zdarzenia = [] }) {
+export function ocenWyrzucenie({ etykiety = [], wKolejce = false, zdarzenia = [], teraz = null }) {
   const nic = { wyrzucony: false, powod: null, kiedy: null };
   if (!etykiety.includes(ETYKIETA_SCAL) || wKolejce) return nic;
   const ostatni = (warunek) => zdarzenia.filter(warunek).reduce((max, z) => (z.kiedy > max ? z.kiedy : max), '');
@@ -184,6 +191,7 @@ export function ocenWyrzucenie({ etykiety = [], wKolejce = false, zdarzenia = []
   if (!wyjscie || wyjscie.powod === 'merged') return nic;
   const pozniej = [ostatni((z) => z.typ === 'dodany'), ostatni((z) => z.typ === 'etykieta' && z.etykieta === ETYKIETA_SCAL)];
   if (pozniej.some((kiedy) => kiedy >= wyjscie.kiedy)) return nic;
+  if (teraz && teraz.getTime() - Date.parse(wyjscie.kiedy) < ODCZEKAJ_MS) return nic;
   return { wyrzucony: true, powod: wyjscie.powod, kiedy: wyjscie.kiedy };
 }
 
@@ -200,7 +208,7 @@ export function wyrzuceniaZKomentarzy(komentarze = [], sha = '') {
     for (const [, shaZnacznika, powod] of k.body.matchAll(ZNACZNIK)) {
       if (shaZnacznika !== sha) continue;
       razy++;
-      if (powod === RECZNIE) recznie = true;
+      if (!powodTechniczny(powod)) recznie = true;
     }
   }
   return { razy, recznie };
@@ -213,14 +221,14 @@ export function komentarzWyrzucenia({ powod, kiedy, razy, sha, zAutomatu = true 
   let dalej;
   if (!zAutomatu) {
     dalej = 'Ten PR wpisuje do kolejki nie automat, tylko droga z AGENTS.md (scal-pr.sh po zgodzie właściciela, bramka nocy albo właściciel): ponowny wpis tą samą drogą, po naprawie (konflikt z main: scal main do gałęzi).';
-  } else if (powod === RECZNIE) {
-    dalej = 'Ręczne wyjęcie z kolejki to decyzja człowieka, więc nie wpiszę go ponownie na tym commicie. Ponowny wpis: etykieta `scal` od człowieka albo push z poprawką.';
+  } else if (!powodTechniczny(powod)) {
+    dalej = 'To nie jest znany powód techniczny (np. ręczne wyjęcie z kolejki to decyzja człowieka), więc nie wpiszę go ponownie na tym commicie. Ponowny wpis: etykieta `scal` od człowieka albo push z poprawką.';
   } else if (razy >= NAJWIECEJ_WYRZUCEN) {
     dalej = `To już ${razy}. wyrzucenie na tym commicie, więc nie wpiszę go ponownie: potrzebny jest push na tej samej gałęzi z naprawą (konflikt z main: scal main do gałęzi; czerwony test w grupie: napraw go albo zgłoś jako niestabilny).`;
   } else {
     dalej = 'Gdy wszystkie kontrole PR są zielone, a konfliktu z main nie ma, wpiszę go jeszcze raz (jedna ponowna próba, np. po niestabilnym teście). Konflikt z main: scal main do gałęzi.';
   }
-  const kodPowodu = /^[a-z_]+$/.test(String(powod)) ? powod : 'inny';
+  const kodPowodu = /^[a-z_]+$/.test(String(powod).toLowerCase()) ? String(powod).toLowerCase() : 'inny';
   const znacznik = /^[0-9a-f]{40}$/.test(String(sha)) ? `\n\n<!-- automat-scalania: wyrzucony ${sha} ${kodPowodu} -->` : '';
   return [
     `Automat scalania: kolejka wyrzuciła ten PR (${widoczne(kiedy)}) bez nowego pushu: ${opis}. Etykieta \`scal\` zdjęta, żeby PR nie wisiał po cichu.`,
@@ -327,7 +335,7 @@ async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz) {
   const etykiety = (krotki.labels ?? []).map((l) => l.name);
   if (!etykiety.includes(ETYKIETA_SCAL)) return null;
   const { wKolejce, zdarzenia } = await osCzasu(krotki, czytaj);
-  const w = ocenWyrzucenie({ etykiety, wKolejce, zdarzenia });
+  const w = ocenWyrzucenie({ etykiety, wKolejce, zdarzenia, teraz: new Date() });
   if (!w.wyrzucony) return null;
   if (!pisz) return `#${krotki.number}: wyrzucony z kolejki (${w.powod}), ale brak sekretu AUTOMAT_SCALANIA_TOKEN: scal zostaje`;
   const sha = krotki.head?.sha ?? '';
