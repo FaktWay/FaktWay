@@ -228,7 +228,7 @@ test('U9: drugie wyrzucenie dla tego samego SHA albo ręczne wyjęcie: automat n
 test('U9: komentarz z powodem po polsku, z drogą wyjścia, znacznikiem SHA i bez znaków sterujących', () => {
   const pierwszy = komentarzWyrzucenia({ powod: 'failed_checks', kiedy: '2026-12-20T20:25:11Z', razy: 1, sha: SHA });
   assert.match(pierwszy, /czerwona kontrola w grupie kolejki/);
-  assert.match(pierwszy, /Zdjęłam etykietę `scal`|Zdjąłem etykietę `scal`|Etykieta `scal` zdjęta/);
+  assert.match(pierwszy, /Etykieta `scal` zdjęta/);
   assert.match(pierwszy, /wpiszę go jeszcze raz/);
   assert.ok(pierwszy.includes(`<!-- automat-scalania: wyrzucony ${SHA} failed_checks -->`));
   const konflikt = komentarzWyrzucenia({ powod: 'merge_conflict', kiedy: '2026-12-20T21:22:02Z', razy: 1, sha: SHA });
@@ -245,4 +245,16 @@ test('U9: komentarz z powodem po polsku, z drogą wyjścia, znacznikiem SHA i be
   const obcy = komentarzWyrzucenia({ powod: 'x\u001b[2J::error::y', kiedy: 'z', razy: 1, sha: SHA });
   assert.doesNotMatch(obcy, /[\u0000-\u0009\u000b-\u001f]/, 'tylko nowe linie markdownu');
   assert.doesNotMatch(obcy, /<!-- automat-scalania: wyrzucony \S+ [^-\w]/, 'znacznik bez cudzego tekstu');
+});
+
+test('U9: ścieżka wpisu do kolejki istnieje i po wpisie nakłada `scal` (drugie wyrzucenie da się rozpoznać)', () => {
+  const zrodlo = readFileSync(new URL('./automat-scalania.mjs', import.meta.url), 'utf8');
+  assert.match(zrodlo, /async function wpiszDoKolejki\(pr, token\) \{\n\s+await graphql\(\n\s+token,\n\s+'mutation\(\$id: ID!, \$sha: GitObjectID!\) \{ enqueuePullRequest\(/);
+  const wpis = zrodlo.indexOf('await wpiszDoKolejki(pr, pisz);');
+  const etykieta = zrodlo.indexOf("labels`, pisz, { metoda: 'POST', cialo: { labels: [ETYKIETA_SCAL] } }", wpis);
+  assert.ok(wpis > 0 && etykieta > wpis, 'po wpisie automat nakłada etykietę scal');
+  // Sprzątanie: najpierw DELETE etykiety, potem komentarz (bez powielania komentarza).
+  const usun = zrodlo.indexOf("labels/${ETYKIETA_SCAL}`, pisz, { metoda: 'DELETE' }");
+  const komentarz = zrodlo.indexOf('comments`, pisz, { metoda: \'POST\'');
+  assert.ok(usun > 0 && komentarz > usun, 'etykieta schodzi przed komentarzem');
 });

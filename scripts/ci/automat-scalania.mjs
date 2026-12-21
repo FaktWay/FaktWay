@@ -343,6 +343,14 @@ async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz) {
   return `#${krotki.number}: wyrzucony z kolejki (${w.powod}, ${razy}. raz na tym commicie): zdjęta etykieta scal, komentarz z powodem`;
 }
 
+async function wpiszDoKolejki(pr, token) {
+  await graphql(
+    token,
+    'mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { state } } }',
+    { id: pr.node_id, sha: pr.head.sha },
+  );
+}
+
 async function ocenJeden(numer, repo, czytaj, wymagane) {
   const pr = await gh(`/repos/${repo}/pulls/${numer}`, czytaj);
   const sha = pr.head.sha;
@@ -394,6 +402,8 @@ async function main() {
         linie.push(`#${pr.number}: GOTOWY, ale brak sekretu AUTOMAT_SCALANIA_TOKEN: nic nie robię`);
         continue;
       }
+      // Ponowny wpis po wyrzuceniu też dostaje `scal`: bez etykiety drugiego wyrzucenia
+      // nie dałoby się rozpoznać (ocenWyrzucenie), a licznik po SHA by nie urósł.
       if (!(await wKolejce(pr, czytaj))) await wpiszDoKolejki(pr, pisz);
       await gh(`/repos/${repo}/issues/${pr.number}/labels`, pisz, { metoda: 'POST', cialo: { labels: [ETYKIETA_SCAL] } });
       linie.push(`#${pr.number}: w kolejce, etykieta scal (${d.sha.slice(0, 7)})`);
