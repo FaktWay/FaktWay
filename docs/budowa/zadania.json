@@ -4,7 +4,7 @@
     {
       "id": "Z-001",
       "tytul": "Zaślepki VIES, białej listy MF i NBP dla nocnego zestawu E2E",
-      "status": "w-toku",
+      "status": "zrobione",
       "zalezy_od": [],
       "opis": "Naprawa po etapie 0. W nocnym pełnym zestawie E2E worker (np. lib/jobs/runners/process-ocr.ts, lib/jobs/runners/auto-categorize-inbox.ts, lib/jobs/handlers/package-c.ts) woła publiczne usługi przez lib/validation/vies-client.ts, lib/validation/whitelist-client.ts i lib/nbp/client.ts bez zaślepek (docs/runbooks/e2e-noc.md:33), więc awaria cudzej usługi daje czerwoną noc i plik STOP. Dodaj tryb zaślepek w tych trzech klientach, włączany zmienną środowiskową (np. USLUGI_ZEWNETRZNE=zaslepki): deterministyczne odpowiedzi dla zmyślonych NIP-ów i kursów, bez żadnego wywołania sieci. Tryb nie może się włączyć na produkcji: gdy zmienna jest ustawiona przy NODE_ENV=production bez znacznika środowiska testowego, klient rzuca błąd przy starcie. Ustawienie zmiennej w workflow nocy robi ustawiacz (ścieżka maszynerii), nie Ty. Zaktualizuj docs/runbooks/e2e-noc.md. Potrzebna karta reguły: nie.",
       "kryteria": [
@@ -26,6 +26,22 @@
         "Nowa migracja ma numer większy niż ostatni na main i jest idempotentna (drugie uruchomienie nie zmienia nic).",
         "Test RLS: reguła globalna nie odsłania kosztów innej firmy.",
         "Sprawdzenie: pnpm vitest run na trzech testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-009",
+      "tytul": "Zaślepki usług zewnętrznych: poprawny NRB, test VERCEL_ENV, format daty MF",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Poprawki po Z-001 (#1151), uwagi drobne z recenzji. Kod w lib/e2e/uslugi-zewnetrzne.ts i test tests/unit/uslugi-zewnetrzne-zaslepki.test.ts; klientów lib/validation/* i lib/nbp/client.ts nie zmieniasz, chyba że test tego wymaga. (1) rachunekZaslepki() zwraca dziś 11 + NIP + 14 zer, a to nie przechodzi validateIban z lib/xml/invoice-calculator.ts (cyfry kontrolne mod 97). Aplikacja sprawdza cyfry kontrolne rachunku m.in. w lib/expenses/rachunek-firmy.ts i lib/expenses/elixir0.ts, więc ścieżki z rachunkiem z zaślepki byłyby czerwone w nocy. Wylicz dwie cyfry kontrolne NRB tak, żeby 26-cyfrowy rachunek był deterministyczny dla danego NIP-u i przechodził istniejący walidator (nie pisz drugiego walidatora). (2) Test: USLUGI_ZEWNETRZNE=zaslepki przy VERCEL_ENV=production razem z NODE_ENV=production i APP_ENV=test kończy się błędem, a komunikat zawiera nazwę zmiennej USLUGI_ZEWNETRZNE. (3) zaslepkaSprawdzeniaRachunku() zwraca requestDateTime w formacie odpowiedzi MF (DD-MM-RRRR GG:MM:SS, jak w tests/unit/plik-przelewow-akcja.test.ts), nie RRRR-MM-DD. (4) zaslepkaTabelNbp(): pomija weekendy, ale nie święta. Sprawdź, czy kod aplikacji gdzieś zakłada brak tabeli w dniu świątecznym (np. szukanie kursu z ostatniego dnia roboczego przed datą). Jeśli nie, dopisz w komentarzu, że święta to świadome uproszczenie zaślepki. Jeśli tak, pomiń stałe polskie święta ustawowe i dodaj test. Zmienną w nocnym workflow włącza ustawiacz dopiero po tym zadaniu, nie Ty. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test: dla co najmniej 5 poprawnych NIP-ów rachunekZaslepki(nip) przechodzi validateIban (z prefiksem PL i bez, tak jak wołają go lib/expenses/rachunek-firmy.ts i lib/expenses/elixir0.ts), a wynik jest stały dla tego samego NIP-u.",
+        "Test: zaslepkaSprawdzeniaRachunku(nip, rachunekZaslepki(nip), data) zwraca status assigned, a dla innego rachunku not_assigned.",
+        "Test: VERCEL_ENV=production z NODE_ENV=production i APP_ENV=test daje błąd z nazwą zmiennej USLUGI_ZEWNETRZNE, bez wywołania fetch.",
+        "Test: requestDateTime z zaślepki pasuje do wzorca DD-MM-RRRR GG:MM:SS.",
+        "Zapis w postępie, czy kod aplikacji polega na braku tabel NBP w święta, i co z tym zrobiono (komentarz albo pominięcie świąt z testem).",
+        "Testy z Z-001 dalej zielone, istniejące testy klientów bez zmian.",
+        "Sprawdzenie: pnpm vitest run tests/unit/uslugi-zewnetrzne-zaslepki.test.ts i pnpm typecheck zielone."
       ]
     },
     {
