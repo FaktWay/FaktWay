@@ -492,8 +492,9 @@ async function palec(numer) {
 async function zalogujSerwer({ email, haslo }) {
   const poleEmail = await czekajNa('E-mail');
   await dotknij(znajdz('E-mail').find((w) => w.klasa === 'EditText') ?? poleEmail);
-  // Zaznacza e-mail z poprzedniego logowania; Android 9 nie zna tego polecenia, a pole jest tam puste.
-  if (znajdz(/@/).length > 0) powloka('input keycombination 113 29');
+  // Zaznacza e-mail z poprzedniego logowania. Puste pole pokazuje podpowiedź, a Android 12
+  // i starszy nie zna `keycombination` (wpisałby samo „a”).
+  if (znajdz(/@/).some((w) => w.klasa === 'EditText' && w.tekst !== 'ty@firma.pl')) powloka('input keycombination 113 29');
   await wpisz(email);
   await dotknij(znajdz('Hasło').find((w) => w.klasa === 'EditText'));
   await wpisz(haslo);
