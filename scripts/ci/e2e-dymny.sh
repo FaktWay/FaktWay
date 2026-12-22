@@ -122,6 +122,9 @@ if [ "${ZESTAW}" = "pelny" ]; then
   # zostaje bez nich, żeby wymagana kontrola nie zależała od Cloudflare.
   export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
   export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
+  # VIES, biała lista MF i NBP: stałe odpowiedzi bez sieci dla aplikacji i workera (Z-001).
+  # Zestaw dymny tych usług nie używa i zostaje bez zmiennej.
+  export USLUGI_ZEWNETRZNE=zaslepki
 fi
 if [ "${ZESTAW}" = "pelny" ]; then
   # Redis jak na produkcji: redis:7.2 z nakładką SRH (API zgodne z Upstash).
