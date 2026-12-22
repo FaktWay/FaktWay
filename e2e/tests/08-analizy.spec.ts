@@ -63,6 +63,8 @@ test.describe('Analizy (plan Finora E7)', () => {
     test(`a11y zalogowana: ${path}`, async ({ authenticatedContext }) => {
       const page = await authenticatedContext.newPage();
       await page.goto(path);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await poAnimacjach(page);
       const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
       expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
       await page.close();

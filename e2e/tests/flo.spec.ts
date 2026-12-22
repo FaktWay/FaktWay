@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 
 import { expect, test } from '../fixtures';
+import { poAnimacjach } from '../helpers/animacje';
 import { readMutedUntil, seedSilencedKind } from '../helpers/flo-seed';
 
 /**
@@ -83,6 +84,7 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
     const page = await authenticatedContext.newPage();
     await page.goto('/settings/flo');
     await expect(page.getByText('Cisza nocna')).toBeVisible();
+    await poAnimacjach(page);
 
     const results = await new AxeBuilder({ page })
       .withTags(WCAG_TAGS)

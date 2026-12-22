@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 
 import { test, expect } from '../fixtures';
+import { poAnimacjach } from '../helpers/animacje';
 
 /**
  * Automatyczny audit a11y (Faza 32 Krok 1).
@@ -122,6 +123,9 @@ test.describe('Accessibility — axe-core WCAG 2.1 AA', () => {
       // Skan po hydratacji: przed nią część kontrolek ma inne atrybuty
       // (np. przełączniki na /settings), a wynik zależał od chwili skanu.
       await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
+      // Panel wchodzi z animacją (`ff-route-enter`); w jej trakcie tekst jest
+      // półprzezroczysty i axe zgłasza fałszywy brak kontrastu.
+      await poAnimacjach(page);
       const results = await skaner(page, path).analyze();
 
       expect(
