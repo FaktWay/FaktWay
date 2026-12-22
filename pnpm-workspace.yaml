@@ -79,3 +79,11 @@ overrides:
   # Poprawka tylko w nowej wersji głównej (glob 14 / minimatch 11); rodzice (Sentry, Serwist, archiver, ESLint) jej jeszcze nie mają.
   'glob@>=9.0.0 <14.0.2': '14.0.4'
   'minimatch@<11.0.1': '11.0.10'
+  # GHSA-mc5p-3gj7-h877 (22.12.2026): recharts ciągnie es-toolkit 1.52, poprawka od 1.53.1, ta sama wersja główna.
+  'es-toolkit@>=1.26.0 <1.53.1': '^1.54.0'
+  # GHSA-42h4-gpjh-8xhf (22.12.2026): poprawka dopiero w domutils 4.1.0 (tylko ESM), a htmlparser2 8 i 10
+  # (z html-to-text pod @react-email) chcą wersji 3. html-to-text używa z htmlparser2 samego parsera, domutils
+  # jest tylko ładowane. Wymaga Node z require() dla ESM (od 22.12; obraz ma 22.23.4). Treści maila na
+  # prawdziwych paczkach i wersji Node pilnuje tests/unit/maile-tresc-paczki.test.ts.
+  # Usuń, gdy html-to-text przejdzie na htmlparser2 z domutils 4.
+  'htmlparser2@<=10.1.0>domutils': '^4.1.2'
