@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -34,7 +35,8 @@ let mail: Mail;
 beforeAll(() => {
   const wyjscie = execFileSync(process.execPath, [...flagi, 'tests/fixtures/maile-sonda.ts'], { cwd: root, encoding: 'utf8', env, timeout: 110_000 });
   const linia = wyjscie.split('\n').find((l) => l.startsWith('SONDA_MAIL '));
-  mail = JSON.parse(linia!.slice('SONDA_MAIL '.length)) as Mail;
+  if (!linia) throw new Error(`Sonda nie wypisała maila: ${wyjscie}`);
+  mail = JSON.parse(linia.slice('SONDA_MAIL '.length)) as Mail;
 }, 120_000);
 
 describe('mail z lib/email/send.ts na prawdziwych paczkach', () => {
@@ -53,4 +55,16 @@ describe('mail z lib/email/send.ts na prawdziwych paczkach', () => {
     await expect(`${render!.require}\n`).toMatchFileSnapshot('./__snapshots__/mail-html-na-tekst.txt');
     expect([render!.import, components!.require, components!.import]).toEqual([render!.require, render!.require, render!.require]);
   }, 40_000);
+
+  it('CI puszcza ten test na dokładnie tej wersji Node, na której działa strona i worker', () => {
+    // `require()` paczki ESM działa bez flagi dopiero od 22.12. Inna wersja w obrazie niż w CI = ten test nic nie mówi o produkcji.
+    const obrazy = [...readFileSync(join(root, 'Dockerfile'), 'utf8').matchAll(/^FROM node:(\S+?)-slim/gm)].map((m) => m[1]!);
+    const ci = [...readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8').matchAll(/node-version: (\S+)/g)].map((m) => m[1]!);
+    expect(obrazy.length).toBeGreaterThanOrEqual(2);
+    expect(ci.length).toBeGreaterThan(0);
+    const wersje = new Set([...obrazy, ...ci]);
+    expect(wersje.size, [...wersje].join(', ')).toBe(1);
+    const [glowna, poboczna] = obrazy[0]!.split('.').map(Number);
+    expect(glowna! * 1000 + poboczna!).toBeGreaterThanOrEqual(22_012);
+  });
 });
