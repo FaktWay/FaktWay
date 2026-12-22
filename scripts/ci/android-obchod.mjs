@@ -1,56 +1,516 @@
 #!/usr/bin/env node
-// Obchód aplikacji na emulatorze Androida (M12b, lista 7a w PLAN-APLIKACJA-MOBILNA.md).
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+// Obchód aplikacji na emulatorze Androida (M12b, lista 7a w
+// docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md). Trzy części:
+//   przyklad   faktway-telefon.apk: ten sam plik, który idzie na telefon (dane przykładowe),
+//   wyglad     ten sam plik: wszystkie ekrany w ciemnym motywie i z największym tekstem,
+//   serwer     faktway-emulator.apk: logowanie, kod 2FA, blokada i szkic faktury na lokalnym serwerze.
+// Każdy krok sprawdza to, co da się sprawdzić w drzewie dostępności, i zostawia
+// zrzuty do oceny okiem (kolory, odstępy, fala). „Przeszło” znaczy tylko, że
+// krok doszedł do końca; ocenę listy 7a zapisuje się w docs/mobile/.
+//
+//   APK_DIR=apk OBCHOD_DIR=obchod node scripts/ci/android-obchod.mjs przyklad|wyglad|serwer
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { adb, czekajNa, dotknij, drzewo, naWierzchu, otworzLink, powloka, przewin, spij, uruchom, wstecz, zrzut } from './android-telefon.mjs';
+import { kodTotp } from './android-dane.mjs';
+import {
+  adb, czekajNa, dotknij, drzewo, goraKlawiatury, naWierzchu, otworzLink, PAKIET, powloka, przewin, przytrzymaj, spij, uruchom, wpisz, wstecz, znajdz, zrzut,
+} from './android-telefon.mjs';
 
+const CZESC = process.argv[2];
 const KATALOG = process.env.OBCHOD_DIR ?? 'obchod';
-mkdirSync(KATALOG, { recursive: true });
+mkdirSync(join(KATALOG, 'drzewa'), { recursive: true });
+
 const wyniki = [];
 let numer = 0;
-const foto = (nazwa) => zrzut(KATALOG, `${String(++numer).padStart(3, '0')}-${nazwa}`);
-const zapiszDrzewo = (nazwa) => writeFileSync(join(KATALOG, `${nazwa}.json`), JSON.stringify(drzewo().filter((w) => w.tekst || w.opis || w.klikalny), null, 1));
+const foto = (nazwa) => zrzut(KATALOG, `${String(++numer).padStart(3, '0')}-${nazwa.replace(/[^\w-]+/g, '-')}`);
+const zapiszDrzewo = (nazwa, wezly = drzewo()) =>
+  writeFileSync(join(KATALOG, 'drzewa', `${nazwa.replace(/[^\w-]+/g, '-')}.json`), JSON.stringify(wezly.filter((w) => w.tekst || w.opis || w.klikalny), null, 1));
+const wymagaj = (warunek, opis) => {
+  if (!warunek) throw new Error(opis);
+};
 
-async function krok(nazwa, praca) {
+/** Klikalne miejsca bez nazwy dla TalkBack (7a, punkt 16). */
+function bezNazwy(wezly) {
+  const nazwane = wezly.filter((w) => w.tekst || w.opis);
+  return wezly.filter(
+    (w) => w.pakiet === PAKIET && w.klikalny && !w.tekst && !w.opis && w.x2 > w.x1 && w.y2 > w.y1 &&
+      !nazwane.some((n) => n.x1 >= w.x1 && n.x2 <= w.x2 && n.y1 >= w.y1 && n.y2 <= w.y2),
+  );
+}
+
+async function krok(punkt, nazwa, praca) {
   const od = Date.now();
+  const uwagi = [];
+  const wpis = { punkt, nazwa, wynik: 'przeszło', uwagi };
   try {
-    await praca();
-    wyniki.push({ nazwa, wynik: 'przeszło', s: Math.round((Date.now() - od) / 1000) });
+    await praca((uwaga) => uwagi.push(uwaga));
   } catch (blad) {
-    let zdjecie;
-    try { zdjecie = foto(`BLAD-${nazwa}`); } catch { zdjecie = null; }
-    wyniki.push({ nazwa, wynik: 'nie przeszło', blad: String(blad.message).slice(0, 900), zdjecie, s: Math.round((Date.now() - od) / 1000) });
+    wpis.wynik = 'nie przeszło';
+    wpis.blad = String(blad.message).slice(0, 900);
+    try {
+      wpis.zdjecie = foto(`BLAD-${nazwa}`);
+      zapiszDrzewo(`BLAD-${nazwa}`);
+    } catch { /* ekranu nie da się odczytać: zostaje sam opis błędu */ }
   }
-  console.log(JSON.stringify(wyniki.at(-1)));
+  wpis.s = Math.round((Date.now() - od) / 1000);
+  wyniki.push(wpis);
+  console.log(`${wpis.wynik === 'przeszło' ? 'OK ' : 'ZLE'} 7a.${punkt} ${nazwa} (${wpis.s} s)${wpis.blad ? `: ${wpis.blad}` : ''}${uwagi.length ? ` [${uwagi.join('; ')}]` : ''}`);
 }
 
-adb('install', '-r', join(process.env.APK_DIR, 'faktway-telefon.apk'));
-adb('logcat', '-c');
-await krok('start', async () => {
-  powloka('am start -n pl.faktway.app/.MainActivity');
-  foto('start-0'); await spij(400); foto('start-1'); await spij(4000); foto('start-2');
-  zapiszDrzewo('drzewo-start');
+/** Zimny start części przykładowej: ekran blokady, „Odblokuj”, Pulpit. */
+async function swiezo() {
+  await uruchom();
   await dotknij(/^Odblokuj/);
-  foto('po-odblokowaniu');
-  zapiszDrzewo('drzewo-pulpit');
-});
-for (const z of ['Faktury', 'Koszty', 'Księgowość', 'Więcej', 'Pulpit']) {
-  await krok(`zakladka-${z}`, async () => {
-    await dotknij(z, { ktory: -1 });
-    foto(`zakladka-${z}`);
-    zapiszDrzewo(`drzewo-${z}`);
-  });
+  await czekajNa('Nowa faktura');
 }
-for (const s of ['faktury/nowa', 'koszty/dodaj', 'wiecej/kontrahenci/k-lipowa', 'przeplywy', 'ksiegowosc/kpir']) {
-  await krok(`link-${s}`, async () => {
-    await otworzLink(s);
-    foto(`link-${s.replaceAll('/', '-')}`);
-    zapiszDrzewo(`drzewo-link-${s.replaceAll('/', '-')}`);
+const zakladka = (nazwa) => dotknij(new RegExp(`^${nazwa}(,.*|\\n.*)?$`), { ktory: -1 });
+
+// ── Część 1: APK na telefon, dane przykładowe ──────────────────────────
+
+const EKRANY = [
+  ['pulpit', ''], ['finanse', 'finanse'], ['przeplywy', 'przeplywy'], ['analizy', 'analizy'],
+  ['faktury', 'faktury'], ['faktury-cykliczne', 'faktury?widok=cykliczne'], ['faktury-po-terminie', 'faktury?widok=po-terminie'],
+  ['szczegol-szkicu', 'faktury/f14'], ['rodzaj-faktury', 'faktury/nowa'], ['formularz-vat', 'faktury/nowa/vat?wprost=1'], ['cykliczna', 'faktury/cykliczna'],
+  ['email', 'faktury/email?id=f14'], ['koszty', 'koszty'], ['wydatek', 'koszty/k1'], ['dodaj-wydatek', 'koszty/dodaj'], ['z-ksef', 'koszty/ksef/ksef-k1'],
+  ['ksiegowosc', 'ksiegowosc'], ['kpir', 'ksiegowosc/kpir'], ['vat', 'ksiegowosc/vat'], ['przelew', 'ksiegowosc/przelew?id=pit'],
+  ['wiecej', 'wiecej'], ['kontrahenci', 'wiecej/kontrahenci'], ['kontrahent', 'wiecej/kontrahenci/k-lipowa'], ['firma', 'wiecej/ustawienia/firma'],
+  ['bezpieczenstwo', 'wiecej/ustawienia/bezpieczenstwo'],
+];
+
+/** Wszystkie ekrany w jednym wyglądzie (7a, punkty 2 do 4 i 15). */
+async function przeglad(wyglad, ekrany = EKRANY) {
+  for (const [nazwa, sciezka] of ekrany) {
+    await krok(wyglad === 'jasny' ? 4 : 15, `${wyglad}-${nazwa}`, async (uwaga) => {
+      await swiezo();
+      if (sciezka) await otworzLink(sciezka);
+      await spij(700);
+      foto(`${wyglad}-${nazwa}`);
+      const wezly = drzewo();
+      zapiszDrzewo(`${wyglad}-${nazwa}`, wezly);
+      wymagaj(wezly.some((w) => w.pakiet === PAKIET), 'aplikacja nie jest na wierzchu');
+      const nieme = bezNazwy(wezly);
+      if (nieme.length > 0) uwaga(`bez nazwy dla TalkBack: ${nieme.map((w) => `${w.klasa} ${w.x1},${w.y1}-${w.x2},${w.y2}`).join(' ')}`);
+    });
+  }
+}
+
+async function przyklad() {
+  adb('install', '-r', join(process.env.APK_DIR, 'faktway-telefon.apk'));
+  powloka('cmd uimode night no');
+  powloka('settings put system font_scale 1.0');
+
+  await krok(2, 'start-i-blokada', async () => {
+    powloka(`am start -n ${PAKIET}/.MainActivity`);
+    foto('start-splash');
+    await czekajNa(/^Odblokuj/);
+    foto('start-blokada');
+  });
+  await krok(8, 'wstecz-przy-blokadzie', async () => {
+    await uruchom();
+    await czekajNa(/^Odblokuj/);
+    await wstecz();
+    wymagaj(!naWierzchu(), 'wstecz przy blokadzie nie schował aplikacji');
+    await uruchom({ zimno: false });
+    await czekajNa(/^Odblokuj/);
+  });
+  await krok(3, 'zakladki', async () => {
+    await swiezo();
+    for (const z of ['Faktury', 'Koszty', 'Księgowość', 'Więcej', 'Pulpit']) {
+      await zakladka(z);
+      foto(`zakladka-${z}`);
+    }
+  });
+  await krok(3, 'zakladki-trzy-przyciski', async () => {
+    powloka('cmd overlay enable com.android.internal.systemui.navbar.threebutton');
+    await spij(2500);
+    await swiezo();
+    foto('nawigacja-trzy-przyciski');
+    powloka('cmd overlay enable com.android.internal.systemui.navbar.gestural');
+    await spij(2500);
+  });
+  await przeglad('jasny');
+
+  await krok(5, 'menu-filtrow', async () => {
+    await swiezo();
+    await zakladka('Faktury');
+    zapiszDrzewo('faktury-pasek');
+    await dotknij(/Filtry/);
+    foto('menu-filtry');
+    zapiszDrzewo('menu-filtry');
+    await dotknij(/Status KSeF/);
+    foto('menu-status');
+    await dotknij('Szkice');
+    foto('menu-po-wyborze');
+    await dotknij(/Filtry/);
+    await dotknij(/Status KSeF/);
+    foto('menu-ptaszek');
+  });
+  await krok(5, 'menu-szczegolu', async () => {
+    await swiezo();
+    await otworzLink('faktury/f14');
+    await dotknij(/Akcje faktury|Więcej akcji/);
+    foto('menu-szczegolu');
+    zapiszDrzewo('menu-szczegolu');
+  });
+  await krok(6, 'wyszukiwarka', async () => {
+    await swiezo();
+    await zakladka('Faktury');
+    await dotknij(/Search|Szukaj|Wyszukaj/);
+    foto('szukaj-puste');
+    await wpisz('Hotel');
+    await spij(600);
+    foto('szukaj-wynik');
+    wymagaj(znajdz(/Hotel Nad Zatok/).length > 0, 'brak wyniku wyszukiwania');
+    await wstecz();
+    await wstecz();
+    foto('szukaj-po-zamknieciu');
+  });
+  await krok(7, 'przyciski-z-napisem', async () => {
+    await swiezo();
+    await dotknij('Nowa faktura');
+    await czekajNa('Faktura zwykła');
+    await dotknij('Anuluj');
+    await czekajNa(/^Rodzaj listy faktur$|Wystawione/);
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    wymagaj(znajdz('Szkic').length > 0, 'brak przycisku „Szkic” w pasku');
+    for (const w of [...znajdz('Szkic'), ...znajdz('Anuluj')]) wymagaj(w.y2 - w.y1 >= 120, `cel dotyku ${w.opis || w.tekst} ma ${w.y2 - w.y1} px (48 dp to 126 px)`);
+  });
+  await krok(8, 'wstecz-w-stosie', async () => {
+    await swiezo();
+    await zakladka('Faktury');
+    await dotknij(/^Hotel Nad Zatoką/);
+    await czekajNa(/Razem brutto|Do zapłaty/);
+    await wstecz();
+    await czekajNa(/Wystawione/);
+    await otworzLink('koszty/dodaj');
+    await czekajNa('Wybierz z galerii');
+    await wstecz();
+    wymagaj(znajdz('Wybierz z galerii').length === 0, 'wstecz nie zamknął arkusza „Dodaj wydatek”');
+    foto('po-zamknieciu-arkusza');
+  });
+  await krok(8, 'wstecz-w-formularzu', async () => {
+    await swiezo();
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    await czekajNa('Szkic');
+    await wstecz();
+    wymagaj(znajdz('Szkic').length === 0, 'formularz bez zmian nie zamknął się od razu');
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    const pole = znajdz('Nazwa').find((w) => w.klasa === 'EditText') ?? (await czekajNa('Nazwa'));
+    await dotknij(pole);
+    await wpisz('Test');
+    foto('formularz-pisanie');
+    await wstecz(); // chowa klawiaturę
+    if (znajdz(/Odrzucić zmiany/).length === 0) await wstecz();
+    await czekajNa(/Odrzucić zmiany/);
+    foto('odrzucic-zmiany');
+    await dotknij(/Wróć do faktury/i);
+    wymagaj(znajdz('Szkic').length > 0, '„Wróć do faktury” zamknęło formularz');
+  });
+  await krok(8, 'wstecz-na-korzeniu', async (uwaga) => {
+    await swiezo();
+    await zakladka('Koszty');
+    await wstecz();
+    if (naWierzchu()) {
+      uwaga('z Kosztów wstecz wraca najpierw do Pulpitu');
+      foto('wstecz-z-kosztow');
+      await wstecz();
+    }
+    wymagaj(!naWierzchu(), 'wstecz na korzeniu nie wychodzi z aplikacji');
+  });
+  await krok(8, 'gest-przewidywanego-powrotu', async () => {
+    await swiezo();
+    await zakladka('Faktury');
+    await dotknij(/^Hotel Nad Zatoką/);
+    await czekajNa(/Razem brutto|Do zapłaty/);
+    powloka('input motionevent DOWN 2 1200');
+    for (const x of [60, 160, 280, 420]) powloka(`input motionevent MOVE ${x} 1200`);
+    await spij(500);
+    foto('gest-powrotu');
+    powloka('input motionevent UP 420 1200');
+    await spij(900);
+    await czekajNa(/Wystawione/);
+  });
+  await krok(9, 'fala', async () => {
+    await swiezo();
+    const fala = async (wzor, nazwa) => przytrzymaj(await czekajNa(wzor), () => foto(`fala-${nazwa}`));
+    await fala('Nowa faktura', 'przycisk-glowny');
+    await fala(/^Wykresy i raport miesiąca/, 'wiersz');
+    await zakladka('Faktury');
+    await fala(/^Cykliczne/, 'pigulka');
+    await fala(/^Wystawione/, 'pigulka-wybrana');
+    await fala(/^Hotel Nad Zatoką/, 'wiersz-faktury');
+    await otworzLink('faktury/f14');
+    await fala(/^Edytuj/, 'przycisk-drugorzedny');
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    await fala(/^Kontrahent:/, 'pole-wyboru');
+  });
+  await krok(10, 'pola-formularza', async (uwaga) => {
+    await swiezo();
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    await czekajNa('Szkic');
+    await dotknij(/^Kontrahent:/);
+    foto('menu-kontrahent');
+    zapiszDrzewo('menu-kontrahent');
+    await dotknij(/Pracownia Lipowa/);
+    foto('kontrahent-wybrany');
+    for (let i = 0; i < 12 && znajdz(/^Data wystawienia:/).length === 0; i++) await przewin(500);
+    await dotknij(/^Data wystawienia:/);
+    foto('kalendarz');
+    await wstecz();
+    for (let i = 0; i < 8 && znajdz(/Podzielona płatność/).length === 0; i++) await przewin(500);
+    await dotknij(znajdz(/Podzielona płatność/).find((w) => w.klasa === 'Switch') ?? /Podzielona płatność/);
+    foto('przelacznik');
+    for (let i = 0; i < 6 && !znajdz('Uwagi').some((w) => w.klasa === 'EditText'); i++) await przewin(500);
+    await dotknij(znajdz('Uwagi').find((w) => w.klasa === 'EditText'));
+    await spij(900);
+    foto('klawiatura-uwagi');
+    const [pole, gora] = [drzewo().find((w) => w.aktywny && w.klasa === 'EditText'), goraKlawiatury()];
+    uwaga(`pole ${pole?.y1}-${pole?.y2}, klawiatura od ${gora}`);
+    if (pole && gora) wymagaj(pole.y1 < gora - 60, 'klawiatura zasłania pole „Uwagi”');
+  });
+  await krok(11, 'gest-zaplacona', async () => {
+    await swiezo();
+    await zakladka('Faktury');
+    const wiersz = znajdz(/zł, (Po terminie|termin|Nieopłacon|Do zapłaty|Przyjęt|W terminie)/)[0] ?? znajdz(/, .*zł, /)[1];
+    wymagaj(wiersz, 'nie ma wiersza faktury do przesunięcia');
+    powloka(`input motionevent DOWN 900 ${wiersz.y}`);
+    for (const x of [780, 640, 480, 360]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
+    foto('przesuniecie-wiersza');
+    powloka(`input motionevent UP 360 ${wiersz.y}`);
+    await spij(500);
+    foto('po-przesunieciu');
+    await czekajNa('Cofnij', { ms: 4000 });
+  });
+  await krok(11, 'odswiezanie-i-przytrzymanie', async (uwaga) => {
+    await swiezo();
+    await zakladka('Faktury');
+    powloka('input motionevent DOWN 540 700');
+    for (const y of [850, 1000, 1200, 1400]) powloka(`input motionevent MOVE 540 ${y}`);
+    foto('pociagniecie');
+    powloka('input motionevent UP 540 1400');
+    await spij(1500);
+    const w = await czekajNa(/^Hotel Nad Zatoką/);
+    powloka(`input swipe ${w.x} ${w.y} ${w.x} ${w.y} 1200`);
+    await spij(900);
+    foto('po-przytrzymaniu');
+    uwaga(znajdz(/Razem brutto/).length > 0 ? 'przytrzymanie otwiera fakturę' : 'przytrzymanie nic nie otwiera');
+  });
+  await krok(12, 'wylogowanie-i-logowanie', async () => {
+    await swiezo();
+    await zakladka('Więcej');
+    for (let i = 0; i < 8 && znajdz('Wyloguj się').length === 0; i++) await przewin();
+    await dotknij('Wyloguj się');
+    foto('pytanie-o-wylogowanie');
+    if (znajdz('Zaloguj przez Google').length === 0) await dotknij(/^Wyloguj( się)?$/i, { ktory: -1 });
+    await czekajNa('Zaloguj przez Google');
+    foto('logowanie');
+    zapiszDrzewo('logowanie');
+    await dotknij(znajdz('Hasło').find((w) => w.klasa === 'EditText'));
+    await wpisz('krotkie');
+    foto('logowanie-klawiatura');
+    powloka('input keyevent KEYCODE_ENTER');
+    await spij(1500);
+    foto('logowanie-blad');
+    await dotknij(znajdz('Hasło').find((w) => w.klasa === 'EditText'));
+    await wpisz('dluzszehaslo');
+    powloka('input keyevent KEYCODE_ENTER');
+    await czekajNa('Zweryfikuj');
+    foto('kod');
+    await wpisz('000000');
+    await spij(1500);
+    foto('kod-zly');
+    await wpisz('123456');
+    await spij(2000);
+    foto('po-kodzie');
+    await dotknij('Nie teraz');
+    await czekajNa('Nowa faktura');
+  });
+  await krok(17, 'a-miniatura-w-ostatnich', async (uwaga) => {
+    await swiezo();
+    await zakladka('Faktury');
+    powloka('input keyevent KEYCODE_APP_SWITCH');
+    await spij(1500);
+    foto('ostatnie-aplikacje');
+    uwaga('zrzut do oceny: czy miniatura pokazuje kwoty');
+    powloka('input keyevent KEYCODE_HOME');
+  });
+  await krok(17, 'b-blokada-nad-arkuszem', async () => {
+    await swiezo();
+    await otworzLink('koszty/dodaj');
+    await czekajNa('Wybierz z galerii');
+    foto('arkusz-przed-tlem');
+    powloka('input keyevent KEYCODE_HOME');
+    przesunZegar(5);
+    await uruchom({ zimno: false });
+    await spij(1000);
+    foto('arkusz-po-powrocie');
+    zapiszDrzewo('arkusz-po-powrocie');
+    wymagaj(znajdz(/^Odblokuj/).length > 0, 'po 5 minutach w tle nie ma blokady');
+    wymagaj(znajdz('Wybierz z galerii').length === 0, 'arkusz jest dostępny nad blokadą');
+  });
+  await krok(13, 'galeria', async () => {
+    await swiezo();
+    await otworzLink('koszty/dodaj');
+    await dotknij('Wybierz z galerii');
+    await spij(2500);
+    foto('wybor-zdjecia');
+    zapiszDrzewo('wybor-zdjecia');
+    wymagaj(!naWierzchu() || znajdz(/Photos|Zdjęcia|Recent/).length > 0, 'nie otworzył się systemowy wybór zdjęć');
     await wstecz();
   });
+  await krok(14, 'udostepnianie', async () => {
+    await swiezo();
+    await otworzLink('ksiegowosc/przelew?id=pit');
+    await dotknij(/^Udostępnij/);
+    await spij(1500);
+    foto('udostepnij-przelew');
+    await wstecz();
+  });
+
 }
-writeFileSync(join(KATALOG, 'logcat.txt'), adb('logcat', '-d', '-v', 'time', '*:W'));
-writeFileSync(join(KATALOG, 'wynik.json'), JSON.stringify(wyniki, null, 2));
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, wyniki.map((w) => `- ${w.nazwa}: ${w.wynik}${w.blad ? ` (${w.blad})` : ''}`).join('\n'));
-process.exitCode = wyniki.some((w) => w.wynik !== 'przeszło') ? 1 : 0;
+
+/** Te same ekrany w ciemnym motywie i przy największym tekście (7a, punkty 2 i 15). */
+async function wyglad() {
+  adb('install', '-r', join(process.env.APK_DIR, 'faktway-telefon.apk'));
+  powloka('cmd uimode night yes');
+  await spij(1000);
+  await krok(2, 'ciemny-start', async () => {
+    powloka(`am force-stop ${PAKIET}`);
+    powloka(`am start -n ${PAKIET}/.MainActivity`);
+    foto('ciemny-splash');
+    await czekajNa(/^Odblokuj/);
+    foto('ciemny-blokada');
+  });
+  await przeglad('ciemny');
+  powloka('cmd uimode night no');
+  powloka('settings put system font_scale 2.0');
+  await spij(1500);
+  await przeglad('duzy-tekst');
+  powloka('settings put system font_scale 1.0');
+  await spij(1500);
+}
+
+/** Zegar emulatora do przodu o tyle minut (obraz google_apis pozwala na root). */
+function przesunZegar(minuty) {
+  adb('root');
+  execFileSync('sleep', ['2']);
+  adb('wait-for-device');
+  powloka('settings put global auto_time 0');
+  powloka(`date @$(( $(date +%s) + ${minuty * 60} ))`);
+  adb('reverse', 'tcp:3100', 'tcp:3100');
+  adb('reverse', 'tcp:54321', 'tcp:54321');
+}
+
+// ── Część 2: APK dla emulatora, lokalny serwer testowy ─────────────────
+
+async function zalogujSerwer({ email, haslo }) {
+  const poleEmail = await czekajNa('E-mail');
+  await dotknij(znajdz('E-mail').find((w) => w.klasa === 'EditText') ?? poleEmail);
+  powloka('input keycombination 113 29');
+  await wpisz(email);
+  await dotknij(znajdz('Hasło').find((w) => w.klasa === 'EditText'));
+  await wpisz(haslo);
+  powloka('input keyevent KEYCODE_ENTER');
+}
+
+async function serwer() {
+  const konta = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP ?? '/tmp', 'android-konto.json'), 'utf8'));
+  try {
+    adb('uninstall', PAKIET);
+  } catch { /* pierwsza instalacja */ }
+  adb('install', join(process.env.APK_DIR, 'faktway-emulator.apk'));
+  powloka(`date @${Math.floor(Date.now() / 1000)}`);
+
+  await krok(12, 'serwer-zle-haslo', async () => {
+    await uruchom();
+    await zalogujSerwer({ ...konta.zwykle, haslo: 'zlehaslo123' });
+    await czekajNa(/Nieprawidłowy e-mail lub hasło/);
+    foto('serwer-zle-haslo');
+  });
+  await krok(12, 'serwer-logowanie', async () => {
+    await uruchom();
+    await zalogujSerwer(konta.zwykle);
+    await spij(3000);
+    foto('serwer-po-logowaniu');
+    if (znajdz('Nie teraz').length > 0) await dotknij('Nie teraz');
+    await czekajNa('Nowa faktura', { ms: 25_000 });
+    foto('serwer-pulpit');
+    zapiszDrzewo('serwer-pulpit');
+  });
+  for (const z of ['Faktury', 'Koszty', 'Księgowość', 'Więcej']) {
+    await krok(3, `serwer-zakladka-${z}`, async () => {
+      await uruchom();
+      await zakladka(z);
+      await spij(2500);
+      foto(`serwer-${z}`);
+      zapiszDrzewo(`serwer-${z}`);
+      wymagaj(znajdz(/Coś poszło nie tak|Nie udało się/).length === 0, 'ekran pokazuje błąd');
+    });
+  }
+  await krok(10, 'serwer-formularz-faktury', async () => {
+    await uruchom();
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    await spij(2500);
+    foto('serwer-formularz');
+    zapiszDrzewo('serwer-formularz');
+  });
+  await krok(13, 'serwer-aparat', async () => {
+    await uruchom();
+    await otworzLink('koszty/dodaj');
+    await dotknij('Zrób zdjęcie');
+    await spij(1500);
+    foto('pytanie-o-aparat');
+    zapiszDrzewo('pytanie-o-aparat');
+    await dotknij(/Don.t allow|Nie zezwalaj/);
+    await czekajNa(/nie ma dostępu do aparatu/);
+    foto('aparat-odmowa');
+    await dotknij('Zrób zdjęcie jeszcze raz');
+    await dotknij('Zrób zdjęcie');
+    await dotknij(/While using the app|Podczas używania/);
+    await spij(4000);
+    foto('aparat');
+    zapiszDrzewo('aparat');
+  });
+  await krok(12, 'serwer-wylogowanie', async () => {
+    await uruchom();
+    await zakladka('Więcej');
+    for (let i = 0; i < 8 && znajdz('Wyloguj się').length === 0; i++) await przewin();
+    await dotknij('Wyloguj się');
+    if (znajdz('Zaloguj przez Google').length === 0) await dotknij(/^Wyloguj( się)?$/i, { ktory: -1 });
+    await czekajNa('Zaloguj przez Google');
+  });
+  await krok(12, 'serwer-kod-2fa', async () => {
+    await uruchom();
+    await zalogujSerwer(konta.z2fa);
+    await czekajNa('Zweryfikuj', { ms: 25_000 });
+    foto('serwer-kod');
+    await wpisz(kodTotp(konta.z2fa.sekret));
+    await spij(3000);
+    if (znajdz('Nie teraz').length > 0) await dotknij('Nie teraz');
+    await czekajNa('Nowa faktura', { ms: 25_000 });
+    foto('serwer-po-kodzie');
+  });
+}
+
+const CZESCI = { przyklad, wyglad, serwer };
+if (!Object.hasOwn(CZESCI, CZESC ?? '')) {
+  console.error(`Użycie: android-obchod.mjs ${Object.keys(CZESCI).join('|')}`);
+  process.exit(2);
+}
+try {
+  adb('logcat', '-c');
+  await CZESCI[CZESC]();
+} finally {
+  writeFileSync(join(KATALOG, 'logcat.txt'), adb('logcat', '-d', '-v', 'time', '*:W'));
+  writeFileSync(join(KATALOG, 'wynik.json'), JSON.stringify(wyniki, null, 2));
+  const zle = wyniki.filter((w) => w.wynik !== 'przeszło');
+  const tekst = [
+    `Obchód na emulatorze: ${wyniki.length - zle.length} z ${wyniki.length} kroków przeszło.`,
+    ...zle.map((w) => `- 7a.${w.punkt} ${w.nazwa}: ${w.blad} (${w.zdjecie ?? 'bez zrzutu'})`),
+  ].join('\n');
+  console.log(tekst);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${tekst}\n`);
+  if (zle.length > 0) process.exitCode = 1;
+}

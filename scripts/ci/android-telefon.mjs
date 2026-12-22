@@ -120,3 +120,23 @@ export async function otworzLink(sciezka) {
   powloka(`am start -W -a android.intent.action.VIEW -d 'faktway://${sciezka}' ${PAKIET}`);
   await spij(1500);
 }
+
+/** Przytrzymanie palca: zdjęcie w trakcie (fala, przeciąganie), potem anulowanie bez dotknięcia. */
+export async function przytrzymaj(wezel, wTrakcie, { ms = 220 } = {}) {
+  powloka(`input motionevent DOWN ${wezel.x} ${wezel.y}`);
+  await spij(ms);
+  try {
+    await wTrakcie();
+  } finally {
+    powloka(`input motionevent CANCEL ${wezel.x} ${wezel.y}`);
+    await spij(400);
+  }
+}
+
+/** Górna krawędź klawiatury w pikselach albo null, gdy jej nie widać. */
+export function goraKlawiatury() {
+  const opis = powloka('dumpsys window InputMethod');
+  if (!/isVisible=true|mHasSurface=true/.test(opis) || !/mInputShown=true/.test(powloka('dumpsys input_method'))) return null;
+  const obszar = /touchable region=SkRegion\(\((\d+),(\d+),(\d+),(\d+)\)/.exec(opis) ?? /mGivenContentInsets=\[\d+,(\d+)\]/.exec(opis);
+  return obszar ? Number(obszar.length > 3 ? obszar[2] : obszar[1]) : null;
+}

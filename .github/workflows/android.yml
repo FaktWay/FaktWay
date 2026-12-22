@@ -77,10 +77,16 @@ jobs:
           if-no-files-found: error
 
   obchod:
-    name: Obchód na emulatorze
+    name: Obchód na emulatorze (${{ matrix.czesc }})
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # przyklad i wyglad: APK na telefon z danymi przykładowymi; serwer: APK
+        # dla emulatora na lokalnym serwerze testowym.
+        czesc: [przyklad, wyglad, serwer]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,13 +111,14 @@ jobs:
       - name: Emulator Androida
         run: bash scripts/ci/android-emulator.sh 35
       - name: Lokalny serwer testowy
+        if: matrix.czesc == 'serwer'
         run: bash scripts/ci/android-serwer.sh
         env:
           CI: '1'
           NEXT_TELEMETRY_DISABLED: '1'
           NODE_OPTIONS: '--max-old-space-size=6144'
       - name: Obchód aplikacji
-        run: node scripts/ci/android-obchod.mjs
+        run: node scripts/ci/android-obchod.mjs ${{ matrix.czesc }}
         env:
           APK_DIR: apk
           OBCHOD_DIR: obchod
@@ -119,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: obchod-android
+          name: obchod-android-${{ matrix.czesc }}
           path: obchod/
           retention-days: 14
           if-no-files-found: warn
