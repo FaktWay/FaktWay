@@ -22,20 +22,26 @@ function uruchom({ kody = [0], brak = '' }: { kody?: number[]; brak?: string } =
   const program = join(przegladarki, 'chromium_headless_shell-1/chrome-linux/chrome-headless-shell');
   writeFileSync(program, '');
   chmodSync(program, 0o755);
-  const atrapa = (nazwa: string, tresc: string) => {
-    writeFileSync(join(katalog, nazwa), `#!/bin/bash\n${tresc}\n`);
-    chmodSync(join(katalog, nazwa), 0o755);
-  };
-  atrapa('timeout', `echo "timeout $*" >>"${dziennik}"\nwhile [ "\${1#-}" != "$1" ]; do shift 2; done\nshift\nexec "$@"`);
-  atrapa('sleep', 'exit 0');
-  atrapa('ldd', brak ? `echo "  ${brak} => not found"` : 'echo "  libnss3.so => /usr/lib/libnss3.so"');
-  atrapa(
-    'pnpm',
-    `echo "pnpm $*" >>"${dziennik}"\ncase " $* " in *" install-deps "*) exit 0 ;; esac\nn=$(cat "${katalog}/n" 2>/dev/null || echo 0)\necho $((n + 1)) >"${katalog}/n"\nkody=(${kody.join(' ')})\nexit "\${kody[$n]:-1}"`,
+  // Atrapy jako funkcje powłoki (BASH_ENV), nie nowe programy: macOS sprawdza każdy nowy
+  // plik wykonywalny i pod obciążeniem test nie mieścił się w limicie czasu.
+  const atrapy = join(katalog, 'atrapy.sh');
+  writeFileSync(
+    atrapy,
+    `timeout() { echo "timeout $*" >>"${dziennik}"; shift 3; "$@"; }
+sleep() { :; }
+ldd() { echo "  ${brak ? `${brak} => not found` : 'libnss3.so => /usr/lib/libnss3.so'}"; }
+pnpm() {
+  echo "pnpm $*" >>"${dziennik}"
+  case " $* " in *" install-deps "*) return 0 ;; esac
+  local kody=(${kody.join(' ')}) n
+  n=$(grep -c '^pnpm' "${dziennik}")
+  return "\${kody[$((n - 1))]:-1}"
+}
+`,
   );
   const wynik = spawnSync('/bin/bash', [SKRYPT], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${katalog}:/usr/bin:/bin`, PLAYWRIGHT_BROWSERS_PATH: przegladarki },
+    env: { ...process.env, BASH_ENV: atrapy, PLAYWRIGHT_BROWSERS_PATH: przegladarki },
   });
   const wywolania = existsSync(dziennik) ? readFileSync(dziennik, 'utf8').trim().split('\n') : [];
   return { kod: wynik.status, wyjscie: `${wynik.stdout}${wynik.stderr}`, pnpm: wywolania.filter((w) => w.startsWith('pnpm')), limity: wywolania.filter((w) => w.startsWith('timeout')) };
