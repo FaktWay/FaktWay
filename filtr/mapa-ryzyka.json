@@ -1149,7 +1149,8 @@
       "sciezki": [
         "supabase/migrations/{00174,00179,00181,00182,00185,00195}_*.sql",
         "supabase/migrations/00210_invoice_share_view_line_codes.sql",
-        "supabase/migrations/00211_invoice_share_view_gross_price.sql"
+        "supabase/migrations/00211_invoice_share_view_gross_price.sql",
+        "supabase/migrations/00243_biura.sql"
       ]
     },
     {
