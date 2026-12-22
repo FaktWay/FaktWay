@@ -38,9 +38,14 @@ Pomocnik, harmonogram, brak zapisu rozmowy i awaria hooka to odmowa.
   katalogu repo. Zmiana hooka albo umiejętności działa w niej dopiero po
   `git pull` w głównym katalogu.
 - Przekroczony czas hooka blokuje od Claude Code 2.1.295 (`onFailure`).
-- Hook działa tylko w sesji, której katalogiem jest to repo. Sesja z innego
-  katalogu, która doda to repo przez `--add-dir`, wczyta umiejętności bez hooka.
-- Ponowne wywołanie tego samego polecenia w tej samej sesji przechodzi.
+- Hook działa tylko w sesji, której katalogiem jest to repo. Dlatego umiejętność
+  sama sprawdza to przy wczytaniu (`--wczytanie`) i w sesji z innego katalogu,
+  która dodała to repo przez `--add-dir`, się nie wczyta. Dotyczy to też człowieka.
+- Jedna sesja uruchamia umiejętność raz. Drugie wywołanie to odmowa
+  „już uruchomiona w tej sesji”; praca idzie dalej według pierwszego.
+- `CronCreate` i `ScheduleWakeup` odmawiają, gdy w treści jest nazwa takiej
+  umiejętności, także w środku zdania.
+- Hook widzi treść pierwszej wiadomości, a nie to, kto otworzył sesję.
 
 ## Ścieżki maszynerii i wiedzy w sesji (etap 0, D3)
 

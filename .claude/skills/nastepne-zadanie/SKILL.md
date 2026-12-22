@@ -1,9 +1,12 @@
 ---
 name: nastepne-zadanie
 description: Sesja budowniczego bierze następne zadanie z planu (docs/budowa/zadania.json) i robi je na gałęzi budowa/<id>-<temat>, z czerwonym testem, plikiem postępu i PR.
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../../scripts/filtr/umiejetnosci-na-polecenie.mjs" --wczytanie "${CLAUDE_PROJECT_DIR}")
 ---
 
-Uruchamia ją człowiek albo sesja otwarta poleceniem `/nastepne-zadanie` w pierwszej wiadomości. Pilnuje tego hook `scripts/filtr/przed-umiejetnoscia.sh`. Gdy odmówi, nie odtwarzasz tych kroków z pliku ani z pamięci: stop i raport.
+!`node "${CLAUDE_SKILL_DIR}/../../../scripts/filtr/umiejetnosci-na-polecenie.mjs" --wczytanie "${CLAUDE_PROJECT_DIR}"`
+
+Uruchamia ją człowiek albo sesja otwarta poleceniem `/nastepne-zadanie` w pierwszej wiadomości. Pilnuje tego hook `scripts/filtr/przed-umiejetnoscia.sh`. Gdy odmówi startu, nie odtwarzasz tych kroków z pliku ani z pamięci: stop i raport.
 
 Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protokół naprawy błędu”). Robisz jedno zadanie, potem raport i stop.
 

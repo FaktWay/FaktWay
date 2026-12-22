@@ -11,10 +11,15 @@
 // poleceniem to odmowa (uruchomiłyby umiejętność bez narzędzia Skill), a sesja
 // otwarta przez zadanie zaplanowane w aplikacji nie liczy się jako otwarta poleceniem.
 //
+// `--wczytanie <katalog sesji>`: tak woła ten plik sama umiejętność przy wczytaniu.
+// Kod 1, gdy katalog sesji nie ma tego hooka (np. repo dodane przez `--add-dir`),
+// przerywa wczytanie, zanim model zobaczy treść.
+//
 // Wejście: JSON hooka na stdin. Wyjście: 0 zgoda, 2 i powód na stderr odmowa,
 // 1 błąd (przed-umiejetnoscia.sh zamienia go na odmowę).
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
 
@@ -49,8 +54,7 @@ function pierwszaWiadomosc(sciezka) {
     const wpis = JSON.parse(wiersz);
     // isMeta: wpis techniczny aplikacji; isSidechain: rozmowa pomocnika.
     if (wpis?.type !== 'user' || wpis.isMeta || wpis.isSidechain) continue;
-    if (wpis.isCompactSummary) return null;
-    if (wpis.origin?.kind === 'task-notification') return '';
+    if (wpis.isCompactSummary || wpis.origin?.kind === 'task-notification') return '';
     const tresc = wpis.message?.content;
     if (typeof tresc === 'string') return tresc;
     return Array.isArray(tresc) ? tresc.map((b) => (b?.type === 'text' ? b.text : '')).join('\n') : null;
@@ -58,11 +62,35 @@ function pierwszaWiadomosc(sciezka) {
   return null;
 }
 
+/** Czy narzędzie Skill wczytało już tę umiejętność w tej rozmowie (udane wywołanie). */
+function wczytanaNarzedziem(sciezka, nazwa) {
+  const wywolania = new Set();
+  for (const wiersz of wiersze(sciezka)) {
+    if (!wiersz.includes('"Skill"') && !wiersz.includes('"tool_result"')) continue;
+    let bloki;
+    try {
+      const wpis = JSON.parse(wiersz);
+      bloki = wpis.isSidechain ? null : wpis.message?.content;
+    } catch {}
+    for (const b of Array.isArray(bloki) ? bloki : []) {
+      if (b?.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' && nazwaUmiejetnosci(b.input.skill) === nazwa) wywolania.add(b.id);
+      if (b?.type === 'tool_result' && !b.is_error && wywolania.has(b.tool_use_id)) return true;
+    }
+  }
+  return false;
+}
+
 const TLO = 'Background (from the session that started this one):';
 
-/** Wiersze wiadomości bez tego, co dokleja aplikacja, i bez wklejonego cudzego tekstu. */
+/**
+ * Wiersze wiadomości bez tego, co dokleja aplikacja, i bez wklejonego cudzego tekstu.
+ * Zamknięcie bloku ma te same atrybuty co otwarcie (aplikacja daje wklejce losowe id),
+ * a znacznik bez pary znaczy, że granic bloków nie da się ustalić: wtedy nic się nie liczy.
+ * Tak samo w sesji, którą otworzyło zadanie zaplanowane w aplikacji (`<scheduled-task>`).
+ */
 function wierszeCzlowieka(tresc) {
-  const bezBlokow = tresc.replace(/<(system-reminder|pasted_content|scheduled-task)\b[\s\S]*?(?:<\/\1\b[^>]*>|$)/g, '');
+  const bezBlokow = tresc.replace(/<(system-reminder|pasted_content)\b([^>]*)>[\s\S]*?<\/\1\2>/g, '');
+  if (/<\/?(?:system-reminder|pasted_content|scheduled-task)\b/.test(bezBlokow)) return [];
   const wszystkie = bezBlokow.split(/\r?\n/);
   const tlo = wszystkie.findIndex((w) => w.includes(TLO));
   if (tlo === -1) return wszystkie;
@@ -71,19 +99,16 @@ function wierszeCzlowieka(tresc) {
   return [...wszystkie.slice(0, tlo), ...(zadanie > tlo ? wszystkie.slice(zadanie + 1) : [])];
 }
 
-/** `/nazwa` na początku wiersza albo ślad polecenia, które Claude Code rozwinął sam. */
-function maPolecenie(tresc, nazwa) {
-  return wierszeCzlowieka(tresc).some((w) => w.split(/\s/, 1)[0] === `/${nazwa}` || w.startsWith(`<command-name>/${nazwa}</command-name>`));
-}
+const maPolecenie = (tresc, nazwa) => wierszeCzlowieka(tresc).some((w) => w.split(/\s/, 1)[0] === `/${nazwa}`);
 
-/** Claude Code dopisuje zapis z opóźnieniem, więc brak wiadomości sprawdzamy jeszcze przez sekundę. */
+/** Claude Code dopisuje zapis z opóźnieniem, więc brak wiadomości sprawdzamy jeszcze przez dwie sekundy. */
 function odczytaj(sciezka) {
   for (let proba = 0; ; proba++) {
     try {
       const tresc = pierwszaWiadomosc(sciezka);
       if (tresc !== null) return tresc;
     } catch {}
-    if (proba === 4 || typeof sciezka !== 'string' || !existsSync(sciezka)) return null;
+    if (proba === 8 || typeof sciezka !== 'string' || !existsSync(sciezka)) return null;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
   }
 }
@@ -93,8 +118,9 @@ function powodOdmowy(wejscie) {
   const dane = wejscie?.tool_input ?? {};
   if (typeof wejscie?.tool_name !== 'string') throw new Error('wejście bez tool_name');
   if (wejscie.tool_name !== 'Skill') {
-    const slowa = typeof dane.prompt === 'string' ? dane.prompt.trim().toLowerCase().split(/\s+/) : [];
-    const zaplanowana = slowa[0]?.startsWith('/') && NA_POLECENIE.find((n) => slowa.some((s) => s.startsWith('/') && nazwaUmiejetnosci(s) === n));
+    // Każde słowo, także bez ukośnika: zaplanowana tura może poprosić o umiejętność zwykłym zdaniem.
+    const slowa = typeof dane.prompt === 'string' ? dane.prompt.split(/\s+/).map((s) => nazwaUmiejetnosci(s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))) : [];
+    const zaplanowana = NA_POLECENIE.find((n) => slowa.includes(n));
     return zaplanowana ? `/${zaplanowana} nie może być zaplanowane: uruchamia je człowiek albo sesja otwarta tym poleceniem.` : null;
   }
   if (typeof dane.skill !== 'string') throw new Error('wywołanie Skill bez nazwy umiejętności');
@@ -103,11 +129,30 @@ function powodOdmowy(wejscie) {
   if (wejscie.agent_id) return `/${nazwa} uruchamia tylko główna rozmowa sesji, a to wywołanie jest z pomocnika.`;
   const tresc = odczytaj(wejscie.transcript_path);
   if (tresc === null) return `nie da się odczytać pierwszej wiadomości z zapisu rozmowy, więc nie wiadomo, czy sesję otwarto poleceniem /${nazwa}.`;
+  const rozwiniete = tresc.startsWith('<command-') && tresc.includes(`<command-name>/${nazwa}</command-name>`);
+  if (rozwiniete || (maPolecenie(tresc, nazwa) && wczytanaNarzedziem(wejscie.transcript_path, nazwa))) {
+    return `/${nazwa} jest już uruchomiona w tej sesji. Pracuj dalej według niej i nie zaczynaj drugiego zadania.`;
+  }
   if (maPolecenie(tresc, nazwa)) return null;
   return `pierwsza wiadomość tej sesji nie ma polecenia /${nazwa} na początku osobnego wiersza, a model nie uruchamia tej umiejętności z własnej inicjatywy.`;
 }
 
+/** Czy katalog sesji ma wpięty hook przed narzędziem Skill (wołane z treści umiejętności przy wczytaniu). */
+function hookWpiety(projekt) {
+  try {
+    const grupy = JSON.parse(readFileSync(join(projekt, '.claude/settings.json'), 'utf8')).hooks.PreToolUse;
+    return grupy.some((g) => g.matcher.split('|').includes('Skill') && g.hooks.some((h) => h.command.includes('scripts/filtr/przed-umiejetnoscia.sh')));
+  } catch {
+    return false;
+  }
+}
+
 function glowna() {
+  if (process.argv[2] === '--wczytanie') {
+    if (process.argv[3] && hookWpiety(process.argv[3])) return 0;
+    process.stderr.write('[FILTR] Umiejętność zablokowana: katalog tej sesji nie ma hooka, który pilnuje, kto ją uruchamia. Otwórz sesję w katalogu głównym repo FaktWay (docs/runbooks/filtr.md).\n');
+    return 1;
+  }
   let powod;
   try {
     powod = powodOdmowy(JSON.parse(readFileSync(0, 'utf8')));
@@ -117,7 +162,7 @@ function glowna() {
   }
   if (powod === null) return 0;
   process.stderr.write(
-    `[FILTR] Umiejętność zablokowana: ${powod} Nie odtwarzaj jej z pliku ani z pamięci. Wyjście: człowiek wpisuje polecenie na początku wiadomości albo otwiera nową sesję z poleceniem w osobnym wierszu pierwszej wiadomości (docs/runbooks/filtr.md).\n`,
+    `[FILTR] Umiejętność zablokowana: ${powod} Nie odtwarzaj jej z pliku ani z pamięci. Nowy start: człowiek wpisuje polecenie na początku wiadomości albo otwiera nową sesję z poleceniem w osobnym wierszu pierwszej wiadomości (docs/runbooks/filtr.md).\n`,
   );
   return 2;
 }
