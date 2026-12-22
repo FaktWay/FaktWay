@@ -21,7 +21,7 @@ sekrety i wydania. Wszystko inne robią agenci według tego pliku.
 ## Start sesji
 
 1. `git status`; w worktree świeże zależności daje `bash scripts/dev/przygotuj-worktree.sh` (w Claude Code robi to hook SessionStart). Dopóki trwa etap 0, sesja zaczyna od [`docs/budowa/etap-0.md`](docs/budowa/etap-0.md) i jego zasad.
-2. `bash scripts/start-sesji.sh`: kod inny niż 0 to stop. Plik `STOP` na `origin/main` znaczy czerwone środowisko prób; pracuje wtedy tylko sesja naprawy (`--naprawa` albo gałąź `naprawa/*`), a jej PR usuwa `STOP` ([`stop-srodowiska-prob.md`](docs/runbooks/stop-srodowiska-prob.md)). Zwykłej sesji skrypt wypisuje też następne zadanie z planu [`zadania.json`](docs/budowa/zadania.json) ([`README`](docs/budowa/README.md)); bierze je `/nastepne-zadanie`, uruchamiane na polecenie człowieka albo sesji prowadzącej, której zlecił to właściciel.
+2. `bash scripts/start-sesji.sh`: kod inny niż 0 to stop. Plik `STOP` na `origin/main` znaczy czerwone środowisko prób; pracuje wtedy tylko sesja naprawy (`--naprawa` albo gałąź `naprawa/*`), a jej PR usuwa `STOP` ([`stop-srodowiska-prob.md`](docs/runbooks/stop-srodowiska-prob.md)). Zwykłej sesji skrypt wypisuje też następne zadanie z planu [`zadania.json`](docs/budowa/zadania.json) ([`README`](docs/budowa/README.md)); bierze je `/nastepne-zadanie`, które uruchamia człowiek albo sesja otwarta tym poleceniem (pilnuje hook `scripts/filtr/przed-umiejetnoscia.sh`).
 3. Gałęzie: `ustawienia/*` (maszyneria i zasady), `wzorce/*` (wiedza prawna, usunięcie testu), `naprawa/*` (przy `STOP`),
    `claude/<kod-ustalenia>-<temat>` (naprawa błędu), `budowa/<id>-<temat>` (zadanie z planu), `planista/*` (jedyna, która zmienia plan zadań; sprawdza to kontrola „Zadania: tylko planista”).
 
@@ -144,8 +144,8 @@ faktura, JPK, KSeF, przechowywanie danych), **R2** wprowadza w błąd (szacunki,
   i `zgoda:wyjatek-filtra` (wyjątek; od etapu 0 bez wyjątków, PR czeka). Zmianę ścieżki z `.github/CODEOWNERS`
   (obszar wrażliwy) ocenia Agent guard etykietą `zgoda:obszar-wrazliwy` albo, gdy w etapie 0 (B2) zastąpi ją
   Recenzja AI 2, werdykt tej recenzji; co obowiązuje, mówi `scripts/ci/agent-guard.mjs` na `main`.
-- **Etykiety `zgoda:*` nadaje tylko właściciel** albo sesja prowadząca, której to wprost zlecił (nie dla własnej zmiany), po ostatnim pushu i po drugim czytelniku bez otwartych uwag.
-  Inny agent ich nie nadaje: ani przez `gh`, ani przez `scal-pr.sh`. W opisie PR i w raporcie wypisuje, których
+- **Etykiety `zgoda:*` nadaje tylko właściciel**, po ostatnim pushu i po drugim czytelniku bez otwartych uwag.
+  Agent ich nie nadaje: ani przez `gh`, ani przez `scal-pr.sh`. W opisie PR i w raporcie wypisuje, których
   etykiet PR potrzebuje (raport dnia o 7:00 sam zgłasza PR czekające na zgody, [`raport-dnia.md`](docs/runbooks/raport-dnia.md)).
   Definicji etykiet nie zmieniasz. Gdy filtr blokuje: [`filtr.md`](docs/runbooks/filtr.md).
 - Hook `scripts/filtr/przed-edycja.sh` (`.claude/settings.json`): sesja na gałęzi innej niż `ustawienia/*` nie zmienia ścieżek

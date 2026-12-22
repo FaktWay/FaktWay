@@ -5,13 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 import { powodZmian } from '@/scripts/ci/automat-scalania.mjs';
 import { decyduj } from '@/scripts/ci/scalanie-etykieta.mjs';
+import { NA_POLECENIE as PILNOWANE_HOOKIEM } from '@/scripts/filtr/umiejetnosci-na-polecenie.mjs';
 
 /**
  * Umiejętności uruchamiane tylko ręcznie (etap 0, D2 w `docs/budowa/etap-0.md`).
  * Model nie może ich wywołać sam: frontmatter `disable-model-invocation: true`.
  * `wydaj` dochodzi z osobnym PR (C2); gdy jest w repo, też musi być ręczna.
- * `nastepne-zadanie` i `wzorce` startują też na polecenie sesji prowadzącej, więc
- * znacznika nie mają, a ich treść zabrania uruchamiania z własnej inicjatywy.
+ * `nastepne-zadanie` i `wzorce` startują też w sesji otwartej tym poleceniem przez
+ * inną sesję, więc zamiast znacznika pilnuje ich hook `przed-umiejetnoscia.sh`
+ * (zachowanie: `tests/filtr/hook-umiejetnosci.test.ts`).
  */
 
 const KATALOG = resolve(__dirname, '../../.claude/skills');
@@ -39,11 +41,12 @@ describe('umiejętności tylko ręczne', () => {
     expect(fm).toMatch(/^disable-model-invocation: true$/m);
   });
 
-  it.each(NA_POLECENIE)('%s startuje na polecenie z pierwszej wiadomości, nigdy z własnej inicjatywy', (nazwa) => {
+  it.each(NA_POLECENIE)('%s zamiast znacznika ma hook i mówi, co zrobić po odmowie', (nazwa) => {
     expect(frontmatter(nazwa)).toMatch(new RegExp(`^name: ${nazwa}$`, 'm'));
     expect(frontmatter(nazwa)).not.toContain('disable-model-invocation');
-    expect(tresc(nazwa)).toMatch(/\n---\n\nUruchamiasz ją tylko na wyraźne polecenie z pierwszej wiadomości sesji/);
-    expect(tresc(nazwa)).toContain('Nigdy sam z siebie w trakcie innej pracy.');
+    expect(PILNOWANE_HOOKIEM).toContain(nazwa);
+    expect(tresc(nazwa)).toContain('scripts/filtr/przed-umiejetnoscia.sh');
+    expect(tresc(nazwa)).toContain('nie odtwarzasz tych kroków z pliku ani z pamięci');
   });
 
   it.each(['nastepne-zadanie', 'naprawa', 'wzorce'])('%s zaczyna od bash scripts/start-sesji.sh', (nazwa) => {

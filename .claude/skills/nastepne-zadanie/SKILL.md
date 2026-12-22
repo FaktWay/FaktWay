@@ -3,7 +3,7 @@ name: nastepne-zadanie
 description: Sesja budowniczego bierze następne zadanie z planu (docs/budowa/zadania.json) i robi je na gałęzi budowa/<id>-<temat>, z czerwonym testem, plikiem postępu i PR.
 ---
 
-Uruchamiasz ją tylko na wyraźne polecenie z pierwszej wiadomości sesji: od człowieka albo od sesji prowadzącej, której zlecił to właściciel. Nigdy sam z siebie w trakcie innej pracy.
+Uruchamia ją człowiek albo sesja otwarta poleceniem `/nastepne-zadanie` w pierwszej wiadomości. Pilnuje tego hook `scripts/filtr/przed-umiejetnoscia.sh`. Gdy odmówi, nie odtwarzasz tych kroków z pliku ani z pamięci: stop i raport.
 
 Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protokół naprawy błędu”). Robisz jedno zadanie, potem raport i stop.
 

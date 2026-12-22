@@ -3,7 +3,7 @@ name: wzorce
 description: Strażnik wzorców przenosi zatwierdzoną regułę księgowej AI z FaktWay/ksiegowa do wiedzy prawnej w ksef-saas (gałąź wzorce/*, czerwony test, wpis w manifeście, PR).
 ---
 
-Uruchamiasz ją tylko na wyraźne polecenie z pierwszej wiadomości sesji: od człowieka albo od sesji prowadzącej, której zlecił to właściciel. Nigdy sam z siebie w trakcie innej pracy.
+Uruchamia ją człowiek albo sesja otwarta poleceniem `/wzorce` w pierwszej wiadomości. Pilnuje tego hook `scripts/filtr/przed-umiejetnoscia.sh`. Gdy odmówi, nie odtwarzasz tych kroków z pliku ani z pamięci: stop i raport.
 
 Rola i zasady: `docs/budowa/etap-0.md` (B2), kontrola „Wpis księgowej AI” i format manifestu: `docs/runbooks/wpis-ksiegowej.md`, filtr: `docs/runbooks/filtr.md`. Robisz jedną wersję jednej reguły (może dotykać kilku plików), potem raport i stop.
 

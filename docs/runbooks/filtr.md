@@ -10,6 +10,7 @@
 | hook Claude po edycji | `[FILTR] … jest poza mapą ryzyka` (kod 2) | dopisać plik do obszaru w `filtr/mapa-ryzyka.json`; sprawdzić `pnpm filtr:mapa <plik>` |
 | hook Claude przed poleceniem | `[FILTR] Polecenie zablokowane (…)` | nie omijać; etykiety i ustawienia GitHuba robi Bartosz |
 | hook Claude przed edycją | `[FILTR] Zmiana zablokowana: … to ścieżka maszynerii/wiedzy` | zmienić w osobnej sesji ustawiacza na gałęzi `ustawienia/*` (wiedza: `wzorce/*`); niżej „Ścieżki maszynerii i wiedzy w sesji” |
+| hook Claude przed umiejętnością (`przed-umiejetnoscia.sh`) | `[FILTR] Umiejętność zablokowana: …` | nie obchodzić; `/nastepne-zadanie` i `/wzorce` wpisuje człowiek albo ma je w osobnym wierszu pierwsza wiadomość nowej sesji; nie planuje się ich i nie uruchamia z pomocnika |
 | pre-push | `pre-push: żelazny filtr…` albo `testy żelaznego filtra … czerwone` | poprawić i wypchnąć ponownie; `pnpm filtr:lokalnie` pokazuje to samo |
 | „Filtr: straż” w PR | lista wymogów: plik, co zrobić, kto daje wyjątek | uzupełnić kartę, mapę albo testy; o etykietę poprosić Bartosza po ostatnim pushu |
 | test `tests/filtr/mapa.test.ts` | plik z sygnałem poza mapą albo martwy wzorzec | dopisać plik do mapy; martwy wzorzec poprawić albo usunąć |

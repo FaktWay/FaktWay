@@ -108,6 +108,17 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Skill|CronCreate|ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/filtr/przed-umiejetnoscia.sh\"",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
       }
     ]
   }
