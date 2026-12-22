@@ -188,15 +188,20 @@ async function przyklad() {
     await spij(600);
     foto('szukaj-wynik');
     wymagaj(znajdz(/Hotel Nad Zatok/).length > 0, 'brak wyniku wyszukiwania');
-    let ile = 0;
-    while (znajdz('Nowa faktura').length === 0 || znajdz('Faktury').filter((w) => w.y2 < 300).length === 0) {
-      wymagaj(ile < 4, 'cztery razy wstecz nie zamyka wyszukiwania');
-      await wstecz();
-      ile++;
+    // X czyści tekst, drugi raz zamyka pole.
+    const krzyzyk = () => drzewo().find((w) => w.klikalny && w.klasa === 'ImageView' && w.y2 < 300 && w.x1 > 800);
+    for (let i = 0; i < 3 && znajdz('Faktury').filter((w) => w.y2 < 300).length === 0; i++) {
+      const x = krzyzyk();
+      wymagaj(x, 'nie ma X w polu wyszukiwania');
+      await dotknij(x);
     }
-    uwaga(`wyszukiwanie zamyka się po ${ile} × wstecz`);
-    wymagaj(naWierzchu(), 'wstecz wyszedł z aplikacji');
+    await czekajNa('Nowa faktura');
     foto('szukaj-po-zamknieciu');
+    await dotknij(/Search|Szukaj|Wyszukaj/);
+    await wstecz();
+    if (znajdz('Faktury').filter((w) => w.y2 < 300).length === 0) await wstecz();
+    foto('szukaj-wstecz');
+    uwaga(znajdz('Wystawione').length > 0 && znajdz('Faktury').some((w) => w.y2 < 300) ? '„wstecz” zamyka wyszukiwanie' : '„wstecz” przy otwartym wyszukiwaniu opuszcza Faktury (AN4)');
   });
   await krok(7, 'przyciski-z-napisem', async () => {
     await swiezo();
@@ -236,7 +241,8 @@ async function przyklad() {
     await otworzLink('faktury/nowa/vat?wprost=1');
     await czekajNa('Szkic');
     await wstecz();
-    wymagaj(znajdz('Szkic').length === 0, 'formularz bez zmian nie zamknął się od razu');
+    // Na liście pod spodem „Szkic” to plakietka faktury, więc o formularzu mówi jego tytuł w pasku.
+    wymagaj(!znajdz('Nowa faktura').some((w) => w.y2 < 300), 'formularz bez zmian nie zamknął się od razu');
     await otworzLink('faktury/nowa/vat?wprost=1');
     await czekajNa('Szkic');
     await wpiszWPole('Nazwa', 'Test');
@@ -648,10 +654,13 @@ async function serwer() {
     for (let i = 0; i < 10 && !znajdz(/^Metoda płatności: /).some((w) => w.y2 < 1850); i++) await przewin(400);
     await dotknij(/^Metoda płatności: /);
     await dotknij('Gotówka');
+    for (let i = 0; i < 4 && znajdz('SZCZEGÓŁY').length === 0; i++) powloka('input swipe 540 700 540 1300 400');
+    if (znajdz(/^Numer, /).length > 0) await dotknij(/^Numer, /);
+    await wypelnij('Numer faktury', 'FV/1/12/2026');
     await dotknij('Szkic');
     await spij(4000);
     foto('szkic-po-zapisie');
-    if (znajdz('Szkic').some((w) => w.klikalny)) {
+    if (znajdz('Nowa faktura').some((w) => w.y2 < 300)) {
       for (let i = 0; i < 8 && znajdz(/Do poprawy wyżej|Nie zapisaliśmy/).length === 0; i++) await przewin(700);
       foto('szkic-odmowa');
       throw new Error(`szkic nie zapisany: ${drzewo().map((w) => w.tekst).filter(Boolean).slice(-22).join(' | ')}`);

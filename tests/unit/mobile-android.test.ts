@@ -265,6 +265,12 @@ describe('M12b: poprawki po obchodzie na emulatorze', () => {
     expect(uklad).toMatch(/labelVisibilityMode: fontScale >= SKALA_PIONOWA \? \('selected' as const\) : \('labeled' as const\)/);
   });
 
+  it('formularz kończy się nad klawiaturą (na Androidzie `automaticallyAdjustKeyboardInsets` nic nie robi)', () => {
+    const lista = czytaj('komponenty/lista.tsx');
+    expect(lista).toMatch(/Platform\.OS === 'android' && reszta\.automaticallyAdjustKeyboardInsets \? <NadKlawiatura/);
+    expect(lista).toMatch(/keyboardDidShow[\s\S]*measureInWindow[\s\S]*endCoordinates\.screenY/);
+  });
+
   it('pod blokadą czytnik ekranu nie widzi aplikacji', () => {
     expect(czytaj('app/_layout.tsx')).toContain("importantForAccessibility={zablokowana ? 'no-hide-descendants' : 'auto'}");
   });
