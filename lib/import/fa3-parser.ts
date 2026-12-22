@@ -315,7 +315,8 @@ export function parseFa3Xml(
 
   const invoiceType = mapRodzajFaktury(String(fa.RodzajFaktury ?? 'VAT'));
 
-  const invoiceNumber = String(fa.P_2 ?? '');
+  // Parser przycina przed dekodowaniem, więc „&#13;” na brzegu pola zostaje: przycinamy tu (Z-013).
+  const invoiceNumber = String(fa.P_2 ?? '').trim();
   const issueDate = String(fa.P_1 ?? '').slice(0, 10);
 
   if (!invoiceNumber) warnings.push('Brak numeru faktury (P_2)');
@@ -362,8 +363,8 @@ export function parseFa3Xml(
     const lineSaleDate = readDate(w.P_6A, `P_6A (pozycja ${pos})`);
     return {
       position: pos,
-      name: String(w.P_7 ?? ''),
-      unit: String(w.P_8A ?? 'szt.'),
+      name: String(w.P_7 ?? '').trim(),
+      unit: String(w.P_8A ?? 'szt.').trim(),
       quantity: parseNum(w.P_8B),
       unitPriceNet: parseNum(w.P_9A),
       // W9: stawka FaktWay zamiast surowego P_12; bez P_12 — z nagłówka albo
@@ -583,9 +584,9 @@ function parseParty(
     nrInny,
     brakId: brakId || undefined,
     name,
-    addressLine1: adres.AdresL1 ? String(adres.AdresL1) : undefined,
-    addressLine2: adres.AdresL2 ? String(adres.AdresL2) : undefined,
-    countryCode: adres.KodKraju ? String(adres.KodKraju) : 'PL',
+    addressLine1: adres.AdresL1 ? String(adres.AdresL1).trim() : undefined,
+    addressLine2: adres.AdresL2 ? String(adres.AdresL2).trim() : undefined,
+    countryCode: adres.KodKraju ? String(adres.KodKraju).trim() : 'PL',
     email,
     ...(jst ? { jst } : {}),
     ...(gv ? { gv } : {}),

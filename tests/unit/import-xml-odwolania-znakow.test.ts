@@ -101,6 +101,17 @@ describe('odwołania liczbowe znaków w importowanym XML', () => {
     },
   );
 
+  it('białe znaki z odwołań na brzegu pola są przycięte, w środku zostają', () => {
+    expect(odczytane('&#13;&#10;Fir&#10;ma&#32;')).toEqual(wszedzie('Fir\nma'));
+  });
+
+  it('numer faktury z odwołaniem: FA(3) oraz wiązanie wierszy P_2B z P_2A w JPK_FA', () => {
+    expect(parseFa3Xml(fa3('Firma').replace('<P_2>FV/1/2026<', '<P_2>FV&#47;1&#x2F;2026&#13;<')).invoiceNumber).toBe('FV/1/2026');
+    const j = parseJpkFaXml(jpk('Firma').replace('<P_2A>FV/2/2026<', '<P_2A>FV&#47;2/2026&#13;<'));
+    expect(j.warnings).toEqual([]);
+    expect(j.invoices[0]).toMatchObject({ invoiceNumber: 'FV/2/2026', lines: [{ name: 'Firma' }] });
+  });
+
   it('encje HTML zostają dosłownie', () => {
     expect(odczytane('A &copy; &euro; B')).toEqual(wszedzie('A &copy; &euro; B'));
   });
@@ -140,6 +151,7 @@ describe('atrybuty czytane przez import', () => {
     ['wariantFormularza="3"', '3'],
     ['wariantFormularza=" 3 "', '3'],
     ['wariantFormularza="03"', '3'],
+    ['wariantFormularza="&#51;"', '3'],
     ['wariantFormularza="abc"', 'abc'],
     ['wariantFormularza=""', '4'],
     ['', '4'],

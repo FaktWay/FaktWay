@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
+
+/**
+ * Z-013: import JPK_FA sprzed dekodowania odwołań zapisał numer „FV&#47;1/2026”
+ * dosłownie. Ten sam plik wgrany ponownie daje „FV/1/2026” i nie może utworzyć
+ * drugiej faktury. Prawdziwa ścieżka: `runBulkImportFile` (parser i silnik);
+ * zastąpione są tylko magazyn plików i baza.
+ */
+const state = vi.hoisted(() => ({ client: null as unknown, plik: '' }));
+vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => state.client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => state.client }));
+vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async () => Buffer.from(state.plik, 'utf8')) }));
+
+import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
+import type { JobContext } from '@/lib/jobs/registry';
+
+const T = '11111111-1111-4111-8111-111111111111';
+const INNA = '22222222-2222-4222-8222-222222222222';
+const JOB = '33333333-3333-4333-8333-333333333333';
+const PLIK = `imports/${T}/jpk.xml`;
+const NIP = '1234567890';
+
+const faktura = (numer: string) => `<Faktura><KodWaluty>PLN</KodWaluty><P_1>2026-09-15</P_1><P_2A>${numer}</P_2A><P_5B>${NIP}</P_5B><P_3A>Nabywca</P_3A><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><RodzajFaktury>VAT</RodzajFaktury></Faktura>
+<FakturaWiersz><P_2B>${numer}</P_2B><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FakturaWiersz>`;
+const jpk = (...numery: string[]) => `<?xml version="1.0" encoding="UTF-8"?><JPK><Naglowek><KodFormularza wariantFormularza="4">JPK_FA</KodFormularza><DataOd>2026-09-01</DataOd><DataDo>2026-09-30</DataDo></Naglowek><Podmiot1><IdentyfikatorPodmiotu><NIP>${NIP}</NIP><PelnaNazwa>Sprzedawca</PelnaNazwa></IdentyfikatorPodmiotu></Podmiot1>${numery.map(faktura).join('')}</JPK>`;
+
+const ctx: JobContext = {
+  attempt: 0,
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  step: { run: async (_name, fn) => fn(), sleep: vi.fn(), sendEvent: vi.fn(), scheduleAfter: vi.fn() },
+};
+const zapisana = (id: string, tenant_id: string, internal_number: string) => ({
+  id, tenant_id, direction: 'outgoing', seller_nip: NIP, issue_date: '2026-09-15', internal_number,
+  ksef_number: null, ksef_status: 'draft', ksef_environment: null, xml_storage_path: null, origin: 'file_import',
+});
+
+let tables: MemoryTables;
+beforeEach(() => {
+  tables = {
+    import_jobs: [{ id: JOB, tenant_id: T, source: 'jpk_fa', source_file_path: PLIK, status: 'pending' }],
+    contractors: [], products: [], invoice_line_items: [], xml_documents: [],
+    invoices: [
+      zapisana('a0000001-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'),
+      zapisana('a0000002-0000-4000-8000-000000000000', INNA, 'FV&#47;2/2026'),
+    ],
+  };
+  state.client = memoryClient(tables, { maxRows: 1000 });
+});
+
+describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
+  it('faktura sprzed zmiany jest duplikatem, a nowa i ta z innej firmy nie blokują się', async () => {
+    state.plik = jpk('FV&#47;1/2026', 'FV&#47;2/2026');
+    await expect(runBulkImportFile({ importJobId: JOB, tenantId: T, filePath: PLIK, source: 'jpk_fa' }, ctx))
+      .resolves.toEqual({ success: true, imported: 1 });
+    expect(tables.invoices!.filter((r) => r.tenant_id === T).map((r) => r.internal_number)).toEqual(['FV&#47;1/2026', 'FV/2/2026']);
+    expect(tables.import_jobs![0]!.warnings).toContain('Pominięto duplikat (DB): FV/1/2026');
+  });
+});

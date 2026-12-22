@@ -227,8 +227,9 @@ function mapFakturaWiersz(w: Record<string, unknown>, idx: number): ParsedLine {
   const qty = parseNum(w.P_8B);
   return {
     position: pos,
-    name: String(w.P_7 ?? w.NazwaTowaruUslugi ?? ''),
-    unit: String(w.P_8A ?? 'szt.'),
+    // Parser przycina przed dekodowaniem odwołań, stąd `trim` (Z-013).
+    name: String(w.P_7 ?? w.NazwaTowaruUslugi ?? '').trim(),
+    unit: String(w.P_8A ?? 'szt.').trim(),
     quantity: qty || 0,
     unitPriceNet: parseNum(w.P_9A),
     vatRate: normalizeVatRate(w.P_12),
@@ -241,9 +242,9 @@ function parseJpkBuyer(fa: Record<string, unknown>, warnings: string[]): ParsedP
     String(fa.P_3A ?? fa.NazwaKontrahenta ?? '').trim() || 'Nieznany';
   const addressLine1 =
     fa.P_3B != null
-      ? String(fa.P_3B)
+      ? String(fa.P_3B).trim()
       : fa.AdresKontrahenta != null
-        ? String(fa.AdresKontrahenta)
+        ? String(fa.AdresKontrahenta).trim()
         : undefined;
 
   const p5a = fa.P_5A != null ? String(fa.P_5A).trim() : '';
