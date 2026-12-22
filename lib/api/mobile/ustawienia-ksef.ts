@@ -38,6 +38,7 @@ const POLE: Partial<Record<ConnectFailureReason, 'certyfikat' | 'klucz' | 'haslo
   cert_expired: 'certyfikat',
   cert_not_yet_valid: 'certyfikat',
   cert_offline: 'certyfikat',
+  cert_other_context: 'certyfikat',
   key_unreadable: 'klucz',
   key_unsupported: 'klucz',
   key_mismatch: 'klucz',

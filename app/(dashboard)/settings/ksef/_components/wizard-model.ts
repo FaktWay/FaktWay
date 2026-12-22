@@ -89,6 +89,7 @@ const NEEDS_NEW_CERTIFICATE = new Set([
   'cert_expired',
   'cert_not_yet_valid',
   'cert_offline',
+  'cert_other_context',
   'key_unsupported',
   'key_unreadable',
 ]);

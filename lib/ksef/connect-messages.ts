@@ -4,7 +4,7 @@ import type { KsefEnvironment } from '@/types/ksef';
 import { ksefApplicationUrl, KSEF_ENVIRONMENT_LABELS } from './application-url';
 import { KsefAuthRejectedError } from './auth-errors';
 import { KsefApiError } from './client';
-import type { CredentialProblem } from './connect-credentials';
+import type { CertificateContext, CredentialProblem } from './connect-credentials';
 
 /**
  * Komunikaty kreatora podłączenia KSeF. Każda blokada mówi, CO ZROBIĆ, a treść
@@ -134,9 +134,15 @@ function formatDate(date: Date | undefined): string {
   return `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}.${date.getUTCFullYear()}`;
 }
 
+const CONTEXT_LABELS: Record<CertificateContext['type'], string> = {
+  nip: 'firmy z NIP',
+  internalid: 'jednostki',
+  peppolid: 'dostawcy usług Peppol',
+};
+
 export function credentialProblemMessage(
   problem: CredentialProblem,
-  details: { validFrom?: Date; validTo?: Date } = {},
+  details: { validFrom?: Date; validTo?: Date; limitedTo?: CertificateContext; nip?: string } = {},
 ): string {
   switch (problem) {
     case 'cert_unreadable':
@@ -157,6 +163,11 @@ export function credentialProblemMessage(
       return `Ten certyfikat zacznie obowiązywać dopiero ${formatDate(details.validFrom) || 'w przyszłości'}. Wróć po tej dacie albo wygeneruj certyfikat z wcześniejszą datą rozpoczęcia ważności.`;
     case 'cert_offline':
       return 'To certyfikat typu Offline (do podpisywania linku weryfikującego wystawcę), a nie do logowania do KSeF. Wygeneruj certyfikat z przeznaczeniem „Uwierzytelnienie w systemie KSeF”.';
+    case 'cert_other_context': {
+      const only = details.limitedTo ? `${CONTEXT_LABELS[details.limitedTo.type]} ${details.limitedTo.value}` : 'innej firmy';
+      const own = details.nip ? `firmę z NIP ${details.nip}` : 'inną firmę';
+      return `Ten certyfikat działa tylko dla ${only}, a podłączasz ${own}. Wygeneruj w Aplikacji Podatnika certyfikat dla tej firmy albo bez ograniczenia do jednej firmy i wgraj go tutaj.`;
+    }
   }
 }
 

@@ -29,7 +29,15 @@ export type CredentialProblem =
   | 'key_mismatch'
   | 'cert_expired'
   | 'cert_not_yet_valid'
-  | 'cert_offline';
+  | 'cert_offline'
+  /** Certyfikat ograniczony do innego kontekstu niż NIP firmy (sprawdza `upload-certificate.ts`, bo tu nie ma NIP-u). */
+  | 'cert_other_context';
+
+/** Jedyny kontekst, w którym działa certyfikat ograniczony przy wydaniu (API KSeF 2.11.0). */
+export interface CertificateContext {
+  type: 'nip' | 'internalid' | 'peppolid';
+  value: string;
+}
 
 export type PreparedCredentials =
   | {
@@ -39,6 +47,8 @@ export type PreparedCredentials =
       keyKind: 'rsa' | 'ec';
       validFrom: Date;
       validTo: Date;
+      /** `null`: certyfikat bez ograniczenia kontekstu. */
+      limitedTo: CertificateContext | null;
     }
   | { ok: false; problem: CredentialProblem; validTo?: Date; validFrom?: Date };
 
@@ -221,6 +231,23 @@ function readPrivateKey(bytes: Buffer, password: string | undefined): KeyObject 
   return parseKey({ key: block.text, format: 'pem' }, password, block.encrypted);
 }
 
+/**
+ * Ograniczenie kontekstu stoi w certyfikacie KSeF jako `OU` w podmiocie, `{prefiks}-{identyfikator}`
+ * (OpenAPI KSeF 2.11.0, `POST /certificates/enrollments`). Wzorzec jest ścisły: certyfikat spoza KSeF,
+ * np. pieczęć kwalifikowana, może mieć w `OU` nazwę działu i to nie jest ograniczenie.
+ */
+const CONTEXT_UNIT = /^OU=(?:(nip)-(\d{10})|(internalid)-(\d{10}-\d{5})|(peppolid)-(P[A-Z]{2}\d{6}))$/i;
+
+function certificateContext(certificate: X509Certificate): CertificateContext | null {
+  for (const line of certificate.subject.split('\n')) {
+    const match = CONTEXT_UNIT.exec(line);
+    if (!match) continue;
+    const type = (match[1] ?? match[3] ?? match[5])!.toLowerCase() as CertificateContext['type'];
+    return { type, value: (match[2] ?? match[4] ?? match[6])! };
+  }
+  return null;
+}
+
 export function prepareKsefCredentials(input: PrepareInput, now: Date = new Date()): PreparedCredentials {
   const certificates = readCertificates(input.certificate);
   if (certificates.length === 0) return { ok: false, problem: 'cert_unreadable' };
@@ -260,5 +287,6 @@ export function prepareKsefCredentials(input: PrepareInput, now: Date = new Date
     keyKind: kind,
     validFrom,
     validTo,
+    limitedTo: certificateContext(certificate),
   };
 }
