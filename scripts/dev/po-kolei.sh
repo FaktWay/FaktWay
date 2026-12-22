@@ -15,8 +15,9 @@
 set -uo pipefail
 
 [ $# -gt 0 ] || { echo "Użycie: bash scripts/dev/po-kolei.sh <polecenie> [argumenty]" >&2; exit 2; }
-# Wywołanie w środku zajęcia nie czeka samo na siebie.
-[ "${PO_KOLEI:-}" != 1 ] || exec "$@"
+# Wywołanie w środku zajęcia nie czeka samo na siebie. Zmienna to PID trzymającego skryptu:
+# usługa, która go przeżyła i ją odziedziczyła, staje w kolejce jak każdy.
+if [[ "${PO_KOLEI:-}" =~ ^[0-9]+$ ]] && ps -o args= -p "$PO_KOLEI" 2>/dev/null | grep -q 'po-kolei\.sh'; then exec "$@"; fi
 
 katalog="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 2
 blokada="$katalog/ciezkie-polecenie.lock"
@@ -60,7 +61,7 @@ stop=0
 # shellcheck disable=SC2086,SC2329
 zatrzymaj() { stop=1; lista="$lista $(potomkowie "$praca")"; kill -TERM "$praca" $lista 2>/dev/null; }
 lista=""
-export PO_KOLEI=1
+export PO_KOLEI=$$
 "$@" 9>&- <&0 &
 praca=$!
 trap zatrzymaj TERM INT HUP

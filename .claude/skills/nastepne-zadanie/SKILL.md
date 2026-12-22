@@ -44,14 +44,14 @@ Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protok
     ```
 
     - Czerwona kontrola albo konflikt: naprawiasz jak w kroku 9 i czekasz od nowa. Kontrole nadal w toku (zerwane połączenie, job dołączony później): to samo polecenie jeszcze raz, najwyżej dwa razy z rzędu.
-    - Następne zadanie bierzesz, dopiero gdy PR jest scalony albo w kolejce (`scal`). Najpierw sprawdzasz wcześniejsze PR tej serii (`gh pr view <nr> --json state,labels,mergeable`): wyrzucony z kolejki, czyli otwarty bez `scal`, naprawiasz przed nowym zadaniem. Potem krok 1. Gdy skrypt odpowie „ma jeszcze kontrole w toku” o PR z kolejki, powtarzasz go po minucie: etykieta uruchamia kilka krótkich kontroli od nowa.
+    - Następne zadanie bierzesz, dopiero gdy PR jest scalony albo w kolejce (`scal`). Najpierw sprawdzasz wcześniejsze PR tej serii (`gh pr view <nr> --json state,labels,mergeable`): wyrzucony z kolejki, czyli otwarty bez `scal`, naprawiasz przed nowym zadaniem. Potem krok 1: gdy kontrole Twojego PR są zielone, skrypt zajmuje kolejne wolne zadanie, a zadania zależnego od PR, który nie jest jeszcze na `main`, nie wyda. Gdy skrypt odpowie „ma jeszcze kontrole w toku” o PR z kolejki, powtarzasz go po minucie: etykieta uruchamia kilka krótkich kontroli od nowa.
     - Prowadzisz licznik i piszesz go przy każdym nowym zadaniu („Seria: 2 z 5”).
 
     Koniec serii:
     - zrobione 5 zadań;
     - `STOP` na `main` albo skrypt startu nie daje kodu 0;
     - nie ma zadania do wzięcia;
-    - zadanie skończyło się blokadą: każde „stop” z kroków 1-11, PR, którego mimo zielonych kontroli automat nie wpisał do kolejki w 25 minut, i PR, od którego kontrola żąda `zgoda:*`. Na gałęzi `budowa/*` żadna taka zgoda się nie liczy (`etykietaWazna` w `scripts/filtr/straz.mjs`), więc ta zmiana należy do ustawiacza albo strażnika wzorców;
+    - zadanie skończyło się blokadą: każde „stop” z kroków 1-11, PR zamknięty bez scalenia (`CLOSED`), PR, którego mimo zielonych kontroli automat nie wpisał do kolejki w 25 minut, i PR, od którego kontrola żąda `zgoda:*`. Na gałęzi `budowa/*` żadna taka zgoda się nie liczy (`etykietaWazna` w `scripts/filtr/straz.mjs`), więc ta zmiana należy do ustawiacza albo strażnika wzorców;
     - dwie nieudane naprawy z rzędu;
     - pierwszy kompakt rozmowy (zaczyna się ona wtedy od streszczenia): kończysz bieżące zadanie i nie bierzesz następnego.
-13. Przed raportem czekasz jeszcze w tle, aż PR z kolejki się scalą (ta sama pętla bez `scal` w `grep`, najwyżej godzinę). Wyrzuconego nikt inny nie podniesie, bo jego kontrole są zielone, a skrypt startu pokazuje go jako „Mają już PR”: naprawiasz go Ty. Raport: powód końca serii, a dla każdego zadania id, numer PR, stan (scalony, w kolejce, zablokowany i czym), tabela weryfikacji i co zostało. Stop.
+13. Przed raportem czekasz jeszcze w tle, aż każdy PR z kolejki będzie scalony (ta sama pętla bez `scal` w `grep`, najwyżej godzinę). Wyrzuconego nikt inny nie podniesie, bo jego kontrole są zielone, a skrypt startu pokazuje go jako „Mają już PR”: naprawiasz go Ty. Raport: powód końca serii, a dla każdego zadania id, numer PR, stan (scalony, w kolejce, zablokowany i czym), tabela weryfikacji i co zostało. Stop.

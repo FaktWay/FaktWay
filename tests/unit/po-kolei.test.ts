@@ -136,6 +136,23 @@ describe('po-kolei.sh', () => {
     expect(w.out).toMatch(/pierwszy\n[\s\S]*drugi/);
   });
 
+  it('środowisko po skończonym zajęciu (usługa zostawiona w tle) nie omija kolejki', async () => {
+    const skonczony = spawnSync('bash', ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim();
+    const a = koniec(start('a', ...praca('a', 0.5)));
+    await czekaj(() => wpisy().includes('a start'));
+    env.PO_KOLEI = skonczony;
+    await koniec(start('b', ...praca('b', 0)));
+    await a;
+    expect(wpisy()).toEqual(['a start', 'a koniec', 'b start', 'b koniec']);
+    // Stara postać flagi też nie otwiera drogi na skróty.
+    env.PO_KOLEI = '1';
+    const c = koniec(start('a', ...praca('c', 0.5)));
+    await czekaj(() => wpisy().includes('c start'));
+    await koniec(start('b', ...praca('d', 0)));
+    await c;
+    expect(wpisy().slice(4)).toEqual(['c start', 'c koniec', 'd start', 'd koniec']);
+  });
+
   it('usługa zostawiona w tle (np. maszyna z bazą) nie trzyma blokady', async () => {
     expect((await koniec(start('a', 'bash', '-c', 'sleep 20 >/dev/null 2>&1 </dev/null & echo $! >"$DZIENNIK.pid"'))).kod).toBe(0);
     try {
