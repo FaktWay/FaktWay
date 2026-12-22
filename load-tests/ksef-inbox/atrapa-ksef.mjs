@@ -8,9 +8,8 @@
  * egzekwowany osobno od losowych 429, żeby wynik pokazał, czy harmonogram sam się
  * w nim mieści.
  *
- * Odstępstwo od kontraktu: `GET /auth/rev2/{ref}` działa też bez Bearer i oddaje
- * `authenticationToken`, bo tak woła go dziś `lib/ksef/auth.ts` (osobne ustalenie
- * w opisie PR). Licznik `authStatusBezBearer` pokazuje, ile takich wywołań było.
+ * `GET /auth/rev2/{ref}` bez Bearer daje 401, jak KSeF; licznik
+ * `authStatusBezBearer` pokazuje, ile takich wywołań było.
  *
  * Numer NIP niesie poziom firmy (druga cyfra), więc odstępy między zapytaniami
  * da się policzyć na poziom bez wiedzy o bazie.
@@ -239,7 +238,10 @@ async function handle(req, res, url) {
 
   if (req.method === 'GET' && /^\/auth\/rev2\/[^/]+$/.test(path)) {
     await delay(between(50, 150));
-    if (!bearer(req)) stats.authStatusBezBearer += 1;
+    if (!bearer(req)) {
+      stats.authStatusBezBearer += 1;
+      return json(res, 401, { status: 401, detail: 'atrapa: brak tokenu operacji' });
+    }
     const entry = pendingAuth.get(path.slice('/auth/rev2/'.length));
     if (!entry) return json(res, 400, { status: 400, detail: 'atrapa: brak operacji (21304)' });
     if (Date.now() < entry.readyAt) {
@@ -247,7 +249,6 @@ async function handle(req, res, url) {
     }
     return json(res, 200, {
       status: { code: 200, description: 'Uwierzytelnianie zakończone sukcesem' },
-      authenticationToken: entry.authenticationToken,
     });
   }
 
