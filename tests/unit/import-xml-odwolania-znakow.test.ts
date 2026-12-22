@@ -4,7 +4,7 @@ import { czytajWarunkiPlatnosci } from '@/lib/expenses/platnosc-kosztu';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
 import { describeFa3SchemaErrors } from '@/lib/xml/fa3-pola';
-import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
+import { BLAD_ENCJI_DTD, dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 /**
  * Z-013: program sprzedawcy może zapisać „Ł” jako odwołanie liczbowe (`&#x141;`,
@@ -116,9 +116,17 @@ describe('odwołania liczbowe znaków w importowanym XML', () => {
     expect(odczytane('A &copy; &euro; B')).toEqual(wszedzie('A &copy; &euro; B'));
   });
 
-  it('encja zadeklarowana w DTD nie jest rozwijana', () => {
-    const dtd = '<!DOCTYPE x [<!ENTITY moja "PODSTAWIONE"><!ENTITY amp "PODMIENIONE">]>';
-    expect(odczytane('A &moja; &amp; &#x141; B', dtd)).toEqual(wszedzie('A &moja; & Ł B'));
+  it('encja zadeklarowana w DTD nie jest rozwijana: plik jest odrzucony z komunikatem', () => {
+    const dtd = '<!DOCTYPE x [<!ENTITY moja "PODSTAWIONE">]>';
+    expect(() => parseFa3Xml(fa3('A &moja; B', dtd))).toThrow(BLAD_ENCJI_DTD);
+    expect(() => parseJpkFaXml(jpk('A &moja; B', { dtd }))).toThrow(BLAD_ENCJI_DTD);
+    expect(czytajWarunkiPlatnosci(fa3('A &moja; B', dtd))).toMatchObject({ terminOpis: null, problemy: ['plik XML nieczytelny'] });
+    // Odrzucony plik nie psuje następnego odczytu tym samym parserem.
+    expect(odczytane(MIESZANE)).toEqual(wszedzie(LODZ));
+  });
+
+  it('sam DOCTYPE bez encji nie przeszkadza', () => {
+    expect(odczytane(MIESZANE, '<!DOCTYPE x>')).toEqual(wszedzie(LODZ));
   });
 });
 

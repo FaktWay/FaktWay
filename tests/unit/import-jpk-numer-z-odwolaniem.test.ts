@@ -13,6 +13,8 @@ vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => state.client 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => state.client }));
 vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async () => Buffer.from(state.plik, 'utf8')) }));
 
+import { parseFa3Xml } from '@/lib/import/fa3-parser';
+import { processImportedInvoices } from '@/lib/import/import-engine';
 import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -56,5 +58,30 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
       .resolves.toEqual({ success: true, imported: 1 });
     expect(tables.invoices!.filter((r) => r.tenant_id === T).map((r) => r.internal_number)).toEqual(['FV&#47;1/2026', 'FV/2/2026']);
     expect(tables.import_jobs![0]!.warnings).toContain('Pominięto duplikat (DB): FV/1/2026');
+  });
+
+  it('plik FA(3) z tym samym numerem też jest duplikatem, bez względu na źródło', async () => {
+    const fa3 = `<Faktura><Podmiot1><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Sprzedawca</Nazwa></DaneIdentyfikacyjne></Podmiot1><Podmiot2><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-09-15</P_1><P_2>FV&#47;1/2026</P_2><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><RodzajFaktury>VAT</RodzajFaktury><FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FaWiersz></Fa></Faktura>`;
+    tables.invoices!.push({ ...zapisana('a0000003-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'), direction: 'incoming' });
+    for (const invoiceDirection of ['outgoing', 'incoming'] as const) {
+      const wynik = await processImportedInvoices({
+        tenantId: T, importJobId: JOB, source: 'fa3_xml', invoiceDirection, invoices: [parseFa3Xml(fa3)],
+        catalogPolicy: { contractors: 'skip', products: 'skip' },
+      });
+      expect(wynik.invoicesImported).toBe(0);
+      expect(wynik.warnings).toContain('Pominięto duplikat (DB): FV/1/2026');
+    }
+  });
+
+  it('historia z KSeF nie zapisuje drugi raz faktury znanej z dawnego JPK_FA: konflikt do wyjaśnienia', async () => {
+    state.plik = jpk('FV/1/2026');
+    const { parseJpkFaXml } = await import('@/lib/import/jpk-fa-parser');
+    const wynik = await processImportedInvoices({
+      tenantId: T, importJobId: JOB, source: 'ksef_history', invoiceDirection: 'outgoing', invoiceKsefStatus: 'accepted', ksefEnvironment: 'test',
+      invoices: [{ ...parseJpkFaXml(state.plik).invoices[0]!, ksefNumber: `${NIP}-20260915-0A1B2C3D4E5F-7A` }],
+      catalogPolicy: { contractors: 'skip', products: 'skip' },
+    });
+    expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: 1 });
+    expect(wynik.warnings).toContain('FV/1/2026: konflikt numeru faktury z innym numerem KSeF w bazie');
   });
 });

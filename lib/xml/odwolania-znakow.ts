@@ -8,7 +8,9 @@
  * dekoder przez opcję `entityDecoder`.
  *
  * Zasady: jedno przejście (`&amp;#x141;` to tekst „&#x141;”, nie „Ł”), encje
- * z DTD nie są rozwijane, encje HTML zostają dosłownie. Odwołanie do znaku,
+ * HTML zostają dosłownie. Plik z własnymi encjami w DTD jest odrzucany:
+ * rozwinięcie pozwalałoby plikowi podmieniać treść, a pominięcie dałoby po cichu
+ * inny numer faktury niż w pliku (i duplikat przy ponownym imporcie). Odwołanie do znaku,
  * którego XML 1.0 nie dopuszcza (`&#0;`, surogaty, ponad U+10FFFF), znika
  * z tekstu: znak sterujący nie może trafić do bazy ani na fakturę. CDATA parser
  * omija sam.
@@ -40,11 +42,15 @@ export function dekodujOdwolaniaXml(tekst: string): string {
   });
 }
 
+export const BLAD_ENCJI_DTD =
+  'plik zawiera własne definicje encji (DTD), których FaktWay nie wczytuje. Wyeksportuj plik bez DTD albo dodaj faktury ręcznie';
+
 /** Wartość opcji `entityDecoder` parserów importu; bez stanu, więc wspólna dla wszystkich. */
 export const DEKODER_XML = {
   decode: dekodujOdwolaniaXml,
-  // Encje z DTD i z zewnątrz są pomijane celowo.
-  addInputEntities: () => {},
+  addInputEntities: (encje: Record<string, string>) => {
+    if (Object.keys(encje).length > 0) throw new Error(BLAD_ENCJI_DTD);
+  },
   setExternalEntities: () => {},
   setXmlVersion: () => {},
   reset: () => {},

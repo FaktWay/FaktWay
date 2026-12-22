@@ -534,9 +534,9 @@ async function insertInvoices(
     }
   }
   // Z-013: import JPK_FA sprzed dekodowania odwołań zapisywał numer dosłownie
-  // („FV&#47;1”). Ten sam plik wgrany ponownie ma dziś „FV/1”, więc bez tego
-  // odczytu faktura weszłaby drugi raz (podwójny przychód i VAT).
-  if (numbers.length > 0 && source === 'jpk_fa') {
+  // („FV&#47;1”). Ta sama faktura z ponownego JPK_FA, CSV albo historii KSeF ma
+  // „FV/1”, więc bez tego odczytu weszłaby drugi raz (podwójny przychód i VAT).
+  if (numbers.length > 0) {
     let dawne: Array<{ id: string; internal_number: string | null; seller_nip: string | null; issue_date: string; ksef_number: string | null }>;
     try {
       dawne = await readAllById('Faktury: odczyt duplikatów (numer z odwołaniem)', (afterId, limit) => {
