@@ -18,7 +18,10 @@ ls -l /dev/kvm
 sudo chmod 0666 /dev/kvm
 
 SECONDS=0
-yes 2>/dev/null | sdkmanager --install platform-tools emulator "${OBRAZ}" >"${LOG}.sdk" 2>&1 || { tail -30 "${LOG}.sdk"; exit 1; }
+# Bez `yes |`: przy `pipefail` SIGPIPE w `yes` udaje porażkę udanego pobrania. Licencje
+# obrazów `google_apis` są na maszynie GitHuba przyjęte; pytanie bez odpowiedzi kończy skrypt błędem.
+sdkmanager --install platform-tools emulator "${OBRAZ}" >"${LOG}.sdk" 2>&1 </dev/null \
+  || { tr '\r' '\n' <"${LOG}.sdk" | grep -v '^\[' | tail -30; exit 1; }
 echo "Pobranie emulatora i obrazu: ${SECONDS} s"
 emulator -accel-check
 
