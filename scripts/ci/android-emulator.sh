@@ -57,3 +57,5 @@ adb shell "getprop ro.build.version.release; wm size; wm density"
 # Aplikacja mówi do `localhost`: te porty prowadzą do serwera testowego na maszynie GitHuba.
 adb reverse tcp:3100 tcp:3100
 adb reverse tcp:54321 tcp:54321
+# Następne kroki joba też wołają adb.
+echo "${ANDROID_HOME}/platform-tools" >>"${GITHUB_PATH}"
