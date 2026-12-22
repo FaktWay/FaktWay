@@ -127,7 +127,7 @@ describe('rachunek i odpowiedź wykazu z zaślepki jak prawdziwe (Z-009)', () =>
     expect(rachunekZaslepki(nip)).toBe(account);
   });
 
-  it('każdy z 2000 NIP-ów daje poprawny rachunek, także z cyframi kontrolnymi od zera', () => {
+  it('każdy z 2000 numerów 10-cyfrowych daje poprawny rachunek, także z cyframi kontrolnymi od zera', () => {
     let zeroNaPoczatku = 0;
     for (let i = 0; i < 2000; i++) {
       const account = rachunekZaslepki(String(1_000_000_000 + i * 4_321_987));
