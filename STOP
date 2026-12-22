@@ -1,0 +1,8 @@
+Pełny zestaw E2E w nocy czerwony na main 9a3cd04: 1 z 74 testów
+Przebieg: https://github.com/FaktWay/FaktWay/actions/runs/50992555602
+Data: 2026-12-22
+Czerwone testy:
+- [chromium] tests/08-analizy.spec.ts › Analizy (plan Finora E7) › a11y zalogowana: /analiz…
+Co robić: sesja naprawy na gałęzi naprawa/<temat>, start: bash scripts/start-sesji.sh --naprawa.
+PR naprawy usuwa ten plik (git rm STOP), gdy pełny zestaw jest znów zielony; link do zielonego przebiegu w opisie PR.
+Pełny zestaw na gałęzi naprawy: gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref naprawa/<temat>
