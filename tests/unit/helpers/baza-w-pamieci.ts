@@ -112,6 +112,13 @@ export function memoryClient(
       eq: (k: string, v: unknown) => { predicates.push((r) => valueAt(r, k) === v); return q; },
       neq: (k: string, v: unknown) => { predicates.push((r) => r[k] !== v); return q; },
       in: (k: string, vs: unknown[]) => { predicates.push((r) => vs.includes(r[k])); return q; },
+      /** Tylko wzorzec `%tekst%` (zawiera), z rozróżnianiem wielkości liter jak LIKE. */
+      like: (k: string, wzorzec: string) => {
+        const m = /^%([^%_\\]+)%$/.exec(wzorzec);
+        if (!m) throw new Error(`baza w pamięci: like obsługuje tylko „%tekst%”, nie „${wzorzec}”`);
+        predicates.push((r) => String(r[k] ?? '').includes(m[1]!));
+        return q;
+      },
       overlaps: (k: string, vs: unknown[]) => {
         predicates.push((r) => Array.isArray(r[k]) && (r[k] as unknown[]).some((x) => vs.includes(x)));
         return q;
