@@ -22,6 +22,9 @@ const CZESC = process.argv[2];
 const KATALOG = process.env.OBCHOD_DIR ?? 'obchod';
 mkdirSync(join(KATALOG, 'drzewa'), { recursive: true });
 
+/** PIN blokady ekranu emulatora: istnieje tylko w tym przebiegu, bez niego system nie zapisze odcisku. */
+const PIN = '1234';
+
 const wyniki = [];
 let numer = 0;
 const foto = (nazwa) => zrzut(KATALOG, `${String(++numer).padStart(3, '0')}-${nazwa.replace(/[^\w-]+/g, '-')}`);
@@ -403,6 +406,53 @@ function przesunZegar(minuty) {
   adb('reverse', 'tcp:54321', 'tcp:54321');
 }
 
+/** Przewija formularz do pola i wpisuje tekst (ASCII). */
+async function wypelnij(etykieta, tekst, { ktore = 0, zPozycji = false } = {}) {
+  const pola = () => znajdz(etykieta).filter((w) => w.klasa === 'EditText');
+  if (zPozycji) for (let i = 0; i < 10 && znajdz('Cena netto').length === 0; i++) await przewin(500);
+  for (let i = 0; i < 12 && pola().length === 0; i++) await przewin(400);
+  const pole = pola().at(ktore);
+  if (!pole) throw new Error(`nie ma pola „${etykieta}”`);
+  await dotknij(pole);
+  await wpisz(tekst);
+  if (goraKlawiatury() !== null) await wstecz();
+}
+
+/** Zapisuje odcisk palca nr 1 w emulatorze (ustawienia systemu po angielsku); wymaga PIN-u. */
+async function zapiszOdcisk() {
+  powloka(`locksettings set-pin ${PIN}`);
+  powloka('am start -a android.settings.FINGERPRINT_ENROLL');
+  await spij(2500);
+  for (let i = 0; i < 40; i++) {
+    if (/"count":[1-9]/.test(powloka('dumpsys fingerprint'))) break;
+    const wezly = drzewo();
+    const pin = wezly.find((w) => w.klasa === 'EditText' && w.haslo);
+    const dalej = znajdz(/^(MORE|More|I AGREE|I agree|AGREE|Agree|START|Start|NEXT|Next|CONTINUE|Continue)$/, wezly).at(-1);
+    if (pin) {
+      await wpisz(PIN);
+      powloka('input keyevent KEYCODE_ENTER');
+      await spij(1500);
+    } else if (dalej) await dotknij(dalej);
+    else {
+      adb('emu', 'finger', 'touch', '1');
+      await spij(300);
+      adb('emu', 'finger', 'remove');
+      await spij(700);
+    }
+  }
+  foto('zapis-odcisku');
+  zapiszDrzewo('zapis-odcisku');
+  wymagaj(/"count":[1-9]/.test(powloka('dumpsys fingerprint')), 'emulator nie zapisał odcisku palca');
+  powloka('input keyevent KEYCODE_HOME');
+}
+
+async function palec(numer) {
+  adb('emu', 'finger', 'touch', String(numer));
+  await spij(400);
+  adb('emu', 'finger', 'remove');
+  await spij(1200);
+}
+
 // ── Część 2: APK dla emulatora, lokalny serwer testowy ─────────────────
 
 async function zalogujSerwer({ email, haslo }) {
@@ -473,6 +523,27 @@ async function serwer() {
     foto('aparat');
     zapiszDrzewo('aparat');
   });
+  await krok(10, 'serwer-szkic-faktury', async () => {
+    await uruchom();
+    await otworzLink('faktury/nowa/vat?wprost=1');
+    await czekajNa('Szkic', { ms: 25_000 });
+    await wypelnij('NIP nabywcy', '1234567890');
+    await wypelnij('Nazwa', 'Klient Obchodu');
+    await wypelnij('Adres', 'Testowa 5');
+    await wypelnij('Miejscowość', '00-001 Warszawa');
+    foto('szkic-nabywca');
+    await wypelnij('Nazwa', 'Projekt graficzny', { ktore: -1, zPozycji: true });
+    await wypelnij('Cena netto', '1000');
+    foto('szkic-pozycja');
+    await dotknij('Szkic');
+    await spij(4000);
+    foto('szkic-po-zapisie');
+    zapiszDrzewo('szkic-po-zapisie');
+    await uruchom();
+    await zakladka('Faktury');
+    await czekajNa(/Klient Obchodu/, { ms: 20_000 });
+    foto('szkic-na-liscie');
+  });
   await krok(12, 'serwer-wylogowanie', async () => {
     await uruchom();
     await zakladka('Więcej');
@@ -491,6 +562,45 @@ async function serwer() {
     if (znajdz('Nie teraz').length > 0) await dotknij('Nie teraz');
     await czekajNa('Nowa faktura', { ms: 25_000 });
     foto('serwer-po-kodzie');
+  });
+  await krok(12, 'serwer-odcisk-palca', async () => {
+    await zapiszOdcisk();
+    powloka(`pm clear ${PAKIET}`);
+    await uruchom();
+    await zalogujSerwer(konta.zwykle);
+    await czekajNa(/Odblokowuj FaktWay odciskiem palca/, { ms: 25_000 });
+    foto('propozycja-odcisku');
+    await dotknij(/^Włącz /);
+    foto('okno-biometrii');
+    zapiszDrzewo('okno-biometrii');
+    await palec(1);
+    await czekajNa('Nowa faktura', { ms: 25_000 });
+  });
+  await krok(12, 'serwer-blokada', async () => {
+    await uruchom();
+    await spij(1500);
+    foto('blokada-pytanie-systemu');
+    await palec(2);
+    foto('blokada-zly-palec');
+    await wstecz();
+    await czekajNa(/^Odblokuj/);
+    foto('blokada-po-anulowaniu');
+    await dotknij(/^Odblokuj/);
+    await palec(1);
+    await czekajNa('Nowa faktura', { ms: 20_000 });
+  });
+  await krok(17, 'serwer-arkusz-pod-blokada', async () => {
+    await otworzLink('koszty/dodaj');
+    await czekajNa('Wybierz z galerii');
+    powloka('input keyevent KEYCODE_HOME');
+    przesunZegar(5);
+    await uruchom({ zimno: false });
+    await spij(1500);
+    foto('arkusz-po-powrocie-serwer');
+    await wstecz(); // zamyka pytanie systemu o odcisk
+    zapiszDrzewo('arkusz-po-powrocie-serwer');
+    foto('arkusz-po-anulowaniu-odcisku');
+    wymagaj(znajdz('Wybierz z galerii').length === 0, 'arkusz jest dostępny nad blokadą');
   });
 }
 

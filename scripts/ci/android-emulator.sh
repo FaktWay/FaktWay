@@ -25,20 +25,28 @@ sdkmanager --install platform-tools emulator "${OBRAZ}" >"${LOG}.sdk" 2>&1 </dev
 echo "Pobranie emulatora i obrazu: ${SECONDS} s"
 emulator -accel-check
 
+# Jawny katalog: avdmanager i emulator domyślnie szukają urządzeń w różnych miejscach.
+export ANDROID_AVD_HOME="${RUNNER_TEMP:-/tmp}/avd"
+mkdir -p "${ANDROID_AVD_HOME}"
 echo no | avdmanager create avd --force --name faktway --package "${OBRAZ}" --device pixel_7 >/dev/null
-AVD="${ANDROID_AVD_HOME:-${HOME}/.android/avd}/faktway.avd"
-[ -d "${AVD}" ] || AVD="${HOME}/.config/.android/avd/faktway.avd"
-printf 'hw.keyboard=yes\nhw.camera.back=virtualscene\ndisk.dataPartition.size=4G\n' >>"${AVD}/config.ini"
+printf 'hw.keyboard=yes\nhw.camera.back=virtualscene\ndisk.dataPartition.size=4G\n' >>"${ANDROID_AVD_HOME}/faktway.avd/config.ini"
 
 SECONDS=0
 setsid nohup emulator -avd faktway -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -memory 4096 -cores 3 >"${LOG}" 2>&1 </dev/null &
-adb wait-for-device
-for _ in $(seq 1 120); do
-  if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
-  sleep 2
+EMULATOR_PID=$!
+padl() {
+  echo "::error::Emulator nie wstał (${SECONDS} s)"
+  adb devices || true
+  tail -60 "${LOG}"
+  exit 1
+}
+# Najwyżej 5 minut i tylko dopóki proces żyje: `adb wait-for-device` czekałoby bez końca.
+until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+  kill -0 "${EMULATOR_PID}" 2>/dev/null || padl
+  [ "${SECONDS}" -lt 300 ] || padl
+  sleep 3
 done
-[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { echo "::error::Emulator nie wstał"; tail -50 "${LOG}"; exit 1; }
 echo "Start systemu: ${SECONDS} s"
 
 adb shell settings put global window_animation_scale 0
