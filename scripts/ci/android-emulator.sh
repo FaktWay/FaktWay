@@ -49,7 +49,11 @@ until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '
 done
 echo "Start systemu: ${SECONDS} s"
 
-# Animacje zostają włączone: wyłączone ukrywałyby błędy, które widzi klient (pasek „Cofnij”, przejścia).
+# Bez animacji: `uiautomator` nie odda drzewa ekranu, na którym coś się rusza (kółko „Wysyłanie
+# do KSeF”). Kroki, które sprawdzają animacje, włączają je na chwilę (`animacje` w android-telefon.mjs).
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell "getprop ro.build.version.release; wm size; wm density"

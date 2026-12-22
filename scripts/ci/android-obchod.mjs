@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 import { kodTotp } from './android-dane.mjs';
 import {
-  adb, czekajNa, dotknij, drzewo, goraKlawiatury, naWierzchu, otworzLink, PAKIET, powloka, przewin, przytrzymaj, spij, uruchom, wpisz, wstecz, znajdz, zrzut,
+  adb, animacje, czekajNa, dotknij, drzewo, goraKlawiatury, naWierzchu, otworzLink, PAKIET, powloka, przewin, przytrzymaj, spij, uruchom, wpisz, wstecz, znajdz, zrzut,
 } from './android-telefon.mjs';
 
 const CZESC = process.argv[2];
@@ -314,21 +314,36 @@ async function przyklad() {
     uwaga(`pole ${pole?.y1}-${pole?.y2}, klawiatura od ${gora}`);
     if (pole && gora) wymagaj(pole.y1 < gora - 60, 'klawiatura zasłania pole „Uwagi”');
   });
-  await krok(11, 'gest-zaplacona', async () => {
+  await krok(11, 'gest-zaplacona', async (uwaga) => {
     await swiezo();
     await zakladka('Faktury');
     const wiersz = await czekajNa(/^Kowalczyk Studio, /);
-    powloka(`input motionevent DOWN 900 ${wiersz.y}`);
-    for (const x of [860, 800, 720, 620, 500, 360, 220]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
-    foto('przesuniecie-wiersza');
-    powloka(`input motionevent UP 220 ${wiersz.y}`);
-    for (let i = 1; i <= 4; i++) {
-      await spij(400);
-      foto(`po-przesunieciu-${i}`);
+    const przesun = async (nazwa) => {
+      powloka(`input motionevent DOWN 900 ${wiersz.y}`);
+      for (const x of [860, 800, 720, 620, 500, 360, 220]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
+      foto(`przesuniecie-wiersza${nazwa}`);
+      powloka(`input motionevent UP 220 ${wiersz.y}`);
+    };
+    await przesun('');
+    const cofnij = await czekajNa('Cofnij', { ms: 4500 }).catch(() => null);
+    uwaga(cofnij ? 'pasek „Cofnij” jest bez animacji' : 'bez animacji systemu nie ma paska „Cofnij”');
+    // Jak na zwykłym telefonie: z animacjami. Drzewa ekranu wtedy nie ma, więc dowodem są zrzuty.
+    animacje(true);
+    try {
+      await uruchom();
+      await dotknij(/^Odblokuj/);
+      await czekajNa('Nowa faktura');
+      const { x, y } = znajdz(/^Faktury$/).at(-1);
+      powloka(`input tap ${x} ${y}`);
+      await spij(2000);
+      await przesun('-z-animacja');
+      for (let i = 1; i <= 4; i++) {
+        await spij(300);
+        foto(`pasek-cofnij-${i}`);
+      }
+    } finally {
+      animacje(false);
     }
-    await czekajNa('Cofnij', { ms: 4000 });
-    await dotknij('Cofnij');
-    foto('po-cofnieciu');
   });
   await krok(11, 'odswiezanie-i-przytrzymanie', async (uwaga) => {
     await swiezo();

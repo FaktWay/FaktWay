@@ -140,3 +140,8 @@ export function goraKlawiatury() {
   const obszar = /touchable region=SkRegion\(\((\d+),(\d+),(\d+),(\d+)\)/.exec(opis) ?? /mGivenContentInsets=\[\d+,(\d+)\]/.exec(opis);
   return obszar ? Number(obszar.length > 3 ? obszar[2] : obszar[1]) : null;
 }
+
+/** Animacje systemu i aplikacji (Reanimated czyta je przy starcie, więc potem trzeba uruchomić aplikację od nowa). */
+export function animacje(wlacz) {
+  for (const nazwa of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) powloka(`settings put global ${nazwa} ${wlacz ? 1 : 0}`);
+}

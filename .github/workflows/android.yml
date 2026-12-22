@@ -80,7 +80,7 @@ jobs:
     name: Obchód na emulatorze (${{ matrix.czesc }}, API ${{ matrix.api }})
     needs: apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -115,16 +115,20 @@ jobs:
           merge-multiple: true
       - name: Zależności strony
         run: pnpm install --frozen-lockfile
-      - name: Emulator Androida
-        run: bash scripts/ci/android-emulator.sh ${{ matrix.api }}
+      # Przed emulatorem: razem nie mieszczą się w pamięci i build strony stawał.
       - name: Lokalny serwer testowy
+        timeout-minutes: 25
         if: matrix.czesc == 'serwer' || matrix.czesc == 'starszy'
         run: bash scripts/ci/android-serwer.sh
         env:
           CI: '1'
           NEXT_TELEMETRY_DISABLED: '1'
           NODE_OPTIONS: '--max-old-space-size=6144'
+      - name: Emulator Androida
+        timeout-minutes: 12
+        run: bash scripts/ci/android-emulator.sh ${{ matrix.api }}
       - name: Obchód aplikacji
+        timeout-minutes: 50
         run: node scripts/ci/android-obchod.mjs ${{ matrix.czesc }}
         env:
           APK_DIR: apk
