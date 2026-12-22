@@ -3,7 +3,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * Zajmowanie zadania (`bash scripts/start-sesji.sh --zajmij`): dwóch budowniczych
@@ -150,8 +153,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-// Kilka sesji naraz to kilkadziesiąt procesów gita: zwykle 2 s, ale na zajętym Macu bywa ponad domyślne 5 s.
-describe('dwa starty naraz', { timeout: 15_000 }, () => {
+describe('dwa starty naraz', () => {
   it('oba dochodzą do zajęcia w tej samej chwili: jedno zadanie dostaje jedna sesja, druga następne', async () => {
     const bramka = bramkaNaZajeciu(2);
     const [a, b] = await Promise.all([startWTle(sesja('a'), bramka), startWTle(sesja('b'), bramka)]);

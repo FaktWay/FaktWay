@@ -3,9 +3,12 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ETYKIETY_ZGODY, etykietaWazna } from '@/scripts/filtr/straz.mjs';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * `scripts/dev/po-kolei.sh`: ciężkie polecenia (build, lokalny E2E, lokalna baza) z wielu
@@ -97,7 +100,7 @@ describe('po-kolei.sh', () => {
     expect((await koniec(start('b', ...praca('b', 0)))).kod).toBe(0);
     expect((await poA).kod).not.toBe(0);
     expect(wpisy()).toEqual(['a start', 'posprzątane', 'b start', 'b koniec']);
-  }, 15_000);
+  });
 
   it('zatrzymanie w kolejce: skrypt kończy, polecenie nigdy nie rusza', async () => {
     const a = koniec(start('a', ...praca('a', 1)));
