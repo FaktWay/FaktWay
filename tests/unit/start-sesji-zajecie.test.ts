@@ -238,6 +238,13 @@ describe('ta sama sesja', () => {
     expect(start(a).zajete).toBe('Z-002');
   });
 
+  it('seria: po scalonym PR ta sama sesja dostaje następne zadanie', () => {
+    const a = sesja('a');
+    start(a);
+    writeFileSync(ghScalone, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));
+    expect(start(a).zajete).toBe('Z-002');
+  });
+
   it('--pomin: odkłada zadanie i zajmuje następne; odłożone nie wraca przy kolejnym starcie', () => {
     const a = sesja('a');
     start(a);

@@ -19,7 +19,8 @@ publiczne: bez cen, nazw biur, imion i planów sprzedaży.
   na `zrobione` po scaleniu PR budowniczego). Kontrola „Zadania: tylko
   planista” zatrzymuje każdy inny PR, który dotyka planu, PR z forka i plan,
   który nie przechodzi walidatora.
-- **Budowniczy** to sesja, która robi jedno zadanie. Bierze następne zadanie
+- **Budowniczy** to sesja, która robi serię najwyżej 5 zadań, jedno po drugim,
+  każde na swojej gałęzi i w swoim PR (niżej „Seria zadań”). Bierze następne zadanie
   ze skryptu startowego, pracuje na gałęzi `budowa/<id>-<temat>` (np.
   `budowa/Z-001-lista-faktur`), pisze `docs/budowa/postep/<id>.md` i otwiera
   PR. Planu nie zmienia: gdy zadanie jest źle opisane, pisze to w postępie
@@ -74,6 +75,19 @@ tylko pokazuje stan i niczego nie zajmuje.
 - **Odłożenie zadania:** `bash scripts/start-sesji.sh --zajmij --pomin Z-014`.
 - **Ręczne zwolnienie**, gdy budowniczy na pewno padł i nie ma co czekać:
   `git push origin :refs/zajete/Z-014`. Podgląd: `git ls-remote origin 'refs/zajete/*'`.
+
+- **Ciężkie polecenia po kolei:** build, lokalny E2E i lokalną bazę puszcza się przez
+  `bash scripts/dev/po-kolei.sh <polecenie>`. Drugi budowniczy na tym samym komputerze
+  czeka, aż pierwszy skończy. Kilka kroków, które muszą iść razem (baza i testy na niej),
+  to jedno wywołanie z `bash -c '… && …'`.
+
+### Seria zadań
+
+Serię zaczyna człowiek (`/nastepne-zadanie`). Budowniczy bierze następne zadanie, dopiero
+gdy jego poprzedni PR jest scalony, w kolejce albo ma wszystko zielone i czeka tylko na
+`zgoda:*`. Kończy po 5 zadaniach, a wcześniej przy `STOP`, braku wolnych zadań, blokadzie,
+dwóch nieudanych naprawach z rzędu albo po pierwszym kompakcie rozmowy (wtedy kończy
+bieżące zadanie). Na końcu jeden raport o całej serii.
 
 Sesja naprawy (`--naprawa` albo gałąź `naprawa/*`) planu nie dostaje: naprawia
 to, co zatrzymało nocny pełny zestaw.
