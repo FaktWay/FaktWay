@@ -69,7 +69,7 @@ tylko pokazuje stan i niczego nie zajmuje.
   dopóki nie ma ono PR z zielonymi kontrolami. Rozpoznaje ją znacznik w katalogu
   gita jej worktree, więc jeden budowniczy to jeden worktree, od początku do końca.
 - **Zajęcie wygasa** po 90 minutach bez znaku życia (zajęcie, ponowny start albo
-  wypchnięty commit na gałęzi zadania). Dopiero wtedy zadanie i jego gałąź wracają
+  świeży commit na gałęzi zadania; liczy się data commita). Dopiero wtedy zadanie i jego gałąź wracają
   do wzięcia. Czas: `WAZNOSC_ZAJECIA_S` w `scripts/ci/zadania.mjs`.
 - **Odłożenie zadania:** `bash scripts/start-sesji.sh --zajmij --pomin Z-014`.
 - **Ręczne zwolnienie**, gdy budowniczy na pewno padł i nie ma co czekać:

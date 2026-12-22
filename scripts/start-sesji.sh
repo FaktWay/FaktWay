@@ -56,7 +56,7 @@ REF="refs/remotes/$ZDALNE/$GALAZ"
 KATALOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAPRAWA=0
 ZAJMIJ=0
-POMIN=0
+POMIN=''  # odłożone zadania, w postaci do podpowiedzi: „ --pomin Z-NNN”
 OPCJE_WYBORU=()  # dla zadania.mjs: --zajmij, --pomin Z-NNN
 PROBY_ZAJECIA=10
 
@@ -86,7 +86,7 @@ czytaj_argumenty() {
       --zajmij) ZAJMIJ=1; OPCJE_WYBORU+=(--zajmij) ;;
       --pomin)
         [[ "${1:-}" =~ ^Z-[0-9]{3,}$ ]] || { uzycie >&2; blad "--pomin potrzebuje id zadania, np. Z-014."; }
-        POMIN=1
+        POMIN+=" --pomin $1"
         OPCJE_WYBORU+=(--pomin "$1")
         shift ;;
       -h|--pomoc|--help) uzycie; exit 0 ;;
@@ -207,7 +207,7 @@ $powod"
   galaz_zadania="$(printf '%s\n' "$wynik" | sed -n 2p)"
   galaz_zadania="${galaz_zadania#galaz }"
   if [ "$ZAJMIJ" = 1 ] && [ "$do_zajecia" != - ]; then
-    echo "Zajęte dla tej sesji: $do_zajecia. Inna sesja go nie dostanie, dopóki pracujesz: zajęcie odnawia każdy wypchnięty commit i ponowny start, a wygasa po 90 minutach ciszy."
+    echo "Zajęte dla tej sesji: $do_zajecia. Inna sesja go nie dostanie, dopóki pracujesz: zajęcie odnawia każdy świeży commit wypchnięty na gałąź zadania i ponowny start, a wygasa po 90 minutach ciszy."
   fi
   # Tekst walidatora (sekcja do naprawy, PR w toku, następne zadanie), oczyszczony.
   printf '%s\n' "$wynik" | tail -n +4 | head -n 40 | czysc
@@ -219,11 +219,11 @@ $powod"
     'naprawa Z-'[0-9]*|'dopilnuj Z-'[0-9]*)
       case "$galaz_zadania" in
         "budowa/${rodzaj#* }"*[!A-Za-z0-9._/-]*) blad "walidator podał dziwną nazwę gałęzi zadania." ;;
-        "budowa/${rodzaj#* }"*) echo "Pracuj na gałęzi tego PR (git switch $galaz_zadania)." ;;
+        "budowa/${rodzaj#* }"*) echo "Pracuj na gałęzi tego PR ($(jak_przejsc "$galaz_zadania"))." ;;
         *) blad "walidator podał gałąź innego zadania." ;;
       esac
       case "$rodzaj" in naprawa*)
-        echo "Gdy czerwona jest tylko kontrola, która czeka na zgodę właściciela (zgoda:*): bash scripts/start-sesji.sh --zajmij --pomin ${rodzaj#* }" ;;
+        echo "Gdy czerwona jest tylko kontrola, która czeka na zgodę właściciela (zgoda:*): bash scripts/start-sesji.sh --zajmij$POMIN --pomin ${rodzaj#* }" ;;
       esac ;;
     'zadanie Z-'[0-9][0-9][0-9]*)
       id="${rodzaj#zadanie }"
@@ -240,17 +240,33 @@ $powod"
         -|'') ;;
         "budowa/$id"*[!A-Za-z0-9._/-]*) blad "walidator podał dziwną nazwę gałęzi zadania." ;;
         "budowa/$id"*)
-          echo "Na $ZDALNE jest już gałąź $galaz_zadania bez otwartego PR: pracuj na niej (git switch $galaz_zadania), bez drugiej gałęzi." ;;
+          echo "Na $ZDALNE jest już gałąź $galaz_zadania bez otwartego PR: pracuj na niej ($(jak_przejsc "$galaz_zadania")), bez drugiej gałęzi." ;;
         *) blad "walidator podał gałąź innego zadania." ;;
       esac
-      if [ "$ZAJMIJ" = 0 ] && [ "$trzyma" = moje ]; then
+      # `do_zajecia` to zadanie tej sesji; przy własnym PR jest inne niż następne z planu.
+      if [ "$ZAJMIJ" = 0 ] && [ "$trzyma $do_zajecia" = "moje $id" ]; then
         echo "Zadanie $id trzyma ta sesja (ta kopia repo)."
+      elif [ "$ZAJMIJ" = 0 ] && [ "$trzyma $do_zajecia" = "wygaslo $id" ]; then
+        echo "Zajęcie $id tej sesji wygasło, ale nikt zadania nie przejął. Odnów je przed dalszą pracą: bash scripts/start-sesji.sh --zajmij"
       elif [ "$ZAJMIJ" = 0 ]; then
         echo "To podgląd, zadanie nie jest zajęte. Budowniczy zajmuje je przed pracą: bash scripts/start-sesji.sh --zajmij"
       fi ;;
     *)
       blad "walidator planu zwrócił nieoczekiwany wynik." ;;
   esac
+}
+
+# Polecenie przejścia na gałąź zadania. Gałąź otwarta w innym worktree (sesja, która padła)
+# nie da się przełączyć drugi raz: wtedy praca na odłączonym HEAD.
+jak_przejsc() {
+  local tu inne
+  tu="$(g rev-parse --show-toplevel)"
+  inne="$(g worktree list --porcelain | awk -v b="branch refs/heads/$1" -v tu="worktree $tu" '/^worktree /{w=$0} $0==b && w!=tu{print; exit}')"
+  if [ -z "$inne" ]; then
+    echo "git switch $1"
+  else
+    echo "gałąź jest otwarta w innym worktree, więc: git fetch $ZDALNE $1 && git switch --detach FETCH_HEAD, a wypychasz przez git push $ZDALNE HEAD:refs/heads/$1"
+  fi
 }
 
 # U13: PR i gałęzie budowniczego. Status w planie zmienia tylko planista, więc
@@ -290,7 +306,7 @@ znacznik_kopii() {
   local plik
   plik="$(g rev-parse --absolute-git-dir)/faktway-kopia"
   if [ "$ZAJMIJ" = 1 ] && [ ! -s "$plik" ]; then
-    LC_ALL=C od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$plik"
+    LC_ALL=C od -An -N16 -tx1 /dev/urandom | tr -d ' \n' 2>/dev/null >"$plik"
   fi
   cat "$plik" 2>/dev/null || true
 }
@@ -303,7 +319,7 @@ zbierz_zajecia() {
   for _ in 1 2 3; do
     wynik="$(g_siec ls-remote "$ZDALNE" 'refs/zajete/*' 'refs/heads/budowa/*')" \
       || blad "nie da się odczytać zajętych zadań z $ZDALNE: $(skrot "$wynik")"
-    printf '%s\n' "$wynik" | grep -E '^[0-9a-f]{40,}[[:space:]]+refs/(zajete/Z-[0-9]+|heads/budowa/.+)$' >"$katalog/refy.txt" || true
+    printf '%s\n' "$wynik" | grep -E '^[0-9a-f]{40,}[[:space:]]+refs/(zajete/Z-[0-9]{3,}|heads/budowa/.+)$' >"$katalog/refy.txt" || true
     refy=()
     while read -r _ ref; do refy+=("$ref"); done <"$katalog/refy.txt"
     [ ${#refy[@]} -eq 0 ] && break
@@ -330,13 +346,16 @@ zbierz_zajecia() {
 
 # Zajmuje zadanie na origin. Kod 1: inna sesja była szybsza (wybierz jeszcze raz).
 zajmij() {
-  local katalog="$1" id="$2" ref="refs/zajete/$2" bylo jest drzewo nowy wynik
+  local katalog="$1" id="$2" ref="refs/zajete/$2" bylo jest drzewo nowy wynik kopia
   [[ "$id" =~ ^Z-[0-9]{3,}$ ]] || blad "walidator podał dziwne id zadania."
+  # Zajęcie bez znacznika byłoby niczyje i nieczytelne dla innych sesji.
+  kopia="$(znacznik_kopii)"
+  [[ "$kopia" =~ ^[0-9a-f]{32}$ ]] || blad "nie da się zapisać znacznika tej kopii repo (plik faktway-kopia w $(g rev-parse --absolute-git-dir))."
   bylo="$(sed -n "s#^\([0-9a-f]*\)[[:space:]]*$ref\$#\1#p" "$katalog/refy.txt")"
   drzewo="$(g mktree </dev/null)" || blad "nie da się zapisać zajęcia zadania."
   nowy="$(GIT_AUTHOR_NAME=start-sesji GIT_AUTHOR_EMAIL=start-sesji@localhost \
     GIT_COMMITTER_NAME=start-sesji GIT_COMMITTER_EMAIL=start-sesji@localhost \
-    g commit-tree "$drzewo" ${bylo:+-p "$bylo"} -m "Zajęte: $id" -m "Kopia: $(znacznik_kopii)")" \
+    g commit-tree "$drzewo" ${bylo:+-p "$bylo"} -m "Zajęte: $id" -m "Kopia: $kopia")" \
     || blad "nie da się zapisać zajęcia zadania."
   wynik="$(g_siec push --quiet "$ZDALNE" "$nowy:$ref")" && return 0
   # Odmowa: wyścig (ref się zmienił) to jeszcze jedna próba, wszystko inne to stop.
@@ -349,7 +368,10 @@ zajmij() {
 
 main() {
   czytaj_argumenty "$@"
-  [ "$ZAJMIJ" = 1 ] || [ "$POMIN" = 0 ] || blad "--pomin działa tylko z --zajmij."
+  [ "$ZAJMIJ" = 1 ] || [ -z "$POMIN" ] || blad "--pomin działa tylko z --zajmij."
+  if [ "$ZAJMIJ" = 1 ] && sesja_naprawy; then
+    blad "sesja naprawy nie bierze zadań z planu: uruchom skrypt bez --zajmij."
+  fi
   pobierz_main
   sprawdz_stop
   sesja_naprawy || pokaz_zadanie

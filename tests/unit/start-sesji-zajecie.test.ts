@@ -247,6 +247,82 @@ describe('ta sama sesja', () => {
   });
 });
 
+describe('uwagi drugiego czytelnika', () => {
+  it('podgląd przy własnym PR nie mówi, że sesja trzyma następne zadanie', () => {
+    const a = sesja('a');
+    start(a);
+    writeFileSync(ghOtwarte, JSON.stringify([pr(1200, 'budowa/Z-001-lista', W_TOKU)]));
+    const podglad = start(a, []).out;
+    expect(podglad).toContain('Z-002: Zadanie Z-002');
+    expect(podglad).not.toContain('trzyma ta sesja');
+    expect(podglad).toContain('To podgląd');
+  });
+
+  it('dwa PR czekające na zgodę: podpowiedź pamięta odłożone i doprowadza do nowego zadania', () => {
+    writeFileSync(ghOtwarte, JSON.stringify([pr(1160, 'budowa/Z-001-a', CZERWONA), pr(1161, 'budowa/Z-002-b', CZERWONA)]));
+    const a = sesja('a');
+    let w = start(a);
+    const kolejne = [w.zajete];
+    for (let i = 0; i < 2; i++) {
+      const args = /start-sesji\.sh (--zajmij( --pomin Z-\d+)+)/.exec(w.out)?.[1];
+      expect(args, w.out).toBeDefined();
+      w = start(a, args?.split(' '));
+      kolejne.push(w.zajete);
+    }
+    expect(kolejne).toEqual(['Z-001', 'Z-002', 'Z-003']);
+  });
+
+  it('podgląd odróżnia wygasłe własne zajęcie od ważnego', () => {
+    const a = sesja('a');
+    start(a);
+    postarz('Z-001', 200);
+    const wygasle = start(a, []).out;
+    expect(wygasle).toContain('Zajęcie Z-001 tej sesji wygasło');
+    expect(wygasle).not.toContain('trzyma ta sesja');
+    start(a);
+    expect(start(a, []).out).toContain('Zadanie Z-001 trzyma ta sesja');
+  });
+
+  it('gałąź otwarta w worktree poprzedniej sesji: polecenie, które działa', () => {
+    const padla = sesja('padla');
+    wypchnijGalaz('budowa/Z-001-lista', 120);
+    git(padla, ['fetch', '-q', 'origin', 'budowa/Z-001-lista:refs/heads/budowa/Z-001-lista']);
+    git(padla, ['switch', '-q', 'budowa/Z-001-lista']);
+    const b = sesja('b');
+    const w = start(b);
+    expect(w.zajete).toBe('Z-001');
+    expect(w.out).not.toContain('git switch budowa/Z-001-lista');
+    const polecenie = /git fetch origin budowa\/Z-001-lista && git switch --detach FETCH_HEAD/.exec(w.out)?.[0];
+    expect(polecenie, w.out).toBeDefined();
+    expect(spawnSync('bash', ['-c', polecenie ?? 'false'], { cwd: b, env }).status).toBe(0);
+    expect(w.out).toContain('git push origin HEAD:refs/heads/budowa/Z-001-lista');
+  });
+
+  it('bez znacznika kopii (nie da się go zapisać) nic nie zajmuje: kod 2', () => {
+    const a = sesja('a');
+    mkdirSync(join(git(a, ['rev-parse', '--absolute-git-dir']), 'faktway-kopia'));
+    expect(start(a).status).toBe(2);
+    expect(zajeciaNaOrigin()).toEqual([]);
+  });
+
+  it('nowy commit na gałęzi odłożonego zadania nie zabiera sesji od bieżącego', () => {
+    const a = sesja('a');
+    start(a);
+    start(a, ['--zajmij', '--pomin', 'Z-001']);
+    postarz('Z-001', 40);
+    postarz('Z-002', 20);
+    wypchnijGalaz('budowa/Z-001-lista', 0);
+    expect(start(a).zajete).toBe('Z-002');
+  });
+
+  it('--zajmij w sesji naprawy odmawia, a ref o złej nazwie nikogo nie zatrzymuje', () => {
+    const a = sesja('a');
+    expect(start(a, ['--naprawa', '--zajmij']).status).toBe(2);
+    git(klon, ['push', '-q', 'origin', 'HEAD:refs/zajete/Z-1']);
+    expect(start(a).zajete).toBe('Z-001');
+  });
+});
+
 describe('sesja, która padła', () => {
   it('przed upływem ważności jej zadanie i gałąź są zajęte, po upływie gałąź wraca do kontynuacji', () => {
     start(sesja('padla'));

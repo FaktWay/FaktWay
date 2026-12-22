@@ -11,7 +11,8 @@
 // `--nastepne` wypisuje w pierwszej linii `zadanie Z-NNN`, `pusty` (lista
 // pusta) albo `brak` (nic do wzięcia), w drugiej `galaz <nazwa>` albo
 // `galaz -` (wypchnięta gałąź zadania do kontynuacji), w trzeciej
-// `moje Z-NNN` (ta sesja już je trzyma), `zajmij Z-NNN` (co ma zająć) albo
+// `moje Z-NNN` (ta sesja już je trzyma), `wygaslo Z-NNN` (jej zajęcie wygasło,
+// nikt go nie przejął), `zajmij Z-NNN` (co ma zająć) albo
 // `zajmij -`, dalej tekst dla człowieka. Z `--zajmij` tekst mówi tylko o tym jednym zadaniu, a pierwsza
 // linia bywa też `naprawa Z-NNN` (jego PR jest czerwony) albo `dopilnuj Z-NNN`
 // (własny PR z kontrolami w toku). `--otwarte` i `--scalone` to wynik `gh pr list --json`, a
@@ -205,25 +206,26 @@ export const WAZNOSC_ZAJECIA_S = 90 * 60;
  * Kto trzyma które zadanie.
  * @param {{ zajecia?: string[], galezie?: string[], kopia?: string, teraz: number }} dane
  *   `zajecia`: linie `Z-NNN <kopia> <czas>`, `galezie`: linie `<gałąź> <czas>`; `kopia` to znacznik tej kopii repo
- * @returns {Map<string, { moje: boolean, czas: number, wazneDo: number, zywe: boolean }>}
+ * @returns {Map<string, { moje: boolean, zajeto: number, czas: number, wazneDo: number, zywe: boolean }>}
+ *   `zajeto`: samo zajęcie, `czas`: ostatni znak życia (także commit na gałęzi)
  */
 export function stanZajec({ zajecia = [], galezie = [], kopia = '', teraz }) {
   const wynik = new Map();
-  const wpis = (id, czasTekst, moje) => {
+  const wpis = (id, czasTekst, moje, zajecie) => {
     const czas = Number(czasTekst);
     if (!Number.isInteger(czas) || czas <= 0) throw new Error(`zajęcie ${id}: zły czas`);
-    const w = wynik.get(id) ?? { moje: false, czas: 0 };
-    wynik.set(id, { moje: w.moje || moje, czas: Math.max(w.czas, czas) });
+    const w = wynik.get(id) ?? { moje: false, zajeto: 0, czas: 0 };
+    wynik.set(id, { moje: w.moje || moje, zajeto: zajecie ? czas : w.zajeto, czas: Math.max(w.czas, czas) });
   };
   for (const linia of zajecia) {
     const [id, czyja, czas] = linia.split(' ');
     if (!ID.test(id)) throw new Error(`zajęcie z dziwnym id: ${bezSterujacych(id)}`);
-    wpis(id, czas, kopia !== '' && czyja === kopia);
+    wpis(id, czas, kopia !== '' && czyja === kopia, true);
   }
   for (const linia of galezie) {
     const [galaz, czas] = linia.split(' ');
     const id = idZGalezi(galaz);
-    if (id) wpis(id, czas, false);
+    if (id) wpis(id, czas, false, false);
   }
   // Czas z przyszłości (zły zegar) też się kończy: zajęcie nie może trzymać zadania bez końca.
   for (const w of wynik.values()) {
@@ -272,8 +274,9 @@ export function wybierzZadanie(dane, stan = new Map(), zajecia = new Map(), pomi
   let nastepne = null;
   let zapasowe = null;
   const zostaje = (rodzaj, zadanie, reszta) => {
-    const { czas } = zajecia.get(zadanie.id);
-    if (!moje || czas >= moje.czas) moje = { rodzaj, zadanie, czas, ...reszta };
+    // Data zajęcia, nie commita: nowy commit na gałęzi odłożonego zadania nie przestawia sesji.
+    const { zajeto, zywe } = zajecia.get(zadanie.id);
+    if (!moje || zajeto >= moje.zajeto) moje = { rodzaj, zadanie, zajeto, zywe, ...reszta };
   };
   for (const z of zadania) {
     if (z?.status !== 'do-zrobienia' && z?.status !== 'w-toku') continue;
@@ -407,7 +410,7 @@ function main(argv) {
   else if (!nastepne) wyjscie.push('brak');
   else wyjscie.push(`zadanie ${nastepne.zadanie.id}`);
   wyjscie.push(`galaz ${(tylkoPR ? cel.galaz : nastepne?.galaz) ?? '-'}`);
-  wyjscie.push(`${moje ? 'moje' : 'zajmij'} ${cel?.zadanie.id ?? '-'}`);
+  wyjscie.push(`${!moje ? 'zajmij' : moje.zywe ? 'moje' : 'wygaslo'} ${cel?.zadanie.id ?? '-'}`);
   // Z `--zajmij` tylko to, co sesja zajmuje; bez niego cały obraz.
   const naprawy = opcje.zajmij ? (cel?.rodzaj === 'naprawa' ? [cel] : []) : doNaprawy;
   if (naprawy.length > 0) {
@@ -433,7 +436,7 @@ function main(argv) {
     wyjscie.push('Następne zadanie z docs/budowa/zadania.json:', `  ${z.id}: ${linia(z.tytul)}`);
     // Przed opisem i kryteriami: `start-sesji.sh` pokazuje tylko pierwsze 40 linii.
     const zamiast = nastepne.zapasowe ? ` i weź ${nastepne.zapasowe.id}` : '';
-    const jak = nastepne.zapasowe && opcje.zajmij ? ` (bash scripts/start-sesji.sh --zajmij --pomin ${z.id})` : '';
+    const jak = nastepne.zapasowe && opcje.zajmij ? ` (bash scripts/start-sesji.sh --zajmij${[...opcje.pomin, z.id].map((id) => ` --pomin ${id}`).join('')})` : '';
     for (const { id, numer } of nastepne.scaloneZaleznosci)
       wyjscie.push(
         `  Zależność ${id} (#${numer}) jest scalona, ale planista jeszcze jej nie oznaczył: przeczytaj docs/budowa/postep/${id}.md. Gdy została tam praca, której to zadanie potrzebuje, nie zaczynaj go, napisz to w raporcie${zamiast}${jak}.`,
