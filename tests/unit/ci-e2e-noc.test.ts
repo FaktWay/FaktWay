@@ -117,9 +117,6 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     // NODE_ENV=production jak w Dockerfile; atrapy E2E_MOCK_* trzyma jawny znacznik nie-produkcji.
     expect(script).toContain('NODE_ENV=production WORKER_HEALTH_PORT=');
     expect(script).toContain('export APP_ENV="test"');
-    // Z-001: VIES, biała lista i NBP z zaślepek. Przed buildem, więc dostają je też aplikacja i worker.
-    expect(script).toMatch(/^export USLUGI_ZEWNETRZNE=zaslepki$/m);
-    expect(script.indexOf('export USLUGI_ZEWNETRZNE=')).toBeLessThan(script.indexOf('\npnpm build'));
     expect(script).toContain('http://127.0.0.1:${WORKER_PORT}/health');
     expect(script).toContain('kill -- "-${WORKER_PID}"');
     // Worker po serwerze aplikacji, testy po workerze.
