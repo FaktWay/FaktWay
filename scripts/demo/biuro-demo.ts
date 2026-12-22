@@ -160,8 +160,15 @@ interface PulaSql extends Sql {
  * w transakcji (00052). Pulę daje pg-boss, bo osobnego sterownika repo nie ma;
  * kolejki nie startujemy.
  */
-export async function usunBiuroDemo(databaseUrl: string): Promise<{ firmy: number; logo: string | null }> {
+export async function usunBiuroDemo(
+  databaseUrl: string,
+  opcje: { takzeDopisane?: boolean } = {},
+): Promise<{ firmy: number; logo: string | null }> {
   const pula = new PgBoss({ connectionString: databaseUrl }).getDb() as unknown as PulaSql;
+  // Rzutowanie wyłącza kontrolę typów, więc zmiana w pg-boss ma się zatrzymać tutaj, a nie w połowie resetu.
+  for (const metoda of ['open', 'close', 'withTransaction'] as const) {
+    if (typeof pula[metoda] !== 'function') throw new Error(`pg-boss nie ma już metody ${metoda}. Reset wymaga poprawki skryptu.`);
+  }
   await pula.open();
   try {
     return await pula.withTransaction(async (tx) => {
@@ -169,8 +176,16 @@ export async function usunBiuroDemo(databaseUrl: string): Promise<{ firmy: numbe
       if (biuro && biuro.demo !== true) throw new Error('Biuro o identyfikatorze biura demo nie ma znacznika demo. Niczego nie usuwam.');
 
       const { rows: klienci } = await tx.executeSql('SELECT tenant_id FROM public.biuro_klienci WHERE biuro_id = $1', [BIURO_ID]);
+      const wlasne = FIRMY_DEMO.map((f) => f.id);
+      const { rows: dopisane } = await tx.executeSql(
+        'SELECT t.name FROM public.biuro_klienci AS k JOIN public.tenants AS t ON t.id = k.tenant_id WHERE k.biuro_id = $1 AND NOT (t.id = ANY($2::uuid[])) ORDER BY t.name',
+        [BIURO_ID, wlasne],
+      );
+      if (dopisane.length > 0 && !opcje.takzeDopisane) {
+        throw new Error(`W biurze demo są firmy spoza skryptu: ${dopisane.map((d) => String(d.name)).join(', ')}. Niczego nie usuwam. Żeby usunąć także je, dodaj --takze-dopisane.`);
+      }
       // Własne identyfikatory także bez wpisu w biuro_klienci: tak wygląda przerwane zakładanie.
-      const firmy = [...new Set([...klienci.map((k) => String(k.tenant_id)), ...FIRMY_DEMO.map((f) => f.id)])];
+      const firmy = [...new Set([...klienci.map((k) => String(k.tenant_id)), ...wlasne])];
 
       // Ten sam warunek co strażnik faktur (00224): takiej faktury nie usunie żadna rola, więc lepiej powiedzieć której.
       const { rows: [faktura] } = await tx.executeSql(
@@ -204,13 +219,14 @@ export async function usunBiuroDemo(databaseUrl: string): Promise<{ firmy: numbe
   }
 }
 
-const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--nazwa "Nazwa"] [--logo plik.png] | --reset';
+const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--nazwa "Nazwa"] [--logo plik.png] | --reset [--takze-dopisane]';
 
 export async function uruchom(argumenty: string[]): Promise<string> {
   const { values: opcje } = parseArgs({
     args: argumenty,
-    options: { reset: { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' } },
+    options: { reset: { type: 'boolean' }, 'takze-dopisane': { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' } },
   });
+  if (opcje['takze-dopisane'] && !opcje.reset) throw new Error(UZYCIE);
   if (opcje.reset && (opcje.nazwa !== undefined || opcje.logo !== undefined)) throw new Error(UZYCIE);
 
   // Każdy ustawiony adres, także ten, którego to wywołanie nie użyje: mieszana konfiguracja to pomyłka.
@@ -224,7 +240,7 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   const sprawdzMagazyn = async () => odmowNaProdukcji({ 'Adres magazynu plików': getR2Config().endpoint }, process.env);
 
   if (opcje.reset) {
-    const { firmy, logo } = await usunBiuroDemo(wymagana('DATABASE_URL'));
+    const { firmy, logo } = await usunBiuroDemo(adresy.DATABASE_URL ?? wymagana('DATABASE_URL'), { takzeDopisane: opcje['takze-dopisane'] });
     if (logo) {
       await sprawdzMagazyn().then(() => usunPlikLogo(logo)).catch((e: unknown) => {
         console.error(`Dane usunięte, ale plik logo został w magazynie (${logo}): ${e instanceof Error ? e.message : String(e)}`);
@@ -236,7 +252,8 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   // Zły plik zatrzymuje skrypt przed pierwszym zapisem.
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
   if (logo) await sprawdzMagazyn();
-  const admin = createScriptAdminClient();
+  // Ten sam adres, który sprawdził strażnik.
+  const admin = createScriptAdminClient(adresy.NEXT_PUBLIC_SUPABASE_URL ?? wymagana('NEXT_PUBLIC_SUPABASE_URL'));
   const biuro = await zalozBiuroDemo(admin, { nazwa: opcje.nazwa });
   if (logo) await zmienLogo(admin, logo, biuro.logo_storage_key);
   return `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto ${KONTO_EMAIL}.`;

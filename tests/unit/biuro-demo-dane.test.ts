@@ -88,6 +88,27 @@ describe('odmowa na produkcji', () => {
     await expect(sprawdz('https://198.51.100.7', { FAKTFLOW_INFRA_ENV: niepelny })).rejects.toThrow('infra.env');
   });
 
+  it('rozpoznaje produkcję, gdy jedna strona ma nazwę serwera, a druga numer IP', async () => {
+    const zNazwami = path.join(katalog, 'nazwy.env');
+    writeFileSync(zNazwami, 'APP=root@app.example.net\nOPS=root@ops.example.net\nDB=root@db.example.net\n');
+    const dns: Record<string, string[]> = {
+      'app.example.net': ['198.51.100.1'], 'ops.example.net': ['198.51.100.2'], 'db.example.net': ['198.51.100.3'],
+      'alias.example.org': ['198.51.100.3'], 'proby.example.org': ['198.51.100.9'],
+    };
+    const ustalIp = async (host: string) => {
+      if (/^[0-9.]+$/.test(host)) return [host];
+      if (!dns[host]) throw new Error('ENOTFOUND');
+      return dns[host];
+    };
+    const z = (adres: string) => odmowNaProdukcji({ ADRES: adres }, { FAKTFLOW_INFRA_ENV: zNazwami }, ustalIp);
+    await expect(z('postgresql://u:p@198.51.100.3/postgres')).rejects.toThrow('wskazuje produkcję');
+    await expect(z('https://alias.example.org')).rejects.toThrow('wskazuje produkcję');
+    await expect(z('https://proby.example.org')).resolves.toBeUndefined();
+    await expect(z('https://nieznany.example.org')).rejects.toThrow('nie udało się ustalić');
+    delete dns['ops.example.net'];
+    await expect(z('https://proby.example.org')).rejects.toThrow('nie udało się ustalić');
+  });
+
   it('przepuszcza bazę na tym komputerze i zdalną spoza listy', async () => {
     await expect(sprawdz('http://127.0.0.1:54321')).resolves.toBeUndefined();
     await expect(sprawdz('postgresql://postgres:postgres@localhost:54322/postgres')).resolves.toBeUndefined();

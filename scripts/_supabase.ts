@@ -13,8 +13,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { createSupabaseFetch, enableWorkerSupabaseTimeouts } from '../lib/supabase/fetch-timeout';
 
-export function createScriptAdminClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+/** `url` podaje skrypt, który sam sprawdził adres i musi pisać dokładnie pod niego. */
+export function createScriptAdminClient(url = process.env.NEXT_PUBLIC_SUPABASE_URL): SupabaseClient {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!url) throw new Error('NEXT_PUBLIC_SUPABASE_URL nie jest ustawione');

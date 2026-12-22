@@ -51,6 +51,8 @@ async function stan() {
 
 const zaloz = (nazwa?: string) => zalozBiuroDemo(admin, { nazwa });
 const usun = () => usunBiuroDemo(getRlsTestDatabaseUrl());
+/** Sprzątanie testu: także po przerwanym przebiegu z firmą dopisaną. */
+const usunWszystko = () => usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
 
 async function usunObce() {
   await admin.from('biura').delete().eq('id', OBCE_BIURO);
@@ -60,7 +62,7 @@ async function usunObce() {
 describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_000 }, () => {
   beforeAll(async () => {
     process.env.BIURO_DEMO_HASLO = PASS;
-    await usun();
+    await usunWszystko();
     await usunObce();
     const zapisy = [
       await admin.from('biura').insert({ id: OBCE_BIURO, nazwa: 'Biuro obce', demo: true }),
@@ -72,7 +74,7 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
 
   afterAll(async () => {
     if (!hasDatabase) return;
-    await usun();
+    await usunWszystko();
     await usunObce();
     delete process.env.BIURO_DEMO_HASLO;
   }, 60_000);
@@ -171,6 +173,22 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     } finally {
       await admin.from('expense_inbox_mailboxes').delete().eq('tenant_id', OBCA_FIRMA);
     }
+  });
+
+  it('--reset przy firmie dopisanej ręcznie odmawia, a z --takze-dopisane usuwa ją razem z biurem', async () => {
+    const dopisana = '00500500-0000-4000-8000-000000000002';
+    const zapisy = [
+      await admin.from('tenants').insert({ id: dopisana, nip: '9480000067', name: 'Firma dopisana' }),
+      await admin.from('biuro_klienci').insert({ biuro_id: BIURO_ID, tenant_id: dopisana, rodzaj: 'spolka' }),
+    ];
+    for (const { error } of zapisy) expect(error).toBeNull();
+    const przed = await stan();
+    await expect(usun()).rejects.toThrow('Firma dopisana');
+    expect(await stan()).toEqual(przed);
+
+    expect(await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true })).toEqual({ firmy: 61, logo: null });
+    expect(await wiersze('tenants', 'id', 'id', [dopisana, OBCA_FIRMA])).toEqual([{ id: OBCA_FIRMA }]);
+    await zaloz();
   });
 
   it('--logo zapisuje plik i klucz, nowe logo kasuje stary plik, a --reset ostatni', async () => {

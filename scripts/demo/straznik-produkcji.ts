@@ -65,8 +65,11 @@ function hostAdresu(nazwa: string, adres: string): string {
   return url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
 }
 
+type UstalIp = (host: string) => Promise<string[]>;
+const ustalIpZDns: UstalIp = async (host) => (await lookup(host, { all: true })).map((a) => a.address);
+
 /** Rzuca, gdy którykolwiek z adresów wskazuje produkcję albo nie da się tego sprawdzić. */
-export async function odmowNaProdukcji(adresy: Record<string, string>, env: Env): Promise<void> {
+export async function odmowNaProdukcji(adresy: Record<string, string>, env: Env, ustalIp: UstalIp = ustalIpZDns): Promise<void> {
   for (const nazwa of ['VERCEL_ENV', 'APP_ENV', 'NEXT_PUBLIC_APP_ENV']) {
     if (/^\s*prod(uction)?\s*$/i.test(env[nazwa] ?? '')) {
       throw new Error(`${nazwa} mówi, że to produkcja. Skrypt danych demo działa tylko na bazie testowej.`);
@@ -82,12 +85,15 @@ export async function odmowNaProdukcji(adresy: Record<string, string>, env: Env)
       throw new Error(`${nazwa}: bez pełnego .agents/infra.env nie da się sprawdzić, czy to produkcja. Dozwolona jest tylko baza na tym komputerze.`);
     }
     if (serwery.includes(host)) throw new Error(odmowa);
+    // Po obu stronach numery IP: jedna konfiguracja może mieć nazwę serwera, a druga jego numer.
     let ip: string[];
+    let ipProdukcji: string[];
     try {
-      ip = (await lookup(host, { all: true })).map((a) => a.address);
+      ip = await ustalIp(host);
+      ipProdukcji = (await Promise.all(serwery.map(ustalIp))).flat();
     } catch {
-      throw new Error(`${nazwa}: nie udało się ustalić adresu IP hosta, więc nie wiadomo, czy to produkcja.`);
+      throw new Error(`${nazwa}: nie udało się ustalić numeru IP hosta albo serwera produkcji, więc nie wiadomo, czy to produkcja.`);
     }
-    if (ip.some((a) => serwery.includes(a))) throw new Error(odmowa);
+    if (ip.some((a) => ipProdukcji.includes(a))) throw new Error(odmowa);
   }
 }

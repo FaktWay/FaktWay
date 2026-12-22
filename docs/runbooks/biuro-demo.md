@@ -38,8 +38,8 @@ Usunięcie biura demo, jego konta i firm:
 pnpm tsx scripts/demo/biuro-demo.ts --reset
 ```
 
-Reset usuwa każdą firmę przypisaną do biura demo, także dopisaną ręcznie, razem z jej danymi.
-Idzie w jednej transakcji: przy błędzie nic nie znika.
+Gdy ktoś dopisał do biura demo inne firmy, reset odmawia i podaje ich nazwy. Z `--takze-dopisane`
+usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędzie nic nie znika.
 
 ## Kiedy skrypt odmawia
 
