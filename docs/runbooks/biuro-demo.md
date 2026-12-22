@@ -52,8 +52,11 @@ Idzie w jednej transakcji: przy błędzie nic nie znika.
 - **„ma fakturę … wysłaną albo czekającą na wysyłkę do KSeF”** (`--reset`): takiej faktury baza nie
   pozwala usunąć żadnej roli. Biura demo nie da się wtedy usunąć osobno, trzeba postawić bazę testową
   od nowa (lokalnie `pnpm db:local reset`, kasuje całą lokalną bazę). Na firmach demo nie wysyłaj faktur do KSeF.
-- **„ma dane poza firmami biura demo”** (`--reset`): konto demo założyło coś w innej firmie, np. skrzynkę
-  na koszty. Usuń to w aplikacji i powtórz reset.
+- **„ma dane poza firmami biura demo”** (`--reset`): na konto demo wskazują wiersze tabel z komunikatu,
+  np. skrzynka na koszty innej firmy. Aplikacja ich nie usuwa: usuń je albo przepisz na inne konto
+  w bazie testowej i powtórz reset, albo postaw bazę od nowa.
+- **„plik logo został w magazynie”** (`--reset`): dane są usunięte, został sam plik. Usuń go z magazynu
+  pod podanym kluczem.
 
 **Tunel SSH do produkcji ma adres lokalny i skrypt go nie rozpozna.** Przed uruchomieniem zamknij
 tunele do bazy.

@@ -220,8 +220,8 @@ export async function uruchom(argumenty: string[]): Promise<string> {
     if (wartosc) adresy[nazwa] = wartosc;
   }
   await odmowNaProdukcji(adresy, process.env);
-  /** Bez R2_ENDPOINT adres magazynu powstaje z identyfikatora konta, więc sprawdzamy ten gotowy. */
-  const sprawdzMagazyn = () => odmowNaProdukcji({ 'Adres magazynu plików': getR2Config().endpoint }, process.env);
+  /** Bez R2_ENDPOINT adres magazynu powstaje z identyfikatora konta, więc sprawdzamy ten gotowy. Async, żeby brak R2_* był odrzuceniem, a nie wyjątkiem poza `.catch`. */
+  const sprawdzMagazyn = async () => odmowNaProdukcji({ 'Adres magazynu plików': getR2Config().endpoint }, process.env);
 
   if (opcje.reset) {
     const { firmy, logo } = await usunBiuroDemo(wymagana('DATABASE_URL'));

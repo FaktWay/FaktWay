@@ -161,6 +161,18 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     expect((await admin.from('invoices').select('ksef_status').eq('id', id).single()).data).toEqual({ ksef_status: 'draft' });
   });
 
+  it('--reset przy danych konta demo w obcej firmie podaje tabelę i niczego nie usuwa', async () => {
+    const { error } = await admin.from('expense_inbox_mailboxes').insert({ tenant_id: OBCA_FIRMA, token: 'demabdemabdemabdemab', owner_id: KONTO_ID });
+    expect(error).toBeNull();
+    try {
+      const przed = await stan();
+      await expect(usun()).rejects.toThrow('expense_inbox_mailboxes.owner_id');
+      expect(await stan()).toEqual(przed);
+    } finally {
+      await admin.from('expense_inbox_mailboxes').delete().eq('tenant_id', OBCA_FIRMA);
+    }
+  });
+
   it('--logo zapisuje plik i klucz, nowe logo kasuje stary plik, a --reset ostatni', async () => {
     const katalog = mkdtempSync(path.join(tmpdir(), 'biuro-demo-logo-'));
     const pliki = new Set<string>();
@@ -201,8 +213,22 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
       await expect(uruchom(['--logo', zly])).rejects.toThrow('Logo:');
       expect(await klucz()).toBe(drugie);
 
+      vi.stubEnv('R2_ENDPOINT', 'https://pliki.faktway.pl');
+      await expect(uruchom(['--logo', path.join(katalog, 'a.png')])).rejects.toThrow('wskazuje produkcję');
+      expect(await klucz()).toBe(drugie);
+      vi.stubEnv('R2_ENDPOINT', `http://127.0.0.1:${port}`);
+
       expect(await uruchom(['--reset'])).toContain('firmy (60)');
       expect([...pliki]).toEqual([]);
+
+      // Reset bez ustawień magazynu: dane znikają, a skrypt podaje klucz pliku, który został.
+      await zaloz();
+      const trzecie = await logo('a.png', 'red');
+      vi.stubEnv('R2_ACCOUNT_ID', '');
+      const bledy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await uruchom(['--reset'])).toContain('firmy (60)');
+      expect(bledy.mock.calls.flat().join(' ')).toContain(trzecie);
+      bledy.mockRestore();
       await zaloz();
     } finally {
       vi.unstubAllEnvs();
