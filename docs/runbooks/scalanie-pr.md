@@ -226,7 +226,14 @@ ją tylko według aktualnych reguł z `main`.
   `timed_out`, `merge_conflict`) i tylko raz na tym samym commicie. Po drugim
   wyrzuceniu, po ręcznym wyjęciu z kolejki albo przy nieznanym powodzie czeka na
   push z naprawą albo na człowieka (etykieta `scal`). PR maszynerii, nocne
-  i Renovate wpisuje ponownie ta sama droga co za pierwszym razem.
+  i Renovate wpisuje ponownie ta sama droga co za pierwszym razem. PR, który
+  wypadł i nie wrócił, wypisuje raport dnia („wypadły z kolejki scalania
+  i nie wróciły”).
+- „Pomijam (etykieta scal)” w dzienniku automatu nie znaczy, że PR utknął:
+  zwykle stoi wtedy w kolejce albo wyszedł z niej przed mniej niż 10 minutami.
+  Ponowny wpis potrzebuje dwóch przebiegów automatu (pierwszy zdejmuje `scal`,
+  drugi wpisuje). Harmonogram GitHuba potrafi milczeć kilka godzin, więc przy
+  małym ruchu przyspiesza to Actions → Automat scalania → Run workflow.
 
 ## Stos PR
 
