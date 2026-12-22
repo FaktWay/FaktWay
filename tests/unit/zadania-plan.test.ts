@@ -208,6 +208,58 @@ describe('wybierzZadanie: plan i stan PR (U13)', () => {
     expect(w.nastepne?.zadanie.id).toBe('Z-002');
   });
 
+  // Status zmienia tylko planista, raz na tydzień. Bez tego Z-006 czekało na niego, choć PR #1167 (Z-002) był już na main.
+  describe('zależność na main odblokowuje następne zadanie, zanim planista ją oznaczy', () => {
+    const lancuch = plan(z('Z-002'), z('Z-006', 'do-zrobienia', ['Z-002']), z('Z-007', 'do-zrobienia', ['Z-006']));
+    const scalony = { number: 1167, headRefName: 'budowa/Z-002-koszt-regula-globalna' };
+    const postep = ['docs/budowa/postep/README.md', 'docs/budowa/postep/Z-002.md'];
+    const id = (dane: unknown, stan: Parameters<typeof stanZadanZPR>[0]) => wybierzZadanie(dane, stanZadanZPR(stan)).nastepne?.zadanie.id ?? null;
+
+    it('PR z listy gh albo scalenie z historii main: następne jest Z-006, z numerem PR zależności', () => {
+      for (const dane of [{ scalone: [scalony] }, { scaloneZGita: ['Merge pull request #1167 from FaktWay/budowa/Z-002-koszt-regula-globalna'] }]) {
+        const w = wybierzZadanie(lancuch, stanZadanZPR({ ...dane, postep }));
+        expect(w.nastepne?.zadanie.id).toBe('Z-006');
+        expect(w.nastepne?.scaloneZaleznosci).toEqual([{ id: 'Z-002', numer: 1167 }]);
+      }
+    });
+
+    it('zależność w toku ze scalonym PR też odblokowuje; oznaczona przez planistę: bez dopisku', () => {
+      expect(id(plan(z('Z-002', 'w-toku'), z('Z-006', 'do-zrobienia', ['Z-002'])), { scalone: [scalony], postep })).toBe('Z-006');
+      const w = wybierzZadanie(plan(z('Z-002', 'zrobione'), z('Z-006', 'do-zrobienia', ['Z-002'])), stanZadanZPR({ scalone: [scalony], postep }));
+      expect(w.nastepne).toMatchObject({ zadanie: { id: 'Z-006' }, scaloneZaleznosci: [], zapasowe: null });
+    });
+
+    it('scalony PR bez postępu na main (inna gałąź docelowa albo cofnięty): nie odblokowuje', () => {
+      expect(id(lancuch, { scalone: [scalony] })).toBeNull();
+      expect(id(lancuch, { scalone: [scalony], postep: ['docs/budowa/postep/Z-0021.md', 'inne/Z-002.md'] })).toBeNull();
+    });
+
+    it('drugi PR zależności otwarty albo sam otwarty PR: nie odblokowuje; scalenie z forka: Z-002 dalej do wzięcia', () => {
+      const druga = otwarty(1180, 'budowa/Z-002-druga-czesc', [kontrola('CI', 'SUCCESS')]);
+      expect(id(lancuch, { scalone: [scalony], otwarte: [druga], postep })).toBeNull();
+      expect(id(lancuch, { otwarte: [druga], postep })).toBeNull();
+      expect(id(lancuch, { scalone: [{ ...scalony, isCrossRepository: true }], postep })).toBe('Z-002');
+    });
+
+    it('wstrzymane trzyma zadanie, także przez zależność pośrednią; jedna z dwóch zależności też', () => {
+      const wstrzymana = plan(z('Z-002', 'wstrzymane'), z('Z-006', 'do-zrobienia', ['Z-002']), z('Z-007', 'do-zrobienia', ['Z-006']));
+      const szoste = { number: 1190, headRefName: 'budowa/Z-006-silnik' };
+      expect(id(wstrzymana, { scalone: [scalony], postep })).toBeNull();
+      expect(id(wstrzymana, { scalone: [scalony, szoste], postep: [...postep, 'docs/budowa/postep/Z-006.md'] })).toBeNull();
+      expect(id(lancuch, { scalone: [scalony, szoste], postep: [...postep, 'docs/budowa/postep/Z-006.md'] })).toBe('Z-007');
+      const dwie = plan(z('Z-002'), z('Z-003', 'wstrzymane'), z('Z-006', 'do-zrobienia', ['Z-002', 'Z-003']));
+      expect(id(dwie, { scalone: [scalony], postep })).toBeNull();
+    });
+
+    it('zadanie zapasowe: pierwsze dalsze z zależnościami zrobionymi (częściowy PR nie zatrzymuje kolejki)', () => {
+      const d = plan(z('Z-002'), z('Z-006', 'do-zrobienia', ['Z-002']), z('Z-004', 'do-zrobienia', ['Z-002']), z('Z-008'), z('Z-013'));
+      const w = wybierzZadanie(d, stanZadanZPR({ scalone: [scalony], postep }));
+      expect(w.nastepne?.zadanie.id).toBe('Z-006');
+      expect(w.nastepne?.zapasowe?.id).toBe('Z-008');
+      expect(wybierzZadanie(lancuch, stanZadanZPR({ scalone: [scalony], postep })).nastepne?.zapasowe).toBeNull();
+    });
+  });
+
   it('wszystkie wolne zadania mają PR: brak następnego', () => {
     const d = plan(z('Z-001'), z('Z-002', 'do-zrobienia', ['Z-001']));
     expect(wybierzZadanie(d, stanZadanZPR({ otwarte: [otwarty(5, 'budowa/Z-001-a')] })).nastepne).toBeNull();
@@ -236,6 +288,20 @@ describe('zadania.mjs --nastepne ze stanem PR (U13)', () => {
     expect(tekst.indexOf('Najpierw napraw')).toBeGreaterThanOrEqual(0);
     expect(tekst.indexOf('Najpierw napraw')).toBeLessThan(tekst.indexOf('Następne zadanie'));
     expect(tekst).toContain('Z-002 (PR #1160): Testy');
+  });
+
+  it('zależność na main, ale nieoznaczona: zadanie do wzięcia, polecenie przeczytania jej postępu i zadanie zapasowe', () => {
+    const scalone = zapisz('scalone-zaleznosc.json', JSON.stringify([{ number: 1167, headRefName: 'budowa/Z-002-koszt' }]));
+    const postep = zapisz('postep.txt', 'docs/budowa/postep/README.md\ndocs/budowa/postep/Z-002.md\n');
+    const dane = JSON.stringify(plan(z('Z-002'), z('Z-006', 'do-zrobienia', ['Z-002']), z('Z-008')));
+    const r = cli(['--nastepne', '--scalone', scalone, '--postep', postep], dane);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.split('\n').slice(0, 2)).toEqual(['zadanie Z-006', 'galaz -']);
+    expect(r.stdout).toMatch(/Z-002 \(#1167\).*docs\/budowa\/postep\/Z-002\.md.*weź Z-008\./);
+    // Bez dowodu, że PR jest na main, zależność dalej trzyma zadanie i nie ma dopisku.
+    const bez = cli(['--nastepne', '--scalone', scalone], dane);
+    expect(bez.stdout.split('\n')[0]).toBe('zadanie Z-008');
+    expect(bez.stdout).not.toContain('postep/Z-002.md');
   });
 
   it('zły JSON stanu PR: kod 1 (fail-closed)', () => {

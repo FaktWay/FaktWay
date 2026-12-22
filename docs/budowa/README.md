@@ -38,9 +38,14 @@ Skrypt pobiera świeży `origin/main` i:
 1. Sprawdza plik `STOP` (czerwony nocny pełny zestaw E2E). Jest: kod 3, nowe zadania
    stoją ([`stop-srodowiska-prob.md`](../runbooks/stop-srodowiska-prob.md)).
 2. Pokazuje następne zadanie: pierwsze o statusie `do-zrobienia`, którego
-   wszystkie zależności są `zrobione` i które nie ma jeszcze otwartego ani
+   wszystkie zależności są spełnione i które nie ma jeszcze otwartego ani
    scalonego PR z gałęzi `budowa/<id>-*` (status w planie zmienia tylko planista,
-   więc bez tego zadanie z PR wyszłoby drugi raz). Mówi też, czy na
+   więc bez tego zadanie z PR wyszłoby drugi raz). Zależność jest spełniona, gdy
+   ma status `zrobione` albo gdy jej PR jest już na `main`: scalony, z plikiem
+   `postep/<id>.md` na `origin/main`, bez drugiego, otwartego PR i z własnymi
+   zależnościami spełnionymi. Wtedy skrypt każe najpierw przeczytać ten postęp,
+   bo PR mógł być częściowy, i podaje zadanie zapasowe na taki wypadek.
+   Zależność `wstrzymane` trzyma zadanie, także pośrednio. Mówi też, czy na
    `origin/main` jest już `postep/<id>.md` (wtedy czytasz go i kontynuujesz)
    i czy na origin jest już gałąź zadania bez PR (wtedy na niej kontynuujesz).
    PR zadania z czerwoną kontrolą albo konfliktem z `main` pokazuje osobno,
@@ -74,9 +79,10 @@ to, co zatrzymało nocny pełny zestaw.
 
 - `id`: `Z-` i co najmniej 3 cyfry, bez powtórzeń.
 - `status`: `do-zrobienia`, `w-toku`, `zrobione` albo `wstrzymane`.
-- `zalezy_od`: id zadań, które muszą być `zrobione` wcześniej. Każde musi
-  istnieć, bez cykli. Zadanie jest `w-toku` albo `zrobione` tylko wtedy, gdy
-  wszystkie jego zależności są `zrobione`.
+- `zalezy_od`: id zadań, które muszą być gotowe wcześniej (`zrobione` albo już
+  na `main`, zob. „Start sesji”). Każde musi istnieć, bez cykli. W planie
+  zadanie jest `w-toku` albo `zrobione` tylko wtedy, gdy wszystkie jego
+  zależności są `zrobione`.
 - Innych pól nie ma (literówka w nazwie pola zatrzymuje walidator).
 
 Sprawdzenie lokalnie:

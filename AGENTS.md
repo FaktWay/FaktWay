@@ -59,7 +59,8 @@ Aplikacja SaaS do wystawiania i odbierania faktur VAT w integracji z KSeF 2.0 (K
 
 1. **Scalanie.** Etykietę `scal` nadaje automat scalania (`.github/workflows/automat-scalania.yml`, co 10 minut):
    PR otwarty, nie szkic, baza `main`, gałąź z tego repo, bez konfliktu, bez `wstrzymaj`, z kompletem zielonych
-   kontroli (w tym Recenzja AI 1 i 2). Agent otwiera gotowy PR (nie szkic) i sam `scal` nie nadaje.
+   kontroli (w tym Recenzja AI 1 i 2). Przy pliku `STOP` na `main` tylko gałęzie `naprawa/*` i `stop/*`.
+   Agent otwiera gotowy PR (nie szkic) i sam `scal` nie nadaje.
    - Automat pomija PR, który zmienia maszynerię filtra (`MASZYNERIA` w `scripts/filtr/straz.mjs`: workflowy,
      skrypty CI, hooki, `.claude/**`). Taki PR agent scala jedną linią `./scripts/ops/scal-pr.sh N` (`--czekaj`, gdy
      chcesz wynik) dopiero wtedy, gdy właściciel nadał potrzebne etykiety `zgoda:*`, żadna kontrola nie jest
