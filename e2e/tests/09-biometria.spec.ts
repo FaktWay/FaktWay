@@ -3,6 +3,7 @@ import { devices, type BrowserContext, type CDPSession, type Page } from '@playw
 
 import { totpCode } from '../../tests/helpers/totp';
 import { test, expect } from '../fixtures';
+import { otworzMenuKonta } from '../helpers/hydratacja';
 import { POWOD_PRODUKCJA_NA_HTTP, PRODUKCJA_NA_HTTP } from '../helpers/test-data';
 
 /**
@@ -104,17 +105,9 @@ async function enterCode(page: Page, secret: string) {
   await page.getByRole('button', { name: 'Zweryfikuj', exact: true }).click();
 }
 
-/** Kliknięcie przed hydratacją nie otwiera menu, więc ponawiamy, aż pozycja się pokaże. */
-async function openAccountMenu(page: Page) {
-  await expect(async () => {
-    await page.getByRole('button', { name: 'Menu konta' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Wyloguj' })).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 20_000 });
-}
-
 async function signOutViaMenu(page: Page) {
   await page.goto('/dashboard');
-  await openAccountMenu(page);
+  await otworzMenuKonta(page);
   await page.getByRole('menuitem', { name: 'Wyloguj' }).click();
   await page.waitForURL(/\/login/);
 }
@@ -401,7 +394,7 @@ test.describe('Zapamiętaj mnie i bezczynność', () => {
     await page.waitForURL(PANEL_URL);
     await page.goto('/invoices');
     // Zegar przesuwamy dopiero po hydratacji: wcześniej `IdleWatcher` nie ma jeszcze timerów.
-    await openAccountMenu(page);
+    await otworzMenuKonta(page);
     await page.keyboard.press('Escape');
     await page.clock.fastForward('59:30');
     await expect(page.getByRole('dialog', IDLE_DIALOG)).toBeVisible();
@@ -418,7 +411,7 @@ test.describe('Zapamiętaj mnie i bezczynność', () => {
     expect(days).toBeLessThanOrEqual(90);
 
     await page.goto('/invoices');
-    await openAccountMenu(page);
+    await otworzMenuKonta(page);
     await page.keyboard.press('Escape');
     await page.clock.fastForward('01:01:00');
     await page.clock.fastForward('01:00');
