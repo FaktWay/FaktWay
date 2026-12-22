@@ -7,11 +7,12 @@
 //
 // Numer = największy użyty + 1. Użyte numery to pliki
 // `supabase/migrations/NNNNN_*.sql`: w katalogu roboczym, na `origin/main`
-// (po `git fetch origin main`) i w OTWARTYCH PR (`gh pr list`). Wyjątek
+// (po `git fetch origin main`), w OTWARTYCH PR (`gh pr list`) i w pozostałych
+// worktree tego repo (druga sesja przed swoim PR). Wyjątek
 // z audytu bloku 1, 00200, jest pomijany. Na stdout trafia tylko numer
 // (5 cyfr), reszta na stderr, więc działa `NR=$(node scripts/dev/nastepna-migracja.mjs)`.
 //
-// Skrypt niczego nie rezerwuje. Kolizję dwóch PR rozstrzyga kolejka scalania
+// Skrypt niczego nie rezerwuje: załóż plik migracji od razu po odczytaniu numeru. Kolizję dwóch PR rozstrzyga kolejka scalania
 // (tests/unit/migracje-rejestr.test.ts na commicie grupy): przegrany PR po
 // `git merge origin/main` uruchamia skrypt jeszcze raz i zmienia numer pliku.
 // Brak `gh` albo sieci to ostrzeżenie, nie błąd: numer liczy się wtedy z dysku
@@ -117,6 +118,13 @@ function zOtwartychPr(korzen, ostrzezenia) {
   }
 }
 
+/** Numery z pozostałych worktree tego repo: druga sesja mogła założyć plik, którego nie ma jeszcze w PR. */
+export function zInnychKopii(korzen, env = process.env) {
+  const lista = polecenie('git', ['worktree', 'list', '--porcelain'], { cwd: korzen, env });
+  const kopie = lista.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
+  return kopie.flatMap((kopia) => (existsSync(join(kopia, KATALOG)) ? zDysku(kopia) : []));
+}
+
 export function main(argv = process.argv.slice(2)) {
   const bezSieci = argv.includes('--bez-sieci');
   const nieznane = argv.filter((a) => a !== '--bez-sieci');
@@ -137,7 +145,16 @@ export function main(argv = process.argv.slice(2)) {
   const origin = zOriginMain(korzen, ostrzezenia, { fetch: !bezSieci });
   const prs = bezSieci ? null : zOtwartychPr(korzen, ostrzezenia);
 
-  const numery = [...dysk, ...(origin ?? []), ...(prs ?? []).map((p) => p.numer)];
+  let kopie = [];
+  if (!bezSieci) {
+    try {
+      kopie = zInnychKopii(korzen);
+    } catch {
+      ostrzezenia.push('Nie odczytałem innych worktree: numer mogła już zająć druga sesja na tym komputerze.');
+    }
+  }
+
+  const numery = [...dysk, ...(origin ?? []), ...(prs ?? []).map((p) => p.numer), ...kopie];
   const nastepny = nastepnyNumer(numery);
 
   const opisy = [`dysk ${numer5(maks(dysk) ?? 0)}`];
@@ -146,6 +163,7 @@ export function main(argv = process.argv.slice(2)) {
     const najwyzszy = prs.filter((p) => !POMIJANE_NUMERY.includes(p.numer)).sort((a, b) => b.numer - a.numer)[0];
     opisy.push(najwyzszy ? `otwarte PR ${numer5(najwyzszy.numer)} (#${najwyzszy.pr})` : 'otwarte PR: brak migracji');
   }
+  if (kopie.length > 0) opisy.push(`inne worktree ${numer5(maks(kopie) ?? 0)}`);
   console.error(`Największe użyte numery: ${opisy.join(', ')}.`);
   for (const tekst of ostrzezenia) console.error(`Uwaga: ${tekst}`);
   console.error('Numer nie jest zarezerwowany: nadaj go plikowi od razu. Kolizję rozstrzyga kolejka scalania (test unikalności).');

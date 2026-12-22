@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { nastepnyNumer, numer5, numerZPliku, POMIJANE_NUMERY } from '../../scripts/dev/nastepna-migracja.mjs';
+import { nastepnyNumer, numer5, numerZPliku, POMIJANE_NUMERY, zInnychKopii } from '../../scripts/dev/nastepna-migracja.mjs';
 
 /**
  * `scripts/dev/nastepna-migracja.mjs` zastępuje wiersz „następny wolny”
@@ -64,6 +66,29 @@ describe('numerZPliku', () => {
       expect(numerZPliku(plik)).toBeNull();
     },
   );
+});
+
+describe('dwóch budowniczych na jednym komputerze', () => {
+  it('widzi numer, który druga sesja ma na razie tylko na dysku swojego worktree', () => {
+    const katalog = realpathSync(mkdtempSync(join(tmpdir(), 'nastepna-migracja-')));
+    // Bez zmiennych gita z otoczenia: hook przed pushem daje GIT_DIR prawdziwego repo.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))) as NodeJS.ProcessEnv;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', join(katalog, 'a'), '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { env, stdio: 'pipe' });
+    const migracja = (kopia: string, nazwa: string) => {
+      const plik = join(katalog, kopia, 'supabase/migrations', nazwa);
+      mkdirSync(dirname(plik), { recursive: true });
+      writeFileSync(plik, '');
+    };
+    migracja('a', '00242_wspolna.sql');
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'start');
+    git('worktree', 'add', '-q', '--detach', join(katalog, 'b'));
+    expect(nastepnyNumer(zInnychKopii(join(katalog, 'a'), env))).toBe(243);
+    migracja('b', '00243_druga_sesja.sql');
+    expect(nastepnyNumer(zInnychKopii(join(katalog, 'a'), env))).toBe(244);
+  });
 });
 
 describe('przebieg skryptu bez sieci', () => {
