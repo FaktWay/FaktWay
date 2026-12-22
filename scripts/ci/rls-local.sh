@@ -13,7 +13,7 @@ trap cleanup EXIT
 mv supabase/migrations supabase/migrations.ci
 mkdir -p supabase/migrations
 # postgres-meta zostaje: generuje typy dla kontroli `types/database.ts` na końcu.
-supabase start -x studio,imgproxy,mailpit,inbucket,edge-runtime,logflare,vector,supavisor,realtime,storage-api
+bash scripts/ci/supabase-start.sh -x studio,imgproxy,mailpit,inbucket,edge-runtime,logflare,vector,supavisor,realtime,storage-api
 rmdir supabase/migrations
 mv supabase/migrations.ci supabase/migrations
 

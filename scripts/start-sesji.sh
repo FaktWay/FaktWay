@@ -56,7 +56,8 @@ REF="refs/remotes/$ZDALNE/$GALAZ"
 KATALOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAPRAWA=0
 ZAJMIJ=0
-POMIN=()
+POMIN=0
+OPCJE_WYBORU=()  # dla zadania.mjs: --zajmij, --pomin Z-NNN
 PROBY_ZAJECIA=10
 
 uzycie() {
@@ -82,10 +83,11 @@ czytaj_argumenty() {
     shift
     case "$arg" in
       --naprawa) NAPRAWA=1 ;;
-      --zajmij) ZAJMIJ=1 ;;
+      --zajmij) ZAJMIJ=1; OPCJE_WYBORU+=(--zajmij) ;;
       --pomin)
         [[ "${1:-}" =~ ^Z-[0-9]{3,}$ ]] || { uzycie >&2; blad "--pomin potrzebuje id zadania, np. Z-014."; }
-        POMIN+=(--pomin "$1")
+        POMIN=1
+        OPCJE_WYBORU+=(--pomin "$1")
         shift ;;
       -h|--pomoc|--help) uzycie; exit 0 ;;
       *) uzycie >&2; blad "nieznany argument: $arg" ;;
@@ -188,7 +190,7 @@ pokaz_zadanie() {
         --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
         --scalone-git "$tymczasowy/scalone-git.txt" --postep "$tymczasowy/postep.txt" \
         --zajecia "$tymczasowy/zajecia.txt" --zywe-galezie "$tymczasowy/zywe-galezie.txt" --kopia "$(znacznik_kopii)" \
-        $([ "$ZAJMIJ" = 1 ] && echo --zajmij) ${POMIN[@]+"${POMIN[@]}"} \
+        ${OPCJE_WYBORU[@]+"${OPCJE_WYBORU[@]}"} \
         2>"$tymczasowy/bledy")"; then
       powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
       blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
@@ -347,7 +349,7 @@ zajmij() {
 
 main() {
   czytaj_argumenty "$@"
-  [ "$ZAJMIJ" = 1 ] || [ ${#POMIN[@]} -eq 0 ] || blad "--pomin działa tylko z --zajmij."
+  [ "$ZAJMIJ" = 1 ] || [ "$POMIN" = 0 ] || blad "--pomin działa tylko z --zajmij."
   pobierz_main
   sprawdz_stop
   sesja_naprawy || pokaz_zadanie

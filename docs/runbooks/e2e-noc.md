@@ -89,6 +89,13 @@ nie dubluje: istniejąca gałąź i plik zostają, otwarty PR zatrzymuje kolejny
   (`zapisStop` w `scripts/ci/recenzja-ai.mjs`); Recenzja AI 2, filtr
   i Agent guard go nie dotyczą (plik w katalogu głównym, bez kodu).
 
+## PR ze zmianą zestawu budzi automat scalania
+
+Na PR, który zmienia `e2e/**` albo skrypty zestawu, pełny zestaw kończy się
+zwykle jako ostatni. Job „Automat scalania: obudź po pełnym E2E” uruchamia
+wtedy automat scalania, żeby zielony PR nie czekał na jego harmonogram. To nie
+„Budzik nocy” (niżej), który pilnuje samej nocy.
+
 ## Znane błędy
 
 Każdy to osobna naprawa. Po naprawie usuń znacznik w teście i wiersz tutaj.

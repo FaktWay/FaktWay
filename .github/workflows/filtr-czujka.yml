@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       od:
-        description: 'Od kiedy szukać aktów (RRRR-MM-DD); puste = 3 dni wstecz'
+        description: 'Od jakiego dnia ogłoszenia szukać aktów (RRRR-MM-DD); puste = 14 dni wstecz'
         required: false
         default: ''
 
