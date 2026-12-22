@@ -15,9 +15,10 @@ import { JOB_TESTOW, JOB_ZAPISU_STOP } from '../../scripts/nocny/raport-dnia.mjs
  */
 const root = process.cwd();
 const workflow = readFileSync(join(root, '.github/workflows/e2e-noc.yml'), 'utf8').replace(/\r\n/g, '\n');
-// Job z testami (bez sekretów) i job zapisu STOP (C3) osobno.
+// Job z testami (bez sekretów), job zapisu STOP (C3) i budzik automatu scalania osobno.
 const jobPelny = workflow.slice(workflow.indexOf('\n  pelny:\n'), workflow.indexOf('\n  stop:\n'));
-const jobStop = workflow.slice(workflow.indexOf('\n  stop:\n'));
+const jobStop = workflow.slice(workflow.indexOf('\n  stop:\n'), workflow.indexOf('\n  automat-po-e2e:\n'));
+const jobBudzik = workflow.slice(workflow.indexOf('\n  automat-po-e2e:\n'));
 const script = readFileSync(join(root, 'scripts/ci/e2e-dymny.sh'), 'utf8');
 const fixtures = readFileSync(join(root, 'e2e/fixtures.ts'), 'utf8');
 const authHelper = readFileSync(join(root, 'e2e/helpers/auth.ts'), 'utf8');
@@ -47,7 +48,10 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(jobPelny).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
     expect(workflow).not.toMatch(/faktway\.pl|faktflow\.pl|environment:/);
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
-    expect(workflow).not.toMatch(/^\s+[\w-]+: write\s*$/m);
+    // Jedyny zapis w całym pliku: budzik automatu (`actions: write`), osobny job bez kodu z repo.
+    expect(workflow.match(/^\s+[\w-]+: write\s*$/gm)?.map((w) => w.trim())).toEqual(['actions: write']);
+    expect(jobPelny).not.toMatch(/: write/);
+    expect(jobStop).not.toMatch(/: write/);
     expect(script).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl/);
     // Każda akcja przypięta do SHA.
     for (const uses of workflow.match(/uses: \S+/g) ?? []) expect(uses).toMatch(/@[0-9a-f]{40}$/);
@@ -81,6 +85,20 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     // Brak artefaktu nie przerywa joba: skrypt liczy brak podsumowania jako czerwony.
     expect(workflow.match(/continue-on-error: true/g)).toHaveLength(1);
     expect(jobStop).toMatch(/uses: actions\/download-artifact@[0-9a-f]{40} # v4\.3\.0\n {8}continue-on-error: true\n/);
+  });
+
+  it('na PR budzi automat scalania po ostatnim jobie (#1172 czekał zielony na harmonogram)', () => {
+    expect(workflow.indexOf('\n  automat-po-e2e:\n')).toBeGreaterThan(workflow.indexOf('\n  stop:\n'));
+    expect(jobBudzik).toContain("\n    name: 'Automat scalania: obudź po pełnym E2E'\n");
+    // Czeka na każdy inny job tego workflowu: inaczej automat zobaczy kontrolę w toku.
+    const joby = [...workflow.slice(workflow.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z][\w-]*):\n/gm)].map((m) => m[1]).filter((id) => id !== 'automat-po-e2e');
+    expect(joby).toEqual(['pelny', 'stop']);
+    expect(jobBudzik).toContain(`\n    needs: [${joby.join(', ')}]\n`);
+    expect(jobBudzik).toContain("\n    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository\n");
+    expect(jobBudzik).toMatch(/\n {4}permissions:\n {6}actions: write\n {4}steps:\n/);
+    expect(jobBudzik).not.toMatch(/secrets\.|uses:/);
+    // Porażka budzenia nie barwi PR na czerwono.
+    expect(jobBudzik).toContain('run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main || echo "::warning::');
   });
 
   it('skrypt: pełny zestaw to cały chromium bez ponowień i bez filtra tagów, z wynikiem JSON', () => {

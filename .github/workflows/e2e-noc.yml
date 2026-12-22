@@ -22,6 +22,7 @@ on:
     paths:
       - .github/workflows/e2e-noc.yml
       - scripts/ci/e2e-dymny.sh
+      - scripts/ci/supabase-start.sh
       - scripts/ci/e2e-https.mjs
       - scripts/ci/e2e-noc-wynik.mjs
       - scripts/ci/e2e-noc-stop.mjs
@@ -128,3 +129,21 @@ jobs:
           GH_TOKEN: ${{ secrets.AUTOMAT_SCALANIA_TOKEN }}
           WYNIK_TESTOW: ${{ needs.pelny.result }}
         run: node scripts/ci/e2e-noc-stop.mjs pobrane
+
+  # PR, który zmienia testy przeglądarkowe, kończy ten workflow jako ostatni: automat
+  # scalania obudzony po CI widzi jeszcze kontrolę w toku i pomija PR (#1172 stał zielony
+  # 10 minut). Osobny job bez kodu z repo, bo tylko on ma prawo uruchomić workflow.
+  automat-po-e2e:
+    name: 'Automat scalania: obudź po pełnym E2E'
+    needs: [pelny, stop]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Wywołaj automat scalania
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Porażka budzenia nie barwi PR na czerwono (jak w ci.yml).
+        run: gh workflow run automat-scalania.yml --repo "${{ github.repository }}" --ref main || echo "::warning::Nie udało się obudzić automatu scalania."
