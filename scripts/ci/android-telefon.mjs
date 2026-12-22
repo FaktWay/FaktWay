@@ -98,7 +98,7 @@ export async function wstecz() {
 }
 
 export async function przewin(ile = 900) {
-  powloka(`input swipe 540 ${Math.min(1700, 800 + ile)} 540 ${Math.max(300, 1700 - ile)} 400`);
+  powloka(`input swipe 540 1700 540 ${Math.max(300, 1700 - ile)} 400`);
   await spij(700);
 }
 

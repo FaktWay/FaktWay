@@ -77,7 +77,7 @@ jobs:
           if-no-files-found: error
 
   obchod:
-    name: Obchód na emulatorze (${{ matrix.czesc }})
+    name: Obchód na emulatorze (${{ matrix.czesc }}, API ${{ matrix.api }})
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -86,7 +86,13 @@ jobs:
       matrix:
         # przyklad i wyglad: APK na telefon z danymi przykładowymi; serwer: APK
         # dla emulatora na lokalnym serwerze testowym.
-        czesc: [przyklad, wyglad, serwer]
+        # starszy: to samo APK co serwer na Androidzie 12 i 9.
+        include:
+          - { czesc: przyklad, api: 35 }
+          - { czesc: wyglad, api: 35 }
+          - { czesc: serwer, api: 35 }
+          - { czesc: starszy, api: 31 }
+          - { czesc: starszy, api: 28 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,9 +115,9 @@ jobs:
       - name: Zależności strony
         run: pnpm install --frozen-lockfile
       - name: Emulator Androida
-        run: bash scripts/ci/android-emulator.sh 35
+        run: bash scripts/ci/android-emulator.sh ${{ matrix.api }}
       - name: Lokalny serwer testowy
-        if: matrix.czesc == 'serwer'
+        if: matrix.czesc == 'serwer' || matrix.czesc == 'starszy'
         run: bash scripts/ci/android-serwer.sh
         env:
           CI: '1'
@@ -126,7 +132,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: obchod-android-${{ matrix.czesc }}
+          name: obchod-android-${{ matrix.czesc }}-${{ matrix.api }}
           path: obchod/
           retention-days: 14
           if-no-files-found: warn

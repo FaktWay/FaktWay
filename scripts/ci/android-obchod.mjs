@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Obchód aplikacji na emulatorze Androida (M12b, lista 7a w
-// docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md). Trzy części:
+// docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md). Cztery części:
 //   przyklad   faktway-telefon.apk: ten sam plik, który idzie na telefon (dane przykładowe),
 //   wyglad     ten sam plik: wszystkie ekrany w ciemnym motywie i z największym tekstem,
-//   serwer     faktway-emulator.apk: logowanie, kod 2FA, blokada i szkic faktury na lokalnym serwerze.
+//   serwer     faktway-emulator.apk: logowanie, kod 2FA, blokada i szkic faktury na lokalnym serwerze,
+//   starszy    ten sam plik na Androidzie 12 i 9: logowanie, aparat, galeria (punkt 13).
 // Każdy krok sprawdza to, co da się sprawdzić w drzewie dostępności, i zostawia
 // zrzuty do oceny okiem (kolory, odstępy, fala). „Przeszło” znaczy tylko, że
 // krok doszedł do końca; ocenę listy 7a zapisuje się w docs/mobile/.
 //
-//   APK_DIR=apk OBCHOD_DIR=obchod node scripts/ci/android-obchod.mjs przyklad|wyglad|serwer
+//   APK_DIR=apk OBCHOD_DIR=obchod node scripts/ci/android-obchod.mjs przyklad|wyglad|serwer|starszy
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -491,11 +492,73 @@ async function palec(numer) {
 async function zalogujSerwer({ email, haslo }) {
   const poleEmail = await czekajNa('E-mail');
   await dotknij(znajdz('E-mail').find((w) => w.klasa === 'EditText') ?? poleEmail);
-  powloka('input keycombination 113 29');
+  // Zaznacza e-mail z poprzedniego logowania; Android 9 nie zna tego polecenia, a pole jest tam puste.
+  if (znajdz(/@/).length > 0) powloka('input keycombination 113 29');
   await wpisz(email);
   await dotknij(znajdz('Hasło').find((w) => w.klasa === 'EditText'));
   await wpisz(haslo);
   powloka('input keyevent KEYCODE_ENTER');
+}
+
+const ODMOWA = /^(Don.t allow|Deny)$/i;
+const ZGODA = /^(While using the app|Allow)$/i;
+
+/** Zdjęcie wydatku (7a, punkt 13): pytanie o aparat, odmowa z wyjściem, zgoda i systemowy aparat. */
+async function aparat() {
+  await krok(13, 'serwer-aparat', async (uwaga) => {
+    await uruchom();
+    await otworzLink('koszty/dodaj');
+    await dotknij('Zrób zdjęcie');
+    await spij(1500);
+    foto('pytanie-o-aparat');
+    zapiszDrzewo('pytanie-o-aparat');
+    await dotknij(ODMOWA);
+    if (znajdz(ODMOWA).length > 0) await dotknij(ODMOWA);
+    await czekajNa(/nie ma dostępu do aparatu/);
+    foto('aparat-odmowa');
+    await dotknij('Zrób zdjęcie jeszcze raz');
+    await dotknij('Zrób zdjęcie');
+    let pytan = 0;
+    for (let i = 0; i < 6 && naWierzchu() === false && znajdz(ZGODA).length === 0; i++) await spij(500);
+    while (pytan < 3 && znajdz(ZGODA).length > 0) {
+      if (pytan > 0) foto(`pytanie-o-zgode-${pytan + 1}`);
+      await dotknij(ZGODA);
+      pytan++;
+    }
+    uwaga(`pytań o zgodę: ${pytan}`);
+    await spij(4000);
+    foto('aparat');
+    zapiszDrzewo('aparat');
+    const wierzch = powloka('dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1');
+    uwaga(wierzch.replace(/.*u0 /, '').slice(0, 80));
+    wymagaj(/camera/i.test(wierzch), 'nie otworzył się aparat systemowy');
+  });
+}
+
+/** Punkt 13 na starszym Androidzie: logowanie, aparat i wybór zdjęcia bez uprawnienia do plików. */
+async function starszy() {
+  const konta = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP ?? '/tmp', 'android-konto.json'), 'utf8'));
+  adb('install', join(process.env.APK_DIR, 'faktway-emulator.apk'));
+  await krok(12, 'starszy-logowanie', async (uwaga) => {
+    uwaga(`Android ${powloka('getprop ro.build.version.release')}`);
+    await uruchom();
+    await zalogujSerwer(konta.zwykle);
+    await spij(3000);
+    if (znajdz('Nie teraz').length > 0) await dotknij('Nie teraz');
+    await czekajNa('Nowa faktura', { ms: 25_000 });
+    foto('starszy-pulpit');
+  });
+  await aparat();
+  await krok(13, 'starszy-galeria', async () => {
+    await uruchom();
+    await otworzLink('koszty/dodaj');
+    await dotknij('Wybierz z galerii');
+    await spij(3000);
+    foto('starszy-galeria');
+    zapiszDrzewo('starszy-galeria');
+    wymagaj(znajdz(/Allow|Zezw/).length === 0, 'wybór z galerii pyta o dostęp do plików');
+    wymagaj(!naWierzchu() || znajdz('Wybierz z galerii').length === 0, 'nie otworzył się systemowy wybór zdjęć');
+  });
 }
 
 async function serwer() {
@@ -538,23 +601,7 @@ async function serwer() {
     foto('serwer-formularz');
     zapiszDrzewo('serwer-formularz');
   });
-  await krok(13, 'serwer-aparat', async () => {
-    await uruchom();
-    await otworzLink('koszty/dodaj');
-    await dotknij('Zrób zdjęcie');
-    await spij(1500);
-    foto('pytanie-o-aparat');
-    zapiszDrzewo('pytanie-o-aparat');
-    await dotknij(/Don.t allow|Nie zezwalaj/);
-    await czekajNa(/nie ma dostępu do aparatu/);
-    foto('aparat-odmowa');
-    await dotknij('Zrób zdjęcie jeszcze raz');
-    await dotknij('Zrób zdjęcie');
-    await dotknij(/While using the app|Podczas używania/);
-    await spij(4000);
-    foto('aparat');
-    zapiszDrzewo('aparat');
-  });
+  await aparat();
   await krok(10, 'serwer-szkic-faktury', async () => {
     await uruchom();
     await otworzLink('faktury/nowa/vat?wprost=1');
@@ -636,7 +683,7 @@ async function serwer() {
   });
 }
 
-const CZESCI = { przyklad, wyglad, serwer };
+const CZESCI = { przyklad, wyglad, serwer, starszy };
 if (!Object.hasOwn(CZESCI, CZESC ?? '')) {
   console.error(`Użycie: android-obchod.mjs ${Object.keys(CZESCI).join('|')}`);
   process.exit(2);
