@@ -149,6 +149,8 @@ describe('wyszukiwanie na liście', () => {
     ['NIP bez kresek', '5260250274', 'Żółta Łódź  sp. z o.o.'],
     ['NIP z kreskami', '526-025-02-74', 'Żółta Łódź  sp. z o.o.'],
     ['NIP ze spacjami i PL', 'PL 526 025 02 74', 'Żółta Łódź  sp. z o.o.'],
+    ['NIP skopiowany z karty razem z etykietą', 'NIP 5260250274', 'Żółta Łódź  sp. z o.o.'],
+    ['NIP z etykietą i dwukropkiem', 'NIP: 526-025-02-74', 'Żółta Łódź  sp. z o.o.'],
     ['fragment NIP z kreską na końcu', '526-025-', 'Żółta Łódź  sp. z o.o.'],
   ])('%s zawęża listę', async (_opis, tekst, nazwa) => {
     await otworz(szescdziesiat());
