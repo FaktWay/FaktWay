@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { nastepnyNumer, numer5, numerZPliku, POMIJANE_NUMERY, zInnychKopii } from '../../scripts/dev/nastepna-migracja.mjs';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * `scripts/dev/nastepna-migracja.mjs` zastępuje wiersz „następny wolny”

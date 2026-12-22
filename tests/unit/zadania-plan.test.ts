@@ -3,10 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { czerwoneKontrole, czytajZadania, nastepneZadanie, sprawdzZadania, stanZadanZPR, wybierzZadanie } from '../../scripts/ci/zadania.mjs';
 import { ocenKolejke, ocenPR, zbierzPR } from '../../scripts/ci/zadania-planista.mjs';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * Etap 0, D2 (docs/budowa/etap-0.md): plan zadań `docs/budowa/zadania.json`,

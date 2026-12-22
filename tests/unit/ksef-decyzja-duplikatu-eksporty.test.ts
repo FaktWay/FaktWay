@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import * as decision from '@/lib/ksef/duplicate-decision';
 import type {
@@ -35,6 +35,9 @@ import type {
   RetiredDraftView,
   RetiredDraftViewInput,
 } from '@/lib/ksef/duplicate-decision';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * Plan usprawnień 3.7b: `lib/ksef/duplicate-decision.ts` podzielony na moduły

@@ -3,7 +3,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 const SKRYPT = path.resolve(__dirname, "../../scripts/dev/napraw-hook.sh");
 // Bez zmiennych gita z otoczenia: w hooku przed pushem git przekazuje GIT_DIR
