@@ -266,6 +266,32 @@ describe('kreator podłączenia KSeF: pliki klienta (PEM, DER, hasło)', () => {
     expectNoKsefEffects();
   });
 
+  // API KSeF 2.11.0: od 1 stycznia 2027 certyfikat można ograniczyć do jednego kontekstu (OU w podmiocie certyfikatu).
+  it.each([
+    ['innej firmy', 'nip-5265877635', /działa tylko dla firmy z NIP 5265877635.*NIP 1234567890/],
+    ['innej firmy, prefiks wielkimi literami', 'NIP-5265877635', /działa tylko dla firmy z NIP 5265877635/],
+    ['jednostki wewnętrznej tej samej firmy', 'internalid-1234567890-11110', /działa tylko dla jednostki 1234567890-11110/],
+    ['dostawcy Peppol', 'peppolid-PPL123456', /działa tylko dla dostawcy usług Peppol PPL123456/],
+  ])('certyfikat ograniczony do %s: konkretny komunikat, zero prób KSeF i zero zużytego limitu', async (_name, organizationalUnit, message) => {
+    const limited = makeSelfSignedCertificate({ kind: 'ec', nip: NIP, organizationalUnit });
+    await expect(uploadCertificateAction({ certificate: b64(limited.certPem), privateKey: b64(limited.keyPem) })).resolves.toMatchObject({
+      success: false,
+      reason: 'cert_other_context',
+      error: expect.stringMatching(message),
+    });
+    expectNoKsefEffects();
+    expect(mocks.rateLimit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ograniczony do tej firmy', 'nip-1234567890'],
+    ['z OU, które nie jest ograniczeniem KSeF (np. pieczęć z nazwą działu)', 'Dział nip-5265877635'],
+  ])('certyfikat %s podłącza się jak dotąd', async (_name, organizationalUnit) => {
+    const own = makeSelfSignedCertificate({ kind: 'ec', nip: NIP, organizationalUnit });
+    await expect(uploadCertificateAction({ certificate: b64(own.certPem), privateKey: b64(own.keyPem) })).resolves.toMatchObject({ success: true });
+    expect(mocks.ksefAuth).toHaveBeenCalledTimes(1);
+  });
+
   it('klucz EC zaszyfrowany hasłem: do KSeF i do bazy idzie klucz bez hasła, a hasło nigdzie nie zostaje', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const result = await uploadCertificateAction({

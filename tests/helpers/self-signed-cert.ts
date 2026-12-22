@@ -27,6 +27,8 @@ export interface SelfSignedOptions {
   notAfter?: Date;
   /** `seal` = pieczęć firmowa (organizationIdentifier), `person` = osoba (serialNumber TINPL). */
   subject?: 'seal' | 'person';
+  /** Atrybut `OU` podmiotu: certyfikat KSeF ograniczony do kontekstu ma tu np. `nip-1234567890` (API 2.11.0). */
+  organizationalUnit?: string;
 }
 
 export interface SelfSignedMaterial {
@@ -80,12 +82,14 @@ function attribute(dotted: string, value: string, printable = false): Buffer {
 
 function subjectName(options: SelfSignedOptions): Buffer {
   const country = attribute('2.5.4.6', 'PL', true);
+  const unit = options.organizationalUnit === undefined ? [] : [attribute('2.5.4.11', options.organizationalUnit)];
   if (options.subject === 'person') {
     return seq(
       country,
       attribute('2.5.4.42', 'Jan'),
       attribute('2.5.4.4', 'Testowy'),
       attribute('2.5.4.5', `TINPL-${options.nip}`, true),
+      ...unit,
       attribute('2.5.4.3', 'Jan Testowy'),
     );
   }
@@ -93,6 +97,7 @@ function subjectName(options: SelfSignedOptions): Buffer {
     country,
     attribute('2.5.4.10', 'Firma Testowa'),
     attribute('2.5.4.97', `VATPL-${options.nip}`),
+    ...unit,
     attribute('2.5.4.3', 'Firma Testowa'),
   );
 }

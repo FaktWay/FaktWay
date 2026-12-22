@@ -156,6 +156,12 @@ export async function uploadKsefCertificate(
       return fail('no_nip', 'Najpierw uzupełnij NIP firmy, bo certyfikat KSeF jest przypisany do NIP-u.');
     }
     const nip = tenantRow.nip;
+    // Logujemy się zawsze w kontekście NIP-u firmy, więc certyfikat ograniczony do czegokolwiek innego
+    // KSeF odrzuci. Klient dowiaduje się od razu, czego dotyczy ograniczenie, i nie traci próby z limitu.
+    const { limitedTo } = prepared;
+    if (limitedTo && !(limitedTo.type === 'nip' && limitedTo.value === nip)) {
+      return fail('cert_other_context', credentialProblemMessage('cert_other_context', { limitedTo, nip }));
+    }
     const env = configuredKsefEnvironment();
     if (!env) {
       logFailure('environment', 'save_failed');

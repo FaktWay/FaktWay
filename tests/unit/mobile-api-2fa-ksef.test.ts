@@ -477,6 +477,7 @@ describe('POST /ustawienia/ksef', () => {
 
   it.each([
     ['cert_expired', 'Certyfikat wygasł.', 'certyfikat'],
+    ['cert_other_context', 'Ten certyfikat działa tylko dla innej firmy.', 'certyfikat'],
     ['key_mismatch', 'Klucz nie pasuje do certyfikatu.', 'klucz'],
     ['password_wrong', 'Hasło do klucza jest nieprawidłowe.', 'haslo'],
   ] as const)('%s: 422 `settings_invalid` ze zdaniem strony pod polem „%s”', async (reason, error, pole) => {

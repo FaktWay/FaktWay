@@ -83,7 +83,7 @@ describe('kreator KSeF: krok liczony z serwera', () => {
   });
 
   it('powroty: po odmowie KSeF klient wraca do pobrania certyfikatu, po błędzie hasła zostaje przy plikach', () => {
-    for (const reason of ['no_permission', 'not_owner', 'revoked', 'untrusted_issuer', 'cert_expired', 'cert_offline']) {
+    for (const reason of ['no_permission', 'not_owner', 'revoked', 'untrusted_issuer', 'cert_expired', 'cert_offline', 'cert_other_context']) {
       expect(failureNeedsNewCertificate(reason)).toBe(true);
     }
     for (const reason of ['password_required', 'password_wrong', 'key_mismatch', 'unavailable', 'internal_error', 'rate_limited', 'rejected']) {
