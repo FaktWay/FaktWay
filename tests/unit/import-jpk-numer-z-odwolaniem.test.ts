@@ -15,7 +15,7 @@ vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async ()
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
-import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
+import { onBulkImportExhausted, runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
 import type { JobContext } from '@/lib/jobs/registry';
 
 const T = '11111111-1111-4111-8111-111111111111';
@@ -71,6 +71,23 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
       expect(wynik.invoicesImported).toBe(0);
       expect(wynik.warnings).toContain('Pominięto duplikat (DB): FV/1/2026');
     }
+  });
+
+  it('plik z encjami w DTD: nic nie zapisuje, a klient widzi powód i co zrobić', async () => {
+    state.plik = jpk('FV&moja;1').replace('?><JPK>', '?><!DOCTYPE JPK [<!ENTITY moja "X">]><JPK>');
+    const dane = { importJobId: JOB, tenantId: T, filePath: PLIK, source: 'jpk_fa' as const };
+    const blad = await runBulkImportFile(dane, ctx).then(() => null, (e: unknown) => e as Error);
+    expect(blad?.name).toBe('NonRetriableError');
+    expect(tables.invoices).toHaveLength(2);
+
+    await onBulkImportExhausted(blad!, dane);
+    expect(tables.import_jobs![0]).toMatchObject({
+      status: 'failed',
+      progress_message: 'Import się nie udał: plik zawiera własne definicje encji (DTD), których FaktWay nie wczytuje. Wyeksportuj plik bez DTD albo dodaj faktury ręcznie.',
+    });
+    // Treść innych błędów nie trafia do klienta.
+    await onBulkImportExhausted(new Error('szczegół techniczny'), dane);
+    expect(tables.import_jobs![0]!.progress_message).toBe('Nie udało się zakończyć importu. Spróbuj ponownie.');
   });
 
   it('historia z KSeF nie zapisuje drugi raz faktury znanej z dawnego JPK_FA: konflikt do wyjaśnienia', async () => {

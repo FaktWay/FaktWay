@@ -10,7 +10,9 @@
  * Zasady: jedno przejście (`&amp;#x141;` to tekst „&#x141;”, nie „Ł”), encje
  * HTML zostają dosłownie. Plik z własnymi encjami w DTD jest odrzucany:
  * rozwinięcie pozwalałoby plikowi podmieniać treść, a pominięcie dałoby po cichu
- * inny numer faktury niż w pliku (i duplikat przy ponownym imporcie). Odwołanie do znaku,
+ * inny numer faktury niż w pliku (i duplikat przy ponownym imporcie). Encję, której
+ * wartość zawiera „&”, biblioteka pomija przed dekoderem: jej odwołanie zostaje
+ * dosłownie, tak jak przed Z-013. Odwołanie do znaku,
  * którego XML 1.0 nie dopuszcza (`&#0;`, surogaty, ponad U+10FFFF), znika
  * z tekstu: znak sterujący nie może trafić do bazy ani na fakturę. CDATA parser
  * omija sam.
