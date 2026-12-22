@@ -40,7 +40,7 @@ export function wczytajKonfiguracje(katalog = KATALOG_REPO) {
 
 /**
  * Trafienie dla jednego aktu z ELI API albo null.
- * @returns {{ klucz: string, eli: string, tytul: string, powody: string[], obszary: string[] } | null}
+ * @returns {{ klucz: string, eli: string, tytul: string, powody: string[], obszary: string[], wchodzi: string | null, ogloszono: string | null } | null}
  */
 export function ocenAkt(akt, konfiguracja, od = '0000-01-01') {
   // Tylko akty ogłoszone od `od`: kanał zmian ELI podaje też stare akty, którym
