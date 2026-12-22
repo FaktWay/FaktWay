@@ -1,0 +1,17 @@
+FaktWay [https://example.test/brand/faktway-logo-email.png]
+
+
+FAKTURA WYSŁANA DO KSEF ✓
+
+Twoja faktura została pomyślnie wysłana i zaakceptowana przez Krajowy System
+e-Faktur.
+
+Numer KSeF
+
+1234567890-20261222-ABCDEF-01
+
+Zobacz szczegóły faktury [https://example.test/invoices/inv-1]
+
+--------------------------------------------------------------------------------
+
+Wiadomość automatyczna z systemu FaktWay. Nie odpowiadaj na nią.

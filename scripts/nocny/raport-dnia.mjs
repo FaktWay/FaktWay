@@ -18,7 +18,8 @@
 
 import { pathToFileURL } from 'node:url';
 
-import { lista, najnowszePrzebiegi, utworzApi, wszystkieStrony } from './bramka-scalenia.mjs';
+import { wyrzuceniaZKomentarzy } from '../ci/automat-scalania.mjs';
+import { ETYKIETA_SCAL, lista, najnowszePrzebiegi, utworzApi, wszystkieStrony } from './bramka-scalenia.mjs';
 import { glowna as telegram, ukryjToken } from './telegram.mjs';
 
 export const GODZINA_RAPORTU = 7;
@@ -68,8 +69,11 @@ export function sekcjaWeszlo(prs) {
   return [`Co weszło (24 h): ${prs.length}`, ...linie].join('\n');
 }
 
-/** Dlaczego otwarty PR stoi: pierwszy powód w kolejności ważności. */
-export function powodPostoju({ pr, przebiegi, recenzje }) {
+/**
+ * Dlaczego otwarty PR stoi: pierwszy powód w kolejności ważności.
+ * @param {{ pr: any, przebiegi: any[], recenzje: any[], komentarze?: any[] }} dane
+ */
+export function powodPostoju({ pr, przebiegi, recenzje, komentarze = [] }) {
   const numer = pr.number;
   if ((pr.labels ?? []).some((e) => e.name === 'wstrzymaj')) return { numer, rodzaj: 'wstrzymane' };
   if (pr.mergeable === false || pr.mergeable_state === 'dirty') return { numer, rodzaj: 'konflikt' };
@@ -85,6 +89,10 @@ export function powodPostoju({ pr, przebiegi, recenzje }) {
   if (czerwone.length > 0) return { numer, rodzaj: 'zgody' };
   if (najnowsze.length === 0) return { numer, rodzaj: 'nie ruszyły' };
   if (najnowsze.some((p) => p.status !== 'completed')) return { numer, rodzaj: 'w toku' };
+  // Kolejka wyrzuciła PR na tym commicie (znacznik w komentarzu automatu scalania), a `scal` na nim nie ma:
+  // drugie wyrzucenie, ręczne wyjęcie albo maszyneria, więc automat sam go nie wpisze (docs/runbooks/scalanie-pr.md).
+  const { razy } = wyrzuceniaZKomentarzy(komentarze, pr.head?.sha);
+  if (razy > 0 && !(pr.labels ?? []).some((e) => e.name === ETYKIETA_SCAL)) return { numer, rodzaj: 'wyrzucone', razy };
   return { numer, rodzaj: 'gotowe' };
 }
 
@@ -96,6 +104,7 @@ const GRUPY_POSTOJU = [
   ['zgody', 'czerwone tylko kontrole zgód (straż, Agent guard)'],
   ['w toku', 'kontrole w toku'],
   ['nie ruszyły', 'kontrole jeszcze nie ruszyły'],
+  ['wyrzucone', 'wypadły z kolejki scalania i nie wróciły (powód w komentarzu PR)'],
   ['gotowe', 'zielone, czekają na scalenie'],
 ];
 
@@ -224,7 +233,8 @@ async function stoi({ api, repo }) {
     const pr = await api(`repos/${repo}/pulls/${krotki.number}`);
     const przebiegi = await wszystkieStrony(api, `repos/${repo}/commits/${pr.head.sha}/check-runs`, 'check_runs');
     const recenzje = await wszystkieStrony(api, `repos/${repo}/pulls/${krotki.number}/reviews`);
-    oceny.push(powodPostoju({ pr, przebiegi, recenzje }));
+    const komentarze = await wszystkieStrony(api, `repos/${repo}/issues/${krotki.number}/comments`);
+    oceny.push(powodPostoju({ pr, przebiegi, recenzje, komentarze }));
   }
   return { oceny, wszystkich: otwarte.length };
 }

@@ -10,7 +10,7 @@ uruchamia `scripts/nocny/raport-dnia.mjs`, a ten wysyła krótki raport przez
 | Sekcja | Skąd | Bez dostępu |
 |---|---|---|
 | Co weszło (24 h) | PR scalone do `main` w ostatniej dobie, najwyżej 8, potem „i N więcej” | `brak danych: <powód>` |
-| Co stoi | otwarte PR do `main` (bez szkiców), pogrupowane według powodu: wstrzymane etykietą, konflikt z main, prośba o poprawki, czerwona kontrola (nazwa), czerwone tylko kontrole zgód („Filtr: straż”, „Agent guard”; straż pada też bez karty albo czerwonego testu R1, powód jest w dzienniku jej przebiegu), kontrole w toku, kontrole jeszcze nie ruszyły, zielone | `brak danych: <powód>` |
+| Co stoi | otwarte PR do `main` (bez szkiców), pogrupowane według powodu: wstrzymane etykietą, konflikt z main, prośba o poprawki, czerwona kontrola (nazwa), czerwone tylko kontrole zgód („Filtr: straż”, „Agent guard”; straż pada też bez karty albo czerwonego testu R1, powód jest w dzienniku jej przebiegu), kontrole w toku, kontrole jeszcze nie ruszyły, wypadły z kolejki scalania na tym commicie i nie wróciły (powód w komentarzu PR), zielone | `brak danych: <powód>` |
 | Nocny pełny zestaw E2E | ostatni przebieg `e2e-noc.yml` z nocy albo ręczny na `main` w 24 h: zielony, czerwony z liczbami (adnotacja `e2e-noc-wynik`), w toku, link; „Zapis STOP: błąd”, gdy job zapisu padł; otwarty PR `stop/…` | „brak przebiegu w 24 h” |
 | STOP na main | pierwsza linia pliku `STOP` w `main` | „nie” |
 | Nowe błędy z Sentry | problemy widziane pierwszy raz w 24 h: liczba i 3 najczęstsze | „brak dostępu (sekret do dodania)” |
