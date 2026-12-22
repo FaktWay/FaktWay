@@ -4,7 +4,8 @@
 // Codziennie (workflow filtr-czujka.yml):
 //   1. ELI API Sejmu (`/eli/changes/acts?since=…`): akty, które zmieniają
 //      akt obserwowany, są wydane na jego podstawie, same się zmieniły
-//      (np. nowy tekst jednolity) albo mają w tytule słowo z listy;
+//      (np. nowy tekst jednolity) albo mają w tytule słowo z listy.
+//      Okno: akty ogłoszone w ostatnich 14 dniach;
 //   2. kalendarz ogłoszeń: termin w oknie (domyślnie 14 dni przed i 30 po);
 //   3. wydania repozytoriów MF na GitHubie (dokumentacja KSeF).
 // Każde trafienie to issue z etykietą `filtr` (bez powtórek: tytuł zaczyna
@@ -21,6 +22,17 @@ import { KATALOG_REPO } from './mapa.mjs';
 export const API_ELI = 'https://api.sejm.gov.pl/eli';
 export const KONFIGURACJA = 'filtr/czujka-przepisow.json';
 const DOBA = 86_400_000;
+/**
+ * Ile dni wstecz od `dzis` szukać aktów. Wpis w ELI bywa uzupełniany kilka dni po ogłoszeniu
+ * (poz. 1745 z 2026 r.: ogłoszona 18.12, zmieniona w API 21.12), więc okno jest szersze niż
+ * przerwa między przebiegami. Powtórek pilnuje tytuł zgłoszenia.
+ */
+export const OKNO_AKTOW_DNI = 14;
+
+/** Pierwszy dzień okna aktów (RRRR-MM-DD). */
+export function poczatekOkna(dzis) {
+  return new Date(Date.parse(`${dzis}T00:00:00Z`) - OKNO_AKTOW_DNI * DOBA).toISOString().slice(0, 10);
+}
 
 export function wczytajKonfiguracje(katalog = KATALOG_REPO) {
   return JSON.parse(readFileSync(join(katalog, KONFIGURACJA), 'utf8'));
@@ -34,7 +46,9 @@ export function ocenAkt(akt, konfiguracja, od = '0000-01-01') {
   // Tylko akty ogłoszone od `od`: kanał zmian ELI podaje też stare akty, którym
   // dopisano odwołanie, a zmianę aktu obserwowanego widać i tak po nowym akcie
   // zmieniającym albo po obwieszczeniu tekstu jednolitego.
-  const ogloszony = akt.announcementDate ?? akt.promulgation ?? '';
+  // W ELI dzień ogłoszenia to `promulgation`; `announcementDate` to dzień uchwalenia
+  // (ustawy ogłasza się tygodnie później), więc tylko w zastępstwie, gdy tamtego brak.
+  const ogloszony = akt.promulgation ?? akt.announcementDate ?? '';
   if (ogloszony < od) return null;
   const obserwowane = new Map(konfiguracja.obserwowane.map((o) => [o.eli, o]));
   const powody = [];
@@ -56,7 +70,7 @@ export function ocenAkt(akt, konfiguracja, od = '0000-01-01') {
   const slowo = slowa.find((r) => r.test(akt.title ?? ''));
   if (slowo) powody.push(`tytuł pasuje do „${slowo.source}”`);
   if (powody.length === 0) return null;
-  return { klucz: akt.ELI, eli: akt.ELI, tytul: akt.title, powody: [...new Set(powody)], obszary: [...obszary], wchodzi: akt.entryIntoForce ?? null, ogloszono: akt.announcementDate ?? null };
+  return { klucz: akt.ELI, eli: akt.ELI, tytul: akt.title, powody: [...new Set(powody)], obszary: [...obszary], wchodzi: akt.entryIntoForce ?? null, ogloszono: ogloszony || null };
 }
 
 /** Terminy kalendarza w oknie wokół dnia `dzis` (RRRR-MM-DD). */
@@ -133,7 +147,7 @@ export async function aktyOd(od, pobieranie = pobierz) {
 async function glowna(argumenty) {
   const arg = (nazwa) => (argumenty.includes(nazwa) ? argumenty[argumenty.indexOf(nazwa) + 1] : undefined);
   const dzis = arg('--dzis') ?? new Date().toISOString().slice(0, 10);
-  const od = arg('--od') ?? new Date(Date.parse(`${dzis}T00:00:00Z`) - 3 * DOBA).toISOString().slice(0, 10);
+  const od = arg('--od') ?? poczatekOkna(dzis);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dzis) || !/^\d{4}-\d{2}-\d{2}$/.test(od)) {
     console.error('Daty w postaci RRRR-MM-DD.');
     return 2;

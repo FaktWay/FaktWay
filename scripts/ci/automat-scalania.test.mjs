@@ -177,6 +177,18 @@ test('B4: automat pomija własny budzik z ci.yml (w toku albo czerwony), ale nie
   assert.match(powodKontroli([obcy, ...reszta], [], WYMAGANE, runy()) ?? '', /Automat scalania: obudź po CI \(failure\)/);
 });
 
+test('automat pomija budzik z e2e-noc.yml (w toku, gdy go budzi), ale czeka na „Zapis STOP” i nie ufa budzikowi z innego pliku', () => {
+  const reszta = [przebieg('Agent guard', 'success'), przebieg('Next build', 'success'), przebieg('Recenzja AI 1', 'success'), przebieg('Recenzja AI 2', 'success')];
+  const noc = { event: 'pull_request', path: '.github/workflows/e2e-noc.yml' };
+  const wToku = przebieg('Automat scalania: obudź po pełnym E2E', null, '2026-12-22T07:38:00Z', 'in_progress', noc);
+  assert.equal(powodKontroli([wToku, ...reszta], [], WYMAGANE, runy()), null);
+  // #1172: o 8:38 trwał jeszcze „Zapis STOP”, więc automat obudzony po CI pominął PR.
+  const zapisStop = przebieg('Zapis STOP', null, '2026-12-22T07:38:00Z', 'in_progress', noc);
+  assert.match(powodKontroli([zapisStop, ...reszta], [], WYMAGANE, runy()) ?? '', /w toku: Zapis STOP/);
+  const obcy = przebieg('Automat scalania: obudź po pełnym E2E', 'failure', '2026-12-22T07:38:00Z', 'completed', { event: 'pull_request', path: '.github/workflows/x.yml' });
+  assert.match(powodKontroli([obcy, ...reszta], [], WYMAGANE, runy()) ?? '', /obudź po pełnym E2E \(failure\)/);
+});
+
 // ── U9: PR wyrzucony z kolejki bez nowego pushu ─────────────────────────
 // Prawdziwe osie czasu z GitHuba (GraphQL timelineItems): #1142 (failed_checks)
 // i #1146 (merge_conflict), 20 grudnia 2026. Etykieta `scal` została, a automat

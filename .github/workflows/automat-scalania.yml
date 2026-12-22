@@ -6,9 +6,8 @@ name: Automat scalania
 #
 # Harmonogram, bo zdarzenia check_suite i workflow_run nie są na liście
 # polityki Actions repo (lista: docs/budowa/etap-0.md, raport grupy A).
-# GitHub pomija częsty harmonogram, więc automat budzi też job
-# „Automat scalania: obudź po CI” na końcu .github/workflows/ci.yml.
-# Kod z PR nie jest
+# GitHub pomija częsty harmonogram, więc automat budzą też joby „Automat
+# scalania: obudź po…” w ci.yml, recenzja-ai.yml i e2e-noc.yml. Kod z PR nie jest
 # pobierany ani uruchamiany. Odczyt idzie tokenem Actions, a wpis do kolejki
 # i etykieta fine-grained PAT właściciela z sekretu AUTOMAT_SCALANIA_TOKEN
 # (wpis tokenem Actions nie uruchamia kontroli grupy). Bez sekretu automat

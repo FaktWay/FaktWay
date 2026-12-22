@@ -90,13 +90,15 @@ function zrodlo(p, poSuite) {
  * Powód, dla którego kontrole nie są kompletnie zielone, albo null.
  * `runy`: przebiegi workflowów dla SHA głowy ({ check_suite_id, event, path }).
  */
-// Budziki automatu: job „Automat scalania: obudź po CI” na końcu ci.yml i job
-// „Automat scalania: obudź po recenzji” w recenzja-ai.yml (U12). Bywają jeszcze
+// Budziki automatu: job „Automat scalania: obudź po CI” na końcu ci.yml, job
+// „Automat scalania: obudź po recenzji” w recenzja-ai.yml (U12) i job „Automat
+// scalania: obudź po pełnym E2E” na końcu e2e-noc.yml. Bywają jeszcze
 // w toku, gdy automat, którego obudziły, startuje, a ich porażka nie mówi nic
 // o PR. Automat pomija je, ale tylko z ich własnego zdarzenia i pliku.
 const BUDZIKI = new Map([
   ['Automat scalania: obudź po CI', 'pull_request:.github/workflows/ci.yml'],
   ['Automat scalania: obudź po recenzji', 'pull_request_target:.github/workflows/recenzja-ai.yml'],
+  ['Automat scalania: obudź po pełnym E2E', 'pull_request:.github/workflows/e2e-noc.yml'],
 ]);
 
 export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {

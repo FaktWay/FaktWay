@@ -3,12 +3,14 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { aktyOd, ocenAkt, terminyKalendarza, trescIssue, wczytajKonfiguracje } from '@/scripts/filtr/czujka-przepisow.mjs';
+import { aktyOd, OKNO_AKTOW_DNI, ocenAkt, poczatekOkna, terminyKalendarza, trescIssue, wczytajKonfiguracje } from '@/scripts/filtr/czujka-przepisow.mjs';
 import { KATALOG_REPO } from '@/scripts/filtr/mapa.mjs';
 
 /**
  * Czujka przepisów (żelazny filtr F15). Dane z ELI API Sejmu zapisane
- * 9.11.2026 w tests/fixtures/filtr/ (metadane aktów, bez sieci w teście).
+ * 9.11.2026 (poz. 1745: 22.12.2026) w tests/fixtures/filtr/ (metadane aktów,
+ * bez sieci w teście). `announcementDate` w ELI to dzień uchwalenia aktu,
+ * a dzień ogłoszenia w Dzienniku Ustaw to `promulgation`.
  */
 const konfiguracja = wczytajKonfiguracje();
 const akt = (nazwa: string) => JSON.parse(readFileSync(join(KATALOG_REPO, 'tests/fixtures/filtr', nazwa), 'utf8'));
@@ -35,8 +37,39 @@ describe('czujka przepisów: akty z ELI API', () => {
     expect(ocenAkt(akt('eli-DU-2026-1409.json'), konfiguracja, '2026-09-01')).toBeNull();
   });
 
-  it('akt ogłoszony przed oknem nie jest trafieniem', () => {
-    expect(ocenAkt(akt('eli-DU-2026-1446.json'), konfiguracja, '2026-11-01')).toBeNull();
+  it('ustawa uchwalona przed oknem, a ogłoszona w oknie, jest trafieniem (Dz.U. 2026 poz. 1745: uchwalona 6.11, ogłoszona 18.12)', () => {
+    const t = ocenAkt(akt('eli-DU-2026-1745.json'), konfiguracja, '2026-12-15');
+    expect(t).not.toBeNull();
+    expect(t?.powody).toContain('Akty zmienione: ustawa o podatku od towarów i usług');
+    const { tytul, tresc } = trescIssue(t);
+    expect(tytul).toMatch(/^\[czujka\] DU\/2026\/1745: Ustawa z dnia 6 listopada 2026/);
+    expect(tresc).toMatch(/Ogłoszono: 2026-12-18\./);
+    expect(tresc).toMatch(/Wchodzi w życie: 2026-12-31\./);
+  });
+
+  it('akt ogłoszony przed oknem nie jest trafieniem; w dniu ogłoszenia jeszcze jest (poz. 1446, ogłoszona 3.11)', () => {
+    expect(ocenAkt(akt('eli-DU-2026-1446.json'), konfiguracja, '2026-11-04')).toBeNull();
+    expect(ocenAkt(akt('eli-DU-2026-1446.json'), konfiguracja, '2026-11-03')?.ogloszono).toBe('2026-11-03');
+  });
+
+  it('bez daty ogłoszenia liczy się data uchwalenia, a akt bez żadnej daty nie wchodzi do okna', () => {
+    const { promulgation: _ogloszenie, ...bezOgloszenia } = akt('eli-DU-2026-1745.json');
+    expect(ocenAkt(bezOgloszenia, konfiguracja, '2026-11-06')?.ogloszono).toBe('2026-11-06');
+    expect(ocenAkt(bezOgloszenia, konfiguracja, '2026-11-07')).toBeNull();
+    const { announcementDate: _uchwalenie, ...bezDat } = bezOgloszenia;
+    expect(ocenAkt(bezDat, konfiguracja, '2026-11-06')).toBeNull();
+  });
+
+  it('okno 14 dni: łapie akt, którego wpis w ELI uzupełniono po ogłoszeniu; opis ręcznego uruchomienia mówi to samo', () => {
+    expect(OKNO_AKTOW_DNI).toBe(14);
+    expect(poczatekOkna('2026-12-22')).toBe('2026-12-08');
+    expect(poczatekOkna('2027-01-05')).toBe('2026-12-22');
+    // Poz. 1745: ogłoszona 18.12, wpis zmieniony 21.12 o 14:34, czyli po porannym przebiegu tego dnia.
+    const wpis = akt('eli-DU-2026-1745.json');
+    expect(wpis.changeDate).toBe('2026-12-21T14:34:51');
+    expect(ocenAkt(wpis, konfiguracja, poczatekOkna('2026-12-22'))).not.toBeNull();
+    const workflow = readFileSync(join(KATALOG_REPO, '.github/workflows/filtr-czujka.yml'), 'utf8');
+    expect(workflow).toContain(`puste = ${OKNO_AKTOW_DNI} dni wstecz`);
   });
 
   it('kanał zmian czytany stronami do końca', async () => {
