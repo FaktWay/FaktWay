@@ -1,5 +1,5 @@
 /**
- * KSeF odrzucił uwierzytelnienie (status >= 400 na `/auth/{referenceNumber}`).
+ * KSeF odrzucił uwierzytelnienie (status >= 400 na `/auth/rev2/{referenceNumber}`).
  * Komunikat zostaje jak dawniej (`KSeF auth failed: ...`), bo po nim klasyfikuje
  * błędy historia (`history-sync/errors.ts`); kod i szczegóły niesiemy osobno,
  * żeby kreator podłączenia mógł powiedzieć klientowi, co się stało (415 brak

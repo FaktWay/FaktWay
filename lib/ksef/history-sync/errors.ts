@@ -200,7 +200,7 @@ export function classifyHistoryError(
   }
 
   if (ctx.phase === 'session' && error instanceof Error) {
-    // Odrzucone uwierzytelnienie (status ≥ 400 w odpytywaniu `/auth/{ref}`).
+    // Odrzucone uwierzytelnienie (status ≥ 400 w odpytywaniu `/auth/rev2/{ref}`).
     if (error.message.startsWith('KSeF auth failed')) {
       return {
         kind: 'session',
