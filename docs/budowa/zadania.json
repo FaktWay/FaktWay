@@ -658,32 +658,78 @@
       ]
     },
     {
-      "id": "Z-030",
-      "tytul": "Pytania o przelew i pojazd na ekranie /pytania",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-007", "Z-020"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Ekran /pytania i kafelek z Z-007 obejmują też payment.unknown i expense.vehicle. Klient widzi jedno pytanie naraz z licznikiem „Pytanie 1 z 2”, kwotą, odbiorcą albo sprzedawcą, datą i przyciskami odpowiedzi na całą szerokość; „Nie wiem, zapytaj biuro” jest niżej, mniej wyraźne. Po odpowiedzi przechodzi do następnego, a po ostatnim pokazuje „Dziękujemy, to wszystko”. Podwójne dotknięcie nie wysyła odpowiedzi dwa razy, błąd sieci zostawia pytanie z komunikatem i możliwością ponowienia. Lista rodzajów pytań jest jedną stałą używaną przez ekran i kafelek, taką samą jak w biuro_stan_miesiaca (Z-017). Układ sprawdź na szerokości 375 px. Odpowiedź dalej niczego nie zmienia w księgach. Scenariusz Playwright: Po pełnym wczytaniu strony kliknięcie przed podpięciem Reacta przepada, więc przed pierwszym kliknięciem czekaj na podpięcie (e2e/helpers/hydratacja.ts z #1178; gdy go jeszcze nie ma na main, warunek w scenariuszu). Potrzebna karta reguły: nie. Pliki: app/(dashboard)/pytania/*, kafelek pytań na pulpicie z Z-007 i nowy scenariusz e2e/tests/pytania-wybor.spec.ts.",
+      "id": "Z-045",
+      "tytul": "Aplikacja: Pulpit na prawdziwych danych",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-044"],
+      "opis": "Wymaga symulatora iPhone'a. Prawdziwe konto nie może zobaczyć na Pulpicie żadnej przykładowej liczby. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Na wzór ksiegowosc/index.tsx ekran dzieli się na wersję konta (useKontoFirmy) i wersję na danych przykładowych, która zostaje bez zmian. Wersja konta: karta wyniku z GET /pulpit przez useOdczyt, z nazwą bieżącego miesiąca i podpisem „Zysk” albo „Strata”; bez średniej karta nie rysuje linii średniego miesiąca ani zdania o średniej. „Do przejrzenia” dalej z useStanFaktur. „Nadchodzące” z useTenMiesiac (pozycje z kwotą do zapłaty, pogrupowane po terminie); gdy moduł księgowości jest wyłączony albo są braki, sekcji nie ma. Inicjały z nazwy firmy z konta. Sekcja „Finanse” prawdziwego konta prowadzi do Przepływów i Analiz, które mają dane z serwera, a nie do ekranu /finanse, bo ten ma tylko dane przykładowe; W trybie „przyklad” z serwera w miejscu karty wyniku jest tylko „Podłącz KSeF” (istniejący ekran wiecej/ustawienia/ksef) z jednym zdaniem dlaczego, bez żadnej kwoty; w innym trybie tego wiersza nie ma. Odświeżanie pociągnięciem. Logika (miesiąc, podpis, terminy) w czystym pliku w mobile/src/lib. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/(pulpit)/index.tsx, mobile/src/komponenty/karta-wyniku.tsx, nowy mobile/src/lib/pulpit.ts i tests/unit/mobile-pulpit.test.ts.",
       "kryteria": [
-        "Test komponentu: dwa pytania, licznik, przejście do drugiego i ekran końcowy.",
-        "Test: podwójne kliknięcie wysyła jedną odpowiedź; błąd zostawia pytanie i pokazuje komunikat.",
-        "Test: stała rodzajów pytań jest równa liście z migracji Z-017 (test czyta plik SQL).",
-        "Scenariusz Playwright bez znacznika @dymny, widok telefonu: karty zasiane przez e2e/helpers/flo-seed.ts, dwie odpowiedzi, kafelek znika z pulpitu.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck, pnpm build i nowy scenariusz Playwright zielone."
+        "Test (najpierw czerwony): z odpowiedzi serwera powstaje karta z właściwym miesiącem, podpisem „Strata” przy wyniku ujemnym i bez linii średniej przy null.",
+        "Test: wersja ekranu dla konta nie używa nic z dane-przykladowe (test czyta plik wersji konta).",
+        "Test: terminy są pogrupowane po dniu, a pozycje bez kwoty i zapłacone ich nie tworzą.",
+        "Zrzut prawdziwego konta na lokalnej bazie (mobile/AGENTS.md, „Logowanie na lokalnej bazie”): liczby na Pulpicie równe liczbom w Analizach.",
+        "Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Test: odpowiedź w trybie „przyklad” daje „Podłącz KSeF” i ani jednej kwoty w karcie wyniku.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
+      ]
+    },
+    {
+      "id": "Z-030",
+      "tytul": "Aplikacja: pytania od biura na Pulpicie i ekran odpowiedzi",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-045", "Z-052"],
+      "opis": "Wymaga symulatora iPhone'a. Klient odpowiada na pytania biura jednym dotknięciem. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Na Pulpicie sekcja „Do przejrzenia” dostaje pierwszy wiersz „2 pytania od biura” z poprawną odmianą i kropką jak przy kosztach do opisania; bez pytań i przy wyłączonej fladze wiersza nie ma. Dotknięcie otwiera nowy ekran pytań: jedno pytanie naraz, licznik „Pytanie 1 z 2”, kwota, sprzedawca albo odbiorca, data i przyciski odpowiedzi na całą szerokość; „Nie wiem, zapytaj biuro” niżej i mniej wyraźnie. Przy expense.review jest też „Popraw” (otwiera koszty/[id]; przy koszcie bez kursu waluty to jedyny przycisk, „Uzupełnij kwotę w złotych”), a przy expense.missing pełna lista sprzedawców, „Dodaj zdjęcie” (otwiera koszty/dodaj) i „Nie mam tych dokumentów”. Żadne pytanie nie odsyła do przeglądarki; kosztów z KSeF na liście nie ma, bo opisuje je biuro (Z-007). Po odpowiedzi następne pytanie, po ostatnim „Dziękujemy, to wszystko”. Podwójne dotknięcie nie wysyła dwa razy, brak sieci zostawia pytanie ze zdaniem i ponowieniem, a odpowiedź 409 odświeża listę. Osoba bez prawa odpowiedzi widzi pytania i zdanie, kto może odpowiedzieć. Dane z GET /biuro/pytania przez useOdczyt, zapis z firmaEkranu, odświeżenie przy każdym otwarciu aplikacji i Pulpitu; push nie ma (Z-049). Wersja na danych przykładowych, jak inne ekrany. Ekranów FLO nie przywracaj (D13): to zwykłe pytania od biura. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/(pulpit)/{index,pytania,_layout}.tsx, nowe mobile/src/stan/pytania.tsx i mobile/src/lib/pytania.ts, mobile/src/dane-przykladowe/pulpit.ts, tests/unit/mobile-pytania.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): kolejność i licznik dla dwóch pytań, przejście do drugiego i stan końcowy; odmiana dla 1, 2, 5 i 22 pytań.",
+        "Test: drugie wysłanie w trakcie pierwszego nie startuje; błąd sieci zostawia pytanie, a 409 odświeża listę.",
+        "Test: zmiana firmy w trakcie odpowiadania nie wysyła odpowiedzi do drugiej firmy.",
+        "Zrzut całej ścieżki: Pulpit z wierszem, oba pytania, ekran końcowy, Pulpit bez wiersza.",
+        "Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Test: pytanie bez kursu waluty ma jeden przycisk i nie ma „Zgadza się”; pytanie o brakujące dokumenty pokazuje wszystkich sprzedawców; żaden przycisk nie otwiera strony w przeglądarce.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
       ]
     },
     {
       "id": "Z-036",
-      "tytul": "„Do zapłaty” w telefonie klienta",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-025", "Z-030"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Ekran /do-zaplaty dla klienta biura: kwoty z ostatniej wysłanej wersji biuro_kwoty, najbliższy termin na górze, przy każdej nazwa („ZUS społeczne”, „Składka zdrowotna”), kwota, termin i dane do przelewu z daneDoPrzelewu (lib/ksiegowosc/przelew.ts) z przyciskiem kopiowania rachunku. Przy podatku dochodowym i VAT stały wiersz „liczy Twój program”, bez kwoty. „Zapłacone” woła klient_oznacz_zaplacone i da się je cofnąć. Po terminie bez zapłaty wiersz mówi „termin minął <data>”, bez odsetek. Nad listą, kto przygotował: „Kwoty zatwierdziło Biuro <nazwa>, <data>”. Kafelek na pulpicie z najbliższą niezapłaconą kwotą i terminem. Ekran i kafelek tylko przy biuroEnabled i dla firmy z biurem. Kwot nie licz ponownie: pokazuj zapisane. Układ na 375 px. Istniejąca strona reports/ten-miesiac bez zmian. Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/do-zaplaty/*, app/actions/do-zaplaty-biuro.ts, kafelek w app/(dashboard)/dashboard/page.tsx.",
+      "tytul": "Aplikacja: „Do zapłaty” z kwotami od biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-030", "Z-046"],
+      "opis": "Wymaga symulatora iPhone'a. Klient biura widzi kwoty, które biuro zatwierdziło i wysłało. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Rozwijasz istniejące ekrany: ksiegowosc/index.tsx i ksiegowosc/przelew.tsx. Gdy firma ma biuro, „Ten miesiąc” pokazuje dane z GET /biuro/kwoty: u góry suma do zapłaty i najbliższy termin, niżej „ZUS społeczne” i „Składka zdrowotna” z kwotą i terminem, wiersze podatku dochodowego i VAT „policzy biuro” bez kwoty, a pod listą „Kwoty zatwierdziło Biuro <nazwa>, <data>”. Wiersza „VAT i JPK_V7M” firma z biurem nie ma, bo vat.tsx pokazuje kwotę do wpłaty i dane do przelewu z pominięciem biura; ekran otwarty z linku też nie wysyła zapytania GET /ksiegowosc/vat i wraca do „Ten miesiąc”, a zanim wiadomo, czy firma ma biuro, pokazuje ładowanie. Arkusz przelewu otwarty z linku dla pozycji spoza kwot biura nie pokazuje kwoty. Własnego wyliczenia, zatwierdzania miesiąca i pola nadwyżki VAT ta wersja nie pokazuje, żeby klient nie widział dwóch różnych kwot. Przed wysłaniem: „Biuro jeszcze nie wysłało kwot za listopad”, bez liczb. Arkusz przelewu bierze kwotę, termin i rachunek z tej samej odpowiedzi i ma „Oznacz jako zapłacone” i „Cofnij zapłatę”. Po terminie bez zapłaty wiersz mówi „termin minął 21 grudnia”, bez odsetek. „Nadchodzące” na Pulpicie firmy z biurem bierze te same kwoty. Firma bez biura widzi oba ekrany jak dziś. Gdy odczyt biura się nie uda, ekran pokazuje błąd z ponowieniem, a nie własne wyliczenie. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/ksiegowosc/{index,przelew,vat}.tsx, mobile/src/app/(zakladki)/(pulpit)/index.tsx, nowe mobile/src/komponenty/kwoty-biura.tsx, mobile/src/stan/kwoty-biura.tsx i mobile/src/lib/kwoty-biura.ts, dane przykładowe, tests/unit/mobile-kwoty-biura.test.ts.",
       "kryteria": [
-        "Test: przed wysłaniem ekran mówi, że biuro jeszcze nie wysłało kwot, i nie pokazuje żadnej liczby.",
-        "Test: po wysłaniu dwie kwoty z terminami; zmiana danych firmy po wysłaniu nie zmienia pokazanych kwot.",
-        "Test: „Zapłacone” i cofnięcie; odmowa serwera zostawia poprzedni stan z komunikatem; rola member nie widzi przycisku.",
-        "Test: firma bez biura i wyłączona flaga dają notFound i brak kafelka.",
-        "Test: wiersze podatku dochodowego i VAT nie mają kwoty.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+        "Test (najpierw czerwony): z odpowiedzi serwera powstaje suma, najbliższy termin i kolejność; pozycja zapłacona nie wchodzi do sumy.",
+        "Test: stan „czeka” nie daje żadnej liczby, a podatek dochodowy i VAT nie mają kwoty.",
+        "Test: błąd odczytu biura nie przełącza ekranu na własne wyliczenie; firma bez biura dostaje dotychczasowy ekran.",
+        "Test: odmowa zapisu „zapłacone” zostawia poprzedni stan ze zdaniem serwera; osoba bez prawa zapisu nie widzi przycisku.",
+        "Zrzuty: przed wysłaniem, po wysłaniu, po zapłacie, po terminie oraz firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Test: firma z biurem nie ma wejścia do VAT ani z listy, ani z linku i nie pyta o GET /ksiegowosc/vat; błąd odczytu biura też nie otwiera ekranu z kwotą; firma bez biura widzi VAT jak dziś.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
+      ]
+    },
+    {
+      "id": "Z-047",
+      "tytul": "Aplikacja: nazwa i logo biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-036", "Z-053"],
+      "opis": "Wymaga symulatora iPhone'a. Klient widzi, które biuro prowadzi jego sprawy. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Pasek Pulpitu (pasek-marki.tsx) firmy z biurem pokazuje obok logo FaktWay logo i nazwę biura; długa nazwa skraca się w jednej linii, a pełną czyta czytnik ekranu. Ten sam znak jest w nagłówku ekranu pytań i pod kwotami w „Do zapłaty”, a Więcej ma wiersz „Twoje biuro” z nazwą. Dane z GET /biuro przez useOdczyt, obrazek z GET /biuro/logo z tokenem w nagłówku, nigdy w adresie. Bez logo, przy błędzie obrazka i w trakcie pobierania jest sama nazwa, bez pustego miejsca. Zmiana firmy od razu zmienia albo usuwa znak. Firma bez biura widzi dotychczasowy pasek. Logo ma być czytelne na gradiencie w obu trybach, także ciemne logo z przezroczystym tłem. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/komponenty/pasek-marki.tsx, nowy mobile/src/komponenty/znak-biura.tsx, mobile/src/app/(zakladki)/(pulpit)/{index,pytania}.tsx, mobile/src/komponenty/kwoty-biura.tsx, mobile/src/app/(zakladki)/wiecej/index.tsx, nowy mobile/src/stan/biuro.tsx i tests/unit/mobile-znak-biura.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): biuro z logo, biuro bez logo, błąd obrazka i brak biura dają właściwy wariant znaku.",
+        "Test: adres obrazka nie zawiera tokenu, a po zmianie firmy znak poprzedniego biura znika.",
+        "Zrzuty: jasne i ciemne logo, nazwa 60 znaków, firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
+      ]
+    },
+    {
+      "id": "Z-048",
+      "tytul": "Aplikacja: przejście demo na symulatorze i instrukcja ze zrzutami",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-042", "Z-047"],
+      "opis": "Wymaga symulatora iPhone'a. Kroki klienta z demo sprawdzone w prawdziwej aplikacji. Na danych ze skryptu demo i koncie klienta z Z-038 przejdź w symulatorze iPhone'a: logowanie, Pulpit z prawdziwymi liczbami i znakiem biura, dwa pytania i odpowiedzi, „Do zapłaty” przed wysłaniem i po wysłaniu, „Zapłacone”, reset i ponownie dwa pytania. docs/runbooks/biuro-demo.md dostaje część „Aplikacja klienta”: przygotowanie (adres serwera, konto bez hasła w tekście, start aplikacji), kolejność ekranów na przemian z panelem, zrzut przy każdym kroku i co zrobić, gdy krok się nie uda. Zrzuty pokazują tylko zmyślone dane demo. Drobny błąd aplikacji popraw z testem, jeśli mieści się w około 100 liniach; większy opisz w postępie dla planisty. Nowych funkcji nie dodawaj. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Aplikacja potrzebuje tu lokalnej strony i bazy, więc najpierw zbuduj ją w Xcode, zamknij Xcode i dopiero wtedy uruchom bazę i serwer. Potrzebna karta reguły: nie. Pliki: docs/runbooks/biuro-demo.md, zrzuty w docs/runbooks/biuro-demo/ i ewentualne drobne poprawki w mobile/src.",
+      "kryteria": [
+        "Całe przejście wykonane dwa razy z rzędu z resetem pomiędzy, wynik obu jest w postępie.",
+        "Każdy krok instrukcji ma zrzut z symulatora; tryb ciemny pokazany dla Pulpitu, pytań i „Do zapłaty”.",
+        "Liczby na zrzutach zgadzają się z panelem biura i ze scenariuszem z Z-042.",
+        "W tekście i na zrzutach nie ma haseł, adresów serwerów ani prawdziwych nazw firm.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ zielone, a każda poprawka kodu ma test w tests/unit/."
       ]
     },
     {
@@ -727,6 +773,46 @@
         "Rok 2026 bez zmian: złote pliki i testy filtra zielone.",
         "Teksty w ustawieniach podatkowych mówią o wyjątku dla podmiotów powiązanych od 2027 r.",
         "Sprawdzenie: pnpm vitest run na testach ewidencji i ryczałtu, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-049",
+      "tytul": "Aplikacja: powiadomienia push o pytaniach i kwotach",
+      "status": "wstrzymane",
+      "zalezy_od": ["Z-033", "Z-036"],
+      "opis": "Wstrzymane do czasu płatnego konta Apple i rozstrzygnięcia D9 w docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md (wysyłka z naszego serwera wprost do APNs i FCM albo przez usługę Expo). Do tego czasu klient widzi pytania po otwarciu aplikacji. Zakres po rozstrzygnięciu: zgoda na powiadomienia w chwili, gdy klient wie po co, rejestracja i wygaszanie tokenów urządzeń, wysyłka obu rodzajów z Z-033 bez kwot i nazw kontrahentów, dotknięcie otwiera ekran pytań albo „Do zapłaty” we właściwej firmie, wyłącznik w ustawieniach powiadomień aplikacji. Planista podzieli to zadanie po rozstrzygnięciu D9. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "D9 jest rozstrzygnięte w planie aplikacji mobilnej, a opis zadania podaje wybraną drogę i pliki.",
+        "Test: brak tokenu i cudza firma nie rejestrują urządzenia; to samo urządzenie zarejestrowane dwa razy daje jeden wpis.",
+        "Test: treść push nie zawiera kwoty ani nazwy kontrahenta; nieważny token urządzenia jest usuwany.",
+        "Powiadomienie odebrane na prawdziwym iPhonie i telefonie z Androidem, zrzuty w PR."
+      ]
+    },
+    {
+      "id": "Z-050",
+      "tytul": "Kategorie kosztów: słowa kluczowe z polskimi literami",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-043"],
+      "opis": "Wyrażenia w lib/categorization/heuristics.ts mają \\b na obu końcach, a \\b w JavaScripcie nie zna polskich liter. Sprawdzone skutki: „śniadanie” i „światłowód” nigdy nie pasują, „Firma Żuber” trafia w „uber” (podróże służbowe), a rdzenie „subskrypc” i „usługi telekomunikac” nie pasują do żadnej odmiany („subskrypcja”, „usługi telekomunikacyjne”), bo po rdzeniu stoi litera. Zamień granice na sprawdzenie, że obok nie stoi litera ani cyfra (\\p{L}, \\p{N}, flaga u), tak jak w lib/categorization/dopasowanie-slowa.ts z Z-043; użyj tamtej funkcji, jeśli pasuje bez zmiany jej zachowania. Rdzenie zamień na jawne formy, bez zgadywania końcówek. Słowa ze spacją na końcu („on ”, „bar ”) działają też na końcu nazwy, o ile nie łapią nowych, obcych wyrazów. Kategorie, kolumny, pewność i kolejność reguł bez zmian; zapisanych kosztów nie przeliczaj. Potrzebna karta reguły: nie. Pliki: lib/categorization/heuristics.ts i nowy tests/unit/heurystyki-polskie-litery.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): „Śniadanie firmowe”, „Internet światłowód 1 Gb/s”, „Subskrypcja roczna” i „Usługi telekomunikacyjne” dostają właściwą kategorię.",
+        "Test: „Firma Żuber” nie dostaje podróży służbowych, a „UBER BV” dalej tak.",
+        "Test tabelaryczny: każde dotychczasowe słowo z każdej reguły, samo i w środku zdania, daje tę samą kategorię co przed zmianą.",
+        "Sprawdzenie: pnpm vitest run na testach kategoryzacji i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-051",
+      "tytul": "Zależności z alarmami bezpieczeństwa w obu plikach blokady",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-048"],
+      "opis": "Wymaga symulatora iPhone'a. Alarmy Dependabota na main dotyczą paczek pośrednich, których Renovate nie podbija osobno: cross-spawn 7.0.6 (krytyczny i wysokie, w pnpm-lock.yaml i mobile/pnpm-lock.yaml), ws 7.5.13 i 8.22.2 oraz plist 3.1.1 (wysokie, mobile), a niżej css-what, glob, minimatch, terser, semver i node-forge. Przed pracą sprawdź listę jeszcze raz (gh api repos/{owner}/{repo}/dependabot/alerts) i otwarte PR Renovate: tego, co już obejmują, nie rób drugi raz. Najpierw podbicie w zakresie, na który pozwalają zależności (pnpm update <paczka> --depth Infinity). Dopiero gdy zakres nie pozwala, nadpisanie w obrębie tej samej wersji głównej: w pnpm-workspace.yaml albo mobile/pnpm-workspace.yaml, z komentarzem dlaczego. Podbicia o wersję główną nadpisaniem nie rób (plist 3 do 5 używają narzędzia Expo): zapisz w postępie, która paczka nadrzędna je trzyma, czy kod trafia do aplikacji czy tylko do budowania, i kiedy da się je usunąć. Bezpośrednich zależności i wersji Expo nie zmieniaj. Zmiana w mobile/ wymaga świeżego pnpm install i buildu w symulatorze, więc idzie po zadaniach aplikacji (stąd zależność od Z-048) i sama, nie obok zadania, które buduje stronę albo bazę na Macu. Potrzebna karta reguły: nie. Pliki: pnpm-lock.yaml, mobile/pnpm-lock.yaml, pnpm-workspace.yaml, mobile/pnpm-workspace.yaml.",
+      "kryteria": [
+        "Tabela w postępie: każdy otwarty alarm, wersja przed i po albo powód, dlaczego zostaje.",
+        "Alarmy krytyczne i wysokie, dla których poprawka mieści się w tej samej wersji głównej, są usunięte w obu plikach blokady.",
+        "package.json i mobile/package.json bez zmian, a różnica w plikach blokady obejmuje tylko opisane paczki i ich zależności.",
+        "Aplikacja buduje się i uruchamia w symulatorze (zrzut Pulpitu), a pnpm run sprawdz w mobile/ jest zielone.",
+        "Sprawdzenie: pnpm install --frozen-lockfile w obu folderach, pnpm typecheck, pnpm vitest run i pnpm build zielone."
       ]
     }
   ]
