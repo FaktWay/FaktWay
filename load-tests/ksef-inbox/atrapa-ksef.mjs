@@ -8,7 +8,7 @@
  * egzekwowany osobno od losowych 429, żeby wynik pokazał, czy harmonogram sam się
  * w nim mieści.
  *
- * Odstępstwo od kontraktu: `GET /auth/{ref}` działa też bez Bearer i oddaje
+ * Odstępstwo od kontraktu: `GET /auth/rev2/{ref}` działa też bez Bearer i oddaje
  * `authenticationToken`, bo tak woła go dziś `lib/ksef/auth.ts` (osobne ustalenie
  * w opisie PR). Licznik `authStatusBezBearer` pokazuje, ile takich wywołań było.
  *
@@ -209,7 +209,7 @@ function accessNip(req) {
 async function handle(req, res, url) {
   const path = url.pathname.replace(/^\/v2/, '');
   const key = path
-    .replace(/\/auth\/[0-9A-Za-z-]+$/, (m) => (/(challenge|xades-signature|ksef-token)$/.test(m) ? m : '/auth/{ref}'))
+    .replace(/^\/auth\/rev2\/[^/]+$/, '/auth/rev2/{ref}')
     .replace(/\/invoices\/ksef\/.+$/, '/invoices/ksef/{n}');
   stats.requests[`${req.method} ${key}`] = (stats.requests[`${req.method} ${key}`] ?? 0) + 1;
 
@@ -237,10 +237,10 @@ async function handle(req, res, url) {
     return json(res, 202, { referenceNumber: ref, authenticationToken });
   }
 
-  if (req.method === 'GET' && /^\/auth\/[^/]+$/.test(path)) {
+  if (req.method === 'GET' && /^\/auth\/rev2\/[^/]+$/.test(path)) {
     await delay(between(50, 150));
     if (!bearer(req)) stats.authStatusBezBearer += 1;
-    const entry = pendingAuth.get(path.slice('/auth/'.length));
+    const entry = pendingAuth.get(path.slice('/auth/rev2/'.length));
     if (!entry) return json(res, 400, { status: 400, detail: 'atrapa: brak operacji (21304)' });
     if (Date.now() < entry.readyAt) {
       return json(res, 200, { status: { code: 100, description: 'Uwierzytelnianie w toku' } });

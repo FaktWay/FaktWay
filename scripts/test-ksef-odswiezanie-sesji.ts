@@ -88,7 +88,7 @@ const SETTABLE_LIMIT_GROUPS = [
   'other',
 ] as const;
 
-/** Ścieżki, które dziennik pokazuje dosłownie; reszta `/auth/…` to status logowania po numerze. */
+/** Ścieżki, które dziennik pokazuje dosłownie; `/auth/rev2/…` to status logowania po numerze. */
 const KNOWN_PATHS = new Set([
   '/auth/challenge',
   '/auth/xades-signature',
