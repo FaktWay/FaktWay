@@ -223,7 +223,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Przeglądarka Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: scripts/ci/przegladarka.sh
       - name: Supabase + migracje + build + zestaw dymny
         run: scripts/ci/e2e-dymny.sh
         env:

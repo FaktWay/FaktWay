@@ -22,6 +22,7 @@ on:
     paths:
       - .github/workflows/e2e-noc.yml
       - scripts/ci/e2e-dymny.sh
+      - scripts/ci/przegladarka.sh
       - scripts/ci/e2e-https.mjs
       - scripts/ci/e2e-noc-wynik.mjs
       - scripts/ci/e2e-noc-stop.mjs
@@ -57,7 +58,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Przeglądarka Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: scripts/ci/przegladarka.sh
       - name: Supabase + migracje + build + aplikacja + worker + pełny zestaw
         id: zestaw
         # Krótszy niż job: przy zawieszeniu podsumowanie i artefakt i tak powstaną.
