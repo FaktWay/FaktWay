@@ -370,6 +370,21 @@ describe('start-sesji.sh: zadanie z otwartym PR nie jest brane drugi raz (U13)',
     expect(r.out).toContain('Z-002: Koszt');
   });
 
+  it('zależność scalona, a planista jeszcze nie ustawił zrobione: odblokowuje, gdy jej postęp jest na origin/main', () => {
+    const lancuch = planZ(zadanie('Z-002', 'do-zrobienia', [], 'Koszt'), zadanie('Z-006', 'do-zrobienia', ['Z-002'], 'Silnik'));
+    zapiszIWypchnij(inny, { [PLAN]: lancuch }, 'plan');
+    writeFileSync(ghScalone, JSON.stringify([{ number: 1167, headRefName: 'budowa/Z-002-koszt' }]));
+    sklonujSesje();
+    const przed = uruchom();
+    expect(przed.status, przed.out).toBe(0);
+    expect(przed.out).toContain('W planie nie ma zadania do wzięcia');
+    zapiszIWypchnij(inny, { 'docs/budowa/postep/Z-002.md': '# Z-002\n' }, 'postęp');
+    const po = uruchom();
+    expect(po.status, po.out).toBe(0);
+    expect(po.out).toContain('Z-006: Silnik');
+    expect(po.out).toMatch(/Z-002 \(#1167\).*docs\/budowa\/postep\/Z-002\.md/);
+  });
+
   it('czerwony PR: pokazany osobno i przed następnym zadaniem', () => {
     zapiszIWypchnij(inny, { [PLAN]: trzy() }, 'plan');
     writeFileSync(ghOtwarte, JSON.stringify([pr(1151, 'budowa/Z-001-zaslepki-uslug'), pr(1160, 'budowa/Z-002-koszt', 'FAILURE')]));
