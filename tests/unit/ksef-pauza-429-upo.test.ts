@@ -65,7 +65,7 @@ function zwyklaOdpowiedz(path: string): Response {
   if (path.endsWith('/auth/ksef-token')) {
     return json(202, { referenceNumber: 'AUTH-1', authenticationToken: { token: 'auth-token', validUntil: later } });
   }
-  if (path.endsWith('/auth/AUTH-1')) return json(200, { status: { code: 200, description: 'Uwierzytelnianie zakończone sukcesem' } });
+  if (path.endsWith('/auth/rev2/AUTH-1')) return json(200, { status: { code: 200, description: 'Uwierzytelnianie zakończone sukcesem' } });
   if (path.endsWith('/auth/token/redeem')) {
     return json(200, { accessToken: { token: 'access', validUntil: later }, refreshToken: { token: 'refresh', validUntil: later } });
   }

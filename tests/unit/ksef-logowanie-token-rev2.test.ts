@@ -38,7 +38,7 @@ beforeEach(() => {
       encryptedToken = JSON.parse(String(init?.body)).encryptedToken;
       return reply({ referenceNumber: 'REF', authenticationToken: { token: 'op', validUntil: '2027-01-01T01:00:00Z' } });
     }
-    if (path === '/auth/REF') return reply({ status });
+    if (path === '/auth/rev2/REF') return reply({ status });
     if (path === '/auth/token/redeem') {
       return reply({
         accessToken: { token: 'access', validUntil: '2027-01-01T01:00:00Z' },

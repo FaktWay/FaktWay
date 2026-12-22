@@ -85,7 +85,7 @@ export interface AccessTokenResponse {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// AUTENTYKACJA: GET /auth/{referenceNumber}
+// AUTENTYKACJA: GET /auth/rev2/{referenceNumber}
 // Status żądania uwierzytelniania
 // ═══════════════════════════════════════════════════════════════
 

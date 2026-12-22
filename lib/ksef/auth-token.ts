@@ -67,7 +67,7 @@ async function pollAuthStatus(
   intervalMs = 1000
 ): Promise<AuthStatusResponse> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const status = await ksefFetch<AuthStatusResponse>(`/auth/${referenceNumber}`, {
+    const status = await ksefFetch<AuthStatusResponse>(`/auth/rev2/${referenceNumber}`, {
       accessToken: authenticationToken,
       env,
     });
@@ -103,7 +103,7 @@ async function redeemAuthToken(
  *   1. POST /auth/challenge         → challenge + timestampMs
  *   2. encrypt(`${token}|${ts}`)    → RSA-OAEP-SHA256
  *   3. POST /auth/ksef-token        → referenceNumber + authenticationToken
- *   4. poll GET /auth/{ref}         → aż status.code === 200
+ *   4. poll GET /auth/rev2/{ref}    → aż status.code === 200
  *   5. POST /auth/token/redeem      → accessToken (Bearer) + refreshToken
  */
 export async function authenticateWithToken(
