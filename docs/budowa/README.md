@@ -76,7 +76,8 @@ tylko pokazuje stan i niczego nie zajmuje.
 - **Ręczne zwolnienie**, gdy budowniczy na pewno padł i nie ma co czekać:
   `git push origin :refs/zajete/Z-014`. Podgląd: `git ls-remote origin 'refs/zajete/*'`.
 
-- **Ciężkie polecenia po kolei:** build, lokalny E2E i lokalną bazę puszcza się przez
+- **Ciężkie polecenia po kolei:** build, lokalny E2E, lokalną bazę i budowanie
+  aplikacji z `mobile/` w Xcode (z `--no-bundler`) puszcza się przez
   `bash scripts/dev/po-kolei.sh <polecenie>`. Drugi budowniczy na tym samym komputerze
   czeka, aż pierwszy skończy. Kilka kroków, które muszą iść razem (baza i testy na niej),
   to jedno wywołanie z `bash -c '… && …'`.

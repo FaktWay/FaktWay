@@ -170,6 +170,8 @@ describe('umiejętność budowniczego', () => {
 
   it('build i lokalny E2E idą przez po-kolei.sh, a seria ma koniec', () => {
     expect(tresc).toContain('bash scripts/dev/po-kolei.sh pnpm build');
+    // Bez --no-bundler `expo run:ios` zostaje jako serwer Metro i nie oddaje kolejki.
+    expect(tresc).toContain('bash scripts/dev/po-kolei.sh pnpm --dir mobile run ios --no-bundler');
     expect(tresc).toMatch(/najwyżej 5 zadań/);
   });
 
