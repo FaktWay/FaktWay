@@ -471,7 +471,6 @@ async function serwer() {
     adb('uninstall', PAKIET);
   } catch { /* pierwsza instalacja */ }
   adb('install', join(process.env.APK_DIR, 'faktway-emulator.apk'));
-  powloka(`date @${Math.floor(Date.now() / 1000)}`);
 
   await krok(12, 'serwer-zle-haslo', async () => {
     await uruchom();
