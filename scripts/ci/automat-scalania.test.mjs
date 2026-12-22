@@ -413,6 +413,14 @@ test('ostatni przebieg anulowany i nic innego nie blokuje: zgłoszenie; w toku, 
   assert.deepEqual(nazwy([...ZIELONE, budzik]), []);
   assert.deepEqual(nazwy([...ZIELONE, budzik, anulowana]), ['Next build']);
   assert.equal(decyzja(pr(), REPO, { przebiegi: [...ZIELONE, budzik], statusy: [], runy: runy() }, WYMAGANE).scal, true);
+  // Niewymagana anulowana bez nowszej zielonej: zatrzymywała PR już wcześniej (komplet zielonych
+  // to wszystkie kontrole), teraz jest zgłoszona. Przykryta nowszą zieloną: PR wchodzi.
+  const raport = przebieg('Raport', 'cancelled', '2026-12-20T06:00:00Z');
+  assert.match(powodKontroli([...ZIELONE, raport], [], komplet, runy()), /nie jest zielona: Raport \(cancelled\)/);
+  assert.deepEqual(nazwy([...ZIELONE, raport]), ['Raport']);
+  const przykryta = [...ZIELONE, raport, przebieg('Raport', 'success', '2026-12-20T07:00:00Z')];
+  assert.deepEqual(nazwy(przykryta), []);
+  assert.equal(decyzja(pr(), REPO, { przebiegi: przykryta, statusy: [], runy: runy() }, WYMAGANE).scal, true);
   // Decyzja: PR dalej nie wchodzi, a powód poza kontrolami (szkic) nie daje zgłoszenia.
   const kontrole = { przebiegi: [...ZIELONE, anulowana], statusy: [], runy: runy() };
   const d = decyzja(pr(), REPO, kontrole, WYMAGANE);

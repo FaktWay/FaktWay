@@ -149,12 +149,15 @@ export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
 /**
  * Kontrole, których ostatni przebieg jest anulowany, gdy poza nimi wszystko jest zielone
  * i nic nie jest w toku. Inaczej pusta lista: na przebieg w toku automat czeka, a przy
- * czerwonej kontroli potrzebna jest naprawa, nie ponowienie.
+ * czerwonej kontroli potrzebna jest naprawa, nie ponowienie. Obejmuje też kontrole
+ * niewymagane: `powodKontroli` od początku wpuszcza PR tylko z kompletem zielonych,
+ * więc każda anulowana już wcześniej zatrzymywała PR, tylko bez słowa w PR.
  */
 export function anulowaneKontrole(wszystkie, statusy, wymagane, runy = []) {
   const przebiegi = bezBudzikow(wszystkie, new Map(runy.map((r) => [r.check_suite_id, r])));
   const anulowane = [...ostatniePrzebiegi(przebiegi).values()].filter((p) => p.conclusion === 'cancelled');
-  if (anulowane.length === 0) return [];
+  // Zgłaszam tylko to, co naprawdę blokuje: PR, który może wejść, nigdy nie trafia na tę listę.
+  if (anulowane.length === 0 || powodKontroli(przebiegi, statusy, wymagane, runy) === null) return [];
   const bezNich = przebiegi.map((p) => (anulowane.includes(p) ? { ...p, conclusion: 'success' } : p));
   return powodKontroli(bezNich, statusy, wymagane, runy) === null ? anulowane : [];
 }
@@ -523,12 +526,8 @@ export async function main() {
     }
     try {
       const { pr, d, stan } = await ocenJeden(krotki.number, repo, czytaj, wymagane, stop);
-      if (d.anulowane.length > 0) {
-        linie.push(await zglosAnulowane(pr, repo, pisz, d.anulowane, stan));
-        continue;
-      }
       if (!d.scal) {
-        linie.push(`#${pr.number}: czeka (${d.powod})`);
+        linie.push(d.anulowane.length > 0 ? await zglosAnulowane(pr, repo, pisz, d.anulowane, stan) : `#${pr.number}: czeka (${d.powod})`);
         continue;
       }
       if (!pisz) {

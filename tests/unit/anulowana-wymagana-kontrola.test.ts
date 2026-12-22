@@ -66,8 +66,13 @@ function przebieg(yml: string, action: string | undefined, run_id: number, zdarz
   return { grupa: podstaw(grupa, github), anuluj: podstaw(anuluj, github) === 'true' };
 }
 
-const zdarzeniaPR = (yml: string) =>
-  /^ {2}pull_request(?:_target)?:\n(?:\s*#.*\n)*? {4}types: \[(.+)\]$/m.exec(yml)?.[1].split(',').map((t) => t.trim()) ?? ['opened', 'synchronize', 'reopened'];
+function zdarzeniaPR(yml: string): string[] {
+  const blok = /^ {2}pull_request(?:_target)?:\n((?:(?: {4}.*|\s*#.*)\n)*)/m.exec(yml)?.[1] ?? '';
+  const typy = /^ {4}types: \[(.+)\]$/m.exec(blok)?.[1].split(',').map((t) => t.trim());
+  // Lista zapisana inaczej: test ma paść, a nie po cichu przyjąć typy domyślne.
+  if (!typy && /^ {4}types:/m.test(blok)) throw new Error('`types:` w nieobsługiwanym zapisie: użyj listy w jednej linii');
+  return typy ?? ['opened', 'synchronize', 'reopened'];
+}
 
 describe('wymagane kontrole: dwa przebiegi na tym samym commicie nie anulują się nawzajem', () => {
   it('każda wymagana kontrola ma swój workflow w tym sprawdzeniu', () => {

@@ -24,7 +24,7 @@ permissions:
 
 # Każdy przebieg ma własną grupę i nic się nie anuluje. Wspólna grupa anulowałaby
 # przebieg, który czeka, gdy przyjdzie trzeci, a anulowany przebieg GitHub potrafi
-# wziąć za wynik wymaganej kontroli (#1197).
+# wziąć za wynik wymaganej kontroli (#1197). Koszt: kilka krótkich przebiegów naraz.
 concurrency:
   group: skaner-strategii-${{ github.event.pull_request.number || github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
