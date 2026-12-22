@@ -32,10 +32,12 @@ const ORG_B = '00185185-0000-4000-8000-00000000000b';
 const ORG_OBCA = '00185185-0000-4000-8000-00000000000c';
 const ORG_COFNIETA = '00185185-0000-4000-8000-00000000000d';
 const ORG_USUNIETA = '00185185-0000-4000-8000-00000000000e';
-const ORGS = [ORG_A, ORG_B, ORG_OBCA, ORG_COFNIETA, ORG_USUNIETA];
+const ORG_ZAWIESZONA = '00185185-0000-4000-8000-00000000000f';
+const ORGS = [ORG_A, ORG_B, ORG_OBCA, ORG_COFNIETA, ORG_USUNIETA, ORG_ZAWIESZONA];
 
 const KSIEGOWA_EMAIL = 'rls-moi-klienci-ksiegowa@ksef-saas.test';
 const OBCY_EMAIL = 'rls-moi-klienci-obcy@ksef-saas.test';
+const BEZ_FIRM_EMAIL = 'rls-moi-klienci-bez-firm@ksef-saas.test';
 const PASS = 'RlsMoiKlienciPass2026Aa!';
 
 const KOLUMNY = [
@@ -92,6 +94,7 @@ const NIP: Readonly<Record<string, string>> = {
   [ORG_OBCA]: '9480185003',
   [ORG_COFNIETA]: '9480185004',
   [ORG_USUNIETA]: '9480185005',
+  [ORG_ZAWIESZONA]: '9480185006',
 };
 
 /**
@@ -166,8 +169,9 @@ describe.skipIf(!hasDatabase)('00185: „Moi klienci” na prawdziwym PostgREST'
     await sprzataj();
     const ksiegowaId = await userId(KSIEGOWA_EMAIL);
     const obcyId = await userId(OBCY_EMAIL);
+    const bezFirmId = await userId(BEZ_FIRM_EMAIL);
     await admin.from('users').upsert(
-      [{ id: ksiegowaId, name: 'Księgowa 00185' }, { id: obcyId, name: 'Obcy 00185' }],
+      [{ id: ksiegowaId, name: 'Księgowa 00185' }, { id: obcyId, name: 'Obcy 00185' }, { id: bezFirmId, name: 'Bez firm 00185' }],
       { onConflict: 'id' },
     );
 
@@ -181,6 +185,7 @@ describe.skipIf(!hasDatabase)('00185: „Moi klienci” na prawdziwym PostgREST'
       firma(ORG_OBCA, '9480185003', { name: 'Obca 00185' }),
       firma(ORG_COFNIETA, '9480185004', { name: 'Cofnięta 00185' }),
       firma(ORG_USUNIETA, '9480185005', { name: 'Usunięta 00185', deleted_at: '2026-10-01T00:00:00Z' }),
+      firma(ORG_ZAWIESZONA, '9480185006', { name: 'Zawieszona 00185' }),
     ]);
     if (tErr) throw new Error(`tenants: ${tErr.message}`);
 
@@ -188,6 +193,9 @@ describe.skipIf(!hasDatabase)('00185: „Moi klienci” na prawdziwym PostgREST'
       { organization_id: ORG_A, user_id: ksiegowaId, role: 'accountant', status: 'active' },
       { organization_id: ORG_B, user_id: ksiegowaId, role: 'accountant', status: 'active' },
       { organization_id: ORG_COFNIETA, user_id: ksiegowaId, role: 'accountant', status: 'revoked' },
+      { organization_id: ORG_ZAWIESZONA, user_id: ksiegowaId, role: 'accountant', status: 'suspended' },
+      { organization_id: ORG_COFNIETA, user_id: bezFirmId, role: 'owner', status: 'revoked' },
+      { organization_id: ORG_ZAWIESZONA, user_id: bezFirmId, role: 'owner', status: 'suspended' },
       { organization_id: ORG_USUNIETA, user_id: ksiegowaId, role: 'accountant', status: 'active' },
       { organization_id: ORG_OBCA, user_id: obcyId, role: 'owner', status: 'active' },
     ]);
@@ -278,6 +286,15 @@ describe.skipIf(!hasDatabase)('00185: „Moi klienci” na prawdziwym PostgREST'
     const { data, error } = await ksiegowa.rpc(MOI_KLIENCI_RPC, { p_ksef_environment: 'test' });
     expect(error).toBeNull();
     expect((data as Wiersz[]).map((w) => w.organization_id).sort()).toEqual([ORG_A, ORG_B]);
+  });
+
+  it('same nieaktywne członkostwa (cofnięte, zawieszone): pusta lista, także z nagłówkiem tej firmy', async () => {
+    for (const naglowek of [undefined, ORG_COFNIETA, ORG_ZAWIESZONA, ORG_OBCA]) {
+      const bezFirm = await zalogowany(BEZ_FIRM_EMAIL, naglowek);
+      const { data, error } = await bezFirm.rpc(MOI_KLIENCI_RPC, { p_ksef_environment: 'test' });
+      expect(error).toBeNull();
+      expect(data).toEqual([]);
+    }
   });
 
   it('właściciel innej firmy widzi tylko ją, z jej liczbami', async () => {
