@@ -317,7 +317,7 @@ export function parseFa3Xml(
 
   // Parser przycina przed dekodowaniem, więc „&#13;” na brzegu pola zostaje: przycinamy tu (Z-013).
   const invoiceNumber = String(fa.P_2 ?? '').trim();
-  const issueDate = String(fa.P_1 ?? '').slice(0, 10);
+  const issueDate = String(fa.P_1 ?? '').trim().slice(0, 10);
 
   if (!invoiceNumber) warnings.push('Brak numeru faktury (P_2)');
   if (!issueDate || !/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) {

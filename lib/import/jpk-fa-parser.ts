@@ -180,7 +180,7 @@ function buildParsedInvoiceFromJpk(
   // Waluta obca → wyjątek, pętla wyżej zamienia go w „Pominięto fakturę X: …”.
   assertPlnCurrency(fa.KodWaluty);
 
-  const issueDate = String(fa.P_1 ?? '').slice(0, 10);
+  const issueDate = String(fa.P_1 ?? '').trim().slice(0, 10);
   const invoiceType = mapJpkRodzajFaktury(fa.RodzajFaktury);
 
   if (!invoiceNumber) warnings.push('Brak numeru faktury (P_2A / P_2)');
@@ -387,7 +387,7 @@ function readNaglowekDate(nag: Record<string, unknown>, which: 'from' | 'to'): s
     okres?.Do;
 
   const raw = which === 'from' ? from : to;
-  return raw != null ? String(raw).slice(0, 10) : '';
+  return raw != null ? String(raw).trim().slice(0, 10) : '';
 }
 
 function parseIssuerPodmiot(podmiot1: unknown): { nip: string; name: string } {

@@ -4,7 +4,7 @@ import { czytajWarunkiPlatnosci } from '@/lib/expenses/platnosc-kosztu';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
 import { describeFa3SchemaErrors } from '@/lib/xml/fa3-pola';
-import { BLAD_ENCJI_DTD, dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
+import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 /**
  * Z-013: program sprzedawcy może zapisać „Ł” jako odwołanie liczbowe (`&#x141;`,
@@ -94,15 +94,15 @@ describe('odwołania liczbowe znaków w importowanym XML', () => {
     expect(odczytane('A&#60;/Nazwa&#62;&#60;NIP&#62;1')).toEqual(wszedzie('A</Nazwa><NIP>1'));
   });
 
-  it.each(['&#0;', '&#x0;', '&#1;', '&#x1F;', '&#xD800;', '&#xDFFF;', '&#xFFFE;', '&#xFFFF;', '&#x110000;', '&#99999999999999999999;'])(
+  it.each(['&#0;', '&#x0;', '&#1;', '&#x1F;', '&#x7F;', '&#x85;', '&#x9B;', '&#159;', '&#xD800;', '&#xDFFF;', '&#xFFFE;', '&#xFFFF;', '&#x110000;', '&#99999999999999999999;'])(
     'niepoprawne odwołanie %s: import działa, znak nie trafia do danych',
     (odwolanie) => {
       expect(odczytane(`Fir${odwolanie}ma`)).toEqual(wszedzie('Firma'));
     },
   );
 
-  it('białe znaki z odwołań na brzegu pola są przycięte, w środku zostają', () => {
-    expect(odczytane('&#13;&#10;Fir&#10;ma&#32;')).toEqual(wszedzie('Fir\nma'));
+  it('białe znaki z odwołań: na brzegu pola przycięte, w środku spacja', () => {
+    expect(odczytane('&#13;&#10;Fir&#10;ma&#32;')).toEqual(wszedzie('Fir ma'));
   });
 
   it('numer faktury z odwołaniem: FA(3) oraz wiązanie wierszy P_2B z P_2A w JPK_FA', () => {
@@ -112,17 +112,19 @@ describe('odwołania liczbowe znaków w importowanym XML', () => {
     expect(j.invoices[0]).toMatchObject({ invoiceNumber: 'FV/2/2026', lines: [{ name: 'Firma' }] });
   });
 
+  it('data wystawienia z odwołaniem na brzegu jest odczytana', () => {
+    const zOdstepem = (xml: string) => xml.replace('<P_1>2026-09-15<', '<P_1>&#32;2026-09-15&#13;<');
+    expect(parseFa3Xml(zOdstepem(fa3('Firma'))).issueDate).toBe('2026-09-15');
+    expect(parseJpkFaXml(zOdstepem(jpk('Firma'))).invoices[0]!.issueDate).toBe('2026-09-15');
+  });
+
   it('encje HTML zostają dosłownie', () => {
     expect(odczytane('A &copy; &euro; B')).toEqual(wszedzie('A &copy; &euro; B'));
   });
 
-  it('encja zadeklarowana w DTD nie jest rozwijana: plik jest odrzucony z komunikatem', () => {
-    const dtd = '<!DOCTYPE x [<!ENTITY moja "PODSTAWIONE">]>';
-    expect(() => parseFa3Xml(fa3('A &moja; B', dtd))).toThrow(BLAD_ENCJI_DTD);
-    expect(() => parseJpkFaXml(jpk('A &moja; B', { dtd }))).toThrow(BLAD_ENCJI_DTD);
-    expect(czytajWarunkiPlatnosci(fa3('A &moja; B', dtd))).toMatchObject({ terminOpis: null, problemy: ['plik XML nieczytelny'] });
-    // Odrzucony plik nie psuje następnego odczytu tym samym parserem.
-    expect(odczytane(MIESZANE)).toEqual(wszedzie(LODZ));
+  it('encja zadeklarowana w DTD nie jest rozwijana: zostaje dosłownie, import działa', () => {
+    const dtd = '<!DOCTYPE x [<!ENTITY moja "PODSTAWIONE"><!ENTITY amp "PODMIENIONE">]>';
+    expect(odczytane('A &moja; &amp; &#x141; B', dtd)).toEqual(wszedzie('A &moja; & Ł B'));
   });
 
   it('sam DOCTYPE bez encji nie przeszkadza', () => {
@@ -131,13 +133,14 @@ describe('odwołania liczbowe znaków w importowanym XML', () => {
 });
 
 describe('dekodujOdwolaniaXml: zakres znaków XML 1.0', () => {
-  it('każdy punkt kodowy: znak, gdy XML 1.0 na niego pozwala, inaczej nic', () => {
+  it('każdy punkt kodowy: znak dozwolony w XML 1.0 i niesterujący, koniec wiersza jako spacja, reszta znika', () => {
     // Produkcja [2] Char z XML 1.0: #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF].
-    const dozwolony = /^[\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]$/u;
+    const charXml = /^[\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]$/u;
+    const oczekiwanyZnak = (znak: string) => (/^[\t\n\r]$/.test(znak) ? ' ' : charXml.test(znak) && !/^\p{Cc}$/u.test(znak) ? znak : '');
     const zle: number[] = [];
     for (let kod = 0; kod <= 0x110000; kod += kod < 0x11000 ? 1 : 0xff) {
       const znak = kod <= 0x10ffff ? String.fromCodePoint(kod) : '';
-      const oczekiwany = dozwolony.test(znak) ? znak : '';
+      const oczekiwany = oczekiwanyZnak(znak);
       if (dekodujOdwolaniaXml(`&#${kod};`) !== oczekiwany || dekodujOdwolaniaXml(`&#x${kod.toString(16)};`) !== oczekiwany) zle.push(kod);
     }
     expect(zle).toEqual([]);

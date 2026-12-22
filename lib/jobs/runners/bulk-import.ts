@@ -12,7 +12,6 @@ import { downloadImportFile } from '@/lib/import/file-storage';
 import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
 import { createAdminClient } from '@/lib/supabase/server';
-import { BLAD_ENCJI_DTD } from '@/lib/xml/odwolania-znakow';
 
 import { importFileUploaded } from '../events';
 
@@ -22,17 +21,13 @@ import { importFileUploaded } from '../events';
  * żeby pasek postępu w UI nie wisiał w nieskończoność.
  */
 export async function onBulkImportExhausted(
-  failureErr: Error,
+  _failureErr: Error,
   data: { importJobId: string; tenantId: string },
 ): Promise<void> {
   const { importJobId, tenantId } = data;
   await requireImportJobTenant(importJobId, tenantId);
   const supabase = createAdminClient();
-  // Ponowienie nie pomoże przy pliku z encjami w DTD: klient dostaje powód i co zrobić (Z-013).
-  // Innych treści błędów nie pokazujemy, bo są techniczne.
-  const failureMsg = failureErr.message.includes(BLAD_ENCJI_DTD)
-    ? `Import się nie udał: ${BLAD_ENCJI_DTD}.`
-    : 'Nie udało się zakończyć importu. Spróbuj ponownie.';
+  const failureMsg = 'Nie udało się zakończyć importu. Spróbuj ponownie.';
   const { error } = await supabase
     .from('import_jobs')
     .update({
