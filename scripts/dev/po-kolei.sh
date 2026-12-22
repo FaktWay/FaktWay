@@ -8,7 +8,8 @@
 # jedne dla wszystkich worktree. Blokada leży we wspólnym katalogu gita. Trzyma ją jądro
 # (`lockf` na macOS, `flock` na Linuksie), więc znika razem ze skryptem, także zabitym.
 # Usługi zostawione w tle (Colima, kontenery) blokady nie dziedziczą.
-# Zatrzymany skrypt zatrzymuje też polecenie.
+# Zatrzymany skrypt (TERM, INT, HUP) zatrzymuje też polecenie. SIGKILL na sam skrypt,
+# bez jego grupy procesów, zostawia polecenie bez blokady: tego nie da się obsłużyć.
 #
 # Kod wyjścia: taki jak polecenia; 2 to złe użycie albo brak repo lub narzędzia.
 set -uo pipefail
@@ -20,11 +21,14 @@ set -uo pipefail
 katalog="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 2
 blokada="$katalog/ciezkie-polecenie.lock"
 if command -v lockf >/dev/null 2>&1; then
+  # Forma z deskryptorem, bez polecenia: `man lockf` na macOS 26, sprawdzona testem na Macu.
   sprobuj=(lockf -s -t 0 9)
   zaczekaj=(lockf -s 9)
+  zajeta=75
 elif command -v flock >/dev/null 2>&1; then
   sprobuj=(flock -n 9)
   zaczekaj=(flock 9)
+  zajeta=1
 else
   echo "Brak lockf i flock: nie da się pilnować kolejki." >&2
   exit 2
@@ -32,13 +36,19 @@ fi
 
 # Blokadę trzyma ten skrypt przez deskryptor 9. Polecenie go nie dostaje.
 exec 9>>"$blokada" || exit 2
-if ! "${sprobuj[@]}" 2>/dev/null; then
-  # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
-  echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" | cut -c1-300)" >&2
-  "${zaczekaj[@]}" &
-  trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
-  wait $! || exit 2
-fi
+odmowa="$("${sprobuj[@]}" 2>&1)"
+case $? in
+  0) ;;
+  "$zajeta")
+    # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
+    echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" | cut -c1-300)" >&2
+    "${zaczekaj[@]}" &
+    trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
+    wait $! || exit 2 ;;
+  *)
+    echo "Nie da się założyć blokady: $odmowa" >&2
+    exit 2 ;;
+esac
 printf '%s, od %s: %s\n' "$PWD" "$(date +%H:%M)" "$*" >"$blokada"
 
 # Wszyscy potomkowie procesu $1, jednym odczytem listy procesów.

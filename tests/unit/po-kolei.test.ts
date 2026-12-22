@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { ETYKIETY_ZGODY, etykietaWazna } from '@/scripts/filtr/straz.mjs';
 
 /**
  * `scripts/dev/po-kolei.sh`: ciężkie polecenia (build, lokalny E2E, lokalna baza) z wielu
@@ -102,12 +104,24 @@ describe('po-kolei.sh', () => {
     await czekaj(() => wpisy().includes('a start'));
     const b = start('b', ...praca('b', 0));
     const poB = koniec(b);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => b.stderr?.once('data', r));
     if (b.pid) process.kill(b.pid, 'SIGTERM');
     expect((await poB).kod).not.toBe(0);
     await a;
     await new Promise((r) => setTimeout(r, 300));
     expect(wpisy()).toEqual(['a start', 'a koniec']);
+  });
+
+  it('narzędzie blokady odmawia z innego powodu niż „zajęte”: jawny błąd, polecenie nie rusza', async () => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'lockf'), '#!/bin/sh\necho "usage: lockf file command" >&2\nexit 64\n');
+    chmodSync(join(bin, 'lockf'), 0o755);
+    env.PATH = `${bin}${delimiter}${env.PATH}`;
+    const w = await koniec(start('a', ...praca('a', 0)));
+    expect(w.kod).toBe(2);
+    expect(w.out).toContain('usage: lockf');
+    expect(wpisy()).toEqual([]);
   });
 
   it('oddaje kod i argumenty polecenia bez zmian', async () => {
@@ -140,5 +154,20 @@ describe('umiejętność budowniczego', () => {
   it('build i lokalny E2E idą przez po-kolei.sh, a seria ma koniec', () => {
     expect(tresc).toContain('bash scripts/dev/po-kolei.sh pnpm build');
     expect(tresc).toMatch(/najwyżej 5 zadań/);
+  });
+
+  it('na gałęzi budowa/* żadna zgoda się nie liczy, nawet nadana przez właściciela, tak jak mówi umiejętność', () => {
+    expect(tresc).toContain('`etykietaWazna` w `scripts/filtr/straz.mjs`');
+    for (const nazwa of ETYKIETY_ZGODY) {
+      const zdarzenia = [{ event: 'labeled', label: { name: nazwa }, actor: { login: 'wlasciciel' }, created_at: '2026-12-22T12:00:00Z' }];
+      const stan = { obecne: [nazwa], zdarzenia, osoby: ['wlasciciel'], ostatniPush: '2026-12-22T11:00:00Z', galaz: 'budowa/Z-001-lista' };
+      expect(etykietaWazna(nazwa, stan).wazna, nazwa).toBe(false);
+    }
+  });
+
+  it('runbook filtra i AGENTS.md mówią to samo o tym, kto nadaje zgody', () => {
+    const czytaj = (plik: string) => readFileSync(resolve(__dirname, '../..', plik), 'utf8').replace(/\n(?:> )?\s*/g, ' ');
+    expect(czytaj('AGENTS.md')).toMatch(/Etykiety `zgoda:\*` nadaje tylko właściciel/);
+    expect(czytaj('docs/runbooks/filtr.md')).toMatch(/Etykiety zgody nadaje tylko właściciel/);
   });
 });
