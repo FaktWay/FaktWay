@@ -15,7 +15,8 @@ import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 
 export interface BiuroMiesiacRow {
   id: string;
-  biuro_id: string;
+  /** Biuro, które zapisało ostatnie; null, gdy je usunięto. */
+  biuro_id: string | null;
   tenant_id: string;
   /** `RRRR-MM-01`. */
   miesiac: string;

@@ -77,7 +77,7 @@ async function wyczysc(tabela: string) {
 
 async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
-  for (const tabela of ['flo_proposals', 'expenses', 'invoices']) await wyczysc(tabela);
+  for (const tabela of ['biuro_miesiace', 'flo_proposals', 'expenses', 'invoices']) await wyczysc(tabela);
   await admin.from('memberships').delete().in('organization_id', FIRMY);
   // Firmy zostają: dziennika nie da się kasować (00052), a wpis trzyma firmę. Zakłada je upsert.
 }
@@ -141,15 +141,20 @@ async function zapisane(tenant = A1): Promise<BiuroMiesiacRow[]> {
   return data as BiuroMiesiacRow[];
 }
 
-async function wpisyDziennika(action: string): Promise<number> {
-  const { count, error } = await admin
+/** Wpisy od najnowszego. Dziennika nie da się kasować, więc testy liczą przyrost. */
+async function wpisyDziennika(action: string) {
+  const { data, error } = await admin
     .from('audit_logs')
-    .select('id', { count: 'exact', head: true })
+    .select('tenant_id, entity_type, entity_id, metadata')
     .eq('action', action)
-    .eq('user_id', id['pracownik-a']);
+    .eq('user_id', id['pracownik-a'])
+    .order('created_at', { ascending: false });
   if (error) throw error;
-  return count ?? 0;
+  return data;
 }
+const wpis = (metadata: Record<string, unknown>) => ({
+  tenant_id: A1, entity_type: 'tenant', entity_id: A1, metadata: { miesiac: MIESIAC, ...metadata },
+});
 
 const oznacz = (c: SupabaseClient, tenant: string, komplet: boolean | null = true, miesiac: string | null = MIESIAC) =>
   c.rpc('biuro_oznacz_dokumenty', { p_tenant: tenant, p_miesiac: miesiac, p_komplet: komplet });
@@ -240,10 +245,11 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     await koszt(A3, { is_reviewed: false });
     await faktura(A1, przyjeta());
     await faktura(A1, { ...przyjeta(), issue_date: '2026-10-31' });
+    await faktura(A1, { ksef_status: 'accepted', ksef_environment: 'test', origin: 'outside_ksef' });
     await faktura(A1); // szkic to jeszcze nie dokument
     await faktura(A1, { ksef_status: 'rejected' });
 
-    expect(await stanA1()).toMatchObject({ koszty_do_opisania: 2, dokumenty: 4 });
+    expect(await stanA1()).toMatchObject({ koszty_do_opisania: 2, dokumenty: 5 });
     expect(await stanA1('2026-12-01')).toMatchObject({ koszty_do_opisania: 1, dokumenty: 1 });
   });
 
@@ -321,7 +327,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
   it('komplet dokumentów: zapis, ponowienie bez zmiany i cofnięcie', async () => {
     const c = await zaloguj('pracownik-a');
-    const przed = await wpisyDziennika('biuro.documents_marked');
+    const przed = (await wpisyDziennika('biuro.documents_marked')).length;
     // Cofnięcie bez zapisu nic nie zakłada.
     expect((await oznacz(c, A1, false)).error).toBeNull();
     expect(await zapisane()).toEqual([]);
@@ -338,25 +344,28 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
     expect((await oznacz(c, A1, false)).error).toBeNull();
     expect(await stanA1()).toMatchObject({ dokumenty_komplet_o: null, dokumenty_komplet_kto: null });
-    expect(await wpisyDziennika('biuro.documents_marked')).toBe(przed + 2);
+    const po = await wpisyDziennika('biuro.documents_marked');
+    expect(po).toHaveLength(przed + 2);
+    expect(po.slice(0, 2)).toEqual([wpis({ komplet: false }), wpis({ komplet: true })]);
   });
 
   it('wyjątek sprawdzony dwa razy zostawia jeden wpis, także przy zapisie równoległym', async () => {
     const c = await zaloguj('pracownik-a');
-    const przed = await wpisyDziennika('biuro.exception_checked');
+    const przed = (await wpisyDziennika('biuro.exception_checked')).length;
     expect((await sprawdz(c, A1, 'koszt:1')).error).toBeNull();
     expect((await sprawdz(c, A1, 'koszt:1')).error).toBeNull();
     expect((await stanA1()).sprawdzone_wyjatki).toEqual(['koszt:1']);
+    expect((await wpisyDziennika('biuro.exception_checked'))[0]).toEqual(wpis({ klucz: 'koszt:1' }));
 
     const wyniki = await Promise.all(['koszt:2', 'koszt:2', 'koszt:3', 'koszt:4'].map((k) => sprawdz(c, A1, k)));
     expect(wyniki.map((w) => w.error)).toEqual([null, null, null, null]);
     expect([...(await stanA1()).sprawdzone_wyjatki].sort()).toEqual(['koszt:1', 'koszt:2', 'koszt:3', 'koszt:4']);
-    expect(await wpisyDziennika('biuro.exception_checked')).toBe(przed + 4);
+    expect(await wpisyDziennika('biuro.exception_checked')).toHaveLength(przed + 4);
   });
 
   it('zły miesiąc, klucz albo komplet to błąd 22023 i brak zapisu', async () => {
     const c = await zaloguj('pracownik-a');
-    for (const miesiac of ['2026-11-02', null]) {
+    for (const miesiac of ['2026-11-02', 'infinity', null]) {
       expect((await c.rpc('biuro_stan_miesiaca', { p_miesiac: miesiac })).error?.code).toBe('22023');
       expect((await oznacz(c, A1, true, miesiac)).error?.code).toBe('22023');
       expect((await sprawdz(c, A1, 'k', miesiac)).error?.code).toBe('22023');
@@ -406,6 +415,17 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await przenies(BIURO_A)).error).toBeNull();
       await admin.from('memberships').delete().eq('organization_id', A1).eq('user_id', id['wlasciciel-b']);
     }
+  });
+
+  it('usunięcie biura zostawia miesiąc firmy', async () => {
+    const dawne = uuid(903);
+    await zapisz('biura', [{ id: dawne, nazwa: 'Dawne biuro' }]);
+    await zapisz('biuro_miesiace', [
+      { biuro_id: dawne, tenant_id: A1, miesiac: MIESIAC, zatwierdzono_o: '2026-12-10T10:00:00Z' },
+    ]);
+    expect((await admin.from('biura').delete().eq('id', dawne)).error).toBeNull();
+    expect(await zapisane()).toMatchObject([{ biuro_id: null, miesiac: MIESIAC }]);
+    expect((await stanA1()).zatwierdzono_o).not.toBeNull();
   });
 
   it('biuro_miesiace: odczyt tylko dla biura z membership, zapis wprost zawsze odrzucony', async () => {

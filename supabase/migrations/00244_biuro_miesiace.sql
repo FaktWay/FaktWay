@@ -20,13 +20,14 @@
 -- KSEF_ENV aplikacji.
 --
 -- Stan należy do firmy i miesiąca: po zmianie biura widzi go nowe biuro,
--- a biuro_id wskazuje biuro, które zapisało ostatnie. Zatwierdzenie i kwoty
+-- a biuro_id wskazuje biuro, które zapisało ostatnie (NULL, gdy to biuro
+-- usunięto: miesiąc firmy zostaje). Zatwierdzenie i kwoty
 -- zapisze osobne zadanie (Z-025); tu są tylko kolumny.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE TABLE IF NOT EXISTS public.biuro_miesiace (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  biuro_id UUID NOT NULL REFERENCES public.biura(id) ON DELETE CASCADE,
+  biuro_id UUID REFERENCES public.biura(id) ON DELETE SET NULL,
   tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   miesiac DATE NOT NULL,
   dokumenty_komplet_o TIMESTAMPTZ,
@@ -37,7 +38,7 @@ CREATE TABLE IF NOT EXISTS public.biuro_miesiace (
   kwoty_wyslano_o TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT biuro_miesiace_tenant_miesiac_key UNIQUE (tenant_id, miesiac),
-  CONSTRAINT biuro_miesiace_miesiac_check CHECK (EXTRACT(DAY FROM miesiac) = 1)
+  CONSTRAINT biuro_miesiace_miesiac_check CHECK (isfinite(miesiac) AND EXTRACT(DAY FROM miesiac) = 1)
 );
 
 CREATE INDEX IF NOT EXISTS idx_biuro_miesiace_biuro ON public.biuro_miesiace(biuro_id);
@@ -88,7 +89,8 @@ AS $$
 DECLARE
   v_koniec DATE := (p_miesiac + INTERVAL '1 month')::date;
 BEGIN
-  IF p_miesiac IS NULL OR EXTRACT(DAY FROM p_miesiac) <> 1 THEN
+  -- IS DISTINCT FROM łapie też NULL i 'infinity' (dzień to wtedy NULL).
+  IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'invalid_month' USING ERRCODE = '22023';
   END IF;
 
@@ -186,7 +188,7 @@ BEGIN
   IF v_biuro IS NULL THEN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
-  IF p_miesiac IS NULL OR EXTRACT(DAY FROM p_miesiac) <> 1 OR p_komplet IS NULL THEN
+  IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1 OR p_komplet IS NULL THEN
     RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
   END IF;
 
@@ -234,7 +236,7 @@ BEGIN
   IF v_biuro IS NULL THEN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
-  IF p_miesiac IS NULL OR EXTRACT(DAY FROM p_miesiac) <> 1
+  IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1
      OR p_klucz IS NULL OR btrim(p_klucz) = '' OR char_length(p_klucz) > 200
      OR p_klucz ~ '[[:cntrl:]]' THEN
     RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
