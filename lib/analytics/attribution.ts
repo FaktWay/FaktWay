@@ -38,8 +38,8 @@ export const ATTRIBUTION_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
  */
 export const ATTRIBUTION_COOKIE_DELIVERED = 'delivered';
 
-// Dawna domena też jest „nasza”: stare linki przekierowują na nową (lib/legacy-host-redirect.ts).
-const OWN_DOMAINS = ['faktway.pl', 'faktflow.pl'];
+// Korzysta z niej też scripts/demo/straznik-produkcji.ts. Dawna domena też jest „nasza”: stare linki przekierowują na nową (lib/legacy-host-redirect.ts).
+export const OWN_DOMAINS = ['faktway.pl', 'faktflow.pl'];
 // Powroty z logowania i płatności to nie źródło wejścia.
 const FLOW_DOMAINS = ['accounts.google.com', 'checkout.stripe.com', 'billing.stripe.com', 'challenges.cloudflare.com'];
 
