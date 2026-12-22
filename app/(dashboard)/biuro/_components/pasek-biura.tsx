@@ -15,8 +15,9 @@ const ZAKLADKI = [
 
 /**
  * Zakładki i miesiąc panelu biura. Ramka nie zna parametrów adresu, więc czyta
- * je przeglądarka. Zakładka zawsze niesie miesiąc wprost: strona i pasek
- * pokazują ten sam także wtedy, gdy panel jest otwarty na przełomie miesiąca.
+ * je przeglądarka. Zakładka zawsze niesie miesiąc wprost: przejście
+ * między zakładkami na przełomie miesiąca go nie zmienia. Strona i tak pisze,
+ * który miesiąc czyta, bo ramka nie odświeża się razem z nią.
  */
 export function PasekBiura({ biezacy, teraz }: { biezacy: string; teraz: string }) {
   const pathname = usePathname();

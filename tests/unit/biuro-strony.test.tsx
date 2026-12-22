@@ -139,6 +139,7 @@ describe('strony „Dziś” i „Klienci”', () => {
   it.each(Z_DANYMI)('%s: pusta lista ma komunikat', async (naglowek, Strona) => {
     const html = renderToStaticMarkup(await Strona(adres('2026-10')));
     expect(html).toContain(naglowek);
+    expect(html).toContain('październik 2026');
     expect(html).toContain('Biuro nie ma jeszcze klientów');
     expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-10-01' });
   });

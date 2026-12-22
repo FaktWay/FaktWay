@@ -169,6 +169,19 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
     expect(await widoczne(c, 'biuro_klienci', 'tenant_id')).toEqual([]);
   });
 
+  it('moje_biura: pracownik dostaje listę identyfikatorów, klient pustą, niezalogowany odmowę (dostęp do panelu, Z-019)', async () => {
+    const biura = async (c: SupabaseClient) => {
+      const { data, error } = await c.rpc('moje_biura', {});
+      expect(error).toBeNull();
+      return data;
+    };
+    for (const osoba of ['wlasciciel-a', 'pracownik-a'] as const) expect(await biura(await zaloguj(osoba)), osoba).toEqual([BIURO_A]);
+    expect(await biura(await zaloguj('wlasciciel-b'))).toEqual([BIURO_B]);
+    expect(await biura(await zaloguj('klient-a1', FIRMA_A1))).toEqual([]);
+    expect(await biura(await zaloguj('klient-bez-biura', FIRMA_BEZ_BIURA))).toEqual([]);
+    expect((await klient(FIRMA_A1).rpc('moje_biura', {})).error?.code).toBe('42501');
+  });
+
   it('nazwy biura nie dostaje: firma bez biura, nagłówek cudzej firmy, odebrane członkostwo, niezalogowany', async () => {
     const pusto = async (c: SupabaseClient) => {
       const { data, error } = await c.rpc('biuro_mojej_firmy');

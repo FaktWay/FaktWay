@@ -12,7 +12,10 @@ import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
 import { createClient } from '@/lib/supabase/server';
 
-/** Raz na żądanie: ramka, strona i menu dzielą jeden odczyt. Błąd bazy rzuca. */
+/**
+ * Raz na żądanie: ramka, strona i menu dzielą jeden odczyt. Błąd `moje_biura`
+ * rzuca. Awaria odczytu flagi zamyka panel, jak przy każdej fladze globalnej.
+ */
 export const maDostepDoBiura = cache(async (): Promise<boolean> => {
   if (!(await getGlobalFlag('biuroEnabled'))) return false;
   const client = (await createClient()) as unknown as KlientRpc;
