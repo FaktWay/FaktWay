@@ -128,7 +128,7 @@ async function przyklad() {
 
   await krok(2, 'start-i-blokada', async () => {
     powloka(`am start -n ${PAKIET}/.MainActivity`);
-    foto('start-splash');
+    for (let i = 1; i <= 5; i++) foto(`start-splash-${i}`);
     await czekajNa(/^Odblokuj/);
     foto('start-blokada');
   });
@@ -432,7 +432,7 @@ async function wyglad() {
   await krok(2, 'ciemny-start', async () => {
     powloka(`am force-stop ${PAKIET}`);
     powloka(`am start -n ${PAKIET}/.MainActivity`);
-    foto('ciemny-splash');
+    for (let i = 1; i <= 5; i++) foto(`ciemny-splash-${i}`);
     await czekajNa(/^Odblokuj/);
     foto('ciemny-blokada');
   });
