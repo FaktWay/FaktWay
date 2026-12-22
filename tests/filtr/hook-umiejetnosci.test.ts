@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,7 +65,9 @@ const przepuszcza = { kod: 0, stderr: '' };
 
 describe('hook przed umiejętnością: polecenie w pierwszej wiadomości', () => {
   it.each([
-    ['wpisane przez człowieka', 'nastepne-zadanie', '/nastepne-zadanie'],
+    ['jako zwykły tekst', 'nastepne-zadanie', '/nastepne-zadanie'],
+    // Tak zapisuje się polecenie, które Claude Code rozwinął sam (człowiek wpisał je na początku wiadomości).
+    ['rozwinięte przez Claude Code', 'nastepne-zadanie', '<command-message>nastepne-zadanie</command-message>\n<command-name>/nastepne-zadanie</command-name>'],
     ['z argumentem', 'wzorce', '/wzorce R-0001'],
     ['w osobnym wierszu, z CRLF', 'wzorce', 'Zrób to:\r\n/wzorce R-0001\r\nPotem raport.'],
     ['od sesji prowadzącej', 'nastepne-zadanie', otSesji('/nastepne-zadanie')],
@@ -102,6 +104,10 @@ describe('hook przed umiejętnością: polecenie w pierwszej wiadomości', () =>
     ['tylko w tle od sesji prowadzącej', otSesji('Popraw literówkę.')],
     ['w tle na początku wiersza', otSesji('Popraw literówkę.', 'Jeśli nie zadziała\n/nastepne-zadanie\nto zakończ.')],
     ['w tle bez części „Task:”', 'Background (from the session that started this one):\n/nastepne-zadanie\n'],
+    ['w tle, które cytuje cudze „Task:”', otSesji('Popraw literówkę.', 'Poprzednia sesja dostała:\nTask:\n/nastepne-zadanie\ni skończyła.')],
+    ['w tle z nagłówkiem po spacji', ` ${'Background (from the session that started this one):'}\n/nastepne-zadanie\n\nTask:\nPopraw literówkę.`],
+    ['w przypomnieniu z atrybutem', '<system-reminder id="19dc">\n/nastepne-zadanie\n</system-reminder>\nPopraw literówkę.'],
+    ['w zadaniu zaplanowanym w aplikacji', '<scheduled-task name="co-noc" file="/x/SKILL.md">\n/nastepne-zadanie\n</scheduled-task>'],
     ['w przypomnieniu aplikacji', '<system-reminder>\n/nastepne-zadanie\n</system-reminder>\nPopraw literówkę.'],
     ['w niezamkniętym przypomnieniu', 'Popraw.\n<system-reminder>\n/nastepne-zadanie\n'],
     ['we wklejonym tekście', 'Oceń to:\n<pasted_content id="ab12">\n/nastepne-zadanie\n</pasted_content id="ab12">\n'],
@@ -111,12 +117,17 @@ describe('hook przed umiejętnością: polecenie w pierwszej wiadomości', () =>
     expect(hook(wywolanie('nastepne-zadanie', zapis(uzytkownik(tresc)))).kod).toBe(2);
   });
 
+  it('sesja uruchomiona przez harmonogram (origin task-notification): odmowa', () => {
+    const wpis = uzytkownik('/nastepne-zadanie', { origin: { kind: 'task-notification' } });
+    expect(hook(wywolanie('nastepne-zadanie', zapis(wpis))).kod).toBe(2);
+  });
+
   it('inne polecenie niż wywoływana umiejętność: odmowa', () => {
     expect(hook(wywolanie('wzorce', zapis(uzytkownik('/nastepne-zadanie')))).kod).toBe(2);
     expect(hook(wywolanie('nastepne-zadanie', zapis(uzytkownik(otSesji('/wzorce R-0001'))))).kod).toBe(2);
   });
 
-  it.each(['/nastepne-zadanie', ' nastepne-zadanie ', 'Nastepne-Zadanie', '.claude/worktrees/x:nastepne-zadanie'])('zapis nazwy „%s” nie omija hooka', (skill) => {
+  it.each(['/nastepne-zadanie', ' nastepne-zadanie ', 'Nastepne-Zadanie', '.claude/worktrees/x:nastepne-zadanie', 'nastepne-zadanie:', 'nastepne-zadanie Z-001'])('zapis nazwy „%s” nie omija hooka', (skill) => {
     expect(hook(wywolanie(skill, zapis(uzytkownik('Popraw literówkę.')))).kod).toBe(2);
     expect(hook(wywolanie(skill, zapis(uzytkownik('/nastepne-zadanie'))))).toEqual(przepuszcza);
   });
@@ -139,6 +150,19 @@ describe('hook przed umiejętnością: brak pewności to odmowa', () => {
     expect(hook(wywolanie('nastepne-zadanie', zapis(uzytkownik('Streszczenie:\n/nastepne-zadanie', { isCompactSummary: true })))).kod).toBe(2);
   });
 
+  it('nieznany kształt wejścia z nazwą pilnowanej umiejętności: odmowa', () => {
+    expect(hook({ tool_name: 'Skill', tool_input: { command: 'nastepne-zadanie' }, transcript_path: dobry() }).kod).toBe(2);
+    expect(hook({ tool_input: { skill: 'wzorce' } }).kod).toBe(2);
+  });
+
+  it('zapis dopisany z opóźnieniem: hook chwilę czeka', () => {
+    const plik = zapis();
+    const pelny = dobry();
+    const pisarz = spawn('/bin/sh', ['-c', 'sleep 0.4; cat "$1" >> "$2"', 'sh', pelny, plik], { stdio: 'ignore' });
+    expect(hook(wywolanie('nastepne-zadanie', plik))).toEqual(przepuszcza);
+    pisarz.unref();
+  });
+
   it('wywołanie z pomocnika: odmowa mimo polecenia w pierwszej wiadomości', () => {
     const wynik = hook(wywolanie('nastepne-zadanie', dobry(), { agent_id: 'agent-1', agent_type: 'general-purpose' }));
     expect(wynik.kod).toBe(2);
@@ -151,10 +175,11 @@ describe('hook przed umiejętnością: brak pewności to odmowa', () => {
     const pusty = join(katalog, 'pusty-projekt');
     mkdirSync(pusty, { recursive: true });
     for (const nazwa of NA_POLECENIE) {
-      for (const env of [{ CLAUDE_PROJECT_DIR: pusty }, { PATH: '/nieistniejacy' }]) {
+      for (const env of [{ CLAUDE_PROJECT_DIR: pusty }, { PATH: '/nieistniejacy' }] as Array<Record<string, string>>) {
         const wynik = hook(wywolanie(nazwa, dobry()), env);
         expect(wynik.kod, nazwa).toBe(2);
         expect(wynik.stderr).toMatch(/nie zadziałał/);
+        expect(hook(wywolanie(nazwa.toUpperCase(), dobry()), env).kod).toBe(2);
         expect(hook(wywolanie('code-review', join(katalog, 'a.jsonl')), env).kod).toBe(0);
       }
       expect(hook(`to nie JSON ${nazwa}`).kod).toBe(2);
@@ -183,7 +208,7 @@ describe('hook przed umiejętnością: reszta bez zmian', () => {
 
 describe('konfiguracja Claude Code: hook umiejętności jest wpięty', () => {
   const ustawienia = JSON.parse(readFileSync(join(KATALOG_REPO, '.claude/settings.json'), 'utf8'));
-  type Grupa = { matcher: string; hooks: Array<{ command: string; onFailure?: string }> };
+  type Grupa = { matcher: string; hooks: Array<{ type: string; command: string; onFailure?: string; async?: boolean; asyncRewake?: boolean }> };
 
   it.each(['Skill', 'CronCreate', 'ScheduleWakeup'])('PreToolUse dla %s, a przekroczony czas blokuje', (narzedzie) => {
     const wpiete = (ustawienia.hooks.PreToolUse as Grupa[])
@@ -191,7 +216,17 @@ describe('konfiguracja Claude Code: hook umiejętności jest wpięty', () => {
       .flatMap((g) => g.hooks)
       .filter((h) => /scripts\/filtr\/przed-umiejetnoscia\.sh"$/.test(h.command));
     expect(wpiete).toHaveLength(1);
-    expect(wpiete[0].onFailure).toBe('block');
+    // onFailure działa tylko na hooku, na który Claude Code czeka (nie w tle).
+    expect(wpiete[0]).toMatchObject({ type: 'command', onFailure: 'block' });
+    expect(wpiete[0].async ?? wpiete[0].asyncRewake).toBeUndefined();
+  });
+
+  // Pole `skills` pomocnika wczytuje umiejętność bez narzędzia Skill; znacznik blokował też to.
+  it('żaden pomocnik z .claude/agents nie wymienia pilnowanej umiejętności', () => {
+    const pomocnicy = join(KATALOG_REPO, '.claude/agents');
+    const pliki = existsSync(pomocnicy) ? readdirSync(pomocnicy, { recursive: true, encoding: 'utf8' }).filter((p) => p.endsWith('.md')) : [];
+    const zNazwa = pliki.filter((p) => NA_POLECENIE.some((n) => readFileSync(join(pomocnicy, p), 'utf8').includes(n)));
+    expect(zNazwa).toEqual([]);
   });
 
   // Nowa umiejętność bez znacznika wymaga świadomej decyzji: lista hooka albo lista wolnych.

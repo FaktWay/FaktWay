@@ -142,7 +142,8 @@ produktu.
 - **D2.** `docs/budowa/`: `zadania.json` (zmienia go tylko gałąź
   `planista/*`), `postep/<id>.md` (pisze budowniczy), `README`.
   `scripts/start-sesji.sh`. Umiejętności uruchamiane tylko ręcznie:
-  `/nastepne-zadanie`, `/wzorce` (strażnik wzorców), `/wydaj`. Poprawić
+  `/nastepne-zadanie`, `/wzorce` (strażnik wzorców), `/wydaj`; dwie pierwsze
+  od 22 grudnia 2026 także w sesji otwartej tym poleceniem (pilnuje hook). Poprawić
   `/naprawa` i `/migracja` pod nowe zasady.
 - **D3.** `.claude/settings.json`: sesja budowniczego nie zmienia ścieżek
   z list WIEDZA i MASZYNERIA, które zna „Filtr: straż”. Zakaz czytania

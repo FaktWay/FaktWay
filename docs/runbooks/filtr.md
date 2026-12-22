@@ -10,7 +10,7 @@
 | hook Claude po edycji | `[FILTR] … jest poza mapą ryzyka` (kod 2) | dopisać plik do obszaru w `filtr/mapa-ryzyka.json`; sprawdzić `pnpm filtr:mapa <plik>` |
 | hook Claude przed poleceniem | `[FILTR] Polecenie zablokowane (…)` | nie omijać; etykiety i ustawienia GitHuba robi Bartosz |
 | hook Claude przed edycją | `[FILTR] Zmiana zablokowana: … to ścieżka maszynerii/wiedzy` | zmienić w osobnej sesji ustawiacza na gałęzi `ustawienia/*` (wiedza: `wzorce/*`); niżej „Ścieżki maszynerii i wiedzy w sesji” |
-| hook Claude przed umiejętnością (`przed-umiejetnoscia.sh`) | `[FILTR] Umiejętność zablokowana: …` | nie obchodzić; `/nastepne-zadanie` i `/wzorce` wpisuje człowiek albo ma je w osobnym wierszu pierwsza wiadomość nowej sesji; nie planuje się ich i nie uruchamia z pomocnika |
+| hook Claude przed umiejętnością (`przed-umiejetnoscia.sh`) | `[FILTR] Umiejętność zablokowana: …` | nie obchodzić; `/nastepne-zadanie` i `/wzorce` wpisuje człowiek na początku wiadomości albo ma je w osobnym wierszu pierwsza wiadomość nowej sesji; niżej „Umiejętności uruchamiane poleceniem” |
 | pre-push | `pre-push: żelazny filtr…` albo `testy żelaznego filtra … czerwone` | poprawić i wypchnąć ponownie; `pnpm filtr:lokalnie` pokazuje to samo |
 | „Filtr: straż” w PR | lista wymogów: plik, co zrobić, kto daje wyjątek | uzupełnić kartę, mapę albo testy; o etykietę poprosić Bartosza po ostatnim pushu |
 | test `tests/filtr/mapa.test.ts` | plik z sygnałem poza mapą albo martwy wzorzec | dopisać plik do mapy; martwy wzorzec poprawić albo usunąć |
@@ -24,6 +24,23 @@ pnpm filtr:lokalnie
 ```bash
 node scripts/filtr/straz.mjs --pr 488 --tylko-raport
 ```
+
+## Umiejętności uruchamiane poleceniem
+
+`/nastepne-zadanie` i `/wzorce` nie mają znacznika `disable-model-invocation`,
+bo polecenie od innej sesji przychodzi jako zwykły tekst i umiejętność musi
+wczytać model. Pilnuje ich hook `scripts/filtr/przed-umiejetnoscia.sh` (logika
+i lista w `umiejetnosci-na-polecenie.mjs`). Przepuszcza tylko główną rozmowę
+sesji, której pierwsza wiadomość ma to polecenie na początku osobnego wiersza.
+Pomocnik, harmonogram, brak zapisu rozmowy i awaria hooka to odmowa.
+
+- Sesja aplikacji w worktree bierze umiejętności, ustawienia i hooki z głównego
+  katalogu repo. Zmiana hooka albo umiejętności działa w niej dopiero po
+  `git pull` w głównym katalogu.
+- Przekroczony czas hooka blokuje od Claude Code 2.1.295 (`onFailure`).
+- Hook działa tylko w sesji, której katalogiem jest to repo. Sesja z innego
+  katalogu, która doda to repo przez `--add-dir`, wczyta umiejętności bez hooka.
+- Ponowne wywołanie tego samego polecenia w tej samej sesji przechodzi.
 
 ## Ścieżki maszynerii i wiedzy w sesji (etap 0, D3)
 
