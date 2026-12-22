@@ -35,7 +35,18 @@ async function zalozKonto(admin, { email, nip, firma }) {
   const { user } = sprawdz('konto', await admin.auth.admin.createUser({ email, password: haslo, email_confirm: true, user_metadata: { full_name: 'Anna Testowa' } }));
   const { id } = sprawdz(
     'firma',
-    await admin.from('tenants').insert({ name: firma, nip, is_active: true, retention_years: 10, created_by_user_id: user.id }).select('id').single(),
+    await admin
+      .from('tenants')
+      .insert({
+        name: firma,
+        nip,
+        is_active: true,
+        retention_years: 10,
+        created_by_user_id: user.id,
+        address_json: { countryCode: 'PL', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' },
+      })
+      .select('id')
+      .single(),
   );
   sprawdz('członkostwo', await admin.from('memberships').insert({ organization_id: id, user_id: user.id, role: 'owner', status: 'active' }));
   sprawdz('aktywna firma', await admin.from('users').update({ last_active_tenant_id: id }).eq('id', user.id));

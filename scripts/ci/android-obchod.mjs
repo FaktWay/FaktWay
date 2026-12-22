@@ -621,7 +621,8 @@ async function serwer() {
     await uruchom();
     await otworzLink('faktury/nowa/vat?wprost=1');
     await czekajNa('Szkic', { ms: 25_000 });
-    await wypelnij('NIP nabywcy', '1234567890');
+    // NIP z poprawną sumą kontrolną (fikcyjny, `TEST_NIP_BUYER` z e2e/helpers/test-data.ts): inny serwer odrzuca.
+    await wypelnij('NIP nabywcy', '9876543210');
     await wypelnij('Nazwa', 'Klient Obchodu');
     await wypelnij('Adres', 'Testowa 5');
     await wypelnij('Miejscowość', '00-001 Warszawa');
@@ -629,10 +630,17 @@ async function serwer() {
     await wypelnij('Nazwa', 'Projekt graficzny', { ktore: -1, zPozycji: true });
     await wypelnij('Cena netto', '1000');
     foto('szkic-pozycja');
+    for (let i = 0; i < 10 && !znajdz(/^Metoda płatności: /).some((w) => w.y2 < 1850); i++) await przewin(400);
+    await dotknij(/^Metoda płatności: /);
+    await dotknij('Gotówka');
     await dotknij('Szkic');
     await spij(4000);
     foto('szkic-po-zapisie');
-    zapiszDrzewo('szkic-po-zapisie');
+    if (znajdz('Szkic').some((w) => w.klikalny)) {
+      for (let i = 0; i < 8 && znajdz(/Do poprawy wyżej|Nie zapisaliśmy/).length === 0; i++) await przewin(700);
+      foto('szkic-odmowa');
+      throw new Error(`szkic nie zapisany: ${drzewo().map((w) => w.tekst).filter(Boolean).slice(-22).join(' | ')}`);
+    }
     await uruchom();
     await zakladka('Faktury');
     await czekajNa(/Klient Obchodu/, { ms: 20_000 });
