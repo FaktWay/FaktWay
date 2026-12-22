@@ -31,7 +31,7 @@
     {
       "id": "Z-012",
       "tytul": "Przegląd API KSeF 2.10.0-2.11.0: tokeny rev2 i certyfikat ograniczony do kontekstu",
-      "status": "do-zrobienia",
+      "status": "zrobione",
       "zalezy_od": [],
       "opis": "Czujka przepisów zgłosiła trzy wydania dokumentacji API KSeF (issue #830: 2.10.0, #968: 2.10.1, #1085: 2.11.0), a filtr/czujka-przepisow.json wciąż ma \"ostatnie_znane\": \"2.9.0\". Według opisów wydań 2.10.1 i 2.11.0 są już na produkcji KSeF; nowe endpointy tokenów rev2 i ograniczenie certyfikatu KSeF do jednego kontekstu wchodzą na DEMO 30 grudnia 2026, a na produkcję 1 stycznia 2027. Termin zadania: przed 1 stycznia 2027. Kroki: (1) przeczytaj changelog https://github.com/CIRFMF/ksef-docs/blob/main/api-changelog.md dla 2.10.0, 2.10.1 i 2.11.0 i opisy wydań w https://github.com/CIRFMF/ksef-api/releases; (2) porównaj każdą zmianę z naszym klientem KSeF (lib/ksef/client.ts, auth.ts, auth-token.ts, auth-refresh.ts, certificate-files.ts, uprawnienia.ts, upo-client.ts i miejsca, które z nich korzystają); (3) w docs/budowa/postep/Z-012.md zapisz tabelę: zmiana z changelogu, czy nas dotyczy, plik, co zrobione; (4) gdy zmiana psuje nasz przepływ (np. wycofany albo zmieniony endpoint tokenów, nowe pole wymagane, inny kod błędu, certyfikat odrzucany poza kontekstem), popraw kod z testem, który najpierw jest czerwony; gdy poprawka przekracza około 300 linii, zrób najpilniejszą część, a resztę opisz w postępie jako zadanie do dopisania przez planistę; (5) podnieś \"ostatnie_znane\" dla CIRFMF/ksef-api w filtr/czujka-przepisow.json do sprawdzonej wersji. Plik nie jest na liście maszynerii ani wiedzy w scripts/filtr/straz.mjs; gdy straż mimo to zażąda zgody, wydziel tę jedną zmianę do osobnego PR i napisz to w postępie. Nie zmieniaj adresów środowisk bez potwierdzenia w changelogu. Potrzebna karta reguły: nie.",
       "kryteria": [
@@ -227,6 +227,384 @@
         "Rok 2026 bez zmian: złote pliki i testy filtra zielone.",
         "Teksty w ustawieniach podatkowych mówią o wyjątku dla podmiotów powiązanych od 2027 r.",
         "Sprawdzenie: pnpm vitest run na testach ewidencji i ryczałtu, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-017",
+      "tytul": "Stan miesiąca klientów biura: tabela i funkcja bazy",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-003"],
+      "opis": "Ekrany biura pokazują wiele firm naraz, a RLS widzi tylko firmę z nagłówka x-active-org, więc potrzebna jest funkcja SECURITY DEFINER (wzór: 00185_my_organizations_summary.sql). Dodaj tabelę biuro_miesiace: biuro_id, tenant_id, miesiac (pierwszy dzień miesiąca), dokumenty_komplet_o, dokumenty_komplet_kto, sprawdzone_wyjatki (text[]), zatwierdzono_o, zatwierdzil, kwoty_wyslano_o; UNIQUE (tenant_id, miesiac). Funkcja biuro_stan_miesiaca(p_miesiac date) zwraca po jednym wierszu na klienta biura użytkownika z auth.uid(), tylko dla firm, w których ma on też aktywne membership: tenant_id, nazwa, nip, rodzaj, pytania_otwarte i najstarsze_pytanie_o (flo_proposals w statusie open, nieprzeterminowane, rodzaje expense.review, expense.rule, expense.missing, payment.unknown, expense.vehicle; dwa ostatnie dochodzą w Z-020, lista jest tekstem), koszty_do_opisania (expenses z is_reviewed = false i datą wystawienia w miesiącu), liczba dokumentów miesiąca, ksef_podlaczony oraz pola z biuro_miesiace. Dwie funkcje zapisu z kontrolą roli: biuro_oznacz_dokumenty(p_tenant, p_miesiac, p_komplet) i biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz). Bez zapisu zatwierdzenia i kwot (Z-025) i bez ekranów. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja, nowy tests/rls-biuro-miesiac.test.ts, wpis nowych plików w filtr/mapa-ryzyka.json, gdy straż go wymaga.",
+      "kryteria": [
+        "Test RLS: pracownik biura dostaje wiersze tylko klientów swojego biura; firma, w której nie ma aktywnego membership, i firma innego biura nie wracają.",
+        "Test: liczby pytań, kosztów do opisania i dokumentów zgadzają się z zasianymi danymi; pytanie zamknięte, przeterminowane i koszt z innego miesiąca się nie liczą.",
+        "Test: klient biura (owner firmy) i użytkownik bez biura dostają pustą listę, a obie funkcje zapisu im odmawiają.",
+        "Test: bezpośredni INSERT, UPDATE i DELETE na biuro_miesiace przez authenticated jest odrzucony.",
+        "Test: biuro_sprawdz_wyjatek wywołane dwa razy z tym samym kluczem zostawia jeden wpis.",
+        "Sprawdzenie: pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-018",
+      "tytul": "Kwoty modułu działalności tylko dla klienta biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-003"],
+      "opis": "Dziś kwoty zasłania tylko brak podpisu sekcji parametrów (brakujace() z lib/ksiegowosc/parametry). Gdy podpis się pojawi, kwoty zobaczy każda firma z ksiegowosc_enabled. Mają je widzieć tylko firmy prowadzone przez biuro. Dodaj czyKlientBiura(client, tenantId): prawda tylko przy włączonej fladze biuroEnabled i wpisie w biuro_klienci; błąd odczytu to fałsz (fail-closed) i wpis w Sentry. W czytajTenMiesiac i w miejscu brakujace(rok, ['ryczalt']) w ewidencja-dane.ts: sekcja podpisana, ale firma nie jest klientem biura, daje ten sam skutek co sekcja bez podpisu (komunikat, bez kwoty). Działa też dla klienta administracyjnego, którym czytają zadania lib/jobs/runners/ksiegowosc-terminy.ts i ksiegowosc-miesiac.ts, oraz dla telefonu (lib/api/mobile/ksiegowosc.ts), bo wszystkie wołają czytajTenMiesiac. Zapytania o biuro nie rób, gdy sekcje i tak nie mają podpisu. Katalogu lib/ksiegowosc/parametry nie zmieniaj: podpisy wpisuje strażnik wzorców, a to zadanie ma wejść przed nimi. Potrzebna karta reguły: nie. Pliki: lib/ksiegowosc/ten-miesiac-dane.ts, lib/ksiegowosc/ewidencja-dane.ts, nowy lib/biuro/klient-biura.ts, tests/unit/ksiegowosc-ten-miesiac-dane.test.ts i nowy test.",
+      "kryteria": [
+        "Test (najpierw czerwony): sekcje z podpisem w atrapie parametrów, firma bez biura: żadna pozycja ZUS, zdrowotnej ani podatku nie ma kwoty.",
+        "Test: ta sama firma jako klient biura z włączoną flagą dostaje kwoty; z wyłączoną flagą nie dostaje.",
+        "Test: błąd odczytu biura nie odsłania kwot i nie wywraca strony.",
+        "Test: sekcja bez podpisu nie daje kwoty także klientowi biura.",
+        "Test: zatwierdzMiesiac i oba zadania terminów nie zapisują ani nie wysyłają kwoty firmie bez biura.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-*, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-019",
+      "tytul": "Panel biura: dostęp, menu i reguła stanu klienta",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-008", "Z-017"],
+      "opis": "Wspólna podstawa ekranów biura. (1) Dostęp: /biuro i podstrony działają tylko przy biuroEnabled i dla pracownika biura, inaczej notFound; link „Panel biura” w menu profilu obok „Moi klienci”. (2) layout.tsx z zakładkami Dziś (/biuro), Klienci (/biuro/klienci), Statystyki (/biuro/statystyki) i wyborem miesiąca w adresie (?miesiac=RRRR-MM, domyślnie poprzedni miesiąc według Europe/Warsaw, zła wartość to domyślny). Trzy strony mają na razie nagłówek i pusty stan, żeby Z-027, Z-028 i Z-039 mogły powstawać obok siebie, każde w swoim pliku. (3) stan-miesiaca.ts: odczyt biuro_stan_miesiaca i czysta funkcja stanKlienta(wiersz) z jednym wynikiem: „zatwierdzony” (jest zatwierdzono_o), „czeka” (pytania_otwarte > 0), „do_decyzji” (koszty_do_opisania > 0 bez otwartych pytań), „brak_dokumentow” (tylko spółka bez oznaczonego kompletu), „gotowy” w pozostałych. Do tego etapy(wiersz): dokumenty, pytania, przegląd, zatwierdzenie, kwoty, każdy „zrobione” albo „otwarte”. Kolejność warunków jest jawna w kodzie i w teście. Stylem trzymaj się istniejących komponentów components/ui. Potrzebna karta reguły: nie. Pliki: nowe lib/biuro/stan-miesiaca.ts, lib/biuro/dostep.ts, app/(dashboard)/biuro/layout.tsx, page.tsx, klienci/page.tsx i statystyki/page.tsx; zmiana components/dashboard/profile-menu.tsx.",
+      "kryteria": [
+        "Test tabelaryczny stanKlienta i etapy: każdy wynik, każda para warunków na granicy (pytanie i koszt naraz to „czeka”) i spółka kontra działalność.",
+        "Test: bez flagi, bez biura i dla właściciela firmy klienta strony /biuro, /biuro/klienci i /biuro/statystyki dają notFound, a linku w menu nie ma.",
+        "Test: miesiąc z adresu, domyślny na przełomie roku (1 stycznia w Warszawie daje grudzień) i niepoprawny.",
+        "Test: błąd funkcji bazy pokazuje komunikat o błędzie, a nie pustą listę klientów.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-020",
+      "tytul": "Pytania z wyborem odpowiedzi: przelew bez dokumentu i pojazd",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-006"],
+      "opis": "Dwa nowe rodzaje kart dopisane na końcu FLO_PROPOSAL_KINDS: payment.unknown („Przelew 2 300,00 zł. Co to było?”) i expense.vehicle („Do którego auta?” przy koszcie paliwa). Wspólny mechanizm: ładunek ma odpowiedzi [{id, label}] (2-6 sztuk), a FloProposalView dostaje opcjonalne pole odpowiedzi; karta wariantu choice rysuje je jako przyciski, a kliknięcie idzie przez approveProposal(id, wersja, { value: id }). Zawsze jest odpowiedź nie_wiem „Nie wiem, zapytaj biuro”. Domyślne odpowiedzi payment.unknown: „Podwykonawca, mam rachunek”, „Prywatne”, „Inne”; expense.vehicle: lista nazw pojazdów podana przy tworzeniu (tabeli pojazdów nie ma i to zadanie jej nie dodaje). Funkcja zapytajKlienta(tenantId, pytania[]) tworzy karty przez createProposal; klucz tematu to rodzaj i identyfikator operacji albo kosztu, więc drugie wywołanie nie dubluje karty. Handler przyjmuje tylko wartość z listy odpowiedzi i zapisuje ją jako informację w szczegółach decyzji: nie tworzy kosztu, nie zmienia is_reviewed ani kategorii i nie dodaje reguły. Karty bez pola odpowiedzi rysują się jak dziś. Potrzebna karta reguły: tak, w repo księgowej AI (skutek odpowiedzi w księgach, karty 110 i 111); do jej zatwierdzenia odpowiedź jest tylko informacją. Pliki: types/flo.ts, lib/flo/{kind-variant,copy,shadow,rollout,proposals}.ts, nowy lib/flo/functions/pytanie-klienta.ts i jego import w lib/flo/functions, components/flo/kind-labels.ts, components/flo/variants/choice-card.tsx, testy flo-*.",
+      "kryteria": [
+        "Test (najpierw czerwony): oba rodzaje przechodzą drogę utworzenie, lista otwartych, odpowiedź, zamknięcie; druga odpowiedź jest odrzucona.",
+        "Test: wartość spoza listy odpowiedzi i brak wartości są odrzucone, karta zostaje otwarta i nic się nie zapisuje.",
+        "Test: odpowiedź nie zmienia wierszy expenses i categorization_rules ani wyniku tenMiesiac() dla tej firmy.",
+        "Test: zapytajKlienta wywołane dwa razy z tą samą operacją zostawia jedną kartę.",
+        "Test komponentu: karta pokazuje kwotę, odbiorcę, datę i przyciski odpowiedzi; dotychczasowe karty choice wyglądają bez zmian.",
+        "Sprawdzenie: pnpm vitest run na testach flo-* i ui-flo-*, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-021",
+      "tytul": "Składka zdrowotna przy ryczałcie: styczeń według nowego roku",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-018"],
+      "opis": "Błąd w module działalności. rokSkladkowyZdrowotnej (lib/ksiegowosc/parametry/index.ts) dla stycznia zwraca rok poprzedni przy każdej formie. Tak jest przy skali i podatku liniowym (rok składkowy od lutego do stycznia), a przy ryczałcie okresem jest rok kalendarzowy: za styczeń obowiązują kwoty nowego roku (art. 81 ust. 2e-2f ustawy o świadczeniach opieki zdrowotnej; zatwierdzone reguły R-0041 i R-0043). Dodaj rokZdrowotnej(miesiac, forma) i użyj go we wszystkich miejscach, które dziś wołają rokSkladkowyZdrowotnej poza katalogiem parametry: ten-miesiac.ts (gałąź ryczałtu; gałąź skali i liniowego bez zmian), ten-miesiac-dane.ts (forma jest znana dopiero po odczycie profilu), przelew.ts z podpisem pod kwotami i telefon. Podpis i komunikat o braku przy ryczałcie nie wspominają roku od lutego do stycznia. Gdy podstawy na nowy rok jeszcze nie ogłoszono, styczeń ryczałtu nie ma kwoty, tylko komunikat o braku; nie wolno wziąć kwoty z poprzedniego roku. Plików w lib/ksiegowosc/parametry i tests/filtr/wyrocznia nie zmieniaj; gdy test różnicowy z wyrocznią się nie zgadza, opisz to w postępie dla planisty. Potrzebna karta reguły: nie, reguły są zatwierdzone. Pliki: nowy lib/ksiegowosc/rok-zdrowotnej.ts, lib/ksiegowosc/{ten-miesiac,ten-miesiac-dane,przelew}.ts, lib/api/mobile/ksiegowosc.ts, app/(dashboard)/reports/ten-miesiac/page.tsx, tests/filtr/niezmienniki/podpis-kwot.test.ts i testy ksiegowosc-*.",
+      "kryteria": [
+        "Test (najpierw czerwony): ryczałt, styczeń 2027 r., parametry 2027 bez ogłoszonej podstawy: brak kwoty z komunikatem, a nie kwota z 2026 r.",
+        "Test: ryczałt, styczeń z podanymi w atrapie kwotami nowego roku: kwota z nowego roku.",
+        "Test: skala i liniowy za styczeń 2027 r. dalej biorą rok składkowy 2026; luty-grudzień bez zmian przy każdej formie.",
+        "Test: podpis pod kwotami za styczeń przy ryczałcie nie zawiera „roku składkowego”, przy skali zawiera.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-*, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-022",
+      "tytul": "Odczyt pliku JPK_V7M(3) z innego programu",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-013"],
+      "opis": "W kodzie jest generator i walidator JPK_V7M(3), a nie ma odczytu gotowego pliku. Dodaj czystą funkcję parseJpkV7mXml(xml): nagłówek (kod systemowy, NIP podatnika, rok, miesiąc, cel złożenia) oraz wiersze SprzedazWiersz i ZakupWiersz: Lp, numer dokumentu, NIP kontrahenta, data wystawienia, data sprzedaży albo wpływu, oznaczenie KSeF (numer KSeF albo jeden ze znaczników OFF, BFK, DI), suma netto i suma VAT w groszach całkowitych. Które pola K_ są podstawą, a które podatkiem, weź ze schematu lib/exports/schemas/jpk-v7m3/schemat.xsd i zapisz w jednej tabeli z komentarzem. Ustawienia parsera i dekodowanie znaków: wspólna funkcja z Z-013 (atrybuty i wartości jako tekst); wzór układu: lib/import/jpk-fa-parser.ts; kwoty bez liczb zmiennoprzecinkowych (wzór: kwota() w lib/bezpieczniki/jpk-ctrl.ts). Odmowy z nazwą powodu, bez wyjątku na zewnątrz: to nie XML, inny rodzaj JPK, starsza wersja struktury, plik z DTD, plik ponad limit, kwota nie do odczytania (z numerem wiersza). Schemat dopuszcza przestrzeń nazw z prefiksem i bez, obsłuż oba. Bez zapisu do bazy i bez ekranu. Potrzebna karta reguły: nie. Pliki: nowy lib/import/jpk-v7m-parser.ts, nowy test i zmyślone pliki w tests/fixtures/jpk-v7m-import/, wpis w filtr/mapa-ryzyka.json, gdy straż go wymaga.",
+      "kryteria": [
+        "Test (najpierw czerwony): plik zrobiony przez generateJpkV7m wraca z tymi samymi numerami, NIP-ami, oznaczeniami KSeF i sumami co do grosza, dla sprzedaży i zakupów.",
+        "Test: cztery oznaczenia (numer KSeF, OFF, BFK, DI), wiersz korekty z kwotami ujemnymi i wiersz bez NIP.",
+        "Test: plik z prefiksem przestrzeni nazw i bez prefiksu daje ten sam wynik.",
+        "Test: każda z wymienionych odmów ma własny kod i komunikat po polsku; żadna nie rzuca wyjątku.",
+        "Test: plik z 5 000 wierszy odczytany w mniej niż 3 s.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-023",
+      "tytul": "Kwoty miesiąca klienta biura i odbiór modułu działalności",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-021"],
+      "opis": "Czysta funkcja kwotyKlienta(dane: DaneMiesiaca) daje ekranom biura i klienta jedną listę pozycji: zus_spoleczne i zdrowotna jako { stan: 'kwota', kwotaGr, termin } albo { stan: 'brak', powod }, a podatek dochodowy (ryczałt albo PIT) i VAT zawsze jako { stan: 'liczy_program', tekst: 'liczy Twój program' }, także wtedy, gdy moduł ma dla nich kwotę. Kwot nie liczy, bierze je z wyniku modułu. Drugi plik testów to odbiór starego kodu w zakresie miesiąca: czytajTenMiesiac z podpisanymi w atrapie sekcjami zus i zdrowotna dla trzech firm za listopad 2026 r. Oczekiwane wartości wpisz w teście na stałe, nie licz ich funkcjami modułu: składki społeczne bez Funduszu Pracy: pełne z chorobowym 1 788,29 zł (R-0011), preferencyjne bez chorobowego 420,86 zł (R-0046), pełne bez chorobowego 1 649,82 zł (R-0010); zdrowotna przy ryczałcie 498,35 zł, 830,58 zł i 1 495,04 zł według progu przychodu (R-0040). Złotych plików nie zmieniaj. Rozbieżność to błąd modułu: test czerwony i poprawka tutaj tylko przy małej zmianie, inaczej opis w postępie dla planisty. Potrzebna karta reguły: nie dla składek społecznych i zdrowotnej ryczałtu; Fundusz Pracy nie ma zatwierdzonej reguły, więc jego kwotę opisz w postępie osobno. Pliki: nowe lib/biuro/kwoty-miesiaca.ts, tests/unit/biuro-kwoty-miesiaca.test.ts i tests/unit/ksiegowosc-odbior-miesiaca.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): kwotyKlienta nigdy nie zwraca kwoty podatku dochodowego ani VAT, nawet gdy wejście ją ma.",
+        "Test: brak podpisu sekcji i błąd odczytu dają stan „brak” z powodem, nie zero.",
+        "Test odbioru: trzy podane kwoty składek społecznych bez Funduszu Pracy zgadzają się co do grosza.",
+        "Test odbioru: zdrowotna przy ryczałcie tuż pod progiem, na progu i tuż nad progiem 60 000 zł i 300 000 zł.",
+        "Postęp zawiera listę znalezionych rozbieżności albo słowo „brak”.",
+        "Sprawdzenie: pnpm vitest run na obu testach, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-024",
+      "tytul": "Porównanie faktur z KSeF z plikiem JPK_V7M",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-022"],
+      "opis": "Czysta funkcja porownajZJpk(faktury, plik) i odczyt faktur firmy. Odczyt: tabela invoices z numerem KSeF, oba kierunki, daty wystawienia od pierwszego dnia miesiąca poprzedniego do końca miesiąca pliku, stronicowanie kluczem (lib/pagination/keyset), kwoty zamienione na grosze. Dopasowanie po numerze KSeF, osobno sprzedaż i zakupy. Wyniki: brak_w_pliku, dwa_razy (ten sam numer w dwóch wierszach), inna_kwota (netto albo VAT, z obiema kwotami), brak_w_ksef (wiersz z numerem, którego firma nie ma). Każdy ma poziom „blad” albo „informacja”. Miesiąc ujęcia faktury nie ma jeszcze zatwierdzonej reguły, więc faktura z datą wystawienia z innego miesiąca niż plik i różnica najwyżej 1 zł na fakturze są tylko informacją „sprawdź miesiąc” albo „różnica zaokrągleń”. Wiersze OFF, BFK i DI są policzone osobno i nie są błędem. Zdanie podsumowania: „86 z 87 zgodne; jednej faktury z KSeF nie ma w rejestrze”, z poprawną odmianą. NIP albo miesiąc pliku inny niż wybrana firma i miesiąc to odmowa, a nie lista różnic. Potrzebna karta reguły: tak, w repo księgowej AI (karta 113: miesiąc ujęcia i próg różnicy); do jej zatwierdzenia te przypadki są tylko informacją. Pliki: nowe lib/biuro/kontrola-jpk.ts i lib/biuro/kontrola-jpk-dane.ts z testami.",
+      "kryteria": [
+        "Test (najpierw czerwony): 87 faktur, plik bez jednej z nich daje 86 zgodnych, jeden błąd brak_w_pliku z numerem i zdanie podsumowania jak w opisie.",
+        "Test: każdy z czterech rodzajów różnicy osobno oraz dwa naraz przy jednej fakturze.",
+        "Test: faktura z ostatniego dnia poprzedniego miesiąca nieobecna w pliku to informacja, nie błąd.",
+        "Test: odmowa przy innym NIP i innym miesiącu.",
+        "Test: odmiana zdania dla 0, 1, 2, 5 i 22 brakujących faktur.",
+        "Sprawdzenie: pnpm vitest run na nowych testach i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-025",
+      "tytul": "Zatwierdzone kwoty klienta: zapis, wysłanie i „zapłacone” w bazie",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-017"],
+      "opis": "Klient nie widzi kwot, zanim biuro ich nie zatwierdzi i nie wyśle. Tabela biuro_kwoty: biuro_id, tenant_id, miesiac, wersja, rodzaj (CHECK: tylko zus_spoleczne i zdrowotna), kwota_gr (>= 0), termin, zatwierdzil, zatwierdzono_o, wyslano_o, zaplacono_o, zaplacil. Funkcje SECURITY DEFINER: biuro_zatwierdz_miesiac(p_tenant, p_miesiac, p_kwoty jsonb) zapisuje nową wersję wszystkich kwot naraz i ustawia zatwierdzono_o w biuro_miesiace; biuro_wyslij_kwoty(p_tenants uuid[], p_miesiac) oznacza wysłanie ostatniej wersji i zwraca wynik dla każdej firmy (wyslano, niezatwierdzony, brak_dostepu); klient_oznacz_zaplacone(p_id, p_zaplacone) dla owner i admin firmy. Poprawka po zatwierdzeniu to nowa wersja, starej się nie zmienia, a wysłanie wymaga ponowienia. Zapisuje pracownik biura z aktywnym membership w firmie; klient widzi tylko ostatnią wysłaną wersję swojej firmy. Istniejącej tabeli tax_settlements i jej uprawnień nie zmieniaj. lib/biuro/kwoty-zapis.ts to typowane wywołania tych funkcji i odczyt; bez ekranów. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja, nowy lib/biuro/kwoty-zapis.ts, nowy tests/rls-biuro-kwoty.test.ts.",
+      "kryteria": [
+        "Test RLS: klient nie widzi kwot zatwierdzonych i niewysłanych, widzi wysłane swojej firmy, nie widzi cudzych.",
+        "Test: pracownik innego biura i klient nie mogą zatwierdzić ani wysłać; pracownik biura nie może oznaczyć „zapłacone” za klienta.",
+        "Test: drugie zatwierdzenie tworzy wersję 2, wersja 1 zostaje bez zmian, a klient widzi wersję 1, dopóki druga nie jest wysłana.",
+        "Test: rodzaj vat, ryczalt i pit oraz kwota ujemna są odrzucone przez bazę.",
+        "Test: wysłanie listy z jedną firmą niezatwierdzoną wysyła pozostałe i zwraca wynik dla każdej.",
+        "Sprawdzenie: pnpm vitest run -c vitest.rls.config.ts, pnpm vitest run na teście lib/biuro/kwoty-zapis.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-026",
+      "tytul": "Dane demo, część 2: faktury, koszty i stany miesiąca",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-005", "Z-019"],
+      "opis": "Skrypt z Z-005 dostaje dokumenty. Opcja --miesiac RRRR-MM (domyślnie poprzedni miesiąc) wybiera miesiąc demo. Dla każdej z 45 działalności: profil podatkowy (tax_profiles), flaga ksiegowosc_enabled, 3-8 faktur sprzedaży i 5-15 kosztów w miesiącu demo oraz mniejsza historia z trzech poprzednich miesięcy; dla 15 spółek 10-30 faktur w miesiącu. Stany liczone regułą z Z-019: 31 działalności „gotowy”, 9 „czeka”, 5 „do_decyzji”; 12 spółek z oznaczonym kompletem dokumentów, 3 bez. Pytania tych 9 firm to na razie karty expense.review przez createProposal. Firmy „do_decyzji” mają po 1-2 koszty z is_reviewed = false, w tym jeden od nowego dostawcy i jeden wyraźnie większy niż zwykle. Wszystko z tego samego stałego ziarna: ten sam miesiąc daje te same dane, numery KSeF mają poprawny format i są zmyślone, NIP-y jak w Z-005, nazwy sprzedawców wymyślone. Zapis paczkami, bez zadań kolejki i bez wywołań KSeF. --reset usuwa też dokumenty. Potrzebna karta reguły: nie. Pliki: nowy scripts/demo/biuro-demo-dokumenty.ts, scripts/demo/biuro-demo.ts, docs/runbooks/biuro-demo.md, testy skryptu.",
+      "kryteria": [
+        "Test na bazie testowej (najpierw czerwony): po uruchomieniu biuro_stan_miesiaca i stanKlienta dają 31, 9 i 5 działalności oraz 12 i 3 spółki.",
+        "Test: dwa uruchomienia z tym samym miesiącem dają te same dokumenty bez duplikatów; inny --miesiac przesuwa daty i zostawia te same stany.",
+        "Test: --reset usuwa dokumenty, koszty, karty i profile firm demo, a firma spoza demo zostaje nietknięta.",
+        "Test: skrypt nie dodaje żadnego zadania do kolejki i nie robi żądań do sieci poza bazą.",
+        "Całość na bazie testowej trwa mniej niż 60 s (czas w postępie).",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-027",
+      "tytul": "Ekran „Dziś” biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-019"],
+      "opis": "Pierwsza strona panelu biura na danych z lib/biuro/stan-miesiaca.ts. U góry zdanie podsumowania dla działalności („45 działalności: 31 gotowych, 9 czeka na odpowiedź, 5 do Twojej decyzji”) i osobne dla spółek („15 spółek: 12 ma komplet dokumentów”), z poprawną odmianą. Niżej lista pracy w kolejności: do decyzji, czeka na odpowiedź (najstarsze pytanie pierwsze, z liczbą dni), brak dokumentów, bez podłączonego KSeF. Każdy wiersz: nazwa firmy, jedno zdanie co jest do zrobienia i link do /biuro/klient/<id>?miesiac=. Gotowe i zatwierdzone firmy nie zajmują listy, jest tylko ich liczba z linkiem do zakładki Klienci. Najbliższe terminy z istniejącego terminDla (lib/ksiegowosc/kalendarz.ts), tylko data i nazwa. Dane odświeżają się po powrocie do karty przeglądarki, bez przeładowania strony. Na telefonie lista ma jedną kolumnę. Strona klienta powstaje w Z-031; do tego czasu link prowadzi do notFound i panel jest za wyłączoną flagą. Potrzebna karta reguły: nie. Pliki: app/(dashboard)/biuro/page.tsx i nowe app/(dashboard)/biuro/_components/dzis-*.tsx.",
+      "kryteria": [
+        "Test komponentu: podsumowanie zgadza się z danymi 31, 9, 5 i 12 z 15, a odmiana jest poprawna dla 0, 1, 2, 5 i 22.",
+        "Test: kolejność listy jak w opisie; firma z otwartym pytaniem i kosztem do opisania jest na liście raz.",
+        "Test: pusta lista pracy ma komunikat, a błąd odczytu ma inny komunikat z przyciskiem ponowienia.",
+        "Test: strona robi jedno wywołanie funkcji bazy, niezależnie od liczby firm.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-028",
+      "tytul": "Tablica miesiąca: wszyscy klienci biura i etapy",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-019"],
+      "opis": "Tabela wszystkich klientów biura na danych z lib/biuro/stan-miesiaca.ts: nazwa i NIP, rodzaj, pięć kropek etapów (dokumenty, pytania, przegląd, zatwierdzenie, kwoty) i kolumna „czego brakuje” jednym zdaniem. Kropka ma tekst dla czytnika ekranu i nie różni się samym kolorem. Filtry: rodzaj (działalności, spółki) i stan; wyszukiwanie po nazwie i NIP tą samą funkcją co w „Moi klienci” po Z-008 (wydziel ją, jeśli jest w komponencie). Filtr i wyszukiwanie są w adresie, więc powrót z klienta zachowuje widok. Wiersz prowadzi do /biuro/klient/<id>?miesiac=. Przy spółce przycisk „Dokumenty kompletne” woła biuro_oznacz_dokumenty i da się go cofnąć. Na telefonie zamiast tabeli karty. Bez wysyłania kwot (Z-035). Potrzebna karta reguły: nie. Pliki: app/(dashboard)/biuro/klienci/page.tsx i nowe app/(dashboard)/biuro/klienci/_components/*.",
+      "kryteria": [
+        "Test komponentu: 60 firm z danych testowych, kropki zgodne z etapy(), tekst braków dla każdego stanu.",
+        "Test: filtr rodzaju i stanu razem z wyszukiwaniem po NIP z kreskami i bez zawęża listę; pusty wynik ma komunikat.",
+        "Test: „Dokumenty kompletne” zmienia kropkę po odpowiedzi serwera, a odmowa zostawia stan bez zmian i pokazuje komunikat.",
+        "Test dostępności: każda kropka ma nazwę etapu i stan w tekście.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-029",
+      "tytul": "Lista kontrolna miesiąca i wyjątki z powodem",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-019", "Z-023"],
+      "opis": "Logika ekranu „Miesiąc klienta” bez ekranu. (1) miesiac-klienta-dane.ts czyta jedną firmę klientem createClientForOrg(tenantId) (RLS sprawdza membership): faktury i koszty miesiąca, koszty z sześciu poprzednich miesięcy, otwarte pytania, wpłaty z payment_imports, wynik czytajTenMiesiac i wiersz biuro_miesiace. (2) listaKontrolna(dane) zwraca wiersze: dokumenty, pytania, sprzedaż, koszty, bank, co się zmieniło, wyliczenie, zatwierdzenie; każdy ma stan „ok”, „uwaga” albo „brak” i jedno zdanie z liczbami, np. „14 kosztów, 2 do opisania”. Wiersz „co się zmieniło” porównuje sumę sprzedaży i kosztów z poprzednim miesiącem. (3) wyjatki(dane) daje listę { klucz, tytul, powod, link }: koszt do opisania, nowy dostawca (brak kosztu od tego NIP w sześciu poprzednich miesiącach), kwota nietypowa (co najmniej 1 000 zł i ponad trzykrotność mediany kosztów firmy, przy co najmniej 5 kosztach w historii), odpowiedź nie_wiem na pytanie. Powód jest pełnym zdaniem z liczbami. Jeden koszt daje jeden wyjątek z połączonymi powodami. Klucz jest stały dla tego samego dokumentu, a klucze ze sprawdzone_wyjatki znikają z listy otwartych. Progi są stałymi w jednym miejscu. Mediana i sumy na groszach całkowitych. Wyjątek to prośba o obejrzenie, nie ocena podatkowa. Potrzebna karta reguły: nie. Pliki: nowe lib/biuro/lista-kontrolna.ts, lib/biuro/wyjatki.ts, lib/biuro/miesiac-klienta-dane.ts z testami.",
+      "kryteria": [
+        "Test tabelaryczny (najpierw czerwony): każdy wiersz listy kontrolnej w każdym stanie, z tekstem zdania.",
+        "Test wyjątków: nowy dostawca, kwota tuż pod progiem i tuż nad nim, historia krótsza niż 5 kosztów, dwa powody przy jednym koszcie.",
+        "Test: wyjątek sprawdzony znika z otwartych i nie wraca po ponownym odczycie; zmiana kwoty dokumentu daje nowy klucz.",
+        "Test: błąd odczytu jednej części daje stan „brak” z komunikatem w tym wierszu, a nie „ok”.",
+        "Test: firma, w której użytkownik nie ma membership, nie zwraca żadnych danych.",
+        "Sprawdzenie: pnpm vitest run na nowych testach i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-030",
+      "tytul": "Pytania o przelew i pojazd na ekranie /pytania",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-007", "Z-020"],
+      "opis": "Ekran /pytania i kafelek z Z-007 obejmują też payment.unknown i expense.vehicle. Klient widzi jedno pytanie naraz z licznikiem „Pytanie 1 z 2”, kwotą, odbiorcą albo sprzedawcą, datą i przyciskami odpowiedzi na całą szerokość; „Nie wiem, zapytaj biuro” jest niżej, mniej wyraźne. Po odpowiedzi przechodzi do następnego, a po ostatnim pokazuje „Dziękujemy, to wszystko”. Podwójne dotknięcie nie wysyła odpowiedzi dwa razy, błąd sieci zostawia pytanie z komunikatem i możliwością ponowienia. Lista rodzajów pytań jest jedną stałą używaną przez ekran i kafelek, taką samą jak w biuro_stan_miesiaca (Z-017). Układ sprawdź na szerokości 375 px. Odpowiedź dalej niczego nie zmienia w księgach. Potrzebna karta reguły: nie. Pliki: app/(dashboard)/pytania/*, kafelek pytań na pulpicie z Z-007 i nowy scenariusz e2e/tests/pytania-wybor.spec.ts.",
+      "kryteria": [
+        "Test komponentu: dwa pytania, licznik, przejście do drugiego i ekran końcowy.",
+        "Test: podwójne kliknięcie wysyła jedną odpowiedź; błąd zostawia pytanie i pokazuje komunikat.",
+        "Test: stała rodzajów pytań jest równa liście z migracji Z-017 (test czyta plik SQL).",
+        "Scenariusz Playwright bez znacznika @dymny, widok telefonu: karty zasiane przez e2e/helpers/flo-seed.ts, dwie odpowiedzi, kafelek znika z pulpitu.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck, pnpm build i nowy scenariusz Playwright zielone."
+      ]
+    },
+    {
+      "id": "Z-031",
+      "tytul": "Ekran „Miesiąc klienta”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-029"],
+      "opis": "Jedna strona, na której biuro sprawdza miesiąc działalności, na danych z lib/biuro/miesiac-klienta-dane.ts. Od góry: nazwa firmy, forma opodatkowania i miesiąc; wyjątki z powodem, linkiem do dokumentu i przyciskiem „Sprawdzone” (biuro_sprawdz_wyjatek); lista kontrolna; kwoty z kwotyKlienta: ZUS i składka zdrowotna z terminem albo powodem braku, a przy podatku dochodowym i VAT napis „liczy Twój program”. Wejście nie zmienia aktywnej firmy w ciasteczku. Link do dokumentu, który dziś otwiera się tylko w aktywnej firmie, przełącza ją istniejącą akcją setActiveOrganizationAction po kliknięciu przycisku, nie przez GET. Dla spółki strona pokazuje tylko dokumenty, pytania i miejsce na kontrolę JPK, bez kwot. Bez przycisku zatwierdzenia (Z-035). Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/biuro/klient/[tenantId]/page.tsx, _components/* i akcja app/actions/biuro-miesiac.ts.",
+      "kryteria": [
+        "Test: firma spoza biura, bez membership albo z wyłączoną flagą daje notFound.",
+        "Test komponentu: dwa wyjątki z powodami; „Sprawdzone” usuwa wyjątek po odpowiedzi serwera, a odmowa zostawia go z komunikatem.",
+        "Test: kwota podatku dochodowego i VAT nie pojawia się nigdzie na stronie, także gdy moduł ją zwrócił.",
+        "Test: spółka nie ma sekcji kwot.",
+        "Test: otwarcie strony nie zmienia ciasteczka aktywnej firmy.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-032",
+      "tytul": "Kontrola przed JPK_V7M: wgranie pliku i lista różnic",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-019", "Z-024"],
+      "opis": "Pracownik biura wgrywa plik JPK_V7M z programu biura i od razu widzi wynik porównania z fakturami KSeF. Trasa według wzoru istniejących app/api/uploads/* (limity, rozmiar, kontrola nagłówków z lib/uploads/server.ts, nowy UploadKind). Firmę podaje adres, nie ciasteczko: trasa sprawdza, że użytkownik jest pracownikiem biura tej firmy i ma w niej membership. Plik jest czytany w pamięci, nigdzie nie zapisywany i nie trafia do logów ani do Sentry. Ekran: zdanie podsumowania dużą czcionką, lista błędów z numerem faktury, kontrahentem i obiema kwotami, a pod nią zwinięte informacje („sprawdź miesiąc”, „różnica zaokrągleń”). Odmowy z Z-022 i Z-024 pokazują, co zrobić, np. „To plik za październik, a wybrany miesiąc to listopad”. Ten sam ekran działa dla spółki i dla działalności. Potrzebna karta reguły: nie. Pliki: nowe app/api/uploads/jpk-v7m/route.ts, app/(dashboard)/biuro/klient/[tenantId]/kontrola-jpk/*, zmiana lib/uploads/{server,client}.ts.",
+      "kryteria": [
+        "Test trasy: plik poprawny zwraca wynik; pracownik innego biura, klient i użytkownik bez sesji dostają odmowę przed odczytem treści.",
+        "Test: plik ponad limit, nie-XML, zły NIP i zły miesiąc mają osobne komunikaty.",
+        "Test: treść pliku nie trafia do bazy, magazynu plików ani do logu (atrapy bez wywołań).",
+        "Test komponentu: 86 z 87, jeden błąd z numerem faktury i zwinięte informacje; wynik bez różnic ma własny komunikat.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-033",
+      "tytul": "Powiadomienia klienta: pytania i kwoty od biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-004", "Z-020"],
+      "opis": "Dwa nowe rodzaje powiadomień w aplikacji i push: biuro_pytania („Biuro <nazwa>: 2 krótkie pytania”, treść pierwszego pytania, link /pytania) i biuro_kwoty („Biuro <nazwa>: kwoty do zapłaty za listopad”, link /do-zaplaty, bez kwot w treści push). Nadawcę bierze mechanizm z Z-004. Migracja rozszerza CHECK app_notifications_kind_check (wzór: ostatnia definicja w 00214). zapytajKlienta po utworzeniu kart wysyła jedno powiadomienie o wszystkich otwartych pytaniach, najwyżej jedno na firmę dziennie (klucz z datą według Europe/Warsaw). Funkcja powiadomOKwotach(tenantId, miesiac, wersja) wysyła jedno na wersję; woła ją dopiero Z-035. Błąd wysyłki push nie cofa utworzonych pytań. Bez harmonogramu i bez przypomnień. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja (CHECK kind), lib/app-notifications/{types,texts}.ts, nowy lib/biuro/powiadomienia.ts, lib/flo/functions/pytanie-klienta.ts i test RLS.",
+      "kryteria": [
+        "Test (najpierw czerwony): dwa pytania utworzone razem dają jedno powiadomienie z liczbą 2 i nazwą biura; ponowienie tego samego dnia nie dodaje drugiego.",
+        "Test: odmiana dla 1, 2, 5 i 22 pytań; firma bez biura nie dostaje tych rodzajów.",
+        "Test: treść push o kwotach nie zawiera żadnej kwoty.",
+        "Test RLS: powiadomienie widzi tylko członek tej firmy, a CHECK przyjmuje oba nowe rodzaje i wszystkie dotychczasowe.",
+        "Test: błąd push zostawia karty pytań i wpis w dzwonku.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-034",
+      "tytul": "Odpowiedź klienta od razu widoczna w panelu biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-020", "Z-031"],
+      "opis": "Sekcja „Odpowiedzi klienta” w „Miesiącu klienta”: pytanie, wybrana odpowiedź słowami, kto i kiedy odpowiedział oraz które pytania dalej czekają i od kiedy. Dane z istniejących zapisów (flo_proposals, flo_approvals ze snapshotem, flo_decisions) klientem createClientForOrg, tylko rodzaje pytań do klienta; pozostałe karty FLO się tu nie pokazują. Odpowiedź „Nie wiem, zapytaj biuro” jest na górze i jest też wyjątkiem z Z-029. Otwarta strona sama pokazuje nową odpowiedź najpóźniej po 10 s: odpytywanie tylko przy widocznej karcie przeglądarki, zatrzymane po ukryciu (sprawdź najpierw, czy lib/polling ma gotowy mechanizm). Biuro niczego tu nie odpowiada za klienta. Potrzebna karta reguły: nie. Pliki: nowy lib/biuro/odpowiedzi.ts, app/(dashboard)/biuro/klient/[tenantId]/page.tsx i nowy komponent _components/odpowiedzi.tsx.",
+      "kryteria": [
+        "Test: odpowiedź zapisana przez approveProposal pojawia się w odczycie biura z etykietą przycisku, a nie z identyfikatorem.",
+        "Test RLS: pracownik biura bez membership w firmie nie odczyta pytań ani odpowiedzi.",
+        "Test komponentu: nowa odpowiedź pojawia się po kolejnym odpytaniu bez przeładowania; ukryta karta przeglądarki nie wysyła zapytań.",
+        "Test: karty innych rodzajów (np. payment.chase) nie trafiają na listę.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-035",
+      "tytul": "Zatwierdzenie miesiąca i „Wyślij klientom”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-025", "Z-028", "Z-033", "Z-034"],
+      "opis": "(1) W „Miesiącu klienta” działalności przycisk „Zatwierdź miesiąc”. Serwer liczy kwoty jeszcze raz przez czytajTenMiesiac i kwotyKlienta i porównuje ze skrótem tego, co było na ekranie: różnica to odmowa „Dane się zmieniły, sprawdź jeszcze raz”. Kwoty z przeglądarki nie są przyjmowane. Zatwierdzić nie można przy otwartym pytaniu, otwartym wyjątku, braku kwoty ZUS albo zdrowotnej i przed końcem miesiąca (miesiacZakonczony); powód jest przy przycisku. Zatwierdzony miesiąc pokazuje, kto i kiedy, oraz „Zatwierdź ponownie”, gdy dane się zmieniły. (2) Na tablicy klientów przycisk „Wyślij klientom”: podsumowanie, ilu klientów dostanie kwoty, a ilu nie i dlaczego, potem biuro_wyslij_kwoty i powiadomOKwotach dla wysłanych. Drugie kliknięcie nie wysyła drugi raz tej samej wersji. Spółek nie obejmuje. tax_settlements się nie zmienia. Potrzebna karta reguły: nie. Pliki: app/actions/biuro-miesiac.ts, app/(dashboard)/biuro/klient/[tenantId]/*, app/(dashboard)/biuro/klienci/*.",
+      "kryteria": [
+        "Test (najpierw czerwony): zatwierdzenie zapisuje dokładnie dwie pozycje (ZUS i zdrowotna) z kwotami policzonymi na serwerze; kwota podmieniona w żądaniu nie ma wpływu.",
+        "Test: każda z przeszkód osobno blokuje zatwierdzenie z własnym powodem, także przy wywołaniu akcji z pominięciem ekranu.",
+        "Test: zmiana kosztu między otwarciem a kliknięciem daje odmowę.",
+        "Test: wysyłka do trzech firm, z których jedna jest niezatwierdzona, wysyła dwie i mówi o trzeciej; ponowienie nie tworzy nowych powiadomień.",
+        "Test: klient i pracownik innego biura dostają odmowę obu akcji.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-036",
+      "tytul": "„Do zapłaty” w telefonie klienta",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-025", "Z-030"],
+      "opis": "Ekran /do-zaplaty dla klienta biura: kwoty z ostatniej wysłanej wersji biuro_kwoty, najbliższy termin na górze, przy każdej nazwa („ZUS społeczne”, „Składka zdrowotna”), kwota, termin i dane do przelewu z daneDoPrzelewu (lib/ksiegowosc/przelew.ts) z przyciskiem kopiowania rachunku. Przy podatku dochodowym i VAT stały wiersz „liczy Twój program”, bez kwoty. „Zapłacone” woła klient_oznacz_zaplacone i da się je cofnąć. Po terminie bez zapłaty wiersz mówi „termin minął <data>”, bez odsetek. Nad listą, kto przygotował: „Kwoty zatwierdziło Biuro <nazwa>, <data>”. Kafelek na pulpicie z najbliższą niezapłaconą kwotą i terminem. Ekran i kafelek tylko przy biuroEnabled i dla firmy z biurem. Kwot nie licz ponownie: pokazuj zapisane. Układ na 375 px. Istniejąca strona reports/ten-miesiac bez zmian. Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/do-zaplaty/*, app/actions/do-zaplaty-biuro.ts, kafelek w app/(dashboard)/dashboard/page.tsx.",
+      "kryteria": [
+        "Test: przed wysłaniem ekran mówi, że biuro jeszcze nie wysłało kwot, i nie pokazuje żadnej liczby.",
+        "Test: po wysłaniu dwie kwoty z terminami; zmiana danych firmy po wysłaniu nie zmienia pokazanych kwot.",
+        "Test: „Zapłacone” i cofnięcie; odmowa serwera zostawia poprzedni stan z komunikatem; rola member nie widzi przycisku.",
+        "Test: firma bez biura i wyłączona flaga dają notFound i brak kafelka.",
+        "Test: wiersze podatku dochodowego i VAT nie mają kwoty.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-037",
+      "tytul": "Wynik kontroli JPK w liście kontrolnej klienta",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-032", "Z-035"],
+      "opis": "Kontrola z Z-032 zostawia ślad. Tabela biuro_kontrole_jpk: biuro_id, tenant_id, miesiac, kto, kiedy, liczba faktur, zgodnych, błędów i informacji oraz skrót SHA-256 pliku; bez treści pliku, numerów faktur i nazw kontrahentów. Zapis tylko funkcją z kontrolą roli, odczyt tylko dla biura, klient tego nie widzi. Lista kontrolna dostaje wiersz „z Twoim programem”: „86 z 87 zgodne, sprawdzono 2 grudnia” ze stanem „uwaga” przy błędach, „ok” bez błędów i „brak”, gdy kontroli nie było, z linkiem do kontroli. Brak kontroli nie blokuje zatwierdzenia. Gdy po kontroli doszły faktury miesiąca, wiersz mówi „po kontroli doszły 2 faktury, wgraj plik jeszcze raz”. Dla spółki wiersz jest w jej widoku. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja, nowy tests/rls-biuro-kontrole-jpk.test.ts, app/api/uploads/jpk-v7m/route.ts, lib/biuro/{lista-kontrolna,miesiac-klienta-dane}.ts, app/(dashboard)/biuro/klient/[tenantId]/_components/*.",
+      "kryteria": [
+        "Test RLS: wynik widzi tylko biuro tej firmy; klient i inne biuro nie; zapis poza funkcją odrzucony.",
+        "Test: dwie kontrole tego samego miesiąca, lista pokazuje ostatnią.",
+        "Test tabelaryczny wiersza: brak kontroli, zgodne, błędy, faktury po kontroli.",
+        "Test: w zapisanym wierszu nie ma numeru faktury, NIP kontrahenta ani treści pliku.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-038",
+      "tytul": "Dane demo, część 3: pytania, bank, konto klienta i plik JPK",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-024", "Z-026", "Z-033"],
+      "opis": "Dopełnienie danych demo do całej ścieżki. (1) Jedna wskazana działalność dostaje konto klienta (rola owner) i dwa pytania przez zapytajKlienta: expense.vehicle przy koszcie paliwa 284,60 zł z dwoma pojazdami i payment.unknown o przelewie 2 300,00 zł. Hasła obu kont demo są podane w zmiennych środowiska; bez nich skrypt odmawia, a hasła nie wypisuje. (2) Pozostałe firmy „czeka” dostają po jednym pytaniu nowych rodzajów zamiast części kart expense.review; stany 31, 9 i 5 zostają. (3) Operacje bankowe tej działalności w payment_imports, dopasowane do jej faktur. (4) Jedna spółka ma w miesiącu demo dokładnie 87 faktur z numerem KSeF, a opcja --plik-jpk <ścieżka> zapisuje poprawny JPK_V7M(3) z generateJpkV7m bez jednej z nich. (5) Jedna druga działalność jest w stanie „gotowy”, z kompletem danych do zatwierdzenia miesiąca. Sprzedawcy i osoby zmyślone, bez nazw prawdziwych firm. Powiadomienia przy sianiu są wyłączone parametrem zapytajKlienta, poza klientem z punktu 1. Potrzebna karta reguły: nie. Pliki: nowe scripts/demo/biuro-demo-pytania.ts i scripts/demo/biuro-demo-jpk.ts, scripts/demo/biuro-demo.ts, docs/runbooks/biuro-demo.md, testy skryptu.",
+      "kryteria": [
+        "Test na bazie testowej (najpierw czerwony): po uruchomieniu klient demo ma dwa otwarte pytania, a stany firm to dalej 31, 9, 5 oraz 12 z 15.",
+        "Test: plik z --plik-jpk przechodzi validateJpkV7m, a porownajZJpk daje 86 z 87 i jeden błąd.",
+        "Test: brak zmiennych z hasłami kończy skrypt przed zapisem, a wyjście skryptu nie zawiera haseł.",
+        "Test: --reset i ponowne uruchomienie przywraca oba pytania, także po udzielonej odpowiedzi.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-039",
+      "tytul": "Statystyki biura na liczbach przykładowych",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-019"],
+      "opis": "Ekran właściciela biura: stan miesiąca (ilu klientów na którym etapie), terminy z najbliższych 14 dni, praca zespołu (zatwierdzone miesiące na osobę) i czas na klienta. Pomiaru czasu i podziału pracy w kodzie nie ma, więc wszystkie liczby są stałym zestawem przykładowym z lib/demo/biuro-statystyki.ts, a nad ekranem stoi wyraźny napis „Liczby przykładowe”. Ekran działa tylko dla biura z demo = true; inne biuro widzi „Statystyki pojawią się po uruchomieniu pomiaru”, bez żadnej liczby. Osoby w zespole jako „Pracownik 1”, „Pracownik 2”. Bez kwot pieniężnych i bez opłacalności. Wykresy tym, co jest już w components (bez nowej biblioteki). Sumy na ekranie zgadzają się ze sobą, a liczba klientów to 60. Potrzebna karta reguły: nie. Pliki: app/(dashboard)/biuro/statystyki/page.tsx, nowe _components/* obok i lib/demo/biuro-statystyki.ts.",
+      "kryteria": [
+        "Test: biuro z demo = false nie widzi żadnej liczby przykładowej.",
+        "Test: napis „Liczby przykładowe” jest na ekranie razem z danymi.",
+        "Test spójności: suma klientów na etapach i suma klientów pracowników to 60.",
+        "Test komponentu: każdy wykres ma tekstowy odpowiednik dla czytnika ekranu, a układ na 375 px nie wychodzi poza ekran.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-040",
+      "tytul": "Ekran „Dane demo”: nazwa i logo biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-004", "Z-005", "Z-019"],
+      "opis": "Osoba prowadząca demo wpisuje nazwę i wgrywa logo biura w przeglądarce, bez terminala. Strona /biuro/dane-demo działa tylko dla biura z demo = true, dla roli wlasciciel i gdy środowisko nie jest produkcją (istniejące sprawdzenie środowiska, nie nowa zmienna); w każdym innym przypadku notFound, a akcja odmawia sama, nie tylko ekran. Nazwa 2-60 znaków, bez znaków sterujących. Logo PNG albo JPG z tymi samymi kontrolami co logo firmy (lib/storage/logo.ts); klucz pliku w katalogu biura. Gdy magazyn plików nie jest skonfigurowany, zapis nazwy działa, a przy logo jest komunikat. Po zapisie nazwa i logo są od razu widoczne w aplikacji klienta (Z-004). Zapis przez funkcje z kontrolą roli z Z-003. Bez resetu danych (Z-041). Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/biuro/dane-demo/*, app/actions/biuro-demo.ts, nowa funkcja zapisu logo biura obok lib/storage/logo.ts.",
+      "kryteria": [
+        "Test: biuro z demo = false, rola pracownik i środowisko produkcyjne: notFound i odmowa samej akcji.",
+        "Test: zmiana nazwy jest widoczna w odczycie, z którego korzysta nagłówek klienta.",
+        "Test: plik, który nie jest obrazem, za duży plik i brak magazynu mają osobne komunikaty, a nazwa mimo to się zapisuje.",
+        "Test: nazwa pusta, za długa i ze znacznikiem HTML; ta ostatnia wyświetla się jako zwykły tekst.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-041",
+      "tytul": "Przycisk „Zresetuj dane demo”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-038", "Z-040"],
+      "opis": "Reset z ekranu „Dane demo” przywraca dane do stanu początkowego dla wybranego miesiąca. Najpierw przenieś rdzeń skryptu do lib/demo/biuro/, a scripts/demo/biuro-demo.ts zostaw jako cienkie wywołanie: testy skryptu z Z-005, Z-026 i Z-038 przechodzą bez zmiany oczekiwań. Reset trwa dłużej niż żądanie, więc działa jako zadanie pg-boss (wzór: istniejące lib/jobs/runners/*), najwyżej jedno naraz. Zadanie samo sprawdza demo = true i środowisko inne niż produkcja przed pierwszym usunięciem. Nazwa i logo biura oraz konta logowania zostają, żeby osoba prowadząca nie została wylogowana. Ekran: przycisk z potwierdzeniem, stan „trwa” z odpytywaniem, wynik z godziną albo błąd z możliwością ponowienia. Przerwany reset da się uruchomić jeszcze raz i kończy się pełnym zestawem. Potrzebna karta reguły: nie. Pliki: scripts/demo/* (rdzeń przeniesiony do lib/demo/biuro/*), nowe zadanie w lib/jobs (rejestr, kolejka, runner), app/(dashboard)/biuro/dane-demo/*, app/actions/biuro-demo.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): po odpowiedzi na pytanie, zatwierdzeniu i wysłaniu kwot reset przywraca 2 pytania klienta demo, stany 31, 9 i 5 i brak zatwierdzeń.",
+        "Test: biuro z demo = false i środowisko produkcyjne: zadanie kończy się odmową i nie usuwa żadnego wiersza.",
+        "Test: drugi reset w trakcie pierwszego nie startuje, a ekran mówi, że reset trwa.",
+        "Test: reset przerwany w połowie i uruchomiony ponownie daje pełny zestaw bez duplikatów.",
+        "Test: nazwa i logo biura oraz konta użytkowników zostają bez zmian.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-042",
+      "tytul": "Scenariusz demo jako test w przeglądarce i instrukcja",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-027", "Z-036", "Z-037", "Z-039", "Z-041"],
+      "opis": "Jeden scenariusz Playwright przez całą ścieżkę na danych ze skryptu demo, w dwóch sesjach: klient w widoku telefonu i pracownik biura na komputerze. Kroki: klient odpowiada na dwa pytania; w panelu biura obie odpowiedzi są widoczne; „Dziś” pokazuje podsumowanie zgodne z danymi po odpowiedzi; „Miesiąc klienta” drugiej działalności: sprawdzenie wyjątków i zatwierdzenie; kontrola JPK spółki z plikiem z --plik-jpk daje „86 z 87 zgodne”; „Wyślij klientom”; klient widzi kwoty i terminy i oznacza „zapłacone”; statystyki z napisem „Liczby przykładowe”; reset i ponownie dwa pytania. Flagi biuroEnabled i pytaniaKlientaEnabled włącza pomocnik testu, a po teście przywraca. Sekcje parametrów bez podpisu nie dają kwot: jeśli w chwili pracy podpisu na main jeszcze nie ma, scenariusz sprawdza komunikat o braku i zablokowane zatwierdzenie, a w postępie napisz, który krok czeka. Podpisu nie wolno udawać. Bez znacznika @dymny: scenariusz wchodzi do nocnego pełnego zestawu sam, bo ten bierze cały projekt chromium; workflow i scripts/ci/e2e-dymny.sh bez zmian. Czekaj na stan strony, nie na czas. Instrukcja w docs/runbooks/biuro-demo.md: przygotowanie, kolejność ekranów, reset i co zrobić, gdy krok się nie uda; tylko opis techniczny. Potrzebna karta reguły: nie. Pliki: nowy e2e/tests/10-biuro-demo.spec.ts, nowy e2e/helpers/biuro-demo.ts, docs/runbooks/biuro-demo.md.",
+      "kryteria": [
+        "Scenariusz przechodzi 3 razy z rzędu bez ponowień (--retries=0 --repeat-each=3), a wynik jest w postępie.",
+        "Żaden krok nie używa stałego oczekiwania (waitForTimeout), a błąd w konsoli przeglądarki kończy test niepowodzeniem.",
+        "Scenariusz po sobie sprząta: reset przywraca dane, a flagi wracają do poprzednich wartości także po nieudanym teście.",
+        "Instrukcja prowadzi przez wszystkie kroki scenariusza w tej samej kolejności; każde polecenie z niej zostało uruchomione.",
+        "Sprawdzenie: nowy scenariusz Playwright i pnpm typecheck zielone."
       ]
     }
   ]
