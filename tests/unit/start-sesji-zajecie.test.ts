@@ -150,7 +150,8 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe('dwa starty naraz', () => {
+// Kilka sesji naraz to kilkadziesiąt procesów gita: zwykle 2 s, ale na zajętym Macu bywa ponad domyślne 5 s.
+describe('dwa starty naraz', { timeout: 15_000 }, () => {
   it('oba dochodzą do zajęcia w tej samej chwili: jedno zadanie dostaje jedna sesja, druga następne', async () => {
     const bramka = bramkaNaZajeciu(2);
     const [a, b] = await Promise.all([startWTle(sesja('a'), bramka), startWTle(sesja('b'), bramka)]);
@@ -235,6 +236,23 @@ describe('ta sama sesja', () => {
     writeFileSync(ghOtwarte, JSON.stringify([pr(1200, 'budowa/Z-001-lista', CZERWONA)]));
     expect(start(a).zajete).toBe('Z-001');
     writeFileSync(ghOtwarte, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));
+    expect(start(a).zajete).toBe('Z-002');
+  });
+
+  it('seria: PR w kolejce (otwarty, zielony, `scal`) daje następne zadanie, ale nie to, które od niego zależy', () => {
+    plan(zadanie('Z-001'), zadanie('Z-002', ['Z-001']), zadanie('Z-003'));
+    const a = sesja('a');
+    expect(start(a).zajete).toBe('Z-001');
+    writeFileSync(ghOtwarte, JSON.stringify([{ ...pr(1200, 'budowa/Z-001-lista', ZIELONA), labels: [{ name: 'scal' }] }]));
+    const w = start(a);
+    expect(w.zajete, w.out).toBe('Z-003');
+    expect(w.out).not.toContain('Z-002: Zadanie Z-002');
+  });
+
+  it('seria: po scalonym PR ta sama sesja dostaje następne zadanie', () => {
+    const a = sesja('a');
+    start(a);
+    writeFileSync(ghScalone, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));
     expect(start(a).zajete).toBe('Z-002');
   });
 

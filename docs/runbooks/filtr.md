@@ -1,7 +1,9 @@
 # Żelazny filtr: gdy coś zablokuje
 
 > Plan: `docs/koordynacja/PLAN-ZELAZNY-FILTR.md` (B6). Dane filtra: `filtr/`
-> (`README.md` w skrócie). Etykiety zgody nadaje agent, który zrobił PR, po drugim czytelniku (`AGENTS.md`, „Żelazny filtr”).
+> (`README.md` w skrócie). Etykiety zgody nadaje tylko właściciel, po ostatnim
+> pushu i po drugim czytelniku bez otwartych uwag. Agent wypisuje w opisie PR, których potrzebuje
+> (`AGENTS.md`, „Żelazny filtr”).
 
 ## Gdzie filtr łapie i co dalej
 
