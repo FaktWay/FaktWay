@@ -472,7 +472,7 @@ async function zglosAnulowane(pr, repo, pisz, anulowane, stan) {
   const nowe = kontrole.some((k) => !znane.some((tekst) => tekst.includes(znacznikAnulowanej(sha, k.id))));
   if (nowe && pisz) await gh(`/repos/${repo}/issues/${pr.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzAnulowanej({ sha, kontrole }) } });
   const ponow = [...new Set(kontrole.map((k) => k.runId).filter(Number.isInteger))].map((id) => `gh run rerun ${id}`).join(', ');
-  const nazwy = kontrole.map((k) => `„${k.name}”`).join(', ');
+  const nazwy = kontrole.map((k) => `„${widoczne(k.name).replaceAll('::', ': :')}”`).join(', ');
   return `#${pr.number}: anulowana kontrola ${nazwy}, nic nie jest w toku, PR nie wejdzie do kolejki bez ponowienia (${ponow || 'Re-run w GitHubie'})${nowe && pisz ? ', komentarz w PR' : ''}`;
 }
 
@@ -544,6 +544,8 @@ export async function main() {
           const nazwy = anulowaneZOdmowy(blad.message);
           if (nazwy.length === 0) throw blad;
           // Odmowa wymienia jedną kontrolę, a w #1197 anulowane były dwie: zgłaszam wszystkie wymagane naraz.
+          // Ponowienie starszego przebiegu jest bezpieczne: kontrole czytają PR z API w chwili biegu,
+          // nie z zapisu zdarzenia (tests/unit/anulowana-wymagana-kontrola.test.ts).
           const doPonowienia = new Set([...nazwy, ...wymagane, ...ZAWSZE_WYMAGANE]);
           const anulowane = stan.przebiegi.filter((p) => doPonowienia.has(p.name) && p.conclusion === 'cancelled');
           linie.push(

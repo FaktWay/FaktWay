@@ -1,8 +1,15 @@
 // @vitest-environment node
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+import { SLOWO_PROBNE } from '../../scripts/ci/skaner-strategii.mjs';
+
+// Skaner idzie jako osobny proces node: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * Dwa przebiegi na tym samym commicie nie mogą zostawić anulowanej wymaganej
@@ -105,5 +112,52 @@ describe('wymagane kontrole: dwa przebiegi na tym samym commicie nie anulują si
     expect(push.anuluj).toBe(true);
     expect(przebieg(yml, undefined, 1, 'push').grupa).toBe(push.grupa);
     expect(przebieg(yml, 'synchronize', 2).grupa).not.toBe(push.grupa);
+  });
+});
+
+/**
+ * Przebiegi po edycji opisu idą równolegle, a anulowany wolno ponowić (`gh run rerun` ma
+ * stary zapis zdarzenia). Wynik jest dobry tylko wtedy, gdy kontrola czyta PR z API
+ * w chwili biegu: każdy przebieg widzi wtedy najnowszy opis i kończy tym samym wynikiem.
+ */
+describe('kontrole uruchamiane po edycji opisu czytają aktualny PR z API, nie zapis zdarzenia', () => {
+  const poEdycji = workflowy.filter((w) => zdarzeniaPR(w.yml).includes('edited'));
+
+  it('sprawdza wszystkie takie workflow', () => {
+    expect(poEdycji.map((w) => w.plik).sort()).toEqual(
+      ['filtr-straz.yml', 'integralnosc-testow.yml', 'skaner-strategii.yml', 'wpis-ksiegowej.yml', 'zadania-planista.yml'],
+    );
+  });
+
+  it.each(poEdycji)('$plik: ze zdarzenia bierze najwyżej numer, głowę i etykiety, nigdy tytułu ani opisu', ({ yml }) => {
+    expect(yml).not.toMatch(/github\.event\.pull_request\.(?:body|title)/);
+    const skrypty = [...new Set([...yml.matchAll(/node (scripts\/\S+\.mjs)/g)].map((m) => m[1]))];
+    expect(skrypty.length).toBeGreaterThan(0);
+    for (const skrypt of skrypty) {
+      const kod = readFileSync(join(process.cwd(), skrypt), 'utf8');
+      expect(kod, skrypt).toMatch(/\/pulls\/\$\{numer\}/);
+      const pola = [...kod.matchAll(/zdarzenie\??\.pull_request(?:\??\.(\w+))?/g)].map((m) => m[1] ?? 'całe zdarzenie');
+      expect(pola.filter((pole) => !['number', 'head', 'labels'].includes(pole)), skrypt).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['stary opis z zakazanym słowem, aktualny czysty: przechodzi', SLOWO_PROBNE, 'Czysty opis', 0],
+    ['stary opis czysty, aktualny z zakazanym słowem: zatrzymany', 'Czysty opis', SLOWO_PROBNE, 1],
+  ])('skaner strategii, ponowiony przebieg ze starym zapisem zdarzenia: %s', (_opis, wZdarzeniu, wApi, kod) => {
+    const dir = mkdtempSync(join(tmpdir(), 'skaner-'));
+    try {
+      const pr = { number: 1197, title: 'Tytuł', head: { sha: 'a', ref: 'budowa/Z-1', repo: { full_name: 'FaktWay/FaktWay' } }, changed_files: 0, commits: 0 };
+      writeFileSync(join(dir, 'zdarzenie.json'), JSON.stringify({ action: 'edited', repository: { full_name: 'FaktWay/FaktWay' }, pull_request: { ...pr, body: wZdarzeniu } }));
+      const atrapa = `globalThis.fetch = async (url) => new Response(${JSON.stringify(JSON.stringify({ ...pr, body: wApi }))}.replace(/^.*$/s, (t) => (/\\/pulls\\/1197$/.test(new URL(url).pathname) ? t : '[]')));`;
+      writeFileSync(join(dir, 'atrapa.mjs'), atrapa);
+      const w = spawnSync(process.execPath, ['--import', join(dir, 'atrapa.mjs'), 'scripts/ci/skaner-strategii.mjs'], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, NODE_ENV: 'test', GITHUB_EVENT_PATH: join(dir, 'zdarzenie.json'), GITHUB_TOKEN: 't', STRATEGIA_WZORCE: '' },
+      });
+      expect(w.status, w.stdout + w.stderr).toBe(kod);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
