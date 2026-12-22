@@ -2,7 +2,9 @@
 # ════════════════════════════════════════════════════════════════
 # Start sesji agenta (etap 0, C3 i D2): czy wolno brać nowe zadanie i które
 # ────────────────────────────────────────────────────────────────
-#   bash scripts/start-sesji.sh            # zwykła sesja
+#   bash scripts/start-sesji.sh            # zwykła sesja: podgląd, niczego nie zajmuje
+#   bash scripts/start-sesji.sh --zajmij   # budowniczy: zajmuje zadanie (/nastepne-zadanie)
+#   bash scripts/start-sesji.sh --zajmij --pomin Z-014  # odkłada to zadanie i bierze następne
 #   bash scripts/start-sesji.sh --naprawa  # sesja naprawy po czerwonym nocnym pełnym zestawie E2E
 #
 # Czerwony nocny pełny zestaw E2E (GitHub Actions, PR z gałęzi `stop/e2e-noc-…`)
@@ -19,6 +21,16 @@
 # z otwartym albo scalonym PR z gałęzi `budowa/<id>-*` (gh) pomija, PR
 # z czerwoną kontrolą albo konfliktem pokazuje osobno jako pierwszy do naprawy,
 # a przy wypchniętej gałęzi zadania bez PR mówi, żeby na niej kontynuować (U13).
+#
+# Zajmowanie (dwóch budowniczych naraz): `--zajmij` wypycha na origin commit
+# `refs/zajete/<id>` ze znacznikiem tej kopii repo. Pierwsze zajęcie nie ma
+# rodzica, odnowienie i przejęcie wygasłego jest dzieckiem poprzedniego, więc
+# zwykły `git push` przyjmuje tylko jedną z dwóch sesji, a druga wybiera jeszcze
+# raz. Znacznik leży w katalogu gita tej kopii (worktree), dlatego ta sama
+# sesja po kompakcie i ponownym starcie dostaje swoje zadanie. Zajęcie wygasa
+# po 90 minutach bez znaku życia (`WAZNOSC_ZAJECIA_S` w `scripts/ci/zadania.mjs`).
+# Jeden budowniczy to jeden worktree. Ręczne zwolnienie: docs/budowa/README.md.
+#
 # Brak pliku planu albo pusta lista: kod 0 i prośba do planisty (gałąź planista/*).
 # START_SESJI_GH: inne polecenie gh (tylko testy).
 #
@@ -43,9 +55,14 @@ REF="refs/remotes/$ZDALNE/$GALAZ"
 
 KATALOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAPRAWA=0
+ZAJMIJ=0
+POMIN=()
+PROBY_ZAJECIA=10
 
 uzycie() {
-  echo "Użycie: bash scripts/start-sesji.sh [--naprawa]"
+  echo "Użycie: bash scripts/start-sesji.sh [--naprawa] [--zajmij [--pomin Z-NNN]…]"
+  echo "  --zajmij   budowniczy: zajmuje następne zadanie, żeby druga sesja go nie dostała"
+  echo "  --pomin    z --zajmij: odkłada to zadanie i zajmuje następne"
   echo "  --naprawa  sesja naprawy czerwonego nocnego zestawu (pracuje mimo STOP)"
   echo "  --pomoc    tylko ten opis; niczego nie sprawdza"
 }
@@ -60,9 +77,16 @@ g() { git -C "$KATALOG" "$@"; }
 
 czytaj_argumenty() {
   local arg
-  for arg in "$@"; do
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
       --naprawa) NAPRAWA=1 ;;
+      --zajmij) ZAJMIJ=1 ;;
+      --pomin)
+        [[ "${1:-}" =~ ^Z-[0-9]{3,}$ ]] || { uzycie >&2; blad "--pomin potrzebuje id zadania, np. Z-014."; }
+        POMIN+=(--pomin "$1")
+        shift ;;
       -h|--pomoc|--help) uzycie; exit 0 ;;
       *) uzycie >&2; blad "nieznany argument: $arg" ;;
     esac
@@ -83,12 +107,25 @@ czysc() { LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-300; }
 # Pierwsze 3 niepuste linie komunikatu gita (tam jest „fatal: …”), oczyszczone.
 skrot() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | head -n 3 | czysc; }
 
+# Git po sieci: SSH bez pytania o hasło i bez wiszenia na martwym połączeniu (chyba że sesja
+# ustawiła własne). Dwie sesje w worktree jednego repo dzielą katalog gita i potrafią zderzyć
+# się na blokadzie pliku: tylko wtedy druga próba.
+g_siec() {
+  local i kod wynik
+  for i in 1 2 3 4 5; do
+    wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" g "$@" 2>&1)"
+    kod=$?
+    [ "$kod" -ne 0 ] && [ "$i" -lt 5 ] && grep -qE "\.lock|cannot lock ref|unable to update local ref" <<<"$wynik" || break
+    sleep 0.$((RANDOM % 9 + 1))
+  done
+  printf '%s\n' "$wynik"
+  return "$kod"
+}
+
 pobierz_main() {
   local wynik
   g rev-parse --git-dir >/dev/null 2>&1 || blad "$KATALOG nie jest repozytorium gita."
-  # SSH bez pytania o hasło i bez wiszenia na martwym połączeniu (chyba że sesja ustawiła własne).
-  if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
-      g fetch --quiet "$ZDALNE" "+refs/heads/$GALAZ:$REF" 2>&1)"; then
+  if ! wynik="$(g_siec fetch --quiet "$ZDALNE" "+refs/heads/$GALAZ:$REF")"; then
     blad "Nie udało się pobrać $ZDALNE/$GALAZ (sieć albo dostęp do GitHuba). Bez świeżego $GALAZ nie wiadomo, czy na nim leży plik STOP. Sprawdź połączenie i uruchom skrypt jeszcze raz.
 Git: $(skrot "$wynik")"
   fi
@@ -126,7 +163,7 @@ sprawdz_stop() {
 # Następne zadanie z planu na świeżym origin/main. Plan to dane: walidator z tej
 # kopii czyta go ze stdin (JSON.parse), niczego z planu nie wykonuje.
 pokaz_zadanie() {
-  local commit wpis tresc wynik rodzaj id postep powod tymczasowy galaz_zadania
+  local commit wpis tresc wynik rodzaj id postep powod tymczasowy galaz_zadania do_zajecia trzyma proba
   commit="$(g rev-parse --verify -q "$REF^{commit}")" || blad "po pobraniu nie ma $REF."
   wpis="$(g ls-tree --full-tree "$commit" -- "$PLIK_PLANU" 2>&1)" \
     || blad "nie da się odczytać drzewa $ZDALNE/$GALAZ: $(skrot "$wpis")"
@@ -143,25 +180,49 @@ pokaz_zadanie() {
   # globalna w apostrofach, więc znaki ścieżki nie łamią polecenia pułapki.
   trap 'rm -rf "$TYMCZASOWY"' EXIT
   zbierz_stan_pr "$tymczasowy" "$commit"
-  # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
-  if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
-      --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
-      --scalone-git "$tymczasowy/scalone-git.txt" --postep "$tymczasowy/postep.txt" \
-      2>"$tymczasowy/bledy")"; then
-    powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
-    blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
+  # Wybór i zajęcie w pętli: gdy inna sesja była szybsza, stan zajęć czytamy od nowa.
+  for proba in $(seq 1 "$PROBY_ZAJECIA"); do
+    zbierz_zajecia "$tymczasowy" "$commit"
+    # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
+    if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
+        --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
+        --scalone-git "$tymczasowy/scalone-git.txt" --postep "$tymczasowy/postep.txt" \
+        --zajecia "$tymczasowy/zajecia.txt" --zywe-galezie "$tymczasowy/zywe-galezie.txt" --kopia "$(znacznik_kopii)" \
+        $([ "$ZAJMIJ" = 1 ] && echo --zajmij) ${POMIN[@]+"${POMIN[@]}"} \
+        2>"$tymczasowy/bledy")"; then
+      powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
+      blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
 $powod"
-  fi
+    fi
+    do_zajecia="$(printf '%s\n' "$wynik" | sed -n 3p)"
+    trzyma="${do_zajecia%% *}"
+    do_zajecia="${do_zajecia#* }"
+    [ "$ZAJMIJ" = 1 ] && [ "$do_zajecia" != - ] || break
+    zajmij "$tymczasowy" "$do_zajecia" && break
+    [ "$proba" -lt "$PROBY_ZAJECIA" ] || blad "$PROBY_ZAJECIA razy z rzędu inna sesja zajęła zadanie szybciej. Uruchom skrypt jeszcze raz."
+  done
   rodzaj="$(printf '%s\n' "$wynik" | sed -n 1p)"
   galaz_zadania="$(printf '%s\n' "$wynik" | sed -n 2p)"
   galaz_zadania="${galaz_zadania#galaz }"
+  if [ "$ZAJMIJ" = 1 ] && [ "$do_zajecia" != - ]; then
+    echo "Zajęte dla tej sesji: $do_zajecia. Inna sesja go nie dostanie, dopóki pracujesz: zajęcie odnawia każdy wypchnięty commit i ponowny start, a wygasa po 90 minutach ciszy."
+  fi
   # Tekst walidatora (sekcja do naprawy, PR w toku, następne zadanie), oczyszczony.
-  printf '%s\n' "$wynik" | tail -n +3 | head -n 40 | czysc
+  printf '%s\n' "$wynik" | tail -n +4 | head -n 40 | czysc
   case "$rodzaj" in
     pusty)
       echo "Brak zadań w planie: poproś planistę (gałąź planista/*)" ;;
     brak)
-      echo "W planie nie ma zadania do wzięcia (zrobione, w toku, z PR, wstrzymane albo czekają na zależności): poproś planistę (gałąź planista/*)." ;;
+      echo "W planie nie ma zadania do wzięcia (zrobione, w toku, zajęte, z PR, wstrzymane albo czekają na zależności): poproś planistę (gałąź planista/*)." ;;
+    'naprawa Z-'[0-9]*|'dopilnuj Z-'[0-9]*)
+      case "$galaz_zadania" in
+        "budowa/${rodzaj#* }"*[!A-Za-z0-9._/-]*) blad "walidator podał dziwną nazwę gałęzi zadania." ;;
+        "budowa/${rodzaj#* }"*) echo "Pracuj na gałęzi tego PR (git switch $galaz_zadania)." ;;
+        *) blad "walidator podał gałąź innego zadania." ;;
+      esac
+      case "$rodzaj" in naprawa*)
+        echo "Gdy czerwona jest tylko kontrola, która czeka na zgodę właściciela (zgoda:*): bash scripts/start-sesji.sh --zajmij --pomin ${rodzaj#* }" ;;
+      esac ;;
     'zadanie Z-'[0-9][0-9][0-9]*)
       id="${rodzaj#zadanie }"
       case "$id" in *[!Z0-9-]*) blad "walidator podał dziwne id zadania." ;; esac
@@ -179,7 +240,12 @@ $powod"
         "budowa/$id"*)
           echo "Na $ZDALNE jest już gałąź $galaz_zadania bez otwartego PR: pracuj na niej (git switch $galaz_zadania), bez drugiej gałęzi." ;;
         *) blad "walidator podał gałąź innego zadania." ;;
-      esac ;;
+      esac
+      if [ "$ZAJMIJ" = 0 ] && [ "$trzyma" = moje ]; then
+        echo "Zadanie $id trzyma ta sesja (ta kopia repo)."
+      elif [ "$ZAJMIJ" = 0 ]; then
+        echo "To podgląd, zadanie nie jest zajęte. Budowniczy zajmuje je przed pracą: bash scripts/start-sesji.sh --zajmij"
+      fi ;;
     *)
       blad "walidator planu zwrócił nieoczekiwany wynik." ;;
   esac
@@ -191,8 +257,7 @@ $powod"
 zbierz_stan_pr() {
   local katalog="$1" commit="$2" gh_bin wynik
   gh_bin="${START_SESJI_GH:-gh}"
-  if ! wynik="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=15}" \
-      g ls-remote --heads "$ZDALNE" 'refs/heads/budowa/*' 2>&1)"; then
+  if ! wynik="$(g_siec ls-remote --heads "$ZDALNE" 'refs/heads/budowa/*')"; then
     blad "nie da się odczytać gałęzi budowa/* z $ZDALNE: $(skrot "$wynik")"
   fi
   printf '%s\n' "$wynik" | sed -n 's#^[0-9a-f]*[[:space:]]*refs/heads/##p' >"$katalog/galezie.txt"
@@ -217,8 +282,72 @@ zbierz_stan_pr() {
   fi
 }
 
+# Losowy znacznik tej kopii repo. Leży w jej katalogu gita (osobnym dla każdego
+# worktree), więc zostaje po kompakcie i ponownym starcie sesji. Zakłada go tylko `--zajmij`.
+znacznik_kopii() {
+  local plik
+  plik="$(g rev-parse --absolute-git-dir)/faktway-kopia"
+  if [ "$ZAJMIJ" = 1 ] && [ ! -s "$plik" ]; then
+    LC_ALL=C od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$plik"
+  fi
+  cat "$plik" 2>/dev/null || true
+}
+
+# Zajęcia i ostatnie commity gałęzi zadań z origin. Obiekty pobieramy bez zapisywania refów
+# (`--refmap=`, bez FETCH_HEAD): sesje w worktree jednego repo nie wchodzą sobie w drogę.
+zbierz_zajecia() {
+  local katalog="$1" commit="$2" wynik sha ref id linia
+  local -a refy
+  for _ in 1 2 3; do
+    wynik="$(g_siec ls-remote "$ZDALNE" 'refs/zajete/*' 'refs/heads/budowa/*')" \
+      || blad "nie da się odczytać zajętych zadań z $ZDALNE: $(skrot "$wynik")"
+    printf '%s\n' "$wynik" | grep -E '^[0-9a-f]{40,}[[:space:]]+refs/(zajete/Z-[0-9]+|heads/budowa/.+)$' >"$katalog/refy.txt" || true
+    refy=()
+    while read -r _ ref; do refy+=("$ref"); done <"$katalog/refy.txt"
+    [ ${#refy[@]} -eq 0 ] && break
+    wynik="$(g_siec fetch --quiet --no-tags --no-write-fetch-head --refmap= "$ZDALNE" "${refy[@]}")" && break
+    wynik="blad:$wynik"  # ref zniknął między odczytem a pobraniem: jeszcze raz od listy
+  done
+  case "$wynik" in blad:*) blad "nie da się pobrać zajętych zadań z $ZDALNE: $(skrot "${wynik#blad:}")" ;; esac
+  : >"$katalog/zajecia.txt"
+  : >"$katalog/zywe-galezie.txt"
+  while read -r sha ref; do
+    case "$ref" in
+      refs/zajete/*)
+        id="${ref#refs/zajete/}"
+        linia="$(g show -s --format='%(trailers:key=Kopia,valueonly,separator=%x2C) %ct' "$sha" 2>/dev/null)" || blad "nie da się odczytać zajęcia $id."
+        [[ "$linia" =~ ^[0-9a-f]+\ [0-9]+$ ]] || blad "zajęcie $id na $ZDALNE jest nieczytelne. Zwolnij je: git push $ZDALNE :$ref"
+        echo "$id $linia" >>"$katalog/zajecia.txt" ;;
+      *)
+        # Gałąź bez własnych commitów nie jest znakiem życia.
+        g merge-base --is-ancestor "$sha" "$commit" 2>/dev/null && continue
+        echo "${ref#refs/heads/} $(g show -s --format=%ct "$sha" 2>/dev/null)" >>"$katalog/zywe-galezie.txt" ;;
+    esac
+  done <"$katalog/refy.txt"
+}
+
+# Zajmuje zadanie na origin. Kod 1: inna sesja była szybsza (wybierz jeszcze raz).
+zajmij() {
+  local katalog="$1" id="$2" ref="refs/zajete/$2" bylo jest drzewo nowy wynik
+  [[ "$id" =~ ^Z-[0-9]{3,}$ ]] || blad "walidator podał dziwne id zadania."
+  bylo="$(sed -n "s#^\([0-9a-f]*\)[[:space:]]*$ref\$#\1#p" "$katalog/refy.txt")"
+  drzewo="$(g mktree </dev/null)" || blad "nie da się zapisać zajęcia zadania."
+  nowy="$(GIT_AUTHOR_NAME=start-sesji GIT_AUTHOR_EMAIL=start-sesji@localhost \
+    GIT_COMMITTER_NAME=start-sesji GIT_COMMITTER_EMAIL=start-sesji@localhost \
+    g commit-tree "$drzewo" ${bylo:+-p "$bylo"} -m "Zajęte: $id" -m "Kopia: $(znacznik_kopii)")" \
+    || blad "nie da się zapisać zajęcia zadania."
+  wynik="$(g_siec push --quiet "$ZDALNE" "$nowy:$ref")" && return 0
+  # Odmowa: wyścig (ref się zmienił) to jeszcze jedna próba, wszystko inne to stop.
+  jest="$(g_siec ls-remote "$ZDALNE" "$ref")" || blad "nie da się zająć zadania $id: $(skrot "$jest")"
+  jest="$(sed -n "s#^\([0-9a-f]\{40,\}\)[[:space:]]*$ref\$#\1#p" <<<"$jest")"
+  [ "$jest" = "$nowy" ] && return 0
+  [ "$jest" != "$bylo" ] || blad "nie da się zająć zadania $id: $(skrot "$wynik")"
+  return 1
+}
+
 main() {
   czytaj_argumenty "$@"
+  [ "$ZAJMIJ" = 1 ] || [ ${#POMIN[@]} -eq 0 ] || blad "--pomin działa tylko z --zajmij."
   pobierz_main
   sprawdz_stop
   sesja_naprawy || pokaz_zadanie

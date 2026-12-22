@@ -56,6 +56,25 @@ Skrypt pobiera świeży `origin/main` i:
 3. Brak planu albo pusta lista: „Brak zadań w planie: poproś planistę”, kod 0.
    Plan niepoprawny: kod 2 z powodem; poprawia go planista.
 
+### Dwóch budowniczych naraz
+
+Budowniczy zaczyna od `bash scripts/start-sesji.sh --zajmij` (robi to
+`/nastepne-zadanie`). Skrypt zajmuje zadanie na GitHubie: wypycha mały commit na
+`refs/zajete/<id>`. Gdy dwie sesje startują w tej samej chwili, GitHub przyjmuje
+jeden z nich, a druga sesja dostaje następne zadanie. Czerwony PR do naprawy też
+bierze tylko jedna sesja. Bez `--zajmij` (hook startu, ustawiacz, planista) skrypt
+tylko pokazuje stan i niczego nie zajmuje.
+
+- **Ta sama sesja** po kompakcie i po ponownym starcie dostaje swoje zadanie,
+  dopóki nie ma ono PR z zielonymi kontrolami. Rozpoznaje ją znacznik w katalogu
+  gita jej worktree, więc jeden budowniczy to jeden worktree, od początku do końca.
+- **Zajęcie wygasa** po 90 minutach bez znaku życia (zajęcie, ponowny start albo
+  wypchnięty commit na gałęzi zadania). Dopiero wtedy zadanie i jego gałąź wracają
+  do wzięcia. Czas: `WAZNOSC_ZAJECIA_S` w `scripts/ci/zadania.mjs`.
+- **Odłożenie zadania:** `bash scripts/start-sesji.sh --zajmij --pomin Z-014`.
+- **Ręczne zwolnienie**, gdy budowniczy na pewno padł i nie ma co czekać:
+  `git push origin :refs/zajete/Z-014`. Podgląd: `git ls-remote origin 'refs/zajete/*'`.
+
 Sesja naprawy (`--naprawa` albo gałąź `naprawa/*`) planu nie dostaje: naprawia
 to, co zatrzymało nocny pełny zestaw.
 
