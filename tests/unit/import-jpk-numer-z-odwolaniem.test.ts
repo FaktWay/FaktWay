@@ -35,7 +35,7 @@ const ctx: JobContext = {
 };
 const zapisana = (id: string, tenant_id: string, internal_number: string) => ({
   id, tenant_id, direction: 'outgoing', seller_nip: NIP, issue_date: '2026-09-15', internal_number,
-  ksef_number: null, ksef_status: 'draft', ksef_environment: null, xml_storage_path: null, origin: 'file_import',
+  ksef_number: null, ksef_status: 'draft', ksef_environment: null, xml_storage_path: null, origin: 'file_import', notes: null as string | null,
 });
 
 let tables: MemoryTables;
@@ -71,6 +71,13 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
       expect(wynik.invoicesImported).toBe(0);
       expect(wynik.warnings).toContain('Pominięto duplikat (DB): FV/1/2026');
     }
+  });
+
+  it('dawny import bez znacznika pochodzenia (origin app, notatka [import]) też jest duplikatem', async () => {
+    tables.invoices = [{ ...zapisana('a0000005-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'), origin: 'app', notes: '[import] jpk_fa' }];
+    state.plik = jpk('FV&#47;1/2026');
+    await expect(runBulkImportFile({ importJobId: JOB, tenantId: T, filePath: PLIK, source: 'jpk_fa' }, ctx))
+      .resolves.toEqual({ success: true, imported: 0 });
   });
 
   it('numer wpisany ręcznie w FaktWay nie jest dekodowany, więc nie blokuje innej faktury', async () => {

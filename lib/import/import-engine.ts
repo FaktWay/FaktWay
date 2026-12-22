@@ -536,17 +536,17 @@ async function insertInvoices(
   // Z-013: import JPK_FA sprzed dekodowania odwołań zapisywał numer dosłownie
   // („FV&#47;1”). Ta sama faktura z ponownego JPK_FA, CSV albo historii KSeF ma
   // „FV/1”, więc bez tego odczytu weszłaby drugi raz (podwójny przychód i VAT).
-  // Tylko faktury z importu plików: numeru wpisanego ręcznie nie dekodujemy.
+  // Tylko faktury z importu: numeru wpisanego ręcznie nie dekodujemy. Importy między
+  // migracją 00065 a zapisem `origin` w silniku mają 'app' i ślad tylko w `notes`.
   if (numbers.length > 0) {
-    let dawne: Array<{ id: string; internal_number: string | null; seller_nip: string | null; issue_date: string; ksef_number: string | null }>;
+    let dawne: Array<{ id: string; internal_number: string | null; seller_nip: string | null; issue_date: string; ksef_number: string | null; origin: string; notes: string | null }>;
     try {
       dawne = await readAllById('Faktury: odczyt duplikatów (numer z odwołaniem)', (afterId, limit) => {
         let query = supabase
           .from('invoices')
-          .select('id, internal_number, seller_nip, issue_date, ksef_number')
+          .select('id, internal_number, seller_nip, issue_date, ksef_number, origin, notes')
           .eq('tenant_id', tenantId)
           .eq('direction', invoiceDirection)
-          .eq('origin', 'file_import')
           .like('internal_number', '%&#%');
         if (afterId) query = query.gt('id', afterId);
         return query.order('id', { ascending: true }).limit(limit);
@@ -556,6 +556,7 @@ async function insertInvoices(
       throw new Error(`Faktury: odczyt duplikatów (numer z odwołaniem): ${error.reason}`);
     }
     for (const row of dawne) {
+      if (row.origin !== 'file_import' && !row.notes?.startsWith('[import]')) continue;
       const numer = dekodujOdwolaniaXml(row.internal_number ?? '').trim();
       if (numer) rememberNumber(numberKey(numer, row.seller_nip, row.issue_date), row.ksef_number?.trim() || null);
     }
