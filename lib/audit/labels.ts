@@ -274,6 +274,7 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
   'admin.note.archived': OPERATOR_BEZ_FIRMY,
   'admin.flo.rollout.changed': OPERATOR_BEZ_FIRMY,
   'ops.flag.disabled': 'Zapis bramki operatora (migracja 00100) bez tenant_id: reguła RLS dziennika klienta go nie pokazuje.',
+  'biuro.updated': 'Zmiana nazwy albo logo biura (migracja 00243) bez tenant_id: dotyczy biura, nie firmy, więc dziennik klienta jej nie pokazuje.',
 };
 
 /**
@@ -292,6 +293,7 @@ export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
   product: 'Produkt lub usługa',
   invoice_number_series: 'Seria numeracji',
   tenant: 'Firma',
+  biuro: 'Biuro rachunkowe',
   tenants: 'Firma',
   tenant_feature_flags: 'Ustawienia funkcji firmy',
   tax_profile: 'Profil podatkowy',

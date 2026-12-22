@@ -26,8 +26,10 @@ CREATE TABLE IF NOT EXISTS public.biura (
   logo_storage_key TEXT,
   demo BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- btrim zdejmuje tylko zwykłą spację, stąd wymóg litery albo cyfry (nazwa z twardych spacji byłaby pusta).
   CONSTRAINT biura_nazwa_check CHECK (
-    nazwa = btrim(nazwa) AND char_length(nazwa) BETWEEN 2 AND 120 AND nazwa !~ '[[:cntrl:]]'
+    nazwa = btrim(nazwa) AND char_length(nazwa) BETWEEN 2 AND 120
+    AND nazwa !~ '[[:cntrl:]]' AND nazwa ~ '[[:alnum:]]'
   ),
   -- Klucz decyduje, czyj plik zobaczy klient, więc tylko katalog tego biura (wzór: 00203).
   CONSTRAINT biura_logo_storage_key_check CHECK (

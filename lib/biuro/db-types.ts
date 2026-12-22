@@ -8,7 +8,8 @@
  * Wszystkie trzy tabele czyta tylko pracownik biura (RLS). Członek firmy
  * klienta woła `biuro_mojej_firmy()`. Zapisuje tylko funkcja z kontrolą roli
  * `biuro_zmien_dane(p_biuro, p_nazwa, p_logo_storage_key)`: bez wyniku, odmowa
- * to błąd 42501 (`insufficient_role`), zła nazwa albo klucz logo to 23514.
+ * to błąd 42501 (`insufficient_role`), zła nazwa albo klucz logo to 23514, a
+ * nazwa null to 23502.
  */
 
 export interface BiuroRow {

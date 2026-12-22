@@ -237,25 +237,36 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
 
   it('biuro_zmien_dane: właściciel zmienia nazwę i logo, a zmiana trafia do dziennika', async () => {
     const c = await zaloguj('wlasciciel-a');
-    const od = new Date(Date.now() - 60_000).toISOString();
+    // Dziennik jest tylko do dopisywania, więc liczy się przyrost, a nie sam wpis (mógł zostać z innego przebiegu).
+    const wpisy = async () => {
+      const { data, error } = await admin
+        .from('audit_logs')
+        .select('user_id, tenant_id, metadata')
+        .eq('entity_id', BIURO_A)
+        .eq('action', 'biuro.updated')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return data;
+    };
+    const przed = (await wpisy()).length;
     const zmien = (nazwa: string, logo: string | null) =>
       c.rpc('biuro_zmien_dane', { p_biuro: BIURO_A, p_nazwa: nazwa, p_logo_storage_key: logo });
     try {
       expect((await zmien('  Biuro po zmianie ', null)).error).toBeNull();
       expect(await biuroA()).toEqual({ nazwa: 'Biuro po zmianie', logo_storage_key: null });
-      const { data } = await admin
-        .from('audit_logs')
-        .select('user_id, tenant_id, metadata')
-        .eq('entity_id', BIURO_A)
-        .gte('created_at', od);
-      expect(data).toContainEqual({
+      // Ponowienie z tymi samymi danymi przechodzi i nie dopisuje drugiego wpisu.
+      expect((await zmien('Biuro po zmianie', null)).error).toBeNull();
+      const po = await wpisy();
+      expect(po).toHaveLength(przed + 1);
+      expect(po[0]).toEqual({
         user_id: id['wlasciciel-a'],
         tenant_id: null,
         metadata: { nazwa_zmieniona: true, logo_zmienione: true },
       });
 
-      expect((await zmien(' ', null)).error?.code).toBe('23514');
-      expect((await zmien('Zła\nnazwa', null)).error?.code).toBe('23514');
+      for (const nazwa of [' ', 'Zła\nnazwa', String.fromCharCode(160, 160), 'x'.repeat(121)]) {
+        expect((await zmien(nazwa, null)).error?.code, JSON.stringify(nazwa)).toBe('23514');
+      }
       // Logo tylko z katalogu tego biura: klucz decyduje, czyj plik zobaczy klient.
       for (const logo of [`biura/${BIURO_B}/logo/${PLIK}`, `tenants/${FIRMA_A1}/logo/${PLIK}`, `biura/${BIURO_A}/logo/../${PLIK}`]) {
         expect((await zmien('Biuro po zmianie', logo)).error?.code, logo).toBe('23514');
