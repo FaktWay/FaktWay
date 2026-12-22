@@ -43,6 +43,14 @@ describe('CI: pełny zestaw E2E w nocy', () => {
     expect(workflow).toContain('- playwright.config.ts');
   });
 
+  it('VIES, biała lista i NBP z zaślepek: tylko pełny zestaw, przed buildem, więc także aplikacja i worker', () => {
+    const start = script.indexOf('export E2E_BUILD_PRODUKCYJNY=1');
+    const pelny = script.slice(start, script.indexOf('\nfi\n', start));
+    expect(pelny).toMatch(/^ {2}export USLUGI_ZEWNETRZNE=zaslepki$/m);
+    expect(script.match(/export USLUGI_ZEWNETRZNE/g)).toHaveLength(1);
+    expect(start).toBeLessThan(script.indexOf('\npnpm build'));
+  });
+
   it('bez sekretów i bez produkcji, tylko odczyt repozytorium', () => {
     expect(jobPelny.length).toBeGreaterThan(100);
     expect(jobPelny).not.toMatch(/secrets\.|faktway\.pl|faktflow\.pl|environment:/);
