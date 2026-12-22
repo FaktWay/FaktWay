@@ -108,7 +108,7 @@
       "tytul": "Odbiór silnika FLO dla kart expense.review, expense.rule i expense.missing",
       "status": "do-zrobienia",
       "zalezy_od": ["Z-002", "Z-043"],
-      "opis": "Odbiór starego kodu przed budową. Karty pytań do klienta wracają na ekran w Z-007, a od 19 października 2026 (commit b12f09d2) żaden ekran ich nie pokazuje. Tylko dla trzech rodzajów z types/flo.ts: expense.review (lib/flo/functions/expense-review.ts), expense.rule (expense-rules.ts, przycisk „Tak, zawsze tak księguj”) i expense.missing (expense-missing-producer.ts). Napisz testy charakteryzujące na prawdziwej ścieżce: producent tworzy kartę przez lib/flo/proposals.ts (createProposal), listOpen ją zwraca, decyzja zapisuje się w flo_decisions i zamyka kartę, druga decyzja na tej samej karcie jest odrzucona, karta jednej firmy jest niewidoczna dla drugiej (test RLS na flo_proposals i flo_decisions). Sprawdź, jak bramkują je killFloAgent, BLOCKED w lib/flo/flags.ts, flo_kind_flags i lib/flo/rollout.ts, i opisz to w postępie. Błąd znaleziony przy odbiorze: test czerwony i poprawka w tym zadaniu tylko wtedy, gdy mieści się w około 300 liniach; inaczej opis w postępie dla planisty. Bez zmian w ekranach. Potrzebna karta reguły: nie w tym zadaniu (skutki odpowiedzi w księgach nie wchodzą do etapu 1).",
+      "opis": "Odbiór starego kodu przed budową. Pytania do klienta wracają w aplikacji mobilnej (API w Z-007 i Z-052, ekran w Z-030), a od 19 października 2026 (commit b12f09d2) żaden ekran ich nie pokazuje. Tylko dla trzech rodzajów z types/flo.ts: expense.review (lib/flo/functions/expense-review.ts), expense.rule (expense-rules.ts, przycisk „Tak, zawsze tak księguj”) i expense.missing (expense-missing-producer.ts). Napisz testy charakteryzujące na prawdziwej ścieżce: producent tworzy kartę przez lib/flo/proposals.ts (createProposal), listOpen ją zwraca, decyzja zapisuje się w flo_decisions i zamyka kartę, druga decyzja na tej samej karcie jest odrzucona, karta jednej firmy jest niewidoczna dla drugiej (test RLS na flo_proposals i flo_decisions). Sprawdź, jak bramkują je killFloAgent, BLOCKED w lib/flo/flags.ts, flo_kind_flags i lib/flo/rollout.ts, i opisz to w postępie. Błąd znaleziony przy odbiorze: test czerwony i poprawka w tym zadaniu tylko wtedy, gdy mieści się w około 300 liniach; inaczej opis w postępie dla planisty. Bez zmian w ekranach. Potrzebna karta reguły: nie w tym zadaniu (skutki odpowiedzi w księgach nie wchodzą do etapu 1).",
       "kryteria": [
         "Dla każdego z trzech rodzajów test: utworzenie, odczyt na liście otwartych, decyzja, zamknięcie, odrzucenie drugiej decyzji.",
         "Test RLS: karta i decyzja firmy A są niewidoczne dla członka firmy B.",
@@ -195,13 +195,13 @@
       "tytul": "Pytania z wyborem odpowiedzi: przelew bez dokumentu i pojazd",
       "status": "do-zrobienia",
       "zalezy_od": ["Z-006"],
-      "opis": "Dwa nowe rodzaje kart dopisane na końcu FLO_PROPOSAL_KINDS: payment.unknown („Przelew 2 300,00 zł. Co to było?”) i expense.vehicle („Do którego auta?” przy koszcie paliwa). Wspólny mechanizm: ładunek ma odpowiedzi [{id, label}] (2-6 sztuk), a FloProposalView dostaje opcjonalne pole odpowiedzi; karta wariantu choice rysuje je jako przyciski, a kliknięcie idzie przez approveProposal(id, wersja, { value: id }). Zawsze jest odpowiedź nie_wiem „Nie wiem, zapytaj biuro”. Domyślne odpowiedzi payment.unknown: „Podwykonawca, mam rachunek”, „Prywatne”, „Inne”; expense.vehicle: lista nazw pojazdów podana przy tworzeniu (tabeli pojazdów nie ma i to zadanie jej nie dodaje). Funkcja zapytajKlienta(tenantId, pytania[]) tworzy karty przez createProposal; klucz tematu to rodzaj i identyfikator operacji albo kosztu, więc drugie wywołanie nie dubluje karty. Handler przyjmuje tylko wartość z listy odpowiedzi i zapisuje ją jako informację w szczegółach decyzji: nie tworzy kosztu, nie zmienia is_reviewed ani kategorii i nie dodaje reguły. Karty bez pola odpowiedzi rysują się jak dziś. Potrzebna karta reguły: tak, w repo księgowej AI (skutek odpowiedzi w księgach, karty 110 i 111); do jej zatwierdzenia odpowiedź jest tylko informacją. Pliki: types/flo.ts, lib/flo/{kind-variant,copy,shadow,rollout,proposals}.ts, nowy lib/flo/functions/pytanie-klienta.ts i jego import w lib/flo/functions, components/flo/kind-labels.ts, components/flo/variants/choice-card.tsx, testy flo-*.",
+      "opis": "Dwa nowe rodzaje kart dopisane na końcu FLO_PROPOSAL_KINDS: payment.unknown („Przelew 2 300,00 zł. Co to było?”) i expense.vehicle („Do którego auta?” przy koszcie paliwa). Wspólny mechanizm: ładunek ma odpowiedzi [{id, label}] (2-6 sztuk), a FloProposalView dostaje opcjonalne pole odpowiedzi; wybór idzie przez approveFloProposal z { value: id }. Pytania rysuje tylko aplikacja mobilna (API w Z-007 i Z-052, ekran w Z-030), więc kart w components/flo/variants nie zmieniaj. Zawsze jest odpowiedź nie_wiem „Nie wiem, zapytaj biuro”. Domyślne odpowiedzi payment.unknown: „Podwykonawca, mam rachunek”, „Prywatne”, „Inne”; expense.vehicle: lista nazw pojazdów podana przy tworzeniu (tabeli pojazdów nie ma i to zadanie jej nie dodaje). Funkcja zapytajKlienta(tenantId, pytania[]) tworzy karty przez createProposal; klucz tematu to rodzaj i identyfikator operacji albo kosztu, więc drugie wywołanie nie dubluje karty. Handler przyjmuje tylko wartość z listy odpowiedzi i zapisuje ją jako informację w szczegółach decyzji: nie tworzy kosztu, nie zmienia is_reviewed ani kategorii i nie dodaje reguły. Potrzebna karta reguły: tak, w repo księgowej AI (skutek odpowiedzi w księgach, karty 110 i 111); do jej zatwierdzenia odpowiedź jest tylko informacją. Pliki: types/flo.ts, lib/flo/{kind-variant,copy,shadow,rollout,proposals}.ts, nowy lib/flo/functions/pytanie-klienta.ts i jego import w lib/flo/functions, components/flo/kind-labels.ts, testy flo-*.",
       "kryteria": [
         "Test (najpierw czerwony): oba rodzaje przechodzą drogę utworzenie, lista otwartych, odpowiedź, zamknięcie; druga odpowiedź jest odrzucona.",
         "Test: wartość spoza listy odpowiedzi i brak wartości są odrzucone, karta zostaje otwarta i nic się nie zapisuje.",
         "Test: odpowiedź nie zmienia wierszy expenses i categorization_rules ani wyniku tenMiesiac() dla tej firmy.",
         "Test: zapytajKlienta wywołane dwa razy z tą samą operacją zostawia jedną kartę.",
-        "Test komponentu: karta pokazuje kwotę, odbiorcę, datę i przyciski odpowiedzi; dotychczasowe karty choice wyglądają bez zmian.",
+        "Test: widok karty z listOpen zawiera kwotę, odbiorcę, datę i listę odpowiedzi; widok pozostałych rodzajów jest bez zmian.",
         "Sprawdzenie: pnpm vitest run na testach flo-* i ui-flo-*, pnpm typecheck i pnpm build zielone."
       ]
     },
@@ -279,6 +279,20 @@
       ]
     },
     {
+      "id": "Z-004",
+      "tytul": "Nazwa i logo biura klienta: odczyt na serwerze",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-003"],
+      "opis": "Jedno miejsce, z którego panel, powiadomienia i API aplikacji biorą nazwę i logo biura danej firmy. czytajBiuroKlienta(db, tenantId) zwraca { biuroId, nazwa, logoKlucz } albo null, gdy firma nie jest w biuro_klienci albo flaga biuroEnabled jest wyłączona (brak wiersza flagi i błąd odczytu flagi też znaczą: wyłączone). Błąd odczytu bazy jest błędem, a nie „firma bez biura”. Działa z klientem z RLS (członek firmy) i z klientem administracyjnym zadań w tle, zawsze z jawnym filtrem po tenant_id. Drugi plik to klucz i odczyt logo biura z magazynu plików, tym samym wzorem i z tymi samymi kontrolami klucza co lib/storage/logo.ts; zapisu logo tu nie ma (Z-040). Bez ekranów: strona dla klienta w przeglądarce się nie zmienia, nagłówek w aplikacji robi Z-047. Potrzebna karta reguły: nie. Pliki: nowe lib/biuro/biuro-klienta.ts i lib/storage/logo-biura.ts, testy.",
+      "kryteria": [
+        "Test (najpierw czerwony): firma w biurze i włączona flaga dają nazwę i klucz logo; firma bez biura i wyłączona flaga dają null.",
+        "Test: błąd odczytu bazy jest zgłoszony, a nie zamieniony na null.",
+        "Test RLS: członek firmy czyta nazwę i logo tylko biura swojej firmy; członek innej firmy nie dostaje nic.",
+        "Test: klucz logo spoza katalogu tego biura jest odrzucony; brak logo daje null bez zapytania do magazynu.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
       "id": "Z-024",
       "tytul": "Porównanie faktur z KSeF z plikiem JPK_V7M",
       "status": "do-zrobienia",
@@ -335,6 +349,21 @@
         "Test: błąd odczytu jednej części daje stan „brak” z komunikatem w tym wierszu, a nie „ok”.",
         "Test: firma, w której użytkownik nie ma membership, nie zwraca żadnych danych.",
         "Sprawdzenie: pnpm vitest run na nowych testach i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-033",
+      "tytul": "Powiadomienia od biura: rodzaje, treść i zapis",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-004", "Z-020"],
+      "opis": "Część serwerowa powiadomień dla klienta biura. Dwa nowe rodzaje w app_notifications: biuro_pytania („Biuro <nazwa>: 2 krótkie pytania”) i biuro_kwoty („Biuro <nazwa>: kwoty do zapłaty za listopad”). Treść mówi, że odpowiedź albo kwoty są w aplikacji FaktWay na telefonie; bez kwot i bez nazw kontrahentów. Link jest pusty (kolumna link przyjmuje NULL), bo ekranów klienta w przeglądarce nie ma. Nazwę biura daje czytajBiuroKlienta z Z-004. Migracja rozszerza CHECK app_notifications_kind_check (wzór: ostatnia definicja w 00214). zapytajKlienta po utworzeniu kart zapisuje jedno powiadomienie o wszystkich otwartych pytaniach, najwyżej jedno na firmę dziennie (klucz z datą według Europe/Warsaw). Funkcja powiadomOKwotach(tenantId, miesiac, wersja) zapisuje jedno na wersję; woła ją dopiero Z-035. Błąd zapisu powiadomienia nie cofa utworzonych pytań. Bez push (Z-049), bez harmonogramu i bez przypomnień: do czasu Z-049 klient widzi pytania po otwarciu aplikacji. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja (CHECK kind), lib/app-notifications/{types,texts}.ts, nowy lib/biuro/powiadomienia.ts, lib/flo/functions/pytanie-klienta.ts i test RLS.",
+      "kryteria": [
+        "Test (najpierw czerwony): dwa pytania utworzone razem dają jedno powiadomienie z liczbą 2 i nazwą biura; ponowienie tego samego dnia nie dodaje drugiego.",
+        "Test: odmiana dla 1, 2, 5 i 22 pytań; firma bez biura nie dostaje tych rodzajów.",
+        "Test: treść obu rodzajów nie zawiera kwoty ani nazwy kontrahenta, a link jest pusty.",
+        "Test RLS: powiadomienie widzi tylko członek tej firmy, a CHECK przyjmuje oba nowe rodzaje i wszystkie dotychczasowe.",
+        "Test: błąd zapisu powiadomienia zostawia karty pytań; moduł nie woła lib/push/sender.",
+        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
       ]
     },
     {
@@ -395,21 +424,6 @@
       ]
     },
     {
-      "id": "Z-033",
-      "tytul": "Powiadomienia klienta: pytania i kwoty od biura",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-004", "Z-020"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Dwa nowe rodzaje powiadomień w aplikacji i push: biuro_pytania („Biuro <nazwa>: 2 krótkie pytania”, treść pierwszego pytania, link /pytania) i biuro_kwoty („Biuro <nazwa>: kwoty do zapłaty za listopad”, link /do-zaplaty, bez kwot w treści push). Nadawcę bierze mechanizm z Z-004. Migracja rozszerza CHECK app_notifications_kind_check (wzór: ostatnia definicja w 00214). zapytajKlienta po utworzeniu kart wysyła jedno powiadomienie o wszystkich otwartych pytaniach, najwyżej jedno na firmę dziennie (klucz z datą według Europe/Warsaw). Funkcja powiadomOKwotach(tenantId, miesiac, wersja) wysyła jedno na wersję; woła ją dopiero Z-035. Błąd wysyłki push nie cofa utworzonych pytań. Bez harmonogramu i bez przypomnień. Migracja: następny wolny numer; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md), typ wyniku zapisz w module, wzór lib/flo/db-types.ts. Potrzebna karta reguły: nie. Pliki: nowa migracja (CHECK kind), lib/app-notifications/{types,texts}.ts, nowy lib/biuro/powiadomienia.ts, lib/flo/functions/pytanie-klienta.ts i test RLS.",
-      "kryteria": [
-        "Test (najpierw czerwony): dwa pytania utworzone razem dają jedno powiadomienie z liczbą 2 i nazwą biura; ponowienie tego samego dnia nie dodaje drugiego.",
-        "Test: odmiana dla 1, 2, 5 i 22 pytań; firma bez biura nie dostaje tych rodzajów.",
-        "Test: treść push o kwotach nie zawiera żadnej kwoty.",
-        "Test RLS: powiadomienie widzi tylko członek tej firmy, a CHECK przyjmuje oba nowe rodzaje i wszystkie dotychczasowe.",
-        "Test: błąd push zostawia karty pytań i wpis w dzwonku.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
-      ]
-    },
-    {
       "id": "Z-035",
       "tytul": "Zatwierdzenie miesiąca i „Wyślij klientom”",
       "status": "do-zrobienia",
@@ -429,10 +443,10 @@
       "tytul": "Ekran „Dane demo”: nazwa i logo biura",
       "status": "do-zrobienia",
       "zalezy_od": ["Z-004", "Z-005", "Z-019"],
-      "opis": "Osoba prowadząca demo wpisuje nazwę i wgrywa logo biura w przeglądarce, bez terminala. Strona /biuro/dane-demo działa tylko dla biura z demo = true, dla roli wlasciciel i gdy środowisko nie jest produkcją (istniejące sprawdzenie środowiska, nie nowa zmienna); w każdym innym przypadku notFound, a akcja odmawia sama, nie tylko ekran. Nazwa 2-60 znaków, bez znaków sterujących. Logo PNG albo JPG z tymi samymi kontrolami co logo firmy (lib/storage/logo.ts); klucz pliku w katalogu biura. Gdy magazyn plików nie jest skonfigurowany, zapis nazwy działa, a przy logo jest komunikat. Po zapisie nazwa i logo są od razu widoczne w aplikacji klienta (Z-004). Zapis przez funkcje z kontrolą roli z Z-003. Bez resetu danych (Z-041). Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/biuro/dane-demo/*, app/actions/biuro-demo.ts, nowa funkcja zapisu logo biura obok lib/storage/logo.ts.",
+      "opis": "Osoba prowadząca demo wpisuje nazwę i wgrywa logo biura w przeglądarce, bez terminala. Strona /biuro/dane-demo działa tylko dla biura z demo = true, dla roli wlasciciel i gdy środowisko nie jest produkcją (istniejące sprawdzenie środowiska, nie nowa zmienna); w każdym innym przypadku notFound, a akcja odmawia sama, nie tylko ekran. Nazwa 2-60 znaków, bez znaków sterujących. Logo PNG albo JPG z tymi samymi kontrolami co logo firmy (lib/storage/logo.ts); klucz pliku w katalogu biura. Gdy magazyn plików nie jest skonfigurowany, zapis nazwy działa, a przy logo jest komunikat. Po zapisie nową nazwę i logo zwraca czytajBiuroKlienta (Z-004), z którego korzystają powiadomienia i aplikacja klienta. Zapis przez funkcje z kontrolą roli z Z-003. Bez resetu danych (Z-041). Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/biuro/dane-demo/*, app/actions/biuro-demo.ts, zapis w lib/storage/logo-biura.ts (odczyt jest z Z-004).",
       "kryteria": [
         "Test: biuro z demo = false, rola pracownik i środowisko produkcyjne: notFound i odmowa samej akcji.",
-        "Test: zmiana nazwy jest widoczna w odczycie, z którego korzysta nagłówek klienta.",
+        "Test: zmiana nazwy jest widoczna w odczycie, czytajBiuroKlienta.",
         "Test: plik, który nie jest obrazem, za duży plik i brak magazynu mają osobne komunikaty, a nazwa mimo to się zapisuje.",
         "Test: nazwa pusta, za długa i ze znacznikiem HTML; ta ostatnia wyświetla się jako zwykły tekst.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
@@ -482,20 +496,6 @@
       ]
     },
     {
-      "id": "Z-042",
-      "tytul": "Scenariusz demo jako test w przeglądarce i instrukcja",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-027", "Z-036", "Z-037", "Z-039", "Z-041"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Jeden scenariusz Playwright przez całą ścieżkę na danych ze skryptu demo, w dwóch sesjach: klient w widoku telefonu i pracownik biura na komputerze. Kroki: klient odpowiada na dwa pytania; w panelu biura obie odpowiedzi są widoczne; „Dziś” pokazuje podsumowanie zgodne z danymi po odpowiedzi; „Miesiąc klienta” drugiej działalności: sprawdzenie wyjątków i zatwierdzenie; kontrola JPK spółki z plikiem z --plik-jpk daje „86 z 87 zgodne”; „Wyślij klientom”; klient widzi kwoty i terminy i oznacza „zapłacone”; statystyki z napisem „Liczby przykładowe”; reset i ponownie dwa pytania. Flagi biuroEnabled i pytaniaKlientaEnabled włącza pomocnik testu, a po teście przywraca. Sekcje parametrów bez podpisu nie dają kwot: jeśli w chwili pracy podpisu na main jeszcze nie ma, scenariusz sprawdza komunikat o braku i zablokowane zatwierdzenie, a w postępie napisz, który krok czeka. Podpisu nie wolno udawać. Bez znacznika @dymny: scenariusz wchodzi do nocnego pełnego zestawu sam, bo ten bierze cały projekt chromium; workflow i scripts/ci/e2e-dymny.sh bez zmian. Czekaj na stan strony, nie na czas. Po pełnym wczytaniu strony kliknięcie przed podpięciem Reacta przepada, więc przed pierwszym kliknięciem czekaj na podpięcie (e2e/helpers/hydratacja.ts z #1178; gdy go jeszcze nie ma na main, warunek w scenariuszu). Instrukcja w docs/runbooks/biuro-demo.md: przygotowanie, kolejność ekranów, reset i co zrobić, gdy krok się nie uda; tylko opis techniczny. Potrzebna karta reguły: nie. Pliki: nowy e2e/tests/10-biuro-demo.spec.ts, nowy e2e/helpers/biuro-demo.ts, docs/runbooks/biuro-demo.md.",
-      "kryteria": [
-        "Scenariusz przechodzi 3 razy z rzędu bez ponowień (--retries=0 --repeat-each=3), a wynik jest w postępie.",
-        "Żaden krok nie używa stałego oczekiwania (waitForTimeout), a błąd w konsoli przeglądarki kończy test niepowodzeniem.",
-        "Scenariusz po sobie sprząta: reset przywraca dane, a flagi wracają do poprzednich wartości także po nieudanym teście.",
-        "Instrukcja prowadzi przez wszystkie kroki scenariusza w tej samej kolejności; każde polecenie z niej zostało uruchomione.",
-        "Sprawdzenie: nowy scenariusz Playwright i pnpm typecheck zielone."
-      ]
-    },
-    {
       "id": "Z-014",
       "tytul": "Logowanie do KSeF: sprawdzanie statusu pod nowym adresem GET /auth/rev2/{ref}",
       "status": "do-zrobienia",
@@ -524,61 +524,163 @@
       ]
     },
     {
-      "id": "Z-004",
-      "tytul": "Nazwa i logo biura w aplikacji klienta",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-003"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Gdy flaga biuroEnabled jest włączona, a firma klienta jest w biuro_klienci, aplikacja klienta w przeglądarce telefonu (app/(dashboard)) pokazuje w nagłówku nazwę i logo biura obok nazwy firmy, a powiadomienia w aplikacji i push mają nadawcę „Biuro <nazwa>”. Gdy flaga jest wyłączona albo firma nie ma biura, wszystko wygląda jak dziś. Logo czytaj z pamięci plików tym samym sposobem co tenants.logo_storage_key (00203_tenant_logo.sql); brak logo to sama nazwa, bez pustego obrazka. Potrzebna karta reguły: nie.",
+      "id": "Z-044",
+      "tytul": "API aplikacji: Pulpit na prawdziwych danych",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Pulpit aplikacji pokazuje prawdziwemu kontu przykładowy „Zysk w listopadzie” (U34 w docs/mobile/OBCHOD-2026-11-20.md). To zadanie daje mu dane, ekran zmienia Z-045. Nowa trasa GET /api/mobile/v1/pulpit: bieżący miesiąc według Europe/Warsaw, przychód netto, koszty i wynik, wynik narastająco na koniec każdego dnia od 1. do dziś, średni wynik pełnych miesięcy z okna analyticsDataRange (bez bieżącego; null, gdy takich nie ma) i liczba faktur w KSeF. Kwoty w groszach, liczby całkowite. Te same funkcje co analizy i strona: kontekstDanych (tryb danych), getSalesInvoices, getCostsWithKsefPurchases, salesOfMonth, costOfMonth, pulpitMonthlyFigures; wzór lib/api/mobile/analizy.ts. Przychód, koszty i wynik mają być równe polu wynik z GET /analizy za ten sam miesiąc, bez nowego sposobu liczenia. Każda część osobno jako CzescTelefonu: strażnik, który rzuci, zabiera jedną część z polskim zdaniem, nie całą odpowiedź. Przed potwierdzeniem KSeF tryb jest „przyklad”, jak w GET /analizy. Trasa przez authenticateMobileRequest z org: 'required', klient bazy z tokenem telefonu (RLS), logika w lib/api/mobile, kontrakt bez importów w osobnym pliku, reeksport w mobile/src/lib/api. Terminów i podatków trasa nie zwraca, bo ma je GET /ksiegowosc. Potrzebna karta reguły: nie. Pliki: nowe app/api/mobile/v1/pulpit/route.ts, lib/api/mobile/pulpit.ts, lib/api/mobile/kontrakt-pulpit.ts, mobile/src/lib/api/kontrakt-pulpit.ts i tests/unit/mobile-api-pulpit.test.ts.",
       "kryteria": [
-        "Test komponentu: z biurem i włączoną flagą nagłówek pokazuje nazwę i logo biura; bez biura albo z wyłączoną flagą nagłówek jest taki jak dziś.",
-        "Test: tytuł powiadomienia dla firmy z biurem zaczyna się od „Biuro <nazwa>”; dla firmy bez biura jest bez zmian.",
-        "Test: brak logo nie renderuje elementu obrazka.",
-        "Zestaw dymny E2E zielony bez zmian w nim.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+        "Test (najpierw czerwony): dla tych samych danych przychód, koszty i wynik są równe polu wynik z GET /analizy, a ostatni punkt narastająco jest równy wynikowi miesiąca.",
+        "Test: brak tokenu daje 401, a firma, do której konto nie należy, odmowę jak w pozostałych trasach, bez danych.",
+        "Test: miesiąc bez faktur i kosztów daje zera, pierwszy miesiąc firmy daje średnią null, korekta zmniejsza przychód.",
+        "Test: 1. dzień miesiąca o 0:30 czasu polskiego daje nowy miesiąc z jednym punktem.",
+        "Test: błąd odczytu kosztów zabiera wynik z polskim zdaniem, a liczba faktur zostaje.",
+        "Sprawdzenie: pnpm vitest run na testach mobile-api-*, pnpm typecheck i pnpm build zielone."
       ]
     },
     {
       "id": "Z-007",
-      "tytul": "Pytania do klienta w aplikacji: lista kart i odpowiedź",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-006"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Pierwszy plaster pytań w telefonie. Za nową flagą globalną pytaniaKlientaEnabled (domyślnie wyłączona) aplikacja klienta w przeglądarce telefonu pokazuje na pulpicie (app/(dashboard)/dashboard/page.tsx) kafelek „N pytań od biura” i ekran /pytania z otwartymi kartami expense.review, expense.rule i expense.missing. Klient odpowiada jednym dotknięciem; odpowiedź idzie przez istniejące akcje w app/actions/flo.ts i zamyka kartę. Użyj istniejących komponentów z components/flo/ (proposal-card.tsx, variants/), jeśli działają po odbiorze z Z-006; martwych modułów nie ożywiaj w całości, weź tylko to, czego wymaga ten ekran. Bez pytań o przelew (następny tydzień). Odpowiedź w tym zadaniu nie zmienia kwot w księgach ani w module ksiegowosc. Potrzebna karta reguły: tak, w repo księgowej AI (paliwo „do którego auta”, granice „Zawsze tak?”); do jej zatwierdzenia odpowiedź jest tylko zapisaną informacją.",
+      "tytul": "API aplikacji: lista pytań od biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-006", "Z-020"],
+      "opis": "Odczyt dla ekranu pytań w aplikacji; odpowiedź robi Z-052, ekran Z-030. Nowa flaga globalna pytaniaKlientaEnabled, domyślnie wyłączona. GET /api/mobile/v1/biuro/pytania zwraca, czy funkcja jest włączona, czy ta osoba może odpowiadać (właściciel albo administrator), i otwarte, nieprzeterminowane pytania pięciu rodzajów: expense.review, expense.rule, expense.missing, payment.unknown, expense.vehicle, od najstarszego. Lista rodzajów jest jedną stałą, równą liście z migracji Z-017. Pytanie ma id, wersję, rodzaj, jedno zdanie, kwotę w groszach, sprzedawcę albo odbiorcę, datę, id kosztu, gdy dotyczy kosztu, i odpowiedzi [{id, etykieta}]. Zdania układa to API jako zwykłe pytania od biura; tekstów FLO w pierwszej osobie nie przekazuje (D13). Odpowiedzi: expense.review „Zgadza się”, expense.rule „Zawsze tak” i „Pytaj za każdym razem”, expense.missing „Nie mam tego dokumentu”, dwa nowe rodzaje według ładunku z Z-020. Przy koszcie z KSeF expense.review nie ma „Zgadza się”, bo wykonawca karty odmawia (lib/flo/functions/expense-review.ts): taki koszt opisuje się w formularzu, więc pytanie ma tylko id kosztu. Trasa przez authenticateMobileRequest z org: 'required', klient bazy z tokenem telefonu (RLS), logika w lib/api/mobile, kontrakt bez importów w osobnym pliku, reeksport w mobile/src/lib/api. Potrzebna karta reguły: nie. Pliki: nowe app/api/mobile/v1/biuro/pytania/route.ts, lib/api/mobile/pytania.ts, lib/api/mobile/kontrakt-pytania.ts, mobile/src/lib/api/kontrakt-pytania.ts, tests/unit/mobile-api-pytania.test.ts, lib/feature-flags/{types,global-flags}.ts i migracja z wierszem flagi (wzór 00216, następny wolny numer).",
       "kryteria": [
-        "Test komponentu: kafelek pokazuje liczbę otwartych kart trzech rodzajów i znika, gdy nie ma żadnej.",
-        "Test: odpowiedź z ekranu /pytania zapisuje decyzję i zamyka kartę (ta sama ścieżka co w testach Z-006).",
-        "Test: z wyłączoną flagą kafelka nie ma, a ekran /pytania zwraca notFound.",
-        "Test: odpowiedź nie zmienia wyniku tenMiesiac() dla tej firmy.",
-        "Scenariusz E2E (nie w zestawie dymnym): karta zasiana przez e2e/helpers/flo-seed.ts, odpowiedź w widoku telefonu, karta znika.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck, pnpm build i nowy scenariusz Playwright zielone."
+        "Test (najpierw czerwony): lista zwraca karty pięciu rodzajów z odpowiedziami i pomija karty innych rodzajów, zamknięte i przeterminowane.",
+        "Test: brak tokenu daje 401, a firma, do której konto nie należy, odmowę bez danych; pytań drugiej firmy tego samego konta na liście nie ma.",
+        "Test: stała rodzajów jest równa liście z migracji Z-017 (test czyta plik SQL).",
+        "Test: koszt z KSeF nie ma odpowiedzi „Zgadza się”; rola member widzi pytania z informacją, że nie może odpowiadać; wyłączona flaga i błąd jej odczytu dają pustą listę.",
+        "Sprawdzenie: pnpm vitest run na testach mobile-api-*, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-046",
+      "tytul": "API aplikacji: kwoty od biura i „zapłacone”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-004", "Z-025"],
+      "opis": "Serwer dla ekranu „Do zapłaty” (ekran robi Z-036). (1) GET /api/mobile/v1/biuro/kwoty?miesiac=RRRR-MM (domyślnie ostatni miesiąc z wysłanymi kwotami, a bez nich poprzedni): biuro: { nazwa } z czytajBiuroKlienta (Z-004) albo biuro: null bez dalszych danych; ostatnia wysłana wersja z biuro_kwoty przez lib/biuro/kwoty-zapis.ts, czyli nazwa, kwota w groszach, termin, stan zapłaty i dane do przelewu z daneDoPrzelewu; do tego data zatwierdzenia, bez nazwiska pracownika. Przed wysłaniem stan „czeka” bez żadnej liczby. Podatek dochodowy i VAT to wiersze bez kwoty ze znacznikiem „liczy Twój program”. Kwot nie licz ponownie. (2) POST /api/mobile/v1/biuro/kwoty/{id}/zaplata { zaplacone } woła klient_oznacz_zaplacone; ten sam stan wysłany drugi raz daje 200 bez zmiany daty zapłaty. Trasa przez authenticateMobileRequest z org: 'required', klient bazy z tokenem telefonu (RLS), logika w lib/api/mobile, kontrakt bez importów w osobnym pliku, reeksport w mobile/src/lib/api. Istniejących tras ksiegowosc nie zmieniaj. Potrzebna karta reguły: nie. Pliki: nowe app/api/mobile/v1/biuro/kwoty/route.ts i biuro/kwoty/[id]/zaplata/route.ts, lib/api/mobile/kwoty-biura.ts, lib/api/mobile/kontrakt-kwoty-biura.ts, mobile/src/lib/api/kontrakt-kwoty-biura.ts, tests/unit/mobile-api-kwoty-biura.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): przed wysłaniem odpowiedź nie zawiera żadnej kwoty; po wysłaniu ma dwie kwoty z terminami, a zmiana danych firmy po wysłaniu ich nie zmienia.",
+        "Test: obie trasy bez tokenu dają 401; kwota cudzej firmy to 404 bez zapisu.",
+        "Test: „zapłacone” wysłane dwa razy daje dwa razy 200 i jedną datę zapłaty; cofnięcie działa; rola member dostaje 403.",
+        "Test: firma bez biura i wyłączona flaga dają biuro: null; błąd odczytu biura to błąd trasy, a nie biuro: null.",
+        "Test: podatek dochodowy i VAT nie mają kwoty, a odpowiedź nie zawiera nazwiska ani adresu e-mail pracownika biura.",
+        "Sprawdzenie: pnpm vitest run na testach mobile-api-*, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-052",
+      "tytul": "API aplikacji: odpowiedź na pytanie od biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-007"],
+      "opis": "POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz przyjmuje wersję i id odpowiedzi z listy z Z-007. Zgoda idzie przez istniejące approveFloProposal, a „Nie mam tego dokumentu” i „Pytaj za każdym razem” przez odrzucenie karty w trybie never_subject. Wspólną część dismissProposal wydziel z app/actions/flo.ts do lib/flo; dziś zmienia ona kartę bez sprawdzenia statusu, więc wydzielona funkcja zamyka tylko kartę otwartą, jednym warunkowym UPDATE. Inne rodzaje kart i koszt z KSeF przy „Zgadza się” są odrzucone przed zapisem. Odpowiada właściciel albo administrator. Ta sama odpowiedź wysłana drugi raz daje 200 i nic nie zapisuje, inna odpowiedź na zamknięte pytanie daje 409. Skutki: expense.review oznacza koszt jako opisany, tak jak dziś robi to jego wykonawca; payment.unknown, expense.vehicle i expense.missing są tylko informacją; „Zawsze tak” do czasu zatwierdzonej karty reguły też jest tylko informacją w szczegółach decyzji, bez wiersza w categorization_rules. Sprawdź, czy opisanie kosztu w aplikacji (POST /wydatki/{id}/zatwierdzenie) zamyka jego kartę expense.review; gdy nie, zamknij ją tam, bo inaczej biuro dalej widzi otwarte pytanie. Trasa przez authenticateMobileRequest z org: 'required', klient bazy z tokenem telefonu (RLS), logika w lib/api/mobile, kontrakt bez importów w osobnym pliku, reeksport w mobile/src/lib/api. Potrzebna karta reguły: tak, w repo księgowej AI (granice „Zawsze tak”, paliwo „do którego auta”); zadania nie blokuje. Pliki: nowe app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route.ts i lib/api/mobile/pytania-odpowiedz.ts, lib/api/mobile/kontrakt-pytania.ts, lib/api/mobile/kontrakt.ts (kod odmowy), nowy lib/flo/dismiss-proposal.ts, app/actions/flo.ts, lib/flo/functions/expense-rules.ts, lib/api/mobile/wydatki.ts, testy.",
+      "kryteria": [
+        "Test (najpierw czerwony): ta sama odpowiedź wysłana dwa razy, także równocześnie, zapisuje jedną decyzję i oba razy daje 200; inna odpowiedź po zamknięciu daje 409.",
+        "Test: brak tokenu daje 401; pytanie cudzej firmy wygląda jak brak pytania (404) i zostaje otwarte.",
+        "Test: odpowiedź spoza listy, stara wersja, rola member, wyłączona flaga i karta innego rodzaju dają odmowę i nic nie zapisują.",
+        "Test: payment.unknown, expense.vehicle, expense.missing i „Zawsze tak” nie zmieniają expenses, categorization_rules ani wyniku tenMiesiac().",
+        "Test: opisanie kosztu w aplikacji zamyka jego otwartą kartę expense.review; dotychczasowe testy akcji FLO przechodzą bez zmian.",
+        "Sprawdzenie: pnpm vitest run na testach mobile-api-* i flo-*, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-053",
+      "tytul": "API aplikacji: nazwa i logo biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-004"],
+      "opis": "Serwer dla znaku biura w aplikacji (znak robi Z-047). GET /api/mobile/v1/biuro: { biuro: { nazwa, logo } } z czytajBiuroKlienta (Z-004), gdzie logo to skrót klucza albo null (zmiana logo zmienia skrót, więc aplikacja wie, że ma pobrać obrazek jeszcze raz), albo biuro: null. GET /api/mobile/v1/biuro/logo oddaje obrazek PNG albo JPG odczytany przez lib/storage/logo-biura.ts, z właściwym typem, nosniff i prywatną pamięcią podręczną; klucza ani adresu magazynu nie podaje. Trasa przez authenticateMobileRequest z org: 'required', klient bazy z tokenem telefonu (RLS), logika w lib/api/mobile, kontrakt bez importów w osobnym pliku, reeksport w mobile/src/lib/api. Potrzebna karta reguły: nie. Pliki: nowe app/api/mobile/v1/biuro/route.ts i biuro/logo/route.ts, lib/api/mobile/biuro.ts, lib/api/mobile/kontrakt-biuro.ts, mobile/src/lib/api/kontrakt-biuro.ts, tests/unit/mobile-api-biuro.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): firma w biurze dostaje nazwę i skrót logo, a po zmianie logo inny skrót.",
+        "Test: obie trasy bez tokenu dają 401, a firma, do której konto nie należy, odmowę bez nazwy i bez obrazka.",
+        "Test: firma bez biura i wyłączona flaga dają biuro: null, a logo 404; biuro bez logo daje nazwę, logo null i 404 dla obrazka.",
+        "Test: awaria magazynu plików daje błąd obrazka, a nazwa dalej się wczytuje; odpowiedź nie zawiera klucza pliku.",
+        "Sprawdzenie: pnpm vitest run na testach mobile-api-*, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-042",
+      "tytul": "Scenariusz demo jako test: panel w przeglądarce, klient przez API",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-027", "Z-037", "Z-039", "Z-041", "Z-046", "Z-052"],
+      "opis": "Jeden scenariusz Playwright przez całą ścieżkę na danych ze skryptu demo. Panel biura klika w przeglądarce, a kroki klienta idą przez te same trasy app/api/mobile/v1, których używa aplikacja: logowanie przez POST /logowanie i token w nagłówku, bez skrótów przez bazę. Kroki: klient pobiera dwa pytania i na nie odpowiada; w panelu biura obie odpowiedzi są widoczne; „Dziś” pokazuje podsumowanie zgodne z danymi po odpowiedzi; „Miesiąc klienta” drugiej działalności: sprawdzenie wyjątków i zatwierdzenie; kontrola JPK spółki z plikiem z --plik-jpk daje „86 z 87 zgodne”; „Wyślij klientom”; klient pobiera kwoty i terminy i oznacza „zapłacone”; statystyki z napisem „Liczby przykładowe”; reset i ponownie dwa pytania. Flagi biuroEnabled i pytaniaKlientaEnabled włącza pomocnik testu, a po teście przywraca. Sekcje parametrów bez podpisu nie dają kwot: jeśli w chwili pracy podpisu na main jeszcze nie ma, scenariusz sprawdza komunikat o braku i zablokowane zatwierdzenie, a w postępie napisz, który krok czeka. Podpisu nie wolno udawać. Bez znacznika @dymny: scenariusz wchodzi do nocnego pełnego zestawu sam, bo ten bierze cały projekt chromium; workflow i scripts/ci/e2e-dymny.sh bez zmian. Czekaj na stan strony, nie na czas, a przed pierwszym kliknięciem po wczytaniu strony na podpięcie Reacta (e2e/helpers/hydratacja.ts). Instrukcja części panelowej w docs/runbooks/biuro-demo.md: przygotowanie, kolejność ekranów, reset i co zrobić, gdy krok się nie uda; tylko opis techniczny. Część w aplikacji dopisuje Z-048. Potrzebna karta reguły: nie. Pliki: nowy e2e/tests/10-biuro-demo.spec.ts, nowy e2e/helpers/biuro-demo.ts, docs/runbooks/biuro-demo.md.",
+      "kryteria": [
+        "Scenariusz przechodzi 3 razy z rzędu bez ponowień (--retries=0 --repeat-each=3), a wynik jest w postępie.",
+        "Kroki klienta używają tylko tras app/api/mobile/v1; test nie zapisuje odpowiedzi ani zapłaty wprost do bazy.",
+        "Żaden krok nie używa stałego oczekiwania (waitForTimeout), a błąd w konsoli przeglądarki kończy test niepowodzeniem.",
+        "Scenariusz po sobie sprząta: reset przywraca dane, a flagi wracają do poprzednich wartości także po nieudanym teście.",
+        "Instrukcja prowadzi przez kroki panelu w tej samej kolejności co scenariusz; każde polecenie z niej zostało uruchomione.",
+        "Sprawdzenie: nowy scenariusz Playwright i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-045",
+      "tytul": "Aplikacja: Pulpit na prawdziwych danych",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-044"],
+      "opis": "Prawdziwe konto nie może zobaczyć na Pulpicie żadnej przykładowej liczby. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Na wzór ksiegowosc/index.tsx ekran dzieli się na wersję konta (useKontoFirmy) i wersję na danych przykładowych, która zostaje bez zmian. Wersja konta: karta wyniku z GET /pulpit przez useOdczyt, z nazwą bieżącego miesiąca i podpisem „Zysk” albo „Strata”; bez średniej karta nie rysuje linii średniego miesiąca ani zdania o średniej. „Do przejrzenia” dalej z useStanFaktur. „Nadchodzące” z useTenMiesiac (pozycje z kwotą do zapłaty, pogrupowane po terminie); gdy moduł księgowości jest wyłączony albo są braki, sekcji nie ma. Inicjały z nazwy firmy z konta. Sekcja „Finanse” prawdziwego konta prowadzi do Przepływów i Analiz, które mają dane z serwera, a nie do ekranu /finanse, bo ten ma tylko dane przykładowe; „Podłącz KSeF” tylko bez podłączonego KSeF. Tryb „przyklad” z serwera jest nazwany zdaniem przy karcie wyniku. Odświeżanie pociągnięciem. Logika (miesiąc, podpis, terminy) w czystym pliku w mobile/src/lib. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/(pulpit)/index.tsx, mobile/src/komponenty/karta-wyniku.tsx, nowy mobile/src/lib/pulpit.ts i tests/unit/mobile-pulpit.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): z odpowiedzi serwera powstaje karta z właściwym miesiącem, podpisem „Strata” przy wyniku ujemnym i bez linii średniej przy null.",
+        "Test: wersja ekranu dla konta nie używa nic z dane-przykladowe (test czyta plik wersji konta).",
+        "Test: terminy są pogrupowane po dniu, a pozycje bez kwoty i zapłacone ich nie tworzą.",
+        "Zrzut prawdziwego konta na lokalnej bazie (mobile/AGENTS.md, „Logowanie na lokalnej bazie”): liczby na Pulpicie równe liczbom w Analizach.",
+        "Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
       ]
     },
     {
       "id": "Z-030",
-      "tytul": "Pytania o przelew i pojazd na ekranie /pytania",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-007", "Z-020"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Ekran /pytania i kafelek z Z-007 obejmują też payment.unknown i expense.vehicle. Klient widzi jedno pytanie naraz z licznikiem „Pytanie 1 z 2”, kwotą, odbiorcą albo sprzedawcą, datą i przyciskami odpowiedzi na całą szerokość; „Nie wiem, zapytaj biuro” jest niżej, mniej wyraźne. Po odpowiedzi przechodzi do następnego, a po ostatnim pokazuje „Dziękujemy, to wszystko”. Podwójne dotknięcie nie wysyła odpowiedzi dwa razy, błąd sieci zostawia pytanie z komunikatem i możliwością ponowienia. Lista rodzajów pytań jest jedną stałą używaną przez ekran i kafelek, taką samą jak w biuro_stan_miesiaca (Z-017). Układ sprawdź na szerokości 375 px. Odpowiedź dalej niczego nie zmienia w księgach. Scenariusz Playwright: Po pełnym wczytaniu strony kliknięcie przed podpięciem Reacta przepada, więc przed pierwszym kliknięciem czekaj na podpięcie (e2e/helpers/hydratacja.ts z #1178; gdy go jeszcze nie ma na main, warunek w scenariuszu). Potrzebna karta reguły: nie. Pliki: app/(dashboard)/pytania/*, kafelek pytań na pulpicie z Z-007 i nowy scenariusz e2e/tests/pytania-wybor.spec.ts.",
+      "tytul": "Aplikacja: pytania od biura na Pulpicie i ekran odpowiedzi",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-045", "Z-052"],
+      "opis": "Klient odpowiada na pytania biura jednym dotknięciem. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Na Pulpicie sekcja „Do przejrzenia” dostaje pierwszy wiersz „2 pytania od biura” z poprawną odmianą i kropką jak przy kosztach do opisania; bez pytań i przy wyłączonej fladze wiersza nie ma. Dotknięcie otwiera nowy ekran pytań: jedno pytanie naraz, licznik „Pytanie 1 z 2”, kwota, sprzedawca albo odbiorca, data i przyciski odpowiedzi na całą szerokość; „Nie wiem, zapytaj biuro” niżej i mniej wyraźnie. Przy expense.review jest też „Popraw” (otwiera koszty/[id]; przy koszcie z KSeF to jedyny przycisk, „Opisz koszt”), a przy expense.missing „Dodaj zdjęcie” (otwiera koszty/dodaj). Po odpowiedzi następne pytanie, po ostatnim „Dziękujemy, to wszystko”. Podwójne dotknięcie nie wysyła dwa razy, brak sieci zostawia pytanie ze zdaniem i ponowieniem, a odpowiedź 409 odświeża listę. Osoba bez prawa odpowiedzi widzi pytania i zdanie, kto może odpowiedzieć. Dane z GET /biuro/pytania przez useOdczyt, zapis z firmaEkranu, odświeżenie przy każdym otwarciu aplikacji i Pulpitu; push nie ma (Z-049). Wersja na danych przykładowych, jak inne ekrany. Ekranów FLO nie przywracaj (D13): to zwykłe pytania od biura. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/(pulpit)/{index,pytania,_layout}.tsx, nowe mobile/src/stan/pytania.tsx i mobile/src/lib/pytania.ts, mobile/src/dane-przykladowe/pulpit.ts, tests/unit/mobile-pytania.test.ts.",
       "kryteria": [
-        "Test komponentu: dwa pytania, licznik, przejście do drugiego i ekran końcowy.",
-        "Test: podwójne kliknięcie wysyła jedną odpowiedź; błąd zostawia pytanie i pokazuje komunikat.",
-        "Test: stała rodzajów pytań jest równa liście z migracji Z-017 (test czyta plik SQL).",
-        "Scenariusz Playwright bez znacznika @dymny, widok telefonu: karty zasiane przez e2e/helpers/flo-seed.ts, dwie odpowiedzi, kafelek znika z pulpitu.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck, pnpm build i nowy scenariusz Playwright zielone."
+        "Test (najpierw czerwony): kolejność i licznik dla dwóch pytań, przejście do drugiego i stan końcowy; odmiana dla 1, 2, 5 i 22 pytań.",
+        "Test: drugie wysłanie w trakcie pierwszego nie startuje; błąd sieci zostawia pytanie, a 409 odświeża listę.",
+        "Test: zmiana firmy w trakcie odpowiadania nie wysyła odpowiedzi do drugiej firmy.",
+        "Zrzut całej ścieżki: Pulpit z wierszem, oba pytania, ekran końcowy, Pulpit bez wiersza.",
+        "Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
       ]
     },
     {
       "id": "Z-036",
-      "tytul": "„Do zapłaty” w telefonie klienta",
-      "status": "wstrzymane",
-      "zalezy_od": ["Z-025", "Z-030"],
-      "opis": "Wstrzymane: ekran klienta przechodzi do mobile/, zadanie czeka na przepisanie. Ekran /do-zaplaty dla klienta biura: kwoty z ostatniej wysłanej wersji biuro_kwoty, najbliższy termin na górze, przy każdej nazwa („ZUS społeczne”, „Składka zdrowotna”), kwota, termin i dane do przelewu z daneDoPrzelewu (lib/ksiegowosc/przelew.ts) z przyciskiem kopiowania rachunku. Przy podatku dochodowym i VAT stały wiersz „liczy Twój program”, bez kwoty. „Zapłacone” woła klient_oznacz_zaplacone i da się je cofnąć. Po terminie bez zapłaty wiersz mówi „termin minął <data>”, bez odsetek. Nad listą, kto przygotował: „Kwoty zatwierdziło Biuro <nazwa>, <data>”. Kafelek na pulpicie z najbliższą niezapłaconą kwotą i terminem. Ekran i kafelek tylko przy biuroEnabled i dla firmy z biurem. Kwot nie licz ponownie: pokazuj zapisane. Układ na 375 px. Istniejąca strona reports/ten-miesiac bez zmian. Potrzebna karta reguły: nie. Pliki: nowe app/(dashboard)/do-zaplaty/*, app/actions/do-zaplaty-biuro.ts, kafelek w app/(dashboard)/dashboard/page.tsx.",
+      "tytul": "Aplikacja: „Do zapłaty” z kwotami od biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-030", "Z-046"],
+      "opis": "Klient biura widzi kwoty, które biuro zatwierdziło i wysłało. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Rozwijasz istniejące ekrany: ksiegowosc/index.tsx i ksiegowosc/przelew.tsx. Gdy firma ma biuro, „Ten miesiąc” pokazuje dane z GET /biuro/kwoty: u góry suma do zapłaty i najbliższy termin, niżej „ZUS społeczne” i „Składka zdrowotna” z kwotą i terminem, wiersze podatku dochodowego i VAT „liczy Twój program” bez kwoty, a pod listą „Kwoty zatwierdziło Biuro <nazwa>, <data>”. Własnego wyliczenia, zatwierdzania miesiąca i pola nadwyżki VAT ta wersja nie pokazuje, żeby klient nie widział dwóch różnych kwot. Przed wysłaniem: „Biuro jeszcze nie wysłało kwot za listopad”, bez liczb. Arkusz przelewu bierze kwotę, termin i rachunek z tej samej odpowiedzi i ma „Oznacz jako zapłacone” i „Cofnij zapłatę”. Po terminie bez zapłaty wiersz mówi „termin minął 21 grudnia”, bez odsetek. „Nadchodzące” na Pulpicie firmy z biurem bierze te same kwoty. Firma bez biura widzi oba ekrany jak dziś. Gdy odczyt biura się nie uda, ekran pokazuje błąd z ponowieniem, a nie własne wyliczenie. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/app/(zakladki)/ksiegowosc/{index,przelew}.tsx, mobile/src/app/(zakladki)/(pulpit)/index.tsx, nowe mobile/src/komponenty/kwoty-biura.tsx, mobile/src/stan/kwoty-biura.tsx i mobile/src/lib/kwoty-biura.ts, dane przykładowe, tests/unit/mobile-kwoty-biura.test.ts.",
       "kryteria": [
-        "Test: przed wysłaniem ekran mówi, że biuro jeszcze nie wysłało kwot, i nie pokazuje żadnej liczby.",
-        "Test: po wysłaniu dwie kwoty z terminami; zmiana danych firmy po wysłaniu nie zmienia pokazanych kwot.",
-        "Test: „Zapłacone” i cofnięcie; odmowa serwera zostawia poprzedni stan z komunikatem; rola member nie widzi przycisku.",
-        "Test: firma bez biura i wyłączona flaga dają notFound i brak kafelka.",
-        "Test: wiersze podatku dochodowego i VAT nie mają kwoty.",
-        "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+        "Test (najpierw czerwony): z odpowiedzi serwera powstaje suma, najbliższy termin i kolejność; pozycja zapłacona nie wchodzi do sumy.",
+        "Test: stan „czeka” nie daje żadnej liczby, a podatek dochodowy i VAT nie mają kwoty.",
+        "Test: błąd odczytu biura nie przełącza ekranu na własne wyliczenie; firma bez biura dostaje dotychczasowy ekran.",
+        "Test: odmowa zapisu „zapłacone” zostawia poprzedni stan ze zdaniem serwera; osoba bez prawa zapisu nie widzi przycisku.",
+        "Zrzuty: przed wysłaniem, po wysłaniu, po zapłacie, po terminie oraz firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
+      ]
+    },
+    {
+      "id": "Z-047",
+      "tytul": "Aplikacja: nazwa i logo biura",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-036", "Z-053"],
+      "opis": "Klient widzi, które biuro prowadzi jego sprawy. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. Pasek Pulpitu (pasek-marki.tsx) firmy z biurem pokazuje obok logo FaktWay logo i nazwę biura; długa nazwa skraca się w jednej linii, a pełną czyta czytnik ekranu. Ten sam znak jest w nagłówku ekranu pytań i pod kwotami w „Do zapłaty”, a Więcej ma wiersz „Twoje biuro” z nazwą. Dane z GET /biuro przez useOdczyt, obrazek z GET /biuro/logo z tokenem w nagłówku, nigdy w adresie. Bez logo, przy błędzie obrazka i w trakcie pobierania jest sama nazwa, bez pustego miejsca. Zmiana firmy od razu zmienia albo usuwa znak. Firma bez biura widzi dotychczasowy pasek. Logo ma być czytelne na gradiencie w obu trybach, także ciemne logo z przezroczystym tłem. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Potrzebna karta reguły: nie. Pliki: mobile/src/komponenty/pasek-marki.tsx, nowy mobile/src/komponenty/znak-biura.tsx, mobile/src/app/(zakladki)/(pulpit)/{index,pytania}.tsx, mobile/src/komponenty/kwoty-biura.tsx, mobile/src/app/(zakladki)/wiecej/index.tsx, nowy mobile/src/stan/biuro.tsx i tests/unit/mobile-znak-biura.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): biuro z logo, biuro bez logo, błąd obrazka i brak biura dają właściwy wariant znaku.",
+        "Test: adres obrazka nie zawiera tokenu, a po zmianie firmy znak poprzedniego biura znika.",
+        "Zrzuty: jasne i ciemne logo, nazwa 60 znaków, firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
+      ]
+    },
+    {
+      "id": "Z-048",
+      "tytul": "Aplikacja: przejście demo na symulatorze i instrukcja ze zrzutami",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-042", "Z-047"],
+      "opis": "Kroki klienta z demo sprawdzone w prawdziwej aplikacji. Na danych ze skryptu demo i koncie klienta z Z-038 przejdź w symulatorze iPhone'a: logowanie, Pulpit z prawdziwymi liczbami i znakiem biura, dwa pytania i odpowiedzi, „Do zapłaty” przed wysłaniem i po wysłaniu, „Zapłacone”, reset i ponownie dwa pytania. docs/runbooks/biuro-demo.md dostaje część „Aplikacja klienta”: przygotowanie (adres serwera, konto bez hasła w tekście, start aplikacji), kolejność ekranów na przemian z panelem, zrzut przy każdym kroku i co zrobić, gdy krok się nie uda. Zrzuty pokazują tylko zmyślone dane demo. Drobny błąd aplikacji popraw z testem, jeśli mieści się w około 100 liniach; większy opisz w postępie dla planisty. Nowych funkcji nie dodawaj. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu (build w Xcode, pnpm build i Supabase po kolei, nigdy razem). Aplikacja potrzebuje tu lokalnej strony i bazy, więc najpierw zbuduj ją w Xcode, zamknij Xcode i dopiero wtedy uruchom bazę i serwer. Potrzebna karta reguły: nie. Pliki: docs/runbooks/biuro-demo.md, zrzuty w docs/runbooks/biuro-demo/ i ewentualne drobne poprawki w mobile/src.",
+      "kryteria": [
+        "Całe przejście wykonane dwa razy z rzędu z resetem pomiędzy, wynik obu jest w postępie.",
+        "Każdy krok instrukcji ma zrzut z symulatora; tryb ciemny pokazany dla Pulpitu, pytań i „Do zapłaty”.",
+        "Liczby na zrzutach zgadzają się z panelem biura i ze scenariuszem z Z-042.",
+        "W tekście i na zrzutach nie ma haseł, adresów serwerów ani prawdziwych nazw firm.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ zielone, a każda poprawka kodu ma test w tests/unit/."
       ]
     },
     {
@@ -621,6 +723,46 @@
         "Rok 2026 bez zmian: złote pliki i testy filtra zielone.",
         "Teksty w ustawieniach podatkowych mówią o wyjątku dla podmiotów powiązanych od 2027 r.",
         "Sprawdzenie: pnpm vitest run na testach ewidencji i ryczałtu, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-049",
+      "tytul": "Aplikacja: powiadomienia push o pytaniach i kwotach",
+      "status": "wstrzymane",
+      "zalezy_od": ["Z-033", "Z-036"],
+      "opis": "Wstrzymane do czasu płatnego konta Apple i rozstrzygnięcia D9 w docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md (wysyłka z naszego serwera wprost do APNs i FCM albo przez usługę Expo). Do tego czasu klient widzi pytania po otwarciu aplikacji. Zakres po rozstrzygnięciu: zgoda na powiadomienia w chwili, gdy klient wie po co, rejestracja i wygaszanie tokenów urządzeń, wysyłka obu rodzajów z Z-033 bez kwot i nazw kontrahentów, dotknięcie otwiera ekran pytań albo „Do zapłaty” we właściwej firmie, wyłącznik w ustawieniach powiadomień aplikacji. Planista podzieli to zadanie po rozstrzygnięciu D9. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "D9 jest rozstrzygnięte w planie aplikacji mobilnej, a opis zadania podaje wybraną drogę i pliki.",
+        "Test: brak tokenu i cudza firma nie rejestrują urządzenia; to samo urządzenie zarejestrowane dwa razy daje jeden wpis.",
+        "Test: treść push nie zawiera kwoty ani nazwy kontrahenta; nieważny token urządzenia jest usuwany.",
+        "Powiadomienie odebrane na prawdziwym iPhonie i telefonie z Androidem, zrzuty w PR."
+      ]
+    },
+    {
+      "id": "Z-050",
+      "tytul": "Kategorie kosztów: słowa kluczowe z polskimi literami",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-043"],
+      "opis": "Wyrażenia w lib/categorization/heuristics.ts mają \\b na obu końcach, a \\b w JavaScripcie nie zna polskich liter. Sprawdzone skutki: „śniadanie” i „światłowód” nigdy nie pasują, „Firma Żuber” trafia w „uber” (podróże służbowe), a rdzenie „subskrypc” i „usługi telekomunikac” nie pasują do żadnej odmiany („subskrypcja”, „usługi telekomunikacyjne”), bo po rdzeniu stoi litera. Zamień granice na sprawdzenie, że obok nie stoi litera ani cyfra (\\p{L}, \\p{N}, flaga u), tak jak w lib/categorization/dopasowanie-slowa.ts z Z-043; użyj tamtej funkcji, jeśli pasuje bez zmiany jej zachowania. Rdzenie zamień na jawne formy, bez zgadywania końcówek. Słowa ze spacją na końcu („on ”, „bar ”) działają też na końcu nazwy, o ile nie łapią nowych, obcych wyrazów. Kategorie, kolumny, pewność i kolejność reguł bez zmian; zapisanych kosztów nie przeliczaj. Potrzebna karta reguły: nie. Pliki: lib/categorization/heuristics.ts i nowy tests/unit/heurystyki-polskie-litery.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): „Śniadanie firmowe”, „Internet światłowód 1 Gb/s”, „Subskrypcja roczna” i „Usługi telekomunikacyjne” dostają właściwą kategorię.",
+        "Test: „Firma Żuber” nie dostaje podróży służbowych, a „UBER BV” dalej tak.",
+        "Test tabelaryczny: każde dotychczasowe słowo z każdej reguły, samo i w środku zdania, daje tę samą kategorię co przed zmianą.",
+        "Sprawdzenie: pnpm vitest run na testach kategoryzacji i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-051",
+      "tytul": "Zależności z alarmami bezpieczeństwa w obu plikach blokady",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-048"],
+      "opis": "Alarmy Dependabota na main dotyczą paczek pośrednich, których Renovate nie podbija osobno: cross-spawn 7.0.6 (krytyczny i wysokie, w pnpm-lock.yaml i mobile/pnpm-lock.yaml), ws 7.5.13 i 8.22.2 oraz plist 3.1.1 (wysokie, mobile), a niżej css-what, glob, minimatch, terser, semver i node-forge. Przed pracą sprawdź listę jeszcze raz (gh api repos/{owner}/{repo}/dependabot/alerts) i otwarte PR Renovate: tego, co już obejmują, nie rób drugi raz. Najpierw podbicie w zakresie, na który pozwalają zależności (pnpm update <paczka> --depth Infinity). Dopiero gdy zakres nie pozwala, nadpisanie w obrębie tej samej wersji głównej: w pnpm-workspace.yaml albo mobile/pnpm-workspace.yaml, z komentarzem dlaczego. Podbicia o wersję główną nadpisaniem nie rób (plist 3 do 5 używają narzędzia Expo): zapisz w postępie, która paczka nadrzędna je trzyma, czy kod trafia do aplikacji czy tylko do budowania, i kiedy da się je usunąć. Bezpośrednich zależności i wersji Expo nie zmieniaj. Zmiana w mobile/ wymaga świeżego pnpm install i buildu w symulatorze, więc idzie po zadaniach aplikacji (stąd zależność od Z-048) i sama, nie obok zadania, które buduje stronę albo bazę na Macu. Potrzebna karta reguły: nie. Pliki: pnpm-lock.yaml, mobile/pnpm-lock.yaml, pnpm-workspace.yaml, mobile/pnpm-workspace.yaml.",
+      "kryteria": [
+        "Tabela w postępie: każdy otwarty alarm, wersja przed i po albo powód, dlaczego zostaje.",
+        "Alarmy krytyczne i wysokie, dla których poprawka mieści się w tej samej wersji głównej, są usunięte w obu plikach blokady.",
+        "package.json i mobile/package.json bez zmian, a różnica w plikach blokady obejmuje tylko opisane paczki i ich zależności.",
+        "Aplikacja buduje się i uruchamia w symulatorze (zrzut Pulpitu), a pnpm run sprawdz w mobile/ jest zielone.",
+        "Sprawdzenie: pnpm install --frozen-lockfile w obu folderach, pnpm typecheck, pnpm vitest run i pnpm build zielone."
       ]
     }
   ]
