@@ -18,7 +18,7 @@
     {
       "id": "Z-002",
       "tytul": "Koszt opisany regułą globalną zapisuje się (przeniesienie poprawki z #762)",
-      "status": "do-zrobienia",
+      "status": "zrobione",
       "zalezy_od": [],
       "opis": "Naprawa zatrzymanego PR. PR #762 (gałąź claude/738u1-enum-kategoryzacji) poprawia błąd: koszt skategoryzowany regułą globalną nie zapisuje się, bo wartości brakuje w enum categorization_method. PR stoi od listopada, ma migrację 00205, a main ma już migracje do 00241. Zrób poprawkę od nowa na świeżym main: nowa migracja z kolejnym numerem (ALTER TYPE ... ADD VALUE IF NOT EXISTS), lib/categorization/methods.ts i rule-engine.ts, formularz components/expenses/expense-edit-form.tsx, typy types/database.ts. Weź testy z #762 (tests/rls-kategoryzacja-reguly-globalne.test.ts, tests/unit/kategoryzacja-enum-bazy.test.ts, tests/unit/wydatek-regula-globalna-formularz.test.tsx) i najpierw pokaż je czerwone na main. Bez pliku docs/koordynacja/CLAUDE-DO-CODEXA.md. Gdy straż wymaga wpisu w filtr/mapa-ryzyka.json, dopisz nowe pliki do obszaru (to wolno bez zgody). W opisie PR napisz, że zastępuje #762; zamknięcie #762 robi ustawiacz. Reguły kategoryzacji są potrzebne pod przycisk „Zawsze tak?” (Z-006, Z-007). Potrzebna karta reguły: nie (to błąd zapisu, nie reguła księgowa).",
       "kryteria": [
@@ -185,6 +185,48 @@
         "Test: atrybut z 26 cyframi i atrybut \"0012\" zostają tekstem w drzewie parsera importu; kodSystemowy i wariantFormularza czytane jak dziś (wariant 3 z \"3\").",
         "Złote pliki i testy filtra bez zmian: pnpm vitest run -c vitest.filtr.config.ts zielone.",
         "Sprawdzenie: pnpm vitest run na testach importu FA(3), JPK_FA i płatności kosztu oraz pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-014",
+      "tytul": "Logowanie do KSeF: sprawdzanie statusu pod nowym adresem GET /auth/rev2/{ref}",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-012"],
+      "opis": "Termin: na produkcji przed 15 czerwca 2027. Według changelogu API KSeF (przegląd w docs/budowa/postep/Z-012.md) stary adres statusu logowania GET /auth/{referenceNumber} działa do 15.06.2027, a potem zwraca 410. Od tego dnia żadna firma nie zalogowałaby się do KSeF, więc stanęłyby wysyłka i odbiór faktur. Adresu używają dwie funkcje odpytujące status: w lib/ksef/auth.ts (logowanie certyfikatem) i w lib/ksef/auth-token.ts (logowanie tokenem). Kroki: (1) sprawdź w https://github.com/CIRFMF/ksef-docs/blob/main/api-changelog.md i w OpenAPI, że GET /auth/rev2/{referenceNumber} jest już na produkcji KSeF, i porównaj kształt odpowiedzi (przegląd mówi, że status ma ten sam kształt); jeśli na produkcji go jeszcze nie ma, zatrzymaj się i zapisz to w postępie; (2) zmień adres w obu miejscach, bez zmiany limitu prób, odstępów i obsługi błędów (kody 450 i 21117 dają te same komunikaty co dziś); (3) popraw komentarze i atrapy HTTP w testach, które znają stary adres; (4) przejdź pełne logowanie na KSeF TEST skryptem scripts/test-ksef-kreator.ts i wpisz wynik do postępu bez NIP-ów i poświadczeń. Zmiana jest mała, ale dotyczy każdego logowania. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "Test z atrapą HTTP: logowanie certyfikatem i logowanie tokenem odpytują /auth/rev2/{ref}; test był czerwony przed zmianą (zapis w postępie).",
+        "W lib/ i scripts/ nie ma odpytywania starego adresu /auth/{ref} (wynik wyszukiwania w postępie).",
+        "Odmowa logowania, przekroczony czas i certyfikat innej firmy dają te same komunikaty co przed zmianą (istniejące testy zielone).",
+        "Przebieg scripts/test-ksef-kreator.ts na KSeF TEST zakończony sesją; data i wynik w docs/budowa/postep/Z-014.md.",
+        "Sprawdzenie: pnpm vitest run na testach logowania KSeF oraz pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-015",
+      "tytul": "Teksty o KSeF dla klientów zgodne z ustawą: wpis na blogu, pomoc i FAQ",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Teksty dla klientów podają o KSeF rzeczy, których nie ma w ustawie o VAT (t.j. Dz.U. 2026 poz. 1263, zmieniona m.in. przez Dz.U. 2026 poz. 1745). Miejsca: (a) content/blog/ksef-2026-co-musi-wiedziec-mikrofirma.mdx, (b) content/help/czym-jest-ksef.mdx („Faktura bez numeru KSeF jest nieważna w obrocie”), (c) lib/marketing/landing-faqs.ts i components/marketing/faq-section.tsx („Bez integracji z KSeF Twoja faktura jest nieważna”), (d) content/help/zmiany-od-1-stycznia-2027.mdx (zakaz faktur z kasy opisany jako projekt). Co jest źle i co mówią przepisy: (1) wpis podaje osobny termin 1 października 2026 dla zwolnionych z VAT. Takiego terminu nie ma. Obowiązek z art. 106ga ust. 1 mają wszyscy podatnicy, a wyjątki są w ust. 2 (m.in. nabywca będący osobą prywatną i zwolnienie z art. 113a ust. 1). Terminy: od 1 lutego 2026 sprzedaż powyżej 200 mln zł z podatkiem w 2024 r., od 1 kwietnia 2026 pozostali (art. 145l), a do 31 grudnia 2026 poza KSeF można wystawiać, gdy sprzedaż z podatkiem na takich fakturach w miesiącu nie przekracza 10 000 zł (art. 145m). (2) „Prawnie nieważna” i „odmówić zapłaty”: ustawa o VAT nie mówi ani o nieważności faktury poza KSeF, ani o prawie nabywcy do odmowy zapłaty. Usuń te zdania i nie zastępuj ich inną oceną prawną. (3) „Grzywny” i „ograniczenia w rozliczeniu VAT”: za niewystawienie faktury w KSeF nie wszczyna się postępowania karnego skarbowego (art. 106ni ust. 4). Karę pieniężną nakłada naczelnik urzędu skarbowego dopiero od 1 stycznia 2028 (Dz.U. 2026 poz. 1745, art. 2): do 100 % podatku z faktury, a przy fakturze bez podatku do 18,7 % kwoty należności (art. 106ni ust. 1). (4) Od 1 stycznia 2027 faktur nie wystawia się na kasie rejestrującej: rozporządzenie jest ogłoszone (Dz.U. 2026 poz. 1659), więc zdanie o projekcie jest nieaktualne. Przeczytaj każdy z tych przepisów w ISAP przed zmianą i popraw tylko twierdzenia o prawie; ceny, opis funkcji i układ zostają. Teksty bez straszenia i z dopiskiem, że to informacja ogólna, nie porada podatkowa. W artykułach pomocy zmień pole updated; we wpisie dopisz datę aktualizacji, jeśli szablon bloga na to pozwala. Pliku filtr/przepisy/terminy.json nie zmieniaj: to wiedza prawna i ma osobną ścieżkę. Potrzebna karta reguły: nie.",
+      "kryteria": [
+        "W content/, lib/marketing/ i components/marketing/ nie ma twierdzeń: osobny termin 1 października 2026, faktura „nieważna” bez KSeF, prawo do odmowy zapłaty, grzywny za brak faktury w KSeF.",
+        "Wpis i pomoc podają terminy 1 lutego, 1 kwietnia i 31 grudnia 2026 (próg 10 000 zł miesięcznie z podatkiem) oraz kary od 1 stycznia 2028, każde z przepisem i odnośnikiem do ISAP albo strony ministerstwa.",
+        "content/help/zmiany-od-1-stycznia-2027.mdx mówi o ogłoszonym rozporządzeniu o kasach (Dz.U. 2026 poz. 1659), a nie o projekcie.",
+        "Tabela w docs/budowa/postep/Z-015.md: stare zdanie, nowe zdanie, przepis, data odczytu.",
+        "Sprawdzenie: testy tekstów i treści (m.in. tests/unit/fixtures/teksty-stan.json), pnpm lint i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-016",
+      "tytul": "Ryczałt od 2027 r.: przychody od podmiotu powiązanego (17 % i 15 %)",
+      "status": "wstrzymane",
+      "zalezy_od": [],
+      "opis": "Wstrzymane do czasu zatwierdzonej reguły. Od przychodów uzyskanych od 1 stycznia 2027 (Dz.U. 2026 poz. 1585, art. 3 i art. 4 ust. 1) najem, dzierżawa i własność intelektualna w umowie z podmiotem powiązanym mają stawkę 17 % od pierwszej złotówki, a pozostałe przychody z art. 12 ust. 1 pkt 4 ustawy o ryczałcie, uzyskane od podmiotu powiązanego, 15 % zamiast 12,5 % od nadwyżki ponad 100 000 zł. Program nie wie, który nabywca jest powiązany: próg najmu w lib/ksiegowosc/ewidencja.ts zna tylko 8,5 % i 12,5 %, a ustawienia podatkowe mówią „Ewidencja liczy to sama”. Dziś klient nie zobaczy złej kwoty, bo parametry ryczałtu na 2027 r. nie są potwierdzone i wiersze najmu dostają brak. Dlatego sekcji ryczałtu na 2027 r. nie wolno potwierdzić, dopóki to zadanie nie jest zrobione. Zakres po zatwierdzeniu reguły: oznaczenie powiązania przy nabywcy albo umowie, pytanie do klienta z przychodem z najmu, stawki 17 % i 15 % w parametrach, podział w ewidencji i w JPK_EWP (obie stawki są już w słowniku), poprawione teksty w components/ksiegowosc/ustawienia-podatkowe-form.tsx, lib/ksiegowosc/profil.ts i app/(dashboard)/reports/ustawienia-podatkowe/page.tsx. Przychody z 2026 r. bez zmian. Potrzebna karta reguły: tak.",
+      "kryteria": [
+        "Reguła jest zatwierdzona, a jej przypadki są testami: najem od podmiotu powiązanego i niepowiązanego, przychód mieszany przy progu 100 000 zł, przełom 2026 i 2027 r.",
+        "Najem w 2027 r. bez odpowiedzi, czy nabywca jest powiązany, daje brak z wyjaśnieniem, a nie stawkę 8,5 %.",
+        "Rok 2026 bez zmian: złote pliki i testy filtra zielone.",
+        "Teksty w ustawieniach podatkowych mówią o wyjątku dla podmiotów powiązanych od 2027 r.",
+        "Sprawdzenie: pnpm vitest run na testach ewidencji i ryczałtu, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
       ]
     }
   ]
