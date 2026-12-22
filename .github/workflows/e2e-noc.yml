@@ -22,6 +22,7 @@ on:
     paths:
       - .github/workflows/e2e-noc.yml
       - scripts/ci/e2e-dymny.sh
+      - scripts/ci/supabase-start.sh
       - scripts/ci/e2e-https.mjs
       - scripts/ci/e2e-noc-wynik.mjs
       - scripts/ci/e2e-noc-stop.mjs

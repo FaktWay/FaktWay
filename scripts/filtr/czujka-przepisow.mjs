@@ -133,15 +133,21 @@ async function pobierz(url, opcje = {}) {
   return odpowiedz.status === 204 ? null : odpowiedz.json();
 }
 
-/** Wszystkie akty zmienione od dnia `od` (stronami). */
+/** Bezpiecznik stronicowania: tyle stron po 500 aktów najwyżej (14 dni to ok. 650 aktów). */
+const NAJWIECEJ_STRON = 40;
+
+/**
+ * Wszystkie akty zmienione od dnia `od` (stronami). API podaje je od najstarszej zmiany,
+ * więc ucięcie zgubiłoby najnowsze: po dojściu do bezpiecznika błąd, nie część listy.
+ */
 export async function aktyOd(od, pobieranie = pobierz) {
   const akty = [];
-  for (let offset = 0; offset < 5_000; offset += 500) {
-    const strona = await pobieranie(`${API_ELI}/changes/acts?since=${od}T00:00:00&limit=500&offset=${offset}`);
+  for (let nr = 0; nr < NAJWIECEJ_STRON; nr++) {
+    const strona = await pobieranie(`${API_ELI}/changes/acts?since=${od}T00:00:00&limit=500&offset=${nr * 500}`);
     akty.push(...(strona.items ?? []));
-    if ((strona.items ?? []).length < 500) break;
+    if ((strona.items ?? []).length < 500) return akty;
   }
-  return akty;
+  throw new Error(`ponad ${NAJWIECEJ_STRON * 500} aktów zmienionych od ${od}: podaj późniejszą datę --od`);
 }
 
 async function glowna(argumenty) {

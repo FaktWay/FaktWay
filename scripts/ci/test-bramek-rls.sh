@@ -17,7 +17,7 @@ trap cleanup EXIT
 
 mv supabase/migrations supabase/migrations.ci
 mkdir -p supabase/migrations
-supabase start -x studio,imgproxy,mailpit,inbucket,edge-runtime,logflare,vector,supavisor,realtime,storage-api,postgres-meta
+bash scripts/ci/supabase-start.sh -x studio,imgproxy,mailpit,inbucket,edge-runtime,logflare,vector,supavisor,realtime,storage-api,postgres-meta
 rmdir supabase/migrations
 mv supabase/migrations.ci supabase/migrations
 

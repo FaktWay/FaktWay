@@ -64,7 +64,7 @@ describe('czujka przepisów: akty z ELI API', () => {
     expect(OKNO_AKTOW_DNI).toBe(14);
     expect(poczatekOkna('2026-12-22')).toBe('2026-12-08');
     expect(poczatekOkna('2027-01-05')).toBe('2026-12-22');
-    // Poz. 1745: ogłoszona 18.12, wpis zmieniony 21.12 o 14:34, czyli po porannym przebiegu tego dnia.
+    // Poz. 1745: ogłoszona 18.12, a wpis w ELI zmieniony jeszcze trzy dni później.
     const wpis = akt('eli-DU-2026-1745.json');
     expect(wpis.changeDate).toBe('2026-12-21T14:34:51');
     expect(ocenAkt(wpis, konfiguracja, poczatekOkna('2026-12-22'))).not.toBeNull();
@@ -81,6 +81,13 @@ describe('czujka przepisów: akty z ELI API', () => {
     });
     expect(akty).toHaveLength(501);
     expect(adresy[1]).toMatch(/offset=500/);
+  });
+
+  it('ponad 5000 zmienionych aktów czytane w całości, a kanał bez końca to błąd, nie po cichu ucięta lista', async () => {
+    const pelna = Array.from({ length: 500 }, (_, i) => ({ ELI: `DU/2026/${i}` }));
+    let nr = 0;
+    expect(await aktyOd('2026-09-01', async () => ({ items: nr++ < 11 ? pelna : [] }))).toHaveLength(5_500);
+    await expect(aktyOd('2000-01-01', async () => ({ items: pelna }))).rejects.toThrow(/podaj późniejszą datę --od/);
   });
 });
 
