@@ -42,6 +42,11 @@
 // po innym powodzie (ręczne wyjęcie, nieznany) już nie (bez pętli
 // wpis–wyrzucenie): czeka na push albo człowieka.
 //
+// Anulowana kontrola (#1197): GitHub potrafi wziąć anulowany przebieg za wynik wymaganej
+// kontroli mimo nowszego zielonego i odmówić wpisu. Gdy nic nie jest w toku, automat
+// pisze o tym w logu i w komentarzu (raz na anulowany przebieg) i idzie do następnego
+// PR. Sam nie ponawia: to wymagałoby zapisu Actions, którego nie ma.
+//
 // STOP (decyzja właściciela z 21.12.2026, docs/runbooks/stop-srodowiska-prob.md):
 // gdy plik `STOP` leży na `main` (czerwona noc), automat wpisuje do kolejki tylko
 // PR z gałęzi `naprawa/*` (naprawa i usunięcie STOP) i `stop/*` (zapis STOP).
@@ -109,9 +114,11 @@ const BUDZIKI = new Map([
   ['Automat scalania: obudź po pełnym E2E', 'pull_request:.github/workflows/e2e-noc.yml'],
 ]);
 
+const bezBudzikow = (przebiegi, poSuite) => przebiegi.filter((p) => !(BUDZIKI.has(p.name) && zrodlo(p, poSuite) === BUDZIKI.get(p.name)));
+
 export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
   const poSuite = new Map(runy.map((r) => [r.check_suite_id, r]));
-  const przebiegi = wszystkie.filter((p) => !(BUDZIKI.has(p.name) && zrodlo(p, poSuite) === BUDZIKI.get(p.name)));
+  const przebiegi = bezBudzikow(wszystkie, poSuite);
   const zrodlaNazwy = new Map();
   for (const p of przebiegi) {
     if (!zrodlaNazwy.has(p.name)) zrodlaNazwy.set(p.name, new Set());
@@ -137,6 +144,43 @@ export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
     if (s.state !== 'success') return `status commitu: ${s.context} (${s.state})`;
   }
   return null;
+}
+
+/**
+ * Kontrole, których ostatni przebieg jest anulowany, gdy poza nimi wszystko jest zielone
+ * i nic nie jest w toku. Inaczej pusta lista: na przebieg w toku automat czeka, a przy
+ * czerwonej kontroli potrzebna jest naprawa, nie ponowienie.
+ */
+export function anulowaneKontrole(wszystkie, statusy, wymagane, runy = []) {
+  const przebiegi = bezBudzikow(wszystkie, new Map(runy.map((r) => [r.check_suite_id, r])));
+  const anulowane = [...ostatniePrzebiegi(przebiegi).values()].filter((p) => p.conclusion === 'cancelled');
+  if (anulowane.length === 0) return [];
+  const bezNich = przebiegi.map((p) => (anulowane.includes(p) ? { ...p, conclusion: 'success' } : p));
+  return powodKontroli(bezNich, statusy, wymagane, runy) === null ? anulowane : [];
+}
+
+/** Nazwy anulowanych wymaganych kontroli z odmowy wpisu do kolejki; inna albo mieszana odmowa daje pustą listę. */
+export function anulowaneZOdmowy(tekst) {
+  const kontrole = [...String(tekst).matchAll(/Required status check "([^"]+)" is (\w+)/g)];
+  return kontrole.every((m) => /^cancell?ed$/.test(m[2])) ? kontrole.map((m) => m[1]) : [];
+}
+
+const znacznikAnulowanej = (sha, id) => `<!-- automat-scalania: anulowana ${sha} ${id} -->`;
+
+/** Komentarz o anulowanych kontrolach; `kontrole`: [{ id, name, runId }]. */
+export function komentarzAnulowanej({ sha, kontrole }) {
+  // Nazwa kontroli może pochodzić z workflowu dodanego w PR: bez markdownu i wzmianek.
+  const nazwy = kontrole.map((k) => `„${widoczne(k.name).replace(/[`<>@[\]]/g, '?')}”`).join(', ');
+  const przebiegi = [...new Set(kontrole.map((k) => k.runId).filter(Number.isInteger))];
+  return [
+    `Automat scalania: nie wpisuję tego PR do kolejki, bo kontrola jest anulowana: ${nazwy}. Nic nie jest już w toku, więc sama się nie dokończy. To nie jest czerwony wynik: nie ma czego naprawiać w kodzie.`,
+    '',
+    przebiegi.length > 0
+      ? `Ponów ją, bez nowego pushu: ${przebiegi.map((id) => `\`gh run rerun ${id}\``).join(', ')}. Gdy będzie zielona, wpiszę PR sam.`
+      : 'Ponów ją przyciskiem Re-run przy tej kontroli, bez nowego pushu. Gdy będzie zielona, wpiszę PR sam.',
+    '',
+    ...kontrole.map((k) => znacznikAnulowanej(sha, k.id)),
+  ].join('\n');
 }
 
 /** Powód, dla którego PR nie podlega automatowi, albo null. */
@@ -266,7 +310,8 @@ export function powodZmian(pliki, recenzje) {
 }
 
 /**
- * Decyzja dla jednego PR: { numer, sha, scal: boolean, powod }.
+ * Decyzja dla jednego PR: { numer, sha, scal: boolean, powod, anulowane }.
+ * `anulowane`: kontrole do ponowienia, gdy tylko one zatrzymują PR (anulowaneKontrole).
  * `kontrole`: { przebiegi, statusy } dla SHA głowy; `wymagane`: nazwy kontroli z rulesetu.
  */
 export function decyzja(pr, repo, kontrole, wymagane) {
@@ -277,12 +322,14 @@ export function decyzja(pr, repo, kontrole, wymagane) {
     : razy >= NAJWIECEJ_WYRZUCEN
       ? `kolejka wyrzuciła PR ${razy} razy na tym commicie: czeka na push z naprawą`
       : null;
-  const powod =
+  const pozaKontrolami =
     powodPR(pr, repo, { stop: kontrole.stop === true }) ??
     powodWyrzucen ??
-    powodZmian(kontrole.pliki ?? [], kontrole.recenzje ?? []) ??
-    powodKontroli(kontrole.przebiegi, kontrole.statusy, komplet, kontrole.runy ?? []);
-  return { numer: pr.number, sha: pr.head?.sha, scal: powod === null, powod: powod ?? 'komplet zielonych kontroli' };
+    powodZmian(kontrole.pliki ?? [], kontrole.recenzje ?? []);
+  const dane = [kontrole.przebiegi, kontrole.statusy, komplet, kontrole.runy ?? []];
+  const powod = pozaKontrolami ?? powodKontroli(...dane);
+  const anulowane = pozaKontrolami ? [] : anulowaneKontrole(...dane);
+  return { numer: pr.number, sha: pr.head?.sha, scal: powod === null, powod: powod ?? 'komplet zielonych kontroli', anulowane };
 }
 
 // ── GitHub API ───────────────────────────────────────────────────────────
@@ -411,6 +458,21 @@ async function wpiszDoKolejki(pr, token) {
   );
 }
 
+/**
+ * Anulowana kontrola zatrzymuje PR: komentarz (raz na anulowany przebieg) i linia logu.
+ * `stan`: { przebiegi, runy, komentarze } z ocenJeden.
+ */
+async function zglosAnulowane(pr, repo, pisz, anulowane, stan) {
+  const { sha } = pr.head;
+  const kontrole = anulowane.map((p) => ({ id: p.id, name: p.name, runId: stan.runy.find((r) => r.check_suite_id === p.check_suite?.id)?.id }));
+  const znane = stan.komentarze.filter((k) => AUTORZY_ZNACZNIKA.has(k?.author_association) && typeof k.body === 'string').map((k) => k.body);
+  const nowe = kontrole.some((k) => !znane.some((tekst) => tekst.includes(znacznikAnulowanej(sha, k.id))));
+  if (nowe && pisz) await gh(`/repos/${repo}/issues/${pr.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzAnulowanej({ sha, kontrole }) } });
+  const ponow = [...new Set(kontrole.map((k) => k.runId).filter(Number.isInteger))].map((id) => `gh run rerun ${id}`).join(', ');
+  const nazwy = kontrole.map((k) => `„${k.name}”`).join(', ');
+  return `#${pr.number}: anulowana kontrola ${nazwy}, nic nie jest w toku, PR nie wejdzie do kolejki bez ponowienia (${ponow || 'Re-run w GitHubie'})${nowe && pisz ? ', komentarz w PR' : ''}`;
+}
+
 async function ocenJeden(numer, repo, czytaj, wymagane, stop) {
   const pr = await gh(`/repos/${repo}/pulls/${numer}`, czytaj);
   const sha = pr.head.sha;
@@ -423,10 +485,10 @@ async function ocenJeden(numer, repo, czytaj, wymagane, stop) {
     strony(`/repos/${repo}/issues/${numer}/comments`, czytaj),
   ]);
   const wyrzucenia = wyrzuceniaZKomentarzy(komentarze, sha);
-  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje, wyrzucenia, stop }, wymagane) };
+  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje, wyrzucenia, stop }, wymagane), stan: { przebiegi, runy, komentarze } };
 }
 
-async function main() {
+export async function main() {
   const repo = process.env.GITHUB_REPOSITORY;
   const czytaj = process.env.GITHUB_TOKEN;
   const pisz = process.env.AUTOMAT_SCALANIA_TOKEN;
@@ -460,7 +522,11 @@ async function main() {
       continue;
     }
     try {
-      const { pr, d } = await ocenJeden(krotki.number, repo, czytaj, wymagane, stop);
+      const { pr, d, stan } = await ocenJeden(krotki.number, repo, czytaj, wymagane, stop);
+      if (d.anulowane.length > 0) {
+        linie.push(await zglosAnulowane(pr, repo, pisz, d.anulowane, stan));
+        continue;
+      }
       if (!d.scal) {
         linie.push(`#${pr.number}: czeka (${d.powod})`);
         continue;
@@ -471,7 +537,24 @@ async function main() {
       }
       // Ponowny wpis po wyrzuceniu też dostaje `scal`: bez etykiety drugiego wyrzucenia
       // nie dałoby się rozpoznać (ocenWyrzucenie), a licznik po SHA by nie urósł.
-      if (!(await wKolejce(pr, czytaj))) await wpiszDoKolejki(pr, pisz);
+      if (!(await wKolejce(pr, czytaj))) {
+        try {
+          await wpiszDoKolejki(pr, pisz);
+        } catch (blad) {
+          // GitHub liczy anulowany przebieg mimo nowszego zielonego (#1197). Inna odmowa to dalej błąd.
+          const nazwy = anulowaneZOdmowy(blad.message);
+          if (nazwy.length === 0) throw blad;
+          // Odmowa wymienia jedną kontrolę, a w #1197 anulowane były dwie: zgłaszam wszystkie wymagane naraz.
+          const doPonowienia = new Set([...nazwy, ...wymagane, ...ZAWSZE_WYMAGANE]);
+          const anulowane = stan.przebiegi.filter((p) => doPonowienia.has(p.name) && p.conclusion === 'cancelled');
+          linie.push(
+            anulowane.length > 0
+              ? await zglosAnulowane(pr, repo, pisz, anulowane, stan)
+              : `#${pr.number}: GitHub odmówił wpisu przez anulowaną kontrolę (${nazwy.join(', ')}), której nie ma już na liście przebiegów: spróbuję w następnym przebiegu`,
+          );
+          continue;
+        }
+      }
       await gh(`/repos/${repo}/issues/${pr.number}/labels`, pisz, { metoda: 'POST', cialo: { labels: [ETYKIETA_SCAL] } });
       linie.push(`#${pr.number}: w kolejce, etykieta scal (${d.sha.slice(0, 7)})`);
     } catch (blad) {
