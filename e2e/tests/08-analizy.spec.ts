@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 
 import { test, expect } from '../fixtures';
+import { poAnimacjach } from '../helpers/animacje';
 
 /**
  * Plan Finora E7: `/analizy/sprzedaz` i `/analizy/koszty` (P10, P11) na
@@ -67,4 +68,53 @@ test.describe('Analizy (plan Finora E7)', () => {
       await page.close();
     });
   }
+
+  /**
+   * Noc 22.12.2026 (przebieg 50992555602): skan ruszył w trakcie animacji
+   * wejścia strony (`ff-route-template`, `ff-route-content`, opacity od 0 do 1),
+   * a półprzezroczysty tekst dał fałszywy brak kontrastu. Test zatrzymuje te
+   * animacje na początku, żeby ta chwila była zawsze taka sama, potem puszcza
+   * je dziesięć razy wolniej. Skan po `poAnimacjach` ma być czysty.
+   */
+  test('a11y zalogowana: skan czeka na koniec animacji wejścia (/analizy/koszty)', async ({ authenticatedContext }) => {
+    const page = await authenticatedContext.newPage();
+    await page.addInitScript(() => {
+      const okno = window as unknown as { __wstrzymane: Animation[] };
+      okno.__wstrzymane = [];
+      document.addEventListener(
+        'animationstart',
+        () => {
+          for (const animacja of document.getAnimations()) {
+            const nazwa = (animacja as CSSAnimation).animationName;
+            if (nazwa === 'ff-route-enter' && !okno.__wstrzymane.includes(animacja)) {
+              animacja.pause();
+              animacja.currentTime = 20;
+              okno.__wstrzymane.push(animacja);
+            }
+          }
+        },
+        true,
+      );
+    });
+    await page.goto('/analizy/koszty');
+    await expect(page.getByRole('heading', { level: 1, name: 'Analiza kosztów' })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __wstrzymane: Animation[] }).__wstrzymane.length))
+      .toBeGreaterThan(0);
+
+    // Kontrola: w trakcie animacji axe widzi brak kontrastu (to zdarzyło się w nocy).
+    const wTrakcie = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    expect(wTrakcie.violations.map((v) => v.id)).toContain('color-contrast');
+
+    await page.evaluate(() => {
+      for (const animacja of (window as unknown as { __wstrzymane: Animation[] }).__wstrzymane) {
+        animacja.playbackRate = 0.1;
+        animacja.play();
+      }
+    });
+    await poAnimacjach(page);
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+    await page.close();
+  });
 });
