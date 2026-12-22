@@ -27,7 +27,7 @@
         "foregroundImage": "./assets/images/android-ikona-pierwszy-plan.png",
         "monochromeImage": "./assets/images/android-ikona-mono.png"
       },
-      "predictiveBackGestureEnabled": true,
+      "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",

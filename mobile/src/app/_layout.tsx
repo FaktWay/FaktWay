@@ -63,7 +63,7 @@ function Nawigacja() {
   return (
     <View style={styles.ekran}>
       {/* Android (M12b): blokada to widok obok, więc bez tego TalkBack czyta kwoty i arkusze spod niej (iOS ma na to `FullWindowOverlay`). */}
-      <View style={styles.ekran} importantForAccessibility={zablokowana ? 'no-hide-descendants' : 'auto'}>
+      <View collapsable={false} style={styles.ekran} importantForAccessibility={zablokowana ? 'no-hide-descendants' : 'auto'}>
         <Slot />
         {zalogowany ? <PasekCofnij /> : null}
       </View>

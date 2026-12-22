@@ -199,7 +199,7 @@ describe('konfiguracja Androida (app.json)', () => {
     plugins: (string | [string, Record<string, unknown>])[];
   };
 
-  it('pakiet, ikona adaptacyjna z wersją jednobarwną, kolor marki i gest wstecz', () => {
+  it('pakiet, ikona adaptacyjna z wersją jednobarwną, kolor marki i działające „wstecz”', () => {
     expect(config.android.package).toBe('pl.faktway.app');
     expect(config.android.adaptiveIcon).toMatchObject({
       backgroundColor: '#2463EF',
@@ -207,7 +207,9 @@ describe('konfiguracja Androida (app.json)', () => {
       monochromeImage: expect.stringContaining('android-ikona-mono.png'),
     });
     expect(config.primaryColor).toBe('#2463EF');
-    expect(config.android.predictiveBackGestureEnabled).toBe(true);
+    // M12b (zmiana z `true`): React Native 0.88 obsługuje „wstecz” przy tej opcji dopiero od Androida 16
+    // (`ReactActivity.onCreate`, `isAtLeastTargetSdk36`). Na Androidzie 13 do 15 każde „wstecz” wychodziło z aplikacji.
+    expect(config.android.predictiveBackGestureEnabled).toBe(false);
   });
 
   it('bez uprawnień, których aplikacja nie używa (okno nad innymi, odczyt plików, mikrofon)', () => {

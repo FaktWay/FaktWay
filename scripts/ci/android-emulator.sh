@@ -49,8 +49,7 @@ until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '
 done
 echo "Start systemu: ${SECONDS} s"
 
-adb shell settings put global window_animation_scale 0
-adb shell settings put global transition_animation_scale 0
+# Animacje zostają włączone: wyłączone ukrywałyby błędy, które widzi klient (pasek „Cofnij”, przejścia).
 adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell "getprop ro.build.version.release; wm size; wm density"

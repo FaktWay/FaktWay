@@ -86,6 +86,7 @@ async function wpiszWPole(etykieta, tekst, { ktore = 0 } = {}) {
     if (!cel) throw new Error(`nie ma pola „${etykieta}”`);
     await dotknij(cel);
   }
+  if (!pole()?.aktywny) throw new Error(`pole „${etykieta}” nie przyjmuje pisania`);
   await wpisz(tekst);
 }
 const SZCZEGOL = /^(HISTORIA|Wyślij do KSeF|Popraw fakturę)$/;
@@ -270,6 +271,7 @@ async function przyklad() {
     powloka('input motionevent UP 420 1200');
     await spij(900);
     await czekajNa(/Wystawione/);
+    foto('po-gescie-powrotu');
   });
   await krok(9, 'fala', async () => {
     await swiezo();
@@ -295,8 +297,9 @@ async function przyklad() {
     await dotknij(/Pracownia Lipowa/);
     foto('kontrahent-wybrany');
     for (let i = 0; i < 12 && znajdz('SZCZEGÓŁY').length === 0; i++) await przewin(500);
-    await dotknij('Zmień', { ktory: -1 });
-    for (let i = 0; i < 6 && znajdz(/^Data wystawienia:/).length === 0; i++) await przewin(400);
+    for (let i = 0; i < 6 && !znajdz(/^Data wystawienia, /).some((w) => w.y2 < 1850); i++) await przewin(300);
+    await dotknij(/^Data wystawienia, /);
+    for (let i = 0; i < 6 && !znajdz(/^Data wystawienia:/).some((w) => w.y2 < 1850); i++) await przewin(300);
     await dotknij(/^Data wystawienia:/);
     foto('kalendarz');
     await wstecz();
@@ -319,9 +322,13 @@ async function przyklad() {
     for (const x of [860, 800, 720, 620, 500, 360, 220]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
     foto('przesuniecie-wiersza');
     powloka(`input motionevent UP 220 ${wiersz.y}`);
-    await spij(500);
-    foto('po-przesunieciu');
+    for (let i = 1; i <= 4; i++) {
+      await spij(400);
+      foto(`po-przesunieciu-${i}`);
+    }
     await czekajNa('Cofnij', { ms: 4000 });
+    await dotknij('Cofnij');
+    foto('po-cofnieciu');
   });
   await krok(11, 'odswiezanie-i-przytrzymanie', async (uwaga) => {
     await swiezo();
@@ -368,12 +375,18 @@ async function przyklad() {
     await czekajNa('Nowa faktura');
   });
   await krok(17, 'a-miniatura-w-ostatnich', async (uwaga) => {
+    // Wprost z aplikacji system pokazuje jej żywy obraz; miniaturę robi dopiero po wyjściu z niej.
     await swiezo();
     await zakladka('Faktury');
     powloka('input keyevent KEYCODE_APP_SWITCH');
     await spij(1500);
-    foto('ostatnie-aplikacje');
-    uwaga('zrzut do oceny: czy miniatura pokazuje kwoty');
+    foto('ostatnie-wprost-z-aplikacji');
+    powloka('input keyevent KEYCODE_HOME');
+    await spij(1500);
+    powloka('input keyevent KEYCODE_APP_SWITCH');
+    await spij(1500);
+    foto('ostatnie-po-wyjsciu');
+    uwaga('zrzuty do oceny: czy miniatura pokazuje kwoty');
     powloka('input keyevent KEYCODE_HOME');
   });
   await krok(17, 'b-blokada-nad-arkuszem', async () => {
@@ -447,7 +460,8 @@ function przesunZegar(minuty) {
 async function wypelnij(etykieta, tekst, { ktore = 0, zPozycji = false } = {}) {
   const pola = () => znajdz(etykieta).filter((w) => w.klasa === 'EditText');
   if (zPozycji) for (let i = 0; i < 10 && znajdz('Cena netto').length === 0; i++) await przewin(500);
-  for (let i = 0; i < 12 && pola().length === 0; i++) await przewin(400);
+  // Pole pod przypiętym przyciskiem na dole jest w drzewie, ale dotknięcie trafiłoby w przycisk.
+  for (let i = 0; i < 12 && !(pola().at(ktore)?.y2 < 1850); i++) await przewin(400);
   await wpiszWPole(etykieta, tekst, { ktore });
   if (goraKlawiatury() !== null) await wstecz();
 }

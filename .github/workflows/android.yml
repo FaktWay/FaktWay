@@ -86,9 +86,10 @@ jobs:
       matrix:
         # przyklad i wyglad: APK na telefon z danymi przykładowymi; serwer: APK
         # dla emulatora na lokalnym serwerze testowym.
-        # starszy: to samo APK co serwer na Androidzie 12 i 9.
+        # starszy: to samo APK co serwer na Androidzie 12 i 9. API 36: „wstecz” działa tam inną drogą niż na 35.
         include:
           - { czesc: przyklad, api: 35 }
+          - { czesc: przyklad, api: 36 }
           - { czesc: wyglad, api: 35 }
           - { czesc: serwer, api: 35 }
           - { czesc: starszy, api: 31 }
