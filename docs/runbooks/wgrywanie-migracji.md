@@ -15,7 +15,7 @@
    gałęzi nie wgrywa się — PR może się jeszcze zmienić, a baza nie.
 2. **Numer z `nastepna-migracja.mjs`.** `node scripts/dev/nastepna-migracja.mjs`
    wypisuje następny wolny numer (największy z `origin/main`, katalogu
-   roboczego i otwartych PR, plus jeden; `00200` jest zajęte, wyjątek
+   roboczego, innych worktree na tym komputerze i otwartych PR, plus jeden; `00200` jest zajęte, wyjątek
    z audytu bloku 1). Nowa migracja bierze ten numer. Wiersza w rejestrze
    `docs/koordynacja/CLAUDE-DO-CODEXA.md` nie dopisujesz: tabela jest od 00207
    zamrożoną historią (do 00206 włącznie), bo wspólny wiersz kłócił każde dwa
