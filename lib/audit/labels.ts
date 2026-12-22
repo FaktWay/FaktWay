@@ -80,6 +80,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'calendar_feed.created': 'Adres kalendarza utworzony',
   'calendar_feed.regenerated': 'Adres kalendarza wymieniony',
   'calendar_feed.deleted': 'Adres kalendarza usunięty',
+  'biuro.documents_marked': 'Biuro oznaczyło komplet dokumentów miesiąca albo go cofnęło',
+  'biuro.exception_checked': 'Biuro sprawdziło wyjątek w miesiącu',
   'accountant.token_created': 'Dostęp dla księgowej utworzony',
   'accountant.token_revoked': 'Dostęp dla księgowej cofnięty',
   'accountant.access_used': 'Księgowa pobrała dane',
