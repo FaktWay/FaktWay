@@ -902,7 +902,8 @@
       "poziom": "R2",
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
-        "lib/demo/**"
+        "lib/demo/**",
+        "scripts/demo/**"
       ]
     },
     {
