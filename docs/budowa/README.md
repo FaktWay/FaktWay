@@ -84,8 +84,8 @@ tylko pokazuje stan i niczego nie zajmuje.
 ### Seria zadań
 
 Serię zaczyna człowiek (`/nastepne-zadanie`). Budowniczy bierze następne zadanie, dopiero
-gdy jego poprzedni PR jest scalony, w kolejce albo ma wszystko zielone i czeka tylko na
-`zgoda:*`. Kończy po 5 zadaniach, a wcześniej przy `STOP`, braku wolnych zadań, blokadzie,
+gdy jego poprzedni PR jest scalony albo w kolejce. PR, od którego kontrola żąda `zgoda:*`,
+to blokada: na gałęzi `budowa/*` żadna taka zgoda się nie liczy. Kończy po 5 zadaniach, a wcześniej przy `STOP`, braku wolnych zadań, blokadzie,
 dwóch nieudanych naprawach z rzędu albo po pierwszym kompakcie rozmowy (wtedy kończy
 bieżące zadanie). Na końcu jeden raport o całej serii.
 

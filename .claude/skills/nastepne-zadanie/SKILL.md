@@ -16,6 +16,7 @@ Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protok
 4. Gałąź. Skrypt sam mówi „Na origin jest już gałąź budowa/<id>-… bez otwartego PR”, gdy taka jest. Dla pewności `gh pr list --search "<id>" --state open` i `git branch -r --list 'origin/budowa/<id>-*'`:
    - jest otwarty PR albo wypchnięta gałąź tego zadania: pracujesz na niej (`git switch <gałąź>`), bez drugiej gałęzi i drugiego PR;
    - nie ma: nowa od świeżego `origin/main`, `git switch -c budowa/<id>-<temat> origin/main` (np. `budowa/Z-001-lista-faktur`).
+   Po przejściu na gałąź `bash scripts/dev/przygotuj-worktree.sh`: od poprzedniego zadania `main` mógł dostać nowe paczki.
    Wypychaj commity w trakcie pracy: świeży commit na gałęzi zadania przedłuża zajęcie (liczy się data commita), a po 90 minutach ciszy zadanie może przejąć inna sesja.
 5. Najpierw czerwony test na prawdziwej ścieżce (mocki tylko HTTP i baza; wyzwalacze, RPC i uprawnienia w `tests/rls-*.test.ts`). Uruchom i zobacz czerwony, dopiero potem kod. Każde kryterium zadania ma test albo w postępie piszesz, dlaczego się nie da.
 6. Załóż albo uzupełnij `docs/budowa/postep/<id>.md` (format w `docs/budowa/postep/README.md`): co zrobione, co zostało, co było czerwone przed zmianą.
@@ -36,21 +37,21 @@ Role i format planu: `docs/budowa/README.md`. Protokół: `AGENTS.md` („Protok
     - `docs/budowa/zadania.json`: zmienia go tylko planista (gałąź `planista/*`). Gdy zadanie jest źle opisane, napisz to w postępie i w opisie PR.
     - ścieżek z list `MASZYNERIA` i `WIEDZA` w `scripts/filtr/straz.mjs` (m.in. `.github/workflows/**`, `scripts/ci/**`, `scripts/filtr/**`, `.githooks/**`, `.claude/**`, `filtr/przepisy/**`, `lib/ksiegowosc/parametry/**`, złote przypadki). Gdy zadanie ich wymaga, stop i opisz w postępie, czego potrzeba.
 11. Hooka przed pushem nie omijasz. Gdy coś blokuje, stop i napisz w raporcie, czego potrzeba od właściciela.
-12. Po otwarciu PR czekasz na kontrole jednym poleceniem w tle i nie zaglądasz w trakcie. Kończy się od razu po czerwonej kontroli, a przy zielonych wtedy, gdy PR trafi do kolejki:
+12. Po otwarciu PR czekasz jednym poleceniem w tle i nie zaglądasz w trakcie. Kończy się po pierwszej czerwonej kontroli, a przy zielonych wtedy, gdy PR trafi do kolejki:
 
     ```bash
-    sleep 60; gh pr checks <nr> --watch --interval 60 >/dev/null && for i in $(seq 1 25); do gh pr view <nr> --json state,labels --jq '.state, .labels[].name' | grep -qxE 'MERGED|scal' && break; sleep 60; done; gh pr checks <nr>; gh pr view <nr> --json state,labels,mergeable
+    sleep 60; gh pr checks <nr> --watch --fail-fast --interval 60 >/dev/null && for i in $(seq 1 25); do gh pr view <nr> --json state,labels --jq '.state, .labels[].name' | grep -qxE 'MERGED|CLOSED|scal' && break; sleep 60; done; gh pr checks <nr>; gh pr view <nr> --json state,labels,mergeable
     ```
 
-    - Czerwona kontrola albo konflikt: naprawiasz jak w kroku 9 i czekasz od nowa. Kontrole nadal w toku (zerwane połączenie, job dołączony później): to samo polecenie jeszcze raz.
-    - Następne zadanie bierzesz, dopiero gdy PR jest scalony, w kolejce (`scal`) albo ma wszystko zielone i czeka tylko na `zgoda:*`. Najpierw sprawdzasz wcześniejsze PR tej serii (`gh pr view <nr> --json state,labels,mergeable`): wyrzucony z kolejki naprawiasz przed nowym zadaniem. Potem krok 1, a do `--zajmij` dopisujesz `--pomin <id>` za każde zadanie serii, którego PR czeka na zgodę; inaczej skrypt poda je znowu.
+    - Czerwona kontrola albo konflikt: naprawiasz jak w kroku 9 i czekasz od nowa. Kontrole nadal w toku (zerwane połączenie, job dołączony później): to samo polecenie jeszcze raz, najwyżej dwa razy z rzędu.
+    - Następne zadanie bierzesz, dopiero gdy PR jest scalony albo w kolejce (`scal`). Najpierw sprawdzasz wcześniejsze PR tej serii (`gh pr view <nr> --json state,labels,mergeable`): wyrzucony z kolejki, czyli otwarty bez `scal`, naprawiasz przed nowym zadaniem. Potem krok 1. Gdy skrypt odpowie „ma jeszcze kontrole w toku” o PR z kolejki, powtarzasz go po minucie: etykieta uruchamia kilka krótkich kontroli od nowa.
     - Prowadzisz licznik i piszesz go przy każdym nowym zadaniu („Seria: 2 z 5”).
 
     Koniec serii:
     - zrobione 5 zadań;
     - `STOP` na `main` albo skrypt startu nie daje kodu 0;
     - nie ma zadania do wzięcia;
-    - zadanie skończyło się blokadą: każde „stop” z kroków 1-11, także PR, którego mimo zielonych kontroli automat nie wpisał do kolejki w 25 minut;
+    - zadanie skończyło się blokadą: każde „stop” z kroków 1-11, PR, którego mimo zielonych kontroli automat nie wpisał do kolejki w 25 minut, i PR, od którego kontrola żąda `zgoda:*`. Na gałęzi `budowa/*` żadna taka zgoda się nie liczy (`etykietaWazna` w `scripts/filtr/straz.mjs`), więc ta zmiana należy do ustawiacza albo strażnika wzorców;
     - dwie nieudane naprawy z rzędu;
     - pierwszy kompakt rozmowy (zaczyna się ona wtedy od streszczenia): kończysz bieżące zadanie i nie bierzesz następnego.
-13. Raport na końcu serii: powód końca, a dla każdego zadania id, numer PR, stan (scalony, w kolejce, czeka na którą zgodę), tabela weryfikacji i co zostało. Stop.
+13. Przed raportem czekasz jeszcze w tle, aż PR z kolejki się scalą (ta sama pętla bez `scal` w `grep`, najwyżej godzinę). Wyrzuconego nikt inny nie podniesie, bo jego kontrole są zielone, a skrypt startu pokazuje go jako „Mają już PR”: naprawiasz go Ty. Raport: powód końca serii, a dla każdego zadania id, numer PR, stan (scalony, w kolejce, zablokowany i czym), tabela weryfikacji i co zostało. Stop.

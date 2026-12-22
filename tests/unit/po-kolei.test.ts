@@ -81,6 +81,22 @@ describe('po-kolei.sh', () => {
     expect(wpisy()).toEqual(['a start', 'a posprzątane', 'b start', 'b koniec']);
   });
 
+  it.each([
+    ['sam skrypt', 1],
+    ['cała grupa procesów', -1],
+  ])('sygnał na %s: kolejka czeka także na sprzątającego wnuka, gdy proces pośredni już zginął', async (_opis, znak) => {
+    const wnuk = `bash -c 'trap "sleep 0.6; echo posprzątane >>\\"$DZIENNIK\\"; exit 1" TERM; echo "a start" >>"$DZIENNIK"; sleep 30 & wait'; true`;
+    const a = start('a', 'bash', '-c', wnuk);
+    const poA = koniec(a);
+    await czekaj(() => wpisy().includes('a start'));
+    // Skrypt odświeża listę potomków co sekundę.
+    await new Promise((r) => setTimeout(r, 1300));
+    if (a.pid) process.kill(znak * a.pid, 'SIGTERM');
+    expect((await koniec(start('b', ...praca('b', 0)))).kod).toBe(0);
+    expect((await poA).kod).not.toBe(0);
+    expect(wpisy()).toEqual(['a start', 'posprzątane', 'b start', 'b koniec']);
+  }, 15_000);
+
   it('zatrzymanie w kolejce: skrypt kończy, polecenie nigdy nie rusza', async () => {
     const a = koniec(start('a', ...praca('a', 1)));
     await czekaj(() => wpisy().includes('a start'));

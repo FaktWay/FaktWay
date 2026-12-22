@@ -6,7 +6,7 @@
 #
 # Dwa buildy naraz nie mieszczą się w 16 GB pamięci, a lokalna baza i serwer E2E są
 # jedne dla wszystkich worktree. Blokada leży we wspólnym katalogu gita. Trzyma ją jądro
-# (`lockf` na macOS, `flock` na Linuksie), więc znika razem z procesem, także zabitym.
+# (`lockf` na macOS, `flock` na Linuksie), więc znika razem ze skryptem, także zabitym.
 # Usługi zostawione w tle (Colima, kontenery) blokady nie dziedziczą.
 # Zatrzymany skrypt zatrzymuje też polecenie.
 #
@@ -20,39 +20,51 @@ set -uo pipefail
 katalog="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 2
 blokada="$katalog/ciezkie-polecenie.lock"
 if command -v lockf >/dev/null 2>&1; then
-  sprawdz=(lockf -k -s -t 0 "$blokada")
-  zajmij=(lockf -k "$blokada")
+  sprobuj=(lockf -s -t 0 9)
+  zaczekaj=(lockf -s 9)
 elif command -v flock >/dev/null 2>&1; then
-  sprawdz=(flock -n "$blokada")
-  zajmij=(flock -o "$blokada")
+  sprobuj=(flock -n 9)
+  zaczekaj=(flock 9)
 else
   echo "Brak lockf i flock: nie da się pilnować kolejki." >&2
   exit 2
 fi
 
-# W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
-"${sprawdz[@]}" true || echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" 2>/dev/null | cut -c1-300)" >&2
+# Blokadę trzyma ten skrypt przez deskryptor 9. Polecenie go nie dostaje.
+exec 9>>"$blokada" || exit 2
+if ! "${sprobuj[@]}" 2>/dev/null; then
+  # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
+  echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" | cut -c1-300)" >&2
+  "${zaczekaj[@]}" &
+  trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
+  wait $! || exit 2
+fi
+printf '%s, od %s: %s\n' "$PWD" "$(date +%H:%M)" "$*" >"$blokada"
 
-export PO_KOLEI=1
-# Opis zapisuje dopiero ten, kto dostał blokadę.
-# shellcheck disable=SC2016
-"${zajmij[@]}" bash -c 'printf "%s, od %s: %s\n" "$PWD" "$(date +%H:%M)" "${*:2}" >"$1"; shift; exec "$@"' _ "$blokada" "$@" <&0 &
-straznik=$!
-
-# Zatrzymanie skryptu (limit czasu, Ctrl+C) idzie do polecenia i jego potomków. Strażnik blokady
-# zostaje, dopóki polecenie nie skończy; gdy dopiero czeka w kolejce, kończy sam.
-# shellcheck disable=SC2329
-potomkowie() { local p; for p in $(pgrep -P "$1"); do potomkowie "$p"; echo "$p"; done; }
-# shellcheck disable=SC2329
-zatrzymaj() {
-  local lista
-  lista="$(potomkowie "$straznik")"
-  # shellcheck disable=SC2086
-  kill -TERM ${lista:-$straznik} 2>/dev/null
+# Wszyscy potomkowie procesu $1, jednym odczytem listy procesów.
+potomkowie() {
+  ps -axo pid=,ppid= | awk -v k="$1" '{ r[$1] = $2 } END { t[k]; do { n = 0; for (p in r) if (!(p in t) && (r[p] in t)) { t[p]; print p; n = 1 } } while (n) }'
 }
+# Zatrzymanie skryptu (limit czasu, Ctrl+C) zatrzymuje polecenie razem z potomkami.
+stop=0
+# shellcheck disable=SC2086,SC2329
+zatrzymaj() { stop=1; lista="$lista $(potomkowie "$praca")"; kill -TERM "$praca" $lista 2>/dev/null; }
+lista=""
+export PO_KOLEI=1
+"$@" 9>&- <&0 &
+praca=$!
 trap zatrzymaj TERM INT HUP
-wait "$straznik"
+while kill -0 "$praca" 2>/dev/null; do
+  [ "$stop" = 1 ] || lista="$(potomkowie "$praca")"
+  sleep 1 9>&- & wait $!
+done
+wait "$praca"
 kod=$?
-# Sygnał przerywa `wait`: czekamy dalej na prawdziwy koniec.
-while kill -0 "$straznik" 2>/dev/null; do wait "$straznik"; kod=$?; done
-exit "$kod"
+[ "$stop" = 1 ] || exit "$kod"
+# Po sygnale blokada zostaje, dopóki potomkowie sprzątają (najwyżej minutę).
+for _ in $(seq 1 120); do
+  # shellcheck disable=SC2086
+  ps -o pid= -p "$(echo $lista | tr ' ' ',')" >/dev/null 2>&1 || break
+  sleep 0.5 9>&-
+done
+exit 143
