@@ -1,0 +1,125 @@
+name: Aplikacja na Androida
+
+# M12b (docs/koordynacja/PLAN-APLIKACJA-MOBILNA.md, sekcja 7a; opis i wgranie na
+# telefon: docs/runbooks/android-apk.md). Buduje APK z `mobile/` i przechodzi
+# aplikację na emulatorze, na lokalnym serwerze testowym. Bez sekretów, bez
+# konta Expo i EAS, bez produkcji; podpis kluczem testowym z szablonu Expo.
+# Uruchamiany ręcznie (Actions, „Aplikacja na Androida”, Run workflow). Nie jest
+# wymaganą kontrolą: w PR rusza tylko wtedy, gdy PR zmienia ten workflow albo
+# jego skrypty.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ustawienia/aplikacja-android-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: APK na Androida
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Ten sam kod aplikacji i skrypt budowania to ten sam APK: przebieg, który
+      # zmienia tylko obchód, bierze gotowe pliki zamiast budować je pół godziny.
+      - name: Gotowe APK z poprzedniego przebiegu
+        id: gotowe
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apk
+          key: android-apk-${{ hashFiles('mobile/**', 'lib/api/mobile/*.ts', 'scripts/ci/android-apk.sh', 'scripts/ci/android-klucz-lokalny.mjs') }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.gotowe.outputs.cache-hit != 'true'
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.gotowe.outputs.cache-hit != 'true'
+        with:
+          node-version: 22.23.4
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+      - name: Zależności aplikacji
+        if: steps.gotowe.outputs.cache-hit != 'true'
+        working-directory: mobile
+        run: pnpm install --frozen-lockfile
+      - name: Zbuduj APK
+        if: steps.gotowe.outputs.cache-hit != 'true'
+        run: |
+          df -h / | tail -1
+          export JAVA_HOME="${JAVA_HOME_17_X64}"
+          bash scripts/ci/android-apk.sh
+          df -h / | tail -1
+        env:
+          APK_DIR: apk
+      - name: APK do wgrania na telefon
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: faktway-android-telefon
+          path: apk/faktway-telefon.apk
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: APK dla emulatora
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: faktway-android-emulator
+          path: apk/faktway-emulator.apk
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  obchod:
+    name: Obchód na emulatorze
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: pnpm
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.122.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: faktway-android-*
+          path: apk
+          merge-multiple: true
+      - name: Zależności strony
+        run: pnpm install --frozen-lockfile
+      - name: Emulator Androida
+        run: bash scripts/ci/android-emulator.sh 35
+      - name: Lokalny serwer testowy
+        run: bash scripts/ci/android-serwer.sh
+        env:
+          CI: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+          NODE_OPTIONS: '--max-old-space-size=6144'
+      - name: Obchód aplikacji
+        run: node scripts/ci/android-obchod.mjs
+        env:
+          APK_DIR: apk
+          OBCHOD_DIR: obchod
+      - name: Zrzuty i wynik obchodu
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: obchod-android
+          path: obchod/
+          retention-days: 14
+          if-no-files-found: warn
