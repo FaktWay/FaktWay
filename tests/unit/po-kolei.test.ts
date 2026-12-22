@@ -168,11 +168,12 @@ describe('po-kolei.sh', () => {
 describe('umiejętność budowniczego', () => {
   const tresc = readFileSync(resolve(__dirname, '../../.claude/skills/nastepne-zadanie/SKILL.md'), 'utf8');
 
-  it('build i lokalny E2E idą przez po-kolei.sh, a seria ma koniec', () => {
+  it('build i lokalny E2E idą przez po-kolei.sh, a sesja robi jedno zadanie', () => {
     expect(tresc).toContain('bash scripts/dev/po-kolei.sh pnpm build');
     // Bez --no-bundler `expo run:ios` zostaje jako serwer Metro i nie oddaje kolejki.
     expect(tresc).toContain('bash scripts/dev/po-kolei.sh pnpm --dir mobile run ios --no-bundler');
-    expect(tresc).toMatch(/najwyżej 5 zadań/);
+    expect(tresc).toMatch(/Jedna sesja to jedno zadanie, jeden PR, raport i stop\./);
+    expect(tresc).not.toMatch(/\bseri[aięęą]/i);
   });
 
   it('na gałęzi budowa/* żadna zgoda się nie liczy, nawet nadana przez właściciela, tak jak mówi umiejętność', () => {
