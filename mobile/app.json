@@ -73,7 +73,8 @@
           "cameraPermission": "FaktWay skanuje paragon albo fakturę aparatem, żeby odczytać z niej wydatek.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/android-marka"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -68,6 +68,26 @@ async function swiezo() {
   await dotknij(/^Odblokuj/);
   await czekajNa('Nowa faktura');
 }
+/** Ikona po prawej w górnym pasku, gdy nie ma nazwy dostępności (menu Compose w ekranach R1 i R2). */
+async function ikonaPaska() {
+  for (let i = 0; i < 6; i++) {
+    const ikona = drzewo().find((w) => w.klikalny && !w.opis && !w.tekst && w.klasa === 'Button' && w.y1 > 100 && w.y2 < 300 && w.x1 > 540);
+    if (ikona) return dotknij(ikona);
+    await spij(700);
+  }
+  throw new Error('w pasku nie ma ikony menu');
+}
+/** Pisze do pola formularza i sprawdza, że pole naprawdę dostało tekst. */
+async function wpiszWPole(etykieta, tekst, { ktore = 0 } = {}) {
+  const pole = () => znajdz(etykieta).filter((w) => w.klasa === 'EditText').at(ktore);
+  for (let i = 0; i < 4 && !pole()?.aktywny; i++) {
+    const cel = pole();
+    if (!cel) throw new Error(`nie ma pola „${etykieta}”`);
+    await dotknij(cel);
+  }
+  await wpisz(tekst);
+}
+const SZCZEGOL = /^(HISTORIA|Wyślij do KSeF|Popraw fakturę)$/;
 const zakladka = (nazwa) => dotknij(new RegExp(`^${nazwa}(,.*|\\n.*)?$`), { ktory: -1 });
 
 // ── Część 1: APK na telefon, dane przykładowe ──────────────────────────
@@ -139,25 +159,25 @@ async function przyklad() {
     await swiezo();
     await zakladka('Faktury');
     zapiszDrzewo('faktury-pasek');
-    await dotknij(/Filtry/);
+    await ikonaPaska();
     foto('menu-filtry');
     zapiszDrzewo('menu-filtry');
     await dotknij(/Status KSeF/);
     foto('menu-status');
     await dotknij('Szkice');
     foto('menu-po-wyborze');
-    await dotknij(/Filtry/);
+    await ikonaPaska();
     await dotknij(/Status KSeF/);
     foto('menu-ptaszek');
   });
   await krok(5, 'menu-szczegolu', async () => {
     await swiezo();
     await otworzLink('faktury/f14');
-    await dotknij(/Akcje faktury|Więcej akcji/);
+    await dotknij('Akcje faktury');
     foto('menu-szczegolu');
     zapiszDrzewo('menu-szczegolu');
   });
-  await krok(6, 'wyszukiwarka', async () => {
+  await krok(6, 'wyszukiwarka', async (uwaga) => {
     await swiezo();
     await zakladka('Faktury');
     await dotknij(/Search|Szukaj|Wyszukaj/);
@@ -166,8 +186,14 @@ async function przyklad() {
     await spij(600);
     foto('szukaj-wynik');
     wymagaj(znajdz(/Hotel Nad Zatok/).length > 0, 'brak wyniku wyszukiwania');
-    await wstecz();
-    await wstecz();
+    let ile = 0;
+    while (znajdz('Nowa faktura').length === 0 || znajdz('Faktury').filter((w) => w.y2 < 300).length === 0) {
+      wymagaj(ile < 4, 'cztery razy wstecz nie zamyka wyszukiwania');
+      await wstecz();
+      ile++;
+    }
+    uwaga(`wyszukiwanie zamyka się po ${ile} × wstecz`);
+    wymagaj(naWierzchu(), 'wstecz wyszedł z aplikacji');
     foto('szukaj-po-zamknieciu');
   });
   await krok(7, 'przyciski-z-napisem', async () => {
@@ -178,13 +204,23 @@ async function przyklad() {
     await czekajNa(/^Rodzaj listy faktur$|Wystawione/);
     await otworzLink('faktury/nowa/vat?wprost=1');
     wymagaj(znajdz('Szkic').length > 0, 'brak przycisku „Szkic” w pasku');
-    for (const w of [...znajdz('Szkic'), ...znajdz('Anuluj')]) wymagaj(w.y2 - w.y1 >= 120, `cel dotyku ${w.opis || w.tekst} ma ${w.y2 - w.y1} px (48 dp to 126 px)`);
+    for (const w of [...znajdz('Szkic'), ...znajdz('Anuluj')].filter((x) => x.klikalny)) wymagaj(w.y2 - w.y1 >= 120, `cel dotyku ${w.opis || w.tekst} ma ${w.y2 - w.y1} px (48 dp to 126 px)`);
+  });
+  await krok(7, 'wyslanie-emailem', async () => {
+    await swiezo();
+    await otworzLink('faktury/email?id=f14');
+    await czekajNa('Wyślij');
+    foto('email-pasek');
+    await wpiszWPole('Do', 'klient@przyklad.pl');
+    await dotknij('Wyślij');
+    foto('email-po-wyslaniu');
+    wymagaj(znajdz(/^Wysłano do/).length > 0 || znajdz('Wyślij').length === 0, 'e-mail nie wyszedł');
   });
   await krok(8, 'wstecz-w-stosie', async () => {
     await swiezo();
     await zakladka('Faktury');
     await dotknij(/^Hotel Nad Zatoką/);
-    await czekajNa(/Razem brutto|Do zapłaty/);
+    await czekajNa(SZCZEGOL);
     await wstecz();
     await czekajNa(/Wystawione/);
     await otworzLink('koszty/dodaj');
@@ -200,9 +236,8 @@ async function przyklad() {
     await wstecz();
     wymagaj(znajdz('Szkic').length === 0, 'formularz bez zmian nie zamknął się od razu');
     await otworzLink('faktury/nowa/vat?wprost=1');
-    const pole = znajdz('Nazwa').find((w) => w.klasa === 'EditText') ?? (await czekajNa('Nazwa'));
-    await dotknij(pole);
-    await wpisz('Test');
+    await czekajNa('Szkic');
+    await wpiszWPole('Nazwa', 'Test');
     foto('formularz-pisanie');
     await wstecz(); // chowa klawiaturę
     if (znajdz(/Odrzucić zmiany/).length === 0) await wstecz();
@@ -226,7 +261,7 @@ async function przyklad() {
     await swiezo();
     await zakladka('Faktury');
     await dotknij(/^Hotel Nad Zatoką/);
-    await czekajNa(/Razem brutto|Do zapłaty/);
+    await czekajNa(SZCZEGOL);
     powloka('input motionevent DOWN 2 1200');
     for (const x of [60, 160, 280, 420]) powloka(`input motionevent MOVE ${x} 1200`);
     await spij(500);
@@ -239,7 +274,7 @@ async function przyklad() {
     await swiezo();
     const fala = async (wzor, nazwa) => przytrzymaj(await czekajNa(wzor), () => foto(`fala-${nazwa}`));
     await fala('Nowa faktura', 'przycisk-glowny');
-    await fala(/^Wykresy i raport miesiąca/, 'wiersz');
+    await fala(/^Telekom Wschód/, 'wiersz');
     await zakladka('Faktury');
     await fala(/^Cykliczne/, 'pigulka');
     await fala(/^Wystawione/, 'pigulka-wybrana');
@@ -258,7 +293,9 @@ async function przyklad() {
     zapiszDrzewo('menu-kontrahent');
     await dotknij(/Pracownia Lipowa/);
     foto('kontrahent-wybrany');
-    for (let i = 0; i < 12 && znajdz(/^Data wystawienia:/).length === 0; i++) await przewin(500);
+    for (let i = 0; i < 12 && znajdz('SZCZEGÓŁY').length === 0; i++) await przewin(500);
+    await dotknij('Zmień', { ktory: -1 });
+    for (let i = 0; i < 6 && znajdz(/^Data wystawienia:/).length === 0; i++) await przewin(400);
     await dotknij(/^Data wystawienia:/);
     foto('kalendarz');
     await wstecz();
@@ -276,12 +313,11 @@ async function przyklad() {
   await krok(11, 'gest-zaplacona', async () => {
     await swiezo();
     await zakladka('Faktury');
-    const wiersz = znajdz(/zł, (Po terminie|termin|Nieopłacon|Do zapłaty|Przyjęt|W terminie)/)[0] ?? znajdz(/, .*zł, /)[1];
-    wymagaj(wiersz, 'nie ma wiersza faktury do przesunięcia');
+    const wiersz = await czekajNa(/^Kowalczyk Studio, /);
     powloka(`input motionevent DOWN 900 ${wiersz.y}`);
-    for (const x of [780, 640, 480, 360]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
+    for (const x of [860, 800, 720, 620, 500, 360, 220]) powloka(`input motionevent MOVE ${x} ${wiersz.y}`);
     foto('przesuniecie-wiersza');
-    powloka(`input motionevent UP 360 ${wiersz.y}`);
+    powloka(`input motionevent UP 220 ${wiersz.y}`);
     await spij(500);
     foto('po-przesunieciu');
     await czekajNa('Cofnij', { ms: 4000 });
@@ -298,7 +334,7 @@ async function przyklad() {
     powloka(`input swipe ${w.x} ${w.y} ${w.x} ${w.y} 1200`);
     await spij(900);
     foto('po-przytrzymaniu');
-    uwaga(znajdz(/Razem brutto/).length > 0 ? 'przytrzymanie otwiera fakturę' : 'przytrzymanie nic nie otwiera');
+    uwaga(znajdz(SZCZEGOL).length > 0 ? 'przytrzymanie otwiera fakturę, bez menu' : 'przytrzymanie nic nie otwiera');
   });
   await krok(12, 'wylogowanie-i-logowanie', async () => {
     await swiezo();
@@ -411,10 +447,7 @@ async function wypelnij(etykieta, tekst, { ktore = 0, zPozycji = false } = {}) {
   const pola = () => znajdz(etykieta).filter((w) => w.klasa === 'EditText');
   if (zPozycji) for (let i = 0; i < 10 && znajdz('Cena netto').length === 0; i++) await przewin(500);
   for (let i = 0; i < 12 && pola().length === 0; i++) await przewin(400);
-  const pole = pola().at(ktore);
-  if (!pole) throw new Error(`nie ma pola „${etykieta}”`);
-  await dotknij(pole);
-  await wpisz(tekst);
+  await wpiszWPole(etykieta, tekst, { ktore });
   if (goraKlawiatury() !== null) await wstecz();
 }
 

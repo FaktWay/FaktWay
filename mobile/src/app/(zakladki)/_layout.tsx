@@ -5,6 +5,7 @@ import { Platform, useWindowDimensions } from 'react-native';
 import { useStanFaktur } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
 import { useKolory } from '@/wyglad/kolory';
+import { SKALA_PIONOWA } from '@/wyglad/odstepy';
 import { czcionka } from '@/wyglad/typografia';
 import { ETYKIETA_ZAKLADKI, minimalizacjaPaska, rozmiarEtykietyZakladki } from '@/wyglad/zakladki';
 
@@ -36,7 +37,16 @@ export default function Zakladki() {
         default: { fontFamily: czcionka('medium'), fontSize: rozmiarEtykiety, color: kolory.etykietaDrugorzedna },
         selected: { fontFamily: czcionka('medium'), fontSize: rozmiarEtykiety, color: kolory.akcent },
       }}
-      minimizeBehavior={minimalizacjaPaska(fontScale)}>
+      minimizeBehavior={minimalizacjaPaska(fontScale)}
+      // Android (M12b): bez tego system rysuje pod wybraną zakładką ciemnoszarą plamę z motywu i pokazuje tylko jej napis.
+      // Przy dużym tekście zostaje sam napis wybranej, bo pięć obok siebie się nie mieści.
+      {...(Platform.OS === 'android'
+        ? {
+            backgroundColor: kolory.tloKomorki,
+            indicatorColor: kolory.akcentTlo,
+            labelVisibilityMode: fontScale >= SKALA_PIONOWA ? ('selected' as const) : ('labeled' as const),
+          }
+        : {})}>
       <NativeTabs.Trigger name="(pulpit)">
         <NativeTabs.Trigger.Label>Pulpit</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon

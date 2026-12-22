@@ -15,6 +15,7 @@
  * - `app.json` bez zablokowanych uprawnień, których aplikacja nie używa.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
@@ -220,5 +221,49 @@ describe('konfiguracja Androida (app.json)', () => {
     const nazwy = config.plugins.map((w) => (Array.isArray(w) ? w[0] : w));
     expect(nazwy).toEqual(expect.arrayContaining(['expo-image-picker', 'expo-local-authentication']));
     expect(config.android.blockedPermissions).not.toContain('android.permission.CAMERA');
+  });
+});
+
+/** Pierwszy obchód na emulatorze (docs/mobile/OBCHOD-ANDROID-2026-12-22.md). */
+describe('M12b: poprawki po obchodzie na emulatorze', () => {
+  const czytaj = (sciezka: string) => readFileSync(join(SRC, sciezka), 'utf8');
+  const marka = createRequire(join(MOBILE, 'package.json'));
+  const wtyczka = () => {
+    const modul: { exports: Record<string, unknown> } = { exports: {} };
+    runInNewContext(readFileSync(join(MOBILE, 'plugins/android-marka.js'), 'utf8'), { module: modul, exports: modul.exports, require: () => ({}) });
+    return modul.exports as unknown as { bezMiniatury: (zrodlo: string) => string; AKCENT: { jasny: string; ciemny: string } };
+  };
+
+  it('miniatura w ostatnich aplikacjach bez kwot: MainActivity wyłącza ją od Androida 13', () => {
+    const app = marka('./app.json') as { expo: { plugins: unknown[] } };
+    expect(app.expo.plugins).toContain('./plugins/android-marka');
+    const zrodlo = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}\n';
+    const { bezMiniatury } = wtyczka();
+    const po = bezMiniatury(zrodlo);
+    expect(po).toContain('    super.onCreate(null)\n    if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)\n');
+    expect(bezMiniatury(po)).toBe(po);
+    expect(() => bezMiniatury('class MainActivity')).toThrow(/super\.onCreate/);
+  });
+
+  it('przyciski okien systemowych w kolorze marki z palety', () => {
+    const { AKCENT } = wtyczka();
+    const akcenty = [...czytaj('wyglad/paleta.ts').matchAll(/^\s+akcent: '(#[0-9A-F]{6})'/gm)].map((m) => m[1]);
+    expect([AKCENT.jasny, AKCENT.ciemny]).toEqual(akcenty);
+  });
+
+  it('arkusz e-maila na Androidzie to pełny ekran z paskiem („Wyślij” i „Anuluj”)', () => {
+    const uklad = czytaj('app/(zakladki)/faktury/_layout.tsx');
+    expect(uklad).toMatch(/Platform\.OS === 'android'\s*\?\s*\(\{ presentation: 'modal' \} as const\)/);
+    expect(uklad).toMatch(/name="email" options=\{\{ \.\.\.ARKUSZ_EMAIL/);
+  });
+
+  it('pasek zakładek w kolorach marki, z napisami przy każdej zakładce', () => {
+    const uklad = czytaj('app/(zakladki)/_layout.tsx');
+    expect(uklad).toContain('indicatorColor: kolory.akcentTlo');
+    expect(uklad).toMatch(/labelVisibilityMode: fontScale >= SKALA_PIONOWA \? \('selected' as const\) : \('labeled' as const\)/);
+  });
+
+  it('pod blokadą czytnik ekranu nie widzi aplikacji', () => {
+    expect(czytaj('app/_layout.tsx')).toContain("importantForAccessibility={zablokowana ? 'no-hide-descendants' : 'auto'}");
   });
 });
