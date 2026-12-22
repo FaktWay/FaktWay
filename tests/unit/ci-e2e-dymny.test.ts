@@ -26,7 +26,7 @@ describe('CI: zestaw dymny E2E', () => {
     expect(ci).toMatch(/^ {2}e2e-dymny:\n {4}name: 'E2E: zestaw dymny'\n/m);
     const job = jobBlock('e2e-dymny');
     expect(job).toContain('run: scripts/ci/e2e-dymny.sh');
-    expect(job).toContain('playwright install --with-deps chromium');
+    expect(job).toContain('run: scripts/ci/przegladarka.sh');
   });
 
   it('job biegnie zawsze i jego porażka jest porażką (kontrola wymagana)', () => {
