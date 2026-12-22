@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -14,14 +14,12 @@ const root = process.cwd();
 const SKRYPT = join(root, 'scripts/ci/przegladarka.sh');
 
 /** Skrypt z atrapami: `kody` to wyniki kolejnych pobrań, `brak` to biblioteka, której nie ma. */
-function uruchom({ kody = [0], brak = '' }: { kody?: number[]; brak?: string } = {}) {
+function uruchom({ kody = [0], brak = '', kodLdd = 0, program = 'chrome-headless-shell' }: { kody?: number[]; brak?: string; kodLdd?: number; program?: string } = {}) {
   const katalog = mkdtempSync(join(tmpdir(), 'przegladarka-'));
   const dziennik = join(katalog, 'wywolania.log');
   const przegladarki = join(katalog, 'przegladarki');
   mkdirSync(join(przegladarki, 'chromium_headless_shell-1/chrome-linux'), { recursive: true });
-  const program = join(przegladarki, 'chromium_headless_shell-1/chrome-linux/chrome-headless-shell');
-  writeFileSync(program, '');
-  chmodSync(program, 0o755);
+  writeFileSync(join(przegladarki, 'chromium_headless_shell-1/chrome-linux', program), '');
   // Atrapy jako funkcje powłoki (BASH_ENV), nie nowe programy: macOS sprawdza każdy nowy
   // plik wykonywalny i pod obciążeniem test nie mieścił się w limicie czasu.
   const atrapy = join(katalog, 'atrapy.sh');
@@ -29,7 +27,7 @@ function uruchom({ kody = [0], brak = '' }: { kody?: number[]; brak?: string } =
     atrapy,
     `timeout() { echo "timeout $*" >>"${dziennik}"; shift 3; "$@"; }
 sleep() { :; }
-ldd() { echo "  ${brak ? `${brak} => not found` : 'libnss3.so => /usr/lib/libnss3.so'}"; }
+ldd() { echo "  ${brak ? `${brak} => not found` : 'libnss3.so => /usr/lib/libnss3.so'}"; return ${kodLdd}; }
 pnpm() {
   echo "pnpm $*" >>"${dziennik}"
   case " $* " in *" install-deps "*) return 0 ;; esac
@@ -70,6 +68,15 @@ describe('CI: przeglądarka do testów', () => {
     expect(kod).toBe(0);
     expect(wyjscie).toMatch(/::warning::.*libnss3\.so/);
     expect(pnpm.at(-1)).toBe('pnpm exec playwright install-deps chromium');
+  });
+
+  it('błąd ldd nie ukrywa brakującej biblioteki, a nieznany układ plików daje ostrzeżenie', () => {
+    const blad = uruchom({ brak: 'libnss3.so', kodLdd: 1 });
+    expect(blad.kod, blad.wyjscie).toBe(0);
+    expect(blad.pnpm.at(-1)).toBe('pnpm exec playwright install-deps chromium');
+    const nieznany = uruchom({ program: 'inna-nazwa' });
+    expect(nieznany.kod).toBe(0);
+    expect(nieznany.wyjscie).toMatch(/::warning::.*nie znalaz/i);
   });
 
   it('zestaw dymny i pełny używają skryptu, a limit zestawu dymnego zostaje 25 minut', () => {

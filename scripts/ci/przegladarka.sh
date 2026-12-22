@@ -24,9 +24,12 @@ done
 
 katalog="${PLAYWRIGHT_BROWSERS_PATH:-${HOME}/.cache/ms-playwright}"
 brakuje=""
+znalezione=0
 while IFS= read -r program; do
-  brakuje+="$(ldd "${program}" 2>/dev/null | awk '/not found/ { print $1 }')"$'\n'
+  znalezione=$((znalezione + 1))
+  brakuje+="$({ ldd "${program}" 2>/dev/null || true; } | awk '/not found/ { print $1 }')"$'\n'
 done < <(find "${katalog}" -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \))
+[ "${znalezione}" -gt 0 ] || echo "::warning::Nie znalazłem programu Chromium w ${katalog}, więc nie sprawdziłem jego bibliotek."
 brakuje="$(sort -u <<<"${brakuje}" | sed '/^$/d' | tr '\n' ' ')"
 if [ -n "${brakuje}" ]; then
   echo "::warning::Obraz nie ma bibliotek dla Chromium: ${brakuje}. Dokładam je przez apt."
