@@ -9,11 +9,14 @@
 import { XMLParser } from 'fast-xml-parser';
 import { assertPlnCurrency, type ParsedInvoice, type ParsedLine, type ParsedParty } from './fa3-parser';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
-  parseAttributeValue: true,
+  // Atrybuty też jako tekst: „0012” albo 26 cyfr nie mogą stać się liczbą (Z-013).
+  parseAttributeValue: false,
+  entityDecoder: DEKODER_XML,
   // Wartości jako tekst: numer rachunku (26 cyfr), numer faktury „000123”
   // czy „1e3” nie mogą stać się liczbą (F-079). Kwoty czyta `parseNum`.
   parseTagValue: false,
@@ -352,7 +355,10 @@ function readKodFormularzaVariant(naglowek: Record<string, unknown>): string {
   const kod = naglowek.KodFormularza;
   if (kod && typeof kod === 'object' && !Array.isArray(kod)) {
     const v = (kod as Record<string, unknown>)['@_wariantFormularza'];
-    if (v != null && String(v).trim() !== '') return String(v).trim();
+    const wariant = v == null ? '' : String(v).trim();
+    // Atrybut jest tekstem; „03” to dalej wariant 3.
+    const liczba = Number(wariant);
+    if (wariant !== '') return Number.isInteger(liczba) && liczba > 0 ? String(liczba) : wariant;
   }
   if (typeof kod === 'string') {
     const m = kod.match(/\((\d+)\)/);

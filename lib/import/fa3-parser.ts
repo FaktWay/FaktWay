@@ -17,6 +17,7 @@
 
 import { XMLParser } from 'fast-xml-parser';
 import { roundToCents, validatePeselChecksum } from '@/lib/xml/invoice-calculator';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 import { FA3_NET_FIELDS, importVatRateFromFa3, type Fa3OnlyVatRate, type Fa3RateHeader } from '@/lib/xml/fa3-p12';
 import type { VatRate } from '@/types/invoice';
 import {
@@ -203,7 +204,9 @@ function rawFields<K extends string>(node: Record<string, unknown>, fields: read
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
-  parseAttributeValue: true,
+  // Atrybuty też jako tekst: „0012” albo 26 cyfr nie mogą stać się liczbą (Z-013).
+  parseAttributeValue: false,
+  entityDecoder: DEKODER_XML,
   // Wartości jako tekst: numer rachunku (26 cyfr), numer faktury „000123”
   // czy „1e3” nie mogą stać się liczbą (F-079). Kwoty czyta `parseNum`.
   parseTagValue: false,

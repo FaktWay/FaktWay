@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 
 /**
  * Regresja przy aktualizacji fast-xml-parser (5.7.1 → 5.12.1, nowy `strnum`
@@ -21,10 +22,14 @@ import { parseJpkFaXml } from '@/lib/import/jpk-fa-parser';
  * `parseNum` (nie parser), encje nazwane XML w nazwach dekodują się do znaków,
  * a atrybut `wariantFormularza` JPK_FA (jedyny atrybut liczbowy, który czyta
  * import) daje ten sam wariant.
+ *
+ * Z-013 (zmiana zamierzona, nie skutek aktualizacji): cztery parsery z `DEKODER_XML`
+ * (import FA(3), JPK_FA, płatność kosztu, opis błędu schematu) dekodują też
+ * odwołania liczbowe, a trzy z nich czytają atrybuty jako tekst.
  */
 
-// Pięć encji nazwanych XML. Odwołań liczbowych (`&#x141;`) parser nie dekoduje
-// ani w 5.7.1, ani w 5.12.1 (zostają dosłownie): to osobne ustalenie, nie skutek aktualizacji.
+// Pięć encji nazwanych XML. Odwołania liczbowe (`&#x141;`) sprawdza
+// `tests/unit/import-xml-odwolania-znakow.test.ts` (Z-013).
 const NAZWA = 'Kowalski &amp; Syn &lt;Łódź&gt; &quot;Ż&quot; &apos;Ś&apos;';
 const ODKODOWANA = 'Kowalski & Syn <Łódź> "Ż" \'Ś\'';
 
@@ -149,6 +154,7 @@ describe('XML dokumentów nie powstaje przez fast-xml-parser', () => {
  * fast-xml-parser 5.7.1 (sprzed aktualizacji); 5.12.1 musi dać to samo. Opcje
  * w teście muszą zgadzać się z opcjami w pliku (bez `isArray`, które zmienia tylko
  * kształt tablic): zmiana opcji w kodzie bez zmiany tego testu go zaczerwieni.
+ * Od Z-013 parsery z `entityDecoder: DEKODER_XML` dają „Ł” zamiast `&#x141;`.
  */
 const PROBKA = `<?xml version="1.0" encoding="UTF-8"?>
 <tns:Dokument xmlns:tns="http://crd.gov.pl/wzor/2025/06/25/13775/" kodSystemowy="FA (3)" wersjaSchemy="1-0E" wariantFormularza="3" kod="0012" rachunek="12345678901234567890123456" wykladnik="1e3" hex="0x1F" kwota="0012.50">
@@ -173,30 +179,15 @@ const WARTOSCI = {
 };
 const OGON = { Wykladnik: '1e3', Hex: '0x1F', Zero: '-0.00', Nazwa: 'Kowalski & Syn <Łódź> "Ż" \'Ś\' &#x141;' };
 
-const Z_ATRYBUTAMI = { ignoreAttributes: false, attributeNamePrefix: '@_', parseAttributeValue: true, parseTagValue: false, trimValues: true, removeNSPrefix: true };
+/** Ogon próbki z parserów z `DEKODER_XML`: odwołanie liczbowe zdekodowane. */
+const OGON_Z_DEKODEREM = { ...OGON, Nazwa: 'Kowalski & Syn <Łódź> "Ż" \'Ś\' Ł' };
+
 const ATRYBUTY_TEKSTEM = { ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, parseAttributeValue: false, trimValues: true, removeNSPrefix: true };
+const IMPORT_Z_DEKODEREM = { ...ATRYBUTY_TEKSTEM, entityDecoder: DEKODER_XML };
 const BEZ_ATRYBUTOW = { ignoreAttributes: true, removeNSPrefix: true, parseTagValue: false, trimValues: true };
-const FA3_POLA = { preserveOrder: true, ignoreAttributes: true, ignoreDeclaration: true, removeNSPrefix: true, parseTagValue: false, trimValues: true, processEntities: true };
+const FA3_POLA = { preserveOrder: true, ignoreAttributes: true, ignoreDeclaration: true, removeNSPrefix: true, parseTagValue: false, trimValues: true, processEntities: true, entityDecoder: DEKODER_XML };
 const GUS = { parseTagValue: false };
 
-const WYNIK_Z_ATRYBUTAMI = {
-  '?xml': { '@_version': 1, '@_encoding': 'UTF-8' },
-  Dokument: {
-    ...WARTOSCI,
-    Kwota: { '#text': '0012.50', '@_Ccy': 'PLN' },
-    ...OGON,
-    // Atrybuty liczbowe stają się liczbami (także 26 cyfr i „0012”) w obu wersjach.
-    // Import czyta z atrybutów tylko `kodSystemowy` (tekst) i `wariantFormularza`.
-    '@_kodSystemowy': 'FA (3)',
-    '@_wersjaSchemy': '1-0E',
-    '@_wariantFormularza': 3,
-    '@_kod': 12,
-    '@_rachunek': 1.2345678901234568e25,
-    '@_wykladnik': 1000,
-    '@_hex': 31,
-    '@_kwota': 12.5,
-  },
-};
 const WYNIK_ATRYBUTY_TEKSTEM = {
   '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
   Dokument: {
@@ -213,16 +204,20 @@ const WYNIK_ATRYBUTY_TEKSTEM = {
     '@_kwota': '0012.50',
   },
 };
+const WYNIK_IMPORT_Z_DEKODEREM = {
+  ...WYNIK_ATRYBUTY_TEKSTEM,
+  Dokument: { ...WYNIK_ATRYBUTY_TEKSTEM.Dokument, ...OGON_Z_DEKODEREM },
+};
 const WYNIK_BEZ_ATRYBUTOW = { '?xml': '', Dokument: { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
 const WYNIK_FA3_POLA = [
-  { Dokument: Object.entries({ ...WARTOSCI, Kwota: '0012.50', ...OGON }).map(([k, v]) => ({ [k]: [{ '#text': v }] })) },
+  { Dokument: Object.entries({ ...WARTOSCI, Kwota: '0012.50', ...OGON_Z_DEKODEREM }).map(([k, v]) => ({ [k]: [{ '#text': v }] })) },
 ];
 const WYNIK_GUS = { '?xml': '', 'tns:Dokument': { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
 
 const MIEJSCA: Array<[string, Record<string, unknown>, unknown]> = [
-  ['lib/import/fa3-parser.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
-  ['lib/import/jpk-fa-parser.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
-  ['lib/expenses/platnosc-kosztu.ts', Z_ATRYBUTAMI, WYNIK_Z_ATRYBUTAMI],
+  ['lib/import/fa3-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
+  ['lib/import/jpk-fa-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
+  ['lib/expenses/platnosc-kosztu.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/import/bank/camt053.ts', ATRYBUTY_TEKSTEM, WYNIK_ATRYBUTY_TEKSTEM],
   ['lib/bezpieczniki/fa3.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
   ['lib/bezpieczniki/jpk-ctrl.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
@@ -242,8 +237,10 @@ function opcjeZPliku(plik: string): Record<string, unknown> {
     .join('\n')
     .replace(/([A-Za-z_]+)\s*:/g, '"$1":')
     .replace(/'/g, '"')
+    .replace(/"entityDecoder":\s*DEKODER_XML/, '"entityDecoder": "DEKODER_XML"')
     .replace(/,\s*\}/g, '}');
-  return JSON.parse(json) as Record<string, unknown>;
+  const opcje = JSON.parse(json) as Record<string, unknown>;
+  return opcje.entityDecoder === 'DEKODER_XML' ? { ...opcje, entityDecoder: DEKODER_XML } : opcje;
 }
 
 describe('każdy XMLParser w kodzie: te same opcje i ten sam wynik co w 5.7.1', () => {
