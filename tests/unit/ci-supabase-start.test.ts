@@ -10,13 +10,20 @@ import { describe, expect, it } from 'vitest';
  * (przebiegi 51104462370 i 51106864080). Porty Supabase leżą w zakresie,
  * z którego Linux bierze porty połączeń wychodzących, więc pobieranie obrazów
  * mogło zająć port bazy tuż przed jej startem. Skrypt rezerwuje je wcześniej.
+ * Rezerwacja nie zwalnia portu zajętego przed nią (zadanie 158030249692: TIME-WAIT
+ * po `pnpm install`), więc skrypt czeka jeszcze, aż porty będą wolne.
  */
 const root = process.cwd();
 const SKRYPT = join(root, 'scripts/ci/supabase-start.sh');
 const PORT_ZAJETY = 'failed to bind host port for 0.0.0.0:54322: address already in use';
 
-/** Uruchamia skrypt z atrapami poleceń; zwraca kod, wyjście i kolejność wywołań. */
-function uruchom({ system = 'Linux', actions = 'true', kodStartu = 0, kodSudo = 0 } = {}) {
+const TIME_WAIT = 'TIME-WAIT 0 0 10.0.138.231:54322 104.16.11.34:443';
+
+/**
+ * Uruchamia skrypt z atrapami poleceń; zwraca kod, wyjście i kolejność wywołań.
+ * `zajetePrzez`: ile kolejnych odczytów `ss` widzi zajęty port.
+ */
+function uruchom({ system = 'Linux', actions = 'true', kodStartu = 0, kodSudo = 0, zajetePrzez = 0, kodSs = 0 } = {}) {
   const katalog = mkdtempSync(join(tmpdir(), 'supabase-start-'));
   const dziennik = join(katalog, 'wywolania.log');
   const atrapa = (nazwa: string, tresc: string) => {
@@ -26,6 +33,8 @@ function uruchom({ system = 'Linux', actions = 'true', kodStartu = 0, kodSudo = 
   atrapa('uname', `echo ${system}`);
   atrapa('sudo', `echo "sudo $*" >>"${dziennik}"\nif [ "$1" = ss ]; then echo "ESTAB 10.1.0.5:54322 users:((dockerd))"; exit 0; fi\nexit ${kodSudo}`);
   atrapa('supabase', `echo "supabase $*" >>"${dziennik}"\nif [ ${kodStartu} -ne 0 ]; then echo "${PORT_ZAJETY}" >&2; fi\nexit ${kodStartu}`);
+  atrapa('ss', `echo "ss $*" >>"${dziennik}"\n[ ${kodSs} -eq 0 ] || exit ${kodSs}\nif [ "$(grep -c '^ss ' "${dziennik}")" -le ${zajetePrzez} ]; then echo "${TIME_WAIT}"; fi`);
+  atrapa('sleep', `echo "sleep $*" >>"${dziennik}"`);
   const wynik = spawnSync('/bin/bash', [SKRYPT, '-x', 'studio,realtime'], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${katalog}:/usr/bin:/bin`, GITHUB_ACTIONS: actions },
@@ -38,9 +47,34 @@ describe('CI: start lokalnego Supabase', () => {
   it('na maszynie GitHuba rezerwuje porty Supabase przed startem i przekazuje argumenty', () => {
     const { kod, wywolania } = uruchom();
     expect(kod).toBe(0);
-    expect(wywolania).toHaveLength(2);
+    expect(wywolania).toHaveLength(3);
     expect(wywolania[0]).toMatch(/^sudo sysctl -w net\.ipv4\.ip_local_reserved_ports=(\S+,)?54320-54329$/);
-    expect(wywolania[1]).toBe('supabase start -x studio,realtime');
+    expect(wywolania[1]).toMatch(/^ss .*54320.*54329/);
+    expect(wywolania[2]).toBe('supabase start -x studio,realtime');
+  });
+
+  it('port zajęty jeszcze przed rezerwacją (TIME-WAIT): start dopiero, gdy się zwolni', () => {
+    const { kod, wyjscie, wywolania } = uruchom({ zajetePrzez: 3 });
+    expect(kod).toBe(0);
+    expect(wywolania.map((w) => w.split(' ')[0])).toEqual(['sudo', 'ss', 'sleep', 'ss', 'sleep', 'ss', 'sleep', 'ss', 'supabase']);
+    expect(wyjscie).toContain(TIME_WAIT);
+  });
+
+  it('port nie zwalnia się: po ok. 70 s start i tak rusza, a jego błąd zostaje widoczny', () => {
+    const { kod, wyjscie, wywolania } = uruchom({ zajetePrzez: 1000, kodStartu: 7 });
+    const czekanie = wywolania.filter((w) => w.startsWith('sleep ')).reduce((suma, w) => suma + Number(w.split(' ')[1]), 0);
+    // TIME-WAIT trwa w Linuksie 60 s.
+    expect(czekanie).toBeGreaterThan(60);
+    expect(czekanie).toBeLessThanOrEqual(75);
+    expect(wywolania).toContain('supabase start -x studio,realtime');
+    expect(kod).toBe(7);
+    expect(wyjscie).toContain(PORT_ZAJETY);
+  });
+
+  it('błąd odczytu portów nie zatrzymuje startu', () => {
+    const { kod, wywolania } = uruchom({ kodSs: 1 });
+    expect(kod).toBe(0);
+    expect(wywolania.at(-1)).toBe('supabase start -x studio,realtime');
   });
 
   it('rezerwacja obejmuje każdy port z supabase/config.toml', () => {
@@ -58,7 +92,7 @@ describe('CI: start lokalnego Supabase', () => {
     const { kod, wyjscie, wywolania } = uruchom({ kodStartu: 7 });
     expect(kod).toBe(7);
     expect(wyjscie).toContain(PORT_ZAJETY);
-    expect(wywolania[2]).toMatch(/^sudo ss -tanp .*54320.*54329/);
+    expect(wywolania.at(-1)).toMatch(/^sudo ss -tanp .*54320.*54329/);
     expect(wyjscie).toContain('users:((dockerd))');
   });
 
