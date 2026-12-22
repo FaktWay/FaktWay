@@ -42,6 +42,12 @@
 // po innym powodzie (ręczne wyjęcie, nieznany) już nie (bez pętli
 // wpis–wyrzucenie): czeka na push albo człowieka.
 //
+// STOP (decyzja właściciela z 21.12.2026, docs/runbooks/stop-srodowiska-prob.md):
+// gdy plik `STOP` leży na `main` (czerwona noc), automat wpisuje do kolejki tylko
+// PR z gałęzi `naprawa/*` (naprawa i usunięcie STOP) i `stop/*` (zapis STOP).
+// Reszta czeka z powodem i wchodzi sama po scaleniu naprawy. Błąd odczytu STOP
+// to nie „brak STOP”: automat traktuje go jak STOP i kończy kodem 1.
+//
 // Kod wyjścia: 0 dobrze (także „nic do zrobienia”), 1 błąd API.
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +58,8 @@ import { MASZYNERIA } from '../filtr/straz.mjs';
 export const ETYKIETA_SCAL = 'scal';
 const BLOKUJACE_ETYKIETY = ['wstrzymaj', ETYKIETA_SCAL, 'nocny:stop'];
 const POZA_AUTOMATEM = ['agent/nocny-', 'renovate/'];
+/** Gałęzie, które automat wpisuje także wtedy, gdy na `main` leży `STOP`. */
+export const DOZWOLONE_PRZY_STOP = ['naprawa/', 'stop/'];
 const ZIELONE = new Set(['success', 'skipped', 'neutral']);
 // Wymagane przez automat zawsze, także gdy ruleset ich nie wymaga: bez nich PR
 // sprzed B3 (np. z otwartą uwagą człowieka) miałby „komplet zielonych”.
@@ -130,7 +138,7 @@ export function powodKontroli(wszystkie, statusy, wymagane, runy = []) {
 }
 
 /** Powód, dla którego PR nie podlega automatowi, albo null. */
-export function powodPR(pr, repo) {
+export function powodPR(pr, repo, { stop = false } = {}) {
   if (pr.state !== 'open') return 'PR nie jest otwarty';
   if (pr.draft) return 'szkic';
   if (pr.base?.ref !== 'main') return `baza ${pr.base?.ref}, nie main`;
@@ -138,6 +146,9 @@ export function powodPR(pr, repo) {
   const galaz = pr.head?.ref ?? '';
   const poza = POZA_AUTOMATEM.find((prefiks) => galaz.startsWith(prefiks));
   if (poza) return `gałąź ${poza}* poza automatem`;
+  if (stop && !DOZWOLONE_PRZY_STOP.some((prefiks) => galaz.startsWith(prefiks))) {
+    return 'STOP na main: automat wpisuje tylko naprawa/* i stop/*, ten PR wejdzie po usunięciu STOP';
+  }
   const etykiety = (pr.labels ?? []).map((l) => l.name);
   const blokujaca = BLOKUJACE_ETYKIETY.find((e) => etykiety.includes(e));
   if (blokujaca) return `etykieta ${blokujaca}`;
@@ -218,12 +229,14 @@ export function wyrzuceniaZKomentarzy(komentarze = [], sha = '') {
 }
 
 /** Komentarz automatu po zdjęciu `scal` z wyrzuconego PR; `razy` liczy to wyrzucenie. */
-export function komentarzWyrzucenia({ powod, kiedy, razy, sha, zAutomatu = true }) {
+export function komentarzWyrzucenia({ powod, kiedy, razy, sha, zAutomatu = true, czekaNaStop = false }) {
   const czysty = widoczne(powod).replaceAll('::', ': :');
   const opis = POWODY_WYRZUCENIA[powod] ?? `powód z GitHuba: ${czysty}`;
   let dalej;
   if (!zAutomatu) {
     dalej = 'Ten PR wpisuje do kolejki nie automat, tylko droga z AGENTS.md (scal-pr.sh po zgodzie właściciela, bramka nocy albo właściciel): ponowny wpis tą samą drogą, po naprawie (konflikt z main: scal main do gałęzi).';
+  } else if (czekaNaStop && powodTechniczny(powod) && razy < NAJWIECEJ_WYRZUCEN) {
+    dalej = 'Na main leży STOP (czerwona noc), więc teraz wpisuję do kolejki tylko naprawa/* i stop/*. Ten PR wpiszę jeszcze raz sam po usunięciu STOP, gdy wszystkie kontrole będą zielone, a konfliktu z main nie będzie.';
   } else if (!powodTechniczny(powod)) {
     dalej = 'To nie jest znany powód techniczny (np. ręczne wyjęcie z kolejki to decyzja człowieka), więc nie wpiszę go ponownie na tym commicie. Ponowny wpis: etykieta `scal` od człowieka albo push z poprawką.';
   } else if (razy >= NAJWIECEJ_WYRZUCEN) {
@@ -263,7 +276,7 @@ export function decyzja(pr, repo, kontrole, wymagane) {
       ? `kolejka wyrzuciła PR ${razy} razy na tym commicie: czeka na push z naprawą`
       : null;
   const powod =
-    powodPR(pr, repo) ??
+    powodPR(pr, repo, { stop: kontrole.stop === true }) ??
     powodWyrzucen ??
     powodZmian(kontrole.pliki ?? [], kontrole.recenzje ?? []) ??
     powodKontroli(kontrole.przebiegi, kontrole.statusy, komplet, kontrole.runy ?? []);
@@ -272,7 +285,15 @@ export function decyzja(pr, repo, kontrole, wymagane) {
 
 // ── GitHub API ───────────────────────────────────────────────────────────
 
-async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
+/** Błąd odpowiedzi GitHub API z kodem HTTP (`status`). */
+export class BladApi extends Error {
+  constructor(status, metoda, sciezka) {
+    super(`GitHub API ${status} ${metoda} ${sciezka}`);
+    this.status = status;
+  }
+}
+
+export async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
   const res = await fetch(`https://api.github.com${sciezka}`, {
     method: metoda,
     headers: {
@@ -283,7 +304,7 @@ async function gh(sciezka, token, { metoda = 'GET', cialo } = {}) {
     },
     body: cialo ? JSON.stringify(cialo) : undefined,
   });
-  if (!res.ok) throw new Error(`GitHub API ${res.status} ${metoda} ${sciezka}`);
+  if (!res.ok) throw new BladApi(res.status, metoda, sciezka);
   return res.status === 204 ? null : res.json();
 }
 
@@ -334,7 +355,7 @@ async function osCzasu(pr, token) {
 }
 
 /** U9: PR z `scal` wyrzucony z kolejki bez pushu: zdejmuje etykietę, potem pisze komentarz. Zwraca linię logu albo null. */
-async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz) {
+async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz, stop) {
   const etykiety = (krotki.labels ?? []).map((l) => l.name);
   if (!etykiety.includes(ETYKIETA_SCAL)) return null;
   const { wKolejce, zdarzenia } = await osCzasu(krotki, czytaj);
@@ -346,12 +367,38 @@ async function sprzatnijWyrzucony(krotki, repo, czytaj, pisz) {
   const razy = wyrzuceniaZKomentarzy(komentarze, sha).razy + 1;
   // Czy automat sam wpisze PR ponownie: te same warunki co przy wpisie, bez etykiety `scal`.
   const bezScal = { ...krotki, labels: (krotki.labels ?? []).filter((l) => l.name !== ETYKIETA_SCAL) };
-  const pliki = powodPR(bezScal, repo) ? [] : await strony(`/repos/${repo}/pulls/${krotki.number}/files`, czytaj);
-  const zAutomatu = !powodPR(bezScal, repo) && !powodZmian(pliki, []);
+  // Bez STOP: STOP tylko odkłada ponowny wpis, nie zmienia tego, kto wpisuje PR.
+  const poza = powodPR(bezScal, repo);
+  const pliki = poza ? [] : await strony(`/repos/${repo}/pulls/${krotki.number}/files`, czytaj);
+  const zAutomatu = !poza && !powodZmian(pliki, []);
+  const czekaNaStop = zAutomatu && powodPR(bezScal, repo, { stop }) !== null;
   // Najpierw etykieta: gdy komentarz się nie uda, następny przebieg go nie powieli (PR bez `scal`).
   await gh(`/repos/${repo}/issues/${krotki.number}/labels/${ETYKIETA_SCAL}`, pisz, { metoda: 'DELETE' });
-  await gh(`/repos/${repo}/issues/${krotki.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzWyrzucenia({ ...w, razy, sha, zAutomatu }) } });
+  await gh(`/repos/${repo}/issues/${krotki.number}/comments`, pisz, { metoda: 'POST', cialo: { body: komentarzWyrzucenia({ ...w, razy, sha, zAutomatu, czekaNaStop }) } });
   return `#${krotki.number}: wyrzucony z kolejki (${w.powod}, ${razy}. raz na tym commicie): zdjęta etykieta scal, komentarz z powodem`;
+}
+
+/**
+ * Czy `STOP` leży na `main`: { stop, blad }. Plik jest (200): STOP. 404: GitHub
+ * odpowiada tak też wtedy, gdy token nie ma dostępu do treści repo, więc brak
+ * STOP liczy się dopiero po udanym kontrolnym odczycie `AGENTS.md` z `main`
+ * (plik, który zawsze jest). Każdy inny błąd, także kontrolnego odczytu: STOP
+ * z opisem błędu (fail-closed: bez odczytu nie wiadomo, czy wolno).
+ * `pobierz` jak `gh` (domyślnie `gh`, które woła globalne `fetch`).
+ */
+export async function stopNaMain(repo, token, pobierz = gh) {
+  try {
+    await pobierz(`/repos/${repo}/contents/STOP?ref=main`, token);
+    return { stop: true, blad: null };
+  } catch (blad) {
+    if (!(blad instanceof BladApi) || blad.status !== 404) return { stop: true, blad: blad.message };
+  }
+  try {
+    await pobierz(`/repos/${repo}/contents/AGENTS.md?ref=main`, token);
+    return { stop: false, blad: null };
+  } catch (blad) {
+    return { stop: true, blad: `kontrolny odczyt AGENTS.md: ${blad.message}` };
+  }
 }
 
 async function wpiszDoKolejki(pr, token) {
@@ -362,7 +409,7 @@ async function wpiszDoKolejki(pr, token) {
   );
 }
 
-async function ocenJeden(numer, repo, czytaj, wymagane) {
+async function ocenJeden(numer, repo, czytaj, wymagane, stop) {
   const pr = await gh(`/repos/${repo}/pulls/${numer}`, czytaj);
   const sha = pr.head.sha;
   const [przebiegi, statusy, runy, pliki, recenzje, komentarze] = await Promise.all([
@@ -374,7 +421,7 @@ async function ocenJeden(numer, repo, czytaj, wymagane) {
     strony(`/repos/${repo}/issues/${numer}/comments`, czytaj),
   ]);
   const wyrzucenia = wyrzuceniaZKomentarzy(komentarze, sha);
-  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje, wyrzucenia }, wymagane) };
+  return { pr, d: decyzja(pr, repo, { przebiegi, statusy, runy, pliki, recenzje, wyrzucenia, stop }, wymagane) };
 }
 
 async function main() {
@@ -384,10 +431,17 @@ async function main() {
   const wymagane = await wymaganeKontrole(repo, czytaj);
   const otwarte = await strony(`/repos/${repo}/pulls?state=open&base=main`, czytaj);
   const linie = [];
+  const { stop, blad: bladStop } = await stopNaMain(repo, czytaj);
+  if (bladStop) {
+    linie.push(`Nie wiem, czy STOP leży na main (${bladStop}): traktuję jak STOP, wpisuję tylko naprawa/* i stop/*.`);
+    process.exitCode = 1;
+  } else if (stop) {
+    linie.push('STOP leży na main: wpisuję tylko naprawa/* i stop/*.');
+  }
   for (const krotki of otwarte) {
     // U9: najpierw PR z `scal`, który kolejka wyrzuciła bez pushu (każda gałąź, także nocna).
     try {
-      const sprzatanie = await sprzatnijWyrzucony(krotki, repo, czytaj, pisz);
+      const sprzatanie = await sprzatnijWyrzucony(krotki, repo, czytaj, pisz, stop);
       if (sprzatanie) {
         linie.push(sprzatanie);
         continue;
@@ -398,13 +452,13 @@ async function main() {
       continue;
     }
     // Wstępnie na liście (bez mergeable_state); pełny odczyt tylko dla kandydatów.
-    const wstepny = powodPR(krotki, repo);
+    const wstepny = powodPR(krotki, repo, { stop });
     if (wstepny) {
       linie.push(`#${krotki.number}: pomijam (${wstepny})`);
       continue;
     }
     try {
-      const { pr, d } = await ocenJeden(krotki.number, repo, czytaj, wymagane);
+      const { pr, d } = await ocenJeden(krotki.number, repo, czytaj, wymagane, stop);
       if (!d.scal) {
         linie.push(`#${pr.number}: czeka (${d.powod})`);
         continue;
