@@ -5,7 +5,7 @@
 // `scripts/start-sesji.sh`. Bez zależności spoza Node.
 //
 //   node scripts/ci/zadania.mjs [plik]          # walidacja (bez pliku: stdin)
-//   node scripts/ci/zadania.mjs --nastepne [--otwarte f] [--scalone f] [--galezie f] [--scalone-git f] [plik]
+//   node scripts/ci/zadania.mjs --nastepne [--otwarte f] [--scalone f] [--galezie f] [--scalone-git f] [--postep f] [plik]
 //
 // `--nastepne` wypisuje w pierwszej linii `zadanie Z-NNN`, `pusty` (lista
 // pusta) albo `brak` (nic do wzięcia), w drugiej `galaz <nazwa>` albo
@@ -14,6 +14,8 @@
 // `--galezie` to nazwy gałęzi z origin, po jednej w linii, a `--scalone-git`
 // tematy commitów z origin/main (scalenia spoza okna gh) (U13: zadanie
 // z PR nie jest brane drugi raz, czerwony PR jest pierwszy do naprawy).
+// `--postep` to pliki `docs/budowa/postep/*` z origin/main, po jednym w linii: dowód,
+// że scalony PR zależności jest na `main`. Bez niego zależność czeka na planistę.
 // Kod wyjścia: 0 plan poprawny, 1 plan niepoprawny (powody na stderr).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -119,6 +121,9 @@ export function czerwoneKontrole(rollup) {
   return [...new Set([...ostatnie.values()].filter((o) => PORAZKI.has(o.wynik)).map((o) => bezSterujacych(o.nazwa)))].sort();
 }
 
+/** Plik postępu zadania na `origin/main`. */
+const PLIK_POSTEPU = /^docs\/budowa\/postep\/(Z-\d{3,})\.md$/;
+
 /** Temat commitu scalenia z GitHuba: „Merge pull request #N from właściciel/gałąź”. */
 const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
 
@@ -126,13 +131,14 @@ const SCALENIE = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/;
  * Stan zadań z danych GitHuba: `otwarte` i `scalone` to wynik `gh pr list --json`,
  * `galezie` to nazwy gałęzi z origin. Wynik: Map id → { otwarte: [...], scalone: [numery], galezie: [...] }.
  * Liczą się tylko gałęzie `budowa/<id>-*`.
- * `scaloneZGita` to tematy commitów z `origin/main` (scalenia spoza okna gh).
- * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[], scaloneZGita?: string[] }} [dane]
+ * `scaloneZGita` to tematy commitów z `origin/main` (scalenia spoza okna gh), a `postep` to pliki
+ * `docs/budowa/postep/<id>.md` z `origin/main`.
+ * @param {{ otwarte?: Array<Record<string, unknown>>, scalone?: Array<Record<string, unknown>>, galezie?: string[], scaloneZGita?: string[], postep?: string[] }} [dane]
  */
-export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scaloneZGita = [] } = {}) {
+export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scaloneZGita = [], postep = [] } = {}) {
   const stan = new Map();
   const wpis = (id) => {
-    if (!stan.has(id)) stan.set(id, { otwarte: [], scalone: [], galezie: [] });
+    if (!stan.has(id)) stan.set(id, { otwarte: [], scalone: [], galezie: [], postep: false });
     return stan.get(id);
   };
   // PR z forka może mieć gałąź o tej samej nazwie: nie blokuje zadania i nie trafia
@@ -158,6 +164,10 @@ export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scalone
     const id = idZGalezi(g);
     if (id) wpis(id).galezie.push(g);
   }
+  for (const plik of postep) {
+    const id = PLIK_POSTEPU.exec(plik)?.[1];
+    if (id) wpis(id).postep = true;
+  }
   for (const w of stan.values()) w.galezie.sort();
   return stan;
 }
@@ -166,16 +176,34 @@ export function stanZadanZPR({ otwarte = [], scalone = [], galezie = [], scalone
  * Wybór dla startu sesji budowniczego (U13):
  * - `doNaprawy`: otwarty PR zadania niezrobionego z czerwoną kontrolą albo konfliktem (pierwsze do roboty);
  * - `czekajace`: zadania z otwartym zielonym (albo trwającym) PR albo ze scalonym PR, którego planista jeszcze nie oznaczył;
- * - `nastepne`: pierwsze `do-zrobienia` z zależnościami `zrobione`, bez otwartego i bez scalonego PR;
+ * - `nastepne`: pierwsze `do-zrobienia` ze spełnionymi zależnościami, bez otwartego i bez scalonego PR;
  *   `galaz` to wypchnięta gałąź `budowa/<id>-*` do kontynuacji (krok 4 `/nastepne-zadanie`) albo null.
+ *
+ * Zależność jest spełniona, gdy planista oznaczył ją `zrobione` albo gdy jej PR jest już na `main`:
+ * planista zmienia statusy raz na tydzień, a następne zadanie nie musi na to czekać. „Na main” to
+ * scalony PR i plik postępu na `origin/main` (PR scalony do innej gałęzi albo cofnięty go tam nie ma),
+ * bez drugiego, otwartego PR i z własnymi zależnościami spełnionymi (`wstrzymane` trzyma też dalsze
+ * zadania). `scaloneZaleznosci` to zależności spełnione tylko w ten sposób. PR mógł być częściowy,
+ * więc start sesji każe przeczytać ich postęp, a `zapasowe` to pierwsze dalsze zadanie z zależnościami
+ * `zrobione`: bierze się je, gdy w zależności została praca (inaczej kolejka stałaby do planisty).
  */
 export function wybierzZadanie(dane, stan = new Map()) {
   const zadania = Array.isArray(dane?.zadania) ? dane.zadania : [];
-  const status = new Map(zadania.map((z) => [z?.id, z?.status]));
-  const pusty = { otwarte: [], scalone: [], galezie: [] };
+  const poId = new Map(zadania.map((z) => [z?.id, z]));
+  const pusty = { otwarte: [], scalone: [], galezie: [], postep: false };
+  const zrobione = (id) => poId.get(id)?.status === 'zrobione';
+  // Rekurencja się kończy: plan bez cykli sprawdza wcześniej `sprawdzZadania`.
+  const spelniona = (id) => {
+    if (zrobione(id)) return true;
+    const cel = poId.get(id);
+    const s = stan.get(id) ?? pusty;
+    const naMain = s.scalone.length > 0 && s.otwarte.length === 0 && s.postep;
+    return naMain && (cel?.status === 'do-zrobienia' || cel?.status === 'w-toku') && (cel.zalezy_od ?? []).every(spelniona);
+  };
   const doNaprawy = [];
   const czekajace = [];
   let nastepne = null;
+  let zapasowe = null;
   for (const z of zadania) {
     if (z?.status !== 'do-zrobienia' && z?.status !== 'w-toku') continue;
     const s = stan.get(z.id) ?? pusty;
@@ -183,10 +211,17 @@ export function wybierzZadanie(dane, stan = new Map()) {
     if (czerwony) doNaprawy.push({ zadanie: z, numer: czerwony.numer, powody: czerwony.powody });
     else if (s.otwarte.length > 0) czekajace.push({ zadanie: z, numer: s.otwarte[0].numer, scalony: false });
     else if (s.scalone.length > 0) czekajace.push({ zadanie: z, numer: Math.max(...s.scalone), scalony: true });
-    else if (!nastepne && z.status === 'do-zrobienia' && (z.zalezy_od ?? []).every((d) => status.get(d) === 'zrobione'))
-      nastepne = { zadanie: z, galaz: s.galezie[0] ?? null };
+    else if (z.status === 'do-zrobienia' && (z.zalezy_od ?? []).every(spelniona)) {
+      const scaloneZaleznosci = (z.zalezy_od ?? []).filter((id) => !zrobione(id)).map((id) => ({ id, numer: Math.max(...stan.get(id).scalone) }));
+      if (!nastepne) nastepne = { zadanie: z, galaz: s.galezie[0] ?? null, scaloneZaleznosci };
+      else if (!zapasowe && scaloneZaleznosci.length === 0) zapasowe = z;
+    }
   }
-  return { doNaprawy, czekajace, nastepne };
+  return {
+    doNaprawy,
+    czekajace,
+    nastepne: nastepne && { ...nastepne, zapasowe: nastepne.scaloneZaleznosci.length > 0 ? zapasowe : null },
+  };
 }
 
 /** Tekst pliku → { dane, bledy }. */
@@ -203,13 +238,13 @@ export function czytajZadania(tekst) {
 
 const NAJWIECEJ_POZYCJI = 5;
 
-/** Argumenty: `--nastepne`, `--otwarte plik`, `--scalone plik`, `--galezie plik`, opcjonalny plik planu. */
+/** Argumenty: `--nastepne`, `--otwarte plik`, `--scalone plik`, `--galezie plik`, `--scalone-git plik`, `--postep plik`, opcjonalny plik planu. */
 function czytajArgumenty(argv) {
-  const opcje = { nastepne: false, otwarte: null, scalone: null, galezie: null, 'scalone-git': null, plik: null };
+  const opcje = { nastepne: false, otwarte: null, scalone: null, galezie: null, 'scalone-git': null, postep: null, plik: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--nastepne') opcje.nastepne = true;
-    else if (['--otwarte', '--scalone', '--galezie', '--scalone-git'].includes(a)) opcje[a.slice(2)] = argv[++i] ?? '';
+    else if (['--otwarte', '--scalone', '--galezie', '--scalone-git', '--postep'].includes(a)) opcje[a.slice(2)] = argv[++i] ?? '';
     else opcje.plik = a;
   }
   return opcje;
@@ -229,6 +264,7 @@ function czytajStanPR(opcje) {
     scalone: lista('scalone', 'scalone PR'),
     galezie: linie('galezie'),
     scaloneZGita: linie('scalone-git'),
+    postep: linie('postep'),
   });
 }
 
@@ -281,6 +317,12 @@ function main(argv) {
     const z = nastepne.zadanie;
     const opis = linia(z.opis);
     wyjscie.push('Następne zadanie z docs/budowa/zadania.json:', `  ${z.id}: ${linia(z.tytul)}`);
+    // Przed opisem i kryteriami: `start-sesji.sh` pokazuje tylko pierwsze 40 linii.
+    const zamiast = nastepne.zapasowe ? ` i weź ${nastepne.zapasowe.id}` : '';
+    for (const { id, numer } of nastepne.scaloneZaleznosci)
+      wyjscie.push(
+        `  Zależność ${id} (#${numer}) jest scalona, ale planista jeszcze jej nie oznaczył: przeczytaj docs/budowa/postep/${id}.md. Gdy została tam praca, której to zadanie potrzebuje, nie zaczynaj go, napisz to w raporcie${zamiast}.`,
+      );
     if (opis) wyjscie.push(`  Opis: ${opis}`);
     if (z.kryteria.length) wyjscie.push('  Kryteria:', ...z.kryteria.map((k) => `    - ${linia(k)}`));
   }

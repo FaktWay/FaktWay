@@ -146,7 +146,7 @@ pokaz_zadanie() {
   # Stderr osobno: ostrzeżenie node na stderr nie psuje pierwszej linii wyniku.
   if ! wynik="$(printf '%s\n' "$tresc" | node "$KATALOG/scripts/ci/zadania.mjs" --nastepne \
       --otwarte "$tymczasowy/otwarte.json" --scalone "$tymczasowy/scalone.json" --galezie "$tymczasowy/galezie.txt" \
-      --scalone-git "$tymczasowy/scalone-git.txt" \
+      --scalone-git "$tymczasowy/scalone-git.txt" --postep "$tymczasowy/postep.txt" \
       2>"$tymczasowy/bledy")"; then
     powod="$(head -n 20 "$tymczasowy/bledy" | czysc)"
     blad "plan $PLIK_PLANU na $ZDALNE/$GALAZ albo stan PR zadań jest niepoprawny, więc nie wiadomo, które zadanie wziąć. Zły plan poprawia planista (gałąź planista/*).
@@ -201,6 +201,10 @@ zbierz_stan_pr() {
   # Scalenia z historii main: pełne, bez okna gh (tematy „Merge pull request #N from …/budowa/…”).
   wynik="$(g log --format=%s "$commit" 2>&1)" || blad "nie da się odczytać historii $ZDALNE/$GALAZ: $(skrot "$wynik")"
   printf '%s\n' "$wynik" | grep '^Merge pull request #[0-9]* from [^/ ]*/budowa/' >"$katalog/scalone-git.txt" || true
+  # Postęp zadań na main: dowód, że scalony PR zależności naprawdę tam jest (nie w innej gałęzi, nie cofnięty).
+  wynik="$(g ls-tree --full-tree --name-only "$commit" -- docs/budowa/postep/ 2>&1)" \
+    || blad "nie da się odczytać postępu zadań z $ZDALNE/$GALAZ: $(skrot "$wynik")"
+  printf '%s\n' "$wynik" >"$katalog/postep.txt"
   # isCrossRepository: PR z forka z gałęzią budowa/* nie blokuje zadania i nie trafia do naprawy.
   if ! (cd "$KATALOG" && "$gh_bin" pr list --state open --limit 300 --json number,headRefName,isCrossRepository,mergeable,statusCheckRollup \
       >"$katalog/otwarte.json" 2>"$katalog/gh-bledy"); then
