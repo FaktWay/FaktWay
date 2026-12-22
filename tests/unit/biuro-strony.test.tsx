@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { act, type ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Z-019: kto wchodzi do panelu biura i co widzi. Atrapą jest baza (flaga
+ * i funkcje RPC), sesja i nawigacja; dostęp, strony i menu są prawdziwe.
+ */
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+  onchange: null,
+  dispatchEvent: () => false,
+})) as typeof window.matchMedia;
+
+const mocks = vi.hoisted(() => ({
+  flaga: true,
+  biura: { data: ['biuro-1'] as unknown, error: null as { message: string } | null },
+  stan: { data: [] as unknown, error: null as { message: string } | null },
+  rpc: vi.fn(),
+  pathname: '/biuro',
+  search: '',
+}));
+
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+  usePathname: () => mocks.pathname,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+  useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
+}));
+vi.mock('@/app/(auth)/login/actions', () => ({ signOut: async () => {} }));
+vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.fn() }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({
+  getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled' && mocks.flaga,
+}));
+const klient = { rpc: mocks.rpc };
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient, createAdminClient: () => klient }));
+vi.mock('@/lib/supabase/page-context', () => ({
+  getPageContext: async () => ({ tenantId: 'firma-a', role: 'accountant', user: { id: 'u-1', email: null }, supabase: klient }),
+}));
+vi.mock('@/lib/dashboard-shell-data', () => ({
+  getDashboardOrgSwitcherProps: async () => ({
+    memberships: [{ organizationId: 'firma-a', name: 'Alfa', nip: '1234567890', role: 'owner', isActive: true }],
+    activeName: 'Alfa',
+  }),
+}));
+
+const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
+const { default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page');
+const { default: Statystyki } = await import('@/app/(dashboard)/biuro/statystyki/page');
+const { default: BiuroLayout } = await import('@/app/(dashboard)/biuro/layout');
+const { ProfileMenu } = await import('@/components/dashboard/profile-menu');
+const { default: DashboardProfileMenu } = await import('@/app/(dashboard)/_components/dashboard-profile-menu');
+
+const adres = (miesiac?: string) => ({ searchParams: Promise.resolve(miesiac ? { miesiac } : {}) });
+const STRONY = [
+  ['/biuro', () => Dzis(adres())],
+  ['/biuro/klienci', () => Klienci(adres())],
+  ['/biuro/statystyki', () => Statystyki()],
+  ['ramka', () => BiuroLayout({ children: null })],
+] as const;
+
+async function linkWMenu(): Promise<boolean | undefined> {
+  const element = (await DashboardProfileMenu({ email: 'a@example.test' })) as ReactElement<{ biuroLink?: boolean }>;
+  return element.props.biuroLink;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  mocks.flaga = true;
+  mocks.biura = { data: ['biuro-1'], error: null };
+  mocks.stan = { data: [], error: null };
+  mocks.pathname = '/biuro';
+  mocks.search = '';
+  mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => (nazwa === 'moje_biura' ? mocks.biura : mocks.stan));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  document.body.innerHTML = '';
+});
+
+describe('dostęp', () => {
+  // Właściciel firmy klienta i ktoś bez biura dostają z bazy to samo: pustą listę biur.
+  const ODMOWY = [
+    ['bez flagi', () => { mocks.flaga = false; }],
+    ['bez biura i właściciel firmy klienta', () => { mocks.biura = { data: [], error: null }; }],
+  ] as const;
+
+  describe.each(ODMOWY)('%s', (_opis, ustaw) => {
+    it.each(STRONY)('%s daje notFound i nie czyta stanu miesiąca', async (_adres, otworz) => {
+      ustaw();
+      await expect(otworz()).rejects.toThrow('NOT_FOUND');
+      expect(mocks.rpc).not.toHaveBeenCalledWith('biuro_stan_miesiaca', expect.anything());
+    });
+
+    it('bez linku w menu', async () => {
+      ustaw();
+      expect(await linkWMenu()).toBe(false);
+    });
+  });
+
+  it('bez flagi nie pyta bazy o biura', async () => {
+    mocks.flaga = false;
+    await linkWMenu();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(STRONY)('pracownik biura otwiera: %s', async (_adres, otworz) => {
+    await expect(otworz()).resolves.toBeTruthy();
+  });
+
+  it('pracownik biura ma link w menu', async () => {
+    expect(await linkWMenu()).toBe(true);
+  });
+
+  it('błąd sprawdzenia: strona pokazuje błąd, a nie „nie znaleziono”; menu działa bez linku', async () => {
+    mocks.biura = { data: null, error: { message: 'baza nie odpowiada' } };
+    await expect(Dzis(adres())).rejects.toThrow('dostępu do panelu biura');
+    expect(await linkWMenu()).toBe(false);
+  });
+});
+
+describe('strony „Dziś” i „Klienci”', () => {
+  const Z_DANYMI = [['Dziś', Dzis], ['Klienci', Klienci]] as const;
+
+  it.each(Z_DANYMI)('%s: pusta lista ma komunikat', async (naglowek, Strona) => {
+    const html = renderToStaticMarkup(await Strona(adres('2026-10')));
+    expect(html).toContain(naglowek);
+    expect(html).toContain('Biuro nie ma jeszcze klientów');
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-10-01' });
+  });
+
+  it.each(Z_DANYMI)('%s: błąd funkcji bazy to komunikat o błędzie, nie pusta lista', async (_naglowek, Strona) => {
+    mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
+    const html = renderToStaticMarkup(await Strona(adres()));
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Nie udało się wczytać klientów. Odśwież stronę za chwilę.');
+    expect(html).not.toContain('Biuro nie ma jeszcze klientów');
+    expect(html).not.toContain('baza nie odpowiada');
+  });
+
+  it.each(Z_DANYMI)('%s: z klientami nie ma ani błędu, ani pustego stanu', async (_naglowek, Strona) => {
+    mocks.stan = {
+      data: [
+        {
+          tenant_id: 'firma-a', nazwa: 'Alfa', nip: '1234567890', rodzaj: 'spolka', pytania_otwarte: 0,
+          najstarsze_pytanie_o: null, koszty_do_opisania: 0, dokumenty: 0, ksef_podlaczony: false,
+          dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [], zatwierdzono_o: null,
+          zatwierdzil: null, kwoty_wyslano_o: null,
+        },
+      ],
+      error: null,
+    };
+    const html = renderToStaticMarkup(await Strona(adres()));
+    expect(html).toContain('Liczba klientów: 1');
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain('Biuro nie ma jeszcze klientów');
+  });
+
+  it('bez miesiąca w adresie czyta poprzedni miesiąc', async () => {
+    await Dzis(adres());
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-11-01' });
+  });
+});
+
+describe('ramka: zakładki i miesiąc', () => {
+  async function ramka(pathname: string, search = '') {
+    mocks.pathname = pathname;
+    mocks.search = search;
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(await BiuroLayout({ children: <p>treść</p> }));
+    return host;
+  }
+
+  it('zakładki niosą wybrany miesiąc, a otwarta jest oznaczona', async () => {
+    const host = await ramka('/biuro/klienci', 'miesiac=2026-10');
+    expect([...host.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Dziś', '/biuro?miesiac=2026-10'],
+      ['Klienci', '/biuro/klienci?miesiac=2026-10'],
+      ['Statystyki', '/biuro/statystyki?miesiac=2026-10'],
+    ]);
+    expect([...host.querySelectorAll('[aria-current="page"]')].map((a) => a.textContent)).toEqual(['Klienci']);
+    expect(host.textContent).toContain('Październik 2026');
+    expect(host.textContent).toContain('treść');
+  });
+
+  it('zła wartość w adresie: ramka pokazuje ten sam miesiąc domyślny co strona', async () => {
+    const host = await ramka('/biuro', 'miesiac=2026-13');
+    expect(host.querySelector('nav a')?.getAttribute('href')).toBe('/biuro?miesiac=2026-11');
+    expect(host.querySelector('[aria-label="Miesiąc rozliczenia"]')?.textContent).toContain('Listopad 2026');
+  });
+
+  it('powtórzony parametr: ramka i strona zgodnie biorą domyślny', async () => {
+    const host = await ramka('/biuro', 'miesiac=2026-10&miesiac=2026-09');
+    expect(host.querySelector('nav a')?.getAttribute('href')).toBe('/biuro?miesiac=2026-11');
+  });
+});
+
+describe('menu profilu', () => {
+  function adresy(biuroLink?: boolean) {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(<ProfileMenu email="a@example.test" company="Alfa" memberships={[]} clientsLink biuroLink={biuroLink} defaultOpen />));
+    const wynik = [...document.body.querySelectorAll('a[href]')].map((a) => a.getAttribute('href'));
+    act(() => root.unmount());
+    return wynik;
+  }
+
+  it('„Panel biura” stoi zaraz po „Moi klienci”', () => {
+    const lista = adresy(true);
+    expect(lista[lista.indexOf('/moi-klienci') + 1]).toBe('/biuro');
+  });
+
+  it('bez dostępu nie ma pozycji', () => {
+    expect(adresy()).not.toContain('/biuro');
+  });
+});

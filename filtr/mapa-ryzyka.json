@@ -1153,7 +1153,8 @@
         "supabase/migrations/00211_invoice_share_view_gross_price.sql",
         "supabase/migrations/00243_biura.sql",
         "supabase/migrations/00244_biuro_miesiace.sql",
-        "lib/biuro/stan-miesiaca-db.ts"
+        "lib/biuro/stan-miesiaca-db.ts",
+        "lib/biuro/stan-miesiaca.ts"
       ]
     },
     {
