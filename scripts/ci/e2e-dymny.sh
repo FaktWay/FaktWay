@@ -109,6 +109,8 @@ export KSEF_CREDENTIALS_ENCRYPTION_KEY
 # działa tylko z LOAD_TEST_MODE i znacznikiem nie-produkcji (SEC-1).
 export LOAD_TEST_MODE="true"
 export E2E_MOCK_KSEF=1 E2E_MOCK_ANTHROPIC=1 E2E_MOCK_RESEND=1 E2E_MOCK_GUS=1
+# VIES, biała lista MF i NBP: stałe odpowiedzi bez sieci (`lib/e2e/uslugi-zewnetrzne.ts`).
+export USLUGI_ZEWNETRZNE=zaslepki
 # Limity prób w pamięci serwera (bez Redisa), jak w `playwright.config.ts`.
 export UPSTASH_REDIS_REST_URL="" UPSTASH_REDIS_REST_TOKEN=""
 if [ "${ZESTAW}" = "pelny" ]; then
