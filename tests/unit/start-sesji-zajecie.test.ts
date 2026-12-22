@@ -239,7 +239,7 @@ describe('ta sama sesja', () => {
     expect(start(a).zajete).toBe('Z-002');
   });
 
-  it('seria: PR w kolejce (otwarty, zielony, `scal`) daje następne zadanie, ale nie to, które od niego zależy', () => {
+  it('PR w kolejce (otwarty, zielony, `scal`) zwalnia sesję: następne zadanie, ale nie to, które od niego zależy', () => {
     plan(zadanie('Z-001'), zadanie('Z-002', ['Z-001']), zadanie('Z-003'));
     const a = sesja('a');
     expect(start(a).zajete).toBe('Z-001');
@@ -249,7 +249,7 @@ describe('ta sama sesja', () => {
     expect(w.out).not.toContain('Z-002: Zadanie Z-002');
   });
 
-  it('seria: po scalonym PR ta sama sesja dostaje następne zadanie', () => {
+  it('po scalonym PR kolejny start daje następne zadanie, nie to samo', () => {
     const a = sesja('a');
     start(a);
     writeFileSync(ghScalone, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));

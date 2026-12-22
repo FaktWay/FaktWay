@@ -19,12 +19,13 @@ publiczne: bez cen, nazw biur, imion i planów sprzedaży.
   na `zrobione` po scaleniu PR budowniczego). Kontrola „Zadania: tylko
   planista” zatrzymuje każdy inny PR, który dotyka planu, PR z forka i plan,
   który nie przechodzi walidatora.
-- **Budowniczy** to sesja, która robi serię najwyżej 5 zadań, jedno po drugim,
-  każde na swojej gałęzi i w swoim PR (niżej „Seria zadań”). Bierze następne zadanie
+- **Budowniczy** to sesja, która robi jedno zadanie w jednym PR. Bierze następne zadanie
   ze skryptu startowego, pracuje na gałęzi `budowa/<id>-<temat>` (np.
   `budowa/Z-001-lista-faktur`), pisze `docs/budowa/postep/<id>.md` i otwiera
   PR. Planu nie zmienia: gdy zadanie jest źle opisane, pisze to w postępie
-  i w opisie PR, a planista poprawia plan.
+  i w opisie PR, a planista poprawia plan. Kończy, gdy jego PR jest na `main` albo gdy
+  utknął: pisze raport i nie bierze następnego zadania. Prowadzący może mu dać listę
+  zadań, które ma brać najpierw; pozostałe wolne odkłada wtedy przez `--pomin`.
 - **Ustawiacz** pracuje na gałęziach `ustawienia/<temat>`: bramki, automat
   scalania, skrypty i zasady pracy (plan w `etap-0.md`).
 
@@ -82,13 +83,16 @@ tylko pokazuje stan i niczego nie zajmuje.
   czeka, aż pierwszy skończy. Kilka kroków, które muszą iść razem (baza i testy na niej),
   to jedno wywołanie z `bash -c '… && …'`.
 
-### Seria zadań
+### Oszczędzanie rozmowy
 
-Serię zaczyna człowiek (`/nastepne-zadanie`). Budowniczy bierze następne zadanie, dopiero
-gdy jego poprzedni PR jest scalony albo w kolejce. PR, od którego kontrola żąda `zgoda:*`,
-to blokada: na gałęzi `budowa/*` żadna taka zgoda się nie liczy. Kończy po 5 zadaniach, a wcześniej przy `STOP`, braku wolnych zadań, blokadzie,
-dwóch nieudanych naprawach z rzędu albo po pierwszym kompakcie rozmowy (wtedy kończy
-bieżące zadanie). Na końcu jeden raport o całej serii.
+Pełna rozmowa psuje jakość, dlatego jedna sesja robi jedno zadanie, a w jego trakcie:
+
+- z pliku czyta tylko potrzebny fragment, najwyżej około 150 linii naraz;
+- logi i wyniki testów kieruje do pliku, a na ekran same błędy i podsumowanie, najwyżej
+  około 40 linii;
+- szerokie szukanie i drugie czytanie zleca pomocnikowi, który oddaje sam wniosek.
+
+Testów i kontroli od tego nie ubywa.
 
 Sesja naprawy (`--naprawa` albo gałąź `naprawa/*`) planu nie dostaje: naprawia
 to, co zatrzymało nocny pełny zestaw.
