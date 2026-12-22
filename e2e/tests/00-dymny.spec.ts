@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { cleanupUser, seedUserWithOrg, type SeededUser } from '../helpers/db-seed';
+import { czekajNaReact, otworzMenuKonta } from '../helpers/hydratacja';
 import { fictionalNip, uniqueEmail } from '../helpers/test-data';
 
 /**
@@ -57,6 +58,7 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
   });
 
   test('logowanie hasłem prowadzi na pulpit', async () => {
+    await czekajNaReact(page.locator('#email'));
     await page.locator('#email').fill(user.email);
     await page.locator('#password').fill(user.password);
     await page.getByRole('button', { name: 'Zaloguj się', exact: true }).click();
@@ -82,7 +84,7 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
   });
 
   test('wylogowanie zamyka sesję', async () => {
-    await page.getByRole('button', { name: 'Menu konta' }).click();
+    await otworzMenuKonta(page);
     await page.getByRole('menuitem', { name: 'Wyloguj' }).click();
     await page.waitForURL(/\/login/);
 
