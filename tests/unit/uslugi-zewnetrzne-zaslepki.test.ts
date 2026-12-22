@@ -12,6 +12,8 @@ import {
 } from '@/lib/validation/whitelist-client';
 import { validateIban, validateNipChecksum } from '@/lib/xml/invoice-calculator';
 
+import * as wyrocznia from '../filtr/wyrocznia/terminy';
+
 /**
  * Z-001: nocny pełny zestaw E2E nie może zależeć od VIES, białej listy MF
  * i NBP. Zmienna `USLUGI_ZEWNETRZNE=zaslepki` włącza stałe odpowiedzi bez
@@ -125,6 +127,16 @@ describe('rachunek i odpowiedź wykazu z zaślepki jak prawdziwe (Z-009)', () =>
     expect(rachunekZaslepki(nip)).toBe(account);
   });
 
+  it('każdy z 2000 NIP-ów daje poprawny rachunek, także z cyframi kontrolnymi od zera', () => {
+    let zeroNaPoczatku = 0;
+    for (let i = 0; i < 2000; i++) {
+      const account = rachunekZaslepki(String(1_000_000_000 + i * 4_321_987));
+      expect(nrb(account), account).toBe(account);
+      if (account.startsWith('0')) zeroNaPoczatku++;
+    }
+    expect(zeroNaPoczatku).toBeGreaterThan(0);
+  });
+
   it('różne NIP-y mają różne rachunki', () => {
     expect(new Set(NIPY.map(rachunekZaslepki)).size).toBe(NIPY.length);
   });
@@ -178,6 +190,18 @@ describe('NBP w trybie zaślepek', () => {
   ])('kurs %s: tabela sprzed święta', async (_name, date, expected) => {
     const lookup = await nbpRateForCost('EUR', date);
     expect(lookup).toMatchObject({ found: true, rate: { effectiveDate: expected } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('każdy dzień 2026-2030: kurs z ostatniego dnia roboczego według niezależnej wyroczni', async () => {
+    const doba = 86_400_000;
+    const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+    for (let t = Date.UTC(2026, 0, 1); t <= Date.UTC(2030, 11, 31); t += doba) {
+      let expected = t - doba;
+      while (!wyrocznia.czyDzienTerminu(iso(expected))) expected -= doba;
+      const lookup = await nbpRateForCost('EUR', iso(t));
+      expect(lookup, iso(t)).toMatchObject({ found: true, rate: { effectiveDate: iso(expected) } });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
