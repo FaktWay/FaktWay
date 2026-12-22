@@ -14,8 +14,9 @@
  * albo po cichu zwracać zmyślone dane. Wyjście: usunąć zmienną ze środowiska.
  */
 
-import { isBypassAllowedEnv } from '@/lib/security/environment';
 import type { NbpRate } from '@/lib/flo/nbp';
+import { czyDzienRoboczy } from '@/lib/ksiegowosc/kalendarz';
+import { isBypassAllowedEnv } from '@/lib/security/environment';
 
 export const ZMIENNA_ZASLEPEK = 'USLUGI_ZEWNETRZNE';
 const WARTOSC_ZASLEPEK = 'zaslepki';
@@ -64,9 +65,15 @@ export function zaslepkaVies(countryCode: string, vatNumber: string) {
 // Biała lista MF
 // ============================================================================
 
-/** Jedyny rachunek firmy w zaślepce wykazu: 26 cyfr wyliczonych z NIP-u. */
+/**
+ * Jedyny rachunek firmy w zaślepce wykazu: NRB (26 cyfr) wyliczony z NIP-u.
+ * Cyfry kontrolne jak w IBAN (mod 97, „PL00” na końcu jako 252100), bo rachunek
+ * firmy i plik przelewów sprawdzają je przez `validateIban`.
+ */
 export function rachunekZaslepki(nip: string): string {
-  return `11${nip}${'0'.repeat(14)}`;
+  const numer = `${nip}${'0'.repeat(14)}`;
+  const kontrolne = BigInt(98) - (BigInt(`${numer}252100`) % BigInt(97));
+  return `${String(kontrolne).padStart(2, '0')}${numer}`;
 }
 
 export function zaslepkaBialejListy(nip: string) {
@@ -84,10 +91,12 @@ export function zaslepkaBialejListy(nip: string) {
 }
 
 export function zaslepkaSprawdzeniaRachunku(nip: string, account: string, date: string) {
+  const [rok, miesiac, dzien] = date.split('-');
   return {
     status: account === rachunekZaslepki(nip) ? ('assigned' as const) : ('not_assigned' as const),
     requestId: `zaslepka-${nip}-${date}`,
-    requestDateTime: `${date} 00:00:00`,
+    // Format odpowiedzi MF: DD-MM-RRRR GG:MM:SS.
+    requestDateTime: `${dzien}-${miesiac}-${rok} 00:00:00`,
   };
 }
 
@@ -104,7 +113,11 @@ const KURSY_ZASLEPKI: Record<string, number> = {
   CZK: 0.17,
 };
 
-/** Tabele A z dni roboczych (pon. do pt.) w zakresie [od, do], bez świąt. */
+/**
+ * Tabele A z dni roboczych w zakresie [od, do]: bez weekendów i dni ustawowo
+ * wolnych. Aplikacja poznaje „ostatni dzień roboczy przed datą” po tym, że
+ * tabela jest (`rateBefore`), więc tabela ze święta dałaby zły dzień kursu.
+ */
 export function zaslepkaTabelNbp(currency: string, fromIso: string, toIso: string): NbpRate[] {
   const upper = currency.toUpperCase();
   const mid = KURSY_ZASLEPKI[upper];
@@ -113,8 +126,7 @@ export function zaslepkaTabelNbp(currency: string, fromIso: string, toIso: strin
   const end = Date.parse(`${toIso}T00:00:00.000Z`);
   for (let t = Date.parse(`${fromIso}T00:00:00.000Z`); t <= end; t += 86_400_000) {
     const day = new Date(t);
-    const weekday = day.getUTCDay();
-    if (weekday === 0 || weekday === 6) continue;
+    if (!czyDzienRoboczy(day)) continue;
     // Dzień kalendarzowy tabeli NBP: części UTC daty zbudowanej z RRRR-MM-DD, bez strefy.
     const iso = `${day.getUTCFullYear()}-${String(day.getUTCMonth() + 1).padStart(2, '0')}-${String(day.getUTCDate()).padStart(2, '0')}`;
     const dayOfYear = Math.floor((t - Date.UTC(day.getUTCFullYear(), 0, 1)) / 86_400_000) + 1;

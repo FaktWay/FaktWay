@@ -35,7 +35,8 @@ VIES, biała lista MF i NBP mają zaślepki (Z-001): zmienna
 `lib/validation/whitelist-client.ts` i `lib/nbp/client.ts` na stałe odpowiedzi
 bez sieci (`lib/e2e/uslugi-zewnetrzne.ts`): każdy poprawny NIP to czynny
 podatnik z jednym rachunkiem, każdy numer VIES jest ważny, kursy NBP są stałe
-dla EUR, USD, GBP, CHF i CZK z dni od poniedziałku do piątku. Zmienną ustawia
+dla EUR, USD, GBP, CHF i CZK z dni roboczych (bez weekendów i świąt), a rachunek
+ma poprawne cyfry kontrolne NRB. Zmienną ustawia
 workflow nocy (`scripts/ci/e2e-dymny.sh`, dla aplikacji i workera). Skrypt
 to maszyneria, więc wpis dodaje osobny PR z gałęzi `ustawienia/*`; dopóki go
 nie ma na `main`, noc biegnie bez zaślepek i dalej woła te usługi. Zmienna działa tylko obok
