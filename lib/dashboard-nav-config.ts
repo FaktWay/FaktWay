@@ -186,8 +186,9 @@ export function getDashboardMoreSections(): DashboardNavSection[] {
  * (sidebar, stan „pending” po kliknięciu).
  */
 export function isActiveNavPath(pathname: string, href: string): boolean {
-  // Dokładne dopasowanie: ekrany, pod którymi nie ma podstron menu.
-  if (href === "/dashboard" || href === "/przeplywy" || href === "/bank") {
+  // Dokładne dopasowanie: ekrany, pod którymi nie ma podstron menu, i „Dziś”
+  // biura (/biuro), którego podstrony mają własne pozycje.
+  if (href === "/dashboard" || href === "/przeplywy" || href === "/bank" || href === "/biuro") {
     return pathname === href;
   }
   // „Faktury" to lista, podgląd faktury i zakładki ekranu Faktur: cykliczne

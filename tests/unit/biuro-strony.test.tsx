@@ -200,6 +200,18 @@ describe('ramka: zakładki i miesiąc', () => {
     expect(host.textContent).toContain('treść');
   });
 
+  it('zakładki są na telefonie (pole dotyku 44 px), a na szerokim ekranie zostaje sam wybór miesiąca', async () => {
+    const host = await ramka('/biuro');
+    const zakladki = host.querySelector('nav[aria-label="Panel biura"]')!;
+    expect(zakladki.classList).toContain('lg:hidden');
+    for (const a of zakladki.querySelectorAll('a')) expect(a.classList).toContain('min-h-[44px]');
+    expect(zakladki.contains(host.querySelector('[aria-label="Miesiąc rozliczenia"]'))).toBe(false);
+  });
+
+  it('pod treścią jest miejsce na dymek pomocy, który stoi tylko na szerokim ekranie', async () => {
+    expect((await ramka('/biuro')).firstElementChild!.classList).toContain('lg:pb-16');
+  });
+
   it('wybór miesiąca zmienia ten sam parametr, który czytają strony, i nie daje przyszłych miesięcy', async () => {
     mocks.pathname = '/biuro/klienci';
     mocks.search = 'miesiac=2026-10';

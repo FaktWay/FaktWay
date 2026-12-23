@@ -12,7 +12,7 @@ import type { ReactNode } from 'react'
 
 // Next Imports
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 
 // Third-party Imports
 import { RiSettings3Line } from '@remixicon/react'
@@ -26,6 +26,9 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 
+// Lib Imports
+import { PANEL_BIURA, czyWPaneluBiura, type RamkaBiura } from '@/lib/biuro/nawigacja'
+
 /**
  * Nagłówek panelu. Menu profilu przychodzi jako slot (`ReactNode`), bo dane
  * firm czyta asynchroniczny Server Component w `Suspense`, a komponent
@@ -38,8 +41,10 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
  * menu logo zamiast lupy, lupa po prawej, bez zębatki (Ustawienia są w menu
  * profilu i w „Więcej”). Od `sm` w górę pasek jest taki jak był.
  */
-export function AppHeader({ profile }: { profile: ReactNode }) {
+export function AppHeader({ profile, biuro = null }: { profile: ReactNode; biuro?: RamkaBiura | null }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const wPanelu = biuro !== null && czyWPaneluBiura(pathname)
   // Zębatka pobiera Ustawienia dopiero po najechaniu albo fokusie, jak pozycje
   // menu (plan skalowania 3000, sesja 10).
   const prefetchSettings = () => {
@@ -53,10 +58,14 @@ export function AppHeader({ profile }: { profile: ReactNode }) {
         <div className='flex items-center gap-0.5 sm:gap-4'>
           <SidebarTrigger className='[&_svg]:size-5!' />
           <Separator orientation='vertical' className='hidden h-4! self-center! sm:block' />
-          <Link href='/dashboard' aria-label='FaktWay, pulpit' className='flex items-center sm:hidden'>
+          <Link
+            href={wPanelu ? PANEL_BIURA : '/dashboard'}
+            aria-label={wPanelu ? 'FaktWay, panel biura' : 'FaktWay, pulpit'}
+            className='flex items-center sm:hidden'
+          >
             <FaktWayLogo className='h-[22px]' />
           </Link>
-          <CommandMenu />
+          <CommandMenu biuro={biuro !== null} bezAkcji={wPanelu} />
         </div>
         <div className='flex items-center sm:gap-1.5'>
           <CommandMenuPhoneTrigger />
