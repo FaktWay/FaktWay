@@ -133,6 +133,7 @@ const ODMOWY = {
   ostatniWlasciciel: 'To ostatni właściciel biura. Najpierw nadaj tę rolę innej osobie.',
   zapis: 'Nie udało się zapisać zmiany. Odśwież stronę i spróbuj ponownie.',
   bezWlasciciela: 'Biuro zostało bez właściciela, bo zapis się przerwał. Otwórz je z listy i od razu dodaj właściciela.',
+  niesprawdzone: 'Zmiana się zapisała, ale nie udało się sprawdzić, czy biuro ma właściciela. Otwórz stronę biura i sprawdź.',
 } as const;
 
 /** `slad` jest też przy odmowie, po której w bazie jednak coś zostało. */
@@ -238,7 +239,12 @@ export async function dodajPracownika(
   if (juz.data) return odmowa('juzPracuje');
 
   const { error } = await klient.from('biuro_pracownicy').insert({ biuro_id: biuroId, user_id: konto.osoba, rola });
-  if (error) return error.code === '23505' ? odmowa('juzPracuje') : awaria('dodanie osoby', error);
+  if (error?.code === '23505') return odmowa('juzPracuje');
+  if (error) {
+    // Mogła zginąć sama odpowiedź: dostęp nadany bez wpisu w dzienniku byłby niewidoczny.
+    const po = await klient.from('biuro_pracownicy').select('id').eq('biuro_id', biuroId).eq('user_id', konto.osoba).maybeSingle();
+    if (!po.data) return awaria('dodanie osoby', error);
+  }
   return { ok: true, slad: { biuroId, dane: { osoba_id: konto.osoba, rola } } };
 }
 
@@ -292,8 +298,14 @@ export async function zmienPracownika(
     .eq('biuro_id', biuroId)
     .eq('rola', osoba.rola)
     .select('id');
-  if (zapis.error) return awaria('zmiana osoby', zapis.error);
-  if (!zapis.data?.length) return odmowa('brakOsoby');
+  if (zapis.error) {
+    // Jak przy dodaniu: zapis mógł wejść, a zginęła odpowiedź.
+    const po = await tabela().select('rola').eq('id', pracownikId).maybeSingle();
+    const weszlo = !po.error && (nowaRola === null ? !po.data : po.data?.rola === nowaRola);
+    if (!weszlo) return awaria('zmiana osoby', zapis.error);
+  } else if (!zapis.data?.length) {
+    return odmowa('brakOsoby');
+  }
 
   const dane: Slad['dane'] =
     nowaRola === null
@@ -306,7 +318,7 @@ export async function zmienPracownika(
     const cofniecie = await tabela().upsert(osoba, { onConflict: 'id' });
     if (cofniecie.error) {
       awaria('cofnięcie zmiany', cofniecie.error);
-      return { ...odmowa('bezWlasciciela'), slad: { biuroId, dane } };
+      return { ...odmowa(zostalo === null ? 'niesprawdzone' : 'bezWlasciciela'), slad: { biuroId, dane } };
     }
     return odmowa(zostalo === null ? 'zapis' : 'ostatniWlasciciel');
   }

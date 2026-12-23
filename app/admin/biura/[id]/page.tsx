@@ -38,7 +38,7 @@ export default async function AdminBiuroPage(props: { params: Promise<{ id: stri
 
       {biuro.demo ? null : <DodajPracownika biuroId={biuro.id} />}
 
-      {biuro.pracownicy.some((p) => p.rola === 'wlasciciel') ? null : (
+      {biuro.demo || biuro.pracownicy.some((p) => p.rola === 'wlasciciel') ? null : (
         <p role="alert" className="text-sm text-destructive">
           To biuro nie ma właściciela. Dodaj osobę z rolą „Właściciel”.
         </p>

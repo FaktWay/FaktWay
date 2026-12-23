@@ -52,6 +52,8 @@ const WIERSZ_PIOTRA = id(22);
 const WIERSZ_DEMO = id(23);
 
 let db: MemoryDb;
+/** Wołane po każdym `await` na tabeli pracowników; tu test psuje bazę w środku akcji albo gubi odpowiedź. */
+let poZapytaniu: (nr: number, odpowiedz: { data: unknown; error: unknown }) => unknown;
 
 function pracownik(wiersz: string, biuro: string, osoba: string, rola: string): Row {
   return { id: wiersz, biuro_id: biuro, user_id: osoba, rola, created_at: '2026-12-01T10:00:00Z' };
@@ -79,12 +81,21 @@ beforeEach(() => {
   });
   mocks.guard.mockResolvedValue(OPERATOR);
   mocks.listUsers.mockResolvedValue({ data: { users: KONTA }, error: null });
+  poZapytaniu = (_nr, odpowiedz) => odpowiedz;
+  let nrZapytania = 0;
   mocks.klient.mockImplementation(() => ({
     // Odczyt oddaje kopię wiersza, jak prawdziwa baza; atrapa oddaje sam wiersz, który zmienia późniejszy zapis.
     from: (tabela: string) => {
       const q = fakeSupabase(db).from(tabela);
       const jeden = q.maybeSingle;
-      return Object.assign(q, { maybeSingle: async () => structuredClone(await jeden()) });
+      const wiele = q.then;
+      return Object.assign(q, {
+        maybeSingle: async () => structuredClone(await jeden()),
+        then: (ok: (v: unknown) => unknown, zle?: (e: unknown) => unknown) =>
+          wiele((odp) =>
+            tabela === 'biuro_pracownicy' ? poZapytaniu(++nrZapytania, odp as { data: unknown; error: unknown }) : odp,
+          ).then(ok, zle),
+      });
     },
     auth: {
       admin: {
@@ -241,6 +252,59 @@ describe('pracownicy biura', () => {
     ]);
     expect(role(BIURO).filter(([, rola]) => rola === 'wlasciciel').length).toBeGreaterThan(0);
     expect(mocks.audyt).toHaveBeenCalledTimes(wyniki.filter((w) => w.success).length);
+  });
+});
+
+describe('awaria bazy w środku zmiany', () => {
+  const AWARIA = { code: '08006', message: 'awaria' };
+  /** Zapis wszedł, ale jego odpowiedź zginęła. */
+  const zgubOdpowiedz = (ktora: number) => {
+    poZapytaniu = (nr, odpowiedz) => (nr === ktora ? { data: null, error: AWARIA } : odpowiedz);
+  };
+
+  it('dodanie osoby ze zgubioną odpowiedzią jest udane i ma wpis', async () => {
+    zgubOdpowiedz(1);
+    expect(await dodajPracownikaAction(BIURO, NOWA.email, 'pracownik')).toMatchObject({ success: true });
+    expectJedenWpis('admin.biuro.member_added', BIURO, { osoba_id: NOWA.id, rola: 'pracownik' });
+  });
+
+  it('usunięcie i zmiana roli ze zgubioną odpowiedzią są udane i mają wpis', async () => {
+    db.tables.biuro_pracownicy![1]!.rola = 'wlasciciel';
+    zgubOdpowiedz(2);
+    expect(await zmienRoleAction(BIURO, WIERSZ_ANNY, 'pracownik')).toMatchObject({ success: true });
+    expect(mocks.audyt).toHaveBeenCalledTimes(1);
+    zgubOdpowiedz(4);
+    expect(await usunPracownikaAction(BIURO, WIERSZ_ANNY)).toMatchObject({ success: true });
+    expect(role(BIURO)).toEqual([[PIOTR.id, 'wlasciciel']]);
+    expect(mocks.audyt).toHaveBeenCalledTimes(2);
+  });
+
+  it('zapis, który naprawdę nie wszedł, to odmowa', async () => {
+    db.failures['biuro_pracownicy:delete'] = AWARIA;
+    db.failures['biuro_pracownicy:update'] = AWARIA;
+    await expectOdmowa(() => usunPracownikaAction(BIURO, WIERSZ_PIOTRA), /spróbuj ponownie/i);
+    await expectOdmowa(() => zmienRoleAction(BIURO, WIERSZ_PIOTRA, 'wlasciciel'), /spróbuj ponownie/i);
+  });
+
+  it('gdy po zapisie nie da się policzyć właścicieli, zmiana się cofa', async () => {
+    db.tables.biuro_pracownicy![1]!.rola = 'wlasciciel';
+    zgubOdpowiedz(3);
+    await expectOdmowa(() => zmienRoleAction(BIURO, WIERSZ_ANNY, 'pracownik'), /spróbuj ponownie/i);
+  });
+
+  it.each([
+    ['liczenie też pada', true, /nie udało się sprawdzić, czy biuro ma właściciela/i],
+    ['drugi właściciel zniknął', false, /bez właściciela.*dodaj/i],
+  ])('gdy nie da się cofnąć zmiany (%s), komunikat mówi prawdę i zostaje wpis', async (_opis, padaLiczenie, zdanie) => {
+    db.tables.biuro_pracownicy![1]!.rola = 'wlasciciel';
+    db.failures['biuro_pracownicy:upsert'] = AWARIA;
+    poZapytaniu = (nr, odpowiedz) => {
+      if (nr !== 3) return odpowiedz;
+      return padaLiczenie ? { data: null, error: AWARIA } : { data: [], error: null };
+    };
+    const wynik = await usunPracownikaAction(BIURO, WIERSZ_ANNY);
+    expect(wynik).toEqual({ success: false, error: expect.stringMatching(zdanie) });
+    expectJedenWpis('admin.biuro.member_removed', BIURO, { osoba_id: ANNA.id, rola: 'wlasciciel' });
   });
 });
 
