@@ -8,6 +8,7 @@
 import type { KsefEnvironment } from '@/types/ksef';
 
 import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
+import { WZORZEC_NUMERU_KSEF } from '@/lib/invoices/tytul-przelewu';
 import { getTenantKsefCredentials } from '@/lib/supabase/admin-queries';
 import { requireMatchingKsefEnvironment } from './claim-environment';
 
@@ -22,6 +23,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const KSEF_UPO_NOT_FOUND = 21178;
 /** KSeF: „Błąd walidacji danych wejściowych” (HTTP 400): zły format numeru KSeF albo numeru sesji. */
 const KSEF_INPUT_INVALID = 21405;
+const KSEF_NUMBER = new RegExp(`^(?:${WZORZEC_NUMERU_KSEF})$`);
 
 /**
  * Kod wyniku „firma w pauzie po 429 z KSeF” (L1a). To NIE `KSEF_PAUSED`
@@ -273,9 +275,9 @@ export async function downloadUpoFromKsef(
       return {
         success: false,
         error: upoHttpErrorMessage(response.status, codes),
-        // Kod trwały tylko z odpowiedzi KSeF (`UPO_PERMANENT_ERROR_CODES`), nie z samego statusu.
-        errorCode: response.status === 400 && codes.includes(KSEF_INPUT_INVALID)
-          ? `KSEF_${KSEF_INPUT_INVALID}`
+        // Sam 21405 to za mało, żeby zamknąć wpis: winny może być numer sesji albo nasze żądanie.
+        errorCode: response.status === 400 && codes.includes(KSEF_INPUT_INVALID) && !KSEF_NUMBER.test(ksefNumber)
+          ? 'KSEF_NUMBER_INVALID'
           : `HTTP_${response.status}`,
         retryable: response.status >= 500,
       };

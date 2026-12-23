@@ -6,7 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
-import { countUpoAttempt, failedUpoAttempt } from '@/lib/ksef/upo-limits';
+import { countUpoAttempt, failedUpoAttempt, isPermanentUpoError } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -158,6 +158,10 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
       if (error || !updated) throw new Error('Nie można zapisać nieudanego pobrania UPO');
       assertUpoReceipt(updated, identity, upoRecord.id);
     });
+    if (isPermanentUpoError(downloadResult.errorCode)) {
+      Sentry.captureMessage('UPO zamknięte błędem trwałym — sprawdź numer KSeF faktury', { level: 'error',
+        tags: { job: 'download-upo', code: downloadResult.errorCode }, extra: { tenantId, invoiceId } });
+    }
     if (downloadResult.retryable) throw new Error(downloadResult.error);
     throw new NonRetriableError(downloadResult.error);
   }

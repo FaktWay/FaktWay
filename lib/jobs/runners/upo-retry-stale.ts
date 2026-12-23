@@ -131,18 +131,16 @@ async function readEligibleMissingInvoice(
 export async function runUpoRetryStale({ step, logger }: JobContext) {
   const environment = requireConfiguredKsefEnvironment();
   const cutoffIso = new Date(Date.now() - STALE_HOURS * 60 * 60 * 1000).toISOString();
-  const staleReceipts = (columns: typeof STALE_SCAN_COLUMNS, options?: { count: 'exact'; head: true }) =>
-    createAdminClient().from('upo_receipts')
-      .select(columns, options).in('status', ['pending', 'failed'])
-      .eq('ksef_environment', environment)
-      .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
-      .or(UPO_RETRYABLE_RECEIPT)
-      .lt('created_at', cutoffIso);
+  // Najpierw wpisy z najmniejszą liczbą prób: nieudany schodzi na koniec.
+  const staleReceipts = () => createAdminClient().from('upo_receipts')
+    .select(STALE_SCAN_COLUMNS).in('status', ['pending', 'failed'])
+    .eq('ksef_environment', environment)
+    .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
+    .or(UPO_RETRYABLE_RECEIPT)
+    .lt('created_at', cutoffIso)
+    .order('download_attempts', { ascending: true }).order('created_at', { ascending: true });
   const stale = await step.run('find-stale-upo', async () => {
-    // Najpierw wpisy z najmniejszą liczbą prób: nieudany schodzi na koniec.
-    const { data, error } = await staleReceipts(STALE_SCAN_COLUMNS)
-      .lt('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
-      .order('download_attempts', { ascending: true }).order('created_at', { ascending: true })
+    const { data, error } = await staleReceipts().lt('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
       .limit(STALE_SCAN_LIMIT);
     if (error) throw new Error('Nie można sprawdzić zaległych UPO');
     return (data ?? []) as unknown as StaleUpoRow[];
@@ -334,26 +332,15 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   const missingCount = known.scanned + legacy.scanned;
   const pausedMissing = pausedSkipped - pausedReceipts;
 
-  // Wpisy po limicie prób: tylko miejsca, które zostały. Strona zależy od godziny
-  // przebiegu, więc każdy wpis dostaje kolejkę bez względu na wysokość licznika
-  // (sprzed Z-010 bywa dużo wyższy) i bez kolumny z czasem ostatniej próby.
-  const freeSlots = Math.min(STALE_RETRY_BUDGET, MAX_RETRIES_PER_RUN - events.length);
-  const exhausted = freeSlots <= 0 ? [] : await step.run('find-exhausted-upo', async () => {
-    const { count, error: countError } = await staleReceipts(STALE_SCAN_COLUMNS, { count: 'exact', head: true })
-      .gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS);
-    if (countError || count === null) throw new Error('Nie można policzyć UPO po limicie prób');
-    if (!count) return [];
-    const page = Math.floor(Date.now() / 3_600_000) % Math.ceil(count / freeSlots);
-    // Ostatnia strona cofnięta tak, żeby była pełna.
-    const from = Math.min(page * freeSlots, Math.max(0, count - freeSlots));
-    const { data, error } = await staleReceipts(STALE_SCAN_COLUMNS)
-      .gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
-      .order('created_at', { ascending: true }).order('id', { ascending: true })
-      .range(from, from + freeSlots - 1);
+  // Wpisy po limicie prób: tylko miejsca, które zostały. Każda próba podnosi licznik,
+  // a pierwsze idą najniższe, więc każdy wpis doczeka się próby.
+  const exhausted = events.length >= MAX_RETRIES_PER_RUN ? [] : await step.run('find-exhausted-upo', async () => {
+    const { data, error } = await staleReceipts().gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
+      .limit(STALE_SCAN_LIMIT);
     if (error) throw new Error('Nie można sprawdzić UPO po limicie prób');
     return (data ?? []) as unknown as StaleUpoRow[];
   });
-  const exhaustedScanned = await addReceiptEvents(exhausted, MAX_RETRIES_PER_RUN);
+  const exhaustedScanned = await addReceiptEvents(exhausted, Math.min(MAX_RETRIES_PER_RUN, events.length + STALE_RETRY_BUDGET));
   const receiptCount = staleScanned + exhaustedScanned;
   const scanTruncated = known.truncated || legacy.truncated;
   if (missingNipRejected) Sentry.captureMessage('UPO retry skipped — invoice seller NIP requires reconciliation', {

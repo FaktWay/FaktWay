@@ -571,10 +571,10 @@ describe('zwykłe odpowiedzi działają jak dotąd', () => {
   });
 
   it.each([
-    { status: 503, retryable: true, errorCode: 'HTTP_503' },
-    { status: 500, retryable: true, errorCode: 'HTTP_500' },
-    { status: 400, retryable: false, errorCode: 'KSEF_21405' },
-  ])('$status z kodami KSeF → status i kody, retryable=$retryable', async ({ status, retryable, errorCode }) => {
+    { status: 503, retryable: true },
+    { status: 500, retryable: true },
+    { status: 400, retryable: false },
+  ])('$status z kodami KSeF → status i kody, retryable=$retryable', async ({ status, retryable }) => {
     reply('{"errors":[{"code":21405,"description":"Jan Kowalski"}]}', status, {
       'content-type': 'application/problem+json',
     });
@@ -582,7 +582,7 @@ describe('zwykłe odpowiedzi działają jak dotąd', () => {
     await expect(download()).resolves.toEqual({
       success: false,
       error: `KSeF zwrócił HTTP ${status} kody:21405`,
-      errorCode,
+      errorCode: `HTTP_${status}`,
       retryable,
     });
     expect(vi.getTimerCount()).toBe(0);

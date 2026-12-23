@@ -12,7 +12,7 @@
  *    `UPO_MAX_DOWNLOAD_ATTEMPTS` próbach dostaje kod `UPO_RETRY_EXHAUSTED`
  *    (sygnał dla operatora) i tylko miejsca, które zostały po reszcie.
  *    Po długiej awarii KSeF wraca więc sam,
- *  - błąd z listy trwałych zamyka wpis: cron go nie bierze.
+ *  - błąd z listy trwałych zamyka wpis: cron go nie bierze, a runner wysyła alert do Sentry.
  *
  * 429 (pauza firmy, L1a) i kwarantanna `UPO_IDENTITY_MISMATCH` tu nie wchodzą.
  */
@@ -32,10 +32,10 @@ export const UPO_PERMANENT_ERROR = 'UPO_PERMANENT_ERROR';
  * certyfikat i brak uprawnień (403): każde z nich klient, KSeF albo my możemy
  * naprawić bez zmiany faktury.
  *
- *  - `KSEF_21405`: „Błąd walidacji danych wejściowych” (HTTP 400 w `open-api.json`
- *    KSeF): numer KSeF albo numer sesji ma zły format, a w zapytaniu nie ma nic więcej.
+ *  - `KSEF_NUMBER_INVALID`: KSeF odrzucił dane (21405), a numer KSeF faktury nie pasuje
+ *    do urzędowego wzorca. Ten sam 21405 przy poprawnym numerze jest przejściowy.
  */
-export const UPO_PERMANENT_ERROR_CODES: readonly string[] = ['KSEF_21405'];
+export const UPO_PERMANENT_ERROR_CODES: readonly string[] = ['KSEF_NUMBER_INVALID'];
 
 export function isPermanentUpoError(errorCode: string | undefined): boolean {
   return errorCode !== undefined && UPO_PERMANENT_ERROR_CODES.includes(errorCode);

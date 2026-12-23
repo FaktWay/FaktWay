@@ -179,10 +179,9 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
 
     const row = receipt();
     expect(row.status).toBe('failed');
-    // Z-010: 400 z kodem 21405 jest na liście błędów trwałych, więc wpis jest zamknięty z kodem.
-    expect(row.download_attempts).toBe(UPO_MAX_DOWNLOAD_ATTEMPTS);
+    expect(row.download_attempts).toBe(1);
     expectNoPrivateData(row.last_error);
-    expect(row.last_error).toBe(`${UPO_PERMANENT_ERROR} KSEF_21405: ${error.message}`);
+    expect(row.last_error).toBe(error.message);
   });
 
   it('500 z danymi w treści: ponowienie zostaje, treść nie przechodzi', async () => {
@@ -205,7 +204,7 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
     expect(error.message).toBe(
       'KSeF zwrócił HTTP 400 kody:21405,30001,30002,30003,30004,30005,30006,30007,30008,30009',
     );
-    expect(receipt().last_error).toBe(`${UPO_PERMANENT_ERROR} KSEF_21405: ${error.message}`);
+    expect(receipt().last_error).toBe(error.message);
   });
 
   it('treść nie-JSON (strona HTML bramki) daje „kody:-”, bez fragmentu strony', async () => {
@@ -221,10 +220,9 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
 describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
   // Stan sprzed naprawy, przepisany z `lib/ksef/upo-client.ts`: 404 i 401 mają
   // własne gałęzie, reszta to `retryable: status >= 500`. Od Z-010 429 jest
-  // pauzą firmy, a 400 z kodem 21405 błędem trwałym (testy niżej i wyżej).
-  // Zmiana któregoś wiersza ma być świadoma.
+  // pauzą firmy. Zmiana któregoś wiersza ma być świadoma.
   it.each([
-    { status: 400, retryable: false, errorCode: 'KSEF_21405' },
+    { status: 400, retryable: false, errorCode: 'HTTP_400' },
     { status: 403, retryable: false, errorCode: 'HTTP_403' },
     { status: 409, retryable: false, errorCode: 'HTTP_409' },
     { status: 422, retryable: false, errorCode: 'HTTP_422' },
@@ -259,12 +257,12 @@ describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
       return;
     }
     expect(error.message).toBe(result.error);
-    expect(receipt().last_error).toBe(status === 400 ? `${UPO_PERMANENT_ERROR} KSEF_21405: ${result.error}` : result.error);
+    expect(receipt().last_error).toBe(result.error);
     if (status === 401) expect(mocks.invalidate).toHaveBeenCalledWith('1234567890', 'test');
   });
 });
 
-describe('Z-010: 400 z KSeF zamyka wpis tylko przy kodzie z listy trwałych', () => {
+describe('Z-010: 400 z KSeF zamyka wpis tylko przy złym numerze KSeF faktury', () => {
   const problem = (...codes: number[]) => JSON.stringify({ status: 400, errors: codes.map((code) => ({ code, description: 'x' })) });
 
   it.each([
@@ -272,6 +270,7 @@ describe('Z-010: 400 z KSeF zamyka wpis tylko przy kodzie z listy trwałych', ()
     { nazwa: '21178 razem z 21405', body: problem(21405, 21178), errorCode: 'UPO_NOT_READY', retryable: true },
     { nazwa: 'starszy kształt odpowiedzi z 21178', errorCode: 'UPO_NOT_READY', retryable: true,
       body: JSON.stringify({ exception: { exceptionDetailList: [{ exceptionCode: 21178 }] } }) },
+    { nazwa: '21405 przy poprawnym numerze (zły numer sesji albo żądanie)', body: problem(21405), errorCode: 'HTTP_400', retryable: false },
     { nazwa: 'nieznany kod', body: problem(29999), errorCode: 'HTTP_400', retryable: false },
     { nazwa: 'bez kodu', body: '<html></html>', errorCode: 'HTTP_400', retryable: false },
   ])('$nazwa: jedna próba, wpis do ponowienia', async ({ body, errorCode, retryable }) => {
@@ -283,9 +282,15 @@ describe('Z-010: 400 z KSeF zamyka wpis tylko przy kodzie z listy trwałych', ()
     expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1, last_error: error.message });
   });
 
-  it('21405 poza HTTP 400 nie zamyka wpisu', async () => {
+  it('21405 i numer KSeF spoza wzorca: wpis zamknięty z kodem, a przy innym statusie nie', async () => {
+    const zly = 'NUMER-SPOZA-WZORCA';
+    tables.invoices[0].ksef_number = zly;
     replyWith(403, problem(21405));
-    await runFailing();
+    await expect(runDownloadUpo({ ...event, ksefNumber: zly }, context)).rejects.toThrow('HTTP 403');
     expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1, last_error: 'KSeF zwrócił HTTP 403 kody:21405' });
+    replyWith(400, problem(21405));
+    await expect(runDownloadUpo({ ...event, ksefNumber: zly }, context)).rejects.toBeInstanceOf(NonRetriableError);
+    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
+      last_error: `${UPO_PERMANENT_ERROR} KSEF_NUMBER_INVALID: KSeF zwrócił HTTP 400 kody:21405` });
   });
 });

@@ -294,19 +294,12 @@ describe.skipIf(!hasDatabase)('00155: historia KSeF na prawdziwej bazie', () => 
           .select('invoice_id, invoices!inner(id)').eq('invoice_id', INV_APP)
           .filter('invoices.ksef_upo_expected', 'eq', 'true')
           .or(UPO_RETRYABLE_RECEIPT)
-          .order('download_attempts', { ascending: true }).order('created_at', { ascending: true }).range(0, 49);
+          .order('download_attempts', { ascending: true }).order('created_at', { ascending: true });
         expect(error).toBeNull();
-        // Liczba wpisów po limicie: sam `count`, bez wierszy, z tym samym osadzeniem i filtrami.
-        const licznik = await admin.from('upo_receipts')
-          .select('invoice_id, invoices!inner(id)', { count: 'exact', head: true }).eq('invoice_id', INV_APP)
-          .filter('invoices.ksef_upo_expected', 'eq', 'true')
-          .or(UPO_RETRYABLE_RECEIPT);
-        expect(licznik.error).toBeNull();
-        expect(licznik.count).toBe((data ?? []).length);
         return (data ?? []).length === 1;
       };
       expect(await wracaDoCrona(UPO_IDENTITY_MISMATCH)).toBe(false);
-      expect(await wracaDoCrona(`${UPO_PERMANENT_ERROR} KSEF_21405: KSeF zwrócił HTTP 400 kody:21405`)).toBe(false);
+      expect(await wracaDoCrona(`${UPO_PERMANENT_ERROR} KSEF_NUMBER_INVALID: KSeF zwrócił HTTP 400 kody:21405`)).toBe(false);
       expect(await wracaDoCrona(`${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-`)).toBe(true);
       expect(await wracaDoCrona('UPO nie zostało jeszcze wygenerowane przez KSeF')).toBe(true);
       expect(await wracaDoCrona(null)).toBe(true);

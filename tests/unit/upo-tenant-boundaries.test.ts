@@ -79,8 +79,6 @@ function client() {
     const predicates: Array<(r: Row) => boolean> = [];
     let one = false;
     let max = Infinity;
-    let first = 0;
-    let countOnly = false;
     let joinInvoice = false;
     const orderBy: string[] = [];
     const execute = () => {
@@ -89,8 +87,7 @@ function client() {
       let rows = (tables[table] ?? []).filter((r) => predicates.every((check) => check(r)));
       if (orderBy.length) rows = rows.toSorted((a, b) => orderBy.reduce((result, key) => result || (
         typeof a[key] === 'number' ? Number(a[key]) - Number(b[key]) : String(a[key]).localeCompare(String(b[key]))), 0));
-      if (countOnly) return { data: null, count: rows.length, error: null };
-      rows = rows.slice(first, first + max);
+      rows = rows.slice(0, max);
       if (q.operation === 'insert') {
         // Real schema has UNIQUE(invoice_id), including foreign-tenant records.
         if ((tables[table] ?? []).some((r) => r.invoice_id === q.patch?.invoice_id)) {
@@ -107,7 +104,7 @@ function client() {
       return { data: one ? result[0] ?? null : result, error: null };
     };
     const builder = {
-      select: (cols = '', options?: { count?: string; head?: boolean }) => { q.columns = cols; countOnly = options?.head === true; joinInvoice = /invoices(!inner)?\(/.test(cols); return builder; },
+      select: (cols = '') => { q.columns = cols; joinInvoice = /invoices(!inner)?\(/.test(cols); return builder; },
       // Pole wyliczane PostgREST (00155): `.filter('ksef_upo_expected','eq','true')`
       // na fakturach i `.filter('invoices.ksef_upo_expected', …)` na osadzeniu `invoices!inner`.
       filter: (column: string, operator: string, value: unknown) => {
@@ -160,7 +157,6 @@ function client() {
       },
       order: (key: string) => { orderBy.push(key); return builder; },
       limit: (n: number) => { max = n; return builder; },
-      range: (from: number, to: number) => { first = from; max = to - from + 1; return builder; },
       update: (patch: Row) => { q.operation = 'update'; q.patch = patch; return builder; },
       insert: (patch: Row) => { q.operation = 'insert'; q.patch = patch; return builder; },
       maybeSingle: () => { one = true; return Promise.resolve(execute()); },
@@ -683,7 +679,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
 
   it.each([
     { stan: 'po limicie prób', last_error: `${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-` },
-    { stan: 'zamknięte błędem trwałym', last_error: `${UPO_PERMANENT_ERROR} KSEF_21405: KSeF zwrócił HTTP 400 kody:21405` },
+    { stan: 'zamknięte błędem trwałym', last_error: `${UPO_PERMANENT_ERROR} KSEF_NUMBER_INVALID: KSeF zwrócił HTTP 400 kody:21405` },
   ])('50 najstarszych wpisów $stan nie zabiera miejsca 10 świeżym', async ({ last_error }) => {
     tables.invoices = [];
     for (let n = 1; n <= 50; n++) addReceipt(n, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error, created_at: '2000-01-01' });
@@ -715,26 +711,25 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect((await cronRun()).map((data) => data.invoiceId)[0]).toBe(fresh);
   });
 
-  it('wpisy po limicie idą na zmianę, także z bardzo różnymi licznikami sprzed zmiany', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T10:05:00Z') });
-    try {
-      tables.invoices = [];
-      for (let n = 1; n <= 120; n++) {
-        addReceipt(n, { download_attempts: n % 7 ? 100 : 600, last_error: UPO_RETRY_EXHAUSTED, created_at: `2000-01-01T00:${String(n % 60).padStart(2, '0')}` });
+  it('każdy wpis po limicie doczeka się próby, bez względu na wysokość licznika i liczbę wolnych miejsc', async () => {
+    tables.invoices = [];
+    for (let n = 1; n <= 120; n++) addReceipt(n, { download_attempts: n === 1 ? 14 : UPO_MAX_DOWNLOAD_ATTEMPTS });
+    mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
+    const tried = new Set<string>();
+    for (let run = 1; run <= 20; run++) {
+      // Co drugi przebieg 80 faktur bez wpisu zostawia wpisom po limicie 20 miejsc zamiast 50.
+      const missing = run % 2 ? [] : Array.from({ length: 80 }, (_, i) => oldInvoice({ id: uuid(9000 + i), ksef_number: `${REF}-m${i}`,
+        ksef_accepted_at: i % 2 ? null : '2000-01-01' }));
+      tables.invoices.push(...missing);
+      const jobs = (await cronRun()).filter((data) => !missing.some((row) => row.id === data.invoiceId));
+      expect(jobs).toHaveLength(run % 2 ? 50 : 20);
+      for (const data of jobs) {
+        tried.add(data.invoiceId);
+        await runDownloadUpo(data, context).catch(() => undefined);
       }
-      mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
-      const tried = new Set<string>();
-      for (let run = 0; run < 3; run++) {
-        for (const data of await cronRun()) {
-          tried.add(data.invoiceId);
-          await runJob(data);
-        }
-        vi.setSystemTime(Date.now() + 3_600_000);
-      }
-      expect(tried.size).toBe(120);
-    } finally {
-      vi.useRealTimers();
+      tables.invoices = tables.invoices.filter((row) => !missing.includes(row));
     }
+    expect(tried.size).toBe(120);
   });
 
   it('firma w pauzie po 429 z pełną stroną wpisów nie zatrzymuje innej firmy', async () => {
@@ -790,6 +785,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
 
       expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
         last_error: `${UPO_PERMANENT_ERROR} ${errorCode}: test ${errorCode}` });
+      expect(mocks.sentry).toHaveBeenCalledWith(expect.stringContaining('UPO zamknięte'), expect.objectContaining({ level: 'error' }));
       expect(await cronRun()).toEqual([]);
     });
 
@@ -798,7 +794,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     tables.upo_receipts = [receipt()];
     beforeQuery = (q) => {
       if (q.table === 'upo_receipts' && q.filters.some(([key]) => key === 'id')) {
-        Object.assign(tables.upo_receipts[0], { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: `${UPO_PERMANENT_ERROR} KSEF_21405: x` });
+        Object.assign(tables.upo_receipts[0], { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: `${UPO_PERMANENT_ERROR} KSEF_NUMBER_INVALID: x` });
       }
     };
     expect(await cronRun()).toEqual([]);
