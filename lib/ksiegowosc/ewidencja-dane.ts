@@ -62,6 +62,8 @@ export interface OpcjeOdczytu {
    * `czytajTenMiesiac` po sprawdzeniu pracownika biura (`lib/biuro/widok-kwot.ts`).
    */
   kwotyDlaBiura?: boolean;
+  /** Plik JPK_EWP (Z-018): próg najmu jak bez zasłaniania, bo dokument dla urzędu musi mieć komplet wierszy. */
+  doPliku?: true;
 }
 
 export const KOMUNIKAT_SRODOWISKO =
@@ -264,13 +266,14 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
 /**
  * Próg najmu dla ewidencji (K4) z parametrów roku. D7: sekcja ryczałtu
  * niepotwierdzona przez księgową to brak przy wierszach najmu, bo podział na
- * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi tylko pracownik
- * biura (`dlaBiura`), a klient dostaje brak jak przed potwierdzeniem.
+ * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi na ekranie tylko
+ * pracownik biura, a klient dostaje brak; plik JPK_EWP powstaje jak dotąd
+ * (`jawny`: pracownik biura albo plik).
  */
-export function progNajmuZParametrow(rok: number, dlaBiura = false): ProgNajmu {
+export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
   const brak = brakujace(rok, ['ryczalt']).find((b) => b.powod !== 'brak_liczby');
   if (brak) return { brak: brak.komunikat };
-  if (!dlaBiura) return { brak: brakDlaKlienta('ryczalt') };
+  if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   const l = parametryRoku(rok)?.ryczalt.liczby;
   const progGr = l?.progStawki8_5.wartosc ?? null;
   const stawkaNajmuPb = l?.stawka8_5.wartosc ?? null;
@@ -436,7 +439,7 @@ export async function czytajEwidencje(
     ]);
     return {
       ok: true,
-      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura) }),
+      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura === true || opcje.doPliku === true) }),
       wpisy,
       wersje,
     };

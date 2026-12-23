@@ -184,6 +184,27 @@ describe('odczyt rozliczeń', () => {
   });
 });
 
+describe('droga klienta (Z-018): te same scenariusze bez odbiorcy `biuro`', () => {
+  it('sekcje z podpisem to trzy braki z zasady biura, bez żadnej kwoty', async () => {
+    expect(await czytaj(client, 't1', '2027-01')).toMatchObject({
+      ok: false,
+      braki: [expect.stringContaining('(ryczałt) pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru')],
+    });
+  });
+
+  it('sekcja bez podpisu dalej podaje swój powód, a nie zasadę biura', async () => {
+    mocks.brakujace = (_rok, sekcje) =>
+      sekcje.includes('zdrowotna') ? [{ sekcja: 'zdrowotna', powod: 'niesprawdzone', komunikat: 'Czekają na sprawdzenie.', operator: '' }] : [];
+    const dane = await czytaj(client, 't1', '2027-01');
+    expect(!dane.ok && dane.braki).toContain('Czekają na sprawdzenie.');
+  });
+
+  it('błąd odczytu rozliczeń: `bladOdczytu`, więc zadania ponawiają próbę', async () => {
+    const zepsuty = { from: () => { throw new Error('baza'); } } as unknown as typeof client;
+    expect(await czytaj(zepsuty, 't1', '2027-01')).toMatchObject({ ok: false, bladOdczytu: true, bladOdczytuRozliczen: true });
+  });
+});
+
 describe('bramka D7 dla każdej pozycji', () => {
   it('liczba bez wartości w sekcji (stopa wypadkowa od kwietnia 2027) nie zabiera stycznia', async () => {
     const dane = await czytajTenMiesiac(client, 't1', '2027-01');

@@ -84,7 +84,7 @@ export async function przypomnijOTerminie(
   const grupy = bezVat ? wedlugFormy.filter((g) => g !== 'vat') : wedlugFormy;
   if (grupy.length === 0) return 'pominiete';
 
-  const dane = await czytajTenMiesiac(admin, tenantId, t.miesiac);
+  const dane = await czytajTenMiesiac(admin, tenantId, t.miesiac, { dlaPrzypomnienia: true });
   // D63 (FZ-030): błąd odczytu (rozliczenia, profil, ewidencja, KPiR) to ponowienie zadania, nie przypomnienie bez
   // kwoty ani „bez oznaczonej zapłaty”: baza nie odpowiedziała, więc nie wiadomo, co jest zapłacone ani ile wynosi
   // kwota. Odmowa z przyczyną w danych (brak ustawień, dubel kosztu, D7, wyłącznik) zostaje miesiącem bez kwot, bez

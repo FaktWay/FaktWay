@@ -204,6 +204,8 @@ export interface OpcjeMiesiaca {
   nadwyzkaVat?: number | null;
   /** Kto zobaczy kwoty (Z-018); bez opcji klient. `biuro` podaje tylko panel biura, z id zalogowanego z sesji. */
   odbiorca?: OdbiorcaKwot;
+  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `bezSkladekSpolecznych`; bez opcji wynik ich nie ma. */
+  dlaPrzypomnienia?: true;
 }
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
@@ -310,7 +312,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const pozycje = kontrola.pozycje.map(zeSkrotem);
   // Z-018: pozycja VAT sprzed zasłonięcia, z tym samym strażnikiem co wyżej, tylko dla przypomnienia o terminie.
   let vatBiura: PozycjaZeSkrotem | null | undefined;
-  if (pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
+  if (opcje.dlaPrzypomnienia && pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
     const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? policz(pytanieOVat) : null;
     const jawnaPozycja = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik).pozycje.find((poz) => poz.rodzaj === 'vat') : undefined;
     vatBiura = jawnaPozycja ? zeSkrotem(jawnaPozycja) : null;
@@ -329,7 +331,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
     ...(vatBiura !== undefined ? { vatBiura } : {}),
-    ...(d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
+    ...(opcje.dlaPrzypomnienia && d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }

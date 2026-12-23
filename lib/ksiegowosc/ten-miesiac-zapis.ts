@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAudit } from '@/lib/audit/log';
+import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -99,14 +100,14 @@ export async function zatwierdzMiesiac(ctx: RozliczeniaKontekst, wejscie: z.inpu
 
   const ostatnie = aktualne(dane.rozliczenia);
   const doZapisu = doZatwierdzenia(dane);
-  if (doZapisu.some((p) => skroty[p.rodzaj] !== p.wejsciaHash)) {
+  // Z-018: karta sprzed przyjścia biura ma skrót pozycji, której kwotę widzi teraz tylko biuro: to zmiana, więc bez zapisu części.
+  const zasloniete = dane.pozycje.some((p) => !p.ok && brakZasadyBiura(p.brak) && skroty[p.rodzaj] !== undefined);
+  if (zasloniete || doZapisu.some((p) => skroty[p.rodzaj] !== p.wejsciaHash)) {
     revalidatePath(STRONA);
     return { success: false, error: ZMIANA_OD_OTWARCIA };
   }
   if (doZapisu.length === 0) {
     revalidatePath(STRONA);
-    // Z-018: karta sprzed przyjścia biura ma skrót pozycji, która teraz jest bez kwoty: to zmiana, nie „już zatwierdzony”.
-    if (dane.pozycje.some((p) => !p.ok && skroty[p.rodzaj] !== undefined)) return { success: false, error: ZMIANA_OD_OTWARCIA };
     return { success: true, nowe: 0 };
   }
   const nowe = doZapisu.map((p) => ({

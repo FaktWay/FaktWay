@@ -26,6 +26,7 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
 }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: 'firma-1', role: 'owner', supabase: strona.supabase }) }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: strona.audyt }));
+vi.mock('@/lib/exports/tax-office', async (orig) => ({ ...(await orig<object>()), readTenantTaxOffice: async () => '0271' }));
 vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => '/reports/ewidencja', useSearchParams: () => new URLSearchParams() }));
 
 type Wywolanie = { tabela: string; metoda: string; args: unknown[] };
@@ -68,6 +69,7 @@ function atrapa(dane: Dane) {
         const w = dane.wpisy ?? [];
         return { data: w, count: w.length, error: null };
       }
+      if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -307,7 +309,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     }
   });
 
-  it('klient: plik JPK_EWP nie powstaje, a strona ewidencji podaje brak zamiast sum i stawki', async () => {
+  it('klient: strona i telefon nie pokazują stawki najmu ani sum, a plik JPK_EWP powstaje jak dotąd, z kompletem wierszy', async () => {
     podpis.jest = true;
     try {
       const dane = {
@@ -321,15 +323,41 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         { client: atrapa(dane).client, tenantId: 'firma-1', userId: 'u1' } as never,
         { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
       );
-      expect(plik).toEqual({ success: false, error: expect.stringMatching(/JPK_EWP nie powstanie, dopóki ewidencja ma braki\. .*FV\/1\/2026: .*pokazujemy tylko biuru rachunkowemu/) });
-      expect(strona.audyt).not.toHaveBeenCalled();
+      if (!plik.success) throw new Error(plik.error);
+      expect(plik.xml.match(/<EWPWiersz[ >]/g)).toHaveLength(2);
+      expect(plik.xml).toContain('FV/0/2026');
+      expect(plik.xml).toContain('FV/1/2026');
+      expect(strona.audyt).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ liczbaWierszy: 2, sumaGr: 200_000 }) }));
 
       strona.supabase = atrapa(dane).client;
       const { default: EwidencjaPage } = await import('@/app/(dashboard)/reports/ewidencja/page');
       const { renderToStaticMarkup } = await import('react-dom/server');
       const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
       expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
-      expect(html).toContain('plik JPK_EWP nie powstaje');
+      expect(html).toContain('(FV/1/2026)');
+      expect(html).toContain('Plik JPK_EWP je obejmie.');
+      expect(html).toContain('Plik od 01.01.2026 do 31.03.2026 obejmuje też przychody z najmu');
+      expect(html).not.toMatch(/nie powstaje|Braki w ewidencji|zgłoszeniu w Pomocy|2[\s\u00a0]?000,00/);
+
+      const { ledgerForMobile } = await import('@/lib/api/mobile/ksiegowosc-ksiegi');
+      const wywolujacy = { headers: {}, org: { tenantId: 'firma-1', role: 'owner' }, db: atrapa(dane).client, user: { id: 'u1' } } as never;
+      const telefon = await (await ledgerForMobile(wywolujacy, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefon).toMatchObject({
+        braki: [], sumy: null, uwaga: expect.stringContaining('(FV/1/2026) pokazujemy tylko biuru rachunkowemu'),
+        plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
+      });
+      expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
+
+      // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
+      const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };
+      strona.supabase = atrapa(zBrakiem).client;
+      const htmlBrak = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(htmlBrak).toContain('plik JPK_EWP nie powstaje');
+      expect(htmlBrak).toContain('powstanie, gdy ewidencja nie będzie mieć braków');
+      expect(await pobierzJpkEwp(
+        { client: atrapa(zBrakiem).client, tenantId: 'firma-1', userId: 'u1' } as never,
+        { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
+      )).toMatchObject({ success: false, error: expect.stringContaining('dopóki ewidencja ma braki') });
       // Tabela ma tylko zwykły wiersz (stawki z formularza wpisu są poza nią), a sum miesiąca nie ma.
       const wiersze = /<tbody[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
       expect(wiersze).toContain('FV/0/2026');

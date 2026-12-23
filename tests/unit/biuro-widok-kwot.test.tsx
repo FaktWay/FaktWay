@@ -132,12 +132,13 @@ vi.mock('@/components/przeplywy/finora-1do1/statistics-savings-goal-card', () =>
   return { default: Karta, StatisticsSavingsGoalCard: Karta };
 });
 vi.mock('@/components/ksiegowosc/ten-miesiac-akcje', () => ({
-  ZatwierdzMiesiac: () => <button>Zatwierdź</button>,
-  ZaplaconeRozliczenie: () => null,
-  ZaplataReczna: () => null,
+  // Pola komponentów przeglądarki idą do klienta w ładunku strony, więc atrapy wypisują je w całości.
+  ZatwierdzMiesiac: (p: object) => <button>{JSON.stringify(p)}</button>,
+  ZaplaconeRozliczenie: (p: object) => <i>{JSON.stringify(p)}</i>,
+  ZaplataReczna: (p: object) => <i>{JSON.stringify(p)}</i>,
 }));
 vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
-vi.mock('@/components/ksiegowosc/vat-akcje', () => ({ NadwyzkaPoprzednia: () => <span data-pole-nadwyzki /> }));
+vi.mock('@/components/ksiegowosc/vat-akcje', () => ({ NadwyzkaPoprzednia: (p: object) => <span data-pole-nadwyzki>{JSON.stringify(p)}</span> }));
 
 /** Baza w pamięci: filtry `eq` i `in` działają, reszta łańcucha nic nie zmienia. */
 function zapytanie(tabela: string) {
@@ -393,7 +394,7 @@ describe('odbiorca „biuro”', () => {
   });
 
   it('próg najmu z podpisaną sekcją: klient dostaje brak, pracownik biura próg', () => {
-    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('pokazujemy tylko biuru rachunkowemu') });
+    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('pokazujemy tylko biuru rachunkowemu'), zasloniety: true });
     expect(progNajmuZParametrow(2026, true)).toMatchObject({ progGr: expect.any(Number) });
     m.bezPodpisu.add('ryczalt');
     expect(progNajmuZParametrow(2026, true)).toEqual({ brak: expect.stringContaining('czekają na sprawdzenie') });
@@ -419,6 +420,21 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(dane.wynik.vat).toEqual({ wynik: null, nadwyzka: null, nadwyzkaNieznana: false });
     expect(await strona()).not.toContain('data-pole-nadwyzki');
     expect((await telefon()).nadwyzkaVat).toBeNull();
+  });
+
+  it('odczyt strony, telefonu i zatwierdzenia nie ma w sobie kwoty VAT, skrótu ani znaku, że zasłonięta składka to 0 zł', async () => {
+    m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
+    firmaBezBiura();
+    const jawne = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    const vat = jawne.ok ? jawne.pozycje.find((p) => p.rodzaj === 'vat') : undefined;
+    if (!vat?.ok) throw new Error('brak kwoty VAT w firmie bez biura');
+    firmaZBiurem();
+    const caly = JSON.stringify(await czytajTenMiesiac(baza, FIRMA, MIESIAC));
+    for (const slad of ['vatBiura', 'bezSkladekSpolecznych', 'kwotaGr', String(VAT_GR), vat.wejsciaHash]) expect(caly).not.toContain(slad);
+    const html = await strona();
+    for (const slad of [String(VAT_GR), vat.wejsciaHash]) expect(html).not.toContain(slad);
+    // Kontrola: te pola istnieją, ale tylko na prośbę zadania o terminach.
+    expect(await czytajTenMiesiac(baza, FIRMA, MIESIAC, { dlaPrzypomnienia: true })).toMatchObject({ vatBiura: { kwotaGr: VAT_GR }, bezSkladekSpolecznych: true });
   });
 
   it('push o wyliczonym miesiącu: VAT był jedyną kwotą, więc nie wychodzi', async () => {
