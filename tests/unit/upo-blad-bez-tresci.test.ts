@@ -282,6 +282,13 @@ describe('Z-010: 400 z KSeF zamyka wpis tylko przy złym numerze KSeF faktury', 
     expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1, last_error: error.message });
   });
 
+  it.each(['5265877635-20250826-0100001AF629-AF', '5265877635-20250826-010000-1AF629-AF', '9999999999-20270101-ABCDEF012345-00'])(
+    'poprawny numer %s (35 znaków i starszy, 36 znaków) nie zamyka wpisu', async (numer) => {
+      replyWith(400, problem(21405));
+      await expect(downloadUpoFromKsef(TENANT, numer, { env: 'test', sessionReferenceNumber: SESSION_REF }))
+        .resolves.toMatchObject({ errorCode: 'HTTP_400' });
+    });
+
   it('21405 i numer KSeF spoza wzorca: wpis zamknięty z kodem, a przy innym statusie nie', async () => {
     const zly = 'NUMER-SPOZA-WZORCA';
     tables.invoices[0].ksef_number = zly;

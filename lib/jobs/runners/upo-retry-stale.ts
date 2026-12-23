@@ -350,7 +350,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   // nie wymaga operatora — następny przebieg po końcu pauzy je dokończy.
   if (scanTruncated && pausedMissing > 0) {
     logger.info('UPO retry: skan brakujących UPO przerwany przez faktury firm w pauzie po 429 — dokończy następny przebieg', {
-      knownScanned: known.scanned, legacyScanned: legacy.scanned, pausedSkipped,
+      knownScanned: known.scanned, legacyScanned: legacy.scanned, pausedMissing,
     });
   } else if (scanTruncated) Sentry.captureMessage('UPO retry missing scan truncated — manual reconciliation required', {
     level: 'warning', extra: { knownScanned: known.scanned, legacyScanned: legacy.scanned },

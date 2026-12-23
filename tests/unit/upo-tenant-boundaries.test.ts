@@ -287,7 +287,7 @@ describe('UPO worker boundaries', () => {
   it('keeps retriable download failures and attempt accounting bounded to the receipt', async () => {
     tables.upo_receipts = [receipt({ status: 'failed', download_attempts: 3 })];
     mocks.download.mockResolvedValue({ success: false, error: 'test-downstream-failure', retryable: true });
-    await expect(runDownloadUpo({ ...event, attemptsBefore: 3 }, context)).rejects.toThrow('test-downstream-failure');
+    await expect(runDownloadUpo(event, context)).rejects.toThrow('test-downstream-failure');
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 4 });
     expect(mocks.xml).not.toHaveBeenCalled(); expect(mocks.audit).not.toHaveBeenCalled();
   });
@@ -829,6 +829,10 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect(await runJob(data)).toBe(6);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', download_attempts: 1 });
     expect(await cronRun()).toEqual([{ ...event, attemptsBefore: 1 }]);
+    // Po limicie operator widzi kod także przy takim błędzie.
+    await runJob({ ...event, attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS - 1 } as typeof event);
+    expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
+      last_error: expect.stringContaining(UPO_RETRY_EXHAUSTED) });
   });
 
   it('zdarzenie po wysyłce (bez licznika) i dwa zlecenia z tym samym licznikiem to po jednej próbie', async () => {
@@ -836,10 +840,13 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     mocks.download.mockResolvedValue(failure('HTTP_503', true));
     await runJob(event);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 1 });
+    // Kolejne zlecenie bez licznika też jest próbą, a jego ponowienia już nie.
+    await runJob(event);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 2 });
     const [first] = await cronRun();
     const [second] = await cronRun();
     await runJob(first);
     await runJob(second);
-    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 2 });
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 3 });
   });
 });

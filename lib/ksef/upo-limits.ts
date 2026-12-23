@@ -44,16 +44,20 @@ export function isPermanentUpoError(errorCode: string | undefined): boolean {
 interface UpoAttemptCount {
   /** `download_attempts` odczytane tuż przed zapisem. */
   current: number;
-  /** `download_attempts` z chwili zlecenia; brak (zdarzenie po wysyłce) = 0. */
+  /** `download_attempts` z chwili zlecenia; brak w zdarzeniach spoza crona. */
   attemptsBefore: number | undefined;
+  /** Które to wykonanie zadania (0 = pierwsze, dalej ponowienia). */
+  attempt: number;
 }
 
 /**
  * Licznik po próbie z tego zlecenia. `attemptsBefore` jest to samo we wszystkich
  * ponowieniach, więc wynik nie zależy od tego, ile razy zadanie wykonało się od zera.
+ * Bez `attemptsBefore` (zdarzenie po wysyłce) liczy się pierwsze wykonanie.
  */
-export function countUpoAttempt({ current, attemptsBefore }: UpoAttemptCount): number {
-  return Math.max(current, (attemptsBefore ?? 0) + 1);
+export function countUpoAttempt({ current, attemptsBefore, attempt }: UpoAttemptCount): number {
+  if (attemptsBefore !== undefined) return Math.max(current, attemptsBefore + 1);
+  return attempt === 0 ? current + 1 : Math.max(current, 1);
 }
 
 /** Stan wpisu po nieudanym pobraniu. */
