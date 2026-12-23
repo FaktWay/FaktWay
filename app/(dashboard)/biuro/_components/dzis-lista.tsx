@@ -4,7 +4,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { PARAMETR_MIESIACA, stanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { countLabel } from '@/lib/i18n/plural';
+import { countLabel, plural } from '@/lib/i18n/plural';
 
 type Grupa = 'do_decyzji' | 'czeka' | 'brak_dokumentow' | 'bez_ksef';
 
@@ -43,7 +43,7 @@ function doOpisania(w: BiuroStanMiesiacaRow): string {
 function zdaniePytan(w: BiuroStanMiesiacaRow, dzis: string): string {
   const pytania = `${countLabel(w.pytania_otwarte, ['pytanie', 'pytania', 'pytań'])} do klienta`;
   const koszty = w.koszty_do_opisania > 0 ? `; do ${doOpisania(w)}` : '';
-  if (w.najstarsze_pytanie_o === null) return `${pytania}, czeka na odpowiedź${koszty}`;
+  if (w.najstarsze_pytanie_o === null) return `${pytania}, ${plural(w.pytania_otwarte, ['czeka', 'czekają', 'czeka'])} na odpowiedź${koszty}`;
   const dni = dniOd(w.najstarsze_pytanie_o, dzis);
   return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : `najstarsze czeka ${countLabel(dni, ['dzień', 'dni', 'dni'])}`}${koszty}`;
 }
@@ -62,15 +62,16 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
 }
 
 /**
- * Lista pracy biura. Firma bez spraw nie zajmuje wiersza, jest tylko w liczbie
- * pod listą. `dzis` to RRRR-MM-DD w Warszawie.
+ * Lista pracy biura. Firma gotowa albo zatwierdzona nie zajmuje wiersza, jest
+ * tylko w liczbie pod listą. Zatwierdzona może mieć znów otwarte pytania, więc tekst
+ * nie mówi, że nie ma spraw. `dzis` to RRRR-MM-DD w Warszawie.
  */
 export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; dzis: string }) {
   const grupy = GRUPY.map((g) => {
     const firmy = wiersze.filter((w) => grupaFirmy(w) === g.id);
     return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
   }).filter((g) => g.firmy.length > 0);
-  const bezSpraw = wiersze.length - grupy.reduce((suma, g) => suma + g.firmy.length, 0);
+  const pozaLista = wiersze.length - grupy.reduce((suma, g) => suma + g.firmy.length, 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -78,7 +79,7 @@ export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroS
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>Nie ma nic do zrobienia</EmptyTitle>
-            <EmptyDescription>Żaden klient nie ma w tym miesiącu otwartych spraw. Nowe pojawią się tutaj same.</EmptyDescription>
+            <EmptyDescription>Każdy klient ma ten miesiąc gotowy albo zatwierdzony.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : null}
@@ -103,13 +104,13 @@ export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroS
           </ul>
         </section>
       ))}
-      {bezSpraw > 0 ? (
+      {pozaLista > 0 ? (
         <Link
           href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`}
           prefetch={false}
           className="text-muted-foreground hover:text-foreground w-fit py-1 text-sm underline underline-offset-4"
         >
-          {countLabel(bezSpraw, ['klient', 'klienci', 'klientów'])} bez spraw do zrobienia
+          {countLabel(pozaLista, ['klient', 'klienci', 'klientów'])} z miesiącem gotowym albo zatwierdzonym
         </Link>
       ) : null}
     </div>

@@ -175,7 +175,7 @@ describe('lista pracy', () => {
     ['2026-12-22T22:30:00Z', 'najstarsze czeka 1 dzień'],
     ['2026-12-18T10:00:00Z', 'najstarsze czeka 5 dni'],
     ['2026-12-01T10:00:00Z', 'najstarsze czeka 22 dni'],
-    [null, 'czeka na odpowiedź'],
+    [null, 'czekają na odpowiedź'],
   ])('dni liczone w kalendarzu Warszawy: %s', async (od, koniec) => {
     await otworz([wiersz({ nazwa: 'Alfa', pytania_otwarte: 2, najstarsze_pytanie_o: od })]);
     expect(zdanieFirmy('Alfa')).toBe(`2 pytania do klienta, ${koniec}`);
@@ -199,7 +199,7 @@ describe('lista pracy', () => {
   it('gotowe i zatwierdzone to sama liczba z linkiem do zakładki Klienci', async () => {
     await otworz([wiersz(DECYZJA), ...ile(3, {}), ...ile(2, ZATWIERDZONY)]);
     const link = host.querySelector('a[href="/biuro/klienci?miesiac=2026-11"]');
-    expect(link?.textContent).toBe('5 klientów bez spraw do zrobienia');
+    expect(link?.textContent).toBe('5 klientów z miesiącem gotowym albo zatwierdzonym');
     expect(linki()).toHaveLength(1);
   });
 });
@@ -210,6 +210,13 @@ describe('pusto i błąd', () => {
     expect(tekst()).toContain('Nie ma nic do zrobienia');
     expect(tekst()).not.toContain('Biuro nie ma jeszcze klientów');
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('zatwierdzony miesiąc z nowym pytaniem nie zajmuje listy, ale ekran nie mówi, że spraw nie ma', async () => {
+    await otworz([wiersz({ ...ZATWIERDZONY, ...CZEKA })]);
+    expect(linki()).toEqual([]);
+    expect(tekst()).toContain('Każdy klient ma ten miesiąc gotowy albo zatwierdzony');
+    expect(tekst()).toContain('1 klient z miesiącem gotowym albo zatwierdzonym');
   });
 
   it('błąd odczytu: inny komunikat, a „Spróbuj ponownie” czyta bazę od nowa i pokazuje listę', async () => {
