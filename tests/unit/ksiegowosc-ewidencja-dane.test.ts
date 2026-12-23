@@ -304,13 +304,15 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.kwotaGr])).toEqual([['2026-03-10', -425_00]]);
   });
 
-  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty i zero odczytów faktury pierwotnej', async () => {
+  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, a fakturę pierwotną czytamy tylko po rodzaj', async () => {
     for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
       const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
-      expect(wywolania.some((w) => w.tabela === 'invoices' && w.metoda === 'in')).toBe(false);
+      // Z-073 (świadoma zmiana, było zero odczytów): korekta zaliczki spoza przychodu też nim nie jest (D36),
+      // więc rodzaj faktury pierwotnej czytamy przy każdej korekcie, jednym zapytaniem. Dzień korekty bez zmian.
+      expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
   });
 });
