@@ -352,12 +352,18 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     throw new Error('Wyłącznik killFloAgent jest włączony, więc pytania o koszty nie powstaną. Dokumentów nie zmieniam. Wyłącz go w /admin i uruchom skrypt ponownie.');
   }
   // Koszty przed fakturami, bo na nie wskazują.
-  for (const tabela of ['flo_proposals', 'flo_decisions', 'biuro_kwoty', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices']) {
+  for (const tabela of [
+    'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
+    'biuro_kwoty', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
+  ]) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     sprawdz(`Usunięcie z ${tabela}`, error);
   }
 
-  const ksef = await admin.from('tenants').update({ ksef_verified_at: KSEF_OD, ksef_verified_environment: srodowisko }).in('id', FIRMY);
+  // Bez danych logowania żadne zadanie KSeF nie wybierze firmy, także po podłączeniu jej na pokazie.
+  const ksef = await admin.from('tenants').update({
+    ksef_verified_at: KSEF_OD, ksef_verified_environment: srodowisko, ksef_credentials_encrypted: null, ksef_certificate_expiry: null,
+  }).in('id', FIRMY);
   sprawdz('Połączenie firm z KSeF', ksef.error);
   const dzialalnosci = FIRMY_DEMO.filter((f) => f.rodzaj === 'dzialalnosc');
   const profile = await admin.from('tax_profiles').upsert(

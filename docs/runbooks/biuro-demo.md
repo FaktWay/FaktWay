@@ -44,7 +44,9 @@ pnpm tsx scripts/demo/biuro-demo.ts
 
 **To polecenie odtwarza dokumenty od zera.** Z 60 firm demo znikają wszystkie faktury, koszty, pytania,
 odpowiedzi, zatwierdzenia i kwoty, także dodane ręcznie na pokazie, a wraca zestaw z tabeli wyżej.
-Wracają też: połączenie z KSeF, forma opodatkowania i etap ZUS z profilu od stycznia 2026 oraz włączona księgowość.
+Wracają też połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
+Gdy polecenie skończy się błędem w trakcie, część dokumentów może zniknąć: uruchom je jeszcze raz.
+Po podłączeniu firmy demo do KSeF na pokazie zrób `--reset` i załóż biuro od nowa.
 Uruchom je przed każdym pokazem. Firm dopisanych do biura ręcznie nie dotyka.
 
 Inny miesiąc, zakończony i nie wcześniejszy niż kwiecień 2026 (daty się przesuwają, stany zostają te same):

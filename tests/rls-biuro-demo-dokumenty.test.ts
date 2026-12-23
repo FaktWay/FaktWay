@@ -9,12 +9,14 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { kontekstDanych } from '@/lib/demo/tryb-danych';
 import type { JobContext } from '@/lib/jobs/registry';
 import {
-  checkKsefLifecycleViolations, checkKsefReconciliationAnomalies, checkStaleInboxSync, checkStaleKsefHistorySync, checkStaleKsefSendingInvoices,
+  checkBlockedKsefOfflineQueue, checkKsefHistoryBlocked, checkKsefHistoryRateLimited, checkKsefLifecycleViolations, checkKsefReconciliationAnomalies,
+  checkStaleInboxSync, checkStaleKsefHistorySync, checkStaleKsefSendingInvoices,
 } from '@/lib/jobs/runners/critical-alerts-monitor';
 import { runKsefHistorySync } from '@/lib/jobs/runners/ksef-history-sync';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
+import { numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -40,14 +42,16 @@ const admin: SupabaseClient = environment
 const PASS = 'RlsBiuroDemoDok2026Aa!';
 const OBCA_FIRMA = '02602600-0000-4000-8000-000000000001';
 const OBCA_FAKTURA = '02602600-0000-4000-8000-0000000000f1';
+const OBCY_NIP = '9480260265';
+const BEZ_UPO = '02602600-0000-4000-8000-0000000000f3';
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 const MIESIAC = '2026-11';
 
 /** Wszystkie wiersze firm, stronami, bo PostgREST ucina odpowiedź do 1000. */
-async function wiersze(tabela: string, kolumny: string, firmy: string[], klucz = 'id'): Promise<Record<string, unknown>[]> {
+async function wiersze(tabela: string, kolumny: string, firmy: string[], klucz = 'id', firma = 'tenant_id'): Promise<Record<string, unknown>[]> {
   const wynik: Record<string, unknown>[] = [];
   for (let od = 0; ; od += 1000) {
-    const { data, error } = await admin.from(tabela).select(kolumny).in('tenant_id', firmy).order(klucz).range(od, od + 999);
+    const { data, error } = await admin.from(tabela).select(kolumny).in(firma, firmy).order(klucz).range(od, od + 999);
     if (error) throw new Error(`${tabela}: ${error.message}`);
     wynik.push(...(data as unknown as Record<string, unknown>[]));
     if (data.length < 1000) return wynik;
@@ -59,7 +63,10 @@ async function dokumenty() {
     faktury: await wiersze('invoices', 'id, direction, issue_date, ksef_number, internal_number, net_total, vat_total, gross_total, paid_amount, xml_storage_path, fa3_data, invoice_line_items(name, quantity, net_amount, vat_amount, gross_amount)', FIRMY),
     koszty: await wiersze('expenses', 'id, issue_date, source, ksef_invoice_id, seller_nip, document_number, gross_amount, is_reviewed', FIRMY),
     karty: (await wiersze('flo_proposals', 'topic_key, tenant_id, kind, status, title, body, payload', FIRMY, 'topic_key')),
-    profile: await wiersze('tax_profiles', 'id, tenant_id, zus_etap, zus_od', FIRMY),
+    profile: await wiersze('tax_profiles', 'tenant_id, valid_from, forma, stawka_domyslna, zus_etap, zus_od', FIRMY, 'tenant_id'),
+    funkcje: await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled, exports_enabled', FIRMY, 'tenant_id'),
+    logowanie: await wiersze('tenants', 'id, ksef_credentials_encrypted', FIRMY, 'id', 'id'),
+    rodzaje: await wiersze('flo_kind_flags', 'tenant_id, kind, enabled', FIRMY, 'tenant_id').then((w) => w.map((x) => JSON.stringify(x)).sort()),
     komplety: await wiersze('biuro_miesiace', 'tenant_id, miesiac, dokumenty_komplet_o', FIRMY, 'tenant_id'),
   };
 }
@@ -102,7 +109,7 @@ async function sql(tekst: string): Promise<Record<string, unknown>[]> {
 }
 const zadaniaKolejki = async () => Number((await sql('SELECT count(*) AS ile FROM pgboss.job'))[0]!.ile);
 
-/** Prawdziwy runner z krokami wykonanymi od razu; zdarzenia zbieramy zamiast wysyłać. */
+/** Prawdziwy runner z krokami wykonanymi od razu. Oddaje zdarzenia oraz ostrzeżenia i błędy z dziennika. */
 async function zdarzenia(runner: (ctx: JobContext) => Promise<unknown>): Promise<string> {
   const wyslane: unknown[] = [];
   const step = {
@@ -110,7 +117,8 @@ async function zdarzenia(runner: (ctx: JobContext) => Promise<unknown>): Promise
     sendEvent: async (_: string, e: unknown) => { wyslane.push(e); },
     sleep: async () => {},
   };
-  const logger = { info() {}, warn() {}, error() {}, debug() {} };
+  const zapisz = (...tresc: unknown[]) => { wyslane.push(tresc); };
+  const logger = { info() {}, warn: zapisz, error: zapisz, debug() {} };
   await runner({ step, logger, attempt: 0 } as unknown as JobContext);
   return JSON.stringify(wyslane);
 }
@@ -120,14 +128,16 @@ async function zdarzenia(runner: (ctx: JobContext) => Promise<unknown>): Promise
  * alarmuje. Atrapa odmawia wysyłki, więc alarm nie trafia do pamięci „już wysłany”
  * i drugi przebieg da się porównać z pierwszym.
  */
-async function alarmy(): Promise<unknown[]> {
-  const wynik: unknown[] = [];
+async function alarmy(): Promise<Record<string, unknown>> {
+  const wynik: Record<string, unknown> = {};
   for (const sprawdzenie of [
     checkKsefLifecycleViolations, checkKsefReconciliationAnomalies, checkStaleInboxSync, checkStaleKsefHistorySync, checkStaleKsefSendingInvoices,
+    checkBlockedKsefOfflineQueue, checkKsefHistoryBlocked, checkKsefHistoryRateLimited,
   ]) {
     alertCritical.mockClear();
-    const odpowiedz = await sprawdzenie().catch((e: Error) => e.message);
-    wynik.push({ odpowiedz, wyslane: alertCritical.mock.calls });
+    // Tylko odmowa atrapy to wynik; każdy inny błąd znaczy, że alarm niczego nie sprawdził.
+    const odpowiedz = await sprawdzenie().catch((e: Error) => { if (e.message !== 'alarm') throw e; return 'alarm'; });
+    wynik[sprawdzenie.name] = { odpowiedz, wyslane: alertCritical.mock.calls };
   }
   return structuredClone(wynik);
 }
@@ -153,8 +163,20 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
   let kolejkaPrzed = 0;
   let czasMs = 0;
   const polaczenia = new Set<string>();
+  const tylkoBaza = () => {
+    const baza = new URL(environment!.url).host;
+    expect([...polaczenia]).toContain(baza);
+    expect([baza, new URL(getRlsTestDatabaseUrl()).host]).toEqual(expect.arrayContaining([...polaczenia]));
+  };
 
   beforeAll(async () => {
+    // Od pierwszego żądania, żeby żadne połączenie użyte ponownie nie uszło uwadze.
+    const connect = net.Socket.prototype.connect;
+    vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (this: net.Socket, ...a: unknown[]) {
+      const [cel, host] = (Array.isArray(a[0]) ? a[0] : a) as [{ host?: string; port?: number | string } | number, string?];
+      polaczenia.add(typeof cel === 'object' ? `${cel.host}:${cel.port}` : `${host}:${cel}`);
+      return (connect as (...x: unknown[]) => net.Socket).apply(this, a);
+    });
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', environment!.url);
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', environment!.serviceRoleKey);
     vi.stubEnv('DATABASE_URL', getRlsTestDatabaseUrl());
@@ -163,7 +185,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     await usunObca();
     const zapisy = [
-      await admin.from('tenants').insert({ id: OBCA_FIRMA, nip: '9480260265', name: 'Firma spoza demo' }),
+      await admin.from('tenants').insert({ id: OBCA_FIRMA, nip: OBCY_NIP, name: 'Firma spoza demo' }),
       await admin.from('invoices').insert({
         id: OBCA_FAKTURA, tenant_id: OBCA_FIRMA, direction: 'outgoing', internal_number: 'FV/OBCA/1', invoice_type: 'VAT', ksef_status: 'draft',
         issue_date: '2026-11-05', net_total: 100, vat_total: 23, gross_total: 123, fa3_data: {}, seller_data: {}, buyer_data: {},
@@ -183,18 +205,8 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     obcaPrzed = await obca();
     kolejkaPrzed = await zadaniaKolejki();
 
-    const connect = net.Socket.prototype.connect;
-    const szpieg = vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (this: net.Socket, ...a: unknown[]) {
-      const [pierwszy] = (Array.isArray(a[0]) ? a[0] : a) as [{ host?: string; port?: number | string }];
-      polaczenia.add(`${pierwszy.host}:${pierwszy.port}`);
-      return (connect as (...x: unknown[]) => net.Socket).apply(this, a);
-    });
     const start = Date.now();
-    try {
-      await uruchom([]);
-    } finally {
-      szpieg.mockRestore();
-    }
+    await uruchom([]);
     czasMs = Date.now() - start;
   }, 120_000);
 
@@ -204,6 +216,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     await usunObca();
     if (etapPrzed) await admin.from('flo_rollout').update(etapPrzed).eq('kind', 'expense.review');
     else await admin.from('flo_rollout').delete().eq('kind', 'expense.review');
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   }, 60_000);
 
@@ -219,7 +232,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     console.info(`[Z-026] cały skrypt: ${(czasMs / 1000).toFixed(1)} s`);
     expect(czasMs).toBeLessThan(60_000);
     expect(await zadaniaKolejki()).toBe(kolejkaPrzed);
-    expect([...polaczenia]).toEqual([new URL(environment!.url).host]);
+    tylkoBaza();
   });
 
   it('działalności mają włączoną księgowość i składki preferencyjne, a spółki nie mają profilu', async () => {
@@ -251,6 +264,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       expect(payload.issues.length).toBeGreaterThan(0);
       expect(payload.issues).not.toContain('missing_rate');
     }
+    expect((await admin.from('flo_rollout').select('stage').eq('kind', 'expense.review').single()).data).toEqual({ stage: 0 });
     const rodzaje = await wiersze('flo_kind_flags', 'tenant_id, kind, enabled, reason', FIRMY, 'tenant_id');
     expect(rodzaje.filter((r) => r.kind === 'expense.missing' && r.enabled === false)).toHaveLength(60);
     expect(rodzaje.filter((r) => r.kind !== 'expense.missing')).toEqual(
@@ -274,9 +288,24 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await alarmy()).toEqual(alarmyPrzed);
     // Próba kontrolna: firma z danymi logowania trafia do tego samego zadania.
     expect((await admin.from('tenants').update({ ksef_credentials_encrypted: 'x', ksef_verified_at: '2026-01-02T08:00:00Z', ksef_verified_environment: 'test' }).eq('id', OBCA_FIRMA)).error).toBeNull();
+    // To samo z przyjętą fakturą wysłaną z FaktWay, bez XML i UPO.
+    expect((await admin.from('invoices').insert({
+      id: BEZ_UPO, tenant_id: OBCA_FIRMA, direction: 'outgoing', internal_number: 'FV/OBCA/2', invoice_type: 'VAT', ksef_status: 'accepted',
+      ksef_number: numerKsef(OBCY_NIP, '2026-11-05', '0A0000000001'), ksef_environment: 'test', ksef_accepted_at: '2026-11-05T10:00:00Z', seller_nip: OBCY_NIP,
+      issue_date: '2026-11-05', net_total: 100, vat_total: 23, gross_total: 123, fa3_data: {}, seller_data: { nip: OBCY_NIP }, buyer_data: {},
+    })).error).toBeNull();
     try {
+      const zObca = await alarmy();
+      for (const alarm of ['checkKsefLifecycleViolations', 'checkStaleKsefHistorySync']) {
+        expect(zObca[alarm], alarm).not.toEqual(alarmyPrzed[alarm]);
+      }
       expect(await zdarzenia(runKsefHistorySync)).toContain(OBCA_FIRMA);
+      expect(await zdarzenia(runUpoRetryStale)).toContain(BEZ_UPO);
+      const naruszenia = (await admin.rpc('ksef_lifecycle_violations')).data as { tenant_id: string; invoice_id: string }[];
+      expect(naruszenia).toContainEqual(expect.objectContaining({ tenant_id: OBCA_FIRMA, invoice_id: BEZ_UPO }));
+      tylkoBaza();
     } finally {
+      await sql(`SET session_replication_role = replica; DELETE FROM public.invoices WHERE id = '${BEZ_UPO}'; SET session_replication_role = DEFAULT`);
       // Potwierdzenia KSeF nie wycofa żadna rola aplikacji (00117), więc sprząta właściciel bazy.
       await sql(`UPDATE public.tenants SET ksef_credentials_encrypted = NULL, ksef_verified_at = NULL, ksef_verified_environment = NULL WHERE id = '${OBCA_FIRMA}'`);
       await sql(`DELETE FROM public.ksef_inbox_schedule WHERE tenant_id = '${OBCA_FIRMA}'`);
@@ -292,6 +321,11 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('flo_decisions').insert({ tenant_id: karta!.tenant_id, kind: karta!.topic_key, dismissed: 2, muted_until: '2030-01-01T00:00:00Z' }),
       await admin.from('expenses').delete().eq('id', przed.koszty[0]!.id as string),
       await admin.from('expenses').insert({ tenant_id: FIRMY[0], source: 'manual', seller_name: 'Dodany na pokazie', issue_date: '2026-11-30', net_amount: 10, gross_amount: 12.3 }),
+      await admin.from('tax_profiles').insert({ tenant_id: FIRMY[0], valid_from: '2026-10-01', forma: FIRMY_DEMO[0]!.forma, stawka_domyslna: FIRMY_DEMO[0]!.stawka, zus_etap: 'pelny' }),
+      await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
+      await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
+      await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
+      await admin.from('flo_kind_flags').insert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }),
     ];
     for (const { error } of zmiany) expect(error).toBeNull();
     expect(policz(await stanMiesiaca(MIESIAC))).not.toEqual(STANY);
@@ -370,6 +404,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
   it('--reset usuwa dokumenty, koszty, karty i profile firm demo, a firma spoza demo zostaje nietknięta', async () => {
     expect(obcaPrzed.faktury).toHaveLength(1);
     expect(await obca()).toEqual(obcaPrzed);
+    for (const wiersze of Object.values(await dokumenty())) expect(wiersze).not.toEqual([]);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
     for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags']) {
       expect(await wiersze(tabela, 'tenant_id', FIRMY, 'tenant_id'), tabela).toEqual([]);
