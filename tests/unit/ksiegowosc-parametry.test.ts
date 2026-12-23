@@ -96,11 +96,12 @@ interface Podpis {
 type Manifest = { pliki: Record<string, { regula: string; wersja: number }[]> };
 
 const PODPIS_AI = /^księgowa AI, dwa klucze, R-\d{4}-v\d+(?:(?:, | i )R-\d{4}-v\d+)*$/;
+const PODPIS_CZLOWIEKA = /^\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)+$/u;
 
-/** Podpisy bez pokrycia w manifeście, z powodem. Podpisu człowieka (imię i nazwisko) manifest nie dotyczy. */
+/** Podpisy bez pokrycia w manifeście, z powodem. Podpisu człowieka (imię i nazwisko) manifest nie dotyczy, innych form nie ma. */
 function bezPokrycia(podpisy: readonly Podpis[], manifest: Manifest): string[] {
   return podpisy.flatMap(({ plik, kto }) => {
-    if (!/księgowa\s+AI|klucz|R-\d/i.test(kto)) return [];
+    if (!/księgowa\s+AI|klucz|R-\d/i.test(kto) && PODPIS_CZLOWIEKA.test(kto)) return [];
     if (!PODPIS_AI.test(kto)) return [`${plik}: zły format podpisu „${kto}”`];
     const wpisy = new Set((manifest.pliki[plik] ?? []).map((w) => `${w.regula}-v${w.wersja}`));
     return (kto.match(/R-\d{4}-v\d+/g) ?? []).filter((r) => !wpisy.has(r)).map((r) => `${plik}: ${r} bez wpisu w manifeście`);
@@ -143,6 +144,8 @@ describe('podpis księgowej AI ma pokrycie w manifeście reguł', () => {
     ['podpis bez numeru reguły', 'a.ts', 'księgowa AI, dwa klucze', ['a.ts: zły format podpisu „księgowa AI, dwa klucze”']],
     ['ucięty numer obok dobrego', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v3 i R-20-v3', ['a.ts: zły format podpisu „księgowa AI, dwa klucze, R-0007-v3 i R-20-v3”']],
     ['podpis z pokryciem', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v3', []],
+    ['AI udająca imię i nazwisko', 'a.ts', 'Księgowa AI', ['a.ts: zły format podpisu „Księgowa AI”']],
+    ['nieznana forma podpisu', 'a.ts', 'sprawdzone', ['a.ts: zły format podpisu „sprawdzone”']],
     ['podpis człowieka', 'a.ts', 'Imię Nazwisko', []],
   ])('%s', (_opis, plik, kto, oczekiwane) => {
     expect(bezPokrycia([{ plik, kto }], { pliki: { 'a.ts': [{ regula: 'R-0007', wersja: 3 }] } })).toEqual(oczekiwane);
