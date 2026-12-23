@@ -120,7 +120,8 @@ function tenantFromActiveRow(
 /**
  * Dokąd odesłać kogoś, kto nie ma aktywnej firmy: pracownik biura bez żadnego
  * członkostwa trafia do panelu biura (Z-056), reszta na `/onboarding`. O biuro
- * pyta dopiero przy pustej liście członkostw; błąd odczytu członkostw albo biur
+ * pyta dopiero przy pustej liście członkostw. To ten sam warunek (`user_id`,
+ * `status = active`) co w proxy (`wybierzFirme`), więc obie decyzje się zgadzają; błąd odczytu członkostw albo biur
  * rzuca. Awaria odczytu samej flagi to flaga wyłączona, jak w całej aplikacji
  * (`getGlobalFlag` nie rzuca), więc wtedy zostaje `/onboarding`.
  */

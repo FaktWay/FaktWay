@@ -22,7 +22,7 @@ export default async function DashboardProfileMenu({
   name?: string;
   biuro?: RamkaBiura | null;
 }) {
-  const bezFirmy = biuro !== null && biuro.firma === null;
+  const bezFirmy = biuro?.firma === null;
   const [{ memberships, activeName }, biuroLink] = await Promise.all([
     bezFirmy ? { memberships: [], activeName: null } : getDashboardOrgSwitcherProps(),
     pokazPanelBiura(),

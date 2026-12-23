@@ -489,25 +489,29 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
       if (biuro === TIMED_OUT) return gateFailed('biuro');
       // Powód jest już w logu (`[biuro] dostęp`).
       if (biuro === 'blad') return sessionUnavailable();
-      if (biuro && czyWPaneluBiura(path)) return supabaseResponse;
-      const url = request.nextUrl.clone();
-      url.pathname = biuro ? PANEL_BIURA : '/onboarding';
-      url.search = '';
-      const res = NextResponse.redirect(url);
-      withSessionCookies(res);
-      return res;
+      if (!biuro || !czyWPaneluBiura(path)) {
+        const url = request.nextUrl.clone();
+        url.pathname = biuro ? PANEL_BIURA : '/onboarding';
+        url.search = '';
+        const res = NextResponse.redirect(url);
+        withSessionCookies(res);
+        return res;
+      }
+      // W panelu biura żądanie idzie dalej bez firmy, jak każda inna strona.
     }
 
-    // Kod 2FA jest już sprawdzony wyżej, więc brak albo zepsucie ciasteczka
-    // firmy niczego nie omija.
+    // Kod 2FA jest już sprawdzony wyżej, więc ani wejście bez firmy, ani brak
+    // albo zepsucie ciasteczka firmy niczego nie omija.
     // Firmę dostaje od razu strona (ciasteczko żądania), a przeglądarka zapisuje
     // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
     // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
     // kręcił się tu 20 razy przy każdym logowaniu.
-    request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
-    supabaseResponse = withSessionCookies(NextResponse.next({ request }));
-    supabaseResponse.cookies.set(ciasteczkoFirmy(wybor.firma));
-    // Odpowiedź z wyborem firmy jest tylko dla tej osoby.
+    if (wybor.status === 'wybrana') {
+      request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
+      supabaseResponse = withSessionCookies(NextResponse.next({ request }));
+      supabaseResponse.cookies.set(ciasteczkoFirmy(wybor.firma));
+    }
+    // Odpowiedź zależna od członkostw jest tylko dla tej osoby.
     if (!supabaseResponse.headers.has('Cache-Control')) supabaseResponse.headers.set('Cache-Control', 'private, no-store');
   }
 

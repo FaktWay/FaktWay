@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { prerenderToNodeStream } from 'react-dom/static';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 /**
@@ -21,6 +21,8 @@ type Odpowiedz = { data: unknown; error: { code?: string; message: string } | nu
 
 const h = vi.hoisted(() => ({
   flaga: true,
+  aal: 'aal1',
+  czynniki: [] as object[],
   /** Odpowiedzi bazy; `null` to brak odpowiedzi. */
   czlonkostwa: (() => ({ data: [], error: null })) as () => unknown,
   biura: (() => ({ data: ['biuro-1'], error: null })) as () => unknown,
@@ -32,9 +34,14 @@ const h = vi.hoisted(() => ({
 }));
 
 const klient = vi.hoisted(() => {
-  const odczyt = (tabela: string, jeden = false) => {
+  /** Filtry `eq` działają na kolumnach, które wiersz ma. */
+  const odczyt = (tabela: string, filtry: [string, unknown][], jeden = false) => {
     h.zapytania.push(tabela);
-    if (tabela === 'memberships') return Promise.resolve(h.czlonkostwa()).then((o) => o ?? new Promise(() => {}));
+    if (tabela === 'memberships') return Promise.resolve(h.czlonkostwa()).then((o) => {
+      if (!o) return new Promise(() => {});
+      const { data, error } = o as { data: Record<string, unknown>[] | null; error: unknown };
+      return { error, data: data?.filter((w) => filtry.every(([k, v]) => !(k in w) || w[k] === v)) ?? null };
+    });
     if (tabela === 'biura') return Promise.resolve({ data: [{ nazwa: 'Biuro Testowe' }], error: null });
     return Promise.resolve({ data: jeden ? null : [], error: null });
   };
@@ -45,18 +52,19 @@ const klient = vi.hoisted(() => {
       return Promise.resolve(h.biura()).then((o) => o ?? new Promise(() => {}));
     },
     from: (tabela: string) => {
+      const filtry: [string, unknown][] = [];
       const q = {
-        select: () => q, eq: () => q, order: () => q, limit: () => q,
-        maybeSingle: () => odczyt(tabela, true),
-        then: (ok: (v: unknown) => unknown, zle: (e: unknown) => unknown) => odczyt(tabela).then(ok, zle),
+        select: () => q, eq: (k: string, v: unknown) => { filtry.push([k, v]); return q; }, order: () => q, limit: () => q,
+        maybeSingle: () => odczyt(tabela, filtry, true),
+        then: (ok: (v: unknown) => unknown, zle: (e: unknown) => unknown) => odczyt(tabela, filtry).then(ok, zle),
       };
       return q;
     },
     auth: {
-      getClaims: async () => ({ data: { claims: { sub: '11111111-1111-4111-8111-111111111111', aal: 'aal1' } }, error: null }),
+      getClaims: async () => ({ data: { claims: { sub: '11111111-1111-4111-8111-111111111111', aal: h.aal } }, error: null }),
       getSession: async () => ({ data: { session: { access_token: 't', user: { id: '11111111-1111-4111-8111-111111111111' } } }, error: null }),
       getUser: async () => ({
-        data: { user: { id: '11111111-1111-4111-8111-111111111111', email: 'a@example.test', factors: [], app_metadata: {}, user_metadata: {} } },
+        data: { user: { id: '11111111-1111-4111-8111-111111111111', email: 'a@example.test', factors: h.czynniki, app_metadata: {}, user_metadata: {} } },
         error: null,
       }),
     },
@@ -227,6 +235,8 @@ const blad = (): Odpowiedz => ({ data: null, error: { code: '57014', message: 'b
 
 beforeEach(() => {
   h.flaga = true;
+  h.aal = 'aal1';
+  h.czynniki = [];
   h.czlonkostwa = () => ({ data: [], error: null });
   h.biura = () => ({ data: ['biuro-1'], error: null });
   h.zapytania = [];
@@ -291,6 +301,39 @@ it('ktoś z firmą i cudzym ciasteczkiem trafia na /onboarding jak dotąd, takż
   expect((await wejdz('/dashboard', USUNIETA)).droga).toEqual(['/dashboard', '/onboarding']);
 });
 
+describe('proxy i ramka tak samo rozumieją „nie ma żadnej firmy”', () => {
+  it.each(CIASTECZKA)('zaproszenie albo odebrany dostęp to nie firma, %s: /biuro bez pętli', async (_opis, firma) => {
+    h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, status: 'invited' }, { ...czlonkostwo, status: 'revoked' }], error: null });
+    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/biuro']);
+    expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro']);
+  });
+
+  it.each(CIASTECZKA)('aktywne członkostwo bez danych firmy, %s: /onboarding jak dotąd, bez pętli', async (_opis, firma) => {
+    h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, tenants: null }], error: null });
+    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/onboarding']);
+    expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro', '/onboarding']);
+  });
+});
+
+describe('wejście do /biuro bez firmy przechodzi przez całą bramkę', () => {
+  it.each(CIASTECZKA)('konto z 2FA przed kodem, %s: ekran kodu, bez pytania o firmę i biuro', async (_opis, firma) => {
+    h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
+    const przed = await proxy('/biuro', firma);
+    expect(new URL(przed.headers.get('location')!).pathname).toBe('/login/two-factor');
+    expect(przed.headers.get('x-middleware-next')).toBeNull();
+    expect(h.zapytania).toEqual([]);
+    h.aal = 'aal2';
+    expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro']);
+  });
+
+  it('odpowiedź bez firmy ma zakaz cache i nie zapisuje ciasteczka firmy', async () => {
+    const odpowiedz = await proxy('/biuro');
+    expect(odpowiedz.headers.get('x-middleware-next')).toBe('1');
+    expect(odpowiedz.headers.get('cache-control')).toBe('private, no-store');
+    expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+  });
+});
+
 describe('użytkownik z firmą płaci tyle samo zapytań', () => {
   beforeEach(() => { h.czlonkostwa = () => ({ data: [czlonkostwo], error: null }); });
 
@@ -341,8 +384,29 @@ describe('błąd odczytu to błąd, nie przekierowanie', () => {
     expect([odpowiedz.status, odpowiedz.headers.get('location')]).toEqual([503, null]);
   });
 
-  // W panelu termin ma klient Supabase (`createSupabaseFetch`): po nim odczyt kończy się błędem.
-  const PRZERWANY = (): Odpowiedz => ({ data: null, error: { code: '', message: 'TimeoutError: przekroczony czas' } });
+  // W panelu termin ma klient Supabase (`createSupabaseFetch`): po nim odczyt kończy się polem `error`.
+  // Odpowiedź po terminie daje prawdziwy klient, któremu serwer nigdy nie odpowiada.
+  let poTerminie: Odpowiedz;
+  const PRZERWANY = () => poTerminie;
+  beforeAll(async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://atrapa.supabase.test');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'klucz-atrapa');
+    vi.stubGlobal('fetch', (_adres: unknown, init?: RequestInit) => new Promise((_ok, zle) => {
+      init?.signal?.addEventListener('abort', () => zle(init.signal!.reason), { once: true });
+    }));
+    try {
+      const { createAdminClient } = await vi.importActual<typeof import('@/lib/supabase/server')>('@/lib/supabase/server');
+      const odczyt = createAdminClient().from('memberships').select('role').then((o) => o as Odpowiedz);
+      await vi.advanceTimersByTimeAsync(60_000);
+      poTerminie = await odczyt;
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+    expect(poTerminie).toMatchObject({ data: null, error: { message: expect.any(String) } });
+  });
   it.each([
     ['błąd członkostw', () => { h.czlonkostwa = blad; }],
     ['przekroczony czas członkostw', () => { h.czlonkostwa = PRZERWANY; }],
@@ -354,7 +418,7 @@ describe('błąd odczytu to błąd, nie przekierowanie', () => {
       przekaz(await proxy(adres, USUNIETA));
       const wynik = await wyrenderuj(STRONY[adres]!()).then(() => null, (e: Error) => e);
       expect(wynik).not.toBeNull();
-      expect(wynik!.message).not.toMatch(/^redirect:|NOT_FOUND/u);
+      expect(wynik!.message).not.toMatch(/^(?:redirect:|NOT_FOUND)/u);
     }
   });
 });
