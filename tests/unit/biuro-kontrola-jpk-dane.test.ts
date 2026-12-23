@@ -109,6 +109,10 @@ describe('czytajFakturyFirmy: kwoty', () => {
       currency: 'EUR', net_total: 100, vat_total: 23, fx_rate: { rate: 4.25 }, fx_lines: [{ vatRate: '23', netAmount: 100, vatAmount: 23 }],
     };
     expect(await jedna(eur)).toMatchObject({ nettoGr: 42_500, vatGr: 9_775 });
+    for (const invoice_kind of ['final', 'advance', 'correction']) {
+      expect(await jedna({ ...eur, invoice_kind, advance_invoice_ids: [id(2)] }, [wiersz(2, { ...eur, invoice_kind: 'advance' })])).toMatchObject({ nettoGr: null, vatGr: null });
+    }
+    expect(await jedna({ currency: null })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ ...eur, fx_rate: null })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ ...eur, origin: 'ksef_import' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ ...eur, origin: 'ksef_inbox', direction: 'incoming', vat_total: 97.75 })).toMatchObject({ nettoGr: null, vatGr: 9_775 });

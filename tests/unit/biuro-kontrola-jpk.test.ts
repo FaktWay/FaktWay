@@ -172,6 +172,13 @@ describe('porownajZJpk: informacje zamiast błędów', () => {
     expect(skrot(porownaj([faktura(1, { dataSprzedazy: '2026-11-09' })], plik([])))).toEqual([['brak_w_pliku', 'blad', null]]);
   });
 
+  it('faktura z poprzedniego miesiąca ze sprzedażą w miesiącu pliku nie ginie: liczy się do sprawdzenia', () => {
+    const w = porownaj([faktura(1), faktura(2, { dataWystawienia: '2026-10-25', dataSprzedazy: '2026-11-02' })], plik([wierszS(faktura(1))]));
+    expect(skrot(w)).toEqual([['brak_w_pliku', 'informacja', 'sprawdz_miesiac']]);
+    expect(w.liczby).toMatchObject({ razem: 2, zgodne: 1, wszystkieWPliku: false });
+    expect(w.podsumowanie).toBe('1 z 2 zgodne; jedna faktura do sprawdzenia');
+  });
+
   it('faktura z poprzedniego miesiąca, która jest w pliku, liczy się do porównania', () => {
     const f = faktura(1, { dataWystawienia: '2026-10-31' });
     expect(porownaj([f], plik([wierszS(f)]))).toMatchObject({ roznice: [], liczby: { razem: 1, zgodne: 1 } });

@@ -82,7 +82,7 @@ export interface Roznica {
 }
 
 export interface LiczbyPorownania {
-  /** Faktury z miesiąca pliku oraz te z innego miesiąca, które są w pliku. */
+  /** Faktury z miesiąca pliku oraz te z innego miesiąca, które są w pliku albo mają w nim datę sprzedaży. */
   razem: number;
   /** Bez żadnej różnicy, także bez informacji. */
   zgodne: number;
@@ -255,7 +255,9 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
         // Rejestr zakupów służy odliczeniu podatku, tak samo wybiera zakupy nasz generator (`vatPurchases`).
         else if (rejestr === 'zakupy' && f.vatGr === 0) ocena = informacja('zakup_bez_vat');
         roznice.push({ rodzaj: 'brak_w_pliku', ...ocena, ...opis, plik: kwotyBezNumeru, wiersze: bezNumeru ? [bezNumeru.lp] : [] });
-        if (innyMiesiac) continue; // pewnie jest w pliku za swój miesiąc
+        // Pewnie jest w pliku za swój miesiąc. Faktura przed dostawą, ze sprzedażą w miesiącu pliku, zostaje do sprawdzenia:
+        // jej okres zależy od zapłaty, której tu nie znamy (`przed_dostawa` w `lib/exports/okres-vat.ts`).
+        if (innyMiesiac && f.dataSprzedazy?.slice(0, 7) !== miesiacPliku) continue;
         liczby.razem += 1;
         liczby.wszystkieWPliku = false;
         if (ocena.poziom === 'blad') liczby.brakWPliku += 1;
