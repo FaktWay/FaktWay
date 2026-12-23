@@ -170,9 +170,9 @@ describe('UPO w pauzie firmy po 429 (L1a)', () => {
     const start = Date.now();
 
     const wynik = await downloadUpoFromKsef(TENANT_A, NUMER_A, OPCJE);
-    // Klasyfikacja samego 429 z UPO bez zmian (błąd ostateczny HTTP_429):
-    // zmienia ją sesja D1 planu „zero zgubionych faktur”, nie L1a.
-    expect(wynik).toMatchObject({ success: false, errorCode: 'HTTP_429', retryable: false });
+    // Z-010: 429 z samego żądania UPO to też pauza do ponowienia, nie błąd ostateczny HTTP_429.
+    expect(wynik.success).toBe(false);
+    expect(pauza(wynik).retryAfterMs).toBe(7_200_000);
     const until = await ksefPausedUntil('test', NIP_A);
     expect(until).not.toBeNull();
     expect(until!).toBeGreaterThanOrEqual(start + 7_200_000);
