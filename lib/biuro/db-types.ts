@@ -39,3 +39,6 @@ export interface BiuroKlientRow {
 
 /** Wynik `biuro_mojej_firmy()`: jeden wiersz albo pusta lista (firma bez biura). */
 export type BiuroFirmyRow = Pick<BiuroRow, 'nazwa' | 'logo_storage_key'>;
+
+/** Wynik `biuro_klienta(p_tenant)` (00246): jeden wiersz albo pusta lista (firma bez biura albo cudza). */
+export type BiuroKlientaRow = BiuroFirmyRow & { biuro_id: BiuroRow['id'] };
