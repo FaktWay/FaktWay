@@ -109,10 +109,9 @@ describe('fail-closed', () => {
     );
     const zus = brakujace(2027, ['zus']).find((b) => b.powod === 'brak_liczby');
     const nieogloszone = ['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia'];
-    expect(zus?.liczby).toEqual(expect.arrayContaining(nieogloszone));
-    // Innych braków nie ma; stopa Funduszu Pracy z testu, bo w pliku może być pusta (Z-023).
-    const puste = wszystkieLiczby(zeStopaFunduszuPracy(PARAMETRY[2027]!)).filter((l) => l.sekcja === 'zus' && l.liczba.wartosc === null);
-    expect(puste.map((l) => l.klucz)).toEqual(nieogloszone);
+    // Stopa Funduszu Pracy nie ma zatwierdzonej reguły i w pliku może być pusta (Z-023).
+    const pustaStopa = PARAMETRY[2027]!.zus.liczby.stopaFunduszPracy.wartosc === null ? ['stopaFunduszPracy'] : [];
+    expect([...(zus?.liczby ?? [])].sort()).toEqual([...nieogloszone, ...pustaStopa].sort());
   });
 
   it('komunikaty dla klienta bez trybu rozkazującego i długich myślników (D8)', () => {

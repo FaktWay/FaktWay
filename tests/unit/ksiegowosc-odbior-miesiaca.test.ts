@@ -1,47 +1,29 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
+import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
-import { STOPA_FUNDUSZU_PRACY_PB } from './helpers/fundusz-pracy';
+import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
 /**
  * Odbiór modułu działalności w zakresie miesiąca klienta biura (Z-023):
  * `czytajTenMiesiac` dla pracownika biura, z podpisanymi sekcjami składek
  * i zdrowotnej. Oczekiwane kwoty są wpisane na stałe z zatwierdzonych reguł
  * (R-0010, R-0011, R-0040, R-0042, R-0043, R-0046), nie z funkcji modułu.
- * Atrapy: baza, podpis, rola pracownika; księgi z faktur, silnik i strażnik prawdziwe.
+ * Atrapy: baza i rola pracownika. Parametry są podstawione w `PARAMETRY`, więc `brakujace`, `parametryRoku`,
+ * księgi z faktur, silnik i strażnik są prawdziwe.
  */
 
 const m = vi.hoisted(() => ({
-  stopaFp: null as number | null,
-  bezLiczby: null as string | null,
   profil: null as unknown,
   faktury: [] as unknown[],
 }));
 
-vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
-  const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
-  const { zeStopaFunduszuPracy } = await import('./helpers/fundusz-pracy');
-  return {
-    ...prawdziwe,
-    brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) =>
-      prawdziwe.brakujace(rok, sekcje).filter((b) => b.sekcja !== 'zus' && b.sekcja !== 'zdrowotna'),
-    parametryRoku: (rok: number) => {
-      const p = prawdziwe.parametryRoku(rok);
-      if (!p) return p;
-      const kopia = structuredClone(zeStopaFunduszuPracy(p, m.stopaFp));
-      // Kwot ryczałtu na 2027 r. tu nie ma, także gdy już będą w parametrach.
-      if (rok === 2027) for (const k of ['ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys'] as const) kopia.zdrowotna.liczby[k].wartosc = null;
-      if (m.bezLiczby) (kopia.zus.liczby as Record<string, { wartosc: number | null }>)[m.bezLiczby].wartosc = null;
-      return kopia;
-    },
-  };
-});
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
   widziKwotyBiura: async (_firma: string, osoba: string) => osoba === 'pracownik',
@@ -63,6 +45,23 @@ vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/vat-dane')>()),
   czytajVat: async () => ({ ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT.', zwolniona: true }),
 }));
+
+const Z_PLIKU = { ...PARAMETRY };
+const podstaw = (rok: number, p: ParametryRoku) => void ((PARAMETRY as Record<number, ParametryRoku>)[rok] = p);
+/** Parametry z podpisem sekcji składek i zdrowotnej; `stopaFp: null` i `bezLiczby`: liczby brak, tak jak w pliku. */
+function parametry({ stopaFp = STOPA_FUNDUSZU_PRACY_PB as number | null, bezLiczby = null as string | null } = {}) {
+  for (const [rok, zPliku] of Object.entries(Z_PLIKU)) {
+    const p = structuredClone(zeStopaFunduszuPracy(zPliku, stopaFp));
+    p.zus.sprawdzila = p.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    // Kwot ryczałtu na 2027 r. tu nie ma, także gdy już będą w parametrach.
+    if (p.rok === 2027) for (const k of ['ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys'] as const) p.zdrowotna.liczby[k].wartosc = null;
+    if (bezLiczby) (p.zus.liczby as Record<string, { wartosc: number | null }>)[bezLiczby].wartosc = null;
+    podstaw(Number(rok), p);
+  }
+}
+afterAll(() => {
+  for (const [rok, p] of Object.entries(Z_PLIKU)) podstaw(Number(rok), p);
+});
 
 /** Baza bez zapłaconych i zatwierdzonych rozliczeń. */
 const baza = (() => {
@@ -100,8 +99,7 @@ const LISTOPAD = '2026-11';
 const TERMIN = '2026-12-21';
 
 beforeEach(() => {
-  m.stopaFp = STOPA_FUNDUSZU_PRACY_PB;
-  m.bezLiczby = null;
+  parametry();
   m.profil = profil();
   m.faktury = [faktura('2026-11-10', 1_000_000)];
 });
@@ -129,18 +127,22 @@ describe('składki społeczne za listopad 2026', () => {
 });
 
 describe('parametry bez samej stopy Funduszu Pracy', () => {
-  it.each([[true, 45_618], [false, 42_086]])('preferencyjne (chorobowe: %s): ta sama kwota i ten sam skrót', async (chorobowe, kwotaGr) => {
+  it.each([[true, 45_618, '92ed3f8f517d7b3913349c428a426bf217b6536d5c99a8f1e33f043ef821a0e6'], [false, 42_086, '4d501e00882a94b749ec97b768016bf83ad3fdf8c89023f352214d151566c405']])('preferencyjne (chorobowe: %s): ta sama kwota i ten sam skrót', async (chorobowe, kwotaGr, skrot) => {
     m.profil = profil({ chorobowe });
+    // Skróty policzone kodem sprzed zmiany: zatwierdzona pozycja nie dostaje nowej wersji.
     const pelneParametry = (await miesiac(LISTOPAD)).modul;
-    m.stopaFp = null;
+    parametry({ stopaFp: null });
+    expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
     const w = await miesiac(LISTOPAD);
-    expect(w.modul).toMatchObject({ ok: true, kwotaGr });
+    expect(pelneParametry).toMatchObject({ kwotaGr, wejsciaHash: skrot });
+    expect(w.modul).toMatchObject({ ok: true, kwotaGr, wejsciaHash: skrot });
     expect(w.modul).toEqual(pelneParametry);
     expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr, termin: TERMIN });
   });
 
   it('ulga na start: 0,00 zł to kwota', async () => {
-    m.stopaFp = null;
+    parametry({ stopaFp: null });
+    expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
     m.profil = profil({ zusEtap: 'ulga_na_start', zusOd: '2026-09-01' });
     expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 0, termin: TERMIN });
   });
@@ -148,7 +150,8 @@ describe('parametry bez samej stopy Funduszu Pracy', () => {
   it('pełne: „brak” z tym samym powodem w module i u klienta biura', async () => {
     m.profil = profil(PELNE);
     const zeStopa = (await miesiac(LISTOPAD)).zus;
-    m.stopaFp = null;
+    parametry({ stopaFp: null });
+    expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
     const w = await miesiac(LISTOPAD);
     expect(w.zus).toEqual(zeStopa);
     expect(w.modul).toMatchObject({ ok: false, brak: expect.stringContaining(FUNDUSZ) });
@@ -157,10 +160,9 @@ describe('parametry bez samej stopy Funduszu Pracy', () => {
   });
 
   it.each(['stopaEmerytalna', 'stopaRentowa', 'stopaChorobowa', 'stopaWypadkowaOdKwietnia'])('brak innej stopy (%s) zatrzymuje składki jak dotąd', async (klucz) => {
-    m.bezLiczby = klucz;
     for (const stopa of [STOPA_FUNDUSZU_PRACY_PB, null]) {
       for (const etap of [PELNE, PREFERENCYJNE]) {
-        m.stopaFp = stopa;
+        parametry({ stopaFp: stopa, bezLiczby: klucz });
         m.profil = profil(etap);
         expect((await miesiac(LISTOPAD)).zus).toMatchObject({ stan: 'brak', powod: expect.stringContaining('Brak części parametrów ZUS') });
       }
