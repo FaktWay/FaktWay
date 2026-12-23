@@ -160,6 +160,9 @@ async function kliknij(e: Element | null) {
   await act(async () => (e as HTMLElement).click());
 }
 
+/** Tuż po zapisie przycisk pomija kliknięcia, bo to mógł być dwuklik. */
+const poChwili = () => vi.setSystemTime(Date.now() + 1000);
+
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -305,9 +308,22 @@ describe('„Dokumenty kompletne”', () => {
   const OTWARTE = ['Dokumenty: do zrobienia', 'Dokumenty: do zrobienia'];
   const ZROBIONE = ['Dokumenty: zrobione', 'Dokumenty: zrobione'];
 
-  it('jest tylko przy spółce', async () => {
-    await otworz([wiersz(0), spolka()]);
-    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([undefined, 'Dokumenty kompletne']);
+  it('jest przy spółce i przy działalności, której dokumentów KSeF nie przyniesie albo która ma już komplet', async () => {
+    await otworz([wiersz(0), spolka(), wiersz(2, { ksef_podlaczony: false }), wiersz(3, { dokumenty_komplet_o: CZAS })]);
+    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([
+      undefined, 'Dokumenty kompletne', 'Dokumenty kompletne', 'Cofnij komplet',
+    ]);
+  });
+
+  it('działalność bez KSeF: komplet od biura zamyka brak, a cofnięcie go przywraca', async () => {
+    await otworz([wiersz(1, { ksef_podlaczony: false })]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    poChwili();
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Brakuje: połączenia z KSeF.');
   });
 
   it('kropka zmienia się dopiero po odpowiedzi serwera i da się to cofnąć', async () => {
@@ -324,6 +340,7 @@ describe('„Dokumenty kompletne”', () => {
     expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 
     expect(przycisk(karty()[0]!)!.textContent).toBe('Cofnij komplet');
+    poChwili();
     await kliknij(przycisk(karty()[0]!));
     expect(dokumenty()).toEqual(OTWARTE);
     expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
@@ -344,8 +361,8 @@ describe('„Dokumenty kompletne”', () => {
       await kliknij(pierwszy());
       await kliknij(pierwszy());
       await act(async () => odpowiedz({ data: null, error: null }));
-      // Zapis szybszy od drugiego kliknięcia: przeglądarka liczy je w `detail`.
-      await act(async () => pierwszy().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })));
+      // Zapis szybszy od drugiego kliknięcia: ono trafia już w „Cofnij komplet”.
+      await kliknij(pierwszy());
       expect(mocks.zapis).toHaveBeenCalledTimes(1);
       expect(nazwy()).toEqual(['Firma 01', 'Firma 02', 'Firma 03']);
       expect(karty()).toHaveLength(3);

@@ -6,35 +6,38 @@ type Firmy = readonly BiuroStanMiesiacaRow[];
 
 const ile = (firmy: Firmy, stan: StanKlienta) => firmy.filter((f) => stanKlienta(f) === stan).length;
 
-const zdanieCzeka = (n: number) => `${countLabel(n, ['czeka', 'czekają', 'czeka'])} na odpowiedź`;
-const zdanieDecyzji = (n: number) => `${n} do Twojej decyzji`;
-
-/** Działalność nie ma stanu „brak dokumentów”, więc liczby w zdaniu sumują się do wszystkich. */
-function zdanieDzialalnosci(firmy: Firmy): string {
-  const zatwierdzone = ile(firmy, 'zatwierdzony');
-  const bezKsef = ile(firmy, 'bez_ksef');
-  const czesci = [
-    countLabel(ile(firmy, 'gotowy'), ['gotowa', 'gotowe', 'gotowych']),
-    zatwierdzone > 0 && countLabel(zatwierdzone, ['zatwierdzona', 'zatwierdzone', 'zatwierdzonych']),
-    zdanieCzeka(ile(firmy, 'czeka')),
-    zdanieDecyzji(ile(firmy, 'do_decyzji')),
-    bezKsef > 0 && `${bezKsef} bez połączenia z KSeF`,
-  ].filter((c) => c !== false);
-  return `${countLabel(firmy.length, ['działalność', 'działalności', 'działalności'])}: ${czesci.join(', ')}`;
+/** Każda firma w dokładnie jednej liczbie. Stany bez firm znikają, chyba że zdanie ma je pokazać także przy zerze. */
+function liczbyStanow(firmy: Firmy, zawsze: readonly StanKlienta[]): string {
+  const opisy: readonly [StanKlienta, (n: number) => string][] = [
+    ['gotowy', (n) => countLabel(n, ['gotowa', 'gotowe', 'gotowych'])],
+    ['zatwierdzony', (n) => countLabel(n, ['zatwierdzona', 'zatwierdzone', 'zatwierdzonych'])],
+    ['czeka', (n) => `${countLabel(n, ['czeka', 'czekają', 'czeka'])} na odpowiedź`],
+    ['do_decyzji', (n) => `${n} do Twojej decyzji`],
+    ['brak_dokumentow', (n) => `${n} z brakiem dokumentów`],
+    ['bez_ksef', (n) => `${n} bez połączenia z KSeF`],
+  ];
+  return opisy
+    .map(([stan, opis]) => ({ stan, opis, n: ile(firmy, stan) }))
+    .filter(({ stan, n }) => n > 0 || zawsze.includes(stan))
+    .map(({ opis, n }) => opis(n))
+    .join(', ');
 }
 
-/** Komplet to fakt, a nie stan: spółka z kompletem też może czekać na odpowiedź, stąd średnik. */
+function zdanieDzialalnosci(firmy: Firmy): string {
+  const ileFirm = countLabel(firmy.length, ['działalność', 'działalności', 'działalności']);
+  return `${ileFirm}: ${liczbyStanow(firmy, ['gotowy', 'czeka', 'do_decyzji'])}`;
+}
+
+/**
+ * Najpierw komplet dokumentów: to fakt, a nie stan, bo spółka z kompletem też może
+ * czekać na odpowiedź. Gdy są inne sprawy, po średniku stoi podział wszystkich spółek na stany.
+ */
 function zdanieSpolek(firmy: Firmy): string {
   const komplet = firmy.filter((f) => etapy(f).dokumenty === 'zrobione').length;
   const brak = `${firmy.length === 1 ? 'nie ma' : 'żadna nie ma'} jeszcze kompletu dokumentów`;
   const dokumenty = komplet === 0 ? brak : `${komplet} ${plural(komplet, ['ma', 'mają', 'ma'])} komplet dokumentów`;
-  const czeka = ile(firmy, 'czeka');
-  const decyzje = ile(firmy, 'do_decyzji');
-  const sprawy = [czeka > 0 && zdanieCzeka(czeka), decyzje > 0 && zdanieDecyzji(decyzje)].filter((c) => c !== false);
-  return (
-    `${countLabel(firmy.length, ['spółka', 'spółki', 'spółek'])}: ${dokumenty}` +
-    (sprawy.length > 0 ? `; ${sprawy.join(', ')}` : '')
-  );
+  const inneSprawy = ile(firmy, 'gotowy') + ile(firmy, 'brak_dokumentow') < firmy.length;
+  return `${countLabel(firmy.length, ['spółka', 'spółki', 'spółek'])}: ${dokumenty}${inneSprawy ? `; ${liczbyStanow(firmy, [])}` : ''}`;
 }
 
 /** Po jednym zdaniu na rodzaj klienta; rodzaju, którego biuro nie prowadzi, nie ma. */

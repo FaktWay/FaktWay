@@ -1,11 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 
 import { oznaczDokumentyAction } from './oznacz-dokumenty';
+
+/** Tyle ms po zapisie kliknięcie to jeszcze druga połowa dwukliku, a trafiłoby już w „Cofnij komplet”. */
+const PO_ZAPISIE = 600;
 
 export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onStart, onZapisane }: {
   tenantId: string;
@@ -18,14 +21,17 @@ export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onStart, 
 }) {
   // Nie `useTransition`: trwająca akcja wstrzymałaby wtedy filtry i przejście do klienta.
   const [pending, setPending] = useState(false);
+  const zapisanoO = useRef<number | null>(null);
   const tekst = komplet ? 'Cofnij komplet' : 'Dokumenty kompletne';
 
   const zapisz = async () => {
+    if (zapisanoO.current !== null && Math.abs(Date.now() - zapisanoO.current) < PO_ZAPISIE) return;
     setPending(true);
     onStart();
     try {
       const wynik = await oznaczDokumentyAction({ tenantId, miesiac, komplet: !komplet });
       if (wynik.success) {
+        zapisanoO.current = Date.now();
         onZapisane(!komplet);
         toast.success(komplet ? `Cofnięto komplet dokumentów: ${nazwa}` : `Dokumenty kompletne: ${nazwa}`);
       } else toast.error(wynik.error);
@@ -45,10 +51,7 @@ export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onStart, 
       className="max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
       disabled={pending}
       aria-label={`${tekst}: ${nazwa}`}
-      onClick={(e) => {
-        // Drugie kliknięcie dwukliku trafiłoby już w „Cofnij komplet”.
-        if (e.detail < 2) void zapisz();
-      }}
+      onClick={() => void zapisz()}
     >
       {pending ? 'Zapisuję…' : tekst}
     </Button>

@@ -143,8 +143,9 @@ describe('podsumowanie', () => {
   it.each([
     [ile(1, SPOLKA), '1 spółka: nie ma jeszcze kompletu dokumentów'],
     [ile(2, SPOLKA), '2 spółki: żadna nie ma jeszcze kompletu dokumentów'],
-    [[...ile(2, SPOLKA), wiersz({ ...SPOLKA, ...CZEKA })], '3 spółki: żadna nie ma jeszcze kompletu dokumentów; 1 czeka na odpowiedź'],
-    [[wiersz(KOMPLET), wiersz({ ...KOMPLET, ...DECYZJA }), ...ile(2, { ...SPOLKA, ...CZEKA })], '4 spółki: 2 mają komplet dokumentów; 2 czekają na odpowiedź, 1 do Twojej decyzji'],
+    [[...ile(2, SPOLKA), wiersz({ ...SPOLKA, ...CZEKA })], '3 spółki: żadna nie ma jeszcze kompletu dokumentów; 1 czeka na odpowiedź, 2 z brakiem dokumentów'],
+    [[wiersz(KOMPLET), wiersz({ ...KOMPLET, ...DECYZJA }), ...ile(2, { ...SPOLKA, ...CZEKA })], '4 spółki: 2 mają komplet dokumentów; 1 gotowa, 2 czekają na odpowiedź, 1 do Twojej decyzji'],
+    [[wiersz({ ...SPOLKA, ...ZATWIERDZONY })], '1 spółka: nie ma jeszcze kompletu dokumentów; 1 zatwierdzona'],
   ])('spółki: zero słowami oraz ile czeka na odpowiedź i decyzję (%#)', async (firmy, zdanie) => {
     await otworz(firmy);
     expect(podsumowanie()).toEqual([zdanie]);
@@ -176,15 +177,16 @@ describe('podsumowanie', () => {
       firmy.filter((f) => stanKlienta(f) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
     const [dzialalnosci, spolki] = podsumowanie();
 
-    const zeZdania = {
-      gotowy: liczba(dzialalnosci, /(\d+) gotow/), zatwierdzony: liczba(dzialalnosci, /(\d+) zatwierdzon/),
-      czeka: liczba(dzialalnosci, /(\d+) czeka/), do_decyzji: liczba(dzialalnosci, /(\d+) do Twojej/),
-      bez_ksef: liczba(dzialalnosci, /(\d+) bez połączenia/),
-    };
-    for (const [stan, n] of Object.entries(zeZdania)) expect([stan, n]).toEqual([stan, filtr(stan, 'dzialalnosc')]);
-    expect(Object.values(zeZdania).reduce((a, b) => a + b)).toBe(32);
-    expect(liczba(spolki, /(\d+) czeka/)).toBe(filtr('czeka', 'spolka'));
-    expect(liczba(spolki, /(\d+) do Twojej/)).toBe(filtr('do_decyzji', 'spolka'));
+    for (const [zdanie, rodzaj] of [[dzialalnosci, 'dzialalnosc'], [spolki, 'spolka']] as const) {
+      const zeZdania = {
+        gotowy: liczba(zdanie, /(\d+) gotow/), zatwierdzony: liczba(zdanie, /(\d+) zatwierdzon/),
+        czeka: liczba(zdanie, /(\d+) czeka/), do_decyzji: liczba(zdanie, /(\d+) do Twojej/),
+        bez_ksef: liczba(zdanie, /(\d+) bez połączenia/), brak_dokumentow: liczba(zdanie, /(\d+) z brakiem/),
+      };
+      for (const [stan, n] of Object.entries(zeZdania)) expect([rodzaj, stan, n]).toEqual([rodzaj, stan, filtr(stan, rodzaj)]);
+      expect(Object.values(zeZdania).reduce((a, b) => a + b)).toBe(32);
+    }
+    expect(liczba(spolki, /(\d+) maj?ą? komplet/)).toBe(16);
 
     const zListy = Object.fromEntries(
       ['do_decyzji', 'czeka', 'brak_dokumentow', 'bez_ksef'].map((g) => [g, liczba(host.querySelector(`#dzis-${g}`)?.textContent, /\((\d+)\)/)]),

@@ -16,7 +16,7 @@ interface Opcja<T extends string> {
 }
 
 const WSZYSTKIE = 'wszystkie';
-/** W pikselach: `h-11` ma na telefonie 39 px, bo rem jest mniejszy niż 16 px, a w liście wyboru przegrywa z jej wysokością. */
+/** W pikselach: `h-11` ma na telefonie 39 px, bo motyw ma mniejszy odstęp bazowy, a w liście wyboru przegrywa z jej wysokością. */
 const WYSOKOSC = 'max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]';
 
 export const RODZAJE: readonly Opcja<Rodzaj>[] = [
@@ -53,7 +53,7 @@ function Filtr<T extends string>({ nazwa, wszystkie, opcje, wartosc, onZmiana }:
       <SelectContent alignItemWithTrigger={false} className="p-1">
         <SelectGroup>
           {pozycje.map((p) => (
-            <SelectItem key={p.value} value={p.value}>
+            <SelectItem key={p.value} value={p.value} className={WYSOKOSC}>
               {p.label}
             </SelectItem>
           ))}

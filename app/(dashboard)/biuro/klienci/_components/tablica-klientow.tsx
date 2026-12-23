@@ -92,7 +92,8 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
     etapy: etapy(w),
     braki: czegoBrakuje(w),
     przycisk:
-      w.rodzaj === 'spolka' ? (
+      // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
+      w.rodzaj === 'spolka' || !w.ksef_podlaczony || w.dokumenty_komplet_o !== null ? (
         <PrzyciskDokumenty
           tenantId={w.tenant_id}
           nazwa={w.nazwa}
@@ -185,7 +186,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
           {pozycje.map(({ w, href, etapy: stany, braki, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
               <TableCell className="min-w-52 whitespace-normal">
-                <Link href={href} prefetch={false} className="font-medium break-words hover:underline">
+                <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
                   {w.nazwa}
                 </Link>
                 <OpisFirmy w={w} />
