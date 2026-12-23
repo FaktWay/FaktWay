@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { DEKLARACJA_Z_EWIDENCJI, WZORY_JPK_V7M, type Wzor } from '@/lib/bezpieczniki/jpk-v7m';
-import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
+import { parseJpkV7mXml, sumaVatGr } from '@/lib/import/jpk-v7m-parser';
 
 import { PRZYPADKI, ZIARNO } from '../generatory/ustawienia';
 
@@ -12,6 +12,7 @@ import { PRZYPADKI, ZIARNO } from '../generatory/ustawienia';
  *
  * - podatek wiersza sprzedaży liczy się jak PodatekNalezny, zakupu jak
  *   PodatekNaliczony;
+ * - suma rejestru sprzedaży to PodatekNalezny, czyli bez faktur FP;
  * - netto wiersza sprzedaży liczy się jak P_37 (bez pól 12 i 14), zakupu
  *   to K_40 + K_42;
  * - kwoty wracają w groszach bez straty, także ujemne.
@@ -23,6 +24,8 @@ const kwoty = (numery: readonly string[]) =>
   fc.dictionary(fc.constantFrom(...numery.map((nr) => `K_${nr}`)), fc.integer({ min: -9_999_999_999, max: 9_999_999_999 }));
 const wiersze = fc.record({
   sprzedaz: fc.array(kwoty(DEKLARACJA_Z_EWIDENCJI.sprzedaz), { maxLength: 6 }),
+  // Co który wiersz sprzedaży to faktura do paragonu (0: żaden).
+  coKtoryFp: fc.integer({ min: 0, max: 3 }),
   zakupy: fc.array(kwoty(DEKLARACJA_Z_EWIDENCJI.zakupy), { maxLength: 6 }),
 });
 
@@ -35,10 +38,10 @@ const zParami = (k: Kwoty): Kwoty => {
   return pelne;
 };
 const pola = (k: Kwoty) => Object.entries(zParami(k)).map(([pole, gr]) => `<${pole}>${zapis(gr)}</${pole}>`).join('');
-const plik = (sprzedaz: Kwoty[], zakupy: Kwoty[]) =>
-  '<JPK><Naglowek><KodFormularza kodSystemowy="JPK_V7M (3)">JPK_VAT</KodFormularza><CelZlozenia>1</CelZlozenia><Rok>2026</Rok><Miesiac>8</Miesiac></Naglowek>' +
+const plik = (sprzedaz: Kwoty[], zakupy: Kwoty[], fp: (i: number) => boolean) =>
+  '<JPK xmlns="http://crd.gov.pl/wzor/2025/12/19/14090/"><Naglowek><KodFormularza kodSystemowy="JPK_V7M (3)">JPK_VAT</KodFormularza><CelZlozenia>1</CelZlozenia><Rok>2026</Rok><Miesiac>8</Miesiac></Naglowek>' +
   '<Podmiot1><OsobaNiefizyczna><NIP>1234567890</NIP></OsobaNiefizyczna></Podmiot1><Ewidencja>' +
-  sprzedaz.map((k, i) => `<SprzedazWiersz><LpSprzedazy>${i + 1}</LpSprzedazy><NrKontrahenta>BRAK</NrKontrahenta><DowodSprzedazy>S/${i}</DowodSprzedazy><DataWystawienia>2026-08-01</DataWystawienia><BFK>1</BFK>${pola(k)}</SprzedazWiersz>`).join('') +
+  sprzedaz.map((k, i) => `<SprzedazWiersz><LpSprzedazy>${i + 1}</LpSprzedazy><NrKontrahenta>BRAK</NrKontrahenta><DowodSprzedazy>S/${i}</DowodSprzedazy><DataWystawienia>2026-08-01</DataWystawienia><BFK>1</BFK>${fp(i) ? '<TypDokumentu>FP</TypDokumentu>' : ''}${pola(k)}</SprzedazWiersz>`).join('') +
   `<SprzedazCtrl><LiczbaWierszySprzedazy>${sprzedaz.length}</LiczbaWierszySprzedazy></SprzedazCtrl>` +
   zakupy.map((k, i) => `<ZakupWiersz><LpZakupu>${i + 1}</LpZakupu><NrDostawcy>BRAK</NrDostawcy><DowodZakupu>Z/${i}</DowodZakupu><DataZakupu>2026-08-01</DataZakupu><DI>1</DI>${pola(k)}</ZakupWiersz>`).join('') +
   `<ZakupCtrl><LiczbaWierszyZakupow>${zakupy.length}</LiczbaWierszyZakupow></ZakupCtrl></Ewidencja></JPK>`;
@@ -50,8 +53,9 @@ const PODSTAWY = WZORY_JPK_V7M.P_37.plus.map((p) => p.replace('P_', 'K_'));
 describe('odczyt JPK_V7M(3): losowe kwoty', () => {
   it('netto i podatek każdego wiersza zgadzają się ze wzorami MF', () => {
     fc.assert(
-      fc.property(wiersze, ({ sprzedaz, zakupy }) => {
-        const wynik = parseJpkV7mXml(plik(sprzedaz, zakupy));
+      fc.property(wiersze, ({ sprzedaz, zakupy, coKtoryFp }) => {
+        const fp = (i: number) => coKtoryFp > 0 && i % coKtoryFp === 0;
+        const wynik = parseJpkV7mXml(plik(sprzedaz, zakupy, fp));
         if (!wynik.ok) throw new Error(wynik.komunikat);
         expect(wynik.plik.sprzedaz.map((w) => [w.nettoGr, w.vatGr])).toEqual(
           sprzedaz.map((k) => [suma(k, PODSTAWY), wzor(k, WZORY_JPK_V7M.podatekNalezny)]),
@@ -59,6 +63,8 @@ describe('odczyt JPK_V7M(3): losowe kwoty', () => {
         expect(wynik.plik.zakupy.map((w) => [w.nettoGr, w.vatGr])).toEqual(
           zakupy.map((k) => [suma(k, ['K_40', 'K_42']), wzor(k, WZORY_JPK_V7M.podatekNaliczony)]),
         );
+        expect(sumaVatGr(wynik.plik.sprzedaz)).toBe(sprzedaz.reduce((a, k, i) => a + (fp(i) ? 0 : wzor(k, WZORY_JPK_V7M.podatekNalezny)), 0));
+        expect(sumaVatGr(wynik.plik.zakupy)).toBe(zakupy.reduce((a, k) => a + wzor(k, WZORY_JPK_V7M.podatekNaliczony), 0));
       }),
       opcje,
     );

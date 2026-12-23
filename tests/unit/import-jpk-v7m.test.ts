@@ -13,6 +13,8 @@ import {
   parseJpkV7mXml,
   POLA_KWOT_JPK_V7M,
   POLA_OPISU_JPK_V7M,
+  sumaVatGr,
+  TYPY_DOKUMENTU_JPK_V7M,
   WZOR_NUMERU_KSEF,
   type KodOdmowyJpkV7m,
   type PlikJpkV7m,
@@ -107,29 +109,29 @@ describe('parseJpkV7mXml: plik z naszego generatora wraca bez zmian', () => {
       {
         lp: 1, numerDokumentu: '000123', nipKontrahenta: '5252241585', numerKontrahenta: '5252241585', krajKontrahenta: null,
         dataWystawienia: '2026-11-05', dataSprzedazy: '2026-11-03', oznaczenie: { rodzaj: 'numer', numer: KSEF(5) },
-        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0,
+        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0, typDokumentu: null,
       },
       {
         lp: 2, numerDokumentu: 'FV & "2"', nipKontrahenta: null, numerKontrahenta: null, krajKontrahenta: null,
         dataWystawienia: '2026-11-05', dataSprzedazy: null, oznaczenie: { rodzaj: 'BFK' },
-        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0,
+        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0, typDokumentu: null,
       },
       {
         lp: 3, numerDokumentu: '1e3', nipKontrahenta: null, numerKontrahenta: '123456789', krajKontrahenta: 'DE',
         dataWystawienia: '2026-11-05', dataSprzedazy: null, oznaczenie: { rodzaj: 'BFK' },
-        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0,
+        nettoGr: 100_010, vatGr: 23_002, marzaBruttoGr: 0, typDokumentu: null,
       },
     ]);
     expect(plik.zakupy).toEqual([
       {
         lp: 1, numerDokumentu: 'FZ/1', nipKontrahenta: '5252241585', numerKontrahenta: '5252241585', krajKontrahenta: null,
         dataWystawienia: '2026-11-06', dataWplywu: null, oznaczenie: { rodzaj: 'numer', numer: KSEF(6) },
-        nettoGr: 10_005, vatGr: 2_301, marzaBruttoGr: 0,
+        nettoGr: 10_005, vatGr: 2_301, marzaBruttoGr: 0, typDokumentu: null,
       },
       {
         lp: 2, numerDokumentu: 'FZ/2', nipKontrahenta: null, numerKontrahenta: null, krajKontrahenta: null,
         dataWystawienia: '2026-11-06', dataWplywu: null, oznaczenie: { rodzaj: 'BFK' },
-        nettoGr: -7, vatGr: -2, marzaBruttoGr: 0,
+        nettoGr: -7, vatGr: -2, marzaBruttoGr: 0, typDokumentu: null,
       },
     ]);
   });
@@ -155,31 +157,34 @@ describe('parseJpkV7mXml: plik z innego programu', () => {
     const plik = odczytaj(BEZ_PREFIKSU);
     expect(plik.naglowek).toEqual({ kodSystemowy: 'JPK_V7M (3)', nip: '1234567890', rok: 2026, miesiac: 11, cel: 'korekta' });
     const skrot = (w: PlikJpkV7m['sprzedaz'][number] | PlikJpkV7m['zakupy'][number]) => [
-      w.lp, w.numerDokumentu, w.nipKontrahenta, w.oznaczenie.rodzaj === 'numer' ? w.oznaczenie.numer : w.oznaczenie.rodzaj, w.nettoGr, w.vatGr, w.marzaBruttoGr,
+      w.lp, w.numerDokumentu, w.nipKontrahenta, w.oznaczenie.rodzaj === 'numer' ? w.oznaczenie.numer : w.oznaczenie.rodzaj, w.nettoGr, w.vatGr, w.marzaBruttoGr, w.typDokumentu,
     ];
     expect(plik.sprzedaz.map(skrot)).toEqual([
       // K_13 200,00 + K_17 100,00 + K_19 1000,10; K_14 jest częścią K_13.
-      [1, 'FV/001/11/2026', '5252241585', KSEF(1), 130_010, 23_802, 0],
-      [2, 'KOR/002/11/2026', '5252241585', 'OFF', -10_010, -2_302, 0],
-      [3, '000123', null, 'BFK', 50, 0, 0],
+      [1, 'FV/001/11/2026', '5252241585', KSEF(1), 130_010, 23_802, 0, null],
+      [2, 'KOR/002/11/2026', '5252241585', 'OFF', -10_010, -2_302, 0, null],
+      [3, '000123', null, 'BFK', 50, 0, 0, null],
       // K_12 jest częścią K_11.
-      [4, 'FV/004/11/2026', null, 'DI', 30_000, 0, 0],
-      [5, 'RO/11', null, 'DI', 0, 0, 61_500],
+      [4, 'FV/004/11/2026', null, 'DI', 30_000, 0, 0, null],
+      [5, 'RO/11', null, 'DI', 0, 0, 61_500, 'RO'],
       // K_24 230,00 pomniejszone o K_35 30,00, jak w PodatekNalezny.
-      [6, 'WNT/1', null, 'BFK', 100_000, 20_000, 0],
+      [6, 'WNT/1', null, 'BFK', 100_000, 20_000, 0, null],
+      // Faktura do paragonu: własne kwoty zostają, ale poza sumą rejestru.
+      [7, 'FP/7', '5252241585', 'BFK', 50_000, 11_500, 0, 'FP'],
     ]);
     expect(plik.sprzedaz[0]).toMatchObject({ dataWystawienia: '2026-11-02', dataSprzedazy: '2026-10-31' });
     expect(plik.sprzedaz[3]).toMatchObject({ numerKontrahenta: '123456789', krajKontrahenta: 'DE' });
     expect(plik.zakupy.map(skrot)).toEqual([
-      [1, 'FZ/1/2026', '5252241585', KSEF(7), 501_001, 115_230, 0],
-      [2, 'FZ/KOR/2', '5252241585', 'OFF', -1_001, -230, 0],
-      [3, '1e3', null, 'BFK', 7_000, 805, 0],
-      [4, 'PK/4', '5252241585', 'DI', 0, 175, 9_999],
+      [1, 'FZ/1/2026', '5252241585', KSEF(7), 501_001, 115_230, 0, null],
+      [2, 'FZ/KOR/2', '5252241585', 'OFF', -1_001, -230, 0, null],
+      [3, '1e3', null, 'BFK', 7_000, 805, 0, 'MK'],
+      [4, 'PK/4', '5252241585', 'DI', 0, 175, 9_999, 'WEW'],
+      [5, 'RR/5', '5252241585', 'BFK', 10_000, 700, 0, 'VAT_RR'],
     ]);
     expect(plik.zakupy[0]).toMatchObject({ dataWystawienia: '2026-11-02', dataWplywu: '2026-11-06' });
-    // Sumy kontrolne z samego pliku: PodatekNalezny 415,00 i PodatekNaliczony 1159,80.
-    expect(plik.sprzedaz.reduce((a, w) => a + w.vatGr, 0)).toBe(41_500);
-    expect(plik.zakupy.reduce((a, w) => a + w.vatGr, 0)).toBe(115_980);
+    // Sumy kontrolne z samego pliku: PodatekNalezny 415,00 (bez FP) i PodatekNaliczony 1166,80 (z MK, VAT_RR i WEW).
+    expect(sumaVatGr(plik.sprzedaz)).toBe(41_500);
+    expect(sumaVatGr(plik.zakupy)).toBe(116_680);
   });
 
   it('prefiks przestrzeni nazw nie zmienia wyniku, BOM na początku też nie', () => {
@@ -214,6 +219,11 @@ describe('parseJpkV7mXml: plik z innego programu', () => {
   it('komentarz i instrukcja przetwarzania w wierszu i w kwocie nie zmieniają wyniku', async () => {
     const xml = zmien(zmien(BEZ_PREFIKSU, '<LpSprzedazy>1<', '<?program x?><!-- k --><LpSprzedazy>1<'), '<K_20>230.02<', '<K_20>230<!-- k --><?program x?>.02<');
     expect((await validateJpkV7m(xml)).errors).toEqual([]);
+    expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
+  });
+
+  it('słowo DOCTYPE w komentarzu i w CDATA to nie DTD', () => {
+    const xml = zmien(zmien(BEZ_PREFIKSU, '<JPK ', '<!-- <!DOCTYPE JPK> <JPK xmlns="x"> --><JPK '), '>BRAK</NazwaKontrahenta>', '><![CDATA[<!DOCTYPE a>]]></NazwaKontrahenta>');
     expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
   });
 
@@ -258,6 +268,14 @@ describe('POLA_KWOT_JPK_V7M: tabela pól zgodna ze schematem MF', () => {
     expect(PARY_KWOT_JPK_V7M[rejestr]).toEqual(pary);
   });
 
+  it('typy dokumentów to słowniki ze schematu', () => {
+    const slownik = (typ: string) => {
+      const blok = xsd.slice(xsd.indexOf(`<xsd:simpleType name="${typ}">`));
+      return [...blok.slice(0, blok.indexOf('</xsd:simpleType>')).matchAll(/enumeration value="(\w+)"/g)].map((m) => m[1]);
+    };
+    expect(TYPY_DOKUMENTU_JPK_V7M).toEqual({ sprzedaz: slownik('TDowoduSprzedazy'), zakupy: slownik('TDowoduZakupu') });
+  });
+
   it('wzór numeru KSeF jest przepisany ze schematu', () => {
     expect(xsd).toContain(`<xsd:pattern value="${WZOR_NUMERU_KSEF}"/>`);
   });
@@ -293,6 +311,9 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     ['JPK_V7M(1)', () => zmien(BEZ_PREFIKSU, naglowek, 'kodSystemowy="JPK_V7M (1)"'), 'starsza_wersja'],
     ['JPK_V7M(4)', () => zmien(BEZ_PREFIKSU, naglowek, 'kodSystemowy="JPK_V7M (4)"'), 'nowsza_wersja'],
     ['DTD z encją', () => zmien(BEZ_PREFIKSU, '<JPK ', '<!DOCTYPE JPK [<!ENTITY a "b">]>\n<JPK '), 'dtd'],
+    ['encja poza prologiem', () => zmien(BEZ_PREFIKSU, '<Ewidencja>', '<!ENTITY a "b"><Ewidencja>'), 'dtd'],
+    ['JPK_V7M(3) bez przestrzeni nazw', () => BEZ_PREFIKSU.replace(/ xmlns="[^"]*"/, ''), 'inny_rodzaj'],
+    ['JPK_V7M(3) z przestrzenią nazw wersji (2)', () => zmien(BEZ_PREFIKSU, '2025/12/19/14090', '2021/12/27/11148'), 'inny_rodzaj'],
     ['plik ponad limit', () => `${BEZ_PREFIKSU}${' '.repeat(UPLOAD_FILE_LIMIT_BYTES)}`, 'za_duzy'],
     ['limit w bajtach, nie w znakach', () => 'ł'.repeat(UPLOAD_FILE_LIMIT_BYTES / 2 + 1), 'za_duzy'],
     ['miesiąc 13', () => zmien(BEZ_PREFIKSU, '<Miesiac>11<', '<Miesiac>13<'), 'zly_naglowek'],
@@ -348,6 +369,7 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     ['podstawa bez podatku', '<K_20>-23.02</K_20>', ''],
     ['podatek bez podstawy', '<K_19>-100.10</K_19>', ''],
     ['literówka w nazwie pola kwoty', '<K_20>-23.02</K_20>', '<K_20>-23.02</K_20><K18>1.00</K18>'],
+    ['typ dokumentu spoza słownika', '<OFF>1</OFF>', '<OFF>1</OFF><TypDokumentu>MK</TypDokumentu>'],
     ['bez numeru dokumentu', '<DowodSprzedazy>KOR/002/11/2026</DowodSprzedazy>', ''],
     ['element w środku numeru', 'KOR/002/11/2026<', 'KOR/002<b>x</b><'],
     ['bez numeru kontrahenta', '<NrKontrahenta>5252241585</NrKontrahenta>', ''],
@@ -363,7 +385,7 @@ describe('parseJpkV7mXml: duży plik', () => {
     const wzor = /<SprzedazWiersz>[\s\S]*?<\/SprzedazWiersz>/.exec(BEZ_PREFIKSU)![0];
     const wiersze = Array.from({ length: 5_000 }, (_, i) => wzor.replace('<LpSprzedazy>1<', `<LpSprzedazy>${i + 1}<`)).join('\n');
     const xml = BEZ_PREFIKSU.replace(/<SprzedazWiersz>[\s\S]*<\/SprzedazWiersz>/, () => wiersze)
-      .replace('<LiczbaWierszySprzedazy>6<', '<LiczbaWierszySprzedazy>5000<');
+      .replace('<LiczbaWierszySprzedazy>7<', '<LiczbaWierszySprzedazy>5000<');
     const start = performance.now();
     const plik = odczytaj(xml);
     const czas = performance.now() - start;

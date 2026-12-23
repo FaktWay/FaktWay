@@ -86,8 +86,19 @@
       <K_24>230.00</K_24>
       <K_35>30.00</K_35>
     </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>7</LpSprzedazy>
+      <NrKontrahenta>5252241585</NrKontrahenta>
+      <NazwaKontrahenta>Klient Testowy</NazwaKontrahenta>
+      <DowodSprzedazy>FP/7</DowodSprzedazy>
+      <DataWystawienia>2026-11-20</DataWystawienia>
+      <BFK>1</BFK>
+      <TypDokumentu>FP</TypDokumentu>
+      <K_19>500.00</K_19>
+      <K_20>115.00</K_20>
+    </SprzedazWiersz>
     <SprzedazCtrl>
-      <LiczbaWierszySprzedazy>6</LiczbaWierszySprzedazy>
+      <LiczbaWierszySprzedazy>7</LiczbaWierszySprzedazy>
       <PodatekNalezny>415.00</PodatekNalezny>
     </SprzedazCtrl>
     <ZakupWiersz>
@@ -120,6 +131,7 @@
       <DowodZakupu>1e3</DowodZakupu>
       <DataZakupu>2026-11-08</DataZakupu>
       <BFK>1</BFK>
+      <DokumentZakupu>MK</DokumentZakupu>
       <K_42>70.00</K_42>
       <K_43>8.05</K_43>
     </ZakupWiersz>
@@ -130,15 +142,27 @@
       <DowodZakupu>PK/4</DowodZakupu>
       <DataZakupu>2026-11-09</DataZakupu>
       <DI>1</DI>
+      <DokumentZakupu>WEW</DokumentZakupu>
       <K_44>1.00</K_44>
       <K_45>-0.50</K_45>
       <K_46>-3.00</K_46>
       <K_47>4.25</K_47>
       <ZakupVAT_Marza>99.99</ZakupVAT_Marza>
     </ZakupWiersz>
+    <ZakupWiersz>
+      <LpZakupu>5</LpZakupu>
+      <NrDostawcy>5252241585</NrDostawcy>
+      <NazwaDostawcy>Rolnik Testowy</NazwaDostawcy>
+      <DowodZakupu>RR/5</DowodZakupu>
+      <DataZakupu>2026-11-10</DataZakupu>
+      <BFK>1</BFK>
+      <DokumentZakupu>VAT_RR</DokumentZakupu>
+      <K_42>100.00</K_42>
+      <K_43>7.00</K_43>
+    </ZakupWiersz>
     <ZakupCtrl>
-      <LiczbaWierszyZakupow>4</LiczbaWierszyZakupow>
-      <PodatekNaliczony>1159.80</PodatekNaliczony>
+      <LiczbaWierszyZakupow>5</LiczbaWierszyZakupow>
+      <PodatekNaliczony>1166.80</PodatekNaliczony>
     </ZakupCtrl>
   </Ewidencja>
 </JPK>

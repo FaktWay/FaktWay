@@ -86,8 +86,19 @@
       <tns:K_24>230.00</tns:K_24>
       <tns:K_35>30.00</tns:K_35>
     </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>7</tns:LpSprzedazy>
+      <tns:NrKontrahenta>5252241585</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Klient Testowy</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>FP/7</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-20</tns:DataWystawienia>
+      <tns:BFK>1</tns:BFK>
+      <tns:TypDokumentu>FP</tns:TypDokumentu>
+      <tns:K_19>500.00</tns:K_19>
+      <tns:K_20>115.00</tns:K_20>
+    </tns:SprzedazWiersz>
     <tns:SprzedazCtrl>
-      <tns:LiczbaWierszySprzedazy>6</tns:LiczbaWierszySprzedazy>
+      <tns:LiczbaWierszySprzedazy>7</tns:LiczbaWierszySprzedazy>
       <tns:PodatekNalezny>415.00</tns:PodatekNalezny>
     </tns:SprzedazCtrl>
     <tns:ZakupWiersz>
@@ -120,6 +131,7 @@
       <tns:DowodZakupu>1e3</tns:DowodZakupu>
       <tns:DataZakupu>2026-11-08</tns:DataZakupu>
       <tns:BFK>1</tns:BFK>
+      <tns:DokumentZakupu>MK</tns:DokumentZakupu>
       <tns:K_42>70.00</tns:K_42>
       <tns:K_43>8.05</tns:K_43>
     </tns:ZakupWiersz>
@@ -130,15 +142,27 @@
       <tns:DowodZakupu>PK/4</tns:DowodZakupu>
       <tns:DataZakupu>2026-11-09</tns:DataZakupu>
       <tns:DI>1</tns:DI>
+      <tns:DokumentZakupu>WEW</tns:DokumentZakupu>
       <tns:K_44>1.00</tns:K_44>
       <tns:K_45>-0.50</tns:K_45>
       <tns:K_46>-3.00</tns:K_46>
       <tns:K_47>4.25</tns:K_47>
       <tns:ZakupVAT_Marza>99.99</tns:ZakupVAT_Marza>
     </tns:ZakupWiersz>
+    <tns:ZakupWiersz>
+      <tns:LpZakupu>5</tns:LpZakupu>
+      <tns:NrDostawcy>5252241585</tns:NrDostawcy>
+      <tns:NazwaDostawcy>Rolnik Testowy</tns:NazwaDostawcy>
+      <tns:DowodZakupu>RR/5</tns:DowodZakupu>
+      <tns:DataZakupu>2026-11-10</tns:DataZakupu>
+      <tns:BFK>1</tns:BFK>
+      <tns:DokumentZakupu>VAT_RR</tns:DokumentZakupu>
+      <tns:K_42>100.00</tns:K_42>
+      <tns:K_43>7.00</tns:K_43>
+    </tns:ZakupWiersz>
     <tns:ZakupCtrl>
-      <tns:LiczbaWierszyZakupow>4</tns:LiczbaWierszyZakupow>
-      <tns:PodatekNaliczony>1159.80</tns:PodatekNaliczony>
+      <tns:LiczbaWierszyZakupow>5</tns:LiczbaWierszyZakupow>
+      <tns:PodatekNaliczony>1166.80</tns:PodatekNaliczony>
     </tns:ZakupCtrl>
   </tns:Ewidencja>
 </tns:JPK>

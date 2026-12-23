@@ -108,6 +108,12 @@ const POLA_WIERSZA = {
 };
 const POLA_EWIDENCJI = new Set(['SprzedazWiersz', 'SprzedazCtrl', 'ZakupWiersz', 'ZakupCtrl']);
 
+/** Słowniki TDowoduSprzedazy (`TypDokumentu`) i TDowoduZakupu (`DokumentZakupu`) ze schematu. */
+export const TYPY_DOKUMENTU_JPK_V7M = {
+  sprzedaz: ['RO', 'WEW', 'FP'],
+  zakupy: ['MK', 'VAT_RR', 'WEW'],
+} as const;
+
 /** Wzór numeru KSeF z typu TNumerKSeF w schemacie. */
 export const WZOR_NUMERU_KSEF =
   '([1-9]((\\d[1-9])|([1-9]\\d))\\d{7}|M\\d{9}|[A-Z]{3}\\d{7})-(20[2-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})(0[1-9]|1[0-2])(0[1-9]|[1-2][0-9]|3[0-1])-([0-9A-F]{6})-?([0-9A-F]{6})-([0-9A-F]{2})';
@@ -129,6 +135,7 @@ interface WierszJpkV7m {
   krajKontrahenta: string | null;
   dataWystawienia: string;
   oznaczenie: OznaczenieKsef;
+  /** Kwoty tego wiersza, także przy FP (zob. `sumaVatGr`). */
   nettoGr: number;
   /** W zakupach tylko podatek do odliczenia, więc bywa niższy niż na fakturze. */
   vatGr: number;
@@ -137,11 +144,19 @@ interface WierszJpkV7m {
 }
 
 export interface WierszSprzedazyJpkV7m extends WierszJpkV7m {
+  /**
+   * RO: raport z kasy, WEW: dowód wewnętrzny, FP: faktura do paragonu. Sprzedaż
+   * z FP jest już w raporcie z kasy, więc FP nie wchodzi do `PodatekNalezny`
+   * ani do sumy rejestru: sumę licz przez `sumaVatGr`, nie przez dodanie wierszy.
+   */
+  typDokumentu: (typeof TYPY_DOKUMENTU_JPK_V7M)['sprzedaz'][number] | null;
   /** null, gdy plik jej nie podaje (schemat: podaje się ją, gdy różni się od daty wystawienia). */
   dataSprzedazy: string | null;
 }
 
 export interface WierszZakupuJpkV7m extends WierszJpkV7m {
+  /** MK: metoda kasowa u dostawcy, VAT_RR: faktura od rolnika ryczałtowego, WEW: dowód wewnętrzny. Wszystkie wchodzą do sumy. */
+  typDokumentu: (typeof TYPY_DOKUMENTU_JPK_V7M)['zakupy'][number] | null;
   dataWplywu: string | null;
 }
 
@@ -178,6 +193,10 @@ export interface OdmowaJpkV7m {
 export type WynikJpkV7m = { ok: true; plik: PlikJpkV7m } | OdmowaJpkV7m;
 
 const WERSJA = 3;
+const PRZESTRZEN_NAZW = 'http://crd.gov.pl/wzor/2025/12/19/14090/';
+/** Granice pola Rok w schemacie: `TNaglowek` (od 2026) i `TRok` (do 2090). */
+const ROK_OD = 2026;
+const ROK_DO = 2090;
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -197,7 +216,7 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
     return odmowa('za_duzy', `Plik jest większy niż ${UPLOAD_FILE_LIMIT_LABEL}, a tyle można odczytać najwyżej.`);
   }
   const tresc = xml.replace(/^\uFEFF/, '');
-  if (/<!DOCTYPE|<!ENTITY/i.test(tresc)) {
+  if (maDtd(tresc)) {
     return odmowa('dtd', 'Plik zawiera definicję DTD, której w pliku JPK nie ma. Pobierz plik jeszcze raz z programu, w którym powstał.');
   }
   let dokument: Wezel | null;
@@ -218,10 +237,14 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
     return odmowa('inny_rodzaj', 'To nie jest miesięczny plik JPK_V7M, tylko inny plik XML albo inny rodzaj JPK.');
   }
   if (Number(wersja[1]) < WERSJA) {
-    return odmowa('starsza_wersja', `To plik w starszej wersji struktury: ${kodSystemowy}. Odczytać można tylko JPK_V7M (3), czyli pliki za luty 2026 i późniejsze.`);
+    return odmowa('starsza_wersja', `To plik w starszej wersji struktury: ${kodSystemowy}. Odczytać można tylko JPK_V7M (3).`);
   }
   if (Number(wersja[1]) > WERSJA) {
     return odmowa('nowsza_wersja', `To plik w nowszej wersji struktury: ${kodSystemowy}. Na razie odczytać można tylko JPK_V7M (3).`);
+  }
+
+  if (przestrzenKorzenia(tresc) !== PRZESTRZEN_NAZW) {
+    return odmowa('inny_rodzaj', 'Plik podaje się za JPK_V7M (3), ale nie ma przestrzeni nazw tej struktury, więc nie wiadomo, co zawierają jego pola.');
   }
 
   const podmiot = wezel(jpk.Podmiot1);
@@ -232,7 +255,7 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
   const cel = ([undefined, 'zlozenie', 'korekta'] as const)[liczba(naglowek.CelZlozenia) ?? 0];
   const brakuje = [
     nip === null && 'NIP podatnika',
-    (rok === null || rok < 2026 || rok > 2090) && 'rok',
+    (rok === null || rok < ROK_OD || rok > ROK_DO) && 'rok',
     (miesiac === null || miesiac < 1 || miesiac > 12) && 'miesiąc',
     cel === undefined && 'cel złożenia',
   ].filter((x) => x !== false);
@@ -250,12 +273,16 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
   }
   const sprzedaz = wiersze(ewidencja.SprzedazWiersz, 'sprzedaz', (w, wspolne) => {
     const dataSprzedazy = dzien(w, 'DataSprzedazy');
-    return dataSprzedazy === undefined ? 'DataSprzedazy' : { ...wspolne, dataSprzedazy };
+    if (dataSprzedazy === undefined) return 'DataSprzedazy';
+    const typDokumentu = zeSlownika(w, 'TypDokumentu', TYPY_DOKUMENTU_JPK_V7M.sprzedaz);
+    return typDokumentu === undefined ? 'TypDokumentu' : { ...wspolne, dataSprzedazy, typDokumentu };
   });
   if (!Array.isArray(sprzedaz)) return sprzedaz;
   const zakupy = wiersze(ewidencja.ZakupWiersz, 'zakupy', (w, wspolne) => {
     const dataWplywu = dzien(w, 'DataWplywu');
-    return dataWplywu === undefined ? 'DataWplywu' : { ...wspolne, dataWplywu };
+    if (dataWplywu === undefined) return 'DataWplywu';
+    const typDokumentu = zeSlownika(w, 'DokumentZakupu', TYPY_DOKUMENTU_JPK_V7M.zakupy);
+    return typDokumentu === undefined ? 'DokumentZakupu' : { ...wspolne, dataWplywu, typDokumentu };
   });
   if (!Array.isArray(zakupy)) return zakupy;
   const zlaLiczba =
@@ -269,6 +296,14 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
   }
 
   return { ok: true, plik: { naglowek: { kodSystemowy, nip, rok, miesiac, cel }, sprzedaz, zakupy } };
+}
+
+/**
+ * VAT rejestru liczony tak, jak `PodatekNalezny` albo `PodatekNaliczony`: „z wyłączeniem
+ * faktur oznaczonych FP” (opis pola w schemacie). null, gdy suma wychodzi poza zakres.
+ */
+export function sumaVatGr(wiersze: readonly (WierszSprzedazyJpkV7m | WierszZakupuJpkV7m)[]): number | null {
+  return suma(wiersze.map((w) => (w.typDokumentu === 'FP' ? 0 : w.vatGr)));
 }
 
 /** Nazwy pól wspólnych danych w obu rejestrach. */
@@ -408,6 +443,46 @@ function dzien(w: Wezel, pole: string): string | null | undefined {
   if (!Object.hasOwn(w, pole)) return null;
   const t = tekst(w[pole]);
   return isIsoDay(t) ? t : undefined;
+}
+
+/** Wartość ze słownika; null, gdy pola nie ma; undefined, gdy jest, ale spoza słownika. */
+function zeSlownika<T extends string>(w: Wezel, pole: string, slownik: readonly T[]): T | null | undefined {
+  if (!Object.hasOwn(w, pole)) return null;
+  const t = tekst(w[pole]);
+  return slownik.find((x) => x === t);
+}
+
+/** Czy plik ma deklarację `<!…>` poza komentarzami i CDATA. Jedno przejście, bez cofania. */
+function maDtd(xml: string): boolean {
+  let i = xml.indexOf('<!');
+  while (i !== -1) {
+    const koniec = xml.startsWith('<!--', i) ? '-->' : xml.startsWith('<![CDATA[', i) ? ']]>' : null;
+    if (!koniec) return true;
+    const po = xml.indexOf(koniec, i + 4);
+    // Niezamknięty komentarz albo CDATA odrzuci parser jako zły XML.
+    if (po === -1) return false;
+    i = xml.indexOf('<!', po);
+  }
+  return false;
+}
+
+/** Przestrzeń nazw elementu głównego (parser usuwa prefiksy razem z deklaracjami); null, gdy jej nie ma. */
+function przestrzenKorzenia(xml: string): string | null {
+  let i = xml.indexOf('<');
+  while (xml.startsWith('<?', i) || xml.startsWith('<!--', i)) {
+    const koniec = xml.startsWith('<?', i) ? '?>' : '-->';
+    const po = xml.indexOf(koniec, i);
+    if (po === -1) return null;
+    i = xml.indexOf('<', po);
+  }
+  if (i === -1) return null;
+  const znacznik = xml.slice(i, xml.indexOf('>', i));
+  const prefiks = /^<(?:([^\s:/]+):)?JPK(?=\s|$)/.exec(znacznik)?.[1];
+  const nazwa = prefiks ? `xmlns:${prefiks}` : 'xmlns';
+  for (const m of znacznik.matchAll(/\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    if (m[1] === nazwa) return m[2] ?? m[3] ?? null;
+  }
+  return null;
 }
 
 /** 10 cyfr NIP-u bez spacji, kresek i „PL”; null, gdy to inny numer. */
