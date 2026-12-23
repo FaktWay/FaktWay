@@ -29,9 +29,7 @@ import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
-// ═══════════════════════════════════════════════════════════════
 // Czy karta jest pytaniem do klienta
-// ═══════════════════════════════════════════════════════════════
 
 /** Rodzaje kart, które bywają pytaniem do klienta: ta sama lista co w `biuro_stan_miesiaca` (00244). */
 export const RODZAJE_PYTAN_DO_KLIENTA = [
@@ -81,9 +79,7 @@ export function czyPytanieDoKlienta(
   );
 }
 
-// ═══════════════════════════════════════════════════════════════
 // Odpowiedzi
-// ═══════════════════════════════════════════════════════════════
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
 export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' };
@@ -118,9 +114,7 @@ const zapiszOdpowiedz: FloHandler = async ({ proposal, input }) => {
 registerFloHandler('payment.unknown', zapiszOdpowiedz);
 registerFloHandler('expense.vehicle', zapiszOdpowiedz);
 
-// ═══════════════════════════════════════════════════════════════
 // Zadawanie pytań
-// ═══════════════════════════════════════════════════════════════
 
 export type Pytanie =
   | {
