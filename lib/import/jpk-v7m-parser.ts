@@ -3,7 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { kwota, suma, type Wezel } from '@/lib/bezpieczniki/jpk-ctrl';
 import { isIsoDay } from '@/lib/invoices/receipt-invoice';
 import { UPLOAD_FILE_LIMIT_BYTES, UPLOAD_FILE_LIMIT_LABEL } from '@/lib/upload-limit';
-import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
+import { DEKODER_XML, dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 /**
  * Odczyt gotowego pliku JPK_V7M(3), także z innego programu (Z-022): nagłówek
@@ -16,8 +16,8 @@ import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
  *
  * Dlatego pole spoza schematu, brak drugiego pola z pary i liczba wierszy inna
  * niż w sumach kontrolnych też są odmową. Pełnym walidatorem to nie jest: nie
- * sprawdza kwot kontrolnych, deklaracji, kolejności pól, słowników ani cyfry
- * kontrolnej NIP. Numer KSeF wraca tak, jak stoi w pliku.
+ * sprawdza kwot kontrolnych, deklaracji, kolejności pól, słowników (poza typem
+ * dokumentu) ani cyfry kontrolnej NIP. Numer KSeF wraca tak, jak stoi w pliku.
  */
 
 /**
@@ -147,6 +147,7 @@ export interface WierszSprzedazyJpkV7m extends WierszJpkV7m {
   /**
    * RO: raport z kasy, WEW: dowód wewnętrzny, FP: faktura do paragonu. Sprzedaż
    * z FP jest już w raporcie z kasy, więc FP nie wchodzi do `PodatekNalezny`
+   * (opis tego pola w schemacie; art. 109 ust. 3d ustawy o VAT)
    * ani do sumy rejestru: sumę licz przez `sumaVatGr`, nie przez dodanie wierszy.
    */
   typDokumentu: (typeof TYPY_DOKUMENTU_JPK_V7M)['sprzedaz'][number] | null;
@@ -452,16 +453,17 @@ function zeSlownika<T extends string>(w: Wezel, pole: string, slownik: readonly 
   return slownik.find((x) => x === t);
 }
 
-/** Czy plik ma deklarację `<!…>` poza komentarzami i CDATA. Jedno przejście, bez cofania. */
+/** Czy plik ma deklarację `<!…>` poza komentarzami, CDATA i instrukcjami `<?…?>`. Jedno przejście, bez cofania. */
 function maDtd(xml: string): boolean {
-  let i = xml.indexOf('<!');
-  while (i !== -1) {
-    const koniec = xml.startsWith('<!--', i) ? '-->' : xml.startsWith('<![CDATA[', i) ? ']]>' : null;
+  const poczatek = /<[!?]/g;
+  for (let m = poczatek.exec(xml); m; m = poczatek.exec(xml)) {
+    const i = m.index;
+    const koniec = m[0] === '<?' ? '?>' : xml.startsWith('<!--', i) ? '-->' : xml.startsWith('<![CDATA[', i) ? ']]>' : null;
     if (!koniec) return true;
-    const po = xml.indexOf(koniec, i + 4);
-    // Niezamknięty komentarz albo CDATA odrzuci parser jako zły XML.
+    const po = xml.indexOf(koniec, i + 2);
+    // Niezamknięty komentarz, CDATA albo instrukcję odrzuci parser jako zły XML.
     if (po === -1) return false;
-    i = xml.indexOf('<!', po);
+    poczatek.lastIndex = po + koniec.length;
   }
   return false;
 }
@@ -476,11 +478,16 @@ function przestrzenKorzenia(xml: string): string | null {
     i = xml.indexOf('<', po);
   }
   if (i === -1) return null;
-  const znacznik = xml.slice(i, xml.indexOf('>', i));
-  const prefiks = /^<(?:([^\s:/]+):)?JPK(?=\s|$)/.exec(znacznik)?.[1];
-  const nazwa = prefiks ? `xmlns:${prefiks}` : 'xmlns';
-  for (const m of znacznik.matchAll(/\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    if (m[1] === nazwa) return m[2] ?? m[3] ?? null;
+  const znacznik = /<(?:([^\s:/>]+):)?JPK(?=\s)/y;
+  znacznik.lastIndex = i;
+  const korzen = znacznik.exec(xml);
+  if (!korzen) return null;
+  const nazwa = korzen[1] ? `xmlns:${korzen[1]}` : 'xmlns';
+  // Atrybut po atrybucie: „>” w cudzysłowie nie kończy znacznika.
+  const atrybut = /\s+([^\s=>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  atrybut.lastIndex = znacznik.lastIndex;
+  for (let m = atrybut.exec(xml); m; m = atrybut.exec(xml)) {
+    if (m[1] === nazwa) return dekodujOdwolaniaXml(m[2] ?? m[3] ?? '');
   }
   return null;
 }

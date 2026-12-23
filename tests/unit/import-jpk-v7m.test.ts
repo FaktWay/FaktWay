@@ -227,6 +227,16 @@ describe('parseJpkV7mXml: plik z innego programu', () => {
     expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
   });
 
+  it('nietypowy, ale poprawny początek pliku', async () => {
+    const xml = zmien(
+      BEZ_PREFIKSU,
+      '<JPK xmlns="http://crd',
+      `<?program <!DOCTYPE a> ?>\n<JPK xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:schemaLocation="a > b.xsd"\n  xmlns = "http:&#47;/crd`,
+    );
+    expect((await validateJpkV7m(xml)).errors).toEqual([]);
+    expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
+  });
+
   it('numer dokumentu: odwołania do znaków, CDATA i łamanie wiersza jak w xsd:token', () => {
     const numer = (tresc: string) => odczytaj(zmien(BEZ_PREFIKSU, '>FV/001/11/2026<', `>${tresc}<`)).sprzedaz[0]!.numerDokumentu;
     expect(numer('FV&#47;1&#x141;')).toBe('FV/1Ł');
@@ -311,6 +321,7 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     ['JPK_V7M(1)', () => zmien(BEZ_PREFIKSU, naglowek, 'kodSystemowy="JPK_V7M (1)"'), 'starsza_wersja'],
     ['JPK_V7M(4)', () => zmien(BEZ_PREFIKSU, naglowek, 'kodSystemowy="JPK_V7M (4)"'), 'nowsza_wersja'],
     ['DTD z encją', () => zmien(BEZ_PREFIKSU, '<JPK ', '<!DOCTYPE JPK [<!ENTITY a "b">]>\n<JPK '), 'dtd'],
+    ['DTD za instrukcją z początkiem komentarza', () => zmien(BEZ_PREFIKSU, '<JPK ', '<?x <!-- ?><!DOCTYPE JPK><JPK '), 'dtd'],
     ['encja poza prologiem', () => zmien(BEZ_PREFIKSU, '<Ewidencja>', '<!ENTITY a "b"><Ewidencja>'), 'dtd'],
     ['JPK_V7M(3) bez przestrzeni nazw', () => BEZ_PREFIKSU.replace(/ xmlns="[^"]*"/, ''), 'inny_rodzaj'],
     ['JPK_V7M(3) z przestrzenią nazw wersji (2)', () => zmien(BEZ_PREFIKSU, '2025/12/19/14090', '2021/12/27/11148'), 'inny_rodzaj'],
