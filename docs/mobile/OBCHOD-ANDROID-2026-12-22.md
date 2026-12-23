@@ -3,7 +3,7 @@
 Etap M12b: lista 7a z [`PLAN-APLIKACJA-MOBILNA.md`](../koordynacja/PLAN-APLIKACJA-MOBILNA.md).
 Pierwsze uruchomienie aplikacji na Androidzie. Emulator w GitHub Actions (Pixel 7,
 Android 15 i 16; logowanie i punkt 13 także na Androidzie 12 i 9), bez Android Studio na
-Macu. Workflow, który to robi, i jego runbook (`docs/runbooks/android-apk.md`) są w osobnym PR.
+Macu. Jak to działa i jak powtórzyć: [`android-apk.md`](../runbooks/android-apk.md).
 
 Dwa pliki APK z tego samego kodu: `faktway-telefon.apk` (dane przykładowe, ten idzie na
 telefon) i `faktway-emulator.apk` (lokalny Supabase i build strony na maszynie GitHuba).
