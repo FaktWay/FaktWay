@@ -1,5 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
+
 import { groszeZKwotyXml } from './kwoty';
 import { rachunekZnormalizowany } from './rachunek';
 import { cleanText } from './tekst';
@@ -31,6 +33,8 @@ const parser = new XMLParser({
   trimValues: true,
   removeNSPrefix: true,
   isArray: (name) => ARRAYS.has(name),
+  // Odwołania do znaków (`&#x141;` → „Ł”), Z-064.
+  entityDecoder: DEKODER_XML,
 });
 
 export function looksLikeCamt053(text: string): boolean {
@@ -45,10 +49,11 @@ function list(value: unknown): Node[] {
   return (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(node).filter((n): n is Node => n !== null);
 }
 
+/** Parser przycina pola przed rozkodowaniem odwołań, więc `&#13;` na brzegu przycinamy tutaj. */
 function text(value: unknown): string | null {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return value.trim();
   const n = node(value);
-  return n && typeof n['#text'] === 'string' ? (n['#text'] as string) : null;
+  return n && typeof n['#text'] === 'string' ? (n['#text'] as string).trim() : null;
 }
 
 function path(root: unknown, ...keys: string[]): unknown {
@@ -112,6 +117,32 @@ function entryStatus(entry: Node): string | null {
 }
 
 export function parseCamt053(xml: string): { operations: BankOperation[]; skipped: number } {
+  const entries = readEntries(xml);
+  const operations = entries.filter((op): op is BankOperation => op !== null);
+  if (xml.includes('&#')) oznaczDawneRachunki(xml, entries);
+  return { operations, skipped: entries.length - operations.length };
+}
+
+/**
+ * Odczyt sprzed Z-064 (odwołania liczbowe zostają tekstem: „&#” z zakodowanym „&”) tylko po to, żeby poznać
+ * rachunek, z którym ta operacja mogła już trafić do bazy. Pliku, którego dawny kod nie przyjął, w bazie nie ma.
+ */
+function oznaczDawneRachunki(xml: string, entries: ReadonlyArray<BankOperation | null>): void {
+  let dawne: Array<BankOperation | null>;
+  try {
+    dawne = readEntries(xml.replace(/&#/g, '&amp;#'));
+  } catch (error) {
+    if (error instanceof BankFileError) return;
+    throw error;
+  }
+  entries.forEach((op, i) => {
+    const dawna = dawne[i];
+    if (op && dawna && dawna.counterpartyAccount !== op.counterpartyAccount) op.dawnyRachunekKontrahenta = dawna.counterpartyAccount;
+  });
+}
+
+/** Wpisy wyciągu po kolei; `null` to wpis pominięty (operacja oczekująca). */
+function readEntries(xml: string): Array<BankOperation | null> {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new BankFileError('invalid_file');
   let doc: unknown;
   try {
@@ -122,14 +153,13 @@ export function parseCamt053(xml: string): { operations: BankOperation[]; skippe
   const statements = list(path(doc, 'Document', 'BkToCstmrStmt', 'Stmt'));
   if (statements.length === 0) throw new BankFileError('invalid_file');
 
-  const operations: BankOperation[] = [];
-  let skipped = 0;
+  const entries: Array<BankOperation | null> = [];
   for (const stmt of statements) {
     const account = accountOf(path(stmt, 'Acct'));
     if (!account) throw new BankFileError('no_account');
     for (const entry of list(stmt.Ntry)) {
       if (entryStatus(entry) !== 'BOOK') {
-        skipped += 1;
+        entries.push(null);
         continue;
       }
       const amountNode = entry.Amt;
@@ -149,7 +179,7 @@ export function parseCamt053(xml: string): { operations: BankOperation[]; skippe
       const accounts = [...new Set(parties.map((p) => accountOf(path(p, incoming ? 'DbtrAcct' : 'CdtrAcct'))).filter((a): a is string => a !== null))];
       const title = cleanText(txs.map(remittance).filter((t): t is string => t !== null).join(' ')) ?? cleanText(text(entry.AddtlNtryInf));
       const reference = text(entry.AcctSvcrRef) ?? text(path(txs[0], 'Refs', 'AcctSvcrRef'));
-      operations.push({
+      entries.push({
         account,
         bookingDate,
         valueDate: day(entry.ValDt),
@@ -163,5 +193,5 @@ export function parseCamt053(xml: string): { operations: BankOperation[]; skippe
       });
     }
   }
-  return { operations, skipped };
+  return entries;
 }

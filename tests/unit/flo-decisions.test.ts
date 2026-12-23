@@ -4,13 +4,12 @@ import {
   isMutedAt,
   MUTE_AFTER_DISMISSALS,
   MUTE_DAYS,
-  nextDecisionState,
-  recordDecision,
-  muteKind,
   unmuteKind,
   isMuted,
   type DecisionState,
 } from '@/lib/flo/decisions';
+
+import { muteKind, nextDecisionState, recordDecision } from '@/tests/helpers/flo-wzorzec-decyzji';
 
 import { createFakeDb } from './flo-fake-db';
 

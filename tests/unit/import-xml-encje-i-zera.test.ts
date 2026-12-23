@@ -25,7 +25,8 @@ import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
  *
  * Z-013 (zmiana zamierzona, nie skutek aktualizacji): cztery parsery z `DEKODER_XML`
  * (import FA(3), JPK_FA, płatność kosztu, opis błędu schematu) dekodują też
- * odwołania liczbowe, a trzy z nich czytają atrybuty jako tekst.
+ * odwołania liczbowe, a trzy z nich czytają atrybuty jako tekst. Z-064 (też zamierzona):
+ * dołączają do nich wyciąg CAMT.053 i dane firmy z GUS.
  */
 
 // Pięć encji nazwanych XML. Odwołania liczbowe (`&#x141;`) sprawdza
@@ -186,7 +187,7 @@ const ATRYBUTY_TEKSTEM = { ignoreAttributes: false, attributeNamePrefix: '@_', p
 const IMPORT_Z_DEKODEREM = { ...ATRYBUTY_TEKSTEM, entityDecoder: DEKODER_XML };
 const BEZ_ATRYBUTOW = { ignoreAttributes: true, removeNSPrefix: true, parseTagValue: false, trimValues: true };
 const FA3_POLA = { preserveOrder: true, ignoreAttributes: true, ignoreDeclaration: true, removeNSPrefix: true, parseTagValue: false, trimValues: true, processEntities: true, entityDecoder: DEKODER_XML };
-const GUS = { parseTagValue: false };
+const GUS = { parseTagValue: false, entityDecoder: DEKODER_XML };
 
 const WYNIK_ATRYBUTY_TEKSTEM = {
   '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
@@ -214,14 +215,14 @@ const WYNIK_BEZ_ATRYBUTOW = { '?xml': '', Dokument: { ...WARTOSCI, Kwota: '0012.
 const WYNIK_FA3_POLA = [
   { Dokument: Object.entries({ ...WARTOSCI, Kwota: '0012.50', ...OGON_Z_DEKODEREM }).map(([k, v]) => ({ [k]: [{ '#text': v }] })) },
 ];
-const WYNIK_GUS = { '?xml': '', 'tns:Dokument': { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
+const WYNIK_GUS = { '?xml': '', 'tns:Dokument': { ...WARTOSCI, Kwota: '0012.50', ...OGON_Z_DEKODEREM } };
 
 const MIEJSCA: Array<[string, Record<string, unknown>, unknown]> = [
   ['lib/import/fa3-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/import/jpk-fa-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/import/jpk-v7m-parser.ts', { ...IMPORT_Z_DEKODEREM, ignorePiTags: true }, WYNIK_JPK_V7M_IMPORT],
   ['lib/expenses/platnosc-kosztu.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
-  ['lib/import/bank/camt053.ts', ATRYBUTY_TEKSTEM, WYNIK_ATRYBUTY_TEKSTEM],
+  ['lib/import/bank/camt053.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/bezpieczniki/fa3.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
   ['lib/bezpieczniki/jpk-ctrl.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
   ['lib/bezpieczniki/jpk-v7m.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],

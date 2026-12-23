@@ -42,10 +42,11 @@ vi.mock('@/lib/ksef/session-cache', () => ({
 vi.mock('@/lib/ksef/upo-storage', () => ({ uploadUpoXml: mocks.xml, uploadUpoPdf: mocks.pdf }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
 
-import { NonRetriableError } from '@/lib/jobs/errors';
+import { NonRetriableError, RetryAfterError } from '@/lib/jobs/errors';
 import { runDownloadUpo } from '@/lib/jobs/runners/download-upo';
 import { resetKsefRateLimitPausesForTests } from '@/lib/ksef/rate-limit-pause';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_PERMANENT_ERROR } from '@/lib/ksef/upo-limits';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const INVOICE = '11111111-1111-4111-8111-111111111111';
@@ -218,15 +219,14 @@ describe('F-093-UPO: błąd pobrania UPO bez treści odpowiedzi KSeF', () => {
 
 describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
   // Stan sprzed naprawy, przepisany z `lib/ksef/upo-client.ts`: 404 i 401 mają
-  // własne gałęzie, reszta to `retryable: status >= 500`. 429 jest dziś bez
-  // ponowień (UPO wraca dopiero przez cron `upo-retry-stale`) — to osobne
-  // ustalenie, nie część tej naprawy. Zmiana któregoś wiersza ma być świadoma.
+  // własne gałęzie, reszta to `retryable: status >= 500`. Od Z-010 429 jest
+  // pauzą firmy. Zmiana któregoś wiersza ma być świadoma.
   it.each([
     { status: 400, retryable: false, errorCode: 'HTTP_400' },
     { status: 403, retryable: false, errorCode: 'HTTP_403' },
     { status: 409, retryable: false, errorCode: 'HTTP_409' },
     { status: 422, retryable: false, errorCode: 'HTTP_422' },
-    { status: 429, retryable: false, errorCode: 'HTTP_429' },
+    { status: 429, retryable: true, errorCode: 'KSEF_RATE_LIMIT_PAUSE' },
     { status: 500, retryable: true, errorCode: 'HTTP_500' },
     { status: 502, retryable: true, errorCode: 'HTTP_502' },
     { status: 503, retryable: true, errorCode: 'HTTP_503' },
@@ -241,16 +241,63 @@ describe('F-093-UPO: decyzja o ponowieniu bez zmian', () => {
     if (status === 401) expect(mocks.invalidate).toHaveBeenCalledWith('1234567890', 'test');
     mocks.invalidate.mockClear();
     // L1a (#561): 429 z UPO zapisuje pauzę firmy, więc drugie żądanie w tym
-    // teście trafiłoby w pauzę zamiast w KSeF. Wynik TEGO 429 zostaje jak dotąd
-    // (`upo-client.ts`), a test porównuje go z runnerem, więc pauzę zdejmujemy.
+    // teście trafiłoby w pauzę zamiast w KSeF. Test porównuje wynik samego
+    // żądania z runnerem, więc pauzę zdejmujemy.
     if (status === 429) resetKsefRateLimitPausesForTests();
 
     // Ten sam wynik w runnerze: ten sam komunikat w błędzie joba i w last_error,
     // a bez ponowień kończy się tylko `NonRetriableError`.
     const error = await runFailing();
+    expect(error instanceof NonRetriableError).toBe(!retryable);
+    if (status === 429) {
+      // Z-010: czekanie na koniec pauzy, bez `failed`, komunikatu błędu i zużytej próby.
+      expect(error).toBeInstanceOf(RetryAfterError);
+      expect(error).toMatchObject({ pause: true, countsAsAttempt: false });
+      expect(receipt()).toMatchObject({ status: 'pending', last_error: null, download_attempts: 0 });
+      return;
+    }
     expect(error.message).toBe(result.error);
     expect(receipt().last_error).toBe(result.error);
-    expect(error instanceof NonRetriableError).toBe(!retryable);
     if (status === 401) expect(mocks.invalidate).toHaveBeenCalledWith('1234567890', 'test');
+  });
+});
+
+describe('Z-010: 400 z KSeF zamyka wpis tylko przy złym numerze KSeF faktury', () => {
+  const problem = (...codes: number[]) => JSON.stringify({ status: 400, errors: codes.map((code) => ({ code, description: 'x' })) });
+
+  it.each([
+    { nazwa: '21178 (KSeF nie ma jeszcze UPO)', body: problem(21178), errorCode: 'UPO_NOT_READY', retryable: true },
+    { nazwa: '21178 razem z 21405', body: problem(21405, 21178), errorCode: 'UPO_NOT_READY', retryable: true },
+    { nazwa: 'starszy kształt odpowiedzi z 21178', errorCode: 'UPO_NOT_READY', retryable: true,
+      body: JSON.stringify({ exception: { exceptionDetailList: [{ exceptionCode: 21178 }] } }) },
+    { nazwa: '21405 przy poprawnym numerze (zły numer sesji albo żądanie)', body: problem(21405), errorCode: 'HTTP_400', retryable: false },
+    { nazwa: 'nieznany kod', body: problem(29999), errorCode: 'HTTP_400', retryable: false },
+    { nazwa: 'bez kodu', body: '<html></html>', errorCode: 'HTTP_400', retryable: false },
+  ])('$nazwa: jedna próba, wpis do ponowienia', async ({ body, errorCode, retryable }) => {
+    replyWith(400, body);
+    await expect(downloadUpoFromKsef(TENANT, KSEF_NUMBER, { env: 'test', sessionReferenceNumber: SESSION_REF }))
+      .resolves.toMatchObject({ success: false, errorCode, retryable });
+    const error = await runFailing();
+    expect(error instanceof NonRetriableError).toBe(!retryable);
+    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1, last_error: error.message });
+  });
+
+  it.each(['5265877635-20250826-0100001AF629-AF', '5265877635-20250826-010000-1AF629-AF', '9999999999-20270101-ABCDEF012345-00'])(
+    'poprawny numer %s (35 znaków i starszy, 36 znaków) nie zamyka wpisu', async (numer) => {
+      replyWith(400, problem(21405));
+      await expect(downloadUpoFromKsef(TENANT, numer, { env: 'test', sessionReferenceNumber: SESSION_REF }))
+        .resolves.toMatchObject({ errorCode: 'HTTP_400' });
+    });
+
+  it('21405 i numer KSeF spoza wzorca: wpis zamknięty z kodem, a przy innym statusie nie', async () => {
+    const zly = 'NUMER-SPOZA-WZORCA';
+    tables.invoices[0].ksef_number = zly;
+    replyWith(403, problem(21405));
+    await expect(runDownloadUpo({ ...event, ksefNumber: zly }, context)).rejects.toThrow('HTTP 403');
+    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1, last_error: 'KSeF zwrócił HTTP 403 kody:21405' });
+    replyWith(400, problem(21405));
+    await expect(runDownloadUpo({ ...event, ksefNumber: zly }, context)).rejects.toBeInstanceOf(NonRetriableError);
+    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
+      last_error: `${UPO_PERMANENT_ERROR} KSEF_NUMBER_INVALID: KSeF zwrócił HTTP 400 kody:21405` });
   });
 });

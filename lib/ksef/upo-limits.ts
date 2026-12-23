@@ -1,0 +1,79 @@
+/**
+ * Limit prób pobrania UPO jednej faktury (D1 planu „zero zgubionych faktur”, Z-010).
+ *
+ * Bez limitu `upo-retry-stale` brał zawsze najstarsze wpisy, więc 50 takich,
+ * których nie da się pobrać, zajmowało cały budżet przebiegu i świeże UPO nie
+ * były pobierane. Dlatego:
+ *
+ *  - próba to jedno zlecenie pobrania (przebieg crona albo zdarzenie po
+ *    wysyłce), a nie jedno wykonanie zadania: ponowienia pg-boss tego samego
+ *    zlecenia nie zwiększają licznika (`attemptsBefore` w zdarzeniu),
+ *  - cron bierze najpierw wpisy z najmniejszą liczbą prób. Wpis po
+ *    `UPO_MAX_DOWNLOAD_ATTEMPTS` próbach dostaje kod `UPO_RETRY_EXHAUSTED`
+ *    (sygnał dla operatora) i tylko miejsca, które zostały po reszcie.
+ *    Po długiej awarii KSeF wraca więc sam,
+ *  - błąd z listy trwałych zamyka wpis: cron go nie bierze, a runner wysyła alert do Sentry.
+ *
+ * 429 (pauza firmy, L1a) i kwarantanna `UPO_IDENTITY_MISMATCH` tu nie wchodzą.
+ */
+export const UPO_MAX_DOWNLOAD_ATTEMPTS = 10;
+
+/** Początek `last_error` wpisu po limicie prób. Cron wraca do niego z wolnych miejsc. */
+export const UPO_RETRY_EXHAUSTED = 'UPO_RETRY_EXHAUSTED';
+
+/** Początek `last_error` wpisu zamkniętego błędem trwałym. Cron go nie bierze. */
+export const UPO_PERMANENT_ERROR = 'UPO_PERMANENT_ERROR';
+
+/**
+ * Jedyne kody (`errorCode` klienta UPO), po których ponawianie nic nie da.
+ * Wszystko spoza listy jest przejściowe, bo pomyłka w tę stronę kosztuje jedno
+ * zapytanie, a w drugą UPO faktury. Przejściowe są więc m.in. brak UPO
+ * (404, 21178), wygasły token (401), brak numeru sesji, brak albo odrzucony
+ * certyfikat i brak uprawnień (403): każde z nich klient, KSeF albo my możemy
+ * naprawić bez zmiany faktury.
+ *
+ *  - `KSEF_NUMBER_INVALID`: KSeF odrzucił dane (21405), a numer KSeF faktury nie pasuje
+ *    do urzędowego wzorca. Ten sam 21405 przy poprawnym numerze jest przejściowy.
+ */
+export const UPO_PERMANENT_ERROR_CODES: readonly string[] = ['KSEF_NUMBER_INVALID'];
+
+export function isPermanentUpoError(errorCode: string | undefined): boolean {
+  return errorCode !== undefined && UPO_PERMANENT_ERROR_CODES.includes(errorCode);
+}
+
+interface UpoAttemptCount {
+  /** `download_attempts` odczytane tuż przed zapisem. */
+  current: number;
+  /** `download_attempts` z chwili zlecenia; brak w zdarzeniach spoza crona. */
+  attemptsBefore: number | undefined;
+  /** Które to wykonanie zadania (0 = pierwsze, dalej ponowienia). */
+  attempt: number;
+}
+
+/**
+ * Licznik po próbie z tego zlecenia. `attemptsBefore` jest to samo we wszystkich
+ * ponowieniach, więc wynik nie zależy od tego, ile razy zadanie wykonało się od zera.
+ * Bez `attemptsBefore` (zdarzenie po wysyłce) liczy się pierwsze wykonanie.
+ */
+export function countUpoAttempt({ current, attemptsBefore, attempt }: UpoAttemptCount): number {
+  if (attemptsBefore !== undefined) return Math.max(current, attemptsBefore + 1);
+  return attempt === 0 ? current + 1 : Math.max(current, 1);
+}
+
+/** Stan wpisu po nieudanym pobraniu. */
+export function failedUpoAttempt(input: UpoAttemptCount & {
+  error: string;
+  errorCode: string | undefined;
+}): { download_attempts: number; last_error: string } {
+  const counted = countUpoAttempt(input);
+  if (isPermanentUpoError(input.errorCode)) {
+    return {
+      download_attempts: Math.max(counted, UPO_MAX_DOWNLOAD_ATTEMPTS),
+      last_error: `${UPO_PERMANENT_ERROR} ${input.errorCode}: ${input.error}`,
+    };
+  }
+  return {
+    download_attempts: counted,
+    last_error: counted >= UPO_MAX_DOWNLOAD_ATTEMPTS ? `${UPO_RETRY_EXHAUSTED}: ${input.error}` : input.error,
+  };
+}

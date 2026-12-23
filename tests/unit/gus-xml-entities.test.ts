@@ -1,5 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { XMLParser } from 'fast-xml-parser';
+
+const siec = vi.hoisted(() => ({ odpowiedzi: [] as string[] }));
+vi.mock('node:https', () => {
+  const request = (_opts: unknown, onResponse: (res: unknown) => void) => {
+    const req = new EventEmitter();
+    return Object.assign(req, {
+      write: () => true,
+      destroy: () => req,
+      end: () => {
+        const body = siec.odpowiedzi.shift();
+        if (body === undefined) throw new Error('Test: nieoczekiwane zapytanie do GUS');
+        const res = Object.assign(new EventEmitter(), { statusCode: 200, resume: () => {} });
+        onResponse(res);
+        res.emit('data', Buffer.from(body, 'utf8'));
+        res.emit('end');
+      },
+    });
+  };
+  return { request, default: { request } };
+});
+
+import { lookupCompanyByNip } from '@/lib/gus/client';
 import { decodeSoapXml } from '@/lib/gus/xml-entities';
 
 describe('GUS SOAP XML entity decoding', () => {
@@ -45,5 +69,37 @@ describe('GUS SOAP XML entity decoding', () => {
     };
     expect(parsed.root.dane.Nazwa).toBe('Firma </Nazwa><Nip>1234567890</Nip>');
     expect(parsed.root.dane.Nip).toBeUndefined();
+  });
+});
+
+/** Z-064: prawdziwa ścieżka `lookupCompanyByNip`, zastąpiona jest tylko sieć. */
+describe('dane firmy z GUS z odwołaniami do znaków', () => {
+  beforeEach(() => vi.stubEnv('E2E_MOCK_GUS', ''));
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** Rekord GUS jest XML-em zapisanym jako tekst w kopercie SOAP, więc każdy „&” jest zakodowany drugi raz. */
+  const firma = async (nazwa: string, ulica = 'ul. Łąkowa') => {
+    const rekord = `<root><dane><Nip>1234567890</Nip><Nazwa>${nazwa}</Nazwa><Ulica>${ulica}</Ulica><NrLokalu></NrLokalu></dane></root>`
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    siec.odpowiedzi = [
+      '<s:Envelope><s:Body><ZalogujResult>sesja</ZalogujResult></s:Body></s:Envelope>',
+      `<s:Envelope><s:Body><DaneSzukajPodmiotyResult>${rekord}</DaneSzukajPodmiotyResult></s:Body></s:Envelope>`,
+    ];
+    const wynik = await lookupCompanyByNip('1234567890');
+    if (wynik.kind !== 'found') throw new Error(`Test: GUS zwrócił ${wynik.kind}`);
+    return wynik.data;
+  };
+
+  it.each([
+    ['dziesiętnie', '&#321;', '&#261;'],
+    ['szesnastkowo', '&#x141;', '&#x105;'],
+  ])('nazwa i ulica zapisane %s dają ten sam wynik co zwykły zapis', async (_zapis, l, a) => {
+    const zwykly = await firma('Łódź &amp; Syn');
+    expect(zwykly).toMatchObject({ name: 'Łódź & Syn', street: 'ul. Łąkowa' });
+    expect(await firma(`${l}ódź &amp; Syn&#13;`, `ul. ${l}${a}kowa`)).toEqual(zwykly);
+  });
+
+  it('odwołanie jest rozkodowane raz: „&amp;#x141;” zostaje tekstem', async () => {
+    expect((await firma('&amp;#x141;ódź')).name).toBe('&#x141;ódź');
   });
 });
