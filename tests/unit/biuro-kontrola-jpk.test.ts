@@ -92,7 +92,7 @@ describe('porownajZJpk: rodzaje różnic', () => {
     expect(skrot(w)).toEqual([['brak_w_ksef', 'blad', null]]);
     expect(w.roznice[0]).toMatchObject({ numerKsef: nr(2), numerDokumentu: 'FV/2', nipKontrahenta: '5252241585', ksef: null, wiersze: [2] });
     expect(w.liczby).toMatchObject({ razem: 1, zgodne: 1, brakWKsef: 1 });
-    expect(w.podsumowanie).toBe('1 z 1 zgodne; jednego numeru z rejestru nie ma wśród faktur z KSeF');
+    expect(w.podsumowanie).toBe('1 z 1 zgodne; jednego numeru z rejestru nie ma wśród faktur z KSeF w tym samym rejestrze');
   });
 
   it('dwa naraz przy jednej fakturze: dwa razy i inna kwota', () => {
@@ -193,7 +193,7 @@ describe('porownajZJpk: informacje zamiast błędów', () => {
     expect(skrot(porownaj([k], plik([], [wierszZ(k, { vatGr: -1_150 })])))).toEqual([['inna_kwota', 'informacja', 'odliczenie_czesciowe']]);
   });
 
-  it('zakup bez VAT, którego nie ma w pliku: nie ma czego odliczyć', () => {
+  it('zakup bez VAT, którego nie ma w pliku, to informacja', () => {
     expect(skrot(porownaj([zakup(1, { vatGr: 0 })], plik([])))).toEqual([['brak_w_pliku', 'informacja', 'zakup_bez_vat']]);
     expect(skrot(porownaj([faktura(1, { vatGr: 0 })], plik([])))).toEqual([['brak_w_pliku', 'blad', null]]);
   });
@@ -230,6 +230,14 @@ describe('porownajZJpk: wiersze bez numeru KSeF', () => {
     expect(w('OFF', { nettoGr: 100, vatGr: 23 })).toMatchObject({ poziom: 'blad', uwaga: 'bez_numeru_ksef', plik: { nettoGr: 100, vatGr: 23 } });
     // Ten sam numer dokumentu u innego kontrahenta to inna faktura.
     expect(w('OFF', { nipKontrahenta: '1111111111' })).toMatchObject({ poziom: 'blad', uwaga: null, wiersze: [] });
+  });
+
+  it('faktura z poprzedniego miesiąca wpisana bez numeru KSeF jest w pliku, więc jest oceniana jak każda', () => {
+    const f = faktura(1, { dataWystawienia: '2026-10-31' });
+    const w = (rodzaj: 'OFF' | 'BFK', o = {}) => porownaj([f], plik([wierszS(f, { oznaczenie: { rodzaj }, ...o })]));
+    expect(skrot(w('OFF'))).toEqual([['brak_w_pliku', 'informacja', 'bez_numeru_ksef']]);
+    expect(skrot(w('BFK'))).toEqual([['brak_w_pliku', 'blad', 'bez_numeru_ksef']]);
+    expect(w('OFF', { nettoGr: 100, vatGr: 23 })).toMatchObject({ roznice: [{ poziom: 'blad', uwaga: 'bez_numeru_ksef' }], liczby: { razem: 1, brakWPliku: 1 } });
   });
 
   it('faktura do paragonu (FP) z numerem KSeF jest porównywana jak każda', () => {
@@ -276,9 +284,9 @@ describe('zdaniePodsumowania: odmiana', () => {
   });
 
   it.each([
-    [2, '2 faktury są w rejestrze więcej niż raz; 2 faktury mają inną kwotę; 2 numerów z rejestru nie ma wśród faktur z KSeF; 2 faktury do sprawdzenia'],
-    [5, '5 faktur jest w rejestrze więcej niż raz; 5 faktur ma inną kwotę; 5 numerów z rejestru nie ma wśród faktur z KSeF; 5 faktur do sprawdzenia'],
-    [22, '22 faktury są w rejestrze więcej niż raz; 22 faktury mają inną kwotę; 22 numerów z rejestru nie ma wśród faktur z KSeF; 22 faktury do sprawdzenia'],
+    [2, '2 faktury są w rejestrze więcej niż raz; 2 faktury mają inną kwotę; 2 numerów z rejestru nie ma wśród faktur z KSeF w tym samym rejestrze; 2 faktury do sprawdzenia'],
+    [5, '5 faktur jest w rejestrze więcej niż raz; 5 faktur ma inną kwotę; 5 numerów z rejestru nie ma wśród faktur z KSeF w tym samym rejestrze; 5 faktur do sprawdzenia'],
+    [22, '22 faktury są w rejestrze więcej niż raz; 22 faktury mają inną kwotę; 22 numerów z rejestru nie ma wśród faktur z KSeF w tym samym rejestrze; 22 faktury do sprawdzenia'],
   ])('pozostałe części zdania przy %i', (n, zdanie) => {
     expect(zdaniePodsumowania({ razem: 87, zgodne: 1, brakWPliku: 0, dwaRazy: n, innaKwota: n, brakWKsef: n, doSprawdzenia: n, wszystkieWPliku: false }))
       .toBe(`1 z 87 zgodne; ${zdanie}`);

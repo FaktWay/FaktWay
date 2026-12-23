@@ -89,7 +89,7 @@ export interface LiczbyPorownania {
   brakWPliku: number;
   dwaRazy: number;
   innaKwota: number;
-  /** Numery w pliku, których firma nie ma; poza `razem`. */
+  /** Numery w pliku, których firma nie ma w tym samym rejestrze; poza `razem`. */
   brakWKsef: number;
   /** Faktury z `razem`, które mają same informacje. */
   doSprawdzenia: number;
@@ -240,20 +240,20 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
           w.oznaczenie.rodzaj !== 'numer' && dokument(w.numerDokumentu) === dokument(f.numerDokumentu) && cyfry(w.nipKontrahenta) === cyfry(f.nipKontrahenta));
         const kwotyBezNumeru = bezNumeru ? kwotyWierszy([bezNumeru]) : null;
         let ocena = BLAD;
-        if (innyMiesiac) ocena = informacja('sprawdz_miesiac');
-        else if (bezNumeru && kwotyBezNumeru) {
+        if (bezNumeru && kwotyBezNumeru) {
           // OFF to faktura offline, której numeru nie było jeszcze przy składaniu pliku; BFK i DI mówią, że numeru nie ma wcale.
           const zgodna = ocenKwoty(f, kwotyBezNumeru)?.poziom !== 'blad';
           ocena = { poziom: bezNumeru.oznaczenie.rodzaj === 'OFF' && zgodna ? 'informacja' : 'blad', uwaga: 'bez_numeru_ksef' };
         }
-        // Zwykła faktura ze sprzedażą w innym miesiącu: nasz eksport daje ją do miesiąca sprzedaży (`lib/exports/okres-vat.ts`).
+        else if (innyMiesiac) ocena = informacja('sprawdz_miesiac');
+        // Zwykła faktura ze sprzedażą w innym miesiącu: jej okres wyznacza data sprzedaży (`lib/exports/okres-vat.ts`).
         else if (rejestr === 'sprzedaz' && f.dataSprzedazy !== null && f.dataSprzedazy.slice(0, 7) !== miesiacPliku) ocena = informacja('sprawdz_miesiac');
         // Rejestr zakupów służy odliczeniu podatku, tak samo wybiera zakupy nasz generator (`vatPurchases`).
         else if (rejestr === 'zakupy' && f.vatGr === 0) ocena = informacja('zakup_bez_vat');
         roznice.push({ rodzaj: 'brak_w_pliku', ...ocena, ...opis, plik: kwotyBezNumeru, wiersze: bezNumeru ? [bezNumeru.lp] : [] });
         // Pewnie jest w pliku za swój miesiąc. Faktura przed dostawą, ze sprzedażą w miesiącu pliku, zostaje do sprawdzenia:
         // jej okres zależy od zapłaty, której tu nie znamy (`przed_dostawa` w `lib/exports/okres-vat.ts`).
-        if (innyMiesiac && f.dataSprzedazy?.slice(0, 7) !== miesiacPliku) continue;
+        if (innyMiesiac && !bezNumeru && f.dataSprzedazy?.slice(0, 7) !== miesiacPliku) continue;
         liczby.razem += 1;
         liczby.wszystkieWPliku = false;
         if (ocena.poziom === 'blad') liczby.brakWPliku += 1;
@@ -321,7 +321,7 @@ export function zdaniePodsumowania(l: LiczbyPorownania): string {
   if (l.innaKwota > 0) {
     czesci.push(`${l.innaKwota === 1 ? 'jedna' : l.innaKwota} ${plural(l.innaKwota, ['faktura ma', 'faktury mają', 'faktur ma'])} inną kwotę`);
   }
-  if (l.brakWKsef > 0) czesci.push(`${l.brakWKsef === 1 ? 'jednego numeru' : `${l.brakWKsef} numerów`} z rejestru nie ma wśród faktur z KSeF`);
+  if (l.brakWKsef > 0) czesci.push(`${l.brakWKsef === 1 ? 'jednego numeru' : `${l.brakWKsef} numerów`} z rejestru nie ma wśród faktur z KSeF w tym samym rejestrze`);
   if (l.doSprawdzenia > 0) {
     czesci.push(`${l.doSprawdzenia === 1 ? 'jedna' : l.doSprawdzenia} ${plural(l.doSprawdzenia, ['faktura', 'faktury', 'faktur'])} do sprawdzenia`);
   }
