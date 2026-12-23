@@ -410,7 +410,6 @@ describe('uruchamianie przypadku (syntetyczny, policzony ręcznie na parametrach
     tytul: 'Ryczałt 12 %, pełny ZUS z chorobową, 15 000 zł miesięcznie',
     policzyla: 'test',
     zalozenia: { forma: 'ryczalt', start_dzialalnosci: null, chorobowe: true },
-    // Od lutego: styczeń 2026 należy do roku składkowego zdrowotnej 2025/2026, bez parametrów w K1.
     miesiace: ['2026-02', '2026-03'].map((miesiac, i) => ({
       miesiac,
       wejscie: {

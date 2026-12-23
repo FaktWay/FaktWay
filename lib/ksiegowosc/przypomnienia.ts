@@ -203,16 +203,16 @@ export interface Tresc {
 
 const adres = (miesiac: string) => `/reports/ten-miesiac?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
-/** Podpis kwot (NZ-TRESC-02), jak na stronie „Ten miesiąc”; treść bez kwot nie ma podpisu. */
-function podpisKwot(miesiac: string, pozycje: readonly PozycjaPrzypomnienia[]): string | null {
+/** Podpis kwot (NZ-TRESC-02), jak na stronie „Ten miesiąc”; treść bez kwot nie ma podpisu. Od formy zależy rok zdrowotnej (Z-021). */
+function podpisKwot(miesiac: string, pozycje: readonly PozycjaPrzypomnienia[], forma?: WersjaProfilu['forma']): string | null {
   if (!pozycje.some((p) => p.kwotaGr !== null)) return null;
-  return podpisKwotMiesiaca(miesiac, pozycje.some((p) => p.rodzaj === 'zdrowotna' && p.kwotaGr !== null));
+  return podpisKwotMiesiaca(miesiac, pozycje.some((p) => p.rodzaj === 'zdrowotna' && p.kwotaGr !== null), forma);
 }
 
 /** VAT 0 zł (F11-B5): nie ma czego zapłacić, więc idzie osobnym zdaniem o JPK_V7M. */
 const jestVatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && p.kwotaGr === 0;
 
-export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed; pozycje: readonly PozycjaPrzypomnienia[] }): Tresc {
+export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed; pozycje: readonly PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma'] }): Tresc {
   const data = formatIsoDatePl(w.termin.faktyczny);
   const kiedy = w.dni === 1 ? 'Jutro' : `Za ${w.dni} dni`;
   const poZaplacie = w.pozycje.filter((p) => p.poZaplacie);
@@ -226,7 +226,7 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
   if (w.pozycje.some(jestVatZero)) {
     zdania.push(`VAT do zapłaty za ${monthLabel(w.miesiac)}: ${zl(0)}; JPK_V7M za ten miesiąc ma ten sam termin.`);
   }
-  const podpis = podpisKwot(w.miesiac, w.pozycje);
+  const podpis = podpisKwot(w.miesiac, w.pozycje, w.forma);
   if (podpis) zdania.push(podpis);
   return {
     tytul: `Termin ${data}: rozliczenie za ${monthLabel(w.miesiac)}`,
@@ -235,10 +235,10 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
   };
 }
 
-export function trescWyliczenia(w: { miesiac: string; pozycje: readonly PozycjaPrzypomnienia[] }): Tresc {
+export function trescWyliczenia(w: { miesiac: string; pozycje: readonly PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma'] }): Tresc {
   return {
     tytul: `Rozliczenie za ${monthLabel(w.miesiac)} jest wyliczone`,
-    tresc: [`Do zapłaty: ${lista(w.pozycje)}.`, podpisKwot(w.miesiac, w.pozycje), 'Szczegóły i zatwierdzenie są w zakładce „Ten miesiąc”.']
+    tresc: [`Do zapłaty: ${lista(w.pozycje)}.`, podpisKwot(w.miesiac, w.pozycje, w.forma), 'Szczegóły i zatwierdzenie są w zakładce „Ten miesiąc”.']
       .filter((z): z is string => z !== null)
       .join(' '),
     adres: adres(w.miesiac),

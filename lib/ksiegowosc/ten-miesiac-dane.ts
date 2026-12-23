@@ -26,7 +26,8 @@ import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
-import { brakujace, parametryRoku, rokSkladkowyZdrowotnej, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
+import { brakujace, parametryRoku, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
+import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import {
   tenMiesiac,
   wersjaMiesiaca,
@@ -215,7 +216,6 @@ export interface OpcjeMiesiaca {
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
   const rok = Number(miesiac.slice(0, 4));
-  const rokSkladkowy = rokSkladkowyZdrowotnej(miesiac);
 
   // VAT (K7.1) za obszarem `vat`; wołający sprawdził już globalny stop i flagę firmy.
   const odczytVat: Promise<DaneVat | null> = statusObszaru('vat').wlaczony
@@ -242,11 +242,16 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   }
   // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
   const zPodpisem = (r: number, sekcja: NazwaSekcji) => !brakujace(r, [sekcja]).some((b) => b.powod !== 'brak_liczby');
+  const formaProfilu = wersjeOdczyt.ok ? wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma : undefined;
+  // Z-021: rok kwot zdrowotnej zależy od formy. Przy ryczałcie (i nieznanej formie) zapisana składka za styczeń mogła
+  // powstać także z kwot poprzedniego roku (wersja sprzed Z-021), więc ukrywa ją podpis przy którymkolwiek z tych lat.
+  const lataZapisanejZdrowotnej =
+    formaProfilu === 'skala' || formaProfilu === 'liniowy' ? [rokZdrowotnej(miesiac, formaProfilu)] : [rokZdrowotnej(miesiac, 'ryczalt'), rokZdrowotnej(miesiac, 'skala')];
   const tylkoBiuro: Record<RodzajRozliczenia, () => boolean> = {
     ryczalt: () => zPodpisem(rok, 'ryczalt'),
     pit: () => zPodpisem(rok, 'skala') || zPodpisem(rok, 'liniowy'),
     zus_spoleczne: () => zPodpisem(rok, 'zus'),
-    zdrowotna: () => zPodpisem(rokSkladkowy, 'zdrowotna'),
+    zdrowotna: () => lataZapisanejZdrowotnej.some((r) => zPodpisem(r, 'zdrowotna')),
     vat: () => false,
   };
   const tegoMiesiaca = odczyt.r
@@ -261,7 +266,8 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     console.error('[ten-miesiac] profil', wersjeOdczyt.e instanceof Error ? wersjeOdczyt.e.message : wersjeOdczyt.e);
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: tegoMiesiaca, zaplatyReczne, bladOdczytu: true };
   }
-  const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
+  const forma = formaProfilu ?? 'ryczalt';
+  const rokKwotZdrowotnej = rokZdrowotnej(miesiac, forma);
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], rozliczenia: tegoMiesiaca, zaplatyReczne };
 
@@ -272,7 +278,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const sekcje: [RodzajRozliczenia, number, NazwaSekcji][] = [
     forma === 'ryczalt' ? ['ryczalt', rok, 'ryczalt'] : ['pit', rok, forma],
     ['zus_spoleczne', rok, 'zus'],
-    ['zdrowotna', rokSkladkowy, 'zdrowotna'],
+    ['zdrowotna', rokKwotZdrowotnej, 'zdrowotna'],
   ];
   const d7 = new Map<RodzajRozliczenia, string>();
   const podpisane: [RodzajRozliczenia, NazwaSekcji][] = [];
@@ -339,7 +345,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   }
 
   const p = parametryRoku(rok);
-  const pz = parametryRoku(rokSkladkowy);
+  const pz = parametryRoku(rokKwotZdrowotnej);
   const podatek = forma === 'ryczalt' ? { ryczalt: wartosci(p?.ryczalt) } : { [forma]: wartosci(p?.[forma]) };
   const parametryWersja = skrot(stabilnyJson({ ...podatek, zus: wartosci(p?.zus), zdrowotna: wartosci(pz?.zdrowotna) })).slice(0, 16);
 

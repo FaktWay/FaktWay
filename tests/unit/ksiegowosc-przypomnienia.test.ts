@@ -183,6 +183,19 @@ describe('podpis kwot (NZ-TRESC-02)', () => {
     expect(trescWyliczenia({ miesiac: '2027-01', pozycje: [{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }] }).tresc).toContain('roku składkowego od lutego 2026 r. do stycznia 2027 r.');
   });
 
+  it('styczeń przy ryczałcie: podpis bez roku składkowego; skala i liniowy z nim (Z-021)', () => {
+    const pozycje = [{ rodzaj: 'zdrowotna' as const, kwotaGr: 49_835 }];
+    const tresci = (forma: 'ryczalt' | 'skala' | 'liniowy') => [
+      trescTerminu({ miesiac: '2027-01', termin: styczen.termin, dni: 5, pozycje, forma }).tresc,
+      trescWyliczenia({ miesiac: '2027-01', pozycje, forma }).tresc,
+    ];
+    for (const t of tresci('ryczalt')) {
+      expect(t).toContain('Według Twoich danych i stawek na 2027 r.');
+      expect(t).not.toContain('roku składkowego');
+    }
+    for (const t of [...tresci('skala'), ...tresci('liniowy')]) expect(t).toContain('roku składkowego od lutego 2026 r. do stycznia 2027 r.');
+  });
+
   it('przypomnienie bez kwot (parametry czekają na księgową) nie ma podpisu kwot', () => {
     const t = trescTerminu({ miesiac: '2026-10', termin: styczen.termin, dni: 1, pozycje: [{ rodzaj: 'ryczalt', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: null }] });
     expect(t.tresc).not.toMatch(/Według Twoich danych|zł/);

@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac, type DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
@@ -17,6 +18,8 @@ export type Odlozyc =
       ok: true;
       /** RRRR-MM */
       miesiac: string;
+      /** Forma opodatkowania miesiąca: od niej zależy podpis pod składką zdrowotną za styczeń (Z-021). */
+      forma?: WersjaProfilu['forma'];
       kwotaGr: number;
       /** Przychód miesiąca do dziś; `null`, gdy ewidencja ma w tym miesiącu braki. */
       przychodGr: number | null;
@@ -34,6 +37,7 @@ export function ileOdlozyc(miesiac: string, dane: DaneMiesiaca): Odlozyc {
   return {
     ok: true,
     miesiac,
+    forma: dane.wynik.profil.forma,
     kwotaGr: pozycje.reduce((s, p) => s + p.kwotaGr, 0),
     przychodGr: dane.wynik.przychodGr,
     pozycje,

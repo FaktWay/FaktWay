@@ -18,8 +18,7 @@ import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { rozliczeniaDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
-import { rokSkladkowyZdrowotnej } from '@/lib/ksiegowosc/parametry';
-import { daneDoPrzelewu, podpisKwot } from '@/lib/ksiegowosc/przelew';
+import { daneDoPrzelewu, podpisKwotMiesiaca } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import { aktualne, czytajTenMiesiac, doZatwierdzenia, miesiacZakonczony, zaplacono } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { oznaczZaplacone, zatwierdzenieSchema, zatwierdzMiesiac } from '@/lib/ksiegowosc/ten-miesiac-zapis';
@@ -90,7 +89,8 @@ export async function monthForMobile(caller: MobileCaller, request: Request): Pr
   const historia = [...dane.rozliczenia]
     .sort((a, b) => (a.zatwierdzoneO < b.zatwierdzoneO ? 1 : a.zatwierdzoneO > b.zatwierdzoneO ? -1 : b.wersja - a.wersja))
     .map((r) => ({ rodzaj: r.rodzaj, nazwa: NAZWY_ROZLICZEN[r.rodzaj], wersja: r.wersja, kwotaGr: r.kwotaGr, zatwierdzoneO: r.zatwierdzoneO, zaplaconeO: r.zaplaconeO }));
-  const podpis = podpisKwot(Number(miesiac.slice(0, 4)), rokSkladkowyZdrowotnej(miesiac));
+  // Z-021: rok kwot zdrowotnej zależy od formy; miesiąc z samymi brakami nie ma kwoty zdrowotnej, więc podpis o niej nie mówi.
+  const podpis = dane.ok ? podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma) : podpisKwotMiesiaca(miesiac, false);
 
   // Zapłaty spoza wyliczenia jak na stronie: także przy miesiącu z brakami; formularz dla właściciela i administratora.
   const zaplaty = { zaplatyReczne: dane.zaplatyReczne.map(zaplataRecznaTelefonu), zaplataReczna: mozeEdytowac ? formularzZaplatyRecznej(miesiac, dzis) : null };

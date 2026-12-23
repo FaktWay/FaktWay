@@ -136,7 +136,7 @@ const H = 'a'.repeat(64);
 const pozycja = (rodzaj: string, kwotaGr: number) => ({ ok: true, rodzaj, kwotaGr, termin: null, wejscia: {}, wejsciaHash: H });
 const POLICZONE = {
   ok: true,
-  wynik: {},
+  wynik: { profil: PROFIL },
   pozycje: [pozycja('ryczalt', 153_600), pozycja('zus_spoleczne', 192_676), pozycja('zdrowotna', 83_058)],
   parametryWersja: 'x',
   rozliczenia: [],
@@ -183,6 +183,30 @@ describe('F11-B1: składki społeczne po końcu ulgi na start', () => {
     mocks.dane = { ...POLICZONE, pozycje: [pozycja('ryczalt', 120_000), pozycja('zus_spoleczne', 0), pozycja('zdrowotna', 49_835)] };
     expect(await runKsiegowoscTerminy(ctx)).toMatchObject({ wyslane: 1 });
     expect(mocks.pushe[0].payload.body).not.toContain('składki społeczne');
+  });
+});
+
+describe('Z-021: podpis pod składką zdrowotną za styczeń, przez oba zadania', () => {
+  const wyslane = async (forma: string) => {
+    mocks.profil = [{ ...PROFIL, forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null }];
+    mocks.dane = { ...POLICZONE, wynik: { profil: { forma } }, pozycje: [pozycja('zdrowotna', 49_835)] };
+    mocks.dzis = '2027-02-02';
+    expect(await runKsiegowoscMiesiac(ctx)).toMatchObject({ miesiac: '2027-01', wyslane: 1 });
+    mocks.dzis = '2027-02-17';
+    expect(await runKsiegowoscTerminy(ctx)).toMatchObject({ wyslane: 1 });
+    expect([mocks.pushe.length, mocks.maile.length, mocks.dzwonek.length]).toEqual([2, 1, 1]);
+    return [...mocks.pushe.map((p) => p.payload), mocks.maile[0].payload, mocks.dzwonek[0].args].map((x) => JSON.stringify(x));
+  };
+
+  it('ryczałt: stawki nowego roku, bez roku składkowego', async () => {
+    for (const t of await wyslane('ryczalt')) {
+      expect(t).toContain('stawek na 2027 r.');
+      expect(t).not.toContain('roku składkowego');
+    }
+  });
+
+  it.each(['skala', 'liniowy'])('%s: rok składkowy od lutego 2026 r. do stycznia 2027 r.', async (forma) => {
+    for (const t of await wyslane(forma)) expect(t).toContain('roku składkowego od lutego 2026 r. do stycznia 2027 r.');
   });
 });
 

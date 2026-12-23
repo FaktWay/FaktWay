@@ -34,6 +34,7 @@ import { brakiKpirOkresu, brakZmianyPodzialu, sumyKpir, wierszeKpirOkresu, zmian
 import { zaliczkiPit, type FormaPit, type MiesiacPit, type ZaliczkaMiesiaca } from '@/lib/ksiegowosc/pit';
 import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { rokSkladkowyZdrowotnej, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
@@ -306,13 +307,14 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
     return { ok: true, ...ostatni, lancuch };
   })();
 
-  const rokSkladkowy = rokSkladkowyZdrowotnej(w.miesiac);
+  // Z-021: przy ryczałcie styczeń ma kwoty nowego roku, nie roku składkowego od lutego.
+  const rokKwotZdrowotnej = rokZdrowotnej(w.miesiac, 'ryczalt');
   const zdrowotna = ((): Czesciowy<{ zdrowotna: ZdrowotnaRyczaltu; przychodNarastajacoGr: number; spoleczneNarastajacoGr: number }> => {
-    const zdrowotnaRoku = w.parametry(rokSkladkowy);
+    const zdrowotnaRoku = w.parametry(rokKwotZdrowotnej);
     if (!zdrowotnaRoku) {
       return {
         ok: false,
-        brak: `Brak parametrów składki zdrowotnej na rok składkowy od lutego ${rokSkladkowy} r. do stycznia ${rokSkladkowy + 1} r., więc tej składki nie liczymy.`,
+        brak: `Brak parametrów składki zdrowotnej przy ryczałcie na ${rokKwotZdrowotnej} r., więc tej składki nie liczymy.`,
       };
     }
     if (brakEwidencji) return { ok: false, brak: brakEwidencji };

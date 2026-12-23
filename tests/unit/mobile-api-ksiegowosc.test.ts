@@ -146,6 +146,18 @@ describe('kontrakt', () => {
 });
 
 describe('GET /api/mobile/v1/ksiegowosc', () => {
+  it('podpis za styczeń: ryczałt bez roku składkowego, skala i liniowy z nim, miesiąc bez kwot sam rok stawek (Z-021)', async () => {
+    const podpis = async () => ((await (await miesiacRoute(req('ksiegowosc?miesiac=2026-01'))).json()) as TenMiesiacOdpowiedz).podpis;
+    expect(await podpis()).toBe('Według Twoich danych i stawek na 2026 r.');
+    for (const forma of ['skala', 'liniowy']) {
+      const d = dane();
+      fake.czytaj.mockResolvedValue({ ...d, wynik: { ...d.wynik, profil: { ...d.wynik.profil, forma } } });
+      expect(await podpis()).toContain('roku składkowego od lutego 2025 r. do stycznia 2026 r.');
+    }
+    fake.czytaj.mockResolvedValue({ ok: false, braki: ['Brak ustawień podatkowych.'], rozliczenia: [], zaplatyReczne: [] });
+    expect(await podpis()).toBe('Według Twoich danych i stawek na 2026 r.');
+  });
+
   it('domyślnie poprzedni miesiąc, jak strona; pozycje z danymi do przelewu, stanem i dopłatą', async () => {
     const response = await miesiacRoute(req('ksiegowosc'));
     expect(response.status).toBe(200);

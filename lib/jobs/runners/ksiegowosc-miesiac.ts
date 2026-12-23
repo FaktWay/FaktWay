@@ -59,7 +59,7 @@ export async function powiadomOWyliczeniu(
   if (pozycje.length === 0) return 'pominiete';
 
   if ((await zajmij(admin, tenantId, miesiac, 'wyliczone')) === 'duplikat') return 'duplikaty';
-  const tresc = trescWyliczenia({ miesiac, pozycje });
+  const tresc = trescWyliczenia({ miesiac, pozycje, forma: dane.wynik.profil.forma });
   try {
     const push = await sendPushToTenant(tenantId, 'ksiegowosc', {
       title: tresc.tytul,

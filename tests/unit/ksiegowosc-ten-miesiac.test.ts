@@ -203,10 +203,15 @@ describe('brak jednej pozycji nie zabiera pozostałych', () => {
     expect(brakPozycji(w, 'zus_spoleczne')).toContain('w trakcie miesiąca');
   });
 
-  it('styczeń 2026: bez parametrów roku składkowego 2025/2026 brak samej zdrowotnej, z nazwą roku', () => {
-    const w = tenMiesiac(wejscie({ miesiac: '2026-01' }));
-    expect(kwoty(w)).toEqual([['ryczalt', 180_000], ['zus_spoleczne', 192_676], ['zdrowotna', 'brak']]);
+  // Z-021: zmiana świadoma. Styczeń ryczałtu bierze kwoty nowego roku, więc brak roku składkowego dotyczy skali i liniowego.
+  it.each(['skala', 'liniowy'] as const)('styczeń 2026: bez parametrów roku składkowego 2025/2026 brak samej zdrowotnej, z nazwą roku (%s)', (forma) => {
+    const w = tenMiesiac(wejscie({ miesiac: '2026-01', wersje: [{ ...PROFIL, forma, stawkaDomyslna: null }] }));
     expect(brakPozycji(w, 'zdrowotna')).toContain('od lutego 2025 r. do stycznia 2026 r.');
+  });
+
+  it('styczeń 2026 przy ryczałcie: zdrowotna z kwot 2026 r. (Z-021)', () => {
+    const w = tenMiesiac(wejscie({ miesiac: '2026-01' }));
+    expect(kwoty(w)).toEqual([['ryczalt', 180_000], ['zus_spoleczne', 192_676], ['zdrowotna', 49_835]]);
   });
 });
 

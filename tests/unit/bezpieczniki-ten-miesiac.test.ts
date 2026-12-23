@@ -43,6 +43,14 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   return {
     ...prawdziwe,
     brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (mocks.d7 ? prawdziwe.brakujace(...a) : []),
+    // Z-021: styczeń 2027 przy ryczałcie ma kwoty 2027 r.; tu tak, jakby już je ogłoszono.
+    parametryRoku: (rok: number) => {
+      const p = prawdziwe.parametryRoku(rok);
+      if (!p || rok !== 2027) return p;
+      const kopia = structuredClone(p);
+      kopia.zdrowotna.liczby.ryczaltDo60Tys.wartosc = 51_111;
+      return kopia;
+    },
   };
 });
 // Z-018: kwoty widzi tylko pracownik biura; tu odczyt jest dla niego. Kto nim jest, sprawdza `biuro-widok-kwot.test.tsx`.
@@ -379,7 +387,8 @@ describe('straż przed fałszywym alarmem: scenariusze z testów „Ten miesiąc
         faktury: [faktura('2026-09-10', 1_000_000)],
         wersje: [{ ...PROFIL, validFrom: '2026-03-15', zusEtap: 'ulga_na_start', zusOd: '2026-03-15' }],
       }),
-    'styczeń 2026 bez parametrów roku składkowego zdrowotnej': () => wejscie({ miesiac: '2026-01' }),
+    'ryczałt, styczeń 2026: zdrowotna z kwot nowego roku': () => wejscie({ miesiac: '2026-01' }),
+    'skala, styczeń 2026 bez parametrów roku składkowego zdrowotnej': () => wejscie({ miesiac: '2026-01', wersje: [{ ...PROFIL, forma: 'skala', stawkaDomyslna: null }] }),
     'korekta większa niż przychód: lipiec z ryczałtem zero': () =>
       wejscie({ miesiac: '2026-07', ewidencja: ewidencjaZ(2026, [wiersz('2026-06-10', 1_000_000), wiersz('2026-07-10', -50_000), wiersz('2026-08-10', 1_000_000)]) }),
     'korekta większa niż przychód: sierpień, termin z niedzieli 20.09 na poniedziałek': () =>

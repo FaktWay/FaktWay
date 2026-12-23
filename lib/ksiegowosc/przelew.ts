@@ -1,6 +1,9 @@
 import { formatujRachunek } from '@/lib/ksiegowosc/mikrorachunek';
 import { rokSkladkowyZdrowotnej } from '@/lib/ksiegowosc/parametry';
+import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
+
+type FormaPodatku = 'ryczalt' | 'skala' | 'liniowy';
 
 /**
  * Dane do przelewu i podpis kwot „Ten miesiąc”, wspólne dla strony
@@ -9,7 +12,7 @@ import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
  * i okresem, rachunek składkowy ZUS z ustawień podatkowych.
  */
 
-const SYMBOL: Readonly<Record<'ryczalt' | 'skala' | 'liniowy', string>> = { ryczalt: 'PPE', skala: 'PIT', liniowy: 'PPL' };
+const SYMBOL: Readonly<Record<FormaPodatku, string>> = { ryczalt: 'PPE', skala: 'PIT', liniowy: 'PPL' };
 
 export function daneDoPrzelewu(
   rodzaj: RodzajRozliczenia,
@@ -17,7 +20,7 @@ export function daneDoPrzelewu(
   nip: string | null,
   mikro: string | null,
   nrs: string | null,
-  forma: 'ryczalt' | 'skala' | 'liniowy',
+  forma: FormaPodatku,
 ): string {
   if (rodzaj === 'ryczalt' || rodzaj === 'pit' || rodzaj === 'vat') {
     if (nip === null) return 'Nie udało się odczytać NIP firmy, więc mikrorachunku teraz nie pokazujemy; strona spróbuje ponownie przy następnym otwarciu.';
@@ -29,19 +32,24 @@ export function daneDoPrzelewu(
   return `Rachunek składkowy ZUS ${formatujRachunek(nrs)}.`;
 }
 
-/** Podpis pod kwotami: dane klienta i stawki roku (zdrowotna według roku składkowego). */
-export function podpisKwot(rok: number, rokSkladkowy: number): string {
+/**
+ * Podpis pod kwotami: dane klienta i stawki roku. Rok składkowy zdrowotnej (od
+ * lutego do stycznia) mają skala i liniowy; przy ryczałcie podpis o nim nie
+ * mówi (Z-021). Bez formy podpis jest taki jak przy skali.
+ */
+export function podpisKwot(rok: number, rokSkladkowy: number, forma?: FormaPodatku): string {
   const zdrowotna =
-    rokSkladkowy !== rok ? `; składka zdrowotna według stawek roku składkowego od lutego ${rokSkladkowy} r. do stycznia ${rokSkladkowy + 1} r.` : '';
+    forma !== 'ryczalt' && rokSkladkowy !== rok ? `; składka zdrowotna według stawek roku składkowego od lutego ${rokSkladkowy} r. do stycznia ${rokSkladkowy + 1} r.` : '';
   return `Według Twoich danych i stawek na ${rok} r.${zdrowotna}`;
 }
 
 /**
- * Ten sam podpis (NZ-TRESC-02) dla kwot spoza strony: przypomnienia (push,
+ * Ten sam podpis (NZ-TRESC-02) od miesiąca: strona, telefon, przypomnienia (push,
  * dzwonek, mail) i karta „Odłóż na podatek”. Rok składkowy zdrowotnej tylko
  * wtedy, gdy wśród kwot jest składka zdrowotna (strona pokazuje ją zawsze).
  */
-export function podpisKwotMiesiaca(miesiac: string, zdrowotna: boolean): string {
+export function podpisKwotMiesiaca(miesiac: string, zdrowotna: boolean, forma?: FormaPodatku): string {
   const rok = Number(miesiac.slice(0, 4));
-  return podpisKwot(rok, zdrowotna ? rokSkladkowyZdrowotnej(miesiac) : rok);
+  const rokKwot = forma ? rokZdrowotnej(miesiac, forma) : rokSkladkowyZdrowotnej(miesiac);
+  return podpisKwot(rok, zdrowotna ? rokKwot : rok, forma);
 }
