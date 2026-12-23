@@ -27,14 +27,21 @@ const wiersze = fc.record({
 });
 
 type Kwoty = Record<string, number>;
-const pola = (k: Kwoty) => Object.entries(k).map(([pole, gr]) => `<${pole}>${zapis(gr)}</${pole}>`).join('');
+/** Schemat dopuszcza podstawę i podatek tylko razem: drugie pole pary dostaje jawne 0. */
+const PARY = ['15', '17', '19', '23', '25', '27', '29', '31', '40', '42'].map((nr) => [`K_${nr}`, `K_${Number(nr) + 1}`] as const);
+const zParami = (k: Kwoty): Kwoty => {
+  const pelne = { ...k };
+  for (const [a, b] of PARY) if (a in k || b in k) Object.assign(pelne, { [a]: k[a] ?? 0, [b]: k[b] ?? 0 });
+  return pelne;
+};
+const pola = (k: Kwoty) => Object.entries(zParami(k)).map(([pole, gr]) => `<${pole}>${zapis(gr)}</${pole}>`).join('');
 const plik = (sprzedaz: Kwoty[], zakupy: Kwoty[]) =>
   '<JPK><Naglowek><KodFormularza kodSystemowy="JPK_V7M (3)">JPK_VAT</KodFormularza><CelZlozenia>1</CelZlozenia><Rok>2026</Rok><Miesiac>8</Miesiac></Naglowek>' +
   '<Podmiot1><OsobaNiefizyczna><NIP>1234567890</NIP></OsobaNiefizyczna></Podmiot1><Ewidencja>' +
   sprzedaz.map((k, i) => `<SprzedazWiersz><LpSprzedazy>${i + 1}</LpSprzedazy><NrKontrahenta>BRAK</NrKontrahenta><DowodSprzedazy>S/${i}</DowodSprzedazy><DataWystawienia>2026-08-01</DataWystawienia><BFK>1</BFK>${pola(k)}</SprzedazWiersz>`).join('') +
-  '<SprzedazCtrl/>' +
+  `<SprzedazCtrl><LiczbaWierszySprzedazy>${sprzedaz.length}</LiczbaWierszySprzedazy></SprzedazCtrl>` +
   zakupy.map((k, i) => `<ZakupWiersz><LpZakupu>${i + 1}</LpZakupu><NrDostawcy>BRAK</NrDostawcy><DowodZakupu>Z/${i}</DowodZakupu><DataZakupu>2026-08-01</DataZakupu><DI>1</DI>${pola(k)}</ZakupWiersz>`).join('') +
-  '<ZakupCtrl/></Ewidencja></JPK>';
+  `<ZakupCtrl><LiczbaWierszyZakupow>${zakupy.length}</LiczbaWierszyZakupow></ZakupCtrl></Ewidencja></JPK>`;
 
 const suma = (k: Kwoty, nazwy: readonly string[]) => nazwy.reduce((a, pole) => a + (k[pole] ?? 0), 0);
 const wzor = (k: Kwoty, w: Wzor) => suma(k, w.plus) - suma(k, w.minus);

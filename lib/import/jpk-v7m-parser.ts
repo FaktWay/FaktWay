@@ -14,8 +14,10 @@ import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
  * w całości, to odmowa z kodem i komunikatem, a nie wynik z pominiętym wierszem:
  * pominięty wiersz wyglądałby przy porównaniu jak brakująca faktura.
  *
- * To nie jest walidator: nie sprawdza sum kontrolnych, deklaracji, słowników ani
- * cyfry kontrolnej NIP. Numer KSeF wraca tak, jak stoi w pliku.
+ * Dlatego pole spoza schematu, brak drugiego pola z pary i liczba wierszy inna
+ * niż w sumach kontrolnych też są odmową. Pełnym walidatorem to nie jest: nie
+ * sprawdza kwot kontrolnych, deklaracji, kolejności pól, słowników ani cyfry
+ * kontrolnej NIP. Numer KSeF wraca tak, jak stoi w pliku.
  */
 
 /**
@@ -79,6 +81,38 @@ export const POLA_KWOT_JPK_V7M = {
   },
 } as const satisfies Record<string, Readonly<Record<string, RolaPola>>>;
 
+/** Pola, które schemat dopuszcza tylko razem (podstawa i podatek); samo jedno znaczy, że kwota zginęła. */
+export const PARY_KWOT_JPK_V7M = {
+  sprzedaz: [['K_15', 'K_16'], ['K_17', 'K_18'], ['K_19', 'K_20'], ['K_23', 'K_24'], ['K_25', 'K_26'], ['K_27', 'K_28'], ['K_29', 'K_30'], ['K_31', 'K_32']],
+  zakupy: [['K_40', 'K_41'], ['K_42', 'K_43']],
+} as const;
+
+/** Pozostałe pola wiersza ze schematu. Tych, których nie zwracamy (nazwa, GTU, procedury), nie sprawdzamy. */
+export const POLA_OPISU_JPK_V7M = {
+  sprzedaz: [
+    'LpSprzedazy', 'KodKrajuNadaniaTIN', 'NrKontrahenta', 'NazwaKontrahenta', 'DowodSprzedazy', 'DataWystawienia', 'DataSprzedazy',
+    'NrKSeF', 'OFF', 'BFK', 'DI', 'TypDokumentu',
+    'GTU_01', 'GTU_02', 'GTU_03', 'GTU_04', 'GTU_05', 'GTU_06', 'GTU_07', 'GTU_08', 'GTU_09', 'GTU_10', 'GTU_11', 'GTU_12', 'GTU_13',
+    'WSTO_EE', 'IED', 'TP', 'TT_WNT', 'TT_D', 'MR_T', 'MR_UZ', 'I_42', 'I_63', 'B_SPV', 'B_SPV_DOSTAWA', 'B_MPV_PROWIZJA',
+    'KorektaPodstawyOpodt', 'TerminPlatnosci', 'DataZaplaty',
+  ],
+  zakupy: [
+    'LpZakupu', 'KodKrajuNadaniaTIN', 'NrDostawcy', 'NazwaDostawcy', 'DowodZakupu', 'DataZakupu', 'DataWplywu',
+    'NrKSeF', 'OFF', 'BFK', 'DI', 'DokumentZakupu', 'IMP',
+  ],
+} as const;
+
+const POLA_WIERSZA = {
+  sprzedaz: new Set<string>([...POLA_OPISU_JPK_V7M.sprzedaz, ...Object.keys(POLA_KWOT_JPK_V7M.sprzedaz)]),
+  zakupy: new Set<string>([...POLA_OPISU_JPK_V7M.zakupy, ...Object.keys(POLA_KWOT_JPK_V7M.zakupy)]),
+};
+const POLA_EWIDENCJI = new Set(['SprzedazWiersz', 'SprzedazCtrl', 'ZakupWiersz', 'ZakupCtrl']);
+
+/** Wzór numeru KSeF z typu TNumerKSeF w schemacie. */
+export const WZOR_NUMERU_KSEF =
+  '([1-9]((\\d[1-9])|([1-9]\\d))\\d{7}|M\\d{9}|[A-Z]{3}\\d{7})-(20[2-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})(0[1-9]|1[0-2])(0[1-9]|[1-2][0-9]|3[0-1])-([0-9A-F]{6})-?([0-9A-F]{6})-([0-9A-F]{2})';
+const NUMER_KSEF = new RegExp(`^(?:${WZOR_NUMERU_KSEF})$`);
+
 export type RejestrJpkV7m = keyof typeof POLA_KWOT_JPK_V7M;
 
 /** Numer KSeF albo znacznik: OFF (offline bez numeru), BFK (faktura poza KSeF), DI (inny dowód). */
@@ -126,6 +160,7 @@ export type KodOdmowyJpkV7m =
   | 'nowsza_wersja'
   | 'zly_naglowek'
   | 'brak_ewidencji'
+  | 'niepelna_ewidencja'
   | 'zly_wiersz'
   | 'zla_kwota';
 
@@ -153,6 +188,7 @@ const parser = new XMLParser({
   entityDecoder: DEKODER_XML,
   trimValues: true,
   removeNSPrefix: true,
+  ignorePiTags: true,
   isArray: (nazwa) => nazwa === 'SprzedazWiersz' || nazwa === 'ZakupWiersz',
 });
 
@@ -193,7 +229,7 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
   const nip = polskiNip(tekst(osoba?.NIP));
   const rok = liczba(naglowek.Rok);
   const miesiac = liczba(naglowek.Miesiac);
-  const cel = { '1': 'zlozenie', '2': 'korekta' }[tekst(naglowek.CelZlozenia) ?? ''] as 'zlozenie' | 'korekta' | undefined;
+  const cel = ([undefined, 'zlozenie', 'korekta'] as const)[liczba(naglowek.CelZlozenia) ?? 0];
   const brakuje = [
     nip === null && 'NIP podatnika',
     (rok === null || rok < 2026 || rok > 2090) && 'rok',
@@ -208,6 +244,10 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
   if (!ewidencja) {
     return odmowa('brak_ewidencji', 'Plik nie zawiera ewidencji sprzedaży i zakupów, tylko nagłówek albo samą deklarację.');
   }
+  const obcy = obcePole(ewidencja, POLA_EWIDENCJI);
+  if (obcy) {
+    return odmowa('niepelna_ewidencja', `W ewidencji pliku jest element spoza struktury JPK_V7M (${obcy}), więc nie wiadomo, czy odczyt byłby pełny.`);
+  }
   const sprzedaz = wiersze(ewidencja.SprzedazWiersz, 'sprzedaz', (w, wspolne) => {
     const dataSprzedazy = dzien(w, 'DataSprzedazy');
     return dataSprzedazy === undefined ? 'DataSprzedazy' : { ...wspolne, dataSprzedazy };
@@ -218,6 +258,15 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
     return dataWplywu === undefined ? 'DataWplywu' : { ...wspolne, dataWplywu };
   });
   if (!Array.isArray(zakupy)) return zakupy;
+  const zlaLiczba =
+    liczba(wezel(ewidencja.SprzedazCtrl)?.LiczbaWierszySprzedazy) !== sprzedaz.length
+      ? 'sprzedaży'
+      : liczba(wezel(ewidencja.ZakupCtrl)?.LiczbaWierszyZakupow) !== zakupy.length
+        ? 'zakupów'
+        : null;
+  if (zlaLiczba) {
+    return odmowa('niepelna_ewidencja', `Liczba wierszy ${zlaLiczba} w pliku nie zgadza się z jego sumami kontrolnymi, więc plik może być niepełny.`);
+  }
 
   return { ok: true, plik: { naglowek: { kodSystemowy, nip, rok, miesiac, cel }, sprzedaz, zakupy } };
 }
@@ -249,6 +298,13 @@ function wiersze<T extends WierszJpkV7m>(
 
 function wierszWspolny(w: Wezel, rejestr: RejestrJpkV7m): WierszJpkV7m | { zlaKwota: string } | { zlePole: string } {
   const pola = POLA[rejestr];
+  // Literówka w nazwie pola albo pole z drugiego rejestru wypadłoby z sum po cichu.
+  const obce = obcePole(w, POLA_WIERSZA[rejestr]);
+  if (obce) return { zlePole: obce };
+  for (const para of PARY_KWOT_JPK_V7M[rejestr]) {
+    const brak = para.filter((pole) => !Object.hasOwn(w, pole));
+    if (brak.length === 1) return { zlePole: `brak ${brak[0]}` };
+  }
   const lp = liczba(w[pola.lp]);
   if (lp === null || lp < 1) return { zlePole: pola.lp };
   const numerDokumentu = tekst(w[pola.numer]);
@@ -264,12 +320,9 @@ function wierszWspolny(w: Wezel, rejestr: RejestrJpkV7m): WierszJpkV7m | { zlaKw
   if (!oznaczenie) return { zlePole: 'NrKSeF, OFF, BFK albo DI' };
 
   const role: Readonly<Record<string, RolaPola>> = POLA_KWOT_JPK_V7M[rejestr];
-  // Pole kwoty spoza tabeli (np. z drugiego rejestru) wypadłoby z sum po cichu.
-  const obce = Object.keys(w).find((pole) => /^K_|_Marza$/.test(pole) && !Object.hasOwn(role, pole));
-  if (obce) return { zlePole: obce };
   const sumy: Record<RolaPola, number> = { netto: 0, vat: 0, vat_minus: 0, czesc: 0, marza: 0 };
   for (const [pole, rola] of Object.entries(role)) {
-    const razem = suma([sumy[rola], kwota(w, pole)]);
+    const razem = suma([sumy[rola], kwotaPola(w, pole)]);
     if (razem === null) return { zlaKwota: pole };
     sumy[rola] = razem;
   }
@@ -296,9 +349,21 @@ function oznaczenieKsef(w: Wezel): OznaczenieKsef | null {
   const obecne = (['NrKSeF', 'OFF', 'BFK', 'DI'] as const).filter((pole) => Object.hasOwn(w, pole));
   const pole = obecne[0];
   if (obecne.length !== 1 || pole === undefined) return null;
-  const wartosc = tekst(w[pole]);
-  if (pole === 'NrKSeF') return wartosc ? { rodzaj: 'numer', numer: wartosc } : null;
-  return wartosc === '1' ? { rodzaj: pole } : null;
+  if (pole !== 'NrKSeF') return liczba(w[pole]) === 1 ? { rodzaj: pole } : null;
+  const numer = tekst(w.NrKSeF);
+  return numer && NUMER_KSEF.test(numer) ? { rodzaj: 'numer', numer } : null;
+}
+
+/** Kwota w groszach jak `kwota`, ale także z pola z atrybutem albo z odstępami; pola nie ma, to 0. */
+function kwotaPola(w: Wezel, pole: string): number | null {
+  if (!Object.hasOwn(w, pole)) return 0;
+  const t = tekst(w[pole]);
+  return t === null ? null : kwota({ [pole]: t }, pole);
+}
+
+/** Pierwszy element (nie atrybut) spoza listy, także luźny tekst; undefined, gdy wszystkie są znane. */
+function obcePole(w: Wezel, znane: ReadonlySet<string>): string | undefined {
+  return Object.keys(w).find((pole) => !pole.startsWith('@_') && !znane.has(pole));
 }
 
 function odmowa(kod: KodOdmowyJpkV7m, komunikat: string): OdmowaJpkV7m {
@@ -330,10 +395,10 @@ function tekst(v: unknown): string | null {
   return surowy.replace(/[ \t\r\n]+/g, ' ').trim() || null;
 }
 
-/** Liczba naturalna, także z zerem na początku („09”). */
+/** Liczba naturalna, także z plusem albo zerem na początku („+9”, „09”), jak w typach liczb XSD. */
 function liczba(v: unknown): number | null {
   const t = tekst(v);
-  if (!t || !/^\d+$/.test(t)) return null;
+  if (!t || !/^\+?\d+$/.test(t)) return null;
   const n = Number(t);
   return Number.isSafeInteger(n) ? n : null;
 }

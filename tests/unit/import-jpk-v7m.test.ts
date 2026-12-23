@@ -8,7 +8,15 @@ import type { ExportExpense } from '@/lib/exports/data-fetcher';
 import type { JpkInvoice } from '@/lib/exports/jpk-fa-generator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
-import { parseJpkV7mXml, POLA_KWOT_JPK_V7M, type KodOdmowyJpkV7m, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import {
+  PARY_KWOT_JPK_V7M,
+  parseJpkV7mXml,
+  POLA_KWOT_JPK_V7M,
+  POLA_OPISU_JPK_V7M,
+  WZOR_NUMERU_KSEF,
+  type KodOdmowyJpkV7m,
+  type PlikJpkV7m,
+} from '@/lib/import/jpk-v7m-parser';
 import { UPLOAD_FILE_LIMIT_BYTES } from '@/lib/upload-limit';
 
 /**
@@ -190,6 +198,25 @@ describe('parseJpkV7mXml: plik z innego programu', () => {
     expect(odczytaj(zagraniczny).sprzedaz[3]).toMatchObject({ nipKontrahenta: null, numerKontrahenta: '1234567890', krajKontrahenta: 'DE' });
   });
 
+  it('zapisy liczb dopuszczone przez XSD: plus, zero na początku, odstępy, atrybut', async () => {
+    const zamiany: [string, string][] = [
+      ['<OFF>1<', '<OFF>+01<'],
+      ['<LpSprzedazy>2<', '<LpSprzedazy>+2<'],
+      ['<Miesiac>11<', '<Miesiac> 11 <'],
+      ['<K_18>8.00<', '<K_18><![CDATA[ +8.0 ]]><'],
+      ['<K_17>100.00<', '<K_17 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:t="http://crd.gov.pl/wzor/2025/12/19/14090/" xsi:type="t:TKwotowy">100<'],
+    ];
+    const xml = zamiany.reduce((x, [z, na]) => zmien(x, z, na), BEZ_PREFIKSU);
+    expect((await validateJpkV7m(xml)).errors).toEqual([]);
+    expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
+  });
+
+  it('komentarz i instrukcja przetwarzania w wierszu i w kwocie nie zmieniają wyniku', async () => {
+    const xml = zmien(zmien(BEZ_PREFIKSU, '<LpSprzedazy>1<', '<?program x?><!-- k --><LpSprzedazy>1<'), '<K_20>230.02<', '<K_20>230<!-- k --><?program x?>.02<');
+    expect((await validateJpkV7m(xml)).errors).toEqual([]);
+    expect(parseJpkV7mXml(xml)).toEqual(parseJpkV7mXml(BEZ_PREFIKSU));
+  });
+
   it('numer dokumentu: odwołania do znaków, CDATA i łamanie wiersza jak w xsd:token', () => {
     const numer = (tresc: string) => odczytaj(zmien(BEZ_PREFIKSU, '>FV/001/11/2026<', `>${tresc}<`)).sprzedaz[0]!.numerDokumentu;
     expect(numer('FV&#47;1&#x141;')).toBe('FV/1Ł');
@@ -218,6 +245,21 @@ describe('POLA_KWOT_JPK_V7M: tabela pól zgodna ze schematem MF', () => {
       const marza = pole.endsWith('_Marza');
       expect([pole, tabela[pole]]).toEqual([pole, expect.stringMatching(marza ? /^marza$/ : podstawa ? /^(netto|czesc)$/ : /^(vat|vat_minus)$/)]);
     }
+  });
+
+  it.each([['sprzedaz', 'SprzedazWiersz'], ['zakupy', 'ZakupWiersz']] as const)('%s: znane są wszystkie pola wiersza, a pary to sekwencje dwóch kwot', (rejestr, element) => {
+    // Bez samego elementu wiersza, od jego pierwszego pola.
+    const blok = wiersz(element).slice(element.length + 7);
+    const nazwy = [...blok.matchAll(/<xsd:element name="(\w+)"/g)].map((m) => m[1]!);
+    expect([...POLA_OPISU_JPK_V7M[rejestr], ...Object.keys(POLA_KWOT_JPK_V7M[rejestr])].sort()).toEqual([...nazwy].sort());
+    const pary = [...blok.matchAll(/<xsd:sequence minOccurs="0">((?:(?!<\/?xsd:sequence)[\s\S])*)<\/xsd:sequence>/g)]
+      .map((m) => [...m[1]!.matchAll(/name="(K_\d+)" type="tns:TKwotowy">/g)].map((k) => k[1]!))
+      .filter((k) => k.length > 0);
+    expect(PARY_KWOT_JPK_V7M[rejestr]).toEqual(pary);
+  });
+
+  it('wzór numeru KSeF jest przepisany ze schematu', () => {
+    expect(xsd).toContain(`<xsd:pattern value="${WZOR_NUMERU_KSEF}"/>`);
   });
 
   it('podatek i podstawa sumują się tak jak PodatekNalezny, PodatekNaliczony i P_37', () => {
@@ -257,6 +299,10 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     ['bez NIP podatnika', () => zmien(BEZ_PREFIKSU, '<NIP>1234567890</NIP>', ''), 'zly_naglowek'],
     ['nieznany cel', () => zmien(BEZ_PREFIKSU, '>2</CelZlozenia>', '>0</CelZlozenia>'), 'zly_naglowek'],
     ['sama deklaracja', () => BEZ_PREFIKSU.replace(/<Ewidencja>[\s\S]*<\/Ewidencja>/, ''), 'brak_ewidencji'],
+    ['literówka w nazwie wiersza', () => BEZ_PREFIKSU.replace('<SprzedazWiersz>', '<SprzedazWierszz>').replace('</SprzedazWiersz>', '</SprzedazWierszz>'), 'niepelna_ewidencja'],
+    ['usunięty wiersz sprzedaży', () => zmien(BEZ_PREFIKSU, wiersz('000123', 'SprzedazWiersz'), ''), 'niepelna_ewidencja'],
+    ['usunięty wiersz zakupu', () => zmien(BEZ_PREFIKSU, wiersz('1e3', 'ZakupWiersz'), ''), 'niepelna_ewidencja'],
+    ['bez sum kontrolnych', () => BEZ_PREFIKSU.replace(/<ZakupCtrl>[\s\S]*<\/ZakupCtrl>/, ''), 'niepelna_ewidencja'],
     ['pusty wiersz', () => zmien(BEZ_PREFIKSU, wiersz('000123', 'SprzedazWiersz'), '<SprzedazWiersz/>'), 'zly_wiersz'],
   ];
 
@@ -271,6 +317,7 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     const wyniki = new Map(PRZYPADKI.map(([, xml]) => odmowa(xml())).map((w) => [w.kod, w.komunikat]));
     wyniki.set('zla_kwota', odmowa(zmien(BEZ_PREFIKSU, '1000.10', '1000,10')).komunikat);
     expect(new Set(wyniki.values()).size).toBe(wyniki.size);
+    expect(wyniki.size).toBe(11);
   });
 
   it.each([
@@ -297,6 +344,10 @@ describe('parseJpkV7mXml: odmowy bez wyjątku', () => {
     ['dwa oznaczenia', '<OFF>1</OFF>', '<OFF>1</OFF><DI>1</DI>'],
     ['znacznik inny niż 1', '<OFF>1</OFF>', '<OFF>0</OFF>'],
     ['pusty numer KSeF', '<OFF>1</OFF>', '<NrKSeF/>'],
+    ['BRAK zamiast numeru KSeF', '<OFF>1</OFF>', '<NrKSeF>BRAK</NrKSeF>'],
+    ['podstawa bez podatku', '<K_20>-23.02</K_20>', ''],
+    ['podatek bez podstawy', '<K_19>-100.10</K_19>', ''],
+    ['literówka w nazwie pola kwoty', '<K_20>-23.02</K_20>', '<K_20>-23.02</K_20><K18>1.00</K18>'],
     ['bez numeru dokumentu', '<DowodSprzedazy>KOR/002/11/2026</DowodSprzedazy>', ''],
     ['element w środku numeru', 'KOR/002/11/2026<', 'KOR/002<b>x</b><'],
     ['bez numeru kontrahenta', '<NrKontrahenta>5252241585</NrKontrahenta>', ''],
@@ -311,7 +362,8 @@ describe('parseJpkV7mXml: duży plik', () => {
   it('5 000 wierszy w mniej niż 3 s, każdy z odwołaniem do znaku w nazwie', () => {
     const wzor = /<SprzedazWiersz>[\s\S]*?<\/SprzedazWiersz>/.exec(BEZ_PREFIKSU)![0];
     const wiersze = Array.from({ length: 5_000 }, (_, i) => wzor.replace('<LpSprzedazy>1<', `<LpSprzedazy>${i + 1}<`)).join('\n');
-    const xml = BEZ_PREFIKSU.replace(/<SprzedazWiersz>[\s\S]*<\/SprzedazWiersz>/, () => wiersze);
+    const xml = BEZ_PREFIKSU.replace(/<SprzedazWiersz>[\s\S]*<\/SprzedazWiersz>/, () => wiersze)
+      .replace('<LiczbaWierszySprzedazy>6<', '<LiczbaWierszySprzedazy>5000<');
     const start = performance.now();
     const plik = odczytaj(xml);
     const czas = performance.now() - start;
