@@ -1,0 +1,166 @@
+/**
+ * Lista kontrolna miesiąca klienta (Z-029): osiem wierszy, każdy ze stanem
+ * i zdaniem z liczbami. Funkcja czysta na danych z `miesiac-klienta-dane.ts`.
+ *
+ * „brak” to brak danych albo błąd odczytu, nigdy zero ani „ok”.
+ */
+
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
+import { shiftMonth } from '@/lib/expenses/month';
+import { formatPlnPlain } from '@/lib/flo/money';
+import { formatTimestampDatePl } from '@/lib/format/iso-date';
+import { countLabel, plural, type PluralForms } from '@/lib/i18n/plural';
+
+export type IdWiersza = 'dokumenty' | 'pytania' | 'sprzedaz' | 'koszty' | 'bank' | 'zmiana' | 'wyliczenie' | 'zatwierdzenie';
+export type StanWiersza = 'ok' | 'uwaga' | 'brak';
+
+export interface WierszListy {
+  id: IdWiersza;
+  nazwa: string;
+  stan: StanWiersza;
+  zdanie: string;
+}
+
+type Ocena = [stan: StanWiersza, zdanie: string];
+
+const DOKUMENTY: PluralForms = ['dokument', 'dokumenty', 'dokumentów'];
+const FAKTURY: PluralForms = ['faktura', 'faktury', 'faktur'];
+const KOSZTY: PluralForms = ['koszt', 'koszty', 'kosztów'];
+const PYTANIA: PluralForms = ['pytanie', 'pytania', 'pytań'];
+const WPLYWY: PluralForms = ['wpływ', 'wpływy', 'wpływów'];
+
+const WIERSZE: readonly [IdWiersza, string, (d: DaneKlienta) => Ocena][] = [
+  ['dokumenty', 'Dokumenty', dokumenty],
+  ['pytania', 'Pytania do klienta', pytania],
+  ['sprzedaz', 'Sprzedaż', sprzedaz],
+  ['koszty', 'Koszty', koszty],
+  ['bank', 'Bank', bank],
+  ['zmiana', 'Co się zmieniło', zmiana],
+  ['wyliczenie', 'Wyliczenie', wyliczenie],
+  ['zatwierdzenie', 'Zatwierdzenie', zatwierdzenie],
+];
+
+export function listaKontrolna(dane: DaneKlienta): WierszListy[] {
+  return WIERSZE.map(([id, nazwa, ocena]) => {
+    const [stan, zdanie] = ocena(dane);
+    return { id, nazwa, stan, zdanie };
+  });
+}
+
+const zl = (gr: number) => formatPlnPlain(gr / 100);
+
+/** Suma bez ani jednej znanej kwoty to nie zero, więc wtedy jej nie ma. */
+function liczbaZSuma(liczba: number, formy: PluralForms, sumaGr: number, rodzaj: 'netto' | 'brutto', bezKwoty: number): string {
+  const ile = countLabel(liczba, formy);
+  if (bezKwoty === liczba) return `${ile} bez kwoty w złotych`;
+  return `${ile} na ${zl(sumaGr)} ${rodzaj}${bezKwoty > 0 ? `, w tym ${bezKwoty} bez kwoty w złotych, poza sumą` : ''}`;
+}
+
+/** Oznaczony komplet zamyka sprawę, a działalność z działającym połączeniem z KSeF go nie potrzebuje. */
+function dokumenty(d: DaneKlienta): Ocena {
+  if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
+  if (!d.koszty.ok) return ['brak', d.koszty.komunikat];
+  if (!d.sprzedaz.ok) return ['brak', d.sprzedaz.komunikat];
+  const liczba = d.koszty.dane.miesiac.length + d.sprzedaz.dane.miesiac.liczba;
+  const ile = countLabel(liczba, DOKUMENTY);
+  const komplet = d.zapis.dane?.dokumenty_komplet_o;
+  if (komplet) return ['ok', `${ile}, komplet oznaczony ${formatTimestampDatePl(komplet)}.`];
+  if (d.rodzaj === 'dzialalnosc') {
+    if (!d.ksef.ok) return ['brak', d.ksef.komunikat];
+    if (d.ksef.dane === 'polaczono') return liczba > 0 ? ['ok', `${ile}, firma jest połączona z KSeF.`] : ['uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'];
+  }
+  return liczba > 0 ? ['uwaga', `${ile}, komplet nieoznaczony.`] : ['brak', '0 dokumentów, komplet nieoznaczony.'];
+}
+
+function pytania(d: DaneKlienta): Ocena {
+  if (!d.pytania.ok) return ['brak', d.pytania.komunikat];
+  const lista = d.pytania.dane;
+  if (lista.length === 0) return ['ok', '0 otwartych pytań z tego miesiąca.'];
+  const najstarsze = lista.map((p) => p.utworzono).sort((a, b) => Date.parse(a) - Date.parse(b))[0]!;
+  return ['uwaga', `${countLabel(lista.length, PYTANIA)} bez odpowiedzi, ${lista.length === 1 ? 'czeka' : 'najstarsze czeka'} od ${formatTimestampDatePl(najstarsze)}.`];
+}
+
+function sprzedaz(d: DaneKlienta): Ocena {
+  if (!d.sprzedaz.ok) return ['brak', d.sprzedaz.komunikat];
+  const { liczba, nettoGr, bezKwoty } = d.sprzedaz.dane.miesiac;
+  if (liczba === 0) return ['uwaga', '0 faktur sprzedaży w tym miesiącu.'];
+  return [bezKwoty === 0 ? 'ok' : 'uwaga', `${liczbaZSuma(liczba, FAKTURY, nettoGr, 'netto', bezKwoty)}.`];
+}
+
+function sumaKosztow(lista: readonly KosztKlienta[]): { bruttoGr: number; bezKwoty: number } {
+  const wZlotych = lista.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
+  return { bruttoGr: wZlotych.reduce((razem, k) => razem + k, 0), bezKwoty: lista.length - wZlotych.length };
+}
+
+function koszty(d: DaneKlienta): Ocena {
+  if (!d.koszty.ok) return ['brak', d.koszty.komunikat];
+  const lista = d.koszty.dane.miesiac;
+  if (lista.length === 0) return ['uwaga', '0 kosztów w tym miesiącu.'];
+  const { bruttoGr, bezKwoty } = sumaKosztow(lista);
+  const czesci = [liczbaZSuma(lista.length, KOSZTY, bruttoGr, 'brutto', bezKwoty)];
+  const nieopisane = lista.filter((k) => !k.opisany).length;
+  if (!d.pytania.ok && nieopisane > 0) {
+    return ['uwaga', `${czesci.join(', ')}, ${nieopisane} bez opisu. Nie wiemy, o ile z nich pytamy klienta: nie udało się odczytać pytań.`];
+  }
+  const pytamy = new Set(d.pytania.ok ? d.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
+  const doOpisania = kosztyDoOpisania(lista, pytamy).length;
+  if (nieopisane === 0) czesci.push('wszystkie opisane');
+  if (doOpisania > 0) czesci.push(`${doOpisania} do opisania`);
+  const czekaja = nieopisane - doOpisania;
+  if (czekaja > 0) czesci.push(`${czekaja} ${plural(czekaja, ['czeka', 'czekają', 'czeka'])} na odpowiedź klienta`);
+  return [nieopisane > 0 || bezKwoty > 0 ? 'uwaga' : 'ok', `${czesci.join(', ')}.`];
+}
+
+function bank(d: DaneKlienta): Ocena {
+  if (!d.bank.ok) return ['brak', d.bank.komunikat];
+  const { czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet } = d.bank.dane;
+  if (czekaja > 0) {
+    return ['uwaga', `${czekajaKomplet ? '' : 'Co najmniej '}${countLabel(czekaja, WPLYWY)} z wyciągu ${plural(czekaja, ['czeka', 'czekają', 'czeka'])} na dopasowanie do faktury.`];
+  }
+  if (!czekajaKomplet) return ['uwaga', 'Na dopasowanie czeka za dużo wpływów, żeby sprawdzić tutaj ten miesiąc. Pełna lista jest na ekranie „Bank”.'];
+  if (rozliczone > 0) return ['ok', `0 wpływów do dopasowania, ${rozliczoneKomplet ? '' : 'co najmniej '}${countLabel(rozliczone, WPLYWY)} z wyciągu ${plural(rozliczone, ['sprawdzony', 'sprawdzone', 'sprawdzonych'])}.`];
+  return rozliczoneKomplet
+    ? ['brak', '0 wpływów z wyciągu w tym miesiącu.']
+    : ['uwaga', '0 wpływów do dopasowania. Nie wiemy, czy jest wyciąg za ten miesiąc: lista sprawdzonych wpływów sięga za krótko.'];
+}
+
+function zmiana(d: DaneKlienta): Ocena {
+  if (!d.sprzedaz.ok) return ['brak', d.sprzedaz.komunikat];
+  if (!d.koszty.ok) return ['brak', d.koszty.komunikat];
+  const { miesiac, poprzedni } = d.sprzedaz.dane;
+  const kosztyPoprzednie = d.koszty.dane.historia.filter((k) => k.dataWystawienia.slice(0, 7) === shiftMonth(d.miesiac, -1));
+  if (poprzedni.liczba + kosztyPoprzednie.length === 0) return ['brak', 'Nie ma z czym porównać: 0 dokumentów w poprzednim miesiącu.'];
+  const teraz = sumaKosztow(d.koszty.dane.miesiac);
+  const przedtem = sumaKosztow(kosztyPoprzednie);
+  const bezKwoty = [miesiac, poprzedni, teraz, przedtem].reduce((n, s) => n + s.bezKwoty, 0);
+  if (bezKwoty > 0) return ['brak', `Sum nie porównujemy: ${countLabel(bezKwoty, DOKUMENTY)} bez kwoty w złotych.`];
+  const zdanie = `Sprzedaż netto: ${porownanie(miesiac.nettoGr, poprzedni.nettoGr)}. Koszty brutto: ${porownanie(teraz.bruttoGr, przedtem.bruttoGr)}.`;
+  const duza = duzaZmiana(miesiac.nettoGr, poprzedni.nettoGr) || duzaZmiana(teraz.bruttoGr, przedtem.bruttoGr);
+  return [duza ? 'uwaga' : 'ok', zdanie];
+}
+
+function porownanie(teraz: number, przedtem: number): string {
+  const roznica = teraz - przedtem;
+  if (roznica === 0) return `${zl(teraz)}, tyle samo co miesiąc wcześniej`;
+  return `${zl(teraz)}, o ${zl(Math.abs(roznica))} ${roznica > 0 ? 'więcej' : 'mniej'} niż miesiąc wcześniej`;
+}
+
+const duzaZmiana = (teraz: number, przedtem: number) => Math.abs(teraz - przedtem) * 100 > Math.abs(przedtem) * PROGI.duzaZmianaProc;
+
+function wyliczenie(d: DaneKlienta): Ocena {
+  if (!d.wyliczenie.ok) return ['brak', d.wyliczenie.komunikat];
+  if (d.wyliczenie.dane === null) return ['brak', 'Składek właściciela nie liczymy dla spółki.'];
+  const skladki = kwotyKlienta(d.wyliczenie.dane).filter((p) => p.stan !== 'liczy_program');
+  const braki = skladki.flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
+  const policzone = skladki.length - braki.length;
+  if (braki.length === 0) return ['ok', `Policzone składki: ${policzone} z ${skladki.length}.`];
+  return [policzone > 0 ? 'uwaga' : 'brak', `Policzone składki: ${policzone} z ${skladki.length}. ${[...new Set(braki)].join(' ')}`];
+}
+
+function zatwierdzenie(d: DaneKlienta): Ocena {
+  if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
+  const kiedy = d.zapis.dane?.zatwierdzono_o;
+  return kiedy ? ['ok', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.`] : ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+}
