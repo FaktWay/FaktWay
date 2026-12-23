@@ -1700,7 +1700,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r. Zwolnień ze składki (art. 82 ust. 8-9b) program nie zna."
     },
     {
       "id": "RP-ZDR-PROG-01",
@@ -1739,7 +1739,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt: próg (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Wyboru przychodu z poprzedniego roku (art. 81 ust. 2h) program nie ma."
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Program nie ma jeszcze dwóch rzeczy: wyłączeń z art. 81 ust. 2zd (m.in. sprzedaż środków trwałych i okres zawieszenia), więc taki przychód wchodzi do progu, oraz wyboru przychodu z poprzedniego roku (ust. 2h)."
     },
     {
       "id": "RP-ZDR-STYCZEN-01",
@@ -1818,7 +1818,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)?",
+        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca.",
         "przypadki": [
           "G8",
           "G9"
@@ -1831,7 +1831,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, skala”, „Zdrowotna, liniowy”, „Zdrowotna od dochodu (K7)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna. Wyłączeń z art. 81 ust. 2zd i poprawek z ust. 2c pkt 5 program jeszcze nie ma."
     },
     {
       "id": "RP-ZDR-ROK-01",
@@ -1870,7 +1870,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1. Minimum za styczeń 2026 r. (rok składkowy 2025/2026) nie ma reguły ani parametrów, więc program daje brak."
     },
     {
       "id": "RP-ZDR-REFORMA-01",

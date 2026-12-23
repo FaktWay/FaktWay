@@ -62,7 +62,7 @@
 - **RP-ZALICZKA-PIT-01** (pewność średnia): Potwierdzić zaliczki skali i liniowego na przypadkach G8-G11 (strata miesiąca, składki do wysokości dochodu). Przypadki: G8, G9, G10, G11.
   - Reguła: Zaliczka na PIT (skala i liniowy): dochód od początku roku z KPiR minus zapłacone w roku składki społeczne (bez FP, najwyżej do dochodu); podstawa do pełnych złotych; zaliczka to podatek od początku roku minus zaliczki należne za wcześniejsze miesiące, nie mniej niż zero.
   - Podstawa: art. 44 ust. 1a, 3f i 6 (ustawa o podatku dochodowym od osób fizycznych); art. 26 ust. 1 pkt 2 (ustawa o podatku dochodowym od osób fizycznych).
-- **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Przypadki: G8, G9.
+- **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Przypadki: G8, G9.
   - Reguła: Składka zdrowotna przy skali 9 %, przy liniowym 4,9 % dochodu z poprzedniego miesiąca (przychód minus koszty z KPiR minus składki społeczne zapłacone w tamtym miesiącu); za styczeń dochód z grudnia; nie mniej niż minimum roku składkowego (9 % płacy minimalnej).
   - Podstawa: art. 79 ust. 1, art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2c i 2d (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
 - **RP-ZUS-PELNY-01** (pewność średnia): Kwoty 2027 zależą od ustawy budżetowej i komunikatu ZUS; porównać w e-Płatniku przed styczniem (protokół ręczny F14).

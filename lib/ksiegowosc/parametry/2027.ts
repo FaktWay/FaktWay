@@ -22,6 +22,7 @@ const RYCZALT_2027 =
  *
  * Reguła pewności: liczba potwierdzona w źródle NA 2027 r. ma `wysoka`;
  * stawka ustawowa bez komunikatu na 2027 r. ma `srednia` i powód w `uwagi`.
+ * Sekcja z podpisem ma `wysoka`: reguła potwierdza przepis także na 2027 r.
  * Czego jeszcze nie ogłoszono, ma `wartosc: null` (fail-closed) z terminem,
  * kiedy się pojawi. Kwoty zdrowotnej na ryczałcie znamy dopiero w styczniu
  * 2027 r. (komunikat GUS o IV kw. 2026).
@@ -102,7 +103,8 @@ export const PARAMETRY_2027: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
-          '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe”.',
+          '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe, jeżeli nie ' +
+          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”.',
       }),
       progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,
