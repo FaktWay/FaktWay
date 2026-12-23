@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Zmyślone dane do testów odczytu JPK_V7M(3): żadna firma, osoba ani faktura z tego pliku nie istnieje. -->
+<tns:JPK xmlns:tns="http://crd.gov.pl/wzor/2025/12/19/14090/">
+  <tns:Naglowek>
+    <tns:KodFormularza kodSystemowy="JPK_V7M (3)" wersjaSchemy="1-0E">JPK_VAT</tns:KodFormularza>
+    <tns:WariantFormularza>3</tns:WariantFormularza>
+    <tns:DataWytworzeniaJPK>2026-12-05T10:00:00Z</tns:DataWytworzeniaJPK>
+    <tns:NazwaSystemu>Program testowy</tns:NazwaSystemu>
+    <tns:CelZlozenia poz="P_7">2</tns:CelZlozenia>
+    <tns:KodUrzedu>1433</tns:KodUrzedu>
+    <tns:Rok>2026</tns:Rok>
+    <tns:Miesiac>11</tns:Miesiac>
+  </tns:Naglowek>
+  <tns:Podmiot1 rola="Podatnik">
+    <tns:OsobaNiefizyczna>
+      <tns:NIP>1234567890</tns:NIP>
+      <tns:PelnaNazwa>Firma Testowa</tns:PelnaNazwa>
+      <tns:Email>test@example.test</tns:Email>
+    </tns:OsobaNiefizyczna>
+  </tns:Podmiot1>
+  <tns:Ewidencja>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>1</tns:LpSprzedazy>
+      <tns:NrKontrahenta>5252241585</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Klient &amp; Sp&#243;łka Testowa</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>FV/001/11/2026</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-02</tns:DataWystawienia>
+      <tns:DataSprzedazy>2026-10-31</tns:DataSprzedazy>
+      <tns:NrKSeF>1234567890-20261101-0100001AF601-B1</tns:NrKSeF>
+      <tns:K_13>200.00</tns:K_13>
+      <tns:K_14>50.00</tns:K_14>
+      <tns:K_17>100.00</tns:K_17>
+      <tns:K_18>8.00</tns:K_18>
+      <tns:K_19>1000.10</tns:K_19>
+      <tns:K_20>230.02</tns:K_20>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>2</tns:LpSprzedazy>
+      <tns:NrKontrahenta>5252241585</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Klient Testowy</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>KOR/002/11/2026</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-03</tns:DataWystawienia>
+      <tns:OFF>1</tns:OFF>
+      <tns:K_19>-100.10</tns:K_19>
+      <tns:K_20>-23.02</tns:K_20>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>3</tns:LpSprzedazy>
+      <tns:NrKontrahenta>BRAK</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Osoba Testowa</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>000123</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-04</tns:DataWystawienia>
+      <tns:BFK>1</tns:BFK>
+      <tns:K_10>.50</tns:K_10>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>4</tns:LpSprzedazy>
+      <tns:KodKrajuNadaniaTIN>DE</tns:KodKrajuNadaniaTIN>
+      <tns:NrKontrahenta>123456789</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Test GmbH</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>FV/004/11/2026</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-05</tns:DataWystawienia>
+      <tns:DI>1</tns:DI>
+      <tns:K_11>300</tns:K_11>
+      <tns:K_12>300</tns:K_12>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>5</tns:LpSprzedazy>
+      <tns:NrKontrahenta>BRAK</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>BRAK</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>RO/11</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-30</tns:DataWystawienia>
+      <tns:DI>1</tns:DI>
+      <tns:TypDokumentu>RO</tns:TypDokumentu>
+      <tns:SprzedazVAT_Marza>615.00</tns:SprzedazVAT_Marza>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazWiersz>
+      <tns:LpSprzedazy>6</tns:LpSprzedazy>
+      <tns:KodKrajuNadaniaTIN>DE</tns:KodKrajuNadaniaTIN>
+      <tns:NrKontrahenta>987654321</tns:NrKontrahenta>
+      <tns:NazwaKontrahenta>Test GmbH</tns:NazwaKontrahenta>
+      <tns:DowodSprzedazy>WNT/1</tns:DowodSprzedazy>
+      <tns:DataWystawienia>2026-11-12</tns:DataWystawienia>
+      <tns:BFK>1</tns:BFK>
+      <tns:K_23>1000.00</tns:K_23>
+      <tns:K_24>230.00</tns:K_24>
+      <tns:K_35>30.00</tns:K_35>
+    </tns:SprzedazWiersz>
+    <tns:SprzedazCtrl>
+      <tns:LiczbaWierszySprzedazy>6</tns:LiczbaWierszySprzedazy>
+      <tns:PodatekNalezny>415.00</tns:PodatekNalezny>
+    </tns:SprzedazCtrl>
+    <tns:ZakupWiersz>
+      <tns:LpZakupu>1</tns:LpZakupu>
+      <tns:NrDostawcy>5252241585</tns:NrDostawcy>
+      <tns:NazwaDostawcy>Dostawca Testowy</tns:NazwaDostawcy>
+      <tns:DowodZakupu>FZ/1/2026</tns:DowodZakupu>
+      <tns:DataZakupu>2026-11-02</tns:DataZakupu>
+      <tns:DataWplywu>2026-11-06</tns:DataWplywu>
+      <tns:NrKSeF>1234567890-20261107-0100001AF607-B7</tns:NrKSeF>
+      <tns:K_40>5000.00</tns:K_40>
+      <tns:K_41>1150.00</tns:K_41>
+      <tns:K_42>10.01</tns:K_42>
+      <tns:K_43>2.30</tns:K_43>
+    </tns:ZakupWiersz>
+    <tns:ZakupWiersz>
+      <tns:LpZakupu>2</tns:LpZakupu>
+      <tns:NrDostawcy>5252241585</tns:NrDostawcy>
+      <tns:NazwaDostawcy>Dostawca Testowy</tns:NazwaDostawcy>
+      <tns:DowodZakupu>FZ/KOR/2</tns:DowodZakupu>
+      <tns:DataZakupu>2026-11-07</tns:DataZakupu>
+      <tns:OFF>1</tns:OFF>
+      <tns:K_42>-10.01</tns:K_42>
+      <tns:K_43>-2.30</tns:K_43>
+    </tns:ZakupWiersz>
+    <tns:ZakupWiersz>
+      <tns:LpZakupu>3</tns:LpZakupu>
+      <tns:NrDostawcy>BRAK</tns:NrDostawcy>
+      <tns:NazwaDostawcy>Dostawca bez numeru</tns:NazwaDostawcy>
+      <tns:DowodZakupu>1e3</tns:DowodZakupu>
+      <tns:DataZakupu>2026-11-08</tns:DataZakupu>
+      <tns:BFK>1</tns:BFK>
+      <tns:K_42>70.00</tns:K_42>
+      <tns:K_43>8.05</tns:K_43>
+    </tns:ZakupWiersz>
+    <tns:ZakupWiersz>
+      <tns:LpZakupu>4</tns:LpZakupu>
+      <tns:NrDostawcy>5252241585</tns:NrDostawcy>
+      <tns:NazwaDostawcy>Dostawca Testowy</tns:NazwaDostawcy>
+      <tns:DowodZakupu>PK/4</tns:DowodZakupu>
+      <tns:DataZakupu>2026-11-09</tns:DataZakupu>
+      <tns:DI>1</tns:DI>
+      <tns:K_44>1.00</tns:K_44>
+      <tns:K_45>-0.50</tns:K_45>
+      <tns:K_46>-3.00</tns:K_46>
+      <tns:K_47>4.25</tns:K_47>
+      <tns:ZakupVAT_Marza>99.99</tns:ZakupVAT_Marza>
+    </tns:ZakupWiersz>
+    <tns:ZakupCtrl>
+      <tns:LiczbaWierszyZakupow>4</tns:LiczbaWierszyZakupow>
+      <tns:PodatekNaliczony>1159.80</tns:PodatekNaliczony>
+    </tns:ZakupCtrl>
+  </tns:Ewidencja>
+</tns:JPK>

@@ -1,0 +1,59 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import { DEKLARACJA_Z_EWIDENCJI, WZORY_JPK_V7M, type Wzor } from '@/lib/bezpieczniki/jpk-v7m';
+import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
+
+import { PRZYPADKI, ZIARNO } from '../generatory/ustawienia';
+
+/**
+ * Odczyt JPK_V7M(3) (Z-022) na losowych kwotach w każdym polu K_ schematu.
+ * Wzory pochodzą z opisów pól MF (`WZORY_JPK_V7M`), nie z tabeli parsera:
+ *
+ * - podatek wiersza sprzedaży liczy się jak PodatekNalezny, zakupu jak
+ *   PodatekNaliczony;
+ * - netto wiersza sprzedaży liczy się jak P_37 (bez pól 12 i 14), zakupu
+ *   to K_40 + K_42;
+ * - kwoty wracają w groszach bez straty, także ujemne.
+ */
+const opcje = ZIARNO === undefined ? { numRuns: PRZYPADKI } : { numRuns: PRZYPADKI, seed: ZIARNO };
+
+const zapis = (gr: number) => `${gr < 0 ? '-' : ''}${Math.floor(Math.abs(gr) / 100)}.${String(Math.abs(gr) % 100).padStart(2, '0')}`;
+const kwoty = (numery: readonly string[]) =>
+  fc.dictionary(fc.constantFrom(...numery.map((nr) => `K_${nr}`)), fc.integer({ min: -9_999_999_999, max: 9_999_999_999 }));
+const wiersze = fc.record({
+  sprzedaz: fc.array(kwoty(DEKLARACJA_Z_EWIDENCJI.sprzedaz), { maxLength: 6 }),
+  zakupy: fc.array(kwoty(DEKLARACJA_Z_EWIDENCJI.zakupy), { maxLength: 6 }),
+});
+
+type Kwoty = Record<string, number>;
+const pola = (k: Kwoty) => Object.entries(k).map(([pole, gr]) => `<${pole}>${zapis(gr)}</${pole}>`).join('');
+const plik = (sprzedaz: Kwoty[], zakupy: Kwoty[]) =>
+  '<JPK><Naglowek><KodFormularza kodSystemowy="JPK_V7M (3)">JPK_VAT</KodFormularza><CelZlozenia>1</CelZlozenia><Rok>2026</Rok><Miesiac>8</Miesiac></Naglowek>' +
+  '<Podmiot1><OsobaNiefizyczna><NIP>1234567890</NIP></OsobaNiefizyczna></Podmiot1><Ewidencja>' +
+  sprzedaz.map((k, i) => `<SprzedazWiersz><LpSprzedazy>${i + 1}</LpSprzedazy><NrKontrahenta>BRAK</NrKontrahenta><DowodSprzedazy>S/${i}</DowodSprzedazy><DataWystawienia>2026-08-01</DataWystawienia><BFK>1</BFK>${pola(k)}</SprzedazWiersz>`).join('') +
+  '<SprzedazCtrl/>' +
+  zakupy.map((k, i) => `<ZakupWiersz><LpZakupu>${i + 1}</LpZakupu><NrDostawcy>BRAK</NrDostawcy><DowodZakupu>Z/${i}</DowodZakupu><DataZakupu>2026-08-01</DataZakupu><DI>1</DI>${pola(k)}</ZakupWiersz>`).join('') +
+  '<ZakupCtrl/></Ewidencja></JPK>';
+
+const suma = (k: Kwoty, nazwy: readonly string[]) => nazwy.reduce((a, pole) => a + (k[pole] ?? 0), 0);
+const wzor = (k: Kwoty, w: Wzor) => suma(k, w.plus) - suma(k, w.minus);
+const PODSTAWY = WZORY_JPK_V7M.P_37.plus.map((p) => p.replace('P_', 'K_'));
+
+describe('odczyt JPK_V7M(3): losowe kwoty', () => {
+  it('netto i podatek każdego wiersza zgadzają się ze wzorami MF', () => {
+    fc.assert(
+      fc.property(wiersze, ({ sprzedaz, zakupy }) => {
+        const wynik = parseJpkV7mXml(plik(sprzedaz, zakupy));
+        if (!wynik.ok) throw new Error(wynik.komunikat);
+        expect(wynik.plik.sprzedaz.map((w) => [w.nettoGr, w.vatGr])).toEqual(
+          sprzedaz.map((k) => [suma(k, PODSTAWY), wzor(k, WZORY_JPK_V7M.podatekNalezny)]),
+        );
+        expect(wynik.plik.zakupy.map((w) => [w.nettoGr, w.vatGr])).toEqual(
+          zakupy.map((k) => [suma(k, ['K_40', 'K_42']), wzor(k, WZORY_JPK_V7M.podatekNaliczony)]),
+        );
+      }),
+      opcje,
+    );
+  });
+});

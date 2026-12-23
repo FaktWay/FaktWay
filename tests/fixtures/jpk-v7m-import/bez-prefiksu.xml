@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Zmyślone dane do testów odczytu JPK_V7M(3): żadna firma, osoba ani faktura z tego pliku nie istnieje. -->
+<JPK xmlns="http://crd.gov.pl/wzor/2025/12/19/14090/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="JPK_V7M (3)" wersjaSchemy="1-0E">JPK_VAT</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaJPK>2026-12-05T10:00:00Z</DataWytworzeniaJPK>
+    <NazwaSystemu>Program testowy</NazwaSystemu>
+    <CelZlozenia poz="P_7">2</CelZlozenia>
+    <KodUrzedu>1433</KodUrzedu>
+    <Rok>2026</Rok>
+    <Miesiac>11</Miesiac>
+  </Naglowek>
+  <Podmiot1 rola="Podatnik">
+    <OsobaNiefizyczna>
+      <NIP>1234567890</NIP>
+      <PelnaNazwa>Firma Testowa</PelnaNazwa>
+      <Email>test@example.test</Email>
+    </OsobaNiefizyczna>
+  </Podmiot1>
+  <Ewidencja>
+    <SprzedazWiersz>
+      <LpSprzedazy>1</LpSprzedazy>
+      <NrKontrahenta>5252241585</NrKontrahenta>
+      <NazwaKontrahenta>Klient &amp; Sp&#243;łka Testowa</NazwaKontrahenta>
+      <DowodSprzedazy>FV/001/11/2026</DowodSprzedazy>
+      <DataWystawienia>2026-11-02</DataWystawienia>
+      <DataSprzedazy>2026-10-31</DataSprzedazy>
+      <NrKSeF>1234567890-20261101-0100001AF601-B1</NrKSeF>
+      <K_13>200.00</K_13>
+      <K_14>50.00</K_14>
+      <K_17>100.00</K_17>
+      <K_18>8.00</K_18>
+      <K_19>1000.10</K_19>
+      <K_20>230.02</K_20>
+    </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>2</LpSprzedazy>
+      <NrKontrahenta>5252241585</NrKontrahenta>
+      <NazwaKontrahenta>Klient Testowy</NazwaKontrahenta>
+      <DowodSprzedazy>KOR/002/11/2026</DowodSprzedazy>
+      <DataWystawienia>2026-11-03</DataWystawienia>
+      <OFF>1</OFF>
+      <K_19>-100.10</K_19>
+      <K_20>-23.02</K_20>
+    </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>3</LpSprzedazy>
+      <NrKontrahenta>BRAK</NrKontrahenta>
+      <NazwaKontrahenta>Osoba Testowa</NazwaKontrahenta>
+      <DowodSprzedazy>000123</DowodSprzedazy>
+      <DataWystawienia>2026-11-04</DataWystawienia>
+      <BFK>1</BFK>
+      <K_10>.50</K_10>
+    </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>4</LpSprzedazy>
+      <KodKrajuNadaniaTIN>DE</KodKrajuNadaniaTIN>
+      <NrKontrahenta>123456789</NrKontrahenta>
+      <NazwaKontrahenta>Test GmbH</NazwaKontrahenta>
+      <DowodSprzedazy>FV/004/11/2026</DowodSprzedazy>
+      <DataWystawienia>2026-11-05</DataWystawienia>
+      <DI>1</DI>
+      <K_11>300</K_11>
+      <K_12>300</K_12>
+    </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>5</LpSprzedazy>
+      <NrKontrahenta>BRAK</NrKontrahenta>
+      <NazwaKontrahenta>BRAK</NazwaKontrahenta>
+      <DowodSprzedazy>RO/11</DowodSprzedazy>
+      <DataWystawienia>2026-11-30</DataWystawienia>
+      <DI>1</DI>
+      <TypDokumentu>RO</TypDokumentu>
+      <SprzedazVAT_Marza>615.00</SprzedazVAT_Marza>
+    </SprzedazWiersz>
+    <SprzedazWiersz>
+      <LpSprzedazy>6</LpSprzedazy>
+      <KodKrajuNadaniaTIN>DE</KodKrajuNadaniaTIN>
+      <NrKontrahenta>987654321</NrKontrahenta>
+      <NazwaKontrahenta>Test GmbH</NazwaKontrahenta>
+      <DowodSprzedazy>WNT/1</DowodSprzedazy>
+      <DataWystawienia>2026-11-12</DataWystawienia>
+      <BFK>1</BFK>
+      <K_23>1000.00</K_23>
+      <K_24>230.00</K_24>
+      <K_35>30.00</K_35>
+    </SprzedazWiersz>
+    <SprzedazCtrl>
+      <LiczbaWierszySprzedazy>6</LiczbaWierszySprzedazy>
+      <PodatekNalezny>415.00</PodatekNalezny>
+    </SprzedazCtrl>
+    <ZakupWiersz>
+      <LpZakupu>1</LpZakupu>
+      <NrDostawcy>5252241585</NrDostawcy>
+      <NazwaDostawcy>Dostawca Testowy</NazwaDostawcy>
+      <DowodZakupu>FZ/1/2026</DowodZakupu>
+      <DataZakupu>2026-11-02</DataZakupu>
+      <DataWplywu>2026-11-06</DataWplywu>
+      <NrKSeF>1234567890-20261107-0100001AF607-B7</NrKSeF>
+      <K_40>5000.00</K_40>
+      <K_41>1150.00</K_41>
+      <K_42>10.01</K_42>
+      <K_43>2.30</K_43>
+    </ZakupWiersz>
+    <ZakupWiersz>
+      <LpZakupu>2</LpZakupu>
+      <NrDostawcy>5252241585</NrDostawcy>
+      <NazwaDostawcy>Dostawca Testowy</NazwaDostawcy>
+      <DowodZakupu>FZ/KOR/2</DowodZakupu>
+      <DataZakupu>2026-11-07</DataZakupu>
+      <OFF>1</OFF>
+      <K_42>-10.01</K_42>
+      <K_43>-2.30</K_43>
+    </ZakupWiersz>
+    <ZakupWiersz>
+      <LpZakupu>3</LpZakupu>
+      <NrDostawcy>BRAK</NrDostawcy>
+      <NazwaDostawcy>Dostawca bez numeru</NazwaDostawcy>
+      <DowodZakupu>1e3</DowodZakupu>
+      <DataZakupu>2026-11-08</DataZakupu>
+      <BFK>1</BFK>
+      <K_42>70.00</K_42>
+      <K_43>8.05</K_43>
+    </ZakupWiersz>
+    <ZakupWiersz>
+      <LpZakupu>4</LpZakupu>
+      <NrDostawcy>5252241585</NrDostawcy>
+      <NazwaDostawcy>Dostawca Testowy</NazwaDostawcy>
+      <DowodZakupu>PK/4</DowodZakupu>
+      <DataZakupu>2026-11-09</DataZakupu>
+      <DI>1</DI>
+      <K_44>1.00</K_44>
+      <K_45>-0.50</K_45>
+      <K_46>-3.00</K_46>
+      <K_47>4.25</K_47>
+      <ZakupVAT_Marza>99.99</ZakupVAT_Marza>
+    </ZakupWiersz>
+    <ZakupCtrl>
+      <LiczbaWierszyZakupow>4</LiczbaWierszyZakupow>
+      <PodatekNaliczony>1159.80</PodatekNaliczony>
+    </ZakupCtrl>
+  </Ewidencja>
+</JPK>
