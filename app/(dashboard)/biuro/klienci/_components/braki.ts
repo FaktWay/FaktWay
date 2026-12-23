@@ -8,8 +8,10 @@ export function czegoBrakuje(w: BiuroStanMiesiacaRow): string {
   const braki = [
     e.pytania === 'otwarte' && `odpowiedzi na ${countLabel(w.pytania_otwarte, ['pytanie', 'pytania', 'pytań'])}`,
     e.przeglad === 'otwarte' && `opisu ${countLabel(w.koszty_do_opisania, ['kosztu', 'kosztów', 'kosztów'])}`,
-    e.dokumenty === 'otwarte' && 'kompletu dokumentów',
-    !w.ksef_podlaczony && 'połączenia z KSeF',
+    // Działalność nie ma przycisku kompletu: jej dokumenty przychodzą z KSeF.
+    e.dokumenty === 'otwarte' && w.rodzaj === 'spolka' && 'kompletu dokumentów',
+    // Po oznaczeniu kompletu biuro ma dokumenty inną drogą, więc KSeF niczego nie wstrzymuje.
+    e.dokumenty === 'otwarte' && !w.ksef_podlaczony && 'połączenia z KSeF',
   ].filter((b) => b !== false);
   const zatwierdzony = e.zatwierdzenie === 'zrobione';
 

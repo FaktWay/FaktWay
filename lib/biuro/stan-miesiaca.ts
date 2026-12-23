@@ -32,19 +32,26 @@ export function miesiacBiura(raw: string | string[] | undefined, teraz: Date = n
 
 // ─── Reguła stanu ───────────────────────────────────────────────
 
-export type StanKlienta = 'zatwierdzony' | 'czeka' | 'do_decyzji' | 'brak_dokumentow' | 'gotowy';
+export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokumentow' | 'bez_ksef' | 'gotowy';
 
-/** Komplet dokumentów oznacza się tylko dla spółki; działalność nie ma tego kroku. */
+/**
+ * Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko
+ * bez KSeF: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
+ */
 function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
-  return w.rodzaj === 'spolka' && w.dokumenty_komplet_o === null;
+  return w.dokumenty_komplet_o === null && (w.rodzaj === 'spolka' || !w.ksef_podlaczony);
 }
 
-/** Jeden stan firmy. Kolejność warunków to reguła: wygrywa pierwszy spełniony. */
+/**
+ * Jeden stan firmy, ten sam na każdym ekranie. Kolejność warunków to reguła:
+ * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
+ * znów wymaga pracy, dlatego te dwa są pierwsze.
+ */
 export function stanKlienta(w: BiuroStanMiesiacaRow): StanKlienta {
-  if (w.zatwierdzono_o !== null) return 'zatwierdzony';
   if (w.pytania_otwarte > 0) return 'czeka';
   if (w.koszty_do_opisania > 0) return 'do_decyzji';
-  if (brakujeDokumentow(w)) return 'brak_dokumentow';
+  if (w.zatwierdzono_o !== null) return 'zatwierdzony';
+  if (brakujeDokumentow(w)) return w.rodzaj === 'spolka' ? 'brak_dokumentow' : 'bez_ksef';
   return 'gotowy';
 }
 

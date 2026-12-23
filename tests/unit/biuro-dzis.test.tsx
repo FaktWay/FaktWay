@@ -30,6 +30,8 @@ const klient = { rpc: mocks.rpc };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
 
+const { stanKlienta } = await import('@/lib/biuro/stan-miesiaca');
+const { STANY } = await import('@/app/(dashboard)/biuro/klienci/_components/filtry');
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
 
 let nr = 0;
@@ -47,6 +49,7 @@ const CZEKA = { pytania_otwarte: 1, najstarsze_pytanie_o: '2026-12-20T10:00:00Z'
 const DECYZJA = { koszty_do_opisania: 2 };
 const SPOLKA = { rodzaj: 'spolka' } as const;
 const KOMPLET = { rodzaj: 'spolka', dokumenty_komplet_o: '2026-12-05T10:00:00Z' } as const;
+const BEZ_KSEF = { ksef_podlaczony: false };
 const ZATWIERDZONY = { zatwierdzono_o: '2026-12-10T10:00:00Z' };
 
 let host: HTMLElement;
@@ -66,6 +69,8 @@ const linki = () =>
 const nazwy = () => [...host.querySelectorAll('a[href^="/biuro/klient/"]')].map((a) => a.textContent);
 const zdanieFirmy = (nazwa: string) =>
   [...host.querySelectorAll('li')].find((li) => li.querySelector('a')?.textContent === nazwa)?.textContent?.replace(nazwa, '');
+const podsumowanie = () => [...host.querySelectorAll('[data-podsumowanie] p')].map((p) => p.textContent);
+const przyciski = () => [...host.querySelectorAll('button')];
 const wywolaniaStanu = () => mocks.rpc.mock.calls.filter(([nazwa]) => nazwa === 'biuro_stan_miesiaca');
 
 function widocznosc(stan: 'visible' | 'hidden') {
@@ -98,7 +103,7 @@ afterEach(() => {
 describe('podsumowanie', () => {
   it('liczy 31, 9 i 5 działalności oraz 12 z 15 spółek', async () => {
     await otworz([
-      ...ile(20, {}), ...ile(11, ZATWIERDZONY), ...ile(9, CZEKA), ...ile(5, DECYZJA),
+      ...ile(31, {}), ...ile(9, CZEKA), ...ile(5, DECYZJA),
       ...ile(12, KOMPLET), ...ile(3, SPOLKA),
     ]);
     expect(tekst()).toContain('45 działalności: 31 gotowych, 9 czeka na odpowiedź, 5 do Twojej decyzji');
@@ -135,17 +140,61 @@ describe('podsumowanie', () => {
     expect(tekst()).toContain(zdanie);
   });
 
-  it('zero spółek z kompletem jest napisane, a rodzaj, którego biuro nie ma, znika', async () => {
-    await otworz(ile(2, SPOLKA));
-    expect(tekst()).toContain('2 spółki: 0 ma komplet dokumentów');
-    expect(tekst()).not.toContain('działalności');
-    await otworz([wiersz()]);
-    expect(tekst()).not.toContain('spół');
+  it.each([
+    [ile(1, SPOLKA), '1 spółka: nie ma jeszcze kompletu dokumentów'],
+    [ile(2, SPOLKA), '2 spółki: żadna nie ma jeszcze kompletu dokumentów'],
+    [[...ile(2, SPOLKA), wiersz({ ...SPOLKA, ...CZEKA })], '3 spółki: żadna nie ma jeszcze kompletu dokumentów; 1 czeka na odpowiedź'],
+    [[wiersz(KOMPLET), wiersz({ ...KOMPLET, ...DECYZJA }), ...ile(2, { ...SPOLKA, ...CZEKA })], '4 spółki: 2 mają komplet dokumentów; 2 czekają na odpowiedź, 1 do Twojej decyzji'],
+  ])('spółki: zero słowami oraz ile czeka na odpowiedź i decyzję (%#)', async (firmy, zdanie) => {
+    await otworz(firmy);
+    expect(podsumowanie()).toEqual([zdanie]);
   });
 
-  it('gotowa działalność bez KSeF jest w podsumowaniu wydzielona', async () => {
-    await otworz([wiersz(), wiersz({ ksef_podlaczony: false })]);
-    expect(tekst()).toContain('2 działalności: 2 gotowe (w tym 1 bez KSeF), 0 czeka na odpowiedź');
+  it('rodzaju, którego biuro nie ma, nie ma w zdaniach', async () => {
+    await otworz([wiersz()]);
+    expect(podsumowanie()).toEqual(['1 działalność: 1 gotowa, 0 czeka na odpowiedź, 0 do Twojej decyzji']);
+  });
+
+  it('działalność bez KSeF nie jest gotowa i ma osobną liczbę', async () => {
+    await otworz([wiersz(), wiersz(CZEKA), ...ile(2, DECYZJA), ...ile(41, BEZ_KSEF)]);
+    expect(podsumowanie()).toEqual([
+      '45 działalności: 1 gotowa, 1 czeka na odpowiedź, 2 do Twojej decyzji, 41 bez połączenia z KSeF',
+    ]);
+  });
+
+  it('każda kombinacja faktów: zdania, lista i filtry „Klientów” mówią to samo, a suma to liczba firm', async () => {
+    const tak = (n: number, bit: number) => (n >> bit) % 2 === 1;
+    const firmy = Array.from({ length: 64 }, (_, n) =>
+      wiersz({
+        rodzaj: tak(n, 0) ? 'spolka' : 'dzialalnosc', pytania_otwarte: tak(n, 1) ? 1 : 0, koszty_do_opisania: tak(n, 2) ? 1 : 0,
+        ksef_podlaczony: tak(n, 3), ...(tak(n, 4) ? ZATWIERDZONY : {}), dokumenty_komplet_o: tak(n, 5) ? '2026-12-05T10:00:00Z' : null,
+      }),
+    );
+    await otworz(firmy);
+    const liczba = (t: string | null | undefined, wzor: RegExp) => Number(wzor.exec(t ?? '')?.[1] ?? 0);
+    const filtr = (stan: string, rodzaj?: string) =>
+      firmy.filter((f) => stanKlienta(f) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
+    const [dzialalnosci, spolki] = podsumowanie();
+
+    const zeZdania = {
+      gotowy: liczba(dzialalnosci, /(\d+) gotow/), zatwierdzony: liczba(dzialalnosci, /(\d+) zatwierdzon/),
+      czeka: liczba(dzialalnosci, /(\d+) czeka/), do_decyzji: liczba(dzialalnosci, /(\d+) do Twojej/),
+      bez_ksef: liczba(dzialalnosci, /(\d+) bez połączenia/),
+    };
+    for (const [stan, n] of Object.entries(zeZdania)) expect([stan, n]).toEqual([stan, filtr(stan, 'dzialalnosc')]);
+    expect(Object.values(zeZdania).reduce((a, b) => a + b)).toBe(32);
+    expect(liczba(spolki, /(\d+) czeka/)).toBe(filtr('czeka', 'spolka'));
+    expect(liczba(spolki, /(\d+) do Twojej/)).toBe(filtr('do_decyzji', 'spolka'));
+
+    const zListy = Object.fromEntries(
+      ['do_decyzji', 'czeka', 'brak_dokumentow', 'bez_ksef'].map((g) => [g, liczba(host.querySelector(`#dzis-${g}`)?.textContent, /\((\d+)\)/)]),
+    );
+    for (const [stan, n] of Object.entries(zListy)) expect([stan, n]).toEqual([stan, filtr(stan)]);
+    const pozaLista = liczba(host.querySelector('a[href^="/biuro/klienci"]')?.textContent, /^(\d+)/);
+    expect(pozaLista).toBe(filtr('gotowy') + filtr('zatwierdzony'));
+    expect(Object.values(zListy).reduce((a, b) => a + b) + pozaLista).toBe(64);
+    // Każdy stan z reguły da się wybrać w filtrze, więc filtry też sumują się do wszystkich.
+    expect(new Set(firmy.map(stanKlienta))).toEqual(new Set(STANY.map((s) => s.value)));
   });
 });
 
@@ -186,7 +235,7 @@ describe('lista pracy', () => {
     [{ koszty_do_opisania: 1 }, 'Do opisania 1 koszt'],
     [{ koszty_do_opisania: 5 }, 'Do opisania 5 kosztów'],
     [SPOLKA, 'Dokumenty nie są oznaczone jako kompletne'],
-    [{ ksef_podlaczony: false }, 'Klient nie ma podłączonego KSeF'],
+    [BEZ_KSEF, 'Klient nie ma połączenia z KSeF'],
   ])('zdanie dla %o', async (zmiany, zdanie) => {
     await otworz([wiersz({ nazwa: 'Alfa', ...zmiany })]);
     expect(zdanieFirmy('Alfa')).toBe(zdanie);
@@ -202,6 +251,46 @@ describe('lista pracy', () => {
     const link = host.querySelector('a[href="/biuro/klienci?miesiac=2026-11"]');
     expect(link?.textContent).toBe('5 klientów z miesiącem gotowym albo zatwierdzonym');
     expect(linki()).toHaveLength(1);
+  });
+});
+
+describe('długa grupa', () => {
+  const rozwin = () => przyciski().find((b) => b.hasAttribute('aria-expanded'));
+
+  it('pokazuje 5 firm, a przycisk rozwija resztę w miejscu, przenosi do niej fokus i zwija', async () => {
+    await otworz([...ile(41, BEZ_KSEF), wiersz({ nazwa: 'Do decyzji', ...DECYZJA })]);
+    expect(nazwy()).toHaveLength(6);
+    expect(host.querySelector('#dzis-bez_ksef')?.textContent).toContain('(41)');
+    expect(rozwin()?.textContent).toContain('Pokaż wszystkie (41)');
+    expect(rozwin()?.getAttribute('aria-expanded')).toBe('false');
+    const lista = document.getElementById(rozwin()!.getAttribute('aria-controls')!)!;
+    expect(lista.children).toHaveLength(5);
+
+    await act(async () => rozwin()!.click());
+    expect(lista.children).toHaveLength(41);
+    expect(document.activeElement).toBe(lista.children[5]!.querySelector('a'));
+    expect(rozwin()?.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => rozwin()!.click());
+    expect(lista.children).toHaveLength(5);
+    expect(rozwin()?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('odświeżenie danych nie zwija grupy ani nie zabiera fokusu, a inny miesiąc ją zwija', async () => {
+    await otworz(ile(6, DECYZJA));
+    await act(async () => rozwin()!.click());
+    rozwin()!.focus();
+    await otworz(ile(7, DECYZJA));
+    expect(nazwy()).toHaveLength(7);
+    expect(document.activeElement).toBe(rozwin());
+    await otworz(ile(7, DECYZJA), '2026-10');
+    expect(nazwy()).toHaveLength(5);
+  });
+
+  it('przy 5 firmach przycisku nie ma', async () => {
+    await otworz(ile(5, DECYZJA));
+    expect(nazwy()).toHaveLength(5);
+    expect(przyciski()).toHaveLength(0);
   });
 });
 
@@ -222,7 +311,7 @@ describe('pusto i błąd', () => {
     expect(nazwy()).toEqual(['Beta', 'Alfa']);
     expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, najstarsze czeka 3 dni; miesiąc jest już zatwierdzony');
     expect(zdanieFirmy('Beta')).toBe('Do opisania 2 koszty; miesiąc jest już zatwierdzony');
-    expect(tekst()).toContain('3 działalności: 1 gotowa, 1 czeka na odpowiedź, 1 do Twojej decyzji');
+    expect(tekst()).toContain('3 działalności: 0 gotowych, 1 zatwierdzona, 1 czeka na odpowiedź, 1 do Twojej decyzji');
     expect(tekst()).toContain('1 klient z miesiącem gotowym albo zatwierdzonym');
     expect(tekst()).not.toContain('Nie ma nic do zrobienia');
   });
@@ -294,6 +383,12 @@ describe('najbliższe terminy', () => {
     await otworz([wiersz(KOMPLET)]);
     expect(terminy()).toEqual([]);
     expect(tekst()).not.toContain('Najbliższe terminy');
+  });
+
+  it('są przed listą pracy', async () => {
+    await otworz(ile(3, DECYZJA));
+    const kolejnosc = [...host.querySelectorAll('h2')].map((h) => h.id);
+    expect(kolejnosc).toEqual(['dzis-terminy', 'dzis-do_decyzji']);
   });
 
   it('dzień terminu jeszcze się liczy', async () => {

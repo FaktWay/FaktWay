@@ -34,8 +34,11 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
       {wynik.ok && wynik.wiersze.length > 0 ? (
         <>
           <DzisPodsumowanie wiersze={wynik.wiersze} />
-          <DzisLista wiersze={wynik.wiersze} miesiac={wybrany} dzis={dzis} />
-          {wynik.wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
+          {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
+          <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">
+            {wynik.wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
+            <DzisLista wiersze={wynik.wiersze} miesiac={wybrany} dzis={dzis} />
+          </div>
         </>
       ) : null}
     </div>
