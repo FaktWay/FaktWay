@@ -45,7 +45,8 @@ function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
 /**
  * Jeden stan firmy, ten sam na każdym ekranie. Kolejność warunków to reguła:
  * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
- * znów wymaga pracy, dlatego te dwa są pierwsze.
+ * znów wymaga pracy, dlatego te dwa są pierwsze. Stan służy tylko do pokazania na
+ * ekranach „Dziś” i „Klienci”; o tym, kto co może zapisać, decyduje baza (00244).
  */
 export function stanKlienta(w: BiuroStanMiesiacaRow): StanKlienta {
   if (w.pytania_otwarte > 0) return 'czeka';

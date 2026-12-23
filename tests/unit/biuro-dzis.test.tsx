@@ -110,6 +110,13 @@ describe('podsumowanie', () => {
     expect(tekst()).toContain('15 spółek: 12 ma komplet dokumentów');
   });
 
+  it('zatwierdzone działalności mają osobną liczbę', async () => {
+    await otworz([...ile(20, {}), ...ile(11, ZATWIERDZONY), ...ile(9, CZEKA), ...ile(5, DECYZJA)]);
+    expect(podsumowanie()).toEqual([
+      '45 działalności: 20 gotowych, 11 zatwierdzonych, 9 czeka na odpowiedź, 5 do Twojej decyzji',
+    ]);
+  });
+
   it.each([
     [1, '1 działalność: 1 gotowa, 0 czeka na odpowiedź, 0 do Twojej decyzji'],
     [2, '2 działalności: 2 gotowe, 0 czeka na odpowiedź, 0 do Twojej decyzji'],

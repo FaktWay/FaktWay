@@ -324,6 +324,18 @@ describe('„Dokumenty kompletne”', () => {
     await kliknij(przycisk(wierszeTabeli()[0]!));
     expect(dokumenty()).toEqual(OTWARTE);
     expect(braki(wierszeTabeli()[0]!)).toBe('Brakuje: połączenia z KSeF.');
+    // Kto może zapisać i że baza przyjmuje działalność, sprawdza tests/rls-biuro-miesiac.test.ts.
+    expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
+      'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
+    ]));
+  });
+
+  it('po odmowie firma dalej pasuje do filtra, więc zostaje na liście z tym samym stanem', async () => {
+    mocks.zapis.mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } });
+    await otworz([spolka()], '?miesiac=2026-11&stan=brak_dokumentow');
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(nazwy()).toEqual(['Firma 01']);
+    expect(dokumenty()).toEqual(OTWARTE);
   });
 
   it('kropka zmienia się dopiero po odpowiedzi serwera i da się to cofnąć', async () => {

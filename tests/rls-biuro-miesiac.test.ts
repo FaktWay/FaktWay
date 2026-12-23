@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -347,6 +348,23 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     const po = await wpisyDziennika('biuro.documents_marked');
     expect(po).toHaveLength(przed + 2);
     expect(po.slice(0, 2)).toEqual([wpis({ komplet: false }), wpis({ komplet: true })]);
+  });
+
+  it('działalność bez KSeF: komplet zapisuje i cofa tylko jej biuro, a stan idzie z „bez KSeF” na „gotowy” i z powrotem', async () => {
+    expect(await stanA1()).toMatchObject({ rodzaj: 'dzialalnosc', ksef_podlaczony: false });
+    expect(stanKlienta(await stanA1())).toBe('bez_ksef');
+    for (const obcy of ['wlasciciel-b', 'klient-a1', 'bez-biura'] as const) {
+      expect((await oznacz(await zaloguj(obcy, A1), A1)).error?.code, obcy).toBe('42501');
+    }
+    expect(await zapisane()).toEqual([]);
+
+    const biuro = await zaloguj('pracownik-a');
+    expect((await oznacz(biuro, A1)).error).toBeNull();
+    expect(stanKlienta(await stanA1())).toBe('gotowy');
+    expect((await oznacz(await zaloguj('wlasciciel-b', A1), A1, false)).error?.code).toBe('42501');
+    expect(stanKlienta(await stanA1())).toBe('gotowy');
+    expect((await oznacz(biuro, A1, false)).error).toBeNull();
+    expect(stanKlienta(await stanA1())).toBe('bez_ksef');
   });
 
   it('wyjątek sprawdzony dwa razy zostawia jeden wpis, także przy zapisie równoległym', async () => {
