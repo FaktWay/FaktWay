@@ -23,6 +23,7 @@ import {
   RiBriefcase4Line,
   RiBuilding2Line,
   RiCheckLine,
+  RiGroupLine,
   RiLogoutBoxLine,
   RiPieChartLine,
   RiSettings3Line,
@@ -151,6 +152,7 @@ export function ProfileMenu({
   company,
   memberships,
   clientsLink,
+  biuroLink,
   defaultOpen
 }: {
   email: string
@@ -160,6 +162,8 @@ export function ProfileMenu({
   memberships: DashboardOrgMembershipPreview[]
   /** „Moi klienci” (krok 6.2): tylko dla księgowej w co najmniej dwóch firmach (`pokazMoichKlientow`). */
   clientsLink?: boolean
+  /** „Panel biura” (Z-019): tylko dla pracownika biura przy włączonej fladze (`pokazPanelBiura`). */
+  biuroLink?: boolean
   defaultOpen?: boolean
 }) {
   const router = useRouter()
@@ -239,6 +243,12 @@ export function ProfileMenu({
             <DropdownMenuItem render={<Link href='/moi-klienci' />}>
               <RiBriefcase4Line aria-hidden />
               <span>Moi klienci</span>
+            </DropdownMenuItem>
+          ) : null}
+          {biuroLink ? (
+            <DropdownMenuItem render={<Link href='/biuro' />}>
+              <RiGroupLine aria-hidden />
+              <span>Panel biura</span>
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuGroup>
