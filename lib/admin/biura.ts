@@ -209,6 +209,8 @@ export async function zalozBiuro(klient: KlientAdmina, nazwa: unknown, email: un
   const wycofanie = await klient.from('biura').delete().eq('id', biuroId).eq('demo', false);
   if (wycofanie.error) {
     awaria('wycofanie biura', wycofanie.error);
+    // Biuro raczej nie powstało. Gdyby zginęła tylko odpowiedź, lista pokaże je z zerem pracowników.
+    if (biuro.error) return awaria('założenie biura', blad);
     return { ...odmowa('bezWlasciciela'), slad: { biuroId, dane: { bez_wlasciciela: true } } };
   }
   return awaria('założenie biura', blad);

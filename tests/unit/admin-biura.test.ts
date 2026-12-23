@@ -138,6 +138,12 @@ describe('założenie biura', () => {
     expectJedenWpis('admin.biuro.created', String(db.tables.biura![2]!.id), { bez_wlasciciela: true });
   });
 
+  it('gdy nie zapisało się samo biuro, a baza dalej nie odpowiada, nie ma mowy o biurze bez właściciela', async () => {
+    db.failures['biura:insert'] = { code: '08006', message: 'awaria' };
+    db.failures['biura:delete'] = { code: '08006', message: 'awaria' };
+    await expectOdmowa(() => zalozBiuroAction('Nowe Biuro', NOWA.email), /spróbuj ponownie/i);
+  });
+
   it.each([
     ['jeden znak', 'A'],
     ['same spacje', '     '],
