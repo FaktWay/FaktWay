@@ -19,7 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzTenMiesiac } from '@/lib/bezpieczniki/ten-miesiac';
-import { brakDlaKlienta, firmaMaBiuro, VAT_POLICZY_BIURO, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
+import { brakDlaKlienta, firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
@@ -263,12 +263,12 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
   if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
   // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
-  const vatBezKwoty: VatWejscie = { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false };
+  const vatBezKwoty: VatWejscie = { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
   const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : odbiorca === 'klient' ? await vatKlienta(pytanieOVat, tenantId, miesiac) : vatBezKwoty;
   // VAT nie zależy od parametrów modułu: z kwotą albo z polem na nieznaną nadwyżkę miesiąc liczy się dalej
   // (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
   // klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
-  const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === BLAD_ODCZYTU_VAT);
+  const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT);
   if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set(d7.values())], rozliczenia: tegoMiesiaca, zaplatyReczne };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);

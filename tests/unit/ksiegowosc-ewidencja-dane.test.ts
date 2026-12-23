@@ -18,6 +18,16 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   return { ...prawdziwe, brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)) };
 });
 
+// Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn() }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
+  czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
+}));
+vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: 'firma-1', role: 'owner', supabase: strona.supabase }) }));
+vi.mock('@/lib/audit/log', () => ({ logAudit: strona.audyt }));
+vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => '/reports/ewidencja', useSearchParams: () => new URLSearchParams() }));
+
 type Wywolanie = { tabela: string; metoda: string; args: unknown[] };
 
 interface Dane {
@@ -292,6 +302,39 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
       const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
       expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
+    } finally {
+      podpis.jest = false;
+    }
+  });
+
+  it('klient: plik JPK_EWP nie powstaje, a strona ewidencji podaje brak zamiast sum i stawki', async () => {
+    podpis.jest = true;
+    try {
+      const dane = {
+        faktury: [faktura({ id: 'f0', internal_number: 'FV/0/2026', issue_date: '2026-03-02', sale_date: '2026-03-02' }), faktura()],
+        // Własna stawka pierwszej faktury: zwykły wiersz obok najmu, więc plik mógłby powstać bez wiersza najmu.
+        pozycje: [{ id: 'p0', invoice_id: 'f0', net_amount: 1000, ryczalt_rate: 12 }],
+        wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }],
+      };
+      const { pobierzJpkEwp } = await import('@/lib/ksiegowosc/ewidencja-pliki');
+      const plik = await pobierzJpkEwp(
+        { client: atrapa(dane).client, tenantId: 'firma-1', userId: 'u1' } as never,
+        { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
+      );
+      expect(plik).toEqual({ success: false, error: expect.stringMatching(/JPK_EWP nie powstanie, dopóki ewidencja ma braki\. .*FV\/1\/2026: .*pokazujemy tylko biuru rachunkowemu/) });
+      expect(strona.audyt).not.toHaveBeenCalled();
+
+      strona.supabase = atrapa(dane).client;
+      const { default: EwidencjaPage } = await import('@/app/(dashboard)/reports/ewidencja/page');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+      expect(html).toContain('plik JPK_EWP nie powstaje');
+      // Tabela ma tylko zwykły wiersz (stawki z formularza wpisu są poza nią), a sum miesiąca nie ma.
+      const wiersze = /<tbody[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
+      expect(wiersze).toContain('FV/0/2026');
+      expect(wiersze).not.toMatch(/FV\/1\/2026|8,5/);
+      expect(html).not.toContain('Przychód ze stawką');
     } finally {
       podpis.jest = false;
     }

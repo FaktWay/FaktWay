@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   odczyty: [] as string[],
   bezPodpisu: new Set<string>(),
   modul: true,
+  tryb: 'prawdziwe',
   vat: null as unknown,
   pushe: [] as { title: string; body: string }[],
   maile: [] as { tytul: string; tresc: string }[],
@@ -111,7 +112,7 @@ vi.mock('@/lib/dashboard/inflows', async (orig) => ({ ...(await orig<typeof impo
 vi.mock('@/lib/dashboard/costs', async (orig) => ({ ...(await orig<typeof import('@/lib/dashboard/costs')>()), getCostsWithKsefPurchases: async () => [] }));
 vi.mock('@/lib/demo/tryb-danych', async (orig) => ({
   ...(await orig<typeof import('@/lib/demo/tryb-danych')>()),
-  kontekstDanych: async (c: { supabase: unknown; tenantId: string }) => ({ ...c, tryb: 'prawdziwe' }),
+  kontekstDanych: async (c: { supabase: unknown; tenantId: string }) => ({ ...c, tryb: m.tryb }),
 }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: FIRMA, role: 'owner', supabase: baza }) }));
 // Linie pierścienia rysuje wykres (puste w renderze statycznym), więc atrapa karty wypisuje je jako tekst.
@@ -163,7 +164,7 @@ const baza = {
 } as unknown as SupabaseClient;
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 
-const { firmaMaBiuro, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
+const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
 const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
@@ -223,6 +224,7 @@ beforeEach(() => {
   m.odczyty = [];
   m.bezPodpisu = new Set();
   m.modul = true;
+  m.tryb = 'prawdziwe';
   m.vat = ZWOLNIONA;
   m.pushe = [];
   m.maile = [];
@@ -245,8 +247,8 @@ const kwotyW = (tekst: string, teksty: string[]) => teksty.filter((k) => bezBial
 const strona = async () => renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ month: '10', year: '2026' }) } as never));
 const wywolujacy = { headers: {}, org: { tenantId: FIRMA, role: 'owner' }, db: baza, user: { id: 'wlasciciel' } } as never;
 const telefon = async () => (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${MIESIAC}`))).json();
-const kartaStrony = async () =>
-  renderToStaticMarkup(await PierscienSlot({ supabase: baza as never, tenantId: FIRMA, nowIso: '2026-10-31T10:00:00Z', tryb: 'prawdziwe', kosztyKsefOd: null }));
+const kartaStrony = async (tryb: 'prawdziwe' | 'przyklad' = 'prawdziwe') =>
+  renderToStaticMarkup(await PierscienSlot({ supabase: baza as never, tenantId: FIRMA, nowIso: '2026-10-31T10:00:00Z', tryb, kosztyKsefOd: null }));
 const kartaTelefonu = async () => (await (await cashFlowForMobile(wywolujacy, new Date('2026-10-31T10:00:00Z'))).json()).pierscien;
 const przypomnij = async (dzis: string, opcje = {}) => {
   m.dzis = dzis;
@@ -308,6 +310,7 @@ describe('odbiorca „biuro”', () => {
       m.vat = vatZKwota();
       const zVat = await dlaBiura(userId);
       expect(zVat.ok && zVat.pozycje.some((p) => p.ok)).toBe(false);
+      expect(zVat.ok && zVat.pozycje.find((p) => p.rodzaj === 'vat')).toMatchObject({ brak: VAT_BEZ_DOSTEPU });
       expect(m.opcjeEwidencji.every((o) => (o as { kwotyDlaBiura: boolean }).kwotyDlaBiura === false)).toBe(true);
     },
   );
@@ -438,6 +441,14 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(await kartaStrony()).toContain('Szacunek: liniowy, bez ZUS');
   });
 
+  it('tryb przykładowy: karta z danymi przykładowymi, bez pytania o biuro', async () => {
+    m.tryb = 'przyklad';
+    m.odczyty = [];
+    expect(await kartaStrony('przyklad')).toContain('Szacunek: liniowy, bez ZUS');
+    expect((await kartaTelefonu()).dane.podpis).toBe('Szacunek: liniowy, bez ZUS');
+    expect(m.odczyty).toEqual([]);
+  });
+
   it('pracownik biura widzi VAT jak dziś', async () => {
     const dane = await dlaBiura();
     if (!dane.ok) throw new Error(dane.braki.join(' '));
@@ -474,9 +485,12 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(kwotyW(html, teksty)).toEqual([]);
   });
 
-  it('błąd samego odczytu VAT przy podpisanych sekcjach dalej ponawia zadanie (firma bez biura)', async () => {
+  it.each([['z podpisem', []], ['bez podpisu', ['ryczalt', 'zus', 'zdrowotna']]])('błąd samego odczytu VAT, sekcje %s: oba zadania ponawiają próbę (firma bez biura)', async (_n, bezPodpisu) => {
     firmaBezBiura();
+    m.bezPodpisu = new Set(bezPodpisu);
     m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT };
     await expect(powiadomOWyliczeniu(baza, FIRMA, MIESIAC)).rejects.toThrow('Nie udało się odczytać');
+    await expect(przypomnij(PIEC_DNI_PRZED_VAT)).rejects.toThrow('Nie udało się odczytać danych VAT');
+    expect(m.pushe).toEqual([]);
   });
 });

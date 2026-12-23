@@ -129,7 +129,7 @@ export async function cashFlowForMobile(caller: MobileCaller, now: Date = new Da
       const zwolnienie = await readTenantVatExemption(supabase, tenantId);
       if (isSubjectiveVatExemption(zwolnienie)) return pierscien(limitProps(await getVatLimit(supabase, tenantId, now), tryb));
       // Z-018, jak na stronie: firma z biurem bez kwot modułu i bez szacunku; błąd odczytu biura to błąd karty.
-      if (await firmaMaBiuro(tenantId)) return pierscien(PODATKI_POLICZY_BIURO);
+      if (tryb !== 'przyklad' && (await firmaMaBiuro(tenantId))) return pierscien(PODATKI_POLICZY_BIURO);
       const pilotaz = tryb !== 'przyklad' && (await czyKsiegowoscWlaczona(supabase, tenantId, 'terminy').then((w) => w.wlaczony, () => false));
       if (pilotaz) return pierscien(odlozycProps(await czytajOdlozyc(supabase, tenantId, today)));
       return pierscien(podatekProps((await getCashFlowData(supabase, tenantId, now)).taxEstimate, tryb));

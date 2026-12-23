@@ -30,6 +30,9 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
+/** Pozycja VAT, gdy odbiorca `biuro` nie jest potwierdzonym pracownikiem biura tej firmy (także przy błędzie odczytu). */
+export const VAT_BEZ_DOSTEPU = 'Nie potwierdziliśmy dostępu pracownika biura do tej firmy, więc kwoty VAT nie pokazujemy.';
+
 /**
  * Biuro firmy; `null`, gdy panel biura jest wyłączony albo firma nie ma biura. Błąd odczytu rzuca.
  * Firma ma najwyżej jedno biuro, a osoba jeden wiersz w biurze (UNIQUE w 00243). Tabele nie mają

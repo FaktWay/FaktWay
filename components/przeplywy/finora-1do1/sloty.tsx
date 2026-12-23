@@ -226,7 +226,8 @@ async function PierscienKarta({ supabase, tenantId, nowIso, tryb, className }: S
   }
   return zaladujKarte('Odłóż na podatek', className, async () => {
     // Z-018: firma z biurem nie dostaje żadnej z dwóch kwot niżej; błąd odczytu biura to karta z błędem, nie szacunek.
-    if (await firmaMaBiuro(tenantId)) return <StatisticsSavingsGoalCard {...PODATKI_POLICZY_BIURO} className={className} />;
+    // Tryb przykładowy liczy z atrapy firmy, więc biura tam nie ma.
+    if (tryb !== 'przyklad' && (await firmaMaBiuro(tenantId))) return <StatisticsSavingsGoalCard {...PODATKI_POLICZY_BIURO} className={className} />;
     // Pilotaż księgowości (K5, D13): szacunek z modułu zamiast 19 % liniowego.
     // Pozostałe firmy i tryb przykładowy bez zmian; błąd odczytu wyłącznika to „nie”.
     const pilotaz =
