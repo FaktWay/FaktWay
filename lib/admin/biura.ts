@@ -315,7 +315,7 @@ export async function zmienPracownika(
   // Dwa okna naraz mogły odebrać rolę dwóm ostatnim właścicielom: kto po zapisie nie widzi żadnego, cofa swój.
   const zostalo = odbieraWlasciciela ? await ileWlascicieli(klient, biuroId) : 1;
   if (!zostalo) {
-    const cofniecie = await tabela().upsert(osoba, { onConflict: 'id' });
+    const cofniecie = await klient.from('biuro_pracownicy').upsert(osoba, { onConflict: 'id' });
     if (cofniecie.error) {
       awaria('cofnięcie zmiany', cofniecie.error);
       return { ...odmowa(zostalo === null ? 'niesprawdzone' : 'bezWlasciciela'), slad: { biuroId, dane } };
