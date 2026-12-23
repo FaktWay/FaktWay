@@ -24,6 +24,7 @@ import { requestNewLoginCheck } from '@/lib/auth/sessions/new-login-check';
 import { checkLoginRateLimit } from '@/lib/rate-limit/auth';
 import { isHoneypotTripped } from '@/lib/security/honeypot';
 import { checkBotBeforeGoTrue, isGoTrueCaptchaRejection } from '@/lib/security/bot-check';
+import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { createClient } from '@/lib/supabase/server';
 import { signOutCurrentSession } from '@/lib/auth/sign-out';
 
@@ -37,7 +38,7 @@ async function applyRememberMe(remember: boolean): Promise<void> {
 /**
  * Server Action: logowanie email+hasło.
  * Na błąd → redirect na /login z query `?error=...`.
- * Na sukces → redirect na /dashboard (pulpit aplikacji).
+ * Na sukces → redirect na /dashboard (pulpit aplikacji), a pracownik biura do /biuro.
  */
 export async function loginWithEmail(formData: FormData): Promise<void> {
   const email = String(formData.get('email') ?? '').trim().toLowerCase();
@@ -131,7 +132,7 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
     redirect('/login/two-factor');
   }
 
-  redirect('/dashboard');
+  redirect(await celPoLogowaniu(supabase, '/dashboard'));
 }
 
 /**

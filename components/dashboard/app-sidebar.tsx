@@ -5,11 +5,14 @@
 // z `lib/dashboard-nav-config.ts` (bez `Collapsible` — nasze menu jest płaskie).
 
 // React Imports
-import { memo, useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 
 // Next Imports
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+
+// Third-party Imports
+import { RiBriefcase4Line } from '@remixicon/react'
 
 // Component Imports
 import { FaktWayLogo, FaktWayMark } from '@/components/brand/faktway-logo'
@@ -27,6 +30,8 @@ import {
 } from '@/components/ui/sidebar'
 
 // Config Imports
+import { PANEL_BIURA, POZYCJE_BIURA, czyWPaneluBiura, type RamkaBiura } from '@/lib/biuro/nawigacja'
+import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca'
 import {
   dashboardNavSections,
   dashboardNewInvoiceAction,
@@ -61,6 +66,8 @@ function shouldHandlePrimaryInAppNav(e: ReactPointerEvent): boolean {
 
 interface NavItemProps {
   item: DashboardNavItem
+  /** Parametry doklejane do adresu pozycji (`?miesiac=` w panelu biura). */
+  search?: string
   active: boolean
   /** Bieżąca strona (nie to samo co podświetlenie oczekującego celu). */
   current: boolean
@@ -73,7 +80,7 @@ interface NavItemProps {
  * `pendingHref` w rodzicu przerysowuje wyłącznie dwie pozycje (poprzednią
  * aktywną i nową), a nie całe menu.
  */
-const NavItem = memo(function NavItem({ item, active, current, onPrimaryDown, onPrefetchHover }: NavItemProps) {
+const NavItem = memo(function NavItem({ item, search = '', active, current, onPrimaryDown, onPrefetchHover }: NavItemProps) {
   const Icon = item.icon
   const prefetchable = item.prefetch !== false
 
@@ -86,7 +93,7 @@ const NavItem = memo(function NavItem({ item, active, current, onPrimaryDown, on
         className={ACTIVE_ITEM_CLASS}
         // Z góry pobiera tylko `PrefetchDashboardRoutes` (cele dolnego paska),
         // pozycja menu: po najechaniu albo fokusie (plan skalowania 3000, sesja 10).
-        render={<Link href={item.href} prefetch={false} />}
+        render={<Link href={`${item.href}${search}`} prefetch={false} />}
         onPointerDown={e => {
           if (!shouldHandlePrimaryInAppNav(e)) return
           onPrimaryDown(item.href)
@@ -126,6 +133,41 @@ function NewInvoiceButton({ current, onPrefetchHover }: { current: boolean; onPr
   )
 }
 
+type RysujPozycje = (item: DashboardNavItem, search?: string) => ReactNode
+
+const PANEL_BIURA_POZYCJA: DashboardNavItem = {
+  href: PANEL_BIURA,
+  label: 'Panel biura',
+  icon: RiBriefcase4Line,
+  prefetch: false
+}
+
+/**
+ * Ekrany panelu biura z miesiącem przepisanym z adresu. Bez miesiąca w adresie
+ * (albo z powtórzonym) link go nie dokłada: strona sama bierze domyślny.
+ */
+function PozycjeBiura({ pozycja }: { pozycja: RysujPozycje }) {
+  const miesiace = useSearchParams().getAll(PARAMETR_MIESIACA)
+  const search = miesiace.length === 1 ? `?${new URLSearchParams({ [PARAMETR_MIESIACA]: miesiace[0]! })}` : ''
+
+  return POZYCJE_BIURA.map(item => pozycja(item, search))
+}
+
+/** Nad menu poza panelem: w czyjej firmie jest pracownik biura i droga z powrotem. */
+function AktywnaFirma({ firma, pozycja }: { firma: string; pozycja: RysujPozycje }) {
+  return (
+    <div className='flex flex-col gap-1 px-2 pt-1 pb-2'>
+      <div className='px-2 group-data-[collapsible=icon]:hidden'>
+        <p className='text-muted-foreground text-xs'>Firma</p>
+        <p className='truncate text-sm font-semibold' title={firma}>
+          {firma}
+        </p>
+      </div>
+      <SidebarMenu>{pozycja(PANEL_BIURA_POZYCJA)}</SidebarMenu>
+    </div>
+  )
+}
+
 /** Kliknięty cel i adres, z którego go kliknięto. */
 interface PendingNav {
   href: string
@@ -138,9 +180,14 @@ interface PendingNav {
  * nadpisują. Cel świeci tylko, dopóki adres się nie zmieni — każda zmiana
  * adresu (dotarcie do celu albo przekierowanie gdzie indziej) go unieważnia,
  * bez efektu zerującego stan.
+ *
+ * Pracownik biura (`biuro`) na `/biuro` ma menu biura bez pozycji firmy, a poza
+ * panelem nad menu nazwę firmy, w której właśnie jest.
  */
-export function AppSidebar() {
+export function AppSidebar({ biuro = null }: { biuro?: RamkaBiura | null }) {
   const pathname = usePathname()
+  const wPanelu = biuro !== null && czyWPaneluBiura(pathname)
+  const adresLogo = wPanelu ? PANEL_BIURA : '/dashboard'
   const router = useRouter()
   const [pending, setPending] = useState<PendingNav | null>(null)
   const [seenPath, setSeenPath] = useState(pathname)
@@ -184,66 +231,86 @@ export function AppSidebar() {
     [pathname, highlightedHref]
   )
 
+  const pozycja: RysujPozycje = (item, search) => (
+    <NavItem
+      key={item.href}
+      item={item}
+      search={search}
+      active={isHrefActive(item.href)}
+      current={isActiveNavPath(pathname, item.href)}
+      onPrimaryDown={beginNavTo}
+      onPrefetchHover={armPrefetch}
+    />
+  )
+
   return (
     <Sidebar variant={SIDEBAR_VARIANT} collapsible={SIDEBAR_COLLAPSIBLE}>
       <SidebarHeader className='h-(--ff-header-h) flex-row items-center px-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0'>
         {/* Rozwinięty: logo. Zwinięty do ikon: sam znak (logo nie mieści się w 3rem). */}
         <Link
-          href='/dashboard'
+          href={adresLogo}
           className='min-w-0 transition-opacity hover:opacity-80 group-data-[collapsible=icon]:hidden'
         >
           <FaktWayLogo className='h-7' />
         </Link>
         <Link
-          href='/dashboard'
+          href={adresLogo}
           className='hidden size-8 shrink-0 items-center justify-center transition-opacity group-data-[collapsible=icon]:flex hover:opacity-80'
         >
           <FaktWayMark className='size-7' />
         </Link>
       </SidebarHeader>
 
-      <NewInvoiceButton
-        current={isActiveNavPath(pathname, dashboardNewInvoiceAction.href)}
-        onPrefetchHover={armPrefetch}
-      />
-
-      <nav aria-label='Nawigacja główna' className='flex min-h-0 flex-1 flex-col'>
-      <SidebarContent className='group-data-[collapsible=icon]:overflow-y-auto'>
-        {dashboardNavSections.map(section => (
-          <SidebarGroup key={section.title}>
-            <SidebarGroupLabel className='tracking-wider uppercase'>
-              {section.title}
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu className='gap-0.5'>
-                {section.items.map(item => (
-                  <NavItem
-                    key={item.href}
-                    item={item}
-                    active={isHrefActive(item.href)}
-                    current={isActiveNavPath(pathname, item.href)}
-                    onPrimaryDown={beginNavTo}
-                    onPrefetchHover={armPrefetch}
-                  />
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
-      </SidebarContent>
-
-      <SidebarFooter>
-        <SidebarMenu>
-          <NavItem
-            item={dashboardSettingsNavItem}
-            active={isHrefActive(dashboardSettingsNavItem.href)}
-            current={isActiveNavPath(pathname, dashboardSettingsNavItem.href)}
-            onPrimaryDown={beginNavTo}
+      {wPanelu ? (
+        <nav aria-label='Panel biura' className='flex min-h-0 flex-1 flex-col'>
+          <SidebarContent className='group-data-[collapsible=icon]:overflow-y-auto'>
+            <SidebarGroup>
+              <p
+                className='truncate px-2 pb-2 text-sm font-semibold group-data-[collapsible=icon]:hidden'
+                title={biuro.nazwa ?? undefined}
+              >
+                {biuro.nazwa ?? 'Panel biura'}
+              </p>
+              <SidebarGroupContent>
+                <SidebarMenu className='gap-0.5'>
+                  <PozycjeBiura pozycja={pozycja} />
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          </SidebarContent>
+        </nav>
+      ) : (
+        <>
+          {biuro !== null ? <AktywnaFirma firma={biuro.firma} pozycja={pozycja} /> : null}
+          <NewInvoiceButton
+            current={isActiveNavPath(pathname, dashboardNewInvoiceAction.href)}
             onPrefetchHover={armPrefetch}
           />
-        </SidebarMenu>
-      </SidebarFooter>
-      </nav>
+
+          <nav aria-label='Nawigacja główna' className='flex min-h-0 flex-1 flex-col'>
+          <SidebarContent className='group-data-[collapsible=icon]:overflow-y-auto'>
+            {dashboardNavSections.map(section => (
+              <SidebarGroup key={section.title}>
+                <SidebarGroupLabel className='tracking-wider uppercase'>
+                  {section.title}
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu className='gap-0.5'>
+                    {section.items.map(item => pozycja(item))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
+          </SidebarContent>
+
+          <SidebarFooter>
+            <SidebarMenu>
+              {pozycja(dashboardSettingsNavItem)}
+            </SidebarMenu>
+          </SidebarFooter>
+          </nav>
+        </>
+      )}
     </Sidebar>
   )
 }

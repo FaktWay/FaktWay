@@ -13,6 +13,7 @@ import {
   type RemixiconComponentType,
 } from '@remixicon/react';
 
+import { POZYCJE_BIURA } from '@/lib/biuro/nawigacja';
 import { dashboardNavSections, dashboardSettingsNavItem } from '@/lib/dashboard-nav-config';
 
 export interface PaletteEntry {
@@ -99,8 +100,8 @@ const PALETTE_EXTRA_NAV: readonly { label: string; href: string; icon: Remixicon
 export const MIN_SEARCH_LENGTH = 2;
 export const MAX_SEARCH_LENGTH = 80;
 
-/** Pozycje menu + zakładki Faktur, Kosztów i Księgowości + obie analizy + ustawienia + dwie akcje. Czysta funkcja — bez dostępu do DOM. */
-export function buildPaletteNavEntries(): PaletteEntry[] {
+/** Pozycje menu + zakładki Faktur, Kosztów i Księgowości + obie analizy + ustawienia + dwie akcje; pracownikowi biura także ekrany panelu. Czysta funkcja — bez dostępu do DOM. */
+export function buildPaletteNavEntries(biuro = false): PaletteEntry[] {
   const nav: PaletteEntry[] = dashboardNavSections.flatMap((section) =>
     section.items.map((item) => ({
       group: PALETTE_NAV_GROUP,
@@ -122,6 +123,12 @@ export function buildPaletteNavEntries(): PaletteEntry[] {
     icon: dashboardSettingsNavItem.icon,
     keywords: [dashboardSettingsNavItem.label, 'konfiguracja'],
   });
+  if (biuro) {
+    nav.unshift(...POZYCJE_BIURA.map(({ label: nazwa, href, icon }) => {
+      const label = `Panel biura: ${nazwa}`;
+      return { group: PALETTE_NAV_GROUP, label, value: `${PALETTE_NAV_GROUP}:${label}`, href, icon, keywords: [label, 'biuro'] };
+    }));
+  }
   const actions: PaletteEntry[] = [
     {
       group: PALETTE_ACTIONS_GROUP,

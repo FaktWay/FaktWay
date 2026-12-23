@@ -4,17 +4,13 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 
 import MonthSelector from '@/components/expenses/finora/month-selector';
+import { POZYCJE_BIURA } from '@/lib/biuro/nawigacja';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { cn } from '@/lib/utils';
 
-const ZAKLADKI = [
-  { href: '/biuro', nazwa: 'Dziś' },
-  { href: '/biuro/klienci', nazwa: 'Klienci' },
-  { href: '/biuro/statystyki', nazwa: 'Statystyki' },
-] as const;
-
 /**
- * Zakładki i miesiąc panelu biura. Ramka nie zna parametrów adresu, więc czyta
+ * Zakładki i miesiąc panelu biura. Zakładki są poniżej `lg`, czyli tam, gdzie nie ma
+ * menu po lewej (`AppSidebar`), które ma te same pozycje. Ramka nie zna parametrów adresu, więc czyta
  * je przeglądarka. Zakładka zawsze niesie miesiąc wprost: przejście
  * między zakładkami na przełomie miesiąca go nie zmienia. Strona i tak pisze,
  * który miesiąc czyta, bo ramka nie odświeża się razem z nią.
@@ -26,8 +22,8 @@ export function PasekBiura({ biezacy, teraz }: { biezacy: string; teraz: string 
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <nav aria-label="Panel biura" className="bg-muted text-muted-foreground inline-flex h-9 w-fit items-center p-1 dark:bg-card">
-        {ZAKLADKI.map(({ href, nazwa }) => {
+      <nav aria-label="Panel biura" className="bg-muted text-muted-foreground inline-flex w-fit items-center p-1 lg:hidden dark:bg-card">
+        {POZYCJE_BIURA.map(({ href, label }) => {
           const otwarta = pathname === href;
           return (
             <Link
@@ -36,11 +32,11 @@ export function PasekBiura({ biezacy, teraz }: { biezacy: string; teraz: string 
               prefetch={false}
               aria-current={otwarta ? 'page' : undefined}
               className={cn(
-                'inline-flex h-full items-center justify-center px-3 text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4',
+                'inline-flex min-h-[44px] items-center justify-center px-3 text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4',
                 otwarta && 'bg-card text-foreground dark:bg-input',
               )}
             >
-              {nazwa}
+              {label}
             </Link>
           );
         })}

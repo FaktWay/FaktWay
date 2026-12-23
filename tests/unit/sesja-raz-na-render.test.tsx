@@ -54,6 +54,8 @@ const h = vi.hoisted(() => ({
   tabele: {} as Record<string, Wiersz[]>,
   /** Tabela, której odczyt kończy się błędem 500. */
   awaria: null as string | null,
+  /** Wynik `moje_biura()`: biura zalogowanego. */
+  biura: [] as string[],
 }));
 
 vi.mock('react', async (original) => {
@@ -121,7 +123,9 @@ vi.mock('next/server', async (original) => ({
 // Szkielet: komponenty klienckie bez związku z sesją. `AppHeader` renderuje
 // swój `profile`, bo w nim siedzi serwerowe menu profilu z listą firm.
 vi.mock('@/components/dashboard/app-header', () => ({
-  AppHeader: ({ profile }: { profile: ReactNode }) => <header>{profile}</header>,
+  AppHeader: ({ profile, biuro }: { profile: ReactNode; biuro: unknown }) => (
+    <header data-ramka={JSON.stringify(biuro)}>{profile}</header>
+  ),
 }));
 vi.mock('@/components/dashboard/profile-menu', () => ({
   ProfileMenu: ({ company }: { company: string | null }) => <span data-firma={company ?? ''} />,
@@ -132,8 +136,12 @@ vi.mock('@/components/support/support-widget', () => ({
   ),
 }));
 vi.mock('@/components/dashboard/dashboard-route-flags', () => ({ DashboardRouteFlags: () => null }));
-vi.mock('@/components/dashboard/app-sidebar', () => ({ AppSidebar: () => null }));
-vi.mock('@/components/dashboard/bottom-nav', () => ({ BottomNav: () => null }));
+vi.mock('@/components/dashboard/app-sidebar', () => ({
+  AppSidebar: ({ biuro }: { biuro: unknown }) => <span data-ramka={JSON.stringify(biuro)} />,
+}));
+vi.mock('@/components/dashboard/bottom-nav', () => ({
+  BottomNav: ({ biuro }: { biuro: unknown }) => <span data-ramka={JSON.stringify(biuro)} />,
+}));
 vi.mock('@/components/dashboard/footer', () => ({ Footer: () => null }));
 vi.mock('@/components/dashboard/prefetch-dashboard-routes', () => ({ PrefetchDashboardRoutes: () => null }));
 vi.mock('@/components/dashboard/shell-scroll-memory', () => ({ ShellScrollMemory: () => null }));
@@ -229,6 +237,7 @@ async function atrapaFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   // Poza Bezpieczeństwem (00174: urządzenia i historia logowań) żadna z renderowanych
   // stron nie woła RPC; licznik `rpc` pilnuje, że tak zostaje.
   const rpc = url.pathname.match(/^\/rest\/v1\/rpc\//u);
+  if (url.pathname === '/rest/v1/rpc/moje_biura') return json(h.biura);
   if (rpc) return json(null);
 
   const tabela = url.pathname.match(/^\/rest\/v1\/([^/]+)$/u)?.[1];
@@ -364,6 +373,7 @@ beforeEach(() => {
   h.ciasteczka.clear();
   h.wywolania = [];
   h.awaria = null;
+  h.biura = [];
   h.uzytkownik = uzytkownik(USER_ID);
   h.tabele = {
     memberships: [czlonkostwo(ORG)],
@@ -486,6 +496,54 @@ describe('jedno sprawdzenie sesji i jedno zapytanie o członkostwo na render', (
     await wyrenderuj(<DashboardHomePage />);
     await wyrenderuj(<DashboardHomePage />);
     expect(liczniki()).toMatchObject({ getUser: 2, memberships: 2 });
+  });
+});
+
+// ─── Ramka panelu biura: kto ją dostaje i ile to kosztuje ───────────────
+
+describe('ramka panelu biura w layoucie', () => {
+  const wejdz = () => wyrenderuj(<DashboardLayout><p>treść</p></DashboardLayout>);
+  /** Menu po lewej, pasek górny i dolny pasek dostają tę samą ramkę. */
+  const ramka = (html: string) => {
+    const ramki = [...html.matchAll(/data-ramka="([^"]*)"/gu)].map((m) => m[1]!);
+    expect(ramki).toHaveLength(3);
+    expect(new Set(ramki).size).toBe(1);
+    return JSON.parse(ramki[0]!.replaceAll('&quot;', '"')) as unknown;
+  };
+  const doBazy = () => h.wywolania.map((w) => w.sciezka).filter((s) => s.startsWith('/rest/v1/'));
+  const wlacz = () => { h.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }]; };
+
+  it('flaga wyłączona: bez ramki i bez pytania o biuro', async () => {
+    h.biura = ['biuro-1'];
+    expect(ramka(await wejdz())).toBeNull();
+    expect(doBazy().filter((s) => s.includes('biur'))).toEqual([]);
+    expect(liczniki()).toEqual(RAZ);
+  });
+
+  it('osoba bez biura: bez ramki, jedno pytanie o biura jak dotąd w menu profilu', async () => {
+    wlacz();
+    expect(ramka(await wejdz())).toBeNull();
+    expect(doBazy().filter((s) => s.includes('biur'))).toEqual(['/rest/v1/rpc/moje_biura']);
+    expect(liczniki()).toEqual({ ...RAZ, rpc: 1 });
+  });
+
+  it('pracownik biura: nazwa biura i aktywnej firmy', async () => {
+    wlacz();
+    h.biura = ['biuro-1'];
+    h.tabele.biura = [{ nazwa: 'Biuro Testowe' }];
+    expect(ramka(await wejdz())).toEqual({ nazwa: 'Biuro Testowe', firma: 'Firma Atrapa' });
+    expect(liczniki()).toEqual({ ...RAZ, rpc: 1 });
+  });
+
+  it.each([
+    ['dwa biura', () => { h.tabele.biura = [{ nazwa: 'Biuro A' }, { nazwa: 'Biuro B' }]; }],
+    ['błąd odczytu nazwy', () => { h.awaria = 'biura'; }],
+  ])('%s: ramka zostaje, bez nazwy biura', async (_opis, ustaw) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    wlacz();
+    h.biura = ['biuro-1'];
+    ustaw();
+    expect(ramka(await wejdz())).toEqual({ nazwa: null, firma: 'Firma Atrapa' });
   });
 });
 

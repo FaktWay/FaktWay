@@ -68,16 +68,17 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function CommandMenu() {
+/** `biuro`: pozycje panelu biura. `bezAkcji`: w panelu nie wiadomo, w czyjej firmie powstałby dokument. */
+export function CommandMenu({ biuro = false, bezAkcji = false }: { biuro?: boolean; bezAkcji?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [remote, setRemote] = useState<RemoteState>({ status: 'idle' });
   const requestId = useRef(0);
 
-  const entries = useMemo(() => buildPaletteNavEntries(), []);
+  const entries = useMemo(() => buildPaletteNavEntries(biuro), [biuro]);
   const navEntries = entries.filter((e) => e.group === PALETTE_NAV_GROUP);
-  const actionEntries = entries.filter((e) => e.group === PALETTE_ACTIONS_GROUP);
+  const actionEntries = bezAkcji ? [] : entries.filter((e) => e.group === PALETTE_ACTIONS_GROUP);
 
   // Jedna ścieżka otwierania/zamykania — zamknięcie (skrót, Esc, wybór pozycji)
   // zawsze czyści frazę i wyniki zdalne.
@@ -186,20 +187,24 @@ export function CommandMenu() {
                 </CommandItem>
               ))}
             </CommandGroup>
-            <CommandSeparator />
-            <CommandGroup heading={PALETTE_ACTIONS_GROUP}>
-              {actionEntries.map((e) => (
-                <CommandItem
-                  key={e.value}
-                  value={e.value}
-                  keywords={e.keywords}
-                  onSelect={() => go(e.href)}
-                >
-                  <e.icon aria-hidden />
-                  <span>{e.label}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
+            {actionEntries.length > 0 ? (
+              <>
+                <CommandSeparator />
+                <CommandGroup heading={PALETTE_ACTIONS_GROUP}>
+                  {actionEntries.map((e) => (
+                    <CommandItem
+                      key={e.value}
+                      value={e.value}
+                      keywords={e.keywords}
+                      onSelect={() => go(e.href)}
+                    >
+                      <e.icon aria-hidden />
+                      <span>{e.label}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
+            ) : null}
             {hasQuery && remote.status === 'error' ? (
               <p role="alert" className="text-destructive px-3 py-2 text-xs">
                 {remote.message}
