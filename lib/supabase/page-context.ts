@@ -7,7 +7,7 @@
  * sfałszowane, RLS na tabelach faktycznych danych biznesowych (faktury,
  * expenses) i tak filtruje przez `is_member_of()` — admin client służy
  * wyłącznie do podjęcia decyzji "czy renderować dashboard czy przekierować
- * na /onboarding (pracownika biura bez firmy: do /biuro)", po której wszystkie
+ * tam, gdzie wskaże `adresBezFirmy`", po której wszystkie
  * kolejne odczyty idą przez user-context `supabase` zwracane w kontekście.
  *
  * Jedno sprawdzenie sesji i jedno zapytanie o członkostwo na żądanie RSC
@@ -54,7 +54,7 @@ export const getPageContext = cache(async (): Promise<PageContext> => {
   const activeOrg = await getActiveOrgIdFromCookies();
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   const membership = rows.find((row) => row.organization_id === activeOrg);
-  if (!activeOrg || !membership) redirect(await adresBezFirmy(rows));
+  if (!activeOrg || !membership) redirect(await adresBezFirmy(rows, activeOrg));
 
   return {
     supabase: await createClient(),
