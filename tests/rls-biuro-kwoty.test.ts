@@ -485,7 +485,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     }
   });
 
-  // ─── Aplikacja klienta (Z-046, 00249) ───────────────────────────
+  // ─── Aplikacja klienta (Z-046, 00250) ───────────────────────────
 
   /** Zapłata pierwszej kwoty (społeczne) z ostatniej wersji; oddaje datę zapisaną w bazie. */
   async function zaplacSpoleczne(): Promise<string> {
@@ -511,6 +511,16 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     // Zdrowotna się nie zmieniła i nie była zapłacona, więc jej tu nie ma.
     const oczekiwane = { ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] };
     expect(await poprzednie(2)).toEqual(oczekiwane);
+
+    // To samo całą drogą trasy, także bez podanego miesiąca.
+    const caller = { db: await jako('klient-a1', A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    for (const zapytanie of ['', `?miesiac=${MIESIAC}`]) {
+      const r = await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty${zapytanie}`));
+      expect(((await r.json()) as KwotyBiuraWyslane).pozycje).toMatchObject([
+        { rodzaj: 'zus_spoleczne', kwotaGr: nowa, zaplaconoO: null, poprzednia: { kwotaGr: 100, zaplaconoO: zaplacono_o } },
+        { rodzaj: 'zdrowotna', poprzednia: null }, {}, {},
+      ]);
+    }
 
     // Kolejna wersja bez zapłaty pomiędzy: dalej ta sama zapłacona kwota.
     await zatwierdz(kwoty(nowa + 1));
@@ -546,6 +556,21 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(300, 70));
     await wyslij();
     expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [] });
+  });
+
+  it('cofnięcie zapłaty w bieżącej wersji odsłania wcześniejszą zapłaconą kwotę', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(200, 50));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(200, 70));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [] });
+    const v3 = (await wBazie()).find((k) => k.wersja === 3 && k.rodzaj === 'zus_spoleczne')!;
+    expect(await zaplac('klient-a1', A1, v3.id, false)).toEqual({ ok: true });
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
   });
 
   it('klient zapłacił dwie różne kwoty: poprzednia to ostatnia z nich', async () => {

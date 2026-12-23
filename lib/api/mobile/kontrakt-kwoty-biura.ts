@@ -23,8 +23,8 @@ export interface KwotaOdBiura {
   /** Dane do przelewu, to samo zdanie co na stronie. */
   przelew: string;
   /**
-   * Biuro zmieniło kwotę po zapłacie: ostatnia inna kwota, którą klient oznaczył jako
-   * zapłaconą. Różnicy serwer nie podaje: o dopłatę albo zwrot klient pyta biuro.
+   * Biuro zmieniło kwotę po zapłacie: ostatnia wcześniejsza kwota oznaczona jako zapłacona,
+   * tylko gdy różni się od obecnej. Różnicy serwer nie podaje: o dopłatę albo zwrot klient pyta biuro.
    */
   poprzednia: { kwotaGr: number; zaplaconoO: string } | null;
 }

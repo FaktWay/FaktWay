@@ -1163,7 +1163,7 @@
         "supabase/migrations/00244_biuro_miesiace.sql",
         "supabase/migrations/00245_biuro_kwoty.sql",
         "supabase/migrations/00246_biuro_klienta.sql",
-        "supabase/migrations/00249_biuro_poprzednia_zaplata.sql",
+        "supabase/migrations/00250_biuro_poprzednia_zaplata.sql",
         "lib/biuro/biuro-klienta.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",

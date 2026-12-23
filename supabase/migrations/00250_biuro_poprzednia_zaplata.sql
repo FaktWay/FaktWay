@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00249: poprzednia zapłacona kwota dla klienta biura (zadanie Z-046).
+-- 00250: poprzednia zapłacona kwota dla klienta biura (zadanie Z-046).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa funkcja, bez zmiany
 -- tabel, danych i istniejących funkcji. Potrzebuje 00245.
@@ -31,11 +31,11 @@ AS $$
        FROM public.biuro_kwoty AS w
       WHERE w.tenant_id = k.tenant_id AND w.miesiac = k.miesiac AND w.rodzaj = k.rodzaj
         AND w.wersja < k.wersja AND w.wyslano_o IS NOT NULL AND w.zaplacono_o IS NOT NULL
-        -- Ta sama kwota w późniejszej wersji bez zapłaty: klient cofnął przeniesione oznaczenie.
+        -- Ta sama kwota później bez zapłaty, także w tej wersji: klient cofnął przeniesione oznaczenie.
         AND NOT EXISTS (
           SELECT 1 FROM public.biuro_kwoty AS c
            WHERE c.tenant_id = w.tenant_id AND c.miesiac = w.miesiac AND c.rodzaj = w.rodzaj
-             AND c.kwota_gr = w.kwota_gr AND c.wersja > w.wersja AND c.wersja < k.wersja
+             AND c.kwota_gr = w.kwota_gr AND c.wersja > w.wersja AND c.wersja <= k.wersja
              AND c.wyslano_o IS NOT NULL AND c.zaplacono_o IS NULL
         )
       ORDER BY w.wersja DESC
@@ -48,7 +48,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.moje_poprzednio_zaplacone(DATE, INTEGER) IS
-  '00249: dla wysłanej wersji kwot aktywnej firmy: ostatnia wcześniejsza kwota tego rodzaju, którą klient oznaczył jako zapłaconą, gdy różni się od obecnej.';
+  '00250: dla wysłanej wersji kwot aktywnej firmy: ostatnia wcześniejsza kwota tego rodzaju, którą klient oznaczył jako zapłaconą, gdy różni się od obecnej.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.moje_poprzednio_zaplacone(DATE, INTEGER) FROM PUBLIC, anon, authenticated, service_role;

@@ -63,6 +63,7 @@ let kwoty: Kwota[];
 let biura: unknown[];
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
+let pytanieOPoprzednie: unknown;
 /** Ścieżka → odpowiedź zamiast danych (awaria). */
 let awarie: Record<string, () => Response>;
 let wywolania: string[];
@@ -95,7 +96,9 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       return eq('organization_id') === ORG_A ? Response.json(jeden ? { role: KONTA[kto].rola } : [{ role: KONTA[kto].rola }]) : Response.json([]);
     case 'rpc/biuro_klienta': return Response.json(biura);
     case 'rpc/moi_klienci_biura': return Response.json(KONTA[kto].zBiura ? [{ tenant_id: eq('tenant_id') }] : []);
-    case 'rpc/moje_poprzednio_zaplacone': return Response.json(poprzednie);
+    case 'rpc/moje_poprzednio_zaplacone':
+      pytanieOPoprzednie = await request.json();
+      return Response.json(poprzednie);
     case 'tax_profiles': return Response.json(profile);
     case 'biuro_kwoty': {
       const wiersze = widoczne(kto, request.headers.get('x-active-org'))
@@ -210,6 +213,18 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     const { pozycje } = await wyslane();
     expect(pozycje[0]).toMatchObject({ id: ZUS_V2, kwotaGr: 90_000, zaplaconoO: null, poprzednia: { kwotaGr: 120_000, zaplaconoO: '2026-12-11T08:00:00+00:00' } });
     expect(pozycje[1]).toMatchObject({ rodzaj: 'zdrowotna', poprzednia: null });
+    expect(pytanieOPoprzednie).toEqual({ p_miesiac: '2026-11-01', p_wersja: 2 });
+  });
+
+  it('bez miesiąca w adresie: ostatni z wysłanymi kwotami, a nie ostatni zatwierdzony ani najstarszy', async () => {
+    kwoty.push(
+      skladka({ id: 'p1', miesiac: '2026-10-01', wersja: 5, kwota_gr: 1 }),
+      skladka({ id: 'g1', miesiac: '2026-12-01', kwota_gr: 2, wyslano_o: null }),
+    );
+    for (const kto of ['owner', 'pracownik'] as const) {
+      const o = await wyslane(kto);
+      expect([o.miesiac, (o.pozycje[0] as KwotaOdBiura).kwotaGr]).toEqual(['2026-11', 120_000]);
+    }
   });
 
   it('miesiąc z adresu: bez wysłanych kwot „czeka” za ten miesiąc, a zły zapis to 400', async () => {
@@ -315,8 +330,8 @@ it('kontrakt nie ma importów (czyta go Metro), a aplikacja bierze go prosto ze 
   expect(czytaj('mobile/src/lib/api/kontrakt-kwoty-biura.ts')).toContain("export * from '../../../../lib/api/mobile/kontrakt-kwoty-biura';");
 });
 
-it('00249: SECURITY DEFINER z pustym search_path, firma z aktywnego członkostwa, tylko dla zalogowanych', () => {
-  const plik = resolve(__dirname, '../../supabase/migrations/00249_biuro_poprzednia_zaplata.sql');
+it('00250: SECURITY DEFINER z pustym search_path, firma z aktywnego członkostwa, tylko dla zalogowanych', () => {
+  const plik = resolve(__dirname, '../../supabase/migrations/00250_biuro_poprzednia_zaplata.sql');
   const kod = existsSync(plik) ? readFileSync(plik, 'utf8').replace(/--.*$/gm, '') : '';
   expect(kod).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
   expect(kod).toContain('k.tenant_id = (SELECT public.get_current_tenant_id())');

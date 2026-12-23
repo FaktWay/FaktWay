@@ -1,5 +1,5 @@
 /**
- * Kwoty zatwierdzone przez biuro (Z-025, migracja 00245; Z-046, 00249): zatwierdzenie,
+ * Kwoty zatwierdzone przez biuro (Z-025, migracja 00245; Z-046, 00250): zatwierdzenie,
  * wysłanie, „zapłacone” i odczyt.
  *
  * Wszystko klientem z sesji użytkownika: o tym, kto może, decyduje baza
@@ -35,7 +35,7 @@ export interface BiuroKwotaRow {
   zaplacil: string | null;
 }
 
-/** Wynik `moje_poprzednio_zaplacone` (00249). */
+/** Wynik `moje_poprzednio_zaplacone` (00250). */
 export interface PoprzedniaZaplataRow {
   rodzaj: RodzajKwoty;
   kwota_gr: number;
@@ -222,7 +222,7 @@ export async function czytajPoprzednioZaplacone(
     if (error) return odmowa('poprzednie zapłaty', error);
     const poprawna = (w: Partial<PoprzedniaZaplataRow> | null) =>
       (RODZAJE_KWOT as readonly unknown[]).includes(w?.rodzaj) && Number.isSafeInteger(w?.kwota_gr) && typeof w?.zaplacono_o === 'string';
-    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00249');
+    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00250');
     return { ok: true, zaplaty: data as PoprzedniaZaplataRow[] };
   } catch (e) {
     return wyjatek('poprzednie zapłaty', e);
