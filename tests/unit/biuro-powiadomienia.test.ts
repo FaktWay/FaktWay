@@ -149,6 +149,20 @@ describe('powiadomienie o pytaniach', () => {
     ]);
   });
 
+  it('karta sprzed północy, liczenie po północy: powiadomienie jest', async () => {
+    vi.setSystemTime(new Date('2026-11-20T22:59:59.000Z'));
+    const { rpc } = m.client as { rpc: (fn: string, args: Record<string, unknown>) => Promise<unknown> };
+    Object.assign(m.client as object, {
+      rpc: (fn: string, args: Record<string, unknown>) => {
+        // Odczyt biura jest między utworzeniem karty a liczeniem.
+        if (fn === 'biuro_klienta') vi.setSystemTime(new Date('2026-11-20T23:00:01.000Z'));
+        return rpc(fn, args);
+      },
+    });
+    await zapytajKlienta(TENANT, [przelew(1)]);
+    expect(m.wpisy.map((w) => [w.p_object_key, w.p_title])).toEqual([['2026-11-21', 'Biuro Kwiatek: 1 krótkie pytanie']]);
+  });
+
   it('te same pytania następnego dnia: bez przypomnienia', async () => {
     await zapytajKlienta(TENANT, [przelew(1)]);
     vi.setSystemTime(new Date('2026-11-21T10:00:00.000Z'));

@@ -159,10 +159,12 @@ export async function zapytajKlienta(
   if (powiadom && zywe.size > 0) {
     await powiadomOPytaniach(tenantId, async () => {
       const otwarte = await otwartePytania(tenantId, new Date());
-      // Karta z dziś, a nie tylko utworzona w tym wywołaniu: ponowienie zadania przerwanego
+      // Poza kartą utworzoną teraz liczy się też karta z dziś: ponowienie zadania przerwanego
       // przed zapisem widzi ją jako `updated`. Odświeżenie starszej karty nie jest powodem.
       const dzis = todayInWarsaw();
-      const nowe = otwarte.some((k) => zywe.has(k.id) && todayInWarsaw(new Date(k.created_at)) === dzis);
+      const nowe =
+        wyniki.some((w) => w.status === 'created') ||
+        otwarte.some((k) => zywe.has(k.id) && todayInWarsaw(new Date(k.created_at)) === dzis);
       return nowe ? otwarte.length : 0;
     });
   }
