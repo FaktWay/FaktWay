@@ -42,6 +42,8 @@ export interface ExecuteProposalInput {
   approvalId: string;
   proposalVersion: string;
   input?: FloApproveInput;
+  /** Wołane tylko wtedy, gdy kartę zamknęła ta zgoda; samo „ok” dostaje też spóźniona powtórka. */
+  poZamknieciu?: () => void;
 }
 
 /** Stany, z których wolno wystartować wykonanie. */
@@ -269,6 +271,7 @@ export async function executeProposal(
   if (doneError) {
     throw new Error(`FLO: działanie wykonane, ale stan propozycji nie zapisany (${doneError.message})`);
   }
+  args.poZamknieciu?.();
 
   try {
     await recordDecision(proposal.tenant_id, proposal.kind, 'accepted', now, db);

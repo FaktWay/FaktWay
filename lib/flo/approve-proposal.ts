@@ -182,6 +182,7 @@ export async function approveFloProposal(
     };
   }
 
+  let zamknela = false;
   const result = await executeProposal({
     proposalId: id,
     tenantId,
@@ -189,30 +190,16 @@ export async function approveFloProposal(
     approvalId,
     proposalVersion: expectedVersion,
     input,
+    poZamknieciu: () => {
+      zamknela = true;
+    },
   });
 
   revalidatePath('/flo');
   revalidatePath('/dashboard');
-  if (pytanie && result.ok && !(await zamknelaPytanie(approvalId, id, tenantId))) {
+  // „ok” bez zamknięcia: kartę zamknęła przed chwilą inna odpowiedź i to ona jest zapisana.
+  if (pytanie && result.ok && !zamknela) {
     return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
   }
   return result;
-}
-
-/**
- * Czy to ta zgoda zamknęła pytanie. Wykonawca mówi „ok” także wtedy, gdy kartę
- * zamknęła przed chwilą inna odpowiedź, a klient nie może usłyszeć, że przyjęto
- * jego wybór, gdy zapisany jest inny. Wykonanie wpisuje zużycie zgody i
- * zamknięcie karty z jednej chwili, więc po niej poznaje się przyjętą zgodę.
- */
-async function zamknelaPytanie(approvalId: string, proposalId: string, tenantId: string): Promise<boolean> {
-  const db = floDb();
-  const [zgoda, karta] = await Promise.all([
-    db.from('flo_approvals').select('consumed_at').eq('id', approvalId).eq('tenant_id', tenantId).maybeSingle(),
-    db.from('flo_proposals').select('executed_at').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle(),
-  ]);
-  if (zgoda.error || karta.error) throw new Error((zgoda.error ?? karta.error)!.message);
-  const zuzyta = zgoda.data?.consumed_at;
-  const zamknieta = karta.data?.executed_at;
-  return Boolean(zuzyta && zamknieta && Date.parse(zuzyta) === Date.parse(zamknieta));
 }

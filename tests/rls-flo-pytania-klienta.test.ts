@@ -12,11 +12,16 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
 const ORG = '02000200-0000-4000-8000-00000000000a';
 const OBCA = '02000200-0000-4000-8000-00000000000b';
 
-const m = vi.hoisted(() => ({ client: null as unknown }));
+const m = vi.hoisted(() => ({
+  client: null as unknown,
+  dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
+}));
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
-vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => undefined }));
+vi.mock('@/lib/audit/log-system', () => ({
+  logAuditSystem: async (wpis: (typeof m.dziennik)[number]) => void m.dziennik.push(wpis),
+}));
 vi.mock('@/lib/feature-flags/global-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlag: async () => false,
@@ -201,14 +206,12 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
     await zapytajKlienta(ORG, [PRZELEW]);
     const [karta] = await listOpen(ORG);
     const wybory = ['prywatne', 'inne'];
+    m.dziennik.length = 0;
     const wyniki = await Promise.all(wybory.map((w) => odpowiedz(karta!, w)));
-    const { data: stan } = await ok(admin.from('flo_proposals').select('status, executed_at').eq('id', karta!.id).single());
-    const { data: zgody } = await ok(admin.from('flo_approvals').select('snapshot, consumed_at').eq('proposal_id', karta!.id));
-    const zapisana = zgody!.filter((z) => stan!.status === 'done' && z.consumed_at === stan!.executed_at);
-    const przyjete = wybory.filter((_, i) => wyniki[i]!.ok);
-    // Zegar testu stoi, więc obie zgody mogą mieć tę samą chwilę zużycia; liczy się, że „ok” jest najwyżej jedno i zapisane.
-    expect(przyjete.length).toBeLessThanOrEqual(1);
-    for (const wybor of przyjete) expect(zapisana.map((z) => z.snapshot.input.value)).toContain(wybor);
+    const { data: stan } = await ok(admin.from('flo_proposals').select('status').eq('id', karta!.id).single());
+    const zapisane = m.dziennik.filter((w) => w.action === 'flo.proposal.executed').map((w) => w.metadata.odpowiedz);
+    expect(zapisane).toHaveLength(stan!.status === 'done' ? 1 : 0);
+    expect(wybory.filter((_, i) => wyniki[i]!.ok)).toEqual(zapisane);
   });
 
   it('koszt innej firmy nie daje pytania', async () => {

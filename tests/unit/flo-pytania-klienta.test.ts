@@ -101,15 +101,15 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
     expect(m.dziennik).toHaveLength(1);
     expect(m.dziennik[0]).toMatchObject({
       action: 'flo.proposal.executed',
-      metadata: { odpowiedz: id, odpowiedzEtykieta: label, kind },
+      // Po `approvalId` poznaje się zgodę, która naprawdę zamknęła pytanie (Z-034).
+      metadata: { odpowiedz: id, odpowiedzEtykieta: label, kind, approvalId: db.tables.flo_approvals[0]!.id },
     });
     // Odpowiedź jest tylko informacją: ani kosztu, ani reguły.
     expect(db.tables.expenses).toEqual(kosztyPrzed);
     expect(db.tables.categorization_rules).toEqual([]);
 
     const zgody = structuredClone(db.tables.flo_approvals);
-    // Po tym czasie zużycia poznaje się zgodę, która naprawdę zamknęła pytanie (Z-034).
-    expect(zgody).toMatchObject([{ consumed_at: karty()[0]!.executed_at, snapshot: { input: { value: id } } }]);
+    expect(zgody).toMatchObject([{ consumed_at: expect.any(String), snapshot: { input: { value: id } } }]);
     for (const value of [inna, id]) {
       expect(await odpowiedz(karta, { value })).toMatchObject({ ok: false, reason: 'blocked' });
     }
@@ -126,22 +126,21 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
     if (wykonane.length === 0) expect(karty()[0]!.status).toBe('open');
   });
 
-  it('odpowiedź, która minęła bramkę przed końcem pierwszej, nie dostaje „ok”', async () => {
+  it('spóźniona odpowiedź nie dostaje „ok”, nawet gdy obie zgody mają tę samą chwilę zużycia', async () => {
     const karta = await zadaj(PRZELEW);
     // Druga odpowiedź odczytała kartę jako otwartą, a pierwsza skończyła, zanim druga dostała zgodę.
     const zdrowa = db.client;
-    let podstawione = false;
     m.client = {
       ...(zdrowa as object),
       from: (tabela: string) => {
         const prawdziwa = zdrowa.from(tabela as 'flo_approvals');
-        if (tabela !== 'flo_approvals' || podstawione) return prawdziwa;
-        podstawione = true;
+        if (tabela !== 'flo_approvals') return prawdziwa;
         return {
           ...(prawdziwa as object),
-          update: (...args: unknown[]) => {
-            Object.assign(karty()[0]!, { status: 'done', executed_at: '2026-11-20T09:59:59.000Z' });
-            return (prawdziwa as unknown as { update: (...a: unknown[]) => unknown }).update(...args);
+          insert: (zgoda: object) => {
+            const chwila = '2026-11-20T09:59:59.000Z';
+            Object.assign(karty()[0]!, { status: 'done', executed_at: chwila });
+            return (prawdziwa as unknown as { insert: (w: object) => unknown }).insert({ ...zgoda, consumed_at: chwila });
           },
         };
       },
