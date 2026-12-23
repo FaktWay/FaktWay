@@ -28,7 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, ruleKeyOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -421,7 +421,7 @@ interface RulesClient {
       ) => Promise<{ error: { message: string } | null }>;
     };
     insert: (row: Record<string, unknown>) => Promise<{
-      error: { message: string } | null;
+      error: { message: string; code?: string } | null;
     }>;
   };
 }
@@ -454,10 +454,14 @@ export async function invalidateRulesForTenant(
  *
  * Reguła bez widełek to zgadywanie na podstawie jednego przypadku, więc
  * handler odmawia zapisania takiej, nawet gdyby ładunek jej nie zawierał.
+ *
+ * PONOWIENIE: kluczem jest UNIQUE (firma, rodzaj dopasowania, wartość) z 00034.
+ * Wykonanie przerwane po zapisie albo taka sama reguła dodana obok to sukces,
+ * bez drugiego wiersza i bez zmiany widełek tej, która już jest. Inna reguła
+ * tego sprzedawcy to odmowa; zwykle zatrzyma ją już `readState`.
  */
 registerFloHandler('expense.rule', async (ctx) => {
   const payload = ctx.proposal.payload ?? {};
-  const sellerNip = payload.sellerNip;
   const sellerName = payload.sellerName;
   const kpirColumn = payload.kpirColumn;
   const categoryLabel = payload.categoryLabel;
@@ -473,20 +477,35 @@ registerFloHandler('expense.rule', async (ctx) => {
     throw new Error('Propozycja reguły bez kompletu danych — nie zapisuję');
   }
 
+  const key = ruleKeyOf(payload);
+
   const client = createAdminClient() as unknown as RulesClient;
   const { error } = await client.from('categorization_rules').insert({
     tenant_id: ctx.proposal.tenant_id,
-    match_type: typeof sellerNip === 'string' && sellerNip ? 'nip' : 'name_exact',
-    match_value:
-      typeof sellerNip === 'string' && sellerNip
-        ? sellerNip
-        : String(sellerName ?? ''),
+    ...key,
     kpir_column: kpirColumn,
     category_label: categoryLabel,
     min_amount: minAmount,
     max_amount: maxAmount,
   });
 
+  if (error?.code === '23505') {
+    const { data: saved, error: readError } = await createAdminClient()
+      .from('categorization_rules')
+      .select('kpir_column, category_label')
+      .eq('tenant_id', ctx.proposal.tenant_id)
+      .eq('match_type', key.match_type)
+      .eq('match_value', key.match_value)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (saved?.kpir_column !== kpirColumn || saved.category_label !== categoryLabel) {
+      throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
+    }
+    return {
+      summary: `reguła już była zapisana: ${String(sellerName)} → ${categoryLabel}`,
+      details: { alreadySaved: true },
+    };
+  }
   if (error) throw new Error(error.message);
 
   return {

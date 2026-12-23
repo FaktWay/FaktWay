@@ -30,6 +30,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { approveProposal, dismissProposal, listProposals } from '@/app/actions/flo';
+import { offersApproval } from '@/lib/flo/approve-proposal';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf } from '@/lib/flo/fingerprint';
@@ -38,8 +39,11 @@ import {
   type ExpenseMissingSources,
 } from '@/lib/flo/functions/expense-missing-producer';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
-import { productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
-import { createProposal } from '@/lib/flo/proposals';
+import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
+import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
+import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
+import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
+import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloProposalKind } from '@/types/flo';
 
 import { createFakeDb } from './flo-fake-db';
@@ -308,6 +312,108 @@ describe('serwer ocenia zgodę po tym samym widoku co ekran', () => {
     const wynik = await approveProposal('karta-x', wersja);
     expect(wynik).toMatchObject({ ok: false, reason: 'blocked', message: expect.stringContaining('nie umiem wykonać') });
     expect(wiersz('karta-x').status).toBe('open');
+  });
+});
+
+describe('zapis reguły jest odporny na ponowienie', () => {
+  const regula = (pola: Record<string, unknown> = {}) => ({
+    id: 'regula-1', tenant_id: TENANT, match_type: 'name_exact', match_value: 'Sklep Biurowy',
+    kpir_column: 'col_13', category_label: 'biurowe', min_amount: null, max_amount: null, ...pola,
+  });
+
+  it('wykonanie przerwane po zapisie reguły: ponowna zgoda kończy kartę, reguła jest jedna', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    // Proces padł przed zamknięciem karty, puls podniósł ją do „zatwierdzona”.
+    wiersz(karta.id).status = 'approved';
+
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(wiersz(karta.id).status).toBe('done');
+    expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it('taka sama reguła dodana przed zgodą: sukces, widełki istniejącej bez zmian', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    db.tables.categorization_rules.push(regula());
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(db.tables.categorization_rules).toEqual([regula()]);
+  });
+
+  it.each([
+    ['inna kolumna', { kpir_column: 'col_10' }],
+    ['inna kategoria', { category_label: 'towary' }],
+  ])('%s dodana przed zgodą: karta nieaktualna ze zdaniem, reguła bez zmian', async (_nazwa, pola) => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    db.tables.categorization_rules.push(regula(pola));
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({
+      ok: false, reason: 'stale', message: 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.',
+    });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect(db.tables.categorization_rules).toEqual([regula(pola)]);
+  });
+
+  it('wykonawca sam nie nadpisuje innej reguły, gdy wyścig ominął sprawdzenie', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    db.tables.categorization_rules.push(regula({ kpir_column: 'col_10' }));
+    const proposal = wiersz(karta.id) as never;
+    await expect(
+      getFloHandler('expense.rule')!({ proposal, userId: 'user-1', approvalId: 'a', snapshot: {} }),
+    ).rejects.toThrow('inną regułę');
+    expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+});
+
+describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {
+  const fakty = { grossTotal: 1230, amountDue: 1230, paidAmount: 0, dueDate: '2026-11-01', status: 'accepted', remindersPaused: 0 };
+  const ponaglenie = (recipientEmail: string | null) =>
+    buildChaseProposal({
+      tenantId: TENANT, invoiceId: 'inv-1', invoiceNumber: 'FV/1', contractorName: 'Kontrahent', outstanding: 1230,
+      daysOverdue: 19, stage: 'stage_1', recipientEmail, facts: fakty, now: NOW,
+    });
+  const wplata = () =>
+    buildInvoiceConfirmProposal({
+      tenantId: TENANT, invoiceId: 'inv-1', now: NOW,
+      state: { facts: fakty, context: { contractorName: 'Kontrahent', invoiceNumber: 'FV/1' } },
+    })!;
+  const KARTY: Partial<Record<FloProposalKind, () => CreateProposalInput[]>> = {
+    'expense.review': () => [kartaPrzegladu()],
+    'expense.rule': () => [
+      buildRuleProposal({
+        tenantId: TENANT, sellerName: 'Sklep', sellerNip: '1234567890', categoryLabel: 'biurowe', kpirColumn: 'col_13',
+        amounts: [100, 100], now: NOW,
+      })!,
+    ],
+    'payment.chase': () => [ponaglenie('kontrahent@example.invalid'), ponaglenie(null)],
+    'payment.confirm': () => [wplata()],
+  };
+  const jakoWiersz = (karta: CreateProposalInput) =>
+    ({
+      id: 'k', tenant_id: karta.tenantId, kind: karta.kind, topic_key: karta.topicKey, status: 'open', title: karta.title,
+      body: karta.body, payload: JSON.parse(JSON.stringify(karta.payload)), evidence: karta.evidence ?? [],
+      fingerprint: karta.fingerprint, priority: karta.priority ?? 50, expires_at: karta.expiresAt.toISOString(),
+      created_at: NOW.toISOString(),
+    }) as never;
+
+  it('lista obejmuje wszystkich zarejestrowanych wykonawców', () => {
+    expect(registeredFloKinds().sort()).toEqual(Object.keys(KARTY).sort());
+  });
+
+  it.each(Object.keys(KARTY) as FloProposalKind[])('%s: karta od producenta przechodzi bramkę', (kind) => {
+    for (const karta of KARTY[kind]!()) expect(offersApproval(jakoWiersz(karta))).toBe(true);
+  });
+
+  it.each(['', 'abc', '-5', '0', '99999'])('payment.confirm: „Częściowo” z kwotą „%s” nie zapisuje wpłaty', async (value) => {
+    db.tables.invoices.push({ id: 'inv-1', tenant_id: TENANT, gross_total: 1230, paid_amount: 0, invoice_kind: 'regular', payment_data: null });
+    await expect(
+      getFloHandler('payment.confirm')!({
+        proposal: jakoWiersz(wplata()), userId: 'user-1', approvalId: 'a', snapshot: {}, input: { value },
+      }),
+    ).rejects.toThrow();
+    expect(db.tables.payments).toHaveLength(0);
   });
 });
 

@@ -184,15 +184,17 @@ export async function dismissProposal(
     } catch (e) {
       // Decyzja nie weszła do pamięci, więc karta wraca: człowiek dostaje błąd
       // i może odpowiedzieć jeszcze raz. Zamknięta karta drugiej próby by nie przyjęła.
-      const { error: reopenError } = await db
+      const reopened = await db
         .from('flo_proposals')
         .update({ status: proposal.status, dismissed_reason: null })
         .eq('id', id)
         .eq('tenant_id', tenantId)
-        .eq('status', 'dismissed');
-      if (reopenError) {
+        .eq('status', 'dismissed')
+        .eq('dismissed_reason', mode)
+        .select('id');
+      if (reopened.error || (reopened.data ?? []).length === 0) {
         // Karta zostaje zamknięta bez decyzji i człowiek jej nie powtórzy: to ma zobaczyć operator.
-        Sentry.captureException(new Error(`FLO: karta nie wróciła po nieudanym odrzuceniu (${reopenError.message})`), {
+        Sentry.captureException(new Error(`FLO: karta nie wróciła po nieudanym odrzuceniu (${reopened.error?.message ?? 'stan karty zmienił się'})`), {
           tags: { area: 'flo.dismiss', kind: proposal.kind, tenant_id: tenantId },
         });
       }

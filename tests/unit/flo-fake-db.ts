@@ -258,6 +258,11 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
               rows.some((existing) => existing.proposal_id === row.proposal_id && existing.consumed_at == null))) {
               return { data: null, error: { code: '23505', message: 'duplicate approval' } };
             }
+            // UNIQUE (tenant_id, match_type, match_value) z 00034.
+            if (table === 'categorization_rules' && incoming.some((row) =>
+              rows.some((r) => ['tenant_id', 'match_type', 'match_value'].every((k) => r[k] === row[k])))) {
+              return { data: null, error: { code: '23505', message: 'duplicate rule' } };
+            }
             for (const row of incoming) {
               const withId = {
                 id: row.id ?? `id-${rows.length + 1}`,

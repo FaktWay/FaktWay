@@ -59,6 +59,8 @@ vi.mock('@/lib/push/sender', () => ({ sendPushToUser: vi.fn(async () => undefine
 import { approveProposal, dismissProposal, listProposals } from '@/app/actions/flo';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { produceMissingDocs, productionExpenseMissingSources } from '@/lib/flo/functions/expense-missing-producer';
+import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
+import { createProposal } from '@/lib/flo/proposals';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 
 const hasDatabase = Boolean(
@@ -254,6 +256,32 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
       expect(await karta(zamknieta.id)).toMatchObject({ status: 'done', dismissed_reason: null });
     }
     expect(await decyzje()).toEqual(przed);
+  });
+
+  it('reguła: ponowienie po przerwanym wykonaniu nie dubluje wiersza, inna reguła unieważnia kartę', async () => {
+    const sprzedawca = 'Firma "ABC", Sp. z o.o. (test)';
+    const karta1 = buildRuleProposal({
+      tenantId: ORG_A, sellerName: sprzedawca, sellerNip: null, categoryLabel: 'biurowe', kpirColumn: 'col_13',
+      amounts: [100, 100], now: LISTOPAD,
+    })!;
+    expect(await createProposal(karta1)).toMatchObject({ status: 'created' });
+    const regula = await otwarta('expense.rule');
+    expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    const reguly = async () =>
+      (await ok(admin.from('categorization_rules').select('id, match_value, kpir_column').eq('tenant_id', ORG_A))).data;
+    const zapisane = await reguly();
+    expect(zapisane).toMatchObject([{ match_value: sprzedawca, kpir_column: 'col_13' }]);
+
+    // Reguła w bazie, karta niezamknięta: tak wygląda proces przerwany w środku.
+    await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', regula.id));
+    expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    expect(await karta(regula.id)).toMatchObject({ status: 'done' });
+    expect(await reguly()).toEqual(zapisane);
+
+    await ok(admin.from('flo_proposals').update({ status: 'open' }).eq('id', regula.id));
+    await ok(admin.from('categorization_rules').update({ kpir_column: 'col_10' }).eq('tenant_id', ORG_A));
+    expect(await approveProposal(regula.id, regula.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await reguly()).toMatchObject([{ kpir_column: 'col_10' }]);
   });
 
   it('brakujący dokument: odrzucenie zamyka kartę i zapisuje jedną decyzję, także przy dwóch kliknięciach naraz', async () => {

@@ -94,6 +94,14 @@ export function diffFacts(
 // Komunikat (funkcja czysta)
 // ═══════════════════════════════════════════════════════════════
 
+/** Klucz reguły sprzedawcy: ten sam przy sprawdzeniu przed zgodą i przy zapisie. */
+export function ruleKeyOf(payload: Record<string, unknown>) {
+  const nip = payload.sellerNip;
+  return typeof nip === 'string' && nip
+    ? { match_type: 'nip' as const, match_value: nip }
+    : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
+}
+
 /**
  * Zdanie po polsku o tym, co się zmieniło.
  *
@@ -109,6 +117,12 @@ export function describeChange(
   now: Date = new Date(),
 ): string {
   const who = context.contractorName ?? 'Kontrahent';
+
+  // Reguła dopisana po pokazaniu karty: zgoda na drugą, inną nie ma sensu.
+  if (kind === 'expense.rule' && after.otherRule) {
+    return 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.';
+  }
+
   const paidBefore = toNumber(before.paidAmount);
   const paidAfter = toNumber(after.paidAmount);
   const gross = toNumber(after.grossTotal);
@@ -271,6 +285,28 @@ export async function readState(
         reviewedAt: data.is_reviewed === true ? 1 : 0,
         deductible: data.is_deductible === true ? 1 : 0,
       },
+      context: {},
+    };
+  }
+
+  if (kind === 'expense.rule') {
+    // Taka sama reguła nie przeszkadza (wykonawca uzna ją za zapisaną);
+    // inna kolumna albo kategoria unieważnia pytanie.
+    const key = ruleKeyOf(payload);
+    const { data, error } = await createAdminClient()
+      .from('categorization_rules')
+      .select('kpir_column, category_label')
+      .eq('tenant_id', tenantId)
+      .eq('match_type', key.match_type)
+      .eq('match_value', key.match_value)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    const other =
+      data && (data.kpir_column !== payload.kpirColumn || data.category_label !== payload.categoryLabel)
+        ? data
+        : null;
+    return {
+      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.category_label } : {}) },
       context: {},
     };
   }

@@ -59,7 +59,7 @@ const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknię
  * `input` i `correct` też idą przez zatwierdzenie (`thread-client.tsx`); dane
  * z pola sprawdza wykonawca, a rodzaj bez wykonawcy kończy się odmową.
  */
-function offersApproval(row: FloProposalRow): boolean {
+export function offersApproval(row: FloProposalRow): boolean {
   const view = toProposalView(row);
   if (!view) return false;
   return [view.primary, ...view.secondary].some((action: FloAction) =>
