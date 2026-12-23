@@ -1155,7 +1155,9 @@
         "supabase/migrations/00243_biura.sql",
         "supabase/migrations/00244_biuro_miesiace.sql",
         "lib/biuro/stan-miesiaca-db.ts",
-        "lib/biuro/stan-miesiaca.ts"
+        "lib/biuro/stan-miesiaca.ts",
+        "app/(dashboard)/biuro/klienci/_components/braki.ts",
+        "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },
     {

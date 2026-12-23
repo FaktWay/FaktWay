@@ -6,8 +6,7 @@ import { RiSearchLine } from '@remixicon/react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-
-import { szukajFirm, type FirmaDoSzukania } from './szukaj';
+import { szukajFirm, type FirmaDoSzukania } from '@/lib/dashboard/szukaj-firm';
 
 export interface PozycjaListy extends FirmaDoSzukania {
   id: string;

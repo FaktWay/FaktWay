@@ -5,11 +5,12 @@ import { monthLabel } from '@/lib/expenses/month';
 import { getPageContext } from '@/lib/supabase/page-context';
 
 import { BrakListy } from '../_components/brak-listy';
+import { TablicaKlientow } from './_components/tablica-klientow';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Klienci' };
 
-/** Klienci biura: na razie nagłówek i brak listy; tablicę miesiąca dodaje Z-028. */
+/** Klienci biura: tablica miesiąca (Z-028). */
 export default async function KlienciBiuraPage({ searchParams }: { searchParams: Promise<{ miesiac?: string | string[] }> }) {
   await wymagajDostepuDoBiura();
   const [{ supabase }, { miesiac }] = await Promise.all([getPageContext(), searchParams]);
@@ -23,7 +24,7 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
         <p className="text-muted-foreground text-sm">Wszyscy klienci biura, {monthLabel(wybrany)}.</p>
       </div>
       <BrakListy wynik={wynik} />
-      {wynik.ok && wynik.wiersze.length > 0 ? <p className="text-sm">Liczba klientów: {wynik.wiersze.length}</p> : null}
+      {wynik.ok && wynik.wiersze.length > 0 ? <TablicaKlientow wiersze={wynik.wiersze} miesiac={wybrany} /> : null}
     </div>
   );
 }
