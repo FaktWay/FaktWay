@@ -17,10 +17,15 @@ export const ACTIVE_ORG_COOKIE = 'ksef.active_org';
 export const ACTIVE_ORG_HEADER = 'x-active-org';
 
 /**
- * Tu panel odsyła, gdy firmy z ciasteczka nie ma już wśród firm tej osoby,
- * a ma ona inne. Strony pod tym adresem nie ma: proxy wybiera firmę tak jak
- * przy braku ciasteczka i wraca pod `dalej`. Komponent serwerowy sam nie
- * zapisze ciasteczka, a proxy nie sprawdza go przy każdym żądaniu.
+ * Tu panel odsyła, gdy firma z ciasteczka jest nieaktualna. Strony pod tym
+ * adresem nie ma: proxy wybiera firmę tak jak przy braku ciasteczka i wraca pod
+ * `dalej`, a osobę bez firm odsyła do panelu biura albo na `/onboarding`.
+ * Komponent serwerowy sam nie zapisze ciasteczka, a proxy nie sprawdza go przy
+ * każdym żądaniu.
+ *
+ * Zawsze kończy się pełnym wczytaniem strony. Next przy przejściu w przeglądarce
+ * nie pobiera ponownie ramki, którą już ma, więc powrót z panelu do panelu
+ * zostawiał pustą stronę albo menu poprzedniej firmy.
  */
 export const WYBOR_FIRMY = '/wybor-firmy';
 

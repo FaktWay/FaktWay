@@ -240,7 +240,7 @@ function logGateTimeout(step: string, outcome: string): void {
 
 async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   // Przed pierwszym `NextResponse.next({ request })`, które kopiuje nagłówki.
-  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname);
+  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname + request.nextUrl.search);
   let supabaseResponse = NextResponse.next({ request });
   // Nagłówki, które `@supabase/ssr` podaje w `setAll` razem z ciasteczkami
   // sesji (`Cache-Control: private, no-store…`, `Expires`, `Pragma`). Odpowiedź
@@ -473,8 +473,16 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   const needsBootstrap =
     !!userId && !isPublicPath(path) && !isApi && !isAdmin && (ponownyWybor || !isUuid(activeOrgCookie));
 
+  // Next pobiera strony przez `fetch` bez `text/html`. Odpowiedź, która nie jest
+  // stroną Nexta, każe mu wczytać adres od nowa, razem z ramką (zob. `WYBOR_FIRMY`).
+  if (userId && ponownyWybor && !request.headers.get('accept')?.includes('text/html')) {
+    return withSessionCookies(new NextResponse('Wczytaj stronę ponownie.', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+    }));
+  }
+
   if (needsBootstrap) {
-    const wybor = await gate.within(wybierzFirme(supabase, userId!));
+    const wybor = await gate.within(wybierzFirme(supabase, userId!, ponownyWybor ? activeOrgCookie : undefined));
     // Po terminie brak odpowiedzi to nie „brak firm”: bez tego proxy wysłałoby na /onboarding.
     if (wybor === TIMED_OUT) return gateFailed('wybór firmy');
     // Błąd zapytania (np. przekroczony czas w bazie, brak połączenia w puli) też

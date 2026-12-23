@@ -110,7 +110,7 @@ vi.mock('next/headers', () => ({
   headers: async () => h.naglowki,
 }));
 vi.mock('next/navigation', () => ({
-  usePathname: () => h.naglowki.get('x-faktway-sciezka') ?? '/',
+  usePathname: () => (h.naglowki.get('x-faktway-sciezka') ?? '/').split('?')[0],
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
   useSearchParams: () => new URLSearchParams(),
   redirect: (to: string) => { throw new Error(`redirect:${to}`); },
@@ -176,7 +176,7 @@ async function wyrenderuj(strona: ReactNode): Promise<string> {
 
 function proxy(sciezka: string, firma?: string, naglowki: Record<string, string> = {}): Promise<Response> {
   return updateSession(new NextRequest(`https://app.example.test${sciezka}`, {
-    headers: { ...naglowki, ...(firma ? { cookie: `ksef.active_org=${firma}` } : {}) },
+    headers: { accept: 'text/html,*/*', ...naglowki, ...(firma ? { cookie: `ksef.active_org=${firma}` } : {}) },
   }));
 }
 
@@ -213,7 +213,7 @@ async function wejdz(start: string, firma?: string): Promise<{ droga: string[]; 
         expect(await OnboardingPage(bezParametrow)).toBeTruthy();
         return { droga, html: '' };
       }
-      return { droga, html: await wyrenderuj(STRONY[adres]!()) };
+      return { droga, html: await wyrenderuj(STRONY[adres.split('?')[0]!]!()) };
     } catch (e) {
       const cel = (e as Error).message.match(/^redirect:(.*)$/u)?.[1];
       if (!cel) throw e;
@@ -248,7 +248,7 @@ afterEach(() => {
 describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma) => {
   it.each(['/dashboard', '/invoices/new'])('%s prowadzi do /biuro z pustą listą klientów', async (start) => {
     const { droga, html } = await wejdz(start, firma);
-    expect(droga).toEqual([start, '/biuro']);
+    expect(droga.filter((a) => !a.startsWith('/wybor-firmy'))).toEqual([start, '/biuro']);
     expect(html).toContain(PUSTY_PANEL);
     expect(html).toContain('data-menu="bez firmy/0"');
   });
@@ -280,21 +280,21 @@ describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma
 it('bez adresu od proxy ramka odsyła do /biuro, zamiast pokazać stronę bez firmy', async () => {
   przekaz(await proxy('/invoices/new', USUNIETA));
   h.naglowki.delete('x-faktway-sciezka');
-  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
 it('adres podany przez przeglądarkę w nagłówku nie zatrzymuje nikogo poza panelem', async () => {
   przekaz(await proxy('/invoices/new', USUNIETA, { 'x-faktway-sciezka': '/biuro' }));
-  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
 it('przejście w przeglądarce na stronę firmy (sama strona, bez ramki) prowadzi do /biuro', async () => {
   h.ciasteczka = new Map([['ksef.active_org', USUNIETA]]);
   pamiecZadania.clear();
-  await expect(getPageContext()).rejects.toThrow('redirect:/biuro');
+  await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
   h.ciasteczka = new Map();
   pamiecZadania.clear();
-  await expect(getPageContext()).rejects.toThrow('redirect:/biuro');
+  await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
 describe('odebrany dostęp do ostatniej firmy, a są inne', () => {
@@ -338,6 +338,24 @@ describe('odebrany dostęp do ostatniej firmy, a są inne', () => {
     expect(cel.origin + cel.pathname).toBe('https://app.example.test/dashboard');
   });
 
+  it('wraca z parametrami adresu', async () => {
+    expect((await wejdz('/biuro?miesiac=2026-10', USUNIETA)).droga).toEqual(przez('/biuro?miesiac=2026-10'));
+  });
+
+  it('firma z ciasteczka, która dalej jest na liście, zostaje', async () => {
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', FIRMA);
+    expect(odpowiedz.headers.getSetCookie().join()).toContain(`ksef.active_org=${FIRMA}`);
+  });
+
+  it('pobranie strony przez Nexta (bez text/html) dostaje zwykły tekst, więc przeglądarka wczyta stronę od nowa', async () => {
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA, { accept: '*/*' });
+    expect([odpowiedz.status, odpowiedz.headers.get('location')]).toEqual([200, null]);
+    expect(odpowiedz.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(odpowiedz.headers.get('cache-control')).toBe('private, no-store');
+    expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+    expect(h.zapytania).toEqual([]);
+  });
+
   it('przed kodem 2FA nie wybiera firmy', async () => {
     h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
     const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
@@ -358,7 +376,7 @@ describe('odebrany dostęp do ostatniej firmy, a są inne', () => {
 describe('proxy i ramka tak samo rozumieją „nie ma żadnej firmy”', () => {
   it.each(CIASTECZKA)('zaproszenie albo odebrany dostęp to nie firma, %s: /biuro bez pętli', async (_opis, firma) => {
     h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, status: 'invited' }, { ...czlonkostwo, status: 'revoked' }], error: null });
-    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/biuro']);
+    expect((await wejdz('/dashboard', firma)).droga.at(-1)).toBe('/biuro');
     expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro']);
   });
 

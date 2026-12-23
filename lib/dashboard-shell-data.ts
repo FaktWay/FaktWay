@@ -121,11 +121,12 @@ function tenantFromActiveRow(
  * Dokąd odesłać kogoś, kto nie ma aktywnej firmy (Z-056):
  * - ma inne firmy niż ta z ciasteczka (odebrany dostęp): wybór firmy w proxy
  *   i powrót na tę samą stronę, jak przy braku ciasteczka;
- * - nie ma żadnej i pracuje w biurze: panel biura;
+ * - nie ma żadnej i pracuje w biurze: panel biura, też przez proxy, bo
+ *   przekierowanie z ramki panelu na `/biuro` w tej samej ramce zapętla Nexta;
  * - reszta: `/onboarding`.
  *
  * Lista członkostw ma ten sam warunek (`user_id`, `status = active`) co wybór
- * firmy w proxy (`wybierzFirme`), więc obie decyzje się zgadzają i nie ma pętli.
+ * firmy w proxy (`wybierzFirme`), więc obie decyzje się zgadzają.
  * O biuro pyta dopiero przy pustej liście. Błąd odczytu członkostw albo biur
  * rzuca. Awaria odczytu samej flagi to flaga wyłączona, jak w całej aplikacji
  * (`getGlobalFlag` nie rzuca), więc wtedy zostaje `/onboarding`.
@@ -134,7 +135,7 @@ export async function adresBezFirmy(
   rows: readonly MembershipTenantRow[],
   activeOrg: string | null | undefined,
 ): Promise<string> {
-  if (rows.length === 0) return (await maDostepDoBiura()) ? PANEL_BIURA : '/onboarding';
+  if (rows.length === 0) return (await maDostepDoBiura()) ? adresWyboruFirmy(PANEL_BIURA) : '/onboarding';
   // Firma z ciasteczka jest na liście, tylko bez danych: ponowny wybór dałby ją znowu.
   if (rows.some((r) => r.organization_id === activeOrg)) return '/onboarding';
   return adresWyboruFirmy((await headers()).get(NAGLOWEK_SCIEZKI) ?? '/dashboard');
@@ -164,9 +165,9 @@ export async function assertDashboardShellAccess(): Promise<{ maFirme: boolean }
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   if (tenantFromActiveRow(rows.find((r) => r.organization_id === activeOrg))) return { maFirme: true };
 
-  const adres = await adresBezFirmy(rows, activeOrg);
-  const sciezka = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '';
-  if (adres !== PANEL_BIURA || !czyWPaneluBiura(sciezka)) redirect(adres);
+  const adres = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '';
+  const wPanelu = czyWPaneluBiura(adres.split('?')[0]!);
+  if (rows.length > 0 || !wPanelu || !(await maDostepDoBiura())) redirect(await adresBezFirmy(rows, activeOrg));
   return { maFirme: false };
 }
 
