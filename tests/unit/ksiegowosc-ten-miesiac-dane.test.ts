@@ -327,6 +327,23 @@ describe('Z-021: składka zdrowotna za styczeń według formy', () => {
     expect(doZatwierdzenia(poZaplacie).map((p) => p.rodzaj)).toEqual(['ryczalt']);
   });
 
+  it('ryczałt, styczeń 2026: składka wpisana jako zapłata spoza wyliczenia, potem zapłacona wersja wyliczona; luty odlicza ją raz', async () => {
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2026, [wiersz('2026-01-20', 1_500_000), wiersz('2026-02-20', 1_500_000)]), wersje: [PROFIL], wpisy: [] };
+    // Oba zapisy to kolejne wersje tego samego rozliczenia (UNIQUE firma, okres, rodzaj, wersja), więc liczy się tylko przyrost ponad zapłaconą kwotę.
+    const reczna = (kwota: number) => ({ ...rozliczenie('2026-01-01', 'zdrowotna', kwota, '2026-02-10', 0, 1), reczna: true });
+    const wyliczona = rozliczenie('2026-01-01', 'zdrowotna', 49_835, '2026-02-16', 0, 2);
+    const odliczone = async (...wiersze: Record<string, unknown>[]) => {
+      mocks.wiersze = wiersze;
+      const { dane } = await odczyt('2026-02');
+      return [dane.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr, dane.wynik.ryczalt?.ryczaltGr];
+    };
+    const raz = await odliczone(reczna(49_835));
+    expect(raz[0]).toBe(24_918);
+    expect(await odliczone(reczna(49_835), wyliczona)).toEqual(raz);
+    // Wpisana mniejsza kwota i dopłata do wyliczonej: razem dalej jedna składka.
+    expect(await odliczone(reczna(40_000), wyliczona)).toEqual(raz);
+  });
+
   it('zapisana składka za styczeń: ukryta przed klientem, gdy podpis ma którykolwiek rok, z którego mogła być policzona', async () => {
     mocks.wiersze = [rozliczenie('2027-01-01', 'zdrowotna', 49_835, null)];
     const ukryta = async () => (await odczyt()).dane.rozliczenia.map((r) => r.tylkoBiuro === true);

@@ -206,6 +206,8 @@ describe('brak jednej pozycji nie zabiera pozostałych', () => {
   // Z-021: zmiana świadoma. Styczeń ryczałtu bierze kwoty nowego roku, więc brak roku składkowego dotyczy skali i liniowego.
   it.each(['skala', 'liniowy'] as const)('styczeń 2026: bez parametrów roku składkowego 2025/2026 brak samej zdrowotnej, z nazwą roku (%s)', (forma) => {
     const w = tenMiesiac(wejscie({ miesiac: '2026-01', wersje: [{ ...PROFIL, forma, stawkaDomyslna: null }] }));
+    // Bez KPiR w wejściu zaliczki też nie ma (osobny powód); składki społeczne liczą się dalej.
+    expect(kwoty(w)).toEqual([['pit', 'brak'], ['zus_spoleczne', 192_676], ['zdrowotna', 'brak']]);
     expect(brakPozycji(w, 'zdrowotna')).toContain('od lutego 2025 r. do stycznia 2026 r.');
   });
 
