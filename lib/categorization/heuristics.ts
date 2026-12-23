@@ -20,7 +20,7 @@ const HEURISTIC_RULES: HeuristicRule[] = [
   {
     keywords: ['benzyna', 'olej napędowy', 'pb95', 'pb98', 'diesel', 'paliwo', 'adblue', 'lpg', 'gaz lpg'],
     // Zwroty angielskie („add on”, „roll on”) i buty marki On to nie olej napędowy.
-    krotkie: { slowo: 'on', niePo: 'add|buty|carry|clip|log|plug|power|roll|sign|slip|snap|stick|switch|try|turn' },
+    krotkie: { slowo: 'on', niePo: 'add|always|buty|carry|clip|hands|log|plug|power|roll|sign|slip|snap|stick|switch|try|turn' },
     kpir_column: 'col_13',
     category_label: 'Paliwo',
   },
@@ -53,8 +53,8 @@ const HEURISTIC_RULES: HeuristicRule[] = [
       'restauracja', 'kawiarnia', 'catering', 'cateringów', 'pizza', 'obiad', 'obiadów',
       'kolacja', 'śniadanie', 'kebab', 'kebabów', 'sushi',
     ],
-    // „10 bar” to ciśnienie, „sound bar” to głośnik.
-    krotkie: { slowo: 'bar', niePo: '\\p{N}|sound' },
+    // „10 bar” to ciśnienie, a „sound bar”, „grab bar” czy „protein bar” to towar, nie lokal.
+    krotkie: { slowo: 'bar', niePo: '\\p{N}|chocolate|energy|grab|light|power|protein|roll|sound|space|status|task|tool|tow' },
     kpir_column: 'col_13',
     category_label: 'Reprezentacja',
   },

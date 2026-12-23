@@ -149,8 +149,8 @@ describe('krótkie słowa „on” i „bar”', () => {
   it.each([
     'Online', 'Marathon', 'Barbara', 'Bary i Stoły', 'Lombar', 'Bar-kod', 'Barów',
     // Koniec nazwy nie dokłada obcych znaczeń: ciśnienie, przymiotniki i zwroty angielskie.
-    'Manometr 10 bar', 'Manometr 2,5 bar', 'Sound bar', 'T-bar',
-    'Pakiet add-on', 'Dezodorant roll on', 'Single sign on', 'Buty slip on', 'Dezodorant roll-on (50 ml)',
+    'Manometr 10 bar', 'Manometr 2,5 bar', 'Sound bar', 'Grab bar', 'Baton protein bar', 'Tool bar', 'T-bar',
+    'Pakiet add-on', 'VPN always on', 'Szkolenie hands on', 'Dezodorant roll on', 'Single sign on', 'Buty slip on', 'Dezodorant roll-on (50 ml)',
   ])('„%s” nie dostaje kategorii', (nazwa) => {
     expect(kategoria(nazwa)).toBeNull();
   });
