@@ -102,13 +102,31 @@ describe('po-kolei.sh', () => {
     expect(wpisy()).toEqual(['a start', 'posprzątane', 'b start', 'b koniec']);
   });
 
-  it('zatrzymanie w kolejce: skrypt kończy, polecenie nigdy nie rusza', async () => {
+  it('czekający śpi: 3 sekundy w kolejce to mniej niż 0,5 s procesora, a po zwolnieniu blokady rusza w najwyżej 3 s', async () => {
+    const a = koniec(start('a', ...praca('a', 3)));
+    await czekaj(() => wpisy().includes('a start'));
+    // `times` w powłoce nad skryptem: drugi wiersz to procesor skryptu i wszystkich jego potomków.
+    env.LC_ALL = 'C';
+    const nad = spawn('bash', ['-c', 'bash "$@"; kod=$?; times >"$DZIENNIK.czas"; exit $kod', 'nad', SKRYPT, ...praca('b', 0)], { cwd: join(dir, 'b'), env, detached: true });
+    const b = koniec(nad);
+    await a;
+    const od = Date.now();
+    await czekaj(() => wpisy().includes('b start'));
+    expect(Date.now() - od).toBeLessThan(3000);
+    expect((await b).out).toContain('Czekam');
+    const potomkowie = readFileSync(`${dziennik}.czas`, 'utf8').trim().split('\n')[1];
+    const czasy = [...potomkowie.matchAll(/(\d+)m([\d.]+)s/g)].map(([, min, sek]) => Number(min) * 60 + Number(sek));
+    expect(czasy).toHaveLength(2);
+    expect(czasy[0] + czasy[1]).toBeLessThan(0.5);
+  });
+
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('zatrzymanie w kolejce (%s): skrypt kończy, polecenie nigdy nie rusza', async (sygnal) => {
     const a = koniec(start('a', ...praca('a', 1)));
     await czekaj(() => wpisy().includes('a start'));
     const b = start('b', ...praca('b', 0));
     const poB = koniec(b);
     await new Promise((r) => b.stderr?.once('data', r));
-    if (b.pid) process.kill(b.pid, 'SIGTERM');
+    if (b.pid) process.kill(b.pid, sygnal);
     expect((await poB).kod).not.toBe(0);
     await a;
     await new Promise((r) => setTimeout(r, 300));
@@ -124,6 +142,19 @@ describe('po-kolei.sh', () => {
     const w = await koniec(start('a', ...praca('a', 0)));
     expect(w.kod).toBe(2);
     expect(w.out).toContain('usage: lockf');
+    expect(wpisy()).toEqual([]);
+  });
+
+  it('narzędzie blokady psuje się dopiero w trakcie czekania: jawny błąd, polecenie nie rusza', async () => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    // Pierwsza próba: zajęte. Każda następna: błąd.
+    writeFileSync(join(bin, 'lockf'), '#!/bin/sh\n[ -e "$DZIENNIK.proba" ] || { : >"$DZIENNIK.proba"; exit 75; }\necho "lockf: awaria" >&2\nexit 71\n');
+    chmodSync(join(bin, 'lockf'), 0o755);
+    env.PATH = `${bin}${delimiter}${env.PATH}`;
+    const w = await koniec(start('a', ...praca('a', 0)));
+    expect(w.kod).toBe(2);
+    expect(w.out).toContain('lockf: awaria');
     expect(wpisy()).toEqual([]);
   });
 

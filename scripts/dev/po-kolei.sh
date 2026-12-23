@@ -23,10 +23,13 @@ katalog="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 2
 blokada="$katalog/ciezkie-polecenie.lock"
 if command -v lockf >/dev/null 2>&1; then
   # Forma z deskryptorem, bez polecenia: `man lockf` na macOS 26, sprawdzona testem na Macu.
+  # Czekający śpi i próbuje co sekundę: `lockf -s 9` (także z `-t 60`) nie śpi, tylko kręci
+  # się w kółko i zabiera cały rdzeń temu, kto ma blokadę (macOS 26.6, zmierzone 23.12.2026).
   sprobuj=(lockf -s -t 0 9)
-  zaczekaj=(lockf -s 9)
+  zaczekaj=(sleep 1)
   zajeta=75
 elif command -v flock >/dev/null 2>&1; then
+  # `flock 9` śpi w jądrze. Próba po nim tylko potwierdza blokadę, którą już mamy.
   sprobuj=(flock -n 9)
   zaczekaj=(flock 9)
   zajeta=1
@@ -38,18 +41,23 @@ fi
 # Blokadę trzyma ten skrypt przez deskryptor 9. Polecenie go nie dostaje.
 exec 9>>"$blokada" || exit 2
 odmowa="$("${sprobuj[@]}" 2>&1)"
-case $? in
-  0) ;;
-  "$zajeta")
-    # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
-    echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" | cut -c1-300)" >&2
-    "${zaczekaj[@]}" &
-    trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
-    wait $! || exit 2 ;;
-  *)
-    echo "Nie da się założyć blokady: $odmowa" >&2
-    exit 2 ;;
-esac
+wynik=$?
+if [ "$wynik" = "$zajeta" ]; then
+  # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
+  echo "Czekam na swoją kolej. Teraz działa: $(head -n 1 "$blokada" | cut -c1-300)" >&2
+fi
+while [ "$wynik" = "$zajeta" ]; do
+  # W tle i z `wait`, żeby sygnał przerwał czekanie od razu.
+  "${zaczekaj[@]}" &
+  trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
+  wait $! || exit 2
+  odmowa="$("${sprobuj[@]}" 2>&1)"
+  wynik=$?
+done
+if [ "$wynik" != 0 ]; then
+  echo "Nie da się założyć blokady: $odmowa" >&2
+  exit 2
+fi
 printf '%s, od %s: %s\n' "$PWD" "$(date +%H:%M)" "$*" >"$blokada"
 
 # Wszyscy potomkowie procesu $1, jednym odczytem listy procesów.
