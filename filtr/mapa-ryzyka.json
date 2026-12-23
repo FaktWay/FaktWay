@@ -1158,6 +1158,8 @@
         "supabase/migrations/00243_biura.sql",
         "supabase/migrations/00244_biuro_miesiace.sql",
         "supabase/migrations/00245_biuro_kwoty.sql",
+        "supabase/migrations/00246_biuro_klienta.sql",
+        "lib/biuro/biuro-klienta.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",
         "lib/biuro/stan-miesiaca.ts",

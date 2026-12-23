@@ -110,6 +110,14 @@ export async function putTenantLogo(key: string, tenantId: string, data: Buffer,
 /** Plik logo albo `null`, gdy go nie ma. Inny błąd magazynu rzuca. */
 export async function getTenantLogo(key: string, tenantId: string): Promise<Buffer | null> {
   assertLogoKey(key, tenantId);
+  return czytajObiektLogo(key);
+}
+
+/**
+ * Sam odczyt obiektu, wspólny z logo biura (`logo-biura.ts`). Klucza nie
+ * sprawdza: robi to wywołujący, zanim tu trafi.
+ */
+export async function czytajObiektLogo(key: string): Promise<Buffer | null> {
   const { bucketName } = getR2Config();
   let response;
   try {
