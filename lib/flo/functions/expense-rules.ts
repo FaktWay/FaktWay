@@ -28,13 +28,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf, toGrosze } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import { storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { roundToDecimals, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
 
 // ═══════════════════════════════════════════════════════════════
@@ -66,8 +67,8 @@ export function computeBounds(amounts: readonly number[]): RuleBounds {
   const max = Math.max(...positive);
 
   return {
-    minAmount: Math.round(toGrosze(min) / BOUND_FACTOR) / 100,
-    maxAmount: Math.round(toGrosze(max) * BOUND_FACTOR) / 100,
+    minAmount: roundToDecimals(toGrosze(min) / BOUND_FACTOR, 0) / 100,
+    maxAmount: roundToDecimals(toGrosze(max) * BOUND_FACTOR, 0) / 100,
   };
 }
 

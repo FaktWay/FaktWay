@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { normalizeSellerName, readNameRules } from '@/lib/categorization/name-rule';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 import { amountDueOf } from '@/lib/invoices/amount-due';
 import type { FloProposalKind } from '@/types/flo';
 
@@ -136,9 +137,6 @@ async function sellerRules(payload: Record<string, unknown>, tenantId: string): 
   if (error) throw new Error(error.message);
   return data ? [data, ...byName] : byName;
 }
-
-/** Kwota w pełnych groszach, do porównań i zaokrągleń bez ułamków dwójkowych. */
-export const toGrosze = (amount: number): number => Math.round(amount * 100);
 
 /**
  * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
