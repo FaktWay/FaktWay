@@ -134,7 +134,7 @@ uruchamiasz po kolei, nigdy razem.
   magazynie (`useSyncExternalStore`, wzór `stan/naleznosci.tsx`): osobny
   `useState` w każdym ekranie zostawia pod arkuszem stary stan.
 
-## Android (od M12a, sprawdzone w kodzie expo-router 58, bez emulatora)
+## Android (od M12a w kodzie, od M12b na emulatorze w GitHub Actions)
 
 Zasady wyglądu: `ZASADY-DESIGNU.md`, sekcja 10. Pilnuje `tests/unit/mobile-android.test.ts`.
 
@@ -164,7 +164,17 @@ Zasady wyglądu: `ZASADY-DESIGNU.md`, sekcja 10. Pilnuje `tests/unit/mobile-andr
 - Bez Android SDK sprawdzasz: `pnpm exec expo export --platform android` (pakiet
   JS) i `pnpm exec expo prebuild --platform android --no-install --clean`
   (manifest, uprawnienia, ikona, czcionki; katalog `android/` jest poza gitem).
-  Kotlin i Compose sprawdzi dopiero build w Android Studio (M12b).
+  Kotlin, Compose i wygląd sprawdza workflow „Aplikacja na Androida”
+  (`gh workflow run android.yml --ref main`, na innej gałęzi `--ref <gałąź>`):
+  APK, obchód listy 7a i zrzuty. Runbook: `docs/runbooks/android-apk.md`.
+- Ustawienia natywne, których `app.json` nie zna (miniatura w ostatnich
+  aplikacjach, kolor przycisków okien), są w `plugins/android-marka.js`.
+- Arkusz `formSheet` nie ma na Androidzie paska: ekran z „Wyślij” albo
+  „Anuluj” w pasku dostaje tam `presentation: 'modal'` (wzór `faktury/_layout.tsx`).
+- Menu w pasku (`Stack.Toolbar.Menu`) nazywa dla TalkBack dopiero
+  `accessibilityLabel`; samo `title` go nie daje.
+- Kolory paska zakładek podajesz jawnie (`backgroundColor`, `indicatorColor`):
+  domyślne bierze system z motywu telefonu, nie z marki.
 
 ## Dane z bazy i API (od M7)
 
