@@ -21,6 +21,10 @@ import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-envi
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
 
 vi.mock('server-only', () => ({}));
+const { alertCritical } = vi.hoisted(() => ({
+  alertCritical: vi.fn(async (..._tresc: unknown[]): Promise<void> => { throw new Error('alarm'); }),
+}));
+vi.mock('@/lib/alerts/slack', async (oryginal) => ({ ...(await oryginal<object>()), alertCritical }));
 
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -111,9 +115,22 @@ async function zdarzenia(runner: (ctx: JobContext) => Promise<unknown>): Promise
   return JSON.stringify(wyslane);
 }
 
-const alarmy = async () => Promise.all([
-  checkKsefLifecycleViolations(), checkKsefReconciliationAnomalies(), checkStaleInboxSync(), checkStaleKsefHistorySync(), checkStaleKsefSendingInvoices(),
-]);
+/**
+ * Alarmy KSeF z treścią. Inne testy zostawiają w tej bazie faktury, o których strażnik
+ * alarmuje. Atrapa odmawia wysyłki, więc alarm nie trafia do pamięci „już wysłany”
+ * i drugi przebieg da się porównać z pierwszym.
+ */
+async function alarmy(): Promise<unknown[]> {
+  const wynik: unknown[] = [];
+  for (const sprawdzenie of [
+    checkKsefLifecycleViolations, checkKsefReconciliationAnomalies, checkStaleInboxSync, checkStaleKsefHistorySync, checkStaleKsefSendingInvoices,
+  ]) {
+    alertCritical.mockClear();
+    const odpowiedz = await sprawdzenie().catch((e: Error) => e.message);
+    wynik.push({ odpowiedz, wyslane: alertCritical.mock.calls });
+  }
+  return structuredClone(wynik);
+}
 
 async function usunObca() {
   await admin.from('tenants').delete().eq('id', OBCA_FIRMA);
@@ -146,7 +163,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     await usunObca();
     const zapisy = [
-      await admin.from('tenants').insert({ id: OBCA_FIRMA, nip: '9480000073', name: 'Firma spoza demo' }),
+      await admin.from('tenants').insert({ id: OBCA_FIRMA, nip: '9480260265', name: 'Firma spoza demo' }),
       await admin.from('invoices').insert({
         id: OBCA_FAKTURA, tenant_id: OBCA_FIRMA, direction: 'outgoing', internal_number: 'FV/OBCA/1', invoice_type: 'VAT', ksef_status: 'draft',
         issue_date: '2026-11-05', net_total: 100, vat_total: 23, gross_total: 123, fa3_data: {}, seller_data: {}, buyer_data: {},
