@@ -327,6 +327,73 @@ describe('classifyForProcessing', () => {
     });
   });
 
+  // Z-064: import sprzed Z-013 zapisywał numer dosłownie („FV&#47;1/09/2026”).
+  describe('numer z odwołaniem do znaku w fakturze z importu', () => {
+    const ZAPISY = ['FV&#47;1/09/2026', 'FV&#x2F;1/09/2026'];
+    const sprzedaz = (patch: Row) => local({
+      origin: 'file_import', internal_number: 'FV/1/09/2026', buyer_nip: '1111111111', issue_date: '2026-09-10', gross_total: 123, ...patch,
+    });
+    const zakup = (patch: Row) => local({
+      direction: 'incoming', origin: 'file_import', internal_number: 'FV/1/09/2026', seller_nip: '1111111111', issue_date: '2026-09-10', ...patch,
+    });
+    const wynik = (kierunek: 'outgoing' | 'incoming', ...invoices: Row[]) => {
+      db.tables.invoices = invoices;
+      return classifyForProcessing(ctxFor(kierunek), ledger({ direction: kierunek }));
+    };
+
+    it.each(ZAPISY)('sprzedaż %s: ten sam wynik co przy zwykłym zapisie', async (internal_number) => {
+      for (const [patch, oczekiwane] of [
+        [{}, { action: 'resolve', status: 'skipped', reason: 'already_present', invoiceId: 'lok-1' }],
+        [{ origin: 'app', notes: '[import] jpk_fa', ksef_status: 'draft', ksef_environment: null }, { action: 'block', reason: 'number_conflict', invoiceId: 'lok-1' }],
+        [{ ksef_status: 'draft', ksef_environment: null }, { action: 'block', reason: 'number_conflict', invoiceId: 'lok-1' }],
+        [{ gross_total: 124 }, { action: 'block', reason: 'file_import_mismatch', invoiceId: 'lok-1' }],
+        [{ ksef_number: 'INNY-KSEF' }, { action: 'block', reason: 'number_taken_local', invoiceId: 'lok-1' }],
+      ] as Array<[Row, Row]>) {
+        expect(await wynik('outgoing', sprzedaz(patch))).toEqual(oczekiwane);
+        expect(await wynik('outgoing', sprzedaz({ ...patch, internal_number }))).toEqual(oczekiwane);
+      }
+    });
+
+    it.each(ZAPISY)('zakup %s: ten sam wynik co przy zwykłym zapisie', async (internal_number) => {
+      const jest = { action: 'resolve', status: 'skipped', reason: 'already_present', invoiceId: 'lok-1' };
+      for (const patch of [{}, { origin: 'app', notes: '[import] fa3_xml' }] as Row[]) {
+        expect(await wynik('incoming', zakup(patch))).toEqual(jest);
+        expect(await wynik('incoming', zakup({ ...patch, internal_number }))).toEqual(jest);
+      }
+      // Inny sprzedawca albo inna data to inna faktura.
+      expect(await wynik('incoming', zakup({ internal_number, seller_nip: '5260001246' }))).toEqual({ action: 'download', repair: false });
+      expect(await wynik('incoming', zakup({ internal_number, issue_date: '2026-09-11' }))).toEqual({ action: 'download', repair: false });
+    });
+
+    it.each(ZAPISY)('numer %s wpisany ręcznie nie jest dekodowany: pobieramy jak dotąd', async (internal_number) => {
+      for (const patch of [{ origin: 'app', notes: null }, { origin: 'app', notes: 'uwaga [import]' }, { origin: 'ocr' }] as Row[]) {
+        expect(await wynik('outgoing', sprzedaz({ ...patch, internal_number }))).toEqual({ action: 'download', repair: false });
+        expect(await wynik('incoming', zakup({ ...patch, internal_number }))).toEqual({ action: 'download', repair: false });
+      }
+    });
+
+    it('inna firma, inny numer i drugi kierunek nie zajmują numeru', async () => {
+      const internal_number = ZAPISY[0]!;
+      expect(await wynik('outgoing',
+        sprzedaz({ internal_number, tenant_id: 'inna' }), sprzedaz({ internal_number: 'FV&#47;2/09/2026' }), zakup({ internal_number }),
+      )).toEqual({ action: 'download', repair: false });
+    });
+
+    it('zwykły zapis ma pierwszeństwo, a dwa dawne wiersze o tym samym numerze to konflikt', async () => {
+      expect(await wynik('outgoing', sprzedaz({ id: 'zwykla' }), sprzedaz({ id: 'dawna', internal_number: ZAPISY[0] })))
+        .toMatchObject({ action: 'resolve', reason: 'already_present', invoiceId: 'zwykla' });
+      expect(await wynik('outgoing', sprzedaz({ id: 'a', internal_number: ZAPISY[0] }), sprzedaz({ id: 'b', internal_number: ZAPISY[1] })))
+        .toMatchObject({ action: 'block', reason: 'local_conflict' });
+    });
+
+    it('dawny wiersz poza pierwszą stroną odczytu też jest znaleziony', async () => {
+      db.maxRows = 1000;
+      const inne = Array.from({ length: 1000 }, (_, i) => sprzedaz({ id: `a-${String(i).padStart(4, '0')}`, internal_number: `INNA&#47;${i}` }));
+      expect(await wynik('outgoing', ...inne, sprzedaz({ id: 'z-ostatnia', internal_number: ZAPISY[0] })))
+        .toMatchObject({ action: 'resolve', reason: 'already_present', invoiceId: 'z-ostatnia' });
+    });
+  });
+
   it('krok 4 — nic nie zajmuje faktury → pobranie', async () => {
     expect(await classifyForProcessing(ctxFor(), ledger())).toEqual({ action: 'download', repair: false });
   });

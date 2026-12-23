@@ -210,6 +210,17 @@ describe('D-A4-1: cudzy 440 — weryfikacja treści oryginału z KSeF', () => {
     expect(evidence()).toBe(false);
   });
 
+  it.each(['&#321;', '&#x141;'])('Z-064: nabywca oryginału zapisany odwołaniem %s → klient widzi zwykły tekst', async (l) => {
+    const xml = fromOtherProgram(ourXml()).replace('<Nazwa>Klient</Nazwa>', `<Nazwa>${l}ódź &amp; Syn</Nazwa>`);
+    expect(xml).toContain(`${l}ódź`);
+    seedKsefInvoice(m.ksef, { session: 'S-OBCA', ksefNumber: 'K-OBCA', xml });
+
+    const error = await failing(runSubmitInvoice(event(), ctx(0)));
+
+    expect(classifySendError(error).code).toBe('KSEF_NUMBER_TAKEN');
+    expect(sendVerdictIn(error)?.customerMessage).toContain('dla Łódź & Syn, NIP 5252241585');
+  });
+
   it('ten sam plik w sesji spoza historii (np. sprzed 00099) → nasza faktura: accepted z numerem oryginału, wpis z sesją dla UPO', async () => {
     seedKsefInvoice(m.ksef, { session: 'S-STARA', ksefNumber: 'K-STARA', xml: ourXml() });
 

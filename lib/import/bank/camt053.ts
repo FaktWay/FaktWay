@@ -1,5 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
+
 import { groszeZKwotyXml } from './kwoty';
 import { rachunekZnormalizowany } from './rachunek';
 import { cleanText } from './tekst';
@@ -31,6 +33,8 @@ const parser = new XMLParser({
   trimValues: true,
   removeNSPrefix: true,
   isArray: (name) => ARRAYS.has(name),
+  // Odwołania do znaków (`&#x141;` → „Ł”), Z-064.
+  entityDecoder: DEKODER_XML,
 });
 
 export function looksLikeCamt053(text: string): boolean {
@@ -45,10 +49,11 @@ function list(value: unknown): Node[] {
   return (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(node).filter((n): n is Node => n !== null);
 }
 
+/** Parser przycina pola przed rozkodowaniem odwołań, więc `&#13;` na brzegu przycinamy tutaj. */
 function text(value: unknown): string | null {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return value.trim();
   const n = node(value);
-  return n && typeof n['#text'] === 'string' ? (n['#text'] as string) : null;
+  return n && typeof n['#text'] === 'string' ? (n['#text'] as string).trim() : null;
 }
 
 function path(root: unknown, ...keys: string[]): unknown {

@@ -1,6 +1,7 @@
 import { request as httpsRequest, type RequestOptions } from 'node:https';
 import { XMLParser } from 'fast-xml-parser';
 import { isBypassAllowedEnv } from '@/lib/security/environment';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 import { decodeSoapXml } from './xml-entities';
 
 /**
@@ -141,7 +142,8 @@ function unsoap(raw: string): string | null {
   return m?.[1] ?? null;
 }
 
-const xmlParser = new XMLParser({ parseTagValue: false });
+// Odwołania do znaków w wewnętrznym XML (`&#x141;` → „Ł”), Z-064.
+const xmlParser = new XMLParser({ parseTagValue: false, entityDecoder: DEKODER_XML });
 
 interface BirErrorPayload {
   ErrorCode?: string;
@@ -277,7 +279,10 @@ export async function lookupCompanyByNip(
         throw new Error(`GUS: ${birErr}`);
       }
 
-      const r = dane as Record<string, string | undefined>;
+      // Parser przycina pola przed rozkodowaniem odwołań, więc `&#13;` na brzegu przycinamy tutaj.
+      const r = Object.fromEntries(
+        Object.entries(dane).map(([pole, v]) => [pole, typeof v === 'string' ? v.trim() : v]),
+      ) as Record<string, string | undefined>;
 
       return {
         kind: 'found',
