@@ -26,6 +26,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { isUuid } from '@/lib/supabase/active-org';
 
 /**
@@ -68,16 +69,24 @@ async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
   }
 }
 
+/** Moduł księgowości wyłączony: firma nie ma ustawień podatkowych, więc zdanie do nich nie odsyła. */
+const RACHUNEK_BEZ_MODULU = 'Numer rachunku składkowego jest w PUE ZUS.';
+
 /**
- * Najnowszy zapisany rachunek składkowy, a nie z ustawień miesiąca kwot: płatnik ma
- * jeden numer, a klient mógł go wpisać w ustawieniach od późniejszego miesiąca.
+ * Zdanie o rachunku składkowym, wspólne dla obu składek. Numer to najnowszy zapisany,
+ * a nie z ustawień miesiąca kwot: płatnik ma jeden, a klient mógł go wpisać w ustawieniach
+ * od późniejszego miesiąca. Ustawienia podatkowe to dane modułu, więc czyta się je tylko
+ * przy włączonym module (NZ-WYL-01); kwoty biura mają własną flagę.
  */
-async function rachunekSkladkowy(caller: MobileCaller): Promise<string | null> {
+async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<string> {
+  const { tenantId } = orgOf(caller);
   try {
-    const wersje = await czytajWersjeProfilu(caller.db, orgOf(caller).tenantId);
-    return wersje.findLast((w) => w.nrsZus)?.nrsZus ?? null;
+    if (!(await czyKsiegowoscWlaczona(caller.db, tenantId, 'ustawienia')).wlaczony) return RACHUNEK_BEZ_MODULU;
+    const nrs = (await czytajWersjeProfilu(caller.db, tenantId)).findLast((w) => w.nrsZus)?.nrsZus ?? null;
+    // NIP, mikrorachunek i forma (tu dowolna) dotyczą tylko podatków.
+    return daneDoPrzelewu('zus_spoleczne', miesiac, null, null, nrs, 'ryczalt');
   } catch {
-    throw new MobileUpstreamError('biuro.kwoty.profil');
+    throw new MobileUpstreamError('biuro.kwoty.rachunek');
   }
 }
 
@@ -107,9 +116,9 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
   }
 
   const miesiac = pierwsza.miesiac.slice(0, 7);
-  const [{ zaplaty }, nrs] = await Promise.all([
+  const [{ zaplaty }, przelew] = await Promise.all([
     czytajPoprzednioZaplacone(db, miesiac, pierwsza.wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
-    rachunekSkladkowy(caller),
+    przelewSkladek(caller, miesiac),
   ]);
   const skladki = kwoty.map((k): KwotaOdBiura => {
     const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
@@ -121,8 +130,7 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
       kwotaGr: k.kwota_gr,
       termin: k.termin,
       zaplaconoO: k.zaplacono_o,
-      // Składki idą na rachunek ZUS: NIP, mikrorachunek i forma (tu dowolna) dotyczą tylko podatków.
-      przelew: daneDoPrzelewu(k.rodzaj, miesiac, null, null, nrs, 'ryczalt'),
+      przelew,
       poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
     };
   });

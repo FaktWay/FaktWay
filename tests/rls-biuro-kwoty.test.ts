@@ -20,7 +20,7 @@ import {
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 // Flaga biura jest w bazie wyłączona; trasy aplikacji (Z-046) czytają ją klientem serwisowym.
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => true }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled' }));
 
 /**
  * 00245 na prawdziwej bazie (Z-025): kwoty zatwierdzone przez biuro.

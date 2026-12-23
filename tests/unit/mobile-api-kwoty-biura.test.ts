@@ -23,7 +23,7 @@ const CUDZA = '11111111-0000-4000-8000-000000000004';
 const PRACOWNIK = 'dddddddd-0000-4000-8000-000000000009';
 const NRS = '83101010230000261395100000';
 
-const fake = vi.hoisted(() => ({ flaga: vi.fn(async () => true) }));
+const fake = vi.hoisted(() => ({ flaga: vi.fn(async (_nazwa: string): Promise<boolean> => true) }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: fake.flaga }));
 vi.mock('@/lib/feature-flags/maintenance', () => ({ isMaintenanceMode: async () => false, MAINTENANCE_PATH: '/przerwa-techniczna' }));
 vi.mock('@/lib/rate-limit', async (orig) => ({
@@ -64,6 +64,9 @@ let biura: unknown[];
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
 let pytanieOPoprzednie: unknown;
+let flagi: Record<string, boolean>;
+/** `ksiegowosc_enabled` firmy. */
+let modulFirmy: boolean;
 /** Ścieżka → odpowiedź zamiast danych (awaria). */
 let awarie: Record<string, () => Response>;
 let wywolania: string[];
@@ -99,6 +102,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     case 'rpc/moje_poprzednio_zaplacone':
       pytanieOPoprzednie = await request.json();
       return Response.json(poprzednie);
+    case 'tenant_feature_flags': return Response.json(jeden ? { ksiegowosc_enabled: modulFirmy } : [{ ksiegowosc_enabled: modulFirmy }]);
     case 'tax_profiles': return Response.json(profile);
     case 'biuro_kwoty': {
       const wiersze = widoczne(kto, request.headers.get('x-active-org'))
@@ -136,7 +140,9 @@ const PODATKI = [
 ];
 
 beforeEach(() => {
-  fake.flaga.mockReset().mockResolvedValue(true);
+  flagi = { biuroEnabled: true, killKsiegowosc: false };
+  modulFirmy = true;
+  fake.flaga.mockReset().mockImplementation(async (nazwa) => flagi[nazwa] ?? false);
   kwoty = [skladka({}), skladka({ id: ZDROWOTNA_V1, rodzaj: 'zdrowotna', kwota_gr: 43_258 }), skladka({ id: CUDZA, tenant_id: ORG_B })];
   biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
   profile = [{ id: 'p1', valid_from: '2026-01-01', forma: 'skala', stawka_domyslna: null, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: NRS, najem: false }];
@@ -198,13 +204,20 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((po.pozycje[0] as KwotaOdBiura).przelew).toContain('PUE ZUS');
     // Żadnych faktur, kosztów ani rozliczeń: nie ma z czego policzyć kwoty od nowa.
     expect(new Set(wywolania)).toEqual(new Set([
-      'memberships', 'rpc/biuro_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tax_profiles',
+      'memberships', 'rpc/biuro_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
     ]));
   });
 
   it('rachunek ZUS wpisany w ustawieniach od późniejszego miesiąca też jest w danych do przelewu', async () => {
     profile = [{ ...profile[0], nrs_zus: null }, { ...profile[0], id: 'p2', valid_from: '2026-12-01' }];
     expect(((await wyslane()).pozycje[0] as KwotaOdBiura).przelew).toContain('83 1010');
+  });
+
+  it.each(['globalny stop', 'firma poza modułem'])('%s księgowości: kwoty biura zostają, a ustawień podatkowych trasa nie czyta', async (powod) => {
+    if (powod === 'globalny stop') flagi.killKsiegowosc = true;
+    else modulFirmy = false;
+    expect((await wyslane()).pozycje[0]).toMatchObject({ kwotaGr: 120_000, przelew: 'Numer rachunku składkowego jest w PUE ZUS.' });
+    expect(wywolania).not.toContain('tax_profiles');
   });
 
   it('kwota zmieniona po zapłacie ma obok poprzednią z datą zapłaty; druga pozycja jej nie ma', async () => {
@@ -248,7 +261,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     biura = [];
     expect(await (await pobierz()).json()).toEqual({ biuro: null });
     biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
-    fake.flaga.mockResolvedValue(false);
+    flagi.biuroEnabled = false;
     expect(await (await pobierz()).json()).toEqual({ biuro: null });
     expect(wywolania).not.toContain('biuro_kwoty');
   });
@@ -261,7 +274,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });
 
-  it.each(['biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
+  it.each(['biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
     awarie = { [sciezka]: awaria };
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });

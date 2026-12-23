@@ -20,7 +20,7 @@ export interface KwotaOdBiura {
   termin: string;
   /** Kiedy klient oznaczył tę kwotę jako zapłaconą; `null`: niezapłacona. */
   zaplaconoO: string | null;
-  /** Dane do przelewu, to samo zdanie co na stronie. */
+  /** Dane do przelewu: zdanie strony z rachunkiem ZUS, a przy wyłączonym module księgowości samo wskazanie PUE ZUS. */
   przelew: string;
   /**
    * Biuro zmieniło kwotę po zapłacie: ostatnia wcześniejsza kwota oznaczona jako zapłacona,
