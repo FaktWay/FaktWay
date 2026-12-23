@@ -55,6 +55,11 @@ export const ROLLOUT_ORDER: readonly {
   // prawdziwych danych, a rytm kosztów wykrywa się z historii — pierwszy
   // przebieg po dziesiątym dniu miesiąca zapytałby naraz wszystkie konta.
   { feature: 'W-04', kind: 'expense.missing' },
+  // Pytania biura (Z-020): promień 1, ale odpowiada się na nie tylko w aplikacji na telefon,
+  // więc bez kanarka karta stałaby u firm, które nie mają gdzie odpowiedzieć. Miejsce na liście
+  // to tylko układ panelu: etap każdy rodzaj ma osobno, a żaden nie czeka na poprzednika.
+  { feature: 'W-05', kind: 'expense.vehicle' },
+  { feature: 'K-06', kind: 'payment.unknown' },
   // O-01 pierwsze kroki: promień 1, karta tylko prowadzi do miejsca w apce.
   // W kanarku z tego samego powodu co W-04 i X-05 — nikt nie widział tego
   // kreatora na prawdziwym koncie, a trafia w najwrażliwszy moment, pierwszy

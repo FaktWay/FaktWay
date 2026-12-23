@@ -282,7 +282,7 @@ describe('FLO-01 — wygaszanie kart po terminie', () => {
 });
 
 describe('FLO-01 — strażnik kart porzuconych w „wykonuję”', () => {
-  it('500 porzuconych kart: jedno żądanie stałej długości, wpis audytu dla każdej, drugi przebieg bez zmian', async () => {
+  it('500 porzuconych kart: dwa żądania stałej długości, wpis audytu dla każdej, drugi przebieg bez zmian', async () => {
     const small = server({ flo_proposals: stuckCards(5) });
     await runFloTick(undefined, NOW, small.client, noTenants());
     audit.mockClear();
@@ -298,11 +298,16 @@ describe('FLO-01 — strażnik kart porzuconych w „wykonuję”', () => {
 
     expect(first.released).toBe(500);
     const release = releaseRequests(db.sent);
-    expect(release).toHaveLength(1);
-    expect(release[0]!.method).toBe('PATCH');
-    expect(release[0]!.url).toBe(releaseRequests(small.sent)[0]!.url);
-    expect(release[0]!.url.length).toBeLessThan(300);
-    expect(new URL(release[0]!.url).searchParams.has('id')).toBe(false);
+    // Dwa od Z-020: osobno pytania z wyborem (wracają jako otwarte) i osobno cała reszta.
+    expect(release).toHaveLength(2);
+    expect(new URL(release[0]!.url).searchParams.get('kind')).toContain('payment.unknown');
+    expect(new URL(release[1]!.url).searchParams.has('kind')).toBe(false);
+    release.forEach((request, i) => {
+      expect(request.method).toBe('PATCH');
+      expect(request.url).toBe(releaseRequests(small.sent)[i]!.url);
+      expect(request.url.length).toBeLessThan(300);
+      expect(new URL(request.url).searchParams.has('id')).toBe(false);
+    });
 
     // Wraca do „zatwierdzona” — człowiek już się zgodził.
     expect(proposals.slice(0, 500).every((p) => p.status === 'approved')).toBe(true);

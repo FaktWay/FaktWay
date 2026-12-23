@@ -36,6 +36,7 @@ import { isTaxKind, taxGateOpen } from '@/lib/flo/tax-profile';
 import {
   isFloProposalKind,
   type FloAction,
+  type FloAnswer,
   type FloEvidence,
   type FloListItem,
   type FloPreview,
@@ -315,6 +316,7 @@ export function toProposalView(row: FloProposalRow): FloProposalView | null {
   const kind: FloProposalKind = row.kind;
   const variant = FLO_KIND_VARIANT[kind];
   const payload = row.payload ?? {};
+  const odpowiedzi = maWyborOdpowiedzi(kind) ? readOdpowiedzi(payload) : null;
 
   return {
     id: row.id,
@@ -334,7 +336,34 @@ export function toProposalView(row: FloProposalRow): FloProposalView | null {
     createdAt: row.created_at,
     undoableUntil: readString(payload.undoableUntil) ?? undefined,
     ocrCard: kind === 'expense.review' ? readOcrCard(payload) : undefined,
+    ...(odpowiedzi ? { odpowiedzi } : {}),
   };
+}
+
+/** Rodzaje, na które klient odpowiada wyborem z listy w ładunku (Z-020). */
+export const RODZAJE_Z_WYBOREM = ['payment.unknown', 'expense.vehicle'] as const satisfies readonly FloProposalKind[];
+
+export function maWyborOdpowiedzi(kind: string): boolean {
+  return (RODZAJE_Z_WYBOREM as readonly string[]).includes(kind);
+}
+
+/**
+ * Odpowiedzi z ładunku albo `null`, gdy lista nie ma 2-6 różnych pozycji z id i
+ * etykietą. Jedno miejsce dla widoku i dla sprawdzenia wyboru, więc serwer
+ * przyjmuje tylko to, co klient mógł zobaczyć.
+ */
+export function readOdpowiedzi(payload: Record<string, unknown>): FloAnswer[] | null {
+  if (!Array.isArray(payload.odpowiedzi)) return null;
+  const lista: FloAnswer[] = [];
+  for (const wpis of payload.odpowiedzi as unknown[]) {
+    if (typeof wpis !== 'object' || wpis === null) return null;
+    const { id: surowe, label: etykieta } = wpis as Record<string, unknown>;
+    const id = readString(surowe);
+    const label = readString(etykieta);
+    if (!id || !label || lista.some((o) => o.id === id)) return null;
+    lista.push({ id, label });
+  }
+  return lista.length >= 2 && lista.length <= 6 ? lista : null;
 }
 
 /**

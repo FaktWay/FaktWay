@@ -186,6 +186,7 @@ describe('FLO — stan po wykonaniu (AUD-111)', () => {
             if (patch.status !== 'done') return (q.update as (p: unknown) => unknown)(patch);
             const chain: Record<string, unknown> = {
               eq: () => chain,
+              select: () => chain,
               then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'fixture write failed' } }).then(ok),
             };
             return chain;
