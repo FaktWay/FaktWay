@@ -73,6 +73,14 @@ export const FLO_TEMPLATES: Partial<Record<FloProposalKind, FloTemplate>> = {
     title: 'Brakuje dokumentu: {{sprzedawca}}',
     body: 'Co miesiąc masz tu koszt około {{kwota}}. W tym miesiącu go nie widzę — zgubił się dokument?',
   },
+  'payment.unknown': {
+    title: 'Przelew {{kwota}}. Co to było?',
+    body: 'Odbiorca: {{odbiorca}}. Data przelewu: {{data}}.',
+  },
+  'expense.vehicle': {
+    title: '{{sprzedawca}}, {{kwota}}. Do którego auta?',
+    body: 'Data zakupu: {{data}}.',
+  },
   'ksef.status': {
     title: 'Faktura {{numer}} przyjęta przez KSeF',
     body: 'Poświadczenie odbioru pobrane i schowane w archiwum.',

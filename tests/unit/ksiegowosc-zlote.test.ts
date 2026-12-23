@@ -130,8 +130,12 @@ function koszty(p: Przypadek, rok: number): KosztKpir[] {
   );
 }
 
-/** Wynik silnika w kształcie pól arkusza, miesiąc po miesiącu. */
-export function policzPrzypadek(p: Przypadek, parametry: (rok: number) => ParametryRoku | null) {
+/**
+ * Wynik silnika w kształcie pól arkusza, miesiąc po miesiącu. `tylkoTerminy`
+ * (G14) oddaje same terminy: silnik podaje je także przy pozycji bez kwoty,
+ * więc brak stawek roku nie kończy przypadku.
+ */
+export function policzPrzypadek(p: Przypadek, parametry: (rok: number) => ParametryRoku | null, { tylkoTerminy = false } = {}) {
   const wersje = wersjeProfilu(p);
   const ewidencje = new Map<number, ReturnType<typeof zbudujEwidencje>>();
   const ewidencjaRoku = (rok: number) => {
@@ -202,6 +206,10 @@ export function policzPrzypadek(p: Przypadek, parametry: (rok: number) => Parame
       zus: pozycje.find((x) => x.rodzaj === 'zus_spoleczne')?.termin?.faktyczny ?? null,
       vat: terminDla({ rodzaj: 'vatJpk', rok: Number(m.miesiac.slice(0, 4)), miesiac: Number(m.miesiac.slice(5, 7)) })?.faktyczny ?? null,
     };
+    if (tylkoTerminy) {
+      wyniki[m.miesiac] = { terminy };
+      continue;
+    }
     if (forma !== 'ryczalt') {
       // Szkielety mają w grudniu 2026 r. tylko składki (zaliczka i zdrowotna z tabel od stycznia 2027 r.),
       // więc brak zaliczki albo zdrowotnej kończy przypadek tylko wtedy, gdy księgowa ten blok wypełniła.
@@ -380,13 +388,30 @@ export function policzVat(p: PrzypadekVat) {
 
 const pliki = readdirSync(KATALOG).filter((f) => /^G\d+\.json$/.test(f)).sort((a, b) => Number(a.slice(1, -5)) - Number(b.slice(1, -5)));
 const plikiRyczaltu = pliki.filter((f) => !PRZYPADKI_VAT.has(f));
+/** Przypadki, w których arkusz pyta tylko o terminy (bez kwot). */
+const PRZYPADKI_TERMINOW = new Set(['G14.json']);
 
 describe('złote przypadki z arkusza księgowej', () => {
   it('są szkielety G1-G12 i G14', () => {
     expect(pliki).toEqual(['G1.json', 'G2.json', 'G3.json', 'G4.json', 'G5.json', 'G6.json', 'G7.json', 'G8.json', 'G9.json', 'G10.json', 'G11.json', 'G12.json', 'G14.json']);
   });
 
-  for (const plik of plikiRyczaltu) {
+  for (const plik of PRZYPADKI_TERMINOW) {
+    const przypadek = JSON.parse(readFileSync(join(KATALOG, plik), 'utf8')) as Przypadek;
+    it(`${przypadek.id} co do dnia: ${przypadek.tytul}`, () => {
+      expect(przypadek.policzyla.trim()).not.toBe('');
+      expect(przypadek.miesiace).toHaveLength(13);
+      const policzone = policzPrzypadek(przypadek, parametryRoku, { tylkoTerminy: true });
+      for (const m of przypadek.miesiace) {
+        const { terminy, ...kwoty } = m.wynik;
+        // Kwot ten przypadek nie porównuje, więc wpisana kwota nie może przejść po cichu.
+        expect(Object.values(kwoty).every((blok) => blok === null), `${m.miesiac}: tylko terminy`).toBe(true);
+        expect(policzone[m.miesiac], m.miesiac).toEqual({ terminy });
+      }
+    });
+  }
+
+  for (const plik of plikiRyczaltu.filter((f) => !PRZYPADKI_TERMINOW.has(f))) {
     const przypadek = JSON.parse(readFileSync(join(KATALOG, plik), 'utf8')) as Przypadek;
     const podpisany = przypadek.policzyla.trim() !== '';
     it.skipIf(!podpisany)(`${przypadek.id} co do grosza: ${przypadek.tytul}${podpisany ? '' : ' (czeka na podpis księgowej)'}`, () => {

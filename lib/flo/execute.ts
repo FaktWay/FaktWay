@@ -27,6 +27,7 @@ import { getFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { closeProposal } from '@/lib/flo/decisions';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { undoableUntil } from '@/lib/flo/undo';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import type { AuditAction } from '@/lib/audit/log';
@@ -42,6 +43,8 @@ export interface ExecuteProposalInput {
   approvalId: string;
   proposalVersion: string;
   input?: FloApproveInput;
+  /** Wołane tylko wtedy, gdy kartę zamknęła ta zgoda; samo „ok” dostaje też spóźniona powtórka. */
+  poZamknieciu?: () => void;
 }
 
 /** Stany, z których wolno wystartować wykonanie. */
@@ -242,9 +245,10 @@ export async function executeProposal(
   // było chwili, w której czynność jest zrobiona, a nie da się jej cofnąć albo
   // agent nie wie, że człowiek się zgodził. `false` = karta nie jest już
   // w „wykonuję” (podniósł ją strażnik), więc stan też nie został zapisany.
+  let closed = false;
   let stateError: string | null = null;
   try {
-    const closed = await closeProposal(
+    closed = await closeProposal(
       {
         proposalId,
         tenantId,
@@ -257,10 +261,16 @@ export async function executeProposal(
       now,
       db,
     );
-    if (!closed) stateError = 'karta nie jest już w stanie „wykonuję”';
   } catch (e) {
     stateError = e instanceof Error ? e.message : 'nieznany błąd';
   }
+
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
+    await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
+    return { ok: true };
+  }
+  if (!stateError && !closed) stateError = 'karta nie jest już w stanie „wykonuję”';
 
   await audit(claimedRow, userId, approvalId, 'flo.proposal.executed', {
     summary: result.summary,
@@ -271,6 +281,7 @@ export async function executeProposal(
   if (stateError) {
     throw new Error(`FLO: działanie wykonane, ale stan propozycji nie zapisany (${stateError})`);
   }
+  args.poZamknieciu?.();
 
   return { ok: true };
 }

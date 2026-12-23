@@ -26,6 +26,11 @@ async function pracujeWBiurze(klient: KlientSesji): Promise<boolean> {
   return data.length > 0;
 }
 
+/** Flaga i praca w biurze dla podanego klienta sesji (proxy, logowanie). Błąd `moje_biura` rzuca. */
+export async function dostepDoBiura(klient: KlientSesji): Promise<boolean> {
+  return (await getGlobalFlag('biuroEnabled')) && (await pracujeWBiurze(klient));
+}
+
 /**
  * Raz na żądanie: ramka, strona i menu dzielą jeden odczyt. Błąd `moje_biura`
  * rzuca. Awaria odczytu flagi zamyka panel, jak przy każdej fladze globalnej.
@@ -83,7 +88,7 @@ export async function celPoLogowaniu(klient: KlientSesji, cel: string): Promise<
   const limit = new Promise<false>((gotowe) => {
     zegar = setTimeout(() => gotowe(false), LIMIT_SPRAWDZENIA_MS);
   });
-  const sprawdzenie = (async () => (await getGlobalFlag('biuroEnabled')) && (await pracujeWBiurze(klient)))().catch(() => false);
+  const sprawdzenie = dostepDoBiura(klient).catch(() => false);
   try {
     return (await Promise.race([sprawdzenie, limit])) ? PANEL_BIURA : cel;
   } finally {

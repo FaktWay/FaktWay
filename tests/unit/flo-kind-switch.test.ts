@@ -106,6 +106,15 @@ describe('odczyt przełącznika', () => {
     expect(verdict).toEqual({ enabled: true, decidedBy: null });
   });
 
+  it('etap jednego rodzaju nie zależy od rodzajów wyżej na liście (Z-020)', async () => {
+    const db = createFakeDb({ flo_rollout: [{ kind: 'onboarding.step', stage: 100, complaints: 0, halted: false }] });
+    const wlaczony = (kind: 'onboarding.step' | 'expense.vehicle' | 'payment.unknown') =>
+      isKindEnabledForTenant(kind, 't1', db.client, async () => false).then((w) => w.enabled);
+    expect(await wlaczony('onboarding.step')).toBe(true);
+    expect(await wlaczony('expense.vehicle')).toBe(false);
+    expect(await wlaczony('payment.unknown')).toBe(false);
+  });
+
   it('wpis wyłączający jest respektowany', async () => {
     const db = createFakeDb({
       flo_kind_flags: [

@@ -374,6 +374,12 @@ function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
   assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
+    // C6, Z-072: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
+    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem. Jedno miejsce
+    // dla kwot na ekranie i dla pliku, przed odmowami treści faktury (`amountsOf`);
+    // kontrola waluty całego zestawu stoi wyżej.
+    const okresVat = okresVatSprzedazy(inv);
+    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     if (receiptInvoiceRow(inv)) {
       // Wiersz FP: kwoty przechodzą te same odmowy co w ewidencji, ale bez sum deklaracji.
       addRowAmounts(emptyBucket(), inv);
@@ -693,10 +699,6 @@ export function generateJpkV7m(data: JpkV7mInputData): string {
   let podatekNalezny = 0;
 
   issued.forEach((inv, idx) => {
-    // C6: okres VAT, którego FaktWay nie rozstrzyga (przed dostawą, metoda
-    // kasowa, niejasna data): odmowa z numerem faktury i wyjściem.
-    const okresVat = okresVatSprzedazy(inv);
-    if ('odmowa' in okresVat) throw new JpkV7mOkresVatError(inv, okresVat.odmowa);
     const s = ewid.ele('SprzedazWiersz');
     s.ele('LpSprzedazy').txt(String(idx + 1)).up();
     const kontrahent = counterpartyId(inv);

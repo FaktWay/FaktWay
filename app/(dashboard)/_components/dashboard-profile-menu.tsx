@@ -11,6 +11,7 @@ import { getDashboardOrgSwitcherProps } from '@/lib/dashboard-shell-data';
  * przekierowuje do onboardingu. Z tych samych członkostw (bez nowego
  * zapytania) liczy, czy pokazać „Moi klienci” (krok 6.2). „Panel biura”
  * (Z-019) pyta bazę o biura zalogowanego tylko przy włączonej fladze.
+ * Pracownik biura bez żadnej firmy (`biuro.firma === null`) ma menu bez firm.
  */
 export default async function DashboardProfileMenu({
   email,
@@ -21,7 +22,11 @@ export default async function DashboardProfileMenu({
   name?: string;
   biuro?: RamkaBiura | null;
 }) {
-  const [{ memberships, activeName }, biuroLink] = await Promise.all([getDashboardOrgSwitcherProps(), pokazPanelBiura()]);
+  const bezFirmy = biuro?.firma === null;
+  const [{ memberships, activeName }, biuroLink] = await Promise.all([
+    bezFirmy ? { memberships: [], activeName: null } : getDashboardOrgSwitcherProps(),
+    pokazPanelBiura(),
+  ]);
   return (
     <ProfileMenu
       email={email}

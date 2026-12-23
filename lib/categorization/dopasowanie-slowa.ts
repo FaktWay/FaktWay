@@ -8,9 +8,9 @@
  */
 export const FORMY_SLOW: Readonly<Record<string, readonly string[]>> = {
   hotel: ['hotelu', 'hotele', 'hoteli', 'hotelem'],
-  restauracja: ['restauracji', 'restaurację'],
-  hurtownia: ['hurtowni', 'hurtownię'],
-  stacja: ['stacji', 'stację'],
+  restauracja: ['restauracji', 'restaurację', 'restauracje'],
+  hurtownia: ['hurtowni', 'hurtownię', 'hurtownie'],
+  stacja: ['stacji', 'stację', 'stacje'],
   mcdonald: ['mcdonalds'],
   orlen: ['orlenu'],
 };

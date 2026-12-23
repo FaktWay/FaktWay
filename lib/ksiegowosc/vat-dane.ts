@@ -3,6 +3,9 @@
  * z tego samego odczytu co eksport JPK_V7M (`fetchInvoicesForExport`), ale
  * klientem z sesji, więc przez RLS firmy. Kwoty liczy `vat.ts`.
  *
+ * Sprzedaż jest w miesiącu sprzedaży, nie wystawienia (Z-072, reguły R-0019-v3
+ * i R-0101-v1); miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`.
+ *
  * Nadwyżka z poprzedniej deklaracji (P_39): P_62 deklaracji za poprzedni
  * miesiąc przyjętej przez MF z FaktWay, a bez niej kwota wpisana przez
  * klienta (z deklaracji złożonej poza FaktWay; także 0 zł), a bez niej P_62
@@ -89,6 +92,7 @@ export async function czytajVat(
           direction: scope.invoiceDirection,
           includeCorrections: scope.includeCorrections,
           includeExpenses: scope.includeExpenses,
+          okresVat: true,
         },
         client as unknown as ReturnType<typeof createAdminClient>,
       ),

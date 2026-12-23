@@ -537,7 +537,9 @@ describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {
     }) as never;
 
   it('lista obejmuje wszystkich zarejestrowanych wykonawców', () => {
-    expect(registeredFloKinds().sort()).toEqual(Object.keys(KARTY).sort());
+    // Pytania z wyborem (Z-020) przechodzą całą drogę w `flo-pytania-klienta.test.ts`.
+    const pytania = ['expense.vehicle', 'payment.unknown'];
+    expect(registeredFloKinds().sort()).toEqual([...Object.keys(KARTY), ...pytania].sort());
   });
 
   it.each(Object.keys(KARTY) as FloProposalKind[])('%s: karta od producenta przechodzi bramkę', (kind) => {

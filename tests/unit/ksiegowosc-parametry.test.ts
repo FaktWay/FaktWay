@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -78,6 +81,76 @@ describe('każda liczba ma źródło', () => {
     for (const p of LATA) {
       for (const sekcja of SEKCJE) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
     }
+  });
+});
+
+/**
+ * Podpis „księgowa AI, dwa klucze, R-NNNN-vN…” musi mieć pokrycie: każda jego
+ * reguła stoi w `filtr/wzorce/manifest.json` przy tym samym pliku, z tym samym
+ * numerem i wersją. Że reguła z manifestu jest zatwierdzona dwoma kluczami,
+ * sprawdza na PR kontrola „Wpis księgowej AI” (docs/runbooks/wpis-ksiegowej.md).
+ */
+interface Podpis {
+  plik: string;
+  kto: string;
+}
+
+type Manifest = { pliki: Record<string, { regula: string; wersja: number }[]> };
+
+const PODPIS_AI = /^księgowa AI, dwa klucze, R-\d{4}-v\d+(?:(?:, | i )R-\d{4}-v\d+)*$/;
+const PODPIS_CZLOWIEKA = /^\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)+$/u;
+
+/** Podpisy bez pokrycia w manifeście, z powodem. Podpisu człowieka (imię i nazwisko) manifest nie dotyczy, innych form nie ma. */
+function bezPokrycia(podpisy: readonly Podpis[], manifest: Manifest): string[] {
+  return podpisy.flatMap(({ plik, kto }) => {
+    if (!/księgowa\s+AI|klucz|R-\d/i.test(kto) && PODPIS_CZLOWIEKA.test(kto)) return [];
+    if (!PODPIS_AI.test(kto)) return [`${plik}: zły format podpisu „${kto}”`];
+    const wpisy = new Set((manifest.pliki[plik] ?? []).map((w) => `${w.regula}-v${w.wersja}`));
+    return (kto.match(/R-\d{4}-v\d+/g) ?? []).filter((r) => !wpisy.has(r)).map((r) => `${plik}: ${r} bez wpisu w manifeście`);
+  });
+}
+
+describe('podpis księgowej AI ma pokrycie w manifeście reguł', () => {
+  const REPO = join(__dirname, '..', '..');
+  const czytaj = (plik: string) => readFileSync(join(REPO, plik), 'utf8');
+  const wKatalogu = (katalog: string, koncowka: string) =>
+    readdirSync(join(REPO, katalog), { recursive: true, encoding: 'utf8' })
+      .filter((plik) => plik.endsWith(koncowka))
+      .map((plik) => `${katalog}/${plik}`);
+  const manifest = JSON.parse(czytaj('filtr/wzorce/manifest.json')) as Manifest;
+
+  const parametrow: Podpis[] = wKatalogu('lib/ksiegowosc/parametry', '.ts').flatMap((plik) =>
+    [...czytaj(plik).matchAll(/\bkto:\s*(['"`])(.*?)\1/g)].map((m) => ({ plik, kto: m[2] })),
+  );
+  const zlotych: Podpis[] = wKatalogu('tests/fixtures/ksiegowosc/zlote', '.json')
+    .map((plik) => ({ plik, kto: (JSON.parse(czytaj(plik)) as { policzyla: string }).policzyla }))
+    .filter(({ kto }) => kto !== '');
+
+  it('każda reguła z podpisu parametrów i złotych przypadków stoi w manifeście przy tym pliku', () => {
+    expect(bezPokrycia([...parametrow, ...zlotych], manifest)).toEqual([]);
+    // Bez tych dwóch podpisów sprawdzenie wyżej przeszłoby pusto.
+    expect(parametrow.map((p) => p.plik)).toContain('lib/ksiegowosc/parametry/terminy.ts');
+    expect(zlotych.map((p) => p.plik)).toContain('tests/fixtures/ksiegowosc/zlote/G14.json');
+  });
+
+  it('żaden podpis sekcji nie omija sprawdzenia (np. przez stałą zamiast tekstu w pliku)', () => {
+    const wProgramie = [...LATA.flatMap((p) => SEKCJE.map((sekcja) => p[sekcja].sprawdzila)), ...TERMINY.map((t) => t.sprawdzila)].filter((x) => x !== null);
+    expect(parametrow.map((p) => p.kto).sort()).toEqual(wProgramie.map((x) => x.kto).sort());
+    for (const { data } of wProgramie) expect(data).toMatch(DATA);
+  });
+
+  it.each([
+    ['zmyślony numer', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v3 i R-9999-v1', ['a.ts: R-9999-v1 bez wpisu w manifeście']],
+    ['inna wersja reguły', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v4', ['a.ts: R-0007-v4 bez wpisu w manifeście']],
+    ['reguła wpisana przy innym pliku', 'b.ts', 'księgowa AI, dwa klucze, R-0007-v3', ['b.ts: R-0007-v3 bez wpisu w manifeście']],
+    ['podpis bez numeru reguły', 'a.ts', 'księgowa AI, dwa klucze', ['a.ts: zły format podpisu „księgowa AI, dwa klucze”']],
+    ['ucięty numer obok dobrego', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v3 i R-20-v3', ['a.ts: zły format podpisu „księgowa AI, dwa klucze, R-0007-v3 i R-20-v3”']],
+    ['podpis z pokryciem', 'a.ts', 'księgowa AI, dwa klucze, R-0007-v3', []],
+    ['AI udająca imię i nazwisko', 'a.ts', 'Księgowa AI', ['a.ts: zły format podpisu „Księgowa AI”']],
+    ['nieznana forma podpisu', 'a.ts', 'sprawdzone', ['a.ts: zły format podpisu „sprawdzone”']],
+    ['podpis człowieka', 'a.ts', 'Imię Nazwisko', []],
+  ])('%s', (_opis, plik, kto, oczekiwane) => {
+    expect(bezPokrycia([{ plik, kto }], { pliki: { 'a.ts': [{ regula: 'R-0007', wersja: 3 }] } })).toEqual(oczekiwane);
   });
 });
 

@@ -1,8 +1,10 @@
 import { cache } from 'react';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { AuthServiceUnavailableError, isAuthServiceFailure, logAuthServiceFailure } from '@/lib/auth/gotrue-errors';
+import { maDostepDoBiura } from '@/lib/biuro/dostep';
+import { czyWPaneluBiura, NAGLOWEK_SCIEZKI, PANEL_BIURA } from '@/lib/biuro/nawigacja';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { ACTIVE_ORG_COOKIE, isUuid } from '@/lib/supabase/active-org';
 import type { UserRole } from '@/lib/supabase/auth-context';
@@ -116,11 +118,28 @@ function tenantFromActiveRow(
 }
 
 /**
+ * Dokąd odesłać kogoś, kto nie ma aktywnej firmy: pracownik biura bez żadnego
+ * członkostwa trafia do panelu biura (Z-056), reszta na `/onboarding`. O biuro
+ * pyta dopiero przy pustej liście członkostw. To ten sam warunek (`user_id`,
+ * `status = active`) co w proxy (`wybierzFirme`), więc obie decyzje się zgadzają; błąd odczytu członkostw albo biur
+ * rzuca. Awaria odczytu samej flagi to flaga wyłączona, jak w całej aplikacji
+ * (`getGlobalFlag` nie rzuca), więc wtedy zostaje `/onboarding`.
+ */
+export async function adresBezFirmy(
+  rows: readonly MembershipTenantRow[],
+): Promise<typeof PANEL_BIURA | '/onboarding'> {
+  return rows.length === 0 && (await maDostepDoBiura()) ? PANEL_BIURA : '/onboarding';
+}
+
+/**
  * Weryfikacja dostępu do segmentu `(dashboard)` — jedna ścieżka przed renderem stron.
  * Używa zcache’owanych odczytów; `getCachedMembershipRowsWithTenants` nie powtórzy zapytania
  * w tym samym requeście dla nagłówka / banera / `listMyOrganizations`.
+ *
+ * `maFirme: false` dostaje tylko pracownik biura bez żadnej firmy, na `/biuro`.
+ * Spoza panelu, także bez adresu od proxy, jest tam odsyłany.
  */
-export async function assertDashboardShellAccess(): Promise<void> {
+export async function assertDashboardShellAccess(): Promise<{ maFirme: boolean }> {
   const [user, cookieStore] = await Promise.all([
     getDashboardSessionUser(),
     cookies(),
@@ -133,16 +152,13 @@ export async function assertDashboardShellAccess(): Promise<void> {
   if (needsTermsAcceptance(user.app_metadata)) redirect(LEGAL_GATE_PATH);
 
   const activeOrg = cookieStore.get(ACTIVE_ORG_COOKIE)?.value;
-  if (!isUuid(activeOrg)) {
-    redirect('/onboarding');
-  }
-
   const rows = await getCachedMembershipRowsWithTenants(user.id);
-  const activeRow = rows.find((r) => r.organization_id === activeOrg);
-  const tenant = tenantFromActiveRow(activeRow);
-  if (!tenant) {
-    redirect('/onboarding');
-  }
+  if (tenantFromActiveRow(rows.find((r) => r.organization_id === activeOrg))) return { maFirme: true };
+
+  const adres = await adresBezFirmy(rows);
+  const sciezka = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '';
+  if (adres !== PANEL_BIURA || !czyWPaneluBiura(sciezka)) redirect(adres);
+  return { maFirme: false };
 }
 
 /**
@@ -162,16 +178,10 @@ export async function getDashboardOrgSwitcherProps(): Promise<{
   if (!user) redirect('/login');
 
   const activeOrg = cookieStore.get(ACTIVE_ORG_COOKIE)?.value;
-  if (!isUuid(activeOrg)) {
-    redirect('/onboarding');
-  }
-
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   const activeRow = rows.find((r) => r.organization_id === activeOrg);
   const tenant = tenantFromActiveRow(activeRow);
-  if (!tenant) {
-    redirect('/onboarding');
-  }
+  if (!activeOrg || !tenant) redirect(await adresBezFirmy(rows));
 
   return {
     memberships: mapMembershipRowsToOrgSwitcher(rows, activeOrg),

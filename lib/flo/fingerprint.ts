@@ -177,6 +177,12 @@ export function describeChange(
     return 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.';
   }
 
+  if (kind === 'expense.vehicle') {
+    return after.missing
+      ? 'Tego kosztu już nie ma, więc odpowiedź nie jest potrzebna.'
+      : 'Kwota tego kosztu zmieniła się, więc pytanie jest nieaktualne.';
+  }
+
   const paidBefore = toNumber(before.paidAmount);
   const paidAfter = toNumber(after.paidAmount);
   const gross = toNumber(after.grossTotal);
@@ -331,6 +337,7 @@ export async function readState(
 
     if (error) throw new Error(error.message);
     if (!data) return { facts: { missing: 'expense' }, context: {} };
+    if (kind === 'expense.vehicle') return { facts: vehicleFacts(data), context: {} };
 
     return {
       facts: {
@@ -357,6 +364,14 @@ export async function readState(
   }
 
   return { facts: factsFromPayload(payload), context: {} };
+}
+
+/**
+ * Pytanie „do którego auta” zależy tylko od kwoty na karcie. Opisanie kosztu go
+ * nie unieważnia: biuro dalej nie wie, które to auto (Z-020).
+ */
+export function vehicleFacts(expense: Record<string, unknown>): FloFacts {
+  return { grossTotal: toNumber(expense.gross_amount) };
 }
 
 export async function computeFingerprint(
