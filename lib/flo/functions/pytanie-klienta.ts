@@ -247,9 +247,10 @@ async function kartaPojazdu(
   if (error) throw new Error(error.message);
   if (!koszt) return null;
 
-  // Koszt w walucie bez kursu ma w bazie kwotę dokumentu, więc bez „zł”.
-  const waluta = storedGrossPln(koszt) === null ? documentCurrency({ currency: koszt.currency }) : HOME_CURRENCY;
-  const kwota = Number(koszt.gross_amount);
+  // Przy kursie `gross_amount` jest już w złotych; bez kursu to kwota dokumentu, więc bez „zł”.
+  const zlote = storedGrossPln(koszt);
+  const waluta = zlote === null ? documentCurrency({ currency: koszt.currency }) : HOME_CURRENCY;
+  const kwota = zlote ?? Number(koszt.gross_amount);
   const facts = vehicleFacts(koszt);
   const odpowiedzi = [
     ...pytanie.pojazdy.map((nazwa, i) => ({ id: `pojazd_${i + 1}`, label: nazwa.trim() })),

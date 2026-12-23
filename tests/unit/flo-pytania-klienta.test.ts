@@ -332,6 +332,12 @@ describe('widok karty', () => {
     expect((await zadaj(AUTO)).title).toBe('Stacja Testowa, 284,60 EUR. Do którego auta?');
   });
 
+  it('koszt w walucie z kursem: kwota w bazie jest już w złotych', async () => {
+    db.tables.expenses[0]!.ocr_extracted_data = { currency: 'EUR', fx: { mid: 4.25 } };
+    expect((await zadaj(AUTO)).title).toBe('Stacja Testowa, 284,60 zł. Do którego auta?');
+    expect(karty()[0]!.payload).toMatchObject({ kwotaGr: 28_460, waluta: 'PLN', facts: { grossTotal: 284.6 } });
+  });
+
   const wiersz = (kind: string, payload: Record<string, unknown>) =>
     ({
       id: 'k', tenant_id: TENANT, kind, topic_key: `${kind}:1`, status: 'open', title: 'T', body: 'B', payload, evidence: [],
@@ -375,7 +381,8 @@ describe('czyPytanieDoKlienta', () => {
     ['połączona kopia', przeglad, koszt({ polaczonaKopia: true }), false],
     ['koszt ręczny', przeglad, koszt(), true],
     ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
-    ['kopia niepołączona albo rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
+    ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
+    ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
     ['payment.unknown', karta('payment.unknown'), null, true],
