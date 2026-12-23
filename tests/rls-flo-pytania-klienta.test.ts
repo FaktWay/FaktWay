@@ -4,8 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * Pytania z wyborem odpowiedzi na prawdziwej bazie (Z-020): `zapytajKlienta`,
- * lista, odpowiedź i jej brak wpływu na koszty, reguły i „Ten miesiąc”.
+ * Pytania z wyborem odpowiedzi na prawdziwej bazie (Z-020).
  * Atrapy: dziennik, wyłącznik, podpisy parametrów i dostęp biura do kwot (Z-018).
  */
 

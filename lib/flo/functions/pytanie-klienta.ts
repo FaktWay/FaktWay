@@ -29,8 +29,6 @@ import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
-// Czy karta jest pytaniem do klienta
-
 /** Rodzaje kart, które bywają pytaniem do klienta: ta sama lista co w `biuro_stan_miesiaca` (00244). */
 export const RODZAJE_PYTAN_DO_KLIENTA = [
   'expense.review',
@@ -40,7 +38,6 @@ export const RODZAJE_PYTAN_DO_KLIENTA = [
   'expense.vehicle',
 ] as const satisfies readonly FloProposalKind[];
 
-/** Koszt z karty `expense.review`, odczytany przez wołającego. */
 export interface KosztPytania {
   id: string;
   source: string;
@@ -50,12 +47,9 @@ export interface KosztPytania {
 }
 
 /**
- * Czy karta czeka na odpowiedź klienta. Status i termin sprawdzane są tutaj, bo
- * `listOpen` oddaje też karty zatwierdzone i te po terminie, które dzienny puls
- * wygasza dopiero następnego ranka.
- *
- * `koszt` to koszt o identyfikatorze z ładunku karty albo `null`, gdy go nie ma;
- * liczy się tylko przy `expense.review`.
+ * Czy karta czeka na odpowiedź klienta. Status i termin są tutaj, bo `listOpen`
+ * oddaje też karty zatwierdzone i po terminie. `koszt` to koszt o id z ładunku
+ * albo `null`; liczy się tylko przy `expense.review`.
  */
 export function czyPytanieDoKlienta(
   karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload'>,
@@ -78,8 +72,6 @@ export function czyPytanieDoKlienta(
     !koszt.polaczonaKopia
   );
 }
-
-// Odpowiedzi
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
 export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' };
@@ -114,15 +106,11 @@ const zapiszOdpowiedz: FloHandler = async ({ proposal, input }) => {
 registerFloHandler('payment.unknown', zapiszOdpowiedz);
 registerFloHandler('expense.vehicle', zapiszOdpowiedz);
 
-// Zadawanie pytań
-
 export type Pytanie =
   | {
       rodzaj: 'payment.unknown';
       operacjaId: string;
-      /** Kwota przelewu w groszach, dodatnia. */
       kwotaGr: number;
-      /** Kod ISO waluty przelewu. */
       waluta: string;
       odbiorca: string | null;
       /** Dzień operacji, RRRR-MM-DD. Jego miesiąc jest miesiącem pytania. */
@@ -141,10 +129,8 @@ export type WynikPytania =
   | { status: 'answered'; id: string }
   /** Odpowiedź jest właśnie zapisywana; przerwany zapis otwiera pytanie ponownie (`flo.tick`). */
   | { status: 'in_progress'; id: string }
-  /** Kosztu nie ma w tej firmie. */
   | { status: 'no_expense' };
 
-/** Tyle dni pytanie czeka na odpowiedź; ponowne wywołanie liczy je od nowa. */
 const WAZNOSC_DNI = 30;
 
 /**

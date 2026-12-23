@@ -380,9 +380,8 @@ async function readActiveTenantIds(): Promise<string[]> {
  * zapis — limit 1000 dotyczy odczytu — więc wpis dostaje każda podniesiona
  * (1200 kart na prawdziwym PostgREST: `tests/rls-flo-sprzatanie.test.ts`).
  *
- * PYTANIE Z WYBOREM (Z-020) WRACA JAKO OTWARTE. Odpowiedź nie ma skutku poza
- * zamknięciem karty, a pytaniem do klienta jest tylko karta otwarta: jako
- * zatwierdzona zniknęłaby z listy klienta i z licznika biura bez odpowiedzi.
+ * PYTANIE Z WYBOREM (Z-020) WRACA JAKO OTWARTE: jako zatwierdzone zniknęłoby
+ * z listy klienta i z licznika biura bez odpowiedzi.
  */
 async function releaseStuck(now: Date, db: FloDbClient): Promise<number> {
   const cutoff = new Date(now.getTime() - STUCK_AFTER_MS).toISOString();

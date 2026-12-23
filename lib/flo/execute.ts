@@ -243,7 +243,7 @@ export async function executeProposal(
   // Zapis cofnięcia ląduje w ładunku razem z zamknięciem karty — w jednym
   // zapisie, żeby nie było chwili, w której czynność jest zrobiona, a nie
   // da się jej cofnąć.
-  const { error: doneError } = await db
+  const { data: zamkniete, error: doneError } = await db
     .from('flo_proposals')
     .update({
       status: 'done',
@@ -260,7 +260,8 @@ export async function executeProposal(
     })
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
-    .eq('status', 'executing');
+    .eq('status', 'executing')
+    .select('id');
 
   await audit(claimedRow, userId, approvalId, 'flo.proposal.executed', {
     summary: result.summary,
@@ -271,7 +272,7 @@ export async function executeProposal(
   if (doneError) {
     throw new Error(`FLO: działanie wykonane, ale stan propozycji nie zapisany (${doneError.message})`);
   }
-  args.poZamknieciu?.();
+  if (zamkniete?.length) args.poZamknieciu?.();
 
   try {
     await recordDecision(proposal.tenant_id, proposal.kind, 'accepted', now, db);

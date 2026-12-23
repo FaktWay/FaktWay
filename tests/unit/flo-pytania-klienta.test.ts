@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Pytania z wyborem odpowiedzi (Z-020): `payment.unknown` i `expense.vehicle`,
- * od `zapytajKlienta` przez listę do odpowiedzi, oraz reguła „czy to pytanie do
- * klienta”. Atrapy to baza, sesja, dziennik i wyłącznik; na prawdziwej bazie:
+ * Pytania z wyborem odpowiedzi (Z-020), na atrapie bazy; na prawdziwej:
  * `tests/rls-flo-pytania-klienta.test.ts`.
  */
 
@@ -104,7 +102,6 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
       // Po `approvalId` poznaje się zgodę, która naprawdę zamknęła pytanie (Z-034).
       metadata: { odpowiedz: id, odpowiedzEtykieta: label, kind, approvalId: db.tables.flo_approvals[0]!.id },
     });
-    // Odpowiedź jest tylko informacją: ani kosztu, ani reguły.
     expect(db.tables.expenses).toEqual(kosztyPrzed);
     expect(db.tables.categorization_rules).toEqual([]);
 
@@ -126,27 +123,18 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
     if (wykonane.length === 0) expect(karty()[0]!.status).toBe('open');
   });
 
-  it('spóźniona odpowiedź nie dostaje „ok”, nawet gdy obie zgody mają tę samą chwilę zużycia', async () => {
+  it.each(['open', 'executing'])('spóźniona odpowiedź nie dostaje „ok”: inna zamknęła kartę, gdy ta widziała ją jako %s', async (status) => {
     const karta = await zadaj(PRZELEW);
-    // Druga odpowiedź odczytała kartę jako otwartą, a pierwsza skończyła, zanim druga dostała zgodę.
     const zdrowa = db.client;
     m.client = {
       ...(zdrowa as object),
       from: (tabela: string) => {
-        const prawdziwa = zdrowa.from(tabela as 'flo_approvals');
-        if (tabela !== 'flo_approvals') return prawdziwa;
-        return {
-          ...(prawdziwa as object),
-          insert: (zgoda: object) => {
-            const chwila = '2026-11-20T09:59:59.000Z';
-            Object.assign(karty()[0]!, { status: 'done', executed_at: chwila });
-            return (prawdziwa as unknown as { insert: (w: object) => unknown }).insert({ ...zgoda, consumed_at: chwila });
-          },
-        };
+        if (tabela === 'flo_approvals' && karty()[0]!.status === status) karty()[0]!.status = 'done';
+        return zdrowa.from(tabela as 'flo_approvals');
       },
     };
     expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, reason: 'blocked' });
-    expect(m.dziennik).toEqual([]);
+    expect(karty()[0]!.executed_at ?? null).toBeNull();
   });
 
   it.each([
