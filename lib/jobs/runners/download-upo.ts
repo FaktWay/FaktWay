@@ -138,7 +138,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     return downloadUpoFromKsef(tenantId, ksefNumber, { invoiceId, sessionReferenceNumber });
   });
   if (!downloadResult.success) {
-    // L1a: klient UPO nie zapytał KSeF, bo firma jest w pauzie (NIP
+    // L1a: KSeF odpowiedział 429 albo klient UPO nie pytał, bo firma jest w pauzie (NIP
     // z poświadczeń, pauza mogła się zacząć po odczycie wyżej). To czekanie,
     // nie porażka: bez `failed` i bez kolejnej próby w `download_attempts`.
     if (downloadResult.errorCode === KSEF_RATE_LIMIT_PAUSE) {

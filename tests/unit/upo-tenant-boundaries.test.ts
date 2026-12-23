@@ -79,6 +79,8 @@ function client() {
     const predicates: Array<(r: Row) => boolean> = [];
     let one = false;
     let max = Infinity;
+    let first = 0;
+    let countOnly = false;
     let joinInvoice = false;
     const orderBy: string[] = [];
     const execute = () => {
@@ -87,7 +89,8 @@ function client() {
       let rows = (tables[table] ?? []).filter((r) => predicates.every((check) => check(r)));
       if (orderBy.length) rows = rows.toSorted((a, b) => orderBy.reduce((result, key) => result || (
         typeof a[key] === 'number' ? Number(a[key]) - Number(b[key]) : String(a[key]).localeCompare(String(b[key]))), 0));
-      rows = rows.slice(0, max);
+      if (countOnly) return { data: null, count: rows.length, error: null };
+      rows = rows.slice(first, first + max);
       if (q.operation === 'insert') {
         // Real schema has UNIQUE(invoice_id), including foreign-tenant records.
         if ((tables[table] ?? []).some((r) => r.invoice_id === q.patch?.invoice_id)) {
@@ -104,7 +107,7 @@ function client() {
       return { data: one ? result[0] ?? null : result, error: null };
     };
     const builder = {
-      select: (cols = '') => { q.columns = cols; joinInvoice = /invoices(!inner)?\(/.test(cols); return builder; },
+      select: (cols = '', options?: { count?: string; head?: boolean }) => { q.columns = cols; countOnly = options?.head === true; joinInvoice = /invoices(!inner)?\(/.test(cols); return builder; },
       // Pole wyliczane PostgREST (00155): `.filter('ksef_upo_expected','eq','true')`
       // na fakturach i `.filter('invoices.ksef_upo_expected', …)` na osadzeniu `invoices!inner`.
       filter: (column: string, operator: string, value: unknown) => {
@@ -122,7 +125,11 @@ function client() {
       eq: (key: string, value: unknown) => { q.filters.push([key, value]); predicates.push((r) => r[key] === value); return builder; },
       gt: (key: string, value: string) => { q.filters.push([key, value]); predicates.push((r) => String(r[key]) > value); return builder; },
       in: (key: string, value: unknown[]) => { q.filters.push([key, value]); predicates.push((r) => value.includes(r[key])); return builder; },
-      lt: (key: string, value: string) => { predicates.push((r) => String(r[key]) < value); return builder; },
+      lt: (key: string, value: string | number) => {
+        predicates.push((r) => (typeof value === 'number' ? Number(r[key]) < value : String(r[key]) < value));
+        return builder;
+      },
+      gte: (key: string, value: number) => { predicates.push((r) => Number(r[key]) >= value); return builder; },
       not: (key: string, operator: string, value: unknown) => {
         expect(operator).toBe('is'); expect(value).toBeNull();
         predicates.push((r) => r[key] != null); return builder;
@@ -153,6 +160,7 @@ function client() {
       },
       order: (key: string) => { orderBy.push(key); return builder; },
       limit: (n: number) => { max = n; return builder; },
+      range: (from: number, to: number) => { first = from; max = to - from + 1; return builder; },
       update: (patch: Row) => { q.operation = 'update'; q.patch = patch; return builder; },
       insert: (patch: Row) => { q.operation = 'insert'; q.patch = patch; return builder; },
       maybeSingle: () => { one = true; return Promise.resolve(execute()); },
@@ -491,10 +499,10 @@ describe('UPO retry cron boundaries', () => {
   });
   it('lets a valid receipt past malformed pages on a later run', async () => {
     tables.invoices = [invoice(), invoice({ id: OTHER })];
-    tables.upo_receipts = Array.from({ length: 100 }, (_, i) => receipt({ id: '44444444-4444-4444-8444-' + String(i).padStart(12, '0'), ksef_number: '' }));
+    tables.upo_receipts = Array.from({ length: 200 }, (_, i) => receipt({ id: '44444444-4444-4444-8444-' + String(i).padStart(12, '0'), ksef_number: '' }));
     tables.upo_receipts.push(receipt({ id: OTHER, invoice_id: OTHER }));
-    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 50, quarantined: 50, dispatched: 0 });
-    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 50, quarantined: 50, dispatched: 0 });
+    // Z-010: skan czyta do 200 wpisów, a budżet 50 liczy zlecenia, nie wpisy pominięte.
+    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 200, quarantined: 200, dispatched: 0 });
     await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 1, quarantined: 0, dispatched: 1 });
   });
   it('skips impossible cached UUIDs without blocking valid candidates or writing unknown rows', async () => {
@@ -519,10 +527,10 @@ describe('UPO retry cron boundaries', () => {
   });
   it('does not starve a valid receipt behind fully invalid pages', async () => {
     tables.invoices = [invoice({ tenant_id: B }), invoice({ id: OTHER })];
-    tables.upo_receipts = Array.from({ length: 100 }, (_, i) => receipt({ id: '44444444-4444-4444-8444-' + String(i).padStart(12, '0') }));
+    tables.upo_receipts = Array.from({ length: 200 }, (_, i) => receipt({ id: '44444444-4444-4444-8444-' + String(i).padStart(12, '0') }));
     tables.upo_receipts.push(receipt({ id: OTHER, invoice_id: OTHER }));
-    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 50, quarantined: 50, dispatched: 0 });
-    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 50, quarantined: 50, dispatched: 0 });
+    // Z-010: skan czyta do 200 wpisów, a budżet 50 liczy zlecenia, nie wpisy pominięte.
+    await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 200, quarantined: 200, dispatched: 0 });
     await expect(runUpoRetryStale(context)).resolves.toMatchObject({ processed: 1, quarantined: 0, dispatched: 1 });
     expect(sendEvent).toHaveBeenCalledTimes(1);
   });
@@ -684,16 +692,19 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     const sent = (await cronRun()).map((data) => data.invoiceId);
 
     expect(sent.slice(0, 10).sort()).toEqual(fresh);
-    // Po limicie: tylko miejsca, które zostały z 50. Po błędzie trwałym: wcale.
-    expect(sent).toHaveLength(last_error.startsWith(UPO_RETRY_EXHAUSTED) ? 50 : 10);
+    // Po limicie: dopiero po świeżych. Po błędzie trwałym: wcale.
+    expect(sent).toHaveLength(last_error.startsWith(UPO_RETRY_EXHAUSTED) ? 60 : 10);
   });
 
-  it('pełny budżet wpisów przed limitem: wpis po limicie czeka', async () => {
+  it('pełny przebieg (50 wpisów przed limitem i 50 faktur bez wpisu): wpis po limicie czeka', async () => {
     tables.invoices = [];
     const old = addReceipt(1, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, created_at: '2000-01-01' });
     for (let n = 2; n <= 51; n++) addReceipt(n, { download_attempts: 1, created_at: '2001-01-01' });
+    for (let n = 101; n <= 150; n++) {
+      tables.invoices.push(oldInvoice({ id: uuid(n), ksef_number: `${REF}-${n}`, ksef_accepted_at: n % 2 ? null : '2000-01-01' }));
+    }
     const sent = (await cronRun()).map((data) => data.invoiceId);
-    expect(sent).toHaveLength(50);
+    expect(sent).toHaveLength(100);
     expect(sent).not.toContain(old);
   });
 
@@ -704,18 +715,48 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect((await cronRun()).map((data) => data.invoiceId)[0]).toBe(fresh);
   });
 
-  it('wpisy po limicie idą na zmianę: 60 takich wpisów dostaje próbę w dwóch przebiegach', async () => {
-    tables.invoices = [];
-    for (let n = 1; n <= 60; n++) addReceipt(n, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: UPO_RETRY_EXHAUSTED });
-    mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
-    const tried = new Set<string>();
-    for (let run = 0; run < 2; run++) {
-      for (const data of await cronRun()) {
-        tried.add(data.invoiceId);
-        await runJob(data);
+  it('wpisy po limicie idą na zmianę, także z bardzo różnymi licznikami sprzed zmiany', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T10:05:00Z') });
+    try {
+      tables.invoices = [];
+      for (let n = 1; n <= 120; n++) {
+        addReceipt(n, { download_attempts: n % 7 ? 100 : 600, last_error: UPO_RETRY_EXHAUSTED, created_at: `2000-01-01T00:${String(n % 60).padStart(2, '0')}` });
       }
+      mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
+      const tried = new Set<string>();
+      for (let run = 0; run < 3; run++) {
+        for (const data of await cronRun()) {
+          tried.add(data.invoiceId);
+          await runJob(data);
+        }
+        vi.setSystemTime(Date.now() + 3_600_000);
+      }
+      expect(tried.size).toBe(120);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(tried.size).toBe(60);
+  });
+
+  it('firma w pauzie po 429 z pełną stroną wpisów nie zatrzymuje innej firmy', async () => {
+    const paused = '9999999999';
+    tables.invoices = [];
+    for (let n = 1; n <= 60; n++) {
+      addReceipt(n, { download_attempts: 0, created_at: '2000-01-01' });
+      Object.assign(tables.invoices.at(-1)!, { seller_nip: paused, tenants: { id: A, nip: paused } });
+    }
+    const other = addReceipt(61, { download_attempts: 1, created_at: '1999-01-01' });
+    await recordKsefRateLimit('test', paused, 600_000);
+    expect((await cronRun()).map((data) => data.invoiceId)).toEqual([other]);
+  });
+
+  it('wpisy po limicie nie zabierają miejsc przyjętym fakturom bez wpisu UPO', async () => {
+    tables.invoices = [];
+    for (let n = 1; n <= 50; n++) addReceipt(n, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS });
+    const missing = Array.from({ length: 60 }, (_, i) => uuid(101 + i));
+    missing.forEach((id, i) => tables.invoices.push(oldInvoice({ id, ksef_number: `${REF}-${101 + i}` })));
+    const sent = (await cronRun()).map((data) => data.invoiceId);
+    expect(sent.slice(0, 60).sort()).toEqual(missing);
+    expect(sent).toHaveLength(100);
   });
 
   it.each([

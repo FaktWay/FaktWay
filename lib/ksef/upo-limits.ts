@@ -1,16 +1,16 @@
 /**
  * Limit prób pobrania UPO jednej faktury (D1 planu „zero zgubionych faktur”, Z-010).
  *
- * `upo-retry-stale` bierze najstarsze zaległe wpisy, a wpis, którego nie da się
- * pobrać, nigdy z tej listy nie wypadał: 50 takich wpisów zajmowało cały budżet
- * przebiegu i świeże UPO nie były pobierane. Dlatego:
+ * Bez limitu `upo-retry-stale` brał zawsze najstarsze wpisy, więc 50 takich,
+ * których nie da się pobrać, zajmowało cały budżet przebiegu i świeże UPO nie
+ * były pobierane. Dlatego:
  *
  *  - próba to jedno zlecenie pobrania (przebieg crona albo zdarzenie po
  *    wysyłce), a nie jedno wykonanie zadania: ponowienia pg-boss tego samego
  *    zlecenia nie zwiększają licznika (`attemptsBefore` w zdarzeniu),
  *  - cron bierze najpierw wpisy z najmniejszą liczbą prób. Wpis po
  *    `UPO_MAX_DOWNLOAD_ATTEMPTS` próbach dostaje kod `UPO_RETRY_EXHAUSTED`
- *    (sygnał dla operatora) i tylko miejsca, których nie zajęły świeższe.
+ *    (sygnał dla operatora) i tylko miejsca, które zostały po reszcie.
  *    Po długiej awarii KSeF wraca więc sam,
  *  - błąd z listy trwałych zamyka wpis: cron go nie bierze.
  *

@@ -16,9 +16,9 @@
 // Firmy w pauzie po 429 z KSeF (L1a, `lib/ksef/rate-limit-pause.ts`) cron
 // pomija do pierwszego przebiegu po końcu pauzy.
 //
-// Limit prób na wpis (Z-010, `lib/ksef/upo-limits.ts`): cron bierze najpierw
-// wpisy z najmniejszą liczbą prób, więc wpisy po limicie (np. po długiej awarii
-// KSeF) dostają tylko wolne miejsca. Wpisów zamkniętych błędem trwałym nie bierze.
+// Limit prób na wpis (Z-010, `lib/ksef/upo-limits.ts`): najpierw wpisy przed
+// limitem, potem przyjęte faktury bez wpisu, a na końcu, w wolne miejsca, wpisy
+// po limicie (np. po długiej awarii KSeF). Wpisów z błędem trwałym nie bierze.
 
 import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -36,6 +36,9 @@ const MAX_RETRIES_PER_RUN = 100;
 // A full page of pending/failed receipts must not hide invoices without a
 // receipt. At least 50 event slots remain for the two missing-receipt scans.
 const STALE_RETRY_BUDGET = 50;
+// Budżet liczy zlecenia, nie przejrzane wpisy: pełna strona wpisów firmy w pauzie
+// po 429 (licznik jej nie rośnie) nie może zatrzymać pozostałych firm.
+const STALE_SCAN_LIMIT = 200;
 const LEGACY_MISSING_RESERVE = 25;
 const MISSING_PAGE_SIZE = 50;
 const MAX_MISSING_SCAN_PAGES = 4;
@@ -128,23 +131,23 @@ async function readEligibleMissingInvoice(
 export async function runUpoRetryStale({ step, logger }: JobContext) {
   const environment = requireConfiguredKsefEnvironment();
   const cutoffIso = new Date(Date.now() - STALE_HOURS * 60 * 60 * 1000).toISOString();
-  const stale = await step.run('find-stale-upo', async () => {
-    // Najpierw wpisy z najmniejszą liczbą prób (Z-010). Licznik rośnie z każdą
-    // próbą, więc wpis nieudany schodzi na koniec, a wpisy po limicie dostają
-    // tylko miejsca, których nie zajęły świeższe.
-    const { data, error } = await createAdminClient().from('upo_receipts')
-      .select(STALE_SCAN_COLUMNS).in('status', ['pending', 'failed'])
+  const staleReceipts = (columns: typeof STALE_SCAN_COLUMNS, options?: { count: 'exact'; head: true }) =>
+    createAdminClient().from('upo_receipts')
+      .select(columns, options).in('status', ['pending', 'failed'])
       .eq('ksef_environment', environment)
       .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
       .or(UPO_RETRYABLE_RECEIPT)
-      .lt('created_at', cutoffIso)
+      .lt('created_at', cutoffIso);
+  const stale = await step.run('find-stale-upo', async () => {
+    // Najpierw wpisy z najmniejszą liczbą prób: nieudany schodzi na koniec.
+    const { data, error } = await staleReceipts(STALE_SCAN_COLUMNS)
+      .lt('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
       .order('download_attempts', { ascending: true }).order('created_at', { ascending: true })
-      .limit(STALE_RETRY_BUDGET);
+      .limit(STALE_SCAN_LIMIT);
     if (error) throw new Error('Nie można sprawdzić zaległych UPO');
     return (data ?? []) as unknown as StaleUpoRow[];
   });
-  if (stale.length) logger.info('UPO retry: znaleziono zaległości', { count: stale.length,
-    overLimit: stale.filter((row) => row.download_attempts >= UPO_MAX_DOWNLOAD_ATTEMPTS).length, cutoffIso });
+  if (stale.length) logger.info('UPO retry: znaleziono zaległości', { count: stale.length, cutoffIso });
 
   const events: Array<{ name: 'invoice/upo.requested'; groupId: string; data: {
     invoiceId: string; tenantId: string; ksefNumber: string; nip: string;
@@ -166,7 +169,8 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     if (paused) pausedSkipped++;
     return paused;
   }
-  for (const candidate of stale) {
+  /** Zlecenie dla istniejącego wpisu, o ile świeży odczyt je potwierdza. */
+  async function addReceiptEvent(candidate: StaleUpoRow): Promise<void> {
     const identity = { invoiceId: candidate.invoice_id, tenantId: candidate.tenant_id, ksefNumber: candidate.ksef_number };
     // UUID columns cannot contain malformed IDs, but old/cached results are untrusted.
     // A malformed reference CAN be stored in the text column: quarantine it below
@@ -174,16 +178,16 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     try {
       assertJobIdentity(candidate.id, candidate.tenant_id);
       assertJobIdentity(candidate.invoice_id, candidate.tenant_id);
-      if (typeof candidate.ksef_number !== 'string') continue;
+      if (typeof candidate.ksef_number !== 'string') return;
     } catch (error) {
       if (!(error instanceof NonRetriableError)) throw error;
       Sentry.captureMessage('UPO retry skipped — malformed candidate identity', { level: 'warning' });
-      continue;
+      return;
     }
     if (candidate.ksef_environment !== environment ||
         candidate.invoices?.ksef_environment !== environment) {
       Sentry.captureMessage('UPO retry blocked — invoice environment requires reconciliation', { level: 'warning' });
-      continue;
+      return;
     }
     // A cached candidate can have been repaired, removed, completed or quarantined.
     const { data, error } = await createAdminClient().from('upo_receipts')
@@ -192,7 +196,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
       .in('status', ['pending', 'failed'])
       .or(UPO_RETRYABLE_RECEIPT).maybeSingle();
     if (error) throw new Error('Nie można ponownie sprawdzić zaległego UPO');
-    if (!data) continue;
+    if (!data) return;
     const row = data as unknown as StaleUpoRow;
     assertUpoReceipt(row, identity, candidate.id);
     const joinedMatches = matchesUpoInvoice(row.invoices, identity);
@@ -210,24 +214,35 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
       if (updateError) throw new Error('Nie można odseparować niespójnego UPO');
       quarantined += changed?.length ?? 0;
       Sentry.captureMessage('UPO retry skipped — inconsistent invoice relation', { level: 'warning' });
-      continue;
+      return;
     }
     if (!joinedMatches) {
       // Relation changed between the joined read and the independent lookup.
       // Leave it for the next fresh run instead of dispatching mixed snapshots.
-      continue;
+      return;
     }
     const tenant = Array.isArray(invoice.tenants) ? invoice.tenants[0] : invoice.tenants;
     const nip = tenant?.nip ?? invoice.seller_nip;
     if (!nip) {
       Sentry.captureMessage('UPO retry skipped — brak NIP-u dla invoice', { level: 'warning' });
-      continue;
+      return;
     }
-    if (await firmPaused(nip)) continue;
+    if (await firmPaused(nip)) return;
     // groupId = NIP: limit „3 naraz per NIP” w pg-boss działa tylko z grupą (AUD-92).
     events.push({ name: 'invoice/upo.requested', groupId: nip,
       data: { ...identity, nip, environment, attemptsBefore: row.download_attempts } });
   }
+  /** Najwyżej do `maxEvents` zleceń w całym przebiegu. Zwraca, ile wpisów przejrzał. */
+  async function addReceiptEvents(candidates: StaleUpoRow[], maxEvents: number): Promise<number> {
+    let scanned = 0;
+    for (const candidate of candidates) {
+      if (events.length >= maxEvents) break;
+      scanned++;
+      await addReceiptEvent(candidate);
+    }
+    return scanned;
+  }
+  const staleScanned = await addReceiptEvents(stale, STALE_RETRY_BUDGET);
   type MissingCandidate = { id: string; tenant_id: string; ksef_number: string };
   // PostgREST's null filter on an empty embed is an anti-join. Known
   // acceptance timestamps and legacy NULL timestamps use separate pages so
@@ -316,6 +331,28 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   const known = await scanMissing(false, MAX_RETRIES_PER_RUN - LEGACY_MISSING_RESERVE);
   const legacy = await scanMissing(true, MAX_RETRIES_PER_RUN);
   const missingCount = known.scanned + legacy.scanned;
+
+  // Wpisy po limicie prób: tylko miejsca, które zostały. Strona zależy od godziny
+  // przebiegu, więc każdy wpis dostaje kolejkę bez względu na wysokość licznika
+  // (sprzed Z-010 bywa dużo wyższy) i bez kolumny z czasem ostatniej próby.
+  const freeSlots = Math.min(STALE_RETRY_BUDGET, MAX_RETRIES_PER_RUN - events.length);
+  const exhausted = freeSlots <= 0 ? [] : await step.run('find-exhausted-upo', async () => {
+    const { count, error: countError } = await staleReceipts(STALE_SCAN_COLUMNS, { count: 'exact', head: true })
+      .gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS);
+    if (countError || count === null) throw new Error('Nie można policzyć UPO po limicie prób');
+    if (!count) return [];
+    const page = Math.floor(Date.now() / 3_600_000) % Math.ceil(count / freeSlots);
+    // Ostatnia strona cofnięta tak, żeby była pełna.
+    const from = Math.min(page * freeSlots, Math.max(0, count - freeSlots));
+    const { data, error } = await staleReceipts(STALE_SCAN_COLUMNS)
+      .gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
+      .order('created_at', { ascending: true }).order('id', { ascending: true })
+      .range(from, from + freeSlots - 1);
+    if (error) throw new Error('Nie można sprawdzić UPO po limicie prób');
+    return (data ?? []) as unknown as StaleUpoRow[];
+  });
+  const exhaustedScanned = await addReceiptEvents(exhausted, MAX_RETRIES_PER_RUN);
+  const receiptCount = staleScanned + exhaustedScanned;
   const scanTruncated = known.truncated || legacy.truncated;
   if (missingNipRejected) Sentry.captureMessage('UPO retry skipped — invoice seller NIP requires reconciliation', {
     level: 'warning', extra: { count: missingNipRejected },
@@ -337,9 +374,9 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   }
   if (events.length) await step.sendEvent('re-request-upo', events);
   Sentry.addBreadcrumb({ category: 'ksef.upo', level: 'info', message: 'UPO retry batch dispatched',
-    data: { stale: stale.length, missing: missingCount, dispatched: events.length,
+    data: { stale: staleScanned, exhausted: exhaustedScanned, missing: missingCount, dispatched: events.length,
       quarantined, missingNipRejected, pausedSkipped, scanTruncated } });
-  return { processed: stale.length + missingCount, missing: missingCount,
+  return { processed: receiptCount + missingCount, missing: missingCount,
     dispatched: events.length, quarantined, missingNipRejected, pausedSkipped, scanTruncated, cutoffIso };
 }
 

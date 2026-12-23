@@ -62,7 +62,7 @@ function resolveEnv(env?: KsefEnvironment): KsefEnvironment {
 }
 
 /**
- * Wynik „firma w pauzie po 429” (L1a): bez żądania do KSeF, do ponowienia po
+ * Wynik „firma w pauzie po 429” (L1a, Z-010): bez żądania do KSeF albo po 429 z żądania UPO, do ponowienia po
  * końcu pauzy. Komunikat mówi o limicie KSeF, nie o certyfikacie — 429 przy
  * logowaniu nie znaczy, że poświadczenia są złe.
  */
@@ -331,7 +331,7 @@ const MAX_CODES_IN_MESSAGE = 10;
  * Reguła jak w `lib/ksef/history-sync/errors.ts` („HTTP {status} {ścieżka}
  * kody:{…}”), tylko bez ścieżki: UPO ma jedną. Krótki napis grupuje się
  * w `scripts/ops/kontrola-faktur-ksef.sh` (pierwsze 60 znaków `last_error`):
- * mieści się tam do 5 kodów pięciocyfrowych, dalsze kody widać w panelu.
+ * bez przedrostka z `upo-limits.ts` mieści się tam do 5 kodów, dalsze widać w panelu.
  */
 function upoHttpErrorMessage(status: number, codes: readonly number[]): string {
   const shown = [...new Set(codes)].slice(0, MAX_CODES_IN_MESSAGE);
