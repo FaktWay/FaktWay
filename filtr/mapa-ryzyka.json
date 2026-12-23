@@ -810,7 +810,8 @@
         "types/flo.ts",
         "app/actions/flo.ts",
         "app/(dashboard)/flo/**",
-        "app/(dashboard)/settings/flo/**"
+        "app/(dashboard)/settings/flo/**",
+        "supabase/migrations/00247_*.sql"
       ]
     },
     {

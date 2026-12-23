@@ -147,6 +147,8 @@ describe('dismissProposal — co ląduje w pamięci decyzji', () => {
     expect(rows.find((r) => r.id === 'p-adobe')).toMatchObject({
       status: 'dismissed',
       dismissed_reason: 'not_now',
+      dismissed_by: 'user-1',
+      dismissed_at: expect.any(String),
     });
     expect(rows.find((r) => r.id === 'p-never')).toMatchObject({
       status: 'dismissed',
