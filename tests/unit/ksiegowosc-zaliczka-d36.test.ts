@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
 import { sumyOkresu, wierszeOkresu, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
@@ -143,6 +144,32 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
       expect(ksiega.braki).toEqual([]);
       expect(ksiega.pominiete.map((p) => p.numer)).toEqual(['ZAL-1']);
     }
+  });
+});
+
+describe('niezmiennik D36', () => {
+  it('dowolne zaliczki i miesiąc wykonania: cały przychód zamówienia jest w miesiącu wykonania, w innych miesiącach zero', async () => {
+    const mies = fc.integer({ min: 1, max: 12 });
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.tuple(mies, fc.integer({ min: 1, max: 500_000 })), { minLength: 1, maxLength: 4 }), mies, fc.integer({ min: 0, max: 900_000 }), async (zaliczki, mW, resztaGr) => {
+        const data = (m: number, d: number) => `2027-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const nettoGr = zaliczki.reduce((s, [, gr]) => s + gr, resztaGr);
+        const faktury = [
+          ...zaliczki.map(([m, gr], i) => zaliczka(`zal-${i}`, data(m, 5 + i), gr / 100)),
+          rozliczajaca('roz-1', data(mW, 20), nettoGr / 100, zaliczki.map((_, i) => `zal-${i}`)),
+        ];
+        const [k, e] = [await kpir(2027, faktury), await ewidencja(2027, faktury)];
+        for (let m = 1; m <= 12; m++) {
+          const [od, doDnia] = okres(data(m, 1).slice(0, 7));
+          const oczekiwane = m === mW ? nettoGr : 0;
+          expect([sumyKpir(wierszeKpirOkresu(k, od, doDnia)).kolumny.k7, sumyOkresu(wierszeOkresu(e, od, doDnia)).razemGr]).toEqual([oczekiwane, oczekiwane]);
+        }
+        const inne = zaliczki.flatMap(([m], i) => (m === mW ? [] : [`ZAL-${i}`])).sort();
+        expect(k.pominiete.map((p) => p.numer).sort()).toEqual(inne);
+        expect(k.braki).toEqual([]);
+      }),
+      { numRuns: 60 },
+    );
   });
 });
 
