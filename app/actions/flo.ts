@@ -128,6 +128,11 @@ export async function approveProposal(
  * nie jest kolejnym odrzuceniem w liczniku, tylko jasną prośbą — czekanie
  * z ciszą do następnego razu byłoby ignorowaniem tego, co człowiek
  * właśnie powiedział.
+ *
+ * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko żywą kartę, warunkiem w samym
+ * UPDATE. Bez niego drugie kliknięcie zamieniało wykonaną sprawę
+ * w odrzuconą, a podwójne „Nie teraz” liczyło się jako dwa odrzucenia
+ * i uciszało sprawę na 90 dni.
  */
 export async function dismissProposal(
   id: string,
@@ -147,27 +152,46 @@ export async function dismissProposal(
   const proposal = loaded.data as FloProposalRow | null;
   if (!proposal) return;
 
-  const { error } = await db
+  const { data: closed, error } = await db
     .from('flo_proposals')
     .update({ status: 'dismissed', dismissed_reason: mode })
     .eq('id', id)
-    .eq('tenant_id', tenantId);
+    .eq('tenant_id', tenantId)
+    .in('status', ['open', 'approved'])
+    .select('id');
 
   if (error) throw new Error(error.message);
 
-  if (mode === 'never') {
-    // Jasna prośba o ciszę w całym rodzaju — jedyne miejsce, w którym
-    // odpowiedź o jednej karcie zamyka wszystkie.
-    await muteKind(tenantId, proposal.kind);
-  } else if (mode === 'never_subject') {
-    // „Skończyliśmy współpracę z tym klientem" — koniec pytań o TĘ sprawę,
-    // bez czekania na drugie „nie" i bez ruszania pozostałych.
-    await muteSubject(tenantId, proposal.topic_key);
-  } else {
-    // „Nie teraz" dotyczy TEJ sprawy — tej faktury, tego sprzedawcy, tego
-    // miesiąca. Wcześniej liczyło się na poziomie rodzaju, więc dwie takie
-    // odpowiedzi o dwóch RÓŻNYCH sprawach uciszały funkcję na kwartał.
-    await recordSubjectDismissal(tenantId, proposal.topic_key);
+  // Pusto = ktoś już zdecydował (albo wykonanie trwa). Nic nie zapisujemy,
+  // tylko odświeżamy widok, żeby zamknięta karta zniknęła z ekranu.
+  if ((closed ?? []).length > 0) {
+    try {
+      if (mode === 'never') {
+        // Jasna prośba o ciszę w całym rodzaju — jedyne miejsce, w którym
+        // odpowiedź o jednej karcie zamyka wszystkie.
+        await muteKind(tenantId, proposal.kind);
+      } else if (mode === 'never_subject') {
+        // „Skończyliśmy współpracę z tym klientem" — koniec pytań o TĘ sprawę,
+        // bez czekania na drugie „nie" i bez ruszania pozostałych.
+        await muteSubject(tenantId, proposal.topic_key);
+      } else {
+        // „Nie teraz" dotyczy TEJ sprawy — tej faktury, tego sprzedawcy, tego
+        // miesiąca. Wcześniej liczyło się na poziomie rodzaju, więc dwie takie
+        // odpowiedzi o dwóch RÓŻNYCH sprawach uciszały funkcję na kwartał.
+        await recordSubjectDismissal(tenantId, proposal.topic_key);
+      }
+    } catch (e) {
+      // Decyzja nie weszła do pamięci, więc karta wraca: człowiek dostaje błąd
+      // i może odpowiedzieć jeszcze raz. Zamknięta karta drugiej próby by nie przyjęła.
+      const { error: reopenError } = await db
+        .from('flo_proposals')
+        .update({ status: proposal.status, dismissed_reason: null })
+        .eq('id', id)
+        .eq('tenant_id', tenantId)
+        .eq('status', 'dismissed');
+      if (reopenError) console.error('[flo] karta nie wróciła po nieudanym odrzuceniu:', reopenError.message);
+      throw e;
+    }
   }
 
   revalidatePath('/flo');

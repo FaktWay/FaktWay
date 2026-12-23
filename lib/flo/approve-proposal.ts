@@ -8,9 +8,10 @@ import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { executeProposal } from '@/lib/flo/execute';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ (opis w `app/actions/flo.ts`).
 import '@/lib/flo/functions';
+import { toProposalView } from '@/lib/flo/proposals';
 import { approvedReminderDelivery } from '@/lib/reminders/delivery-consent';
 import type { UserRole } from '@/lib/supabase/auth-context';
-import type { FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
+import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
 
 /**
  * Zatwierdzenie propozycji: żeton zgody, potem wykonanie. Wspólne dla akcji
@@ -46,6 +47,20 @@ export interface ApprovalOptions {
 
 export const APPROVAL_ROLE_REFUSAL = 'Działania FLO zatwierdza właściciel albo administrator firmy.';
 export const OTHER_KIND_REFUSAL = 'Tę propozycję zatwierdzisz na faktway.pl.';
+
+const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknięciem. Otwórz ją i uzupełnij dane.';
+
+/**
+ * Czy karta w ogóle ma przycisk zgody. Karta, która tylko prowadzi do formularza
+ * (koszt bez kursu waluty, nieudany odczyt, brakujący dokument), go nie ma,
+ * więc zgoda przysłana do serwera nie dotyczy niczego, co człowiek widział.
+ */
+function offersApproval(row: FloProposalRow): boolean {
+  if (row.payload?.primaryIntent !== 'open') return true;
+  // Karta z przyciskiem „otwórz” może mieć zgodę jako drugą akcję.
+  const approves = (action: FloAction) => action.intent === 'approve' || action.intent === 'input';
+  return toProposalView(row)?.secondary.some(approves) ?? true;
+}
 
 export function mayApproveProposal(role: string): boolean {
   return role === 'owner' || role === 'admin';
@@ -100,6 +115,10 @@ export async function approveFloProposal(
 
   if (proposalApprovalVersion(proposal) !== expectedVersion) {
     return { ok: false, reason: 'stale', message: 'Propozycja zmieniła się. Sprawdź ją ponownie przed zatwierdzeniem.' };
+  }
+
+  if (!offersApproval(proposal)) {
+    return { ok: false, reason: 'blocked', message: NO_APPROVAL_REFUSAL };
   }
 
   if (proposal.kind === 'payment.chase') {

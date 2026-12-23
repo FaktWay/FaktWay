@@ -373,7 +373,13 @@ export function relativeDay(
   return new Date(then).toLocaleDateString('pl-PL', { timeZone: WARSAW });
 }
 
-function factsFromPayload(payload: Record<string, unknown>): FloFacts {
+/**
+ * Fakty karty, która nie zależy od żadnego rekordu. Producent takiej karty
+ * z akcją do zatwierdzenia liczy odcisk z TEGO, nie z własnej listy pól: przy
+ * kliknięciu `readState` bierze dokładnie te fakty, więc inna lista to zawsze
+ * „dane się zmieniły” (Z-006, `expense.rule`).
+ */
+export function factsFromPayload(payload: Record<string, unknown>): FloFacts {
   const facts: FloFacts = {};
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'facts' || key === 'preview' || key === 'items') continue;

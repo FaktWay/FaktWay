@@ -28,7 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { fingerprintOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -154,32 +154,32 @@ export function buildRuleProposal(
     kategoria: input.categoryLabel,
   });
 
+  const payload = {
+    sellerName: input.sellerName,
+    sellerNip: input.sellerNip,
+    categoryLabel: input.categoryLabel,
+    kpirColumn: input.kpirColumn,
+    minAmount: bounds.minAmount,
+    maxAmount: bounds.maxAmount,
+    // Wariant `choice` bez własnych etykiet dałby „Tak" i „Nie teraz" —
+    // a to pytanie o trwałą decyzję, nie o odłożenie sprawy. Komentarz
+    // w `kind-variant.ts` zapowiada dokładnie te dwie odpowiedzi.
+    primaryLabel: 'Tak, zawsze tak księguj',
+    secondary: [{ label: 'Pytaj za każdym razem', intent: 'dismiss' }],
+  };
+
   return {
     tenantId: input.tenantId,
     kind: 'expense.rule',
     topicKey: `expense.rule:${input.sellerNip ?? input.sellerName}`,
     title: copy.title,
     body: `${copy.body} Reguła obejmie kwoty od ${formatPlnPlain(bounds.minAmount)} do ${formatPlnPlain(bounds.maxAmount)} — przy większych i tak zapytam.`,
-    fingerprint: fingerprintOf({
-      seller: input.sellerNip ?? input.sellerName,
-      category: input.categoryLabel,
-      count: input.amounts.length,
-    }),
+    // Z ładunku, bo z niego liczy go też wykonawca przy kliknięciu. Osobna lista
+    // pól sprawiała, że każda zgoda na regułę kończyła się „dane się zmieniły”.
+    fingerprint: fingerprintOf(factsFromPayload(payload)),
     expiresAt: new Date(now.getTime() + 30 * 86_400_000),
     priority: 70,
-    payload: {
-      sellerName: input.sellerName,
-      sellerNip: input.sellerNip,
-      categoryLabel: input.categoryLabel,
-      kpirColumn: input.kpirColumn,
-      minAmount: bounds.minAmount,
-      maxAmount: bounds.maxAmount,
-      // Wariant `choice` bez własnych etykiet dałby „Tak" i „Nie teraz" —
-      // a to pytanie o trwałą decyzję, nie o odłożenie sprawy. Komentarz
-      // w `kind-variant.ts` zapowiada dokładnie te dwie odpowiedzi.
-      primaryLabel: 'Tak, zawsze tak księguj',
-      secondary: [{ label: 'Pytaj za każdym razem', intent: 'dismiss' }],
-    },
+    payload,
     evidence: [
       { label: 'Wydatki tego sprzedawcy', href: '/expenses' },
       { label: 'Twoje reguły', href: '/settings/flo#reguly' },
