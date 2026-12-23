@@ -4,8 +4,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import type { WynikStanuMiesiaca } from '@/lib/biuro/stan-miesiaca';
 
+import { PrzyciskPonow } from './dzis-odswiezanie';
+
 const BLEDY: Readonly<Record<Extract<WynikStanuMiesiaca, { ok: false }>['powod'], string>> = {
-  odczyt: 'Nie udało się wczytać klientów. Odśwież stronę za chwilę.',
+  odczyt: 'Nie udało się wczytać klientów. Spróbuj ponownie za chwilę.',
   za_duzo_firm: 'Biuro ma więcej klientów, niż ten ekran umie pokazać. Napisz do nas przez Pomoc.',
 };
 
@@ -14,7 +16,10 @@ export function BrakListy({ wynik }: { wynik: WynikStanuMiesiaca }) {
   if (!wynik.ok) {
     return (
       <Alert>
-        <AlertDescription>{BLEDY[wynik.powod]}</AlertDescription>
+        <AlertDescription className="flex flex-col gap-3">
+          {BLEDY[wynik.powod]}
+          {wynik.powod === 'odczyt' ? <PrzyciskPonow /> : null}
+        </AlertDescription>
       </Alert>
     );
   }
