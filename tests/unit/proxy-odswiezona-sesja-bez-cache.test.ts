@@ -136,6 +136,8 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   if (url.pathname === '/rest/v1/users') {
     return Response.json([{ last_active_tenant_id: org }]);
   }
+  // Flaga panelu biura (cel „na pulpit”); bez wiersza jest wyłączona.
+  if (url.pathname === '/rest/v1/global_feature_flags') return Response.json([]);
   throw new Error(`Nieoczekiwane żądanie w teście proxy: ${url.href}`);
 }
 
@@ -206,7 +208,8 @@ const scenarios: Scenario[] = [
   // Przekierowania.
   { name: 'zalogowany na landingu → pulpit', path: '/', status: 307, location: '/dashboard' },
   { name: 'zalogowany na /login → pulpit', path: '/login', status: 307, location: '/dashboard' },
-  { name: 'wybór firmy przy pierwszym wejściu', path: '/dashboard', status: 307, location: '/dashboard' },
+  // Bez przekierowania na ten sam adres (`logowanie-bez-petli.test.ts`): strona idzie dalej z wybraną firmą.
+  { name: 'wybór firmy przy pierwszym wejściu', path: '/dashboard', status: 200 },
   { name: 'bez firmy → onboarding', path: '/dashboard', setup: () => { fixture.memberships = 0; }, status: 307, location: '/onboarding' },
   // FaktWay 1.0: panel działa na telefonie, bez bramki /mobile. Zalogowany telefon jedzie na pulpit.
   { name: 'telefon, zalogowany na landingu → pulpit', path: '/', opts: { phone: true }, status: 307, location: '/dashboard' },

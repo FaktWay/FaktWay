@@ -26,6 +26,7 @@ import { isHoneypotTripped } from '@/lib/security/honeypot';
 import { checkBotBeforeGoTrue, isGoTrueCaptchaRejection } from '@/lib/security/bot-check';
 import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { createClient } from '@/lib/supabase/server';
+import { zapamietajFirmePoLogowaniu } from '@/lib/supabase/wybor-firmy';
 import { signOutCurrentSession } from '@/lib/auth/sign-out';
 
 /** Wybór z tego logowania zastępuje poprzedni: odznaczone pole działa od razu. */
@@ -132,7 +133,11 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
     redirect('/login/two-factor');
   }
 
-  redirect(await celPoLogowaniu(supabase, '/dashboard'));
+  const [cel] = await Promise.all([
+    celPoLogowaniu(supabase, '/dashboard'),
+    signedIn ? zapamietajFirmePoLogowaniu(supabase, signedIn.id) : undefined,
+  ]);
+  redirect(cel);
 }
 
 /**
