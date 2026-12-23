@@ -109,6 +109,19 @@ describe('porownajZJpk: rodzaje różnic', () => {
     expect(skrot(w)).toEqual([['dwa_razy', 'blad', null]]);
   });
 
+  it('zakup rozbity na wiersze i odliczony w połowie: kwotę ocenia suma wierszy', () => {
+    const f = zakup(1, { nettoGr: 10_000 });
+    const w = porownaj([f], plik([], [wierszZ(f, { nettoGr: 6_000, vatGr: 690 }), wierszZ(f, { nettoGr: 4_000, vatGr: 460 })]));
+    expect(skrot(w)).toEqual([['dwa_razy', 'blad', null], ['inna_kwota', 'informacja', 'odliczenie_czesciowe']]);
+    expect(w.roznice[1]).toMatchObject({ plik: { nettoGr: 10_000, vatGr: 1_150 }, wiersze: [1, 2] });
+  });
+
+  it('zakup z nieznanym VAT wpisany też do sprzedaży: informacja, nie błąd', () => {
+    const f = zakup(1, { nettoGr: null, vatGr: null });
+    const w = porownaj([f], plik([wierszS(f)], [wierszZ(f)]));
+    expect(skrot(w)).toEqual([['brak_w_ksef', 'informacja', 'inny_rejestr'], ['inna_kwota', 'informacja', 'kwota_do_sprawdzenia']]);
+  });
+
   it('sprzedaż i zakupy osobno: zakup wpisany do sprzedaży to brak w zakupach i obcy numer w sprzedaży', () => {
     const f = zakup(1);
     const w = porownaj([f], plik([wierszS(f)]));

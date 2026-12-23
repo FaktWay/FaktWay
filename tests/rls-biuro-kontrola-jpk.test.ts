@@ -62,7 +62,7 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
     // Osobno: w jednym wstawieniu brakujące klucze dostałyby NULL zamiast wartości domyślnej.
     for (const wiersz of [
       faktura(1, { issue_date: '2026-10-01', sale_date: '2026-10-01' }),
-      faktura(2, { direction: 'incoming', origin: 'ksef_inbox' }),
+      faktura(2, { direction: 'incoming', origin: 'ksef_inbox', seller_data: null, buyer_data: null, fa3_data: { seller: { name: 'Sprzedawca', nip: '1234567890' } } }),
       faktura(3, { fa3_data: { annotations: { marginScheme: 'P_PMarzy_2' } } }),
       faktura(4, { currency: 'EUR', fa3_data: { exchangeRate: { rate: 4.25 }, lines: [{ vatRate: '23', netAmount: 100.1, vatAmount: 23.02 }] } }),
       faktura(5, { issue_date: '2026-09-30', sale_date: '2026-09-30' }),
@@ -71,7 +71,10 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       const { error } = await admin.from('invoices').insert(wiersz);
       if (error) throw new Error(`invoices ${wiersz.internal_number}: ${error.message}`);
     }
-    sesja = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    sesja = createClient(environment!.url, environment!.anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { headers: { 'x-active-org': FIRMA } },
+    });
     const { error } = await sesja.auth.signInWithPassword({ email: EMAIL, password: PASS });
     if (error) throw error;
   }, 60_000);

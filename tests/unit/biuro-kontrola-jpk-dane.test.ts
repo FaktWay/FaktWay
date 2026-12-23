@@ -11,7 +11,7 @@ type Wiersz = Record<string, unknown>;
 const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `K${n}`, internal_number: `FV/${n}`,
   issue_date: '2026-11-10', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
-  advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca',
+  advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca', inbox_seller_name: null,
   margin: null, fx_rate: null, fx_lines: null, ...o,
 });
 
@@ -63,6 +63,10 @@ describe('czytajFakturyFirmy: które faktury', () => {
       { kierunek: 'sprzedaz', numerKsef: 'K2', numerDokumentu: 'FV/2', kontrahent: 'Nabywca', nipKontrahenta: '5252241585', dataWystawienia: '2026-10-01', nettoGr: 10_010, vatGr: 2_302 },
       { kierunek: 'zakupy', numerKsef: 'K3', numerDokumentu: 'FV/3', kontrahent: 'Sprzedawca', nipKontrahenta: '1234567890', dataWystawienia: '2026-11-30', nettoGr: 10_010, vatGr: 2_302 },
     ]);
+  });
+
+  it('zakup ze skrzynki KSeF: nazwa sprzedawcy z metadanych', async () => {
+    expect(await jedna({ direction: 'incoming', origin: 'ksef_inbox', seller_name: null, inbox_seller_name: 'Dostawca' })).toMatchObject({ kontrahent: 'Dostawca' });
   });
 
   it('czyta wszystkie strony, a błąd drugiej strony to wyjątek, nie krótsza lista', async () => {

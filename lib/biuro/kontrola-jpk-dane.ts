@@ -20,7 +20,7 @@ import { readAllById } from '@/lib/pagination/keyset';
 
 const KOLUMNY =
   'id, direction, ksef_number, internal_number, issue_date, net_total, vat_total, currency, origin, invoice_kind, advance_invoice_ids, ' +
-  'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, ' +
+  'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, inbox_seller_name:fa3_data->seller->>name, ' +
   'margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
 
 interface WierszFaktury {
@@ -39,6 +39,8 @@ interface WierszFaktury {
   buyer_name: string | null;
   seller_nip: string | null;
   seller_name: string | null;
+  /** Skrzynka KSeF nie wypełnia `seller_data`: sprzedawca stoi w metadanych. */
+  inbox_seller_name: string | null;
   margin: string | null;
   fx_rate: unknown;
   fx_lines: unknown;
@@ -101,7 +103,7 @@ export async function czytajFakturyFirmy(client: SupabaseClient, tenantId: strin
       kierunek: sprzedaz ? 'sprzedaz' : 'zakupy',
       numerKsef: w.ksef_number,
       numerDokumentu: w.internal_number,
-      kontrahent: sprzedaz ? w.buyer_name : w.seller_name,
+      kontrahent: sprzedaz ? w.buyer_name : (w.seller_name ?? w.inbox_seller_name),
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,
       ...kwoty(w, zaliczki.get(w.id)),

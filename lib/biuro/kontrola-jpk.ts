@@ -153,15 +153,19 @@ function ocenKwoty(f: FakturaKsef, wPliku: KwotyGr, innyMiesiac: boolean, wObuRe
   return BLAD;
 }
 
-/** Kilka wierszy jednej faktury: zgodna jest ich suma albo każdy z osobna; inaczej pierwszy wiersz z najgorszą oceną. */
+/** Kilka wierszy jednej faktury: najpierw każdy z osobna (powtórzenie), potem suma (rozbicie); inaczej pierwszy wiersz z błędem. */
 function porownajKwoty(f: FakturaKsef, wiersze: readonly Wiersz[], innyMiesiac: boolean, wObuRejestrach: boolean) {
-  if (ocenKwoty(f, kwotyWierszy(wiersze), innyMiesiac, wObuRejestrach) === null) return null;
   const rozne = wiersze.flatMap((w) => {
     const plik = kwotyWierszy([w]);
     const ocena = ocenKwoty(f, plik, innyMiesiac, wObuRejestrach);
     return ocena ? [{ ocena, plik, wiersze: [w.lp] }] : [];
   });
-  return rozne.find((r) => r.ocena.poziom === 'blad') ?? rozne[0] ?? null;
+  if (rozne.length === 0) return null;
+  const razem = kwotyWierszy(wiersze);
+  const ocenaSumy = ocenKwoty(f, razem, innyMiesiac, wObuRejestrach);
+  if (ocenaSumy === null) return null;
+  if (ocenaSumy.poziom === 'informacja') return { ocena: ocenaSumy, plik: razem, wiersze: wiersze.map((w) => w.lp) };
+  return rozne.find((r) => r.ocena.poziom === 'blad') ?? rozne[0];
 }
 
 /** Baza nie pilnuje, żeby numer KSeF sprzedaży był jeden: kopie to jedna faktura, a kwota, która się różni, jest nieznana. */
@@ -279,7 +283,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
       // Faktur sprzed początku odczytu nie czytaliśmy, więc „firma jej nie ma” byłoby zgadywaniem.
       const nieczytana = w.dataWystawienia.slice(0, 7) !== miesiacPliku || (dzien !== null && dzien < poczatekOdczytu(miesiacPliku));
       let ocena = BLAD;
-      if (wDrugim) ocena = { poziom: 'blad', uwaga: 'inny_rejestr' };
+      if (wDrugim) ocena = { poziom: rejestr === 'sprzedaz' && wDrugim.vatGr === null ? 'informacja' : 'blad', uwaga: 'inny_rejestr' };
       else if (nieczytana) ocena = informacja('sprawdz_miesiac');
       if (ocena.poziom === 'blad') liczby.brakWKsef += 1;
       roznice.push({
