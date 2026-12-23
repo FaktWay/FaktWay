@@ -121,10 +121,44 @@ describe('dotychczasowe słowa bez zmian', () => {
     expect(kategoria('Hotel z restauracja')).toBe('Reprezentacja');
   });
 
-  // Skutek kolejności reguł, której Z-050 nie zmienia: „kolacja” działała tak już wcześniej.
-  it('nocleg ze śniadaniem dostaje wcześniejszą regułę, tak jak nocleg z kolacją', () => {
-    expect(klasyfikuj('Pensjonat Testowy', ['Nocleg', 'Kolacja'])?.category_label).toBe('Reprezentacja');
-    expect(klasyfikuj('Pensjonat Testowy', ['Nocleg', 'Śniadanie'])?.category_label).toBe('Reprezentacja');
+  /** Słowa i formy, które zaczęły pasować dopiero z Z-050. */
+  const NOWE = [
+    'śniadanie', 'światłowód', 'umowa o pracę', 'subskrypcja', 'subskrypcji', 'subskrypcję', 'subskrypcje',
+    'subskrypcją', 'usługi telekomunikacyjne', 'usługa telekomunikacyjna', 'usług telekomunikacyjnych',
+  ];
+
+  // „Reprezentacja” wyrzuca koszt z KPiR, więc nowe słowo nie może odebrać kategorii staremu.
+  it.each(NOWE)('nowe „%s” nie zmienia kategorii, którą daje dotychczasowe słowo', (nowe) => {
+    for (const [category_label, , slowa] of DOTYCHCZASOWE) {
+      for (const slowo of slowa) {
+        expect(klasyfikuj('Firma Testowa', [nowe, slowo])?.category_label, slowo).toBe(category_label);
+        expect(klasyfikuj('Firma Testowa', [slowo, nowe])?.category_label, slowo).toBe(category_label);
+      }
+    }
+  });
+
+  it.each([
+    ['Pensjonat Testowy', ['Nocleg', 'Śniadanie'], 'Podróże służbowe'],
+    ['Firma Testowa', ['Nocleg', 'Bar'], 'Podróże służbowe'],
+    // Zostaje jak przed Z-050: oba słowa są dotychczasowe, wygrywa wcześniejsza reguła.
+    ['Pensjonat Testowy', ['Nocleg', 'Kolacja'], 'Reprezentacja'],
+    ['Portal Testowy', ['Subskrypcja LinkedIn'], 'Marketing'],
+  ])('„%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
+    expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
+  });
+
+  it.each(['boltów', 'uberów', 'dieselów', 'internetów', 'prądów', 'hotelów'])(
+    'forma „%s” świadomie nie jest na liście',
+    (forma) => {
+      expect(kategoria(`Zakup ${forma} testowych`)).toBeNull();
+    },
+  );
+
+  it.each([['on', 'Paliwo'], ['bar', 'Reprezentacja']])('„%s” w środku zdania daje %s', (slowo, oczekiwana) => {
+    for (const nazwa of [`${slowo} testowa`, `Zakup ${slowo} testowy`, `Zakup ${slowo} 40`]) {
+      expect(kategoria(nazwa), nazwa).toBe(oczekiwana);
+      expect(kategoria(nazwa.toUpperCase()), nazwa).toBe(oczekiwana);
+    }
   });
 
   it('nic nie pasuje: brak wyniku', () => {
