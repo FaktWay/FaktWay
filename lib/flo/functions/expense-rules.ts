@@ -28,7 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf, toGrosze } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -53,7 +53,10 @@ export interface RuleBounds {
   maxAmount: number;
 }
 
-/** Widełki z dotychczasowych kwot u tego sprzedawcy. */
+/**
+ * Widełki z dotychczasowych kwot u tego sprzedawcy, w pełnych groszach: karta,
+ * ładunek i wiersz w bazie (NUMERIC 12,2) mają mówić tę samą kwotę.
+ */
 export function computeBounds(amounts: readonly number[]): RuleBounds {
   const positive = amounts.filter((a) => Number.isFinite(a) && a > 0);
   if (positive.length === 0) return { minAmount: 0, maxAmount: 0 };
@@ -62,8 +65,8 @@ export function computeBounds(amounts: readonly number[]): RuleBounds {
   const max = Math.max(...positive);
 
   return {
-    minAmount: Math.max(0, min / BOUND_FACTOR),
-    maxAmount: max * BOUND_FACTOR,
+    minAmount: Math.round(toGrosze(min) / BOUND_FACTOR) / 100,
+    maxAmount: Math.round(toGrosze(max) * BOUND_FACTOR) / 100,
   };
 }
 

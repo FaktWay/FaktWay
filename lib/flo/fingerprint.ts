@@ -102,18 +102,19 @@ export function ruleKeyOf(payload: Record<string, unknown>) {
     : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
 }
 
+/** Kwota w pełnych groszach, do porównań i zaokrągleń bez ułamków dwójkowych. */
+export const toGrosze = (amount: number): number => Math.round(amount * 100);
+
 /**
  * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
  * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
- * Baza trzyma grosze (NUMERIC 12,2), a widełki z ładunku bywają dłuższe
- * (250,025 zapisuje się jako 250,03), stąd pół grosza z zapasem na zapis dwójkowy.
  */
 export function isSameRule(
   saved: { kpir_column: string | null; category_label: string | null; min_amount: number | null; max_amount: number | null },
   payload: Record<string, unknown>,
 ): boolean {
   const sameAmount = (a: number | null, b: unknown) =>
-    a !== null && typeof b === 'number' && Math.abs(Number(a) - b) < 0.0051;
+    a !== null && typeof b === 'number' && toGrosze(Number(a)) === toGrosze(b);
   return (
     saved.kpir_column === payload.kpirColumn &&
     saved.category_label === payload.categoryLabel &&

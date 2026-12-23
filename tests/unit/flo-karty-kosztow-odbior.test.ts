@@ -42,8 +42,8 @@ import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/fu
 import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
 import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
 import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
-import { isSameRule } from '@/lib/flo/fingerprint';
 import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
+import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloProposalKind } from '@/types/flo';
 
@@ -347,12 +347,18 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     expect(db.tables.flo_decisions).toEqual(decyzje);
   });
 
-  it('widełki z trzecim miejscem po przecinku: reguła zaokrąglona przez bazę to ta sama reguła', async () => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    const payload = { ...(wiersz(karta.id).payload as object), minAmount: 40.004, maxAmount: 250.025 };
-    expect(isSameRule(regula({ max_amount: 250.03 }) as never, payload)).toBe(true);
-    expect(isSameRule(regula({ max_amount: 250.04 }) as never, payload)).toBe(false);
+  it.each([
+    [100.01, 40, 250.03],
+    [33.33, 13.33, 83.33],
+    [0.01, 0, 0.03],
+    [1234.57, 493.83, 3086.43],
+  ])('widełki z kwoty %s są w pełnych groszach: treść karty i ładunek mówią to samo', (kwota, min, max) => {
+    const karta = buildRuleProposal({
+      tenantId: TENANT, sellerName: 'Sklep', sellerNip: null, categoryLabel: 'biurowe', kpirColumn: 'col_13',
+      amounts: [kwota, kwota], now: NOW,
+    })!;
+    expect(karta.payload).toMatchObject({ minAmount: min, maxAmount: max });
+    expect(karta.body).toContain(`od ${formatPlnPlain(min)} do ${formatPlnPlain(max)}`);
   });
 
   it('taka sama reguła dodana przed zgodą: sukces bez drugiego wiersza', async () => {

@@ -267,10 +267,11 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(await createProposal(karta1)).toMatchObject({ status: 'created' });
     const regula = await otwarta('expense.rule');
     expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    expect(regula.body).toContain('od 40,00 zł do 250,03 zł');
     const reguly = async () =>
-      (await ok(admin.from('categorization_rules').select('id, match_value, kpir_column').eq('tenant_id', ORG_A))).data;
+      (await ok(admin.from('categorization_rules').select('id, match_value, kpir_column, min_amount, max_amount').eq('tenant_id', ORG_A))).data;
     const zapisane = await reguly();
-    expect(zapisane).toMatchObject([{ match_value: sprzedawca, kpir_column: 'col_13' }]);
+    expect(zapisane).toMatchObject([{ match_value: sprzedawca, kpir_column: 'col_13', min_amount: 40, max_amount: 250.03 }]);
 
     // Reguła w bazie, karta niezamknięta: tak wygląda proces przerwany w środku.
     await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', regula.id));
@@ -355,6 +356,17 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
 
     const zmiana = await klientB.from('flo_proposals').update({ status: 'dismissed' }).eq('id', brak.id);
     expect(zmiana.error?.code).toBe('42501');
+    // Zapis w imieniu firmy A: odmowa w każdej z trzech tabel.
+    for (const obcy of [klientB, klientBwA]) {
+      for (const [tabela, wiersz] of [
+        ['flo_proposals', { kind: 'expense.rule', topic_key: 'obca', title: 'T', body: 'B', fingerprint: 'f', expires_at: '2026-12-31T00:00:00Z' }],
+        ['flo_approvals', { proposal_id: brak.id, user_id: id[ORG_B], expires_at: '2026-12-31T00:00:00Z' }],
+        ['flo_decisions', { kind: 'expense.rule', dismissed: 1 }],
+      ] as const) {
+        const wstawienie = await obcy.from(tabela).insert({ tenant_id: ORG_A, ...wiersz });
+        expect(wstawienie.error?.code, tabela).toBe('42501');
+      }
+    }
 
     // Akcja serwera omija RLS kluczem serwisowym, więc firmę sprawdza sama.
     m.tenantId = ORG_B;
