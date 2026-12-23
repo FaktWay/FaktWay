@@ -276,6 +276,12 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
     // sierpień 1000, wrzesień 0, październik −1100: −100 zł / 3 = −33,33 zł.
     expect((await pulpitFirmy()).srednia).toEqual({ ok: true, dane: { wynikGr: -3333 } });
 
+    // Sam dokument sprzed okna: żaden miesiąc okna nie ma dokumentu.
+    const wOknie = { invoices: baza.invoices, expenses: baza.expenses };
+    Object.assign(baza, { invoices: [faktura('2026-04-30', 77777)], expenses: [] });
+    expect((await pulpitFirmy()).srednia).toEqual({ ok: true, dane: { wynikGr: null } });
+    Object.assign(baza, wOknie);
+
     // Dokument sprzed okna (kwiecień przy listopadzie) nie wchodzi; pierwszy miesiąc okna to maj.
     baza.invoices.push(faktura('2026-04-30', 77777), faktura('2026-05-01', 100));
     // (100 + 0 + 0 + 1000 + 0 − 1100) / 6 = 0.
@@ -321,7 +327,8 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
 
   it('1. dzień miesiąca o 0:30 czasu polskiego: nowy miesiąc z jednym punktem', async () => {
     ustawCzas(new Date('2026-11-30T23:30:00Z'));
-    baza.invoices = [faktura('2026-11-30', 1000), faktura('2026-12-01', 300)];
+    // Dwie faktury w starym miesiącu, jedna w nowym: zły miesiąc zmienia też liczbę faktur.
+    baza.invoices = [faktura('2026-11-30', 600), faktura('2026-11-30', 400), faktura('2026-12-01', 300)];
     const body = await pulpitFirmy();
     expect(body.miesiac).toBe('2026-12');
     expect(body.wynik).toEqual({ ok: true, dane: { przychodGr: 30000, kosztyGr: 0, wynikGr: 30000 } });
@@ -335,7 +342,7 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
     ['1 lipca 0:30 (czas letni)', '2026-06-30T22:30:00Z', '2026-06-30', '2026-07'],
   ])('%s: nowy miesiąc, a poprzedni wchodzi do średniej', async (_n, teraz, wczoraj, miesiac) => {
     ustawCzas(new Date(teraz));
-    baza.invoices = [faktura(wczoraj, 1000), faktura(`${miesiac}-01`, 300)];
+    baza.invoices = [faktura(wczoraj, 600), faktura(wczoraj, 400), faktura(`${miesiac}-01`, 300)];
     const body = await pulpitFirmy();
     expect(body.miesiac).toBe(miesiac);
     expect(body.narastajaco).toEqual({ ok: true, dane: [{ dzien: `${miesiac}-01`, wynikGr: 30000 }] });

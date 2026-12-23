@@ -76,10 +76,11 @@ function wynikNarastajaco({ sprzedaz, koszty }: Dokumenty, dzis: string): PunktP
  * miesiąc po nim jest.
  */
 function sredniWynik(dokumenty: Dokumenty, biezacy: string): number | null {
-  const miesiaceZDokumentem = [...dokumenty.sprzedaz, ...dokumenty.koszty].map((d) => d.issueDate.slice(0, 7));
-  const pelne = monthKeysEnding(shiftMonthKey(biezacy, -1), ANALYTICS_MONTH_OPTIONS)
-    .filter((miesiac) => miesiaceZDokumentem.some((m) => m <= miesiac));
-  if (pelne.length === 0) return null;
+  const zDokumentem = new Set([...dokumenty.sprzedaz, ...dokumenty.koszty].map((d) => d.issueDate.slice(0, 7)));
+  const zakonczone = monthKeysEnding(shiftMonthKey(biezacy, -1), ANALYTICS_MONTH_OPTIONS);
+  const pierwszy = zakonczone.findIndex((miesiac) => zDokumentem.has(miesiac));
+  if (pierwszy === -1) return null;
+  const pelne = zakonczone.slice(pierwszy);
   const suma = pelne.reduce((razem, miesiac) => razem + wynikMiesiaca(dokumenty, miesiac).wynikGr, 0);
   return roundToDecimals(suma / pelne.length, 0) || 0;
 }
