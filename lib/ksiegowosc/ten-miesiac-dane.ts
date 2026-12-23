@@ -81,6 +81,12 @@ export type DaneMiesiaca =
        * tego pola nie pokazują.
        */
       bezSkladekSpolecznych?: true;
+      /**
+       * Tylko dla przypomnienia o terminie (Z-018): VAT liczy biuro, więc pozycja jest zawsze bez kwoty. `zero` mówi, czy
+       * silnik miał 0 zł (`null`: nie policzył); przy 0 zł z plikiem przyjętym przez MF przypomnienie milczy jak przedtem.
+       * Strona i telefon tego pola nie pokazują.
+       */
+      vatBiura?: { zero: boolean | null };
     }
   | {
       ok: false;
@@ -312,6 +318,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     parametryWersja,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
+    ...(vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO ? { vatBiura: { zero: pytanieOVat?.ok ? pytanieOVat.wynik.doZaplatyGr === 0 : null } } : {}),
     ...(d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };

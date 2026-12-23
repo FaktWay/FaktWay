@@ -117,12 +117,19 @@ export async function przypomnijOTerminie(
   // RP-PRZYP-01: nieczytelne rozliczenia to nie „nic nie zapłacono”. Po ostatniej próbie nie wysyłamy zdania „Bez oznaczonej
   // zapłaty”, tylko pomijamy przypomnienie (wpis w Sentry wyżej); klient ma stronę „Ten miesiąc”.
   if (bladOdczytu && !dane.ok && dane.bladOdczytuRozliczen === true) return 'pominiete';
-  const wejscie = { grupy, rozliczenia: dane.rozliczenia, pozycje: dane.ok ? dane.pozycje : null, profil, bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true };
+  const wejscie = {
+    grupy,
+    rozliczenia: dane.rozliczenia,
+    pozycje: dane.ok ? dane.pozycje : null,
+    profil,
+    bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true,
+    vatBiura: dane.ok ? dane.vatBiura : null,
+  };
   let pozycje = niezaplacone(wejscie);
   // F11-B5: VAT 0 zł przypomina o JPK_V7M, o ile MF nie przyjął już pliku z FaktWay za ten miesiąc.
   // D64 pkt 2: to samo w miesiącu bez kwot (`pozycje: null`), gdzie VAT idzie bez kwoty (`kwotaGr: null`), a ostatnia
-  // wersja ma 0 zł. Wysyłki czytamy tylko wtedy, gdy jest taka pozycja; błąd odczytu to `false` (fail-closed: przypomnienie).
-  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && wejscie.pozycje === null));
+  // wersja ma 0 zł; Z-018: także VAT, który liczy biuro. Wysyłki czytamy tylko wtedy, gdy jest taka pozycja; błąd odczytu to `false` (fail-closed: przypomnienie).
+  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && (wejscie.pozycje === null || !!wejscie.vatBiura)));
   if (pozycje.some(vatZero) && (await jpkPrzyjete(admin, tenantId, t.miesiac))) {
     pozycje = niezaplacone({ ...wejscie, jpkPrzyjete: true });
   }

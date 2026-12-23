@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Z-018: kwoty modułu działalności widzi tylko pracownik biura, a w firmie
@@ -199,6 +199,10 @@ const biuroPrzyWylaczonejFladze = () => {
   m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: false }];
 };
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 beforeEach(() => {
   m.dzis = '2026-11-02';
   m.tabele = {
@@ -356,10 +360,10 @@ describe('odbiorca „biuro”', () => {
 
 describe('VAT klienta w firmie z biurem', () => {
   const VAT_TEKST = '4 945,00';
-  const zatwierdzonyVat = () => {
+  const zatwierdzonyVat = (status = 'zatwierdzone', kwota = VAT_GR) => {
     m.tabele.tax_settlements = [{
-      id: 'r1', tenant_id: FIRMA, okres: `${MIESIAC}-01`, rodzaj: 'vat', wersja: 1, kwota_gr: VAT_GR, termin: '2026-11-25', status: 'zatwierdzone',
-      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-11-03T10:00:00Z', zaplacone_o: null, spoleczne_bez_fp: 0, reczna: false,
+      id: 'r1', tenant_id: FIRMA, okres: `${MIESIAC}-01`, rodzaj: 'vat', wersja: 1, kwota_gr: kwota, termin: '2026-11-25', status,
+      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-11-03T10:00:00Z', zaplacone_o: status === 'zaplacone' ? '2026-11-04' : null, spoleczne_bez_fp: 0, reczna: false,
     }];
   };
   beforeEach(() => {
@@ -381,7 +385,7 @@ describe('VAT klienta w firmie z biurem', () => {
   });
 
   it.each(kanaly)('przypomnienie o VAT, %s: z datą i bez kwoty, także po wcześniejszym zatwierdzeniu z kwotą', async (_n, tresc) => {
-    for (const przed of [() => undefined, zatwierdzonyVat]) {
+    for (const przed of [() => undefined, () => zatwierdzonyVat()]) {
       przed();
       m.tabele.tax_notifications = [];
       m.pushe = [];
@@ -392,6 +396,42 @@ describe('VAT klienta w firmie z biurem', () => {
       expect(tresc()).toContain('25.11.2026');
       expect(tresc()).not.toMatch(/\d zł/);
     }
+  });
+
+  const przyjetyPlik = (srodowisko = 'test') => {
+    m.tabele.jpk_submissions = [{
+      id: 'w1', tenant_id: FIRMA, rodzaj: 'JPK_V7M', okres: `${MIESIAC}-01`, cel: 1, srodowisko, skrot_pliku: 'x', stan: 'przyjeta',
+      deklaracja: { P_38: 0, P_48: 0, P_51: 0, P_62: 0 }, utworzono_o: '2026-11-10T10:00:00Z', zakonczono_o: '2026-11-10T10:05:00Z',
+    }];
+  };
+  const zerowyVat = () => {
+    m.vat = vatZKwota(0);
+  };
+
+  it.each(kanaly.flatMap(([kanal, tresc]) => [
+    { kanal, tresc, stan: 'VAT zapłacony przed przyjściem biura', ustaw: () => zatwierdzonyVat('zaplacone') },
+    { kanal, tresc, stan: 'VAT 0 zł i plik przyjęty przez MF', ustaw: () => (zerowyVat(), przyjetyPlik()) },
+    { kanal, tresc, stan: 'VAT 0 zł zatwierdzony i plik przyjęty przez MF', ustaw: () => (zerowyVat(), zatwierdzonyVat('zatwierdzone', 0), przyjetyPlik()) },
+  ]))('$stan: przypomnienie milczy, $kanal', async ({ tresc, ustaw }) => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    ustaw();
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('pominiete');
+    expect(tresc()).toBe('[]');
+  });
+
+  it.each([
+    ['VAT z kwotą, mimo przyjętego pliku', () => przyjetyPlik()],
+    ['VAT 0 zł bez pliku', () => zerowyVat()],
+    ['VAT 0 zł z plikiem przyjętym w innym środowisku', () => (zerowyVat(), przyjetyPlik('produkcja'))],
+  ])('przypomnienie wychodzi bez kwoty: %s', async (_n, ustaw) => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    ustaw();
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
+    for (const [, tresc] of kanaly) {
+      expect(tresc()).toContain('VAT');
+      expect(tresc()).not.toMatch(/\d zł/);
+    }
+    expect(JSON.stringify(await telefon())).not.toContain('vatBiura');
   });
 
   it('ulga na start: przypomnienie nie wymienia składek społecznych, a klient nie dowiaduje się, że zasłonięta kwota to 0 zł', async () => {
