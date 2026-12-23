@@ -18,7 +18,7 @@ import { formatujRachunek, mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachu
 import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
-import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
+import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki, zmianaPoWyslaniu } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
 import { trwa, type Wysylka } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -59,6 +59,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const termin = terminDla({ rodzaj: 'vatJpk', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) });
   const zakonczony = monthRange(miesiac).to < dzis;
+  const poWyslaniu = dane.ok ? zmianaPoWyslaniu(dane, srodowisko) : null;
   const adres = `/reports/vat?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
   return (
@@ -86,6 +87,11 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
             <Alert variant="destructive">
               <AlertTitle>Kwot VAT za {tytul} nie liczymy</AlertTitle>
               <AlertDescription>{dane.wynik.brak}</AlertDescription>
+            </Alert>
+          ) : null}
+          {poWyslaniu ? (
+            <Alert>
+              <AlertDescription>{poWyslaniu}</AlertDescription>
             </Alert>
           ) : null}
           {dane.wynik?.ok ? <Kafle wynik={dane.wynik} miesiac={miesiac} /> : null}

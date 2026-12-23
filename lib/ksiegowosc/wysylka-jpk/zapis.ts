@@ -105,12 +105,18 @@ export async function czytajWysylke(client: SupabaseClient, tenantId: string, id
   return data ? zWiersza(data as Wiersz) : null;
 }
 
+/** Najnowsza deklaracja za okres przyjęta przez MF (tego środowiska) albo null. */
+export function ostatniaPrzyjeta(wysylki: readonly Wysylka[], okres: string, srodowisko: SrodowiskoMf): Wysylka | null {
+  return (
+    wysylki
+      .filter((w) => w.okres === okres && w.stan === 'przyjeta' && w.srodowisko === srodowisko)
+      .sort((a, b) => (b.zakonczonoO ?? '').localeCompare(a.zakonczonoO ?? ''))[0] ?? null
+  );
+}
+
 /** P_62 najnowszej przyjętej przez MF deklaracji (tego środowiska) za okres albo null. */
 export function nadwyzkaPrzyjetej(wysylki: readonly Wysylka[], okres: string, srodowisko: SrodowiskoMf): number | null {
-  const przyjeta = wysylki
-    .filter((w) => w.okres === okres && w.stan === 'przyjeta' && w.srodowisko === srodowisko)
-    .sort((a, b) => (b.zakonczonoO ?? '').localeCompare(a.zakonczonoO ?? ''))[0];
-  return przyjeta ? przyjeta.deklaracja.P_62 : null;
+  return ostatniaPrzyjeta(wysylki, okres, srodowisko)?.deklaracja.P_62 ?? null;
 }
 
 /**

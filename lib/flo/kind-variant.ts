@@ -31,11 +31,13 @@ export const FLO_KIND_VARIANT: Record<FloProposalKind, FloCardVariant> = {
   'payment.chase': 'preview', // K-02 — treść maila do przeczytania
   'payment.score': 'info', // K-03 — sama informacja przy szkicu
   'payment.interest': 'choice', // K-05 — z odsetkami czy bez
+  'payment.unknown': 'choice', // K-06 — co to był za przelew
 
   // ── Wydatki ──────────────────────────────────────────────────
   'expense.review': 'single', // W-01/W-02 — potwierdź albo popraw
   'expense.rule': 'choice', // W-03 — zawsze / pytaj za każdym razem
   'expense.missing': 'single', // W-04 — wgraj dokument
+  'expense.vehicle': 'choice', // W-05 — do którego auta
 
   // ── KSeF ─────────────────────────────────────────────────────
   'ksef.status': 'info', // X-01 — meldunek, brak akcji

@@ -42,7 +42,7 @@ import {
   runPaymentConfirmSweep,
   type PaymentConfirmSources,
 } from '@/lib/flo/functions/payment-confirm-producer';
-import { expireStale } from '@/lib/flo/proposals';
+import { expireStale, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { emptySweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -372,16 +372,29 @@ async function readActiveTenantIds(): Promise<string[]> {
  * wymaga ponownego kliknięcia — i dobrze, bo nie wiemy, jak daleko zaszła
  * przerwana próba.
  *
- * JEDEN UPDATE Z WARUNKIEM W ZAPYTANIU (FLO-01) zamiast odczytu listy id
+ * UPDATE Z WARUNKIEM W ZAPYTANIU (FLO-01) zamiast odczytu listy id
  * i odsyłania jej w adresie. Warunek AUD-111 („nadal wykonuję”) sprawdza
  * się w chwili zapisu, a baza odsyła dokładnie karty podniesione: zakończona
  * w trakcie przebiegu nie wraca do zatwierdzenia i nie dostaje wpisu
  * w audycie. PostgREST (od wersji 10) nie ucina wierszy zwracanych przez
  * zapis — limit 1000 dotyczy odczytu — więc wpis dostaje każda podniesiona
  * (1200 kart na prawdziwym PostgREST: `tests/rls-flo-sprzatanie.test.ts`).
+ *
+ * PYTANIE Z WYBOREM (Z-020) WRACA JAKO OTWARTE: jako zatwierdzone zniknęłoby
+ * z listy klienta i z licznika biura bez odpowiedzi.
  */
 async function releaseStuck(now: Date, db: FloDbClient): Promise<number> {
   const cutoff = new Date(now.getTime() - STUCK_AFTER_MS).toISOString();
+
+  // Pytania pierwsze: po tym zapisie nie są już „wykonywane”, więc drugi ich nie ruszy.
+  const pytania = await db
+    .from('flo_proposals')
+    .update({ status: 'open', approved_at: null, approved_by: null })
+    .eq('status', 'executing')
+    .in('kind', [...RODZAJE_Z_WYBOREM])
+    .lt('approved_at', cutoff)
+    .select('id, tenant_id, kind');
+  if (pytania.error) throw new Error(pytania.error.message);
 
   const { data, error } = await db
     .from('flo_proposals')
@@ -390,7 +403,7 @@ async function releaseStuck(now: Date, db: FloDbClient): Promise<number> {
     .lt('approved_at', cutoff)
     .select('id, tenant_id, kind');
   if (error) throw new Error(error.message);
-  const rows = data ?? [];
+  const rows = [...(pytania.data ?? []), ...(data ?? [])];
 
   for (const row of rows) {
     // Operator ma o tym wiedzieć: pojedynczy przypadek to restart kontenera,

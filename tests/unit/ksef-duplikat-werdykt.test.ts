@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { inspect } from 'node:util';
 
+import { render } from '@react-email/render';
 import { describe, expect, it } from 'vitest';
 
+import InvoiceFailed from '@/lib/email/templates/InvoiceFailed';
 import { operatorInvoiceButtons } from '@/lib/admin/ksef-operator-policy';
 import { failedInvoiceButtons, KSEF_SEND_MESSAGES } from '@/lib/invoices/ksef-send-policy';
 import {
@@ -17,7 +19,10 @@ import {
   operatorVerdictLogMessage,
   summarizeInvoiceXml,
 } from '@/lib/ksef/duplicate-verdict';
+import { duplicateDecisionOptions } from '@/lib/ksef/duplicate-decision';
 import { classifySendError, KsefSendVerdictError, sendVerdictIn } from '@/lib/ksef/send-error-codes';
+
+import { decisionFacts, validCheck } from './helpers/ksef-duplicate-decision-cases';
 
 /**
  * D-A4-1: werdykt przy cudzym 440 — czysty moduł. Kierunek bezpieczny prawnie:
@@ -206,5 +211,64 @@ describe('KSEF_NUMBER_TAKEN — wyjście dla klienta i operatora', () => {
     });
     expect(b.requeue.enabled).toBe(false);
     expect(b.reset.enabled).toBe(true);
+  });
+});
+
+/** Z-064: KSeF oddaje plik oryginału tak, jak zapisał go inny program, także z odwołaniami do znaków. */
+describe('odwołania do znaków w pliku oryginału', () => {
+  const zapisy = [
+    ['dziesiętnie', '&#321;', '&#47;'],
+    ['szesnastkowo', '&#x141;', '&#x2F;'],
+  ] as const;
+  const plik = (nazwa: string, numer: string, systemInfo = 'Inny Program') => xml({ systemInfo })
+    .replace('<Nazwa>Klient</Nazwa>', `<Nazwa>${nazwa}</Nazwa>`)
+    .replace('<P_2>FV 2026/10/001</P_2>', `<P_2>${numer}</P_2>`);
+  const zwykly = plik('Łódź &amp; Syn', 'FV/Ł/1');
+
+  it.each(zapisy)('numer i nabywca zapisane %s dają ten sam opis co zwykły zapis', (_zapis, l, ukosnik) => {
+    const opis = summarizeInvoiceXml(plik(`${l}ódź &#38; Syn&#13;`, `FV${ukosnik}${l}${ukosnik}1`));
+    expect(opis).toEqual(summarizeInvoiceXml(zwykly));
+    expect(opis).toMatchObject({ number: 'FV/Ł/1', buyerName: 'Łódź & Syn' });
+  });
+
+  it('„&amp;” jest rozkodowane raz', () => {
+    expect(summarizeInvoiceXml(plik('A &amp; B', 'A&amp;B/1'))).toMatchObject({ buyerName: 'A & B', number: 'A&B/1' });
+    expect(summarizeInvoiceXml(plik('A &amp;amp; B &amp;#x141;', '1')).buyerName).toBe('A &amp; B &#x141;');
+  });
+
+  it.each(zapisy)('ten sam nabywca zapisany %s nie daje różnicy w tabeli porównania dla klienta', (_zapis, l) => {
+    const summary = { ...(validCheck().summary as object), buyerName: summarizeInvoiceXml(plik(`${l}ódź &amp; Syn`, '1')).buyerName };
+    const facts = decisionFacts({ check: validCheck({ summary }), invoice: { buyer_data: { name: 'Łódź & Syn' } } });
+    const view = duplicateDecisionOptions({ facts, actor: 'client', canManage: true, environment: 'test', now: new Date('2026-10-07T10:00:00.000Z') });
+    if (view.kind !== 'decidable') throw new Error(`Test: widok ${view.kind}`);
+    expect(view.comparison.find((r) => r.label === 'Nabywca')).toMatchObject({ ksef: 'Łódź & Syn', ours: 'Łódź & Syn', same: true });
+  });
+
+  it.each(zapisy)('ta sama treść z innego programu, nabywca zapisany %s → ta sama sprzedaż, nie „numer zajęty”', (_zapis, l) => {
+    const porownaj = (oryginal: string) => compareDuplicate({
+      originalBytes: Buffer.from(oryginal), currentHashBase64: b64(zwykly), earlierHashesBase64: [], ourXml: plik('Łódź &amp; Syn', 'FV/Ł/1', FAKTFLOW_SYSTEM_INFO),
+    });
+    expect(porownaj(plik(`${l}ódź &#38; Syn&#13;`, 'FV/Ł/1'))).toMatchObject({ verdict: 'operator', reason: 'same-content-other-program' });
+    // Sama spacja na brzegu pola to ta sama treść (jak `xsd:token`), spacja w środku nie.
+    expect(porownaj(plik('Łódź &amp; Syn ', 'FV/Ł/1')).verdict).toBe('operator');
+    expect(porownaj(plik('Łódź &amp;  Syn', 'FV/Ł/1')).verdict).toBe('foreign');
+    // Inny tekst zostaje innym tekstem: „&amp;#x141;” to nie „Ł”, a „&amp;lt;” to nie „&lt;”.
+    expect(porownaj(plik('&amp;#x141;ódź &amp; Syn', 'FV/Ł/1')).verdict).toBe('foreign');
+    expect(compareDuplicate({
+      originalBytes: Buffer.from(plik('A &amp;lt; B', '1')), currentHashBase64: null, earlierHashesBase64: [], ourXml: plik('A &lt; B', '1'),
+    }).verdict).toBe('foreign');
+  });
+
+  it('znacznik HTML w numerze, nabywcy i nazwie programu zostaje w e-mailu tekstem', async () => {
+    const atak = '&lt;img src=x onerror=alert(1)&gt;';
+    const opis = summarizeInvoiceXml(plik(`Klient ${atak}`, `FV&#60;b&#62;1${atak}`, `Program ${atak}`));
+    expect(opis.number).toBe('FV<b>1<img src=x onerror=alert(1)>');
+    const html = await render(InvoiceFailed({
+      invoiceId: 'f-1', appUrl: 'https://example.test', errorMessage: numberTakenMessage(opis.number!, 'K-OBCA', opis),
+    }));
+    expect(html).not.toMatch(/<img[^>]*onerror/i);
+    expect(html).not.toContain('FV<b>1');
+    expect(html).toContain('FV&lt;b&gt;1&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('dla Klient &lt;img src=x onerror=alert(1)&gt;');
   });
 });

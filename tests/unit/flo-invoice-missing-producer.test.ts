@@ -9,7 +9,7 @@ import {
   type InvoiceMissingSources,
   type IssuedInvoice,
 } from '@/lib/flo/functions/invoice-missing-producer';
-import { recordSubjectDismissal } from '@/lib/flo/decisions';
+import { recordSubjectDismissal } from '@/tests/helpers/flo-wzorzec-decyzji';
 import { ruleRun, runFloTick } from '@/lib/flo/tick';
 
 import { createFakeDb } from './flo-fake-db';

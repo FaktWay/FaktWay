@@ -8,7 +8,8 @@ import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { executeProposal } from '@/lib/flo/execute';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ (opis w `app/actions/flo.ts`).
 import '@/lib/flo/functions';
-import { toProposalView } from '@/lib/flo/proposals';
+import { wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
+import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { approvedReminderDelivery } from '@/lib/reminders/delivery-consent';
 import type { UserRole } from '@/lib/supabase/auth-context';
 import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
@@ -30,6 +31,8 @@ import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } fr
  * bez drugiego wykonania; przypomnienie ma do tego zapis zlecenia etapu
  * (`hasReminderDispatch`).
  */
+
+const ANSWERED_REFUSAL = 'Na to pytanie jest już odpowiedź.';
 
 export interface ApprovalActor {
   tenantId: string;
@@ -135,6 +138,22 @@ export async function approveFloProposal(
     }
   }
 
+  // Pytanie z wyborem (Z-020): zły wybór i druga odpowiedź odpadają przed żetonem.
+  // Odmowa dopiero u wykonawcy zużyłaby zgodę i zabrała pytanie z listy klienta.
+  const pytanie = maWyborOdpowiedzi(proposal.kind);
+  if (pytanie) {
+    if (proposal.status === 'done') return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+    if (proposal.status === 'executing') {
+      return { ok: false, reason: 'blocked', message: 'Odpowiedź na to pytanie jest właśnie zapisywana. Odśwież za chwilę.' };
+    }
+    if (proposal.status !== 'open' && proposal.status !== 'approved') {
+      return { ok: false, reason: 'expired', message: 'To pytanie jest już nieaktualne.' };
+    }
+    if (!wybranaOdpowiedz(proposal.payload, input)) {
+      return { ok: false, reason: 'blocked', message: 'Wybierz jedną z odpowiedzi.' };
+    }
+  }
+
   let approvalId: string;
   try {
     approvalId = await createApproval({
@@ -163,6 +182,7 @@ export async function approveFloProposal(
     };
   }
 
+  let zamknela = false;
   const result = await executeProposal({
     proposalId: id,
     tenantId,
@@ -170,9 +190,16 @@ export async function approveFloProposal(
     approvalId,
     proposalVersion: expectedVersion,
     input,
+    poZamknieciu: () => {
+      zamknela = true;
+    },
   });
 
   revalidatePath('/flo');
   revalidatePath('/dashboard');
+  // „ok” bez zamknięcia: zapisana jest inna odpowiedź.
+  if (pytanie && result.ok && !zamknela) {
+    return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+  }
   return result;
 }

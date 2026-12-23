@@ -243,16 +243,43 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     expect(db.tables.flo_decisions).toHaveLength(0);
   });
 
-  it('nieudany zapis decyzji oddaje kartę, więc odpowiedź można powtórzyć', async () => {
+  it('nieudany zapis decyzji zostawia kartę otwartą, więc odpowiedź można powtórzyć', async () => {
     const karta = await nowaKarta('expense.missing');
-    podstaw('flo_decisions', (t) => ({ ...t, upsert: async () => ({ error: { message: 'baza niedostępna' } }) }));
+    m.client = { ...(db.client as object), rpc: async () => ({ data: null, error: { message: 'baza niedostępna' } }) };
     await expect(dismissProposal(karta.id, 'never')).rejects.toThrow('baza niedostępna');
-    expect(wiersz(karta.id)).toMatchObject({ status: 'open', dismissed_reason: null });
+    expect(wiersz(karta.id).status).toBe('open');
+    for (const pole of ['dismissed_reason', 'dismissed_by', 'dismissed_at']) {
+      expect(wiersz(karta.id)[pole] ?? null).toBeNull();
+    }
+    expect(db.tables.flo_decisions).toHaveLength(0);
 
     m.client = db.client;
     await dismissProposal(karta.id, 'never');
     expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'never' });
     expect(decyzja('expense.missing')?.muted_until).toEqual(expect.any(String));
+  });
+
+  it('proces przerwany po pierwszym zapisie nie zostawia zamkniętej karty bez decyzji', async () => {
+    const karta = await nowaKarta('expense.missing');
+    const zdrowa = db.client;
+    const przed = db.writes;
+    const zywy = () => {
+      if (db.writes > przed) throw new Error('proces przerwany');
+    };
+    m.client = {
+      from: (table: string) => (zywy(), zdrowa.from(table as 'flo_decisions')),
+      rpc: (fn: string, args: object) => (zywy(), zdrowa.rpc(fn as never, args as never)),
+    };
+    await dismissProposal(karta.id, 'not_now').catch(() => undefined);
+    expect(stan(karta)).toBe('dismissed');
+    expect(decyzja('expense.missing:2026-11')).toMatchObject({ dismissed: 1 });
+  });
+
+  it.each(['accepted', 'silence_subject', 'cokolwiek'])('odpowiedź „%s” przysłana z przeglądarki: odmowa, karta otwarta', async (tryb) => {
+    const karta = await nowaKarta('expense.review');
+    await expect(dismissProposal(karta.id, tryb as never)).rejects.toThrow('Nieznana odpowiedź');
+    expect(stan(karta)).toBe('open');
+    expect(db.tables.flo_decisions).toHaveLength(0);
   });
 });
 
@@ -510,7 +537,9 @@ describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {
     }) as never;
 
   it('lista obejmuje wszystkich zarejestrowanych wykonawców', () => {
-    expect(registeredFloKinds().sort()).toEqual(Object.keys(KARTY).sort());
+    // Pytania z wyborem (Z-020) przechodzą całą drogę w `flo-pytania-klienta.test.ts`.
+    const pytania = ['expense.vehicle', 'payment.unknown'];
+    expect(registeredFloKinds().sort()).toEqual([...Object.keys(KARTY), ...pytania].sort());
   });
 
   it.each(Object.keys(KARTY) as FloProposalKind[])('%s: karta od producenta przechodzi bramkę', (kind) => {
