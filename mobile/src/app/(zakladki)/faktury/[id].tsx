@@ -196,7 +196,7 @@ export default function EkranFaktury() {
           <Stack.Screen options={{ title: f.numer, headerTitleStyle: tytul }} />
           <Stack.Toolbar placement="right" {...pasek.narzedzia}>
             <Stack.Toolbar.Button icon={IKONY_PASKA.udostepnij} iconRenderingMode="template" tintColor={pasek.ikona} accessibilityLabel="Pobierz PDF i udostępnij" onPress={() => udostepnijPdf(f)} />
-            <Stack.Toolbar.Menu icon={IKONY_PASKA.wiecej} iconRenderingMode="template" tintColor={pasek.ikona} title="Akcje faktury">
+            <Stack.Toolbar.Menu icon={IKONY_PASKA.wiecej} iconRenderingMode="template" tintColor={pasek.ikona} title="Akcje faktury" accessibilityLabel="Akcje faktury">
               <Stack.Toolbar.MenuAction icon="envelope" onPress={() => router.push({ pathname: '/faktury/email', params: { id: f.id } })}>
                 Wyślij e-mailem
               </Stack.Toolbar.MenuAction>
