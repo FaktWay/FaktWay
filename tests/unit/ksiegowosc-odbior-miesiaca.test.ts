@@ -189,14 +189,14 @@ describe('składka zdrowotna', () => {
   });
 
   it.each([
-    ['skala za styczeń 2027 r., dochód z grudnia 10 000,00 zł (R-0042)', 'skala', '2027-01', '2026-12-10', 1_000_000, 90_000],
-    ['skala za styczeń 2027 r., dochód z grudnia 500,00 zł', 'skala', '2027-01', '2026-12-10', 50_000, 43_254],
-    ['liniowy za luty 2027 r., dochód ze stycznia 300,00 zł (R-0043)', 'liniowy', '2027-02', '2027-01-11', 30_000, 44_550],
-    ['skala, minimum za listopad 2026 r.', 'skala', LISTOPAD, '2026-10-12', 30_000, 43_254],
-    ['liniowy, minimum za listopad 2026 r.', 'liniowy', LISTOPAD, '2026-10-12', 30_000, 43_254],
-  ] as const)('%s', async (_nazwa, forma, ktory, dzien, dochodGr, kwotaGr) => {
+    ['skala za styczeń 2027 r., dochód z grudnia 10 000,00 zł (R-0042)', 'skala', '2027-01', '2026-12-10', 1_000_000, 90_000, '2027-02-22'],
+    ['skala za styczeń 2027 r., dochód z grudnia 500,00 zł', 'skala', '2027-01', '2026-12-10', 50_000, 43_254, '2027-02-22'],
+    ['liniowy za luty 2027 r., dochód ze stycznia 300,00 zł (R-0043)', 'liniowy', '2027-02', '2027-01-11', 30_000, 44_550, '2027-03-22'],
+    ['skala, minimum za listopad 2026 r.', 'skala', LISTOPAD, '2026-10-12', 30_000, 43_254, TERMIN],
+    ['liniowy, minimum za listopad 2026 r.', 'liniowy', LISTOPAD, '2026-10-12', 30_000, 43_254, TERMIN],
+  ] as const)('%s', async (_nazwa, forma, ktory, dzien, dochodGr, kwotaGr, termin) => {
     m.profil = profil({ forma, stawkaDomyslna: null });
     m.faktury = [faktura(dzien, dochodGr)];
-    expect((await miesiac(ktory)).zdrowotna).toMatchObject({ stan: 'kwota', kwotaGr });
+    expect((await miesiac(ktory)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin });
   });
 });
