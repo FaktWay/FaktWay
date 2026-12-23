@@ -208,6 +208,8 @@ const WYNIK_IMPORT_Z_DEKODEREM = {
   ...WYNIK_ATRYBUTY_TEKSTEM,
   Dokument: { ...WYNIK_ATRYBUTY_TEKSTEM.Dokument, ...OGON_Z_DEKODEREM },
 };
+// Z-022: `ignorePiTags` pomija instrukcje przetwarzania, a z nimi deklarację `<?xml …?>`.
+const WYNIK_JPK_V7M_IMPORT = { Dokument: WYNIK_IMPORT_Z_DEKODEREM.Dokument };
 const WYNIK_BEZ_ATRYBUTOW = { '?xml': '', Dokument: { ...WARTOSCI, Kwota: '0012.50', ...OGON } };
 const WYNIK_FA3_POLA = [
   { Dokument: Object.entries({ ...WARTOSCI, Kwota: '0012.50', ...OGON_Z_DEKODEREM }).map(([k, v]) => ({ [k]: [{ '#text': v }] })) },
@@ -217,6 +219,7 @@ const WYNIK_GUS = { '?xml': '', 'tns:Dokument': { ...WARTOSCI, Kwota: '0012.50',
 const MIEJSCA: Array<[string, Record<string, unknown>, unknown]> = [
   ['lib/import/fa3-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/import/jpk-fa-parser.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
+  ['lib/import/jpk-v7m-parser.ts', { ...IMPORT_Z_DEKODEREM, ignorePiTags: true }, WYNIK_JPK_V7M_IMPORT],
   ['lib/expenses/platnosc-kosztu.ts', IMPORT_Z_DEKODEREM, WYNIK_IMPORT_Z_DEKODEREM],
   ['lib/import/bank/camt053.ts', ATRYBUTY_TEKSTEM, WYNIK_ATRYBUTY_TEKSTEM],
   ['lib/bezpieczniki/fa3.ts', BEZ_ATRYBUTOW, WYNIK_BEZ_ATRYBUTOW],
