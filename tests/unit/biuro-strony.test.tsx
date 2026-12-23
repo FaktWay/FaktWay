@@ -150,12 +150,12 @@ describe('strony „Dziś” i „Klienci”', () => {
     mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
     const html = renderToStaticMarkup(await Strona(adres()));
     expect(html).toContain('role="alert"');
-    expect(html).toContain('Nie udało się wczytać klientów. Odśwież stronę za chwilę.');
+    expect(html).toContain('Nie udało się wczytać klientów. Spróbuj ponownie za chwilę.');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
     expect(html).not.toContain('baza nie odpowiada');
   });
 
-  it.each(Z_DANYMI)('%s: z klientami nie ma ani błędu, ani pustego stanu', async (_naglowek, Strona) => {
+  it.each(Z_DANYMI)('%s: z klientami nie ma ani błędu, ani pustego stanu', async (naglowek, Strona) => {
     mocks.stan = {
       data: [
         {
@@ -168,7 +168,7 @@ describe('strony „Dziś” i „Klienci”', () => {
       error: null,
     };
     const html = renderToStaticMarkup(await Strona(adres()));
-    expect(html).toContain('Liczba klientów: 1');
+    expect(html).toContain(naglowek === 'Dziś' ? '1 spółka: 0 ma komplet dokumentów' : 'Liczba klientów: 1');
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });

@@ -1,0 +1,117 @@
+import Link from 'next/link';
+
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { PARAMETR_MIESIACA, stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { countLabel } from '@/lib/i18n/plural';
+
+type Grupa = 'do_decyzji' | 'czeka' | 'brak_dokumentow' | 'bez_ksef';
+
+/** Kolejność grup to kolejność pracy. */
+const GRUPY: readonly { id: Grupa; nazwa: string }[] = [
+  { id: 'do_decyzji', nazwa: 'Do decyzji' },
+  { id: 'czeka', nazwa: 'Czeka na odpowiedź' },
+  { id: 'brak_dokumentow', nazwa: 'Brak dokumentów' },
+  { id: 'bez_ksef', nazwa: 'Bez podłączonego KSeF' },
+];
+
+/** Jedna grupa na firmę, więc firma jest na liście najwyżej raz. `null`: nie ma nic do zrobienia. */
+function grupaFirmy(w: BiuroStanMiesiacaRow): Grupa | null {
+  const stan = stanKlienta(w);
+  if (stan === 'zatwierdzony') return null;
+  if (stan === 'gotowy') return w.ksef_podlaczony ? null : 'bez_ksef';
+  return stan;
+}
+
+/** Najstarsze pytanie pierwsze; bez daty na końcu, a równe zostają w kolejności z bazy (po nazwie). */
+function odNajstarszego(a: BiuroStanMiesiacaRow, b: BiuroStanMiesiacaRow): number {
+  const czas = (w: BiuroStanMiesiacaRow) =>
+    w.najstarsze_pytanie_o === null ? Number.MAX_SAFE_INTEGER : Date.parse(w.najstarsze_pytanie_o);
+  return czas(a) - czas(b);
+}
+
+/** Dni kalendarzowe w Warszawie, nie pełne doby. */
+function dniOd(chwila: string, dzis: string): number {
+  return Math.max(0, Math.round((Date.parse(dzis) - Date.parse(todayInWarsaw(new Date(chwila)))) / 86_400_000));
+}
+
+function doOpisania(w: BiuroStanMiesiacaRow): string {
+  return `opisania ${countLabel(w.koszty_do_opisania, ['koszt', 'koszty', 'kosztów'])}`;
+}
+
+function zdaniePytan(w: BiuroStanMiesiacaRow, dzis: string): string {
+  const pytania = `${countLabel(w.pytania_otwarte, ['pytanie', 'pytania', 'pytań'])} do klienta`;
+  const koszty = w.koszty_do_opisania > 0 ? `; do ${doOpisania(w)}` : '';
+  if (w.najstarsze_pytanie_o === null) return `${pytania}, czeka na odpowiedź${koszty}`;
+  const dni = dniOd(w.najstarsze_pytanie_o, dzis);
+  return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : `najstarsze czeka ${countLabel(dni, ['dzień', 'dni', 'dni'])}`}${koszty}`;
+}
+
+function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): string {
+  switch (grupa) {
+    case 'do_decyzji':
+      return `Do ${doOpisania(w)}`;
+    case 'czeka':
+      return zdaniePytan(w, dzis);
+    case 'brak_dokumentow':
+      return 'Dokumenty nie są oznaczone jako kompletne';
+    case 'bez_ksef':
+      return 'Klient nie ma podłączonego KSeF';
+  }
+}
+
+/**
+ * Lista pracy biura. Firma bez spraw nie zajmuje wiersza, jest tylko w liczbie
+ * pod listą. `dzis` to RRRR-MM-DD w Warszawie.
+ */
+export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; dzis: string }) {
+  const grupy = GRUPY.map((g) => {
+    const firmy = wiersze.filter((w) => grupaFirmy(w) === g.id);
+    return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
+  }).filter((g) => g.firmy.length > 0);
+  const bezSpraw = wiersze.length - grupy.reduce((suma, g) => suma + g.firmy.length, 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      {grupy.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>Nie ma nic do zrobienia</EmptyTitle>
+            <EmptyDescription>Żaden klient nie ma w tym miesiącu otwartych spraw. Nowe pojawią się tutaj same.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : null}
+      {grupy.map((g) => (
+        <section key={g.id} aria-labelledby={`dzis-${g.id}`} className="flex flex-col gap-2">
+          <h2 id={`dzis-${g.id}`} className="text-sm font-medium">
+            {g.nazwa} <span className="text-muted-foreground font-normal">({g.firmy.length})</span>
+          </h2>
+          <ul className="bg-card divide-y border">
+            {g.firmy.map((w) => (
+              <li key={w.tenant_id} className="hover:bg-muted/50 relative flex flex-col gap-0.5 px-4 py-3">
+                <Link
+                  href={`/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`}
+                  prefetch={false}
+                  className="text-sm font-medium break-words outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  {w.nazwa}
+                </Link>
+                <p className="text-muted-foreground text-sm">{coDoZrobienia(g.id, w, dzis)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {bezSpraw > 0 ? (
+        <Link
+          href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`}
+          prefetch={false}
+          className="text-muted-foreground hover:text-foreground w-fit py-1 text-sm underline underline-offset-4"
+        >
+          {countLabel(bezSpraw, ['klient', 'klienci', 'klientów'])} bez spraw do zrobienia
+        </Link>
+      ) : null}
+    </div>
+  );
+}
