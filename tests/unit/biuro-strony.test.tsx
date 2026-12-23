@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   pathname: '/biuro',
   search: '',
+  push: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -36,7 +37,7 @@ vi.mock('next/navigation', () => ({
   },
   usePathname: () => mocks.pathname,
   useSearchParams: () => new URLSearchParams(mocks.search),
-  useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
+  useRouter: () => ({ prefetch: () => {}, push: mocks.push, refresh: () => {}, replace: () => {} }),
 }));
 vi.mock('@/app/(auth)/login/actions', () => ({ signOut: async () => {} }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.fn() }));
@@ -66,7 +67,7 @@ const adres = (miesiac?: string) => ({ searchParams: Promise.resolve(miesiac ? {
 const STRONY = [
   ['/biuro', () => Dzis(adres())],
   ['/biuro/klienci', () => Klienci(adres())],
-  ['/biuro/statystyki', () => Statystyki()],
+  ['/biuro/statystyki', () => Statystyki(adres())],
   ['ramka', () => BiuroLayout({ children: null })],
 ] as const;
 
@@ -83,6 +84,7 @@ beforeEach(() => {
   mocks.stan = { data: [], error: null };
   mocks.pathname = '/biuro';
   mocks.search = '';
+  mocks.push.mockReset();
   mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => (nazwa === 'moje_biura' ? mocks.biura : mocks.stan));
 });
 
@@ -196,6 +198,31 @@ describe('ramka: zakładki i miesiąc', () => {
     expect([...host.querySelectorAll('[aria-current="page"]')].map((a) => a.textContent)).toEqual(['Klienci']);
     expect(host.textContent).toContain('Październik 2026');
     expect(host.textContent).toContain('treść');
+  });
+
+  it('wybór miesiąca zmienia ten sam parametr, który czytają strony, i nie daje przyszłych miesięcy', async () => {
+    mocks.pathname = '/biuro/klienci';
+    mocks.search = 'miesiac=2026-10';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const ramkaBiura = await BiuroLayout({ children: null });
+    act(() => root.render(ramkaBiura));
+    const lista = host.querySelector<HTMLElement>('[aria-label="Miesiąc rozliczenia"]')!;
+    await act(async () => lista.click());
+    const opcje = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(opcje[0]?.textContent).toBe('Grudzień 2026');
+    await act(async () => opcje.find((o) => o.textContent === 'Wrzesień 2026')!.click());
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith('/biuro/klienci?miesiac=2026-09');
+    act(() => root.unmount());
+
+    const cel = new URL(mocks.push.mock.calls[0]![0] as string, 'http://localhost');
+    await Klienci({ searchParams: Promise.resolve(Object.fromEntries(cel.searchParams)) });
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-09-01' });
+  });
+
+  it('Statystyki piszą miesiąc z adresu', async () => {
+    expect(renderToStaticMarkup(await Statystyki(adres('2026-10')))).toContain('październik 2026');
   });
 
   it('zła wartość w adresie: ramka pokazuje ten sam miesiąc domyślny co strona', async () => {

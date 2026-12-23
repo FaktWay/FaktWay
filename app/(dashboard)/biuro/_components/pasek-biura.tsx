@@ -45,7 +45,7 @@ export function PasekBiura({ biezacy, teraz }: { biezacy: string; teraz: string 
           );
         })}
       </nav>
-      <MonthSelector month={miesiac} currentMonth={biezacy} basePath={pathname} ariaLabel="Miesiąc rozliczenia" />
+      <MonthSelector month={miesiac} currentMonth={biezacy} basePath={pathname} query={PARAMETR_MIESIACA} ariaLabel="Miesiąc rozliczenia" />
     </div>
   );
 }

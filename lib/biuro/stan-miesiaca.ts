@@ -11,7 +11,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 // ─── Miesiąc ────────────────────────────────────────────────────
 
 /** Parametr adresu: `?miesiac=RRRR-MM`. */
-export const PARAMETR_MIESIACA = 'miesiac';
+export const PARAMETR_MIESIACA = 'miesiac' as const;
 
 const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
 
@@ -65,7 +65,7 @@ export function etapy(w: BiuroStanMiesiacaRow): Record<Etap, StanEtapu> {
 
 // ─── Odczyt ─────────────────────────────────────────────────────
 
-/** Tyle wierszy PostgREST oddaje najwyżej (`max_rows`); resztę ucina bez błędu. */
+/** Tyle wierszy PostgREST oddaje najwyżej (`max_rows`); resztę ucina bez błędu, więc równe 1000 też jest podejrzane. */
 const LIMIT_WIERSZY = 1000;
 
 export type WynikStanuMiesiaca =
