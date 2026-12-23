@@ -142,7 +142,7 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     for (const ksiega of await poza(2027, faktury)) {
       expect(ksiega.wiersze).toEqual([]);
       expect(ksiega.braki).toEqual([]);
-      expect(ksiega.pominiete.map((p) => p.numer)).toEqual(['ZAL-1']);
+      expect(ksiega.pominiete).toEqual([{ numer: 'ZAL-1', tekst: expect.stringMatching(/czeka na wykonanie zamówienia.*Jeśli zamówienie już wykonano.*po zgłoszeniu w Pomocy/) }]);
     }
   });
 });

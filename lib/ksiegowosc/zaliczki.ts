@@ -28,6 +28,10 @@ import type { KsefEnvironment } from '@/types/ksef';
 const POWOD_ZALICZKA =
   'Zaliczka na zamówienie, którego nie wykonano w tym samym miesiącu, nie jest przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). ' +
   'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
+/** Bez przyjętej faktury rozliczającej: dnia wykonania nie znamy, więc zdanie mówi też, co dalej, gdy zamówienie już wykonano. */
+const POWOD_ZALICZKA_CZEKA =
+  'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
+  'w dniu wykonania, z faktury rozliczającej przyjętej w KSeF. Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.';
 const POWOD_KOREKTA_ZALICZKI =
   'Korekta zaliczki, która nie jest przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT), też nim nie jest. ' +
   'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
@@ -62,6 +66,7 @@ export function zaliczkaNieJestPrzychodem(
 ): string | null {
   const poza = (dzien: string, wykonanie: string | null | undefined) => !wykonanie || miesiac(wykonanie) !== miesiac(dzien);
   if (f.rodzaj === 'zaliczka') {
+    if (!f.zaliczkaRozliczonaDnia) return POWOD_ZALICZKA_CZEKA;
     return poza(dzienZDat(f.dataSprzedazy, f.dataWystawienia), f.zaliczkaRozliczonaDnia) ? POWOD_ZALICZKA : null;
   }
   if (f.rodzaj === 'korekta' && f.korygowanaZaliczka) {
