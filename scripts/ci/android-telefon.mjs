@@ -108,7 +108,8 @@ export function zrzut(katalog, nazwa) {
   return plik;
 }
 
-export const naWierzchu = () => /mResumedActivity|topResumedActivity/.test(powloka('dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity"')) && powloka('dumpsys activity activities | grep -E "topResumedActivity" | head -1').includes(PAKIET);
+/** Czy aplikacja jest na wierzchu; Android 12 i starszy zna tylko wpis `mResumedActivity`. */
+export const naWierzchu = () => powloka('dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1').includes(PAKIET);
 
 export async function uruchom({ zimno = true } = {}) {
   if (zimno) powloka(`am force-stop ${PAKIET}`);

@@ -15,7 +15,9 @@ gh workflow run android.yml --ref main
 ```
 
 Workflow rusza tylko ręcznie. Wyjątek: PR, który zmienia ten workflow albo
-`scripts/ci/android-*`. Nie jest wymaganą kontrolą i nie wstrzymuje scalania.
+`scripts/ci/android-*`. Nie jest wymaganą kontrolą, ale automat scalania czeka na
+wszystkie kontrole commitu: obchód puszczony ręcznie na gałęzi PR wstrzymuje ten PR,
+dopóki się nie skończy na zielono.
 
 ## Wgranie na telefon
 
@@ -58,8 +60,8 @@ znaczy, że krok doszedł do końca. Wygląd ocenia się na zrzutach.
 ## Kiedy coś padnie
 
 - **„Klucz publiczny lokalnego Supabase jest inny niż wbudowany w APK”**: nowa
-  wersja Supabase CLI daje inne klucze. Ustaw w `android.yml` tę samą wersję w obu
-  zadaniach i puść przebieg od nowa.
+  wersja Supabase CLI daje inne klucze. Wersję ustawia jedno miejsce, `SUPABASE_CLI`
+  w `android.yml`; jej zmiana buduje APK od nowa.
 - **Krok obchodu „nie ma na ekranie: …”**: komunikat mówi, co było widać, a obok
   jest zrzut `BLAD-…` i drzewo ekranu w `drzewa/`. Zmienił się napis w aplikacji
   albo krok przeszedł za wcześnie.

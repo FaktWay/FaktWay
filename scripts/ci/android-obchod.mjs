@@ -638,6 +638,7 @@ async function serwer() {
       await spij(2500);
       foto(`serwer-${z}`);
       zapiszDrzewo(`serwer-${z}`);
+      wymagaj(drzewo().some((w) => w.pakiet === PAKIET), 'aplikacja nie jest na wierzchu');
       wymagaj(znajdz(/Coś poszło nie tak|Nie udało się/).length === 0, 'ekran pokazuje błąd');
     });
   }
@@ -737,6 +738,8 @@ async function serwer() {
     await wstecz(); // zamyka pytanie systemu o odcisk
     zapiszDrzewo('arkusz-po-powrocie-serwer');
     foto('arkusz-po-anulowaniu-odcisku');
+    // Bez tego krok przeszedłby też bez blokady: „wstecz” zamknąłby wtedy sam arkusz.
+    wymagaj(znajdz(/^Odblokuj/).length > 0, 'po 5 minutach w tle nie ma blokady');
     wymagaj(znajdz('Wybierz z galerii').length === 0, 'arkusz jest dostępny nad blokadą');
   });
 }
