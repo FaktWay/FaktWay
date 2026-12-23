@@ -82,11 +82,11 @@ export type DaneMiesiaca =
        */
       bezSkladekSpolecznych?: true;
       /**
-       * Tylko dla przypomnienia o terminie (Z-018): VAT liczy biuro, więc pozycja jest zawsze bez kwoty. `zero` mówi, czy
-       * silnik miał 0 zł (`null`: nie policzył); przy 0 zł z plikiem przyjętym przez MF przypomnienie milczy jak przedtem.
-       * Strona i telefon tego pola nie pokazują.
+       * Tylko dla przypomnienia o terminie (Z-018): w firmie z biurem pozycja VAT w `pozycje` jest zawsze bez kwoty, a tu
+       * jest pozycja sprzed zasłonięcia. Przypomnienie decyduje na niej, czy wychodzi, i samo nie podaje kwoty. `null`:
+       * bez biura miesiąc nie miałby żadnej kwoty (`ok: false`). Strona i telefon tego pola nie pokazują.
        */
-      vatBiura?: { zero: boolean | null };
+      vatBiura?: PozycjaZeSkrotem | null;
     }
   | {
       ok: false;
@@ -291,7 +291,9 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
       zaplaconeO: r.zaplaconeO as string,
     }));
 
-  const wynik = tenMiesiac({ miesiac, ...ksiegi.wejscie, vat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
+  const policz = (zVat: VatWejscie | null) =>
+    tenMiesiac({ miesiac, ...ksiegi.wejscie, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
+  const wynik = policz(vat);
   if (!wynik.ok) return { ok: false, braki: wynik.braki, rozliczenia: tegoMiesiaca, zaplatyReczne };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
@@ -304,7 +306,15 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const kontrola = sprawdzTenMiesiac(bezD7);
   zglosAlarmy(kontrola.alarmy, { tenantId, straznik: 'ten-miesiac' });
   const sprawdzony = bezKwot(bezD7, new Set(kontrola.alarmy.map((a) => a.rodzaj)), kontrola.pozycje);
-  const pozycje: PozycjaZeSkrotem[] = kontrola.pozycje.map((poz) => (poz.ok ? { ...poz, wejsciaHash: skrotPozycji(miesiac, poz) } : poz));
+  const zeSkrotem = (poz: PozycjaMiesiaca): PozycjaZeSkrotem => (poz.ok ? { ...poz, wejsciaHash: skrotPozycji(miesiac, poz) } : poz);
+  const pozycje = kontrola.pozycje.map(zeSkrotem);
+  // Z-018: pozycja VAT sprzed zasłonięcia, z tym samym strażnikiem co wyżej, tylko dla przypomnienia o terminie.
+  let vatBiura: PozycjaZeSkrotem | null | undefined;
+  if (pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
+    const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? policz(pytanieOVat) : null;
+    const jawnaPozycja = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik).pozycje.find((poz) => poz.rodzaj === 'vat') : undefined;
+    vatBiura = jawnaPozycja ? zeSkrotem(jawnaPozycja) : null;
+  }
 
   const p = parametryRoku(rok);
   const pz = parametryRoku(rokSkladkowy);
@@ -318,7 +328,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     parametryWersja,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
-    ...(vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO ? { vatBiura: { zero: pytanieOVat?.ok ? pytanieOVat.wynik.doZaplatyGr === 0 : null } } : {}),
+    ...(vatBiura !== undefined ? { vatBiura } : {}),
     ...(d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };

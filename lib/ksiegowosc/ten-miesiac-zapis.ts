@@ -105,6 +105,8 @@ export async function zatwierdzMiesiac(ctx: RozliczeniaKontekst, wejscie: z.inpu
   }
   if (doZapisu.length === 0) {
     revalidatePath(STRONA);
+    // Z-018: karta sprzed przyjścia biura ma skrót pozycji, która teraz jest bez kwoty: to zmiana, nie „już zatwierdzony”.
+    if (dane.pozycje.some((p) => !p.ok && skroty[p.rodzaj] !== undefined)) return { success: false, error: ZMIANA_OD_OTWARCIA };
     return { success: true, nowe: 0 };
   }
   const nowe = doZapisu.map((p) => ({

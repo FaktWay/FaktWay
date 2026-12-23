@@ -92,6 +92,17 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
     };
   },
 }));
+vi.mock('@/lib/ksiegowosc/kpir-dane', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/kpir-dane')>()),
+  czytajKpir: async (_c: unknown, _t: string, rok: number) => {
+    const { zbudujKpir } = await vi.importActual<typeof import('@/lib/ksiegowosc/kpir')>('@/lib/ksiegowosc/kpir');
+    const wersje = [{ ...PROFIL_PODSTAWA, ...m.profil }] as never;
+    const wpisy = Array.from({ length: 12 }, (_, i) => ({
+      id: `k${i}`, data: `${rok}-${String(i + 1).padStart(2, '0')}-15`, dokument: `RK/${i}`, kolumna: 'k7' as const, kwotaGr: 1_234_500, opis: null,
+    }));
+    return { ok: true, kpir: zbudujKpir({ rok, faktury: [], koszty: [], wpisy, wersje, kursy: new Map() }), wpisy: [], wersje };
+  },
+}));
 vi.mock('@/lib/push/sender', () => ({
   sendPushToTenant: async (_t: string, _typ: string, p: { title: string; body: string }) => {
     m.pushe.push(p);
@@ -278,8 +289,12 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
     expect(m.pushe).toEqual([]);
   });
 
-  it.each(kanaly)('przypomnienie o terminie, %s: wychodzi bez żadnej z kwot', async (_n, tresc) => {
+  it.each(kanaly.flatMap(([kanal, tresc]) => [
+    { kanal, tresc, firma: 'firma z biurem', ustaw: firmaZBiurem },
+    { kanal, tresc, firma: 'firma bez biura', ustaw: firmaBezBiura },
+  ]))('przypomnienie o terminie, $firma, $kanal: wychodzi bez żadnej z kwot', async ({ tresc, ustaw }) => {
     const { teksty } = await kwotyBiura();
+    ustaw();
     expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
     expect(tresc()).toContain('składki społeczne');
     expect(kwotyW(tresc(), teksty)).toEqual([]);
@@ -292,11 +307,38 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
     const html = await strona();
     expect(kwotyW(html, teksty)).toEqual([]);
     expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+    expect(html).not.toContain('nie liczymy');
     const odpowiedz = await telefon();
     expect(odpowiedz.wlaczona).toBe(true);
     for (const k of gr) expect(JSON.stringify(odpowiedz)).not.toContain(String(k));
     expect(await zatwierdzMiesiac({ client: baza, tenantId: FIRMA, userId: 'wlasciciel' }, { miesiac: MIESIAC, skroty: {} })).toMatchObject({ success: false });
     expect(m.tabele.tax_settlements).toEqual([]);
+  });
+});
+
+describe.each(['skala', 'liniowy'])('forma %s: zaliczka PIT i zdrowotna od dochodu', (forma) => {
+  beforeEach(() => {
+    m.profil = { forma, stawkaDomyslna: null };
+  });
+
+  it('pracownik biura widzi kwoty, a klient nie: strona, telefon, push o miesiącu i przypomnienie', async () => {
+    const dane = await dlaBiura();
+    expect(dane.ok && dane.pozycje.map((p) => [p.rodzaj, p.ok])).toEqual([['pit', true], ['zus_spoleczne', true], ['zdrowotna', true]]);
+    const { teksty, gr } = await kwotyBiura();
+    expect(gr).toHaveLength(3);
+    // Z VAT firmy bez biura strona ma pozycje z brakami i stopki, a nie sam komunikat miesiąca.
+    for (const [ustaw, vat] of [[firmaZBiurem, ZWOLNIONA], [firmaZBiurem, vatZKwota()], [firmaBezBiura, vatZKwota()]] as const) {
+      ustaw();
+      m.vat = vat;
+      expect(kwotyW(await strona(), teksty)).toEqual([]);
+      const odpowiedz = JSON.stringify(await telefon());
+      for (const k of gr) expect(odpowiedz).not.toContain(String(k));
+      await powiadomOWyliczeniu(baza, FIRMA, MIESIAC);
+      expect(kwotyW(JSON.stringify(m.pushe), teksty)).toEqual([]);
+    }
+    m.tabele.tax_notifications = [];
+    expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
+    for (const [, tresc] of kanaly) expect(kwotyW(tresc(), teksty)).toEqual([]);
   });
 });
 
@@ -432,6 +474,77 @@ describe('VAT klienta w firmie z biurem', () => {
       expect(tresc()).not.toMatch(/\d zł/);
     }
     expect(JSON.stringify(await telefon())).not.toContain('vatBiura');
+  });
+
+  /** Stany VAT przed terminem: wersje rozliczenia, wynik silnika i plik. `wychodzi` to zachowanie firmy bez biura. */
+  type Wersja = { gr: number; status: string; hash?: string; reczna?: boolean };
+  const STANY: { stan: string; wersje: Wersja[]; silnik: number | 'nadwyzka' | 'brak'; plik?: true; wychodzi: boolean; poZaplacie?: true }[] = [
+    { stan: 'zapłacony, bez zmiany danych', wersje: [{ gr: VAT_GR, status: 'zaplacone', hash: 'bieżący' }], silnik: VAT_GR, wychodzi: false },
+    { stan: 'zapłacony, potem kwota wzrosła', wersje: [{ gr: VAT_GR, status: 'zaplacone' }], silnik: 600_000, wychodzi: true, poZaplacie: true },
+    { stan: 'zapłacony, potem kwota spadła', wersje: [{ gr: VAT_GR, status: 'zaplacone' }], silnik: 300_000, wychodzi: false },
+    { stan: 'nowsza wersja niższa od zapłaty', wersje: [{ gr: VAT_GR, status: 'zaplacone' }, { gr: 300_000, status: 'zatwierdzone' }], silnik: 300_000, wychodzi: false },
+    { stan: 'nowsza wersja 0 zł po zapłacie', wersje: [{ gr: VAT_GR, status: 'zaplacone' }, { gr: 0, status: 'zatwierdzone' }], silnik: 0, wychodzi: false },
+    { stan: 'nowsza wersja wyższa od zapłaty', wersje: [{ gr: VAT_GR, status: 'zaplacone' }, { gr: 600_000, status: 'zatwierdzone' }], silnik: 600_000, wychodzi: true },
+    { stan: '0 zł oznaczone jako zapłacone, bez pliku', wersje: [{ gr: 0, status: 'zaplacone' }], silnik: 0, wychodzi: true, poZaplacie: true },
+    { stan: '0 zł oznaczone jako zapłacone, plik przyjęty', wersje: [{ gr: 0, status: 'zaplacone' }], silnik: 0, plik: true, wychodzi: false },
+    { stan: '0 zł zatwierdzone, bez pliku', wersje: [{ gr: 0, status: 'zatwierdzone' }], silnik: 0, wychodzi: true },
+    { stan: '0 zł zatwierdzone, plik przyjęty, potem doszła kwota', wersje: [{ gr: 0, status: 'zatwierdzone' }], silnik: VAT_GR, plik: true, wychodzi: true },
+    { stan: 'nieznana nadwyżka po zapłacie', wersje: [{ gr: VAT_GR, status: 'zaplacone' }], silnik: 'nadwyzka', wychodzi: true, poZaplacie: true },
+    { stan: 'nieznana nadwyżka po zapłacie spoza wyliczenia', wersje: [{ gr: VAT_GR, status: 'zaplacone', reczna: true }], silnik: 'nadwyzka', wychodzi: false },
+    { stan: 'nieznana nadwyżka, 0 zł zatwierdzone, plik przyjęty', wersje: [{ gr: 0, status: 'zatwierdzone' }], silnik: 'nadwyzka', plik: true, wychodzi: true },
+    { stan: 'VAT bez wyniku po zapłacie', wersje: [{ gr: VAT_GR, status: 'zaplacone' }], silnik: 'brak', wychodzi: false },
+    { stan: 'VAT bez wyniku, 0 zł zatwierdzone, plik przyjęty', wersje: [{ gr: 0, status: 'zatwierdzone' }], silnik: 'brak', plik: true, wychodzi: false },
+    { stan: 'VAT bez wyniku, 0 zł zatwierdzone, bez pliku', wersje: [{ gr: 0, status: 'zatwierdzone' }], silnik: 'brak', wychodzi: true },
+  ];
+  it.each(STANY)('przypomnienie o VAT wychodzi tak samo jak w firmie bez biura, tylko bez kwoty: $stan', async (s) => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    m.vat = s.silnik === 'nadwyzka'
+      ? { ok: true, miesiac: MIESIAC, nadwyzka: null, wysylki: [], wynik: null }
+      : s.silnik === 'brak'
+        ? { ok: true, miesiac: MIESIAC, nadwyzka: { zl: 0, zrodlo: 'klient' }, wysylki: [], wynik: { ok: false, brak: 'Faktury z brakami.' } }
+        : vatZKwota(s.silnik);
+    if (s.plik) przyjetyPlik();
+    firmaBezBiura();
+    const jawne = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    const vat = jawne.ok ? jawne.pozycje.find((p) => p.rodzaj === 'vat') : undefined;
+    m.tabele.tax_settlements = s.wersje.map((w, i) => ({
+      id: `r${i + 1}`, tenant_id: FIRMA, okres: `${MIESIAC}-01`, rodzaj: 'vat', wersja: i + 1, kwota_gr: w.gr, termin: '2026-11-25', status: w.status,
+      wejscia_hash: w.hash && vat?.ok ? vat.wejsciaHash : String(i).repeat(64), zatwierdzone_o: '2026-11-03T10:00:00Z',
+      zaplacone_o: w.status === 'zaplacone' ? '2026-11-04' : null, spoleczne_bez_fp: 0, reczna: w.reczna ?? false,
+    }));
+    const wynik = s.wychodzi ? 'wyslane' : 'pominiete';
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe(wynik);
+
+    firmaZBiurem();
+    m.tabele.tax_notifications = [];
+    m.pushe = [];
+    m.maile = [];
+    m.dzwonki = [];
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe(wynik);
+    for (const [, tresc] of kanaly) {
+      if (!s.wychodzi) {
+        expect(tresc()).toBe('[]');
+        continue;
+      }
+      expect(tresc()).toContain('25.11.2026');
+      expect(tresc()).toContain(s.poZaplacie ? 'Z oznaczoną zapłatą' : 'Bez oznaczonej zapłaty: VAT');
+      if (s.poZaplacie) expect(tresc()).not.toContain('Bez oznaczonej zapłaty');
+      expect(tresc()).not.toMatch(/\d zł/);
+    }
+  });
+
+  it('zatwierdzenie: firma z biurem nie zapisuje VAT i słyszy o zmianie, firma bez biura zapisuje kwotę', async () => {
+    firmaBezBiura();
+    const jawne = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    const vat = jawne.ok ? jawne.pozycje.find((p) => p.rodzaj === 'vat') : undefined;
+    if (!vat?.ok) throw new Error('brak kwoty VAT w firmie bez biura');
+    const zatwierdz = () => zatwierdzMiesiac({ client: baza, tenantId: FIRMA, userId: 'wlasciciel' }, { miesiac: MIESIAC, skroty: { vat: vat.wejsciaHash } });
+    firmaZBiurem();
+    expect(await zatwierdz()).toMatchObject({ success: false, error: expect.stringContaining('zmieniły się od otwarcia') });
+    expect(m.tabele.tax_settlements).toEqual([]);
+    firmaBezBiura();
+    expect(await zatwierdz()).toEqual({ success: true, nowe: 1 });
+    expect(m.tabele.tax_settlements).toEqual([expect.objectContaining({ rodzaj: 'vat', kwota_gr: VAT_GR })]);
   });
 
   it('ulga na start: przypomnienie nie wymienia składek społecznych, a klient nie dowiaduje się, że zasłonięta kwota to 0 zł', async () => {

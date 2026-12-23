@@ -127,9 +127,20 @@ export function niezaplacone(w: {
   jpkPrzyjete?: boolean;
   /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
   bezSkladekSpolecznych?: boolean;
-  /** VAT liczy biuro (Z-018): pozycja bez kwoty z zasady, a nie przez brak w danych. */
-  vatBiura?: { zero: boolean | null } | null;
+  /**
+   * VAT firmy z biurem sprzed zasłonięcia (Z-018; `null`: miesiąc nie liczyłby się w ogóle). Decyduje tak samo jak
+   * w firmie bez biura, czy przypomnienie wychodzi, ale kwota nie wychodzi stąd nigdy.
+   */
+  vatBiura?: PozycjaZeSkrotem | null;
 }): PozycjaPrzypomnienia[] {
+  const { vatBiura, ...reszta } = w;
+  if (vatBiura !== undefined && w.grupy.includes('vat')) {
+    const najnowsza = aktualne(w.rozliczenia).get('vat');
+    const vat = niezaplacone({ ...reszta, grupy: ['vat'], pozycje: vatBiura && [vatBiura] }).map(
+      (p): PozycjaPrzypomnienia => ({ rodzaj: p.rodzaj, kwotaGr: null, ...(najnowsza?.status === 'zaplacone' ? { poZaplacie: true } : {}) }),
+    );
+    return [...niezaplacone({ ...reszta, grupy: w.grupy.filter((g) => g !== 'vat') }), ...vat];
+  }
   const wynik: PozycjaPrzypomnienia[] = [];
   const brakSkladek = !w.bezSkladekSpolecznych && (w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
@@ -147,12 +158,6 @@ export function niezaplacone(w: {
     const kwotaGr = bezKwoty ? null : zmienione && szkic?.ok ? szkic.kwotaGr : ostatnia ? ostatnia.kwotaGr : szkic?.ok ? szkic.kwotaGr : null;
     const zaplaconoGr = zaplacono(w.rozliczenia, rodzaj);
     if (kwotaGr === null) {
-      // Z-018: brak kwoty VAT w firmie z biurem nic nie mówi o zmianie danych, więc cisza zostaje tam, gdzie była przed
-      // przyjściem biura: VAT 0 zł z plikiem przyjętym przez MF i VAT z oznaczoną zapłatą najnowszej wersji.
-      if (rodzaj === 'vat' && w.vatBiura) {
-        if (w.jpkPrzyjete && (w.vatBiura.zero ?? ostatnia?.kwotaGr === 0)) continue;
-        if (ostatnia?.status === 'zaplacone') continue;
-      }
       // D64 (FZ-030): VAT 0 zł z przyjętym JPK_V7M w miesiącu bez kwot (`pozycje: null`): obowiązkiem był plik, więc cisza
       // (jak w liczącym się miesiącu, F11-B5); zmiana danych po złożeniu to korekta pliku, o której przypomnienie nie mówi.
       if (rodzaj === 'vat' && w.pozycje === null && w.jpkPrzyjete && ostatnia?.kwotaGr === 0) continue;
