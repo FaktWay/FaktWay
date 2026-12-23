@@ -120,7 +120,9 @@ function tenantFromActiveRow(
 /**
  * Dokąd odesłać kogoś, kto nie ma aktywnej firmy: pracownik biura bez żadnego
  * członkostwa trafia do panelu biura (Z-056), reszta na `/onboarding`. O biuro
- * pyta dopiero przy pustej liście członkostw; błąd odczytu rzuca.
+ * pyta dopiero przy pustej liście członkostw; błąd odczytu członkostw albo biur
+ * rzuca. Awaria odczytu samej flagi to flaga wyłączona, jak w całej aplikacji
+ * (`getGlobalFlag` nie rzuca), więc wtedy zostaje `/onboarding`.
  */
 export async function adresBezFirmy(
   rows: readonly MembershipTenantRow[],

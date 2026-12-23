@@ -144,6 +144,7 @@ const { default: BiuroLayout } = await import('@/app/(dashboard)/biuro/layout');
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
 const { default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page');
 const { default: Statystyki } = await import('@/app/(dashboard)/biuro/statystyki/page');
+const { default: OnboardingPage } = await import('@/app/onboarding/page');
 const { getPageContext } = await import('@/lib/supabase/page-context');
 
 /** Strona, która potrzebuje firmy, jak Pulpit. */
@@ -175,9 +176,9 @@ async function wyrenderuj(strona: ReactNode): Promise<string> {
   return wynik;
 }
 
-function proxy(sciezka: string, firma?: string): Promise<Response> {
+function proxy(sciezka: string, firma?: string, naglowki: Record<string, string> = {}): Promise<Response> {
   return updateSession(new NextRequest(`https://app.example.test${sciezka}`, {
-    headers: firma ? { cookie: `ksef.active_org=${firma}` } : {},
+    headers: { ...naglowki, ...(firma ? { cookie: `ksef.active_org=${firma}` } : {}) },
   }));
 }
 
@@ -202,10 +203,15 @@ async function wejdz(start: string, firma?: string): Promise<{ droga: string[]; 
       continue;
     }
     expect(odpowiedz.status).toBe(200);
-    if (!STRONY[adres]) return { droga, html: '' };
     przekaz(odpowiedz);
     try {
-      return { droga, html: await wyrenderuj(STRONY[adres]()) };
+      if (adres === '/onboarding') {
+        // Poza ramką panelu; przekierowania są w samej stronie, nie w jej dzieciach.
+        pamiecZadania.clear();
+        expect(await OnboardingPage(bezParametrow)).toBeTruthy();
+        return { droga, html: '' };
+      }
+      return { droga, html: await wyrenderuj(STRONY[adres]!()) };
     } catch (e) {
       const cel = (e as Error).message.match(/^redirect:(.*)$/u)?.[1];
       if (!cel) throw e;
@@ -264,6 +270,11 @@ describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma
     expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/onboarding']);
     expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro', '/onboarding']);
   });
+});
+
+it('adres podany przez przeglądarkę w nagłówku nie zatrzymuje nikogo poza panelem', async () => {
+  przekaz(await proxy('/invoices/new', USUNIETA, { 'x-faktway-sciezka': '/biuro' }));
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
 });
 
 it('przejście w przeglądarce na stronę firmy (sama strona, bez ramki) prowadzi do /biuro', async () => {
