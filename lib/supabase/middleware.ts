@@ -488,16 +488,17 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
       return res;
     }
 
+    // Kod 2FA jest już sprawdzony wyżej, więc brak albo zepsucie ciasteczka
+    // firmy niczego nie omija.
     // Firmę dostaje od razu strona (ciasteczko żądania), a przeglądarka zapisuje
     // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
     // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
     // kręcił się tu 20 razy przy każdym logowaniu.
     request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
-    const res = withSessionCookies(NextResponse.next({ request }));
-    res.cookies.set(ciasteczkoFirmy(wybor.firma));
+    supabaseResponse = withSessionCookies(NextResponse.next({ request }));
+    supabaseResponse.cookies.set(ciasteczkoFirmy(wybor.firma));
     // Odpowiedź z wyborem firmy jest tylko dla tej osoby.
-    if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'private, no-store');
-    return res;
+    if (!supabaseResponse.headers.has('Cache-Control')) supabaseResponse.headers.set('Cache-Control', 'private, no-store');
   }
 
   // Strona nabywcy niesie dane faktury, a token jest w adresie: bez cache,

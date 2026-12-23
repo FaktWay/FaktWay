@@ -25,6 +25,8 @@ export async function wybierzFirme(klient: Klient, userId: string): Promise<Wybo
   if (firmy.length === 0) return { status: 'brak-firm' };
 
   const profil = await klient.from('users').select('last_active_tenant_id').eq('id', userId).maybeSingle();
+  // Bez profilu wybór i tak się udaje, tylko może to być inna firma niż ostatnio.
+  if (profil.error) console.warn('[wybór firmy] odczyt ostatniej firmy nieudany', { code: profil.error.code ?? null });
   const ostatnia = firmy.find((firma) => firma === profil.data?.last_active_tenant_id);
   return { status: 'wybrana', firma: ostatnia ?? firmy[0]! };
 }

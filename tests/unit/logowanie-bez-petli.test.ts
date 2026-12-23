@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   zalogowany: true,
   odswiezona: false,
   ostatnia: null as string | null,
+  aal: 'aal1',
+  czynniki: [] as object[],
   flaga: vi.fn(),
   rpc: vi.fn(),
   from: vi.fn(),
@@ -35,10 +37,10 @@ vi.mock('@supabase/ssr', () => ({
         if (!token && h.odswiezona) {
           opcje.cookies.setAll([{ name: 'sesja', value: 'nowa', options: { path: '/' } }], { 'Cache-Control': 'private, no-store' });
         }
-        return { data: h.zalogowany ? { claims: { sub: USER, aal: 'aal1' } } : null, error: null };
+        return { data: h.zalogowany ? { claims: { sub: USER, aal: h.aal } } : null, error: null };
       },
       getSession: async () => ({ data: { session: { access_token: 't', user: { id: USER } } }, error: null }),
-      getUser: async () => ({ data: { user: { id: USER, factors: [] } }, error: null }),
+      getUser: async () => ({ data: { user: { id: USER, factors: h.czynniki } }, error: null }),
     },
   }),
 }));
@@ -56,6 +58,8 @@ beforeEach(() => {
   h.zalogowany = true;
   h.odswiezona = false;
   h.ostatnia = null;
+  h.aal = 'aal1';
+  h.czynniki = [];
   h.flaga.mockReset().mockImplementation(async (flaga: string) => flaga === 'biuroEnabled');
   h.rpc.mockReset().mockResolvedValue({ data: [], error: null });
   h.from.mockReset().mockImplementation((tabela: string) => {
@@ -112,6 +116,30 @@ describe('wejście bez ciasteczka firmy', () => {
     expect(ciasteczkaStrony(odpowiedz)).toContain('sesja=nowa');
     expect(odpowiedz.headers.getSetCookie().some((c) => c.startsWith('sesja=nowa'))).toBe(true);
     expect(odpowiedz.headers.get('cache-control')).toBe('private, no-store');
+  });
+});
+
+describe('konto z włączonym 2FA: ciasteczko firmy nie omija kodu', () => {
+  beforeEach(() => {
+    h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
+  });
+
+  it.each([['brak ciasteczka', ''], ['zepsute ciasteczko', 'ksef.active_org=zepsute']])('przed kodem, %s: ekran kodu, bez wyboru firmy', async (_opis, cookie) => {
+    for (const method of ['GET', 'POST']) {
+      const odpowiedz = await updateSession(zadanie('/dashboard', cookie, { method }));
+      expect(odpowiedz.status).toBe(307);
+      expect(cel(odpowiedz)).toBe('/login/two-factor?redirect=%2Fdashboard');
+      expect(odpowiedz.headers.get('x-middleware-next')).toBeNull();
+      expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+    }
+    expect(h.from).not.toHaveBeenCalled();
+  });
+
+  it('po kodzie strona dostaje firmę od razu', async () => {
+    h.aal = 'aal2';
+    const odpowiedz = await updateSession(zadanie('/dashboard'));
+    expect(odpowiedz.headers.get('x-middleware-next')).toBe('1');
+    expect(ciasteczkaStrony(odpowiedz)).toContain(`ksef.active_org=${FIRMA_A}`);
   });
 });
 
