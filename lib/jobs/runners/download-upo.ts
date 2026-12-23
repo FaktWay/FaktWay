@@ -159,7 +159,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
       assertUpoReceipt(updated, identity, upoRecord.id);
     });
     if (isPermanentUpoError(downloadResult.errorCode)) {
-      Sentry.captureMessage('UPO zamknięte błędem trwałym — sprawdź numer KSeF faktury', { level: 'error',
+      Sentry.captureMessage('UPO zamknięte błędem trwałym: sprawdź numer KSeF faktury', { level: 'error',
         tags: { job: 'download-upo', code: downloadResult.errorCode }, extra: { tenantId, invoiceId } });
     }
     if (downloadResult.retryable) throw new Error(downloadResult.error);
