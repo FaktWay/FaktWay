@@ -1151,7 +1151,7 @@
     {
       "id": "sql.dostep",
       "poziom": "R1",
-      "opis": "SQL: dostęp do danych firmy spoza zwykłej sesji: klucze API, link do faktury dla nabywcy, adres kalendarza, sesje kont, podsumowanie firm księgowej, stan miesiąca i kwoty klientów biura i uprawnienia biura w KSeF (funkcje SECURITY DEFINER z tokenem albo rolą).",
+      "opis": "SQL: dostęp do danych firmy spoza zwykłej sesji: klucze API, link do faktury dla nabywcy, adres kalendarza, sesje kont, podsumowanie firm księgowej, stan miesiąca i kwoty klientów biura, logo biura demo i uprawnienia biura w KSeF (funkcje SECURITY DEFINER z tokenem albo rolą).",
       "sciezki": [
         "supabase/migrations/{00174,00179,00181,00182,00185,00195}_*.sql",
         "supabase/migrations/00210_invoice_share_view_line_codes.sql",
@@ -1161,6 +1161,7 @@
         "supabase/migrations/00245_biuro_kwoty.sql",
         "supabase/migrations/00246_biuro_klienta.sql",
         "lib/biuro/biuro-klienta.ts",
+        "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",
         "lib/biuro/stan-miesiaca.ts",
