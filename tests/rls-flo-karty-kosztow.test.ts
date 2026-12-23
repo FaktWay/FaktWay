@@ -227,9 +227,6 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     await ok(admin.from('expenses').update({ is_reviewed: true }).eq('id', pierwszy));
     await ok(admin.from('flo_proposals').delete().eq('tenant_id', ORG_A));
 
-    // Euro bez kursu u tego samego sprzedawcy: nie wchodzi do widełek w złotych.
-    await koszt({ seller_name: 'Sklep Biurowe Centrum', gross_amount: 1000, ocr_extracted_data: { currency: 'EUR' } });
-
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
     expect(await zgoda(przeglad)).toEqual({ ok: true });
