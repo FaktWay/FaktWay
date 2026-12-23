@@ -2,8 +2,13 @@ import { NonRetriableError } from '../errors';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { assertJobIdentity } from './tenant-boundary';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { UPO_PERMANENT_ERROR } from '@/lib/ksef/upo-limits';
 
 export const UPO_IDENTITY_MISMATCH = 'UPO_IDENTITY_MISMATCH';
+
+/** Filtr PostgREST (`or`): wpis bez kwarantanny i bez zamknięcia błędem trwałym (Z-010). */
+export const UPO_RETRYABLE_RECEIPT =
+  `last_error.is.null,and(last_error.neq.${UPO_IDENTITY_MISMATCH},last_error.not.like.${UPO_PERMANENT_ERROR}*)`;
 
 export interface UpoIdentity {
   invoiceId: string;

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import iconv from 'iconv-lite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -135,6 +137,67 @@ describe('importBankStatementAction', () => {
     expect(await importBankStatementAction(plik(ELIXIR))).toEqual({
       success: false, error: 'Nie udało się zapisać wyciągu. Sprawdź połączenie i spróbuj ponownie: operacje wgrane wcześniej nie wejdą drugi raz.',
     });
+  });
+});
+
+/**
+ * Z-064: rachunek nadawcy zapisany odwołaniem (`PL27…&#13;`) był dawniej nieczytelny, więc wpływ wchodził z kluczem
+ * bez rachunku. Atrapa bazy trzyma tytuł pod kluczem jak UNIQUE (firma, `bank_file`, klucz) z ON CONFLICT DO NOTHING.
+ */
+describe('ponowne wgranie wyciągu z rachunkiem zapisanym odwołaniem', () => {
+  const A = 'PL27114020040000300201355387';
+  const B = 'PL49101010100160562221000000';
+  const wplyw = (rachunek: string | null, tytul: string) => `<Ntry><Amt Ccy="PLN">1230.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts>
+<BookgDt><Dt>2026-11-05</Dt></BookgDt><NtryDtls><TxDtls><RltdPties>${rachunek ? `<DbtrAcct><Id><IBAN>${rachunek}</IBAN></Id></DbtrAcct>` : ''}</RltdPties>
+<RmtInf><Ustrd>${tytul}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`;
+  const camt = (...wpisy: string[]) => plik(`<?xml version="1.0" encoding="utf-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Acct><Id><IBAN>${RACHUNEK}</IBAN></Id></Acct>${wpisy.join('')}</Stmt></BkToCstmrStmt></Document>`, 'w.xml', 'utf8');
+  /** Klucze sprzed Z-064, liczone tu wprost według opisu w `klucz.ts`: rachunek z odwołaniem był pusty. */
+  const dawnyKlucz = (rachunek: string, numer: number) =>
+    `v1:${createHash('sha256').update(['v1', RACHUNEK, '2026-11-05', '123000', rachunek, String(numer)].join('|')).digest('hex')}`;
+
+  let baza: Map<string, string>;
+  let rachunki: Array<string | null>;
+  const wgraj = async (form: FormData) => {
+    const wynik = await importBankStatementAction(form);
+    if (!wynik.success) throw new Error(wynik.error);
+    return [...baza.values()].sort();
+  };
+  beforeEach(() => {
+    baza = new Map();
+    m.rpc.mockImplementation(async (_fn: string, args: { p_operations: Array<{ key: string; title: string; counterparty_account: string | null }> }) => {
+      rachunki = args.p_operations.map((o) => o.counterparty_account);
+      const nowe = args.p_operations.filter((o) => !baza.has(o.key));
+      nowe.forEach((o) => baza.set(o.key, o.title));
+      return { data: { status: 'imported', inserted: nowe.length, duplicates: args.p_operations.length - nowe.length }, error: null };
+    });
+  });
+
+  it.each(['&#13;', '&#xD;'])('wpływ zapisany przed zmianą nie wchodzi drugi raz, a rachunek jest czytelny (%s)', async (znak) => {
+    baza.set(dawnyKlucz('', 0), 'FV/1');
+    expect(await wgraj(camt(wplyw(`${A}${znak}`, 'FV/1')))).toEqual(['FV/1']);
+    expect(rachunki).toEqual([A]);
+  });
+
+  it('kilka wpływów na tę samą kwotę tego samego dnia: żaden nie ginie i nie wchodzi drugi raz, w każdej kolejności', async () => {
+    const x = wplyw(`${A}&#13;`, 'X');
+    const y = wplyw(null, 'Y');
+    const z = wplyw(B, 'Z');
+    for (const wpisy of [[x, y, z], [y, x, z], [z, x, y]]) {
+      baza.clear();
+      expect(await wgraj(camt(...wpisy))).toEqual(['X', 'Y', 'Z']);
+      expect(await wgraj(camt(...wpisy))).toEqual(['X', 'Y', 'Z']);
+    }
+    // Ten sam plik zapisany przed zmianą.
+    baza = new Map([[dawnyKlucz('', 0), 'X'], [dawnyKlucz('', 1), 'Y'], [dawnyKlucz(B, 0), 'Z']]);
+    expect(await wgraj(camt(x, y, z))).toEqual(['X', 'Y', 'Z']);
+    // Przed zmianą wszedł tylko X, a nowy plik ma też Y.
+    baza = new Map([[dawnyKlucz('', 0), 'X']]);
+    expect(await wgraj(camt(x, y))).toEqual(['X', 'Y']);
+  });
+
+  it('klucz wpływu ze zwykłym zapisem rachunku się nie zmienił', async () => {
+    await wgraj(camt(wplyw(A, 'FV&#47;1')));
+    expect([...baza]).toEqual([[dawnyKlucz(A, 0), 'FV/1']]);
   });
 });
 
