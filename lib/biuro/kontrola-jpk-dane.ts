@@ -13,15 +13,17 @@ import { poczatekOdczytu, type FakturaKsef, type FakturyFirmy, type KwotyGr } fr
 import { monthRange } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readAllById } from '@/lib/pagination/keyset';
 
 const KOLUMNY =
-  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, invoice_kind, advance_invoice_ids, ' +
+  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, invoice_kind, invoice_type, advance_invoice_ids, ' +
   'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, inbox_seller_name:fa3_data->seller->>name, ' +
-  'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
+  'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ' +
+  'receipt:fa3_data->receipt, ksef_fp:fa3_data->ksefMarkers->>fp';
 
 interface WierszFaktury {
   id: string;
@@ -35,6 +37,7 @@ interface WierszFaktury {
   currency: string | null;
   origin: string;
   invoice_kind: string;
+  invoice_type: string | null;
   advance_invoice_ids: string[] | null;
   buyer_nip: string | null;
   buyer_name: string | null;
@@ -47,6 +50,8 @@ interface WierszFaktury {
   margin: string | null;
   fx_rate: unknown;
   fx_lines: unknown;
+  receipt: unknown;
+  ksef_fp: string | null;
 }
 
 const NIEZNANE: KwotyGr = { nettoGr: null, vatGr: null };
@@ -73,6 +78,15 @@ function kwoty(w: WierszFaktury, zaliczki: SettledAdvanceTotals | undefined): Kw
   const nettoZaliczek = groszeZBazy(zaliczki.net);
   const vatZaliczek = groszeZBazy(zaliczki.vat);
   return nettoZaliczek === null || vatZaliczek === null ? NIEZNANE : { nettoGr: nettoGr - nettoZaliczek, vatGr: vatGr - vatZaliczek };
+}
+
+/**
+ * Tylko zwykła faktura idzie do miesiąca sprzedaży; faktura do paragonu, korekta,
+ * zaliczka i rozliczenie do miesiąca wystawienia, tak jak w `lib/exports/okres-vat.ts`.
+ */
+function dataSprzedazy(w: WierszFaktury): string | null {
+  const zwykla = w.direction === 'outgoing' && w.invoice_kind === 'regular' && !['KOR', 'ZAL', 'ROZ'].includes((w.invoice_type ?? '').toUpperCase());
+  return zwykla && !isReceiptInvoiceColumns(w.receipt, w.ksef_fp) ? w.sale_date : null;
 }
 
 /** @param miesiac miesiąc pliku, `RRRR-MM`; czytamy też cały miesiąc poprzedni. */
@@ -109,7 +123,7 @@ export async function czytajFakturyFirmy(client: SupabaseClient, tenantId: strin
       kontrahent: sprzedaz ? w.buyer_name : (w.seller_name ?? w.inbox_seller_name),
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,
-      dataSprzedazy: sprzedaz ? w.sale_date : null,
+      dataSprzedazy: dataSprzedazy(w),
       ...kwoty(w, zaliczki.get(w.id)),
     };
   });

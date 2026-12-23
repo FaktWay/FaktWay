@@ -32,7 +32,7 @@ export interface FakturaKsef extends KwotyGr {
   nipKontrahenta: string | null;
   /** `RRRR-MM-DD`. */
   dataWystawienia: string;
-  /** Tylko sprzedaż; `null`, gdy jej nie znamy. */
+  /** Tylko zwykła faktura sprzedaży, bo inne należą do miesiąca wystawienia; `null` też, gdy jej nie znamy. */
   dataSprzedazy: string | null;
 }
 
@@ -250,7 +250,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
           const zgodna = ocenKwoty(f, kwotyBezNumeru, false, null)?.poziom !== 'blad';
           ocena = { poziom: bezNumeru.oznaczenie.rodzaj === 'OFF' && zgodna ? 'informacja' : 'blad', uwaga: 'bez_numeru_ksef' };
         }
-        // Sprzedaż z innego miesiąca niż faktura: nasz eksport daje ją do miesiąca sprzedaży (`lib/exports/okres-vat.ts`).
+        // Zwykła faktura ze sprzedażą w innym miesiącu: nasz eksport daje ją do miesiąca sprzedaży (`lib/exports/okres-vat.ts`).
         else if (rejestr === 'sprzedaz' && f.dataSprzedazy !== null && f.dataSprzedazy.slice(0, 7) !== miesiacPliku) ocena = informacja('sprawdz_miesiac');
         // Rejestr zakupów służy odliczeniu podatku, tak samo wybiera zakupy nasz generator (`vatPurchases`).
         else if (rejestr === 'zakupy' && f.vatGr === 0) ocena = informacja('zakup_bez_vat');

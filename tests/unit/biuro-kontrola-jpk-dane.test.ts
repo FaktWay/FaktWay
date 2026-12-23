@@ -12,7 +12,7 @@ const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `K${n}`, internal_number: `FV/${n}`,
   issue_date: '2026-11-10', sale_date: '2026-11-09', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
   advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca', inbox_seller_name: null,
-  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, ...o,
+  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, ...o,
 });
 
 function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; bezSrodowiska?: number } = {}) {
@@ -78,6 +78,19 @@ describe('czytajFakturyFirmy: które faktury', () => {
   it('brak dostępu do firmy i faktury bez środowiska KSeF zatrzymują odczyt', async () => {
     await expect(czytaj([], { tenants: [] })).rejects.toThrow('brak dostępu');
     await expect(czytaj([], { bezSrodowiska: 1 })).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
+  });
+});
+
+describe('czytajFakturyFirmy: data sprzedaży', () => {
+  it.each([
+    ['zwykła', {}, '2026-11-09'],
+    ['do paragonu z FaktWay', { receipt: { date: '2026-10-30' } }, null],
+    ['do paragonu z importu', { origin: 'ksef_import', ksef_fp: 'true' }, null],
+    ['zaliczka', { invoice_kind: 'advance' }, null],
+    ['korekta z importu', { origin: 'ksef_import', invoice_type: 'KOR' }, null],
+    ['zakup', { direction: 'incoming' }, null],
+  ])('%s', async (_, pola, data) => {
+    expect(await jedna(pola)).toMatchObject({ dataSprzedazy: data });
   });
 });
 
