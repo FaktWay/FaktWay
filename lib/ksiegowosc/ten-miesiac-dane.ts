@@ -54,6 +54,11 @@ export interface Rozliczenie {
   spoleczneBezFpGr: number;
   /** Zapłata spoza wyliczenia (K7.2, `migawka.reczna`): kwota z PUE ZUS, nie z modułu. */
   reczna: boolean;
+  /**
+   * Z-018: podatek albo składka wyliczone przez moduł, gdy sekcja parametrów ma podpis: kwotę widzi tylko biuro. Ekrany
+   * klienta pomijają taką wersję (`rozliczeniaDlaKlienta`); zadania w tle i zatwierdzanie czytają z niej stan zapłaty.
+   */
+  tylkoBiuro?: true;
 }
 
 export type PozycjaPoliczona = { ok: true; wejsciaHash: string } & PozycjaDoZaplaty;
@@ -235,7 +240,18 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     console.error('[ten-miesiac] rozliczenia', odczyt.e instanceof Error ? odczyt.e.message : odczyt.e);
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true, bladOdczytuRozliczen: true };
   }
-  const tegoMiesiaca = odczyt.r.filter((r) => r.miesiac === miesiac);
+  // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
+  const zPodpisem = (r: number, sekcja: NazwaSekcji) => !brakujace(r, [sekcja]).some((b) => b.powod !== 'brak_liczby');
+  const tylkoBiuro: Record<RodzajRozliczenia, () => boolean> = {
+    ryczalt: () => zPodpisem(rok, 'ryczalt'),
+    pit: () => zPodpisem(rok, 'skala') || zPodpisem(rok, 'liniowy'),
+    zus_spoleczne: () => zPodpisem(rok, 'zus'),
+    zdrowotna: () => zPodpisem(rokSkladkowy, 'zdrowotna'),
+    vat: () => false,
+  };
+  const tegoMiesiaca = odczyt.r
+    .filter((r) => r.miesiac === miesiac)
+    .map((r): Rozliczenie => (!r.reczna && tylkoBiuro[r.rodzaj]() ? { ...r, tylkoBiuro: true } : r));
   // FZ-036: strony sprzed pierwszego miesiąca (styczeń 2026, `miesiacZParametrow` od 2026 r.) nie ma, więc zapłata
   // z wcześniejszą datą stoi na liście pierwszego miesiąca (inaczej nie widać jej nigdzie i nie da się jej cofnąć).
   const PIERWSZY_MIESIAC_STRONY = '2026-01';
@@ -335,7 +351,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
     ...(vatBiura !== undefined ? { vatBiura } : {}),
-    ...(opcje.dlaPrzypomnienia && !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
+    ...(opcje.dlaPrzypomnienia && !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') && sprawdzTenMiesiac(wynik.wynik).pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }

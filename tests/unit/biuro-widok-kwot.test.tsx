@@ -356,6 +356,47 @@ describe.each(['skala', 'liniowy'])('forma %s: zaliczka PIT i zdrowotna od docho
   });
 });
 
+describe('kwoty podatku i składek zapisane wcześniej w rozliczeniach', () => {
+  const RODZAJE = ['ryczalt', 'pit', 'zus_spoleczne', 'zdrowotna'];
+  const KWOTY = [111_101, 222_202, 333_303, 444_404];
+  const TEKSTY = KWOTY.map((k) => formatPlMoney(k / 100));
+  const zapisane = (status: string, reczna = false) => {
+    m.tabele.tax_settlements = RODZAJE.map((rodzaj, i) => ({
+      id: `z${i}`, tenant_id: FIRMA, okres: `${MIESIAC}-01`, rodzaj, wersja: 1, kwota_gr: KWOTY[i], termin: '2026-11-20', status, wejscia_hash: 'a'.repeat(64),
+      zatwierdzone_o: '2026-11-03T10:00:00Z', zaplacone_o: status === 'zaplacone' ? '2026-11-04' : null, spoleczne_bez_fp: 0, reczna,
+    }));
+  };
+  const przypadki = ([['z biurem', firmaZBiurem], ['bez biura', firmaBezBiura]] as const).flatMap(([firma, ustaw]) =>
+    ['ryczalt', 'liniowy'].flatMap((forma) => ['zatwierdzone', 'zaplacone'].map((status) => ({ firma, ustaw, forma, status }))),
+  );
+
+  it.each(przypadki)('firma $firma, $forma, $status: nie ma ich na stronie, w telefonie, pushu, mailu ani dzwonku', async ({ ustaw, forma, status }) => {
+    if (forma === 'liniowy') m.profil = { forma, stawkaDomyslna: null };
+    ustaw();
+    zapisane(status);
+    // Miesiąc bez żadnej kwoty i miesiąc z kwotą VAT: dwie różne gałęzie strony i telefonu.
+    for (const vat of [ZWOLNIONA, vatZKwota()]) {
+      m.vat = vat;
+      const wyjscia = (await strona()) + JSON.stringify(await telefon());
+      expect(kwotyW(wyjscia, TEKSTY)).toEqual([]);
+      for (const k of KWOTY) expect(wyjscia).not.toContain(String(k));
+      wyczyscWysylki();
+      const wynik = await przypomnij(PIEC_DNI_PRZED_ZUS);
+      if (status === 'zatwierdzone') expect(wynik).toBe('wyslane');
+      for (const [, tresc] of kanaly) expect(tresc()).not.toMatch(/\d zł/);
+    }
+  });
+
+  it.each([
+    ['zapłata, którą klient sam wpisał z PUE ZUS', () => zapisane('zaplacone', true)],
+    ['wersja przy sekcji bez podpisu, jak przed Z-018', () => (zapisane('zaplacone'), (m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna'])))],
+  ])('zostaje na stronie i w telefonie: %s', async (_n, ustaw) => {
+    ustaw();
+    expect(kwotyW(await strona(), TEKSTY)).toEqual(TEKSTY);
+    expect((await telefon()).historia.map((h: { kwotaGr: number }) => h.kwotaGr).sort()).toEqual(KWOTY);
+  });
+});
+
 describe('odbiorca „biuro”', () => {
   it('pracownik biura firmy z aktywnym członkostwem dostaje kwoty', async () => {
     const dane = await dlaBiura();

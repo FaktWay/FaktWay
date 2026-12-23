@@ -9,7 +9,7 @@ import { NadwyzkaPoprzednia } from '@/components/ksiegowosc/vat-akcje';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
+import { brakZasadyBiura, rozliczeniaDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -68,10 +68,12 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const rokSkladkowy = rokSkladkowyZdrowotnej(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 
-  const [dane, firma] = await Promise.all([
+  const [odczyt, firma] = await Promise.all([
     czytajTenMiesiac(ctx.supabase, ctx.tenantId, miesiac, { nadwyzkaVat }),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
   ]);
+  // Z-018: bez zatwierdzonych wersji, których kwotę widzi tylko biuro.
+  const dane = { ...odczyt, rozliczenia: rozliczeniaDlaKlienta(odczyt.rozliczenia) };
   // `null`: NIP-u nie udało się odczytać (inny komunikat niż „brak NIP w ustawieniach”).
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;
