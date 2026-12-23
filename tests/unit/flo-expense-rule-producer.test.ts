@@ -1,13 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const bazaKosztow = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => bazaKosztow.client }));
 
 import {
   collectSellerAmounts,
   LEARN_AFTER_OCCURRENCES,
+  productionRuleLearningSources,
   proposeRuleAfterReview,
   type ReviewedExpense,
   type RuleLearningSources,
   type SellerExpense,
 } from '@/lib/flo/functions/expense-rules';
+
+import { readSellerHistory } from '@/lib/flo/functions/expense-review';
 
 import { createFakeDb } from './flo-fake-db';
 
@@ -256,5 +262,55 @@ describe('W-03 — bramki', () => {
 
     expect(outcome).toBe('disabled');
     expect(src.calls.expense).toBe(0);
+  });
+});
+
+describe('widełki liczą się tylko ze złotych (Z-006)', () => {
+  const koszt = (id: string, pola: Record<string, unknown> = {}) => ({
+    id, tenant_id: TENANT, seller_name: 'Adobe', seller_nip: null, gross_amount: 100, kpir_column: 'col_13',
+    category_label: 'oprogramowanie', ...pola,
+  });
+  const zapytaj = async (...expenses: Record<string, unknown>[]) => {
+    const db = createFakeDb({ flo_kind_flags: [alphaFlag()], expenses });
+    bazaKosztow.client = db.client;
+    const outcome = await proposeRuleAfterReview(TENANT, 'k1', NOW, db.client, {
+      ...productionRuleLearningSources(),
+      hasRuleFor: async () => false,
+      readGlobalKill: async () => false,
+    });
+    return { outcome, payload: db.tables.flo_proposals[0]?.payload as Record<string, unknown> | undefined };
+  };
+
+  it('tysiąc euro bez kursu nie jest tysiącem złotych: ani nie poszerza widełek, ani nie liczy się jako drugi koszt', async () => {
+    const euro = koszt('k2', { gross_amount: 1000, ocr_extracted_data: { currency: 'EUR' } });
+    expect((await zapytaj(koszt('k1'), euro)).outcome).toBe('too_few');
+
+    const trzy = await zapytaj(koszt('k1'), euro, koszt('k3'));
+    expect(trzy.outcome).toBe('created');
+    expect(trzy.payload).toMatchObject({ minAmount: 40, maxAmount: 250 });
+  });
+
+  it.each([
+    ['z kursem przy koszcie', { fx: { currency: 'EUR', mid: 4.2 } }],
+    ['ze złotymi potwierdzonymi przez klienta', { pln_confirmation: { by: 'user-1' } }],
+  ])('koszt w euro %s jest już w złotych i się liczy', async (_nazwa, pola) => {
+    const wynik = await zapytaj(koszt('k1'), koszt('k2', { gross_amount: 420, ocr_extracted_data: { currency: 'EUR', ...pola } }));
+    expect(wynik.payload).toMatchObject({ minAmount: 40, maxAmount: 1050 });
+  });
+
+  it.each([
+    ['pusty kurs', { fx: {} }],
+    ['kurs zerowy', { fx: { mid: 0 } }],
+    ['puste potwierdzenie', { pln_confirmation: {} }],
+    ['tablica zamiast potwierdzenia', { pln_confirmation: [1] }],
+  ])('%s nie dowodzi złotych: ani w widełkach, ani w historii sprzedawcy', async (_nazwa, pola) => {
+    const pusty = koszt('k2', { gross_amount: 1000, ocr_extracted_data: { currency: 'EUR', ...pola } });
+    expect((await zapytaj(koszt('k1'), pusty)).outcome).toBe('too_few');
+    expect(await readSellerHistory(TENANT, 'Adobe')).toMatchObject({ count: 2, medianGross: 100 });
+  });
+
+  it('euro bez kursu w innej kolumnie księgi dalej znaczy: sprzedawca bywa księgowany różnie', async () => {
+    const wynik = await zapytaj(koszt('k1'), koszt('k3'), koszt('k2', { ocr_extracted_data: { currency: 'EUR' }, kpir_column: 'col_10' }));
+    expect(wynik.outcome).toBe('mixed_history');
   });
 });

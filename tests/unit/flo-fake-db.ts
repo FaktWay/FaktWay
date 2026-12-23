@@ -60,6 +60,14 @@ function columnValue(row: Row, column: string): unknown {
   return column.includes('->>') ? String(value) : value;
 }
 
+/** Aliasy ścieżek JSON z listy kolumn (`fx:ocr_extracted_data->fx`), liczone jak w PostgREST. */
+function jsonAliases(columns?: string): [string, string][] {
+  return (columns ?? '').split(',').flatMap((part) => {
+    const match = /^\s*(\w+):(\w+->.+?)\s*$/.exec(part);
+    return match ? [[match[1]!, match[2]!] as [string, string]] : [];
+  });
+}
+
 interface Tables {
   invoices: Row[];
   expenses: Row[];
@@ -127,7 +135,7 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
 
   function makeQuery(rows: Row[], filters: Filter[], mode: 'read' | 'update' | 'delete', patch?: Row,
     /** `bounds` z `range()` — granice włączne, jak w PostgREST; `sort` z kolejnych `order()`. */
-    options: { count?: 'exact'; limit?: number; bounds?: [number, number]; sort?: SortKey[] } = {}) {
+    options: { count?: 'exact'; limit?: number; bounds?: [number, number]; sort?: SortKey[]; columns?: string } = {}) {
     const apply = () => {
       let matched = rows.filter((row) => filters.every((f) => f(row)));
       // Kopia tablicy, ale te same obiekty wierszy — update i delete niżej działają na nich.
@@ -151,7 +159,10 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
           if (idx >= 0) rows.splice(idx, 1);
         }
       }
-      return { data: matched.slice(0, options.limit).map((r) => ({ ...r })), error: null, count };
+      return { data: matched.slice(0, options.limit).map((r) => ({
+        ...r,
+        ...Object.fromEntries(jsonAliases(options.columns).map(([alias, path]) => [alias, columnValue(r, path)])),
+      })), error: null, count };
     };
 
     const builder = {
@@ -205,8 +216,8 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
       /** Stronicowanie — tnie PO filtrach, tak jak robi to PostgREST. */
       range: (from: number, to: number) =>
         makeQuery(rows, filters, mode, patch, { ...options, bounds: [from, to] }),
-      select: (_columns?: string, selectOptions?: { count?: 'exact' }) =>
-        makeQuery(rows, filters, mode, patch, { ...options, count: selectOptions?.count ?? options.count }),
+      select: (columns?: string, selectOptions?: { count?: 'exact' }) =>
+        makeQuery(rows, filters, mode, patch, { ...options, columns, count: selectOptions?.count ?? options.count }),
       maybeSingle: async () => {
         const { data } = await run();
         return { data: data?.[0] ?? null, error: null };
@@ -245,7 +256,7 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
     from(table: keyof Tables) {
       const rows = tables[table];
       return {
-        select: (_columns?: string, options?: { count?: 'exact' }) => makeQuery(rows, [], 'read', undefined, options),
+        select: (columns?: string, options?: { count?: 'exact' }) => makeQuery(rows, [], 'read', undefined, { ...options, columns }),
         insert: (payload: Row | Row[]) => {
           const incoming = Array.isArray(payload) ? payload : [payload];
           const inserted: Row[] = [];
