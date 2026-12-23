@@ -2,7 +2,6 @@ import 'server-only';
 
 import type { NextResponse } from 'next/server';
 
-import { incomeExpenseNet } from '@/components/analizy/adapters';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { CzescPulpitu, PulpitOdpowiedz, PunktPulpitu, WynikMiesiacaPulpitu } from '@/lib/api/mobile/kontrakt-pulpit';
 import { mobileJson } from '@/lib/api/mobile/responses';
@@ -39,15 +38,22 @@ async function czesc<T>(kontekst: string, licz: () => Promise<T> | T): Promise<C
   }
 }
 
+/**
+ * Dokumenty okna. Mają jedną datę, `issueDate` (data wystawienia): po niej okno
+ * czytają loadery i po niej `salesOfMonth` i `costOfMonth` (ich `inMonth`)
+ * przypisują miesiąc, więc dni i miesiące niżej też liczą się po niej. Daty
+ * sprzedaży ani daty z KSeF te typy nie mają.
+ */
 interface Dokumenty {
   sprzedaz: readonly SaleInvoice[];
   koszty: readonly CostEntry[];
 }
 
-/** Wynik miesiąca w groszach; złote liczą funkcje strony, tu tylko zmiana jednostki. */
+/** Wynik miesiąca w groszach; sumy do grosza liczą funkcje strony, a wynik to ich różnica (jak `incomeExpenseNet`). */
 function wynikMiesiaca({ sprzedaz, koszty }: Dokumenty, miesiac: string): WynikMiesiacaPulpitu {
-  const { income, expense, net } = incomeExpenseNet(salesOfMonth(sprzedaz, miesiac), costOfMonth(koszty, miesiac));
-  return { przychodGr: toGrosze(income), kosztyGr: toGrosze(expense), wynikGr: toGrosze(net) };
+  const przychodGr = toGrosze(salesOfMonth(sprzedaz, miesiac));
+  const kosztyGr = toGrosze(costOfMonth(koszty, miesiac));
+  return { przychodGr, kosztyGr, wynikGr: przychodGr - kosztyGr };
 }
 
 /**

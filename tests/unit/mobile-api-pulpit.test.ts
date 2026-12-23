@@ -282,6 +282,29 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
     expect((await pulpitFirmy()).srednia).toEqual({ ok: true, dane: { wynikGr: 0 } });
   });
 
+  it('dzień i miesiąc dokumentu to data wystawienia, tak samo jak w GET /analizy, także przy innej dacie sprzedaży', async () => {
+    baza.invoices = [
+      faktura('2026-11-10', 1000, { sale_date: '2026-11-03' }),
+      // Sprzedaż w październiku, wystawienie w listopadzie: cała w listopadzie, październik zostaje bez dokumentu.
+      faktura('2026-11-02', 200, { sale_date: '2026-10-31' }),
+      { ...zakup('2026-11-06', 50), sale_date: '2026-10-30', ksef_accepted_at: '2026-11-09T10:00:00Z' },
+    ];
+    const body = await pulpitFirmy();
+    const analizy = await (await analizyRoute(req('analizy?widok=koszty&miesiac=2026-11'))).json();
+    expect(analizy.wynik.dane).toEqual({ przychody: 1200, koszty: 50, wynik: 1150 });
+    expect(body.wynik).toEqual({ ok: true, dane: { przychodGr: 120000, kosztyGr: 5000, wynikGr: 115000 } });
+    if (!body.narastajaco.ok) throw new Error(body.narastajaco.blad);
+    const punkty = body.narastajaco.dane.map((p) => p.wynikGr);
+    expect(punkty).toEqual([0, 20000, 20000, 20000, 20000, 15000, 15000, 15000, 15000, 115000, 115000, 115000, 115000, 115000, 115000]);
+    expect(body.srednia).toEqual({ ok: true, dane: { wynikGr: null } });
+
+    // Wystawiona 31.10 ze sprzedażą w listopadzie: październik, więc jeden pełny miesiąc w średniej.
+    baza.invoices.push(faktura('2026-10-31', 400, { sale_date: '2026-11-02' }));
+    const zPazdziernikiem = await pulpitFirmy();
+    expect(zPazdziernikiem.wynik).toEqual(body.wynik);
+    expect(zPazdziernikiem.srednia).toEqual({ ok: true, dane: { wynikGr: 40000 } });
+  });
+
   it('średnia z połówką grosza: od zera, także ujemna, jak reszta kwot', async () => {
     baza.expenses = [wydatek('2026-09-10', 0.01)];
     // wrzesień −1 gr, październik 0: −0,5 gr to −1 gr.
