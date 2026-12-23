@@ -26,7 +26,7 @@ import type { JpkInvoice } from '@/lib/exports/jpk-fa-generator';
  * wierszem, tylko wejście) liczy się tak samo, ale bez porównania: daje
  * przychód narastająco, próg najmu i zapłacone składki z całego roku. Kwot,
  * których silnik nie liczy (składki za grudzień 2025 r., zdrowotna za
- * styczeń 2026 r. bez parametrów 2025 r.), historia nie odlicza.
+ * styczeń 2026 r. bez parametrów 2025 r. przy skali i liniowym), historia nie odlicza.
  */
 
 interface Przychod {

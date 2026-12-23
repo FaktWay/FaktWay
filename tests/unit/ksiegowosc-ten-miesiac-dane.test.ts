@@ -299,18 +299,16 @@ describe('Z-021: składka zdrowotna za styczeń według formy', () => {
   it('zapisana składka za styczeń: ukryta przed klientem, gdy podpis ma którykolwiek rok, z którego mogła być policzona', async () => {
     mocks.wiersze = [rozliczenie('2027-01-01', 'zdrowotna', 49_835, null)];
     const ukryta = async () => (await odczyt()).dane.rozliczenia.map((r) => r.tylkoBiuro === true);
-    // Ryczałt: wersja zatwierdzona przed poprawką ma kwotę z 2026 r., nowa z 2027 r.
-    for (const lata of [[2026], [2027]]) {
-      podpisane(...lata);
-      expect(await ukryta()).toEqual([true]);
+    // Wersja zatwierdzona przed poprawką albo przed zmianą formy może mieć kwotę z drugiego roku.
+    for (const ustaw of [() => undefined, () => zForma('skala')]) {
+      ustaw();
+      for (const lata of [[2026], [2027]]) {
+        podpisane(...lata);
+        expect(await ukryta()).toEqual([true]);
+      }
+      podpisane();
+      expect(await ukryta()).toEqual([false]);
     }
-    podpisane();
-    expect(await ukryta()).toEqual([false]);
-    zForma('skala');
-    podpisane(2026);
-    expect(await ukryta()).toEqual([true]);
-    podpisane(2027);
-    expect(await ukryta()).toEqual([false]);
   });
 });
 

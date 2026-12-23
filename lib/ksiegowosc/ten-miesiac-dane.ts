@@ -242,11 +242,9 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   }
   // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
   const zPodpisem = (r: number, sekcja: NazwaSekcji) => !brakujace(r, [sekcja]).some((b) => b.powod !== 'brak_liczby');
-  const formaProfilu = wersjeOdczyt.ok ? wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma : undefined;
-  // Z-021: rok kwot zdrowotnej zależy od formy. Przy ryczałcie (i nieznanej formie) zapisana składka za styczeń mogła
-  // powstać także z kwot poprzedniego roku (wersja sprzed Z-021), więc ukrywa ją podpis przy którymkolwiek z tych lat.
-  const lataZapisanejZdrowotnej =
-    formaProfilu === 'skala' || formaProfilu === 'liniowy' ? [rokZdrowotnej(miesiac, formaProfilu)] : [rokZdrowotnej(miesiac, 'ryczalt'), rokZdrowotnej(miesiac, 'skala')];
+  // Z-021: rok kwot zdrowotnej zależy od formy, a forma mogła się zmienić po zapisie (albo zapis jest sprzed Z-021),
+  // więc zapisaną składkę za styczeń ukrywa podpis przy którymkolwiek z obu lat, jak zaliczkę PIT niżej.
+  const lataZapisanejZdrowotnej = [rokZdrowotnej(miesiac, 'ryczalt'), rokZdrowotnej(miesiac, 'skala')];
   const tylkoBiuro: Record<RodzajRozliczenia, () => boolean> = {
     ryczalt: () => zPodpisem(rok, 'ryczalt'),
     pit: () => zPodpisem(rok, 'skala') || zPodpisem(rok, 'liniowy'),
@@ -266,7 +264,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     console.error('[ten-miesiac] profil', wersjeOdczyt.e instanceof Error ? wersjeOdczyt.e.message : wersjeOdczyt.e);
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: tegoMiesiaca, zaplatyReczne, bladOdczytu: true };
   }
-  const forma = formaProfilu ?? 'ryczalt';
+  const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   const rokKwotZdrowotnej = rokZdrowotnej(miesiac, forma);
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], rozliczenia: tegoMiesiaca, zaplatyReczne };
