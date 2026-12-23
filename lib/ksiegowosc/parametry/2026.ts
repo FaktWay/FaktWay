@@ -132,6 +132,8 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
+    // Kolejność dat: reguły zatwierdzone 20 grudnia, akty odczytane ponownie przy wpisie 23 grudnia.
+    // Podpis odsłania kwoty tylko pracownikowi biura (Z-018): tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
     sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0002-v1', data: '2026-12-20' },
   },
   zus: {

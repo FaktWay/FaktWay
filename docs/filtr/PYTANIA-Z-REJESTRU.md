@@ -8,7 +8,7 @@
 > Numery artykułów w regułach spisała sesja agenta z planu księgowości i źródeł urzędowych;
 > prawnik sprawdza każdy przed podpisem (`sprawdzil.prawnik`), także w regułach bez pytania.
 
-## Dla księgowej (26)
+## Dla księgowej (28)
 
 - **RP-FA-ROZ-01** (pewność średnia): Czy na fakturze rozliczającej (art. 106f ust. 3) P_13_x i P_14_x to wartość i podatek zamówienia pomniejszone o zaliczki w tej samej stawce, przy pełnych pozycjach FaWiersz? Opis pól w schemacie potwierdza tylko P_15 (kwota pozostała do zapłaty). Drugie pytanie (D8, pewność średnia): czy ujemne P_13_x albo P_14_x reszty stawki o kilka groszy, które oddają nadwyżkę podatku z zaliczek (art. 106f ust. 3; typ TKwotowy dopuszcza minus), są poprawne, przy brutto reszty stawki i P_15 nieujemnych? Przypadki: zamówienie 10 000 zł netto 23%, zaliczka 2 460 zł brutto: P_13_1 = 8 000, P_14_1 = 1 840, P_15 = 9 840, 10 pozycji po 0,10 zł przy 5 %, zaliczka 1,10 zł: netto reszty stawki −0,05 zł przy brutto reszty 0 (w granicy B = 6, przechodzi), 1 × 1,00 zł przy 23 %, zaliczka 1,23 zł z rozbiciem 1,03 + 0,20 (VAT o grosz inny niż wzór 0,23): P_13_1 = −0,03 przy B = 2, odmowa z wyjściem przez korektę zaliczki.
   - Reguła: Faktura rozliczająca: pozycje (FaWiersz) pokazują pełne zamówienie, a P_13_x i P_14_x to wartość i podatek zamówienia w stawce pomniejszone o zaliczki w tej stawce (rozbicie z faktury zaliczkowej ma pierwszeństwo przed wzorem); P_15 to kwota pozostała do zapłaty. Ujemne P_13_x albo P_14_x reszty stawki są dozwolone, gdy wynikają z zaokrągleń, a brutto reszty stawki i P_15 nie są ujemne: najwyżej B = ⌊(n + 3m) / 2⌋ grosza w stawce, osobno dla P_13_x i P_14_x (n pozycji zamówienia, m faktur zaliczkowych w stawce); ponad B odmowa z wyjściem przy zapisie i wystawieniu (issue-final) oraz przy wysyłce (submitInvoiceFullFlow, także ponownej), bez odmowy w JPK_FA i w samym generatorze pliku.
@@ -62,6 +62,12 @@
 - **RP-ZALICZKA-PIT-01** (pewność średnia): Potwierdzić zaliczki skali i liniowego na przypadkach G8-G11 (strata miesiąca, składki do wysokości dochodu). Przypadki: G8, G9, G10, G11.
   - Reguła: Zaliczka na PIT (skala i liniowy): dochód od początku roku z KPiR minus zapłacone w roku składki społeczne (bez FP, najwyżej do dochodu); podstawa do pełnych złotych; zaliczka to podatek od początku roku minus zaliczki należne za wcześniejsze miesiące, nie mniej niż zero.
   - Podstawa: art. 44 ust. 1a, 3f i 6 (ustawa o podatku dochodowym od osób fizycznych); art. 26 ust. 1 pkt 2 (ustawa o podatku dochodowym od osób fizycznych).
+- **RP-ZDR-PROG-01** (pewność średnia): Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza. Przypadki: G5.
+  - Reguła: Próg zdrowotnej przy ryczałcie liczy się z przychodu od początku roku pomniejszonego o zapłacone składki społeczne bez FP; wyższa składka obowiązuje od miesiąca przekroczenia, bez korekty wcześniejszych miesięcy.
+  - Podstawa: art. 81 ust. 2f i 2g (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
+- **RP-ZDR-STYCZEN-01** (pewność średnia): Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma. Przypadki: G5.
+  - Reguła: Przy ryczałcie zdrowotna za styczeń liczy się jak za każdy miesiąc roku kalendarzowego: próg z przychodu stycznia, kwota z przeciętnego wynagrodzenia za IV kwartał poprzedniego roku.
+  - Podstawa: art. 81 ust. 2e-2g (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
 - **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Przypadki: G8, G9.
   - Reguła: Składka zdrowotna przy skali 9 %, przy liniowym 4,9 % dochodu z poprzedniego miesiąca (przychód minus koszty z KPiR minus składki społeczne zapłacone w tamtym miesiącu); za styczeń dochód z grudnia; nie mniej niż minimum roku składkowego (9 % płacy minimalnej).
   - Podstawa: art. 79 ust. 1, art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2c i 2d (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).

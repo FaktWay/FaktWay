@@ -52,7 +52,8 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const { brakujaceBezPodpisu } = await import('./helpers/bez-podpisu');
   return {
     ...prawdziwe,
-    // Podpis księgowej w atrapie: brak tylko dla sekcji z `bezPodpisu`.
+    // Podpis księgowej w atrapie: sekcje z `bezPodpisu` są w stanie sprzed podpisu, reszta ma podpis.
+    // Podpisy z pliku, bez atrapy: biuro-zdrowotna-z-podpisem.test.ts.
     brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) => brakujaceBezPodpisu(prawdziwe, rok, sekcje).filter((b) => m.bezPodpisu.has(b.sekcja)),
   };
 });
@@ -335,7 +336,7 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
   });
 });
 
-describe('Z-021: styczeń 2027, od danych do strony i telefonu', () => {
+describe('Z-021: styczeń 2027 w stanie sprzed podpisu zdrowotnej, od danych do strony i telefonu', () => {
   const STYCZEN = '2027-01';
   const ekrany = async () => [
     renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ month: '1', year: '2027' }) } as never)),

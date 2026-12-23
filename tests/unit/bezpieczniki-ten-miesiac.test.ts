@@ -513,7 +513,7 @@ describe('wpięcie: `czytajTenMiesiac` zwraca sprawdzone pozycje', () => {
     expect(tresc).not.toMatch(/\d{3,}/);
   });
 
-  it('bramka D7 (parametry bez podpisu): braki D7 bez zmian, VAT z groszami zatrzymany', async () => {
+  it('bramka D7 w stanie sprzed podpisu (parametry bez podpisu): braki D7 bez zmian, VAT z groszami zatrzymany', async () => {
     mocks.d7 = true;
     const dobre = await odczyt();
     expect(dobre.pozycje.map((p) => [p.rodzaj, p.ok])).toEqual([

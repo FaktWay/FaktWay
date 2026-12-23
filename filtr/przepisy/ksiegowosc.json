@@ -1728,10 +1728,16 @@
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "wysoka",
+      "pewnosc": "srednia",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza.",
+        "przypadki": [
+          "G5"
+        ]
+      },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
@@ -1739,7 +1745,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt: próg (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Program nie ma jeszcze dwóch rzeczy: wyłączeń z art. 81 ust. 2zd (m.in. sprzedaż środków trwałych i okres zawieszenia), więc taki przychód wchodzi do progu, oraz wyboru przychodu z poprzedniego roku (ust. 2h)."
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Potwierdzone: próg liczy się od przychodu pomniejszonego o zapłacone składki społeczne. Wyłączeń z art. 81 ust. 2zd program jeszcze nie ma, więc taki przychód wchodzi do progu."
     },
     {
       "id": "RP-ZDR-STYCZEN-01",
@@ -1758,7 +1764,8 @@
         "ksiegowosc.silniki"
       ],
       "kod": [
-        "lib/ksiegowosc/zdrowotna.ts#zdrowotnaRyczaltu"
+        "lib/ksiegowosc/zdrowotna.ts#zdrowotnaRyczaltu",
+        "lib/ksiegowosc/rok-zdrowotnej.ts#rokZdrowotnej"
       ],
       "testy": [
         "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026",
@@ -1766,10 +1773,16 @@
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "wysoka",
+      "pewnosc": "srednia",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": null,
+      "do_rozstrzygniecia": {
+        "kto": "księgowa",
+        "pytanie": "Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma.",
+        "przypadki": [
+          "G5"
+        ]
+      },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
@@ -1777,7 +1790,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna: styczeń przy kontynuacji ryczałtu (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1, R-0043-v1. Wyboru przychodu z poprzedniego roku (art. 81 ust. 2h) program nie ma."
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1, R-0043-v1. Potwierdzone: bez wyboru z art. 81 ust. 2h za styczeń liczy się przychód stycznia i rok kalendarzowy."
     },
     {
       "id": "RP-ZDR-DOCHOD-01",
@@ -1851,7 +1864,8 @@
       ],
       "kod": [
         "lib/ksiegowosc/parametry/index.ts#rokSkladkowyZdrowotnej",
-        "lib/ksiegowosc/parametry/index.ts#zdrowotnaNa"
+        "lib/ksiegowosc/parametry/index.ts#zdrowotnaNa",
+        "lib/ksiegowosc/rok-zdrowotnej.ts#rokZdrowotnej"
       ],
       "testy": [
         "tests/unit/ksiegowosc-parametry.test.ts > styczeń należy do roku poprzedniego",
