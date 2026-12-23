@@ -11,7 +11,7 @@
 
 // Next Imports
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 
 // React Imports
 import { useTransition } from 'react'
@@ -27,7 +27,9 @@ import {
   RiLogoutBoxLine,
   RiPieChartLine,
   RiSettings3Line,
-  RiUser3Fill
+  RiShieldKeyholeLine,
+  RiUser3Fill,
+  RiUserSettingsLine
 } from '@remixicon/react'
 import { toast } from 'sonner'
 
@@ -48,6 +50,9 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+
+// Lib Imports
+import { czyWPaneluBiura, type RamkaBiura } from '@/lib/biuro/nawigacja'
 
 // Type Imports
 import type { DashboardOrgMembershipPreview } from '@/lib/dashboard-shell-data'
@@ -153,6 +158,7 @@ export function ProfileMenu({
   memberships,
   clientsLink,
   biuroLink,
+  biuro = null,
   defaultOpen
 }: {
   email: string
@@ -164,9 +170,14 @@ export function ProfileMenu({
   clientsLink?: boolean
   /** „Panel biura” (Z-019): tylko dla pracownika biura przy włączonej fladze (`pokazPanelBiura`). */
   biuroLink?: boolean
+  /** W panelu biura menu ma nazwę biura i własne konto zamiast ustawień aktywnej, przypadkowej firmy. */
+  biuro?: RamkaBiura | null
   defaultOpen?: boolean
 }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const wPanelu = biuro !== null && czyWPaneluBiura(pathname)
+  const podpis = wPanelu ? (biuro.nazwa ?? 'Panel biura') : company
   const [isPending, startTransition] = useTransition()
 
   const handleSwitch = (organizationId: string, isActive: boolean) => {
@@ -214,9 +225,9 @@ export function ProfileMenu({
                   {email}
                 </span>
               ) : null}
-              {company ? (
-                <span className='text-muted-foreground w-full truncate text-sm' title={company}>
-                  {company}
+              {podpis ? (
+                <span className='text-muted-foreground w-full truncate text-sm' title={podpis}>
+                  {podpis}
                 </span>
               ) : null}
             </div>
@@ -229,15 +240,30 @@ export function ProfileMenu({
           {memberships.length > 0 ? (
             <CompaniesSubmenu memberships={memberships} isPending={isPending} onSwitch={handleSwitch} />
           ) : null}
-          <DropdownMenuItem render={<Link href='/settings' />}>
-            <RiSettings3Line aria-hidden />
-            <span>Ustawienia</span>
-          </DropdownMenuItem>
-          {/* Plan Finora §4: Analizy bez prefetchu (ciężkie agregaty), jak w `lib/dashboard-nav-config.ts`. */}
-          <DropdownMenuItem render={<Link href='/analizy/sprzedaz' prefetch={false} />}>
-            <RiPieChartLine aria-hidden />
-            <span>Analiza sprzedaży</span>
-          </DropdownMenuItem>
+          {wPanelu ? (
+            <>
+              <DropdownMenuItem render={<Link href='/settings/security' prefetch={false} />}>
+                <RiShieldKeyholeLine aria-hidden />
+                <span>Bezpieczeństwo</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href='/settings/account' prefetch={false} />}>
+                <RiUserSettingsLine aria-hidden />
+                <span>Konto i dane</span>
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <>
+              <DropdownMenuItem render={<Link href='/settings' />}>
+                <RiSettings3Line aria-hidden />
+                <span>Ustawienia</span>
+              </DropdownMenuItem>
+              {/* Plan Finora §4: Analizy bez prefetchu (ciężkie agregaty), jak w `lib/dashboard-nav-config.ts`. */}
+              <DropdownMenuItem render={<Link href='/analizy/sprzedaz' prefetch={false} />}>
+                <RiPieChartLine aria-hidden />
+                <span>Analiza sprzedaży</span>
+              </DropdownMenuItem>
+            </>
+          )}
           {/* D1: dopisane na końcu grupy tym samym komponentem; pozycje wyżej się nie przesuwają. */}
           {clientsLink ? (
             <DropdownMenuItem render={<Link href='/moi-klienci' />}>

@@ -1,5 +1,6 @@
 import { ProfileMenu } from '@/components/dashboard/profile-menu';
 import { pokazPanelBiura } from '@/lib/biuro/dostep';
+import type { RamkaBiura } from '@/lib/biuro/nawigacja';
 import { pokazMoichKlientow } from '@/lib/dashboard/moi-klienci';
 import { getDashboardOrgSwitcherProps } from '@/lib/dashboard-shell-data';
 
@@ -11,7 +12,15 @@ import { getDashboardOrgSwitcherProps } from '@/lib/dashboard-shell-data';
  * zapytania) liczy, czy pokazać „Moi klienci” (krok 6.2). „Panel biura”
  * (Z-019) pyta bazę o biura zalogowanego tylko przy włączonej fladze.
  */
-export default async function DashboardProfileMenu({ email, name }: { email: string; name?: string }) {
+export default async function DashboardProfileMenu({
+  email,
+  name,
+  biuro = null,
+}: {
+  email: string;
+  name?: string;
+  biuro?: RamkaBiura | null;
+}) {
   const [{ memberships, activeName }, biuroLink] = await Promise.all([getDashboardOrgSwitcherProps(), pokazPanelBiura()]);
   return (
     <ProfileMenu
@@ -21,6 +30,7 @@ export default async function DashboardProfileMenu({ email, name }: { email: str
       memberships={memberships}
       clientsLink={pokazMoichKlientow(memberships)}
       biuroLink={biuroLink}
+      biuro={biuro}
     />
   );
 }

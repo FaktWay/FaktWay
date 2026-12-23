@@ -40,6 +40,9 @@ import { PANEL_BIURA, czyWPaneluBiura, type RamkaBiura } from '@/lib/biuro/nawig
  * Telefon (poniżej `sm`, poprawka Bartosza 03.11.2026): niższy pasek, przy
  * menu logo zamiast lupy, lupa po prawej, bez zębatki (Ustawienia są w menu
  * profilu i w „Więcej”). Od `sm` w górę pasek jest taki jak był.
+ *
+ * W panelu biura nie ma dzwonka ani zębatki: oba należą do aktywnej firmy,
+ * a w panelu jest nią przypadkowy klient.
  */
 export function AppHeader({ profile, biuro = null }: { profile: ReactNode; biuro?: RamkaBiura | null }) {
   const router = useRouter()
@@ -65,24 +68,26 @@ export function AppHeader({ profile, biuro = null }: { profile: ReactNode; biuro
           >
             <FaktWayLogo className='h-[22px]' />
           </Link>
-          <CommandMenu biuro={biuro !== null} bezAkcji={wPanelu} />
+          <CommandMenu biuro={biuro !== null} wPanelu={wPanelu} />
         </div>
         <div className='flex items-center sm:gap-1.5'>
           <CommandMenuPhoneTrigger />
-          <NotificationDropdown />
+          {wPanelu ? null : <NotificationDropdown />}
           <ThemeToggle />
-          <Button
-            variant='ghost'
-            size='icon'
-            className='max-sm:hidden'
-            render={<Link href='/settings' prefetch={false} />}
-            nativeButton={false}
-            aria-label='Ustawienia'
-            onPointerEnter={prefetchSettings}
-            onFocus={prefetchSettings}
-          >
-            <RiSettings3Line aria-hidden />
-          </Button>
+          {wPanelu ? null : (
+            <Button
+              variant='ghost'
+              size='icon'
+              className='max-sm:hidden'
+              render={<Link href='/settings' prefetch={false} />}
+              nativeButton={false}
+              aria-label='Ustawienia'
+              onPointerEnter={prefetchSettings}
+              onFocus={prefetchSettings}
+            >
+              <RiSettings3Line aria-hidden />
+            </Button>
+          )}
           {profile}
         </div>
       </div>
