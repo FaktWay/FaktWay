@@ -7,6 +7,7 @@ Macu. Workflow, który to robi, i jego runbook (`docs/runbooks/android-apk.md`) 
 
 Dwa pliki APK z tego samego kodu: `faktway-telefon.apk` (dane przykładowe, ten idzie na
 telefon) i `faktway-emulator.apk` (lokalny Supabase i build strony na maszynie GitHuba).
+Ostatni przebieg: [51205815270](https://github.com/FaktWay/FaktWay/actions/runs/51205815270), 165 z 165 kroków.
 Plansze ze zrzutów: `docs/mobile/zrzuty/m12/m12b-*.jpg`, komplet w artefaktach przebiegu.
 
 ## Wynik listy 7a
