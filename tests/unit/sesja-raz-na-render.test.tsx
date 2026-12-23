@@ -123,7 +123,9 @@ vi.mock('next/server', async (original) => ({
 // Szkielet: komponenty klienckie bez związku z sesją. `AppHeader` renderuje
 // swój `profile`, bo w nim siedzi serwerowe menu profilu z listą firm.
 vi.mock('@/components/dashboard/app-header', () => ({
-  AppHeader: ({ profile }: { profile: ReactNode }) => <header>{profile}</header>,
+  AppHeader: ({ profile, biuro }: { profile: ReactNode; biuro: unknown }) => (
+    <header data-ramka={JSON.stringify(biuro)}>{profile}</header>
+  ),
 }));
 vi.mock('@/components/dashboard/profile-menu', () => ({
   ProfileMenu: ({ company }: { company: string | null }) => <span data-firma={company ?? ''} />,
@@ -137,7 +139,9 @@ vi.mock('@/components/dashboard/dashboard-route-flags', () => ({ DashboardRouteF
 vi.mock('@/components/dashboard/app-sidebar', () => ({
   AppSidebar: ({ biuro }: { biuro: unknown }) => <span data-ramka={JSON.stringify(biuro)} />,
 }));
-vi.mock('@/components/dashboard/bottom-nav', () => ({ BottomNav: () => null }));
+vi.mock('@/components/dashboard/bottom-nav', () => ({
+  BottomNav: ({ biuro }: { biuro: unknown }) => <span data-ramka={JSON.stringify(biuro)} />,
+}));
 vi.mock('@/components/dashboard/footer', () => ({ Footer: () => null }));
 vi.mock('@/components/dashboard/prefetch-dashboard-routes', () => ({ PrefetchDashboardRoutes: () => null }));
 vi.mock('@/components/dashboard/shell-scroll-memory', () => ({ ShellScrollMemory: () => null }));
@@ -499,8 +503,13 @@ describe('jedno sprawdzenie sesji i jedno zapytanie o członkostwo na render', (
 
 describe('ramka panelu biura w layoucie', () => {
   const wejdz = () => wyrenderuj(<DashboardLayout><p>treść</p></DashboardLayout>);
-  const ramka = (html: string) =>
-    JSON.parse(html.match(/data-ramka="([^"]*)"/u)![1]!.replaceAll('&quot;', '"')) as unknown;
+  /** Menu po lewej, pasek górny i dolny pasek dostają tę samą ramkę. */
+  const ramka = (html: string) => {
+    const ramki = [...html.matchAll(/data-ramka="([^"]*)"/gu)].map((m) => m[1]!);
+    expect(ramki).toHaveLength(3);
+    expect(new Set(ramki).size).toBe(1);
+    return JSON.parse(ramki[0]!.replaceAll('&quot;', '"')) as unknown;
+  };
   const doBazy = () => h.wywolania.map((w) => w.sciezka).filter((s) => s.startsWith('/rest/v1/'));
   const wlacz = () => { h.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }]; };
 
