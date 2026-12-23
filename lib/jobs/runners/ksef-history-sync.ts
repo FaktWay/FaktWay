@@ -559,9 +559,11 @@ async function runLeased(
       }
     }
   });
+  const dawneNumery: ClassifyContext['dawneNumery'] = {};
   const ctxFor = (stream: KsefHistorySyncRow): ClassifyContext => ({
     admin, tenantId, environment: env, direction: stream.direction, streamId: stream.id,
     allowForeignCurrency: czyWalutyWlaczone,
+    dawneNumery,
   });
   const applyItem = async (item: KsefHistoryItemRow, patch: KsefHistoryItemPatch): Promise<boolean> => {
     const ok = await updateItemCas(history, item, patch);

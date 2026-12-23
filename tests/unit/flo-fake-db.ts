@@ -237,9 +237,56 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
     return builder;
   }
 
+  /**
+   * `flo_close_proposal` (00247): karta i decyzja w JEDNYM kroku po oddaniu sterowania.
+   * Prawdziwą funkcję sprawdza `tests/rls-flo-zamkniecie-karty.test.ts`.
+   */
+  function closeProposal(args: Record<string, unknown>): boolean {
+    const card = tables.flo_proposals.find((r) =>
+      r.id === args.p_proposal_id && r.tenant_id === args.p_tenant_id && r.status === args.p_from_status);
+    if (!card) return false;
+    state.writes += 1;
+    const decision = args.p_decision;
+    const save = (kind: unknown, next: (old: Row) => Row) => {
+      const old = tables.flo_decisions.find((r) => r.tenant_id === args.p_tenant_id && r.kind === kind);
+      const base = old ?? { tenant_id: args.p_tenant_id, kind, accepted: 0, dismissed: 0, muted_until: null, last_at: args.p_now };
+      Object.assign(base, next(base));
+      if (!old) tables.flo_decisions.push(base);
+    };
+    if (decision === 'accepted') {
+      Object.assign(card, { status: 'done', executed_at: args.p_now });
+      if (args.p_payload) card.payload = { ...(card.payload as Row), ...(args.p_payload as Row) };
+      for (const kind of [card.kind, card.topic_key]) {
+        save(kind, (d) => ({ accepted: Number(d.accepted) + 1, dismissed: 0, muted_until: null, last_at: args.p_now }));
+      }
+      return true;
+    }
+    Object.assign(card, {
+      status: 'dismissed', dismissed_reason: decision, dismissed_by: args.p_user_id, dismissed_at: args.p_now,
+    });
+    const muteAfter = Number(args.p_mute_after);
+    if (decision === 'not_now') {
+      save(card.topic_key, (d) => {
+        const dismissed = Number(d.dismissed) + 1;
+        return { dismissed, muted_until: dismissed >= muteAfter ? args.p_mute_until : d.muted_until, last_at: args.p_now };
+      });
+    } else if (decision === 'silence_subject') {
+      save(card.topic_key, () => ({ muted_until: args.p_mute_until }));
+    } else {
+      save(decision === 'never' ? card.kind : card.topic_key, (d) => ({
+        dismissed: Math.max(Number(d.dismissed), muteAfter), muted_until: args.p_mute_until, last_at: args.p_now,
+      }));
+    }
+    return true;
+  }
+
   const client = {
     /** `flo_record_usage` (00105): dodawanie w JEDNYM kroku po oddaniu sterowania — jak w bazie. */
     async rpc(fn: string, args: Record<string, unknown>) {
+      if (fn === 'flo_close_proposal') {
+        await yieldToOthers();
+        return { data: closeProposal(args), error: null };
+      }
       if (fn !== 'flo_record_usage') throw new Error('Nieobsługiwane RPC w atrapie: ' + fn);
       await yieldToOthers();
       state.writes += 1;
