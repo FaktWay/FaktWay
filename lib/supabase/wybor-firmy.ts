@@ -11,8 +11,11 @@ import { ACTIVE_ORG_COOKIE, isUuid } from './active-org';
 type Klient = Pick<SupabaseClient, 'from'>;
 type WyborFirmy = { status: 'wybrana'; firma: string } | { status: 'brak-firm' } | { status: 'blad'; kod: string | null };
 
-/** Ostatnio używana firma, a bez niej ta, do której ktoś dołączył najpóźniej. */
-export async function wybierzFirme(klient: Klient, userId: string): Promise<WyborFirmy> {
+/**
+ * Ostatnio używana firma, a bez niej ta, do której ktoś dołączył najpóźniej.
+ * `obecna` (firma z ciasteczka) zostaje, gdy dalej jest na liście.
+ */
+export async function wybierzFirme(klient: Klient, userId: string, obecna?: string): Promise<WyborFirmy> {
   const { data, error } = await klient
     .from('memberships')
     .select('organization_id, joined_at')
@@ -23,6 +26,7 @@ export async function wybierzFirme(klient: Klient, userId: string): Promise<Wybo
   if (error) return { status: 'blad', kod: error.code ?? null };
   const firmy = (data ?? []).map((wiersz) => wiersz.organization_id as string);
   if (firmy.length === 0) return { status: 'brak-firm' };
+  if (obecna !== undefined && firmy.includes(obecna)) return { status: 'wybrana', firma: obecna };
 
   const profil = await klient.from('users').select('last_active_tenant_id').eq('id', userId).maybeSingle();
   // Bez profilu wybór i tak się udaje, tylko może to być inna firma niż ostatnio.
