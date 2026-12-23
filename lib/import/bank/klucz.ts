@@ -16,16 +16,26 @@ import type { BankOperation } from './typy';
  * tę samą kwotę od tego samego nabywcy); ten sam plik wgrany jeszcze raz daje
  * te same numery. Klucz zostaje po zamaskowaniu danych operacji (RODO), więc
  * pominięta operacja też nie wraca.
+ *
+ * Rachunek nadawcy zapisany w CAMT.053 odwołaniem do znaku (`PL27…&#13;`) był do Z-064 nieczytelny i wpływ
+ * wchodził z kluczem bez rachunku. Klucz wpływu zostaje taki na stałe (`dawnyRachunekKontrahenta`), inaczej
+ * wyciąg wgrany przed zmianą i drugi raz po niej dałby drugą wpłatę.
+ *
+ * Wypływ ma klucz z rachunkiem rozkodowanym. Dawnego klucza w bazie nie ma: przelew do ZUS i urzędu rozpoznaje
+ * `rodzajPrzelewu`, a zapłatę kosztu `dopasujKoszty`, oba tylko po rachunku odbiorcy (to samo sprawdza baza,
+ * 00189 i 00196). Dawny klucz byłby tu groźny: przelewy podatkowe i koszty numeruje się osobno, więc dwa bez
+ * rachunku na tę samą kwotę jednego dnia dostałyby ten sam klucz i jeden by zginął.
  */
-export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount'>>): string[] {
+export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount' | 'dawnyRachunekKontrahenta'>>): string[] {
   const seen = new Map<string, number>();
   return operations.map((op) => {
+    const kontrahent = op.amountGrosze > 0 && op.dawnyRachunekKontrahenta !== undefined ? op.dawnyRachunekKontrahenta : op.counterpartyAccount;
     const base = [
       'v1',
       rachunekZnormalizowany(op.account) ?? op.account,
       op.bookingDate,
       String(op.amountGrosze),
-      rachunekZnormalizowany(op.counterpartyAccount) ?? '',
+      rachunekZnormalizowany(kontrahent) ?? '',
     ].join('|');
     const occurrence = seen.get(base) ?? 0;
     seen.set(base, occurrence + 1);

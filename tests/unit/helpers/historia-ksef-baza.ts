@@ -5,7 +5,7 @@
  * Obsługuje to, czego używają `lib/ksef/history-sync/*` i runner:
  * select (kolumny z aliasami JSON `alias:kol->a->>b`, count/head), insert,
  * upsert (onConflict + ignoreDuplicates), update (zwraca zmienione wiersze),
- * eq/neq/in/is/not/lt/lte/gt/gte/ilike, `or('a.op.v,b.op.v')`, order, limit,
+ * eq/neq/in/is/not/lt/lte/gt/gte/like/ilike, `or('a.op.v,b.op.v')`, order, limit,
  * single/maybeSingle i `rpc` z podmienialną obsługą. `updated_at` rośnie przy
  * każdym UPDATE (jak wyzwalacz `set_updated_at`, 00155) — CAS na nim działa.
  *
@@ -111,6 +111,12 @@ function matches(row: Row, column: string, op: string, value: unknown): boolean 
     case 'lte': return actual != null && compare(actual, value) <= 0;
     case 'gt': return actual != null && compare(actual, value) > 0;
     case 'gte': return actual != null && compare(actual, value) >= 0;
+    // Tylko wzorzec „zawiera” (`%tekst%`), innego kod nie używa.
+    case 'like': {
+      const inner = /^%([^%_]+)%$/.exec(String(value))?.[1];
+      if (!inner) throw new Error(`Atrapa: nieobsługiwany wzorzec like ${String(value)}`);
+      return actual != null && String(actual).includes(inner);
+    }
     case 'ilike': return actual != null && String(actual).toLowerCase() === String(value).replace(/%/g, '').toLowerCase();
     default: throw new Error(`Atrapa: nieznany operator ${op}`);
   }
@@ -279,6 +285,7 @@ export function historyClient(db: HistoryDb) {
         lte: (c: string, v: unknown) => add(`${c}=lte.${String(v)}`, (r) => matches(r, c, 'lte', v)),
         gt: (c: string, v: unknown) => add(`${c}=gt.${String(v)}`, (r) => matches(r, c, 'gt', v)),
         gte: (c: string, v: unknown) => add(`${c}=gte.${String(v)}`, (r) => matches(r, c, 'gte', v)),
+        like: (c: string, v: unknown) => add(`${c}=like.${String(v)}`, (r) => matches(r, c, 'like', v)),
         ilike: (c: string, v: unknown) => add(`${c}=ilike.${String(v)}`, (r) => matches(r, c, 'ilike', v)),
         or: (expr: string) => {
           const terms = parseOr(expr);

@@ -129,7 +129,7 @@ Klient tych kolumn nie czyta (GRANT kolumnowy).
 | `imported` / — , `jpk_note` | pobrana (notatka JPK w szczegółach) | — |
 | `imported` / `repaired` | nie liczy się do pobranych | — |
 | `skipped` / `own_invoice` | — | faktura wysłana z FaktWay |
-| `skipped` / `already_present` | — | jest już w FaktWay **i w księgach**: wiersz przyjęty (`accepted`) w tym środowisku — dawny import, plik albo OCR przyjęty; wiersza nie ruszamy. Wyjątek: dawny import KSeF bez środowiska (`stan`, pkt 6). Szkic z importu pliku to `number_conflict`, nie pominięcie (ZAP-01, §4a). Stan końcowy — cron go nie sprawdza ponownie |
+| `skipped` / `already_present` | — | jest już w FaktWay **i w księgach**: wiersz przyjęty (`accepted`) w tym środowisku — dawny import, plik albo OCR przyjęty; wiersza nie ruszamy. Wyjątek: dawny import KSeF bez środowiska (`stan`, pkt 6). Szkic z importu pliku to `number_conflict`, nie pominięcie (ZAP-01, §4a). Numer z importu zapisany dawniej z odwołaniem do znaku (`FV&#47;1`) liczy się jak `FV/1` (Z-064), numer wpisany ręcznie nie. Stan końcowy — cron go nie sprawdza ponownie |
 | `skipped` / `retired_draft` | „N faktur ma numer zajęty przez dokument wycofany przy duplikacie — nie przenosimy ich” | numer przenosi wyłącznie PR C (00149); sprawdzane raz na dobę; `odblokuj … retired_draft --tak` tylko po decyzji Bartosza |
 | `deferred` / `duplicate_decision` | „czeka na Twoją decyzję przy duplikacie” + link do dokumentu | ścieżka klienta 440 (e-mail, I5D); bez limitu czasu |
 | `deferred` / `own_send_pending` | „prawdopodobnie faktura wysłana właśnie z FaktWay — sprawdzimy za godzinę” | po 48 h → `own_send_unresolved`. Także szkic z importu pliku, który klient wysyła z FaktWay (w kolejce, w wysyłce albo `failed`/`rejected` z próbą — ZAP-01) |
