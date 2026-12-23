@@ -17,6 +17,8 @@ import {
 } from '@/lib/ksiegowosc/parametry';
 import { TERMINY } from '@/lib/ksiegowosc/parametry/terminy';
 
+import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
 /**
  * Parametry modułu księgowości (plan księgowości JDG, krok K1, D7):
  * każda liczba ma źródło i datę odczytu, brak roku i niesprawdzona sekcja
@@ -106,7 +108,8 @@ describe('fail-closed', () => {
       expect.arrayContaining(['przecietneWynagrodzenieIvKw', 'ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys']),
     );
     const zus = brakujace(2027, ['zus']).find((b) => b.powod === 'brak_liczby');
-    expect(zus?.liczby).toEqual(['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia']);
+    // Stopa Funduszu Pracy nie ma zatwierdzonej reguły i może być pusta (Z-023); pozostałe braki są dokładnie te.
+    expect(zus?.liczby?.filter((k) => k !== 'stopaFunduszPracy')).toEqual(['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia']);
   });
 
   it('komunikaty dla klienta bez trybu rozkazującego i długich myślników (D8)', () => {
@@ -156,7 +159,7 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     const rentowe = skladka(podstawa, wartosc(p, 'zus', 'stopaRentowa'));
     const wypadkowa = skladka(podstawa, wartosc(p, 'zus', 'stopaWypadkowaOdKwietnia'));
     const chorobowa = skladka(podstawa, wartosc(p, 'zus', 'stopaChorobowa'));
-    const fp = skladka(podstawa, wartosc(p, 'zus', 'stopaFunduszPracy'));
+    const fp = skladka(podstawa, wartosc(zeStopaFunduszuPracy(p), 'zus', 'stopaFunduszPracy'));
     expect([emerytalna, rentowe, wypadkowa, chorobowa, fp]).toEqual([110_327, 45_216, 9_439, 13_847, 13_847]);
     expect(emerytalna + rentowe + wypadkowa + chorobowa + fp).toBe(192_676);
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
