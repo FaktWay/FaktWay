@@ -17,7 +17,7 @@ import {
 } from '@/lib/ksiegowosc/parametry';
 import { TERMINY } from '@/lib/ksiegowosc/parametry/terminy';
 
-import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
 /**
  * Parametry modułu księgowości (plan księgowości JDG, krok K1, D7):
@@ -166,6 +166,12 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     expect([emerytalna, rentowe, wypadkowa, chorobowa, fp]).toEqual([110_327, 45_216, 9_439, 13_847, 13_847]);
     expect(emerytalna + rentowe + wypadkowa + chorobowa + fp).toBe(192_676);
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
+  });
+
+  it('stopa Funduszu Pracy na 2026 r. to 2,45 % albo brak, nigdy inna liczba (Z-023)', () => {
+    // Pozostałe testy biorą stopę z `helpers/fundusz-pracy`, więc wartości z pliku pilnuje tylko ten.
+    expect([STOPA_FUNDUSZU_PRACY_PB, null]).toContain(p.zus.liczby.stopaFunduszPracy.wartosc);
+    expect(STOPA_FUNDUSZU_PRACY_PB).toBe(245);
   });
 
   it('preferencyjny ZUS: 456,18 zł, bez chorobowego 420,86 zł (bez Funduszu Pracy)', () => {
