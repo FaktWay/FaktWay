@@ -82,7 +82,9 @@ async function sesjaKonta(firma?: string): Promise<SupabaseClient> {
 }
 
 async function stanMiesiaca(miesiac: string): Promise<BiuroStanMiesiacaRow[]> {
-  const { data, error } = await (await sesjaKonta()).rpc('biuro_stan_miesiaca', { p_miesiac: `${miesiac}-01` });
+  const { data, error } = await (await sesjaKonta()).rpc('biuro_stan_miesiaca', {
+    p_miesiac: `${miesiac}-01`, p_ksef_environment: process.env.KSEF_ENV,
+  });
   if (error) throw error;
   return data as BiuroStanMiesiacaRow[];
 }
