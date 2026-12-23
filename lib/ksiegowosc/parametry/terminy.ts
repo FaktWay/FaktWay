@@ -25,6 +25,6 @@ export const TERMINY: readonly Terminy[] = [
         odczyt: '2026-11-04',
       }),
     },
-    sprawdzila: null,
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0007-v3 i R-0020-v3', data: '2026-12-22' },
   },
 ];

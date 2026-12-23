@@ -1,0 +1,13 @@
+{
+  "wersja": 1,
+  "pliki": {
+    "lib/ksiegowosc/parametry/terminy.ts": [
+      { "regula": "R-0007", "wersja": 3, "commit": "2ba226036c66e2b4629472a1178fcc2ad23a7281", "sha256": "f010486f4bd3757d35817d1749c90cfcab22fe4290ed00de164d341ee5a440aa" },
+      { "regula": "R-0020", "wersja": 3, "commit": "2ba226036c66e2b4629472a1178fcc2ad23a7281", "sha256": "d99361fde52cc7cff6f0927e15854cc3f6a754845d6e621a162f09deb2c39d5f" }
+    ],
+    "tests/fixtures/ksiegowosc/zlote/G14.json": [
+      { "regula": "R-0007", "wersja": 3, "commit": "2ba226036c66e2b4629472a1178fcc2ad23a7281", "sha256": "f010486f4bd3757d35817d1749c90cfcab22fe4290ed00de164d341ee5a440aa" },
+      { "regula": "R-0020", "wersja": 3, "commit": "2ba226036c66e2b4629472a1178fcc2ad23a7281", "sha256": "d99361fde52cc7cff6f0927e15854cc3f6a754845d6e621a162f09deb2c39d5f" }
+    ]
+  }
+}
