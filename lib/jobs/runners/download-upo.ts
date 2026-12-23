@@ -6,7 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
-import { failedUpoAttempt } from '@/lib/ksef/upo-limits';
+import { countUpoAttempt, failedUpoAttempt } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -161,6 +161,20 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     if (downloadResult.retryable) throw new Error(downloadResult.error);
     throw new NonRetriableError(downloadResult.error);
   }
+
+  // Z-010: KSeF oddał UPO, więc próba liczy się już teraz. Bez tego wpis, któremu
+  // za każdym razem pada zapis pliku albo PDF, zostawałby na początku kolejki crona.
+  await step.run('count-attempt', async () => {
+    const { receipt } = await requireUpoBoundary(identity, upoRecord.id);
+    const attempts = countUpoAttempt({ current: receipt.download_attempts, attemptsBefore: data.attemptsBefore });
+    if (attempts === receipt.download_attempts) return;
+    const { error } = await createAdminClient().from('upo_receipts')
+      .update({ download_attempts: attempts })
+      .eq('id', upoRecord.id).eq('tenant_id', tenantId)
+      .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
+      .in('status', ['pending', 'failed']);
+    if (error) throw new Error('Nie można zapisać próby pobrania UPO');
+  });
 
   const xmlPath = await step.run('upload-xml-to-r2', async () => {
     await requireUpoBoundary(identity, upoRecord.id);

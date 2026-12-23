@@ -784,6 +784,16 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
   });
 
+  it('KSeF oddaje UPO, ale PDF pada za każdym razem: jedna próba na zlecenie, więc wpis schodzi na koniec kolejki', async () => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    mocks.render.mockRejectedValue(new Error('test-pdf'));
+    const [data] = await cronRun();
+    expect(await runJob(data)).toBe(6);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', download_attempts: 1 });
+    expect(await cronRun()).toEqual([{ ...event, attemptsBefore: 1 }]);
+  });
+
   it('zdarzenie po wysyłce (bez licznika) i dwa zlecenia z tym samym licznikiem to po jednej próbie', async () => {
     tables.invoices = [oldInvoice()];
     mocks.download.mockResolvedValue(failure('HTTP_503', true));

@@ -41,20 +41,27 @@ export function isPermanentUpoError(errorCode: string | undefined): boolean {
   return errorCode !== undefined && UPO_PERMANENT_ERROR_CODES.includes(errorCode);
 }
 
-/**
- * Stan wpisu po nieudanym pobraniu. `attemptsBefore` to licznik z chwili
- * zlecenia, ten sam we wszystkich ponowieniach, więc wynik nie zależy od tego,
- * ile razy zadanie wykonało się od zera.
- */
-export function failedUpoAttempt(input: {
+interface UpoAttemptCount {
   /** `download_attempts` odczytane tuż przed zapisem. */
   current: number;
   /** `download_attempts` z chwili zlecenia; brak (zdarzenie po wysyłce) = 0. */
   attemptsBefore: number | undefined;
+}
+
+/**
+ * Licznik po próbie z tego zlecenia. `attemptsBefore` jest to samo we wszystkich
+ * ponowieniach, więc wynik nie zależy od tego, ile razy zadanie wykonało się od zera.
+ */
+export function countUpoAttempt({ current, attemptsBefore }: UpoAttemptCount): number {
+  return Math.max(current, (attemptsBefore ?? 0) + 1);
+}
+
+/** Stan wpisu po nieudanym pobraniu. */
+export function failedUpoAttempt(input: UpoAttemptCount & {
   error: string;
   errorCode: string | undefined;
 }): { download_attempts: number; last_error: string } {
-  const counted = Math.max(input.current, (input.attemptsBefore ?? 0) + 1);
+  const counted = countUpoAttempt(input);
   if (isPermanentUpoError(input.errorCode)) {
     return {
       download_attempts: Math.max(counted, UPO_MAX_DOWNLOAD_ATTEMPTS),
