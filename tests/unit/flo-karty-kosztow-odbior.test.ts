@@ -33,17 +33,13 @@ import { approveProposal, cancelScheduled, dismissProposal, listProposals } from
 import { offersApproval } from '@/lib/flo/approve-proposal';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloDbClient } from '@/lib/flo/db-types';
-import { factsFromPayload, fingerprintOf } from '@/lib/flo/fingerprint';
-import {
-  produceMissingDocs,
-  type ExpenseMissingSources,
-} from '@/lib/flo/functions/expense-missing-producer';
+import { factsFromPayload, fingerprintOf, readState } from '@/lib/flo/fingerprint';
+import { produceMissingDocs, type ExpenseMissingSources } from '@/lib/flo/functions/expense-missing-producer';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
 import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
 import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
 import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
-import { readState } from '@/lib/flo/fingerprint';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloProposalKind } from '@/types/flo';
@@ -58,19 +54,8 @@ type CostKind = (typeof KINDS)[number];
 let db: ReturnType<typeof createFakeDb>;
 
 const koszt = (id: string, pola: Record<string, unknown> = {}) => ({
-  id,
-  tenant_id: TENANT,
-  source: 'ocr_photo',
-  ksef_invoice_id: null,
-  seller_name: 'Sklep Biurowy',
-  seller_nip: null,
-  gross_amount: 100,
-  issue_date: '2026-11-10',
-  kpir_column: 'col_13',
-  category_label: 'biurowe',
-  is_reviewed: false,
-  is_deductible: true,
-  ...pola,
+  id, tenant_id: TENANT, source: 'ocr_photo', ksef_invoice_id: null, seller_name: 'Sklep Biurowy', seller_nip: null, gross_amount: 100,
+  issue_date: '2026-11-10', kpir_column: 'col_13', category_label: 'biurowe', is_reviewed: false, is_deductible: true, ...pola,
 });
 
 /** Trzy miesiące tego samego abonamentu, w listopadzie dokumentu nie ma. */
@@ -121,7 +106,37 @@ async function otwartaKarta(kind: FloProposalKind) {
   return karty[0]!;
 }
 
+const regula = (pola: Record<string, unknown> = {}) => ({
+  id: 'regula-1', tenant_id: TENANT, match_type: 'name_exact', match_value: 'Sklep Biurowy',
+  kpir_column: 'col_13', category_label: 'biurowe', min_amount: 40, max_amount: 250, ...pola,
+});
+
+const kartaReguly = (kwota: number, sellerNip: string | null) =>
+  buildRuleProposal({
+    tenantId: TENANT, sellerName: 'Sklep', sellerNip, categoryLabel: 'biurowe', kpirColumn: 'col_13',
+    amounts: [kwota, kwota], now: NOW,
+  })!;
+
+/** Baza, w której zapytania do jednej tabeli idą przez `podmiana`. */
+function podstaw(tabela: string, podmiana: (prawdziwa: object) => object) {
+  const zdrowa = db.client;
+  m.client = {
+    ...(zdrowa as object),
+    from: (table: string) => {
+      const prawdziwa = zdrowa.from(table as 'flo_decisions');
+      return table === tabela ? podmiana(prawdziwa) : prawdziwa;
+    },
+  };
+}
+
+async function nowaKarta(kind: CostKind) {
+  await utworz[kind]();
+  return otwartaKarta(kind);
+}
+
+const zgoda = (karta: { id: string; approvalVersion?: string }) => approveProposal(karta.id, karta.approvalVersion!);
 const wiersz = (id: string) => db.tables.flo_proposals.find((row) => row.id === id)!;
+const reguly = () => db.tables.categorization_rules;
 const decyzja = (klucz: string) => db.tables.flo_decisions.find((row) => row.kind === klucz);
 
 beforeEach(() => {
@@ -145,7 +160,7 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     const karta = await otwartaKarta('expense.review');
     expect(karta.primary).toMatchObject({ intent: 'approve' });
 
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(karta)).toEqual({ ok: true });
 
     expect(db.tables.expenses[0]).toMatchObject({ id: 'exp-1', is_reviewed: true });
     expect(wiersz(karta.id).status).toBe('done');
@@ -165,9 +180,9 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     const karta = await otwartaKarta('expense.rule');
     expect(karta.primary).toMatchObject({ label: 'Tak, zawsze tak księguj', intent: 'approve' });
 
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
-    expect(db.tables.categorization_rules).toHaveLength(1);
-    expect(db.tables.categorization_rules[0]).toMatchObject({
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(1);
+    expect(reguly()[0]).toMatchObject({
       tenant_id: TENANT,
       match_type: 'name_exact',
       match_value: 'Sklep Biurowy',
@@ -179,8 +194,8 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     expect(await listProposals()).toEqual([]);
 
     // Ta sama odpowiedź drugi raz: „zrobione”, ale bez drugiej reguły i drugiej decyzji.
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
-    expect(db.tables.categorization_rules).toHaveLength(1);
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(1);
     expect(decyzja('expense.rule')).toMatchObject({ accepted: 1 });
 
     // Inna odpowiedź na zamkniętą kartę: odrzucona.
@@ -209,27 +224,24 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
   });
 
   it.each(['expense.review', 'expense.rule'] as const)('%s: zgoda po odrzuceniu nie wykonuje niczego', async (kind) => {
-    await utworz[kind]();
-    const karta = await otwartaKarta(kind);
+    const karta = await nowaKarta(kind);
     await dismissProposal(karta.id, 'not_now');
 
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'expired' });
     expect(wiersz(karta.id).status).toBe('dismissed');
     expect(db.tables.expenses[0]!.is_reviewed).toBe(false);
-    expect(db.tables.categorization_rules).toHaveLength(0);
+    expect(reguly()).toHaveLength(0);
     expect(decyzja(kind)).toBeUndefined();
   });
 
   it('dwa równoległe odrzucenia tej samej karty zapisują jedną decyzję', async () => {
-    await utworz['expense.missing']();
-    const karta = await otwartaKarta('expense.missing');
+    const karta = await nowaKarta('expense.missing');
     await Promise.all([dismissProposal(karta.id, 'not_now'), dismissProposal(karta.id, 'not_now')]);
     expect(decyzja('expense.missing:2026-11')).toMatchObject({ dismissed: 1, muted_until: null });
   });
 
   it('karty w trakcie wykonania nie da się odrzucić', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
+    const karta = await nowaKarta('expense.review');
     wiersz(karta.id).status = 'executing';
     await dismissProposal(karta.id, 'not_now');
     expect(wiersz(karta.id).status).toBe('executing');
@@ -237,22 +249,12 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
   });
 
   it('nieudany zapis decyzji oddaje kartę, więc odpowiedź można powtórzyć', async () => {
-    await utworz['expense.missing']();
-    const karta = await otwartaKarta('expense.missing');
-    const zdrowa = db.client;
-    m.client = {
-      ...(zdrowa as object),
-      from: (table: string) => {
-        const tabela = zdrowa.from(table as 'flo_decisions');
-        return table === 'flo_decisions'
-          ? { ...tabela, upsert: async () => ({ error: { message: 'baza niedostępna' } }) }
-          : tabela;
-      },
-    };
+    const karta = await nowaKarta('expense.missing');
+    podstaw('flo_decisions', (t) => ({ ...t, upsert: async () => ({ error: { message: 'baza niedostępna' } }) }));
     await expect(dismissProposal(karta.id, 'never')).rejects.toThrow('baza niedostępna');
     expect(wiersz(karta.id)).toMatchObject({ status: 'open', dismissed_reason: null });
 
-    m.client = zdrowa;
+    m.client = db.client;
     await dismissProposal(karta.id, 'never');
     expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'never' });
     expect(decyzja('expense.missing')?.muted_until).toEqual(expect.any(String));
@@ -266,7 +268,7 @@ describe('karta bez przycisku zgody nie przyjmuje zgody', () => {
     const karta = await otwartaKarta('expense.review');
     expect(karta.primary).toMatchObject({ intent: 'open', label: 'Uzupełnij kwotę w złotych' });
 
-    const wynik = await approveProposal(karta.id, karta.approvalVersion!);
+    const wynik = await zgoda(karta);
     expect(wynik).toMatchObject({ ok: false, reason: 'blocked' });
     expect(db.tables.expenses[0]!.is_reviewed).toBe(false);
     expect(wiersz(karta.id).status).toBe('open');
@@ -318,27 +320,20 @@ describe('serwer ocenia zgodę po tym samym widoku co ekran', () => {
 });
 
 describe('zapis reguły jest odporny na ponowienie', () => {
-  const regula = (pola: Record<string, unknown> = {}) => ({
-    id: 'regula-1', tenant_id: TENANT, match_type: 'name_exact', match_value: 'Sklep Biurowy',
-    kpir_column: 'col_13', category_label: 'biurowe', min_amount: 40, max_amount: 250, ...pola,
-  });
-
   it('wykonanie przerwane po zapisie reguły: ponowna zgoda kończy kartę, reguła jest jedna', async () => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
     // Proces padł przed zamknięciem karty, puls podniósł ją do „zatwierdzona”.
     wiersz(karta.id).status = 'approved';
 
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(karta)).toEqual({ ok: true });
     expect(wiersz(karta.id).status).toBe('done');
-    expect(db.tables.categorization_rules).toHaveLength(1);
+    expect(reguly()).toHaveLength(1);
   });
 
   it('karta zatwierdzona z zapisaną regułą: „Nie teraz” i „Nigdy” niczego nie zmieniają', async () => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
     wiersz(karta.id).status = 'approved';
     const decyzje = structuredClone(db.tables.flo_decisions);
 
@@ -354,20 +349,16 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     [0.01, 0, 0.03],
     [1234.57, 493.83, 3086.43],
   ])('widełki z kwoty %s są w pełnych groszach: treść karty i ładunek mówią to samo', (kwota, min, max) => {
-    const karta = buildRuleProposal({
-      tenantId: TENANT, sellerName: 'Sklep', sellerNip: null, categoryLabel: 'biurowe', kpirColumn: 'col_13',
-      amounts: [kwota, kwota], now: NOW,
-    })!;
+    const karta = kartaReguly(kwota, null);
     expect(karta.payload).toMatchObject({ minAmount: min, maxAmount: max });
     expect(karta.body).toContain(`od ${formatPlnPlain(min)} do ${formatPlnPlain(max)}`);
   });
 
   it('taka sama reguła dodana przed zgodą: sukces bez drugiego wiersza', async () => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    db.tables.categorization_rules.push(regula());
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
-    expect(db.tables.categorization_rules).toEqual([regula()]);
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula());
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toEqual([regula()]);
   });
 
   it.each([
@@ -377,105 +368,92 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     ['reguła różna o grosz', { min_amount: 40.01 }],
     ['reguła bez widełek', { min_amount: null, max_amount: null }],
   ])('%s dodana przed zgodą: karta nieaktualna ze zdaniem, reguła bez zmian', async (_nazwa, pola) => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    db.tables.categorization_rules.push(regula(pola));
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula(pola));
+    expect(await zgoda(karta)).toEqual({
       ok: false, reason: 'stale', message: 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.',
     });
     expect(wiersz(karta.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
-    expect(db.tables.categorization_rules).toEqual([regula(pola)]);
+    expect(reguly()).toEqual([regula(pola)]);
   });
 
   it.each([
     ['inna kolumna', { kpir_column: 'col_10' }],
     ['reguła bez widełek', { min_amount: null, max_amount: null }],
   ])('wykonawca sam nie nadpisuje innej reguły, gdy wyścig ominął sprawdzenie: %s', async (_nazwa, pola) => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    db.tables.categorization_rules.push(regula(pola));
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula(pola));
     const proposal = wiersz(karta.id) as never;
     await expect(
       getFloHandler('expense.rule')!({ proposal, userId: 'user-1', approvalId: 'a', snapshot: {} }),
     ).rejects.toThrow('inną regułę');
-    expect(db.tables.categorization_rules).toHaveLength(1);
+    expect(reguly()).toHaveLength(1);
   });
 });
 
 describe('wyścigi i przerwane wykonanie', () => {
   /** Uruchamia `zdarzenie` przy pierwszym odczycie tabeli, czyli w środku trwającej zgody. */
   function wtracie(tabelaZdarzenia: string, zdarzenie: () => void) {
-    const zdrowa = db.client;
     let bylo = false;
-    m.client = {
-      ...(zdrowa as object),
-      from: (table: string) => {
-        if (table === tabelaZdarzenia && !bylo) {
-          bylo = true;
-          zdarzenie();
-        }
-        return zdrowa.from(table as 'flo_decisions');
-      },
-    };
+    podstaw(tabelaZdarzenia, (t) => {
+      if (!bylo) zdarzenie();
+      bylo = true;
+      return t;
+    });
   }
 
   it('druga zgoda, która zaczęła się przed końcem pierwszej, nie przestawia wykonanej karty na wygasłą', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
+    const karta = await nowaKarta('expense.review');
     wtracie('flo_kind_flags', () => {
-      Object.assign(db.tables.expenses.find((e) => e.id === 'exp-1')!, { is_reviewed: true });
+      Object.assign(db.tables.expenses[0]!, { is_reviewed: true });
       wiersz(karta.id).status = 'done';
     });
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(karta)).toEqual({ ok: true });
     expect(wiersz(karta.id)).toMatchObject({ status: 'done' });
     expect(wiersz(karta.id).dismissed_reason ?? null).toBeNull();
   });
 
   it('karta odrzucona w trakcie zgody zostaje odrzucona, a zgoda dostaje odmowę', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
+    const karta = await nowaKarta('expense.review');
     wtracie('flo_kind_flags', () => {
-      Object.assign(db.tables.expenses.find((e) => e.id === 'exp-1')!, { gross_amount: 999 });
+      Object.assign(db.tables.expenses[0]!, { gross_amount: 999 });
       Object.assign(wiersz(karta.id), { status: 'dismissed', dismissed_reason: 'not_now' });
     });
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'blocked' });
     expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'not_now' });
   });
 
   it('przegląd przerwany po zapisie kosztu: ponowna zgoda kończy kartę i zapisuje decyzję', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
-    db.tables.expenses.find((e) => e.id === 'exp-1')!.is_reviewed = true;
+    const karta = await nowaKarta('expense.review');
+    db.tables.expenses[0]!.is_reviewed = true;
     wiersz(karta.id).status = 'approved';
 
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(karta)).toEqual({ ok: true });
     expect(wiersz(karta.id).status).toBe('done');
     expect(decyzja('expense.review')).toMatchObject({ accepted: 1 });
   });
 
   it('otwarta karta kosztu przejrzanego ręcznie dalej jest nieaktualna, a zatwierdzona po zmianie kwoty też', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
-    const koszt = db.tables.expenses.find((e) => e.id === 'exp-1')!;
+    const karta = await nowaKarta('expense.review');
+    const koszt = db.tables.expenses[0]!;
     Object.assign(koszt, { is_reviewed: true, gross_amount: 999 });
     wiersz(karta.id).status = 'approved';
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
 
     Object.assign(koszt, { gross_amount: 100 });
     wiersz(karta.id).status = 'open';
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
   });
 
   it.each(['expense.review', 'expense.rule'] as const)(
     '%s: „Wstrzymaj” nie otwiera karty, której skutek jest w bazie, a bez skutku otwiera',
     async (kind) => {
-      await utworz[kind]();
-      const karta = await otwartaKarta(kind);
+      const karta = await nowaKarta(kind);
       wiersz(karta.id).status = 'approved';
       await cancelScheduled(karta.id);
       expect(wiersz(karta.id).status).toBe('open');
 
-      expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+      expect(await zgoda(karta)).toEqual({ ok: true });
       wiersz(karta.id).status = 'approved';
       await cancelScheduled(karta.id);
       await dismissProposal(karta.id, 'never');
@@ -484,14 +462,10 @@ describe('wyścigi i przerwane wykonanie', () => {
   );
 
   it('ta sama nazwa w innym zapisie to ten sam sprzedawca: inna reguła unieważnia kartę', async () => {
-    await utworz['expense.rule']();
-    const karta = await otwartaKarta('expense.rule');
-    db.tables.categorization_rules.push({
-      id: 'regula-x', tenant_id: TENANT, match_type: 'name_exact', match_value: 'SKLEP  Biurowy ', kpir_column: 'col_10',
-      category_label: 'towary', min_amount: null, max_amount: null,
-    });
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
-    expect(db.tables.categorization_rules).toHaveLength(1);
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula({ match_value: 'SKLEP  Biurowy ', kpir_column: 'col_10' }));
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(reguly()).toHaveLength(1);
   });
 
   it('karta z NIP widzi też inną regułę po nazwie tego sprzedawcy', async () => {
@@ -500,11 +474,8 @@ describe('wyścigi i przerwane wykonanie', () => {
       minAmount: 40, maxAmount: 250,
     };
     expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBeUndefined();
-    db.tables.categorization_rules.push({
-      id: 'regula-n', tenant_id: TENANT, match_type: 'name_exact', match_value: 'sklep biurowy', kpir_column: 'col_10',
-      category_label: 'towary', min_amount: null, max_amount: null,
-    });
-    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-n');
+    reguly().push(regula({ match_value: 'sklep biurowy', kpir_column: 'col_10' }));
+    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-1');
   });
 
   it('kwota w euro bez kursu nie wchodzi do widełek w złotych', async () => {
@@ -513,7 +484,7 @@ describe('wyścigi i przerwane wykonanie', () => {
     }
     expect(await utworz['expense.rule']()).toBe('too_few');
 
-    db.tables.expenses.push({ ...db.tables.expenses.find((e) => e.id === 'exp-1')!, id: 'exp-pln' });
+    db.tables.expenses.push({ ...db.tables.expenses[0]!, id: 'exp-pln' });
     expect(await utworz['expense.rule']()).toBe('created');
     expect((await otwartaKarta('expense.rule')).body).toContain('od 40,00 zł do 250,00 zł');
   });
@@ -533,12 +504,7 @@ describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {
     })!;
   const KARTY: Partial<Record<FloProposalKind, () => CreateProposalInput[]>> = {
     'expense.review': () => [kartaPrzegladu()],
-    'expense.rule': () => [
-      buildRuleProposal({
-        tenantId: TENANT, sellerName: 'Sklep', sellerNip: '1234567890', categoryLabel: 'biurowe', kpirColumn: 'col_13',
-        amounts: [100, 100], now: NOW,
-      })!,
-    ],
+    'expense.rule': () => [kartaReguly(100, '1234567890')],
     'payment.chase': () => [ponaglenie('kontrahent@example.invalid'), ponaglenie(null)],
     'payment.confirm': () => [wplata()],
   };
@@ -592,10 +558,9 @@ describe('bramki zatrzymują tworzenie karty', () => {
   });
 
   it('wyłączenie po utworzeniu blokuje też zgodę na kartę, która już stoi', async () => {
-    await utworz['expense.review']();
-    const karta = await otwartaKarta('expense.review');
+    const karta = await nowaKarta('expense.review');
     m.kill = true;
-    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'blocked' });
     expect(db.tables.expenses[0]!.is_reviewed).toBe(false);
   });
 });

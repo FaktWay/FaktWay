@@ -147,6 +147,8 @@ const brakujace = () => produceMissingDocs(ORG_A, LISTOPAD, db, productionExpens
 const hosting = () =>
   Promise.all(['08', '09', '10'].map((mm) => koszt({ seller_name: 'Hosting Testowy', issue_date: `2026-${mm}-05` })));
 
+const zgoda = (karta: { id: string; approvalVersion?: string }) => approveProposal(karta.id, karta.approvalVersion!);
+
 async function otwarta(kind: string) {
   const karty = (await listProposals()).filter((k) => k.kind === kind);
   expect(karty).toHaveLength(1);
@@ -230,13 +232,13 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
 
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
-    expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(przeglad)).toEqual({ ok: true });
     const { data: zapisany } = await ok(admin.from('expenses').select('is_reviewed').eq('id', expenseId).single());
     expect(zapisany).toEqual({ is_reviewed: true });
     expect(await karta(przeglad.id)).toMatchObject({ status: 'done', approved_by: id[ORG_A] });
 
     const regula = await otwarta('expense.rule');
-    expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(regula)).toEqual({ ok: true });
     expect(await karta(regula.id)).toMatchObject({ status: 'done' });
     const { data: reguly } = await ok(
       admin.from('categorization_rules').select('match_type, match_value, min_amount, max_amount').eq('tenant_id', ORG_A),
@@ -269,7 +271,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     })!;
     expect(await createProposal(karta1)).toMatchObject({ status: 'created' });
     const regula = await otwarta('expense.rule');
-    expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(regula)).toEqual({ ok: true });
     expect(regula.body).toContain('od 40,00 zł do 250,03 zł');
     const reguly = async () =>
       (await ok(admin.from('categorization_rules').select('id, match_value, kpir_column, min_amount, max_amount').eq('tenant_id', ORG_A))).data;
@@ -281,13 +283,13 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     // Odrzucenie po zgodzie byłoby drugą decyzją przy zapisanej regule.
     await dismissProposal(regula.id, 'never');
     expect(await karta(regula.id)).toMatchObject({ status: 'approved', dismissed_reason: null });
-    expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(regula)).toEqual({ ok: true });
     expect(await karta(regula.id)).toMatchObject({ status: 'done' });
     expect(await reguly()).toEqual(zapisane);
 
     await ok(admin.from('flo_proposals').update({ status: 'open' }).eq('id', regula.id));
     await ok(admin.from('categorization_rules').update({ kpir_column: 'col_10' }).eq('tenant_id', ORG_A));
-    expect(await approveProposal(regula.id, regula.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await zgoda(regula)).toMatchObject({ ok: false, reason: 'stale' });
     expect(await reguly()).toMatchObject([{ kpir_column: 'col_10' }]);
   });
 
@@ -299,7 +301,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
 
     await cancelScheduled(przeglad.id);
     expect(await karta(przeglad.id)).toMatchObject({ status: 'approved' });
-    expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toEqual({ ok: true });
+    expect(await zgoda(przeglad)).toEqual({ ok: true });
     expect(await karta(przeglad.id)).toMatchObject({ status: 'done' });
     expect(await decyzje()).toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: 'expense.review', accepted: 1, dismissed: 0 })]),
@@ -325,7 +327,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
     await dismissProposal(przeglad.id, 'not_now');
-    expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
+    expect(await zgoda(przeglad)).toMatchObject({ ok: false, reason: 'expired' });
     expect(await karta(przeglad.id)).toMatchObject({ status: 'dismissed' });
     const { data } = await ok(admin.from('expenses').select('is_reviewed').eq('id', expenseId).single());
     expect(data).toEqual({ is_reviewed: false });
@@ -345,7 +347,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
   it('karta, zgoda i decyzja firmy A są niewidoczne i niezmienialne dla członka firmy B', async () => {
     await paragon();
     const przeglad = await otwarta('expense.review');
-    await approveProposal(przeglad.id, przeglad.approvalVersion!);
+    await zgoda(przeglad);
     await hosting();
     await brakujace();
     const brak = await otwarta('expense.missing');
@@ -392,7 +394,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     try {
       expect(await listProposals()).toEqual([]);
       await dismissProposal(brak.id, 'never');
-      expect(await approveProposal(doZgody.id, doZgody.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
+      expect(await zgoda(doZgody)).toMatchObject({ ok: false, reason: 'expired' });
     } finally {
       m.tenantId = ORG_A;
       m.userId = id[ORG_A]!;
