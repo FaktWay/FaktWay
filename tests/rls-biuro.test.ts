@@ -1,9 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import type { BiuroFirmyRow, BiuroRow } from '@/lib/biuro/db-types';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+// Tylko flaga: w bazie testowej jest wyłączona i wspólna dla wszystkich plików. Jej odczyt sprawdza tests/unit/biuro-klienta.test.ts.
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => true }));
 
 /**
  * 00243 na prawdziwej bazie (Z-003): biuro, jego pracownicy i klienci.
@@ -206,6 +210,40 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
     for (const tabela of ['biura', 'biuro_pracownicy', 'biuro_klienci']) {
       expect((await anon.from(tabela).select('*')).error?.code, tabela).toBe('42501');
     }
+  });
+
+  it('czytajBiuroKlienta (00246): członek firmy czyta tylko biuro swojej firmy, bez względu na nagłówek', async () => {
+    for (const org of [undefined, FIRMA_A1, FIRMA_B1]) {
+      const c = await zaloguj('klient-a1', org);
+      expect(await czytajBiuroKlienta(c, FIRMA_A1)).toEqual({ biuroId: BIURO_A, nazwa: 'Biuro testowe A', logoKlucz: LOGO_A });
+      // A2 ma to samo biuro, B1 inne: w żadnej z tych firm nie jest członkiem.
+      for (const firma of [FIRMA_A2, FIRMA_B1, FIRMA_BEZ_BIURA]) expect(await czytajBiuroKlienta(c, firma), firma).toBeNull();
+    }
+  });
+
+  it('czytajBiuroKlienta: członek innej firmy, odebrane członkostwo i praca w biurze bez membership nie dają nic', async () => {
+    const obcy = await zaloguj('klient-bez-biura', FIRMA_A1);
+    for (const firma of FIRMY) expect(await czytajBiuroKlienta(obcy, firma), firma).toBeNull();
+    expect(await czytajBiuroKlienta(await zaloguj('wlasciciel-a', FIRMA_A1), FIRMA_A1)).toBeNull();
+
+    const czlonkostwo = (status: string) =>
+      admin.from('memberships').update({ status }).eq('organization_id', FIRMA_A1).eq('user_id', id['klient-a1']);
+    expect((await czlonkostwo('revoked')).error).toBeNull();
+    try {
+      expect(await czytajBiuroKlienta(await zaloguj('klient-a1', FIRMA_A1), FIRMA_A1)).toBeNull();
+    } finally {
+      expect((await czlonkostwo('active')).error).toBeNull();
+    }
+
+    const anon = klient(FIRMA_A1);
+    expect((await anon.rpc('biuro_klienta', { p_tenant: FIRMA_A1 })).error?.code).toBe('42501');
+    await expect(czytajBiuroKlienta(anon, FIRMA_A1)).rejects.toThrow('Nie udało się odczytać biura firmy');
+  });
+
+  it('czytajBiuroKlienta: klient administracyjny (zadania w tle) dostaje biuro wskazanej firmy', async () => {
+    expect(await czytajBiuroKlienta(admin, FIRMA_A2)).toEqual({ biuroId: BIURO_A, nazwa: 'Biuro testowe A', logoKlucz: LOGO_A });
+    expect(await czytajBiuroKlienta(admin, FIRMA_B1)).toEqual({ biuroId: BIURO_B, nazwa: 'Biuro testowe B', logoKlucz: null });
+    expect(await czytajBiuroKlienta(admin, FIRMA_BEZ_BIURA)).toBeNull();
   });
 
   it('członkostwo w biurze bez membership nie daje faktur, kosztów ani wiersza firmy; z membership daje', async () => {

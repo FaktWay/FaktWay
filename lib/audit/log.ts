@@ -262,6 +262,11 @@ export type AuditAction =
   | 'admin.note.created'
   | 'admin.note.archived'
   | 'admin.flag.toggled'
+  // Biura rachunkowe w panelu operatora (Z-057): bez adresu e-mail osoby, tylko jej identyfikator.
+  | 'admin.biuro.created'
+  | 'admin.biuro.member_added'
+  | 'admin.biuro.member_role_changed'
+  | 'admin.biuro.member_removed'
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
   | 'admin.flo.rollout.changed'
   // Faza 25 — Stripe billing lifecycle.

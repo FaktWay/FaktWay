@@ -6,12 +6,17 @@ import { describe, expect, it } from 'vitest';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zaplatyFunduszuPracy, zbudujKpir, type KosztKpir } from '@/lib/ksiegowosc/kpir';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';
-import { parametryRoku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { parametryRoku as parametryZPliku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { EtapZus, WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { tenMiesiac, type Platnosc } from '@/lib/ksiegowosc/ten-miesiac';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
 import type { ExportExpense } from '@/lib/exports/data-fetcher';
 import type { JpkInvoice } from '@/lib/exports/jpk-fa-generator';
+
+import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
+// Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+const parametryRoku = (rok: number) => zeStopaFunduszuPracy(parametryZPliku(rok));
 
 /**
  * Złote przypadki (plan księgowości JDG, K4; arkusz docs/ksiegowosc/

@@ -40,12 +40,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@sentry/nextjs', () => ({ captureMessage: mocks.captureMessage, captureException: vi.fn() }));
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  // Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+  const { zeStopaFunduszuPracy } = await import('./helpers/fundusz-pracy');
   return {
     ...prawdziwe,
     brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (mocks.d7 ? prawdziwe.brakujace(...a) : []),
     // Z-021: styczeń 2027 przy ryczałcie ma kwoty 2027 r.; tu tak, jakby już je ogłoszono.
     parametryRoku: (rok: number) => {
-      const p = prawdziwe.parametryRoku(rok);
+      const p = zeStopaFunduszuPracy(prawdziwe.parametryRoku(rok));
       if (!p || rok !== 2027) return p;
       const kopia = structuredClone(p);
       kopia.zdrowotna.liczby.ryczaltDo60Tys.wartosc = 51_111;

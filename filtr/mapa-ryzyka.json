@@ -146,7 +146,8 @@
         "app/actions/ksiegowosc-vat.ts",
         "lib/ksiegowosc/vat-plik.ts",
         "lib/ksiegowosc/ewidencja-pliki.ts",
-        "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts"
+        "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
+        "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts"
       ]
     },
     {
@@ -156,6 +157,7 @@
       "sciezki": [
         "lib/ksiegowosc/{ten-miesiac,ten-miesiac-dane,miesiac-strony,zaplata-reczna,ten-miesiac-zapis,przelew}.ts",
         "lib/biuro/widok-kwot.ts",
+        "lib/biuro/kwoty-miesiaca.ts",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "app/actions/ksiegowosc-ten-miesiac.ts",
@@ -1157,6 +1159,8 @@
         "supabase/migrations/00243_biura.sql",
         "supabase/migrations/00244_biuro_miesiace.sql",
         "supabase/migrations/00245_biuro_kwoty.sql",
+        "supabase/migrations/00246_biuro_klienta.sql",
+        "lib/biuro/biuro-klienta.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",
         "lib/biuro/stan-miesiaca.ts",

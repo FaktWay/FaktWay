@@ -10,6 +10,10 @@
  * - pełne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia, z FP;
  * - etat obok: zbieg tytułów, bez składek społecznych.
  *
+ * Bez samej stopy Funduszu Pracy (składka bez zatwierdzonej reguły, Z-023) brakiem
+ * są tylko pełne składki: przelew do ZUS jest jeden, więc nie pokazujemy go bez FP.
+ * Ulga na start i preferencyjne FP nie mają, więc ich kwoty zostają.
+ *
  * Każda składka jest zaokrąglona do grosza (sekcja 4, pkt 6). Miesiąc, w którym
  * etap zaczyna się albo kończy w trakcie, ZUS liczy od podstawy proporcjonalnej
  * do dni; tego jeszcze nie liczymy, więc to brak z wyjściem, a nie zgadywanie.
@@ -50,6 +54,9 @@ const USTAWIENIA = 'Etap ZUS i jego datę zmienia się w Księgowości, w zakła
 export const PROPORCJA =
   'ZUS liczy wtedy składki od podstawy proporcjonalnej do dni, a tego program jeszcze nie liczy. ' +
   'Kwota za ten miesiąc jest w PUE ZUS albo u księgowej.';
+
+/** Pełne składki bez stopy Funduszu Pracy. To samo zdanie ma lib/biuro/kwoty-miesiaca.ts; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
+const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
 
 /** Grosze × punkty bazowe, zaokrąglone do grosza (połówka w górę). */
 export function procentGr(gr: number, pb: number): number {
@@ -134,19 +141,20 @@ export function skladkiSpoleczne(miesiac: string, wersja: WersjaProfilu, liczby:
     rentowa: wartosc(liczby, 'stopaRentowa'),
     chorobowa: wartosc(liczby, 'stopaChorobowa'),
     wypadkowa: wartosc(liczby, kwiecienLubPozniej ? 'stopaWypadkowaOdKwietnia' : 'stopaWypadkowaDoMarca'),
-    fp: wartosc(liczby, 'stopaFunduszPracy'),
   };
   if (kwotaBazowa === null || procentPodstawy === null || Object.values(stopy).some((s) => s === null)) {
     return { ok: false, brak: `Brak części parametrów ZUS, więc składek za ${nazwaMiesiaca} nie liczymy.` };
   }
+  // FP płaci się od podstawy co najmniej równej płacy minimalnej: przy pełnych tak, przy preferencyjnych nie.
+  const stopaFp = wersja.zusEtap === 'pelny' ? wartosc(liczby, 'stopaFunduszPracy') : 0;
+  if (stopaFp === null) return { ok: false, brak: BRAK_FUNDUSZU_PRACY };
 
   const podstawaGr = procentGr(kwotaBazowa, procentPodstawy);
   const emerytalnaGr = procentGr(podstawaGr, stopy.emerytalna as number);
   const rentoweGr = procentGr(podstawaGr, stopy.rentowa as number);
   const chorobowaGr = wersja.chorobowe ? procentGr(podstawaGr, stopy.chorobowa as number) : 0;
   const wypadkowaGr = procentGr(podstawaGr, stopy.wypadkowa as number);
-  // FP płaci się od podstawy co najmniej równej płacy minimalnej: przy pełnych tak, przy preferencyjnych nie.
-  const funduszPracyGr = wersja.zusEtap === 'pelny' ? procentGr(podstawaGr, stopy.fp as number) : 0;
+  const funduszPracyGr = procentGr(podstawaGr, stopaFp);
 
   return {
     ok: true,

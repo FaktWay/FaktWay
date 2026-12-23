@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { parametryRoku as parametryZPliku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { doPelnychZlotych, ryczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
 import { dodajMiesiace, skladkiSpoleczne, type LiczbyZus } from '@/lib/ksiegowosc/zus';
+
+import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
+// Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+const parametryRoku = (rok: number) => zeStopaFunduszuPracy(parametryZPliku(rok));
 
 /**
  * Silniki K4 (plan księgowości JDG): składki społeczne, zdrowotna przy

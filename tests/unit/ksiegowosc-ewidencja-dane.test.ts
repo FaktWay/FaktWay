@@ -17,11 +17,13 @@ import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
 const podpis = vi.hoisted(() => ({ jest: false, bezProgu: false }));
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  // Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+  const { zeStopaFunduszuPracy } = await import('./helpers/fundusz-pracy');
   return {
     ...prawdziwe,
     brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)),
     parametryRoku: (rok: number) => {
-      const p = prawdziwe.parametryRoku(rok);
+      const p = zeStopaFunduszuPracy(prawdziwe.parametryRoku(rok));
       if (!p || !podpis.bezProgu) return p;
       return { ...p, ryczalt: { ...p.ryczalt, liczby: { ...p.ryczalt.liczby, progStawki8_5: { ...p.ryczalt.liczby.progStawki8_5, wartosc: null } } } };
     },

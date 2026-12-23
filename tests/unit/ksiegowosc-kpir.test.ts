@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { sumyKpir, wierszeKpirOkresu, zaplatyFunduszuPracy, zbudujKpir, zmianyPodzialu, type KosztKpir, type WejscieKpir, type WersjaPodzialu } from '@/lib/ksiegowosc/kpir';
-import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { parametryRoku as parametryZPliku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { tenMiesiac, type Platnosc } from '@/lib/ksiegowosc/ten-miesiac';
+
+import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
+// Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+const parametryRoku = (rok: number) => zeStopaFunduszuPracy(parametryZPliku(rok));
 
 /**
  * KPiR według wzoru 2026 (plan księgowości JDG, K7): wiersze K_1-K_17

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { zbudujEwidencje, type Ewidencja, type FakturaEwidencji, type WierszEwidencji } from '@/lib/ksiegowosc/ewidencja';
-import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { parametryRoku as parametryZPliku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { przyrostyZaplat, tenMiesiac, type Platnosc, type TenMiesiac, type WejscieMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+
+import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
+// Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+const parametryRoku = (rok: number) => zeStopaFunduszuPracy(parametryZPliku(rok));
 
 /**
  * „Ten miesiąc” (plan księgowości JDG, K4): składki, zdrowotna i ryczałt

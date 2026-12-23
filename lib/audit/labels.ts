@@ -278,6 +278,10 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
   'admin.note.created': OPERATOR_BEZ_FIRMY,
   'admin.note.archived': OPERATOR_BEZ_FIRMY,
   'admin.flo.rollout.changed': OPERATOR_BEZ_FIRMY,
+  'admin.biuro.created': OPERATOR_BEZ_FIRMY,
+  'admin.biuro.member_added': OPERATOR_BEZ_FIRMY,
+  'admin.biuro.member_role_changed': OPERATOR_BEZ_FIRMY,
+  'admin.biuro.member_removed': OPERATOR_BEZ_FIRMY,
   'ops.flag.disabled': 'Zapis bramki operatora (migracja 00100) bez tenant_id: reguła RLS dziennika klienta go nie pokazuje.',
   'biuro.updated': 'Zmiana nazwy albo logo biura (migracja 00243) bez tenant_id: dotyczy biura, nie firmy, więc dziennik klienta jej nie pokazuje.',
 };
