@@ -163,7 +163,7 @@ export interface CloseProposalInput {
 
 /**
  * Zamyka kartę i zapisuje decyzję w JEDNEJ transakcji (`flo_close_proposal`,
- * migracja 00246). Jedyna droga zapisu odpowiedzi do pamięci decyzji.
+ * migracja 00247). Jedyna droga zapisu odpowiedzi do pamięci decyzji.
  *
  * `false` = karta ma już inny stan i nic się nie zapisało. Błąd bazy to
  * wyjątek, a karta i pamięć zostają wtedy takie, jakie były.

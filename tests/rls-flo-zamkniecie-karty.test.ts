@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * Zamknięcie karty FLO i zapis decyzji w jednej transakcji (Z-067, 00246), na
+ * Zamknięcie karty FLO i zapis decyzji w jednej transakcji (Z-067, 00247), na
  * prawdziwej bazie i prawdziwą ścieżką: `dismissProposal` i `executeProposal`.
  * Atrapy: sesja, dziennik, wyłącznik i fakty, z których liczy się odcisk karty.
  *

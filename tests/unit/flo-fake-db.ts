@@ -236,7 +236,7 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
   }
 
   /**
-   * `flo_close_proposal` (00246): karta i decyzja w JEDNYM kroku po oddaniu sterowania.
+   * `flo_close_proposal` (00247): karta i decyzja w JEDNYM kroku po oddaniu sterowania.
    * Prawdziwą funkcję sprawdza `tests/rls-flo-zamkniecie-karty.test.ts`.
    */
   function closeProposal(args: Record<string, unknown>): boolean {

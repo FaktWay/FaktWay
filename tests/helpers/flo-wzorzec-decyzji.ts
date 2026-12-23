@@ -4,7 +4,7 @@ import { floDb, type FloDbClient, type FloDecisionRow } from '@/lib/flo/db-types
 /**
  * Zapis decyzji FLO sprzed Z-067, przeniesiony z `lib/flo/decisions.ts` bez zmian.
  *
- * Od 00246 decyzje zapisuje funkcja `flo_close_proposal` w bazie. Ten plik jest
+ * Od 00247 decyzje zapisuje funkcja `flo_close_proposal` w bazie. Ten plik jest
  * wzorcem: `tests/rls-flo-zamkniecie-karty.test.ts` porównuje z nim liczniki
  * i daty ciszy z bazy, a testy jednostkowe przygotowują nim pamięć decyzji.
  */

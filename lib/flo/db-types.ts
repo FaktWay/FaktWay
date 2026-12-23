@@ -56,7 +56,7 @@ export type FloDismissedReason =
    * skończyła", a to są dwa różne wnioski o produkcie.
    */
   | 'never_subject'
-  /** „Pytaj za każdym razem”: cisza w tej sprawie, która nie jest odmową (00246). */
+  /** „Pytaj za każdym razem”: cisza w tej sprawie, która nie jest odmową (00247). */
   | 'silence_subject'
   | 'auto_expired'
   /** Re-walidacja odmówiła wykonania: dane zmieniły się po pokazaniu karty. */
@@ -87,12 +87,12 @@ export interface FloProposalRow {
   approved_by: string | null;
   executed_at: string | null;
   dismissed_reason: FloDismissedReason | null;
-  /** Kto i kiedy odrzucił kartę (00246). Karty odrzucone wcześniej mają tu NULL. */
+  /** Kto i kiedy odrzucił kartę (00247). Karty odrzucone wcześniej mają tu NULL. */
   dismissed_by?: string | null;
   dismissed_at?: string | null;
 }
 
-/** Odpowiedź, z którą zamyka się karta: `p_decision` funkcji `flo_close_proposal` (00246). */
+/** Odpowiedź, z którą zamyka się karta: `p_decision` funkcji `flo_close_proposal` (00247). */
 export type FloCardDecision =
   | 'accepted'
   | Extract<FloDismissedReason, 'not_now' | 'never' | 'never_subject' | 'silence_subject'>;
@@ -354,7 +354,7 @@ export interface FloDbClient {
       p_cost_usd: number;
     },
   ): PromiseLike<{ error: { message: string } | null }>;
-  /** Zamknięcie karty i zapis decyzji w jednej transakcji (00246, Z-067). */
+  /** Zamknięcie karty i zapis decyzji w jednej transakcji (00247, Z-067). */
   rpc(
     fn: 'flo_close_proposal',
     args: {

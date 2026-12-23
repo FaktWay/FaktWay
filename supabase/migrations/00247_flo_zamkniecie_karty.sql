@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00246: karta FLO i decyzja klienta w jednej transakcji (zadanie Z-067).
+-- 00247: karta FLO i decyzja klienta w jednej transakcji (zadanie Z-067).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe kolumny bez wartości
 -- i jedna nowa funkcja. Stary kod działa dalej bez nich.
@@ -122,7 +122,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.flo_close_proposal(UUID, UUID, TEXT, TEXT, UUID, TIMESTAMPTZ, INTEGER, TIMESTAMPTZ, JSONB) IS
-  'Zamknięcie karty FLO i zapis decyzji w jednej transakcji (Z-067, 00246). Tylko backend (service_role).';
+  'Zamknięcie karty FLO i zapis decyzji w jednej transakcji (Z-067, 00247). Tylko backend (service_role).';
 
 REVOKE ALL ON FUNCTION public.flo_close_proposal(UUID, UUID, TEXT, TEXT, UUID, TIMESTAMPTZ, INTEGER, TIMESTAMPTZ, JSONB)
   FROM PUBLIC, anon, authenticated, service_role;
