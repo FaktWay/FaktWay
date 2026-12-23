@@ -1,9 +1,16 @@
 import { Stack } from 'expo-router';
+import { Platform } from 'react-native';
 
 import { useOpcjeGradientu, useOpcjeStosu, useOpcjeSzczegoluNaGradiencie } from '@/wyglad/naglowki';
 
 /** Lista zakładki zawsze leży pod spodem: arkusze i ekrany otwarte linkiem mają „wstecz” i prezentują się jako arkusze. */
 export const unstable_settings = { anchor: 'index' };
+
+/** Android (M12b): arkusz `formSheet` nie ma tam paska, więc nie było „Wyślij” ani „Anuluj”; pełny ekran ma oba. */
+const ARKUSZ_EMAIL =
+  Platform.OS === 'android'
+    ? ({ presentation: 'modal' } as const)
+    : ({ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1] as number[], sheetGrabberVisible: true } as const);
 
 /**
  * Stos zakładki Faktury: lista (Wystawione, Cykliczne, Po terminie), szczegół,
@@ -21,7 +28,7 @@ export default function UkladFaktur() {
       <Stack.Screen name="nowa" options={{ presentation: 'modal', headerShown: false }} />
       <Stack.Screen name="cykliczna" options={{ presentation: 'modal', title: 'Faktura cykliczna' }} />
       <Stack.Screen name="przypomnienie" options={{ presentation: 'modal', title: 'Przypomnienie o zapłacie' }} />
-      <Stack.Screen name="email" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, title: 'Wyślij e-mailem' }} />
+      <Stack.Screen name="email" options={{ ...ARKUSZ_EMAIL, title: 'Wyślij e-mailem' }} />
     </Stack>
   );
 }

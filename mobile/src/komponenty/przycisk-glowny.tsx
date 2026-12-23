@@ -10,7 +10,7 @@
  * przycisk na pełnym gradiencie marki (ekran blokady). `trwa` pokazuje
  * kółko ładowania zamiast napisu i blokuje ponowne dotknięcie.
  */
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 
 import { Dotyk } from '@/komponenty/dotyk';
 import { Ikona, type NazwaIkony } from '@/komponenty/ikona';
@@ -89,5 +89,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tresc: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: ODSTEP.xs },
-  napis: { textAlign: 'center', flexShrink: 1 },
+  // Android (M12b): napis bywa zmierzony o ułamek piksela za wąsko i ostatnie słowo spada do niewidocznej
+  // drugiej linii („Wróć do” zamiast „Wróć do wydatków”). Zapas po bokach; iOS bez zmian.
+  napis: { textAlign: 'center', flexShrink: 1, paddingHorizontal: Platform.OS === 'android' ? ODSTEP.linia : 0 },
 });

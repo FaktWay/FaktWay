@@ -6,8 +6,8 @@
  * Okrągłe ikony Remix, liczby cyframi tabelarycznymi, statusy jako plakietki
  * (docs/mobile/ZASADY-DESIGNU.md, sekcja 5).
  */
-import { Fragment, useState, type ReactElement, type ReactNode } from 'react';
-import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps } from 'react-native';
+import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type ViewInstance } from 'react-native';
 
 import { GradientNaglowka } from '@/komponenty/gradient-naglowka';
 import { Karta } from '@/komponenty/karta';
@@ -18,6 +18,31 @@ import { Znacznik } from '@/komponenty/znacznik';
 import { splaszcz } from '@/lib/splaszcz';
 import { tonKoloru, useKolory, type Kolory } from '@/wyglad/kolory';
 import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
+
+/**
+ * Android (M12b): `automaticallyAdjustKeyboardInsets` działa tylko na iOS, a okno rysowane pod paskami systemu
+ * nie zmniejsza się przy klawiaturze, więc zakrywała ona dolne pola („Uwagi” w fakturze pisało się na ślepo).
+ * Lista kończy się wtedy nad klawiaturą, a system sam przewija ją do aktywnego pola.
+ */
+function NadKlawiatura({ tlo, children }: { tlo: string; children: ReactNode }) {
+  const ramka = useRef<ViewInstance>(null);
+  const [zakryte, setZakryte] = useState(0);
+  useEffect(() => {
+    const pokaz = Keyboard.addListener('keyboardDidShow', (e) => {
+      ramka.current?.measureInWindow((_x, y, _szerokosc, wysokosc) => setZakryte(Math.max(0, y + wysokosc - e.endCoordinates.screenY)));
+    });
+    const schowaj = Keyboard.addListener('keyboardDidHide', () => setZakryte(0));
+    return () => {
+      pokaz.remove();
+      schowaj.remove();
+    };
+  }, []);
+  return (
+    <View ref={ramka} collapsable={false} style={[styles.nadKlawiatura, { backgroundColor: tlo, paddingBottom: zakryte }]}>
+      {children}
+    </View>
+  );
+}
 
 /**
  * Przewijany ekran na tle pod kartami. `contentInsetAdjustmentBehavior`
@@ -46,7 +71,7 @@ export function EkranListy({
       setOdswiezam(false);
     }
   };
-  return (
+  const lista = (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       style={{ backgroundColor: kolory.tloGrupowane }}
@@ -68,6 +93,7 @@ export function EkranListy({
       {children}
     </ScrollView>
   );
+  return Platform.OS === 'android' && reszta.automaticallyAdjustKeyboardInsets ? <NadKlawiatura tlo={kolory.tloGrupowane}>{lista}</NadKlawiatura> : lista;
 }
 
 type SekcjaProps = {
@@ -354,6 +380,7 @@ export function Wiersz({
 }
 
 const styles = StyleSheet.create({
+  nadKlawiatura: { flex: 1 },
   tresc: { paddingBottom: ODSTEP.xxl },
   sekcja: { marginTop: ODSTEP.m },
   sekcjaZNaglowkiem: { marginTop: ODSTEP.xl },
