@@ -49,6 +49,8 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
       if (!p || rok !== 2027) return p;
       const kopia = structuredClone(p);
       kopia.zdrowotna.liczby.ryczaltDo60Tys.wartosc = 51_111;
+      kopia.zdrowotna.liczby.ryczaltDo300Tys.wartosc = 85_185;
+      kopia.zdrowotna.liczby.ryczaltPonad300Tys.wartosc = 153_333;
       return kopia;
     },
   };

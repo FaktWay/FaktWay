@@ -433,6 +433,20 @@ describe('uruchamianie przypadku (syntetyczny, policzony ręcznie na parametrach
     expect(w['2026-02']).toMatchObject({ ryczalt: { ryczalt_gr: 180_000 }, zdrowotna: { przychod_narastajaco_gr: 1_500_000 } });
   });
 
+  it('przypadek od stycznia: zdrowotna za styczeń z kwot 2026 r., a luty odlicza ją po zapłacie, także gdy styczeń jest historią (Z-021)', () => {
+    const wejscie = (m: string, zaplacone: string[]) => ({
+      miesiac: m,
+      wejscie: { zus_etap: 'pelny' as const, zaplacone_skladki_za: zaplacone, przychody: [{ data: `${m}-28`, netto_gr: 1_500_000, stawka_ryczaltu: '12', opis: '' }] },
+    });
+    const styczen = wejscie('2026-01', []);
+    const luty = { ...wejscie('2026-02', ['2026-01']), wynik: {} };
+    const oba = policzPrzypadek({ ...syntetyczny, miesiace: [{ ...styczen, wynik: {} }, luty] }, parametryRoku);
+    expect(oba['2026-01']).toMatchObject({ zdrowotna: { skladka_gr: 49_835 }, ryczalt: { ryczalt_gr: 180_000 } });
+    expect(oba['2026-02']).toMatchObject({ ryczalt_odliczenia: { spoleczne_zaplacone_gr: 178_829, zdrowotna_50_proc_gr: 24_918 }, ryczalt: { ryczalt_gr: 155_600 } });
+    const zHistoria = policzPrzypadek({ ...syntetyczny, historia: [styczen], miesiace: [luty] }, parametryRoku);
+    expect(zHistoria['2026-02']).toEqual(oba['2026-02']);
+  });
+
   it('historia roku daje grudniowi przychód narastająco i składki zapłacone przez cały rok', () => {
     const miesiac = (m: number) => `2026-${String(m).padStart(2, '0')}`;
     const przychod = (dzien: string) => [{ data: dzien, netto_gr: 1_500_000, stawka_ryczaltu: '12', opis: '' }];
