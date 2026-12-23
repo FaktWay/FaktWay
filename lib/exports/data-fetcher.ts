@@ -21,7 +21,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { filtryOkresuVat, nalezyDoOkresuVat, type OkresVatWejscie } from './okres-vat';
+import { filtryOkresuVat, nalezyDoOkresuVat, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -109,7 +109,7 @@ export async function fetchInvoicesForExport(
       direction: 'outgoing',
       wybor: {
         filtry: filtryOkresuVat(params.periodStart, params.periodEnd),
-        nalezy: (row) => nalezyDoOkresuVat(okresVatWejscieZWiersza(row), params.periodStart, params.periodEnd),
+        nalezy: (row) => wierszWOkresieVat(row, params.periodStart, params.periodEnd),
       },
     });
     if (needReceived) await assertAcceptedInvoiceEnvironmentComplete(supabase, { ...okres, direction: 'incoming' });
@@ -360,11 +360,27 @@ async function fetchInvoiceRows(
     return query.order('id', { ascending: true }).limit(limit);
   });
   if (poOkresieVat) {
-    const wybrane = rows.filter((row) => nalezyDoOkresuVat(okresVatWejscieZWiersza(row), params.periodStart, params.periodEnd));
+    const wybrane = rows.filter((row) => wierszWOkresieVat(row, params.periodStart, params.periodEnd));
     return wybrane.sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   }
   return rows.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+}
+
+/** Ten sam wybór dla odczytu i dla kontroli środowiska KSeF (Z-072). */
+function wierszWOkresieVat(row: InvoiceRow, periodStart: string, periodEnd: string): boolean {
+  return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
+}
+
+/** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */
+function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
+  const daty = isRecordJson(fa3) && isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
+  const dzien = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const pozycje = Array.isArray(daty.lines)
+    ? daty.lines.flatMap((l: unknown) => (isRecordJson(l) && dzien(l.date) ? [{ od: l.date, doDnia: l.date }] : []))
+    : [];
+  const { period } = daty;
+  return isRecordJson(period) && dzien(period.from) && dzien(period.to) ? [...pozycje, { od: period.from, doDnia: period.to }] : pozycje;
 }
 
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */

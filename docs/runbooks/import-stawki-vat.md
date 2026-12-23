@@ -228,6 +228,6 @@ przepisanie pozycji starych importów to osobna decyzja.
   bez adnotacji. Wszystkie przed D-A4-1b-3 PR C.
 - **C5b-e** — korekta faktury z importu z `P_17`/`P_22`/`P_23`/marżą/`P_19B-C`
   wpisuje 2/N (`fa3-correction-generator.ts`) — warunek C4 (zdjęcie KOR_HOLD).
-- **C5b-f** — JPK_V7M liczy okres po dacie wystawienia, nie po momencie
-  powstania obowiązku (metoda kasowa, `P_6` w innym miesiącu, `OkresFa`);
-  dotyczy też faktur FaktFlow.
+- **C5b-f**, zrobione (C6, Z-072): VAT i JPK_V7M biorą miesiąc sprzedaży
+  (`lib/exports/okres-vat.ts`). Metoda kasowa, faktura przed sprzedażą
+  i niejasna data (różne `P_6A`, `OkresFa`) to odmowa z numerem faktury.

@@ -203,6 +203,36 @@ describe('odmowa okresu VAT: ten sam brak w kwocie i w pliku', () => {
   });
 });
 
+describe('niejasna data sprzedaży zatrzymuje każdy miesiąc, z którego może być sprzedaż', () => {
+  const zImportu = (saleDates: Row, o: Row = {}) =>
+    faktura('FV/6/02', '2027-02-10', null, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { ...saleDates, unclear: true } }, ...o });
+  const wynik = async (miesiac: string) => {
+    const w = (await vat(miesiac)).wynik;
+    return w?.ok ? w.naleznyGr : w?.brak.includes('FV/6/02');
+  };
+
+  it('pozycje z 30.01 i 5.02 w fakturze z 10.02: odmowa w styczniu i w lutym, grudzień i marzec bez zmian', async () => {
+    zImportu({ lines: [{ ordinal: 1, date: '2027-01-30' }, { ordinal: 2, date: '2027-02-05' }] });
+    expect([await wynik('2026-12'), await wynik('2027-01'), await wynik('2027-02'), await wynik('2027-03')]).toEqual([0, true, true, 0]);
+  });
+
+  it('okres od grudnia do lutego: odmowa także w środkowym miesiącu', async () => {
+    zImportu({ period: { from: '2026-12-15', to: '2027-02-05' } });
+    expect([await wynik('2026-11'), await wynik('2026-12'), await wynik('2027-01'), await wynik('2027-02')]).toEqual([0, true, true, true]);
+  });
+
+  it('pozycja z marca w fakturze z lutego: odmowa też w marcu; nieczytelny zapis dat nie wywraca odczytu', async () => {
+    zImportu({ lines: [{ ordinal: 1, date: '2027-03-02' }, { ordinal: 2, date: 'x' }, null], period: { from: null } });
+    expect([await wynik('2027-01'), await wynik('2027-02'), await wynik('2027-03')]).toEqual([0, true, true]);
+  });
+
+  it('bez środowiska KSeF: komunikat o środowisku w tych samych miesiącach', async () => {
+    zImportu({ lines: [{ ordinal: 1, date: '2027-01-30' }, { ordinal: 2, date: '2027-02-05' }] }, { ksef_environment: null });
+    expect(await czytajVat(db(), T, '2027-01', 0)).toEqual({ ok: false, komunikat: KOMUNIKAT_SRODOWISKO_VAT });
+    expect(await wynik('2026-12')).toBe(0);
+  });
+});
+
 describe('kontrola środowiska KSeF obejmuje te same faktury co odczyt', () => {
   it('przyjęta faktura bez środowiska z 3.02.2027 za sprzedaż z 30.01.2027 zatrzymuje styczeń, a lutego nie dotyczy', async () => {
     spozniona({ ksef_environment: null });
