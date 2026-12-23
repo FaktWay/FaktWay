@@ -14,6 +14,7 @@ import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
 import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { checkMfaRateLimit } from '@/lib/rate-limit/mfa';
 import { createClient } from '@/lib/supabase/server';
+import { zapamietajFirmePoLogowaniu } from '@/lib/supabase/wybor-firmy';
 
 /** TOTP only: recovery must never consume a code without restoring access. */
 export async function verifyMfaChallengeAction(formData: FormData): Promise<void> {
@@ -31,13 +32,17 @@ export async function verifyMfaChallengeAction(formData: FormData): Promise<void
   }
 
   const supabase = await createClient();
+  async function wejdz(userId: string): Promise<never> {
+    const [cel] = await Promise.all([celPoLogowaniu(supabase, next), zapamietajFirmePoLogowaniu(supabase, userId)]);
+    redirect(cel);
+  }
   const state = await getVerifiedMfaState(supabase).catch((error: unknown) => ({ failed: error }));
   if ('failed' in state) {
     if (isAuthServiceUnavailable(state.failed)) serviceFailure(state.failed);
     fail('verification_unavailable');
   }
   if (state.status === 'unauthenticated') redirect('/login');
-  if (state.status === 'verified') redirect(await celPoLogowaniu(supabase, next));
+  if (state.status === 'verified') return wejdz(state.user.id);
   if (state.status !== 'challenge_required') fail('no_factor');
   const { user } = state;
 
@@ -94,5 +99,5 @@ export async function verifyMfaChallengeAction(formData: FormData): Promise<void
     metadata: { method: 'totp' },
   });
   revalidatePath('/', 'layout');
-  redirect(await celPoLogowaniu(supabase, next));
+  return wejdz(user.id);
 }

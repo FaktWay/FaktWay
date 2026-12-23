@@ -136,6 +136,8 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   if (url.pathname === '/rest/v1/users') {
     return Response.json([{ last_active_tenant_id: org }]);
   }
+  // Flaga panelu biura (cel „na pulpit”); bez wiersza jest wyłączona.
+  if (url.pathname === '/rest/v1/global_feature_flags') return Response.json([]);
   throw new Error(`Nieoczekiwane żądanie w teście proxy: ${url.href}`);
 }
 

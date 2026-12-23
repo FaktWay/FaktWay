@@ -26,6 +26,7 @@ import {
   type SupabaseDeadline,
 } from './fetch-timeout';
 import { withRefreshRateLimit } from './refresh-rate-limit';
+import { ciasteczkoFirmy, wybierzFirme } from './wybor-firmy';
 
 /**
  * Ścieżki marketingowe — dostęp bez logowania (spec 19.1.3).
@@ -360,11 +361,17 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   }
   const userId = claims === TIMED_OUT ? null : claims.data?.claims.sub ?? null;
 
+  /** Pulpit albo panel biura. Mieści się w terminie bramki, a bez odpowiedzi to pulpit. */
+  async function homeFor(): Promise<string> {
+    const home = await gate.within(celPoLogowaniu(supabase, APP_HOME));
+    return home === TIMED_OUT ? APP_HOME : home;
+  }
+
   // Zalogowany na landingu jedzie na `APP_HOME`, także z telefonu: panel jest
   // dostępny na każdym urządzeniu (FaktWay 1.0, bez bramki BUG-008).
   if (userId && path === '/') {
     const url = request.nextUrl.clone();
-    url.pathname = await celPoLogowaniu(supabase, APP_HOME);
+    url.pathname = await homeFor();
     url.search = '';
     const res = NextResponse.redirect(url);
     withSessionCookies(res);
@@ -390,7 +397,7 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     const target = new URL(safeRedirectPath(request.nextUrl.searchParams.get('redirect')), request.nextUrl);
     const loops = target.pathname === '/login' || target.pathname === '/register';
     const home = loops || target.pathname + target.search + target.hash === APP_HOME;
-    url.pathname = home ? await celPoLogowaniu(supabase, APP_HOME) : target.pathname;
+    url.pathname = home ? await homeFor() : target.pathname;
     url.search = home ? '' : target.search;
     url.hash = home ? '' : target.hash;
     const res = NextResponse.redirect(url);
@@ -460,27 +467,19 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     !!userId && !isPublicPath(path) && !isApi && !isAdmin && !isUuid(activeOrgCookie);
 
   if (needsBootstrap) {
-    const candidates = await gate.within(supabase
-      .from('memberships')
-      .select('organization_id, joined_at')
-      .eq('user_id', userId!)
-      .eq('status', 'active')
-      .order('joined_at', { ascending: false })
-      .limit(50));
-    // Po terminie pusta lista to nie „brak firm”: bez tego proxy wysłałoby na /onboarding.
-    if (candidates === TIMED_OUT) return gateFailed('wybór firmy');
+    const wybor = await gate.within(wybierzFirme(supabase, userId!));
+    // Po terminie brak odpowiedzi to nie „brak firm”: bez tego proxy wysłałoby na /onboarding.
+    if (wybor === TIMED_OUT) return gateFailed('wybór firmy');
     // Błąd zapytania (np. przekroczony czas w bazie, brak połączenia w puli) też
     // nie: zalogowany z firmą nie może trafić na „Załóż firmę” (sesja 7).
-    if (candidates.error) {
+    if (wybor.status === 'blad') {
       console.warn('[proxy] Zapytanie o członkostwo nie powiodło się (krok: wybór firmy): 503', {
-        code: candidates.error.code ?? null,
+        code: wybor.kod,
       });
       return sessionUnavailable();
     }
 
-    const memberships = candidates.data ?? [];
-
-    if (memberships.length === 0) {
+    if (wybor.status === 'brak-firm') {
       const url = request.nextUrl.clone();
       url.pathname = '/onboarding';
       url.search = '';
@@ -489,32 +488,15 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
       return res;
     }
 
-    const profile = await gate.within(supabase
-      .from('users')
-      .select('last_active_tenant_id')
-      .eq('id', userId!)
-      .maybeSingle());
-    if (profile === TIMED_OUT) return gateFailed('wybór firmy');
-
-    const lastActive = profile.data?.last_active_tenant_id ?? null;
-    const preferred = memberships.find((m) => m.organization_id === lastActive);
-    const choice = preferred?.organization_id ?? memberships[0]!.organization_id;
-
     // Firmę dostaje od razu strona (ciasteczko żądania), a przeglądarka zapisuje
     // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
     // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
     // kręcił się tu 20 razy przy każdym logowaniu.
-    request.cookies.set(ACTIVE_ORG_COOKIE, choice);
+    request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
     const res = withSessionCookies(NextResponse.next({ request }));
-    res.cookies.set({
-      name: ACTIVE_ORG_COOKIE,
-      value: choice,
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    res.cookies.set(ciasteczkoFirmy(wybor.firma));
+    // Odpowiedź z wyborem firmy jest tylko dla tej osoby.
+    if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'private, no-store');
     return res;
   }
 

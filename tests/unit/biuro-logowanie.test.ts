@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   mfa: vi.fn(),
   aal: vi.fn(),
+  czlonkostwa: vi.fn(),
+  zapisane: [] as { name: string; value: string }[],
+  ciasteczkoFirmy: undefined as string | undefined,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -19,10 +22,15 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ origin: 'https://app.example.test' }),
-  cookies: async () => ({ get: () => undefined, getAll: () => [], set: () => {} }),
+  cookies: async () => ({
+    get: (nazwa: string) => (nazwa === 'ksef.active_org' && mocks.ciasteczkoFirmy ? { value: mocks.ciasteczkoFirmy } : undefined),
+    getAll: () => [],
+    set: (c: { name: string; value: string } | string) => { if (typeof c !== 'string') mocks.zapisane.push(c); },
+  }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: mocks.flaga }));
+const FIRMA = '22222222-2222-4222-8222-222222222222';
 const klient = {
   rpc: mocks.rpc,
   auth: {
@@ -36,7 +44,10 @@ const klient = {
     },
   },
   from: () => {
-    const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }) };
+    const q = {
+      select: () => q, eq: () => q, order: () => q, limit: mocks.czlonkostwa,
+      maybeSingle: async () => ({ data: { last_active_tenant_id: FIRMA }, error: null }),
+    };
     return q;
   },
 };
@@ -109,6 +120,11 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.flaga.mockReset().mockImplementation(async (flaga: string) => flaga === 'biuroEnabled');
   mocks.rpc.mockReset().mockResolvedValue({ data: ['biuro-1'], error: null });
+  mocks.czlonkostwa.mockReset().mockResolvedValue({
+    data: [{ organization_id: '11111111-1111-4111-8111-111111111111' }, { organization_id: FIRMA }], error: null,
+  });
+  mocks.zapisane.length = 0;
+  mocks.ciasteczkoFirmy = undefined;
   mocks.mfa.mockReset().mockResolvedValue({ status: 'verified', user: { id: 'u-1' } });
   mocks.aal.mockReset().mockResolvedValue({ data: { currentLevel: 'aal1', nextLevel: 'aal1' } });
 });
@@ -162,3 +178,38 @@ it('hasło przy koncie z 2FA prowadzi najpierw do kodu', async () => {
   expect(await haslo()).toBe('/login/two-factor');
   expect(mocks.rpc).not.toHaveBeenCalled();
 });
+
+describe.each(WSZYSTKIE.filter(([droga]) => ['hasło', '2FA: kod z aplikacji', '2FA: formularz wysłany po raz drugi'].includes(droga)))(
+  'firma po logowaniu: %s', (_droga, zaloguj) => {
+    it('akcja sama zapisuje ostatnio używaną firmę, bo odpowiedzi strony przeglądarka nie dostaje', async () => {
+      await zaloguj();
+      expect(mocks.zapisane).toEqual([expect.objectContaining({ name: 'ksef.active_org', value: FIRMA, httpOnly: true, sameSite: 'lax', path: '/' })]);
+    });
+
+    it('wybrana wcześniej firma zostaje', async () => {
+      mocks.ciasteczkoFirmy = '11111111-1111-4111-8111-111111111111';
+      await zaloguj();
+      expect(mocks.zapisane).toEqual([]);
+      expect(mocks.czlonkostwa).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['brak firm', async () => ({ data: [], error: null })],
+      ['błąd bazy', async () => ({ data: null, error: { code: '57014' } })],
+      ['wyjątek', async () => { throw new Error('sieć'); }],
+    ])('%s: logowanie się udaje, ciasteczka nie ma', async (_opis, odpowiedz) => {
+      mocks.czlonkostwa.mockImplementation(odpowiedz);
+      expect(await zaloguj()).toBe('/biuro');
+      expect(mocks.zapisane).toEqual([]);
+    });
+
+    it('brak odpowiedzi: logowanie rusza dalej po dwóch sekundach', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      mocks.czlonkostwa.mockImplementation(() => new Promise(() => {}));
+      const wynik = zaloguj();
+      await vi.waitFor(() => expect(mocks.czlonkostwa).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await wynik).toBe('/biuro');
+      expect(mocks.zapisane).toEqual([]);
+    });
+  });

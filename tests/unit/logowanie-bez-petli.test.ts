@@ -85,6 +85,7 @@ describe('wejście bez ciasteczka firmy', () => {
     expect(zapis).toMatch(/HttpOnly/i);
     expect(zapis).toMatch(/SameSite=lax/i);
     expect(zapis).toContain('Max-Age=2592000');
+    expect(odpowiedz.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('pobranie strony, które nie zapamiętuje ciasteczek, kończy się po jednym żądaniu', async () => {
