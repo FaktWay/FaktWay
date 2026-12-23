@@ -59,6 +59,7 @@
       "opis": "Wiedza prawna spoza kodu: rejestr przepisów, złote przypadki i złote pliki. Zmienia ją tylko gałąź wzorce/* (WIEDZA w scripts/filtr/straz.mjs); R1, żeby hook przed pushem uruchamiał testy filtra (B6, przypadek 9).",
       "sciezki": [
         "filtr/przepisy/**",
+        "filtr/wzorce/**",
         "tests/fixtures/ksiegowosc/zlote/**",
         "tests/filtr/zlote-pliki/**",
         "tests/filtr/wyrocznia/**"
