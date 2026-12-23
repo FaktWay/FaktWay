@@ -198,10 +198,18 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     expect(wiersz(karta.id).dismissed_reason).toBe('not_now');
     expect(decyzja('expense.missing:2026-11')).toMatchObject({ dismissed: 1, muted_until: null });
     expect(decyzja('expense.missing')).toBeUndefined();
+  });
 
-    const zgoda = await approveProposal(karta.id, karta.approvalVersion!);
-    expect(zgoda.ok).toBe(false);
+  it.each(['expense.review', 'expense.rule'] as const)('%s: zgoda po odrzuceniu nie wykonuje niczego', async (kind) => {
+    await utworz[kind]();
+    const karta = await otwartaKarta(kind);
+    await dismissProposal(karta.id, 'not_now');
+
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
     expect(wiersz(karta.id).status).toBe('dismissed');
+    expect(db.tables.expenses[0]!.is_reviewed).toBe(false);
+    expect(db.tables.categorization_rules).toHaveLength(0);
+    expect(decyzja(kind)).toBeUndefined();
   });
 
   it('dwa równoległe odrzucenia tej samej karty zapisują jedną decyzję', async () => {

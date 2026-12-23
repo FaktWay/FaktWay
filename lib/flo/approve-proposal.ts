@@ -58,7 +58,7 @@ const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknię
 function offersApproval(row: FloProposalRow): boolean {
   if (row.payload?.primaryIntent !== 'open') return true;
   // Karta z przyciskiem „otwórz” może mieć zgodę jako drugą akcję.
-  const approves = (action: FloAction) => action.intent === 'approve' || action.intent === 'input';
+  const approves = (action: FloAction) => ['approve', 'input', 'correct'].includes(action.intent);
   return toProposalView(row)?.secondary.some(approves) ?? true;
 }
 

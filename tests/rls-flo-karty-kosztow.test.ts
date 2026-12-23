@@ -264,7 +264,16 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(await decyzje()).toEqual([
       { kind: 'expense.missing:2026-11', accepted: 0, dismissed: 1, muted_until: null },
     ]);
-    expect(await approveProposal(brak.id, brak.approvalVersion!)).toMatchObject({ ok: false });
+  });
+
+  it('zgoda po odrzuceniu karty kosztu niczego nie wykonuje', async () => {
+    const expenseId = await paragon();
+    const przeglad = await otwarta('expense.review');
+    await dismissProposal(przeglad.id, 'not_now');
+    expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
+    expect(await karta(przeglad.id)).toMatchObject({ status: 'dismissed' });
+    const { data } = await ok(admin.from('expenses').select('is_reviewed').eq('id', expenseId).single());
+    expect(data).toEqual({ is_reviewed: false });
   });
 
   it('wyłączenie w flo_kind_flags albo killFloAgent: karta nie powstaje, koszt zapisuje się normalnie', async () => {
@@ -285,6 +294,8 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     await hosting();
     await brakujace();
     const brak = await otwarta('expense.missing');
+    const drugiKoszt = await paragon();
+    const doZgody = await otwarta('expense.review');
 
     const klientA = await sesja(ORG_A);
     const klientB = await sesja(ORG_B);
@@ -315,12 +326,17 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     try {
       expect(await listProposals()).toEqual([]);
       await dismissProposal(brak.id, 'never');
-      expect(await approveProposal(brak.id, brak.approvalVersion!)).toMatchObject({ ok: false });
+      expect(await approveProposal(doZgody.id, doZgody.approvalVersion!)).toMatchObject({ ok: false, reason: 'expired' });
     } finally {
       m.tenantId = ORG_A;
       m.userId = id[ORG_A]!;
     }
     expect(await karta(brak.id)).toMatchObject({ status: 'open' });
+    expect(await karta(doZgody.id)).toMatchObject({ status: 'open' });
+    const zetony = await ok(admin.from('flo_approvals').select('id').eq('proposal_id', doZgody.id));
+    expect(zetony.data).toEqual([]);
+    const niezmieniony = await ok(admin.from('expenses').select('is_reviewed').eq('id', drugiKoszt).single());
+    expect(niezmieniony.data).toEqual({ is_reviewed: false });
     const obce = await ok(admin.from('flo_decisions').select('kind').eq('tenant_id', ORG_B));
     expect(obce.data).toEqual([]);
   });
