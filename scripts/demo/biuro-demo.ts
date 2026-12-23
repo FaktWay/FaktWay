@@ -1,14 +1,16 @@
 /**
  * Biuro demo na bazie testowej (Z-005): biuro, jedno konto właściciela
- * i 60 firm klientów, bez dokumentów.
+ * i 60 firm klientów, a do nich dokumenty jednego miesiąca (Z-026).
  *
- *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada albo uzupełnia
+ *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty odtwarza od zera
+ *   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10    to samo dla innego miesiąca
  *   pnpm tsx scripts/demo/biuro-demo.ts --nazwa "Biuro ABC"  zmienia nazwę biura
  *   pnpm tsx scripts/demo/biuro-demo.ts --logo logo.png      zmienia logo biura
  *   pnpm tsx scripts/demo/biuro-demo.ts --reset              usuwa biuro demo i jego firmy
  *
  * Instrukcja: docs/runbooks/biuro-demo.md. Ponowne uruchomienie niczego nie
- * powiela: identyfikatory są stałe, a istniejące wiersze zostają bez zmian.
+ * powiela: identyfikatory są stałe. Dokumenty i ustawienia firm (podatki,
+ * KSeF, księgowość) wracają do stanu początkowego; samo `--nazwa` albo `--logo` ich nie rusza.
  */
 
 import { createHash } from 'node:crypto';
@@ -27,16 +29,13 @@ import { uploadRequestOptions } from '../../lib/storage/s3-timeouts';
 import { createScriptAdminClient } from '../_supabase';
 
 import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID, PROFIL_OD } from './biuro-demo-dane';
+import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from './biuro-demo-dokumenty';
 import { odmowNaProdukcji } from './straznik-produkcji';
 
 function wymagana(nazwa: string): string {
   const wartosc = process.env[nazwa]?.trim();
   if (!wartosc) throw new Error(`Brakuje zmiennej ${nazwa} (docs/runbooks/biuro-demo.md).`);
   return wartosc;
-}
-
-function sprawdz(krok: string, error: { message: string } | null): void {
-  if (error) throw new Error(`${krok}: ${error.message}`);
 }
 
 async function wierszBiura(admin: SupabaseClient): Promise<BiuroRow | null> {
@@ -219,15 +218,15 @@ export async function usunBiuroDemo(
   }
 }
 
-const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--nazwa "Nazwa"] [--logo plik.png] | --reset [--takze-dopisane]';
+const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--miesiac RRRR-MM] [--nazwa "Nazwa"] [--logo plik.png] | --reset [--takze-dopisane]';
 
 export async function uruchom(argumenty: string[]): Promise<string> {
   const { values: opcje } = parseArgs({
     args: argumenty,
-    options: { reset: { type: 'boolean' }, 'takze-dopisane': { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' } },
+    options: { reset: { type: 'boolean' }, 'takze-dopisane': { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' }, miesiac: { type: 'string' } },
   });
   if (opcje['takze-dopisane'] && !opcje.reset) throw new Error(UZYCIE);
-  if (opcje.reset && (opcje.nazwa !== undefined || opcje.logo !== undefined)) throw new Error(UZYCIE);
+  if (opcje.reset && (opcje.nazwa !== undefined || opcje.logo !== undefined || opcje.miesiac !== undefined)) throw new Error(UZYCIE);
 
   // Każdy ustawiony adres, także ten, którego to wywołanie nie użyje: mieszana konfiguracja to pomyłka.
   const adresy: Record<string, string> = {};
@@ -249,14 +248,19 @@ export async function uruchom(argumenty: string[]): Promise<string> {
     return `Usunięte: biuro demo, jego konto i firmy (${firmy}).`;
   }
 
-  // Zły plik zatrzymuje skrypt przed pierwszym zapisem.
+  // Zły miesiąc, środowisko albo plik zatrzymuje skrypt przed pierwszym zapisem.
+  const zDokumentami = opcje.miesiac !== undefined || (opcje.nazwa === undefined && opcje.logo === undefined);
+  const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac), srodowisko: srodowiskoDemo() } : null;
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
   if (logo) await sprawdzMagazyn();
   // Ten sam adres, który sprawdził strażnik.
   const admin = createScriptAdminClient(adresy.NEXT_PUBLIC_SUPABASE_URL ?? wymagana('NEXT_PUBLIC_SUPABASE_URL'));
   const biuro = await zalozBiuroDemo(admin, { nazwa: opcje.nazwa });
   if (logo) await zmienLogo(admin, logo, biuro.logo_storage_key);
-  return `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto ${KONTO_EMAIL}.`;
+  const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto ${KONTO_EMAIL}.`;
+  if (!dokumenty) return `${gotowe} Dokumentów nie zmieniałem.`;
+  const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko);
+  return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.`;
 }
 
 if (require.main === module) {

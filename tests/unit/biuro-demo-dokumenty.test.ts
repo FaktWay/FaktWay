@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+
+import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
+import { FIRMY_DEMO, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import {
+  dokumentyFirmy, miesiacDemo, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
+} from '@/scripts/demo/biuro-demo-dokumenty';
+
+/** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
+
+const TERAZ = new Date('2026-12-23T12:00:00Z');
+const MIESIAC = '2026-11';
+const zestaw = (miesiac = MIESIAC) => FIRMY_DEMO.map((f, i) => ({ f, stan: stanDocelowy(i), d: dokumentyFirmy(i, miesiac, 'test') }));
+const w = <T extends { issue_date: string }>(lista: T[], miesiac: string) => lista.filter((x) => x.issue_date.startsWith(miesiac));
+const sprzedaz = (d: DokumentyFirmy) => d.faktury.filter((x) => x.direction === 'outgoing');
+const grosze = (zl: number) => Math.round(zl * 100);
+const brutto = (lista: { gross_amount: number }[]) => lista.map((k) => k.gross_amount).sort((a, b) => a - b);
+
+describe('miesiąc demo', () => {
+  it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {
+    expect(miesiacDemo(undefined, TERAZ)).toBe('2026-11');
+    expect(miesiacDemo('2026-04', TERAZ)).toBe('2026-04');
+  });
+
+  it.each(['2026-03', '2026-12', '2027-01', '2026-13', '2026-1', '11-2026', ''])('odrzuca %j', (raw) => {
+    expect(() => miesiacDemo(raw, TERAZ)).toThrow('--miesiac');
+  });
+
+  it.each([['2026-04', '2026-01-01'], ['2026-11', '2026-01-01'], ['2027-02', '2026-01-01'], ['2027-04', '2027-01-01']])(
+    'składki preferencyjne: %s i trzy miesiące przed nim mieszczą się w 24 miesiącach od %s',
+    (miesiac, od) => expect(poczatekPreferencyjnych(miesiac)).toBe(od),
+  );
+});
+
+describe('numer KSeF', () => {
+  it('suma kontrolna zgadza się z przykładem z dokumentacji KSeF 2.0', () => {
+    expect(numerKsef('5265877635', '2025-08-26', '0100001AF629')).toBe('5265877635-20250826-0100001AF629-AF');
+  });
+});
+
+describe('dokumenty firm', () => {
+  it('stany docelowe: 31, 9 i 5 działalności oraz 12 i 3 spółki', () => {
+    const ile: Record<string, number> = {};
+    for (const { f, stan } of zestaw()) ile[`${f.rodzaj}/${stan}`] = (ile[`${f.rodzaj}/${stan}`] ?? 0) + 1;
+    expect(ile).toEqual({
+      'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5,
+      'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,
+    });
+  });
+
+  it('liczba dokumentów w miesiącu demo i mniejsza historia z trzech poprzednich miesięcy', () => {
+    for (const { f, d } of zestaw()) {
+      const s = w(sprzedaz(d), MIESIAC).length;
+      const k = w(d.koszty, MIESIAC).length;
+      if (f.rodzaj === 'dzialalnosc') {
+        expect(s, f.nazwa).toBeGreaterThanOrEqual(3);
+        expect(s, f.nazwa).toBeLessThanOrEqual(8);
+        expect(k, f.nazwa).toBeGreaterThanOrEqual(5);
+        expect(k, f.nazwa).toBeLessThanOrEqual(15);
+      } else {
+        expect(s, f.nazwa).toBeGreaterThanOrEqual(10);
+        expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
+      }
+      for (const m of ['2026-08', '2026-09', '2026-10']) {
+        const historia = w(sprzedaz(d), m).length + w(d.koszty, m).length;
+        expect(historia, `${f.nazwa} ${m}`).toBeGreaterThan(0);
+        expect(historia, `${f.nazwa} ${m}`).toBeLessThan(s + k);
+      }
+      const miesiace = new Set([...d.faktury, ...d.koszty].map((x) => x.issue_date.slice(0, 7)));
+      expect([...miesiace].sort()).toEqual(['2026-08', '2026-09', '2026-10', '2026-11']);
+    }
+  });
+
+  it('w żadnym miesiącu nie ma straty, także po składkach', () => {
+    for (const { f, d } of zestaw()) {
+      for (const m of ['2026-08', '2026-09', '2026-10', '2026-11']) {
+        const przychod = w(sprzedaz(d), m).reduce((a, x) => a + grosze(x.net_total), 0);
+        const koszt = w(d.koszty, m).reduce((a, x) => a + grosze(x.net_amount), 0);
+        expect(przychod - koszt, `${f.nazwa} ${m}`).toBeGreaterThan(200_000);
+      }
+    }
+  });
+
+  it('kwoty się sumują, a koszt z KSeF ma swoją fakturę zakupu z tymi samymi kwotami', () => {
+    for (const { d } of zestaw()) {
+      for (const x of d.faktury) expect(grosze(x.net_total) + grosze(x.vat_total)).toBe(grosze(x.gross_total));
+      for (const p of d.pozycje) {
+        const x = d.faktury.find((y) => y.id === p.invoice_id)!;
+        expect([p.net_amount, p.vat_amount, p.gross_amount]).toEqual([x.net_total, x.vat_total, x.gross_total]);
+      }
+      expect(d.pozycje).toHaveLength(d.faktury.length);
+      const zakupy = new Map(d.faktury.filter((x) => x.direction === 'incoming').map((x) => [x.id, x]));
+      for (const k of d.koszty) {
+        expect(k.source === 'ksef_inbox').toBe(k.ksef_invoice_id !== null);
+        if (!k.ksef_invoice_id) continue;
+        const x = zakupy.get(k.ksef_invoice_id)!;
+        expect([k.net_amount, k.gross_amount, k.issue_date, k.seller_nip]).toEqual([x.net_total, x.gross_total, x.issue_date, x.seller_nip]);
+        zakupy.delete(k.ksef_invoice_id);
+      }
+      expect(zakupy.size).toBe(0);
+    }
+  });
+
+  it('sprzedaż ma numer KSeF, środowisko i ścieżkę XML, a nie ma śladu wysyłki', () => {
+    for (const { f, d } of zestaw()) {
+      for (const x of sprzedaz(d)) {
+        expect(x).toMatchObject({ origin: 'ksef_import', ksef_status: 'accepted', ksef_environment: 'test', seller_nip: f.nip });
+        expect(x.xml_storage_path).toContain(x.ksef_number);
+        expect(x).not.toHaveProperty('submitted_to_ksef_at');
+        expect(x).not.toHaveProperty('offline_idempotency_key');
+      }
+    }
+  });
+
+  it('identyfikatory i numery KSeF są niepowtarzalne, a NIP-y kontrahentów zmyślone i różne od firm demo', () => {
+    const wszystkie = zestaw();
+    const faktury = wszystkie.flatMap(({ d }) => d.faktury);
+    const ids = [...faktury, ...wszystkie.flatMap(({ d }) => [...d.koszty, ...d.pozycje])].map((x) => x.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(faktury.map((x) => x.ksef_number)).size).toBe(faktury.length);
+    const firmy = new Set(FIRMY_DEMO.map((f) => f.nip));
+    for (const x of faktury) {
+      expect(x.ksef_number).toBe(numerKsef(x.seller_nip, x.issue_date, x.ksef_number.slice(20, 32)));
+      const obcy = x.direction === 'outgoing' ? x.buyer_nip : x.seller_nip;
+      expect(obcy.startsWith(PREFIKS_NIP) && validateNipChecksum(obcy) && !firmy.has(obcy), obcy).toBe(true);
+    }
+  });
+
+  it('nieopisane koszty są tylko w miesiącu demo i tylko tam, gdzie wynikają ze stanu', () => {
+    for (const { f, stan, d } of zestaw()) {
+      const nieopisane = d.koszty.filter((k) => !k.is_reviewed);
+      expect(nieopisane.every((k) => k.issue_date.startsWith(MIESIAC))).toBe(true);
+      const ile = stan === 'czeka' || stan === 'do_decyzji' ? [1, 2] : [0];
+      expect(ile, `${f.nazwa} ${stan}`).toContain(nieopisane.length);
+      expect(d.pytania.map((p) => p.kosztId).sort()).toEqual(stan === 'czeka' ? nieopisane.map((k) => k.id).sort() : []);
+      if (stan === 'czeka') expect(nieopisane.every((k) => k.source !== 'ksef_inbox' && k.ksef_invoice_id === null)).toBe(true);
+    }
+  });
+
+  it('do decyzji są koszty od nowego dostawcy i wyraźnie większe niż zwykle, a opisane są zwyczajne', () => {
+    let nowych = 0;
+    let duzych = 0;
+    for (const { f, stan, d } of zestaw()) {
+      const historia = d.koszty.filter((k) => !k.issue_date.startsWith(MIESIAC));
+      const znani = new Set(historia.map((k) => k.seller_nip));
+      const kwoty = brutto(historia);
+      expect(kwoty.length).toBeGreaterThanOrEqual(5);
+      const mediana = kwoty[Math.floor(kwoty.length / 2)]!;
+      for (const k of w(d.koszty, MIESIAC)) {
+        const nowy = !znani.has(k.seller_nip);
+        const duzy = k.gross_amount >= 1000 && k.gross_amount > 3 * mediana;
+        if (k.is_reviewed) expect([nowy, duzy], `${f.nazwa} ${k.document_number}`).toEqual([false, false]);
+        if (stan === 'do_decyzji' && !k.is_reviewed) {
+          expect(nowy !== duzy).toBe(true);
+          if (nowy) nowych += 1; else duzych += 1;
+        }
+      }
+    }
+    expect(nowych).toBeGreaterThan(0);
+    expect(duzych).toBeGreaterThan(0);
+  });
+
+  it('ten sam miesiąc daje te same dane, a inny przesuwa tylko daty i to, co z nich wynika', () => {
+    expect(zestaw()).toEqual(zestaw());
+    const bezDat = (miesiac: string) => zestaw(miesiac).map(({ stan, d }) => ({
+      stan,
+      pytania: d.pytania,
+      faktury: d.faktury.map((x) => [x.id, x.direction, x.issue_date.slice(8), x.net_total, x.gross_total, x.buyer_nip, x.seller_nip]),
+      koszty: d.koszty.map((k) => [k.id, k.source, k.issue_date.slice(8), k.gross_amount, k.is_reviewed, k.seller_nip]),
+    }));
+    expect(bezDat('2026-06')).toEqual(bezDat(MIESIAC));
+    const daty = new Set(zestaw('2026-06').flatMap(({ d }) => d.koszty.map((k) => k.issue_date.slice(0, 7))));
+    expect([...daty].sort()).toEqual(['2026-03', '2026-04', '2026-05', '2026-06']);
+  });
+});
