@@ -16,8 +16,9 @@
 -- i kwota się nie zmieniły.
 --
 -- Firmy biura pochodzą tylko z moi_klienci_biura() (00244). Stan należy do
--- firmy i miesiąca, jak w 00244: po zmianie biura widzi go i wysyła nowe
--- biuro, a biuro_id wskazuje to, które zatwierdziło (NULL, gdy je usunięto).
+-- firmy i miesiąca, jak w 00244: po zmianie biura widzi go nowe biuro. Wysłać
+-- może jednak tylko kwoty, które samo zatwierdziło: biuro_id wersji wskazuje
+-- biuro, które za nią odpowiada (NULL, gdy je usunięto).
 --
 -- Wszystkie trzy zapisy blokują wiersz miesiąca w biuro_miesiace, więc dla
 -- jednej firmy i miesiąca idą po kolei.
@@ -130,7 +131,7 @@ BEGIN
     FROM public.biuro_kwoty AS k
    WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac;
 
-  -- Te same kwoty: miesiąc ma nową datę zatwierdzenia, wersja i wysłanie zostają.
+  -- Te same kwoty zatwierdzone przez to samo biuro: miesiąc ma nową datę zatwierdzenia, wersja i wysłanie zostają.
   SELECT count(DISTINCT k.id) = count(*) AND count(*) = (
        SELECT count(*) FROM public.biuro_kwoty AS o
         WHERE o.tenant_id = p_tenant AND o.miesiac = p_miesiac AND o.wersja = v_wersja
@@ -139,6 +140,7 @@ BEGIN
     FROM jsonb_array_elements(p_kwoty) AS e
     LEFT JOIN public.biuro_kwoty AS k
       ON k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+     AND k.biuro_id = v_biuro
      AND k.rodzaj = e.value ->> 'rodzaj'
      AND k.kwota_gr = (e.value ->> 'kwota_gr')::bigint
      AND k.termin = (e.value ->> 'termin')::date;
@@ -156,10 +158,11 @@ BEGIN
       FROM jsonb_array_elements(p_kwoty) AS e;
   END IF;
 
+  -- Bez numeru wersji: dziennik widzi klient, a o niewysłanej poprawce ma się nie dowiedzieć.
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (
     p_tenant, v_user, 'biuro.month_approved', 'tenant', p_tenant,
-    jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja, 'nowa_wersja', NOT v_te_same)
+    jsonb_build_object('miesiac', p_miesiac)
   );
   RETURN v_wersja;
 END;
@@ -179,8 +182,9 @@ AS $$
 #variable_conflict use_column
 DECLARE
   v_user UUID := auth.uid();
-  v_moje UUID[];
+  v_moje JSONB;
   v_tenant UUID;
+  v_biuro UUID;
   v_zatwierdzono TIMESTAMPTZ;
   v_wersja INTEGER;
   v_zaplacone JSONB;
@@ -192,13 +196,17 @@ BEGIN
     RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
   END IF;
 
-  v_moje := ARRAY(SELECT f.tenant_id FROM public.moi_klienci_biura() AS f);
+  -- Raz dla całej listy: firma i jej biuro, tylko klienci zalogowanego.
+  SELECT COALESCE(jsonb_object_agg(f.tenant_id, f.biuro_id), '{}'::jsonb) INTO v_moje
+    FROM public.moi_klienci_biura() AS f;
 
   -- Stała kolejność firm: dwa wysłania naraz nie zablokują się nawzajem.
   FOR v_tenant IN SELECT DISTINCT t.id FROM unnest(p_tenants) AS t(id) ORDER BY t.id LOOP
     tenant_id := v_tenant;
 
-    IF v_tenant <> ALL (v_moje) THEN
+    v_biuro := (v_moje ->> v_tenant::text)::uuid;
+
+    IF v_biuro IS NULL THEN
       wynik := 'brak_dostepu';
       RETURN NEXT;
       CONTINUE;
@@ -213,7 +221,11 @@ BEGIN
       FROM public.biuro_kwoty AS k
      WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac;
 
-    IF v_zatwierdzono IS NULL OR v_wersja IS NULL THEN
+    -- Kwoty zatwierdzone przez poprzednie biuro czekają na zatwierdzenie przez obecne.
+    IF v_zatwierdzono IS NULL OR NOT EXISTS (
+      SELECT 1 FROM public.biuro_kwoty AS k
+       WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja AND k.biuro_id = v_biuro
+    ) THEN
       wynik := 'niezatwierdzony';
       RETURN NEXT;
       CONTINUE;
@@ -274,17 +286,10 @@ DECLARE
 BEGIN
   SELECT * INTO v_kwota FROM public.biuro_kwoty AS k WHERE k.id = p_id;
 
-  -- Pracownik biura z rolą admin w firmie klienta to dalej biuro. Owner to
-  -- właściciel firmy, także gdy sam prowadzi biuro. Brak wiersza: ta sama odmowa.
-  IF NOT (
-    public.has_org_role(v_kwota.tenant_id, 'owner')
-    OR (
-      public.has_org_role(v_kwota.tenant_id, 'admin')
-      AND NOT EXISTS (
-        SELECT 1 FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = v_kwota.tenant_id
-      )
-    )
-  ) THEN
+  -- Pracownik biura tej firmy to biuro bez względu na rolę w niej, także owner
+  -- (tak zostaje, gdy biuro zakłada klientowi firmę). Brak wiersza: ta sama odmowa.
+  IF NOT (public.has_org_role(v_kwota.tenant_id, 'owner') OR public.has_org_role(v_kwota.tenant_id, 'admin'))
+     OR EXISTS (SELECT 1 FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = v_kwota.tenant_id) THEN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
   IF p_zaplacone IS NULL THEN
@@ -338,7 +343,7 @@ COMMENT ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) IS
 COMMENT ON FUNCTION public.biuro_wyslij_kwoty(UUID[], DATE) IS
   '00245: wysyła klientom ostatnią zatwierdzoną wersję; wynik dla każdej firmy: wyslano, niezatwierdzony albo brak_dostepu.';
 COMMENT ON FUNCTION public.klient_oznacz_zaplacone(UUID, BOOLEAN) IS
-  '00245: klient (owner albo admin) oznacza widoczną kwotę jako zapłaconą albo to cofa; nie biuro.';
+  '00245: klient (owner albo admin) oznacza widoczną kwotę jako zapłaconą albo to cofa; nigdy pracownik biura tej firmy.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.moje_wyslane_kwoty() FROM PUBLIC, anon, authenticated, service_role;

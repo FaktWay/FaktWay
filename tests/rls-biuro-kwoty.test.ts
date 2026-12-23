@@ -19,7 +19,7 @@ import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-envi
  *
  * Biuro A ma klientów A1 i A2, biuro B klienta B1. `pracownik-a` ma w A1 rolę
  * admin, żeby było widać, że „zapłacone” nie zależy od samej roli w firmie.
- * `wlasciciel-a2` pracuje w biurze A i jest właścicielem firmy A2.
+ * `wlasciciel-a2` pracuje w biurze A i ma rolę owner w firmie klienta A2.
  */
 
 const hasDatabase = Boolean(
@@ -238,7 +238,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(await ileWpisow('biuro.amount_paid_marked')).toBe(przed + 2);
   });
 
-  it('pracownik biura nie oznaczy „zapłacone” za klienta, także z rolą admin; właściciel firmy pracujący w biurze może', async () => {
+  it('pracownik biura nie oznaczy „zapłacone” za klienta, także z rolą admin albo owner w firmie', async () => {
     await zatwierdz(kwoty(100));
     await zatwierdz(kwoty(200), A2);
     await wyslij([A1, A2]);
@@ -251,8 +251,16 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await zaplac(osoba, org, a1.id), osoba).toEqual(odmowa);
     }
     expect(await zaplac('klient-a1', A1, uuid(777))).toEqual(odmowa);
-    expect((await wBazie(A1)).every((k) => k.zaplacono_o === null)).toBe(true);
-    expect(await zaplac('wlasciciel-a2', A2, a2.id)).toEqual({ ok: true });
+    expect(await zaplac('wlasciciel-a2', A2, a2.id)).toEqual(odmowa);
+    // Biuro założyło klientowi firmę i zostało w niej jako owner.
+    const rola = (role: string) => admin.from('memberships').update({ role }).eq('organization_id', A1).eq('user_id', id['pracownik-a']);
+    expect((await rola('owner')).error).toBeNull();
+    try {
+      expect(await zaplac('pracownik-a', A1, a1.id)).toEqual(odmowa);
+    } finally {
+      expect((await rola('admin')).error).toBeNull();
+    }
+    expect([...(await wBazie(A1)), ...(await wBazie(A2))].every((k) => k.zaplacono_o === null)).toBe(true);
   });
 
   it('drugie zatwierdzenie to wersja 2: pierwsza bez zmian, klient widzi ją do wysłania drugiej', async () => {
@@ -395,6 +403,38 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       await boss.stop({ graceful: false, close: true });
     }
     expect((await wBazie()).every((k) => k.zaplacono_o === null)).toBe(true);
+  });
+
+  it('po zmianie biura nowe nie wyśle kwot poprzedniego, dopóki samo ich nie zatwierdzi', async () => {
+    await zatwierdz(kwoty(100));
+    const przenies = (biuro_id: string) => admin.from('biuro_klienci').update({ biuro_id }).eq('tenant_id', A1);
+    expect((await przenies(BIURO_B)).error).toBeNull();
+    await zapisz('memberships', [{ organization_id: A1, user_id: id['pracownik-b'], role: 'accountant', status: 'active' }]);
+    try {
+      const b = await jako('pracownik-b');
+      const wyslijB = async () => {
+        const w = await wyslijKwotyKlientom(b, [A1], MIESIAC);
+        return w.ok && w.wyniki.get(A1);
+      };
+      expect(await wyslijB()).toBe('niezatwierdzony');
+      expect((await wBazie()).every((k) => k.wyslano_o === null)).toBe(true);
+      // Te same kwoty, ale odpowiada za nie inne biuro: nowa wersja.
+      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100))).toEqual({ ok: true, wersja: 2 });
+      expect(await wyslijB()).toBe('wyslano');
+      expect((await wBazie()).map((k) => [k.wersja, k.biuro_id])).toEqual([[1, BIURO_A], [1, BIURO_A], [2, BIURO_B], [2, BIURO_B]]);
+    } finally {
+      expect((await przenies(BIURO_A)).error).toBeNull();
+      await admin.from('memberships').delete().eq('organization_id', A1).eq('user_id', id['pracownik-b']);
+    }
+  });
+
+  it('dziennik firmy nie zdradza kwot ani numeru niewysłanej wersji', async () => {
+    await zatwierdz(kwoty(100));
+    await zatwierdz(kwoty(300));
+    const { data, error } = await admin.from('audit_logs').select('metadata').eq('action', 'biuro.month_approved')
+      .eq('tenant_id', A1).order('created_at', { ascending: false }).limit(2);
+    expect(error).toBeNull();
+    expect(data).toEqual([{ metadata: { miesiac: '2026-11-01' } }, { metadata: { miesiac: '2026-11-01' } }]);
   });
 
   it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {
