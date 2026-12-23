@@ -58,13 +58,14 @@ export interface OpcjeOdczytu {
   /** Wersje profilu, jeśli wołający już je przeczytał (bez drugiego zapytania). */
   wersje?: readonly WersjaProfilu[];
   /**
-   * Czy odbiorca widzi kwoty z sekcji parametrów z podpisem (Z-018). Domyślnie nie; `true` podaje tylko
+   * Czy odbiorca widzi kwoty z sekcji parametrów z podpisem (Z-018). Domyślnie nie: wiersz najmu jest wtedy w `braki`,
+   * a nie w `wiersze`, więc kto liczy kwotę, dostaje brak, a nie niższy przychód (listy wołających pilnuje test). `true` podaje tylko
    * `czytajTenMiesiac` po sprawdzeniu pracownika biura (`lib/biuro/widok-kwot.ts`).
    */
   kwotyDlaBiura?: boolean;
   /**
    * Plik JPK_EWP (Z-018): świadomy wyjątek od zasłaniania. Dokument dla urzędu musi mieć komplet wierszy ze stawkami
-   * i powstaje jak przed zasadą „kwoty widzi biuro”; nie ma w nim kwoty podatku ani składek.
+   * i powstaje jak przed zasadą „kwoty widzi biuro”, także dla klienta: zasłonięty jest ekran, nie dokument. Nie ma w nim kwoty podatku ani składek.
    */
   doPliku?: true;
 }

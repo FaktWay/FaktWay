@@ -46,7 +46,7 @@ export function zdanieZaslonietych(braki: readonly BrakEwidencji[]): string | nu
   const dokumenty = braki.filter((b) => b.zasloniety).map((b) => b.dokument);
   if (dokumenty.length === 0) return null;
   return (
-    `Stawki przychodów z najmu (${dokumenty.join(', ')}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, ` +
+    `Stawki przychodów z najmu (${dokumenty.join(', ')}) widzi na ekranie tylko biuro rachunkowe, jeśli prowadzi firmę, ` +
     'więc nie ma ich w tej ewidencji, a sum za ten miesiąc nie podajemy.'
   );
 }

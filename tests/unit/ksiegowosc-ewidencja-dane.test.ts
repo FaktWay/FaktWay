@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -349,7 +351,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       const { default: EwidencjaPage } = await import('@/app/(dashboard)/reports/ewidencja/page');
       const { renderToStaticMarkup } = await import('react-dom/server');
       const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
-      expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+      expect(html).toContain('widzi na ekranie tylko biuro rachunkowe');
       expect(html).toContain('(FV/1/2026)');
       expect(html).toContain('Plik od 01.01.2026 do 31.03.2026 obejmuje też przychody z najmu');
       expect(html).not.toMatch(/nie powstaje|Braki w ewidencji|zgłoszeniu w Pomocy|2[\s\u00a0]?000,00/);
@@ -358,7 +360,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       const wywolujacy = { headers: {}, org: { tenantId: 'firma-1', role: 'owner' }, db: atrapa(dane).client, user: { id: 'u1' } } as never;
       const telefon = await (await ledgerForMobile(wywolujacy, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
       expect(telefon).toMatchObject({
-        braki: [], sumy: null, uwaga: expect.stringContaining('(FV/1/2026) pokazujemy tylko biuru rachunkowemu'),
+        braki: [], sumy: null, uwaga: expect.stringContaining('(FV/1/2026) widzi na ekranie tylko biuro rachunkowe'),
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
@@ -379,7 +381,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       const samNajem = { ...dane, faktury: [faktura()], pozycje: [] };
       strona.supabase = atrapa(samNajem).client;
       const htmlNajem = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
-      expect(htmlNajem).toContain('(FV/1/2026) pokazujemy tylko biuru');
+      expect(htmlNajem).toContain('(FV/1/2026) widzi na ekranie tylko biuro');
       expect(htmlNajem).not.toMatch(/ewidencja nie ma przychodów|nie ma wpisów, więc plik/);
       const telefonNajem = await (await ledgerForMobile({ ...(wywolujacy as object), db: atrapa(samNajem).client } as never, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
       expect(telefonNajem).toMatchObject({ wiersze: [], braki: [], uwaga: expect.stringContaining('FV/1/2026'), plik: { mozna: true } });
@@ -425,10 +427,51 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     const dane = { faktury: [faktura()], wersje: [NAJEM] };
     const { html, telefon } = await ekrany(dane, 'owner');
     expect(html).toContain('Brak progu najmu w parametrach');
-    expect(html).not.toMatch(/obejmuje też przychody z najmu|pokazujemy tylko biuru/);
+    expect(html).not.toMatch(/obejmuje też przychody z najmu|widzi na ekranie tylko biuro/);
     expect(telefon).toMatchObject({ uwaga: null, braki: [expect.stringContaining('Brak progu najmu')], plik: { mozna: false } });
     expect(telefon).not.toHaveProperty('zasloniete');
     expect(await (await import('@/lib/ksiegowosc/ewidencja-pliki')).pobierzJpkEwp(ctx(dane), DANE_PLIKU)).toMatchObject({ success: false });
+  });
+
+  // Zasłonięty wiersz znika z `wiersze` i jest w `braki`. Nowe miejsce czytające ewidencję musi świadomie wybrać jedną z dróg niżej.
+  it('ewidencję czytają tylko cztery miejsca: plik z kompletem, „Ten miesiąc” z decyzją o biurze i dwa ekrany', () => {
+    const pliki = ['app', 'lib', 'components'].flatMap((k) =>
+      readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => `${k}/${f}`),
+    );
+    const wolania = pliki.flatMap((plik) =>
+      [...readFileSync(plik, 'utf8').matchAll(/(?<!function )\b(czytajEwidencje|progNajmuZParametrow|zbudujEwidencje)\((.*)/g)].map((w) => {
+        const droga = /kwotyDlaBiura/.test(w[2]) ? 'decyzja o biurze' : /doPliku: true/.test(w[2]) ? 'komplet' : 'zasłonięte';
+        return `${plik}: ${w[1]}, ${droga}`;
+      }),
+    );
+    expect(wolania.sort()).toEqual([
+      'app/(dashboard)/reports/ewidencja/page.tsx: czytajEwidencje, zasłonięte',
+      'lib/api/mobile/ksiegowosc-ksiegi.ts: czytajEwidencje, zasłonięte',
+      'lib/ksiegowosc/ewidencja-dane.ts: zbudujEwidencje, decyzja o biurze',
+      'lib/ksiegowosc/ewidencja-pliki.ts: czytajEwidencje, komplet',
+      'lib/ksiegowosc/ten-miesiac-dane.ts: czytajEwidencje, decyzja o biurze',
+    ]);
+  });
+
+  it('silnik „Ten miesiąc” nie liczy podatku ani zdrowotnej z ewidencji z zasłoniętym najmem, tylko daje brak', async () => {
+    podpis.jest = true;
+    const { tenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac');
+    const { parametryRoku } = await import('@/lib/ksiegowosc/parametry');
+    // Zwykła faktura obok najmu: gdyby silnik pominął `braki`, policzyłby kwoty z samej tej faktury.
+    const dane = {
+      faktury: [faktura({ id: 'f0', internal_number: 'FV/0/2026' }), faktura()],
+      pozycje: [{ id: 'p0', invoice_id: 'f0', net_amount: 1000, ryczalt_rate: 12 }],
+      wersje: [NAJEM],
+    };
+    const policz = async (kwotyDlaBiura: boolean) => {
+      const e = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura });
+      if (!e.ok) throw new Error(e.komunikat);
+      const w = tenMiesiac({ miesiac: '2026-03', ewidencja: e.ewidencja, vat: null, wersje: e.wersje, platnosci: [], parametry: parametryRoku });
+      if (!w.ok) throw new Error(w.braki.join(' '));
+      return [w.wynik.przychodGr, w.wynik.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)];
+    };
+    expect(await policz(false)).toEqual([null, ['zus_spoleczne']]);
+    expect(await policz(true)).toEqual([200_000, ['ryczalt', 'zus_spoleczne', 'zdrowotna']]);
   });
 
   it('rola bez pobierania: opis pliku zostaje, a formularza i pobrania nie ma', async () => {
@@ -442,7 +485,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
   it('rok bez ryczałtu: uwaga jak dotąd, bez znacznika zasłoniętych wierszy', async () => {
     podpis.jest = true;
     const { html, telefon } = await ekrany({ wersje: [{ ...PROFIL, forma: 'skala', stawka_domyslna: null }] }, 'owner');
-    expect(html).not.toContain('pokazujemy tylko biuru');
+    expect(html).not.toContain('widzi na ekranie tylko biuro');
     expect(telefon).not.toHaveProperty('zasloniete');
   });
 
