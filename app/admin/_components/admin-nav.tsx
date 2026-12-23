@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Flag,
   Gauge,
+  Landmark,
   LifeBuoy,
   Send,
   Users,
@@ -27,6 +28,7 @@ interface AdminNavLink {
 const LINKS: AdminNavLink[] = [
   { href: '/admin', label: 'Dashboard', icon: Gauge },
   { href: '/admin/users', label: 'Użytkownicy', icon: Users },
+  { href: '/admin/biura', label: 'Biura', icon: Landmark },
   { href: '/admin/system', label: 'System', icon: ActivitySquare },
   { href: '/admin/ksef', label: 'KSeF — cykl życia', icon: Send },
   { href: '/admin/centrum/bledy', label: 'Błędy wysyłki', icon: CircleAlert },
