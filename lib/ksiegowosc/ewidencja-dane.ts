@@ -39,6 +39,7 @@ import {
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
 import { nbpRateForCost } from '@/lib/nbp/client';
@@ -56,6 +57,17 @@ export interface OpcjeOdczytu {
   kurs?: (waluta: string, dzien: string) => Promise<RateLookup>;
   /** Wersje profilu, jeśli wołający już je przeczytał (bez drugiego zapytania). */
   wersje?: readonly WersjaProfilu[];
+  /**
+   * Czy odbiorca widzi kwoty z sekcji parametrów z podpisem (Z-018). Domyślnie nie: wiersz najmu jest wtedy w `braki`,
+   * a nie w `wiersze`, więc kto liczy kwotę, dostaje brak, a nie niższy przychód (listy wołających pilnuje test). `true` podaje tylko
+   * `czytajTenMiesiac` po sprawdzeniu pracownika biura (`lib/biuro/widok-kwot.ts`).
+   */
+  kwotyDlaBiura?: boolean;
+  /**
+   * Plik JPK_EWP (Z-018): świadomy wyjątek od zasłaniania. Dokument dla urzędu musi mieć komplet wierszy ze stawkami
+   * i powstaje jak przed zasadą „kwoty widzi biuro”, także dla klienta: zasłonięty jest ekran, nie dokument. Nie ma w nim kwoty podatku ani składek.
+   */
+  doPliku?: true;
 }
 
 export const KOMUNIKAT_SRODOWISKO =
@@ -258,9 +270,13 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
 /**
  * Próg najmu dla ewidencji (K4) z parametrów roku. D7: sekcja ryczałtu
  * niepotwierdzona przez księgową to brak przy wierszach najmu, bo podział na
- * stawki trafia do pliku JPK_EWP.
+ * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi na ekranie tylko
+ * pracownik biura (`jawny`: on albo plik JPK_EWP, który powstaje jak dotąd).
+ * Klient, z biurem czy bez, ma po podpisie ten sam ekran co przed nim: bez
+ * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy; podpis
+ * niczego mu nie zabiera, dochodzi tylko plik.
  */
-export function progNajmuZParametrow(rok: number): ProgNajmu {
+export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
   const brak = brakujace(rok, ['ryczalt']).find((b) => b.powod !== 'brak_liczby');
   if (brak) return { brak: brak.komunikat };
   const l = parametryRoku(rok)?.ryczalt.liczby;
@@ -270,6 +286,8 @@ export function progNajmuZParametrow(rok: number): ProgNajmu {
   if (progGr === null || stawkaNajmuPb === null || stawkaPonadProgPb === null) {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
+  // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }
 
@@ -428,7 +446,7 @@ export async function czytajEwidencje(
     ]);
     return {
       ok: true,
-      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok) }),
+      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura === true || opcje.doPliku === true) }),
       wpisy,
       wersje,
     };

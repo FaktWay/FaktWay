@@ -301,7 +301,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
   if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set([...d7.values(), ...brakVat])], rozliczenia: tegoMiesiaca, zaplatyReczne };
 
-  const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w);
+  const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
   if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], rozliczenia: tegoMiesiaca, zaplatyReczne, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const platnosci: Platnosc[] = odczyt.r
@@ -426,13 +426,14 @@ async function czytajKsiegi(
   miesiac: string,
   forma: WersjaProfilu['forma'],
   wersje: readonly WersjaProfilu[],
+  kwotyDlaBiura: boolean,
 ): Promise<
   | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>; bladOdczytuPoprzedniego?: true }
   | { ok: false; komunikat: string; bladOdczytu?: true }
 > {
   const rok = Number(miesiac.slice(0, 4));
   if (forma === 'ryczalt') {
-    const e = await czytajEwidencje(client, tenantId, rok, { wersje });
+    const e = await czytajEwidencje(client, tenantId, rok, { wersje, kwotyDlaBiura });
     return e.ok ? { ok: true, wejscie: { ewidencja: e.ewidencja } } : { ...e, ...(e.komunikat === KOMUNIKAT_ODCZYT ? { bladOdczytu: true as const } : {}) };
   }
   const [biezacy, poprzedni] = await Promise.all([

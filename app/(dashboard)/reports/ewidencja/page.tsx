@@ -6,6 +6,7 @@ import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-r
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { zdanieZaslonietych } from '@/lib/biuro/widok-kwot';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -157,9 +158,11 @@ export default async function EwidencjaPage({
 
 function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewidencja; od: string; doDnia: string; tytul: string }) {
   const wiersze = ewidencja.wiersze.filter((w) => wOkresie(w.dataPrzychodu, od, doDnia));
-  const braki = brakiOkresu(ewidencja, od, doDnia);
+  const wszystkie = brakiOkresu(ewidencja, od, doDnia);
+  const braki = wszystkie.filter((b) => !b.zasloniety);
+  const zasloniete = zdanieZaslonietych(wszystkie);
   const pominiete = ewidencja.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia));
-  const sumy = braki.length === 0 ? sumyOkresu(wiersze) : null;
+  const sumy = wszystkie.length === 0 ? sumyOkresu(wiersze) : null;
 
   return (
     <Card>
@@ -183,12 +186,13 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
             </AlertDescription>
           </Alert>
         ) : null}
+        {zasloniete ? <p className="text-sm">{zasloniete}</p> : null}
         {pominiete.length > 0 ? (
           <p className="text-muted-foreground text-xs">
             Poza ewidencją: {pominiete.map((p) => p.numer).join(', ')}. {pominiete[0].powod}
           </p>
         ) : null}
-        {wiersze.length === 0 ? (
+        {wiersze.length === 0 && zasloniete ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu ewidencja nie ma przychodów.</p>
         ) : (
           <Table aria-label="Wiersze ewidencji przychodów">
@@ -339,7 +343,8 @@ function PlikJpk({
   if (od > dzis) {
     tresc = <p className="text-sm">Plik za {rok} r. powstanie po rozpoczęciu roku.</p>;
   } else {
-    const braki = brakiOkresu(ewidencja, od, doDnia);
+    const wszystkie = brakiOkresu(ewidencja, od, doDnia);
+    const braki = wszystkie.filter((b) => !b.zasloniety);
     const wiersze = ewidencja.wiersze.filter((w) => wOkresie(w.dataPrzychodu, od, doDnia));
     const miesiaceBrakow = [...new Set(braki.map((b) => b.dzien.slice(0, 7)))].map(monthLabel);
     if (braki.length > 0) {
@@ -348,14 +353,16 @@ function PlikJpk({
           Plik {okres} powstanie, gdy ewidencja nie będzie mieć braków. Braki są w miesiącach: {miesiaceBrakow.join(', ')}.
         </p>
       );
-    } else if (wiersze.length === 0) {
+    } else if (wiersze.length === 0 && wszystkie.length === 0) {
       tresc = <p className="text-sm">Ewidencja {okres} nie ma wpisów, więc plik byłby pusty.</p>;
     } else {
       tresc = (
         <>
           <p className="text-sm">
-            Plik {okres}: wiersze {wiersze.length}, przychód razem {zl(sumyOkresu(wiersze).razemGr)}. Plik za cały zamknięty
-            rok ma cel „złożenie po raz pierwszy”, za część roku „na żądanie urzędu”.
+            {wszystkie.length > 0
+              ? `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy, a numery „Lp.” w pliku mogą być inne niż na ekranie.`
+              : `Plik ${okres}: wiersze ${wiersze.length}, przychód razem ${zl(sumyOkresu(wiersze).razemGr)}.`}{' '}
+            Plik za cały zamknięty rok ma cel „złożenie po raz pierwszy”, za część roku „na żądanie urzędu”.
           </p>
           {mozePobrac ? (
             <JpkEwpPobierz rok={rok} doMiesiaca={miesiac} />

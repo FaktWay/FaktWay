@@ -1,5 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajEwidencje, czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
@@ -10,6 +12,39 @@ import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
  * wystawione w roku albo później za sprzedaż z roku (F11-C3), FP, waluty
  * i komunikaty fail-closed.
  */
+
+// Podpis księgowej w atrapie tylko dla testu progu najmu (Z-018); pozostałe testy idą na prawdziwych sekcjach.
+const podpis = vi.hoisted(() => ({ jest: false, bezProgu: false }));
+vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  return {
+    ...prawdziwe,
+    brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)),
+    parametryRoku: (rok: number) => {
+      const p = prawdziwe.parametryRoku(rok);
+      if (!p || !podpis.bezProgu) return p;
+      return { ...p, ryczalt: { ...p.ryczalt, liczby: { ...p.ryczalt.liczby, progStawki8_5: { ...p.ryczalt.liczby.progStawki8_5, wartosc: null } } } };
+    },
+  };
+});
+
+// Kto jest pracownikiem biura, sprawdza `biuro-widok-kwot.test.tsx`; tu odbiorca `biuro` nim jest.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => false,
+}));
+
+// Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner' }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
+  czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
+}));
+vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: 'firma-1', role: strona.rola, supabase: strona.supabase }) }));
+vi.mock('@/lib/audit/log', () => ({ logAudit: strona.audyt }));
+vi.mock('@/lib/exports/tax-office', async (orig) => ({ ...(await orig<object>()), readTenantTaxOffice: async () => '0271' }));
+vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => '/reports/ewidencja', useSearchParams: () => new URLSearchParams() }));
 
 type Wywolanie = { tabela: string; metoda: string; args: unknown[] };
 
@@ -51,6 +86,8 @@ function atrapa(dane: Dane) {
         const w = dane.wpisy ?? [];
         return { data: w, count: w.length, error: null };
       }
+      if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
+      if (tabela === 'tax_settlements') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -273,5 +310,226 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
       expect(wywolania.some((w) => w.tabela === 'invoices' && w.metoda === 'in')).toBe(false);
     }
+  });
+});
+
+describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
+  it('klient dostaje brak przy wierszu najmu, a odczyt dla biura wiersz ze stawką', async () => {
+    podpis.jest = true;
+    try {
+      const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
+      const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
+      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
+      const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
+      expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
+    } finally {
+      podpis.jest = false;
+    }
+  });
+
+  it('klient: strona i telefon nie pokazują stawki najmu ani sum, a plik JPK_EWP powstaje jak dotąd, z kompletem wierszy', async () => {
+    podpis.jest = true;
+    try {
+      const dane = {
+        faktury: [faktura({ id: 'f0', internal_number: 'FV/0/2026', issue_date: '2026-03-02', sale_date: '2026-03-02' }), faktura()],
+        // Własna stawka pierwszej faktury: zwykły wiersz obok najmu, więc plik mógłby powstać bez wiersza najmu.
+        pozycje: [{ id: 'p0', invoice_id: 'f0', net_amount: 1000, ryczalt_rate: 12 }],
+        wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }],
+      };
+      const { pobierzJpkEwp } = await import('@/lib/ksiegowosc/ewidencja-pliki');
+      const plik = await pobierzJpkEwp(
+        { client: atrapa(dane).client, tenantId: 'firma-1', userId: 'u1' } as never,
+        { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
+      );
+      if (!plik.success) throw new Error(plik.error);
+      expect(plik.xml.match(/<EWPWiersz[ >]/g)).toHaveLength(2);
+      expect(plik.xml).toContain('FV/0/2026');
+      expect(plik.xml).toContain('FV/1/2026');
+      expect(strona.audyt).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ liczbaWierszy: 2, sumaGr: 200_000 }) }));
+
+      strona.supabase = atrapa(dane).client;
+      const { default: EwidencjaPage } = await import('@/app/(dashboard)/reports/ewidencja/page');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(html).toContain('nie pokazujemy na ekranie firmy');
+      expect(html).toContain('(FV/1/2026)');
+      expect(html).toContain('Plik od 01.01.2026 do 31.03.2026 obejmuje też przychody z najmu');
+      expect(html).not.toMatch(/nie powstaje|Braki w ewidencji|zgłoszeniu w Pomocy|2[\s\u00a0]?000,00/);
+
+      const { ledgerForMobile } = await import('@/lib/api/mobile/ksiegowosc-ksiegi');
+      const wywolujacy = { headers: {}, org: { tenantId: 'firma-1', role: 'owner' }, db: atrapa(dane).client, user: { id: 'u1' } } as never;
+      const telefon = await (await ledgerForMobile(wywolujacy, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefon).toMatchObject({
+        braki: [], sumy: null, uwaga: expect.stringContaining('(FV/1/2026) nie pokazujemy na ekranie firmy'),
+        plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
+      });
+      expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
+
+      // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
+      const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };
+      strona.supabase = atrapa(zBrakiem).client;
+      const htmlBrak = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(htmlBrak).toContain('plik JPK_EWP nie powstaje');
+      expect(htmlBrak).not.toContain('obejmuje też przychody z najmu');
+      expect(htmlBrak).toContain('powstanie, gdy ewidencja nie będzie mieć braków');
+      expect(await pobierzJpkEwp(
+        { client: atrapa(zBrakiem).client, tenantId: 'firma-1', userId: 'u1' } as never,
+        { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
+      )).toMatchObject({ success: false, error: expect.stringContaining('dopóki ewidencja ma braki') });
+
+      // Miesiąc z samym najmem: ani strona, ani telefon nie piszą, że nie ma przychodów; plik dalej jest.
+      const samNajem = { ...dane, faktury: [faktura()], pozycje: [] };
+      strona.supabase = atrapa(samNajem).client;
+      const htmlNajem = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(htmlNajem).toContain('(FV/1/2026) nie pokazujemy na ekranie firmy');
+      expect(htmlNajem).not.toMatch(/ewidencja nie ma przychodów|nie ma wpisów, więc plik/);
+      const telefonNajem = await (await ledgerForMobile({ ...(wywolujacy as object), db: atrapa(samNajem).client } as never, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefonNajem).toMatchObject({ wiersze: [], braki: [], uwaga: expect.stringContaining('FV/1/2026'), plik: { mozna: true } });
+
+      // Prawdziwy brak we wcześniejszym miesiącu: marzec nie obiecuje pliku, a karta pliku odmawia.
+      const brakWczesniej = { ...dane, faktury: [faktura({ id: 'f0', issue_date: '2026-01-05', sale_date: '2026-01-05' }), faktura()], pozycje: [], wersje: [{ ...dane.wersje[0], valid_from: '2026-02-01' }] };
+      const telefonBrak = await (await ledgerForMobile({ ...(wywolujacy as object), db: atrapa(brakWczesniej).client } as never, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefonBrak.uwaga).not.toContain('JPK_EWP');
+      expect(telefonBrak.plik).toMatchObject({ mozna: false, opis: expect.stringContaining('Braki są w miesiącach: styczeń 2026') });
+      // Tabela ma tylko zwykły wiersz (stawki z formularza wpisu są poza nią), a sum miesiąca nie ma.
+      const wiersze = /<tbody[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
+      expect(wiersze).toContain('FV/0/2026');
+      expect(wiersze).not.toMatch(/FV\/1\/2026|8,5/);
+      expect(html).not.toContain('Przychód ze stawką');
+    } finally {
+      podpis.jest = false;
+    }
+  });
+
+  const NAJEM = { ...PROFIL, stawka_domyslna: 850, najem: true };
+  const DANE_PLIKU = { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' };
+  const ctx = (dane: Dane) => ({ client: atrapa(dane).client, tenantId: 'firma-1', userId: 'u1' }) as never;
+  const ekrany = async (dane: Dane, rola: string) => {
+    const [{ default: EwidencjaPage }, { renderToStaticMarkup }, { ledgerForMobile }] = await Promise.all([
+      import('@/app/(dashboard)/reports/ewidencja/page'), import('react-dom/server'), import('@/lib/api/mobile/ksiegowosc-ksiegi'),
+    ]);
+    strona.rola = rola;
+    strona.supabase = atrapa(dane).client;
+    const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+    const wywolujacy = { headers: {}, org: { tenantId: 'firma-1', role: rola }, db: atrapa(dane).client, user: { id: 'u1' } } as never;
+    const telefon = await (await ledgerForMobile(wywolujacy, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+    return { html, telefon };
+  };
+  afterEach(() => {
+    podpis.jest = false;
+    podpis.bezProgu = false;
+    strona.rola = 'owner';
+  });
+
+  it('sekcja z podpisem, ale bez liczby progu: to prawdziwy brak, więc ekran nie obiecuje pliku, a pobranie odmawia', async () => {
+    podpis.jest = true;
+    podpis.bezProgu = true;
+    const dane = { faktury: [faktura()], wersje: [NAJEM] };
+    const { html, telefon } = await ekrany(dane, 'owner');
+    expect(html).toContain('Brak progu najmu w parametrach');
+    expect(html).not.toMatch(/obejmuje też przychody z najmu|nie pokazujemy na ekranie firmy/);
+    expect(telefon).toMatchObject({ uwaga: null, braki: [expect.stringContaining('Brak progu najmu')], plik: { mozna: false } });
+    expect(telefon).not.toHaveProperty('zasloniete');
+    expect(await (await import('@/lib/ksiegowosc/ewidencja-pliki')).pobierzJpkEwp(ctx(dane), DANE_PLIKU)).toMatchObject({ success: false });
+  });
+
+  it('firma bez biura: podpis sekcji nie zabiera jej niczego z ekranu, a dokłada plik (strona, telefon, „Ten miesiąc”)', async () => {
+    const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+    const dane = {
+      faktury: [faktura({ id: 'f0', internal_number: 'FV/0/2026' }), faktura()],
+      pozycje: [{ id: 'p0', invoice_id: 'f0', net_amount: 1000, ryczalt_rate: 12 }],
+      wersje: [NAJEM],
+    };
+    const widok = async () => {
+      const { html, telefon } = await ekrany(dane, 'owner');
+      const miesiac = await czytajTenMiesiac(atrapa(dane).client, 'firma-1', '2026-03');
+      return {
+        tabela: /<table[\s\S]*?<\/table>/.exec(html)?.[0], wiersze: telefon.wiersze, sumy: telefon.sumy,
+        kwoty: miesiac.ok ? [miesiac.wynik.przychodGr, miesiac.pozycje.filter((p) => p.ok)] : [null, []], plik: telefon.plik.mozna,
+      };
+    };
+    const przed = await widok();
+    podpis.jest = true;
+    const po = await widok();
+    expect(przed.tabela).toContain('FV/0/2026');
+    expect(przed).toMatchObject({ sumy: null, kwoty: [null, []], plik: false });
+    expect(po).toEqual({ ...przed, plik: true });
+  });
+
+  // Zasłonięty wiersz znika z `wiersze` i jest w `braki`. Nowe miejsce czytające ewidencję musi świadomie wybrać jedną z dróg niżej.
+  it('lista wywołań: plik z kompletem, „Ten miesiąc” z decyzją o biurze, dwa ekrany i budowa ewidencji w samym odczycie', () => {
+    const pliki = ['app', 'lib', 'components', 'hooks', 'scripts'].flatMap((k) =>
+      readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(tsx?|mjs)$/.test(f)).map((f) => `${k}/${f}`),
+    );
+    const wolania = pliki.flatMap((plik) =>
+      [...readFileSync(plik, 'utf8').matchAll(/(?<!function )\b(czytajEwidencje|progNajmuZParametrow|zbudujEwidencje)\((.*)/g)].map((w) => {
+        const droga = /kwotyDlaBiura/.test(w[2]) ? 'decyzja o biurze' : /doPliku: true/.test(w[2]) ? 'komplet' : 'zasłonięte';
+        return `${plik}: ${w[1]}, ${droga}`;
+      }),
+    );
+    expect(wolania.sort()).toEqual([
+      'app/(dashboard)/reports/ewidencja/page.tsx: czytajEwidencje, zasłonięte',
+      'lib/api/mobile/ksiegowosc-ksiegi.ts: czytajEwidencje, zasłonięte',
+      'lib/ksiegowosc/ewidencja-dane.ts: zbudujEwidencje, decyzja o biurze',
+      'lib/ksiegowosc/ewidencja-pliki.ts: czytajEwidencje, komplet',
+      'lib/ksiegowosc/ten-miesiac-dane.ts: czytajEwidencje, decyzja o biurze',
+    ]);
+  });
+
+  it('silnik „Ten miesiąc” nie liczy podatku ani zdrowotnej z ewidencji z zasłoniętym najmem, tylko daje brak', async () => {
+    podpis.jest = true;
+    const { tenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac');
+    const { parametryRoku } = await import('@/lib/ksiegowosc/parametry');
+    // Zwykła faktura obok najmu: gdyby silnik pominął `braki`, policzyłby kwoty z samej tej faktury.
+    const dane = {
+      faktury: [faktura({ id: 'f0', internal_number: 'FV/0/2026' }), faktura()],
+      pozycje: [{ id: 'p0', invoice_id: 'f0', net_amount: 1000, ryczalt_rate: 12 }],
+      wersje: [NAJEM],
+    };
+    const policz = async (kwotyDlaBiura: boolean) => {
+      const e = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura });
+      if (!e.ok) throw new Error(e.komunikat);
+      const w = tenMiesiac({ miesiac: '2026-03', ewidencja: e.ewidencja, vat: null, wersje: e.wersje, platnosci: [], parametry: parametryRoku });
+      if (!w.ok) throw new Error(w.braki.join(' '));
+      return [w.wynik.przychodGr, w.wynik.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)];
+    };
+    expect(await policz(false)).toEqual([null, ['zus_spoleczne']]);
+    expect(await policz(true)).toEqual([200_000, ['ryczalt', 'zus_spoleczne', 'zdrowotna']]);
+  });
+
+  it('rola bez pobierania: opis pliku zostaje, a formularza i pobrania nie ma', async () => {
+    podpis.jest = true;
+    const { html, telefon } = await ekrany({ faktury: [faktura()], wersje: [NAJEM] }, 'member');
+    expect(html).toContain('obejmuje też przychody z najmu');
+    expect(html).toContain('Plik pobiera właściciel, administrator albo księgowa firmy.');
+    expect(telefon).toMatchObject({ zasloniete: true, plik: { mozna: false, powod: expect.any(String) } });
+  });
+
+  it('rok bez ryczałtu: uwaga jak dotąd, bez znacznika zasłoniętych wierszy', async () => {
+    podpis.jest = true;
+    const { html, telefon } = await ekrany({ wersje: [{ ...PROFIL, forma: 'skala', stawka_domyslna: null }] }, 'owner');
+    expect(html).not.toContain('nie pokazujemy na ekranie firmy');
+    expect(telefon).not.toHaveProperty('zasloniete');
+  });
+
+  it('plik z najmem ponad progiem ma obie stawki, choć ekran ich nie pokazuje', async () => {
+    podpis.jest = true;
+    const wynik = await (await import('@/lib/ksiegowosc/ewidencja-pliki')).pobierzJpkEwp(ctx({ faktury: [faktura({ net_total: 150_000 })], wersje: [NAJEM] }), DANE_PLIKU);
+    if (!wynik.success) throw new Error(wynik.error);
+    expect(wynik.xml.match(/<EWPWiersz[ >]/g)).toHaveLength(2);
+    expect(wynik.xml).toMatch(/>100000(\.00)?</);
+    expect(wynik.xml).toMatch(/>50000(\.00)?</);
+  });
+
+  it('„Ten miesiąc” z prawdziwym odczytem ewidencji: biuro dostaje przychód i ryczałt z najmu, klient nie', async () => {
+    podpis.jest = true;
+    const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+    const dane = { faktury: [faktura()], wersje: [NAJEM] };
+    const biuro = await czytajTenMiesiac(atrapa(dane).client, 'firma-1', '2026-03', { odbiorca: { biuro: 'u1' } });
+    if (!biuro.ok) throw new Error(biuro.braki.join(' '));
+    expect(biuro.wynik.przychodGr).toBe(100_000);
+    expect(biuro.pozycje.find((p) => p.rodzaj === 'ryczalt')).toMatchObject({ ok: true });
+    const klient = await czytajTenMiesiac(atrapa(dane).client, 'firma-1', '2026-03');
+    expect(klient.ok ? [klient.wynik.przychodGr, klient.pozycje.some((p) => p.ok)] : [null, false]).toEqual([null, false]);
   });
 });

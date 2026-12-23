@@ -73,6 +73,7 @@ vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({
   },
 }));
 
+const { brakDlaKlienta } = await import('@/lib/biuro/widok-kwot');
 const { default: TenMiesiacPage } = await import('@/app/(dashboard)/reports/ten-miesiac/page');
 const prawdziwe = await vi.importActual<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>('@/lib/ksiegowosc/ten-miesiac-dane');
 
@@ -122,6 +123,18 @@ beforeEach(() => {
 });
 
 describe('strona „Ten miesiąc”', () => {
+  it.each([
+    ['zasłonięta zasadą biura, także gdy najem włączono w połowie miesiąca', brakDlaKlienta('ryczalt'), 'Przychodu tutaj nie podajemy; powód jest w zakładce „Ewidencja”.', 'lista jest w zakładce'],
+    ['bez podpisu sekcji, jak przed Z-018', 'Liczby na 2026 r. (ryczałt) czekają na sprawdzenie przez księgową.', 'Ewidencja ma w tym miesiącu braki; lista jest w zakładce „Ewidencja”.', 'nie podajemy'],
+  ])('brak przychodu przy pozycji ryczałtu: %s', async (_n, brak, jest, nieMa) => {
+    const pozycje = [{ ok: false, rodzaj: 'ryczalt', brak, termin }, ...POZYCJE.slice(1)];
+    const d = dane([], pozycje);
+    mocks.dane = { ...d, wynik: { ...d.wynik, przychodGr: null } };
+    const t = tekst(await strona());
+    expect(t).toContain(jest);
+    expect(t).not.toContain(nieMa);
+  });
+
   it('firma poza pilotażem dostaje 404; bez parametrów w adresie liczy poprzedni miesiąc', async () => {
     await strona({});
     expect(mocks.miesiacOdczytu).toBe('2026-10');
