@@ -185,6 +185,24 @@ e2e/
 5. **Timeouts** — domyślny 60s na test (config), 10s na expect. Long-running
    operations (KSeF queue, Inngest jobs) — explicit `{ timeout: 30_000 }`.
 
+### Treść dwa razy
+
+Tuż po `goto` albo `reload` strona panelu ma swoją treść w ukrytym `<div hidden>`
+poza `#tresc`; skrypt przenosi ją na miejsce najdalej po ułamku sekundy. Gdy React
+narysuje treść wcześniej sam, element jest przez chwilę w drzewie dwa razy.
+Zmierzone na buildzie produkcyjnym (23.12.2026, 9 stron po 24 wejścia): kopia
+nakładała się w 8 z 216 wejść, na 31-248 ms, zawsze ukryta, i zawsze znikała.
+
+Goły `getByText`, `getByTestId` albo `locator` pada wtedy na trybie ścisłym
+(przebieg 51354520755). Pierwsze szukanie po wejściu na stronę to więc dwie asercje:
+
+```ts
+await expect(page.locator('#tresc').getByText('Cisza nocna')).toBeVisible();
+await expect(page.getByText('Cisza nocna')).toHaveCount(1); // kopia zniknęła, stałe zdublowanie wykryte
+```
+
+`getByRole` ukrytych elementów nie widzi, więc tego nie potrzebuje.
+
 ## CI
 
 `pnpm test:e2e` w `.github/workflows/ci.yml` jako osobny job — opt-in przez

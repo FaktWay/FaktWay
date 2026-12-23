@@ -46,6 +46,8 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
     expect(url.searchParams.get('paragon')).toBe('blad');
     expect(url.searchParams.get('undo')).toBe('e2e-test');
 
+    await expect(page.locator('#tresc').getByTestId('odczyt-zdjecia-baner')).toBeVisible();
+    await expect(page.getByTestId('odczyt-zdjecia-baner')).toHaveCount(1);
     const baner = page.getByTestId('odczyt-zdjecia-baner');
     await expect(baner).toHaveAttribute('role', 'alert');
     await expect(baner).toContainText('Nie udało się przyjąć tego zdjęcia');
@@ -83,7 +85,8 @@ test.describe('FLO: przekierowanie i ustawienia', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/settings/flo');
-    await expect(page.getByText('Cisza nocna')).toBeVisible();
+    await expect(page.locator('#tresc').getByText('Cisza nocna')).toBeVisible();
+    await expect(page.getByText('Cisza nocna')).toHaveCount(1);
     await poAnimacjach(page);
 
     const results = await new AxeBuilder({ page })

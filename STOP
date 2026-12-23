@@ -1,8 +1,0 @@
-Pełny zestaw E2E w nocy czerwony na main 186aad0: 1 z 76 testów
-Przebieg: https://github.com/FaktWay/FaktWay/actions/runs/51354520755
-Data: 2026-12-23
-Czerwone testy:
-- [chromium] tests/09-kreator-ksef.spec.ts › Kreator KSeF (390 px, dotyk) › kroki, powroty,…
-Co robić: sesja naprawy na gałęzi naprawa/<temat>, start: bash scripts/start-sesji.sh --naprawa.
-PR naprawy usuwa ten plik (git rm STOP), gdy pełny zestaw jest znów zielony; link do zielonego przebiegu w opisie PR.
-Pełny zestaw na gałęzi naprawy: gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref naprawa/<temat>

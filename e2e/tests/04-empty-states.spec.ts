@@ -6,7 +6,8 @@ test.describe('Empty states (Faza 19)', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/invoices');
-    await expect(page.getByText(/brak faktur wystawionych/i)).toBeVisible();
+    await expect(page.locator('#tresc').getByText(/brak faktur wystawionych/i)).toBeVisible();
+    await expect(page.getByText(/brak faktur wystawionych/i)).toHaveCount(1);
     await expect(
       page.getByRole('link', { name: /wystaw pierwszą fakturę/i }),
     ).toBeVisible();
@@ -20,7 +21,8 @@ test.describe('Empty states (Faza 19)', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/inbox');
-    await expect(page.getByText(/brak faktur przychodzących/i)).toBeVisible();
+    await expect(page.locator('#tresc').getByText(/brak faktur przychodzących/i)).toBeVisible();
+    await expect(page.getByText(/brak faktur przychodzących/i)).toHaveCount(1);
   });
 
   // Plan Finora E9 (P6): nowa strona — pusty stan `Empty` z przyciskiem otwierającym arkusz.
@@ -29,7 +31,8 @@ test.describe('Empty states (Faza 19)', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/invoices/recurring');
-    await expect(page.getByText('Brak faktur cyklicznych')).toBeVisible();
+    await expect(page.locator('#tresc').getByText('Brak faktur cyklicznych')).toBeVisible();
+    await expect(page.getByText('Brak faktur cyklicznych')).toHaveCount(1);
     await expect(
       page.getByRole('button', { name: '+ Nowa faktura cykliczna' }),
     ).toBeVisible();
@@ -40,6 +43,7 @@ test.describe('Empty states (Faza 19)', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/contractors');
-    await expect(page.getByText(/brak kontrahentów/i)).toBeVisible();
+    await expect(page.locator('#tresc').getByText(/brak kontrahentów/i)).toBeVisible();
+    await expect(page.getByText(/brak kontrahentów/i)).toHaveCount(1);
   });
 });
