@@ -121,6 +121,12 @@ describe('dotychczasowe słowa bez zmian', () => {
     expect(kategoria('Hotel z restauracja')).toBe('Reprezentacja');
   });
 
+  // Skutek kolejności reguł, której Z-050 nie zmienia: „kolacja” działała tak już wcześniej.
+  it('nocleg ze śniadaniem dostaje wcześniejszą regułę, tak jak nocleg z kolacją', () => {
+    expect(klasyfikuj('Pensjonat Testowy', ['Nocleg', 'Kolacja'])?.category_label).toBe('Reprezentacja');
+    expect(klasyfikuj('Pensjonat Testowy', ['Nocleg', 'Śniadanie'])?.category_label).toBe('Reprezentacja');
+  });
+
   it('nic nie pasuje: brak wyniku', () => {
     expect(klasyfikuj(null)).toBeNull();
     expect(kategoria('Sklep Testowy')).toBeNull();
@@ -144,14 +150,29 @@ describe('krótkie słowa „on” i „bar”', () => {
 
   it('koniec nazwy sprzedawcy przed pozycją zaczynającą się od znaku', () => {
     expect(klasyfikuj('Mleczny Bar', ['„Zestaw dnia”'])?.category_label).toBe('Reprezentacja');
+    expect(klasyfikuj('Firma „Bar”', ['Łosoś'])?.category_label).toBe('Reprezentacja');
   });
 
+  it('„ON” jako cała nazwa pozycji albo po słowie o zakupie', () => {
+    expect(klasyfikuj('Stacja Testowa', ['ON'])?.category_label).toBe('Paliwo');
+    expect(klasyfikuj('Stacja Testowa', ['Zakup ON', 'Łopata'])?.category_label).toBe('Paliwo');
+  });
+
+  it.each(['Online', 'Marathon', 'Barbara', 'Bary i Stoły', 'Lombar', 'Bar-kod', 'Barów'])(
+    '„%s” to inny wyraz',
+    (nazwa) => {
+      expect(kategoria(nazwa)).toBeNull();
+    },
+  );
+
+  // Te pozycje nie miały kategorii przed zmianą. „Reprezentacja” wyrzuciłaby koszt z KPiR.
   it.each([
-    'Online', 'Marathon', 'Barbara', 'Bary i Stoły', 'Lombar', 'Bar-kod', 'Barów',
-    // Koniec nazwy nie dokłada obcych znaczeń: ciśnienie, przymiotniki i zwroty angielskie.
-    'Manometr 10 bar', 'Manometr 2,5 bar', 'Sound bar', 'Grab bar', 'Baton protein bar', 'Tool bar', 'T-bar',
-    'Pakiet add-on', 'VPN always on', 'Szkolenie hands on', 'Dezodorant roll on', 'Single sign on', 'Buty slip on', 'Dezodorant roll-on (50 ml)',
-  ])('„%s” nie dostaje kategorii', (nazwa) => {
-    expect(kategoria(nazwa)).toBeNull();
+    'Manometr 10 bar', 'Manometr 2,5 bar', 'Manometr psi / bar', 'Manometr max. bar', 'Sound bar', 'T-bar',
+    'Lampa robocza LED bar', 'Grab bar', 'Baton protein bar', 'Uchwyt cross bar – 120 cm',
+    'Pakiet add-on', 'VPN always on', 'Dezodorant roll on', 'Dezodorant roll-on (50 ml)', 'Taśma iron on',
+    'Buty slip on', 'Buty biegowe On', 'Przełącznik on - off', 'Przełącznik on/off',
+  ])('pozycja „%s” dalej bez kategorii', (pozycja) => {
+    expect(klasyfikuj('Sklep Testowy', [pozycja])).toBeNull();
+    expect(klasyfikuj('Sklep Testowy', [pozycja, 'Łącznik'])).toBeNull();
   });
 });

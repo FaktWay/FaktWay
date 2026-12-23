@@ -10,8 +10,13 @@ interface HeuristicRule {
    * jawna, bez zgadywania końcówek (tak samo jak `FORMY_SLOW`).
    */
   keywords: readonly string[];
-  /** Krótkie słowo o wielu znaczeniach, zob. `wzorzecKrotkiegoSlowa`. */
-  krotkie?: { slowo: string; niePo: string };
+  /**
+   * Krótkie słowo o wielu znaczeniach („on”, „bar”). Przed spacją i kolejnym
+   * wyrazem trafia tak jak dotąd. Poza tym tylko w jawnych miejscach jednego
+   * pola: `pole` sprawdza nazwę sprzedawcy i każdą pozycję, `sprzedawca` samą
+   * nazwę sprzedawcy. „10 bar” to ciśnienie, „LED bar” lampa, a „roll on” zwrot.
+   */
+  krotkie?: { slowo: string; pole: RegExp; sprzedawca?: RegExp };
   kpir_column: KpirColumn;
   category_label: string;
 }
@@ -19,8 +24,7 @@ interface HeuristicRule {
 const HEURISTIC_RULES: HeuristicRule[] = [
   {
     keywords: ['benzyna', 'olej napędowy', 'pb95', 'pb98', 'diesel', 'paliwo', 'adblue', 'lpg', 'gaz lpg'],
-    // Zwroty angielskie („add on”, „roll on”) i buty marki On to nie olej napędowy.
-    krotkie: { slowo: 'on', niePo: 'add|always|buty|carry|clip|hands|log|plug|power|roll|sign|slip|snap|stick|switch|try|turn' },
+    krotkie: { slowo: 'on', pole: /^(?:(?:tankowanie|zakup|dostawa|olej) )?["„“«']?on["”»'.]*$/u },
     kpir_column: 'col_13',
     category_label: 'Paliwo',
   },
@@ -53,8 +57,7 @@ const HEURISTIC_RULES: HeuristicRule[] = [
       'restauracja', 'kawiarnia', 'catering', 'cateringów', 'pizza', 'obiad', 'obiadów',
       'kolacja', 'śniadanie', 'kebab', 'kebabów', 'sushi',
     ],
-    // „10 bar” to ciśnienie, a „sound bar”, „grab bar” czy „protein bar” to towar, nie lokal.
-    krotkie: { slowo: 'bar', niePo: '\\p{N}|chocolate|energy|grab|light|power|protein|roll|sound|space|status|task|tool|tow' },
+    krotkie: { slowo: 'bar', pole: /^["„“«']?bar(?: |["”»'.]*$)/u, sprzedawca: /[ "„“«']bar["”»'.]*$/u },
     kpir_column: 'col_13',
     category_label: 'Reprezentacja',
   },
@@ -100,29 +103,22 @@ const HEURISTIC_RULES: HeuristicRule[] = [
 ];
 
 /**
- * „on” i „bar” trafiają przed spacją i kolejnym wyrazem (tak jak dotąd), a na
- * końcu nazwy, w cudzysłowie i przed znakiem tylko wtedy, gdy stoją jako osobny
- * wyraz (nie „add-on”) i nie po wyrazie z listy `niePo`, który zmienia znaczenie.
- */
-function wzorzecKrotkiegoSlowa({ slowo, niePo }: { slowo: string; niePo: string }): string {
-  return [
-    `${slowo}(?= [a-z0-9_])`,
-    `(?<=^|[ "„“«'])(?<!(?:${niePo}) )${slowo}(?=["”»'.]*(?: |$))`,
-  ].join('|');
-}
-
-/**
  * Granica wyrazu: obok nie stoi litera ani cyfra. `\b` się nie nadaje, bo nie
  * zna polskich liter. `pasujeSlowo` też nie: tam cyfra jest granicą, a odmiana
  * z `FORMY_SLOW` dołożyłaby tu nowe trafienia.
  */
 const REGULY = HEURISTIC_RULES.map((rule) => {
-  const wzorce = [...rule.keywords, ...(rule.krotkie ? [wzorzecKrotkiegoSlowa(rule.krotkie)] : [])];
+  const wzorce = [...rule.keywords, ...(rule.krotkie ? [`${rule.krotkie.slowo}(?= [a-z0-9_])`] : [])];
   return {
     rule,
     wzorzec: new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${wzorce.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'u'),
   };
 });
+
+/** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */
+function ujednolic(tekst: string | null | undefined): string {
+  return (tekst ?? '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+}
 
 /**
  * Próbuje sklasyfikować na podstawie heurystyk — skanuje seller_name + line_items.
@@ -130,19 +126,16 @@ const REGULY = HEURISTIC_RULES.map((rule) => {
 export function classifyByHeuristics(
   data: ExtractedInvoice
 ): CategorizationResult | null {
-  const searchText = [
-    data.seller_name,
-    ...(data.line_items?.map((l) => l.name) ?? []),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-    .normalize('NFC')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const sprzedawca = ujednolic(data.seller_name);
+  const pola = [sprzedawca, ...(data.line_items?.map((l) => ujednolic(l.name)) ?? [])].filter(Boolean);
+  const searchText = pola.join(' ');
 
   for (const { rule, wzorzec } of REGULY) {
-    if (wzorzec.test(searchText)) {
+    const { krotkie } = rule;
+    if (
+      wzorzec.test(searchText) ||
+      (krotkie && (pola.some((pole) => krotkie.pole.test(pole)) || krotkie.sprzedawca?.test(sprzedawca)))
+    ) {
       return {
         kpir_column: rule.kpir_column,
         category_label: rule.category_label,
