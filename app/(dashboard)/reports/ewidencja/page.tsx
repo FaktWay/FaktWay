@@ -360,7 +360,7 @@ function PlikJpk({
         <>
           <p className="text-sm">
             {wszystkie.length > 0
-              ? `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy.`
+              ? `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy, a numery „Lp.” w pliku mogą być inne niż na ekranie.`
               : `Plik ${okres}: wiersze ${wiersze.length}, przychód razem ${zl(sumyOkresu(wiersze).razemGr)}.`}{' '}
             Plik za cały zamknięty rok ma cel „złożenie po raz pierwszy”, za część roku „na żądanie urzędu”.
           </p>

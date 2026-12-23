@@ -38,13 +38,16 @@ export const brakZasadyBiura = (brak: string) =>
 /** Rozliczenia na ekran klienta (strona, telefon) bez wersji, których kwotę widzi tylko biuro (`Rozliczenie.tylkoBiuro`). */
 export const rozliczeniaDlaKlienta = <T extends { tylkoBiuro?: true }>(rozliczenia: readonly T[]): T[] => rozliczenia.filter((r) => !r.tylkoBiuro);
 
-/** Zdanie dla klienta o zasłoniętych wierszach najmu (Z-018); `null`, gdy ich nie ma. */
+/**
+ * Zdanie dla klienta o zasłoniętych wierszach najmu (Z-018); `null`, gdy ich nie ma. Zasłonięta jest ewidencja z podziałem
+ * na stawki, który robi moduł; lista wpisów ręcznych niżej dalej pokazuje to, co klient sam wpisał.
+ */
 export function zdanieZaslonietych(braki: readonly BrakEwidencji[]): string | null {
   const dokumenty = braki.filter((b) => b.zasloniety).map((b) => b.dokument);
   if (dokumenty.length === 0) return null;
   return (
     `Stawki przychodów z najmu (${dokumenty.join(', ')}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, ` +
-    'więc w ewidencji poniżej nie ma tych przychodów, a sum za ten miesiąc nie podajemy.'
+    'więc nie ma ich w tej ewidencji, a sum za ten miesiąc nie podajemy.'
   );
 }
 

@@ -154,8 +154,10 @@ export interface KsiegaTelefonuOdpowiedz {
   /** Podpisane sumy okresu (grosze); `null` przy brakach. */
   sumy: Array<{ podpis: string; kwotaGr: number }> | null;
   podpisSum: string | null;
-  /** Zdanie strony, gdy ryczałt w roku nie ma ewidencji (skala, liniowy). */
+  /** Zdanie strony, gdy ryczałt w roku nie ma ewidencji (skala, liniowy) albo gdy część wierszy widzi tylko biuro (`zasloniete`). */
   uwaga: string | null;
+  /** Są przychody z najmu, których nie ma w `wiersze`; pusta lista nie znaczy wtedy „brak przychodów”. */
+  zasloniete?: true;
   wpisyReczne: WpisRecznyTelefonu[];
   spisy: WpisRecznyTelefonu[];
   plik: PlikKsiegiTelefonu | null;

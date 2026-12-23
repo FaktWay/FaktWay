@@ -229,7 +229,7 @@ function plikEwp(ewidencja: Ewidencja, rok: number, miesiac: number, koniecMiesi
       {
         ...baza,
         mozna: true,
-        opis: `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy. ` +
+        opis: `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy, a numery „Lp.” w pliku mogą być inne niż na ekranie. ` +
           'Plik za cały zamknięty rok ma cel „złożenie po raz pierwszy”, za część roku „na żądanie urzędu”.',
       },
       mozePobrac,
@@ -387,6 +387,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
     uwaga: !ewidencja.ryczaltWRoku
       ? `W ${ewidencja.rok} r. ustawienia podatkowe nie mają ryczałtu, więc ewidencja przychodów jest pusta. Przy skali i podatku liniowym przychody są w KPiR. ${PROFIL_TEKST}`
       : zdanieZaslonietych(braki),
+    ...(braki.some((b) => b.zasloniety) ? { zasloniete: true as const } : {}),
     braki: braki.filter((b) => !b.zasloniety).map((b) => b.komunikat),
     pominiete: zdaniePominietych('Poza ewidencją', ewidencja.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
     wiersze: wiersze.map(

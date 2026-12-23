@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajEwidencje, czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
@@ -12,19 +12,34 @@ import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
  */
 
 // Podpis księgowej w atrapie tylko dla testu progu najmu (Z-018); pozostałe testy idą na prawdziwych sekcjach.
-const podpis = vi.hoisted(() => ({ jest: false }));
+const podpis = vi.hoisted(() => ({ jest: false, bezProgu: false }));
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
-  return { ...prawdziwe, brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)) };
+  return {
+    ...prawdziwe,
+    brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)),
+    parametryRoku: (rok: number) => {
+      const p = prawdziwe.parametryRoku(rok);
+      if (!p || !podpis.bezProgu) return p;
+      return { ...p, ryczalt: { ...p.ryczalt, liczby: { ...p.ryczalt.liczby, progStawki8_5: { ...p.ryczalt.liczby.progStawki8_5, wartosc: null } } } };
+    },
+  };
 });
 
+// Kto jest pracownikiem biura, sprawdza `biuro-widok-kwot.test.tsx`; tu odbiorca `biuro` nim jest.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => false,
+}));
+
 // Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
-const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn() }));
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner' }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
   czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
 }));
-vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: 'firma-1', role: 'owner', supabase: strona.supabase }) }));
+vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ tenantId: 'firma-1', role: strona.rola, supabase: strona.supabase }) }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: strona.audyt }));
 vi.mock('@/lib/exports/tax-office', async (orig) => ({ ...(await orig<object>()), readTenantTaxOffice: async () => '0271' }));
 vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => '/reports/ewidencja', useSearchParams: () => new URLSearchParams() }));
@@ -70,6 +85,7 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
+      if (tabela === 'tax_settlements') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -381,5 +397,73 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     } finally {
       podpis.jest = false;
     }
+  });
+
+  const NAJEM = { ...PROFIL, stawka_domyslna: 850, najem: true };
+  const DANE_PLIKU = { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' };
+  const ctx = (dane: Dane) => ({ client: atrapa(dane).client, tenantId: 'firma-1', userId: 'u1' }) as never;
+  const ekrany = async (dane: Dane, rola: string) => {
+    const [{ default: EwidencjaPage }, { renderToStaticMarkup }, { ledgerForMobile }] = await Promise.all([
+      import('@/app/(dashboard)/reports/ewidencja/page'), import('react-dom/server'), import('@/lib/api/mobile/ksiegowosc-ksiegi'),
+    ]);
+    strona.rola = rola;
+    strona.supabase = atrapa(dane).client;
+    const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+    const wywolujacy = { headers: {}, org: { tenantId: 'firma-1', role: rola }, db: atrapa(dane).client, user: { id: 'u1' } } as never;
+    const telefon = await (await ledgerForMobile(wywolujacy, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+    return { html, telefon };
+  };
+  afterEach(() => {
+    podpis.jest = false;
+    podpis.bezProgu = false;
+    strona.rola = 'owner';
+  });
+
+  it('sekcja z podpisem, ale bez liczby progu: to prawdziwy brak, więc ekran nie obiecuje pliku, a pobranie odmawia', async () => {
+    podpis.jest = true;
+    podpis.bezProgu = true;
+    const dane = { faktury: [faktura()], wersje: [NAJEM] };
+    const { html, telefon } = await ekrany(dane, 'owner');
+    expect(html).toContain('Brak progu najmu w parametrach');
+    expect(html).not.toMatch(/obejmuje też przychody z najmu|pokazujemy tylko biuru/);
+    expect(telefon).toMatchObject({ uwaga: null, braki: [expect.stringContaining('Brak progu najmu')], plik: { mozna: false } });
+    expect(telefon).not.toHaveProperty('zasloniete');
+    expect(await (await import('@/lib/ksiegowosc/ewidencja-pliki')).pobierzJpkEwp(ctx(dane), DANE_PLIKU)).toMatchObject({ success: false });
+  });
+
+  it('rola bez pobierania: opis pliku zostaje, a formularza i pobrania nie ma', async () => {
+    podpis.jest = true;
+    const { html, telefon } = await ekrany({ faktury: [faktura()], wersje: [NAJEM] }, 'member');
+    expect(html).toContain('obejmuje też przychody z najmu');
+    expect(html).toContain('Plik pobiera właściciel, administrator albo księgowa firmy.');
+    expect(telefon).toMatchObject({ zasloniete: true, plik: { mozna: false, powod: expect.any(String) } });
+  });
+
+  it('rok bez ryczałtu: uwaga jak dotąd, bez znacznika zasłoniętych wierszy', async () => {
+    podpis.jest = true;
+    const { html, telefon } = await ekrany({ wersje: [{ ...PROFIL, forma: 'skala', stawka_domyslna: null }] }, 'owner');
+    expect(html).not.toContain('pokazujemy tylko biuru');
+    expect(telefon).not.toHaveProperty('zasloniete');
+  });
+
+  it('plik z najmem ponad progiem ma obie stawki, choć ekran ich nie pokazuje', async () => {
+    podpis.jest = true;
+    const wynik = await (await import('@/lib/ksiegowosc/ewidencja-pliki')).pobierzJpkEwp(ctx({ faktury: [faktura({ net_total: 150_000 })], wersje: [NAJEM] }), DANE_PLIKU);
+    if (!wynik.success) throw new Error(wynik.error);
+    expect(wynik.xml.match(/<EWPWiersz[ >]/g)).toHaveLength(2);
+    expect(wynik.xml).toMatch(/>100000(\.00)?</);
+    expect(wynik.xml).toMatch(/>50000(\.00)?</);
+  });
+
+  it('„Ten miesiąc” z prawdziwym odczytem ewidencji: biuro dostaje przychód i ryczałt z najmu, klient nie', async () => {
+    podpis.jest = true;
+    const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+    const dane = { faktury: [faktura()], wersje: [NAJEM] };
+    const biuro = await czytajTenMiesiac(atrapa(dane).client, 'firma-1', '2026-03', { odbiorca: { biuro: 'u1' } });
+    if (!biuro.ok) throw new Error(biuro.braki.join(' '));
+    expect(biuro.wynik.przychodGr).toBe(100_000);
+    expect(biuro.pozycje.find((p) => p.rodzaj === 'ryczalt')).toMatchObject({ ok: true });
+    const klient = await czytajTenMiesiac(atrapa(dane).client, 'firma-1', '2026-03');
+    expect(klient.ok ? [klient.wynik.przychodGr, klient.pozycje.some((p) => p.ok)] : [null, false]).toEqual([null, false]);
   });
 });
