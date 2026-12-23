@@ -386,13 +386,13 @@ describe('odczyt „Ten miesiąc”', () => {
     return { from: () => l } as unknown as SupabaseClient;
   };
 
-  it('parametry 2026 niesprawdzone przez księgową: braki zamiast kwot (D7), także przed wgraniem 00168', async () => {
+  it('klient, parametry 2026 z pliku: ryczałt i ZUS bez podpisu, zdrowotna z podpisem tylko dla biura, więc braki zamiast kwot (D7, Z-018)', async () => {
     const w = await prawdziwe.czytajTenMiesiac(klient({ code: 'PGRST205', message: 'brak tabeli' }), 'firma-1', '2026-10');
     expect(w).toMatchObject({ ok: false, rozliczenia: [] });
     expect(!w.ok && w.braki).toEqual([
       expect.stringContaining('(ryczałt) czekają na sprawdzenie przez księgową'),
       expect.stringContaining('(składki ZUS) czekają na sprawdzenie przez księgową'),
-      expect.stringContaining('(składka zdrowotna) czekają na sprawdzenie przez księgową'),
+      expect.stringMatching(/\(składka zdrowotna\) pokazujemy tylko biuru rachunkowemu/),
     ]);
   });
 

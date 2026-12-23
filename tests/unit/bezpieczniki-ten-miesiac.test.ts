@@ -42,9 +42,10 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
   // Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
   const { zeStopaFunduszuPracy } = await import('./helpers/fundusz-pracy');
+  const { brakujaceBezPodpisu } = await import('./helpers/bez-podpisu');
   return {
     ...prawdziwe,
-    brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (mocks.d7 ? prawdziwe.brakujace(...a) : []),
+    brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (mocks.d7 ? brakujaceBezPodpisu(prawdziwe, ...a) : []),
     // Z-021: styczeń 2027 przy ryczałcie ma kwoty 2027 r.; tu tak, jakby już je ogłoszono.
     parametryRoku: (rok: number) => {
       const p = zeStopaFunduszuPracy(prawdziwe.parametryRoku(rok));
@@ -512,7 +513,7 @@ describe('wpięcie: `czytajTenMiesiac` zwraca sprawdzone pozycje', () => {
     expect(tresc).not.toMatch(/\d{3,}/);
   });
 
-  it('bramka D7 jak na produkcji (parametry bez podpisu): braki D7 bez zmian, VAT z groszami zatrzymany', async () => {
+  it('bramka D7 (parametry bez podpisu): braki D7 bez zmian, VAT z groszami zatrzymany', async () => {
     mocks.d7 = true;
     const dobre = await odczyt();
     expect(dobre.pozycje.map((p) => [p.rodzaj, p.ok])).toEqual([

@@ -49,10 +49,11 @@ vi.mock('@/lib/format/warsaw-date', async (orig) => ({
 }));
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  const { brakujaceBezPodpisu } = await import('./helpers/bez-podpisu');
   return {
     ...prawdziwe,
     // Podpis księgowej w atrapie: brak tylko dla sekcji z `bezPodpisu`.
-    brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) => prawdziwe.brakujace(rok, sekcje).filter((b) => m.bezPodpisu.has(b.sekcja)),
+    brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) => brakujaceBezPodpisu(prawdziwe, rok, sekcje).filter((b) => m.bezPodpisu.has(b.sekcja)),
   };
 });
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
