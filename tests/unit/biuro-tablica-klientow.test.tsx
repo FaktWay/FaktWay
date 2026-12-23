@@ -1,0 +1,350 @@
+// @vitest-environment jsdom
+import { act, useSyncExternalStore } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { etapy, stanKlienta, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { ActionAuthError } from '@/lib/supabase/auth-context';
+
+/**
+ * Z-028: tablica miesiąca od wierszy `biuro_stan_miesiaca` do ekranu.
+ * Atrapą jest baza, sesja i nawigacja; strona, akcja, filtry i adres są prawdziwe.
+ */
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({
+  matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {},
+  addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
+})) as typeof window.matchMedia;
+
+const mocks = vi.hoisted(() => ({
+  flaga: true,
+  wiersze: [] as unknown[],
+  zapis: vi.fn(),
+  sesja: vi.fn(),
+  toast: vi.fn(),
+  push: vi.fn(),
+  revalidate: vi.fn(),
+}));
+
+/** Jak Next: `history.replaceState` odświeża `useSearchParams` bez wołania serwera. */
+const sluchacze = new Set<() => void>();
+const oryginalne = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...a: Parameters<History['replaceState']>) => {
+  oryginalne(...a);
+  sluchacze.forEach((s) => s());
+};
+const subskrybuj = (s: () => void) => {
+  sluchacze.add(s);
+  return () => void sluchacze.delete(s);
+};
+let ostatnie = { search: '', parametry: new URLSearchParams() };
+const parametryAdresu = () => {
+  if (ostatnie.search !== window.location.search) {
+    ostatnie = { search: window.location.search, parametry: new URLSearchParams(window.location.search) };
+  }
+  return ostatnie.parametry;
+};
+
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+  usePathname: () => '/biuro/klienci',
+  useSearchParams: () => useSyncExternalStore(subskrybuj, parametryAdresu),
+  useRouter: () => ({ push: mocks.push, prefetch: () => {}, refresh: () => {}, replace: () => {} }),
+}));
+vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
+vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => mocks.flaga }));
+const klient = {
+  rpc: async (nazwa: string, argumenty: unknown) => {
+    if (nazwa === 'moje_biura') return { data: ['biuro-1'], error: null };
+    if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: null };
+    return mocks.zapis(nazwa, argumenty);
+  },
+};
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient, createAdminClient: () => klient }));
+vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
+vi.mock('@/lib/supabase/auth-context', async (orig) => ({
+  ...(await orig<typeof import('@/lib/supabase/auth-context')>()),
+  requireVerifiedUser: mocks.sesja,
+}));
+
+const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/page');
+const { oznaczDokumentyAction } = await import('@/app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty');
+
+const CZAS = '2026-12-05T10:00:00+00:00';
+const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+
+function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
+  return {
+    tenant_id: uuid(i),
+    nazwa: `Firma ${String(i).padStart(2, '0')}`,
+    nip: `99900000${String(i).padStart(2, '0')}`,
+    rodzaj: 'dzialalnosc',
+    pytania_otwarte: 0,
+    najstarsze_pytanie_o: null,
+    koszty_do_opisania: 0,
+    dokumenty: 4,
+    ksef_podlaczony: true,
+    dokumenty_komplet_o: null,
+    dokumenty_komplet_kto: null,
+    sprawdzone_wyjatki: [],
+    zatwierdzono_o: null,
+    zatwierdzil: null,
+    kwoty_wyslano_o: null,
+    ...z,
+  };
+}
+
+/** 60 firm: 45 działalności i 15 spółek, w każdym stanie. */
+const szescdziesiat = () =>
+  Array.from({ length: 60 }, (_, i) => {
+    const spolka = i >= 45;
+    const wariant: Partial<BiuroStanMiesiacaRow>[] = [
+      {},
+      { pytania_otwarte: 2, najstarsze_pytanie_o: CZAS },
+      { koszty_do_opisania: 5 },
+      { zatwierdzono_o: CZAS },
+      { zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS },
+    ];
+    return wiersz(i, {
+      ...(spolka ? { rodzaj: 'spolka', dokumenty_komplet_o: i % 2 === 0 ? CZAS : null } : {}),
+      ...wariant[i % 5],
+    });
+  });
+
+let host: HTMLDivElement;
+let root: Root;
+
+async function otworz(wiersze: BiuroStanMiesiacaRow[], search = '?miesiac=2026-11') {
+  mocks.wiersze = wiersze;
+  oryginalne(null, '', `/biuro/klienci${search}`);
+  await odswiez();
+}
+async function odswiez() {
+  const strona = await KlienciPage({ searchParams: Promise.resolve(Object.fromEntries(new URLSearchParams(window.location.search))) });
+  act(() => root.render(strona));
+}
+
+const wierszeTabeli = () => [...host.querySelectorAll<HTMLElement>('tbody tr')];
+const karty = () => [...host.querySelectorAll<HTMLElement>('ul[aria-label="Klienci"] > li')];
+const nazwy = () => wierszeTabeli().map((w) => w.querySelector('a')?.textContent);
+const kropki = (e: Element) => [...e.querySelectorAll('[data-etap]')].map((k) => k.textContent);
+const braki = (e: Element) => e.querySelector('[data-braki]')?.textContent;
+const status = () => host.querySelector('[role="status"]')?.textContent;
+const przycisk = (e: Element) => e.querySelector('button');
+const pole = () => host.querySelector<HTMLInputElement>('input[type="search"]')!;
+
+function wpisz(tekst: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pole(), tekst);
+    pole().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function wybierz(lista: string, opcja: string) {
+  await act(async () => host.querySelector<HTMLElement>(`[aria-label="${lista}"]`)!.click());
+  const opcje = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+  await act(async () => opcje.find((o) => o.textContent === opcja)!.click());
+}
+async function kliknij(e: Element | null) {
+  await act(async () => (e as HTMLElement).click());
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  mocks.flaga = true;
+  mocks.zapis.mockReset().mockResolvedValue({ data: null, error: null });
+  mocks.sesja.mockReset().mockResolvedValue({ supabase: klient, user: { id: 'u-1', email: null } });
+  mocks.toast.mockReset();
+  mocks.push.mockReset();
+  mocks.revalidate.mockReset();
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const NAZWY = { dokumenty: 'Dokumenty', pytania: 'Pytania', przeglad: 'Przegląd', zatwierdzenie: 'Zatwierdzenie', kwoty: 'Kwoty' } as const;
+const STANY = { zrobione: 'zrobione', otwarte: 'do zrobienia' } as const;
+const opisKropek = (w: BiuroStanMiesiacaRow) => {
+  const e = etapy(w);
+  return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).map((k) => `${NAZWY[k]}: ${STANY[e[k]]}`);
+};
+
+describe('tablica 60 firm', () => {
+  it('tabela i karty mają każdą firmę, a kropki zgadzają się z etapy() i mają nazwę etapu i stan w tekście', async () => {
+    const firmy = szescdziesiat();
+    expect(new Set(firmy.map(stanKlienta)).size).toBe(5);
+    await otworz(firmy);
+    for (const lista of [wierszeTabeli(), karty()]) {
+      expect(lista).toHaveLength(60);
+      lista.forEach((element, i) => {
+        const firma = firmy[i]!;
+        expect(element.textContent).toContain(firma.nazwa);
+        expect(element.textContent).toContain(firma.nip);
+        expect(element.textContent).toContain(firma.rodzaj === 'spolka' ? 'Spółka' : 'Działalność');
+        expect(kropki(element)).toEqual(opisKropek(firma));
+        expect(element.querySelector('a')?.getAttribute('href')).toBe(`/biuro/klient/${firma.tenant_id}?miesiac=2026-11`);
+      });
+    }
+    expect(status()).toBe('Liczba klientów: 60');
+  });
+
+  it('kropka zrobiona i otwarta różnią się kształtem, nie samym kolorem', async () => {
+    await otworz([wiersz(1, { pytania_otwarte: 1 })]);
+    const ksztalt = (etap: string) => wierszeTabeli()[0]!.querySelector(`[data-etap="${etap}"] svg path`)?.getAttribute('d');
+    expect(ksztalt('przeglad')).toBeTruthy();
+    expect(ksztalt('przeglad')).not.toBe(ksztalt('pytania'));
+  });
+
+  it.each<[StanKlienta, Partial<BiuroStanMiesiacaRow>, string]>([
+    ['gotowy', {}, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['czeka', { pytania_otwarte: 1 }, 'Brakuje: odpowiedzi na 1 pytanie.'],
+    ['czeka', { pytania_otwarte: 2, koszty_do_opisania: 5 }, 'Brakuje: odpowiedzi na 2 pytania, opisu 5 kosztów.'],
+    ['do_decyzji', { koszty_do_opisania: 1 }, 'Brakuje: opisu 1 kosztu.'],
+    ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
+    ['gotowy', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
+    ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
+    ['zatwierdzony', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
+  ])('czego brakuje, stan %s: %o', async (stan, z, zdanie) => {
+    const firma = wiersz(1, z);
+    expect(stanKlienta(firma)).toBe(stan);
+    await otworz([firma]);
+    expect(braki(wierszeTabeli()[0]!)).toBe(zdanie);
+    expect(braki(karty()[0]!)).toBe(zdanie);
+  });
+
+  it('kliknięcie w wiersz otwiera klienta, a w przycisk nie', async () => {
+    await otworz([wiersz(1, { rodzaj: 'spolka' })]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(mocks.push).not.toHaveBeenCalled();
+    await kliknij(wierszeTabeli()[0]!.querySelector('[data-braki]'));
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith(`/biuro/klient/${uuid(1)}?miesiac=2026-11`);
+  });
+});
+
+describe('filtry i wyszukiwanie', () => {
+  it('rodzaj, stan i NIP z kreskami albo bez zawężają razem, a adres to pamięta', async () => {
+    await otworz(szescdziesiat());
+    await wybierz('Rodzaj', 'Spółki');
+    expect(nazwy()).toHaveLength(15);
+    await wybierz('Stan', 'Czeka na odpowiedź');
+    expect(nazwy()).toEqual(['Firma 46', 'Firma 51', 'Firma 56']);
+    for (const nip of ['999-000-00-51', '9990000051']) {
+      wpisz(nip);
+      expect(nazwy()).toEqual(['Firma 51']);
+      expect(karty()).toHaveLength(1);
+      expect(status()).toBe('Pokazano 1 z 60 klientów');
+    }
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      miesiac: '2026-11', rodzaj: 'spolka', stan: 'czeka', szukaj: '9990000051',
+    });
+  });
+
+  it('powrót na adres z filtrami odtwarza widok', async () => {
+    await otworz(szescdziesiat(), '?miesiac=2026-11&rodzaj=spolka&stan=czeka&szukaj=firma+5');
+    expect(nazwy()).toEqual(['Firma 51', 'Firma 56']);
+    expect(pole().value).toBe('firma 5');
+  });
+
+  it('nowy adres bez filtrów (zakładka, inny miesiąc) czyści pole i listę', async () => {
+    await otworz(szescdziesiat(), '?miesiac=2026-11&rodzaj=spolka&szukaj=51');
+    act(() => window.history.replaceState(null, '', '/biuro/klienci?miesiac=2026-10'));
+    expect(pole().value).toBe('');
+    expect(nazwy()).toHaveLength(60);
+  });
+
+  it('nieznany filtr w adresie pokazuje wszystkich', async () => {
+    await otworz(szescdziesiat(), '?rodzaj=inny&stan=toString');
+    expect(nazwy()).toHaveLength(60);
+  });
+
+  it('pusty wynik ma komunikat i wyjście', async () => {
+    await otworz(szescdziesiat(), '?miesiac=2026-11&rodzaj=spolka');
+    wpisz('Firma 01');
+    expect(wierszeTabeli()).toHaveLength(0);
+    expect(host.textContent).toContain('Żaden klient nie pasuje');
+    await kliknij([...host.querySelectorAll('button')].find((b) => b.textContent === 'Pokaż wszystkich') ?? null);
+    expect(nazwy()).toHaveLength(60);
+    expect(pole().value).toBe('');
+    expect(window.location.search).toBe('?miesiac=2026-11');
+  });
+});
+
+describe('„Dokumenty kompletne”', () => {
+  const spolka = (z: Partial<BiuroStanMiesiacaRow> = {}) => wiersz(1, { rodzaj: 'spolka', ...z });
+  const dokumenty = () => [kropki(wierszeTabeli()[0]!)[0], kropki(karty()[0]!)[0]];
+  const OTWARTE = ['Dokumenty: do zrobienia', 'Dokumenty: do zrobienia'];
+  const ZROBIONE = ['Dokumenty: zrobione', 'Dokumenty: zrobione'];
+
+  it('jest tylko przy spółce', async () => {
+    await otworz([wiersz(0), spolka()]);
+    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([undefined, 'Dokumenty kompletne']);
+  });
+
+  it('kropka zmienia się dopiero po odpowiedzi serwera i da się to cofnąć', async () => {
+    let odpowiedz!: (w: unknown) => void;
+    mocks.zapis.mockReturnValueOnce(new Promise((r) => (odpowiedz = r)));
+    await otworz([spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(true);
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    expect(mocks.revalidate).toHaveBeenCalledWith('/biuro/klienci');
+
+    expect(przycisk(karty()[0]!)!.textContent).toBe('Cofnij komplet');
+    await kliknij(przycisk(karty()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
+      'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
+    ]));
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('nowy odczyt z serwera wygrywa z tym, co ekran zapamiętał', async () => {
+    await otworz([spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    mocks.wiersze = [spolka()];
+    await odswiez();
+    expect(dokumenty()).toEqual(OTWARTE);
+  });
+
+  it.each([
+    ['odmowa bazy', () => mocks.zapis.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
+    ['błąd bazy', () => mocks.zapis.mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['sesja wygasła', () => mocks.sesja.mockRejectedValue(new ActionAuthError('Niezalogowany')), 'Niezalogowany'],
+    ['brak sieci', () => mocks.sesja.mockRejectedValue(new Error('fetch failed')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['wyłączona flaga', () => { mocks.flaga = false; }, 'Panel biura jest niedostępny. Odśwież stronę.'],
+  ])('%s: stan bez zmian i komunikat', async (_opis, ustaw, komunikat) => {
+    await otworz([spolka()]);
+    ustaw();
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(komunikat);
+    expect(mocks.revalidate).not.toHaveBeenCalled();
+    expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(false);
+  });
+
+  it.each([
+    ['zły identyfikator', { tenantId: 'x', miesiac: '2026-11', komplet: true }],
+    ['zły miesiąc', { tenantId: uuid(1), miesiac: '2026-13', komplet: true }],
+    ['przyszły miesiąc', { tenantId: uuid(1), miesiac: '2027-01', komplet: true }],
+    ['zła wartość', { tenantId: uuid(1), miesiac: '2026-11', komplet: 'tak' }],
+  ])('akcja odrzuca: %s', async (_opis, wejscie) => {
+    expect(await oznaczDokumentyAction(wejscie as never)).toMatchObject({ success: false });
+    expect(mocks.zapis).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,20 @@
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { etapy } from '@/lib/biuro/stan-miesiaca';
+import { countLabel } from '@/lib/i18n/plural';
+
+/** Kolumna „Czego brakuje”: jedno zdanie ze wszystkimi brakami, także po zatwierdzeniu. */
+export function czegoBrakuje(w: BiuroStanMiesiacaRow): string {
+  const e = etapy(w);
+  const braki = [
+    e.pytania === 'otwarte' && `odpowiedzi na ${countLabel(w.pytania_otwarte, ['pytanie', 'pytania', 'pytań'])}`,
+    e.przeglad === 'otwarte' && `opisu ${countLabel(w.koszty_do_opisania, ['kosztu', 'kosztów', 'kosztów'])}`,
+    e.dokumenty === 'otwarte' && 'kompletu dokumentów',
+    !w.ksef_podlaczony && 'połączenia z KSeF',
+  ].filter((b) => b !== false);
+  const zatwierdzony = e.zatwierdzenie === 'zrobione';
+
+  if (braki.length === 0) {
+    return `Niczego nie brakuje, miesiąc ${zatwierdzony ? 'jest zatwierdzony' : 'czeka na zatwierdzenie'}.`;
+  }
+  return `${zatwierdzony ? 'Miesiąc jest zatwierdzony, ale brakuje' : 'Brakuje'}: ${braki.join(', ')}.`;
+}
