@@ -32,7 +32,7 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/app/(auth)/login/actions', () => ({ signOut: async () => {} }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.fn() }));
-const szukajWFirmie = vi.hoisted(() => vi.fn(() => new Promise(() => {})));
+const szukajWFirmie = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
 vi.mock('@/app/actions/command-search', () => ({ searchCommandPaletteAction: szukajWFirmie }));
 const powiadomieniaFirmy = vi.hoisted(() => vi.fn(async () => ({ success: true, unread: 0, items: [] })));
 vi.mock('@/app/actions/app-notifications', () => ({
@@ -50,13 +50,17 @@ const { TooltipProvider } = await import('@/components/ui/tooltip');
 const BIURO = { nazwa: 'Biuro Testowe', firma: 'Alfa' };
 let root: Root | null = null;
 
-async function pokaz(tresc: ReactNode, pathname: string, search = ''): Promise<HTMLElement> {
+/** Rysuje w tym samym drzewie: przejście między adresami bez przeładowania strony. */
+async function rysuj(tresc: ReactNode, pathname: string, search = '') {
   nav.pathname = pathname;
   nav.search = search;
+  await act(async () => root!.render(<TooltipProvider><SidebarProvider>{tresc}</SidebarProvider></TooltipProvider>));
+}
+async function pokaz(tresc: ReactNode, pathname: string, search = ''): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<TooltipProvider><SidebarProvider>{tresc}</SidebarProvider></TooltipProvider>));
+  await rysuj(tresc, pathname, search);
   return host;
 }
 const linki = (host: ParentNode) => [...host.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
@@ -214,6 +218,23 @@ describe('⌘K', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
       expect(szukajWFirmie).not.toHaveBeenCalled();
       expect(document.body.textContent).toContain('Brak wyników.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('przejście z firmy do panelu przy otwartym szukaniu nie zostawia wyników firmy', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      szukajWFirmie.mockResolvedValueOnce({
+        success: true, invoices: [{ id: 'f-1', number: 'FV/1', buyer: 'Nabywca', grossLabel: '1,00' }], contractors: [],
+      });
+      await szukaj(BIURO, '/invoices', 'nabywca');
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(document.body.textContent).toContain('FV/1');
+      await rysuj(<AppHeader profile={null} biuro={BIURO} />, '/biuro');
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(document.body.textContent).not.toContain('FV/1');
     } finally {
       vi.useRealTimers();
     }

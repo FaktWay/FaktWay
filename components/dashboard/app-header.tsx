@@ -68,7 +68,8 @@ export function AppHeader({ profile, biuro = null }: { profile: ReactNode; biuro
           >
             <FaktWayLogo className='h-[22px]' />
           </Link>
-          <CommandMenu biuro={biuro !== null} wPanelu={wPanelu} />
+          {/* `key`: przejście między firmą a panelem zamyka szukanie razem z wynikami z firmy. */}
+          <CommandMenu key={wPanelu ? 'panel' : 'firma'} biuro={biuro !== null} wPanelu={wPanelu} />
         </div>
         <div className='flex items-center sm:gap-1.5'>
           <CommandMenuPhoneTrigger />
