@@ -75,6 +75,12 @@ export type DaneMiesiaca =
        * ma brak. To błąd odczytu, nie brak z danych: crony ponawiają zadanie, a ostatnia próba idzie dalej bez kwoty.
        */
       bladOdczytuPoprzedniego?: true;
+      /**
+       * Tylko dla przypomnienia o terminie (Z-018): etap ZUS bez składek społecznych, potwierdzony przez silnik, gdy
+       * ich pozycję zasłania bramka parametrów. Bez tego przypomnienie wzięłoby brak za koniec ulgi. Strona i telefon
+       * tego pola nie pokazują.
+       */
+      bezSkladekSpolecznych?: true;
     }
   | {
       ok: false;
@@ -284,7 +290,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
-    return brak ? { ok: false, rodzaj: poz.rodzaj, termin: poz.termin, brak, ...(poz.ok && poz.kwotaGr === 0 ? { zasloniteZero: true as const } : {}) } : poz;
+    return brak ? { ok: false, rodzaj: poz.rodzaj, termin: poz.termin, brak } : poz;
   });
   const bezD7 = bezKwot(wynik.wynik, new Set(d7.keys()), maskowane);
   // Strażnik (żelazny filtr F13, D-F7): ostatnia kontrola przed stroną, zatwierdzeniem,
@@ -306,6 +312,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     parametryWersja,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
+    ...(d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }

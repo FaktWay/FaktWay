@@ -447,6 +447,19 @@ describe('wpięcie: `czytajTenMiesiac` zwraca sprawdzone pozycje', () => {
     return dane;
   }
 
+  it('droga klienta (Z-018, firma bez biura): strażnik dalej zatrzymuje VAT z groszami, a poprawny VAT przechodzi', async () => {
+    const klient = async () => {
+      const dane = await czytajTenMiesiac(client, 't1', '2027-01', { nadwyzkaVat: 0 });
+      if (!dane.ok) throw new Error(dane.braki.join(' '));
+      return dane.pozycje.find((p) => p.rodzaj === 'vat');
+    };
+    expect(await klient()).toMatchObject({ ok: true, kwotaGr: 494_500 });
+    expect(mocks.captureMessage).not.toHaveBeenCalled();
+    mocks.vat = odczytVat(494_550);
+    expect(await klient()).toMatchObject({ ok: false, brak: TEKST });
+    expect(mocks.captureMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('poprawne kwoty: wszystkie pozycje z kwotą, bez alarmu', async () => {
     const dane = await odczyt();
     expect(dane.pozycje.map((p) => [p.rodzaj, p.ok])).toEqual([

@@ -125,9 +125,11 @@ export function niezaplacone(w: {
   profil: WersjaProfilu;
   /** Czy MF przyjął już JPK_V7M za ten miesiąc wysłany z FaktWay (tego środowiska); tylko VAT 0 zł. */
   jpkPrzyjete?: boolean;
+  /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
+  bezSkladekSpolecznych?: boolean;
 }): PozycjaPrzypomnienia[] {
   const wynik: PozycjaPrzypomnienia[] = [];
-  const brakSkladek = w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok && !p.zasloniteZero) ?? false;
+  const brakSkladek = !w.bezSkladekSpolecznych && (w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
     const etapBezSkladek = w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok';
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;

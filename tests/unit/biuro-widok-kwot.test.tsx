@@ -391,10 +391,15 @@ describe('VAT klienta w firmie z biurem', () => {
     }
   });
 
-  it('ulga na start: zasłonięte 0 zł składek społecznych nie staje się zaległością w przypomnieniu', async () => {
+  it('ulga na start: przypomnienie nie wymienia składek społecznych, a klient nie dowiaduje się, że zasłonięta kwota to 0 zł', async () => {
     m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
     const dane = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
-    expect(dane.ok && dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')).toMatchObject({ ok: false, zasloniteZero: true });
+    if (!dane.ok) throw new Error(dane.braki.join(' '));
+    expect(Object.keys(dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')!).sort()).toEqual(['brak', 'ok', 'rodzaj', 'termin']);
+    const odpowiedz = await telefon();
+    expect(odpowiedz.pozycje.map((p: { kwotaGr: unknown }) => p.kwotaGr)).toEqual([null, null, null, null]);
+    expect(JSON.stringify(odpowiedz)).not.toContain('bezSkladekSpolecznych');
+    expect(await strona()).not.toMatch(/(?<!\d)0,00\s*zł/);
     expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
     expect(m.pushe[0].body).toContain('składka zdrowotna');
     expect(m.pushe[0].body).not.toContain('składki społeczne');
@@ -456,6 +461,17 @@ describe('VAT klienta w firmie z biurem', () => {
     // Wyjście: ostatnia próba przypomina o terminie bez kwoty.
     expect(await przypomnij(PIEC_DNI_PRZED_VAT, { ostatniaProba: true })).toBe('wyslane');
     expect(m.pushe[0].body).not.toMatch(/\d zł/);
+  });
+
+  it('sekcje bez podpisu i błąd odczytu VAT: strona dalej podaje powód przy każdej pozycji, bez kwot', async () => {
+    const { teksty } = await kwotyBiura();
+    expect(teksty).toHaveLength(4);
+    m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
+    m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+    const html = await strona();
+    for (const sekcja of ['ryczałt', 'składki ZUS', 'składka zdrowotna']) expect(html).toContain(`(${sekcja}) czekają na sprawdzenie przez księgową`);
+    expect(html).toContain('Nie udało się odczytać faktur, kosztów albo rozliczeń miesiąca');
+    expect(kwotyW(html, teksty)).toEqual([]);
   });
 
   it('błąd samego odczytu VAT przy podpisanych sekcjach dalej ponawia zadanie (firma bez biura)', async () => {

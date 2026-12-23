@@ -30,7 +30,11 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
-/** Biuro firmy; `null`, gdy panel biura jest wyłączony albo firma nie ma biura. Błąd odczytu rzuca. */
+/**
+ * Biuro firmy; `null`, gdy panel biura jest wyłączony albo firma nie ma biura. Błąd odczytu rzuca.
+ * Firma ma najwyżej jedno biuro, a osoba jeden wiersz w biurze (UNIQUE w 00243). Tabele nie mają
+ * stanu: koniec współpracy to usunięty wiersz.
+ */
 async function biuroFirmy(tenantId: string): Promise<string | null> {
   if (!(await getGlobalFlagForExecution('biuroEnabled'))) return null;
   // Tabele biura dojdą do types/database.ts po wgraniu 00243 (typy z produkcji).

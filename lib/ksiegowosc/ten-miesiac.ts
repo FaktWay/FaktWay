@@ -102,11 +102,6 @@ export interface BrakPozycji {
   termin: Termin | null;
   /** Dla klienta: dlaczego kwoty nie ma i co dalej. */
   brak: string;
-  /**
-   * Silnik policzył 0 zł, a kwotę zasłania bramka parametrów (Z-018): firma nie ma czego zapłacić, więc
-   * przypomnienie nie może czytać tego braku jak zaległości.
-   */
-  zasloniteZero?: true;
 }
 
 export type PozycjaMiesiaca = ({ ok: true } & PozycjaDoZaplaty) | ({ ok: false } & BrakPozycji);
