@@ -355,16 +355,22 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     expect(await auditAfter(1)).toEqual([auditRow({ httpStatus: 408, durationMs: LIMIT_MS, error: 'timeout' })]);
   });
 
-  it('429 z Retry-After i zawieszoną treścią → pauza firmy zapisana od razu po nagłówkach, potem TIMEOUT; następna próba bez żądania', async () => {
-    const { fetchMock } = stubHeadersThenSilence(429, '{"status":', {
+  it('429 z Retry-After i zawieszoną treścią → pauza firmy od razu po nagłówkach, bez TIMEOUT; następna próba bez żądania', async () => {
+    const { fetchMock, source } = stubHeadersThenSilence(429, '{"status":', {
       'content-type': 'application/json',
       'retry-after': '120',
     });
 
-    const state = await settlesAt(LIMIT_MS, download());
-    expect(state.value).toMatchObject({ success: false, errorCode: 'TIMEOUT', retryable: true });
+    // Z-010: treść 429 niczego nie zmienia, więc wynik nie czeka na nią do limitu.
+    const state = track(download());
+    await realTurnsUntil(() => state.done);
+    expect(state.value).toMatchObject({ success: false, errorCode: 'KSEF_RATE_LIMIT_PAUSE', retryable: true, retryAfterMs: 120_000 });
+    await realTurnsUntil(() => source.cancelled);
+    expect(source.cancelled).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
 
     // Pauza trwa pełne 120 s od nagłówków: następna próba firmy nie idzie do KSeF.
+    await vi.advanceTimersByTimeAsync(LIMIT_MS);
     await expect(download()).resolves.toMatchObject({
       success: false,
       errorCode: 'KSEF_RATE_LIMIT_PAUSE',
@@ -374,9 +380,8 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('429 tuż przed limitem, zapis pauzy w Redisie czeka swój 1 s → dalej HTTP_429 jak dotąd, nie TIMEOUT', async () => {
-    // Zapis pauzy w Redisie nie trzyma odczytu treści: limit żądania mija
-    // w trakcie zapisu, a pełna treść 429 przyszła razem z nagłówkami.
+  it('429 tuż przed limitem, zapis pauzy w Redisie czeka swój 1 s → dalej pauza firmy, nie TIMEOUT', async () => {
+    // Limit żądania mija w trakcie zapisu pauzy w Redisie.
     mocks.redis.configured = true;
     mocks.redis.client = {
       get: vi.fn(async () => null),
@@ -402,12 +407,7 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     // Wynik po zapisie pauzy (nagłówki + 1 s limitu zapisu w Redisie).
     const state = await settlesAt(LIMIT_MS + 500, download());
 
-    expect(state.value).toEqual({
-      success: false,
-      error: 'KSeF zwrócił HTTP 429 kody:21405',
-      errorCode: 'HTTP_429',
-      retryable: false,
-    });
+    expect(state.value).toMatchObject({ success: false, errorCode: 'KSEF_RATE_LIMIT_PAUSE', retryable: true, retryAfterMs: 45_000 });
     expect(vi.getTimerCount()).toBe(0);
     // Czas w audycie liczy się dopiero po imporcie modułu dziennika, a zegar
     // biegł w tym czasie do końca zapisu pauzy: sprawdzamy tylko wiersz.
@@ -436,10 +436,12 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
       'retry-after': '120',
     });
 
-    const first = await settlesAt(LIMIT_MS, runDownloadUpo(event, context));
-    expect(first.error).toBeInstanceOf(Error);
-    expect(first.error).not.toBeInstanceOf(NonRetriableError);
-    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1 });
+    // Z-010: już pierwsza próba kończy się czekaniem, a nie `failed` po TIMEOUT.
+    const first = track(runDownloadUpo(event, context));
+    await realTurnsUntil(() => first.done);
+    expect(first.error).toBeInstanceOf(RetryAfterError);
+    expect(first.error).toMatchObject({ pause: true, countsAsAttempt: false });
+    expect(receipt()).toMatchObject({ status: 'pending', download_attempts: 0 });
 
     // Ponowienie pg-boss wykonuje cały handler od nowa; pauza (120 s od
     // nagłówków) jeszcze trwa, więc bramka runnera zatrzymuje próbę przed
@@ -451,7 +453,7 @@ describe('LIM-05 UPO: treść odpowiedzi w tym samym limicie co nagłówki', () 
     expect(second.error).toMatchObject({ pause: true, countsAsAttempt: false });
     expect((second.error as Error).message).toContain('KSEF_RATE_LIMIT_PAUSE');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(receipt()).toMatchObject({ status: 'failed', download_attempts: 1 });
+    expect(receipt()).toMatchObject({ status: 'pending', download_attempts: 0 });
     expect(mocks.xml).not.toHaveBeenCalled();
   });
 
@@ -549,18 +551,13 @@ describe('zwykłe odpowiedzi działają jak dotąd', () => {
     expect(await auditAfter(1)).toEqual([auditRow({ httpStatus: 401, durationMs: 0, error: 'HTTP 401' })]);
   });
 
-  it('429 z Retry-After → HTTP_429 jak dotąd i pauza firmy: następna próba bez żądania do KSeF', async () => {
+  it('429 z Retry-After → pauza firmy do ponowienia: następna próba bez żądania do KSeF', async () => {
     const fetchMock = reply('{"errors":[{"code":21405}]}', 429, {
       'content-type': 'application/problem+json',
       'retry-after': '45',
     });
 
-    await expect(download()).resolves.toEqual({
-      success: false,
-      error: 'KSeF zwrócił HTTP 429 kody:21405',
-      errorCode: 'HTTP_429',
-      retryable: false,
-    });
+    await expect(download()).resolves.toMatchObject({ success: false, errorCode: 'KSEF_RATE_LIMIT_PAUSE', retryable: true, retryAfterMs: 45_000 });
     expect(await auditAfter(1)).toEqual([auditRow({ httpStatus: 429, durationMs: 0, error: 'HTTP 429' })]);
 
     await expect(download()).resolves.toMatchObject({

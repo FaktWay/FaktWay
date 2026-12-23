@@ -17,7 +17,7 @@ import { isMaintenanceMode, MAINTENANCE_PATH } from '@/lib/feature-flags/mainten
 import { BUYER_PAGE_HEADERS, isBuyerInvoicePath } from '@/lib/invoice-share/policy';
 import { isTelemetryTunnelPath } from '@/lib/telemetry-tunnel';
 
-import { ACTIVE_ORG_COOKIE, ACTIVE_ORG_HEADER, isUuid } from './active-org';
+import { ACTIVE_ORG_COOKIE, ACTIVE_ORG_HEADER, isUuid, WYBOR_FIRMY } from './active-org';
 import { createAuthUserFetch } from './auth-user-fetch';
 import {
   createSupabaseDeadline,
@@ -208,6 +208,7 @@ const APP_HOME = '/dashboard';
  *  2. Zalogowany na /login lub /register → bezpieczny cel z `redirect`, inaczej jak w regule 0.
  *  3. Bootstrap `ksef.active_org` na chronionych trasach (bez /onboarding, bez /api),
  *     w tym samym żądaniu, bez przekierowania.
+ *     `WYBOR_FIRMY` robi to samo przy nieaktualnym ciasteczku i wraca pod `dalej`.
  *     Bez żadnej firmy: `/onboarding`, a pracownik biura `/biuro` (Z-056).
  *  4. /onboarding — bez redirectu z proxy (soft-nav loop); strona sama decyduje.
  *  5. Supabase nie odpowiada w terminie bramki, GoTrue ma awarię albo odmawia
@@ -239,7 +240,7 @@ function logGateTimeout(step: string, outcome: string): void {
 
 async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   // Przed pierwszym `NextResponse.next({ request })`, które kopiuje nagłówki.
-  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname);
+  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname + request.nextUrl.search);
   let supabaseResponse = NextResponse.next({ request });
   // Nagłówki, które `@supabase/ssr` podaje w `setAll` razem z ciasteczkami
   // sesji (`Cache-Control: private, no-store…`, `Expires`, `Pragma`). Odpowiedź
@@ -467,11 +468,21 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     }
   }
 
+  // Panel odsyła na `WYBOR_FIRMY`, gdy firma z ciasteczka jest nieaktualna.
+  const ponownyWybor = path === WYBOR_FIRMY;
   const needsBootstrap =
-    !!userId && !isPublicPath(path) && !isApi && !isAdmin && !isUuid(activeOrgCookie);
+    !!userId && !isPublicPath(path) && !isApi && !isAdmin && (ponownyWybor || !isUuid(activeOrgCookie));
+
+  // Next pobiera strony przez `fetch` bez `text/html`. Odpowiedź, która nie jest
+  // stroną Nexta, każe mu wczytać adres od nowa, razem z ramką (zob. `WYBOR_FIRMY`).
+  if (userId && ponownyWybor && !request.headers.get('accept')?.includes('text/html')) {
+    return withSessionCookies(new NextResponse('Wczytaj stronę ponownie.', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+    }));
+  }
 
   if (needsBootstrap) {
-    const wybor = await gate.within(wybierzFirme(supabase, userId!));
+    const wybor = await gate.within(wybierzFirme(supabase, userId!, ponownyWybor ? activeOrgCookie : undefined));
     // Po terminie brak odpowiedzi to nie „brak firm”: bez tego proxy wysłałoby na /onboarding.
     if (wybor === TIMED_OUT) return gateFailed('wybór firmy');
     // Błąd zapytania (np. przekroczony czas w bazie, brak połączenia w puli) też
@@ -506,6 +517,14 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
     // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
     // kręcił się tu 20 razy przy każdym logowaniu.
+    if (wybor.status === 'wybrana' && ponownyWybor) {
+      const dalej = new URL(safeRedirectPath(request.nextUrl.searchParams.get('dalej')), request.nextUrl);
+      if (dalej.pathname === WYBOR_FIRMY) dalej.pathname = APP_HOME;
+      const res = withSessionCookies(NextResponse.redirect(dalej));
+      res.cookies.set(ciasteczkoFirmy(wybor.firma));
+      if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'private, no-store');
+      return res;
+    }
     if (wybor.status === 'wybrana') {
       request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
       supabaseResponse = withSessionCookies(NextResponse.next({ request }));

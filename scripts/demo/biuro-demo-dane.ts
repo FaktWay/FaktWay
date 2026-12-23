@@ -64,10 +64,10 @@ const SPOLKI = [
   'Medikropla', 'Pakoszelka', 'Tekstylmgła', 'Wentyliściek', 'Szkłoróżek', 'Chemolisek', 'Turystopa',
 ];
 
-/** Kolejny NIP z puli; numery, którym wychodzi cyfra kontrolna 10, są pomijane. */
-function pulaNip(ile: number): string[] {
+/** Kolejne NIP-y z puli od numeru `od`; numery, którym wychodzi cyfra kontrolna 10, są pomijane. */
+export function pulaNip(ile: number, od = 1): string[] {
   const wynik: string[] = [];
-  for (let n = 1; wynik.length < ile; n += 1) {
+  for (let n = od; wynik.length < ile; n += 1) {
     const dziewiec = `${PREFIKS_NIP}${String(n).padStart(6, '0')}`;
     const kontrolna = WAGI_NIP.reduce((suma, waga, i) => suma + waga * Number(dziewiec[i]), 0) % 11;
     if (kontrolna < 10) wynik.push(`${dziewiec}${kontrolna}`);
