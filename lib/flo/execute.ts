@@ -26,7 +26,7 @@ import { assertFresh, FloStaleError } from '@/lib/flo/fingerprint';
 import { getFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
-import { recordDecision } from '@/lib/flo/decisions';
+import { closeProposal } from '@/lib/flo/decisions';
 import { undoableUntil } from '@/lib/flo/undo';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import type { AuditAction } from '@/lib/audit/log';
@@ -238,47 +238,38 @@ export async function executeProposal(
   // ani przejść bez śladu — karta zostaje w „wykonuję”, dziennik ma wpis
   // o wykonaniu, a wołający dostaje błąd.
   //
-  // Zapis cofnięcia ląduje w ładunku razem z zamknięciem karty — w jednym
-  // zapisie, żeby nie było chwili, w której czynność jest zrobiona, a nie
-  // da się jej cofnąć.
-  const { error: doneError } = await db
-    .from('flo_proposals')
-    .update({
-      status: 'done',
-      executed_at: now.toISOString(),
-      ...(result.undo
-        ? {
-            payload: {
-              ...(claimedRow.payload ?? {}),
-              undo: result.undo,
-              undoableUntil: undoableUntil(result.undo),
-            },
-          }
-        : {}),
-    })
-    .eq('id', proposalId)
-    .eq('tenant_id', tenantId)
-    .eq('status', 'executing');
+  // Zamknięcie karty, zapis cofnięcia i decyzja to jeden zapis w bazie, żeby nie
+  // było chwili, w której czynność jest zrobiona, a nie da się jej cofnąć albo
+  // agent nie wie, że człowiek się zgodził. `false` = karta nie jest już
+  // w „wykonuję” (podniósł ją strażnik), więc stan też nie został zapisany.
+  let stateError: string | null = null;
+  try {
+    const closed = await closeProposal(
+      {
+        proposalId,
+        tenantId,
+        userId,
+        decision: 'accepted',
+        payload: result.undo
+          ? { undo: result.undo, undoableUntil: undoableUntil(result.undo) }
+          : undefined,
+      },
+      now,
+      db,
+    );
+    if (!closed) stateError = 'karta nie jest już w stanie „wykonuję”';
+  } catch (e) {
+    stateError = e instanceof Error ? e.message : 'nieznany błąd';
+  }
 
   await audit(claimedRow, userId, approvalId, 'flo.proposal.executed', {
     summary: result.summary,
     ...result.details,
-    ...(doneError ? { stateWriteFailed: true } : {}),
+    ...(stateError ? { stateWriteFailed: true } : {}),
   });
 
-  if (doneError) {
-    throw new Error(`FLO: działanie wykonane, ale stan propozycji nie zapisany (${doneError.message})`);
-  }
-
-  try {
-    await recordDecision(proposal.tenant_id, proposal.kind, 'accepted', now, db);
-    // Także na poziomie sprawy: przyjęcie zeruje serię odrzuceń i zdejmuje
-    // ciszę, więc sprawa, na którą człowiek się w końcu zgodził, przestaje
-    // się liczyć do reguły tłumu.
-    await recordDecision(proposal.tenant_id, proposal.topic_key, 'accepted', now, db);
-  } catch (e) {
-    // Statystyka decyzji nie może zmienić wyniku wykonanego działania.
-    console.error('[flo/execute] nie zapisano decyzji:', e instanceof Error ? e.message : e);
+  if (stateError) {
+    throw new Error(`FLO: działanie wykonane, ale stan propozycji nie zapisany (${stateError})`);
   }
 
   return { ok: true };

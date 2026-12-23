@@ -3,15 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CROWD_MUTE_SUBJECTS,
   isSilenced,
-  muteKind,
-  recordDecision,
-  recordSubjectDismissal,
   silenceVerdict,
   listMutedKinds,
   listMutedSubjects,
   type DecisionRow,
 } from '@/lib/flo/decisions';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+
+import { muteKind, recordDecision, recordSubjectDismissal } from '@/tests/helpers/flo-wzorzec-decyzji';
 
 import { createFakeDb } from './flo-fake-db';
 

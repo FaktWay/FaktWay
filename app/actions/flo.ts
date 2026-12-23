@@ -24,16 +24,13 @@
  *    i odświeża listę. Nigdy czerwonym komunikatem o błędzie.
  */
 
-import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import {
-  muteKind,
-  muteSubject,
+  closeProposal,
   readDecisionRows,
-  recordSubjectDismissal,
   unmuteKind,
 } from '@/lib/flo/decisions';
 import { buildSilencedList, silencedSubjectKeys, type SilencedEntry } from '@/lib/flo/silenced';
@@ -123,6 +120,9 @@ export async function approveProposal(
   return approveFloProposal({ tenantId, userId: user.id, role }, id, expectedVersion, input);
 }
 
+/** Odpowiedzi, które wolno przysłać z ekranu. */
+const DISMISS_MODES: readonly FloDismissMode[] = ['not_now', 'never', 'never_subject'];
+
 /**
  * Odrzucenie propozycji.
  *
@@ -131,8 +131,8 @@ export async function approveProposal(
  * z ciszą do następnego razu byłoby ignorowaniem tego, co człowiek
  * właśnie powiedział.
  *
- * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko kartę otwartą, warunkiem w samym
- * UPDATE. Zatwierdzona ma już decyzję, a przerwane wykonanie mogło zapisać skutek:
+ * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko kartę otwartą, a zamknięcie
+ * i zapis decyzji to jedna transakcja (`closeProposal`). Zatwierdzona ma już decyzję, a przerwane wykonanie mogło zapisać skutek:
  * wyjściem jest ponowna zgoda albo, gdy skutku nie ma, „Wstrzymaj” (`cancelScheduled`).
  *
  * Bez tego warunku drugie kliknięcie zamieniało wykonaną sprawę
@@ -143,68 +143,15 @@ export async function dismissProposal(
   id: string,
   mode: FloDismissMode,
 ): Promise<void> {
-  const { tenantId } = await requireUserAndActiveOrg();
-  const db = floDb();
+  // Akcja przyjmuje dane z przeglądarki, więc typ niczego tu nie gwarantuje:
+  // „accepted” przysłane z zewnątrz zamknęłoby kartę bez zgody.
+  if (!DISMISS_MODES.includes(mode)) throw new Error('Nieznana odpowiedź.');
+  const { tenantId, user } = await requireUserAndActiveOrg();
 
-  const loaded = await db
-    .from('flo_proposals')
-    .select('*')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .maybeSingle();
-
-  if (loaded.error) throw new Error(loaded.error.message);
-  const proposal = loaded.data as FloProposalRow | null;
-  if (!proposal) return;
-
-  const { data: closed, error } = await db
-    .from('flo_proposals')
-    .update({ status: 'dismissed', dismissed_reason: mode })
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .eq('status', 'open')
-    .select('id');
-
-  if (error) throw new Error(error.message);
-
-  // Pusto = ktoś już zdecydował (albo wykonanie trwa). Nic nie zapisujemy,
-  // tylko odświeżamy widok, żeby zamknięta karta zniknęła z ekranu.
-  if ((closed ?? []).length > 0) {
-    try {
-      if (mode === 'never') {
-        // Jasna prośba o ciszę w całym rodzaju — jedyne miejsce, w którym
-        // odpowiedź o jednej karcie zamyka wszystkie.
-        await muteKind(tenantId, proposal.kind);
-      } else if (mode === 'never_subject') {
-        // „Skończyliśmy współpracę z tym klientem" — koniec pytań o TĘ sprawę,
-        // bez czekania na drugie „nie" i bez ruszania pozostałych.
-        await muteSubject(tenantId, proposal.topic_key);
-      } else {
-        // „Nie teraz" dotyczy TEJ sprawy — tej faktury, tego sprzedawcy, tego
-        // miesiąca. Wcześniej liczyło się na poziomie rodzaju, więc dwie takie
-        // odpowiedzi o dwóch RÓŻNYCH sprawach uciszały funkcję na kwartał.
-        await recordSubjectDismissal(tenantId, proposal.topic_key);
-      }
-    } catch (e) {
-      // Decyzja nie weszła do pamięci, więc karta wraca: człowiek dostaje błąd
-      // i może odpowiedzieć jeszcze raz. Zamknięta karta drugiej próby by nie przyjęła.
-      const reopened = await db
-        .from('flo_proposals')
-        .update({ status: 'open', dismissed_reason: null })
-        .eq('id', id)
-        .eq('tenant_id', tenantId)
-        .eq('status', 'dismissed')
-        .eq('dismissed_reason', mode)
-        .select('id');
-      if (reopened.error || (reopened.data ?? []).length === 0) {
-        // Karta zostaje zamknięta bez decyzji i człowiek jej nie powtórzy: to ma zobaczyć operator.
-        Sentry.captureException(new Error(`FLO: karta nie wróciła po nieudanym odrzuceniu (${reopened.error?.message ?? 'stan karty zmienił się'})`), {
-          tags: { area: 'flo.dismiss', kind: proposal.kind, tenant_id: tenantId },
-        });
-      }
-      throw e;
-    }
-  }
+  // `false` = ktoś już zdecydował (albo wykonanie trwa) i nic się nie zapisało:
+  // odświeżamy widok, żeby zamknięta karta zniknęła z ekranu. Przy błędzie karta
+  // zostaje otwarta, więc odpowiedź można powtórzyć.
+  await closeProposal({ proposalId: id, tenantId, userId: user.id, decision: mode });
 
   revalidatePath('/flo');
   revalidatePath('/dashboard');
