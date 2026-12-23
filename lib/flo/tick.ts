@@ -372,7 +372,7 @@ async function readActiveTenantIds(): Promise<string[]> {
  * wymaga ponownego kliknięcia — i dobrze, bo nie wiemy, jak daleko zaszła
  * przerwana próba.
  *
- * JEDEN UPDATE Z WARUNKIEM W ZAPYTANIU (FLO-01) zamiast odczytu listy id
+ * UPDATE Z WARUNKIEM W ZAPYTANIU (FLO-01) zamiast odczytu listy id
  * i odsyłania jej w adresie. Warunek AUD-111 („nadal wykonuję”) sprawdza
  * się w chwili zapisu, a baza odsyła dokładnie karty podniesione: zakończona
  * w trakcie przebiegu nie wraca do zatwierdzenia i nie dostaje wpisu
