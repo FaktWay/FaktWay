@@ -271,8 +271,10 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
  * Próg najmu dla ewidencji (K4) z parametrów roku. D7: sekcja ryczałtu
  * niepotwierdzona przez księgową to brak przy wierszach najmu, bo podział na
  * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi na ekranie tylko
- * pracownik biura, a klient dostaje brak; plik JPK_EWP powstaje jak dotąd
- * (`jawny`: pracownik biura albo plik).
+ * pracownik biura (`jawny`: on albo plik JPK_EWP, który powstaje jak dotąd).
+ * Klient, z biurem czy bez, ma po podpisie ten sam ekran co przed nim: bez
+ * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy; podpis
+ * niczego mu nie zabiera, dochodzi tylko plik.
  */
 export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
   const brak = brakujace(rok, ['ryczalt']).find((b) => b.powod !== 'brak_liczby');
