@@ -41,6 +41,7 @@ import {
   type Pytanie,
 } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen, toProposalView } from '@/lib/flo/proposals';
+import { runFloTick, type FloTickSources } from '@/lib/flo/tick';
 import type { FloApproveInput } from '@/types/flo';
 
 import { createFakeDb } from './flo-fake-db';
@@ -183,7 +184,65 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
   });
 });
 
+describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedzi', () => {
+  it('po przerwaniu wraca na listę i przyjmuje nową odpowiedź', async () => {
+    const karta = await zadaj(PRZELEW);
+    await odpowiedz(karta, { value: 'prywatne' });
+    // Zgoda zużyta, karta niezamknięta: tak wygląda proces, który padł w środku.
+    Object.assign(karty()[0]!, { status: 'executing', executed_at: null, approved_at: '2026-11-20T09:00:00.000Z' });
+    expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, message: expect.stringContaining('Odśwież') });
+    expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
+    expect(karty()).toHaveLength(1);
+
+    const puste = { listTenantIds: async () => [] } as unknown as FloTickSources;
+    await runFloTick(undefined, NOW, db.client, puste);
+    expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
+    const [wrocila] = await listOpen(TENANT);
+    expect(czyPytanieDoKlienta(karty()[0] as never, null, NOW)).toBe(true);
+    expect(await odpowiedz(wrocila!, { value: 'inne' })).toEqual({ ok: true });
+    expect(karty()[0]!.status).toBe('done');
+  });
+
+  it.each(['dismissed', 'expired', 'blocked'])('karta %s: odmowa bez zapisu zgody', async (status) => {
+    const karta = await zadaj(PRZELEW);
+    karty()[0]!.status = status;
+    expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, reason: 'expired' });
+    expect(db.tables.flo_approvals).toEqual([]);
+    expect(karty()[0]!.status).toBe(status);
+  });
+
+  it('karta po terminie: odmowa, nic nie wykonane', async () => {
+    const karta = await zadaj(PRZELEW);
+    vi.setSystemTime(new Date('2027-01-20T10:00:00.000Z'));
+    expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, reason: 'expired' });
+    expect(m.dziennik).toEqual([]);
+  });
+
+  it('odpowiedź z innej firmy: odmowa, karta zostaje otwarta', async () => {
+    const karta = await zadaj(PRZELEW);
+    const obcy = { tenantId: 'ten-2', userId: 'user-2', role: 'owner' } as const;
+    expect(await approveFloProposal(obcy, karta.id, karta.approvalVersion!, { value: 'inne' })).toMatchObject({ ok: false, reason: 'expired' });
+    expect(karty()[0]!.status).toBe('open');
+    expect(db.tables.flo_approvals).toEqual([]);
+  });
+});
+
 describe('zapytajKlienta', () => {
+  it('odpowiedź przyszła między sprawdzeniem a zapisem: druga karta nie zostaje otwarta', async () => {
+    const karta = await zadaj(PRZELEW);
+    const zdrowa = db.client;
+    m.client = {
+      ...(zdrowa as object),
+      from: (tabela: string) => {
+        // Cisza jest czytana po sprawdzeniu odpowiedzi, a przed szukaniem żywej karty.
+        if (tabela === 'flo_decisions') Object.assign(karty()[0]!, { status: 'done' });
+        return zdrowa.from(tabela as 'flo_decisions');
+      },
+    };
+    expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'answered', id: karta.id }]);
+    expect(await listOpen(TENANT)).toEqual([]);
+  });
+
   it('ta sama operacja dwa razy zostawia jedną kartę z miesiącem operacji', async () => {
     const [pierwszy] = await zapytajKlienta(TENANT, [PRZELEW]);
     const drugi = await zapytajKlienta(TENANT, [PRZELEW, PRZELEW]);
@@ -264,6 +323,7 @@ describe('widok karty', () => {
   it('przelew bez nazwy odbiorcy i w obcej walucie', async () => {
     const karta = await zadaj({ ...PRZELEW, odbiorca: ' ', waluta: 'EUR' } as Pytanie);
     expect(karta.title).toBe('Przelew 2 300,00 EUR. Co to było?');
+    expect(karty()[0]!.payload).toMatchObject({ kontrahent: null, waluta: 'EUR', kwotaGr: 230_000 });
     expect(karta.body).toBe('Odbiorca: bez nazwy na wyciągu. Data przelewu: 31.10.2026.');
   });
 

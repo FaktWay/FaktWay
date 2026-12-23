@@ -185,7 +185,9 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
   });
 
   it('dwa wywołania naraz i trzecie po nich zostawiają jedną kartę; po odpowiedzi pytanie nie wraca', async () => {
-    await Promise.all([zapytajKlienta(ORG, [PRZELEW]), zapytajKlienta(ORG, [PRZELEW])]);
+    const naraz = (await Promise.all([zapytajKlienta(ORG, [PRZELEW]), zapytajKlienta(ORG, [PRZELEW])])).flat();
+    expect(new Set(naraz.map((w) => ('id' in w ? w.id : w.status))).size).toBe(1);
+    expect(naraz[0]).toMatchObject({ id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(await zapytajKlienta(ORG, [PRZELEW])).toMatchObject([{ status: 'updated' }]);
     const { data } = await ok(admin.from('flo_proposals').select('topic_key, payload').eq('tenant_id', ORG));
     expect(data).toMatchObject([{ topic_key: `payment.unknown:${OPERACJA}`, payload: { month: '2026-10' } }]);

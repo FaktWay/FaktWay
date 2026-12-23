@@ -341,8 +341,10 @@ export function toProposalView(row: FloProposalRow): FloProposalView | null {
 }
 
 /** Rodzaje, na które klient odpowiada wyborem z listy w ładunku (Z-020). */
+export const RODZAJE_Z_WYBOREM = ['payment.unknown', 'expense.vehicle'] as const satisfies readonly FloProposalKind[];
+
 export function maWyborOdpowiedzi(kind: string): boolean {
-  return kind === 'payment.unknown' || kind === 'expense.vehicle';
+  return (RODZAJE_Z_WYBOREM as readonly string[]).includes(kind);
 }
 
 /**

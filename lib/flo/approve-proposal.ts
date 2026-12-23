@@ -142,8 +142,12 @@ export async function approveFloProposal(
   // Odmowa dopiero u wykonawcy zużyłaby zgodę i zabrała pytanie z listy klienta.
   const pytanie = maWyborOdpowiedzi(proposal.kind);
   if (pytanie) {
-    if (proposal.status === 'done' || proposal.status === 'executing') {
-      return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+    if (proposal.status === 'done') return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+    if (proposal.status === 'executing') {
+      return { ok: false, reason: 'blocked', message: 'Odpowiedź na to pytanie jest właśnie zapisywana. Odśwież za chwilę.' };
+    }
+    if (proposal.status !== 'open' && proposal.status !== 'approved') {
+      return { ok: false, reason: 'expired', message: 'To pytanie jest już nieaktualne.' };
     }
     if (!wybranaOdpowiedz(proposal.payload, input)) {
       return { ok: false, reason: 'blocked', message: 'Wybierz jedną z odpowiedzi.' };

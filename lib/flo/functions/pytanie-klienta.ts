@@ -145,6 +145,8 @@ export type WynikPytania =
   | CreateProposalResult
   /** Klient już odpowiedział; drugi raz nie pytamy. */
   | { status: 'answered'; id: string }
+  /** Odpowiedź jest właśnie zapisywana; przerwany zapis otwiera pytanie ponownie (`flo.tick`). */
+  | { status: 'in_progress'; id: string }
   /** Kosztu nie ma w tej firmie. */
   | { status: 'no_expense' };
 
@@ -173,18 +175,38 @@ async function zadajPytanie(tenantId: string, pytanie: Pytanie): Promise<WynikPy
   if (!karta) return { status: 'no_expense' };
 
   // `createProposal` zna tylko żywe karty, a zamknięta odpowiedzią ma zostać zamknięta.
+  const odpowiedziane = await odpowiedzianaKarta(tenantId, karta.topicKey);
+  if (odpowiedziane) return odpowiedziane;
+
+  let wynik = await createProposal(karta);
+  // Puste id: równoległe wywołanie utworzyło tę kartę przed nami. Teraz już ją widać.
+  if (wynik.status === 'updated' && !wynik.id) wynik = await createProposal(karta);
+  if (wynik.status !== 'created') return wynik;
+
+  // Klient mógł odpowiedzieć między sprawdzeniem a zapisem: wtedy nowa karta pyta drugi raz o to samo.
+  const wMiedzyczasie = await odpowiedzianaKarta(tenantId, karta.topicKey);
+  if (!wMiedzyczasie) return wynik;
+  const { error } = await floDb()
+    .from('flo_proposals')
+    .update({ status: 'expired', dismissed_reason: 'stale' })
+    .eq('id', wynik.id)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'open');
+  if (error) throw new Error(error.message);
+  return wMiedzyczasie;
+}
+
+async function odpowiedzianaKarta(tenantId: string, topicKey: string): Promise<WynikPytania | null> {
   const { data, error } = await floDb()
     .from('flo_proposals')
-    .select('id')
+    .select('id, status')
     .eq('tenant_id', tenantId)
-    .eq('topic_key', karta.topicKey)
+    .eq('topic_key', topicKey)
     .in('status', ['executing', 'done'])
     .limit(1);
   if (error) throw new Error(error.message);
-  const odpowiedziane = (data ?? [])[0];
-  if (odpowiedziane) return { status: 'answered', id: odpowiedziane.id };
-
-  return createProposal(karta);
+  const karta = (data ?? [])[0];
+  return karta ? { status: karta.status === 'done' ? 'answered' : 'in_progress', id: karta.id } : null;
 }
 
 function kartaPrzelewu(
@@ -254,7 +276,7 @@ async function kartaPojazdu(
       expenseId: pytanie.expenseId,
       kwotaGr: toGrosze(kwota),
       waluta,
-      kontrahent: koszt.seller_name,
+      kontrahent: koszt.seller_name.trim() || null,
       data: koszt.issue_date,
       facts,
     },
