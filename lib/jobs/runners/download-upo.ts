@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
+import { countUpoAttempt, failedUpoAttempt, isPermanentUpoError, UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -137,7 +138,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     return downloadUpoFromKsef(tenantId, ksefNumber, { invoiceId, sessionReferenceNumber });
   });
   if (!downloadResult.success) {
-    // L1a: klient UPO nie zapytał KSeF, bo firma jest w pauzie (NIP
+    // L1a: KSeF odpowiedział 429 albo klient UPO nie pytał, bo firma jest w pauzie (NIP
     // z poświadczeń, pauza mogła się zacząć po odczycie wyżej). To czekanie,
     // nie porażka: bez `failed` i bez kolejnej próby w `download_attempts`.
     if (downloadResult.errorCode === KSEF_RATE_LIMIT_PAUSE) {
@@ -146,8 +147,10 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     await step.run('mark-failed', async () => {
       const { receipt } = await requireUpoBoundary(identity, upoRecord.id);
       const { data: updated, error } = await createAdminClient().from('upo_receipts')
-        .update({ status: 'failed', last_error: downloadResult.error,
-          download_attempts: receipt.download_attempts + 1 })
+        // Z-010: licznik rośnie najwyżej o jeden na zlecenie (ponowienia zadania
+        // niosą to samo `attemptsBefore`); wpis zamyka tylko błąd z listy trwałych.
+        .update({ status: 'failed', ...failedUpoAttempt({ current: receipt.download_attempts,
+          attemptsBefore: data.attemptsBefore, attempt: ctx.attempt, error: downloadResult.error, errorCode: downloadResult.errorCode }) })
         .eq('id', upoRecord.id).eq('tenant_id', tenantId)
         .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
         .in('status', ['pending', 'failed'])
@@ -155,9 +158,31 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
       if (error || !updated) throw new Error('Nie można zapisać nieudanego pobrania UPO');
       assertUpoReceipt(updated, identity, upoRecord.id);
     });
+    if (isPermanentUpoError(downloadResult.errorCode)) {
+      Sentry.captureMessage('UPO zamknięte błędem trwałym: sprawdź numer KSeF faktury', { level: 'error',
+        tags: { job: 'download-upo', code: downloadResult.errorCode }, extra: { tenantId, invoiceId } });
+    }
     if (downloadResult.retryable) throw new Error(downloadResult.error);
     throw new NonRetriableError(downloadResult.error);
   }
+
+  // Z-010: KSeF oddał UPO, więc próba liczy się już teraz. Bez tego wpis, któremu
+  // za każdym razem pada zapis pliku albo PDF, zostawałby na początku kolejki crona.
+  await step.run('count-attempt', async () => {
+    const { receipt } = await requireUpoBoundary(identity, upoRecord.id);
+    const attempts = countUpoAttempt({ current: receipt.download_attempts,
+      attemptsBefore: data.attemptsBefore, attempt: ctx.attempt });
+    const exhausted = attempts >= UPO_MAX_DOWNLOAD_ATTEMPTS;
+    if (attempts === receipt.download_attempts && !exhausted) return;
+    const { error } = await createAdminClient().from('upo_receipts')
+      // Kod po limicie znika, gdy zapis się uda (`finalize-upo-record`).
+      .update({ download_attempts: attempts,
+        ...(exhausted ? { last_error: `${UPO_RETRY_EXHAUSTED}: KSeF oddał UPO, ale zapis pliku się nie udał` } : {}) })
+      .eq('id', upoRecord.id).eq('tenant_id', tenantId)
+      .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
+      .in('status', ['pending', 'failed']);
+    if (error) throw new Error('Nie można zapisać próby pobrania UPO');
+  });
 
   const xmlPath = await step.run('upload-xml-to-r2', async () => {
     await requireUpoBoundary(identity, upoRecord.id);
