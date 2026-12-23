@@ -29,7 +29,7 @@ import {
   type BankDecisionResult,
   type ImportBankStatementResult,
 } from '@/lib/import/bank/ekran';
-import { operationKeys } from '@/lib/import/bank/klucz';
+import { kluczeZDawnymZapisem, operationKeys } from '@/lib/import/bank/klucz';
 import {
   EXPENSE_BANK_ROLE_REFUSAL,
   EXPENSE_MATCH_FAILED,
@@ -243,7 +243,14 @@ export async function importBankStatementAction(formData: FormData): Promise<Imp
   if (credits.length + tax.ops.length > MAX_BANK_OPERATIONS) return { success: false, error: FILE_TOO_MANY };
 
   // Klucz liczony osobno dla wpływów i przelewów podatkowych: znak kwoty i tak je rozdziela.
-  const keys = operationKeys(credits);
+  // Wypływy nie potrzebują dawnych kluczy: bez czytelnego rachunku odbiorcy żaden nie był zapisywany.
+  let keys: string[];
+  try {
+    keys = await kluczeZDawnymZapisem(credits, (dawne) => czytajZnaneOperacje(supabase as unknown as SupabaseClient, dawne));
+  } catch (error) {
+    console.error('[bank-statement] dawne klucze operacji', error instanceof Error ? error.message : 'błąd');
+    return { success: false, error: IMPORT_FAILED };
+  }
   const taxKeys = operationKeys(tax.ops.map((t) => t.op));
   const operations: BankOperationRow[] = [
     ...credits.map((op, i) => operationRow(op, keys[i]!)),

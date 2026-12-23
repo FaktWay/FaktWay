@@ -1,6 +1,8 @@
 import iconv from 'iconv-lite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { operationKeys } from '@/lib/import/bank/klucz';
+
 /**
  * Akcje ekranu „Bank” (plan kompletnej aplikacji, krok 3.2, część 1): prawdziwe
  * akcje serwerowe, atrapy tylko dla sesji i RPC. Same RPC (firma z sesji,
@@ -135,6 +137,74 @@ describe('importBankStatementAction', () => {
     expect(await importBankStatementAction(plik(ELIXIR))).toEqual({
       success: false, error: 'Nie udało się zapisać wyciągu. Sprawdź połączenie i spróbuj ponownie: operacje wgrane wcześniej nie wejdą drugi raz.',
     });
+  });
+});
+
+/**
+ * Z-064: rachunek nadawcy zapisany odwołaniem (`PL27…&#13;`) był dawniej nieczytelny, więc operacja weszła
+ * z kluczem bez rachunku. Atrapa bazy trzyma klucze jak UNIQUE (firma, `bank_file`, klucz) z ON CONFLICT DO NOTHING.
+ */
+describe('ponowne wgranie wyciągu z rachunkiem zapisanym odwołaniem', () => {
+  const A = 'PL27114020040000300201355387';
+  const B = 'PL49101010100160562221000000';
+  const wplyw = (rachunek: string | null, tytul: string, kwota = '1230.00') => `<Ntry><Amt Ccy="PLN">${kwota}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts>
+<BookgDt><Dt>2026-11-05</Dt></BookgDt><NtryDtls><TxDtls><RltdPties>${rachunek ? `<DbtrAcct><Id><IBAN>${rachunek}</IBAN></Id></DbtrAcct>` : ''}</RltdPties>
+<RmtInf><Ustrd>${tytul}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`;
+  const camt = (...wpisy: string[]) => plik(`<?xml version="1.0" encoding="utf-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Acct><Id><IBAN>${RACHUNEK}</IBAN></Id></Acct>${wpisy.join('')}</Stmt></BkToCstmrStmt></Document>`, 'w.xml', 'utf8');
+  /** Klucze, z którymi dawny kod zapisał te wpływy: rachunek z odwołaniem był pusty. */
+  const dawne = (...rachunki: Array<string | null>) => operationKeys(rachunki.map((counterpartyAccount) => ({
+    account: RACHUNEK, bookingDate: '2026-11-05', amountGrosze: 123000, counterpartyAccount,
+  })));
+
+  let baza: Set<string>;
+  const wgraj = async (form: FormData) => {
+    const wynik = await importBankStatementAction(form);
+    if (!wynik.success) throw new Error(wynik.error);
+    return { inserted: wynik.inserted, duplicates: wynik.duplicates };
+  };
+  beforeEach(() => {
+    baza = new Set();
+    m.rpc.mockImplementation(async (fn: string, args: { p_keys: string[]; p_operations: Array<{ key: string }> }) => {
+      if (fn === 'bank_known_operations') {
+        return { data: { status: 'ok', known: args.p_keys.filter((k) => baza.has(k)).map((key) => ({ key, state: 'other' })) }, error: null };
+      }
+      const klucze = args.p_operations.map((o) => o.key);
+      expect(new Set(klucze).size).toBe(klucze.length);
+      const nowe = klucze.filter((k) => !baza.has(k));
+      nowe.forEach((k) => baza.add(k));
+      return { data: { status: 'imported', inserted: nowe.length, duplicates: klucze.length - nowe.length }, error: null };
+    });
+  });
+
+  it.each(['&#13;', '&#xD;'])('operacja zapisana dawnym kluczem nie wchodzi drugi raz (%s)', async (znak) => {
+    baza = new Set(dawne(null));
+    expect(await wgraj(camt(wplyw(`${A}${znak}`, 'FV/1')))).toEqual({ inserted: 0, duplicates: 1 });
+  });
+
+  it('kilka wpływów na tę samą kwotę tego samego dnia: wszystkie dawne zostają, nowy wchodzi raz', async () => {
+    baza = new Set(dawne(null, null, B));
+    const plikDawny = () => camt(wplyw(`${A}&#13;`, 'FV/1'), wplyw(null, 'FV/2'), wplyw(B, 'FV/3'));
+    expect(await wgraj(plikDawny())).toEqual({ inserted: 0, duplicates: 3 });
+    // W bazie jest tylko pierwszy wpływ: drugi, bez rachunku, nie może zginąć pod jego kluczem.
+    baza = new Set(dawne(null));
+    expect(await wgraj(plikDawny())).toEqual({ inserted: 2, duplicates: 1 });
+    expect(await wgraj(plikDawny())).toEqual({ inserted: 0, duplicates: 3 });
+  });
+
+  it('nowy plik dostaje klucz z rachunkiem, ten sam co przy zwykłym zapisie', async () => {
+    expect(await wgraj(camt(wplyw(`${A}&#13;`, 'FV/1')))).toEqual({ inserted: 1, duplicates: 0 });
+    expect([...baza]).toEqual(dawne(A));
+    expect(await wgraj(camt(wplyw(A, 'FV/1')))).toEqual({ inserted: 0, duplicates: 1 });
+    expect(await wgraj(camt(wplyw(`${A}&#13;`, 'FV/1')))).toEqual({ inserted: 0, duplicates: 1 });
+  });
+
+  it('nie wiadomo, co jest w bazie: nic nie zapisujemy; plik bez odwołań w rachunku o to nie pyta', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { code: '42501' } });
+    expect(await importBankStatementAction(camt(wplyw(`${A}&#13;`, 'FV/1')))).toEqual({ success: false, error: expect.stringContaining('Nie udało się zapisać wyciągu') });
+    expect(m.rpc.mock.calls.map(([fn]) => fn)).toEqual(['bank_known_operations']);
+    m.rpc.mockClear();
+    await importBankStatementAction(camt(wplyw(A, 'FV&#47;1')));
+    expect(m.rpc.mock.calls.map(([fn]) => fn)).toEqual(['import_bank_operations']);
   });
 });
 

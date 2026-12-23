@@ -20,6 +20,11 @@ export interface BankOperation {
   currency: string;
   counterpartyName: string | null;
   counterpartyAccount: string | null;
+  /**
+   * Rachunek kontrahenta tak, jak czytał go CAMT.053 przed Z-064, tylko gdy był inny: zapisany odwołaniem
+   * do znaku (`PL27…&#13;`) był nieczytelny. Służy wyłącznie do dawnego klucza duplikatu (`klucz.ts`).
+   */
+  dawnyRachunekKontrahenta?: string | null;
   title: string | null;
   /** Referencja banku (numer operacji); tylko do wglądu, klucz duplikatu jej nie używa. */
   bankReference: string | null;

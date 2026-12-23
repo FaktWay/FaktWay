@@ -339,6 +339,14 @@ describe('CAMT.053', () => {
     expect(parseBankFile(utf8(zapis))).toEqual(parseBankFile(utf8(CAMT_02)));
   });
 
+  it('rachunek nadawcy z odwołaniem: czytelny, z dawnym odczytem obok dla klucza duplikatu', () => {
+    const wzor = parseBankFile(utf8(CAMT_02));
+    const wynik = parseBankFile(utf8(CAMT_02.replace(KONTRAHENT, `${KONTRAHENT}&#13;`)));
+    if (!wzor.ok || !wynik.ok) throw new Error('Test: plik odrzucony');
+    expect(wynik.operations).toEqual([wzor.operations[0], { ...wzor.operations[1], dawnyRachunekKontrahenta: null }]);
+    expect(wynik.skipped).toBe(1);
+  });
+
   it('odwołanie jest rozkodowane raz: „&amp;#x141;” zostaje tekstem', () => {
     const result = parseBankFile(utf8(CAMT_02.replace('Żółta Łódź', '&amp;#x141;ódź')));
     expect(result.ok && result.operations[1]?.counterpartyName).toBe('&#x141;ódź & Syn');
