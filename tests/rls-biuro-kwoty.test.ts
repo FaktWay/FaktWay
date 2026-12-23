@@ -1,0 +1,407 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+import {
+  czytajWyslaneKwoty,
+  czytajZatwierdzoneKwoty,
+  oznaczKwoteZaplacona,
+  wyslijKwotyKlientom,
+  zatwierdzMiesiacKlienta,
+  type BiuroKwotaRow,
+  type KwotaDoZatwierdzenia,
+} from '@/lib/biuro/kwoty-zapis';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/**
+ * 00245 na prawdziwej bazie (Z-025): kwoty zatwierdzone przez biuro.
+ *
+ * Biuro A ma klientów A1 i A2, biuro B klienta B1. `pracownik-a` ma w A1 rolę
+ * admin, żeby było widać, że „zapłacone” nie zależy od samej roli w firmie.
+ * `wlasciciel-a2` pracuje w biurze A i jest właścicielem firmy A2.
+ */
+
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const admin: SupabaseClient = environment
+  ? createClient(environment.url, environment.serviceRoleKey)
+  : (null as unknown as SupabaseClient);
+
+const uuid = (n: number) => `00245245-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const BIURO_A = uuid(901);
+const BIURO_B = uuid(902);
+const A1 = uuid(1);
+const A2 = uuid(2);
+const B1 = uuid(3);
+const FIRMY = [A1, A2, B1];
+const MIESIAC = '2026-11';
+const PASS = 'RlsBiuroKwotyPass2026Aa!';
+
+const OSOBY = ['pracownik-a', 'wlasciciel-a2', 'pracownik-b', 'klient-a1', 'admin-a1', 'czlonek-a1', 'klient-b1'] as const;
+type Osoba = (typeof OSOBY)[number];
+const id = {} as Record<Osoba, string>;
+const sesje = new Map<string, SupabaseClient>();
+const email = (o: Osoba) => `rls-biuro-kwoty-${o}@ksef-saas.test`;
+
+const kwoty = (zus: number, zdrowotna = 43_258): KwotaDoZatwierdzenia[] => [
+  { rodzaj: 'zus_spoleczne', kwota_gr: zus, termin: '2026-12-21' },
+  { rodzaj: 'zdrowotna', kwota_gr: zdrowotna, termin: '2026-12-21' },
+];
+
+/** Zalogowany z aktywną firmą `org`; sesja jest jedna na osobę i firmę. */
+async function jako(osoba: Osoba, org?: string): Promise<SupabaseClient> {
+  const klucz = `${osoba}:${org ?? ''}`;
+  const gotowa = sesje.get(klucz);
+  if (gotowa) return gotowa;
+  const c = createClient(environment!.url, environment!.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { headers: org ? { 'x-active-org': org } : {} },
+  });
+  const { error } = await c.auth.signInWithPassword({ email: email(osoba), password: PASS });
+  if (error) throw error;
+  sesje.set(klucz, c);
+  return c;
+}
+
+async function userId(adres: string): Promise<string> {
+  for (let page = 1; page < 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const hit = data.users.find((u) => u.email?.toLowerCase() === adres);
+    if (hit) return hit.id;
+    if (data.users.length < 1000) break;
+  }
+  const { data, error } = await admin.auth.admin.createUser({ email: adres, password: PASS, email_confirm: true });
+  if (error || !data.user) throw error ?? new Error('createUser');
+  return data.user.id;
+}
+
+async function zapisz(tabela: string, wiersze: Record<string, unknown>[]) {
+  const { error } = await admin.from(tabela).insert(wiersze);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+}
+
+async function wyczysc() {
+  for (const tabela of ['biuro_kwoty', 'biuro_miesiace']) {
+    const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
+    if (error) throw new Error(`${tabela}: ${error.message}`);
+  }
+}
+
+/** Firmy zostają: dziennika nie da się kasować (00052), a wpis trzyma firmę. */
+async function sprzatnij() {
+  await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
+  await wyczysc();
+  await admin.from('memberships').delete().in('organization_id', FIRMY);
+}
+
+async function zalozBiuroA() {
+  await zapisz('biura', [{ id: BIURO_A, nazwa: 'Biuro testowe A' }]);
+  await zapisz('biuro_pracownicy', [
+    { biuro_id: BIURO_A, user_id: id['pracownik-a'], rola: 'pracownik' },
+    { biuro_id: BIURO_A, user_id: id['wlasciciel-a2'], rola: 'wlasciciel' },
+  ]);
+  await zapisz('biuro_klienci', [
+    { biuro_id: BIURO_A, tenant_id: A1, rodzaj: 'dzialalnosc' },
+    { biuro_id: BIURO_A, tenant_id: A2, rodzaj: 'dzialalnosc' },
+  ]);
+}
+
+/** Wszystkie wiersze firmy z pominięciem RLS, od najstarszej wersji. */
+async function wBazie(tenant = A1): Promise<BiuroKwotaRow[]> {
+  const { data, error } = await admin.from('biuro_kwoty').select('*').eq('tenant_id', tenant).order('wersja').order('rodzaj', { ascending: false });
+  if (error) throw error;
+  return data as BiuroKwotaRow[];
+}
+
+async function miesiacWBazie(tenant = A1) {
+  const { data, error } = await admin.from('biuro_miesiace').select('*').eq('tenant_id', tenant).single();
+  if (error) throw error;
+  return data;
+}
+
+async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1): Promise<number> {
+  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, MIESIAC, k);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return wynik.wersja;
+}
+
+async function wyslij(tenants = [A1]) {
+  const wynik = await wyslijKwotyKlientom(await jako('pracownik-a'), tenants, MIESIAC);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return Object.fromEntries(wynik.wyniki);
+}
+
+/** Surowy odczyt tabeli przez RLS: co baza w ogóle oddaje tej osobie. */
+async function widzi(osoba: Osoba, org?: string) {
+  const { data, error } = await (await jako(osoba, org)).from('biuro_kwoty').select('*').order('wersja').order('rodzaj', { ascending: false });
+  expect(error).toBeNull();
+  return (data as BiuroKwotaRow[]).map((k) => [k.tenant_id, k.wersja, k.rodzaj, k.kwota_gr]);
+}
+
+const zaplac = async (osoba: Osoba, org: string, kwotaId: string, zaplacone = true) =>
+  oznaczKwoteZaplacona(await jako(osoba, org), kwotaId, zaplacone);
+
+async function ileWpisow(action: string, tenant = A1): Promise<number> {
+  const { count, error } = await admin.from('audit_logs').select('*', { count: 'exact', head: true }).eq('action', action).eq('tenant_id', tenant);
+  if (error) throw error;
+  return count!;
+}
+
+describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziwym PostgREST', () => {
+  beforeAll(async () => {
+    for (const o of OSOBY) id[o] = await userId(email(o));
+    await sprzatnij();
+    const { error } = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
+    if (error) throw error;
+    const firmy = await admin.from('tenants').upsert([
+      { id: A1, nip: '9450000059', name: 'Klient A1' },
+      { id: A2, nip: '9450000065', name: 'Klient A2' },
+      { id: B1, nip: '9450000071', name: 'Klient B1' },
+    ]);
+    if (firmy.error) throw firmy.error;
+    const czlonek = (organization_id: string, osoba: Osoba, role: string) => ({ organization_id, user_id: id[osoba], role, status: 'active' });
+    await zapisz('memberships', [
+      czlonek(A1, 'klient-a1', 'owner'),
+      czlonek(A1, 'admin-a1', 'admin'),
+      czlonek(A1, 'czlonek-a1', 'member'),
+      czlonek(A1, 'pracownik-a', 'admin'),
+      czlonek(A2, 'pracownik-a', 'accountant'),
+      czlonek(A2, 'wlasciciel-a2', 'owner'),
+      czlonek(B1, 'klient-b1', 'owner'),
+      czlonek(B1, 'pracownik-b', 'accountant'),
+    ]);
+    await zalozBiuroA();
+    await zapisz('biura', [{ id: BIURO_B, nazwa: 'Biuro testowe B' }]);
+    await zapisz('biuro_pracownicy', [{ biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'wlasciciel' }]);
+    await zapisz('biuro_klienci', [{ biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'dzialalnosc' }]);
+  }, 60_000);
+
+  beforeEach(wyczysc);
+  afterAll(async () => {
+    if (hasDatabase) await sprzatnij();
+  });
+
+  it('klient nie widzi kwot zatwierdzonych i niewysłanych, widzi wysłane swojej firmy, cudzych nigdy', async () => {
+    expect(await zatwierdz(kwoty(120_000))).toBe(1);
+    expect(await widzi('klient-a1', A1)).toEqual([]);
+    expect(await czytajWyslaneKwoty(await jako('klient-a1', A1), A1, MIESIAC)).toEqual({ ok: true, kwoty: [] });
+    // Biuro widzi swoją niewysłaną wersję, ale jako wysłanej jej nie dostaje.
+    expect(await czytajZatwierdzoneKwoty(await jako('pracownik-a'), A1, MIESIAC)).toMatchObject({
+      ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, wyslano_o: null }, { rodzaj: 'zdrowotna', kwota_gr: 43_258 }],
+    });
+    expect(await czytajWyslaneKwoty(await jako('pracownik-a'), A1)).toEqual({ ok: true, kwoty: [] });
+
+    expect(await wyslij()).toEqual({ [A1]: 'wyslano' });
+    const v1 = [[A1, 1, 'zus_spoleczne', 120_000], [A1, 1, 'zdrowotna', 43_258]];
+    for (const osoba of ['klient-a1', 'admin-a1', 'czlonek-a1'] as const) expect(await widzi(osoba, A1)).toEqual(v1);
+    expect(await widzi('klient-b1', B1)).toEqual([]);
+    expect(await widzi('klient-b1', A1)).toEqual([]);
+    expect(await widzi('pracownik-b')).toEqual([]);
+    // Bez miesiąca: ostatni miesiąc z wysłanymi kwotami.
+    expect(await czytajWyslaneKwoty(await jako('klient-a1', A1), A1)).toMatchObject({
+      ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', termin: '2026-12-21', miesiac: '2026-11-01' }, { rodzaj: 'zdrowotna' }],
+    });
+  });
+
+  it.each([
+    ['pracownik-b', B1], ['klient-a1', A1], ['admin-a1', A1], ['klient-b1', B1],
+  ] as const)('%s nie zatwierdzi ani nie wyśle kwot A1', async (osoba, org) => {
+    await zatwierdz(kwoty(1));
+    const c = await jako(osoba, org);
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5))).toEqual({ ok: false, powod: 'brak_dostepu' });
+    const wynik = await wyslijKwotyKlientom(c, [A1], MIESIAC);
+    expect(wynik.ok && Object.fromEntries(wynik.wyniki)).toEqual({ [A1]: 'brak_dostepu' });
+    expect((await wBazie()).map((k) => [k.wersja, k.wyslano_o])).toEqual([[1, null], [1, null]]);
+  });
+
+  it('„zapłacone” oznacza i cofa owner i admin firmy; ponowienie nie zmienia daty', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const [zus] = await wBazie();
+    const przed = await ileWpisow('biuro.amount_paid_marked');
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    const [po, zdrowotna] = await wBazie();
+    expect([po.zaplacil, zdrowotna.zaplacono_o]).toEqual([id['klient-a1'], null]);
+    expect(po.zaplacono_o).not.toBeNull();
+    expect(await zaplac('admin-a1', A1, zus.id)).toEqual({ ok: true });
+    expect((await wBazie())[0]).toEqual(po);
+    expect(await ileWpisow('biuro.amount_paid_marked')).toBe(przed + 1);
+    expect(await zaplac('admin-a1', A1, zus.id, false)).toEqual({ ok: true });
+    expect((await wBazie())[0]).toEqual({ ...po, zaplacono_o: null, zaplacil: null });
+    expect(await ileWpisow('biuro.amount_paid_marked')).toBe(przed + 2);
+  });
+
+  it('pracownik biura nie oznaczy „zapłacone” za klienta, także z rolą admin; właściciel firmy pracujący w biurze może', async () => {
+    await zatwierdz(kwoty(100));
+    await zatwierdz(kwoty(200), A2);
+    await wyslij([A1, A2]);
+    const odmowa = { ok: false, powod: 'brak_dostepu' };
+    const [a1] = await wBazie(A1);
+    const [a2] = await wBazie(A2);
+    expect(await zaplac('pracownik-a', A1, a1.id)).toEqual(odmowa);
+    expect(await zaplac('pracownik-a', A2, a2.id)).toEqual(odmowa);
+    for (const [osoba, org] of [['czlonek-a1', A1], ['klient-b1', B1], ['pracownik-b', B1]] as const) {
+      expect(await zaplac(osoba, org, a1.id), osoba).toEqual(odmowa);
+    }
+    expect(await zaplac('klient-a1', A1, uuid(777))).toEqual(odmowa);
+    expect((await wBazie(A1)).every((k) => k.zaplacono_o === null)).toBe(true);
+    expect(await zaplac('wlasciciel-a2', A2, a2.id)).toEqual({ ok: true });
+  });
+
+  it('drugie zatwierdzenie to wersja 2: pierwsza bez zmian, klient widzi ją do wysłania drugiej', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const v1 = await wBazie();
+    expect((await miesiacWBazie()).kwoty_wyslano_o).not.toBeNull();
+
+    expect(await zatwierdz(kwoty(300))).toBe(2);
+    expect((await wBazie()).filter((k) => k.wersja === 1)).toEqual(v1);
+    expect(await widzi('klient-a1', A1)).toEqual([[A1, 1, 'zus_spoleczne', 100], [A1, 1, 'zdrowotna', 43_258]]);
+    expect(await miesiacWBazie()).toMatchObject({ zatwierdzil: id['pracownik-a'], biuro_id: BIURO_A, kwoty_wyslano_o: null });
+    const v2 = (await wBazie()).find((k) => k.wersja === 2)!;
+    expect(await zaplac('klient-a1', A1, v2.id)).toEqual({ ok: false, powod: 'brak_dostepu' });
+
+    expect(await wyslij()).toEqual({ [A1]: 'wyslano' });
+    expect(await widzi('klient-a1', A1)).toEqual([[A1, 2, 'zus_spoleczne', 300], [A1, 2, 'zdrowotna', 43_258]]);
+    expect((await wBazie()).filter((k) => k.wersja === 1)).toEqual(v1);
+    expect(await zaplac('klient-a1', A1, v1[0].id)).toEqual({ ok: false, powod: 'nowsza_wersja' });
+  });
+
+  it('zapłacona i niezmieniona kwota zostaje zapłacona w nowej wersji, zmieniona nie', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const v1 = await wBazie();
+    for (const k of v1) expect(await zaplac('klient-a1', A1, k.id)).toEqual({ ok: true });
+    const zaplacone = async (wersja: number) => (await wBazie()).filter((k) => k.wersja === wersja).map((k) => [k.zaplacono_o, k.zaplacil]);
+    const stan1 = await zaplacone(1);
+
+    await zatwierdz(kwoty(300, 50));
+    await wyslij();
+    expect(await zaplacone(2)).toEqual([[null, null], stan1[1]]);
+
+    // Klient cofa zdrowotną w wersji 2, a biuro wraca do pierwszej kwoty społecznych.
+    const v2 = (await wBazie()).filter((k) => k.wersja === 2);
+    expect(await zaplac('klient-a1', A1, v2[1].id, false)).toEqual({ ok: true });
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    expect(await zaplacone(3)).toEqual([stan1[0], [null, null]]);
+  });
+
+  const zus = { rodzaj: 'zus_spoleczne', kwota_gr: 1, termin: '2026-12-21' };
+  it.each<[string, unknown]>([
+    ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }]],
+    ['rodzaj ryczalt', [{ ...zus, rodzaj: 'ryczalt' }]],
+    ['rodzaj pit', [zus, { ...zus, rodzaj: 'pit' }]],
+    ['kwota ujemna', [{ ...zus, kwota_gr: -1 }]],
+    ['ułamek grosza', [{ ...zus, kwota_gr: 1.5 }]],
+    ['kwota tekstem', [{ ...zus, kwota_gr: '1' }]],
+    ['brak kwoty', [{ rodzaj: 'zdrowotna', termin: '2026-12-21' }]],
+    ['kwota ponad dokładność JSON', [{ ...zus, kwota_gr: 9_007_199_254_740_992 }]],
+    ['ten sam rodzaj dwa razy', [zus, zus]],
+    ['brak terminu', [{ ...zus, termin: null }]],
+    ['termin, którego nie ma', [{ ...zus, termin: '2026-12-32' }]],
+    ['termin infinity', [{ ...zus, termin: 'infinity' }]],
+    ['termin przed miesiącem', [{ ...zus, termin: '2026-10-20' }]],
+    ['pusta lista', []],
+    ['obiekt zamiast listy', zus],
+    ['null', null],
+  ])('odrzuca: %s, i nic nie zapisuje', async (_, p_kwoty) => {
+    const c = await jako('pracownik-a');
+    const { error } = await c.rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty });
+    expect(error?.code).toMatch(/^(22023|22008|23505|23514)$/);
+    expect(await wBazie()).toEqual([]);
+    expect((await admin.from('biuro_miesiace').select('id').eq('tenant_id', A1)).data).toEqual([]);
+  });
+
+  it.each(['vat', 'ryczalt', 'pit'])('więz tabeli odrzuca %s i kwotę ujemną także przy zapisie wprost', async (rodzaj) => {
+    const wiersz = { tenant_id: A1, miesiac: '2026-11-01', wersja: 1, kwota_gr: 1, termin: '2026-12-21' };
+    expect((await admin.from('biuro_kwoty').insert({ ...wiersz, rodzaj })).error?.code).toBe('23514');
+    expect((await admin.from('biuro_kwoty').insert({ ...wiersz, rodzaj: 'zdrowotna', kwota_gr: -1 })).error?.code).toBe('23514');
+  });
+
+  it('zły miesiąc i zła lista firm to błąd, a nie częściowy zapis', async () => {
+    const c = await jako('pracownik-a');
+    for (const p_miesiac of ['2026-11-02', 'infinity', null]) {
+      expect((await c.rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac, p_kwoty: kwoty(1) })).error?.code).toBe('22023');
+      expect((await c.rpc('biuro_wyslij_kwoty', { p_tenants: [A1], p_miesiac })).error?.code).toBe('22023');
+    }
+    for (const p_tenants of [null, [A1, null], Array.from({ length: 1001 }, () => A1)]) {
+      expect((await c.rpc('biuro_wyslij_kwoty', { p_tenants, p_miesiac: '2026-11-01' })).error?.code).toBe('22023');
+    }
+  });
+
+  it('wysłanie z firmą niezatwierdzoną i cudzą wysyła pozostałe i mówi o każdej', async () => {
+    await zatwierdz(kwoty(100));
+    expect(await wyslij([A2, B1, A1, A1, uuid(777)])).toEqual({
+      [A1]: 'wyslano', [A2]: 'niezatwierdzony', [B1]: 'brak_dostepu', [uuid(777)]: 'brak_dostepu',
+    });
+    expect((await wBazie()).every((k) => k.wyslano_o !== null)).toBe(true);
+
+    // Drugie kliknięcie: ten sam wynik, ta sama data, bez nowego wpisu.
+    const [przed, miesiac, wpisy] = [await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')];
+    expect(await wyslij()).toEqual({ [A1]: 'wyslano' });
+    expect([await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')]).toEqual([przed, miesiac, wpisy]);
+  });
+
+  it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {
+    const c = await jako('pracownik-a');
+    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k))));
+    expect(wyniki.map((w) => w.ok && w.wersja).sort()).toEqual([1, 2, 3, 4]);
+    const wpisy = await ileWpisow('biuro.amounts_sent');
+    await Promise.all([1, 2, 3].map(() => wyslij()));
+    expect(await ileWpisow('biuro.amounts_sent')).toBe(wpisy + 1);
+    expect((await wBazie()).filter((k) => k.wyslano_o !== null).map((k) => k.wersja)).toEqual([4, 4]);
+  });
+
+  it('po zatwierdzeniu oznaczenie dokumentów i wyjątku działa i nie rusza zatwierdzenia ani kwot', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const [przed, miesiac] = [await wBazie(), await miesiacWBazie()];
+    const c = await jako('pracownik-a');
+    const gdzie = { p_tenant: A1, p_miesiac: '2026-11-01' };
+    expect((await c.rpc('biuro_oznacz_dokumenty', { ...gdzie, p_komplet: true })).error).toBeNull();
+    expect((await c.rpc('biuro_sprawdz_wyjatek', { ...gdzie, p_klucz: 'koszt:1' })).error).toBeNull();
+    const po = await miesiacWBazie();
+    expect([po.sprawdzone_wyjatki, po.dokumenty_komplet_kto]).toEqual([['koszt:1'], id['pracownik-a']]);
+    const zatwierdzenie = ({ zatwierdzono_o, zatwierdzil, kwoty_wyslano_o }: Record<string, unknown>) => ({ zatwierdzono_o, zatwierdzil, kwoty_wyslano_o });
+    expect(zatwierdzenie(po)).toEqual(zatwierdzenie(miesiac));
+    expect(await wBazie()).toEqual(przed);
+  });
+
+  it('usunięcie biura zostawia kwoty firmy z pustym biuro_id, a klient dalej je widzi i oznacza', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const przed = await wBazie();
+    try {
+      expect((await admin.from('biura').delete().eq('id', BIURO_A)).error).toBeNull();
+      expect(await wBazie()).toEqual(przed.map((k) => ({ ...k, biuro_id: null })));
+      expect(await widzi('klient-a1', A1)).toHaveLength(2);
+      expect(await widzi('pracownik-a')).toEqual([]);
+      expect(await zaplac('klient-a1', A1, przed[0].id)).toEqual({ ok: true });
+    } finally {
+      await zalozBiuroA();
+    }
+  });
+
+  it('zapis wprost zawsze odrzucony, bez sesji nie ma nic', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const [k] = await wBazie();
+    for (const c of [await jako('pracownik-a', A1), await jako('klient-a1', A1)]) {
+      const t = () => c.from('biuro_kwoty');
+      const { id: _id, ...bezId } = k;
+      expect((await t().insert({ ...bezId, wersja: 9 })).error?.code).toBe('42501');
+      expect((await t().update({ kwota_gr: 0 }).eq('id', k.id)).error?.code).toBe('42501');
+      expect((await t().delete().eq('id', k.id)).error?.code).toBe('42501');
+    }
+    const anon = createClient(environment!.url, environment!.anonKey, { global: { headers: { 'x-active-org': A1 } } });
+    expect((await anon.from('biuro_kwoty').select('id')).error?.code).toBe('42501');
+    expect((await anon.rpc('klient_oznacz_zaplacone', { p_id: k.id, p_zaplacone: true })).error?.code).toBe('42501');
+    expect((await anon.rpc('moje_wyslane_kwoty')).error?.code).toBe('42501');
+  });
+});
