@@ -28,13 +28,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { fingerprintOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, readState, ruleKeyOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import { STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { roundToDecimals, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
 
 // ═══════════════════════════════════════════════════════════════
@@ -54,7 +55,10 @@ export interface RuleBounds {
   maxAmount: number;
 }
 
-/** Widełki z dotychczasowych kwot u tego sprzedawcy. */
+/**
+ * Widełki z dotychczasowych kwot u tego sprzedawcy, w pełnych groszach: karta,
+ * ładunek i wiersz w bazie (NUMERIC 12,2) mają mówić tę samą kwotę.
+ */
 export function computeBounds(amounts: readonly number[]): RuleBounds {
   const positive = amounts.filter((a) => Number.isFinite(a) && a > 0);
   if (positive.length === 0) return { minAmount: 0, maxAmount: 0 };
@@ -63,8 +67,8 @@ export function computeBounds(amounts: readonly number[]): RuleBounds {
   const max = Math.max(...positive);
 
   return {
-    minAmount: Math.max(0, min / BOUND_FACTOR),
-    maxAmount: max * BOUND_FACTOR,
+    minAmount: roundToDecimals(toGrosze(min) / BOUND_FACTOR, 0) / 100,
+    maxAmount: roundToDecimals(toGrosze(max) * BOUND_FACTOR, 0) / 100,
   };
 }
 
@@ -155,32 +159,32 @@ export function buildRuleProposal(
     kategoria: input.categoryLabel,
   });
 
+  const payload = {
+    sellerName: input.sellerName,
+    sellerNip: input.sellerNip,
+    categoryLabel: input.categoryLabel,
+    kpirColumn: input.kpirColumn,
+    minAmount: bounds.minAmount,
+    maxAmount: bounds.maxAmount,
+    // Wariant `choice` bez własnych etykiet dałby „Tak" i „Nie teraz" —
+    // a to pytanie o trwałą decyzję, nie o odłożenie sprawy. Komentarz
+    // w `kind-variant.ts` zapowiada dokładnie te dwie odpowiedzi.
+    primaryLabel: 'Tak, zawsze tak księguj',
+    secondary: [{ label: 'Pytaj za każdym razem', intent: 'dismiss' }],
+  };
+
   return {
     tenantId: input.tenantId,
     kind: 'expense.rule',
     topicKey: `expense.rule:${input.sellerNip ?? input.sellerName}`,
     title: copy.title,
     body: `${copy.body} Reguła obejmie kwoty od ${formatPlnPlain(bounds.minAmount)} do ${formatPlnPlain(bounds.maxAmount)} — przy większych i tak zapytam.`,
-    fingerprint: fingerprintOf({
-      seller: input.sellerNip ?? input.sellerName,
-      category: input.categoryLabel,
-      count: input.amounts.length,
-    }),
+    // Z ładunku, bo z niego liczy go też wykonawca przy kliknięciu. Osobna lista
+    // pól sprawiała, że każda zgoda na regułę kończyła się „dane się zmieniły”.
+    fingerprint: fingerprintOf(factsFromPayload(payload)),
     expiresAt: new Date(now.getTime() + 30 * 86_400_000),
     priority: 70,
-    payload: {
-      sellerName: input.sellerName,
-      sellerNip: input.sellerNip,
-      categoryLabel: input.categoryLabel,
-      kpirColumn: input.kpirColumn,
-      minAmount: bounds.minAmount,
-      maxAmount: bounds.maxAmount,
-      // Wariant `choice` bez własnych etykiet dałby „Tak" i „Nie teraz" —
-      // a to pytanie o trwałą decyzję, nie o odłożenie sprawy. Komentarz
-      // w `kind-variant.ts` zapowiada dokładnie te dwie odpowiedzi.
-      primaryLabel: 'Tak, zawsze tak księguj',
-      secondary: [{ label: 'Pytaj za każdym razem', intent: 'dismiss' }],
-    },
+    payload,
     evidence: [
       { label: 'Wydatki tego sprzedawcy', href: '/expenses' },
       { label: 'Twoje reguły', href: '/settings/flo#reguly' },
@@ -425,7 +429,7 @@ interface RulesClient {
       ) => Promise<{ error: { message: string } | null }>;
     };
     insert: (row: Record<string, unknown>) => Promise<{
-      error: { message: string } | null;
+      error: { message: string; code?: string } | null;
     }>;
   };
 }
@@ -458,10 +462,14 @@ export async function invalidateRulesForTenant(
  *
  * Reguła bez widełek to zgadywanie na podstawie jednego przypadku, więc
  * handler odmawia zapisania takiej, nawet gdyby ładunek jej nie zawierał.
+ *
+ * PONOWIENIE: kluczem jest UNIQUE (firma, rodzaj dopasowania, wartość) z 00034.
+ * Wykonanie przerwane po zapisie albo taka sama reguła dodana obok to sukces,
+ * bez drugiego wiersza. Inna reguła tego sprzedawcy (kolumna, kategoria albo
+ * widełki, także ich brak) to odmowa bez nadpisania; zwykle zatrzyma ją już `readState`.
  */
 registerFloHandler('expense.rule', async (ctx) => {
   const payload = ctx.proposal.payload ?? {};
-  const sellerNip = payload.sellerNip;
   const sellerName = payload.sellerName;
   const kpirColumn = payload.kpirColumn;
   const categoryLabel = payload.categoryLabel;
@@ -477,20 +485,29 @@ registerFloHandler('expense.rule', async (ctx) => {
     throw new Error('Propozycja reguły bez kompletu danych — nie zapisuję');
   }
 
+  // Ta sama reguła bywa zapisana pod innym kluczem (karta z NIP, reguła po nazwie).
+  const alreadySaved = async () =>
+    (await readState('expense.rule', payload, ctx.proposal.tenant_id)).alreadyApplied === true;
+  const saved = {
+    summary: `reguła już była zapisana: ${String(sellerName)} → ${categoryLabel}`,
+    details: { alreadySaved: true },
+  };
+  if (await alreadySaved()) return saved;
+
   const client = createAdminClient() as unknown as RulesClient;
   const { error } = await client.from('categorization_rules').insert({
     tenant_id: ctx.proposal.tenant_id,
-    match_type: typeof sellerNip === 'string' && sellerNip ? 'nip' : 'name_exact',
-    match_value:
-      typeof sellerNip === 'string' && sellerNip
-        ? sellerNip
-        : String(sellerName ?? ''),
+    ...ruleKeyOf(payload),
     kpir_column: kpirColumn,
     category_label: categoryLabel,
     min_amount: minAmount,
     max_amount: maxAmount,
   });
 
+  if (error?.code === '23505') {
+    if (await alreadySaved()) return saved;
+    throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
+  }
   if (error) throw new Error(error.message);
 
   return {

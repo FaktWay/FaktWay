@@ -83,6 +83,7 @@ interface Tables {
   flo_shadow: Row[];
   flo_kind_flags: Row[];
   flo_rollout: Row[];
+  categorization_rules: Row[];
 }
 
 export interface FakeDb {
@@ -130,6 +131,7 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
     flo_shadow: seed.flo_shadow ?? [],
     flo_kind_flags: seed.flo_kind_flags ?? [],
     flo_rollout: seed.flo_rollout ?? [],
+    categorization_rules: seed.categorization_rules ?? [],
   };
   const state = { writes: 0 };
 
@@ -266,6 +268,11 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
             if (table === 'flo_approvals' && incoming.some((row) =>
               rows.some((existing) => existing.proposal_id === row.proposal_id && existing.consumed_at == null))) {
               return { data: null, error: { code: '23505', message: 'duplicate approval' } };
+            }
+            // UNIQUE (tenant_id, match_type, match_value) z 00034.
+            if (table === 'categorization_rules' && incoming.some((row) =>
+              rows.some((r) => ['tenant_id', 'match_type', 'match_value'].every((k) => r[k] === row[k])))) {
+              return { data: null, error: { code: '23505', message: 'duplicate rule' } };
             }
             for (const row of incoming) {
               const withId = {

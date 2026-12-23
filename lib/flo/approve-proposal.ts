@@ -8,9 +8,10 @@ import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { executeProposal } from '@/lib/flo/execute';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ (opis w `app/actions/flo.ts`).
 import '@/lib/flo/functions';
+import { toProposalView } from '@/lib/flo/proposals';
 import { approvedReminderDelivery } from '@/lib/reminders/delivery-consent';
 import type { UserRole } from '@/lib/supabase/auth-context';
-import type { FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
+import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
 
 /**
  * Zatwierdzenie propozycji: żeton zgody, potem wykonanie. Wspólne dla akcji
@@ -46,6 +47,25 @@ export interface ApprovalOptions {
 
 export const APPROVAL_ROLE_REFUSAL = 'Działania FLO zatwierdza właściciel albo administrator firmy.';
 export const OTHER_KIND_REFUSAL = 'Tę propozycję zatwierdzisz na faktway.pl.';
+
+const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknięciem. Otwórz ją i uzupełnij dane.';
+
+/**
+ * Czy karta w ogóle ma przycisk zgody. Ocenia ten sam widok, z którego ekran
+ * buduje przyciski, więc serwer przyjmuje tylko to, co człowiek mógł kliknąć.
+ * Karta, która tylko prowadzi do formularza (koszt bez kursu waluty, nieudany
+ * odczyt, brakujący dokument), zgody nie ma. Brak widoku = odmowa.
+ *
+ * `input` i `correct` też idą przez zatwierdzenie (`thread-client.tsx`); dane
+ * z pola sprawdza wykonawca, a rodzaj bez wykonawcy kończy się odmową.
+ */
+export function offersApproval(row: FloProposalRow): boolean {
+  const view = toProposalView(row);
+  if (!view) return false;
+  return [view.primary, ...view.secondary].some((action: FloAction) =>
+    ['approve', 'input', 'correct'].includes(action.intent),
+  );
+}
 
 export function mayApproveProposal(role: string): boolean {
   return role === 'owner' || role === 'admin';
@@ -100,6 +120,10 @@ export async function approveFloProposal(
 
   if (proposalApprovalVersion(proposal) !== expectedVersion) {
     return { ok: false, reason: 'stale', message: 'Propozycja zmieniła się. Sprawdź ją ponownie przed zatwierdzeniem.' };
+  }
+
+  if (!offersApproval(proposal)) {
+    return { ok: false, reason: 'blocked', message: NO_APPROVAL_REFUSAL };
   }
 
   if (proposal.kind === 'payment.chase') {

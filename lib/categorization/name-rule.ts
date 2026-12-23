@@ -16,8 +16,22 @@ interface NameRule {
 }
 
 /** Nazwa sprzedawcy do porównań: bez wielkości liter i nadmiarowych spacji. */
-function normalizeSellerName(raw: string): string {
+export function normalizeSellerName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl-PL');
+}
+
+/** Wszystkie reguły firmy po nazwie, stronami po `id`. Błąd odczytu rzuca. */
+export function readNameRules(tenantId: string): Promise<NameRule[]> {
+  const supabase = createAdminClient();
+  return readAllById<NameRule>('reguły nazwy sprzedawcy', (afterId, limit) => {
+    let query = supabase
+      .from('categorization_rules')
+      .select('id, match_value, hit_count, kpir_column, category_label, min_amount, max_amount')
+      .eq('tenant_id', tenantId)
+      .eq('match_type', 'name_exact');
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
 }
 
 /**
@@ -44,15 +58,7 @@ export async function classifyByExactName(
   // idzie w jobie OCR przed zapisem wydatku, a wyjątek ponowiłby płatny OCR.
   let rules: NameRule[];
   try {
-    rules = await readAllById<NameRule>('reguły nazwy sprzedawcy', (afterId, limit) => {
-      let query = supabase
-        .from('categorization_rules')
-        .select('id, match_value, hit_count, kpir_column, category_label, min_amount, max_amount')
-        .eq('tenant_id', tenantId)
-        .eq('match_type', 'name_exact');
-      if (afterId) query = query.gt('id', afterId);
-      return query.order('id', { ascending: true }).limit(limit);
-    });
+    rules = await readNameRules(tenantId);
   } catch (error) {
     // Bez śladu w logu awaria bazy wyłączałaby reguły nazw po cichu.
     console.warn('[categorization] reguły nazwy niedostępne:', error instanceof Error ? error.message : 'nieznany błąd');

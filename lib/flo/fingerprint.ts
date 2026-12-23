@@ -23,7 +23,9 @@
 import { createHash } from 'node:crypto';
 
 import type { FloProposalRow } from '@/lib/flo/db-types';
+import { normalizeSellerName, readNameRules } from '@/lib/categorization/name-rule';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 import { amountDueOf } from '@/lib/invoices/amount-due';
 import type { FloProposalKind } from '@/types/flo';
 
@@ -40,6 +42,8 @@ export type FloContext = Record<string, string>;
 export interface FloState {
   facts: FloFacts;
   context: FloContext;
+  /** Skutek zgody jest już w bazie (np. wykonanie przerwane po zapisie). Nie wchodzi do odcisku. */
+  alreadyApplied?: boolean;
 }
 
 export class FloStaleError extends Error {
@@ -94,6 +98,64 @@ export function diffFacts(
 // Komunikat (funkcja czysta)
 // ═══════════════════════════════════════════════════════════════
 
+/** Klucz reguły sprzedawcy: ten sam przy sprawdzeniu przed zgodą i przy zapisie. */
+export function ruleKeyOf(payload: Record<string, unknown>) {
+  const nip = payload.sellerNip;
+  return typeof nip === 'string' && nip
+    ? { match_type: 'nip' as const, match_value: nip }
+    : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
+}
+
+interface SellerRule {
+  id: string;
+  kpir_column: string | null;
+  category_label: string | null;
+  min_amount: number | string | null;
+  max_amount: number | string | null;
+}
+
+/**
+ * Reguły tego sprzedawcy: po NIP-ie z karty i po nazwie, porównywanej tak samo
+ * jak przy kategoryzacji (bez wielkości liter i nadmiarowych spacji). Dosłowne
+ * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy.
+ */
+async function sellerRules(payload: Record<string, unknown>, tenantId: string): Promise<SellerRule[]> {
+  const key = ruleKeyOf(payload);
+  const wanted = normalizeSellerName(String(payload.sellerName ?? ''));
+  const byName = wanted
+    ? (await readNameRules(tenantId)).filter((rule) => normalizeSellerName(rule.match_value) === wanted)
+    : [];
+  if (key.match_type !== 'nip') return byName;
+
+  const { data, error } = await createAdminClient()
+    .from('categorization_rules')
+    .select('id, kpir_column, category_label, min_amount, max_amount')
+    .eq('tenant_id', tenantId)
+    .eq('match_type', 'nip')
+    .eq('match_value', key.match_value)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? [data, ...byName] : byName;
+}
+
+/**
+ * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
+ * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
+ */
+function isSameRule(
+  saved: Pick<SellerRule, 'kpir_column' | 'category_label' | 'min_amount' | 'max_amount'>,
+  payload: Record<string, unknown>,
+): boolean {
+  const sameAmount = (a: SellerRule['min_amount'], b: unknown) =>
+    a !== null && typeof b === 'number' && toGrosze(Number(a)) === toGrosze(b);
+  return (
+    saved.kpir_column === payload.kpirColumn &&
+    saved.category_label === payload.categoryLabel &&
+    sameAmount(saved.min_amount, payload.minAmount) &&
+    sameAmount(saved.max_amount, payload.maxAmount)
+  );
+}
+
 /**
  * Zdanie po polsku o tym, co się zmieniło.
  *
@@ -109,6 +171,12 @@ export function describeChange(
   now: Date = new Date(),
 ): string {
   const who = context.contractorName ?? 'Kontrahent';
+
+  // Reguła dopisana po pokazaniu karty: zgoda na drugą, inną nie ma sensu.
+  if (kind === 'expense.rule' && after.otherRule) {
+    return 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.';
+  }
+
   const paidBefore = toNumber(before.paidAmount);
   const paidAfter = toNumber(after.paidAmount);
   const gross = toNumber(after.grossTotal);
@@ -272,6 +340,19 @@ export async function readState(
         deductible: data.is_deductible === true ? 1 : 0,
       },
       context: {},
+      alreadyApplied: kind === 'expense.review' && data.is_reviewed === true,
+    };
+  }
+
+  if (kind === 'expense.rule') {
+    // Taka sama reguła nie przeszkadza (wykonawca uzna ją za zapisaną);
+    // inna kolumna, kategoria albo widełki unieważniają pytanie.
+    const rules = await sellerRules(payload, tenantId);
+    const other = rules.find((rule) => !isSameRule(rule, payload));
+    return {
+      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.id } : {}) },
+      context: {},
+      alreadyApplied: rules.some((rule) => isSameRule(rule, payload)),
     };
   }
 
@@ -295,13 +376,23 @@ export async function computeFingerprint(
  * z gotowym zdaniem dla człowieka.
  */
 export async function assertFresh(
-  row: Pick<FloProposalRow, 'kind' | 'payload' | 'fingerprint' | 'tenant_id'>,
+  row: Pick<FloProposalRow, 'kind' | 'payload' | 'fingerprint' | 'tenant_id'> & Partial<Pick<FloProposalRow, 'status'>>,
   now: Date = new Date(),
 ): Promise<void> {
   const kind = row.kind as FloProposalKind;
   const { fingerprint, state } = await computeFingerprint(kind, row.payload, row.tenant_id);
 
   if (fingerprint === row.fingerprint) return;
+
+  // Zatwierdzona karta kosztu, który jest już przejrzany: wykonanie przerwane
+  // po zapisie. Gdy reszta faktów się zgadza, ponowna zgoda ma ją dokończyć.
+  if (
+    kind === 'expense.review' &&
+    row.status === 'approved' &&
+    fingerprintOf({ ...state.facts, reviewedAt: 0 }) === row.fingerprint
+  ) {
+    return;
+  }
 
   const before = readFacts(row.payload.facts) ?? {};
   throw new FloStaleError(
@@ -373,7 +464,13 @@ export function relativeDay(
   return new Date(then).toLocaleDateString('pl-PL', { timeZone: WARSAW });
 }
 
-function factsFromPayload(payload: Record<string, unknown>): FloFacts {
+/**
+ * Fakty karty, która nie zależy od żadnego rekordu. Producent takiej karty
+ * z akcją do zatwierdzenia liczy odcisk z TEGO, nie z własnej listy pól: przy
+ * kliknięciu `readState` bierze dokładnie te fakty, więc inna lista to zawsze
+ * „dane się zmieniły” (Z-006, `expense.rule`).
+ */
+export function factsFromPayload(payload: Record<string, unknown>): FloFacts {
   const facts: FloFacts = {};
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'facts' || key === 'preview' || key === 'items') continue;

@@ -1,0 +1,559 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Odbiór silnika FLO dla kart kosztów (Z-006): `expense.review`, `expense.rule`
+ * i `expense.missing`, od utworzenia do odrzucenia drugiej decyzji.
+ *
+ * Prawdziwa ścieżka od producenta po wykonawcę; atrapy to baza, sesja, dziennik
+ * i globalny wyłącznik. Na prawdziwej bazie: `tests/rls-flo-karty-kosztow.test.ts`.
+ */
+
+const m = vi.hoisted(() => ({ client: null as unknown, kill: false }));
+
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
+vi.mock('@/lib/supabase/auth-context', () => ({
+  requireUserAndActiveOrg: async () => ({ tenantId: 'ten-1', user: { id: 'user-1' }, role: 'owner' }),
+}));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/flo/db-types', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/flo/db-types')>()),
+  floDb: () => m.client,
+}));
+vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => undefined }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({
+  getGlobalFlag: async () => m.kill,
+  getGlobalFlagForExecution: async () => m.kill,
+}));
+
+import { approveProposal, cancelScheduled, dismissProposal, listProposals } from '@/app/actions/flo';
+import { offersApproval } from '@/lib/flo/approve-proposal';
+import { proposalApprovalVersion } from '@/lib/flo/approval-version';
+import type { FloDbClient } from '@/lib/flo/db-types';
+import { factsFromPayload, fingerprintOf, readState } from '@/lib/flo/fingerprint';
+import { produceMissingDocs, type ExpenseMissingSources } from '@/lib/flo/functions/expense-missing-producer';
+import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
+import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
+import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
+import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
+import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
+import { formatPlnPlain } from '@/lib/flo/money';
+import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+import type { FloProposalKind } from '@/types/flo';
+
+import { createFakeDb } from './flo-fake-db';
+
+const TENANT = 'ten-1';
+const NOW = new Date('2026-11-20T10:00:00.000Z');
+const KINDS = ['expense.review', 'expense.rule', 'expense.missing'] as const;
+type CostKind = (typeof KINDS)[number];
+
+let db: ReturnType<typeof createFakeDb>;
+
+const koszt = (id: string, pola: Record<string, unknown> = {}) => ({
+  id, tenant_id: TENANT, source: 'ocr_photo', ksef_invoice_id: null, seller_name: 'Sklep Biurowy', seller_nip: null, gross_amount: 100,
+  issue_date: '2026-11-10', kpir_column: 'col_13', category_label: 'biurowe', is_reviewed: false, is_deductible: true, ...pola,
+});
+
+/** Trzy miesiące tego samego abonamentu, w listopadzie dokumentu nie ma. */
+const abonament: ExpenseMissingSources = {
+  readRecentExpenses: async () =>
+    ['08', '09', '10'].map((mm) => ({
+      id: `hosting-${mm}`,
+      sellerName: 'Hosting Testowy',
+      grossAmount: 49,
+      issueDate: `2026-${mm}-05`,
+    })),
+};
+
+function kartaPrzegladu(waluta = 'PLN') {
+  return buildExpenseReviewProposal({
+    tenantId: TENANT,
+    expenseId: 'exp-1',
+    ocrJobId: 'ocr-1',
+    facts: {
+      sellerName: 'Sklep Biurowy', sellerNip: null, netAmount: null, vatAmount: null, grossAmount: 100,
+      issueDate: '2026-11-10', confidence: 0.97, categoryLabel: 'biurowe', amountCurrency: waluta,
+    },
+    history: { count: 5, medianGross: 100 },
+    applied: { kpirColumn: 'col_13', categoryLabel: 'biurowe' },
+    now: NOW,
+  });
+}
+
+/** Producent danego rodzaju, tak jak woła go aplikacja. */
+const utworz: Record<CostKind, () => Promise<string>> = {
+  'expense.review': async () => (await createProposal(kartaPrzegladu())).status,
+  'expense.rule': () =>
+    proposeRuleAfterReview(TENANT, 'exp-1', NOW, db.client, productionRuleLearningSources()),
+  'expense.missing': async () =>
+    (await produceMissingDocs(TENANT, NOW, db.client as FloDbClient, abonament)).outcome,
+};
+
+async function otwartaKarta(kind: FloProposalKind) {
+  const karty = (await listProposals()).filter((karta) => karta.kind === kind);
+  expect(karty).toHaveLength(1);
+  return karty[0]!;
+}
+
+const regula = (pola: Record<string, unknown> = {}) => ({
+  id: 'regula-1', tenant_id: TENANT, match_type: 'name_exact', match_value: 'Sklep Biurowy',
+  kpir_column: 'col_13', category_label: 'biurowe', min_amount: 40, max_amount: 250, ...pola,
+});
+
+const kartaReguly = (kwota: number, sellerNip: string | null) =>
+  buildRuleProposal({
+    tenantId: TENANT, sellerName: 'Sklep', sellerNip, categoryLabel: 'biurowe', kpirColumn: 'col_13',
+    amounts: [kwota, kwota], now: NOW,
+  })!;
+
+/** Baza, w której zapytania do jednej tabeli idą przez `podmiana`. */
+function podstaw(tabela: string, podmiana: (prawdziwa: object) => object) {
+  const zdrowa = db.client;
+  m.client = {
+    ...(zdrowa as object),
+    from: (table: string) => {
+      const prawdziwa = zdrowa.from(table as 'flo_decisions');
+      return table === tabela ? podmiana(prawdziwa) : prawdziwa;
+    },
+  };
+}
+
+async function nowaKarta(kind: CostKind) {
+  await utworz[kind]();
+  return otwartaKarta(kind);
+}
+
+const zgoda = (karta: { id: string; approvalVersion?: string }) => approveProposal(karta.id, karta.approvalVersion!);
+const wiersz = (id: string) => db.tables.flo_proposals.find((row) => row.id === id)!;
+const stan = (karta: { id: string }) => wiersz(karta.id).status;
+const reguly = () => db.tables.categorization_rules;
+const koszt1 = () => db.tables.expenses[0]!;
+const flagi = () => db.tables.flo_kind_flags;
+const zetony = () => db.tables.flo_approvals;
+const slady = () => db.tables.flo_shadow;
+const decyzja = (klucz: string) => db.tables.flo_decisions.find((row) => row.kind === klucz);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  m.kill = false;
+  db = createFakeDb({
+    // Wszystkie trzy rodzaje są w kanarku; wpis operatora wpuszcza to konto.
+    flo_kind_flags: KINDS.map((kind) => ({ tenant_id: TENANT, kind, enabled: true, reason: 'test' })),
+    expenses: [koszt('exp-1'), koszt('exp-2', { is_reviewed: true })],
+  });
+  m.client = db.client;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('karta kosztu od utworzenia do zamknięcia', () => {
+  it('expense.review: „Zgadza się” oznacza koszt, zapisuje decyzję i zamyka kartę; druga decyzja niczego nie zmienia', async () => {
+    expect(await utworz['expense.review']()).toBe('created');
+    const karta = await otwartaKarta('expense.review');
+    expect(karta.primary).toMatchObject({ intent: 'approve' });
+
+    expect(await zgoda(karta)).toEqual({ ok: true });
+
+    expect(db.tables.expenses[0]).toMatchObject({ id: 'exp-1', is_reviewed: true });
+    expect(stan(karta)).toBe('done');
+    expect((await listProposals()).map((k) => k.id)).not.toContain(karta.id);
+    expect(decyzja('expense.review')).toMatchObject({ tenant_id: TENANT, accepted: 1, dismissed: 0 });
+    expect(decyzja('expense.review:exp-1')).toMatchObject({ accepted: 1, dismissed: 0 });
+
+    const przed = structuredClone(db.tables.flo_decisions);
+    await dismissProposal(karta.id, 'never');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'done' });
+    expect(wiersz(karta.id).dismissed_reason).toBeUndefined();
+    expect(db.tables.flo_decisions).toEqual(przed);
+  });
+
+  it('expense.rule: „Tak, zawsze tak księguj” zapisuje jedną regułę; drugie kliknięcie nie wykonuje się drugi raz', async () => {
+    expect(await utworz['expense.rule']()).toBe('created');
+    const karta = await otwartaKarta('expense.rule');
+    expect(karta.primary).toMatchObject({ label: 'Tak, zawsze tak księguj', intent: 'approve' });
+
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(1);
+    expect(reguly()[0]).toMatchObject({
+      tenant_id: TENANT,
+      match_type: 'name_exact',
+      match_value: 'Sklep Biurowy',
+      kpir_column: 'col_13',
+      min_amount: 40,
+      max_amount: 250,
+    });
+    expect(stan(karta)).toBe('done');
+    expect(await listProposals()).toEqual([]);
+
+    // Ta sama odpowiedź drugi raz: „zrobione”, ale bez drugiej reguły i drugiej decyzji.
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(1);
+    expect(decyzja('expense.rule')).toMatchObject({ accepted: 1 });
+
+    // Inna odpowiedź na zamkniętą kartę: odrzucona.
+    await dismissProposal(karta.id, 'not_now');
+    expect(stan(karta)).toBe('done');
+    expect(decyzja('expense.rule:Sklep Biurowy')).toMatchObject({ accepted: 1, dismissed: 0 });
+  });
+
+  it('expense.missing: odrzucenie zapisuje decyzję o miesiącu i zamyka kartę; drugie „nie” nie liczy się drugi raz', async () => {
+    expect(await utworz['expense.missing']()).toBe('created');
+    const karta = await otwartaKarta('expense.missing');
+    // Ta karta nie ma czego zatwierdzić: prowadzi do wgrania dokumentu.
+    expect(karta.primary).toMatchObject({ label: 'Wgraj dokument', intent: 'open' });
+
+    await dismissProposal(karta.id, 'not_now');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'not_now' });
+    expect(await listProposals()).toEqual([]);
+    expect(decyzja('expense.missing:2026-11')).toMatchObject({ accepted: 0, dismissed: 1, muted_until: null });
+
+    // Podwójne kliknięcie to jedna odpowiedź, a nie dwa odrzucenia i 90 dni ciszy.
+    await dismissProposal(karta.id, 'not_now');
+    await dismissProposal(karta.id, 'never');
+    expect(wiersz(karta.id).dismissed_reason).toBe('not_now');
+    expect(decyzja('expense.missing:2026-11')).toMatchObject({ dismissed: 1, muted_until: null });
+    expect(decyzja('expense.missing')).toBeUndefined();
+  });
+
+  it.each(['expense.review', 'expense.rule'] as const)('%s: zgoda po odrzuceniu nie wykonuje niczego', async (kind) => {
+    const karta = await nowaKarta(kind);
+    await dismissProposal(karta.id, 'not_now');
+
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'expired' });
+    expect(stan(karta)).toBe('dismissed');
+    expect(koszt1().is_reviewed).toBe(false);
+    expect(reguly()).toHaveLength(0);
+    expect(decyzja(kind)).toBeUndefined();
+  });
+
+  it('dwa równoległe odrzucenia tej samej karty zapisują jedną decyzję', async () => {
+    const karta = await nowaKarta('expense.missing');
+    await Promise.all([dismissProposal(karta.id, 'not_now'), dismissProposal(karta.id, 'not_now')]);
+    expect(decyzja('expense.missing:2026-11')).toMatchObject({ dismissed: 1, muted_until: null });
+  });
+
+  it('karty w trakcie wykonania nie da się odrzucić', async () => {
+    const karta = await nowaKarta('expense.review');
+    wiersz(karta.id).status = 'executing';
+    await dismissProposal(karta.id, 'not_now');
+    expect(stan(karta)).toBe('executing');
+    expect(db.tables.flo_decisions).toHaveLength(0);
+  });
+
+  it('nieudany zapis decyzji oddaje kartę, więc odpowiedź można powtórzyć', async () => {
+    const karta = await nowaKarta('expense.missing');
+    podstaw('flo_decisions', (t) => ({ ...t, upsert: async () => ({ error: { message: 'baza niedostępna' } }) }));
+    await expect(dismissProposal(karta.id, 'never')).rejects.toThrow('baza niedostępna');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'open', dismissed_reason: null });
+
+    m.client = db.client;
+    await dismissProposal(karta.id, 'never');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'never' });
+    expect(decyzja('expense.missing')?.muted_until).toEqual(expect.any(String));
+  });
+});
+
+describe('karta bez przycisku zgody nie przyjmuje zgody', () => {
+  it('koszt bez kursu waluty: „Zgadza się” wysłane do serwera nie oznacza kosztu', async () => {
+    koszt1().is_deductible = false;
+    await createProposal(kartaPrzegladu('EUR'));
+    const karta = await otwartaKarta('expense.review');
+    expect(karta.primary).toMatchObject({ intent: 'open', label: 'Uzupełnij kwotę w złotych' });
+
+    const wynik = await zgoda(karta);
+    expect(wynik).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(koszt1().is_reviewed).toBe(false);
+    expect(stan(karta)).toBe('open');
+    expect(zetony()).toHaveLength(0);
+  });
+
+  it.each([
+    ['nieudany odczyt zdjęcia', async () => createProposal(buildOcrFailedProposal(TENANT, 'ocr-9', NOW))],
+    ['brakujący dokument', async () => utworz['expense.missing']()],
+  ])('%s: zgoda odmówiona bez żetonu, karta zostaje otwarta', async (_nazwa, przygotuj) => {
+    await przygotuj();
+    const [karta] = await listProposals();
+    expect(await approveProposal(karta!.id, karta!.approvalVersion!)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(wiersz(karta!.id).status).toBe('open');
+    expect(zetony()).toHaveLength(0);
+  });
+});
+
+describe('serwer ocenia zgodę po tym samym widoku co ekran', () => {
+  const dodaj = (pola: Record<string, unknown>) => {
+    db.tables.flo_proposals.push({
+      id: 'karta-x', tenant_id: TENANT, topic_key: 'x', status: 'open', title: 'T', body: 'B', payload: {},
+      evidence: [], fingerprint: 'fp', priority: 50, created_at: NOW.toISOString(),
+      expires_at: '2026-12-20T00:00:00.000Z', ...pola,
+    });
+    return proposalApprovalVersion(db.tables.flo_proposals.at(-1) as never);
+  };
+
+  it.each([
+    ['nieznany rodzaj z przyciskiem „otwórz”', { kind: 'expense.nieznany', payload: { primaryIntent: 'open' } }],
+    ['uszkodzony ładunek z przyciskiem „otwórz”', { kind: 'expense.review', payload: { primaryIntent: 'open', expenseId: 'exp-1', secondary: 'zepsute' } }],
+    ['meldunek, w którym „otwórz” wynika z rodzaju, nie z ładunku', { kind: 'wrapped.ready' }],
+  ])('%s: odmowa bez żetonu', async (_nazwa, pola) => {
+    const wersja = dodaj(pola);
+    expect(await approveProposal('karta-x', wersja)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(zetony()).toHaveLength(0);
+    expect(koszt1().is_reviewed).toBe(false);
+    expect(wiersz('karta-x').status).toBe('open');
+  });
+
+  it('druga akcja „correct” przechodzi przez bramkę, a rodzaj bez wykonawcy niczego nie wykonuje', async () => {
+    flagi().push({ tenant_id: TENANT, kind: 'accountant.package', enabled: true, reason: 'test' });
+    const payload = { primaryIntent: 'open', secondary: [{ label: 'Nie zaimportowało się', intent: 'correct' }] };
+    const wersja = dodaj({ kind: 'accountant.package', payload, fingerprint: fingerprintOf(factsFromPayload(payload)) });
+    const wynik = await approveProposal('karta-x', wersja);
+    expect(wynik).toMatchObject({ ok: false, reason: 'blocked', message: expect.stringContaining('nie umiem wykonać') });
+    expect(wiersz('karta-x').status).toBe('open');
+  });
+});
+
+describe('zapis reguły jest odporny na ponowienie', () => {
+  it('wykonanie przerwane po zapisie reguły: ponowna zgoda kończy kartę, reguła jest jedna', async () => {
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    // Proces padł przed zamknięciem karty, puls podniósł ją do „zatwierdzona”.
+    wiersz(karta.id).status = 'approved';
+
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(stan(karta)).toBe('done');
+    expect(reguly()).toHaveLength(1);
+  });
+
+  it('karta zatwierdzona z zapisaną regułą: „Nie teraz” i „Nigdy” niczego nie zmieniają', async () => {
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    wiersz(karta.id).status = 'approved';
+    const decyzje = structuredClone(db.tables.flo_decisions);
+
+    await dismissProposal(karta.id, 'not_now');
+    await dismissProposal(karta.id, 'never');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'approved' });
+    expect(db.tables.flo_decisions).toEqual(decyzje);
+  });
+
+  it.each([
+    [100.01, 40, 250.03],
+    [33.33, 13.33, 83.33],
+    [0.01, 0, 0.03],
+    [1234.57, 493.83, 3086.43],
+  ])('widełki z kwoty %s są w pełnych groszach: treść karty i ładunek mówią to samo', (kwota, min, max) => {
+    const karta = kartaReguly(kwota, null);
+    expect(karta.payload).toMatchObject({ minAmount: min, maxAmount: max });
+    expect(karta.body).toContain(`od ${formatPlnPlain(min)} do ${formatPlnPlain(max)}`);
+  });
+
+  it('taka sama reguła dodana przed zgodą: sukces bez drugiego wiersza', async () => {
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula());
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toEqual([regula()]);
+  });
+
+  it.each([
+    ['inna kolumna', { kpir_column: 'col_10' }],
+    ['inna kategoria', { category_label: 'towary' }],
+    ['reguła z innymi widełkami', { max_amount: 5000 }],
+    ['reguła różna o grosz', { min_amount: 40.01 }],
+    ['reguła bez widełek', { min_amount: null, max_amount: null }],
+  ])('%s dodana przed zgodą: karta nieaktualna ze zdaniem, reguła bez zmian', async (_nazwa, pola) => {
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula(pola));
+    expect(await zgoda(karta)).toEqual({
+      ok: false, reason: 'stale', message: 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.',
+    });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect(reguly()).toEqual([regula(pola)]);
+  });
+
+  it.each([
+    ['inna kolumna', { kpir_column: 'col_10' }],
+    ['reguła bez widełek', { min_amount: null, max_amount: null }],
+  ])('wykonawca sam nie nadpisuje innej reguły, gdy wyścig ominął sprawdzenie: %s', async (_nazwa, pola) => {
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula(pola));
+    const proposal = wiersz(karta.id) as never;
+    await expect(
+      getFloHandler('expense.rule')!({ proposal, userId: 'user-1', approvalId: 'a', snapshot: {} }),
+    ).rejects.toThrow('inną regułę');
+    expect(reguly()).toHaveLength(1);
+  });
+});
+
+describe('wyścigi i przerwane wykonanie', () => {
+  /** Uruchamia `zdarzenie` przy pierwszym odczycie tabeli, czyli w środku trwającej zgody. */
+  function wtracie(tabelaZdarzenia: string, zdarzenie: () => void) {
+    let bylo = false;
+    podstaw(tabelaZdarzenia, (t) => {
+      if (!bylo) zdarzenie();
+      bylo = true;
+      return t;
+    });
+  }
+
+  it('druga zgoda, która zaczęła się przed końcem pierwszej, nie przestawia wykonanej karty na wygasłą', async () => {
+    const karta = await nowaKarta('expense.review');
+    wtracie('flo_kind_flags', () => {
+      Object.assign(koszt1(), { is_reviewed: true });
+      wiersz(karta.id).status = 'done';
+    });
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'done' });
+    expect(wiersz(karta.id).dismissed_reason ?? null).toBeNull();
+  });
+
+  it('karta odrzucona w trakcie zgody zostaje odrzucona, a zgoda dostaje odmowę', async () => {
+    const karta = await nowaKarta('expense.review');
+    wtracie('flo_kind_flags', () => {
+      Object.assign(koszt1(), { gross_amount: 999 });
+      Object.assign(wiersz(karta.id), { status: 'dismissed', dismissed_reason: 'not_now' });
+    });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'not_now' });
+  });
+
+  it('przegląd przerwany po zapisie kosztu: ponowna zgoda kończy kartę i zapisuje decyzję', async () => {
+    const karta = await nowaKarta('expense.review');
+    koszt1().is_reviewed = true;
+    wiersz(karta.id).status = 'approved';
+
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(stan(karta)).toBe('done');
+    expect(decyzja('expense.review')).toMatchObject({ accepted: 1 });
+  });
+
+  it('otwarta karta kosztu przejrzanego ręcznie dalej jest nieaktualna, a zatwierdzona po zmianie kwoty też', async () => {
+    const karta = await nowaKarta('expense.review');
+    const koszt = koszt1();
+    Object.assign(koszt, { is_reviewed: true, gross_amount: 999 });
+    wiersz(karta.id).status = 'approved';
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+
+    Object.assign(koszt, { gross_amount: 100 });
+    wiersz(karta.id).status = 'open';
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+  });
+
+  it.each(['expense.review', 'expense.rule'] as const)(
+    '%s: „Wstrzymaj” nie otwiera karty, której skutek jest w bazie, a bez skutku otwiera',
+    async (kind) => {
+      const karta = await nowaKarta(kind);
+      wiersz(karta.id).status = 'approved';
+      await cancelScheduled(karta.id);
+      expect(stan(karta)).toBe('open');
+
+      expect(await zgoda(karta)).toEqual({ ok: true });
+      wiersz(karta.id).status = 'approved';
+      await cancelScheduled(karta.id);
+      await dismissProposal(karta.id, 'never');
+      expect(stan(karta)).toBe('approved');
+    },
+  );
+
+  it('ta sama nazwa w innym zapisie to ten sam sprzedawca: inna reguła unieważnia kartę', async () => {
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula({ match_value: 'SKLEP  Biurowy ', kpir_column: 'col_10' }));
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(reguly()).toHaveLength(1);
+  });
+
+  it('karta z NIP przy takiej samej regule po nazwie: sukces bez drugiego wiersza', async () => {
+    for (const e of db.tables.expenses) e.seller_nip = '1234567890';
+    const karta = await nowaKarta('expense.rule');
+    reguly().push(regula({ match_value: 'SKLEP Biurowy' }));
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(stan(karta)).toBe('done');
+    expect(reguly()).toHaveLength(1);
+  });
+
+  it('karta z NIP widzi też inną regułę po nazwie tego sprzedawcy', async () => {
+    const payload = {
+      sellerName: 'Sklep Biurowy', sellerNip: '1234567890', kpirColumn: 'col_13', categoryLabel: 'biurowe',
+      minAmount: 40, maxAmount: 250,
+    };
+    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBeUndefined();
+    reguly().push(regula({ match_value: 'sklep biurowy', kpir_column: 'col_10' }));
+    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-1');
+  });
+});
+
+describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {
+  const fakty = { grossTotal: 1230, amountDue: 1230, paidAmount: 0, dueDate: '2026-11-01', status: 'accepted', remindersPaused: 0 };
+  const ponaglenie = (recipientEmail: string | null) =>
+    buildChaseProposal({
+      tenantId: TENANT, invoiceId: 'inv-1', invoiceNumber: 'FV/1', contractorName: 'Kontrahent', outstanding: 1230,
+      daysOverdue: 19, stage: 'stage_1', recipientEmail, facts: fakty, now: NOW,
+    });
+  const wplata = () =>
+    buildInvoiceConfirmProposal({
+      tenantId: TENANT, invoiceId: 'inv-1', now: NOW,
+      state: { facts: fakty, context: { contractorName: 'Kontrahent', invoiceNumber: 'FV/1' } },
+    })!;
+  const KARTY: Partial<Record<FloProposalKind, () => CreateProposalInput[]>> = {
+    'expense.review': () => [kartaPrzegladu()],
+    'expense.rule': () => [kartaReguly(100, '1234567890')],
+    'payment.chase': () => [ponaglenie('kontrahent@example.invalid'), ponaglenie(null)],
+    'payment.confirm': () => [wplata()],
+  };
+  const jakoWiersz = (karta: CreateProposalInput) =>
+    ({
+      id: 'k', tenant_id: karta.tenantId, kind: karta.kind, topic_key: karta.topicKey, status: 'open', title: karta.title,
+      body: karta.body, payload: JSON.parse(JSON.stringify(karta.payload)), evidence: karta.evidence ?? [],
+      fingerprint: karta.fingerprint, priority: karta.priority ?? 50, expires_at: karta.expiresAt.toISOString(),
+      created_at: NOW.toISOString(),
+    }) as never;
+
+  it('lista obejmuje wszystkich zarejestrowanych wykonawców', () => {
+    expect(registeredFloKinds().sort()).toEqual(Object.keys(KARTY).sort());
+  });
+
+  it.each(Object.keys(KARTY) as FloProposalKind[])('%s: karta od producenta przechodzi bramkę', (kind) => {
+    for (const karta of KARTY[kind]!()) expect(offersApproval(jakoWiersz(karta))).toBe(true);
+  });
+
+  it.each(['', 'abc', '-5', '0', '99999'])('payment.confirm: „Częściowo” z kwotą „%s” nie zapisuje wpłaty', async (value) => {
+    db.tables.invoices.push({ id: 'inv-1', tenant_id: TENANT, gross_total: 1230, paid_amount: 0, invoice_kind: 'regular', payment_data: null });
+    await expect(
+      getFloHandler('payment.confirm')!({
+        proposal: jakoWiersz(wplata()), userId: 'user-1', approvalId: 'a', snapshot: {}, input: { value },
+      }),
+    ).rejects.toThrow();
+    expect(db.tables.payments).toHaveLength(0);
+  });
+});
+
+describe('bramki zatrzymują tworzenie karty', () => {
+  it.each(KINDS)('%s: wyłączony w flo_kind_flags, karta nie powstaje', async (kind) => {
+    flagi().find((row) => row.kind === kind)!.enabled = false;
+    expect(await utworz[kind]()).toBe('disabled');
+    expect(db.tables.flo_proposals).toHaveLength(0);
+    expect(slady()).toHaveLength(0);
+  });
+
+  it.each(KINDS)('%s: killFloAgent wygrywa z wpisem operatora', async (kind) => {
+    m.kill = true;
+    expect(await utworz[kind]()).toBe('disabled');
+    expect(db.tables.flo_proposals).toHaveLength(0);
+    expect(slady()).toHaveLength(0);
+  });
+
+  it.each(KINDS)('%s: bez wpisu i bez wiersza kanarka zostaje tylko ślad w trybie cichym', async (kind) => {
+    flagi().length = 0;
+    expect(await utworz[kind]()).toBe('disabled');
+    expect(db.tables.flo_proposals).toHaveLength(0);
+    expect(slady()).toHaveLength(1);
+  });
+
+  it('wyłączenie po utworzeniu blokuje też zgodę na kartę, która już stoi', async () => {
+    const karta = await nowaKarta('expense.review');
+    m.kill = true;
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(koszt1().is_reviewed).toBe(false);
+  });
+});
