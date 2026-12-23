@@ -314,6 +314,22 @@ describe('miesiąc wysłany do MF: kwoty inne niż w przyjętej deklaracji', () 
     expect(await zdania()).toEqual([false, false]);
   });
 
+  it('VAT z groszami: deklaracja jest w pełnych złotych, więc przy tych samych danych zdania nie ma', async () => {
+    // 230,00 + 230,45 = 460,45 zł, w deklaracji 460; koszt z VAT 57,55 zł, w deklaracji 58.
+    faktura('FV/3/01', '2027-01-16', '2027-01-16', { net_total: 1001.96, vat_total: 230.45, gross_total: 1232.41 });
+    Object.assign(m.tables.invoice_line_items!.at(-1)!, { unit_price_net: 1001.96, net_amount: 1001.96, vat_amount: 230.45 });
+    m.tables.expenses = [{
+      id: 'k1', tenant_id: T, source: 'manual', ksef_invoice_id: null, issue_date: '2027-01-12', document_number: 'K/1', document_type: 'invoice', seller_name: 'Sklep',
+      seller_nip: '5252241585', seller_address: null, net_amount: 250.22, vat_amount: 57.55, gross_amount: 307.77, vat_deductible_amount: 57.55, kpir_column: 'col_13',
+      category_label: null, is_deductible: true, is_reviewed: true, ocr_extracted_data: null,
+    }];
+    m.tables.jpk_submissions = [wysylka({ P_38: 460, P_39: 0, P_48: 58, P_51: 402, P_62: 0 })];
+    expect((await vat('2027-01')).wynik).toMatchObject({ ok: true, naleznyGr: 46_000, naliczonyGr: 5_800, doZaplatyGr: 40_200 });
+    expect(await zdania()).toEqual([false, false]);
+    m.tables.jpk_submissions = [wysylka({ P_38: 461, P_39: 0, P_48: 58, P_51: 403, P_62: 0 })];
+    expect(await zdania()).toEqual([true, true]);
+  });
+
   it.each(['P_38', 'P_48', 'P_51', 'P_62'])('inne %s: zdanie na stronie i w podpisie telefonu', async (poleDeklaracji) => {
     m.tables.jpk_submissions = [wysylka({ ...ROWNA, [poleDeklaracji]: 7 })];
     expect(await zdania()).toEqual([true, true]);

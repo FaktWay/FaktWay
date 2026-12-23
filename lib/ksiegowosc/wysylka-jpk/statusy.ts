@@ -100,7 +100,9 @@ export function opisOdmowyWysylki(w: { statusKod: number | null; statusOpis: str
  * Z-072: zdanie, gdy kwoty miesiąca różnią się od ostatniej deklaracji przyjętej
  * przez MF (np. faktura za styczeń wystawiona po wysłaniu stycznia); inaczej
  * null, także bez kwot. Bez `JPK_MF_ENV` liczy się produkcja, jak przy celu
- * złożenia pliku (`plikJpkV7m`), więc zdanie i plik mówią to samo.
+ * złożenia pliku (`plikJpkV7m`), więc zdanie i plik mówią to samo. Kwoty
+ * `wynik` są już zaokrąglone do pełnych złotych jak pola pliku (`vat.ts`:
+ * pole deklaracji razy 100), więc grosze faktur nie dają fałszywej różnicy.
  */
 export function zmianaPoWyslaniu(
   dane: { miesiac: string; wynik: VatMiesiaca | null; wysylki: readonly Wysylka[] },
