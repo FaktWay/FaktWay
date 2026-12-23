@@ -256,7 +256,9 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const pytanieOVat = vatMiesiaca(daneVat);
   const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
   if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
-  const vat = dlaBiura ? pytanieOVat : await vatKlienta(pytanieOVat, tenantId, miesiac);
+  // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
+  const vatBezKwoty: VatWejscie = { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false };
+  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : odbiorca === 'klient' ? await vatKlienta(pytanieOVat, tenantId, miesiac) : vatBezKwoty;
   // VAT nie zależy od parametrów modułu: z kwotą albo z polem na nieznaną nadwyżkę miesiąc liczy się dalej
   // (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
   // klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
@@ -282,7 +284,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
-    return brak ? { ok: false, rodzaj: poz.rodzaj, termin: poz.termin, brak } : poz;
+    return brak ? { ok: false, rodzaj: poz.rodzaj, termin: poz.termin, brak, ...(poz.ok && poz.kwotaGr === 0 ? { zasloniteZero: true as const } : {}) } : poz;
   });
   const bezD7 = bezKwot(wynik.wynik, new Set(d7.keys()), maskowane);
   // Strażnik (żelazny filtr F13, D-F7): ostatnia kontrola przed stroną, zatwierdzeniem,
@@ -352,8 +354,8 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
  * kwoty, bo VAT liczy biuro w swoim programie. Nieudane sprawdzenie biura to
  * błąd odczytu VAT (zadanie w tle ponawia próbę), a nie „firma bez biura”.
  */
-async function vatKlienta(vat: VatWejscie | null, tenantId: string, miesiac: string): Promise<VatWejscie | null> {
-  if (vat === null || (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT)) return vat;
+async function vatKlienta(vat: VatWejscie, tenantId: string, miesiac: string): Promise<VatWejscie> {
+  if (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT) return vat;
   try {
     return (await firmaMaBiuro(tenantId)) ? { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false } : vat;
   } catch (e) {

@@ -11,6 +11,13 @@ import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
  * i komunikaty fail-closed.
  */
 
+// Podpis księgowej w atrapie tylko dla testu progu najmu (Z-018); pozostałe testy idą na prawdziwych sekcjach.
+const podpis = vi.hoisted(() => ({ jest: false }));
+vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  return { ...prawdziwe, brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (podpis.jest ? [] : prawdziwe.brakujace(...a)) };
+});
+
 type Wywolanie = { tabela: string; metoda: string; args: unknown[] };
 
 interface Dane {
@@ -272,6 +279,21 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
       expect(wywolania.some((w) => w.tabela === 'invoices' && w.metoda === 'in')).toBe(false);
+    }
+  });
+});
+
+describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
+  it('klient dostaje brak przy wierszu najmu, a odczyt dla biura wiersz ze stawką', async () => {
+    podpis.jest = true;
+    try {
+      const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
+      const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
+      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
+      const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
+      expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
+    } finally {
+      podpis.jest = false;
     }
   });
 });

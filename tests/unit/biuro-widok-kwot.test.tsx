@@ -31,6 +31,7 @@ const m = vi.hoisted(() => ({
   dzwonki: [] as unknown[],
   sentry: vi.fn(),
   opcjeEwidencji: [] as unknown[],
+  profil: {} as Record<string, unknown>,
 }));
 
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
@@ -65,13 +66,13 @@ vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
   ...(await orig<typeof import('@/lib/invoices/vat-exemption')>()),
   readTenantVatExemption: async () => null,
 }));
-const PROFIL = {
+const PROFIL_PODSTAWA = {
   id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt' as const, stawkaDomyslna: 1200, zusEtap: 'preferencyjny' as const,
   zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false,
 };
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
-  czytajWersjeProfilu: async () => [PROFIL],
+  czytajWersjeProfilu: async () => [{ ...PROFIL_PODSTAWA, ...m.profil }],
 }));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
@@ -79,7 +80,7 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
     m.opcjeEwidencji.push(opcje);
     const dzien = `${rok}-10-20`;
     return {
-      ok: true, wersje: [PROFIL], wpisy: [],
+      ok: true, wersje: [PROFIL_PODSTAWA], wpisy: [],
       ewidencja: {
         rok, braki: [], pominiete: [], ryczaltWRoku: true,
         wiersze: [{
@@ -227,6 +228,7 @@ beforeEach(() => {
   m.maile = [];
   m.dzwonki = [];
   m.opcjeEwidencji = [];
+  m.profil = {};
   m.sentry.mockClear();
 });
 
@@ -283,7 +285,7 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
     ustaw();
     const html = await strona();
     expect(kwotyW(html, teksty)).toEqual([]);
-    expect(html).toContain('panelu biura rachunkowego');
+    expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
     const odpowiedz = await telefon();
     expect(odpowiedz.wlaczona).toBe(true);
     for (const k of gr) expect(JSON.stringify(odpowiedz)).not.toContain(String(k));
@@ -313,6 +315,9 @@ describe('odbiorca „biuro”', () => {
   it('wyłączona flaga: pracownik biura nie dostaje kwot', async () => {
     biuroPrzyWylaczonejFladze();
     expect(await dlaBiura()).toMatchObject({ ok: false });
+    m.vat = vatZKwota();
+    const zVat = await dlaBiura();
+    expect(zVat.ok && zVat.pozycje.some((p) => p.ok)).toBe(false);
   });
 
   it.each(['global_feature_flags', 'biuro_klienci', 'biuro_pracownicy', 'memberships'])('błąd odczytu %s: bez kwot, bez wyjątku, z wpisem w Sentry', async (tabela) => {
@@ -339,7 +344,7 @@ describe('odbiorca „biuro”', () => {
   });
 
   it('próg najmu z podpisaną sekcją: klient dostaje brak, pracownik biura próg', () => {
-    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('panelu biura rachunkowego') });
+    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('pokazujemy tylko biuru rachunkowemu') });
     expect(progNajmuZParametrow(2026, true)).toMatchObject({ progGr: expect.any(Number) });
     m.bezPodpisu.add('ryczalt');
     expect(progNajmuZParametrow(2026, true)).toEqual({ brak: expect.stringContaining('czekają na sprawdzenie') });
@@ -384,6 +389,15 @@ describe('VAT klienta w firmie z biurem', () => {
       expect(tresc()).toContain('25.11.2026');
       expect(tresc()).not.toMatch(/\d zł/);
     }
+  });
+
+  it('ulga na start: zasłonięte 0 zł składek społecznych nie staje się zaległością w przypomnieniu', async () => {
+    m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
+    const dane = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(dane.ok && dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')).toMatchObject({ ok: false, zasloniteZero: true });
+    expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
+    expect(m.pushe[0].body).toContain('składka zdrowotna');
+    expect(m.pushe[0].body).not.toContain('składki społeczne');
   });
 
   it.each([['włączony', true], ['wyłączony', false]])('„Odłóż na podatek”, moduł %s: strona bez kwoty VAT i bez szacunku', async (_n, modul) => {

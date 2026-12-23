@@ -25,7 +25,7 @@ export type OdbiorcaKwot = 'klient' | { biuro: string };
 
 /** Klient przy sekcji parametrów z podpisem księgowej: brak zamiast kwoty, jak przed podpisem. */
 export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
-  `Kwoty z tej części (${NAZWY_SEKCJI[sekcja]}) są widoczne tylko w panelu biura rachunkowego, więc tutaj ich nie pokazujemy.`;
+  `Kwoty z tej części (${NAZWY_SEKCJI[sekcja]}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.`;
 
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';

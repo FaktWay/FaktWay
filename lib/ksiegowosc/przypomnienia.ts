@@ -127,7 +127,7 @@ export function niezaplacone(w: {
   jpkPrzyjete?: boolean;
 }): PozycjaPrzypomnienia[] {
   const wynik: PozycjaPrzypomnienia[] = [];
-  const brakSkladek = w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false;
+  const brakSkladek = w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok && !p.zasloniteZero) ?? false;
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
     const etapBezSkladek = w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok';
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;
