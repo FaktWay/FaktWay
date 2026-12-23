@@ -125,7 +125,7 @@ export function parseCamt053(xml: string): { operations: BankOperation[]; skippe
 
 /**
  * Odczyt sprzed Z-064 (odwołania liczbowe zostają tekstem: „&#” z zakodowanym „&”) tylko po to, żeby poznać
- * rachunek, z którym ta operacja mogła już trafić do bazy. Plik, którego dawny kod nie przyjął, nie ma dawnych kluczy.
+ * rachunek, z którym ta operacja mogła już trafić do bazy. Pliku, którego dawny kod nie przyjął, w bazie nie ma.
  */
 function oznaczDawneRachunki(xml: string, entries: ReadonlyArray<BankOperation | null>): void {
   let dawne: Array<BankOperation | null>;

@@ -16,45 +16,25 @@ import type { BankOperation } from './typy';
  * tę samą kwotę od tego samego nabywcy); ten sam plik wgrany jeszcze raz daje
  * te same numery. Klucz zostaje po zamaskowaniu danych operacji (RODO), więc
  * pominięta operacja też nie wraca.
+ *
+ * Rachunek nadawcy zapisany w CAMT.053 odwołaniem do znaku (`PL27…&#13;`) był do Z-064 nieczytelny i wpływ
+ * wchodził z kluczem bez rachunku. Klucz wpływu zostaje taki na stałe (`dawnyRachunekKontrahenta`), inaczej
+ * wyciąg wgrany przed zmianą i drugi raz po niej dałby drugą wpłatę. Wypływ bez czytelnego rachunku odbiorcy
+ * nigdy nie był zapisywany, więc jego klucz bierze rachunek rozkodowany.
  */
-export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount'>>): string[] {
+export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount' | 'dawnyRachunekKontrahenta'>>): string[] {
   const seen = new Map<string, number>();
   return operations.map((op) => {
+    const kontrahent = op.amountGrosze > 0 && op.dawnyRachunekKontrahenta !== undefined ? op.dawnyRachunekKontrahenta : op.counterpartyAccount;
     const base = [
       'v1',
       rachunekZnormalizowany(op.account) ?? op.account,
       op.bookingDate,
       String(op.amountGrosze),
-      rachunekZnormalizowany(op.counterpartyAccount) ?? '',
+      rachunekZnormalizowany(kontrahent) ?? '',
     ].join('|');
     const occurrence = seen.get(base) ?? 0;
     seen.set(base, occurrence + 1);
     return `v1:${createHash('sha256').update(`${base}|${occurrence}`).digest('hex')}`;
   });
-}
-
-type OperacjaZKluczem = Parameters<typeof operationKeys>[0][number] & Pick<BankOperation, 'dawnyRachunekKontrahenta'>;
-
-/**
- * Klucze do zapisu wyciągu z uwzględnieniem operacji zapisanych przed Z-064, gdy rachunek kontrahenta zapisany
- * odwołaniem do znaku był nieczytelny, a klucz powstał bez niego. Jeśli taka operacja jest już w bazie, wszystkie
- * operacje z tego samego rachunku, dnia i na tę samą kwotę dostają dawne klucze: ta z bazy zostaje pominięta,
- * a numery kolejne pozostałych się nie przesuwają. Bez takich operacji w pliku nie pyta bazy. Błąd odczytu
- * przerywa zapis, bo bez niego operacja weszłaby drugi raz.
- */
-export async function kluczeZDawnymZapisem(
-  operations: readonly OperacjaZKluczem[],
-  czytajZnane: (keys: string[]) => Promise<Pick<ReadonlyMap<string, unknown>, 'has'>>,
-): Promise<string[]> {
-  const keys = operationKeys(operations);
-  const zmienione = operations.flatMap((op, i) => (op.dawnyRachunekKontrahenta === undefined ? [] : [i]));
-  if (zmienione.length === 0) return keys;
-
-  const dawne = operationKeys(operations.map((op) => (
-    op.dawnyRachunekKontrahenta === undefined ? op : { ...op, counterpartyAccount: op.dawnyRachunekKontrahenta }
-  )));
-  const znane = await czytajZnane(zmienione.map((i) => dawne[i]!));
-  const grupa = (op: OperacjaZKluczem) => [op.account, op.bookingDate, op.amountGrosze].join('|');
-  const grupyZBazy = new Set(zmienione.filter((i) => znane.has(dawne[i]!)).map((i) => grupa(operations[i]!)));
-  return keys.map((key, i) => (grupyZBazy.has(grupa(operations[i]!)) ? dawne[i]! : key));
 }
