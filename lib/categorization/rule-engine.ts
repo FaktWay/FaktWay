@@ -3,6 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
+import { pasujeSlowo } from './dopasowanie-slowa';
 import type { CategorizationMethod } from './methods';
 
 export type { CategorizationMethod } from './methods';
@@ -91,7 +92,8 @@ export async function classifyByNip(
 }
 
 /**
- * Próbuj sklasyfikować po keyword w nazwie sprzedawcy.
+ * Próbuj sklasyfikować po keyword w nazwie sprzedawcy. Słowo musi być całym
+ * wyrazem nazwy („Uber” nie pasuje do „Huber”), patrz `pasujeSlowo`.
  */
 export async function classifyByKeyword(
   tenantId: string,
@@ -100,7 +102,6 @@ export async function classifyByKeyword(
   if (!sellerName.trim()) return null;
 
   const supabase = createAdminClient();
-  const nameLower = sellerName.toLowerCase();
 
   const { data: tenantRules } = await supabase
     .from('categorization_rules')
@@ -113,8 +114,7 @@ export async function classifyByKeyword(
       (a, b) => b.match_value.length - a.match_value.length
     );
     for (const rule of sorted) {
-      const needle = rule.match_value.toLowerCase();
-      if (needle && nameLower.includes(needle)) {
+      if (pasujeSlowo(sellerName, rule.match_value)) {
         return {
           kpir_column: rule.kpir_column,
           category_label: rule.category_label,
@@ -135,8 +135,7 @@ export async function classifyByKeyword(
       (a, b) => (b.keyword?.length ?? 0) - (a.keyword?.length ?? 0)
     );
     for (const rule of sorted) {
-      const kw = rule.keyword?.toLowerCase();
-      if (kw && nameLower.includes(kw)) {
+      if (rule.keyword && pasujeSlowo(sellerName, rule.keyword)) {
         return {
           kpir_column: rule.kpir_column,
           category_label: rule.category_label,
