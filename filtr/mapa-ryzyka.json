@@ -155,7 +155,8 @@
       "opis": "Rozliczenie miesiąca: zatwierdzenie, wersje, zapłaty, ekran „Ten miesiąc”.",
       "sciezki": [
         "lib/ksiegowosc/{ten-miesiac,ten-miesiac-dane,miesiac-strony,zaplata-reczna,ten-miesiac-zapis,przelew}.ts",
-        "lib/biuro/{widok-kwot,kwoty-miesiaca}.ts",
+        "lib/biuro/widok-kwot.ts",
+        "lib/biuro/kwoty-miesiaca.ts",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "app/actions/ksiegowosc-ten-miesiac.ts",
