@@ -1,0 +1,347 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Pytania z wyborem odpowiedzi (Z-020): `payment.unknown` i `expense.vehicle`,
+ * od `zapytajKlienta` przez listę do odpowiedzi, oraz reguła „czy to pytanie do
+ * klienta”. Atrapy to baza, sesja, dziennik i wyłącznik; na prawdziwej bazie:
+ * `tests/rls-flo-pytania-klienta.test.ts`.
+ */
+
+const m = vi.hoisted(() => ({
+  client: null as unknown,
+  kill: false,
+  dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
+}));
+
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
+vi.mock('@/lib/supabase/auth-context', () => ({
+  requireUserAndActiveOrg: async () => ({ tenantId: 'ten-1', user: { id: 'user-1' }, role: 'owner' }),
+}));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/flo/db-types', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/flo/db-types')>()),
+  floDb: () => m.client,
+}));
+vi.mock('@/lib/audit/log-system', () => ({
+  logAuditSystem: async (wpis: (typeof m.dziennik)[number]) => void m.dziennik.push(wpis),
+}));
+vi.mock('@/lib/feature-flags/global-flags', () => ({
+  getGlobalFlag: async () => m.kill,
+  getGlobalFlagForExecution: async () => m.kill,
+}));
+
+import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import {
+  czyPytanieDoKlienta,
+  NIE_WIEM,
+  RODZAJE_PYTAN_DO_KLIENTA,
+  zapytajKlienta,
+  type KosztPytania,
+  type Pytanie,
+} from '@/lib/flo/functions/pytanie-klienta';
+import { listOpen, toProposalView } from '@/lib/flo/proposals';
+import type { FloApproveInput } from '@/types/flo';
+
+import { createFakeDb } from './flo-fake-db';
+
+const TENANT = 'ten-1';
+const NOW = new Date('2026-11-20T10:00:00.000Z');
+const PRZELEW: Pytanie = {
+  rodzaj: 'payment.unknown', operacjaId: 'op-1', kwotaGr: 230_000, waluta: 'PLN', odbiorca: 'Jan Testowy', data: '2026-10-31',
+};
+const AUTO: Pytanie = { rodzaj: 'expense.vehicle', expenseId: 'exp-1', pojazdy: ['Skoda WA 12345', 'Bus WB 54321'] };
+
+let db: ReturnType<typeof createFakeDb>;
+const karty = () => db.tables.flo_proposals;
+const odpowiedz = (karta: { id: string; approvalVersion?: string }, input?: FloApproveInput) =>
+  approveFloProposal({ tenantId: TENANT, userId: 'user-1', role: 'owner' }, karta.id, karta.approvalVersion!, input);
+
+async function zadaj(pytanie: Pytanie) {
+  expect(await zapytajKlienta(TENANT, [pytanie])).toEqual([{ status: 'created', id: expect.any(String) }]);
+  const otwarte = await listOpen(TENANT);
+  expect(otwarte).toHaveLength(1);
+  return otwarte[0]!;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  m.kill = false;
+  m.dziennik = [];
+  db = createFakeDb({
+    flo_kind_flags: ['payment.unknown', 'expense.vehicle'].map((kind) => ({ tenant_id: TENANT, kind, enabled: true, reason: 'test' })),
+    expenses: [
+      {
+        id: 'exp-1', tenant_id: TENANT, source: 'manual', ksef_invoice_id: null, seller_name: 'Stacja Testowa', gross_amount: 284.6,
+        issue_date: '2026-11-12', kpir_column: 'col_13', is_reviewed: false, is_deductible: true, ocr_extracted_data: null,
+      },
+      { id: 'exp-obcy', tenant_id: 'ten-2', seller_name: 'Obca Stacja', gross_amount: 10, issue_date: '2026-11-12' },
+    ],
+  });
+  m.client = db.client;
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('pytanie od utworzenia do odpowiedzi', () => {
+  it.each([
+    ['payment.unknown', PRZELEW, 'prywatne', 'Prywatne', 'inne'],
+    ['expense.vehicle', AUTO, 'pojazd_2', 'Bus WB 54321', 'pojazd_1'],
+    ['payment.unknown', PRZELEW, NIE_WIEM.id, NIE_WIEM.label, 'inne'],
+  ] as const)('%s: utworzenie, lista, odpowiedź „%s”, zamknięcie; druga odpowiedź odrzucona', async (kind, pytanie, id, label, inna) => {
+    const karta = await zadaj(pytanie);
+    expect(karta.kind).toBe(kind);
+    const kosztyPrzed = structuredClone(db.tables.expenses);
+
+    expect(await odpowiedz(karta, { value: id })).toEqual({ ok: true });
+    expect(karty()[0]).toMatchObject({ status: 'done', approved_by: 'user-1' });
+    expect(await listOpen(TENANT)).toEqual([]);
+    expect(m.dziennik).toHaveLength(1);
+    expect(m.dziennik[0]).toMatchObject({
+      action: 'flo.proposal.executed',
+      metadata: { odpowiedz: id, odpowiedzEtykieta: label, kind },
+    });
+    // Odpowiedź jest tylko informacją: ani kosztu, ani reguły.
+    expect(db.tables.expenses).toEqual(kosztyPrzed);
+    expect(db.tables.categorization_rules).toEqual([]);
+
+    const zgody = structuredClone(db.tables.flo_approvals);
+    // Po tym czasie zużycia poznaje się zgodę, która naprawdę zamknęła pytanie (Z-034).
+    expect(zgody).toMatchObject([{ consumed_at: karty()[0]!.executed_at, snapshot: { input: { value: id } } }]);
+    for (const value of [inna, id]) {
+      expect(await odpowiedz(karta, { value })).toMatchObject({ ok: false, reason: 'blocked' });
+    }
+    expect(db.tables.flo_approvals).toEqual(zgody);
+    expect(m.dziennik).toHaveLength(1);
+  });
+
+  it('dwie różne odpowiedzi naraz: przyjęta najwyżej jedna i tylko ona mówi „ok”', async () => {
+    const karta = await zadaj(PRZELEW);
+    const wyniki = await Promise.all(['prywatne', 'inne'].map((value) => odpowiedz(karta, { value })));
+    const wykonane = m.dziennik.filter((w) => w.action === 'flo.proposal.executed');
+    expect(wyniki.filter((w) => w.ok)).toHaveLength(wykonane.length);
+    expect(wykonane.length).toBeLessThanOrEqual(1);
+    if (wykonane.length === 0) expect(karty()[0]!.status).toBe('open');
+  });
+
+  it('odpowiedź, która minęła bramkę przed końcem pierwszej, nie dostaje „ok”', async () => {
+    const karta = await zadaj(PRZELEW);
+    // Druga odpowiedź odczytała kartę jako otwartą, a pierwsza skończyła, zanim druga dostała zgodę.
+    const zdrowa = db.client;
+    let podstawione = false;
+    m.client = {
+      ...(zdrowa as object),
+      from: (tabela: string) => {
+        const prawdziwa = zdrowa.from(tabela as 'flo_approvals');
+        if (tabela !== 'flo_approvals' || podstawione) return prawdziwa;
+        podstawione = true;
+        return {
+          ...(prawdziwa as object),
+          update: (...args: unknown[]) => {
+            Object.assign(karty()[0]!, { status: 'done', executed_at: '2026-11-20T09:59:59.000Z' });
+            return (prawdziwa as unknown as { update: (...a: unknown[]) => unknown }).update(...args);
+          },
+        };
+      },
+    };
+    expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(m.dziennik).toEqual([]);
+  });
+
+  it.each([
+    ['spoza listy', { value: 'pojazd_1' }],
+    ['etykieta zamiast id', { value: 'Prywatne' }],
+    ['pusta', { value: '' }],
+    ['bez wartości', {}],
+    ['bez danych', undefined],
+  ])('odpowiedź %s: odrzucona, karta zostaje otwarta i nic się nie zapisuje', async (_opis, input) => {
+    const karta = await zadaj(PRZELEW);
+    const przed = structuredClone(db.tables);
+    expect(await odpowiedz(karta, input)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(db.tables).toEqual(przed);
+    expect(m.dziennik).toEqual([]);
+    expect(karty()[0]!.status).toBe('open');
+  });
+
+  it('opisanie kosztu nie zabiera pytania o auto, a zmiana kwoty i usunięcie kosztu tak', async () => {
+    const karta = await zadaj(AUTO);
+    const koszt = db.tables.expenses[0]!;
+    Object.assign(koszt, { is_reviewed: true, kpir_column: 'col_10', is_deductible: false });
+    expect(await odpowiedz(karta, { value: 'pojazd_1' })).toEqual({ ok: true });
+
+    Object.assign(karty()[0]!, { status: 'open' });
+    koszt.gross_amount = 300;
+    expect(await odpowiedz(karta, { value: 'pojazd_1' })).toEqual({
+      ok: false, reason: 'stale', message: 'Kwota tego kosztu zmieniła się, więc pytanie jest nieaktualne.',
+    });
+    Object.assign(karty()[0]!, { status: 'open' });
+    db.tables.expenses.splice(0, 1);
+    expect(await odpowiedz(karta, { value: 'pojazd_1' })).toEqual({
+      ok: false, reason: 'stale', message: 'Tego kosztu już nie ma, więc odpowiedź nie jest potrzebna.',
+    });
+  });
+});
+
+describe('zapytajKlienta', () => {
+  it('ta sama operacja dwa razy zostawia jedną kartę z miesiącem operacji', async () => {
+    const [pierwszy] = await zapytajKlienta(TENANT, [PRZELEW]);
+    const drugi = await zapytajKlienta(TENANT, [PRZELEW, PRZELEW]);
+    expect(drugi).toEqual([{ status: 'updated', id: karty()[0]!.id }, { status: 'updated', id: karty()[0]!.id }]);
+    expect(pierwszy).toMatchObject({ status: 'created' });
+    expect(karty()).toHaveLength(1);
+    // Miesiąc operacji (październik), nie miesiąc pytania (listopad).
+    expect(karty()[0]).toMatchObject({ topic_key: 'payment.unknown:op-1', payload: { operacjaId: 'op-1', month: '2026-10' } });
+  });
+
+  it('ten sam koszt dwa razy zostawia jedną kartę, inny temat dostaje własną', async () => {
+    await zapytajKlienta(TENANT, [AUTO, AUTO, PRZELEW]);
+    expect(karty().map((k) => k.topic_key)).toEqual(['expense.vehicle:exp-1', 'payment.unknown:op-1']);
+    expect(karty()[0]!.payload).toMatchObject({ expenseId: 'exp-1' });
+  });
+
+  it('pytanie z odpowiedzią nie wraca przy następnym wywołaniu', async () => {
+    const karta = await zadaj(PRZELEW);
+    await odpowiedz(karta, { value: 'inne' });
+    expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'answered', id: karta.id }]);
+    expect(karty()).toHaveLength(1);
+  });
+
+  it('koszt, którego nie ma, i koszt innej firmy: bez karty', async () => {
+    const wynik = await zapytajKlienta(TENANT, ['brak', 'exp-obcy'].map((expenseId) => ({ ...AUTO, expenseId }) as Pytanie));
+    expect(wynik).toEqual([{ status: 'no_expense' }, { status: 'no_expense' }]);
+    expect(karty()).toEqual([]);
+  });
+
+  it.each<[string, Partial<Record<string, unknown>>, Pytanie]>([
+    ['kwota zero', { kwotaGr: 0 }, PRZELEW],
+    ['kwota z ułamkiem grosza', { kwotaGr: 10.5 }, PRZELEW],
+    ['nieznana waluta', { waluta: 'euro' }, PRZELEW],
+    ['data spoza kalendarza', { data: '2026-02-30' }, PRZELEW],
+    ['data nie w RRRR-MM-DD', { data: '31.10.2026' }, PRZELEW],
+    ['pusta operacja', { operacjaId: ' ' }, PRZELEW],
+    ['bez pojazdów', { pojazdy: [] }, AUTO],
+    ['sześć pojazdów', { pojazdy: ['a', 'b', 'c', 'd', 'e', 'f'] }, AUTO],
+    ['pusta nazwa pojazdu', { pojazdy: ['Skoda', ' '] }, AUTO],
+    ['dwa razy ten sam pojazd', { pojazdy: ['Skoda', 'Skoda '] }, AUTO],
+  ])('%s: błąd, zanim powstanie którakolwiek karta', async (_opis, zmiana, wzor) => {
+    await expect(zapytajKlienta(TENANT, [PRZELEW, { ...wzor, ...zmiana } as Pytanie])).rejects.toThrow();
+    expect(karty()).toEqual([]);
+  });
+
+  it('wyłączony rodzaj i brak wpisu firmy: karta nie powstaje', async () => {
+    db.tables.flo_kind_flags.splice(0, 1);
+    db.tables.flo_kind_flags[0]!.enabled = false;
+    expect(await zapytajKlienta(TENANT, [PRZELEW, AUTO])).toEqual([{ status: 'disabled' }, { status: 'disabled' }]);
+    expect(karty()).toEqual([]);
+  });
+});
+
+describe('widok karty', () => {
+  it('payment.unknown: kwota, odbiorca, data i odpowiedzi', async () => {
+    const karta = await zadaj(PRZELEW);
+    expect(karta.title).toBe('Przelew 2 300,00 zł. Co to było?');
+    expect(karta.body).toBe('Odbiorca: Jan Testowy. Data przelewu: 31.10.2026.');
+    expect(karta.odpowiedzi).toEqual([
+      { id: 'podwykonawca', label: 'Podwykonawca, mam rachunek' },
+      { id: 'prywatne', label: 'Prywatne' },
+      { id: 'inne', label: 'Inne' },
+      { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' },
+    ]);
+  });
+
+  it('expense.vehicle: kwota, sprzedawca, data i auta', async () => {
+    const karta = await zadaj(AUTO);
+    expect(karta.title).toBe('Stacja Testowa, 284,60 zł. Do którego auta?');
+    expect(karta.body).toBe('Data zakupu: 12.11.2026.');
+    expect(karta.odpowiedzi).toEqual([
+      { id: 'pojazd_1', label: 'Skoda WA 12345' },
+      { id: 'pojazd_2', label: 'Bus WB 54321' },
+      { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' },
+    ]);
+  });
+
+  it('przelew bez nazwy odbiorcy i w obcej walucie', async () => {
+    const karta = await zadaj({ ...PRZELEW, odbiorca: ' ', waluta: 'EUR' } as Pytanie);
+    expect(karta.title).toBe('Przelew 2 300,00 EUR. Co to było?');
+    expect(karta.body).toBe('Odbiorca: bez nazwy na wyciągu. Data przelewu: 31.10.2026.');
+  });
+
+  it('koszt w walucie bez kursu nie udaje złotych', async () => {
+    db.tables.expenses[0]!.ocr_extracted_data = { currency: 'EUR' };
+    expect((await zadaj(AUTO)).title).toBe('Stacja Testowa, 284,60 EUR. Do którego auta?');
+  });
+
+  const wiersz = (kind: string, payload: Record<string, unknown>) =>
+    ({
+      id: 'k', tenant_id: TENANT, kind, topic_key: `${kind}:1`, status: 'open', title: 'T', body: 'B', payload, evidence: [],
+      fingerprint: 'f', priority: 50, expires_at: '2026-12-01T00:00:00Z', created_at: '2026-11-01T00:00:00Z',
+    }) as never;
+
+  it('pozostałe rodzaje nie mają pola odpowiedzi', () => {
+    const odpowiedzi = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
+    for (const kind of ['expense.review', 'expense.rule', 'expense.missing', 'payment.confirm']) {
+      expect(toProposalView(wiersz(kind, { odpowiedzi })), kind).not.toHaveProperty('odpowiedzi');
+    }
+  });
+
+  it.each([
+    ['jedna', [{ id: 'a', label: 'A' }]],
+    ['siedem', Array.from({ length: 7 }, (_, i) => ({ id: `${i}`, label: `${i}` }))],
+    ['powtórzone id', [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }]],
+    ['bez etykiety', [{ id: 'a', label: 'A' }, { id: 'b' }]],
+    ['nie lista', 'a,b'],
+  ])('uszkodzona lista odpowiedzi (%s) to brak odpowiedzi', (_opis, odpowiedzi) => {
+    expect(toProposalView(wiersz('payment.unknown', { odpowiedzi }))).not.toHaveProperty('odpowiedzi');
+  });
+});
+
+describe('czyPytanieDoKlienta', () => {
+  const karta = (kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) =>
+    ({ kind, payload, status: 'open', expires_at: '2026-12-01T00:00:00.000Z', ...pola }) as Parameters<typeof czyPytanieDoKlienta>[0];
+  const koszt = (pola: Partial<KosztPytania> = {}): KosztPytania => ({
+    id: 'exp-1', source: 'manual', ksef_invoice_id: null, polaczonaKopia: false, ...pola,
+  });
+  const przeglad = karta('expense.review', { expenseId: 'exp-1' });
+
+  it.each<[string, Parameters<typeof czyPytanieDoKlienta>[0], KosztPytania | null, boolean]>([
+    ['karta nieudanego zdjęcia', karta('expense.review', { failed: 1, ocrJobId: 'ocr-1' }), null, false],
+    ['zbiorcza karta skrzynki KSeF', karta('expense.review', { count: 3 }), null, false],
+    ['karta bez expenseId, choć wołający podał koszt', karta('expense.review'), koszt(), false],
+    ['koszt ze skrzynki KSeF', przeglad, koszt({ source: 'ksef_inbox' }), false],
+    ['koszt z numerem faktury KSeF', przeglad, koszt({ ksef_invoice_id: 'inv-1' }), false],
+    ['koszt usunięty', przeglad, null, false],
+    ['inny koszt niż na karcie', przeglad, koszt({ id: 'exp-2' }), false],
+    ['połączona kopia', przeglad, koszt({ polaczonaKopia: true }), false],
+    ['koszt ręczny', przeglad, koszt(), true],
+    ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
+    ['kopia niepołączona albo rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
+    ['expense.rule', karta('expense.rule'), null, true],
+    ['expense.missing', karta('expense.missing'), null, true],
+    ['payment.unknown', karta('payment.unknown'), null, true],
+    ['expense.vehicle', karta('expense.vehicle', { expenseId: 'exp-1' }), koszt({ source: 'ksef_inbox' }), true],
+    ['rodzaj, który nie jest pytaniem', karta('payment.confirm'), null, false],
+    ['rodzaj nieznany', karta('cos.innego'), null, false],
+  ])('%s', (_opis, k, e, wynik) => {
+    expect(czyPytanieDoKlienta(k, e, NOW)).toBe(wynik);
+  });
+
+  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zatwierdzona, zamknięta i otwarta po terminie to nie pytanie', (kind) => {
+    const pytanie = (pola: Record<string, unknown>) =>
+      czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, pola), koszt(), NOW);
+    expect(pytanie({})).toBe(true);
+    for (const status of ['approved', 'executing', 'done', 'dismissed', 'expired', 'blocked']) {
+      expect(pytanie({ status }), status).toBe(false);
+    }
+    expect(pytanie({ expires_at: '2026-11-20T09:59:59.999Z' })).toBe(false);
+    // Jak `expires_at > now()` w bazie: równa chwila to już po terminie.
+    expect(pytanie({ expires_at: NOW.toISOString() })).toBe(false);
+    expect(pytanie({ expires_at: 'nie data' })).toBe(false);
+  });
+
+  it('pięć rodzajów z 00244', () => {
+    expect([...RODZAJE_PYTAN_DO_KLIENTA]).toEqual([
+      'expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle',
+    ]);
+  });
+});

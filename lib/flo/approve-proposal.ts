@@ -8,7 +8,8 @@ import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { executeProposal } from '@/lib/flo/execute';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ (opis w `app/actions/flo.ts`).
 import '@/lib/flo/functions';
-import { toProposalView } from '@/lib/flo/proposals';
+import { wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
+import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { approvedReminderDelivery } from '@/lib/reminders/delivery-consent';
 import type { UserRole } from '@/lib/supabase/auth-context';
 import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } from '@/types/flo';
@@ -30,6 +31,8 @@ import type { FloAction, FloApproveInput, FloApproveResult, FloProposalKind } fr
  * bez drugiego wykonania; przypomnienie ma do tego zapis zlecenia etapu
  * (`hasReminderDispatch`).
  */
+
+const ANSWERED_REFUSAL = 'Na to pytanie jest już odpowiedź.';
 
 export interface ApprovalActor {
   tenantId: string;
@@ -135,6 +138,18 @@ export async function approveFloProposal(
     }
   }
 
+  // Pytanie z wyborem (Z-020): zły wybór i druga odpowiedź odpadają przed żetonem.
+  // Odmowa dopiero u wykonawcy zużyłaby zgodę i zabrała pytanie z listy klienta.
+  const pytanie = maWyborOdpowiedzi(proposal.kind);
+  if (pytanie) {
+    if (proposal.status === 'done' || proposal.status === 'executing') {
+      return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+    }
+    if (!wybranaOdpowiedz(proposal.payload, input)) {
+      return { ok: false, reason: 'blocked', message: 'Wybierz jedną z odpowiedzi.' };
+    }
+  }
+
   let approvalId: string;
   try {
     approvalId = await createApproval({
@@ -174,5 +189,26 @@ export async function approveFloProposal(
 
   revalidatePath('/flo');
   revalidatePath('/dashboard');
+  if (pytanie && result.ok && !(await zamknelaPytanie(approvalId, id, tenantId))) {
+    return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
+  }
   return result;
+}
+
+/**
+ * Czy to ta zgoda zamknęła pytanie. Wykonawca mówi „ok” także wtedy, gdy kartę
+ * zamknęła przed chwilą inna odpowiedź, a klient nie może usłyszeć, że przyjęto
+ * jego wybór, gdy zapisany jest inny. Wykonanie wpisuje zużycie zgody i
+ * zamknięcie karty z jednej chwili, więc po niej poznaje się przyjętą zgodę.
+ */
+async function zamknelaPytanie(approvalId: string, proposalId: string, tenantId: string): Promise<boolean> {
+  const db = floDb();
+  const [zgoda, karta] = await Promise.all([
+    db.from('flo_approvals').select('consumed_at').eq('id', approvalId).eq('tenant_id', tenantId).maybeSingle(),
+    db.from('flo_proposals').select('executed_at').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle(),
+  ]);
+  if (zgoda.error || karta.error) throw new Error((zgoda.error ?? karta.error)!.message);
+  const zuzyta = zgoda.data?.consumed_at;
+  const zamknieta = karta.data?.executed_at;
+  return Boolean(zuzyta && zamknieta && Date.parse(zuzyta) === Date.parse(zamknieta));
 }

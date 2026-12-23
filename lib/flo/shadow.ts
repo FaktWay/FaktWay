@@ -62,9 +62,12 @@ export const KIND_RADIUS: Record<FloProposalKind, Radius> = {
   'payment.chase': 4,
   'payment.score': 1,
   'payment.interest': 3,
+  // Odpowiedź klienta jest tylko informacją dla biura, niczego nie księguje (Z-020).
+  'payment.unknown': 1,
   'expense.review': 2,
   'expense.rule': 2,
   'expense.missing': 2,
+  'expense.vehicle': 1,
   'ksef.status': 4,
   'ksef.fix': 4,
   'ksef.cert': 1,

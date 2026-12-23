@@ -78,6 +78,9 @@ export const FLO_PROPOSAL_KINDS = [
    * klient musi wiedzieć, czy poszło, czy odbiło się od serwera księgowej.
    */
   'accountant.delivery',
+  // Pytania biura do klienta z listą odpowiedzi (Z-020); rysuje je tylko aplikacja na telefon.
+  'payment.unknown', // K-06 przelew bez dokumentu
+  'expense.vehicle', // W-05 do którego auta jest koszt
 ] as const;
 
 export type FloProposalKind = (typeof FLO_PROPOSAL_KINDS)[number];
@@ -219,6 +222,12 @@ export interface FloListItem {
   needsPreview: boolean;
 }
 
+/** Odpowiedź do wyboru przy pytaniu (Z-020). Wybór wraca jako `FloApproveInput.value` z tym `id`. */
+export interface FloAnswer {
+  id: string;
+  label: string;
+}
+
 /**
  * JEDYNY typ, który zna interfejs. Silnik gwarantuje, że to zawsze wystarczy
  * do wyrenderowania karty — niezależnie od tego, która z 33 funkcji ją
@@ -261,6 +270,8 @@ export interface FloProposalView {
    * zdjęcia NIE może po niej uznać, że paragon odczytano.
    */
   ocrCard?: { failed: boolean; ocrJobId?: string };
+  /** Odpowiedzi do wyboru (2-6), tylko dla `payment.unknown` i `expense.vehicle`. */
+  odpowiedzi?: FloAnswer[];
 }
 
 // ═══════════════════════════════════════════════════════════════
