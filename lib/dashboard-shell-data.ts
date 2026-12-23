@@ -137,8 +137,7 @@ export async function adresBezFirmy(
  * w tym samym requeście dla nagłówka / banera / `listMyOrganizations`.
  *
  * `maFirme: false` dostaje tylko pracownik biura bez żadnej firmy, na `/biuro`.
- * Poza panelem jest tam odsyłany. Gdy ramka nie zna adresu, odsyła go strona
- * (`getPageContext`), bo przekierowanie z `/biuro` na `/biuro` byłoby pętlą.
+ * Spoza panelu, także bez adresu od proxy, jest tam odsyłany.
  */
 export async function assertDashboardShellAccess(): Promise<{ maFirme: boolean }> {
   const [user, cookieStore] = await Promise.all([
@@ -157,8 +156,8 @@ export async function assertDashboardShellAccess(): Promise<{ maFirme: boolean }
   if (tenantFromActiveRow(rows.find((r) => r.organization_id === activeOrg))) return { maFirme: true };
 
   const adres = await adresBezFirmy(rows);
-  const sciezka = (await headers()).get(NAGLOWEK_SCIEZKI);
-  if (adres !== PANEL_BIURA || (sciezka !== null && !czyWPaneluBiura(sciezka))) redirect(adres);
+  const sciezka = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '';
+  if (adres !== PANEL_BIURA || !czyWPaneluBiura(sciezka)) redirect(adres);
   return { maFirme: false };
 }
 

@@ -113,6 +113,15 @@ describe('menu po lewej w firmie klienta', () => {
     expect(panel.compareDocumentPosition(faktura) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('bez żadnej firmy: link do panelu bez pustego nagłówka „Firma”', async () => {
+    const naglowek = (host: HTMLElement) => [...host.querySelectorAll('p')].some((p) => p.textContent === 'Firma');
+    expect(naglowek(await pokaz(<AppSidebar biuro={BIURO} />, '/invoices'))).toBe(true);
+    act(() => root!.unmount());
+    const host = await pokaz(<AppSidebar biuro={{ nazwa: 'Biuro Testowe', firma: null }} />, '/invoices');
+    expect(naglowek(host)).toBe(false);
+    expect(linki(host)).toContainEqual(['Panel biura', '/biuro']);
+  });
+
   it('adres podobny do /biuro to nie panel', async () => {
     const host = await pokaz(<AppSidebar biuro={BIURO} />, '/biurowiec');
     expect(host.querySelector('[data-testid="nowa-faktura"]')).not.toBeNull();

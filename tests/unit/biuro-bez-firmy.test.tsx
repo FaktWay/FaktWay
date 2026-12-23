@@ -8,8 +8,9 @@ import { NextRequest } from 'next/server';
  *
  * `wejdz` idzie jak przeglądarka: proxy, potem ramka panelu i strona, z tym, co
  * proxy podało dalej (ciasteczka i nagłówki żądania), aż do strony albo błędu.
- * Prawdziwe są `updateSession`, ramka, menu konta, strony i sprawdzenie biura.
- * Atrapą jest klient Supabase, flaga i komponenty bez związku z firmą.
+ * Prawdziwe są `updateSession`, ramka ze wszystkimi składnikami, strony
+ * i sprawdzenie biura. Atrapą jest klient Supabase, flaga, stan KSeF z Redisa
+ * i pomiary (sprawdzamy, co dostają).
  */
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -105,7 +106,7 @@ vi.mock('next/headers', () => ({
   headers: async () => h.naglowki,
 }));
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/biuro',
+  usePathname: () => h.naglowki.get('x-faktway-sciezka') ?? '/',
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
   useSearchParams: () => new URLSearchParams(),
   redirect: (to: string) => { throw new Error(`redirect:${to}`); },
@@ -113,38 +114,23 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('next/server', async (original) => ({ ...(await original<typeof import('next/server')>()), after: h.after }));
 
-vi.mock('@/components/dashboard/app-header', () => ({ AppHeader: ({ profile }: { profile: ReactNode }) => <header>{profile}</header> }));
-vi.mock('@/components/dashboard/profile-menu', () => ({
-  ProfileMenu: ({ company, memberships }: { company: string | null; memberships: unknown[] }) => (
-    <span data-menu={`${company ?? 'bez firmy'}/${memberships.length}`} />
-  ),
-}));
+// Ramka i jej składniki są prawdziwe; menu konta dostaje obok znacznik z danymi, bo zamknięte nic nie pokazuje.
+vi.mock('@/components/dashboard/profile-menu', async (original) => {
+  const { ProfileMenu } = await original<typeof import('@/components/dashboard/profile-menu')>();
+  return {
+    ProfileMenu: (props: Parameters<typeof ProfileMenu>[0]) => (
+      <><span data-menu={`${props.company ?? 'bez firmy'}/${props.memberships.length}`} /><ProfileMenu {...props} /></>
+    ),
+  };
+});
 vi.mock('@/components/analytics/analytics-identify', () => ({
   AnalyticsIdentify: (props: object) => { h.tozsamosc(props); return null; },
 }));
-vi.mock('@/components/support/support-widget', () => ({ SupportWidget: () => null }));
-vi.mock('@/components/dashboard/dashboard-route-flags', () => ({ DashboardRouteFlags: () => null }));
-vi.mock('@/components/dashboard/app-sidebar', () => ({ AppSidebar: () => null }));
-vi.mock('@/components/dashboard/bottom-nav', () => ({ BottomNav: () => null }));
-vi.mock('@/components/dashboard/footer', () => ({ Footer: () => null }));
-vi.mock('@/components/dashboard/prefetch-dashboard-routes', () => ({ PrefetchDashboardRoutes: () => null }));
-vi.mock('@/components/dashboard/shell-scroll-memory', () => ({ ShellScrollMemory: () => null }));
-vi.mock('@/components/dashboard/welcome-modal', () => ({ WelcomeModal: () => null }));
-vi.mock('@/components/dashboard/odczyt-zdjecia-baner', () => ({ OdczytZdjeciaBaner: () => null }));
-vi.mock('@/components/auth/idle-watcher', () => ({ IdleWatcher: () => null }));
-vi.mock('@/components/auth/passkey-enroll-offer-gate', () => ({ PasskeyEnrollOfferGate: () => null }));
-vi.mock('@/components/pwa/install-prompt-lazy', () => ({ InstallPrompt: () => null }));
-vi.mock('@/app/(dashboard)/_components/ksef-health-banner', () => ({ KsefHealthBanner: () => null }));
-vi.mock('@/components/ui/portal-container', async (original) => ({
-  ...(await original<typeof import('@/components/ui/portal-container')>()),
-  PortalContainerProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
+// Stan KSeF leży w Redisie, nie w bazie.
+vi.mock('@/lib/ksef/health-status', async (original) => ({
+  ...(await original<typeof import('@/lib/ksef/health-status')>()),
+  getKsefHealthSnapshot: async () => null,
 }));
-vi.mock('@/components/ui/sidebar', async (original) => ({
-  ...(await original<typeof import('@/components/ui/sidebar')>()),
-  SidebarInset: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  SidebarProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
-}));
-vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
 
 const { updateSession } = await import('@/lib/supabase/middleware');
 const { default: DashboardLayout } = await import('@/app/(dashboard)/layout');
@@ -280,6 +266,12 @@ describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma
     expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/onboarding']);
     expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro', '/onboarding']);
   });
+});
+
+it('bez adresu od proxy ramka odsyła do /biuro, zamiast pokazać stronę bez firmy', async () => {
+  przekaz(await proxy('/invoices/new', USUNIETA));
+  h.naglowki.delete('x-faktway-sciezka');
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
 });
 
 it('adres podany przez przeglądarkę w nagłówku nie zatrzymuje nikogo poza panelem', async () => {
