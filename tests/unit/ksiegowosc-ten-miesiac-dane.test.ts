@@ -30,12 +30,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
+  // Stopa Funduszu Pracy z testu, nie z pliku parametrów (Z-023).
+  const { zeStopaFunduszuPracy } = await import('./helpers/fundusz-pracy');
   return {
     ...prawdziwe,
     brakujace: (rok: number, sekcje: readonly import('@/lib/ksiegowosc/parametry').NazwaSekcji[]) =>
       mocks.brakujace ? mocks.brakujace(rok, sekcje) : [],
     parametryRoku: (rok: number) => {
-      const p = prawdziwe.parametryRoku(rok);
+      const p = zeStopaFunduszuPracy(prawdziwe.parametryRoku(rok));
       if (!p || (!mocks.zmienOpisy && !(rok === 2027 && mocks.ogloszone2027))) return p;
       const kopia = structuredClone(p);
       if (rok === 2027 && mocks.ogloszone2027) {

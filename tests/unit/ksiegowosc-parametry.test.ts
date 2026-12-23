@@ -17,6 +17,8 @@ import {
 } from '@/lib/ksiegowosc/parametry';
 import { TERMINY } from '@/lib/ksiegowosc/parametry/terminy';
 
+import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
 /**
  * Parametry modułu księgowości (plan księgowości JDG, krok K1, D7):
  * każda liczba ma źródło i datę odczytu, brak roku i niesprawdzona sekcja
@@ -106,7 +108,10 @@ describe('fail-closed', () => {
       expect.arrayContaining(['przecietneWynagrodzenieIvKw', 'ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys']),
     );
     const zus = brakujace(2027, ['zus']).find((b) => b.powod === 'brak_liczby');
-    expect(zus?.liczby).toEqual(['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia']);
+    const nieogloszone = ['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia'];
+    // Stopa Funduszu Pracy nie ma zatwierdzonej reguły i w pliku może być pusta (Z-023).
+    const pustaStopa = PARAMETRY[2027]!.zus.liczby.stopaFunduszPracy.wartosc === null ? ['stopaFunduszPracy'] : [];
+    expect([...(zus?.liczby ?? [])].sort()).toEqual([...nieogloszone, ...pustaStopa].sort());
   });
 
   it('komunikaty dla klienta bez trybu rozkazującego i długich myślników (D8)', () => {
@@ -156,10 +161,16 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     const rentowe = skladka(podstawa, wartosc(p, 'zus', 'stopaRentowa'));
     const wypadkowa = skladka(podstawa, wartosc(p, 'zus', 'stopaWypadkowaOdKwietnia'));
     const chorobowa = skladka(podstawa, wartosc(p, 'zus', 'stopaChorobowa'));
-    const fp = skladka(podstawa, wartosc(p, 'zus', 'stopaFunduszPracy'));
+    const fp = skladka(podstawa, wartosc(zeStopaFunduszuPracy(p), 'zus', 'stopaFunduszPracy'));
     expect([emerytalna, rentowe, wypadkowa, chorobowa, fp]).toEqual([110_327, 45_216, 9_439, 13_847, 13_847]);
     expect(emerytalna + rentowe + wypadkowa + chorobowa + fp).toBe(192_676);
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
+  });
+
+  it('stopa Funduszu Pracy na 2026 r. to 2,45 % albo brak, nigdy inna liczba (Z-023)', () => {
+    // Pozostałe testy biorą stopę z `helpers/fundusz-pracy`, więc wartości z pliku pilnuje tylko ten.
+    expect([STOPA_FUNDUSZU_PRACY_PB, null]).toContain(p.zus.liczby.stopaFunduszPracy.wartosc);
+    expect(STOPA_FUNDUSZU_PRACY_PB).toBe(245);
   });
 
   it('preferencyjny ZUS: 456,18 zł, bez chorobowego 420,86 zł (bez Funduszu Pracy)', () => {
