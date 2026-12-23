@@ -39,8 +39,9 @@ function magazynSkonfigurowany(): boolean {
  * i przerwa techniczna), bo 2 MB mieści się w jego buforze.
  *
  * Najpierw plik pod nowym kluczem, potem wskaźnik w bazie. Każde ponowienie ma
- * swój plik, a odmowa z winy serwera oddaje próbę z limitu wgrań. Poprzednich plików nie usuwa: to tylko dane demo poza produkcją,
- * a zapis nazwy w drugiej karcie mógłby jeszcze wskazać poprzedni klucz.
+ * swój plik, a odmowa z winy serwera oddaje próbę z limitu wgrań. Poprzednich
+ * plików nie usuwa: to tylko dane demo poza produkcją, a zapis nazwy w drugiej
+ * karcie mógłby jeszcze wskazać poprzedni klucz.
  */
 export async function POST(req: Request): Promise<Response> {
   const naglowki = checkUploadHeaders(req, { checkOrigin: true });

@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 
-import { biuroDemo, wymagajDostepuDoBiura, type BiuroDemo } from '@/lib/biuro/dostep';
+import { biuroDemo, type BiuroDemo } from '@/lib/biuro/dostep';
 import { czytajLogoBiura } from '@/lib/storage/logo-biura';
 import { LOGO_CONTENT_TYPE, logoFormatOfKey } from '@/lib/storage/logo';
 
@@ -21,9 +21,8 @@ async function podgladLogo({ id, logo_storage_key: klucz }: BiuroDemo): Promise<
   }
 }
 
-/** Nazwa i logo biura demo (Z-040). Poza biurem demo, bez roli właściciela i na produkcji: notFound. */
+/** Nazwa i logo biura demo (Z-040). `biuroDemo` sprawdza też dostęp do panelu; każda odmowa i błąd to notFound. */
 export default async function DaneDemoPage() {
-  await wymagajDostepuDoBiura();
   const biuro = await biuroDemo();
   if (!biuro) notFound();
 

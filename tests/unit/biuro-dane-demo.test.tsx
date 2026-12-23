@@ -32,6 +32,7 @@ const m = vi.hoisted(() => ({
   flaga: true,
   osoba: 'u-0' as string | null,
   bladZapisu: null as { message: string } | null,
+  bladBiur: null as { message: string } | null,
   refresh: vi.fn(),
 }));
 
@@ -39,7 +40,7 @@ const m = vi.hoisted(() => ({
 async function rpc(nazwa: string, p: Record<string, unknown>) {
   const biura = m.db.tables.biura!;
   const praca = m.db.tables.biuro_pracownicy!.filter((w) => w.user_id === m.osoba);
-  if (nazwa === 'moje_biura') return { data: praca.map((w) => w.biuro_id), error: null };
+  if (nazwa === 'moje_biura') return m.bladBiur ? { data: null, error: m.bladBiur } : { data: praca.map((w) => w.biuro_id), error: null };
   if (nazwa === 'biuro_klienta') {
     const k = m.db.tables.biuro_klienci!.find((w) => w.tenant_id === p.p_tenant);
     const b = biura.find((w) => w.id === k?.biuro_id);
@@ -151,6 +152,7 @@ beforeEach(() => {
   m.maMagazyn = true;
   m.flaga = true;
   m.bladZapisu = null;
+  m.bladBiur = null;
   m.refresh.mockReset();
   vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'development');
   vi.stubGlobal('File', PlikNode);
@@ -219,6 +221,13 @@ describe('dostęp: jeden warunek dla menu, strony i zapisu', () => {
     expect(m.magazyn.wywolania).toEqual([]);
   });
 
+  it('błąd sprawdzenia biur: notFound i odmowa, a nie strona błędu', async () => {
+    m.bladBiur = { message: 'baza' };
+    await expect(DaneDemoPage()).rejects.toThrow('NOT_FOUND');
+    expect(await zapiszNazweDemoAction({ nazwa: 'Nowa nazwa' })).toMatchObject({ success: false });
+    expect((await wyslij(LOGO_PNG)).status).toBe(403);
+  });
+
   it('wyłączona flaga i brak sesji: odmowa', async () => {
     m.flaga = false;
     await expect(DaneDemoPage()).rejects.toThrow('NOT_FOUND');
@@ -274,6 +283,19 @@ describe('zapis logo', () => {
     expect(m.magazyn.obiekty.get(odczyt.logoKlucz!)).toMatchObject({ contentType: 'image/png', metadata: { 'biuro-id': BIURO } });
     const host = await pokaz((await DaneDemoPage()) as ReactElement);
     expect(host.querySelector('img')!.src).toMatch(/^data:image\/png;base64,.{100}/);
+  });
+
+  it('JPG zapisuje się z rozszerzeniem i typem JPEG', async () => {
+    expect((await wyslij(readFileSync('public/marketing/hero.jpg'))).status).toBe(200);
+    const klucz = biuro().logo_storage_key as string;
+    expect(klucz).toMatch(/\.jpg$/);
+    expect(m.magazyn.obiekty.get(klucz)).toMatchObject({ contentType: 'image/jpeg' });
+  });
+
+  it('utrata dostępu w trakcie wysyłania pliku: odmowa, logo bez zmian', async () => {
+    m.magazyn.przed = () => { biuro().demo = false; };
+    expect((await wyslij(LOGO_PNG)).status).toBe(403);
+    expect(biuro().logo_storage_key).toBeNull();
   });
 
   it('awarie serwera nie zużywają limitu wgrań', async () => {

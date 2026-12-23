@@ -9,7 +9,7 @@ const MAX = 60;
 const STERUJACE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 export const daneDemoSchema = z.object({
-  nazwa: z.string().superRefine((wpisana, ctx) => {
+  nazwa: z.string('Wpisz nazwę biura.').superRefine((wpisana, ctx) => {
     const blad = (message: string) => ctx.addIssue({ code: 'custom', message });
     const nazwa = wpisana.trim();
     const dlugosc = [...nazwa].length;
