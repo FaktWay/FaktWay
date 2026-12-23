@@ -19,6 +19,8 @@ vi.mock('@/lib/ksiegowosc/wylacznik', () => ({
     return { wlaczony: mocks.pilotaz };
   },
 }));
+// Firma bez biura; firma z biurem ma testy w `biuro-widok-kwot.test.tsx` (Z-018).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), firmaMaBiuro: async () => false }));
 vi.mock('@/lib/ksiegowosc/odlozyc', () => ({
   czytajOdlozyc: async () => {
     mocks.odczytyModulu++;

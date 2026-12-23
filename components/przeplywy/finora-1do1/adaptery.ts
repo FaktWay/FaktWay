@@ -238,6 +238,18 @@ export function podatekProps(estimate: TaxEstimate, tryb: TrybDanych): Pierscien
   };
 }
 
+/**
+ * Firma z biurem (Z-018): podatki liczy biuro w swoim programie, więc karta
+ * nie pokazuje ani kwot modułu, ani szacunku liniowego.
+ */
+export const PODATKI_POLICZY_BIURO: PierscienDane = {
+  title: 'Odłóż na podatek',
+  subtitle: 'Firma ma biuro rachunkowe',
+  pct: 0,
+  lines: ['', 'Liczy biuro', 'bez szacunku'],
+  caption: 'Podatki policzy biuro',
+};
+
 /** Brak profilu w pierwszym powodzie z „Ten miesiąc” (`tenMiesiac`, K4). */
 const BEZ_PROFILU = /nie ma ustawień podatkowych/;
 

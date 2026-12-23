@@ -1,5 +1,7 @@
 /**
- * Odczyt „Ten miesiąc” (plan księgowości JDG, K4): parametry sprawdzone przez
+ * Odczyt „Ten miesiąc” (plan księgowości JDG, K4). Z-018: kwoty z sekcji
+ * parametrów widzi tylko pracownik biura firmy (opcja `odbiorca`), a klient
+ * firmy z biurem nie widzi też kwoty VAT. Odczyt: parametry sprawdzone przez
  * księgową (D7), ewidencja roku (K3), zatwierdzone rozliczenia i zapłaty
  * (`tax_settlements`, 00168), potem `tenMiesiac`. Wynik po bramce D7 przechodzi
  * przez strażnika (żelazny filtr F13, `lib/bezpieczniki/ten-miesiac.ts`):
@@ -17,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzTenMiesiac } from '@/lib/bezpieczniki/ten-miesiac';
+import { brakDlaKlienta, firmaMaBiuro, VAT_POLICZY_BIURO, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
@@ -187,6 +190,8 @@ export const BLAD_ODCZYTU_ROZLICZEN = 'Nie udało się odczytać rozliczeń, wi�
 export interface OpcjeMiesiaca {
   /** P_39 wpisane przez klienta na ekranie (`?nadwyzka=`, pełne złote); bez niego null. */
   nadwyzkaVat?: number | null;
+  /** Kto zobaczy kwoty (Z-018); bez opcji klient. `biuro` podaje tylko panel biura, z id zalogowanego z sesji. */
+  odbiorca?: OdbiorcaKwot;
 }
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
@@ -212,7 +217,6 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     ),
     odczytVat,
   ]);
-  const vat = vatMiesiaca(daneVat);
   if (!odczyt.ok) {
     console.error('[ten-miesiac] rozliczenia', odczyt.e instanceof Error ? odczyt.e.message : odczyt.e);
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true, bladOdczytuRozliczen: true };
@@ -241,16 +245,25 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     ['zdrowotna', rokSkladkowy, 'zdrowotna'],
   ];
   const d7 = new Map<RodzajRozliczenia, string>();
+  const podpisane: [RodzajRozliczenia, NazwaSekcji][] = [];
   for (const [rodzaj, r, sekcja] of sekcje) {
     const brak = brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby');
     if (brak) d7.set(rodzaj, brak.komunikat);
+    else podpisane.push([rodzaj, sekcja]);
   }
+  // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
+  const odbiorca = opcje.odbiorca ?? 'klient';
+  const pytanieOVat = vatMiesiaca(daneVat);
+  const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
+  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
+  const vat = dlaBiura ? pytanieOVat : await vatKlienta(pytanieOVat, tenantId, miesiac);
   // VAT nie zależy od parametrów modułu: z kwotą albo z polem na nieznaną nadwyżkę miesiąc liczy się dalej
-  // (pozostałe pozycje z brakami D7). Sam błąd odczytu VAT niczego tu nie dodaje.
-  const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana);
+  // (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
+  // klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
+  const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === BLAD_ODCZYTU_VAT);
   if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set(d7.values())], rozliczenia: tegoMiesiaca, zaplatyReczne };
 
-  const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w);
+  const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
   if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], rozliczenia: tegoMiesiaca, zaplatyReczne, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const platnosci: Platnosc[] = odczyt.r
@@ -335,6 +348,21 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
 }
 
 /**
+ * VAT dla klienta (Z-018): w firmie z biurem zostaje pozycja z terminem, bez
+ * kwoty, bo VAT liczy biuro w swoim programie. Nieudane sprawdzenie biura to
+ * błąd odczytu VAT (zadanie w tle ponawia próbę), a nie „firma bez biura”.
+ */
+async function vatKlienta(vat: VatWejscie | null, tenantId: string, miesiac: string): Promise<VatWejscie | null> {
+  if (vat === null || (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT)) return vat;
+  try {
+    return (await firmaMaBiuro(tenantId)) ? { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false } : vat;
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, miesiac, krok: 'vat-firma-z-biurem' } });
+    return { ok: false, brak: BLAD_ODCZYTU_VAT, nadwyzkaNieznana: false };
+  }
+}
+
+/**
  * Księga miesiąca według formy: ewidencja przychodów przy ryczałcie (K3), KPiR
  * przy skali i liniowym (K7); za styczeń także KPiR roku poprzedniego, bo
  * składka zdrowotna liczy się od dochodu z grudnia. Wersje profilu są już
@@ -346,13 +374,14 @@ async function czytajKsiegi(
   miesiac: string,
   forma: WersjaProfilu['forma'],
   wersje: readonly WersjaProfilu[],
+  kwotyDlaBiura: boolean,
 ): Promise<
   | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>; bladOdczytuPoprzedniego?: true }
   | { ok: false; komunikat: string; bladOdczytu?: true }
 > {
   const rok = Number(miesiac.slice(0, 4));
   if (forma === 'ryczalt') {
-    const e = await czytajEwidencje(client, tenantId, rok, { wersje });
+    const e = await czytajEwidencje(client, tenantId, rok, { wersje, kwotyDlaBiura });
     return e.ok ? { ok: true, wejscie: { ewidencja: e.ewidencja } } : { ...e, ...(e.komunikat === KOMUNIKAT_ODCZYT ? { bladOdczytu: true as const } : {}) };
   }
   const [biezacy, poprzedni] = await Promise.all([

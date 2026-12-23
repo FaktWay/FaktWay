@@ -6,6 +6,7 @@ import { PULPIT_GENERIC_ERROR, pulpitErrorMessage } from '@/components/dashboard
 import { SectionErrorBoundary } from '@/components/dashboard/section-error-boundary';
 import { PrzeplywyCardError } from '@/components/przeplywy/przeplywy-grid';
 import { Card } from '@/components/ui/card';
+import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { getCashFlowData } from '@/lib/dashboard/cash-flow';
 import {
   buildCashFlowChart,
@@ -36,6 +37,7 @@ import {
   krzywaWplywow,
   limitProps,
   odlozycProps,
+  PODATKI_POLICZY_BIURO,
   podatekProps,
   tabelaProps,
   wplywyMiesiacaProps,
@@ -223,6 +225,8 @@ async function PierscienKarta({ supabase, tenantId, nowIso, tryb, className }: S
     ));
   }
   return zaladujKarte('Odłóż na podatek', className, async () => {
+    // Z-018: firma z biurem nie dostaje żadnej z dwóch kwot niżej; błąd odczytu biura to karta z błędem, nie szacunek.
+    if (await firmaMaBiuro(tenantId)) return <StatisticsSavingsGoalCard {...PODATKI_POLICZY_BIURO} className={className} />;
     // Pilotaż księgowości (K5, D13): szacunek z modułu zamiast 19 % liniowego.
     // Pozostałe firmy i tryb przykładowy bez zmian; błąd odczytu wyłącznika to „nie”.
     const pilotaz =

@@ -42,6 +42,12 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
     },
   };
 });
+// Z-018: kwoty widzi tylko pracownik biura; tu odczyt jest dla niego. Kto nim jest, sprawdza `biuro-widok-kwot.test.tsx`.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => false,
+}));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
   czytajEwidencje: async () => mocks.ewidencja,
@@ -77,7 +83,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   czytajWersjeProfilu: async () => (mocks.ewidencja as { wersje?: unknown[] } | null)?.wersje ?? [],
 }));
 
-const { czytajRozliczenia, czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { czytajRozliczenia, czytajTenMiesiac: czytaj } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const czytajTenMiesiac: typeof czytaj = (c, t, m, opcje) => czytaj(c, t, m, { odbiorca: { biuro: 'u1' }, ...opcje });
 const { zbudujKpir } = await import('@/lib/ksiegowosc/kpir');
 
 // Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na prognozowane przeciętne wynagrodzenie).

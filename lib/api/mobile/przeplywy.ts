@@ -2,10 +2,11 @@ import 'server-only';
 
 import type { NextResponse } from 'next/server';
 
-import { limitProps, odlozycProps, podatekProps, type PierscienDane } from '@/components/przeplywy/finora-1do1/adaptery';
+import { limitProps, odlozycProps, PODATKI_POLICZY_BIURO, podatekProps, type PierscienDane } from '@/components/przeplywy/finora-1do1/adaptery';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { CzescTelefonu, KubelekPrzeplywow, PierscienTelefonu, PrzeplywyOdpowiedz, WykresPrzeplywow } from '@/lib/api/mobile/kontrakt-wiecej';
 import { mobileJson } from '@/lib/api/mobile/responses';
+import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { getCashFlowData } from '@/lib/dashboard/cash-flow';
 import {
   buildCashFlowChart,
@@ -127,6 +128,8 @@ export async function cashFlowForMobile(caller: MobileCaller, now: Date = new Da
     czesc('pierscien', async () => {
       const zwolnienie = await readTenantVatExemption(supabase, tenantId);
       if (isSubjectiveVatExemption(zwolnienie)) return pierscien(limitProps(await getVatLimit(supabase, tenantId, now), tryb));
+      // Z-018, jak na stronie: firma z biurem bez kwot modułu i bez szacunku; błąd odczytu biura to błąd karty.
+      if (await firmaMaBiuro(tenantId)) return pierscien(PODATKI_POLICZY_BIURO);
       const pilotaz = tryb !== 'przyklad' && (await czyKsiegowoscWlaczona(supabase, tenantId, 'terminy').then((w) => w.wlaczony, () => false));
       if (pilotaz) return pierscien(odlozycProps(await czytajOdlozyc(supabase, tenantId, today)));
       return pierscien(podatekProps((await getCashFlowData(supabase, tenantId, now)).taxEstimate, tryb));

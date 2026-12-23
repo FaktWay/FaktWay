@@ -39,6 +39,7 @@ import {
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
 import { nbpRateForCost } from '@/lib/nbp/client';
@@ -56,6 +57,11 @@ export interface OpcjeOdczytu {
   kurs?: (waluta: string, dzien: string) => Promise<RateLookup>;
   /** Wersje profilu, jeśli wołający już je przeczytał (bez drugiego zapytania). */
   wersje?: readonly WersjaProfilu[];
+  /**
+   * Czy odbiorca widzi kwoty z sekcji parametrów z podpisem (Z-018). Domyślnie nie; `true` podaje tylko
+   * `czytajTenMiesiac` po sprawdzeniu pracownika biura (`lib/biuro/widok-kwot.ts`).
+   */
+  kwotyDlaBiura?: boolean;
 }
 
 export const KOMUNIKAT_SRODOWISKO =
@@ -258,11 +264,13 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
 /**
  * Próg najmu dla ewidencji (K4) z parametrów roku. D7: sekcja ryczałtu
  * niepotwierdzona przez księgową to brak przy wierszach najmu, bo podział na
- * stawki trafia do pliku JPK_EWP.
+ * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi tylko pracownik
+ * biura (`dlaBiura`), a klient dostaje brak jak przed potwierdzeniem.
  */
-export function progNajmuZParametrow(rok: number): ProgNajmu {
+export function progNajmuZParametrow(rok: number, dlaBiura = false): ProgNajmu {
   const brak = brakujace(rok, ['ryczalt']).find((b) => b.powod !== 'brak_liczby');
   if (brak) return { brak: brak.komunikat };
+  if (!dlaBiura) return { brak: brakDlaKlienta('ryczalt') };
   const l = parametryRoku(rok)?.ryczalt.liczby;
   const progGr = l?.progStawki8_5.wartosc ?? null;
   const stawkaNajmuPb = l?.stawka8_5.wartosc ?? null;
@@ -428,7 +436,7 @@ export async function czytajEwidencje(
     ]);
     return {
       ok: true,
-      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok) }),
+      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura) }),
       wpisy,
       wersje,
     };

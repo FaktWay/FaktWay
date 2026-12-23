@@ -58,6 +58,11 @@ vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
     <span data-pole-nadwyzki={p.adres} data-poprzedni={p.poprzedni} data-wartosc={String(p.wartosc)} />
   ),
 }));
+// Firma zwolniona z VAT: odczyt niżej sprawdza same braki parametrów (błąd odczytu VAT ma testy w `biuro-widok-kwot.test.tsx`).
+vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/vat-dane')>()),
+  czytajVat: async () => ({ ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT.', zwolniona: true }),
+}));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>()),
   czytajTenMiesiac: async (_c: unknown, _t: string, miesiac: string, opcje?: unknown) => {
