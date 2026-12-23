@@ -274,6 +274,9 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
 
     // Reguła w bazie, karta niezamknięta: tak wygląda proces przerwany w środku.
     await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', regula.id));
+    // Odrzucenie po zgodzie byłoby drugą decyzją przy zapisanej regule.
+    await dismissProposal(regula.id, 'never');
+    expect(await karta(regula.id)).toMatchObject({ status: 'approved', dismissed_reason: null });
     expect(await approveProposal(regula.id, regula.approvalVersion!)).toEqual({ ok: true });
     expect(await karta(regula.id)).toMatchObject({ status: 'done' });
     expect(await reguly()).toEqual(zapisane);

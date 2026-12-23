@@ -130,8 +130,9 @@ export async function approveProposal(
  * z ciszą do następnego razu byłoby ignorowaniem tego, co człowiek
  * właśnie powiedział.
  *
- * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko żywą kartę, warunkiem w samym
- * UPDATE. Bez niego drugie kliknięcie zamieniało wykonaną sprawę
+ * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko kartę otwartą, warunkiem w samym
+ * UPDATE. Zatwierdzona ma już decyzję, a przerwane wykonanie mogło zapisać skutek:
+ * wyjściem jest ponowna zgoda albo „Wstrzymaj” (`cancelScheduled`). Bez niego drugie kliknięcie zamieniało wykonaną sprawę
  * w odrzuconą, a podwójne „Nie teraz” liczyło się jako dwa odrzucenia
  * i uciszało sprawę na 90 dni.
  */
@@ -158,7 +159,7 @@ export async function dismissProposal(
     .update({ status: 'dismissed', dismissed_reason: mode })
     .eq('id', id)
     .eq('tenant_id', tenantId)
-    .in('status', ['open', 'approved'])
+    .eq('status', 'open')
     .select('id');
 
   if (error) throw new Error(error.message);
@@ -186,7 +187,7 @@ export async function dismissProposal(
       // i może odpowiedzieć jeszcze raz. Zamknięta karta drugiej próby by nie przyjęła.
       const reopened = await db
         .from('flo_proposals')
-        .update({ status: proposal.status, dismissed_reason: null })
+        .update({ status: 'open', dismissed_reason: null })
         .eq('id', id)
         .eq('tenant_id', tenantId)
         .eq('status', 'dismissed')

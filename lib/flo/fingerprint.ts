@@ -105,7 +105,8 @@ export function ruleKeyOf(payload: Record<string, unknown>) {
 /**
  * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
  * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
- * Baza trzyma grosze (NUMERIC 12,2), a widełki z ładunku bywają dłuższe, stąd pół grosza.
+ * Baza trzyma grosze (NUMERIC 12,2), a widełki z ładunku bywają dłuższe
+ * (250,025 zapisuje się jako 250,03), stąd pół grosza z zapasem na zapis dwójkowy.
  */
 export function isSameRule(
   saved: { kpir_column: string | null; category_label: string | null; min_amount: number | null; max_amount: number | null },

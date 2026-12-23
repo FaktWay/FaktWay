@@ -42,6 +42,7 @@ import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/fu
 import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
 import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
 import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
+import { isSameRule } from '@/lib/flo/fingerprint';
 import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloProposalKind } from '@/types/flo';
@@ -331,6 +332,27 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
     expect(wiersz(karta.id).status).toBe('done');
     expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it('karta zatwierdzona z zapisaną regułą: „Nie teraz” i „Nigdy” niczego nie zmieniają', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    wiersz(karta.id).status = 'approved';
+    const decyzje = structuredClone(db.tables.flo_decisions);
+
+    await dismissProposal(karta.id, 'not_now');
+    await dismissProposal(karta.id, 'never');
+    expect(wiersz(karta.id)).toMatchObject({ status: 'approved' });
+    expect(db.tables.flo_decisions).toEqual(decyzje);
+  });
+
+  it('widełki z trzecim miejscem po przecinku: reguła zaokrąglona przez bazę to ta sama reguła', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    const payload = { ...(wiersz(karta.id).payload as object), minAmount: 40.004, maxAmount: 250.025 };
+    expect(isSameRule(regula({ max_amount: 250.03 }) as never, payload)).toBe(true);
+    expect(isSameRule(regula({ max_amount: 250.04 }) as never, payload)).toBe(false);
   });
 
   it('taka sama reguła dodana przed zgodą: sukces bez drugiego wiersza', async () => {
