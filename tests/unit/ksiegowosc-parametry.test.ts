@@ -79,6 +79,14 @@ describe('każda liczba ma źródło', () => {
   });
 });
 
+describe('podpis terminów', () => {
+  it('dni terminów potwierdziła księgowa AI dwoma kluczami', () => {
+    expect(TERMINY.map((t) => [t.od, t.sprawdzila])).toEqual([
+      ['2026-01-01', { kto: 'księgowa AI, dwa klucze, R-0007-v3 i R-0020-v3', data: '2026-12-22' }],
+    ]);
+  });
+});
+
 describe('fail-closed', () => {
   it('rok bez pliku nie dostaje parametrów z innego roku', () => {
     expect(parametryNa('2028-01-01')).toBeNull();
