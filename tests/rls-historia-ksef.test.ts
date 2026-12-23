@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from '@/lib/jobs/runners/upo-identity';
 import { asHistoryClient, claimLease } from '@/lib/ksef/history-sync/db';
+import { UPO_PERMANENT_ERROR, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -281,6 +283,26 @@ describe.skipIf(!hasDatabase)('00155: historia KSeF na prawdziwej bazie', () => 
         .filter('invoices.ksef_upo_expected', 'eq', 'true');
       expect(error).toBeNull();
       expect((data ?? []).map((r) => r.invoice_id)).toEqual([INV_APP]);
+    });
+
+    it('Z-010: filtr zaległych UPO pomija kwarantannę i błąd trwały, a bierze wpis bez błędu i po limicie prób', async () => {
+      const wracaDoCrona = async (lastError: string | null) => {
+        const zapis = await admin.from('upo_receipts').update({ last_error: lastError }).eq('invoice_id', INV_APP).select('id');
+        expect(zapis.error).toBeNull();
+        expect(zapis.data).toHaveLength(1);
+        const { data, error } = await admin.from('upo_receipts')
+          .select('invoice_id, invoices!inner(id)').eq('invoice_id', INV_APP)
+          .filter('invoices.ksef_upo_expected', 'eq', 'true')
+          .or(UPO_RETRYABLE_RECEIPT)
+          .order('download_attempts', { ascending: true }).order('created_at', { ascending: true });
+        expect(error).toBeNull();
+        return (data ?? []).length === 1;
+      };
+      expect(await wracaDoCrona(UPO_IDENTITY_MISMATCH)).toBe(false);
+      expect(await wracaDoCrona(`${UPO_PERMANENT_ERROR} KSEF_21405: KSeF zwrócił HTTP 400 kody:21405`)).toBe(false);
+      expect(await wracaDoCrona(`${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-`)).toBe(true);
+      expect(await wracaDoCrona('UPO nie zostało jeszcze wygenerowane przez KSeF')).toBe(true);
+      expect(await wracaDoCrona(null)).toBe(true);
     });
 
     it('klient nie woła predykatu (EXECUTE tylko service_role)', async () => {

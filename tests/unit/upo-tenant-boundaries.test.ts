@@ -34,10 +34,11 @@ vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: mocks.audit }));
 vi.mock('@sentry/nextjs', () => ({ captureMessage: mocks.sentry, addBreadcrumb: vi.fn() }));
 import { runDownloadUpo } from '@/lib/jobs/runners/download-upo';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
-import { UPO_IDENTITY_MISMATCH } from '@/lib/jobs/runners/upo-identity';
+import { UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from '@/lib/jobs/runners/upo-identity';
 import { RetryAfterError } from '@/lib/jobs/errors';
 import { decideRetry } from '@/lib/jobs/retry';
 import { recordKsefRateLimit } from '@/lib/ksef/rate-limit-pause';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_PERMANENT_ERROR, UPO_PERMANENT_ERROR_CODES, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -79,13 +80,13 @@ function client() {
     let one = false;
     let max = Infinity;
     let joinInvoice = false;
-    let ordered = false;
-    let orderBy = 'created_at';
+    const orderBy: string[] = [];
     const execute = () => {
       beforeQuery?.(q);
       if (errors.has(table)) return { data: null, error: { message: 'PRIVATE-DB-DIAGNOSTIC' } };
       let rows = (tables[table] ?? []).filter((r) => predicates.every((check) => check(r)));
-      if (ordered) rows = rows.toSorted((a, b) => String(a[orderBy]).localeCompare(String(b[orderBy])));
+      if (orderBy.length) rows = rows.toSorted((a, b) => orderBy.reduce((result, key) => result || (
+        typeof a[key] === 'number' ? Number(a[key]) - Number(b[key]) : String(a[key]).localeCompare(String(b[key]))), 0));
       rows = rows.slice(0, max);
       if (q.operation === 'insert') {
         // Real schema has UNIQUE(invoice_id), including foreign-tenant records.
@@ -137,8 +138,10 @@ function client() {
         return builder;
       },
       or: (filter: string) => {
-        if (filter === 'last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH) {
-          predicates.push((r) => r.last_error == null || r.last_error !== UPO_IDENTITY_MISMATCH);
+        // Składnię tego filtra sprawdza na prawdziwym PostgREST `tests/rls-historia-ksef.test.ts`.
+        if (filter === UPO_RETRYABLE_RECEIPT) {
+          predicates.push((r) => r.last_error == null ||
+            (r.last_error !== UPO_IDENTITY_MISMATCH && !String(r.last_error).startsWith(UPO_PERMANENT_ERROR)));
         } else if (filter.startsWith('submitted_to_ksef_at.lt.') && filter.includes(',and(submitted_to_ksef_at.is.null,or(updated_at.lt.')) {
           const [submittedCutoff, remainder] = filter.slice('submitted_to_ksef_at.lt.'.length).split(',and(submitted_to_ksef_at.is.null,or(updated_at.lt.');
           const updatedCutoff = remainder.slice(0, -',updated_at.is.null))'.length);
@@ -148,7 +151,7 @@ function client() {
         } else throw new Error(`Unexpected or filter: ${filter}`);
         return builder;
       },
-      order: (key: string) => { ordered = true; orderBy = key; return builder; },
+      order: (key: string) => { orderBy.push(key); return builder; },
       limit: (n: number) => { max = n; return builder; },
       update: (patch: Row) => { q.operation = 'update'; q.patch = patch; return builder; },
       insert: (patch: Row) => { q.operation = 'insert'; q.patch = patch; return builder; },
@@ -280,7 +283,7 @@ describe('UPO worker boundaries', () => {
   it('keeps retriable download failures and attempt accounting bounded to the receipt', async () => {
     tables.upo_receipts = [receipt({ status: 'failed', download_attempts: 3 })];
     mocks.download.mockResolvedValue({ success: false, error: 'test-downstream-failure', retryable: true });
-    await expect(runDownloadUpo(event, context)).rejects.toThrow('test-downstream-failure');
+    await expect(runDownloadUpo({ ...event, attemptsBefore: 3 }, context)).rejects.toThrow('test-downstream-failure');
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 4 });
     expect(mocks.xml).not.toHaveBeenCalled(); expect(mocks.audit).not.toHaveBeenCalled();
   });
@@ -484,7 +487,7 @@ describe('UPO retry cron boundaries', () => {
     tables.upo_receipts = [receipt({ ksef_number }), receipt({ id: OTHER, invoice_id: OTHER })];
     await expect(runUpoRetryStale(context)).resolves.toMatchObject({ dispatched: 1, quarantined: 1 });
     expect(tables.upo_receipts[0].last_error).toBe(UPO_IDENTITY_MISMATCH);
-    expect(sendEvent).toHaveBeenCalledWith('re-request-upo', [{ name: 'invoice/upo.requested', groupId: event.nip, data: { ...event, invoiceId: OTHER } }]);
+    expect(sendEvent).toHaveBeenCalledWith('re-request-upo', [{ name: 'invoice/upo.requested', groupId: event.nip, data: { ...event, invoiceId: OTHER, attemptsBefore: 0 } }]);
   });
   it('lets a valid receipt past malformed pages on a later run', async () => {
     tables.invoices = [invoice(), invoice({ id: OTHER })];
@@ -506,7 +509,7 @@ describe('UPO retry cron boundaries', () => {
     tables.upo_receipts = [receipt(), receipt({ id: OTHER, invoice_id: OTHER })];
     await expect(runUpoRetryStale(context)).resolves.toMatchObject({ dispatched: 1, quarantined: 1 });
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', last_error: UPO_IDENTITY_MISMATCH });
-    expect(sendEvent).toHaveBeenCalledWith('re-request-upo', [{ name: 'invoice/upo.requested', groupId: event.nip, data: { ...event, invoiceId: OTHER } }]);
+    expect(sendEvent).toHaveBeenCalledWith('re-request-upo', [{ name: 'invoice/upo.requested', groupId: event.nip, data: { ...event, invoiceId: OTHER, attemptsBefore: 0 } }]);
     expect(writes()[0].filters).toEqual([['id', RECEIPT], ['tenant_id', A], ['invoice_id', ID], ['ksef_number', REF], ['status', 'pending']]);
   });
   it.each([{ ksef_number: 'OTHER' }, { ksef_status: 'sending' }])('never dispatches a receipt whose invoice changed: %j', async (patch) => {
@@ -625,7 +628,7 @@ describe('UPO w pauzie firmy po 429 (L1a)', () => {
     const ctx = { ...context, logger: { ...context.logger, info } };
     await expect(runUpoRetryStale(ctx)).resolves.toMatchObject({ missing: 1, dispatched: 1, pausedSkipped: 2 });
     expect(sendEvent).toHaveBeenCalledWith('re-request-upo', [{ name: 'invoice/upo.requested', groupId: NIP_B,
-      data: { invoiceId: OTHER, tenantId: B, ksefNumber: REF, nip: NIP_B, environment: 'test' } }]);
+      data: { invoiceId: OTHER, tenantId: B, ksefNumber: REF, nip: NIP_B, environment: 'test', attemptsBefore: 0 } }]);
     expect(info).toHaveBeenCalledWith(expect.stringContaining('pauzie'), expect.objectContaining({ count: 2 }));
     // Wpisy firmy w pauzie zostają jak były: cron niczego nie oznacza.
     expect(writes()).toEqual([]);
@@ -635,5 +638,161 @@ describe('UPO w pauzie firmy po 429 (L1a)', () => {
     tables.upo_receipts = [receipt()];
     await recordKsefRateLimit('production', NIP_A, 600_000);
     await expect(runUpoRetryStale(context)).resolves.toMatchObject({ dispatched: 1, pausedSkipped: 0 });
+  });
+});
+
+/**
+ * Z-010 (część 1 przeniesienia #1005): limit prób na wpis. Cron, runner
+ * i decyzja o ponowieniu są prawdziwe, atrapy tylko dla bazy i klienta UPO.
+ */
+describe('UPO: limit prób na wpis (Z-010)', () => {
+  const policy = { maxRetries: 5, getDelayMs: () => 30_000 };
+  const uuid = (n: number) => '77777777-7777-4777-8777-' + String(n).padStart(12, '0');
+  const failure = (errorCode: string | undefined, retryable: boolean) =>
+    ({ success: false, error: `test ${errorCode ?? 'bez kodu'}`, errorCode, retryable });
+  /** Faktura z wpisem UPO: każda z własnym numerem KSeF. */
+  function addReceipt(n: number, patch: Row): string {
+    tables.invoices.push(oldInvoice({ id: uuid(n), ksef_number: `${REF}-${n}` }));
+    tables.upo_receipts.push(receipt({ id: uuid(5000 + n), invoice_id: uuid(n), ksef_number: `${REF}-${n}`, status: 'failed', ...patch }));
+    return uuid(n);
+  }
+  /** Zlecenia jednego przebiegu crona. */
+  async function cronRun(): Promise<Array<typeof event>> {
+    sendEvent.mockClear();
+    await runUpoRetryStale(context);
+    return ((sendEvent.mock.calls[0]?.[1] ?? []) as Array<{ data: typeof event }>).map((sent) => sent.data);
+  }
+  /** Zadanie pg-boss do końca: wszystkie ponowienia, z tymi samymi danymi. Zwraca liczbę wykonań. */
+  async function runJob(data: typeof event): Promise<number> {
+    for (let attempt = 0, runs = 1; ; runs++) {
+      const error = await runDownloadUpo(data, { ...context, attempt }).then(() => null, (e: unknown) => e);
+      if (error === null) return runs;
+      const decision = decideRetry(error, attempt, policy);
+      if (decision.action === 'exhausted') return runs;
+      attempt = decision.nextAttempt;
+    }
+  }
+
+  it.each([
+    { stan: 'po limicie prób', last_error: `${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-` },
+    { stan: 'zamknięte błędem trwałym', last_error: `${UPO_PERMANENT_ERROR} KSEF_21405: KSeF zwrócił HTTP 400 kody:21405` },
+  ])('50 najstarszych wpisów $stan nie zabiera miejsca 10 świeżym', async ({ last_error }) => {
+    tables.invoices = [];
+    for (let n = 1; n <= 50; n++) addReceipt(n, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error, created_at: '2000-01-01' });
+    const fresh = Array.from({ length: 10 }, (_, i) => addReceipt(51 + i, { download_attempts: 1, created_at: '2001-01-01' }));
+
+    const sent = (await cronRun()).map((data) => data.invoiceId);
+
+    expect(sent.slice(0, 10).sort()).toEqual(fresh);
+    // Po limicie: tylko miejsca, które zostały z 50. Po błędzie trwałym: wcale.
+    expect(sent).toHaveLength(last_error.startsWith(UPO_RETRY_EXHAUSTED) ? 50 : 10);
+  });
+
+  it('pełny budżet wpisów przed limitem: wpis po limicie czeka', async () => {
+    tables.invoices = [];
+    const old = addReceipt(1, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, created_at: '2000-01-01' });
+    for (let n = 2; n <= 51; n++) addReceipt(n, { download_attempts: 1, created_at: '2001-01-01' });
+    const sent = (await cronRun()).map((data) => data.invoiceId);
+    expect(sent).toHaveLength(50);
+    expect(sent).not.toContain(old);
+  });
+
+  it('przed limitem też: 50 starych wpisów z nieudanymi próbami nie zatrzymuje świeżego', async () => {
+    tables.invoices = [];
+    for (let n = 1; n <= 50; n++) addReceipt(n, { download_attempts: 1, created_at: '2000-01-01' });
+    const fresh = addReceipt(51, { status: 'pending', download_attempts: 0, created_at: '2001-01-01' });
+    expect((await cronRun()).map((data) => data.invoiceId)[0]).toBe(fresh);
+  });
+
+  it('wpisy po limicie idą na zmianę: 60 takich wpisów dostaje próbę w dwóch przebiegach', async () => {
+    tables.invoices = [];
+    for (let n = 1; n <= 60; n++) addReceipt(n, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: UPO_RETRY_EXHAUSTED });
+    mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
+    const tried = new Set<string>();
+    for (let run = 0; run < 2; run++) {
+      for (const data of await cronRun()) {
+        tried.add(data.invoiceId);
+        await runJob(data);
+      }
+    }
+    expect(tried.size).toBe(60);
+  });
+
+  it.each([
+    { nazwa: '404 (UPO jeszcze niewygenerowane)', errorCode: 'UPO_NOT_READY', retryable: true },
+    { nazwa: '401 (wygasły token)', errorCode: 'SESSION_EXPIRED', retryable: true },
+    { nazwa: 'NO_SESSION_REFERENCE', errorCode: 'NO_SESSION_REFERENCE', retryable: false },
+    { nazwa: 'brak certyfikatu', errorCode: 'NO_CREDENTIALS', retryable: false },
+    { nazwa: 'odrzucone logowanie (bez kodu)', errorCode: undefined, retryable: false },
+    { nazwa: '403', errorCode: 'HTTP_403', retryable: false },
+    { nazwa: '400 bez kodu z listy', errorCode: 'HTTP_400', retryable: false },
+  ])('$nazwa: jedna próba, wpis zostaje do ponowienia i następny przebieg go bierze', async ({ errorCode, retryable }) => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    mocks.download.mockResolvedValue(failure(errorCode, retryable));
+
+    const [data] = await cronRun();
+    await runJob(data);
+
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 1, last_error: `test ${errorCode ?? 'bez kodu'}` });
+    expect(await cronRun()).toEqual([{ ...event, attemptsBefore: 1 }]);
+  });
+
+  it.each(UPO_PERMANENT_ERROR_CODES.map((errorCode) => ({ errorCode })))(
+    'błąd trwały $errorCode: wpis zamknięty z kodem, cron go nie bierze', async ({ errorCode }) => {
+      tables.invoices = [oldInvoice()];
+      tables.upo_receipts = [receipt()];
+      mocks.download.mockResolvedValue(failure(errorCode, false));
+
+      const [data] = await cronRun();
+      expect(await runJob(data)).toBe(1);
+
+      expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
+        last_error: `${UPO_PERMANENT_ERROR} ${errorCode}: test ${errorCode}` });
+      expect(await cronRun()).toEqual([]);
+    });
+
+  it('zamknięcie między skanem a ponownym odczytem: wpis nie dostaje zlecenia', async () => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    beforeQuery = (q) => {
+      if (q.table === 'upo_receipts' && q.filters.some(([key]) => key === 'id')) {
+        Object.assign(tables.upo_receipts[0], { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: `${UPO_PERMANENT_ERROR} KSEF_21405: x` });
+      }
+    };
+    expect(await cronRun()).toEqual([]);
+  });
+
+  it('awaria KSeF (5xx i timeouty na zmianę): jedna próba na przebieg, a po powrocie KSeF UPO jest pobrane', async () => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    let call = 0;
+    mocks.download.mockImplementation(async () => failure(call++ % 2 ? 'TIMEOUT' : 'HTTP_503', true));
+
+    // Dłużej niż limit: awaria trwa 12 przebiegów, każdy z 6 wykonaniami zadania.
+    for (let run = 1; run <= 12; run++) {
+      const jobs = await cronRun();
+      expect(jobs, `przebieg ${run}`).toHaveLength(1);
+      expect(await runJob(jobs[0])).toBe(6);
+      expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: run });
+      expect(String(tables.upo_receipts[0].last_error).startsWith(UPO_RETRY_EXHAUSTED)).toBe(run >= UPO_MAX_DOWNLOAD_ATTEMPTS);
+    }
+
+    mocks.download.mockResolvedValue({ success: true, upoXml: '<test/>', upoXmlHash: 'hash', acceptanceTimestamp: '2026-01-01' });
+    const [recovered] = await cronRun();
+    expect(await runJob(recovered)).toBe(1);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
+  });
+
+  it('zdarzenie po wysyłce (bez licznika) i dwa zlecenia z tym samym licznikiem to po jednej próbie', async () => {
+    tables.invoices = [oldInvoice()];
+    mocks.download.mockResolvedValue(failure('HTTP_503', true));
+    await runJob(event);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 1 });
+    const [first] = await cronRun();
+    const [second] = await cronRun();
+    await runJob(first);
+    await runJob(second);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 2 });
   });
 });

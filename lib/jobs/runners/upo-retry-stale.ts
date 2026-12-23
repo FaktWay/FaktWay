@@ -15,6 +15,10 @@
 // Inngest gdy zaległości urosną do tysięcy (np. po długiej awarii MF).
 // Firmy w pauzie po 429 z KSeF (L1a, `lib/ksef/rate-limit-pause.ts`) cron
 // pomija do pierwszego przebiegu po końcu pauzy.
+//
+// Limit prób na wpis (Z-010, `lib/ksef/upo-limits.ts`): cron bierze najpierw
+// wpisy z najmniejszą liczbą prób, więc wpisy po limicie (np. po długiej awarii
+// KSeF) dostają tylko wolne miejsca. Wpisów zamkniętych błędem trwałym nie bierze.
 
 import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -23,8 +27,9 @@ import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { ksefPausedUntil } from '@/lib/ksef/rate-limit-pause';
+import { UPO_MAX_DOWNLOAD_ATTEMPTS } from '@/lib/ksef/upo-limits';
 import { assertJobIdentity } from './tenant-boundary';
-import { assertUpoIdentity, assertUpoReceipt, matchesUpoInvoice, requireAcceptedUpoInvoice, UpoIdentityMismatchError, UPO_IDENTITY_MISMATCH } from './upo-identity';
+import { assertUpoIdentity, assertUpoReceipt, matchesUpoInvoice, requireAcceptedUpoInvoice, UpoIdentityMismatchError, UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from './upo-identity';
 
 const STALE_HOURS = 24;
 const MAX_RETRIES_PER_RUN = 100;
@@ -124,21 +129,26 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   const environment = requireConfiguredKsefEnvironment();
   const cutoffIso = new Date(Date.now() - STALE_HOURS * 60 * 60 * 1000).toISOString();
   const stale = await step.run('find-stale-upo', async () => {
+    // Najpierw wpisy z najmniejszą liczbą prób (Z-010). Licznik rośnie z każdą
+    // próbą, więc wpis nieudany schodzi na koniec, a wpisy po limicie dostają
+    // tylko miejsca, których nie zajęły świeższe.
     const { data, error } = await createAdminClient().from('upo_receipts')
       .select(STALE_SCAN_COLUMNS).in('status', ['pending', 'failed'])
       .eq('ksef_environment', environment)
       .filter(`invoices.${UPO_EXPECTED}`, 'eq', 'true')
-      .or('last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH)
-      .lt('created_at', cutoffIso).order('created_at', { ascending: true })
+      .or(UPO_RETRYABLE_RECEIPT)
+      .lt('created_at', cutoffIso)
+      .order('download_attempts', { ascending: true }).order('created_at', { ascending: true })
       .limit(STALE_RETRY_BUDGET);
     if (error) throw new Error('Nie można sprawdzić zaległych UPO');
     return (data ?? []) as unknown as StaleUpoRow[];
   });
-  if (stale.length) logger.info('UPO retry: znaleziono zaległości', { count: stale.length, cutoffIso });
+  if (stale.length) logger.info('UPO retry: znaleziono zaległości', { count: stale.length,
+    overLimit: stale.filter((row) => row.download_attempts >= UPO_MAX_DOWNLOAD_ATTEMPTS).length, cutoffIso });
 
   const events: Array<{ name: 'invoice/upo.requested'; groupId: string; data: {
     invoiceId: string; tenantId: string; ksefNumber: string; nip: string;
-    environment: 'test' | 'demo' | 'production';
+    environment: 'test' | 'demo' | 'production'; attemptsBefore?: number;
   } }> = [];
   let quarantined = 0;
   // L1a: firma w pauzie po 429 z KSeF. Nowy job tylko czekałby w runnerze na
@@ -180,7 +190,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
       .select(RETRY_COLUMNS).eq('id', candidate.id).eq('tenant_id', identity.tenantId)
       .eq('invoice_id', identity.invoiceId).eq('ksef_number', identity.ksefNumber)
       .in('status', ['pending', 'failed'])
-      .or('last_error.is.null,last_error.neq.' + UPO_IDENTITY_MISMATCH).maybeSingle();
+      .or(UPO_RETRYABLE_RECEIPT).maybeSingle();
     if (error) throw new Error('Nie można ponownie sprawdzić zaległego UPO');
     if (!data) continue;
     const row = data as unknown as StaleUpoRow;
@@ -215,7 +225,8 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     }
     if (await firmPaused(nip)) continue;
     // groupId = NIP: limit „3 naraz per NIP” w pg-boss działa tylko z grupą (AUD-92).
-    events.push({ name: 'invoice/upo.requested', groupId: nip, data: { ...identity, nip, environment } });
+    events.push({ name: 'invoice/upo.requested', groupId: nip,
+      data: { ...identity, nip, environment, attemptsBefore: row.download_attempts } });
   }
   type MissingCandidate = { id: string; tenant_id: string; ksef_number: string };
   // PostgREST's null filter on an empty embed is an anti-join. Known

@@ -18,6 +18,11 @@ import { ksefSessionCache } from './session-cache';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** KSeF: „Nie znaleziono UPO dla podanych kryteriów” (HTTP 400 w `open-api.json`), czyli jeszcze go nie ma. */
+const KSEF_UPO_NOT_FOUND = 21178;
+/** KSeF: „Błąd walidacji danych wejściowych” (HTTP 400): zły format numeru KSeF albo numeru sesji. */
+const KSEF_INPUT_INVALID = 21405;
+
 /**
  * Kod wyniku „firma w pauzie po 429 z KSeF” (L1a). To NIE `KSEF_PAUSED`
  * (wyłącznik operatora, klasa hold): pauza mija sama po `Retry-After`.
@@ -43,6 +48,14 @@ export interface UpoDownloadError {
 }
 
 export type UpoDownloadResponse = UpoDownloadResult | UpoDownloadError;
+
+/** KSeF nie ma jeszcze UPO tej faktury: przejściowe, do ponowienia. */
+const UPO_NOT_READY: UpoDownloadError = {
+  success: false,
+  error: 'UPO nie zostało jeszcze wygenerowane przez KSeF',
+  errorCode: 'UPO_NOT_READY',
+  retryable: true,
+};
 
 function resolveEnv(env?: KsefEnvironment): KsefEnvironment {
   return requireMatchingKsefEnvironment(env);
@@ -218,12 +231,7 @@ export async function downloadUpoFromKsef(
     if (!response.ok) {
       if (response.status === 404) {
         writeAudit(response.status, `HTTP ${response.status}`);
-        return {
-          success: false,
-          error: 'UPO nie zostało jeszcze wygenerowane przez KSeF',
-          errorCode: 'UPO_NOT_READY',
-          retryable: true,
-        };
+        return UPO_NOT_READY;
       }
 
       if (response.status === 401) {
@@ -240,18 +248,16 @@ export async function downloadUpoFromKsef(
       if (response.status === 429) {
         // L1a: 429 z samego żądania UPO zatrzymuje całą firmę na pełny
         // `Retry-After` (to żądanie omija `ksefFetch`, więc zapis jest tutaj).
-        // Wynik dla TEGO 429 zostaje jak dotąd (błąd ostateczny `HTTP_429`
-        // niżej; UPO wraca z `upo-retry-stale`, gdy wpis ma ponad 24 h i pauza
-        // minęła): zmiana jego klasyfikacji to sesja D1 planu „zero zgubionych
-        // faktur” (decyzja sesji nadrzędnej L1a).
-        // Pamięć procesu dostaje pauzę od razu (część synchroniczna), zapis
-        // w Redisie (do ok. 1 s) idzie równolegle z odczytem treści, a czeka
-        // na niego `finally`. Inaczej 429 tuż przed limitem kończyłoby się
-        // przerwaniem w trakcie zapisu, czyli `TIMEOUT` zamiast `HTTP_429`.
-        // `catch` tylko na wszelki wypadek (funkcja z umowy nie rzuca): bez niego
-        // odrzucenie w trakcie odczytu treści byłoby nieobsłużone.
-        pauseWrite = recordKsefRateLimit(env, auth.nip, parseRetryAfterMs(response.headers.get('retry-after')))
-          .catch(() => undefined);
+        // Z-010: wynik to ta sama pauza co wyżej, a nie błąd. Runner czeka bez
+        // `failed` i bez zużycia próby. Treści nie czytamy (niczego nie zmienia,
+        // a zawieszona dałaby `TIMEOUT`, czyli próbę), więc zamykamy połączenie.
+        // Na zapis w Redisie (do ok. 1 s) czeka `finally`; `catch` tylko na
+        // wszelki wypadek, bo funkcja z umowy nie rzuca.
+        const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+        pauseWrite = recordKsefRateLimit(env, auth.nip, retryAfterMs).catch(() => undefined);
+        void response.body?.cancel().catch(() => undefined);
+        writeAudit(response.status, `HTTP ${response.status}`);
+        return rateLimitPaused(ksefPauseLengthMs(retryAfterMs));
       }
 
       // Treść odpowiedzi czytamy tylko po kody KSeF. Komunikat idzie do
@@ -259,15 +265,18 @@ export async function downloadUpoFromKsef(
       // `inngest_run_log`, Sentry po wyczerpaniu prób), więc treść nigdy:
       // może nieść dane kontrahenta (F-093-UPO).
       const codes = ksefErrorCodes(await response.text());
-      // Audyt po treści: jedna próba to jeden wiersz. Zawieszona treść (także
-      // przy 429, z pauzą zapisaną wyżej) daje tylko wiersz 408 z `catch`
-      // i `TIMEOUT` do ponowienia (na `main` ten sam wynik do ponowienia
-      // przychodził po 300 s); ponowienie trafia w zapisaną pauzę firmy.
+      // Audyt po treści: jedna próba to jeden wiersz. Zawieszona treść daje
+      // tylko wiersz 408 z `catch` i `TIMEOUT` do ponowienia.
       writeAudit(response.status, `HTTP ${response.status}`);
+      // Z-010: brak UPO przychodzi z KSeF jako 400 z kodem 21178, nie jako 404.
+      if (response.status === 400 && codes.includes(KSEF_UPO_NOT_FOUND)) return UPO_NOT_READY;
       return {
         success: false,
         error: upoHttpErrorMessage(response.status, codes),
-        errorCode: `HTTP_${response.status}`,
+        // Kod trwały tylko z odpowiedzi KSeF (`UPO_PERMANENT_ERROR_CODES`), nie z samego statusu.
+        errorCode: response.status === 400 && codes.includes(KSEF_INPUT_INVALID)
+          ? `KSEF_${KSEF_INPUT_INVALID}`
+          : `HTTP_${response.status}`,
         retryable: response.status >= 500,
       };
     }

@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
+import { failedUpoAttempt } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -146,8 +147,10 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     await step.run('mark-failed', async () => {
       const { receipt } = await requireUpoBoundary(identity, upoRecord.id);
       const { data: updated, error } = await createAdminClient().from('upo_receipts')
-        .update({ status: 'failed', last_error: downloadResult.error,
-          download_attempts: receipt.download_attempts + 1 })
+        // Z-010: licznik rośnie najwyżej o jeden na zlecenie (ponowienia zadania
+        // niosą to samo `attemptsBefore`); wpis zamyka tylko błąd z listy trwałych.
+        .update({ status: 'failed', ...failedUpoAttempt({ current: receipt.download_attempts,
+          attemptsBefore: data.attemptsBefore, error: downloadResult.error, errorCode: downloadResult.errorCode }) })
         .eq('id', upoRecord.id).eq('tenant_id', tenantId)
         .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
         .in('status', ['pending', 'failed'])
