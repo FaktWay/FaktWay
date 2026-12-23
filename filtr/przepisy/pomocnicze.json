@@ -299,7 +299,15 @@
       "powod": "opis źródła"
     },
     {
-      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#STAWKA_ZDROWOTNEJ",
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#ODCZYT_SKLADEK",
+      "powod": "data odczytu źródeł"
+    },
+    {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#USTAWA_ZDROWOTNA",
+      "powod": "opis źródła"
+    },
+    {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#PLACA_MINIMALNA_2026",
       "powod": "opis źródła"
     },
     {

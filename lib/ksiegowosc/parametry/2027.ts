@@ -3,16 +3,22 @@ import type { ParametryRoku } from './typy';
 import {
   BEZ_ZAPOWIEDZI_ZMIAN,
   LIMIT_VAT,
+  ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
   PLACA_MINIMALNA_2027,
-  STAWKA_ZDROWOTNEJ,
+  USTAWA_ZDROWOTNA,
   ZUS_KOMUNIKAT_2026,
   ZUS_SKLADKI_2026,
 } from './zrodla';
 
+const RYCZALT_2027 =
+  'Za cały 2027 r., także za styczeń: art. 81 ust. 2f ustawy o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461) ' +
+  'liczy kwotę od przeciętnego wynagrodzenia „w czwartym kwartale roku poprzedniego”, a za IV kw. 2026 r. GUS ogłosi je w styczniu 2027 r.';
+
 /**
- * Parametry 2027, stan 5.11.2026.
+ * Parametry 2027, stan 5.11.2026; składka zdrowotna z podpisem dwóch kluczy
+ * księgowej AI, stan 23.12.2026.
  *
  * Reguła pewności: liczba potwierdzona w źródle NA 2027 r. ma `wysoka`;
  * stawka ustawowa bez komunikatu na 2027 r. ma `srednia` i powód w `uwagi`.
@@ -75,24 +81,42 @@ export const PARAMETRY_2027: ParametryRoku = {
   },
   zdrowotna: {
     liczby: {
-      stawka: liczba(900, 'pb', ZUS_SKLADKI_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
-      stawkaLiniowy: liczba(490, 'pb', STAWKA_ZDROWOTNEJ, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”.',
+      }),
+      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          'Przy podatku liniowym „wynosi 4,9 % podstawy wymiaru składki, jednak nie mniej niż kwota odpowiadająca 9 %: ' +
+          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”.',
+      }),
       przecietneWynagrodzenieIvKw: nieznana(
         'gr',
         'Przeciętne wynagrodzenie za IV kw. 2026 r. z wypłatami z zysku: obwieszczenie Prezesa GUS w styczniu 2027 r.',
       ),
-      ryczaltDo60Tys: nieznana('gr', 'Od lutego 2027 r.; znana po komunikacie GUS i ZUS w styczniu 2027 r.'),
-      ryczaltDo300Tys: nieznana('gr', 'Od lutego 2027 r.; znana po komunikacie GUS i ZUS w styczniu 2027 r.'),
-      ryczaltPonad300Tys: nieznana('gr', 'Od lutego 2027 r.; znana po komunikacie GUS i ZUS w styczniu 2027 r.'),
-      progRyczaltu60Tys: liczba(6_000_000, 'gr', ZUS_SKLADKI_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
-      progRyczaltu300Tys: liczba(30_000_000, 'gr', ZUS_SKLADKI_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
-      minimalna: liczba(44_550, 'gr', `${ZUS_SKLADKI_2026}; ${PLACA_MINIMALNA_2027}`, 'srednia', {
+      ryczaltDo60Tys: nieznana('gr', RYCZALT_2027),
+      ryczaltDo300Tys: nieznana('gr', RYCZALT_2027),
+      ryczaltPonad300Tys: nieznana('gr', RYCZALT_2027),
+      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi:
-          'Od lutego 2027 do stycznia 2028: 9 % z 4 950 zł, czyli minimalnego wynagrodzenia z pierwszego ' +
-          'dnia roku składkowego (reguła z tabeli ZUS 2026). ZUS potwierdza kwotę w styczniu 2027 r.',
+          'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
+          '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe”.',
+      }),
+      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł.',
+      }),
+      minimalna: liczba(44_550, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2027}`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          'Skala i liniowy, od lutego 2027 do stycznia 2028: 9 % z 4 950 zł, czyli minimalnego wynagrodzenia z pierwszego dnia ' +
+          'roku składkowego. Za styczeń 2027 r. obowiązuje minimum z 2026 r. (432,54 zł).',
       }),
     },
-    sprawdzila: null,
+    // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0005-v1', data: '2026-12-20' },
   },
   zus: {
     liczby: {

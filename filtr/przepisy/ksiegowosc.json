@@ -1653,7 +1653,11 @@
       "podstawa": [
         {
           "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
-          "przepis": "art. 79 ust. 1 i art. 81 ust. 2h"
+          "przepis": "art. 79 ust. 1 i art. 81 ust. 2e-2f (t.j. Dz.U. 2025 poz. 1461)"
+        },
+        {
+          "akt": "obwieszczenie Prezesa GUS z 22.01.2026",
+          "przepis": "M.P. 2026 poz. 117 (IV kwartał 2025 r.: 9 228,64 zł)"
         }
       ],
       "obowiazuje": {
@@ -1685,22 +1689,18 @@
         "NZ-ZDR-01",
         "NZ-ZDR-02"
       ],
-      "pewnosc": "srednia",
+      "pewnosc": "wysoka",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": {
-        "kto": "księgowa",
-        "pytanie": "Potwierdzić kwoty zdrowotnej ryczałtu 2026 (498,35 / 830,58 / 1 495,04 zł) z komunikatu ZUS; źródło w planie było branżowe.",
-        "przypadki": []
-      },
+      "do_rozstrzygniecia": null,
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r."
     },
     {
       "id": "RP-ZDR-PROG-01",
@@ -1708,7 +1708,7 @@
       "podstawa": [
         {
           "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
-          "przepis": "art. 81 ust. 2h"
+          "przepis": "art. 81 ust. 2f i 2g (t.j. Dz.U. 2025 poz. 1461)"
         }
       ],
       "obowiazuje": {
@@ -1728,33 +1728,26 @@
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "srednia",
+      "pewnosc": "wysoka",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": {
-        "kto": "księgowa",
-        "pytanie": "Czy pomniejszenie o składki społeczne dotyczy testu progu (źródła nie mówią wprost)?",
-        "przypadki": [
-          "G1",
-          "G5"
-        ]
-      },
+      "do_rozstrzygniecia": null,
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt: próg (K4)”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Wyboru przychodu z poprzedniego roku (art. 81 ust. 2h) program nie ma."
     },
     {
       "id": "RP-ZDR-STYCZEN-01",
-      "regula": "Styczeń należy do roku składkowego luty-styczeń; program liczy próg zdrowotnej za styczeń z przychodu stycznia.",
+      "regula": "Przy ryczałcie zdrowotna za styczeń liczy się jak za każdy miesiąc roku kalendarzowego: próg z przychodu stycznia, kwota z przeciętnego wynagrodzenia za IV kwartał poprzedniego roku.",
       "podstawa": [
         {
           "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
-          "przepis": "art. 81 ust. 2h"
+          "przepis": "art. 81 ust. 2e-2g (t.j. Dz.U. 2025 poz. 1461)"
         }
       ],
       "obowiazuje": {
@@ -1768,28 +1761,23 @@
         "lib/ksiegowosc/zdrowotna.ts#zdrowotnaRyczaltu"
       ],
       "testy": [
-        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026"
+        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026",
+        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026 przy ryczałcie: zdrowotna z kwot 2026 r."
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "niska",
+      "pewnosc": "wysoka",
       "wzorzec": null,
-      "interpretacja": "Kwot przed podpisem parametrów i tak nie widać (D7).",
-      "do_rozstrzygniecia": {
-        "kto": "księgowa",
-        "pytanie": "ZUS może wymagać progu za styczeń z przychodu całego poprzedniego roku. Która reguła jest właściwa?",
-        "przypadki": [
-          "G5"
-        ]
-      },
+      "interpretacja": null,
+      "do_rozstrzygniecia": null,
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna: styczeń przy kontynuacji ryczałtu (K4)”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1, R-0043-v1. Wyboru przychodu z poprzedniego roku (art. 81 ust. 2h) program nie ma."
     },
     {
       "id": "RP-ZDR-DOCHOD-01",
@@ -1797,7 +1785,7 @@
       "podstawa": [
         {
           "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
-          "przepis": "art. 79 ust. 1 i 1a, art. 81 ust. 2 i 2b"
+          "przepis": "art. 79 ust. 1, art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2c i 2d (t.j. Dz.U. 2025 poz. 1461)"
         }
       ],
       "obowiazuje": {
@@ -1830,7 +1818,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Potwierdzić zdrowotną od dochodu przy stracie i za styczeń (dochód z grudnia).",
+        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)?",
         "przypadki": [
           "G8",
           "G9"
@@ -1840,18 +1828,18 @@
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, skala”, „Zdrowotna, liniowy”, „Zdrowotna od dochodu (K7)”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna."
     },
     {
       "id": "RP-ZDR-ROK-01",
-      "regula": "Rok składkowy zdrowotnej trwa od lutego do stycznia: kwoty i minimum ogłoszone na rok obowiązują od 1 lutego, styczeń należy do roku poprzedniego.",
+      "regula": "Rok składkowy zdrowotnej przy skali i liniowym trwa od lutego do stycznia: minimum ogłoszone na rok obowiązuje od 1 lutego, a styczeń należy do roku poprzedniego. Przy ryczałcie liczy się rok kalendarzowy.",
       "podstawa": [
         {
           "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
-          "przepis": "art. 81 ust. 2h"
+          "przepis": "art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2d-2f (t.j. Dz.U. 2025 poz. 1461)"
         }
       ],
       "obowiazuje": {
@@ -1871,22 +1859,18 @@
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "srednia",
+      "pewnosc": "wysoka",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": {
-        "kto": "księgowa",
-        "pytanie": "Potwierdzić, że kwoty i minimum zdrowotnej obowiązują od lutego, a styczeń należy do roku poprzedniego (komunikat ZUS).",
-        "przypadki": []
-      },
+      "do_rozstrzygniecia": null,
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1."
     },
     {
       "id": "RP-ZDR-REFORMA-01",
@@ -2140,7 +2124,11 @@
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
-          "przepis": "art. 18 ust. 8 (podstawa za niepełny miesiąc)"
+          "przepis": "art. 18 ust. 9 (podstawa za niepełny miesiąc) (t.j. Dz.U. 2026 poz. 1474)"
+        },
+        {
+          "akt": "ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych",
+          "przepis": "art. 79 ust. 2 (składka miesięczna i niepodzielna) (t.j. Dz.U. 2025 poz. 1461)"
         },
         {
           "akt": "zasada programu",
@@ -2174,7 +2162,7 @@
       "interpretacja": "Podstawa proporcjonalna do dni nie jest liczona: zamiast zgadywania jest brak.",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Czy pełna zdrowotna za miesiąc rozpoczęcia działalności jest właściwa (G13)?",
+        "pytanie": "Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia.",
         "przypadki": [
           "G13"
         ]
@@ -2183,10 +2171,10 @@
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Składki: miesiąc niepełny (K4)”, „Start w trakcie miesiąca (K4)”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0048-v1: zdrowotna za miesiąc startu w pełnej kwocie."
     },
     {
       "id": "RP-ZUS-ZAPLATA-01",

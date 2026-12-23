@@ -2,9 +2,11 @@ import { liczba } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
   LIMIT_VAT,
+  ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
-  STAWKA_ZDROWOTNEJ,
+  PLACA_MINIMALNA_2026,
+  USTAWA_ZDROWOTNA,
   ZUS_KOMUNIKAT_2026,
   ZUS_SKLADKI_2026,
 } from './zrodla';
@@ -12,7 +14,8 @@ import {
 /**
  * Parametry 2026. Każda liczba sprawdzona 5.11.2026 w źródle urzędowym
  * (`zrodla.ts`); `sprawdzila: null`, dopóki nie potwierdzi ich księgowa
- * (warunek B4 w sekcji 11 planu).
+ * (warunek B4 w sekcji 11 planu). Składka zdrowotna: podpis dwóch kluczy
+ * księgowej AI i ponowny odczyt aktów 23.12.2026.
  *
  * Kontrola spójności: stopy i podstawy ZUS dają co do grosza kwoty z tabeli
  * ZUS (1 926,76 zł i 456,18 zł), a 9 % podstawy z przeciętnego wynagrodzenia
@@ -80,33 +83,55 @@ export const PARAMETRY_2026: ParametryRoku = {
   },
   zdrowotna: {
     liczby: {
-      stawka: liczba(900, 'pb', ZUS_SKLADKI_2026, 'wysoka', {
-        uwagi: 'Art. 79 ust. 1 ustawy o świadczeniach opieki zdrowotnej (przypis ZUS).',
+      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”.',
       }),
-      stawkaLiniowy: liczba(490, 'pb', STAWKA_ZDROWOTNEJ, 'wysoka'),
-      przecietneWynagrodzenieIvKw: liczba(922_864, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
-        uwagi: 'IV kw. 2025 z wypłatami z zysku: obwieszczenie Prezesa GUS z 22.01.2026, M.P. 2026 poz. 117.',
+      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          'Przy podatku liniowym „wynosi 4,9 % podstawy wymiaru składki, jednak nie mniej niż kwota odpowiadająca 9 %: ' +
+          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”.',
       }),
-      ryczaltDo60Tys: liczba(49_835, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
-        uwagi: '9 % z 60 % przeciętnego wynagrodzenia (podstawa 5 537,18 zł).',
+      przecietneWynagrodzenieIvKw: liczba(922_864, 'gr', 'Obwieszczenie Prezesa GUS z 22.01.2026, M.P. 2026 poz. 117', 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          '„przeciętne miesięczne wynagrodzenie w sektorze przedsiębiorstw, włącznie z wypłatami z zysku, w czwartym kwartale ' +
+          'w 2025 r. wyniosło 9228,64 zł”.',
       }),
-      ryczaltDo300Tys: liczba(83_058, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
+      ryczaltDo60Tys: liczba(49_835, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          '9 % z 60 % przeciętnego wynagrodzenia „w czwartym kwartale roku poprzedniego” (podstawa 5 537,18 zł). ' +
+          'Za styczeń do grudnia 2026 r.: przy ryczałcie liczy się rok kalendarzowy.',
+      }),
+      ryczaltDo300Tys: liczba(83_058, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi: '9 % ze 100 % przeciętnego wynagrodzenia (podstawa 9 228,64 zł).',
       }),
-      ryczaltPonad300Tys: liczba(149_504, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
+      ryczaltPonad300Tys: liczba(149_504, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 3`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi: '9 % ze 180 % przeciętnego wynagrodzenia (podstawa 16 611,55 zł).',
       }),
-      progRyczaltu60Tys: liczba(6_000_000, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
-        uwagi: 'Przychód osiągnięty od początku roku kalendarzowego (art. 81 ust. 2f).',
-      }),
-      progRyczaltu300Tys: liczba(30_000_000, 'gr', ZUS_SKLADKI_2026, 'wysoka'),
-      minimalna: liczba(43_254, 'gr', ZUS_SKLADKI_2026, 'wysoka', {
+      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi:
-          'Skala i liniowy, od lutego 2026 do stycznia 2027: 9 % z 4 806 zł (minimalne ' +
-          'wynagrodzenie z pierwszego dnia roku składkowego).',
+          'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
+          '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe”.',
+      }),
+      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł.',
+      }),
+      minimalna: liczba(43_254, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2026}`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi:
+          'Skala i liniowy, od lutego 2026 do stycznia 2027: 9 % z 4 806 zł, czyli minimalnego wynagrodzenia z pierwszego dnia ' +
+          'roku składkowego. Art. 81 ust. 2: podstawa „obowiązuje od 1 lutego danego roku do 31 stycznia roku następnego”.',
       }),
     },
-    sprawdzila: null,
+    // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0002-v1', data: '2026-12-20' },
   },
   zus: {
     liczby: {
