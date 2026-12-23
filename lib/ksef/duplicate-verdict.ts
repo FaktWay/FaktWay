@@ -115,7 +115,8 @@ function withoutHeader(xml: string): string {
     .replace(/<(?:[\w.-]+:)?Naglowek(?:\s[^>]*)?>[\s\S]*?<\/(?:[\w.-]+:)?Naglowek>/, '')
     .replace(/>\s+</g, '><')
     .trim();
-  return jedenZapisZnakow(tresc);
+  // Brzegi pól przycinane po rozkodowaniu, jak w opisie: `Klient&#13;` to „Klient”.
+  return jedenZapisZnakow(tresc).replace(/(<[^<>]*>)\s+/g, '$1').replace(/\s+</g, '<');
 }
 
 /**

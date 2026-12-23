@@ -386,6 +386,19 @@ describe('classifyForProcessing', () => {
         .toMatchObject({ action: 'block', reason: 'local_conflict' });
     });
 
+    it('błąd odczytu dawnych numerów przerywa klasyfikację, nie daje „nie ma”', async () => {
+      const klient = historyClient(db);
+      const admin = {
+        from: (tabela: string) => {
+          const q = klient.from(tabela);
+          const like = q.like;
+          q.like = (...args: Parameters<typeof like>) => { db.failures.add('invoices:select'); return like(...args); };
+          return q;
+        },
+      };
+      await expect(classifyForProcessing({ ...ctxFor(), admin: admin as never }, ledger())).rejects.toThrow('odczyt numeru faktury z odwołaniem do znaku');
+    });
+
     it('dawny wiersz poza pierwszą stroną odczytu też jest znaleziony', async () => {
       db.maxRows = 1000;
       const inne = Array.from({ length: 1000 }, (_, i) => sprzedaz({ id: `a-${String(i).padStart(4, '0')}`, internal_number: `INNA&#47;${i}` }));

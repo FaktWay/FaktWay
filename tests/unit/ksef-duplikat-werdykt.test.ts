@@ -232,7 +232,7 @@ describe('odwołania do znaków w pliku oryginału', () => {
   });
 
   it('„&amp;” jest rozkodowane raz', () => {
-    expect(summarizeInvoiceXml(plik('A &amp; B', '1')).buyerName).toBe('A & B');
+    expect(summarizeInvoiceXml(plik('A &amp; B', 'A&amp;B/1'))).toMatchObject({ buyerName: 'A & B', number: 'A&B/1' });
     expect(summarizeInvoiceXml(plik('A &amp;amp; B &amp;#x141;', '1')).buyerName).toBe('A &amp; B &#x141;');
   });
 
@@ -248,7 +248,7 @@ describe('odwołania do znaków w pliku oryginału', () => {
     const porownaj = (oryginal: string) => compareDuplicate({
       originalBytes: Buffer.from(oryginal), currentHashBase64: b64(zwykly), earlierHashesBase64: [], ourXml: plik('Łódź &amp; Syn', 'FV/Ł/1', FAKTFLOW_SYSTEM_INFO),
     });
-    expect(porownaj(plik(`${l}ódź &#38; Syn`, 'FV/Ł/1'))).toMatchObject({ verdict: 'operator', reason: 'same-content-other-program' });
+    expect(porownaj(plik(`${l}ódź &#38; Syn&#13;`, 'FV/Ł/1'))).toMatchObject({ verdict: 'operator', reason: 'same-content-other-program' });
     // Inny tekst zostaje innym tekstem: „&amp;#x141;” to nie „Ł”, a „&amp;lt;” to nie „&lt;”.
     expect(porownaj(plik('&amp;#x141;ódź &amp; Syn', 'FV/Ł/1')).verdict).toBe('foreign');
     expect(compareDuplicate({
