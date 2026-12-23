@@ -168,7 +168,7 @@ describe('strony „Dziś” i „Klienci”', () => {
       error: null,
     };
     const html = renderToStaticMarkup(await Strona(adres()));
-    expect(html).toContain(naglowek === 'Dziś' ? '1 spółka: 0 ma komplet dokumentów' : 'Liczba klientów: 1');
+    expect(html).toContain(naglowek === 'Dziś' ? '1 spółka: nie ma jeszcze kompletu dokumentów' : 'Liczba klientów: 1');
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });

@@ -32,7 +32,7 @@ export function DzisTerminy({ dzis }: { dzis: string }) {
   const terminy = najblizszeTerminy(dzis);
   if (terminy.length === 0) return null;
   return (
-    <section aria-labelledby="dzis-terminy" className="flex flex-col gap-2">
+    <section aria-labelledby="dzis-terminy" className="flex flex-col gap-2 xl:w-80 xl:shrink-0">
       <h2 id="dzis-terminy" className="text-sm font-medium">
         Najbliższe terminy działalności
       </h2>

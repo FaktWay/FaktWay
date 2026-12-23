@@ -7,6 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { cn } from '@/lib/utils';
 
 type Rodzaj = BiuroStanMiesiacaRow['rodzaj'];
 interface Opcja<T extends string> {
@@ -15,6 +16,8 @@ interface Opcja<T extends string> {
 }
 
 const WSZYSTKIE = 'wszystkie';
+/** W pikselach: `h-11` ma na telefonie 39 px, bo motyw ma mniejszy odstęp bazowy, a w liście wyboru przegrywa z jej wysokością. */
+const WYSOKOSC = 'max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]';
 
 export const RODZAJE: readonly Opcja<Rodzaj>[] = [
   { value: 'dzialalnosc', label: 'Działalności' },
@@ -24,6 +27,7 @@ export const STANY: readonly Opcja<StanKlienta>[] = [
   { value: 'do_decyzji', label: 'Do decyzji' },
   { value: 'czeka', label: 'Czeka na odpowiedź' },
   { value: 'brak_dokumentow', label: 'Brak dokumentów' },
+  { value: 'bez_ksef', label: 'Bez połączenia z KSeF' },
   { value: 'gotowy', label: 'Gotowy' },
   { value: 'zatwierdzony', label: 'Zatwierdzony' },
 ];
@@ -43,13 +47,13 @@ function Filtr<T extends string>({ nazwa, wszystkie, opcje, wartosc, onZmiana }:
   const pozycje = [{ value: WSZYSTKIE, label: wszystkie }, ...opcje];
   return (
     <Select items={pozycje} value={wartosc ?? WSZYSTKIE} onValueChange={(v) => onZmiana(v === WSZYSTKIE || !v ? '' : v)}>
-      <SelectTrigger className="w-full sm:w-44 [@media(pointer:coarse)]:h-11" aria-label={nazwa}>
+      <SelectTrigger className={cn('w-full sm:w-48', WYSOKOSC)} aria-label={nazwa}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false} className="p-1">
         <SelectGroup>
           {pozycje.map((p) => (
-            <SelectItem key={p.value} value={p.value}>
+            <SelectItem key={p.value} value={p.value} className={WYSOKOSC}>
               {p.label}
             </SelectItem>
           ))}
@@ -72,7 +76,7 @@ export interface FiltryProps {
 export function Filtry({ pole, wpis, rodzaj, stan, onWpis, onRodzaj, onStan }: FiltryProps) {
   return (
     <div role="search" className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-      <InputGroup className="sm:w-72 [@media(pointer:coarse)]:h-11">
+      <InputGroup className={cn('sm:w-72', WYSOKOSC)}>
         <InputGroupAddon>
           <RiSearchLine aria-hidden />
         </InputGroupAddon>

@@ -72,8 +72,17 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
 
   const rodzaj = filtrZAdresu(RODZAJE, parametry.get('rodzaj'));
   const stan = filtrZAdresu(STANY, parametry.get('stan'));
+  // Oznaczona firma zostaje na liście, choć nie pasuje już do filtra stanu. Bez tego
+  // pod kursor wskoczyłby następny wiersz. Każda zmiana widoku zwalnia przypięte.
+  const widok = JSON.stringify([miesiac, rodzaj, stan, wpis]);
+  const [przypiete, setPrzypiete] = useState<{ widok: string; firmy: readonly string[] }>({ widok, firmy: [] });
+  if (przypiete.widok !== widok) setPrzypiete({ widok, firmy: [] });
+  const przypnij = (tenantId: string) => setPrzypiete((p) => ({ ...p, firmy: [...p.firmy, tenantId] }));
+
   const widoczne = szukajFirm(aktualne, wpis).filter(
-    (w) => (rodzaj === null || w.rodzaj === rodzaj) && (stan === null || stanKlienta(w) === stan),
+    (w) =>
+      (rodzaj === null || w.rodzaj === rodzaj) &&
+      (stan === null || stanKlienta(w) === stan || przypiete.firmy.includes(w.tenant_id)),
   );
   const zawezone = rodzaj !== null || stan !== null || wpis.trim() !== '';
 
@@ -83,12 +92,14 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
     etapy: etapy(w),
     braki: czegoBrakuje(w),
     przycisk:
-      w.rodzaj === 'spolka' ? (
+      // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
+      w.rodzaj === 'spolka' || !w.ksef_podlaczony || w.dokumenty_komplet_o !== null ? (
         <PrzyciskDokumenty
           tenantId={w.tenant_id}
           nazwa={w.nazwa}
           miesiac={miesiac}
           komplet={w.dokumenty_komplet_o !== null}
+          onStart={() => przypnij(w.tenant_id)}
           onZapisane={(wartosc) => oznaczZapisane(w.tenant_id, wartosc)}
         />
       ) : null,
@@ -118,7 +129,7 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
             <EmptyDescription>Zmień filtry albo wpisz inną nazwę lub NIP, z kreskami lub bez.</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button type="button" variant="outline" className="[@media(pointer:coarse)]:h-11" onClick={wyczysc}>
+            <Button type="button" variant="outline" className="max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]" onClick={wyczysc}>
               Pokaż wszystkich
             </Button>
           </EmptyContent>
@@ -141,6 +152,15 @@ interface Pozycja {
   przycisk: ReactNode;
 }
 
+/** NIP nigdy nie łamie się w środku; na wąskiej tabeli rodzaj schodzi pod niego. */
+function OpisFirmy({ w }: { w: BiuroStanMiesiacaRow }) {
+  return (
+    <p className="text-muted-foreground tabular-nums">
+      <span className="whitespace-nowrap">NIP {w.nip}</span> · {NAZWY_RODZAJU[w.rodzaj]}
+    </p>
+  );
+}
+
 function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
   const router = useRouter();
   /** Cały wiersz prowadzi do klienta; klawiatura i czytnik mają link w nazwie. */
@@ -156,35 +176,35 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
         <TableHeader>
           <TableRow>
             <TableHead>Klient</TableHead>
-            <TableHead>Rodzaj</TableHead>
             {ETAPY.map(({ etap, nazwa }) => (
               <TableHead key={etap}>{nazwa}</TableHead>
             ))}
             <TableHead>Czego brakuje</TableHead>
-            <TableHead>
-              <span className="sr-only">Działanie</span>
-            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {pozycje.map(({ w, href, etapy: stany, braki, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
-              <TableCell className="max-w-56 whitespace-normal">
-                <Link href={href} prefetch={false} className="font-medium break-words hover:underline">
+              <TableCell className="min-w-52 whitespace-normal">
+                <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
                   {w.nazwa}
                 </Link>
-                <span className="text-muted-foreground block tabular-nums">NIP {w.nip}</span>
+                <OpisFirmy w={w} />
               </TableCell>
-              <TableCell>{NAZWY_RODZAJU[w.rodzaj]}</TableCell>
               {ETAPY.map(({ etap, nazwa }) => (
                 <TableCell key={etap}>
                   <KropkaEtapu etap={etap} nazwa={nazwa} stan={stany[etap]} />
                 </TableCell>
               ))}
-              <TableCell data-braki className="min-w-48 whitespace-normal">
-                {braki}
+              <TableCell className="whitespace-normal">
+                {/* Przycisk stoi obok zdania, a w wąskiej tabeli przechodzi pod nie. */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span data-braki className="min-w-40 flex-1">
+                    {braki}
+                  </span>
+                  {przycisk}
+                </div>
               </TableCell>
-              <TableCell className="text-right">{przycisk}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -202,9 +222,7 @@ function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
             <Link href={href} prefetch={false} className="font-medium break-words after:absolute after:inset-0">
               {w.nazwa}
             </Link>
-            <p className="text-muted-foreground tabular-nums">
-              NIP {w.nip} · {NAZWY_RODZAJU[w.rodzaj]}
-            </p>
+            <OpisFirmy w={w} />
           </div>
           <p data-braki>{braki}</p>
           <ul aria-label="Etapy" className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
