@@ -8,7 +8,14 @@ import { miesiac, profil } from '../generatory/ksiegowosc';
 import { opcje } from '../generatory/ustawienia';
 
 /** Niezmienniki składek społecznych (plan filtra B4.2, NZ-ZUS; rejestr RP-ZUS-*). */
-const ZUS = parametryRoku(2026)!.zus.liczby;
+const PARAMETRY_ZUS = parametryRoku(2026)!.zus.liczby;
+/**
+ * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) podana tutaj, nie z parametrów roku:
+ * w parametrach może być pusta, dopóki nie ma zatwierdzonej reguły. Samą wartość
+ * w parametrach sprawdza `tests/unit/ksiegowosc-parametry.test.ts`.
+ */
+const STOPA_FP_PB = 245;
+const ZUS: LiczbyZus = { ...PARAMETRY_ZUS, stopaFunduszPracy: { ...PARAMETRY_ZUS.stopaFunduszPracy, wartosc: STOPA_FP_PB } };
 const etap = fc.constantFrom('pelny', 'preferencyjny', 'ulga_na_start', 'etat_obok') as fc.Arbitrary<'pelny' | 'preferencyjny' | 'ulga_na_start' | 'etat_obok'>;
 const pierwszyDzienRoku = '2026-01-01';
 

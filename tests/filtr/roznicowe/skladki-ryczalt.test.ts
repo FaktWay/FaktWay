@@ -22,7 +22,13 @@ import { skladkiWyrocznia, type EtapZusWyrocznia, type ParametryZus } from '../w
  */
 const P = parametryRoku(2026)!;
 const w = (l: { wartosc: number | null }) => l.wartosc as number;
-const ZUS = P.zus.liczby;
+/**
+ * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) podana tutaj, nie z parametrów roku:
+ * w parametrach może być pusta, dopóki nie ma zatwierdzonej reguły. Samą wartość
+ * w parametrach sprawdza `tests/unit/ksiegowosc-parametry.test.ts`.
+ */
+const STOPA_FP_PB = 245;
+const ZUS: LiczbyZus = { ...P.zus.liczby, stopaFunduszPracy: { ...P.zus.liczby.stopaFunduszPracy, wartosc: STOPA_FP_PB } };
 const parametryZus = (z: LiczbyZus): ParametryZus => ({
   prognozowanePrzecietneGr: w(z.prognozowanePrzecietneWynagrodzenie),
   placaMinimalnaGr: w(z.placaMinimalna),
