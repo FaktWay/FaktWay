@@ -5,7 +5,7 @@
   "rok": 2027,
   "policzyla": "księgowa AI, dwa klucze, R-0007-v3 i R-0020-v3",
   "data": "2026-12-22",
-  "uwagi": "",
+  "uwagi": "39 dat przepisanych z przykładów 1-13 zatwierdzonej reguły R-0020-v3. Policzył je osobny kalkulator księgowej AI, nie ten program. Ryczałt za grudzień: art. 21 ust. 1 ustawy o zryczałtowanym podatku dochodowym (t.j. Dz.U. 2025 poz. 843), „w terminie do dnia 20 następnego miesiąca, a za miesiąc grudzień – w terminie do dnia 20 stycznia następnego roku podatkowego”.",
   "zalozenia": {
     "forma": "ryczalt",
     "vat": "czynny",
