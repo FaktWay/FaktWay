@@ -86,7 +86,8 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
       metoda_kasowa:
         `faktura ${numer} jest rozliczana metodą kasową (P_16). Okres zależy wtedy od daty zapłaty, której FaktWay w tym pliku nie rozstrzyga.`,
       data_niejasna:
-        `faktura ${numer} ma w KSeF kilka dat sprzedaży albo okres zamiast jednej daty, więc FaktWay nie wie, do którego miesiąca należy.`,
+        `faktura ${numer} ma w KSeF pozycje z różnymi datami sprzedaży, okres zamiast jednej daty albo nieczytelną datę sprzedaży, ` +
+        'więc FaktWay nie wie, do którego miesiąca należy.',
     };
     this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} ${opis[powod]} Plik nie powstał, żeby faktura nie trafiła do złego okresu. ${WYJSCIE} (KPiR i CSV z FaktWay działają).`;
     this.name = 'JpkV7mOkresVatError';

@@ -33,7 +33,7 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import { vatMiesiaca, type VatMiesiaca } from './vat';
 import { czytajWpisyKpir, czytajWpisyReczne, NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from './wpisy-reczne';
 import { srodowiskoMf } from './wysylka-jpk/certyfikaty';
-import { czytajWysylki, nadwyzkaPrzyjetej, ostatniaPrzyjeta, type Wysylka } from './wysylka-jpk/zapis';
+import { czytajWysylki, nadwyzkaPrzyjetej, type Wysylka } from './wysylka-jpk/zapis';
 
 export type ZrodloNadwyzki = 'mf' | 'klient' | 'zatwierdzone' | 'ten_miesiac';
 
@@ -136,27 +136,6 @@ export async function czytajVat(
     wynik: nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null,
     wysylki: wysylki.filter((w) => w.okres === `${miesiac}-01`),
   };
-}
-
-/**
- * Zdanie, gdy kwoty miesiąca różnią się od ostatniej deklaracji przyjętej przez MF
- * (np. faktura za styczeń wystawiona po wysłaniu stycznia); inaczej null, także
- * bez kwot. Środowisko jak przy celu złożenia pliku (`plikJpkV7m`).
- */
-export function zmianaPoWyslaniu(dane: Extract<DaneVat, { ok: true }>): string | null {
-  const { wynik, miesiac } = dane;
-  const deklaracja = ostatniaPrzyjeta(dane.wysylki, `${miesiac}-01`, srodowiskoMf() ?? 'produkcja')?.deklaracja;
-  if (!wynik?.ok || !deklaracja) return null;
-  const teSame =
-    deklaracja.P_38 * 100 === wynik.naleznyGr &&
-    deklaracja.P_48 * 100 === wynik.naliczonyGr &&
-    deklaracja.P_51 * 100 === wynik.doZaplatyGr &&
-    deklaracja.P_62 * 100 === wynik.nadwyzkaNaNastepnyGr;
-  if (teSame) return null;
-  return (
-    `Kwoty VAT za ${monthLabel(miesiac)} zmieniły się po wysłaniu: różnią się od ostatniej deklaracji przyjętej przez MF, ` +
-    'więc następny plik JPK_V7M za ten miesiąc będzie korektą.'
-  );
 }
 
 interface NadwyzkiZatwierdzone {

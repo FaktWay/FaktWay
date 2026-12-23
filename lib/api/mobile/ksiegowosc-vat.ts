@@ -27,11 +27,11 @@ import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import type { Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { dodajZaplateReczna } from '@/lib/ksiegowosc/ten-miesiac-zapis';
-import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, zmianaPoWyslaniu, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
+import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 import { pobierzJpkV7m } from '@/lib/ksiegowosc/vat-plik';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
-import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
+import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki, zmianaPoWyslaniu } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
 import { ostatniMiesiacZaplatyRecznej, ZAPLATA_RECZNA_OD } from '@/lib/ksiegowosc/zaplata-reczna';
 
 /**
@@ -188,7 +188,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
 
   const wynik = dane.wynik;
   const policzony = wynik?.ok ? wynik : null;
-  const poWyslaniu = zmianaPoWyslaniu(dane);
+  const poWyslaniu = zmianaPoWyslaniu(dane, srodowisko);
   // Ta sama granica co `plikJpkV7m`: klient wie od razu, zanim wpisze dane osoby.
   const przedV7m3 = miesiac < '2026-02';
   const odpowiedz: VatTelefonuOdpowiedz = {
