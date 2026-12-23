@@ -103,6 +103,25 @@ export function ruleKeyOf(payload: Record<string, unknown>) {
 }
 
 /**
+ * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
+ * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
+ * Baza trzyma grosze (NUMERIC 12,2), a widełki z ładunku bywają dłuższe, stąd pół grosza.
+ */
+export function isSameRule(
+  saved: { kpir_column: string | null; category_label: string | null; min_amount: number | null; max_amount: number | null },
+  payload: Record<string, unknown>,
+): boolean {
+  const sameAmount = (a: number | null, b: unknown) =>
+    a !== null && typeof b === 'number' && Math.abs(Number(a) - b) < 0.0051;
+  return (
+    saved.kpir_column === payload.kpirColumn &&
+    saved.category_label === payload.categoryLabel &&
+    sameAmount(saved.min_amount, payload.minAmount) &&
+    sameAmount(saved.max_amount, payload.maxAmount)
+  );
+}
+
+/**
  * Zdanie po polsku o tym, co się zmieniło.
  *
  * Kolejność sprawdzeń nie jest przypadkowa: najpierw to, co dla człowieka
@@ -291,22 +310,19 @@ export async function readState(
 
   if (kind === 'expense.rule') {
     // Taka sama reguła nie przeszkadza (wykonawca uzna ją za zapisaną);
-    // inna kolumna albo kategoria unieważnia pytanie.
+    // inna kolumna, kategoria albo widełki unieważniają pytanie.
     const key = ruleKeyOf(payload);
     const { data, error } = await createAdminClient()
       .from('categorization_rules')
-      .select('kpir_column, category_label')
+      .select('id, kpir_column, category_label, min_amount, max_amount')
       .eq('tenant_id', tenantId)
       .eq('match_type', key.match_type)
       .eq('match_value', key.match_value)
       .maybeSingle();
     if (error) throw new Error(error.message);
-    const other =
-      data && (data.kpir_column !== payload.kpirColumn || data.category_label !== payload.categoryLabel)
-        ? data
-        : null;
+    const other = data && !isSameRule(data, payload) ? data : null;
     return {
-      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.category_label } : {}) },
+      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.id } : {}) },
       context: {},
     };
   }

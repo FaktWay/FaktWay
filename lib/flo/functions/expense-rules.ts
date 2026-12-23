@@ -28,7 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf, ruleKeyOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -457,8 +457,8 @@ export async function invalidateRulesForTenant(
  *
  * PONOWIENIE: kluczem jest UNIQUE (firma, rodzaj dopasowania, wartość) z 00034.
  * Wykonanie przerwane po zapisie albo taka sama reguła dodana obok to sukces,
- * bez drugiego wiersza i bez zmiany widełek tej, która już jest. Inna reguła
- * tego sprzedawcy to odmowa; zwykle zatrzyma ją już `readState`.
+ * bez drugiego wiersza. Inna reguła tego sprzedawcy (kolumna, kategoria albo
+ * widełki, także ich brak) to odmowa bez nadpisania; zwykle zatrzyma ją już `readState`.
  */
 registerFloHandler('expense.rule', async (ctx) => {
   const payload = ctx.proposal.payload ?? {};
@@ -492,13 +492,13 @@ registerFloHandler('expense.rule', async (ctx) => {
   if (error?.code === '23505') {
     const { data: saved, error: readError } = await createAdminClient()
       .from('categorization_rules')
-      .select('kpir_column, category_label')
+      .select('kpir_column, category_label, min_amount, max_amount')
       .eq('tenant_id', ctx.proposal.tenant_id)
       .eq('match_type', key.match_type)
       .eq('match_value', key.match_value)
       .maybeSingle();
     if (readError) throw new Error(readError.message);
-    if (saved?.kpir_column !== kpirColumn || saved.category_label !== categoryLabel) {
+    if (!saved || !isSameRule(saved, payload)) {
       throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
     }
     return {

@@ -318,7 +318,7 @@ describe('serwer ocenia zgodę po tym samym widoku co ekran', () => {
 describe('zapis reguły jest odporny na ponowienie', () => {
   const regula = (pola: Record<string, unknown> = {}) => ({
     id: 'regula-1', tenant_id: TENANT, match_type: 'name_exact', match_value: 'Sklep Biurowy',
-    kpir_column: 'col_13', category_label: 'biurowe', min_amount: null, max_amount: null, ...pola,
+    kpir_column: 'col_13', category_label: 'biurowe', min_amount: 40, max_amount: 250, ...pola,
   });
 
   it('wykonanie przerwane po zapisie reguły: ponowna zgoda kończy kartę, reguła jest jedna', async () => {
@@ -333,7 +333,7 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     expect(db.tables.categorization_rules).toHaveLength(1);
   });
 
-  it('taka sama reguła dodana przed zgodą: sukces, widełki istniejącej bez zmian', async () => {
+  it('taka sama reguła dodana przed zgodą: sukces bez drugiego wiersza', async () => {
     await utworz['expense.rule']();
     const karta = await otwartaKarta('expense.rule');
     db.tables.categorization_rules.push(regula());
@@ -344,6 +344,9 @@ describe('zapis reguły jest odporny na ponowienie', () => {
   it.each([
     ['inna kolumna', { kpir_column: 'col_10' }],
     ['inna kategoria', { category_label: 'towary' }],
+    ['reguła z innymi widełkami', { max_amount: 5000 }],
+    ['reguła różna o grosz', { min_amount: 40.01 }],
+    ['reguła bez widełek', { min_amount: null, max_amount: null }],
   ])('%s dodana przed zgodą: karta nieaktualna ze zdaniem, reguła bez zmian', async (_nazwa, pola) => {
     await utworz['expense.rule']();
     const karta = await otwartaKarta('expense.rule');
@@ -355,10 +358,13 @@ describe('zapis reguły jest odporny na ponowienie', () => {
     expect(db.tables.categorization_rules).toEqual([regula(pola)]);
   });
 
-  it('wykonawca sam nie nadpisuje innej reguły, gdy wyścig ominął sprawdzenie', async () => {
+  it.each([
+    ['inna kolumna', { kpir_column: 'col_10' }],
+    ['reguła bez widełek', { min_amount: null, max_amount: null }],
+  ])('wykonawca sam nie nadpisuje innej reguły, gdy wyścig ominął sprawdzenie: %s', async (_nazwa, pola) => {
     await utworz['expense.rule']();
     const karta = await otwartaKarta('expense.rule');
-    db.tables.categorization_rules.push(regula({ kpir_column: 'col_10' }));
+    db.tables.categorization_rules.push(regula(pola));
     const proposal = wiersz(karta.id) as never;
     await expect(
       getFloHandler('expense.rule')!({ proposal, userId: 'user-1', approvalId: 'a', snapshot: {} }),

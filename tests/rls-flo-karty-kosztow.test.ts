@@ -262,7 +262,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     const sprzedawca = 'Firma "ABC", Sp. z o.o. (test)';
     const karta1 = buildRuleProposal({
       tenantId: ORG_A, sellerName: sprzedawca, sellerNip: null, categoryLabel: 'biurowe', kpirColumn: 'col_13',
-      amounts: [100, 100], now: LISTOPAD,
+      amounts: [100.01, 100.01], now: LISTOPAD,
     })!;
     expect(await createProposal(karta1)).toMatchObject({ status: 'created' });
     const regula = await otwarta('expense.rule');
