@@ -11,8 +11,15 @@
 # Zatrzymany skrypt (TERM, INT, HUP) zatrzymuje też polecenie. SIGKILL na sam skrypt,
 # bez jego grupy procesów, zostawia polecenie bez blokady: tego nie da się obsłużyć.
 #
-# Kod wyjścia: taki jak polecenia; 2 to złe użycie albo brak repo lub narzędzia.
+# Na macOS przed startem polecenia pilnuje miejsca na dysku: gdy jest go mało, usuwa
+# `.next/cache` własnej kopii roboczej (build go odtworzy), a gdy to nie wystarcza, odmawia.
+# Cudzych kopii nie rusza.
+#
+# Kod wyjścia: taki jak polecenia; 2 to złe użycie albo brak repo lub narzędzia; 3 to brak miejsca.
 set -uo pipefail
+
+SPRZATAJ_PONIZEJ_GB=12
+ODMOW_PONIZEJ_GB=6
 
 [ $# -gt 0 ] || { echo "Użycie: bash scripts/dev/po-kolei.sh <polecenie> [argumenty]" >&2; exit 2; }
 # Wywołanie w środku zajęcia nie czeka samo na siebie. Zmienna to PID trzymającego skryptu:
@@ -59,6 +66,37 @@ if [ "$wynik" != 0 ]; then
   exit 2
 fi
 printf '%s, od %s: %s\n' "$PWD" "$(date +%H:%M)" "$*" >"$blokada"
+
+# Wolne miejsce w kB; pusto, gdy nie da się odczytać albo to nie macOS.
+wolne_kb() {
+  [ "$(uname 2>/dev/null)" = Darwin ] || return 0
+  df -Pk . 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }'
+}
+# 5505024 kB to „5,2 GB”, w dół, żeby 5,99 nie wyszło jako 6.
+gb() { echo "$(($1 / 1048576)),$(($1 % 1048576 * 10 / 1048576)) GB"; }
+
+wolne="$(wolne_kb)"
+if [ -n "$wolne" ] && [ "$wolne" -lt $((SPRZATAJ_PONIZEJ_GB * 1048576)) ]; then
+  kopia="$(git rev-parse --show-toplevel 2>/dev/null)"
+  # Dowiązanie mogłoby prowadzić do cudzej kopii.
+  if [ -n "$kopia" ] && [ ! -L "$kopia/.next" ] && [ ! -L "$kopia/.next/cache" ] && [ -d "$kopia/.next/cache" ]; then
+    if rm -rf "$kopia/.next/cache"; then
+      echo "Na dysku było tylko $(gb "$wolne"), więc usunąłem $kopia/.next/cache (build go odtworzy)." >&2
+    fi
+    wolne="$(wolne_kb)"
+  fi
+  if [ -n "$wolne" ] && [ "$wolne" -lt $((ODMOW_PONIZEJ_GB * 1048576)) ]; then
+    # Liczenie folderów trwa: kolejka idzie dalej bez tego skryptu.
+    exec 9>&-
+    echo "Nie zaczynam: na dysku jest $(gb "$wolne"), a potrzeba co najmniej $ODMOW_PONIZEJ_GB GB. Miejsce zajmują foldery .next w kopiach roboczych, największe:" >&2
+    git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r inna; do
+      if [ -d "$inna/.next" ]; then du -sk "$inna/.next" 2>/dev/null; fi
+    done | sort -rn | head -n 5 | while IFS=$'\t' read -r kb folder; do
+      echo "  $(gb "$kb")  $(basename "$(dirname "$folder")")" >&2
+    done
+    exit 3
+  fi
+fi
 
 # Wszyscy potomkowie procesu $1, jednym odczytem listy procesów.
 potomkowie() {
