@@ -11,6 +11,7 @@ import { getPanelMfaState } from '@/lib/auth/panel-mfa';
 import { PASSKEY_SESSION_COOKIE } from '@/lib/auth/passkey/session-marker';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
+import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { isMaintenanceMode, MAINTENANCE_PATH } from '@/lib/feature-flags/maintenance';
 import { BUYER_PAGE_HEADERS, isBuyerInvoicePath } from '@/lib/invoice-share/policy';
 import { isTelemetryTunnelPath } from '@/lib/telemetry-tunnel';
@@ -199,10 +200,12 @@ const APP_HOME = '/dashboard';
  * Proxy / „middleware” — odświeżenie sesji Supabase + reguły routingu.
  *
  * Reguły:
- *  0. Zalogowany na `/` (landing) → `APP_HOME` (pulpit aplikacji).
+ *  0. Zalogowany na `/` (landing) → `APP_HOME` (pulpit aplikacji), a pracownik
+ *     biura do `/biuro` (`celPoLogowaniu`, jak po zalogowaniu).
  *  1. Niezalogowany na trasie spoza `isPublicPath` → `/login?redirect=…`.
- *  2. Zalogowany na /login lub /register → bezpieczny cel z `redirect`, inaczej `APP_HOME`.
- *  3. Bootstrap `ksef.active_org` na chronionych trasach (bez /onboarding, bez /api).
+ *  2. Zalogowany na /login lub /register → bezpieczny cel z `redirect`, inaczej jak w regule 0.
+ *  3. Bootstrap `ksef.active_org` na chronionych trasach (bez /onboarding, bez /api),
+ *     w tym samym żądaniu, bez przekierowania.
  *  4. /onboarding — bez redirectu z proxy (soft-nav loop); strona sama decyduje.
  *  5. Supabase nie odpowiada w terminie bramki, GoTrue ma awarię albo odmawia
  *     limitem (429), zapytanie o członkostwo zwraca błąd: chroniona trasa
@@ -361,7 +364,7 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   // dostępny na każdym urządzeniu (FaktWay 1.0, bez bramki BUG-008).
   if (userId && path === '/') {
     const url = request.nextUrl.clone();
-    url.pathname = APP_HOME;
+    url.pathname = await celPoLogowaniu(supabase, APP_HOME);
     url.search = '';
     const res = NextResponse.redirect(url);
     withSessionCookies(res);
@@ -386,9 +389,10 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     const url = request.nextUrl.clone();
     const target = new URL(safeRedirectPath(request.nextUrl.searchParams.get('redirect')), request.nextUrl);
     const loops = target.pathname === '/login' || target.pathname === '/register';
-    url.pathname = loops ? APP_HOME : target.pathname;
-    url.search = loops ? '' : target.search;
-    url.hash = loops ? '' : target.hash;
+    const home = loops || target.pathname + target.search + target.hash === APP_HOME;
+    url.pathname = home ? await celPoLogowaniu(supabase, APP_HOME) : target.pathname;
+    url.search = home ? '' : target.search;
+    url.hash = home ? '' : target.hash;
     const res = NextResponse.redirect(url);
     withSessionCookies(res);
     return res;
@@ -496,9 +500,12 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     const preferred = memberships.find((m) => m.organization_id === lastActive);
     const choice = preferred?.organization_id ?? memberships[0]!.organization_id;
 
-    const targetUrl = request.nextUrl.clone();
-    const res = NextResponse.redirect(targetUrl);
-    withSessionCookies(res);
+    // Firmę dostaje od razu strona (ciasteczko żądania), a przeglądarka zapisuje
+    // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
+    // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
+    // kręcił się tu 20 razy przy każdym logowaniu.
+    request.cookies.set(ACTIVE_ORG_COOKIE, choice);
+    const res = withSessionCookies(NextResponse.next({ request }));
     res.cookies.set({
       name: ACTIVE_ORG_COOKIE,
       value: choice,

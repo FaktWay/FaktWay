@@ -206,7 +206,8 @@ const scenarios: Scenario[] = [
   // Przekierowania.
   { name: 'zalogowany na landingu → pulpit', path: '/', status: 307, location: '/dashboard' },
   { name: 'zalogowany na /login → pulpit', path: '/login', status: 307, location: '/dashboard' },
-  { name: 'wybór firmy przy pierwszym wejściu', path: '/dashboard', status: 307, location: '/dashboard' },
+  // Bez przekierowania na ten sam adres (`logowanie-bez-petli.test.ts`): strona idzie dalej z wybraną firmą.
+  { name: 'wybór firmy przy pierwszym wejściu', path: '/dashboard', status: 200 },
   { name: 'bez firmy → onboarding', path: '/dashboard', setup: () => { fixture.memberships = 0; }, status: 307, location: '/onboarding' },
   // FaktWay 1.0: panel działa na telefonie, bez bramki /mobile. Zalogowany telefon jedzie na pulpit.
   { name: 'telefon, zalogowany na landingu → pulpit', path: '/', opts: { phone: true }, status: 307, location: '/dashboard' },

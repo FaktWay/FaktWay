@@ -173,7 +173,8 @@ describe.each(['hs256', 'es256'] as const)('klucze %s', (mode) => {
     it('wybór firmy: zapytania do bazy idą dalej do bazy', async () => {
       const response = await updateSession(request('/dashboard', { org: false }));
 
-      expect(response.status).toBe(307);
+      // Od 23.12.2026 bez przekierowania na ten sam adres (`logowanie-bez-petli.test.ts`).
+      expect(passedToRoute(response)).toBe(true);
       expect(response.cookies.get(ACTIVE_ORG_COOKIE)?.value).toBe(org);
       expect(userCalls).toBe(1);
     });
