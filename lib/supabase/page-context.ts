@@ -7,8 +7,8 @@
  * sfałszowane, RLS na tabelach faktycznych danych biznesowych (faktury,
  * expenses) i tak filtruje przez `is_member_of()` — admin client służy
  * wyłącznie do podjęcia decyzji "czy renderować dashboard czy przekierować
- * na /onboarding", po której wszystkie kolejne odczyty idą przez user-context
- * `supabase` zwracane w kontekście.
+ * na /onboarding (pracownika biura bez firmy: do /biuro)", po której wszystkie
+ * kolejne odczyty idą przez user-context `supabase` zwracane w kontekście.
  *
  * Jedno sprawdzenie sesji i jedno zapytanie o członkostwo na żądanie RSC
  * (sesja 9 planu skalowania): użytkownik i wiersze członkostw to te same
@@ -25,7 +25,7 @@
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 
-import { getCachedMembershipRowsWithTenants, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
+import { adresBezFirmy, getCachedMembershipRowsWithTenants, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { ACTIVE_ORG_COOKIE, getActiveOrgIdFromCookies } from './active-org';
 import { createClient } from './server';
 import type { UserRole } from './auth-context';
@@ -52,11 +52,9 @@ export const getPageContext = cache(async (): Promise<PageContext> => {
   if (!user) redirect('/login');
 
   const activeOrg = await getActiveOrgIdFromCookies();
-  if (!activeOrg) redirect('/onboarding');
-
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   const membership = rows.find((row) => row.organization_id === activeOrg);
-  if (!membership) redirect('/onboarding');
+  if (!activeOrg || !membership) redirect(await adresBezFirmy(rows));
 
   return {
     supabase: await createClient(),

@@ -178,6 +178,18 @@ describe('menu konta', () => {
     expect(menu.textContent).not.toContain('Alfa');
   });
 
+  it('bez żadnej firmy (Z-056): bez linków, które wymagają firmy, z wylogowaniem i drogą do założenia firmy', async () => {
+    await pokaz(
+      <ProfileMenu email="a@example.test" company={null} memberships={[]} biuroLink biuro={{ nazwa: 'Biuro Testowe', firma: null }} defaultOpen />,
+      '/biuro',
+    );
+    const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    expect(adresy(menu)).toEqual(['/onboarding', '/biuro']);
+    expect(menu.textContent).toContain('Biuro Testowe');
+    expect(menu.textContent).not.toContain('Moje firmy');
+    expect(menu.querySelector('form button[type="submit"]')?.textContent).toBe('Wyloguj');
+  });
+
   it.each([['pracownik biura w firmie klienta', BIURO, '/invoices'], ['osoba bez biura', null, '/biuro']] as const)(
     '%s: menu jak dotąd', async (_opis, biuro, pathname) => {
       const menu = await menuKonta(biuro, pathname);

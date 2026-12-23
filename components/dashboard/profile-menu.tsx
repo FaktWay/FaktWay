@@ -177,6 +177,8 @@ export function ProfileMenu({
   const router = useRouter()
   const pathname = usePathname()
   const wPanelu = biuro !== null && czyWPaneluBiura(pathname)
+  // Ustawienia konta są w ramce ustawień firmy, więc bez firmy odsyłałyby z powrotem do panelu.
+  const bezFirmy = biuro !== null && biuro.firma === null
   const podpis = wPanelu ? (biuro.nazwa ?? 'Panel biura') : company
   const [isPending, startTransition] = useTransition()
 
@@ -240,7 +242,12 @@ export function ProfileMenu({
           {memberships.length > 0 ? (
             <CompaniesSubmenu memberships={memberships} isPending={isPending} onSwitch={handleSwitch} />
           ) : null}
-          {wPanelu ? (
+          {bezFirmy ? (
+            <DropdownMenuItem render={<Link href='/onboarding' prefetch={false} />}>
+              <RiAddLine aria-hidden />
+              <span>Załóż firmę lub dołącz</span>
+            </DropdownMenuItem>
+          ) : wPanelu ? (
             <>
               <DropdownMenuItem render={<Link href='/settings/security' prefetch={false} />}>
                 <RiShieldKeyholeLine aria-hidden />

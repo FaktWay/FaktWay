@@ -11,7 +11,8 @@ import { getPanelMfaState } from '@/lib/auth/panel-mfa';
 import { PASSKEY_SESSION_COOKIE } from '@/lib/auth/passkey/session-marker';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
-import { celPoLogowaniu } from '@/lib/biuro/dostep';
+import { celPoLogowaniu, dostepDoBiura } from '@/lib/biuro/dostep';
+import { czyWPaneluBiura, NAGLOWEK_SCIEZKI, PANEL_BIURA } from '@/lib/biuro/nawigacja';
 import { isMaintenanceMode, MAINTENANCE_PATH } from '@/lib/feature-flags/maintenance';
 import { BUYER_PAGE_HEADERS, isBuyerInvoicePath } from '@/lib/invoice-share/policy';
 import { isTelemetryTunnelPath } from '@/lib/telemetry-tunnel';
@@ -207,6 +208,7 @@ const APP_HOME = '/dashboard';
  *  2. Zalogowany na /login lub /register → bezpieczny cel z `redirect`, inaczej jak w regule 0.
  *  3. Bootstrap `ksef.active_org` na chronionych trasach (bez /onboarding, bez /api),
  *     w tym samym żądaniu, bez przekierowania.
+ *     Bez żadnej firmy: `/onboarding`, a pracownik biura `/biuro` (Z-056).
  *  4. /onboarding — bez redirectu z proxy (soft-nav loop); strona sama decyduje.
  *  5. Supabase nie odpowiada w terminie bramki, GoTrue ma awarię albo odmawia
  *     limitem (429), zapytanie o członkostwo zwraca błąd: chroniona trasa
@@ -236,6 +238,8 @@ function logGateTimeout(step: string, outcome: string): void {
 }
 
 async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
+  // Przed pierwszym `NextResponse.next({ request })`, które kopiuje nagłówki.
+  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname);
   let supabaseResponse = NextResponse.next({ request });
   // Nagłówki, które `@supabase/ssr` podaje w `setAll` razem z ciasteczkami
   // sesji (`Cache-Control: private, no-store…`, `Expires`, `Pragma`). Odpowiedź
@@ -480,8 +484,14 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     }
 
     if (wybor.status === 'brak-firm') {
+      // O biuro pytamy dopiero tu: kto ma firmę, nie płaci za to zapytaniem.
+      const biuro = await gate.within(dostepDoBiura(supabase).catch(() => 'blad' as const));
+      if (biuro === TIMED_OUT) return gateFailed('biuro');
+      // Powód jest już w logu (`[biuro] dostęp`).
+      if (biuro === 'blad') return sessionUnavailable();
+      if (biuro && czyWPaneluBiura(path)) return supabaseResponse;
       const url = request.nextUrl.clone();
-      url.pathname = '/onboarding';
+      url.pathname = biuro ? PANEL_BIURA : '/onboarding';
       url.search = '';
       const res = NextResponse.redirect(url);
       withSessionCookies(res);

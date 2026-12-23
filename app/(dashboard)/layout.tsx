@@ -33,10 +33,13 @@ import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
  * Ramka pracownika biura. Bez flagi nie pyta bazy, a osoba bez biura kosztuje
  * jedno `moje_biura`, to samo, które i tak czyta menu profilu (`cache`).
  */
-async function ramkaBiura(): Promise<RamkaBiura | null> {
+async function ramkaBiura(maFirme: boolean): Promise<RamkaBiura | null> {
   if (!(await pokazPanelBiura())) return null;
-  const [nazwa, { activeName }] = await Promise.all([nazwaBiura(), getDashboardOrgSwitcherProps()]);
-  return { nazwa, firma: activeName };
+  const [nazwa, firma] = await Promise.all([
+    nazwaBiura(),
+    maFirme ? getDashboardOrgSwitcherProps().then(({ activeName }) => activeName) : null,
+  ]);
+  return { nazwa, firma };
 }
 
 /**
@@ -62,15 +65,16 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await assertDashboardShellAccess();
+  const { maFirme } = await assertDashboardShellAccess();
 
   // Identity dla PostHog (Faza 31 Krok 5) i imię do menu. `assertDashboardShellAccess`
   // już potwierdziło sesję i aktywną org — tu ten sam użytkownik z `cache()`
   // na żądanie (bez drugiego wywołania GoTrue) i aktywna org z cookie.
   const [user, activeOrg, biuro] = await Promise.all([
     getDashboardSessionUser(),
-    getActiveOrgIdFromCookies(),
-    ramkaBiura(),
+    // Bez firmy ciasteczko jest nieaktualne: nie trafia do pomiarów ani harmonogramu.
+    maFirme ? getActiveOrgIdFromCookies() : null,
+    ramkaBiura(maFirme),
   ]);
 
   // Harmonogram skrzynki: ktoś z firmy jest aktywny (firma gorąca przez 24 h).
