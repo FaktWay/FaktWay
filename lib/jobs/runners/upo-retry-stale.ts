@@ -243,6 +243,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     return scanned;
   }
   const staleScanned = await addReceiptEvents(stale, STALE_RETRY_BUDGET);
+  const pausedReceipts = pausedSkipped;
   type MissingCandidate = { id: string; tenant_id: string; ksef_number: string };
   // PostgREST's null filter on an empty embed is an anti-join. Known
   // acceptance timestamps and legacy NULL timestamps use separate pages so
@@ -331,6 +332,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   const known = await scanMissing(false, MAX_RETRIES_PER_RUN - LEGACY_MISSING_RESERVE);
   const legacy = await scanMissing(true, MAX_RETRIES_PER_RUN);
   const missingCount = known.scanned + legacy.scanned;
+  const pausedMissing = pausedSkipped - pausedReceipts;
 
   // Wpisy po limicie prób: tylko miejsca, które zostały. Strona zależy od godziny
   // przebiegu, więc każdy wpis dostaje kolejkę bez względu na wysokość licznika
@@ -359,7 +361,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   });
   // L1a: strony pełne faktur firm w pauzie po 429 też „obcinają” skan, ale to
   // nie wymaga operatora — następny przebieg po końcu pauzy je dokończy.
-  if (scanTruncated && pausedSkipped > 0) {
+  if (scanTruncated && pausedMissing > 0) {
     logger.info('UPO retry: skan brakujących UPO przerwany przez faktury firm w pauzie po 429 — dokończy następny przebieg', {
       knownScanned: known.scanned, legacyScanned: legacy.scanned, pausedSkipped,
     });
