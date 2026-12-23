@@ -6,11 +6,19 @@ import type { DashboardNavItem } from '@/lib/dashboard-nav-config';
 export interface RamkaBiura {
   /** `null`: biur jest kilka albo nazwy nie udało się wczytać. */
   nazwa: string | null;
-  /** Nazwa aktywnej firmy. */
-  firma: string;
+  /** Nazwa aktywnej firmy; `null`: osoba nie należy do żadnej firmy (Z-056). */
+  firma: string | null;
 }
 
 export const PANEL_BIURA = '/biuro';
+
+/**
+ * Adres strony z proxy dla ramki panelu, która sama go nie zna. Proxy ustawia
+ * go w każdym żądaniu z bramką sesji, czyli na każdej stronie panelu, więc
+ * wartość z przeglądarki tam nie dochodzi. Służy tylko
+ * do wyboru przekierowania, nigdy do decyzji o dostępie.
+ */
+export const NAGLOWEK_SCIEZKI = 'x-faktway-sciezka';
 
 /** Ekrany panelu: menu po lewej, zakładki na telefonie i ⌘K. Bez pobierania z góry, bo każdy czyta dane biura. */
 export const POZYCJE_BIURA: readonly DashboardNavItem[] = [

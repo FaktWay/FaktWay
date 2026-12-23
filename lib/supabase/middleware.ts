@@ -11,7 +11,8 @@ import { getPanelMfaState } from '@/lib/auth/panel-mfa';
 import { PASSKEY_SESSION_COOKIE } from '@/lib/auth/passkey/session-marker';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
-import { celPoLogowaniu } from '@/lib/biuro/dostep';
+import { celPoLogowaniu, dostepDoBiura } from '@/lib/biuro/dostep';
+import { czyWPaneluBiura, NAGLOWEK_SCIEZKI, PANEL_BIURA } from '@/lib/biuro/nawigacja';
 import { isMaintenanceMode, MAINTENANCE_PATH } from '@/lib/feature-flags/maintenance';
 import { BUYER_PAGE_HEADERS, isBuyerInvoicePath } from '@/lib/invoice-share/policy';
 import { isTelemetryTunnelPath } from '@/lib/telemetry-tunnel';
@@ -207,6 +208,7 @@ const APP_HOME = '/dashboard';
  *  2. Zalogowany na /login lub /register → bezpieczny cel z `redirect`, inaczej jak w regule 0.
  *  3. Bootstrap `ksef.active_org` na chronionych trasach (bez /onboarding, bez /api),
  *     w tym samym żądaniu, bez przekierowania.
+ *     Bez żadnej firmy: `/onboarding`, a pracownik biura `/biuro` (Z-056).
  *  4. /onboarding — bez redirectu z proxy (soft-nav loop); strona sama decyduje.
  *  5. Supabase nie odpowiada w terminie bramki, GoTrue ma awarię albo odmawia
  *     limitem (429), zapytanie o członkostwo zwraca błąd: chroniona trasa
@@ -236,6 +238,8 @@ function logGateTimeout(step: string, outcome: string): void {
 }
 
 async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
+  // Przed pierwszym `NextResponse.next({ request })`, które kopiuje nagłówki.
+  request.headers.set(NAGLOWEK_SCIEZKI, request.nextUrl.pathname);
   let supabaseResponse = NextResponse.next({ request });
   // Nagłówki, które `@supabase/ssr` podaje w `setAll` razem z ciasteczkami
   // sesji (`Cache-Control: private, no-store…`, `Expires`, `Pragma`). Odpowiedź
@@ -480,24 +484,34 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     }
 
     if (wybor.status === 'brak-firm') {
-      const url = request.nextUrl.clone();
-      url.pathname = '/onboarding';
-      url.search = '';
-      const res = NextResponse.redirect(url);
-      withSessionCookies(res);
-      return res;
+      // O biuro pytamy dopiero tu: kto ma firmę, nie płaci za to zapytaniem.
+      const biuro = await gate.within(dostepDoBiura(supabase).catch(() => 'blad' as const));
+      if (biuro === TIMED_OUT) return gateFailed('biuro');
+      // Powód jest już w logu (`[biuro] dostęp`).
+      if (biuro === 'blad') return sessionUnavailable();
+      if (!biuro || !czyWPaneluBiura(path)) {
+        const url = request.nextUrl.clone();
+        url.pathname = biuro ? PANEL_BIURA : '/onboarding';
+        url.search = '';
+        const res = NextResponse.redirect(url);
+        withSessionCookies(res);
+        return res;
+      }
+      // W panelu biura żądanie idzie dalej bez firmy, jak każda inna strona.
     }
 
-    // Kod 2FA jest już sprawdzony wyżej, więc brak albo zepsucie ciasteczka
-    // firmy niczego nie omija.
+    // Kod 2FA jest już sprawdzony wyżej, więc ani wejście bez firmy, ani brak
+    // albo zepsucie ciasteczka firmy niczego nie omija.
     // Firmę dostaje od razu strona (ciasteczko żądania), a przeglądarka zapisuje
     // ją z odpowiedzi. Bez przekierowania na ten sam adres: Next pobiera stronę
     // po `redirect()` z akcji serwera sam i nie zapamiętuje ciasteczek, więc
     // kręcił się tu 20 razy przy każdym logowaniu.
-    request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
-    supabaseResponse = withSessionCookies(NextResponse.next({ request }));
-    supabaseResponse.cookies.set(ciasteczkoFirmy(wybor.firma));
-    // Odpowiedź z wyborem firmy jest tylko dla tej osoby.
+    if (wybor.status === 'wybrana') {
+      request.cookies.set(ACTIVE_ORG_COOKIE, wybor.firma);
+      supabaseResponse = withSessionCookies(NextResponse.next({ request }));
+      supabaseResponse.cookies.set(ciasteczkoFirmy(wybor.firma));
+    }
+    // Odpowiedź zależna od członkostw jest tylko dla tej osoby.
     if (!supabaseResponse.headers.has('Cache-Control')) supabaseResponse.headers.set('Cache-Control', 'private, no-store');
   }
 

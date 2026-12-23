@@ -154,15 +154,17 @@ function PozycjeBiura({ pozycja }: { pozycja: RysujPozycje }) {
 }
 
 /** Nad menu poza panelem: w czyjej firmie jest pracownik biura i droga z powrotem. */
-function AktywnaFirma({ firma, pozycja }: { firma: string; pozycja: RysujPozycje }) {
+function AktywnaFirma({ firma, pozycja }: { firma: string | null; pozycja: RysujPozycje }) {
   return (
     <div className='flex flex-col gap-1 px-2 pt-1 pb-2'>
-      <div className='px-2 group-data-[collapsible=icon]:hidden'>
-        <p className='text-muted-foreground text-xs'>Firma</p>
-        <p className='truncate text-sm font-semibold' title={firma}>
-          {firma}
-        </p>
-      </div>
+      {firma !== null ? (
+        <div className='px-2 group-data-[collapsible=icon]:hidden'>
+          <p className='text-muted-foreground text-xs'>Firma</p>
+          <p className='truncate text-sm font-semibold' title={firma}>
+            {firma}
+          </p>
+        </div>
+      ) : null}
       <SidebarMenu>{pozycja(PANEL_BIURA_POZYCJA)}</SidebarMenu>
     </div>
   )
