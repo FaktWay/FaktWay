@@ -23,9 +23,11 @@ import { skladkiWyrocznia, type EtapZusWyrocznia, type ParametryZus } from '../w
 const P = parametryRoku(2026)!;
 const w = (l: { wartosc: number | null }) => l.wartosc as number;
 /**
- * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) podana tutaj, nie z parametrów roku:
- * w parametrach może być pusta, dopóki nie ma zatwierdzonej reguły. Samą wartość
- * w parametrach sprawdza `tests/unit/ksiegowosc-parametry.test.ts`.
+ * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) w punktach bazowych: 245 to 2,45 %.
+ * Podana tutaj, nie z parametrów roku: tam może być pusta, dopóki nie ma zatwierdzonej reguły.
+ * Źródło liczby: wpis `stopaFunduszPracy` w `lib/ksiegowosc/parametry/2026.ts` (tabela składek ZUS na 2026 r.).
+ * Zgodności z parametrami i braku kwoty przy pustej stopie pilnują NZ-ZUS-08 i NZ-ZUS-09
+ * w `tests/filtr/niezmienniki/zus.test.ts`.
  */
 const STOPA_FP_PB = 245;
 const ZUS: LiczbyZus = { ...P.zus.liczby, stopaFunduszPracy: { ...P.zus.liczby.stopaFunduszPracy, wartosc: STOPA_FP_PB } };

@@ -10,9 +10,10 @@ import { opcje } from '../generatory/ustawienia';
 /** Niezmienniki składek społecznych (plan filtra B4.2, NZ-ZUS; rejestr RP-ZUS-*). */
 const PARAMETRY_ZUS = parametryRoku(2026)!.zus.liczby;
 /**
- * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) podana tutaj, nie z parametrów roku:
- * w parametrach może być pusta, dopóki nie ma zatwierdzonej reguły. Samą wartość
- * w parametrach sprawdza `tests/unit/ksiegowosc-parametry.test.ts`.
+ * Stopa Funduszu Pracy (z Funduszem Solidarnościowym) w punktach bazowych: 245 to 2,45 %.
+ * Podana tutaj, nie z parametrów roku: tam może być pusta, dopóki nie ma zatwierdzonej reguły.
+ * Źródło liczby: wpis `stopaFunduszPracy` w `lib/ksiegowosc/parametry/2026.ts` (tabela składek ZUS na 2026 r.).
+ * Zgodności z parametrami i braku kwoty przy pustej stopie pilnują NZ-ZUS-08 i NZ-ZUS-09 niżej.
  */
 const STOPA_FP_PB = 245;
 const ZUS: LiczbyZus = { ...PARAMETRY_ZUS, stopaFunduszPracy: { ...PARAMETRY_ZUS.stopaFunduszPracy, wartosc: STOPA_FP_PB } };
@@ -122,6 +123,25 @@ describe('NZ-ZUS-07: miesiąc niepełny (poza startem ulgi) to brak, nie zgadywa
       }),
       opcje(),
     );
+  });
+});
+
+describe('NZ-ZUS-08: stopa Funduszu Pracy w parametrach 2026 to 245 punktów bazowych albo brak', () => {
+  it('prawdziwe parametry roku: nigdy inna liczba niż stała z testów', () => {
+    expect([STOPA_FP_PB, null]).toContain(PARAMETRY_ZUS.stopaFunduszPracy.wartosc);
+  });
+});
+
+describe('NZ-ZUS-09: pełny ZUS przy pustej stopie Funduszu Pracy to brak z powodem, nigdy kwota', () => {
+  it('każdy miesiąc 2026, z chorobowym i bez', () => {
+    const bezStopy: LiczbyZus = { ...ZUS, stopaFunduszPracy: { ...ZUS.stopaFunduszPracy, wartosc: null } };
+    for (let m = 1; m <= 12; m++) {
+      for (const chorobowe of [true, false]) {
+        const miesiacRoku = `2026-${String(m).padStart(2, '0')}`;
+        const wynik = skladki(miesiacRoku, { chorobowe }, bezStopy);
+        expect(wynik, miesiacRoku).toEqual({ ok: false, brak: expect.stringMatching(/\S/) });
+      }
+    }
   });
 });
 
