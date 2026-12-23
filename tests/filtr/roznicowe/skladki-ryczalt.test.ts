@@ -22,7 +22,16 @@ import { skladkiWyrocznia, type EtapZusWyrocznia, type ParametryZus } from '../w
  */
 const P = parametryRoku(2026)!;
 const w = (l: { wartosc: number | null }) => l.wartosc as number;
-const ZUS = P.zus.liczby;
+/**
+ * Zastępcza stopa Funduszu Pracy (z Funduszem Solidarnościowym) w punktach bazowych: 245 to 2,45 %.
+ * Testy liczą na prawdziwych parametrach roku, a ta liczba wchodzi tylko wtedy, gdy stopa jest tam pusta
+ * (reguła jeszcze niezatwierdzona). Nie `skip`: pominięte testy przestałyby sprawdzać pozostałe składki.
+ * Źródło: ZUS, „Wysokość składek za osoby prowadzące działalność gospodarczą” (2.02.2026), odczyt 5.11.2026
+ * (stała `ZUS_SKLADKI_2026` w `lib/ksiegowosc/parametry/zrodla.ts`).
+ * Prawdziwą stopę sprawdza NZ-ZUS-08, a brak kwoty przy pustej stopie NZ-ZUS-09 (`tests/filtr/niezmienniki/zus.test.ts`).
+ */
+const STOPA_FP_PB = 245;
+const ZUS: LiczbyZus = { ...P.zus.liczby, stopaFunduszPracy: { ...P.zus.liczby.stopaFunduszPracy, wartosc: P.zus.liczby.stopaFunduszPracy.wartosc ?? STOPA_FP_PB } };
 const parametryZus = (z: LiczbyZus): ParametryZus => ({
   prognozowanePrzecietneGr: w(z.prognozowanePrzecietneWynagrodzenie),
   placaMinimalnaGr: w(z.placaMinimalna),

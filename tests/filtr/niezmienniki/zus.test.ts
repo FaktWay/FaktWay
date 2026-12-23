@@ -8,7 +8,17 @@ import { miesiac, profil } from '../generatory/ksiegowosc';
 import { opcje } from '../generatory/ustawienia';
 
 /** Niezmienniki składek społecznych (plan filtra B4.2, NZ-ZUS; rejestr RP-ZUS-*). */
-const ZUS = parametryRoku(2026)!.zus.liczby;
+const PARAMETRY_ZUS = parametryRoku(2026)!.zus.liczby;
+/**
+ * Zastępcza stopa Funduszu Pracy (z Funduszem Solidarnościowym) w punktach bazowych: 245 to 2,45 %.
+ * Testy liczą na prawdziwych parametrach roku, a ta liczba wchodzi tylko wtedy, gdy stopa jest tam pusta
+ * (reguła jeszcze niezatwierdzona). Nie `skip`: pominięte testy przestałyby sprawdzać pozostałe składki.
+ * Źródło: ZUS, „Wysokość składek za osoby prowadzące działalność gospodarczą” (2.02.2026), odczyt 5.11.2026
+ * (stała `ZUS_SKLADKI_2026` w `lib/ksiegowosc/parametry/zrodla.ts`).
+ * Prawdziwą stopę sprawdza NZ-ZUS-08, a brak kwoty przy pustej stopie NZ-ZUS-09.
+ */
+const STOPA_FP_PB = 245;
+const ZUS: LiczbyZus = { ...PARAMETRY_ZUS, stopaFunduszPracy: { ...PARAMETRY_ZUS.stopaFunduszPracy, wartosc: PARAMETRY_ZUS.stopaFunduszPracy.wartosc ?? STOPA_FP_PB } };
 const etap = fc.constantFrom('pelny', 'preferencyjny', 'ulga_na_start', 'etat_obok') as fc.Arbitrary<'pelny' | 'preferencyjny' | 'ulga_na_start' | 'etat_obok'>;
 const pierwszyDzienRoku = '2026-01-01';
 
@@ -115,6 +125,33 @@ describe('NZ-ZUS-07: miesiąc niepełny (poza startem ulgi) to brak, nie zgadywa
       }),
       opcje(),
     );
+  });
+});
+
+describe('NZ-ZUS-08: prawdziwe parametry 2026: stopa 245 daje kwotę z tabeli ZUS, pusta daje brak', () => {
+  it('pełny z chorobową za marzec: 1 926,76 zł z FP albo brak z powodem; inna stopa to błąd', () => {
+    const stopa = PARAMETRY_ZUS.stopaFunduszPracy.wartosc;
+    const wynik = skladki('2026-03', { zusEtap: 'pelny', chorobowe: true }, PARAMETRY_ZUS);
+    const razemZFp = wynik.ok ? wynik.skladki.razemGr + wynik.skladki.funduszPracyGr : wynik;
+    const oczekiwane = new Map<number | null, unknown>([
+      [245, 192_676],
+      [null, { ok: false, brak: expect.stringMatching(/\S/) }],
+    ]);
+    expect([...oczekiwane.keys()]).toContain(stopa);
+    expect(razemZFp).toEqual(oczekiwane.get(stopa));
+  });
+});
+
+describe('NZ-ZUS-09: pełny ZUS przy pustej stopie Funduszu Pracy to brak z powodem, nigdy kwota', () => {
+  it('każdy miesiąc 2026, z chorobowym i bez', () => {
+    const bezStopy: LiczbyZus = { ...ZUS, stopaFunduszPracy: { ...ZUS.stopaFunduszPracy, wartosc: null } };
+    for (let m = 1; m <= 12; m++) {
+      for (const chorobowe of [true, false]) {
+        const miesiacRoku = `2026-${String(m).padStart(2, '0')}`;
+        const wynik = skladki(miesiacRoku, { zusEtap: 'pelny', chorobowe }, bezStopy);
+        expect(wynik, miesiacRoku).toEqual({ ok: false, brak: expect.stringMatching(/\S/) });
+      }
+    }
   });
 });
 
