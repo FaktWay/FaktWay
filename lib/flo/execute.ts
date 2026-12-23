@@ -27,6 +27,7 @@ import { getFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { recordDecision } from '@/lib/flo/decisions';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { undoableUntil } from '@/lib/flo/undo';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import type { AuditAction } from '@/lib/audit/log';
@@ -262,6 +263,12 @@ export async function executeProposal(
     .eq('tenant_id', tenantId)
     .eq('status', 'executing')
     .select('id');
+
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  if (maWyborOdpowiedzi(proposal.kind) && !doneError && !zamkniete?.length) {
+    await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
+    return { ok: true };
+  }
 
   await audit(claimedRow, userId, approvalId, 'flo.proposal.executed', {
     summary: result.summary,

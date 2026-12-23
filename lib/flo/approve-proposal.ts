@@ -197,7 +197,7 @@ export async function approveFloProposal(
 
   revalidatePath('/flo');
   revalidatePath('/dashboard');
-  // „ok” bez zamknięcia: kartę zamknęła przed chwilą inna odpowiedź i to ona jest zapisana.
+  // „ok” bez zamknięcia: zapisana jest inna odpowiedź.
   if (pytanie && result.ok && !zamknela) {
     return { ok: false, reason: 'blocked', message: ANSWERED_REFUSAL };
   }

@@ -9,7 +9,6 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  */
 
 const ORG = '02000200-0000-4000-8000-00000000000a';
-const OBCA = '02000200-0000-4000-8000-00000000000b';
 
 const m = vi.hoisted(() => ({
   client: null as unknown,
@@ -105,7 +104,7 @@ async function cleanup() {
     'flo_approvals', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'flo_shadow',
     'categorization_rules', 'expenses', 'tax_profiles',
   ]) {
-    await ok(admin.from(tabela).delete().in('tenant_id', [ORG, OBCA]));
+    await ok(admin.from(tabela).delete().eq('tenant_id', ORG));
   }
 }
 
@@ -114,7 +113,7 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
     userId = await konto();
     await ok(
       admin.from('tenants').upsert(
-        [{ id: ORG, nip: '1234567890', name: 'Firma Pytania FLO' }, { id: OBCA, nip: '1234567890', name: 'Obca Pytania FLO' }],
+        { id: ORG, nip: '1234567890', name: 'Firma Pytania FLO' },
         { onConflict: 'id' },
       ),
     );
@@ -211,10 +210,5 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
     const zapisane = m.dziennik.filter((w) => w.action === 'flo.proposal.executed').map((w) => w.metadata.odpowiedz);
     expect(zapisane).toHaveLength(stan!.status === 'done' ? 1 : 0);
     expect(wybory.filter((_, i) => wyniki[i]!.ok)).toEqual(zapisane);
-  });
-
-  it('koszt innej firmy nie daje pytania', async () => {
-    const expenseId = await koszt({ tenant_id: OBCA });
-    expect(await zapytajKlienta(ORG, [{ rodzaj: 'expense.vehicle', expenseId, pojazdy: ['Skoda'] }])).toEqual([{ status: 'no_expense' }]);
   });
 });

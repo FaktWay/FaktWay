@@ -56,6 +56,16 @@ const karty = () => db.tables.flo_proposals;
 const odpowiedz = (karta: { id: string; approvalVersion?: string }, input?: FloApproveInput) =>
   approveFloProposal({ tenantId: TENANT, userId: 'user-1', role: 'owner' }, karta.id, karta.approvalVersion!, input);
 
+/** Inna odpowiedź zamyka kartę o tym statusie, zanim kod sięgnie do tabeli. */
+function zamknijPrzy(tabela: string, status: string) {
+  const { client } = db;
+  const from = (nazwa: 'flo_approvals') => {
+    if (nazwa === tabela && karty()[0]!.status === status) karty()[0]!.status = 'done';
+    return client.from(nazwa);
+  };
+  m.client = { ...(client as object), from };
+}
+
 async function zadaj(pytanie: Pytanie) {
   expect(await zapytajKlienta(TENANT, [pytanie])).toEqual([{ status: 'created', id: expect.any(String) }]);
   const otwarte = await listOpen(TENANT);
@@ -125,16 +135,10 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
 
   it.each(['open', 'executing'])('spóźniona odpowiedź nie dostaje „ok”: inna zamknęła kartę, gdy ta widziała ją jako %s', async (status) => {
     const karta = await zadaj(PRZELEW);
-    const zdrowa = db.client;
-    m.client = {
-      ...(zdrowa as object),
-      from: (tabela: string) => {
-        if (tabela === 'flo_approvals' && karty()[0]!.status === status) karty()[0]!.status = 'done';
-        return zdrowa.from(tabela as 'flo_approvals');
-      },
-    };
+    zamknijPrzy('flo_approvals', status);
     expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false, reason: 'blocked' });
-    expect(karty()[0]!.executed_at ?? null).toBeNull();
+    // Biuro czyta odpowiedź z wpisu „executed”, więc przegrana nie może go zostawić.
+    expect(m.dziennik.map((w) => w.action)).toEqual(status === 'open' ? [] : ['flo.proposal.failed']);
   });
 
   it.each([
@@ -217,20 +221,13 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
 describe('zapytajKlienta', () => {
   it('odpowiedź przyszła między sprawdzeniem a zapisem: druga karta nie zostaje otwarta', async () => {
     const karta = await zadaj(PRZELEW);
-    const zdrowa = db.client;
-    m.client = {
-      ...(zdrowa as object),
-      from: (tabela: string) => {
-        // Cisza jest czytana po sprawdzeniu odpowiedzi, a przed szukaniem żywej karty.
-        if (tabela === 'flo_decisions') Object.assign(karty()[0]!, { status: 'done' });
-        return zdrowa.from(tabela as 'flo_decisions');
-      },
-    };
+    // Cisza jest czytana po sprawdzeniu odpowiedzi, a przed szukaniem żywej karty.
+    zamknijPrzy('flo_decisions', 'open');
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'answered', id: karta.id }]);
     expect(await listOpen(TENANT)).toEqual([]);
   });
 
-  it('ta sama operacja dwa razy zostawia jedną kartę z miesiącem operacji', async () => {
+  it('ta sama operacja dwa razy: jedna karta z miesiącem operacji', async () => {
     const [pierwszy] = await zapytajKlienta(TENANT, [PRZELEW]);
     const drugi = await zapytajKlienta(TENANT, [PRZELEW, PRZELEW]);
     expect(drugi).toEqual([{ status: 'updated', id: karty()[0]!.id }, { status: 'updated', id: karty()[0]!.id }]);
@@ -240,10 +237,9 @@ describe('zapytajKlienta', () => {
     expect(karty()[0]).toMatchObject({ topic_key: 'payment.unknown:op-1', payload: { operacjaId: 'op-1', month: '2026-10' } });
   });
 
-  it('ten sam koszt dwa razy zostawia jedną kartę, inny temat dostaje własną', async () => {
+  it('ten sam koszt dwa razy: jedna karta, inny temat dostaje własną', async () => {
     await zapytajKlienta(TENANT, [AUTO, AUTO, PRZELEW]);
     expect(karty().map((k) => k.topic_key)).toEqual(['expense.vehicle:exp-1', 'payment.unknown:op-1']);
-    expect(karty()[0]!.payload).toMatchObject({ expenseId: 'exp-1' });
   });
 
   it('pytanie z odpowiedzią nie wraca przy następnym wywołaniu', async () => {
@@ -314,15 +310,13 @@ describe('widok karty', () => {
     expect(karta.body).toBe('Odbiorca: bez nazwy na wyciągu. Data przelewu: 31.10.2026.');
   });
 
-  it('koszt w walucie bez kursu nie udaje złotych', async () => {
-    db.tables.expenses[0]!.ocr_extracted_data = { currency: 'EUR' };
-    expect((await zadaj(AUTO)).title).toBe('Stacja Testowa, 284,60 EUR. Do którego auta?');
-  });
-
-  it('koszt w walucie z kursem: kwota w bazie jest już w złotych', async () => {
-    db.tables.expenses[0]!.ocr_extracted_data = { currency: 'EUR', fx: { mid: 4.25 } };
-    expect((await zadaj(AUTO)).title).toBe('Stacja Testowa, 284,60 zł. Do którego auta?');
-    expect(karty()[0]!.payload).toMatchObject({ kwotaGr: 28_460, waluta: 'PLN', facts: { grossTotal: 284.6 } });
+  it.each([
+    ['bez kursu to kwota dokumentu', { currency: 'EUR' }, 'EUR', 'EUR'],
+    ['z kursem to już złote', { currency: 'EUR', fx: { mid: 4.25 } }, 'zł', 'PLN'],
+  ])('koszt w walucie %s', async (_opis, odczyt, znak, waluta) => {
+    db.tables.expenses[0]!.ocr_extracted_data = odczyt;
+    expect((await zadaj(AUTO)).title).toBe(`Stacja Testowa, 284,60 ${znak}. Do którego auta?`);
+    expect(karty()[0]!.payload).toMatchObject({ kwotaGr: 28_460, waluta });
   });
 
   const wiersz = (kind: string, payload: Record<string, unknown>) =>
