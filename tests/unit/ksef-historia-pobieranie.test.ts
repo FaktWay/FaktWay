@@ -711,6 +711,24 @@ describe('pobranie → archiwum → odczyt → silnik', () => {
     expect(m.engine.mock.calls.at(-1)![0].catalogPolicy).toEqual({ contractors: 'skip', products: 'skip' });
   });
 
+  it('Z-064: dawne numery z odwołaniami czytane raz na przebieg, nie przy każdej pozycji', async () => {
+    const dawna = (id: string, internal_number: string): Row => ({
+      id, tenant_id: TENANT, direction: 'outgoing', origin: 'file_import', ksef_status: 'accepted', ksef_number: null, ksef_environment: 'test',
+      internal_number, buyer_nip: '1111111111', issue_date: '2026-09-10', gross_total: 123, notes: null,
+    });
+    db.tables.invoices = [dawna('d-1', 'FV&#47;1'), dawna('d-2', 'FV&#x2F;2')];
+    db.tables.ksef_history_items = [
+      itemRow({ tenant_id: TENANT, ksef_number: 'K-1', invoice_number: 'FV/1' }),
+      itemRow({ tenant_id: TENANT, ksef_number: 'K-2', invoice_number: 'FV/2' }),
+    ];
+    await runKsefHistorySyncTenant(event, ctx);
+    expect(item('K-1')).toMatchObject({ status: 'skipped', reason_code: 'already_present', invoice_id: 'd-1' });
+    expect(item('K-2')).toMatchObject({ status: 'skipped', reason_code: 'already_present', invoice_id: 'd-2' });
+    expect(downloads()).toEqual([]);
+    // Jeden odczyt to strona z wierszami i pusta strona, która go kończy.
+    expect(db.log.filter((q) => q.filters.some((f) => f.startsWith('internal_number=like.')))).toHaveLength(2);
+  });
+
   it('naprawa bez błędu → `imported repaired`', async () => {
     db.tables.invoices = [{ id: 'stara', tenant_id: TENANT, direction: 'outgoing', origin: 'ksef_import', ksef_status: 'accepted', ksef_number: N, ksef_environment: 'test', xml_storage_path: null, fa3_data: {} }];
     db.tables.ksef_history_items = [itemRow({ tenant_id: TENANT, reason_code: 'repair_content', invoice_id: 'stara' })];

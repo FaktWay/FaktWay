@@ -249,6 +249,9 @@ describe('odwołania do znaków w pliku oryginału', () => {
       originalBytes: Buffer.from(oryginal), currentHashBase64: b64(zwykly), earlierHashesBase64: [], ourXml: plik('Łódź &amp; Syn', 'FV/Ł/1', FAKTFLOW_SYSTEM_INFO),
     });
     expect(porownaj(plik(`${l}ódź &#38; Syn&#13;`, 'FV/Ł/1'))).toMatchObject({ verdict: 'operator', reason: 'same-content-other-program' });
+    // Sama spacja na brzegu pola to ta sama treść (jak `xsd:token`), spacja w środku nie.
+    expect(porownaj(plik('Łódź &amp; Syn ', 'FV/Ł/1')).verdict).toBe('operator');
+    expect(porownaj(plik('Łódź &amp;  Syn', 'FV/Ł/1')).verdict).toBe('foreign');
     // Inny tekst zostaje innym tekstem: „&amp;#x141;” to nie „Ł”, a „&amp;lt;” to nie „&lt;”.
     expect(porownaj(plik('&amp;#x141;ódź &amp; Syn', 'FV/Ł/1')).verdict).toBe('foreign');
     expect(compareDuplicate({

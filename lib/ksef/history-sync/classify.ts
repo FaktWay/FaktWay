@@ -59,6 +59,8 @@ export interface ClassifyContext {
    * funkcji, `false` i błąd odczytu zostawiają odmowę `currency_not_supported`.
    */
   allowForeignCurrency?: () => Promise<boolean>;
+  /** Pamięć jednego przebiegu na sprzedaż z numerem zapisanym odwołaniem (`readLegacyNumberHolders`); bez niej odczyt przy każdej pozycji. */
+  dawneNumery?: { wiersze?: LegacyNumberRow[] };
 }
 
 /** Numer KSeF ma ~35 znaków — 100 w `in.(…)` to ~3,6 KB adresu (jak skrzynka). */
@@ -306,6 +308,8 @@ interface LocalNumberRow {
   gross_total: number | string | null;
 }
 
+type LegacyNumberRow = LocalNumberRow & { notes: string | null };
+
 /**
  * Z-064: import sprzed Z-013 zapisał numer dosłownie („FV&#47;1”), a KSeF podaje „FV/1”. Ta sama reguła co
  * w `lib/import/import-engine.ts`: rozkodowany numer tylko dla faktury z importu, inaczej `null` (numeru wpisanego
@@ -322,7 +326,7 @@ const LOCAL_NUMBER_COLUMNS = 'id, origin, internal_number, ksef_number, ksef_sta
 /** Sprzedaż z importu, której numer zapisany z odwołaniami do znaków to `numer`. Stronami: wierszy z „&#” może być ponad 1000. */
 async function readLegacyNumberHolders(ctx: ClassifyContext, numer: string): Promise<LocalNumberRow[]> {
   try {
-    const rows = await readAllById<LocalNumberRow & { notes: string | null }>('numer z odwołaniem do znaku', (afterId, limit) => {
+    const rows = ctx.dawneNumery?.wiersze ?? await readAllById<LegacyNumberRow>('numer z odwołaniem do znaku', (afterId, limit) => {
       let query = ctx.admin
         .from('invoices')
         .select(`${LOCAL_NUMBER_COLUMNS}, notes`)
@@ -332,6 +336,7 @@ async function readLegacyNumberHolders(ctx: ClassifyContext, numer: string): Pro
       if (afterId) query = query.gt('id', afterId);
       return query.order('id', { ascending: true }).limit(limit);
     });
+    if (ctx.dawneNumery) ctx.dawneNumery.wiersze = rows;
     return rows.filter((r) => dawnyNumerZImportu(r) === numer);
   } catch (error) {
     if (!(error instanceof KeysetPageError)) throw error;

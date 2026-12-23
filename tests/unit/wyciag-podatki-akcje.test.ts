@@ -2,6 +2,8 @@ import iconv from 'iconv-lite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
+import { parseBankFile } from '@/lib/import/bank';
+import { operationKeys } from '@/lib/import/bank/klucz';
 import { nrbZNumeruBankuIRachunku } from '@/lib/import/bank/rachunek';
 
 /**
@@ -170,6 +172,41 @@ describe('importBankStatementAction: przelewy do ZUS i urzędu', () => {
     const result = await importBankStatementAction(plik(ELIXIR.split('\r\n')[2]!));
     expect(m.rpc.mock.calls[0]![1].p_operations).toEqual([expect.objectContaining({ tax_kind: 'us' })]);
     expect(result).toMatchObject({ success: true, inserted: 0, tax: { inserted: 1, duplicates: 0 } });
+  });
+});
+
+/** Z-064: wypływ z rachunkiem odbiorcy zapisanym odwołaniem w CAMT.053. */
+describe('przelew do ZUS z rachunkiem zapisanym odwołaniem', () => {
+  const DOSTAWCA = 'PL49101010100160562221000000';
+  const wyplyw = (rachunek: string) => `<Ntry><Amt Ccy="PLN">2000.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-10-15</Dt></BookgDt>
+<NtryDtls><TxDtls><RltdPties><CdtrAcct><Id><IBAN>${rachunek}</IBAN></Id></CdtrAcct></RltdPties></TxDtls></NtryDtls></Ntry>`;
+  const camt = (...wpisy: string[]) => `<Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>PL${RACHUNEK}</IBAN></Id></Acct>${wpisy.join('')}</Stmt></BkToCstmrStmt></Document>`;
+
+  it('nieczytelny rachunek (dawny odczyt) nigdy nie trafiał do bazy, więc nie ma dawnego klucza do powtórzenia', async () => {
+    // „&amp;#13;” daje w polu dokładnie to, co dawny parser robił z „&#13;”.
+    expect(await importBankStatementAction(plik(camt(wyplyw(`PL${NRS}&amp;#13;`))))).toMatchObject({ success: true, inserted: 0, debitsSkipped: 1 });
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it('po zmianie wchodzi raz, z tym samym kluczem co przy zwykłym zapisie', async () => {
+    const baza = new Set<string>();
+    m.rpc.mockImplementation(async (_fn: string, args: { p_operations: Array<{ key: string; tax_kind?: string }> }) => {
+      const nowe = args.p_operations.filter((o) => !baza.has(o.key));
+      nowe.forEach((o) => baza.add(o.key));
+      return { data: { status: 'imported', inserted: nowe.length, duplicates: args.p_operations.length - nowe.length, tax_inserted: nowe.filter((o) => o.tax_kind).length }, error: null };
+    });
+    const wyniki = [];
+    for (const zapis of [`PL${NRS}&#13;`, `PL${NRS}&#13;`, `PL${NRS}`]) wyniki.push(await importBankStatementAction(plik(camt(wyplyw(zapis)))));
+    expect(wyniki).toMatchObject([{ tax: { inserted: 1 } }, { tax: { inserted: 0, duplicates: 1 } }, { tax: { inserted: 0, duplicates: 1 } }]);
+    expect(baza.size).toBe(1);
+  });
+
+  it('zapłata dostawcy i ZUS na tę samą kwotę jednego dnia mają różne klucze, choć numeruje się je osobno', () => {
+    const wynik = parseBankFile(new Uint8Array(Buffer.from(camt(wyplyw(`${DOSTAWCA}&#13;`), wyplyw(`PL${NRS}&#13;`)), 'utf8')));
+    if (!wynik.ok) throw new Error(`Test: ${wynik.code}`);
+    const [kluczKosztu] = operationKeys(wynik.operations);
+    const [kluczZus] = operationKeys(wynik.operations.slice(1));
+    expect(kluczKosztu).not.toBe(kluczZus);
   });
 });
 
