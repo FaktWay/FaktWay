@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PgBoss } from 'pg-boss';
 
 import {
   czytajWyslaneKwoty,
@@ -11,7 +12,7 @@ import {
   type KwotaDoZatwierdzenia,
 } from '@/lib/biuro/kwoty-zapis';
 
-import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
  * 00245 na prawdziwej bazie (Z-025): kwoty zatwierdzone przez biuro.
@@ -26,6 +27,7 @@ const hasDatabase = Boolean(
     process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
     process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
 );
+const hasDirectDb = hasDatabase && Boolean(process.env.RLS_TEST_DATABASE_URL?.trim());
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment
   ? createClient(environment.url, environment.serviceRoleKey)
@@ -346,6 +348,53 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     const [przed, miesiac, wpisy] = [await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')];
     expect(await wyslij()).toEqual({ [A1]: 'wyslano' });
     expect([await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')]).toEqual([przed, miesiac, wpisy]);
+  });
+
+  it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
+    const c = await jako('pracownik-a');
+    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100))));
+    expect(naraz).toEqual([1, 2, 3].map(() => ({ ok: true, wersja: 1 })));
+    await wyslij();
+    const [przed, miesiac] = [await wBazie(), await miesiacWBazie()];
+    expect(przed).toHaveLength(2);
+    // Kolejność na liście nie ma znaczenia.
+    expect(await zatwierdz(kwoty(100).reverse())).toBe(1);
+    const po = await miesiacWBazie();
+    expect(await wBazie()).toEqual(przed);
+    expect(po.kwoty_wyslano_o).toBe(miesiac.kwoty_wyslano_o);
+    expect(Date.parse(po.zatwierdzono_o)).toBeGreaterThan(Date.parse(miesiac.zatwierdzono_o));
+
+    // Inny termin, mniej pozycji i powrót do pełnej listy to za każdym razem inne kwoty.
+    const [zus, zdrowotna] = kwoty(100);
+    expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
+    expect(await zatwierdz([zus])).toBe(3);
+    expect(await zatwierdz([zus, zdrowotna])).toBe(4);
+    // Powtórzony rodzaj nie udaje wersji z dwiema pozycjami.
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus])).toEqual({ ok: false, powod: 'odrzucone' });
+  });
+
+  it.skipIf(!hasDirectDb)('„zapłacone” kliknięte w trakcie wysyłania nowej wersji nie trafia do starej', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    await zatwierdz(kwoty(300));
+    const [stara] = await wBazie();
+    const boss = new PgBoss({ connectionString: getRlsTestDatabaseUrl(), schema: 'pgboss', schedule: false, supervise: false });
+    await boss.start();
+    try {
+      const db = boss.getDb() as unknown as { executeSql(text: string): Promise<unknown> };
+      // Wysłanie, które trzyma miesiąc przez półtorej sekundy przed zapisem.
+      const wysylka = db.executeSql(`BEGIN;
+        SELECT 1 FROM public.biuro_miesiace WHERE tenant_id = '${A1}' FOR UPDATE;
+        SELECT pg_sleep(1.5);
+        UPDATE public.biuro_kwoty SET wyslano_o = now() WHERE tenant_id = '${A1}' AND wersja = 2;
+        COMMIT;`);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(await zaplac('klient-a1', A1, stara.id)).toEqual({ ok: false, powod: 'nowsza_wersja' });
+      await wysylka;
+    } finally {
+      await boss.stop({ graceful: false, close: true });
+    }
+    expect((await wBazie()).every((k) => k.zaplacono_o === null)).toBe(true);
   });
 
   it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {

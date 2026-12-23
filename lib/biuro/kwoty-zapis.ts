@@ -51,8 +51,8 @@ const LIMIT_FIRM = 1000;
 export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'blad';
 export type Odmowa = { ok: false; powod: PowodOdmowy };
 
-/** 22023 i 22008 z funkcji i rzutowania daty, 23502, 23505 i 23514 z więzów tabeli. */
-const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22023', '22007', '22008', '23502', '23505', '23514']);
+/** 22P02 to zły identyfikator, 22023 i 22008 z funkcji i rzutowania daty, 23502, 23505 i 23514 z więzów tabeli. */
+const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22P02', '22023', '22007', '22008', '23502', '23505', '23514']);
 
 function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
   if (error.code === '42501') return { ok: false, powod: 'brak_dostepu' };
@@ -70,7 +70,8 @@ function wyjatek(gdzie: string, e: unknown): Odmowa {
 
 /**
  * Zapisuje nową wersję wszystkich kwot miesiąca `RRRR-MM` i zatwierdza go.
- * Każde wywołanie to kolejna wersja, a nowa wersja czeka na wysłanie.
+ * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
+ * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,

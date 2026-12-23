@@ -64,6 +64,7 @@ describe('kwoty biura: zapis', () => {
     [{ code: 'P0001', message: 'newer_version_sent' }, 'nowsza_wersja'],
     [{ code: '23514', message: 'więz' }, 'odrzucone'],
     [{ code: '22023', message: 'invalid_amounts' }, 'odrzucone'],
+    [{ code: '22P02', message: 'zły uuid' }, 'odrzucone'],
     [{ code: 'PGRST202', message: 'brak funkcji' }, 'blad'],
     [{ message: 'fetch failed' }, 'blad'],
   ])('błąd bazy %j daje powód %s w każdym wywołaniu', async (error, powod) => {

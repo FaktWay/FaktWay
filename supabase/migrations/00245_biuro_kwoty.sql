@@ -6,7 +6,9 @@
 --
 -- Klient nie widzi kwot, zanim biuro ich nie zatwierdzi i nie wyśle:
 --   * zatwierdzenie zapisuje całą nową wersję; wcześniejszych nie zmienia
---     i cofa znacznik wysłania miesiąca, bo nowa wersja czeka na wysłanie;
+--     i cofa znacznik wysłania miesiąca, bo nowa wersja czeka na wysłanie.
+--     Te same kwoty co w ostatniej wersji (drugie kliknięcie, ponowione
+--     żądanie) nie tworzą wersji i nie cofają wysłania;
 --   * wysłanie dotyczy ostatniej wersji; klient widzi tylko ostatnią WYSŁANĄ;
 --   * „zapłacone” oznacza klient (owner albo admin), nigdy biuro.
 -- Klient, który zapłacił poprzednią wersję, nie może zobaczyć tej samej kwoty
@@ -87,6 +89,7 @@ DECLARE
   v_biuro UUID;
   v_kwota JSONB;
   v_wersja INTEGER;
+  v_te_same BOOLEAN;
 BEGIN
   -- Nieistniejąca firma daje tę samą odmowę co cudza.
   SELECT f.biuro_id INTO v_biuro FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = p_tenant;
@@ -116,29 +119,47 @@ BEGIN
   END LOOP;
 
   INSERT INTO public.biuro_miesiace AS bm
-         (biuro_id, tenant_id, miesiac, zatwierdzono_o, zatwierdzil, kwoty_wyslano_o)
-  VALUES (v_biuro, p_tenant, p_miesiac, now(), v_user, NULL)
+         (biuro_id, tenant_id, miesiac, zatwierdzono_o, zatwierdzil)
+  VALUES (v_biuro, p_tenant, p_miesiac, now(), v_user)
   ON CONFLICT (tenant_id, miesiac) DO UPDATE
      SET biuro_id = EXCLUDED.biuro_id,
          zatwierdzono_o = EXCLUDED.zatwierdzono_o,
-         zatwierdzil = EXCLUDED.zatwierdzil,
-         kwoty_wyslano_o = NULL;
+         zatwierdzil = EXCLUDED.zatwierdzil;
 
-  SELECT COALESCE(max(k.wersja), 0) + 1 INTO v_wersja
+  SELECT COALESCE(max(k.wersja), 0) INTO v_wersja
     FROM public.biuro_kwoty AS k
    WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac;
 
-  -- Zły rodzaj, kwotę ujemną i powtórzony rodzaj odrzucają więzy tabeli; cofa się wtedy całość.
-  INSERT INTO public.biuro_kwoty
-         (biuro_id, tenant_id, miesiac, wersja, rodzaj, kwota_gr, termin, zatwierdzil, zatwierdzono_o)
-  SELECT v_biuro, p_tenant, p_miesiac, v_wersja,
-         e.value ->> 'rodzaj', (e.value ->> 'kwota_gr')::bigint, (e.value ->> 'termin')::date, v_user, now()
-    FROM jsonb_array_elements(p_kwoty) AS e;
+  -- Te same kwoty: miesiąc ma nową datę zatwierdzenia, wersja i wysłanie zostają.
+  SELECT count(DISTINCT k.id) = count(*) AND count(*) = (
+       SELECT count(*) FROM public.biuro_kwoty AS o
+        WHERE o.tenant_id = p_tenant AND o.miesiac = p_miesiac AND o.wersja = v_wersja
+     )
+    INTO v_te_same
+    FROM jsonb_array_elements(p_kwoty) AS e
+    LEFT JOIN public.biuro_kwoty AS k
+      ON k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+     AND k.rodzaj = e.value ->> 'rodzaj'
+     AND k.kwota_gr = (e.value ->> 'kwota_gr')::bigint
+     AND k.termin = (e.value ->> 'termin')::date;
+  IF NOT v_te_same THEN
+    v_wersja := v_wersja + 1;
+    UPDATE public.biuro_miesiace AS bm
+       SET kwoty_wyslano_o = NULL
+     WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac;
+
+    -- Zły rodzaj, kwotę ujemną i powtórzony rodzaj odrzucają więzy tabeli; cofa się wtedy całość.
+    INSERT INTO public.biuro_kwoty
+           (biuro_id, tenant_id, miesiac, wersja, rodzaj, kwota_gr, termin, zatwierdzil, zatwierdzono_o)
+    SELECT v_biuro, p_tenant, p_miesiac, v_wersja,
+           e.value ->> 'rodzaj', (e.value ->> 'kwota_gr')::bigint, (e.value ->> 'termin')::date, v_user, now()
+      FROM jsonb_array_elements(p_kwoty) AS e;
+  END IF;
 
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (
     p_tenant, v_user, 'biuro.month_approved', 'tenant', p_tenant,
-    jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja)
+    jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja, 'nowa_wersja', NOT v_te_same)
   );
   RETURN v_wersja;
 END;
@@ -158,9 +179,11 @@ AS $$
 #variable_conflict use_column
 DECLARE
   v_user UUID := auth.uid();
+  v_moje UUID[];
   v_tenant UUID;
   v_zatwierdzono TIMESTAMPTZ;
   v_wersja INTEGER;
+  v_zaplacone JSONB;
 BEGIN
   -- PostgREST oddaje najwyżej 1000 wierszy: przy dłuższej liście część wyników by zginęła.
   IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1
@@ -169,11 +192,13 @@ BEGIN
     RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
   END IF;
 
+  v_moje := ARRAY(SELECT f.tenant_id FROM public.moi_klienci_biura() AS f);
+
   -- Stała kolejność firm: dwa wysłania naraz nie zablokują się nawzajem.
   FOR v_tenant IN SELECT DISTINCT t.id FROM unnest(p_tenants) AS t(id) ORDER BY t.id LOOP
     tenant_id := v_tenant;
 
-    IF NOT EXISTS (SELECT 1 FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = v_tenant) THEN
+    IF v_tenant <> ALL (v_moje) THEN
       wynik := 'brak_dostepu';
       RETURN NEXT;
       CONTINUE;
@@ -218,10 +243,15 @@ BEGIN
        SET kwoty_wyslano_o = now()
      WHERE bm.tenant_id = v_tenant AND bm.miesiac = p_miesiac;
 
+    SELECT COALESCE(jsonb_agg(k.rodzaj ORDER BY k.rodzaj), '[]'::jsonb) INTO v_zaplacone
+      FROM public.biuro_kwoty AS k
+     WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+       AND k.zaplacono_o IS NOT NULL;
+
     INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
     VALUES (
       v_tenant, v_user, 'biuro.amounts_sent', 'tenant', v_tenant,
-      jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja)
+      jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja, 'zaplacone_wczesniej', v_zaplacone)
     );
   END LOOP;
 END;
@@ -304,7 +334,7 @@ COMMENT ON TABLE public.biuro_kwoty IS
 COMMENT ON FUNCTION public.moje_wyslane_kwoty() IS
   '00245: kwoty widoczne dla klienta: ostatnia wysłana wersja każdego miesiąca aktywnej firmy.';
 COMMENT ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) IS
-  '00245: nowa wersja wszystkich kwot miesiąca [{rodzaj, kwota_gr, termin}]; oddaje jej numer. Tylko pracownik biura z aktywnym membership w firmie.';
+  '00245: nowa wersja wszystkich kwot miesiąca [{rodzaj, kwota_gr, termin}]; oddaje jej numer (te same kwoty: numer dotychczasowej). Tylko pracownik biura z aktywnym membership w firmie.';
 COMMENT ON FUNCTION public.biuro_wyslij_kwoty(UUID[], DATE) IS
   '00245: wysyła klientom ostatnią zatwierdzoną wersję; wynik dla każdej firmy: wyslano, niezatwierdzony albo brak_dostepu.';
 COMMENT ON FUNCTION public.klient_oznacz_zaplacone(UUID, BOOLEAN) IS
