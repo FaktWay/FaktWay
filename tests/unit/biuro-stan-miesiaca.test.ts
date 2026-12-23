@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  czytajStanMiesiaca,
   domyslnyMiesiacBiura,
   etapy,
   miesiacBiura,
   stanKlienta,
   type StanKlienta,
 } from '@/lib/biuro/stan-miesiaca';
+import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 /** Z-019: reguła stanu klienta, etapy, miesiąc z adresu i odczyt funkcji bazy. */

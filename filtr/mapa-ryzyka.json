@@ -1164,6 +1164,7 @@
         "lib/biuro/biuro-klienta.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",
+        "lib/biuro/stan-miesiaca-odczyt.ts",
         "lib/biuro/stan-miesiaca.ts",
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
