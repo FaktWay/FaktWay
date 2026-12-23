@@ -10,22 +10,42 @@ import type { MemoryTables } from './helpers/baza-w-pamieci';
  * z modułu i z kolejki eksportu.
  *
  * Prawdziwe: `czytajVat` z odczytem eksportu, `czytajTenMiesiac` z silnikiem
- * i ewidencją, strony, odpowiedź telefonu, generator pliku, XSD i strażnik.
- * Atrapy: baza w pamięci, wyłącznik modułu, biuro firmy, audyt i Sentry.
+ * i ewidencją, strony, odpowiedź telefonu, runner eksportu, generator pliku,
+ * XSD i strażnik. Atrapy: baza w pamięci, magazyn plików, wyłącznik modułu,
+ * biuro firmy, audyt i Sentry. Eksport JPK_V7M jest w Centrum eksportu
+ * wstrzymany, więc test udaje jego odblokowanie (jak `exports-jpk-v7m-job`).
  */
 
 const T = 'firma-a';
 const NIP = '1234567890';
 
-const m = vi.hoisted(() => ({ tables: {} as Record<string, Record<string, unknown>[]>, dzis: '2027-03-10', sentry: vi.fn() }));
+const m = vi.hoisted(() => ({ tables: {} as Record<string, Record<string, unknown>[]>, dzis: '2027-03-10', sentry: vi.fn(), pliki: [] as string[] }));
 
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: m.sentry, addBreadcrumb: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: vi.fn() }));
 vi.mock('@/lib/supabase/admin', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
-  return { createAdminClient: () => memoryClient(m.tables as MemoryTables) };
+  return {
+    createAdminClient: () => ({
+      // Runner eksportu dopisuje plik do rejestru `upsert`, którego baza w pamięci nie ma.
+      from: (tabela: string) => Object.assign(memoryClient(m.tables as MemoryTables).from(tabela), { upsert: async () => ({ error: null }) }),
+      auth: { admin: { getUserById: async () => ({ data: { user: { email: 'jan@example.test' } }, error: null }) } },
+    }),
+  };
 });
+vi.mock('@/lib/storage/r2', async (orig) => ({
+  ...(await orig<typeof import('@/lib/storage/r2')>()),
+  r2ObjectExists: async () => false,
+  uploadToR2IfAbsent: async (_klucz: string, plik: Buffer) => {
+    m.pliki.push(plik.toString('utf8'));
+    return true;
+  },
+}));
+vi.mock('@/lib/exports/suspended-formats', async (orig) => ({
+  ...(await orig<typeof import('@/lib/exports/suspended-formats')>()),
+  isExportFormatSuspended: () => false,
+}));
 vi.mock('@/lib/supabase/page-context', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
   return { getPageContext: async () => ({ tenantId: 'firma-a', role: 'owner', user: { id: 'u-1', email: 'jan@example.test' }, supabase: memoryClient(m.tables as MemoryTables) }) };
@@ -47,12 +67,12 @@ const { default: VatPage } = await import('@/app/(dashboard)/reports/vat/page');
 const { default: TenMiesiacPage } = await import('@/app/(dashboard)/reports/ten-miesiac/page');
 const { vatForMobile } = await import('@/lib/api/mobile/ksiegowosc-vat');
 const { fetchInvoicesForExport } = await import('@/lib/exports/data-fetcher');
-const { generateJpkV7m } = await import('@/lib/exports/jpk-v7m-generator');
 const { JpkV7mOkresVatError } = await import('@/lib/exports/okres-vat');
 const { czytajEwidencje } = await import('@/lib/ksiegowosc/ewidencja-dane');
 const { czytajTenMiesiac, doZatwierdzenia } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { czytajVat, KOMUNIKAT_SRODOWISKO_VAT } = await import('@/lib/ksiegowosc/vat-dane');
 const { pobierzJpkV7m } = await import('@/lib/ksiegowosc/vat-plik');
+const { runExportsGenerate } = await import('@/lib/jobs/runners/exports-generate');
 
 type Row = Record<string, unknown>;
 type Klient = Parameters<typeof czytajVat>[0];
@@ -104,12 +124,26 @@ async function pozycjaVat(miesiac: string) {
 }
 const plikModulu = (miesiac: string) =>
   pobierzJpkV7m({ client: db(), tenantId: T, userId: 'u-1' }, { miesiac, nadwyzka: 0, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01', email: 'jan@example.test' });
-/** Te same parametry co runner `exports-generate` dla formatu `jpk_v7m`. */
-async function plikKolejki(od: string, doDnia: string) {
-  const d = await fetchInvoicesForExport({ tenantId: T, periodStart: od, periodEnd: doDnia, direction: 'issued', includeCorrections: true, includeExpenses: true, okresVat: true });
-  return generateJpkV7m({
-    issuer: { nip: NIP, name: 'Firma testowa', email: 'jan@example.test', taxOfficeCode: '1433' },
-    periodStart: od, periodEnd: doDnia, issuedInvoices: d.issuedInvoices, expenses: d.expenses,
+/** Plik z prawdziwego runnera kolejki eksportu (`exports-generate`), taki jak trafia do magazynu. */
+async function plikKolejki(od: string, doDnia: string): Promise<string> {
+  m.pliki = [];
+  m.tables.memberships = [{ id: 'm1', user_id: 'u-1', organization_id: T, tenant_id: T, role: 'owner', status: 'active' }];
+  m.tables.export_jobs = [{
+    id: 'job-1', tenant_id: T, format: 'jpk_v7m', period_start: od, period_end: doDnia, include_issued: true, include_received: true, include_corrections: true, status: 'pending',
+  }];
+  await runExportsGenerate({ exportJobId: 'job-1' }, {
+    attempt: 0,
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    step: { run: async (_nazwa, krok) => krok(), sleep: vi.fn(), sendEvent: vi.fn(), scheduleAfter: vi.fn() },
+  });
+  if (m.pliki.length !== 1) throw new Error(`kolejka: plików ${m.pliki.length}, ${JSON.stringify(m.tables.export_jobs[0])}`);
+  return m.pliki[0]!;
+}
+function koszt(data: string): void {
+  (m.tables.expenses ??= []).push({
+    id: `k-${data}`, tenant_id: T, source: 'manual', ksef_invoice_id: null, issue_date: data, document_number: `K/${data}`, document_type: 'invoice', seller_name: 'Sklep',
+    seller_nip: '5252241585', seller_address: null, net_amount: 250.22, vat_amount: 57.55, gross_amount: 307.77, vat_deductible_amount: 57.55, kpir_column: 'col_13',
+    category_label: null, is_deductible: true, is_reviewed: true, ocr_extracted_data: null,
   });
 }
 const pole = (xml: string, nazwa: string) => Number(new RegExp(`<${nazwa}>([^<]*)</${nazwa}>`).exec(xml)?.[1]);
@@ -132,6 +166,8 @@ afterEach(() => vi.unstubAllEnvs());
 describe('VAT należny w miesiącu sprzedaży (R-0019-v3, R-0101-v1)', () => {
   it('usługa z 30.01.2027 z fakturą z 3.02.2027: P_38 = 230 za styczeń i 0 za luty, wszędzie tak samo', async () => {
     spozniona();
+    // Miesiąc bez żadnego dokumentu nie daje w kolejce pliku, więc luty ma koszt.
+    koszt('2027-02-12');
     expect([await p38('2027-01'), await p38('2027-02')]).toEqual([230, 0]);
 
     expect(await stronaVat('2027-01')).toMatch(/Podatek należny \(P_38\)[\s\S]*?230,00 zł/);
@@ -318,11 +354,7 @@ describe('miesiąc wysłany do MF: kwoty inne niż w przyjętej deklaracji', () 
     // 230,00 + 230,45 = 460,45 zł, w deklaracji 460; koszt z VAT 57,55 zł, w deklaracji 58.
     faktura('FV/3/01', '2027-01-16', '2027-01-16', { net_total: 1001.96, vat_total: 230.45, gross_total: 1232.41 });
     Object.assign(m.tables.invoice_line_items!.at(-1)!, { unit_price_net: 1001.96, net_amount: 1001.96, vat_amount: 230.45 });
-    m.tables.expenses = [{
-      id: 'k1', tenant_id: T, source: 'manual', ksef_invoice_id: null, issue_date: '2027-01-12', document_number: 'K/1', document_type: 'invoice', seller_name: 'Sklep',
-      seller_nip: '5252241585', seller_address: null, net_amount: 250.22, vat_amount: 57.55, gross_amount: 307.77, vat_deductible_amount: 57.55, kpir_column: 'col_13',
-      category_label: null, is_deductible: true, is_reviewed: true, ocr_extracted_data: null,
-    }];
+    koszt('2027-01-12');
     m.tables.jpk_submissions = [wysylka({ P_38: 460, P_39: 0, P_48: 58, P_51: 402, P_62: 0 })];
     expect((await vat('2027-01')).wynik).toMatchObject({ ok: true, naleznyGr: 46_000, naliczonyGr: 5_800, doZaplatyGr: 40_200 });
     expect(await zdania()).toEqual([false, false]);
