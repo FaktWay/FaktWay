@@ -19,9 +19,9 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readAllById } from '@/lib/pagination/keyset';
 
 const KOLUMNY =
-  'id, direction, ksef_number, internal_number, issue_date, net_total, vat_total, currency, origin, invoice_kind, advance_invoice_ids, ' +
+  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, invoice_kind, advance_invoice_ids, ' +
   'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, inbox_seller_name:fa3_data->seller->>name, ' +
-  'margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
+  'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
 
 interface WierszFaktury {
   id: string;
@@ -29,6 +29,7 @@ interface WierszFaktury {
   ksef_number: string;
   internal_number: string | null;
   issue_date: string;
+  sale_date: string | null;
   net_total: number | string | null;
   vat_total: number | string | null;
   currency: string | null;
@@ -41,6 +42,8 @@ interface WierszFaktury {
   seller_name: string | null;
   /** Skrzynka KSeF nie wypełnia `seller_data`: sprzedawca stoi w metadanych. */
   inbox_seller_name: string | null;
+  /** „true”: import nie umiał ustalić kwot, a w kolumnach stoją zera z parsera (`imported-invoice-row.ts`). */
+  amounts_unknown: string | null;
   margin: string | null;
   fx_rate: unknown;
   fx_lines: unknown;
@@ -50,7 +53,7 @@ const NIEZNANE: KwotyGr = { nettoGr: null, vatGr: null };
 
 /** Kwoty w złotych tak, jak stoją w ewidencji; czego nie da się ustalić, to `null`, nigdy zero. */
 function kwoty(w: WierszFaktury, zaliczki: SettledAdvanceTotals | undefined): KwotyGr {
-  if (w.margin) return NIEZNANE;
+  if (w.margin || w.amounts_unknown === 'true') return NIEZNANE;
   const nettoGr = groszeZBazy(w.net_total);
   const vatGr = groszeZBazy(w.vat_total);
   if (w.currency?.trim().toUpperCase() !== 'PLN') {
@@ -106,6 +109,7 @@ export async function czytajFakturyFirmy(client: SupabaseClient, tenantId: strin
       kontrahent: sprzedaz ? w.buyer_name : (w.seller_name ?? w.inbox_seller_name),
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,
+      dataSprzedazy: sprzedaz ? w.sale_date : null,
       ...kwoty(w, zaliczki.get(w.id)),
     };
   });

@@ -10,9 +10,9 @@ type Wiersz = Record<string, unknown>;
 
 const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `K${n}`, internal_number: `FV/${n}`,
-  issue_date: '2026-11-10', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
+  issue_date: '2026-11-10', sale_date: '2026-11-09', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
   advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca', inbox_seller_name: null,
-  margin: null, fx_rate: null, fx_lines: null, ...o,
+  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, ...o,
 });
 
 function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; bezSrodowiska?: number } = {}) {
@@ -60,8 +60,8 @@ describe('czytajFakturyFirmy: które faktury', () => {
     ]), T, '2026-11');
     expect(wynik).toMatchObject({ nip: '1234567890', miesiac: '2026-11' });
     expect(wynik.faktury).toEqual([
-      { kierunek: 'sprzedaz', numerKsef: 'K2', numerDokumentu: 'FV/2', kontrahent: 'Nabywca', nipKontrahenta: '5252241585', dataWystawienia: '2026-10-01', nettoGr: 10_010, vatGr: 2_302 },
-      { kierunek: 'zakupy', numerKsef: 'K3', numerDokumentu: 'FV/3', kontrahent: 'Sprzedawca', nipKontrahenta: '1234567890', dataWystawienia: '2026-11-30', nettoGr: 10_010, vatGr: 2_302 },
+      { kierunek: 'sprzedaz', numerKsef: 'K2', numerDokumentu: 'FV/2', kontrahent: 'Nabywca', nipKontrahenta: '5252241585', dataWystawienia: '2026-10-01', dataSprzedazy: '2026-11-09', nettoGr: 10_010, vatGr: 2_302 },
+      { kierunek: 'zakupy', numerKsef: 'K3', numerDokumentu: 'FV/3', kontrahent: 'Sprzedawca', nipKontrahenta: '1234567890', dataWystawienia: '2026-11-30', dataSprzedazy: null, nettoGr: 10_010, vatGr: 2_302 },
     ]);
   });
 
@@ -102,7 +102,8 @@ describe('czytajFakturyFirmy: kwoty', () => {
   });
 
   it('marża i brak kwoty w bazie to kwota nieznana, nie zero', async () => {
-    expect(await jedna({ margin: 'used_goods' })).toMatchObject({ nettoGr: null, vatGr: null });
+    expect(await jedna({ margin: 'P_PMarzy_3_1' })).toMatchObject({ nettoGr: null, vatGr: null });
+    expect(await jedna({ origin: 'ksef_import', net_total: 0, vat_total: 0, amounts_unknown: 'true' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ vat_total: null })).toMatchObject({ nettoGr: 10_010, vatGr: null });
   });
 });

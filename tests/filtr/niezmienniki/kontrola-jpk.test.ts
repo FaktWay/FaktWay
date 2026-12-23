@@ -25,7 +25,7 @@ it('nic nie ginie i nic nie jest zmyślone', () => {
   fc.assert(fc.property(los, (lista) => {
     const faktury = lista.map((x, i): FakturaKsef => ({
       kierunek: x.zakup ? 'zakupy' : 'sprzedaz', numerKsef: `1234567890-20261110-010000${i.toString(16).toUpperCase().padStart(6, '0')}-AB`,
-      numerDokumentu: `F/${i}`, kontrahent: null, nipKontrahenta: null, dataWystawienia: '2026-11-10', nettoGr: x.nettoGr, vatGr: x.vatGr,
+      numerDokumentu: `F/${i}`, kontrahent: null, nipKontrahenta: null, dataWystawienia: '2026-11-10', dataSprzedazy: null, nettoGr: x.nettoGr, vatGr: x.vatGr,
     }));
     const wiersze = (kierunek: string) => faktury.flatMap((f, i) => (f.kierunek !== kierunek || lista[i].los === 'brak' ? [] : [{
       lp: i + 1, numerDokumentu: `F/${i}`, nipKontrahenta: null, numerKontrahenta: null, krajKontrahenta: null, dataWystawienia: f.dataWystawienia,

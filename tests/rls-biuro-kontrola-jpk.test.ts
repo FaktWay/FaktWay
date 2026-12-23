@@ -65,6 +65,7 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       faktura(2, { direction: 'incoming', origin: 'ksef_inbox', seller_data: null, buyer_data: null, fa3_data: { seller: { name: 'Sprzedawca', nip: '1234567890' } } }),
       faktura(3, { fa3_data: { annotations: { marginScheme: 'P_PMarzy_2' } } }),
       faktura(4, { currency: 'EUR', fa3_data: { exchangeRate: { rate: 4.25 }, lines: [{ vatRate: '23', netAmount: 100.1, vatAmount: 23.02 }] } }),
+      faktura(7, { origin: 'ksef_import', net_total: 0, vat_total: 0, gross_total: 123, fa3_data: { lineAmountTotalsUnknown: true } }),
       faktura(5, { issue_date: '2026-09-30', sale_date: '2026-09-30' }),
       faktura(6, { tenant_id: OBCA }),
     ]) {
@@ -92,6 +93,7 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       ['JPK/2', 'zakupy', 'Sprzedawca', '2026-11-10', 10_010, 2_302],
       ['JPK/3', 'sprzedaz', 'Nabywca', '2026-11-10', null, null],
       ['JPK/4', 'sprzedaz', 'Nabywca', '2026-11-10', 42_543, 9_784],
+      ['JPK/7', 'sprzedaz', 'Nabywca', '2026-11-10', null, null],
     ]);
   });
 
