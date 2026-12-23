@@ -5,9 +5,11 @@ import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { KSEF_HISTORY_CERTIFICATE_ERRORS } from '@/lib/ksef/history-sync/client-pause';
 import { asHistoryClient } from '@/lib/ksef/history-sync/db';
 import type { PageContext } from '@/lib/supabase/page-context';
+import type { createClient } from '@/lib/supabase/server';
 import type { KsefEnvironment } from '@/types/ksef';
 
 import { DEMO_TENANT, analizyDemoSupabase } from './analizy-przykladowe';
+import { statystykiPrzykladowe, type StatystykiBiura } from './biuro-statystyki';
 
 /**
  * Tryb danych stron z kartami (PLAN-PRAWDZIWE-DANE §4, §5.1) — JEDNO miejsce
@@ -221,3 +223,26 @@ export async function kontekstDanych(ctx: KontekstStrony, now: Date): Promise<Ko
 
 /** Księga przykładowa KPiR (stan A, H) — przez granicę §5.2, jak atrapa. */
 export { kpirPrzykladowe } from './kpir-przykladowe';
+
+export type { StatystykiBiura } from './biuro-statystyki';
+
+/**
+ * Statystyki biura (Z-039): zestaw przykładowy dostaje tylko pracownik, którego
+ * wszystkie biura mają `demo = true` (RLS oddaje wyłącznie jego biura). `null` to
+ * biuro bez pomiaru, a także błąd odczytu: przykład u prawdziwego biura jest
+ * gorszy niż pusty ekran.
+ */
+export async function statystykiBiura(
+  klient: Awaited<ReturnType<typeof createClient>>,
+  dzis: string,
+): Promise<StatystykiBiura | null> {
+  try {
+    const { data, error } = await klient.from('biura').select('demo');
+    if (error) throw new Error(error.message);
+    const biura = (data ?? []) as { demo: boolean }[];
+    return biura.length > 0 && biura.every((b) => b.demo === true) ? statystykiPrzykladowe(dzis) : null;
+  } catch (e) {
+    console.error('[biuro] statystyki:', e instanceof Error ? e.message : 'nieznany błąd');
+    return null;
+  }
+}
