@@ -501,11 +501,17 @@ describe('VAT klienta w firmie z biurem', () => {
     const jawny = await vatJawny();
     wersjeVat(...wersje.map((w) => (w.hash ? { ...w, hash: jawny!.wejsciaHash } : w)));
     const wynik = wychodzi === 'nie' ? 'pominiete' : 'wyslane';
+    const czytaWysylki = async () => {
+      m.odczyty = [];
+      expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe(wynik);
+      return m.odczyty.includes('jpk_submissions');
+    };
     firmaBezBiura();
-    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe(wynik);
+    const bezBiura = await czytaWysylki();
     firmaZBiurem();
     wyczyscWysylki();
-    expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe(wynik);
+    // Wysyłki JPK_V7M też czyta tylko tam, gdzie firma bez biura: przy VAT 0 zł albo miesiącu bez kwot.
+    expect(await czytaWysylki()).toBe(bezBiura);
     for (const [, tresc] of kanaly) {
       if (wychodzi === 'nie') {
         expect(tresc()).toBe('[]');
@@ -561,6 +567,13 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
     expect(m.pushe[0].body).toContain('składka zdrowotna');
     expect(m.pushe[0].body).not.toContain('składki społeczne');
+  });
+
+  it('ulga na start i sekcja ZUS bez podpisu: silnik liczy na niesprawdzonych parametrach, więc przypomnienie dalej wymienia składki', async () => {
+    m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
+    m.bezPodpisu.add('zus');
+    expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
+    for (const [, tresc] of kanaly) expect(tresc()).toContain('składki społeczne');
   });
 
   it.each([['włączony', true], ['wyłączony', false]])('„Odłóż na podatek”, moduł %s: strona bez kwoty VAT i bez szacunku', async (_n, modul) => {

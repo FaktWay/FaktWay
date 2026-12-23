@@ -32,7 +32,7 @@ export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie p
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
-  brak === VAT_POLICZY_BIURO || (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s));
+  brak === VAT_POLICZY_BIURO || brak === VAT_BEZ_DOSTEPU || (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s));
 
 /** Pozycja VAT, gdy odbiorca `biuro` nie jest potwierdzonym pracownikiem biura tej firmy (także przy błędzie odczytu). */
 export const VAT_BEZ_DOSTEPU = 'Nie potwierdziliśmy dostępu pracownika biura do tej firmy, więc kwoty VAT nie pokazujemy.';

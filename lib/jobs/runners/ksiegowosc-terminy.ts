@@ -129,7 +129,9 @@ export async function przypomnijOTerminie(
   // F11-B5: VAT 0 zł przypomina o JPK_V7M, o ile MF nie przyjął już pliku z FaktWay za ten miesiąc.
   // D64 pkt 2: to samo w miesiącu bez kwot (`pozycje: null`), gdzie VAT idzie bez kwoty (`kwotaGr: null`), a ostatnia
   // wersja ma 0 zł; Z-018: także VAT, który liczy biuro. Wysyłki czytamy tylko wtedy, gdy jest taka pozycja; błąd odczytu to `false` (fail-closed: przypomnienie).
-  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && (wejscie.pozycje === null || wejscie.vatBiura !== undefined)));
+  const vat = wejscie.vatBiura;
+  const mozeZero = vat === undefined ? wejscie.pozycje === null : vat === null || (vat.ok && vat.kwotaGr === 0);
+  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && mozeZero));
   if (pozycje.some(vatZero) && (await jpkPrzyjete(admin, tenantId, t.miesiac))) {
     pozycje = niezaplacone({ ...wejscie, jpkPrzyjete: true });
   }

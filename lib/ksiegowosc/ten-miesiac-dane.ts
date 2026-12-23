@@ -76,9 +76,9 @@ export type DaneMiesiaca =
        */
       bladOdczytuPoprzedniego?: true;
       /**
-       * Tylko dla przypomnienia o terminie (Z-018): etap ZUS bez składek społecznych, potwierdzony przez silnik, gdy
-       * ich pozycję zasłania bramka parametrów. Bez tego przypomnienie wzięłoby brak za koniec ulgi. Strona i telefon
-       * tego pola nie pokazują.
+       * Tylko dla przypomnienia o terminie (Z-018): etap ZUS bez składek społecznych, potwierdzony przez silnik, gdy ich
+       * pozycję zasłania zasada biura. Bez tego przypomnienie wzięłoby brak za koniec ulgi. Sekcja ZUS bez podpisu nie
+       * potwierdza niczego, więc wtedy pola nie ma i przypomnienie wymienia składki jak dotąd.
        */
       bezSkladekSpolecznych?: true;
       /**
@@ -335,7 +335,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     rozliczenia: tegoMiesiaca,
     zaplatyReczne,
     ...(vatBiura !== undefined ? { vatBiura } : {}),
-    ...(opcje.dlaPrzypomnienia && d7.has('zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
+    ...(opcje.dlaPrzypomnienia && !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') && wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }
