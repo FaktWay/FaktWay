@@ -21,6 +21,15 @@ mkdir -p .tmp && wyniki="$(mktemp -d .tmp/pelny-vitest.XXXXXX)" || exit 2
 
 od=$SECONDS
 procesy=()
+# Sygnał na ten skrypt zatrzymuje części z potomkami, zanim zwolni się pas.
+# shellcheck disable=SC2329
+zatrzymaj() {
+  trap '' TERM INT HUP
+  ps -axo pid=,ppid= | awk -v k=$$ '{ r[$1] = $2 } END { t[k]; do { n = 0; for (p in r) if (!(p in t) && (r[p] in t)) { t[p]; print p; n = 1 } } while (n) }' | xargs kill -TERM 2>/dev/null
+  wait
+  exit 143
+}
+trap zatrzymaj TERM INT HUP
 for nr in $(seq 1 "$CZESCI"); do
   pnpm exec vitest run --shard="$nr/$CZESCI" --reporter=default --reporter=json --outputFile.json="$PWD/$wyniki/$nr.json" >"$wyniki/$nr.log" 2>&1 &
   procesy+=("$!")
@@ -68,7 +77,8 @@ for (const k of klopoty) console.log(k);
 console.log(`Pliki: ${suma.pliki}, czerwone: ${suma.plikiCzerwone}`);
 console.log(`Testy: ${suma.testy}, zielone: ${suma.zielone}, czerwone: ${suma.czerwone}, pominięte: ${suma.testy - suma.zielone - suma.czerwone}`);
 if (niepelna) console.log('Suma jest niepełna.');
-process.exit(czerwone.length || klopoty.length ? 1 : 0);
+// Nie `process.exit()`: ucina wyjście do potoku, więc przy wielu czerwonych ginęłaby suma.
+process.exitCode = czerwone.length || klopoty.length ? 1 : 0;
 JS
 kod=$?
 echo "Czas: $(((SECONDS - od) / 60)) min $(((SECONDS - od) % 60)) s"

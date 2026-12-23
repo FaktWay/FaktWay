@@ -352,6 +352,15 @@ describe('po-kolei.sh: pasy', () => {
     expect((await b).kod).toBe(0);
   });
 
+  it('sygnał między zajęciem pasa a startem polecenia: kod 143, bez błędu basha, polecenie nie rusza', async () => {
+    // Odczyt miejsca na dysku jest pierwszym krokiem po zajęciu pasa: stamtąd idzie sygnał do skryptu.
+    narzedzie('uname', 'kill -TERM "$(cat "$DZIENNIK.pid")"; echo Darwin');
+    const p = spawn('bash', ['-c', 'echo $$ >"$DZIENNIK.pid"; exec bash "$@"', 'nad', SKRYPT, ...pas('build', ...praca('a', 0))], { cwd: join(dir, 'a'), env, detached: true });
+    const w = await koniec(p);
+    expect(w).toEqual({ kod: 143, out: '' });
+    expect(wpisy()).toEqual([]);
+  });
+
   it.each([[['--pas']], [['--pas', 'baza']], [['--pas', 'obiad', 'true']], [['--pas=baza', 'true']]])('złe użycie %j: kod 2 i podpowiedź', async (argumenty) => {
     const w = await koniec(start('a', ...argumenty));
     expect(w.kod).toBe(2);

@@ -45,6 +45,7 @@ for a in "$@"; do case "$a" in --shard=*) nr="\${a#--shard=}"; nr="\${nr%/3}" ;;
 for _ in $(seq 1 100); do [ "$(ls "${dir}" | grep -c '^ruszyla-')" = 3 ] && break; sleep 0.1; done
 [ "$(ls "${dir}" | grep -c '^ruszyla-')" = 3 ] || exit 99
 echo "dziennik części $nr, pas $PO_KOLEI_PAS"
+if [ -e "${dir}/trzymaj" ]; then sleep 30 & echo "$PPID $$ $!" >"${dir}/procesy-$nr"; wait; fi
 [ ! -e "${dir}/raport-$nr" ] || cp "${dir}/raport-$nr" "$wynik"
 exit "$(cat "${dir}/kod-$nr")"
 `,
@@ -120,6 +121,26 @@ describe('pelny-vitest.sh', () => {
     const w = await uruchom();
     expect(w.kod).toBe(1);
     expect(w.out).toContain('Część 1 skończyła kodem 1');
+  });
+
+  it('trzy tysiące czerwonych testów przez potok: suma na końcu nie ginie', async () => {
+    czesc(2, 1, [plik('c.test.ts', Array<string>(3000).fill('failed'))]);
+    const w = await uruchom();
+    expect(w.kod).toBe(1);
+    expect(w.out.match(/ {2}tests\/c\.test\.ts: /g)).toHaveLength(3000);
+    expect(w.out).toContain('czerwone: 3000');
+  });
+
+  it('sygnał na sam skrypt w kolejce zatrzymuje wszystkie części razem z potomkami', async () => {
+    writeFileSync(join(dir, 'trzymaj'), '');
+    const w = uruchom();
+    const procesy = () => [1, 2, 3].map((nr) => join(dir, `procesy-${nr}`)).flatMap((p) => (existsSync(p) ? readFileSync(p, 'utf8').trim().split(' ').filter(Boolean).map(Number) : []));
+    await vi.waitFor(() => expect(procesy()).toHaveLength(9), { timeout: 15_000 });
+    const wszystkie = procesy();
+    process.kill(wszystkie[0], 'SIGTERM');
+    expect((await w).kod).toBe(143);
+    const zywe = wszystkie.filter((pid) => spawnSync('ps', ['-o', 'pid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
+    expect(zywe).toEqual([]);
   });
 
   it('nie działa poza repo', async () => {

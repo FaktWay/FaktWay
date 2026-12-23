@@ -83,7 +83,7 @@ tylko pokazuje stan i niczego nie zajmuje.
   czeka, aż pierwszy skończy. Kilka kroków, które muszą iść razem (baza i testy na niej),
   to jedno wywołanie z `bash -c '… && …'`.
   Z `--pas baza` (lokalna baza, testy RLS), `--pas build` albo `--pas testy` (najwyżej dwa
-  naraz) polecenie czeka tylko na swój pas, a bez opcji, jak lokalny E2E, działa samo.
+  naraz) polecenie czeka na swój pas i na polecenia bez opcji, które, jak lokalny E2E, działają same.
   Pełny vitest puszcza `bash scripts/dev/pelny-vitest.sh`: trzy części naraz w pasie `testy`,
   jedna suma i czerwone testy z nazwą na końcu.
 

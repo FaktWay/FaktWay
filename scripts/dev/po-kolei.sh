@@ -9,7 +9,8 @@
 #
 # Dwa buildy naraz nie mieszczą się w 16 GB pamięci, a lokalna baza i serwer E2E są
 # jedne dla wszystkich worktree. Pasy nie przeszkadzają sobie nawzajem. Bez `--pas`
-# polecenie jest samo: bierze wszystkie pasy. Tak idzie lokalny E2E (baza, port i serwer).
+# polecenie jest samo: zbiera po kolei wszystkie pasy, a zebranych już nie oddaje, więc inni
+# czekają także na nie. Tak idzie lokalny E2E (baza, port i serwer).
 # Blokady leżą we wspólnym katalogu gita. Trzyma je jądro
 # (`lockf` na macOS, `flock` na Linuksie), więc znikają razem ze skryptem, także zabitym.
 # Usługi zostawione w tle (Colima, kontenery) ich nie dziedziczą.
@@ -61,8 +62,8 @@ else
 fi
 
 # Blokady trzyma ten skrypt przez deskryptory 6-9. Polecenie ich nie dostaje. Plik pasa
-# `baza` to jedyna blokada starej wersji skryptu, więc kopie robocze z nią też nie wejdą
-# nikomu w bazę.
+# `baza` to jedyna blokada wersji sprzed pasów, więc kopie robocze z nią też nie wejdą
+# nikomu w bazę. Pasów build i testy tamta wersja nie widzi, dopóki kopia nie wciągnie `main`.
 plik() {
   case "$1" in
     6) echo "$katalog/ciezkie-polecenie.lock" ;;
@@ -72,7 +73,9 @@ plik() {
   esac
 }
 exec 6>>"$(plik 6)" 7>>"$(plik 7)" 8>>"$(plik 8)" 9>>"$(plik 9)" || exit 2
-trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
+# Nie `$!`: przed pierwszym czekaniem nie jest ustawione, a `set -u` zamieniłby sygnał w błąd.
+czekanie=""
+trap '[ -z "$czekanie" ] || kill "$czekanie" 2>/dev/null; exit 143' TERM INT HUP
 
 # zajmij <pas> <deskryptor>...: czeka, aż zwolni się pierwszy z podanych.
 zajmij() {
@@ -93,12 +96,14 @@ zajmij() {
     done
     if [ "$powiedziane" = 0 ]; then
       # W pliku blokady jest ostatni właściciel, tylko do tego komunikatu.
-      echo "Czekam na swoją kolej (pas $nazwa). Teraz działa: $(for fd in "$@"; do head -n 1 "$(plik "$fd")" | cut -c1-300; done)" >&2
+      echo "Czekam na swoją kolej (pas $nazwa). Zajmuje go: $(for fd in "$@"; do head -n 1 "$(plik "$fd")" | cut -c1-300; done)" >&2
       powiedziane=1
     fi
     # W tle i z `wait`, żeby sygnał przerwał czekanie od razu.
     sleep 1 &
-    wait $! || exit 2
+    czekanie=$!
+    wait "$czekanie" || exit 2
+    czekanie=""
   done
 }
 polecenie="$*"
