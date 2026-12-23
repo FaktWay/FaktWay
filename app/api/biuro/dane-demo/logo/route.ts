@@ -9,6 +9,7 @@ import { formatUploadSize, LOGO_BODY_LIMIT_BYTES, LOGO_FILE_LIMIT_BYTES, LOGO_FI
 import {
   checkUploadHeaders,
   checkUploadRate,
+  isServerSideRefusal,
   readUploadForm,
   refusalJson,
   reserveUploadBytes,
@@ -38,7 +39,7 @@ function magazynSkonfigurowany(): boolean {
  * i przerwa techniczna), bo 2 MB mieści się w jego buforze.
  *
  * Najpierw plik pod nowym kluczem, potem wskaźnik w bazie. Każde ponowienie ma
- * swój plik. Poprzednich plików nie usuwa: to tylko dane demo poza produkcją,
+ * swój plik, a odmowa z winy serwera oddaje próbę z limitu wgrań. Poprzednich plików nie usuwa: to tylko dane demo poza produkcją,
  * a zapis nazwy w drugiej karcie mógłby jeszcze wskazać poprzedni klucz.
  */
 export async function POST(req: Request): Promise<Response> {
@@ -46,6 +47,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!naglowki.ok) return refusalJson(naglowki);
   if (naglowki.contentLength !== null && naglowki.contentLength > LOGO_BODY_LIMIT_BYTES) return zaDuzy(naglowki.contentLength);
 
+  let oddajProbe = async () => {};
   try {
     const { supabase, user } = await requireVerifiedUser();
     const biuro = await biuroDemo();
@@ -55,11 +57,18 @@ export async function POST(req: Request): Promise<Response> {
     const kto = { tenantId: biuro.id, user };
     const limit = await checkUploadRate('logo', kto);
     if (!limit.ok) return refusalJson(limit);
+    oddajProbe = limit.refund;
     const miejsce = reserveUploadBytes(naglowki.contentLength, uploadCaller(kto));
-    if (!miejsce.ok) return refusalJson(miejsce);
+    if (!miejsce.ok) {
+      await oddajProbe();
+      return refusalJson(miejsce);
+    }
     try {
       const cialo = await readUploadForm(req, naglowki.contentLength);
-      if (!cialo.ok) return refusalJson(cialo);
+      if (!cialo.ok) {
+        if (isServerSideRefusal(cialo)) await oddajProbe();
+        return refusalJson(cialo);
+      }
       const plik = cialo.form.get('logo');
       if (!(plik instanceof File)) return odmowa(400, 'Brak pliku logo. Wybierz plik PNG albo JPEG.');
       if (plik.size > LOGO_FILE_LIMIT_BYTES) return zaDuzy(plik.size);
@@ -67,6 +76,7 @@ export async function POST(req: Request): Promise<Response> {
       const sprawdzone = prepareLogoUpload(new Uint8Array(await plik.arrayBuffer()));
       if (!sprawdzone.ok) return odmowa(sprawdzone.reason === 'too_large' ? 413 : 422, sprawdzone.error);
       if (!magazynSkonfigurowany()) {
+        await oddajProbe();
         return odmowa(503, 'Logo nie zostało zapisane, bo to środowisko nie ma magazynu plików.');
       }
 
@@ -85,6 +95,7 @@ export async function POST(req: Request): Promise<Response> {
       miejsce.release();
     }
   } catch (e) {
+    await oddajProbe();
     if (e instanceof ActionAuthError) return odmowa(403, e.message);
     console.error('[biuro] logo demo:', e instanceof Error ? e.message : 'nieznany błąd');
     return odmowa(500, UPLOAD_FAILED_MESSAGE);

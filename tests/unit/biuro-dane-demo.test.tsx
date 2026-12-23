@@ -2,12 +2,13 @@
 import { File as PlikNode } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 
-import { act, type ReactElement, type ReactNode } from 'react';
+import { act, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeSupabase, memoryDb, type MemoryDb, type Row } from '../helpers/fake-supabase-memory';
 import { KONFIGURACJA_MAGAZYNU, bladMagazynu, klientMagazynu, nowyMagazyn, type Magazyn } from '../helpers/magazyn-atrapa';
+import { kodujPng } from '../helpers/png-proby';
 
 /**
  * Z-040: ekran „Dane demo”. Atrapą jest baza w pamięci (z funkcjami z 00243
@@ -77,6 +78,12 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => {
     },
   };
 });
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined, getAll: () => [], has: () => false }), headers: async () => new Headers() }));
+vi.mock('@/lib/dashboard-shell-data', () => ({
+  assertDashboardShellAccess: async () => ({ maFirme: false }),
+  getDashboardSessionUser: async () => null,
+  getDashboardOrgSwitcherProps: async () => ({ memberships: [], activeName: null }),
+}));
 vi.mock('@/lib/storage/r2-client', () => ({
   getR2Client: () => klientMagazynu(m.magazyn),
   getR2Config: () => {
@@ -89,6 +96,9 @@ const { zapiszNazweDemoAction } = await import('@/app/actions/biuro-demo');
 const { POST } = await import('@/app/api/biuro/dane-demo/logo/route');
 const { default: DaneDemoPage } = await import('@/app/(dashboard)/biuro/dane-demo/page');
 const { default: BiuroLayout } = await import('@/app/(dashboard)/biuro/layout');
+const { default: DashboardLayout } = await import('@/app/(dashboard)/layout');
+const { AppSidebar } = await import('@/components/dashboard/app-sidebar');
+const { AppHeader } = await import('@/components/dashboard/app-header');
 const { biuroDemo } = await import('@/lib/biuro/dostep');
 const { czytajBiuroKlienta } = await import('@/lib/biuro/biuro-klienta');
 
@@ -162,7 +172,21 @@ describe('dostęp: jeden warunek dla menu, strony i zapisu', () => {
     return [...host.querySelectorAll('nav a')].map((a) => a.textContent);
   };
 
-  it('właściciel biura demo poza produkcją: zakładka i strona', async () => {
+  /** Co ramka aplikacji podaje menu po lewej i paskowi górnemu (⌘K); co z tym robią, sprawdza biuro-ramka.test.tsx. */
+  const zRamki = async () => {
+    const wynik: unknown[] = [];
+    const szukaj = (w: unknown): void => {
+      if (Array.isArray(w)) return w.forEach(szukaj);
+      if (!isValidElement<{ biuro?: { daneDemo?: boolean }; children?: unknown }>(w)) return;
+      if (w.type === AppSidebar || w.type === AppHeader) wynik.push(w.props.biuro?.daneDemo);
+      szukaj(w.props.children);
+    };
+    szukaj(await DashboardLayout({ children: null }));
+    return wynik;
+  };
+
+  it('właściciel biura demo poza produkcją: menu, ⌘K, zakładka i strona', async () => {
+    expect(await zRamki()).toEqual([true, true]);
     expect(await biuroDemo()).toEqual(expect.objectContaining({ id: BIURO, nazwa: 'Biuro testowe' }));
     expect(await zakladki()).toEqual(['Dziś', 'Klienci', 'Statystyki', 'Dane demo']);
     await expect(DaneDemoPage()).resolves.toBeTruthy();
@@ -186,6 +210,7 @@ describe('dostęp: jeden warunek dla menu, strony i zapisu', () => {
   ])('%s: bez zakładki, notFound, akcja i trasa odmawiają bez zapisu', async (_opis, ustaw) => {
     ustaw();
     expect(await biuroDemo()).toBeNull();
+    expect(await zRamki()).toEqual([false, false]);
     expect(await zakladki()).toEqual(['Dziś', 'Klienci', 'Statystyki']);
     await expect(DaneDemoPage()).rejects.toThrow('NOT_FOUND');
     expect(await zapiszNazweDemoAction({ nazwa: 'Nowa nazwa' })).toEqual({ success: false, error: expect.stringContaining('niedostępny') });
@@ -249,6 +274,17 @@ describe('zapis logo', () => {
     expect(m.magazyn.obiekty.get(odczyt.logoKlucz!)).toMatchObject({ contentType: 'image/png', metadata: { 'biuro-id': BIURO } });
     const host = await pokaz((await DaneDemoPage()) as ReactElement);
     expect(host.querySelector('img')!.src).toMatch(/^data:image\/png;base64,.{100}/);
+  });
+
+  it('awarie serwera nie zużywają limitu wgrań', async () => {
+    const male = kodujPng({ width: 32, height: 32, colorType: 2, bitDepth: 8, probki: () => [1, 2, 3] });
+    m.maMagazyn = false;
+    for (let i = 0; i < 6; i++) expect((await wyslij(male)).status).toBe(503);
+    m.maMagazyn = true;
+    m.magazyn.awarie.set('PUT', bladMagazynu());
+    for (let i = 0; i < 6; i++) expect((await wyslij(male)).status).toBe(500);
+    m.magazyn.awarie.clear();
+    expect((await wyslij(male)).status).toBe(200);
   });
 
   it('nazwa zmieniona w trakcie wysyłania pliku zostaje', async () => {
