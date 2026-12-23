@@ -92,7 +92,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   czytajWersjeProfilu: async () => (mocks.ewidencja as { wersje?: unknown[] } | null)?.wersje ?? [],
 }));
 
-const { czytajRozliczenia, czytajTenMiesiac: czytaj } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { czytajRozliczenia, czytajTenMiesiac: czytaj, doZatwierdzenia } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const czytajTenMiesiac: typeof czytaj = (c, t, m, opcje) => czytaj(c, t, m, { odbiorca: { biuro: 'u1' }, ...opcje });
 const { zbudujKpir } = await import('@/lib/ksiegowosc/kpir');
 
@@ -294,6 +294,37 @@ describe('Z-021: składka zdrowotna za styczeń według formy', () => {
     expect((await odczyt()).zdrowotna).toMatchObject({ ok: true, kwotaGr: 43_254 });
     podpisane(2027);
     expect((await odczyt()).zdrowotna).toMatchObject({ ok: false, brak: 'czeka: 2026' });
+  });
+
+  it('ryczałt, styczeń i luty 2026 zatwierdzone przed zmianą: luty bez zmian, w styczniu dochodzi sama zdrowotna; luty odlicza ją dopiero po zapłacie', async () => {
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2026, [wiersz('2026-01-20', 1_500_000), wiersz('2026-02-20', 1_500_000)]), wersje: [PROFIL], wpisy: [] };
+    // Kwoty i skróty policzone kodem sprzed zmiany: styczeń bez zdrowotnej (był brak), luty z trzema pozycjami.
+    const PRZED: Record<string, Record<string, [number, string]>> = {
+      '2026-01': {
+        ryczalt: [180000, '54a0c8dd80f06f877b00eba3a8648c3a4246b90d305f48c3cd540b0ec47ac3c7'],
+        zus_spoleczne: [45618, '331b9daef1b63b3d87e44fbfae764f4c58ff921d3fb280fb351cb3240a0daae7'],
+      },
+      '2026-02': {
+        ryczalt: [180000, '9f746b28ace52fc1d71c1e9bf26a31b1bc455aa3257ec090b263ae1d232830bd'],
+        zus_spoleczne: [45618, 'fc60688cc24fe0a3e0d7de3a2aac36aca1cb608ea3a19e2f7e776cfe26afc872'],
+        zdrowotna: [49835, '72ef30d587c812405eebdcd4cb9be7099670e4ded995e2f7d4b23a2e93447d5b'],
+      },
+    };
+    mocks.wiersze = Object.entries(PRZED).flatMap(([m, pozycje]) =>
+      Object.entries(pozycje).map(([rodzaj, [kwota, hash]]) => ({ ...rozliczenie(`${m}-01`, rodzaj, kwota, null), id: `${m}-${rodzaj}`, wejscia_hash: hash })),
+    );
+    const styczen = (await odczyt('2026-01')).dane;
+    const luty = (await odczyt('2026-02')).dane;
+    expect(doZatwierdzenia(styczen).map((p) => [p.rodzaj, p.kwotaGr])).toEqual([['zdrowotna', 49_835]]);
+    expect(doZatwierdzenia(luty)).toEqual([]);
+    expect(luty.parametryWersja).toBe('a3cd236f4ee24ae8');
+    expect(luty.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr).toBe(0);
+
+    // Nowa pozycja sama niczego nie odlicza; odliczenie daje dopiero oznaczona zapłata, jak przy każdej składce.
+    mocks.wiersze = [...mocks.wiersze, { ...rozliczenie('2026-01-01', 'zdrowotna', 49_835, '2026-02-16'), id: 'zaplata' }];
+    const poZaplacie = (await odczyt('2026-02')).dane;
+    expect(poZaplacie.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr).toBe(24_918);
+    expect(doZatwierdzenia(poZaplacie).map((p) => p.rodzaj)).toEqual(['ryczalt']);
   });
 
   it('zapisana składka za styczeń: ukryta przed klientem, gdy podpis ma którykolwiek rok, z którego mogła być policzona', async () => {

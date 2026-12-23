@@ -307,8 +307,8 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
     return { ok: true, ...ostatni, lancuch };
   })();
 
-  // Z-021: przy ryczałcie styczeń ma kwoty nowego roku, nie roku składkowego od lutego.
-  const rokKwotZdrowotnej = rokZdrowotnej(w.miesiac, 'ryczalt');
+  // Z-021: przy ryczałcie styczeń ma kwoty nowego roku. Skala i liniowy wyszły wyżej, do `miesiacKpir`.
+  const rokKwotZdrowotnej = rokZdrowotnej(w.miesiac, wersja.forma);
   const zdrowotna = ((): Czesciowy<{ zdrowotna: ZdrowotnaRyczaltu; przychodNarastajacoGr: number; spoleczneNarastajacoGr: number }> => {
     const zdrowotnaRoku = w.parametry(rokKwotZdrowotnej);
     if (!zdrowotnaRoku) {
