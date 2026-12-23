@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ETYKIETY_ZGODY, etykietaWazna } from '@/scripts/filtr/straz.mjs';
 
@@ -21,10 +21,28 @@ let dir = '';
 let env: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
 let dziennik = '';
 let bin = '';
-const narzedzie = (nazwa: string, tresc: string) => writeFileSync(join(bin, nazwa), `#!/bin/sh\n${tresc}\n`, { mode: 0o755 });
+let wspolne = '';
+const narzedzie = (nazwa: string, tresc: string, gdzie = bin) => writeFileSync(join(gdzie, nazwa), `#!/bin/sh\n${tresc}\n`, { mode: 0o755 });
 const GB = 1024 * 1024;
 const miejsce = (wolne: number, odzysk = 0, system = 'Darwin') =>
   Object.assign(env, { SYSTEM: system, WOLNE: String(Math.round(wolne * GB)), ODZYSK: String(Math.round(odzysk * GB)) });
+
+// Podstawiony odczyt miejsca: wynik nie zależy od dysku tego komputera. ODZYSK dochodzi, gdy zniknie `.next/cache` kopii `a`.
+// Raz na cały plik: macOS sprawdza każdy nowy plik wykonywalny przy pierwszym użyciu, czasem ponad 3 s.
+beforeAll(() => {
+  wspolne = realpathSync(mkdtempSync(join(tmpdir(), 'po-kolei-bin-')));
+  narzedzie('uname', 'echo "$SYSTEM"', wspolne);
+  narzedzie(
+    'df',
+    `[ "$WOLNE" = brak ] && { echo "df: awaria" >&2; exit 1; }
+w=$WOLNE; [ -e "$CACHE_A" ] || w=$((w + ODZYSK))
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 239362496 1 $w 99% /System/Volumes/Data"`,
+    wspolne,
+  );
+  for (const nazwa of ['uname', 'df']) spawnSync(join(wspolne, nazwa), { env: { ...process.env, SYSTEM: 'Darwin', WOLNE: '1', ODZYSK: '0', CACHE_A: '' } });
+});
+afterAll(() => rmSync(wspolne, { recursive: true, force: true }));
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'po-kolei-')));
@@ -32,18 +50,11 @@ beforeEach(() => {
   // Bez zmiennych gita (hook przed pushem daje GIT_DIR prawdziwego repo) i bez blokady, w której biegnie sam test.
   env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('PO_KOLEI'))) as NodeJS.ProcessEnv;
   env.DZIENNIK = dziennik;
-  // Podstawiony odczyt miejsca: wynik nie zależy od dysku tego komputera. ODZYSK dochodzi, gdy zniknie `.next/cache` kopii `a`.
+  env.CACHE_A = join(dir, 'a/.next/cache');
+  // Narzędzia podstawione tylko w jednym teście, przed wspólnymi.
   bin = join(dir, 'bin');
   mkdirSync(bin);
-  narzedzie('uname', 'echo "$SYSTEM"');
-  narzedzie(
-    'df',
-    `[ "$WOLNE" = brak ] && { echo "df: awaria" >&2; exit 1; }
-w=$WOLNE; [ -e "${join(dir, 'a/.next/cache')}" ] || w=$((w + ODZYSK))
-echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "/dev/disk3s5 239362496 1 $w 99% /System/Volumes/Data"`,
-  );
-  env.PATH = `${bin}${delimiter}${env.PATH}`;
+  env.PATH = `${bin}${delimiter}${wspolne}${delimiter}${env.PATH}`;
   miejsce(100);
   const git = (...args: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, env, encoding: 'utf8' });
@@ -68,8 +79,18 @@ const koniec = (p: ChildProcess) => {
 const wpisy = () => (existsSync(dziennik) ? readFileSync(dziennik, 'utf8').trim().split('\n') : []);
 const praca = (nazwa: string, sekundy: number) => ['bash', '-c', `echo "${nazwa} start" >>"$DZIENNIK"; sleep ${sekundy}; echo "${nazwa} koniec" >>"$DZIENNIK"`];
 async function czekaj(warunek: () => boolean) {
-  for (let i = 0; i < 100 && !warunek(); i++) await new Promise((r) => setTimeout(r, 30));
+  // Tylko górna granica, na zajętą maszynę.
+  for (let i = 0; i < 400 && !warunek(); i++) await new Promise((r) => setTimeout(r, 30));
   expect(warunek()).toBe(true);
+}
+
+/**
+ * SIGKILL dla skryptu i całej jego grupy. Chwila przerwy, bo proces tworzony dokładnie w tym momencie
+ * umyka sygnałowi: `sleep` polecenia żyłby dalej (bez blokady) i trzymał wyjście, na które czeka test.
+ */
+async function zabijGrupe(p: ChildProcess) {
+  await new Promise((r) => setTimeout(r, 200));
+  if (p.pid) process.kill(-p.pid, 'SIGKILL');
 }
 
 describe('po-kolei.sh', () => {
@@ -88,7 +109,7 @@ describe('po-kolei.sh', () => {
     const a = start('a', ...praca('a', 30));
     const poA = koniec(a);
     await czekaj(() => wpisy().includes('a start'));
-    if (a.pid) process.kill(-a.pid, 'SIGKILL');
+    await zabijGrupe(a);
     await poA;
     expect((await koniec(start('b', ...praca('b', 0)))).kod).toBe(0);
     expect(wpisy()).toEqual(['a start', 'b start', 'b koniec']);
@@ -308,7 +329,7 @@ describe('po-kolei.sh: pasy', () => {
       const a = start('a', ...pas(nazwa, ...praca(`a${i}`, 30)));
       const poA = koniec(a);
       await ruszyl(`a${i}`);
-      if (a.pid) process.kill(-a.pid, 'SIGKILL');
+      await zabijGrupe(a);
       await poA;
     }
     expect((await koniec(start('b', ...pas(nazwa, ...praca('b', 0))))).out).toBe('');
