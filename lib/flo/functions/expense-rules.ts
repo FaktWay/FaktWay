@@ -28,11 +28,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf, isSameRule, ruleKeyOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, readState, ruleKeyOf } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+import { storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { roundToDecimals, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
@@ -357,7 +358,9 @@ export function productionRuleLearningSources(): RuleLearningSources {
       const client: SupabaseClient<Database> = createAdminClient();
       const { data, error } = await client
         .from('expenses')
-        .select('gross_amount, kpir_column')
+        .select(
+          'gross_amount, kpir_column, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation',
+        )
         .eq('tenant_id', tenantId)
         .eq('seller_name', sellerName)
         .limit(SELLER_HISTORY_LIMIT);
@@ -365,7 +368,8 @@ export function productionRuleLearningSources(): RuleLearningSources {
       if (error) throw new Error(error.message);
 
       return data.map((row) => ({
-        grossAmount: Number(row.gross_amount ?? 0),
+        // Euro bez kursu to nie złote: zero odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
+        grossAmount: storedGrossPln(row) ?? 0,
         kpirColumn: row.kpir_column,
       }));
     },
@@ -481,12 +485,19 @@ registerFloHandler('expense.rule', async (ctx) => {
     throw new Error('Propozycja reguły bez kompletu danych — nie zapisuję');
   }
 
-  const key = ruleKeyOf(payload);
+  // Ta sama reguła bywa zapisana pod innym kluczem (karta z NIP, reguła po nazwie).
+  const alreadySaved = async () =>
+    (await readState('expense.rule', payload, ctx.proposal.tenant_id)).alreadyApplied === true;
+  const saved = {
+    summary: `reguła już była zapisana: ${String(sellerName)} → ${categoryLabel}`,
+    details: { alreadySaved: true },
+  };
+  if (await alreadySaved()) return saved;
 
   const client = createAdminClient() as unknown as RulesClient;
   const { error } = await client.from('categorization_rules').insert({
     tenant_id: ctx.proposal.tenant_id,
-    ...key,
+    ...ruleKeyOf(payload),
     kpir_column: kpirColumn,
     category_label: categoryLabel,
     min_amount: minAmount,
@@ -494,21 +505,8 @@ registerFloHandler('expense.rule', async (ctx) => {
   });
 
   if (error?.code === '23505') {
-    const { data: saved, error: readError } = await createAdminClient()
-      .from('categorization_rules')
-      .select('kpir_column, category_label, min_amount, max_amount')
-      .eq('tenant_id', ctx.proposal.tenant_id)
-      .eq('match_type', key.match_type)
-      .eq('match_value', key.match_value)
-      .maybeSingle();
-    if (readError) throw new Error(readError.message);
-    if (!saved || !isSameRule(saved, payload)) {
-      throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
-    }
-    return {
-      summary: `reguła już była zapisana: ${String(sellerName)} → ${categoryLabel}`,
-      details: { alreadySaved: true },
-    };
+    if (await alreadySaved()) return saved;
+    throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
   }
   if (error) throw new Error(error.message);
 

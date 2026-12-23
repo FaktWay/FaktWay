@@ -6,17 +6,10 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * Odbiór kart kosztów FLO na prawdziwej bazie (Z-006): `expense.review`,
- * `expense.rule`, `expense.missing`.
- *
- * Kartę przeglądu stawia prawdziwy runner OCR, pytanie o regułę wychodzi
- * z zatwierdzenia kosztu, a brakujący dokument z producenta czytającego
- * `expenses`. Decyzje idą przez akcje z `app/actions/flo.ts`. Atrapy tylko dla
- * wyjść poza bazę (model, S3, budżet AI, push), sesji, dziennika i globalnego
- * wyłącznika (ten sam wiersz bazy służy innym plikom RLS).
- *
- * Izolacja: członek firmy B, klucz anon i własny token, nie widzi karty,
- * zgody ani decyzji firmy A i nie może ich zmienić.
+ * Odbiór kart kosztów FLO na prawdziwej bazie (Z-006): runner OCR, producent
+ * czytający `expenses`, akcje z `app/actions/flo.ts`. Atrapy tylko dla wyjść poza
+ * bazę, sesji, dziennika i wyłącznika (jego wiersz służy innym plikom RLS).
+ * Izolację sprawdza członek firmy B z kluczem anon i własnym tokenem.
  */
 
 const ORG_A = '00600600-0000-4000-8000-00000000000a';
@@ -162,6 +155,9 @@ async function karta(kartaId: string) {
   return data;
 }
 
+const ustaw = (k: { id: string }, pola: { status: string }) =>
+  ok(admin.from('flo_proposals').update(pola).eq('id', k.id));
+
 async function decyzje() {
   const { data } = await ok(
     admin.from('flo_decisions').select('kind, accepted, dismissed, muted_until').eq('tenant_id', ORG_A).order('kind'),
@@ -227,6 +223,8 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     await ok(admin.from('expenses').update({ is_reviewed: true }).eq('id', pierwszy));
     await ok(admin.from('flo_proposals').delete().eq('tenant_id', ORG_A));
 
+    // Prawdziwa ścieżka JSON waluty: euro bez kursu nie wchodzi do widełek w złotych.
+    await koszt({ seller_name: 'Sklep Biurowe Centrum', gross_amount: 1000, ocr_extracted_data: { currency: 'EUR' } });
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
     expect(await zgoda(przeglad)).toEqual({ ok: true });
@@ -276,7 +274,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(zapisane).toMatchObject([{ match_value: sprzedawca, kpir_column: 'col_13', min_amount: 40, max_amount: 250.03 }]);
 
     // Reguła w bazie, karta niezamknięta: tak wygląda proces przerwany w środku.
-    await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', regula.id));
+    await ustaw(regula, { status: 'approved' });
     // Odrzucenie po zgodzie byłoby drugą decyzją przy zapisanej regule.
     await dismissProposal(regula.id, 'never');
     expect(await karta(regula.id)).toMatchObject({ status: 'approved', dismissed_reason: null });
@@ -284,7 +282,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(await karta(regula.id)).toMatchObject({ status: 'done' });
     expect(await reguly()).toEqual(zapisane);
 
-    await ok(admin.from('flo_proposals').update({ status: 'open' }).eq('id', regula.id));
+    await ustaw(regula, { status: 'open' });
     await ok(admin.from('categorization_rules').update({ kpir_column: 'col_10' }).eq('tenant_id', ORG_A));
     expect(await zgoda(regula)).toMatchObject({ ok: false, reason: 'stale' });
     expect(await reguly()).toMatchObject([{ kpir_column: 'col_10' }]);
@@ -294,7 +292,7 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
     await ok(admin.from('expenses').update({ is_reviewed: true }).eq('id', expenseId));
-    await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', przeglad.id));
+    await ustaw(przeglad, { status: 'approved' });
 
     await cancelScheduled(przeglad.id);
     expect(await karta(przeglad.id)).toMatchObject({ status: 'approved' });

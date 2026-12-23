@@ -142,7 +142,7 @@ async function sellerRules(payload: Record<string, unknown>, tenantId: string): 
  * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
  * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
  */
-export function isSameRule(
+function isSameRule(
   saved: Pick<SellerRule, 'kpir_column' | 'category_label' | 'min_amount' | 'max_amount'>,
   payload: Record<string, unknown>,
 ): boolean {
