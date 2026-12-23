@@ -380,7 +380,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await admin.from('tenants').update(pola).eq('id', A3)).error).toBeNull();
     const a3 = async () => (await stan(await zaloguj('pracownik-a'))).find((w) => w.tenant_id === A3)!;
 
-    /** Ten sam wiersz firmy przez regułę ekranu „Moi klienci”. */
+    /** Ten sam wiersz firmy przez regułę ekranu „Moi klienci”; certyfikat uznajemy za wgrany, bo funkcja go nie sprawdza. */
     async function statusMoichKlientow() {
       const { data, error } = await admin
         .from('tenants')
@@ -452,6 +452,8 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     it('koszt z KSeF z otwartą kartą expense.review zostaje do opisania', async () => {
       const expenseId = await koszt(A1, { source: 'ksef_inbox', is_reviewed: false });
       await karta(A1, 'expense.review', { expenseId });
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
+      expect((await admin.from('flo_proposals').update({ status: 'dismissed' }).eq('tenant_id', A1)).error).toBeNull();
       expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
     });
 
