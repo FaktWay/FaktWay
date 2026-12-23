@@ -52,15 +52,46 @@ export function okresVatSprzedazy(inv: OkresVatWejscie): OkresVatSprzedazy {
   return { okres: sprzedaz };
 }
 
-/** Czy faktura należy do okresu (miesiące `YYYY-MM` z granic pliku); odmowa też „należy”, bo generator ma ją pokazać. */
-export function nalezyDoOkresuVat(inv: OkresVatWejscie, periodStart: string, periodEnd: string): boolean {
+/** Dni sprzedaży z pliku KSeF faktury z niejasną datą: pozycje (P_6A) i okres (OkresFa). */
+export type ZakresSprzedazy = { od: string; doDnia: string };
+
+/**
+ * Czy faktura należy do okresu (miesiące `YYYY-MM` z granic pliku); odmowa też
+ * „należy”, bo generator ma ją pokazać. `zakresy`: przy niejasnej dacie faktura
+ * zatrzymuje każdy miesiąc, z którego może być jej sprzedaż, a nie tylko miesiąc
+ * wystawienia; inaczej wcześniejszy miesiąc miałby kwotę bez niej i bez słowa.
+ */
+export function nalezyDoOkresuVat(
+  inv: OkresVatWejscie,
+  periodStart: string,
+  periodEnd: string,
+  zakresy: readonly ZakresSprzedazy[] = [],
+): boolean {
   const wynik = okresVatSprzedazy(inv);
   if ('odmowa' in wynik) {
     // Odmowa wyłącznie wtedy, gdy faktura wpada do pliku choćby datą wystawienia albo sprzedaży.
     const dni = [inv.issueDate, inv.saleDate ?? inv.issueDate].map((d) => d.slice(0, 7));
-    return dni.some((m) => m >= periodStart.slice(0, 7) && m <= periodEnd.slice(0, 7));
+    if (dni.some((m) => m >= periodStart.slice(0, 7) && m <= periodEnd.slice(0, 7))) return true;
+    return (
+      wynik.odmowa === 'data_niejasna' &&
+      zakresy.some((z) => z.od.slice(0, 7) <= periodEnd.slice(0, 7) && z.doDnia.slice(0, 7) >= periodStart.slice(0, 7))
+    );
   }
   return wynik.okres >= periodStart.slice(0, 7) && wynik.okres <= periodEnd.slice(0, 7);
+}
+
+/**
+ * Warunki `or(...)` zapytania o faktury z wystawieniem albo sprzedażą w okresie.
+ * To nadzbiór: dokładny wybór robi `nalezyDoOkresuVat`. Faktura przed dostawą ma
+ * wystawienie przed okresem, a sprzedaż w nim, więc granice sprawdzamy na obu datach.
+ * Faktura z niejasną datą sprzedaży wchodzi zawsze: jej dni sprzedaży są w `fa3_data`.
+ */
+export function filtryOkresuVat(periodStart: string, periodEnd: string): [string, string] {
+  const niejasna = 'fa3_data->saleDates->>unclear.eq.true';
+  return [
+    `issue_date.gte.${periodStart},sale_date.gte.${periodStart},${niejasna}`,
+    `issue_date.lte.${periodEnd},sale_date.lte.${periodEnd},${niejasna}`,
+  ];
 }
 
 const WYJSCIE = 'JPK_V7M za ten miesiąc przygotuj z księgową albo, jeśli data sprzedaży na fakturze jest błędna, popraw ją.';
@@ -77,7 +108,8 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
       metoda_kasowa:
         `faktura ${numer} jest rozliczana metodą kasową (P_16). Okres zależy wtedy od daty zapłaty, której FaktWay w tym pliku nie rozstrzyga.`,
       data_niejasna:
-        `faktura ${numer} ma w KSeF kilka dat sprzedaży albo okres zamiast jednej daty, więc FaktWay nie wie, do którego miesiąca należy.`,
+        `faktura ${numer} ma w KSeF pozycje z różnymi datami sprzedaży, okres zamiast jednej daty albo nieczytelną datę sprzedaży, ` +
+        'więc FaktWay nie wie, do którego miesiąca należy.',
     };
     this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} ${opis[powod]} Plik nie powstał, żeby faktura nie trafiła do złego okresu. ${WYJSCIE} (KPiR i CSV z FaktWay działają).`;
     this.name = 'JpkV7mOkresVatError';

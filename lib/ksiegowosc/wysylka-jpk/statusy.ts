@@ -8,7 +8,11 @@
  * kod i opis MF w Sentry.
  */
 
-import type { StanZapisu } from './zapis';
+import { monthLabel } from '@/lib/expenses/month';
+import type { VatMiesiaca } from '@/lib/ksiegowosc/vat';
+
+import type { SrodowiskoMf } from './certyfikaty';
+import { ostatniaPrzyjeta, type StanZapisu, type Wysylka } from './zapis';
 
 export type StanWysylki = 'w_toku' | 'przyjeta' | 'odrzucona';
 
@@ -90,4 +94,31 @@ export function opisOdmowyWysylki(w: { statusKod: number | null; statusOpis: str
   if (w.statusKod === null) return ocenOdmoweInit(null).tresc;
   const ocena = w.statusKod < 200 ? ocenOdmoweInit(w.statusKod) : ocenStatus(w.statusKod);
   return `${ocena.tresc} Kod MF ${w.statusKod}${w.statusOpis ? `: ${w.statusOpis}` : ''}.`;
+}
+
+/**
+ * Z-072: zdanie, gdy kwoty miesiąca różnią się od ostatniej deklaracji przyjętej
+ * przez MF (np. faktura za styczeń wystawiona po wysłaniu stycznia); inaczej
+ * null, także bez kwot. Bez `JPK_MF_ENV` liczy się produkcja, jak przy celu
+ * złożenia pliku (`plikJpkV7m`), więc zdanie i plik mówią to samo. Kwoty
+ * `wynik` są już zaokrąglone do pełnych złotych jak pola pliku (`vat.ts`:
+ * pole deklaracji razy 100), więc grosze faktur nie dają fałszywej różnicy.
+ */
+export function zmianaPoWyslaniu(
+  dane: { miesiac: string; wynik: VatMiesiaca | null; wysylki: readonly Wysylka[] },
+  srodowisko: SrodowiskoMf | null,
+): string | null {
+  const { wynik, miesiac } = dane;
+  const deklaracja = ostatniaPrzyjeta(dane.wysylki, `${miesiac}-01`, srodowisko ?? 'produkcja')?.deklaracja;
+  if (!wynik?.ok || !deklaracja) return null;
+  const teSame =
+    deklaracja.P_38 * 100 === wynik.naleznyGr &&
+    deklaracja.P_48 * 100 === wynik.naliczonyGr &&
+    deklaracja.P_51 * 100 === wynik.doZaplatyGr &&
+    deklaracja.P_62 * 100 === wynik.nadwyzkaNaNastepnyGr;
+  if (teSame) return null;
+  return (
+    `Kwoty VAT za ${monthLabel(miesiac)} zmieniły się po wysłaniu: różnią się od ostatniej deklaracji przyjętej przez MF, ` +
+    'więc następny plik JPK_V7M za ten miesiąc będzie korektą.'
+  );
 }
