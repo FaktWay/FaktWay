@@ -125,9 +125,24 @@ export function niezaplacone(w: {
   profil: WersjaProfilu;
   /** Czy MF przyjął już JPK_V7M za ten miesiąc wysłany z FaktWay (tego środowiska); tylko VAT 0 zł. */
   jpkPrzyjete?: boolean;
+  /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
+  bezSkladekSpolecznych?: boolean;
+  /**
+   * VAT firmy z biurem sprzed zasłonięcia (Z-018; `null`: miesiąc nie liczyłby się w ogóle). Decyduje tak samo jak
+   * w firmie bez biura, czy przypomnienie wychodzi, ale kwota nie wychodzi stąd nigdy.
+   */
+  vatBiura?: PozycjaZeSkrotem | null;
 }): PozycjaPrzypomnienia[] {
+  const { vatBiura, ...reszta } = w;
+  if (vatBiura !== undefined && w.grupy.includes('vat')) {
+    const najnowsza = aktualne(w.rozliczenia).get('vat');
+    const vat = niezaplacone({ ...reszta, grupy: ['vat'], pozycje: vatBiura && [vatBiura] }).map(
+      (p): PozycjaPrzypomnienia => ({ rodzaj: p.rodzaj, kwotaGr: null, ...(najnowsza?.status === 'zaplacone' ? { poZaplacie: true } : {}) }),
+    );
+    return [...niezaplacone({ ...reszta, grupy: w.grupy.filter((g) => g !== 'vat') }), ...vat];
+  }
   const wynik: PozycjaPrzypomnienia[] = [];
-  const brakSkladek = w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false;
+  const brakSkladek = !w.bezSkladekSpolecznych && (w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
     const etapBezSkladek = w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok';
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;

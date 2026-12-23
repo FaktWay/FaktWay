@@ -42,6 +42,12 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
     },
   };
 });
+// Z-018: kwoty widzi tylko pracownik biura; tu odczyt jest dla niego. Kto nim jest, sprawdza `biuro-widok-kwot.test.tsx`.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => false,
+}));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
   czytajEwidencje: async () => mocks.ewidencja,
@@ -77,7 +83,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   czytajWersjeProfilu: async () => (mocks.ewidencja as { wersje?: unknown[] } | null)?.wersje ?? [],
 }));
 
-const { czytajRozliczenia, czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { czytajRozliczenia, czytajTenMiesiac: czytaj } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const czytajTenMiesiac: typeof czytaj = (c, t, m, opcje) => czytaj(c, t, m, { odbiorca: { biuro: 'u1' }, ...opcje });
 const { zbudujKpir } = await import('@/lib/ksiegowosc/kpir');
 
 // Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na prognozowane przeciętne wynagrodzenie).
@@ -174,6 +181,27 @@ describe('odczyt rozliczeń', () => {
     expect(dane.wynik.ryczalt?.odliczenia.spoleczneZaplaconeGr).toBe(178_829);
     // Historia pokazuje tylko wersje stycznia.
     expect(dane.rozliczenia).toEqual([]);
+  });
+});
+
+describe('droga klienta (Z-018): te same scenariusze bez odbiorcy `biuro`', () => {
+  it('sekcje z podpisem to trzy braki z zasady biura, bez żadnej kwoty', async () => {
+    expect(await czytaj(client, 't1', '2027-01')).toMatchObject({
+      ok: false,
+      braki: [expect.stringContaining('(ryczałt) pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru')],
+    });
+  });
+
+  it('sekcja bez podpisu dalej podaje swój powód, a nie zasadę biura', async () => {
+    mocks.brakujace = (_rok, sekcje) =>
+      sekcje.includes('zdrowotna') ? [{ sekcja: 'zdrowotna', powod: 'niesprawdzone', komunikat: 'Czekają na sprawdzenie.', operator: '' }] : [];
+    const dane = await czytaj(client, 't1', '2027-01');
+    expect(!dane.ok && dane.braki).toContain('Czekają na sprawdzenie.');
+  });
+
+  it('błąd odczytu rozliczeń: `bladOdczytu`, więc zadania ponawiają próbę', async () => {
+    const zepsuty = { from: () => { throw new Error('baza'); } } as unknown as typeof client;
+    expect(await czytaj(zepsuty, 't1', '2027-01')).toMatchObject({ ok: false, bladOdczytu: true, bladOdczytuRozliczen: true });
   });
 });
 

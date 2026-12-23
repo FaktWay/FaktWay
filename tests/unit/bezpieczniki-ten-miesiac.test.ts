@@ -45,6 +45,12 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
     brakujace: (...a: Parameters<typeof prawdziwe.brakujace>) => (mocks.d7 ? prawdziwe.brakujace(...a) : []),
   };
 });
+// Z-018: kwoty widzi tylko pracownik biura; tu odczyt jest dla niego. Kto nim jest, sprawdza `biuro-widok-kwot.test.tsx`.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => false,
+}));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', () => ({ czytajEwidencje: async () => mocks.ewidencja }));
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
@@ -436,10 +442,23 @@ describe('wpięcie: `czytajTenMiesiac` zwraca sprawdzone pozycje', () => {
   });
 
   async function odczyt() {
-    const dane = await czytajTenMiesiac(client, 't1', '2027-01', { nadwyzkaVat: 0 });
+    const dane = await czytajTenMiesiac(client, 't1', '2027-01', { nadwyzkaVat: 0, odbiorca: { biuro: 'u1' } });
     if (!dane.ok) throw new Error(dane.braki.join(' '));
     return dane;
   }
+
+  it('droga klienta (Z-018, firma bez biura): strażnik dalej zatrzymuje VAT z groszami, a poprawny VAT przechodzi', async () => {
+    const klient = async () => {
+      const dane = await czytajTenMiesiac(client, 't1', '2027-01', { nadwyzkaVat: 0 });
+      if (!dane.ok) throw new Error(dane.braki.join(' '));
+      return dane.pozycje.find((p) => p.rodzaj === 'vat');
+    };
+    expect(await klient()).toMatchObject({ ok: true, kwotaGr: 494_500 });
+    expect(mocks.captureMessage).not.toHaveBeenCalled();
+    mocks.vat = odczytVat(494_550);
+    expect(await klient()).toMatchObject({ ok: false, brak: TEKST });
+    expect(mocks.captureMessage).toHaveBeenCalledTimes(1);
+  });
 
   it('poprawne kwoty: wszystkie pozycje z kwotą, bez alarmu', async () => {
     const dane = await odczyt();
