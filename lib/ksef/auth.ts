@@ -224,8 +224,9 @@ async function submitSignedAuth(
 /**
  * Krok 5: polling statusu żądania uwierzytelniania. Status wymaga nagłówka
  * Authorization z `authenticationToken` z odpowiedzi na wysłanie podpisu
- * (OpenAPI KSeF 2.0: GET /auth/{referenceNumber}, schemat Bearer). Bez niego
+ * (OpenAPI KSeF 2.0: GET /auth/rev2/{referenceNumber}, schemat Bearer). Bez niego
  * KSeF zwraca 401, co wyszło dopiero na pierwszym prawdziwym przebiegu na KSeF TEST.
+ * Adres bez `rev2` KSeF wycofuje 15.06.2027 (potem 410).
  */
 async function pollAuthStatus(
   referenceNumber: string,
@@ -235,7 +236,7 @@ async function pollAuthStatus(
   intervalMs = 1000
 ): Promise<AuthStatusResponse> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const status = await ksefFetch<AuthStatusResponse>(`/auth/${referenceNumber}`, {
+    const status = await ksefFetch<AuthStatusResponse>(`/auth/rev2/${referenceNumber}`, {
       accessToken: authenticationToken,
       env,
     });

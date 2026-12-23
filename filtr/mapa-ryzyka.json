@@ -305,6 +305,7 @@
         "lib/xml/{fa3-generator,fa3-annotations,fa3-p12,validator}.ts",
         "lib/xml/fa3-limits.ts",
         "lib/xml/fa3-pola.ts",
+        "lib/xml/odwolania-znakow.ts",
         "lib/xml/schemas/fa3/**",
         "lib/invoices/{annotations,vat-exemption,vat-ue,kody-krajow,cash-method,special-data,map-buyer-party,tenant-seller,load-tenant-seller}.ts",
         "lib/invoices/line-codes.ts",
@@ -901,7 +902,8 @@
       "poziom": "R2",
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
-        "lib/demo/**"
+        "lib/demo/**",
+        "scripts/demo/**"
       ]
     },
     {
@@ -1145,11 +1147,14 @@
     {
       "id": "sql.dostep",
       "poziom": "R1",
-      "opis": "SQL: dostęp do danych firmy spoza zwykłej sesji: klucze API, link do faktury dla nabywcy, adres kalendarza, sesje kont, podsumowanie firm księgowej i uprawnienia biura w KSeF (funkcje SECURITY DEFINER z tokenem albo rolą).",
+      "opis": "SQL: dostęp do danych firmy spoza zwykłej sesji: klucze API, link do faktury dla nabywcy, adres kalendarza, sesje kont, podsumowanie firm księgowej, stan miesiąca klientów biura i uprawnienia biura w KSeF (funkcje SECURITY DEFINER z tokenem albo rolą).",
       "sciezki": [
         "supabase/migrations/{00174,00179,00181,00182,00185,00195}_*.sql",
         "supabase/migrations/00210_invoice_share_view_line_codes.sql",
-        "supabase/migrations/00211_invoice_share_view_gross_price.sql"
+        "supabase/migrations/00211_invoice_share_view_gross_price.sql",
+        "supabase/migrations/00243_biura.sql",
+        "supabase/migrations/00244_biuro_miesiace.sql",
+        "lib/biuro/stan-miesiaca-db.ts"
       ]
     },
     {

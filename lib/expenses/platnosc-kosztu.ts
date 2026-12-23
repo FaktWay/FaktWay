@@ -28,6 +28,7 @@ import { XMLParser } from 'fast-xml-parser';
 
 import { readFa3Annotations, readTDataT } from '@/lib/xml/fa3-annotations';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 
 export interface WarunkiPlatnosciKosztu {
   /** Najwcześniejszy poprawny `Termin` (RRRR-MM-DD) albo `null`. */
@@ -58,7 +59,8 @@ export interface WarunkiPlatnosciKosztu {
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
-  parseAttributeValue: true,
+  parseAttributeValue: false,
+  entityDecoder: DEKODER_XML,
   parseTagValue: false,
   trimValues: true,
   removeNSPrefix: true,

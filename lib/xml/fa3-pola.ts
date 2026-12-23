@@ -20,6 +20,7 @@
 
 import { XMLParser } from 'fast-xml-parser';
 import { FA3_ISSUE_LEAD, type Fa3CustomerIssue } from '@/lib/xml/fa3-limits';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 
 interface Fa3Pole {
   /** Nazwa pola po polsku; przy pozycjach bez „Pozycja N:”. */
@@ -174,6 +175,7 @@ const PARSER = new XMLParser({
   parseTagValue: false,
   trimValues: true,
   processEntities: true,
+  entityDecoder: DEKODER_XML,
 });
 
 function textOf(children: XNode[]): string {

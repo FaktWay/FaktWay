@@ -88,7 +88,7 @@ const SETTABLE_LIMIT_GROUPS = [
   'other',
 ] as const;
 
-/** Ścieżki, które dziennik pokazuje dosłownie; reszta `/auth/…` to status logowania po numerze. */
+/** Ścieżki, które dziennik pokazuje dosłownie; `/auth/rev2/…` to status logowania po numerze. */
 const KNOWN_PATHS = new Set([
   '/auth/challenge',
   '/auth/xades-signature',
@@ -207,7 +207,7 @@ function excerpt(body: unknown): string {
 
 function pathLabel(path: string): string {
   if (KNOWN_PATHS.has(path)) return path;
-  return path.startsWith('/auth/') ? '/auth/{ref}' : path;
+  return path.startsWith('/auth/rev2/') ? '/auth/rev2/{ref}' : path;
 }
 
 /**
@@ -250,7 +250,7 @@ const isXades = (hit: Hit) => hit.method === 'POST' && hit.path === '/auth/xades
 const isRefresh = (hit: Hit) => hit.method === 'POST' && hit.path === '/auth/token/refresh';
 /** Każde żądanie pełnego logowania (wyzwanie, podpis, status, odbiór tokenów). */
 const isLoginStep = (hit: Hit) =>
-  ['/auth/challenge', '/auth/xades-signature', '/auth/token/redeem', '/auth/{ref}'].includes(hit.path);
+  ['/auth/challenge', '/auth/xades-signature', '/auth/token/redeem', '/auth/rev2/{ref}'].includes(hit.path);
 
 function describeHits(list: Hit[]): string {
   if (list.length === 0) return 'bez żądań do KSeF';

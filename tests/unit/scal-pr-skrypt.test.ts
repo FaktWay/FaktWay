@@ -3,7 +3,10 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * `scripts/ops/scal-pr.sh` (etykieta `scal` przez REST) i

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { BladApi, CHRONIONE, decyzja, DOZWOLONE_PRZY_STOP, gh, stopNaMain, komentarzWyrzucenia, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
+import { anulowaneKontrole, anulowaneZOdmowy, BladApi, CHRONIONE, decyzja, DOZWOLONE_PRZY_STOP, gh, stopNaMain, komentarzAnulowanej, komentarzWyrzucenia, main, ocenWyrzucenie, ostatniePrzebiegi, powodKontroli, powodPR, powodZmian, wyrzuceniaZKomentarzy, zdarzeniaZOsiCzasu, ZAWSZE_WYMAGANE } from './automat-scalania.mjs';
 
 const WORKFLOW = readFileSync(new URL('../../.github/workflows/automat-scalania.yml', import.meta.url), 'utf8');
 const REPO = 'FaktWay/FaktWay';
@@ -383,4 +383,156 @@ test('komentarz po wyrzuceniu przy STOP: automat wpisze PR sam po usunięciu STO
   // Drugie wyrzucenie i powód ręczny dalej wymagają człowieka albo pushu, także przy STOP.
   assert.match(komentarzWyrzucenia({ powod: 'failed_checks', kiedy: 'teraz', razy: 2, sha, zAutomatu: true, czekaNaStop: true }), /push/);
   assert.doesNotMatch(komentarzWyrzucenia({ powod: 'manually_removed', kiedy: 'teraz', razy: 1, sha, zAutomatu: true, czekaNaStop: true }), /po usunięciu STOP/);
+});
+
+// ── Anulowana kontrola (#1197, 22.12.2026) ─────────────────────────────
+
+const ODMOWA_1197 = 'Pull request has failing required statuses and Pull request Required status check "Integralność testów" is cancelled.';
+
+test('#1197: odmowa GitHuba z anulowaną wymaganą kontrolą rozpoznana po nazwie, inne odmowy nie', () => {
+  assert.deepEqual(anulowaneZOdmowy(`GraphQL: ${ODMOWA_1197}`), ['Integralność testów']);
+  assert.deepEqual(anulowaneZOdmowy('GraphQL: Required status check "A" is cancelled. Required status check "B" is cancelled.'), ['A', 'B']);
+  // Odmowa mieszana: czerwona kontrola wymaga naprawy, więc to dalej błąd z pełnym tekstem.
+  assert.deepEqual(anulowaneZOdmowy('GraphQL: Required status check "A" is cancelled. Required status check "B" is failing.'), []);
+  for (const inna of ['GraphQL: Pull request Required status check "A" is failing.', 'GraphQL: Pull request is in clean status', 'GitHub API 502 POST /graphql', '']) {
+    assert.deepEqual(anulowaneZOdmowy(inna), [], inna);
+  }
+});
+
+test('ostatni przebieg anulowany i nic innego nie blokuje: zgłoszenie; w toku, czerwona albo nowsza zielona: nie', () => {
+  const komplet = [...WYMAGANE, 'Recenzja AI 1', 'Recenzja AI 2'];
+  const anulowana = przebieg('Next build', 'cancelled', '2026-12-20T06:00:00Z');
+  const nazwy = (przebiegi, statusy = []) => anulowaneKontrole(przebiegi, statusy, komplet, runy()).map((p) => p.name);
+  assert.deepEqual(nazwy([...ZIELONE, anulowana]), ['Next build']);
+  assert.deepEqual(nazwy(ZIELONE), []);
+  assert.deepEqual(nazwy([...ZIELONE, anulowana, przebieg('Agent guard', null, '2026-12-20T06:01:00Z', 'in_progress')]), [], 'coś jest w toku: jeszcze nie wiadomo');
+  assert.deepEqual(nazwy([...ZIELONE, anulowana, przebieg('Agent guard', 'failure', '2026-12-20T06:01:00Z')]), [], 'czerwona kontrola to naprawa, nie ponowienie');
+  assert.deepEqual(nazwy([...ZIELONE, anulowana, przebieg('Next build', 'success', '2026-12-20T07:00:00Z')]), []);
+  // Anulowany budzik automatu nie mówi nic o PR: ani zgłoszenia, ani zatrzymania.
+  const budzik = przebieg('Automat scalania: obudź po CI', 'cancelled', '2026-12-20T06:00:00Z');
+  assert.deepEqual(nazwy([...ZIELONE, budzik]), []);
+  assert.deepEqual(nazwy([...ZIELONE, budzik, anulowana]), ['Next build']);
+  assert.equal(decyzja(pr(), REPO, { przebiegi: [...ZIELONE, budzik], statusy: [], runy: runy() }, WYMAGANE).scal, true);
+  // Niewymagana anulowana bez nowszej zielonej: zatrzymywała PR już wcześniej (komplet zielonych
+  // to wszystkie kontrole), teraz jest zgłoszona. Przykryta nowszą zieloną: PR wchodzi.
+  const raport = przebieg('Raport', 'cancelled', '2026-12-20T06:00:00Z');
+  assert.match(powodKontroli([...ZIELONE, raport], [], komplet, runy()), /nie jest zielona: Raport \(cancelled\)/);
+  assert.deepEqual(nazwy([...ZIELONE, raport]), ['Raport']);
+  const przykryta = [...ZIELONE, raport, przebieg('Raport', 'success', '2026-12-20T07:00:00Z')];
+  assert.deepEqual(nazwy(przykryta), []);
+  assert.equal(decyzja(pr(), REPO, { przebiegi: przykryta, statusy: [], runy: runy() }, WYMAGANE).scal, true);
+  // Decyzja: PR dalej nie wchodzi, a powód poza kontrolami (szkic) nie daje zgłoszenia.
+  const kontrole = { przebiegi: [...ZIELONE, anulowana], statusy: [], runy: runy() };
+  const d = decyzja(pr(), REPO, kontrole, WYMAGANE);
+  assert.equal(d.scal, false);
+  assert.deepEqual(d.anulowane.map((p) => p.name), ['Next build']);
+  assert.deepEqual(decyzja(pr({ draft: true }), REPO, kontrole, WYMAGANE).anulowane, []);
+});
+
+test('komentarz o anulowanej kontroli: nazwa, polecenie ponowienia, znacznik; bez cudzego markdownu', () => {
+  const tekst = komentarzAnulowanej({ sha: SHA, kontrole: [{ id: 7, name: 'Integralność testów', runId: 51190848552 }] });
+  assert.match(tekst, /„Integralność testów”/);
+  assert.match(tekst, /`gh run rerun 51190848552`/);
+  assert.ok(tekst.includes(`<!-- automat-scalania: anulowana ${SHA} 7 -->`));
+  assert.deepEqual(wyrzuceniaZKomentarzy([komentarz(tekst)], SHA), { razy: 0, recznie: false }, 'nie liczy się jako wyrzucenie');
+  const obcy = komentarzAnulowanej({ sha: SHA, kontrole: [{ id: 8, name: 'x`<!-- @ktos [a](b)\u001b', runId: null }] });
+  assert.doesNotMatch(obcy, /@ktos|<!-- @|\]\(|\u001b/);
+  assert.match(obcy, /Re-run/);
+});
+
+/** Cały przebieg automatu na atrapie GitHuba; `odmowa`: numer PR, którego GitHub nie wpuszcza do kolejki. */
+async function przebiegAutomatu({ numery, kontrole, odmowa, tresc = ODMOWA_1197, komentarze = [] }) {
+  const zapisy = [];
+  const prawdziwy = { fetch: globalThis.fetch, log: console.log, kod: process.exitCode, env: { ...process.env } };
+  const linie = [];
+  const prNr = (n) => ({ ...pr(), number: n, node_id: `PR_${n}`, head: { ref: `budowa/Z-${n}`, sha: SHA, repo: { full_name: REPO } } });
+  const odpowiedz = (dane, status = 200) => new Response(status === 204 ? null : JSON.stringify(dane), { status });
+  globalThis.fetch = async (url, { method = 'GET', body } = {}) => {
+    const u = new URL(url);
+    const s = u.pathname;
+    const cialo = body ? JSON.parse(body) : null;
+    if (s === '/graphql') {
+      if (!cialo.query.startsWith('mutation')) return odpowiedz({ data: { node: { mergeQueueEntry: null } } });
+      zapisy.push(`wpis ${cialo.variables.id}`);
+      return cialo.variables.id === `PR_${odmowa}` ? odpowiedz({ errors: [{ message: tresc }] }) : odpowiedz({ data: {} });
+    }
+    if (method !== 'GET') {
+      zapisy.push(`${method} ${s.replace(`/repos/${REPO}`, '')}${cialo?.body ? ` ${cialo.body}` : ''}`);
+      return odpowiedz({});
+    }
+    if (s.endsWith('/rules/branches/main')) return odpowiedz([{ type: 'required_status_checks', parameters: { required_status_checks: WYMAGANE.map((context) => ({ context })) } }]);
+    if (s.endsWith('/contents/STOP')) return odpowiedz({}, 404);
+    if (s.endsWith('/contents/AGENTS.md')) return odpowiedz({});
+    if (s.endsWith('/pulls')) return odpowiedz(numery.map(prNr));
+    if (/\/pulls\/\d+$/.test(s)) return odpowiedz(prNr(Number(s.split('/').at(-1))));
+    if (s.endsWith('/check-runs')) return odpowiedz({ check_runs: kontrole });
+    if (s.endsWith('/status')) return odpowiedz({ statuses: [] });
+    if (s.endsWith('/actions/runs')) return odpowiedz({ workflow_runs: runy().map((r) => ({ ...r, id: 9000 + r.check_suite_id })) });
+    if (s.endsWith('/comments')) return odpowiedz(komentarze);
+    if (s.endsWith('/files') || s.endsWith('/reviews')) return odpowiedz([]);
+    throw new Error(`nieoczekiwany adres ${s}`);
+  };
+  console.log = (t) => linie.push(String(t));
+  Object.assign(process.env, { GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: 'czytaj', AUTOMAT_SCALANIA_TOKEN: 'pisz' });
+  delete process.env.GITHUB_STEP_SUMMARY;
+  process.exitCode = undefined;
+  try {
+    await main();
+    return { kod: process.exitCode ?? 0, zapisy, log: linie.join('\n') };
+  } finally {
+    globalThis.fetch = prawdziwy.fetch;
+    console.log = prawdziwy.log;
+    process.env = prawdziwy.env;
+    process.exitCode = prawdziwy.kod;
+  }
+}
+
+test('#1197: odmowa przez anulowaną kontrolę daje komentarz i log, następny PR wchodzi, przebieg nie kończy się błędem', async () => {
+  // Starszy anulowany, nowszy zielony: automat widzi komplet zielonych, a GitHub odmawia.
+  const kontrole = [...ZIELONE, przebieg('Integralność testów', 'cancelled'), przebieg('Integralność testów', 'success', '2026-12-20T06:00:00Z')];
+  const anulowana = kontrole.at(-2);
+  // Druga anulowana wymagana kontrola, której odmowa nie wymienia: komentarz podaje obie naraz.
+  kontrole.push(przebieg('Next build', 'cancelled', '2026-12-20T04:00:00Z'));
+  const druga = kontrole.at(-1);
+  // Niewymagana anulowana i przykryta nowszą zieloną nie zatrzymuje wpisu, więc nie ma jej w komentarzu.
+  kontrole.push(przebieg('Raport', 'cancelled', '2026-12-20T04:00:00Z'), przebieg('Raport', 'success'));
+  const w = await przebiegAutomatu({ numery: [1197, 1198], kontrole, odmowa: 1197 });
+  assert.equal(w.kod, 0, w.log);
+  assert.match(w.log, /#1197: anulowana kontrola „Integralność testów”, „Next build”.*gh run rerun \d+/);
+  const komentarze = w.zapisy.filter((z) => z.startsWith('POST /issues/1197/comments'));
+  assert.equal(komentarze.length, 1);
+  assert.ok(komentarze[0].includes(`gh run rerun ${9000 + anulowana.check_suite.id}`));
+  assert.ok(komentarze[0].includes(`gh run rerun ${9000 + druga.check_suite.id}`), 'druga anulowana wymagana');
+  assert.ok(!komentarze[0].includes('Raport'));
+  assert.ok(!w.zapisy.includes('POST /issues/1197/labels'), 'bez wpisu nie ma etykiety scal');
+  assert.ok(w.zapisy.includes('wpis PR_1198') && w.zapisy.includes('POST /issues/1198/labels'), w.log);
+
+  // Następny przebieg: ten sam anulowany przebieg ma już komentarz, więc drugiego nie ma.
+  const body = komentarze[0].replace('POST /issues/1197/comments ', '');
+  const drugi = await przebiegAutomatu({ numery: [1197], kontrole, odmowa: 1197, komentarze: [komentarz(body)] });
+  assert.equal(drugi.kod, 0);
+  assert.deepEqual(drugi.zapisy, ['wpis PR_1197']);
+  assert.match(drugi.log, /#1197: anulowana kontrola/);
+  // Znacznik w obcym komentarzu nie ucisza automatu.
+  const obcy = await przebiegAutomatu({ numery: [1197], kontrole, odmowa: 1197, komentarze: [komentarz(body, 'NONE')] });
+  assert.equal(obcy.zapisy.filter((z) => z.includes('/comments')).length, 1);
+});
+
+test('anulowany ostatni przebieg: komentarz bez próby wpisu; inna odmowa GitHuba dalej kończy przebieg kodem 1', async () => {
+  const w = await przebiegAutomatu({ numery: [1197], kontrole: [...ZIELONE, przebieg('Next build', 'cancelled', '2026-12-20T06:00:00Z')] });
+  assert.equal(w.kod, 0, w.log);
+  assert.equal(w.zapisy.length, 1);
+  assert.match(w.zapisy[0], /^POST \/issues\/1197\/comments .*„Next build”/s);
+  // Ktoś ponowił kontrolę między odczytem a wpisem: bez komentarza i bez błędu, następny przebieg spróbuje znowu.
+  const ponowiona = await przebiegAutomatu({ numery: [1197], kontrole: ZIELONE, odmowa: 1197 });
+  assert.equal(ponowiona.kod, 0);
+  assert.deepEqual(ponowiona.zapisy, ['wpis PR_1197']);
+  assert.match(ponowiona.log, /spróbuję w następnym przebiegu/);
+  const inna = await przebiegAutomatu({ numery: [1197], kontrole: ZIELONE, odmowa: 1197, tresc: 'Pull request Required status check "Next build" is failing.' });
+  assert.equal(inna.kod, 1);
+  assert.match(inna.log, /#1197: BŁĄD: GraphQL/);
+});
+
+test('automat nie dostał nowych uprawnień: Actions i kontrole najwyżej do odczytu', () => {
+  assert.doesNotMatch(WORKFLOW, /(?:actions|checks|contents|pull-requests|issues): write/);
 });

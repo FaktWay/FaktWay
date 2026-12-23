@@ -47,6 +47,7 @@ function atrapaApi(dane: {
   otwarte?: Pr[];
   przebiegi?: Record<number, unknown[]>;
   recenzje?: Record<number, unknown[]>;
+  komentarze?: Record<number, unknown[]>;
   stop?: string | null;
   pytania?: unknown[];
   padaja?: RegExp;
@@ -65,6 +66,8 @@ function atrapaApi(dane: {
       if (pr[2]) return dane.recenzje?.[numer] ?? [];
       return (dane.otwarte ?? []).find((p) => p.number === numer);
     }
+    const komentarze = /issues\/(\d+)\/comments/.exec(sciezka);
+    if (komentarze) return dane.komentarze?.[Number(komentarze[1])] ?? [];
     const sha = /commits\/(\w+)\/check-runs/.exec(sciezka);
     if (sha) {
       const strona = Number(/[?&]page=(\d+)/.exec(sciezka)?.[1] ?? 1);
@@ -224,6 +227,38 @@ describe('sekcje', () => {
   it('powód postoju: liczy się najnowszy przebieg kontroli (ponowienie zielone)', () => {
     const przebiegi = [czerwony('Next build', 1), zielony('Next build', 2)];
     expect(powodPostoju({ pr: otwartyPr(8), przebiegi, recenzje: [] }).rodzaj).toBe('gotowe');
+  });
+
+  // 22.12.2026: PR po wyrzuceniu z kolejki miał w raporcie „zielone, czekają na scalenie”.
+  const SHA_GLOWY = 'a'.repeat(40);
+  const znacznik = (sha: string, powod = 'failed_checks', autor = 'OWNER') => ({
+    author_association: autor,
+    body: `Automat scalania: kolejka wyrzuciła ten PR.\n\n<!-- automat-scalania: wyrzucony ${sha} ${powod} -->`,
+  });
+
+  it('powód postoju: zielony PR, który wypadł z kolejki na tym commicie i nie wrócił', () => {
+    const ocen = (komentarze: unknown[], zmiany: Partial<Pr> = {}, przebiegi = [zielony('Vitest')]) =>
+      powodPostoju({ pr: otwartyPr(1, { head: { sha: SHA_GLOWY }, ...zmiany }), przebiegi, recenzje: [], komentarze });
+    expect(ocen([znacznik(SHA_GLOWY), znacznik(SHA_GLOWY)])).toEqual({ numer: 1, rodzaj: 'wyrzucone', razy: 2 });
+    // Maszyneria (automat jej nie wpisuje ponownie) i ręczne wyjęcie: wystarcza jedno wyrzucenie.
+    expect(ocen([znacznik(SHA_GLOWY, 'manually_removed')])).toEqual({ numer: 1, rodzaj: 'wyrzucone', razy: 1 });
+    // Push z poprawką (inne SHA), obcy komentarz albo `scal` z powrotem na PR: to już nie jest wyrzucenie.
+    expect(ocen([znacznik('b'.repeat(40))]).rodzaj).toBe('gotowe');
+    expect(ocen([znacznik(SHA_GLOWY, 'failed_checks', 'NONE')]).rodzaj).toBe('gotowe');
+    expect(ocen([znacznik(SHA_GLOWY)], { labels: [{ name: 'scal' }] }).rodzaj).toBe('gotowe');
+    // Czerwona kontrola na samym PR mówi więcej niż wyrzucenie.
+    expect(ocen([znacznik(SHA_GLOWY)], {}, [czerwony('Next build')]).rodzaj).toBe('czerwone');
+  });
+
+  it('raport czyta komentarze PR i osobno wypisuje wyrzucone z kolejki', async () => {
+    const otwarte = [otwartyPr(400, { head: { sha: SHA_GLOWY } }), otwartyPr(401)];
+    const przebiegi = { 401: [zielony('Vitest')] };
+    const api = atrapaApi({ otwarte, przebiegi, komentarze: { 400: [znacznik(SHA_GLOWY), znacznik(SHA_GLOWY)] } });
+    const zGlowa = async (sciezka: string, opcje?: { dopusc404?: boolean }) =>
+      sciezka.includes(`commits/${SHA_GLOWY}/check-runs`) ? { check_runs: [zielony('Vitest')] } : api(sciezka, opcje);
+    const tekst = zbudujRaport({ teraz: TERAZ, wyniki: await zbierz({ api: zGlowa, repo: REPO, env: {}, teraz: TERAZ }) });
+    expect(tekst).toContain('wypadły z kolejki scalania i nie wróciły (powód w komentarzu PR): #400');
+    expect(tekst).toContain('zielone, czekają na scalenie: #401');
   });
 
   it('co stoi: grupy według powodu, prostym językiem', () => {

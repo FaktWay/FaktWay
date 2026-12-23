@@ -58,6 +58,8 @@ function database(initialInvoices: StoredInvoice[] = [], initialLineInvoiceIds: 
       let countRequested = false;
       const equals = new Map<string, unknown>();
       const ins = new Map<string, unknown[]>();
+      /** Wzorzec `%tekst%` (zawiera). */
+      const contains = new Map<string, string>();
       // Odczyty duplikatów idą stronami po `id` (sesja 32 planu skalowania): gt / order / limit jak w bazie.
       const greater = new Map<string, unknown>();
       let sortById = false;
@@ -66,6 +68,7 @@ function database(initialInvoices: StoredInvoice[] = [], initialLineInvoiceIds: 
       const matches = (row: Record<string, unknown>) =>
         [...equals].every(([field, value]) => row[field] === value) &&
         [...ins].every(([field, values]) => values.includes(row[field])) &&
+        [...contains].every(([field, text]) => String(row[field]).includes(text)) &&
         [...greater].every(([field, value]) => String(row[field]) > String(value));
 
       const result = () => {
@@ -123,6 +126,7 @@ function database(initialInvoices: StoredInvoice[] = [], initialLineInvoiceIds: 
         },
         eq: (field: string, value: unknown) => { equals.set(field, value); return query; },
         in: (field: string, values: unknown[]) => { ins.set(field, values); return query; },
+        like: (field: string, pattern: string) => { contains.set(field, pattern.slice(1, -1)); return query; },
         gt: (field: string, value: unknown) => { greater.set(field, value); return query; },
         order: (field: string) => { sortById = field === 'id'; return query; },
         limit: (n: number) => { limitN = n; return query; },

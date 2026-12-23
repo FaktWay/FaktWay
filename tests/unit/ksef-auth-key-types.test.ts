@@ -39,7 +39,7 @@ beforeEach(() => {
       posted = String(init?.body ?? '');
       return { referenceNumber: 'ref-1', authenticationToken: { token: 'auth', validUntil: inOneHour() } };
     }
-    if (path === '/auth/ref-1') {
+    if (path === '/auth/rev2/ref-1') {
       if (init?.accessToken !== 'auth') throw unauthorized();
       return { status: { code: 200, description: 'Uwierzytelnianie zakończone sukcesem' } };
     }

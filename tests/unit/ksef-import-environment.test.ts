@@ -35,6 +35,7 @@ function database(rejectNegativeGross = false) {
         select: () => query,
         eq: () => query,
         in: () => query,
+        like: () => query,
         // Odczyty duplikatów stronami po `id` (sesja 32 planu skalowania); odczyty tu i tak zwracają [].
         gt: () => query,
         order: () => query,

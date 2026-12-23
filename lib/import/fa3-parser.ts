@@ -17,6 +17,7 @@
 
 import { XMLParser } from 'fast-xml-parser';
 import { roundToCents, validatePeselChecksum } from '@/lib/xml/invoice-calculator';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 import { FA3_NET_FIELDS, importVatRateFromFa3, type Fa3OnlyVatRate, type Fa3RateHeader } from '@/lib/xml/fa3-p12';
 import type { VatRate } from '@/types/invoice';
 import {
@@ -203,7 +204,9 @@ function rawFields<K extends string>(node: Record<string, unknown>, fields: read
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
-  parseAttributeValue: true,
+  // Atrybuty też jako tekst: „0012” albo 26 cyfr nie mogą stać się liczbą (Z-013).
+  parseAttributeValue: false,
+  entityDecoder: DEKODER_XML,
   // Wartości jako tekst: numer rachunku (26 cyfr), numer faktury „000123”
   // czy „1e3” nie mogą stać się liczbą (F-079). Kwoty czyta `parseNum`.
   parseTagValue: false,
@@ -312,8 +315,9 @@ export function parseFa3Xml(
 
   const invoiceType = mapRodzajFaktury(String(fa.RodzajFaktury ?? 'VAT'));
 
-  const invoiceNumber = String(fa.P_2 ?? '');
-  const issueDate = String(fa.P_1 ?? '').slice(0, 10);
+  // Parser przycina przed dekodowaniem, więc „&#13;” na brzegu pola zostaje: przycinamy tu (Z-013).
+  const invoiceNumber = String(fa.P_2 ?? '').trim();
+  const issueDate = String(fa.P_1 ?? '').trim().slice(0, 10);
 
   if (!invoiceNumber) warnings.push('Brak numeru faktury (P_2)');
   if (!issueDate || !/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) {
@@ -359,8 +363,8 @@ export function parseFa3Xml(
     const lineSaleDate = readDate(w.P_6A, `P_6A (pozycja ${pos})`);
     return {
       position: pos,
-      name: String(w.P_7 ?? ''),
-      unit: String(w.P_8A ?? 'szt.'),
+      name: String(w.P_7 ?? '').trim(),
+      unit: String(w.P_8A ?? 'szt.').trim(),
       quantity: parseNum(w.P_8B),
       unitPriceNet: parseNum(w.P_9A),
       // W9: stawka FaktWay zamiast surowego P_12; bez P_12 — z nagłówka albo
@@ -580,9 +584,9 @@ function parseParty(
     nrInny,
     brakId: brakId || undefined,
     name,
-    addressLine1: adres.AdresL1 ? String(adres.AdresL1) : undefined,
-    addressLine2: adres.AdresL2 ? String(adres.AdresL2) : undefined,
-    countryCode: adres.KodKraju ? String(adres.KodKraju) : 'PL',
+    addressLine1: adres.AdresL1 ? String(adres.AdresL1).trim() : undefined,
+    addressLine2: adres.AdresL2 ? String(adres.AdresL2).trim() : undefined,
+    countryCode: adres.KodKraju ? String(adres.KodKraju).trim() : 'PL',
     email,
     ...(jst ? { jst } : {}),
     ...(gv ? { gv } : {}),

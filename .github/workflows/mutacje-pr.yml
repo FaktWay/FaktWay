@@ -16,9 +16,12 @@ on:
 permissions:
   contents: read
 
+# Anuluje się tylko przebieg z poprzedniego pushu. Inne zdarzenie na tym samym commicie
+# (ponowne otwarcie, wyjście ze szkicu) ma własną grupę: anulowany przebieg GitHub potrafi wziąć za wynik
+# wymaganej kontroli i PR nie wchodzi do kolejki (#1197).
 concurrency:
-  group: mutacje-pr-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: mutacje-pr-${{ github.event.pull_request.number || github.ref }}-${{ contains(fromJSON('["opened","synchronize"]'), github.event.action) && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   mutacje:

@@ -3,7 +3,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Prawdziwy bash i git: na zajętej maszynie CI bywa ponad domyślne 5 s.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * Zajmowanie zadania (`bash scripts/start-sesji.sh --zajmij`): dwóch budowniczych
@@ -235,6 +238,23 @@ describe('ta sama sesja', () => {
     writeFileSync(ghOtwarte, JSON.stringify([pr(1200, 'budowa/Z-001-lista', CZERWONA)]));
     expect(start(a).zajete).toBe('Z-001');
     writeFileSync(ghOtwarte, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));
+    expect(start(a).zajete).toBe('Z-002');
+  });
+
+  it('PR w kolejce (otwarty, zielony, `scal`) zwalnia sesję: następne zadanie, ale nie to, które od niego zależy', () => {
+    plan(zadanie('Z-001'), zadanie('Z-002', ['Z-001']), zadanie('Z-003'));
+    const a = sesja('a');
+    expect(start(a).zajete).toBe('Z-001');
+    writeFileSync(ghOtwarte, JSON.stringify([{ ...pr(1200, 'budowa/Z-001-lista', ZIELONA), labels: [{ name: 'scal' }] }]));
+    const w = start(a);
+    expect(w.zajete, w.out).toBe('Z-003');
+    expect(w.out).not.toContain('Z-002: Zadanie Z-002');
+  });
+
+  it('po scalonym PR kolejny start daje następne zadanie, nie to samo', () => {
+    const a = sesja('a');
+    start(a);
+    writeFileSync(ghScalone, JSON.stringify([pr(1200, 'budowa/Z-001-lista', ZIELONA)]));
     expect(start(a).zajete).toBe('Z-002');
   });
 

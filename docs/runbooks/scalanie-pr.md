@@ -172,6 +172,23 @@ Nie dodawaj do tych workflowów `if:` pomijającego zadanie na nieistotne
 etykiety: pominięte zadanie GitHub liczy jako zaliczoną wymaganą kontrolę, więc
 nowsze „skipped” przykryłoby wcześniejszą czerwoną ocenę.
 
+**Anulowana wymagana kontrola (#1197, 22.12.2026).** Push i edycja opisu PR przyszły
+w tej samej sekundzie, więc „Integralność testów” ruszyła dwa razy na tym samym
+commicie. Jeden przebieg został anulowany, drugi był zielony, a GitHub odmówił wpisu
+do kolejki: „Required status check … is cancelled”. Tym razem anulowany przebieg
+zablokował więc wpis. Od tej pory w każdym workflow z wymaganą kontrolą nowe zdarzenie
+anuluje tylko przebieg z poprzedniego commitu (pilnuje tego
+`tests/unit/anulowana-wymagana-kontrola.test.ts`). Gdy kontrola i tak zostanie anulowana
+(np. ręcznie), automat pisze w PR komentarz z poleceniem i idzie do następnego PR.
+Ponowienie, bez nowego pushu:
+
+```bash
+gh run rerun ID_PRZEBIEGU
+```
+
+Automat nie ponawia sam, bo nie ma prawa zapisu do Actions. Po zielonym wyniku wpisuje
+PR do kolejki jak zwykle.
+
 ## Wpis w kolejce stoi w AWAITING_CHECKS bez przebiegów
 
 Rozpoznanie: `gh api repos/FaktWay/FaktWay/actions/runs -X GET -f event=merge_group -f head_sha=SHA_GRUPY`
@@ -226,7 +243,14 @@ ją tylko według aktualnych reguł z `main`.
   `timed_out`, `merge_conflict`) i tylko raz na tym samym commicie. Po drugim
   wyrzuceniu, po ręcznym wyjęciu z kolejki albo przy nieznanym powodzie czeka na
   push z naprawą albo na człowieka (etykieta `scal`). PR maszynerii, nocne
-  i Renovate wpisuje ponownie ta sama droga co za pierwszym razem.
+  i Renovate wpisuje ponownie ta sama droga co za pierwszym razem. PR, który
+  wypadł i nie wrócił, wypisuje raport dnia („wypadły z kolejki scalania
+  i nie wróciły”).
+- „Pomijam (etykieta scal)” w dzienniku automatu nie znaczy, że PR utknął:
+  zwykle stoi wtedy w kolejce albo wyszedł z niej przed mniej niż 10 minutami.
+  Ponowny wpis potrzebuje dwóch przebiegów automatu (pierwszy zdejmuje `scal`,
+  drugi wpisuje). Harmonogram GitHuba potrafi milczeć kilka godzin, więc przy
+  małym ruchu przyspiesza to Actions → Automat scalania → Run workflow.
 
 ## Stos PR
 

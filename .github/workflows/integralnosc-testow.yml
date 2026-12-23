@@ -17,8 +17,13 @@ on:
 permissions:
   contents: read
 
+# Anuluje się tylko przebieg z poprzedniego pushu. Inne zdarzenie na tym samym commicie
+# (edycja opisu) ma własną grupę: anulowany przebieg GitHub potrafi wziąć za wynik
+# wymaganej kontroli i PR nie wchodzi do kolejki (#1197).
+# Kolejność przebiegów nie ma znaczenia: skrypt czyta PR z API w chwili biegu, nie ze zdarzenia
+# (pilnuje tego tests/unit/anulowana-wymagana-kontrola.test.ts).
 concurrency:
-  group: integralnosc-testow-${{ github.event.pull_request.number || github.ref }}
+  group: integralnosc-testow-${{ github.event.pull_request.number || github.ref }}-${{ contains(fromJSON('["opened","synchronize"]'), github.event.action) && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:

@@ -9,11 +9,14 @@
 import { XMLParser } from 'fast-xml-parser';
 import { assertPlnCurrency, type ParsedInvoice, type ParsedLine, type ParsedParty } from './fa3-parser';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
+import { DEKODER_XML } from '@/lib/xml/odwolania-znakow';
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
-  parseAttributeValue: true,
+  // Atrybuty też jako tekst: „0012” albo 26 cyfr nie mogą stać się liczbą (Z-013).
+  parseAttributeValue: false,
+  entityDecoder: DEKODER_XML,
   // Wartości jako tekst: numer rachunku (26 cyfr), numer faktury „000123”
   // czy „1e3” nie mogą stać się liczbą (F-079). Kwoty czyta `parseNum`.
   parseTagValue: false,
@@ -177,7 +180,7 @@ function buildParsedInvoiceFromJpk(
   // Waluta obca → wyjątek, pętla wyżej zamienia go w „Pominięto fakturę X: …”.
   assertPlnCurrency(fa.KodWaluty);
 
-  const issueDate = String(fa.P_1 ?? '').slice(0, 10);
+  const issueDate = String(fa.P_1 ?? '').trim().slice(0, 10);
   const invoiceType = mapJpkRodzajFaktury(fa.RodzajFaktury);
 
   if (!invoiceNumber) warnings.push('Brak numeru faktury (P_2A / P_2)');
@@ -224,8 +227,9 @@ function mapFakturaWiersz(w: Record<string, unknown>, idx: number): ParsedLine {
   const qty = parseNum(w.P_8B);
   return {
     position: pos,
-    name: String(w.P_7 ?? w.NazwaTowaruUslugi ?? ''),
-    unit: String(w.P_8A ?? 'szt.'),
+    // Parser przycina przed dekodowaniem odwołań, stąd `trim` (Z-013).
+    name: String(w.P_7 ?? w.NazwaTowaruUslugi ?? '').trim(),
+    unit: String(w.P_8A ?? 'szt.').trim(),
     quantity: qty || 0,
     unitPriceNet: parseNum(w.P_9A),
     vatRate: normalizeVatRate(w.P_12),
@@ -238,9 +242,9 @@ function parseJpkBuyer(fa: Record<string, unknown>, warnings: string[]): ParsedP
     String(fa.P_3A ?? fa.NazwaKontrahenta ?? '').trim() || 'Nieznany';
   const addressLine1 =
     fa.P_3B != null
-      ? String(fa.P_3B)
+      ? String(fa.P_3B).trim()
       : fa.AdresKontrahenta != null
-        ? String(fa.AdresKontrahenta)
+        ? String(fa.AdresKontrahenta).trim()
         : undefined;
 
   const p5a = fa.P_5A != null ? String(fa.P_5A).trim() : '';
@@ -352,7 +356,10 @@ function readKodFormularzaVariant(naglowek: Record<string, unknown>): string {
   const kod = naglowek.KodFormularza;
   if (kod && typeof kod === 'object' && !Array.isArray(kod)) {
     const v = (kod as Record<string, unknown>)['@_wariantFormularza'];
-    if (v != null && String(v).trim() !== '') return String(v).trim();
+    const wariant = v == null ? '' : String(v).trim();
+    // Atrybut jest tekstem; „03” to dalej wariant 3.
+    const liczba = Number(wariant);
+    if (wariant !== '') return Number.isInteger(liczba) && liczba > 0 ? String(liczba) : wariant;
   }
   if (typeof kod === 'string') {
     const m = kod.match(/\((\d+)\)/);
@@ -380,7 +387,7 @@ function readNaglowekDate(nag: Record<string, unknown>, which: 'from' | 'to'): s
     okres?.Do;
 
   const raw = which === 'from' ? from : to;
-  return raw != null ? String(raw).slice(0, 10) : '';
+  return raw != null ? String(raw).trim().slice(0, 10) : '';
 }
 
 function parseIssuerPodmiot(podmiot1: unknown): { nip: string; name: string } {

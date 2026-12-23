@@ -74,7 +74,7 @@ function loggableCode(value: unknown): string | number | null {
 }
 
 /**
- * Opis z odpowiedzi KSeF (`status.description` i `details` z GET /auth/{numer}) to tekst KSeF, nie
+ * Opis z odpowiedzi KSeF (`status.description` i `details` z GET /auth/rev2/{numer}) to tekst KSeF, nie
  * nasze żądanie: nie niesie klucza, hasła ani certyfikatu. Mimo to idzie do logu skrócony, bez
  * bloków PEM i długich ciągów base64, żeby nigdy nie stał się kanałem wycieku.
  */

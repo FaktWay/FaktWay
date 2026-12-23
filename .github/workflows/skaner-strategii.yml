@@ -22,8 +22,13 @@ on:
 permissions:
   contents: read
 
+# Każdy przebieg ma własną grupę i nic się nie anuluje. Wspólna grupa anulowałaby
+# przebieg, który czeka, gdy przyjdzie trzeci, a anulowany przebieg GitHub potrafi
+# wziąć za wynik wymaganej kontroli (#1197). Koszt: kilka krótkich przebiegów naraz.
+# Kolejność przebiegów nie ma znaczenia: skrypt czyta PR z API w chwili biegu, nie ze zdarzenia
+# (pilnuje tego tests/unit/anulowana-wymagana-kontrola.test.ts).
 concurrency:
-  group: skaner-strategii-${{ github.event.pull_request.number || github.ref }}
+  group: skaner-strategii-${{ github.event.pull_request.number || github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:

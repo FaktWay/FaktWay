@@ -121,6 +121,7 @@ function database(stored: Row | null = null) {
         eq: (k: string, v: unknown) => { filters.push([k, v]); return query; },
         is: (k: string, v: unknown) => { filters.push([`${k} IS`, v]); return query; },
         in: () => query,
+        like: () => query,
         gt: (_k: string, v: unknown) => { afterId = v; return query; },
         order: () => query,
         limit: () => query,

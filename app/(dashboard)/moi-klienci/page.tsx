@@ -20,6 +20,7 @@ import { formatPlInt, formatPlMoney } from '@/lib/format/pl';
 import { countLabel, type PluralForms } from '@/lib/i18n/plural';
 import { getPageContext } from '@/lib/supabase/page-context';
 
+import { ListaFirm } from './_components/lista-firm';
 import { OtworzFirme } from './_components/otworz-firme';
 
 export const dynamic = 'force-dynamic';
@@ -132,6 +133,7 @@ function KartaFirmy({ firma }: { firma: FirmaKlienta }) {
  * Ekran pokazuje każdemu tylko jego firmy, a link w menu dostaje księgowa
  * w co najmniej dwóch firmach (`pokazMoichKlientow`). Nowy ekran z kart
  * Finory (D1 dotyczy istniejących ekranów); w telefonie jedna kolumna.
+ * Wyszukiwanie po nazwie i NIP działa w przeglądarce (`ListaFirm`, Z-008).
  */
 export default async function MoiKlienciPage() {
   const { supabase, tenantId } = await getPageContext();
@@ -164,13 +166,14 @@ export default async function MoiKlienciPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <ul aria-label="Firmy" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {wynik.firmy.map((firma) => (
-            <li key={firma.organizationId} className="min-w-0">
-              <KartaFirmy firma={firma} />
-            </li>
-          ))}
-        </ul>
+        <ListaFirm
+          firmy={wynik.firmy.map((firma) => ({
+            id: firma.organizationId,
+            nazwa: firma.nazwa,
+            nip: firma.nip,
+            karta: <KartaFirmy firma={firma} />,
+          }))}
+        />
       )}
     </div>
   );
