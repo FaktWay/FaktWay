@@ -31,14 +31,18 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ prefetch: () => {}, push: nav.push, refresh: () => {}, replace: () => {} }),
 }));
 vi.mock('@/app/(auth)/login/actions', () => ({ signOut: async () => {} }));
-vi.mock('@/app/actions/command-search', () => ({ searchCommandPaletteAction: vi.fn(() => new Promise(() => {})) }));
+vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.fn() }));
+const szukajWFirmie = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
+vi.mock('@/app/actions/command-search', () => ({ searchCommandPaletteAction: szukajWFirmie }));
+const powiadomieniaFirmy = vi.hoisted(() => vi.fn(async () => ({ success: true, unread: 0, items: [] })));
 vi.mock('@/app/actions/app-notifications', () => ({
-  loadAppNotificationsAction: vi.fn(async () => ({ success: true, unread: 0, items: [] })),
+  loadAppNotificationsAction: powiadomieniaFirmy,
   markAppNotificationsReadAction: vi.fn(async () => ({ success: true, updated: 0 })),
 }));
 
 const { AppHeader } = await import('@/components/dashboard/app-header');
 const { AppSidebar } = await import('@/components/dashboard/app-sidebar');
+const { ProfileMenu } = await import('@/components/dashboard/profile-menu');
 const { BottomNav } = await import('@/components/dashboard/bottom-nav');
 const { SidebarProvider } = await import('@/components/ui/sidebar');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
@@ -46,13 +50,17 @@ const { TooltipProvider } = await import('@/components/ui/tooltip');
 const BIURO = { nazwa: 'Biuro Testowe', firma: 'Alfa' };
 let root: Root | null = null;
 
-async function pokaz(tresc: ReactNode, pathname: string, search = ''): Promise<HTMLElement> {
+/** Rysuje w tym samym drzewie: przejście między adresami bez przeładowania strony. */
+async function rysuj(tresc: ReactNode, pathname: string, search = '') {
   nav.pathname = pathname;
   nav.search = search;
+  await act(async () => root!.render(<TooltipProvider><SidebarProvider>{tresc}</SidebarProvider></TooltipProvider>));
+}
+async function pokaz(tresc: ReactNode, pathname: string, search = ''): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<TooltipProvider><SidebarProvider>{tresc}</SidebarProvider></TooltipProvider>));
+  await rysuj(tresc, pathname, search);
   return host;
 }
 const linki = (host: ParentNode) => [...host.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
@@ -62,6 +70,8 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = '';
   nav.push.mockReset();
+  szukajWFirmie.mockClear();
+  powiadomieniaFirmy.mockClear();
 });
 
 describe('menu po lewej w panelu biura', () => {
@@ -124,6 +134,58 @@ describe('telefon i pasek górny', () => {
   });
 });
 
+describe('pasek górny nie prowadzi z panelu do aktywnej firmy', () => {
+  const pasek = (biuro: typeof BIURO | null, pathname: string) => pokaz(<AppHeader profile={null} biuro={biuro} />, pathname);
+
+  it.each(['/biuro', '/biuro/klienci'])('%s: bez zębatki i bez dzwonka, powiadomień firmy nie czyta', async (pathname) => {
+    const host = await pasek(BIURO, pathname);
+    expect(host.querySelector('a[href^="/settings"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Powiadomienia"]')).toBeNull();
+    expect(powiadomieniaFirmy).not.toHaveBeenCalled();
+  });
+
+  it.each([['pracownik biura w firmie klienta', BIURO, '/invoices'], ['osoba bez biura', null, '/biuro']] as const)(
+    '%s: zębatka i dzwonek zostają', async (_opis, biuro, pathname) => {
+      const host = await pasek(biuro, pathname);
+      expect(host.querySelector('a[aria-label="Ustawienia"]')?.getAttribute('href')).toBe('/settings');
+      expect(host.querySelector('[aria-label^="Powiadomienia"]')).not.toBeNull();
+      expect(powiadomieniaFirmy).toHaveBeenCalled();
+    });
+});
+
+describe('menu konta', () => {
+  const FIRMY = [{ organizationId: 'firma-a', name: 'Alfa', nip: '1234567890', role: 'accountant' as const, isActive: true }];
+  async function menuKonta(biuro: typeof BIURO | { nazwa: null; firma: string } | null, pathname: string) {
+    await pokaz(
+      <ProfileMenu email="a@example.test" company="Alfa" memberships={FIRMY} clientsLink biuroLink={biuro !== null} biuro={biuro} defaultOpen />,
+      pathname,
+    );
+    return document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+  }
+  const adresy = (menu: HTMLElement) => [...menu.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+
+  it('w panelu: nazwa biura, własne konto zamiast ustawień i analizy firmy, reszta zostaje', async () => {
+    const menu = await menuKonta(BIURO, '/biuro/klienci');
+    expect(menu.textContent).toContain('Biuro Testowe');
+    expect(menu.textContent).not.toContain('Alfa');
+    expect(adresy(menu)).toEqual(['/settings/security', '/settings/account', '/moi-klienci', '/biuro']);
+    for (const napis of ['Moje firmy', 'Bezpieczeństwo', 'Konto i dane', 'Moi klienci', 'Wyloguj']) expect(menu.textContent).toContain(napis);
+  });
+
+  it('w panelu bez nazwy biura: „Panel biura”, nie nazwa firmy', async () => {
+    const menu = await menuKonta({ nazwa: null, firma: 'Alfa' }, '/biuro');
+    expect(menu.querySelector('[title="Panel biura"]')).not.toBeNull();
+    expect(menu.textContent).not.toContain('Alfa');
+  });
+
+  it.each([['pracownik biura w firmie klienta', BIURO, '/invoices'], ['osoba bez biura', null, '/biuro']] as const)(
+    '%s: menu jak dotąd', async (_opis, biuro, pathname) => {
+      const menu = await menuKonta(biuro, pathname);
+      expect(menu.textContent).toContain('Alfa');
+      expect(adresy(menu).slice(0, 3)).toEqual(['/settings', '/analizy/sprzedaz', '/moi-klienci']);
+    });
+});
+
 describe('⌘K', () => {
   async function szukaj(biuro: typeof BIURO | null, pathname: string, fraza: string): Promise<string[]> {
     await pokaz(<AppHeader profile={null} biuro={biuro} />, pathname);
@@ -144,11 +206,50 @@ describe('⌘K', () => {
     expect(nav.push).toHaveBeenCalledExactlyOnceWith('/biuro/klienci');
   });
 
-  it('w panelu nie proponuje wystawienia faktury, poza panelem tak', async () => {
-    expect(await szukaj(BIURO, '/biuro', 'wystaw')).not.toContain('Wystaw fakturę');
-    act(() => root!.unmount());
-    document.body.innerHTML = '';
-    expect(await szukaj(BIURO, '/dashboard', 'wystaw')).toContain('Wystaw fakturę');
+  it('w panelu ma same ekrany panelu i nie szuka w aktywnej firmie', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await szukaj(BIURO, '/biuro/klienci', '')).toEqual(['Panel biura: Dziś', 'Panel biura: Klienci', 'Panel biura: Statystyki']);
+      expect(document.querySelector('[cmdk-input]')!.getAttribute('placeholder')).toBe('Szukaj ekranu panelu…');
+      expect(document.querySelector('[data-slot="dialog-description"]')!.textContent).toBe('Przejdź do ekranu panelu biura.');
+      act(() => root!.unmount());
+      document.body.innerHTML = '';
+      expect(await szukaj(BIURO, '/biuro', 'faktura')).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(szukajWFirmie).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain('Brak wyników.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('przejście z firmy do panelu przy otwartym szukaniu nie zostawia wyników firmy', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      szukajWFirmie.mockResolvedValueOnce({
+        success: true, invoices: [{ id: 'f-1', number: 'FV/1', buyer: 'Nabywca', grossLabel: '1,00' }], contractors: [],
+      });
+      await szukaj(BIURO, '/invoices', 'nabywca');
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(document.body.textContent).toContain('FV/1');
+      await rysuj(<AppHeader profile={null} biuro={BIURO} />, '/biuro');
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(document.body.textContent).not.toContain('FV/1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('w firmie klienta dalej proponuje wystawienie faktury i szuka w tej firmie', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await szukaj(BIURO, '/dashboard', 'wystaw')).toContain('Wystaw fakturę');
+      expect(document.querySelector('[cmdk-input]')!.getAttribute('placeholder')).toBe('Szukaj faktury, kontrahenta albo ekranu…');
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(szukajWFirmie).toHaveBeenCalledWith('wystaw');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('osoba bez biura nie widzi pozycji panelu', async () => {

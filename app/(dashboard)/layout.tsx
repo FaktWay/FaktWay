@@ -141,10 +141,10 @@ export default async function DashboardLayout({
                   // Ustawienia, Analiza, Wyloguj) — pasek nie czeka na bazę.
                   <Suspense
                     fallback={
-                      <ProfileMenu email={user.email} name={userName} company={null} memberships={[]} />
+                      <ProfileMenu email={user.email} name={userName} company={null} memberships={[]} biuro={biuro} />
                     }
                   >
-                    <DashboardProfileMenu email={user.email} name={userName} />
+                    <DashboardProfileMenu email={user.email} name={userName} biuro={biuro} />
                   </Suspense>
                 ) : null
               }

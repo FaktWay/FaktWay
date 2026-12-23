@@ -21,6 +21,7 @@ import {
   CommandSeparator,
 } from '@/components/ui/command';
 import { Kbd } from '@/components/ui/kbd';
+import { czyWPaneluBiura } from '@/lib/biuro/nawigacja';
 import {
   buildPaletteNavEntries,
   normalizeSearchQuery,
@@ -68,17 +69,23 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-/** `biuro`: pozycje panelu biura. `bezAkcji`: w panelu nie wiadomo, w czyjej firmie powstałby dokument. */
-export function CommandMenu({ biuro = false, bezAkcji = false }: { biuro?: boolean; bezAkcji?: boolean }) {
+/**
+ * `biuro`: pracownik biura ma w palecie ekrany panelu. `wPanelu`: ma tylko je,
+ * bo ekrany, akcje i wyszukiwanie dotyczyłyby przypadkowej, aktywnej firmy.
+ */
+export function CommandMenu({ biuro = false, wPanelu = false }: { biuro?: boolean; wPanelu?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [remote, setRemote] = useState<RemoteState>({ status: 'idle' });
   const requestId = useRef(0);
 
-  const entries = useMemo(() => buildPaletteNavEntries(biuro), [biuro]);
+  const entries = useMemo(
+    () => buildPaletteNavEntries(biuro).filter((e) => !wPanelu || czyWPaneluBiura(e.href)),
+    [biuro, wPanelu],
+  );
   const navEntries = entries.filter((e) => e.group === PALETTE_NAV_GROUP);
-  const actionEntries = bezAkcji ? [] : entries.filter((e) => e.group === PALETTE_ACTIONS_GROUP);
+  const actionEntries = entries.filter((e) => e.group === PALETTE_ACTIONS_GROUP);
 
   // Jedna ścieżka otwierania/zamykania — zamknięcie (skrót, Esc, wybór pozycji)
   // zawsze czyści frazę i wyniki zdalne.
@@ -112,7 +119,7 @@ export function CommandMenu({ biuro = false, bezAkcji = false }: { biuro?: boole
   // Wyszukiwanie zdalne: debounce 250 ms + ochrona przed spóźnioną odpowiedzią.
   useEffect(() => {
     const id = ++requestId.current;
-    const q = open ? normalizeSearchQuery(search) : null;
+    const q = open && !wPanelu ? normalizeSearchQuery(search) : null;
     if (!q) return;
     const timer = window.setTimeout(() => {
       setRemote({ status: 'loading' });
@@ -131,7 +138,7 @@ export function CommandMenu({ biuro = false, bezAkcji = false }: { biuro?: boole
         });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [search, open]);
+  }, [search, open, wPanelu]);
 
   const onSearchChange = (value: string) => {
     setSearch(value);
@@ -162,11 +169,11 @@ export function CommandMenu({ biuro = false, bezAkcji = false }: { biuro?: boole
         open={open}
         onOpenChange={onOpenChange}
         title="Szukaj lub przejdź"
-        description="Wyszukaj fakturę, kontrahenta albo przejdź do ekranu aplikacji."
+        description={wPanelu ? 'Przejdź do ekranu panelu biura.' : 'Wyszukaj fakturę, kontrahenta albo przejdź do ekranu aplikacji.'}
       >
         <Command label="Szukaj lub przejdź">
           <CommandInput
-            placeholder="Szukaj faktury, kontrahenta albo ekranu…"
+            placeholder={wPanelu ? 'Szukaj ekranu panelu…' : 'Szukaj faktury, kontrahenta albo ekranu…'}
             value={search}
             onValueChange={onSearchChange}
           />

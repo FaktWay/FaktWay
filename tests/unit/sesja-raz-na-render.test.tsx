@@ -128,7 +128,9 @@ vi.mock('@/components/dashboard/app-header', () => ({
   ),
 }));
 vi.mock('@/components/dashboard/profile-menu', () => ({
-  ProfileMenu: ({ company }: { company: string | null }) => <span data-firma={company ?? ''} />,
+  ProfileMenu: ({ company, biuro }: { company: string | null; biuro: unknown }) => (
+    <span data-firma={company ?? ''} data-ramka={JSON.stringify(biuro)} />
+  ),
 }));
 vi.mock('@/components/support/support-widget', () => ({
   SupportWidget: ({ articleTitles }: { articleTitles: Record<string, string> }) => (
@@ -503,10 +505,10 @@ describe('jedno sprawdzenie sesji i jedno zapytanie o członkostwo na render', (
 
 describe('ramka panelu biura w layoucie', () => {
   const wejdz = () => wyrenderuj(<DashboardLayout><p>treść</p></DashboardLayout>);
-  /** Menu po lewej, pasek górny i dolny pasek dostają tę samą ramkę. */
+  /** Menu po lewej, pasek górny, menu konta i dolny pasek dostają tę samą ramkę. */
   const ramka = (html: string) => {
     const ramki = [...html.matchAll(/data-ramka="([^"]*)"/gu)].map((m) => m[1]!);
-    expect(ramki).toHaveLength(3);
+    expect(ramki).toHaveLength(4);
     expect(new Set(ramki).size).toBe(1);
     return JSON.parse(ramki[0]!.replaceAll('&quot;', '"')) as unknown;
   };
