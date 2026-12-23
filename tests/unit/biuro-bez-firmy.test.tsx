@@ -15,6 +15,7 @@ import { NextRequest } from 'next/server';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const FIRMA = '22222222-2222-4222-8222-222222222222';
+const FIRMA_B = '44444444-4444-4444-8444-444444444444';
 const USUNIETA = '33333333-3333-4333-8333-333333333333';
 const PUSTY_PANEL = 'Biuro nie ma jeszcze klientów';
 
@@ -30,6 +31,8 @@ const h = vi.hoisted(() => ({
   zapytania: [] as string[],
   ciasteczka: new Map<string, string>(),
   naglowki: new Headers(),
+  /** Ostatnio używana firma z profilu. */
+  ostatnia: null as string | null,
   after: vi.fn(),
   tozsamosc: vi.fn(),
 }));
@@ -44,6 +47,7 @@ const klient = vi.hoisted(() => {
       return { error, data: data?.filter((w) => filtry.every(([k, v]) => !(k in w) || w[k] === v)) ?? null };
     });
     if (tabela === 'biura') return Promise.resolve({ data: [{ nazwa: 'Biuro Testowe' }], error: null });
+    if (tabela === 'users') return Promise.resolve({ data: { last_active_tenant_id: h.ostatnia }, error: null });
     return Promise.resolve({ data: jeden ? null : [], error: null });
   };
   return {
@@ -106,7 +110,7 @@ vi.mock('next/headers', () => ({
   headers: async () => h.naglowki,
 }));
 vi.mock('next/navigation', () => ({
-  usePathname: () => h.naglowki.get('x-faktway-sciezka') ?? '/',
+  usePathname: () => (h.naglowki.get('x-faktway-sciezka') ?? '/').split('?')[0],
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
   useSearchParams: () => new URLSearchParams(),
   redirect: (to: string) => { throw new Error(`redirect:${to}`); },
@@ -172,7 +176,7 @@ async function wyrenderuj(strona: ReactNode): Promise<string> {
 
 function proxy(sciezka: string, firma?: string, naglowki: Record<string, string> = {}): Promise<Response> {
   return updateSession(new NextRequest(`https://app.example.test${sciezka}`, {
-    headers: { ...naglowki, ...(firma ? { cookie: `ksef.active_org=${firma}` } : {}) },
+    headers: { accept: 'text/html,*/*', ...naglowki, ...(firma ? { cookie: `ksef.active_org=${firma}` } : {}) },
   }));
 }
 
@@ -186,17 +190,21 @@ function przekaz(odpowiedz: Response): void {
     .map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
 }
 
+/** `firma` to ciasteczko przeglądarki: po drodze zapamiętuje to, które ustawi proxy. */
 async function wejdz(start: string, firma?: string): Promise<{ droga: string[]; html: string }> {
   const droga = [start];
   while (droga.length < 6) {
     const adres = droga.at(-1)!;
     const odpowiedz = await proxy(adres, firma);
+    firma = odpowiedz.headers.getSetCookie().map((c) => c.match(/^ksef\.active_org=([^;]+)/u)?.[1]).find(Boolean) ?? firma;
     const dalej = odpowiedz.headers.get('location');
     if (dalej) {
-      droga.push(new URL(dalej).pathname);
+      const { pathname, search } = new URL(dalej);
+      droga.push(pathname + search);
       continue;
     }
     expect(odpowiedz.status).toBe(200);
+    expect(adres).not.toContain('/wybor-firmy');
     przekaz(odpowiedz);
     try {
       if (adres === '/onboarding') {
@@ -205,7 +213,7 @@ async function wejdz(start: string, firma?: string): Promise<{ droga: string[]; 
         expect(await OnboardingPage(bezParametrow)).toBeTruthy();
         return { droga, html: '' };
       }
-      return { droga, html: await wyrenderuj(STRONY[adres]!()) };
+      return { droga, html: await wyrenderuj(STRONY[adres.split('?')[0]!]!()) };
     } catch (e) {
       const cel = (e as Error).message.match(/^redirect:(.*)$/u)?.[1];
       if (!cel) throw e;
@@ -222,6 +230,7 @@ const blad = (): Odpowiedz => ({ data: null, error: { code: '57014', message: 'b
 beforeEach(() => {
   h.flaga = true;
   h.aal = 'aal1';
+  h.ostatnia = null;
   h.czynniki = [];
   h.czlonkostwa = () => ({ data: [], error: null });
   h.biura = () => ({ data: ['biuro-1'], error: null });
@@ -239,7 +248,7 @@ afterEach(() => {
 describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma) => {
   it.each(['/dashboard', '/invoices/new'])('%s prowadzi do /biuro z pustą listą klientów', async (start) => {
     const { droga, html } = await wejdz(start, firma);
-    expect(droga).toEqual([start, '/biuro']);
+    expect(droga.filter((a) => !a.startsWith('/wybor-firmy'))).toEqual([start, '/biuro']);
     expect(html).toContain(PUSTY_PANEL);
     expect(html).toContain('data-menu="bez firmy/0"');
   });
@@ -271,39 +280,110 @@ describe.each(CIASTECZKA)('pracownik biura bez żadnej firmy, %s', (_opis, firma
 it('bez adresu od proxy ramka odsyła do /biuro, zamiast pokazać stronę bez firmy', async () => {
   przekaz(await proxy('/invoices/new', USUNIETA));
   h.naglowki.delete('x-faktway-sciezka');
-  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
 it('adres podany przez przeglądarkę w nagłówku nie zatrzymuje nikogo poza panelem', async () => {
   przekaz(await proxy('/invoices/new', USUNIETA, { 'x-faktway-sciezka': '/biuro' }));
-  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/biuro');
+  await expect(wyrenderuj(STRONY['/invoices/new']!())).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
 it('przejście w przeglądarce na stronę firmy (sama strona, bez ramki) prowadzi do /biuro', async () => {
   h.ciasteczka = new Map([['ksef.active_org', USUNIETA]]);
   pamiecZadania.clear();
-  await expect(getPageContext()).rejects.toThrow('redirect:/biuro');
+  await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
   h.ciasteczka = new Map();
   pamiecZadania.clear();
-  await expect(getPageContext()).rejects.toThrow('redirect:/biuro');
+  await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fbiuro');
 });
 
-it('ktoś z firmą i cudzym ciasteczkiem trafia na /onboarding jak dotąd, także pracownik biura', async () => {
-  h.czlonkostwa = () => ({ data: [czlonkostwo], error: null });
-  expect((await wejdz('/dashboard', USUNIETA)).droga).toEqual(['/dashboard', '/onboarding']);
+describe('odebrany dostęp do ostatniej firmy, a są inne', () => {
+  const INNE = [czlonkostwo, { ...czlonkostwo, organization_id: FIRMA_B, tenants: { ...czlonkostwo.tenants, name: 'Beta' } }];
+  const przez = (adres: string) => [adres, `/wybor-firmy?dalej=${encodeURIComponent(adres)}`, adres];
+  beforeEach(() => {
+    h.czlonkostwa = () => ({ data: INNE, error: null });
+    h.ostatnia = FIRMA_B;
+  });
+
+  describe.each([['pracownik biura', ['biuro-1']], ['osoba bez biura', []]])('%s', (_opis, biura) => {
+    it.each(['/dashboard', '/invoices/new'])('%s: ta sama strona w ostatnio używanej firmie, nie zakładanie nowej', async (start) => {
+      h.biura = () => ({ data: biura, error: null });
+      const { droga, html } = await wejdz(start, USUNIETA);
+      expect(droga).toEqual(przez(start));
+      expect(html).toContain('data-menu="Beta/2"');
+      expect(h.tozsamosc).toHaveBeenLastCalledWith({ userId: USER, tenantId: FIRMA_B });
+    });
+  });
+
+  it.each(['/biuro', '/biuro/klienci'])('pracownik biura z %s wraca do panelu', async (start) => {
+    expect((await wejdz(start, USUNIETA)).droga).toEqual(przez(start));
+  });
+
+  it('zostaje ta sama firma, którą dałby brak ciasteczka', async () => {
+    const { html } = await wejdz('/dashboard');
+    expect(html).toContain('data-menu="Beta/2"');
+  });
+
+  it('przejście w przeglądarce (sama strona, bez ramki) też prowadzi do wyboru firmy', async () => {
+    przekaz(await proxy('/dashboard', USUNIETA));
+    pamiecZadania.clear();
+    await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fdashboard');
+  });
+
+  it.each([
+    ['obca domena', 'https://obca.example.test/x'], ['podwójny ukośnik', '//obca.example.test'],
+    ['ten sam adres', '/wybor-firmy'], ['brak adresu', ''],
+  ])('dalej, %s: pulpit w aplikacji', async (_opis, dalej) => {
+    const cel = new URL((await proxy(`/wybor-firmy?dalej=${encodeURIComponent(dalej)}`, USUNIETA)).headers.get('location')!);
+    expect(cel.origin + cel.pathname).toBe('https://app.example.test/dashboard');
+  });
+
+  it('wraca z parametrami adresu', async () => {
+    expect((await wejdz('/biuro?miesiac=2026-10', USUNIETA)).droga).toEqual(przez('/biuro?miesiac=2026-10'));
+  });
+
+  it('firma z ciasteczka, która dalej jest na liście, zostaje', async () => {
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', FIRMA);
+    expect(odpowiedz.headers.getSetCookie().join()).toContain(`ksef.active_org=${FIRMA}`);
+  });
+
+  it('pobranie strony przez Nexta (bez text/html) dostaje zwykły tekst, więc przeglądarka wczyta stronę od nowa', async () => {
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA, { accept: '*/*' });
+    expect([odpowiedz.status, odpowiedz.headers.get('location')]).toEqual([200, null]);
+    expect(odpowiedz.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(odpowiedz.headers.get('cache-control')).toBe('private, no-store');
+    expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+    expect(h.zapytania).toEqual([]);
+  });
+
+  it('przed kodem 2FA nie wybiera firmy', async () => {
+    h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect(new URL(odpowiedz.headers.get('location')!).pathname).toBe('/login/two-factor');
+    expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+    expect(h.zapytania).toEqual([]);
+  });
+
+  it('wybór firmy: zakaz cache, a błąd odczytu to 503', async () => {
+    const wybor = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect(wybor.headers.get('cache-control')).toBe('private, no-store');
+    h.czlonkostwa = blad;
+    const zle = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect([zle.status, zle.headers.get('location')]).toEqual([503, null]);
+  });
 });
 
 describe('proxy i ramka tak samo rozumieją „nie ma żadnej firmy”', () => {
   it.each(CIASTECZKA)('zaproszenie albo odebrany dostęp to nie firma, %s: /biuro bez pętli', async (_opis, firma) => {
     h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, status: 'invited' }, { ...czlonkostwo, status: 'revoked' }], error: null });
-    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/biuro']);
+    expect((await wejdz('/dashboard', firma)).droga.at(-1)).toBe('/biuro');
     expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro']);
   });
 
   it.each(CIASTECZKA)('aktywne członkostwo bez danych firmy, %s: /onboarding jak dotąd, bez pętli', async (_opis, firma) => {
     h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, tenants: null }], error: null });
-    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/onboarding']);
-    expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro', '/onboarding']);
+    expect((await wejdz('/dashboard', firma)).droga.at(-1)).toBe('/onboarding');
+    expect((await wejdz('/biuro', firma)).droga.at(-1)).toBe('/onboarding');
   });
 });
 

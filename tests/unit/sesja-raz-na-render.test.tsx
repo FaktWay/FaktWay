@@ -592,10 +592,17 @@ describe('getPageContext', () => {
     await expect(wZadaniu(() => getPageContext())).rejects.toThrow('redirect:/login');
   });
 
+  // Do Z-056 było tu /onboarding, czyli zakładanie nowej firmy komuś, kto firmę ma.
   it.each([
     ['brak ciasteczka firmy', () => h.ciasteczka.delete('ksef.active_org')],
     ['ciasteczko, które nie jest UUID', () => h.ciasteczka.set('ksef.active_org', 'nie-uuid')],
     ['obca firma w ciasteczku', () => h.ciasteczka.set('ksef.active_org', ORG_B)],
+  ])('%s, a użytkownik ma swoją firmę → wybór firmy', async (_opis, ustaw) => {
+    ustaw();
+    await expect(wZadaniu(() => getPageContext())).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fdashboard');
+  });
+
+  it.each([
     ['członkostwo nieaktywne', () => (h.tabele.memberships = [czlonkostwo(ORG, { status: 'invited' })])],
     ['członkostwo innego użytkownika', () => (h.tabele.memberships = [czlonkostwo(ORG, { user_id: ORG_B })])],
   ])('%s → /onboarding', async (_opis, ustaw) => {
