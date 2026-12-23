@@ -62,6 +62,8 @@ BEGIN
     RAISE EXCEPTION 'flo_close_proposal: brak osoby, czasu albo progu' USING ERRCODE = '22023';
   END IF;
 
+  -- payload jest NOT NULL (00061), więc zapis cofnięcia nie zginie w NULL || jsonb.
+  -- dismissed_reason to TEXT bez CHECK (00061): 'silence_subject' nie wymaga zmiany.
   UPDATE public.flo_proposals AS p SET
     status = CASE WHEN v_accepted THEN 'done' ELSE 'dismissed' END,
     executed_at = CASE WHEN v_accepted THEN p_now ELSE p.executed_at END,

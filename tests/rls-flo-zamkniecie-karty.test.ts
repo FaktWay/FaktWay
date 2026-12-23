@@ -276,6 +276,13 @@ describe.skipIf(!hasDatabase)('zamknięcie karty FLO i decyzja w jednej transakc
       payload: { stare: 1, undo, undoableUntil: '2026-11-20T10:10:00.000Z' },
     });
     expect(new Date(done.executed_at!).toISOString()).toBe(teraz.toISOString());
+
+    // Karta bez ładunku to `{}`, nie NULL: baza NULL nie przyjmie, więc cofnięcie nie zginie.
+    const brak = await admin.from('flo_proposals').update({ payload: null }).eq('id', wykonana.id);
+    expect(brak.error?.code).toBe('23502');
+    const pusta = await karta('c', { payload: {} });
+    expect(await wykonaj(pusta)).toEqual({ ok: true });
+    expect((await odczyt(pusta.id)).payload).toEqual({ undo, undoableUntil: '2026-11-20T10:10:00.000Z' });
   });
 
   it('authenticated i anon nie mają prawa wykonać funkcji', async () => {

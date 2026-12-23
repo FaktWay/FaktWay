@@ -248,6 +248,9 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
     m.client = { ...(db.client as object), rpc: async () => ({ data: null, error: { message: 'baza niedostępna' } }) };
     await expect(dismissProposal(karta.id, 'never')).rejects.toThrow('baza niedostępna');
     expect(wiersz(karta.id).status).toBe('open');
+    for (const pole of ['dismissed_reason', 'dismissed_by', 'dismissed_at']) {
+      expect(wiersz(karta.id)[pole] ?? null).toBeNull();
+    }
     expect(db.tables.flo_decisions).toHaveLength(0);
 
     m.client = db.client;
