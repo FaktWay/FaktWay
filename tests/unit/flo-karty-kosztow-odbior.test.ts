@@ -30,7 +30,9 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { approveProposal, dismissProposal, listProposals } from '@/app/actions/flo';
+import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloDbClient } from '@/lib/flo/db-types';
+import { factsFromPayload, fingerprintOf } from '@/lib/flo/fingerprint';
 import {
   produceMissingDocs,
   type ExpenseMissingSources,
@@ -274,6 +276,38 @@ describe('karta bez przycisku zgody nie przyjmuje zgody', () => {
     expect(await approveProposal(karta!.id, karta!.approvalVersion!)).toMatchObject({ ok: false, reason: 'blocked' });
     expect(wiersz(karta!.id).status).toBe('open');
     expect(db.tables.flo_approvals).toHaveLength(0);
+  });
+});
+
+describe('serwer ocenia zgodę po tym samym widoku co ekran', () => {
+  const dodaj = (pola: Record<string, unknown>) => {
+    db.tables.flo_proposals.push({
+      id: 'karta-x', tenant_id: TENANT, topic_key: 'x', status: 'open', title: 'T', body: 'B', payload: {},
+      evidence: [], fingerprint: 'fp', priority: 50, created_at: NOW.toISOString(),
+      expires_at: '2026-12-20T00:00:00.000Z', ...pola,
+    });
+    return proposalApprovalVersion(db.tables.flo_proposals.at(-1) as never);
+  };
+
+  it.each([
+    ['nieznany rodzaj z przyciskiem „otwórz”', { kind: 'expense.nieznany', payload: { primaryIntent: 'open' } }],
+    ['uszkodzony ładunek z przyciskiem „otwórz”', { kind: 'expense.review', payload: { primaryIntent: 'open', expenseId: 'exp-1', secondary: 'zepsute' } }],
+    ['meldunek, w którym „otwórz” wynika z rodzaju, nie z ładunku', { kind: 'wrapped.ready' }],
+  ])('%s: odmowa bez żetonu', async (_nazwa, pola) => {
+    const wersja = dodaj(pola);
+    expect(await approveProposal('karta-x', wersja)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(db.tables.flo_approvals).toHaveLength(0);
+    expect(db.tables.expenses[0]!.is_reviewed).toBe(false);
+    expect(wiersz('karta-x').status).toBe('open');
+  });
+
+  it('druga akcja „correct” przechodzi przez bramkę, a rodzaj bez wykonawcy niczego nie wykonuje', async () => {
+    db.tables.flo_kind_flags.push({ tenant_id: TENANT, kind: 'accountant.package', enabled: true, reason: 'test' });
+    const payload = { primaryIntent: 'open', secondary: [{ label: 'Nie zaimportowało się', intent: 'correct' }] };
+    const wersja = dodaj({ kind: 'accountant.package', payload, fingerprint: fingerprintOf(factsFromPayload(payload)) });
+    const wynik = await approveProposal('karta-x', wersja);
+    expect(wynik).toMatchObject({ ok: false, reason: 'blocked', message: expect.stringContaining('nie umiem wykonać') });
+    expect(wiersz('karta-x').status).toBe('open');
   });
 });
 

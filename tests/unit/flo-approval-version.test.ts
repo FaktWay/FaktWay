@@ -21,8 +21,9 @@ import { approveProposal } from '@/app/actions/flo';
 
 const NOW = new Date('2026-09-23T12:00:00Z');
 const payload = { topic: 'synthetic', recipient: 'one@example.invalid', text: 'Version A' };
+/** Rodzaj z przyciskiem zgody i bez kanarka: karcie bez przycisku serwer odmawia (Z-006). */
 function proposal(overrides: Partial<FloProposalRow> = {}): FloProposalRow {
-  return { id: 'proposal-a', tenant_id: 'tenant-a', kind: 'wrapped.ready', topic_key: 'wrapped:synthetic', status: 'open', priority: 50,
+  return { id: 'proposal-a', tenant_id: 'tenant-a', kind: 'contractor.check', topic_key: 'wrapped:synthetic', status: 'open', priority: 50,
     title: 'Synthetic proposal A', body: 'Content A', payload, evidence: [], fingerprint: fingerprintOf(payload),
     expires_at: '2026-09-24T12:00:00.000Z', created_at: NOW.toISOString(), approved_at: null, approved_by: null,
     executed_at: null, dismissed_reason: null, ...overrides };
@@ -42,7 +43,7 @@ const handler = vi.fn<FloHandler>(async () => ({ summary: 'synthetic effect' }))
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW);
   db = createFakeDb({ flo_proposals: [{ ...proposal() }] }); mock.client = db.client;
-  resetFloHandlers(); handler.mockClear(); mock.audit.mockClear(); registerFloHandler('wrapped.ready', handler);
+  resetFloHandlers(); handler.mockClear(); mock.audit.mockClear(); registerFloHandler('contractor.check', handler);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -81,7 +82,7 @@ describe('FLO consent version', () => {
   });
   it('does not apply a token A after createProposal refreshes the same open ID to B', async () => {
     const token = await createApproval(consent(), db.client);
-    const result = await createProposal({ tenantId: 'tenant-a', kind: 'wrapped.ready', topicKey: 'wrapped:synthetic',
+    const result = await createProposal({ tenantId: 'tenant-a', kind: 'contractor.check', topicKey: 'wrapped:synthetic',
       title: 'Changed title', body: 'Content B', payload: { ...payload, recipient: 'two@example.invalid' },
       fingerprint: proposal().fingerprint, expiresAt: new Date(proposal().expires_at),
     }, db.client, async () => false);

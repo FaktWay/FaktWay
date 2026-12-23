@@ -51,15 +51,20 @@ export const OTHER_KIND_REFUSAL = 'Tę propozycję zatwierdzisz na faktway.pl.';
 const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknięciem. Otwórz ją i uzupełnij dane.';
 
 /**
- * Czy karta w ogóle ma przycisk zgody. Karta, która tylko prowadzi do formularza
- * (koszt bez kursu waluty, nieudany odczyt, brakujący dokument), go nie ma,
- * więc zgoda przysłana do serwera nie dotyczy niczego, co człowiek widział.
+ * Czy karta w ogóle ma przycisk zgody. Ocenia ten sam widok, z którego ekran
+ * buduje przyciski, więc serwer przyjmuje tylko to, co człowiek mógł kliknąć.
+ * Karta, która tylko prowadzi do formularza (koszt bez kursu waluty, nieudany
+ * odczyt, brakujący dokument), zgody nie ma. Brak widoku = odmowa.
+ *
+ * `input` i `correct` też idą przez zatwierdzenie (`thread-client.tsx`); dane
+ * z pola sprawdza wykonawca, a rodzaj bez wykonawcy kończy się odmową.
  */
 function offersApproval(row: FloProposalRow): boolean {
-  if (row.payload?.primaryIntent !== 'open') return true;
-  // Karta z przyciskiem „otwórz” może mieć zgodę jako drugą akcję.
-  const approves = (action: FloAction) => ['approve', 'input', 'correct'].includes(action.intent);
-  return toProposalView(row)?.secondary.some(approves) ?? true;
+  const view = toProposalView(row);
+  if (!view) return false;
+  return [view.primary, ...view.secondary].some((action: FloAction) =>
+    ['approve', 'input', 'correct'].includes(action.intent),
+  );
 }
 
 export function mayApproveProposal(role: string): boolean {

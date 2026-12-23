@@ -24,6 +24,7 @@
  *    i odświeża listę. Nigdy czerwonym komunikatem o błędzie.
  */
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
@@ -189,7 +190,12 @@ export async function dismissProposal(
         .eq('id', id)
         .eq('tenant_id', tenantId)
         .eq('status', 'dismissed');
-      if (reopenError) console.error('[flo] karta nie wróciła po nieudanym odrzuceniu:', reopenError.message);
+      if (reopenError) {
+        // Karta zostaje zamknięta bez decyzji i człowiek jej nie powtórzy: to ma zobaczyć operator.
+        Sentry.captureException(new Error(`FLO: karta nie wróciła po nieudanym odrzuceniu (${reopenError.message})`), {
+          tags: { area: 'flo.dismiss', kind: proposal.kind, tenant_id: tenantId },
+        });
+      }
       throw e;
     }
   }

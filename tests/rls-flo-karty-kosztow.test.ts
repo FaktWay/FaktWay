@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -197,6 +197,8 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
   });
 
   beforeEach(async () => {
+    // Ten sam dzień dla producenta, terminu karty i decyzji; tylko `Date`, bez timerów.
+    vi.useFakeTimers({ now: LISTOPAD, toFake: ['Date'] });
     m.kill = false;
     await cleanup();
     await ok(
@@ -204,6 +206,10 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
         KINDS.map((kind) => ({ tenant_id: ORG_A, kind, enabled: true, reason: 'test odbioru' })),
       ),
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   afterAll(async () => {
@@ -253,7 +259,6 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
   it('brakujący dokument: odrzucenie zamyka kartę i zapisuje jedną decyzję, także przy dwóch kliknięciach naraz', async () => {
     await hosting();
     expect(await brakujace()).toMatchObject({ outcome: 'created' });
-    // Karta jest z listopada 2026, ale lista otwartych nie patrzy na termin.
     const brak = await otwarta('expense.missing');
 
     await Promise.all([dismissProposal(brak.id, 'not_now'), dismissProposal(brak.id, 'not_now')]);
