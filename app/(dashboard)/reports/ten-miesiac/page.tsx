@@ -16,8 +16,7 @@ import { formatPlMoney } from '@/lib/format/pl';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { miesiacZParametrow } from '@/lib/ksiegowosc/miesiac-strony';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
-import { daneDoPrzelewu, podpisKwot } from '@/lib/ksiegowosc/przelew';
-import { rokSkladkowyZdrowotnej } from '@/lib/ksiegowosc/parametry';
+import { daneDoPrzelewu, podpisKwotMiesiaca } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN, type RodzajRozliczenia, type VatWyniku } from '@/lib/ksiegowosc/ten-miesiac';
 import {
   aktualne,
@@ -53,7 +52,7 @@ type DaneOk = Extract<DaneMiesiaca, { ok: true }>;
 
 const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 
-/** Podpis każdej kwoty (plan, sekcja 8): rok stawek, a dla zdrowotnej rok składkowy, gdy jest inny. Kończy się kropką. */
+/** Podpis każdej kwoty (plan, sekcja 8): rok stawek, a dla zdrowotnej przy skali i liniowym rok składkowy, gdy jest inny. Kończy się kropką. */
 export default async function TenMiesiacPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string }> }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ten_miesiac');
@@ -64,8 +63,6 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const miesiac = miesiacZParametrow(sp, dzis);
   const nadwyzkaVat = nadwyzkaZAdresu(sp.nadwyzka);
   const tytul = monthLabel(miesiac);
-  const rok = Number(miesiac.slice(0, 4));
-  const rokSkladkowy = rokSkladkowyZdrowotnej(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 
   const [odczyt, firma] = await Promise.all([
@@ -107,13 +104,13 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
         </Alert>
       ) : (
         <>
-          <Kafle dane={dane} podpisKwot={podpisKwot(rok, rokSkladkowy)} />
+          <Kafle dane={dane} podpisKwot={podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma)} />
 
           <Card>
             <CardContent className="flex flex-col gap-4">
               <div>
                 <h2 className="text-sm font-medium">Do zapłaty</h2>
-                <p className="text-muted-foreground text-xs">{podpisKwot(rok, rokSkladkowy)}</p>
+                <p className="text-muted-foreground text-xs">{podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma)}</p>
               </div>
               <ul className="flex flex-col gap-4" aria-label="Rozliczenia do zapłaty">
                 {dane.pozycje.map((p) => (

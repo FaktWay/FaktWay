@@ -152,7 +152,7 @@ export async function przypomnijOTerminie(
   pozycje = kontrola.pozycje;
 
   if ((await zajmij(admin, tenantId, t.miesiac, t.etap)) === 'duplikat') return 'duplikaty';
-  const tresc = trescTerminu({ miesiac: t.miesiac, termin: t.termin, dni: t.dni, pozycje });
+  const tresc = trescTerminu({ miesiac: t.miesiac, termin: t.termin, dni: t.dni, pozycje, forma: dane.ok ? dane.wynik.profil.forma : profil.forma });
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.

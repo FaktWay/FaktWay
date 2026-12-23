@@ -14,6 +14,8 @@ import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 const mocks = vi.hoisted(() => ({
   brakujace: null as null | ((rok: number, sekcje: readonly string[]) => Brak[]),
   zmienOpisy: false,
+  /** Z-021: kwoty zdrowotnej ryczałtu na 2027 r., jakby już je ogłoszono. */
+  ogloszone2027: false,
   wiersze: [] as Record<string, unknown>[],
   filtry: [] as string[],
   ewidencja: null as unknown,
@@ -34,10 +36,17 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
       mocks.brakujace ? mocks.brakujace(rok, sekcje) : [],
     parametryRoku: (rok: number) => {
       const p = prawdziwe.parametryRoku(rok);
-      if (!p || !mocks.zmienOpisy) return p;
+      if (!p || (!mocks.zmienOpisy && !(rok === 2027 && mocks.ogloszone2027))) return p;
       const kopia = structuredClone(p);
-      kopia.ryczalt.liczby.stawka12.uwagi = 'inny opis';
-      kopia.zus.sprawdzila = { kto: 'ktoś inny', data: '2027-01-01' };
+      if (rok === 2027 && mocks.ogloszone2027) {
+        kopia.zdrowotna.liczby.ryczaltDo60Tys.wartosc = 51_111;
+        kopia.zdrowotna.liczby.ryczaltDo300Tys.wartosc = 85_185;
+        kopia.zdrowotna.liczby.ryczaltPonad300Tys.wartosc = 153_333;
+      }
+      if (mocks.zmienOpisy) {
+        kopia.ryczalt.liczby.stawka12.uwagi = 'inny opis';
+        kopia.zus.sprawdzila = { kto: 'ktoś inny', data: '2027-01-01' };
+      }
       return kopia;
     },
   };
@@ -83,7 +92,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   czytajWersjeProfilu: async () => (mocks.ewidencja as { wersje?: unknown[] } | null)?.wersje ?? [],
 }));
 
-const { czytajRozliczenia, czytajTenMiesiac: czytaj } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { czytajRozliczenia, czytajTenMiesiac: czytaj, doZatwierdzenia } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const czytajTenMiesiac: typeof czytaj = (c, t, m, opcje) => czytaj(c, t, m, { odbiorca: { biuro: 'u1' }, ...opcje });
 const { zbudujKpir } = await import('@/lib/ksiegowosc/kpir');
 
@@ -151,6 +160,7 @@ const client = {
 } as unknown as import('@supabase/supabase-js').SupabaseClient;
 
 beforeEach(() => {
+  mocks.ogloszone2027 = false;
   mocks.brakujace = null;
   mocks.zmienOpisy = false;
   mocks.wiersze = [];
@@ -212,7 +222,8 @@ describe('bramka D7 dla każdej pozycji', () => {
     expect(dane.pozycje.map((p) => [p.rodzaj, p.ok])).toEqual([
       ['ryczalt', true],
       ['zus_spoleczne', true],
-      ['zdrowotna', true],
+      // Z-021: kwot ryczałtu na 2027 r. jeszcze nie ogłoszono, więc styczeń ma brak (kwota z 2026 r. byłaby błędem).
+      ['zdrowotna', false],
     ]);
   });
 
@@ -222,7 +233,7 @@ describe('bramka D7 dla każdej pozycji', () => {
     const dane = await czytajTenMiesiac(client, 't1', '2027-01');
     if (!dane.ok) throw new Error(dane.braki.join(' '));
     const zdrowotna = dane.pozycje.find((p) => p.rodzaj === 'zdrowotna');
-    expect(zdrowotna).toMatchObject({ ok: false, brak: 'Stawki na 2026 r. czekają na sprawdzenie.' });
+    expect(zdrowotna).toMatchObject({ ok: false, brak: 'Stawki na 2027 r. czekają na sprawdzenie.' });
     expect(dane.wynik.zdrowotna).toBeNull();
     expect(dane.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)).toEqual(['ryczalt', 'zus_spoleczne']);
   });
@@ -231,6 +242,121 @@ describe('bramka D7 dla każdej pozycji', () => {
     mocks.brakujace = (_rok, sekcje) => sekcje.map((s) => ({ sekcja: s as 'zus', powod: 'niesprawdzone' as const, komunikat: `czeka: ${s}`, operator: '' }));
     mocks.ewidencja = null;
     expect(await czytajTenMiesiac(client, 't1', '2027-01')).toMatchObject({ ok: false, braki: ['czeka: ryczalt', 'czeka: zus', 'czeka: zdrowotna'] });
+  });
+});
+
+describe('Z-021: składka zdrowotna za styczeń według formy', () => {
+  const odczyt = async (miesiac = '2027-01') => {
+    const dane = await czytajTenMiesiac(client, 't1', miesiac);
+    if (!dane.ok) throw new Error(dane.braki.join(' '));
+    return { dane, zdrowotna: dane.pozycje.find((p) => p.rodzaj === 'zdrowotna') };
+  };
+  const zForma = (forma: 'skala' | 'liniowy') => {
+    const profil = { ...PROFIL, forma, stawkaDomyslna: null };
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2027, []), wersje: [profil], wpisy: [] };
+    mocks.kpir = (rok) => ({ ok: true, wersje: [profil], wpisy: [], kpir: zbudujKpir({ rok, faktury: [], koszty: [], wpisy: [], wersje: [profil], kursy: new Map() }) });
+  };
+  const podpisane = (...lata: number[]) => {
+    mocks.brakujace = (rok, sekcje) =>
+      sekcje.includes('zdrowotna') && !lata.includes(rok) ? [{ sekcja: 'zdrowotna', powod: 'niesprawdzone', komunikat: `czeka: ${rok}`, operator: '' }] : [];
+  };
+
+  it('ryczałt, styczeń 2027 bez ogłoszonych kwot: brak z komunikatem, bez kwoty z 2026 r. i bez „roku składkowego”', async () => {
+    const { dane, zdrowotna } = await odczyt();
+    expect(zdrowotna).toMatchObject({ ok: false, brak: expect.stringContaining('nie są jeszcze ogłoszone') });
+    expect(JSON.stringify(zdrowotna)).not.toMatch(/składkow|49835/);
+    expect(dane.wynik.zdrowotna).toBeNull();
+  });
+
+  it('ryczałt, styczeń 2027 z ogłoszonymi kwotami: kwota nowego roku, a kolejne miesiące bez zmian', async () => {
+    mocks.ogloszone2027 = true;
+    for (const miesiac of ['2027-01', '2027-02', '2027-12']) expect((await odczyt(miesiac)).zdrowotna).toMatchObject({ ok: true, kwotaGr: 51_111 });
+  });
+
+  it('ogłoszenie kwot zmienia wersję parametrów stycznia przy ryczałcie', async () => {
+    const przed = (await odczyt()).dane.parametryWersja;
+    mocks.ogloszone2027 = true;
+    expect((await odczyt()).dane.parametryWersja).not.toBe(przed);
+  });
+
+  it.each(['skala', 'liniowy'] as const)('%s, styczeń 2027: minimalna roku składkowego 2026; od lutego z 2027 r.', async (forma) => {
+    zForma(forma);
+    expect((await odczyt()).zdrowotna).toMatchObject({ ok: true, kwotaGr: 43_254 });
+    expect((await odczyt('2027-02')).zdrowotna).toMatchObject({ ok: true, kwotaGr: 44_550 });
+    expect((await odczyt('2027-12')).zdrowotna).toMatchObject({ ok: true, kwotaGr: 44_550 });
+  });
+
+  it('podpis księgowej: ryczałt za styczeń czeka na sekcję 2027 r., skala i liniowy na sekcję 2026 r.', async () => {
+    mocks.ogloszone2027 = true;
+    podpisane(2026);
+    expect((await odczyt()).zdrowotna).toMatchObject({ ok: false, brak: 'czeka: 2027' });
+    zForma('skala');
+    expect((await odczyt()).zdrowotna).toMatchObject({ ok: true, kwotaGr: 43_254 });
+    podpisane(2027);
+    expect((await odczyt()).zdrowotna).toMatchObject({ ok: false, brak: 'czeka: 2026' });
+  });
+
+  it('ryczałt, styczeń i luty 2026 zatwierdzone przed zmianą: luty bez zmian, w styczniu dochodzi sama zdrowotna; luty odlicza ją dopiero po zapłacie', async () => {
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2026, [wiersz('2026-01-20', 1_500_000), wiersz('2026-02-20', 1_500_000)]), wersje: [PROFIL], wpisy: [] };
+    // Kwoty i skróty policzone kodem sprzed zmiany: styczeń bez zdrowotnej (był brak), luty z trzema pozycjami.
+    const PRZED: Record<string, Record<string, [number, string]>> = {
+      '2026-01': {
+        ryczalt: [180000, '54a0c8dd80f06f877b00eba3a8648c3a4246b90d305f48c3cd540b0ec47ac3c7'],
+        zus_spoleczne: [45618, '331b9daef1b63b3d87e44fbfae764f4c58ff921d3fb280fb351cb3240a0daae7'],
+      },
+      '2026-02': {
+        ryczalt: [180000, '9f746b28ace52fc1d71c1e9bf26a31b1bc455aa3257ec090b263ae1d232830bd'],
+        zus_spoleczne: [45618, 'fc60688cc24fe0a3e0d7de3a2aac36aca1cb608ea3a19e2f7e776cfe26afc872'],
+        zdrowotna: [49835, '72ef30d587c812405eebdcd4cb9be7099670e4ded995e2f7d4b23a2e93447d5b'],
+      },
+    };
+    mocks.wiersze = Object.entries(PRZED).flatMap(([m, pozycje]) =>
+      Object.entries(pozycje).map(([rodzaj, [kwota, hash]]) => ({ ...rozliczenie(`${m}-01`, rodzaj, kwota, null), id: `${m}-${rodzaj}`, wejscia_hash: hash })),
+    );
+    const styczen = (await odczyt('2026-01')).dane;
+    const luty = (await odczyt('2026-02')).dane;
+    expect(doZatwierdzenia(styczen).map((p) => [p.rodzaj, p.kwotaGr])).toEqual([['zdrowotna', 49_835]]);
+    expect(doZatwierdzenia(luty)).toEqual([]);
+    expect(luty.parametryWersja).toBe('a3cd236f4ee24ae8');
+    expect(luty.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr).toBe(0);
+
+    // Nowa pozycja sama niczego nie odlicza; odliczenie daje dopiero oznaczona zapłata, jak przy każdej składce.
+    mocks.wiersze = [...mocks.wiersze, { ...rozliczenie('2026-01-01', 'zdrowotna', 49_835, '2026-02-16'), id: 'zaplata' }];
+    const poZaplacie = (await odczyt('2026-02')).dane;
+    expect(poZaplacie.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr).toBe(24_918);
+    expect(doZatwierdzenia(poZaplacie).map((p) => p.rodzaj)).toEqual(['ryczalt']);
+  });
+
+  it('ryczałt, styczeń 2026: składka wpisana jako zapłata spoza wyliczenia, potem zapłacona wersja wyliczona; luty odlicza ją raz', async () => {
+    mocks.ewidencja = { ok: true, ewidencja: ewidencja(2026, [wiersz('2026-01-20', 1_500_000), wiersz('2026-02-20', 1_500_000)]), wersje: [PROFIL], wpisy: [] };
+    // Oba zapisy to kolejne wersje tego samego rozliczenia (UNIQUE firma, okres, rodzaj, wersja), więc liczy się tylko przyrost ponad zapłaconą kwotę.
+    const reczna = (kwota: number) => ({ ...rozliczenie('2026-01-01', 'zdrowotna', kwota, '2026-02-10', 0, 1), reczna: true });
+    const wyliczona = rozliczenie('2026-01-01', 'zdrowotna', 49_835, '2026-02-16', 0, 2);
+    const odliczone = async (...wiersze: Record<string, unknown>[]) => {
+      mocks.wiersze = wiersze;
+      const { dane } = await odczyt('2026-02');
+      return [dane.wynik.ryczalt?.odliczenia.zdrowotna50ProcGr, dane.wynik.ryczalt?.ryczaltGr];
+    };
+    const raz = await odliczone(reczna(49_835));
+    expect(raz[0]).toBe(24_918);
+    expect(await odliczone(reczna(49_835), wyliczona)).toEqual(raz);
+    // Wpisana mniejsza kwota i dopłata do wyliczonej: razem dalej jedna składka.
+    expect(await odliczone(reczna(40_000), wyliczona)).toEqual(raz);
+  });
+
+  it('zapisana składka za styczeń: ukryta przed klientem, gdy podpis ma którykolwiek rok, z którego mogła być policzona', async () => {
+    mocks.wiersze = [rozliczenie('2027-01-01', 'zdrowotna', 49_835, null)];
+    const ukryta = async () => (await odczyt()).dane.rozliczenia.map((r) => r.tylkoBiuro === true);
+    // Wersja zatwierdzona przed poprawką albo przed zmianą formy może mieć kwotę z drugiego roku.
+    for (const ustaw of [() => undefined, () => zForma('skala')]) {
+      ustaw();
+      for (const lata of [[2026], [2027]]) {
+        podpisane(...lata);
+        expect(await ukryta()).toEqual([true]);
+      }
+      podpisane();
+      expect(await ukryta()).toEqual([false]);
+    }
   });
 });
 
@@ -277,6 +403,7 @@ describe('zapłata spoza wyliczenia (K7.2, D15)', () => {
 
 describe('skrót wersji (D6)', () => {
   it('poprawka opisu albo potwierdzenia w parametrach nie zmienia skrótu żadnego rozliczenia', async () => {
+    mocks.ogloszone2027 = true;
     const przed = await czytajTenMiesiac(client, 't1', '2027-01');
     mocks.zmienOpisy = true;
     const po = await czytajTenMiesiac(client, 't1', '2027-01');
@@ -371,6 +498,7 @@ describe('VAT w odczycie „Ten miesiąc” (K7.1)', () => {
   });
 
   it('nieznana nadwyżka: brak z treścią i oznaczeniem; błąd odczytu VAT: brak samego VAT, reszta się liczy', async () => {
+    mocks.ogloszone2027 = true;
     mocks.vat = { ok: true, miesiac: '2027-01', nadwyzka: null, wynik: null, wysylki: [] };
     const bezNadwyzki = await czytajTenMiesiac(client, 't1', '2027-01');
     if (!bezNadwyzki.ok) throw new Error(bezNadwyzki.braki.join(' '));

@@ -330,6 +330,40 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
   });
 });
 
+describe('Z-021: styczeń 2027, od danych do strony i telefonu', () => {
+  const STYCZEN = '2027-01';
+  const ekrany = async () => [
+    renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ month: '1', year: '2027' }) } as never)),
+    await (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${STYCZEN}`))).text(),
+  ];
+  beforeEach(() => {
+    m.dzis = '2027-02-02';
+    m.vat = vatZKwota();
+    firmaBezBiura();
+    m.bezPodpisu = new Set(['zdrowotna']);
+  });
+
+  it('ryczałt: brak z rokiem 2027, bez roku składkowego i bez kwoty z 2026 r.; pracownik biura też ma brak', async () => {
+    for (const ekran of await ekrany()) {
+      expect(ekran).toContain('Stawki na 2027 r. (składka zdrowotna)');
+      expect(ekran).toContain('stawek na 2027 r.');
+      expect(ekran).not.toMatch(/roku składkowego|Stawki na 2026|498,35|49835/);
+    }
+    m.bezPodpisu = new Set();
+    firmaZBiurem();
+    const dane = await czytajTenMiesiac(baza, FIRMA, STYCZEN, { odbiorca: { biuro: PRACOWNIK } });
+    expect(dane.ok && dane.pozycje.find((p) => p.rodzaj === 'zdrowotna')).toMatchObject({ ok: false, brak: expect.stringContaining('nie są jeszcze ogłoszone') });
+  });
+
+  it.each(['skala', 'liniowy'])('%s: dalej rok składkowy od lutego 2026 r.', async (forma) => {
+    m.profil = { forma, stawkaDomyslna: null };
+    for (const ekran of await ekrany()) {
+      expect(ekran).toContain('Stawki na 2026 r. (składka zdrowotna)');
+      expect(ekran).toContain('roku składkowego od lutego 2026 r. do stycznia 2027 r.');
+    }
+  });
+});
+
 describe.each(['skala', 'liniowy'])('forma %s: zaliczka PIT i zdrowotna od dochodu', (forma) => {
   beforeEach(() => {
     m.profil = { forma, stawkaDomyslna: null };

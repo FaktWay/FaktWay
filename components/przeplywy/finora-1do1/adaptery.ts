@@ -259,7 +259,7 @@ const BEZ_PROFILU = /nie ma ustawień podatkowych/;
  * W środku udział w przychodzie miesiąca, kwota i „do odłożenia”. Bez kwot
  * (brak profilu, parametry czekające na księgową, D7) karta mówi, dlaczego.
  * Kwota ma podpis jak na stronie „Ten miesiąc” (NZ-TRESC-02), z rokiem
- * miesiąca szacunku i, w styczniu, rokiem składkowym zdrowotnej.
+ * miesiąca szacunku i, w styczniu przy skali i liniowym, rokiem składkowym zdrowotnej.
  */
 export function odlozycProps(w: Odlozyc): PierscienDane {
   const subtitle = `Szacunek za ${monthLabel(w.miesiac)} z danych do dziś`;
@@ -275,7 +275,7 @@ export function odlozycProps(w: Odlozyc): PierscienDane {
     };
   }
   const pct = w.przychodGr && w.przychodGr > 0 ? Math.round((w.kwotaGr / w.przychodGr) * 100) : 0;
-  const podpis = podpisKwotMiesiaca(w.miesiac, w.pozycje.some((p) => p.rodzaj === 'zdrowotna'));
+  const podpis = podpisKwotMiesiaca(w.miesiac, w.pozycje.some((p) => p.rodzaj === 'zdrowotna'), w.forma);
   return {
     title: 'Odłóż na podatek',
     subtitle,

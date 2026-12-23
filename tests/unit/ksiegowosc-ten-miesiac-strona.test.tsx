@@ -269,8 +269,17 @@ describe('strona „Ten miesiąc”', () => {
     const t = tekst(await strona());
     expect(t).toContain('Według Twoich danych i stawek na 2026 r.');
     expect(t).not.toContain('r..');
-    const styczen = tekst(await strona({ month: '1', year: '2026' }));
-    expect(styczen).toContain('składka zdrowotna według stawek roku składkowego od lutego 2025 r. do stycznia 2026 r.');
+    // Z-021: rok składkowy od lutego do stycznia mają skala i liniowy; ryczałt za styczeń liczy się z kwot nowego roku.
+    for (const forma of ['skala', 'liniowy']) {
+      const d = dane();
+      mocks.dane = { ...d, wynik: { ...d.wynik, profil: { ...PROFIL, forma }, ryczalt: null } };
+      const styczen = tekst(await strona({ month: '1', year: '2026' }));
+      expect(styczen).toContain('składka zdrowotna według stawek roku składkowego od lutego 2025 r. do stycznia 2026 r.');
+    }
+    mocks.dane = dane();
+    const ryczalt = tekst(await strona({ month: '1', year: '2026' }));
+    expect(ryczalt).toContain('Według Twoich danych i stawek na 2026 r.');
+    expect(ryczalt).not.toContain('roku składkowego');
   });
 
   it('zatwierdzone bez zmian: „Zapłacone” przy rozliczeniu i informacja, że dane się nie zmieniły', async () => {
