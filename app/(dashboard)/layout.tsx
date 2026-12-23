@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import { after } from 'next/server';
-import { assertDashboardShellAccess, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
+import { assertDashboardShellAccess, getDashboardOrgSwitcherProps, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import DashboardProfileMenu from '@/app/(dashboard)/_components/dashboard-profile-menu';
 import { DashboardRouteFlags } from '@/components/dashboard/dashboard-route-flags';
 import { KsefHealthBanner } from '@/app/(dashboard)/_components/ksef-health-banner';
@@ -23,9 +23,21 @@ import { PortalContainerProvider } from '@/components/ui/portal-container';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { REMEMBER_ME_COOKIE, REMEMBER_ME_VALUE } from '@/lib/auth/device-cookies';
+import { nazwaBiura, pokazPanelBiura } from '@/lib/biuro/dostep';
+import type { RamkaBiura } from '@/lib/biuro/nawigacja';
 import { getAllHelpArticles } from '@/lib/help/articles';
 import { noteTenantActivityThrottled } from '@/lib/ksef/inbox-activity';
 import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
+
+/**
+ * Ramka pracownika biura. Bez flagi nie pyta bazy, a osoba bez biura kosztuje
+ * jedno `moje_biura`, to samo, które i tak czyta menu profilu (`cache`).
+ */
+async function ramkaBiura(): Promise<RamkaBiura | null> {
+  if (!(await pokazPanelBiura())) return null;
+  const [nazwa, { activeName }] = await Promise.all([nazwaBiura(), getDashboardOrgSwitcherProps()]);
+  return { nazwa, firma: activeName };
+}
 
 /**
  * Dashboard layout dla wszystkich chronionych podstron `(dashboard)/...`.
@@ -55,9 +67,10 @@ export default async function DashboardLayout({
   // Identity dla PostHog (Faza 31 Krok 5) i imię do menu. `assertDashboardShellAccess`
   // już potwierdziło sesję i aktywną org — tu ten sam użytkownik z `cache()`
   // na żądanie (bez drugiego wywołania GoTrue) i aktywna org z cookie.
-  const [user, activeOrg] = await Promise.all([
+  const [user, activeOrg, biuro] = await Promise.all([
     getDashboardSessionUser(),
     getActiveOrgIdFromCookies(),
+    ramkaBiura(),
   ]);
 
   // Harmonogram skrzynki: ktoś z firmy jest aktywny (firma gorąca przez 24 h).
@@ -117,10 +130,11 @@ export default async function DashboardLayout({
           >
             Przejdź do treści
           </a>
-          <AppSidebar />
+          <AppSidebar biuro={biuro} />
 
           <SidebarInset id="tresc" className="min-h-0 min-w-0 overflow-hidden">
             <AppHeader
+              biuro={biuro}
               profile={
                 user?.email ? (
                   // Do czasu wczytania firm menu działa bez nich (e‑mail,
@@ -152,7 +166,7 @@ export default async function DashboardLayout({
             </div>
           </SidebarInset>
 
-          <BottomNav />
+          <BottomNav biuro={biuro} />
           {/* Za treścią: jego efekt układu biegnie po przewinięciu Nexta. */}
           <ShellScrollMemory />
           <DashboardRouteFlags />

@@ -22,6 +22,7 @@ import {
   isActiveNavPath,
   type DashboardMobileTab,
 } from "@/lib/dashboard-nav-config";
+import { czyWPaneluBiura, type RamkaBiura } from "@/lib/biuro/nawigacja";
 import { cn } from "@/lib/utils";
 
 /** Ile najdłużej „Więcej” pokazuje oczekiwanie na stronę wybraną w arkuszu. */
@@ -63,8 +64,11 @@ const PLUS_SPRING = { type: "spring" as const, stiffness: 520, damping: 26 };
  * „Więcej” (dawniej też pełny prefetch) pobierają się dopiero przy dotknięciu,
  * najechaniu albo fokusie wiersza: otwarcie arkusza to jeszcze nie wybór
  * trasy, a pobierałoby naraz każdą stronę z arkusza.
+ *
+ * PANEL BIURA: pracownik biura na `/biuro` nie dostaje paska firmy klienta,
+ * nawigacją są tam zakładki panelu.
  */
-export function BottomNav() {
+export function BottomNav({ biuro = null }: { biuro?: RamkaBiura | null }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
   // Pozycja wybrana w arkuszu „Więcej”. Arkusz zamyka się od razu, więc jego
@@ -105,6 +109,8 @@ export function BottomNav() {
     setMoreOpen(false);
     if (!isActiveNavPath(pathname, href)) setMorePending(href);
   };
+
+  if (biuro !== null && czyWPaneluBiura(pathname)) return null;
 
   return (
     <>

@@ -191,6 +191,15 @@ describe('zatwierdzenie miesiąca', () => {
     expect(mocks.wstawione[0].map((w) => w.rodzaj)).toEqual(['ryczalt', 'zdrowotna']);
   });
 
+  it('Z-018: pozycja ze starej karty, którą zasłania teraz biuro: odmowa całości, także gdy reszta jest do zapisu', async () => {
+    const { VAT_POLICZY_BIURO } = await import('@/lib/biuro/widok-kwot');
+    mocks.dane = { ...(mocks.dane as object), pozycje: [...POZYCJE, { ok: false, rodzaj: 'vat', termin: null, brak: VAT_POLICZY_BIURO }] };
+    expect(await zatwierdz({ ...SKROTY, vat: H('d') })).toMatchObject({ success: false, error: expect.stringContaining('zmieniły się od otwarcia') });
+    expect(mocks.wstawione).toEqual([]);
+    // Świeża karta nie ma skrótu VAT, więc pozostałe rozliczenia zatwierdzają się jak dotąd.
+    expect(await zatwierdz()).toEqual({ success: true, nowe: 3 });
+  });
+
   it('miesiąc w trakcie, braki, wyłącznik i równoległe zatwierdzenie: odmowa z komunikatem, bez audytu', async () => {
     expect(await zatwierdz(SKROTY, '2026-11')).toMatchObject({ success: false, error: expect.stringContaining('po jego zakończeniu') });
     mocks.dane = { ok: false, braki: ['Parametry na 2026 r. czekają na sprawdzenie przez księgową.'], rozliczenia: [] };

@@ -11,6 +11,7 @@ import { loginVerifyBody } from '@/lib/auth/passkey/schemas';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { sessionAuditMetadata } from '@/lib/auth/sessions/access-token';
 import { requestNewLoginCheck } from '@/lib/auth/sessions/new-login-check';
+import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { checkPasskeyLoginVerifyRateLimit } from '@/lib/rate-limit/passkey';
 import { createClient } from '@/lib/supabase/server';
 
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
       properties: { method: 'passkey' },
     });
 
-    return passkeyJson({ ok: true, redirectTo: safeRedirectPath(body.data.redirectTo) });
+    return passkeyJson({ ok: true, redirectTo: await celPoLogowaniu(supabase, safeRedirectPath(body.data.redirectTo)) });
   } catch {
     console.error('[passkey] login_verify_failed');
     return passkeyError('session_unavailable', 503);

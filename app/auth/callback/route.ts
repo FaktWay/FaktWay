@@ -5,6 +5,7 @@ import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { loginMethodFromAmr, readAccessTokenFacts, sessionAuditMetadata } from '@/lib/auth/sessions/access-token';
 import { requestNewLoginCheck } from '@/lib/auth/sessions/new-login-check';
 import { getTrustedAppOrigin } from '@/lib/auth/trusted-origin';
+import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { createClient } from '@/lib/supabase/server';
 
 const PRIVATE_HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
@@ -55,7 +56,7 @@ export async function GET(request: Request) {
     if (error) return redirect('/login?error=auth_callback_failed');
     await recordGoogleSignupIfNew(data?.user);
     await logCallbackLogin(data?.user?.id, data?.session?.access_token);
-    return redirect(next);
+    return redirect(await celPoLogowaniu(supabase, next));
   } catch {
     return redirect('/login?error=auth_callback_failed');
   }

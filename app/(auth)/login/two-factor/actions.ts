@@ -11,6 +11,7 @@ import {
 } from '@/lib/auth/gotrue-errors';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
+import { celPoLogowaniu } from '@/lib/biuro/dostep';
 import { checkMfaRateLimit } from '@/lib/rate-limit/mfa';
 import { createClient } from '@/lib/supabase/server';
 
@@ -36,7 +37,7 @@ export async function verifyMfaChallengeAction(formData: FormData): Promise<void
     fail('verification_unavailable');
   }
   if (state.status === 'unauthenticated') redirect('/login');
-  if (state.status === 'verified') redirect(next);
+  if (state.status === 'verified') redirect(await celPoLogowaniu(supabase, next));
   if (state.status !== 'challenge_required') fail('no_factor');
   const { user } = state;
 
@@ -93,5 +94,5 @@ export async function verifyMfaChallengeAction(formData: FormData): Promise<void
     metadata: { method: 'totp' },
   });
   revalidatePath('/', 'layout');
-  redirect(next);
+  redirect(await celPoLogowaniu(supabase, next));
 }

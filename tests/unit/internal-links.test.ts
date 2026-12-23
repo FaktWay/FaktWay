@@ -127,6 +127,8 @@ function martweLinki(): Link[] {
 const BRAK_STRONY_KONTRAHENTA =
   'nie ma strony /contractors/[id] — przed podpięciem producenta: strona albo inny cel';
 const ZNANE: Record<string, string> = {
+  // Panel biura jest za wyłączoną flagą `biuroEnabled`; Z-031 dodaje stronę i usuwa ten wpis.
+  'app/(dashboard)/biuro/_components/dzis-lista.tsx /biuro/klient/*': 'strona klienta biura powstaje w Z-031',
   'lib/flo/functions/contractor-check.ts /contractors/*': BRAK_STRONY_KONTRAHENTA,
   'lib/flo/functions/contractor-foreign.ts /contractors/*': BRAK_STRONY_KONTRAHENTA,
   'lib/flo/functions/invoice-final.ts /contractors/*': BRAK_STRONY_KONTRAHENTA,

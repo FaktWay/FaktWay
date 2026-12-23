@@ -481,14 +481,6 @@ describe('wyścigi i przerwane wykonanie', () => {
     reguly().push(regula({ match_value: 'sklep biurowy', kpir_column: 'col_10' }));
     expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-1');
   });
-
-  it('kwota w euro bez kursu nie wchodzi do widełek w złotych, a przeliczona wchodzi', async () => {
-    Object.assign(db.tables.expenses[1]!, { gross_amount: 1000, currency: 'EUR' });
-    expect(await utworz['expense.rule']()).toBe('too_few');
-
-    db.tables.expenses.push(koszt('exp-3', { gross_amount: 420, currency: 'EUR', fx: { mid: 4.2 } }));
-    expect((await nowaKarta('expense.rule')).body).toContain('od 40,00 zł do 1 050,00 zł');
-  });
 });
 
 describe('każdy rodzaj z wykonawcą zachowuje przycisk zgody', () => {

@@ -33,7 +33,7 @@ import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
-import { storedGrossPln } from '@/lib/ocr/currency';
+import { STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { roundToDecimals, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
@@ -227,7 +227,8 @@ export interface ReviewedExpense {
 
 /** Dokument tego samego sprzedawcy — do widełek i do kontroli spójności. */
 export interface SellerExpense {
-  grossAmount: number;
+  /** Brutto w złotych; `null`, gdy złotych nie znamy (waluta bez kursu). */
+  grossAmount: number | null;
   kpirColumn: string | null;
 }
 
@@ -273,7 +274,7 @@ export function collectSellerAmounts(
 ): { amounts: number[]; mixed: boolean } {
   const amounts = expenses
     .map((e) => e.grossAmount)
-    .filter((a) => Number.isFinite(a) && a > 0);
+    .filter((a): a is number => a !== null && Number.isFinite(a) && a > 0);
 
   const mixed = expenses.some(
     (e) => e.kpirColumn !== null && e.kpirColumn !== kpirColumn,
@@ -358,9 +359,7 @@ export function productionRuleLearningSources(): RuleLearningSources {
       const client: SupabaseClient<Database> = createAdminClient();
       const { data, error } = await client
         .from('expenses')
-        .select(
-          'gross_amount, kpir_column, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation',
-        )
+        .select(`kpir_column, ${STORED_GROSS_COLUMNS}` as const)
         .eq('tenant_id', tenantId)
         .eq('seller_name', sellerName)
         .limit(SELLER_HISTORY_LIMIT);
@@ -368,8 +367,9 @@ export function productionRuleLearningSources(): RuleLearningSources {
       if (error) throw new Error(error.message);
 
       return data.map((row) => ({
-        // Euro bez kursu to nie złote: zero odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
-        grossAmount: storedGrossPln(row) ?? 0,
+        // Widełki są w złotych: tysiąc euro bez kursu to nie tysiąc złotych.
+        // `null` odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
+        grossAmount: storedGrossPln(row),
         kpirColumn: row.kpir_column,
       }));
     },

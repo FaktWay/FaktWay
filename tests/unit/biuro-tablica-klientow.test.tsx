@@ -109,10 +109,11 @@ const szescdziesiat = () =>
       { koszty_do_opisania: 5 },
       { zatwierdzono_o: CZAS },
       { zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS },
+      { ksef_podlaczony: false },
     ];
     return wiersz(i, {
       ...(spolka ? { rodzaj: 'spolka', dokumenty_komplet_o: i % 2 === 0 ? CZAS : null } : {}),
-      ...wariant[i % 5],
+      ...wariant[i === 0 ? 5 : i % 5],
     });
   });
 
@@ -127,6 +128,12 @@ async function otworz(wiersze: BiuroStanMiesiacaRow[], search = '?miesiac=2026-1
 async function odswiez() {
   const strona = await KlienciPage({ searchParams: Promise.resolve(Object.fromEntries(new URLSearchParams(window.location.search))) });
   act(() => root.render(strona));
+}
+
+/** Nowy odczyt, w którym serwer zna już zapisany komplet Firmy 01. */
+async function odswiezZeStanem() {
+  mocks.wiersze = (mocks.wiersze as BiuroStanMiesiacaRow[]).map((w) => (w.nazwa === 'Firma 01' ? { ...w, dokumenty_komplet_o: CZAS } : w));
+  await odswiez();
 }
 
 const wierszeTabeli = () => [...host.querySelectorAll<HTMLElement>('tbody tr')];
@@ -152,6 +159,9 @@ async function wybierz(lista: string, opcja: string) {
 async function kliknij(e: Element | null) {
   await act(async () => (e as HTMLElement).click());
 }
+
+/** Tuż po zapisie przycisk pomija kliknięcia, bo to mógł być dwuklik. */
+const poChwili = () => vi.setSystemTime(Date.now() + 1000);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
@@ -185,7 +195,7 @@ const opisKropek = (w: BiuroStanMiesiacaRow) => {
 describe('tablica 60 firm', () => {
   it('tabela i karty mają każdą firmę, a kropki zgadzają się z etapy() i mają nazwę etapu i stan w tekście', async () => {
     const firmy = szescdziesiat();
-    expect(new Set(firmy.map(stanKlienta)).size).toBe(5);
+    expect(new Set(firmy.map(stanKlienta)).size).toBe(6);
     await otworz(firmy);
     for (const lista of [wierszeTabeli(), karty()]) {
       expect(lista).toHaveLength(60);
@@ -214,9 +224,11 @@ describe('tablica 60 firm', () => {
     ['czeka', { pytania_otwarte: 2, koszty_do_opisania: 5 }, 'Brakuje: odpowiedzi na 2 pytania, opisu 5 kosztów.'],
     ['do_decyzji', { koszty_do_opisania: 1 }, 'Brakuje: opisu 1 kosztu.'],
     ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
-    ['gotowy', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
+    ['bez_ksef', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
+    ['brak_dokumentow', { rodzaj: 'spolka', ksef_podlaczony: false }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
+    ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
-    ['zatwierdzony', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
+    ['czeka', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
   ])('czego brakuje, stan %s: %o', async (stan, z, zdanie) => {
     const firma = wiersz(1, z);
     expect(stanKlienta(firma)).toBe(stan);
@@ -250,6 +262,14 @@ describe('filtry i wyszukiwanie', () => {
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
       miesiac: '2026-11', rodzaj: 'spolka', stan: 'czeka', szukaj: '9990000051',
     });
+  });
+
+  it('firmę bez KSeF pokazuje filtr „Bez połączenia z KSeF”, a „Gotowy” nie', async () => {
+    await otworz([wiersz(1), wiersz(2, { ksef_podlaczony: false })]);
+    await wybierz('Stan', 'Bez połączenia z KSeF');
+    expect(nazwy()).toEqual(['Firma 02']);
+    await wybierz('Stan', 'Gotowy');
+    expect(nazwy()).toEqual(['Firma 01']);
   });
 
   it('powrót na adres z filtrami odtwarza widok', async () => {
@@ -288,9 +308,34 @@ describe('„Dokumenty kompletne”', () => {
   const OTWARTE = ['Dokumenty: do zrobienia', 'Dokumenty: do zrobienia'];
   const ZROBIONE = ['Dokumenty: zrobione', 'Dokumenty: zrobione'];
 
-  it('jest tylko przy spółce', async () => {
-    await otworz([wiersz(0), spolka()]);
-    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([undefined, 'Dokumenty kompletne']);
+  it('jest przy spółce i przy działalności, której dokumentów KSeF nie przyniesie albo która ma już komplet', async () => {
+    await otworz([wiersz(0), spolka(), wiersz(2, { ksef_podlaczony: false }), wiersz(3, { dokumenty_komplet_o: CZAS })]);
+    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([
+      undefined, 'Dokumenty kompletne', 'Dokumenty kompletne', 'Cofnij komplet',
+    ]);
+  });
+
+  it('działalność bez KSeF: komplet od biura zamyka brak, a cofnięcie go przywraca', async () => {
+    await otworz([wiersz(1, { ksef_podlaczony: false })]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    poChwili();
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Brakuje: połączenia z KSeF.');
+    // Kto może zapisać i że baza przyjmuje działalność, sprawdza tests/rls-biuro-miesiac.test.ts.
+    expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
+      'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
+    ]));
+  });
+
+  it('po odmowie firma dalej pasuje do filtra, więc zostaje na liście z tym samym stanem', async () => {
+    mocks.zapis.mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } });
+    await otworz([spolka()], '?miesiac=2026-11&stan=brak_dokumentow');
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(nazwy()).toEqual(['Firma 01']);
+    expect(dokumenty()).toEqual(OTWARTE);
   });
 
   it('kropka zmienia się dopiero po odpowiedzi serwera i da się to cofnąć', async () => {
@@ -307,12 +352,68 @@ describe('„Dokumenty kompletne”', () => {
     expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 
     expect(przycisk(karty()[0]!)!.textContent).toBe('Cofnij komplet');
+    poChwili();
     await kliknij(przycisk(karty()[0]!));
     expect(dokumenty()).toEqual(OTWARTE);
     expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
       'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
     ]));
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  describe('przy filtrze „Brak dokumentów”', () => {
+    const BRAK = '?miesiac=2026-11&stan=brak_dokumentow';
+    const spolki = () => [1, 2, 3].map((i) => wiersz(i, { rodzaj: 'spolka' }));
+    const pierwszy = () => przycisk(wierszeTabeli()[0]!)!;
+
+    it('dwa szybkie kliknięcia w to samo miejsce oznaczają jedną firmę, a wiersz zostaje', async () => {
+      let odpowiedz!: (w: unknown) => void;
+      mocks.zapis.mockReturnValueOnce(new Promise((r) => (odpowiedz = r)));
+      await otworz(spolki(), BRAK);
+      await kliknij(pierwszy());
+      await kliknij(pierwszy());
+      await act(async () => odpowiedz({ data: null, error: null }));
+      // Zapis szybszy od drugiego kliknięcia: ono trafia już w „Cofnij komplet”.
+      await kliknij(pierwszy());
+      expect(mocks.zapis).toHaveBeenCalledTimes(1);
+      expect(nazwy()).toEqual(['Firma 01', 'Firma 02', 'Firma 03']);
+      expect(karty()).toHaveLength(3);
+      expect(pierwszy().textContent).toBe('Cofnij komplet');
+      expect(kropki(wierszeTabeli()[0]!)[0]).toBe('Dokumenty: zrobione');
+    });
+
+    it('zostaje też, gdy nowe dane z serwera przyjdą przed odpowiedzią akcji i po niej', async () => {
+      let odpowiedz!: (w: unknown) => void;
+      mocks.zapis.mockReturnValueOnce(new Promise((r) => (odpowiedz = r)));
+      await otworz(spolki(), BRAK);
+      await kliknij(pierwszy());
+      mocks.wiersze = [wiersz(1, { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }), ...spolki().slice(1)];
+      await odswiez();
+      expect(nazwy()).toEqual(['Firma 01', 'Firma 02', 'Firma 03']);
+      await act(async () => odpowiedz({ data: null, error: null }));
+      expect(nazwy()).toEqual(['Firma 01', 'Firma 02', 'Firma 03']);
+      expect(pierwszy().textContent).toBe('Cofnij komplet');
+    });
+
+    it.each<[string, () => Promise<void> | void, () => Promise<void> | void]>([
+      ['stanu', () => wybierz('Stan', 'Gotowy'), () => wybierz('Stan', 'Brak dokumentów')],
+      ['rodzaju', () => wybierz('Rodzaj', 'Spółki'), () => wybierz('Rodzaj', 'Każdy rodzaj')],
+      ['szukania', () => wpisz('Firma'), () => wpisz('')],
+      [
+        'miesiąca',
+        () => act(() => window.history.replaceState(null, '', '/biuro/klienci?miesiac=2026-10&stan=brak_dokumentow')),
+        () => act(() => window.history.replaceState(null, '', `/biuro/klienci${BRAK}`)),
+      ],
+    ])('znika po zmianie %s, także po powrocie do tego samego widoku', async (_opis, zmien, wroc) => {
+      await otworz(spolki(), BRAK);
+      await kliknij(pierwszy());
+      expect(nazwy()).toHaveLength(3);
+      await zmien();
+      await odswiezZeStanem();
+      await wroc();
+      await odswiezZeStanem();
+      expect(nazwy()).toEqual(['Firma 02', 'Firma 03']);
+    });
   });
 
   it('trwający zapis nie wstrzymuje filtrów', async () => {

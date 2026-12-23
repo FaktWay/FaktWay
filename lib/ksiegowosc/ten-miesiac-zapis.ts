@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAudit } from '@/lib/audit/log';
+import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -21,6 +22,7 @@ import {
   stabilnyJson,
   zWierszaRozliczenia,
 } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { bladDatyZaplatyRecznej, wejsciaZaplatyRecznej, zaplataRecznaSchema, type ZaplataRecznaWejscie } from '@/lib/ksiegowosc/zaplata-reczna';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
@@ -99,7 +101,12 @@ export async function zatwierdzMiesiac(ctx: RozliczeniaKontekst, wejscie: z.inpu
 
   const ostatnie = aktualne(dane.rozliczenia);
   const doZapisu = doZatwierdzenia(dane);
-  if (doZapisu.some((p) => skroty[p.rodzaj] !== p.wejsciaHash)) {
+  // Z-018: karta miała kwotę VAT, a teraz nie udało się jej odczytać: odmowa z powodem, nie „już zatwierdzony”.
+  const bladVat = dane.pozycje.find((p) => p.rodzaj === 'vat' && !p.ok && p.brak === BLAD_ODCZYTU_VAT);
+  if (bladVat && !bladVat.ok && skroty.vat !== undefined) return { success: false, error: bladVat.brak };
+  // Z-018: karta sprzed przyjścia biura ma skrót pozycji, której kwotę widzi teraz tylko biuro: to zmiana, więc bez zapisu części.
+  const zasloniete = dane.pozycje.some((p) => !p.ok && brakZasadyBiura(p.brak) && skroty[p.rodzaj] !== undefined);
+  if (zasloniete || doZapisu.some((p) => skroty[p.rodzaj] !== p.wejsciaHash)) {
     revalidatePath(STRONA);
     return { success: false, error: ZMIANA_OD_OTWARCIA };
   }

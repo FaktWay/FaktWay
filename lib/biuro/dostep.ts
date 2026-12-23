@@ -12,19 +12,27 @@ import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
 import { createClient } from '@/lib/supabase/server';
 
+import type { BiuroRow } from './db-types';
+import { PANEL_BIURA } from './nawigacja';
+
+type KlientSesji = Awaited<ReturnType<typeof createClient>>;
+
+async function pracujeWBiurze(klient: KlientSesji): Promise<boolean> {
+  const { data, error } = await (klient as unknown as KlientRpc).rpc('moje_biura', {});
+  if (error || !Array.isArray(data)) {
+    console.error('[biuro] dostęp:', error?.message ?? 'odpowiedź funkcji nie jest listą');
+    throw new Error('Nie udało się sprawdzić dostępu do panelu biura');
+  }
+  return data.length > 0;
+}
+
 /**
  * Raz na żądanie: ramka, strona i menu dzielą jeden odczyt. Błąd `moje_biura`
  * rzuca. Awaria odczytu flagi zamyka panel, jak przy każdej fladze globalnej.
  */
 export const maDostepDoBiura = cache(async (): Promise<boolean> => {
   if (!(await getGlobalFlag('biuroEnabled'))) return false;
-  const client = (await createClient()) as unknown as KlientRpc;
-  const { data, error } = await client.rpc('moje_biura', {});
-  if (error || !Array.isArray(data)) {
-    console.error('[biuro] dostęp:', error?.message ?? 'odpowiedź funkcji nie jest listą');
-    throw new Error('Nie udało się sprawdzić dostępu do panelu biura');
-  }
-  return data.length > 0;
+  return pracujeWBiurze(await createClient());
 });
 
 /**
@@ -41,5 +49,44 @@ export async function pokazPanelBiura(): Promise<boolean> {
     return await maDostepDoBiura();
   } catch {
     return false;
+  }
+}
+
+/**
+ * Nazwa do menu panelu; RLS oddaje tylko biura zalogowanego. `null` przy kilku
+ * biurach i przy błędzie: menu zostaje menu biura, tylko bez nazwy. Wołaj po `pokazPanelBiura`.
+ */
+export async function nazwaBiura(): Promise<string | null> {
+  try {
+    const { data, error } = await (await createClient()).from('biura').select('nazwa').limit(2);
+    if (error) throw new Error(error.message);
+    const biura = (data ?? []) as Pick<BiuroRow, 'nazwa'>[];
+    return biura.length === 1 ? biura[0]!.nazwa : null;
+  } catch (e) {
+    console.error('[biuro] nazwa:', e instanceof Error ? e.message : 'nieznany błąd');
+    return null;
+  }
+}
+
+const PULPIT = '/dashboard';
+/** Tyle logowanie czeka na odpowiedź o biurze. */
+const LIMIT_SPRAWDZENIA_MS = 2_000;
+
+/**
+ * Dokąd po zalogowaniu: pracownik biura zamiast na pulpit klienta trafia do
+ * panelu. Strona wskazana w adresie wygrywa. Błąd albo brak odpowiedzi to
+ * pulpit, więc logowanie przez to nie pada. `klient` to klient tego logowania.
+ */
+export async function celPoLogowaniu(klient: KlientSesji, cel: string): Promise<string> {
+  if (cel !== PULPIT) return cel;
+  let zegar: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<false>((gotowe) => {
+    zegar = setTimeout(() => gotowe(false), LIMIT_SPRAWDZENIA_MS);
+  });
+  const sprawdzenie = (async () => (await getGlobalFlag('biuroEnabled')) && (await pracujeWBiurze(klient)))().catch(() => false);
+  try {
+    return (await Promise.race([sprawdzenie, limit])) ? PANEL_BIURA : cel;
+  } finally {
+    clearTimeout(zegar);
   }
 }

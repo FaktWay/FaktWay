@@ -15,6 +15,7 @@ import type {
 } from '@/lib/api/mobile/kontrakt';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
+import { rozliczeniaDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
 import { rokSkladkowyZdrowotnej } from '@/lib/ksiegowosc/parametry';
@@ -77,10 +78,12 @@ export async function monthForMobile(caller: MobileCaller, request: Request): Pr
   };
   if (!wlaczona) return mobileJson(pusta, 200, headers);
 
-  const [dane, firma] = await Promise.all([
+  const [odczyt, firma] = await Promise.all([
     czytajTenMiesiac(db, org.tenantId, miesiac, { nadwyzkaVat: okres.nadwyzka }),
     db.from('tenants').select('nip').eq('id', org.tenantId).maybeSingle(),
   ]);
+  // Z-018: bez zatwierdzonych wersji, których kwotę widzi tylko biuro.
+  const dane = { ...odczyt, rozliczenia: rozliczeniaDlaKlienta(odczyt.rozliczenia) };
   // `null`: NIP-u nie udało się odczytać (inne zdanie niż „brak NIP w ustawieniach”), jak na stronie.
   const nip = firma.error ? null : String((firma.data as { nip?: unknown } | null)?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;

@@ -50,6 +50,16 @@ export function documentCurrency(doc: Pick<DocumentAmounts, 'currency'>): string
   return code && /^[A-Z]{3}$/.test(code) ? code : HOME_CURRENCY;
 }
 
+/** Kolumny `expenses`, z których `storedGrossPln` czyta kwotę i jej walutę. */
+export const STORED_GROSS_COLUMNS =
+  'gross_amount, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation';
+
+/** Ślad w JSON-ie, który coś mówi: pusty obiekt albo tablica niczego nie dowodzi. */
+function asTrace(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  return Object.keys(value).length > 0 ? (value as Record<string, unknown>) : null;
+}
+
 /**
  * Brutto zapisanego kosztu w złotych albo `null`, gdy złotych nie znamy.
  * Kurs przy koszcie (`fx`) albo złote potwierdzone przez klienta
@@ -57,8 +67,9 @@ export function documentCurrency(doc: Pick<DocumentAmounts, 'currency'>): string
  */
 export function storedGrossPln(row: Record<string, unknown>): number | null {
   const currency = documentCurrency({ currency: typeof row.currency === 'string' ? row.currency : null });
-  const converted = typeof row.fx === 'object' && row.fx !== null;
-  const confirmed = typeof row.pln_confirmation === 'object' && row.pln_confirmation !== null;
+  const mid = asTrace(row.fx)?.mid;
+  const converted = typeof mid === 'number' && Number.isFinite(mid) && mid > 0;
+  const confirmed = asTrace(row.pln_confirmation) !== null;
   const gross = Number(row.gross_amount ?? 0);
   return (currency === HOME_CURRENCY || converted || confirmed) && Number.isFinite(gross) ? gross : null;
 }

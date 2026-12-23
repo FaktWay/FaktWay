@@ -34,7 +34,7 @@ import {
 import { registerFloHandler } from '@/lib/flo/handlers';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
 import { captureUndo } from '@/lib/flo/undo';
-import { documentCurrency, HOME_CURRENCY, storedGrossPln } from '@/lib/ocr/currency';
+import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -550,9 +550,7 @@ export async function readSellerHistory(
   const rows = await readAllById('historia sprzedawcy', (afterId, limit) => {
     let query = client
       .from('expenses')
-      .select(
-        'id, gross_amount, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation',
-      )
+      .select(`id, ${STORED_GROSS_COLUMNS}`)
       .eq('tenant_id', tenantId)
       .eq('seller_name', sellerName);
     if (afterId) query = query.gt('id', afterId);

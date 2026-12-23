@@ -33,7 +33,9 @@ nie zatrzymuje, bo przypomnienie VAT nie dotyczy.
    `krok: czytaj-vat`). „Ten miesiąc” pokazuje tylko ogólny komunikat o błędzie
    odczytu. Stałe przyczyny spotykane w kodzie: korekta, której faktura
    pierwotna nie jest przyjęta w tym środowisku KSeF; worker bez `KSEF_ENV`;
-   firma usunięta w trakcie zadania.
+   firma usunięta w trakcie zadania. Ten sam komunikat daje nieudane
+   sprawdzenie, czy firma ma biuro: wpis ma `area: biuro.widok-kwot`,
+   `krok: vat-firma-z-biurem` (`lib/biuro/widok-kwot.ts`).
 3. Po naprawie przyczyny przypomnienie z tego dnia samo nie wróci. Po etapie
    „5 dni przed” następny etap („1 dzień przed”) wyjdzie normalnie. Po etapie
    „1 dzień przed” następnego nie ma, a ręcznej wysyłki w repo nie ma: Bartosz

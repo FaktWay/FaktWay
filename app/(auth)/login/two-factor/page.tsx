@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { AUTH_BUSY_MESSAGE } from '@/lib/auth/gotrue-errors'
 import { safeRedirectPath } from '@/lib/auth/safe-redirect'
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa'
+import { celPoLogowaniu } from '@/lib/biuro/dostep'
 import { SUPPORT_EMAIL } from '@/lib/site'
 import { createClient } from '@/lib/supabase/server'
 
@@ -46,9 +47,10 @@ export default async function TwoFactorChallengePage({
 }) {
   const { error, redirect: redirectParam, potwierdzenie } = await searchParams
   const safeNext = safeRedirectPath(redirectParam ?? null)
-  const state = await getVerifiedMfaState(await createClient())
+  const supabase = await createClient()
+  const state = await getVerifiedMfaState(supabase)
   if (state.status === 'unauthenticated') redirect('/login')
-  if (state.status === 'verified') redirect(safeNext)
+  if (state.status === 'verified') redirect(await celPoLogowaniu(supabase, safeNext))
   if (state.status === 'enrollment_required') redirect('/settings/security')
 
   const errorMsg = error ? ERROR_MESSAGES[error] ?? ERROR_MESSAGES.unknown : null

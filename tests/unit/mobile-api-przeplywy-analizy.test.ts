@@ -58,6 +58,8 @@ vi.mock('@/lib/invoices/vat-exemption', async (importOriginal) => ({ ...(await i
 vi.mock('@/lib/dashboard/cash-flow', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/dashboard/cash-flow')>()), getCashFlowData: fake.cashFlow }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/ksiegowosc/wylacznik')>()), czyKsiegowoscWlaczona: fake.pilot }));
 vi.mock('@/lib/dashboard/vat-limit', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/dashboard/vat-limit')>()), getVatLimit: fake.vatLimit }));
+// Firma bez biura; firma z biurem ma testy w `biuro-widok-kwot.test.tsx` (Z-018).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), firmaMaBiuro: async () => false }));
 vi.mock('@/lib/ksiegowosc/odlozyc', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/ksiegowosc/odlozyc')>()), czytajOdlozyc: fake.odlozyc }));
 
 import { GET as analizyRoute } from '@/app/api/mobile/v1/analizy/route';

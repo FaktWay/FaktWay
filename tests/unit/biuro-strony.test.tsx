@@ -150,12 +150,12 @@ describe('strony „Dziś” i „Klienci”', () => {
     mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
     const html = renderToStaticMarkup(await Strona(adres()));
     expect(html).toContain('role="alert"');
-    expect(html).toContain('Nie udało się wczytać klientów. Odśwież stronę za chwilę.');
+    expect(html).toContain('Nie udało się wczytać klientów. Spróbuj ponownie za chwilę.');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
     expect(html).not.toContain('baza nie odpowiada');
   });
 
-  it.each(Z_DANYMI)('%s: z klientami nie ma ani błędu, ani pustego stanu', async (_naglowek, Strona) => {
+  it.each(Z_DANYMI)('%s: z klientami nie ma ani błędu, ani pustego stanu', async (naglowek, Strona) => {
     mocks.stan = {
       data: [
         {
@@ -168,7 +168,7 @@ describe('strony „Dziś” i „Klienci”', () => {
       error: null,
     };
     const html = renderToStaticMarkup(await Strona(adres()));
-    expect(html).toContain('Liczba klientów: 1');
+    expect(html).toContain(naglowek === 'Dziś' ? '1 spółka: nie ma jeszcze kompletu dokumentów' : 'Liczba klientów: 1');
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });
@@ -198,6 +198,18 @@ describe('ramka: zakładki i miesiąc', () => {
     expect([...host.querySelectorAll('[aria-current="page"]')].map((a) => a.textContent)).toEqual(['Klienci']);
     expect(host.textContent).toContain('Październik 2026');
     expect(host.textContent).toContain('treść');
+  });
+
+  it('zakładki są na telefonie (pole dotyku 44 px), a na szerokim ekranie zostaje sam wybór miesiąca', async () => {
+    const host = await ramka('/biuro');
+    const zakladki = host.querySelector('nav[aria-label="Panel biura"]')!;
+    expect(zakladki.classList).toContain('lg:hidden');
+    for (const a of zakladki.querySelectorAll('a')) expect(a.classList).toContain('min-h-[44px]');
+    expect(zakladki.contains(host.querySelector('[aria-label="Miesiąc rozliczenia"]'))).toBe(false);
+  });
+
+  it('pod treścią jest miejsce na dymek pomocy, który stoi tylko na szerokim ekranie', async () => {
+    expect((await ramka('/biuro')).firstElementChild!.classList).toContain('lg:pb-16');
   });
 
   it('wybór miesiąca zmienia ten sam parametr, który czytają strony, i nie daje przyszłych miesięcy', async () => {

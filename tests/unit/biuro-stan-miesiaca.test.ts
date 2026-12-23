@@ -40,6 +40,7 @@ const komplet = { dokumenty_komplet_o: CZAS };
 const pytanie = { pytania_otwarte: 1, najstarsze_pytanie_o: CZAS };
 const koszt = { koszty_do_opisania: 1 };
 const zatwierdzony = { zatwierdzono_o: CZAS };
+const bezKsef = { ksef_podlaczony: false };
 
 describe('stanKlienta: jeden wynik, kolejność warunków', () => {
   it.each<[string, Partial<BiuroStanMiesiacaRow>, StanKlienta]>([
@@ -49,8 +50,8 @@ describe('stanKlienta: jeden wynik, kolejność warunków', () => {
     ['działalność: sam nieopisany koszt z KSeF', koszt, 'do_decyzji'],
     ['działalność: pytanie i koszt naraz', { ...pytanie, ...koszt }, 'czeka'],
     ['działalność: zatwierdzony', zatwierdzony, 'zatwierdzony'],
-    ['zatwierdzony mimo pytania', { ...zatwierdzony, ...pytanie }, 'zatwierdzony'],
-    ['zatwierdzony mimo kosztu', { ...zatwierdzony, ...koszt }, 'zatwierdzony'],
+    ['zatwierdzony z nowym pytaniem znów czeka', { ...zatwierdzony, ...pytanie }, 'czeka'],
+    ['zatwierdzony z nowym kosztem znów jest do decyzji', { ...zatwierdzony, ...koszt }, 'do_decyzji'],
     ['spółka bez kompletu', spolka, 'brak_dokumentow'],
     ['spółka z kompletem', { ...spolka, ...komplet }, 'gotowy'],
     ['spółka bez kompletu i pytanie', { ...spolka, ...pytanie }, 'czeka'],
@@ -58,7 +59,13 @@ describe('stanKlienta: jeden wynik, kolejność warunków', () => {
     ['spółka z kompletem i koszt', { ...spolka, ...komplet, ...koszt }, 'do_decyzji'],
     ['spółka bez kompletu, zatwierdzona', { ...spolka, ...zatwierdzony }, 'zatwierdzony'],
     ['wysłane kwoty bez zatwierdzenia nie znaczą zatwierdzony', { kwoty_wyslano_o: CZAS }, 'gotowy'],
-    ['brak KSeF nie zmienia stanu', { ksef_podlaczony: false }, 'gotowy'],
+    ['działalność bez KSeF: biuro nie widzi faktur', bezKsef, 'bez_ksef'],
+    ['bez KSeF i pytanie', { ...bezKsef, ...pytanie }, 'czeka'],
+    ['bez KSeF i koszt', { ...bezKsef, ...koszt }, 'do_decyzji'],
+    ['bez KSeF, zatwierdzona', { ...bezKsef, ...zatwierdzony }, 'zatwierdzony'],
+    ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, 'gotowy'],
+    ['spółka bez KSeF i bez kompletu', { ...spolka, ...bezKsef }, 'brak_dokumentow'],
+    ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, 'gotowy'],
   ])('%s', (_opis, zmiana, oczekiwany) => {
     expect(stanKlienta(wiersz(zmiana))).toBe(oczekiwany);
   });
@@ -76,6 +83,9 @@ describe('etapy: każdy osobno', () => {
     ['działalność bez spraw: dokumenty nie wymagają oznaczenia', {}, {}],
     ['spółka bez kompletu', spolka, { dokumenty: 'otwarte' }],
     ['spółka z kompletem', { ...spolka, ...komplet }, {}],
+    ['działalność bez KSeF', bezKsef, { dokumenty: 'otwarte' }],
+    ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, {}],
+    ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, {}],
     ['pytanie', pytanie, { pytania: 'otwarte' }],
     ['koszt', koszt, { przeglad: 'otwarte' }],
     ['pytanie i koszt', { ...pytanie, ...koszt }, { pytania: 'otwarte', przeglad: 'otwarte' }],

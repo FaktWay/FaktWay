@@ -84,7 +84,7 @@ export async function przypomnijOTerminie(
   const grupy = bezVat ? wedlugFormy.filter((g) => g !== 'vat') : wedlugFormy;
   if (grupy.length === 0) return 'pominiete';
 
-  const dane = await czytajTenMiesiac(admin, tenantId, t.miesiac);
+  const dane = await czytajTenMiesiac(admin, tenantId, t.miesiac, { dlaPrzypomnienia: true });
   // D63 (FZ-030): błąd odczytu (rozliczenia, profil, ewidencja, KPiR) to ponowienie zadania, nie przypomnienie bez
   // kwoty ani „bez oznaczonej zapłaty”: baza nie odpowiedziała, więc nie wiadomo, co jest zapłacone ani ile wynosi
   // kwota. Odmowa z przyczyną w danych (brak ustawień, dubel kosztu, D7, wyłącznik) zostaje miesiącem bez kwot, bez
@@ -117,12 +117,24 @@ export async function przypomnijOTerminie(
   // RP-PRZYP-01: nieczytelne rozliczenia to nie „nic nie zapłacono”. Po ostatniej próbie nie wysyłamy zdania „Bez oznaczonej
   // zapłaty”, tylko pomijamy przypomnienie (wpis w Sentry wyżej); klient ma stronę „Ten miesiąc”.
   if (bladOdczytu && !dane.ok && dane.bladOdczytuRozliczen === true) return 'pominiete';
-  const wejscie = { grupy, rozliczenia: dane.rozliczenia, pozycje: dane.ok ? dane.pozycje : null, profil };
+  // Z-018: klient dostaje pozycje także w miesiącu bez żadnej kwoty (błąd odczytu VAT, brak VAT w firmie z biurem), żeby
+  // zobaczyć VAT z powodem. Dla przypomnienia to dalej miesiąc, który się nie liczy: `pozycje: null`, w każdej grupie.
+  const bezKwot = !dane.ok || dane.vatBiura === null || dane.pozycje.some((p) => p.rodzaj === 'vat' && !p.ok && p.brak === BLAD_ODCZYTU_VAT);
+  const wejscie = {
+    grupy,
+    rozliczenia: dane.rozliczenia,
+    pozycje: bezKwot ? null : dane.pozycje,
+    profil,
+    bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true,
+    vatBiura: dane.ok ? dane.vatBiura : undefined,
+  };
   let pozycje = niezaplacone(wejscie);
   // F11-B5: VAT 0 zł przypomina o JPK_V7M, o ile MF nie przyjął już pliku z FaktWay za ten miesiąc.
   // D64 pkt 2: to samo w miesiącu bez kwot (`pozycje: null`), gdzie VAT idzie bez kwoty (`kwotaGr: null`), a ostatnia
-  // wersja ma 0 zł. Wysyłki czytamy tylko wtedy, gdy jest taka pozycja; błąd odczytu to `false` (fail-closed: przypomnienie).
-  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && wejscie.pozycje === null));
+  // wersja ma 0 zł; Z-018: także VAT, który liczy biuro. Wysyłki czytamy tylko wtedy, gdy jest taka pozycja; błąd odczytu to `false` (fail-closed: przypomnienie).
+  const vat = wejscie.vatBiura;
+  const mozeZero = vat === undefined ? wejscie.pozycje === null : vat === null || (vat.ok && vat.kwotaGr === 0);
+  const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && mozeZero));
   if (pozycje.some(vatZero) && (await jpkPrzyjete(admin, tenantId, t.miesiac))) {
     pozycje = niezaplacone({ ...wejscie, jpkPrzyjete: true });
   }

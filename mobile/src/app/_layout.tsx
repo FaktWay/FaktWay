@@ -52,7 +52,7 @@ export default function UkladGlowny() {
 }
 
 function Nawigacja() {
-  const { stan } = useSesja();
+  const { stan, zablokowana } = useSesja();
   const zalogowany = stan === 'aktywna';
   const wczytana = stan !== 'wczytywanie';
   useEffect(() => {
@@ -62,8 +62,11 @@ function Nawigacja() {
   if (!wczytana) return null;
   return (
     <View style={styles.ekran}>
-      <Slot />
-      {zalogowany ? <PasekCofnij /> : null}
+      {/* Android (M12b): blokada to widok obok, więc bez tego TalkBack czyta kwoty i arkusze spod niej (iOS ma na to `FullWindowOverlay`). */}
+      <View collapsable={false} style={styles.ekran} importantForAccessibility={zablokowana ? 'no-hide-descendants' : 'auto'}>
+        <Slot />
+        {zalogowany ? <PasekCofnij /> : null}
+      </View>
       <Zaslona />
       <Blokada />
     </View>
