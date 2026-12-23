@@ -19,7 +19,8 @@ test.describe('Faktura — krytyczna ścieżka (szkic → PDF)', () => {
 
     // ── Formularz faktury zwykłej ──
     await page.goto('/invoices/new/regular');
-    await expect(page.locator('#internalNumber')).toBeVisible();
+    await expect(page.locator('#tresc').locator('#internalNumber')).toBeVisible();
+    await expect(page.locator('#internalNumber')).toHaveCount(1);
 
     await page.locator('#internalNumber').fill(invoiceNumber);
 
@@ -74,7 +75,8 @@ test.describe('Faktura — krytyczna ścieżka (szkic → PDF)', () => {
   }) => {
     const page = await authenticatedContext.newPage();
     await page.goto('/invoices/new/regular');
-    await expect(page.locator('#internalNumber')).toBeVisible();
+    await expect(page.locator('#tresc').locator('#internalNumber')).toBeVisible();
+    await expect(page.locator('#internalNumber')).toHaveCount(1);
 
     await page.locator('#internalNumber').fill(uniqueInvoiceNumber());
     // Celowo bez nabywcy i pozycji — zapis musi zostać zablokowany,

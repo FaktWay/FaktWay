@@ -62,6 +62,9 @@ test.describe('Kreator KSeF (390 px, dotyk)', () => {
 
     // Krok 1: warunki. Właściciel i NIP są, brakuje 2FA, które włączamy w kreatorze.
     await page.goto('/settings/ksef');
+    // Tuż po wejściu krok bywa w drzewie dwa razy (`e2e/README.md`, „Treść dwa razy”).
+    await expect(page.locator('#tresc').getByTestId('ksef-wizard-step')).toBeVisible();
+    await expect(page.getByTestId('ksef-wizard-step')).toHaveCount(1);
     await expect(step).toHaveText('Krok 1 z 5');
     await expect(page.getByRole('heading', { name: 'Sprawdzenie warunków' })).toBeVisible();
     await expect(page.getByText('Jesteś właścicielem tej firmy w FaktWay.').first()).toBeVisible();
@@ -90,6 +93,8 @@ test.describe('Kreator KSeF (390 px, dotyk)', () => {
     await expect(step).toHaveText('Krok 3 z 5');
     await expect(page).toHaveURL(/krok=pliki/);
     await page.reload();
+    await expect(page.locator('#tresc').getByTestId('ksef-wizard-step')).toBeVisible();
+    await expect(page.getByTestId('ksef-wizard-step')).toHaveCount(1);
     await expect(step).toHaveText('Krok 3 z 5');
     await expectNoHorizontalScroll(page);
 

@@ -54,7 +54,8 @@ test.describe('Analizy (plan Finora E7)', () => {
     await page.goto('/analizy/koszty?miesiac=1999-01');
     await expect(page.getByRole('heading', { level: 1, name: 'Analiza kosztów' })).toBeVisible();
     // Miesiąc spoza wyboru → bieżący, bez błędu strony.
-    await expect(page.getByText('Trend wydatków')).toBeVisible();
+    await expect(page.locator('#tresc').getByText('Trend wydatków')).toBeVisible();
+    await expect(page.getByText('Trend wydatków')).toHaveCount(1);
     await expect(page.getByText(PLAKIETKA, { exact: true }).first()).toBeVisible();
     await page.close();
   });
