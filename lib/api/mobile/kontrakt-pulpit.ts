@@ -27,11 +27,14 @@ export interface PunktPulpitu {
 
 /** Firma potwierdziła KSeF: prawdziwe dane, każda część osobno. */
 export interface PulpitFirmy {
-  /** `synchronizacja`: historia sprzedaży z KSeF dopiero się pobiera, liczby mogą rosnąć. */
+  /** `synchronizacja`: historia sprzedaży z KSeF dopiero się pobiera, liczby mogą się jeszcze zmienić. */
   tryb: 'synchronizacja' | 'prawdziwe';
   /** Bieżący miesiąc, RRRR-MM. */
   miesiac: string;
-  /** Od kiedy koszty z KSeF są pełne; `null`, gdy zastrzeżenia nie ma (jak w `GET /analizy`). */
+  /**
+   * Od kiedy koszty z KSeF są pełne; `null`, gdy zastrzeżenia nie ma (jak w `GET /analizy`).
+   * Znacznik ISO w UTC, nie data: dzień do pokazania bierze się z czasu polskiego.
+   */
   kosztyKsefOd: string | null;
   wynik: CzescPulpitu<WynikMiesiacaPulpitu>;
   /**
@@ -40,8 +43,11 @@ export interface PulpitFirmy {
    */
   narastajaco: CzescPulpitu<PunktPulpitu[]>;
   /**
-   * Średni wynik zakończonych miesięcy (najwyżej 6), od pierwszego miesiąca
-   * z dokumentem; `null`, gdy takiego miesiąca nie ma (firma w pierwszym miesiącu).
+   * Średni wynik z 6 zakończonych miesięcy okna, licząc od pierwszego miesiąca
+   * z dokumentem w tym oknie; `null`, gdy żaden z nich nie ma dokumentu (firma
+   * w pierwszym miesiącu albo po przerwie dłuższej niż okno). Przy trybie
+   * `synchronizacja` albo `kosztyKsefOd` innym niż `null` wcześniejsze miesiące
+   * mogą nie mieć kompletu dokumentów: ekran nie porównuje wtedy wyniku ze średnią.
    */
   srednia: CzescPulpitu<{ wynikGr: number | null }>;
   /** Faktury sprzedaży tego miesiąca przyjęte w KSeF (z korektami, jak kafel strony). */

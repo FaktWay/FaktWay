@@ -66,7 +66,8 @@ function wynikNarastajaco({ sprzedaz, koszty }: Dokumenty, dzis: string): PunktP
 
 /**
  * Średnia zakończonych miesięcy okna. Miesiące sprzed pierwszego dokumentu nie
- * są zerami (firma mogła jeszcze nie działać), a pusty miesiąc po nim jest.
+ * są zerami (firma mogła jeszcze nie działać, a okno tego nie mówi), a pusty
+ * miesiąc po nim jest.
  */
 function sredniWynik(dokumenty: Dokumenty, biezacy: string): number | null {
   const miesiaceZDokumentem = [...dokumenty.sprzedaz, ...dokumenty.koszty].map((d) => d.issueDate.slice(0, 7));

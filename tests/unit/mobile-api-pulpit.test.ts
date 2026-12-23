@@ -29,7 +29,12 @@ const fake = vi.hoisted(() => {
     zrange: async () => [],
     zrem: async () => 0,
   };
-  return { client };
+  const loadery: string[] = [];
+  const zapisz = <A extends unknown[], R>(nazwa: string, f: (...a: A) => R) => (...a: A): R => {
+    loadery.push(nazwa);
+    return f(...a);
+  };
+  return { client, loadery, zapisz };
 });
 
 vi.mock('@/lib/cache/redis', async (importOriginal) => {
@@ -38,6 +43,19 @@ vi.mock('@/lib/cache/redis', async (importOriginal) => {
 });
 vi.mock('@/lib/feature-flags/maintenance', () => ({ isMaintenanceMode: async () => false, MAINTENANCE_PATH: '/przerwa-techniczna' }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
+// Prawdziwe loadery z zapisem wywołania: w trybie „przyklad” czytałyby atrapę w pamięci, której HTTP nie widzi.
+vi.mock('@/lib/analytics-finance/sales', async (orig) => {
+  const m = await orig<typeof import('@/lib/analytics-finance/sales')>();
+  return { ...m, getSalesInvoices: fake.zapisz('sprzedaz', m.getSalesInvoices) };
+});
+vi.mock('@/lib/dashboard/costs', async (orig) => {
+  const m = await orig<typeof import('@/lib/dashboard/costs')>();
+  return { ...m, getCostsWithKsefPurchases: fake.zapisz('koszty', m.getCostsWithKsefPurchases) };
+});
+vi.mock('@/lib/dashboard/sales-history', async (orig) => {
+  const m = await orig<typeof import('@/lib/dashboard/sales-history')>();
+  return { ...m, pulpitMonthlyFigures: fake.zapisz('liczby', m.pulpitMonthlyFigures) };
+});
 
 import { GET as analizyRoute } from '@/app/api/mobile/v1/analizy/route';
 import { GET as pulpitRoute } from '@/app/api/mobile/v1/pulpit/route';
@@ -161,6 +179,7 @@ beforeEach(() => {
   };
   awaria = new Set();
   zapytania = [];
+  fake.loadery.length = 0;
   vi.useFakeTimers({ toFake: ['Date'] });
   ustawCzas(NOW);
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPABASE_URL);
@@ -196,6 +215,8 @@ describe('GET /api/mobile/v1/pulpit za bramką', () => {
   it('dane firmy czyta klient z tokenem telefonu, nigdy service_role', async () => {
     baza.invoices = [faktura('2026-11-10', 1000)];
     await pulpitFirmy();
+    // Klucz serwisowy ma tylko odczyt członkostw i dowodu KSeF (`getTenantKsefProof`, jak na stronie); atrapa nie zapisuje go tutaj.
+    expect([...fake.loadery].sort()).toEqual(['koszty', 'liczby', 'sprzedaz']);
     expect(zapytania.map((z) => z.tabela)).toEqual(expect.arrayContaining(['invoices', 'expenses']));
     expect(zapytania.filter((z) => z.token === SERVICE_KEY)).toEqual([]);
   });
@@ -261,6 +282,12 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
     expect((await pulpitFirmy()).srednia).toEqual({ ok: true, dane: { wynikGr: 0 } });
   });
 
+  it('średnia z połówką grosza: od zera, także ujemna, jak reszta kwot', async () => {
+    baza.expenses = [wydatek('2026-09-10', 0.01)];
+    // wrzesień −1 gr, październik 0: −0,5 gr to −1 gr.
+    expect((await pulpitFirmy()).srednia).toEqual({ ok: true, dane: { wynikGr: -1 } });
+  });
+
   it('korekta zmniejsza przychód i liczy się jako dokument w KSeF', async () => {
     baza.invoices = [faktura('2026-11-03', 1000), faktura('2026-11-12', -250.5, { invoice_kind: 'correction', invoice_type: 'KOR' })];
     const body = await pulpitFirmy();
@@ -279,6 +306,19 @@ describe('GET /api/mobile/v1/pulpit: wynik miesiąca', () => {
     expect(body.srednia).toEqual({ ok: true, dane: { wynikGr: 100000 } });
     expect(body.fakturyWKsef).toEqual({ ok: true, dane: { liczba: 1 } });
   });
+
+  it.each([
+    ['1 stycznia 0:30 (nowy rok)', '2026-12-31T23:30:00Z', '2026-12-31', '2027-01'],
+    ['1 lipca 0:30 (czas letni)', '2026-06-30T22:30:00Z', '2026-06-30', '2026-07'],
+  ])('%s: nowy miesiąc, a poprzedni wchodzi do średniej', async (_n, teraz, wczoraj, miesiac) => {
+    ustawCzas(new Date(teraz));
+    baza.invoices = [faktura(wczoraj, 1000), faktura(`${miesiac}-01`, 300)];
+    const body = await pulpitFirmy();
+    expect(body.miesiac).toBe(miesiac);
+    expect(body.narastajaco).toEqual({ ok: true, dane: [{ dzien: `${miesiac}-01`, wynikGr: 30000 }] });
+    expect(body.srednia).toEqual({ ok: true, dane: { wynikGr: 100000 } });
+    expect(body.fakturyWKsef).toEqual({ ok: true, dane: { liczba: 1 } });
+  });
 });
 
 describe('GET /api/mobile/v1/pulpit: strażniki i tryb danych', () => {
@@ -291,6 +331,14 @@ describe('GET /api/mobile/v1/pulpit: strażniki i tryb danych', () => {
     expect(body.narastajaco).toEqual(odmowa);
     expect(body.srednia).toEqual(odmowa);
     expect(body.fakturyWKsef).toEqual({ ok: true, dane: { liczba: 1 } });
+  });
+
+  it('błąd odczytu faktur: każda część z polskim zdaniem, bez zer i bez treści z bazy', async () => {
+    awaria.add('invoices');
+    const body = await pulpitFirmy();
+    for (const czesc of [body.wynik, body.narastajaco, body.srednia, body.fakturyWKsef]) {
+      expect(czesc).toEqual({ ok: false, blad: 'Nie można sprawdzić środowiska faktur KSeF' });
+    }
   });
 
   it('błąd techniczny (zła konfiguracja środowiska): ogólne polskie zdanie, bez treści wyjątku', async () => {
@@ -313,6 +361,7 @@ describe('GET /api/mobile/v1/pulpit: strażniki i tryb danych', () => {
     expect(body).toEqual({ tryb: 'przyklad', miesiac: null, kosztyKsefOd: null, wynik: null, narastajaco: null, srednia: null, fakturyWKsef: null });
     expect(JSON.stringify(body)).not.toMatch(/\d/);
     expect(zapytania).toEqual([]);
+    expect(fake.loadery).toEqual([]);
   });
 
   it('historia z KSeF w trakcie pobierania: prawdziwe dane i data, od której koszty są pełne', async () => {
