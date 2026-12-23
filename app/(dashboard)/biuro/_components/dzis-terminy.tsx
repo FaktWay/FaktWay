@@ -4,6 +4,13 @@ import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 
 const ILE_TERMINOW = 2;
 
+/** Stan miesiąca nie mówi, kto rozlicza VAT ani czy kwartalnie, więc nazwa mówi, kogo termin dotyczy. */
+function nazwaTerminu({ rodzaje }: NajblizszyTermin): string {
+  const bezVat = opisTerminu(rodzaje.filter((r) => r !== 'vatJpk'));
+  const vat = rodzaje.includes('vatJpk') ? 'VAT i JPK_V7 klientów, którzy rozliczają VAT' : '';
+  return [bezVat, vat].filter(Boolean).join('; ');
+}
+
 /** Kolejne dni terminów od `dzis` (dzień terminu też się liczy); bez danych kalendarza lista jest krótsza. */
 function najblizszeTerminy(dzis: string): NajblizszyTermin[] {
   const wynik: NajblizszyTermin[] = [];
@@ -18,8 +25,8 @@ function najblizszeTerminy(dzis: string): NajblizszyTermin[] {
 }
 
 /**
- * Terminy działalności: spółka z o.o. płaci ZUS innego dnia, a kalendarz zna tylko
- * terminy działalności. Sama data i nazwa: ekran nie wie, którego klienta termin dotyczy ani czy już zapłacone.
+ * Terminy działalności: kalendarz (RP-TERM-01) opisuje ryczałt, PIT, ZUS i VAT
+ * działalności, a terminów spółki nie zna. Sama data i nazwa: ekran nie wie, którego klienta termin dotyczy ani czy już zapłacone.
  */
 export function DzisTerminy({ dzis }: { dzis: string }) {
   const terminy = najblizszeTerminy(dzis);
@@ -33,10 +40,11 @@ export function DzisTerminy({ dzis }: { dzis: string }) {
         {terminy.map((t) => (
           <li key={t.data} className="flex gap-3">
             <span className="tabular-nums">{formatIsoDatePl(t.data)}</span>
-            <span className="text-muted-foreground">{opisTerminu(t.rodzaje)}</span>
+            <span className="text-muted-foreground">{nazwaTerminu(t)}</span>
           </li>
         ))}
       </ul>
+      <p className="text-muted-foreground text-xs">Daty z kalendarza. Nie każdy termin dotyczy każdego klienta.</p>
     </section>
   );
 }

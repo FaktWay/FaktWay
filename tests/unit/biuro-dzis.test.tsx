@@ -282,12 +282,15 @@ describe('najbliższe terminy', () => {
   it('dwa najbliższe dni od dziś, sama data i nazwa', async () => {
     await otworz([wiersz()]);
     // 20.12.2026 (niedziela) przesuwa się na 21.12, już minął; 25.12 to święto, więc 28.12.
-    expect(terminy()).toEqual(['28.12.2026VAT i JPK_V7M', '20.01.2027ZUS i podatek dochodowy']);
+    expect(terminy()).toEqual(['28.12.2026VAT i JPK_V7 klientów, którzy rozliczają VAT', '20.01.2027ZUS i podatek dochodowy']);
   });
 
-  it('są podpisane jako terminy działalności, bo ZUS spółki ma inny dzień; samym spółkom ich nie pokazuje', async () => {
+  it('są podpisane jako terminy działalności, bo kalendarz opisuje tylko je; samym spółkom ich nie pokazuje', async () => {
     await otworz([wiersz(), wiersz(KOMPLET)]);
     expect(host.querySelector('#dzis-terminy')?.textContent).toBe('Najbliższe terminy działalności');
+    // Wiersz z bazy nie mówi, kto płaci VAT ani czy rozlicza się kwartalnie, więc ekran tego nie udaje.
+    expect(tekst()).toContain('Nie każdy termin dotyczy każdego klienta');
+    expect(tekst()).not.toContain('JPK_V7M');
     await otworz([wiersz(KOMPLET)]);
     expect(terminy()).toEqual([]);
     expect(tekst()).not.toContain('Najbliższe terminy');
@@ -296,6 +299,6 @@ describe('najbliższe terminy', () => {
   it('dzień terminu jeszcze się liczy', async () => {
     vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
     await otworz([wiersz()]);
-    expect(terminy()[0]).toBe('28.12.2026VAT i JPK_V7M');
+    expect(terminy()[0]).toBe('28.12.2026VAT i JPK_V7 klientów, którzy rozliczają VAT');
   });
 });
