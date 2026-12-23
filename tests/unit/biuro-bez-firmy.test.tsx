@@ -15,6 +15,7 @@ import { NextRequest } from 'next/server';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const FIRMA = '22222222-2222-4222-8222-222222222222';
+const FIRMA_B = '44444444-4444-4444-8444-444444444444';
 const USUNIETA = '33333333-3333-4333-8333-333333333333';
 const PUSTY_PANEL = 'Biuro nie ma jeszcze klientów';
 
@@ -30,6 +31,8 @@ const h = vi.hoisted(() => ({
   zapytania: [] as string[],
   ciasteczka: new Map<string, string>(),
   naglowki: new Headers(),
+  /** Ostatnio używana firma z profilu. */
+  ostatnia: null as string | null,
   after: vi.fn(),
   tozsamosc: vi.fn(),
 }));
@@ -44,6 +47,7 @@ const klient = vi.hoisted(() => {
       return { error, data: data?.filter((w) => filtry.every(([k, v]) => !(k in w) || w[k] === v)) ?? null };
     });
     if (tabela === 'biura') return Promise.resolve({ data: [{ nazwa: 'Biuro Testowe' }], error: null });
+    if (tabela === 'users') return Promise.resolve({ data: { last_active_tenant_id: h.ostatnia }, error: null });
     return Promise.resolve({ data: jeden ? null : [], error: null });
   };
   return {
@@ -186,17 +190,21 @@ function przekaz(odpowiedz: Response): void {
     .map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
 }
 
+/** `firma` to ciasteczko przeglądarki: po drodze zapamiętuje to, które ustawi proxy. */
 async function wejdz(start: string, firma?: string): Promise<{ droga: string[]; html: string }> {
   const droga = [start];
   while (droga.length < 6) {
     const adres = droga.at(-1)!;
     const odpowiedz = await proxy(adres, firma);
+    firma = odpowiedz.headers.getSetCookie().map((c) => c.match(/^ksef\.active_org=([^;]+)/u)?.[1]).find(Boolean) ?? firma;
     const dalej = odpowiedz.headers.get('location');
     if (dalej) {
-      droga.push(new URL(dalej).pathname);
+      const { pathname, search } = new URL(dalej);
+      droga.push(pathname + search);
       continue;
     }
     expect(odpowiedz.status).toBe(200);
+    expect(adres).not.toContain('/wybor-firmy');
     przekaz(odpowiedz);
     try {
       if (adres === '/onboarding') {
@@ -222,6 +230,7 @@ const blad = (): Odpowiedz => ({ data: null, error: { code: '57014', message: 'b
 beforeEach(() => {
   h.flaga = true;
   h.aal = 'aal1';
+  h.ostatnia = null;
   h.czynniki = [];
   h.czlonkostwa = () => ({ data: [], error: null });
   h.biura = () => ({ data: ['biuro-1'], error: null });
@@ -288,9 +297,62 @@ it('przejście w przeglądarce na stronę firmy (sama strona, bez ramki) prowadz
   await expect(getPageContext()).rejects.toThrow('redirect:/biuro');
 });
 
-it('ktoś z firmą i cudzym ciasteczkiem trafia na /onboarding jak dotąd, także pracownik biura', async () => {
-  h.czlonkostwa = () => ({ data: [czlonkostwo], error: null });
-  expect((await wejdz('/dashboard', USUNIETA)).droga).toEqual(['/dashboard', '/onboarding']);
+describe('odebrany dostęp do ostatniej firmy, a są inne', () => {
+  const INNE = [czlonkostwo, { ...czlonkostwo, organization_id: FIRMA_B, tenants: { ...czlonkostwo.tenants, name: 'Beta' } }];
+  const przez = (adres: string) => [adres, `/wybor-firmy?dalej=${encodeURIComponent(adres)}`, adres];
+  beforeEach(() => {
+    h.czlonkostwa = () => ({ data: INNE, error: null });
+    h.ostatnia = FIRMA_B;
+  });
+
+  describe.each([['pracownik biura', ['biuro-1']], ['osoba bez biura', []]])('%s', (_opis, biura) => {
+    it.each(['/dashboard', '/invoices/new'])('%s: ta sama strona w ostatnio używanej firmie, nie zakładanie nowej', async (start) => {
+      h.biura = () => ({ data: biura, error: null });
+      const { droga, html } = await wejdz(start, USUNIETA);
+      expect(droga).toEqual(przez(start));
+      expect(html).toContain('data-menu="Beta/2"');
+      expect(h.tozsamosc).toHaveBeenLastCalledWith({ userId: USER, tenantId: FIRMA_B });
+    });
+  });
+
+  it.each(['/biuro', '/biuro/klienci'])('pracownik biura z %s wraca do panelu', async (start) => {
+    expect((await wejdz(start, USUNIETA)).droga).toEqual(przez(start));
+  });
+
+  it('zostaje ta sama firma, którą dałby brak ciasteczka', async () => {
+    const { html } = await wejdz('/dashboard');
+    expect(html).toContain('data-menu="Beta/2"');
+  });
+
+  it('przejście w przeglądarce (sama strona, bez ramki) też prowadzi do wyboru firmy', async () => {
+    przekaz(await proxy('/dashboard', USUNIETA));
+    pamiecZadania.clear();
+    await expect(getPageContext()).rejects.toThrow('redirect:/wybor-firmy?dalej=%2Fdashboard');
+  });
+
+  it.each([
+    ['obca domena', 'https://obca.example.test/x'], ['podwójny ukośnik', '//obca.example.test'],
+    ['ten sam adres', '/wybor-firmy'], ['brak adresu', ''],
+  ])('dalej, %s: pulpit w aplikacji', async (_opis, dalej) => {
+    const cel = new URL((await proxy(`/wybor-firmy?dalej=${encodeURIComponent(dalej)}`, USUNIETA)).headers.get('location')!);
+    expect(cel.origin + cel.pathname).toBe('https://app.example.test/dashboard');
+  });
+
+  it('przed kodem 2FA nie wybiera firmy', async () => {
+    h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
+    const odpowiedz = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect(new URL(odpowiedz.headers.get('location')!).pathname).toBe('/login/two-factor');
+    expect(odpowiedz.headers.getSetCookie()).toEqual([]);
+    expect(h.zapytania).toEqual([]);
+  });
+
+  it('wybór firmy: zakaz cache, a błąd odczytu to 503', async () => {
+    const wybor = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect(wybor.headers.get('cache-control')).toBe('private, no-store');
+    h.czlonkostwa = blad;
+    const zle = await proxy('/wybor-firmy?dalej=%2Fdashboard', USUNIETA);
+    expect([zle.status, zle.headers.get('location')]).toEqual([503, null]);
+  });
 });
 
 describe('proxy i ramka tak samo rozumieją „nie ma żadnej firmy”', () => {
@@ -302,8 +364,8 @@ describe('proxy i ramka tak samo rozumieją „nie ma żadnej firmy”', () => {
 
   it.each(CIASTECZKA)('aktywne członkostwo bez danych firmy, %s: /onboarding jak dotąd, bez pętli', async (_opis, firma) => {
     h.czlonkostwa = () => ({ data: [{ ...czlonkostwo, tenants: null }], error: null });
-    expect((await wejdz('/dashboard', firma)).droga).toEqual(['/dashboard', '/onboarding']);
-    expect((await wejdz('/biuro', firma)).droga).toEqual(['/biuro', '/onboarding']);
+    expect((await wejdz('/dashboard', firma)).droga.at(-1)).toBe('/onboarding');
+    expect((await wejdz('/biuro', firma)).droga.at(-1)).toBe('/onboarding');
   });
 });
 

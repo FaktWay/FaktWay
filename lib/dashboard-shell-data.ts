@@ -6,7 +6,7 @@ import { AuthServiceUnavailableError, isAuthServiceFailure, logAuthServiceFailur
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { czyWPaneluBiura, NAGLOWEK_SCIEZKI, PANEL_BIURA } from '@/lib/biuro/nawigacja';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
-import { ACTIVE_ORG_COOKIE, isUuid } from '@/lib/supabase/active-org';
+import { ACTIVE_ORG_COOKIE, adresWyboruFirmy, isUuid } from '@/lib/supabase/active-org';
 import type { UserRole } from '@/lib/supabase/auth-context';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
 import { LEGAL_GATE_PATH, needsTermsAcceptance } from '@/lib/legal/acceptance';
@@ -118,17 +118,26 @@ function tenantFromActiveRow(
 }
 
 /**
- * Dokąd odesłać kogoś, kto nie ma aktywnej firmy: pracownik biura bez żadnego
- * członkostwa trafia do panelu biura (Z-056), reszta na `/onboarding`. O biuro
- * pyta dopiero przy pustej liście członkostw. To ten sam warunek (`user_id`,
- * `status = active`) co w proxy (`wybierzFirme`), więc obie decyzje się zgadzają; błąd odczytu członkostw albo biur
+ * Dokąd odesłać kogoś, kto nie ma aktywnej firmy (Z-056):
+ * - ma inne firmy niż ta z ciasteczka (odebrany dostęp): wybór firmy w proxy
+ *   i powrót na tę samą stronę, jak przy braku ciasteczka;
+ * - nie ma żadnej i pracuje w biurze: panel biura;
+ * - reszta: `/onboarding`.
+ *
+ * Lista członkostw ma ten sam warunek (`user_id`, `status = active`) co wybór
+ * firmy w proxy (`wybierzFirme`), więc obie decyzje się zgadzają i nie ma pętli.
+ * O biuro pyta dopiero przy pustej liście. Błąd odczytu członkostw albo biur
  * rzuca. Awaria odczytu samej flagi to flaga wyłączona, jak w całej aplikacji
  * (`getGlobalFlag` nie rzuca), więc wtedy zostaje `/onboarding`.
  */
 export async function adresBezFirmy(
   rows: readonly MembershipTenantRow[],
-): Promise<typeof PANEL_BIURA | '/onboarding'> {
-  return rows.length === 0 && (await maDostepDoBiura()) ? PANEL_BIURA : '/onboarding';
+  activeOrg: string | null | undefined,
+): Promise<string> {
+  if (rows.length === 0) return (await maDostepDoBiura()) ? PANEL_BIURA : '/onboarding';
+  // Firma z ciasteczka jest na liście, tylko bez danych: ponowny wybór dałby ją znowu.
+  if (rows.some((r) => r.organization_id === activeOrg)) return '/onboarding';
+  return adresWyboruFirmy((await headers()).get(NAGLOWEK_SCIEZKI) ?? '/dashboard');
 }
 
 /**
@@ -155,7 +164,7 @@ export async function assertDashboardShellAccess(): Promise<{ maFirme: boolean }
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   if (tenantFromActiveRow(rows.find((r) => r.organization_id === activeOrg))) return { maFirme: true };
 
-  const adres = await adresBezFirmy(rows);
+  const adres = await adresBezFirmy(rows, activeOrg);
   const sciezka = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '';
   if (adres !== PANEL_BIURA || !czyWPaneluBiura(sciezka)) redirect(adres);
   return { maFirme: false };
@@ -181,7 +190,7 @@ export async function getDashboardOrgSwitcherProps(): Promise<{
   const rows = await getCachedMembershipRowsWithTenants(user.id);
   const activeRow = rows.find((r) => r.organization_id === activeOrg);
   const tenant = tenantFromActiveRow(activeRow);
-  if (!activeOrg || !tenant) redirect(await adresBezFirmy(rows));
+  if (!activeOrg || !tenant) redirect(await adresBezFirmy(rows, activeOrg));
 
   return {
     memberships: mapMembershipRowsToOrgSwitcher(rows, activeOrg),

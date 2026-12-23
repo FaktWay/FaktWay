@@ -17,6 +17,18 @@ export const ACTIVE_ORG_COOKIE = 'ksef.active_org';
 export const ACTIVE_ORG_HEADER = 'x-active-org';
 
 /**
+ * Tu panel odsyła, gdy firmy z ciasteczka nie ma już wśród firm tej osoby,
+ * a ma ona inne. Strony pod tym adresem nie ma: proxy wybiera firmę tak jak
+ * przy braku ciasteczka i wraca pod `dalej`. Komponent serwerowy sam nie
+ * zapisze ciasteczka, a proxy nie sprawdza go przy każdym żądaniu.
+ */
+export const WYBOR_FIRMY = '/wybor-firmy';
+
+export function adresWyboruFirmy(sciezka: string): string {
+  return `${WYBOR_FIRMY}?${new URLSearchParams({ dalej: sciezka })}`;
+}
+
+/**
  * Odczyt aktywnej organizacji z cookies, z walidacją UUID.
  * Używaj w Server Components, w których nie chcesz pełnego
  * `requireUserAndActiveOrg()` (np. layout, który nie modyfikuje danych).
