@@ -569,6 +569,43 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(m.pushe[0].body).not.toContain('składki społeczne');
   });
 
+  it.each(
+    [['VAT', () => { m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT }; }], ['flagi', () => m.bledy.add('global_feature_flags')], ['biura', () => m.bledy.add('biuro_klienci')]] as [string, () => void][],
+  )('ostatnia próba po błędzie odczytu %s: VAT 0 zł z przyjętym plikiem milczy, bez pliku przypomina bez kwoty', async (_n, zepsuj) => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    m.vat = vatZKwota(0);
+    wersjeVat(zatw(0));
+    zepsuj();
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT, { ostatniaProba: true })).toBe('wyslane');
+    for (const [, tresc] of kanaly) expect(tresc()).not.toMatch(/\d zł/);
+    wyczyscWysylki();
+    przyjetyPlik('test');
+    expect(await przypomnij(PIEC_DNI_PRZED_VAT, { ostatniaProba: true })).toBe('pominiete');
+    expect(m.pushe).toEqual([]);
+  });
+
+  // Składki społeczne w dniu ZUS przy etapie bez nich: miesiąc bez żadnej kwoty (brak albo błąd VAT) nie potwierdza, że się zaczęły.
+  it.each(['ulga_na_start', 'etat_obok'].flatMap((etap) =>
+    ([['kwotą', () => vatZKwota(), true], ['brakiem', () => VAT_Z_BRAKIEM, false], ['błędem odczytu', () => ({ ok: false, komunikat: BLAD_ODCZYTU_VAT }), false]] as const).flatMap(([opis, vat, liczySie]) => [
+      { etap, opis, vat, podpis: 'z podpisem', skladki: false },
+      { etap, opis, vat, podpis: 'bez podpisu', skladki: liczySie },
+    ]),
+  ))('dzień ZUS, $etap, ZUS $podpis, VAT z $opis: ta sama treść w firmie z biurem i bez', async ({ etap, vat, podpis, skladki }) => {
+    m.profil = { zusEtap: etap, zusOd: '2026-08-01', chorobowe: false };
+    m.vat = vat();
+    if (podpis === 'bez podpisu') m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
+    const tresci: string[] = [];
+    for (const ustaw of [firmaBezBiura, firmaZBiurem]) {
+      ustaw();
+      wyczyscWysylki();
+      expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
+      tresci.push(m.pushe[0].body);
+    }
+    expect(tresci[1]).toBe(tresci[0]);
+    expect(tresci[0]).toContain('składka zdrowotna');
+    expect(tresci[0].includes('składki społeczne')).toBe(skladki);
+  });
+
   it('ulga na start i sekcja ZUS bez podpisu: silnik liczy na niesprawdzonych parametrach, więc przypomnienie dalej wymienia składki', async () => {
     m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
     m.bezPodpisu.add('zus');
