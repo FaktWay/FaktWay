@@ -9,8 +9,10 @@ name: Aplikacja na Androida
 # jego skrypty.
 on:
   workflow_dispatch:
-  push:
-    branches: [ustawienia/aplikacja-android-ci]
+  pull_request:
+    paths:
+      - '.github/workflows/android.yml'
+      - 'scripts/ci/android-*'
 
 permissions:
   contents: read

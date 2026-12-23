@@ -519,14 +519,16 @@ częścią „gotowe” od M3.
 | M10 | Pozostałe ekrany z 3a na prawdziwych danych (należności, przypomnienia, PDF, księgowość, ustawienia); usuwanie konta przez API, z 2FA i metodą logowania z serwera, nie z przełącznika przykładowego (przegląd M5b) | każdy ekran z 3a czyta i zapisuje bazę |
 | M11 | Powiadomienia push (D9), logowanie Apple; wymaga płatnego konta | powiadomienie o nowej fakturze na telefonie |
 | M12a | Android w kodzie, bez emulatora: konwencje z sekcji 10 zasad (pasek Material, wstecz, fala, menu w polach wyboru), `app.json` (pakiet, ikona, uprawnienia), decyzje dla funkcji tylko z iOS | pakiet JS i `expo prebuild` dla Androida bez błędów, test `mobile-android` czerwony przed zmianą, iOS bez zmian |
-| M12b | Android na emulatorze: build w Android Studio i checklista z sekcji 7a; wymaga instalacji Android Studio, SDK i obrazu emulatora (około 10 GB, decyzja Bartosza) | każdy punkt 7a sprawdzony ze zrzutem albo poprawiony |
+| M12b | Android na emulatorze w GitHub Actions, bez Android Studio na Macu (`docs/runbooks/android-apk.md`): plik APK na telefon i obchód listy z sekcji 7a | **zrobione 23.12.2026**, wynik każdego punktu w [`OBCHOD-ANDROID-2026-12-22.md`](../mobile/OBCHOD-ANDROID-2026-12-22.md) |
 | M13 | Sklep: ikona, zrzuty, opisy, polityka i etykiety prywatności, konto dla recenzenta, beta TestFlight i zamknięty test Google | aplikacja zgłoszona do przeglądu |
 
 ### 7a. M12b: checklista na emulatorze Androida
 
-Do sprawdzenia po zainstalowaniu Android Studio (emulator z Google Play,
-Android 15 albo nowszy; drugi obraz z Androidem 12 do punktu 13). Zrzuty do
-`docs/mobile/zrzuty/m12/`, jasny i ciemny motyw, największy tekst.
+Sprawdzone 22 i 23.12.2026 na emulatorze w GitHub Actions: wynik każdego punktu,
+poprawki i lista AN1 do AN11 w
+[`OBCHOD-ANDROID-2026-12-22.md`](../mobile/OBCHOD-ANDROID-2026-12-22.md). Powtórka:
+workflow „Aplikacja na Androida” ([`android-apk.md`](../runbooks/android-apk.md)).
+Zrzuty: `docs/mobile/zrzuty/m12/`, jasny i ciemny motyw, największy tekst.
 
 1. **Build.** `pnpm run android` w `mobile/` buduje się bez błędów (Kotlin,
    Compose z `@expo/ui`, moduły Expo). Moduł skanera ma tylko część iOS, więc
@@ -621,9 +623,9 @@ Android 15 albo nowszy; drugi obraz z Androidem 12 do punktu 13). Zrzuty do
 
 ## 9. Dziennik
 
-**Następny krok:** M12b (Android na emulatorze, checklista w sekcji 7a), gdy
-Bartosz zgodzi się na Android Studio i zainstaluje SDK z obrazem emulatora
-(około 10 GB). Do tego czasu bez nowego kodu aplikacji. Obchód w
+**Następny krok:** ustalenia AN1 do AN11 z obchodu Androida
+([`OBCHOD-ANDROID-2026-12-22.md`](../mobile/OBCHOD-ANDROID-2026-12-22.md)), każde
+osobnym PR według poziomu ryzyka; M12b jest zrobione. Obchód w
 symulatorze iPhone'a (M8b, M10c, M10d i M10e, tryb jasny, ciemny i duży tekst)
 i wysyłka korekty i zaliczki do KSeF TEST są zrobione 20.11.2026: lista
 ustaleń U1 do U41, naprawy i to, co zostaje, w
@@ -670,11 +672,9 @@ listę nabywców z faktur ani do „Duplikuj” (dojdą z kontrahentami z M10e).
 **Z M10d (część 2) zostaje:** (1) obchód w symulatorze nie zrobiony (ścieżka serwera w testach tras 21 przypadków; pliki JPK przez tę samą funkcję co „Pobierz” strony); (2) wpisy ręczne i spis z natury tylko do odczytu (dodaje i usuwa się je na stronie), eksport tylko za miesiąc (kwartał i zakres dat na stronie), brak „napraw” z historii eksportu (ponowienie i odsyłacze strony); (3) raport KPiR i eksport poza katalogiem `ksiegowosc`, bo na stronie nie mają wyłącznika modułu (NZ-WYL-01 skanuje tylko `ksiegowosc/**`); (4) z przeglądu: `expires_at` joba eksportu ma domyślnie 90 dni (00024), a nie znaleziono runnera usuwającego pliki: telefon nie obiecuje terminu, strona („Pliki są dostępne 30 dni”) może mieć zdanie bez pokrycia; start eksportu za przyszły miesiąc strona dopuszcza, telefon nie (zgodność z listą miesięcy); (5) `Share.share({ url })` z plikiem działa na iOS, Android dopiero w M12b.
 **Z M10d (część 1, #809) zostaje:** (1) obchód w symulatorze nie zrobiony (ścieżka serwera w testach tras z prawdziwym generatorem JPK_V7M i XSD; plik bajt w bajt jak „Pobierz” strony); (2) wysyłka JPK_V7M do MF, status i UPO na stronie (obszar `wysylka_jpk` zablokowany do opinii prawnika), telefon pokazuje listę i otwiera stronę; (3) KPiR, ewidencja i eksport w części 2; (4) z przeglądu: zdania „Strona spróbuje ponownie” z `lib/ksiegowosc/{vat-dane,przelew}.ts` widzi też telefon; długi opis odmowy MF w podtytule wiersza wysyłki może się uciąć; `?nadwyzka=` na stronie zostaje po zmianie firmy w menu profilu (telefon zeruje stan); symbol formularza w przelewie VAT („JPK-V7M” w `przelew.ts`) bez przepisu w rejestrze, do sprawdzenia na podatki.gov.pl (czy MF chce „VAT-7”); (5) `Share.share({ url })` z plikiem działa na iOS, Android dopiero w M12b.
 **Z M10e zostaje:** (1) obchód w symulatorze nie zrobiony (trasy sprawdzone testami i na izolowanym stosie Supabase: RLS kontrahentów); (2) na telefonie bez kart Analiz strony „Udział klientów”, „Ruchy klientów”, limit kasy fiskalnej i próg OSS; (3) Zespół bez adresów e-mail członków (strona czyta je kluczem serwisowym); (4) przypomnienia dla kontrahenta, uprawnienia biura w KSeF, wgranie pliku importu i wstrzymanie historii KSeF na stronie (M10c); (5) lokalny `pnpm build` pada na braku pamięci (16 GB), build sprawdza CI.
-**Z M12a zostaje:** wszystko, czego nie widać bez emulatora (sekcja 7a), w tym
-cztery ryzyka z przeglądu kodu (7a, punkt 17: zasłona w ostatnich aplikacjach,
-blokada a arkusz, zdjęcie po ubiciu aplikacji, znacznik filtra); menu
-przy przytrzymaniu wiersza faktury na Androidzie (dziś go nie ma, akcje są w
-szczególe); decyzja o skanerze ML Kit (7a, punkt 18).
+**Z M12a i M12b zostaje:** ustalenia AN1 do AN11 z obchodu na emulatorze (menu
+przy przytrzymaniu wiersza faktury dalej nie ma, akcje są w szczególe) i
+decyzja o skanerze ML Kit (7a, punkt 18).
 **Z M9 zostaje:** obchód M9 w symulatorze iPhone 17 (wymaga zgody w panelu symulatora; build ze skanerem zainstalowany, drogę serwera sprawdzono przez API na osobnym stosie), zrzuty do `docs/mobile/zrzuty/m9/`. Osobno: błąd z `main`, enum `categorization_method` bez `rule_global_keyword` i `rule_global_nip` (paragon ze stacji, hotelu, Allegro nie zapisuje się po OCR, 3 płatne odczyty na próbę), osobna gałąź i PR.
 **Z M10b zostaje:** (1) zapisy ustawień (dane firmy, VAT, data rozpoczęcia,
 certyfikat KSeF, przypomnienia, hasło, 2FA, klucze dostępu) i karty Księgowa,
@@ -757,3 +757,4 @@ dotknięciem (5.2), D4, D6.
 | 20.11.2026 | M10d, część 3 | zapisy ksiąg z telefonu (D3): wpis ręczny w ewidencji ryczałtu i w KPiR oraz spis z natury (dodanie i usunięcie), logika wydzielona z akcji strony do `lib/ksiegowosc/ewidencja-zapis.ts` bez zmiany zachowania; trasy `POST /ksiegowosc/ewidencja/{wpisy,spisy}` i `.../{id}/usuniecie` (`lib/api/mobile/ksiegowosc-zapisy.ts`), `formularz` w `GET /ksiegowosc/ewidencja` (stawki, kolumny, granice dat z tych samych stałych co strona), kod błędu `ledger_refused`. Telefon: `komponenty/zapisy-ksiegi.tsx` w ewidencji (formularze po dotknięciu „Dodaj”, usunięcie przez arkusz akcji, jedno żądanie naraz, zdanie serwera pod polem). Testy: trasy 12 (czerwone bez implementacji; brak i zły token, prawdziwa funkcja zapisu na atrapie PostgREST, wiersz i audyt równe akcji strony, role właściciel, administrator, księgowa, członek), pełny vitest zielony, filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 12 uwag, jedna blokująca (domyślna kolumna KPiR), wszystkie poprawione. Bez obchodu w symulatorze (limit użycia) | #849 |
 | 20.11.2026 | M10d, część 4 | eksport za kwartał i zakres dat z telefonu (D3): `POST /eksport` przyjmuje miesiąc, kwartał albo zakres dat i woła tę samą funkcję co strona (`startManualExport`, zakres z `quarterRange`, `monthRange`, `isIsoDate`, pola z `includesFor`); `GET /eksport` niesie kwartały, domyślny kwartał i zakres. Telefon: „Miesiąc / Kwartał / Zakres” w ekranie Eksport. Testy: 23 w teście ksiąg i eksportu (trzy przypadki czerwone przed zmianą; zgodność zakresu i pól z `startExportAction`, zły okres 422 „Popraw daty okresu.”, zły i przyszły kwartał 400), pełny vitest zielony (1199 plików), filtr lokalnie zielony; drugi czytelnik (Opus, lista kontrolna): 5 uwag drobnych, poprawione 2 do 5 (komunikat odwróconego zakresu, typ wyłączny, dwa przypadki testu, komentarz), uwaga 1 przyjęta świadomie. Domyka M10d. Bez obchodu w symulatorze (limit użycia) | #850 |
 | 20.11.2026 | obchód M8b, M10c, M10d, M10e | obchód w symulatorze iPhone 18 Pro na lokalnej bazie (od zera) ze stroną, workerem i KSeF TEST, tryb jasny, ciemny i duży tekst (AX5), zrzuty `docs/mobile/zrzuty/m10/` (70 plików). KSeF TEST: zwykła faktura wystawiona w aplikacji (szkic, zmiana szkicu, wysyłka), korekta KOR/1/2026 i zaliczka ZAL/1/2026 przyjęte (tą samą trasą `POST /faktury` co telefon). Znaleziono 42 ustalenia (`docs/mobile/OBCHOD-2026-11-20.md`), każda naprawa osobno według protokołu (czerwony test, jedna gałąź, drugi czytelnik, kolejka): U1 stopka wyboru rodzaju #852, U6 klucze w `Sekcja` #851, U7 puste kwoty w wyliczeniu #853, U9 Zespół PGRST201 (też strona) #854, U10 nazwy w dzienniku #855, U26 „Do zapłaty” na rozliczeniu #856, U14 urząd skarbowy bez wyjścia #857, U12 procent w Przepływach #858, U19 zwolnienie z VAT bez podstawy (też strona) #859. Bez naprawy zostają m.in. U3 surowy komunikat odrzucenia z workera, U30 dziennik bez zdarzeń bezpieczeństwa, U34 Pulpit na danych przykładowych, U36 do U41 duży tekst, U42 podwójne liczenie zaliczki i rozliczenia w karcie „Do zapłaty od klientów” (R1). Lokalnie: baza po `reset`, start `supabase` ściąga obraz `realtime` (ok. godziny przy 85 KB/s) | #851 do #859 (naprawy), #860 (dokumenty i zrzuty) |
+| 23.12.2026 | M12b | Android pierwszy raz uruchomiony: workflow „Aplikacja na Androida” (ręczny, bez sekretów i bez EAS) buduje APK na telefon z danymi przykładowymi i przechodzi listę 7a na emulatorach (Android 15 i 16, punkt 13 także na 12 i 9) z lokalnym Supabase i buildem strony. Naprawione po obchodzie: „wstecz” wychodził z aplikacji na Androidzie 13 do 15 (`predictiveBackGestureEnabled` wyłączone), e-mail bez paska, klawiatura nad polami, kwoty na miniaturze w ostatnich aplikacjach, pasek zakładek, ucięty napis przycisku, blokada a czytnik ekranu, kolor okien systemowych. Zostaje AN1 do AN11 (`docs/mobile/OBCHOD-ANDROID-2026-12-22.md`) |

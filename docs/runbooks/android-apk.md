@@ -41,12 +41,16 @@ dajemy: klucz do Google Play powstaje w etapie M13.
 | Zadanie | Skrypt | Wynik |
 |---|---|---|
 | APK na Androida | `scripts/ci/android-apk.sh` | `faktway-telefon.apk` (dane przykładowe) i `faktway-emulator.apk` (tylko dla emulatora, http do localhost) |
-| Obchód: `przyklad` | `scripts/ci/android-obchod.mjs` | lista 7a na pliku, który idzie na telefon |
+| Obchód: `przyklad` (Android 15 i 16) | `scripts/ci/android-obchod.mjs` | lista 7a na pliku, który idzie na telefon |
 | Obchód: `wyglad` | ten sam | wszystkie ekrany w ciemnym motywie i z największym tekstem |
-| Obchód: `serwer` | `android-serwer.sh`, potem obchód | logowanie, kod 2FA, blokada, aparat i faktura na lokalnym Supabase i buildzie strony z tego samego commitu |
+| Obchód: `serwer` | `android-serwer.sh`, `android-emulator.sh`, potem obchód | logowanie, kod 2FA, blokada, aparat i szkic faktury na lokalnym Supabase i buildzie strony z tego samego commitu |
+| Obchód: `starszy` (Android 12 i 9) | te same | logowanie, aparat i galeria |
 
 Ten sam kod w `mobile/` nie buduje się drugi raz: gotowe pliki leżą w pamięci
 podręcznej Actions (klucz: suma `mobile/`, kontraktu API i skryptu budowania).
+
+Czas: nowy APK ok. 20 minut, z pamięci podręcznej kilka sekund, obchody równolegle
+ok. 20 do 25 minut. Sam plik na telefon jest gotowy zaraz po pierwszym zadaniu.
 
 Zrzuty i `wynik.json` są w artefaktach `obchod-android-*` (14 dni). „Przeszło”
 znaczy, że krok doszedł do końca. Wygląd ocenia się na zrzutach.
@@ -58,5 +62,7 @@ znaczy, że krok doszedł do końca. Wygląd ocenia się na zrzutach.
 - **Krok obchodu „nie ma na ekranie: …”**: komunikat mówi, co było widać, a obok
   jest zrzut `BLAD-…` i drzewo ekranu w `drzewa/`. Zmienił się napis w aplikacji
   albo krok przeszedł za wcześnie.
+- **„could not get idle state”**: na ekranie coś się rusza (kółko), a system nie
+  odda wtedy drzewa. Animacje są wyłączone; włączaj je tylko na zrzuty (`animacje`).
 - **Emulator nie wstał**: ostatnie linie dziennika są w kroku „Emulator Androida”.
   Uruchom przebieg jeszcze raz; gdy się powtarza, sprawdź `/dev/kvm` w tym kroku.

@@ -312,13 +312,15 @@ async function przyklad() {
     for (let i = 0; i < 8 && znajdz(/Podzielona płatność/).length === 0; i++) await przewin(500);
     await dotknij(znajdz(/Podzielona płatność/).find((w) => w.klasa === 'Switch') ?? /Podzielona płatność/);
     foto('przelacznik');
-    for (let i = 0; i < 6 && !znajdz('Uwagi').some((w) => w.klasa === 'EditText'); i++) await przewin(500);
-    await dotknij(znajdz('Uwagi').find((w) => w.klasa === 'EditText'));
+    const uwagi = () => znajdz('Uwagi').find((w) => w.klasa === 'EditText');
+    for (let i = 0; i < 8 && !(uwagi()?.y2 < 1850); i++) await przewin(500);
+    await wpiszWPole('Uwagi', 'Dziekujemy');
     await spij(900);
     foto('klawiatura-uwagi');
     const [pole, gora] = [drzewo().find((w) => w.aktywny && w.klasa === 'EditText'), goraKlawiatury()];
     uwaga(`pole ${pole?.y1}-${pole?.y2}, klawiatura od ${gora}`);
-    if (pole && gora) wymagaj(pole.y1 < gora - 60, 'klawiatura zasłania pole „Uwagi”');
+    wymagaj(pole && gora, 'pole „Uwagi” nie jest aktywne albo nie ma klawiatury');
+    wymagaj(pole.y2 <= gora, 'klawiatura zasłania pole „Uwagi”');
   });
   await krok(11, 'gest-zaplacona', async (uwaga) => {
     await swiezo();
@@ -468,7 +470,16 @@ async function wyglad() {
 
 /** Zegar emulatora do przodu o tyle minut (obraz google_apis pozwala na root). */
 function przesunZegar(minuty) {
-  adb('root');
+  // `adb root` uruchamia adbd od nowa i bywa, że zrywa przy tym własne połączenie: druga próba wystarcza.
+  for (let i = 0; i < 3; i++) {
+    try {
+      adb('root');
+      break;
+    } catch (blad) {
+      if (i === 2) throw blad;
+      execFileSync('sleep', ['3']);
+    }
+  }
   execFileSync('sleep', ['2']);
   adb('wait-for-device');
   powloka('settings put global auto_time 0');
@@ -655,7 +666,7 @@ async function serwer() {
     await dotknij(/^Metoda płatności: /);
     await dotknij('Gotówka');
     for (let i = 0; i < 4 && znajdz('SZCZEGÓŁY').length === 0; i++) powloka('input swipe 540 700 540 1300 400');
-    if (znajdz(/^Numer, /).length > 0) await dotknij(/^Numer, /);
+    if (znajdz(/^Numer(, .*)?$/).some((w) => w.klikalny)) await dotknij(znajdz(/^Numer(, .*)?$/).find((w) => w.klikalny));
     await wypelnij('Numer faktury', 'FV/1/12/2026');
     await dotknij('Szkic');
     await spij(4000);
