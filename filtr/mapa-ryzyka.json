@@ -1160,10 +1160,12 @@
         "supabase/migrations/00244_biuro_miesiace.sql",
         "supabase/migrations/00245_biuro_kwoty.sql",
         "supabase/migrations/00246_biuro_klienta.sql",
+        "supabase/migrations/00248_biuro_stan_miesiaca_srodowisko.sql",
         "lib/biuro/biuro-klienta.ts",
         "lib/biuro/kwoty-zapis.ts",
         "lib/biuro/stan-miesiaca-db.ts",
         "lib/biuro/stan-miesiaca.ts",
+        "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]

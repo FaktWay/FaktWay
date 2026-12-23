@@ -2,8 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+
 /**
- * 00244 bez bazy (Z-017): skąd funkcje biorą firmy i kto może je wołać.
+ * 00244 i 00248 bez bazy (Z-017, Z-060): skąd funkcje biorą firmy i kto może je wołać.
  * Zachowanie na prawdziwej bazie: tests/rls-biuro-miesiac.test.ts.
  */
 const PLIK = 'supabase/migrations/00244_biuro_miesiace.sql';
@@ -20,6 +22,39 @@ function cialo(nazwa: string): string {
   const m = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nazwa}\\([\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`).exec(kod);
   return m?.[0] ?? '';
 }
+
+describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
+  const NOWA = 'supabase/migrations/00248_biuro_stan_miesiaca_srodowisko.sql';
+  const nowa = existsSync(NOWA) ? readFileSync(NOWA, 'utf8').replace(/--.*$/gm, '') : '';
+
+  it('usuwa wersję z jednym argumentem, a nowy argument nie ma wartości domyślnej', () => {
+    expect(nowa).toContain('DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);');
+    expect(nowa).toContain('FUNCTION public.biuro_stan_miesiaca(p_miesiac DATE, p_ksef_environment TEXT)\n');
+  });
+
+  it('SECURITY DEFINER, pusty search_path, tylko dla zalogowanych, odświeżony PostgREST', () => {
+    expect(nowa).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    const podpis = 'public.biuro_stan_miesiaca(DATE, TEXT)';
+    expect(nowa).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(nowa.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`]);
+    expect(nowa).toContain("NOTIFY pgrst, 'reload schema';");
+  });
+
+  it('firmy tylko z moi_klienci_biura, a każda tabela z ich danymi łączy się z tą listą', () => {
+    expect(nowa).toMatch(/FROM public\.moi_klienci_biura\(\)/);
+    expect(nowa).not.toMatch(/public\.(biuro_klienci|biuro_pracownicy|memberships)\b/);
+    for (const tabela of ['flo_proposals', 'expenses', 'invoices']) {
+      expect(nowa).toMatch(
+        new RegExp(`FROM public\\.${tabela} AS (\\w+)\\s+JOIN firmy AS f ON f\\.tenant_id = \\1\\.tenant_id`),
+      );
+    }
+  });
+
+  it('te same rodzaje pytań co w aplikacji', () => {
+    const lista = /q\.kind IN \(([^)]*)\)/.exec(nowa)?.[1] ?? '';
+    expect([...lista.matchAll(/'([^']+)'/g)].map((m) => m[1])).toEqual([...RODZAJE_PYTAN_DO_KLIENTA]);
+  });
+});
 
 describe('00244: stan miesiąca klientów biura, treść migracji', () => {
   it.each(Object.entries(FUNKCJE))('%s: SECURITY DEFINER, pusty search_path, tylko dla zalogowanych', (nazwa, argumenty) => {

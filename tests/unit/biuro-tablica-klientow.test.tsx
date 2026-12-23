@@ -76,6 +76,8 @@ const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/p
 const { oznaczDokumentyAction } = await import('@/app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty');
 
 const CZAS = '2026-12-05T10:00:00+00:00';
+/** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
+const WYGASL = { ksef_podlaczony: false, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
@@ -86,9 +88,12 @@ function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMies
     rodzaj: 'dzialalnosc',
     pytania_otwarte: 0,
     najstarsze_pytanie_o: null,
+    starsze_pytania: 0,
+    najstarszy_miesiac_pytan: null,
     koszty_do_opisania: 0,
     dokumenty: 4,
     ksef_podlaczony: true,
+    ksef_certyfikat_wygasl_o: null,
     dokumenty_komplet_o: null,
     dokumenty_komplet_kto: null,
     sprawdzone_wyjatki: [],
@@ -226,6 +231,14 @@ describe('tablica 60 firm', () => {
     ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
     ['bez_ksef', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
     ['brak_dokumentow', { rodzaj: 'spolka', ksef_podlaczony: false }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
+    ['bez_ksef', WYGASL, 'Brakuje: ważnego certyfikatu KSeF (wygasł 10 listopada 2026).'],
+    [
+      'brak_dokumentow',
+      { ...WYGASL, rodzaj: 'spolka' },
+      'Brakuje: kompletu dokumentów, ważnego certyfikatu KSeF (wygasł 10 listopada 2026).',
+    ],
+    ['gotowy', { ...WYGASL, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
     ['czeka', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],

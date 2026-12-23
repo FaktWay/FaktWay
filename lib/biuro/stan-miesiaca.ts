@@ -1,12 +1,13 @@
 /**
  * Stan miesiąca klientów biura (Z-019): miesiąc z adresu, odczyt
- * `biuro_stan_miesiaca` (00244) i jedna reguła stanu dla wszystkich ekranów.
+ * `biuro_stan_miesiaca` (00248) i jedna reguła stanu dla wszystkich ekranów.
  */
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 
 // ─── Miesiąc ────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokume
 
 /**
  * Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko
- * bez KSeF: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
+ * bez KSeF, także po wygaśnięciu certyfikatu: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
  */
 function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
   return w.dokumenty_komplet_o === null && (w.rodzaj === 'spolka' || !w.ksef_podlaczony);
@@ -81,9 +82,9 @@ export type WynikStanuMiesiaca =
   | { ok: false; powod: 'odczyt' | 'za_duzo_firm' };
 
 const TEKSTY = ['tenant_id', 'nazwa', 'nip'] as const;
-const LICZNIKI = ['pytania_otwarte', 'koszty_do_opisania', 'dokumenty'] as const;
+const LICZNIKI = ['pytania_otwarte', 'starsze_pytania', 'koszty_do_opisania', 'dokumenty'] as const;
 const TEKSTY_LUB_NULL = [
-  'najstarsze_pytanie_o', 'dokumenty_komplet_o', 'dokumenty_komplet_kto', 'zatwierdzono_o', 'zatwierdzil', 'kwoty_wyslano_o',
+  'najstarsze_pytanie_o', 'najstarszy_miesiac_pytan', 'ksef_certyfikat_wygasl_o', 'dokumenty_komplet_o', 'dokumenty_komplet_kto', 'zatwierdzono_o', 'zatwierdzil', 'kwoty_wyslano_o',
 ] as const;
 
 /** Zły wiersz to błąd, a nie zero: z zera wyszłoby „gotowy”. */
@@ -103,17 +104,23 @@ function poprawnyWiersz(w: unknown): w is BiuroStanMiesiacaRow {
 /**
  * Klienci biura zalogowanego w miesiącu `RRRR-MM`, jednym wywołaniem. Klient
  * z sesji: firmy wybiera baza z `auth.uid()`. Błąd to `{ ok: false }`, nigdy pusta lista.
+ * Środowisko KSeF daje konfiguracja; bez niej liczby byłyby zgadywane, więc też jest błąd.
  */
 export async function czytajStanMiesiaca(client: KlientRpc, miesiac: string): Promise<WynikStanuMiesiaca> {
   try {
-    const { data, error } = await client.rpc('biuro_stan_miesiaca', { p_miesiac: `${miesiac}-01` });
+    const srodowisko = configuredKsefEnvironment();
+    if (srodowisko === null) throw new Error('brak poprawnego środowiska KSeF w konfiguracji');
+    const { data, error } = await client.rpc('biuro_stan_miesiaca', {
+      p_miesiac: `${miesiac}-01`,
+      p_ksef_environment: srodowisko,
+    });
     if (error) throw new Error(error.message);
     if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
     if (data.length >= LIMIT_WIERSZY) {
       console.error('[biuro] stan miesiąca: lista firm doszła do limitu wierszy API');
       return { ok: false, powod: 'za_duzo_firm' };
     }
-    if (!data.every(poprawnyWiersz)) throw new Error('wiersz poza kształtem z 00244');
+    if (!data.every(poprawnyWiersz)) throw new Error('wiersz poza kształtem z 00248');
     return { ok: true, wiersze: data };
   } catch (e) {
     console.error('[biuro] stan miesiąca:', e instanceof Error ? e.message : e);
