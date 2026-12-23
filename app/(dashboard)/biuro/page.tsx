@@ -35,7 +35,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
         <>
           <DzisPodsumowanie wiersze={wynik.wiersze} />
           <DzisLista wiersze={wynik.wiersze} miesiac={wybrany} dzis={dzis} />
-          <DzisTerminy dzis={dzis} />
+          {wynik.wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
         </>
       ) : null}
     </div>

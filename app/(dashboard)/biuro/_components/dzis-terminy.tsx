@@ -17,13 +17,18 @@ function najblizszeTerminy(dzis: string): NajblizszyTermin[] {
   return wynik;
 }
 
-/** Sama data i nazwa z kalendarza: ekran nie wie, którego klienta termin dotyczy ani czy już zapłacone. */
+/**
+ * Terminy działalności: spółka z o.o. płaci ZUS innego dnia, a kalendarz zna tylko
+ * terminy działalności. Sama data i nazwa: ekran nie wie, którego klienta termin dotyczy ani czy już zapłacone.
+ */
 export function DzisTerminy({ dzis }: { dzis: string }) {
   const terminy = najblizszeTerminy(dzis);
   if (terminy.length === 0) return null;
   return (
-    <section aria-label="Najbliższe terminy" className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">Najbliższe terminy</h2>
+    <section aria-labelledby="dzis-terminy" className="flex flex-col gap-2">
+      <h2 id="dzis-terminy" className="text-sm font-medium">
+        Najbliższe terminy działalności
+      </h2>
       <ul className="flex flex-col gap-1 text-sm">
         {terminy.map((t) => (
           <li key={t.data} className="flex gap-3">

@@ -176,6 +176,7 @@ describe('lista pracy', () => {
     ['2026-12-18T10:00:00Z', 'najstarsze czeka 5 dni'],
     ['2026-12-01T10:00:00Z', 'najstarsze czeka 22 dni'],
     [null, 'czekają na odpowiedź'],
+    ['zła data', 'czekają na odpowiedź'],
   ])('dni liczone w kalendarzu Warszawy: %s', async (od, koniec) => {
     await otworz([wiersz({ nazwa: 'Alfa', pytania_otwarte: 2, najstarsze_pytanie_o: od })]);
     expect(zdanieFirmy('Alfa')).toBe(`2 pytania do klienta, ${koniec}`);
@@ -212,11 +213,18 @@ describe('pusto i błąd', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('zatwierdzony miesiąc z nowym pytaniem nie zajmuje listy, ale ekran nie mówi, że spraw nie ma', async () => {
-    await otworz([wiersz({ ...ZATWIERDZONY, ...CZEKA })]);
-    expect(linki()).toEqual([]);
-    expect(tekst()).toContain('Każdy klient ma ten miesiąc gotowy albo zatwierdzony');
+  it('zatwierdzony miesiąc z nową sprawą jest na liście i w podsumowaniu, a ekran nie mówi, że spraw nie ma', async () => {
+    await otworz([
+      wiersz({ nazwa: 'Alfa', ...ZATWIERDZONY, ...CZEKA }),
+      wiersz({ nazwa: 'Beta', ...ZATWIERDZONY, ...DECYZJA }),
+      wiersz({ nazwa: 'Gamma', ...ZATWIERDZONY }),
+    ]);
+    expect(nazwy()).toEqual(['Beta', 'Alfa']);
+    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, najstarsze czeka 3 dni; miesiąc jest już zatwierdzony');
+    expect(zdanieFirmy('Beta')).toBe('Do opisania 2 koszty; miesiąc jest już zatwierdzony');
+    expect(tekst()).toContain('3 działalności: 1 gotowa, 1 czeka na odpowiedź, 1 do Twojej decyzji');
     expect(tekst()).toContain('1 klient z miesiącem gotowym albo zatwierdzonym');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
   });
 
   it('błąd odczytu: inny komunikat, a „Spróbuj ponownie” czyta bazę od nowa i pokazuje listę', async () => {
@@ -269,12 +277,20 @@ describe('odczyt danych', () => {
 });
 
 describe('najbliższe terminy', () => {
-  const terminy = () => [...host.querySelectorAll('[aria-label="Najbliższe terminy"] li')].map((li) => li.textContent);
+  const terminy = () => [...host.querySelectorAll('[aria-labelledby="dzis-terminy"] li')].map((li) => li.textContent);
 
   it('dwa najbliższe dni od dziś, sama data i nazwa', async () => {
     await otworz([wiersz()]);
     // 20.12.2026 (niedziela) przesuwa się na 21.12, już minął; 25.12 to święto, więc 28.12.
     expect(terminy()).toEqual(['28.12.2026VAT i JPK_V7M', '20.01.2027ZUS i podatek dochodowy']);
+  });
+
+  it('są podpisane jako terminy działalności, bo ZUS spółki ma inny dzień; samym spółkom ich nie pokazuje', async () => {
+    await otworz([wiersz(), wiersz(KOMPLET)]);
+    expect(host.querySelector('#dzis-terminy')?.textContent).toBe('Najbliższe terminy działalności');
+    await otworz([wiersz(KOMPLET)]);
+    expect(terminy()).toEqual([]);
+    expect(tekst()).not.toContain('Najbliższe terminy');
   });
 
   it('dzień terminu jeszcze się liczy', async () => {

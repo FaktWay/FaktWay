@@ -1,13 +1,15 @@
-import { etapy, stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { etapy } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { countLabel, plural } from '@/lib/i18n/plural';
 
-/** Zatwierdzony miesiąc też jest gotowy, więc trzy liczby zawsze sumują się do wszystkich działalności. */
+import { stanNaDzis } from './dzis-lista';
+
+/** Zatwierdzony miesiąc też jest gotowy, a działalność nie ma stanu „brak dokumentów”, więc trzy liczby sumują się do wszystkich. */
 function zdanieDzialalnosci(firmy: readonly BiuroStanMiesiacaRow[]): string {
-  const stany = firmy.map(stanKlienta);
+  const stany = firmy.map(stanNaDzis);
   const czeka = stany.filter((s) => s === 'czeka').length;
   const decyzje = stany.filter((s) => s === 'do_decyzji').length;
-  const gotowe = firmy.length - czeka - decyzje;
+  const gotowe = stany.filter((s) => s === 'gotowy' || s === 'zatwierdzony').length;
   const bezKsef = firmy.filter((f, i) => stany[i] === 'gotowy' && !f.ksef_podlaczony).length;
   return (
     `${countLabel(firmy.length, ['działalność', 'działalności', 'działalności'])}: ` +

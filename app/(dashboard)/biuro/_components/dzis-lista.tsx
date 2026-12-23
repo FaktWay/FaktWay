@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { PARAMETR_MIESIACA, stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { PARAMETR_MIESIACA, stanKlienta, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { countLabel, plural } from '@/lib/i18n/plural';
@@ -16,23 +16,39 @@ const GRUPY: readonly { id: Grupa; nazwa: string }[] = [
   { id: 'bez_ksef', nazwa: 'Bez podłączonego KSeF' },
 ];
 
+function maNoweSprawy(w: BiuroStanMiesiacaRow): boolean {
+  return w.zatwierdzono_o !== null && (w.pytania_otwarte > 0 || w.koszty_do_opisania > 0);
+}
+
+/**
+ * Stan na ekranie „Dziś”: reguła `stanKlienta`, tylko że zatwierdzony miesiąc
+ * z nowym pytaniem albo kosztem znów wymaga pracy, więc nie może zniknąć.
+ */
+export function stanNaDzis(w: BiuroStanMiesiacaRow): StanKlienta {
+  return stanKlienta(maNoweSprawy(w) ? { ...w, zatwierdzono_o: null } : w);
+}
+
 /** Jedna grupa na firmę, więc firma jest na liście najwyżej raz. `null`: nie ma nic do zrobienia. */
 function grupaFirmy(w: BiuroStanMiesiacaRow): Grupa | null {
-  const stan = stanKlienta(w);
+  const stan = stanNaDzis(w);
   if (stan === 'zatwierdzony') return null;
   if (stan === 'gotowy') return w.ksef_podlaczony ? null : 'bez_ksef';
   return stan;
 }
 
+/** Chwila najstarszego pytania; brak albo zła data to `null`. */
+function czasPytania(w: BiuroStanMiesiacaRow): number | null {
+  const czas = w.najstarsze_pytanie_o === null ? Number.NaN : Date.parse(w.najstarsze_pytanie_o);
+  return Number.isNaN(czas) ? null : czas;
+}
+
 /** Najstarsze pytanie pierwsze; bez daty na końcu, a równe zostają w kolejności z bazy (po nazwie). */
 function odNajstarszego(a: BiuroStanMiesiacaRow, b: BiuroStanMiesiacaRow): number {
-  const czas = (w: BiuroStanMiesiacaRow) =>
-    w.najstarsze_pytanie_o === null ? Number.MAX_SAFE_INTEGER : Date.parse(w.najstarsze_pytanie_o);
-  return czas(a) - czas(b);
+  return (czasPytania(a) ?? Number.MAX_SAFE_INTEGER) - (czasPytania(b) ?? Number.MAX_SAFE_INTEGER);
 }
 
 /** Dni kalendarzowe w Warszawie, nie pełne doby. */
-function dniOd(chwila: string, dzis: string): number {
+function dniOd(chwila: number, dzis: string): number {
   return Math.max(0, Math.round((Date.parse(dzis) - Date.parse(todayInWarsaw(new Date(chwila)))) / 86_400_000));
 }
 
@@ -43,8 +59,9 @@ function doOpisania(w: BiuroStanMiesiacaRow): string {
 function zdaniePytan(w: BiuroStanMiesiacaRow, dzis: string): string {
   const pytania = `${countLabel(w.pytania_otwarte, ['pytanie', 'pytania', 'pytań'])} do klienta`;
   const koszty = w.koszty_do_opisania > 0 ? `; do ${doOpisania(w)}` : '';
-  if (w.najstarsze_pytanie_o === null) return `${pytania}, ${plural(w.pytania_otwarte, ['czeka', 'czekają', 'czeka'])} na odpowiedź${koszty}`;
-  const dni = dniOd(w.najstarsze_pytanie_o, dzis);
+  const od = czasPytania(w);
+  if (od === null) return `${pytania}, ${plural(w.pytania_otwarte, ['czeka', 'czekają', 'czeka'])} na odpowiedź${koszty}`;
+  const dni = dniOd(od, dzis);
   return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : `najstarsze czeka ${countLabel(dni, ['dzień', 'dni', 'dni'])}`}${koszty}`;
 }
 
@@ -63,8 +80,7 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
 
 /**
  * Lista pracy biura. Firma gotowa albo zatwierdzona nie zajmuje wiersza, jest
- * tylko w liczbie pod listą. Zatwierdzona może mieć znów otwarte pytania, więc tekst
- * nie mówi, że nie ma spraw. `dzis` to RRRR-MM-DD w Warszawie.
+ * tylko w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę. `dzis` to RRRR-MM-DD w Warszawie.
  */
 export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; dzis: string }) {
   const grupy = GRUPY.map((g) => {
@@ -98,7 +114,10 @@ export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroS
                 >
                   {w.nazwa}
                 </Link>
-                <p className="text-muted-foreground text-sm">{coDoZrobienia(g.id, w, dzis)}</p>
+                <p className="text-muted-foreground text-sm">
+                  {coDoZrobienia(g.id, w, dzis)}
+                  {maNoweSprawy(w) ? '; miesiąc jest już zatwierdzony' : null}
+                </p>
               </li>
             ))}
           </ul>
