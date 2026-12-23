@@ -21,6 +21,7 @@ type Wiersz = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   dzis: '2026-11-02',
   tabele: {} as Record<string, Record<string, unknown>[]>,
+  opcjeEwidencji: [] as unknown[],
   bledy: new Set<string>(),
   odczyty: [] as string[],
   bezPodpisu: new Set<string>(),
@@ -76,7 +77,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
 }));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
-  czytajEwidencje: async (_c: unknown, _t: string, rok: number) => {
+  czytajEwidencje: async (_c: unknown, _t: string, rok: number, opcje: unknown) => {
+    m.opcjeEwidencji.push(opcje);
     const dzien = `${rok}-10-20`;
     return {
       ok: true, wersje: [PROFIL_PODSTAWA], wpisy: [],
@@ -175,6 +177,7 @@ const baza = {
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 
 const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
+const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
 const { terminyNaDzis } = await import('@/lib/ksiegowosc/przypomnienia');
@@ -237,6 +240,7 @@ beforeEach(() => {
   firmaZBiurem();
   m.bledy = new Set();
   m.odczyty = [];
+  m.opcjeEwidencji = [];
   m.bezPodpisu = new Set();
   m.modul = true;
   m.tryb = 'prawdziwe';
@@ -398,9 +402,10 @@ describe('kwoty podatku i składek zapisane wcześniej w rozliczeniach', () => {
 });
 
 describe('odbiorca „biuro”', () => {
-  it('pracownik biura firmy z aktywnym członkostwem dostaje kwoty', async () => {
+  it('pracownik biura firmy z aktywnym członkostwem dostaje kwoty, a ewidencja próg najmu', async () => {
     const dane = await dlaBiura();
     expect(dane.ok && dane.pozycje.map((p) => p.ok)).toEqual([true, true, true]);
+    expect(m.opcjeEwidencji).toEqual([expect.objectContaining({ kwotyDlaBiura: true })]);
   });
 
   it.each([['z innego biura', 'z-innego-biura'], ['bez członkostwa w firmie', 'bez-czlonkostwa'], ['z zawieszonym członkostwem', 'zawieszony'], ['właściciel firmy', 'wlasciciel']])(
@@ -411,6 +416,7 @@ describe('odbiorca „biuro”', () => {
       const zVat = await dlaBiura(userId);
       expect(zVat.ok && zVat.pozycje.some((p) => p.ok)).toBe(false);
       expect(zVat.ok && zVat.pozycje.find((p) => p.rodzaj === 'vat')).toMatchObject({ brak: VAT_BEZ_DOSTEPU });
+      expect(m.opcjeEwidencji.every((o) => (o as { kwotyDlaBiura: boolean }).kwotyDlaBiura === false)).toBe(true);
     },
   );
 
@@ -443,6 +449,15 @@ describe('odbiorca „biuro”', () => {
     m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
     await dlaBiura();
     expect(m.odczyty.filter((t) => t !== 'tax_settlements')).toEqual([]);
+  });
+});
+
+describe('przychód z najmu', () => {
+  it('próg najmu z podpisaną sekcją: klient dostaje brak, pracownik biura próg', () => {
+    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('pokazujemy tylko biuru rachunkowemu'), zasloniety: true });
+    expect(progNajmuZParametrow(2026, true)).toMatchObject({ progGr: expect.any(Number) });
+    m.bezPodpisu.add('ryczalt');
+    expect(progNajmuZParametrow(2026, true)).toEqual({ brak: expect.stringContaining('czekają na sprawdzenie') });
   });
 });
 

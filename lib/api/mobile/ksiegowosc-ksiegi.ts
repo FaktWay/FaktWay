@@ -26,6 +26,7 @@ import {
   nonDeductedVatSum,
   uncountedCosts,
 } from '@/components/reports/kpir/kpir-model';
+import { zdanieZaslonietych } from '@/lib/biuro/widok-kwot';
 import { kpirPrzykladowe, trybDanych, type KontekstStrony } from '@/lib/demo/tryb-danych';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
@@ -216,11 +217,23 @@ function plikEwp(ewidencja: Ewidencja, rok: number, miesiac: number, koniecMiesi
   const okres = `od ${formatIsoDatePl(od)} do ${formatIsoDatePl(doDnia)}`;
   const baza = { plik: 'JPK_EWP' as const, rok, doMiesiaca: miesiac };
   if (od > dzis) return plik({ ...baza, opis: `Plik za ${rok} r. powstanie po rozpoczęciu roku.` }, mozePobrac);
-  const braki = brakiOkresu(ewidencja, od, doDnia);
+  const wszystkie = brakiOkresu(ewidencja, od, doDnia);
+  const braki = wszystkie.filter((b) => !b.zasloniety);
   const wiersze = ewidencja.wiersze.filter((w) => wOkresie(w.dataPrzychodu, od, doDnia));
   if (braki.length > 0) {
     const miesiace = [...new Set(braki.map((b) => b.dzien.slice(0, 7)))].map(monthLabel);
     return plik({ ...baza, opis: `Plik ${okres} powstanie, gdy ewidencja nie będzie mieć braków. Braki są w miesiącach: ${miesiace.join(', ')}.` }, mozePobrac);
+  }
+  if (wszystkie.length > 0) {
+    return plik(
+      {
+        ...baza,
+        mozna: true,
+        opis: `Plik ${okres} obejmuje też przychody z najmu, których tu nie pokazujemy, więc nie podajemy liczby wierszy ani sumy. ` +
+          'Plik za cały zamknięty rok ma cel „złożenie po raz pierwszy”, za część roku „na żądanie urzędu”.',
+      },
+      mozePobrac,
+    );
   }
   if (wiersze.length === 0) return plik({ ...baza, opis: `Ewidencja ${okres} nie ma wpisów, więc plik byłby pusty.` }, mozePobrac);
   return plik(
@@ -373,8 +386,8 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
     rodzaj: 'ewidencja',
     uwaga: !ewidencja.ryczaltWRoku
       ? `W ${ewidencja.rok} r. ustawienia podatkowe nie mają ryczałtu, więc ewidencja przychodów jest pusta. Przy skali i podatku liniowym przychody są w KPiR. ${PROFIL_TEKST}`
-      : null,
-    braki: braki.map((b) => b.komunikat),
+      : zdanieZaslonietych(braki),
+    braki: braki.filter((b) => !b.zasloniety).map((b) => b.komunikat),
     pominiete: zdaniePominietych('Poza ewidencją', ewidencja.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
     wiersze: wiersze.map(
       (w): WierszKsiegiTelefonu => ({

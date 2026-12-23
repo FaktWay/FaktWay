@@ -17,6 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
+import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -36,6 +37,16 @@ export const brakZasadyBiura = (brak: string) =>
 
 /** Rozliczenia na ekran klienta (strona, telefon) bez wersji, których kwotę widzi tylko biuro (`Rozliczenie.tylkoBiuro`). */
 export const rozliczeniaDlaKlienta = <T extends { tylkoBiuro?: true }>(rozliczenia: readonly T[]): T[] => rozliczenia.filter((r) => !r.tylkoBiuro);
+
+/** Zdanie dla klienta o zasłoniętych wierszach najmu (Z-018); `null`, gdy ich nie ma. */
+export function zdanieZaslonietych(braki: readonly BrakEwidencji[]): string | null {
+  const dokumenty = braki.filter((b) => b.zasloniety).map((b) => b.dokument);
+  if (dokumenty.length === 0) return null;
+  return (
+    `Stawki przychodów z najmu (${dokumenty.join(', ')}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, ` +
+    'więc w ewidencji poniżej nie ma tych przychodów, a sum za ten miesiąc nie podajemy.'
+  );
+}
 
 /** Pozycja VAT, gdy odbiorca `biuro` nie jest potwierdzonym pracownikiem biura tej firmy (także przy błędzie odczytu). */
 export const VAT_BEZ_DOSTEPU = 'Nie potwierdziliśmy dostępu pracownika biura do tej firmy, więc kwoty VAT nie pokazujemy.';

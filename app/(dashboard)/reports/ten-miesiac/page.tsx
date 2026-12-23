@@ -189,7 +189,12 @@ function Kafle({ dane, podpisKwot }: { dane: DaneOk; podpisKwot: string }) {
         ) : (
           <StatCellError
             label="Przychód w miesiącu"
-            message={`${kpir ? 'KPiR' : 'Ewidencja'} ma w tym miesiącu braki; lista jest w zakładce „Ewidencja”.`}
+            message={
+              // Z-018: przy najmie sumę zabiera zasłonięta stawka albo brak w danych; „Ewidencja” mówi, które.
+              dane.wynik.profil.najem && dane.pozycje.some((p) => p.rodzaj === 'ryczalt' && !p.ok && brakZasadyBiura(p.brak))
+                ? 'Przychodu tutaj nie podajemy; powód jest w zakładce „Ewidencja”.'
+                : `${kpir ? 'KPiR' : 'Ewidencja'} ma w tym miesiącu braki; lista jest w zakładce „Ewidencja”.`
+            }
           />
         ),
         ...(kpir && kosztyGr !== null ? [<StatCell key="koszty" label="Koszty w miesiącu" value={zl(kosztyGr)} icon={RiShoppingBag3Line} />] : []),
