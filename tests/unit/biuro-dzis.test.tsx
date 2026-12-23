@@ -225,7 +225,7 @@ describe('lista pracy', () => {
   it('firma z pytaniem i kosztem do opisania jest raz, a zdanie mówi o obu sprawach', async () => {
     await otworz([wiersz({ nazwa: 'Alfa', ...CZEKA, ...DECYZJA, ksef_podlaczony: false })]);
     expect(nazwy()).toEqual(['Alfa']);
-    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, najstarsze czeka 3 dni; do opisania 2 koszty');
+    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni; do opisania 2 koszty');
   });
 
   it.each([
@@ -244,6 +244,7 @@ describe('lista pracy', () => {
     [{ koszty_do_opisania: 1 }, 'Do opisania 1 koszt'],
     [{ koszty_do_opisania: 5 }, 'Do opisania 5 kosztów'],
     [SPOLKA, 'Dokumenty nie są oznaczone jako kompletne'],
+    [{ ...SPOLKA, ...BEZ_KSEF }, 'Dokumenty nie są oznaczone jako kompletne; klient nie ma połączenia z KSeF'],
     [BEZ_KSEF, 'Klient nie ma połączenia z KSeF'],
   ])('zdanie dla %o', async (zmiany, zdanie) => {
     await otworz([wiersz({ nazwa: 'Alfa', ...zmiany })]);
@@ -318,7 +319,7 @@ describe('pusto i błąd', () => {
       wiersz({ nazwa: 'Gamma', ...ZATWIERDZONY }),
     ]);
     expect(nazwy()).toEqual(['Beta', 'Alfa']);
-    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, najstarsze czeka 3 dni; miesiąc jest już zatwierdzony');
+    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni; miesiąc jest już zatwierdzony');
     expect(zdanieFirmy('Beta')).toBe('Do opisania 2 koszty; miesiąc jest już zatwierdzony');
     expect(tekst()).toContain('3 działalności: 0 gotowych, 1 zatwierdzona, 1 czeka na odpowiedź, 1 do Twojej decyzji');
     expect(tekst()).toContain('1 klient z miesiącem gotowym albo zatwierdzonym');

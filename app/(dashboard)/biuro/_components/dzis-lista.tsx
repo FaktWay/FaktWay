@@ -47,7 +47,8 @@ function zdaniePytan(w: BiuroStanMiesiacaRow, dzis: string): string {
   const od = czasPytania(w);
   if (od === null) return `${pytania}, ${plural(w.pytania_otwarte, ['czeka', 'czekają', 'czeka'])} na odpowiedź${koszty}`;
   const dni = dniOd(od, dzis);
-  return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : `najstarsze czeka ${countLabel(dni, ['dzień', 'dni', 'dni'])}`}${koszty}`;
+  const czeka = `${w.pytania_otwarte > 1 ? 'najstarsze ' : ''}czeka ${countLabel(dni, ['dzień', 'dni', 'dni'])}`;
+  return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : czeka}${koszty}`;
 }
 
 function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): string {
@@ -57,7 +58,7 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
     case 'czeka':
       return zdaniePytan(w, dzis);
     case 'brak_dokumentow':
-      return 'Dokumenty nie są oznaczone jako kompletne';
+      return `Dokumenty nie są oznaczone jako kompletne${w.ksef_podlaczony ? '' : '; klient nie ma połączenia z KSeF'}`;
     case 'bez_ksef':
       return 'Klient nie ma połączenia z KSeF';
   }
