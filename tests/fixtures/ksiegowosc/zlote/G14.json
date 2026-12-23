@@ -3,9 +3,9 @@
   "id": "G14",
   "tytul": "Grudzień i terminy w styczniu, przesunięcia weekendów",
   "rok": 2027,
-  "policzyla": "",
-  "data": "",
-  "uwagi": "",
+  "policzyla": "księgowa AI, dwa klucze, R-0007-v3 i R-0020-v3",
+  "data": "2026-12-22",
+  "uwagi": "39 dat przepisanych z przykładów 1-13 zatwierdzonej reguły R-0020-v3. Policzył je osobny kalkulator księgowej AI, nie ten program. Ryczałt za grudzień: art. 21 ust. 1 ustawy o zryczałtowanym podatku dochodowym (t.j. Dz.U. 2025 poz. 843), „w terminie do dnia 20 następnego miesiąca, a za miesiąc grudzień – w terminie do dnia 20 stycznia następnego roku podatkowego”.",
   "zalozenia": {
     "forma": "ryczalt",
     "vat": "czynny",
@@ -196,9 +196,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-01-20",
+          "zus": "2027-01-20",
+          "vat": "2027-01-25"
         }
       }
     },
@@ -220,9 +220,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-02-22",
+          "zus": "2027-02-22",
+          "vat": "2027-02-25"
         }
       }
     },
@@ -244,9 +244,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-03-22",
+          "zus": "2027-03-22",
+          "vat": "2027-03-25"
         }
       }
     },
@@ -268,9 +268,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-04-20",
+          "zus": "2027-04-20",
+          "vat": "2027-04-26"
         }
       }
     },
@@ -292,9 +292,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-05-20",
+          "zus": "2027-05-20",
+          "vat": "2027-05-25"
         }
       }
     },
@@ -316,9 +316,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-06-21",
+          "zus": "2027-06-21",
+          "vat": "2027-06-25"
         }
       }
     },
@@ -340,9 +340,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-07-20",
+          "zus": "2027-07-20",
+          "vat": "2027-07-26"
         }
       }
     },
@@ -364,9 +364,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-08-20",
+          "zus": "2027-08-20",
+          "vat": "2027-08-25"
         }
       }
     },
@@ -388,9 +388,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-09-20",
+          "zus": "2027-09-20",
+          "vat": "2027-09-27"
         }
       }
     },
@@ -412,9 +412,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-10-20",
+          "zus": "2027-10-20",
+          "vat": "2027-10-25"
         }
       }
     },
@@ -436,9 +436,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-11-22",
+          "zus": "2027-11-22",
+          "vat": "2027-11-25"
         }
       }
     },
@@ -460,9 +460,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2027-12-20",
+          "zus": "2027-12-20",
+          "vat": "2027-12-27"
         }
       }
     },
@@ -484,9 +484,9 @@
         "vat": null,
         "limit_vat": null,
         "terminy": {
-          "ryczalt_lub_pit": null,
-          "zus": null,
-          "vat": null
+          "ryczalt_lub_pit": "2028-01-20",
+          "zus": "2028-01-20",
+          "vat": "2028-01-25"
         }
       }
     }

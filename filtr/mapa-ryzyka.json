@@ -56,9 +56,10 @@
     {
       "id": "wiedza.wzorce",
       "poziom": "R1",
-      "opis": "Wiedza prawna spoza kodu: rejestr przepisów, złote przypadki i złote pliki. Zmienia ją tylko gałąź wzorce/* (WIEDZA w scripts/filtr/straz.mjs); R1, żeby hook przed pushem uruchamiał testy filtra (B6, przypadek 9).",
+      "opis": "Wiedza prawna spoza kodu: rejestr przepisów, złote przypadki i złote pliki. Zmienia ją tylko gałąź wzorce/* (WIEDZA w scripts/filtr/straz.mjs); R1, żeby hook przed pushem uruchamiał testy filtra (B6, przypadek 9). Manifest reguł księgowej AI (filtr/wzorce/**) należy tu od pierwszego pliku: wzorzec bez pliku jest martwy i test mapy go odrzuca, a dopisanie ścieżki tylko zaostrza mapę.",
       "sciezki": [
         "filtr/przepisy/**",
+        "filtr/wzorce/**",
         "tests/fixtures/ksiegowosc/zlote/**",
         "tests/filtr/zlote-pliki/**",
         "tests/filtr/wyrocznia/**"

@@ -110,6 +110,23 @@ describe('terminy 2027 (sekcja 5 planu)', () => {
   });
 });
 
+describe('przykłady reguły R-0007-v3 (księgowa AI)', () => {
+  it.each([
+    { rok: 2026, miesiac: 11, dwudziesty: '2026-12-21', vat: '2026-12-28' },
+    // Ryczałt za grudzień też do 20 stycznia, nie z zeznaniem: art. 21 ust. 1 (t.j. Dz.U. 2025 poz. 843),
+    // „a za miesiąc grudzień – w terminie do dnia 20 stycznia następnego roku podatkowego”.
+    { rok: 2026, miesiac: 12, dwudziesty: '2027-01-20', vat: '2027-01-25' },
+    { rok: 2027, miesiac: 10, dwudziesty: '2027-11-22', vat: '2027-11-25' },
+  ])('okres $rok-$miesiac: ryczałt, zaliczka i ZUS $dwudziesty, VAT $vat', ({ rok, miesiac, dwudziesty, vat }) => {
+    for (const rodzaj of ['ryczalt', 'zaliczkaPit', 'zus'] as const) expect(faktyczny(rodzaj, rok, miesiac), rodzaj).toBe(dwudziesty);
+    expect(faktyczny('vatJpk', rok, miesiac)).toBe(vat);
+  });
+
+  it('ryczałt za pierwszy kwartał 2027 r.: 20 kwietnia', () => {
+    expect(faktyczny('ryczalt', 2027, ostatniMiesiacKwartalu(1))).toBe('2027-04-20');
+  });
+});
+
 describe('kwartały', () => {
   it('ostatni miesiąc kwartału', () => {
     expect([1, 4, 8, 12].map(ostatniMiesiacKwartalu)).toEqual([3, 6, 9, 12]);
