@@ -13,7 +13,7 @@ export interface RamkaBiura {
 export const PANEL_BIURA = '/biuro';
 
 /**
- * Adres strony z proxy dla ramki panelu, która sama go nie zna. Proxy ustawia
+ * Adres strony (ścieżka z parametrami) z proxy dla ramki panelu, która sama go nie zna. Proxy ustawia
  * go w każdym żądaniu z bramką sesji, czyli na każdej stronie panelu, więc
  * wartość z przeglądarki tam nie dochodzi. Służy tylko
  * do wyboru przekierowania, nigdy do decyzji o dostępie.
