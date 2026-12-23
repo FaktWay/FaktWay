@@ -116,10 +116,10 @@ describe('porownajZJpk: rodzaje różnic', () => {
     expect(w.roznice[1]).toMatchObject({ plik: { nettoGr: 10_000, vatGr: 1_150 }, wiersze: [1, 2] });
   });
 
-  it('zakup z nieznanym VAT wpisany też do sprzedaży: informacja, nie błąd', () => {
+  it('zakup wpisany też do sprzedaży: błąd ze wskazaniem drugiego rejestru', () => {
     const f = zakup(1, { nettoGr: null, vatGr: null });
     const w = porownaj([f], plik([wierszS(f)], [wierszZ(f)]));
-    expect(skrot(w)).toEqual([['brak_w_ksef', 'informacja', 'inny_rejestr'], ['inna_kwota', 'informacja', 'kwota_do_sprawdzenia']]);
+    expect(skrot(w)).toEqual([['brak_w_ksef', 'blad', 'inny_rejestr'], ['inna_kwota', 'informacja', 'kwota_do_sprawdzenia']]);
   });
 
   it('sprzedaż i zakupy osobno: zakup wpisany do sprzedaży to brak w zakupach i obcy numer w sprzedaży', () => {
@@ -131,30 +131,6 @@ describe('porownajZJpk: rodzaje różnic', () => {
     ]);
   });
 
-  it('podatek rozlicza nabywca: zakup bez VAT w obu rejestrach nie jest błędem', () => {
-    const f = zakup(1, { vatGr: 0 });
-    const w = porownaj([f], plik([wierszS(f, { vatGr: 2_300 })], [wierszZ(f, { vatGr: 2_300 })]));
-    expect(skrot(w)).toEqual([['inna_kwota', 'informacja', 'podatek_nabywcy']]);
-  });
-});
-
-describe('porownajZJpk: podatek po stronie nabywcy ma granice', () => {
-  const f = zakup(1, { nettoGr: 1_000_000, vatGr: 0 });
-  const sprzedaz = (o = {}) => wierszS(f, { vatGr: 230_000, ...o });
-  const opis = (s: WierszSprzedazyJpkV7m[], z: WierszZakupuJpkV7m[]) =>
-    porownaj([f], plik(s, z)).roznice.map((r) => [r.rodzaj, r.rejestr, r.poziom, r.uwaga]);
-  const wZakupach = ['inna_kwota', 'zakupy', 'informacja', 'podatek_nabywcy'];
-  const zlyWierszSprzedazy = ['brak_w_ksef', 'sprzedaz', 'blad', 'inny_rejestr'];
-
-  it.each([
-    ['podatek należny wpisany dwa razy', [sprzedaz(), sprzedaz()], [wierszZ(f, { vatGr: 230_000 })], [zlyWierszSprzedazy, wZakupach]],
-    ['inna podstawa w sprzedaży', [sprzedaz({ nettoGr: 9_000_000, vatGr: 2_070_000 })], [wierszZ(f, { vatGr: 230_000 })], [zlyWierszSprzedazy, wZakupach]],
-    ['zakup zwolniony wpisany do sprzedaży', [sprzedaz({ vatGr: 0 })], [], [zlyWierszSprzedazy, ['brak_w_pliku', 'zakupy', 'informacja', 'zakup_bez_vat']]],
-    ['odliczone więcej, niż wykazano', [sprzedaz()], [wierszZ(f, { vatGr: 2_300_000 })], [['inna_kwota', 'zakupy', 'blad', null]]],
-    ['odliczona część', [sprzedaz()], [wierszZ(f, { vatGr: 115_000 })], [wZakupach]],
-  ])('%s', (_, s, z, oczekiwane) => {
-    expect(opis(s, z)).toEqual(oczekiwane);
-  });
 });
 
 describe('porownajZJpk: informacje zamiast błędów', () => {
@@ -182,15 +158,19 @@ describe('porownajZJpk: informacje zamiast błędów', () => {
   it('faktura z poprzedniego miesiąca, która jest w pliku, liczy się do porównania', () => {
     const f = faktura(1, { dataWystawienia: '2026-10-31' });
     expect(porownaj([f], plik([wierszS(f)]))).toMatchObject({ roznice: [], liczby: { razem: 1, zgodne: 1 } });
-    expect(skrot(porownaj([f], plik([wierszS(f, { nettoGr: 1 })])))).toEqual([['inna_kwota', 'informacja', 'sprawdz_miesiac']]);
+    expect(skrot(porownaj([f], plik([wierszS(f, { nettoGr: 1 })])))).toEqual([['inna_kwota', 'blad', null]]);
+    const w = porownaj([f], plik([wierszS(f), wierszS(f)]));
+    expect(skrot(w)).toEqual([['dwa_razy', 'blad', null]]);
+    expect(w.podsumowanie).toBe('0 z 1 zgodne; jedna faktura jest w rejestrze więcej niż raz');
   });
 
-  it('obcy numer starszy niż odczytane faktury albo z datą z innego miesiąca', () => {
+  it('obcy numer spoza dwóch miesięcy odczytu to informacja, z poprzedniego miesiąca błąd', () => {
     const stary = zakup(1, { numerKsef: nr(1, '20260915') });
-    const zPazdziernika = zakup(2, { dataWystawienia: '2026-10-20' });
-    const w = porownaj([], plik([], [wierszZ(stary), wierszZ(zPazdziernika)]));
+    const zWrzesnia = zakup(2, { dataWystawienia: '2026-09-30' });
+    const w = porownaj([], plik([], [wierszZ(stary), wierszZ(zWrzesnia)]));
     expect(skrot(w)).toEqual([['brak_w_ksef', 'informacja', 'sprawdz_miesiac'], ['brak_w_ksef', 'informacja', 'sprawdz_miesiac']]);
     expect(w.podsumowanie).toBe('Nie ma faktur z KSeF do porównania');
+    expect(skrot(porownaj([], plik([], [wierszZ(zakup(3, { dataWystawienia: '2026-10-20' }))])))).toEqual([['brak_w_ksef', 'blad', null]]);
   });
 
   it.each([

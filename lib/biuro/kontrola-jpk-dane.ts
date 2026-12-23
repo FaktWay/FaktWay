@@ -62,8 +62,6 @@ function kwoty(w: WierszFaktury, zaliczki: SettledAdvanceTotals | undefined): Kw
   const nettoGr = groszeZBazy(w.net_total);
   const vatGr = groszeZBazy(w.vat_total);
   if (w.currency?.trim().toUpperCase() !== 'PLN') {
-    // Skrzynka KSeF podaje VAT zawsze w złotych, a netto w walucie faktury.
-    if (w.origin === 'ksef_inbox' && w.direction === 'incoming') return { nettoGr: null, vatGr };
     // Kurs i pozycje, z których liczymy złote, mają na pewno tylko zwykłe faktury wystawione w FaktWay. Zaliczki,
     // rozliczenia i korekty w walucie nie mają reguły przeliczenia, a brak waluty nie znaczy, że to złote.
     if (w.origin !== 'app' || w.direction !== 'outgoing' || w.invoice_kind !== 'regular') return NIEZNANE;

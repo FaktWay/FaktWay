@@ -104,7 +104,7 @@ describe('czytajFakturyFirmy: kwoty', () => {
     expect(await jedna({ invoice_kind: 'correction', net_total: -10.01, vat_total: -2.3 })).toMatchObject({ nettoGr: -1_001, vatGr: -230 });
   });
 
-  it('waluta: własna faktura po kursie, skrzynka z samym VAT w złotych, reszta nieznana', async () => {
+  it('waluta: własna zwykła faktura po kursie, reszta nieznana', async () => {
     const eur = {
       currency: 'EUR', net_total: 100, vat_total: 23, fx_rate: { rate: 4.25 }, fx_lines: [{ vatRate: '23', netAmount: 100, vatAmount: 23 }],
     };
@@ -115,7 +115,7 @@ describe('czytajFakturyFirmy: kwoty', () => {
     expect(await jedna({ currency: null })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ ...eur, fx_rate: null })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ ...eur, origin: 'ksef_import' })).toMatchObject({ nettoGr: null, vatGr: null });
-    expect(await jedna({ ...eur, origin: 'ksef_inbox', direction: 'incoming', vat_total: 97.75 })).toMatchObject({ nettoGr: null, vatGr: 9_775 });
+    expect(await jedna({ ...eur, origin: 'ksef_inbox', direction: 'incoming', vat_total: 97.75 })).toMatchObject({ nettoGr: null, vatGr: null });
   });
 
   it('marża i brak kwoty w bazie to kwota nieznana, nie zero', async () => {

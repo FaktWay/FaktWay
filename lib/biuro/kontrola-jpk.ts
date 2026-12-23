@@ -6,8 +6,8 @@
  * sprzedaż i zakupy. Kwoty w groszach.
  *
  * Miesiąc ujęcia faktury i próg różnicy nie mają jeszcze zatwierdzonej reguły
- * (karta 113), więc faktura z datą z innego miesiąca niż plik i różnica do 1 zł
- * to tylko informacja. Niczego nie zmieniamy ani nie wysyłamy: wynik to lista
+ * (karta 113), więc brak faktury z datą z innego miesiąca niż plik i różnica
+ * do 1 zł to tylko informacja. Niczego nie zmieniamy ani nie wysyłamy: wynik to lista
  * rzeczy do sprawdzenia przez biuro.
  */
 
@@ -55,7 +55,6 @@ export const TEKST_UWAGI = {
   sprawdz_miesiac: 'sprawdź miesiąc',
   zaokraglenia: 'różnica zaokrągleń',
   odliczenie_czesciowe: 'w pliku jest niższy VAT: sprawdź, czy to odliczenie częściowe',
-  podatek_nabywcy: 'podatek rozlicza nabywca: sprawdź kwotę',
   zakup_bez_vat: 'faktura bez VAT: sprawdź, czy podatku nie rozlicza nabywca',
   kwota_do_sprawdzenia: 'tej kwoty nie da się porównać automatycznie: sprawdź ręcznie',
   bez_numeru_ksef: 'dokument jest w pliku, ale bez numeru KSeF',
@@ -142,32 +141,29 @@ const kwotyWierszy = (wiersze: readonly Wiersz[]): KwotyGr =>
 /** Kwota między zerem a granicą, także przy korekcie na minus. */
 const wGranicach = (kwota: number, granica: number) => Math.abs(kwota) <= Math.abs(granica) && kwota * Math.sign(granica) >= 0;
 
-function ocenKwoty(f: FakturaKsef, wPliku: KwotyGr, innyMiesiac: boolean, vatWSprzedazy: number | null): Ocena | null {
+function ocenKwoty(f: FakturaKsef, wPliku: KwotyGr): Ocena | null {
   const nieznana = f.nettoGr === null || f.vatGr === null || wPliku.nettoGr === null || wPliku.vatGr === null;
   const netto = f.nettoGr === null || wPliku.nettoGr === null ? 0 : wPliku.nettoGr - f.nettoGr;
   const vat = f.vatGr === null || wPliku.vatGr === null ? 0 : wPliku.vatGr - f.vatGr;
   if (netto === 0 && vat === 0) return nieznana ? informacja('kwota_do_sprawdzenia') : null;
-  if (innyMiesiac) return informacja('sprawdz_miesiac');
   if (Math.abs(netto) + Math.abs(vat) <= PROG_ZAOKRAGLEN_GR) return informacja(nieznana ? 'kwota_do_sprawdzenia' : 'zaokraglenia');
   if (f.kierunek === 'zakupy' && Math.abs(netto) <= PROG_ZAOKRAGLEN_GR && f.vatGr !== null && wPliku.vatGr !== null) {
     // W zakupach plik ma tylko podatek do odliczenia: między zerem a kwotą z faktury.
     if (wPliku.vatGr !== f.vatGr && wGranicach(wPliku.vatGr, f.vatGr)) return informacja('odliczenie_czesciowe');
-    // Podatek, który rozlicza nabywca, stoi też w sprzedaży: odliczyć można najwyżej tyle, ile tam wykazano.
-    if (f.vatGr === 0 && vatWSprzedazy !== null && wGranicach(wPliku.vatGr, vatWSprzedazy)) return informacja('podatek_nabywcy');
   }
   return BLAD;
 }
 
 /** Kilka wierszy jednej faktury: najpierw każdy z osobna (powtórzenie), potem suma (rozbicie); inaczej pierwszy wiersz z błędem. */
-function porownajKwoty(f: FakturaKsef, wiersze: readonly Wiersz[], innyMiesiac: boolean, vatWSprzedazy: number | null) {
+function porownajKwoty(f: FakturaKsef, wiersze: readonly Wiersz[]) {
   const rozne = wiersze.flatMap((w) => {
     const plik = kwotyWierszy([w]);
-    const ocena = ocenKwoty(f, plik, innyMiesiac, vatWSprzedazy);
+    const ocena = ocenKwoty(f, plik);
     return ocena ? [{ ocena, plik, wiersze: [w.lp] }] : [];
   });
   if (rozne.length === 0) return null;
   const razem = kwotyWierszy(wiersze);
-  const ocenaSumy = ocenKwoty(f, razem, innyMiesiac, vatWSprzedazy);
+  const ocenaSumy = ocenKwoty(f, razem);
   if (ocenaSumy === null) return null;
   if (ocenaSumy.poziom === 'informacja') return { ocena: ocenaSumy, plik: razem, wiersze: wiersze.map((w) => w.lp) };
   return rozne.find((r) => r.ocena.poziom === 'blad') ?? rozne[0];
@@ -247,7 +243,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
         if (innyMiesiac) ocena = informacja('sprawdz_miesiac');
         else if (bezNumeru && kwotyBezNumeru) {
           // OFF to faktura offline, której numeru nie było jeszcze przy składaniu pliku; BFK i DI mówią, że numeru nie ma wcale.
-          const zgodna = ocenKwoty(f, kwotyBezNumeru, false, null)?.poziom !== 'blad';
+          const zgodna = ocenKwoty(f, kwotyBezNumeru)?.poziom !== 'blad';
           ocena = { poziom: bezNumeru.oznaczenie.rodzaj === 'OFF' && zgodna ? 'informacja' : 'blad', uwaga: 'bez_numeru_ksef' };
         }
         // Zwykła faktura ze sprzedażą w innym miesiącu: nasz eksport daje ją do miesiąca sprzedaży (`lib/exports/okres-vat.ts`).
@@ -265,12 +261,12 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
         continue;
       }
 
+      // Faktura jest w pliku, więc miesiąc już wybrano: powtórzenie i zła kwota są błędem także przy dacie z innego miesiąca.
       const znalezione: Roznica[] = [];
       if (wPliku.length > 1) {
-        const ocena = innyMiesiac ? informacja('sprawdz_miesiac') : BLAD;
-        znalezione.push({ rodzaj: 'dwa_razy', ...ocena, ...opis, plik: kwotyWierszy(wPliku), wiersze: wPliku.map((w) => w.lp) });
+        znalezione.push({ rodzaj: 'dwa_razy', ...BLAD, ...opis, plik: kwotyWierszy(wPliku), wiersze: wPliku.map((w) => w.lp) });
       }
-      const kwoty = porownajKwoty(f, wPliku, innyMiesiac, rejestr === 'zakupy' ? kwotyWierszy(wiersze.sprzedaz.get(f.numerKsef) ?? []).vatGr : null);
+      const kwoty = porownajKwoty(f, wPliku);
       if (kwoty) znalezione.push({ rodzaj: 'inna_kwota', ...kwoty.ocena, ...opis, plik: kwoty.plik, wiersze: kwoty.wiersze });
       roznice.push(...znalezione);
 
@@ -288,25 +284,17 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
       if (faktury[rejestr].has(numerKsef)) continue;
       const wDrugim = faktury[drugi].get(numerKsef);
       const w = grupa[0];
-      const kwotyGrupy = kwotyWierszy(grupa);
-      // Podatek od zakupu bez VAT na fakturze rozlicza nabywca, więc wpisuje go też do sprzedaży: raz, z kwotą netto zakupu.
-      const podatekNabywcy = rejestr === 'sprzedaz' && wDrugim?.vatGr === 0 && grupa.length === 1 && kwotyGrupy.vatGr !== null && kwotyGrupy.vatGr !== 0;
-      const roznicaNetto = !podatekNabywcy || wDrugim.nettoGr === null || kwotyGrupy.nettoGr === null ? null : Math.abs(kwotyGrupy.nettoGr - wDrugim.nettoGr);
-      if (roznicaNetto !== null && roznicaNetto <= PROG_ZAOKRAGLEN_GR) continue;
       const dzien = dzienNumeru(numerKsef);
-      // Faktur sprzed początku odczytu nie czytaliśmy, więc „firma jej nie ma” byłoby zgadywaniem.
-      const innyMiesiac = (wDrugim ?? w).dataWystawienia.slice(0, 7) !== miesiacPliku;
-      const nieczytana = innyMiesiac || (dzien !== null && dzien < poczatekOdczytu(miesiacPliku));
+      // Faktur spoza dwóch miesięcy odczytu nie czytaliśmy, więc „firma jej nie ma” byłoby zgadywaniem.
+      const od = poczatekOdczytu(miesiacPliku);
+      const nieczytana = w.dataWystawienia < od || w.dataWystawienia.slice(0, 7) > miesiacPliku || (dzien !== null && dzien < od);
       let ocena = BLAD;
-      if (wDrugim) {
-        const niewiadoma = rejestr === 'sprzedaz' && (wDrugim.vatGr === null || (podatekNabywcy && roznicaNetto === null));
-        ocena = { poziom: innyMiesiac || niewiadoma ? 'informacja' : 'blad', uwaga: 'inny_rejestr' };
-      }
+      if (wDrugim) ocena = { poziom: 'blad', uwaga: 'inny_rejestr' };
       else if (nieczytana) ocena = informacja('sprawdz_miesiac');
       if (ocena.poziom === 'blad') liczby.brakWKsef += 1;
       roznice.push({
         rodzaj: 'brak_w_ksef', ...ocena, rejestr, numerKsef, numerDokumentu: w.numerDokumentu, kontrahent: null, nipKontrahenta: w.nipKontrahenta,
-        dataWystawienia: w.dataWystawienia, ksef: null, plik: kwotyGrupy, wiersze: grupa.map((x) => x.lp),
+        dataWystawienia: w.dataWystawienia, ksef: null, plik: kwotyWierszy(grupa), wiersze: grupa.map((x) => x.lp),
       });
     }
   }
