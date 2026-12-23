@@ -94,6 +94,9 @@ zdarzy (np. kontrola nie była wymagana), wyjściem jest PR planisty.
    zielony: `gh workflow run e2e-noc.yml --repo FaktWay/FaktWay --ref naprawa/<temat>`
    (na tej gałęzi zapis `STOP` jest pominięty). W opisie PR: link do
    zielonego przebiegu.
+   Po ręcznych przebiegach wypchnij nowy commit (może być pusty:
+   `git commit --allow-empty`): automat scalania celowo nie wpisuje PR, gdy na
+   commicie głowy kontrola „Zapis STOP” ma dwa źródła, ręczny przebieg i PR.
 4. Po scaleniu `bash scripts/start-sesji.sh` daje kod 0 i nowe zadania ruszają.
 
 PR naprawy nie musi wskazywać zadania z `docs/budowa/zadania.json`, także
