@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto';
 
 import type { FloProposalRow } from '@/lib/flo/db-types';
+import { normalizeSellerName, readNameRules } from '@/lib/categorization/name-rule';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { amountDueOf } from '@/lib/invoices/amount-due';
 import type { FloProposalKind } from '@/types/flo';
@@ -40,6 +41,8 @@ export type FloContext = Record<string, string>;
 export interface FloState {
   facts: FloFacts;
   context: FloContext;
+  /** Skutek zgody jest już w bazie (np. wykonanie przerwane po zapisie). Nie wchodzi do odcisku. */
+  alreadyApplied?: boolean;
 }
 
 export class FloStaleError extends Error {
@@ -102,6 +105,38 @@ export function ruleKeyOf(payload: Record<string, unknown>) {
     : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
 }
 
+interface SellerRule {
+  id: string;
+  kpir_column: string | null;
+  category_label: string | null;
+  min_amount: number | string | null;
+  max_amount: number | string | null;
+}
+
+/**
+ * Reguły tego sprzedawcy: po NIP-ie z karty i po nazwie, porównywanej tak samo
+ * jak przy kategoryzacji (bez wielkości liter i nadmiarowych spacji). Dosłowne
+ * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy.
+ */
+async function sellerRules(payload: Record<string, unknown>, tenantId: string): Promise<SellerRule[]> {
+  const key = ruleKeyOf(payload);
+  const wanted = normalizeSellerName(String(payload.sellerName ?? ''));
+  const byName = wanted
+    ? (await readNameRules(tenantId)).filter((rule) => normalizeSellerName(rule.match_value) === wanted)
+    : [];
+  if (key.match_type !== 'nip') return byName;
+
+  const { data, error } = await createAdminClient()
+    .from('categorization_rules')
+    .select('id, kpir_column, category_label, min_amount, max_amount')
+    .eq('tenant_id', tenantId)
+    .eq('match_type', 'nip')
+    .eq('match_value', key.match_value)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? [data, ...byName] : byName;
+}
+
 /** Kwota w pełnych groszach, do porównań i zaokrągleń bez ułamków dwójkowych. */
 export const toGrosze = (amount: number): number => Math.round(amount * 100);
 
@@ -110,10 +145,10 @@ export const toGrosze = (amount: number): number => Math.round(amount * 100);
  * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
  */
 export function isSameRule(
-  saved: { kpir_column: string | null; category_label: string | null; min_amount: number | null; max_amount: number | null },
+  saved: Pick<SellerRule, 'kpir_column' | 'category_label' | 'min_amount' | 'max_amount'>,
   payload: Record<string, unknown>,
 ): boolean {
-  const sameAmount = (a: number | null, b: unknown) =>
+  const sameAmount = (a: SellerRule['min_amount'], b: unknown) =>
     a !== null && typeof b === 'number' && toGrosze(Number(a)) === toGrosze(b);
   return (
     saved.kpir_column === payload.kpirColumn &&
@@ -307,25 +342,19 @@ export async function readState(
         deductible: data.is_deductible === true ? 1 : 0,
       },
       context: {},
+      alreadyApplied: kind === 'expense.review' && data.is_reviewed === true,
     };
   }
 
   if (kind === 'expense.rule') {
     // Taka sama reguła nie przeszkadza (wykonawca uzna ją za zapisaną);
     // inna kolumna, kategoria albo widełki unieważniają pytanie.
-    const key = ruleKeyOf(payload);
-    const { data, error } = await createAdminClient()
-      .from('categorization_rules')
-      .select('id, kpir_column, category_label, min_amount, max_amount')
-      .eq('tenant_id', tenantId)
-      .eq('match_type', key.match_type)
-      .eq('match_value', key.match_value)
-      .maybeSingle();
-    if (error) throw new Error(error.message);
-    const other = data && !isSameRule(data, payload) ? data : null;
+    const rules = await sellerRules(payload, tenantId);
+    const other = rules.find((rule) => !isSameRule(rule, payload));
     return {
       facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.id } : {}) },
       context: {},
+      alreadyApplied: rules.some((rule) => isSameRule(rule, payload)),
     };
   }
 
@@ -349,13 +378,23 @@ export async function computeFingerprint(
  * z gotowym zdaniem dla człowieka.
  */
 export async function assertFresh(
-  row: Pick<FloProposalRow, 'kind' | 'payload' | 'fingerprint' | 'tenant_id'>,
+  row: Pick<FloProposalRow, 'kind' | 'payload' | 'fingerprint' | 'tenant_id'> & Partial<Pick<FloProposalRow, 'status'>>,
   now: Date = new Date(),
 ): Promise<void> {
   const kind = row.kind as FloProposalKind;
   const { fingerprint, state } = await computeFingerprint(kind, row.payload, row.tenant_id);
 
   if (fingerprint === row.fingerprint) return;
+
+  // Zatwierdzona karta kosztu, który jest już przejrzany: wykonanie przerwane
+  // po zapisie. Gdy reszta faktów się zgadza, ponowna zgoda ma ją dokończyć.
+  if (
+    kind === 'expense.review' &&
+    row.status === 'approved' &&
+    fingerprintOf({ ...state.facts, reviewedAt: 0 }) === row.fingerprint
+  ) {
+    return;
+  }
 
   const before = readFacts(row.payload.facts) ?? {};
   throw new FloStaleError(

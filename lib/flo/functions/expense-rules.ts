@@ -33,6 +33,7 @@ import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+import { storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
@@ -356,7 +357,9 @@ export function productionRuleLearningSources(): RuleLearningSources {
       const client: SupabaseClient<Database> = createAdminClient();
       const { data, error } = await client
         .from('expenses')
-        .select('gross_amount, kpir_column')
+        .select(
+          'gross_amount, kpir_column, currency:ocr_extracted_data->>currency, fx:ocr_extracted_data->fx, pln_confirmation:ocr_extracted_data->pln_confirmation',
+        )
         .eq('tenant_id', tenantId)
         .eq('seller_name', sellerName)
         .limit(SELLER_HISTORY_LIMIT);
@@ -364,7 +367,9 @@ export function productionRuleLearningSources(): RuleLearningSources {
       if (error) throw new Error(error.message);
 
       return data.map((row) => ({
-        grossAmount: Number(row.gross_amount ?? 0),
+        // Widełki są w złotych: tysiąc euro bez kursu to nie tysiąc złotych.
+        // Zero odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
+        grossAmount: storedGrossPln(row) ?? 0,
         kpirColumn: row.kpir_column,
       }));
     },

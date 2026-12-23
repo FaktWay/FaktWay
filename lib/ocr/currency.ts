@@ -50,6 +50,19 @@ export function documentCurrency(doc: Pick<DocumentAmounts, 'currency'>): string
   return code && /^[A-Z]{3}$/.test(code) ? code : HOME_CURRENCY;
 }
 
+/**
+ * Brutto zapisanego kosztu w złotych albo `null`, gdy złotych nie znamy.
+ * Kurs przy koszcie (`fx`) albo złote potwierdzone przez klienta
+ * (`pln_confirmation`) znaczą, że `gross_amount` jest już w złotych.
+ */
+export function storedGrossPln(row: Record<string, unknown>): number | null {
+  const currency = documentCurrency({ currency: typeof row.currency === 'string' ? row.currency : null });
+  const converted = typeof row.fx === 'object' && row.fx !== null;
+  const confirmed = typeof row.pln_confirmation === 'object' && row.pln_confirmation !== null;
+  const gross = Number(row.gross_amount ?? 0);
+  return (currency === HOME_CURRENCY || converted || confirmed) && Number.isFinite(gross) ? gross : null;
+}
+
 function plMoney(n: number, digits = 2): string {
   return n.toLocaleString('pl-PL', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

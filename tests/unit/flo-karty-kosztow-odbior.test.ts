@@ -29,7 +29,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
   getGlobalFlagForExecution: async () => m.kill,
 }));
 
-import { approveProposal, dismissProposal, listProposals } from '@/app/actions/flo';
+import { approveProposal, cancelScheduled, dismissProposal, listProposals } from '@/app/actions/flo';
 import { offersApproval } from '@/lib/flo/approve-proposal';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloDbClient } from '@/lib/flo/db-types';
@@ -43,6 +43,7 @@ import { buildRuleProposal, productionRuleLearningSources, proposeRuleAfterRevie
 import { buildChaseProposal } from '@/lib/flo/functions/payment-chase';
 import { buildInvoiceConfirmProposal } from '@/lib/flo/functions/payment-confirm';
 import { getFloHandler, registeredFloKinds } from '@/lib/flo/handlers';
+import { readState } from '@/lib/flo/fingerprint';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloProposalKind } from '@/types/flo';
@@ -398,6 +399,123 @@ describe('zapis reguły jest odporny na ponowienie', () => {
       getFloHandler('expense.rule')!({ proposal, userId: 'user-1', approvalId: 'a', snapshot: {} }),
     ).rejects.toThrow('inną regułę');
     expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+});
+
+describe('wyścigi i przerwane wykonanie', () => {
+  /** Uruchamia `zdarzenie` przy pierwszym odczycie tabeli, czyli w środku trwającej zgody. */
+  function wtracie(tabelaZdarzenia: string, zdarzenie: () => void) {
+    const zdrowa = db.client;
+    let bylo = false;
+    m.client = {
+      ...(zdrowa as object),
+      from: (table: string) => {
+        if (table === tabelaZdarzenia && !bylo) {
+          bylo = true;
+          zdarzenie();
+        }
+        return zdrowa.from(table as 'flo_decisions');
+      },
+    };
+  }
+
+  it('druga zgoda, która zaczęła się przed końcem pierwszej, nie przestawia wykonanej karty na wygasłą', async () => {
+    await utworz['expense.review']();
+    const karta = await otwartaKarta('expense.review');
+    wtracie('flo_kind_flags', () => {
+      Object.assign(db.tables.expenses.find((e) => e.id === 'exp-1')!, { is_reviewed: true });
+      wiersz(karta.id).status = 'done';
+    });
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'done' });
+    expect(wiersz(karta.id).dismissed_reason ?? null).toBeNull();
+  });
+
+  it('karta odrzucona w trakcie zgody zostaje odrzucona, a zgoda dostaje odmowę', async () => {
+    await utworz['expense.review']();
+    const karta = await otwartaKarta('expense.review');
+    wtracie('flo_kind_flags', () => {
+      Object.assign(db.tables.expenses.find((e) => e.id === 'exp-1')!, { gross_amount: 999 });
+      Object.assign(wiersz(karta.id), { status: 'dismissed', dismissed_reason: 'not_now' });
+    });
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'not_now' });
+  });
+
+  it('przegląd przerwany po zapisie kosztu: ponowna zgoda kończy kartę i zapisuje decyzję', async () => {
+    await utworz['expense.review']();
+    const karta = await otwartaKarta('expense.review');
+    db.tables.expenses.find((e) => e.id === 'exp-1')!.is_reviewed = true;
+    wiersz(karta.id).status = 'approved';
+
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+    expect(wiersz(karta.id).status).toBe('done');
+    expect(decyzja('expense.review')).toMatchObject({ accepted: 1 });
+  });
+
+  it('otwarta karta kosztu przejrzanego ręcznie dalej jest nieaktualna, a zatwierdzona po zmianie kwoty też', async () => {
+    await utworz['expense.review']();
+    const karta = await otwartaKarta('expense.review');
+    const koszt = db.tables.expenses.find((e) => e.id === 'exp-1')!;
+    Object.assign(koszt, { is_reviewed: true, gross_amount: 999 });
+    wiersz(karta.id).status = 'approved';
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+
+    Object.assign(koszt, { gross_amount: 100 });
+    wiersz(karta.id).status = 'open';
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+  });
+
+  it.each(['expense.review', 'expense.rule'] as const)(
+    '%s: „Wstrzymaj” nie otwiera karty, której skutek jest w bazie, a bez skutku otwiera',
+    async (kind) => {
+      await utworz[kind]();
+      const karta = await otwartaKarta(kind);
+      wiersz(karta.id).status = 'approved';
+      await cancelScheduled(karta.id);
+      expect(wiersz(karta.id).status).toBe('open');
+
+      expect(await approveProposal(karta.id, karta.approvalVersion!)).toEqual({ ok: true });
+      wiersz(karta.id).status = 'approved';
+      await cancelScheduled(karta.id);
+      await dismissProposal(karta.id, 'never');
+      expect(wiersz(karta.id).status).toBe('approved');
+    },
+  );
+
+  it('ta sama nazwa w innym zapisie to ten sam sprzedawca: inna reguła unieważnia kartę', async () => {
+    await utworz['expense.rule']();
+    const karta = await otwartaKarta('expense.rule');
+    db.tables.categorization_rules.push({
+      id: 'regula-x', tenant_id: TENANT, match_type: 'name_exact', match_value: 'SKLEP  Biurowy ', kpir_column: 'col_10',
+      category_label: 'towary', min_amount: null, max_amount: null,
+    });
+    expect(await approveProposal(karta.id, karta.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it('karta z NIP widzi też inną regułę po nazwie tego sprzedawcy', async () => {
+    const payload = {
+      sellerName: 'Sklep Biurowy', sellerNip: '1234567890', kpirColumn: 'col_13', categoryLabel: 'biurowe',
+      minAmount: 40, maxAmount: 250,
+    };
+    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBeUndefined();
+    db.tables.categorization_rules.push({
+      id: 'regula-n', tenant_id: TENANT, match_type: 'name_exact', match_value: 'sklep biurowy', kpir_column: 'col_10',
+      category_label: 'towary', min_amount: null, max_amount: null,
+    });
+    expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-n');
+  });
+
+  it('kwota w euro bez kursu nie wchodzi do widełek w złotych', async () => {
+    for (const e of db.tables.expenses.filter((x) => x.id !== 'exp-1')) {
+      Object.assign(e, { gross_amount: 1000, currency: 'EUR' });
+    }
+    expect(await utworz['expense.rule']()).toBe('too_few');
+
+    db.tables.expenses.push({ ...db.tables.expenses.find((e) => e.id === 'exp-1')!, id: 'exp-pln' });
+    expect(await utworz['expense.rule']()).toBe('created');
+    expect((await otwartaKarta('expense.rule')).body).toContain('od 40,00 zł do 250,00 zł');
   });
 });
 

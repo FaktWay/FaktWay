@@ -109,12 +109,8 @@ export async function executeProposal(
   }
 
   if (!Number.isFinite(Date.parse(proposal.expires_at)) || Date.parse(proposal.expires_at) <= now.getTime()) {
-    await db
-      .from('flo_proposals')
-      .update({ status: 'expired', dismissed_reason: 'auto_expired' })
-      .eq('id', proposalId)
-      .eq('tenant_id', tenantId);
-    return {
+    const raced = await expireLive(db, proposalId, tenantId, args.proposalVersion, 'auto_expired');
+    return raced ?? {
       ok: false,
       reason: 'expired',
       message: 'Minął termin tej propozycji. Przygotuję ją od nowa.',
@@ -151,12 +147,8 @@ export async function executeProposal(
     await assertFresh(proposal, now);
   } catch (e) {
     if (e instanceof FloStaleError) {
-      await db
-        .from('flo_proposals')
-        .update({ status: 'expired', dismissed_reason: 'stale' })
-        .eq('id', proposalId)
-        .eq('tenant_id', tenantId);
-      return { ok: false, reason: 'stale', message: e.changes };
+      const raced = await expireLive(db, proposalId, tenantId, args.proposalVersion, 'stale');
+      return raced ?? { ok: false, reason: 'stale', message: e.changes };
     }
     throw e;
   }
@@ -179,25 +171,7 @@ export async function executeProposal(
   if (claimed.error) throw new Error(claimed.error.message);
   const claimedRow = (claimed.data ?? [])[0];
   if (!claimedRow) {
-    // Losing the claim can mean a new payload, not a successful second click.
-    const latest = await db.from('flo_proposals').select('*')
-      .eq('id', proposalId)
-      .eq('tenant_id', tenantId)
-      .maybeSingle();
-    if (latest.error) {
-      return { ok: false, reason: 'blocked', message: 'Nie udało się potwierdzić stanu tej sprawy.' };
-    }
-    if (!latest.data) {
-      return { ok: false, reason: 'expired', message: 'Tej propozycji już nie ma.' };
-    }
-    if (proposalApprovalVersion(latest.data) !== args.proposalVersion) {
-      return { ok: false, reason: 'stale', message: 'Propozycja zmieniła się w międzyczasie. Sprawdź ją ponownie.' };
-    }
-    if (latest.data.status === 'done') return { ok: true };
-    if (latest.data.status === 'executing') {
-      return { ok: false, reason: 'blocked', message: 'Wykonanie tej sprawy nadal trwa. Odśwież za chwilę.' };
-    }
-    return { ok: false, reason: 'blocked', message: 'Stan tej sprawy zmienił się. Sprawdź ją ponownie.' };
+    return lostRace(db, proposalId, tenantId, args.proposalVersion);
   }
 
   const previousStatus = proposal.status;
@@ -313,6 +287,57 @@ export async function executeProposal(
 // ═══════════════════════════════════════════════════════════════
 // Pomocnicze
 // ═══════════════════════════════════════════════════════════════
+
+/** Ktoś zmienił kartę w trakcie: odpowiedź według tego, co jest w niej teraz. */
+async function lostRace(
+  db: FloDbClient,
+  proposalId: string,
+  tenantId: string,
+  version: string,
+): Promise<FloApproveResult> {
+  // Losing the claim can mean a new payload, not a successful second click.
+  const latest = await db.from('flo_proposals').select('*')
+    .eq('id', proposalId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle();
+  if (latest.error) {
+    return { ok: false, reason: 'blocked', message: 'Nie udało się potwierdzić stanu tej sprawy.' };
+  }
+  if (!latest.data) {
+    return { ok: false, reason: 'expired', message: 'Tej propozycji już nie ma.' };
+  }
+  if (proposalApprovalVersion(latest.data) !== version) {
+    return { ok: false, reason: 'stale', message: 'Propozycja zmieniła się w międzyczasie. Sprawdź ją ponownie.' };
+  }
+  if (latest.data.status === 'done') return { ok: true };
+  if (latest.data.status === 'executing') {
+    return { ok: false, reason: 'blocked', message: 'Wykonanie tej sprawy nadal trwa. Odśwież za chwilę.' };
+  }
+  return { ok: false, reason: 'blocked', message: 'Stan tej sprawy zmienił się. Sprawdź ją ponownie.' };
+}
+
+/**
+ * Zamyka kartę jako nieaktualną, ale tylko żywą. Druga zgoda, która czytała ją
+ * przed wykonaniem pierwszej, nie może przestawić wykonanej na wygasłą.
+ * `null` = zamknięta tutaj; inaczej odpowiedź dla tego, kto przegrał wyścig.
+ */
+async function expireLive(
+  db: FloDbClient,
+  proposalId: string,
+  tenantId: string,
+  version: string,
+  reason: 'auto_expired' | 'stale',
+): Promise<FloApproveResult | null> {
+  const { data, error } = await db
+    .from('flo_proposals')
+    .update({ status: 'expired', dismissed_reason: reason })
+    .eq('id', proposalId)
+    .eq('tenant_id', tenantId)
+    .in('status', [...CLAIMABLE])
+    .select('id');
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0 ? null : lostRace(db, proposalId, tenantId, version);
+}
 
 async function release(
   db: FloDbClient,

@@ -56,7 +56,7 @@ vi.mock('@/lib/ai/tenant-ai-budget', () => ({
 }));
 vi.mock('@/lib/push/sender', () => ({ sendPushToUser: vi.fn(async () => undefined) }));
 
-import { approveProposal, dismissProposal, listProposals } from '@/app/actions/flo';
+import { approveProposal, cancelScheduled, dismissProposal, listProposals } from '@/app/actions/flo';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { produceMissingDocs, productionExpenseMissingSources } from '@/lib/flo/functions/expense-missing-producer';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
@@ -225,6 +225,9 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     await ok(admin.from('expenses').update({ is_reviewed: true }).eq('id', pierwszy));
     await ok(admin.from('flo_proposals').delete().eq('tenant_id', ORG_A));
 
+    // Euro bez kursu u tego samego sprzedawcy: nie wchodzi do widełek w złotych.
+    await koszt({ seller_name: 'Sklep Biurowe Centrum', gross_amount: 1000, ocr_extracted_data: { currency: 'EUR' } });
+
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');
     expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toEqual({ ok: true });
@@ -286,6 +289,21 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     await ok(admin.from('categorization_rules').update({ kpir_column: 'col_10' }).eq('tenant_id', ORG_A));
     expect(await approveProposal(regula.id, regula.approvalVersion!)).toMatchObject({ ok: false, reason: 'stale' });
     expect(await reguly()).toMatchObject([{ kpir_column: 'col_10' }]);
+  });
+
+  it('przegląd przerwany po zapisie kosztu: „Wstrzymaj” go nie otwiera, ponowna zgoda kończy kartę', async () => {
+    const expenseId = await paragon();
+    const przeglad = await otwarta('expense.review');
+    await ok(admin.from('expenses').update({ is_reviewed: true }).eq('id', expenseId));
+    await ok(admin.from('flo_proposals').update({ status: 'approved' }).eq('id', przeglad.id));
+
+    await cancelScheduled(przeglad.id);
+    expect(await karta(przeglad.id)).toMatchObject({ status: 'approved' });
+    expect(await approveProposal(przeglad.id, przeglad.approvalVersion!)).toEqual({ ok: true });
+    expect(await karta(przeglad.id)).toMatchObject({ status: 'done' });
+    expect(await decyzje()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'expense.review', accepted: 1, dismissed: 0 })]),
+    );
   });
 
   it('brakujący dokument: odrzucenie zamyka kartę i zapisuje jedną decyzję, także przy dwóch kliknięciach naraz', async () => {

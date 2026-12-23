@@ -34,7 +34,7 @@ import {
 import { registerFloHandler } from '@/lib/flo/handlers';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
 import { captureUndo } from '@/lib/flo/undo';
-import { documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
+import { documentCurrency, HOME_CURRENCY, storedGrossPln } from '@/lib/ocr/currency';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -563,22 +563,7 @@ export async function readSellerHistory(
 }
 
 function historyEntryFromRow(row: Record<string, unknown>): SellerHistoryEntry {
-  const currency = documentCurrency({
-    currency: typeof row.currency === 'string' ? row.currency : null,
-  });
-  // Kurs zapisany przy koszcie = kwota w `gross_amount` jest już w złotych.
-  const converted = typeof row.fx === 'object' && row.fx !== null;
-  // Złote potwierdzone przez klienta w formularzu kosztu (`pln_confirmation`).
-  const confirmed = typeof row.pln_confirmation === 'object' && row.pln_confirmation !== null;
-  const gross = Number(row.gross_amount ?? 0);
-
-  return {
-    expenseId: String(row.id),
-    grossPln:
-      (currency === HOME_CURRENCY || converted || confirmed) && Number.isFinite(gross)
-        ? gross
-        : null,
-  };
+  return { expenseId: String(row.id), grossPln: storedGrossPln(row) };
 }
 
 export function median(sorted: number[]): number {

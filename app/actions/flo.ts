@@ -40,6 +40,7 @@ import { buildSilencedList, silencedSubjectKeys, type SilencedEntry } from '@/li
 import { floKindLabel } from '@/components/flo/kind-labels';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ.
 import '@/lib/flo/functions';
+import { readState } from '@/lib/flo/fingerprint';
 import { listOpen } from '@/lib/flo/proposals';
 import { undoAction as undoProposalAction } from '@/lib/flo/undo';
 import { inListChunks } from '@/lib/pagination/in-list';
@@ -132,7 +133,9 @@ export async function approveProposal(
  *
  * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko kartę otwartą, warunkiem w samym
  * UPDATE. Zatwierdzona ma już decyzję, a przerwane wykonanie mogło zapisać skutek:
- * wyjściem jest ponowna zgoda albo „Wstrzymaj” (`cancelScheduled`). Bez niego drugie kliknięcie zamieniało wykonaną sprawę
+ * wyjściem jest ponowna zgoda albo, gdy skutku nie ma, „Wstrzymaj” (`cancelScheduled`).
+ *
+ * Bez tego warunku drugie kliknięcie zamieniało wykonaną sprawę
  * w odrzuconą, a podwójne „Nie teraz” liczyło się jako dwa odrzucenia
  * i uciszało sprawę na 90 dni.
  */
@@ -240,11 +243,33 @@ export async function undoAction(proposalId: string): Promise<{
  * Propozycja WRACA DO WĄTKU jako otwarta, a nie znika. Klient wstrzymał
  * wykonanie, ale sprawa nadal istnieje — skasowanie jej byłoby podjęciem
  * za niego drugiej decyzji, o którą nie prosił.
+ *
+ * Wyjątek: karta kosztu, której skutek jest już w bazie (wykonanie przerwane po
+ * zapisie). Otwarta pozwoliłaby odpowiedzieć „nie”, choć reguła albo przegląd
+ * zostają, więc czeka na ponowną zgodę, która ją domyka.
  */
 export async function cancelScheduled(id: string): Promise<void> {
   const { tenantId } = await requireUserAndActiveOrg();
+  const db = floDb();
 
-  const { error } = await floDb()
+  const loaded = await db
+    .from('flo_proposals')
+    .select('kind, payload')
+    .eq('id', id)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'approved')
+    .maybeSingle();
+  if (loaded.error) throw new Error(loaded.error.message);
+  if (!loaded.data) return;
+  const { kind, payload } = loaded.data;
+  if (
+    (kind === 'expense.review' || kind === 'expense.rule') &&
+    (await readState(kind, payload, tenantId)).alreadyApplied
+  ) {
+    return;
+  }
+
+  const { error } = await db
     .from('flo_proposals')
     .update({ status: 'open', approved_at: null, approved_by: null })
     .eq('id', id)
