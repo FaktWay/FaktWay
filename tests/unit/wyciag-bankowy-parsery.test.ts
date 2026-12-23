@@ -326,6 +326,32 @@ describe('CAMT.053', () => {
     expect(result.skipped).toBe(1);
   });
 
+  // Z-064: bank może zapisać literę albo ukośnik odwołaniem liczbowym.
+  it.each([
+    ['dziesiętnie', '&#321;', '&#47;'],
+    ['szesnastkowo', '&#x141;', '&#x2F;'],
+  ])('nazwa i tytuł z odwołaniami do znaków (%s) dają ten sam wynik co zwykły zapis', (_zapis, l, ukosnik) => {
+    const zapis = CAMT_02
+      .replace('Żółta Łódź', `Żółta ${l}ódź`)
+      .replace('FV/12/11/2026', `FV${ukosnik}12${ukosnik}11${ukosnik}2026&#13;`)
+      .replace('8190502100006441', '8190502100006441&#13;');
+    expect(zapis).not.toBe(CAMT_02);
+    expect(parseBankFile(utf8(zapis))).toEqual(parseBankFile(utf8(CAMT_02)));
+  });
+
+  it('rachunek nadawcy z odwołaniem: czytelny, z dawnym odczytem obok dla klucza duplikatu', () => {
+    const wzor = parseBankFile(utf8(CAMT_02));
+    const wynik = parseBankFile(utf8(CAMT_02.replace(KONTRAHENT, `${KONTRAHENT}&#13;`)));
+    if (!wzor.ok || !wynik.ok) throw new Error('Test: plik odrzucony');
+    expect(wynik.operations).toEqual([wzor.operations[0], { ...wzor.operations[1], dawnyRachunekKontrahenta: null }]);
+    expect(wynik.skipped).toBe(1);
+  });
+
+  it('odwołanie jest rozkodowane raz: „&amp;#x141;” zostaje tekstem', () => {
+    const result = parseBankFile(utf8(CAMT_02.replace('Żółta Łódź', '&amp;#x141;ódź')));
+    expect(result.ok && result.operations[1]?.counterpartyName).toBe('&#x141;ódź & Syn');
+  });
+
   it('camt.053.001.08: Dbtr/Pty/Nm, rachunek w Othr, data z DtTm w strefie Warszawy', () => {
     const result = parseBankFile(utf8(CAMT_08));
     expect(result.ok).toBe(true);

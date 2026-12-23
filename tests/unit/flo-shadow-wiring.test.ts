@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { muteKind } from '@/lib/flo/decisions';
+import { muteKind } from '@/tests/helpers/flo-wzorzec-decyzji';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import { accuracyByKind, recordShadow } from '@/lib/flo/shadow';
 import { runFloTick } from '@/lib/flo/tick';
