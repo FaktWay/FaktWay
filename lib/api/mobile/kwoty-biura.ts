@@ -23,9 +23,9 @@ import {
 } from '@/lib/biuro/kwoty-zapis';
 import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
-import { NAZWY_ROZLICZEN, wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import { isUuid } from '@/lib/supabase/active-org';
 
 /**
@@ -68,9 +68,14 @@ async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
   }
 }
 
-async function profilMiesiaca(caller: MobileCaller, miesiac: string): Promise<WersjaProfilu | null> {
+/**
+ * Najnowszy zapisany rachunek składkowy, a nie z ustawień miesiąca kwot: płatnik ma
+ * jeden numer, a klient mógł go wpisać w ustawieniach od późniejszego miesiąca.
+ */
+async function rachunekSkladkowy(caller: MobileCaller): Promise<string | null> {
   try {
-    return wersjaMiesiaca(await czytajWersjeProfilu(caller.db, orgOf(caller).tenantId), miesiac);
+    const wersje = await czytajWersjeProfilu(caller.db, orgOf(caller).tenantId);
+    return wersje.findLast((w) => w.nrsZus)?.nrsZus ?? null;
   } catch {
     throw new MobileUpstreamError('biuro.kwoty.profil');
   }
@@ -102,9 +107,9 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
   }
 
   const miesiac = pierwsza.miesiac.slice(0, 7);
-  const [{ zaplaty }, profil] = await Promise.all([
+  const [{ zaplaty }, nrs] = await Promise.all([
     czytajPoprzednioZaplacone(db, miesiac, pierwsza.wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
-    profilMiesiaca(caller, miesiac),
+    rachunekSkladkowy(caller),
   ]);
   const skladki = kwoty.map((k): KwotaOdBiura => {
     const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
@@ -116,8 +121,8 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
       kwotaGr: k.kwota_gr,
       termin: k.termin,
       zaplaconoO: k.zaplacono_o,
-      // Składki idą na rachunek ZUS: NIP, mikrorachunek i forma dotyczą tylko podatków.
-      przelew: daneDoPrzelewu(k.rodzaj, miesiac, null, null, profil?.nrsZus ?? null, profil?.forma ?? 'ryczalt'),
+      // Składki idą na rachunek ZUS: NIP, mikrorachunek i forma (tu dowolna) dotyczą tylko podatków.
+      przelew: daneDoPrzelewu(k.rodzaj, miesiac, null, null, nrs, 'ryczalt'),
       poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
     };
   });

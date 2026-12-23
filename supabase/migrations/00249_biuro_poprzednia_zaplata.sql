@@ -8,7 +8,8 @@
 -- pokazuje klientowi tylko nową, więc nie wiedziałby, że poprzednia była
 -- zapłacona. Funkcja oddaje dla każdego rodzaju z podanej wysłanej wersji
 -- ostatnią wcześniejszą kwotę oznaczoną jako zapłacona, o ile różni się od
--- kwoty z tej wersji. Różnicy nie liczy: o dopłacie albo zwrocie mówi biuro.
+-- kwoty z tej wersji. Liczy się ostatnie oznaczenie danej kwoty, także cofnięte
+-- w późniejszej wersji (wysłanie przenosi oznaczenie, 00245). Różnicy nie liczy: o dopłacie albo zwrocie mówi biuro.
 --
 -- Wersję podaje wołający (tę, którą właśnie odczytał), a wysłane wersje się nie
 -- zmieniają. Wysłanie nowej między dwoma odczytami nie pomiesza więc kwot.
@@ -30,6 +31,13 @@ AS $$
        FROM public.biuro_kwoty AS w
       WHERE w.tenant_id = k.tenant_id AND w.miesiac = k.miesiac AND w.rodzaj = k.rodzaj
         AND w.wersja < k.wersja AND w.wyslano_o IS NOT NULL AND w.zaplacono_o IS NOT NULL
+        -- Ta sama kwota w późniejszej wersji bez zapłaty: klient cofnął przeniesione oznaczenie.
+        AND NOT EXISTS (
+          SELECT 1 FROM public.biuro_kwoty AS c
+           WHERE c.tenant_id = w.tenant_id AND c.miesiac = w.miesiac AND c.rodzaj = w.rodzaj
+             AND c.kwota_gr = w.kwota_gr AND c.wersja > w.wersja AND c.wersja < k.wersja
+             AND c.wyslano_o IS NOT NULL AND c.zaplacono_o IS NULL
+        )
       ORDER BY w.wersja DESC
       LIMIT 1
    ) AS p

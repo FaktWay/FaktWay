@@ -534,6 +534,20 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(await poprzednie(4)).toEqual({ ok: true, zaplaty: [] });
   });
 
+  it('oznaczenie przeniesione do nowej wersji i tam cofnięte nie wraca jako poprzednia zapłata', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(100, 70));
+    await wyslij();
+    const v2 = (await wBazie()).find((k) => k.wersja === 2 && k.rodzaj === 'zus_spoleczne')!;
+    expect(v2.zaplacono_o).not.toBeNull();
+    expect(await zaplac('klient-a1', A1, v2.id, false)).toEqual({ ok: true });
+    await zatwierdz(kwoty(300, 70));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [] });
+  });
+
   it('klient zapłacił dwie różne kwoty: poprzednia to ostatnia z nich', async () => {
     await zatwierdz(kwoty(100));
     await wyslij();

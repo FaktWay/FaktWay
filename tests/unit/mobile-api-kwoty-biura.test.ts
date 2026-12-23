@@ -199,6 +199,11 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     ]));
   });
 
+  it('rachunek ZUS wpisany w ustawieniach od późniejszego miesiąca też jest w danych do przelewu', async () => {
+    profile = [{ ...profile[0], nrs_zus: null }, { ...profile[0], id: 'p2', valid_from: '2026-12-01' }];
+    expect(((await wyslane()).pozycje[0] as KwotaOdBiura).przelew).toContain('83 1010');
+  });
+
   it('kwota zmieniona po zapłacie ma obok poprzednią z datą zapłaty; druga pozycja jej nie ma', async () => {
     kwoty.push(skladka({ id: ZUS_V2, wersja: 2, kwota_gr: 90_000 }), skladka({ id: 'z2', wersja: 2, rodzaj: 'zdrowotna', kwota_gr: 43_258 }));
     poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, zaplacono_o: '2026-12-11T08:00:00+00:00' }];
