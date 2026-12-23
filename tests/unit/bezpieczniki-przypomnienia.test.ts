@@ -34,7 +34,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
 }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>()),
-  czytajTenMiesiac: vi.fn(async () => ({ ok: true, pozycje: m.pozycjeSzkicu, rozliczenia: m.rozliczenia, braki: [] })),
+  czytajTenMiesiac: vi.fn(async () => ({ ok: true, wynik: { profil: PROFIL }, pozycje: m.pozycjeSzkicu, rozliczenia: m.rozliczenia, braki: [] })),
 }));
 vi.mock('@/lib/ksiegowosc/powiadomienia', () => ({
   firmyWPilotazu: vi.fn(async () => []),

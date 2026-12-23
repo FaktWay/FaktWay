@@ -26,7 +26,7 @@ import type { JpkInvoice } from '@/lib/exports/jpk-fa-generator';
  * wierszem, tylko wejście) liczy się tak samo, ale bez porównania: daje
  * przychód narastająco, próg najmu i zapłacone składki z całego roku. Kwot,
  * których silnik nie liczy (składki za grudzień 2025 r., zdrowotna za
- * styczeń 2026 r. bez parametrów 2025 r.), historia nie odlicza.
+ * styczeń 2026 r. bez parametrów 2025 r. przy skali i liniowym), historia nie odlicza.
  */
 
 interface Przychod {
@@ -410,7 +410,6 @@ describe('uruchamianie przypadku (syntetyczny, policzony ręcznie na parametrach
     tytul: 'Ryczałt 12 %, pełny ZUS z chorobową, 15 000 zł miesięcznie',
     policzyla: 'test',
     zalozenia: { forma: 'ryczalt', start_dzialalnosci: null, chorobowe: true },
-    // Od lutego: styczeń 2026 należy do roku składkowego zdrowotnej 2025/2026, bez parametrów w K1.
     miesiace: ['2026-02', '2026-03'].map((miesiac, i) => ({
       miesiac,
       wejscie: {
@@ -432,6 +431,20 @@ describe('uruchamianie przypadku (syntetyczny, policzony ręcznie na parametrach
       terminy: { ryczalt_lub_pit: '2026-04-20', zus: '2026-04-20' },
     });
     expect(w['2026-02']).toMatchObject({ ryczalt: { ryczalt_gr: 180_000 }, zdrowotna: { przychod_narastajaco_gr: 1_500_000 } });
+  });
+
+  it('przypadek od stycznia: zdrowotna za styczeń z kwot 2026 r., a luty odlicza ją po zapłacie, także gdy styczeń jest historią (Z-021)', () => {
+    const wejscie = (m: string, zaplacone: string[]) => ({
+      miesiac: m,
+      wejscie: { zus_etap: 'pelny' as const, zaplacone_skladki_za: zaplacone, przychody: [{ data: `${m}-28`, netto_gr: 1_500_000, stawka_ryczaltu: '12', opis: '' }] },
+    });
+    const styczen = wejscie('2026-01', []);
+    const luty = { ...wejscie('2026-02', ['2026-01']), wynik: {} };
+    const oba = policzPrzypadek({ ...syntetyczny, miesiace: [{ ...styczen, wynik: {} }, luty] }, parametryRoku);
+    expect(oba['2026-01']).toMatchObject({ zdrowotna: { skladka_gr: 49_835 }, ryczalt: { ryczalt_gr: 180_000 } });
+    expect(oba['2026-02']).toMatchObject({ ryczalt_odliczenia: { spoleczne_zaplacone_gr: 178_829, zdrowotna_50_proc_gr: 24_918 }, ryczalt: { ryczalt_gr: 155_600 } });
+    const zHistoria = policzPrzypadek({ ...syntetyczny, historia: [styczen], miesiace: [luty] }, parametryRoku);
+    expect(zHistoria['2026-02']).toEqual(oba['2026-02']);
   });
 
   it('historia roku daje grudniowi przychód narastająco i składki zapłacone przez cały rok', () => {

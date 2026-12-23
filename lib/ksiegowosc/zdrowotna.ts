@@ -1,7 +1,8 @@
 /**
  * Składka zdrowotna przy ryczałcie (plan księgowości JDG, K4; sekcja 5).
- * Funkcja czysta: parametry roku składkowego (luty-styczeń, `zdrowotnaNa`)
- * podaje wołający.
+ * Funkcja czysta: parametry roku podaje wołający. Rok kwot zależy od formy
+ * (`rokZdrowotnej`): przy ryczałcie kalendarzowy, przy skali i liniowym
+ * składkowy od lutego do stycznia.
  *
  * Kwota zależy od progu przychodu od początku roku podatkowego: do 60 tys. zł,
  * do 300 tys. zł albo więcej. Przychód do progu wołający pomniejsza
@@ -41,7 +42,7 @@ export function zdrowotnaRyczaltu(przychodNarastajacoGr: number, liczby: LiczbyZ
   if (prog60 === null || prog300 === null || skladkaGr === null) {
     return {
       ok: false,
-      brak: 'Kwoty składki zdrowotnej na ten rok składkowy nie są jeszcze ogłoszone (GUS i ZUS ogłaszają je w styczniu), więc składki nie liczymy.',
+      brak: 'Kwoty składki zdrowotnej przy ryczałcie na ten rok nie są jeszcze ogłoszone (GUS i ZUS ogłaszają je w styczniu), więc składki nie liczymy.',
     };
   }
   return { ok: true, zdrowotna: { przychodNarastajacoGr, prog, skladkaGr } };

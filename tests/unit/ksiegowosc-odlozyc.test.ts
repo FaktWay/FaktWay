@@ -13,8 +13,8 @@ import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 const H = 'a'.repeat(64);
 const pozycja = (rodzaj: 'ryczalt' | 'zus_spoleczne' | 'zdrowotna', kwotaGr: number) => ({ ok: true as const, rodzaj, kwotaGr, termin: null, wejscia: {}, wejsciaHash: H });
 
-function dane(pozycje: unknown[], przychodGr: number | null = 1_500_000): DaneMiesiaca {
-  return { ok: true, wynik: { przychodGr } as never, pozycje: pozycje as never, parametryWersja: 'x', rozliczenia: [], zaplatyReczne: [] };
+function dane(pozycje: unknown[], przychodGr: number | null = 1_500_000, forma = 'ryczalt'): DaneMiesiaca {
+  return { ok: true, wynik: { przychodGr, profil: { forma } } as never, pozycje: pozycje as never, parametryWersja: 'x', rozliczenia: [], zaplatyReczne: [] };
 }
 
 describe('ile odłożyć', () => {
@@ -55,6 +55,12 @@ describe('karta „Odłóż na podatek” w pilotażu', () => {
     expect(odlozycProps({ ok: true, miesiac: '2027-02', kwotaGr: 49_835, przychodGr: null, pozycje: [zdrowotna], braki: [] }).caption).toBe(
       'Według Twoich danych i stawek na 2027 r.',
     );
+  });
+
+  it('styczeń: od odczytu miesiąca do podpisu karty, ryczałt bez roku składkowego, skala i liniowy z nim (Z-021)', () => {
+    const podpis = (forma: string) => odlozycProps(ileOdlozyc('2027-01', dane([pozycja('zdrowotna', 49_835)], null, forma))).caption;
+    expect(podpis('ryczalt')).toBe('Według Twoich danych i stawek na 2027 r.');
+    for (const forma of ['skala', 'liniowy']) expect(podpis(forma)).toContain('roku składkowego od lutego 2026 r. do stycznia 2027 r.');
   });
 
   it('część kwot bez szacunku, brak ustawień i parametry czekające na księgową: powód zamiast kwoty, bez trybu rozkazującego', () => {

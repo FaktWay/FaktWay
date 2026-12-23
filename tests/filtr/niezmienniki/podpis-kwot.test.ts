@@ -157,3 +157,20 @@ describe('NZ-TRESC-02: kwoty modułu z podpisem „według Twoich danych i stawe
     );
   });
 });
+
+describe('NZ-TRESC-02 przy znanej formie (Z-021): rok składkowy od lutego do stycznia tylko przy skali i liniowym', () => {
+  it('każdy miesiąc 2026-2030: ryczałt bez roku składkowego, skala i liniowy jak podpis bez formy', () => {
+    for (let rok = 2026; rok <= 2030; rok++) {
+      for (let nr = 1; nr <= 12; nr++) {
+        const miesiac = nazwaMiesiaca({ rok, miesiac: nr });
+        for (const zdrowotna of [true, false]) {
+          expect(podpisKwotMiesiaca(miesiac, zdrowotna, 'ryczalt')).toBe(`Według Twoich danych i stawek na ${rok} r.`);
+          for (const forma of ['skala', 'liniowy'] as const) {
+            expect(podpisKwotMiesiaca(miesiac, zdrowotna, forma)).toBe(podpisKwotMiesiaca(miesiac, zdrowotna));
+          }
+        }
+        expect(podpisKwot(rok, rokSkladkowyZdrowotnej(miesiac), 'ryczalt')).toBe(podpisKwot(rok, rok));
+      }
+    }
+  });
+});
