@@ -177,27 +177,30 @@ describe('FLO — stan po wykonaniu (AUD-111)', () => {
   it('nieudany zapis „done” po wykonaniu: błąd, karta NIE wraca do zatwierdzenia', async () => {
     const failing = {
       ...db.client,
-      from: (table: string) => {
-        const q = db.client.from(table as never) as unknown as Record<string, unknown>;
-        if (table !== 'flo_proposals') return q;
-        return {
-          ...q,
-          update: (patch: Record<string, unknown>) => {
-            if (patch.status !== 'done') return (q.update as (p: unknown) => unknown)(patch);
-            const chain: Record<string, unknown> = {
-              eq: () => chain,
-              select: () => chain,
-              then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'fixture write failed' } }).then(ok),
-            };
-            return chain;
-          },
-        };
-      },
+      rpc: async () => ({ data: null, error: { message: 'fixture write failed' } }),
     } as unknown as typeof db.client;
     const token = await createApproval(consent(), db.client);
     await expect(executeProposal(args(token), NOW, failing)).rejects.toThrow(/nie zapisano|nie zapisany/);
     expect(handler).toHaveBeenCalledOnce();
     expect(db.tables.flo_proposals[0]!.status).toBe('executing');
     expect(mock.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'flo.proposal.executed' }));
+    expect(mock.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ stateWriteFailed: true }) }),
+    );
+    expect(db.tables.flo_decisions).toHaveLength(0);
+  });
+
+  it('karta podniesiona przez strażnika w trakcie wykonania: błąd i ślad, bez decyzji i bez „zrobione”', async () => {
+    handler.mockImplementationOnce(async () => {
+      db.tables.flo_proposals[0]!.status = 'approved';
+      return { summary: 'ok' };
+    });
+    const token = await createApproval(consent(), db.client);
+    await expect(executeProposal(args(token), NOW, db.client)).rejects.toThrow('stan propozycji nie zapisany');
+    expect(db.tables.flo_proposals[0]!.status).toBe('approved');
+    expect(db.tables.flo_decisions).toHaveLength(0);
+    expect(mock.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ stateWriteFailed: true }) }),
+    );
   });
 });

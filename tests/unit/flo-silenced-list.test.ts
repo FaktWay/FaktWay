@@ -25,7 +25,7 @@ vi.mock('@/lib/flo/db-types', async (importOriginal) => ({
 }));
 
 import { listSilenced, restoreSilenced } from '@/app/actions/flo';
-import { muteKind, recordSubjectDismissal } from '@/lib/flo/decisions';
+import { muteKind, recordSubjectDismissal } from '@/tests/helpers/flo-wzorzec-decyzji';
 import { buildSilencedList, kindOfKey } from '@/lib/flo/silenced';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 

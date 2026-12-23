@@ -25,7 +25,9 @@
  */
 
 import { readDuplicateDecisionBlocker } from '@/lib/ksef/duplicate-decision-rpc';
+import { KeysetPageError, readAllById } from '@/lib/pagination/keyset';
 import type { createAdminClient } from '@/lib/supabase/admin';
+import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 import type { InvoiceMetadata } from '@/types/ksef';
 
 import {
@@ -57,6 +59,8 @@ export interface ClassifyContext {
    * funkcji, `false` i błąd odczytu zostawiają odmowę `currency_not_supported`.
    */
   allowForeignCurrency?: () => Promise<boolean>;
+  /** Pamięć jednego przebiegu na sprzedaż z numerem zapisanym odwołaniem (`readLegacyNumberHolders`); bez niej odczyt przy każdej pozycji. */
+  dawneNumery?: { wiersze?: LegacyNumberRow[] };
 }
 
 /** Numer KSeF ma ~35 znaków — 100 w `in.(…)` to ~3,6 KB adresu (jak skrzynka). */
@@ -304,6 +308,42 @@ interface LocalNumberRow {
   gross_total: number | string | null;
 }
 
+type LegacyNumberRow = LocalNumberRow & { notes: string | null };
+
+/**
+ * Z-064: import sprzed Z-013 zapisał numer dosłownie („FV&#47;1”), a KSeF podaje „FV/1”. Ta sama reguła co
+ * w `lib/import/import-engine.ts`: rozkodowany numer tylko dla faktury z importu, inaczej `null` (numeru wpisanego
+ * ręcznie nie dekodujemy). Importy między migracją 00065 a zapisem `origin` mają 'app' i ślad tylko w `notes`.
+ */
+function dawnyNumerZImportu(row: { internal_number: string | null; origin: string | null; notes: string | null }): string | null {
+  if (!row.internal_number?.includes('&#')) return null;
+  if (row.origin !== 'file_import' && !row.notes?.startsWith('[import]')) return null;
+  return dekodujOdwolaniaXml(row.internal_number).trim();
+}
+
+const LOCAL_NUMBER_COLUMNS = 'id, origin, internal_number, ksef_number, ksef_status, ksef_environment, buyer_nip, issue_date, gross_total';
+
+/** Sprzedaż z importu, której numer zapisany z odwołaniami do znaków to `numer`. Stronami: wierszy z „&#” może być ponad 1000. */
+async function readLegacyNumberHolders(ctx: ClassifyContext, numer: string): Promise<LocalNumberRow[]> {
+  try {
+    const rows = ctx.dawneNumery?.wiersze ?? await readAllById<LegacyNumberRow>('numer z odwołaniem do znaku', (afterId, limit) => {
+      let query = ctx.admin
+        .from('invoices')
+        .select(`${LOCAL_NUMBER_COLUMNS}, notes`)
+        .eq('tenant_id', ctx.tenantId)
+        .eq('direction', 'outgoing')
+        .like('internal_number', '%&#%');
+      if (afterId) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    });
+    if (ctx.dawneNumery) ctx.dawneNumery.wiersze = rows;
+    return rows.filter((r) => dawnyNumerZImportu(r) === numer);
+  } catch (error) {
+    if (!(error instanceof KeysetPageError)) throw error;
+    throw new Error(`Historia KSeF: odczyt numeru faktury z odwołaniem do znaku: ${error.reason}`);
+  }
+}
+
 /**
  * Pozycja dziennika → decyzja tuż przed pobraniem (i przy ponownym
  * sprawdzeniu). Kroki 1, 1b, 2, 3, 4 w tej kolejności — pierwszy, który coś
@@ -362,15 +402,17 @@ export async function classifyForProcessing(
     if (sellerNip) {
       const { data, error } = await ctx.admin
         .from('invoices')
-        .select('id, internal_number')
+        .select('id, internal_number, origin, notes')
         .eq('tenant_id', ctx.tenantId)
         .eq('direction', 'incoming')
         .is('ksef_number', null)
         .eq('seller_nip', sellerNip)
         .eq('issue_date', item.issue_date);
       if (error) throw new Error(`Historia KSeF: odczyt zakupów bez numeru KSeF: ${error.message}`);
-      const copy = ((data ?? []) as Array<{ id: string; internal_number: string | null }>)
-        .find((r) => (r.internal_number ?? '').trim() === item.invoice_number.trim());
+      const candidates = (data ?? []) as Array<{ id: string; internal_number: string | null; origin: string | null; notes: string | null }>;
+      const numer = item.invoice_number.trim();
+      const copy = candidates.find((r) => (r.internal_number ?? '').trim() === numer)
+        ?? candidates.find((r) => dawnyNumerZImportu(r) === numer);
       if (copy) return { action: 'resolve', status: 'skipped', reason: 'already_present', invoiceId: copy.id };
     }
     return { action: 'download', repair: false };
@@ -411,13 +453,15 @@ export async function classifyForProcessing(
   if (variants.length > 0) {
     const { data: numData, error: numError } = await ctx.admin
       .from('invoices')
-      .select('id, origin, internal_number, ksef_number, ksef_status, ksef_environment, buyer_nip, issue_date, gross_total')
+      .select(LOCAL_NUMBER_COLUMNS)
       .eq('tenant_id', ctx.tenantId)
       .eq('direction', 'outgoing')
       .in('internal_number', variants);
     if (numError) throw new Error(`Historia KSeF: odczyt numeru faktury: ${numError.message}`);
-    const sameInternal = ((numData ?? []) as LocalNumberRow[])
+    const exact = ((numData ?? []) as LocalNumberRow[])
       .filter((r) => (r.internal_number ?? '').trim() === trimmed);
+    // Zwykły zapis rozstrzyga jak dotąd; dawnych numerów z „&#” szukamy dopiero, gdy go nie ma.
+    const sameInternal = exact.length > 0 || trimmed === '' ? exact : await readLegacyNumberHolders(ctx, trimmed);
     if (sameInternal.length > 1) return { action: 'block', reason: 'local_conflict', invoiceId: sameInternal[0]!.id };
     const row = sameInternal[0];
     if (row) return classifyNumberHolder(ctx, item, row);
