@@ -27,7 +27,7 @@ import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import type { Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { dodajZaplateReczna } from '@/lib/ksiegowosc/ten-miesiac-zapis';
-import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
+import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, zmianaPoWyslaniu, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 import { pobierzJpkV7m } from '@/lib/ksiegowosc/vat-plik';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
@@ -188,6 +188,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
 
   const wynik = dane.wynik;
   const policzony = wynik?.ok ? wynik : null;
+  const poWyslaniu = zmianaPoWyslaniu(dane);
   // Ta sama granica co `plikJpkV7m`: klient wie od razu, zanim wpisze dane osoby.
   const przedV7m3 = miesiac < '2026-02';
   const odpowiedz: VatTelefonuOdpowiedz = {
@@ -206,7 +207,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
     podpis: policzony
       ? `Według Twoich danych za ${monthLabel(miesiac)}: ${countLabel(policzony.liczbaSprzedazy, ['faktura', 'faktury', 'faktur'])} sprzedaży i ` +
         `${countLabel(policzony.liczbaZakupow, ['koszt', 'koszty', 'kosztów'])} z VAT do odliczenia. ` +
-        `Podatek naliczony obejmuje nadwyżkę z poprzedniej deklaracji (${zl(policzony.nadwyzkaPoprzedniaGr)}). Kwoty deklaracji są w pełnych złotych.`
+        `Podatek naliczony obejmuje nadwyżkę z poprzedniej deklaracji (${zl(policzony.nadwyzkaPoprzedniaGr)}). Kwoty deklaracji są w pełnych złotych.${poWyslaniu ? ` ${poWyslaniu}` : ''}`
       : null,
     plik: {
       mozna: mozePobrac && zakonczony && policzony !== null && !przedV7m3,

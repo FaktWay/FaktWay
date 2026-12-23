@@ -63,6 +63,15 @@ export function nalezyDoOkresuVat(inv: OkresVatWejscie, periodStart: string, per
   return wynik.okres >= periodStart.slice(0, 7) && wynik.okres <= periodEnd.slice(0, 7);
 }
 
+/**
+ * Warunki `or(...)` zapytania o faktury z wystawieniem albo sprzedażą w okresie.
+ * To nadzbiór: dokładny wybór robi `nalezyDoOkresuVat`. Faktura przed dostawą ma
+ * wystawienie przed okresem, a sprzedaż w nim, więc granice sprawdzamy na obu datach.
+ */
+export function filtryOkresuVat(periodStart: string, periodEnd: string): [string, string] {
+  return [`issue_date.gte.${periodStart},sale_date.gte.${periodStart}`, `issue_date.lte.${periodEnd},sale_date.lte.${periodEnd}`];
+}
+
 const WYJSCIE = 'JPK_V7M za ten miesiąc przygotuj z księgową albo, jeśli data sprzedaży na fakturze jest błędna, popraw ją.';
 
 export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {

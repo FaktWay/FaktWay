@@ -8,7 +8,7 @@
  * zgaduje: przychodzi z wejścia, a skąd ją wziąć, rozstrzyga `vat-dane.ts`.
  *
  * Faktura, której plik nie wykaże poprawnie (odwrotne obciążenie, waluta,
- * dokument spoza FaktWay), daje brak z treścią generatora zamiast kwoty.
+ * dokument spoza FaktWay, nierozstrzygnięty okres VAT), daje brak z treścią generatora zamiast kwoty.
  */
 
 import type { ExportExpense } from '@/lib/exports/data-fetcher';

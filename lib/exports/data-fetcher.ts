@@ -21,7 +21,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { nalezyDoOkresuVat, type OkresVatWejscie } from './okres-vat';
+import { filtryOkresuVat, nalezyDoOkresuVat, type OkresVatWejscie } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -101,14 +101,25 @@ export async function fetchInvoicesForExport(
     params.direction === 'received' || params.direction === 'both';
   const needExpenses = params.includeExpenses ?? needReceived;
 
-  await assertAcceptedInvoiceEnvironmentComplete(supabase, {
-    tenantId: params.tenantId,
-    periodStart: params.periodStart,
-    periodEnd: params.periodEnd,
-    direction: params.direction === 'issued' ? 'outgoing' :
-      params.direction === 'received' ? 'incoming' : 'both',
-    environment,
-  });
+  const okres = { tenantId: params.tenantId, periodStart: params.periodStart, periodEnd: params.periodEnd, environment };
+  if (params.okresVat === true && needIssued) {
+    // Z-072: sprzedaż po okresie VAT, więc kontrola obejmuje te same faktury co odczyt niżej.
+    await assertAcceptedInvoiceEnvironmentComplete(supabase, {
+      ...okres,
+      direction: 'outgoing',
+      wybor: {
+        filtry: filtryOkresuVat(params.periodStart, params.periodEnd),
+        nalezy: (row) => nalezyDoOkresuVat(okresVatWejscieZWiersza(row), params.periodStart, params.periodEnd),
+      },
+    });
+    if (needReceived) await assertAcceptedInvoiceEnvironmentComplete(supabase, { ...okres, direction: 'incoming' });
+  } else {
+    await assertAcceptedInvoiceEnvironmentComplete(supabase, {
+      ...okres,
+      direction: params.direction === 'issued' ? 'outgoing' :
+        params.direction === 'received' ? 'incoming' : 'both',
+    });
+  }
 
   // Trzy zapytania niezależne od siebie — odpalane równolegle.
   // Wcześniej szły sekwencyjnie (tenant → issued → received), co dla okresu
@@ -336,13 +347,10 @@ async function fetchInvoiceRows(
       .eq('direction', params.direction === 'issued' ? 'outgoing' : 'incoming')
       .eq('ksef_status', 'accepted')
       .eq('ksef_environment', params.environment);
-    // Okres VAT: faktura z wystawieniem albo sprzedażą w okresie (nadzbiór; dokładny
-    // wybór robi `okres-vat.ts`). Faktura przed dostawą ma wystawienie przed
-    // okresem, a sprzedaż w nim, więc granice sprawdzamy na obu datach.
+    // Okres VAT: nadzbiór po obu datach, dokładny wybór robi `okres-vat.ts`.
+    const [od, doDnia] = filtryOkresuVat(params.periodStart, params.periodEnd);
     query = poOkresieVat
-      ? query
-          .or(`issue_date.gte.${params.periodStart},sale_date.gte.${params.periodStart}`)
-          .or(`issue_date.lte.${params.periodEnd},sale_date.lte.${params.periodEnd}`)
+      ? query.or(od).or(doDnia)
       : query.gte('issue_date', params.periodStart).lte('issue_date', params.periodEnd);
 
     if (params.includeCorrections === false) {
