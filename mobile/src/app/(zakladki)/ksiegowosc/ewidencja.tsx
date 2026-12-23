@@ -270,7 +270,8 @@ function EkranEwidencjiZBazy({ konto }: { konto: KontoFirmy }) {
           </Tekst>
         ) : null}
 
-        {d.wiersze.length === 0 ? (
+        {/* Uwaga mówi, dlaczego lista jest pusta (np. stawki najmu widzi biuro), więc „nie ma przychodów” by jej przeczyło. */}
+        {d.wiersze.length === 0 && d.uwaga ? null : d.wiersze.length === 0 ? (
           <StanPusty ikona="book2-line" tytul="Brak wpisów" opis={`W tym miesiącu ${d.rodzaj === 'kpir' ? 'KPiR' : 'ewidencja'} nie ma ${d.rodzaj === 'kpir' ? 'wpisów' : 'przychodów'}.`} />
         ) : (
           <Sekcja linie naglowek={`${nazwa}, ${tytul}`} stopka={d.podpisSum ?? undefined}>

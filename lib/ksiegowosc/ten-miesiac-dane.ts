@@ -277,7 +277,9 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
   // klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
   const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT);
-  if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set(d7.values())], rozliczenia: tegoMiesiaca, zaplatyReczne };
+  // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
+  const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
+  if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set([...d7.values(), ...brakVat])], rozliczenia: tegoMiesiaca, zaplatyReczne };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
   if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], rozliczenia: tegoMiesiaca, zaplatyReczne, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
@@ -314,7 +316,9 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   let vatBiura: PozycjaZeSkrotem | null | undefined;
   if (opcje.dlaPrzypomnienia && pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
     const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? policz(pytanieOVat) : null;
-    const jawnaPozycja = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik).pozycje.find((poz) => poz.rodzaj === 'vat') : undefined;
+    const jawnaKontrola = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik) : null;
+    const jawnaPozycja = jawnaKontrola?.pozycje.find((poz) => poz.rodzaj === 'vat');
+    zglosAlarmy(jawnaKontrola?.alarmy.filter((a) => a.rodzaj === 'vat') ?? [], { tenantId, straznik: 'ten-miesiac' });
     vatBiura = jawnaPozycja ? zeSkrotem(jawnaPozycja) : null;
   }
 

@@ -41,7 +41,7 @@ export function zdanieZaslonietych(braki: readonly BrakEwidencji[]): string | nu
   if (dokumenty.length === 0) return null;
   return (
     `Stawki przychodów z najmu (${dokumenty.join(', ')}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, ` +
-    'więc tych przychodów nie ma na liście, a sum za ten miesiąc nie podajemy. Plik JPK_EWP je obejmie.'
+    'więc w ewidencji poniżej nie ma tych przychodów, a sum za ten miesiąc nie podajemy.'
   );
 }
 

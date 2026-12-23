@@ -563,6 +563,28 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(m.tabele.tax_settlements).toEqual([expect.objectContaining({ rodzaj: 'vat', kwota_gr: VAT_GR })]);
   });
 
+  it.each([
+    ['flagi', () => m.bledy.add('global_feature_flags')],
+    ['biura', () => m.bledy.add('biuro_klienci')],
+    ['VAT', () => { m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT }; }],
+  ])('zatwierdzenie karty z kwotą VAT przy błędzie odczytu %s: odmowa z powodem i bez zapisu', async (_n, zepsuj) => {
+    firmaBezBiura();
+    const jawne = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    const vat = jawne.ok ? jawne.pozycje.find((p) => p.rodzaj === 'vat') : undefined;
+    if (!vat?.ok) throw new Error('brak kwoty VAT w firmie bez biura');
+    zepsuj();
+    expect(await zatwierdzMiesiac({ client: baza, tenantId: FIRMA, userId: 'wlasciciel' }, { miesiac: MIESIAC, skroty: { vat: vat.wejsciaHash } })).toEqual({ success: false, error: BLAD_ODCZYTU_VAT });
+    expect(m.tabele.tax_settlements).toEqual([]);
+  });
+
+  it('firma bez biura z brakiem w danych VAT: strona podaje powód obok zasady biura', async () => {
+    firmaBezBiura();
+    m.vat = { ok: true, miesiac: MIESIAC, nadwyzka: { zl: 0, zrodlo: 'klient' }, wysylki: [], wynik: { ok: false, brak: 'Faktury z brakami.' } };
+    const html = await strona();
+    expect(html).toContain('Faktury z brakami.');
+    expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+  });
+
   it('ulga na start: przypomnienie nie wymienia składek społecznych, a klient nie dowiaduje się, że zasłonięta kwota to 0 zł', async () => {
     m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-08-01', chorobowe: false };
     const dane = await czytajTenMiesiac(baza, FIRMA, MIESIAC);

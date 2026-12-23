@@ -335,7 +335,6 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       const html = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
       expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
       expect(html).toContain('(FV/1/2026)');
-      expect(html).toContain('Plik JPK_EWP je obejmie.');
       expect(html).toContain('Plik od 01.01.2026 do 31.03.2026 obejmuje też przychody z najmu');
       expect(html).not.toMatch(/nie powstaje|Braki w ewidencji|zgłoszeniu w Pomocy|2[\s\u00a0]?000,00/);
 
@@ -353,11 +352,27 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       strona.supabase = atrapa(zBrakiem).client;
       const htmlBrak = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
       expect(htmlBrak).toContain('plik JPK_EWP nie powstaje');
+      expect(htmlBrak).not.toContain('obejmuje też przychody z najmu');
       expect(htmlBrak).toContain('powstanie, gdy ewidencja nie będzie mieć braków');
       expect(await pobierzJpkEwp(
         { client: atrapa(zBrakiem).client, tenantId: 'firma-1', userId: 'u1' } as never,
         { rok: 2026, doMiesiaca: 3, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1990-01-01' },
       )).toMatchObject({ success: false, error: expect.stringContaining('dopóki ewidencja ma braki') });
+
+      // Miesiąc z samym najmem: ani strona, ani telefon nie piszą, że nie ma przychodów; plik dalej jest.
+      const samNajem = { ...dane, faktury: [faktura()], pozycje: [] };
+      strona.supabase = atrapa(samNajem).client;
+      const htmlNajem = renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never));
+      expect(htmlNajem).toContain('(FV/1/2026) pokazujemy tylko biuru');
+      expect(htmlNajem).not.toMatch(/ewidencja nie ma przychodów|nie ma wpisów, więc plik/);
+      const telefonNajem = await (await ledgerForMobile({ ...(wywolujacy as object), db: atrapa(samNajem).client } as never, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefonNajem).toMatchObject({ wiersze: [], braki: [], uwaga: expect.stringContaining('FV/1/2026'), plik: { mozna: true } });
+
+      // Prawdziwy brak we wcześniejszym miesiącu: marzec nie obiecuje pliku, a karta pliku odmawia.
+      const brakWczesniej = { ...dane, faktury: [faktura({ id: 'f0', issue_date: '2026-01-05', sale_date: '2026-01-05' }), faktura()], pozycje: [], wersje: [{ ...dane.wersje[0], valid_from: '2026-02-01' }] };
+      const telefonBrak = await (await ledgerForMobile({ ...(wywolujacy as object), db: atrapa(brakWczesniej).client } as never, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json();
+      expect(telefonBrak.uwaga).not.toContain('JPK_EWP');
+      expect(telefonBrak.plik).toMatchObject({ mozna: false, opis: expect.stringContaining('Braki są w miesiącach: styczeń 2026') });
       // Tabela ma tylko zwykły wiersz (stawki z formularza wpisu są poza nią), a sum miesiąca nie ma.
       const wiersze = /<tbody[\s\S]*?<\/tbody>/.exec(html)?.[0] ?? '';
       expect(wiersze).toContain('FV/0/2026');

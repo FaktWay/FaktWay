@@ -62,7 +62,10 @@ export interface OpcjeOdczytu {
    * `czytajTenMiesiac` po sprawdzeniu pracownika biura (`lib/biuro/widok-kwot.ts`).
    */
   kwotyDlaBiura?: boolean;
-  /** Plik JPK_EWP (Z-018): próg najmu jak bez zasłaniania, bo dokument dla urzędu musi mieć komplet wierszy. */
+  /**
+   * Plik JPK_EWP (Z-018): świadomy wyjątek od zasłaniania. Dokument dla urzędu musi mieć komplet wierszy ze stawkami
+   * i powstaje jak przed zasadą „kwoty widzi biuro”; nie ma w nim kwoty podatku ani składek.
+   */
   doPliku?: true;
 }
 
@@ -273,7 +276,6 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
 export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
   const brak = brakujace(rok, ['ryczalt']).find((b) => b.powod !== 'brak_liczby');
   if (brak) return { brak: brak.komunikat };
-  if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   const l = parametryRoku(rok)?.ryczalt.liczby;
   const progGr = l?.progStawki8_5.wartosc ?? null;
   const stawkaNajmuPb = l?.stawka8_5.wartosc ?? null;
@@ -281,6 +283,8 @@ export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
   if (progGr === null || stawkaNajmuPb === null || stawkaPonadProgPb === null) {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
+  // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }
 

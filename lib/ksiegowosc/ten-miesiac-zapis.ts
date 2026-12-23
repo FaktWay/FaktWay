@@ -22,6 +22,7 @@ import {
   stabilnyJson,
   zWierszaRozliczenia,
 } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { bladDatyZaplatyRecznej, wejsciaZaplatyRecznej, zaplataRecznaSchema, type ZaplataRecznaWejscie } from '@/lib/ksiegowosc/zaplata-reczna';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { bladOdczytuWylacznika, odmowaWylacznika, type StanWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
@@ -100,6 +101,9 @@ export async function zatwierdzMiesiac(ctx: RozliczeniaKontekst, wejscie: z.inpu
 
   const ostatnie = aktualne(dane.rozliczenia);
   const doZapisu = doZatwierdzenia(dane);
+  // Z-018: karta miała kwotę VAT, a teraz nie udało się jej odczytać: odmowa z powodem, nie „już zatwierdzony”.
+  const bladVat = dane.pozycje.find((p) => p.rodzaj === 'vat' && !p.ok && p.brak === BLAD_ODCZYTU_VAT);
+  if (bladVat && !bladVat.ok && skroty.vat !== undefined) return { success: false, error: bladVat.brak };
   // Z-018: karta sprzed przyjścia biura ma skrót pozycji, której kwotę widzi teraz tylko biuro: to zmiana, więc bez zapisu części.
   const zasloniete = dane.pozycje.some((p) => !p.ok && brakZasadyBiura(p.brak) && skroty[p.rodzaj] !== undefined);
   if (zasloniete || doZapisu.some((p) => skroty[p.rodzaj] !== p.wejsciaHash)) {
