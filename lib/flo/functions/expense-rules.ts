@@ -223,7 +223,8 @@ export interface ReviewedExpense {
 
 /** Dokument tego samego sprzedawcy — do widełek i do kontroli spójności. */
 export interface SellerExpense {
-  grossAmount: number;
+  /** Brutto w złotych; `null`, gdy złotych nie znamy (waluta bez kursu). */
+  grossAmount: number | null;
   kpirColumn: string | null;
 }
 
@@ -269,7 +270,7 @@ export function collectSellerAmounts(
 ): { amounts: number[]; mixed: boolean } {
   const amounts = expenses
     .map((e) => e.grossAmount)
-    .filter((a) => Number.isFinite(a) && a > 0);
+    .filter((a): a is number => a !== null && Number.isFinite(a) && a > 0);
 
   const mixed = expenses.some(
     (e) => e.kpirColumn !== null && e.kpirColumn !== kpirColumn,
@@ -363,8 +364,8 @@ export function productionRuleLearningSources(): RuleLearningSources {
 
       return data.map((row) => ({
         // Widełki są w złotych: tysiąc euro bez kursu to nie tysiąc złotych.
-        // Zero odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
-        grossAmount: storedGrossPln(row) ?? 0,
+        // `null` odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
+        grossAmount: storedGrossPln(row),
         kpirColumn: row.kpir_column,
       }));
     },

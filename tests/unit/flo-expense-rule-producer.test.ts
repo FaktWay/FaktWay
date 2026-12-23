@@ -14,6 +14,8 @@ import {
 } from '@/lib/flo/functions/expense-rules';
 
 import { readSellerHistory } from '@/lib/flo/functions/expense-review';
+import { withPlnConfirmation } from '@/lib/expenses/ocr-currency-review';
+import { costInPln } from '@/lib/ocr/currency';
 
 import { createFakeDb } from './flo-fake-db';
 
@@ -266,6 +268,16 @@ describe('W-03 — bramki', () => {
 });
 
 describe('widełki liczą się tylko ze złotych (Z-006)', () => {
+  /** Koszt 100 euro przeliczony i zapisany tak, jak robi to odczyt dokumentu. */
+  const przeliczony = () => {
+    const wynik = costInPln(
+      { currency: 'EUR', net_amount: 100, vat_amount: 0, gross_amount: 100 },
+      '2026-11-10',
+      { found: true, rate: { currency: 'EUR', mid: 4.2, tableNo: '217/A/NBP/2026', effectiveDate: '2026-11-09' }, gapDays: 1 },
+    );
+    if (wynik.kind !== 'pln') throw new Error('brak kursu');
+    return { gross_amount: wynik.gross, ocr_extracted_data: JSON.parse(JSON.stringify({ currency: 'EUR', fx: wynik.fx })) };
+  };
   const koszt = (id: string, pola: Record<string, unknown> = {}) => ({
     id, tenant_id: TENANT, seller_name: 'Adobe', seller_nip: null, gross_amount: 100, kpir_column: 'col_13',
     category_label: 'oprogramowanie', ...pola,
@@ -291,11 +303,14 @@ describe('widełki liczą się tylko ze złotych (Z-006)', () => {
   });
 
   it.each([
-    ['z kursem przy koszcie', { fx: { currency: 'EUR', mid: 4.2 } }],
-    ['ze złotymi potwierdzonymi przez klienta', { pln_confirmation: { by: 'user-1' } }],
+    ['z kursem zapisanym przez odczyt dokumentu', przeliczony()],
+    ['ze złotymi potwierdzonymi przez klienta', {
+      gross_amount: 420, ocr_extracted_data: withPlnConfirmation({ currency: 'EUR' }, 'user-1', NOW.toISOString()),
+    }],
   ])('koszt w euro %s jest już w złotych i się liczy', async (_nazwa, pola) => {
-    const wynik = await zapytaj(koszt('k1'), koszt('k2', { gross_amount: 420, ocr_extracted_data: { currency: 'EUR', ...pola } }));
+    const wynik = await zapytaj(koszt('k1'), koszt('k2', pola));
     expect(wynik.payload).toMatchObject({ minAmount: 40, maxAmount: 1050 });
+    expect((await readSellerHistory(TENANT, 'Adobe')).entries?.map((e) => e.grossPln)).toEqual([100, 420]);
   });
 
   it.each([
