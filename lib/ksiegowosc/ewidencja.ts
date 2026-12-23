@@ -104,7 +104,7 @@ export interface WejscieEwidencji {
   najem?: ProgNajmu;
 }
 
-export type ProgNajmu = { progGr: number; stawkaNajmuPb: number; stawkaPonadProgPb: number } | { brak: string; zasloniety?: true };
+export type ProgNajmu = { progGr: number; stawkaNajmuPb: number; stawkaPonadProgPb: number } | { brak: string };
 
 export interface WierszEwidencji {
   /** K_1, numer kolejny w roku. */
@@ -134,8 +134,6 @@ export interface BrakEwidencji {
   dzien: string;
   dokument: string;
   komunikat: string;
-  /** Z-018: danych nie brakuje, tylko stawkę najmu widzi samo biuro; taki wiersz zabiera sumy na ekranie, ale nie plik JPK_EWP. */
-  zasloniety?: true;
 }
 
 export interface PominietaFaktura {
@@ -432,8 +430,8 @@ function progNajmu(wiersze: WierszBezLp[], wejscie: WejscieEwidencji, braki: Bra
     (a, b) => a.dataPrzychodu.localeCompare(b.dataPrzychodu) || a.dataWpisu.localeCompare(b.dataWpisu) || a.dowod.localeCompare(b.dowod, 'pl'),
   );
   let pierwszyBrak = braki.reduce<string | null>((min, b) => (min === null || b.dzien < min ? b.dzien : min), null);
-  const dodajBrak = (w: WierszBezLp, komunikat: string, zasloniety?: true) => {
-    braki.push({ dzien: w.dataPrzychodu, dokument: w.dowod, komunikat, ...(zasloniety ? { zasloniety } : {}) });
+  const dodajBrak = (w: WierszBezLp, komunikat: string) => {
+    braki.push({ dzien: w.dataPrzychodu, dokument: w.dowod, komunikat });
     if (pierwszyBrak === null || w.dataPrzychodu < pierwszyBrak) pierwszyBrak = w.dataPrzychodu;
   };
   const wynik: WierszBezLp[] = [];
@@ -445,8 +443,7 @@ function progNajmu(wiersze: WierszBezLp[], wejscie: WejscieEwidencji, braki: Bra
       continue;
     }
     if ('brak' in n) {
-      if (n.zasloniety) dodajBrak(w, `${w.dowod}: ${n.brak}`, true);
-      else dodajBrak(w, `${w.dowod}: ${n.brak} ${POMOC_TEKST}`);
+      dodajBrak(w, `${w.dowod}: ${n.brak} ${POMOC_TEKST}`);
       continue;
     }
     if (pierwszyBrak !== null && pierwszyBrak <= w.dataPrzychodu) {

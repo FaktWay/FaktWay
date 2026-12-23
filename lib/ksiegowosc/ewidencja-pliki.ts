@@ -136,7 +136,7 @@ export async function pobierzJpkEwp(ctx: KontekstPliku, wejscie: z.input<typeof 
   const koniec = koniecMiesiaca(rok, doMiesiaca);
   const doDnia = koniec < dzis ? koniec : dzis;
 
-  const wynik = await czytajEwidencje(client, ctx.tenantId, rok, { doPliku: true });
+  const wynik = await czytajEwidencje(client, ctx.tenantId, rok);
   if (!wynik.ok) return { success: false, error: wynik.komunikat };
   const braki = brakiOkresu(wynik.ewidencja, od, doDnia);
   if (braki.length > 0) {
