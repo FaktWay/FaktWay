@@ -12,6 +12,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
@@ -23,6 +24,7 @@ import {
   type CreateProposalInput,
   type CreateProposalResult,
 } from '@/lib/flo/proposals';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
@@ -139,12 +141,94 @@ const WAZNOSC_DNI = 30;
  * wywołanie odświeża otwartą kartę zamiast stawiać drugą.
  *
  * Błędne pytanie to wyjątek, zanim powstanie którakolwiek karta.
+ *
+ * Firma prowadzona przez biuro dostaje przy nowych kartach jedno powiadomienie
+ * o wszystkich otwartych pytaniach, najwyżej jedno dziennie (Z-033). Nieudane nie
+ * cofa kart. `powiadom: false` jest dla danych demo.
  */
-export async function zapytajKlienta(tenantId: string, pytania: readonly Pytanie[]): Promise<WynikPytania[]> {
+export async function zapytajKlienta(
+  tenantId: string,
+  pytania: readonly Pytanie[],
+  { powiadom = true }: { powiadom?: boolean } = {},
+): Promise<WynikPytania[]> {
   pytania.forEach(sprawdzPytanie);
   const wyniki: WynikPytania[] = [];
   for (const pytanie of pytania) wyniki.push(await zadajPytanie(tenantId, pytanie));
+
+  const zywe = new Set(wyniki.flatMap((w) => (w.status === 'created' || w.status === 'updated' ? [w.id] : [])));
+  if (powiadom && zywe.size > 0) {
+    await powiadomOPytaniach(tenantId, async () => {
+      const otwarte = await otwartePytania(tenantId, new Date());
+      // Karta z dziś, a nie tylko utworzona w tym wywołaniu: ponowienie zadania przerwanego
+      // przed zapisem widzi ją jako `updated`. Odświeżenie starszej karty nie jest powodem.
+      const dzis = todayInWarsaw();
+      const nowe = otwarte.some((k) => zywe.has(k.id) && todayInWarsaw(new Date(k.created_at)) === dzis);
+      return nowe ? otwarte.length : 0;
+    });
+  }
   return wyniki;
+}
+
+const STRONA_PYTAN = 100;
+
+/** Wszystkie karty firmy, które czekają na odpowiedź klienta. */
+async function otwartePytania(tenantId: string, teraz: Date): Promise<FloProposalRow[]> {
+  const otwarte: FloProposalRow[] = [];
+  for (let ostatnie: string | null = null; ; ) {
+    let zapytanie = floDb()
+      .from('flo_proposals')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('status', 'open')
+      .in('kind', RODZAJE_PYTAN_DO_KLIENTA);
+    if (ostatnie !== null) zapytanie = zapytanie.gt('id', ostatnie);
+    const { data, error } = await zapytanie.order('id', { ascending: true }).limit(STRONA_PYTAN);
+    if (error) throw new Error(error.message);
+    const strona = data ?? [];
+    const koszty = await kosztyPytan(tenantId, strona);
+    otwarte.push(
+      ...strona.filter((k) => czyPytanieDoKlienta(k, koszty.get(String(k.payload?.expenseId)) ?? null, teraz)),
+    );
+    if (strona.length < STRONA_PYTAN) return otwarte;
+    ostatnie = strona[strona.length - 1]!.id;
+  }
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Koszty z kart `expense.review`, bo tylko przy nich koszt rozstrzyga. */
+async function kosztyPytan(tenantId: string, karty: readonly FloProposalRow[]): Promise<Map<string, KosztPytania>> {
+  const ids = [
+    ...new Set(
+      karty.flatMap(({ kind, payload }) =>
+        // Zły identyfikator w ładunku nie może zatrzymać całego odczytu.
+        kind === 'expense.review' && typeof payload?.expenseId === 'string' && UUID.test(payload.expenseId)
+          ? [payload.expenseId]
+          : [],
+      ),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+  // `types/database.ts` nie zna jeszcze `expense_ksef_copies`.
+  const client = createAdminClient() as unknown as SupabaseClient;
+  const [koszty, kopie] = await Promise.all([
+    client.from('expenses').select('id, source, ksef_invoice_id').eq('tenant_id', tenantId).in('id', ids),
+    client
+      .from('expense_ksef_copies')
+      .select('copy_expense_id')
+      .eq('tenant_id', tenantId)
+      .eq('status', 'linked')
+      .in('copy_expense_id', ids),
+  ]);
+  const error = koszty.error ?? kopie.error;
+  if (error) throw new Error(error.message);
+  const polaczone = new Set((kopie.data ?? []).map((k) => k.copy_expense_id as string));
+  return new Map(
+    (koszty.data ?? []).map((k) => [
+      k.id as string,
+      { id: k.id, source: k.source, ksef_invoice_id: k.ksef_invoice_id, polaczonaKopia: polaczone.has(k.id) },
+    ]),
+  );
 }
 
 async function zadajPytanie(tenantId: string, pytanie: Pytanie): Promise<WynikPytania> {
