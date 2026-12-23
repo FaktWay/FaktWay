@@ -122,7 +122,7 @@ function martweLinki(): Link[] {
 /**
  * Znany dług — lista nie może rosnąć po cichu ani trzymać wpisów naprawionych.
  * Wszystkie wpisy siedzą w kodzie, który jeszcze nie działa (producenci Flo
- * bez podpięcia, martwy job) — dlatego zapisane, a nie naprawione na ślepo.
+ * bez podpięcia, martwy job, panel biura za wyłączoną flagą) — dlatego zapisane, a nie naprawione na ślepo.
  */
 const BRAK_STRONY_KONTRAHENTA =
   'nie ma strony /contractors/[id] — przed podpięciem producenta: strona albo inny cel';
@@ -134,6 +134,9 @@ const ZNANE: Record<string, string> = {
   'lib/flo/functions/rate-raise.ts /contractors/*': BRAK_STRONY_KONTRAHENTA,
   // Jest tylko /payments/overdue. B-01 bez producenta.
   'lib/flo/functions/month-close.ts /payments': 'nie ma strony /payments',
+  // Zadanie Z-028 każe linkować od razu; panel biura jest za wyłączoną flagą `biuroEnabled`.
+  'app/(dashboard)/biuro/klienci/_components/tablica-klientow.tsx /biuro/klient/*':
+    'stronę klienta dodaje Z-031, przed włączeniem flagi',
 };
 
 describe('linki wewnętrzne', () => {

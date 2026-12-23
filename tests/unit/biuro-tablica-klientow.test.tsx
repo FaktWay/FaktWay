@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useSyncExternalStore } from 'react';
+import { act, startTransition, useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   zapis: vi.fn(),
   sesja: vi.fn(),
   toast: vi.fn(),
+  sukces: vi.fn(),
   push: vi.fn(),
   revalidate: vi.fn(),
 }));
@@ -35,28 +36,27 @@ window.history.replaceState = (...a: Parameters<History['replaceState']>) => {
   oryginalne(...a);
   sluchacze.forEach((s) => s());
 };
-const subskrybuj = (s: () => void) => {
-  sluchacze.add(s);
-  return () => void sluchacze.delete(s);
-};
-let ostatnie = { search: '', parametry: new URLSearchParams() };
-const parametryAdresu = () => {
-  if (ostatnie.search !== window.location.search) {
-    ostatnie = { search: window.location.search, parametry: new URLSearchParams(window.location.search) };
-  }
-  return ostatnie.parametry;
-};
+/** Next podmienia parametry w `startTransition`, więc trwające przejście by je wstrzymało. */
+function useParametryAdresu() {
+  const [parametry, setParametry] = useState(() => new URLSearchParams(window.location.search));
+  useEffect(() => {
+    const odswiezParametry = () => startTransition(() => setParametry(new URLSearchParams(window.location.search)));
+    sluchacze.add(odswiezParametry);
+    return () => void sluchacze.delete(odswiezParametry);
+  }, []);
+  return parametry;
+}
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
   },
   usePathname: () => '/biuro/klienci',
-  useSearchParams: () => useSyncExternalStore(subskrybuj, parametryAdresu),
+  useSearchParams: () => useParametryAdresu(),
   useRouter: () => ({ push: mocks.push, prefetch: () => {}, refresh: () => {}, replace: () => {} }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
-vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
+vi.mock('sonner', () => ({ toast: { error: mocks.toast, success: mocks.sukces } }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => mocks.flaga }));
 const klient = {
   rpc: async (nazwa: string, argumenty: unknown) => {
@@ -160,6 +160,7 @@ beforeEach(() => {
   mocks.zapis.mockReset().mockResolvedValue({ data: null, error: null });
   mocks.sesja.mockReset().mockResolvedValue({ supabase: klient, user: { id: 'u-1', email: null } });
   mocks.toast.mockReset();
+  mocks.sukces.mockReset();
   mocks.push.mockReset();
   mocks.revalidate.mockReset();
   host = document.createElement('div');
@@ -303,6 +304,7 @@ describe('„Dokumenty kompletne”', () => {
     expect(dokumenty()).toEqual(ZROBIONE);
     expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
     expect(mocks.revalidate).toHaveBeenCalledWith('/biuro/klienci');
+    expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 
     expect(przycisk(karty()[0]!)!.textContent).toBe('Cofnij komplet');
     await kliknij(przycisk(karty()[0]!));
@@ -311,6 +313,28 @@ describe('„Dokumenty kompletne”', () => {
       'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
     ]));
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('trwający zapis nie wstrzymuje filtrów', async () => {
+    let odpowiedz!: (w: unknown) => void;
+    mocks.zapis.mockReturnValueOnce(new Promise((r) => (odpowiedz = r)));
+    await otworz([wiersz(0), spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[1]!));
+    await wybierz('Rodzaj', 'Działalności');
+    expect(nazwy()).toEqual(['Firma 00']);
+    await act(async () => odpowiedz({ data: null, error: null }));
+  });
+
+  it('utrata połączenia w przeglądarce: stan bez zmian i komunikat', async () => {
+    // Rzut poza `try` akcji odrzuca obietnicę w przeglądarce tak samo jak zerwane połączenie.
+    mocks.revalidate.mockImplementation(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    await otworz([spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
+    expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(false);
   });
 
   it('nowy odczyt z serwera wygrywa z tym, co ekran zapamiętał', async () => {
@@ -326,7 +350,7 @@ describe('„Dokumenty kompletne”', () => {
     ['odmowa bazy', () => mocks.zapis.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
     ['błąd bazy', () => mocks.zapis.mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
     ['sesja wygasła', () => mocks.sesja.mockRejectedValue(new ActionAuthError('Niezalogowany')), 'Niezalogowany'],
-    ['brak sieci', () => mocks.sesja.mockRejectedValue(new Error('fetch failed')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['awaria sprawdzenia sesji', () => mocks.sesja.mockRejectedValue(new Error('fetch failed')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
     ['wyłączona flaga', () => { mocks.flaga = false; }, 'Panel biura jest niedostępny. Odśwież stronę.'],
   ])('%s: stan bez zmian i komunikat', async (_opis, ustaw, komunikat) => {
     await otworz([spolka()]);

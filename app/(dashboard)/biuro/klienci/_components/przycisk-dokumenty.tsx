@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -14,20 +14,25 @@ export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onZapisan
   komplet: boolean;
   onZapisane: (komplet: boolean) => void;
 }) {
-  const [pending, startTransition] = useTransition();
+  // Nie `useTransition`: trwająca akcja wstrzymałaby wtedy filtry i przejście do klienta.
+  const [pending, setPending] = useState(false);
   const tekst = komplet ? 'Cofnij komplet' : 'Dokumenty kompletne';
 
-  const zapisz = () => {
-    startTransition(async () => {
-      try {
-        const wynik = await oznaczDokumentyAction({ tenantId, miesiac, komplet: !komplet });
-        if (wynik.success) onZapisane(!komplet);
-        else toast.error(wynik.error);
-      } catch {
-        // Akcja nie doszła do serwera albo odpowiedź nie wróciła.
-        toast.error('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
-      }
-    });
+  const zapisz = async () => {
+    setPending(true);
+    try {
+      const wynik = await oznaczDokumentyAction({ tenantId, miesiac, komplet: !komplet });
+      if (wynik.success) {
+        onZapisane(!komplet);
+        // Przy filtrze stanu wiersz może zaraz zniknąć z listy.
+        toast.success(komplet ? `Cofnięto komplet dokumentów: ${nazwa}` : `Dokumenty kompletne: ${nazwa}`);
+      } else toast.error(wynik.error);
+    } catch {
+      // Akcja nie doszła do serwera albo odpowiedź nie wróciła.
+      toast.error('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
@@ -38,7 +43,7 @@ export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onZapisan
       className="[@media(pointer:coarse)]:h-11"
       disabled={pending}
       aria-label={`${tekst}: ${nazwa}`}
-      onClick={zapisz}
+      onClick={() => void zapisz()}
     >
       {pending ? 'Zapisuję…' : tekst}
     </Button>
