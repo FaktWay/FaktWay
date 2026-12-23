@@ -16,7 +16,12 @@
  * zasługuje na nią ten, kto mówi „nie” dwa razy pod rząd.
  */
 
-import { floDb, type FloDbClient, type FloDecisionRow } from '@/lib/flo/db-types';
+import {
+  floDb,
+  type FloCardDecision,
+  type FloDbClient,
+  type FloDecisionRow,
+} from '@/lib/flo/db-types';
 import { readAllByKey } from '@/lib/pagination/keyset';
 import type { FloProposalKind } from '@/types/flo';
 
@@ -62,8 +67,6 @@ export const CROWD_WINDOW_DAYS = 30;
 /** Na jak długo. Kwartał to dość, żeby sytuacja klienta zdążyła się zmienić. */
 export const MUTE_DAYS = 90;
 
-export type FloDecision = 'accepted' | 'dismissed';
-
 export interface DecisionState {
   accepted: number;
   dismissed: number;
@@ -71,41 +74,8 @@ export interface DecisionState {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Reguła (funkcja czysta — całe sedno, testowalne bez bazy)
+// Czy cisza trwa (funkcja czysta)
 // ═══════════════════════════════════════════════════════════════
-
-export function nextDecisionState(
-  current: DecisionState | null,
-  decision: FloDecision,
-  now: Date = new Date(),
-): DecisionState {
-  const state: DecisionState = current ?? {
-    accepted: 0,
-    dismissed: 0,
-    mutedUntil: null,
-  };
-
-  if (decision === 'accepted') {
-    return {
-      accepted: state.accepted + 1,
-      // Seria odrzuceń przerwana — licznik od zera.
-      dismissed: 0,
-      // Skoro klient właśnie z tego skorzystał, cisza traci sens.
-      mutedUntil: null,
-    };
-  }
-
-  const dismissed = state.dismissed + 1;
-  const shouldMute = dismissed >= MUTE_AFTER_DISMISSALS;
-
-  return {
-    accepted: state.accepted,
-    dismissed,
-    mutedUntil: shouldMute
-      ? new Date(now.getTime() + MUTE_DAYS * 86_400_000).toISOString()
-      : state.mutedUntil,
-  };
-}
 
 export function isMutedAt(
   state: DecisionState | null,
@@ -181,60 +151,49 @@ export function silenceVerdict(
 // Zapis i odczyt
 // ═══════════════════════════════════════════════════════════════
 
-export async function recordDecision(
-  tenantId: string,
-  kind: string,
-  decision: FloDecision,
-  now: Date = new Date(),
-  db: FloDbClient = floDb(),
-): Promise<DecisionState> {
-  const current = await readState(tenantId, kind, db);
-  const next = nextDecisionState(current, decision, now);
-
-  const { error } = await db.from('flo_decisions').upsert(
-    {
-      tenant_id: tenantId,
-      kind,
-      accepted: next.accepted,
-      dismissed: next.dismissed,
-      muted_until: next.mutedUntil,
-      last_at: now.toISOString(),
-    },
-    { onConflict: 'tenant_id,kind' },
-  );
-
-  if (error) throw new Error(error.message);
-  return next;
+export interface CloseProposalInput {
+  proposalId: string;
+  tenantId: string;
+  /** Kto odpowiedział. Przy `accepted` osoba jest już na karcie (`approved_by`). */
+  userId: string;
+  decision: FloCardDecision;
+  /** Dokładane do ładunku karty po wykonaniu (zapis cofnięcia). */
+  payload?: Record<string, unknown>;
 }
 
 /**
- * Wyciszenie na życzenie — przycisk „nigdy więcej takich”.
+ * Zamyka kartę i zapisuje decyzję w JEDNEJ transakcji (`flo_close_proposal`,
+ * migracja 00247). Jedyna droga zapisu odpowiedzi do pamięci decyzji.
  *
- * Osobne od `recordDecision`, bo to nie jest drugie odrzucenie z rzędu,
- * tylko jasna prośba. Czekanie z ciszą do kolejnego razu byłoby ignorowaniem
- * tego, co człowiek właśnie powiedział.
+ * `false` = karta ma już inny stan i nic się nie zapisało. Błąd bazy to
+ * wyjątek, a karta i pamięć zostają wtedy takie, jakie były.
+ *
+ * | Decyzja | Co zapisuje |
+ * |---|---|
+ * | `accepted` | przyjęcie rodzaju i sprawy: licznik +1, odrzucenia i cisza od zera |
+ * | `not_now` | odrzucenie TEJ sprawy (faktury, sprzedawcy, miesiąca), nie rodzaju |
+ * | `never` | cisza w całym rodzaju od razu, bo to jasna prośba |
+ * | `never_subject` | cisza w tej sprawie od razu |
+ * | `silence_subject` | cisza w tej sprawie, która nie jest odmową: licznik odrzuceń bez zmian |
  */
-export async function muteKind(
-  tenantId: string,
-  kind: string,
+export async function closeProposal(
+  { proposalId, tenantId, userId, decision, payload }: CloseProposalInput,
   now: Date = new Date(),
   db: FloDbClient = floDb(),
-): Promise<void> {
-  const current = await readState(tenantId, kind, db);
-  const { error } = await db.from('flo_decisions').upsert(
-    {
-      tenant_id: tenantId,
-      kind,
-      accepted: current?.accepted ?? 0,
-      dismissed: Math.max(current?.dismissed ?? 0, MUTE_AFTER_DISMISSALS),
-      muted_until: new Date(
-        now.getTime() + MUTE_DAYS * 86_400_000,
-      ).toISOString(),
-      last_at: now.toISOString(),
-    },
-    { onConflict: 'tenant_id,kind' },
-  );
+): Promise<boolean> {
+  const { data, error } = await db.rpc('flo_close_proposal', {
+    p_proposal_id: proposalId,
+    p_tenant_id: tenantId,
+    p_from_status: decision === 'accepted' ? 'executing' : 'open',
+    p_decision: decision,
+    p_user_id: userId,
+    p_now: now.toISOString(),
+    p_mute_after: MUTE_AFTER_DISMISSALS,
+    p_mute_until: new Date(now.getTime() + MUTE_DAYS * 86_400_000).toISOString(),
+    p_payload: payload ?? null,
+  });
   if (error) throw new Error(error.message);
+  return data === true;
 }
 
 /** Przywrócenie z ekranu ustawień — cisza musi być odwracalna. */
@@ -320,7 +279,7 @@ async function readMuted(
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Cisza: odczyt i zapis
+// Cisza: odczyt
 // ═══════════════════════════════════════════════════════════════
 
 /**
@@ -361,37 +320,6 @@ export async function isSilenced(
   db: FloDbClient = floDb(),
 ): Promise<SilenceVerdict> {
   return silenceVerdict(await readDecisionRows(tenantId, db), kind, topicKey, now);
-}
-
-/**
- * Zapis odpowiedzi „nie" — na poziomie SPRAWY, nie rodzaju.
- *
- * Klucz tematu identyfikuje sprawę (faktura, sprzedawca, miesiąc), więc
- * dwa „nie" o tej samej sprawie uciszają właśnie ją. Odpowiedzi o różnych
- * sprawach zbiera dopiero reguła tłumu.
- */
-export async function recordSubjectDismissal(
-  tenantId: string,
-  topicKey: string,
-  now: Date = new Date(),
-  db: FloDbClient = floDb(),
-): Promise<DecisionState> {
-  return recordDecision(tenantId, topicKey, 'dismissed', now, db);
-}
-
-/**
- * Cisza w jednej sprawie na życzenie — bez czekania na drugie „nie".
- *
- * To samo co `muteKind`, tylko kluczem jest temat karty. Osobna nazwa, bo
- * `muteKind(tenant, 'expense.rule:Adobe')` czytałoby się jak pomyłka.
- */
-export async function muteSubject(
-  tenantId: string,
-  topicKey: string,
-  now: Date = new Date(),
-  db: FloDbClient = floDb(),
-): Promise<void> {
-  return muteKind(tenantId, topicKey, now, db);
 }
 
 async function readState(

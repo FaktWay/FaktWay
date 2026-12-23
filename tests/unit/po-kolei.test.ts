@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ETYKIETY_ZGODY, etykietaWazna } from '@/scripts/filtr/straz.mjs';
 
@@ -12,7 +12,8 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * `scripts/dev/po-kolei.sh`: ciężkie polecenia (build, lokalny E2E, lokalna baza) z wielu
- * worktree jednego repo idą na tym samym komputerze po kolei. Prawdziwe repo i worktree.
+ * worktree jednego repo idą na tym samym komputerze po kolei, a z `--pas` tylko w swoim pasie.
+ * Prawdziwe repo i worktree.
  */
 const SKRYPT = resolve(__dirname, '../../scripts/dev/po-kolei.sh');
 
@@ -20,29 +21,40 @@ let dir = '';
 let env: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
 let dziennik = '';
 let bin = '';
-const narzedzie = (nazwa: string, tresc: string) => writeFileSync(join(bin, nazwa), `#!/bin/sh\n${tresc}\n`, { mode: 0o755 });
+let wspolne = '';
+const narzedzie = (nazwa: string, tresc: string, gdzie = bin) => writeFileSync(join(gdzie, nazwa), `#!/bin/sh\n${tresc}\n`, { mode: 0o755 });
 const GB = 1024 * 1024;
 const miejsce = (wolne: number, odzysk = 0, system = 'Darwin') =>
   Object.assign(env, { SYSTEM: system, WOLNE: String(Math.round(wolne * GB)), ODZYSK: String(Math.round(odzysk * GB)) });
+
+// Podstawiony odczyt miejsca: wynik nie zależy od dysku tego komputera. ODZYSK dochodzi, gdy zniknie `.next/cache` kopii `a`.
+// Raz na cały plik: macOS sprawdza każdy nowy plik wykonywalny przy pierwszym użyciu, czasem ponad 3 s.
+beforeAll(() => {
+  wspolne = realpathSync(mkdtempSync(join(tmpdir(), 'po-kolei-bin-')));
+  narzedzie('uname', 'echo "$SYSTEM"', wspolne);
+  narzedzie(
+    'df',
+    `[ "$WOLNE" = brak ] && { echo "df: awaria" >&2; exit 1; }
+w=$WOLNE; [ -e "$CACHE_A" ] || w=$((w + ODZYSK))
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 239362496 1 $w 99% /System/Volumes/Data"`,
+    wspolne,
+  );
+  for (const nazwa of ['uname', 'df']) spawnSync(join(wspolne, nazwa), { env: { ...process.env, SYSTEM: 'Darwin', WOLNE: '1', ODZYSK: '0', CACHE_A: '' } });
+});
+afterAll(() => rmSync(wspolne, { recursive: true, force: true }));
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'po-kolei-')));
   dziennik = join(dir, 'dziennik');
   // Bez zmiennych gita (hook przed pushem daje GIT_DIR prawdziwego repo) i bez blokady, w której biegnie sam test.
-  env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && k !== 'PO_KOLEI')) as NodeJS.ProcessEnv;
+  env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('PO_KOLEI'))) as NodeJS.ProcessEnv;
   env.DZIENNIK = dziennik;
-  // Podstawiony odczyt miejsca: wynik nie zależy od dysku tego komputera. ODZYSK dochodzi, gdy zniknie `.next/cache` kopii `a`.
+  env.CACHE_A = join(dir, 'a/.next/cache');
+  // Narzędzia podstawione tylko w jednym teście, przed wspólnymi.
   bin = join(dir, 'bin');
   mkdirSync(bin);
-  narzedzie('uname', 'echo "$SYSTEM"');
-  narzedzie(
-    'df',
-    `[ "$WOLNE" = brak ] && { echo "df: awaria" >&2; exit 1; }
-w=$WOLNE; [ -e "${join(dir, 'a/.next/cache')}" ] || w=$((w + ODZYSK))
-echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "/dev/disk3s5 239362496 1 $w 99% /System/Volumes/Data"`,
-  );
-  env.PATH = `${bin}${delimiter}${env.PATH}`;
+  env.PATH = `${bin}${delimiter}${wspolne}${delimiter}${env.PATH}`;
   miejsce(100);
   const git = (...args: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, env, encoding: 'utf8' });
@@ -67,8 +79,18 @@ const koniec = (p: ChildProcess) => {
 const wpisy = () => (existsSync(dziennik) ? readFileSync(dziennik, 'utf8').trim().split('\n') : []);
 const praca = (nazwa: string, sekundy: number) => ['bash', '-c', `echo "${nazwa} start" >>"$DZIENNIK"; sleep ${sekundy}; echo "${nazwa} koniec" >>"$DZIENNIK"`];
 async function czekaj(warunek: () => boolean) {
-  for (let i = 0; i < 100 && !warunek(); i++) await new Promise((r) => setTimeout(r, 30));
+  // Tylko górna granica, na zajętą maszynę.
+  for (let i = 0; i < 400 && !warunek(); i++) await new Promise((r) => setTimeout(r, 30));
   expect(warunek()).toBe(true);
+}
+
+/**
+ * SIGKILL dla skryptu i całej jego grupy. Chwila przerwy, bo proces tworzony dokładnie w tym momencie
+ * umyka sygnałowi: `sleep` polecenia żyłby dalej (bez blokady) i trzymał wyjście, na które czeka test.
+ */
+async function zabijGrupe(p: ChildProcess) {
+  await new Promise((r) => setTimeout(r, 200));
+  if (p.pid) process.kill(-p.pid, 'SIGKILL');
 }
 
 describe('po-kolei.sh', () => {
@@ -87,7 +109,7 @@ describe('po-kolei.sh', () => {
     const a = start('a', ...praca('a', 30));
     const poA = koniec(a);
     await czekaj(() => wpisy().includes('a start'));
-    if (a.pid) process.kill(-a.pid, 'SIGKILL');
+    await zabijGrupe(a);
     await poA;
     expect((await koniec(start('b', ...praca('b', 0)))).kod).toBe(0);
     expect(wpisy()).toEqual(['a start', 'b start', 'b koniec']);
@@ -206,6 +228,178 @@ describe('po-kolei.sh', () => {
     } finally {
       process.kill(Number(readFileSync(`${dziennik}.pid`, 'utf8')));
     }
+  });
+});
+
+describe('po-kolei.sh: pasy', () => {
+  const pas = (nazwa: string, ...polecenie: string[]) => ['--pas', nazwa, ...polecenie];
+  /** Polecenie, które pisze „start” i działa, dopóki test nie każe mu skończyć (albo nie zniknie jego katalog). */
+  const trzymaj = (nazwa: string) => ['bash', '-c', `echo "${nazwa} start" >>"$DZIENNIK"; while [ -e "$DZIENNIK" ] && [ ! -e "$DZIENNIK.${nazwa}" ]; do sleep 0.05; done; echo "${nazwa} koniec" >>"$DZIENNIK"`];
+  const zwolnij = (nazwa: string) => writeFileSync(`${dziennik}.${nazwa}`, '');
+  const ruszyl = (nazwa: string) => czekaj(() => wpisy().includes(`${nazwa} start`));
+  /** Startuje i czeka, aż skrypt powie, że stoi w kolejce; potem ma stać dłużej niż jedna próba (1 s). */
+  async function staje(p: ChildProcess, nazwa: string) {
+    const wynik = koniec(p);
+    await new Promise((r) => p.stderr?.once('data', r));
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(wpisy()).not.toContain(`${nazwa} start`);
+    // W obiekcie: sama obietnica zwrócona z `async` kazałaby czekać na koniec procesu.
+    return { wynik };
+  }
+
+  it('baza, build i testy idą naraz', async () => {
+    const prace = ['baza', 'build', 'testy'].map((n, i) => koniec(start(i % 2 ? 'b' : 'a', ...pas(n, ...trzymaj(n)))));
+    for (const n of ['baza', 'build', 'testy']) await ruszyl(n);
+    expect(wpisy().filter((w) => w.endsWith('koniec'))).toEqual([]);
+    for (const n of ['baza', 'build', 'testy']) zwolnij(n);
+    for (const w of await Promise.all(prace)) expect(w).toEqual({ kod: 0, out: '' });
+  });
+
+  it.each(['baza', 'build'])('dwa razy pas %s: drugi czeka i mówi na kogo', async (nazwa) => {
+    const a = koniec(start('a', ...pas(nazwa, ...trzymaj('a'))));
+    await ruszyl('a');
+    const { wynik: b } = await staje(start('b', ...pas(nazwa, ...praca('b', 0))), 'b');
+    zwolnij('a');
+    expect((await a).kod).toBe(0);
+    const w = await b;
+    expect(w.kod).toBe(0);
+    expect(w.out).toContain(`pas ${nazwa}`);
+    expect(w.out).toContain(join(dir, 'a'));
+    expect(wpisy()).toEqual(['a start', 'a koniec', 'b start', 'b koniec']);
+  });
+
+  it.each(['t1', 't2'])('testy: dwa zestawy naraz, trzeci czeka i wchodzi po pierwszym zwolnionym miejscu (%s)', async (pierwszy) => {
+    const prace = ['t1', 't2'].map((n) => koniec(start('a', ...pas('testy', ...trzymaj(n)))));
+    await ruszyl('t1');
+    await ruszyl('t2');
+    const { wynik: c } = await staje(start('b', ...pas('testy', ...praca('t3', 0))), 't3');
+    zwolnij(pierwszy);
+    expect((await c).kod).toBe(0);
+    expect(wpisy().slice(2)).toEqual([`${pierwszy} koniec`, 't3 start', 't3 koniec']);
+    zwolnij('t1');
+    zwolnij('t2');
+    await Promise.all(prace);
+  });
+
+  it.each(['baza', 'build', 'testy'])('bez opcji czeka na pas %s', async (nazwa) => {
+    const a = koniec(start('a', ...pas(nazwa, ...trzymaj('a'))));
+    await ruszyl('a');
+    const { wynik: b } = await staje(start('b', ...praca('b', 0)), 'b');
+    zwolnij('a');
+    await a;
+    expect((await b).kod).toBe(0);
+    expect(wpisy()).toEqual(['a start', 'a koniec', 'b start', 'b koniec']);
+  });
+
+  it('bez opcji czeka na oba miejsca pasa testy', async () => {
+    const prace = ['t1', 't2'].map((n) => koniec(start('a', ...pas('testy', ...trzymaj(n)))));
+    await ruszyl('t1');
+    await ruszyl('t2');
+    const { wynik: b } = await staje(start('b', ...praca('b', 0)), 'b');
+    zwolnij('t1');
+    await prace[0];
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(wpisy()).not.toContain('b start');
+    zwolnij('t2');
+    expect((await b).kod).toBe(0);
+  });
+
+  it('obok wywołania bez opcji nie wchodzi żaden pas', async () => {
+    const a = koniec(start('a', ...trzymaj('a')));
+    await ruszyl('a');
+    const czekajacy = await Promise.all(['baza', 'build', 'testy'].map((n) => staje(start('b', ...pas(n, ...praca(n, 0))), n)));
+    zwolnij('a');
+    await a;
+    for (const { wynik } of czekajacy) expect((await wynik).kod).toBe(0);
+    expect(wpisy().slice(0, 2)).toEqual(['a start', 'a koniec']);
+  });
+
+  it('wywołania bez opcji i z pasami naprzemiennie: nikt się nie zakleszcza', async () => {
+    const prace = [[], ['baza'], [], ['build'], ['testy'], []].map((p, i) => koniec(start(i % 2 ? 'b' : 'a', ...(p[0] ? pas(p[0]) : []), ...praca(`p${i}`, 0.1))));
+    for (const w of await Promise.all(prace)) expect(w.kod).toBe(0);
+    expect(wpisy()).toHaveLength(12);
+  });
+
+  it.each([
+    ['baza', 1],
+    ['build', 1],
+    ['testy', 2],
+  ])('zabity skrypt zwalnia pas %s', async (nazwa, ile) => {
+    for (let i = 0; i < ile; i++) {
+      const a = start('a', ...pas(nazwa, ...praca(`a${i}`, 30)));
+      const poA = koniec(a);
+      await ruszyl(`a${i}`);
+      await zabijGrupe(a);
+      await poA;
+    }
+    expect((await koniec(start('b', ...pas(nazwa, ...praca('b', 0))))).out).toBe('');
+    expect((await koniec(start('b', ...praca('c', 0)))).out).toBe('');
+  });
+
+  it('zatrzymany w kolejce bez opcji oddaje pasy, które już wziął', async () => {
+    const a = koniec(start('a', ...pas('build', ...trzymaj('a'))));
+    await ruszyl('a');
+    const b = start('b', ...praca('b', 0));
+    const { wynik: poB } = await staje(b, 'b');
+    if (b.pid) process.kill(b.pid, 'SIGTERM');
+    expect((await poB).kod).not.toBe(0);
+    expect((await koniec(start('b', ...pas('baza', ...praca('c', 0))))).kod).toBe(0);
+    zwolnij('a');
+    await a;
+    expect(wpisy()).not.toContain('b start');
+  });
+
+  it('w środku zajęcia: pas, który już mamy, nie czeka; innego nie bierze, tylko odmawia', async () => {
+    const wSrodku = (zewn: string[], ...wewn: string[]) => koniec(start('a', ...zewn, 'bash', SKRYPT, ...wewn, ...praca('w', 0)));
+    expect(await wSrodku([], '--pas', 'testy')).toEqual({ kod: 0, out: '' });
+    expect(await wSrodku(['--pas', 'baza'], '--pas', 'baza')).toEqual({ kod: 0, out: '' });
+    expect(wpisy()).toHaveLength(4);
+    for (const wewn of [['--pas', 'baza'], []]) {
+      const w = await wSrodku(['--pas', 'build'], ...wewn);
+      expect(w.kod).toBe(2);
+      expect(w.out).toContain('pas build');
+    }
+    expect(wpisy()).toHaveLength(4);
+  });
+
+  it('stara wersja skryptu (jedna blokada) i nowy pas baza czekają na siebie', async () => {
+    const plik = join(dir, 'a/.git/ciezkie-polecenie.lock');
+    const stara = 'exec 9>>"$1"; if command -v lockf >/dev/null; then lockf -s -t 5 9; else flock -w 5 9; fi || exit 9; shift; exec "$@"';
+    const a = koniec(spawn('bash', ['-c', stara, 'stara', plik, ...trzymaj('a')], { cwd: join(dir, 'a'), env, detached: true }));
+    await ruszyl('a');
+    const { wynik: b } = await staje(start('b', ...pas('baza', ...praca('b', 0))), 'b');
+    zwolnij('a');
+    await a;
+    expect((await b).kod).toBe(0);
+  });
+
+  it('sygnał między zajęciem pasa a startem polecenia: kod 143, bez błędu basha, polecenie nie rusza', async () => {
+    // Odczyt miejsca na dysku jest pierwszym krokiem po zajęciu pasa: stamtąd idzie sygnał do skryptu.
+    narzedzie('uname', 'kill -TERM "$(cat "$DZIENNIK.pid")"; echo Darwin');
+    const p = spawn('bash', ['-c', 'echo $$ >"$DZIENNIK.pid"; exec bash "$@"', 'nad', SKRYPT, ...pas('build', ...praca('a', 0))], { cwd: join(dir, 'a'), env, detached: true });
+    const w = await koniec(p);
+    expect(w).toEqual({ kod: 143, out: '' });
+    expect(wpisy()).toEqual([]);
+  });
+
+  it.each([[['--pas']], [['--pas', 'baza']], [['--pas', 'obiad', 'true']], [['--pas=baza', 'true']]])('złe użycie %j: kod 2 i podpowiedź', async (argumenty) => {
+    const w = await koniec(start('a', ...argumenty));
+    expect(w.kod).toBe(2);
+    expect(w.out).toContain('--pas baza|build|testy');
+  });
+
+  it('mało miejsca: testy nie usuwają .next/cache, gdy trwa build, a bez buildu usuwają', async () => {
+    const cache = join(dir, 'a/.next/cache');
+    mkdirSync(cache, { recursive: true });
+    miejsce(8, 10);
+    const b = koniec(start('b', ...pas('build', ...trzymaj('b'))));
+    await ruszyl('b');
+    expect((await koniec(start('a', ...pas('testy', 'true')))).kod).toBe(0);
+    expect(existsSync(cache)).toBe(true);
+    zwolnij('b');
+    await b;
+    expect((await koniec(start('a', ...pas('testy', 'true')))).out).toContain('usunąłem');
+    expect(existsSync(cache)).toBe(false);
   });
 });
 

@@ -16,6 +16,8 @@
 
 import { createHash } from 'node:crypto';
 
+import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
+
 import { DUPLICATE_DECISION_TEXTS } from './duplicate-decision';
 
 /** `<SystemInfo>` w nagłówku każdego pliku FA(3) z FaktWay (fa3-generator, korekty, ZAL/ROZ). */
@@ -66,9 +68,10 @@ export function hexHashToBase64(hex: string | null | undefined): string | null {
   return hex && /^[0-9a-f]{64}$/i.test(hex) ? Buffer.from(hex, 'hex').toString('base64') : null;
 }
 
+/** Tekst elementu z rozkodowanymi odwołaniami (`&amp;`, `&#x141;`), raz, jak w parserach importu (Z-064). To zwykły tekst: przed wstawieniem do HTML trzeba go zabezpieczyć. */
 function element(xml: string, name: string): string | null {
   const m = new RegExp(`<(?:[\\w.-]+:)?${name}(?:\\s[^>]*)?>([^<]*)</(?:[\\w.-]+:)?${name}>`).exec(xml);
-  return m ? m[1]!.trim() : null;
+  return m ? dekodujOdwolaniaXml(m[1]!).trim() : null;
 }
 
 function block(xml: string, name: string): string | null {
@@ -90,13 +93,30 @@ export function summarizeInvoiceXml(xml: string): OriginalInvoiceSummary {
   };
 }
 
-/** Treść bez `<Naglowek>` i bez białych znaków między znacznikami — porównanie „ta sama treść, inny nagłówek”. */
+/**
+ * Jeden zapis znaków w treści: „Ł”, `&#321;` i `&#x141;` to ten sam tekst (Z-064).
+ * „&” i „<” zostają encjami, żeby tekst nie zrównał się z innym odwołaniem ani ze znacznikiem.
+ */
+function jedenZapisZnakow(xml: string): string {
+  return xml.replace(/&(?:#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (odwolanie) => {
+    const znak = dekodujOdwolaniaXml(odwolanie);
+    if (znak === '&') return '&amp;';
+    return znak === '<' ? '&lt;' : znak;
+  });
+}
+
+/**
+ * Treść bez `<Naglowek>` i bez białych znaków między znacznikami, z jednym zapisem znaków — porównanie
+ * „ta sama treść, inny nagłówek”. Inny zapis tej samej litery nie może dać „numer zajęty” przy tej samej sprzedaży.
+ */
 function withoutHeader(xml: string): string {
-  return xml
+  const tresc = xml
     .replace(/^﻿/, '')
     .replace(/<(?:[\w.-]+:)?Naglowek(?:\s[^>]*)?>[\s\S]*?<\/(?:[\w.-]+:)?Naglowek>/, '')
     .replace(/>\s+</g, '><')
     .trim();
+  // Brzegi pól przycinane po rozkodowaniu, jak w opisie: `Klient&#13;` to „Klient”.
+  return jedenZapisZnakow(tresc).replace(/(<[^<>]*>)\s+/g, '$1').replace(/\s+</g, '<');
 }
 
 /**
