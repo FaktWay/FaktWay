@@ -2,12 +2,14 @@ import { notFound } from 'next/navigation';
 
 import { ZaplataKosztuKarta } from '@/components/expenses/do-zaplaty/zaplata-kosztu-karta';
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
+import { PojazdZUeKarta } from '@/components/expenses/pojazd-z-ue-karta';
 import { listaDoZaplaty, type WierszKosztuDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { getPageContext } from '@/lib/supabase/page-context';
 import { loadKsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { loadReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
+import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
 import { createClient } from '@/lib/supabase/server';
 import { getExpensePhotoUrl } from '@/lib/storage/expenses';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
@@ -49,9 +51,10 @@ export default async function ExpenseDetailPage({
 
   // Krok 1.3 (00175): faktura do paragonu i paragon z NIP (ostrzeżenie albo połączenie).
   // FZ-022, D29 (00215): kopia faktury z KSeF (zadanie „Połącz koszty” albo połączenie), równolegle z paragonem.
-  const [receiptMatch, ksefCopy] = await Promise.all([
+  const [receiptMatch, ksefCopy, pojazd] = await Promise.all([
     loadReceiptMatchView(supabase, expense.tenant_id, expense.id),
     loadKsefCopyView(supabase, expense.tenant_id, expense.id),
+    czytajStanPojazdu(supabase, expense.id),
   ]);
 
   let photoUrl: string | null = null;
@@ -71,6 +74,7 @@ export default async function ExpenseDetailPage({
         ksefCurrency={ksefCurrency}
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
+        pojazdSection={<PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />}
         paymentSection={await paymentSection(expense, ksefInvoice)}
       />
       <ExpenseAcceptance expenseId={expense.id} />

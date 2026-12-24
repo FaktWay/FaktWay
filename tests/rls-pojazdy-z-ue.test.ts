@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -113,7 +114,7 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     const czlonkowie: [string, Osoba, string][] = [
       [KLIENT, 'wlasciciel', 'owner'], [KLIENT, 'administrator', 'admin'], [KLIENT, 'pracownik', 'member'],
       [KLIENT, 'biuro_a', 'accountant'], [KLIENT, 'ksiegowa', 'accountant'],
-      [SAMA, 'wlasciciel', 'owner'], [OBCY, 'biuro_b', 'accountant'],
+      [SAMA, 'wlasciciel', 'owner'], [SAMA, 'administrator', 'admin'], [SAMA, 'ksiegowa', 'accountant'], [OBCY, 'biuro_b', 'accountant'],
     ];
     for (const [firma, osoba, role] of czlonkowie) {
       await zapisz('memberships', { organization_id: firma, user_id: id[osoba], role, status: 'active' });
@@ -137,15 +138,26 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await stan(await koszt({ source: 'ocr_photo', ocr_extracted_data: { pojazd_z_ue: 'true', currency: 'EUR' } }))).toBeNull();
   });
 
-  it.each(['wlasciciel', 'administrator', 'biuro_a', 'ksiegowa'] as const)('%s włącza i wyłącza przełącznik, a dziennik mówi kto', async (osoba) => {
-    const k = await koszt();
-    expect(await zmien(osoba, k, 'czeka')).toBe('zapisano');
+  it.each([
+    ['właściciel', 'wlasciciel', SAMA], ['administrator', 'administrator', SAMA], ['księgowa', 'ksiegowa', SAMA], ['pracownik biura', 'biuro_a', KLIENT],
+  ] as const)('%s włącza i wyłącza przełącznik (klient: tylko w firmie bez biura), a dziennik mówi kto', async (_nazwa, osoba, firma) => {
+    const k = await koszt({}, firma);
+    expect(await zmien(osoba, k, 'czeka', firma)).toBe('zapisano');
     expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: id[osoba] });
-    expect(await zmien(osoba, k, 'zwykly')).toBe('zapisano');
+    expect(await zmien(osoba, k, 'zwykly', firma)).toBe('zapisano');
     expect(await dziennik(k)).toEqual([
       [id[osoba], { z: 'zwykly', na: 'czeka' }],
       [id[osoba], { z: 'czeka', na: 'zwykly' }],
     ]);
+  });
+
+  it.each(['wlasciciel', 'administrator', 'ksiegowa'] as const)('w firmie z biurem %s włącza przełącznik, ale czekającej sprawy nie wyłączy', async (osoba) => {
+    const k = await koszt();
+    expect(await zmien(osoba, k, 'czeka')).toBe('zapisano');
+    expect(await zmien(osoba, k, 'zwykly')).toBe('tylko_biuro');
+    expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: id[osoba] });
+    expect((await czytajPojazdyBiura(await jako('biuro_a')))?.map((w) => w.expense_id)).toEqual([k]);
+    expect(await dziennik(k)).toHaveLength(1);
   });
 
   it('w firmie z biurem zamyka tylko jego pracownik, a klient załatwionej sprawy nie rusza', async () => {
@@ -165,6 +177,7 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect((await czlonek('suspended')).error).toBeNull();
     try {
       expect(await widok('wlasciciel', k)).toEqual(['czeka', false, true, true]);
+      expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
       expect(await zmien('wlasciciel', k, 'zalatwione')).toBe('zapisano');
     } finally {
       await czlonek('active');
@@ -215,5 +228,16 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyZUe(await jako('biuro_b', OBCY), KLIENT, '2027-01-01', '2027-01-31')).toEqual([]);
     expect((await u.from('pojazdy_z_ue').update({ stan: 'zalatwione' }).eq('expense_id', k)).error?.code).toBe('42501');
     expect((await u.from('pojazdy_z_ue').insert({ expense_id: await koszt(), tenant_id: KLIENT })).error?.code).toBe('42501');
+  });
+
+  it('„Dziś”: biuro widzi czekające sprawy swoich klientów, inne biuro i klient nie', async () => {
+    const k = await zeZdjecia();
+    const cudzy = await zeZdjecia(OBCY);
+    const wiersz = { tenant_id: KLIENT, nazwa: 'Klient biura A', expense_id: k, dokument: 'RE-18', data: '2027-01-18' };
+    expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([wiersz]);
+    expect((await czytajPojazdyBiura(await jako('biuro_b', OBCY)))?.map((w) => w.expense_id)).toEqual([cudzy]);
+    expect(await czytajPojazdyBiura(await jako('wlasciciel'))).toEqual([]);
+    await zmien('biuro_a', k, 'zalatwione');
+    expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
   });
 });

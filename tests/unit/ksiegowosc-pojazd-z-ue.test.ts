@@ -5,12 +5,15 @@ import { getCosts } from '@/lib/dashboard/costs';
 import type { Row, Tables } from '@/lib/demo/fake-postgrest';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { bezPojazdowZUe, ODMOWA_POJAZDU_Z_UE, powodPojazduZUe, powodVatPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import {
+  bezPojazdowZUe, czyPojazdZUe, KRAJE_UE_BEZ_PL, ODMOWA_POJAZDU_Z_UE, powodPojazduZUe, powodVatPojazduZUe,
+} from '@/lib/expenses/pojazd-z-ue';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { tenMiesiac } from '@/lib/ksiegowosc/ten-miesiac';
 import { getKpirData } from '@/lib/reports/kpir-data';
+import { EU_COUNTRY_CODES } from '@/lib/validation/vies-client';
 
 /**
  * Z-093, reguła R-0095-v7: samochód od sprzedawcy z innego kraju UE nie wchodzi
@@ -247,6 +250,24 @@ it('błąd odczytu spraw to błąd, nie zwykły koszt', async () => {
   const zBledem = { ...baza, from: (t: string) => (t === 'pojazdy_z_ue' ? odmowa : baza.from(t)) } as unknown as SupabaseClient;
   vi.spyOn(console, 'error').mockImplementation(() => {});
   expect((await czytajKpir(zBledem, FIRMA, 2027, { wersje: [SKALA] })).ok).toBe(false);
+});
+
+describe('rozpoznanie z odczytu', () => {
+  it.each([
+    ['samochód od sprzedawcy z Niemiec', { seller_country: 'DE', vehicle_purchase: true }, true],
+    ['paliwo, naprawa albo wynajem za granicą', { seller_country: 'DE', vehicle_purchase: false }, false],
+    ['program w euro z Irlandii', { seller_country: 'IE' }, false],
+    ['samochód od polskiego sprzedawcy', { seller_country: 'PL', vehicle_purchase: true }, false],
+    ['samochód spoza UE', { seller_country: 'CH', vehicle_purchase: true }, false],
+    ['samochód bez kraju sprzedawcy', { vehicle_purchase: true }, false],
+    ['stary odczyt bez nowych pól', {}, false],
+  ])('%s: %o', (_nazwa, odczyt, oczekiwane) => expect(czyPojazdZUe(odczyt)).toBe(oczekiwane));
+
+  it('lista krajów to kraje UE bez Polski', () => {
+    // VIES zna Grecję jako EL (odczyt zamienia na GR) i Irlandię Północną (XI), która nie jest w UE.
+    const vies = EU_COUNTRY_CODES.filter((k) => k !== 'PL' && k !== 'XI').map((k) => (k === 'EL' ? 'GR' : k));
+    expect([...KRAJE_UE_BEZ_PL].sort()).toEqual(vies.sort());
+  });
 });
 
 describe('treść powodu (NZ-TRESC-04)', () => {

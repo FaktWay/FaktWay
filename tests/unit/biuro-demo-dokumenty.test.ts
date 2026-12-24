@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
 import {
   dokumentyFirmy, miesiacDemo, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
 } from '@/scripts/demo/biuro-demo-dokumenty';
@@ -60,7 +60,8 @@ describe('dokumenty firm', () => {
         expect(k, f.nazwa).toBeLessThanOrEqual(15);
       } else {
         expect(s, f.nazwa).toBeGreaterThanOrEqual(10);
-        expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
+        if (f.id === FIRMY_DEMO[NR_SPOLKI_JPK]!.id) expect([s, k]).toEqual([75, 12]);
+        else expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
       }
       for (const m of ['2026-08', '2026-09', '2026-10']) {
         const historia = w(sprzedaz(d), m).length + w(d.koszty, m).length;
@@ -172,6 +173,7 @@ describe('dokumenty firm', () => {
     const bezDat = (miesiac: string) => zestaw(miesiac).map(({ stan, d }) => ({
       stan,
       pytania: d.pytania.map((p) => (p.rodzaj === 'payment.unknown' ? { ...p, data: p.data.slice(8) } : p)),
+      operacje: d.operacje.map((o) => [o.id, o.transaction_id, o.transaction_date.slice(8), o.amount, o.matched_payment_id]),
       faktury: d.faktury.map((x) => [x.id, x.direction, x.issue_date.slice(8), x.net_total, x.gross_total, x.buyer_nip, x.seller_nip]),
       koszty: d.koszty.map((k) => [k.id, k.source, k.issue_date.slice(8), k.gross_amount, k.is_reviewed, k.seller_nip]),
     }));
@@ -181,7 +183,7 @@ describe('dokumenty firm', () => {
   });
 });
 
-describe('pytania (Z-038)', () => {
+describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
   const klient = () => dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test');
   const kosztKlienta = (id: string) => klient().koszty.find((k) => k.id === id)!;
 
@@ -201,5 +203,27 @@ describe('pytania (Z-038)', () => {
     expect(rodzaje).toHaveLength(8);
     for (const r of rodzaje) expect(r.filter((x) => x === 'payment.unknown' || x === 'expense.vehicle')).toHaveLength(1);
     expect(rodzaje.filter((r) => r.includes('expense.rule'))).toEqual([['expense.review', 'expense.rule', 'payment.unknown']]);
+  });
+
+  it('każda zapłacona faktura klienta ma wpłatę i wpływ z wyciągu na tę samą kwotę, a inne firmy nie mają ich wcale', () => {
+    const { faktury, wplaty, operacje } = klient();
+    const zaplacone = faktury.filter((f) => f.paid_amount > 0);
+    expect(zaplacone.some((f) => f.issue_date.startsWith(MIESIAC))).toBe(true);
+    expect(zaplacone.every((f) => f.direction === 'outgoing')).toBe(true);
+    expect(wplaty.map((x) => [x.invoice_id, x.amount, x.payment_date])).toEqual(zaplacone.map((f) => [f.id, f.gross_total, f.issue_date]));
+    expect(operacje.map((o) => [o.matched_payment_id, o.amount, o.counterparty_name])).toEqual(
+      zaplacone.map((f, i) => [wplaty[i]!.id, f.gross_total, f.buyer_data.name]),
+    );
+    expect(wplaty.map((x) => x.bank_import_id)).toEqual(operacje.map((o) => o.id));
+    for (const { f, d } of zestaw()) if (f.id !== FIRMY_DEMO[NR_KLIENTA]!.id) expect([...d.wplaty, ...d.operacje], f.nazwa).toEqual([]);
+  });
+
+  it('spółka z plikiem JPK ma w miesiącu 87 faktur z numerem KSeF, żadnego kosztu spoza KSeF i żadnego dostawcy z art. 19a ust. 5', () => {
+    const d = dokumentyFirmy(NR_SPOLKI_JPK, MIESIAC, 'test');
+    expect(FIRMY_DEMO[NR_SPOLKI_JPK]!.rodzaj).toBe('spolka');
+    expect(w(d.faktury, MIESIAC)).toHaveLength(87);
+    expect(w(d.koszty, MIESIAC).every((k) => k.source === 'ksef_inbox')).toBe(true);
+    const zWlasnaRegula = ['Telekomunikacja', 'Media', 'Usługi obce', 'Oprogramowanie'];
+    expect(d.koszty.filter((k) => zWlasnaRegula.includes(k.category_label))).toEqual([]);
   });
 });
