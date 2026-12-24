@@ -227,6 +227,29 @@ describe('pozostałe wyniki', () => {
     expect(host.querySelector('[data-bez-roznic]')).toBeNull();
   });
 
+  it('faktura uznana po potwierdzeniach za inny miesiąc też może być wyjątkiem i wraca do sprawdzenia', async () => {
+    // Dostawa w grudniu, ale biuro wie o zapłacie w listopadzie, więc potwierdzenie o zapłacie jej nie dotyczy.
+    const f = faktura(2);
+    await strona();
+    await wgraj(odpowiedz([faktura(1), { ...f, tresc: { ...f.tresc!, dostawa: { dzien: '2026-12-02' } } }], [faktura(1)]));
+    await potwierdz();
+    expect(podsumowanie()).toBe('1 z 1 zgodne');
+    await rozwin('Faktury z innego miesiąca');
+    expect(sekcja('poza-miesiacem')).toContain('należy do grudnia 2026 r.');
+    await zaznacz(wyjatek(2));
+    expect(podsumowanie()).toBe('1 z 2 zgodne; jedna faktura do sprawdzenia');
+    expect(sekcja('do-sprawdzenia')).toContain('FV/2');
+    expect(host.querySelector('[data-bez-roznic]')).toBeNull();
+  });
+
+  it('faktura z numerem w drugim rejestrze: ekran nie mówi, że jej nie ma w pliku', async () => {
+    await strona();
+    await wgraj(odpowiedz([faktura(1)], [zakup(1)]));
+    expect(sekcja('do-sprawdzenia')).toContain('w pliku zakupy Lp 1');
+    expect(sekcja('do-sprawdzenia')).toContain('jest w drugim rejestrze');
+    expect(sekcja('do-sprawdzenia')).not.toContain('nie ma w pliku');
+  });
+
   it('nieznana kwota to „nieznana”, nie zero', async () => {
     await strona();
     await wgraj(odpowiedz([faktura(1, { nettoGr: null, vatGr: null })], [faktura(1)]));

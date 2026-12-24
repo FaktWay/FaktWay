@@ -8,7 +8,7 @@ import { klucz, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
 import { BRAK_POTWIERDZEN, ocenJpk, POTWIERDZENIA, type GrupaPotwierdzen, type OcenaJpk, type PozycjaOceny, type Potwierdzenia } from '@/lib/biuro/ocena-jpk';
 import { plural } from '@/lib/i18n/plural';
 
-import { PozycjaJpk } from './pozycja-jpk';
+import { PoleWyjatku, PozycjaJpk, type Wyjatek } from './pozycja-jpk';
 
 const GRUPY = Object.keys(POTWIERDZENIA) as GrupaPotwierdzen[];
 
@@ -26,8 +26,10 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
   const spolka = ocena.tryb === 'ocena';
 
   const wyjatki = new Set(potwierdzenia.wyjatki.map(klucz));
-  const zmienWyjatek = (numer: string, jest: boolean) =>
-    setPotwierdzenia((p) => ({ ...p, wyjatki: jest ? [...p.wyjatki, numer] : p.wyjatki.filter((n) => klucz(n) !== klucz(numer)) }));
+  const wyjatekDla = (numer: string): Wyjatek => ({
+    jest: wyjatki.has(klucz(numer)),
+    zmien: (jest) => setPotwierdzenia((p) => ({ ...p, wyjatki: jest ? [...p.wyjatki, numer] : p.wyjatki.filter((n) => klucz(n) !== klucz(numer)) })),
+  });
 
   const lista = (pozycje: readonly PozycjaOceny[], zWyjatkiem = spolka) => (
     <ul className="divide-y">
@@ -35,7 +37,7 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
         <PozycjaJpk
           key={`${p.rejestr}-${p.numerKsef ?? `lp-${p.wiersze[0]?.lp}`}`}
           pozycja={p}
-          wyjatek={zWyjatkiem && p.numerKsef !== null ? { jest: wyjatki.has(klucz(p.numerKsef)), zmien: (jest) => zmienWyjatek(p.numerKsef!, jest) } : null}
+          wyjatek={zWyjatkiem && p.numerKsef !== null ? wyjatekDla(p.numerKsef) : null}
         />
       ))}
     </ul>
@@ -121,6 +123,7 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
                     <span className="font-medium">{f.numerDokumentu ?? f.numerKsef}{f.kontrahent ? `, ${f.kontrahent}` : ''}</span>
                     <span>{f.tekst}</span>
                     {f.numerDokumentu ? <span className="text-muted-foreground">Numer KSeF {f.numerKsef}</span> : null}
+                    {spolka ? <PoleWyjatku nazwa={f.numerDokumentu ?? f.numerKsef} wyjatek={wyjatekDla(f.numerKsef)} /> : null}
                   </li>
                 ))}
               </ul>

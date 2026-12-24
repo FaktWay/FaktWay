@@ -25,11 +25,22 @@ function Kwoty({ skad, kwoty, brak, inne }: { skad: string; kwoty: KwotyGr | nul
   );
 }
 
+export interface Wyjatek {
+  jest: boolean;
+  zmien: (jest: boolean) => void;
+}
+
+export function PoleWyjatku({ nazwa, wyjatek }: { nazwa: string; wyjatek: Wyjatek }) {
+  return (
+    <label className="flex w-fit cursor-pointer items-center gap-2">
+      <Checkbox aria-label={`Potwierdzenie nie dotyczy faktury ${nazwa}`} checked={wyjatek.jest} onCheckedChange={(v) => wyjatek.zmien(v === true)} />
+      Potwierdzenie nie dotyczy tej faktury
+    </label>
+  );
+}
+
 /** Jedna faktura albo jeden wiersz pliku: wynik, powód i obie kwoty. */
-export function PozycjaJpk({ pozycja: p, wyjatek }: {
-  pozycja: PozycjaOceny;
-  wyjatek: { jest: boolean; zmien: (jest: boolean) => void } | null;
-}) {
+export function PozycjaJpk({ pozycja: p, wyjatek }: { pozycja: PozycjaOceny; wyjatek: Wyjatek | null }) {
   const nazwa = p.numerDokumentu ?? p.numerKsef ?? 'bez numeru';
   return (
     <li data-faktura={p.numerKsef ?? ''} className="grid gap-x-6 gap-y-2 px-4 py-3 text-sm lg:grid-cols-[1fr_1fr_1fr]">
@@ -49,14 +60,9 @@ export function PozycjaJpk({ pozycja: p, wyjatek }: {
       <div className="flex flex-col gap-2">
         <dl className="flex flex-col gap-1">
           <Kwoty skad="KSeF" kwoty={p.ksef} brak="nie ma faktury" inne={p.plik} />
-          <Kwoty skad="Plik" kwoty={p.plik} brak="nie ma w pliku" inne={p.ksef} />
+          <Kwoty skad="Plik" kwoty={p.plik} brak={p.wiersze.length > 0 ? 'jest w drugim rejestrze' : 'nie ma w pliku'} inne={p.ksef} />
         </dl>
-        {wyjatek ? (
-          <label className="flex cursor-pointer items-center gap-2">
-            <Checkbox aria-label={`Potwierdzenie nie dotyczy faktury ${nazwa}`} checked={wyjatek.jest} onCheckedChange={(v) => wyjatek.zmien(v === true)} />
-            Potwierdzenie nie dotyczy tej faktury
-          </label>
-        ) : null}
+        {wyjatek ? <PoleWyjatku nazwa={nazwa} wyjatek={wyjatek} /> : null}
       </div>
     </li>
   );
