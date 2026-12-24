@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Dane sekcji „Zapłaty do ZUS i urzędu skarbowego” (krok 3.2, część 2):
@@ -7,7 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * i globalnej flagi. Dopisane po kodzie.
  */
 
-const m = vi.hoisted(() => ({ globalStop: vi.fn(), rpc: vi.fn() }));
+const m = vi.hoisted(() => ({ globalStop: vi.fn(), rpc: vi.fn(), biuro: vi.fn(), sentry: vi.fn() }));
+vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry }));
+/** `biuro_klienci` czyta klient serwisowy (`firmaMaBiuro`). */
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: m.biuro }) }) }) }),
+}));
 // Globalny stop księgowości czyta się rozstrzygająco (F11-B6, #553):
 // `czyKsiegowoscWlaczona` woła `getGlobalFlagForExecution`, więc atrapa ma obie.
 vi.mock('@/lib/feature-flags/global-flags', () => ({
@@ -67,6 +72,7 @@ beforeEach(() => {
   Object.assign(db, { flaga: true, bladRozliczen: false });
   m.globalStop.mockResolvedValue(false);
   m.rpc.mockResolvedValue({ data: RPC, error: null });
+  m.biuro.mockResolvedValue({ data: null, error: null });
 });
 
 describe('czytajPrzelewyPodatkowe', () => {
@@ -103,5 +109,70 @@ describe('czytajPrzelewyPodatkowe', () => {
     expect(await czytajPrzelewyPodatkowe(client, TENANT)).toEqual({ ok: false, error: expect.stringContaining('Nie udało się wczytać przelewów') });
     m.rpc.mockResolvedValue({ data: { ...RPC, pending: [{ ...RPC.pending[0], amount: 2000 }] }, error: null });
     expect(await czytajPrzelewyPodatkowe(client, TENANT)).toMatchObject({ ok: false });
+  });
+});
+
+describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
+  const OP_US = '66666666-6666-4666-8666-666666666662';
+  const PRZELEWY = [
+    RPC.pending[0],
+    { ...RPC.pending[0], id: OP_US, tax_kind: 'us', amount: -1200, title: '/TI/N1234567890/OKR/26M09/SFP/PPE/' },
+  ];
+  const JAK_DOTAD = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
+  const BIURO = 'Kwoty podaje biuro rachunkowe. Zapłatę składek oznacza się w aplikacji, a ten przelew można tu pominąć.';
+  /** Tylko `biuroEnabled`; globalny stop księgowości zostaje wyłączony. */
+  const flagaBiura = (wlaczona: boolean) => m.globalStop.mockImplementation(async (flaga: string) => flaga === 'biuroEnabled' && wlaczona);
+  const zBiurem = () => m.biuro.mockResolvedValue({ data: { biuro_id: 'biuro-1' }, error: null });
+
+  async function przelewy() {
+    const wynik = await czytajPrzelewyPodatkowe(client, TENANT);
+    if (!wynik?.ok) throw new Error('brak danych');
+    return wynik;
+  }
+  const opisy = async () => Object.fromEntries((await przelewy()).pending.map((p) => [p.id, p.opis ?? '']));
+
+  const zapisane = db.rozliczenia;
+  beforeEach(() => {
+    db.rozliczenia = [];
+    m.rpc.mockResolvedValue({ data: { ...RPC, pending: PRZELEWY, pending_total: 2, decided: [], links: [] }, error: null });
+  });
+  afterAll(() => { db.rozliczenia = zapisane; });
+
+  it.each([['ZUS', OP_ZUS], ['urzędu', OP_US]])('firma z biurem, przelew do %s: zdanie o biurze, bez odesłania do „Ten miesiąc”', async (_opis, id) => {
+    flagaBiura(true);
+    zBiurem();
+    const opis = (await opisy())[id];
+    expect(opis).toContain(BIURO);
+    expect(opis).not.toContain('Ten miesiąc');
+    expect((await przelewy()).maBiuro).toBe(true);
+  });
+
+  it.each([
+    ['firma bez biura', () => flagaBiura(true)],
+    ['wyłączona flaga', () => { flagaBiura(false); zBiurem(); }],
+  ])('%s: tekst jak dotąd', async (_opis, ustaw) => {
+    ustaw();
+    for (const opis of Object.values(await opisy())) expect(opis).toContain(JAK_DOTAD);
+    expect((await przelewy()).maBiuro).toBe(false);
+  });
+
+  it('nie udało się sprawdzić biura: przelewy zostają, bez wskazania złego miejsca, z wpisem w Sentry', async () => {
+    flagaBiura(true);
+    m.biuro.mockResolvedValue({ data: null, error: { message: 'awaria' } });
+    const lista = Object.values(await opisy());
+    expect(lista).toHaveLength(2);
+    for (const opis of lista) {
+      expect(opis).toContain('Nie udało się sprawdzić, czy kwoty tej firmy podaje biuro rachunkowe.');
+      expect(opis).not.toContain('Ten miesiąc');
+      expect(opis).not.toContain('pominąć');
+    }
+    expect(m.sentry).toHaveBeenCalledTimes(1);
+  });
+
+  it('bez przelewów do sprawdzenia o biuro nie pyta', async () => {
+    flagaBiura(true);
+    m.rpc.mockResolvedValue({ data: { ...RPC, pending: [], pending_total: 0 }, error: null });
+    await przelewy();
+    expect(m.biuro).not.toHaveBeenCalled();
   });
 });

@@ -282,6 +282,9 @@ const NAZWA: Readonly<Record<RodzajRozliczenia, string>> = {
 const DOPELNIACZ: Readonly<Record<PodatekZSymbolu, string>> = { ryczalt: 'ryczałtu', pit: 'zaliczki PIT', vat: 'VAT' };
 
 const PO_ZATWIERDZENIU = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
+/** Firma z biurem (Z-114): miesiąc zatwierdza biuro, więc klient czekałby tu bez końca. */
+const KWOTY_OD_BIURA = 'Kwoty podaje biuro rachunkowe. Zapłatę składek oznacza się w aplikacji, a ten przelew można tu pominąć.';
+const NIE_WIADOMO_CZY_BIURO = 'Nie udało się sprawdzić, czy kwoty tej firmy podaje biuro rachunkowe. Sprawdzimy to jeszcze raz po odświeżeniu strony, a przelew czeka tutaj.';
 const RECZNIE = 'więc rozliczenie wybiera się ręcznie.';
 
 /** Najnowsza wersja każdego rozliczenia (miesiąc i rodzaj): tylko ona przyjmuje zapłatę z wyciągu. */
@@ -361,12 +364,15 @@ function powodBezPrzypisaniaUs(odczyt: OdczytTytulu): string | null {
  *  - Do wyboru są rozliczenia z miesięcy do dnia przelewu, z kwotą większą od
  *    zera, bez potwierdzonych innym przelewem (`potwierdzone`: rozliczenie →
  *    operacja). Już zapłacone są na końcu listy (przelew dojdzie jako dowód).
+ *  - `maBiuro`: czy kwoty firmy podaje biuro; `null`, gdy nie udało się sprawdzić.
  */
 export function propozycjaZaplaty(
   op: OperacjaPodatkowa,
   rozliczenia: readonly RozliczenieZaplaty[],
   potwierdzone: ReadonlyMap<string, string>,
+  maBiuro: boolean | null = false,
 ): PropozycjaZaplaty {
+  const coDalej = maBiuro === null ? NIE_WIADOMO_CZY_BIURO : maBiuro ? KWOTY_OD_BIURA : PO_ZATWIERDZENIU;
   const kwotaGr = -op.amountGrosze;
   const miesiacPrzelewu = op.bookingDate.slice(0, 7);
   const wolne = (r: RozliczenieZaplaty) => {
@@ -393,7 +399,7 @@ export function propozycjaZaplaty(
     const podatek = odczyt.podatek!;
     const cel = `${NAZWA[podatek]} za ${monthLabel(miesiac)}`;
     const r = najnowsze(rozliczenia).find((x) => x.miesiac === miesiac && x.rodzaj === podatek);
-    if (!r) return wynik(null, `Rozliczenie „${cel}” z tytułu przelewu nie jest jeszcze zatwierdzone. ${PO_ZATWIERDZENIU}`, odczyt, opcje);
+    if (!r) return wynik(null, `Rozliczenie „${cel}” z tytułu przelewu nie jest jeszcze zatwierdzone. ${coDalej}`, odczyt, opcje);
     if (r.miesiac > miesiacPrzelewu) return wynik(null, `Przelew jest wcześniejszy niż ${monthLabel(miesiac)}, ${RECZNIE}`, odczyt, opcje);
     if (!wolne(r)) return wynik(null, `${cel} ma już potwierdzoną zapłatę innym przelewem z wyciągu, ${RECZNIE}`, odczyt, opcje);
     return wynik({ opcja: opcja([r], false), sposob: 'tytul' }, null, odczyt, opcje);
@@ -408,7 +414,7 @@ export function propozycjaZaplaty(
     if (lista.length > 1) for (const r of lista) wszystkie.push(opcja([r], true));
   }
   const opcje = posortowane(wszystkie, kwotaGr);
-  if (opcje.length === 0) return wynik(null, `Nie ma zatwierdzonych składek ZUS do zapłaty za miesiące do dnia przelewu. ${PO_ZATWIERDZENIU}`, null, []);
+  if (opcje.length === 0) return wynik(null, `Nie ma zatwierdzonych składek ZUS do zapłaty za miesiące do dnia przelewu. ${coDalej}`, null, []);
   const rowne = (lista: OpcjaZaplaty[]) => lista.filter((o) => o.wyliczoneGr === kwotaGr);
   let pasujace = rowne(opcje.filter((o) => !o.zaplacone));
   if (pasujace.length === 0) pasujace = rowne(opcje.filter((o) => o.zaplacone));
@@ -611,7 +617,7 @@ export interface RozstrzygniecieNaEkranie extends PrzelewRozstrzygniety {
 }
 
 export type PrzelewyPodatkoweEkranu =
-  | { ok: true; pending: PrzelewNaEkranie[]; pendingTotal: number; decided: RozstrzygniecieNaEkranie[]; bladRozliczen: boolean }
+  | { ok: true; pending: PrzelewNaEkranie[]; pendingTotal: number; decided: RozstrzygniecieNaEkranie[]; bladRozliczen: boolean; /** Kwoty firmy podaje biuro; `null`: nie udało się sprawdzić. */ maBiuro: boolean | null }
   | { ok: false; error: string };
 
 export const TAX_LOAD_FAILED =

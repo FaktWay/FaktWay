@@ -89,7 +89,7 @@ const przelewy: PrzelewCzekajacy[] = [
   { id: OP_US, rodzaj: 'us', account: RACHUNEK, bookingDate: '2026-10-16', amountGrosze: -120000, title: 'RYCZALT ZA WRZESIEN', counterpartyName: null, counterpartyAccount: null },
 ];
 
-function tax(): PrzelewyPodatkoweEkranu {
+function tax(maBiuro: boolean | null = false): PrzelewyPodatkoweEkranu {
   const poId = new Map(rozliczenia.map((r) => [r.id, r]));
   const done = { id: OP_DONE, rodzaj: 'us' as const, bookingDate: '2026-09-18', amountGrosze: -110000, state: 'confirmed' as const, decidedAt: '2026-09-19T08:00:00Z', settlementIds: [RY_08], markedIds: [RY_08], title: null };
   return {
@@ -101,6 +101,7 @@ function tax(): PrzelewyPodatkoweEkranu {
     pendingTotal: 2,
     decided: [{ ...done, ...opisRozstrzygniecia(done, poId) }],
     bladRozliczen: false,
+    maBiuro,
   };
 }
 
@@ -157,6 +158,19 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     expect(dialog.textContent).not.toContain('sierpień 2026');
     await klik(buttons('Wybierz', dialog).find((b) => b.closest('li')?.textContent?.includes('Ryczałt za wrzesień 2026')));
     expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_US, settlementIds: [RY], matchKind: 'manual' }, 'firma-karty');
+  });
+
+  it.each([
+    ['firma bez biura', false, true, false],
+    ['firma z biurem', true, false, true],
+    ['nie udało się sprawdzić biura', null, false, false],
+  ])('„Pomiń”, %s: gdzie potem oznaczyć zapłatę (Z-114)', async (_opis, maBiuro, tenMiesiac, aplikacja) => {
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax(maBiuro)} canWriteTax />);
+    await klik(buttons('Pomiń')[0]);
+    const pytanie = container.querySelector('[role="alertdialog"]')!.textContent!;
+    expect(pytanie).toContain('a przelewu nie da się potem potwierdzić.');
+    expect(pytanie.includes('w „Ten miesiąc” przyciskiem „Zapłacone”')).toBe(tenMiesiac);
+    expect(pytanie.includes('Zapłatę składek oznacza się w aplikacji.')).toBe(aplikacja);
   });
 
   it('„Cofnij” przy potwierdzonej zapłacie pyta o zgodę i woła cofnięcie', async () => {
