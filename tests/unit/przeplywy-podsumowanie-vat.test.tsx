@@ -97,6 +97,17 @@ describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
     expect(await kwoty(LUTY)).toEqual([600, 23, 623]);
   });
 
+  it('faktura w EUR z kursem i korekta: trzy kwoty w złotych, netto i VAT dają brutto', async () => {
+    faktura('FV/1/02', '2027-02-05', '2027-02-05', 1_000);
+    faktura('KOR/1/02', '2027-02-06', '2027-02-06', -200, { invoice_kind: 'correction' });
+    expect(await kwoty(LUTY)).toEqual([800, 184, 984]);
+    // 100 EUR netto i 23 EUR VAT po kursie 4,2537: 425,37 i 97,84 zł.
+    faktura('FV/2/02', '2027-02-07', '2027-02-07', 100, {
+      currency: 'EUR', fa3_data: { exchangeRate: { rate: 4.2537 }, lines: [{ vatRate: '23', netAmount: 100, vatAmount: 23 }] },
+    });
+    expect(await kwoty(LUTY)).toEqual([1_225.37, 281.84, 1_507.21]);
+  });
+
   it('firma zwolniona (art. 113): zawsze kwoty wystawionych faktur, bez zdania i bez podpisu o miesiącu VAT', async () => {
     tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }];
     const zw = { vat_total: 0, gross_total: 500 };

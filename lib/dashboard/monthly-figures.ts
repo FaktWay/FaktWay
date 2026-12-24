@@ -53,7 +53,10 @@ function remainder(
   return Number(amount ?? 0) - (settled.get(row.id)?.[part] ?? 0);
 }
 
-/** Netto, VAT i brutto faktury bez rozliczonych zaliczek (`remainder`). */
+/**
+ * Netto, VAT i brutto faktury bez rozliczonych zaliczek (`remainder`), w złotych: `fetchAcceptedInvoices`
+ * i wspólny odczyt Pulpitu przeliczają wszystkie trzy kwoty wcześniej (`outgoingRowsToPln`).
+ */
 const remainders = (settled: ReadonlyMap<string, SettledAdvanceTotals>) => (row: InvoiceSummary) => ({
   net: remainder(settled, row, row.net_total, 'net'),
   vat: remainder(settled, row, row.vat_total, 'vat'),
