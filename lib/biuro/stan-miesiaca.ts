@@ -30,9 +30,18 @@ export function miesiacBiura(raw: string | string[] | undefined, teraz: Date = n
   return poprawny ? raw : domyslnyMiesiacBiura(teraz);
 }
 
+/**
+ * Miesiąc trwa do końca ostatniego dnia według Europe/Warsaw: jego dokumenty mogą
+ * jeszcze przyjść. Liczy to serwer, raz na stronę, a komponenty dostają gotową
+ * odpowiedź, żeby zegar przeglądarki nie zmieniał stanu firm.
+ */
+export function miesiacTrwa(miesiac: string, teraz: Date = new Date()): boolean {
+  return miesiac === biezacyMiesiac(teraz);
+}
+
 // ─── Reguła stanu ───────────────────────────────────────────────
 
-export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokumentow' | 'bez_ksef' | 'gotowy';
+export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokumentow' | 'bez_ksef' | 'gotowy' | 'trwa';
 
 /**
  * Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko
@@ -45,15 +54,17 @@ function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
 /**
  * Jeden stan firmy, ten sam na każdym ekranie. Kolejność warunków to reguła:
  * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
- * znów wymaga pracy, dlatego te dwa są pierwsze. Stan służy tylko do pokazania na
+ * znów wymaga pracy, dlatego te dwa są pierwsze. „Gotowy” jest dopiero po końcu
+ * miesiąca; wcześniej firma bez otwartych spraw ma stan „trwa” (`trwa` z `miesiacTrwa`).
+ * Stan służy tylko do pokazania na
  * ekranach „Dziś” i „Klienci”; o tym, kto co może zapisać, decyduje baza (00244).
  */
-export function stanKlienta(w: BiuroStanMiesiacaRow): StanKlienta {
+export function stanKlienta(w: BiuroStanMiesiacaRow, trwa: boolean): StanKlienta {
   if (w.pytania_otwarte > 0) return 'czeka';
   if (w.koszty_do_opisania > 0) return 'do_decyzji';
   if (w.zatwierdzono_o !== null) return 'zatwierdzony';
   if (brakujeDokumentow(w)) return w.rodzaj === 'spolka' ? 'brak_dokumentow' : 'bez_ksef';
-  return 'gotowy';
+  return trwa ? 'trwa' : 'gotowy';
 }
 
 export type Etap = 'dokumenty' | 'pytania' | 'przeglad' | 'zatwierdzenie' | 'kwoty';

@@ -4,10 +4,11 @@ import {
   domyslnyMiesiacBiura,
   etapy,
   miesiacBiura,
+  miesiacTrwa,
   stanKlienta,
   type StanKlienta,
 } from '@/lib/biuro/stan-miesiaca';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 /** Z-019: reguła stanu klienta, etapy, miesiąc z adresu i odczyt funkcji bazy. */
@@ -75,7 +76,27 @@ describe('stanKlienta: jeden wynik, kolejność warunków', () => {
     ['spółka bez KSeF i bez kompletu', { ...spolka, ...bezKsef }, 'brak_dokumentow'],
     ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, 'gotowy'],
   ])('%s', (_opis, zmiana, oczekiwany) => {
-    expect(stanKlienta(wiersz(zmiana))).toBe(oczekiwany);
+    expect(stanKlienta(wiersz(zmiana), false)).toBe(oczekiwany);
+    // Z-080: w miesiącu, który trwa, zmienia się tylko „gotowy”.
+    expect(stanKlienta(wiersz(zmiana), true)).toBe(oczekiwany === 'gotowy' ? 'trwa' : oczekiwany);
+  });
+});
+
+describe('miesiąc, który trwa (Z-080)', () => {
+  it('23 grudnia 2026 działalność bez spraw ma za grudzień „trwa”, a za listopad „gotowy”', () => {
+    const teraz = new Date('2026-12-23T12:00:00Z');
+    expect(stanKlienta(wiersz(), miesiacTrwa('2026-12', teraz))).toBe('trwa');
+    expect(stanKlienta(wiersz(), miesiacTrwa('2026-11', teraz))).toBe('gotowy');
+  });
+
+  it.each([
+    ['2026-12', '2026-12-31T22:59:00Z', true],
+    ['2026-12', '2026-12-31T23:00:00Z', false],
+    ['2027-01', '2026-12-31T23:00:00Z', true],
+    ['2026-06', '2026-06-30T21:59:00Z', true],
+    ['2026-06', '2026-06-30T22:00:00Z', false],
+  ])('koniec miesiąca według Warszawy: %s o %s', (miesiac, teraz, trwa) => {
+    expect(miesiacTrwa(miesiac, new Date(teraz))).toBe(trwa);
   });
 });
 
@@ -194,5 +215,30 @@ describe('czytajStanMiesiaca', () => {
     const lista = (n: number) => async () => ({ data: Array.from({ length: n }, () => wiersz()), error: null });
     await expect(czytajStanMiesiaca({ rpc: lista(1000) }, '2026-11')).resolves.toEqual({ ok: false, powod: 'za_duzo_firm' });
     await expect(czytajStanMiesiaca({ rpc: lista(999) }, '2026-11')).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe('czytajKlientowBezDostepu (Z-080)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('oddaje liczbę z jednego wywołania funkcji bazy', async () => {
+    const rpc = vi.fn(async () => ({ data: 2, error: null }));
+    await expect(czytajKlientowBezDostepu({ rpc })).resolves.toBe(2);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('biuro_klienci_bez_dostepu', {});
+  });
+
+  it.each([
+    ['błąd bazy', async () => ({ data: null, error: { message: 'baza nie odpowiada' } })],
+    ['wyjątek', async () => { throw new Error('sieć'); }],
+    ['brak liczby', async () => ({ data: null, error: null })],
+    ['liczba ujemna', async () => ({ data: -1, error: null })],
+    ['tekst', async () => ({ data: '2', error: null })],
+  ])('%s to „nie wiadomo”, a nie zero', async (_opis, rpc) => {
+    await expect(czytajKlientowBezDostepu({ rpc })).resolves.toBeNull();
   });
 });

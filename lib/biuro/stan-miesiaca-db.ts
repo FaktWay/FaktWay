@@ -9,6 +9,9 @@
  * Zapisują tylko `biuro_oznacz_dokumenty(p_tenant, p_miesiac, p_komplet)` i
  * `biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz)`: bez wyniku, odmowa to
  * błąd 42501 (`insufficient_role`).
+ *
+ * `biuro_klienci_bez_dostepu()` (00257, Z-080) oddaje samą liczbę: ilu klientów
+ * swojego biura zalogowany nie widzi, bo nie ma do nich dostępu.
  */
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
