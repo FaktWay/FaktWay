@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -130,8 +132,20 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     for (const k of [kpir, ewidencja]) expect(k.braki).toEqual([{ dokument: 'KOR-1', dzien: '2027-01-20', komunikat: expect.stringMatching(/dniem wykonania.*po zgłoszeniu w Pomocy/) }]);
   });
 
-  it('tabeli jeszcze nie ma: księga liczy się jak dotąd; baza nie odpowiada: brak kwot, nie niższy przychód', async () => {
-    expect(await przychod('2027-01', NA_CALA_CENE, null)).toBe(0);
+  it('zapisany dzień sprzed otrzymania zaliczki: brak w miesiącu otrzymania, a nie przychód zgubiony w obu latach', async () => {
+    const { kpir, ewidencja } = await ksiegi(2027, [zaliczka('zal-1', '2027-02-10', 8_000)], wykonanie('2026-12-20', 'zal-1'));
+    for (const k of [kpir, ewidencja]) {
+      expect(k.pominiete).toEqual([]);
+      expect(k.braki).toEqual([{ dokument: 'ZAL-1', dzien: '2027-02-10', komunikat: expect.stringMatching(/wcześniejszym niż jej otrzymanie.*po zgłoszeniu w Pomocy/) }]);
+    }
+  });
+
+  it('tabela dni wykonania: dwa dni jednej zaliczki, baza bez odpowiedzi, a od migracji także brak tabeli to błąd odczytu, nie niższy przychód', async () => {
+    const dwa = [...wykonanie('2027-01-14', 'zal-1'), ...wykonanie('2027-02-14', 'zal-1').map((w) => ({ ...w, id: 'w-drugi' }))];
+    await expect(ksiegi(2027, NA_CALA_CENE, dwa)).rejects.toThrow(KOMUNIKAT_ODCZYT);
+    const jestMigracja = readdirSync('supabase/migrations').some((p) => p.endsWith('_zaliczki_wykonanie.sql'));
+    if (jestMigracja) await expect(ksiegi(2027, NA_CALA_CENE, null)).rejects.toThrow(KOMUNIKAT_ODCZYT);
+    else expect(await przychod('2027-01', NA_CALA_CENE, null)).toBe(0);
     await expect(ksiegi(2027, NA_CALA_CENE, 'blad')).rejects.toThrow(KOMUNIKAT_ODCZYT);
   });
 });

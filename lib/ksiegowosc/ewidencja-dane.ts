@@ -458,6 +458,9 @@ function zWierszaFaktury(
 ): FakturaEwidencji {
   const pierwotna = pierwotne.dni.get(w.id);
   const rozliczenie = zaliczki.rozliczenia.get(w.id);
+  // Dnia przed otrzymaniem zaliczki baza nie przyjmuje (00268). Gdyby jednak był, zaliczka daje brak w dniu otrzymania, a nie znika z obu lat.
+  const wykonana = zaliczki.wykonanaDnia.get(w.id) ?? null;
+  const zlyDzien = wykonana !== null && wykonana < (w.sale_date ?? w.issue_date);
   return {
     id: w.id,
     numer: numerFaktury(w),
@@ -475,9 +478,9 @@ function zWierszaFaktury(
     rozliczoneZaliczkiGr: rozliczenie?.wPrzychodzie.kwotaGr ?? 0,
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
-    zaliczkaWykonanaDnia: zaliczki.wykonanaDnia.get(w.id) ?? null,
+    zaliczkaWykonanaDnia: zlyDzien ? null : wykonana,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
-    bezPowiazania: bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
+    bezPowiazania: zlyDzien ? 'zly_dzien' : bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
     pozycje: zeStawkami.get(w.id) ?? null,
     okres,
   };

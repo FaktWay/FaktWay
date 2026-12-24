@@ -74,7 +74,7 @@ export interface RozliczoneZaliczki {
 }
 
 /** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; reszta: rozliczenie, którego FaktWay nie policzy (`przeszkoda`). */
-export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'korekta_wykonanej' | 'waluta' | 'paragon' | 'bez_daty';
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'korekta_wykonanej' | 'zly_dzien' | 'waluta' | 'paragon' | 'bez_daty';
 
 /** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
 const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
@@ -128,6 +128,7 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
     'to korekta faktury, której nie udało się odczytać, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
   korekta_wykonanej:
     'to korekta zaliczki z wpisanym dniem wykonania zamówienia, więc nie wiadomo, jaka jest pełna kwota zamówienia po korekcie',
+  zly_dzien: 'to zaliczka z zapisanym dniem wykonania wcześniejszym niż jej otrzymanie, więc nie wiadomo, w którym miesiącu wykonano zamówienie',
   paragon:
     'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
   bez_daty:
@@ -201,7 +202,11 @@ export interface WpisanyDzien {
   zamowienie: string;
 }
 
-/** Tabela 00268 i pole na stronie faktury dochodzą w następnym PR. Przed jej wgraniem: Postgres 42P01, PostgREST PGRST205. */
+/**
+ * Tabela 00268 i pole na stronie faktury dochodzą w następnym PR, a do tego czasu nikt nie zapisał żadnego dnia. Razem
+ * z migracją ta furtka znika, bo potem brak tabeli (także nieodświeżony PostgREST) zaniżyłby przychód: pilnuje tego
+ * test „tabela dni wykonania”, który od pliku migracji wymaga błędu odczytu. Postgres 42P01, PostgREST PGRST205.
+ */
 const BRAK_TABELI = ['42P01', 'PGRST205'];
 
 /** Wpisane dni wykonania po `id` zaliczki. Bez tabeli nie ma wpisów; inny błąd rzuca, bo bez dnia brakowałoby przychodu. */
@@ -214,10 +219,16 @@ export async function czytajDniWykonania(client: SupabaseClient, tenantId: strin
       .eq('tenant_id', tenantId);
     if (afterId !== null) q = q.gt('id', afterId);
     const w = await q.order('id', { ascending: true }).limit(limit);
-    if (w.error && BRAK_TABELI.includes(w.error.code)) return { data: [], count: 0, error: null };
+    if (w.error && BRAK_TABELI.includes(w.error.code)) {
+      console.warn('[zaliczki] nie ma jeszcze tabeli zaliczki_wykonanie, księga liczy się bez wpisanych dni', w.error.code);
+      return { data: [], count: 0, error: null };
+    }
     return { data: w.data as Wiersz[] | null, count: w.count, error: w.error };
   });
-  return new Map(wiersze.map((w) => [w.invoice_id, { dzien: w.dzien_wykonania, zamowienie: w.zamowienie_id }]));
+  const dni = new Map(wiersze.map((w) => [w.invoice_id, { dzien: w.dzien_wykonania, zamowienie: w.zamowienie_id }]));
+  // Baza trzyma jeden dzień na zaliczkę (UNIQUE w 00268); dwa to nie „któryś z nich”.
+  if (dni.size !== wiersze.length) throw new Error('dni wykonania zamówień: zaliczka ma więcej niż jeden dzień');
+  return dni;
 }
 
 export interface ZaliczkiOkresowe {
