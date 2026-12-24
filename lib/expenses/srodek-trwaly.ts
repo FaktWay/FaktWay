@@ -24,6 +24,8 @@ export function powodSrodkaTrwalego(k: { data: string; dokument: string }, zBiur
 /** `moze`: kto decyduje, mówi baza (00268), ta sama reguła co przy zapisie. */
 export interface DecyzjaPrzyKoszcie {
   stan: StanZakupu;
+  /** Kwota brutto z ekranu: baza odmawia, gdy koszt ma już inną. */
+  brutto: number;
   maBiuro: boolean;
   moze: boolean;
 }

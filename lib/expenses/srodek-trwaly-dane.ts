@@ -17,7 +17,6 @@ import { groszeZBazy } from '@/lib/import/bank/ekran';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
-import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 
 /** Art. 22d ust. 1 ustawy o PIT: do 10 000 zł włącznie wydatek może być od razu kosztem. */
@@ -41,55 +40,31 @@ export interface KosztDoProgu {
   gross_amount: Kwota;
   kpir_column: string | null;
   category_label: string | null;
-  ksef_invoice_id: string | null;
   ocr_extracted_data: unknown;
 }
-interface PozycjaKsef {
-  id: string;
-  invoice_id: string;
-  net_amount: Kwota;
-  vat_amount: Kwota;
-  gross_amount: Kwota;
-  quantity: Kwota;
-  unit: string | null;
-}
-/** Wartość pozycji w groszach (`null`: nieczytelna) i liczba sztuk, na którą się dzieli. */
-type Pozycja = { gr: number | null; sztuk: number };
 
-/** Sztuki tylko z jednostki, która liczy rzeczy: 100 m² podłogi to nie sto rzeczy. */
-function sztuk(p: PozycjaKsef): number {
-  const ile = Number(p.quantity ?? 1);
-  return /^(szt|pcs|kpl)/i.test(p.unit?.trim() ?? '') && Number.isInteger(ile) && ile > 1 ? ile : 1;
-}
-
-function pozycjaKsef(p: PozycjaKsef, brutto: boolean): Pozycja {
-  const netto = groszeZBazy(p.net_amount);
-  if (!brutto) return { gr: netto, sztuk: sztuk(p) };
-  const vat = groszeZBazy(p.vat_amount);
-  return { gr: groszeZBazy(p.gross_amount) ?? (netto === null || vat === null ? null : netto + vat), sztuk: sztuk(p) };
-}
-
-/** Pozycje ze zdjęcia mają tylko brutto, więc przy różnych stawkach VAT nie wiadomo, ile z nich to netto. Jednostki nie ma, więc sztuk też nie. */
-function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycje: Pozycja[]; sumaGr: number | null } {
+/** Pozycje ze zdjęcia mają tylko brutto, więc przy różnych stawkach VAT nie wiadomo, ile z nich to netto. */
+function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number | null)[]; sumaGr: number | null } {
   const o = (typeof odczyt === 'object' && odczyt !== null ? odczyt : {}) as { line_items?: unknown; gross_amount?: unknown; vat_rate?: unknown };
-  if (!Array.isArray(o.line_items) || (!brutto && o.vat_rate === 'mixed')) return { pozycje: [], sumaGr: null };
-  return { pozycje: o.line_items.map((p: { gross?: unknown } | null) => ({ gr: groszeZBazy(p?.gross), sztuk: 1 })), sumaGr: groszeZBazy(o.gross_amount) };
+  if (!Array.isArray(o.line_items) || (!brutto && o.vat_rate === 'mixed')) return { pozycjeGr: [], sumaGr: null };
+  return { pozycjeGr: o.line_items.map((p: { gross?: unknown } | null) => groszeZBazy(p?.gross)), sumaGr: groszeZBazy(o.gross_amount) };
 }
 
 /**
  * Czy cena najdroższej rzeczy przekracza próg: liczy się jedna rzecz, nie suma faktury. Cena to udział pozycji
  * w sumie razy kwota kosztu w złotych, więc działa też po przeliczeniu waluty; porównanie na liczbach
- * całkowitych, bez zaokrągleń. Gdy pozycje nie składają się na sumę dokumentu (do grosza na pozycję) albo jest
- * wśród nich rabat, liczy się cały dokument: lepiej zapytać niż wpisać cenę w koszty.
+ * całkowitych, bez zaokrągleń. Cały dokument liczy się, gdy pozycje nie składają się na jego sumę (do grosza
+ * na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie i faktura ze Skrzynki KSeF,
+ * z której program zapisuje tylko sumy. Lepiej zapytać niż wpisać cenę w koszty.
  */
-function ponadProg(k: KosztDoProgu, brutto: boolean, zKsef: readonly PozycjaKsef[]): boolean {
+function ponadProg(k: KosztDoProgu, brutto: boolean): boolean {
   const caloscGr = groszeZBazy(brutto ? k.gross_amount : k.net_amount);
   if (caloscGr === null) return true;
   if (caloscGr <= PROG_GR) return false;
-  const { pozycje, sumaGr } = k.ksef_invoice_id ? { pozycje: zKsef.map((p) => pozycjaKsef(p, brutto)), sumaGr: caloscGr } : pozycjeZdjecia(k.ocr_extracted_data, brutto);
-  const razem = pozycje.reduce((s, p) => s + (p.gr ?? 0), 0);
-  if (pozycje.length === 0 || sumaGr === null || pozycje.some((p) => p.gr === null || p.gr <= 0) || Math.abs(razem - sumaGr) > pozycje.length) return true;
-  return pozycje.some((p) => caloscGr * p.gr! > PROG_GR * razem * p.sztuk);
+  const { pozycjeGr, sumaGr } = pozycjeZdjecia(k.ocr_extracted_data, brutto);
+  const razem = pozycjeGr.reduce<number>((s, gr) => s + (gr ?? 0), 0);
+  if (pozycjeGr.length === 0 || sumaGr === null || pozycjeGr.some((gr) => gr === null || gr <= 0) || Math.abs(razem - sumaGr) > pozycjeGr.length) return true;
+  return pozycjeGr.some((gr) => caloscGr * gr! > PROG_GR * razem);
 }
 
 const czyRzecz = (k: KosztDoProgu) =>
@@ -144,18 +119,8 @@ export async function srodkiTrwale(
   }
   if (otwarte.length === 0) return wynik;
 
-  const [podstawa, pozycje] = await Promise.all([
-    readTenantVatExemption(client, tenantId),
-    readAllByIdInList<PozycjaKsef>('pozycje faktur zakupu', otwarte.flatMap((k) => k.ksef_invoice_id ?? []), (ids, afterId, limit) => {
-      let q = client.from('invoice_line_items').select('id, invoice_id, net_amount, vat_amount, gross_amount, quantity, unit').in('invoice_id', ids);
-      if (afterId) q = q.gt('id', afterId);
-      return q.order('id', { ascending: true }).limit(limit);
-    }),
-  ]);
-  const brutto = isSubjectiveVatExemption(podstawa);
-  for (const k of otwarte) {
-    if (ponadProg(k, brutto, pozycje.filter((p) => p.invoice_id === k.ksef_invoice_id))) wynik.set(k.id, 'czeka');
-  }
+  const brutto = isSubjectiveVatExemption(await readTenantVatExemption(client, tenantId));
+  for (const k of otwarte) if (ponadProg(k, brutto)) wynik.set(k.id, 'czeka');
   return wynik;
 }
 
@@ -194,7 +159,7 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
     const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: koszt.id });
     const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
     if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
-    return { stan, maBiuro: prawo.ma_biuro, moze: prawo.moze };
+    return { stan, brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
   } catch (e) {
     console.error('[koszty] środek trwały:', e instanceof Error ? e.message : e);
     return 'blad';

@@ -25,10 +25,10 @@ export function SrodekTrwalyKarta({ tenantId, expenseId, decyzja }: { tenantId: 
   const [zapisuje, startZapisu] = useTransition();
   if (decyzja === null) return null;
 
-  const zapisz = (nowa: Decyzja) =>
+  const zapisz = (nowa: Decyzja, brutto: number) =>
     startZapisu(async () => {
       try {
-        const wynik = await zapiszSrodekTrwalyAction({ tenantId, expenseId, decyzja: nowa });
+        const wynik = await zapiszSrodekTrwalyAction({ tenantId, expenseId, decyzja: nowa, brutto });
         if (wynik.success) toast.success(`Zapisano: ${NAZWY[nowa].toLowerCase()}`);
         else toast.error(wynik.error);
       } catch {
@@ -51,7 +51,7 @@ export function SrodekTrwalyKarta({ tenantId, expenseId, decyzja }: { tenantId: 
             {decyzja.moze ? (
               <div className="flex flex-wrap gap-2">
                 {DECYZJE.filter((d) => d !== decyzja.stan).map((d) => (
-                  <Button key={d} type="button" variant="outline" disabled={zapisuje} onClick={() => zapisz(d)}>
+                  <Button key={d} type="button" variant="outline" disabled={zapisuje} onClick={() => zapisz(d, decyzja.brutto)}>
                     {decyzja.stan === 'czeka' ? NAZWY[d] : `Zmień na: ${NAZWY[d].toLowerCase()}`}
                   </Button>
                 ))}

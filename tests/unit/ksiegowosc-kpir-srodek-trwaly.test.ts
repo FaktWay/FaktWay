@@ -138,17 +138,10 @@ describe('próg 10 000 zł', () => {
     expect(await czeka(k)).toBe(wynik);
   });
 
-  it.each([
-    ['dwie pozycje po 7 500 zł', [[7_500, 1, 'szt.'], [7_500, 1, 'szt.']], false],
-    ['pięć laptopów po 3 000 zł', [[15_000, 5, 'szt.']], false],
-    ['jedna maszyna', [[15_000, 1, 'szt.']], true],
-    ['100 m² podłogi: metr to nie rzecz', [[15_000, 100, 'm2']], true],
-    ['kwoty pozycji nie zgadzają się z kosztem', [[7_500, 1, 'szt.'], [7_000, 1, 'szt.']], true],
-    ['faktura bez pozycji', [], true],
-  ])('faktura z KSeF: %s', async (_opis, pozycje, wynik) => {
+  it('faktura ze Skrzynki KSeF: program ma z niej tylko sumy, więc liczy się cały dokument', async () => {
     tabele.invoices = [{ id: 'f1', tenant_id: FIRMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null }];
-    tabele.invoice_line_items = pozycje.map(([net_amount, quantity, unit], i) => ({ id: `l${i}`, invoice_id: 'f1', net_amount, vat_amount: null, gross_amount: null, quantity, unit }));
-    expect(await czeka(zakup(15_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(wynik);
+    expect(await czeka(zakup(15_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(true);
+    expect(await czeka(zakup(10_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(false);
   });
 });
 
