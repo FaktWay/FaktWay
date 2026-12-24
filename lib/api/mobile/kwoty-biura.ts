@@ -1,0 +1,174 @@
+import 'server-only';
+
+import type { NextResponse } from 'next/server';
+import { z } from 'zod';
+
+import type { MobileCaller } from '@/lib/api/mobile/auth';
+import type {
+  KwotaOdBiura,
+  KwotyBiuraOdpowiedz,
+  PodatekPoliczyBiuro,
+  ZaplataKwotyBiuraOdpowiedz,
+} from '@/lib/api/mobile/kontrakt-kwoty-biura';
+import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
+import { readJsonBody } from '@/lib/api/mobile/tresc';
+import { czytajBiuroKlienta, type BiuroKlienta } from '@/lib/biuro/biuro-klienta';
+import {
+  czyMozeOznaczycZaplate,
+  czytajKwote,
+  czytajPoprzednioZaplacone,
+  czytajWyslaneKwoty,
+  oznaczKwoteZaplacona,
+  type Odmowa,
+} from '@/lib/biuro/kwoty-zapis';
+import { shiftMonth } from '@/lib/expenses/month';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
+import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
+import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { isUuid } from '@/lib/supabase/active-org';
+
+/**
+ * Kwoty od biura w aplikacji klienta (Z-046). Trasa oddaje to, co biuro zatwierdziło
+ * i wysłało (`biuro_kwoty`, 00245), i niczego nie liczy: zmiana faktur albo ustawień
+ * podatkowych po wysłaniu nie rusza kwot ani terminów. Z ustawień firmy pochodzi
+ * tylko numer rachunku składkowego w zdaniu o przelewie.
+ *
+ * Klient bazy z tokenem telefonu (RLS). Awaria odczytu to 503, nigdy „firma bez biura”
+ * ani „biuro nic nie wysłało”: aplikacja pokazałaby wtedy własne wyliczenie.
+ *
+ * Ponowienie: GET tylko czyta, a zapłata ustawia ten sam stan i zostawia pierwszą datę.
+ */
+
+const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
+const MAX_BODY_BYTES = 1_000;
+const NIE_MA = 'Tej kwoty nie ma już na liście. Odśwież „Ten miesiąc”.';
+
+const PODATKI: PodatekPoliczyBiuro[] = [
+  { stan: 'policzy_biuro', rodzaj: 'podatek_dochodowy', nazwa: 'Podatek dochodowy' },
+  { stan: 'policzy_biuro', rodzaj: 'vat', nazwa: NAZWY_ROZLICZEN.vat },
+];
+
+function orgOf(caller: MobileCaller): NonNullable<MobileCaller['org']> {
+  if (!caller.org) throw new Error('Trasa kwot biura bez firmy (org: required)');
+  return caller.org;
+}
+
+/** Wynik odczytu albo 503. Szczegóły zapisał już moduł, który czytał. */
+function udany<T extends { ok: true }>(wynik: T | Odmowa, kontekst: string): T {
+  if (!wynik.ok) throw new MobileUpstreamError(`${kontekst}: ${wynik.powod}`);
+  return wynik;
+}
+
+async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
+  try {
+    return await czytajBiuroKlienta(caller.db, orgOf(caller).tenantId);
+  } catch {
+    throw new MobileUpstreamError('biuro.firma');
+  }
+}
+
+/** Moduł księgowości wyłączony: firma nie ma ustawień podatkowych, więc zdanie do nich nie odsyła. */
+const RACHUNEK_BEZ_MODULU = 'Numer rachunku składkowego jest w PUE ZUS.';
+
+/**
+ * Zdanie o rachunku składkowym, wspólne dla obu składek. Numer to najnowszy zapisany,
+ * a nie z ustawień miesiąca kwot: płatnik ma jeden, a klient mógł go wpisać w ustawieniach
+ * od późniejszego miesiąca. Ustawienia podatkowe to dane modułu, więc czyta się je tylko
+ * przy włączonym module (NZ-WYL-01); kwoty biura mają własną flagę.
+ */
+async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<string> {
+  const { tenantId } = orgOf(caller);
+  try {
+    if (!(await czyKsiegowoscWlaczona(caller.db, tenantId, 'ustawienia')).wlaczony) return RACHUNEK_BEZ_MODULU;
+    const nrs = (await czytajWersjeProfilu(caller.db, tenantId)).findLast((w) => w.nrsZus)?.nrsZus ?? null;
+    // NIP, mikrorachunek i forma (tu dowolna) dotyczą tylko podatków.
+    return daneDoPrzelewu('zus_spoleczne', miesiac, null, null, nrs, 'ryczalt');
+  } catch {
+    throw new MobileUpstreamError('biuro.kwoty.rachunek');
+  }
+}
+
+/** `GET /api/mobile/v1/biuro/kwoty?miesiac=RRRR-MM`. */
+export async function officeAmountsForMobile(caller: MobileCaller, request: Request): Promise<NextResponse> {
+  const { db, headers } = caller;
+  const { tenantId, role } = orgOf(caller);
+  const wybrany = new URL(request.url).searchParams.get('miesiac');
+  if (wybrany !== null && !MIESIAC.test(wybrany)) {
+    return mobileError(400, 'invalid_request', 'Podaj miesiąc w postaci RRRR-MM.', headers);
+  }
+
+  const odpowiedz = (tresc: KwotyBiuraOdpowiedz) => mobileJson(tresc, 200, headers);
+  const biuro = await biuroFirmy(caller);
+  if (!biuro) return odpowiedz({ biuro: null });
+
+  const [{ kwoty }, { moze }] = await Promise.all([
+    czytajWyslaneKwoty(db, tenantId, wybrany ?? undefined).then((w) => udany(w, 'biuro.kwoty')),
+    czyMozeOznaczycZaplate(db, tenantId, role).then((w) => udany(w, 'biuro.kwoty.prawo')),
+  ]);
+  const wspolne = { biuro: { nazwa: biuro.nazwa }, mozeOznaczycZaplate: moze };
+
+  const pierwsza = kwoty[0];
+  if (!pierwsza) {
+    const miesiac = wybrany ?? shiftMonth(todayInWarsaw().slice(0, 7), -1);
+    return odpowiedz({ ...wspolne, miesiac, stan: 'czeka', pozycje: PODATKI });
+  }
+
+  const miesiac = pierwsza.miesiac.slice(0, 7);
+  const [{ zaplaty }, przelew] = await Promise.all([
+    czytajPoprzednioZaplacone(db, miesiac, pierwsza.wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
+    przelewSkladek(caller, miesiac),
+  ]);
+  const skladki = kwoty.map((k): KwotaOdBiura => {
+    const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
+    return {
+      stan: 'kwota',
+      id: k.id,
+      rodzaj: k.rodzaj,
+      nazwa: NAZWY_ROZLICZEN[k.rodzaj],
+      kwotaGr: k.kwota_gr,
+      termin: k.termin,
+      zaplaconoO: k.zaplacono_o,
+      przelew,
+      poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
+    };
+  });
+  return odpowiedz({
+    ...wspolne,
+    miesiac,
+    stan: 'wyslane',
+    zatwierdzono: { o: pierwsza.zatwierdzono_o, przezObecneBiuro: pierwsza.biuro_id === biuro.biuroId },
+    pozycje: [...skladki, ...PODATKI],
+  });
+}
+
+const zaplataSchema = z.object({ zaplacone: z.boolean() }).strict();
+
+/** `POST /api/mobile/v1/biuro/kwoty/{id}/zaplata`. */
+export async function officeAmountPaymentFromMobile(caller: MobileCaller, id: string, request: Request): Promise<NextResponse> {
+  const { db, headers } = caller;
+  const nieMa = () => mobileError(404, 'not_found', NIE_MA, headers);
+  if (!isUuid(id)) return nieMa();
+  const raw = await readJsonBody(request, headers, { maxBytes: MAX_BODY_BYTES, tooLarge: 'Treść jest za długa.' });
+  if (!raw.ok) return raw.response;
+  const parsed = zaplataSchema.safeParse(raw.value);
+  if (!parsed.success) return mobileError(400, 'invalid_request', 'Treść żądania nie pasuje do kontraktu. Zaktualizuj aplikację FaktWay.', headers);
+
+  // Bez biura GET nie pokazuje żadnej kwoty, więc nie ma też czego oznaczyć.
+  if (!(await biuroFirmy(caller))) return nieMa();
+  // Funkcja bazy przy braku kwoty i przy braku prawa oddaje ten sam kod, więc najpierw odczyt przez RLS.
+  const { kwota } = udany(await czytajKwote(db, orgOf(caller).tenantId, id), 'biuro.kwota');
+  if (!kwota) return nieMa();
+
+  const wynik = await oznaczKwoteZaplacona(db, kwota.id, parsed.data.zaplacone);
+  if (!wynik.ok && wynik.powod === 'brak_dostepu') {
+    return mobileError(403, 'forbidden', 'Zapłatę oznacza właściciel albo administrator firmy, a nie pracownik jej biura.', headers);
+  }
+  if (!wynik.ok && wynik.powod === 'nowsza_wersja') {
+    return mobileError(409, 'amounts_changed', 'Biuro właśnie wysłało poprawione kwoty. Odśwież „Ten miesiąc” i sprawdź je jeszcze raz.', headers);
+  }
+  udany(wynik, 'biuro.kwota.zaplata');
+  const odpowiedz: ZaplataKwotyBiuraOdpowiedz = { zaplacone: parsed.data.zaplacone };
+  return mobileJson(odpowiedz, 200, headers);
+}

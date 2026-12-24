@@ -74,7 +74,7 @@ describe('rachunek firmy: zapis', () => {
   it('właściciel zapisuje 26 cyfr kluczem serwisowym po sprawdzeniu roli; zmiana trafia do audytu', async () => {
     s.przed = null;
     const { updateCompanyBankAccountAction } = await import('@/app/actions/company-bank-account');
-    await expect(updateCompanyBankAccountAction('PL45 1050 1038 0000 0000 0000 1234')).resolves.toEqual({ success: true, rachunek: RACHUNEK });
+    await expect(updateCompanyBankAccountAction('PL45 1050 1038 0000 0000 0000 1234', 'org-a')).resolves.toEqual({ success: true, rachunek: RACHUNEK });
     expect(s.update).toHaveBeenCalledWith({ bank_account: RACHUNEK });
     expect(s.audit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'tenant.updated',
@@ -86,17 +86,17 @@ describe('rachunek firmy: zapis', () => {
     const { updateCompanyBankAccountAction } = await import('@/app/actions/company-bank-account');
     for (const rola of ['member', 'accountant']) {
       s.rola = rola;
-      await expect(updateCompanyBankAccountAction(RACHUNEK)).resolves.toMatchObject({ success: false });
+      await expect(updateCompanyBankAccountAction(RACHUNEK, 'org-a')).resolves.toMatchObject({ success: false });
     }
     expect(s.update).not.toHaveBeenCalled();
   });
 
   it('zły numer: odmowa bez zapisu; przed migracją 00183: komunikat o aktualizacji bazy', async () => {
     const { updateCompanyBankAccountAction } = await import('@/app/actions/company-bank-account');
-    await expect(updateCompanyBankAccountAction('123')).resolves.toMatchObject({ success: false, error: expect.stringMatching(/26 cyfr/) });
+    await expect(updateCompanyBankAccountAction('123', 'org-a')).resolves.toMatchObject({ success: false, error: expect.stringMatching(/26 cyfr/) });
     expect(s.update).not.toHaveBeenCalled();
     s.bladZapisu = { code: 'PGRST204', message: 'Could not find the bank_account column' };
-    await expect(updateCompanyBankAccountAction(RACHUNEK)).resolves.toMatchObject({
+    await expect(updateCompanyBankAccountAction(RACHUNEK, 'org-a')).resolves.toMatchObject({
       success: false,
       error: expect.stringMatching(/aktualizację bazy/),
     });

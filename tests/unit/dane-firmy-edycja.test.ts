@@ -40,8 +40,11 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
-import { updateCompanyProfileAction } from '@/app/actions/company-profile';
+import { updateCompanyProfileAction as akcjaUpdateCompanyProfile } from '@/app/actions/company-profile';
 import { companyProfileSchema } from '@/lib/schemas/company-profile';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const updateCompanyProfileAction = (dane: Parameters<typeof akcjaUpdateCompanyProfile>[0]) => akcjaUpdateCompanyProfile(dane, 'ten-1');
 
 const valid = { name: 'Nowa Nazwa Sp. z o.o.', addressLine1: 'ul. Nowa 5/2', addressLine2: '02-001 Warszawa' };
 
@@ -70,7 +73,7 @@ describe('updateCompanyProfileAction (F-008)', () => {
   it('właściciel zapisuje nazwę i adres; NIP nie jest zmieniany; audyt', async () => {
     const r = await updateCompanyProfileAction({ ...valid, nip: '1111111111' } as typeof valid);
     expect(r).toEqual({ success: true });
-    expect(mocks.role).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.role).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'ten-1' });
     expect(mocks.updates).toHaveLength(1);
     expect(mocks.updates[0]!.patch).toEqual({
       name: 'Nowa Nazwa Sp. z o.o.',

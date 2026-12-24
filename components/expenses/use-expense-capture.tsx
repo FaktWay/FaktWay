@@ -5,6 +5,7 @@ import { unstable_isUnrecognizedActionError, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 
 import { getOcrJobStatusAction } from '@/app/actions/expenses';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { sendExpenseFile } from '@/lib/expenses/photo-upload';
 import { OCR_POLL, nextPollDelay } from '@/lib/polling/poll-loop';
 import { postExpenseUpload } from '@/lib/uploads/client';
@@ -157,6 +158,7 @@ export function useExpenseCapture({
   onFileChosen?: () => void;
 } = {}) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<CaptureState>({ kind: 'idle' });
@@ -359,7 +361,7 @@ export function useExpenseCapture({
       // Zdjęcie zmniejszone, plik ponad limit zatrzymany z komunikatem
       // (sesja 4), wysyłka trasą `/api/uploads/expense` zamiast Server
       // Action z limitem 1 MB (sesja 31).
-      const result = await sendExpenseFile(file, postExpenseUpload);
+      const result = await sendExpenseFile(file, firma, postExpenseUpload);
 
       if (!result.success) {
         setState({ kind: 'failed', error: result.error });

@@ -44,7 +44,7 @@ vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.
 vi.mock('@/lib/feature-flags/global-flags', () => ({
   getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled' && mocks.flaga,
 }));
-const klient = { rpc: mocks.rpc };
+const klient = { rpc: mocks.rpc, from: () => ({ select: async () => ({ data: [{ demo: false }], error: null }) }) };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient, createAdminClient: () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({
   getPageContext: async () => ({ tenantId: 'firma-a', role: 'accountant', user: { id: 'u-1', email: null }, supabase: klient }),

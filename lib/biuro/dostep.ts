@@ -10,9 +10,10 @@ import { notFound } from 'next/navigation';
 
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
+import { isBypassAllowedEnv } from '@/lib/security/environment';
 import { createClient } from '@/lib/supabase/server';
 
-import type { BiuroRow } from './db-types';
+import type { BiuroPracownikRow, BiuroRow } from './db-types';
 import { PANEL_BIURA } from './nawigacja';
 
 type KlientSesji = Awaited<ReturnType<typeof createClient>>;
@@ -72,6 +73,38 @@ export async function nazwaBiura(): Promise<string | null> {
     return null;
   }
 }
+
+export type BiuroDemo = Pick<BiuroRow, 'id' | 'nazwa' | 'logo_storage_key'>;
+
+/**
+ * Biuro z ekranu „Dane demo” (Z-040) albo `null`. Jeden warunek dla menu,
+ * strony i zapisu: środowisko na pewno nie jest produkcją, panel biura jest
+ * dostępny, a zalogowany jest właścicielem dokładnie jednego biura z `demo = true`.
+ * Nie rzuca: błąd odczytu też zamyka ekran. Na produkcji nie pyta bazy.
+ */
+export const biuroDemo = cache(async (): Promise<BiuroDemo | null> => {
+  if (!isBypassAllowedEnv()) return null;
+  try {
+    if (!(await maDostepDoBiura())) return null;
+    const klient = await createClient();
+    const { data: sesja, error: bladSesji } = await klient.auth.getUser();
+    if (bladSesji || !sesja.user) throw new Error(bladSesji?.message ?? 'brak sesji');
+
+    // Polityka RLS oddaje też wiersze współpracowników, stąd warunek na osobę.
+    const praca = await klient.from('biuro_pracownicy').select('biuro_id').eq('user_id', sesja.user.id).eq('rola', 'wlasciciel');
+    if (praca.error) throw new Error(praca.error.message);
+    const idBiur = ((praca.data ?? []) as Pick<BiuroPracownikRow, 'biuro_id'>[]).map((w) => w.biuro_id);
+    if (idBiur.length === 0) return null;
+
+    const { data, error } = await klient.from('biura').select('id, nazwa, logo_storage_key').in('id', idBiur).eq('demo', true).limit(2);
+    if (error) throw new Error(error.message);
+    const biura = (data ?? []) as BiuroDemo[];
+    return biura.length === 1 ? biura[0]! : null;
+  } catch (e) {
+    console.error('[biuro] dane demo:', e instanceof Error ? e.message : 'nieznany błąd');
+    return null;
+  }
+});
 
 const PULPIT = '/dashboard';
 /** Tyle logowanie czeka na odpowiedź o biurze. */

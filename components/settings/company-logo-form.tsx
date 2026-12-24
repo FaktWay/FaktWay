@@ -69,7 +69,7 @@ export function CompanyLogoForm({
 
   const remove = () => {
     startTransition(async () => {
-      const result = await deleteCompanyLogoAction().catch(() => ({ success: false as const, error: REMOVE_FAILED }));
+      const result = await deleteCompanyLogoAction(tenantId).catch(() => ({ success: false as const, error: REMOVE_FAILED }));
       setConfirmOpen(false);
       if (!result.success) {
         toast.error(result.error);

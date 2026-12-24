@@ -1,8 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PgBoss } from 'pg-boss';
 
+import type { MobileCaller } from '@/lib/api/mobile/auth';
+import type { KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
+import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api/mobile/kwoty-biura';
 import {
+  czyMozeOznaczycZaplate,
+  czytajPoprzednioZaplacone,
   czytajWyslaneKwoty,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
@@ -13,6 +18,9 @@ import {
 } from '@/lib/biuro/kwoty-zapis';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+
+// Flaga biura jest w bazie wyłączona; trasy aplikacji (Z-046) czytają ją klientem serwisowym.
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled' }));
 
 /**
  * 00245 na prawdziwej bazie (Z-025): kwoty zatwierdzone przez biuro.
@@ -475,6 +483,180 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     } finally {
       await zalozBiuroA();
     }
+  });
+
+  // ─── Aplikacja klienta (Z-046, 00250) ───────────────────────────
+
+  /** Zapłata pierwszej kwoty (społeczne) z ostatniej wersji; oddaje datę zapisaną w bazie. */
+  async function zaplacSpoleczne(): Promise<string> {
+    const zus = (await wBazie()).filter((k) => k.rodzaj === 'zus_spoleczne').at(-1)!;
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    return (await wBazie()).find((k) => k.id === zus.id)!.zaplacono_o!;
+  }
+  const poprzednie = async (wersja: number, osoba: Osoba = 'klient-a1', org = A1) =>
+    czytajPoprzednioZaplacone(await jako(osoba, org), MIESIAC, wersja);
+
+  it.each([['wyższą', 300], ['niższą', 60]])('po zapłacie biuro wysyła kwotę %s: nowa jest niezapłacona, a poprzednia ma datę zapłaty', async (_, nowa) => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    // Zmiana zatwierdzona i niewysłana: klient widzi dalej swoją zapłaconą kwotę i nic więcej.
+    await zatwierdz(kwoty(nowa));
+    expect(await poprzednie(1)).toEqual({ ok: true, zaplaty: [] });
+    expect(await poprzednie(2)).toEqual({ ok: true, zaplaty: [] });
+
+    await wyslij();
+    const wyslane = await czytajWyslaneKwoty(await jako('klient-a1', A1), A1, MIESIAC);
+    expect(wyslane).toMatchObject({ ok: true, kwoty: [{ wersja: 2, rodzaj: 'zus_spoleczne', kwota_gr: nowa, zaplacono_o: null }, { rodzaj: 'zdrowotna' }] });
+    // Zdrowotna się nie zmieniła i nie była zapłacona, więc jej tu nie ma.
+    const oczekiwane = { ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] };
+    expect(await poprzednie(2)).toEqual(oczekiwane);
+
+    // To samo całą drogą trasy, także bez podanego miesiąca.
+    const caller = { db: await jako('klient-a1', A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    for (const zapytanie of ['', `?miesiac=${MIESIAC}`]) {
+      const r = await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty${zapytanie}`));
+      expect(((await r.json()) as KwotyBiuraWyslane).pozycje).toMatchObject([
+        { rodzaj: 'zus_spoleczne', kwotaGr: nowa, zaplaconoO: null, poprzednia: { kwotaGr: 100, zaplaconoO: zaplacono_o } },
+        { rodzaj: 'zdrowotna', poprzednia: null }, {}, {},
+      ]);
+    }
+
+    // Kolejna wersja bez zapłaty pomiędzy: dalej ta sama zapłacona kwota.
+    await zatwierdz(kwoty(nowa + 1));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual(oczekiwane);
+  });
+
+  it('poprzedniej kwoty nie ma, gdy się nie zmieniła albo klient jej nie zapłacił', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    // Społeczne bez zmian (zmienia się zdrowotna, niezapłacona).
+    await zatwierdz(kwoty(100, 70));
+    await wyslij();
+    expect(await poprzednie(2)).toEqual({ ok: true, zaplaty: [] });
+    // Zmiana i powrót do zapłaconej kwoty: jest zapłacona, więc poprzedniej nie ma.
+    await zatwierdz(kwoty(200, 70));
+    await wyslij();
+    await zatwierdz(kwoty(100, 70));
+    await wyslij();
+    expect(await poprzednie(4)).toEqual({ ok: true, zaplaty: [] });
+    const v4 = (await wBazie()).find((k) => k.wersja === 4 && k.rodzaj === 'zus_spoleczne')!;
+    expect(v4).toMatchObject({ kwota_gr: 100, zaplacono_o });
+    // Następna zmiana: zapłacone 100 nie ginie, choć między wersjami z tą kwotą była inna, niezapłacona.
+    await zatwierdz(kwoty(300, 70));
+    await wyslij();
+    expect(await poprzednie(5)).toEqual({ ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
+  });
+
+  it('oznaczenie przeniesione do nowej wersji i tam cofnięte nie wraca jako poprzednia zapłata', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(100, 70));
+    await wyslij();
+    const v2 = (await wBazie()).find((k) => k.wersja === 2 && k.rodzaj === 'zus_spoleczne')!;
+    expect(v2.zaplacono_o).not.toBeNull();
+    expect(await zaplac('klient-a1', A1, v2.id, false)).toEqual({ ok: true });
+    await zatwierdz(kwoty(300, 70));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [] });
+  });
+
+  it('cofnięcie zapłaty w bieżącej wersji odsłania wcześniejszą zapłaconą kwotę', async () => {
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(200, 50));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(200, 70));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [] });
+    const v3 = (await wBazie()).find((k) => k.wersja === 3 && k.rodzaj === 'zus_spoleczne')!;
+    expect(await zaplac('klient-a1', A1, v3.id, false)).toEqual({ ok: true });
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
+  });
+
+  it('klient zapłacił dwie różne kwoty: poprzednia to ostatnia z nich', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(200));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    expect(await poprzednie(3)).toEqual({ ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 200, zaplacono_o }] });
+  });
+
+  it('poprzednią kwotę dostaje tylko członek firmy z aktywną firmą; inna firma nic, bez sesji odmowa', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    await zaplacSpoleczne();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    expect(await poprzednie(2, 'czlonek-a1')).toMatchObject({ ok: true, zaplaty: [{ kwota_gr: 100 }] });
+    for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', A1], ['wlasciciel-a2', A2]] as const) {
+      expect(await poprzednie(2, osoba, org), `${osoba} ${org}`).toEqual({ ok: true, zaplaty: [] });
+    }
+    const anon = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
+    expect(await czytajPoprzednioZaplacone(anon, MIESIAC, 2)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  it.each([
+    ['klient-a1', A1, 'owner', true],
+    ['admin-a1', A1, 'admin', true],
+    ['czlonek-a1', A1, 'member', false],
+    ['pracownik-a', A1, 'admin', false],
+    ['wlasciciel-a2', A2, 'owner', false],
+  ] as const)('%s: prawo do „zapłacone” w odpowiedzi i w zapisie jest takie samo', async (osoba, org, rola, moze) => {
+    await zatwierdz(kwoty(100), org);
+    await wyslij([org]);
+    const client = await jako(osoba, org);
+    expect(await czyMozeOznaczycZaplate(client, org, rola)).toEqual({ ok: true, moze });
+
+    const caller = { db: client, headers: {}, requestId: 'r', org: { tenantId: org, role: rola } } as unknown as MobileCaller;
+    const adres = 'https://app.example.test/api/mobile/v1/biuro/kwoty';
+    const odczyt = await officeAmountsForMobile(caller, new Request(`${adres}?miesiac=${MIESIAC}`));
+    const tresc = (await odczyt.json()) as KwotyBiuraWyslane;
+    expect(tresc).toMatchObject({
+      biuro: { nazwa: 'Biuro testowe A' }, miesiac: MIESIAC, stan: 'wyslane', mozeOznaczycZaplate: moze,
+      pozycje: [{ rodzaj: 'zus_spoleczne', kwotaGr: 100, termin: '2026-12-21', zaplaconoO: null, poprzednia: null }, { rodzaj: 'zdrowotna', kwotaGr: 43_258 }, {}, {}],
+    });
+
+    const [zus] = await wBazie(org);
+    const wyslijZaplate = async (zaplacone: boolean, kwotaId = zus.id) =>
+      (await officeAmountPaymentFromMobile(caller, kwotaId, new Request(`${adres}/${kwotaId}/zaplata`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ zaplacone }),
+      }))).status;
+    const data = async () => (await wBazie(org))[0].zaplacono_o;
+    expect(await wyslijZaplate(true)).toBe(moze ? 200 : 403);
+    const pierwszaData = await data();
+    expect(pierwszaData !== null).toBe(moze);
+    expect(await wyslijZaplate(true)).toBe(moze ? 200 : 403);
+    expect(await data()).toBe(pierwszaData);
+    expect(await wyslijZaplate(false)).toBe(moze ? 200 : 403);
+    expect(await data()).toBeNull();
+    expect(await wyslijZaplate(true, uuid(777))).toBe(404);
+  });
+
+  it('kwota cudzej firmy i zastąpiona nowszą wysłaną wersją to 404 bez zapisu', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const [v1] = await wBazie();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    const przed = await wBazie();
+    for (const [osoba, org] of [['klient-a1', A1], ['klient-b1', B1]] as const) {
+      const caller = { db: await jako(osoba, org), headers: {}, requestId: 'r', org: { tenantId: org, role: 'owner' } } as unknown as MobileCaller;
+      const r = await officeAmountPaymentFromMobile(caller, v1.id, new Request('https://app.example.test/', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ zaplacone: true }),
+      }));
+      expect(r.status, osoba).toBe(404);
+    }
+    expect(await wBazie()).toEqual(przed);
   });
 
   it('zapis wprost zawsze odrzucony, bez sesji nie ma nic', async () => {

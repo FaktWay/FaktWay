@@ -154,7 +154,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-function request(path: string, opts: { session?: 'expired' | 'valid' | 'none'; org?: boolean; phone?: boolean } = {}) {
+function request(path: string, opts: { session?: 'expired' | 'valid' | 'none'; org?: boolean; phone?: boolean; html?: boolean } = {}) {
   const state = opts.session ?? 'expired';
   const cookies: string[] = [];
   if (state !== 'none') cookies.push(sessionCookie(state));
@@ -162,6 +162,7 @@ function request(path: string, opts: { session?: 'expired' | 'valid' | 'none'; o
   const headers: Record<string, string> = {};
   if (cookies.length > 0) headers.cookie = cookies.join('; ');
   if (opts.phone) { headers['user-agent'] = PHONE_UA; headers.accept = 'text/html'; }
+  if (opts.html) headers.accept = 'text/html';
   return new NextRequest('https://app.example.test' + path, { headers });
 }
 
@@ -210,6 +211,7 @@ const scenarios: Scenario[] = [
   { name: 'zalogowany na /login → pulpit', path: '/login', status: 307, location: '/dashboard' },
   // Bez przekierowania na ten sam adres (`logowanie-bez-petli.test.ts`): strona idzie dalej z wybraną firmą.
   { name: 'wybór firmy przy pierwszym wejściu', path: '/dashboard', status: 200 },
+  { name: 'ponowny wybór firmy → strona, z której przyszedł', path: '/wybor-firmy?dalej=%2Finvoices', opts: { org: true, html: true }, status: 307, location: '/invoices' },
   { name: 'bez firmy → onboarding', path: '/dashboard', setup: () => { fixture.memberships = 0; }, status: 307, location: '/onboarding' },
   // FaktWay 1.0: panel działa na telefonie, bez bramki /mobile. Zalogowany telefon jedzie na pulpit.
   { name: 'telefon, zalogowany na landingu → pulpit', path: '/', opts: { phone: true }, status: 307, location: '/dashboard' },
@@ -239,6 +241,20 @@ describe('odświeżona sesja w proxy', () => {
     if (s.status === 200) expect(response.headers.get('x-middleware-next')).toBe('1');
     if (s.error) expect(await response.json()).toEqual({ error: s.error });
     if (s.userCalls !== undefined) expect(userCalls).toBe(s.userCalls);
+    expect(refreshCalls).toBe(1);
+    const cookies = sessionSetCookies(response);
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).not.toContain('Max-Age=0');
+
+    expectNotStorableBySharedCache(response);
+  });
+
+  // To wyjście nie idzie do trasy (`x-middleware-next`), więc ma własny test.
+  it('ponowny wybór firmy pobierany przez Nexta: zwykły tekst niesie odświeżoną sesję', async () => {
+    const response = await updateSession(request('/wybor-firmy?dalej=%2Finvoices', { org: true }));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(refreshCalls).toBe(1);
     const cookies = sessionSetCookies(response);
     expect(cookies).toHaveLength(1);

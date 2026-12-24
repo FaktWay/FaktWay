@@ -132,6 +132,8 @@ async function request(
 ): Promise<NextRequest> {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
+  // Karta kosztów odsyła swoją firmę; odmowę przy innej sprawdza `koszt-wlasciwa-firma.test.ts`.
+  if (path === '/api/uploads/expense') form.set('tenantId', 'org-1');
   const encoded = new Request(`${ORIGIN}${path}`, { method: 'POST', body: form });
   const body = await encoded.arrayBuffer();
   const all: Record<string, string | null> = {
