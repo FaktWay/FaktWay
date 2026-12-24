@@ -70,7 +70,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
   ]);
   // Z-018 i Z-065: bez zatwierdzonych wersji, których kwotę widzi tylko biuro, i bez dawnych kwot modułu w miesiącu biura.
-  const dane = { ...odczyt, rozliczenia: await rozliczeniaDlaKlienta(ctx.tenantId, miesiac, odczyt.rozliczenia) };
+  const dane = { ...odczyt, rozliczenia: await rozliczeniaDlaKlienta(ctx.tenantId, miesiac, odczyt) };
   // `null`: NIP-u nie udało się odczytać (inny komunikat niż „brak NIP w ustawieniach”).
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;

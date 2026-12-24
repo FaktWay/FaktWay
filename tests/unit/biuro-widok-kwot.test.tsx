@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   tabele: {} as Record<string, Record<string, unknown>[]>,
   opcjeEwidencji: [] as unknown[],
   bledy: new Set<string>(),
+  /** Tabele, których pierwszy odczyt od wyzerowania `odczyty` się udaje, a każdy następny pada. */
+  bledyOdDrugiego: new Set<string>(),
   odczyty: [] as string[],
   bezPodpisu: new Set<string>(),
   modul: true,
@@ -147,7 +149,8 @@ function zapytanie(tabela: string) {
   let zmiana: Wiersz | null = null;
   const wynik = () => {
     m.odczyty.push(tabela);
-    if (m.bledy.has(tabela)) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
+    const kolejny = m.odczyty.filter((t) => t === tabela).length > 1;
+    if (m.bledy.has(tabela) || (kolejny && m.bledyOdDrugiego.has(tabela))) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
     const data = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w)));
     if (zmiana) for (const w of data) Object.assign(w, zmiana);
     return { data, count: data.length, error: null };
@@ -241,6 +244,7 @@ beforeEach(() => {
   };
   firmaZBiurem();
   m.bledy = new Set();
+  m.bledyOdDrugiego = new Set();
   m.odczyty = [];
   m.opcjeEwidencji = [];
   m.bezPodpisu = new Set();
@@ -913,6 +917,24 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
     expect(m.sentry).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ extra: expect.objectContaining({ krok: 'miesiac-biura' }) }));
   });
 
+  it.each([['flagi', 'global_feature_flags'], ['powiązania z biurem', 'biuro_klienci']])(
+    'firma bez biura, pada tylko kolejny odczyt %s: zapłacony VAT dalej jest zapłacony, a nie do zapłaty drugi raz',
+    async (_n, tabela) => {
+      firmaBezBiura();
+      const wzor = await widok(MIESIAC);
+      expect(wzor.stronaPozycje).toContain('Zapłacono 04.12.2026');
+      for (const ekran of [strona, telefon]) {
+        m.odczyty = [];
+        m.bledyOdDrugiego = new Set([tabela]);
+        const wynik = await ekran(MIESIAC);
+        const tresc = typeof wynik === 'string' ? wynik : JSON.stringify(wynik);
+        // Kwota VAT stoi na ekranie, więc obok musi stać też zapłata.
+        expect(tresc).toContain(typeof wynik === 'string' ? 'Zapłacono 04.12.2026' : `"zaplaconoGr":${KWOTY[MIESIAC]}`);
+        expect(tresc).not.toContain('Niezatwierdzone');
+      }
+    },
+  );
+
   it('przypomnienie o VAT wychodzi z datą i bez kwoty tak samo, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
     m.tabele.tax_settlements = [wiersz(MIESIAC, { status: 'zatwierdzone', zaplacone_o: null })];
     const tresci: string[][] = [];
@@ -932,9 +954,12 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
   });
 
   it('o miesiąc biura pyta tylko wtedy, gdy jest wersja do ukrycia', async () => {
+    m.odczyty = [];
+    await telefon(MIESIAC);
+    expect(m.odczyty).toContain('biuro_miesiace');
     m.tabele.tax_settlements = [];
     m.odczyty = [];
-    await telefon(LISTOPAD);
+    await telefon(MIESIAC);
     expect(m.odczyty).not.toContain('biuro_miesiace');
   });
 });

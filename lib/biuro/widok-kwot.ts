@@ -7,7 +7,7 @@
  *
  * Czyta klient serwisowy, bo z tych odczytów wynika odmowa: RLS pokazuje
  * `biuro_klienci` tylko pracownikowi biura, więc sesja właściciela dostałaby
- * pustą listę i firma z biurem wyglądałaby na firmę bez biura. Oba pytania
+ * pustą listę i firma z biurem wyglądałaby na firmę bez biura. Pytania
  * oddają samo „tak” albo „nie”, a `tenantId` i `userId` podaje wołający
  * z sesji albo z zadania w tle, nigdy z treści żądania.
  */
@@ -114,15 +114,19 @@ async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<
  * (`Rozliczenie.tylkoBiuro`, Z-018), a w miesiącu biura bez żadnej wersji z wyliczenia modułu, także sprzed
  * przyjścia biura (Z-065). Zapłata wpisana ręcznie zostaje: to kwota z PUE ZUS. Fail-closed: przy błędzie
  * odczytu dawnych kwot nie ma, a błąd idzie do Sentry. Tylko dla ekranu: zadania w tle potrzebują pełnej listy.
+ *
+ * Pozycja VAT z kwotą znaczy, że ten sam odczyt miesiąca sprawdził już, że firma nie ma biura (`czytajTenMiesiac`),
+ * więc drugiego pytania nie ma: jego błąd zabrałby zapłatę spod kwoty i klient zapłaciłby VAT drugi raz.
  */
 export async function rozliczeniaDlaKlienta<T extends { tylkoBiuro?: true; reczna: boolean }>(
   tenantId: string,
   miesiac: string,
-  rozliczenia: readonly T[],
+  odczyt: { rozliczenia: readonly T[]; pozycje?: readonly { rodzaj: string; ok: boolean }[] },
 ): Promise<T[]> {
-  const jawne = rozliczenia.filter((r) => !r.tylkoBiuro);
+  const jawne = odczyt.rozliczenia.filter((r) => !r.tylkoBiuro);
   const reczne = jawne.filter((r) => r.reczna);
-  if (reczne.length === jawne.length) return jawne;
+  const vatZKwota = odczyt.pozycje?.some((p) => p.rodzaj === 'vat' && p.ok) ?? false;
+  if (vatZKwota || reczne.length === jawne.length) return jawne;
   try {
     return (await miesiacProwadziBiuro(tenantId, miesiac)) ? reczne : jawne;
   } catch (e) {
