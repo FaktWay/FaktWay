@@ -2,7 +2,7 @@
  * Koszty okresu VAT (Z-078): które koszty z KSeF mają odliczenie w miesiącach pliku. Regułę trzyma `okresOdliczenia`
  * w `okres-vat.ts`, treści `lib/ksiegowosc/pytania-odliczenia.ts`; tu są odczyty. Koszty spoza KSeF i bez VAT do
  * odliczenia zostają w miesiącu wystawienia. Błąd odczytu rzuca: „nie wiem” to nie „bez pytania”.
- * Do VAT i pliku JPK_V7M podłącza je `fetchExpensesForExport` w drugiej części Z-078; do tego czasu woła je tylko test na bazie.
+ * Do VAT i pliku JPK_V7M podłączy je `fetchExpensesForExport` w części 2 Z-078, która jest odłożona. Do tego czasu woła je tylko test na bazie.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';

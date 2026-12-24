@@ -144,7 +144,9 @@ describe('odpowiedzi i treści', () => {
       expect(z).not.toMatch(/[—–]|\b(odpowiedz|sprawdź|wybierz|podaj|zgłoś|popraw|wpisz)\b/i);
     }
     expect(zdania[0]).toMatch(/biuro rachunkowe/);
-    expect(zdania[1]).toMatch(/w najnowszej aplikacji FaktWay/);
+    // Pytania nie ma jeszcze gdzie zadać (część 2 Z-078), więc brak go nie obiecuje.
+    expect(zdania[1]).toMatch(/ustala księgowa/);
+    expect(zdania[1]).not.toMatch(/pytanie|aplikacj/i);
     expect(uwagaOdliczenia(koszt, { stan: 'miesiac', miesiac: '2027-06', wymagaKorekty: false }, { otrzymanie: 'ksef', zmniejsza: false })).toBeNull();
   });
 });

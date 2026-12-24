@@ -1,7 +1,8 @@
 /**
  * Pytania o miesiąc odliczenia VAT z kosztu z KSeF (Z-078, reguły R-0069-v4, R-0071-v4 i R-0087-v4): treść pytania,
  * pola dla telefonu, odczyt odpowiedzi, brak i uwagi. Miesiąc wybiera `okresOdliczenia` w `lib/exports/okres-vat.ts`,
- * dane czyta `lib/exports/odliczenie-dane.ts`, a zapisuje `odliczenie-zapis.ts`. Same funkcje czyste.
+ * dane czyta `lib/exports/odliczenie-dane.ts`. Same funkcje czyste. Ekranu i zapisu odpowiedzi jeszcze nie ma: to część 2
+ * Z-078, odłożona, więc żadne zdanie nie kieruje klienta do pytania.
  *
  * Odpowiedzi leżą w `odpowiedzi_ksiegowe` (00260) przy koszcie, więc treść nie ma nazwy sprzedawcy.
  */
@@ -92,7 +93,8 @@ export function brakOdliczenia(k: KosztWTresci, o: Extract<OkresOdliczenia, { st
         `${faktura(k)} ${o.pytania.map((p) => POWODY_PYTAN[p](k)).join(' i ')}, ${NIE_LICZYMY} ` +
         (zBiurem
           ? 'Miesiąc odliczenia ustala biuro rachunkowe, które prowadzi firmę.'
-          : 'Pytanie o to jest w najnowszej aplikacji FaktWay na telefonie, w Księgowości, na ekranie VAT.')
+          : // Gdy pytanie dostanie swoje miejsce w aplikacji (część 2 Z-078), to zdanie ma do niego kierować.
+            'Miesiąc odliczenia ustala księgowa, a VAT rozlicza się wtedy poza FaktWay.')
       );
     case 'metoda_nieznana':
       return (
