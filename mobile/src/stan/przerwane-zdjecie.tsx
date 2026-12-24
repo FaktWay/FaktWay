@@ -41,7 +41,10 @@ export function PrzerwaneZdjecie() {
       router.push({ pathname: '/koszty/dodaj', params: { odebrane: d.klucz } }, { withAnchor: true });
     } else if (d.rodzaj === 'inna-firma') {
       const nazwa = kontoFirmy?.konto?.firmy.find((f) => f.id === d.firma)?.nazwa;
-      Alert.alert('Zdjęcie kosztu nie zostało dodane', `Było robione w ${nazwa ? `firmie ${nazwa}` : 'innej firmie'}, a teraz pracujesz w innej.`);
+      Alert.alert(
+        'Zdjęcie kosztu nie zostało dodane',
+        nazwa ? `Zrobiono je w firmie ${nazwa}: wybierz ją w Więcej i dodaj zdjęcie jeszcze raz.` : 'Zrobiono je w firmie, do której nie masz już dostępu.',
+      );
     }
   });
 
