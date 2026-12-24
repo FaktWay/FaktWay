@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 import { isPublicApiEnabled } from '@/lib/api/v1/availability';
 import { requireCodeForAccessGrant } from '@/lib/auth/access-grant-mfa';
-import { ActionAuthError, requireOrgRole, type FormTenantCheck } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 import { resolveHost } from '@/lib/webhooks/network';
 import { encryptWebhookSecret, generateWebhookSecret, webhookSecretsConfigured } from '@/lib/webhooks/secret-box';
 import { canonicalEvents, MAX_WEBHOOKS, webhookCreateSchema } from '@/lib/webhooks/types';
@@ -38,9 +38,9 @@ const NOT_AVAILABLE = 'Webhooki nie są jeszcze dostępne.';
 const SAVE_FAILED = 'Nie udało się dodać webhooka. Spróbuj ponownie za chwilę.';
 const NOT_FOUND = 'Nie znaleziono webhooka w tej firmie.';
 
-async function managerContext(firma: Partial<FormTenantCheck> = {}) {
+async function managerContext() {
   try {
-    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin'], firma) };
+    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin']) };
   } catch (error) {
     if (error instanceof ActionAuthError) return { ok: false as const, error: error.message };
     throw error;
@@ -48,10 +48,7 @@ async function managerContext(firma: Partial<FormTenantCheck> = {}) {
 }
 
 /** Dane z przeglądarki są niezaufane: typ luźny, sprawdza je `webhookCreateSchema`. */
-export async function createWebhookAction(
-  input: { url: string; events: readonly string[] },
-  expectedTenantId: string,
-): Promise<CreateWebhookResult> {
+export async function createWebhookAction(input: { url: string; events: readonly string[] }): Promise<CreateWebhookResult> {
   const parsed = webhookCreateSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Niepoprawne dane webhooka.' };
@@ -63,7 +60,7 @@ export async function createWebhookAction(
     return { success: false, error: NOT_AVAILABLE };
   }
 
-  const auth = await managerContext({ expectedTenantId });
+  const auth = await managerContext();
   if (!auth.ok) return { success: false, error: auth.error };
   const { supabase, tenantId, user } = auth.ctx;
 

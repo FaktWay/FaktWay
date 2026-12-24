@@ -76,9 +76,7 @@ function asRole(role: 'owner' | 'admin' | 'member' | 'accountant') {
   });
 }
 
-const { createCompanyKeyAction: akcjaCreateCompanyKey, revokeCompanyKeyAction } = await import('@/components/settings/api-keys-actions');
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const createCompanyKeyAction = (dane: Parameters<typeof akcjaCreateCompanyKey>[0]) => akcjaCreateCompanyKey(dane, TENANT);
+const { createCompanyKeyAction, revokeCompanyKeyAction } = await import('@/components/settings/api-keys-actions');
 const { settingsTabsForRole } = await import('@/components/settings/finora/settings-tabs');
 
 const ops = (op: string) => mocks.calls.filter((c) => c.op === op);
@@ -103,7 +101,7 @@ describe('utworzenie klucza API', () => {
     if (!result.success) return;
     expect(result.key).toMatch(/^fwk_[A-Za-z0-9_-]{43}$/);
     expect(result.prefix).toBe(result.key.slice(0, 12));
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: TENANT });
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
     expect(mocks.stepUp).toHaveBeenCalledWith(expect.anything(), USER, 'Utworzenie klucza API');
 
     const [insert] = ops('insert');

@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { RiAddLine, RiCloseLine, RiFileCopyLine, RiKey2Line, RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
-import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { createCompanyKeyAction, revokeCompanyKeyAction } from '@/components/settings/api-keys-actions';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
@@ -112,7 +111,6 @@ export function ApiKeysList({ keys }: { keys: ApiKeyPublicRow[] }) {
 }
 
 function CreateKeyForm({ onSuccess, onCancel }: { onSuccess: (key: string) => void; onCancel: () => void }) {
-  const firma = useFirmaKarty();
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiKeyScope[]>(['invoices:read']);
   const [stepUp, setStepUp] = useState<string | null>(null);
@@ -130,7 +128,7 @@ function CreateKeyForm({ onSuccess, onCancel }: { onSuccess: (key: string) => vo
     }
     setStepUp(null);
     startCreating(async () => {
-      const result = await createCompanyKeyAction(parsed.data, firma);
+      const result = await createCompanyKeyAction(parsed.data);
       if (result.success) {
         toast.success('Klucz API utworzony');
         onSuccess(result.key);

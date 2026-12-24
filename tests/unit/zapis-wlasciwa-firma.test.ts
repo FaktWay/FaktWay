@@ -22,11 +22,6 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audyt }));
-vi.mock('@/lib/api/v1/availability', async (orig) => ({
-  ...(await orig<typeof import('@/lib/api/v1/availability')>()),
-  isPublicApiEnabled: async () => true,
-}));
-vi.mock('@/lib/webhooks/network', () => ({ resolveHost: async () => [], httpsTransport: vi.fn() }));
 vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
   ...(await orig<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,
@@ -113,20 +108,17 @@ const AKCJE: Array<[string, Akcja]> = [
   ['odrzucenie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).denyJoinRequestAction('33333333-3333-4333-8333-333333333333', f)],
   ['zmiana roli', async (f) => (await import('@/app/actions/organizations')).changeMembershipRoleAction({ membershipId: '33333333-3333-4333-8333-333333333333', newRole: 'member' }, f)],
   ['link dla księgowej', async (f) => (await import('@/components/settings/accountant-actions')).createAccountantTokenAction({ name: 'Anna', email: 'anna@example.test', accessLevel: 'download', validForDays: 30 }, f)],
-  ['klucz API', async (f) => (await import('@/components/settings/api-keys-actions')).createCompanyKeyAction({ name: 'Program', scopes: ['invoices:read'] }, f)],
-  ['webhook', async (f) => (await import('@/components/settings/webhooks-actions')).createWebhookAction({ url: 'https://hooks.example.com/f', events: ['invoice.ksef_accepted'] }, f)],
   ['adres kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).createCalendarFeedAction(f)],
   ['usunięcie adresu kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).deleteCalendarFeedAction(f)],
 ];
 
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
 
 beforeEach(() => {
   m.sesja = [];
   m.serwis = [];
   m.audyt.mockReset();
   m.aktywna = B;
-  vi.stubEnv('WEBHOOK_SECRETS_ENCRYPTION_KEY', 'k'.repeat(44));
 });
 
 describe.each(AKCJE)('%s', (nazwa, akcja) => {

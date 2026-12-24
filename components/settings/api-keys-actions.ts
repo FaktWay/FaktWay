@@ -7,7 +7,7 @@ import { isPublicApiEnabled } from '@/lib/api/v1/availability';
 import { generateCompanyKey } from '@/lib/api/v1/keys';
 import { apiKeyCreateSchema, canonicalScopes, MAX_ACTIVE_API_KEYS } from '@/lib/api/v1/scopes';
 import { requireCodeForAccessGrant } from '@/lib/auth/access-grant-mfa';
-import { ActionAuthError, requireOrgRole, type FormTenantCheck } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
 /**
  * Klucze API firmy w Ustawieniach (krok 7.1 planu kompletnej aplikacji, 00181).
@@ -30,9 +30,9 @@ const NOT_AVAILABLE = 'Klucze API nie są jeszcze dostępne.';
 const SAVE_FAILED = 'Nie udało się utworzyć klucza API. Spróbuj ponownie za chwilę.';
 const REVOKE_FAILED = 'Nie udało się odwołać klucza API. Spróbuj ponownie za chwilę.';
 
-async function managerContext(firma: Partial<FormTenantCheck> = {}) {
+async function managerContext() {
   try {
-    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin'], firma) };
+    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin']) };
   } catch (error) {
     if (error instanceof ActionAuthError) return { ok: false as const, error: error.message };
     throw error;
@@ -40,17 +40,14 @@ async function managerContext(firma: Partial<FormTenantCheck> = {}) {
 }
 
 /** Dane z przeglądarki są niezaufane: typ luźny, sprawdza je `apiKeyCreateSchema`. */
-export async function createCompanyKeyAction(
-  input: { name: string; scopes: readonly string[] },
-  expectedTenantId: string,
-): Promise<CreateCompanyKeyResult> {
+export async function createCompanyKeyAction(input: { name: string; scopes: readonly string[] }): Promise<CreateCompanyKeyResult> {
   const parsed = apiKeyCreateSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Niepoprawne dane klucza.' };
   }
   if (!(await isPublicApiEnabled())) return { success: false, error: NOT_AVAILABLE };
 
-  const auth = await managerContext({ expectedTenantId });
+  const auth = await managerContext();
   if (!auth.ok) return { success: false, error: auth.error };
   const { supabase, tenantId, user } = auth.ctx;
 

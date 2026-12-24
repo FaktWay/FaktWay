@@ -66,9 +66,7 @@ function asRole(role: 'owner' | 'admin' | 'member' | 'accountant') {
   });
 }
 
-const { createWebhookAction: akcjaCreateWebhook, deleteWebhookAction, enableWebhookAction } = await import('@/components/settings/webhooks-actions');
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const createWebhookAction = (dane: Parameters<typeof akcjaCreateWebhook>[0]) => akcjaCreateWebhook(dane, TENANT);
+const { createWebhookAction, deleteWebhookAction, enableWebhookAction } = await import('@/components/settings/webhooks-actions');
 const { decryptWebhookSecret } = await import('@/lib/webhooks/secret-box');
 
 const ops = (op: string) => m.calls.filter((c) => c.op === op);
@@ -98,7 +96,7 @@ describe('dodanie webhooka', () => {
     if (!result.success) return;
     expect(result.signingSecret).toMatch(/^fwws_[A-Za-z0-9_-]{43}$/);
     expect(result.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: TENANT });
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
     expect(m.stepUp).toHaveBeenCalledWith(expect.anything(), USER, 'Dodanie webhooka');
     expect(m.resolve).toHaveBeenCalledWith('hooks.example.com');
 
