@@ -383,12 +383,16 @@ describe('zapis odpowiedzi się nie udał', () => {
 });
 
 describe('opisanie kosztu w aplikacji', () => {
-  const opisz = (id: string, zmiany: Record<string, unknown>) =>
+  const FORMULARZ = {
+    seller_name: 'Stacja Testowa', seller_nip: null, issue_date: '2026-12-03', net_amount: 253.98, vat_amount: 58.42, gross_amount: 312.4,
+    kpir_column: 'col_13', category_label: 'Paliwo', is_deductible: true,
+  };
+  const opisz = (id: string, zmiany: Record<string, unknown> = {}) =>
     opiszKoszt(
       new Request(`https://app.example.test/api/mobile/v1/wydatki/${id}/zatwierdzenie`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-active-org': ORG_A, authorization: `Bearer ${token('owner')}` },
-        body: JSON.stringify({ zmiany }),
+        body: JSON.stringify({ zmiany: { ...FORMULARZ, ...zmiany } }),
       }),
       { params: Promise.resolve({ id }) },
     );
@@ -398,7 +402,7 @@ describe('opisanie kosztu w aplikacji', () => {
     const pytanie = dodajKarte(przeglad(koszt));
     const inne = [dodajKarte(przeglad(dodajKoszt())), dodajKarte(przelew()), dodajKarte(przeglad(koszt), { tenant_id: ORG_B })];
 
-    expect((await opisz(koszt, { notes: 'Paliwo do busa' })).status).toBe(200);
+    expect((await opisz(koszt)).status).toBe(200);
     expect(wiersz(pytanie.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
     expect(inne.map((k) => wiersz(k.id).status)).toEqual(['open', 'open', 'open']);
     expect(db.tables.flo_decisions).toEqual([]);
@@ -408,7 +412,7 @@ describe('opisanie kosztu w aplikacji', () => {
   it('koszt w walucie bez potwierdzonych złotych zostaje do opisania, więc pytanie dalej czeka', async () => {
     const koszt = dodajKoszt({ ocr_extracted_data: { currency: 'AED' }, is_deductible: false });
     const pytanie = dodajKarte(przeglad(koszt, 'AED'));
-    expect((await opisz(koszt, { notes: 'Nie znam kursu' })).status).toBe(200);
+    expect((await opisz(koszt, { is_deductible: false })).status).toBe(200);
     expect(wiersz(pytanie.id).status).toBe('open');
   });
 });
