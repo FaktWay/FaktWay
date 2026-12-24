@@ -31,7 +31,8 @@ describe('CI: zestaw dymny E2E', () => {
 
   it('job biegnie zawsze i jego porażka jest porażką (kontrola wymagana)', () => {
     const job = jobBlock('e2e-dymny');
-    expect(job).not.toMatch(/^\s+if:/m);
+    // Jedyny wyjątek: push kolejki na main, bo ten sam SHA przeszedł już `merge_group`.
+    expect(job.match(/^\s+if:.*$/gm)).toEqual(["    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'"]);
     expect(job).not.toContain('continue-on-error');
     // Kolejka scalania uruchamia wymagane kontrole na commicie grupy.
     const on = ci.slice(ci.indexOf('\non:\n'), ci.indexOf('\njobs:\n'));

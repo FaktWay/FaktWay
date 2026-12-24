@@ -140,5 +140,6 @@ test('workflow: job „Piny akcji” w ci.yml na każdym PR, tylko odczyt, bez s
   assert.match(job, /run: node scripts\/ci\/piny-akcji\.mjs\n/);
   assert.match(job, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(job, /secrets\./);
-  assert.doesNotMatch(job, /^\s+if:/m, 'biegnie zawsze');
+  // Jedyny wyjątek: push kolejki na main, bo ten sam SHA przeszedł już `merge_group`.
+  assert.deepEqual(job.match(/^\s+if:.*$/gm), ["    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'"], 'biegnie zawsze');
 });

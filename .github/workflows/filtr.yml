@@ -17,16 +17,21 @@ on:
 permissions:
   contents: read
 
-# Anuluje się tylko przebieg z poprzedniego pushu. Inne zdarzenie na tym samym commicie
+# Anuluje się tylko przebieg z poprzedniego pushu do PR. Inne zdarzenie na tym samym commicie
 # (ponowne otwarcie PR) ma własną grupę: anulowany przebieg GitHub potrafi wziąć za wynik
-# wymaganej kontroli i PR nie wchodzi do kolejki (#1197).
+# wymaganej kontroli i PR nie wchodzi do kolejki (#1197). Push na `main` też ma własną:
+# nocne wdrożenie (`ci_stan`) liczy anulowaną kontrolę wydania jako czerwoną.
 concurrency:
-  group: filtr-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'push' || contains(fromJSON('["opened","synchronize"]'), github.event.action)) && 'push' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event.action == 'synchronize' }}
+  group: filtr-${{ github.event.pull_request.number || github.ref }}-${{ contains(fromJSON('["opened","synchronize"]'), github.event.action) && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
+# Kolejka scalania sprawdza commit w `merge_group` i dopiero ten sam SHA wypycha na `main`,
+# więc po jej pushu testy nie idą drugi raz. Push kogokolwiek innego uruchamia wszystko
+# (tests/unit/bez-powtorki-na-main.test.ts).
 jobs:
   strefa:
     name: Filtr (TZ ${{ matrix.tz }})
+    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -57,7 +62,7 @@ jobs:
 
   wynik:
     name: 'Filtr: testy prawne'
-    if: always()
+    if: always() && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')
     needs: [strefa]
     runs-on: ubuntu-24.04
     timeout-minutes: 2

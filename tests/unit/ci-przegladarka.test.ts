@@ -89,7 +89,7 @@ describe('CI: przeglądarka do testów', () => {
       expect(yml).toContain('run: scripts/ci/przegladarka.sh');
       expect(yml).not.toContain('--with-deps');
     }
-    expect(ci).toMatch(/name: 'E2E: zestaw dymny'\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 25\n/);
+    expect(ci).toMatch(/name: 'E2E: zestaw dymny'\n {4}if: .+\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 25\n/);
     expect(noc).toContain('      - scripts/ci/przegladarka.sh\n');
   });
 });
