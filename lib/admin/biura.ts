@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { emailsForUserIds, scanAuthUsers } from '@/lib/auth/auth-users';
 import type { BiuroPracownikRow, BiuroRow } from '@/lib/biuro/db-types';
-import { readAllById } from '@/lib/pagination/keyset';
+import { readAllById, type KeysetPage } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 type KlientAdmina = ReturnType<typeof createAdminClient>;
@@ -30,33 +30,40 @@ export interface BiuroNaLiscie {
   demo: boolean;
   pracownicy: number;
   klienci: number;
+  /** Nikt nie zmieni danych biura (np. po usunięciu konta właściciela); następcę wyznacza operator. */
+  bezWlasciciela: boolean;
 }
 
 export async function listaBiur(): Promise<BiuroNaLiscie[]> {
   await requireAdmin();
   const klient = createAdminClient();
 
-  /** Ile wierszy ma każde biuro; stronami, bo PostgREST ucina odpowiedź do 1000. */
-  const policz = async (tabela: 'biuro_pracownicy' | 'biuro_klienci') => {
-    const ile = new Map<string, number>();
-    const wiersze = await readAllById<{ id: string; biuro_id: string }>(`${tabela}: odczyt`, (poId, limit) => {
-      let pytanie = klient.from(tabela).select('id, biuro_id');
+  /** Stronami, bo PostgREST ucina odpowiedź do 1000. */
+  const czytaj = <T extends { id: string; biuro_id: string }>(tabela: 'biuro_pracownicy' | 'biuro_klienci', kolumny: string) =>
+    readAllById<T>(`${tabela}: odczyt`, (poId, limit) => {
+      let pytanie = klient.from(tabela).select(kolumny);
       if (poId) pytanie = pytanie.gt('id', poId);
-      return pytanie.order('id', { ascending: true }).limit(limit);
+      return pytanie.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<KeysetPage<T>>;
     });
+  /** Ile wierszy ma każde biuro. */
+  const policz = (wiersze: { biuro_id: string }[]) => {
+    const ile = new Map<string, number>();
     for (const w of wiersze) ile.set(w.biuro_id, (ile.get(w.biuro_id) ?? 0) + 1);
     return ile;
   };
 
-  const [biura, pracownicy, klienci] = await Promise.all([
+  const [biura, osoby, firmy] = await Promise.all([
     readAllById<Pick<BiuroRow, 'id' | 'nazwa' | 'demo'>>('biura: odczyt', (poId, limit) => {
       let pytanie = klient.from('biura').select('id, nazwa, demo');
       if (poId) pytanie = pytanie.gt('id', poId);
       return pytanie.order('id', { ascending: true }).limit(limit);
     }),
-    policz('biuro_pracownicy'),
-    policz('biuro_klienci'),
+    czytaj<Pick<BiuroPracownikRow, 'id' | 'biuro_id' | 'rola'>>('biuro_pracownicy', 'id, biuro_id, rola'),
+    czytaj<{ id: string; biuro_id: string }>('biuro_klienci', 'id, biuro_id'),
   ]);
+  const pracownicy = policz(osoby);
+  const klienci = policz(firmy);
+  const zWlascicielem = new Set(osoby.filter((o) => o.rola === 'wlasciciel').map((o) => o.biuro_id));
 
   return biura
     .map((b) => ({
@@ -65,6 +72,7 @@ export async function listaBiur(): Promise<BiuroNaLiscie[]> {
       demo: b.demo,
       pracownicy: pracownicy.get(b.id) ?? 0,
       klienci: klienci.get(b.id) ?? 0,
+      bezWlasciciela: !zWlascicielem.has(b.id),
     }))
     .sort((a, b) => a.nazwa.localeCompare(b.nazwa, 'pl'));
 }

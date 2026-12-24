@@ -39,7 +39,8 @@ function wiersz(zmiany: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRo
   nr += 1;
   return {
     tenant_id: `t-${nr}`, nazwa: `Firma ${nr}`, nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0,
-    najstarsze_pytanie_o: null, koszty_do_opisania: 0, dokumenty: 3, ksef_podlaczony: true, dokumenty_komplet_o: null,
+    najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null, koszty_do_opisania: 0, dokumenty: 3,
+    ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: null,
     dokumenty_komplet_kto: null, sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
     ...zmiany,
   };
@@ -50,6 +51,8 @@ const DECYZJA = { koszty_do_opisania: 2 };
 const SPOLKA = { rodzaj: 'spolka' } as const;
 const KOMPLET = { rodzaj: 'spolka', dokumenty_komplet_o: '2026-12-05T10:00:00Z' } as const;
 const BEZ_KSEF = { ksef_podlaczony: false };
+/** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
+const WYGASL = { ...BEZ_KSEF, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
 const ZATWIERDZONY = { zatwierdzono_o: '2026-12-10T10:00:00Z' };
 
 let host: HTMLElement;
@@ -246,6 +249,8 @@ describe('lista pracy', () => {
     [SPOLKA, 'Dokumenty nie są oznaczone jako kompletne'],
     [{ ...SPOLKA, ...BEZ_KSEF }, 'Dokumenty nie są oznaczone jako kompletne; klient nie ma połączenia z KSeF'],
     [BEZ_KSEF, 'Klient nie ma połączenia z KSeF'],
+    [WYGASL, 'Certyfikat KSeF klienta wygasł 10 listopada 2026'],
+    [{ ...SPOLKA, ...WYGASL }, 'Dokumenty nie są oznaczone jako kompletne; certyfikat KSeF klienta wygasł 10 listopada 2026'],
   ])('zdanie dla %o', async (zmiany, zdanie) => {
     await otworz([wiersz({ nazwa: 'Alfa', ...zmiany })]);
     expect(zdanieFirmy('Alfa')).toBe(zdanie);
@@ -350,7 +355,7 @@ describe('pusto i błąd', () => {
 describe('odczyt danych', () => {
   it.each([0, 1, 60])('jedno wywołanie funkcji bazy przy %i firmach', async (n) => {
     await otworz(ile(n, CZEKA));
-    expect(wywolaniaStanu()).toEqual([['biuro_stan_miesiaca', { p_miesiac: '2026-11-01' }]]);
+    expect(wywolaniaStanu()).toEqual([['biuro_stan_miesiaca', { p_miesiac: '2026-11-01', p_ksef_environment: 'test' }]]);
   });
 
   it('powrót do karty przeglądarki pokazuje świeże dane, a wyjście z niej nic nie czyta', async () => {

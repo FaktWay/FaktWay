@@ -22,11 +22,12 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
+import { bezOdpowiedzi, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
 
-export const ETAPY_ZUS = ['ulga_na_start', 'preferencyjny', 'pelny', 'etat_obok'] as const;
+export const ETAPY_ZUS = ['ulga_na_start', 'preferencyjny', 'maly_zus_plus', 'pelny', 'etat_obok'] as const;
 export type EtapZus = (typeof ETAPY_ZUS)[number];
 
 export const NAZWY_FORM: Readonly<Record<Forma, string>> = {
@@ -38,6 +39,7 @@ export const NAZWY_FORM: Readonly<Record<Forma, string>> = {
 export const NAZWY_ETAPOW_ZUS: Readonly<Record<EtapZus, string>> = {
   ulga_na_start: 'Ulga na start',
   preferencyjny: 'Składki preferencyjne',
+  maly_zus_plus: 'Mały ZUS plus',
   pelny: 'Pełne składki',
   etat_obok: 'Etat obok działalności',
 };
@@ -45,6 +47,7 @@ export const NAZWY_ETAPOW_ZUS: Readonly<Record<EtapZus, string>> = {
 export const OPISY_ETAPOW_ZUS: Readonly<Record<EtapZus, string>> = {
   ulga_na_start: 'Pierwsze 6 miesięcy działalności bez składek społecznych; składka zdrowotna jest płatna.',
   preferencyjny: 'Składki społeczne od 30 % minimalnego wynagrodzenia, przez 24 miesiące po uldze na start.',
+  maly_zus_plus: 'Składki społeczne od podstawy zależnej od dochodu z poprzedniego roku. Program ich nie liczy; składkę zdrowotną i podatek tak.',
   pelny: 'Składki społeczne od 60 % prognozowanego przeciętnego wynagrodzenia.',
   etat_obok:
     'Umowa o pracę co najmniej za minimalne wynagrodzenie, więc z działalności płaci się tylko składkę zdrowotną.',
@@ -113,6 +116,9 @@ export const profilSchema = z
     zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
     zusOd: data.nullable(),
     chorobowe: z.boolean(),
+    /** Odpowiedzi na pytania przy składkach (Z-099, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
+    inneOsoby: z.enum(ODPOWIEDZI).nullish(),
+    wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
     /** Przychody 8,5 % z progiem (najem, dzierżawa, zakwaterowanie, B+R): ponad 100 tys. zł w roku 12,5 % (00168, K4). */
     najem: z.boolean().default(false),
     nrsZus: z
@@ -133,6 +139,9 @@ export const profilSchema = z
     if ((p.zusEtap === 'ulga_na_start' || p.zusEtap === 'preferencyjny') && p.zusOd === null) {
       ctx.addIssue({ code: 'custom', path: ['zusOd'], message: 'Ulga na start i składki preferencyjne biegną od daty, która jest potrzebna.' });
     }
+    for (const pytanie of pytaniaEtapu(p.zusEtap)) {
+      if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
+    }
     if (p.najem && p.forma !== 'ryczalt') {
       ctx.addIssue({ code: 'custom', path: ['najem'], message: 'Próg najmu dotyczy tylko ryczałtu.' });
     }
@@ -148,9 +157,10 @@ export type Profil = z.output<typeof profilSchema>;
 export type ZapisProfiluWejscie = ProfilWejscie & { zakresV1?: boolean };
 
 export const ZAKRES_V1_WSTEP = 'Moduł księgowości FaktWay liczy na razie tylko jednoosobową działalność, która:';
+// Warunek o innych osobach zostaje obok pytania z Z-099: pytanie zatrzymuje tylko składki społeczne, a „tak” zaznacza też firma,
+// która dziś nikogo nie zgłasza, ale miała co najmniej 10 ubezpieczonych.
 export const ZAKRES_V1_WARUNKI = [
   'nie zgłasza do ZUS innych osób (pracowników, zleceniobiorców ani osób współpracujących),',
-  'nie płaci składek z Małego ZUS Plus,',
   'płaci zaliczki na podatek dochodowy albo ryczałt co miesiąc,',
   'jeśli jest czynnym podatnikiem VAT, rozlicza VAT co miesiąc (JPK_V7M),',
   'nie była w tym roku zawieszona.',
@@ -176,13 +186,21 @@ interface WierszProfilu {
   chorobowe: boolean;
   nrs_zus: string | null;
   najem?: boolean | null;
+  zus_inne_osoby?: Odpowiedz | null;
+  zus_wylaczenie_ulg?: Odpowiedz | null;
 }
 
-export const KOLUMNY_PROFILU = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem';
+export const KOLUMNY_PROFILU =
+  'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem, zus_inne_osoby, zus_wylaczenie_ulg';
+/** Przed wgraniem 00253 nie ma odpowiedzi przy składkach: odczyt bez nich, czyli „bez odpowiedzi”. */
+const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem';
 /** Przed wgraniem 00168 kolumny `najem` nie ma: odczyt bez niej, najem = false. */
 const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus';
 
-export function zWiersza(w: WierszProfilu): WersjaProfilu {
+/** Wersja z bazy ma zawsze odpowiedź albo jawny brak (`null`), nigdy pominięte pole (Z-099). */
+export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null>;
+
+export function zWiersza(w: WierszProfilu): WersjaZBazy {
   return {
     id: w.id,
     validFrom: w.valid_from,
@@ -192,6 +210,8 @@ export function zWiersza(w: WierszProfilu): WersjaProfilu {
     zusOd: w.zus_od,
     chorobowe: w.chorobowe,
     najem: w.najem === true,
+    inneOsoby: w.zus_inne_osoby ?? null,
+    wylaczenieUlg: w.zus_wylaczenie_ulg ?? null,
     nrsZus: w.nrs_zus,
   };
 }
@@ -206,6 +226,9 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_od: p.zusOd,
     chorobowe: p.chorobowe,
     najem: p.najem,
+    zus_inne_osoby: p.inneOsoby ?? null,
+    // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
+    zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
     nrs_zus: p.nrsZus,
   };
 }
@@ -300,11 +323,12 @@ function czyBrakTabeli(kod: string | undefined): boolean {
  * Przed wgraniem 00166 brak tabeli to „brak profilu”, a nie awaria; każdy
  * inny błąd rzuca.
  */
-export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: string): Promise<WersjaProfilu[]> {
+export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: string): Promise<WersjaZBazy[]> {
   const czytaj = (kolumny: string) =>
     client.from('tax_profiles').select(kolumny).eq('tenant_id', tenantId).order('valid_from', { ascending: true });
   let { data: wiersze, error } = await czytaj(KOLUMNY_PROFILU);
-  // Odczyt przed migracją 00168 (najem); zapis i tak wymaga 00168 (migracja przed wdrożeniem).
+  // Odczyt przed migracjami 00253 (odpowiedzi) i 00168 (najem); zapis i tak ich wymaga (migracja przed wdrożeniem).
+  if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(KOLUMNY_PROFILU_PRZED_00253));
   if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(KOLUMNY_PROFILU_PRZED_00168));
   if (error) {
     if (czyBrakTabeli(error.code)) return [];

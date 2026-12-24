@@ -122,6 +122,11 @@ export async function categorizeExpense(
 
 /**
  * Zapisz nową regułę, gdy użytkownik ręcznie poprawił kategorię (uczenie preferencji).
+ *
+ * Reguła, która już jest, dostaje nową kategorię bez widełek kwot, jak reguła
+ * dopiero powstająca. Widełki z karty FLO dotyczyły starej kategorii: zostawione
+ * kierowały nową do kosztów z dawnego przedziału, a poprawiony koszt spoza niego
+ * pomijały (Z-069).
  */
 export async function learnFromCorrection(
   tenantId: string,
@@ -152,6 +157,8 @@ export async function learnFromCorrection(
         match_value: normalizedNip,
         kpir_column: kpir,
         category_label: expense.category_label,
+        min_amount: null,
+        max_amount: null,
         hit_count: 1,
         last_used_at: now,
       },
@@ -168,6 +175,8 @@ export async function learnFromCorrection(
       match_value: expense.seller_name,
       kpir_column: kpir,
       category_label: expense.category_label,
+      min_amount: null,
+      max_amount: null,
       hit_count: 1,
       last_used_at: now,
     },
