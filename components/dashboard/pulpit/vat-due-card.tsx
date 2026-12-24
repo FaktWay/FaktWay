@@ -11,7 +11,9 @@ import { PULPIT_EMPTY, PulpitEmptyState } from './card-states';
 
 export interface VatDueCardProps {
   months: { key: string; label: string }[];
-  vat: number[];
+  /** `null`: miesiąc bez kwoty (Z-089). */
+  vat: (number | null)[];
+  note?: string;
   /** Sprzedaż netto z tych samych miesięcy — od niej zależy pusty stan. */
   net: number[];
   vatDueLabel: string;
@@ -23,10 +25,11 @@ const chartConfig = {
   vat: { label: 'VAT należny', theme: { light: 'var(--chart-5)', dark: 'var(--chart-1)' } },
 } satisfies ChartConfig;
 
-export function VatDueCard({ months, vat, net, vatDueLabel, daysToVatDue, className }: VatDueCardProps) {
-  const data = months.map((m, i) => ({ month: m.label, vat: vat[i] ?? 0 }));
+export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, className }: VatDueCardProps) {
+  const data = months.map((m, i) => ({ month: m.label, vat: vat[i] === undefined ? 0 : vat[i] }));
   const salesMonths = months.filter((_, i) => (net[i] ?? 0) !== 0).length;
-  const current = data[data.length - 1]?.vat ?? 0;
+  const last = data[data.length - 1];
+  const current = last ? last.vat : 0;
   const when =
     daysToVatDue === 0
       ? 'dziś'
@@ -60,25 +63,26 @@ export function VatDueCard({ months, vat, net, vatDueLabel, daysToVatDue, classN
                           {String((item.payload as { month?: string } | undefined)?.month ?? '')}
                         </span>
                         <span className="text-foreground font-mono font-medium tabular-nums">
-                          {`${formatPlMoney(Number(value))} zł`}
+                          {value == null ? 'brak kwoty' : `${formatPlMoney(Number(value))} zł`}
                         </span>
                       </div>
                     )}
                   />
                 }
               />
-              <Line dataKey="vat" type="linear" dot={false} stroke="var(--color-vat)" strokeWidth={3} />
+              <Line dataKey="vat" type="linear" dot={note ? { r: 2 } : false} stroke="var(--color-vat)" strokeWidth={3} />
             </LineChart>
           </ChartContainer>
         )}
       </CardContent>
       <CardContent className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xl font-semibold" title={`${formatPlMoney(current)} zł`}>
-          {formatPlCompactMoney(current)}
+        <span className="text-xl font-semibold" title={current === null ? 'Brak kwoty w tym miesiącu' : `${formatPlMoney(current)} zł`}>
+          {current === null ? 'Brak kwoty' : formatPlCompactMoney(current)}
         </span>
         <span className="text-muted-foreground text-right text-sm">
           Termin: {vatDueLabel}, {when}
         </span>
+        {note ? <p className="text-muted-foreground w-full text-sm">{note}</p> : null}
       </CardContent>
     </Card>
   );

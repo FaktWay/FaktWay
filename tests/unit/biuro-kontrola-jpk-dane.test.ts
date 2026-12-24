@@ -291,6 +291,20 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
   });
 });
 
+describe('czytajFakturyFirmy: poprawiane faktury z pliku korekty', () => {
+  it('korekta z importu i ze skrzynki zna faktury po numerze KSeF, w tym samym kierunku i środowisku', async () => {
+    const lista = (...numery: string[]) => numery.map((ksefNumber) => ({ ksefNumber }));
+    const zHistorii = { origin: 'ksef_import', invoice_type: 'KOR', corrected: lista('K2', 'K3') };
+    const dawna = (n: number, o: Wiersz = {}) => wiersz(n, { issue_date: '2026-03-01', ...o });
+    expect(await jedna(zHistorii, [dawna(2), dawna(3)])).toMatchObject({ korygowaneNumeryKsef: ['K2', 'K3'], korygujeNieznana: false });
+    for (const o of [{ direction: 'incoming' }, { ksef_environment: 'production' }]) {
+      expect(await jedna(zHistorii, [dawna(2), dawna(3, o)])).toMatchObject({ korygowaneNumeryKsef: ['K2'], korygujeNieznana: true });
+    }
+    const zeSkrzynki = zakup(1, { origin: 'ksef_inbox', metadata_type: 'Kor', corrected: lista(nr(2, '20260301')) });
+    expect((await czytaj([zeSkrzynki, zakup(2, { ksef_number: nr(2, '20260301'), issue_date: '2026-03-01' })]))[0]).toMatchObject({ korygowaneNumeryKsef: [nr(2, '20260301')], korygujeNieznana: false });
+  });
+});
+
 describe('czytajFakturyFirmy: data sprzedaży', () => {
   it.each([
     ['zwykła', {}, '2026-11-09'],

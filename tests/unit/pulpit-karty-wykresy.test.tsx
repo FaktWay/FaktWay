@@ -137,6 +137,13 @@ describe('VatDueCard', () => {
     expect(out).not.toContain('$');
   });
 
+  it('miesiąc bez kwoty VAT: „Brak kwoty” zamiast 0 zł i zdanie karty', () => {
+    const out = html(<VatDueCard {...props} vat={[1, 2, 3, 4, 5, null]} note="Nie pokazujemy VAT należnego za grudzień 2026." />);
+    expect(out).toContain('title="Brak kwoty w tym miesiącu">Brak kwoty</span>');
+    expect(out).toContain('Nie pokazujemy VAT należnego za grudzień 2026.');
+    expect(html(<VatDueCard {...props} vat={[1, 2, 3, 4, 5, 6]} />)).not.toContain('Nie pokazujemy');
+  });
+
   it('odmiana: 1 dzień, 0 dziś', () => {
     expect(html(<VatDueCard {...props} daysToVatDue={1} vat={[1, 2, 3, 4, 5, 6]} />)).toContain('za 1 dzień');
     expect(html(<VatDueCard {...props} daysToVatDue={0} vat={[1, 2, 3, 4, 5, 6]} />)).toContain('dziś');
