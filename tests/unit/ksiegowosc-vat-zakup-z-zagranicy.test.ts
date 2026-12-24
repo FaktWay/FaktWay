@@ -35,6 +35,9 @@ const BEZ_KRAJU = { seller_country: undefined };
 
 let tabele: Tables;
 let zBiurem: boolean;
+/** Wiersz z `zakup_z_zagranicy_zapisz` (00262). */
+const zapisz = (odpowiedz: string | null, dzien_uslugi: string | null = null) =>
+  tabele.zakupy_z_zagranicy!.push({ id: 'o1', expense_id: 'reklamy', tenant_id: FIRMA, odpowiedz, dzien_uslugi });
 
 /** Wartość kolumny albo pola JSON (`kolumna->>pole`), jak w PostgREST. */
 function wartosc(w: Row, kolumna: string): unknown {
@@ -89,7 +92,7 @@ beforeEach(() => {
   tabele = {
     tenants: [{ id: FIRMA, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null }],
     expenses: [reklamy()],
-    pojazdy_z_ue: [], invoices: [], invoice_line_items: [], tax_settlements: [], ledger_inventory_counts: [], ledger_manual_entries: [], jpk_submissions: [],
+    pojazdy_z_ue: [], zakupy_z_zagranicy: [], invoices: [], invoice_line_items: [], tax_settlements: [], ledger_inventory_counts: [], ledger_manual_entries: [], jpk_submissions: [],
   };
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -134,6 +137,18 @@ describe('miesiąc usługi albo dostawy', () => {
     for (const miesiac of ['2026-11', '2027-02']) expect((await vat(miesiac)).ok).toBe(true);
   });
 
+  it('dzień wpisany przy koszcie: grudzień i styczeń; poprawiony źle odczytany dzień zwalnia tamten miesiąc', async () => {
+    tabele.expenses = [reklamy({ issue_date: '2027-01-03' })];
+    zapisz(null, '2026-12-31');
+    for (const miesiac of ['2026-12', '2027-01']) expect(await komunikatVat(miesiac)).toContain('IE-77 z 03.01.2027');
+    tabele.expenses = [reklamy({ issue_date: '2027-01-03' }, { service_date: '2026-10-12' })];
+    tabele.zakupy_z_zagranicy = [];
+    expect((await vat('2026-10')).ok).toBe(false);
+    zapisz(null, null);
+    expect((await vat('2026-10')).ok).toBe(true);
+    expect(await komunikatVat('2027-01')).toContain('IE-77');
+  });
+
   it('historia eksportu za grudzień prowadzi do stycznia, bo tam jest faktura', async () => {
     tabele.expenses = [reklamy({ issue_date: '2027-01-03' }, { service_date: '2026-12-31' })];
     const error_message = await komunikatVat('2026-12');
@@ -170,18 +185,19 @@ describe('kwoty VAT stycznia', () => {
     ['faktura w euro od polskiej firmy z NIP', { seller_nip: POLSKI_NIP }, BEZ_KRAJU, true],
     ['dokument z obcym VAT (hotel, paliwo)', { vat_amount: 80 }, { vat_amount: 19 }, true],
     ['hotel z obcym VAT, który klient wyzerował w formularzu', {}, { vat_amount: 7 }, true],
-    ['odpowiedź: sprzedawca z Polski', {}, { ...BEZ_KRAJU, zakup_z_zagranicy: 'nie' }, true],
+    ['odpowiedź: sprzedawca z Polski', {}, BEZ_KRAJU, true, 'nie'],
     ['reklamy bez VAT, a klient wpisał VAT do odliczenia', { vat_amount: 195.5, vat_deductible_amount: 195.5 }, { currency: 'PLN', vat_amount: 0 }, false],
-    ['koszt ręczny z odpowiedzią „tak”, a potem z VAT', { vat_amount: 195.5, vat_deductible_amount: 195.5 }, { ...BEZ_KRAJU, currency: 'PLN', zakup_z_zagranicy: 'tak' }, false],
-  ])('%s: %o %o', async (_nazwa, pola, odczyt, saKwoty) => {
+    ['koszt ręczny z odpowiedzią „tak”, a potem z VAT', { vat_amount: 195.5, vat_deductible_amount: 195.5 }, { ...BEZ_KRAJU, currency: 'PLN' }, false, 'tak'],
+  ] as [string, Row, Row, boolean, string?][])('%s: %o %o', async (_nazwa, pola, odczyt, saKwoty, odpowiedz) => {
     tabele.expenses = [reklamy(pola, odczyt)];
+    if (odpowiedz) zapisz(odpowiedz);
     expect((await vat('2027-01')).ok).toBe(saKwoty);
   });
 
   it('koszt w obcej walucie bez kraju zatrzymuje VAT i pyta; po odpowiedzi „z Polski” kwoty wracają', async () => {
     tabele.expenses = [reklamy({}, BEZ_KRAJU)];
     expect(await komunikatVat()).toMatch(/IE-77 z 12\.01\.2027 nie widać, czy sprzedawca jest spoza Polski.*Odpowiedź wybiera się przy tym koszcie/);
-    tabele.expenses = [reklamy({}, { ...BEZ_KRAJU, zakup_z_zagranicy: 'nie' })];
+    zapisz('nie');
     expect((await vat('2027-01')).ok).toBe(true);
   });
 });

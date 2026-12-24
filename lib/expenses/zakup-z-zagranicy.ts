@@ -6,7 +6,7 @@
  * miesiąc nie ma kwot VAT ani pliku JPK_V7M, a powód podaje numer dokumentu. KPiR,
  * ryczałt i składki się nie zmieniają. Dokument z obcym VAT (hotel, paliwo) tu nie należy.
  *
- * Bez zależności serwerowych: rozpoznania używa też formularz kosztu.
+ * Bez zależności serwerowych: listę odpowiedzi czyta też karta przy koszcie.
  */
 
 import { readCompletePagesByKey, type KeysetPageQuery } from '@/lib/accounting/read-complete-pages';
@@ -15,11 +15,14 @@ import { stanyPojazdow, zamykaBiuro, type StanPrzyKoszcie } from '@/lib/expenses
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
 
-/** Odpowiedź na pytanie przy koszcie, w `expenses.ocr_extracted_data`. Pole opcjonalne. */
-export const POLE_ODPOWIEDZI = 'zakup_z_zagranicy';
 /** `obcy_vat`: sprzedawca spoza Polski, ale na dokumencie jest VAT innego kraju, więc kupujący niczego nie nalicza. */
 export const ODPOWIEDZI = ['tak', 'obcy_vat', 'nie'] as const;
 export type Odpowiedz = (typeof ODPOWIEDZI)[number];
+
+export interface ZapisZakupu {
+  odpowiedz: Odpowiedz | null;
+  dzienUslugi: string | null;
+}
 
 export interface KosztDoRozpoznania {
   source: string | null;
@@ -28,6 +31,8 @@ export interface KosztDoRozpoznania {
   vat_amount: number | string | null;
   vat_rate: string | null;
   ocr_extracted_data: unknown;
+  /** Wiersz `zakupy_z_zagranicy` (00262): zapisana odpowiedź i dzień; zastępuje dzień z odczytu, także pusty. */
+  zapis?: ZapisZakupu | null;
 }
 
 /** `zakup`: wiadomo, że z zagranicy. `pytanie`: kraju nie widać, a dokument na to wygląda. */
@@ -42,10 +47,6 @@ function odczytKosztu(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): Record
 function krajZOdczytu(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): string | null {
   const kraj = odczytKosztu(k).seller_country;
   return typeof kraj === 'string' && /^[A-Z]{2}$/.test(kraj) ? kraj : null;
-}
-
-export function odpowiedzOSprzedawcy(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): Odpowiedz | null {
-  return ODPOWIEDZI.find((o) => o === odczytKosztu(k)[POLE_ODPOWIEDZI]) ?? null;
 }
 
 /** VAT z dokumentu, a nie z formularza: wpisany ręką VAT nie zdejmuje odmowy, a wyzerowany obcy VAT jej nie włącza. */
@@ -69,7 +70,7 @@ const polskiNip = (k: KosztDoRozpoznania) => validateNipChecksum((k.seller_nip ?
  */
 export function rozpoznajZakupZZagranicy(k: KosztDoRozpoznania): Rozpoznanie {
   if (zKsef(k)) return null;
-  const odpowiedz = odpowiedzOSprzedawcy(k);
+  const odpowiedz = k.zapis?.odpowiedz ?? null;
   if (odpowiedz !== null) return odpowiedz === 'tak' ? 'zakup' : null;
   if (!bezVatNaDokumencie(k)) return null;
   const kraj = krajZOdczytu(k);
@@ -87,17 +88,44 @@ export function rozpoznajZakupZZagranicy(k: KosztDoRozpoznania): Rozpoznanie {
 export function czyPytacOSprzedawce(k: KosztDoRozpoznania): boolean {
   if (zKsef(k)) return false;
   const kraj = krajZOdczytu(k);
-  return odpowiedzOSprzedawcy(k) !== null || (kraj !== null && kraj !== 'PL') || wObcejWalucie(k) || (bezVatNaDokumencie(k) && !polskiNip(k));
+  return (k.zapis?.odpowiedz ?? null) !== null || (kraj !== null && kraj !== 'PL') || wObcejWalucie(k) || (bezVatNaDokumencie(k) && !polskiNip(k));
 }
 
-/** Dzień usługi albo dostawy z dokumentu (`service_date`, `lib/ocr/schema.ts`) albo poprawiony przy koszcie; null, gdy go nie ma. */
-export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): string | null {
+/** Dzień usługi albo dostawy: zapisany przy koszcie, a bez zapisu z odczytu dokumentu (`service_date`, `lib/ocr/schema.ts`). */
+export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data' | 'zapis'>): string | null {
+  if (k.zapis) return k.zapis.dzienUslugi;
   const dzien = odczytKosztu(k).service_date;
   return typeof dzien === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dzien) ? dzien : null;
 }
 
+/** Wiersz tabeli `zakupy_z_zagranicy` jako zapis przy koszcie. */
+export const zapisZWiersza = (w: { odpowiedz: string | null; dzien_uslugi: string | null }): ZapisZakupu => ({
+  odpowiedz: ODPOWIEDZI.find((o) => o === w.odpowiedz) ?? null,
+  dzienUslugi: w.dzien_uslugi,
+});
+
+interface OdczytZapisu {
+  from(tabela: 'zakupy_z_zagranicy'): {
+    select(kolumny: string): {
+      eq(kolumna: string, wartosc: string): {
+        maybeSingle(): PromiseLike<{ data: { odpowiedz: string | null; dzien_uslugi: string | null } | null; error: { message: string } | null }>;
+      };
+    };
+  };
+}
+
+/** Zapis przy jednym koszcie (RLS firmy); null, gdy go nie ma. Kształt ręczny, bo typy bazy przychodzą z produkcji po wgraniu 00262. */
+export async function czytajZapisZakupu(client: unknown, expenseId: string): Promise<ZapisZakupu | null | 'blad'> {
+  const { data, error } = await (client as OdczytZapisu).from('zakupy_z_zagranicy').select('odpowiedz, dzien_uslugi').eq('expense_id', expenseId).maybeSingle();
+  if (error) {
+    console.error('[koszty] zakup z zagranicy:', error.message);
+    return 'blad';
+  }
+  return data ? zapisZWiersza(data) : null;
+}
+
 /**
- * Kto widzi pole przy koszcie i kto może je zapisać (`reviewExpense`). `mozeZamknac` to właściciel, administrator albo
+ * Kto widzi pole przy koszcie i kto może je zapisać (baza sprawdza to samo, 00262). `mozeZamknac` to właściciel, administrator albo
  * księgowa, a w firmie z biurem tylko pracownik biura. Klient takiej firmy pytania nie dostaje, bo jej VAT liczy program
  * biura; pracownik biura pole ma, bo inaczej źle odczytany kraj zabierałby kwoty VAT bez wyjścia. Samochód z UE ma swoją kartę.
  */
@@ -129,53 +157,66 @@ export function miesiaceZakupu(z: Pick<ZakupZZagranicy, 'data' | 'dzienUslugi'>)
 }
 
 type Wiersz = KosztDoRozpoznania & { id: string; issue_date: string; document_number: string | null };
+type WierszZapisu = { id: string; expense_id: string; odpowiedz: string | null; dzien_uslugi: string | null };
 interface Zapytanie {
   eq(kolumna: string, wartosc: string): Zapytanie;
+  in(kolumna: string, wartosci: readonly string[]): Zapytanie;
   gte(kolumna: string, wartosc: string): Zapytanie;
   lte(kolumna: string, wartosc: string): Zapytanie;
   gt(kolumna: string, wartosc: string): Zapytanie;
   order(kolumna: string, opcje: { ascending: boolean }): Zapytanie;
-  limit(n: number): PromiseLike<{ data: Wiersz[] | null; count: number | null; error: { message: string } | null }>;
+  limit(n: number): PromiseLike<{ data: unknown; count: number | null; error: { message: string } | null }>;
 }
-/** Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny, bo typy nie znają filtra po polu JSON. */
+/** Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny: filtra po polu JSON ani tabeli z 00262 nie ma w typach. */
 interface KlientBazy {
-  from(tabela: 'expenses'): { select(kolumny: string, opcje?: { count: 'exact'; head: boolean }): Zapytanie };
+  from(tabela: 'expenses' | 'zakupy_z_zagranicy'): { select(kolumny: string, opcje?: { count: 'exact'; head: boolean }): Zapytanie };
 }
 
 const KOLUMNY = 'id, source, ksef_invoice_id, seller_nip, vat_amount, vat_rate, issue_date, document_number, ocr_extracted_data';
-/** `service_date` z odczytu zdjęcia (`lib/ocr/schema.ts`): dzień usługi albo dostawy. */
-const DZIEN_USLUGI = 'ocr_extracted_data->>service_date';
+/** Dzień usługi z odczytu zdjęcia (`service_date`, `lib/ocr/schema.ts`). */
+const DZIEN_Z_ODCZYTU = 'ocr_extracted_data->>service_date';
+/** Tyle identyfikatorów mieści się w adresie jednego zapytania. */
+const PORCJA = 100;
 
 /**
  * Zakupy z zagranicy z okresu [od, do], także z wyłączonym „Uwzględnij w KPiR”: VAT nie zależy od tego,
  * czy zakup jest kosztem. Błąd odczytu rzuca, bo bez tej listy VAT wyszedłby za niski.
  */
 export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ZakupZZagranicy[]> {
-  const czytaj = (kolumna: string, odDnia: string) =>
-    readCompletePagesByKey<Wiersz>('zakupy z zagranicy', ({ afterId, limit, count, head }: KeysetPageQuery) => {
-      const q = (client as KlientBazy)
-        .from('expenses').select(KOLUMNY, count ? { count: 'exact', head } : undefined)
-        .eq('tenant_id', tenantId).gte(kolumna, odDnia).lte(kolumna, doDnia);
-      return (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
+  const czytaj = <T extends { id: string }>(tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie) =>
+    readCompletePagesByKey<T>('zakupy z zagranicy', async ({ afterId, limit, count, head }: KeysetPageQuery) => {
+      const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
+      const wynik = await (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
+      return { ...wynik, data: wynik.data as T[] | null };
     });
-  // Drugi odczyt sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
+  // Dzień usługi sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
   const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
-  const [zOkresu, zUsluga] = await Promise.all([czytaj('issue_date', od), czytaj(DZIEN_USLUGI, poprzedni)]);
+  const [zOkresu, zOdczytu, zapisy] = await Promise.all([
+    czytaj<Wiersz>('expenses', KOLUMNY, (q) => q.gte('issue_date', od).lte('issue_date', doDnia)),
+    czytaj<Wiersz>('expenses', KOLUMNY, (q) => q.gte(DZIEN_Z_ODCZYTU, poprzedni).lte(DZIEN_Z_ODCZYTU, doDnia)),
+    czytaj<WierszZapisu>('zakupy_z_zagranicy', 'id, expense_id, odpowiedz, dzien_uslugi', (q) => q),
+  ]);
+  const koszty = new Map([...zOkresu, ...zOdczytu].map((w) => [w.id, w]));
+  // Koszt wystawiony w innym miesiącu, z dniem usługi wpisanym przy koszcie.
+  const brakujace = zapisy
+    .filter((z) => z.dzien_uslugi !== null && z.dzien_uslugi >= poprzedni && z.dzien_uslugi <= doDnia && !koszty.has(z.expense_id))
+    .map((z) => z.expense_id);
+  for (let i = 0; i < brakujace.length; i += PORCJA) {
+    for (const w of await czytaj<Wiersz>('expenses', KOLUMNY, (q) => q.in('id', brakujace.slice(i, i + PORCJA)))) koszty.set(w.id, w);
+  }
+  const zapisKosztu = new Map(zapisy.map((z) => [z.expense_id, zapisZWiersza(z)]));
 
-  const zakupy = new Map<string, ZakupZZagranicy>();
-  for (const w of [...zOkresu, ...zUsluga]) {
-    const rozpoznanie = rozpoznajZakupZZagranicy(w);
+  const zakupy: ZakupZZagranicy[] = [];
+  for (const w of koszty.values()) {
+    const koszt = { ...w, zapis: zapisKosztu.get(w.id) ?? null };
+    const rozpoznanie = rozpoznajZakupZZagranicy(koszt);
     if (rozpoznanie === null) continue;
     const zakup: ZakupZZagranicy = {
-      id: w.id,
-      data: w.issue_date,
-      dzienUslugi: dzienUslugi(w),
-      dokument: w.document_number?.trim() || 'bez numeru',
-      rozpoznanie,
+      id: w.id, data: w.issue_date, dzienUslugi: dzienUslugi(koszt), dokument: w.document_number?.trim() || 'bez numeru', rozpoznanie,
     };
-    if (miesiaceZakupu(zakup).some((m) => m >= od.slice(0, 7) && m <= doDnia.slice(0, 7))) zakupy.set(w.id, zakup);
+    if (miesiaceZakupu(zakup).some((m) => m >= od.slice(0, 7) && m <= doDnia.slice(0, 7))) zakupy.push(zakup);
   }
-  return [...zakupy.values()].sort((a, b) => a.data.localeCompare(b.data) || a.dokument.localeCompare(b.dokument, 'pl'));
+  return zakupy.sort((a, b) => a.data.localeCompare(b.data) || a.dokument.localeCompare(b.dokument, 'pl'));
 }
 
 /** Początek powodu: rozpoznaje go historia eksportu. */

@@ -68,7 +68,7 @@ bezKosztow.limit = async () => ({ data: [], count: 0, error: null });
 const client = {
   from: (tabela: string) => {
     // Z-101: firma zwolniona pyta jeszcze o zakupy z zagranicy; tu ich nie ma.
-    if (tabela === 'expenses') return bezKosztow;
+    if (tabela === 'expenses' || tabela === 'zakupy_z_zagranicy') return bezKosztow;
     if (tabela !== 'tax_settlements') throw new Error(tabela);
     const l: Record<string, unknown> = {};
     for (const m of ['select', 'eq', 'in']) {

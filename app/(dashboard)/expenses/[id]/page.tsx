@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { ZaplataKosztuKarta } from '@/components/expenses/do-zaplaty/zaplata-kosztu-karta';
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import { PojazdZUeKarta } from '@/components/expenses/pojazd-z-ue-karta';
+import { ZakupZZagranicyKarta } from '@/components/expenses/zakup-z-zagranicy-karta';
 import { listaDoZaplaty, type WierszKosztuDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -10,7 +11,7 @@ import { getPageContext } from '@/lib/supabase/page-context';
 import { loadKsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { loadReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
-import { czyPokazacPoleSprzedawcy } from '@/lib/expenses/zakup-z-zagranicy';
+import { czyPokazacPoleSprzedawcy, czyPytacOSprzedawce, czytajZapisZakupu, dzienUslugi, rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import { createClient } from '@/lib/supabase/server';
 import { getExpensePhotoUrl } from '@/lib/storage/expenses';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
@@ -52,11 +53,18 @@ export default async function ExpenseDetailPage({
 
   // Krok 1.3 (00175): faktura do paragonu i paragon z NIP (ostrzeżenie albo połączenie).
   // FZ-022, D29 (00215): kopia faktury z KSeF (zadanie „Połącz koszty” albo połączenie), równolegle z paragonem.
-  const [receiptMatch, ksefCopy, pojazd] = await Promise.all([
+  const [receiptMatch, ksefCopy, pojazd, zapisZakupu] = await Promise.all([
     loadReceiptMatchView(supabase, expense.tenant_id, expense.id),
     loadKsefCopyView(supabase, expense.tenant_id, expense.id),
     czytajStanPojazdu(supabase, expense.id),
+    czytajZapisZakupu(supabase, expense.id),
   ]);
+  // Z-101: czy sprzedawca jest spoza Polski; kraj z dokumentu ustawia „Tak”, dopóki nikt nie odpowiedział.
+  const zakup = { ...expense, zapis: zapisZakupu === 'blad' ? null : zapisZakupu };
+  const zakupZapisane = zapisZakupu === 'blad' ? ('blad' as const) : {
+    odpowiedz: zapisZakupu?.odpowiedz ?? (rozpoznajZakupZZagranicy(zakup) === 'zakup' ? ('tak' as const) : null),
+    dzienUslugi: dzienUslugi(zakup),
+  };
 
   let photoUrl: string | null = null;
   if (
@@ -75,8 +83,14 @@ export default async function ExpenseDetailPage({
         ksefCurrency={ksefCurrency}
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
-        pojazdSection={<PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />}
-        pytajOSprzedawce={czyPokazacPoleSprzedawcy(pojazd)}
+        pojazdSection={
+          <>
+            <PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />
+            {czyPokazacPoleSprzedawcy(pojazd) && czyPytacOSprzedawce(zakup) ? (
+              <ZakupZZagranicyKarta tenantId={expense.tenant_id} expenseId={expense.id} zapisane={zakupZapisane} pytanie={rozpoznajZakupZZagranicy(zakup) === 'pytanie'} />
+            ) : null}
+          </>
+        }
         paymentSection={await paymentSection(expense, ksefInvoice)}
       />
       <ExpenseAcceptance expenseId={expense.id} />

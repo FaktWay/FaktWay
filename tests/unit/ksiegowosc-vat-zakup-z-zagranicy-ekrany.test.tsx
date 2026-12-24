@@ -89,6 +89,7 @@ beforeEach(() => {
       ocr_extracted_data: { currency: 'EUR', gross_amount: 200, seller_country: 'IE', fx: { currency: 'EUR', mid: 4.25 } },
     }],
     pojazdy_z_ue: [],
+    zakupy_z_zagranicy: [],
   };
 });
 afterEach(() => vi.unstubAllEnvs());
