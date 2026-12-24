@@ -10,11 +10,13 @@ const m = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 
 import { ACCOUNTING_PAGE_SIZE } from '@/lib/accounting/read-complete-pages';
+import { sellersToForget } from '@/lib/flo/functions/expense-missing';
 import {
   produceMissingDocs,
   productionExpenseMissingSources,
   runMissingDocsSweep,
 } from '@/lib/flo/functions/expense-missing-producer';
+import { toProposalView } from '@/lib/flo/proposals';
 
 import { createFakeDb } from './flo-fake-db';
 
@@ -69,9 +71,19 @@ describe('kwota na karcie ma walutę dokumentu (Z-105)', () => {
     koszt('Hosting Testowy', '2026-09-05', 430, EUR_Z_KURSEM);
     koszt('Hosting Testowy', '2026-10-05', 100, EUR);
     expect(await tresc()).toContain('Co miesiąc masz tu koszt: Hosting Testowy. W tym miesiącu');
-    expect(db.tables.flo_proposals[0]!.payload).toMatchObject({
-      missing: [{ sellerName: 'Hosting Testowy', typicalAmount: null, currency: null }],
-    });
+  });
+
+  it.each([
+    ['w euro', [EUR, EUR, EUR], 'Hosting Testowy (zwykle 100,00 EUR). W tym miesiącu'],
+    ['bez wspólnej kwoty', [EUR, null, EUR], 'Hosting Testowy. W tym miesiącu'],
+  ])('karta %s na ekranie: kwota tylko w treści, a w ładunku sama nazwa', async (_nazwa, waluty, napis) => {
+    MIESIACE.forEach((mm, i) => koszt('Hosting Testowy', `${mm}-05`, 100, waluty[i]));
+    await tresc();
+    const karta = db.tables.flo_proposals[0]!;
+    expect(toProposalView({ created_at: NOW.toISOString(), ...karta } as never)?.body).toContain(napis);
+    const payload = karta.payload as Record<string, unknown>;
+    expect(payload.missing).toEqual([{ sellerName: 'Hosting Testowy' }]);
+    expect(sellersToForget(payload)).toEqual(['Hosting Testowy']);
   });
 
   it('dwie obce waluty też nie dają kwoty', async () => {

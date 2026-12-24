@@ -724,7 +724,8 @@ describe('karta reguły z NIP, którego nie ma już żaden koszt (Z-105)', () =>
           : () => zepsute,
     });
     podstaw('expenses', () => zepsute);
-    await zgoda(karta).catch(() => undefined);
+    // Błąd bazy to nie „dane się zmieniły”: karta ma zostać do ponownej zgody.
+    await expect(zgoda(karta)).rejects.toThrow('baza niedostępna');
     expect(stan(karta)).toBe('open');
     expect(reguly()).toHaveLength(0);
   });

@@ -151,8 +151,12 @@ export async function sellerRules(payload: RuleSeller, tenantId: string): Promis
  * Czy firma ma jeszcze koszt z tym NIP. Karta pamięta numer z chwili powstania,
  * a klient mógł go potem skasować albo poprawić (Z-105). Wzorzec dopuszcza
  * dowolny zapis (kreski, odstępy, „PL”) i odpowiada dokładnie `normalizeNip`.
+ * `nip` to dziesięć cyfr z `ruleKeyOf`; inna wartość dałaby wzorzec pasujący do
+ * cudzych numerów, więc rzuca. Pytanie pada raz, przy kliknięciu zgody, a filtr
+ * po firmie ma indeks, dlatego nie ma osobnej kolumny na znormalizowany NIP.
  */
 async function hasExpenseWithNip(tenantId: string, nip: string): Promise<boolean> {
+  if (!/^\d{10}$/.test(nip)) throw new Error('NIP do sprawdzenia nie ma dziesięciu cyfr');
   const { data, error } = await createAdminClient()
     .from('expenses')
     .select('id')

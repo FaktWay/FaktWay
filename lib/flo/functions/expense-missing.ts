@@ -256,13 +256,10 @@ export function buildMissingDocsProposal(input: {
     priority: 75,
     payload: {
       month: input.month,
-      // Ładunek niesie nazwy i typowe kwoty WYŁĄCZNIE do treści karty.
-      // Nie ma tu niczego, z czego dałoby się utworzyć wydatek.
-      missing: input.missing.map((m) => ({
-        sellerName: m.sellerName,
-        typicalAmount: m.typical?.amount ?? null,
-        currency: m.typical?.currency ?? null,
-      })),
+      // Same nazwy: czyta je tylko `sellersToForget`. Kwota jest wyłącznie
+      // w treści karty, razem z walutą, i nie ma jej tu nikt odczytać jako
+      // złotych. Nie ma tu też niczego, z czego dałoby się utworzyć wydatek.
+      missing: input.missing.map(({ sellerName }) => ({ sellerName })),
       hiddenCount: hidden,
       // Ta karta nie ma czego wykonać — prowadzi do wgrania dokumentu.
       // Gdyby miała akcję „wykonaj", handler musiałby udawać, że coś zrobił.
