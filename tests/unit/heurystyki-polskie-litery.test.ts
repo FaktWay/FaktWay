@@ -162,8 +162,8 @@ describe('dotychczasowe słowa bez zmian', () => {
   it.each([
     ['Pensjonat Testowy', ['Nocleg', 'Śniadanie'], 'Podróże służbowe'],
     ['Firma Testowa', ['Nocleg', 'Bar'], 'Podróże służbowe'],
-    // Świadoma zmiana: do tej pory „Reprezentacja”, czyli hotel z kolacją wypadał z KPiR.
-    ['Pensjonat Testowy', ['Nocleg', 'Kolacja'], 'Podróże służbowe'],
+    // Zostaje jak przed Z-050: oba słowa są dotychczasowe, wygrywa wcześniejsza reguła.
+    ['Pensjonat Testowy', ['Nocleg', 'Kolacja'], 'Reprezentacja'],
     ['Portal Testowy', ['Subskrypcja LinkedIn'], 'Marketing'],
   ])('„%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
@@ -172,114 +172,51 @@ describe('dotychczasowe słowa bez zmian', () => {
   describe('nocleg i posiłek na jednym rachunku', () => {
     const NOCLEGI = [
       'nocleg', 'noclegi', 'noclegów', 'usługa noclegowa', 'usługi noclegowe', 'usługa hotelowa', 'usługi hotelowe',
-      'usługi hotelarskie', 'usł. hotelowa', 'doba hotelowa', 'doby hotelowe', 'pokój', 'pokój 1-osobowy', 'pokoje', 'hotel', 'pensjonat',
+      'usługi hotelarskie', 'usł. hotelowa', 'doba hotelowa', 'doby hotelowe', 'pokój', 'pokoje', 'hotel', 'pensjonat',
+      'pokój 1-osobowy', 'pokój 2 os.', 'pokój nr 5, 2-osobowy', 'dwuosobowy pokój', '1 pokój dwuosobowy', '2 pokoje',
+      '2 x pokój 1-osobowy', 'pokój 204, 2 noce', 'opłata za pokój', 'najem pokoju', 'wynajem pokoju',
+      'hotel, 2 doby', 'hotel testowy 2 noce', 'pobyt 2 doby', 'pobyt w hotelu',
     ];
-    const POSILKI = ['śniadanie', 'kolacja', 'obiad', 'obiadów'];
 
-    it.each(NOCLEGI)('„%s” wygrywa z każdym posiłkiem, w każdej kolejności', (nocleg) => {
-      for (const posilek of POSILKI) {
-        for (const pozycje of [[nocleg, posilek], [posilek, nocleg], [nocleg.toUpperCase(), posilek.normalize('NFD')]]) {
-          expect(klasyfikuj('Firma Testowa', pozycje)?.category_label, pozycje.join()).toBe('Podróże służbowe');
+    it.each(NOCLEGI)('„%s” wygrywa ze śniadaniem, w każdej kolejności', (nocleg) => {
+      const wynik = { kpir_column: 'col_13', category_label: 'Podróże służbowe', confidence: 0.75, method: 'ml_heuristic' };
+      for (const pozycje of [[nocleg, 'Śniadanie'], ['Śniadanie', nocleg], [nocleg.toUpperCase(), 'śniadanie'.normalize('NFD')]]) {
+        expect(klasyfikuj('Pensjonat Testowy', pozycje), pozycje.join()).toEqual(wynik);
+      }
+    });
+
+    // Kolacja albo obiad bywa spotkaniem z klientem, a tego przepis nie pozwala wliczyć w koszty.
+    it.each(NOCLEGI)('„%s” z kolacją albo obiadem zostaje jak dotąd', (nocleg) => {
+      for (const posilek of ['Kolacja', 'Obiad', 'Obiadów']) {
+        for (const pozycje of [[nocleg, posilek], [posilek, nocleg], [nocleg, 'Śniadanie', posilek]]) {
+          expect(klasyfikuj('Pensjonat Testowy', pozycje)?.category_label, pozycje.join()).toBe('Reprezentacja');
         }
       }
     });
 
     it.each([
-      // Bez posiłku słowa spoza dawnej listy nic nie wnoszą: „pokój” to także remont albo meble.
+      // Bez śniadania słowa spoza dawnej listy nic nie wnoszą: „pokój” to także remont albo meble.
       [['Pokój'], null],
       [['Usługa noclegowa'], null],
-      [['Malowanie pokój', 'Pizza'], 'Reprezentacja'],
-      [['Nocleg', 'Restauracja'], 'Reprezentacja'],
-      // Restauracja, bar albo catering w pozycjach to może być przyjęcie gości: zostaje jak dotąd.
-      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Reprezentacja'],
-      [['Pokój', 'Catering', 'Kolacja'], 'Reprezentacja'],
-      [['Nocleg', 'Bar', 'Kolacja'], 'Reprezentacja'],
-      [['Nocleg', 'Kolacja', 'Bar'], 'Reprezentacja'],
-      // „Pokój” i „hotel” jako miejsce dostawy, sala albo sam numer to nie nocleg, od każdego sprzedawcy.
-      [['Obiad', 'Dostawa: Hotel Testowy'], 'Reprezentacja'],
-      [['Obiad', 'Dostawa: pokój 12'], 'Reprezentacja'],
-      [['Obiad', 'Hotel Testowy'], 'Reprezentacja'],
-      [['Obiad', 'Pokój 204'], 'Reprezentacja'],
-      [['Obiad', 'Pokój nr 12'], 'Reprezentacja'],
-      [['Obiad', 'Pokój konferencyjny'], 'Reprezentacja'],
-      [['Obiad', 'Sala/Pokój 12'], 'Reprezentacja'],
-      [['Pokój 204 - kolacja'], 'Reprezentacja'],
-      [['Obiad', 'Pokój 204, dostawa'], 'Reprezentacja'],
-      [['Obiad', 'Pokój 12A'], 'Reprezentacja'],
-      [['Obiad', 'Pokój: 12'], 'Reprezentacja'],
-      [['Obiad', 'Pokój socjalny'], 'Reprezentacja'],
-      [['Obiad', 'Pokój VIP'], 'Reprezentacja'],
-      [['Konferencja bez noclegu', 'Obiad'], 'Reprezentacja'],
-      [['Szkolenie (bez noclegów), obiad'], 'Reprezentacja'],
-      // Sam numer pokoju wystarcza przy śniadaniu, bo z obiadem albo kolacją to bywa dostawa.
-      [['Pokój 204', 'Śniadanie'], 'Podróże służbowe'],
-      [['Pokój nr 12', 'Śniadanie', 'Kolacja'], 'Reprezentacja'],
-      [['1 pokój dwuosobowy', 'Kolacja'], 'Podróże służbowe'],
-      [['2 pokoje', 'Śniadanie'], 'Podróże służbowe'],
-      [['2 x Pokój 1-osobowy', 'Śniadanie'], 'Podróże służbowe'],
-      [['Pokój 2 os.', 'Obiad'], 'Podróże służbowe'],
-      [['Pokój nr 5, 2-osobowy', 'Obiad'], 'Podróże służbowe'],
-      [['Dwuosobowy pokój', 'Obiad'], 'Podróże służbowe'],
-      [['Pokój spotkań, obiad dla 8 osób'], 'Reprezentacja'],
-      [['Opłata za pokój', 'Śniadanie'], 'Podróże służbowe'],
-      [['Najem pokoju', 'Śniadanie'], 'Podróże służbowe'],
-      [['Hotel, 2 doby', 'Kolacja'], 'Podróże służbowe'],
-      [['Hotel: 2 noce', 'Kolacja'], 'Podróże służbowe'],
-      [['Pokój 204, 2 noce', 'Kolacja'], 'Podróże służbowe'],
-      [['Wynajem pokoju', 'Śniadanie'], 'Podróże służbowe'],
-      [['Hotel Testowy 2 noce', 'Kolacja'], 'Podróże służbowe'],
-      [['Kolacja służbowa w hotelu'], 'Reprezentacja'],
-      [['Pokój', 'Paliwo', 'Kolacja'], 'Paliwo'],
+      // Inna gastronomia na rachunku: zostaje jak dotąd.
+      [['Usługa noclegowa', 'Śniadanie', 'Restauracja'], 'Reprezentacja'],
+      [['Usługa noclegowa', 'Śniadanie', 'Catering'], 'Reprezentacja'],
+      [['Usługa noclegowa', 'Śniadanie', 'Bar'], 'Reprezentacja'],
+      [['Usługa noclegowa', 'Bar', 'Śniadanie'], 'Reprezentacja'],
+      // Miejsce dostawy, sala albo sam numer to nie ślad noclegu.
+      [['Śniadanie', 'Dostawa: pokój 12'], 'Reprezentacja'],
+      [['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
+      [['Śniadanie', 'Pokój konferencyjny'], 'Reprezentacja'],
+      [['Śniadanie', 'Pokój spotkań dla 8 osób'], 'Reprezentacja'],
+      [['Śniadanie', 'Pobyt dziecka'], 'Reprezentacja'],
+      [['Śniadanie', 'Konferencja bez noclegu'], 'Reprezentacja'],
+      [['Śniadanie', 'Niepokój'], 'Reprezentacja'],
+      [['Śniadanie'], 'Reprezentacja'],
+      // Inne dawne słowo dalej wygrywa z nowym „śniadanie”.
       [['Pokój', 'Reklama', 'Śniadanie'], 'Marketing'],
-      [['Pokój', 'Reklama', 'Kolacja'], 'Podróże służbowe'],
-      [['Niepokój', 'Śniadanie'], 'Reprezentacja'],
     ])('%j to %s', (pozycje, oczekiwana) => {
-      expect(klasyfikuj('Firma Testowa', pozycje)?.category_label ?? null).toBe(oczekiwana);
+      expect(klasyfikuj('Pensjonat Testowy', pozycje)?.category_label ?? null).toBe(oczekiwana);
     });
-  });
-
-  // Kolacja z noclegiem bywa z klientem, więc wynik ma pewność poniżej 0,7: ekran kosztu prosi o sprawdzenie.
-  it.each([
-    [['Usługa noclegowa', 'Śniadanie'], 0.75],
-    [['Usługa noclegowa', 'Kolacja'], 0.6],
-    [['Nocleg', 'Śniadanie', 'Obiad'], 0.6],
-  ])('%j ma pewność %d', (pozycje, pewnosc) => {
-    expect(klasyfikuj('Pensjonat Testowy', pozycje)).toEqual({
-      kpir_column: 'col_13', category_label: 'Podróże służbowe', confidence: pewnosc, method: 'ml_heuristic',
-    });
-  });
-
-  it.each([
-    ['Catering Testowy', ['Obiad', 'Dostawa: pokój 12'], 'Reprezentacja'],
-    ['Catering Testowy', ['Obiad firmowy', 'Dostawa: Hotel Testowy'], 'Reprezentacja'],
-    ['Kawiarnia Testowa', ['Kolacja', 'Pokój 204'], 'Reprezentacja'],
-    ['Mleczny Bar', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
-    ['Bar „Pod Lipą”', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
-    ['Bar „Pod Lipą”', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
-    ['Restauracje Testowe', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
-    ['Restauracje Testowe', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
-    ['Sieć Restauracji Testowych', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
-    ['Kawiarnia Testowa', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
-    ['Kawiarnia i Pensjonat Testowy', ['Pokój 2-os.', 'Śniadanie'], 'Podróże służbowe'],
-    ['Kawiarnia Testowa', ['Doba hotelowa', 'Kolacja'], 'Podróże służbowe'],
-  ])('firma gastronomiczna „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
-    expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
-  });
-
-  // Kolacja służbowa w pensjonacie bez noclegu na rachunku to dalej sam posiłek.
-  it.each([
-    ['Pensjonat Testowy', ['Kolacja'], 'Reprezentacja'],
-    ['Pensjonat Testowy', ['Obiad', 'Wino'], 'Reprezentacja'],
-    ['Hotel Testowy', ['Kolacja'], 'Reprezentacja'],
-    ['Noclegi Testowe', ['Obiad'], 'Reprezentacja'],
-    ['Pensjonat Testowy', [], null],
-    ['Pensjonat Testowy', ['Pobyt 2 doby', 'Kolacja'], 'Podróże służbowe'],
-    ['Firma Testowa', ['Pobyt w hotelu', 'Kolacja'], 'Podróże służbowe'],
-    ['Przedszkole Testowe', ['Pobyt dziecka', 'Obiad'], 'Reprezentacja'],
-    ['Termy Testowe', ['Pobyt 3 h', 'Obiad'], 'Reprezentacja'],
-    ['Pensjonat Testowy', ['Pokój 1-osobowy', 'Kolacja'], 'Podróże służbowe'],
-  ])('nocleg liczy się tylko z pozycji: „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
-    expect(klasyfikuj(sprzedawca, pozycje)?.category_label ?? null).toBe(oczekiwana);
   });
 
   it.each(['boltów', 'uberów', 'dieselów', 'internetów', 'prądów', 'hotelów'])(

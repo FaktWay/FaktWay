@@ -244,7 +244,7 @@ describe('nocleg wygrywa z posiłkiem na tym samym rachunku', () => {
     ['Firma Testowa', ['Usługa hotelowa', 'Śniadanie'], 'Podróże służbowe'],
     ['Firma Testowa', ['Pokój 1-osobowy', 'Śniadanie'], 'Podróże służbowe'],
     ['Restauracje Testowe', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
-    ['Restauracje Testowe', ['Usługa noclegowa', 'Kolacja'], 'Podróże służbowe'],
+    ['Restauracje Testowe', ['Usługa noclegowa', 'Kolacja'], 'Reprezentacja'],
     // Restauracja to nie posiłek: rachunek od niej zostaje jak dotąd.
     ['Restauracja Testowa', ['Nocleg', 'Śniadanie'], 'Reprezentacja'],
     ['Restauracja Testowa', [], 'Reprezentacja'],

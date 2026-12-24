@@ -43,8 +43,15 @@ st.globalne = [...SQL.slice(SQL.indexOf('(keyword, kpir_column, category_label) 
 const kategoria = (seller_name: string, ...pozycje: string[]) =>
   categorizeExpense('firma', { seller_name, seller_nip: null, gross_amount: 369, line_items: pozycje.map((name) => ({ name })) } as never);
 
-it('nocleg ze śniadaniem zostaje kosztem w KPiR', async () => {
-  const k = await kategoria('Pensjonat Testowy', 'Usługa noclegowa', 'Śniadanie');
+it.each([
+  // VAT 69 zł bez odliczenia wchodzi do kosztu, więc 300 + 69 = 369 zł w kolumnie 13.
+  [['Usługa noclegowa', 'Śniadanie'], [['Pensjonat Testowy', 36_900]]],
+  // Kolacja i obiad bywają reprezentacją: rachunek czeka na decyzję klienta poza księgą, jak dotąd.
+  [['Usługa noclegowa', 'Kolacja'], []],
+  [['Nocleg', 'Obiad'], []],
+  [['Usługa noclegowa', 'Śniadanie', 'Kolacja'], []],
+])('rachunek z pozycjami %j w KPiR: %j', async (pozycje, oczekiwane) => {
+  const k = await kategoria('Pensjonat Testowy', ...pozycje);
   st.koszty = [{
     id: 'k1', source: 'ksef_inbox', ksef_invoice_id: 'f1', issue_date: '2026-03-12', document_number: 'FZ/1', document_type: 'invoice', seller_name: 'Pensjonat Testowy',
     seller_nip: '5260001246', seller_address: 'Kraków', net_amount: 300, vat_amount: 69, gross_amount: 369, vat_deductible_amount: 0,
@@ -53,7 +60,7 @@ it('nocleg ze śniadaniem zostaje kosztem w KPiR', async () => {
   const profil = { id: 'p1', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false };
   const wynik = await czytajKpir(baza() as unknown as SupabaseClient, 'firma', 2026, { wersje: [profil] } as never);
   if (!wynik.ok) throw new Error(wynik.komunikat);
-  expect(wynik.kpir.wiersze.map((w) => w.nazwaKontrahenta)).toEqual(['Pensjonat Testowy']);
+  expect(wynik.kpir.wiersze.map((w) => [w.nazwaKontrahenta, w.kwoty.k13])).toEqual(oczekiwane);
 });
 
 it.each([
