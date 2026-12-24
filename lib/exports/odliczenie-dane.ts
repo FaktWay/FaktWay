@@ -96,6 +96,8 @@ interface FakturaKosztu {
   id: string;
   ksef_number: string | null;
   ksef_accepted_at: string | null;
+  ksef_environment: string | null;
+  issue_date: string;
   seller_nip: string | null;
   /** Adnotacje z oryginału: import historii trzyma je na wierzchu `fa3_data`, skrzynka w `inboxContent` (Z-090). */
   adnotacje: unknown;
@@ -122,7 +124,7 @@ function dniNumeru(f: FakturaKosztu): string[] {
 /** Miesiąc z samych danych, bez odpowiedzi. Dwa możliwe dni numeru dają kwotę tylko wtedy, gdy miesiąc wychodzi ten sam. */
 function okresZDanych(wejscie: KosztKsefWejscie, dni: readonly string[]): OkresOdliczenia {
   const [pierwszy, drugi] = (dni.length > 0 ? dni : [null]).map((dzienNumeru) => okresOdliczenia({ ...wejscie, dzienNumeru }));
-  if (!drugi || JSON.stringify(pierwszy) === JSON.stringify(drugi)) return pierwszy!;
+  if (!drugi || JSON.stringify(pierwszy) === JSON.stringify(drugi) || (pierwszy!.stan === 'bez_zaplaty' && drugi.stan === 'bez_zaplaty')) return pierwszy!;
   const miesiace = [pierwszy!, drugi].flatMap((o) => (o.stan === 'brak' ? o.miesiace : [o.miesiac]));
   return { stan: 'brak', powod: 'dzien_numeru', pytania: [], miesiace: [...new Set(miesiace)].sort() };
 }
@@ -141,7 +143,7 @@ async function fakturyKosztow(supabase: SupabaseClient, tenantId: string, ids: r
     let q = supabase
       .from('invoices')
       .select(
-        'id, ksef_number, ksef_accepted_at, seller_nip, adnotacje:fa3_data->annotations, adnotacje_skrzynki:fa3_data->inboxContent->annotations, ' +
+        'id, ksef_number, ksef_accepted_at, ksef_environment, issue_date, seller_nip, adnotacje:fa3_data->annotations, adnotacje_skrzynki:fa3_data->inboxContent->annotations, ' +
           'poprawiane:fa3_data->parsed->correctedInvoices, poprawiane_skrzynki:fa3_data->inboxContent->correctedInvoices',
       )
       .eq('tenant_id', tenantId)
@@ -157,7 +159,27 @@ async function fakturyKosztow(supabase: SupabaseClient, tenantId: string, ids: r
  * odlicza się VAT z poprawianej faktury (art. 86 ust. 19a zdanie drugie), więc gdy ta jest zapłacona później niż przyszła
  * korekta, jej miesiąc też nie ma kwoty: bez tego odliczenie wyszłoby za wysokie.
  */
-async function korektyKasowe(supabase: SupabaseClient, tenantId: string): Promise<{ numer: string; miesiac: string; sprzedawca: string | null; poprawiane: CorrectedInvoiceRef[] }[]> {
+interface KorektaKasowa {
+  numer: string;
+  /** Miesiąc numeru KSeF, czyli otrzymania. */
+  miesiac: string;
+  f: FakturaKosztu;
+  poprawiane: CorrectedInvoiceRef[];
+}
+
+/** Czy korekta poprawia tę fakturę. Bez numeru KSeF na liście nie wiadomo, więc może to być każda faktura tego sprzedawcy, której nie wykluczają daty. */
+function poprawia(k: KorektaKasowa, f: FakturaKosztu): boolean {
+  if (k.f.seller_nip !== f.seller_nip || k.f.ksef_environment !== f.ksef_environment) return false;
+  const mozeByc = (wystawiona?: string) => f.issue_date <= k.f.issue_date && (!wystawiona || wystawiona === f.issue_date);
+  if (k.poprawiane.length === 0) return mozeByc();
+  return k.poprawiane.some((r) => {
+    if (r.ksefNumber) return f.ksef_number !== null && numerKsef(r.ksefNumber) === numerKsef(f.ksef_number);
+    // Plik mówi, że poprawiana faktura numeru KSeF nie miała, więc nie jest to żaden koszt z KSeF.
+    return !r.withoutKsefNumber && mozeByc(r.issueDate);
+  });
+}
+
+async function korektyKasowe(supabase: SupabaseClient, tenantId: string): Promise<KorektaKasowa[]> {
   type Wiersz = { id: string; document_number: string | null; ksef_invoice_id: string };
   const zmniejszajace = await readCompletePagesByKey<Wiersz>('korekty zmniejszające z KSeF', ({ afterId, limit, count, head }) => {
     let q = supabase
@@ -174,9 +196,10 @@ async function korektyKasowe(supabase: SupabaseClient, tenantId: string): Promis
   return zmniejszajace.flatMap((k) => {
     const f = faktury.get(k.ksef_invoice_id);
     const dzien = f ? dniNumeru(f)[0] : undefined;
-    if (!f || !dzien || metodaKasowa(f) !== true) return [];
+    // Nieznane P_16 też się liczy: to może być korekta faktury z metodą kasową.
+    if (!f || !dzien || metodaKasowa(f) === false) return [];
     const lista = [f.poprawiane, f.poprawiane_skrzynki].find((l) => Array.isArray(l) && l.length > 0) as CorrectedInvoiceRef[] | undefined;
-    return [{ numer: k.document_number?.trim() || f.ksef_number || 'bez numeru', miesiac: dzien.slice(0, 7), sprzedawca: f.seller_nip, poprawiane: lista ?? [] }];
+    return [{ numer: k.document_number?.trim() || f.ksef_number || 'bez numeru', miesiac: dzien.slice(0, 7), f, poprawiane: lista ?? [] }];
   });
 }
 
@@ -280,9 +303,7 @@ export async function wybierzKosztyOkresu<T extends WierszKosztu>(
   if (kasowe.length > 0) {
     const korekty = await korektyKasowe(supabase, tenantId);
     for (const { indeks, f, tresc, miesiac } of kasowe) {
-      // Korekta bez listy poprawianych faktur albo bez ich numerów KSeF może dotyczyć każdej faktury tego sprzedawcy.
-      const korekta = korekty.find((x) => x.miesiac < miesiac && x.sprzedawca === f.seller_nip && (
-        x.poprawiane.length === 0 || x.poprawiane.some((r) => !r.ksefNumber || (f.ksef_number !== null && numerKsef(r.ksefNumber) === numerKsef(f.ksef_number)))));
+      const korekta = korekty.find((x) => x.miesiac < miesiac && poprawia(x, f));
       if (korekta) wynik.koszty[indeks]!.odmowa = brakFakturyZKorekta(tresc, korekta.numer);
     }
   }

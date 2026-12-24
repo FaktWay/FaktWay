@@ -28,7 +28,7 @@ const bezBledu = ({ error }: { error: unknown }) => {
 };
 
 /** Koszt ze skrzynki KSeF: faktura otrzymana i wydatek. */
-async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: string; p16: 1 | 2 | null; zaplacono?: string; dataKosztu?: string; zmniejsza?: string[] }): Promise<string> {
+async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: string; p16: 1 | 2 | null; zaplacono?: string; dataKosztu?: string; zmniejsza?: object[] }): Promise<string> {
   n += 1;
   const koniec = String(n).padStart(12, '0');
   const znak = k.zmniejsza ? -1 : 1;
@@ -37,7 +37,7 @@ async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: 
     id: faktura, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: `FZ/${n}`, invoice_type: 'VAT', invoice_kind: 'regular', issue_date: k.wystawiony,
     seller_nip: '1234567890', buyer_nip: '9480000014', net_total: 1000, vat_total: 230, gross_total: 1230, ksef_status: 'accepted', ksef_environment: 'test',
     ksef_number: k.ksefNumer ?? `1234567890-20270610-${koniec}-00`, ksef_accepted_at: k.numer, xml_storage_path: 'x.xml', seller_data: { nip: '1234567890' }, buyer_data: { nip: '9480000014' },
-    fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 }, ...(k.zmniejsza ? { correctedInvoices: k.zmniejsza.map((ksefNumber) => ({ ksefNumber })) } : {}) } },
+    fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 }, ...(k.zmniejsza ? { correctedInvoices: k.zmniejsza } : {}) } },
   }));
   bezBledu(await admin.from('expenses').insert({
     id: wydatek, tenant_id: FIRMA, source: 'ksef_inbox', ksef_invoice_id: faktura, issue_date: k.dataKosztu ?? k.wystawiony, document_number: `FZ/${n}`, document_type: 'invoice', seller_name: 'Sprzedawca',
@@ -120,14 +120,24 @@ describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdz
   it('data wystawienia poprawiona przy koszcie i korekta zmniejszająca sprzed zapłaty: VAT nie ginie i nie wychodzi za wysoki', async () => {
     await koszt({ wystawiony: '2027-04-01', dataKosztu: '2027-03-31', numer: '2027-04-01T10:00:00+00:00', p16: 2 }); // FZ/1: kwiecień
     await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-04-08' }); // FZ/2: kwiecień, z korektą
-    await koszt({ wystawiony: '2027-02-10', numer: '2027-02-10T10:00:00+00:00', p16: 1, zmniejsza: ['1234567890-20270610-000000000002-00'] }); // FZ/3
+    await koszt({ wystawiony: '2027-02-10', numer: '2027-02-10T10:00:00+00:00', p16: 1, zmniejsza: [{ ksefNumber: '1234567890-20270610-000000000002-00' }] }); // FZ/3
     expect([await miesiac('2027-02'), await miesiac('2027-03'), await miesiac('2027-04')]).toEqual([['FZ/3*'], [], ['FZ/1', 'FZ/2*']]);
   });
 
+  it('korekta zatrzymuje tylko fakturę, którą może poprawiać', async () => {
+    await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-04-08' }); // FZ/1
+    await koszt({ wystawiony: '2027-03-05', numer: '2027-03-05T10:00:00+00:00', p16: 1, zaplacono: '2027-04-09' }); // FZ/2: po korekcie
+    // FZ/3: faktura bez numeru KSeF, więc żaden z tych kosztów; faktura z innego dnia.
+    await koszt({ wystawiony: '2027-02-10', numer: '2027-02-10T10:00:00+00:00', p16: 1, zmniejsza: [{ number: 'FV/9', issueDate: '2025-11-03', withoutKsefNumber: true }, { issueDate: '2027-01-05' }] });
+    expect(await miesiac('2027-04')).toEqual(['FZ/1', 'FZ/2']);
+    // FZ/4: oryginał korekty jest nieczytelny, więc nie wiadomo, czego dotyczy; nie dotyczy faktury wystawionej po niej.
+    await koszt({ wystawiony: '2027-02-11', numer: '2027-02-11T10:00:00+00:00', p16: null, zmniejsza: [] });
+    expect(await miesiac('2027-04')).toEqual(['FZ/1*', 'FZ/2']);
+  });
+
   it('bez zapisanej chwili numer z ostatniego dnia miesiąca: brak w obu miesiącach, a przy późniejszej zapłacie kasowej kwota', async () => {
-    const ksefNumer = '1234567890-20270131-000000000009-00';
-    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer, p16: 2 }); // FZ/1: styczeń albo luty
-    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer, p16: 1, zaplacono: '2027-05-10' }); // FZ/2: maj w obu przypadkach
+    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer: '1234567890-20270131-000000000001-00', p16: 2 }); // FZ/1: styczeń albo luty
+    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer: '1234567890-20270131-000000000002-00', p16: 1, zaplacono: '2027-05-10' }); // FZ/2: maj w obu przypadkach
     expect([await miesiac('2027-01'), await miesiac('2027-02'), await miesiac('2027-05')]).toEqual([['FZ/1*'], ['FZ/1*'], ['FZ/2']]);
   });
 
