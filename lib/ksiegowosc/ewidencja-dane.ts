@@ -146,8 +146,8 @@ const MAKS_GLEBOKOSC_LANCUCHA = 5;
 
 interface Pierwotna {
   dzien: string;
-  /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem. */
-  zaliczka: 'wystawiona' | 'z_importu' | null;
+  /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem; `nieznana`: faktury pierwotnej nie da się odczytać, a firma ma zaliczki. */
+  zaliczka: 'wystawiona' | 'z_importu' | 'nieznana' | null;
 }
 
 /**
@@ -156,7 +156,8 @@ interface Pierwotna {
  * po `parent_invoice_id` do pierwszej faktury, która nie jest korektą. Gdy nie
  * da się jej odczytać przy błędzie rachunkowym albo omyłce, rzuca (odczyt
  * ewidencji kończy się komunikatem, zamiast włożyć korektę w zły okres);
- * inna korekta bez faktury pierwotnej (np. z importu) wchodzi w dniu wystawienia.
+ * inna korekta w firmie z zaliczkami daje wtedy brak, a korekta z importu, która
+ * faktury pierwotnej nie wskazuje, zależy od rodzaju z pliku (`bezPowiazania`).
  */
 async function dniPierwotne(
   client: SupabaseClient,
@@ -196,7 +197,11 @@ async function dniPierwotne(
       r = r.parent_invoice_id ? znane.get(r.parent_invoice_id) : undefined;
     }
     if (!r || rodzajFaktury(r.invoice_kind, r.invoice_type) === 'korekta') {
-      if (przyczynaKorekty(w.correction_cause) !== 'blad_rachunkowy') continue;
+      if (przyczynaKorekty(w.correction_cause) !== 'blad_rachunkowy') {
+        // „Nie wiem, co koryguje” to nie „zwykłą fakturę”: korekta zaliczki nie zmienia przychodu (D36).
+        if (w.parent_invoice_id) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
+        continue;
+      }
       throw new BrakFakturyPierwotnej(w.id, (w.internal_number ?? w.ksef_number ?? w.id).trim());
     }
     wynik.set(w.id, {
@@ -250,6 +255,7 @@ export function rodzajFaktury(kind: string | null, type: string | null): RodzajF
 function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, innaWaluta: boolean): BezPowiazaniaZaliczki | null {
   const typ = (w.invoice_type ?? '').toUpperCase();
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
+    if (pierwotna?.zaliczka === 'nieznana') return 'korekta_nieznana';
     if (pierwotna) return pierwotna.zaliczka === 'z_importu' ? 'korekta' : null;
     const rodzaj = w.import_rodzaj?.trim().toUpperCase();
     if (typ === 'KOR_ZAL' || rodzaj === 'KOR_ZAL') return 'korekta';

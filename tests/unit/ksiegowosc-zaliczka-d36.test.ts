@@ -268,6 +268,20 @@ describe('korekta zaliczki', () => {
     expect(await przychod('2027-03', [dokument('fv-1', '2027-03-02', 3_000), korekta('kor-1', '2027-03-20', -1_000, 'fv-1')])).toBe(2_000);
   });
 
+  it('korekta, której faktury pierwotnej nie ma w odczycie: w firmie z zaliczkami brak, nie różnica w przychodzie', async () => {
+    const kor = korekta('kor-1', '2027-02-05', -1_000, 'nie-ma');
+    for (const ksiega of await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), kor])) {
+      expect(ksiega.wiersze).toEqual([]);
+      expect(ksiega.braki).toEqual([{ numer: 'KOR-1', dzien: '2027-02-05', tekst: expect.stringMatching(/faktury pierwotnej.*po zgłoszeniu w Pomocy/) }]);
+    }
+    // Łańcuch korekt dłuższy niż granica odczytu: też nie wiadomo, co koryguje ostatnia.
+    const lancuch = Array.from({ length: 7 }, (_, i) => korekta(`k-${i}`, '2027-02-05', -10, i === 0 ? 'zal-1' : `k-${i - 1}`));
+    const [ksiega] = await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), ...lancuch]);
+    expect([ksiega.wiersze, ksiega.braki.map((b) => b.numer)]).toEqual([[], ['K-6']]);
+    // Bez żadnej zaliczki w firmie korekta nie może korygować zaliczki, więc wchodzi różnicą jak dotąd.
+    expect(await przychod('2027-02', [kor])).toBe(-1_000);
+  });
+
   it('korekta zaliczki z importu: brak w miesiącu korekty, bo nie wiadomo, czy zaliczka jest przychodem', async () => {
     const zWystawiona = [zImportu('imp-1', 'ZAL', '2027-01-10', 5_000), korekta('kor-1', '2027-02-05', -1_000, 'imp-1')];
     for (const ksiega of await poza(2027, zWystawiona)) {
