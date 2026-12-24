@@ -21,7 +21,8 @@ import {
 } from '@/lib/dashboard/cash-movements';
 import { getCosts } from '@/lib/dashboard/costs';
 import { getInflows } from '@/lib/dashboard/inflows';
-import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
+import { getMonthlyFiguresWithVat, getSalesSeries } from '@/lib/dashboard/monthly-figures';
+import { zdanieBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
 import { getReceivables, RECEIVABLES_NOTE } from '@/lib/dashboard/receivables';
 import { getVatLimit } from '@/lib/dashboard/vat-limit';
@@ -107,7 +108,7 @@ const loadReceivables = cache((supabase: PageContext['supabase'], tenantId: stri
   getReceivables(supabase, tenantId, new Date(nowIso)));
 
 const loadMonthlyFigures = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
-  getMonthlyFigures(supabase, tenantId, new Date(nowIso)));
+  getMonthlyFiguresWithVat(supabase, tenantId, new Date(nowIso)));
 
 const loadExemption = cache((supabase: PageContext['supabase'], tenantId: string) =>
   readTenantVatExemption(supabase, tenantId));
@@ -312,12 +313,16 @@ export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className
       loadMonthlyFigures(supabase, tenantId, nowIso),
       getSalesSeries(supabase, tenantId, new Date(nowIso)),
     ]);
+    // Netto, VAT i brutto z tych samych faktur: tych z miesiącem VAT w tym miesiącu (Z-089).
+    const { vatMonth } = figures;
+    const bezKwoty = vatMonth.bezMiesiaca.length > 0;
     return (
       <VatSummaryCard
         monthName={figures.monthName}
-        totalNet={figures.totalNet}
-        totalVat={figures.totalVat}
-        totalGross={figures.totalGross}
+        totalNet={bezKwoty ? null : vatMonth.net}
+        totalVat={bezKwoty ? null : vatMonth.vat}
+        totalGross={bezKwoty ? null : vatMonth.gross}
+        vatNote={bezKwoty ? zdanieBezVat({ [series.currentMonthKey]: vatMonth.bezMiesiaca }) : undefined}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}
         acceptedCount={figures.acceptedCount}

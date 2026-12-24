@@ -14,7 +14,8 @@ import { formatPlMoney } from '@/lib/format/pl'
 export type LiniaPunkt = {
   /** Podpis miesiąca, np. „Paź”. */
   month: string
-  value: number
+  /** `null`: miesiąc bez kwoty, przerwa w linii. */
+  value: number | null
 }
 
 /**
@@ -32,6 +33,8 @@ export type StatisticsImpressionCardProps = {
   /** Nazwa serii w dymku. */
   seriesLabel: string
   points: LiniaPunkt[]
+  /** Zdanie pod wartością, gdy któryś miesiąc nie ma kwoty (Z-089). */
+  note?: string
   className?: string
 }
 
@@ -43,6 +46,7 @@ const StatisticsImpressionCard = ({
   side,
   seriesLabel,
   points,
+  note,
   className
 }: StatisticsImpressionCardProps) => {
   const config = {
@@ -79,7 +83,8 @@ const StatisticsImpressionCard = ({
                 />
               }
             />
-            <Line dataKey='value' type='linear' dot={false} stroke='var(--color-value)' strokeWidth={3} />
+            {/* Przy przerwach w linii kropki: miesiąc między dwiema przerwami nie ma odcinka. */}
+            <Line dataKey='value' type='linear' dot={note ? { r: 2 } : false} stroke='var(--color-value)' strokeWidth={3} />
           </LineChart>
         </ChartContainer>
       </CardContent>
@@ -90,6 +95,11 @@ const StatisticsImpressionCard = ({
         </span>
         <span className='text-primary text-base'>{side}</span>
       </CardContent>
+      {note ? (
+        <CardContent>
+          <p className='text-muted-foreground text-sm'>{note}</p>
+        </CardContent>
+      ) : null}
     </Card>
   )
 }

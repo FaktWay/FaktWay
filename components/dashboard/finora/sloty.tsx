@@ -29,6 +29,7 @@ import type { TrybDanych } from '@/lib/demo/tryb-danych';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import type { PageContext } from '@/lib/supabase/page-context';
+import { roundToCents } from '@/lib/xml/invoice-calculator';
 
 import {
   ODSWIEZ,
@@ -142,10 +143,18 @@ async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, cl
       await getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE)),
       months.map((m) => m.key),
     );
+    // Miesiąc VAT nie dotyczy firmy zwolnionej podmiotowo (strona VAT też nie ma dla niej kwot), więc nie ma
+    // u niej miesięcy bez kwoty: VAT z faktur zostaje po dacie wystawienia (brutto minus netto), bez zdania.
+    const zwolniona = series.vatBezMiesiaca !== undefined
+      && isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+    const vat = zwolniona
+      ? series.currentSeries.map((gross, i) => roundToCents(gross - (series.netSeries[i] ?? 0)) || 0)
+      : series.vatSeries;
     const dane = finanseProps({
       months,
       net: series.netSeries.slice(-FINANSE_MIESIACE),
-      vat: series.vatSeries.slice(-FINANSE_MIESIACE),
+      vat: vat.slice(-FINANSE_MIESIACE),
+      vatBezMiesiaca: zwolniona ? undefined : series.vatBezMiesiaca,
       costs,
       tryb,
       kosztyKsefOd,

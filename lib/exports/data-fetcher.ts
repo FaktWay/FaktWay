@@ -21,7 +21,14 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { filtryOkresuVat, nalezyDoOkresuVat, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
+import {
+  filtryOkresuVat,
+  nalezyDoOkresuVat,
+  okresVatSprzedazy,
+  type OkresVatSprzedazy,
+  type OkresVatWejscie,
+  type ZakresSprzedazy,
+} from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -367,8 +374,16 @@ async function fetchInvoiceRows(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 }
 
-/** Ten sam wybór dla odczytu i dla kontroli środowiska KSeF (Z-072). */
-function wierszWOkresieVat(row: InvoiceRow, periodStart: string, periodEnd: string): boolean {
+/** Pola wiersza `invoices`, z których wynika miesiąc VAT sprzedaży. */
+export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_kind' | 'invoice_type' | 'origin' | 'issue_date' | 'sale_date' | 'fa3_data'>;
+
+/** Miesiąc VAT wiersza albo powód odmowy: to samo wejście co w odczycie okresu VAT (Pulpit, Z-089). */
+export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
+  return okresVatSprzedazy(okresVatWejscieZWiersza(row));
+}
+
+/** Ten sam wybór dla odczytu, dla kontroli środowiska KSeF (Z-072) i dla Pulpitu (Z-089). */
+export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, periodEnd: string): boolean {
   return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
 }
 
@@ -384,7 +399,7 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 }
 
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
-function okresVatWejscieZWiersza(row: InvoiceRow): OkresVatWejscie {
+function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
   const flags = importedContentFlags(row.origin, row.fa3_data);
   return {
     invoiceType: mapInvoiceKind(row.invoice_kind),
@@ -857,7 +872,7 @@ export function attachKsefLineFields(
  * `invoice_kind = regular` (bez powiązań), a rodzaj z pliku zostaje
  * w `invoice_type`. JPK nie może ich policzyć jak zwykłej sprzedaży.
  */
-function importedDocumentType(row: InvoiceRow): JpkInvoice['importedDocumentType'] {
+function importedDocumentType(row: Pick<InvoiceRow, 'invoice_kind' | 'invoice_type'>): JpkInvoice['importedDocumentType'] {
   if (row.invoice_kind !== 'regular') return undefined;
   const type = (row.invoice_type ?? '').toUpperCase();
   return type === 'KOR' || type === 'ZAL' || type === 'ROZ' ? type : undefined;

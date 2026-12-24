@@ -29,6 +29,7 @@ import {
   type TopClient,
   type TopProduct,
 } from '@/lib/dashboard/rankings';
+import { VAT_FA3_COLUMNS, fetchEarlierVatRows, type VatMonthRow } from '@/lib/dashboard/vat-miesiecy';
 import {
   VAT_LIMIT_READ_ERROR,
   buildVatLimitOverview,
@@ -87,13 +88,10 @@ interface Range {
 
 /** Suma kolumn kart sprzedaży Pulpitu (Finanse, kafle, Przychód, VAT, limit VAT, rankingi). */
 const COLUMNS =
-  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
+  `id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${VAT_FA3_COLUMNS}`;
 
-export interface SalesHistoryRow {
-  id: string;
-  issue_date: string;
+export interface SalesHistoryRow extends VatMonthRow {
   sale_date: string | null;
-  invoice_kind: string | null;
   advance_invoice_ids: string[] | null;
   net_total: number | string | null;
   vat_total: number | string | null;
@@ -305,6 +303,27 @@ async function settledFor(
   }
 }
 
+/**
+ * Faktury wystawione przed oknem karty, które mogą zabrać kwotę VAT jego
+ * miesiącom (Z-089): ze wspólnego zbioru, czyli z 24 miesięcy; gdy padł,
+ * z osobnego odczytu, jak okna karty.
+ */
+async function earlierVatRows(
+  history: SalesHistory,
+  supabase: Supabase,
+  tenantId: string,
+  before: string,
+  label: string,
+): Promise<readonly VatMonthRow[]> {
+  let rows: SalesHistoryRow[];
+  try {
+    rows = await history.rows;
+  } catch {
+    return fetchEarlierVatRows(supabase, tenantId, history.environment, before, label);
+  }
+  return rows.filter((row) => row.issue_date < before);
+}
+
 // ─── Karty ────────────────────────────────────────────────────────────────
 
 /** „Faktury w KSeF” — to samo co `getMonthlyFigures`. */
@@ -339,7 +358,9 @@ export async function pulpitSalesSeries(
   // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
   const current = outgoingRowsToPln(foundCurrent);
   const previous = outgoingRowsToPln(foundPrevious);
-  return buildSalesSeries(plan, current, previous, await settledFor(history, supabase, tenantId, [...current, ...previous]));
+  const settled = await settledFor(history, supabase, tenantId, [...current, ...previous]);
+  const earlier = await earlierVatRows(history, supabase, tenantId, plan.current.from, SALES_SERIES_READ_ERROR);
+  return buildSalesSeries(plan, current, previous, settled, earlier);
 }
 
 /** „Średnia faktura” — to samo co `getSalesInvoices` dla okna `range`. */
