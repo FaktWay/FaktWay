@@ -141,7 +141,11 @@ const NOCLEG_PEWNY = calyWyraz([
   '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
 ]);
 /** Od firmy gastronomicznej to może być miejsce dostawy („Obiad, pokój 12”), więc tam nie wystarcza. */
-const NOCLEG_MIEJSCE = calyWyraz(['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'hotel', 'pensjonat', 'pensjonaty']);
+const NOCLEG_MIEJSCE = calyWyraz([
+  'pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty',
+  // Sam „pobyt” to także przedszkole albo termy.
+  'pobyt (?:(?:\\d+ )?(?:doba|doby|dób|noc|noce|nocy)|w hotelu|w pensjonacie)',
+]);
 /** Odmiana „restauracji” w nazwie sprzedawcy; samo „restauracja” jest w regule. */
 const RESTAURACJE = calyWyraz(['restauracji', 'restaurację', 'restauracje']);
 const POSILEK = calyWyraz(['obiad', 'obiadów', 'kolacja', 'śniadanie']);

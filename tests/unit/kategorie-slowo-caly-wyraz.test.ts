@@ -299,7 +299,7 @@ describe('stacja to paliwo tylko z paliwem obok', () => {
     expect(await kategoria(nazwa, ['Karnet'])).toBe('Pozostałe wydatki');
   });
 
-  it.each(['Eurosuper 95', 'Pb 95', 'PB98', 'Pb-95', 'Ekodiesel', 'ON-Ekodiesel', 'Efecta 95', 'Dynamic 95', 'E95', 'E10', 'AdBlue', 'Verva ON', 'ON 40 l', 'Tankowanie ON', 'Olej napędowy', 'Diesel', 'Autogaz', 'Sprzedaż paliwa', 'Benzyny'])(
+  it.each(['Eurosuper 95', 'Pb 95', 'PB98', 'Pb-95', 'Ekodiesel', 'ON-Ekodiesel', 'Efecta 95', 'Dynamic 95', 'E95', 'AdBlue', 'EUROSUPER95', 'VERVA98', 'Benzyna95', 'EFECTA95', 'Verva ON', 'ON 40 l', 'Tankowanie ON', 'Olej napędowy', 'Diesel', 'Autogaz', 'Sprzedaż paliwa', 'Benzyny'])(
     'stacja bez paliwa w nazwie z pozycjami „%s” i „Kebab” to Paliwo',
     async (pozycja) => {
       expect(await kategoria('Stacja Testowa 24', [pozycja, 'Kebab'])).toBe('Paliwo');
@@ -307,7 +307,7 @@ describe('stacja to paliwo tylko z paliwem obok', () => {
     },
   );
 
-  it.each(['On-line', 'Online', 'Karnet dynamic', 'Molo', 'E1000', 'Dezodorant roll on', 'Bilet', 'Karnet 95'])('pozycja „%s” to nie paliwo', async (pozycja) => {
+  it.each(['On-line', 'Online', 'Karnet dynamic', 'Molo', 'E950', 'Szafka E10', 'Dezodorant roll on', 'Bilet', 'Karnet 95'])('pozycja „%s” to nie paliwo', async (pozycja) => {
     expect(await kategoria('Stacja Narciarska', [pozycja])).not.toBe('Paliwo');
   });
 

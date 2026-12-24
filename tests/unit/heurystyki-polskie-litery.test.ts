@@ -224,6 +224,9 @@ describe('dotychczasowe słowa bez zmian', () => {
     ['Noclegi Testowe', ['Obiad'], 'Reprezentacja'],
     ['Pensjonat Testowy', [], null],
     ['Pensjonat Testowy', ['Pobyt 2 doby', 'Kolacja'], 'Podróże służbowe'],
+    ['Firma Testowa', ['Pobyt w hotelu', 'Kolacja'], 'Podróże służbowe'],
+    ['Przedszkole Testowe', ['Pobyt dziecka', 'Obiad'], 'Reprezentacja'],
+    ['Termy Testowe', ['Pobyt 3 h', 'Obiad'], 'Reprezentacja'],
     ['Pensjonat Testowy', ['Pokój 1-osobowy', 'Kolacja'], 'Podróże służbowe'],
   ])('nocleg liczy się tylko z pozycji: „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label ?? null).toBe(oczekiwana);
