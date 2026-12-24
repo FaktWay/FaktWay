@@ -130,6 +130,14 @@ describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', 
     expect((await kpir(2026)).braki).toEqual([]);
   });
 
+  it('faktura późno po odbiorze: odbiór 10.01, faktura 20.03, obowiązek 15.02, więc luty i marzec nie mają kwot VAT', async () => {
+    tabele.expenses = [samochod({ issue_date: '2027-03-20' })];
+    tabele.pojazdy_z_ue = [sprawa('zalatwione')];
+    for (const miesiac of ['2027-02', '2027-03']) {
+      expect(await czytajVat(sesja(), FIRMA, miesiac, 0)).toMatchObject({ ok: false, komunikat: expect.stringContaining('RE-2027-18 z 20.03.2027') });
+    }
+  });
+
   it('styczeń i luty nie mają sum ani składki zdrowotnej, dopóki sprawa czeka, a po załatwieniu mają', async () => {
     const luty = async () => {
       const wynik = await czytajKpir(sesja(), FIRMA, 2027, { wersje: [SKALA] });
