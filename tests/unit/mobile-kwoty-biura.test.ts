@@ -1,11 +1,8 @@
 /**
  * „Do zapłaty” z kwotami od biura w aplikacji (Z-036): decyzje ekranu z odpowiedzi
- * `GET /biuro/kwoty`. Ekrany są w osobnym workspace, więc to, czego używają, sprawdza
- * odczyt źródła. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
+ * `GET /biuro/kwoty`. Podłączenie ekranów sprawdza
+ * `mobile-kwoty-biura-ekrany.test.ts`. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { describe, expect, it } from 'vitest';
 
 import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraCzekaja, KwotyBiuraOdpowiedz, KwotyBiuraSpolki, KwotyBiuraWyslane, PodatekPoliczyBiuro } from '../../mobile/src/lib/api/kontrakt-kwoty-biura';
@@ -53,12 +50,6 @@ function kwoty(d: KwotyBiuraOdpowiedz, dzis = DZIS, wybrany?: string): KwotyMies
   if (w.rodzaj !== 'kwoty') throw new Error(`oczekiwane kwoty, jest ${w.rodzaj}`);
   return w;
 }
-
-const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
-const INDEX = plik('app/(zakladki)/ksiegowosc/index.tsx');
-const PRZELEW_EKRAN = plik('app/(zakladki)/ksiegowosc/przelew.tsx');
-const VAT_EKRAN = plik('app/(zakladki)/ksiegowosc/vat.tsx');
-const KOMPONENT = plik('komponenty/kwoty-biura.tsx');
 
 describe('wysłane kwoty', () => {
   it('suma, najbliższy termin i kolejność, niezależnie od kolejności serwera', () => {
@@ -131,11 +122,6 @@ describe('kwota zmieniona po zapłacie', () => {
     expect(tresc).not.toContain(roznica);
     expect(tresc).not.toContain(String(Math.abs(nowaGr - poprzednia.kwotaGr)));
   });
-
-  it('wiersz i arkusz rysują obie kwoty', () => {
-    expect(KOMPONENT.match(/<ZmianaKwoty /g)).toHaveLength(2);
-    expect(KOMPONENT).toMatch(/\{zmiana\.poprzednia\}[\s\S]*\{zmiana\.zdanie\}/);
-  });
 });
 
 describe('bez wysłanych kwot', () => {
@@ -177,18 +163,6 @@ describe('własne wyliczenie tylko w firmie bez biura', () => {
     expect(widokKwot(glowny, { stan: 'blad', blad: 'Awaria.' }, '2026-10', DZIS)).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     expect(widokKwot(glowny, gotowe({ ...CZEKA, miesiac: '2026-10' }), '2026-10', DZIS)).toMatchObject({ rodzaj: 'czeka', miesiac: '2026-10' });
   });
-
-  it('ekrany wchodzą do własnego wyliczenia jedną drogą, a nagłówki mówią „nie pokazujemy”', () => {
-    expect(INDEX).toContain("if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy ");
-    expect(INDEX.match(/<EkranKsiegowosciZBazy /g)).toHaveLength(1);
-    expect(PRZELEW_EKRAN).toContain("if (widok.rodzaj === 'bez-biura') return <EkranPrzelewuZBazy ");
-    expect(PRZELEW_EKRAN.match(/<EkranPrzelewuZBazy /g)).toHaveLength(1);
-    expect(INDEX).toContain("? 'Kwot nie pokazujemy'");
-    expect(INDEX).toContain('naglowek={`Kwot za ${nazwaMiesiaca(d.miesiac)} nie pokazujemy`}');
-    expect(INDEX).not.toMatch(/Kwot.*nie liczymy/);
-    // Ekran biura nie zna własnego wyliczenia.
-    expect(KOMPONENT).not.toMatch(/useTenMiesiac|ksiegowosc\/zatwierdz|nadwyzka/i);
-  });
 });
 
 describe('firma, której biuro już nie ma', () => {
@@ -226,17 +200,6 @@ describe('VAT', () => {
       expect(drogaVat({ ...gotowe(d), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
     }
   });
-
-  it('o GET /ksiegowosc/vat pyta tylko ekran za tą bramką, a lista firmy z biurem nie ma wejścia', () => {
-    expect(VAT_EKRAN).toContain("if (droga.rodzaj === 'vat') return <EkranVatZBazy ");
-    expect(VAT_EKRAN.match(/<EkranVatZBazy /g)).toHaveLength(1);
-    const bramka = VAT_EKRAN.slice(VAT_EKRAN.indexOf('function VatKonta'), VAT_EKRAN.indexOf('function EkranVatZBazy'));
-    expect(bramka).toContain("dismissTo('/ksiegowosc')");
-    expect(bramka).not.toContain('useOdczyt');
-    expect(KOMPONENT.match(/\/ksiegowosc\/vat/g)).toHaveLength(1);
-    expect(KOMPONENT).toMatch(/\{vat \? \(\s*<Wiersz[^>]*VAT i JPK_V7M/);
-    expect(KOMPONENT).toContain("vat={widok.rodzaj === 'kwoty' && widok.dawne}");
-  });
 });
 
 describe('arkusz przelewu i zapłata', () => {
@@ -250,8 +213,6 @@ describe('arkusz przelewu i zapłata', () => {
     const k = kwoty(wyslane(undefined, { mozeOznaczycZaplate: false }));
     expect([k.sumaGr, k.mozeOznaczyc, k.bezPrzycisku]).toEqual([214_516, false, 'Zapłatę oznacza właściciel albo administrator firmy, a nie pracownik jej biura.']);
     expect(kwoty(wyslane()).bezPrzycisku).toBeNull();
-    expect(KOMPONENT).toContain('const przycisk = widok.mozeOznaczyc && ');
-    expect(KOMPONENT).toMatch(/\{przycisk \? \(\s*<PrzyciskGlowny/);
   });
 
   it('odmowa zostawia stan i zdanie serwera, a 404 i 409 wczytują kwoty od nowa', () => {
@@ -262,11 +223,6 @@ describe('arkusz przelewu i zapłata', () => {
       expect(o.odNowa).toBe(true);
       expect(o.zdanie).toContain('nieaktualne');
     }
-    // Zapis w magazynie tylko po zgodzie serwera; po odmowie bez nowych kwot starej nie da się udostępnić.
-    expect(KOMPONENT.match(/zapiszZaplateKwoty\(/g)).toHaveLength(1);
-    expect(KOMPONENT).toMatch(/if \(w\.ok\) \{\s*if \(magazyn\) zapiszZaplateKwoty\(/);
-    expect(KOMPONENT).toMatch(/if \(odmowa\.odNowa\) \{\s*setNieaktualne\(true\);\s*if \(magazyn\) oznaczKwotyNieaktualne\([^)]*\);\s*await odswiez\(\);/);
-    expect(KOMPONENT).toContain('if (nieaktualne && widok.blad) {');
   });
 
   it('udany zapis widać od razu: suma i dzień zapłaty zmienia tylko ta kwota', () => {
@@ -311,24 +267,6 @@ describe('„Nadchodzące” na Pulpicie', () => {
         opis: 'Z ostatnich wysłanych kwot nie zostało nic do zapłaty.',
       });
     }
-  });
-});
-
-describe('odświeżanie', () => {
-  it('Pulpit: kwoty biura przed własnymi terminami, z tego samego odczytu', () => {
-    const pulpit = plik('komponenty/pulpit-konta.tsx');
-    expect(pulpit).toMatch(/kwotyBiura\.widok\.rodzaj !== 'bez-biura' \? \(\s*<NadchodzaceOdBiura /);
-    expect(pulpit.match(/kwotyBiura\.odswiez\(\)/g)).toHaveLength(2);
-    expect(plik('stan/kwoty-biura.tsx').match(/sciezkaKwot\(\)\)/g)?.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('zakładka pyta o biuro po powrocie i przy pociągnięciu w dół, także na własnym wyliczeniu', () => {
-    expect(INDEX).toContain('useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);');
-    expect(INDEX).toContain('Promise.all([ten.odswiez(), odswiezBiuro()])');
-  });
-
-  it('arkusz z linku przy zimnym starcie zapamiętuje firmę, gdy ją pozna', () => {
-    expect(KOMPONENT).toContain('if (firmaEkranu === null && konto.firma) setFirmaEkranu(konto.firma.id);');
   });
 });
 
