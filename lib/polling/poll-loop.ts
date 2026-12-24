@@ -52,6 +52,12 @@ export const ARCHIVE_POLL: PollSchedule = { firstMs: 15_000, maxMs: 60_000, fact
  */
 export const OCR_POLL: PollSchedule = { firstMs: 2000, maxMs: 10_000, factor: 1.5, budgetMs: null };
 
+/**
+ * Odpowiedzi klienta w „Miesiącu klienta” (Z-034): co 8 s, bez limitu. Nowa odpowiedź
+ * ma być na otwartej stronie biura po najwyżej 10 s, a 2 s zostają na odczyt.
+ */
+export const ODPOWIEDZI_POLL: PollSchedule = { firstMs: 8000, maxMs: 8000, factor: 1, budgetMs: null };
+
 /** Kolejny odstęp: poprzedni × `factor`, najwyżej `maxMs`, w pełnych milisekundach. */
 export function nextPollDelay(delayMs: number, schedule: PollSchedule): number {
   return Math.min(schedule.maxMs, Math.round(delayMs * schedule.factor));

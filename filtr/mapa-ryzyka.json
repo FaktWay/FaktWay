@@ -1194,6 +1194,8 @@
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",
+        "app/actions/biuro-odpowiedzi.ts",
+        "lib/biuro/odpowiedzi.ts",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },
