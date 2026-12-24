@@ -1,0 +1,96 @@
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { VatSummaryCardProps } from '@/components/przeplywy/finora/chart-net-worth';
+import type { PageContext } from '@/lib/supabase/page-context';
+
+import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
+
+/**
+ * Z-089: „Podsumowanie podatku VAT” z Przepływów pokazuje netto, VAT należny i brutto
+ * tych samych faktur: z miesiącem VAT w bieżącym miesiącu (R-0019-v3), jak strona VAT.
+ * Prawdziwe: karta, odczyt i `czytajVat`. Atrapa: baza w pamięci.
+ */
+
+vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }), usePathname: () => '/przeplywy' }));
+
+const { VatSummarySlotCard } = await import('@/components/przeplywy/przeplywy-grid');
+const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
+
+const T = 'firma-a';
+const STYCZEN = '2027-01-31T10:00:00.000Z';
+const LUTY = '2027-02-15T10:00:00.000Z';
+let tables: MemoryTables;
+
+function faktura(numer: string, issue: string, sale: string | null, net: number, o: Record<string, unknown> = {}): void {
+  const vat = Math.round(net * 23) / 100;
+  tables.invoices!.push({
+    id: numer, tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', invoice_kind: 'regular', invoice_type: 'VAT',
+    origin: 'faktway', internal_number: numer, currency: 'PLN', issue_date: issue, sale_date: sale, advance_invoice_ids: null, seller_data: {},
+    buyer_data: { name: 'Klient', nip: '5252241585' }, net_total: net, vat_total: vat, gross_total: net + vat, fa3_data: null, ...o,
+  });
+  tables.invoice_line_items!.push({
+    id: `p-${numer}`, invoice_id: numer, tenant_id: T, ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1,
+    unit_price_net: net, net_amount: net, vat_rate: '23', vat_amount: vat,
+  });
+}
+
+const klient = () => memoryClient(tables) as unknown as PageContext['supabase'];
+const karta = async (nowIso: string) => (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso })) as ReactElement<VatSummaryCardProps>;
+async function kwoty(nowIso: string) {
+  const { totalNet, totalVat, totalGross } = (await karta(nowIso)).props;
+  return [totalNet, totalVat, totalGross];
+}
+async function vatStrony(miesiac: string) {
+  const d = await czytajVat(klient() as never, T, miesiac, 0);
+  if (!d.ok || !d.wynik) throw new Error('strona VAT');
+  return d.wynik.ok ? d.wynik.naleznyGr / 100 : null;
+}
+
+beforeEach(() => {
+  tables = { tenants: [{ id: T, vat_exemption_basis: null }], invoices: [], invoice_line_items: [], expenses: [] };
+});
+
+describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
+  it('usługa z 30.01.2027 z fakturą z 3.02.2027 nie wchodzi do lutego; netto i VAT dają brutto', async () => {
+    faktura('FV/1/02', '2027-02-03', '2027-01-30', 10_000);
+    expect(await kwoty(LUTY)).toEqual([0, 0, 0]);
+    faktura('FV/2/02', '2027-02-10', '2027-02-09', 500);
+    faktura('FV/3/02', '2027-02-11', null, 0.1);
+    faktura('FV/4/02', '2027-02-12', null, 0.2);
+    expect(await kwoty(LUTY)).toEqual([500.3, 115.07, 615.37]);
+    // P_38 w deklaracji jest w pełnych złotych.
+    expect(await vatStrony('2027-02')).toBe(115);
+  });
+
+  it('liczba faktur, wykres brutto i zmiana miesiąc do miesiąca zostają po dacie wystawienia', async () => {
+    faktura('FV/1/01', '2027-01-10', '2027-01-10', 1_000);
+    faktura('FV/1/02', '2027-02-03', '2027-01-30', 2_000);
+    const { acceptedCount, prevAcceptedCount, momGrossPct, sales } = (await karta(LUTY)).props;
+    expect({ acceptedCount, prevAcceptedCount, momGrossPct }).toEqual({ acceptedCount: 1, prevAcceptedCount: 1, momGrossPct: 100 });
+    expect(sales.currentSeries.slice(-2)).toEqual([1_230, 2_460]);
+  });
+
+  it.each<[string, () => void]>([
+    ['faktura przed dostawą', () => faktura('FV/9/01', '2027-01-28', '2027-02-02', 1_000)],
+    ['faktura przed dostawą sprzed początku odczytu', () => faktura('FV/9/01', '2026-11-28', '2027-02-02', 1_000)],
+    ['metoda kasowa', () => faktura('FV/9/01', '2027-02-02', null, 1_000, { fa3_data: { annotations: { cashMethod: 1 } } })],
+  ])('%s: miesiąc z „brakiem” na stronie VAT nie ma kwot, karta mówi to zdaniem', async (_nazwa, dodaj) => {
+    faktura('FV/2/02', '2027-02-10', '2027-02-10', 500);
+    dodaj();
+    expect(await kwoty(LUTY)).toEqual([null, null, null]);
+    expect(await vatStrony('2027-02')).toBeNull();
+    const markup = renderToStaticMarkup(await karta(LUTY));
+    expect(markup).toContain('Nie pokazujemy VAT należnego za luty 2027, bo miesiąc VAT faktury FV/9/01 trzeba ustalić z księgową.');
+    expect(markup).toContain('Brak kwoty');
+  });
+
+  it('zaliczka i rozliczenie: z rozliczenia tylko reszta, w miesiącu wystawienia', async () => {
+    faktura('ZAL', '2027-01-10', '2027-02-01', 100, { invoice_kind: 'advance' });
+    faktura('ROZ', '2027-01-20', '2027-02-01', 300, { invoice_kind: 'final', advance_invoice_ids: ['ZAL'] });
+    expect(await kwoty(STYCZEN)).toEqual([300, 69, 369]);
+    expect(await kwoty(LUTY)).toEqual([0, 0, 0]);
+  });
+});
