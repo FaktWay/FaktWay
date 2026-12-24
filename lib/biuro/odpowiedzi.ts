@@ -9,7 +9,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajNazwy, czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
 import type { FloApprovalRow, FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
 import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
@@ -184,14 +184,4 @@ function slowaOdrzucenia(karta: FloProposalRow): string | null {
   const odrzucenie = karta.dismissed_reason && ODRZUCENIA[karta.dismissed_reason];
   if (!odrzucenie) return null;
   return toProposalView(karta)?.secondary.find(odrzucenie.przycisk)?.label ?? odrzucenie.slowa;
-}
-
-/** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
-async function czytajNazwy(client: SupabaseClient, osoby: string[]): Promise<Map<string, string>> {
-  const wiersze = await readAllByIdInList<{ id: string; name: string | null }>('osoby', osoby, (ids, afterId, limit) => {
-    let q = client.from('users').select('id, name').in('id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit);
-  });
-  return new Map(wiersze.map((w) => [w.id, w.name?.trim() || 'Osoba bez nazwy']));
 }

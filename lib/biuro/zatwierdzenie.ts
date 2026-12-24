@@ -1,0 +1,151 @@
+/**
+ * Zatwierdzenie miesiąca klienta (Z-035): co je blokuje, o co pyta biuro i skrót
+ * danych z ekranu. Funkcje czyste na danych z `miesiac-klienta-dane.ts`: strona
+ * pokazuje nimi powody przy przycisku, a akcja liczy to samo jeszcze raz przed zapisem.
+ *
+ * Kwoty są zawsze z serwera (`kwotyKlienta`); przeglądarka oddaje tylko skrót i odpowiedzi.
+ */
+
+import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
+import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+import { monthRange } from '@/lib/expenses/month';
+import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { countLabel, plural } from '@/lib/i18n/plural';
+import { miesiacZakonczony, PO_KONCU_MIESIACA, skrot, stabilnyJson } from '@/lib/ksiegowosc/ten-miesiac-dane';
+
+export const NAZWY_SKLADEK: Readonly<Record<RodzajKwoty, string>> = {
+  zus_spoleczne: 'Składki społeczne ZUS',
+  zdrowotna: 'Składka zdrowotna',
+};
+
+/** Składki z ekranu „Kwoty”; nieodczytane wyliczenie to „brak” z powodem przy każdej, a u spółki pusta lista. */
+export function skladkiMiesiaca({ wyliczenie }: Pick<DaneKlienta, 'wyliczenie'>): PozycjaSkladki[] {
+  if (wyliczenie.ok && wyliczenie.dane === null) return [];
+  const pozycje = kwotyKlienta(wyliczenie.ok ? wyliczenie.dane! : { ok: false, braki: [wyliczenie.komunikat], rozliczenia: [], zaplatyReczne: [] });
+  return pozycje.filter((p) => p.stan !== 'liczy_program');
+}
+
+/** Kwoty do zapisu; pełne są tylko wtedy, gdy `przeszkody` oddaje pustą listę. */
+export function kwotyDoZapisu(dane: DaneKlienta): KwotaDoZatwierdzenia[] {
+  return skladkiMiesiaca(dane).flatMap((p) => (p.stan === 'kwota' ? [{ rodzaj: p.rodzaj, kwota_gr: p.kwotaGr, termin: p.termin }] : []));
+}
+
+// ─── Skrót ──────────────────────────────────────────────────────
+
+/**
+ * Skrót kwot i dokumentów miesiąca, które widać na ekranie: składki, koszty i sprzedaż. `null`, gdy
+ * którejś części nie odczytano albo to spółka. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
+ * nie zmieniają kwot, a `przeszkody` czytają je przy zapisie jeszcze raz.
+ */
+export function skrotMiesiaca(dane: DaneKlienta): string | null {
+  const { miesiac, koszty, sprzedaz, wyliczenie } = dane;
+  if (!koszty.ok || !sprzedaz.ok || !wyliczenie.ok || wyliczenie.dane === null) return null;
+  const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
+  return skrot(stabilnyJson({ miesiac, skladki: skladkiMiesiaca(dane), wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+}
+
+// ─── Przeszkody ─────────────────────────────────────────────────
+
+export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
+const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+
+/** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
+export function przeszkody(dane: DaneKlienta, teraz: Date = new Date()): string[] {
+  if (dane.rodzaj === 'spolka') return [SPOLKA];
+  const { otwarte, bledy } = wyjatki(dane);
+  const lista = [...bledy];
+  for (const czesc of [dane.firma, dane.zatwierdzone]) if (!czesc.ok) lista.push(czesc.komunikat);
+
+  if (!miesiacZakonczony(dane.miesiac, todayInWarsaw(teraz))) lista.push(PO_KONCU_MIESIACA);
+  const pytan = dane.pytania.ok ? dane.pytania.dane.length : 0;
+  if (pytan > 0) lista.push(`${countLabel(pytan, ['pytanie', 'pytania', 'pytań'])} do klienta ${plural(pytan, ['czeka', 'czekają', 'czeka'])} na odpowiedź.`);
+  if (otwarte.length > 0) {
+    lista.push(`${countLabel(otwarte.length, ['pozycja', 'pozycje', 'pozycji'])} z listy „Do obejrzenia” ${plural(otwarte.length, ['czeka', 'czekają', 'czeka'])} na sprawdzenie.`);
+  }
+  // Zatwierdza się zawsze obie składki naraz, więc także ta, której w wyliczeniu w ogóle nie ma, blokuje.
+  const skladki = skladkiMiesiaca(dane);
+  for (const rodzaj of RODZAJE_KWOT) {
+    const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
+    if (pozycja?.stan !== 'kwota') lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.powod ?? 'Nie udało się jej policzyć.'}`);
+  }
+
+  if (dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok && !dane.zapis.dane?.dokumenty_komplet_o) {
+    const wygaslO = dane.firma.dane.certyfikatWygaslO;
+    lista.push(
+      wygaslO === null
+        ? `Firma nie jest połączona z KSeF, więc jej faktury nie spływają. ${OZNACZ_KOMPLET}`
+        : `Od ${formatTimestampDatePl(wygaslO)} faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. ${OZNACZ_KOMPLET}`,
+    );
+  }
+  return [...new Set(lista)];
+}
+
+// ─── Pytania do biura ───────────────────────────────────────────
+
+/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
+export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki'] as const;
+export type IdPytania = (typeof ID_PYTAN)[number];
+export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
+
+export interface PytanieDoBiura {
+  id: IdPytania;
+  tresc: string;
+  /** Dlaczego „tak” blokuje i co wtedy zrobić. */
+  gdyTak: string;
+}
+
+export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
+  // Obie składki zależą od roku zatwierdzanego miesiąca, a grudzień zatwierdza się już w styczniu.
+  const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(monthRange(dane.miesiac).to)}`;
+  const pytania: PytanieDoBiura[] = [
+    {
+      id: 'sprzedaz_albo_zawieszenie',
+      tresc: `Czy ${okres} klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze, albo miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?`,
+      gdyTak:
+        'Tego miesiąca nie można teraz zatwierdzić. Sprzedaż takiej rzeczy oznacz przy jej fakturze i sprawdź kwoty jeszcze raz. Rok z zawieszeniem działalności rozlicz w swoim programie.',
+    },
+  ];
+  if (ryczaltZKwotaZdrowotnej(dane)) {
+    pytania.push({
+      id: 'wyzsze_skladki',
+      tresc:
+        `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, ` +
+        'zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową?',
+      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura.',
+    });
+  }
+  return pytania;
+}
+
+/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102). */
+function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
+  const wyliczenie = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
+  return wyliczenie?.ok === true && wyliczenie.wynik.profil.forma === 'ryczalt' && skladkiMiesiaca(dane).some((p) => p.rodzaj === 'zdrowotna' && p.stan === 'kwota');
+}
+
+export const BEZ_ODPOWIEDZI = 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.';
+
+/** Powód odmowy z odpowiedzi biura albo `null`, gdy na każde pytanie jest „nie”. */
+export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi: OdpowiedziBiura): string | null {
+  const tak = pytania.filter((p) => odpowiedzi[p.id] === 'tak');
+  if (tak.length > 0) return tak.map((p) => p.gdyTak).join(' ');
+  return pytania.every((p) => odpowiedzi[p.id] === 'nie') ? null : BEZ_ODPOWIEDZI;
+}
+
+// ─── Zatwierdzony miesiąc ───────────────────────────────────────
+
+/** Dlaczego zatwierdzony miesiąc trzeba zatwierdzić jeszcze raz; `null`: nie trzeba albo nie był zatwierdzony. */
+export function powodPonowienia(dane: DaneKlienta): string | null {
+  const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
+  if (zatwierdzone === null) return null;
+  // Obecne biuro nie wyśle cudzych kwot (00245); `null` to biuro, którego już nie ma.
+  if (zatwierdzone.kwoty.some((k) => k.biuro_id !== dane.biuroId)) return 'Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.';
+  const teraz = kwotyDoZapisu(dane);
+  // Awaria odczytu albo „brak” to nie zmiana kwoty; powód stoi w `przeszkody`.
+  if (teraz.length < RODZAJE_KWOT.length) return 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.';
+  const klucz = (kwoty: readonly KwotaDoZatwierdzenia[]) => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
+  return klucz(zatwierdzone.kwoty) === klucz(teraz) ? null : 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
+}
