@@ -224,6 +224,7 @@ describe('korekta zaliczki', () => {
       expect(ksiega.wiersze).toEqual([]);
       expect(ksiega.braki.map((b) => [b.numer, b.dzien])).toEqual([['IMP-1', '2027-01-10'], ['KOR-1', '2027-02-05']]);
     }
+    // Import zapisuje dziś KOR_ZAL jako zwykłe KOR (pytanie 1 w postępie Z-073); gdy zachowa rodzaj, księgi dają brak.
     for (const ksiega of await poza(2027, [zImportu('imp-2', 'KOR_ZAL', '2027-02-05', -1_000)])) {
       expect(ksiega.braki.map((b) => b.numer)).toEqual(['IMP-2']);
       expect(ksiega.wiersze).toEqual([]);
