@@ -123,7 +123,7 @@ type RodzajDokumentu = Pick<WierszFaktury, 'invoice_kind' | 'invoice_type' | 'fi
 /** Skrzynka zapisuje korektę tylko w metadanych („Kor”, „KorZal”, „VatCorrective”). */
 const czyKorekta = (w: RodzajDokumentu): boolean =>
   w.invoice_kind === 'correction' || [w.invoice_type, w.file_type].some((t) => /^KOR/i.test(t ?? '')) || /kor|corr/i.test(w.metadata_type ?? '');
-/** Ten sam warunek w zapytaniu. */
+/** Ten sam warunek w zapytaniu; zgodność obu pilnuje test „korektę poznaje tak samo zapytanie i kod”. */
 const FILTR_KOREKT = 'invoice_kind.eq.correction,invoice_type.ilike.KOR*,fa3_data->parsed->>invoiceTypeCode.ilike.KOR*,fa3_data->>invoiceType.ilike.*kor*,fa3_data->>invoiceType.ilike.*corr*';
 
 const obiekt = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -236,6 +236,7 @@ export async function czytajFakturyFirmy(
   await czytaj('korekty', (q) => q.eq('ksef_environment', environment).gte('issue_date', najwczesniej).lte('issue_date', dzis).or(FILTR_KOREKT));
 
   // Faktura bez środowiska wypadłaby z odczytów wyżej bez słowa, więc kontrola obejmuje te same faktury.
+  // Pole `wybor` ta funkcja ma od Z-072; z niego korzysta też odczyt po okresie VAT w `lib/exports/data-fetcher.ts`.
   await assertAcceptedInvoiceEnvironmentComplete(client, {
     tenantId, periodStart: najwczesniej, periodEnd: dzis, direction: 'both', environment,
     wybor: {

@@ -166,6 +166,15 @@ describe('czytajFakturyFirmy: które faktury', () => {
     expect(numery(await czytaj([...korekty, dawny], {}, zNumerami(nr(7, '20260801'))))).toEqual(['FV/1', 'FV/2', 'FV/3', 'FV/6']);
   });
 
+  it.each([
+    [{ invoice_kind: 'correction' }, true], [{ invoice_type: 'KOR' }, true], [{ invoice_type: 'kor_zal' }, true], [{ file_type: 'KOR_ROZ' }, true], [{ metadata_type: 'KorVatRr' }, true],
+    [{ metadata_type: 'VatCorrective' }, true], [{ metadata_type: 'Vat' }, false], [{ metadata_type: 'VatSimplified' }, false], [{ invoice_type: 'ZAL', file_type: 'ZAL' }, false],
+  ])('korektę poznaje tak samo zapytanie i kod: %o', async (pola, korekta) => {
+    // W zakresie odczytu sprzedaży decyduje kod, a poza nim samo zapytanie o korekty.
+    expect(await jedna(pola)).toMatchObject({ korekta });
+    expect(await czytaj([wiersz(1, { ...pola, issue_date: '2027-01-10' })])).toHaveLength(korekta ? 1 : 0);
+  });
+
   it('rodzaj klienta z biura; błąd jego odczytu to wyjątek', async () => {
     for (const rodzaj of ['spolka', 'dzialalnosc']) {
       expect(await czytajFakturyFirmy(baza([], { klienci: [{ tenant_id: T, rodzaj }] }), T, '2026-11', PUSTY, DZIS)).toMatchObject({ rodzaj });
