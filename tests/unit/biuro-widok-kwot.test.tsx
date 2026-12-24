@@ -450,6 +450,8 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['ulga skończona 9.07, w ostatnim dniu swojej wersji, potem etat obok', ulga('2026-01-10'), ETAT, false],
     ['ulga skończona 8.07, dzień przed zmianą, potem etat obok', ulga('2026-01-09'), ETAT, true],
     ['data ulgi poprawiona z 1.01 na 1.02: ulga trwa', ulga('2026-01-01'), ulga('2026-02-01'), false],
+    ['po uldze od 1.01 nowa ulga od 10.07: 1-9.07 są po pierwszej', ulga('2026-01-01'), ulga('2026-07-10'), true],
+    ['ulga bez odpowiedzi, potem etat z odpowiedzią: pytanie o wyłączenie ulgi zostaje otwarte', { ...ulga('2026-06-01'), inneOsoby: null, wylaczenieUlg: null }, { ...ETAT, inneOsoby: 'nie', wylaczenieUlg: null }, true],
     ['odpowiedź o inne osoby w ZUS uzupełniona na „nie”', { ...ETAT, inneOsoby: null }, { ...ETAT, inneOsoby: 'nie' }, false],
     ['inne osoby w ZUS do 9.07', { ...ETAT, inneOsoby: 'tak' }, { ...ETAT, inneOsoby: 'nie' }, true],
     ['data ulgi poprawiona z 1.02 na 1.01: ulga minęła', ulga('2026-02-01'), ulga('2026-01-01'), true],
@@ -510,6 +512,31 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     for (const [, tresc] of kanaly) zeSkladkami(tresc(), true);
   });
 
+  it('Z-113: firma z VAT, po uldze, składki społeczne wpisane ręcznie jako zapłacone nie wracają', async () => {
+    m.tabele.tax_settlements = [{
+      id: 'r1', tenant_id: FIRMA, okres: '2026-07-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr: 45_000, termin: '2026-08-20', status: 'zaplacone',
+      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-08-03T10:00:00Z', zaplacone_o: '2026-08-04', spoleczne_bez_fp: 45_000, reczna: true,
+    }];
+    for (const vat of [vatZKwota(), VAT_Z_BRAKIEM]) {
+      m.vat = vat;
+      wyczyscWysylki();
+      expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+      for (const [, tresc] of kanaly) zeSkladkami(tresc(), false);
+    }
+  });
+
+  it.each([
+    ['ulga, potem etat obok: żadna wersja ich nie ma', ulga('2026-06-01'), ETAT, false],
+    ['pełne składki do 9.07, potem etat obok', PELNE, ETAT, true],
+    ['po uldze od 1.01 nowa ulga od 10.07', ulga('2026-01-01'), ulga('2026-07-10'), true],
+  ])('Z-113: firma z VAT, zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
+    m.vat = vatZKwota();
+    m.profil = przed;
+    m.kolejneWersje = [{ id: 'p2', validFrom: '2026-07-10', ...po }];
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
   // Spisane na kodzie sprzed Z-113: etapy ze składkami społecznymi wymieniają je zawsze.
   it.each([
     ['pełne', { zusEtap: 'pelny', zusOd: null }],
@@ -535,7 +562,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     }
   });
 
-  // Dowód do warunku `!dane.ok` w zadaniu: przypomnienie czyta miesiąc jak klient, więc firma bez VAT nigdy nie ma w nim pozycji.
+  // Przypomnienie czyta miesiąc jak klient, więc firma bez VAT nigdy nie ma w nim pozycji, a odpowiedź silnika nie zależy od podpisów.
   it.each(['ryczalt', 'skala', 'liniowy'].flatMap((forma) => [[forma, 'z biurem', firmaZBiurem], [forma, 'bez biura', firmaBezBiura]] as const))(
     'firma bez VAT, %s, %s: przy każdym układzie podpisów miesiąc bez pozycji i ta sama odpowiedź o składkach społecznych',
     async (forma, _n, ustaw) => {
@@ -576,7 +603,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     const wersje = [{ ...PROFIL_PODSTAWA, forma, zusEtap: 'ulga_na_start' as const }];
     const brak = (miesiac: string) => {
       const w = tenMiesiac({ miesiac, wersje, platnosci: [], parametry: parametryRoku });
-      return w.ok ? w.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : w.brakSpolecznych;
+      return w.brakSpolecznych;
     };
     expect([brak('2026-06'), brak('2026-07')]).toEqual([false, true]);
   });

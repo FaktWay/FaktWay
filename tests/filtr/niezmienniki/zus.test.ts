@@ -172,9 +172,9 @@ describe('składki: wspólne (NZ-WSP-01, NZ-WSP-03, NZ-WSP-04)', () => {
 });
 
 describe('Z-113 (RP-ZUS-ULGA-01): składki społeczne należne, gdy choć jeden dzień miesiąca jest poza ulgą na start i etatem', () => {
-  /** Ulga od pierwszego dnia miesiąca `start` trwa 6 miesięcy; liczone tu osobno, bez kodu aplikacji. */
+  /** Pierwszy dzień po uldze: ten sam dzień 6 miesięcy później (dni 1-28 są w każdym miesiącu); liczone tu osobno, bez kodu aplikacji. */
   const ULGA_MIESIECY = 6;
-  const pierwszyPoUldze = (rok: number, start: number) => new Date(Date.UTC(rok, start - 1 + ULGA_MIESIECY, 1)).toISOString().slice(0, 10);
+  const pierwszyPoUldze = (start: Date) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + ULGA_MIESIECY, start.getUTCDate())).toISOString().slice(0, 10);
   const dwie = (n: number) => String(n).padStart(2, '0');
 
   it('każdy układ do trzech wersji ustawień w miesiącu zgadza się z oceną dzień po dniu', () => {
@@ -183,13 +183,14 @@ describe('Z-113 (RP-ZUS-ULGA-01): składki społeczne należne, gdy choć jeden 
       fc.property(
         fc.integer({ min: 1, max: 12 }),
         fc.integer({ min: -8, max: 12 }),
+        fc.integer({ min: 1, max: 28 }),
         fc.array(fc.record({ dzien: fc.integer({ min: 2, max: 28 }), zusEtap: etap }), { maxLength: 2 }),
         etap,
-        (m, startUlgi, zmiany, pierwszyEtap) => {
+        (m, startUlgi, dzienStartu, zmiany, pierwszyEtap) => {
           // Ulga zaczęta najpóźniej w rozliczanym miesiącu; późniejszy start to brak danych, nie trwająca ulga.
-          const start = new Date(Date.UTC(2026, Math.min(startUlgi, m) - 1, 1));
+          const start = new Date(Date.UTC(2026, Math.min(startUlgi, m) - 1, dzienStartu));
           const zusOd = start.toISOString().slice(0, 10);
-          const koniecUlgi = pierwszyPoUldze(start.getUTCFullYear(), start.getUTCMonth() + 1);
+          const koniecUlgi = pierwszyPoUldze(start);
           const wersja = (e: typeof pierwszyEtap, validFrom: string) => profil({ id: validFrom, validFrom, zusEtap: e, zusOd: e === 'ulga_na_start' ? zusOd : null });
           const dni = new Map(zmiany.map((z) => [z.dzien, z.zusEtap]));
           const wersje = [wersja(pierwszyEtap, '2025-01-01'), ...[...dni].map(([d, e]) => wersja(e, `2026-${dwie(m)}-${dwie(d)}`))];
