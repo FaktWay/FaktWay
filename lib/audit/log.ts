@@ -71,6 +71,8 @@ export type AuditAction =
   | 'expense.needs_changes'
   | 'expense.foreign_currency_reviewed'
   | 'expense.foreign_currency_excluded'
+  // Odpowiedź przy koszcie, czy sprzedawca jest spoza Polski (Z-101): poprzednia i nowa w metadanych.
+  | 'expense.seller_abroad_answered'
   // Koszty do zapłaty (00177, plan kompletnej aplikacji 3.4): metadane niosą dzień zapłaty, kwotę
   // i termin. Zapisuje baza (RPC `mark_expense_paid` i `undo_expense_paid`) w transakcji ze zmianą.
   | 'expense.marked_paid'

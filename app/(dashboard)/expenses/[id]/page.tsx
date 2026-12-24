@@ -10,6 +10,7 @@ import { getPageContext } from '@/lib/supabase/page-context';
 import { loadKsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { loadReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
+import { czyPokazacPoleSprzedawcy } from '@/lib/expenses/zakup-z-zagranicy';
 import { createClient } from '@/lib/supabase/server';
 import { getExpensePhotoUrl } from '@/lib/storage/expenses';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
@@ -75,6 +76,7 @@ export default async function ExpenseDetailPage({
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
         pojazdSection={<PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />}
+        pytajOSprzedawce={czyPokazacPoleSprzedawcy(pojazd)}
         paymentSection={await paymentSection(expense, ksefInvoice)}
       />
       <ExpenseAcceptance expenseId={expense.id} />

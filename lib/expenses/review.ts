@@ -12,6 +12,8 @@ import {
   type CategorizationResult,
 } from '@/lib/categorization';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
+import { logAudit } from '@/lib/audit/log';
+import { ODPOWIEDZI, odpowiedzOSprzedawcy, POLE_ODPOWIEDZI, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -64,6 +66,8 @@ export type ExpenseReviewUpdates = {
    * ścisły schemat KSeF odrzuca to pole.
    */
   confirmPlnAmounts?: boolean;
+  /** Z-101: odpowiedź na pytanie, czy sprzedawca jest spoza Polski. Nie dla KSeF: ścisły schemat KSeF odrzuca to pole. */
+  sellerAbroad?: Odpowiedz;
 };
 
 export interface ExpenseReviewContext {
@@ -471,6 +475,17 @@ export async function reviewExpense(
       );
   }
 
+  // Z-101: odpowiedź stoi obok odczytu dokumentu (i potwierdzenia złotych z tego samego zapisu), nie zamiast niego.
+  const abroadBefore = odpowiedzOSprzedawcy(existing);
+  const abroad = isKsefExpense ? undefined : ODPOWIEDZI.find((o) => o === updates.sellerAbroad && o !== abroadBefore);
+  if (abroad) {
+    const trace = patch.ocr_extracted_data ?? existing.ocr_extracted_data;
+    patch.ocr_extracted_data = {
+      ...(trace !== null && typeof trace === 'object' && !Array.isArray(trace) ? trace : {}),
+      [POLE_ODPOWIEDZI]: abroad,
+    };
+  }
+
   if (isKsefExpense) {
     // The only privileged write path for a KSeF expense. The service-role-only
     // RPC repeats membership and tenant checks, compares updated_at, and writes
@@ -501,6 +516,13 @@ export async function reviewExpense(
     if (error) return refuse('write_failed', error.message);
     if (!updated) {
       return refuse('not_found', MISSING);
+    }
+    // Odpowiedź rozstrzyga, czy miesiąc ma kwoty VAT i plik JPK_V7M, więc zostaje po niej ślad.
+    if (abroad) {
+      await logAudit({
+        tenantId, userId, action: 'expense.seller_abroad_answered', entityType: 'expense', entityId: expenseId,
+        metadata: { z: abroadBefore, na: abroad },
+      });
     }
   }
 

@@ -155,6 +155,7 @@
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
         "lib/biuro/korygowane-faktury.ts",
+        "lib/expenses/zakup-z-zagranicy.ts",
         "lib/biuro/ocena-jpk.ts"
       ]
     },
