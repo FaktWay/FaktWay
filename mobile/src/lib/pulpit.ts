@@ -117,18 +117,20 @@ export function terminyPulpitu(d: Rozliczenie | undefined): TerminPulpitu[] {
 /**
  * Sekcja „Nadchodzące”. Jej brak znaczy „nic do zapłaty”, więc nieudany odczyt
  * (`blad`, także przy starych danych) i braki w rozliczeniu (`brak`) widać.
- * O uzupełnienie danych prosimy tylko firmę bez biura: firmie z biurem kwoty
- * daje biuro. Przy wyłączonym module sekcji nie ma.
+ * O uzupełnienie danych prosimy tylko firmę bez biura; firmie z biurem mówimy,
+ * że kwoty podaje biuro (`odBiura`: jego nazwa). Przy wyłączonym module sekcji
+ * nie ma, bo firma nie rozlicza się w FaktWay (opis zadania Z-045).
  */
 export function stanTerminow(
   ten: { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: Rozliczenie; blad?: string } | null,
   biuro: { dane?: BiuroOdpowiedz; blad?: string } | null,
-): { terminy: TerminPulpitu[]; blad?: string; brak?: string } {
+): { terminy: TerminPulpitu[]; blad?: string; brak?: string; odBiura?: string } {
   if (ten?.dane && !ten.dane.wlaczona) return { terminy: [] };
   const braki = ten?.dane?.braki;
   if (braki) {
     if (!biuro?.dane) return { terminy: [], blad: biuro?.blad };
-    return { terminy: [], brak: biuro.dane.biuro ? undefined : bezDlugichMyslnikow(braki[0] ?? 'Uzupełnij dane w Księgowości.') };
+    if (biuro.dane.biuro) return { terminy: [], odBiura: biuro.dane.biuro.nazwa };
+    return { terminy: [], brak: bezDlugichMyslnikow(braki[0] ?? 'Uzupełnij dane w Księgowości.') };
   }
   return { terminy: terminyPulpitu(ten?.dane), blad: ten?.blad };
 }

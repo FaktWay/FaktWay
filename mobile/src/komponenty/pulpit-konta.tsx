@@ -70,6 +70,7 @@ function useSwiezyPoPowrocie(odswiez: () => void, bezSieci: boolean) {
 export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const router = useRouter();
   const { koszty, dane, dzis } = useStanFaktur();
+  // Magazyny odczytów mają w kluczu konto i firmę (`kluczOdczytu`), więc po zmianie firmy nie widać kwot poprzedniej.
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
   // Czy firmę prowadzi biuro, ma znaczenie tylko przy brakach w rozliczeniu.
@@ -110,10 +111,11 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     );
   }
 
-  const { terminy, blad: bladTerminow, brak } = stanTerminow(ten, biuro);
+  const { terminy, blad: bladTerminow, brak, odBiura } = stanTerminow(ten, biuro);
   return (
     <Ekran pasek={pasek}>
       <EkranListy gradient="pod-paskiem" onOdswiez={odswiez}>
+        {/* `null` tylko na danych przykładowych, których ten ekran nie rysuje; ładowanie i błąd są w `Wynik`. */}
         {pulpit ? <Wynik pulpit={pulpit} /> : null}
 
         <View style={styles.akcja}>
@@ -140,6 +142,11 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         ) : brak ? (
           <Sekcja naglowek="Nadchodzące">
             <Wiersz tytul="Terminów jeszcze nie liczymy" podtytul={brak} strzalka onPress={() => router.push('/ksiegowosc')} />
+          </Sekcja>
+        ) : odBiura ? (
+          // Bez przejścia do Księgowości: tam firma dostałaby prośbę o ustawienia, które prowadzi biuro.
+          <Sekcja naglowek="Nadchodzące">
+            <Wiersz tytul="Kwoty i terminy podaje Twoje biuro" podtytul={odBiura} />
           </Sekcja>
         ) : null}
 

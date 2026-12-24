@@ -232,8 +232,8 @@ describe('stanTerminow: brak sekcji znaczy „nic do zapłaty”, więc błąd z
       expect(JSON.stringify(s)).not.toMatch(/\d/);
     });
 
-    it('firmy z biurem nie prosimy o dane: kwoty daje jej biuro', () => {
-      expect(stanTerminow(zBrakami, { dane: { biuro: { nazwa: 'Biuro Testowe', logo: null } } })).toEqual({ terminy: [] });
+    it('firmy z biurem nie prosimy o dane, ale mówimy, kto podaje kwoty', () => {
+      expect(stanTerminow(zBrakami, { dane: { biuro: { nazwa: 'Biuro Testowe', logo: null } } })).toEqual({ terminy: [], odBiura: 'Biuro Testowe' });
     });
 
     it('dopóki nie wiemy, czy jest biuro, nie prosimy; nieudane pytanie to błąd', () => {
