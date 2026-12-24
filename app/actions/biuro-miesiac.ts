@@ -75,7 +75,10 @@ const zatwierdzenieSchema = z.object({
  * ani przeszkód baza nie sprawdza (00245), więc odmawia tu akcja. Nic nie wysyła do klienta.
  *
  * Ponowienie po każdym kroku jest bezpieczne: drugi wpis z odpowiedziami to druga odpowiedź,
- * a te same kwoty nie tworzą w bazie nowej wersji.
+ * a te same kwoty nie tworzą w bazie nowej wersji. Wpis z odpowiedziami nie znaczy, że miesiąc
+ * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
+ * Zmiana danych w ułamku sekundy między odczytem a zapisem jest przyjętym ryzykiem: zapisują się
+ * kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
   const parsed = zatwierdzenieSchema.safeParse(wejscie);
@@ -89,12 +92,14 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
     const { dane } = wynik;
 
+    const powody = przeszkody(dane);
     const teraz = skrotMiesiaca(dane);
-    if (teraz !== null && teraz !== skrot) {
+    // Bez skrótu nie ma czego porównać z ekranem, więc nie ma też zatwierdzenia (spółka albo nieodczytana część).
+    if (teraz === null) return { success: false, error: powody.join(' ') || BLAD_ZAPISU };
+    if (teraz !== skrot) {
       revalidatePath(strona);
       return { success: false, error: 'Dane się zmieniły, sprawdź jeszcze raz.' };
     }
-    const powody = przeszkody(dane);
     if (powody.length > 0) return { success: false, error: powody.join(' ') };
     const pytania = pytaniaDoBiura(dane);
     const odmowa = odmowaZOdpowiedzi(pytania, odpowiedzi);

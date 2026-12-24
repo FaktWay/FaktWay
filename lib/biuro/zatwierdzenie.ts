@@ -65,7 +65,12 @@ export function przeszkody(dane: DaneKlienta, teraz: Date = new Date()): string[
   if (otwarte.length > 0) {
     lista.push(`${countLabel(otwarte.length, ['pozycja', 'pozycje', 'pozycji'])} z listy „Do obejrzenia” ${plural(otwarte.length, ['czeka', 'czekają', 'czeka'])} na sprawdzenie.`);
   }
-  for (const p of skladkiMiesiaca(dane)) if (p.stan === 'brak') lista.push(`${NAZWY_SKLADEK[p.rodzaj]}: brak kwoty. ${p.powod}`);
+  // Zatwierdza się zawsze obie składki naraz, więc także ta, której w wyliczeniu w ogóle nie ma, blokuje.
+  const skladki = skladkiMiesiaca(dane);
+  for (const rodzaj of RODZAJE_KWOT) {
+    const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
+    if (pozycja?.stan !== 'kwota') lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.powod ?? 'Nie udało się jej policzyć.'}`);
+  }
 
   if (dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok && !dane.zapis.dane?.dokumenty_komplet_o) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;

@@ -332,7 +332,9 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       expect(zatwierdzone.ok && zatwierdzone.dane).toMatchObject({ kto: 'pracownik', kwoty: [{ rodzaj: 'zus_spoleczne' }, { rodzaj: 'zdrowotna' }] });
 
       const wpisy = await admin.from('audit_logs').select('user_id, metadata').eq('tenant_id', A1).eq('action', 'biuro.approval_questions_answered').gte('created_at', od);
-      expect(wpisy.data?.[0]).toEqual({ user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } } });
+      // Dwa kliknięcia to dwie odpowiedzi w dzienniku, choć wersja kwot jest jedna.
+      const odpowiedz = { user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } } };
+      expect(wpisy.data).toEqual([odpowiedz, odpowiedz]);
 
       m.osoba = 'wlasciciel';
       const klient = (await m.klient(A1)) as SupabaseClient;

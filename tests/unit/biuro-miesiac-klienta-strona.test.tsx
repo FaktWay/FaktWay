@@ -8,7 +8,7 @@ import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { dane, id, ok, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-031: „Miesiąc klienta” od wierszy bazy do ekranu. Atrapą jest baza, wynik modułu
@@ -61,7 +61,7 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
 const { sprawdzWyjatekAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
-const { skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
+const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
 
 const T = id(1);
@@ -513,6 +513,20 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     ])('brak kwoty %s', async (_opis, pozycje, powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie(pozycje));
       expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
+    });
+
+    it.each<[string, () => void, string]>([
+      ['tylko jedna składka w wyliczeniu', () => m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0]])), 'Składka zdrowotna: brak kwoty.'],
+      ['wyliczenie bez żadnych danych', () => m.tenMiesiac.mockResolvedValue(null), 'Składki społeczne ZUS: brak kwoty.'],
+    ])('%s: nie zapisuje się ani jedna kwota', async (_opis, ustaw, powod) => {
+      ustaw();
+      expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
+    });
+
+    it('działalność bez wyliczenia w danych: obie składki blokują, a skrótu nie ma', () => {
+      const bezWyliczenia = dane({ wyliczenie: ok(null) });
+      expect(przeszkody(bezWyliczenia, new Date())).toEqual(['Składki społeczne ZUS: brak kwoty. Nie udało się jej policzyć.', 'Składka zdrowotna: brak kwoty. Nie udało się jej policzyć.']);
+      expect([kwotyDoZapisu(bezWyliczenia), skrotMiesiaca(bezWyliczenia)]).toEqual([[], null]);
     });
 
     it('awaria wyliczenia', async () => {
