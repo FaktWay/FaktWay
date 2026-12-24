@@ -9,10 +9,25 @@ import { Input } from '@/components/ui/input';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { TurnstileWidget } from '@/components/auth/turnstile-widget';
 import { Separator } from '@/components/ui/separator';
+import type { SkutekDlaBiura } from '@/lib/gdpr/account-deletion-steps';
 import {
   cancelOwnGdprDeletionAction, requestGdprDeletionAction,
   type GdprCancellationResult, type GdprDeletionResult,
 } from '../actions';
+
+/** Biuro rachunkowe, które usunięcie konta zmieni (`skutkiDlaBiur`). */
+export interface BiuroPoKoncie {
+  nazwa: string;
+  skutek: SkutekDlaBiura['skutek'];
+}
+
+/** Jedno zdanie na biuro. Skład liczy się w dniu wykonania, stąd „jeśli do tego dnia”. */
+const ZAPOWIEDZ: Record<BiuroPoKoncie['skutek'], (nazwa: string) => string> = {
+  zniknie: (nazwa) =>
+    `Jesteś jedyną osobą w biurze „${nazwa}”: jeśli do dnia usunięcia konta nikt do niego nie dołączy, biuro zniknie razem z nazwą, logo i powiązaniami z firmami, a same firmy klientów i ich dane zostaną.`,
+  bez_wlasciciela: (nazwa) =>
+    `Jesteś ostatnim właścicielem biura „${nazwa}”: po usunięciu konta biuro będzie działać dalej, ale bez właściciela, dopóki pomoc techniczna nie wyznaczy następcy.`,
+};
 
 const ERROR_MESSAGES: Record<string, string> = {
   not_authenticated: 'Sesja wygasła. Zaloguj się ponownie.',
@@ -30,7 +45,11 @@ const blockedOrganizations = (result: GdprDeletionResult | null) =>
   result && !result.ok && result.organizations?.length ? ` Dotyczy: ${result.organizations.join(', ')}.` : '';
 type ScheduledRequest = { scheduledFor: string; status: 'pending' | 'processing' };
 
-export function GdprSection({ initialRequest = null }: { initialRequest?: ScheduledRequest | null }) {
+export function GdprSection({ initialRequest = null, biura = [] }: {
+  initialRequest?: ScheduledRequest | null;
+  /** `null`: nie udało się sprawdzić. */
+  biura?: BiuroPoKoncie[] | null;
+}) {
   const [scheduled, setScheduled] = useState(initialRequest);
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<GdprDeletionResult | null>(null);
@@ -173,6 +192,16 @@ export function GdprSection({ initialRequest = null }: { initialRequest?: Schedu
               </Button>
             ) : null}
           </Field>
+          {biura === null ? (
+            <p className="text-sm">
+              Nie udało się sprawdzić, czy usunięcie konta zmieni coś w Twoim biurze rachunkowym. Jeśli w nim pracujesz,
+              odśwież stronę przed potwierdzeniem.
+            </p>
+          ) : (
+            biura.map(({ nazwa, skutek }) => (
+              <p key={`${skutek}-${nazwa}`} className="text-sm">{ZAPOWIEDZ[skutek](nazwa)}</p>
+            ))
+          )}
           {confirming ? (
             <form action={requestDeletion} className="flex flex-col gap-4">
               <Field data-invalid={result && !result.ok ? true : undefined}>

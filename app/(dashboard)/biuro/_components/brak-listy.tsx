@@ -2,7 +2,7 @@ import { RiBriefcase4Line } from '@remixicon/react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import type { WynikStanuMiesiaca } from '@/lib/biuro/stan-miesiaca';
+import type { WynikStanuMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 
 import { PrzyciskPonow } from './dzis-odswiezanie';
 

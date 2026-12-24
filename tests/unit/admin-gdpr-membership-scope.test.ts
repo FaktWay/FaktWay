@@ -50,7 +50,7 @@ interface SupportConversation {
   user_id: string | null;
 }
 
-type Table = 'memberships' | 'tenants' | 'support_conversations';
+type Table = 'memberships' | 'tenants' | 'support_conversations' | 'biuro_pracownicy';
 type Filters = Map<string, string | string[]>;
 type QueryResult = { data: Membership[] | null; error: { message: string } | null; count?: number | null };
 
@@ -98,6 +98,8 @@ function database(memberships: Membership[] = fixtures()) {
         state.supportConversations = state.supportConversations.filter((row) => !matches(row, filters));
         return { data: null, error: null, count: before - state.supportConversations.length };
       }
+      // Osoba spoza biura rachunkowego (Z-059); składy biur sprawdza rodo-biuro-po-koncie.
+      if (table === 'biuro_pracownicy') return { data: [], error: null };
       if (patch === null) {
         expect(table).toBe('memberships');
         const selected = state.memberships.filter((row) => matches(row, filters));
@@ -124,6 +126,8 @@ function database(memberships: Membership[] = fixtures()) {
       select: () => query,
       eq: (column: string, value: string) => { filters.set(column, value); return query; },
       in: (column: string, value: string[]) => { filters.set(column, value); return query; },
+      order: () => query,
+      limit: () => query,
       update: (value: Record<string, unknown>) => { patch = value; return query; },
       delete: () => { deleting = true; return query; },
       then,

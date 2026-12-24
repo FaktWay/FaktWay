@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { PageContext } from '@/lib/supabase/page-context';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 
+import { warunekOr } from './helpers/warunek-or';
+
 /**
  * AUD-26: faktura rozliczeniowa (ROZ) trzyma w `net_total`/`vat_total`/
  * `gross_total` PEŁNE zamówienie, a VAT zaliczki był już należny w miesiącu
@@ -39,8 +41,7 @@ function database(): PageContext['supabase'] {
         },
         or(filter: string) {
           const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(filter);
-          if (!m) throw new Error(`Unexpected OR filter ${filter}`);
-          predicates.push((r) => r.ksef_environment == null || r.ksef_environment !== m[1]);
+          predicates.push(m ? (r) => r.ksef_environment == null || r.ksef_environment !== m[1] : warunekOr(filter));
           return query;
         },
         range(from: number, to: number) { window = [from, to]; return query; },

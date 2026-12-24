@@ -27,7 +27,8 @@ vi.mock('@/lib/supabase/server', () => ({
       const q = {
         select(cols: string) {
           s.columns[table] = cols;
-          columns = cols.split(',').map((c) => c.trim());
+          // Osadzona tabela (`biura(nazwa)`) wraca pod swoją nazwą.
+          columns = cols.split(',').map((c) => c.trim().replace(/\(.*\)$/, ''));
           return q;
         },
         eq(k: string, v: unknown) { filters.push((r) => r[k] === v); return q; },
@@ -91,11 +92,16 @@ beforeEach(() => {
     ],
     organization_join_requests: [{ id: 'j1', requested_by_user_id: USER, organization_id: 'org-2', status: 'pending', message: 'Cześć', created_at: '2026-05-01' }],
     organization_invitations: [{ id: 'i1', email: EMAIL, organization_id: 'org-1', role: 'admin', token_hash: SECRET, invited_by: OTHER, invited_at: '2026-01-01' }],
-    gdpr_deletion_requests: [{ id: 'g1', user_id: USER, status: 'canceled', scheduled_for: '2026-06-15', cancel_token_hash: SECRET, created_at: '2026-06-01' }],
+    gdpr_deletion_requests: [{ id: 'g1', user_id: USER, status: 'canceled', scheduled_for: '2026-06-15', cancel_token_hash: SECRET, requested_at: '2026-06-01' }],
     newsletter_subscribers: [{ id: 'n1', email: EMAIL, source: 'blog', created_at: '2026-01-05', unsubscribed_at: null }],
     invoice_form_drafts: [
       { id: 'd1', tenant_id: 'org-1', user_id: USER, request_key: 'k-1', form_values: { buyerName: 'Acme' }, updated_at: '2026-11-15' },
       { id: 'd2', tenant_id: 'org-1', user_id: OTHER, request_key: 'k-2', form_values: { buyerName: SECRET }, updated_at: '2026-11-15' },
+    ],
+    // Z-059: praca w biurze rachunkowym. Osadzone `biura(nazwa)` ma tu kształt odpowiedzi PostgREST.
+    biuro_pracownicy: [
+      { id: 'o1', user_id: USER, biuro_id: 'biuro-1', rola: 'wlasciciel', created_at: '2026-12-01', biura: { nazwa: 'Biuro Próbne' } },
+      { id: 'o2', user_id: OTHER, biuro_id: 'biuro-1', rola: 'pracownik', created_at: '2026-12-02', biura: { nazwa: SECRET } },
     ],
     email_bounces: [{ id: 'b1', email: EMAIL, bounce_type: 'soft', reason: 'mailbox full', occurred_at: '2026-07-01', raw_payload: { s: SECRET } }],
   };
@@ -115,7 +121,7 @@ describe('eksport danych konta — pełny zakres osoby (AUD-76)', () => {
     ]);
     expect(data.join_requests).toHaveLength(1);
     expect(data.invitations_received).toEqual([expect.objectContaining({ organization_id: 'org-1', role: 'admin' })]);
-    expect(data.deletion_requests).toEqual([expect.objectContaining({ status: 'canceled' })]);
+    expect(data.deletion_requests).toEqual([expect.objectContaining({ status: 'canceled', requested_at: '2026-06-01' })]);
     expect(data.newsletter).toEqual([expect.objectContaining({ source: 'blog' })]);
     expect(data.email_bounces).toEqual([expect.objectContaining({ bounce_type: 'soft' })]);
     // Krok 2.8 (00207): kopie robocze formularza faktury, z danymi nabywcy wpisanymi przez osobę.
@@ -132,6 +138,19 @@ describe('eksport danych konta — pełny zakres osoby (AUD-76)', () => {
         expect(cols.split(',').map((c) => c.trim()), `${table} wybiera ${forbidden}`).not.toContain(forbidden);
       }
     }
+  });
+
+  it('praca w biurze rachunkowym: nazwa biura, rola i data dodania, policzone w coverage (Z-059)', async () => {
+    const data = await collectUserData(USER);
+
+    expect(data.office_memberships).toEqual([{ office_name: 'Biuro Próbne', role: 'wlasciciel', created_at: '2026-12-01' }]);
+    expect(data.coverage.office_memberships).toEqual({ returned: 1, total: 1, truncated: false });
+    expect(data.notes).toContain('biurze rachunkowym');
+
+    s.rows.biuro_pracownicy!.shift();
+    const spoza = await collectUserData(USER);
+    expect(spoza.office_memberships).toEqual([]);
+    expect(spoza.coverage.office_memberships).toEqual({ returned: 0, total: 0, truncated: false });
   });
 
   it('każda sekcja ma pokrycie (ile zwrócono z ilu)', async () => {

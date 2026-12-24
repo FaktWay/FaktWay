@@ -1,9 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+import { statusKsef } from '@/lib/dashboard/moi-klienci';
+import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 
 /**
- * 00244 bez bazy (Z-017): skąd funkcje biorą firmy i kto może je wołać.
+ * 00244 i 00254 bez bazy (Z-017, Z-060): skąd funkcje biorą firmy i kto może je wołać.
  * Zachowanie na prawdziwej bazie: tests/rls-biuro-miesiac.test.ts.
  */
 const PLIK = 'supabase/migrations/00244_biuro_miesiace.sql';
@@ -20,6 +23,67 @@ function cialo(nazwa: string): string {
   const m = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nazwa}\\([\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`).exec(kod);
   return m?.[0] ?? '';
 }
+
+describe('00254: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
+  const NOWA = 'supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql';
+  const nowa = existsSync(NOWA) ? readFileSync(NOWA, 'utf8').replace(/--.*$/gm, '') : '';
+
+  it('certyfikat wygasa w tej samej chwili co w statusKsef: dopiero po dacie, nie w jej chwili', () => {
+    expect(nowa).toContain('t.ksef_certificate_expiry < now()');
+    const chwila = '2026-11-10T10:00:00.000Z';
+    const firma = {
+      has_ksef_credentials: true, ksef_verified_at: '2026-01-02T08:00:00Z', ksef_verified_environment: 'test',
+      ksef_certificate_expiry: chwila,
+    };
+    vi.stubEnv('KSEF_ENV', 'test');
+    try {
+      expect(statusKsef(firma, new Date(chwila))).toBe('polaczono');
+      expect(statusKsef(firma, new Date(Date.parse(chwila) + 1))).toBe('certyfikat_wygasl');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('nikt nie woła już wersji z jednym argumentem: strony, API telefonu, skrypty', () => {
+    const pliki = ['app', 'lib', 'scripts', 'mobile/src'].flatMap((k) =>
+      globSync(`${k}/**/*.{ts,tsx,sql,sh,mjs}`, { exclude: (p) => p.includes('node_modules') }),
+    );
+    const wola = pliki.filter((p) => /rpc\(\s*['"]biuro_stan_miesiaca|biuro_stan_miesiaca\(['$]/.test(readFileSync(p, 'utf8')));
+    expect(wola).toEqual(['lib/biuro/stan-miesiaca-odczyt.ts']);
+    expect(readFileSync(wola[0]!, 'utf8')).toContain('p_ksef_environment: ');
+  });
+
+  it('usuwa wersję z jednym argumentem, a nowy argument nie ma wartości domyślnej', () => {
+    expect(nowa).toContain('DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);');
+    expect(nowa).toContain('FUNCTION public.biuro_stan_miesiaca(p_miesiac DATE, p_ksef_environment TEXT)\n');
+  });
+
+  it('SECURITY DEFINER, pusty search_path, tylko dla zalogowanych, odświeżony PostgREST', () => {
+    expect(nowa).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    const podpis = 'public.biuro_stan_miesiaca(DATE, TEXT)';
+    expect(nowa).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(nowa.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`]);
+    expect(nowa).toContain("NOTIFY pgrst, 'reload schema';");
+  });
+
+  it('firmy tylko z moi_klienci_biura, a każda tabela z ich danymi łączy się z tą listą', () => {
+    expect(nowa).toMatch(/FROM public\.moi_klienci_biura\(\)/);
+    expect(nowa).not.toMatch(/public\.(biuro_pracownicy|memberships)\b/);
+    // biuro_klienci tylko w wyjątku biura pokazowego (dane dostępowe KSeF), nigdy jako lista firm.
+    expect(nowa.match(/public\.biuro_klienci/g)).toHaveLength(1);
+    expect(nowa).toMatch(/t\.has_ksef_credentials OR EXISTS \(\s+SELECT 1 FROM public\.biuro_klienci AS bk\s[^)]*bk\.tenant_id = t\.id AND b\.demo/);
+    for (const tabela of ['flo_proposals', 'expenses', 'invoices']) {
+      expect(nowa).toMatch(
+        new RegExp(`FROM public\\.${tabela} AS (\\w+)\\s+JOIN firmy AS f ON f\\.tenant_id = \\1\\.tenant_id`),
+      );
+    }
+  });
+
+  it('te same rodzaje pytań co w aplikacji', () => {
+    const lista = /q\.kind IN \(([^)]*)\)/.exec(nowa)?.[1] ?? '';
+    expect([...lista.matchAll(/'([^']+)'/g)].map((m) => m[1])).toEqual([...RODZAJE_PYTAN_DO_KLIENTA]);
+  });
+});
 
 describe('00244: stan miesiąca klientów biura, treść migracji', () => {
   it.each(Object.entries(FUNKCJE))('%s: SECURITY DEFINER, pusty search_path, tylko dla zalogowanych', (nazwa, argumenty) => {

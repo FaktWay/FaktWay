@@ -336,3 +336,150 @@ describe.skipIf(!hasDatabase)('FLO-01: sprzątanie pulsu na prawdziwym PostgREST
     await expectGuardsUntouched();
   }, TIMEOUT);
 });
+
+/**
+ * Z-069: strażnik podnosi karty wszystkich firm jednym zapisem. Karta porzucona
+ * w „wykonuję” nie jest widoczna dla `createProposal`, więc obok niej może stać
+ * nowsza karta tej samej sprawy. Unikalny indeks `flo_proposals_topic_live`
+ * (firma i temat, stany „otwarta” i „zatwierdzona”) odrzucał wtedy cały zapis
+ * i żadna firma nie odzyskiwała swoich kart.
+ */
+describe.skipIf(!hasDatabase)('Z-069: porzucona karta, której sprawa ma już nowszą kartę', () => {
+  /** Klucz z nazwą sprzedawcy: znaki, które psułyby listę wartości w adresie. */
+  const TEMAT = 'rls-flo-sprzatanie:reguła:"Sklep, Kawa" (Kraków)';
+  const ZWYKLE = { tag: 'payment.chase', wraca: 'approved' };
+  const Z_WYBOREM = { tag: 'payment.unknown', wraca: 'open' };
+
+  /** Karta tematu: `wiek` w minutach temu, `od` = ile minut temu zaczęło się wykonanie. */
+  function karta(tenant_id: string, status: string, wiek: number, fields: Partial<Card> & { od?: number } = {}) {
+    const { od, ...reszta } = fields;
+    return {
+      ...card('temat', 0, {
+        status,
+        expires_at: minutesFromNow(7 * 24 * 60),
+        approved_at: od === undefined ? null : minutesFromNow(-od),
+      }),
+      tenant_id,
+      topic_key: TEMAT,
+      created_at: minutesFromNow(-wiek),
+      ...reszta,
+    };
+  }
+  const PORZUCONA = { od: 2 * STUCK_AFTER_MINUTES };
+
+  async function puls(cards: ReturnType<typeof karta>[]) {
+    const { error } = await admin.from('flo_proposals').insert(cards);
+    if (error) throw error;
+    const result = await runFloTick(undefined, now, db, noTenants());
+    const odczyt = await admin.from('flo_proposals').select('id, status, dismissed_reason').in('tenant_id', ORGS);
+    if (odczyt.error) throw odczyt.error;
+    const poId = new Map(odczyt.data.map((row) => [row.id as string, row]));
+    return {
+      result,
+      stan: cards.map((c) => [poId.get(c.id)!.status, poId.get(c.id)!.dismissed_reason]),
+    };
+  }
+
+  beforeAll(async () => {
+    const { error } = await admin.from('tenants').upsert(
+      [
+        { id: ORG_A, nip: NIP, name: 'Firma A Sprzątanie FLO' },
+        { id: ORG_B, nip: NIP, name: 'Firma B Sprzątanie FLO' },
+      ],
+      { onConflict: 'id' },
+    );
+    if (error) throw error;
+  }, TIMEOUT);
+
+  beforeEach(async () => {
+    audit.mockClear();
+    captureException.mockClear();
+    now = new Date();
+    await cleanup();
+  }, TIMEOUT);
+
+  afterAll(async () => {
+    await cleanup();
+    await admin.from('tenants').delete().in('id', ORGS);
+  }, TIMEOUT);
+
+  it.each([ZWYKLE, Z_WYBOREM])('$tag: starsza karta pierwszej firmy gaśnie, karta drugiej wraca', async ({ tag: kind, wraca }) => {
+    const starsza = karta(ORG_A, 'executing', 60, { ...PORZUCONA, kind });
+    const nowsza = karta(ORG_A, 'open', 20, { kind });
+    const drugiej = karta(ORG_B, 'executing', 60, { ...PORZUCONA, kind });
+
+    const { result, stan } = await puls([starsza, nowsza, drugiej]);
+
+    expect(result.failedCleanup).toEqual([]);
+    expect(captureException).not.toHaveBeenCalled();
+    expect(result.released).toBe(1);
+    expect(stan).toEqual([['expired', 'stale'], ['open', null], [wraca, null]]);
+    // Operator widzi obie porzucone karty, każdą w audycie jej firmy.
+    const wpisy = audit.mock.calls.map(([entry]) => [entry.tenantId, entry.entityId, entry.action]);
+    expect(wpisy).toHaveLength(2);
+    expect(wpisy).toEqual(expect.arrayContaining([
+      [ORG_A, starsza.id, 'flo.proposal.failed'],
+      [ORG_B, drugiej.id, 'flo.proposal.failed'],
+    ]));
+  }, TIMEOUT);
+
+  it('dwie porzucone karty tej samej sprawy: starsza gaśnie, nowsza wraca', async () => {
+    const { result, stan } = await puls([
+      karta(ORG_A, 'executing', 60, PORZUCONA),
+      karta(ORG_A, 'executing', 50, PORZUCONA),
+      karta(ORG_B, 'executing', 60, PORZUCONA),
+    ]);
+
+    expect(result).toMatchObject({ released: 2, failedCleanup: [] });
+    expect(stan).toEqual([['expired', 'stale'], ['approved', null], ['approved', null]]);
+  }, TIMEOUT);
+
+  it('nowsza karta w trakcie wykonania zostaje, a starsza porzucona gaśnie', async () => {
+    const { result, stan } = await puls([
+      karta(ORG_A, 'executing', 60, PORZUCONA),
+      karta(ORG_A, 'executing', 20, { od: 5 }),
+    ]);
+
+    expect(result).toMatchObject({ released: 0, failedCleanup: [] });
+    expect(stan).toEqual([['expired', 'stale'], ['executing', null]]);
+  }, TIMEOUT);
+
+  it('starsza karta wróciła już do „zatwierdzona”: porzucona nowsza nie zatrzymuje innych firm', async () => {
+    // Wykonawca oddał starszą po błędzie, zanim strażnik doszedł do nowszej.
+    const { result, stan } = await puls([
+      karta(ORG_A, 'approved', 60, { od: 40 }),
+      karta(ORG_A, 'executing', 50, PORZUCONA),
+      karta(ORG_B, 'executing', 60, PORZUCONA),
+    ]);
+
+    expect(result).toMatchObject({ released: 1, failedCleanup: [] });
+    expect(stan).toEqual([['approved', null], ['expired', 'stale'], ['approved', null]]);
+  }, TIMEOUT);
+
+  it('baza nie przyjmuje karty bez tematu, więc różne sprawy nie zleją się w jedną', async () => {
+    const { error } = await admin.from('flo_proposals').insert({ ...karta(ORG_A, 'open', 20), topic_key: null });
+    // 23502 = not_null_violation.
+    expect(error?.code).toBe('23502');
+  }, TIMEOUT);
+
+  it('inna sprawa tej samej firmy nie gasi porzuconej', async () => {
+    const { result, stan } = await puls([
+      karta(ORG_A, 'executing', 60, PORZUCONA),
+      karta(ORG_A, 'open', 20, { topic_key: `${TEMAT}:inna` }),
+    ]);
+
+    expect(result).toMatchObject({ released: 1, failedCleanup: [] });
+    expect(stan).toEqual([['approved', null], ['open', null]]);
+  }, TIMEOUT);
+
+  it('zakończona nowsza karta i ta sama sprawa w innej firmie nie gaszą porzuconej', async () => {
+    const { result, stan } = await puls([
+      karta(ORG_A, 'executing', 60, PORZUCONA),
+      karta(ORG_A, 'dismissed', 20, { dismissed_reason: 'not_now' }),
+      karta(ORG_B, 'open', 20),
+    ]);
+
+    expect(result).toMatchObject({ released: 1, failedCleanup: [] });
+    expect(stan).toEqual([['approved', null], ['dismissed', 'not_now'], ['open', null]]);
+  }, TIMEOUT);
+});

@@ -20,24 +20,16 @@ vi.mock('@/lib/supabase/auth-context', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: mocks.audit }));
 
-import {
-  archiveProductAction as akcjaArchiveProduct,
-  createProductAction as akcjaCreateProduct,
-  deleteProductAction as akcjaDeleteProduct,
-  restoreProductAction,
-  updateProductAction,
-} from '@/app/actions/produkty';
+import * as akcje from '@/app/actions/produkty';
 import type { ProductFormInput } from '@/lib/produkty/model';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 /** Firma otwartej karty zgodna z aktywną (UX-01). */
-const deleteProductAction = (dane: Parameters<typeof akcjaDeleteProduct>[0]) => akcjaDeleteProduct(dane, TENANT);
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const archiveProductAction = (dane: Parameters<typeof akcjaArchiveProduct>[0]) => akcjaArchiveProduct(dane, TENANT);
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const createProductAction = (dane: Parameters<typeof akcjaCreateProduct>[0]) => akcjaCreateProduct(dane, TENANT);
+const createProductAction = (dane: ProductFormInput) => akcje.createProductAction(dane, TENANT);
+const updateProductAction = (id: string, dane: ProductFormInput) => akcje.updateProductAction(id, dane, TENANT);
+const archiveProductAction = (id: string) => akcje.archiveProductAction(id, TENANT);
+const restoreProductAction = (id: string) => akcje.restoreProductAction(id, TENANT);
+const deleteProductAction = (id: string) => akcje.deleteProductAction(id, TENANT);
 
 let db: MemoryDb;
 
@@ -89,7 +81,7 @@ describe('createProductAction', () => {
 describe('updateProductAction', () => {
   it('zmienia pola i audytuje nazwy zmienionych pól', async () => {
     db.tables.products = [produkt()];
-    const r = await updateProductAction(P1, { ...INPUT, priceNet: '200', vatRate: '8' }, TENANT);
+    const r = await updateProductAction(P1, { ...INPUT, priceNet: '200', vatRate: '8' });
     expect(r.success).toBe(true);
     expect(db.tables.products[0]).toMatchObject({ default_price_net: 200, default_vat_rate: '8' });
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'product.updated', entityId: P1, metadata: { fields: ['default_price_net', 'default_vat_rate'] } }));
@@ -97,13 +89,13 @@ describe('updateProductAction', () => {
 
   it('bez zmian nie zapisuje i nie audytuje', async () => {
     db.tables.products = [produkt()];
-    expect((await updateProductAction(P1, INPUT, TENANT)).success).toBe(true);
+    expect((await updateProductAction(P1, INPUT)).success).toBe(true);
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it('cudzy produkt to „nie znaleziono”', async () => {
     db.tables.products = [produkt({ tenant_id: 'ten-2' })];
-    const r = await updateProductAction(P1, INPUT, TENANT);
+    const r = await updateProductAction(P1, INPUT);
     expect(r).toMatchObject({ success: false });
     expect(mocks.audit).not.toHaveBeenCalled();
   });
@@ -111,7 +103,7 @@ describe('updateProductAction', () => {
   it('zmiana na zajętą nazwę (23505) to komunikat po polsku', async () => {
     db.tables.products = [produkt()];
     db.failures['products:update'] = { code: '23505', message: 'duplicate key' };
-    const r = await updateProductAction(P1, { ...INPUT, name: 'Inne' }, TENANT);
+    const r = await updateProductAction(P1, { ...INPUT, name: 'Inne' });
     expect(r.success).toBe(false);
     if (!r.success) expect(r.error).toContain('Inne');
   });
@@ -123,7 +115,7 @@ describe('archiwizacja i przywrócenie', () => {
     expect((await archiveProductAction(P1)).success).toBe(true);
     expect(db.tables.products[0].is_archived).toBe(true);
     expect(mocks.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'product.archived' }));
-    expect((await restoreProductAction(P1, TENANT)).success).toBe(true);
+    expect((await restoreProductAction(P1)).success).toBe(true);
     expect(db.tables.products[0].is_archived).toBe(false);
     expect(mocks.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'product.restored' }));
   });
@@ -165,7 +157,7 @@ describe('błąd odczytu produktu (osobne ustalenie 16, #887)', () => {
   it('edycja: błąd odczytu daje „Nie udało się odczytać produktu… Spróbuj ponownie”, nic nie zapisane', async () => {
     db.tables.products = [produkt()];
     db.failures['products:select'] = { code: '08006', message: 'connection failure' };
-    const r = await updateProductAction(P1, { ...INPUT, priceNet: '200,00' }, TENANT);
+    const r = await updateProductAction(P1, { ...INPUT, priceNet: '200,00' });
     expect(r.success).toBe(false);
     if (!r.success) {
       expect(r.error).toMatch(/Nie udało się odczytać produktu/);
@@ -194,10 +186,10 @@ describe('błąd odczytu produktu (osobne ustalenie 16, #887)', () => {
       success: false,
       error: 'Nie znaleziono produktu w tej firmie. Mógł go usunąć ktoś inny albo w innej karcie wybrano inną firmę. Odśwież katalog produktów, a jeśli produktu nie ma na liście, dodaj go jeszcze raz.',
     };
-    expect(await updateProductAction(P1, INPUT, TENANT)).toEqual(notFound);
+    expect(await updateProductAction(P1, INPUT)).toEqual(notFound);
     expect(await deleteProductAction(P1)).toEqual(notFound);
     expect(await archiveProductAction(P1)).toEqual(notFound);
-    expect(await restoreProductAction(P1, TENANT)).toEqual(notFound);
+    expect(await restoreProductAction(P1)).toEqual(notFound);
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 });

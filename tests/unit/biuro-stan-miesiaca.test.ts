@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  czytajStanMiesiaca,
   domyslnyMiesiacBiura,
   etapy,
   miesiacBiura,
   stanKlienta,
   type StanKlienta,
 } from '@/lib/biuro/stan-miesiaca';
+import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 /** Z-019: reguła stanu klienta, etapy, miesiąc z adresu i odczyt funkcji bazy. */
@@ -22,9 +22,12 @@ function wiersz(z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
     rodzaj: 'dzialalnosc',
     pytania_otwarte: 0,
     najstarsze_pytanie_o: null,
+    starsze_pytania: 0,
+    najstarszy_miesiac_pytan: null,
     koszty_do_opisania: 0,
     dokumenty: 4,
     ksef_podlaczony: true,
+    ksef_certyfikat_wygasl_o: null,
     dokumenty_komplet_o: null,
     dokumenty_komplet_kto: null,
     sprawdzone_wyjatki: [],
@@ -41,6 +44,8 @@ const pytanie = { pytania_otwarte: 1, najstarsze_pytanie_o: CZAS };
 const koszt = { koszty_do_opisania: 1 };
 const zatwierdzony = { zatwierdzono_o: CZAS };
 const bezKsef = { ksef_podlaczony: false };
+const wygaslCertyfikat = { ...bezKsef, ksef_certyfikat_wygasl_o: '2026-11-10T10:00:00+00:00' };
+const starsze = { starsze_pytania: 3, najstarszy_miesiac_pytan: '2026-09-01' };
 
 describe('stanKlienta: jeden wynik, kolejność warunków', () => {
   it.each<[string, Partial<BiuroStanMiesiacaRow>, StanKlienta]>([
@@ -64,6 +69,9 @@ describe('stanKlienta: jeden wynik, kolejność warunków', () => {
     ['bez KSeF i koszt', { ...bezKsef, ...koszt }, 'do_decyzji'],
     ['bez KSeF, zatwierdzona', { ...bezKsef, ...zatwierdzony }, 'zatwierdzony'],
     ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, 'gotowy'],
+    ['wygasły certyfikat KSeF', wygaslCertyfikat, 'bez_ksef'],
+    ['wygasły certyfikat, ale biuro oznaczyło komplet', { ...wygaslCertyfikat, ...komplet }, 'gotowy'],
+    ['starsze pytania nie zmieniają stanu', starsze, 'gotowy'],
     ['spółka bez KSeF i bez kompletu', { ...spolka, ...bezKsef }, 'brak_dokumentow'],
     ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, 'gotowy'],
   ])('%s', (_opis, zmiana, oczekiwany) => {
@@ -89,6 +97,7 @@ describe('etapy: każdy osobno', () => {
     ['pytanie', pytanie, { pytania: 'otwarte' }],
     ['koszt', koszt, { przeglad: 'otwarte' }],
     ['pytanie i koszt', { ...pytanie, ...koszt }, { pytania: 'otwarte', przeglad: 'otwarte' }],
+    ['starsze pytania nie otwierają etapu', starsze, {}],
     ['zatwierdzony', zatwierdzony, { zatwierdzenie: 'zrobione' }],
     ['zatwierdzona spółka bez kompletu dalej pokazuje brak', { ...spolka, ...zatwierdzony }, { dokumenty: 'otwarte', zatwierdzenie: 'zrobione' }],
     ['kwoty wysłane', { ...zatwierdzony, kwoty_wyslano_o: CZAS }, { zatwierdzenie: 'zrobione', kwoty: 'zrobione' }],
@@ -131,12 +140,30 @@ describe('czytajStanMiesiaca', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('woła funkcję raz, z pierwszym dniem miesiąca', async () => {
     const rpc = vi.fn(async () => ({ data: [wiersz()], error: null }));
     await expect(czytajStanMiesiaca({ rpc }, '2026-11')).resolves.toEqual({ ok: true, wiersze: [wiersz()] });
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('biuro_stan_miesiaca', { p_miesiac: '2026-11-01' });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('biuro_stan_miesiaca', {
+      p_miesiac: '2026-11-01',
+      p_ksef_environment: 'test',
+    });
+  });
+
+  it('podaje środowisko KSeF z konfiguracji', async () => {
+    vi.stubEnv('KSEF_ENV', 'demo');
+    const rpc = vi.fn(async () => ({ data: [], error: null }));
+    await czytajStanMiesiaca({ rpc }, '2026-11');
+    expect(rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', expect.objectContaining({ p_ksef_environment: 'demo' }));
+  });
+
+  it.each(['', 'prod'])('bez środowiska KSeF (%j) to błąd odczytu i baza nie jest pytana', async (srodowisko) => {
+    vi.stubEnv('KSEF_ENV', srodowisko);
+    const rpc = vi.fn(async () => ({ data: [], error: null }));
+    await expect(czytajStanMiesiaca({ rpc }, '2026-11')).resolves.toEqual({ ok: false, powod: 'odczyt' });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -145,6 +172,9 @@ describe('czytajStanMiesiaca', () => {
     ['odpowiedź bez listy', async () => ({ data: null, error: null })],
     ['wiersz bez licznika', async () => ({ data: [{ ...wiersz(), pytania_otwarte: null }], error: null })],
     ['wiersz z nieznanym rodzajem', async () => ({ data: [{ ...wiersz(), rodzaj: 'inny' }], error: null })],
+    ['wiersz bez starszych pytań', async () => ({ data: [{ ...wiersz(), starsze_pytania: undefined }], error: null })],
+    ['wiersz bez najstarszego miesiąca pytań', async () => ({ data: [{ ...wiersz(), najstarszy_miesiac_pytan: undefined }], error: null })],
+    ['wiersz bez daty wygaśnięcia certyfikatu', async () => ({ data: [{ ...wiersz(), ksef_certyfikat_wygasl_o: undefined }], error: null })],
     ['wiersz bez pola zatwierdzenia', async () => ({ data: [{ ...wiersz(), zatwierdzono_o: undefined }], error: null })],
   ])('%s to błąd odczytu, nie pusta lista', async (_opis, rpc) => {
     await expect(czytajStanMiesiaca({ rpc }, '2026-11')).resolves.toEqual({ ok: false, powod: 'odczyt' });

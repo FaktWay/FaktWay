@@ -9,6 +9,8 @@ import { buildMonthReport } from '@/lib/dashboard/pulpit-report';
 import { formatPlMoney } from '@/lib/format/pl';
 import type { PageContext } from '@/lib/supabase/page-context';
 
+import { warunekOr } from './helpers/warunek-or';
+
 /**
  * Karta „Ten miesiąc” (plan Finora §5 P1): zysk, przychody, koszty
  * i średnia miesięczna. „Zysk” musi być tą samą liczbą co „Dochód miesiąca”
@@ -94,6 +96,7 @@ function database(): PageContext['supabase'] {
         in(c: string, v: unknown[]) { predicates.push((r) => v.includes(r[c])); return query; },
         gte(c: string, v: string) { predicates.push((r) => String(r[c]) >= v); return query; },
         lt(c: string, v: string) { predicates.push((r) => String(r[c]) < v); return query; },
+        or(filters: string) { predicates.push(warunekOr(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
         then(resolve: (v: unknown) => unknown) {
