@@ -119,11 +119,18 @@ const przyjeta = () => ({
   ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `9480000050-20261110-${String(++licznik).padStart(12, '0')}-AB`,
 });
 
+/**
+ * Karta bez podanego `created_at` ma stałą chwilę utworzenia w grudniu 2026, nie chwilę uruchomienia testu,
+ * więc jej miesiąc nie zależy od zegara. Terminy: rok 2099 (ważna) albo `PO_TERMINIE` (minęła na zawsze).
+ */
+const UTWORZENIE_KARTY = '2026-12-05T10:00:00Z';
+const PO_TERMINIE = '2026-12-10T00:00:00Z';
+
 async function karta(tenant: string, kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) {
   await zapisz('flo_proposals', [
     {
       tenant_id: tenant, kind, topic_key: `test:${++licznik}`, title: 'Karta', body: 'Treść', fingerprint: 'x',
-      payload, expires_at: '2099-01-01T00:00:00Z', created_at: '2026-12-05T10:00:00Z', ...pola,
+      payload, expires_at: '2099-01-01T00:00:00Z', created_at: UTWORZENIE_KARTY, ...pola,
     },
   ]);
 }
@@ -289,7 +296,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     for (const status of ['approved', 'executing', 'done', 'expired', 'dismissed', 'blocked']) {
       await karta(A1, 'expense.rule', {}, { ...starsze, status });
     }
-    await karta(A1, 'expense.rule', {}, { ...starsze, expires_at: '2026-12-15T00:00:00Z' });
+    await karta(A1, 'expense.rule', {}, { ...starsze, expires_at: PO_TERMINIE });
     await karta(A1, 'payment.chase', {}, starsze);
     await karta(A3, 'expense.rule', {}, starsze);
 
@@ -467,7 +474,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect(await stanA1()).toMatchObject({ pytania_otwarte: 1, koszty_do_opisania: 0, dokumenty: 1 });
       await zmien({ status: 'dismissed' });
       expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
-      await zmien({ status: 'open', expires_at: '2026-12-10T00:00:00Z' });
+      await zmien({ status: 'open', expires_at: PO_TERMINIE });
       expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
     });
 
@@ -596,7 +603,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     await pytanie('2026-11');
     // Żadne z tych nie jest starszym pytaniem listopada.
     await pytanie('2026-08', { status: 'done' });
-    await pytanie('2026-08', { expires_at: '2026-12-10T00:00:00Z' });
+    await pytanie('2026-08', { expires_at: PO_TERMINIE });
     await pytanie('2026-12');
 
     expect(await stanA1()).toMatchObject({ pytania_otwarte: 1, starsze_pytania: 3, najstarszy_miesiac_pytan: '2026-09-01' });

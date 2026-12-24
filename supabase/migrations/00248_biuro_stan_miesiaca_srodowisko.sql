@@ -4,7 +4,8 @@
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Zmienia tylko funkcję biuro_stan_miesiaca
 -- z 00244, bez tabel i danych. Wersję z jednym argumentem usuwa od razu: między
 -- wgraniem a wdrożeniem panel biura pokaże błąd odczytu, co jest dopuszczalne,
--- bo flaga biuroEnabled jest wyłączona. Przy włączonej fladze starą wersję
+-- bo flaga biuroEnabled jest wyłączona, a jej włączenie czeka w planie na to
+-- zadanie. Przy włączonej fladze starą wersję
 -- usunęłaby osobna migracja po wdrożeniu.
 --
 -- Co się zmienia wobec 00244:
@@ -96,7 +97,8 @@ BEGIN
        AND q.kind IN (
          'expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'
        )
-       -- Koszt z KSeF opisuje biuro, a karta bez kosztu to nie pytanie o koszt.
+       -- Koszt z KSeF opisuje biuro, a karta bez kosztu to nie pytanie o koszt
+       -- (expenses.source jest NOT NULL, więc NULL znaczy tu tylko brak kosztu).
        AND (q.kind <> 'expense.review' OR (
          e.source <> 'ksef_inbox'
          AND e.ksef_invoice_id IS NULL

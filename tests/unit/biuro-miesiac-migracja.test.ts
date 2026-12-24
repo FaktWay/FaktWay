@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { statusKsef } from '@/lib/dashboard/moi-klienci';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 
 /**
@@ -35,6 +36,25 @@ describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', (
     const zapisy = pliki.filter((p) => readFileSync(p, 'utf8').includes('ksef_credentials_encrypted'));
     expect(zapisy).toContain('lib/ksef/reencrypt-credentials.ts');
     expect(zapisy.filter((p) => /ksef_credentials_encrypted['"]?\s*:\s*null/.test(readFileSync(p, 'utf8')))).toEqual([]);
+    // Funkcje w bazie też nie: zapis samego NULL w migracji.
+    const migracje = readdirSync('supabase/migrations').map((p) => join('supabase/migrations', p)).filter((p) => p.endsWith('.sql'));
+    expect(migracje.filter((p) => /ksef_credentials_encrypted\s*=\s*NULL/i.test(readFileSync(p, 'utf8')))).toEqual([]);
+  });
+
+  it('certyfikat wygasa w tej samej chwili co w statusKsef: dopiero po dacie, nie w jej chwili', () => {
+    expect(nowa).toContain('t.ksef_certificate_expiry < now()');
+    const chwila = '2026-11-10T10:00:00.000Z';
+    const firma = {
+      has_ksef_credentials: true, ksef_verified_at: '2026-01-02T08:00:00Z', ksef_verified_environment: 'test',
+      ksef_certificate_expiry: chwila,
+    };
+    vi.stubEnv('KSEF_ENV', 'test');
+    try {
+      expect(statusKsef(firma, new Date(chwila))).toBe('polaczono');
+      expect(statusKsef(firma, new Date(Date.parse(chwila) + 1))).toBe('certyfikat_wygasl');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('usuwa wersję z jednym argumentem, a nowy argument nie ma wartości domyślnej', () => {
