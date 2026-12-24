@@ -497,7 +497,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
       m.profil = profil(ustawienia);
       m.faktury = [faktura('2026-11-10', przychodGr)];
       const { dane } = await miesiac(LISTOPAD);
-      return daneEkranu({ wyliczenie: ok(dane), kwotyBiura: ok([{ rodzaj: 'zus_spoleczne', kwotaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }]) });
+      return daneEkranu({ wyliczenie: ok(zeStanemPrzychodu(dane)), kwotyBiura: ok([{ rodzaj: 'zus_spoleczne', kwotaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }]) });
     };
     const NA_10_GRUDNIA = new Date('2026-12-10T12:00:00Z');
 

@@ -116,7 +116,7 @@ function skladka(dane: WyliczenieKlienta, rodzaj: RodzajKwoty): PozycjaSkladki {
   if (rodzaj === 'zdrowotna') {
     const powod = brakZdrowotnej(dane.wynik, dane.przychodOdStycznia);
     if (typeof powod === 'string') return brak(powod);
-    if (powod !== null) return { ...brak(brakPrzychodu(powod)), doPotwierdzenia: powod };
+    if (powod !== null) return { rodzaj, stan: 'brak', powod: brakPrzychodu(powod), doPotwierdzenia: powod };
   }
   if (!poz.termin) return brak(BEZ_TERMINU);
   const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : uwagaZus(poz.kwotaGr, dane.wynik.profil.zusEtap);
