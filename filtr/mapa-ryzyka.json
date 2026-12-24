@@ -1134,7 +1134,8 @@
         "supabase/migrations/00215_*.sql",
         "supabase/migrations/00217_*.sql",
         "supabase/migrations/00220_*.sql",
-        "supabase/migrations/00242_*.sql"
+        "supabase/migrations/00242_*.sql",
+        "supabase/migrations/00248_*.sql"
       ]
     },
     {
