@@ -445,6 +445,11 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       }
     });
 
+    it('firma nie może być klientem dwóch biur, więc wyjątek dla biura pokazowego nie przechodzi na inne biuro', async () => {
+      const { error } = await admin.from('biuro_klienci').insert({ biuro_id: BIURO_B, tenant_id: A3, rodzaj: 'dzialalnosc' });
+      expect(error?.code).toBe('23505');
+    });
+
     it('wygasły certyfikat firmy niepotwierdzonej w tym środowisku to brak połączenia, bez daty', async () => {
       await ustaw({ ksef_certificate_expiry: '2026-11-10T10:00:00Z' });
       try {

@@ -150,6 +150,8 @@ BEGIN
     SELECT t.id AS tenant_id,
            t.ksef_verified_at IS NOT NULL
              AND t.ksef_verified_environment IS NOT DISTINCT FROM p_ksef_environment
+             -- Firma ma najwyżej jedno biuro (biuro_klienci.tenant_id UNIQUE, 00243), a ta
+             -- lista to klienci biura pytającego, więc b to zawsze jego biuro, nie cudze.
              AND (t.has_ksef_credentials OR EXISTS (
                SELECT 1 FROM public.biuro_klienci AS bk
                  JOIN public.biura AS b ON b.id = bk.biuro_id
