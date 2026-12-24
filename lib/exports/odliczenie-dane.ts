@@ -154,11 +154,6 @@ async function fakturyKosztow(supabase: SupabaseClient, tenantId: string, ids: r
   return new Map(wiersze.map((f) => [f.id, f]));
 }
 
-/**
- * Korekty zmniejszające od sprzedawców z metodą kasową, które mają już numer. Zmniejszenie idzie do okresu, w którym
- * odlicza się VAT z poprawianej faktury (art. 86 ust. 19a zdanie drugie), więc gdy ta jest zapłacona później niż przyszła
- * korekta, jej miesiąc też nie ma kwoty: bez tego odliczenie wyszłoby za wysokie.
- */
 interface KorektaKasowa {
   numer: string;
   /** Miesiąc numeru KSeF, czyli otrzymania. */
@@ -179,6 +174,11 @@ function poprawia(k: KorektaKasowa, f: FakturaKosztu): boolean {
   });
 }
 
+/**
+ * Korekty zmniejszające od sprzedawców z metodą kasową (także z nieznanym P_16), które mają już numer. Zmniejszenie idzie do okresu, w którym
+ * odlicza się VAT z poprawianej faktury (art. 86 ust. 19a zdanie drugie), więc gdy ta jest zapłacona później niż przyszła
+ * korekta, jej miesiąc też nie ma kwoty: bez tego odliczenie wyszłoby za wysokie.
+ */
 async function korektyKasowe(supabase: SupabaseClient, tenantId: string): Promise<KorektaKasowa[]> {
   type Wiersz = { id: string; document_number: string | null; ksef_invoice_id: string };
   const zmniejszajace = await readCompletePagesByKey<Wiersz>('korekty zmniejszające z KSeF', ({ afterId, limit, count, head }) => {
