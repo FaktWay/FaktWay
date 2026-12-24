@@ -398,6 +398,11 @@ describe('spółka', () => {
     expect(m.tenMiesiac).not.toHaveBeenCalled();
   });
 
+  it.each<Rodzaj>(['spolka', 'dzialalnosc'])('%s: „Kontrola JPK” prowadzi do wgrania pliku za ten miesiąc', async (rodzaj) => {
+    await otworz({ rodzaj });
+    expect(sekcja('Kontrola JPK')!.querySelector('a')?.getAttribute('href')).toBe(`/biuro/klient/${T}/kontrola-jpk?miesiac=2026-11`);
+  });
+
   it('działalność ma całą listę kontrolną', async () => {
     await otworz();
     expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual([
