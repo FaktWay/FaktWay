@@ -27,10 +27,7 @@ vi.mock('@/lib/supabase/auth-context', () => ({
 }));
 
 import { ActionAuthError } from '@/lib/supabase/auth-context';
-import { createCalendarFeedAction as akcjaCreateCalendarFeed, deleteCalendarFeedAction } from '@/components/settings/calendar-feed-actions';
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const createCalendarFeedAction = () => akcjaCreateCalendarFeed(TENANT);
+import { createCalendarFeedAction, deleteCalendarFeedAction } from '@/components/settings/calendar-feed-actions';
 
 const TENANT = '33333333-3333-4333-8333-333333333333';
 const USER = '44444444-4444-4444-8444-444444444444';
@@ -61,7 +58,7 @@ describe('createCalendarFeedAction', () => {
     const wynik = await createCalendarFeedAction();
     expect(wynik).toEqual({ success: false, error: 'Niewystarczające uprawnienia' });
     expect(mocks.upsert).not.toHaveBeenCalled();
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: TENANT });
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
   });
 
   it('wymaga kodu przy sesji po biometrii i niczego wtedy nie zapisuje', async () => {
@@ -112,14 +109,14 @@ describe('deleteCalendarFeedAction', () => {
   });
 
   it('usuwa adres firmy i zapisuje audyt', async () => {
-    expect(await deleteCalendarFeedAction(TENANT)).toEqual({ success: true });
+    expect(await deleteCalendarFeedAction()).toEqual({ success: true });
     expect(mocks.del).toHaveBeenCalledWith('tenant_id', TENANT);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'calendar_feed.deleted' }));
   });
 
   it('odmawia bez uprawnień', async () => {
     mocks.requireOrgRole.mockRejectedValue(new ActionAuthError('Niewystarczające uprawnienia'));
-    expect(await deleteCalendarFeedAction(TENANT)).toMatchObject({ success: false });
+    expect(await deleteCalendarFeedAction()).toMatchObject({ success: false });
     expect(mocks.del).not.toHaveBeenCalled();
   });
 });

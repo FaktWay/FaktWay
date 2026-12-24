@@ -184,7 +184,8 @@ async function taxDebits(
 
 const uuid = z.string().uuid();
 
-async function authorized(firma: Partial<FormTenantCheck> = {}): Promise<{ ctx: AuthContext } | { error: string }> {
+/** Firma otwartej karty jest wymagana w każdej akcji ekranu Bank: inna niż aktywna, pusta albo brak = odmowa (UX-01). */
+async function authorized(firma: FormTenantCheck): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
     return { ctx: await requireOrgRole([...INVOICE_PAYMENT_ROLES], firma) };
   } catch (e) {
@@ -283,11 +284,11 @@ export async function confirmBankOperationAction(input: {
   operationId: string;
   invoiceId: string;
   matchKind: MatchKind;
-}): Promise<BankDecisionResult> {
+}, expectedTenantId: string): Promise<BankDecisionResult> {
   if (!uuid.safeParse(input?.operationId).success || !uuid.safeParse(input?.invoiceId).success || !isMatchKind(input?.matchKind)) {
     return { success: false, error: DECISION_FAILED };
   }
-  const auth = await authorized();
+  const auth = await authorized({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
 
@@ -319,9 +320,9 @@ export async function confirmBankOperationAction(input: {
   };
 }
 
-export async function skipBankOperationAction(operationId: string): Promise<BankDecisionResult> {
+export async function skipBankOperationAction(operationId: string, expectedTenantId: string): Promise<BankDecisionResult> {
   if (!uuid.safeParse(operationId).success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorized();
+  const auth = await authorized({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
 
   const { data, error } = await (auth.ctx.supabase as unknown as BankRpc).rpc('skip_bank_operation', { p_operation_id: operationId });
@@ -338,9 +339,9 @@ export async function skipBankOperationAction(operationId: string): Promise<Bank
   return { success: true, status: result.status, message: SKIPPED_TEXT };
 }
 
-export async function undoBankOperationAction(operationId: string): Promise<BankDecisionResult> {
+export async function undoBankOperationAction(operationId: string, expectedTenantId: string): Promise<BankDecisionResult> {
   if (!uuid.safeParse(operationId).success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorized();
+  const auth = await authorized({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
 
@@ -374,9 +375,9 @@ export async function undoBankOperationAction(operationId: string): Promise<Bank
 // ─── Przelewy do ZUS i urzędu jako zapłaty rozliczeń (00189) ─────────────
 
 /** Zapłaty rozliczeń oznacza owner/admin, jak „Zapłacone” w „Ten miesiąc” (polityka UPDATE z 00168). */
-async function authorizedTax(): Promise<{ ctx: AuthContext } | { error: string }> {
+async function authorizedTax(firma: FormTenantCheck): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
-    return { ctx: await requireOrgRole(['owner', 'admin']) };
+    return { ctx: await requireOrgRole(['owner', 'admin'], firma) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { error: e.message === 'Niewystarczające uprawnienia' ? TAX_ROLE_REFUSAL : e.message };
@@ -418,10 +419,10 @@ export async function confirmBankTaxPaymentAction(input: {
   operationId: string;
   settlementIds: string[];
   matchKind: (typeof RODZAJE_DOPASOWANIA_PODATKU)[number];
-}): Promise<BankDecisionResult> {
+}, expectedTenantId: string): Promise<BankDecisionResult> {
   const parsed = taxConfirmSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorizedTax();
+  const auth = await authorizedTax({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
   const stan = await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId);
@@ -465,9 +466,9 @@ export async function confirmBankTaxPaymentAction(input: {
  * (wtedy zostają); operacja wraca do sprawdzenia. Drugie cofnięcie to
  * `not_confirmed` bez zmian.
  */
-export async function undoBankTaxPaymentAction(operationId: string): Promise<BankDecisionResult> {
+export async function undoBankTaxPaymentAction(operationId: string, expectedTenantId: string): Promise<BankDecisionResult> {
   if (!uuid.safeParse(operationId).success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorizedTax();
+  const auth = await authorizedTax({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
   const stan = await zaplatyZWyciaguWlaczone(supabase as unknown as SupabaseClient, tenantId);
@@ -510,7 +511,7 @@ interface ExpenseOperationRow {
 type SkippedExpenseOperationRow = Pick<ExpenseOperationRow, 'key' | 'account' | 'booking_date' | 'amount' | 'currency' | 'counterparty_account'>;
 
 /** Zapłatę kosztu oznacza owner, admin albo member, jak „Oznacz jako zapłacone” (00177); księgowa ma wgląd. */
-async function authorizedExpense(firma: Partial<FormTenantCheck> = {}): Promise<{ ctx: AuthContext } | { error: string }> {
+async function authorizedExpense(firma: FormTenantCheck): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
     return { ctx: await requireOrgRole([...EXPENSE_PAYMENT_ROLES], firma) };
   } catch (e) {
@@ -669,10 +670,10 @@ export async function confirmBankExpensePaymentAction(input: {
   przelew: ExpenseTransfer;
   expenseIds: string[];
   matchKind: string;
-}): Promise<BankDecisionResult> {
+}, expectedTenantId: string): Promise<BankDecisionResult> {
   const parsed = expenseConfirmSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorizedExpense();
+  const auth = await authorizedExpense({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
 
   const { data, error } = await (auth.ctx.supabase as unknown as BankRpc).rpc('confirm_bank_expense_payment', {
@@ -756,9 +757,9 @@ export async function skipBankExpenseOperationAction(
  * zostaje), więc przypisuje się ją od nowa po ponownym wgraniu wyciągu. Drugie
  * cofnięcie nic nie zmienia.
  */
-export async function undoBankExpensePaymentAction(operationId: string): Promise<BankDecisionResult> {
+export async function undoBankExpensePaymentAction(operationId: string, expectedTenantId: string): Promise<BankDecisionResult> {
   if (!uuid.safeParse(operationId).success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorizedExpense();
+  const auth = await authorizedExpense({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
 
   const { data, error } = await (auth.ctx.supabase as unknown as BankRpc).rpc('undo_bank_expense_payment', { p_operation_id: operationId });

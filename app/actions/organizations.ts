@@ -809,6 +809,7 @@ export async function revokeInvitationAction(
     return { success: false, error: error.message };
   }
   // Zero wierszy to nie sukces: link z zaproszenia mógłby dalej działać.
+  // `select` widzi wiersz także po zmianie: polityka odczytu (00058) sprawdza tylko członkostwo w firmie.
   if (!cofniete?.length) {
     return { success: false, error: 'Tego zaproszenia nie da się cofnąć: zostało przyjęte albo usunięte. Odśwież stronę.' };
   }

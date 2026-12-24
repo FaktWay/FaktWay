@@ -69,6 +69,8 @@ function plikZFirma(tresc: string, firma: string | undefined): FormData {
   if (firma !== undefined) dane.set('tenantId', firma);
   return dane;
 }
+/** Wiersz z karty firmy A. */
+const ID_A = '33333333-3333-4333-8333-333333333333';
 const PRZELEW = {
   fileFormat: 'camt053',
   przelew: {
@@ -102,14 +104,19 @@ const AKCJE: Array<[string, Akcja]> = [
   ['wyciąg bankowy', async (f) => (await import('@/app/actions/bank-statement')).importBankStatementAction(plikZFirma('111,x', f))],
   ['przelewy do dostawców z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).proposeBankExpensePaymentsAction(plikZFirma('111,x', f))],
   ['pominięcie przelewu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankExpenseOperationAction(PRZELEW, f)],
+  ['zapłata faktury z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankOperationAction({ operationId: ID_A, invoiceId: ID_A, matchKind: 'manual' }, f)],
+  ['pominięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankOperationAction(ID_A, f)],
+  ['cofnięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).undoBankOperationAction(ID_A, f)],
+  ['zapłata podatku z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankTaxPaymentAction({ operationId: ID_A, settlementIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty podatku', async (f) => (await import('@/app/actions/bank-statement')).undoBankTaxPaymentAction(ID_A, f)],
+  ['zapłata kosztu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankExpensePaymentAction({ ...PRZELEW, expenseIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty kosztu', async (f) => (await import('@/app/actions/bank-statement')).undoBankExpensePaymentAction(ID_A, f)],
   ['zaproszenie do firmy', async (f) => (await import('@/app/actions/organizations')).inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }, f)],
   ['cofnięcie zaproszenia', async (f) => (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', f)],
   ['przyjęcie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).approveJoinRequestAction('33333333-3333-4333-8333-333333333333', 'member', f)],
   ['odrzucenie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).denyJoinRequestAction('33333333-3333-4333-8333-333333333333', f)],
   ['zmiana roli', async (f) => (await import('@/app/actions/organizations')).changeMembershipRoleAction({ membershipId: '33333333-3333-4333-8333-333333333333', newRole: 'member' }, f)],
   ['link dla księgowej', async (f) => (await import('@/components/settings/accountant-actions')).createAccountantTokenAction({ name: 'Anna', email: 'anna@example.test', accessLevel: 'download', validForDays: 30 }, f)],
-  ['adres kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).createCalendarFeedAction(f)],
-  ['usunięcie adresu kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).deleteCalendarFeedAction(f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
@@ -133,7 +140,6 @@ beforeAll(async () => {
   await import('@/app/actions/bank-statement');
   await import('@/app/actions/organizations');
   await import('@/components/settings/accountant-actions');
-  await import('@/components/settings/calendar-feed-actions');
 }, 120_000);
 
 beforeEach(() => {

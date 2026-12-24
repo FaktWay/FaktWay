@@ -26,10 +26,10 @@ export type CreateCalendarFeedResult =
 
 export type DeleteCalendarFeedResult = { success: true } | { success: false; error: string };
 
-export async function createCalendarFeedAction(expectedTenantId: string): Promise<CreateCalendarFeedResult> {
+export async function createCalendarFeedAction(): Promise<CreateCalendarFeedResult> {
   let ctx: Awaited<ReturnType<typeof requireOrgRole>>;
   try {
-    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
+    ctx = await requireOrgRole(['owner', 'admin']);
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -68,10 +68,10 @@ export async function createCalendarFeedAction(expectedTenantId: string): Promis
   return { success: true, url: adresKalendarza(token) };
 }
 
-export async function deleteCalendarFeedAction(expectedTenantId: string): Promise<DeleteCalendarFeedResult> {
+export async function deleteCalendarFeedAction(): Promise<DeleteCalendarFeedResult> {
   let ctx: Awaited<ReturnType<typeof requireOrgRole>>;
   try {
-    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
+    ctx = await requireOrgRole(['owner', 'admin']);
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

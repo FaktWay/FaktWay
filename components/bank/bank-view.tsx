@@ -334,6 +334,7 @@ function PendingRow({
   invoices: BankInvoiceOption[] | null;
   canWrite: boolean;
 }) {
+  const firma = useFirmaKarty();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [skipOpen, setSkipOpen] = useState(false);
@@ -352,7 +353,7 @@ function PendingRow({
     });
 
   const confirm = (invoiceId: string, matchKind: MatchKind) =>
-    run(() => confirmBankOperationAction({ operationId: op.id, invoiceId, matchKind }), () => setPickOpen(false));
+    run(() => confirmBankOperationAction({ operationId: op.id, invoiceId, matchKind }, firma), () => setPickOpen(false));
 
   const confirmable = isConfirmable(proposal) ? proposal : null;
   const text = invoices === null ? null : proposalText(proposal, byId, op.amountGrosze);
@@ -411,7 +412,7 @@ function PendingRow({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={pending}>Anuluj</AlertDialogCancel>
-            <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => skipBankOperationAction(op.id), () => setSkipOpen(false))}>
+            <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => skipBankOperationAction(op.id, firma), () => setSkipOpen(false))}>
               {pending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Pomiń operację
             </Button>
@@ -500,13 +501,14 @@ function PickInvoiceDialog({
 }
 
 function DecidedRow({ op, canWrite }: { op: DecidedOperation; canWrite: boolean }) {
+  const firma = useFirmaKarty();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
 
   const undo = () =>
     startTransition(async () => {
-      const result = await safely(() => undoBankOperationAction(op.id), DECISION_FAILED);
+      const result = await safely(() => undoBankOperationAction(op.id, firma), DECISION_FAILED);
       setOpen(false);
       if (!result.success) {
         toast.error(result.error);

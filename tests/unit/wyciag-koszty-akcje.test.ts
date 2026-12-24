@@ -32,10 +32,14 @@ vi.mock('@/lib/supabase/auth-context', () => {
 
 const {
   proposeBankExpensePaymentsAction,
-  confirmBankExpensePaymentAction,
+  confirmBankExpensePaymentAction: akcjaConfirmBankExpensePayment,
   skipBankExpenseOperationAction,
-  undoBankExpensePaymentAction,
+  undoBankExpensePaymentAction: akcjaUndoBankExpensePayment,
 } = await import('@/app/actions/bank-statement');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const undoBankExpensePaymentAction = (dane: Parameters<typeof akcjaUndoBankExpensePayment>[0]) => akcjaUndoBankExpensePayment(dane, TENANT);
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const confirmBankExpensePaymentAction = (dane: Parameters<typeof akcjaConfirmBankExpensePayment>[0]) => akcjaConfirmBankExpensePayment(dane, TENANT);
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -291,7 +295,7 @@ describe('confirmBankExpensePaymentAction', () => {
     const first = await confirmBankExpensePaymentAction(wejscie);
     const second = await confirmBankExpensePaymentAction(wejscie);
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], {});
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], { expectedTenantId: TENANT });
     expect(m.rpc).toHaveBeenNthCalledWith(1, 'confirm_bank_expense_payment', {
       p_file_format: 'camt053',
       p_operation: {
