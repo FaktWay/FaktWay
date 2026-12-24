@@ -19,10 +19,10 @@ export type TaxOfficeResult =
  * roli i aktywnego członkostwa (ten sam wzór co zwolnienie z VAT).
  * Zmiana trafia do dziennika audytu.
  */
-export async function updateTaxOfficeAction(input: string | null, expectedTenantId: string): Promise<TaxOfficeResult> {
+export async function updateTaxOfficeAction(input: string | null): Promise<TaxOfficeResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
+    ctx = await requireOrgRole(['owner', 'admin']);
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

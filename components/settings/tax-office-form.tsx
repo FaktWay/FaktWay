@@ -5,7 +5,6 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateTaxOfficeAction } from '@/app/actions/tax-office';
-import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,13 +22,12 @@ function label(code: string): string {
  * Wybór z oficjalnej listy MF: wpisz miasto albo kod, podpowiedzi zawężają.
  */
 export function TaxOfficeForm({ initialCode }: { initialCode: string | null }) {
-  const firma = useFirmaKarty();
   const [value, setValue] = useState(initialCode ? label(initialCode) : '');
   const [pending, startTransition] = useTransition();
 
   const save = () => {
     startTransition(async () => {
-      const result = await updateTaxOfficeAction(value, firma);
+      const result = await updateTaxOfficeAction(value);
       if (result.success) {
         setValue(result.code ? label(result.code) : '');
         toast.success(result.code ? 'Urząd skarbowy zapisany' : 'Urząd skarbowy usunięty');

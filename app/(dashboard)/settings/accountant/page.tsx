@@ -1,4 +1,3 @@
-import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import {
   AccountantAccessList,
   type AccountantAccessPublicRow,
@@ -72,7 +71,7 @@ export default async function AccountantAccessPage() {
   // z sekcji Finory rozdzielonych `Separator`: urząd skarbowy, Co-Pilot,
   // linki dla księgowej (jak `connected-accounts`).
   return (
-    <FirmaKarty id={tenantId}><FieldGroup>
+    <FieldGroup>
       <div>
         <FieldLabel>Dostęp dla księgowej</FieldLabel>
         <FieldDescription>
@@ -102,6 +101,6 @@ export default async function AccountantAccessPage() {
           <UprawnieniaKsefBiura firma={tenantId} sekcja={uprawnieniaKsef} />
         </>
       ) : null}
-    </FieldGroup></FirmaKarty>
+    </FieldGroup>
   );
 }

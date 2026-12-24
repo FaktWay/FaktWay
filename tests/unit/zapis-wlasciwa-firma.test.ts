@@ -69,7 +69,6 @@ const AKCJE: Array<[string, Akcja]> = [
   ['nazwa i adres firmy', async (f) => (await import('@/app/actions/company-profile')).updateCompanyProfileAction({ name: 'Firma A', addressLine1: 'ul. Testowa 1', addressLine2: '00-001 Warszawa' }, f)],
   ['data rozpoczęcia działalności', async (f) => (await import('@/app/actions/business-start')).updateBusinessStartAction('2020-05-01', f)],
   ['metoda kasowa', async (f) => (await import('@/app/actions/cash-method')).updateCashMethodAction(true, f)],
-  ['urząd skarbowy', async (f) => (await import('@/app/actions/tax-office')).updateTaxOfficeAction('1433', f)],
   ['zwolnienie z VAT', async (f) => (await import('@/app/actions/vat-exemption')).updateVatExemptionAction('art. 113 ust. 1 ustawy o VAT', f)],
   ['usunięcie logo', async (f) => (await import('@/app/actions/company-logo')).deleteCompanyLogoAction(f)],
   ['certyfikat KSeF', async (f) => (await import('@/components/settings/actions')).uploadCertificateAction({ certificate: 'YQ==', privateKey: 'YQ==' }, f)],

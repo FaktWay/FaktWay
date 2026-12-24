@@ -37,11 +37,8 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
-import { updateTaxOfficeAction as akcjaUpdateTaxOffice } from '@/app/actions/tax-office';
+import { updateTaxOfficeAction } from '@/app/actions/tax-office';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const updateTaxOfficeAction = (dane: Parameters<typeof akcjaUpdateTaxOffice>[0]) => akcjaUpdateTaxOffice(dane, 'ten-1');
 
 /**
  * Urząd skarbowy trafia do nagłówka plików JPK składanych w imieniu firmy —
@@ -60,7 +57,7 @@ describe('ustawienie urzędu skarbowego', () => {
   it('tylko właściciel i administrator — reszta bez zapisu', async () => {
     mocks.requireOrgRole.mockRejectedValue(new ActionAuthError('Brak uprawnień'));
     await expect(updateTaxOfficeAction('1433')).resolves.toEqual({ success: false, error: 'Brak uprawnień' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'ten-1' });
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
     expect(mocks.updates).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
   });
