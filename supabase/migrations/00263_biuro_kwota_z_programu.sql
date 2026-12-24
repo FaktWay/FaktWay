@@ -3,7 +3,9 @@
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa tabela, dwie nowe funkcje, kolumna z wartością
 -- domyślną i ta sama funkcja biuro_zatwierdz_miesiac z ostrzejszymi warunkami. Potrzebuje 00245.
--- Aplikacja sprzed tej zmiany działa dalej: zatwierdza zawsze obie składki, a `zrodlo` jest nieobowiązkowe.
+-- Aplikacja sprzed tej zmiany działa dalej: zatwierdza zawsze obie składki (jednej brakuje: `przeszkody` w lib/biuro/zatwierdzenie.ts
+-- odmawia), a `zrodlo` jest nieobowiązkowe. Kto płaci samą zdrowotną (ulga na start, etat obok), ma składki społeczne 0 gr
+-- z terminem, a nie brak pozycji: tests/unit/ksiegowosc-odbior-miesiaca.test.ts.
 --
 -- Program nie zna wszystkiego, co jest w księdze biura, i daje wtedy „brak”. Pracownik biura wpisuje tę
 -- kwotę ze swojego programu:
@@ -175,7 +177,7 @@ BEGIN
   IF jsonb_typeof(p_kwoty) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
   END IF;
-  -- Zawsze obie składki: bez jednej klient zapłaciłby za mało. Powtórzony i zły rodzaj odpada w pętli i na końcu.
+  -- Zawsze obie składki: bez jednej klient zapłaciłby za mało. Składka, której klient nie płaci, to 0 gr. Powtórzony i zły rodzaj odpada w pętli i na końcu.
   IF jsonb_array_length(p_kwoty) <> 2 THEN
     RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
   END IF;

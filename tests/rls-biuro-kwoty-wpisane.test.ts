@@ -171,6 +171,11 @@ describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym Postg
       }
     });
 
+    it('klient, który płaci samą zdrowotną (ulga na start, etat obok): składki społeczne 0 gr przechodzą', async () => {
+      expect((await zatwierdzWprost(kwoty(0, 49_835))).error).toBeNull();
+      expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 49_835, 'program'], [1, 'zus_spoleczne', 0, 'program']]);
+    });
+
     it.each<[string, KwotaDoZatwierdzenia[]]>([
       ['inna kwota niż wpisana', kwoty(42_086, 49_835)],
       ['wpisana podana jako kwota programu', kwoty(42_086, 85_894).map((k) => ({ ...k, zrodlo: 'program' }))],
