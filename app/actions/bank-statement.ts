@@ -29,7 +29,7 @@ import {
   type BankDecisionResult,
   type ImportBankStatementResult,
 } from '@/lib/import/bank/ekran';
-import { operationKeys } from '@/lib/import/bank/klucz';
+import { operationKeys, senderKeys } from '@/lib/import/bank/klucz';
 import {
   EXPENSE_BANK_ROLE_REFUSAL,
   EXPENSE_MATCH_FAILED,
@@ -95,8 +95,8 @@ import { ActionAuthError, requireOrgRole, type AuthContext, type FormTenantCheck
  * z 00168), tylko w jednej transakcji RPC z operacją z wyciągu.
  *
  * Ponowienie od zera: ten sam plik wysłany drugi raz daje te same klucze, więc
- * `ON CONFLICT DO NOTHING` nie doda żadnej operacji (RPC zwraca liczbę
- * duplikatów). Potwierdzenie to jedna transakcja RPC z blokadą wiersza
+ * nie doda żadnej operacji (RPC zwraca liczbę duplikatów). Ten sam wpływ
+ * z innego formatu baza poznaje po nadawcy (00256). Potwierdzenie to jedna transakcja RPC z blokadą wiersza
  * operacji; drugie potwierdzenie zwraca `already_confirmed` bez drugiej wpłaty,
  * a klucz idempotencji wpłaty pochodzi z operacji. Pominięcie i cofnięcie są
  * idempotentne (`already_skipped`, `not_confirmed`). Zapłata rozliczenia
@@ -107,7 +107,7 @@ import { ActionAuthError, requireOrgRole, type AuthContext, type FormTenantCheck
  */
 
 type RpcResult = PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
-/** Funkcje z 00180 i 00189; do czasu typów z produkcji (`types/database.ts`) przez ten kształt. */
+/** Funkcje z 00180, 00189 i 00256; do czasu typów z produkcji (`types/database.ts`) przez ten kształt. */
 interface BankRpc {
   rpc(fn: 'import_bank_operations', args: { p_file_format: string; p_operations: BankOperationRow[] }): RpcResult;
   rpc(fn: 'confirm_bank_operation', args: { p_operation_id: string; p_invoice_id: string; p_match_kind: MatchKind }): RpcResult;
@@ -124,7 +124,10 @@ interface BankRpc {
 }
 
 interface BankOperationRow {
+  /** Klucz w dawnym zapisie: pod nim są w bazie wpływy sprzed Z-104, a wypływy zawsze. */
   key: string;
+  /** Tylko przy wpływie (00256): klucz z nadawcą, pod którym zapisuje się nowy wpływ. */
+  sender_key?: string;
   account: string;
   booking_date: string;
   /** Kwota w złotych jako napis z kropką, liczona z groszy (bez liczb zmiennoprzecinkowych); wypływ z minusem. */
@@ -249,9 +252,10 @@ export async function importBankStatementAction(formData: FormData): Promise<Imp
 
   // Klucz liczony osobno dla wpływów i przelewów podatkowych: znak kwoty i tak je rozdziela.
   const keys = operationKeys(credits);
+  const creditSenderKeys = senderKeys(credits);
   const taxKeys = operationKeys(tax.ops.map((t) => t.op));
   const operations: BankOperationRow[] = [
-    ...credits.map((op, i) => operationRow(op, keys[i]!)),
+    ...credits.map((op, i) => ({ ...operationRow(op, keys[i]!), sender_key: creditSenderKeys[i]! })),
     ...tax.ops.map((t, i) => ({ ...operationRow(t.op, taxKeys[i]!), tax_kind: t.kind })),
   ];
 

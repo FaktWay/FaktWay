@@ -18,8 +18,8 @@ import type { BankOperation } from './typy';
  * pominięta operacja też nie wraca.
  *
  * Rachunek nadawcy zapisany w CAMT.053 odwołaniem do znaku (`PL27…&#13;`) był do Z-064 nieczytelny i wpływ
- * wchodził z kluczem bez rachunku. Klucz wpływu zostaje taki na stałe (`dawnyRachunekKontrahenta`), inaczej
- * wyciąg wgrany przed zmianą i drugi raz po niej dałby drugą wpłatę.
+ * wchodził z kluczem bez rachunku. Klucz wpływu zostaje tu taki na stałe (`dawnyRachunekKontrahenta`): baza
+ * poznaje po nim wiersze zapisane przed Z-104. Nowe wpływy zapisują się pod kluczem z `senderKeys`.
  *
  * Wypływ ma klucz z rachunkiem rozkodowanym. Dawnego klucza w bazie nie ma: przelew do ZUS i urzędu rozpoznaje
  * `rodzajPrzelewu`, a zapłatę kosztu `dopasujKoszty`, oba tylko po rachunku odbiorcy (to samo sprawdza baza,
@@ -27,16 +27,29 @@ import type { BankOperation } from './typy';
  * rachunku na tę samą kwotę jednego dnia dostałyby ten sam klucz i jeden by zginął.
  */
 export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount' | 'dawnyRachunekKontrahenta'>>): string[] {
-  const seen = new Map<string, number>();
-  return operations.map((op) => {
+  return ponumerowane(operations.map((op) => {
     const kontrahent = op.amountGrosze > 0 && op.dawnyRachunekKontrahenta !== undefined ? op.dawnyRachunekKontrahenta : op.counterpartyAccount;
-    const base = [
-      'v1',
-      rachunekZnormalizowany(op.account) ?? op.account,
-      op.bookingDate,
-      String(op.amountGrosze),
-      rachunekZnormalizowany(kontrahent) ?? '',
-    ].join('|');
+    return podstawa(op, rachunekZnormalizowany(kontrahent) ?? '');
+  }));
+}
+
+/**
+ * Klucze wpływów z nadawcą (Z-104, 00256), pod którymi baza zapisuje nowe wpływy: rachunek nadawcy po
+ * rozkodowaniu, więc ten sam w MT940, CAMT.053 i CSV, a przy braku rachunku stały znacznik. Wpływ bez rachunku
+ * nie ma dzięki temu wspólnego klucza z cudzym wpływem, którego rachunek był kiedyś nieczytelny.
+ * Przy czytelnym rachunku to ten sam klucz co w `operationKeys`.
+ */
+export function senderKeys(credits: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount'>>): string[] {
+  return ponumerowane(credits.map((op) => podstawa(op, rachunekZnormalizowany(op.counterpartyAccount) ?? 'bez-rachunku')));
+}
+
+function podstawa(op: Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze'>, kontrahent: string): string {
+  return ['v1', rachunekZnormalizowany(op.account) ?? op.account, op.bookingDate, String(op.amountGrosze), kontrahent].join('|');
+}
+
+function ponumerowane(podstawy: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return podstawy.map((base) => {
     const occurrence = seen.get(base) ?? 0;
     seen.set(base, occurrence + 1);
     return `v1:${createHash('sha256').update(`${base}|${occurrence}`).digest('hex')}`;
