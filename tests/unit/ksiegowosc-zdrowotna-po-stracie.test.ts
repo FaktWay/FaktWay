@@ -430,6 +430,12 @@ it('czego program nie wie: uwaga tylko przy składce zdrowotnej z kwotą, a zakr
   const uwagi = async () => kwotyKlienta(await czytaj('2026-05')).filter((p) => 'uwaga' in p);
   ustawKsiegi('ryczalt', [zwykla('2026-04-10', 10_000)], null);
   expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
+  // Oznaczona sprzedaż auta (Z-087) nie wchodzi do progu także u klienta biura, a uwaga zostaje; bez oznaczenia próg jest wyższy.
+  const zAutem = [zwykla('2026-01-10', 45_000), auto];
+  for (const [oznacza, kwotaGr] of [['t1', 49_835], [null, 83_058]] as const) {
+    ustawKsiegi('ryczalt', zAutem, oznacza);
+    expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, uwaga: UWAGA_ZDROWOTNEJ })]);
+  }
   // Skala i liniowy mają u klienta biura „brak”, więc bez uwagi (Z-102).
   for (const forma of ['skala', 'liniowy'] as const) {
     ustawKsiegi(forma, [zwykla('2026-04-10', 10_000)], null);

@@ -16,7 +16,8 @@
  *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
- *   wyboru przychodu z poprzedniego roku (Z-102).
+ *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
+ *   za samego klienta (Z-102).
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
@@ -32,10 +33,16 @@ export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
 const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
-/** Czego program nie wie o podstawie składki zdrowotnej (Z-087): ekran pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. */
+/**
+ * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
+ * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu
+ * tylko ryczałt. Wybór przychodu z poprzedniego roku: art. 81 ust. 2h ustawy
+ * o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461).
+ */
 export const UWAGA_ZDROWOTNEJ =
   'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
-  'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku (art. 81 ust. 2h ustawy o świadczeniach opieki zdrowotnej), a tego nie wiemy.';
+  'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
+  'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -106,7 +113,7 @@ function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: 
 }
 
 /**
- * Pełne składki społeczne z chorobowym, bez Funduszu Pracy (nie obniża
+ * Pełne składki społeczne klienta za siebie, z chorobowym, bez Funduszu Pracy (nie obniża
  * przychodu), za miesiące od stycznia. Bez podstawy albo stopy w parametrach
  * roku nieskończoność: wtedy niepewny jest każdy przychód ponad progiem.
  * Podpisu sekcji ZUS nie wymaga: te składki służą tylko porównaniu z progiem,
