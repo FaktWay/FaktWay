@@ -386,6 +386,25 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       expect(await wgraj(camt([NABYWCA]))).toEqual({ nowe: 0, pominiete: 1 });
     });
 
+    it.each(['mt940', 'csv'] as const)('dawny wiersz z CAMT.053 z rachunkiem i ten sam wpływ z %s z rachunkiem bez „PL”: nic nowego', async (format) => {
+      await dawnyWiersz(0, NABYWCA);
+      const bezKraju = { ...NABYWCA, rachunek: NABYWCA.rachunek!.slice(2) };
+      expect(await wgraj(FORMATY[format]([bezKraju]))).toEqual({ nowe: 0, pominiete: 1 });
+    });
+
+    it('sama baza też zrównuje rachunek bez „PL”, ze spacjami i z ukośnikiem', async () => {
+      const nrb = NABYWCA.rachunek!.slice(2);
+      for (const rachunek of [nrb, `/PL${nrb}`, `${nrb.slice(0, 2)} ${nrb.slice(2)}`]) {
+        await sprzataj();
+        await dawnyWiersz(0, NABYWCA);
+        const { data } = await owner.rpc('import_bank_operations', {
+          p_file_format: 'mt940',
+          p_operations: [{ key: dawnyKlucz(5), sender_key: dawnyKlucz(6), account: RACHUNEK, booking_date: DZIEN, amount: KWOTA, currency: 'PLN', counterparty_account: rachunek }],
+        });
+        expect(data, rachunek).toMatchObject({ status: 'imported', inserted: 0, duplicates: 1 });
+      }
+    });
+
     it('dwa dawne wpływy od różnych nadawców i CSV w odwrotnej kolejności: nic nowego', async () => {
       await dawnyWiersz(0, NABYWCA);
       await dawnyWiersz(1, DRUGI);

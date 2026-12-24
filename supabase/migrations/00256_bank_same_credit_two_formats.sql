@@ -162,9 +162,11 @@ BEGIN
     SELECT jsonb_agg(jsonb_build_object(
              'z_pliku', r.z_pliku, 'nr', r.nr, 'klucz', r.klucz, 'klucz_dawny', r.klucz_dawny, 'format', r.format, 'pominiety', r.pominiety,
              'grupa', concat_ws('|', r.konto, r.dzien, r.kwota),
-             'rachunek', NULLIF(upper(regexp_replace(regexp_replace(r.rachunek, '&#[0-9a-z]+;', '', 'gi'), '[\s/-]', '', 'g')), ''),
+             -- Jak `rachunekZnormalizowany` w lib/import/bank/rachunek.ts: 26 cyfr bez kraju to rachunek z PL.
+             'rachunek', NULLIF(regexp_replace(upper(regexp_replace(regexp_replace(r.rachunek, '&#[0-9a-z]+;', '', 'gi'), '[\s/-]', '', 'g')),
+                                               '^([0-9]{26})$', 'PL\1'), ''),
              -- Nazwy sprzed Z-064 mają odwołania do znaków zapisane tekstem (`&#x141;`). Porównanie bez wielkości
-             -- liter i polskich znaków; 160, 255 i 729 to spacje jak w `cleanText`.
+             -- liter i polskich znaków (także małych: `upper` zależy od ustawień bazy); 160, 255 i 729 to spacje jak w `cleanText`.
              'nazwa', NULLIF(translate(upper(btrim(regexp_replace((
                SELECT string_agg(CASE WHEN z.kod IS NULL THEN z.tekst
                                       WHEN z.kod IN (160, 255, 729) THEN ' '
@@ -172,7 +174,7 @@ BEGIN
                                       ELSE ' ' END, '' ORDER BY z.lp)
                  FROM (SELECT t.lp, t.m[3] AS tekst, COALESCE(('x' || lpad(t.m[1], 8, '0'))::bit(32)::integer, t.m[2]::integer) AS kod
                          FROM regexp_matches(r.nazwa, '&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|([^&]+|&)', 'gi') WITH ORDINALITY AS t(m, lp)) AS z
-             ), '\s+', ' ', 'g'))), 'ĄĆĘŁŃÓŚŹŻ', 'ACELNOSZZ'), '')))
+             ), '\s+', ' ', 'g'))), 'ĄĆĘŁŃÓŚŹŻąćęłńóśźż', 'ACELNOSZZACELNOSZZ'), '')))
       INTO v_wpisy
       FROM razem AS r;
 
