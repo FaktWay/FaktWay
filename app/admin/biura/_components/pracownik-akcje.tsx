@@ -12,7 +12,11 @@ export function PracownikAkcje({ biuroId, pracownik }: { biuroId: string; pracow
   const nowaRola = pracownik.rola === 'wlasciciel' ? 'pracownik' : 'wlasciciel';
 
   const usun = () => {
-    if (!window.confirm(`Usunąć ${kto} z biura? Straci dostęp do panelu biura. Konto zostaje.`)) return;
+    const pytanie =
+      `Usunąć ${kto} z biura? Straci dostęp do panelu biura. Konto zostaje.\n\n` +
+      'Dostęp do firm klientów zostaje. Trzeba go odebrać osobno w każdej firmie, w ustawieniach zespołu. ' +
+      'Robi to właściciel albo administrator tej firmy.';
+    if (!window.confirm(pytanie)) return;
     uruchom(() => usunPracownikaAction(biuroId, pracownik.id));
   };
 
