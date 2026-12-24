@@ -1,10 +1,12 @@
 /**
  * Biuro demo na bazie testowej (Z-005): biuro, konto właściciela i 60 firm
- * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta
- * i pytania do klientów (Z-038).
+ * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta,
+ * pytania, wpłaty i pliki JPK_V7M do kontroli (Z-038).
  *
  *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty odtwarza od zera
  *   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10    to samo dla innego miesiąca
+ *   pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk spolka.xml --plik-jpk-klient klient.xml
+ *                                                            do tego pliki JPK_V7M spółki i działalności
  *   pnpm tsx scripts/demo/biuro-demo.ts --nazwa "Biuro ABC"  zmienia nazwę biura
  *   pnpm tsx scripts/demo/biuro-demo.ts --logo logo.png      zmienia logo biura
  *   pnpm tsx scripts/demo/biuro-demo.ts --reset              usuwa biuro demo i jego firmy
@@ -31,6 +33,7 @@ import { createScriptAdminClient } from '../_supabase';
 
 import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, PROFIL_OD } from './biuro-demo-dane';
 import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from './biuro-demo-dokumenty';
+import { przygotujPlikiJpk } from './biuro-demo-jpk';
 import { odmowNaProdukcji } from './straznik-produkcji';
 
 function wymagana(nazwa: string): string {
@@ -230,15 +233,20 @@ export async function usunBiuroDemo(
   }
 }
 
-const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--miesiac RRRR-MM] [--nazwa "Nazwa"] [--logo plik.png] | --reset [--takze-dopisane]';
+const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--miesiac RRRR-MM] [--nazwa "Nazwa"] [--logo plik.png] [--plik-jpk spolka.xml] [--plik-jpk-klient klient.xml] | --reset [--takze-dopisane]';
 
 export async function uruchom(argumenty: string[]): Promise<string> {
   const { values: opcje } = parseArgs({
     args: argumenty,
-    options: { reset: { type: 'boolean' }, 'takze-dopisane': { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' }, miesiac: { type: 'string' } },
+    options: {
+      reset: { type: 'boolean' }, 'takze-dopisane': { type: 'boolean' }, nazwa: { type: 'string' }, logo: { type: 'string' },
+      miesiac: { type: 'string' }, 'plik-jpk': { type: 'string' }, 'plik-jpk-klient': { type: 'string' },
+    },
   });
   if (opcje['takze-dopisane'] && !opcje.reset) throw new Error(UZYCIE);
-  if (opcje.reset && (opcje.nazwa !== undefined || opcje.logo !== undefined || opcje.miesiac !== undefined)) throw new Error(UZYCIE);
+  const jpk = { spolka: opcje['plik-jpk'], klient: opcje['plik-jpk-klient'] };
+  const zPlikiem = jpk.spolka !== undefined || jpk.klient !== undefined;
+  if (opcje.reset && (opcje.nazwa !== undefined || opcje.logo !== undefined || opcje.miesiac !== undefined || zPlikiem)) throw new Error(UZYCIE);
 
   // Każdy ustawiony adres, także ten, którego to wywołanie nie użyje: mieszana konfiguracja to pomyłka.
   const adresy: Record<string, string> = {};
@@ -262,10 +270,12 @@ export async function uruchom(argumenty: string[]): Promise<string> {
 
   // Brak hasła, zły miesiąc, środowisko albo plik zatrzymuje skrypt przed pierwszym zapisem.
   kontaZHaslami();
-  const zDokumentami = opcje.miesiac !== undefined || (opcje.nazwa === undefined && opcje.logo === undefined);
+  // Plik JPK zgadza się tylko z zestawem, który właśnie wpisujemy, więc nie powstaje bez dokumentów.
+  const zDokumentami = zPlikiem || opcje.miesiac !== undefined || (opcje.nazwa === undefined && opcje.logo === undefined);
   const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac), srodowisko: srodowiskoDemo() } : null;
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
   if (logo) await sprawdzMagazyn();
+  const zapiszJpk = dokumenty ? await przygotujPlikiJpk(jpk, dokumenty.miesiac, dokumenty.srodowisko) : null;
   // Ten sam adres, który sprawdził strażnik.
   const admin = createScriptAdminClient(adresy.NEXT_PUBLIC_SUPABASE_URL ?? wymagana('NEXT_PUBLIC_SUPABASE_URL'));
   const biuro = await zalozBiuroDemo(admin, { nazwa: opcje.nazwa });
@@ -273,7 +283,9 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto biura ${KONTO_EMAIL}, konto klienta ${KLIENT_EMAIL} („${FIRMY_DEMO[NR_KLIENTA]!.nazwa}”).`;
   if (!dokumenty) return `${gotowe} Dokumentów nie zmieniałem.`;
   const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko);
-  return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.`;
+  // Dopiero teraz, bo po odmowie z bazy plik nie zgadzałby się z jej dokumentami.
+  const pliki = zapiszJpk?.() ?? [];
+  return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.${pliki.length > 0 ? ` Pliki JPK_V7M: ${pliki.join(', ')}.` : ''}`;
 }
 
 if (require.main === module) {

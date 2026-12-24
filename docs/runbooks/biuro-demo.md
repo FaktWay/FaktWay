@@ -36,7 +36,21 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 Ta droga zadziała na ekranach dopiero po zadaniach panelu i aplikacji z `docs/budowa/zadania.json` (między innymi
 Z-030, Z-031 i Z-035). Do tego czasu przechodzi ją test `tests/rls-biuro-demo-pytania.test.ts`.
 
+Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
+bez dokumentu aplikacja nie zapisuje.
+
 Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed uruchomieniem skryptu flaga `biuroEnabled` jest włączona.
+
+## Pliki JPK_V7M do kontroli
+
+Ekran kontroli doda zadanie Z-032. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
+
+| Opcja | Firma | Co pokaże kontrola |
+|---|---|---|
+| `--plik-jpk` | „Meblorytm sp. z o.o.”, 87 faktur | 86 zgodnych i jeden błąd: w pliku nie ma jednej faktury sprzedaży. Najpierw trzeba potwierdzić trzy grupy zdań |
+| `--plik-jpk-klient` | „Remonty Gipsoria” | każda faktura jest w pliku z tą samą kwotą |
+
+Plików nie wysyłaj do urzędu: firmy, osoba i kwoty są zmyślone.
 
 ## Zmienne
 
@@ -73,8 +87,14 @@ Inny miesiąc, zakończony i nie wcześniejszy niż kwiecień 2026 (daty się pr
 pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10
 ```
 
+Do tego pliki JPK_V7M (można podać jeden z nich). Foldery muszą istnieć, a dokumenty wracają do stanu początkowego:
+
+```bash
+pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk ./spolka.xml --plik-jpk-klient ./klient.xml
+```
+
 Nazwa i logo (PNG albo JPEG do 2 MB). Zostają do następnej zmiany albo do resetu, a dokumentów to
-polecenie nie zmienia, chyba że ma też `--miesiac`:
+polecenie nie zmienia, chyba że ma też `--miesiac` albo plik JPK:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts --nazwa "Biuro na pokaz" --logo ./logo.png
