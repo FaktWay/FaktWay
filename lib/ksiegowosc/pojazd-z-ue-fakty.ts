@@ -70,7 +70,7 @@ export const POLA = {
   vin: { pytanie: 'Numer VIN, nadwozia, podwozia albo ramy', typ: 'tekst', max: 40 },
   numerRejestracyjny: { pytanie: 'Numer rejestracyjny, jeżeli jest nadany', typ: 'tekst', max: 20 },
   rokProdukcji: { pytanie: 'Rok produkcji', typ: 'liczba', krok: 1, max: 2100 },
-} as const satisfies Record<string, { pytanie: string; typ: 'dzien' | 'tekst' } | { pytanie: string; typ: 'liczba'; krok: number; max: number }>;
+} as const satisfies Record<string, { pytanie: string; typ: 'dzien' } | { pytanie: string; typ: 'tekst'; max: number } | { pytanie: string; typ: 'liczba'; krok: number; max: number }>;
 
 export type KluczWyboru = keyof typeof WYBORY;
 export type KluczPola = keyof typeof POLA;
