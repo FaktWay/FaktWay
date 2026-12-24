@@ -80,12 +80,12 @@ function client() {
     let one = false;
     let max = Infinity;
     let joinInvoice = false;
-    const orderBy: string[] = [];
+    const orderBy: Array<{ key: string; direction: 1 | -1 }> = [];
     const execute = () => {
       beforeQuery?.(q);
       if (errors.has(table)) return { data: null, error: { message: 'PRIVATE-DB-DIAGNOSTIC' } };
       let rows = (tables[table] ?? []).filter((r) => predicates.every((check) => check(r)));
-      if (orderBy.length) rows = rows.toSorted((a, b) => orderBy.reduce((result, key) => result || (
+      if (orderBy.length) rows = rows.toSorted((a, b) => orderBy.reduce((result, { key, direction }) => result || direction * (
         typeof a[key] === 'number' ? Number(a[key]) - Number(b[key]) : String(a[key]).localeCompare(String(b[key]))), 0));
       rows = rows.slice(0, max);
       if (q.operation === 'insert') {
@@ -155,7 +155,10 @@ function client() {
         } else throw new Error(`Unexpected or filter: ${filter}`);
         return builder;
       },
-      order: (key: string) => { orderBy.push(key); return builder; },
+      // Jak PostgREST: bez opcji rosnąco.
+      order: (key: string, options?: { ascending?: boolean }) => {
+        orderBy.push({ key, direction: options?.ascending === false ? -1 : 1 }); return builder;
+      },
       limit: (n: number) => { max = n; return builder; },
       update: (patch: Row) => { q.operation = 'update'; q.patch = patch; return builder; },
       insert: (patch: Row) => { q.operation = 'insert'; q.patch = patch; return builder; },
@@ -711,6 +714,13 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect((await cronRun()).map((data) => data.invoiceId)[0]).toBe(fresh);
   });
 
+  it('przy tej samej liczbie prób pierwszy jest starszy wpis', async () => {
+    tables.invoices = [];
+    for (let n = 1; n <= 50; n++) addReceipt(n, { download_attempts: 1, created_at: '2001-01-01' });
+    const older = addReceipt(51, { download_attempts: 1, created_at: '2000-01-01' });
+    expect((await cronRun()).map((data) => data.invoiceId)[0]).toBe(older);
+  });
+
   it('każdy wpis po limicie doczeka się próby, bez względu na wysokość licznika i liczbę wolnych miejsc', async () => {
     tables.invoices = [];
     for (let n = 1; n <= 120; n++) addReceipt(n, { download_attempts: n === 1 ? 14 : UPO_MAX_DOWNLOAD_ATTEMPTS });
@@ -833,6 +843,34 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     await runJob({ ...event, attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS - 1 } as typeof event);
     expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
       last_error: expect.stringContaining(UPO_RETRY_EXHAUSTED) });
+  });
+
+  it('inne zlecenie pobrało UPO tuż przed zapisem próby: pobrany wpis nie dostaje próby ani kodu po limicie', async () => {
+    tables.invoices = [oldInvoice()];
+    const attempts = UPO_MAX_DOWNLOAD_ATTEMPTS - 1;
+    tables.upo_receipts = [receipt({ download_attempts: attempts })];
+    let raced = false;
+    beforeQuery = (q) => {
+      if (q.table !== 'upo_receipts' || q.operation !== 'update' || !('download_attempts' in (q.patch ?? {}))) return;
+      raced = true;
+      Object.assign(tables.upo_receipts[0], { status: 'downloaded', last_error: null });
+    };
+    // To zlecenie pada na PDF, więc nic po nim nie poprawi wpisu.
+    mocks.render.mockRejectedValue(new Error('test-pdf'));
+    await expect(runDownloadUpo({ ...event, attemptsBefore: attempts } as typeof event, context)).rejects.toThrow('test-pdf');
+    expect(raced).toBe(true);
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', download_attempts: attempts, last_error: null });
+  });
+
+  it('inne zlecenie pobrało UPO tuż przed zapisem porażki: pobrany wpis nie wraca do nieudanych', async () => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    beforeQuery = (q) => {
+      if (q.table === 'upo_receipts' && q.patch?.status === 'failed') Object.assign(tables.upo_receipts[0], { status: 'downloaded' });
+    };
+    mocks.download.mockResolvedValue(failure('HTTP_503', true));
+    await expect(runDownloadUpo(event, context)).rejects.toThrow('Nie można zapisać nieudanego pobrania UPO');
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', download_attempts: 0, last_error: null });
   });
 
   it('zdarzenie po wysyłce (bez licznika) i dwa zlecenia z tym samym licznikiem to po jednej próbie', async () => {
