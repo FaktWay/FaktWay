@@ -3,13 +3,13 @@
  * terminie, w rzędzie przewijanym w bok (plan aplikacji, D14). Te same karty
  * rysują dane przykładowe i prawdziwe konto (Z-045).
  */
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { useStylKarty } from '@/komponenty/karta';
 import { Tekst } from '@/komponenty/tekst';
 import { dataKrotka, kwota } from '@/lib/format';
 import { kiedyTermin } from '@/lib/status-faktury';
-import { CEL_DOTYKU, MARGINES, ODSTEP } from '@/wyglad/odstepy';
+import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 
 type Props = {
   dzis: string;
@@ -19,6 +19,8 @@ type Props = {
 
 export function KartyTerminow({ dzis, terminy, onPress }: Props) {
   const stylKarty = useStylKarty();
+  // Przy dużym tekście kwota obok nazwy wychodziła poza ekran, więc stoi pod nią.
+  const pionowo = useWindowDimensions().fontScale >= SKALA_PIONOWA;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
       {terminy.map(({ termin, pozycje }) => (
@@ -33,7 +35,7 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
                 onPress={onPress}
                 accessibilityRole="button"
                 accessibilityLabel={`${p.nazwa}, ${kwota(p.kwotaGr)}, termin ${dataKrotka(termin)}`}
-                style={[styles.platnosc, stylKarty]}>
+                style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, stylKarty]}>
                 <Tekst styl="callout">{p.nazwa}</Tekst>
                 <Tekst styl="callout" waga="semibold" cyfry>
                   {kwota(p.kwotaGr)}
@@ -53,4 +55,5 @@ const styles = StyleSheet.create({
   kiedy: { paddingLeft: ODSTEP.xxs },
   platnosci: { flexDirection: 'row', gap: ODSTEP.s },
   platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
+  platnoscPionowa: { flexDirection: 'column', alignItems: 'flex-start', gap: ODSTEP.linia, paddingVertical: ODSTEP.s },
 });

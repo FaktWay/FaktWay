@@ -68,8 +68,9 @@ export function KartaWyniku({ podpis, wynik, opis, narastajaco, dniWMiesiacu, sr
   const pole = `${linia} L${x(dzis).toFixed(1)} ${podstawa.toFixed(1)} L${x(0).toFixed(1)} ${podstawa.toFixed(1)} Z`;
   const koniecX = x(dzis);
   const koniecY = y(punkty[dzis] ?? 0);
-  // Plakietka obok końca linii; za połową szerokości stoi po jego lewej stronie.
-  const plakietkaPoLewej = koniecX > szerokosc * 0.55;
+  // Plakietka obok końca linii, a gdy po prawej nie ma już miejsca (druga połowa miesiąca), pod wykresem:
+  // po lewej zakrywała linię (Z-045).
+  const plakietkaPodWykresem = duzyTekst || dzis / dniWMiesiacu > 0.55;
 
   return (
     <Karta style={styles.karta}>
@@ -106,20 +107,15 @@ export function KartaWyniku({ podpis, wynik, opis, narastajaco, dniWMiesiacu, sr
                     <Path d={linia} stroke={kolory.akcent} strokeWidth={3} fill="none" strokeLinejoin="round" strokeLinecap="round" />
                     <Circle cx={koniecX} cy={koniecY} r={5.5} fill={kolory.tloKomorki} stroke={kolory.akcent} strokeWidth={3} />
                   </Svg>
-                  {duzyTekst || plakietka === null ? null : (
-                    <View
-                      style={[
-                        styles.plakietka,
-                        { top: Math.max(0, koniecY - 12) },
-                        plakietkaPoLewej ? { right: szerokosc - koniecX + ODSTEP.s } : { left: koniecX + ODSTEP.s },
-                      ]}>
+                  {plakietkaPodWykresem || plakietka === null ? null : (
+                    <View style={[styles.plakietka, { top: Math.max(0, koniecY - 12), left: koniecX + ODSTEP.s }]}>
                       <Znacznik ton={tonPlakietki}>{plakietka}</Znacznik>
                     </View>
                   )}
                 </>
               ) : null}
             </View>
-            {duzyTekst && plakietka !== null ? (
+            {plakietkaPodWykresem && plakietka !== null ? (
               // Plakietka jest już w etykiecie nagłówka: czytnik ekranu nie czyta jej drugi raz.
               <View style={styles.plakietkaPod} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <View style={styles.plakietkaPodOpakowanie}>
@@ -167,7 +163,7 @@ const styles = StyleSheet.create({
   srodek: { textAlign: 'center' },
   wykres: { height: WYSOKOSC, marginTop: ODSTEP.xs },
   plakietka: { position: 'absolute' },
-  // Duży tekst: plakietka pod wykresem, wyśrodkowana, zawija się w obrębie karty.
+  // Plakietka pod wykresem, wyśrodkowana, zawija się w obrębie karty.
   plakietkaPod: { flexDirection: 'row', justifyContent: 'center' },
   plakietkaPodOpakowanie: { flexShrink: 1 },
   os: { flexDirection: 'row', justifyContent: 'space-between', gap: ODSTEP.xs },

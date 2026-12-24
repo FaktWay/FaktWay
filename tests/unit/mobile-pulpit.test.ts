@@ -275,8 +275,8 @@ describe('wykres karty wyniku', () => {
   it('linia średniej, plakietka i legenda stoją za warunkiem na średnią', () => {
     const KARTA = plik('komponenty/karta-wyniku.tsx');
     expect(KARTA).toContain('{sredniMiesiac === null ? null : (');
-    expect(KARTA.match(/duzyTekst \|\| plakietka === null \? null : \(/g)).toHaveLength(2);
-    expect(KARTA.match(/duzyTekst && plakietka !== null \? \(/g)).toHaveLength(2);
+    expect(KARTA.match(/(?:duzyTekst|plakietkaPodWykresem) \|\| plakietka === null \? null : \(/g)).toHaveLength(2);
+    expect(KARTA.match(/(?:duzyTekst|plakietkaPodWykresem) && plakietka !== null \? \(/g)).toHaveLength(2);
     expect(KARTA.match(/przerywana: średni miesiąc/g)).toHaveLength(2);
   });
 });

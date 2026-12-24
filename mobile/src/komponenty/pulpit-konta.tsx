@@ -91,12 +91,14 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
 
   // Bez firmy nie ma o co pytać: konto jeszcze się wczytuje, nie wczytało się albo nie ma żadnej firmy.
   if (!firma) {
+    const bezFirmy = konto.konto?.firmy.length === 0 && dane.stan === 'gotowe';
     return (
       <Ekran pasek={pasek}>
-        <EkranListy onOdswiez={dane.odswiez}>
+        {/* Gradient tylko pod kartami szkieletu: zdania pustego stanu i błędu traciłyby na nim kontrast. */}
+        <EkranListy gradient={dane.stan === 'blad' || bezFirmy ? undefined : 'pod-paskiem'} onOdswiez={dane.odswiez}>
           {dane.stan === 'blad' ? (
             <StanBledu dane={dane} tytul="Nie udało się wczytać Pulpitu" />
-          ) : konto.konto?.firmy.length === 0 && dane.stan === 'gotowe' ? (
+          ) : bezFirmy ? (
             <StanPusty ikona="building2-line" tytul="Konto bez firmy" opis="Pulpit pokaże wynik, gdy dodasz firmę albo dołączysz do firmy na faktway.pl." akcja={{ tytul: 'Sprawdź ponownie', onPress: () => void dane.odswiez() }} />
           ) : (
             <Szkielet />
@@ -198,7 +200,8 @@ function Wynik({ pulpit }: { pulpit: StanOdczytu<PulpitOdpowiedz> }) {
       podpis={karta.podpis}
       wynik={karta.wynikGr}
       opis={opis}
-      narastajaco={karta.narastajacoGr}
+      // Bez dokumentów wykres byłby pustym polem z płaską linią.
+      narastajaco={karta.pusty ? null : karta.narastajacoGr}
       dniWMiesiacu={karta.dniWMiesiacu}
       sredniMiesiac={karta.sredniGr}
       od={dataKrotka(karta.pierwszyDzien)}
@@ -258,7 +261,8 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
             key={k.id}
             tytul={k.dostawca}
             kategoria={k.kategoria}
-            podtytul={`${ZRODLO[k.zrodlo]} · ${dataKrotka(k.data)}`}
+            // Twarda spacja w dacie: na małym telefonie wiersz łamał się na „15” i „gru”.
+            podtytul={`${ZRODLO[k.zrodlo]} · ${dataKrotka(k.data).replace(' ', '\u00a0')}`}
             wartosc={brutto}
             wartoscKolor="etykieta"
             prawaStrona={<View style={[styles.kropka, { backgroundColor: kolory.akcent }]} />}
