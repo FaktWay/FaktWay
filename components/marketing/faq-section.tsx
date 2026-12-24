@@ -3,7 +3,7 @@ import { PRICE_PER_MONTH, TRIAL_DAYS } from '@/lib/billing/pricing';
 const FAQS = [
   {
     q: 'Co to jest KSeF i czy muszę go używać?',
-    a: 'KSeF (Krajowy System e-Faktur) to ministerski system odbioru faktur w Polsce. Od lutego 2026 jest obowiązkowy dla wszystkich firm wystawiających faktury VAT. Bez integracji z KSeF Twoja faktura jest nieważna.',
+    a: 'KSeF (Krajowy System e-Faktur) to państwowy system do wystawiania i odbierania faktur. Obowiązek wystawiania w nim faktur działa od 1 lutego 2026 dla firm, u których sprzedaż z podatkiem przekroczyła w 2024 r. 200 mln zł, a dla pozostałych podatników od 1 kwietnia 2026. Do 31 grudnia 2026 poza KSeF można wystawiać faktury, jeśli sprzedaż z podatkiem na takich fakturach nie przekracza w miesiącu 10 000 zł. Stałe wyjątki, np. faktury dla osób prywatnych, wymienia art. 106ga ust. 2 ustawy o VAT. To informacja ogólna, nie porada podatkowa.',
   },
   {
     q: 'Czy migracja z innych apek jest skomplikowana?',
