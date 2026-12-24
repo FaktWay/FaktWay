@@ -1,5 +1,5 @@
 /**
- * Kwoty zatwierdzone przez biuro (Z-025, migracja 00245): zatwierdzenie,
+ * Kwoty zatwierdzone przez biuro (Z-025, migracja 00245; Z-046, 00250): zatwierdzenie,
  * wysłanie, „zapłacone” i odczyt.
  *
  * Wszystko klientem z sesji użytkownika: o tym, kto może, decyduje baza
@@ -33,6 +33,13 @@ export interface BiuroKwotaRow {
   wyslano_o: string | null;
   zaplacono_o: string | null;
   zaplacil: string | null;
+}
+
+/** Wynik `moje_poprzednio_zaplacone` (00250). */
+export interface PoprzedniaZaplataRow {
+  rodzaj: RodzajKwoty;
+  kwota_gr: number;
+  zaplacono_o: string;
 }
 
 /** Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. */
@@ -186,6 +193,58 @@ async function najnowszaWersja(
  */
 export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, miesiac?: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, true);
+}
+
+/** Jedna kwota firmy, jeśli ta osoba ją widzi (RLS): klient nie dostaje cudzej, niewysłanej ani zastąpionej nowszą. */
+export async function czytajKwote(client: SupabaseClient, tenantId: string, kwotaId: string): Promise<{ ok: true; kwota: BiuroKwotaRow | null } | Odmowa> {
+  try {
+    const { data, error } = await client.from('biuro_kwoty').select('*').eq('tenant_id', tenantId).eq('id', kwotaId).maybeSingle();
+    if (error) return odmowa('odczyt kwoty', error);
+    if (data !== null && !poprawnaKwota(data)) throw new Error('wiersz poza kształtem z 00245');
+    return { ok: true, kwota: data };
+  } catch (e) {
+    return wyjatek('odczyt kwoty', e);
+  }
+}
+
+/**
+ * Kwoty, które klient zapłacił, zanim biuro wysłało inną w wersji `wersja`:
+ * najwyżej jedna na rodzaj, bez rodzajów z tą samą kwotą. Firma z nagłówka
+ * aktywnej firmy klienta bazy.
+ */
+export async function czytajPoprzednioZaplacone(
+  client: SupabaseClient,
+  miesiac: string,
+  wersja: number,
+): Promise<{ ok: true; zaplaty: PoprzedniaZaplataRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client.rpc('moje_poprzednio_zaplacone', { p_miesiac: `${miesiac}-01`, p_wersja: wersja });
+    if (error) return odmowa('poprzednie zapłaty', error);
+    const poprawna = (w: Partial<PoprzedniaZaplataRow> | null) =>
+      (RODZAJE_KWOT as readonly unknown[]).includes(w?.rodzaj) && Number.isSafeInteger(w?.kwota_gr) && typeof w?.zaplacono_o === 'string';
+    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00250');
+    return { ok: true, zaplaty: data as PoprzedniaZaplataRow[] };
+  } catch (e) {
+    return wyjatek('poprzednie zapłaty', e);
+  }
+}
+
+/**
+ * Ten sam warunek co w `klient_oznacz_zaplacone` (00245): owner albo admin firmy,
+ * ale nie pracownik biura, które ją prowadzi. Decyduje i tak baza; to jest dla
+ * ekranu, żeby nie pokazywał przycisku, który odmówi.
+ */
+export async function czyMozeOznaczycZaplate(client: SupabaseClient, tenantId: string, rola: string): Promise<{ ok: true; moze: boolean } | Odmowa> {
+  if (rola !== 'owner' && rola !== 'admin') return { ok: true, moze: false };
+  try {
+    // Filtr w bazie: bez niego długa lista klientów biura byłaby ucięta przez PostgREST.
+    const { data, error } = await client.rpc('moi_klienci_biura').select('tenant_id').eq('tenant_id', tenantId);
+    if (error) return odmowa('prawo do oznaczenia zapłaty', error);
+    if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
+    return { ok: true, moze: data.length === 0 };
+  } catch (e) {
+    return wyjatek('prawo do oznaczenia zapłaty', e);
+  }
 }
 
 /** Dla panelu biura: ostatnia zatwierdzona wersja, także niewysłana (`wyslano_o` puste). */

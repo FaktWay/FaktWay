@@ -39,15 +39,17 @@ function warunek(w: Wiersz, tekst: string): boolean {
   return v !== null && (op === 'eq') === (v === wartosc);
 }
 
-function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; klienci?: Wiersz[]; bladKlienta?: boolean } = {}) {
+function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; klienci?: Wiersz[]; bladKlienta?: boolean; wTrakcie?: Wiersz[]; poKontroli?: Wiersz[] } = {}) {
   let strony = 0;
   const from = (tabela: string) => {
     const tabele: Record<string, Wiersz[]> = { tenants: o.tenants ?? [{ id: T, nip: '1234567890' }], biuro_klienci: o.klienci ?? [], invoices };
     let wynik = tabele[tabela];
     let limit = Infinity;
+    let kontrola = false;
     const q: Record<string, unknown> = {};
     const filtr = (f: (w: Wiersz) => boolean) => { wynik = wynik.filter(f); return q; };
-    q.select = () => q;
+    // Pełny wiersz czyta tylko kontrola środowiska KSeF, ostatni odczyt faktur.
+    q.select = (kolumny: string) => { kontrola = kolumny === '*'; return q; };
     q.eq = (k: string, v: unknown) => filtr((w) => w[k] === v);
     q.not = (k: string) => filtr((w) => w[k] !== null);
     q.or = (tekst: string) => filtr((w) => tekst.split(',').some((t) => warunek(w, t)));
@@ -61,9 +63,13 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; 
     q.returns = () => q;
     q.maybeSingle = async () => (tabela === 'biuro_klienci' && o.bladKlienta ? { data: null, error: { message: 'awaria klienta' } } : { data: wynik[0] ?? null, error: null });
     q.then = (ok: (w: unknown) => unknown) => {
+      const strona = { data: wynik.slice(0, limit), error: null, count: wynik.length };
+      // Faktury zapisane po pierwszej stronie sprzedaży, czyli w trakcie odczytu, i te zapisane dopiero po kontroli.
+      if (limit !== Infinity && strony === 0) invoices = [...invoices, ...(o.wTrakcie ?? [])];
+      if (kontrola) invoices = [...invoices, ...(o.poKontroli ?? [])];
       if (limit !== Infinity) strony += 1;
       const padla = limit !== Infinity && strony === o.bladStrony;
-      return Promise.resolve(padla ? { data: null, error: { message: 'awaria' } } : { data: wynik.slice(0, limit), error: null, count: wynik.length }).then(ok);
+      return Promise.resolve(padla ? { data: null, error: { message: 'awaria' } } : strona).then(ok);
     };
     return q;
   };
@@ -81,7 +87,7 @@ describe('czytajFakturyFirmy: które faktury', () => {
     const wynik = await czytajFakturyFirmy(baza([
       wiersz(1, { issue_date: '2026-09-30' }), wiersz(2, { issue_date: '2026-10-01' }), zakup(3, { issue_date: '2026-11-30', seller_name: 'Sprzedawca' }),
       wiersz(4, { issue_date: '2026-12-15' }), wiersz(5, { ksef_number: null }), wiersz(6, { ksef_status: 'rejected' }),
-      wiersz(8, { tenant_id: 'inna' }), wiersz(9, { issue_date: '2026-12-16' }),
+      wiersz(8, { tenant_id: 'inna' }), wiersz(9, { issue_date: '2026-12-16' }), wiersz(13, { tenant_id: 'inna', ksef_environment: null }),
       zakup(10, { ksef_number: nr(10, '20261031') }), zakup(11, { ksef_number: nr(11, '20261201') }), zakup(12, { ksef_number: nr(12, '20261101'), issue_date: '2026-08-05' }),
     ]), T, '2026-11', PUSTY, DZIS);
     expect(wynik).toMatchObject({ nip: '1234567890', miesiac: '2026-11', rodzaj: null });
@@ -102,8 +108,29 @@ describe('czytajFakturyFirmy: które faktury', () => {
     await expect(czytaj(duzo, { bladStrony: 2 })).rejects.toThrow('awaria');
   });
 
-  it('brak dostępu do firmy i faktury bez środowiska KSeF zatrzymują odczyt', async () => {
+  it('brak dostępu do firmy zatrzymuje odczyt', async () => {
     await expect(czytaj([], { tenants: [] })).rejects.toThrow('brak dostępu');
+  });
+
+  const wMiesiacu = (n: number, dzien: string, pola: Wiersz) =>
+    ('direction' in pola ? zakup(n, { ...pola, ksef_number: nr(n, dzien.replaceAll('-', '')), issue_date: dzien }) : wiersz(n, { ...pola, issue_date: dzien }));
+  it.each([
+    ['sprzedaż bez środowiska', { ksef_environment: null }, ['2026-10-01', '2026-12-15'], ['2026-09-30', '2026-12-16']],
+    ['sprzedaż z innego środowiska', { ksef_environment: 'production' }, ['2026-10-01', '2026-12-15'], ['2026-09-30', '2026-12-16']],
+    ['zakup bez środowiska', { direction: 'incoming', ksef_environment: null }, ['2026-11-01', '2026-11-30'], ['2026-10-31', '2026-12-01']],
+    ['zakup z innego środowiska', { direction: 'incoming', ksef_environment: 'production' }, ['2026-11-01', '2026-11-30'], ['2026-10-31', '2026-12-01']],
+  ])('%s zatrzymuje odczyt w czytanym zakresie, a poza nim nie', async (_opis, pola, w, poza) => {
+    for (const dzien of w) await expect(czytaj([wiersz(1), wMiesiacu(2, dzien, pola)])).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
+    for (const dzien of poza) expect(await czytaj([wiersz(1), wMiesiacu(2, dzien, pola)])).toHaveLength(1);
+  });
+
+  it('faktura z innego środowiska albo bez niego, zapisana w trakcie odczytu, zatrzymuje go, a po kontroli nie wchodzi do porównania', async () => {
+    const zle = [wiersz(2, { ksef_environment: 'production' }), wiersz(3, { ksef_environment: null })];
+    for (const zla of zle) await expect(czytaj([wiersz(1)], { wTrakcie: [zla] })).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
+    expect((await czytaj([wiersz(1)], { poKontroli: [...zle, wiersz(4)] })).map((f) => f.numerKsef)).toEqual(['K1']);
+  });
+
+  it('dawne faktury i korekty bez środowiska KSeF zatrzymują odczyt', async () => {
     const odmowa = { name: 'AcceptedInvoiceEnvironmentIncompleteError' };
     for (const zla of [
       wiersz(1, { ksef_environment: null, issue_date: '2026-12-15' }), wiersz(1, { ksef_environment: 'production' }), zakup(1, { ksef_environment: null, issue_date: '2026-08-01' }),
