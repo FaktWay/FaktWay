@@ -156,6 +156,9 @@
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
         "lib/biuro/korygowane-faktury.ts",
+        "lib/expenses/zakup-z-zagranicy.ts",
+        "app/actions/zakup-z-zagranicy.ts",
+        "supabase/migrations/00262_zakupy_z_zagranicy.sql",
         "lib/biuro/ocena-jpk.ts"
       ]
     },
@@ -169,6 +172,8 @@
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
+        "lib/biuro/wysylka.ts",
+        "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",

@@ -142,6 +142,12 @@ export interface DaneKlienta {
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
 }
 
+/** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
+export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'biuroId' | 'wyliczenie' | 'zatwierdzone'>;
+
+/** Do wysłania kwot (Z-054): także sprzedaż i sprawdzone wyjątki, bo faktura spoza wyliczenia nie zmienia kwoty (`sprzedazDoSprawdzenia`). */
+export type MiesiacDoWysylki = ZatwierdzonyMiesiac & Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>;
+
 export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
 
 export type OtwartyKlient =
@@ -168,6 +174,8 @@ export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
   }
 }
 
+const KWOTY_NIEODCZYTANE = 'Nie udało się odczytać zatwierdzonych kwot.';
+
 /** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
 export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
   const otwarty = await otworzKlienta(tenantId);
@@ -188,9 +196,23 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
-    czesc('zatwierdzone kwoty', 'Nie udało się odczytać zatwierdzonych kwot.', async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
+    czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
   return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone } };
+}
+
+/** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
+export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string): Promise<{ ok: true; dane: MiesiacDoWysylki } | Extract<OtwartyKlient, { ok: false }>> {
+  const otwarty = await otworzKlienta(tenantId);
+  if (!otwarty.ok) return otwarty;
+  const { client, userId, biuroId, rodzaj } = otwarty;
+  const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
+  const [sprzedaz, wyliczenie, zatwierdzone] = await Promise.all([
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
+  ]);
+  return { ok: true, dane: { rodzaj, biuroId, sprzedaz, wyliczenie, zapis, zatwierdzone } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
