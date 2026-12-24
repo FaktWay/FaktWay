@@ -53,6 +53,11 @@ const WYSYLKA_NIEDOSTEPNA =
 
 const wysylkaSchema = plikVatSchema.extend({ kwotaGr: daneAutoryzujaceSchema.shape.kwotaGr });
 
+/**
+ * `firma` pomijają tylko status i UPO: szukają wysyłki po id i firmie. Gdy klucz
+ * `expectedTenantId` jest podany, każda wartość inna niż aktywna firma, także
+ * pusta, `null` i `undefined`, to odmowa (`requireUserAndActiveOrg`).
+ */
 async function kontekst(role: UserRole[], firma: Partial<FormTenantCheck> = {}): Promise<AuthContext | string> {
   try {
     return await requireOrgRole(role, firma);
