@@ -305,6 +305,8 @@ describe('GET /api/mobile/v1/biuro/logo', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     bezSladuPliku(await wszystko(response));
     expect(fake.captureMessage).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalled();
+    bezSladuPliku(JSON.stringify([vi.mocked(console.error).mock.calls.map((c) => c.map(String)), fake.captureMessage.mock.calls]));
     expect(await biuro()).toEqual({ nazwa: NAZWA, logo: expect.any(String) });
   });
 
