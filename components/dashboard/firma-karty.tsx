@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, type ReactNode } from 'react';
 
 /** `null`: bez dostawcy (onboarding, test), też odmowa. Pusty tekst: ramka i strona są z różnych firm. */
 const FirmaKartyContext = createContext<string | null>(null);
@@ -17,11 +17,16 @@ const FirmaKartyContext = createContext<string | null>(null);
  * pod menu firmy A może stać formularz z danymi firmy B. Taka karta nie wie,
  * czyje dane zapisuje: oddaje pustą firmę i serwer odmawia zawsze, także gdy
  * aktywna firma wróci na A. Odświeżenie strony wyrównuje obie.
+ *
+ * `key`: nowe dane strony dla innej firmy montują formularze od nowa. Inaczej
+ * pola trzymałyby wartości firmy B, a po powrocie na A zapisały je w A.
  */
 export function FirmaKarty({ id, children }: { id: string; children: ReactNode }) {
   const ramka = useContext(FirmaKartyContext);
   return (
-    <FirmaKartyContext.Provider value={ramka === null || ramka === id ? id : ''}>{children}</FirmaKartyContext.Provider>
+    <FirmaKartyContext.Provider value={ramka === null || ramka === id ? id : ''}>
+      <Fragment key={id}>{children}</Fragment>
+    </FirmaKartyContext.Provider>
   );
 }
 

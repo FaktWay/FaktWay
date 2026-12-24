@@ -80,6 +80,8 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
   czytajEwidencje: (_c: unknown, t: string, rok: number, opcje: object) => odczyt(`ewidencja ${JSON.stringify([t, rok, wersjeW(opcje)])}`, () => m.ewidencja),
 }));
+// Z-087: firma nic nie oznaczyła; ten odczyt nie wchodzi do śladu, więc migawka sprzed Z-087 porównuje same odpowiedzi.
+vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<object>()), czytajPozaZdrowotna: async () => null }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({
   czytajKpir: (_c: unknown, t: string, rok: number, opcje: object) => odczyt(`kpir-${rok} ${JSON.stringify([t, wersjeW(opcje)])}`, () => m.kpir[rok]),
 }));

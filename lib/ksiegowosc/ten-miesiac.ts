@@ -24,6 +24,8 @@
  *   (`pit.ts`), a składka zdrowotna od dochodu z poprzedniego miesiąca (za
  *   styczeń z grudnia, więc z KPiR roku poprzedniego). Po stracie wcześniej
  *   w tym samym roku kwota tylko wtedy, gdy strata jej nie zmienia (Z-086).
+ * - Oznaczona sprzedaż rzeczy używanych w firmie (Z-087, `pozaZdrowotna`) nie
+ *   wchodzi do progu ani dochodu składki zdrowotnej; podatek i VAT jej nie pomijają.
  * - VAT (K7.1): przy czynnym VAT pozycja z P_51 deklaracji (`vat.ts`) i terminem
  *   25.; kwoty liczy odczyt VAT (`vat-dane.ts`), tu powstaje sama pozycja.
  */
@@ -40,6 +42,7 @@ import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
 import { PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+import type { PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import type { WynikVat } from '@/lib/ksiegowosc/vat';
 import type { ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 
@@ -149,7 +152,15 @@ export interface WejscieMiesiaca {
   /** Wszystkie zapłacone wersje rozliczeń do tego miesiąca (odliczenia liczą się po dniu zapłaty). */
   platnosci: readonly Platnosc[];
   parametry: (rok: number) => ParametryRoku | null;
+  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami. Do skrótu (D6) wchodzi przez próg albo dochód składki. */
+  pozaZdrowotna?: PozaZdrowotna | null;
 }
+
+/** Czy wiersz księgi wchodzi do podstawy składki zdrowotnej (Z-087). */
+const doZdrowotnej =
+  (poza: PozaZdrowotna | null | undefined) =>
+  ({ zrodlo }: { zrodlo: { typ: string; id: string } }): boolean =>
+    !(zrodlo.typ === 'faktura' && poza?.faktury.has(zrodlo.id)) && !(zrodlo.typ === 'wpis' && poza?.wpisy.has(zrodlo.id));
 
 const PROFIL = 'Ustawienia są w Księgowości, w zakładce „Ustawienia podatkowe”.';
 
@@ -336,7 +347,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
     if (brakEwidencji) return { ok: false, brak: brakEwidencji };
     const podzial = brakPodzialu(w.platnosci, `${rok}-01`, w.miesiac);
     if (podzial) return { ok: false, brak: podzial };
-    const przychodNarastajacoGr = sumyOkresu(wierszeOkresu(ewidencja, `${rok}-01-01`, koniec)).razemGr;
+    const przychodNarastajacoGr = sumyOkresu(wierszeOkresu(ewidencja, `${rok}-01-01`, koniec).filter(doZdrowotnej(w.pozaZdrowotna))).razemGr;
     const spoleczneNarastajacoGr = przyrosty
       .filter((z) => z.rodzaj === 'zus_spoleczne' && z.miesiacZaplaty >= `${rok}-01` && z.miesiacZaplaty <= w.miesiac)
       .reduce((s, z) => s + z.spoleczneBezFpGr, 0);
@@ -504,7 +515,7 @@ function miesiacKpir(
     for (let m = 1; m <= Number(poprzedni.slice(5, 7)); m++) {
       const miesiac = miesiacNr(rokDochodu, m);
       const g = monthRange(miesiac);
-      const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to));
+      const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to).filter(doZdrowotnej(w.pozaZdrowotna)));
       dochod = sumy.przychodGr - sumy.kosztyGr - zaplaconeW(miesiac, 'zus_spoleczne', 'spoleczneBezFpGr');
       // Strata zużyta przed tym miesiącem już na niego nie wpływa, więc powód jej nie nazywa.
       if (strataGr === 0) zeStrata = [];

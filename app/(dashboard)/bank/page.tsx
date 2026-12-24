@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { BankView } from '@/components/bank/bank-view';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
 import { matchInvoice, type MatchResult } from '@/lib/import/bank/dopasowanie';
@@ -73,7 +74,7 @@ export default async function BankPage() {
   }
 
   return (
-    <BankView
+    <FirmaKarty id={tenantId}><BankView
       data={data}
       invoices={invoices}
       proposals={proposals}
@@ -82,6 +83,6 @@ export default async function BankPage() {
       canWriteTax={role === 'owner' || role === 'admin'}
       expenses={await expensesRead}
       canWriteExpenses={canChangeExpensePayment(role)}
-    />
+    /></FirmaKarty>
   );
 }
