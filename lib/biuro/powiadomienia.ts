@@ -3,16 +3,17 @@
  * kwotach. Sam zapis w `app_notifications`, bez push (Z-049).
  *
  * Są dodatkiem do pracy, która już się udała (karty pytań, wysłane kwoty), więc
- * żadna funkcja nie rzuca: błąd idzie do logu i Sentry i wraca jako `blad`.
+ * zapis nie rzuca: błąd idzie do logu i Sentry i wraca jako `blad`.
  */
 
 import * as Sentry from '@sentry/nextjs';
 
 import { publishAppNotification } from '@/lib/app-notifications/publish';
-import { biuroKwotyNotification, biuroPytaniaNotification } from '@/lib/app-notifications/texts';
+import { biuroKwotyNotification, biuroPytaniaNotification, kluczKwotBiura } from '@/lib/app-notifications/texts';
 import type { AppNotificationInput } from '@/lib/app-notifications/types';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export type WynikPowiadomienia =
@@ -42,6 +43,23 @@ export function powiadomOKwotach(tenantId: string, miesiac: string, wersja: numb
     }
     return biuroKwotyNotification({ tenantId, nazwaBiura, miesiac, wersja });
   });
+}
+
+/**
+ * Firmy z `wersje` (firma → wysłana wersja kwot) bez żadnego wpisu o tej wersji: zapis padł albo praca
+ * urwała się po wysłaniu. Zapis to jeden INSERT dla wszystkich członków firmy, więc jeden wpis znaczy komplet. Klucz serwisowy, bo RLS oddaje każdemu tylko jego wpisy;
+ * firmy podaje wołający, już po sprawdzeniu dostępu. Błąd odczytu rzuca.
+ */
+export async function firmyBezPowiadomieniaOKwotach(miesiac: string, wersje: ReadonlyMap<string, number>): Promise<Set<string>> {
+  const klucze = [...new Set([...wersje.values()].map((w) => kluczKwotBiura(miesiac, w)))];
+  const db = createAdminClient();
+  const wpisy = await readAllByIdInList<{ id: string; tenant_id: string; object_key: string }>('powiadomienia o kwotach', [...wersje.keys()], (firmy, afterId, limit) => {
+    let q = db.from('app_notifications').select('id, tenant_id, object_key').eq('kind', 'biuro_kwoty').in('object_key', klucze).in('tenant_id', firmy);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  const sa = new Set(wpisy.map((w) => `${w.tenant_id} ${w.object_key}`));
+  return new Set([...wersje].filter(([firma, wersja]) => !sa.has(`${firma} ${kluczKwotBiura(miesiac, wersja)}`)).map(([firma]) => firma));
 }
 
 async function powiadom(
