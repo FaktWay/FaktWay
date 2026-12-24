@@ -111,7 +111,7 @@ describe('odpytywanie', () => {
 
 describe('gdy odczyt się nie udaje', () => {
   it('jedna awaria nic nie zmienia, trzy z rzędu mówią, że lista może być nieaktualna; udany odczyt zdejmuje komunikat', async () => {
-    m.akcja.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ success: false, koniec: false });
+    m.akcja.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ success: false });
     await pokaz(CZEKA);
     await minie(16_000);
     expect(tekst()).not.toContain('nieaktualna');
@@ -123,11 +123,31 @@ describe('gdy odczyt się nie udaje', () => {
     expect(tekst()).not.toContain('nieaktualna');
   });
 
-  it.each([
-    ['odmowa dostępu', () => m.akcja.mockResolvedValue({ success: false, koniec: true })],
-    ['akcja nieznana po nowym wdrożeniu', () => { m.nieznana = true; m.akcja.mockRejectedValue(new Error('unrecognized')); }],
-  ])('%s kończy odpytywanie z komunikatem', async (_opis, ustaw) => {
-    ustaw();
+  it('odmowa nie kończy odpytywania: limit logowania mija, a nowa odpowiedź dochodzi sama', async () => {
+    m.akcja.mockResolvedValue({ success: false });
+    await pokaz(CZEKA);
+    await minie(5 * 60_000);
+    expect(tekst()).toContain('Lista może być nieaktualna');
+    m.akcja.mockResolvedValue({ success: true, dane: ODPOWIEDZIAL });
+    await minie(NAJPOZNIEJ_MS);
+    expect(tekst()).toContain('Prywatne');
+    expect(tekst()).not.toContain('nieaktualna');
+  });
+
+  it('udane „Spróbuj ponownie” zdejmuje komunikat od razu', async () => {
+    m.akcja.mockResolvedValue({ success: false });
+    await pokaz(CZEKA);
+    await minie(30_000);
+    expect(tekst()).toContain('nieaktualna');
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Spróbuj ponownie')!.click());
+    expect(m.refresh).toHaveBeenCalledTimes(1);
+    await pokaz(ODPOWIEDZIAL);
+    expect(tekst()).not.toContain('nieaktualna');
+  });
+
+  it('akcja nieznana po nowym wdrożeniu kończy odpytywanie z komunikatem', async () => {
+    m.nieznana = true;
+    m.akcja.mockRejectedValue(new Error('unrecognized'));
     await pokaz(CZEKA);
     await minie(60_000);
     expect(m.akcja).toHaveBeenCalledTimes(1);
@@ -150,6 +170,11 @@ describe('gdy odczyt się nie udaje', () => {
     await pokaz(ODPOWIEDZIAL);
     expect(tekst()).toContain('Prywatne');
   });
+});
+
+it('pusta lista mówi, których pytań dotyczy: odpowiedź na pytanie z późniejszego miesiąca jest na innym ekranie', async () => {
+  await pokaz(CZEKA);
+  expect(tekst()).toContain('Od 1 listopada 2026 nie ma odpowiedzi na pytania z tego miesiąca i wcześniejszych.');
 });
 
 it('odpowiedź bez zapisanej treści mówi o tym wprost', async () => {

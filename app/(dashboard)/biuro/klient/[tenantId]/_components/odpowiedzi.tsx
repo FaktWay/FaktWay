@@ -34,7 +34,10 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
   if (zeStrony !== poczatkowe) {
     setZeStrony(poczatkowe);
     // Nieudany odczyt przy odświeżeniu strony nie zabiera listy, która już jest na ekranie.
-    if (poczatkowe) setDane(poczatkowe);
+    if (poczatkowe) {
+      setDane(poczatkowe);
+      setNieaktualne(false);
+    }
   }
   const pokazane = useRef(dane);
   useEffect(() => {
@@ -48,17 +51,13 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
       nieudane += 1;
       if (nieudane >= NIEUDANE_DO_KOMUNIKATU) setNieaktualne(true);
     };
-    const koniec = () => {
-      stop();
-      setNieaktualne(true);
-    };
     const stop: () => void = startPollLoop({
       schedule: ODPOWIEDZI_POLL,
       poll: async () => {
         try {
           const wynik = await odpowiedziKlientaAction({ tenantId, miesiac });
           if (!aktywne) return;
-          if (!wynik.success) return wynik.koniec ? koniec() : nieUdaloSie();
+          if (!wynik.success) return nieUdaloSie();
           nieudane = 0;
           setNieaktualne(false);
           if (JSON.stringify(wynik.dane) === JSON.stringify(pokazane.current)) return;
@@ -66,9 +65,10 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
           router.refresh();
         } catch (blad) {
           if (!aktywne) return;
-          // Po nowym wdrożeniu serwer nie zna akcji z otwartej strony.
-          if (unstable_isUnrecognizedActionError(blad)) koniec();
-          else nieUdaloSie();
+          if (!unstable_isUnrecognizedActionError(blad)) return nieUdaloSie();
+          // Po nowym wdrożeniu serwer nie zna akcji z otwartej strony. „Spróbuj ponownie” wczyta ją od nowa.
+          stop();
+          setNieaktualne(true);
         }
       },
     });
@@ -92,22 +92,26 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
         </Alert>
       ) : null}
       {dane ? (
-        <div aria-live="polite" className="bg-card divide-y border text-sm">
-          {dane.odpowiedzi.length > 0 ? (
-            <ul aria-labelledby="odpowiedzi-klienta" className="divide-y">
-              {dane.odpowiedzi.map((o) => (
-                <li key={o.id} data-odpowiedz={o.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
-                  <Pytanie tekst={o.pytanie} miesiac={o.miesiac} />
-                  <div className="min-w-0">
-                    <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.'}</p>
-                    <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground px-4 py-3">Od początku tego miesiąca klient nie odpowiedział na żadne pytanie.</p>
-          )}
+        <div className="bg-card divide-y border text-sm">
+          <div aria-live="polite">
+            {dane.odpowiedzi.length > 0 ? (
+              <ul aria-labelledby="odpowiedzi-klienta" className="divide-y">
+                {dane.odpowiedzi.map((o) => (
+                  <li key={o.id} data-odpowiedz={o.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
+                    <Pytanie tekst={o.pytanie} miesiac={o.miesiac} />
+                    <div className="min-w-0">
+                      <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.'}</p>
+                      <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground px-4 py-3">
+                Od {dzienSlownie(`${miesiac}-01T12:00:00Z`)} nie ma odpowiedzi na pytania z tego miesiąca i wcześniejszych.
+              </p>
+            )}
+          </div>
           <div className="flex flex-col">
             <h3 id="pytania-czekaja" className="px-4 pt-3 font-medium">
               Czekają na klienta <span className="text-muted-foreground font-normal">({dane.czekaja.length})</span>

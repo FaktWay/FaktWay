@@ -432,19 +432,19 @@ describe('„Odpowiedzi klienta” (Z-034)', () => {
       });
     });
 
-    it.each<[string, () => void, Parameters<typeof zapytaj>, boolean]>([
-      ['wyłączona flaga', () => { m.flaga = false; }, [], true],
-      ['osoba spoza biura', () => ustawBaze({ biura: [] }), [], true],
-      ['firma bez membership', () => ustawBaze({ klienci: [] }), [], true],
-      ['wygasła sesja', () => m.sesja.mockRejectedValue(new ActionAuthError('Niezalogowany')), [], true],
-      ['przyszły miesiąc', () => {}, ['2027-01'], true],
-      ['zły identyfikator firmy', () => {}, ['2026-11', 'nie-uuid'], true],
-      ['awaria bazy', () => ustawBaze({ pada: ['flo_proposals'] }), [], false],
-      ['awaria listy biur', () => { (m.baza as { rpc: unknown }).rpc = async () => ({ data: null, error: { message: 'awaria' } }); }, [], false],
-    ])('%s: bez danych', async (_opis, ustaw, wejscie, koniec) => {
+    it.each<[string, () => void, Parameters<typeof zapytaj>]>([
+      ['wyłączona flaga', () => { m.flaga = false; }, []],
+      ['osoba spoza biura', () => ustawBaze({ biura: [] }), []],
+      ['firma bez membership', () => ustawBaze({ klienci: [] }), []],
+      ['wygasła sesja', () => m.sesja.mockRejectedValue(new ActionAuthError('Niezalogowany')), []],
+      ['przyszły miesiąc', () => {}, ['2027-01']],
+      ['zły identyfikator firmy', () => {}, ['2026-11', 'nie-uuid']],
+      ['awaria bazy', () => ustawBaze({ pada: ['flo_proposals'] }), []],
+      ['awaria listy biur', () => { (m.baza as { rpc: unknown }).rpc = async () => ({ data: null, error: { message: 'awaria' } }); }, []],
+    ])('%s: bez danych', async (_opis, ustaw, wejscie) => {
       ustawBaze({ tabele: { flo_proposals: [pytanie()] } });
       ustaw();
-      expect(await zapytaj(...wejscie)).toEqual({ success: false, koniec });
+      expect(await zapytaj(...wejscie)).toEqual({ success: false });
     });
   });
 });

@@ -92,11 +92,14 @@ async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: 
 
 type Przycisk = (akcja: FloAction) => boolean;
 
-/** Odrzucenia, które są odpowiedzią klienta, i przycisk, którym się je daje (`components/flo/thread-client.tsx`). */
+/**
+ * Odrzucenia, które są odpowiedzią klienta, i przycisk, którym się je daje (`components/flo/thread-client.tsx`).
+ * `slowa` są dla karty bez takiego przycisku: `never_subject` wysyła telefon przy brakującym dokumencie (Z-007).
+ */
 const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa: string }>> = {
   not_now: { przycisk: (a) => a.intent === 'dismiss' || a.intent === 'snooze', slowa: 'Nie teraz' },
   never: { przycisk: (a) => a.intent === 'mute' && a.scope !== 'subject', slowa: 'Nigdy więcej takich' },
-  never_subject: { przycisk: (a) => a.intent === 'mute' && a.scope === 'subject', slowa: 'Nie pytaj więcej o tę sprawę' },
+  never_subject: { przycisk: (a) => a.intent === 'mute' && a.scope === 'subject', slowa: 'Nie mam tych dokumentów' },
   silence_subject: { przycisk: (a) => a.intent === 'dismiss', slowa: 'Pytaj za każdym razem' },
 };
 

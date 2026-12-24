@@ -174,9 +174,11 @@ describe('odpowiedź zapisana przez klienta', () => {
       karta(21, 'expense.rule', { ...zamknieta, executed_at: '2026-12-03T10:00:00Z', payload: regula }),
       karta(22, 'expense.rule', { ...odrzucona, dismissed_at: '2026-12-02T10:00:00Z', dismissed_reason: 'not_now', payload: regula }),
       przegladKosztu(23, KOSZT_LISTOPADA, { ...odrzucona, dismissed_reason: 'never' }),
+      karta(24, 'expense.missing', { ...odrzucona, dismissed_at: '2026-11-30T10:00:00Z', dismissed_reason: 'never_subject', payload: { month: '2026-11' } }),
+      karta(25, 'expense.rule', { ...odrzucona, dismissed_at: '2026-11-29T10:00:00Z', dismissed_reason: 'silence_subject', payload: regula }),
     );
     expect((await biuro('2026-11')).odpowiedzi.map((o) => o.odpowiedz)).toEqual([
-      'Zgadza się', 'Tak, zawsze tak księguj', 'Pytaj za każdym razem', 'Nigdy więcej takich',
+      'Zgadza się', 'Tak, zawsze tak księguj', 'Pytaj za każdym razem', 'Nigdy więcej takich', 'Nie mam tych dokumentów', 'Pytaj za każdym razem',
     ]);
   });
 

@@ -344,7 +344,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
 }
 
 type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
-export type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
+type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
   const id = karta.payload?.expenseId;
