@@ -21,17 +21,20 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
   wpisana: string | null;
 }) {
   const [kwota, setKwota] = useState(wpisana ?? '');
+  /** Tekst ostatnio zapisany: ta sama kwota wpisana inaczej („858.94”) też jest zapisana. */
+  const [zapisana, setZapisana] = useState(wpisana ?? '');
   const [blad, setBlad] = useState<string | null>(null);
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
   const { czego, opis } = TEKSTY[rodzaj];
 
-  const wykonaj = async (akcja: () => Promise<WynikSprawdzenia>) => {
+  const wykonaj = async (akcja: () => Promise<WynikSprawdzenia>, poZapisie: string) => {
     setZapisuje(true);
     setBlad(null);
     try {
       const wynik = await akcja();
-      if (!wynik.success) setBlad(wynik.error);
+      if (wynik.success) setZapisana(poZapisie);
+      else setBlad(wynik.error);
     } catch {
       // Akcja nie doszła do serwera albo odpowiedź nie wróciła; ponowienie nic nie psuje.
       setBlad('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
@@ -41,7 +44,7 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
   };
   const zapisz = (e: FormEvent) => {
     e.preventDefault();
-    void wykonaj(() => wpiszKwoteBiuraAction({ tenantId, miesiac, rodzaj, kwota }));
+    void wykonaj(() => wpiszKwoteBiuraAction({ tenantId, miesiac, rodzaj, kwota }), kwota);
   };
 
   return (
@@ -66,13 +69,13 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
             variant="ghost"
             disabled={zapisuje}
             aria-label={`Wycofaj kwotę ${czego}`}
-            onClick={() => void wykonaj(() => wycofajKwoteBiuraAction({ tenantId, miesiac, rodzaj }))}
+            onClick={() => void wykonaj(() => wycofajKwoteBiuraAction({ tenantId, miesiac, rodzaj }), '')}
           >
             Wycofaj
           </Button>
         ) : null}
       </div>
-      <p role="status">{kwota.trim() !== (wpisana ?? '') ? 'Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.' : null}</p>
+      <p role="status">{kwota !== zapisana ? 'Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.' : null}</p>
       {blad ? <p id={`${id}-blad`} role="alert" className="text-destructive">{blad}</p> : null}
       <p id={`${id}-opis`} className="text-muted-foreground">{opis}</p>
     </form>

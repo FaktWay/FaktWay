@@ -771,7 +771,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     describe('pytania dotyczą kwot programu', () => {
       const SPRZEDAZ = { sprzedaz_albo_zawieszenie: 'nie' };
       it.each<[string, Record<string, string>, string]>([
-        ['bez odpowiedzi', {}, 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.'],
+        ['bez odpowiedzi', {}, 'możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.'],
         ['„tak”', { wakacje_albo_zasilek: 'tak' }, 'wpisz kwotę z programu biura, także 0,00 zł'],
       ])('wakacje składkowe albo zasiłek, %s: odmowa bez zapisu', async (_opis, odpowiedz, powod) => {
         ustawBaze({ tabele: gotowy() });
@@ -826,6 +826,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         await kliknij(przycisk('Zapisz kwotę składki zdrowotnej'));
         expect(wywolania('biuro_wpisz_kwote')).toEqual([{ p_tenant: T, p_miesiac: '2026-11-01', p_rodzaj: 'zdrowotna', p_kwota_gr: 83_058 }]);
         expect(pole(1).getAttribute('aria-invalid')).toBeNull();
+        expect(wierszeKwot()[1]).not.toContain('Ta kwota nie jest zapisana.');
       });
 
       it('„Wycofaj” jest tylko przy wpisanej kwocie', async () => {

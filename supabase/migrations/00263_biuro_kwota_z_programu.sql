@@ -221,8 +221,8 @@ BEGIN
     FROM public.biuro_kwoty AS k
    WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac;
 
-  -- Te same kwoty zatwierdzone przez to samo biuro: miesiąc ma nową datę zatwierdzenia, a wersja, wysłanie
-  -- i zapisane w niej źródło zostają, bo dla klienta nic się nie zmienia.
+  -- Te same kwoty zatwierdzone przez to samo biuro: miesiąc ma nową datę zatwierdzenia, a wersja i wysłanie
+  -- zostają, bo dla klienta nic się nie zmienia.
   SELECT count(DISTINCT k.id) = count(*) AND count(*) = (
        SELECT count(*) FROM public.biuro_kwoty AS o
         WHERE o.tenant_id = p_tenant AND o.miesiac = p_miesiac AND o.wersja = v_wersja
@@ -243,16 +243,19 @@ BEGIN
 
     -- Kwotę ujemną i zły termin odrzucają więzy tabeli; cofa się wtedy całość.
     INSERT INTO public.biuro_kwoty
-           (biuro_id, tenant_id, miesiac, wersja, rodzaj, kwota_gr, termin, zatwierdzil, zatwierdzono_o, zrodlo)
+           (biuro_id, tenant_id, miesiac, wersja, rodzaj, kwota_gr, termin, zatwierdzil, zatwierdzono_o)
     SELECT v_biuro, p_tenant, p_miesiac, v_wersja,
-           e.value ->> 'rodzaj', (e.value ->> 'kwota_gr')::bigint, (e.value ->> 'termin')::date, v_user, now(),
-           CASE WHEN EXISTS (
-             SELECT 1 FROM public.biuro_kwoty_wpisane AS w
-              WHERE w.tenant_id = p_tenant AND w.miesiac = p_miesiac AND w.biuro_id = v_biuro
-                AND w.rodzaj = e.value ->> 'rodzaj' AND w.wycofano_o IS NULL
-           ) THEN 'biuro' ELSE 'program' END
+           e.value ->> 'rodzaj', (e.value ->> 'kwota_gr')::bigint, (e.value ->> 'termin')::date, v_user, now()
       FROM jsonb_array_elements(p_kwoty) AS e;
   END IF;
+  -- Także przy tych samych kwotach: biuro mogło wpisać kwotę równą zatwierdzonej kwocie programu albo ją wycofać.
+  UPDATE public.biuro_kwoty AS k
+     SET zrodlo = CASE WHEN EXISTS (
+           SELECT 1 FROM public.biuro_kwoty_wpisane AS w
+            WHERE w.tenant_id = p_tenant AND w.miesiac = p_miesiac AND w.biuro_id = v_biuro
+              AND w.rodzaj = k.rodzaj AND w.wycofano_o IS NULL
+         ) THEN 'biuro' ELSE 'program' END
+   WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja;
 
   -- Bez numeru wersji: dziennik widzi klient, a o niewysłanej poprawce ma się nie dowiedzieć.
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PgBoss } from 'pg-boss';
 
 import { czytajWpisaneKwoty, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
 import { zatwierdzMiesiacKlienta, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 
-import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
  * 00263 na prawdziwej bazie (Z-103): kwoty składek wpisane z programu biura i odmowy
@@ -20,6 +21,7 @@ const hasDatabase = Boolean(
     process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
     process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
 );
+const hasDirectDb = hasDatabase && Boolean(process.env.RLS_TEST_DATABASE_URL?.trim());
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const opcje = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey, opcje) : (null as unknown as SupabaseClient);
@@ -142,6 +144,31 @@ describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym Postg
       await wpisz('pracownik-a', 85_894);
       expect((await zatwierdzWprost(kwoty(42_086, 85_894))).error).toBeNull();
       expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 85_894, 'biuro'], [1, 'zus_spoleczne', 42_086, 'program']]);
+      // Te same kwoty jeszcze raz to ta sama wersja, ale źródło jest z chwili zatwierdzenia.
+      await wycofajKwoteBiura(sesje['pracownik-a'], gdzie());
+      await wpisz('pracownik-a', 42_086, 'zus_spoleczne');
+      expect((await zatwierdzWprost(kwoty(42_086, 85_894))).error).toBeNull();
+      expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 85_894, 'program'], [1, 'zus_spoleczne', 42_086, 'biuro']]);
+    });
+
+    it.skipIf(!hasDirectDb)('zatwierdzenie czeka na trwającą zmianę kwoty i widzi ją po niej', async () => {
+      await wpisz('pracownik-a', 100);
+      const boss = new PgBoss({ connectionString: getRlsTestDatabaseUrl(), schema: 'pgboss', schedule: false, supervise: false });
+      await boss.start();
+      try {
+        const db = boss.getDb() as unknown as { executeSql(text: string): Promise<unknown> };
+        // Zmiana kwoty, która trzyma miesiąc przez sekundę przed końcem transakcji.
+        const zmiana = db.executeSql(`BEGIN;
+          SELECT pg_advisory_xact_lock(hashtextextended('biuro_kwoty:${FIRMA}:2026-11-01', 0));
+          UPDATE public.biuro_kwoty_wpisane SET kwota_gr = 200 WHERE tenant_id = '${FIRMA}';
+          SELECT pg_sleep(1);
+          COMMIT;`);
+        await new Promise((r) => setTimeout(r, 400));
+        expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, kwoty(42_086, 100))).toEqual({ ok: false, powod: 'zmienione' });
+        await zmiana;
+      } finally {
+        await boss.stop({ graceful: false, close: true });
+      }
     });
 
     it.each<[string, KwotaDoZatwierdzenia[]]>([
@@ -200,7 +227,9 @@ describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym Postg
     const przenies = async (biuro_id: string) => expect((await admin.from('biuro_klienci').update({ biuro_id }).eq('tenant_id', FIRMA)).error).toBeNull();
     await przenies(BIURO_B);
     try {
-      expect(await wpisz('pracownik-a', 1)).toEqual({ ok: false, powod: 'brak_dostepu' });
+      const odmowa = { ok: false, powod: 'brak_dostepu' };
+      expect([await wpisz('pracownik-a', 1), await wycofajKwoteBiura(sesje['pracownik-a'], gdzie())]).toEqual([odmowa, odmowa]);
+      expect((await sesje['pracownik-a'].from('biuro_kwoty_wpisane').select('*')).data).toEqual([]);
       expect((await sesje['pracownik-b'].from('biuro_kwoty_wpisane').select('*')).data).toEqual([]);
       // Nowe biuro zatwierdza kwotę programu, choć poprzednie wpisało inną.
       const zProgramu = kwoty(42_086, 49_835).map((k) => ({ ...k, zrodlo: 'program' as const }));

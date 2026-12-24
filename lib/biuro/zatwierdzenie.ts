@@ -168,12 +168,15 @@ function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
 }
 
 export const BEZ_ODPOWIEDZI = 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.';
+const ZAMIAST_ODPOWIEDZI = 'Zamiast odpowiedzi o wakacjach składkowych i zasiłku możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.';
 
 /** Powód odmowy z odpowiedzi biura albo `null`, gdy na każde pytanie jest „nie”. */
 export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi: OdpowiedziBiura): string | null {
   const tak = pytania.filter((p) => odpowiedzi[p.id] === 'tak');
   if (tak.length > 0) return tak.map((p) => p.gdyTak).join(' ');
-  return pytania.every((p) => odpowiedzi[p.id] === 'nie') ? null : BEZ_ODPOWIEDZI;
+  const bez = pytania.filter((p) => odpowiedzi[p.id] !== 'nie');
+  if (bez.length === 0) return null;
+  return bez.some((p) => p.id === 'wakacje_albo_zasilek') ? `${BEZ_ODPOWIEDZI} ${ZAMIAST_ODPOWIEDZI}` : BEZ_ODPOWIEDZI;
 }
 
 // ─── Zatwierdzony miesiąc ───────────────────────────────────────
