@@ -131,6 +131,7 @@ const text = (html: string) => tekstBezZnacznikow(html).replace(/\s+/g, ' ');
 function card(props: Partial<Parameters<typeof KsefHistoryCard>[0]> = {}) {
   return renderToStaticMarkup(
     <KsefHistoryCard
+      tenantId="firma-1"
       hasCertificate
       certificateConfirmed
       status={syncStatus()}
@@ -981,4 +982,11 @@ describe('stary adres Magicznego importu', () => {
       /source: '\/onboarding\/magic-import',\s*destination: '\/import-danych',\s*permanent: true,/,
     );
   });
+});
+
+it('wstrzymanie i wznowienie wysyłają firmę strony', () => {
+  // Pole bez typu: literówka w nazwie zablokowałaby każdą zmianę, a akcję sprawdza ręcznie złożony formularz.
+  for (const clientPausedAt of [null, '2026-10-22T10:00:00Z']) {
+    expect(card({ status: { ...syncStatus(), clientPausedAt } })).toContain('<input type="hidden" name="tenantId" value="firma-1"/>');
+  }
 });

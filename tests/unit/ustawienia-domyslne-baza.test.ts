@@ -66,7 +66,10 @@ import {
   readInvoiceDefaults,
   validateInvoiceDefaults,
 } from '@/lib/invoices/invoice-defaults';
-import { resetInvoiceDefaultsAction, saveInvoiceDefaultsAction } from '@/app/actions/invoice-defaults';
+import { resetInvoiceDefaultsAction, saveInvoiceDefaultsAction as akcjaSaveInvoiceDefaults } from '@/app/actions/invoice-defaults';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const saveInvoiceDefaultsAction = (dane: Parameters<typeof akcjaSaveInvoiceDefaults>[0]) => akcjaSaveInvoiceDefaults(dane, TENANT_ID);
 
 const wiersze = () => tables.tenant_invoice_defaults ?? [];
 const OK = { paymentMethod: 'cash', paymentDays: 30, accountantCopyEmail: 'Ksiegowa@Example.TEST ' };
@@ -158,7 +161,7 @@ describe('akcje', () => {
       const r = await saveInvoiceDefaultsAction({ ...OK, paymentDays: 1 });
       expect(r.success).toBe(false);
       if (!r.success) expect(r.error).toMatch(/właściciel|administrator/i);
-      expect((await resetInvoiceDefaultsAction()).success).toBe(false);
+      expect((await resetInvoiceDefaultsAction(TENANT_ID)).success).toBe(false);
     }
     expect(wiersze()).toHaveLength(1);
     expect(wiersze()[0]).toMatchObject({ payment_days: 30 });
@@ -183,7 +186,7 @@ describe('akcje', () => {
       { tenant_id: TENANT_ID, payment_method: 'cash', payment_days: 1, accountant_copy_email: null },
       { tenant_id: 'inna-firma', payment_method: 'cash', payment_days: 1, accountant_copy_email: null },
     ];
-    expect(await resetInvoiceDefaultsAction()).toEqual({ success: true });
+    expect(await resetInvoiceDefaultsAction(TENANT_ID)).toEqual({ success: true });
     expect(wiersze().map((r) => r.tenant_id)).toEqual(['inna-firma']);
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: { field: 'invoice_defaults', change: 'reset' } }));
   });

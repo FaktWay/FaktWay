@@ -75,8 +75,14 @@ vi.mock('@/lib/storage/r2', () => ({ downloadInvoiceXml: vi.fn() }));
 const TENANT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 import { readInvoiceEmailTemplate } from '@/lib/email/invoice-email-template-store';
-import { resetInvoiceEmailTemplateAction, saveInvoiceEmailTemplateAction } from '@/app/actions/invoice-email-template';
+import { resetInvoiceEmailTemplateAction as akcjaResetInvoiceEmailTemplate, saveInvoiceEmailTemplateAction as akcjaSaveInvoiceEmailTemplate } from '@/app/actions/invoice-email-template';
 import { emailInvoiceAction } from '@/components/invoices/actions-detail';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const resetInvoiceEmailTemplateAction = () => akcjaResetInvoiceEmailTemplate(TENANT_ID);
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const saveInvoiceEmailTemplateAction = (dane: Parameters<typeof akcjaSaveInvoiceEmailTemplate>[0]) => akcjaSaveInvoiceEmailTemplate(dane, TENANT_ID);
 
 const wiersze = () => tables.invoice_email_templates ?? [];
 const SZABLON = { subject: 'Faktura {numer}', body: 'Dzień dobry,\n\nFaktura {numer} na {kwota}.' };

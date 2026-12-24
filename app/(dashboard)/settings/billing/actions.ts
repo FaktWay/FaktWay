@@ -59,8 +59,11 @@ export async function startCheckoutAction(
    * przełącznika albo z innym brzmieniem) dostaje samą kartę.
    */
   blikStatementVersion: string | null = null,
+  /** Firma otwartej karty (UX-01): płatność nie może dotyczyć innej firmy niż ta na ekranie. */
+  expectedTenantId: string,
 ): Promise<void> {
   const ctx = await getPageContext();
+  if (expectedTenantId !== ctx.tenantId) redirect('/settings/billing?error=firma-zmieniona');
 
   if (!canManageBilling(ctx.role)) {
     redirect('/settings/billing?error=forbidden');
@@ -145,8 +148,11 @@ export async function openCustomerPortalAction(
    * widział tuż przed nim.
    */
   blikStatementVersion: string | null = null,
+  /** Firma otwartej karty (UX-01): płatność nie może dotyczyć innej firmy niż ta na ekranie. */
+  expectedTenantId: string,
 ): Promise<void> {
   const ctx = await getPageContext();
+  if (expectedTenantId !== ctx.tenantId) redirect('/settings/billing?error=firma-zmieniona');
 
   if (!canManageBilling(ctx.role)) {
     redirect('/settings/billing?error=forbidden');

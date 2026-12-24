@@ -284,11 +284,17 @@ it('progress of a legacy KSeF import does not promise finishing in the backgroun
 // Każda odmowa wraca na `/import-danych?wstrzymanie=blad` bez zapisu.
 describe('KSeF history pause', () => {
   const PAUSE_ERROR = 'redirect:/import-danych?wstrzymanie=blad';
-  function pauseForm(value: string | null = '1') {
+  function pauseForm(value: string | null = '1', firma: string | null = org) {
     const form = new FormData();
+    if (firma !== null) form.set('tenantId', firma);
     if (value !== null) form.set('paused', value);
     return form;
   }
+
+  it.each([['innej firmy', '22222222-2222-4222-8222-222222222222'], ['bez firmy', null]])('strona %s: bez zmian, powrót z własnym komunikatem', async (_opis, firma) => {
+    await expect(setKsefHistoryPausedAction(pauseForm('1', firma))).rejects.toThrow('redirect:/import-danych?wstrzymanie=firma');
+    expect(mocks.pause).not.toHaveBeenCalled();
+  });
 
   it.each(['totp', 'phone', 'webauthn'])('denies AAL1 with verified %s before any IO', async (factor) => {
     aal = 'aal1'; factorType = factor;

@@ -16,7 +16,7 @@ import {
   patternProblemMessage,
   type InvoiceKind,
 } from '@/lib/numeracja/wzor';
-import { ActionAuthError, requireUserAndActiveOrg, type AuthContext } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireUserAndActiveOrg, type AuthContext, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 /**
  * Numeracja faktur (plan kompletnej aplikacji, krok 2.5, migracja 00199):
@@ -72,9 +72,15 @@ export async function invoiceNumberPreviewAction(
   return { preview };
 }
 
-async function managerContext(): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
-  const ctx = await sessionContext();
-  if (!ctx) return { ok: false, error: SERIES_TEXTS.session };
+async function managerContext(formTenant: FormTenantCheck): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
+  let ctx: AuthContext;
+  try {
+    ctx = await requireUserAndActiveOrg(formTenant);
+  } catch (e) {
+    // Odmowa z firmą karty mówi, co się zmieniło i co zrobić (`tenantChangedMessage`).
+    if (e instanceof ActionAuthError) return { ok: false, error: e.message === 'Niezalogowany' ? SERIES_TEXTS.session : e.message };
+    throw e;
+  }
   if (ctx.role !== 'owner' && ctx.role !== 'admin') return { ok: false, error: SERIES_TEXTS.role };
   return { ok: true, ctx };
 }
@@ -115,8 +121,11 @@ export interface CreateSeriesInput {
 }
 
 /** Nowa seria (właściciel, administrator); rodzaje z `defaultKinds` przechodzą na nią. */
-export async function createInvoiceSeriesAction(input: CreateSeriesInput): Promise<SeriesListResult> {
-  const auth = await managerContext();
+export async function createInvoiceSeriesAction(
+  input: CreateSeriesInput,
+  expectedTenantId: string,
+): Promise<SeriesListResult> {
+  const auth = await managerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   const pattern = typeof input?.pattern === 'string' ? input.pattern.trim() : '';
@@ -141,8 +150,8 @@ export async function createInvoiceSeriesAction(input: CreateSeriesInput): Promi
 }
 
 /** Seria domyślna rodzaju: rodzaj przechodzi na wskazaną serię (z innej serii). */
-export async function setDefaultInvoiceSeriesAction(seriesId: string, kind: string): Promise<SeriesListResult> {
-  const auth = await managerContext();
+export async function setDefaultInvoiceSeriesAction(seriesId: string, kind: string, expectedTenantId: string): Promise<SeriesListResult> {
+  const auth = await managerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   if (!UUID.test(seriesId) || !isInvoiceKind(kind)) return { success: false, error: SERIES_TEXTS.notFound };
   const series = (await readInvoiceSeries(rpcClient(auth.ctx.supabase), todayInWarsaw()))?.find((s) => s.id === seriesId);
@@ -159,8 +168,8 @@ export async function setDefaultInvoiceSeriesAction(seriesId: string, kind: stri
 }
 
 /** Ukrycie (nie jest proponowana i nie nadaje numerów) albo przywrócenie serii. */
-export async function setInvoiceSeriesActiveAction(seriesId: string, active: boolean): Promise<SeriesListResult> {
-  const auth = await managerContext();
+export async function setInvoiceSeriesActiveAction(seriesId: string, active: boolean, expectedTenantId: string): Promise<SeriesListResult> {
+  const auth = await managerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   if (!UUID.test(seriesId) || typeof active !== 'boolean') return { success: false, error: SERIES_TEXTS.notFound };
   const { data, error } = await rpcClient(auth.ctx.supabase).rpc('invoice_number_series_set_active', {
@@ -172,8 +181,8 @@ export async function setInvoiceSeriesActiveAction(seriesId: string, active: boo
 }
 
 /** Usunięcie serii bez faktur (pomyłka przy zakładaniu). */
-export async function deleteInvoiceSeriesAction(seriesId: string): Promise<SeriesListResult> {
-  const auth = await managerContext();
+export async function deleteInvoiceSeriesAction(seriesId: string, expectedTenantId: string): Promise<SeriesListResult> {
+  const auth = await managerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   if (!UUID.test(seriesId)) return { success: false, error: SERIES_TEXTS.notFound };
   const { data, error } = await rpcClient(auth.ctx.supabase).rpc('invoice_number_series_delete', { p_series_id: seriesId });
