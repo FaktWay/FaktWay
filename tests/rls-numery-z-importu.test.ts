@@ -45,7 +45,7 @@ const OKRES = { periodStart: '2026-09-01', periodEnd: '2026-09-30' };
 const numerKsef = (n: number) => `${NIP}-20260910-${String(n).padStart(12, '0')}-00`;
 let licznik = 0;
 
-const plik = (numer: string) => `<Faktura><Podmiot1><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Firma Z-108</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 1</AdresL1><AdresL2>00-001 Warszawa</AdresL2></Adres></Podmiot1><Podmiot2><DaneIdentyfikacyjne><NIP>${NABYWCA}</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 2</AdresL1></Adres></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-09-10</P_1><P_2>${numer}</P_2><P_6>2026-09-10</P_6><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><Adnotacje><P_16>2</P_16><P_17>2</P_17><P_18>2</P_18><P_18A>2</P_18A><Zwolnienie><P_19N>1</P_19N></Zwolnienie><NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu><P_23>2</P_23><PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy></Adnotacje><RodzajFaktury>VAT</RodzajFaktury><FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FaWiersz></Fa></Faktura>`;
+const plik = (numer: string) => `<Faktura><Podmiot1><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Firma Z-108</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 1</AdresL1><AdresL2>00-001 Warszawa</AdresL2></Adres></Podmiot1><Podmiot2><DaneIdentyfikacyjne><NIP>${NABYWCA}</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 2</AdresL1><AdresL2>00-002 Warszawa</AdresL2></Adres></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-09-10</P_1><P_2>${numer}</P_2><P_6>2026-09-10</P_6><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><Adnotacje><P_16>2</P_16><P_17>2</P_17><P_18>2</P_18><P_18A>2</P_18A><Zwolnienie><P_19N>1</P_19N></Zwolnienie><NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu><P_23>2</P_23><PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy></Adnotacje><RodzajFaktury>VAT</RodzajFaktury><FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FaWiersz></Fa></Faktura>`;
 
 const importuj = (xml: string, ksef: string | null, source = 'jpk_fa') => processImportedInvoices({
   tenantId: FIRMA, importJobId: '01080108-0000-4000-8000-0000000000aa', catalogPolicy: { contractors: 'skip', products: 'skip' },
@@ -215,9 +215,9 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
       ['szkic z importu zapisany potem w formularzu', { origin: 'file_import', fa3_data: { internalNumber: 'FV&#47;1/2026' } }],
       ['faktura wysłana stąd do KSeF', { submitted_to_ksef_at: '2026-09-10T10:00:00Z' }],
       ['faktura z kolejki offline', { offline_idempotency_key: '01080108-0003-4000-8000-000000000001' }],
-      ['faktura po nieudanej wysyłce', { ksef_status: 'failed' }],
-    ])('%s', async (_opis, zmiana) => {
-      expect(await bezZmian(await dawna('FV&#47;1/2026', zmiana))).toEqual([]);
+      ['szkic z pliku po nieudanej wysyłce', { ksef_status: 'failed' }, null],
+    ])('%s', async (_opis, zmiana, ksef?: string | null) => {
+      expect(await bezZmian(await dawna('FV&#47;1/2026', zmiana, ksef))).toEqual([]);
     });
 
     it('numer z CSV: ten sam plik poda go drugi raz i nie tworzy drugiej faktury', async () => {
