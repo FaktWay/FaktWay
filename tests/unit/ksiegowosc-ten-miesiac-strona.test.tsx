@@ -37,6 +37,11 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
   czyKsiegowoscWlaczona: async () => ({ wlaczony: mocks.wlaczony }),
 }));
+// Z-065: ekran pyta o miesiąc biura przed dawną wersją; tu panel biura jest wyłączony, a firmę z biurem sprawdza `biuro-widok-kwot`.
+vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
+  ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
+  getGlobalFlagForExecution: async () => false,
+}));
 vi.mock('@/lib/format/warsaw-date', async (orig) => ({
   ...(await orig<typeof import('@/lib/format/warsaw-date')>()),
   todayInWarsaw: () => '2026-11-07',

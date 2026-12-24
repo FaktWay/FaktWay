@@ -81,8 +81,8 @@ export async function monthForMobile(caller: MobileCaller, request: Request): Pr
     czytajTenMiesiac(db, org.tenantId, miesiac, { nadwyzkaVat: okres.nadwyzka }),
     db.from('tenants').select('nip').eq('id', org.tenantId).maybeSingle(),
   ]);
-  // Z-018: bez zatwierdzonych wersji, których kwotę widzi tylko biuro.
-  const dane = { ...odczyt, rozliczenia: rozliczeniaDlaKlienta(odczyt.rozliczenia) };
+  // Z-018 i Z-065: bez zatwierdzonych wersji, których kwotę widzi tylko biuro, i bez dawnych kwot modułu w miesiącu biura.
+  const dane = { ...odczyt, rozliczenia: await rozliczeniaDlaKlienta(org.tenantId, miesiac, odczyt.rozliczenia) };
   // `null`: NIP-u nie udało się odczytać (inne zdanie niż „brak NIP w ustawieniach”), jak na stronie.
   const nip = firma.error ? null : String((firma.data as { nip?: unknown } | null)?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;
