@@ -240,6 +240,32 @@ describe('fakty od biura (Z-095) nie zdejmują braku VAT ani JPK_V7M', () => {
   });
 });
 
+describe('odbiór dużo przed fakturą (Z-095): fakty dokładają brak VAT od miesiąca odbioru', () => {
+  const PO_FAKTURZE = { data: '2027-03-20', dokument: 'RE-2027-18' };
+  const vat = async (fakty: unknown, miesiac: string) => {
+    tabele.expenses = [samochod({ issue_date: '2027-03-20' })];
+    tabele.pojazdy_z_ue = [{ ...sprawa('zalatwione'), fakty }];
+    return czytajVat(sesja(), FIRMA, miesiac, 0);
+  };
+
+  it.each([
+    ['dzień odbioru', { odbior: '2027-01-10', faktura: '2027-03-20' }],
+    ['dzień faktury z faktów wcześniejszy niż data przy koszcie', { odbior: null, faktura: '2027-01-31' }],
+  ])('%s: styczeń i luty bez kwot VAT, grudzień z kwotami', async (_nazwa, fakty) => {
+    for (const miesiac of ['2027-01', '2027-02']) {
+      expect(await vat(fakty, miesiac)).toEqual({ ok: false, komunikat: powodVatPojazduZUe(PO_FAKTURZE, true) });
+    }
+    expect((await vat(fakty, '2026-12')).ok).toBe(true);
+  });
+
+  it('odbiór w miesiącu faktury i zła wartość niczego nie zdejmują: miesiąc przed fakturą dalej ma brak', async () => {
+    for (const odbior of ['2027-03-20', null, 'styczeń', 10]) {
+      expect((await vat({ odbior }, '2027-02')).ok).toBe(false);
+      expect((await vat({ odbior }, '2027-01')).ok).toBe(true);
+    }
+  });
+});
+
 describe('koszt wpisany ręcznie i przełącznik', () => {
   it('oznaczony czeka tak samo, a wyłączony przełącznik przywraca zwykły koszt', async () => {
     tabele.expenses = [koszt('reczny', { net_amount: 50_000, vat_amount: 0, gross_amount: 50_000, vat_deductible_amount: 0 })];
