@@ -1,0 +1,241 @@
+import { AuthRetryableFetchError } from '@supabase/supabase-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
+import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+
+import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
+import { id, wyliczenie } from './helpers/miesiac-klienta';
+
+/**
+ * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
+ * na prawdziwej bazie: `tests/rls-biuro-miesiac-klienta.test.ts`.
+ */
+const m = vi.hoisted(() => ({ client: null as unknown, org: vi.fn(), wlaczony: true, tenMiesiac: vi.fn() }));
+vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async (org: string) => { m.org(org); return m.client; } }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: m.tenMiesiac }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
+
+const T = id(1);
+const KTO = id(2);
+const TERAZ = new Date('2026-12-10T12:00:00Z');
+const BANK = { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 };
+
+const koszt = (n: number, o: Row = {}): Row => ({
+  id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: 'Hurtownia', seller_nip: '525-224-15-85', gross_amount: '123.00', is_reviewed: false,
+  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
+});
+const zKsef = (n: number, o: Row = {}) => koszt(n, { source: 'ksef_inbox', ksef_invoice_id: id(n + 500), faktura: { currency: 'PLN' }, ...o });
+const faktura = (n: number, o: Row = {}): Row => ({
+  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-10', net_total: '100.10',
+  currency: 'PLN', invoice_kind: 'regular', advance_invoice_ids: [], fa3_data: {}, ...o,
+});
+const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
+  id: id(n), tenant_id: T, kind, status: 'open', payload, title: 'Pytanie?', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
+});
+
+function baza(tabele: MemoryTables, o: { padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
+  const pamiec = memoryClient({ tenants: [{ id: T, has_ksef_credentials: true, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: null }], ...tabele }, { maxRows: 1000 });
+  const uzyte: string[] = [];
+  const padnij = () => {
+    const q: Record<string, unknown> = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
+    return q;
+  };
+  const client = {
+    auth: { getUser: async () => ({ data: { user: o.user === null ? null : { id: o.user ?? KTO } }, error: o.bladSesji ?? null }) },
+    rpc: (nazwa: string) => {
+      uzyte.push(nazwa);
+      if (nazwa === o.padaRpc) return padnij();
+      if (nazwa === 'bank_operations') return Promise.resolve({ data: o.bank ?? BANK, error: null });
+      return memoryClient({ klienci: o.klienci ?? [{ tenant_id: T, biuro_id: id(3), rodzaj: 'dzialalnosc' }] }).from('klienci').select();
+    },
+    from: (tabela: string) => {
+      uzyte.push(tabela);
+      if (tabela === o.padaTabela) return padnij();
+      const q = pamiec.from(tabela) as unknown as Record<string, unknown>;
+      q.returns = () => q;
+      return q;
+    },
+  };
+  m.client = client;
+  return uzyte;
+}
+async function czytaj(tabele: MemoryTables = {}, o: Parameters<typeof baza>[1] = {}): Promise<DaneKlienta> {
+  baza(tabele, o);
+  const wynik = await czytajMiesiacKlienta(T, '2026-11', TERAZ);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return wynik.dane;
+}
+const wiersz = (d: DaneKlienta, szukany: IdWiersza) => listaKontrolna(d).find((w) => w.id === szukany)!;
+const tytuly = (d: DaneKlienta) => wyjatki(d).otwarte.map((w) => w.tytul);
+const ileDoOpisania = (d: DaneKlienta) => tytuly(d).filter((t) => t.startsWith('Koszt do opisania')).length;
+const historia = koszt(90, { issue_date: '2026-10-10', is_reviewed: true });
+
+beforeEach(() => {
+  vi.stubEnv('KSEF_ENV', 'test');
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  m.org.mockClear();
+  m.wlaczony = true;
+  m.tenMiesiac.mockReset().mockResolvedValue(wyliczenie());
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe('dostęp', () => {
+  it.each([
+    ['firma spoza listy klientów biura', { klienci: [{ tenant_id: id(99), biuro_id: id(3), rodzaj: 'spolka' }] }],
+    ['niezalogowany', { user: null }],
+  ])('%s: żadnych danych i żadnego odczytu tabel', async (_opis, o) => {
+    const uzyte = baza({ expenses: [koszt(10)] }, o);
+    expect(await czytajMiesiacKlienta(T, '2026-11', TERAZ)).toEqual({ ok: false, powod: 'brak_dostepu' });
+    expect(uzyte.filter((n) => n !== 'moi_klienci_biura')).toEqual([]);
+    expect(m.tenMiesiac).not.toHaveBeenCalled();
+  });
+
+  it('błąd listy klientów to błąd odczytu, a adres bez identyfikatora firmy nie dochodzi do bazy', async () => {
+    baza({}, { padaRpc: 'moi_klienci_biura' });
+    expect(await czytajMiesiacKlienta(T, '2026-11', TERAZ)).toEqual({ ok: false, powod: 'odczyt' });
+    baza({}, { user: null, bladSesji: new AuthRetryableFetchError('sieć', 0) });
+    expect(await czytajMiesiacKlienta(T, '2026-11', TERAZ)).toEqual({ ok: false, powod: 'odczyt' });
+    m.org.mockClear();
+    expect(await czytajMiesiacKlienta('../inna', '2026-11', TERAZ)).toEqual({ ok: false, powod: 'brak_dostepu' });
+    expect(m.org).not.toHaveBeenCalled();
+  });
+
+  it('klient z nagłówkiem tej firmy, a kwoty dla zalogowanego z sesji', async () => {
+    await czytaj();
+    expect(m.org).toHaveBeenCalledWith(T);
+    expect(m.tenMiesiac).toHaveBeenCalledWith(m.client, T, '2026-11', { odbiorca: { biuro: KTO } });
+  });
+});
+
+it('dawne potwierdzenie w KSeF bez zapisanego certyfikatu to nie połączenie', async () => {
+  const d = await czytaj({ expenses: [koszt(10)], tenants: [{ id: T, has_ksef_credentials: false, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: null }] });
+  expect([d.ksef, wiersz(d, 'dokumenty').stan]).toEqual([{ ok: true, dane: 'brak' }, 'uwaga']);
+});
+
+describe('koszty i pytania', () => {
+  it('nieopisany koszt z KSeF jest do opisania, a jego karta i karta bez expenseId nie są pytaniem', async () => {
+    const d = await czytaj({ expenses: [zKsef(10), historia], flo_proposals: [karta(20, 'expense.review', { expenseId: id(10) }), karta(21, 'expense.review', { count: 4 })] });
+    expect(tytuly(d)).toEqual(['Koszt do opisania: Hurtownia']);
+    expect(wiersz(d, 'pytania').stan).toBe('ok');
+    expect(wiersz(d, 'koszty').zdanie).toBe('1 koszt na 123,00 zł brutto, 1 do opisania.');
+  });
+
+  it('nieopisany koszt spoza KSeF z otwartą kartą jest pytaniem, a po terminie karty jest do opisania', async () => {
+    const tabele = (expires_at: string) => ({ expenses: [koszt(10), historia], flo_proposals: [karta(20, 'expense.review', { expenseId: id(10) }, { expires_at })] });
+    const otwarte = await czytaj(tabele('2026-12-10T12:00:01Z'));
+    expect([ileDoOpisania(otwarte), wiersz(otwarte, 'pytania').zdanie]).toEqual([0, '1 pytanie bez odpowiedzi, czeka od 05.12.2026.']);
+    const poCzasie = await czytaj(tabele('2026-12-10T12:00:00Z'));
+    expect([ileDoOpisania(poCzasie), wiersz(poCzasie, 'pytania').stan]).toEqual([1, 'ok']);
+  });
+
+  it('pytanie o koszt z innego miesiąca nie liczy się w tym miesiącu', async () => {
+    const d = await czytaj({ expenses: [koszt(10, { issue_date: '2026-10-31' })], flo_proposals: [karta(20, 'expense.review', { expenseId: id(10) }, { created_at: '2026-11-15T10:00:00Z' })] });
+    expect(d.pytania).toEqual({ ok: true, dane: [] });
+  });
+
+  it('połączona kopia nie zmienia liczby, sumy ani wyjątków, a jej karta nie jest pytaniem; niepołączona zmienia', async () => {
+    const z = (status: string) => czytaj({
+      expenses: [zKsef(10), koszt(11), historia],
+      expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status }],
+      flo_proposals: [karta(20, 'expense.review', { expenseId: id(11) })],
+    });
+    const polaczona = await z('linked');
+    expect(wiersz(polaczona, 'koszty').zdanie).toBe('1 koszt na 123,00 zł brutto, 1 do opisania.');
+    expect(wiersz(polaczona, 'pytania').stan).toBe('ok');
+    expect(wyjatki(polaczona).otwarte.map((w) => w.link)).toEqual([`/expenses/${id(10)}`]);
+    const kandydatka = await z('candidate');
+    expect(wiersz(kandydatka, 'koszty').zdanie).toBe('2 koszty na 246,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.');
+  });
+
+  it('historia to sześć poprzednich miesięcy, NIP porównujemy bez kresek, a koszt w walucie bez kursu nie jest w złotych', async () => {
+    const d = await czytaj({
+      expenses: [
+        koszt(10, { is_reviewed: true, seller_nip: '5252241585' }), koszt(11, { issue_date: '2026-05-01' }), koszt(12, { issue_date: '2026-04-30' }), koszt(13, { issue_date: '2026-12-01' }),
+        zKsef(14, { is_reviewed: true, faktura: { currency: 'EUR' } }),
+      ],
+    });
+    expect(d.koszty.ok && [d.koszty.dane.miesiac.map((k) => k.waluta), d.koszty.dane.historia.map((k) => k.id)]).toEqual([['PLN', 'EUR'], [id(11)]]);
+    expect(tytuly(d)).toEqual([]);
+  });
+
+  it('miesiąc pytania: koszt, potem month z ładunku, potem utworzenie w Polsce', () => {
+    const k = (payload: Row) => ({ payload, created_at: '2026-11-30T23:30:00Z' });
+    expect(miesiacPytania(k({ month: '2026-09' }), { issue_date: '2026-10-31' })).toBe('2026-10');
+    expect(miesiacPytania(k({ month: '2026-09' }), null)).toBe('2026-09');
+    expect(miesiacPytania(k({ month: '2026-13' }), null)).toBe('2026-12');
+  });
+});
+
+describe('sprzedaż, bank, wyliczenie', () => {
+  it('liczy tylko bieżące środowisko KSeF i rozdziela miesiące; korekta zmniejsza sumę', async () => {
+    const d = await czytaj({
+      invoices: [
+        faktura(60), faktura(61, { net_total: '-50.05', invoice_kind: 'correction' }), faktura(62, { ksef_environment: 'production' }), faktura(63, { ksef_status: 'draft' }),
+        faktura(64, { issue_date: '2026-10-31' }), faktura(65, { issue_date: '2026-09-30' }), faktura(66, { direction: 'incoming' }), faktura(67, { currency: 'EUR' }),
+        faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
+      ],
+    });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 } } });
+  });
+
+  it('faktura rozliczeniowa wchodzi bez rozliczonej zaliczki', async () => {
+    const d = await czytaj({ invoices: [faktura(60, { net_total: 1000, invoice_kind: 'final', advance_invoice_ids: [id(61)] }), faktura(61, { net_total: '300.10', invoice_kind: 'advance', issue_date: '2026-08-01' })] });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac.nettoGr).toBe(69_990);
+  });
+
+  it.each([['EUR', 'PLN'], ['PLN', 'EUR']])('faktura rozliczeniowa w %s i zaliczka w %s nie mieszają walut w sumie', async (currency, waluta) => {
+    const d = await czytaj({ invoices: [faktura(60, { currency, invoice_kind: 'final', advance_invoice_ids: [id(61)] }), faktura(61, { currency: waluta, invoice_kind: 'advance', issue_date: '2026-08-01' })] });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac).toMatchObject({ liczba: 1, nettoGr: 0, bezKwoty: 1 });
+  });
+
+  it('faktury wysłane, offline i odrzucone są policzone osobno, a szkic nie', async () => {
+    const statusy = ['queued', 'sending', 'offline_queued', 'rejected', 'failed', 'draft'];
+    const d = await czytaj({ invoices: [faktura(60), ...statusy.map((ksef_status, i) => faktura(61 + i, { ksef_status, ksef_environment: null }))] });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac).toEqual({ liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 5 });
+  });
+
+  it('przyjęta faktura bez środowiska zatrzymuje wiersz, zamiast zniknąć z sumy', async () => {
+    const w = wiersz(await czytaj({ invoices: [faktura(60), faktura(61, { ksef_environment: null })] }), 'sprzedaz');
+    expect([w.stan, w.zdanie]).toEqual(['brak', expect.stringContaining('nie ma ustalonego środowiska KSeF')]);
+  });
+
+  it('wpływy z miesiąca, z informacją, że lista bazy jest ucięta', async () => {
+    const op = (n: number, dzien: string): Row => ({ id: id(n), account: 'PL1', booking_date: dzien, amount: '10.00', currency: 'PLN', state: 'confirmed' });
+    const d = await czytaj({}, { bank: { ...BANK, pending: [op(70, '2026-11-30'), op(71, '2026-12-01')], pending_total: 3, decided: [op(72, '2026-11-01')], confirmed_total: 1 } });
+    expect(d.bank).toEqual({ ok: true, dane: { czekaja: 1, rozliczone: 1, czekajaKomplet: false, rozliczoneKomplet: true } });
+  });
+
+  it('spółka i firma z wyłączonym modułem nie mają wyliczenia', async () => {
+    const spolka = await czytaj({}, { klienci: [{ tenant_id: T, biuro_id: id(3), rodzaj: 'spolka' }] });
+    expect(spolka.wyliczenie).toEqual({ ok: true, dane: null });
+    m.wlaczony = false;
+    expect(wiersz(await czytaj(), 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('wyłączony') });
+    expect(m.tenMiesiac).not.toHaveBeenCalled();
+  });
+});
+
+describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () => {
+  it.each<[string, IdWiersza, Parameters<typeof baza>[1]]>([
+    ['tenants', 'dokumenty', { padaTabela: 'tenants' }],
+    ['expenses', 'koszty', { padaTabela: 'expenses' }],
+    ['expense_ksef_copies', 'koszty', { padaTabela: 'expense_ksef_copies' }],
+    ['invoices', 'sprzedaz', { padaTabela: 'invoices' }],
+    ['flo_proposals', 'pytania', { padaTabela: 'flo_proposals' }],
+    ['bank_operations', 'bank', { padaRpc: 'bank_operations' }],
+    ['nieznany kształt banku', 'bank', { bank: { pending: 'x' } }],
+    ['biuro_miesiace', 'zatwierdzenie', { padaTabela: 'biuro_miesiace' }],
+  ])('%s: wiersz „%s”', async (_co, szukany, o) => {
+    const d = await czytaj({ expenses: [koszt(10)], invoices: [faktura(60)] }, o);
+    expect(wiersz(d, szukany)).toMatchObject({ stan: 'brak', zdanie: expect.stringMatching(/^Nie udało się/) });
+    expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
+  });
+
+  it('awaria wyliczenia nie zabiera reszty', async () => {
+    m.tenMiesiac.mockRejectedValue(new Error('awaria'));
+    const d = await czytaj({ expenses: [koszt(10)] });
+    expect(wiersz(d, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: 'Nie udało się odczytać wyliczenia składek.' });
+    expect(wiersz(d, 'koszty').stan).toBe('uwaga');
+  });
+});
