@@ -33,9 +33,9 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
 
   const lista = (pozycje: readonly PozycjaOceny[], zWyjatkiem = spolka) => (
     <ul className="divide-y">
-      {pozycje.map((p) => (
+      {pozycje.map((p, i) => (
         <PozycjaJpk
-          key={`${p.rejestr}-${p.numerKsef ?? `lp-${p.wiersze[0]?.lp}`}`}
+          key={`${p.rejestr}-${p.numerKsef ?? `wiersz-${i}`}`}
           pozycja={p}
           wyjatek={zWyjatkiem && p.numerKsef !== null ? wyjatekDla(p.numerKsef) : null}
         />

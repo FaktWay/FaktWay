@@ -29,7 +29,8 @@ const ROUTE = '/api/uploads/jpk-v7m';
  *
  * Plik nie wychodzi z pamięci: bez zapisu, bez logu. Komunikat błędu bazy potrafi
  * zacytować numery KSeF z zapytania, a te są z pliku, więc Sentry dostaje tylko
- * nazwę błędu i etap.
+ * nazwę błędu i etap. Ciało żądania i parametry adresu usuwa ze zdarzeń
+ * `lib/observability/scrub.ts`.
  */
 export async function POST(req: Request): Promise<Response> {
   let refund: (() => Promise<void>) | null = null;

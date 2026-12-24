@@ -208,36 +208,31 @@ const RETRY_LATER_MESSAGES: ReadonlySet<string> = new Set([
  * | tokenu nie da się potwierdzić („Zaloguj się ponownie”) | 401 `unauthenticated`, jak `resolveApiUserAndActiveOrg`: ponowienie nic nie da |
  * | brak 2FA, brak firmy albo członkostwa | 403 `forbidden` |
  */
-export async function authorizeUpload(options: { maintenanceGate: boolean }): Promise<UploadRefusal | { ok: true; ctx: AuthContext }> {
-  let ctx: AuthContext;
+export async function authorizeUpload<T = AuthContext>(
+  /** `granica`: inna granica sesji, z tymi samymi odmowami (kontrola JPK bierze firmę z adresu, nie z ciasteczka). */
+  options: { maintenanceGate: boolean; granica?: () => Promise<T> },
+): Promise<UploadRefusal | { ok: true; ctx: T }> {
+  let ctx: T;
   try {
-    ctx = await requireUserAndActiveOrg();
+    ctx = await (options.granica ?? (requireUserAndActiveOrg as () => Promise<T>))();
   } catch (error) {
-    return refusalFromAuthError(error);
+    if (!(error instanceof ActionAuthError)) throw error;
+    if (error.message === 'Niezalogowany') {
+      return refuse(401, 'unauthenticated', 'Sesja wygasła. Zaloguj się ponownie i wgraj plik jeszcze raz.');
+    }
+    if (RETRY_LATER_MESSAGES.has(error.message)) {
+      return refuse(503, 'auth_unavailable', error.message);
+    }
+    if (error.message.startsWith('Nie udało się zweryfikować sesji')) {
+      return refuse(401, 'unauthenticated', error.message);
+    }
+    return refuse(403, 'forbidden', error.message);
   }
 
-  const maintenance = options.maintenanceGate ? await maintenanceRefusal() : null;
-  return maintenance ?? { ok: true, ctx };
-}
-
-/** Odmowa granicy sesji jako odmowa wgrania (tabela wyżej); inny błąd leci dalej. */
-export function refusalFromAuthError(error: unknown): UploadRefusal {
-  if (!(error instanceof ActionAuthError)) throw error;
-  if (error.message === 'Niezalogowany') {
-    return refuse(401, 'unauthenticated', 'Sesja wygasła. Zaloguj się ponownie i wgraj plik jeszcze raz.');
+  if (options.maintenanceGate && (await isMaintenanceMode())) {
+    return refuse(503, 'maintenance', 'Trwa przerwa techniczna. Spróbuj wgrać plik za kilka minut.', { retryAfter: 60 });
   }
-  if (RETRY_LATER_MESSAGES.has(error.message)) {
-    return refuse(503, 'auth_unavailable', error.message);
-  }
-  if (error.message.startsWith('Nie udało się zweryfikować sesji')) {
-    return refuse(401, 'unauthenticated', error.message);
-  }
-  return refuse(403, 'forbidden', error.message);
-}
-
-export async function maintenanceRefusal(): Promise<UploadRefusal | null> {
-  if (!(await isMaintenanceMode())) return null;
-  return refuse(503, 'maintenance', 'Trwa przerwa techniczna. Spróbuj wgrać plik za kilka minut.', { retryAfter: 60 });
+  return { ok: true, ctx };
 }
 
 /**

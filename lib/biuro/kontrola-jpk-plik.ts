@@ -11,13 +11,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import iconv from 'iconv-lite';
 
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
-import { odmowaPliku, porownajZJpk, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
+import { porownajZJpk, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
 import { otworzKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { parseJpkV7mXml, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import { MEMBERSHIP_RETRY_MESSAGE, requireVerifiedUser } from '@/lib/supabase/auth-context';
-import { maintenanceRefusal, refusalFromAuthError, type UploadRefusal } from '@/lib/uploads/server';
+import { authorizeUpload, type UploadRefusal } from '@/lib/uploads/server';
 
 export interface KlientKontroli {
   /** Klient sesji z firmą z adresu w nagłówku, więc RLS pokazuje tylko ją. */
@@ -29,19 +29,15 @@ export interface KlientKontroli {
 const odmowa = (status: number, reason: UploadRefusal['reason'], error: string): UploadRefusal => ({ ok: false, status, reason, error });
 
 /**
- * Odpowiednik `authorizeUpload` dla firmy z adresu, a nie z ciasteczka: sesja
- * i 2FA, przerwa techniczna, praca w biurze, a na końcu `moi_klienci_biura()`,
- * czyli firma prowadzona przez to biuro z aktywnym membership tej osoby.
+ * Dostęp do firmy z adresu, a nie z ciasteczka. `requireVerifiedUser` odmawia bez
+ * sesji i bez drugiego składnika (AAL1), potem przerwa techniczna, flaga i praca
+ * w biurze, a na końcu `moi_klienci_biura()` w `otworzKlienta`: firma prowadzona
+ * przez to biuro, w której ta osoba ma aktywne membership.
  * Firma po końcu abonamentu też przechodzi, bo kontrola niczego nie zapisuje.
  */
 export async function authorizeBiuroUpload(tenantId: string): Promise<UploadRefusal | { ok: true; ctx: KlientKontroli }> {
-  try {
-    await requireVerifiedUser();
-  } catch (error) {
-    return refusalFromAuthError(error);
-  }
-  const przerwa = await maintenanceRefusal();
-  if (przerwa) return przerwa;
+  const sesja = await authorizeUpload({ maintenanceGate: true, granica: requireVerifiedUser });
+  if (!sesja.ok) return sesja;
   let wBiurze: boolean;
   try {
     wBiurze = await maDostepDoBiura();
@@ -85,8 +81,9 @@ export async function porownajPlikFirmy(
 ): Promise<Odmowa | { ok: true; dopasowanie: DopasowanieJpk }> {
   const firma = await client.from('tenants').select('nip').eq('id', tenantId).maybeSingle();
   if (firma.error || !firma.data) throw new Error('Nie można odczytać NIP firmy do kontroli JPK');
-  const zlyPlik = odmowaPliku({ nip: (firma.data as { nip: string | null }).nip, miesiac }, plik);
-  if (zlyPlik) return { ok: false, status: 422, komunikat: zlyPlik.komunikat };
+  // Bez faktur porównanie sprawdza sam nagłówek pliku.
+  const zlyPlik = porownajZJpk({ nip: (firma.data as { nip: string | null }).nip, miesiac, faktury: [] }, plik);
+  if (!zlyPlik.ok) return { ok: false, status: 422, komunikat: zlyPlik.komunikat };
   try {
     const wynik = porownajZJpk(await czytajFakturyFirmy(client, tenantId, miesiac, plik), plik);
     return wynik.ok ? { ok: true, dopasowanie: wynik.dopasowanie } : { ok: false, status: 422, komunikat: wynik.komunikat };
