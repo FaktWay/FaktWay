@@ -145,6 +145,12 @@ export interface DaneKlienta {
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
 }
 
+/** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
+export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
+
+/** Do wysłania kwot (Z-054): także sprzedaż i sprawdzone wyjątki, bo faktura spoza wyliczenia nie zmienia kwoty (`sprzedazDoSprawdzenia`). */
+export type MiesiacDoWysylki = ZatwierdzonyMiesiac & Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>;
+
 export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
 
 export type OtwartyKlient =
@@ -171,6 +177,8 @@ export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
   }
 }
 
+const KWOTY_NIEODCZYTANE = 'Nie udało się odczytać zatwierdzonych kwot.';
+
 /** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
 export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
   const otwarty = await otworzKlienta(tenantId);
@@ -190,11 +198,26 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
-    czesc('kwoty biura', 'Nie udało się odczytać kwot wpisanych przez biuro.', async () => (rodzaj === 'spolka' ? [] : czytajKwotyBiura(client, tenantId, miesiac, biuroId))),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
-    czesc('zatwierdzone kwoty', 'Nie udało się odczytać zatwierdzonych kwot.', async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
+    czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
   return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
+}
+
+/** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
+export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string): Promise<{ ok: true; dane: MiesiacDoWysylki } | Extract<OtwartyKlient, { ok: false }>> {
+  const otwarty = await otworzKlienta(tenantId);
+  if (!otwarty.ok) return otwarty;
+  const { client, userId, biuroId, rodzaj } = otwarty;
+  const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
+  const [sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
+    zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
+  ]);
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, sprzedaz, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -235,10 +258,13 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
 
 const ktoTo = (nazwy: ReadonlyMap<string, string>, osoba: string | null) => (osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'));
 
-async function czytajKwotyBiura(client: SupabaseClient, tenantId: string, miesiac: string, biuroId: string): Promise<KwotaBiura[]> {
-  const wiersze = await czytajWpisaneKwoty(client, tenantId, miesiac, biuroId);
-  const nazwy = await czytajNazwy(client, wiersze.flatMap((w) => w.wpisal ?? []));
-  return wiersze.map((w) => ({ rodzaj: w.rodzaj, kwotaGr: w.kwota_gr, kto: ktoTo(nazwy, w.wpisal), kiedy: w.wpisano_o }));
+async function czytajKwotyBiura(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], biuroId: string): Promise<DaneKlienta['kwotyBiura']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('kwoty biura', 'Nie udało się odczytać kwot wpisanych przez biuro.', async () => {
+    const wiersze = await czytajWpisaneKwoty(client, tenantId, miesiac, biuroId);
+    const nazwy = await czytajNazwy(client, wiersze.flatMap((w) => w.wpisal ?? []));
+    return wiersze.map((w) => ({ rodzaj: w.rodzaj, kwotaGr: w.kwota_gr, kto: ktoTo(nazwy, w.wpisal), kiedy: w.wpisano_o }));
+  });
 }
 
 async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, miesiac: string, zapis: BiuroMiesiacRow | null): Promise<ZatwierdzoneKwoty | null> {

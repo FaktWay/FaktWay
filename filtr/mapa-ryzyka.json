@@ -173,6 +173,8 @@
         "lib/biuro/zatwierdzenie.ts",
         "lib/biuro/kwota-biura.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
+        "lib/biuro/wysylka.ts",
+        "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",

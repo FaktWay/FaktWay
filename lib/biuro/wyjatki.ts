@@ -60,8 +60,7 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 type Powod = { etykieta: string; zdanie: string };
 
 export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
-  // Korekty spółki nic tu nie zmieniają: jej miesiąca program nie rozlicza.
-  const sprzedaz = dane.rodzaj === 'spolka' ? null : dane.sprzedaz;
+  const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
@@ -114,12 +113,29 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     });
   }
 
-  // Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
-  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia));
-  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
+  lista.push(...wyjatkiSprzedazy(dane));
+  return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
+}
 
-  const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
-  return { otwarte: lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz))), bledy };
+/** Korekty i faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
+const sprzedazDoObejrzenia = ({ rodzaj, sprzedaz }: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>) => (rodzaj === 'spolka' ? null : sprzedaz);
+
+/** Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji. */
+function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjatek[] {
+  const sprzedaz = sprzedazDoObejrzenia(dane);
+  if (!sprzedaz?.ok) return [];
+  const { bezPrzyjeciaWRoku, korektyBezPrzyczyny } = sprzedaz.dane;
+  return [...bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia), ...korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty)];
+}
+
+function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
+  const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
+  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+}
+
+/** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
+export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>): Wyjatek[] {
+  return bezSprawdzonych(wyjatkiSprzedazy(dane), dane.zapis);
 }
 
 /**
