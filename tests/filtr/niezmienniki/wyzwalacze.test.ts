@@ -71,6 +71,7 @@ const SKUTKI: Record<string, { test?: string; uwaga: string }> = {
   invoice_number_release: { test: 'rls-numeracja.test.ts', uwaga: 'numer wraca po usunięciu ostatniego szkicu' },
   pojazd_z_ue_z_odczytu: { test: 'rls-pojazdy-z-ue.test.ts', uwaga: 'sprawa samochodu z innego kraju UE razem z kosztem ze zdjęcia' },
   ksef_inbox_schedule_on_tenant_change: { test: 'rls-skrzynka-harmonogram.test.ts', uwaga: 'harmonogram skrzynki KSeF po zapisaniu poświadczeń' },
+  odpowiedzi_ksiegowe_z_szablonu: { test: 'rls-odpowiedzi-ksiegowe.test.ts', uwaga: 'odpowiedź o okres zostaje przy fakturach po usunięciu szablonu, a dawny wzór pyta dalej' },
   reopen_reviewed_financial_cases_for_payment: { uwaga: 'bez testu na bazie: ponowne otwarcie sprawy finansowej abonamentu po zmianie płatności Stripe' },
 };
 
