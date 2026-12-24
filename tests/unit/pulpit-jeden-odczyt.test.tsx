@@ -498,8 +498,7 @@ function rodzaj(z: Zapytanie): string {
   }
   if (ma(z, 'eq', 'ksef_status', 'draft')) return 'szkice';
   if (czyOdczytZaliczek(z)) return 'zaliczki ROZ';
-  // `or` z datami sprzedaży to wspólny odczyt (Z-089), każde inne to należności.
-  if (z.calls.some(([m, a]) => m === 'or' && !String(a[0]).includes('saleDates')) || ma(z, 'not', 'parent_invoice_id', 'is', null)) return 'należności';
+  if (z.calls.some(([m]) => m === 'or') || ma(z, 'not', 'parent_invoice_id', 'is', null)) return 'należności';
   if (czyStraznikSrodowiska(z)) return z.head ? 'strażnik środowiska (COUNT)' : 'strażnik środowiska (wiersze)';
   if (czyLicznikSprzedazy(z)) return 'sprzedaż: licznik kontrolny';
   if (czyOdczytSprzedazy(z)) return 'sprzedaż: strony';

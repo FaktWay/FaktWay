@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 const configured = vi.hoisted(() => ({ environment: 'production' }));
@@ -9,6 +8,8 @@ vi.mock('@/lib/ksef/claim-environment', () => ({
 
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
+
+import { warunekOr } from './helpers/warunek-or';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 type Invoice = {
@@ -82,7 +83,7 @@ function queryClient(source: Invoice[], failRangeStart?: number) {
           return builder;
         },
         or: (filters: string) => {
-          predicates.push(orPredicate(filters) as unknown as (row: Invoice) => boolean);
+          predicates.push(warunekOr<Invoice>(filters));
           return builder;
         },
         order: (column: string) => {

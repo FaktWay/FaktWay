@@ -7,8 +7,9 @@ vi.mock('@/lib/ksef/claim-environment', () => ({
 import { VatSummarySlotCard } from '@/components/przeplywy/przeplywy-grid';
 import type { VatSummaryCardProps } from '@/components/przeplywy/finora/chart-net-worth';
 import { getCashFlowData } from '@/lib/dashboard/cash-flow';
-import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
+
+import { warunekOr } from './helpers/warunek-or';
 
 /**
  * Odczyt liczb `/przeplywy` (plan Finora E5: przeniesiony ze strony do
@@ -96,7 +97,7 @@ function client(options: {
           return builder;
         },
         or: (expression: string) => {
-          filters.push(orPredicate(expression));
+          filters.push(warunekOr(expression));
           return builder;
         },
         order: (column: string) => {
