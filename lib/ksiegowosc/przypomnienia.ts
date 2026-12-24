@@ -125,12 +125,12 @@ export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'k
 
 /**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
- * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik daje
- * dla nich brak: ulga się skończyła (6 miesięcy), a ustawień nie zmieniono,
- * albo etap zmienia się w trakcie miesiąca (F11-B1), albo odpowiedzi w ustawieniach
- * zatrzymują kwotę (Z-099, także w miesiącu bez żadnej kwoty). Wtedy przypomnienie
- * wymienia składki bez kwoty, jak przy każdym braku. W miesiącu bez pozycji
- * (`pozycje: null`) o braku mówi `brakSkladekSpolecznych` (Z-071). Kwota zero
+ * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik mówi
+ * (`brakSkladekSpolecznych`), że są należne: ulga się skończyła (6 miesięcy),
+ * a ustawień nie zmieniono (F11-B1), albo inny etap obowiązywał przez część
+ * miesiąca (Z-113), albo odpowiedzi w ustawieniach zatrzymują kwotę (Z-099).
+ * Wtedy przypomnienie wymienia składki bez kwoty, jak przy każdym braku. Sam
+ * brak w pozycji tego nie znaczy: daje go też sekcja bez podpisu. Kwota zero
  * nie wymaga przypomnienia.
  */
 export function niezaplacone(w: {
@@ -141,9 +141,7 @@ export function niezaplacone(w: {
   profil: WersjaProfilu;
   /** Czy MF przyjął już JPK_V7M za ten miesiąc wysłany z FaktWay (tego środowiska); tylko VAT 0 zł. */
   jpkPrzyjete?: boolean;
-  /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
-  bezSkladekSpolecznych?: boolean;
-  /** Mimo etapu bez składek społecznych mogą być należne, np. ulga na start minęła; liczy się tylko przy `pozycje: null` (Z-071). */
+  /** Mimo etapu bez składek społecznych z końca miesiąca są albo mogą być należne, np. ulga na start minęła (Z-071, Z-113). */
   brakSkladekSpolecznych?: boolean;
   /**
    * VAT firmy z biurem sprzed zasłonięcia (Z-018; `null`: miesiąc nie liczyłby się w ogóle). Decyduje tak samo jak
@@ -181,13 +179,9 @@ export function niezaplacone(w: {
     return [...niezaplacone({ ...reszta, grupy: w.grupy.filter((g) => g !== 'vat') }), ...vat];
   }
   const wynik: PozycjaPrzypomnienia[] = [];
-  const brakSkladek =
-    w.pozycje === null
-      ? w.brakSkladekSpolecznych === true
-      : !w.bezSkladekSpolecznych && w.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
     const etapBezSkladek = (w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(w.profil);
-    if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;
+    if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !w.brakSkladekSpolecznych) continue;
     const ostatnia = aktualne(w.rozliczenia).get(rodzaj) ?? null;
     const szkic = w.pozycje?.find((p) => p.rodzaj === rodzaj && p.ok);
     // FZ-030: brak w szkicu pozycji (np. braki ewidencji albo strażnik F13 po zatwierdzeniu): „Ten miesiąc” pokazuje
