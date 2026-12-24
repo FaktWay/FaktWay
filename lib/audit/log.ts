@@ -267,6 +267,7 @@ export type AuditAction =
   | 'admin.biuro.member_added'
   | 'admin.biuro.member_role_changed'
   | 'admin.biuro.member_removed'
+  | 'biuro.deleted' // Z-059: biuro zniknęło z kontem ostatniej osoby; bez osoby i nazwy biura
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
   | 'admin.flo.rollout.changed'
   // Faza 25 — Stripe billing lifecycle.

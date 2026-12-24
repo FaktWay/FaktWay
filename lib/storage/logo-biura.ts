@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
+import { ListObjectsV2Command, type ListObjectsV2CommandOutput } from '@aws-sdk/client-s3';
+
 import type { PreparedLogo } from '@/lib/pdf/logo-obraz';
 
-import { czytajObiektLogo, zapiszObiektLogo } from './logo';
+import { czytajObiektLogo, usunObiektLogo, zapiszObiektLogo } from './logo';
+import { getR2Client, getR2Config } from './r2-client';
 
 /**
  * Logo biura rachunkowego w magazynie plików (odczyt Z-004, zapis Z-040). Klucz:
@@ -41,4 +44,24 @@ export async function zapiszLogoBiura(biuroId: string, logo: PreparedLogo): Prom
   if (!czyKluczLogoBiura(klucz, biuroId)) throw new Error('Invalid office id for a logo key');
   await zapiszObiektLogo(klucz, logo.data, logo.format, { 'biuro-id': biuroId, 'document-type': 'office-logo' });
   return klucz;
+}
+
+/**
+ * Usuwa wszystkie pliki logo biura, które znika (Z-059): także dawne, bo przy
+ * zmianie logo poprzedni plik zostaje, a baza już na niego nie wskazuje.
+ * Tylko klucze logo tego biura. Ponowienie jest bezpieczne; błąd magazynu rzuca.
+ */
+export async function usunLogaBiura(biuroId: string): Promise<void> {
+  if (!UUID_RE.test(biuroId)) throw new Error('Invalid office id for a logo sweep');
+  const { bucketName } = getR2Config();
+  let dalej: string | undefined;
+  do {
+    const strona: ListObjectsV2CommandOutput = await getR2Client().send(
+      new ListObjectsV2Command({ Bucket: bucketName, Prefix: `biura/${biuroId}/logo/`, ContinuationToken: dalej }),
+    );
+    for (const { Key } of strona.Contents ?? []) {
+      if (czyKluczLogoBiura(Key, biuroId)) await usunObiektLogo(Key);
+    }
+    dalej = strona.IsTruncated ? strona.NextContinuationToken : undefined;
+  } while (dalej);
 }
