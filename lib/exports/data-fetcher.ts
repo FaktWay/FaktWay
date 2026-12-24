@@ -219,7 +219,9 @@ async function fetchExpensesForExport(
   const bezPojazdow = await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true });
   // Z-101: VAT od zakupu z zagranicy nalicza kupujący, a FaktWay go nie liczy, więc VAT i JPK_V7M odmawiają. KPiR bez zmian.
   const obcyVat = params.okresVat === true ? await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd) : null;
-  const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, bezPojazdow);
+  // Dokument z VAT innego kraju (odpowiedź przy koszcie) nie należy do ewidencji zakupu JPK_V7M: bez wiersza, netta i odliczenia.
+  const doRaportu = obcyVat ? bezPojazdow.filter((k) => !obcyVat.has(String(k.id))) : bezPojazdow;
+  const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
@@ -262,7 +264,7 @@ async function fetchExpensesForExport(
     netAmount: Number(row.net_amount ?? 0),
     vatAmount: Number(row.vat_amount ?? 0),
     grossAmount: Number(row.gross_amount ?? 0),
-    vatDeductibleAmount: obcyVat?.has(String(row.id)) ? 0 : Number(row.vat_deductible_amount ?? 0),
+    vatDeductibleAmount: Number(row.vat_deductible_amount ?? 0),
     kpirColumn: typeof row.kpir_column === 'string' ? row.kpir_column : null,
     categoryLabel: typeof row.category_label === 'string' ? row.category_label : null,
   }));

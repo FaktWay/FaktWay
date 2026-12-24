@@ -10,7 +10,7 @@ import type { MemoryTables } from './helpers/baza-w-pamieci';
  * `czytajTenMiesiac` i runner eksportu; atrapy jak w ksiegowosc-vat-miesiac-sprzedazy.test.tsx.
  */
 const T = 'firma-a';
-const m = vi.hoisted(() => ({ tables: {} as Record<string, Record<string, unknown>[]>, zBiurem: false }));
+const m = vi.hoisted(() => ({ tables: {} as Record<string, Record<string, unknown>[]>, zBiurem: false, wysylka: false, wyslij: vi.fn(), rola: vi.fn() }));
 
 async function klient() {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
@@ -34,8 +34,11 @@ vi.mock('@/lib/supabase/page-context', () => ({
 vi.mock('@/lib/format/warsaw-date', async (orig) => ({ ...(await orig<typeof import('@/lib/format/warsaw-date')>()), todayInWarsaw: () => '2027-03-10' }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
-  czyKsiegowoscWlaczona: async (_c: unknown, _t: string, obszar: string) => ({ wlaczony: obszar !== 'wysylka_jpk' }),
+  czyKsiegowoscWlaczona: async (_c: unknown, _t: string, obszar: string) => ({ wlaczony: obszar !== 'wysylka_jpk' || m.wysylka }),
 }));
+vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<typeof import('@/lib/supabase/auth-context')>()), requireOrgRole: m.rola }));
+// Sama bramka MF; akcja wysyłki, plik i odczyt miesiąca są prawdziwe.
+vi.mock('@/lib/ksiegowosc/wysylka-jpk/wyslij', () => ({ wyslijJpk: m.wyslij }));
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), firmaMaBiuro: async () => m.zBiurem }));
 vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
 vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
@@ -43,6 +46,7 @@ vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
 }));
 vi.mock('@/components/ksiegowosc/ten-miesiac-akcje', () => ({ ZatwierdzMiesiac: () => null, ZaplaconeRozliczenie: () => null, ZaplataReczna: () => null }));
 
+const { wyslijJpkV7mAction } = await import('@/app/actions/ksiegowosc-vat');
 const { default: VatPage } = await import('@/app/(dashboard)/reports/vat/page');
 const { vatForMobile } = await import('@/lib/api/mobile/ksiegowosc-vat');
 const { onExportsGenerateExhausted, runExportsGenerate } = await import('@/lib/jobs/runners/exports-generate');
@@ -55,6 +59,8 @@ const baza = async () => (await klient()) as unknown as Baza;
 const POWOD =
   'Zakup od firmy z zagranicy: przy koszcie IE-77 z 12.01.2027 VAT nalicza kupujący, a FaktWay go nie liczy, więc nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ' +
   'Rozlicza go księgowa. Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.';
+
+const OSOBA = { imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01', email: 'jan@example.test' };
 
 const tekst = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
 const stronaVat = async (month = '1') =>
@@ -76,6 +82,8 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   vi.stubEnv('JPK_MF_ENV', '');
   m.zBiurem = false;
+  m.wysylka = false;
+  m.wyslij.mockReset().mockResolvedValue({ numer: 'mf-1', duplikat: false });
   m.tables = {
     tenants: [{ id: T, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null, tax_office_code: '1433' }],
     tax_profiles: [{
@@ -108,9 +116,37 @@ describe('zakup od firmy z zagranicy: ten sam powód wszędzie', () => {
     expect(
       await pobierzJpkV7m(
         { client: await baza(), tenantId: T, userId: 'u-1' },
-        { miesiac: '2027-01', nadwyzka: 0, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01', email: 'jan@example.test' },
+        { miesiac: '2027-01', nadwyzka: 0, ...OSOBA },
       ),
     ).toEqual({ success: false, error: POWOD });
+  });
+
+  it('wysyłka do MF: nie startuje i niczego nie zapisuje, także przy ponowieniu', async () => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    m.wysylka = true;
+    m.tables.jpk_submissions = [];
+    m.rola.mockResolvedValue({ supabase: await klient(), tenantId: T, user: { id: 'u-1' }, role: 'owner' });
+    const wyslij = () => wyslijJpkV7mAction({ miesiac: '2027-01', nadwyzka: 0, ...OSOBA, kwotaGr: 100 }, T);
+    for (let i = 0; i < 2; i += 1) expect(await wyslij()).toEqual({ success: false, error: POWOD });
+    expect(m.wyslij).not.toHaveBeenCalled();
+    expect(m.tables.jpk_submissions).toEqual([]);
+    // Ten sam miesiąc bez zakupu z zagranicy dochodzi do bramki MF, więc odmowa wyżej nie wynika z atrap.
+    m.tables.expenses = [];
+    await wyslij();
+    expect(m.wyslij).toHaveBeenCalledTimes(1);
+  });
+
+  it('plik JPK_V7M bez dokumentu z VAT innego kraju: ani wiersza, ani netta (P_42), ani podatku (P_43)', async () => {
+    const reklamy = m.tables.expenses![0]!;
+    const hotel = { ...reklamy, id: 'hotel', document_number: 'DE-HOTEL', net_amount: 420, vat_amount: 80, gross_amount: 500, vat_deductible_amount: 80, vat_rate: '23', ocr_extracted_data: { currency: 'PLN', seller_country: 'DE', vat_amount: 80 } };
+    const krajowy = { ...hotel, id: 'krajowy', document_number: 'PL-1', seller_nip: '5260001246', net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23, ocr_extracted_data: null };
+    m.tables.expenses = [hotel, krajowy];
+    m.tables.zakupy_z_zagranicy = [{ id: 'o1', expense_id: 'hotel', tenant_id: T, odpowiedz: 'obcy_vat', dzien_uslugi: null }];
+    const plik = await pobierzJpkV7m({ client: await baza(), tenantId: T, userId: 'u-1' }, { miesiac: '2027-01', nadwyzka: 0, ...OSOBA });
+    if (!plik.success) throw new Error(plik.error);
+    expect(plik.xml).toContain('PL-1');
+    expect(plik.xml).not.toContain('DE-HOTEL');
+    expect([/<P_42>(.*?)</.exec(plik.xml)?.[1], /<P_43>(.*?)</.exec(plik.xml)?.[1]]).toEqual(['100', '23']);
   });
 
   it('kolejka eksportu: odmowa bez ponawiania, z tym samym powodem', async () => {

@@ -184,7 +184,8 @@ const PORCJA = 100;
 
 /**
  * Zakupy z zagranicy z okresu [od, do], także z wyłączonym „Uwzględnij w KPiR”: VAT nie zależy od tego,
- * czy zakup jest kosztem. Błąd odczytu rzuca, bo bez tej listy VAT wyszedłby za niski.
+ * czy zakup jest kosztem. Koszty z KSeF pomija rozpoznanie, a innych stanów (usunięty, odrzucony) koszt nie ma.
+ * Błąd odczytu rzuca, bo bez tej listy VAT wyszedłby za niski.
  */
 export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ZakupZZagranicy[]> {
   return (await czytajOkres(client, tenantId, od, doDnia)).zakupy;
@@ -283,7 +284,7 @@ export class ZakupZZagranicyError extends Error {
 
 /**
  * Rzuca `ZakupZZagranicyError`, gdy w okresie jest zakup z zagranicy albo koszt bez odpowiedzi. Oddaje koszty
- * z odpowiedzią „VAT innego kraju”: takiego VAT nie odlicza się w JPK_V7M, a odliczenie mogło się wpisać z odczytu.
+ * z odpowiedzią „VAT innego kraju”: do ewidencji zakupu JPK_V7M nie należą, a odliczenie mogło się wpisać z odczytu.
  */
 export async function odmowPrzyZakupieZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ReadonlySet<string>> {
   const { zakupy, obcyVat } = await czytajOkres(client, tenantId, od, doDnia);
