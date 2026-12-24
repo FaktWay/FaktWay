@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
+import { redirect } from 'next/navigation';
 import { RiBriefcase4Line } from '@remixicon/react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { pokazPanelBiura } from '@/lib/biuro/dostep';
 import {
   ETYKIETY_ROL,
   czytajMoichKlientow,
@@ -134,8 +136,13 @@ function KartaFirmy({ firma }: { firma: FirmaKlienta }) {
  * w co najmniej dwóch firmach (`pokazMoichKlientow`). Nowy ekran z kart
  * Finory (D1 dotyczy istniejących ekranów); w telefonie jedna kolumna.
  * Wyszukiwanie po nazwie i NIP działa w przeglądarce (`ListaFirm`, Z-008).
+ *
+ * Pracownik biura ma jedną listę klientów, w panelu (Z-070): ten ekran liczy koszty z całej
+ * historii, a panel z wybranego miesiąca, więc dwie listy się nie zgadzały. Przy wyłączonej
+ * fladze i przy błędzie odczytu biura ekran zostaje.
  */
 export default async function MoiKlienciPage() {
+  if (await pokazPanelBiura()) redirect('/biuro/klienci');
   const { supabase, tenantId } = await getPageContext();
   const wynik = await czytajMoichKlientow(supabase as unknown as KlientRpc, { aktywnaFirma: tenantId });
 

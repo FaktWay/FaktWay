@@ -35,6 +35,7 @@ import { toast } from 'sonner'
 
 // Component Imports
 import { signOut } from '@/app/(auth)/login/actions'
+import { useOtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme'
 import { setActiveOrganizationAction } from '@/app/actions/organizations'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -156,6 +157,7 @@ export function ProfileMenu({
   name,
   company,
   memberships,
+  wlasneFirmy = [],
   clientsLink,
   biuroLink,
   biuro = null,
@@ -166,6 +168,8 @@ export function ProfileMenu({
   /** Nazwa aktywnej firmy; `null` — jeszcze się wczytuje (szkielet w `Suspense`). */
   company: string | null
   memberships: DashboardOrgMembershipPreview[]
+  /** „Moje firmy” w panelu biura: firmy spoza listy jego klientów (`firmyPozaBiurem`). */
+  wlasneFirmy?: DashboardOrgMembershipPreview[]
   /** „Moi klienci” (krok 6.2): tylko dla księgowej w co najmniej dwóch firmach (`pokazMoichKlientow`). */
   clientsLink?: boolean
   /** „Panel biura” (Z-019): tylko dla pracownika biura przy włączonej fladze (`pokazPanelBiura`). */
@@ -180,9 +184,15 @@ export function ProfileMenu({
   // Ustawienia konta są w ramce ustawień firmy, więc bez firmy odsyłałyby z powrotem do panelu.
   const bezFirmy = biuro !== null && biuro.firma === null
   const podpis = wPanelu ? (biuro.nazwa ?? 'Panel biura') : company
-  const [isPending, startTransition] = useTransition()
+  const [przelaczanie, startTransition] = useTransition()
+  const { pending: otwieranie, otworz } = useOtworzFirme()
+  const isPending = przelaczanie || otwieranie
+  // Do klientów biura prowadzi lista „Klienci”, więc panel wymienia tu tylko własne firmy (Z-070).
+  const firmy = wPanelu ? wlasneFirmy : memberships
 
   const handleSwitch = (organizationId: string, isActive: boolean) => {
+    // Panel nie jest ekranem żadnej firmy, więc także aktywna otwiera się na swoim pulpicie.
+    if (wPanelu) return otworz(organizationId)
     if (isActive) return
     startTransition(async () => {
       const result = await setActiveOrganizationAction(organizationId)
@@ -239,8 +249,8 @@ export function ProfileMenu({
         <DropdownMenuSeparator />
 
         <DropdownMenuGroup className='p-1'>
-          {memberships.length > 0 ? (
-            <CompaniesSubmenu memberships={memberships} isPending={isPending} onSwitch={handleSwitch} />
+          {firmy.length > 0 ? (
+            <CompaniesSubmenu memberships={firmy} isPending={isPending} onSwitch={handleSwitch} />
           ) : null}
           {bezFirmy ? (
             <DropdownMenuItem render={<Link href='/onboarding' prefetch={false} />}>
@@ -272,13 +282,13 @@ export function ProfileMenu({
             </>
           )}
           {/* D1: dopisane na końcu grupy tym samym komponentem; pozycje wyżej się nie przesuwają. */}
-          {clientsLink ? (
+          {clientsLink && !wPanelu ? (
             <DropdownMenuItem render={<Link href='/moi-klienci' />}>
               <RiBriefcase4Line aria-hidden />
               <span>Moi klienci</span>
             </DropdownMenuItem>
           ) : null}
-          {biuroLink ? (
+          {biuroLink && !wPanelu ? (
             <DropdownMenuItem render={<Link href='/biuro' />}>
               <RiGroupLine aria-hidden />
               <span>Panel biura</span>

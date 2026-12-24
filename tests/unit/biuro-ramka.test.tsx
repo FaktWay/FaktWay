@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Szkielet aplikacji dla pracownika biura: w panelu i w firmie klienta. */
 
@@ -31,7 +31,41 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ prefetch: () => {}, push: nav.push, refresh: () => {}, replace: () => {} }),
 }));
 vi.mock('@/app/(auth)/login/actions', () => ({ signOut: async () => {} }));
-vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.fn() }));
+const przelacz = vi.hoisted(() => vi.fn());
+vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: przelacz }));
+const komunikat = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: komunikat } }));
+// Baza dla menu konta: praca w biurze, firmy osoby i to, co polityka RLS oddaje z `biuro_klienci`.
+const baza = vi.hoisted(() => ({
+  biura: ['biuro-1'] as string[],
+  firmy: [] as { organizationId: string; name: string; nip: string; role: string; isActive: boolean }[],
+  klienci: [] as string[],
+  blad: null as { message: string } | null,
+  /** Listy identyfikatorów, o które menu zapytało tabelę klientów. */
+  pytania: [] as string[][],
+}));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    rpc: async () => ({ data: baza.biura, error: null }),
+    from: (tabela: string) => ({
+      select: () => ({
+        in: async (kolumna: string, lista: string[]) => {
+          expect([tabela, kolumna]).toEqual(['biuro_klienci', 'tenant_id']);
+          baza.pytania.push(lista);
+          return baza.blad ? { data: null, error: baza.blad }
+            : { data: baza.klienci.filter((k) => lista.includes(k)).map((tenant_id) => ({ tenant_id })), error: null };
+        },
+      }),
+    }),
+  }),
+}));
+vi.mock('@/lib/dashboard-shell-data', () => ({
+  getDashboardOrgSwitcherProps: async () => ({
+    memberships: baza.firmy,
+    activeName: baza.firmy.find((f) => f.isActive)?.name ?? '',
+  }),
+}));
 const szukajWFirmie = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
 vi.mock('@/app/actions/command-search', () => ({ searchCommandPaletteAction: szukajWFirmie }));
 const powiadomieniaFirmy = vi.hoisted(() => vi.fn(async () => ({ success: true, unread: 0, items: [] })));
@@ -44,6 +78,7 @@ const { AppHeader } = await import('@/components/dashboard/app-header');
 const { PasekBiura } = await import('@/app/(dashboard)/biuro/_components/pasek-biura');
 const { AppSidebar } = await import('@/components/dashboard/app-sidebar');
 const { ProfileMenu } = await import('@/components/dashboard/profile-menu');
+const { default: DashboardProfileMenu } = await import('@/app/(dashboard)/_components/dashboard-profile-menu');
 const { BottomNav } = await import('@/components/dashboard/bottom-nav');
 const { SidebarProvider } = await import('@/components/ui/sidebar');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
@@ -194,12 +229,13 @@ describe('menu konta', () => {
   }
   const adresy = (menu: HTMLElement) => [...menu.querySelectorAll('a')].map((a) => a.getAttribute('href'));
 
-  it('w panelu: nazwa biura, własne konto zamiast ustawień i analizy firmy, reszta zostaje', async () => {
-    const menu = await menuKonta(BIURO, '/biuro/klienci');
+  it.each(['/biuro', '/biuro/klienci'])('%s: nazwa biura i własne konto, bez „Moi klienci”, „Panel biura” i firm klientów', async (pathname) => {
+    const menu = await menuKonta(BIURO, pathname);
     expect(menu.textContent).toContain('Biuro Testowe');
     expect(menu.textContent).not.toContain('Alfa');
-    expect(adresy(menu)).toEqual(['/settings/security', '/settings/account', '/moi-klienci', '/biuro']);
-    for (const napis of ['Moje firmy', 'Bezpieczeństwo', 'Konto i dane', 'Moi klienci', 'Wyloguj']) expect(menu.textContent).toContain(napis);
+    expect(adresy(menu)).toEqual(['/settings/security', '/settings/account']);
+    for (const napis of ['Bezpieczeństwo', 'Konto i dane', 'Wyloguj']) expect(menu.textContent).toContain(napis);
+    for (const napis of ['Moi klienci', 'Panel biura', 'Moje firmy']) expect(menu.textContent).not.toContain(napis);
   });
 
   it('w panelu bez nazwy biura: „Panel biura”, nie nazwa firmy', async () => {
@@ -214,7 +250,7 @@ describe('menu konta', () => {
       '/biuro',
     );
     const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
-    expect(adresy(menu)).toEqual(['/onboarding', '/biuro']);
+    expect(adresy(menu)).toEqual(['/onboarding']);
     expect(menu.textContent).toContain('Biuro Testowe');
     expect(menu.textContent).not.toContain('Moje firmy');
     expect(menu.querySelector('form button[type="submit"]')?.textContent).toBe('Wyloguj');
@@ -224,7 +260,107 @@ describe('menu konta', () => {
     '%s: menu jak dotąd', async (_opis, biuro, pathname) => {
       const menu = await menuKonta(biuro, pathname);
       expect(menu.textContent).toContain('Alfa');
-      expect(adresy(menu).slice(0, 3)).toEqual(['/settings', '/analizy/sprzedaz', '/moi-klienci']);
+      expect(adresy(menu)).toEqual(['/settings', '/analizy/sprzedaz', '/moi-klienci', ...(biuro ? ['/biuro'] : [])]);
+      expect(menu.textContent).toContain('Moje firmy');
+    });
+});
+
+describe('„Moje firmy” w menu konta (Z-070)', () => {
+  const firma = (organizationId: string, name: string, role = 'owner', isActive = false) => ({ organizationId, name, nip: '1234567890', role, isActive });
+  const WLASNA = firma('wlasna', 'Moja Firma');
+  const KLIENT_A = firma('klient-a', 'Klient Alfa', 'accountant', true);
+  const KLIENT_B = firma('klient-b', 'Klient Beta', 'accountant');
+
+  /** Od danych z bazy do otwartego menu, jak w ramce aplikacji. */
+  async function otworz(pathname: string, biuro: typeof BIURO | null = BIURO): Promise<HTMLElement> {
+    await pokaz(await DashboardProfileMenu({ email: 'a@example.test', biuro }), pathname);
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Menu konta"]')!.click());
+    return document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+  }
+  /** Nazwy firm z podmenu; `null`, gdy pozycji „Moje firmy” nie ma. */
+  async function mojeFirmy(menu: HTMLElement): Promise<HTMLElement[] | null> {
+    const wejscie = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((p) => p.textContent === 'Moje firmy');
+    if (!wejscie) return null;
+    await act(async () => wejscie.click());
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((p) => p.textContent!.includes('NIP:'));
+  }
+  const nazwy = (pozycje: HTMLElement[] | null) => pozycje?.map((p) => p.querySelector('[title]')!.textContent) ?? null;
+
+  beforeEach(() => {
+    baza.biura = ['biuro-1'];
+    baza.firmy = [KLIENT_A, WLASNA, KLIENT_B];
+    baza.klienci = ['klient-a', 'klient-b'];
+    baza.blad = null;
+    baza.pytania = [];
+    przelacz.mockReset().mockResolvedValue({ success: true });
+    komunikat.mockReset();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each(['/biuro', '/biuro/klienci'])('%s: tylko firma spoza listy klientów biura', async (pathname) => {
+    expect(nazwy(await mojeFirmy(await otworz(pathname)))).toEqual(['Moja Firma']);
+  });
+
+  it.each([
+    ['sami klienci biura', () => { baza.firmy = [KLIENT_A, KLIENT_B]; }],
+    ['błąd odczytu klientów biura', () => { baza.blad = { message: 'baza nie odpowiada' }; }],
+  ])('w panelu nie ma tej pozycji: %s', async (_opis, ustaw) => {
+    ustaw();
+    const menu = await otworz('/biuro');
+    expect(await mojeFirmy(menu)).toBeNull();
+    for (const napis of ['Bezpieczeństwo', 'Konto i dane', 'Wyloguj']) expect(menu.textContent).toContain(napis);
+  });
+
+  it('ten sam pracownik w firmie klienta ma wszystkie firmy, „Moi klienci” i „Panel biura”', async () => {
+    const menu = await otworz('/invoices');
+    for (const napis of ['Ustawienia', 'Analiza sprzedaży', 'Moi klienci', 'Panel biura']) expect(menu.textContent).toContain(napis);
+    expect(nazwy(await mojeFirmy(menu))).toEqual(['Klient Alfa', 'Moja Firma', 'Klient Beta']);
+  });
+
+  it('osoba bez biura ma wszystkie firmy, a o klientów biura nikt nie pyta', async () => {
+    baza.biura = [];
+    const menu = await otworz('/dashboard', null);
+    expect(menu.textContent).not.toContain('Panel biura');
+    expect(nazwy(await mojeFirmy(menu))).toEqual(['Klient Alfa', 'Moja Firma', 'Klient Beta']);
+    expect(baza.pytania).toEqual([]);
+  });
+
+  it('przy 250 klientach pyta partiami po 100, bo długa lista nie mieści się w adresie zapytania', async () => {
+    const wielu = Array.from({ length: 250 }, (_, i) => firma(`k-${i}`, `Klient ${i}`, 'accountant', i === 0));
+    baza.firmy = [...wielu, WLASNA];
+    baza.klienci = wielu.map((f) => f.organizationId);
+    expect(nazwy(await mojeFirmy(await otworz('/biuro')))).toEqual(['Moja Firma']);
+    expect(baza.pytania.map((p) => p.length)).toEqual([100, 100, 51]);
+  });
+
+  it.each([['nieaktywna', false], ['już aktywna', true]])('wybór własnej firmy (%s) otwiera jej pulpit', async (_opis, isActive) => {
+    baza.firmy = [{ ...KLIENT_A, isActive: !isActive }, { ...WLASNA, isActive }];
+    const [pozycja] = (await mojeFirmy(await otworz('/biuro')))!;
+    await act(async () => pozycja!.click());
+    expect(przelacz).toHaveBeenCalledExactlyOnceWith('wlasna');
+    expect(nav.push).toHaveBeenCalledExactlyOnceWith('/dashboard');
+    expect(komunikat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['odmowa serwera', () => przelacz.mockResolvedValue({ success: false, error: 'Brak dostępu do tej organizacji' }), 'Brak dostępu do tej organizacji'],
+    ['utrata połączenia', () => przelacz.mockRejectedValue(new Error('sieć')), 'Nie udało się otworzyć firmy. Sprawdź połączenie i spróbuj ponownie.'],
+  ])('%s zostawia panel z komunikatem', async (_opis, ustaw, tresc) => {
+    ustaw();
+    const [pozycja] = (await mojeFirmy(await otworz('/biuro')))!;
+    await act(async () => pozycja!.click());
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(komunikat).toHaveBeenCalledExactlyOnceWith(tresc);
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Menu konta"]')!.disabled).toBe(false);
+  });
+
+  it.each([['aktywnej', 'Klient Alfa', []], ['innej', 'Moja Firma', [['wlasna']]]] as const)(
+    'poza panelem wybór %s firmy jak dotąd, bez przejścia na pulpit', async (_opis, nazwa, przelaczenia) => {
+      const pozycje = (await mojeFirmy(await otworz('/invoices')))!;
+      await act(async () => pozycje.find((p) => p.textContent!.includes(nazwa))!.click());
+      expect(przelacz.mock.calls).toEqual(przelaczenia);
+      expect(nav.push).not.toHaveBeenCalled();
     });
 });
 
