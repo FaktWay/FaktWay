@@ -4,6 +4,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import iconv from 'iconv-lite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { parseBankFile } from '@/lib/import/bank';
+import { operationKeys } from '@/lib/import/bank/klucz';
+
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
@@ -48,6 +51,8 @@ const NABYWCA: Wplyw = { rachunek: 'PL27114020040000300201355387', nazwa: 'Żó�
 const DRUGI: Wplyw = { rachunek: 'PL49101010100160562221000000', nazwa: 'Drugi Nabywca' };
 const BEZ_RACHUNKU: Wplyw = { rachunek: null, nazwa: 'Wpłata w okienku' };
 const INNY_BEZ_RACHUNKU: Wplyw = { rachunek: null, nazwa: 'Ewa Nowak' };
+/** CSV z PKO BP podaje w jednym polu nazwę i adres. */
+const ADRES = ' ul. Krótka 1';
 /** Ten sam wpływ co NABYWCA w pliku, w którym bank nie podał rachunku. */
 const NABYWCA_SAMA_NAZWA: Wplyw = { ...NABYWCA, rachunek: null };
 
@@ -107,6 +112,22 @@ async function wgraj(plik: Uint8Array): Promise<{ nowe: number; pominiete: numbe
   if (!wynik.success) throw new Error(wynik.error);
   expect((await liczbaWierszy()) - przed).toBe(wynik.inserted);
   return { nowe: wynik.inserted, pominiete: wynik.duplicates };
+}
+
+/** Wgranie tak, jak robi je aplikacja sprzed Z-104: jeden klucz, bez `sender_key`. */
+async function wgrajDawnaWersja(plik: Uint8Array): Promise<void> {
+  const wynik = parseBankFile(plik);
+  if (!wynik.ok) throw new Error(wynik.code);
+  const klucze = operationKeys(wynik.operations);
+  const { data, error } = await owner.rpc('import_bank_operations', {
+    p_file_format: wynik.format,
+    p_operations: wynik.operations.map((op, i) => ({
+      key: klucze[i], account: op.account, booking_date: op.bookingDate, amount: KWOTA, currency: 'PLN',
+      counterparty_name: op.counterpartyName, counterparty_account: op.counterpartyAccount,
+    })),
+  });
+  if (error) throw error;
+  expect(data).toMatchObject({ status: 'imported' });
 }
 
 async function nadawcy(): Promise<Array<string | null>> {
@@ -250,26 +271,70 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       expect(await wgraj(camt([INNY_BEZ_RACHUNKU]))).toEqual({ nowe: 1, pominiete: 0 });
     });
 
+    it('CSV dopisuje do nazwy adres: wpływ poznany po nazwie, a obcy bez rachunku wchodzi', async () => {
+      const zAdresem = (w: Wplyw): Wplyw => ({ rachunek: null, nazwa: `${w.nazwa}${ADRES}` });
+      await wgraj(csv([zAdresem(INNY_BEZ_RACHUNKU)]));
+      expect(await wgraj(camt([BEZ_RACHUNKU, INNY_BEZ_RACHUNKU]))).toEqual({ nowe: 1, pominiete: 1 });
+      expect(await nadawcy()).toEqual([`${INNY_BEZ_RACHUNKU.nazwa}${ADRES}`, BEZ_RACHUNKU.nazwa]);
+      await sprzataj();
+      await wgraj(csv([zAdresem(NABYWCA)]));
+      expect(await wgraj(camt([BEZ_RACHUNKU, NABYWCA]))).toEqual({ nowe: 1, pominiete: 1 });
+      expect(await nadawcy()).toEqual([BEZ_RACHUNKU.nazwa, `${NABYWCA.nazwa}${ADRES}`]);
+    });
+
+    it('podobne nazwisko to inna osoba: „Jan Kowal” z rachunkiem i „Jan Kowalski” bez', async () => {
+      await wgraj(csv([{ rachunek: null, nazwa: 'Jan Kowalski' }]));
+      expect(await wgraj(camt([{ ...NABYWCA, nazwa: 'Jan Kowal' }]))).toEqual({ nowe: 1, pominiete: 0 });
+    });
+
+    it('dawny wpływ bez nazwy i rachunku zostaje przy sobie, gdy plik ma też wpływ z nazwą', async () => {
+      const bezNazwy: Wplyw = { rachunek: null, nazwa: '' };
+      await wgrajDawnaWersja(camt([bezNazwy, NABYWCA]));
+      expect(await wgraj(mt940([NABYWCA_SAMA_NAZWA, bezNazwy]))).toEqual({ nowe: 0, pominiete: 2 });
+      await sprzataj();
+      await wgrajDawnaWersja(mt940([bezNazwy]));
+      expect(await wgraj(mt940([BEZ_RACHUNKU, bezNazwy]))).toEqual({ nowe: 1, pominiete: 1 });
+      expect(await nadawcy()).toEqual([BEZ_RACHUNKU.nazwa, null]);
+    });
+
+    it('wiersz z tego samego formatu nie zasłania wiersza z innego', async () => {
+      await wgraj(csv([{ rachunek: null, nazwa: 'WPŁATA GOTÓWKOWA' }]));
+      await wgraj(mt940([{ rachunek: null, nazwa: 'Kasa 1' }, { rachunek: null, nazwa: 'Kasa 2' }]));
+      const przed = await liczbaWierszy();
+      expect(await wgraj(csv([{ rachunek: null, nazwa: 'KASA NR 2' }]))).toEqual({ nowe: 0, pominiete: 1 });
+      expect(await liczbaWierszy()).toBe(przed);
+    });
+
     /**
      * Niezmiennik: klient wgrywa coraz dłuższe pliki z tego samego dnia, w dowolnych formatach i kolejności
-     * wpisów. Po każdym pliku w bazie jest każdy wpływ z niego dokładnie raz.
+     * wpisów, a pierwszy plik mógł trafić do dawnej wersji aplikacji. Po każdym pliku w bazie jest każdy wpływ
+     * z niego dokładnie raz.
      */
-    it('niezmiennik: rosnące pliki w losowych formatach i kolejności dają każdy wpływ dokładnie raz', async () => {
+    it('niezmiennik: rosnące pliki w losowych formatach i kolejności dają każdy wpływ dokładnie raz', { timeout: 90_000 }, async () => {
       let ziarno = 20261224;
       const losowa = (n: number) => { ziarno = (ziarno * 48271) % 2147483647; return ziarno % n; };
       const tasuj = <T,>(lista: readonly T[]) => lista.map((w) => [losowa(1e6), w] as const).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
       // NABYWCA jest dwa razy (dwa identyczne przelewy); trzeci nadawca ma rachunek tylko w CAMT.053.
       const TRZECI: Wplyw = { rachunek: 'PL10105000997603123456789123', nazwa: 'Trzeci Nabywca' };
-      for (let proba = 0; proba < 25; proba += 1) {
+      const BEZ_NAZWY: Wplyw = { rachunek: null, nazwa: '' };
+      const zapis = (w: Wplyw, format: keyof typeof FORMATY): Wplyw => ({
+        rachunek: w === TRZECI && format !== 'camt' ? null : w.rachunek,
+        nazwa: format === 'csv' && w.nazwa ? `${w.nazwa}${ADRES}` : w.nazwa,
+      });
+      for (let proba = 0; proba < 40; proba += 1) {
         await sprzataj();
-        const dzien = tasuj([NABYWCA, NABYWCA, DRUGI, TRZECI, BEZ_RACHUNKU, INNY_BEZ_RACHUNKU]);
+        const dzien = tasuj([NABYWCA, NABYWCA, DRUGI, TRZECI, BEZ_RACHUNKU, INNY_BEZ_RACHUNKU, BEZ_NAZWY]);
         const historia: string[] = [];
-        for (let ile = 1 + losowa(3); ile <= dzien.length; ile += 1 + losowa(2)) {
+        for (let ile = 1 + losowa(4); ile <= dzien.length; ile += 1 + losowa(3)) {
           const format = (['camt', 'mt940', 'csv'] as const)[losowa(3)]!;
-          const plik = tasuj(dzien.slice(0, ile)).map((w) => (w === TRZECI && format !== 'camt' ? { ...w, rachunek: null } : w));
-          historia.push(`${format}: ${plik.map((w) => w.nazwa).join(', ')}`);
-          await wgraj(FORMATY[format](plik));
-          expect(await nadawcy(), historia.join(' | ')).toEqual(plik.map((w) => w.nazwa).sort());
+          const wpisy = tasuj(dzien.slice(0, ile));
+          const plik = FORMATY[format](wpisy.map((w) => zapis(w, format)));
+          const dawna = historia.length === 0 && proba % 2 === 1;
+          historia.push(`${dawna ? 'dawna wersja, ' : ''}${format}: ${wpisy.map((w) => w.nazwa || 'bez nazwy').join(', ')}`);
+          if (dawna) await wgrajDawnaWersja(plik);
+          else await wgraj(plik);
+          const wBazie = (await nadawcy()).map((n) => (n ?? '').replace(ADRES, '')).sort();
+          expect(wBazie, historia.join(' | ')).toEqual(wpisy.map((w) => w.nazwa).sort());
         }
       }
     });

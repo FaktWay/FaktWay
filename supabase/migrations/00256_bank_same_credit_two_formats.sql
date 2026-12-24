@@ -43,6 +43,7 @@ DECLARE
   v_nowe_wiersze bigint[];
   v_znane_op bigint[] := '{}';
   v_zajete_wiersze bigint[] := '{}';
+  v_para record;
 BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Bank import requires a session' USING ERRCODE = '42501';
@@ -128,12 +129,14 @@ BEGIN
   -- Najpierw najpewniejszy dowód; w każdym etapie równa `klasa` to ten sam wpływ:
   --   1. klucz nadawcy: ten sam rachunek, a bez rachunku ta sama nazwa (`senderKeys` w lib/import/bank/klucz.ts);
   --   2. ten sam rachunek nadawcy pod innym kluczem (wiersz z CAMT.053 zapisany przed Z-104);
-  --   3. obie strony bez rachunku nadawcy, ta sama nazwa;
+  --   3. obie strony bez rachunku nadawcy, ta sama nazwa albo obie bez nazwy;
   --   4. wiersz bez danych nadawcy (pominięty przez klienta albo bez nazwy): zostaje tylko dawny klucz.
   --      Wpływ z rachunkiem miał go wyłącznie z CAMT.053, więc wiersz z innego pliku to ktoś inny;
   --   5. rachunek podaje tylko jedna strona, ta sama nazwa;
-  --   6. obie strony bez rachunku, nazwa inna, dwa różne formaty: każdy zapisuje nazwę po swojemu (jak przed
-  --      Z-104). W tym samym formacie inna nazwa to inny wpływ.
+  --   6. dwa różne formaty, rachunek najwyżej po jednej stronie, jedna nazwa jest początkiem drugiej: CSV dopisuje
+  --      do nazwy adres, a MT940 ją ucina;
+  --   7. dwa różne formaty, obie strony bez rachunku, nazwa inna: każdy zapisuje ją po swojemu (jak przed Z-104).
+  --      W tym samym formacie inna nazwa to inny wpływ.
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_operations) AS e(o) WHERE o ->> 'sender_key' IS NOT NULL AND NULLIF(o ->> 'tax_kind', '') IS NULL) THEN
     -- Dwa pliki naraz: drugi czeka i widzi wiersze pierwszego.
     PERFORM pg_advisory_xact_lock(hashtextextended('bank_import:' || v_tenant_id::text, 0));
@@ -172,16 +175,42 @@ BEGIN
       INTO v_wpisy
       FROM razem AS r;
 
-    FOR v_etap IN 1..6 LOOP
+    FOR v_etap IN 1..7 LOOP
+      IF v_etap = 6 THEN
+        FOR v_para IN
+          WITH w AS (
+            -- `lp`: identyczne wpisy łączą się po kolei, pierwszy z pierwszym.
+            SELECT x.*, row_number() OVER (PARTITION BY x.z_pliku, x.grupa, x.rachunek, x.nazwa ORDER BY x.nr) AS lp
+              FROM jsonb_to_recordset(v_wpisy) AS x(z_pliku boolean, nr bigint, format text, grupa text, rachunek text, nazwa text)
+             WHERE x.nazwa IS NOT NULL AND NOT (x.nr = ANY (CASE WHEN x.z_pliku THEN v_znane_op ELSE v_zajete_wiersze END))
+          )
+          SELECT o.nr AS op, b.nr AS wiersz
+            FROM w AS o
+            JOIN w AS b ON b.grupa = o.grupa AND b.lp = o.lp AND NOT b.z_pliku AND b.format <> o.format
+             AND (o.rachunek IS NULL OR b.rachunek IS NULL)
+             -- Do granicy słowa („Jan Kowal” to nie „Jan Kowalski”) albo na całej linii MT940 (27 znaków), gdy nazwa jest ucięta.
+             AND (starts_with(o.nazwa || ' ', b.nazwa || ' ') OR starts_with(b.nazwa || ' ', o.nazwa || ' ')
+                  OR (least(length(o.nazwa), length(b.nazwa)) >= 27 AND (starts_with(o.nazwa, b.nazwa) OR starts_with(b.nazwa, o.nazwa))))
+           WHERE o.z_pliku
+           ORDER BY (o.rachunek IS NULL AND b.rachunek IS NULL) DESC, abs(length(o.nazwa) - length(b.nazwa)), o.nr, b.nr
+        LOOP
+          IF NOT (v_para.op = ANY (v_znane_op) OR v_para.wiersz = ANY (v_zajete_wiersze)) THEN
+            v_znane_op := v_znane_op || v_para.op;
+            v_zajete_wiersze := v_zajete_wiersze || v_para.wiersz;
+          END IF;
+        END LOOP;
+        CONTINUE;
+      END IF;
+
       WITH klasy AS (
         SELECT w.*, CASE v_etap
                  WHEN 1 THEN w.klucz
                  WHEN 2 THEN w.grupa || '|' || w.rachunek
-                 WHEN 3 THEN CASE WHEN w.rachunek IS NULL THEN w.grupa || '|' || w.nazwa END
+                 WHEN 3 THEN CASE WHEN w.rachunek IS NULL AND NOT w.pominiety THEN w.grupa || '|' || COALESCE(w.nazwa, '') END
                  WHEN 4 THEN CASE WHEN w.z_pliku THEN w.klucz_dawny
                                   WHEN w.pominiety OR (w.rachunek IS NULL AND w.nazwa IS NULL) THEN w.klucz END
                  WHEN 5 THEN ((w.rachunek IS NULL) = w.z_pliku)::text || '|' || w.grupa || '|' || w.nazwa
-                 WHEN 6 THEN CASE WHEN w.rachunek IS NULL AND NOT w.pominiety THEN w.grupa END
+                 WHEN 7 THEN CASE WHEN w.rachunek IS NULL AND NOT w.pominiety AND (w.z_pliku OR w.format <> p_file_format) THEN w.grupa END
                END AS klasa
           FROM jsonb_to_recordset(v_wpisy) AS w(z_pliku boolean, nr bigint, klucz text, klucz_dawny text, format text, pominiety boolean,
                                                 grupa text, rachunek text, nazwa text)
@@ -193,8 +222,7 @@ BEGIN
         FROM kolejne AS o
         JOIN kolejne AS b ON b.klasa = o.klasa AND b.lp = o.lp AND NOT b.z_pliku
        WHERE o.z_pliku
-         AND (v_etap <> 4 OR o.rachunek IS NULL OR (b.format = 'camt053' AND (b.pominiety OR o.nazwa IS NULL)))
-         AND (v_etap <> 6 OR b.format <> o.format OR (b.nazwa IS NULL AND o.nazwa IS NULL));
+         AND (v_etap <> 4 OR o.rachunek IS NULL OR (b.format = 'camt053' AND (b.pominiety OR o.nazwa IS NULL)));
       v_znane_op := v_znane_op || COALESCE(v_nowe_op, '{}');
       v_zajete_wiersze := v_zajete_wiersze || COALESCE(v_nowe_wiersze, '{}');
     END LOOP;
