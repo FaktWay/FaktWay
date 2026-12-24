@@ -522,17 +522,35 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(container.textContent).toContain(ZDANIE);
   });
 
-  it('cena wstawiona z katalogu przed zmianą waluty znika przy następnym wyborze', async () => {
+  it('waluta zmieniona po wyborze produktu: cena z katalogu znika od razu, wpisana ręcznie zostaje, a zdanie jest tylko w walucie obcej', async () => {
     await pokazZWalutami();
     const p = pola(false);
     await wybierzProdukt(p.nazwa);
     expect(p.cena.value).toBe('1000');
     await waluta('EUR');
-    await wybierzProdukt(p.nazwa);
     expect(p.cena.value).toBe('');
+    expect(container.textContent).toContain(ZDANIE);
+    await waluta('PLN');
+    expect(container.textContent).not.toContain('Ceny w katalogu są w złotych');
+
+    await wybierzProdukt(p.nazwa);
+    await wpisz(p.cena, '250', 0);
+    await waluta('EUR');
+    expect(p.cena.value).toBe('250');
   });
 
-  it('ceny brutto w euro: cena brutto pusta, a ukryta cena netto nie zatrzymuje zapisu; cennik kontrahenta też jest w złotych', async () => {
+  it('waluta zmieniona po wyborze w cenach brutto: znika cena brutto i ukryta cena netto z katalogu', async () => {
+    await pokazZWalutami();
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('1230');
+    await waluta('EUR');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('0');
+  });
+
+  it('ceny brutto w euro: cena brutto pusta, a ukryta cena netto zostaje liczbą; cennik kontrahenta też jest w złotych', async () => {
     m.suggest.mockResolvedValue({ ok: true, items: [{ ...ZA_TYSIAC, contractorPrice: true }] });
     await pokazZWalutami();
     await waluta('EUR');

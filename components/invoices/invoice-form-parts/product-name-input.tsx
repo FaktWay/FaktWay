@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useWatch, type UseFormReturn } from 'react-hook-form';
 
 import { TAXED_VAT_RATES } from '@/lib/invoices/vat-exemption';
@@ -19,6 +19,28 @@ const NO_GROSS_PRICE = 'Produkt nie ma w katalogu ceny brutto, więc cenę brutt
 /** Katalog i cenniki kontrahentów są w złotych, więc faktura w innej walucie nie bierze z nich ceny (Z-109). */
 const foreignCurrencyText = (currency: string) =>
   `Ceny w katalogu są w złotych, a faktura jest w ${currency}, więc cenę pozycji wpiszesz albo sprawdzisz w polu ceny.`;
+
+const currencyOf = (form: UseFormReturn<InvoiceFormValues>) => form.getValues('currency')?.trim().toUpperCase() || 'PLN';
+const isForeign = (currency: string) => currency !== 'PLN';
+
+/** Usuwa z pozycji ceny wstawione z katalogu; cena wpisana ręcznie zostaje. Zwraca, czy coś usunęła. */
+function clearCatalogPrices(
+  form: UseFormReturn<InvoiceFormValues>,
+  index: number,
+  catalogNet: RefObject<number | null>,
+  catalogGross: RefObject<number | null>,
+): boolean {
+  const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
+  const net = catalogNet.current !== null && form.getValues(`lines.${index}.unitPriceNet`) === catalogNet.current;
+  const gross = catalogGross.current !== null && form.getValues(`lines.${index}.unitPriceGross`) === catalogGross.current;
+  // NaN to puste pole ceny, jak po ręcznym wyczyszczeniu (`valueAsNumber`). Ukryte pole ceny netto
+  // musi być liczbą, inaczej zatrzymałoby zapis faktury w cenach brutto (`ustawCenyBrutto`).
+  if (net) form.setValue(`lines.${index}.unitPriceNet`, form.getValues('pricesGross') === true ? 0 : Number.NaN, opts);
+  if (gross) form.setValue(`lines.${index}.unitPriceGross`, undefined, opts);
+  catalogNet.current = null;
+  catalogGross.current = null;
+  return net || gross;
+}
 
 /** Firma zwolniona z VAT, produkt ze stawką z podatkiem: stawka pozycji zostaje, klient widzi dlaczego. */
 function exemptRateText(p: ProductSuggestion): string {
@@ -55,7 +77,8 @@ function exemptRateText(p: ProductSuggestion): string {
  * cenę netto jak dotąd, bez ceny brutto w pozycji.
  *
  * Faktura w walucie innej niż złoty nie dostaje ceny wcale: 1 000 zł stałoby się 1 000 EUR.
- * Pole ceny zostaje puste, a cena wpisana ręcznie zostaje; pod polem jest zdanie dlaczego.
+ * Pole ceny zostaje puste, a cena wpisana ręcznie zostaje; pod polem jest zdanie dlaczego. Tak
+ * samo znika cena z katalogu, gdy klient zmieni walutę już po wyborze produktu.
  */
 export function ProductNameInput({
   form,
@@ -81,6 +104,9 @@ export function ProductNameInput({
   const catalogNet = useRef<number | null>(null);
   /** Cena brutto wstawiona z katalogu do tej pozycji (do cofnięcia przy produkcie bez ceny brutto). */
   const catalogGross = useRef<number | null>(null);
+  /** Zdanie o cenie w walucie obcej; znika po powrocie do złotych. */
+  const [priceNotice, setPriceNotice] = useState(false);
+  const currency = useWatch({ control: form.control, name: 'currency' })?.trim().toUpperCase() || 'PLN';
   const pricesGross = useWatch({ control: form.control, name: 'pricesGross' }) === true;
 
   /** NIP nabywcy z formularza: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
@@ -88,31 +114,28 @@ export function ProductNameInput({
 
   const field = form.register(`lines.${index}.name`);
 
-  /** Waluta obca: cena z katalogu wstawiona wcześniej i nietknięte zero znikają, cena wpisana ręcznie zostaje. */
-  function clearCatalogPrices(opts: { shouldDirty: boolean; shouldTouch: boolean; shouldValidate: boolean }) {
-    const net = form.getValues(`lines.${index}.unitPriceNet`);
-    if (form.getValues('pricesGross') === true) {
-      // Ukryte pole ceny netto musi być liczbą, inaczej zatrzymałoby zapis (`ustawCenyBrutto`).
-      if (net === catalogNet.current) form.setValue(`lines.${index}.unitPriceNet`, 0, opts);
-    } else if (net === 0 || net === catalogNet.current) {
-      // NaN to puste pole ceny, tak samo jak po ręcznym wyczyszczeniu (`valueAsNumber`).
-      form.setValue(`lines.${index}.unitPriceNet`, Number.NaN, opts);
-    }
-    if (catalogGross.current !== null && form.getValues(`lines.${index}.unitPriceGross`) === catalogGross.current) {
-      form.setValue(`lines.${index}.unitPriceGross`, undefined, opts);
-    }
-    catalogNet.current = null;
-    catalogGross.current = null;
-  }
+  // Pole waluty stoi pod pozycjami, więc walutę często zmienia się po wyborze produktu.
+  useEffect(() => {
+    const subscription = form.watch((_values, { name }) => {
+      if (name !== 'currency') return;
+      if (!isForeign(currencyOf(form))) setPriceNotice(false);
+      else if (clearCatalogPrices(form, index, catalogNet, catalogGross)) setPriceNotice(true);
+    });
+    return () => subscription.unsubscribe();
+  }, [form, index]);
 
   function choose(p: ProductSuggestion): string | null {
     const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
     form.setValue(`lines.${index}.name`, p.name, opts);
     form.setValue(`lines.${index}.unit`, p.unit, opts);
-    const currency = form.getValues('currency')?.trim().toUpperCase() || 'PLN';
-    const foreign = currency !== 'PLN';
+    const foreign = isForeign(currencyOf(form));
+    setPriceNotice(foreign);
     if (foreign) {
-      clearCatalogPrices(opts);
+      clearCatalogPrices(form, index, catalogNet, catalogGross);
+      // Nietknięte zero nowej pozycji też nie jest ceną: puste pole zatrzyma zapis, zamiast przepuścić 0 EUR.
+      if (form.getValues('pricesGross') !== true && form.getValues(`lines.${index}.unitPriceNet`) === 0) {
+        form.setValue(`lines.${index}.unitPriceNet`, Number.NaN, opts);
+      }
     } else if (p.priceNet !== null) {
       form.setValue(`lines.${index}.unitPriceNet`, p.priceNet, opts);
       catalogNet.current = p.priceNet;
@@ -164,19 +187,23 @@ export function ProductNameInput({
       catalogGtu.current = null;
     }
     const exemptNote = keepExemptRate ? exemptRateText(p) : null;
-    const currencyNote = foreign ? foreignCurrencyText(currency) : null;
-    return [currencyNote, contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
+    return [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
   }
 
   return (
-    <ProductSuggestInput
-      field={field}
-      onChoose={choose}
-      pricesGross={pricesGross}
-      buyerNip={buyerNip}
-      id={id}
-      ariaLabel={ariaLabel}
-      placeholder={placeholder}
-    />
+    <div className="min-w-0">
+      <ProductSuggestInput
+        field={field}
+        onChoose={choose}
+        pricesGross={pricesGross}
+        buyerNip={buyerNip}
+        id={id}
+        ariaLabel={ariaLabel}
+        placeholder={placeholder}
+      />
+      {priceNotice && isForeign(currency) ? (
+        <p role="status" className="text-muted-foreground mt-1 text-xs">{foreignCurrencyText(currency)}</p>
+      ) : null}
+    </div>
   );
 }
