@@ -8,7 +8,7 @@
 
 import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
-import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -29,7 +29,7 @@ export function skladkiMiesiaca({ wyliczenie }: Pick<DaneKlienta, 'wyliczenie'>)
 }
 
 /** Kwoty do zapisu; pełne są tylko wtedy, gdy `przeszkody` oddaje pustą listę. */
-export function kwotyDoZapisu(dane: DaneKlienta): KwotaDoZatwierdzenia[] {
+export function kwotyDoZapisu(dane: Pick<DaneKlienta, 'wyliczenie'>): KwotaDoZatwierdzenia[] {
   return skladkiMiesiaca(dane).flatMap((p) => (p.stan === 'kwota' ? [{ rodzaj: p.rodzaj, kwota_gr: p.kwotaGr, termin: p.termin }] : []));
 }
 
@@ -148,7 +148,7 @@ export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi
 // ─── Zatwierdzony miesiąc ───────────────────────────────────────
 
 /** Dlaczego zatwierdzony miesiąc trzeba zatwierdzić jeszcze raz; `null`: nie trzeba albo nie był zatwierdzony. */
-export function powodPonowienia(dane: DaneKlienta): string | null {
+export function powodPonowienia(dane: ZatwierdzonyMiesiac): string | null {
   const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
   if (zatwierdzone === null) return null;
   // Obecne biuro nie wyśle cudzych kwot (00245); `null` to biuro, którego już nie ma.

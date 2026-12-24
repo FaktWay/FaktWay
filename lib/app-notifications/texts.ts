@@ -190,6 +190,9 @@ export function biuroPytaniaNotification(input: {
   };
 }
 
+/** Klucz powiadomienia o kwotach: jedno na wersję miesiąca `RRRR-MM`. */
+export const kluczKwotBiura = (miesiac: string, wersja: number): string => `${miesiac}:${wersja}`;
+
 /** Kwoty wysłane przez biuro (Z-033): jeden wpis na wersję miesiąca, bez samych kwot i bez linku. */
 export function biuroKwotyNotification(input: {
   tenantId: string;
@@ -203,7 +206,7 @@ export function biuroKwotyNotification(input: {
   return {
     tenantId: input.tenantId,
     kind: 'biuro_kwoty',
-    objectKey: `${input.miesiac}:${input.wersja}`,
+    objectKey: kluczKwotBiura(input.miesiac, input.wersja),
     title: `${biuroLabel(input.nazwaBiura)}: kwoty do zapłaty za ${miesiac}`,
     body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.',
     link: null,
