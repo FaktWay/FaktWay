@@ -48,11 +48,13 @@ beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('kwoty biura: zapis', () => {
-  it('zatwierdzenie wysyła tylko trzy pola kwoty i oddaje numer wersji', async () => {
+  it('zatwierdzenie wysyła tylko pola kwoty i jej źródło, gdy jest znane, i oddaje numer wersji', async () => {
     const { client, wywolania } = atrapa({ data: 3 });
     const kwota = { rodzaj: 'zdrowotna' as const, kwota_gr: 43_258, termin: '2026-12-21' };
     expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, dodatkowe: 1 } as typeof kwota])).toEqual({ ok: true, wersja: 3 });
     expect(wywolania).toEqual([['biuro_zatwierdz_miesiac', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota] }]]);
+    await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, zrodlo: 'biuro' }]);
+    expect(wywolania[1]).toEqual(['biuro_zatwierdz_miesiac', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [{ ...kwota, zrodlo: 'biuro' }] }]);
   });
 
   it.each([null, 0, '1'])('zatwierdzenie: odpowiedź %j zamiast numeru wersji to błąd', async (data) => {
@@ -62,6 +64,7 @@ describe('kwoty biura: zapis', () => {
   it.each([
     [{ code: '42501', message: 'insufficient_role' }, 'brak_dostepu'],
     [{ code: 'P0001', message: 'newer_version_sent' }, 'nowsza_wersja'],
+    [{ code: 'P0001', message: 'amounts_changed' }, 'zmienione'],
     [{ code: '23514', message: 'więz' }, 'odrzucone'],
     [{ code: '22023', message: 'invalid_amounts' }, 'odrzucone'],
     [{ code: '22P02', message: 'zły uuid' }, 'odrzucone'],
@@ -162,5 +165,23 @@ describe('00245: treść migracji', () => {
   it('tax_settlements zostaje bez zmian', () => {
     expect(kod).not.toBe('');
     expect(kod).not.toContain('tax_settlements');
+  });
+});
+
+describe('00263: treść migracji', () => {
+  const PLIK = 'supabase/migrations/00263_biuro_kwota_z_programu.sql';
+  const kod = existsSync(PLIK) ? readFileSync(PLIK, 'utf8').replace(/--.*$/gm, '') : '';
+
+  it.each([
+    ['biuro_wpisz_kwote', 'UUID, DATE, TEXT, BIGINT'],
+    ['biuro_wycofaj_kwote', 'UUID, DATE, TEXT'],
+    ['biuro_zatwierdz_miesiac', 'UUID, DATE, JSONB'],
+  ])('%s: SECURITY DEFINER, pusty search_path, tylko dla zalogowanych, dostęp ze wspólnej funkcji', (nazwa, argumenty) => {
+    const cialo = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nazwa}\\([\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`).exec(kod)?.[0] ?? '';
+    expect(cialo).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    expect(cialo).toContain('public.moi_klienci_biura()');
+    const podpis = `public.${nazwa}(${argumenty})`;
+    expect(kod).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(kod).toContain(`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`);
   });
 });

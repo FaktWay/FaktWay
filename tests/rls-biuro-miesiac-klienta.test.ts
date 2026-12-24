@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { etapy } from '@/lib/biuro/stan-miesiaca';
@@ -13,7 +13,7 @@ import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
-import { wyliczenie } from './unit/helpers/miesiac-klienta';
+import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';
 
 /**
  * Z-029 na prawdziwej bazie: miesiąc jednego klienta czytany sesją pracownika
@@ -87,7 +87,7 @@ async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<
 /** Jak na produkcji: sesja akcji ma w nagłówku aktywną firmę z ciasteczka, zwykle inną (B1) niż zatwierdzana (A1). */
 m.sesja = async () => ({ supabase: await m.klient(B1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
 
-const TABELE = ['biuro_kwoty', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
+const TABELE = ['biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
 async function wyczysc() {
   for (const tabela of TABELE) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
@@ -305,9 +305,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   });
 
   describe('zatwierdzenie miesiąca (Z-035)', () => {
+    const NIE = { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie', wakacje_albo_zasilek: 'nie' } as const;
     const zatwierdz = async (skrot: string) => {
       const { zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
-      return zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot, odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } });
+      return zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot, odpowiedzi: NIE });
     };
     const zmien = async (tabela: string, pola: Record<string, unknown>, kolumna: string, wartosc: string) => {
       const { error } = await admin.from(tabela).update(pola).eq(kolumna, wartosc);
@@ -337,7 +338,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
       const wpisy = await admin.from('audit_logs').select('user_id, metadata').eq('tenant_id', A1).eq('action', 'biuro.approval_questions_answered').gte('created_at', od);
       // Dwa kliknięcia to dwie odpowiedzi w dzienniku, choć wersja kwot jest jedna.
-      const odpowiedz = { user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } } };
+      const odpowiedz = { user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: NIE } };
       expect(wpisy.data).toEqual([odpowiedz, odpowiedz]);
 
       m.osoba = 'wlasciciel';
@@ -374,6 +375,42 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       } finally {
         await zmien('biuro_klienci', { biuro_id: BIURO_A }, 'tenant_id', A1);
       }
+    });
+
+    it('skala z „brakiem” zdrowotnej: kwota z programu biura przechodzi od pola do klienta, a poprawka czeka na ponowne zatwierdzenie (Z-103)', async () => {
+      m.wyliczenie = wyliczenie(SKLADKI, { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null });
+      const { wpiszKwoteBiuraAction, wycofajKwoteBiuraAction } = await import('@/app/actions/biuro-miesiac');
+      const pole = { tenantId: A1, miesiac: '2026-11', rodzaj: 'zdrowotna' as const };
+      const zatwierdzEkran = async () => zatwierdz(skrotMiesiaca(await czytaj())!);
+      const brak = { success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty.') };
+      expect(await zatwierdzEkran()).toEqual(brak);
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '1,00' })).toEqual({ success: true });
+      expect(await wycofajKwoteBiuraAction(pole)).toEqual({ success: true });
+      expect(await zatwierdzEkran()).toEqual(brak);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '858,94' })).toEqual({ success: true });
+      const { kwotyBiura } = await czytaj();
+      expect(kwotyBiura).toMatchObject({ ok: true, dane: [{ rodzaj: 'zdrowotna', kwotaGr: 85_894, kto: 'pracownik' }] });
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      const pracownik = (await m.klient(A1)) as SupabaseClient;
+      const wyslij = () => wyslijKwotyKlientom(pracownik, [A1], '2026-11');
+      const klientWidzi = async () => {
+        m.osoba = 'wlasciciel';
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        m.osoba = 'pracownik';
+        return wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await klientWidzi()).toEqual([]);
+      await wyslij();
+      const wyslane = [['zus_spoleczne', 42_086, '2026-12-21'], ['zdrowotna', 85_894, '2026-12-21']];
+      expect(await klientWidzi()).toEqual(wyslane);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '900' })).toEqual({ success: true });
+      expect(powodPonowienia(await czytaj())).toContain('Dane się zmieniły');
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      expect(await klientWidzi()).toEqual(wyslane);
+      await wyslij();
+      expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
     });
 
     it('bez danych dostępowych do KSeF i bez kompletu: klient biura pokazowego zatwierdza się, zwykły czeka', async () => {

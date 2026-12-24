@@ -311,20 +311,22 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   });
 
   const zus = { rodzaj: 'zus_spoleczne', kwota_gr: 1, termin: '2026-12-21' };
+  // Druga składka jest dobra, więc każdą z tych list odrzuca to, co w nazwie, a nie brak składki (00263).
+  const zdr = { ...zus, rodzaj: 'zdrowotna' };
   it.each<[string, unknown]>([
-    ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }]],
-    ['rodzaj ryczalt', [{ ...zus, rodzaj: 'ryczalt' }]],
+    ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }, zdr]],
+    ['rodzaj ryczalt', [{ ...zus, rodzaj: 'ryczalt' }, zdr]],
     ['rodzaj pit', [zus, { ...zus, rodzaj: 'pit' }]],
-    ['kwota ujemna', [{ ...zus, kwota_gr: -1 }]],
-    ['ułamek grosza', [{ ...zus, kwota_gr: 1.5 }]],
-    ['kwota tekstem', [{ ...zus, kwota_gr: '1' }]],
-    ['brak kwoty', [{ rodzaj: 'zdrowotna', termin: '2026-12-21' }]],
-    ['kwota ponad dokładność JSON', [{ ...zus, kwota_gr: 9_007_199_254_740_992 }]],
+    ['kwota ujemna', [{ ...zus, kwota_gr: -1 }, zdr]],
+    ['ułamek grosza', [{ ...zus, kwota_gr: 1.5 }, zdr]],
+    ['kwota tekstem', [{ ...zus, kwota_gr: '1' }, zdr]],
+    ['brak kwoty', [zus, { rodzaj: 'zdrowotna', termin: '2026-12-21' }]],
+    ['kwota ponad dokładność JSON', [{ ...zus, kwota_gr: 9_007_199_254_740_992 }, zdr]],
     ['ten sam rodzaj dwa razy', [zus, zus]],
-    ['brak terminu', [{ ...zus, termin: null }]],
-    ['termin, którego nie ma', [{ ...zus, termin: '2026-12-32' }]],
-    ['termin infinity', [{ ...zus, termin: 'infinity' }]],
-    ['termin przed miesiącem', [{ ...zus, termin: '2026-10-20' }]],
+    ['brak terminu', [{ ...zus, termin: null }, zdr]],
+    ['termin, którego nie ma', [{ ...zus, termin: '2026-12-32' }, zdr]],
+    ['termin infinity', [{ ...zus, termin: 'infinity' }, zdr]],
+    ['termin przed miesiącem', [{ ...zus, termin: '2026-10-20' }, zdr]],
     ['pusta lista', []],
     ['obiekt zamiast listy', zus],
     ['null', null],
@@ -380,11 +382,11 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(po.kwoty_wyslano_o).toBe(miesiac.kwoty_wyslano_o);
     expect(Date.parse(po.zatwierdzono_o)).toBeGreaterThan(Date.parse(miesiac.zatwierdzono_o));
 
-    // Inny termin, mniej pozycji i powrót do pełnej listy to za każdym razem inne kwoty.
+    // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00263).
     const [zus, zdrowotna] = kwoty(100);
     expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
-    expect(await zatwierdz([zus])).toBe(3);
-    expect(await zatwierdz([zus, zdrowotna])).toBe(4);
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus])).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdz([zus, zdrowotna])).toBe(3);
     // Powtórzony rodzaj nie udaje wersji z dwiema pozycjami.
     expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus])).toEqual({ ok: false, powod: 'odrzucone' });
   });

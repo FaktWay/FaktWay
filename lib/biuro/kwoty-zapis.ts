@@ -15,6 +15,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
 export type RodzajKwoty = (typeof RODZAJE_KWOT)[number];
 
+/** `program`: policzył FaktWay; `biuro`: wpisana z programu biura (Z-103). */
+export type ZrodloKwoty = 'program' | 'biuro';
+
 /** Wiersz tabeli `biuro_kwoty`. */
 export interface BiuroKwotaRow {
   id: string;
@@ -33,6 +36,8 @@ export interface BiuroKwotaRow {
   wyslano_o: string | null;
   zaplacono_o: string | null;
   zaplacil: string | null;
+  /** Skąd biuro ma kwotę (00263). Ekrany klienta tego nie pokazują. */
+  zrodlo: ZrodloKwoty;
 }
 
 /** Wynik `moje_poprzednio_zaplacone` (00250). */
@@ -42,8 +47,11 @@ export interface PoprzedniaZaplataRow {
   zaplacono_o: string;
 }
 
-/** Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. */
-export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'>;
+/**
+ * Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. Źródło zapisuje baza ze
+ * swoich danych; podane tutaj sprawdza, czy ekran i baza mówią o tej samej kwocie.
+ */
+export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'> & Partial<Pick<BiuroKwotaRow, 'zrodlo'>>;
 
 export type WynikWysylki = 'wyslano' | 'niezatwierdzony' | 'brak_dostepu';
 const WYNIKI_WYSYLKI: ReadonlySet<unknown> = new Set<WynikWysylki>(['wyslano', 'niezatwierdzony', 'brak_dostepu']);
@@ -53,22 +61,24 @@ const LIMIT_FIRM = 1000;
 
 /**
  * `nowsza_wersja`: biuro wysłało już poprawione kwoty, ekran trzeba odświeżyć.
+ * `zmienione`: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00263).
  * `odrzucone`: baza nie przyjęła wartości. `blad`: nie wiadomo, co się stało.
  */
-export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'blad';
+export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'zmienione' | 'blad';
 export type Odmowa = { ok: false; powod: PowodOdmowy };
 
 /** 22P02 to zły identyfikator, 22023 i 22008 z funkcji i rzutowania daty, 23502, 23505 i 23514 z więzów tabeli. */
 const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22P02', '22023', '22007', '22008', '23502', '23505', '23514']);
 
-function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
+export function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
   if (error.code === '42501') return { ok: false, powod: 'brak_dostepu' };
   if (error.message === 'newer_version_sent') return { ok: false, powod: 'nowsza_wersja' };
+  if (error.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
   console.error(`[biuro] ${gdzie}:`, error.code, error.message);
   return { ok: false, powod: KODY_ODRZUCENIA.has(error.code ?? '') ? 'odrzucone' : 'blad' };
 }
 
-function wyjatek(gdzie: string, e: unknown): Odmowa {
+export function wyjatek(gdzie: string, e: unknown): Odmowa {
   console.error(`[biuro] ${gdzie}:`, e instanceof Error ? e.message : e);
   return { ok: false, powod: 'blad' };
 }
@@ -76,7 +86,7 @@ function wyjatek(gdzie: string, e: unknown): Odmowa {
 // ─── Zapis ──────────────────────────────────────────────────────
 
 /**
- * Zapisuje nową wersję wszystkich kwot miesiąca `RRRR-MM` i zatwierdza go.
+ * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
  */
@@ -90,7 +100,7 @@ export async function zatwierdzMiesiacKlienta(
     const { data, error } = await client.rpc('biuro_zatwierdz_miesiac', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
-      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin }) => ({ rodzaj, kwota_gr, termin })),
+      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
     });
     if (error) return odmowa('zatwierdzenie miesiąca', error);
     if (!Number.isSafeInteger(data) || data < 1) throw new Error('odpowiedź funkcji nie jest numerem wersji');

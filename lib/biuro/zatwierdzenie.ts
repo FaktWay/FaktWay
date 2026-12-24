@@ -3,9 +3,10 @@
  * danych z ekranu. Funkcje czyste na danych z `miesiac-klienta-dane.ts`: strona
  * pokazuje nimi powody przy przycisku, a akcja liczy to samo jeszcze raz przed zapisem.
  *
- * Kwoty są zawsze z serwera (`kwotyKlienta`); przeglądarka oddaje tylko skrót i odpowiedzi.
+ * Kwoty są zawsze z serwera: z programu (`kwotyKlienta`) albo wpisane przez biuro (Z-103); przeglądarka oddaje tylko skrót i odpowiedzi.
  */
 
+import { zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
@@ -21,35 +22,58 @@ export const NAZWY_SKLADEK: Readonly<Record<RodzajKwoty, string>> = {
   zdrowotna: 'Składka zdrowotna',
 };
 
-/** Składki z ekranu „Kwoty”; nieodczytane wyliczenie to „brak” z powodem przy każdej, a u spółki pusta lista. */
-export function skladkiMiesiaca({ wyliczenie }: Pick<DaneKlienta, 'wyliczenie'>): PozycjaSkladki[] {
+type Skladki = Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>;
+
+/**
+ * Składki z ekranu „Kwoty”: program i biuro osobno. Nieodczytane wyliczenie to „brak” programu z powodem przy
+ * każdej, a u spółki lista jest pusta. Nieodczytane kwoty biura dają „brak” przy obu: nie wiadomo, czy zamiast
+ * kwoty programu nie obowiązuje wpisana.
+ */
+export function skladkiZBiurem({ miesiac, wyliczenie, kwotyBiura }: Skladki): SkladkaMiesiaca[] {
   if (wyliczenie.ok && wyliczenie.dane === null) return [];
   const pozycje = kwotyKlienta(wyliczenie.ok ? wyliczenie.dane! : { ok: false, braki: [wyliczenie.komunikat], rozliczenia: [], zaplatyReczne: [] });
-  return pozycje.filter((p) => p.stan !== 'liczy_program');
+  const program = pozycje.filter((p) => p.stan !== 'liczy_program');
+  if (kwotyBiura.ok) return zKwotamiBiura(miesiac, program, kwotyBiura.dane);
+  return program.map(({ rodzaj }) => {
+    const brak: PozycjaSkladki = { rodzaj, stan: 'brak', powod: kwotyBiura.komunikat };
+    return { rodzaj, program: brak, biuro: null, doZatwierdzenia: brak };
+  });
 }
+
+/** Składki, które idą do zatwierdzenia: wpisana przez biuro zastępuje kwotę albo „brak” programu. */
+export const skladkiMiesiaca = (dane: Skladki): PozycjaSkladki[] => skladkiZBiurem(dane).map((s) => s.doZatwierdzenia);
+
+/** Kwota programu, która idzie do zatwierdzenia, bo biuro nie wpisało swojej. */
+const zatwierdzaKwoteProgramu = (dane: Skladki, rodzaj: RodzajKwoty) =>
+  skladkiZBiurem(dane).some((s) => s.rodzaj === rodzaj && s.biuro === null && s.doZatwierdzenia.stan === 'kwota');
 
 /** Kwoty do zapisu; pełne są tylko wtedy, gdy `przeszkody` oddaje pustą listę. */
 export function kwotyDoZapisu(dane: DaneKlienta): KwotaDoZatwierdzenia[] {
-  return skladkiMiesiaca(dane).flatMap((p) => (p.stan === 'kwota' ? [{ rodzaj: p.rodzaj, kwota_gr: p.kwotaGr, termin: p.termin }] : []));
+  return skladkiZBiurem(dane).flatMap(({ rodzaj, biuro, doZatwierdzenia: p }) =>
+    p.stan === 'kwota' ? [{ rodzaj, kwota_gr: p.kwotaGr, termin: p.termin, zrodlo: biuro ? ('biuro' as const) : ('program' as const) }] : [],
+  );
 }
 
 // ─── Skrót ──────────────────────────────────────────────────────
 
 /**
- * Skrót kwot i dokumentów miesiąca, które widać na ekranie: składki, koszty i sprzedaż. `null`, gdy
+ * Skrót kwot i dokumentów miesiąca, które widać na ekranie: składki programu i biura, koszty i sprzedaż. `null`, gdy
  * którejś części nie odczytano albo to spółka. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
  * nie zmieniają kwot, a `przeszkody` czytają je przy zapisie jeszcze raz.
  */
 export function skrotMiesiaca(dane: DaneKlienta): string | null {
-  const { miesiac, koszty, sprzedaz, wyliczenie } = dane;
-  if (!koszty.ok || !sprzedaz.ok || !wyliczenie.ok || wyliczenie.dane === null) return null;
+  const { miesiac, koszty, sprzedaz, wyliczenie, kwotyBiura } = dane;
+  if (!koszty.ok || !sprzedaz.ok || !wyliczenie.ok || !kwotyBiura.ok || wyliczenie.dane === null) return null;
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
-  return skrot(stabilnyJson({ miesiac, skladki: skladkiMiesiaca(dane), wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+  // Bez osoby i czasu wpisu: ta sama kwota wpisana jeszcze raz to nie zmiana.
+  const skladki = skladkiZBiurem(dane).map(({ program, biuro }) => ({ program, biuroGr: biuro?.kwotaGr ?? null }));
+  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────
 
 export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
+const WPISZ_KWOTE = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
 const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
@@ -67,9 +91,14 @@ export function przeszkody(dane: DaneKlienta, teraz: Date = new Date()): string[
   }
   // Zatwierdza się zawsze obie składki naraz, więc także ta, której w wyliczeniu w ogóle nie ma, blokuje.
   const skladki = skladkiMiesiaca(dane);
+  // Bez wyliczenia nie ma skrótu, więc obie wpisane kwoty nie wystarczą, a „braków” z tym powodem już nie widać.
+  if (!dane.wyliczenie.ok && skladki.some((p) => p.stan === 'kwota')) lista.push(dane.wyliczenie.komunikat);
+  const poleDziala = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0;
   for (const rodzaj of RODZAJE_KWOT) {
     const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
-    if (pozycja?.stan !== 'kwota') lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.powod ?? 'Nie udało się jej policzyć.'}`);
+    if (pozycja?.stan !== 'kwota') {
+      lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.powod ?? 'Nie udało się jej policzyć.'}${poleDziala && pozycja ? ` ${WPISZ_KWOTE}` : ''}`);
+    }
   }
 
   if (dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok && !dane.zapis.dane?.dokumenty_komplet_o) {
@@ -85,8 +114,8 @@ export function przeszkody(dane: DaneKlienta, teraz: Date = new Date()): string[
 
 // ─── Pytania do biura ───────────────────────────────────────────
 
-/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
-export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki'] as const;
+/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
+export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki', 'wakacje_albo_zasilek'] as const;
 export type IdPytania = (typeof ID_PYTAN)[number];
 export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
 
@@ -99,7 +128,8 @@ export interface PytanieDoBiura {
 
 export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   // Obie składki zależą od roku zatwierdzanego miesiąca, a grudzień zatwierdza się już w styczniu.
-  const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(monthRange(dane.miesiac).to)}`;
+  const { from, to } = monthRange(dane.miesiac);
+  const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(to)}`;
   const pytania: PytanieDoBiura[] = [
     {
       id: 'sprzedaz_albo_zawieszenie',
@@ -114,16 +144,27 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
       tresc:
         `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, ` +
         'zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową?',
-      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura.',
+      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura. Wpisz ją przy składce zdrowotnej.',
+    });
+  }
+  // Tylko kwota programu: przy wakacjach składkowych (art. 17a) i zasiłku (art. 18 ust. 9 i 10 ustawy o systemie
+  // ubezpieczeń społecznych, t.j. Dz.U. 2026 poz. 1474) składka jest niższa albo jej nie ma, a program tego nie wie.
+  if (zatwierdzaKwoteProgramu(dane, 'zus_spoleczne')) {
+    pytania.push({
+      id: 'wakacje_albo_zasilek',
+      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo dostał zasiłek z ZUS, choćby za część tego czasu?`,
+      gdyTak:
+        'Kwoty składek społecznych z FaktWay nie można wtedy zatwierdzić, bo jedno i drugie obniża tę składkę, nawet do zera. ' +
+        'Przy składkach społecznych ZUS wpisz kwotę z programu biura, także 0,00 zł.',
     });
   }
   return pytania;
 }
 
-/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102). */
+/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102). Wpisanej przez biuro to nie dotyczy. */
 function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
   const wyliczenie = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
-  return wyliczenie?.ok === true && wyliczenie.wynik.profil.forma === 'ryczalt' && skladkiMiesiaca(dane).some((p) => p.rodzaj === 'zdrowotna' && p.stan === 'kwota');
+  return wyliczenie?.ok === true && wyliczenie.wynik.profil.forma === 'ryczalt' && zatwierdzaKwoteProgramu(dane, 'zdrowotna');
 }
 
 export const BEZ_ODPOWIEDZI = 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.';
