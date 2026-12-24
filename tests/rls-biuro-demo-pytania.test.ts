@@ -1,8 +1,12 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
- * Z-038 na prawdziwej bazie: pytania i konto klienta biura demo.
+ * Z-038 na prawdziwej bazie: pytania, bank, konto klienta i pliki JPK biura demo.
  * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka), flagi globalne, wspólne w bazie
  * testowej dla wszystkich plików, i podpisy sekcji składek w parametrach roku.
  */
@@ -15,18 +19,23 @@ vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
   getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled',
 }));
 
+import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
 import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajWyslaneKwoty, wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { wyjatki } from '@/lib/biuro/wyjatki';
+import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { czyPytanieDoKlienta, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
+import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA } from '@/scripts/demo/biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
 import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
@@ -48,6 +57,7 @@ const MIESIAC = '2026-11';
 const HASLA = { [KONTO_EMAIL]: 'RlsDemoBiuro2026Aa!', [KLIENT_EMAIL]: 'RlsDemoKlient2026Bb!' };
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 const KLIENT = FIRMY_DEMO[NR_KLIENTA]!.id;
+const SPOLKA = FIRMY_DEMO[NR_SPOLKI_JPK]!.id;
 
 async function sesja(email: keyof typeof HASLA, firma: string): Promise<SupabaseClient> {
   const c = createClient(environment!.url, environment!.anonKey, { ...bezSesji, global: { headers: { 'x-active-org': firma } } });
@@ -97,7 +107,20 @@ async function miesiacKlienta(): Promise<DaneKlienta> {
   return wynik.dane;
 }
 
-describe.skipIf(!hasDatabase)('pytania i konto klienta biura demo', { timeout: 60_000 }, () => {
+/** Ta sama droga co trasa kontroli pliku: odczyt sesją biura, porównanie, a ocena po trzech potwierdzeniach. */
+async function ocena(firma: string, plik: string) {
+  const xml = readFileSync(plik, 'utf8');
+  expect(await validateJpkV7m(xml)).toEqual({ valid: true, errors: [] });
+  const jpk = parseJpkV7mXml(xml);
+  if (!jpk.ok) throw new Error(jpk.komunikat);
+  const porownanie = porownajZJpk(await czytajFakturyFirmy(await biuro(firma), firma, MIESIAC, jpk.plik), jpk.plik);
+  if (!porownanie.ok) throw new Error(porownanie.komunikat);
+  return ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+}
+
+describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', { timeout: 60_000 }, () => {
+  const katalog = mkdtempSync(path.join(tmpdir(), 'biuro-demo-'));
+  const [plikSpolki, plikKlienta] = [path.join(katalog, 'spolka.xml'), path.join(katalog, 'klient.xml')];
   const wypisane: unknown[] = [];
 
   beforeAll(async () => {
@@ -112,26 +135,28 @@ describe.skipIf(!hasDatabase)('pytania i konto klienta biura demo', { timeout: 6
   }, 60_000);
 
   afterAll(async () => {
+    rmSync(katalog, { recursive: true, force: true });
     if (!hasDatabase) return;
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   }, 60_000);
 
-  it.each(['BIURO_DEMO_HASLO', 'BIURO_DEMO_HASLO_KLIENTA'])('bez %s odmawia, zanim powstanie biuro albo konto', async (zmienna) => {
+  it.each(['BIURO_DEMO_HASLO', 'BIURO_DEMO_HASLO_KLIENTA'])('bez %s odmawia, zanim powstanie biuro, konto albo plik', async (zmienna) => {
     const haslo = process.env[zmienna]!;
     vi.stubEnv(zmienna, '');
     try {
-      await expect(uruchom([])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
+      await expect(uruchom(['--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
     } finally {
       vi.stubEnv(zmienna, haslo);
     }
     expect((await admin.from('biura').select('id').eq('id', BIURO_ID)).data).toEqual([]);
     for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
+    expect(existsSync(plikSpolki)).toBe(false);
   });
 
   it('po uruchomieniu: dwa pytania u klienta, jedna karta „Zawsze tak?”, stany firm bez zmian, a na wyjściu nie ma haseł', async () => {
-    wypisane.push(await uruchom([]));
+    wypisane.push(await uruchom(['--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta]));
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect((await otwarte()).filter((k) => k.kind === 'expense.rule')).toHaveLength(1);
     expect(await stany()).toEqual(STANY);
@@ -151,6 +176,18 @@ describe.skipIf(!hasDatabase)('pytania i konto klienta biura demo', { timeout: 6
     expect(wpisy.find((w) => w.user_id === KLIENT_ID)).toMatchObject({ kind: 'biuro_pytania', title: 'Biuro Demo: 2 krótkie pytania' });
   });
 
+  it('ocena JPK: spółka ma 86 z 87 zgodnych i jeden błąd, a działalność ma w pliku każdą fakturę z tą samą kwotą', async () => {
+    const spolka = await ocena(SPOLKA, plikSpolki);
+    expect(spolka.liczby).toMatchObject({ razem: 87, zgodne: 86, brakWPliku: 1, doSprawdzenia: 0, informacje: 0, niezgodneKwoty: 0, wierszeDoSprawdzenia: 0 });
+    expect(spolka.faktury[0]).toMatchObject({ wynik: 'blad', kod: 'brak_w_pliku', rejestr: 'sprzedaz' });
+    expect(spolka.podsumowanie).toBe('86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku');
+
+    const klient = await ocena(KLIENT, plikKlienta);
+    expect(klient.tryb).toBe('dopasowanie');
+    expect(klient.liczby.razem).toBeGreaterThan(8);
+    expect(klient.liczby).toMatchObject({ tejSamejKwoty: klient.liczby.razem, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 });
+  });
+
   it('po dwóch odpowiedziach zostają dwa wyjątki, a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
     const parametry = PARAMETRY[2026]!;
     const podpisy = [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila];
@@ -160,6 +197,10 @@ describe.skipIf(!hasDatabase)('pytania i konto klienta biura demo', { timeout: 6
       const dane = await miesiacKlienta();
       expect(dane.pytania).toEqual({ ok: true, dane: [] });
       expect(dane.koszty.ok && dane.koszty.dane.miesiac.every((k) => k.opisany)).toBe(true);
+      const zaplacone = (await wiersze<{ booking_date: string }>('payment_imports', 'booking_date', [KLIENT])).filter((o) => o.booking_date.startsWith(MIESIAC));
+      expect(zaplacone.length).toBeGreaterThan(0);
+      expect(dane.bank).toEqual({ ok: true, dane: { czekaja: 0, rozliczone: zaplacone.length, czekajaKomplet: true, rozliczoneKomplet: true } });
+
       const { otwarte: doObejrzenia, bledy } = wyjatki(dane);
       expect(bledy).toEqual([]);
       expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
