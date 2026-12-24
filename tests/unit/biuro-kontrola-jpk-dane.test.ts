@@ -2,7 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { parseFa3Xml } from '@/lib/import/fa3-parser';
+import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import { buildInvoiceFromForm, draftInvoiceRow } from '@/lib/invoices/build-from-form';
+import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
+import { generateFA3Xml } from '@/lib/xml/fa3-generator';
 
 /** Z-024 i Z-088: odczyt faktur firmy do porównania z JPK. Atrapa filtruje wiersze tak, jak każe zapytanie. */
 const T = '00000000-0000-4000-8000-000000000001';
@@ -39,6 +44,14 @@ function warunek(w: Wiersz, tekst: string): boolean {
   return v !== null && (op === 'eq') === (v === wartosc);
 }
 
+/** Prawdziwy wiersz tabeli widziany przez zapytanie: `alias:kolumna->pole->>pole`, brak pola to null jak w PostgREST. */
+const widok = (w: Wiersz, kolumny: string): Wiersz => Object.fromEntries(kolumny.split(',').map((k) => {
+  const [, alias, sciezka] = /^\s*(?:([a-z_]+):)?(.+?)\s*$/.exec(k)!;
+  const [kolumna, ...pola] = sciezka.split(/->>?/);
+  const wartosc = pola.reduce<unknown>((v, p) => (v as Wiersz | null | undefined)?.[p], w[kolumna]) ?? null;
+  return [alias ?? kolumna, sciezka.includes('->>') && wartosc !== null ? String(wartosc) : wartosc];
+}));
+
 function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; klienci?: Wiersz[]; bladKlienta?: boolean; wTrakcie?: Wiersz[]; poKontroli?: Wiersz[] } = {}) {
   let strony = 0;
   const from = (tabela: string) => {
@@ -46,10 +59,11 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; 
     let wynik = tabele[tabela];
     let limit = Infinity;
     let kontrola = false;
+    let kolumny = '*';
     const q: Record<string, unknown> = {};
     const filtr = (f: (w: Wiersz) => boolean) => { wynik = wynik.filter(f); return q; };
     // Pełny wiersz czyta tylko kontrola środowiska KSeF, ostatni odczyt faktur.
-    q.select = (kolumny: string) => { kontrola = kolumny === '*'; return q; };
+    q.select = (k: string) => { kolumny = k; kontrola = k === '*'; return q; };
     q.eq = (k: string, v: unknown) => filtr((w) => w[k] === v);
     q.not = (k: string) => filtr((w) => w[k] !== null);
     q.or = (tekst: string) => filtr((w) => tekst.split(',').some((t) => warunek(w, t)));
@@ -63,7 +77,7 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; 
     q.returns = () => q;
     q.maybeSingle = async () => (tabela === 'biuro_klienci' && o.bladKlienta ? { data: null, error: { message: 'awaria klienta' } } : { data: wynik[0] ?? null, error: null });
     q.then = (ok: (w: unknown) => unknown) => {
-      const strona = { data: wynik.slice(0, limit), error: null, count: wynik.length };
+      const strona = { data: wynik.slice(0, limit).map((w) => (w.prawdziwy && !kontrola ? widok(w, kolumny) : w)), error: null, count: wynik.length };
       // Faktury zapisane po pierwszej stronie sprzedaży, czyli w trakcie odczytu, i te zapisane dopiero po kontroli.
       if (limit !== Infinity && strony === 0) invoices = [...invoices, ...(o.wTrakcie ?? [])];
       if (kontrola) invoices = [...invoices, ...(o.poKontroli ?? [])];
@@ -223,6 +237,48 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
     ['pozycja bez stawki', { ...zFaktway, fx_lines: [{ vatRate: '23' }, {}] }],
   ])('treść nieznana, a nie brak dnia dostawy: %s', async (_, pola) => {
     expect((await jedna({ sale_date: null, ...pola })).tresc).toBeNull();
+  });
+
+  describe('faktura zapisana prawdziwą ścieżką: formularz, plik FA(3), import', () => {
+    const FORMULARZ: InvoiceFormValues = {
+      internalNumber: 'FV/1', issueDate: '2026-11-10', saleDate: '2026-11-09', buyerNip: '5252241585', buyerName: 'Klient', buyerAddressLine1: 'ul. B 2',
+      buyerAddressLine2: '00-002 Warszawa', buyerEmail: '', buyerIsConsumer: false, buyerPesel: '', buyerIdDocument: '', paymentMethod: 'transfer',
+      paymentDueDate: '2026-11-27', bankAccount: 'PL61109010140000071219812874', notes: '', splitPayment: false,
+      lines: [{ name: 'Projekt', unit: 'szt', quantity: 1, unitPriceNet: 100, vatRate: '23' }, { name: 'Druk', unit: 'szt', quantity: 1, unitPriceNet: 10, vatRate: '8' }],
+    };
+    const firma = { nip: '1234567890', name: 'Firma', address: { countryCode: 'PL', addressLine1: 'ul. A 1', addressLine2: '00-001 Warszawa' } };
+    const zBazy = (w: object): Wiersz => ({
+      invoice_kind: 'regular', origin: 'app', advance_invoice_ids: [], parent_invoice_id: null, ...w, prawdziwy: true,
+      id: id(1), tenant_id: T, ksef_status: 'accepted', ksef_environment: 'test', ksef_number: nr(1, '20261110'),
+    });
+    const wystaw = (kasowa: boolean, o: Partial<InvoiceFormValues> = {}) => buildInvoiceFromForm({ ...FORMULARZ, ...o }, firma as Parameters<typeof buildInvoiceFromForm>[1], null, kasowa);
+    async function zImportu(xml: string): Promise<Wiersz> {
+      const parsed = parseFa3Xml(xml);
+      const { content, amounts } = importedInvoiceContent(parsed);
+      return zBazy(buildImportedInvoiceRow(parsed, {
+        tenantId: T, direction: 'outgoing', origin: 'ksef_import', ksefStatus: 'accepted', ksefEnvironment: 'test', ksefAcceptedAt: null, ksefNumber: null, notes: null, provenance: {},
+      }, content, amounts));
+    }
+    const oczekiwana = { ...wzor, stawki: ['23', '8'] };
+
+    it.each([false, true])('metoda kasowa: %s', async (kasowa) => {
+      const faktura = wystaw(kasowa);
+      const tresc = { ...oczekiwana, metodaKasowa: kasowa };
+      expect((await czytaj([zBazy(draftInvoiceRow(T, faktura))]))[0]).toMatchObject({ numerDokumentu: 'FV/1', nettoGr: 11_000, vatGr: 2_380, tresc });
+      const xml = generateFA3Xml(faktura, { validate: false }); // fikcyjny NIP z AGENTS.md nie ma sumy kontrolnej
+      expect(xml).toContain(`<P_16>${kasowa ? 1 : 2}</P_16>`);
+      expect((await czytaj([await zImportu(xml)]))[0]).toMatchObject({ numerDokumentu: 'FV/1', nettoGr: 11_000, vatGr: 2_380, tresc });
+    });
+
+    it('dzień dostawy równy dniowi wystawienia nie jest na fakturze, a marża z pliku jest rozpoznana', async () => {
+      const faktura = wystaw(false, { saleDate: '' });
+      expect((await czytaj([zBazy(draftInvoiceRow(T, faktura))]))[0].tresc).toEqual({ ...oczekiwana, dostawa: 'brak' });
+      const xml = generateFA3Xml(faktura, { validate: false }); // fikcyjny NIP z AGENTS.md nie ma sumy kontrolnej
+      expect((await czytaj([await zImportu(xml)]))[0].tresc).toEqual({ ...oczekiwana, dostawa: 'brak' });
+      expect(xml).toContain('<P_PMarzyN>1</P_PMarzyN>');
+      const marza = xml.replace('<P_PMarzyN>1</P_PMarzyN>', '<P_PMarzy>1</P_PMarzy><P_PMarzy_3_1>1</P_PMarzy_3_1>');
+      expect((await czytaj([await zImportu(marza)]))[0]).toMatchObject({ nettoGr: null, vatGr: null, tresc: { marza: true } });
+    });
   });
 
   it('korekta z FaktWay zna swoją fakturę, także spoza odczytu; z importu nie', async () => {
