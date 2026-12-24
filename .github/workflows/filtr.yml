@@ -26,7 +26,8 @@ concurrency:
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 # Kolejka scalania sprawdza commit w `merge_group` i dopiero ten sam SHA wypycha na `main`,
-# więc po jej pushu testy nie idą drugi raz. Push kogokolwiek innego uruchamia wszystko
+# więc po jej pushu testy nie idą drugi raz. Push kogokolwiek innego uruchamia wszystko.
+# Autor pushu sprawdzony 24.12.2026: `github-merge-queue[bot]` w 25 z 25 ostatnich przebiegów
 # (tests/unit/bez-powtorki-na-main.test.ts).
 jobs:
   strefa:

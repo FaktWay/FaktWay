@@ -21,7 +21,8 @@ concurrency:
 
 # Kolejka scalania sprawdza commit w `merge_group` i dopiero ten sam SHA wypycha na `main`,
 # więc po jej pushu joby z tym warunkiem nie idą drugi raz. Push kogokolwiek innego uruchamia
-# wszystko. `static` idzie zawsze: zapisuje na `main` pamięć tsc i ESLinta, a PR czyta tylko
+# wszystko (autor pushu sprawdzony 24.12.2026: `github-merge-queue[bot]` w 25 z 25 ostatnich
+# przebiegów na `main`). `static` idzie zawsze: zapisuje na `main` pamięć tsc i ESLinta, a PR czyta tylko
 # swoją i z `main`. „Piny akcji” też: nie są wymagane do scalenia, a bramka Telegrama bierze
 # najnowszy wynik danej nazwy, więc pominięty job zasłoniłby jej czerwony. Pilnuje tego tests/unit/bez-powtorki-na-main.test.ts.
 jobs:

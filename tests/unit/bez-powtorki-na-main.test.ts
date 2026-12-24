@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -42,6 +42,8 @@ const joby = (yml: string) =>
   yml.slice(yml.indexOf('\njobs:\n') + 7).split(/^ {2}(?=[\w-]+:$)/m).filter((blok) => /^[\w-]+:\n/.test(blok)).map((blok) => ({
     id: /^([\w-]+):/.exec(blok)![1],
     nazwa: /^ {4}name: (['"]?)(.+)\1$/m.exec(blok)?.[2] ?? /^([\w-]+):/.exec(blok)![1],
+    kod: blok,
+    potrzebuje: /^ {4}needs: \[(.+)\]$/m.exec(blok)?.[1].split(',').map((n) => n.trim()) ?? [],
     warunek: /^ {4}if: (.+)$/m.exec(blok)?.[1].replace(/^\$\{\{(.*)\}\}$/, '$1') ?? 'true',
   }));
 
@@ -61,6 +63,16 @@ function wspolbieznosc(plik: string, github: Github) {
   return { grupa: pole('group'), anuluj: pole('cancel-in-progress') === 'true' };
 }
 
+/**
+ * Kontrole wymagane do scalenia: ruleset „main - ochrona podstawowa”, odczyt z API 24.12.2026.
+ * Bez zielonego wyniku każdej z nich w `merge_group` kolejka nie wypchnie commitu na `main`.
+ */
+const WYMAGANE_DO_SCALENIA = [
+  'Agent guard', 'CodeQL (actions)', 'CodeQL (javascript-typescript)', 'E2E: zestaw dymny', 'Filtr: straż', 'Filtr: testy prawne',
+  'Integralność testów', 'Mobile (typy i eslint)', 'Mutacje (pliki pieniędzy)', 'Next build', 'Offline security inventory',
+  'RLS isolation (lokalny Supabase)', 'Recenzja AI 1', 'Recenzja AI 2', 'Secret scan', 'Skaner strategii', 'Test-first (agent)',
+  'Typecheck + Lint + Unit tests', 'Wpis księgowej AI', 'Zadania: tylko planista', 'dependency-review',
+];
 const WSZYSTKIE = ['ci.yml', 'filtr.yml', 'security.yml', 'mobile.yml'];
 const TYLKO_PR = ['test-first', 'dependency-review', 'automat-po-ci'];
 
@@ -112,6 +124,36 @@ describe('push na main zrobiony przez kolejkę nie powtarza sprawdzenia tego sam
   });
 });
 
+/** Joby, które ruszają po pushu człowieka, a po pushu kolejki nie. Ze wszystkich workflowów, nie tylko z listy. */
+const pominiete = readdirSync(join(process.cwd(), '.github/workflows'))
+  .filter((plik) => plik.endsWith('.yml') && /^ {2}push:/m.test(czytaj(plik)) && czytaj(plik).includes(KOLEJKA))
+  .flatMap((plik) => {
+    const poKolejce = ruszaja(plik, zdarzenie('push', KOLEJKA));
+    return ruszaja(plik, zdarzenie('push', 'ezior8888-cpu')).filter((id) => !poKolejce.includes(id)).map((id) => ({ plik, id }));
+  });
+
+describe('pominąć po pushu kolejki wolno tylko to, co kolejka na pewno sprawdziła', () => {
+  it('sprawdza oba pliki z warunkiem pominięcia', () => {
+    expect([...new Set(pominiete.map((p) => p.plik))].sort()).toEqual(['ci.yml', 'filtr.yml']);
+  });
+
+  // Czerwony wynik joba spoza tej listy nie zatrzymałby scalenia, a „skipped” z pushu zasłoniłby go bramce Telegrama.
+  it.each(pominiete)('$plik, $id: wymagany do scalenia albo jego wynik sprawdza wymagany job', ({ plik, id }) => {
+    const wszystkie = joby(czytaj(plik));
+    const wymagany = (j: (typeof wszystkie)[number]) => WYMAGANE_DO_SCALENIA.includes(j.nazwa);
+    const pilnuje = wszystkie.some((j) => wymagany(j) && j.potrzebuje.includes(id) && j.kod.includes(`needs.${id}.result`));
+    expect(wymagany(wszystkie.find((j) => j.id === id)!) || pilnuje).toBe(true);
+  });
+
+  it.each([...new Set(pominiete.map((p) => p.plik))])('%s: rusza w kolejce scalania przy każdej zmianie', (plik) => {
+    const yml = czytaj(plik);
+    const on = yml.slice(yml.indexOf('\non:\n') + 1, yml.indexOf('\npermissions:'));
+    // Pusty `merge_group:` to wszystkie gałęzie i ścieżki: następna linia to już inny wyzwalacz, komentarz albo koniec.
+    expect(on).toMatch(/^ {2}merge_group:\n(?! {4})/m);
+    expect(on).not.toMatch(/paths(?:-ignore)?:/);
+  });
+});
+
 type Kontrola = { name: string; status: string; conclusion: string };
 
 /** Kontrole commitu: komplet z kolejki i przebiegi po pushu, gdy zaraz po nim weszły dwa następne. */
@@ -144,6 +186,14 @@ describe.skipIf(!maJq && !process.env.CI)('ci_stan dla commitu z kolejki, po kt�
 
   it.each(['Next build', 'Typy, lint, testy tsx i node', 'Filtr: testy prawne', 'Secret scan'])('czerwona kontrola „%s” dalej daje „czerwone”', (nazwa) => {
     const lista = kontroleCommitu();
+    lista.find((k) => k.name === nazwa)!.conclusion = 'failure';
+    expect(ciStan(lista)).toBe(`czerwone:${nazwa}`);
+  });
+
+  it.each(pominiete)('czerwony w kolejce $id ($plik) nie znika pod „skipped” z pushu', ({ plik, id }) => {
+    const { nazwa } = joby(czytaj(plik)).find((j) => j.id === id)!;
+    const lista = kontroleCommitu();
+    expect(lista.filter((k) => k.name === nazwa).map((k) => k.conclusion)).toEqual(['success', 'skipped']);
     lista.find((k) => k.name === nazwa)!.conclusion = 'failure';
     expect(ciStan(lista)).toBe(`czerwone:${nazwa}`);
   });
