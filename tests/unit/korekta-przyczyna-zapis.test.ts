@@ -1,3 +1,4 @@
+import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MemoryTables } from './helpers/baza-w-pamieci';
@@ -71,7 +72,7 @@ beforeEach(() => {
 const zapisana = () => db.tables.invoices!.find((r) => r.invoice_kind === 'correction')!;
 
 describe('przyczyna korekty zapisana w kolumnie', () => {
-  it.each(['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'])('zapisuje %s', async (przyczyna) => {
+  it.each([...CORRECTION_CAUSES])('zapisuje %s', async (przyczyna) => {
     faktura();
     const r = await saveCorrectionDraftAction(payload({ correctionType: 'cancellation', correctionCause: przyczyna }), TENANT);
     if (!r.success) throw new Error(r.error);

@@ -24,6 +24,7 @@ import {
   settlementVatSummaries,
   type AdvanceInvoiceSettlementRow,
 } from '@/lib/ksef/fa3-advance-generator';
+import type { CorrectionCause } from '@/lib/validators/invoice-validators';
 import { importedVatRateLabel } from '@/lib/xml/fa3-p12';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
 import {
@@ -183,7 +184,7 @@ export interface JpkInvoice {
    * null albo brak: nieznana (korekta sprzed pola). JPK_V7M odmawia korekty zwiększającej
    * z przyczyną istniejącą w dniu sprzedaży (`JpkV7mCorrectionPeriodError`).
    */
-  correctionCause?: 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc' | null;
+  correctionCause?: CorrectionCause | null;
 
   // Numer KSeF (informacyjnie)
   ksefNumber?: string;
