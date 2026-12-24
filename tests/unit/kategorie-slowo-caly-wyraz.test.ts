@@ -274,6 +274,12 @@ describe('nowa forma ustępuje każdemu dawnemu słowu', () => {
     expect(await kategoria(sprzedawca, pozycje)).toBe(oczekiwana);
   });
 
+  it('dawne słowo z heurystyk zapisuje swoją metodę i pewność, a nowa forma metodę listy globalnej', async () => {
+    const dane = (nazwa: string, pozycje: Array<{ name: string }>) => classifyByKeyword('ten-1', nazwa, pozycje as never);
+    expect(await dane('Restauracje Testowe', [{ name: 'Nocleg' }])).toMatchObject({ confidence: 0.75, method: 'ml_heuristic' });
+    expect(await dane('Restauracje Testowe', [])).toEqual(wynikGlobalny('Restauracja'));
+  });
+
   it('własna reguła firmy wygrywa zawsze, także nową formą', async () => {
     st.tenant = [regulaFirmy('Restauracja')];
     expect((await klasyfikuj('Hotele i Restauracje'))?.category_label).toBe('Z reguły firmy');
@@ -309,6 +315,12 @@ describe('stacja to paliwo tylko z paliwem obok', () => {
 
   it.each(['On-line', 'Online', 'Karnet dynamic', 'Molo', 'E950', 'Szafka E10', 'Dezodorant roll on', 'Bilet', 'Karnet 95'])('pozycja „%s” to nie paliwo', async (pozycja) => {
     expect(await kategoria('Stacja Narciarska', [pozycja])).not.toBe('Paliwo');
+  });
+
+  it('reguła „Stacja” nie bierze „On” ze zdania za olej napędowy', async () => {
+    for (const name of ['On Air wstęp', 'On the go kawa']) {
+      expect(await classifyByKeyword('ten-1', 'Stacja Narciarska', [{ name }] as never), name).toBeNull();
+    }
   });
 
   it('paliwo w pozycji dalej daje Paliwo, a inne słowo swoją kategorię', async () => {

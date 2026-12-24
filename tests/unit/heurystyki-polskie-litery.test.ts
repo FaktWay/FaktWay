@@ -186,11 +186,22 @@ describe('dotychczasowe słowa bez zmian', () => {
       [['Usługa noclegowa'], null],
       [['Malowanie pokój', 'Pizza'], 'Reprezentacja'],
       [['Nocleg', 'Restauracja'], 'Reprezentacja'],
-      // Przy noclegu z posiłkiem inne pozycje gastronomiczne nie wyrzucają rachunku z KPiR.
-      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Podróże służbowe'],
-      [['Pokój', 'Catering', 'Kolacja'], 'Podróże służbowe'],
-      [['Nocleg', 'Bar', 'Kolacja'], 'Podróże służbowe'],
-      [['Nocleg', 'Kolacja', 'Bar'], 'Podróże służbowe'],
+      // Restauracja, bar albo catering w pozycjach to może być przyjęcie gości: zostaje jak dotąd.
+      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Reprezentacja'],
+      [['Pokój', 'Catering', 'Kolacja'], 'Reprezentacja'],
+      [['Nocleg', 'Bar', 'Kolacja'], 'Reprezentacja'],
+      [['Nocleg', 'Kolacja', 'Bar'], 'Reprezentacja'],
+      // „Pokój” i „hotel” jako miejsce dostawy, sala albo sam numer to nie nocleg, od każdego sprzedawcy.
+      [['Obiad', 'Dostawa: Hotel Testowy'], 'Reprezentacja'],
+      [['Obiad', 'Dostawa: pokój 12'], 'Reprezentacja'],
+      [['Obiad', 'Hotel Testowy'], 'Reprezentacja'],
+      [['Obiad', 'Pokój 204'], 'Reprezentacja'],
+      [['Obiad', 'Pokój nr 12'], 'Reprezentacja'],
+      [['Obiad', 'Pokój konferencyjny'], 'Reprezentacja'],
+      [['Obiad', 'Sala/Pokój 12'], 'Reprezentacja'],
+      [['Pokój 204, 2 noce', 'Kolacja'], 'Podróże służbowe'],
+      [['Wynajem pokoju', 'Śniadanie'], 'Podróże służbowe'],
+      [['Hotel Testowy 2 noce', 'Kolacja'], 'Podróże służbowe'],
       [['Kolacja służbowa w hotelu'], 'Reprezentacja'],
       [['Pokój', 'Paliwo', 'Kolacja'], 'Paliwo'],
       [['Pokój', 'Reklama', 'Śniadanie'], 'Marketing'],
@@ -201,7 +212,17 @@ describe('dotychczasowe słowa bez zmian', () => {
     });
   });
 
-  // Od firmy gastronomicznej „pokój” i „hotel” to miejsce dostawy, a sam posiłek nie jest kosztem w KPiR.
+  // Kolacja z noclegiem bywa z klientem, więc wynik ma pewność poniżej 0,7: ekran kosztu prosi o sprawdzenie.
+  it.each([
+    [['Usługa noclegowa', 'Śniadanie'], 0.75],
+    [['Usługa noclegowa', 'Kolacja'], 0.6],
+    [['Nocleg', 'Śniadanie', 'Obiad'], 0.6],
+  ])('%j ma pewność %d', (pozycje, pewnosc) => {
+    expect(klasyfikuj('Pensjonat Testowy', pozycje)).toEqual({
+      kpir_column: 'col_13', category_label: 'Podróże służbowe', confidence: pewnosc, method: 'ml_heuristic',
+    });
+  });
+
   it.each([
     ['Catering Testowy', ['Obiad', 'Dostawa: pokój 12'], 'Reprezentacja'],
     ['Catering Testowy', ['Obiad firmowy', 'Dostawa: Hotel Testowy'], 'Reprezentacja'],
@@ -211,6 +232,7 @@ describe('dotychczasowe słowa bez zmian', () => {
     ['Restauracje Testowe', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
     ['Sieć Restauracji Testowych', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
     ['Kawiarnia Testowa', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
+    ['Kawiarnia i Pensjonat Testowy', ['Pokój 2-os.', 'Śniadanie'], 'Podróże służbowe'],
     ['Kawiarnia Testowa', ['Doba hotelowa', 'Kolacja'], 'Podróże służbowe'],
   ])('firma gastronomiczna „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);

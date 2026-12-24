@@ -119,37 +119,35 @@ export async function classifyByKeyword(
     .eq('tenant_id', tenantId)
     .eq('match_type', 'keyword');
 
+  type Regula = CategorizationResult & { slowo: string };
+  const dluzszePierwsze = (a: Regula, b: Regula) => b.slowo.length - a.slowo.length;
+  const znajdz = (reguly: Regula[], formy: 'dawne' | 'nowe'): CategorizationResult | null => {
+    const trafiona = reguly.find((r) => pasujeSlowo(sellerName, r.slowo, formy));
+    if (!trafiona) return null;
+    const { kpir_column, category_label, confidence, method } = trafiona;
+    return { kpir_column, category_label, confidence, method };
+  };
+
+  const firmowe = (tenantRules ?? [])
+    .map((r): Regula => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' }))
+    .sort(dluzszePierwsze);
+  const firmowa = znajdz(firmowe, 'dawne') ?? znajdz(firmowe, 'nowe');
+  if (firmowa) return firmowa;
+
   const { data: globalRules } = await supabase
     .from('kpir_global_rules')
     .select('keyword, kpir_column, category_label')
     .not('keyword', 'is', null);
 
-  const dluzszePierwsze = (a: { slowo: string }, b: { slowo: string }) => b.slowo.length - a.slowo.length;
-  const firmowe = (tenantRules ?? [])
-    .map((r) => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' as const }))
-    .sort(dluzszePierwsze);
   const stacjaBezPaliwa = !maPaliwoObok(sellerName, (lineItems ?? []).map((l) => l.name ?? ''));
   const globalne = (globalRules ?? [])
-    .map((r) => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' as const }))
+    .map((r): Regula => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' }))
     .filter((r) => !(stacjaBezPaliwa && r.slowo.toLowerCase() === 'stacja'))
     .sort(dluzszePierwsze);
 
-  const wynik = (rule: (typeof firmowe)[number] | (typeof globalne)[number] | undefined): CategorizationResult | null =>
-    rule
-      ? {
-          kpir_column: rule.kpir_column,
-          category_label: rule.category_label,
-          confidence: rule.confidence,
-          method: rule.method,
-        }
-      : null;
-
-  const pewna = wynik(
-    firmowe.find((r) => pasujeSlowo(sellerName, r.slowo) || pasujeSlowo(sellerName, r.slowo, 'nowe')) ??
-      globalne.find((r) => pasujeSlowo(sellerName, r.slowo)),
-  );
-  if (pewna) return pewna;
-  const nowa = wynik(globalne.find((r) => pasujeSlowo(sellerName, r.slowo, 'nowe')));
+  const dawna = znajdz(globalne, 'dawne');
+  if (dawna) return dawna;
+  const nowa = znajdz(globalne, 'nowe');
   if (!nowa) return null;
   const pozycje = nowa.category_label === 'Reprezentacja' ? lineItems : [];
   return classifyByHeuristics({ seller_name: sellerName, line_items: pozycje }, { tylkoDawne: true }) ?? nowa;

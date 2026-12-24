@@ -140,15 +140,23 @@ const NOCLEG_PEWNY = calyWyraz([
   'nocleg', 'noclegi', 'noclegu', 'noclegów',
   '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
 ]);
-/** Od firmy gastronomicznej to może być miejsce dostawy („Obiad, pokój 12”), więc tam nie wystarcza. */
-const NOCLEG_MIEJSCE = calyWyraz([
-  'pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty',
-  // Sam „pobyt” to także przedszkole albo termy.
-  'pobyt (?:(?:\\d+ )?(?:doba|doby|dób|noc|noce|nocy)|w hotelu|w pensjonacie)',
-]);
-/** Odmiana „restauracji” w nazwie sprzedawcy; samo „restauracja” jest w regule. */
-const RESTAURACJE = calyWyraz(['restauracji', 'restaurację', 'restauracje']);
-const POSILEK = calyWyraz(['obiad', 'obiadów', 'kolacja', 'śniadanie']);
+/**
+ * Pozycja, która zaczyna się od pokoju albo hotelu. Miejsce dostawy („Dostawa:
+ * Hotel Testowy”), sala i sam numer („Pokój 204”) nie wystarczają, a sam
+ * „pobyt” to także przedszkole albo termy.
+ */
+const NOC = '(?:doba|doby|dób|noc|noce|nocy)';
+const NOCLEG_MIEJSCE = new RegExp(
+  '^(?:(?:wynajem|rezerwacja):? )?(?:' +
+    '(?:pokój|pokoje|pokoju|pokoi)(?![\\p{L}\\p{M}\\p{N}])(?! konferencyjn)(?! (?:nr )?\\d+$)' +
+    `|(?:hotel|pensjonat|pensjonaty)(?:$| .*(?<![\\p{L}\\p{M}])${NOC}(?![\\p{L}\\p{M}]))` +
+    `|pobyt (?:(?:\\d+ )?${NOC}(?![\\p{L}\\p{M}])|w hotelu|w pensjonacie)` +
+    ')',
+  'u',
+);
+const DAWNE_POSILKI = ['obiad', 'obiadów', 'kolacja'];
+const DAWNY_POSILEK = calyWyraz(DAWNE_POSILKI);
+const SNIADANIE = calyWyraz(['śniadanie']);
 
 const doslownie = (slowo: string) => slowo.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 
@@ -163,6 +171,8 @@ const REGULY = HEURISTIC_RULES.map((rule) => ({
 
 const PODROZE = HEURISTIC_RULES.find((rule) => rule.category_label === 'Podróże służbowe')!;
 const REPREZENTACJA = REGULY.find(({ rule }) => rule.category_label === 'Reprezentacja')!;
+/** Restauracja, catering albo bar w pozycjach: to może być przyjęcie gości, więc nocleg nie rozstrzyga. */
+const GASTRONOMIA = calyWyraz(REPREZENTACJA.rule.keywords.filter((slowo) => !DAWNE_POSILKI.includes(slowo)));
 
 /** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */
 function ujednolic(tekst: string | null | undefined): string {
@@ -184,12 +194,10 @@ export function classifyByHeuristics(
   const pola = [sprzedawca, ...pozycje].filter(Boolean);
   const searchText = pola.join(' ');
 
-  const { krotkie: bar } = REPREZENTACJA.rule;
-  const gastronomia =
-    REPREZENTACJA.dotychczasowe.test(sprzedawca) || RESTAURACJE.test(sprzedawca) ||
-    bar?.pole.test(sprzedawca) || bar?.sprzedawca?.test(sprzedawca);
-  const nocleg = pozycje.some((p) => NOCLEG_PEWNY.test(p) || (!gastronomia && NOCLEG_MIEJSCE.test(p)));
-  const noclegZPosilkiem = nocleg && POSILEK.test(searchText);
+  const nocleg = pozycje.some((p) => NOCLEG_PEWNY.test(p) || NOCLEG_MIEJSCE.test(p));
+  const gastronomia = pozycje.some((p) => GASTRONOMIA.test(p) || REPREZENTACJA.rule.krotkie?.pole.test(p));
+  const dawnyPosilek = pozycje.some((p) => DAWNY_POSILEK.test(p));
+  const noclegZPosilkiem = nocleg && !gastronomia && (dawnyPosilek || pozycje.some((p) => SNIADANIE.test(p)));
 
   const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
   const wygrywaNocleg = noclegZPosilkiem && (!dawna || dawna === REPREZENTACJA);
@@ -205,7 +213,9 @@ export function classifyByHeuristics(
   return {
     kpir_column: rule.kpir_column,
     category_label: rule.category_label,
-    confidence: 0.75,
+    // Kolacja albo obiad przy noclegu bywa spotkaniem z klientem. Poniżej 0,7 ekran kosztu prosi
+    // o sprawdzenie kategorii, a Skrzynka i tak zatwierdza sama dopiero powyżej 0,9.
+    confidence: wygrywaNocleg && dawnyPosilek ? 0.6 : 0.75,
     method: 'ml_heuristic',
   };
 }
