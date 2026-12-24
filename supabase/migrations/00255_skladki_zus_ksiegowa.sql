@@ -14,6 +14,11 @@
 --
 -- Bez wersji obowiązującej w tym dniu nie ma skąd wziąć formy opodatkowania:
 -- funkcja odmawia i mówi dlaczego (no_settings, before_first).
+--
+-- Składki nie zależą od formy opodatkowania: więzy tax_profiles (00166, 00168,
+-- 00253) łączą formę tylko ze stawką i najmem, a etap tylko z jego datą. Każdy
+-- etap wolno więc zapisać przy każdej formie, tak samo jak właścicielowi.
+-- Wyłącznik modułu sprawdza akcja, nie baza, tak jak przy zapisie właściciela.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.skladki_zus_zapisz(

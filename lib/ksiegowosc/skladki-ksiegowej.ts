@@ -5,6 +5,10 @@
  * Reszta profilu dostaje tu wartości neutralne tylko po to, żeby schemat
  * przeszedł: do bazy nie idą, a formę, stawkę, najem i rachunek przepisuje
  * funkcja `skladki_zus_zapisz` z wersji obowiązującej w podanym dniu.
+ *
+ * Podstawiona forma niczego nie zmienia: żadna reguła schematu ani więz bazy nie
+ * łączy składek z formą (forma dotyczy tylko stawki i najmu). Pilnuje tego
+ * ksiegowosc-skladki-ksiegowej.test.ts dla każdej formy i każdego zestawu składek.
  */
 
 import { formatIsoDatePl } from '@/lib/format/iso-date';
