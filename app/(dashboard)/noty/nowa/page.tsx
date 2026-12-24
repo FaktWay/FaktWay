@@ -44,7 +44,7 @@ export default async function NewNotePage() {
           Zapisz szkic, sprawdź podgląd i dopiero wtedy wystaw notę. Numer nada się przy wystawieniu.
         </p>
       </div>
-      <NoteForm key={tenantId} tenantId={tenantId} contractors={contractors} today={todayInWarsaw()} defaultBankAccount={bankAccount} />
+      <NoteForm tenantId={tenantId} contractors={contractors} today={todayInWarsaw()} defaultBankAccount={bankAccount} />
     </div>
   );
 }

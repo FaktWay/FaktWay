@@ -115,7 +115,7 @@ export function NoteForm({ tenantId, contractors, today, noteId = null, initial 
   const findByNip = () => {
     setNipError(null);
     startLookup(async () => {
-      const result = await addNoteContractorAction(nip, tenantId);
+      const result = await addNoteContractorAction(nip);
       if (!result.success) {
         setNipError(result.error);
         return;

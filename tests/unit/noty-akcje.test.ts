@@ -40,7 +40,7 @@ vi.mock('@/lib/email/preferences', () => ({ canSendTo: mocks.canSendTo }));
 vi.mock('@/components/invoices/actions', () => ({ lookupBuyerAction: mocks.lookup }));
 
 import {
-  addNoteContractorAction as akcjaAddNoteContractor,
+  addNoteContractorAction,
   deleteNoteDraftAction,
   issueNoteAction,
   saveNoteDraftAction,
@@ -48,9 +48,6 @@ import {
 } from '@/app/actions/noty';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 import { noteEmailIdempotencyKey } from '@/lib/noty/mail';
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const addNoteContractorAction = (dane: Parameters<typeof akcjaAddNoteContractor>[0]) => akcjaAddNoteContractor(dane, TENANT);
 
 let db: MemoryDb;
 

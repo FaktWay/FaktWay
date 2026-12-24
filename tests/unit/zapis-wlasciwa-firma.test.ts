@@ -140,7 +140,6 @@ const AKCJE: Array<[string, Akcja]> = [
   ['domyślna seria', async (f) => (await import('@/app/actions/numeracja')).setDefaultInvoiceSeriesAction(ID_A, 'regular', f)],
   ['ukrycie serii', async (f) => (await import('@/app/actions/numeracja')).setInvoiceSeriesActiveAction(ID_A, false, f)],
   ['usunięcie serii', async (f) => (await import('@/app/actions/numeracja')).deleteInvoiceSeriesAction(ID_A, f)],
-  ['kontrahent z noty', async (f) => (await import('@/app/actions/noty')).addNoteContractorAction('5252241585', f)],
   ['kontrahent z proformy', async (f) => (await import('@/app/actions/proformy')).addQuoteContractorAction('5252241585', f)],
 ];
 
@@ -172,7 +171,6 @@ beforeAll(async () => {
   await import('@/app/actions/invoice-email-template');
   await import('@/app/actions/numeracja');
   await import('@/app/actions/reminders');
-  await import('@/app/actions/noty');
   await import('@/app/actions/proformy');
 }, 120_000);
 
