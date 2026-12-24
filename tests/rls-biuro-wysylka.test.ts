@@ -89,7 +89,7 @@ async function konto(adres: string): Promise<string> {
 }
 
 async function wyczysc() {
-  for (const tabela of ['app_notifications', 'biuro_kwoty', 'biuro_miesiace']) await ok(admin.from(tabela).delete().in('tenant_id', FIRMY));
+  for (const tabela of ['app_notifications', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace']) await ok(admin.from(tabela).delete().in('tenant_id', FIRMY));
 }
 async function sprzatnij() {
   await ok(admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]));
@@ -188,6 +188,19 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }] });
     expect(await wersje()).toEqual([[A1, 1], [A1, 2]]);
     expect(await powiadomienia()).toEqual([[A1, '2026-11:1'], [A1, '2026-11:2']]);
+  });
+
+  it('kwota z programu biura (Z-103): zatwierdzona wychodzi, a zmieniona po zatwierdzeniu czeka', async () => {
+    m.wyliczenie = wyliczenie(SKLADKI, { miesiac: MIESIAC, profil: { forma: 'skala' }, zdrowotna: null });
+    const wpisz = async (kwota: number) =>
+      ok((await sesja('pracownik', A1)).rpc('biuro_wpisz_kwote', { p_tenant: A1, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: kwota }));
+    await wpisz(85_894);
+    await zatwierdz(A1, 85_894);
+    expect((await podsumuj()).doWyslania).toEqual(['Firma 0054 1']);
+    await wpisz(90_000);
+    const p = await podsumuj();
+    expect(p.doWyslania).toEqual([]);
+    expect(p.pominieci).toContainEqual({ powod: expect.stringContaining('Dane się zmieniły'), firmy: ['Firma 0054 1'] });
   });
 
   it('błąd zapisu powiadomienia zostawia kwoty wysłane, a ponowienie dopisuje samo powiadomienie', async () => {

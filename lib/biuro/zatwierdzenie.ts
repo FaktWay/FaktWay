@@ -158,6 +158,15 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
         'Przy składkach społecznych ZUS wpisz kwotę z programu biura, także 0,00 zł.',
     });
   }
+  // Przy wakacjach składkowych (art. 17a) i zasiłku (art. 18 ust. 9 i 10 ustawy o systemie ubezpieczeń społecznych,
+  // t.j. Dz.U. 2026 poz. 1474) składka jest niższa albo jej nie ma, a program tego nie wie.
+  if (skladkiMiesiaca(dane).some((p) => p.rodzaj === 'zus_spoleczne' && p.stan === 'kwota')) {
+    pytania.push({
+      id: 'wakacje_albo_zasilek',
+      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo dostał zasiłek z ZUS, choćby za część tego czasu?`,
+      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić, bo jedno i drugie obniża składki społeczne, nawet do zera. Kwotę tych składek ma program biura.',
+    });
+  }
   return pytania;
 }
 
