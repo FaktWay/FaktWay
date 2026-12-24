@@ -31,7 +31,7 @@ import { EU_BUYER_COUNTRIES, type InvoiceFormValues } from '@/lib/schemas/invoic
 import type { Invoice } from '@/types/invoice';
 import { kursDoFaktury } from '@/lib/invoices/waluta-faktury';
 import { odmowaWaluty, walutyDostepne } from '@/lib/invoices/waluty-wylacznik';
-import { podkladBezWaluty, podkladZWaluta, walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
+import { podkladBezWaluty, podkladZWaluta, walutaDokumentu, WALUTY_FORMULARZA } from '@/lib/invoices/waluty-wylacznik-wspolne';
 
 // ═══════════════════════════════════════════════════════════════
 // Helpery tenant / snapshot faktury
@@ -323,14 +323,15 @@ async function prefillCore(
     wiersze.some((poz) => poz.unit_price_net == null) &&
     wiersze.every((poz) => poz.unit_price_net != null || cenyBruttoWDokumencie.has(Number(poz.ordinal)));
   const zCenBrutto = fakturaWCenachBrutto || bezCenyNettoMaCenyBrutto;
-  // Z-083: waluta wzoru (z dokumentu, a bez niej z kolumny faktury). Przy włączonym
+  // Z-083: waluta wzoru; wystarczy, że obcą podaje dokument albo kolumna faktury. Przy włączonym
   // wyłączniku walut podkład zostaje w tej walucie, w cenach netto (cen brutto w walucie
   // obcej nie ma, D56) i bez kursu wzoru: nowy pobiera zapis (`kursDoFaktury`). Przy
-  // wyłączonym i przy błędzie odczytu formularz jest w złotych, więc każda cena jest
-  // pusta: 1 000 EUR nigdy nie staje się 1 000 zł. Wzór w złotych flagi nie czyta.
-  const walutaWzoru = walutaDokumentu({ currency: faktura.payment?.currency || row.currency });
+  // wyłączonym, przy błędzie odczytu i przy walucie spoza listy formularza formularz jest
+  // w złotych, więc każda cena jest pusta: 1 000 EUR nigdy nie staje się 1 000 zł.
+  // Wzór w złotych flagi nie czyta.
+  const walutaWzoru = [walutaDokumentu(faktura), walutaDokumentu(row)].find((w) => w !== 'PLN') ?? 'PLN';
   const obca = walutaWzoru !== 'PLN';
-  const zWaluta = obca && (await walutyDostepne());
+  const zWaluta = obca && WALUTY_FORMULARZA.some((w) => w === walutaWzoru) && (await walutyDostepne());
   const bezWaluty = obca && !zWaluta;
   const wlaczone = zCenBrutto && !obca ? await cenyBruttoDostepne() : false;
   const brutto =

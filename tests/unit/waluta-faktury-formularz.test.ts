@@ -363,6 +363,31 @@ describe('podkład z faktury w walucie obcej („Duplikuj” i „Wypełnij z os
     expect((await prefillFromInvoiceAction(ID))?.values.currency).toBe('EUR');
   });
 
+  it.each([
+    ['włączona', true],
+    ['wyłączona', false],
+    ['z błędem odczytu', 'blad'],
+  ] as const)('waluta spoza listy formularza (RON), flaga %s: puste ceny i komunikat z RON, nie 1 000 zł', async (_opis, flaga) => {
+    st.flaga = flaga;
+    st.zrodlo = wzor({ payment: { currency: 'ron', method: 'transfer', bankAccount: 'PL61109010140000071219812874' } }, { currency: 'RON' });
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.lines[0]).not.toHaveProperty('unitPriceNet');
+    expect(p?.values).not.toHaveProperty('currency');
+    expect(p).not.toHaveProperty('currencyNotice');
+    expect(p?.priceNotice).toContain('jest w walucie RON');
+    await expect(prefillFromLastInvoiceAction()).resolves.toBeNull();
+  });
+
+  it.each([
+    ['dokument PLN, kolumna EUR', 'PLN', 'EUR'],
+    ['dokument EUR, kolumna PLN', 'EUR', 'PLN'],
+  ])('%s: wystarczy jedno źródło z walutą obcą, żeby ceny nie przeszły jako złote', async (_opis, wDokumencie, wKolumnie) => {
+    st.zrodlo = wzor({ payment: { currency: wDokumencie, method: 'transfer' } }, { currency: wKolumnie });
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.lines[0]).not.toHaveProperty('unitPriceNet');
+    expect(p?.priceNotice).toContain('jest w walucie EUR');
+  });
+
   it('pozycja bez ceny netto w walucie obcej: ceny netto z pustym polem, waluta zostaje, wyłącznika cen brutto nie czytamy', async () => {
     st.flaga = true;
     st.zrodlo = wzor({ ksefLineFields: [{ ordinal: 1, P_8B: 1, P_9B: 1230, P_11A: 1230 }] });
