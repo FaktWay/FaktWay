@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -443,5 +443,32 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]/iu);
       expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
     }
+  });
+});
+
+/**
+ * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń społecznych, t.j. Dz.U. 2026 poz. 1474): podstawę deklaruje
+ * klient, a 60 i 30 % to tylko jej dolna granica (art. 18 ust. 8 i art. 18a ust. 1: „zadeklarowana kwota, nieniższa jednak niż”).
+ * Za część miesiąca najniższą podstawę zmniejsza się proporcjonalnie: ust. 9, a przy chorobie z prawem do zasiłku ust. 10.
+ */
+describe('uwaga przy kwocie składek ZUS', () => {
+  it('kwota od najniższej podstawy ma uwagę o wyższej podstawie, zasiłku i zawieszeniu', async () => {
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN, uwaga: UWAGA_ZUS });
+    for (const slowa of [/najniższej podstawy/, /wyższą/, /zasiłk/, /zawieszona/]) expect(UWAGA_ZUS).toMatch(slowa);
+    expect(UWAGA_ZUS).not.toMatch(/[—–]/);
+    expect(UWAGA_ZUS).not.toMatch(TRYB_ROZKAZUJACY);
+  });
+
+  it.each([
+    ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-08-01' }],
+    ['etat obok', { zusEtap: 'etat_obok', zusOd: null }],
+  ] as const)('%s: 0,00 zł bez uwagi, bo podstawy nie ma', async (_opis, z) => {
+    m.profil = profil(z);
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 0, termin: TERMIN });
+  });
+
+  it('„brak” nie ma uwagi', async () => {
+    m.profil = profil(PELNE);
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
   });
 });
