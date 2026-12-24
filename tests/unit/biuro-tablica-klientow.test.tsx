@@ -194,7 +194,10 @@ const NAZWY = { dokumenty: 'Dokumenty', pytania: 'Pytania', przeglad: 'Przegląd
 const STANY = { zrobione: 'zrobione', otwarte: 'do zrobienia' } as const;
 const opisKropek = (w: BiuroStanMiesiacaRow) => {
   const e = etapy(w);
-  return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).map((k) => `${NAZWY[k]}: ${STANY[e[k]]}`);
+  return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).flatMap((k) => {
+    const stan = e[k];
+    return stan ? [`${NAZWY[k]}: ${STANY[stan]}`] : [];
+  });
 };
 
 describe('tablica 60 firm', () => {
@@ -214,6 +217,19 @@ describe('tablica 60 firm', () => {
       });
     }
     expect(status()).toBe('Liczba klientów: 60');
+  });
+
+  it('spółka nie ma kropek „Zatwierdzenie” i „Kwoty”: w tabeli „nie dotyczy”, na karcie ich nie ma; działalność ma pięć', async () => {
+    await otworz([wiersz(1, { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }), wiersz(2)]);
+    const etapyW = (element: Element) => [...element.querySelectorAll('[data-etap]')].map((e) => e.getAttribute('data-etap'));
+    const TRZY = ['dokumenty', 'pytania', 'przeglad'];
+    const PIEC = [...TRZY, 'zatwierdzenie', 'kwoty'];
+    expect(wierszeTabeli().map(etapyW)).toEqual([TRZY, PIEC]);
+    expect(karty().map(etapyW)).toEqual([TRZY, PIEC]);
+    const komorki = (i: number) => [...wierszeTabeli()[i]!.querySelectorAll('td')].filter((td) => td.textContent === 'nie dotyczy').length;
+    expect([komorki(0), komorki(1)]).toEqual([2, 0]);
+    expect(karty()[0]!.textContent).not.toMatch(/Zatwierdzenie|Kwoty|zatwierdz/);
+    expect(karty()[0]!.querySelectorAll('ul[aria-label="Etapy"] li')).toHaveLength(3);
   });
 
   it('kropka zrobiona i otwarta różnią się kształtem, nie samym kolorem', async () => {
@@ -239,7 +255,8 @@ describe('tablica 60 firm', () => {
     ],
     ['gotowy', { ...WYGASL, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['gotowy', { ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
-    ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
+    ['gotowy', { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
     ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
     ['czeka', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
   ])('czego brakuje, stan %s: %o', async (stan, z, zdanie) => {
@@ -360,7 +377,7 @@ describe('„Dokumenty kompletne”', () => {
     expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(true);
     await act(async () => odpowiedz({ data: null, error: null }));
     expect(dokumenty()).toEqual(ZROBIONE);
-    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje.');
     expect(mocks.revalidate).toHaveBeenCalledWith('/biuro/klienci');
     expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 

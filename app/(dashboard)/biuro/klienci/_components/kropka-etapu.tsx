@@ -14,6 +14,11 @@ export const ETAPY: readonly { etap: Etap; nazwa: string }[] = [
 
 const TEKST: Readonly<Record<StanEtapu, string>> = { zrobione: 'zrobione', otwarte: 'do zrobienia' };
 
+/** Komórka etapu, którego firma nie ma (spółka: „Zatwierdzenie” i „Kwoty”). */
+export function EtapNieDotyczy() {
+  return <span className="text-muted-foreground">nie dotyczy</span>;
+}
+
 /** Pełna z ptaszkiem albo pusta: stan widać po kształcie, a tekst czyta czytnik ekranu. */
 export function KropkaEtapu({ etap, nazwa, stan, podpis = false }: {
   etap: Etap;

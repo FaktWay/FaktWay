@@ -89,20 +89,30 @@ describe('etapy: każdy osobno', () => {
   };
   it.each<[string, Partial<BiuroStanMiesiacaRow>, Partial<typeof zrobione>]>([
     ['działalność bez spraw: dokumenty nie wymagają oznaczenia', {}, {}],
-    ['spółka bez kompletu', spolka, { dokumenty: 'otwarte' }],
-    ['spółka z kompletem', { ...spolka, ...komplet }, {}],
     ['działalność bez KSeF', bezKsef, { dokumenty: 'otwarte' }],
     ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, {}],
-    ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, {}],
     ['pytanie', pytanie, { pytania: 'otwarte' }],
     ['koszt', koszt, { przeglad: 'otwarte' }],
     ['pytanie i koszt', { ...pytanie, ...koszt }, { pytania: 'otwarte', przeglad: 'otwarte' }],
     ['starsze pytania nie otwierają etapu', starsze, {}],
     ['zatwierdzony', zatwierdzony, { zatwierdzenie: 'zrobione' }],
-    ['zatwierdzona spółka bez kompletu dalej pokazuje brak', { ...spolka, ...zatwierdzony }, { dokumenty: 'otwarte', zatwierdzenie: 'zrobione' }],
     ['kwoty wysłane', { ...zatwierdzony, kwoty_wyslano_o: CZAS }, { zatwierdzenie: 'zrobione', kwoty: 'zrobione' }],
   ])('%s', (_opis, zmiana, roznica) => {
     expect(etapy(wiersz(zmiana))).toEqual({ ...zrobione, ...roznica });
+  });
+
+  // Z-031: miesiąca spółki nikt nie zatwierdza (Z-035) i nie wysyła jej kwot (Z-054), więc te etapy nigdy by się nie zamknęły.
+  const trzy = { dokumenty: 'zrobione', pytania: 'zrobione', przeglad: 'zrobione' };
+  it.each<[string, Partial<BiuroStanMiesiacaRow>, Partial<typeof trzy>]>([
+    ['bez kompletu', {}, { dokumenty: 'otwarte' }],
+    ['z kompletem', komplet, {}],
+    ['bez KSeF z kompletem', { ...bezKsef, ...komplet }, {}],
+    ['pytanie i koszt', { ...komplet, ...pytanie, ...koszt }, { pytania: 'otwarte', przeglad: 'otwarte' }],
+    ['z zapisem zatwierdzenia i wysłania w bazie', { ...zatwierdzony, kwoty_wyslano_o: CZAS }, { dokumenty: 'otwarte' }],
+  ])('spółka ma tylko trzy etapy: %s', (_opis, zmiana, roznica) => {
+    const stany = etapy(wiersz({ ...spolka, ...zmiana }));
+    expect(stany).toEqual({ ...trzy, ...roznica });
+    expect(Object.keys(stany)).toEqual(['dokumenty', 'pytania', 'przeglad']);
   });
 });
 
