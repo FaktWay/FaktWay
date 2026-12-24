@@ -4,7 +4,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
-import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { sprawyZBazy } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { bezPojazdowZUe, czytajPojazdyZUe, ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
+import { czytajFakty } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -239,5 +241,79 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyBiura(await jako('wlasciciel'))).toEqual([]);
     await zmien('biuro_a', k, 'zalatwione');
     expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
+  });
+
+  describe('fakty od biura (00264, Z-095)', () => {
+    const FAKTY = { ...czytajFakty({}), kraj: 'DE', vin: 'WVWZZZ1JZXW000001' };
+    /** Zapis z sesji, w której aktywna jest `firma`; biuro zapisuje bez przełączania na klienta. */
+    async function fakty(osoba: Osoba, expense: string, tresc: unknown, znane: string | null = null, firma: string = KLIENT, tenant: string = KLIENT) {
+      const { data, error } = await (await jako(osoba, firma)).rpc('biuro_pojazd_z_ue_zapisz_fakty', {
+        p_tenant: tenant, p_expense_id: expense, p_fakty: tresc, p_znane: znane,
+      });
+      return error ? { status: error.code } : (data as { status: string; zmieniono_o?: string });
+    }
+    const sprawy = async () => sprawyZBazy(await jako('biuro_a'), KLIENT, '2027-01');
+
+    it('zapisuje pracownik biura, odczyt je oddaje, stan zostaje, a dziennik ma same nazwy pytań', async () => {
+      const k = await zeZdjecia();
+      const { status, zmieniono_o } = await fakty('biuro_a', k, FAKTY);
+      expect(status).toBe('zapisano');
+      const [sprawa] = await sprawy();
+      expect(sprawa).toMatchObject({ expenseId: k, stan: 'czeka', fakty: FAKTY });
+      expect(Date.parse(sprawa!.zmienionoO!)).toBe(Date.parse(zmieniono_o!));
+      const { data } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', k).eq('action', 'expense.eu_vehicle_facts_changed');
+      expect(data).toEqual([{ user_id: id.biuro_a, metadata: { zmienione: ['kraj', 'vin'] } }]);
+      // Znacznik z odczytu pasuje co do mikrosekundy, a załatwioną sprawę dalej można poprawić.
+      await zmien('biuro_a', k, 'zalatwione');
+      expect((await fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' }, sprawa!.zmienionoO)).status).toBe('zapisano');
+      expect((await sprawy())[0]).toMatchObject({ stan: 'zalatwione', fakty: { kraj: 'FR' } });
+    });
+
+    it('klient, księgowa spoza biura i inne biuro nie zapisują', async () => {
+      const k = await zeZdjecia();
+      for (const osoba of ['wlasciciel', 'administrator', 'pracownik', 'ksiegowa'] as const) expect((await fakty(osoba, k, FAKTY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY, OBCY)).status).toBe('nie_ma_sprawy');
+      expect((await fakty('biuro_a', k, [])).status).toBe('22023');
+      expect((await fakty('biuro_a', k, { vin: 'x'.repeat(5_000) })).status).toBe('22023');
+      expect((await fakty('biuro_a', await koszt(), FAKTY)).status).toBe('nie_ma_sprawy');
+      expect((await sprawy())[0]).toMatchObject({ fakty: czytajFakty({}), zmienionoO: null });
+    });
+
+    it('zapisane fakty nie zdejmują braku VAT: marża, osoba prywatna i „nie wiem”, także po załatwieniu', async () => {
+      const k = await zeZdjecia();
+      const okres = (od: string, doDnia: string) => ({ od, doDnia, koszty: [], vat: true });
+      let znane: string | null = null;
+      for (const stanSprawy of ['czeka', 'zalatwione']) {
+        if (stanSprawy === 'zalatwione') expect(await zmien('biuro_a', k, 'zalatwione')).toBe('zapisano');
+        for (const pola of [{ podatekNaFakturze: 'marza' }, { sprzedawca: 'osoba_prywatna' }, {}]) {
+          const wynik = await fakty('biuro_a', k, { ...FAKTY, ...pola, odbior: '2027-01-18' }, znane);
+          expect(wynik.status).toBe('zapisano');
+          znane = wynik.zmieniono_o!;
+          for (const m of [okres('2027-01-01', '2027-01-31'), okres('2026-12-01', '2026-12-31')]) {
+            await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, m)).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+          }
+        }
+      }
+      // Odbiór w listopadzie dokłada brak w listopadzie; październik liczy się jak zawsze.
+      expect((await fakty('biuro_a', k, { ...FAKTY, odbior: '2026-11-20' }, znane)).status).toBe('zapisano');
+      await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-11-01', '2026-11-30'))).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+      expect(await bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-10-01', '2026-10-31'))).toEqual([]);
+    });
+
+    it('zapis z pominięciem formularza: obce klucze i złe typy to przy odczycie „nie wiem”', async () => {
+      const k = await zeZdjecia();
+      expect((await fakty('biuro_a', k, { kraj: 'DE', moc: '110', odbior: 'wczoraj', aukcja: 'może', obcy: 1 })).status).toBe('zapisano');
+      expect((await sprawy())[0]!.fakty).toEqual({ ...czytajFakty({}), kraj: 'DE' });
+    });
+
+    it('dwa różne zapisy naraz: jeden wchodzi, drugi dowiaduje się o zmianie; ponowienie nic nie zmienia', async () => {
+      const k = await zeZdjecia();
+      const wyniki = await Promise.all([fakty('biuro_a', k, FAKTY), fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' })]);
+      expect(wyniki.map((w) => w.status).sort()).toEqual(['zapisano', 'zmienione']);
+      const [{ fakty: zapisane, zmienionoO }] = await sprawy() as [Awaited<ReturnType<typeof sprawy>>[number]];
+      expect((await fakty('biuro_a', k, zapisane)).status).toBe('bez_zmian');
+      expect((await sprawy())[0]!.zmienionoO).toBe(zmienionoO);
+    });
   });
 });
