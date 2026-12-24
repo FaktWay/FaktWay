@@ -1,6 +1,7 @@
 /**
- * Biuro demo na bazie testowej (Z-005): biuro, jedno konto właściciela
- * i 60 firm klientów, a do nich dokumenty jednego miesiąca (Z-026).
+ * Biuro demo na bazie testowej (Z-005): biuro, konto właściciela i 60 firm
+ * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta
+ * i pytania do klientów (Z-038).
  *
  *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty odtwarza od zera
  *   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10    to samo dla innego miesiąca
@@ -28,7 +29,7 @@ import { getR2Client, getR2Config } from '../../lib/storage/r2-client';
 import { uploadRequestOptions } from '../../lib/storage/s3-timeouts';
 import { createScriptAdminClient } from '../_supabase';
 
-import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID, PROFIL_OD } from './biuro-demo-dane';
+import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, PROFIL_OD } from './biuro-demo-dane';
 import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from './biuro-demo-dokumenty';
 import { odmowNaProdukcji } from './straznik-produkcji';
 
@@ -44,18 +45,22 @@ async function wierszBiura(admin: SupabaseClient): Promise<BiuroRow | null> {
   return data as BiuroRow | null;
 }
 
-async function zalozKonto(admin: SupabaseClient): Promise<void> {
-  const { data, error } = await admin.auth.admin.getUserById(KONTO_ID);
+const KONTA = [
+  { id: KONTO_ID, email: KONTO_EMAIL, nazwa: 'Konto Demo', haslo: 'BIURO_DEMO_HASLO' },
+  { id: KLIENT_ID, email: KLIENT_EMAIL, nazwa: 'Klient Demo', haslo: 'BIURO_DEMO_HASLO_KLIENTA' },
+] as const;
+
+type Konto = Omit<(typeof KONTA)[number], 'haslo'> & { password: string };
+
+/** Hasła obu kont, zanim cokolwiek powstanie: bez drugiego zostałoby biuro bez konta klienta. */
+const kontaZHaslami = (): Konto[] => KONTA.map(({ haslo, ...konto }) => ({ ...konto, password: wymagana(haslo) }));
+
+async function zalozKonto(admin: SupabaseClient, { id, email, nazwa, password }: Konto): Promise<void> {
+  const { data, error } = await admin.auth.admin.getUserById(id);
   if (data.user) return;
-  if (error && error.status !== 404) throw new Error(`Odczyt konta demo: ${error.message}`);
-  const wynik = await admin.auth.admin.createUser({
-    id: KONTO_ID,
-    email: KONTO_EMAIL,
-    password: wymagana('BIURO_DEMO_HASLO'),
-    email_confirm: true,
-    user_metadata: { full_name: 'Konto Demo' },
-  });
-  sprawdz('Założenie konta demo', wynik.error);
+  if (error && error.status !== 404) throw new Error(`Odczyt konta ${email}: ${error.message}`);
+  const wynik = await admin.auth.admin.createUser({ id, email, password, email_confirm: true, user_metadata: { full_name: nazwa } });
+  sprawdz(`Założenie konta ${email}`, wynik.error);
 }
 
 /** Dokłada brakujące wiersze; istniejących nie rusza. */
@@ -75,10 +80,11 @@ function poprawnaNazwa(tekst: string): string {
 
 export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: string } = {}): Promise<BiuroRow> {
   const nazwa = opcje.nazwa === undefined ? undefined : poprawnaNazwa(opcje.nazwa);
+  const konta = kontaZHaslami();
   const zastane = await wierszBiura(admin);
   if (zastane && !zastane.demo) throw new Error('Biuro o identyfikatorze biura demo nie ma znacznika demo. Niczego nie zmieniam.');
 
-  await zalozKonto(admin);
+  for (const konto of konta) await zalozKonto(admin, konto);
   if (zastane && nazwa) {
     const { error } = await admin.from('biura').update({ nazwa }).eq('id', BIURO_ID).eq('demo', true);
     sprawdz('Zmiana nazwy biura', error);
@@ -94,12 +100,15 @@ export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: str
     })),
     'tenant_id,valid_from',
   );
-  await uzupelnij(
-    admin,
-    'memberships',
-    FIRMY_DEMO.map((f) => ({ organization_id: f.id, user_id: KONTO_ID, role: 'accountant', status: 'active' })),
-    'organization_id,user_id',
+  // Odebrany na pokazie dostęp zostawia wiersz ze statusem `revoked` (00103), więc role i statusy wracają, a nie tylko brakujące wiersze.
+  const dostep = await admin.from('memberships').upsert(
+    [
+      ...FIRMY_DEMO.map((f) => ({ organization_id: f.id, user_id: KONTO_ID, role: 'accountant', status: 'active' })),
+      { organization_id: FIRMY_DEMO[NR_KLIENTA]!.id, user_id: KLIENT_ID, role: 'owner', status: 'active' },
+    ],
+    { onConflict: 'organization_id,user_id' },
   );
+  sprawdz('Zapis do memberships', dostep.error);
   await uzupelnij(admin, 'biuro_klienci', FIRMY_DEMO.map((f) => ({ biuro_id: BIURO_ID, tenant_id: f.id, rodzaj: f.rodzaj })), 'tenant_id');
 
   const biuro = await wierszBiura(admin);
@@ -152,7 +161,7 @@ interface PulaSql extends Sql {
 }
 
 /**
- * Usuwa biuro demo, jego firmy i konto w jednej transakcji: albo wszystko, albo nic.
+ * Usuwa biuro demo, jego firmy i oba konta w jednej transakcji: albo wszystko, albo nic.
  *
  * Połączenie Postgres, a nie klient Supabase: po pierwszym logowaniu firmy demo
  * mają wpisy w `audit_logs`, a te wolno usunąć tylko z flagą ustawioną
@@ -200,17 +209,20 @@ export async function usunBiuroDemo(
         throw new Error(`Firma „${String(faktura.firma)}” ma fakturę ${String(faktura.numer)} wysłaną albo czekającą na wysyłkę do KSeF. Baza nie pozwala jej usunąć, więc niczego nie usuwam (docs/runbooks/biuro-demo.md).`);
       }
 
+      const konta = KONTA.map((k) => k.id);
       await tx.executeSql("SELECT set_config('app.allow_audit_purge', 'true', true)");
-      await tx.executeSql('DELETE FROM public.support_conversations WHERE user_id = $1 OR tenant_id = ANY($2::uuid[])', [KONTO_ID, firmy]);
-      await tx.executeSql('DELETE FROM public.audit_logs WHERE user_id = $1', [KONTO_ID]);
+      await tx.executeSql('DELETE FROM public.support_conversations WHERE user_id = ANY($1::uuid[]) OR tenant_id = ANY($2::uuid[])', [konta, firmy]);
+      await tx.executeSql('DELETE FROM public.audit_logs WHERE user_id = ANY($1::uuid[])', [konta]);
       await tx.executeSql('DELETE FROM public.biura WHERE id = $1', [BIURO_ID]);
       const { rows: usuniete } = await tx.executeSql('DELETE FROM public.tenants WHERE id = ANY($1::uuid[]) RETURNING id', [firmy]);
-      const { rows: [blokady] } = await tx.executeSql('SELECT to_jsonb(public.gdpr_user_deletion_blockers($1)) AS lista', [KONTO_ID]);
-      const lista = blokady?.lista;
-      if (Array.isArray(lista) && lista.length > 0) {
-        throw new Error(`Konto demo ma dane poza firmami biura demo (${lista.join(', ')}). Niczego nie usuwam (docs/runbooks/biuro-demo.md).`);
+      for (const { id, email } of KONTA) {
+        const { rows: [blokady] } = await tx.executeSql('SELECT to_jsonb(public.gdpr_user_deletion_blockers($1)) AS lista', [id]);
+        const lista = blokady?.lista;
+        if (Array.isArray(lista) && lista.length > 0) {
+          throw new Error(`Konto ${email} ma dane poza firmami biura demo (${lista.join(', ')}). Niczego nie usuwam (docs/runbooks/biuro-demo.md).`);
+        }
       }
-      await tx.executeSql('DELETE FROM auth.users WHERE id = $1', [KONTO_ID]);
+      await tx.executeSql('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [konta]);
       return { firmy: usuniete.length, logo: (biuro?.logo_storage_key as string | null | undefined) ?? null };
     });
   } finally {
@@ -245,10 +257,11 @@ export async function uruchom(argumenty: string[]): Promise<string> {
         console.error(`Dane usunięte, ale plik logo został w magazynie (${logo}): ${e instanceof Error ? e.message : String(e)}`);
       });
     }
-    return `Usunięte: biuro demo, jego konto i firmy (${firmy}).`;
+    return `Usunięte: biuro demo, oba konta i firmy (${firmy}).`;
   }
 
-  // Zły miesiąc, środowisko albo plik zatrzymuje skrypt przed pierwszym zapisem.
+  // Brak hasła, zły miesiąc, środowisko albo plik zatrzymuje skrypt przed pierwszym zapisem.
+  kontaZHaslami();
   const zDokumentami = opcje.miesiac !== undefined || (opcje.nazwa === undefined && opcje.logo === undefined);
   const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac), srodowisko: srodowiskoDemo() } : null;
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
@@ -257,7 +270,7 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   const admin = createScriptAdminClient(adresy.NEXT_PUBLIC_SUPABASE_URL ?? wymagana('NEXT_PUBLIC_SUPABASE_URL'));
   const biuro = await zalozBiuroDemo(admin, { nazwa: opcje.nazwa });
   if (logo) await zmienLogo(admin, logo, biuro.logo_storage_key);
-  const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto ${KONTO_EMAIL}.`;
+  const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto biura ${KONTO_EMAIL}, konto klienta ${KLIENT_EMAIL} („${FIRMY_DEMO[NR_KLIENTA]!.nazwa}”).`;
   if (!dokumenty) return `${gotowe} Dokumentów nie zmieniałem.`;
   const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko);
   return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.`;
@@ -265,6 +278,8 @@ export async function uruchom(argumenty: string[]): Promise<string> {
 
 if (require.main === module) {
   config({ path: '.env.local', quiet: true });
+  // Pytania sprawdzają wyłącznik agenta przez pamięć podręczną. Skrypt ma się łączyć tylko z bazą, a Redis z pliku może być cudzy.
+  delete process.env.UPSTASH_REDIS_REST_URL;
   uruchom(process.argv.slice(2)).then(
     (wynik) => console.log(wynik),
     (e: unknown) => {
