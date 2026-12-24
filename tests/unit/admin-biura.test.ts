@@ -358,6 +358,19 @@ describe('strony operatora', () => {
     expect(html).toContain('Załóż biuro');
   });
 
+  it('biuro bez właściciela ma na liście znacznik, który znika po wyznaczeniu następcy (Z-059)', async () => {
+    const wiersz = async () =>
+      renderToStaticMarkup(await BiuraPage()).split('<tr').find((w) => w.includes('Biuro Próbne'))!;
+    expect(await wiersz()).not.toContain('bez właściciela');
+
+    // Usunięcie konta właściciela zabiera jego wiersz kaskadą; pracownik zostaje.
+    db.tables.biuro_pracownicy = db.tables.biuro_pracownicy!.filter((p) => p.id !== WIERSZ_ANNY);
+    expect(await wiersz()).toContain('>bez właściciela<');
+
+    expect(await zmienRoleAction(BIURO, WIERSZ_PIOTRA, 'wlasciciel')).toMatchObject({ success: true });
+    expect(await wiersz()).not.toContain('bez właściciela');
+  });
+
   it('błąd odczytu nie udaje pustej listy, a nieznane biuro to 404', async () => {
     db.failures['biura:select'] = { code: '08006', message: 'awaria' };
     await expect(BiuraPage()).rejects.toThrow('biura');

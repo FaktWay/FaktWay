@@ -14,7 +14,8 @@ import { formatPlMoney } from '@/lib/format/pl'
 export type LiniaPunkt = {
   /** Podpis miesiąca, np. „Paź”. */
   month: string
-  value: number
+  /** `null`: miesiąc bez kwoty, przerwa w linii. */
+  value: number | null
 }
 
 /**
@@ -32,6 +33,7 @@ export type StatisticsImpressionCardProps = {
   /** Nazwa serii w dymku. */
   seriesLabel: string
   points: LiniaPunkt[]
+  note?: string
   className?: string
 }
 
@@ -43,6 +45,7 @@ const StatisticsImpressionCard = ({
   side,
   seriesLabel,
   points,
+  note,
   className
 }: StatisticsImpressionCardProps) => {
   const config = {
@@ -74,12 +77,12 @@ const StatisticsImpressionCard = ({
                 <ChartTooltipContent
                   labelFormatter={(_, payload) => String(payload?.[0]?.payload?.month ?? '')}
                   formatter={(itemValue, _name, item) => (
-                    <DymekWiersz color={item.color} label={seriesLabel} value={`${formatPlMoney(Number(itemValue))} zł`} />
+                    <DymekWiersz color={item.color} label={seriesLabel} value={itemValue == null ? 'brak kwoty' : `${formatPlMoney(Number(itemValue))} zł`} />
                   )}
                 />
               }
             />
-            <Line dataKey='value' type='linear' dot={false} stroke='var(--color-value)' strokeWidth={3} />
+            <Line dataKey='value' type='linear' dot={note ? { r: 2 } : false} stroke='var(--color-value)' strokeWidth={3} />
           </LineChart>
         </ChartContainer>
       </CardContent>
@@ -90,6 +93,11 @@ const StatisticsImpressionCard = ({
         </span>
         <span className='text-primary text-base'>{side}</span>
       </CardContent>
+      {note ? (
+        <CardContent>
+          <p className='text-muted-foreground text-sm'>{note}</p>
+        </CardContent>
+      ) : null}
     </Card>
   )
 }

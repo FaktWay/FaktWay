@@ -80,6 +80,8 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
   czytajEwidencje: (_c: unknown, t: string, rok: number, opcje: object) => odczyt(`ewidencja ${JSON.stringify([t, rok, wersjeW(opcje)])}`, () => m.ewidencja),
 }));
+// Z-087: firma nic nie oznaczyła; ten odczyt nie wchodzi do śladu, więc migawka sprzed Z-087 porównuje same odpowiedzi.
+vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<object>()), czytajPozaZdrowotna: async () => null }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({
   czytajKpir: (_c: unknown, t: string, rok: number, opcje: object) => odczyt(`kpir-${rok} ${JSON.stringify([t, wersjeW(opcje)])}`, () => m.kpir[rok]),
 }));
@@ -130,7 +132,7 @@ type Opcje = NonNullable<Parameters<typeof czytajTenMiesiac>[3]>;
 
 const profil = (forma: string, zmiany: Wiersz = {}): Wiersz => ({
   id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny',
-  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, ...zmiany,
+  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', ...zmiany,
 });
 const ewidencja = () => ({
   ok: true,
@@ -208,7 +210,11 @@ afterEach(() => {
 /** Cała odpowiedź z kolejnością pól i pełny ślad. `undefined` zostaje widoczne, bo zwykły JSON je gubi. */
 async function pelny(miesiac: string, opcje: Opcje = {}) {
   const dane = await czytajTenMiesiac(baza('klient'), FIRMA, miesiac, opcje);
-  return { dane, slad: m.slad.join('\n'), json: JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v)) };
+  // Odpowiedzi z Z-099 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
+  const slad = m.slad.join('\n').replaceAll(', zus_inne_osoby, zus_wylaczenie_ulg', '');
+  const json = JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v));
+  if (dane.ok) expect(dane.wynik.profil).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
+  return { dane, slad, json: json.replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie",', '') };
 }
 
 /**

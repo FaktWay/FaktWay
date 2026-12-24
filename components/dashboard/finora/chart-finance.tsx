@@ -24,7 +24,8 @@ import { cn } from '@/lib/utils'
 /**
  * Miesiąc wykresu „Finanse” (PLAN-PRAWDZIWE-DANE E5, Z17 po zmianie Bartosza
  * 23.10.2026): te same trzy serie w stosie, ale Koszty (netto) + Zysk (netto)
- * + VAT należny = sprzedaż brutto miesiąca. Słupki nie schodzą pod oś: przy
+ * + VAT należny. VAT jest w miesiącu sprzedaży (Z-089), a przychód po dacie
+ * wystawienia, więc słupek nie musi być sprzedażą brutto. Słupki nie schodzą pod oś: przy
  * stracie zysk w słupku = 0, a strata jest w dymku (`result` < 0).
  */
 export type FinanseMiesiac = {
@@ -40,8 +41,8 @@ export type FinanseMiesiac = {
   revenue: number
   /** Dymek: przychód − koszty (ujemny = strata). */
   result: number
-  /** Dymek: VAT należny ze znakiem (korekta może dać minus). */
-  vatDue: number
+  /** Dymek: VAT należny ze znakiem (korekta może dać minus); `null`: miesiąc bez kwoty. */
+  vatDue: number | null
   /** Dymek: koszty ze znakiem. */
   costsAmount: number
 }
@@ -57,6 +58,7 @@ export type FinanceCardProps = {
   /** Nazwa serii kosztów w dymku — z zastrzeżeniem „KSeF od DD.MM” (Z9). */
   costsLabel: string
   months: FinanseMiesiac[]
+  vatNote?: string
   report: { subTitle: string; rows: FinanceReportRow[] }
   financeMenu: CardMenuItem[]
   reportMenu: CardMenuItem[]
@@ -69,8 +71,7 @@ export type FinanceCardProps = {
  * Serie stosu od dołu: Koszty, Zysk, VAT należny (poprawka ze zrzutów
  * 24.10.2026). Kolory i kolejność segmentów jak w Finorze (dolny `chart-2`,
  * środkowy `chart-3`, górny `chart-4`) — zmieniło się tylko, która wartość
- * idzie do którego segmentu: Koszty + Zysk = przychód netto, VAT na wierzchu
- * = sprzedaż brutto. Przy kosztach 55–90% wpływów (dane przykładowe jak
+ * idzie do którego segmentu: Koszty + Zysk = przychód netto, na wierzchu VAT. Przy kosztach 55–90% wpływów (dane przykładowe jak
  * „Przepływy” Finory) to koszty dają duży dolny segment, jak dawny zysk.
  * Nazwy w dymku idą za wartościami.
  */
@@ -128,7 +129,7 @@ function yAxisWidth(ticks: readonly number[]): number {
   return Math.max(30, Math.ceil(longest * 6 + 8))
 }
 
-const FinanceCard = ({ subTitle, costsLabel, months, report, financeMenu, reportMenu, demo, className }: FinanceCardProps) => {
+const FinanceCard = ({ subTitle, costsLabel, months, vatNote, report, financeMenu, reportMenu, demo, className }: FinanceCardProps) => {
   const config = { ...financeChartConfig, costs: { ...financeChartConfig.costs, label: costsLabel } } satisfies ChartConfig
   const axis = financeYAxis(Math.max(0, ...months.map(m => m.profit + m.vat + m.costs)))
 
@@ -170,7 +171,7 @@ const FinanceCard = ({ subTitle, costsLabel, months, report, financeMenu, report
                         return <DymekWiersz color={item.color} label={m.result < 0 ? 'Strata' : 'Zysk'} value={zl(Math.abs(m.result))} />
                       }
 
-                      if (name === 'vat') return <DymekWiersz color={item.color} label='VAT należny' value={zl(m.vatDue)} />
+                      if (name === 'vat') return <DymekWiersz color={item.color} label='VAT należny' value={m.vatDue === null ? 'brak kwoty' : zl(m.vatDue)} />
 
                       return <DymekWiersz color={item.color} label={costsLabel} value={zl(m.costsAmount)} />
                     }}
@@ -183,6 +184,11 @@ const FinanceCard = ({ subTitle, costsLabel, months, report, financeMenu, report
             </BarChart>
           </ChartContainer>
         </CardContent>
+        {vatNote ? (
+          <CardContent>
+            <p className='text-muted-foreground text-sm'>{vatNote}</p>
+          </CardContent>
+        ) : null}
       </div>
       <div className='flex flex-col gap-10 lg:col-span-2'>
         <CardHeaderWithMenu title='Raport' subTitle={report.subTitle} menuItems={reportMenu} className='flex justify-between' />

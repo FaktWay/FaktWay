@@ -39,3 +39,20 @@ it('każda strona z formularzem firmy podaje własną firmę karty', () => {
   expect(zFormularzem.map((s) => s.strona)).toEqual(expect.arrayContaining(['app/(dashboard)/settings/page.tsx', 'app/(dashboard)/invoices/new/page.tsx']));
   expect(zFormularzem.filter((s) => !s.strona.startsWith('app/(dashboard)/') || !/<FirmaKarty id=\{(ctx\.)?tenantId\}>/.test(czytaj(resolve(s.strona))))).toEqual([]);
 });
+
+/** Formularze dostępów i strony, które podają im firmę: jawnie, żeby brak dostawcy było widać z nazwy. */
+const FORMULARZE: Array<[formularz: string, strona: string]> = [
+  ['components/settings/accountant-list.tsx', 'app/(dashboard)/settings/accountant/page.tsx'],
+  ['components/settings/calendar-feed-card.tsx', 'app/(dashboard)/settings/page.tsx'],
+  ['components/settings/api-keys-list.tsx', 'app/(dashboard)/settings/api/page.tsx'],
+  ['components/settings/webhooks-list.tsx', 'app/(dashboard)/settings/api/page.tsx'],
+  ['components/team/team-management.tsx', 'app/(dashboard)/settings/team/page.tsx'],
+];
+
+it.each(FORMULARZE)('%s dostaje firmę ze strony %s', (plik, strona) => {
+  expect(czytaj(resolve(plik))).toContain('= useFirmaKarty()');
+  const kod = czytaj(resolve(strona));
+  expect(kod).toContain(`from '@/${plik.replace(/\.tsx$/, '')}'`);
+  expect(kod).toMatch(/import \{ FirmaKarty \} from '@\/components\/dashboard\/firma-karty'/);
+  expect(kod).toContain('<FirmaKarty id={tenantId}>');
+});

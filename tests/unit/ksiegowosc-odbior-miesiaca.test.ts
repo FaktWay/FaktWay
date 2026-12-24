@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -181,7 +181,7 @@ describe('składka zdrowotna', () => {
   ])('ryczałt, przychód od początku roku %s (R-0040)', async (_nazwa, przychodGr, kwotaGr) => {
     // Połowa roku wcześniej: próg liczy się narastająco, nie z samego listopada.
     m.faktury = [faktura('2026-03-10', 5_000_000), faktura('2026-11-10', przychodGr - 5_000_000)];
-    expect((await miesiac(LISTOPAD)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin: TERMIN });
+    expect((await miesiac(LISTOPAD)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin: TERMIN, uwaga: UWAGA_ZDROWOTNEJ });
   });
 
   it('ryczałt bez kwot na 2027 r.: styczeń 2027 to „brak” z powodem, grudzień 2026 ma 498,35 zł', async () => {
@@ -199,6 +199,6 @@ describe('składka zdrowotna', () => {
   ] as const)('%s', async (_nazwa, forma, ktory, dzien, dochodGr, kwotaGr, termin) => {
     m.profil = profil({ forma, stawkaDomyslna: null });
     m.faktury = [faktura(dzien, dochodGr)];
-    expect((await miesiac(ktory)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin });
+    expect((await miesiac(ktory)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin, uwaga: UWAGA_ZDROWOTNEJ });
   });
 });

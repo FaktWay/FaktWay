@@ -32,11 +32,11 @@ vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
   wymagajDostepuDoZapisu: async () => undefined,
 }));
 vi.mock('@/lib/supabase/server', () => {
-  const zapytanie = (dane: unknown) => {
+  const zapytanie = (dane: unknown, wiersze: unknown[] | null = null) => {
     const q: Record<string, unknown> = {};
     for (const n of ['select', 'eq', 'is', 'in', 'gt', 'not', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
     q.maybeSingle = q.single = async () => ({ data: dane, error: null });
-    q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok);
+    q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: wiersze, error: null }).then(ok);
     return q;
   };
   const user = { id: 'u-1', email: 'osoba@example.test', factors: [{ id: 'f', factor_type: 'totp', status: 'verified' }] };
@@ -56,7 +56,8 @@ vi.mock('@/lib/supabase/server', () => {
       },
       from: (tabela: string) => {
         m.sesja.push(tabela);
-        return zapytanie(null);
+        const dostep = { id: 'dostep', tenant_id: B };
+        return tabela === 'accountant_access' ? zapytanie(dostep, [dostep]) : zapytanie(null);
       },
       rpc: async (nazwa: string) => {
         m.sesja.push(`rpc:${nazwa}`);
@@ -146,8 +147,6 @@ const AKCJE: Array<[string, Akcja]> = [
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
 const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook', 'seria numeracji']);
 
-const BRAK_WPISU = 'Nie znaleziono wpisu lub brak uprawnień.';
-
 /** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
 beforeAll(async () => {
   await import('@/app/actions/company-bank-account');
@@ -204,9 +203,7 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it('z karty aktywnej firmy: akcja idzie dalej', async () => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
-    // Odwołanie linku dochodzi do zapisu, a zaślepka bazy nie ma tego wiersza; zwolniony jest tylko ten jeden pełny komunikat.
-    if (nazwa === 'odwołanie linku księgowej') expect(wynik.error).toBe(BRAK_WPISU);
-    else expect(wynik.error ?? '').not.toMatch(/uprawnie|Niezalogowany|dostępu|organizacj/i);
+    expect(wynik.error ?? '').not.toMatch(/uprawnie|Niezalogowany|dostępu|organizacj/i);
     // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);

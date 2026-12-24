@@ -142,10 +142,15 @@ async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, cl
       await getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE)),
       months.map((m) => m.key),
     );
+    // Strona VAT nie dotyczy firmy zwolnionej podmiotowo, więc nie ma u niej miesięcy bez kwoty ani zdania.
+    const zwolniona = series.vatSeriesZwolnionej !== undefined
+      && isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+    const vat = zwolniona ? series.vatSeriesZwolnionej! : series.vatSeries;
     const dane = finanseProps({
       months,
       net: series.netSeries.slice(-FINANSE_MIESIACE),
-      vat: series.vatSeries.slice(-FINANSE_MIESIACE),
+      vat: vat.slice(-FINANSE_MIESIACE),
+      vatBezMiesiaca: zwolniona ? undefined : series.vatBezMiesiaca,
       costs,
       tryb,
       kosztyKsefOd,

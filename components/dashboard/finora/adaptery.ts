@@ -3,6 +3,7 @@ import type { InflowTerms } from '@/lib/dashboard/inflow-terms';
 import type { ReceivablesAging } from '@/lib/dashboard/receivables-aging';
 import { buildMonthReport } from '@/lib/dashboard/pulpit-report';
 import type { TopClient, TopProduct } from '@/lib/dashboard/rankings';
+import { zdanieBezVat, type VatBezMiesiaca } from '@/lib/dashboard/vat-miesiecy';
 import type { VatLimitOverview } from '@/lib/dashboard/vat-limit';
 import type { TrybDanych } from '@/lib/demo/tryb-danych';
 import { formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -85,8 +86,9 @@ export interface FinanseWejscie {
   months: readonly { key: string; label: string }[];
   /** Przychód netto miesięcy (`getSalesSeries().netSeries`). */
   net: readonly number[];
-  /** VAT należny miesięcy (`vatSeries`). */
-  vat: readonly number[];
+  /** VAT należny miesięcy (`vatSeries`, miesiąc sprzedaży); `null`: miesiąc bez kwoty. */
+  vat: readonly (number | null)[];
+  vatBezMiesiaca?: VatBezMiesiaca;
   /** Koszty miesięcy (`sumCostsByMonth(getCostsWithKsefPurchases())`, E10). */
   costs: readonly number[];
   tryb: TrybDanych;
@@ -101,13 +103,13 @@ const cents = (n: number) => Math.round(n * 100) / 100 || 0;
 export function finanseProps(w: FinanseWejscie): FinanseDane {
   const months: FinanseMiesiac[] = w.months.map((m, i) => {
     const revenue = w.net[i] ?? 0;
-    const vatDue = w.vat[i] ?? 0;
+    const vatDue = w.vat[i] === undefined ? 0 : w.vat[i];
     const costsAmount = w.costs[i] ?? 0;
     const result = cents(revenue - costsAmount);
     return {
       month: m.label,
       profit: Math.max(0, result),
-      vat: Math.max(0, vatDue),
+      vat: Math.max(0, vatDue ?? 0),
       costs: Math.max(0, costsAmount),
       revenue,
       result,
@@ -122,6 +124,7 @@ export function finanseProps(w: FinanseWejscie): FinanseDane {
 
   const report = buildMonthReport(w.net, w.costs);
   const loss = report.profit < 0;
+  const vatNote = zdanieBezVat(w.vatBezMiesiaca, w.months.map((m) => m.key));
 
   return {
     subTitle: empty && synchronizacja(w.tryb)
@@ -129,6 +132,7 @@ export function finanseProps(w: FinanseWejscie): FinanseDane {
       : `Ostatnie ${count} ${plural(count, ['miesiąc', 'miesiące', 'miesięcy'])}`,
     costsLabel: `Koszty${notaKosztowKsef(w.tryb, w.kosztyKsefOd, firstKey)}`,
     months,
+    ...(vatNote ? { vatNote } : {}),
     report: {
       subTitle: report.monthlyAverageNet === null
         ? 'Ten miesiąc'
@@ -202,23 +206,26 @@ export function przychodProps(
 
 export type LiniaDane = Omit<StatisticsImpressionCardProps, 'className'>;
 
-/** Płatnik VAT: VAT należny 12 miesięcy, wartość = bieżący miesiąc, % m/m ze znakiem. */
+/** Płatnik VAT: VAT należny 12 miesięcy (`null`: miesiąc bez kwoty), wartość = bieżący miesiąc, % m/m ze znakiem. */
 export function vatNaleznyProps(
-  s: { months: readonly { label: string }[]; vatSeries: readonly number[] },
+  s: { months: readonly { label: string }[]; vatSeries: readonly (number | null)[]; vatBezMiesiaca?: VatBezMiesiaca },
   tryb: TrybDanych,
 ): LiniaDane {
-  const current = s.vatSeries.at(-1) ?? 0;
+  const last = s.vatSeries.at(-1);
+  const current = last === undefined ? 0 : last;
+  const note = zdanieBezVat(s.vatBezMiesiaca);
   const change = zmianaProcentowa(current, s.vatSeries.at(-2));
   const empty = s.vatSeries.every((v) => v === 0);
   return {
     title: 'VAT należny',
     description: empty && synchronizacja(tryb) ? POBIERAMY_PODPIS : 'Ostatni rok',
-    value: formatPlCompactMoney(current),
-    valueTitle: `${zl(current)} w tym miesiącu`,
+    value: current === null ? 'Brak kwoty' : formatPlCompactMoney(current),
+    valueTitle: current === null ? 'Brak kwoty w tym miesiącu' : `${zl(current)} w tym miesiącu`,
     // Kolor napisu jak w Finorze (`text-primary`) — spadek niesie minus, nie nowy kolor (zasada 23.10.2026).
     side: change === null ? null : formatPlPercentChange(change),
     seriesLabel: 'VAT należny',
-    points: s.months.map((m, i) => ({ month: m.label, value: s.vatSeries[i] ?? 0 })),
+    points: s.months.map((m, i) => ({ month: m.label, value: s.vatSeries[i] === undefined ? 0 : s.vatSeries[i] })),
+    ...(note ? { note } : {}),
   };
 }
 
