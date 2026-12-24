@@ -42,7 +42,7 @@ const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.
 export const UWAGA_ZDROWOTNEJ =
   'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
-  'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy.';
+  'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -105,7 +105,7 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * najwyżej zbędny „brak”.
  */
 function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: ParametryRoku): number | null {
-  const najnizszyGr = przychodGr - pelneSkladkiGr(miesiecy, zus.liczby);
+  const najnizszyGr = przychodGr - pelneSkladkiGr(miesiecy, zus);
   for (const { wartosc: progGr } of [zdrowotna.liczby.progRyczaltu300Tys, zdrowotna.liczby.progRyczaltu60Tys]) {
     if (progGr !== null && przychodGr > progGr && najnizszyGr <= progGr) return progGr;
   }
@@ -116,14 +116,14 @@ function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: 
  * Pełne składki społeczne klienta za siebie, z chorobowym, bez Funduszu Pracy (nie obniża
  * przychodu), za miesiące od stycznia. Bez podstawy albo stopy w parametrach
  * roku nieskończoność: wtedy niepewny jest każdy przychód ponad progiem.
- * Podpisu sekcji ZUS nie wymaga: te składki służą tylko porównaniu z progiem,
- * a pokazywana kwota czeka na podpis swojej sekcji w `czytajTenMiesiac`.
+ * Tak samo bez podpisu księgowej pod sekcją ZUS (D7), bo od tych składek
+ * zależy, czy kwota wychodzi.
  * Zgodność z silnikiem sprawdza ksiegowosc-odbior-miesiaca.test.ts.
  */
-function pelneSkladkiGr(miesiecy: number, zus: ParametryRoku['zus']['liczby']): number {
+function pelneSkladkiGr(miesiecy: number, { liczby: zus, sprawdzila }: ParametryRoku['zus']): number {
   const wynagrodzenieGr = zus.prognozowanePrzecietneWynagrodzenie.wartosc;
   const podstawaPb = zus.podstawaPelnaProc.wartosc;
-  if (wynagrodzenieGr === null || podstawaPb === null) return Infinity;
+  if (sprawdzila === null || wynagrodzenieGr === null || podstawaPb === null) return Infinity;
   const podstawaGr = procentGr(wynagrodzenieGr, podstawaPb);
   let razemGr = 0;
   for (let m = 1; m <= miesiecy; m++) {

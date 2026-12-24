@@ -103,7 +103,7 @@ async function policz(miesiac: string) {
   const z = dane.pozycje.find((p) => p.rodzaj === 'zdrowotna');
   if (!z) throw new Error('bez pozycji składki zdrowotnej');
   return {
-    zdrowotna: z.ok ? { rodzaj: z.rodzaj, stan: 'kwota', kwotaGr: z.kwotaGr } : { rodzaj: z.rodzaj, stan: 'brak', powod: z.brak },
+    zdrowotna: z.ok ? { rodzaj: z.rodzaj, stan: 'kwota', kwotaGr: z.kwotaGr, termin: z.termin?.faktyczny } : { rodzaj: z.rodzaj, stan: 'brak', powod: z.brak },
     pozycja: (rodzaj: RodzajRozliczenia) => {
       const p = dane.pozycje.find((x) => x.rodzaj === rodzaj);
       if (!p?.ok) throw new Error(p?.brak ?? `bez pozycji ${rodzaj}`);

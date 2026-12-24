@@ -51,10 +51,11 @@ vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
 const Z_PLIKU = { ...PARAMETRY };
 const podstaw = (rok: number, p: ParametryRoku) => void ((PARAMETRY as Record<number, ParametryRoku>)[rok] = p);
 /** Parametry z podpisem sekcji składek i zdrowotnej; `stopaFp: null` i `bezLiczby`: liczby brak, tak jak w pliku. */
-function parametry({ stopaFp = STOPA_FUNDUSZU_PRACY_PB as number | null, bezLiczby = null as string | null } = {}) {
+function parametry({ stopaFp = STOPA_FUNDUSZU_PRACY_PB as number | null, bezLiczby = null as string | null, podpisZus = true } = {}) {
   for (const [rok, zPliku] of Object.entries(Z_PLIKU)) {
     const p = structuredClone(zeStopaFunduszuPracy(zPliku, stopaFp));
-    p.zus.sprawdzila = p.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    p.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    p.zus.sprawdzila = podpisZus ? p.zdrowotna.sprawdzila : null;
     // Kwot ryczałtu na 2027 r. tu nie ma, także gdy już będą w parametrach.
     if (p.rok === 2027) for (const k of ['ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys'] as const) p.zdrowotna.liczby[k].wartosc = null;
     if (bezLiczby) (p.zus.liczby as Record<string, { wartosc: number | null }>)[bezLiczby].wartosc = null;
@@ -313,6 +314,15 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     expect(await zPrzychodem(ktory, 8_000_000)).toEqual(oczekiwane);
   });
 
+  it('bez podpisu sekcji ZUS kwota jest tylko do 60 000 zł, jak bez podstawy składek (D7)', async () => {
+    parametry({ podpisZus: false });
+    expect(await zPrzychodem('2026-08', 6_000_000)).toEqual(zKwota(49_835));
+    expect(await zPrzychodem('2026-08', 6_000_001)).toEqual(zProgiem(PROG_60));
+    // Z podpisem to 830,58 zł: przychód jest nad progiem także po odjęciu pełnych składek.
+    expect(await zPrzychodem('2026-08', 8_000_000)).toEqual(zProgiem(PROG_60));
+    expect(await zPrzychodem('2026-08', 90_000_000)).toEqual(zProgiem(PROG_300));
+  });
+
   it('stopy Funduszu Pracy nie potrzeba: nie obniża przychodu', async () => {
     parametry({ stopaFp: null });
     expect(await zPrzychodem('2026-08', 8_000_000)).toEqual(zKwota(83_058));
@@ -338,7 +348,7 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     expect(8_000_000 - 2 * 8 * PELNE_SKLADKI_GR).toBeLessThan(6_000_000);
     const pozycja = await zPrzychodem('2026-08', 8_000_000);
     if (pozycja?.stan !== 'kwota') throw new Error('oczekiwana kwota');
-    for (const slowa of [/przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zagraniczne/, /wyższej podstawy/]) {
+    for (const slowa of [/przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zapłacone z góry/, /zagraniczne/, /wyższej podstawy/]) {
       expect(pozycja.uwaga).toMatch(slowa);
     }
   });
