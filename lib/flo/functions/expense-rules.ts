@@ -28,7 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderCopy } from '@/lib/flo/copy';
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
-import { factsFromPayload, fingerprintOf, readState, ruleKeyOf } from '@/lib/flo/fingerprint';
+import { factsFromPayload, fingerprintOf, readState, ruleKeyOf, sellerRules } from '@/lib/flo/fingerprint';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -176,7 +176,7 @@ export function buildRuleProposal(
   return {
     tenantId: input.tenantId,
     kind: 'expense.rule',
-    topicKey: `expense.rule:${input.sellerNip ?? input.sellerName}`,
+    topicKey: `expense.rule:${ruleKeyOf(input).match_value}`,
     title: copy.title,
     body: `${copy.body} Reguła obejmie kwoty od ${formatPlnPlain(bounds.minAmount)} do ${formatPlnPlain(bounds.maxAmount)} — przy większych i tak zapytam.`,
     // Z ładunku, bo z niego liczy go też wykonawca przy kliknięciu. Osobna lista
@@ -242,7 +242,10 @@ export interface RuleLearningSources {
     sellerName: string,
   ) => Promise<SellerExpense[]>;
   /** Czy klient ma już regułę dla tego sprzedawcy (po NIP-ie albo nazwie). */
-  hasRuleFor: (tenantId: string, matchValues: readonly string[]) => Promise<boolean>;
+  hasRuleFor: (
+    tenantId: string,
+    seller: Pick<ReviewedExpense, 'sellerName' | 'sellerNip'>,
+  ) => Promise<boolean>;
   /** Globalny wyłącznik — wstrzykiwany tylko w testach. */
   readGlobalKill?: () => Promise<boolean>;
 }
@@ -301,12 +304,9 @@ export async function proposeRuleAfterReview(
 
   const expense = await sources.readReviewedExpense(tenantId, expenseId);
   if (!expense) return 'missing';
-  if (!expense.kpirColumn || !expense.sellerName) return 'no_category';
+  if (!expense.kpirColumn || !expense.sellerName.trim()) return 'no_category';
 
-  const seller = expense.sellerNip?.trim() || expense.sellerName;
-  if (await sources.hasRuleFor(tenantId, [seller, expense.sellerName])) {
-    return 'rule_exists';
-  }
+  if (await sources.hasRuleFor(tenantId, expense)) return 'rule_exists';
 
   const history = await sources.readSellerExpenses(tenantId, expense.sellerName);
   const { amounts, mixed } = collectSellerAmounts(history, expense.kpirColumn);
@@ -374,21 +374,9 @@ export function productionRuleLearningSources(): RuleLearningSources {
       }));
     },
 
-    hasRuleFor: async (tenantId, matchValues) => {
-      const values = [...new Set(matchValues.filter((v) => v.length > 0))];
-      if (values.length === 0) return false;
-
-      const client: SupabaseClient<Database> = createAdminClient();
-      const { data, error } = await client
-        .from('categorization_rules')
-        .select('id')
-        .eq('tenant_id', tenantId)
-        .in('match_value', values)
-        .limit(1);
-
-      if (error) throw new Error(error.message);
-      return data.length > 0;
-    },
+    // Ta sama funkcja, którą pyta wykonawca: inaczej karta wracałaby po każdym
+    // koszcie, a każda zgoda kończyła się „ma już inną regułę” (Z-081).
+    hasRuleFor: async (tenantId, seller) => (await sellerRules(seller, tenantId)).length > 0,
   };
 }
 
