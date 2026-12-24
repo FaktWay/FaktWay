@@ -392,7 +392,8 @@ export async function reviewExpenseFromMobile(caller: MobileCaller, expenseId: s
     .maybeSingle();
   if (error || !data) throw new MobileUpstreamError('expenses.after_review');
   // Opisany koszt nie czeka już na „Zgadza się?”; bez tego biuro dalej widziałoby otwarte pytanie.
-  // Koszt jest zapisany, więc nieudane zamknięcie nie zmienia odpowiedzi: pytanie zamknie „Zgadza się”.
+  // Koszt jest zapisany, więc nieudane zamknięcie nie zmienia odpowiedzi. Pytanie
+  // czeka wtedy do terminu karty albo do odpowiedzi klienta, która zamyka je jako nieaktualne.
   if (data.is_reviewed === true) {
     await closeReviewQuestion(tenantId, id).catch((e: unknown) => {
       Sentry.captureException(e, { tags: { area: 'api.mobile', step: 'close_review_question' } });

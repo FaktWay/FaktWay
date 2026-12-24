@@ -8,13 +8,16 @@ import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobil
 import { czyPytaniaWlaczone, czytajPytania } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
-import { isApprovalVersion } from '@/lib/flo/approval-version';
+import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
+import { isApprovalVersion, proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { approveFloProposal, IN_PROGRESS_REFUSAL, mayApproveProposal, type ApprovalActor } from '@/lib/flo/approve-proposal';
-import type { FloApprovalRow, FloCardDecision, FloProposalRow } from '@/lib/flo/db-types';
+import { floDb, type FloApprovalRow, type FloCardDecision, type FloProposalRow } from '@/lib/flo/db-types';
 import { dismissFloProposal } from '@/lib/flo/dismiss-proposal';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { isUuid } from '@/lib/supabase/active-org';
+import { isFloProposalKind } from '@/types/flo';
 
 /**
  * Odpowiedź klienta na pytanie od biura (Z-052). Przyjmuje tylko to, co klient widzi
@@ -34,6 +37,8 @@ const BRAK = 'Nie ma takiego pytania w wybranej firmie. Odśwież listę pytań.
 const ZAMKNIETE = 'To pytanie ma już odpowiedź albo jest nieaktualne. Odśwież listę pytań.';
 const ZMIENIONE = 'To pytanie zmieniło się w międzyczasie. Odśwież listę i odpowiedz jeszcze raz.';
 const NIEZAPISANA = 'Odpowiedź się nie zapisała. Spróbuj ponownie za chwilę.';
+const ZAPISYWANA = 'Odpowiedź na to pytanie jest właśnie zapisywana. Odśwież listę za chwilę.';
+const WYLACZONE = 'Odpowiadanie na pytania od biura jest teraz wyłączone.';
 
 const zadanieSchema = z.object({ wersja: z.string().refine(isApprovalVersion), odpowiedz: z.string().min(1).max(200) }).strict();
 
@@ -81,6 +86,28 @@ async function zapisanaOdpowiedz({ db }: MobileCaller, karta: Karta): Promise<st
   return typeof wybor === 'string' ? wybor : null;
 }
 
+/**
+ * Karta `approved`: zgoda jest, a wykonanie nie doszło do końca (`flo.tick` podnosi
+ * tak przerwane). Ta sama odpowiedź ją domyka, zamiast czekać na termin karty.
+ */
+function doDokonczenia(karta: Karta, odpowiedz: string): boolean {
+  if (karta.status !== 'approved') return false;
+  return (
+    (karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie) ||
+    (karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak)
+  );
+}
+
+/** Wyłącznik agenta i rodzaju, sprawdzany przed zgodą: wykonawca odmówiłby dopiero po jej zapisie. */
+async function rodzajWlaczony(karta: Karta, tenantId: string): Promise<boolean> {
+  if (!isFloProposalKind(karta.kind)) return false;
+  try {
+    return (await isKindEnabledForTenant(karta.kind, tenantId, floDb(), () => getGlobalFlagForExecution('killFloAgent'))).enabled;
+  } catch {
+    throw new MobileUpstreamError('biuro.pytania.wylacznik');
+  }
+}
+
 type Zapis = 'zapisana' | 'w_toku' | 'odmowa' | 'blad';
 
 async function zapisz(actor: ApprovalActor, id: string, wersja: string, odpowiedz: string): Promise<Zapis> {
@@ -106,7 +133,7 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
 
   if (!isUuid(pytanieId)) return odmowa(404, 'not_found', BRAK);
   const id = pytanieId.toLowerCase();
-  if (!(await czyPytaniaWlaczone())) return odmowa(422, 'question_refused', 'Odpowiadanie na pytania od biura jest teraz wyłączone.');
+  if (!(await czyPytaniaWlaczone())) return odmowa(422, 'question_refused', WYLACZONE);
   if (!mayApproveProposal(org.role)) return odmowa(403, 'forbidden', 'Na pytania od biura odpowiada właściciel albo administrator firmy.');
   const tresc = await readJsonBody(request, headers, { maxBytes: 10_000, tooLarge: 'Treść jest za długa do wysłania z telefonu.' });
   if (!tresc.ok) return tresc.response;
@@ -123,21 +150,21 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
     if (!karta) return odmowa(404, 'not_found', BRAK);
 
     const wykonywana = karta.status === 'executing';
-    // `approved` przy koszcie: poprzednia próba nie dokończyła opisu, ta sama odpowiedź ją ponawia.
-    const doPonowienia = karta.status === 'approved' && karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
+    const doPonowienia = doDokonczenia(karta, odpowiedz);
     if (karta.status !== 'open' && !wykonywana && !doPonowienia) {
       const zapisana = await zapisanaOdpowiedz(caller, karta);
       return zapisana === odpowiedz ? sukces(true) : odmowa(409, 'question_closed', ZAMKNIETE);
     }
     // Własna próba nieudana, a karta dalej bez odpowiedzi.
-    if (proba === 'blad' || (proba === 'odmowa' && !wykonywana)) return odmowa(503, 'service_unavailable', NIEZAPISANA);
+    if (proba === 'blad' || (proba === 'odmowa' && !wykonywana)) return odmowa(503, 'service_unavailable', wykonywana ? ZAPISYWANA : NIEZAPISANA);
     if (wykonywana || proba === 'w_toku') {
-      if (performance.now() >= koniec) return odmowa(503, 'service_unavailable', NIEZAPISANA);
+      if (performance.now() >= koniec) return odmowa(503, 'service_unavailable', ZAPISYWANA);
       await poczekaj();
       proba = null;
       continue;
     }
 
+    if (doPonowienia && proposalApprovalVersion(karta) !== wersja) return odmowa(409, 'question_closed', ZMIENIONE);
     if (karta.status === 'open') {
       const teraz = new Date();
       const [pytanie] = await czytajPytania(caller, org.tenantId, teraz, id);
@@ -152,6 +179,7 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
         return odmowa(422, 'question_refused', 'Tej odpowiedzi nie ma na liście. Odśwież pytanie i wybierz jedną z podanych.');
       }
     }
+    if (!BEZ_ZGODY[odpowiedz] && !(await rodzajWlaczony(karta, org.tenantId))) return odmowa(422, 'question_refused', WYLACZONE);
     proba = await zapisz(actor, id, wersja, odpowiedz);
     if (proba === 'zapisana') return sukces(false);
   }

@@ -247,6 +247,21 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
       expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
     });
 
+    it('zapis wszedł, a potem baza przestała odpowiadać: wpis „executed” zostaje dla biura', async () => {
+      const karta = await zadaj(pytanie);
+      const zdrowa = db.client;
+      let padla = false;
+      const blad = { data: null, error: { message: 'brak połączenia' } };
+      const martwe = { update: () => martwe, eq: () => martwe, select: async () => blad };
+      m.client = {
+        from: (tabela: 'flo_proposals') => (padla ? martwe : zdrowa.from(tabela)),
+        rpc: async (fn: string, args: object) => (await zdrowa.rpc(fn as never, args as never), (padla = true), blad),
+      };
+      await expect(odpowiedz(karta, { value })).rejects.toThrow('stan propozycji nie zapisany');
+      expect(karty()[0]!.status).toBe('done');
+      expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
+    });
+
     it('kartę zamknęła inna odpowiedź: odmowa i brak wpisu „executed”', async () => {
       const karta = await zadaj(pytanie);
       awaria('inna');

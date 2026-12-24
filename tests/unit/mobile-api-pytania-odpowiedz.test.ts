@@ -17,6 +17,7 @@ const TERAZ = new Date('2026-12-20T10:00:00Z');
 const m = vi.hoisted(() => ({
   client: null as unknown,
   pytania: true as boolean | Error,
+  agentWylaczony: false,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
 }));
 
@@ -32,6 +33,7 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlag: async () => false,
   getGlobalFlagForExecution: async (nazwa: string) => {
+    if (nazwa === 'killFloAgent') return m.agentWylaczony;
     if (nazwa !== 'pytaniaKlientaEnabled') return false;
     if (m.pytania instanceof Error) throw m.pytania;
     return m.pytania;
@@ -200,6 +202,7 @@ const JUZ_BYLA = [200, { zapisana: true, juzBylo: true }];
 beforeEach(() => {
   licznik = 0;
   m.pytania = true;
+  m.agentWylaczony = false;
   m.dziennik = [];
   db = createFakeDb({
     flo_kind_flags: ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'].map((kind) => ({
@@ -304,6 +307,37 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
       expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
     }
     expect(stan()).toEqual(przed);
+  });
+
+  it('wyłączony agent albo rodzaj: odmowa przed zapisem zgody', async () => {
+    const karta = dodajKarte(przelew());
+    const przed = stan();
+    m.agentWylaczony = true;
+    expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
+    m.agentWylaczony = false;
+    for (const f of db.tables.flo_kind_flags) f.enabled = false;
+    expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
+    expect(stan()).toEqual(przed);
+  });
+
+  it('dwie różne odpowiedzi dwóch osób naraz: jedna zapisana, druga dostaje 409', async () => {
+    const karta = structuredClone(dodajKarte(przelew()));
+    const statusy = (await Promise.all([odpowiedz(karta, 'prywatne'), odpowiedz(karta, 'podwykonawca', 'admin')])).map((r) => r.status);
+    expect([...statusy].sort()).toEqual([200, 409]);
+    expect(zatwierdzenia().map((w) => w.metadata.odpowiedz)).toEqual([statusy[0] === 200 ? 'prywatne' : 'podwykonawca']);
+  });
+
+  it.each([
+    ['koszt', () => dodajKarte(przeglad(dodajKoszt()), { status: 'approved' }), 'zgadza_sie'],
+    ['reguła', () => dodajKarte(regula(), { status: 'approved' }), 'zawsze_tak'],
+  ] as const)('przerwane wykonanie (%s): ta sama odpowiedź je domyka, stara wersja i inna odpowiedź to 409', async (_opis, utworz, id) => {
+    const karta = structuredClone(utworz());
+    const przed = stan();
+    expect(await wynik(await wyslij(karta.id, { wersja: 'a'.repeat(64), odpowiedz: id }))).toEqual([409, 'question_closed']);
+    expect(await wynik(await odpowiedz(karta, 'pytaj_za_kazdym_razem'))).toEqual([409, 'question_closed']);
+    expect(stan()).toEqual(przed);
+    expect(await wynik(await odpowiedz(karta, id))).toEqual(ZAPISANA);
+    expect(wiersz(karta.id).status).toBe('done');
   });
 
   it('„Zgadza się” oznacza koszt jako opisany; pozostałe odpowiedzi nie zmieniają kosztów ani reguł', async () => {

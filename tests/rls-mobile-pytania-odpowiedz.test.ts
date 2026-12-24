@@ -77,7 +77,7 @@ async function usunKonto() {
 }
 
 async function wyczysc() {
-  for (const tabela of ['flo_approvals', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'flo_shadow', 'categorization_rules', 'expenses']) {
+  for (const tabela of ['flo_approvals', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'flo_shadow', 'categorization_rules', 'expenses', 'tax_profiles']) {
     await ok(admin.from(tabela).delete().in('tenant_id', FIRMY));
   }
 }
@@ -158,9 +158,16 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     ['nie_mam_dokumentow', () => karta(braki()), 'zgadza_sie', { accepted: 0, dismissed: 2 }],
     ['prywatne', przelew, 'nie_wiem', { accepted: 1, dismissed: 0 }],
   ] as const)('„%s” cztery razy naraz: jedna decyzja, same 200, księgi bez zmian; inna odpowiedź 409', async (id, utworz, inna, decyzja) => {
+    await ok(admin.from('tax_profiles').insert({
+      tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'liniowy', stawka_domyslna: null, zus_etap: 'pelny', najem: false,
+    }));
+    const bezKosztu = (await ksiegi()).miesiac;
     await koszt();
     const pytanie = await utworz();
     const przed = await ksiegi();
+    // Miesiąc jest policzony i zależy od kosztu, więc równość niżej coś znaczy.
+    expect(przed.miesiac.ok, JSON.stringify(przed.miesiac)).toBe(true);
+    expect(przed.miesiac).not.toEqual(bezKosztu);
 
     expect(await Promise.all([1, 2, 3, 4].map(() => odpowiedz(pytanie, id)))).toEqual([200, 200, 200, 200]);
     const po = await decyzje();

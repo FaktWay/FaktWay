@@ -276,8 +276,11 @@ export async function executeProposal(
       await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: stateError.slice(0, 500) });
       return { ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE };
     }
-    closed = los === 'zapisana';
-    stateError = null;
+    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść, a biuro czyta odpowiedź z tego wpisu.
+    if (los !== 'nieznany') {
+      closed = los === 'zapisana';
+      stateError = null;
+    }
   }
 
   // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
@@ -366,7 +369,7 @@ async function losOdpowiedzi(
   proposalId: string,
   tenantId: string,
   now: Date,
-): Promise<'zapisana' | 'nie_zapisana' | 'inna'> {
+): Promise<'zapisana' | 'nie_zapisana' | 'inna' | 'nieznany'> {
   const wrocila = await db
     .from('flo_proposals')
     .update({ status: 'open', approved_at: null, approved_by: null })
@@ -375,14 +378,15 @@ async function losOdpowiedzi(
     .eq('status', 'executing')
     .select('id');
   if (wrocila.error) {
-    // Karta zostaje w „wykonuję” i podniesie ją strażnik (`flo.tick`).
+    // Baza nie odpowiada: karta jest zamknięta albo w „wykonuję”, a wtedy podniesie ją strażnik (`flo.tick`).
     console.error('[flo/execute] nie udało się otworzyć pytania ponownie:', wrocila.error.message);
-    return 'nie_zapisana';
+    return 'nieznany';
   }
   if ((wrocila.data ?? []).length > 0) return 'nie_zapisana';
 
   const teraz = await db.from('flo_proposals').select('*').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle();
-  if (teraz.error || teraz.data?.status !== 'done') return 'nie_zapisana';
+  if (teraz.error) return 'nieznany';
+  if (teraz.data?.status !== 'done') return 'nie_zapisana';
   return Date.parse(teraz.data.executed_at ?? '') === now.getTime() ? 'zapisana' : 'inna';
 }
 
