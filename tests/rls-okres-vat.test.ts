@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { getSalesSeries } from '@/lib/dashboard/monthly-figures';
+import { pulpitSalesSeries } from '@/lib/dashboard/sales-history';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -77,6 +79,27 @@ describe.skipIf(!hasDatabase)('Z-072: sprzedaż po okresie VAT na prawdziwym Pos
     await insert('B-ZA-STYCZEN', '2027-02-03', '2027-01-30');
     await insert('C-NIEJASNA', '2027-02-10', null, niejasna);
     expect([await grudzien(), await styczen(), await luty()]).toEqual([[], ['B-ZA-STYCZEN', 'C-NIEJASNA'], ['A-LUTY', 'C-NIEJASNA']]);
+  });
+
+  it('Pulpit (Z-089): te same miesiące bez kwoty, ze wspólnego odczytu i z osobnych odczytów', async () => {
+    await insert('A-LUTY', '2027-02-10', '2027-02-10');
+    await insert('B-ZA-STYCZEN', '2027-02-03', '2027-01-30');
+    // Wystawione przed oknem: jedna ze sprzedażą w oknie, druga tylko z niejasną datą, trzecia bez daty sprzedaży.
+    await insert('F-PRZED-DOSTAWA', '2024-11-10', '2026-10-05');
+    await insert('G-NIEJASNA', '2024-11-11', '2024-11-12', {
+      ...niejasna, fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-12-04' }] } },
+    });
+    await insert('H-STARA', '2024-11-12', null);
+    const now = new Date('2027-02-15T10:00:00Z');
+    const client = admin as unknown as Parameters<typeof getSalesSeries>[0];
+    const wspolny = await pulpitSalesSeries(client, ORG, now.toISOString(), 6, false);
+    const osobny = await getSalesSeries(client, ORG, now, { months: 6, withPrevYear: false, withVat: true });
+    for (const seria of [wspolny, osobny]) {
+      expect(seria.months.map((m) => m.key)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02']);
+      expect(seria.vatSeries).toEqual([0, null, 0, null, 230, 230]);
+      expect(seria.vatBezMiesiaca).toEqual({ '2026-10': ['F-PRZED-DOSTAWA'], '2026-12': ['G-NIEJASNA'] });
+      expect(seria.netSeries).toEqual([0, 0, 0, 0, 0, 2000]);
+    }
   });
 
   it('kontrola środowiska KSeF: faktura z innego środowiska zatrzymuje tylko swoje miesiące', async () => {

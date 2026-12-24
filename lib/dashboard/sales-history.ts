@@ -37,6 +37,7 @@ import {
   type VatLimitOverview,
 } from '@/lib/dashboard/vat-limit';
 import { assertOutgoingInvoicesInPln, outgoingRowsToPln } from '@/lib/exports/currency-guard';
+import { filtryOkresuVat } from '@/lib/exports/okres-vat';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { readTenantBusinessStart } from '@/lib/invoices/business-start';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
@@ -53,7 +54,10 @@ import type { KsefEnvironment } from '@/types/ksef';
  *
  * - przyjęte faktury sprzedaży w aktywnym środowisku od początku okna 24
  *   miesięcy do 1 stycznia następnego roku (limit VAT liczy też faktury
- *   z datą z przyszłości), z sumą kolumn wszystkich kart;
+ *   z datą z przyszłości), z sumą kolumn wszystkich kart; tym samym zapytaniem
+ *   starsze faktury ze sprzedażą w tym oknie albo z niejasną datą sprzedaży,
+ *   które mogą zabrać kwotę VAT miesiącowi okna (Z-089); okna kart i zaliczki
+ *   ich nie biorą;
  * - daty przyjętych faktur BEZ środowiska w tym samym oknie (zamiast siedmiu
  *   liczników `assertAcceptedEnvironmentKnown`);
  * - zaliczki rozliczone fakturami ROZ z tego zbioru (raz, gdy karta ich
@@ -120,7 +124,7 @@ const NO_SETTLEMENTS: ReadonlyMap<string, SettledAdvanceTotals> = new Map();
 interface SalesHistory {
   environment: KsefEnvironment;
   range: Range;
-  /** Przyjęte faktury w aktywnym środowisku, po `id` rosnąco. */
+  /** Przyjęte faktury w aktywnym środowisku, po `id` rosnąco; także starsze niż `range`, tylko do miesięcy bez kwoty VAT. */
   rows: Promise<SalesHistoryRow[]>;
   /** `issue_date` przyjętych faktur bez środowiska. */
   unknownEnvironmentDates: Promise<string[]>;
@@ -154,6 +158,8 @@ export function salesHistoryRange(now: Date): Range {
 const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: string): SalesHistory => {
   const environment = requireConfiguredKsefEnvironment();
   const range = salesHistoryRange(new Date(nowIso));
+  // Ten sam warunek co w odczycie strony VAT: wystawienie albo sprzedaż od początku okna, albo niejasna data.
+  const [odPoczatkuOkna] = filtryOkresuVat(range.from, range.toExclusive);
 
   const rows = logged(readCompletePagesByKey<SalesHistoryRow>(SHARED_READ_LABEL, ({ afterId, limit, count, head }) => {
     let query = supabase
@@ -163,7 +169,7 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
       .eq('direction', 'outgoing')
       .eq('ksef_status', 'accepted')
       .eq('ksef_environment', environment)
-      .gte('issue_date', range.from)
+      .or(odPoczatkuOkna)
       .lt('issue_date', range.toExclusive);
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<RowsPage>;
@@ -194,7 +200,7 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
     unknownEnvironmentDates,
     // Do logu tylko błąd samego odczytu zaliczek — błąd wierszy jest już w logu wyżej.
     settled: () => (settled ??= rows.then((all) =>
-      logged(fetchSettledAdvancesTotals(supabase, tenantId, all), 'wspólny odczyt zaliczek ROZ'))),
+      logged(fetchSettledAdvancesTotals(supabase, tenantId, all.filter((row) => inRange(row.issue_date, range))), 'wspólny odczyt zaliczek ROZ'))),
   };
 });
 
@@ -305,8 +311,8 @@ async function settledFor(
 
 /**
  * Faktury wystawione przed oknem karty, które mogą zabrać kwotę VAT jego
- * miesiącom (Z-089): ze wspólnego zbioru, czyli z 24 miesięcy; gdy padł,
- * z osobnego odczytu, jak okna karty.
+ * miesiącom (Z-089): ze wspólnego zbioru, a gdy padł, z osobnego odczytu,
+ * jak okna karty.
  */
 async function earlierVatRows(
   history: SalesHistory,

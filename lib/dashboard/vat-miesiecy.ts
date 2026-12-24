@@ -46,6 +46,8 @@ export interface VatMonthAmounts {
 export interface VatMonth extends VatMonthAmounts {
   /** Numery faktur, przez które miesiąc nie ma kwoty; puste: kwoty są pełne. */
   bezMiesiaca: string[];
+  /** VAT faktur wystawionych w tym miesiącu, których miesiąca VAT program nie ustala. */
+  nieustalonyVat: number;
 }
 
 function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
@@ -75,7 +77,7 @@ export function vatMonths<T extends VatMonthRow>(
   earlier: readonly VatMonthRow[],
   amounts: (row: T) => VatMonthAmounts,
 ): Map<string, VatMonth> {
-  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [] }]));
+  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
   const block = (row: VatMonthRow, wiersz: WierszOkresuVat) => {
     const numer = row.internal_number?.trim() || 'bez numeru';
     for (const [key, month] of out) {
@@ -88,6 +90,8 @@ export function vatMonths<T extends VatMonthRow>(
     const wynik = okresVatWiersza(wiersz);
     if ('odmowa' in wynik) {
       block(row, wiersz);
+      const wystawienie = out.get(row.issue_date.slice(0, 7));
+      if (wystawienie) wystawienie.nieustalonyVat += amounts(row).vat;
       continue;
     }
     const month = out.get(wynik.okres);

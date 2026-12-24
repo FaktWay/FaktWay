@@ -400,12 +400,18 @@ export interface SalesSeries {
    * VAT należny per miesiąc okna, w miesiącu sprzedaży jak na stronie VAT
    * (Z-089); pozostałe serie są po dacie wystawienia. `null`: miesiąc bez
    * kwoty, faktury są w `vatBezMiesiaca`. Bieżący miesiąc równa się
-   * `getMonthlyFiguresWithVat().vatMonth.vat`. Wszystkie serie są zaokrąglone do
-   * groszy per miesiąc.
+   * `getMonthlyFiguresWithVat().vatMonth.vat` po zaokrągleniu; wszystkie serie
+   * są zaokrąglone do groszy per miesiąc. Karta z VAT czyta z `withVat: true`.
    */
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */
   vatBezMiesiaca?: VatBezMiesiaca;
+  /**
+   * Tylko razem z `vatBezMiesiaca`: ta sama seria dla firmy zwolnionej
+   * podmiotowo, której miesiąc VAT nie dotyczy. Faktury z ustalonym miesiącem
+   * są w nim, pozostałe w miesiącu wystawienia, więc nic nie znika.
+   */
+  vatSeriesZwolnionej?: number[];
 }
 
 export interface SalesSeriesOptions {
@@ -575,6 +581,14 @@ export function buildSalesSeries(
       const month = vat.get(key)!;
       return month.bezMiesiaca.length > 0 ? null : roundToCents(month.vat) || 0;
     }),
-    ...(vatBezMiesiaca ? { vatBezMiesiaca } : {}),
+    ...(vatBezMiesiaca
+      ? {
+          vatBezMiesiaca,
+          vatSeriesZwolnionej: months.map(({ key }) => {
+            const month = vat.get(key)!;
+            return roundToCents(month.vat + month.nieustalonyVat) || 0;
+          }),
+        }
+      : {}),
   };
 }

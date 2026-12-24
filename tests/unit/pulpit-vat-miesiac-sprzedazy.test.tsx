@@ -198,10 +198,24 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     expect(vatNote).toContain('FV/9/12');
   });
 
+  it('faktura wystawiona ponad 24 miesiące temu (abonament z okresem do lutego 2027) też zabiera kwotę, jak na stronie VAT', async () => {
+    faktura('FV/1/02', '2027-02-10', '2027-02-10');
+    faktura('FV/9/02', '2025-02-10', '2027-02-09');
+    faktura('FV/8/02', '2025-01-10', '2025-01-11', {
+      origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-04-02' }] } },
+    });
+    expect(bezKwoty(await vatKarty())).toEqual(['2026-04', '2027-02']);
+    expect(bezKwoty(await vatStrony())).toEqual(['2026-04', '2027-02']);
+    // Liczby po dacie wystawienia tych starych faktur nie widzą.
+    expect((await finanse()).props.months.map((m) => m.revenue)).toEqual([0, 0, 0, 0, 0, 0, 1000]);
+    expect((await pulpitMonthlyFigures(klient(), T, LUTY)).acceptedCount).toBe(1);
+  });
+
   it('gdy wspólny odczyt Pulpitu padnie, osobne odczyty dają te same miesiące bez kwoty', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     faktura('FV/8/02', '2026-02-20', '2026-03-05');
-    faktura('FV/7/02', '2026-02-10', null, {
+    // Data sprzedaży z nagłówka jest sprzed okna, więc tę fakturę znajduje tylko warunek „niejasna data”.
+    faktura('FV/7/02', '2026-02-10', '2026-02-11', {
       origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-04-02' }] } },
     });
     const baza = klient() as unknown as { from: (t: string) => Record<string, unknown> };
@@ -234,6 +248,15 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     const { months, vatNote } = (await finanse()).props;
     expect(vatNote).toBeUndefined();
     expect(months.map((m) => m.vatDue)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('firma dziś zwolniona, wcześniej płatnik: cudza faktura bez miesiąca VAT nie przesuwa kwoty innej', async () => {
+    tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT', business_started_on: '2020-01-01' }];
+    const vat = async () => (await finanse()).props.months.map((m) => m.vatDue);
+    faktura('FV/1/12', '2026-12-03', '2026-11-30');
+    expect(await vat()).toEqual([0, 0, 0, 230, 0, 0, 0]);
+    faktura('FV/2/01', '2027-01-28', '2027-02-02', { vat_total: 11 });
+    expect(await vat()).toEqual([0, 0, 0, 230, 0, 11, 0]);
   });
 });
 
