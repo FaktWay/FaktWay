@@ -179,4 +179,11 @@ describe('auto-kategoryzacja: drugi wydatek z tej samej faktury', () => {
     await expect(runAutoCategorizeInbox(DANE, ctx)).rejects.toThrow('identity');
     expect(db.inserts).toEqual([]);
   });
+
+  // Z-084: numer kosztu to `DowodZakupu` w JPK_V7M, więc dawny zapis numeru z importu tam nie trafi.
+  it('faktura z importu historii nie staje się kosztem', async () => {
+    db.currentInvoice = { ...db.currentInvoice, origin: 'ksef_import' };
+    await expect(runAutoCategorizeInbox(DANE, ctx)).rejects.toThrow('identity');
+    expect(db.inserts).toEqual([]);
+  });
 });
