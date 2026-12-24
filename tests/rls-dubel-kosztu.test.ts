@@ -8,7 +8,7 @@ import { sprawdzDubleKosztow, kluczPary, PodejrzanyDubelError, type KosztZId } f
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-/** 00267 na prawdziwej bazie (Z-077): odpowiedź o dwóch podobnych kosztach i wyłączenie jednego w tej samej transakcji. */
+/** 00269 na prawdziwej bazie (Z-077): odpowiedź o dwóch podobnych kosztach i wyłączenie jednego w tej samej transakcji. */
 const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey) : (null as unknown as SupabaseClient);
@@ -80,12 +80,12 @@ async function sprzatnij() {
   bezBledu(await admin.from('expenses').delete().in('id', [ZDJECIE, RECZNY, ZKSEF, CUDZY]));
 }
 
-describe.skipIf(!hasDatabase)('00267: dwa podobne koszty na prawdziwym PostgREST', () => {
+describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST', () => {
   beforeAll(async () => {
     for (const o of OSOBY) id[o] = await zapewnijOsobe(email(o));
     await sprzatnij();
     bezBledu(await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' }));
-    bezBledu(await admin.from('tenants').upsert([{ id: FIRMA, nip: '9480000050', name: 'Firma 00267' }, { id: INNA, nip: '9480000067', name: 'Inna firma 00267' }]));
+    bezBledu(await admin.from('tenants').upsert([{ id: FIRMA, nip: '9480000050', name: 'Firma 00269' }, { id: INNA, nip: '9480000067', name: 'Inna firma 00269' }]));
     bezBledu(await admin.from('memberships').delete().in('organization_id', [FIRMA, INNA]));
     const czlonek = (organization_id: string, o: Osoba, role: string) => ({ organization_id, user_id: id[o], role, status: 'active' });
     bezBledu(await admin.from('memberships').insert([
@@ -94,7 +94,7 @@ describe.skipIf(!hasDatabase)('00267: dwa podobne koszty na prawdziwym PostgREST
     bezBledu(await admin.from('invoices').upsert({
       id: FAKTURA, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: 'FV/12/2027', invoice_type: 'VAT', invoice_kind: 'regular', issue_date: '2027-02-05',
       seller_nip: '5260001246', buyer_nip: '9480000050', gross_total: 1230, net_total: 1000, vat_total: 230, currency: 'PLN', ksef_status: 'accepted', ksef_environment: 'test',
-      ksef_number: '5260001246-20270205-0002670002AA-01', fa3_data: {}, seller_data: { nip: '5260001246' }, buyer_data: { nip: '9480000050' },
+      ksef_number: '5260001246-20270205-0002690002AA-01', fa3_data: {}, seller_data: { nip: '5260001246' }, buyer_data: { nip: '9480000050' },
     }));
     for (const o of OSOBY) klienci[o] = await zaloguj(o, o === 'obcy' ? INNA : FIRMA);
   }, 60_000);
