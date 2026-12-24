@@ -46,6 +46,8 @@ const T = '00000000-0000-4000-8000-000000000001';
 const INNA = '00000000-0000-4000-8000-000000000002';
 /** Zmyślony plik za listopad 2026 firmy z NIP 1234567890; pierwszy wiersz sprzedaży to faktura niżej. */
 const PLIK = readFileSync(path.join(process.cwd(), 'tests/fixtures/jpk-v7m-import/bez-prefiksu.xml'), 'utf8');
+/** Ten sam plik z inną deklaracją kodowania i bez komentarza przed korzeniem, który ma polskie litery w UTF-8. */
+const zDeklaracja = (kodowanie: string) => `<?xml version="1.0" encoding="${kodowanie}"?>\n${PLIK.slice(PLIK.indexOf('<JPK '))}`;
 const NUMER = '1234567890-20261101-0100001AF601-B1';
 const faktura: Row = {
   id: '00000000-0000-4000-8000-000000000010', tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: NUMER,
@@ -141,7 +143,7 @@ describe('plik poprawny', () => {
   });
 
   it('plik w Windows-1250 z deklaracją czyta polskie litery w numerze dokumentu', async () => {
-    const zrodlo = PLIK.replace('encoding="UTF-8"', 'encoding="windows-1250"').replace(/<!--[\s\S]*?-->/, '').replace('KOR/002/11/2026', 'KOR/ŁÓDŹ/2');
+    const zrodlo = zDeklaracja('windows-1250').replace('KOR/002/11/2026', 'KOR/ŁÓDŹ/2');
     const zamiana: Record<string, number> = { Ł: 0xa3, Ó: 0xd3, Ź: 0x8f };
     const bajty = Uint8Array.from([...zrodlo].map((z) => zamiana[z] ?? z.charCodeAt(0)));
     const { status, body } = await wyslij(bajty);
@@ -151,7 +153,7 @@ describe('plik poprawny', () => {
 
   it('deklaracja kodowania wygrywa, także gdy bajty przypadkiem są poprawnym UTF-8', async () => {
     // C5 81 to „Ł” w UTF-8, a w ISO 8859-2 „Ĺ” i znak sterujący.
-    const [przed, po] = PLIK.replace('encoding="UTF-8"', 'encoding="ISO-8859-2"').replace(/<!--[\s\S]*?-->/, '').split('KOR/002/11/2026');
+    const [przed, po] = zDeklaracja('ISO-8859-2').split('KOR/002/11/2026');
     const { body } = await wyslij(new Uint8Array(Buffer.concat([Buffer.from(`${przed}KOR/`), Buffer.from([0xc5, 0x81]), Buffer.from(`/2${po}`)])));
     expect(body.dopasowanie!.bezNumeru.map((w) => w.numerDokumentu)).toContain('KOR/Ĺ\x81/2');
   });
