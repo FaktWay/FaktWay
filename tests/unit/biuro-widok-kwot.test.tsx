@@ -31,6 +31,8 @@ const m = vi.hoisted(() => ({
   tryb: 'prawdziwe',
   vat: null as unknown,
   pushe: [] as { title: string; body: string }[],
+  /** Gotowe maile (HTML) z prawdziwej `sendTerminRozliczeniaEmail`, przechwycone u dostawcy; tylko z kluczem w środowisku. */
+  wyslaneHtml: [] as string[],
   maile: [] as { tytul: string; tresc: string; adres: string; bezZdaniaOZaplacie?: true }[],
   dzwonki: [] as unknown[],
   sentry: vi.fn(),
@@ -125,12 +127,22 @@ vi.mock('@/lib/push/sender', () => ({
     return { sent: 1, failed: 0 };
   },
 }));
-vi.mock('@/lib/email/send', () => ({
-  sendTerminRozliczeniaEmail: async (_e: string, p: (typeof m.maile)[number]) => {
-    m.maile.push(p);
-    return { sent: true, messageId: 'm1' };
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send: async (mail: { html: string }) => (m.wyslaneHtml.push(mail.html), { data: { id: 'm1' }, error: null }) };
   },
 }));
+vi.mock('@/lib/email/preferences', () => ({ canSendTo: async () => ({ ok: true }) }));
+vi.mock('@/lib/email/send', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/lib/email/send')>();
+  return {
+    ...prawdziwe,
+    sendTerminRozliczeniaEmail: async (...a: Parameters<typeof prawdziwe.sendTerminRozliczeniaEmail>) => {
+      m.maile.push(a[1]);
+      return prawdziwe.sendTerminRozliczeniaEmail(...a);
+    },
+  };
+});
 vi.mock('@/lib/dashboard/cash-flow', async (orig) => ({
   ...(await orig<typeof import('@/lib/dashboard/cash-flow')>()),
   getCashFlowData: async () => ({ taxEstimate: { amount: 190, label: 'Szac. podatek od 1 stycznia', subtitle: '19% liniowy', fullYear: true } }),
@@ -215,7 +227,6 @@ const { cashFlowForMobile } = await import('@/lib/api/mobile/przeplywy');
 const { PierscienSlot } = await import('@/components/przeplywy/finora-1do1/sloty');
 const { default: TenMiesiacPage } = await import('@/app/(dashboard)/reports/ten-miesiac/page');
 const { formatPlMoney } = await import('@/lib/format/pl');
-const { default: TerminRozliczenia } = await import('@/lib/email/templates/TerminRozliczenia');
 
 const MIESIAC = '2026-10';
 const VAT_GR = 494_500;
@@ -315,6 +326,7 @@ const wyczyscWysylki = () => {
   m.tabele.tax_notifications = [];
   m.pushe = [];
   m.maile = [];
+  m.wyslaneHtml = [];
   m.dzwonki = [];
 };
 const przypomnij = async (dzis: string, opcje = {}) => {
@@ -1147,10 +1159,11 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       expect((await telefon()).historia).toHaveLength(miesiaceBiura.length === 0 ? 1 : 0);
       wyczyscWysylki();
       expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
-      tresci.push([m.pushe[0].body, m.maile[0].tresc, JSON.stringify(m.dzwonki)]);
+      tresci.push(kanaly.map(([, tresc]) => tresc()));
     }
     // Z-112: październik z wierszem w biuro_miesiace prowadzi biuro, więc zmienia się samo zdanie o VAT.
-    expect(tresci[1]).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
+    // Mail niesie też znak, że stałego zdania o oznaczaniu zapłaty w nim nie ma.
+    expect(tresci[1].map((t) => t.replace(',"bezZdaniaOZaplacie":true', ''))).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
     expect(tresci[1]).not.toEqual(tresci[0]);
     for (const tresc of tresci.flat()) {
       expect(tresc).toContain('25.11.2026');
@@ -1208,9 +1221,16 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     return push;
   };
 
-  const stopkaOZaplacie = () => renderToStaticMarkup(TerminRozliczenia(m.maile[0])).includes('oznaczanie zapłaty');
+  /** Mail, który naprawdę wychodzi z `lib/email/send.ts` (atrapą jest dopiero dostawca). */
+  const stopkaOZaplacie = () => {
+    expect(m.wyslaneHtml).toHaveLength(1);
+    expect(m.wyslaneHtml[0]).toContain('mija termin za listopad 2026');
+    return m.wyslaneHtml[0].includes('oznaczanie zapłaty');
+  };
 
   beforeEach(() => {
+    vi.stubEnv('RESEND_API_KEY', 'klucz-testowy');
+    m.wyslaneHtml = [];
     firmaZBiurem('2026-12-10T09:00:00Z');
     m.tabele.biuro_miesiace = [];
     m.tabele.biuro_kwoty = [];

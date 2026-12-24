@@ -84,7 +84,8 @@ async function kwotyOdBiura(
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
-    // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, stąd odczyt samych wysłanych.
+    // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
+    // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
     if (!grupy.includes('zus')) return { wyslane: [] };
     const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);

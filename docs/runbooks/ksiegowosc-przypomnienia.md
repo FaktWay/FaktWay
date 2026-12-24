@@ -27,6 +27,11 @@ W miesiącu, który prowadzi biuro, zdanie „Bez oznaczonej zapłaty” dotyczy
 składek z ostatniej wysłanej wersji kwot. Podatek, VAT i składki przed wysłaniem
 stoją w zdaniu „Kwotę podaje biuro”, także w wierszach tabeli wyżej (Z-112).
 
+O miesiąc biura zadanie pyta przy każdej firmie w pilotażu, więc awaria tych
+tabel ponawia także przypomnienia firm bez biura. To celowe: bez odpowiedzi nie
+wiadomo, czy zdanie o zapłacie byłoby prawdą. W ostatniej próbie taka firma
+dostaje sam termin („Rozliczenia z tym terminem: …”).
+
 Błąd odczytu VAT w inny dzień (np. 15. przed terminem ryczałtu i ZUS) niczego
 nie zatrzymuje, bo przypomnienie VAT nie dotyczy.
 
