@@ -20,6 +20,8 @@ import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
 export const EXPENSE_UPLOAD_URL = '/api/uploads/expense';
 export const IMPORT_UPLOAD_URL = '/api/uploads/import';
 export const LOGO_UPLOAD_URL = '/api/uploads/logo';
+/** Logo biura demo (Z-040): idzie przez proxy, bo plik ma najwyżej 2 MB. */
+export const LOGO_BIURA_UPLOAD_URL = '/api/biuro/dane-demo/logo';
 export const SPOZA_KSEF_UPLOAD_URL = '/api/uploads/faktura-pdf';
 
 export type ExpenseUploadResult = { success: true; ocrJobId: string } | { success: false; error: string };
@@ -139,4 +141,12 @@ export async function postLogoUpload(form: FormData): Promise<LogoUploadResult> 
   if (!('ok' in result)) return result;
   const logo = uploadedLogo(result.body.logo);
   return logo ? { success: true, logo } : failed();
+}
+
+/** Logo biura demo w polu `logo` (panel biura → Dane demo). */
+export async function postLogoBiura(plik: File): Promise<{ success: true } | Failure> {
+  const form = new FormData();
+  form.set('logo', plik);
+  const result = await postForm(LOGO_BIURA_UPLOAD_URL, form);
+  return 'ok' in result ? { success: true } : result;
 }

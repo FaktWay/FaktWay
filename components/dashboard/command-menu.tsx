@@ -73,7 +73,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * `biuro`: pracownik biura ma w palecie ekrany panelu. `wPanelu`: ma tylko je,
  * bo ekrany, akcje i wyszukiwanie dotyczyłyby przypadkowej, aktywnej firmy.
  */
-export function CommandMenu({ biuro = false, wPanelu = false }: { biuro?: boolean; wPanelu?: boolean }) {
+export function CommandMenu({ biuro = false, daneDemo = false, wPanelu = false }: { biuro?: boolean; daneDemo?: boolean; wPanelu?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -81,8 +81,8 @@ export function CommandMenu({ biuro = false, wPanelu = false }: { biuro?: boolea
   const requestId = useRef(0);
 
   const entries = useMemo(
-    () => buildPaletteNavEntries(biuro).filter((e) => !wPanelu || czyWPaneluBiura(e.href)),
-    [biuro, wPanelu],
+    () => buildPaletteNavEntries(biuro, daneDemo).filter((e) => !wPanelu || czyWPaneluBiura(e.href)),
+    [biuro, daneDemo, wPanelu],
   );
   const navEntries = entries.filter((e) => e.group === PALETTE_NAV_GROUP);
   const actionEntries = entries.filter((e) => e.group === PALETTE_ACTIONS_GROUP);
