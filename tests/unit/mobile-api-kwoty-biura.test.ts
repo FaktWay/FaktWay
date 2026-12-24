@@ -55,7 +55,9 @@ const token = (kto: Kto) =>
 const skladka = (pola: Record<string, unknown>) => ({
   id: ZUS_V1, biuro_id: BIURO, tenant_id: ORG_A, miesiac: '2026-11-01', wersja: 1, rodzaj: 'zus_spoleczne', kwota_gr: 120_000,
   termin: '2026-12-21', zatwierdzil: PRACOWNIK, zatwierdzono_o: '2026-12-10T09:00:00+00:00',
-  wyslano_o: '2026-12-10T10:00:00+00:00' as string | null, zaplacono_o: null as string | null, zaplacil: null as string | null, ...pola,
+  wyslano_o: '2026-12-10T10:00:00+00:00' as string | null, zaplacono_o: null as string | null, zaplacil: null as string | null,
+  // 00271: odpowiedź dla klienta (pełne porównania niżej) tego pola nie ma.
+  zrodlo: 'biuro', ...pola,
 });
 type Kwota = ReturnType<typeof skladka>;
 

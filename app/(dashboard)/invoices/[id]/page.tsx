@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { notFound } from 'next/navigation';
 
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
+import { powrotDoMiesiacaKlienta, type ParametryPowrotu } from '@/lib/biuro/powrot';
 import { amountDueOf, outstandingOf } from '@/lib/invoices/amount-due';
 import { parentsWithOpenCorrection } from '@/lib/invoices/correction-parents';
 import { correctionEnvelopeVatRates } from '@/lib/invoices/vat-ue';
@@ -43,6 +44,7 @@ import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -58,8 +60,10 @@ const LINE_COLUMNS = 'ordinal, name, unit, quantity, unit_price_net, vat_rate, n
 
 export default async function InvoiceDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: ParametryPowrotu;
 }) {
   const { id } = await params;
   const supabase = await createClient();
@@ -325,7 +329,16 @@ export default async function InvoiceDetailPage({
   };
 
   const majatek = await loadSprzedazMajatku(supabase, invoice, membership?.role ?? null);
-  const widok = <InvoiceDetailView key={initial.id} initial={initial} />;
+  const powrot = await powrotDoMiesiacaKlienta(invoice.tenant_id as string, searchParams);
+  const faktura = <InvoiceDetailView key={initial.id} initial={initial} />;
+  const widok = powrot ? (
+    <div className="flex flex-col gap-4">
+      <PowrotDoMiesiaca href={powrot} />
+      <div>{faktura}</div>
+    </div>
+  ) : (
+    faktura
+  );
   if (!majatek) return widok;
 
   return (
