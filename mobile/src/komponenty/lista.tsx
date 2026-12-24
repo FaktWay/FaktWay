@@ -6,8 +6,22 @@
  * Okrągłe ikony Remix, liczby cyframi tabelarycznymi, statusy jako plakietki
  * (docs/mobile/ZASADY-DESIGNU.md, sekcja 5).
  */
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type ViewInstance } from 'react-native';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+  type ScrollViewProps,
+  type ViewInstance,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { GradientNaglowka } from '@/komponenty/gradient-naglowka';
 import { Karta } from '@/komponenty/karta';
@@ -15,6 +29,7 @@ import { Kategoria } from '@/komponenty/kategoria';
 import { Ikona, KoloIkony, type NazwaIkony } from '@/komponenty/ikona';
 import { Tekst } from '@/komponenty/tekst';
 import { Znacznik } from '@/komponenty/znacznik';
+import { miejscePrzewiniecia } from '@/lib/przewiniecie';
 import { splaszcz } from '@/lib/splaszcz';
 import { tonKoloru, useKolory, type Kolory } from '@/wyglad/kolory';
 import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
@@ -94,6 +109,33 @@ export function EkranListy({
     </ScrollView>
   );
   return Platform.OS === 'android' && reszta.automaticallyAdjustKeyboardInsets ? <NadKlawiatura tlo={kolory.tloGrupowane}>{lista}</NadKlawiatura> : lista;
+}
+
+/**
+ * Przewijanie `EkranListy` do wskazanego widoku (Z-063: pierwszy błąd formularza).
+ * `lista` idzie do `EkranListy`, `przewinDo` staje tuż pod paskiem nawigacji.
+ * Tylko w ekranie stosu, bo wysokość paska podaje nawigacja.
+ */
+export function usePrzewijanie() {
+  const okno = useRef<ScrollViewInstance>(null);
+  const tresc = useRef<ViewInstance>(null);
+  const pasek = useHeaderHeight();
+  const bezRuchu = useReducedMotion();
+  const przewinDo = (cel: ViewInstance) => {
+    if (!okno.current || !tresc.current) return;
+    const ios = Platform.OS === 'ios';
+    cel.measureLayout(tresc.current, (_x, y) => {
+      tresc.current?.measure((_x1, _y1, _s1, wysokoscTresci) => {
+        okno.current?.measure((_x2, _y2, _s2, wysokoscOkna) => {
+          const klawiatura = ios && Keyboard.isVisible() ? (Keyboard.metrics()?.height ?? 0) : 0;
+          const cele = { y, zasloniete: ios ? pasek : 0, wysokoscOkna, wysokoscTresci, klawiatura, margines: ODSTEP.xl };
+          okno.current?.scrollTo({ y: miejscePrzewiniecia(cele), animated: !bezRuchu });
+        });
+      });
+    });
+  };
+  // iOS bez `scrollToOverflowEnabled` nie wraca na sam początek (ujemne przesunięcie), więc góra treści zostawałaby pod paskiem.
+  return { lista: { scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: true }, przewinDo };
 }
 
 type SekcjaProps = {
