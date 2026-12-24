@@ -20,6 +20,7 @@ import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 const m = vi.hoisted(() => ({
   flaga: true,
+  modul: true,
   baza: null as unknown,
   naglowki: [] as (string | undefined)[],
   ustawCiasteczko: vi.fn(),
@@ -52,7 +53,7 @@ vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => m.flaga }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: m.tenMiesiac }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }) }));
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
@@ -142,6 +143,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate]) atrapa.mockReset();
   m.flaga = true;
+  m.modul = true;
   m.naglowki = [];
   m.przelacz.mockResolvedValue({ success: true });
   m.zapisz.mockResolvedValue({ data: null, error: null });
@@ -207,6 +209,15 @@ describe('nagłówek', () => {
     await otworz(u);
     expect(tekst()).toContain(zdanie);
   });
+});
+
+it('wyłączony moduł księgowości: ani formy opodatkowania, ani kwot, tylko powód', async () => {
+  m.modul = false;
+  await otworz();
+  expect(tekst()).toContain('Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy, listopad 2026');
+  expect(tekst()).not.toContain('Podatek liniowy');
+  expect(sekcja('Kwoty')?.textContent).toContain('Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.');
+  expect(m.tenMiesiac).not.toHaveBeenCalled();
 });
 
 describe.each<Rodzaj>(['dzialalnosc', 'spolka'])('certyfikat KSeF, %s', (rodzaj) => {

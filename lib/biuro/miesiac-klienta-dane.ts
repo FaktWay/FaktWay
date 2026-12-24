@@ -136,7 +136,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   kopie.catch(() => undefined);
   const [firma, forma, ksef, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani daty certyfikatu.', () => czytajFirme(client, tenantId, miesiac)),
-    czesc('forma opodatkowania', 'Nie udało się odczytać formy opodatkowania', () => czytajForme(client, tenantId, miesiac, rodzaj)),
+    czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('połączenie z KSeF', 'Nie udało się sprawdzić połączenia z KSeF.', () => czytajKsef(client, tenantId, teraz)),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
     czytajSprzedaz(client, tenantId, miesiac),
@@ -167,9 +167,16 @@ async function czytajFirme(client: SupabaseClient, tenantId: string, miesiac: st
   return { nazwa: wiersz.nazwa, certyfikatWygaslO: wiersz.ksef_certyfikat_wygasl_o };
 }
 
-async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<Forma | null> {
-  if (rodzaj === 'spolka') return null;
-  return wersjaMiesiaca(await czytajWersjeProfilu(client, tenantId), miesiac)?.forma ?? null;
+/** Ustawienia podatkowe to dane modułu księgowości, więc bez włączonego modułu ich nie czytamy (NZ-WYL-01). */
+async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['forma']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: null };
+  const odczyt = await czesc('forma opodatkowania', 'Nie udało się odczytać formy opodatkowania', async () => {
+    const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
+    return wlaczony ? { forma: wersjaMiesiaca(await czytajWersjeProfilu(client, tenantId), miesiac)?.forma ?? null } : null;
+  });
+  if (!odczyt.ok) return odczyt;
+  if (odczyt.dane === null) return { ok: false, komunikat: 'Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy' };
+  return { ok: true, dane: odczyt.dane.forma };
 }
 
 async function czytajKsef(client: SupabaseClient, tenantId: string, teraz: Date): Promise<StatusKsef> {
