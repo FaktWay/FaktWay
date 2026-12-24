@@ -89,7 +89,7 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
-      if (tabela === 'tax_settlements') return { data: [], count: 0, error: null };
+      if (tabela === 'tax_settlements' || tabela === 'sprzedaz_majatku') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(

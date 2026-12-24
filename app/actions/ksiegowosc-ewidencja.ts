@@ -1,12 +1,14 @@
 'use server';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
 import { type WpisKpirWejscie, type WpisWejscie } from '@/lib/ksiegowosc/wpisy-reczne';
 import { dodajSpis, dodajWpisKpir, dodajWpisReczny, usunSpis, usunWpisReczny, type WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
-import { pobierzJpkEwp, pobierzJpkPkpir, type pobranieSchema, type WynikPobrania } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
+import { EWIDENCJA_NIEDOSTEPNA, pobierzJpkEwp, pobierzJpkPkpir, stanEwidencji, type pobranieSchema, type WynikPobrania } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
 /**
@@ -116,3 +118,45 @@ export async function usunSpisAction(id: string): Promise<WynikWpisu> {
   return usunSpis({ client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id }, id);
 }
 
+const oznaczenieSchema = z
+  .object({ firma: z.uuid(), faktura: z.uuid().optional(), wpis: z.uuid().optional(), oznacz: z.boolean() })
+  .refine((o) => (o.faktura === undefined) !== (o.wpis === undefined));
+
+const BLAD_OZNACZENIA = 'Nie udało się zapisać oznaczenia i nic się nie zmieniło. Można spróbować jeszcze raz.';
+const ODMOWY_OZNACZENIA: Readonly<Record<string, string>> = {
+  tenant: 'W innej karcie wybrano inną firmę, więc nic nie zapisaliśmy. Odśwież stronę i spróbuj jeszcze raz.',
+  role: 'Oznaczenie zmienia właściciel, administrator albo księgowa firmy.',
+  not_found: 'Tego dokumentu już nie ma. Odśwież stronę.',
+  column: 'Oznacza się tylko sprzedaż (kolumny 7 i 8) i niezamortyzowaną część rzeczy (kolumna 13).',
+  correction: 'Korekta idzie razem z fakturą, której dotyczy. Oznacz fakturę pierwotną.',
+};
+
+/**
+ * Oznaczenie sprzedaży rzeczy używanej w firmie (Z-087). Zapis i audyt robi
+ * `sprzedaz_majatku_oznacz` (00252) w jednej transakcji; ponowienie nic nie zmienia.
+ */
+export async function oznaczSprzedazMajatkuAction(wejscie: z.input<typeof oznaczenieSchema>): Promise<WynikWpisu> {
+  const parsed = oznaczenieSchema.safeParse(wejscie);
+  if (!parsed.success) return { success: false, error: BLAD_OZNACZENIA };
+  const { firma, faktura, wpis, oznacz } = parsed.data;
+  let ctx;
+  try {
+    ctx = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId: firma });
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    throw e;
+  }
+  const client = ctx.supabase as unknown as SupabaseClient;
+  const stan = await stanEwidencji(client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, EWIDENCJA_NIEDOSTEPNA) };
+
+  const { data, error } = await client.rpc('sprzedaz_majatku_oznacz', { p_firma: firma, p_faktura: faktura ?? null, p_wpis: wpis ?? null, p_oznacz: oznacz });
+  const wynik = data as { status?: string; code?: string } | null;
+  if (error || !wynik?.status) return { success: false, error: BLAD_OZNACZENIA };
+  if (wynik.status === 'refused') return { success: false, error: ODMOWY_OZNACZENIA[wynik.code ?? ''] ?? BLAD_OZNACZENIA };
+  // Ekrany biura i telefon liczą kwoty przy każdym odczycie, bez pamięci podręcznej.
+  if (faktura) revalidatePath(`/invoices/${faktura}`);
+  revalidatePath('/reports/ewidencja');
+  revalidatePath('/reports/ten-miesiac');
+  return { success: true };
+}

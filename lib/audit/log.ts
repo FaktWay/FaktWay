@@ -382,6 +382,9 @@ export type AuditAction =
   // KPiR (00171, K7): wpis ręczny KPiR dodany (usunięcie jak w K3) i pobrany
   // plik JPK_PKPIR (okres i sumy, bez danych osoby).
   | 'ledger_entry.kpir_created'
+  // Sprzedaż rzeczy używanej w firmie (00252, Z-087): wpisuje baza razem z oznaczeniem.
+  | 'asset_sale.marked'
+  | 'asset_sale.unmarked'
   | 'ledger_inventory.created'
   | 'ledger_inventory.deleted'
   | 'jpk_pkpir.downloaded';
