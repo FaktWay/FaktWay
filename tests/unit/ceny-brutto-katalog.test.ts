@@ -26,10 +26,13 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: mocks.audit }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: mocks.flag }));
 
-import { createProductAction, updateProductAction } from '@/app/actions/produkty';
+import { createProductAction as akcjaCreateProduct, updateProductAction } from '@/app/actions/produkty';
 import { listProducts, suggestProducts } from '@/lib/produkty/baza';
 import { productFormSchema, type ProductFormInput } from '@/lib/produkty/model';
 import { vatRateEnum } from '@/lib/schemas/invoice-form';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const createProductAction = (dane: Parameters<typeof akcjaCreateProduct>[0]) => akcjaCreateProduct(dane, TENANT);
 
 let db: MemoryDb;
 
@@ -176,7 +179,7 @@ describe('akcje katalogu: cena brutto za wyłącznikiem', () => {
   it('edycja bez pola ceny brutto (ekran przy wyłączonym) zostawia zapisaną cenę brutto i nie czyta flagi', async () => {
     mocks.flag.mockResolvedValue(false);
     db.tables.products = [produkt({ default_price_gross: 12.3 })];
-    const r = await updateProductAction(P1, { ...INPUT, priceNet: '11,00' });
+    const r = await updateProductAction(P1, { ...INPUT, priceNet: '11,00' }, TENANT);
     expect(r.success).toBe(true);
     expect(db.tables.products[0]).toMatchObject({ default_price_net: 11, default_price_gross: 12.3 });
     expect(mocks.flag).not.toHaveBeenCalled();
@@ -184,17 +187,17 @@ describe('akcje katalogu: cena brutto za wyłącznikiem', () => {
 
   it('edycja przy włączonym: zmiana i wyczyszczenie ceny brutto trafiają do bazy i do audytu', async () => {
     db.tables.products = [produkt({ default_price_gross: 12.3 })];
-    expect((await updateProductAction(P1, { ...INPUT, priceGross: '13,00' })).success).toBe(true);
+    expect((await updateProductAction(P1, { ...INPUT, priceGross: '13,00' }, TENANT)).success).toBe(true);
     expect(db.tables.products[0].default_price_gross).toBe(13);
     expect(mocks.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'product.updated', metadata: { fields: ['default_price_gross'] } }));
-    expect((await updateProductAction(P1, { ...INPUT, priceGross: '' })).success).toBe(true);
+    expect((await updateProductAction(P1, { ...INPUT, priceGross: '' }, TENANT)).success).toBe(true);
     expect(db.tables.products[0].default_price_gross).toBeNull();
   });
 
   it('edycja przy wyłączonym z nową ceną brutto (okno otwarte przed wyłączeniem): odmowa, produkt bez zmian', async () => {
     mocks.flag.mockResolvedValue(false);
     db.tables.products = [produkt({ default_price_gross: 12.3 })];
-    const r = await updateProductAction(P1, { ...INPUT, name: 'Kawa ziarnista', priceGross: '13,00' });
+    const r = await updateProductAction(P1, { ...INPUT, name: 'Kawa ziarnista', priceGross: '13,00' }, TENANT);
     expect(r.success).toBe(false);
     expect(db.tables.products[0]).toMatchObject({ name: 'Kawa', default_price_gross: 12.3 });
     expect(mocks.audit).not.toHaveBeenCalled();
@@ -203,7 +206,7 @@ describe('akcje katalogu: cena brutto za wyłącznikiem', () => {
   it('edycja przy wyłączonym z tą samą ceną brutto (zmiana tylko nazwy) przechodzi bez odczytu flagi', async () => {
     mocks.flag.mockResolvedValue(false);
     db.tables.products = [produkt({ default_price_gross: 12.3 })];
-    const r = await updateProductAction(P1, { ...INPUT, name: 'Kawa ziarnista', priceGross: '12,30' });
+    const r = await updateProductAction(P1, { ...INPUT, name: 'Kawa ziarnista', priceGross: '12,30' }, TENANT);
     expect(r.success).toBe(true);
     expect(db.tables.products[0]).toMatchObject({ name: 'Kawa ziarnista', default_price_gross: 12.3 });
     expect(mocks.flag).not.toHaveBeenCalled();

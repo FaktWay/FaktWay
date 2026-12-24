@@ -139,8 +139,19 @@ const AKCJE: Array<[string, Akcja]> = [
   ['domyślna seria', async (f) => (await import('@/app/actions/numeracja')).setDefaultInvoiceSeriesAction(ID_A, 'regular', f)],
   ['ukrycie serii', async (f) => (await import('@/app/actions/numeracja')).setInvoiceSeriesActiveAction(ID_A, false, f)],
   ['usunięcie serii', async (f) => (await import('@/app/actions/numeracja')).deleteInvoiceSeriesAction(ID_A, f)],
+  ['eksport', async (f) => (await import('@/app/actions/exports')).startExportAction({ format: 'kpir_excel', periodStart: '2026-10-01', periodEnd: '2026-10-31' }, f)],
+  ['ustawienia wysyłki dla księgowej', async (f) => (await import('@/app/actions/exports')).updateAccountantSettingsAction({ co_pilot_enabled: false, accountant_email: '', accountant_name: '', preferred_formats: [], send_day_of_month: 1, include_issued_invoices: true, include_received_invoices: true, include_corrections: true }, f)],
+  ['wysyłka do księgowej teraz', async (f) => (await import('@/app/actions/exports')).triggerCoPilotNowAction(10, 2026, f)],
+  ['paczka archiwum', async (f) => (await import('@/app/actions/archiwum')).requestDocumentArchiveAction({ kind: 'archive', from: '2026-01', to: '2026-03' }, f)],
+  ['produkt w katalogu', async (f) => (await import('@/app/actions/produkty')).createProductAction({ name: 'Usługa', unit: 'szt.', priceNet: '10', vatRate: '23' } as never, f)],
   ['kontrahent z noty', async (f) => (await import('@/app/actions/noty')).addNoteContractorAction('5252241585', f)],
   ['kontrahent z proformy', async (f) => (await import('@/app/actions/proformy')).addQuoteContractorAction('5252241585', f)],
+  ['zmiana produktu', async (f) => (await import('@/app/actions/produkty')).updateProductAction(ID_A, { name: 'Usługa', unit: 'szt.', priceNet: '10', vatRate: '23' } as never, f)],
+  ['archiwizacja produktu', async (f) => (await import('@/app/actions/produkty')).archiveProductAction(ID_A, f)],
+  ['przywrócenie produktu', async (f) => (await import('@/app/actions/produkty')).restoreProductAction(ID_A, f)],
+  ['usunięcie produktu', async (f) => (await import('@/app/actions/produkty')).deleteProductAction(ID_A, f)],
+  ['cena kontrahenta', async (f) => (await import('@/app/actions/produkty')).saveContractorPriceAction(ID_A, ID_A, { priceNet: '10', priceGross: '' }, f)],
+  ['usunięcie ceny kontrahenta', async (f) => (await import('@/app/actions/produkty')).deleteContractorPriceAction(ID_A, ID_A, f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
@@ -171,6 +182,9 @@ beforeAll(async () => {
   await import('@/app/actions/invoice-email-template');
   await import('@/app/actions/numeracja');
   await import('@/app/actions/reminders');
+  await import('@/app/actions/exports');
+  await import('@/app/actions/archiwum');
+  await import('@/app/actions/produkty');
   await import('@/app/actions/noty');
   await import('@/app/actions/proformy');
 }, 120_000);

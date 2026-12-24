@@ -22,7 +22,7 @@ import {
   type ProductFormInput,
   type ProductSuggestion,
 } from '@/lib/produkty/model';
-import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 export type ProductActionResult = { success: true; id?: string } | { success: false; error: string };
 
@@ -42,9 +42,9 @@ const READ_FAILED_DELETE = 'Nie udało się odczytać produktu, więc go nie usu
 /** Kod Postgresa dla naruszenia unikalnego klucza (nazwa + jednostka, 00186). */
 const UNIQUE_VIOLATION = '23505';
 
-async function context() {
+async function context(firma: FormTenantCheck) {
   try {
-    return { ctx: await requireOrgRole([...EDITOR_ROLES]) };
+    return { ctx: await requireOrgRole([...EDITOR_ROLES], firma) };
   } catch (e) {
     if (e instanceof ActionAuthError) return { error: e.message };
     throw e;
@@ -83,8 +83,8 @@ async function grossPriceRefusal(): Promise<string | null> {
 }
 
 /** Dodanie produktu do katalogu firmy. Dubel nazwy i jednostki to komunikat z nazwą produktu. */
-export async function createProductAction(input: ProductFormInput): Promise<ProductActionResult> {
-  const c = await context();
+export async function createProductAction(input: ProductFormInput, expectedTenantId: string): Promise<ProductActionResult> {
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const parsed = productFormSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Nieprawidłowe dane produktu.' };
@@ -119,8 +119,12 @@ export async function createProductAction(input: ProductFormInput): Promise<Prod
 }
 
 /** Edycja produktu; do audytu trafiają nazwy zmienionych pól. */
-export async function updateProductAction(productId: string, input: ProductFormInput): Promise<ProductActionResult> {
-  const c = await context();
+export async function updateProductAction(
+  productId: string,
+  input: ProductFormInput,
+  expectedTenantId: string,
+): Promise<ProductActionResult> {
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const parsed = productFormSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Nieprawidłowe dane produktu.' };
@@ -172,8 +176,8 @@ export async function updateProductAction(productId: string, input: ProductFormI
   return { success: true, id: productId };
 }
 
-async function setArchived(productId: string, archived: boolean): Promise<ProductActionResult> {
-  const c = await context();
+async function setArchived(productId: string, archived: boolean, expectedTenantId: string): Promise<ProductActionResult> {
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const { supabase, tenantId, user } = c.ctx;
   const { data, error } = await supabase
@@ -194,13 +198,13 @@ async function setArchived(productId: string, archived: boolean): Promise<Produc
 }
 
 /** Archiwizacja: produkt znika z podpowiedzi, historia faktur zostaje. */
-export async function archiveProductAction(productId: string): Promise<ProductActionResult> {
-  return setArchived(productId, true);
+export async function archiveProductAction(productId: string, expectedTenantId: string): Promise<ProductActionResult> {
+  return setArchived(productId, true, expectedTenantId);
 }
 
 /** Przywrócenie produktu z archiwum. */
-export async function restoreProductAction(productId: string): Promise<ProductActionResult> {
-  return setArchived(productId, false);
+export async function restoreProductAction(productId: string, expectedTenantId: string): Promise<ProductActionResult> {
+  return setArchived(productId, false, expectedTenantId);
 }
 
 /**
@@ -208,8 +212,8 @@ export async function restoreProductAction(productId: string): Promise<ProductAc
  * Warunek jest też w samym DELETE, więc użycie między odczytem a usunięciem
  * (np. import) nie kasuje produktu z historią.
  */
-export async function deleteProductAction(productId: string): Promise<ProductActionResult> {
-  const c = await context();
+export async function deleteProductAction(productId: string, expectedTenantId: string): Promise<ProductActionResult> {
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const { supabase, tenantId, user } = c.ctx;
 
@@ -302,8 +306,9 @@ export async function saveContractorPriceAction(
   productId: string,
   contractorId: string,
   input: ContractorPriceInput,
+  expectedTenantId: string,
 ): Promise<ProductActionResult> {
-  const c = await context();
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const parsed = contractorPriceSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Nieprawidłowa cena.' };
@@ -341,17 +346,26 @@ export async function saveContractorPriceAction(
 }
 
 /** Usunięcie ceny produktu dla kontrahenta: produkt wraca do ceny z katalogu. Nie wymaga wyłącznika (sprzątanie). */
-export async function deleteContractorPriceAction(productId: string, contractorId: string): Promise<ProductActionResult> {
-  const c = await context();
+export async function deleteContractorPriceAction(
+  productId: string,
+  contractorId: string,
+  expectedTenantId: string,
+): Promise<ProductActionResult> {
+  const c = await context({ expectedTenantId });
   if (!c.ctx) return { success: false, error: c.error };
   const { supabase, tenantId, user } = c.ctx;
-  const { error } = await supabase
+  const { data: usuniete, error } = await supabase
     .from('product_contractor_prices')
     .delete()
     .eq('tenant_id', tenantId)
     .eq('product_id', productId)
-    .eq('contractor_id', contractorId);
+    .eq('contractor_id', contractorId)
+    .select('product_id');
   if (error) return { success: false, error: 'Nie udało się usunąć ceny. Spróbuj ponownie.' };
+  // Zero wierszy (np. produkt innej firmy) to nie sukces i nie zdarzenie do audytu.
+  if (!usuniete?.length) {
+    return { success: false, error: 'Nie ma tej ceny w aktywnej firmie. Odśwież stronę albo przełącz firmę.' };
+  }
   await logAudit({
     action: 'product.contractor_price_deleted',
     tenantId,

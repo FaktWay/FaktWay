@@ -89,7 +89,10 @@ vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({ from: query }),
 }));
 
-import { triggerCoPilotNowAction, updateAccountantSettingsAction } from '@/app/actions/exports';
+import { triggerCoPilotNowAction, updateAccountantSettingsAction as akcjaUpdateAccountantSettings } from '@/app/actions/exports';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const updateAccountantSettingsAction = (dane: Parameters<typeof akcjaUpdateAccountantSettings>[0]) => akcjaUpdateAccountantSettings(dane, '11111111-1111-4111-8111-111111111111');
 
 /** Znacznik liczony niezależnie od kodu aplikacji (jak w `dostep-osob-trzecich-kod.test.ts`). */
 function marker(): string {
@@ -199,10 +202,11 @@ describe('updateAccountantSettingsAction: adres księgowej i kopie wymagają kod
 describe('triggerCoPilotNowAction nie przyjmuje adresu, więc nie ma własnego kroku kodu', () => {
   it('bierze tylko okres: adres idzie z ustawień zapisanych za kodem', async () => {
     // Gdyby kiedyś przyjęła adres albo kopie, dostaje ten sam krok co zapis ustawień.
-    expect(triggerCoPilotNowAction).toHaveLength(2);
+    // Trzeci argument to firma karty: służy tylko do porównania z aktywną (UX-01).
+    expect(triggerCoPilotNowAction).toHaveLength(3);
 
     passkeySession();
-    await expect(triggerCoPilotNowAction(10, 2026)).resolves.toMatchObject({ success: true });
+    await expect(triggerCoPilotNowAction(10, 2026, '11111111-1111-4111-8111-111111111111')).resolves.toMatchObject({ success: true });
     expect(s.events).toHaveLength(1);
     expect(s.events[0]).toMatchObject({ data: { accountantEmail: 'anna@biuro.example' } });
   });

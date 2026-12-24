@@ -12,6 +12,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => router }));
 vi.mock('@/app/actions/exports', () => actions);
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { NewExportForm, type NewExportFormProps } from '@/components/exports/exports-center';
 import { includeReceivedAfterFormatChange } from '@/lib/exports/form-defaults';
 
@@ -53,7 +54,7 @@ async function render(props: NewExportFormProps = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<NewExportForm currentMonth="2026-10" {...props} />));
+  await act(async () => root!.render(<FirmaKarty id="firma-karty"><NewExportForm currentMonth="2026-10" {...props} /></FirmaKarty>));
   return host;
 }
 
@@ -110,7 +111,7 @@ describe('Nowy plik — KPiR z kosztami (F-058)', () => {
       includeIssued: true,
       includeReceived: true,
       includeCorrections: true,
-    });
+    }, 'firma-karty');
     // Sukces: od razu odświeżamy historię (bez dawnego 3-sekundowego opóźnienia).
     expect(router.refresh).toHaveBeenCalledTimes(1);
   });
@@ -125,6 +126,7 @@ describe('Nowy plik — KPiR z kosztami (F-058)', () => {
     await act(async () => generate(el).click());
     expect(actions.startExportAction).toHaveBeenLastCalledWith(
       expect.objectContaining({ format: 'csv_universal', includeReceived: false }),
+      'firma-karty',
     );
 
     await chooseFormat(el, 'KPiR Excel');
@@ -132,6 +134,7 @@ describe('Nowy plik — KPiR z kosztami (F-058)', () => {
     await act(async () => generate(el).click());
     expect(actions.startExportAction).toHaveBeenLastCalledWith(
       expect.objectContaining({ format: 'kpir_excel', includeIssued: true, includeReceived: true, includeCorrections: true }),
+      'firma-karty',
     );
   });
 
@@ -178,6 +181,7 @@ describe('Nowy plik — JPK_FA bez urzędu skarbowego (blokada z góry)', () => 
     expect(actions.startExportAction).toHaveBeenCalledWith(
       // JPK_FA zawsze bez zakupów — generator ich nie czyta.
       expect.objectContaining({ format: 'jpk_fa', includeIssued: true, includeReceived: false, includeCorrections: true }),
+      'firma-karty',
     );
   });
 
@@ -187,6 +191,6 @@ describe('Nowy plik — JPK_FA bez urzędu skarbowego (blokada z góry)', () => 
     expect(taxOfficeTile(el)).toBeNull();
     expect(generate(el).disabled).toBe(false);
     await act(async () => generate(el).click());
-    expect(actions.startExportAction).toHaveBeenCalledWith(expect.objectContaining({ format: 'kpir_excel' }));
+    expect(actions.startExportAction).toHaveBeenCalledWith(expect.objectContaining({ format: 'kpir_excel' }), 'firma-karty');
   });
 });
