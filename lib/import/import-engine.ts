@@ -14,7 +14,7 @@ import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { InvoiceOrigin } from '@/lib/flo/functions/import-history';
 import type { ParsedInvoice } from './fa3-parser';
-import { dawnyNumerZImportu } from './numer-z-importu';
+import { dawnyNumerZImportu, NUMER_Z_ORYGINALU } from './numer-z-importu';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
 import type { ArchivedKsefXml } from './ksef-xml-archive';
@@ -857,7 +857,7 @@ async function backfillImportedContent(
   try {
     const { data: row, error: readErr } = await supabase
       .from('invoices')
-      .select('fa3_data, sale_date')
+      .select('internal_number, fa3_data, sale_date')
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .single();
@@ -866,7 +866,12 @@ async function backfillImportedContent(
     const { data, error } = await supabase
       .from('invoices')
       .update({
-        fa3_data: { ...stored, ...contentFa3Fields(content) } as unknown as Json,
+        fa3_data: {
+          ...stored,
+          ...contentFa3Fields(content),
+          // Z-084: po uzupełnieniu faktura wchodzi do JPK, więc obok dawnego zapisu zostaje numer z oryginału.
+          ...(row.internal_number?.trim() !== num ? { [NUMER_Z_ORYGINALU]: num } : {}),
+        } as unknown as Json,
         ...(row.sale_date == null ? { sale_date: content.saleDate } : {}),
       })
       .eq('id', invoiceId)

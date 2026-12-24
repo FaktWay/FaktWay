@@ -214,16 +214,26 @@ SELECT count(*) AS do_odblokowania FROM public.ksef_history_items
    AND status IN ('blocked', 'skipped', 'deferred');
 \if :tak
 BEGIN;
-WITH zmiana AS (
-  UPDATE public.ksef_history_items
+WITH naprawa AS (
+  -- Naprawa treści zostaje naprawą (z powiązaniem); reszta — świeże pobranie. Naprawą jest też
+  -- pozycja dawnego importu tej samej faktury (Z-084): bez powiązania skończyłaby jako
+  -- `already_present`, czyli bez uzupełnienia i bez drogi powrotu.
+  SELECT i.id, (:'reason' = 'repair_failed' OR EXISTS (
+           SELECT 1 FROM public.invoices f
+            WHERE f.id = i.invoice_id AND f.tenant_id = i.tenant_id
+              AND f.ksef_number = i.ksef_number AND f.origin = 'ksef_import')) AS tak
+    FROM public.ksef_history_items i
+   WHERE i.tenant_id = :'tenant' AND i.environment = :'env' AND i.reason_code = :'reason'
+     AND i.status IN ('blocked', 'skipped', 'deferred')
+), zmiana AS (
+  UPDATE public.ksef_history_items i
      SET status = 'pending',
-         -- Naprawa treści zostaje naprawą (z powiązaniem); reszta — świeże pobranie.
-         reason_code = CASE WHEN :'reason' = 'repair_failed' THEN 'repair_content' ELSE NULL END,
-         invoice_id = CASE WHEN :'reason' = 'repair_failed' THEN invoice_id ELSE NULL END,
+         reason_code = CASE WHEN n.tak THEN 'repair_content' ELSE NULL END,
+         invoice_id = CASE WHEN n.tak THEN i.invoice_id ELSE NULL END,
          attempts = 0, next_attempt_at = NULL, first_deferred_at = NULL, resolved_at = NULL, detail = NULL
-   WHERE tenant_id = :'tenant' AND environment = :'env' AND reason_code = :'reason'
-     AND status IN ('blocked', 'skipped', 'deferred')
-  RETURNING id
+    FROM naprawa n
+   WHERE n.id = i.id AND i.reason_code = :'reason' AND i.status IN ('blocked', 'skipped', 'deferred')
+  RETURNING i.id
 ), audyt AS (
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   SELECT :'tenant'::uuid, NULL, 'ksef.history.operator', 'ksef_history', NULL,

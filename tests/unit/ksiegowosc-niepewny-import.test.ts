@@ -115,7 +115,7 @@ describe('F11-C4: faktury z importu, których danych FaktWay nie zna pewnie', ()
 
 /**
  * Z-084: po uzupełnieniu adnotacji faktura z dawnym zapisem numeru („FV&#47;1”) nie jest już
- * brakiem, więc wchodzi do ewidencji i plików. Ma tam numer z faktury, a nie zapis z bazy.
+ * brakiem, więc wchodzi do ewidencji i plików. Ma tam numer z oryginału, a nie zapis z bazy.
  */
 describe('Z-084: dawny zapis numeru z importu w JPK_EWP i JPK_PKPIR', () => {
   const OKRES = { od: '2026-01-01', do: '2026-12-31' };
@@ -137,28 +137,16 @@ describe('Z-084: dawny zapis numeru z importu w JPK_EWP i JPK_PKPIR', () => {
     return { ewp, pkpir };
   }
 
-  it.each(['FA&#47;6/09/2026', 'FA&#x2F;6/09/2026'])('%s z importu: numer jak na fakturze', async (zapis) => {
-    const { ewp, pkpir } = await pliki(faktura('f6', zapis, { notes: 'notatka klienta' }));
+  it.each(['FA&#47;6/09/2026', 'FA&#x2F;6/09/2026'])('%s po uzupełnieniu: numer z oryginału', async (zapis) => {
+    const { ewp, pkpir } = await pliki(faktura('f6', zapis, { numer_z_oryginalu: 'FA/6/09/2026' }));
     expect(ewp).toContain('<K_4>FA/6/09/2026</K_4>');
     expect(pkpir).toContain('<K_3A>FA/6/09/2026</K_3A>');
   });
 
-  it('import z origin = app i śladem tylko w notatce: numer jak na fakturze', async () => {
-    const { ewp, pkpir } = await pliki(faktura('f8', 'FA&#x2F;8/09/2026', { origin: 'app', notes: '[import] fa3_xml job=dawny' }));
-    expect(ewp).toContain('<K_4>FA/8/09/2026</K_4>');
-    expect(pkpir).toContain('<K_3A>FA/8/09/2026</K_3A>');
-  });
-
-  it('numer wpisany ręcznie zostaje dosłownie', async () => {
-    const reczna = faktura('f7', 'FA&#47;7/09/2026', { origin: 'app', notes: null });
+  it.each(['app', 'ksef_import', 'file_import'])('bez numeru z oryginału zapis zostaje dosłownie (origin = %s)', async (origin) => {
+    const reczna = faktura('f7', 'FA&#47;7/09/2026', { origin, notes: '[import] ksef_history job=1', numer_z_oryginalu: origin === 'app' ? 'X' : null });
     const odczyt = await czytajFakturyRoku(atrapa([reczna], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });
     if (!odczyt.ok) throw new Error(odczyt.komunikat);
     expect(odczyt.faktury.map((f) => f.numer)).toEqual(['FA&#47;7/09/2026']);
-  });
-
-  it('brak przed uzupełnieniem też podaje numer z faktury', async () => {
-    const wynik = await czytajEwidencje(atrapa([faktura('f8', 'FA&#47;8/09/2026', { import_adnotacje: null })], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });
-    if (!wynik.ok) throw new Error(wynik.komunikat);
-    expect(wynik.ewidencja.braki.map((b) => b.dokument)).toEqual(['FA/8/09/2026']);
   });
 });

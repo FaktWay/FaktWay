@@ -5,6 +5,7 @@ import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import { NUMER_Z_ORYGINALU } from '@/lib/import/numer-z-importu';
 import { buildInvoiceFromForm, draftInvoiceRow } from '@/lib/invoices/build-from-form';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { generateFA3Xml } from '@/lib/xml/fa3-generator';
@@ -18,7 +19,7 @@ const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `K${n}`, internal_number: `FV/${n}`,
   issue_date: '2026-11-10', sale_date: '2026-11-09', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
   advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca', inbox_seller_name: null,
-  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, notes: null,
+  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, numer_z_oryginalu: null,
   parent_invoice_id: null, file_type: null, metadata_type: null, file_lines: null, annotations: null, annotation_problems: null, sale_dates: null,
   seller_country: 'PL', buyer_country: 'PL', ...o,
 });
@@ -116,10 +117,10 @@ describe('czytajFakturyFirmy: które faktury', () => {
     expect(await jedna({ direction: 'incoming', ksef_number: nr(1, '20261110'), origin: 'ksef_inbox', seller_name: null, inbox_seller_name: 'Dostawca' })).toMatchObject({ kontrahent: 'Dostawca' });
   });
 
-  it('Z-084: dawny zapis numeru z importu jest rozkodowany jak w JPK, a wpisany ręcznie zostaje', async () => {
-    expect(await jedna({ origin: 'ksef_import', internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV/1' });
-    expect(await jedna({ origin: 'app', notes: '[import] fa3_xml job=dawny', internal_number: 'FV&#x2F;1' })).toMatchObject({ numerDokumentu: 'FV/1' });
-    expect(await jedna({ internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV&#47;1' });
+  it('Z-084: po uzupełnieniu numer z oryginału jak w JPK, a bez niego zapis z bazy', async () => {
+    const zapis = { origin: 'ksef_import', internal_number: 'FV&#47;1' };
+    expect(await jedna({ ...zapis, numer_z_oryginalu: 'FV/1' })).toMatchObject({ numerDokumentu: 'FV/1' });
+    expect(await jedna(zapis)).toMatchObject({ numerDokumentu: 'FV&#47;1' });
   });
 
   it('czyta wszystkie strony, a błąd drugiej strony to wyjątek, nie krótsza lista', async () => {
@@ -265,6 +266,12 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
         tenantId: T, direction: 'outgoing', origin: 'ksef_import', ksefStatus: 'accepted', ksefEnvironment: 'test', ksefAcceptedAt: null, ksefNumber: null, notes: null, provenance: {},
       }, content, amounts));
     }
+    // Prawdziwy wiersz przez `widok`, więc sprawdza też ścieżkę kolumny, wspólną z ewidencją i JPK_FA.
+    it('Z-084: numer z oryginału czytany z zapisanego fa3_data', async () => {
+      const w = zBazy({ direction: 'outgoing', origin: 'ksef_import', internal_number: 'FV&#47;1', issue_date: '2026-11-10', net_total: 1, vat_total: 0, currency: 'PLN', fa3_data: { [NUMER_Z_ORYGINALU]: 'FV/1' } });
+      expect((await czytaj([w]))[0]).toMatchObject({ numerDokumentu: 'FV/1' });
+    });
+
     const oczekiwana = { ...wzor, stawki: ['23', '8'] };
 
     it.each([false, true])('metoda kasowa: %s', async (kasowa) => {

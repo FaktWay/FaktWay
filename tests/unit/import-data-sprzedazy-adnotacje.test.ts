@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MemoryTables } from './helpers/baza-w-pamieci';
+import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
 
 const db = vi.hoisted(() => ({ tables: {} as MemoryTables, failUpdateOf: [] as string[] }));
 vi.mock('@/lib/supabase/server', async () => {
@@ -14,6 +14,7 @@ vi.mock('@/lib/supabase/admin', async () => {
 
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
+import { jpkFaBlocker } from '@/lib/exports/jpk-fa-readiness';
 import { generateJpkFa } from '@/lib/exports/jpk-fa-generator';
 import { validateJpkFa } from '@/lib/exports/jpk-fa-validator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
@@ -399,12 +400,12 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     const row = stored('FV/STARA/2');
     const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
     Object.assign(row, { internal_number: zapis, notes: 'notatka klienta', fa3_data: { import: meta, parsed } });
-    // Komunikat odmowy też podaje numer, który klient zna z oryginału.
-    await expectJpkRefusal('FV/STARA/2', /zaimportowana przed .*uzupełnia te dane automatycznie/i);
+    await expectJpkRefusal(zapis, /zaimportowana przed .*uzupełnia te dane automatycznie/i);
 
     expect((await importXml(xml, { ksef })).invoicesFailed).toBe(0);
     expect(db.tables.invoices).toHaveLength(1);
     expect(row.internal_number).toBe(zapis);
+    expect(row.fa3_data).toMatchObject({ numerZOryginalu: 'FV/STARA/2' });
 
     const fa = await jpkFa();
     expect(fa).toContain('<P_2A>FV/STARA/2</P_2A>');
@@ -447,27 +448,49 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     expect(v7m).not.toMatch(/DowodZakupu|ZAKUP\/1/);
   });
 
-  it('Z-084: numer wpisany ręcznie z „&#47;” zostaje w danych do JPK dosłownie', async () => {
+  it.each([null, '[import] wpisane przez klienta'])('Z-084: numer wpisany ręcznie z „&#47;” zostaje w danych do JPK dosłownie (notatka: %s)', async (notes) => {
     await importXml(xml23('FV/RECZNA/1'));
-    Object.assign(stored('FV/RECZNA/1'), { internal_number: 'FV&#47;RECZNA/1', origin: 'app', notes: null });
+    Object.assign(stored('FV/RECZNA/1'), { internal_number: 'FV&#47;RECZNA/1', origin: 'app', notes });
     expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
   });
 
-  it.each(['FV&#47;NOTATKA/1', 'FV&#x2F;NOTATKA/1'])('Z-084: import z origin = app i śladem tylko w notatce, %s: JPK podaje numer rozkodowany', async (zapis) => {
-    await importXml(xml23('FV/NOTATKA/1'));
-    Object.assign(stored('FV/NOTATKA/1'), { internal_number: zapis, origin: 'app', notes: '[import] fa3_xml job=dawny' });
-
-    const fa = await jpkFa();
-    expect(fa).toContain('<P_2A>FV/NOTATKA/1</P_2A>');
-    const v7m = await jpkV7m();
-    expect(v7m).toContain('<DowodSprzedazy>FV/NOTATKA/1</DowodSprzedazy>');
-    for (const plik of [fa, v7m]) expect(plik).not.toMatch(/#47;|#x2F;/);
+  it('Z-084: komunikat o wstrzymanym JPK po uzupełnieniu podaje numer z oryginału', async () => {
+    // P_23: procedura, której JPK z FaktWay nie wykazuje, więc faktura dalej go wstrzymuje.
+    const xml = flag(xml23('FV/POWOD/1'), 'P_23', '1');
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    const row = stored('FV/POWOD/1');
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    Object.assign(row, { internal_number: 'FV&#x2F;POWOD/1', fa3_data: { import: meta, parsed } });
+    const powod = () => jpkFaBlocker(memoryClient(db.tables) as unknown as Parameters<typeof jpkFaBlocker>[0], {
+      tenantId: T, periodStart: '2026-09-01', periodEnd: '2026-09-30', includeCorrections: false,
+    });
+    expect(await powod()).toContain('FV&#x2F;POWOD/1');
+    await importXml(xml, { ksef });
+    expect(await powod()).toContain('FV/POWOD/1');
   });
 
-  it('Z-084: dawny zapis numeru faktury korygowanej też jest rozkodowany', async () => {
+  // Od Z-013 parser sam rozkodowuje odwołania, więc „&#47;” w bazie to wtedy prawdziwa część numeru.
+  it('Z-084: numer z KSeF z dosłownym „&#47;” zostaje w JPK bez zmian, także po ponownym imporcie', async () => {
+    const xml = replaceOnce(xml23('FV/DOSLOWNY/1'), '<P_2>FV/DOSLOWNY/1</P_2>', '<P_2>FV&amp;#47;DOSLOWNY/1</P_2>');
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    const row = stored('FV&#47;DOSLOWNY/1');
+    expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;DOSLOWNY/1']);
+
+    // Bez adnotacji, więc ponowny import naprawdę uzupełnia fakturę; numer jest ten sam, więc nic obok nie zapisuje.
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    row.fa3_data = { import: meta, parsed };
+    expect((await importXml(xml, { ksef })).invoicesFailed).toBe(0);
+    expect(row.fa3_data).toHaveProperty('annotations');
+    expect(row.fa3_data).not.toHaveProperty('numerZOryginalu');
+    expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;DOSLOWNY/1']);
+  });
+
+  it('Z-084: faktura korygowana z dawnym zapisem też ma numer z oryginału', async () => {
     for (const numer of ['FV/PIERWOTNA/1', 'KOR/1']) await importXml(xml23(numer));
     const pierwotna = stored('FV/PIERWOTNA/1');
-    Object.assign(pierwotna, { internal_number: 'FV&#47;PIERWOTNA/1' });
+    Object.assign(pierwotna, { internal_number: 'FV&#47;PIERWOTNA/1', fa3_data: { ...(pierwotna.fa3_data as object), numerZOryginalu: 'FV/PIERWOTNA/1' } });
     Object.assign(stored('KOR/1'), { invoice_kind: 'correction', parent_invoice_id: pierwotna.id });
 
     const faktury = (await exportData()).issuedInvoices;

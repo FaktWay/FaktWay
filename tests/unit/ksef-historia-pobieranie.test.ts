@@ -774,6 +774,8 @@ describe('pobranie → archiwum → odczyt → silnik', () => {
         id: 'dawna', internal_number, notes, sale_date: '2026-09-08', xml_storage_path: `${TENANT}/ksef-import/${N}.xml`,
         fa3_data: { import: { importJobId: 'dawny' }, annotations: { cashMethod: 1, splitPayment: 2 } },
       });
+      // Numer z oryginału obok dawnego zapisu, a przy zwykłym nic.
+      expect((rows('invoices')[0]!.fa3_data as Record<string, unknown>).numerZOryginalu).toBe(internal_number === NUMER ? undefined : NUMER);
       expect(rows('xml_documents')).toEqual([expect.objectContaining({ invoice_id: 'dawna', storage_path: `${TENANT}/ksef-import/${N}.xml` })]);
     });
   });

@@ -16,7 +16,7 @@ vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async ()
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
-import { numerDokumentu } from '@/lib/import/numer-z-importu';
+import { dawnyNumerZImportu, numerDokumentu, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -113,19 +113,32 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
   });
 });
 
-describe('Z-084: numerDokumentu', () => {
+describe('Z-084: dawny zapis numeru i numer z oryginału', () => {
   it.each([
     ['FV&#47;1&#x2F;2026', 'FV/1/2026'],
     ['A&B&#47;1', 'A&B/1'],
     ['A&amp;B&#47;1', 'A&B/1'],
     // Jedno przejście: rozkodowany „&” nie tworzy nowego odwołania.
     ['FV&#38;#47;1', 'FV&#47;1'],
-    // Bez odwołania liczbowego zapis zostaje, a numer nigdy nie jest pusty.
-    ['A&amp;B/1', 'A&amp;B/1'],
-    ['&#0;', '&#0;'],
-  ])('numer z importu %s to %s, a wpisany ręcznie zostaje', (internal_number, numer) => {
-    expect(numerDokumentu({ internal_number, origin: 'ksef_import', notes: null })).toBe(numer);
-    expect(numerDokumentu({ internal_number, origin: 'app', notes: null })).toBe(internal_number);
+    ['A&amp;B/1', null],
+  ])('rozpoznanie tej samej faktury: %s z importu to %s, a wpisany ręcznie się nie liczy', (internal_number, numer) => {
+    expect(dawnyNumerZImportu({ internal_number, origin: 'ksef_import', notes: null })).toBe(numer);
+    expect(dawnyNumerZImportu({ internal_number, origin: 'app', notes: null })).toBeNull();
+  });
+
+  it.each([
+    [{ numerZOryginalu: 'FV/1' }, 'FV/1'],
+    [{ parsed: {} }, 'FV&#47;1'],
+    [{ numerZOryginalu: '' }, 'FV&#47;1'],
+    [{ numerZOryginalu: 5 }, 'FV&#47;1'],
+    [null, 'FV&#47;1'],
+    [[], 'FV&#47;1'],
+  ])('numer do plików przy fa3_data %j: %s', (fa3, numer) => {
+    expect(numerDokumentu({ internal_number: 'FV&#47;1', origin: 'ksef_import', numer_z_oryginalu: numerZOryginalu(fa3) })).toBe(numer);
+  });
+
+  it.each(['app', 'file_import', 'ksef_inbox', null])('klucz dopisany fakturze z origin = %s się nie liczy', (origin) => {
+    expect(numerDokumentu({ internal_number: 'FV/1', origin, numer_z_oryginalu: 'X' })).toBe('FV/1');
   });
 });
 

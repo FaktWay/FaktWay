@@ -26,7 +26,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import { amountsOf, JpkFaCorrectionNotSupportedError, type JpkInvoice } from '@/lib/exports/jpk-fa-generator';
 import { attachKsefLineFields, importedContentFlags } from '@/lib/exports/data-fetcher';
-import { numerDokumentu } from '@/lib/import/numer-z-importu';
+import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { jpkAnnotationsFromJson } from '@/lib/xml/fa3-annotations';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -41,7 +41,7 @@ interface PeriodInvoice {
   invoice_kind: string | null;
   invoice_type: string | null;
   origin: string | null;
-  notes: string | null;
+  numer_z_oryginalu: string | null;
   net_total: number | string | null;
   vat_total?: number | string | null;
   /** C5c: `fa3_data.lineAmountProblems` / `lineAmountTotalsUnknown` aliasami. */
@@ -84,7 +84,7 @@ async function unsupportedDocumentReason(
     let query = client
       .from('invoices')
       .select(
-        'id, internal_number, ksef_number, invoice_kind, invoice_type, origin, notes, net_total, vat_total, annotations:fa3_data->annotations, annotation_problems:fa3_data->annotationProblems, sale_dates:fa3_data->saleDates, ksef_markers:fa3_data->ksefMarkers, receipt:fa3_data->receipt, line_amount_problems:fa3_data->lineAmountProblems, line_amount_totals_unknown:fa3_data->lineAmountTotalsUnknown, ksef_line_fields:fa3_data->ksefLineFields',
+        `id, internal_number, ksef_number, invoice_kind, invoice_type, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}, net_total, vat_total, annotations:fa3_data->annotations, annotation_problems:fa3_data->annotationProblems, sale_dates:fa3_data->saleDates, ksef_markers:fa3_data->ksefMarkers, receipt:fa3_data->receipt, line_amount_problems:fa3_data->lineAmountProblems, line_amount_totals_unknown:fa3_data->lineAmountTotalsUnknown, ksef_line_fields:fa3_data->ksefLineFields`,
         count ? { count: 'exact', head } : undefined,
       )
       .eq('tenant_id', params.tenantId)
