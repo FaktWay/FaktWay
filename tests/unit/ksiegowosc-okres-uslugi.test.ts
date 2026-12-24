@@ -265,6 +265,8 @@ describe('pytanie i brak', () => {
     // Najem włączony, ale pozycja ma inną stawkę: to nie czynsz.
     expect(await pytaniaDla({ faktury: [zwykla], pozycje: [{ id: 'l1', invoice_id: 'zwykla', net_amount: 100, ryczalt_rate: 12 }] })).toEqual([]);
     expect(await pytaniaDla({ faktury: [zwykla] })).toEqual(['ZWYKLA']);
+    // Stawka najmu ponad progiem 100 000 zł to też czynsz.
+    expect(await pytaniaDla({ faktury: [zwykla], pozycje: [{ id: 'l1', invoice_id: 'zwykla', net_amount: 100, ryczalt_rate: 12.5 }] })).toEqual(['ZWYKLA']);
     expect(await pytaniaDla({ profil: 'ryczalt', faktury: [cykliczna('cykl', '2027-05-10', 100)] })).toEqual(['CYKL']);
     expect(await pytaniaDla({ profil: 'ryczalt', faktury: [faktura('pozniej', '2027-05-10', 100, { sale_date: '2027-06-01' })] })).toEqual(['POZNIEJ']);
     const zImportu = await ewidencja({ profil: 'ryczalt', faktury: [importowana] });
@@ -414,6 +416,12 @@ describe('pytanie i brak', () => {
   it('odległa data sprzedaży: brak zostaje przy miesiącu wystawienia i sprzedaży', async () => {
     const b = { faktury: [cykliczna('literowka', '2027-10-02', 100, { sale_date: '2024-05-31' })], profil: 'ryczalt' as const };
     expect([await przychod(b, '2027-09'), await przychod(b, '2027-10'), await przychod(b, '2027-11')]).toEqual(['brak', 'brak', 'brak']);
+  });
+
+  it('zaliczka z brzegu roku nie wchodzi z grudnia do stycznia, choć program czyta poprzedni rok', async () => {
+    const faktury = [faktura('zal', '2026-12-10', 500, { invoice_kind: 'advance', invoice_type: 'ZAL' }), cykliczna('czynsz', '2026-12-28', 100)];
+    const w = await ewidencja({ faktury, profil: 'ryczalt', odpowiedzi: [odp('szablon-1', { okres: 'nastepny' }, 'szablon')] });
+    expect([w.ewidencja.wiersze.map((x) => x.dowod), w.ewidencja.pominiete, w.ewidencja.braki]).toEqual([['CZYNSZ'], [], []]);
   });
 
   it('nieodczytane odpowiedzi to odmowa, nie kwota z dat', async () => {

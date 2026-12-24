@@ -15,7 +15,12 @@
  *
  * Usługa za okres (R-0039-v4, Z-074) jest przychodem ostatniego dnia okresu, więc
  * dochodzą faktury wystawione poza rokiem: z roku poprzedniego (okres ma najwyżej
- * rok) i styczniowe za grudzień (`fakturyZBrzegowRoku`). Okres zna tylko klient (`pytania-dane.ts`).
+ * rok) i styczniowe za grudzień (`fakturyZBrzegowRoku`). Okres zna tylko klient (`pytania-dane.ts`;
+ * tabela 00260 i zasady są na `main` od #1341).
+ *
+ * Księgą firmy z modułem jest ta ewidencja albo KPiR modułu. Stary raport KPiR i jego eksport (`lib/reports/kpir-data.ts`,
+ * `lib/exports/kpir-generator.ts`) to podgląd dokumentów według dat na fakturach i sam odsyła tutaj (decyzja D20,
+ * `odeslanie.ts`); zaliczek z Z-073 też nie przelicza.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -520,7 +525,7 @@ function okresZPliku(w: WierszFaktury): DokumentOkresu['okresZPliku'] {
 const PIERWSZY_ROK = 2026;
 
 /**
- * Czy faktura ma pozycję ze stawką najmu przy najmie włączonym w ustawieniach; ta sama stawka co próg najmu (`progNajmu`).
+ * Czy faktura ma pozycję ze stawką najmu (do progu albo ponad nim) przy najmie włączonym w ustawieniach.
  * Liczą się ustawienia z miesiąca faktury i z sąsiednich: czynsz za styczeń z fakturą z grudnia ma pytanie także wtedy,
  * gdy najem albo pierwsze ustawienia zaczynają się 1 stycznia, a czynsz z dołu, gdy najem właśnie się skończył.
  */
@@ -528,12 +533,12 @@ function maNajem(w: WierszFaktury, wersje: readonly WersjaProfilu[], pozycje: Fa
   const dni = miesiaceMozliwe({ dataWystawienia: w.issue_date, dataSprzedazy: w.sale_date }, 'szablon').flatMap((m) => Object.values(monthRange(m)));
   const zNajmem = new Set(dni.map((d) => wersjaNa(wersje, d)).filter((v): v is WersjaProfilu => v?.najem === true));
   if (zNajmem.size === 0) return false;
-  // Czynsz ze stycznia za grudzień: parametrów nowego roku może jeszcze nie być, więc stawka z ostatniego roku, który ją ma.
-  let stawka: number | null = null;
-  for (let rok = Number(w.issue_date.slice(0, 4)); stawka === null && rok >= PIERWSZY_ROK; rok--) stawka = parametryRoku(rok)?.ryczalt.liczby.stawka8_5.wartosc ?? null;
-  // Faktura z grudnia 2025 r. za styczeń: najwcześniejszy rok z parametrami.
-  stawka ??= parametryRoku(PIERWSZY_ROK)?.ryczalt.liczby.stawka8_5.wartosc ?? null;
-  return [...zNajmem].some((v) => (pozycje ?? [{ stawkaRyczaltu: null }]).some((p) => stawkaRyczaltuPozycji(p.stawkaRyczaltu, v) === stawka));
+  // Czynsz ze stycznia za grudzień: parametrów nowego roku może jeszcze nie być, więc stawki z ostatniego roku, który je ma,
+  // a przy fakturze sprzed pierwszego roku modułu z tego pierwszego.
+  const lata = Array.from({ length: Math.max(1, Number(w.issue_date.slice(0, 4)) - PIERWSZY_ROK + 1) }, (_, i) => PIERWSZY_ROK + i).reverse();
+  const liczby = lata.map((rok) => parametryRoku(rok)?.ryczalt.liczby).find((l) => l != null && l.stawka8_5.wartosc !== null);
+  const stawki = [liczby?.stawka8_5.wartosc, liczby?.stawkaPonadProg8_5.wartosc].filter((x): x is number => typeof x === 'number');
+  return [...zNajmem].some((v) => (pozycje ?? [{ stawkaRyczaltu: null }]).some((p) => stawki.includes(stawkaRyczaltuPozycji(p.stawkaRyczaltu, v) ?? -1)));
 }
 
 /** Czy okres faktury z brzegu może wypaść w czytanym roku: inaczej do tego roku nie należy. */
@@ -634,6 +639,7 @@ export async function czytajFakturyRoku(
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
     const doKsiegi = [...wiersze, ...dolaczone];
+    // Dołączone z brzegów to tylko zwykłe faktury i ich korekty (`okresyFaktur`), więc zaliczek i rozliczeń wśród nich nie ma.
     const zaliczki = await zaliczkiOkresowe(client, tenantId, srodowisko, wiersze);
     const faktury = doKsiegi.map((w) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne.dni, okresy.get(w.id) ?? null));
     return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost), pytania };

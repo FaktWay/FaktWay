@@ -314,10 +314,12 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
 
   it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, choć faktura pierwotna jest z marca', async () => {
     for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
-      const { client } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
+      const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
+      // Z-074: okres faktury pierwotnej trzeba znać przy każdej korekcie, więc czytamy ją raz, po id.
+      expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
   });
 });
