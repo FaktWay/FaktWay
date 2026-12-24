@@ -83,7 +83,7 @@ async function usunKonto(userId: string) {
 
 async function sprzatnij() {
   await ok(admin.from('biura').delete().eq('id', BIURO));
-  for (const tabela of ['biuro_kwoty', 'biuro_miesiace']) await ok(admin.from(tabela).delete().in('tenant_id', FIRMY));
+  for (const tabela of ['biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace']) await ok(admin.from(tabela).delete().in('tenant_id', FIRMY));
   await ok(admin.from('memberships').delete().in('organization_id', FIRMY));
 }
 
@@ -110,6 +110,7 @@ describe.skipIf(!hasDatabase)('usunięcie konta a biuro rachunkowe na prawdziwej
       biuro_id: BIURO, tenant_id: f, miesiac: '2026-11-01', wersja: 1, rodzaj: 'zdrowotna', kwota_gr: 43_258,
       termin: '2026-12-21', zatwierdzil: osoba, zatwierdzono_o: '2026-12-10T10:00:00Z',
     }))));
+    await ok(admin.from('biuro_kwoty_wpisane').insert(FIRMY.map((f) => ({ biuro_id: BIURO, tenant_id: f, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 43_258, wpisal: osoba }))));
   });
 
   afterAll(async () => {
@@ -120,6 +121,8 @@ describe.skipIf(!hasDatabase)('usunięcie konta a biuro rachunkowe na prawdziwej
   it('jedyna osoba: biuro i powiązania znikają, firmy, miesiące i kwoty zostają z pustym biuro_id', async () => {
     const kwoty = await wiersze('biuro_kwoty', '*');
     const miesiace = await wiersze('biuro_miesiace', '*');
+    const wpisane = await wiersze('biuro_kwoty_wpisane', '*');
+    expect(wpisane).toHaveLength(2);
     expect(kwoty).toHaveLength(2);
     expect(miesiace).toHaveLength(2);
 
@@ -131,6 +134,7 @@ describe.skipIf(!hasDatabase)('usunięcie konta a biuro rachunkowe na prawdziwej
     expect((await ok(admin.from('tenants').select('id').in('id', FIRMY).order('id'))).data).toEqual(FIRMY.map((id) => ({ id })));
     // Poza biurem i osobą, która zatwierdziła, nic się w nich nie zmienia.
     expect(await wiersze('biuro_kwoty', '*')).toEqual(kwoty.map((k) => ({ ...k, biuro_id: null, zatwierdzil: null })));
+    expect(await wiersze('biuro_kwoty_wpisane', '*')).toEqual(wpisane.map((k) => ({ ...k, biuro_id: null, wpisal: null })));
     expect(await wiersze('biuro_miesiace', '*')).toEqual(miesiace.map((w) => ({ ...w, biuro_id: null, zatwierdzil: null })));
     expect(m.polecenia).toEqual(['ListObjectsV2Command']);
     const wpisy = await ok(admin.from('audit_logs').select('tenant_id, user_id').eq('action', 'biuro.deleted').eq('entity_id', BIURO));
