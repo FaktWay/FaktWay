@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { monthLabel } from '@/lib/expenses/month';
@@ -15,6 +16,7 @@ import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
+import { Odpowiedzi } from './_components/odpowiedzi';
 import { Wyjatki } from './_components/wyjatki';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +34,7 @@ function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
 /**
  * „Miesiąc klienta” (Z-031): jedna firma i jeden miesiąc na jednej stronie.
  * Wejście czyta firmę z adresu i nie zmienia aktywnej firmy w ciasteczku. Do
- * komponentów przeglądarki idą tylko wyjątki, nigdy całe `DaneKlienta`: wynik
+ * komponentów przeglądarki idą tylko wyjątki i odpowiedzi klienta, nigdy całe `DaneKlienta`: wynik
  * modułu ma też kwoty podatku dochodowego i VAT, których strona nie pokazuje.
  */
 export default async function MiesiacKlientaPage({ params, searchParams }: {
@@ -42,7 +44,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   await wymagajDostepuDoBiura();
   const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(zAdresu);
-  const wynik = await czytajMiesiacKlienta(tenantId, miesiac);
+  const [wynik, odpowiedzi] = await Promise.all([czytajMiesiacKlienta(tenantId, miesiac), czytajOdpowiedziKlienta(tenantId, miesiac)]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
   const powrot = (
@@ -73,6 +75,10 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   const spolka = dane.rodzaj === 'spolka';
   const lista = listaKontrolna(dane).filter((w) => !spolka || WIERSZE_SPOLKI.includes(w.id));
 
+  const pytaniaKlienta = (
+    <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
+  );
+
   return (
     <div className="flex flex-col gap-6">
       {powrot}
@@ -94,6 +100,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       {spolka ? (
         <>
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
+          {pytaniaKlienta}
           <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
             <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
             <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Pliku JPK_V7M z tego miesiąca nikt tu jeszcze nie sprawdził.</p>
@@ -102,6 +109,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       ) : (
         <>
           <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+          {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
           <Kwoty wyliczenie={dane.wyliczenie} />
         </>

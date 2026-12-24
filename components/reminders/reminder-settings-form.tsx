@@ -8,6 +8,7 @@ import {
   type ReminderSettingsPayload,
   updateReminderSettingsAction,
 } from '@/app/actions/reminders';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -80,6 +81,7 @@ export function ReminderSettingsForm({
   initialSettings,
   tenantName,
 }: Props) {
+  const firma = useFirmaKarty();
   const [settings, setSettings] = useState<Settings>(() =>
     rowToSettings(initialSettings, tenantName),
   );
@@ -91,7 +93,7 @@ export function ReminderSettingsForm({
 
   const handleSave = () => {
     startSave(async () => {
-      const result = await updateReminderSettingsAction(toPayload(settings));
+      const result = await updateReminderSettingsAction(toPayload(settings), firma);
       if (result.success) {
         toast.success('Ustawienia zapisane');
       } else {

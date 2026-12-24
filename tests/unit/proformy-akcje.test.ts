@@ -266,7 +266,7 @@ describe('addQuoteContractorAction', () => {
       source: 'gus',
       data: { nip: '1234567890', name: 'Kontrahent Testowy', addressLine1: 'ul. Klienta 10', addressLine2: '02-001 Warszawa' },
     });
-    expect(await addQuoteContractorAction('123-456-78-90')).toEqual({
+    expect(await addQuoteContractorAction('123-456-78-90', TENANT)).toEqual({
       success: true,
       contractor: { id: KONTRAHENT, name: 'Kontrahent Testowy', nip: '1234567890', email: ODBIORCA },
     });
@@ -275,7 +275,7 @@ describe('addQuoteContractorAction', () => {
 
   it('rola spoza listy: bez wyszukania', async () => {
     mocks.auth.mockResolvedValue(sesja(TENANT, 'viewer'));
-    expect(await addQuoteContractorAction('1234567890')).toMatchObject({ success: false });
+    expect(await addQuoteContractorAction('1234567890', TENANT)).toMatchObject({ success: false });
     expect(mocks.lookup).not.toHaveBeenCalled();
   });
 });

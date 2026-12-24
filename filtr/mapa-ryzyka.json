@@ -150,6 +150,7 @@
         "lib/ksiegowosc/ewidencja-pliki.ts",
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
+        "lib/biuro/korygowane-faktury.ts",
         "lib/biuro/ocena-jpk.ts"
       ]
     },
@@ -1182,6 +1183,7 @@
         "supabase/migrations/00246_biuro_klienta.sql",
         "supabase/migrations/00250_biuro_poprzednia_zaplata.sql",
         "supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql",
+        "supabase/migrations/00257_biuro_klienci_bez_dostepu.sql",
         "lib/biuro/biuro-klienta.ts",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "app/api/mobile/v1/biuro/**",
@@ -1193,6 +1195,8 @@
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",
+        "app/actions/biuro-odpowiedzi.ts",
+        "lib/biuro/odpowiedzi.ts",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },

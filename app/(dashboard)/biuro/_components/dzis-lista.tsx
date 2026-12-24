@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
@@ -73,27 +74,65 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
   }
 }
 
+/** „5 klientów z miesiącem gotowym…”; miesiąc, który trwa, nie jest gotowy, więc zostaje sam brak spraw. */
+function opisPozaLista(firmy: readonly BiuroStanMiesiacaRow[], trwa: boolean): string {
+  const ile = countLabel(firmy.length, ['klient', 'klienci', 'klientów']);
+  if (!trwa) return `${ile} z miesiącem gotowym albo zatwierdzonym`;
+  return `${ile} bez otwartych spraw${firmy.some(byloZatwierdzone) ? ' albo z miesiącem zatwierdzonym' : ''}`;
+}
+
+/** Lista pracy bez wierszy: miesiąc trwa, działalności czekają na zatwierdzenie albo naprawdę nie ma nic. */
+function PustaLista({ wiersze, miesiac, trwa }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; trwa: boolean }) {
+  // Spółek się nie zatwierdza (Z-035), więc na nic nie czekają.
+  const doZatwierdzenia = wiersze.filter((w) => w.rodzaj === 'dzialalnosc' && stanKlienta(w, trwa) === 'gotowy').length;
+  let tytul = 'Nie ma nic do zrobienia';
+  let opis: ReactNode = 'Każdy klient ma ten miesiąc gotowy albo zatwierdzony.';
+  if (trwa) {
+    tytul = 'Na razie niczego nie brakuje';
+    opis = 'Miesiąc jeszcze trwa, więc mogą dojść nowe dokumenty.';
+  } else if (doZatwierdzenia > 0) {
+    const czeka = plural(doZatwierdzenia, ['czeka', 'czekają', 'czeka']);
+    tytul = `${countLabel(doZatwierdzenia, ['działalność', 'działalności', 'działalności'])} ${czeka} na zatwierdzenie`;
+    opis = (
+      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=gotowy&rodzaj=dzialalnosc`} prefetch={false}>
+        Pokaż na liście klientów
+      </Link>
+    );
+  }
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyTitle>{tytul}</EmptyTitle>
+        <EmptyDescription>{opis}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+interface DzisListaProps {
+  wiersze: readonly BiuroStanMiesiacaRow[];
+  miesiac: string;
+  /** Z serwera (`miesiacTrwa`). */
+  trwa: boolean;
+  /** RRRR-MM-DD w Warszawie. */
+  dzis: string;
+}
+
 /**
- * Lista pracy biura. Firma gotowa albo zatwierdzona nie zajmuje wiersza, jest
- * tylko w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę. `dzis` to RRRR-MM-DD w Warszawie.
+ * Lista pracy biura. Firma bez otwartych spraw albo zatwierdzona nie zajmuje wiersza,
+ * jest tylko w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę.
  */
-export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; dzis: string }) {
+export function DzisLista({ wiersze, miesiac, trwa, dzis }: DzisListaProps) {
   const grupy = GRUPY.map((g) => {
-    const firmy = wiersze.filter((w) => stanKlienta(w) === g.id);
+    const firmy = wiersze.filter((w) => stanKlienta(w, trwa) === g.id);
     return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
   }).filter((g) => g.firmy.length > 0);
-  const pozaLista = wiersze.length - grupy.reduce((suma, g) => suma + g.firmy.length, 0);
+  const naLiscie = new Set(grupy.flatMap((g) => g.firmy));
+  const pozaLista = wiersze.filter((w) => !naLiscie.has(w));
 
   return (
     <div className="flex min-w-0 flex-col gap-6 xl:flex-1">
-      {grupy.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyTitle>Nie ma nic do zrobienia</EmptyTitle>
-            <EmptyDescription>Każdy klient ma ten miesiąc gotowy albo zatwierdzony.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
+      {grupy.length === 0 ? <PustaLista wiersze={wiersze} miesiac={miesiac} trwa={trwa} /> : null}
       {grupy.map((g) => (
         <section key={`${miesiac}-${g.id}`} aria-labelledby={`dzis-${g.id}`} className="flex flex-col gap-2">
           <h2 id={`dzis-${g.id}`} className="text-sm font-medium">
@@ -120,13 +159,13 @@ export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroS
           />
         </section>
       ))}
-      {pozaLista > 0 ? (
+      {pozaLista.length > 0 ? (
         <Link
           href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`}
           prefetch={false}
           className="text-muted-foreground hover:text-foreground w-fit py-1 text-sm underline underline-offset-4"
         >
-          {countLabel(pozaLista, ['klient', 'klienci', 'klientów'])} z miesiącem gotowym albo zatwierdzonym
+          {opisPozaLista(pozaLista, trwa)}
         </Link>
       ) : null}
     </div>

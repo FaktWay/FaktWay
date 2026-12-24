@@ -126,6 +126,9 @@ export async function przypomnijOTerminie(
     pozycje: bezKwot ? null : dane.pozycje,
     profil,
     bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true,
+    // Z-071: firma bez VAT ma tu zawsze `ok: false` (każda sekcja bez podpisu albo zasłonięta przed klientem, a pozycji VAT nie ma).
+    // `dane.ok` z `bezKwot` to firma z VAT z brakiem albo błędem VAT: jej treść zostaje bez zmian (kryterium 3).
+    brakSkladekSpolecznych: !dane.ok && dane.brakSkladekSpolecznych === true,
     vatBiura: dane.ok ? dane.vatBiura : undefined,
   };
   let pozycje = niezaplacone(wejscie);

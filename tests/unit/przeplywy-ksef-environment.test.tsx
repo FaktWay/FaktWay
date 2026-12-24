@@ -104,6 +104,8 @@ function client(options: {
           ordering.push(column);
           return builder;
         },
+        // Ustawienia firmy (zwolnienie z VAT): czynny podatnik.
+        maybeSingle: async () => ({ data: table === 'tenants' ? { vat_exemption_basis: null } : null, error: null }),
         range: (from: number, to: number) => {
           range = [from, to];
           ranges.push({ table, from, to });

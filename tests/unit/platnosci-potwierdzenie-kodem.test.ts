@@ -58,12 +58,12 @@ beforeEach(() => {
 
 describe('sesja po biometrii', () => {
   it('Checkout: przejście na ekran kodu i powrót do Abonamentu, bez Stripe', async () => {
-    await expect(startCheckoutAction('monthly', true)).rejects.toThrow(STEP_UP);
+    await expect(startCheckoutAction('monthly', true, undefined, 't-1')).rejects.toThrow(STEP_UP);
     expect(s.createCheckoutSession).not.toHaveBeenCalled();
   });
 
   it('Portal klienta: to samo', async () => {
-    await expect(openCustomerPortalAction()).rejects.toThrow(STEP_UP);
+    await expect(openCustomerPortalAction(undefined, 't-1')).rejects.toThrow(STEP_UP);
     expect(s.createPortalSession).not.toHaveBeenCalled();
   });
 });
@@ -72,6 +72,17 @@ describe('konto bez 2FA przy włączonej fladze: dotychczasowy komunikat „wł�
   it('Checkout wraca z kodem błędu, nie na ekran kodu', async () => {
     s.flag = true;
     s.mfa = 'enrollment_required';
-    await expect(startCheckoutAction('monthly', true)).rejects.toThrow('redirect:/settings/billing?error=mfa-required');
+    await expect(startCheckoutAction('monthly', true, undefined, 't-1')).rejects.toThrow('redirect:/settings/billing?error=mfa-required');
+  });
+});
+
+describe('płatność z karty innej firmy niż aktywna (UX-01)', () => {
+  const ZMIENIONA = 'redirect:/settings/billing?error=firma-zmieniona';
+
+  it.each([['inna firma', 't-2'], ['pusta', ''], ['brak', undefined as unknown as string]])('%s: powrót z komunikatem, bez Stripe', async (_opis, firma) => {
+    await expect(startCheckoutAction('monthly', true, null, firma)).rejects.toThrow(ZMIENIONA);
+    await expect(openCustomerPortalAction(null, firma)).rejects.toThrow(ZMIENIONA);
+    expect(s.createCheckoutSession).not.toHaveBeenCalled();
+    expect(s.createPortalSession).not.toHaveBeenCalled();
   });
 });

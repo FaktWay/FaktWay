@@ -95,7 +95,11 @@ async function stanMiesiaca(miesiac: string): Promise<BiuroStanMiesiacaRow[]> {
 
 function policz(stany: BiuroStanMiesiacaRow[]): Record<string, number> {
   const ile: Record<string, number> = {};
-  for (const w of stany) ile[`${w.rodzaj}/${stanKlienta(w)}`] = (ile[`${w.rodzaj}/${stanKlienta(w)}`] ?? 0) + 1;
+  // Zestaw demo opisuje zakończony miesiąc, stąd `false`.
+  for (const w of stany) {
+    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
+    ile[klucz] = (ile[klucz] ?? 0) + 1;
+  }
   return ile;
 }
 const STANY = {

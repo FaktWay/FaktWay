@@ -131,10 +131,20 @@ const AKCJE: Array<[string, Akcja]> = [
   ['webhook', async (f) => (await import('@/components/settings/webhooks-actions')).createWebhookAction({ url: 'https://hooks.example.com/f', events: ['invoice.ksef_accepted'] }, f)],
   ['usunięcie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).deleteWebhookAction(ID_A, f)],
   ['włączenie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).enableWebhookAction(ID_A, f)],
+  ['domyślne ustawienia faktury', async (f) => (await import('@/app/actions/invoice-defaults')).saveInvoiceDefaultsAction({ paymentMethod: null, paymentDays: 14, accountantCopyEmail: null }, f)],
+  ['przywrócenie ustawień faktury', async (f) => (await import('@/app/actions/invoice-defaults')).resetInvoiceDefaultsAction(f)],
+  ['szablon maila', async (f) => (await import('@/app/actions/invoice-email-template')).saveInvoiceEmailTemplateAction({ subject: 'Faktura {numer}', body: 'Dzień dobry, faktura {numer}' }, f)],
+  ['przywrócenie szablonu maila', async (f) => (await import('@/app/actions/invoice-email-template')).resetInvoiceEmailTemplateAction(f)],
+  ['seria numeracji', async (f) => (await import('@/app/actions/numeracja')).createInvoiceSeriesAction({ name: 'Sklep', pattern: '', firstNumber: 1, defaultKinds: [] }, f)],
+  ['ustawienia przypomnień', async (f) => (await import('@/app/actions/reminders')).updateReminderSettingsAction({} as never, f)],
+  ['domyślna seria', async (f) => (await import('@/app/actions/numeracja')).setDefaultInvoiceSeriesAction(ID_A, 'regular', f)],
+  ['ukrycie serii', async (f) => (await import('@/app/actions/numeracja')).setInvoiceSeriesActiveAction(ID_A, false, f)],
+  ['usunięcie serii', async (f) => (await import('@/app/actions/numeracja')).deleteInvoiceSeriesAction(ID_A, f)],
+  ['kontrahent z proformy', async (f) => (await import('@/app/actions/proformy')).addQuoteContractorAction('5252241585', f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook', 'seria numeracji']);
 
 /** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
 beforeAll(async () => {
@@ -157,6 +167,11 @@ beforeAll(async () => {
   await import('@/components/settings/calendar-feed-actions');
   await import('@/components/settings/api-keys-actions');
   await import('@/components/settings/webhooks-actions');
+  await import('@/app/actions/invoice-defaults');
+  await import('@/app/actions/invoice-email-template');
+  await import('@/app/actions/numeracja');
+  await import('@/app/actions/reminders');
+  await import('@/app/actions/proformy');
 }, 120_000);
 
 beforeEach(() => {
@@ -213,4 +228,9 @@ it('cofnięcie zaproszenia, którego nie ma w tej firmie, nie udaje sukcesu', as
   const wynik = await (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', B);
   expect(wynik).toEqual({ success: false, error: expect.stringContaining('nie da się cofnąć') });
   expect(m.audyt).not.toHaveBeenCalled();
+});
+
+it('wykluczenie z przypomnień kontrahenta, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
+  const wynik = await (await import('@/app/actions/reminders')).toggleContractorRemindersAction('33333333-3333-4333-8333-333333333333', true);
+  expect(wynik).toEqual({ success: false, error: expect.stringContaining('Nie znaleziono tego kontrahenta w aktywnej firmie') });
 });
