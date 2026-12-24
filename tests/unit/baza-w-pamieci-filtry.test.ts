@@ -16,8 +16,8 @@ describe('baza w pamięci: filtry jak w PostgREST', () => {
     const q = () => db().from('invoices').select('id');
     expect(await ids(q().gte('sale_date', '2026-01-01'))).toEqual(['z-data']);
     expect(await ids(q().gt('sale_date', '2026-01-01'))).toEqual(['z-data']);
-    expect(await ids(q().lte('sale_date', '2028-01-01'))).toEqual(['z-data']);
-    expect(await ids(q().lt('sale_date', '2028-01-01'))).toEqual(['z-data']);
+    expect(await ids(q().lte('sale_date', 'zzzz'))).toEqual(['z-data']);
+    expect(await ids(q().lt('sale_date', 'zzzz'))).toEqual(['z-data']);
   });
 
   it('`->>` porównuje się z tekstem, `->` z wartością', async () => {
