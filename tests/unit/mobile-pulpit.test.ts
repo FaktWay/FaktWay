@@ -250,7 +250,7 @@ describe('stanTerminow: brak sekcji znaczy „nic do zapłaty”, więc błąd z
 describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
   const TERMIN_VAT = { faktyczny: '2026-12-28', nominalny: '2026-12-25', przesuniety: true };
   const bezKwoty = (rodzaj: PozycjaRozliczeniaTelefonu['rodzaj'], nazwa: string, brak: string | null) => pozycja({ rodzaj, nazwa, kwotaGr: null, brak });
-  const ryczalt = bezKwoty('ryczalt', 'Ryczałt', 'Stawki ryczałtu czekają na sprawdzenie.');
+  const ryczalt = bezKwoty('ryczalt', 'Ryczałt od przychodów ewidencjonowanych', 'Stawki ryczałtu czekają na sprawdzenie.');
   const zus = bezKwoty('zus_spoleczne', 'Składki społeczne', 'Stawki ZUS czekają na sprawdzenie.');
   const vat = (zmiany: Partial<PozycjaRozliczeniaTelefonu>) => pozycja({ rodzaj: 'vat', nazwa: 'Podatek VAT', termin: TERMIN_VAT, ...zmiany });
   const gotowe = (pozycje: PozycjaRozliczeniaTelefonu[]) => ({ stan: 'gotowe' as const, dane: rozliczenie(pozycje) });
@@ -268,7 +268,7 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
   });
 
   it('bez powodu przy VAT stoi pierwszy powód z listy, bez długiego myślnika', () => {
-    expect(stanTerminow(gotowe([bezKwoty('ryczalt', 'Ryczałt', 'Stawki czekają — sprawdzamy.'), zus]), BEZ_BIURA).brak).toBe('Stawki czekają: sprawdzamy.');
+    expect(stanTerminow(gotowe([bezKwoty('ryczalt', 'Ryczałt od przychodów ewidencjonowanych', 'Stawki czekają — sprawdzamy.'), zus]), BEZ_BIURA).brak).toBe('Stawki czekają: sprawdzamy.');
     // Pozycja bez kwoty i bez powodu też nie znaczy „nic do zapłaty”.
     expect(stanTerminow(gotowe([bezKwoty('ryczalt', 'Ryczałt', null)]), BEZ_BIURA).brak).toMatch(/Księgowości/);
   });
@@ -289,7 +289,7 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
   it('sam VAT z kwotą: termin VAT i zdanie o pozostałych', () => {
     const s = stanTerminow(gotowe([ryczalt, zus, vat({ kwotaGr: 230_000 })]), null);
     expect(s.terminy).toEqual([{ termin: '2026-12-28', pozycje: [{ rodzaj: 'vat', nazwa: 'Podatek VAT', kwotaGr: 230_000 }] }]);
-    expect(s.reszta).toBe('Kwot pozostałych rozliczeń tu nie pokazujemy: Ryczałt, Składki społeczne. Powód jest w „Ten miesiąc”.');
+    expect(s.reszta).toBe('Kwot pozostałych rozliczeń tu nie pokazujemy: Ryczałt od przychodów ewidencjonowanych, Składki społeczne. Powód jest w „Ten miesiąc”.');
     expect(s).not.toHaveProperty('brak');
   });
 
