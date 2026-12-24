@@ -99,6 +99,7 @@ function database(): PageContext['supabase'] {
         or(filters: string) { predicates.push(warunekOr(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
+        limit(n: number) { window = [0, n - 1]; return query; },
         then(resolve: (v: unknown) => unknown) {
           const matching = (tables[table] ?? []).filter((r) => predicates.every((p) => p(r)));
           if (sortKey) {

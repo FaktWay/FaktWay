@@ -4,6 +4,7 @@ import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-revi
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { brakiPojazdow, czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyBezSrodkow } from '@/lib/expenses/srodek-trwaly-dane';
 import { komunikatDublaKosztu, zdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { RECEIPT_REVENUE_COLUMNS, ReceiptInvoiceRevenueError, receiptInvoiceNumbers, receiptRevenueRow } from '@/lib/invoices/receipt-revenue-guard';
@@ -106,9 +107,10 @@ export async function getKpirData(
   const pojazdy = await czytajPojazdyZUe(supabase, tenantId, periodStart, periodEnd);
   const [pojazdCzeka] = await brakiPojazdow(supabase, tenantId, pojazdy);
   const pojazdyIds = new Set(pojazdy.map((p) => p.expenseId));
-  const visibleExpenses = (await filterExpensesForKsefEnvironment(
+  // Z-106: tak samo zakup powyżej 10 000 zł, który czeka na decyzję, i środek trwały.
+  const { koszty: visibleExpenses, braki: [drogiCzeka] } = await kosztyBezSrodkow(supabase, tenantId, (await filterExpensesForKsefEnvironment(
     supabase, tenantId, environment, expenses,
-  )).filter((e) => !pojazdyIds.has(e.id));
+  )).filter((e) => !pojazdyIds.has(e.id)));
   visibleExpenses.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
@@ -172,7 +174,7 @@ export async function getKpirData(
   // faktura ze Skrzynki KSeF) to podwójny koszt: raport wstrzymany z numerem.
   const dubel = zdublowanyDokument(visibleExpenses);
   const duplicateError = dubel ? komunikatDublaKosztu(dubel) : null;
-  const currencyBlocked = pojazdCzeka?.komunikat ?? currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
+  const currencyBlocked = pojazdCzeka?.komunikat ?? drogiCzeka?.komunikat ?? currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
 
   // ROZ niesie pełną wartość zamówienia — przychód liczy tylko resztę ponad
   // zaliczki, które KPiR już ma (`kpirRevenueNet`). Bez tej sumy przychód

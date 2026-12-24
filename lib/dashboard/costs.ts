@@ -5,6 +5,7 @@ import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
+import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
@@ -158,6 +159,9 @@ export async function getCosts(
 
   // Z-093: samochód z innego kraju UE to wydane pieniądze (`outflow`), ale nie koszt ani VAT do odliczenia.
   const zUe = visible.length > 0 ? await stanyPojazdow(supabase, tenantId) : new Map<string, never>();
+  // Z-106: tak samo środek trwały i zakup powyżej 10 000 zł, który czeka na decyzję, ale VAT od nich się odlicza.
+  const srodki = await srodkiTrwale(supabase, tenantId, visible.filter((row) => !zUe.has(row.id)));
+  const pozaKosztami = (id: string) => zUe.has(id) || (srodki.get(id) ?? 'zwykly_koszt') !== 'zwykly_koszt';
 
   return visible.map((row) => ({
     id: row.id,
@@ -170,7 +174,7 @@ export async function getCosts(
       ? row.seller_name
       : null,
     // PIT bez zmian do odpowiedzi księgowej (krok 1.3): paragon z NIP z 2027 r. dalej netto.
-    cost: zUe.has(row.id) ? 0 : kpirCostAmount(row),
+    cost: pozaKosztami(row.id) ? 0 : kpirCostAmount(row),
     outflow: Number(row.gross_amount ?? 0),
     // Ta sama reguła co JPK_V7M: rodzaj (paragon z NIP ze zdjęcia z odczytu OCR) i data wystawienia.
     vatDeductible: !zUe.has(row.id) && documentAllowsVatDeduction({ documentType: costDocumentType(row), issueDate: row.issue_date, grossAmount: row.gross_amount })

@@ -18,6 +18,7 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyBezSrodkow, SrodekTrwalyError, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -215,12 +216,14 @@ async function fetchExpensesForExport(
   // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony:
   // `okresVat` podaje czytajVat i zadanie JPK_V7M, a drugi format z kosztami to KPiR (export-scope.ts).
   // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
-  const eligible = await filterExpensesForKsefEnvironment(
+  const wSrodowisku = await filterExpensesForKsefEnvironment(
     supabase,
     params.tenantId,
     environment,
     await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true }),
   );
+  // Z-106: środka trwałego nie ma w KPiR, a zakup powyżej 10 000 zł bez decyzji zatrzymuje okres. VAT od niego się odlicza, więc JPK_V7M go ma.
+  const eligible = params.okresVat ? wSrodowisku : await bezSrodkowTrwalych(supabase, params.tenantId, wSrodowisku);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
@@ -294,6 +297,12 @@ async function fetchExpensesForExport(
   });
   await attachKsefNumbers(supabase, params.tenantId, out, linked);
   return out;
+}
+
+async function bezSrodkowTrwalych<T extends object>(supabase: ReturnType<typeof createAdminClient>, tenantId: string, koszty: T[]): Promise<T[]> {
+  const { koszty: zostaja, braki } = await kosztyBezSrodkow(supabase, tenantId, koszty as (T & KosztDoProgu & { document_number: string | null })[]);
+  if (braki[0]) throw new SrodekTrwalyError(braki[0].komunikat);
+  return zostaja;
 }
 
 const KSEF_LOOKUP_CHUNK = 200;

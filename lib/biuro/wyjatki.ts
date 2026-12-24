@@ -30,6 +30,8 @@ export interface Wyjatek {
   tytul: string;
   powod: string;
   link: string;
+  /** Zamyka go tylko decyzja przy dokumencie (Z-106): „Sprawdzone” nic by nie zmieniło, a koszt dalej byłby poza KPiR. */
+  czekaNaDecyzje?: true;
 }
 
 export interface WynikWyjatkow {
@@ -75,13 +77,20 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
   const lista: Wyjatek[] = [];
   for (const k of koszty) {
     const powody: Powod[] = [];
+    if (k.srodekTrwaly === 'czeka') {
+      powody.push({
+        etykieta: 'czeka na decyzję',
+        zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.`,
+      });
+    }
     if (doOpisania.has(k.id)) {
       powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
     }
     if (znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
-    if (mediana2 !== null && nietypowa(k, mediana2)) {
+    // Kwotę powyżej progu ogląda osoba, która decyduje o środku trwałym (Z-106), więc drugi raz o niej nie mówimy.
+    if (mediana2 !== null && k.srodekTrwaly === undefined && nietypowa(k, mediana2)) {
       powody.push({
         etykieta: 'nietypowa kwota',
         zdanie:
@@ -98,6 +107,7 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
       tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
+      ...(k.srodekTrwaly === 'czeka' ? { czekaNaDecyzje: true as const } : {}),
     });
   }
 
@@ -130,7 +140,7 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
 
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
-  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+  return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */

@@ -201,6 +201,22 @@ describe('koszty i pytania', () => {
     expect(tytuly(d)).toEqual([]);
   });
 
+  it('Z-106: zakup powyżej 10 000 zł czeka na decyzję, ale nie samochód z UE (ma swoją sprawę) ani koszt poza KPiR', async () => {
+    const drogi = (n: number, o: Row = {}) => koszt(n, { issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', gross_amount: '14760.00', kpir_column: 'col_13', category_label: null, ...o });
+    baza({
+      tenants: [{ id: T, vat_exemption_basis: null }],
+      tax_profiles: [{ id: id(30), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy' }],
+      expenses: [drogi(10), drogi(11), drogi(12, { is_deductible: false }), drogi(13)],
+      pojazdy_z_ue: [
+        { id: id(31), tenant_id: T, expense_id: id(11), stan: 'czeka', srodek_trwaly: null },
+        { id: id(32), tenant_id: T, expense_id: id(13), stan: 'zwykly', srodek_trwaly: 'srodek_trwaly', srodek_trwaly_brutto: '14760.00' },
+      ],
+    });
+    const w = await czytajMiesiacKlienta(T, '2027-01', new Date('2027-02-10T12:00:00Z'));
+    expect(w.ok && w.dane.koszty.ok && w.dane.koszty.dane.miesiac.map((k) => k.srodekTrwaly)).toEqual(['czeka', undefined, undefined, 'srodek_trwaly']);
+    expect(w.ok && wyjatki(w.dane).otwarte.map((x) => [x.tytul, x.link])).toEqual([['Czeka na decyzję: Hurtownia', `/expenses/${id(10)}`]]);
+  });
+
   it('miesiąc pytania: koszt, potem month z ładunku, potem utworzenie w Polsce', () => {
     const k = (payload: Row) => ({ payload, created_at: '2026-11-30T23:30:00Z' });
     expect(miesiacPytania(k({ month: '2026-09' }), { issue_date: '2026-10-31' })).toBe('2026-10');

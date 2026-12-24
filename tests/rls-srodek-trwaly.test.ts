@@ -1,0 +1,184 @@
+import { randomUUID } from 'node:crypto';
+
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyBezSrodkow, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
+import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/**
+ * 00268 na prawdziwej bazie (Z-106): kto decyduje, czy zakup powyżej 10 000 zł to środek trwały.
+ * KLIENT ma biuro A, SAMA nie ma biura, OBCY jest klientem biura B. „ksiegowa” nie pracuje w żadnym biurze.
+ */
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() && process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() && process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const opcje = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey, opcje) : (null as unknown as SupabaseClient);
+
+const uuid = (n: number) => `01060106-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [BIURO_A, BIURO_B, KLIENT, SAMA, OBCY] = [uuid(901), uuid(902), uuid(1), uuid(2), uuid(3)] as const;
+const FIRMY = [KLIENT, SAMA, OBCY];
+const PASS = 'RlsSrodek2027Aa!';
+const OSOBY = ['wlasciciel', 'administrator', 'pracownik', 'biuro_a', 'biuro_b', 'ksiegowa'] as const;
+type Osoba = (typeof OSOBY)[number];
+const id = {} as Record<Osoba, string>;
+const SKALA: WersjaProfilu = { id: 'p', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false };
+
+const sesje = new Map<string, SupabaseClient>();
+async function jako(osoba: Osoba, firma: string): Promise<SupabaseClient> {
+  const klucz = `${osoba}|${firma}`;
+  const gotowa = sesje.get(klucz);
+  if (gotowa) return gotowa;
+  const c = createClient(environment!.url, environment!.anonKey, { ...opcje, global: { headers: { 'x-active-org': firma } } });
+  const { error } = await c.auth.signInWithPassword({ email: `rls-srodek-${osoba}@ksef-saas.test`, password: PASS });
+  if (error) throw error;
+  sesje.set(klucz, c);
+  return c;
+}
+async function konto(osoba: Osoba): Promise<string> {
+  const email = `rls-srodek-${osoba}@ksef-saas.test`;
+  const nowe = await admin.auth.admin.createUser({ email, password: PASS, email_confirm: true });
+  if (nowe.data.user) return nowe.data.user.id;
+  const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  const jest = data?.users.find((u) => u.email === email);
+  if (error || !jest) throw error ?? nowe.error;
+  return jest.id;
+}
+async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<string> {
+  const nowy = { id: randomUUID(), ...wiersz };
+  const { error } = await admin.from(tabela).insert(nowy);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+  return nowy.id;
+}
+const koszt = (tenant: string, pola: Record<string, unknown> = {}) =>
+  zapisz('expenses', {
+    tenant_id: tenant, created_by: id.wlasciciel, source: 'ksef_inbox', seller_name: 'Serwery sp. z o.o.', document_number: 'FV/12',
+    issue_date: '2027-01-12', net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760, vat_deductible_amount: 2_760, ...pola,
+  });
+async function decyduj(osoba: Osoba, firma: string, expense: string, decyzja: string): Promise<string> {
+  const { data, error } = await (await jako(osoba, firma)).rpc('srodek_trwaly_zapisz', { p_expense_id: expense, p_decyzja: decyzja });
+  return error ? (error.code ?? error.message) : (data as string);
+}
+async function prawo(osoba: Osoba, firma: string, expense: string): Promise<unknown[]> {
+  const { data, error } = await (await jako(osoba, firma)).rpc('srodek_trwaly_prawo', { p_expense_id: expense });
+  if (error) throw error;
+  return (data as Record<string, unknown>[]).flatMap((w) => [w.ma_biuro, w.moze]);
+}
+async function zapisane(expense: string) {
+  const { data, error } = await admin.from('pojazdy_z_ue').select('stan, srodek_trwaly, srodek_trwaly_zmienil').eq('expense_id', expense).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+async function dziennik(expense: string): Promise<unknown[]> {
+  const { data, error } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.fixed_asset_decided').order('created_at');
+  if (error) throw error;
+  return data.map((w) => [w.user_id, w.metadata]);
+}
+async function sprzatnij() {
+  await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
+  await admin.from('expenses').delete().in('tenant_id', FIRMY);
+  await admin.from('memberships').delete().in('organization_id', FIRMY);
+}
+
+describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', () => {
+  beforeAll(async () => {
+    for (const o of OSOBY) id[o] = await konto(o);
+    await sprzatnij();
+    const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
+    if (osoby.error) throw osoby.error;
+    const firmy = await admin.from('tenants').upsert([
+      { id: KLIENT, nip: '1060000014', name: 'Klient biura A' }, { id: SAMA, nip: '1060000020', name: 'Firma bez biura' }, { id: OBCY, nip: '1060000037', name: 'Klient biura B' },
+    ]);
+    if (firmy.error) throw firmy.error;
+    const czlonkowie: [string, Osoba, string][] = [
+      [KLIENT, 'wlasciciel', 'owner'], [KLIENT, 'administrator', 'admin'], [KLIENT, 'pracownik', 'member'], [KLIENT, 'biuro_a', 'accountant'], [KLIENT, 'ksiegowa', 'accountant'],
+      [SAMA, 'wlasciciel', 'owner'], [SAMA, 'administrator', 'admin'], [SAMA, 'pracownik', 'member'], [SAMA, 'ksiegowa', 'accountant'], [OBCY, 'biuro_b', 'accountant'],
+    ];
+    for (const [firma, osoba, role] of czlonkowie) await zapisz('memberships', { organization_id: firma, user_id: id[osoba], role, status: 'active' });
+    for (const [biuro, osoba, firma] of [[BIURO_A, 'biuro_a', KLIENT], [BIURO_B, 'biuro_b', OBCY]] as const) {
+      await zapisz('biura', { id: biuro, nazwa: `Biuro testowe ${osoba}` });
+      await zapisz('biuro_pracownicy', { biuro_id: biuro, user_id: id[osoba], rola: 'pracownik' });
+      await zapisz('biuro_klienci', { biuro_id: biuro, tenant_id: firma, rodzaj: 'dzialalnosc' });
+    }
+  }, 60_000);
+  beforeEach(async () => {
+    await admin.from('expenses').delete().in('tenant_id', FIRMY);
+  });
+  afterAll(sprzatnij);
+
+  it('w firmie z biurem decyduje tylko jego pracownik, także przy koszcie z KSeF', async () => {
+    const k = await koszt(KLIENT);
+    for (const osoba of ['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const) {
+      expect(await prawo(osoba, KLIENT, k)).toEqual([true, false]);
+      expect(await decyduj(osoba, KLIENT, k, 'zwykly_koszt')).toBe('42501');
+    }
+    expect(await zapisane(k)).toBeNull();
+    expect(await prawo('biuro_a', KLIENT, k)).toEqual([true, true]);
+    expect(await decyduj('biuro_a', KLIENT, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(await zapisane(k)).toEqual({ stan: 'zwykly', srodek_trwaly: 'zwykly_koszt', srodek_trwaly_zmienil: id.biuro_a });
+  });
+
+  it('w firmie bez biura decyduje właściciel i administrator, a zmiana decyzji zostawia ślad', async () => {
+    const k = await koszt(SAMA);
+    for (const osoba of ['ksiegowa', 'pracownik'] as const) expect(await decyduj(osoba, SAMA, k, 'srodek_trwaly')).toBe('42501');
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(await decyduj('administrator', SAMA, k, 'srodek_trwaly')).toBe('zapisano');
+    expect(await dziennik(k)).toEqual([[id.wlasciciel, { z: null, na: 'zwykly_koszt' }], [id.administrator, { z: 'zwykly_koszt', na: 'srodek_trwaly' }]]);
+  });
+
+  it('inna firma, inne biuro, zła wartość i zapis wprost do tabeli: odmowa bez zapisu', async () => {
+    const k = await koszt(KLIENT);
+    expect(await decyduj('biuro_b', OBCY, k, 'zwykly_koszt')).toBe('42501');
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('42501');
+    expect(await prawo('biuro_b', OBCY, k)).toEqual([]);
+    expect(await decyduj('biuro_a', KLIENT, k, 'czeka')).toBe('22023');
+    expect((await (await jako('wlasciciel', KLIENT)).from('pojazdy_z_ue').insert({ expense_id: k, tenant_id: KLIENT, srodek_trwaly: 'zwykly_koszt' })).error?.code).toBe('42501');
+    expect(await zapisane(k)).toBeNull();
+  });
+
+  it('dwa kliknięcia naraz zostawiają jeden stan i jeden wpis, a zmieniona kwota przyjmuje decyzję od nowa', async () => {
+    const k = await koszt(SAMA);
+    const wyniki = await Promise.all((['wlasciciel', 'administrator', 'wlasciciel'] as const).map((o) => decyduj(o, SAMA, k, 'zwykly_koszt')));
+    expect(wyniki.sort()).toEqual(['bez_zmian', 'bez_zmian', 'zapisano']);
+    expect(await dziennik(k)).toHaveLength(1);
+    await admin.from('expenses').update({ gross_amount: 20_000 }).eq('id', k);
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+  });
+
+  it('sprawa samochodu z innego kraju UE: decyzja jej nie zamyka, a sama sprawa nie jest decyzją', async () => {
+    const k = await koszt(SAMA, { source: 'ocr_photo', ocr_extracted_data: { pojazd_z_ue: true } });
+    expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: null });
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: 'zwykly_koszt' });
+    expect(await czytajPojazdyZUe(await jako('wlasciciel', SAMA), SAMA, '2027-01-01', '2027-01-31')).toHaveLength(1);
+  });
+
+  it('odczyt do ksiąg: pozycje faktury z KSeF, „czeka” i obie decyzje', async () => {
+    const faktura = await zapisz('invoices', {
+      tenant_id: SAMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2027-01-12', invoice_type: 'VAT', seller_nip: '1060000037',
+      buyer_nip: '1060000020', net_total: 12_000, vat_total: 2_760, gross_total: 14_760, currency: 'PLN', internal_number: 'FV/12',
+    });
+    const k = await koszt(SAMA, { ksef_invoice_id: faktura });
+    const u = await jako('wlasciciel', SAMA);
+    const odczyt = async () => {
+      const { data, error } = await u.from('expenses').select('*').eq('id', k);
+      if (error) throw error;
+      const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
+      return [w.koszty.length, w.braki.map((b) => b.dokument)];
+    };
+    await zapisz('invoice_line_items', { invoice_id: faktura, ordinal: 1, name: 'Serwer', quantity: 1, unit: 'szt.', net_amount: 12_000 });
+    expect(await odczyt()).toEqual([0, ['FV/12']]);
+    await decyduj('wlasciciel', SAMA, k, 'srodek_trwaly');
+    expect(await odczyt()).toEqual([0, []]);
+    await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt');
+    expect(await odczyt()).toEqual([1, []]);
+    await admin.from('pojazdy_z_ue').delete().eq('expense_id', k);
+    await admin.from('invoice_line_items').update({ quantity: 2 }).eq('invoice_id', faktura);
+    expect(await odczyt()).toEqual([1, []]);
+  });
+});
