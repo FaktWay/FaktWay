@@ -305,9 +305,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   });
 
   describe('zatwierdzenie miesiąca (Z-035)', () => {
+    const NIE = { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie', wakacje_albo_zasilek: 'nie' } as const;
     const zatwierdz = async (skrot: string) => {
       const { zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
-      return zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot, odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } });
+      return zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot, odpowiedzi: NIE });
     };
     const zmien = async (tabela: string, pola: Record<string, unknown>, kolumna: string, wartosc: string) => {
       const { error } = await admin.from(tabela).update(pola).eq(kolumna, wartosc);
@@ -337,7 +338,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
       const wpisy = await admin.from('audit_logs').select('user_id, metadata').eq('tenant_id', A1).eq('action', 'biuro.approval_questions_answered').gte('created_at', od);
       // Dwa kliknięcia to dwie odpowiedzi w dzienniku, choć wersja kwot jest jedna.
-      const odpowiedz = { user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } } };
+      const odpowiedz = { user_id: id.pracownik, metadata: { miesiac: '2026-11-01', odpowiedzi: NIE } };
       expect(wpisy.data).toEqual([odpowiedz, odpowiedz]);
 
       m.osoba = 'wlasciciel';

@@ -28,11 +28,8 @@ import { revalidatePath } from 'next/cache';
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
-import {
-  closeProposal,
-  readDecisionRows,
-  unmuteKind,
-} from '@/lib/flo/decisions';
+import { readDecisionRows, unmuteKind } from '@/lib/flo/decisions';
+import { dismissFloProposal, isDismissMode, UNKNOWN_ANSWER } from '@/lib/flo/dismiss-proposal';
 import { buildSilencedList, silencedSubjectKeys, type SilencedEntry } from '@/lib/flo/silenced';
 import { floKindLabel } from '@/components/flo/kind-labels';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ.
@@ -51,6 +48,7 @@ import type {
   FloApproveInput,
   FloApproveResult,
   FloDismissMode,
+  FloDismissResult,
   FloPrefs,
   FloProposalView,
   FloScheduledView,
@@ -120,42 +118,20 @@ export async function approveProposal(
   return approveFloProposal({ tenantId, userId: user.id, role }, id, expectedVersion, input);
 }
 
-/** Odpowiedzi, które wolno przysłać z ekranu. */
-const DISMISS_MODES: readonly FloDismissMode[] = ['not_now', 'never', 'never_subject'];
-
 /**
- * Odrzucenie propozycji.
- *
- * `not_now` odkłada sprawę, `never` wycisza rodzaj NATYCHMIAST. To drugie
- * nie jest kolejnym odrzuceniem w liczniku, tylko jasną prośbą — czekanie
- * z ciszą do następnego razu byłoby ignorowaniem tego, co człowiek
- * właśnie powiedział.
- *
- * JEDNA KARTA = JEDNA DECYZJA. Zamykamy tylko kartę otwartą, a zamknięcie
- * i zapis decyzji to jedna transakcja (`closeProposal`). Zatwierdzona ma już decyzję, a przerwane wykonanie mogło zapisać skutek:
- * wyjściem jest ponowna zgoda albo, gdy skutku nie ma, „Wstrzymaj” (`cancelScheduled`).
- *
- * Bez tego warunku drugie kliknięcie zamieniało wykonaną sprawę
- * w odrzuconą, a podwójne „Nie teraz” liczyło się jako dwa odrzucenia
- * i uciszało sprawę na 90 dni.
+ * Odrzucenie propozycji. Zasady i zapis: `lib/flo/dismiss-proposal.ts` (wspólne
+ * z odpowiedzią z telefonu). Odmowę ekran pokazuje przy karcie, a widok i tak
+ * się odświeża, więc karta zamknięta gdzie indziej znika.
  */
 export async function dismissProposal(
   id: string,
   mode: FloDismissMode,
-): Promise<void> {
+): Promise<FloDismissResult> {
+  const { tenantId, user, role } = await requireUserAndActiveOrg();
   // Akcja przyjmuje dane z przeglądarki, więc typ niczego tu nie gwarantuje:
   // „accepted” przysłane z zewnątrz zamknęłoby kartę bez zgody.
-  if (!DISMISS_MODES.includes(mode)) throw new Error('Nieznana odpowiedź.');
-  const { tenantId, user } = await requireUserAndActiveOrg();
-
-  // `false` = ktoś już zdecydował (albo wykonanie trwa) i nic się nie zapisało:
-  // odświeżamy widok, żeby zamknięta karta zniknęła z ekranu. Przy błędzie karta
-  // zostaje otwarta, więc odpowiedź można powtórzyć.
-  await closeProposal({ proposalId: id, tenantId, userId: user.id, decision: mode });
-
-  revalidatePath('/flo');
-  revalidatePath('/dashboard');
-  revalidatePath('/dashboard');
+  if (!isDismissMode(mode)) return UNKNOWN_ANSWER;
+  return dismissFloProposal({ tenantId, userId: user.id, role }, id, mode);
 }
 
 /** Cofnięcie czynności, którą agent wykonał sam. Okno: dziesięć minut. */

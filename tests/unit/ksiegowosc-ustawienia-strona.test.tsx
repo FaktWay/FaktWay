@@ -71,12 +71,13 @@ let root: Root | null = null;
 let kontener: HTMLDivElement;
 
 function pokaz(props: Partial<Parameters<typeof UstawieniaPodatkoweForm>[0]> = {}) {
+  const wersje = props.poczatkowa ? [props.poczatkowa] : [];
   kontener = document.createElement('div');
   document.body.append(kontener);
   root = createRoot(kontener);
   act(() => {
     root!.render(
-      <FirmaKarty id="firma-karty"><UstawieniaPodatkoweForm poczatkowa={null} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" {...props} /></FirmaKarty>,
+      <FirmaKarty id="firma-karty"><UstawieniaPodatkoweForm wersje={wersje} poczatkowa={null} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" {...props} /></FirmaKarty>,
     );
   });
 }
@@ -152,6 +153,300 @@ describe('strona ustawień podatkowych', () => {
     expect(html).toContain('nie zgłasza do ZUS innych osób');
     expect(html).not.toContain('nie płaci składek z Małego ZUS Plus');
     expect(html).toContain('Moje rozliczenie mieści się w zakresie modułu');
+  });
+});
+
+/**
+ * Z-110: strona z wersjami z „bazy” w pamięci. Akcje z atrapy robią to, co prawdziwe: właściciel zapisuje całą
+ * wersję po dniu, a u księgowej reszta pól przychodzi z wersji obowiązującej w tym dniu (00255).
+ */
+describe('dzień w „Obowiązują od” a wczytana wersja', () => {
+  type Wersja = import('@/lib/ksiegowosc/profil').WersjaProfilu;
+  // Zmyślone numery z poprawną sumą kontrolną, inny w każdej wersji.
+  const RACHUNEK_STYCZNIA = '16600000020260000000000001';
+  const RACHUNEK_CZERWCA = '86600000020260000000000002';
+  const STYCZEN: Wersja = {
+    id: 'w1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'preferencyjny', zusOd: '2025-07-01',
+    chorobowe: false, najem: false, inneOsoby: null, wylaczenieUlg: 'nie', nrsZus: RACHUNEK_STYCZNIA,
+  };
+  const CZERWIEC: Wersja = {
+    id: 'w2', validFrom: '2026-06-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null,
+    chorobowe: true, najem: true, inneOsoby: 'nie', wylaczenieUlg: null, nrsZus: RACHUNEK_CZERWCA,
+  };
+  const baza = () => mocks.wersje as Wersja[];
+  const wersjaOd = (dzien: string) => baza().find((w) => w.validFrom === dzien);
+  const zapiszWBazie = (w: Wersja) => {
+    mocks.wersje = [...baza().filter((x) => x.validFrom !== w.validFrom), w].sort((a, b) => a.validFrom.localeCompare(b.validFrom));
+    return { success: true, wersja: w };
+  };
+
+  const rysuj = async () => {
+    const strona = await UstawieniaPodatkowePage();
+    await act(async () => root!.render(strona));
+  };
+  async function otworz(rola: string, ...wersje: Wersja[]) {
+    mocks.rola = rola;
+    mocks.wersje = wersje;
+    mocks.akcja.mockImplementation(async ({ zakresV1: _zakres, ...pola }) => zapiszWBazie({ id: `od-${pola.validFrom}`, ...pola }));
+    mocks.skladki.mockImplementation(async (pola) => {
+      const obowiazuje = baza().filter((w) => w.validFrom <= pola.validFrom).at(-1)!;
+      return zapiszWBazie({ ...obowiazuje, id: `od-${pola.validFrom}`, ...pola });
+    });
+    kontener = document.createElement('div');
+    document.body.append(kontener);
+    root = createRoot(kontener);
+    await rysuj();
+  }
+  const pole = (id: string) => kontener.querySelector<HTMLInputElement>(`#${id}`)!;
+  const wpisz = (id: string, wartosc: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pole(id), wartosc);
+      pole(id).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const dzien = (wartosc: string) => wpisz('profil-od', wartosc);
+  const wybrane = (grupa: string) =>
+    kontener.querySelector(`[aria-labelledby="profil-${grupa}"] [role="radio"][aria-checked="true"]`)?.closest('label')?.textContent ?? null;
+  const zaznacz = (grupa: string, etykieta: string) =>
+    kliknij(
+      [...kontener.querySelectorAll(`[aria-labelledby="profil-${grupa}"] label`)].find((l) => l.textContent?.startsWith(etykieta))?.querySelector('[role="radio"]'),
+    );
+  const wlaczony = (id: string) => kontener.querySelector<HTMLInputElement>(`input#${id}`)?.checked ?? null;
+  /** Wszystko, co widać w polach, także te, których przy danej formie albo etapie nie ma (`null`). */
+  const pola = () => ({
+    forma: wybrane('forma'), stawka: wybrane('stawka')?.split('%')[0] ?? null, najem: wlaczony('profil-najem'),
+    etap: ['Ulga na start', 'Składki preferencyjne', 'Mały ZUS plus', 'Pełne składki', 'Etat obok działalności'].find((e) => wybrane('zus')?.startsWith(e)) ?? null,
+    etapOd: pole('profil-zus-od').value, chorobowe: wlaczony('profil-chorobowe'),
+    inneOsoby: wybrane('inneOsoby'), wylaczenieUlg: wybrane('wylaczenieUlg'), rachunek: pole('profil-nrs').value,
+  });
+  const RYCZALT = 'Ryczałt od przychodów ewidencjonowanych';
+  const POLA_STYCZNIA = {
+    forma: RYCZALT, stawka: '12 ', najem: false, etap: 'Składki preferencyjne', etapOd: '2025-07-01', chorobowe: false,
+    inneOsoby: null, wylaczenieUlg: 'Nie', rachunek: RACHUNEK_STYCZNIA,
+  };
+  const POLA_CZERWCA = {
+    forma: RYCZALT, stawka: '8,5 ', najem: true, etap: 'Pełne składki', etapOd: '', chorobowe: true,
+    inneOsoby: 'Nie', wylaczenieUlg: null, rachunek: RACHUNEK_CZERWCA,
+  };
+  const zdanie = () => kontener.querySelector('#profil-od-wersja')?.textContent ?? null;
+  /** Zapis i odświeżenie strony, które w aplikacji robi `revalidatePath`. */
+  const zapisz = async () => {
+    await act(async () => przycisk('Zapisz')!.click());
+    await rysuj();
+  };
+
+  it('dzień wcześniejszej wersji wczytuje jej pola, a zapis samej odpowiedzi nie podmienia stawki ani składek', async () => {
+    await otworz('owner', STYCZEN, CZERWIEC);
+    expect(pola()).toEqual(POLA_CZERWCA);
+
+    dzien('2026-01-01');
+    expect(pola()).toEqual(POLA_STYCZNIA);
+
+    zaznacz('inneOsoby', 'Nie');
+    potwierdzZakres();
+    await zapisz();
+    expect(mocks.akcja).toHaveBeenCalledTimes(1);
+    expect(baza()).toEqual([{ ...STYCZEN, id: 'od-2026-01-01', inneOsoby: 'nie' }, CZERWIEC]);
+  });
+
+  it('dzień między wersjami wczytuje wcześniejszą, a zapis tworzy z niej nową', async () => {
+    await otworz('owner', { ...STYCZEN, inneOsoby: 'nie' }, CZERWIEC);
+    dzien('2026-03-01');
+    expect(pola()).toEqual({ ...POLA_STYCZNIA, inneOsoby: 'Nie' });
+
+    potwierdzZakres();
+    await zapisz();
+    expect(baza()).toEqual([
+      { ...STYCZEN, inneOsoby: 'nie' },
+      { ...STYCZEN, id: 'od-2026-03-01', validFrom: '2026-03-01', inneOsoby: 'nie' },
+      CZERWIEC,
+    ]);
+
+    // Po zapisie wczytana jest nowa wersja: dzień z jej okresu nie rusza pól, a dzień sprzed niej wczytuje styczeń.
+    expect(zdanie()).toBe('Wczytane są ustawienia od 01.03.2026. Zapis je poprawi.');
+    zaznacz('stawka', '15 %');
+    dzien('2026-04-01');
+    expect(pola().stawka).toBe('15 ');
+    dzien('2026-02-01');
+    expect(pola().stawka).toBe('12 ');
+  });
+
+  it('dzień z okresu wczytanej wersji zostawia pola i wpisane już zmiany', async () => {
+    await otworz('owner', STYCZEN, CZERWIEC);
+    zaznacz('stawka', '15 %');
+    wpisz('profil-nrs', '11 2222');
+    dzien('2026-09-01');
+    expect(pola()).toEqual({ ...POLA_CZERWCA, stawka: '15 ', rachunek: '11 2222' });
+  });
+
+  it.each([
+    ['rok wpisywany cyfra po cyfrze', ['0002-06-01', '0020-06-01', '0202-06-01', '2026-06-01']],
+    ['puste pole', ['']],
+    ['dzień sprzed pierwszej wersji', ['2026-01-15']],
+    ['dzień sprzed początku modułu', ['2025-12-31']],
+  ])('%s: pola i wpisane zmiany zostają', async (_nazwa, dni) => {
+    await otworz('owner', { ...STYCZEN, validFrom: '2026-02-01' }, CZERWIEC);
+    zaznacz('stawka', '15 %');
+    for (const d of dni) {
+      dzien(d);
+      expect(pola()).toEqual({ ...POLA_CZERWCA, stawka: '15 ' });
+    }
+  });
+
+  it('rok z cyfrą za dużo nie wczytuje późniejszej wersji', async () => {
+    await otworz('owner', STYCZEN, CZERWIEC);
+    dzien('2026-01-01');
+    dzien('20260-01-01');
+    expect(pola()).toEqual(POLA_STYCZNIA);
+  });
+
+  it('miesiąc wpisywany cyfra po cyfrze: powrót do wersji oddaje wpisane w niej zmiany', async () => {
+    await otworz('owner', { ...STYCZEN, inneOsoby: 'nie' }, CZERWIEC);
+    zaznacz('stawka', '15 %');
+    // „10” w polu miesiąca przeglądarka podaje najpierw jako styczeń.
+    dzien('2026-01-01');
+    expect(pola()).toEqual({ ...POLA_STYCZNIA, inneOsoby: 'Nie' });
+    dzien('2026-10-01');
+    expect(pola()).toEqual({ ...POLA_CZERWCA, stawka: '15 ' });
+  });
+
+  it('po zapisie innej wersji niezapisane zmiany tej nie wracają: w polach jest to, co w bazie', async () => {
+    await otworz('owner', { ...STYCZEN, inneOsoby: 'nie' }, CZERWIEC);
+    zaznacz('stawka', '15 %');
+    dzien('2026-01-01');
+    potwierdzZakres();
+    await zapisz();
+    dzien('2026-06-01');
+    expect(pola()).toEqual(POLA_CZERWCA);
+    expect(wersjaOd('2026-06-01')).toEqual(CZERWIEC);
+  });
+
+  it('komunikaty przy polach znikają razem z wartościami, których dotyczyły', async () => {
+    await otworz('owner', STYCZEN, { ...CZERWIEC, inneOsoby: null });
+    potwierdzZakres();
+    kliknij(przycisk('Zapisz'));
+    expect(kontener.querySelector('#blad-inneOsoby')).not.toBeNull();
+    dzien('2026-01-01');
+    expect(kontener.querySelector('[id^="blad-"]')).toBeNull();
+  });
+
+  it('księgowa: dzień wcześniejszej wersji pokazuje jej składki, a zapis nie wpisuje tam pełnych', async () => {
+    await otworz('accountant', STYCZEN, CZERWIEC);
+    dzien('2026-01-01');
+    expect(pola()).toEqual(POLA_STYCZNIA);
+
+    zaznacz('inneOsoby', 'Nie');
+    await zapisz();
+    expect(mocks.skladki).toHaveBeenCalledTimes(1);
+    expect(baza()).toEqual([{ ...STYCZEN, id: 'od-2026-01-01', inneOsoby: 'nie' }, CZERWIEC]);
+  });
+
+  describe('zdanie pod dniem', () => {
+    const STYCZEN_Z_ODPOWIEDZIA = { ...STYCZEN, validFrom: '2026-02-01', inneOsoby: 'nie' as const };
+    const WCZYTANY_CZERWIEC = 'Wczytane są ustawienia od 01.06.2026.';
+
+    it.each([
+      ['owner', '2026-06-01', `${WCZYTANY_CZERWIEC} Zapis je poprawi.`],
+      ['owner', '2026-09-01', `${WCZYTANY_CZERWIEC} Zapis ich nie zmieni i utworzy nową wersję od 01.09.2026.`],
+      ['owner', '2026-02-01', 'Wczytane są ustawienia od 01.02.2026. Zapis je poprawi.'],
+      ['owner', '2026-03-01', 'Wczytane są ustawienia od 01.02.2026. Zapis ich nie zmieni i utworzy nową wersję od 01.03.2026.'],
+      ['owner', '2026-01-01', `${WCZYTANY_CZERWIEC} Zapis ich nie zmieni i utworzy nową wersję od 01.01.2026.`],
+      ['accountant', '2026-02-01', 'Wczytane są ustawienia od 01.02.2026. Zapis je poprawi.'],
+      ['accountant', '2026-03-01', 'Wczytane są ustawienia od 01.02.2026. Zapis ich nie zmieni i utworzy nową wersję od 01.03.2026.'],
+    ])('%s, %s: zapowiada to, co robi zapis', async (rola, od, tekst) => {
+      await otworz(rola, STYCZEN_Z_ODPOWIEDZIA, CZERWIEC);
+      dzien(od);
+      expect(zdanie()).toBe(tekst);
+
+      const przed = baza();
+      if (rola === 'owner') potwierdzZakres();
+      await zapisz();
+      const nowa = !przed.some((w) => w.validFrom === od);
+      expect(tekst.includes('utworzy nową')).toBe(nowa);
+      expect(baza()).toHaveLength(przed.length + (nowa ? 1 : 0));
+      expect(baza().filter((w) => w.validFrom !== od)).toEqual(przed.filter((w) => w.validFrom !== od));
+    });
+
+    it.each(['', '0202-06-01', '2025-12-31'])('dzień „%s”, którego zapis nie przyjmie: tylko to, co wczytane', async (od) => {
+      await otworz('owner', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC);
+      dzien(od);
+      expect(zdanie()).toBe(WCZYTANY_CZERWIEC);
+      potwierdzZakres();
+      await zapisz();
+      expect(mocks.akcja).not.toHaveBeenCalled();
+    });
+
+    it('księgowa i dzień sprzed pierwszej wersji: zdanie mówi, od kiedy zapis jest możliwy', async () => {
+      await otworz('accountant', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC);
+      dzien('2026-01-01');
+      expect(zdanie()).toContain('zaczynają się 01.02.2026');
+      expect(zdanie()).not.toContain('utworzy nową');
+    });
+
+    it('zmiana formy, którą zapis odrzuci: zdanie podaje odmowę zamiast obiecywać zapis', async () => {
+      await otworz('owner', { ...STYCZEN_Z_ODPOWIEDZIA, validFrom: '2026-01-01' }, CZERWIEC);
+      dzien('2026-09-01');
+      zaznacz('forma', 'Skala podatkowa');
+      expect(zdanie()).toMatch(/^Wczytane są ustawienia od 01\.06\.2026\. Forma opodatkowania zmienia się tylko od 1 stycznia/);
+      expect(zdanie()).toContain('może obowiązywać od 01.01.2027');
+      expect(zdanie()).not.toContain('Zapis');
+      zaznacz('forma', RYCZALT);
+      expect(zdanie()).toContain('utworzy nową wersję od 01.09.2026');
+    });
+
+    it('odmowa przy dniu zastępuje zdanie', async () => {
+      await otworz('owner', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC);
+      mocks.akcja.mockResolvedValue({ success: false, error: 'Forma opodatkowania zmienia się tylko od 1 stycznia.', pole: 'validFrom' });
+      dzien('2026-03-01');
+      potwierdzZakres();
+      await zapisz();
+      expect(kontener.querySelector('#blad-validFrom')).not.toBeNull();
+      expect(zdanie()).toBeNull();
+    });
+
+    it('firma bez ustawień: pola puste jak dotąd, a zapis tworzy pierwszą wersję', async () => {
+      await otworz('owner');
+      const PUSTE = { forma: null, stawka: null, najem: null, etap: null, etapOd: '', chorobowe: null, inneOsoby: null, wylaczenieUlg: null, rachunek: '' };
+      expect(pola()).toEqual(PUSTE);
+      expect(zdanie()).toBe('Zapis utworzy pierwszą wersję ustawień, od 01.01.2027.');
+      zaznacz('forma', 'Skala podatkowa');
+      dzien('2026-05-01');
+      expect(pola()).toEqual({ ...PUSTE, forma: 'Skala podatkowa' });
+      dzien('');
+      expect(zdanie()).toBeNull();
+    });
+
+    it('firma z jedną wersją: każdy dzień zostawia jej pola', async () => {
+      await otworz('owner', CZERWIEC);
+      for (const od of ['2026-06-01', '2026-12-01', '2026-01-01', '2027-01-01']) {
+        dzien(od);
+        expect(pola()).toEqual(POLA_CZERWCA);
+      }
+    });
+
+    it('member nie zapisuje, więc zdania nie ma', async () => {
+      await otworz('member', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC);
+      expect(zdanie()).toBeNull();
+    });
+
+    it('NZ-TRESC-04: zdania bez trybu rozkazującego i długich myślników', async () => {
+      // Te same zasady co w tests/filtr/niezmienniki/braki.test.ts.
+      const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|powinieneś|powinnaś|należy|zalecamy|radzimy|wybierz\p{L}*|lepiej|uzupełnij|sprawdź|dodaj|wpisz|zmień|przejdź|zapisz|ustaw|podaj|popraw|zaznacz)(?![\p{L}])/iu;
+      const zdania = new Set<string>();
+      for (const [rola, ...wersje] of [['owner'], ['owner', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC], ['accountant', STYCZEN_Z_ODPOWIEDZIA, CZERWIEC]] as const) {
+        await otworz(rola, ...wersje);
+        for (const od of ['2026-01-01', '2026-02-01', '2026-03-01', '']) {
+          dzien(od);
+          if (zdanie()) zdania.add(zdanie()!);
+        }
+        act(() => root?.unmount());
+        kontener.remove();
+      }
+      expect(zdania.size).toBeGreaterThan(5);
+      for (const z of zdania) {
+        expect(z).not.toMatch(ZAKAZANE);
+        expect(z).not.toMatch(/[—–]/);
+      }
+    });
   });
 });
 
@@ -343,7 +638,7 @@ describe('kreator', () => {
 
   it('teksty bez długich myślników', () => {
     const html = renderToStaticMarkup(
-      <UstawieniaPodatkoweForm poczatkowa={WERSJA} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" />,
+      <UstawieniaPodatkoweForm wersje={[WERSJA]} poczatkowa={WERSJA} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" />,
     );
     expect(html).not.toMatch(/[—–]/);
   });
