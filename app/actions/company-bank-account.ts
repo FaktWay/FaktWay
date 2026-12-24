@@ -12,11 +12,15 @@ export type CompanyBankAccountResult = { success: true; rachunek: string | null 
  * przelewów zleca przelewy (krok 3.4, część 2; `tenants.bank_account`, 00183).
  * Tylko właściciel i administrator, jak dane firmy; zapis kluczem serwisowym
  * PO sprawdzeniu roli (wzór: `updateBusinessStartAction`), zmiana w audycie.
+ * `expectedTenantId`: firma otwartej karty; inna niż aktywna = odmowa (UX-01).
  */
-export async function updateCompanyBankAccountAction(input: string | null): Promise<CompanyBankAccountResult> {
+export async function updateCompanyBankAccountAction(
+  input: string | null,
+  expectedTenantId: string,
+): Promise<CompanyBankAccountResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return {

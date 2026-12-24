@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   bladOdczytu: null as { code?: string; message: string } | null,
   zapisy: [] as { wiersz: Record<string, unknown>; opcje: unknown }[],
   bladZapisu: null as { code?: string; message: string; hint?: string } | null,
+  rpc: vi.fn(),
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
@@ -29,6 +30,7 @@ vi.mock('@/lib/ksiegowosc/wylacznik', () => ({
 }));
 
 const supabase = {
+  rpc: mocks.rpc,
   from: (tabela: string) => {
     if (tabela !== 'tax_profiles') throw new Error(`nieoczekiwana tabela ${tabela}`);
     return {
@@ -50,7 +52,9 @@ const supabase = {
   },
 };
 
-const { zapiszProfilPodatkowyAction } = await import('@/app/actions/ksiegowosc-profil');
+const { zapiszProfilPodatkowyAction: akcjaZapiszProfilPodatkowy, zapiszSkladkiZusAction } = await import('@/app/actions/ksiegowosc-profil');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const zapiszProfilPodatkowyAction = (dane: Parameters<typeof akcjaZapiszProfilPodatkowy>[0]) => akcjaZapiszProfilPodatkowy(dane, 'firma-1');
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const WEJSCIE = {
@@ -61,6 +65,7 @@ const WEJSCIE = {
   zusOd: null,
   chorobowe: false,
   nrsZus: null,
+  inneOsoby: 'nie' as const,
   zakresV1: true,
 };
 
@@ -84,7 +89,7 @@ describe('zapis profilu podatkowego', () => {
   it('tylko właściciel i administrator', async () => {
     mocks.requireOrgRole.mockRejectedValueOnce(new ActionAuthError('Brak uprawnień do tej akcji.'));
     expect(await zapiszProfilPodatkowyAction(WEJSCIE)).toEqual({ success: false, error: 'Brak uprawnień do tej akcji.' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'firma-1' });
     expect(mocks.zapisy).toEqual([]);
   });
 
@@ -111,6 +116,28 @@ describe('zapis profilu podatkowego', () => {
     expect(mocks.zapisy).toEqual([]);
   });
 
+  // Z-099: bez odpowiedzi nie ma zapisu, a odpowiedzi dochodzą do wiersza.
+  it.each([
+    ['pelny', { inneOsoby: null }, 'inneOsoby'],
+    ['maly_zus_plus', { inneOsoby: undefined }, 'inneOsoby'],
+    ['preferencyjny', { zusOd: '2027-01-01' }, 'wylaczenieUlg'],
+    ['ulga_na_start', { zusOd: '2027-01-01', wylaczenieUlg: null }, 'wylaczenieUlg'],
+  ] as const)('etap %s bez odpowiedzi %o: odmowa przy polu, bez zapisu', async (zusEtap, z, pole) => {
+    const wynik = await zapiszProfilPodatkowyAction({ ...WEJSCIE, zusEtap, ...z });
+    expect(wynik).toMatchObject({ success: false, pole, error: expect.stringContaining('Brak odpowiedzi na pytanie') });
+    expect(mocks.zapisy).toEqual([]);
+  });
+
+  it('odpowiedzi idą do wiersza, a do pytania spoza etapu nie', async () => {
+    const wspolne = { ...WEJSCIE, inneOsoby: 'tak' as const, wylaczenieUlg: 'nie_wiem' as const };
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'preferencyjny', zusOd: '2027-01-01' });
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'maly_zus_plus' });
+    expect(mocks.zapisy.map((z) => [z.wiersz.zus_etap, z.wiersz.zus_inne_osoby, z.wiersz.zus_wylaczenie_ulg])).toEqual([
+      ['preferencyjny', 'tak', 'nie_wiem'],
+      ['maly_zus_plus', 'tak', null],
+    ]);
+  });
+
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {
     mocks.istniejace = [
       { id: 'p1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null },
@@ -131,6 +158,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
@@ -168,5 +196,80 @@ describe('zapis profilu podatkowego', () => {
     mocks.bladOdczytu = null;
     mocks.bladZapisu = { code: '42501', message: 'permission denied' };
     expect(await zapiszProfilPodatkowyAction(WEJSCIE)).toMatchObject({ success: false, error: expect.stringContaining('Nie udało się') });
+  });
+});
+
+/** Z-100: baza (00255) trzyma regułę i ślad, tests/rls-skladki-zus-ksiegowa.test.ts; tu jest to, co akcja dodaje. */
+describe('zapis składek ZUS przez księgową', () => {
+  const SKLADKI = { validFrom: '2027-03-01', zusEtap: 'preferencyjny' as const, zusOd: '2027-02-01', chorobowe: true, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const };
+  const WIERSZ = {
+    id: 'w1', valid_from: '2027-03-01', forma: 'ryczalt', stawka_domyslna: 850, najem: true, nrs_zus: null,
+    zus_etap: 'preferencyjny', zus_od: '2027-02-01', chorobowe: true, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie',
+  };
+  const zapisz = (z: Partial<Parameters<typeof zapiszSkladkiZusAction>[0]> = {}) => zapiszSkladkiZusAction({ ...SKLADKI, ...z }, 'firma-1');
+
+  beforeEach(() => {
+    mocks.requireOrgRole.mockResolvedValue({ supabase, user: { id: 'k1' }, tenantId: 'firma-1', role: 'accountant' });
+    mocks.rpc.mockReset().mockResolvedValue({ data: { status: 'saved', wersja: WIERSZ }, error: null });
+  });
+
+  it('tylko księgowa firmy z otwartej karty', async () => {
+    mocks.requireOrgRole.mockRejectedValueOnce(new ActionAuthError('Niewystarczające uprawnienia'));
+    expect(await zapisz()).toEqual({ success: false, error: 'Niewystarczające uprawnienia' });
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith('accountant', { expectedTenantId: 'firma-1' });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('do bazy idą tylko składki, także gdy wejście niesie formę; ślad robi baza, więc akcja go nie dubluje', async () => {
+    const wynik = await zapisz({ forma: 'skala', stawkaDomyslna: null, nrsZus: '1' } as never);
+    expect(wynik).toMatchObject({ success: true, wersja: { forma: 'ryczalt', stawkaDomyslna: 850, najem: true, zusEtap: 'preferencyjny' } });
+    expect(mocks.rpc.mock.calls).toEqual([
+      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie' }],
+    ]);
+    expect(mocks.zapisy).toEqual([]);
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.revalidate).toHaveBeenCalledWith('/reports/ustawienia-podatkowe');
+  });
+
+  it('odpowiedź na pytanie spoza etapu nie idzie do bazy, a drugie kliknięcie to też sukces', async () => {
+    mocks.rpc.mockResolvedValue({ data: { status: 'exists', wersja: WIERSZ }, error: null });
+    expect(await zapisz({ zusEtap: 'pelny' })).toMatchObject({ success: true });
+    expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null });
+  });
+
+  it.each([
+    [{ inneOsoby: null }, 'inneOsoby'],
+    [{ wylaczenieUlg: null }, 'wylaczenieUlg'],
+    [{ zusOd: null }, 'zusOd'],
+    [{ validFrom: '2025-12-31' }, 'validFrom'],
+  ] as const)('błędne dane %o: odmowa przy polu, bez zapisu', async (z, pole) => {
+    expect(await zapisz(z)).toMatchObject({ success: false, pole });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('firma poza pilotażem: odmowa bez zapisu', async () => {
+    mocks.wlaczony = false;
+    expect(await zapisz()).toMatchObject({ success: false, error: expect.stringContaining('nie są jeszcze dostępne') });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('firma bez ustawień: powód i kto je zaczyna', async () => {
+    mocks.rpc.mockResolvedValue({ data: { status: 'refused', code: 'no_settings' }, error: null });
+    const wynik = await zapisz();
+    expect(wynik).toMatchObject({ success: false, error: expect.stringContaining('nie ma jeszcze ustawień podatkowych') });
+    expect(wynik).toMatchObject({ error: expect.stringContaining('właściciel albo administrator') });
+    expect(mocks.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('data sprzed pierwszej wersji: powód przy dacie, z dniem, od którego można', async () => {
+    mocks.rpc.mockResolvedValue({ data: { status: 'refused', code: 'before_first', first_from: '2027-04-01' }, error: null });
+    expect(await zapisz()).toMatchObject({ success: false, pole: 'validFrom', error: expect.stringContaining('zaczynają się 01.04.2027') });
+  });
+
+  it('błąd bazy albo wyjątek: komunikat, że nic się nie zmieniło', async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'insufficient_role' } });
+    expect(await zapisz()).toMatchObject({ success: false, error: expect.stringContaining('nic się nie zmieniło') });
+    mocks.rpc.mockRejectedValueOnce(new Error('sieć'));
+    expect(await zapisz()).toMatchObject({ success: false, error: expect.stringContaining('nic się nie zmieniło') });
   });
 });

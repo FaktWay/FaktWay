@@ -1,9 +1,11 @@
 // Warstwa 1: dopasowanie po NIP lub keyword (najszybsze, najpewniejsze)
 
+import type { ExtractedInvoice } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
-import { pasujeSlowo } from './dopasowanie-slowa';
+import { maPaliwoObok, pasujeSlowo } from './dopasowanie-slowa';
+import { classifyByHeuristics } from './heuristics';
 import type { CategorizationMethod } from './methods';
 
 export type { CategorizationMethod } from './methods';
@@ -17,7 +19,8 @@ export interface CategorizationResult {
   method: CategorizationMethod;
 }
 
-function normalizeNip(raw: string): string | null {
+/** NIP jako klucz reguły: pełne 10 cyfr bez kresek i odstępów albo `null`. */
+export function normalizeNip(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
   return digits.length === 10 ? digits : null;
 }
@@ -94,10 +97,18 @@ export async function classifyByNip(
 /**
  * Próbuj sklasyfikować po keyword w nazwie sprzedawcy. Słowo musi być całym
  * wyrazem nazwy („Uber” nie pasuje do „Huber”), patrz `pasujeSlowo`.
+ *
+ * Reguła firmy wygrywa zawsze, każdą formą i bez warunku paliwa: firma wpisała
+ * ją świadomie. Z listy globalnej najpierw idą dawne słowa i formy, na końcu
+ * `NOWE_FORMY_SLOW`. Nowa forma ustępuje też dawnym słowom heurystyk w nazwie
+ * sprzedawcy, a „restauracje” także w pozycjach, bo KPiR pomija reprezentację:
+ * „Restauracje Testowe” z pozycją „Nocleg” to podróż. Hurtowni i stacji paliw
+ * pozycja nie zmienia: „Hurtownie” z pizzą to dalej zakup towarów.
  */
 export async function classifyByKeyword(
   tenantId: string,
-  sellerName: string
+  sellerName: string,
+  lineItems: ExtractedInvoice['line_items'] = [],
 ): Promise<CategorizationResult | null> {
   if (!sellerName.trim()) return null;
 
@@ -109,44 +120,38 @@ export async function classifyByKeyword(
     .eq('tenant_id', tenantId)
     .eq('match_type', 'keyword');
 
-  if (tenantRules?.length) {
-    const sorted = [...tenantRules].sort(
-      (a, b) => b.match_value.length - a.match_value.length
-    );
-    for (const rule of sorted) {
-      if (pasujeSlowo(sellerName, rule.match_value)) {
-        return {
-          kpir_column: rule.kpir_column,
-          category_label: rule.category_label,
-          confidence: 0.92,
-          method: 'rule_keyword',
-        };
-      }
-    }
-  }
+  type Regula = CategorizationResult & { slowo: string };
+  const dluzszePierwsze = (a: Regula, b: Regula) => b.slowo.length - a.slowo.length;
+  const znajdz = (reguly: Regula[], formy: 'dawne' | 'nowe'): CategorizationResult | null => {
+    const trafiona = reguly.find((r) => pasujeSlowo(sellerName, r.slowo, formy));
+    if (!trafiona) return null;
+    const { kpir_column, category_label, confidence, method } = trafiona;
+    return { kpir_column, category_label, confidence, method };
+  };
+
+  const firmowe = (tenantRules ?? [])
+    .map((r): Regula => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' }))
+    .sort(dluzszePierwsze);
+  const firmowa = znajdz(firmowe, 'dawne') ?? znajdz(firmowe, 'nowe');
+  if (firmowa) return firmowa;
 
   const { data: globalRules } = await supabase
     .from('kpir_global_rules')
     .select('keyword, kpir_column, category_label')
     .not('keyword', 'is', null);
 
-  if (globalRules?.length) {
-    const sorted = [...globalRules].sort(
-      (a, b) => (b.keyword?.length ?? 0) - (a.keyword?.length ?? 0)
-    );
-    for (const rule of sorted) {
-      if (rule.keyword && pasujeSlowo(sellerName, rule.keyword)) {
-        return {
-          kpir_column: rule.kpir_column,
-          category_label: rule.category_label,
-          confidence: 0.88,
-          method: 'rule_global_keyword',
-        };
-      }
-    }
-  }
+  const stacjaBezPaliwa = !maPaliwoObok(sellerName, (lineItems ?? []).map((l) => l.name ?? ''));
+  const globalne = (globalRules ?? [])
+    .map((r): Regula => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' }))
+    .filter((r) => !(stacjaBezPaliwa && r.slowo.toLowerCase() === 'stacja'))
+    .sort(dluzszePierwsze);
 
-  return null;
+  const dawna = znajdz(globalne, 'dawne');
+  if (dawna) return dawna;
+  const nowa = znajdz(globalne, 'nowe');
+  if (!nowa) return null;
+  const pozycje = nowa.category_label === 'Reprezentacja' ? lineItems : [];
+  return classifyByHeuristics({ seller_name: sellerName, line_items: pozycje }, { tylkoDawne: true }) ?? nowa;
 }
 
 /**

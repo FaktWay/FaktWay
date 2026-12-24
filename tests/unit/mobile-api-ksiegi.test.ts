@@ -165,7 +165,10 @@ const ewidencja = (): Ewidencja => ({
   rok: 2026,
   ryczaltWRoku: true,
   braki: [],
-  pominiete: [{ numer: 'FS/9/10', dzien: '2026-10-09', powod: 'Faktura zaliczkowa nie wchodzi do ewidencji.' }],
+  pominiete: [
+    { numer: 'FS/9/10', dzien: '2026-10-09', powod: 'Faktura zaliczkowa nie wchodzi do ewidencji.' },
+    { numer: 'FP/3/10', dzien: '2026-10-12', powod: 'Sprzedaż z paragonu weszła z raportu kasy.' },
+  ],
   wiersze: [
     { lp: 1, dataWpisu: '2026-10-06', dataPrzychodu: '2026-10-05', dowod: 'FS/1/10', numerKsef: '5260001246-20261005-AAAAAA-BB', krajKontrahenta: 'PL', idKontrahenta: '5252248481', kwotaGr: 1_000_000, stawkaPb: 850, uwagi: null, zrodlo: { typ: 'faktura', id: 'f1' } },
     { lp: 2, dataWpisu: '2026-10-20', dataPrzychodu: '2026-10-20', dowod: 'RK/10', numerKsef: null, krajKontrahenta: null, idKontrahenta: null, kwotaGr: 250_050, stawkaPb: 1200, uwagi: 'Raport kasy', zrodlo: { typ: 'wpis', id: 'w1' } },
@@ -288,7 +291,9 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
     ]);
     expect(body.sumy?.at(-1)?.kwotaGr).toBe(1_250_050);
     expect(body.wiersze.map((w) => [w.lp, w.dowod, w.kwotaGr, w.kolumna])).toEqual([[1, 'FS/1/10', 1_000_000, '8,5 %'], [2, 'RK/10', 250_050, '12 %']]);
-    expect(body.pominiete).toBe('Poza ewidencją: FS/9/10. Faktura zaliczkowa nie wchodzi do ewidencji.');
+    expect(body.pominiete).toBe(
+      'Poza ewidencją: FS/9/10. Faktura zaliczkowa nie wchodzi do ewidencji. Poza ewidencją: FP/3/10. Sprzedaż z paragonu weszła z raportu kasy.',
+    );
     expect(body.plik).toMatchObject({ plik: 'JPK_EWP', rok: 2026, doMiesiaca: 10, mozna: true, powod: null });
     // Formularze zapisów (M10d część 3): opcje i granice z tych samych stałych co formularze strony.
     expect(body.formularz).toMatchObject({ domyslnaData: '2026-10-31', domyslnaStawkaPb: 850, wpisOd: '2026-01-01', spisOd: '2025-12-31', domyslnaDataSpisu: '2025-12-31' });
@@ -371,8 +376,8 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
 describe('POST /api/mobile/v1/ksiegowosc/ewidencja/plik', () => {
   it('JPK_EWP i JPK_PKPIR: ta sama funkcja i te same dane co „Pobierz” na stronie', async () => {
     const wejscie = { rok: 2026, doMiesiaca: 10, ...OSOBA };
-    await pobierzJpkEwpAction(wejscie);
-    await pobierzJpkPkpirAction(wejscie);
+    await pobierzJpkEwpAction(wejscie, ORG_A);
+    await pobierzJpkPkpirAction(wejscie, ORG_A);
     const response = await plikRoute(req('ksiegowosc/ewidencja/plik', { method: 'POST', body: { plik: 'JPK_EWP', ...wejscie } }));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ nazwa: 'JPK_EWP_1234567890.xml', xml: '<JPK/>' });
@@ -436,7 +441,7 @@ describe('eksport', () => {
       fake.start.mockClear();
       // Formularz strony: miesiąc, `includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true })`.
       const { includesFor } = await import('@/components/exports/export-formats');
-      await startExportAction({ format, periodStart: '2026-10-01', periodEnd: '2026-10-31', ...includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true }) });
+      await startExportAction({ format, periodStart: '2026-10-01', periodEnd: '2026-10-31', ...includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true }) }, ORG_A);
       const response = await startRoute(req('eksport', { method: 'POST', body: { format, miesiac: '2026-10' } }));
       expect(response.status).toBe(201);
       expect(await response.json()).toEqual({ jobId: 'job-1' });
@@ -461,7 +466,7 @@ describe('eksport', () => {
     for (const [body, zakres] of przypadki) {
       fake.start.mockClear();
       const format = body.format as 'kpir_excel' | 'csv_universal' | 'jpk_fa';
-      await startExportAction({ format, periodStart: zakres.from, periodEnd: zakres.to, ...includesFor(format, pola) });
+      await startExportAction({ format, periodStart: zakres.from, periodEnd: zakres.to, ...includesFor(format, pola) }, ORG_A);
       const response = await startRoute(req('eksport', { method: 'POST', body }));
       expect(response.status).toBe(201);
       const [[, paramStrony], [, paramTelefonu]] = fake.start.mock.calls as [[unknown, unknown], [unknown, unknown]];

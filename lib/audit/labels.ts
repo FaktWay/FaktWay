@@ -109,6 +109,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'expense.created_manually': 'Koszt wpisany ręcznie',
   'expense.document_requested': 'Prośba o dokument do kosztu',
   'expense.document_request_resolved': 'Prośba o dokument załatwiona',
+  'expense.eu_vehicle_changed': 'Zmieniono oznaczenie samochodu z innego kraju UE przy koszcie',
   'expense.accepted': 'Koszt zaakceptowany przez księgową',
   'expense.needs_changes': 'Koszt do poprawy (księgowa)',
   'retention.deletion_requested': 'Żądanie usunięcia danych',
@@ -202,6 +203,9 @@ export const ACTION_LABELS: Record<string, string> = {
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
+  'asset_sale.marked': 'Oznaczono sprzedaż rzeczy używanej w firmie',
+  'asset_sale.unmarked': 'Cofnięto oznaczenie sprzedaży rzeczy używanej w firmie',
+  'ledger_answer.saved': 'Zapisano odpowiedź na pytanie w księgowości',
   'ledger_inventory.created': 'Dodano spis z natury',
   'ledger_inventory.deleted': 'Usunięto spis z natury',
   'jpk_ewp.downloaded': 'Pobrano plik JPK_EWP',
@@ -284,6 +288,7 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
   'admin.biuro.member_removed': OPERATOR_BEZ_FIRMY,
   'ops.flag.disabled': 'Zapis bramki operatora (migracja 00100) bez tenant_id: reguła RLS dziennika klienta go nie pokazuje.',
   'biuro.updated': 'Zmiana nazwy albo logo biura (migracja 00243) bez tenant_id: dotyczy biura, nie firmy, więc dziennik klienta jej nie pokazuje.',
+  'biuro.deleted': 'Biuro zniknęło razem z kontem ostatniej osoby (lib/gdpr/account-deletion-steps.ts), bez tenant_id: dotyczy biura, nie firmy.',
 };
 
 /**
@@ -309,6 +314,7 @@ export const ENTITY_TYPE_LABELS: Readonly<Record<string, string>> = {
   tax_settlement: 'Rozliczenie miesiąca',
   ledger_manual_entry: 'Wpis ręczny',
   ledger_inventory_count: 'Spis z natury',
+  ledger_answer: 'Odpowiedź na pytanie w księgowości',
   jpk_submission: 'Wysyłka JPK',
   jpk_v7m: 'JPK_V7M',
   jpk_pkpir: 'JPK_PKPIR',

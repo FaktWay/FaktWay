@@ -17,12 +17,15 @@
  * - Okres składek społecznych, którego zapłacone wersje różnie dzielą kwotę
  *   między FP i część bez FP (`zmianyPodzialu`, FZ-027), to brak każdej kwoty
  *   liczonej z odliczeń od miesiąca pierwszej jego zapłaty (ryczałt, próg
- *   zdrowotnej, zaliczka PIT, zdrowotna od dochodu z miesiąca zapłaty).
+ *   zdrowotnej, zaliczka PIT, zdrowotna od dochodu do końca roku zapłaty).
  * - Firma, która zaczyna w trakcie miesiąca, liczy się z pierwszej wersji
  *   ustawień z tego miesiąca; składka zdrowotna jest wtedy pełna.
  * - Skala i liniowy (K7): zamiast ryczałtu zaliczka PIT narastająco z KPiR
  *   (`pit.ts`), a składka zdrowotna od dochodu z poprzedniego miesiąca (za
- *   styczeń z grudnia, więc z KPiR roku poprzedniego).
+ *   styczeń z grudnia, więc z KPiR roku poprzedniego). Po stracie wcześniej
+ *   w tym samym roku kwota tylko wtedy, gdy strata jej nie zmienia (Z-086).
+ * - Oznaczona sprzedaż rzeczy używanych w firmie (Z-087, `pozaZdrowotna`) nie
+ *   wchodzi do progu ani dochodu składki zdrowotnej; podatek i VAT jej nie pomijają.
  * - VAT (K7.1): przy czynnym VAT pozycja z P_51 deklaracji (`vat.ts`) i terminem
  *   25.; kwoty liczy odczyt VAT (`vat-dane.ts`), tu powstaje sama pozycja.
  */
@@ -36,9 +39,11 @@ import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { rokSkladkowyZdrowotnej, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { inneOdpowiedzi } from '@/lib/ksiegowosc/skladki-pytania';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
 import { PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+import type { PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import type { WynikVat } from '@/lib/ksiegowosc/vat';
 import type { ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 
@@ -127,7 +132,10 @@ export interface WynikMiesiaca {
   pozycje: PozycjaMiesiaca[];
 }
 
-export type TenMiesiac = { ok: true; wynik: WynikMiesiaca } | { ok: false; braki: string[] };
+export type TenMiesiac =
+  | { ok: true; wynik: WynikMiesiaca }
+  /** `brakSpolecznych` (Z-071): składek społecznych też nie da się policzyć, np. ulga na start minęła; samo „tak”, bez kwoty. Bez ustawień na miesiąc pola nie ma: nie ma etapu do oceny. */
+  | { ok: false; braki: string[]; brakSpolecznych?: boolean };
 
 export interface WejscieMiesiaca {
   /** RRRR-MM */
@@ -145,7 +153,15 @@ export interface WejscieMiesiaca {
   /** Wszystkie zapłacone wersje rozliczeń do tego miesiąca (odliczenia liczą się po dniu zapłaty). */
   platnosci: readonly Platnosc[];
   parametry: (rok: number) => ParametryRoku | null;
+  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami. Do skrótu (D6) wchodzi przez próg albo dochód składki. */
+  pozaZdrowotna?: PozaZdrowotna | null;
 }
+
+/** Czy wiersz księgi wchodzi do podstawy składki zdrowotnej (Z-087). */
+const doZdrowotnej =
+  (poza: PozaZdrowotna | null | undefined) =>
+  ({ zrodlo }: { zrodlo: { typ: string; id: string } }): boolean =>
+    !(zrodlo.typ === 'faktura' && poza?.faktury.has(zrodlo.id)) && !(zrodlo.typ === 'wpis' && poza?.wpisy.has(zrodlo.id));
 
 const PROFIL = 'Ustawienia są w Księgowości, w zakładce „Ustawienia podatkowe”.';
 
@@ -207,6 +223,18 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
   );
 }
 
+/**
+ * Z-071: rok miesiąca nie ma jeszcze parametrów. Etat obok ich nie potrzebuje, a czy ulga na start trwa, silnik wie
+ * z parametrów roku, w którym się zaczęła (jej długość); przy uldze `ok` znaczy wyłącznie, że trwa, po jej końcu jest brak,
+ * nigdy kwota. Każdy inny etap to składki, których nie da się policzyć.
+ */
+function bezSkladekBezParametrow(w: WejscieMiesiaca, wersja: WersjaProfilu): boolean {
+  if (wersja.zusEtap === 'etat_obok') return true;
+  if (wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null) return false;
+  const rokStartu = w.parametry(Number(wersja.zusOd.slice(0, 4)));
+  return rokStartu !== null && skladkiSpoleczne(w.miesiac, wersja, rokStartu.zus.liczby).ok;
+}
+
 export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const rok = Number(w.miesiac.slice(0, 4));
   const nr = Number(w.miesiac.slice(5, 7));
@@ -215,7 +243,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const wersja = wersjaMiesiaca(w.wersje, w.miesiac);
   if (!wersja) return { ok: false, braki: [`Na ${monthLabel(w.miesiac)} nie ma ustawień podatkowych, więc nic nie liczymy. ${PROFIL}`] };
   const p = w.parametry(rok);
-  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`] };
+  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`], brakSpolecznych: !bezSkladekBezParametrow(w, wersja) };
 
   const przyrosty = przyrostyZaplat(w.platnosci);
   const zaplaconeW = (miesiac: string, rodzaj: RodzajRozliczenia, pole: 'kwotaGr' | 'spoleczneBezFpGr') =>
@@ -227,7 +255,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
       (v) =>
         v.validFrom > odDnia &&
         v.validFrom <= koniec &&
-        (v.zusEtap !== wersja.zusEtap || v.zusOd !== wersja.zusOd || v.chorobowe !== wersja.chorobowe),
+        (v.zusEtap !== wersja.zusEtap || v.zusOd !== wersja.zusOd || v.chorobowe !== wersja.chorobowe || inneOdpowiedzi(wersja, v)),
     );
     if (zmiana) {
       return {
@@ -264,7 +292,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   }
 
   const ewidencja = w.ewidencja;
-  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'] };
+  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'], brakSpolecznych: !zus.ok };
   const brakiRoku = brakiOkresu(ewidencja, `${rok}-01-01`, koniec);
   const brakEwidencji =
     brakiRoku.length > 0
@@ -320,7 +348,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
     if (brakEwidencji) return { ok: false, brak: brakEwidencji };
     const podzial = brakPodzialu(w.platnosci, `${rok}-01`, w.miesiac);
     if (podzial) return { ok: false, brak: podzial };
-    const przychodNarastajacoGr = sumyOkresu(wierszeOkresu(ewidencja, `${rok}-01-01`, koniec)).razemGr;
+    const przychodNarastajacoGr = sumyOkresu(wierszeOkresu(ewidencja, `${rok}-01-01`, koniec).filter(doZdrowotnej(w.pozaZdrowotna))).razemGr;
     const spoleczneNarastajacoGr = przyrosty
       .filter((z) => z.rodzaj === 'zus_spoleczne' && z.miesiacZaplaty >= `${rok}-01` && z.miesiacZaplaty <= w.miesiac)
       .reduce((s, z) => s + z.spoleczneBezFpGr, 0);
@@ -406,7 +434,8 @@ type Przyrost = ReturnType<typeof przyrostyZaplat>[number];
  * Skala i liniowy (K7): zaliczka PIT narastająco od stycznia z KPiR
  * i zapłat (społeczne bez FP, przy liniowym też zdrowotna), składka zdrowotna
  * od dochodu z poprzedniego miesiąca. Brak w KPiR od stycznia do miesiąca
- * zabiera zaliczkę; brak w poprzednim miesiącu zabiera składkę zdrowotną.
+ * zabiera zaliczkę; brak od stycznia do poprzedniego miesiąca zabiera składkę
+ * zdrowotną, bo nie wyklucza straty (Z-086).
  * Zmiana podziału składek (FZ-027) zabiera je tak samo, także gdy KPiR
  * zbudowano bez `zmianyPodzialu`.
  */
@@ -473,13 +502,40 @@ function miesiacKpir(
           : `Nie udało się odczytać KPiR za ${monthLabel(poprzedni)}, więc składki zdrowotnej nie liczymy.`,
       };
     }
-    const g = monthRange(poprzedni);
-    if (brakiKpirOkresu(ksiega, g.from, g.to).length > 0) return { ok: false, brak: brakKpir([poprzedni]) };
-    const podzial = brakPodzialu(w.platnosci, poprzedni, poprzedni);
+    const rokDochodu = Number(poprzedni.slice(0, 4));
+    const braki = brakiKpirOkresu(ksiega, `${rokDochodu}-01-01`, monthRange(poprzedni).to);
+    if (braki.length > 0) return { ok: false, brak: brakKpir([...new Set(braki.map((b) => b.dzien.slice(0, 7)))]) };
+    const podzial = brakPodzialu(w.platnosci, `${rokDochodu}-01`, poprzedni);
     if (podzial) return { ok: false, brak: podzial };
-    const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to));
-    const dochod = sumy.przychodGr - sumy.kosztyGr - zaplaconeW(poprzedni, 'zus_spoleczne', 'spoleczneBezFpGr');
-    return zdrowotnaOdDochodu(forma, dochod, pz.zdrowotna.liczby);
+    // Z-086 (R-0042-v2): art. 81 ust. 2c nie mówi jasno, czy strata z wcześniejszego miesiąca roku obniża dochód
+    // następnych. Kwota jest pewna tylko wtedy, gdy z przeniesieniem straty i bez niego wychodzi ta sama składka.
+    let dochod = 0;
+    let dochodPoStracie = 0;
+    let strataGr = 0;
+    let zeStrata: string[] = [];
+    for (let m = 1; m <= Number(poprzedni.slice(5, 7)); m++) {
+      const miesiac = miesiacNr(rokDochodu, m);
+      const g = monthRange(miesiac);
+      const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to).filter(doZdrowotnej(w.pozaZdrowotna)));
+      dochod = sumy.przychodGr - sumy.kosztyGr - zaplaconeW(miesiac, 'zus_spoleczne', 'spoleczneBezFpGr');
+      // Strata zużyta przed tym miesiącem już na niego nie wpływa, więc powód jej nie nazywa.
+      if (strataGr === 0) zeStrata = [];
+      if (dochod < 0) zeStrata.push(miesiac);
+      dochodPoStracie = dochod - strataGr;
+      strataGr = Math.max(0, -dochodPoStracie);
+    }
+    const bezStraty = zdrowotnaOdDochodu(forma, dochod, pz.zdrowotna.liczby);
+    const poStracie = zdrowotnaOdDochodu(forma, dochodPoStracie, pz.zdrowotna.liczby);
+    if (bezStraty.ok && poStracie.ok && bezStraty.zdrowotna.skladkaGr !== poStracie.zdrowotna.skladkaGr) {
+      return {
+        ok: false,
+        brak:
+          `W KPiR koszty i zapłacone składki społeczne są wyższe niż przychód za: ${zeStrata.map(monthLabel).join(', ')}, ` +
+          `a przepis nie mówi jasno, czy taka strata obniża dochód za ${monthLabel(poprzedni)}. ` +
+          'Składki zdrowotnej dlatego nie liczymy, jej kwotę ustala księgowa.',
+      };
+    }
+    return bezStraty;
   })();
 
   const pozycje: PozycjaMiesiaca[] = [

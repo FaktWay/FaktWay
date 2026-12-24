@@ -1,13 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { zapiszNazweDemoAction } from '@/app/actions/biuro-demo';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import type { BiuroFirmyRow, BiuroRow } from '@/lib/biuro/db-types';
+import { biuroDemo, firmyPozaBiurem } from '@/lib/biuro/dostep';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 // Tylko flaga: w bazie testowej jest wyłączona i wspólna dla wszystkich plików. Jej odczyt sprawdza tests/unit/biuro-klienta.test.ts.
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => true }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => true, getGlobalFlag: async () => true }));
+
+// Akcja i ekran „Dane demo” czytają sesję z ciasteczek; tu dostają zalogowanego klienta tej bazy.
+const sesja = vi.hoisted(() => ({ klient: null as unknown }));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => sesja.klient, createAdminClient: () => { throw new Error('bez klienta administracyjnego'); } }));
+vi.mock('@/lib/supabase/auth-context', () => ({
+  ActionAuthError: class extends Error {},
+  requireVerifiedUser: async () => ({ supabase: sesja.klient }),
+}));
 
 /**
  * 00243 na prawdziwej bazie (Z-003): biuro, jego pracownicy i klienci.
@@ -162,6 +172,18 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
       }
     },
   );
+
+  it('firmyPozaBiurem (Z-070): bez klientów swojego biura, bez względu na aktywną firmę; klient innego biura zostaje', async () => {
+    const firmy = FIRMY.map((organizationId) => ({ organizationId }));
+    const poza = async () => (await firmyPozaBiurem(firmy)).map((f) => f.organizationId);
+    for (const org of [undefined, FIRMA_A1, FIRMA_BEZ_BIURA]) {
+      sesja.klient = await zaloguj('pracownik-a', org);
+      expect(await poza()).toEqual([FIRMA_B1, FIRMA_BEZ_BIURA]);
+    }
+    // Bez sesji baza odmawia odczytu: pusta lista, a nie klienci pokazani jako własne firmy.
+    sesja.klient = klient();
+    expect(await poza()).toEqual([]);
+  });
 
   it('członek firmy klienta dostaje nazwę i logo swojego biura i nic więcej', async () => {
     const c = await zaloguj('klient-a1', FIRMA_A1);
@@ -339,6 +361,29 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
     expect(error?.code).toBe('42501');
     expect(error?.message).toBe('insufficient_role');
     expect(await biuroA()).toEqual(przed);
+  });
+
+  it('„Dane demo” (Z-040): nazwę zmienia tylko właściciel biura demo, a klient ją widzi; logo zostaje', async () => {
+    const proba = async (osoba: Osoba, nazwa: string) => {
+      sesja.klient = await zaloguj(osoba);
+      return { widzi: (await biuroDemo())?.id ?? null, zapis: (await zapiszNazweDemoAction({ nazwa })).success };
+    };
+    const ustawDemo = async (demo: boolean) => expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
+    const przed = await biuroA();
+    expect(await proba('wlasciciel-a', 'Bez demo')).toEqual({ widzi: null, zapis: false });
+    await ustawDemo(true);
+    try {
+      // Pracownik widzi przez RLS także wiersz właściciela, a mimo to dostaje odmowę.
+      for (const osoba of ['pracownik-a', 'wlasciciel-b', 'klient-a1'] as const) {
+        expect(await proba(osoba, 'Przejęte'), osoba).toEqual({ widzi: null, zapis: false });
+      }
+      expect(await biuroA()).toEqual(przed);
+      expect(await proba('wlasciciel-a', '<b>Demo</b>')).toEqual({ widzi: BIURO_A, zapis: true });
+      const uKlienta = await czytajBiuroKlienta(await zaloguj('klient-a1', FIRMA_A1), FIRMA_A1);
+      expect(uKlienta).toEqual({ biuroId: BIURO_A, nazwa: '<b>Demo</b>', logoKlucz: LOGO_A });
+    } finally {
+      expect((await admin.from('biura').update({ demo: false, ...przed }).eq('id', BIURO_A)).error).toBeNull();
+    }
   });
 
   it('biuro_zmien_dane odmawia niezalogowanemu, a dane zostają', async () => {

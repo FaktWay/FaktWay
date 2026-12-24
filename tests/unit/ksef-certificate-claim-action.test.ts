@@ -26,11 +26,14 @@ vi.mock('@/lib/ksef/auth', () => ({ authenticateWithXades: mocks.ksefAuth }));
 vi.mock('@/lib/ksef/credentials-crypto', () => ({ encryptCredentials: mocks.encrypt }));
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: mocks.rateLimit }));
 
-import { uploadCertificateAction } from '@/components/settings/actions';
+import { uploadCertificateAction as akcjaUploadCertificate } from '@/components/settings/actions';
 import { KsefAuthRejectedError } from '@/lib/ksef/auth-errors';
 import { KsefApiError } from '@/lib/ksef/client';
 import { X509Certificate as X509, type KeyObject } from 'node:crypto';
 import { CERTIFICATE_HEADER, makeRsaPrivateKey, makeSelfSignedCertificate, PKCS8_HEADER } from '../helpers/self-signed-cert';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const uploadCertificateAction = (dane: Parameters<typeof akcjaUploadCertificate>[0]) => akcjaUploadCertificate(dane, '11111111-1111-4111-8111-111111111111');
 
 const tenantId = '11111111-1111-4111-8111-111111111111';
 const user = { id: '22222222-2222-4222-8222-222222222222', email: 'owner@example.test' };

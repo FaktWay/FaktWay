@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   tabele: {} as Record<string, Record<string, unknown>[]>,
   opcjeEwidencji: [] as unknown[],
   bledy: new Set<string>(),
+  /** Tabele, których pierwszy odczyt od wyzerowania `odczyty` się udaje, a każdy następny pada. */
+  bledyOdDrugiego: new Set<string>(),
   odczyty: [] as string[],
   bezPodpisu: new Set<string>(),
   modul: true,
@@ -33,6 +35,10 @@ const m = vi.hoisted(() => ({
   dzwonki: [] as unknown[],
   sentry: vi.fn(),
   profil: {} as Record<string, unknown>,
+  kolejneWersje: [] as Record<string, unknown>[],
+  kpirWylaczona: false,
+  bladEwidencji: false,
+  bezParametrow: new Set<number>(),
 }));
 
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
@@ -43,24 +49,31 @@ vi.mock('next/navigation', () => ({
   },
 }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: vi.fn() }));
-vi.mock('@/lib/format/warsaw-date', async (orig) => ({
-  ...(await orig<typeof import('@/lib/format/warsaw-date')>()),
-  todayInWarsaw: () => m.dzis,
-}));
+vi.mock('@/lib/format/warsaw-date', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/lib/format/warsaw-date')>();
+  // „Dziś” z atrapy; podana chwila (np. dzień powiązania z biurem) liczy się naprawdę.
+  return { ...prawdziwe, todayInWarsaw: (chwila?: Date) => (chwila ? prawdziwe.todayInWarsaw(chwila) : m.dzis) };
+});
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
   const { brakujaceBezPodpisu } = await import('./helpers/bez-podpisu');
   return {
     ...prawdziwe,
+    parametryRoku: (rok: number) => (m.bezParametrow.has(rok) ? null : prawdziwe.parametryRoku(rok)),
     // Podpis księgowej w atrapie: sekcje z `bezPodpisu` są w stanie sprzed podpisu, reszta ma podpis.
     // Podpisy z pliku, bez atrapy: biuro-zdrowotna-z-podpisem.test.ts.
     brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) => brakujaceBezPodpisu(prawdziwe, rok, sekcje).filter((b) => m.bezPodpisu.has(b.sekcja)),
   };
 });
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
-  ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
-  czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }),
-}));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
+  const prawdziwyWylacznik = await orig<typeof import('@/lib/ksiegowosc/wylacznik')>();
+  return {
+    ...prawdziwyWylacznik,
+    czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }),
+    statusObszaru: (obszar: Parameters<typeof import('@/lib/ksiegowosc/wylacznik').statusObszaru>[0]) =>
+      obszar === 'kpir' && m.kpirWylaczona ? { wlaczony: false, powod: 'nie_zbudowane' } : prawdziwyWylacznik.statusObszaru(obszar),
+  };
+});
 vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/vat-dane')>()),
   czytajVat: async () => m.vat,
@@ -75,12 +88,13 @@ const PROFIL_PODSTAWA = {
 };
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
-  czytajWersjeProfilu: async () => [{ ...PROFIL_PODSTAWA, ...m.profil }],
+  czytajWersjeProfilu: async () => [m.profil, ...m.kolejneWersje].map((w) => ({ ...PROFIL_PODSTAWA, ...w })),
 }));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
   czytajEwidencje: async (_c: unknown, _t: string, rok: number, opcje: unknown) => {
     m.opcjeEwidencji.push(opcje);
+    if (m.bladEwidencji) return { ok: false, komunikat: (await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()).KOMUNIKAT_ODCZYT };
     const dzien = `${rok}-10-20`;
     return {
       ok: true, wersje: [PROFIL_PODSTAWA], wpisy: [],
@@ -148,7 +162,8 @@ function zapytanie(tabela: string) {
   let zmiana: Wiersz | null = null;
   const wynik = () => {
     m.odczyty.push(tabela);
-    if (m.bledy.has(tabela)) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
+    const kolejny = m.odczyty.filter((t) => t === tabela).length > 1;
+    if (m.bledy.has(tabela) || (kolejny && m.bledyOdDrugiego.has(tabela))) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
     const data = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w)));
     if (zmiana) for (const w of data) Object.assign(w, zmiana);
     return { data, count: data.length, error: null };
@@ -181,6 +196,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
 const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { tenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac');
 const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
 const { terminyNaDzis } = await import('@/lib/ksiegowosc/przypomnienia');
 const { zatwierdzMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-zapis');
@@ -202,13 +218,14 @@ const VAT_NADWYZKA = { ok: true, miesiac: MIESIAC, nadwyzka: null, wysylki: [], 
 const VAT_Z_BRAKIEM = { ...vatZKwota(), wynik: { ok: false, brak: 'Faktury z brakami.' } };
 const ZWOLNIONA = { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT.', zwolniona: true };
 
-const firmaZBiurem = () => {
+/** Domyślnie biuro prowadzi firmę od sierpnia, więc październik z testów niżej jest już jego miesiącem. */
+const firmaZBiurem = (powiazanoO: unknown = '2026-09-10T08:00:00Z') => {
   m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }];
-  m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: FIRMA }];
+  m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: FIRMA, created_at: powiazanoO }];
 };
 const firmaBezBiura = () => {
   m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }];
-  m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: 'inna-firma' }];
+  m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: 'inna-firma', created_at: '2026-09-10T08:00:00Z' }];
 };
 const biuroPrzyWylaczonejFladze = () => {
   firmaZBiurem();
@@ -241,6 +258,7 @@ beforeEach(() => {
   };
   firmaZBiurem();
   m.bledy = new Set();
+  m.bledyOdDrugiego = new Set();
   m.odczyty = [];
   m.opcjeEwidencji = [];
   m.bezPodpisu = new Set();
@@ -251,6 +269,10 @@ beforeEach(() => {
   m.maile = [];
   m.dzwonki = [];
   m.profil = {};
+  m.kolejneWersje = [];
+  m.kpirWylaczona = false;
+  m.bladEwidencji = false;
+  m.bezParametrow = new Set();
   m.sentry.mockClear();
 });
 
@@ -264,9 +286,10 @@ async function kwotyBiura(): Promise<{ gr: number[]; teksty: string[] }> {
 }
 const bezBialych = (t: string) => t.replace(/[\s\u00a0\u202f]/g, '');
 const kwotyW = (tekst: string, teksty: string[]) => teksty.filter((k) => bezBialych(tekst).includes(bezBialych(k)));
-const strona = async () => renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ month: '10', year: '2026' }) } as never));
+const strona = async (miesiac = MIESIAC) =>
+  renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ month: String(Number(miesiac.slice(5))), year: miesiac.slice(0, 4) }) } as never));
 const wywolujacy = { headers: {}, org: { tenantId: FIRMA, role: 'owner' }, db: baza, user: { id: 'wlasciciel' } } as never;
-const telefon = async () => (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${MIESIAC}`))).json();
+const telefon = async (miesiac = MIESIAC) => (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${miesiac}`))).json();
 const kartaStrony = async (tryb: 'prawdziwe' | 'przyklad' = 'prawdziwe') =>
   renderToStaticMarkup(await PierscienSlot({ supabase: baza as never, tenantId: FIRMA, nowIso: '2026-10-31T10:00:00Z', tryb, kosztyKsefOd: null }));
 const kartaTelefonu = async () => (await (await cashFlowForMobile(wywolujacy, new Date('2026-10-31T10:00:00Z'))).json()).pierscien;
@@ -297,6 +320,179 @@ const kanaly: [string, () => string][] = [
 ];
 const PIEC_DNI_PRZED_ZUS = '2026-11-15';
 const PIEC_DNI_PRZED_VAT = '2026-11-20';
+
+/**
+ * Z-071: firma bez VAT i sekcje bez podpisu, więc miesiąc nie ma pozycji, a o końcu ulgi na start (6 miesięcy,
+ * art. 18 ust. 1 Prawa przedsiębiorców) mówi silnik składek. Prawdziwe: zadanie, odczyt miesiąca, silnik i treść.
+ */
+describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', () => {
+  const PO_LIPCU = '2026-08-15'; // 5 dni przed terminem 20.08.2026
+  const PO_CZERWCU = '2026-07-15'; // 5 dni przed terminem 20.07.2026
+  const OBIE = 'składki społeczne, składka zdrowotna';
+  const ulga = (zusOd: string | null = '2026-01-01') => ({ zusEtap: 'ulga_na_start', zusOd, chorobowe: false });
+  const bezPodpisow = () => void (m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna']));
+  beforeEach(() => {
+    firmaBezBiura();
+    bezPodpisow();
+    m.profil = ulga();
+  });
+  const zeSkladkami = (tresc: string, sa: boolean) => {
+    expect(tresc).toContain('składka zdrowotna');
+    expect(tresc.includes(OBIE)).toBe(sa);
+    expect(tresc.includes('społeczne')).toBe(sa);
+    expect(tresc).not.toMatch(/\d\s*zł/);
+  };
+
+  it.each(kanaly)('lipiec 2026 po uldze od 1.01.2026, %s: składki społeczne i zdrowotna, bez kwot', async (_n, tresc) => {
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    zeSkladkami(tresc(), true);
+  });
+
+  it.each([
+    ['czerwiec 2026, ostatni miesiąc ulgi', PO_CZERWCU, ulga(), false],
+    ['etat obok', PO_LIPCU, { zusEtap: 'etat_obok', zusOd: null }, false],
+    ['ulga od 15.07.2026, zaczęta w rozliczanym miesiącu', PO_LIPCU, ulga('2026-07-15'), false],
+    ['ulga od 15.01.2026 kończy się w trakcie lipca', PO_LIPCU, ulga('2026-01-15'), true],
+    ['ulga bez daty początku: składek nie da się policzyć', PO_LIPCU, ulga(null), true],
+    ['skala (księgi to KPiR), po uldze', PO_LIPCU, { ...ulga(), forma: 'skala', stawkaDomyslna: null }, true],
+    ['skala, w trakcie ulgi', PO_CZERWCU, { ...ulga(), forma: 'skala', stawkaDomyslna: null }, false],
+  ])('%s', async (_n, dzis, profil, sa) => {
+    m.profil = profil;
+    expect(await przypomnij(dzis)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each([['wyliczone przez moduł', false], ['spoza wyliczenia', true]])('składki społeczne oznaczone jako zapłacone nie wracają: %s', async (_n, reczna) => {
+    m.tabele.tax_settlements = [{
+      id: 'r1', tenant_id: FIRMA, okres: '2026-07-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr: 45_000, termin: '2026-08-20', status: 'zaplacone',
+      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-08-03T10:00:00Z', zaplacone_o: '2026-08-04', spoleczne_bez_fp: 45_000, reczna,
+    }];
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), false);
+  });
+
+  // Pełne zdanie spisane na kodzie sprzed zmiany: firma z VAT ma pozycje, więc jej przypomnienie zależy od nich.
+  it.each([
+    ['lipiec po uldze', PO_LIPCU, 'Za 5 dni, 20.08.2026, mija termin za lipiec 2026.'],
+    ['czerwiec w uldze', PO_CZERWCU, 'Za 5 dni, 20.07.2026, mija termin za czerwiec 2026.'],
+  ])('firma z VAT, %s: treść jak przed zmianą', async (_n, dzis, poczatek) => {
+    m.vat = vatZKwota();
+    expect(await przypomnij(dzis)).toBe('wyslane');
+    for (const [, tresc] of kanaly) expect(tresc()).toContain(`${poczatek} Bez oznaczonej zapłaty: ryczałt, ${OBIE}.`);
+  });
+
+  // Miesiąc firmy z VAT, który się nie liczy: treść jak przed zmianą (kryterium 3), sprawdzona na starym kodzie.
+  it.each([
+    ['brakiem', () => VAT_Z_BRAKIEM],
+    ['błędem odczytu', () => ({ ok: false, komunikat: BLAD_ODCZYTU_VAT })],
+  ])('firma z VAT, sekcje z podpisem, VAT z %s: treść jak przed zmianą, z biurem i bez', async (_n, vat) => {
+    m.bezPodpisu = new Set();
+    m.vat = vat();
+    for (const ustaw of [firmaBezBiura, firmaZBiurem]) {
+      for (const dzis of [PO_LIPCU, PO_CZERWCU]) {
+        ustaw();
+        wyczyscWysylki();
+        expect(await przypomnij(dzis)).toBe('wyslane');
+        for (const [, tresc] of kanaly) expect(tresc()).toContain('Bez oznaczonej zapłaty: ryczałt, składka zdrowotna.');
+      }
+    }
+  });
+
+  // Dwa inne miesiące bez pozycji: wyłączona KPiR i ewidencja, która nie odczytała się w ostatniej próbie.
+  it.each([
+    ['KPiR wyłączona', { forma: 'skala', stawkaDomyslna: null }, (): void => { m.kpirWylaczona = true; }],
+    ['błąd ewidencji w ostatniej próbie', {}, (): void => { m.bladEwidencji = true; }],
+  ])('%s: składki społeczne po uldze, a w trakcie ulgi nie', async (_n, zmiany, ustaw) => {
+    m.bezPodpisu = new Set();
+    m.profil = { ...ulga(), ...zmiany };
+    ustaw();
+    for (const [dzis, sa] of [[PO_LIPCU, true], [PO_CZERWCU, false]] as const) {
+      wyczyscWysylki();
+      expect(await przypomnij(dzis, { ostatniaProba: true })).toBe('wyslane');
+      for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+    }
+  });
+
+  // Zmiana ustawień ZUS 10.07.2026: liczy się wersja z końca miesiąca, ta sama, której używa przypomnienie.
+  const ETAT = { zusEtap: 'etat_obok', zusOd: null };
+  it.each([
+    ['etat obok, potem ulga', ETAT, ulga('2026-07-10'), false],
+    ['ulga trwająca do 14.07, potem etat obok', ulga('2026-01-15'), ETAT, false],
+    ['data ulgi poprawiona z 15.01 na 1.02', ulga('2026-01-15'), ulga('2026-02-01'), false],
+    ['pełny ZUS, potem etat obok (jak przed zmianą)', { zusEtap: 'pelny', zusOd: null }, ETAT, false],
+    ['data ulgi poprawiona z 1.02 na 1.01: ulga minęła', ulga('2026-02-01'), ulga('2026-01-01'), true],
+  ])('zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
+    m.profil = przed;
+    m.kolejneWersje = [{ id: 'p2', validFrom: '2026-07-10', ...po }];
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each([
+    ['od 1.08.2026 nie zmienia przypomnienia za lipiec', '2026-08-01', true],
+    ['od 31.07.2026, ostatniego dnia miesiąca, już decyduje', '2026-07-31', false],
+  ])('granica miesiąca, nowe ustawienia (etat obok) %s', async (_n, validFrom, sa) => {
+    m.kolejneWersje = [{ id: 'p2', validFrom, ...ETAT }];
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each([['firma z biurem', firmaZBiurem], ['firma bez biura', firmaBezBiura]])('sekcje z podpisem, kwoty widzi tylko biuro, %s: tak samo', async (_n, ustaw) => {
+    m.bezPodpisu = new Set();
+    ustaw();
+    for (const [dzis, sa] of [[PO_LIPCU, true], [PO_CZERWCU, false]] as const) {
+      wyczyscWysylki();
+      expect(await przypomnij(dzis)).toBe('wyslane');
+      for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+    }
+  });
+
+  // Dowód do warunku `!dane.ok` w zadaniu: przypomnienie czyta miesiąc jak klient, więc firma bez VAT nigdy nie ma w nim pozycji.
+  it.each(['ryczalt', 'skala', 'liniowy'].flatMap((forma) => [[forma, 'z biurem', firmaZBiurem], [forma, 'bez biura', firmaBezBiura]] as const))(
+    'firma bez VAT, %s, %s: przy każdym układzie podpisów miesiąc bez pozycji i ta sama odpowiedź o składkach społecznych',
+    async (forma, _n, ustaw) => {
+      ustaw();
+      m.profil = { ...ulga(), forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null };
+      const sekcje = [forma, 'zus', 'zdrowotna'];
+      for (let uklad = 0; uklad < 2 ** sekcje.length; uklad++) {
+        m.bezPodpisu = new Set(sekcje.filter((_s, i) => uklad & (2 ** i)));
+        const dane = await czytajTenMiesiac(baza, FIRMA, '2026-07', { dlaPrzypomnienia: true });
+        expect(dane, [...m.bezPodpisu].join()).toMatchObject({ ok: false, brakSkladekSpolecznych: true });
+        expect(await czytajTenMiesiac(baza, FIRMA, '2026-06', { dlaPrzypomnienia: true })).not.toHaveProperty('brakSkladekSpolecznych');
+      }
+    },
+  );
+
+  it('klient, telefon i strona nie dostają nowego pola', async () => {
+    expect(await czytajTenMiesiac(baza, FIRMA, '2026-07', { dlaPrzypomnienia: true })).toMatchObject({ ok: false, brakSkladekSpolecznych: true });
+    expect(await czytajTenMiesiac(baza, FIRMA, '2026-07')).not.toHaveProperty('brakSkladekSpolecznych');
+    expect(JSON.stringify(await telefon()) + (await strona())).not.toContain('brakSkladekSpolecznych');
+  });
+
+  // Styczeń 2027 przy atrapie bez parametrów 2027: długość ulgi jest w parametrach roku, w którym się zaczęła.
+  it.each([
+    ['ulga od 1.10.2026 trwa', ulga('2026-10-01'), false],
+    ['ulga od 1.03.2026 minęła', ulga('2026-03-01'), true],
+    ['ulga od 15.07.2026 kończy się w styczniu', ulga('2026-07-15'), true],
+    ['ulga bez daty początku', ulga(null), true],
+    ['etat obok', { zusEtap: 'etat_obok', zusOd: null }, false],
+  ])('rok bez parametrów, %s', async (_n, profil, sa) => {
+    m.bezParametrow = new Set([2027]);
+    m.profil = profil;
+    expect(await przypomnij('2027-02-17')).toBe('wyslane'); // 5 dni przed terminem 22.02.2027
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each(['ryczalt', 'skala', 'liniowy'] as const)('silnik bez ksiąg, %s: o składkach społecznych mówi zawsze', async (forma) => {
+    const { parametryRoku } = await import('@/lib/ksiegowosc/parametry');
+    const wersje = [{ ...PROFIL_PODSTAWA, forma, zusEtap: 'ulga_na_start' as const }];
+    const brak = (miesiac: string) => {
+      const w = tenMiesiac({ miesiac, wersje, platnosci: [], parametry: parametryRoku });
+      return w.ok ? w.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : w.brakSpolecznych;
+    };
+    expect([brak('2026-06'), brak('2026-07')]).toEqual([false, true]);
+  });
+});
 
 describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', () => {
   it('kontrola: pracownik biura widzi trzy kwoty, więc testy niżej mają czego szukać', async () => {
@@ -429,7 +625,8 @@ describe('kwoty podatku i składek zapisane wcześniej w rozliczeniach', () => {
 
   it.each([
     ['zapłata, którą klient sam wpisał z PUE ZUS', () => zapisane('zaplacone', true)],
-    ['wersja przy sekcji bez podpisu, jak przed Z-018', () => (zapisane('zaplacone'), (m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna'])))],
+    // Od Z-065 tylko w firmie bez biura: w miesiącu biura znika każda wersja z wyliczenia modułu.
+    ['wersja przy sekcji bez podpisu w firmie bez biura, jak przed Z-018', () => (firmaBezBiura(), zapisane('zaplacone'), (m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna'])))],
   ])('zostaje na stronie i w telefonie: %s', async (_n, ustaw) => {
     ustaw();
     expect(kwotyW(await strona(), TEKSTY)).toEqual(TEKSTY);
@@ -789,5 +986,171 @@ describe('VAT klienta w firmie z biurem', () => {
     await expect(powiadomOWyliczeniu(baza, FIRMA, MIESIAC)).rejects.toThrow('Nie udało się odczytać');
     await expect(przypomnij(PIEC_DNI_PRZED_VAT)).rejects.toThrow('Nie udało się odczytać danych VAT');
     expect(m.pushe).toEqual([]);
+  });
+});
+
+describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () => {
+  const LISTOPAD = '2026-11';
+  const KWOTY: Record<string, number> = { [MIESIAC]: 511_105, [LISTOPAD]: 622_206 };
+  const POWIAZANO = '2026-12-10T09:00:00Z';
+  const wiersz = (miesiac: string, zmiany: Wiersz = {}) => ({
+    id: `vat-${miesiac}`, tenant_id: FIRMA, okres: `${miesiac}-01`, rodzaj: 'vat', wersja: 1, kwota_gr: KWOTY[miesiac], termin: '2026-12-28', status: 'zaplacone',
+    wejscia_hash: 'a'.repeat(64), zatwierdzone_o: `${miesiac}-28T10:00:00Z`, zaplacone_o: '2026-12-04', spoleczne_bez_fp: 0, reczna: false, ...zmiany,
+  });
+  /** Co widzi klient: tekst przy pozycjach i w historii strony oraz te same dwa miejsca odpowiedzi telefonu. */
+  const widok = async (miesiac: string) => {
+    const dom = new DOMParser().parseFromString(await strona(miesiac), 'text/html');
+    const { pozycje, historia, ...reszta } = await telefon(miesiac);
+    const vat = pozycje.find((p: { rodzaj: string }) => p.rodzaj === 'vat');
+    return {
+      calaStrona: dom.body.textContent ?? '',
+      stronaPozycje: dom.querySelector('[aria-label="Rozliczenia do zapłaty"]')!.textContent ?? '',
+      stronaHistoria: dom.querySelector('[aria-label="Wersje rozliczeń miesiąca"]')?.textContent ?? null,
+      telefonPozycja: { rozliczenie: vat.rozliczenie, zaplaconoGr: vat.zaplaconoGr },
+      telefonHistoria: historia as { rodzaj: string; kwotaGr: number }[],
+      telefonReszta: JSON.stringify(reszta),
+    };
+  };
+  const tekst = (gr: number) => formatPlMoney(gr / 100);
+  /** Gdzie widać dawną kwotę VAT miesiąca, osobno przy pozycji i w historii; pozycja VAT ma stać na liście zawsze. */
+  const dawnaKwota = async (miesiac: string) => {
+    const w = await widok(miesiac);
+    const widac = (tresc: string | null) => kwotyW(tresc ?? '', [tekst(KWOTY[miesiac])]).length > 0;
+    return {
+      pozycjaVatNaStronie: w.stronaPozycje.includes('VAT'),
+      stronaPozycja: widac(w.stronaPozycje) || w.stronaPozycje.includes('Zapłacono'),
+      stronaHistoria: widac(w.stronaHistoria),
+      strona: widac(w.calaStrona),
+      telefonPozycja: { kwotaGr: w.telefonPozycja.rozliczenie?.kwotaGr ?? null, zaplaconoGr: w.telefonPozycja.zaplaconoGr },
+      telefonHistoria: w.telefonHistoria.map((h) => h.kwotaGr),
+      telefonReszta: w.telefonReszta.includes(String(KWOTY[miesiac])),
+    };
+  };
+  const UKRYTA = {
+    pozycjaVatNaStronie: true, stronaPozycja: false, stronaHistoria: false, strona: false,
+    telefonPozycja: { kwotaGr: null, zaplaconoGr: 0 }, telefonHistoria: [], telefonReszta: false,
+  };
+  const jakDzis = (miesiac: string) => ({
+    pozycjaVatNaStronie: true, stronaPozycja: true, stronaHistoria: true, strona: true,
+    telefonPozycja: { kwotaGr: KWOTY[miesiac], zaplaconoGr: KWOTY[miesiac] }, telefonHistoria: [KWOTY[miesiac]], telefonReszta: false,
+  });
+
+  beforeEach(() => {
+    m.dzis = '2026-12-12';
+    m.vat = vatZKwota();
+    m.tabele.tax_settlements = [wiersz(MIESIAC), wiersz(LISTOPAD)];
+    m.tabele.biuro_miesiace = [];
+    firmaZBiurem(POWIAZANO);
+  });
+
+  it('firma powiązana 10 grudnia: listopad bez dawnej kwoty przy pozycji i w historii', async () => {
+    expect(await dawnaKwota(LISTOPAD)).toEqual(UKRYTA);
+  });
+
+  it('firma powiązana 10 grudnia: październik jak dziś, bo to historia sprzed biura', async () => {
+    expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
+  });
+
+  // 30 listopada o 23:30 UTC to w Polsce już 1 grudnia, więc biuro zaczyna od listopada, a nie od października.
+  it.each([
+    ['30 listopada w południe', '2026-11-30T12:00:00Z', UKRYTA],
+    ['30 listopada o 23:30 UTC', '2026-11-30T23:30:00Z', jakDzis(MIESIAC)],
+  ])('pierwszy miesiąc biura liczy się według czasu polskiego: %s', async (_n, powiazano, oczekiwane) => {
+    firmaZBiurem(powiazano);
+    expect(await dawnaKwota(MIESIAC)).toEqual(oczekiwane);
+  });
+
+  it('październik z wierszem w biuro_miesiace też nie ma dawnej kwoty, a wiersz innej firmy albo miesiąca nic nie zmienia', async () => {
+    m.tabele.biuro_miesiace = [
+      { id: 'bm1', tenant_id: 'inna-firma', miesiac: `${MIESIAC}-01` },
+      { id: 'bm2', tenant_id: FIRMA, miesiac: '2026-09-01' },
+    ];
+    expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
+    m.tabele.biuro_miesiace.push({ id: 'bm3', tenant_id: FIRMA, miesiac: `${MIESIAC}-01` });
+    expect(await dawnaKwota(MIESIAC)).toEqual(UKRYTA);
+  });
+
+  it.each([['firma bez biura', firmaBezBiura], ['wyłączona flaga', biuroPrzyWylaczonejFladze]])('%s: oba miesiące jak dziś, także z wierszem w biuro_miesiace', async (_n, ustaw) => {
+    ustaw();
+    m.tabele.biuro_miesiace = [MIESIAC, LISTOPAD].map((miesiac) => ({ id: miesiac, tenant_id: FIRMA, miesiac: `${miesiac}-01` }));
+    expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
+    expect(await dawnaKwota(LISTOPAD)).toEqual(jakDzis(LISTOPAD));
+  });
+
+  it('zapłata wpisana ręcznie zostaje na liście i w historii, a wersja modułu obok niej znika', async () => {
+    const reczna = wiersz(LISTOPAD, { id: 'wpisana-recznie', rodzaj: 'zus_spoleczne', kwota_gr: 733_307, zaplacone_o: '2026-11-30', reczna: true });
+    m.tabele.tax_settlements.push(reczna);
+    const w = await widok(LISTOPAD);
+    expect(kwotyW(w.stronaHistoria ?? '', [tekst(733_307), tekst(KWOTY[LISTOPAD])])).toEqual([tekst(733_307)]);
+    expect(w.calaStrona).toContain('Zapłacone 30.11.2026');
+    expect(w.telefonHistoria.map((h) => [h.rodzaj, h.kwotaGr])).toEqual([['zus_spoleczne', 733_307]]);
+    expect(JSON.parse(w.telefonReszta).zaplatyReczne).toEqual([expect.objectContaining({ id: 'wpisana-recznie' })]);
+    expect(w.calaStrona + w.telefonReszta).not.toContain(String(KWOTY[LISTOPAD]));
+    expect(kwotyW(w.calaStrona, [tekst(KWOTY[LISTOPAD])])).toEqual([]);
+  });
+
+  it.each(['ryczalt', 'pit', 'zus_spoleczne', 'zdrowotna'])('sekcja bez podpisu, %s: wersja z wyliczenia modułu też znika z miesiąca biura', async (rodzaj) => {
+    m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna']);
+    m.tabele.tax_settlements = [wiersz(MIESIAC, { rodzaj }), wiersz(LISTOPAD, { rodzaj })];
+    expect((await telefon(MIESIAC)).historia).toEqual([expect.objectContaining({ rodzaj, kwotaGr: KWOTY[MIESIAC] })]);
+    expect((await telefon(LISTOPAD)).historia).toEqual([]);
+    expect(kwotyW(await strona(LISTOPAD), [tekst(KWOTY[LISTOPAD])])).toEqual([]);
+  });
+
+  it.each([
+    ['flagi', () => m.bledy.add('global_feature_flags')],
+    ['powiązania z biurem', () => m.bledy.add('biuro_klienci')],
+    ['miesięcy biura', () => m.bledy.add('biuro_miesiace')],
+    ['dnia powiązania', () => firmaZBiurem('nie-data')],
+  ])('błąd odczytu %s: bez dawnej kwoty także za październik, strona i trasa działają, a w Sentry jest wpis', async (_n, zepsuj) => {
+    zepsuj();
+    expect(await dawnaKwota(MIESIAC)).toEqual(UKRYTA);
+    expect(m.sentry).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ extra: expect.objectContaining({ krok: 'miesiac-biura' }) }));
+  });
+
+  it.each([['flagi', 'global_feature_flags'], ['powiązania z biurem', 'biuro_klienci']])(
+    'firma bez biura, pada tylko kolejny odczyt %s: zapłacony VAT dalej jest zapłacony, a nie do zapłaty drugi raz',
+    async (_n, tabela) => {
+      firmaBezBiura();
+      const wzor = await widok(MIESIAC);
+      expect(wzor.stronaPozycje).toContain('Zapłacono 04.12.2026');
+      for (const ekran of [strona, telefon]) {
+        m.odczyty = [];
+        m.bledyOdDrugiego = new Set([tabela]);
+        const wynik = await ekran(MIESIAC);
+        const tresc = typeof wynik === 'string' ? wynik : JSON.stringify(wynik);
+        // Kwota VAT stoi na ekranie, więc obok musi stać też zapłata.
+        expect(tresc).toContain(typeof wynik === 'string' ? 'Zapłacono 04.12.2026' : `"zaplaconoGr":${KWOTY[MIESIAC]}`);
+        expect(tresc).not.toContain('Niezatwierdzone');
+      }
+    },
+  );
+
+  it('przypomnienie o VAT wychodzi z datą i bez kwoty tak samo, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
+    m.tabele.tax_settlements = [wiersz(MIESIAC, { status: 'zatwierdzone', zaplacone_o: null })];
+    const tresci: string[][] = [];
+    for (const miesiaceBiura of [[], [{ id: 'bm1', tenant_id: FIRMA, miesiac: `${MIESIAC}-01` }]]) {
+      m.tabele.biuro_miesiace = miesiaceBiura;
+      m.dzis = '2026-12-12';
+      expect((await telefon()).historia).toHaveLength(miesiaceBiura.length === 0 ? 1 : 0);
+      wyczyscWysylki();
+      expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
+      tresci.push(kanaly.map(([, tresc]) => tresc()));
+    }
+    expect(tresci[1]).toEqual(tresci[0]);
+    for (const tresc of tresci[0]) {
+      expect(tresc).toContain('25.11.2026');
+      expect(tresc).not.toMatch(/\d zł/);
+    }
+  });
+
+  it('o miesiąc biura pyta tylko wtedy, gdy jest wersja do ukrycia', async () => {
+    m.odczyty = [];
+    await telefon(MIESIAC);
+    expect(m.odczyty).toContain('biuro_miesiace');
+    m.tabele.tax_settlements = [];
+    m.odczyty = [];
+    await telefon(MIESIAC);
+    expect(m.odczyty).not.toContain('biuro_miesiace');
   });
 });

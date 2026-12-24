@@ -3,6 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { PageContext } from '@/lib/supabase/page-context';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 
+import { warunekOr } from './helpers/warunek-or';
+
 /**
  * Plan Finora §2.4 pkt 10: `getMonthlyFigures` i `getSalesSeries` brały
  * miesiąc z `now.getMonth()`, czyli w strefie procesu. Serwer i worker
@@ -41,6 +43,7 @@ function database(): PageContext['supabase'] {
         in(key: string, values: unknown[]) { predicates.push((r) => values.includes(r[key])); return query; },
         gte(key: string, value: string) { predicates.push((r) => String(r[key]) >= value); return query; },
         lt(key: string, value: string) { predicates.push((r) => String(r[key]) < value); return query; },
+        or(filters: string) { predicates.push(warunekOr(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
         then(resolve: (v: unknown) => unknown) {
           if (table !== 'invoices') return Promise.resolve({ data: [], count: 0, error: null }).then(resolve);

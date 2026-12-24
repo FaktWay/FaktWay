@@ -40,7 +40,7 @@ import { getUpoPdfAction, getUpoXmlAction } from '@/app/(dashboard)/invoices/[id
 import {
   completeCompanyNipAction,
   createOrganizationAction,
-  inviteMemberAction,
+  inviteMemberAction as akcjaInviteMember,
   requestJoinAction,
   setActiveOrganizationAction,
   skipOnboardingWithoutNipAction,
@@ -49,6 +49,9 @@ import { POST as postExpense } from '@/app/api/uploads/expense/route';
 import { sendEmail } from '@/lib/email/send';
 import { ACTIVE_ORG_COOKIE } from '@/lib/supabase/active-org';
 import { authorizeUpload } from '@/lib/uploads/server';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const inviteMemberAction = (dane: Parameters<typeof akcjaInviteMember>[0]) => akcjaInviteMember(dane, jar.get(ACTIVE_ORG_COOKIE)!);
 
 const SUPABASE_URL = 'https://fixture.supabase.test';
 const COOKIE_NAME = 'sb-fixture-auth-token';
@@ -371,14 +374,14 @@ describe('akcje firm: błąd zapytania to „spróbuj ponownie” bez zapisu, a 
 
   it('uzupełnienie NIP-u: „spróbuj ponownie”, a nie „Tylko właściciel”', async () => {
     failures.push({ path: '/rest/v1/memberships', select: 'role', respond: statementTimeout });
-    await expect(completeCompanyNipAction(company)).resolves.toEqual({ success: false, error: MEMBERSHIP_RETRY });
+    await expect(completeCompanyNipAction(company, org)).resolves.toEqual({ success: false, error: MEMBERSHIP_RETRY });
     expect(writes).toEqual([]);
     expect(logged(MEMBERSHIP_LOG)).toEqual([{ flow: 'akcja', step: 'completeCompanyNip', code: '57014' }]);
   });
 
   it('uzupełnienie NIP-u: rola inna niż właściciel zostaje odmową', async () => {
     tables.memberships = [{ ...ownerMembership, role: 'member' }];
-    await expect(completeCompanyNipAction(company)).resolves.toEqual({
+    await expect(completeCompanyNipAction(company, org)).resolves.toEqual({
       success: false, error: 'Tylko właściciel organizacji może uzupełnić NIP',
     });
     expect(writes).toEqual([]);

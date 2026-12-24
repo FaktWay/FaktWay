@@ -5,10 +5,11 @@
  * `lib/import/jpk-v7m-parser.ts`. Dopasowanie tylko po numerze KSeF, osobno
  * sprzedaż i zakupy. Kwoty w groszach.
  *
- * Miesiąc ujęcia faktury i próg różnicy nie mają jeszcze zatwierdzonej reguły
- * (karta 113), więc brak faktury z datą z innego miesiąca niż plik i różnica
- * do 1 zł to tylko informacja. Niczego nie zmieniamy ani nie wysyłamy: wynik to lista
- * rzeczy do sprawdzenia przez biuro.
+ * Ta funkcja nie zna reguły miesiąca, więc brak faktury z datą z innego
+ * miesiąca niż plik i różnica do 1 zł to u niej tylko informacja. Wynik według
+ * reguły R-0092-v8 (Z-088) liczy z pola `dopasowanie` funkcja `ocenJpk`
+ * z `ocena-jpk.ts` i to ją pokazuje ekran. Niczego nie zmieniamy ani nie
+ * wysyłamy: wynik to lista rzeczy do sprawdzenia przez biuro.
  */
 
 import { monthLabel, shiftMonth } from '@/lib/expenses/month';
@@ -24,6 +25,23 @@ export interface KwotyGr {
   vatGr: number | null;
 }
 
+/** To, co ocena (`ocena-jpk.ts`) musi wiedzieć z treści faktury. */
+export interface TrescFaktury {
+  /** `RodzajFaktury` z KSeF: VAT, ZAL, ROZ, UPR. Korektę mówi `FakturaKsef.korekta`. */
+  rodzaj: string;
+  /** `brak`: na fakturze nie ma dnia dostawy, więc był to dzień wystawienia, co potwierdza biuro; `niejasna`: okres, kilka różnych dni albo data nie do odczytania. */
+  dostawa: { dzien: string } | 'brak' | 'niejasna';
+  /** Różne stawki pozycji, tak jak zapisane („23”, „zw”, „0 WDT”). */
+  stawki: string[];
+  waluta: string;
+  /** Sprzedawca i nabywca mają polski NIP i polski adres. */
+  polskieFirmy: boolean;
+  metodaKasowa: boolean;
+  marza: boolean;
+  /** Faktura do paragonu (FP): ta sprzedaż jest też w raporcie z kasy. */
+  doParagonu: boolean;
+}
+
 export interface FakturaKsef extends KwotyGr {
   kierunek: RejestrJpkV7m;
   numerKsef: string;
@@ -34,13 +52,25 @@ export interface FakturaKsef extends KwotyGr {
   dataWystawienia: string;
   /** Tylko zwykła faktura sprzedaży, bo inne należą do miesiąca wystawienia; `null` też, gdy jej nie znamy. */
   dataSprzedazy: string | null;
+  // Pola niżej czyta ocena (`ocena-jpk.ts`). `porownajZJpk` tylko je przekazuje: jego różnice i liczby od nich nie zależą.
+  /** `null` albo brak pola: program treści tej faktury nie zna (np. zakup ze skrzynki KSeF). */
+  tresc?: TrescFaktury | null;
+  korekta?: boolean;
+  /** Numery KSeF faktur firmy, których dotyczy ta korekta; pusta lista albo brak pola: program ich nie zna. */
+  korygowaneNumeryKsef?: readonly string[];
+  /** Ta korekta poprawia też fakturę, której program nie zna. */
+  korygujeNieznana?: boolean;
 }
+
+export type RodzajKlienta = 'spolka' | 'dzialalnosc';
 
 export interface FakturyFirmy {
   nip: string | null;
-  /** Wybrany miesiąc, `RRRR-MM`. Faktury obejmują też miesiąc poprzedni. */
+  /** Wybrany miesiąc, `RRRR-MM`. Zakres faktur opisuje `kontrola-jpk-dane.ts`. */
   miesiac: string;
   faktury: readonly FakturaKsef[];
+  /** Rodzaj z `biuro_klienci`; `null` albo brak pola: nieznany, więc bez ocen. */
+  rodzaj?: RodzajKlienta | null;
 }
 
 /** Pierwszy dzień odczytu faktur: początek miesiąca przed miesiącem pliku. */
@@ -98,8 +128,32 @@ export interface LiczbyPorownania {
 
 export type LiczbaBezNumeru = Record<'OFF' | 'BFK' | 'DI', number>;
 
+/** Wiersz pliku razem z rejestrem, w którym stoi. */
+export type WierszPliku = { rejestr: RejestrJpkV7m } & (WierszSprzedazyJpkV7m | WierszZakupuJpkV7m);
+
+export interface DopasowanaFaktura {
+  faktura: FakturaKsef;
+  /** Wiersze z numerem KSeF tej faktury, z obu rejestrów. */
+  wiersze: WierszPliku[];
+  /** Tylko, gdy `wiersze` są puste: wiersz jej rejestru bez numeru KSeF z tym samym numerem dokumentu albo z NIP kontrahenta. */
+  tenSamDokument: WierszPliku | null;
+  tenSamKontrahent: WierszPliku | null;
+}
+
+/** Samo dopasowanie, bez oceny: zwykły JSON, z którego `ocenJpk` liczy wynik także w przeglądarce. */
+export interface DopasowanieJpk {
+  miesiac: string;
+  rodzaj: RodzajKlienta | null;
+  faktury: DopasowanaFaktura[];
+  /** Numery KSeF z pliku, których firma nie ma w żadnym rejestrze. */
+  obce: { numerKsef: string; wiersze: WierszPliku[] }[];
+  /** Wiersze ze znacznikiem OFF, BFK albo DI. */
+  bezNumeru: WierszPliku[];
+}
+
 export interface PorownanieJpk {
   ok: true;
+  dopasowanie: DopasowanieJpk;
   /** Najpierw błędy, potem informacje. */
   roznice: Roznica[];
   liczby: LiczbyPorownania;
@@ -126,11 +180,11 @@ const BLAD: Ocena = { poziom: 'blad', uwaga: null };
 const informacja = (uwaga: UwagaRoznicy): Ocena => ({ poziom: 'informacja', uwaga });
 
 /** Schemat dopuszcza numer z dodatkową kreską i bez niej: to ta sama faktura. */
-const klucz = (numer: string) => canonicalKsefNumber(numer) ?? numer.trim().toUpperCase();
+export const klucz = (numer: string) => canonicalKsefNumber(numer) ?? numer.trim().toUpperCase();
 const cyfry = (nip: string | null) => (nip ?? '').replace(/\D/g, '');
 const dokument = (numer: string | null) => (numer ?? '').replace(/\s+/g, '').toUpperCase();
 /** Numer KSeF zawiera dzień nadania (RRRRMMDD), a faktura nie może być wystawiona później. */
-const dzienNumeru = (numer: string) => /-(\d{4})(\d{2})(\d{2})-/.exec(numer)?.slice(1).join('-') ?? null;
+export const dzienNumeru = (numer: string) => /-(\d{4})(\d{2})(\d{2})-/.exec(numer)?.slice(1).join('-') ?? null;
 
 /** Kwoty w marży nie są ani netto, ani podatkiem, więc nie ma ich z czym porównać. */
 const kwotyWierszy = (wiersze: readonly Wiersz[]): KwotyGr =>
@@ -177,8 +231,20 @@ function bezKopii(faktury: readonly FakturaKsef[]): Map<string, FakturaKsef> {
     const znane = new Set(kwoty.filter((k) => k !== null));
     return znane.size === 1 ? [...znane][0] : null;
   };
+  // Treść tak samo: jedna znana wystarcza, dwie różne (także inny dzień wystawienia) to treść nieznana.
+  const jednaTresc = (grupa: FakturaKsef[]): Partial<FakturaKsef> => {
+    if (grupa.length === 1) return {};
+    const znane = grupa.filter((f) => f.tresc);
+    const jedna = new Set(znane.map((f) => JSON.stringify(f.tresc))).size === 1 && grupa.every((f) => f.dataWystawienia === grupa[0].dataWystawienia);
+    // Kopie to ten sam dokument, więc wystarczy, że pełną listę poprawianych faktur ma jedna z nich.
+    const pelna = grupa.some((f) => f.korygowaneNumeryKsef?.length && !f.korygujeNieznana);
+    return {
+      tresc: jedna ? znane[0].tresc : null, korekta: grupa.some((f) => f.korekta),
+      korygowaneNumeryKsef: [...new Set(grupa.flatMap((f) => f.korygowaneNumeryKsef ?? []))], korygujeNieznana: !pelna,
+    };
+  };
   return new Map([...kopie].map(([numerKsef, grupa]) => [numerKsef, {
-    ...grupa[0], numerKsef, nettoGr: jednaKwota(grupa.map((f) => f.nettoGr)), vatGr: jednaKwota(grupa.map((f) => f.vatGr)),
+    ...grupa[0], ...jednaTresc(grupa), numerKsef, nettoGr: jednaKwota(grupa.map((f) => f.nettoGr)), vatGr: jednaKwota(grupa.map((f) => f.vatGr)),
   }]));
 }
 
@@ -192,6 +258,41 @@ function wierszeZNumerem(wiersze: readonly Wiersz[]): Map<string, Wiersz[]> {
     else wynik.set(numer, [w]);
   }
   return wynik;
+}
+
+function dopasowanieDoOceny(firma: FakturyFirmy, faktury: Record<RejestrJpkV7m, Map<string, FakturaKsef>>, plik: PlikJpkV7m): DopasowanieJpk {
+  const wszystkie: WierszPliku[] = (['sprzedaz', 'zakupy'] as const).flatMap((rejestr) => plik[rejestr].map((w) => ({ rejestr, ...w })));
+  const numery = new Map<string, WierszPliku[]>();
+  const bezNumeru: WierszPliku[] = [];
+  const dokumenty = new Map<string, WierszPliku>();
+  const kontrahenci = new Map<string, WierszPliku>();
+  const zapamietaj = (mapa: Map<string, WierszPliku>, co: string, w: WierszPliku) => {
+    if (co && !mapa.has(`${w.rejestr} ${co}`)) mapa.set(`${w.rejestr} ${co}`, w);
+  };
+  for (const w of wszystkie) {
+    if (w.oznaczenie.rodzaj === 'numer') {
+      const numer = klucz(w.oznaczenie.numer);
+      numery.set(numer, [...(numery.get(numer) ?? []), w]);
+      continue;
+    }
+    bezNumeru.push(w);
+    zapamietaj(dokumenty, dokument(w.numerDokumentu), w);
+    zapamietaj(kontrahenci, cyfry(w.nipKontrahenta), w);
+  }
+  return {
+    miesiac: firma.miesiac,
+    rodzaj: firma.rodzaj ?? null,
+    faktury: [...faktury.sprzedaz.values(), ...faktury.zakupy.values()].map((f) => {
+      const wiersze = numery.get(f.numerKsef) ?? [];
+      const podobny = (mapa: Map<string, WierszPliku>, co: string) => (wiersze.length === 0 ? (mapa.get(`${f.kierunek} ${co}`) ?? null) : null);
+      return {
+        faktura: f, wiersze,
+        tenSamDokument: podobny(dokumenty, dokument(f.numerDokumentu)), tenSamKontrahent: podobny(kontrahenci, cyfry(f.nipKontrahenta)),
+      };
+    }),
+    obce: [...numery].flatMap(([numerKsef, wiersze]) => (faktury.sprzedaz.has(numerKsef) || faktury.zakupy.has(numerKsef) ? [] : [{ numerKsef, wiersze }])),
+    bezNumeru,
+  };
 }
 
 function policzBezNumeru(wiersze: readonly Wiersz[]): LiczbaBezNumeru {
@@ -285,7 +386,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
       const wDrugim = faktury[drugi].get(numerKsef);
       const w = grupa[0];
       const dzien = dzienNumeru(numerKsef);
-      // Faktur spoza dwóch miesięcy odczytu nie czytaliśmy, więc „firma jej nie ma” byłoby zgadywaniem.
+      // Ta funkcja nie wie, czy wołający czytał faktury spoza dwóch miesięcy, więc „firma jej nie ma” byłoby zgadywaniem.
       const od = poczatekOdczytu(miesiacPliku);
       const nieczytana = w.dataWystawienia < od || w.dataWystawienia.slice(0, 7) > miesiacPliku || (dzien !== null && dzien < od);
       let ocena = BLAD;
@@ -305,6 +406,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
     liczby,
     bezNumeruKsef: { sprzedaz: policzBezNumeru(plik.sprzedaz), zakupy: policzBezNumeru(plik.zakupy) },
     podsumowanie: zdaniePodsumowania(liczby),
+    dopasowanie: dopasowanieDoOceny(firma, faktury, plik),
   };
 }
 

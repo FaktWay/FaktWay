@@ -20,6 +20,8 @@ import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
 export const EXPENSE_UPLOAD_URL = '/api/uploads/expense';
 export const IMPORT_UPLOAD_URL = '/api/uploads/import';
 export const LOGO_UPLOAD_URL = '/api/uploads/logo';
+/** Logo biura demo (Z-040): idzie przez proxy, bo plik ma najwyżej 2 MB. */
+export const LOGO_BIURA_UPLOAD_URL = '/api/biuro/dane-demo/logo';
 export const SPOZA_KSEF_UPLOAD_URL = '/api/uploads/faktura-pdf';
 
 export type ExpenseUploadResult = { success: true; ocrJobId: string } | { success: false; error: string };
@@ -81,7 +83,7 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-/** Zdjęcie albo PDF kosztu w polu `photo`. */
+/** Zdjęcie albo PDF kosztu w polu `photo` z `tenantId`. */
 export async function postExpenseUpload(form: FormData): Promise<ExpenseUploadResult> {
   const result = await postForm(EXPENSE_UPLOAD_URL, form);
   if (!('ok' in result)) return result;
@@ -103,21 +105,23 @@ export async function postImportUpload(form: FormData): Promise<ImportUploadResu
 export type SpozaKsefOdczytResult = { success: true; wypelnienie: WypelnienieZPdf } | { success: false; error: string };
 export type SpozaKsefOryginalResult = { success: true } | { success: false; error: string };
 
-export async function postSpozaKsefOdczyt(file: File): Promise<SpozaKsefOdczytResult> {
+export async function postSpozaKsefOdczyt(file: File, tenantId: string): Promise<SpozaKsefOdczytResult> {
   const form = new FormData();
   form.set('tryb', 'odczyt');
   form.set('plik', file);
+  form.set('tenantId', tenantId);
   const result = await postForm(SPOZA_KSEF_UPLOAD_URL, form);
   if (!('ok' in result)) return result;
   const w = result.body.wypelnienie;
   return w && typeof w === 'object' ? { success: true, wypelnienie: w as WypelnienieZPdf } : failed();
 }
 
-export async function postSpozaKsefOryginal(invoiceId: string, file: File): Promise<SpozaKsefOryginalResult> {
+export async function postSpozaKsefOryginal(invoiceId: string, file: File, tenantId: string): Promise<SpozaKsefOryginalResult> {
   const form = new FormData();
   form.set('tryb', 'oryginal');
   form.set('invoiceId', invoiceId);
   form.set('plik', file);
+  form.set('tenantId', tenantId);
   const result = await postForm(SPOZA_KSEF_UPLOAD_URL, form);
   return 'ok' in result ? { success: true } : result;
 }
@@ -139,4 +143,12 @@ export async function postLogoUpload(form: FormData): Promise<LogoUploadResult> 
   if (!('ok' in result)) return result;
   const logo = uploadedLogo(result.body.logo);
   return logo ? { success: true, logo } : failed();
+}
+
+/** Logo biura demo w polu `logo` (panel biura → Dane demo). */
+export async function postLogoBiura(plik: File): Promise<{ success: true } | Failure> {
+  const form = new FormData();
+  form.set('logo', plik);
+  const result = await postForm(LOGO_BIURA_UPLOAD_URL, form);
+  return 'ok' in result ? { success: true } : result;
 }

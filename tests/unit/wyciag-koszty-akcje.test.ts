@@ -32,10 +32,14 @@ vi.mock('@/lib/supabase/auth-context', () => {
 
 const {
   proposeBankExpensePaymentsAction,
-  confirmBankExpensePaymentAction,
+  confirmBankExpensePaymentAction: akcjaConfirmBankExpensePayment,
   skipBankExpenseOperationAction,
-  undoBankExpensePaymentAction,
+  undoBankExpensePaymentAction: akcjaUndoBankExpensePayment,
 } = await import('@/app/actions/bank-statement');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const undoBankExpensePaymentAction = (dane: Parameters<typeof akcjaUndoBankExpensePayment>[0]) => akcjaUndoBankExpensePayment(dane, TENANT);
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const confirmBankExpensePaymentAction = (dane: Parameters<typeof akcjaConfirmBankExpensePayment>[0]) => akcjaConfirmBankExpensePayment(dane, TENANT);
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -134,6 +138,7 @@ const WYCIAG = camt([
 function plik(text: string): FormData {
   const form = new FormData();
   form.set('file', new File([new TextEncoder().encode(text)], 'wyciag.xml'));
+  form.set('tenantId', TENANT);
   return form;
 }
 
@@ -165,7 +170,7 @@ describe('proposeBankExpensePaymentsAction: propozycje bez zapisu', () => {
 
     const result = await proposeBankExpensePaymentsAction(plik(WYCIAG));
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member']);
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], { expectedTenantId: TENANT });
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.fileFormat).toBe('camt053');
@@ -290,7 +295,7 @@ describe('confirmBankExpensePaymentAction', () => {
     const first = await confirmBankExpensePaymentAction(wejscie);
     const second = await confirmBankExpensePaymentAction(wejscie);
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member']);
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], { expectedTenantId: TENANT });
     expect(m.rpc).toHaveBeenNthCalledWith(1, 'confirm_bank_expense_payment', {
       p_file_format: 'camt053',
       p_operation: {
@@ -353,8 +358,8 @@ describe('skipBankExpenseOperationAction', () => {
     m.rpc.mockResolvedValueOnce({ data: { status: 'skipped', operation_id: OPERATION }, error: null });
     m.rpc.mockResolvedValueOnce({ data: { status: 'already_skipped', operation_id: OPERATION }, error: null });
 
-    const first = await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew });
-    const second = await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew });
+    const first = await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew }, TENANT);
+    const second = await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew }, TENANT);
 
     expect(m.rpc).toHaveBeenNthCalledWith(1, 'skip_bank_expense_operation', {
       p_file_format: 'camt053',
@@ -370,7 +375,7 @@ describe('skipBankExpenseOperationAction', () => {
 
   it('przelew potwierdzony wcześniej: odmowa z wyjściem przez „Cofnij”', async () => {
     m.rpc.mockResolvedValue({ data: { status: 'refused', code: 'operation_confirmed' }, error: null });
-    expect(await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew })).toEqual({ success: false, error: expect.stringContaining('Cofnij') });
+    expect(await skipBankExpenseOperationAction({ fileFormat: 'camt053', przelew }, TENANT)).toEqual({ success: false, error: expect.stringContaining('Cofnij') });
   });
 });
 

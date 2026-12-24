@@ -1,0 +1,283 @@
+/**
+ * Zaliczki w ewidencji przychodów i w KPiR (Z-073, decyzja D36, reguły
+ * R-0032-v4 i R-0076-v4). Pobrana wpłata na poczet dostawy albo usługi
+ * wykonanej w następnym okresie nie jest przychodem (art. 14 ust. 3 pkt 1
+ * ustawy o PIT; ryczałt przez art. 6 ust. 1 ustawy o ryczałcie), a w dniu
+ * wykonania przychodem jest pełna kwota netto zamówienia:
+ *
+ * - zaliczka z innego miesiąca niż wykonanie albo jeszcze nierozliczona jest
+ *   poza przychodem (lista pominiętych z powodem), a faktura rozliczająca
+ *   wchodzi w pełnej kwocie;
+ * - zaliczka z miesiąca wykonania jest przychodem w tym miesiącu, a faktura
+ *   rozliczająca jest o nią pomniejszona (razem jeden przychód);
+ * - korekta zaliczki nie zmienia przychodu w żadnym układzie, bo rozliczenie
+ *   wchodzi (samo albo razem z zaliczką) w pełnej kwocie zamówienia;
+ * - zaliczka, jej korekta i faktura rozliczająca z importu nie mają powiązania,
+ *   więc dają brak.
+ *
+ * Poza zakresem: wykonanie w częściach (Z-079) i VAT od zaliczki (Z-075).
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
+import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
+import { monthLabel } from '@/lib/expenses/month';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
+import type { FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
+import type { KsefEnvironment } from '@/types/ksef';
+
+const POWOD_ZALICZKA =
+  'Zaliczka na zamówienie, którego nie wykonano w tym samym miesiącu, nie jest przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). ' +
+  'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
+/**
+ * Zaliczka bez przyjętej faktury rozliczającej stoi na liście pominiętych, a nie w brakach. Opis zadania Z-073:
+ * „Zaliczka czekająca na wykonanie jest na liście pominiętych z powodem”. Art. 14 ust. 3 pkt 1 ustawy o PIT
+ * (Dz.U. z 2026 r. poz. 592): do przychodów „nie zalicza się: 1) pobranych wpłat lub zarachowanych należności na poczet
+ * dostaw towarów i usług, które zostaną wykonane w następnych okresach sprawozdawczych”. Do wykonania przychodem jest
+ * więc 0 zł, a brak zatrzymałby każdy miesiąc z zamówieniem w toku. Dnia wykonania program nie zna, więc zdanie na ekranie
+ * i w telefonie mówi też, co dalej, gdy zamówienie już wykonano.
+ *
+ * Bramka: ewidencja, KPiR, „Ten miesiąc” i pliki JPK działają tylko w firmie z ręcznie włączonym modułem
+ * (`tenant_feature_flags.ksiegowosc_enabled`, 00165, domyślnie `false`; `czyKsiegowoscWlaczona` w `wylacznik.ts`).
+ */
+const POWOD_ZALICZKA_CZEKA =
+  'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
+  'w dniu wykonania, z faktury rozliczającej przyjętej w KSeF. Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.';
+const POWOD_KOREKTA_ZALICZKI =
+  'Korekta zaliczki nie zmienia przychodu: jest nim pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej (art. 14 ust. 1c i ust. 3 pkt 1 ustawy o PIT).';
+
+/** Zaliczki rozliczone jedną fakturą, w groszach waluty faktury, z numerami. */
+export interface GrupaZaliczek {
+  kwotaGr: number;
+  numery: string[];
+}
+
+export interface RozliczoneZaliczki {
+  /** Zaliczki z miesiąca wykonania: były przychodem, więc rozliczenie jest o nie pomniejszone. */
+  wPrzychodzie: GrupaZaliczek;
+  /** Zaliczki z innych miesięcy: przychodem nie były, rozliczenie wchodzi w pełnej kwocie. */
+  pozaPrzychodem: GrupaZaliczek;
+  /**
+   * Czego nie da się policzyć: rozliczenie bez daty wykonania (FaktWay jej dziś nie zapisuje, `issue-final.ts`), zaliczka do
+   * paragonu (jej kwota jest w raporcie kasy) albo w innej walucie.
+   */
+  przeszkoda: 'bez_daty' | 'waluta' | 'paragon' | null;
+}
+
+/** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; reszta: rozliczenie, którego FaktWay nie policzy (`przeszkoda`). */
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'waluta' | 'paragon' | 'bez_daty';
+
+/** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
+const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
+const miesiac = (dzien: string) => dzien.slice(0, 7);
+const waluta = (w: string | null) => (w ?? 'PLN').trim().toUpperCase() || 'PLN';
+
+/**
+ * Powód, dla którego zaliczka albo jej korekta nie jest przychodem; null, gdy
+ * dokument jest przychodem albo nie dotyczy zaliczki. Zaliczka jest przychodem
+ * tylko w miesiącu wykonania (dzień przychodu faktury rozliczającej).
+ */
+export function zaliczkaNieJestPrzychodem(
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy' | 'zaliczkaRozliczonaDnia' | 'korektaZaliczki'>,
+): string | null {
+  if (f.rodzaj === 'zaliczka') {
+    if (!f.zaliczkaRozliczonaDnia) return POWOD_ZALICZKA_CZEKA;
+    return miesiac(f.zaliczkaRozliczonaDnia) === miesiac(dzienZDat(f.dataSprzedazy, f.dataWystawienia)) ? null : POWOD_ZALICZKA;
+  }
+  return f.rodzaj === 'korekta' && f.korektaZaliczki ? POWOD_KOREKTA_ZALICZKI : null;
+}
+
+const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
+  zaliczka:
+    'to zaliczka z importu bez powiązania z fakturą rozliczającą, więc nie wiadomo, w którym miesiącu wykonano zamówienie, a przychód powstaje w dniu wykonania',
+  rozliczenie:
+    'to faktura rozliczająca z importu bez powiązania z fakturami zaliczkowymi. Jej kwota może być samą resztą po zaliczkach, a przychodem w dniu wykonania jest pełna kwota zamówienia',
+  korekta:
+    'to korekta zaliczki albo faktury rozliczającej z importu, bez powiązania między nimi, więc nie wiadomo, jaka jest pełna kwota zamówienia i kiedy je wykonano',
+  korekta_nieznana:
+    'to korekta z importu bez zapisanego rodzaju z pliku KSeF, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
+  korekta_nieodczytana:
+    'to korekta faktury, której nie udało się odczytać, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
+  paragon:
+    'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
+  bez_daty:
+    'rozlicza zaliczki, ale nie ma daty wykonania zamówienia, a pełna kwota zamówienia jest przychodem w dniu wykonania, nie wystawienia faktury',
+  waluta: 'rozlicza zaliczkę w innej walucie, więc nie wiadomo, jaka część zamówienia jest już przychodem',
+};
+
+/** Brak przy dokumencie, którego zaliczek FaktWay nie rozliczy, wzór: `brakFakturyZImportu`. */
+export function brakPowiazaniaZaliczki(numer: string, dzien: string, rodzaj: BezPowiazaniaZaliczki, gdzie: 'ewidencji' | 'księgi'): string {
+  return (
+    `Faktura ${numer} z ${formatIsoDatePl(dzien)} ${BEZ_POWIAZANIA[rodzaj]}. Tego miesiąca (${monthLabel(miesiac(dzien))}) ` +
+    `FaktWay nie liczy, żeby przychód nie wszedł do ${gdzie} w złej kwocie albo w złym miesiącu. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.`
+  );
+}
+
+/** Uwagi (K_10 ewidencji, K_17 KPiR) mają 256 znaków, a po numerach stoi jeszcze kurs waluty. */
+const MAKS_ZNAKOW_NUMEROW = 60;
+
+function numeryTekst(numery: readonly string[]): string {
+  if (numery.length === 0) return '';
+  const wypisane: string[] = [];
+  for (const n of numery) {
+    if (wypisane.length > 0 && [...wypisane, n].join(', ').length > MAKS_ZNAKOW_NUMEROW) break;
+    wypisane.push(n);
+  }
+  const reszta = numery.length - wypisane.length;
+  return ` (${wypisane.join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''})`;
+}
+
+/** Uwagi wiersza faktury rozliczającej, wspólne dla ewidencji i KPiR: przy zaliczkach spoza przychodu z ich numerami. */
+export function uwagiRozliczenia(
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'waluta' | 'rozliczoneZaliczkiGr' | 'zaliczkiPozaPrzychodem'>,
+  kwotaTekst: (gr: number) => string,
+): string[] {
+  if (f.rodzaj !== 'rozliczenie') return [];
+  const uwagi: string[] = [];
+  const poza = f.zaliczkiPozaPrzychodem;
+  if (f.rozliczoneZaliczkiGr !== 0) {
+    uwagi.push(`Rozliczenie, pomniejszone o zaliczki ${kwotaTekst(f.rozliczoneZaliczkiGr)} ${f.waluta}`);
+  }
+  if (poza && poza.numery.length > 0) {
+    uwagi.push(`${uwagi.length === 0 ? 'Rozliczenie w pełnej kwocie, zaliczki' : 'Zaliczki'} poza przychodem ${kwotaTekst(poza.kwotaGr)} ${f.waluta}${numeryTekst(poza.numery)}`);
+  }
+  return uwagi;
+}
+
+export interface ZaliczkiOkresowe {
+  /** Po `id` faktury rozliczającej. */
+  rozliczenia: Map<string, RozliczoneZaliczki>;
+  /** Po `id` zaliczki: dzień wykonania, czyli dzień przychodu rozliczającej ją faktury. Jedną zaliczkę rozlicza jedna faktura (wyzwalacz z 00125). */
+  rozliczonaDnia: Map<string, string>;
+}
+
+/** Tyle identyfikatorów na jedno zapytanie (długość adresu PostgREST). */
+const PORCJA = 100;
+
+function porcje(ids: Iterable<string>): string[][] {
+  const lista = [...new Set(ids)];
+  const wynik: string[][] = [];
+  for (let i = 0; i < lista.length; i += PORCJA) wynik.push(lista.slice(i, i + PORCJA));
+  return wynik;
+}
+
+interface WierszZaliczki {
+  id: string;
+  internal_number: string | null;
+  ksef_number: string | null;
+  net_total: number | string | null;
+  currency: string | null;
+  fp: string | boolean | null;
+  fp_paragon?: unknown;
+  issue_date: string;
+  sale_date: string | null;
+}
+
+interface WierszRozliczenia {
+  id: string;
+  issue_date: string;
+  sale_date: string | null;
+  advance_invoice_ids: string[] | null;
+}
+
+/**
+ * Czy firma ma w tym środowisku choć jedną fakturę zaliczkową albo rozliczającą (także z importu).
+ * Bez niej żadna korekta nie jest korektą zaliczki, więc nie trzeba czytać faktur pierwotnych.
+ */
+export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<boolean> {
+  const { count, error } = await client
+    .from('invoices')
+    .select('id', { count: 'exact', head: true })
+    .eq('tenant_id', tenantId)
+    .eq('direction', 'outgoing')
+    .eq('ksef_status', 'accepted')
+    .eq('ksef_environment', srodowisko)
+    .or('invoice_kind.eq.advance,invoice_kind.eq.final,invoice_type.eq.ZAL,invoice_type.eq.ROZ');
+  if (error || typeof count !== 'number') throw new Error(`Nie można sprawdzić, czy firma ma zaliczki: ${error?.message ?? 'brak licznika'}`);
+  return count > 0;
+}
+
+/**
+ * Które zaliczki są przychodem: zaliczki rozliczone fakturami z `wiersze`
+ * i dzień wykonania zaliczek z `wiersze`. Tylko dokumenty firmy przyjęte
+ * w podanym środowisku KSeF, jak reszta ewidencji. Błąd odczytu rzuca:
+ * „nie wiem, ile było zaliczek” to nie „zero zaliczek”.
+ */
+export async function zaliczkiOkresowe(
+  client: SupabaseClient,
+  tenantId: string,
+  srodowisko: KsefEnvironment,
+  wiersze: ReadonlyArray<{ id: string; invoice_kind: string | null; issue_date: string; sale_date: string | null; currency: string | null; advance_invoice_ids: string[] | null }>,
+): Promise<ZaliczkiOkresowe> {
+  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map() };
+
+  const rozliczajace = wiersze.filter((w) => w.invoice_kind === 'final' && (w.advance_invoice_ids?.length ?? 0) > 0);
+  const zaliczki = new Map<string, { nettoGr: number; waluta: string; paragon: boolean; dzien: string; numer: string }>();
+  for (const porcja of porcje(rozliczajace.flatMap((w) => w.advance_invoice_ids ?? []))) {
+    const odczyt = await readCompletePagesByKey<WierszZaliczki>('zaliczki rozliczone fakturą rozliczającą', ({ afterId, limit, count, head }) => {
+      let q = client
+        .from('invoices')
+        .select('id, internal_number, ksef_number, net_total, currency, issue_date, sale_date, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('invoice_kind', 'advance')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', srodowisko)
+        .in('id', porcja);
+      if (afterId !== null) q = q.gt('id', afterId);
+      return q.order('id', { ascending: true }).limit(limit);
+    });
+    for (const r of odczyt) {
+      zaliczki.set(r.id, {
+        nettoGr: toGrosze(Number(r.net_total ?? 0)),
+        waluta: waluta(r.currency),
+        paragon: isReceiptInvoiceColumns(r.fp_paragon, r.fp),
+        dzien: dzienZDat(r.sale_date, r.issue_date),
+        numer: (r.internal_number ?? r.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'zaliczka bez numeru',
+      });
+    }
+  }
+  for (const roz of rozliczajace) {
+    const wykonanie = miesiac(dzienZDat(roz.sale_date, roz.issue_date));
+    const grupy: RozliczoneZaliczki = { wPrzychodzie: { kwotaGr: 0, numery: [] }, pozaPrzychodem: { kwotaGr: 0, numery: [] }, przeszkoda: roz.sale_date ? null : 'bez_daty' };
+    for (const id of new Set(roz.advance_invoice_ids ?? [])) {
+      const z = zaliczki.get(id);
+      if (!z) continue;
+      if (z.paragon) grupy.przeszkoda ??= 'paragon';
+      else if (z.waluta !== waluta(roz.currency)) grupy.przeszkoda ??= 'waluta';
+      const grupa = miesiac(z.dzien) === wykonanie ? grupy.wPrzychodzie : grupy.pozaPrzychodem;
+      grupa.kwotaGr += z.nettoGr;
+      grupa.numery.push(z.numer);
+    }
+    wynik.rozliczenia.set(roz.id, grupy);
+  }
+
+  for (const porcja of porcje(wiersze.filter((w) => w.invoice_kind === 'advance').map((w) => w.id))) {
+    const odczyt = await readCompletePagesByKey<WierszRozliczenia>('faktury rozliczające zaliczki', ({ afterId, limit, count, head }) => {
+      let q = client
+        .from('invoices')
+        .select('id, issue_date, sale_date, advance_invoice_ids', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('invoice_kind', 'final')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', srodowisko)
+        .overlaps('advance_invoice_ids', porcja);
+      if (afterId !== null) q = q.gt('id', afterId);
+      return q.order('id', { ascending: true }).limit(limit);
+    });
+    for (const r of odczyt) {
+      // Bez daty wykonania nie wiadomo, czy to miesiąc zaliczki: zaliczka czeka na liście, a rozliczenie daje brak.
+      if (!r.sale_date) continue;
+      const dzien = dzienZDat(r.sale_date, r.issue_date);
+      for (const id of r.advance_invoice_ids ?? []) {
+        const dotychczas = wynik.rozliczonaDnia.get(id);
+        if (!dotychczas || dzien < dotychczas) wynik.rozliczonaDnia.set(id, dzien);
+      }
+    }
+  }
+  return wynik;
+}

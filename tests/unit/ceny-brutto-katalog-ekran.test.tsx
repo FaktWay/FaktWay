@@ -33,6 +33,7 @@ vi.mock('@/app/actions/produkty', () => ({
   deleteProductAction: vi.fn(),
 }));
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import ProductsPage from '@/app/(dashboard)/produkty/page';
 import { ProductFormDialog } from '@/app/(dashboard)/produkty/_components/product-form-dialog';
 import type { ProductListItem } from '@/lib/produkty/model';
@@ -70,7 +71,7 @@ const ustawWartosc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,
 
 async function otworz(props: { grossPrices: boolean; product?: ProductListItem }) {
   await act(async () => {
-    root.render(<ProductFormDialog {...props} trigger={<button type='button'>Otwórz</button>} />);
+    root.render(<FirmaKarty id="firma-karty"><ProductFormDialog {...props} trigger={<button type='button'>Otwórz</button>} /></FirmaKarty>);
   });
   const trigger = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Otwórz')!;
   await act(async () => {
@@ -122,7 +123,7 @@ describe('okno produktu a wyłącznik cen brutto', () => {
     await wpisz(pole('product-price')!, '10,00');
     await wpisz(pole('product-price-gross')!, '12,30');
     await zapisz();
-    expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Kawa', priceNet: '10,00', priceGross: '12,30' }));
+    expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Kawa', priceNet: '10,00', priceGross: '12,30' }), 'firma-karty');
   });
 
   it('włączony, edycja: pole ma zapisaną cenę brutto produktu', async () => {

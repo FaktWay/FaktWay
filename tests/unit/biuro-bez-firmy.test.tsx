@@ -59,7 +59,7 @@ const klient = vi.hoisted(() => {
     from: (tabela: string) => {
       const filtry: [string, unknown][] = [];
       const q = {
-        select: () => q, eq: (k: string, v: unknown) => { filtry.push([k, v]); return q; }, order: () => q, limit: () => q,
+        select: () => q, in: () => q, eq: (k: string, v: unknown) => { filtry.push([k, v]); return q; }, order: () => q, limit: () => q,
         maybeSingle: () => odczyt(tabela, filtry, true),
         then: (ok: (v: unknown) => unknown, zle: (e: unknown) => unknown) => odczyt(tabela, filtry).then(ok, zle),
       };
@@ -407,7 +407,12 @@ describe('wejście do /biuro bez firmy przechodzi przez całą bramkę', () => {
 });
 
 describe('użytkownik z firmą płaci tyle samo zapytań', () => {
-  beforeEach(() => { h.czlonkostwa = () => ({ data: [czlonkostwo], error: null }); });
+  beforeEach(() => {
+    h.czlonkostwa = () => ({ data: [czlonkostwo], error: null });
+    // Poza produkcją ramka pyta jeszcze o biuro demo (Z-040).
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('proxy: wybór firmy bez ciasteczka, a z ciasteczkiem nic', async () => {
     await proxy('/dashboard');
@@ -420,7 +425,8 @@ describe('użytkownik z firmą płaci tyle samo zapytań', () => {
   it.each([
     ['bez flagi', false, [], ['memberships']],
     ['bez biura', true, [], ['memberships', 'moje_biura']],
-    ['pracownik biura', true, ['biuro-1'], ['biura', 'memberships', 'moje_biura']],
+    // `biuro_klienci`: firmy do „Moje firmy” w panelu (Z-070), jedno zapytanie tylko dla pracownika biura.
+    ['pracownik biura', true, ['biuro-1'], ['biura', 'biuro_klienci', 'memberships', 'moje_biura']],
   ])('ramka i strona: %s', async (_opis, flaga, biura, oczekiwane) => {
     h.flaga = flaga;
     h.biura = () => ({ data: biura, error: null });

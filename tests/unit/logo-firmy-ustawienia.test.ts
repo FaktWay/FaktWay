@@ -67,10 +67,13 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => {
   };
 });
 
-import { deleteCompanyLogoAction } from '@/app/actions/company-logo';
+import { deleteCompanyLogoAction as akcjaDeleteCompanyLogo } from '@/app/actions/company-logo';
 import { POST } from '@/app/api/uploads/logo/route';
 import { readCompanyLogoForSettings } from '@/lib/invoices/logo-firmy';
 import { checkStoredLogo } from '@/lib/pdf/logo-obraz';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const deleteCompanyLogoAction = () => akcjaDeleteCompanyLogo(TENANT);
 
 const LOGO_PNG = readFileSync('docs/brand/logo/zestaw/png/faktway-logo-1200.png');
 const JPEG = readFileSync('public/marketing/hero.jpg');
@@ -134,7 +137,9 @@ describe('POST /api/uploads/logo', () => {
     expect(klucz).toMatch(KLUCZ);
     expect(tenant().logo_storage_key).toBe(klucz);
     const obiekt = m.magazyn.obiekty.get(klucz!)!;
-    expect(obiekt).toMatchObject({ contentType: 'image/png', cacheControl: 'private, no-store' });
+    expect(obiekt).toMatchObject({
+      contentType: 'image/png', cacheControl: 'private, no-store', metadata: { 'tenant-id': TENANT, 'document-type': 'company-logo' },
+    });
     expect(checkStoredLogo(obiekt.body)).toMatchObject({ format: 'png', width: 1200, height: 266 });
     expect(body.logo?.previewUrl).toContain(klucz);
     expect(audyt()).toEqual([

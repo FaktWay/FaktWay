@@ -20,7 +20,8 @@ window.matchMedia ??= ((query: string) => ({
 
 const mocks = vi.hoisted(() => ({
   flaga: true,
-  wiersze: [] as unknown[],
+  wiersze: [] as unknown[] | null,
+  pominieci: { data: 0 as unknown, error: null as { message: string } | null },
   zapis: vi.fn(),
   sesja: vi.fn(),
   toast: vi.fn(),
@@ -61,7 +62,8 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => 
 const klient = {
   rpc: async (nazwa: string, argumenty: unknown) => {
     if (nazwa === 'moje_biura') return { data: ['biuro-1'], error: null };
-    if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: null };
+    if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: mocks.wiersze ? null : { message: 'baza nie odpowiada' } };
+    if (nazwa === 'biuro_klienci_bez_dostepu') return mocks.pominieci;
     return mocks.zapis(nazwa, argumenty);
   },
 };
@@ -76,6 +78,8 @@ const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/p
 const { oznaczDokumentyAction } = await import('@/app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty');
 
 const CZAS = '2026-12-05T10:00:00+00:00';
+/** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
+const WYGASL = { ksef_podlaczony: false, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
@@ -86,9 +90,12 @@ function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMies
     rodzaj: 'dzialalnosc',
     pytania_otwarte: 0,
     najstarsze_pytanie_o: null,
+    starsze_pytania: 0,
+    najstarszy_miesiac_pytan: null,
     koszty_do_opisania: 0,
     dokumenty: 4,
     ksef_podlaczony: true,
+    ksef_certyfikat_wygasl_o: null,
     dokumenty_komplet_o: null,
     dokumenty_komplet_kto: null,
     sprawdzone_wyjatki: [],
@@ -120,7 +127,7 @@ const szescdziesiat = () =>
 let host: HTMLDivElement;
 let root: Root;
 
-async function otworz(wiersze: BiuroStanMiesiacaRow[], search = '?miesiac=2026-11') {
+async function otworz(wiersze: BiuroStanMiesiacaRow[] | null, search = '?miesiac=2026-11') {
   mocks.wiersze = wiersze;
   oryginalne(null, '', `/biuro/klienci${search}`);
   await odswiez();
@@ -167,6 +174,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.flaga = true;
+  mocks.pominieci = { data: 0, error: null };
   mocks.zapis.mockReset().mockResolvedValue({ data: null, error: null });
   mocks.sesja.mockReset().mockResolvedValue({ supabase: klient, user: { id: 'u-1', email: null } });
   mocks.toast.mockReset();
@@ -189,13 +197,16 @@ const NAZWY = { dokumenty: 'Dokumenty', pytania: 'Pytania', przeglad: 'Przegląd
 const STANY = { zrobione: 'zrobione', otwarte: 'do zrobienia' } as const;
 const opisKropek = (w: BiuroStanMiesiacaRow) => {
   const e = etapy(w);
-  return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).map((k) => `${NAZWY[k]}: ${STANY[e[k]]}`);
+  return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).flatMap((k) => {
+    const stan = e[k];
+    return stan ? [`${NAZWY[k]}: ${STANY[stan]}`] : [];
+  });
 };
 
 describe('tablica 60 firm', () => {
   it('tabela i karty mają każdą firmę, a kropki zgadzają się z etapy() i mają nazwę etapu i stan w tekście', async () => {
     const firmy = szescdziesiat();
-    expect(new Set(firmy.map(stanKlienta)).size).toBe(6);
+    expect(new Set(firmy.map((f) => stanKlienta(f, false))).size).toBe(6);
     await otworz(firmy);
     for (const lista of [wierszeTabeli(), karty()]) {
       expect(lista).toHaveLength(60);
@@ -209,6 +220,19 @@ describe('tablica 60 firm', () => {
       });
     }
     expect(status()).toBe('Liczba klientów: 60');
+  });
+
+  it('spółka nie ma kropek „Zatwierdzenie” i „Kwoty”: w tabeli „nie dotyczy”, na karcie ich nie ma; działalność ma pięć', async () => {
+    await otworz([wiersz(1, { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }), wiersz(2)]);
+    const etapyW = (element: Element) => [...element.querySelectorAll('[data-etap]')].map((e) => e.getAttribute('data-etap'));
+    const TRZY = ['dokumenty', 'pytania', 'przeglad'];
+    const PIEC = [...TRZY, 'zatwierdzenie', 'kwoty'];
+    expect(wierszeTabeli().map(etapyW)).toEqual([TRZY, PIEC]);
+    expect(karty().map(etapyW)).toEqual([TRZY, PIEC]);
+    const komorki = (i: number) => [...wierszeTabeli()[i]!.querySelectorAll('td')].filter((td) => td.textContent === 'nie dotyczy').length;
+    expect([komorki(0), komorki(1)]).toEqual([2, 0]);
+    expect(karty()[0]!.textContent).not.toMatch(/Zatwierdzenie|Kwoty|zatwierdz/);
+    expect(karty()[0]!.querySelectorAll('ul[aria-label="Etapy"] li')).toHaveLength(3);
   });
 
   it('kropka zrobiona i otwarta różnią się kształtem, nie samym kolorem', async () => {
@@ -226,12 +250,21 @@ describe('tablica 60 firm', () => {
     ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
     ['bez_ksef', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
     ['brak_dokumentow', { rodzaj: 'spolka', ksef_podlaczony: false }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
-    ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['bez_ksef', WYGASL, 'Brakuje: ważnego certyfikatu KSeF (wygasł 10 listopada 2026).'],
+    [
+      'brak_dokumentow',
+      { ...WYGASL, rodzaj: 'spolka' },
+      'Brakuje: kompletu dokumentów, ważnego certyfikatu KSeF (wygasł 10 listopada 2026).',
+    ],
+    ['gotowy', { ...WYGASL, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
+    ['gotowy', { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
     ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
     ['czeka', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
   ])('czego brakuje, stan %s: %o', async (stan, z, zdanie) => {
     const firma = wiersz(1, z);
-    expect(stanKlienta(firma)).toBe(stan);
+    expect(stanKlienta(firma, false)).toBe(stan);
     await otworz([firma]);
     expect(braki(wierszeTabeli()[0]!)).toBe(zdanie);
     expect(braki(karty()[0]!)).toBe(zdanie);
@@ -243,6 +276,107 @@ describe('tablica 60 firm', () => {
     expect(mocks.push).not.toHaveBeenCalled();
     await kliknij(wierszeTabeli()[0]!.querySelector('[data-braki]'));
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith(`/biuro/klient/${uuid(1)}?miesiac=2026-11`);
+  });
+});
+
+describe('miesiąc, który trwa (Z-080)', () => {
+  const GRUDZIEN = '?miesiac=2026-12';
+
+  it.each<[Partial<BiuroStanMiesiacaRow>, string]>([
+    [{}, 'Na razie niczego nie brakuje, miesiąc jeszcze trwa.'],
+    [{ rodzaj: 'spolka', dokumenty_komplet_o: CZAS }, 'Na razie niczego nie brakuje, miesiąc jeszcze trwa.'],
+    [{ zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
+    [{ pytania_otwarte: 1 }, 'Brakuje: odpowiedzi na 1 pytanie.'],
+    [{ rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
+  ])('czego brakuje za grudzień: %o', async (z, zdanie) => {
+    await otworz([wiersz(1, z)], GRUDZIEN);
+    expect(braki(wierszeTabeli()[0]!)).toBe(zdanie);
+    expect(braki(karty()[0]!)).toBe(zdanie);
+    expect(host.textContent).not.toContain('czeka na zatwierdzenie');
+  });
+
+  it('filtr „Miesiąc trwa” pokazuje tylko klientów z tym stanem, a „Gotowy” nikogo', async () => {
+    await otworz([wiersz(1), wiersz(2, { zatwierdzono_o: CZAS }), wiersz(3, { koszty_do_opisania: 1 }), wiersz(4, { rodzaj: 'spolka' })], GRUDZIEN);
+    await wybierz('Stan', 'Miesiąc trwa');
+    expect(nazwy()).toEqual(['Firma 01']);
+    expect(new URLSearchParams(window.location.search).get('stan')).toBe('trwa');
+    await wybierz('Stan', 'Gotowy');
+    expect(nazwy()).toEqual([]);
+  });
+
+  it('o tym, czy miesiąc trwa, decyduje serwer: zegar przeglądarki niczego nie zmienia', async () => {
+    await otworz([wiersz(1)], GRUDZIEN);
+    vi.setSystemTime(new Date('2027-01-05T12:00:00Z'));
+    wpisz('Firma');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
+  });
+
+  it('link z „Dziś” do czekających na zatwierdzenie pokazuje tylko gotowe działalności', async () => {
+    await otworz(
+      [wiersz(1), wiersz(2, { zatwierdzono_o: CZAS }), wiersz(3, { rodzaj: 'spolka', dokumenty_komplet_o: CZAS })],
+      '?miesiac=2026-11&stan=gotowy&rodzaj=dzialalnosc',
+    );
+    expect(nazwy()).toEqual(['Firma 01']);
+  });
+});
+
+describe('klienci, do których pracownik nie ma dostępu (Z-080)', () => {
+  const DOSTEP = 'Dostęp daje właściciel firmy zaproszeniem.';
+
+  it.each([
+    [1, 'Na liście brakuje 1 klienta biura, do którego nie masz dostępu.'],
+    [2, 'Na liście brakuje 2 klientów biura, do których nie masz dostępu.'],
+    [5, 'Na liście brakuje 5 klientów biura, do których nie masz dostępu.'],
+  ])('pominiętych: %i', async (n, zdanie) => {
+    mocks.pominieci = { data: n, error: null };
+    await otworz([wiersz(1)]);
+    expect(host.textContent).toContain('Klienci, do których masz dostęp, listopad 2026.');
+    expect(host.textContent).toContain(`${zdanie} ${DOSTEP}`);
+    expect(host.textContent).not.toContain('Wszyscy klienci biura');
+    expect(nazwy()).toEqual(['Firma 01']);
+  });
+
+  it('bez pominiętych jest jak dotąd', async () => {
+    await otworz([wiersz(1)]);
+    expect(host.textContent).toContain('Wszyscy klienci biura, listopad 2026.');
+    expect(host.textContent).not.toMatch(/nie masz dostępu|niepełna/);
+  });
+
+  it('błąd odczytu liczby: lista zostaje i mówi, że może być niepełna', async () => {
+    mocks.pominieci = { data: null, error: { message: 'baza nie odpowiada' } };
+    await otworz([wiersz(1)]);
+    expect(nazwy()).toEqual(['Firma 01']);
+    expect(host.textContent).toContain('lista może być niepełna');
+    expect(host.textContent).not.toMatch(/Wszyscy klienci biura|baza nie odpowiada/);
+  });
+
+  it('pracownik bez dostępu do żadnego klienta widzi, że biuro ma klientów', async () => {
+    mocks.pominieci = { data: 3, error: null };
+    await otworz([]);
+    expect(host.textContent).toContain(`Na liście brakuje 3 klientów biura, do których nie masz dostępu. ${DOSTEP}`);
+    expect(host.textContent).toContain('Nie masz dostępu do żadnego klienta biura');
+    expect(host.textContent).not.toContain('Biuro nie ma jeszcze klientów');
+  });
+
+  it('pusta lista i nieznana liczba: strona nie twierdzi, że biuro nie ma klientów', async () => {
+    mocks.pominieci = { data: null, error: { message: 'baza nie odpowiada' } };
+    await otworz([]);
+    expect(host.textContent).toContain('lista może być niepełna');
+    expect(host.textContent).not.toContain('Biuro nie ma jeszcze klientów');
+  });
+
+  it('błąd odczytu listy: strona nie pisze, kogo na niej brakuje', async () => {
+    mocks.pominieci = { data: 2, error: null };
+    await otworz(null);
+    expect(host.textContent).toContain('Nie udało się wczytać klientów');
+    expect(host.textContent).toContain('Klienci biura, listopad 2026.');
+    expect(host.textContent).not.toMatch(/Na liście brakuje|Wszyscy klienci biura/);
+  });
+
+  it('biuro bez klientów: komunikat jak dotąd', async () => {
+    await otworz([]);
+    expect(host.textContent).toContain('Biuro nie ma jeszcze klientów');
+    expect(host.textContent).toContain('Wszyscy klienci biura, listopad 2026.');
   });
 });
 
@@ -347,7 +481,7 @@ describe('„Dokumenty kompletne”', () => {
     expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(true);
     await act(async () => odpowiedz({ data: null, error: null }));
     expect(dokumenty()).toEqual(ZROBIONE);
-    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje.');
     expect(mocks.revalidate).toHaveBeenCalledWith('/biuro/klienci');
     expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 

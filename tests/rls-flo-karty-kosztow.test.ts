@@ -136,7 +136,7 @@ async function paragon(): Promise<string> {
   return wynik.expenseId;
 }
 
-const brakujace = () => produceMissingDocs(ORG_A, LISTOPAD, db, productionExpenseMissingSources());
+const brakujace = (kiedy = LISTOPAD) => produceMissingDocs(ORG_A, kiedy, db, productionExpenseMissingSources());
 const hosting = () =>
   Promise.all(['08', '09', '10'].map((mm) => koszt({ seller_name: 'Hosting Testowy', issue_date: `2026-${mm}-05` })));
 
@@ -316,6 +316,77 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(await decyzje()).toEqual([
       { kind: 'expense.missing:2026-11', accepted: 0, dismissed: 1, muted_until: null },
     ]);
+  });
+
+  it('brakujący dokument (Z-068): jedno pytanie na miesiąc, a „Nie mam tych dokumentów” działa też w następnym', async () => {
+    await hosting();
+    for (const mm of ['08', '09', '10']) await koszt({ seller_name: 'Program Testowy', issue_date: `2026-${mm}-07` });
+    for (const mm of ['09', '10', '11']) await koszt({ seller_name: 'Najem Testowy', issue_date: `2026-${mm}-03` });
+    const sprzedawcy = async () => {
+      const { id: kartaId } = await otwarta('expense.missing');
+      const { data } = await ok(admin.from('flo_proposals').select('payload').eq('id', kartaId).single());
+      return (data!.payload as { missing: { sellerName: string }[] }).missing.map((w) => w.sellerName).sort();
+    };
+
+    expect(await brakujace()).toMatchObject({ outcome: 'created' });
+    expect(await sprzedawcy()).toEqual(['Hosting Testowy', 'Program Testowy']);
+    await dismissProposal((await otwarta('expense.missing')).id, 'never_subject');
+    expect(await brakujace(new Date('2026-11-21T10:00:00.000Z'))).toEqual({ outcome: 'nothing', closed: 0 });
+
+    // Hosting jednak przyszedł, w miesiącu pytania i z inaczej zapisaną nazwą.
+    await koszt({ seller_name: 'HOSTING testowy', issue_date: '2026-11-25' });
+    const grudzien = new Date('2026-12-10T10:00:00.000Z');
+    vi.setSystemTime(grudzien);
+    expect(await brakujace(grudzien)).toMatchObject({ outcome: 'created' });
+    expect((await sprzedawcy()).map((s) => s.toLowerCase())).toEqual(['hosting testowy', 'najem testowy']);
+
+    await dismissProposal((await otwarta('expense.missing')).id, 'not_now');
+    expect(await brakujace(new Date('2026-12-11T10:00:00.000Z'))).toEqual({ outcome: 'nothing', closed: 0 });
+    expect(await listProposals()).toEqual([]);
+  });
+
+  it('brakujący dokument (Z-105): euro bez kursu zostaje w euro, a 1300 nowszych kosztów nie zasłania cyklu', async () => {
+    for (const mm of ['08', '09', '10']) {
+      await koszt({
+        seller_name: 'Hosting Testowy', issue_date: `2026-${mm}-05`, ocr_extracted_data: { currency: 'EUR' }, is_deductible: false,
+      });
+    }
+    await ok(
+      admin.from('expenses').insert(
+        Array.from({ length: 1300 }, (_, i) => ({
+          tenant_id: ORG_A, created_by: id[ORG_A], source: 'manual', seller_name: `Zakup ${i}`,
+          issue_date: '2026-11-03', net_amount: 81.3, vat_amount: 18.7, gross_amount: 100, is_reviewed: true,
+        })),
+      ),
+    );
+    expect(await brakujace()).toMatchObject({ outcome: 'created' });
+    expect((await otwarta('expense.missing')).body).toContain('koszt: Hosting Testowy (zwykle 100,00 EUR). W tym');
+  });
+
+  it('reguła z NIP (Z-105): liczy się koszt tej firmy w dowolnym zapisie numeru, po skasowaniu NIP reguła nie powstaje', async () => {
+    const NIP = '5260250995';
+    const nowa = async (sellerName: string) => {
+      await createProposal(
+        buildRuleProposal({
+          tenantId: ORG_A, sellerName, sellerNip: NIP, categoryLabel: 'biurowe', kpirColumn: 'col_13', amounts: [100, 100], now: LISTOPAD,
+        })!,
+      );
+      return otwarta('expense.rule');
+    };
+    const reguly = async () =>
+      (await ok(admin.from('categorization_rules').select('match_type, match_value').eq('tenant_id', ORG_A))).data;
+
+    await koszt({ tenant_id: ORG_B, created_by: id[ORG_B], seller_nip: NIP });
+    await koszt({ seller_nip: null });
+    await koszt({ seller_nip: `${NIP}1` });
+    expect(await zgoda(await nowa('Dostawca testowy'))).toMatchObject({
+      ok: false, reason: 'stale', message: expect.stringContaining('Dane się zmieniły'),
+    });
+    expect(await reguly()).toEqual([]);
+
+    await koszt({ seller_nip: 'PL 526-025-09-95' });
+    expect(await zgoda(await nowa('Dostawca testowy'))).toEqual({ ok: true });
+    expect(await reguly()).toEqual([{ match_type: 'nip', match_value: NIP }]);
   });
 
   it('zgoda po odrzuceniu karty kosztu niczego nie wykonuje', async () => {

@@ -1,0 +1,554 @@
+/**
+ * Dane ekranu „Miesiąc klienta” (Z-029): jedna firma, jeden miesiąc.
+ *
+ * Klient z sesji z tą firmą w nagłówku, bez zmiany aktywnej firmy w ciasteczku.
+ * Najpierw `moi_klienci_biura()` (00244): firma, której zalogowany nie prowadzi
+ * w biurze z aktywnym membership, nie daje żadnego innego odczytu.
+ * Każda część ma własny wynik: awaria jednej to brak w jej wierszu, a nie zero.
+ */
+
+import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
+
+import type { BiuroKlientRow } from '@/lib/biuro/db-types';
+import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
+import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { PROGI } from '@/lib/biuro/wyjatki';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
+import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
+import { nip10 } from '@/lib/expenses/document-identity';
+import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { outgoingRowToPln } from '@/lib/exports/currency-guard';
+import type { FloProposalRow } from '@/lib/flo/db-types';
+import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
+import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
+import { fetchSettledAdvancesTotals } from '@/lib/invoices/settled-advances';
+import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajWersjeProfilu, type Forma } from '@/lib/ksiegowosc/profil';
+import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+import { czytajTenMiesiac, type DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { readAllByIdInList } from '@/lib/pagination/in-list';
+import { readAllById } from '@/lib/pagination/keyset';
+import { isUuid } from '@/lib/supabase/active-org';
+import { createClientForOrg } from '@/lib/supabase/server';
+import type { Json } from '@/types/database';
+
+export type Odczyt<T> = { ok: true; dane: T } | { ok: false; komunikat: string };
+
+export interface KosztKlienta {
+  id: string;
+  dataWystawienia: string;
+  dostawca: string;
+  /** Dziesięć cyfr albo `null` (brak NIP-u, numer zagraniczny). */
+  nip: string | null;
+  /** Kwota z bazy w walucie `waluta`; `null`, gdy nieczytelna. */
+  bruttoGr: number | null;
+  /** `PLN` także po przeliczeniu kursem; inny kod to kwota bez kursu, `null` to waluta nieznana. */
+  waluta: string | null;
+  opisany: boolean;
+}
+
+export interface PytanieKlienta {
+  id: string;
+  kosztId: string | null;
+  utworzono: string;
+}
+
+/** Odpowiedź „Nie wiem, zapytaj biuro” na pytanie z tego miesiąca. */
+export interface NieWiem {
+  kartaId: string;
+  tytul: string;
+  kosztId: string | null;
+  /** Dzień z ładunku karty (przelew), RRRR-MM-DD. */
+  data: string | null;
+}
+
+export interface SumaSprzedazy {
+  liczba: number;
+  /** Netto w złotych: korekta jako różnica, faktura rozliczeniowa bez zaliczek. */
+  nettoGr: number;
+  /** Bez znanej kwoty w złotych: są w `liczba`, nie ma ich w `nettoGr`. */
+  bezKwoty: number;
+  /** Wysłane, offline albo odrzucone: bez przyjęcia w KSeF, poza `liczba` i sumą. */
+  nieprzyjete: number;
+}
+
+export interface FakturaDoObejrzenia {
+  id: string;
+  numer: string;
+  dataWystawienia: string;
+  /** Różnica netto w walucie `waluta`; `null`, gdy import nie ustalił kwot. */
+  nettoGr: number | null;
+  waluta: string;
+}
+
+/** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
+export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
+/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona): moduł jej nie liczy. */
+export type FakturaBezPrzyjecia = FakturaDoObejrzenia;
+
+export interface WplatyMiesiaca {
+  czekaja: number;
+  rozliczone: number;
+  /** Baza oddaje najwyżej 300 czekających i 50 rozstrzygniętych; `false`: liczba może być za mała. */
+  czekajaKomplet: boolean;
+  rozliczoneKomplet: boolean;
+}
+
+export interface FirmaKlientaBiura {
+  nazwa: string;
+  /** `ksef_podlaczony` z 00254: prawda także u klienta biura pokazowego, który celowo nie ma danych dostępowych (Z-026). */
+  ksefPodlaczony: boolean;
+  /** `ksef_certyfikat_wygasl_o` z 00254: chwila wygaśnięcia, `null` przy ważnym certyfikacie i bez jego daty. */
+  certyfikatWygaslO: string | null;
+}
+
+export interface DaneKlienta {
+  miesiac: string;
+  rodzaj: BiuroKlientRow['rodzaj'];
+  firma: Odczyt<FirmaKlientaBiura>;
+  /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. */
+  forma: Odczyt<Forma | null>;
+  koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
+  sprzedaz: Odczyt<{
+    miesiac: SumaSprzedazy;
+    poprzedni: SumaSprzedazy;
+    korektyBezPrzyczyny: KorektaBezPrzyczyny[];
+    /** Z dniem przychodu od 1 stycznia do końca miesiąca, bo składka zdrowotna zależy od przychodu od początku roku. U spółki pusta. */
+    bezPrzyjeciaWRoku: FakturaBezPrzyjecia[];
+  }>;
+  pytania: Odczyt<PytanieKlienta[]>;
+  nieWiem: Odczyt<NieWiem[]>;
+  bank: Odczyt<WplatyMiesiaca>;
+  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
+  wyliczenie: Odczyt<DaneMiesiaca | null>;
+  zapis: Odczyt<BiuroMiesiacRow | null>;
+}
+
+export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
+
+export type OtwartyKlient =
+  | { ok: true; client: SupabaseClient; userId: string; rodzaj: BiuroKlientRow['rodzaj'] }
+  | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
+
+/** Klient sesji z firmą w nagłówku, gdy zalogowany prowadzi ją w biurze i ma w niej aktywne membership. */
+export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
+  if (!isUuid(tenantId)) return { ok: false, powod: 'brak_dostepu' };
+  const client = (await createClientForOrg(tenantId)) as unknown as SupabaseClient;
+  try {
+    const { data: sesja, error: bladSesji } = await client.auth.getUser();
+    // Awaria logowania to nie brak dostępu.
+    if (bladSesji && (isAuthRetryableFetchError(bladSesji) || (bladSesji.status ?? 0) >= 500)) throw bladSesji;
+    if (bladSesji || !sesja.user) return { ok: false, powod: 'brak_dostepu' };
+    const { data, error } = await client.rpc('moi_klienci_biura').eq('tenant_id', tenantId);
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
+    const firma = (data as Pick<BiuroKlientRow, 'tenant_id' | 'rodzaj'>[]).find((f) => f.tenant_id === tenantId);
+    return firma ? { ok: true, client, userId: sesja.user.id, rodzaj: firma.rodzaj } : { ok: false, powod: 'brak_dostepu' };
+  } catch (e) {
+    console.error('[biuro] miesiąc klienta, dostęp:', e instanceof Error ? e.message : e);
+    return { ok: false, powod: 'odczyt' };
+  }
+}
+
+/** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
+export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
+  const otwarty = await otworzKlienta(tenantId);
+  if (!otwarty.ok) return otwarty;
+  const { client, userId, rodzaj } = otwarty;
+
+  const kopie = czytajPolaczoneKopie(client, tenantId);
+  kopie.catch(() => undefined);
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis] = await Promise.all([
+    czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
+    czytajForme(client, tenantId, miesiac, rodzaj),
+    czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
+    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
+    czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
+    czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => czytajZapis(client, tenantId, miesiac)),
+  ]);
+  return { ok: true, dane: { miesiac, rodzaj, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis } };
+}
+
+async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
+  try {
+    return { ok: true, dane: await odczyt() };
+  } catch (e) {
+    console.error(`[biuro] miesiąc klienta, ${nazwa}:`, e instanceof Error ? e.message : e);
+    return { ok: false, komunikat };
+  }
+}
+
+/** Ten sam wiersz co na „Dziś” i tablicy klientów (00254), więc połączenie z KSeF i data wygaśnięcia certyfikatu są wszędzie jedne. */
+async function czytajFirme(client: SupabaseClient, tenantId: string, miesiac: string): Promise<FirmaKlientaBiura> {
+  const stan = await czytajStanMiesiaca(client as unknown as KlientRpc, miesiac);
+  if (!stan.ok) throw new Error(stan.powod);
+  const wiersz = stan.wiersze.find((w) => w.tenant_id === tenantId);
+  if (!wiersz) throw new Error('brak firmy w stanie miesiąca');
+  return { nazwa: wiersz.nazwa, ksefPodlaczony: wiersz.ksef_podlaczony, certyfikatWygaslO: wiersz.ksef_certyfikat_wygasl_o };
+}
+
+/** Ustawienia podatkowe to dane modułu księgowości, więc bez włączonego modułu ich nie czytamy (NZ-WYL-01). */
+async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['forma']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: null };
+  const odczyt = await czesc('forma opodatkowania', 'Nie udało się odczytać formy opodatkowania', async () => {
+    const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
+    return wlaczony ? { forma: wersjaMiesiaca(await czytajWersjeProfilu(client, tenantId), miesiac)?.forma ?? null } : null;
+  });
+  if (!odczyt.ok) return odczyt;
+  if (odczyt.dane === null) return { ok: false, komunikat: 'Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy' };
+  return { ok: true, dane: odczyt.dane.forma };
+}
+
+async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: string): Promise<BiuroMiesiacRow | null> {
+  const { data, error } = await client.from('biuro_miesiace').select('*').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as BiuroMiesiacRow | null;
+}
+
+/** Id połączonej kopii → id kosztu z KSeF, który jest dokumentem. */
+type Kopie = ReadonlyMap<string, string>;
+
+export async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
+  const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
+    let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Map(wiersze.map((w) => [w.copy_expense_id, w.ksef_expense_id]));
+}
+
+interface WierszKosztu {
+  id: string;
+  issue_date: string;
+  seller_name: string | null;
+  seller_nip: string | null;
+  gross_amount: number | string | null;
+  is_reviewed: boolean;
+  source: string;
+  ksef_invoice_id: string | null;
+  ocr_extracted_data: Json | null;
+  faktura: { currency: string | null } | null;
+}
+
+/** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
+async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie) {
+  const od = monthRange(shiftMonth(miesiac, -PROGI.miesiaceHistorii)).from;
+  const wiersze = await readAllById<WierszKosztu>('koszty miesiąca', (afterId, limit) => {
+    let q = client
+      .from('expenses')
+      .select(
+        'id, issue_date, seller_name, seller_nip, gross_amount, is_reviewed, source, ksef_invoice_id, ocr_extracted_data, ' +
+          'faktura:invoices!expenses_ksef_invoice_id_fkey(currency)',
+      )
+      .eq('tenant_id', tenantId)
+      .gte('issue_date', od)
+      .lte('issue_date', monthRange(miesiac).to);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WierszKosztu[]>();
+  });
+  const koszty = wiersze
+    .filter((w) => !kopie.has(w.id))
+    .map(
+      (w): KosztKlienta => ({
+        id: w.id,
+        dataWystawienia: w.issue_date,
+        dostawca: w.seller_name?.trim() || 'dostawca bez nazwy',
+        nip: nip10(w.seller_nip),
+        bruttoGr: groszeZBazy(w.gross_amount),
+        waluta: expenseAmountsCurrency(w, w.faktura?.currency),
+        opisany: w.is_reviewed,
+      }),
+    )
+    .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
+  const wMiesiacu = (k: KosztKlienta) => k.dataWystawienia.slice(0, 7) === miesiac;
+  return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
+}
+
+type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
+
+interface WierszSprzedazy extends WierszDokumentu {
+  ksef_status: string;
+  invoice_kind: string | null;
+  advance_invoice_ids: string[] | null;
+  ksef_environment: string | null;
+  fx_rate: unknown;
+  fx_lines: unknown;
+  invoice_type: string | null;
+  correction_cause: string | null;
+}
+
+/** Tyle, żeby nazwać fakturę: numer, data i kwota. */
+interface WierszDokumentu {
+  id: string;
+  issue_date: string;
+  net_total: number | string | null;
+  currency: string | null;
+  amounts_unknown: string | null;
+  internal_number: string | null;
+  ksef_number: string | null;
+  origin: string | null;
+  numer_z_oryginalu: string | null;
+}
+const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:fa3_data->>lineAmountTotalsUnknown, internal_number, ksef_number, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}`;
+
+/** Wystawione, ale nie szkice (00018). */
+const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
+
+/** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
+async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['sprzedaz']> {
+  const poprzedni = shiftMonth(miesiac, -1);
+  const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
+    const srodowisko = requireConfiguredKsefEnvironment();
+    const wiersze = await readAllById<WierszSprzedazy>('faktury sprzedaży', (afterId, limit) => {
+      let q = client
+        .from('invoices')
+        .select(
+          `${KOLUMNY_DOKUMENTU}, ksef_status, invoice_kind, invoice_type, correction_cause, advance_invoice_ids, ksef_environment, ` +
+            'fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines',
+        )
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .in('ksef_status', STATUSY)
+        .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
+        .gte('issue_date', monthRange(poprzedni).from)
+        .lte('issue_date', monthRange(miesiac).to);
+      if (afterId) q = q.gt('id', afterId);
+      return q.order('id', { ascending: true }).limit(limit).returns<WierszSprzedazy[]>();
+    });
+    const idZaliczek = wiersze.flatMap((w) => w.advance_invoice_ids ?? []);
+    const [bezPrzyjecia, zaliczki, waluty] = await Promise.all([
+      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko),
+      fetchSettledAdvancesTotals(client, tenantId, wiersze),
+      readAllByIdInList<{ id: string; currency: string | null }>('waluty zaliczek', idZaliczek, (ids, afterId, limit) => {
+        let q = client.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', ids);
+        if (afterId) q = q.gt('id', afterId);
+        return q.order('id', { ascending: true }).limit(limit);
+      }),
+    ]);
+    // Suma zaliczek jest w ich walucie, więc od złotych odejmujemy tylko złote.
+    const obce = new Set(waluty.filter((z) => z.currency?.trim().toUpperCase() !== 'PLN').map((z) => z.id));
+    return { wiersze, bezPrzyjecia, nettoGr: (w: WierszSprzedazy) => (w.advance_invoice_ids?.some((id) => obce.has(id)) ? null : nettoGr(w, zaliczki.get(w.id)?.net ?? 0)) };
+  });
+  if (!odczyt.ok) return odczyt;
+
+  const { wiersze, bezPrzyjecia, nettoGr: kwota } = odczyt.dane;
+  if (wiersze.some((w) => w.ksef_status === 'accepted' && w.ksef_environment === null)) {
+    return { ok: false, komunikat: 'Sprzedaży nie pokazujemy: przyjęta faktura nie ma ustalonego środowiska KSeF. Napisz do nas przez Pomoc.' };
+  }
+  const suma = (m: string): SumaSprzedazy => {
+    const wszystkie = wiersze.filter((w) => w.issue_date.slice(0, 7) === m);
+    const faktury = wszystkie.filter((w) => w.ksef_status === 'accepted');
+    const kwoty = faktury.map(kwota);
+    return {
+      liczba: faktury.length,
+      nettoGr: kwoty.reduce<number>((razem, k) => razem + (k ?? 0), 0),
+      bezKwoty: kwoty.filter((k) => k === null).length,
+      nieprzyjete: wszystkie.length - faktury.length,
+    };
+  };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia) } };
+}
+
+/**
+ * Dzień przychodu jak w ewidencji (`dzienPrzychodu`): dzień sprzedaży, gdy był przed wystawieniem, a przy korekcie
+ * dzień wystawienia. Faktura z grudnia za usługę z listopada jest więc w listopadzie. Granica: korekta z błędu
+ * rachunkowego (D35) też stoi w dniu wystawienia, bo nieprzyjętej nie wiążemy tu z fakturą pierwotną.
+ */
+async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszDokumentu[]> {
+  const od = `${miesiac.slice(0, 4)}-01-01`;
+  const doDnia = monthRange(miesiac).to;
+  const wiersze = await readAllById<WierszBezPrzyjecia>('faktury bez przyjęcia w KSeF', (afterId, limit) => {
+    let q = client
+      .from('invoices')
+      .select(`${KOLUMNY_DOKUMENTU}, sale_date, invoice_kind, invoice_type`)
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .in('ksef_status', BEZ_PRZYJECIA)
+      .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
+      .gte('issue_date', od)
+      .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WierszBezPrzyjecia[]>();
+  });
+  return wiersze.filter((w) => {
+    const korekta = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
+    const dzien = korekta ? w.issue_date : kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
+    return dzien >= od && dzien <= doDnia;
+  });
+}
+
+function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {
+  return dokumenty(
+    wiersze
+      .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
+      // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
+      .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause),
+  );
+}
+
+function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
+  return wiersze
+    .map((w) => ({
+      id: w.id,
+      numer: (numerDokumentu(w) ?? w.ksef_number ?? '').trim() || 'bez numeru',
+      dataWystawienia: w.issue_date,
+      nettoGr: w.amounts_unknown === 'true' ? null : groszeZBazy(w.net_total),
+      waluta: w.currency?.trim().toUpperCase() || 'PLN',
+    }))
+    .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
+}
+
+function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
+  // Import, który nie ustalił kwot, zostawia w kolumnach zera.
+  if (w.amounts_unknown === 'true') return null;
+  try {
+    const netto = groszeZBazy(outgoingRowToPln(w).net_total);
+    const zaliczki = groszeZBazy(zaliczkiNetto);
+    return netto === null || zaliczki === null ? null : netto - zaliczki;
+  } catch {
+    return null;
+  }
+}
+
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
+type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
+
+const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
+  const id = karta.payload?.expenseId;
+  return isUuid(id) ? id : null;
+};
+
+/**
+ * Miesiąc pytania (RRRR-MM): data wystawienia kosztu, o który pyta, bez kosztu
+ * pole `month` z ładunku, a bez niego miesiąc utworzenia w Polsce.
+ */
+export function miesiacPytania(karta: Pick<Karta, 'payload' | 'created_at'>, koszt: { issue_date: string } | null): string {
+  if (koszt) return koszt.issue_date.slice(0, 7);
+  const zLadunku = karta.payload?.month;
+  if (typeof zLadunku === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(zLadunku)) return zLadunku;
+  return todayInWarsaw(new Date(karta.created_at)).slice(0, 7);
+}
+
+async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'open' | 'done', rodzaje: readonly string[]) {
+  const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
+    let q = client
+      .from('flo_proposals')
+      .select('id, kind, status, expires_at, payload, title, created_at')
+      .eq('tenant_id', tenantId)
+      .eq('status', status)
+      .in('kind', [...rodzaje]);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<Karta[]>();
+  });
+  return zKosztami(client, tenantId, karty);
+}
+
+/** Karty z kosztem o id z ładunku; `null`, gdy karta go nie wskazuje albo koszt usunięto. */
+export async function zKosztami<K extends Pick<Karta, 'payload'>>(
+  client: SupabaseClient,
+  tenantId: string,
+  karty: readonly K[],
+): Promise<{ karta: K; koszt: KosztKarty | null }[]> {
+  const koszty = await readAllByIdInList<KosztKarty>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
+    let q = client.from('expenses').select('id, source, ksef_invoice_id, issue_date').eq('tenant_id', tenantId).in('id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<KosztKarty[]>();
+  });
+  const poId = new Map(koszty.map((k) => [k.id, k]));
+  return karty.map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }));
+}
+
+/** Dokument, na którym stoi koszt: połączona kopia to koszt z KSeF. */
+const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
+
+async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
+  const karty = await czytajKarty(client, tenantId, 'open', RODZAJE_PYTAN_DO_KLIENTA);
+  return karty
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+    .filter(({ karta, koszt }) => miesiacPytania(karta, koszt) === miesiac)
+    .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
+}
+
+interface WpisOdpowiedzi {
+  id: string;
+  entity_id: string;
+  created_at: string;
+  odpowiedz: string | null;
+}
+
+/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
+  const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
+    // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
+    ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
+  );
+  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
+    let q = client
+      .from('audit_logs')
+      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
+      .eq('tenant_id', tenantId)
+      .eq('entity_type', 'flo_proposal')
+      .eq('action', 'flo.proposal.executed')
+      .in('entity_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
+  });
+  const najnowszy = new Map<string, WpisOdpowiedzi>();
+  for (const w of wpisy) {
+    const dotad = najnowszy.get(w.entity_id);
+    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
+  }
+  return karty
+    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .map(({ karta, koszt }) => ({
+      kartaId: karta.id,
+      tytul: karta.title,
+      kosztId: dokument(koszt, kopie),
+      data: typeof karta.payload?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(karta.payload.data) ? karta.payload.data : null,
+    }));
+}
+
+/** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka;
+ * bez aktywnego membership w niej odmawia (test na bazie: „wpływy: tylko firma z nagłówka”). */
+async function czytajWplaty(client: SupabaseClient, miesiac: string): Promise<WplatyMiesiaca> {
+  const { data, error } = await client.rpc('bank_operations');
+  if (error) throw new Error(error.message);
+  const bank = parseBankOperationsRpc(data);
+  if (!bank) throw new Error('odpowiedź poza kształtem z 00180');
+  const wMiesiacu = (o: { bookingDate: string }) => o.bookingDate.slice(0, 7) === miesiac;
+  return {
+    czekaja: bank.pending.filter(wMiesiacu).length,
+    rozliczone: bank.decided.filter(wMiesiacu).length,
+    czekajaKomplet: bank.pending.length >= bank.pendingTotal,
+    // Parser pomija wypływy, a baza liczy je w pominiętych: wtedy lista wygląda na niepełną, nigdy odwrotnie.
+    rozliczoneKomplet: bank.decided.length >= bank.confirmedTotal + bank.skippedTotal,
+  };
+}
+
+async function czytajWyliczenie(
+  client: SupabaseClient,
+  tenantId: string,
+  miesiac: string,
+  rodzaj: BiuroKlientRow['rodzaj'],
+  userId: string,
+): Promise<DaneKlienta['wyliczenie']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: null };
+  const odczyt = await czesc('wyliczenie', 'Nie udało się odczytać wyliczenia składek.', async () => {
+    const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
+    return wlaczony ? czytajTenMiesiac(client, tenantId, miesiac, { odbiorca: { biuro: userId } }) : null;
+  });
+  if (odczyt.ok && odczyt.dane === null) {
+    return { ok: false, komunikat: 'Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.' };
+  }
+  return odczyt;
+}

@@ -582,7 +582,7 @@ function readItems(payload: Record<string, unknown>): FloListItem[] | undefined 
   return parsed.length > 0 ? parsed : undefined;
 }
 
-function isUniqueViolation(error: { message: string } & { code?: string }) {
+export function isUniqueViolation(error: { message: string } & { code?: string }) {
   return (
     error.code === '23505' ||
     error.message.includes('duplicate key value violates unique constraint')

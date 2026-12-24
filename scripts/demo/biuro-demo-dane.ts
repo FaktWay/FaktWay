@@ -11,6 +11,12 @@ export const KONTO_ID = '0de00000-0000-4000-8000-000000000002';
 export const KONTO_EMAIL = 'biuro-demo@ksef-saas.test';
 export const BIURO_NAZWA = 'Biuro Demo';
 
+/** Konto klienta (Z-038): właściciel jednej działalności, na której pokazujemy całą drogę miesiąca. */
+export const KLIENT_ID = '0de00000-0000-4000-8000-000000000003';
+export const KLIENT_EMAIL = 'klient-demo@ksef-saas.test';
+/** Numer tej działalności w `FIRMY_DEMO` („Remonty Gipsoria”): ryczałt, płatnik VAT, stan „czeka”. */
+export const NR_KLIENTA = 6;
+
 /** Profil podatkowy firm: od pierwszego dnia, który przyjmuje baza (00166). */
 export const PROFIL_OD = '2026-01-01';
 

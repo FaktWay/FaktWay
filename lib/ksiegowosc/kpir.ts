@@ -11,7 +11,8 @@
  *
  * Przychód z faktur jak ewidencja ryczałtu (K3, `ewidencja.ts`): dzień
  * sprzedaży nie później niż wystawienie, korekta różnicą w dniu wystawienia,
- * rozliczenie pomniejszone o zaliczki, faktura do paragonu nie jest przychodem
+ * zaliczka tylko w miesiącu wykonania zamówienia, a rozliczenie w pełnej kwocie
+ * albo pomniejszone o takie zaliczki (D36, `zaliczki.ts`), faktura do paragonu nie jest przychodem
  * (poza księgą, gdy raport kasy z kolumny 7 z miesiąca paragonu ją obejmuje,
  * inaczej brak: `pokrycieFakturDoParagonu`, krok 1.2), waluta po kursie NBP.
  * Koszty z listy kosztów uznanych za koszt, w kwocie jak KPiR w aplikacji (`kpirCostAmount`: netto i VAT bez odliczenia),
@@ -46,6 +47,7 @@ import {
   type PominietaFaktura,
 } from '@/lib/ksiegowosc/ewidencja';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { brakPowiazaniaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
 
 // Ten sam tekst co w `ewidencja.ts`.
 const UWAGA_KOREKTA_BLAD_RACHUNKOWY =
@@ -248,6 +250,8 @@ export interface WejscieKpir {
   zaplatyFp?: readonly ZaplataFp[];
   /** Okresy składek, których wersje różnie dzielą kwotę (`zmianyPodzialu`, FZ-027): brak w dniu każdej zapłaty okresu; bez pola: brak takich okresów. */
   zmianyPodzialu?: readonly ZmianaPodzialu[];
+  /** Koszty poza księgą, które czekają na rozliczenie (samochód z innego kraju UE, Z-093): brak w dniu dokumentu. */
+  czekajace?: readonly BrakEwidencji[];
   wersje: readonly WersjaProfilu[];
   kursy: ReadonlyMap<string, KursPrzychodu>;
 }
@@ -364,10 +368,20 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       braki.push({ dzien, dokument: f.numer, komunikat: brakFakturyZImportu(f.numer, dzien, f.niepewnyImport, 'księgi') });
       continue;
     }
+    // Przed FP: rozliczenie z importu do paragonu też może mieć samą resztę po zaliczkach, choć raport kasy ją pokrywa.
+    if (f.bezPowiazania) {
+      braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'księgi') });
+      continue;
+    }
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'księgi', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
+      continue;
+    }
+    const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);
+    if (pozaPrzychodem) {
+      pominiete.push({ numer: f.numer, dzien, powod: pozaPrzychodem });
       continue;
     }
     let kwotaGr = f.rodzaj === 'rozliczenie' ? f.nettoGr - f.rozliczoneZaliczkiGr : f.nettoGr;
@@ -378,7 +392,7 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       uwagi.push(f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
     }
     if (f.rodzaj === 'zaliczka') uwagi.push('Zaliczka');
-    if (f.rodzaj === 'rozliczenie' && f.rozliczoneZaliczkiGr !== 0) uwagi.push(`Rozliczenie, pomniejszone o zaliczki ${kwotaTekst(f.rozliczoneZaliczkiGr)} ${f.waluta}`);
+    uwagi.push(...uwagiRozliczenia(f, kwotaTekst));
     if (f.waluta.toUpperCase() !== 'PLN') {
       const kurs = wejscie.kursy.get(kluczKursu(f.waluta, dzien));
       if (!kurs || !kurs.znaleziony) {
@@ -512,6 +526,13 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
         braki.push({ dzien, dokument: dowod, komunikat });
       }
     }
+  }
+
+  for (const c of wejscie.czekajace ?? []) {
+    if (!wRoku(c.dzien, rok)) continue;
+    const nalezy = dzienKsiegi(wersje, c.dzien, `Koszt ${c.dokument}`);
+    if (nalezy.tak) braki.push(c);
+    else if (nalezy.brak) braki.push({ ...c, komunikat: nalezy.brak });
   }
 
   // Przychody przed kosztami w tym samym dniu, jak KPiR w aplikacji.

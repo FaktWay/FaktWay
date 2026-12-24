@@ -8,7 +8,9 @@
  * - ulga na start: 6 miesięcy od daty z profilu bez składek społecznych;
  * - preferencyjne: podstawa 30 % płacy minimalnej przez 24 miesiące, bez FP;
  * - pełne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia, z FP;
- * - etat obok: zbieg tytułów, bez składek społecznych.
+ * - etat obok: zbieg tytułów, bez składek społecznych;
+ * - Mały ZUS plus: zawsze brak, a przy pozostałych kwota tylko przy odpowiedzi
+ *   „nie” na pytania z ustawień (Z-099, `skladki-pytania.ts`).
  *
  * Bez samej stopy Funduszu Pracy (składka bez zatwierdzonej reguły, Z-023) brakiem
  * są tylko pełne składki: przelew do ZUS jest jeden, więc nie pokazujemy go bez FP.
@@ -23,6 +25,7 @@ import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import type { KluczZus, Liczba } from '@/lib/ksiegowosc/parametry';
 import { NAZWY_ETAPOW_ZUS, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { brakZPytan } from '@/lib/ksiegowosc/skladki-pytania';
 
 export interface SkladkiSpoleczne {
   podstawaGr: number;
@@ -89,6 +92,9 @@ function wobecMiesiaca(miesiac: string, od: string, doWylacznie: string | null):
 export function skladkiSpoleczne(miesiac: string, wersja: WersjaProfilu, liczby: LiczbyZus): WynikZus {
   const etap = NAZWY_ETAPOW_ZUS[wersja.zusEtap];
   const nazwaMiesiaca = monthLabel(miesiac);
+
+  const zPytan = brakZPytan(miesiac, wersja);
+  if (zPytan !== null) return { ok: false, brak: zPytan };
 
   if (wersja.zusEtap === 'etat_obok') return { ok: true, skladki: ZERO };
 

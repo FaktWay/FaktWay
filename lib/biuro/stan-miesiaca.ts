@@ -1,10 +1,10 @@
 /**
- * Stan miesiąca klientów biura (Z-019): miesiąc z adresu, odczyt
- * `biuro_stan_miesiaca` (00244) i jedna reguła stanu dla wszystkich ekranów.
+ * Stan miesiąca klientów biura (Z-019): miesiąc z adresu i jedna reguła stanu dla
+ * wszystkich ekranów. Importują go też komponenty przeglądarki, dlatego odczyt
+ * `biuro_stan_miesiaca` (00254) jest osobno, w `stan-miesiaca-odczyt.ts`.
  */
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
-import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
@@ -30,13 +30,22 @@ export function miesiacBiura(raw: string | string[] | undefined, teraz: Date = n
   return poprawny ? raw : domyslnyMiesiacBiura(teraz);
 }
 
+/**
+ * Miesiąc trwa do końca ostatniego dnia według Europe/Warsaw: jego dokumenty mogą
+ * jeszcze przyjść. Liczy to serwer, raz na stronę, a komponenty dostają gotową
+ * odpowiedź, żeby zegar przeglądarki nie zmieniał stanu firm.
+ */
+export function miesiacTrwa(miesiac: string, teraz: Date = new Date()): boolean {
+  return miesiac === biezacyMiesiac(teraz);
+}
+
 // ─── Reguła stanu ───────────────────────────────────────────────
 
-export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokumentow' | 'bez_ksef' | 'gotowy';
+export type StanKlienta = 'czeka' | 'do_decyzji' | 'zatwierdzony' | 'brak_dokumentow' | 'bez_ksef' | 'gotowy' | 'trwa';
 
 /**
  * Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko
- * bez KSeF: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
+ * bez KSeF, także po wygaśnięciu certyfikatu: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
  */
 function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
   return w.dokumenty_komplet_o === null && (w.rodzaj === 'spolka' || !w.ksef_podlaczony);
@@ -45,78 +54,37 @@ function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
 /**
  * Jeden stan firmy, ten sam na każdym ekranie. Kolejność warunków to reguła:
  * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
- * znów wymaga pracy, dlatego te dwa są pierwsze. Stan służy tylko do pokazania na
- * ekranach „Dziś” i „Klienci”; o tym, kto co może zapisać, decyduje baza (00244).
+ * znów wymaga pracy, dlatego te dwa są pierwsze. „Gotowy” jest dopiero po końcu
+ * miesiąca; wcześniej firma bez otwartych spraw ma stan „trwa” (`trwa` z `miesiacTrwa`).
+ * Stan służy tylko do pokazania na ekranach „Dziś” i „Klienci”; o tym, kto co może
+ * zapisać, decyduje baza (00244).
  */
-export function stanKlienta(w: BiuroStanMiesiacaRow): StanKlienta {
+export function stanKlienta(w: BiuroStanMiesiacaRow, trwa: boolean): StanKlienta {
   if (w.pytania_otwarte > 0) return 'czeka';
   if (w.koszty_do_opisania > 0) return 'do_decyzji';
   if (w.zatwierdzono_o !== null) return 'zatwierdzony';
   if (brakujeDokumentow(w)) return w.rodzaj === 'spolka' ? 'brak_dokumentow' : 'bez_ksef';
-  return 'gotowy';
+  return trwa ? 'trwa' : 'gotowy';
 }
 
 export type Etap = 'dokumenty' | 'pytania' | 'przeglad' | 'zatwierdzenie' | 'kwoty';
 export type StanEtapu = 'zrobione' | 'otwarte';
 
-/** Każdy etap mówi o swoim fakcie, więc po zatwierdzeniu wcześniejszy może być znów otwarty. */
-export function etapy(w: BiuroStanMiesiacaRow): Record<Etap, StanEtapu> {
+/** Brak etapu znaczy „nie dotyczy”. */
+export type EtapyFirmy = Record<'dokumenty' | 'pytania' | 'przeglad', StanEtapu> & Partial<Record<Etap, StanEtapu>>;
+
+/**
+ * Każdy etap mówi o swoim fakcie, więc po zatwierdzeniu wcześniejszy może być znów otwarty.
+ * Miesiąca spółki nikt nie zatwierdza i nie wysyła jej kwot, więc tych dwóch etapów nie ma:
+ * nigdy by się nie zamknęły (Z-031).
+ */
+export function etapy(w: BiuroStanMiesiacaRow): EtapyFirmy {
   const stan = (zrobione: boolean): StanEtapu => (zrobione ? 'zrobione' : 'otwarte');
-  return {
+  const wspolne = {
     dokumenty: stan(!brakujeDokumentow(w)),
     pytania: stan(w.pytania_otwarte === 0),
     przeglad: stan(w.koszty_do_opisania === 0),
-    zatwierdzenie: stan(w.zatwierdzono_o !== null),
-    kwoty: stan(w.kwoty_wyslano_o !== null),
   };
-}
-
-// ─── Odczyt ─────────────────────────────────────────────────────
-
-/** Tyle wierszy PostgREST oddaje najwyżej (`max_rows`); resztę ucina bez błędu, więc równe 1000 też jest podejrzane. */
-const LIMIT_WIERSZY = 1000;
-
-export type WynikStanuMiesiaca =
-  | { ok: true; wiersze: BiuroStanMiesiacaRow[] }
-  | { ok: false; powod: 'odczyt' | 'za_duzo_firm' };
-
-const TEKSTY = ['tenant_id', 'nazwa', 'nip'] as const;
-const LICZNIKI = ['pytania_otwarte', 'koszty_do_opisania', 'dokumenty'] as const;
-const TEKSTY_LUB_NULL = [
-  'najstarsze_pytanie_o', 'dokumenty_komplet_o', 'dokumenty_komplet_kto', 'zatwierdzono_o', 'zatwierdzil', 'kwoty_wyslano_o',
-] as const;
-
-/** Zły wiersz to błąd, a nie zero: z zera wyszłoby „gotowy”. */
-function poprawnyWiersz(w: unknown): w is BiuroStanMiesiacaRow {
-  if (typeof w !== 'object' || w === null) return false;
-  const r = w as Record<string, unknown>;
-  return (
-    TEKSTY.every((k) => typeof r[k] === 'string') &&
-    LICZNIKI.every((k) => Number.isSafeInteger(r[k]) && (r[k] as number) >= 0) &&
-    TEKSTY_LUB_NULL.every((k) => r[k] === null || typeof r[k] === 'string') &&
-    (r.rodzaj === 'dzialalnosc' || r.rodzaj === 'spolka') &&
-    typeof r.ksef_podlaczony === 'boolean' &&
-    Array.isArray(r.sprawdzone_wyjatki)
-  );
-}
-
-/**
- * Klienci biura zalogowanego w miesiącu `RRRR-MM`, jednym wywołaniem. Klient
- * z sesji: firmy wybiera baza z `auth.uid()`. Błąd to `{ ok: false }`, nigdy pusta lista.
- */
-export async function czytajStanMiesiaca(client: KlientRpc, miesiac: string): Promise<WynikStanuMiesiaca> {
-  try {
-    const { data, error } = await client.rpc('biuro_stan_miesiaca', { p_miesiac: `${miesiac}-01` });
-    if (error) throw new Error(error.message);
-    if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
-    if (data.length >= LIMIT_WIERSZY) {
-      console.error('[biuro] stan miesiąca: lista firm doszła do limitu wierszy API');
-      return { ok: false, powod: 'za_duzo_firm' };
-    }
-    if (!data.every(poprawnyWiersz)) throw new Error('wiersz poza kształtem z 00244');
-    return { ok: true, wiersze: data };
-  } catch (e) {
-    console.error('[biuro] stan miesiąca:', e instanceof Error ? e.message : e);
-    return { ok: false, powod: 'odczyt' };
-  }
+  if (w.rodzaj === 'spolka') return wspolne;
+  return { ...wspolne, zatwierdzenie: stan(w.zatwierdzono_o !== null), kwoty: stan(w.kwoty_wyslano_o !== null) };
 }

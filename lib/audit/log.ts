@@ -267,6 +267,7 @@ export type AuditAction =
   | 'admin.biuro.member_added'
   | 'admin.biuro.member_role_changed'
   | 'admin.biuro.member_removed'
+  | 'biuro.deleted' // Z-059: biuro zniknęło z kontem ostatniej osoby; bez osoby i nazwy biura
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
   | 'admin.flo.rollout.changed'
   // Faza 25 — Stripe billing lifecycle.
@@ -382,6 +383,11 @@ export type AuditAction =
   // KPiR (00171, K7): wpis ręczny KPiR dodany (usunięcie jak w K3) i pobrany
   // plik JPK_PKPIR (okres i sumy, bez danych osoby).
   | 'ledger_entry.kpir_created'
+  // Sprzedaż rzeczy używanej w firmie (00252, Z-087): wpisuje baza razem z oznaczeniem.
+  | 'asset_sale.marked'
+  | 'asset_sale.unmarked'
+  // Z-074: zapisuje funkcja bazy `odpowiedz_ksiegowa_zapisz` (00260).
+  | 'ledger_answer.saved'
   | 'ledger_inventory.created'
   | 'ledger_inventory.deleted'
   | 'jpk_pkpir.downloaded';

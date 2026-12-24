@@ -42,6 +42,9 @@ function jsonAliases(columns: string | undefined): Array<[string, string]> {
   });
 }
 
+/** `->>` daje w PostgREST tekst, więc `true` z JSON porównuje się z „true”. */
+const tekstJson = (key: string, value: unknown): unknown => (key.includes('->>') && value != null ? String(value) : value);
+
 export function memoryClient(
   tables: MemoryTables,
   options: {
@@ -61,7 +64,7 @@ export function memoryClient(
     let payload: Row | Row[] = {};
     let head = false;
     let singular = false;
-    let sort: { key: string; ascending: boolean } | null = null;
+    const sorts: { key: string; ascending: boolean }[] = [];
     let limitN: number | null = null;
     let window: [number, number] | null = null;
     let inserted: Row[] = [];
@@ -88,9 +91,10 @@ export function memoryClient(
         const data = hit.map((r) => ({ ...r }));
         return { data: singular ? data[0] ?? null : data, error: null, count: null };
       }
-      if (sort) {
-        const { key, ascending } = sort;
-        hit = [...hit].sort((a, b) => String(a[key] ?? '').localeCompare(String(b[key] ?? '')) * (ascending ? 1 : -1));
+      if (sorts.length > 0) {
+        // Jak w PostgREST: pierwszy `order` jest główny, a klucz może być ścieżką JSON. Brak wartości idzie na początek.
+        hit = [...hit].sort((a, b) => sorts.reduce(
+          (wynik, { key, ascending }) => wynik || String(valueAt(a, key) ?? '').localeCompare(String(valueAt(b, key) ?? '')) * (ascending ? 1 : -1), 0));
       }
       const count = hit.length;
       if (window) hit = hit.slice(window[0], window[1] + 1);
@@ -109,7 +113,7 @@ export function memoryClient(
       insert: (p: Row | Row[]) => { op = 'insert'; payload = p; return q; },
       update: (p: Row) => { op = 'update'; payload = p; return q; },
       delete: () => { op = 'delete'; return q; },
-      eq: (k: string, v: unknown) => { predicates.push((r) => valueAt(r, k) === v); return q; },
+      eq: (k: string, v: unknown) => { predicates.push((r) => tekstJson(k, valueAt(r, k)) === v); return q; },
       neq: (k: string, v: unknown) => { predicates.push((r) => r[k] !== v); return q; },
       in: (k: string, vs: unknown[]) => { predicates.push((r) => vs.includes(r[k])); return q; },
       /** Tylko wzorzec `%tekst%` (zawiera), z rozróżnianiem wielkości liter jak LIKE. */
@@ -132,10 +136,11 @@ export function memoryClient(
         } else predicates.push((r) => r[k] !== v);
         return q;
       },
-      gte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) >= String(v)); return q; },
-      lte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) <= String(v)); return q; },
-      gt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) > String(v)); return q; },
-      lt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) < String(v)); return q; },
+      // `null` nie spełnia warunku, jak w SQL (tekst „null” jest większy od każdej daty).
+      gte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) >= String(v)); return q; },
+      lte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) <= String(v)); return q; },
+      gt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) > String(v)); return q; },
+      lt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) < String(v)); return q; },
       or: (expr: string) => {
         // Kontrola proweniencji data-fetchera: przyjęte bez środowiska albo z innego.
         const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(expr);
@@ -160,7 +165,9 @@ export function memoryClient(
         predicates.push((r) => tests.some((t) => t(r)));
         return q;
       },
-      order: (key: string, o?: { ascending?: boolean }) => { sort = { key, ascending: o?.ascending ?? true }; return q; },
+      /** `filter('fa3_data->>pole', 'gte', '6')`: jeden warunek w zapisie PostgREST. Używa go `inbox-backfill` (licznik faktur po wyczerpaniu prób). */
+      filter: (k: string, operator: string, v: unknown) => { predicates.push(orPredicate(`${k}.${operator}.${String(v)}`)); return q; },
+      order: (key: string, o?: { ascending?: boolean }) => { sorts.push({ key, ascending: o?.ascending ?? true }); return q; },
       limit: (n: number) => { limitN = n; return q; },
       range: (a: number, b: number) => { window = [a, b]; return q; },
       single: () => { singular = true; return q; },

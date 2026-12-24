@@ -44,7 +44,7 @@ vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: vi.
 vi.mock('@/lib/feature-flags/global-flags', () => ({
   getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled' && mocks.flaga,
 }));
-const klient = { rpc: mocks.rpc };
+const klient = { rpc: mocks.rpc, from: () => ({ select: async () => ({ data: [{ demo: false }], error: null }) }) };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient, createAdminClient: () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({
   getPageContext: async () => ({ tenantId: 'firma-a', role: 'accountant', user: { id: 'u-1', email: null }, supabase: klient }),
@@ -85,7 +85,10 @@ beforeEach(() => {
   mocks.pathname = '/biuro';
   mocks.search = '';
   mocks.push.mockReset();
-  mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => (nazwa === 'moje_biura' ? mocks.biura : mocks.stan));
+  mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => {
+    if (nazwa === 'biuro_klienci_bez_dostepu') return { data: 0, error: null };
+    return nazwa === 'moje_biura' ? mocks.biura : mocks.stan;
+  });
 });
 
 afterEach(() => {
@@ -143,7 +146,7 @@ describe('strony „Dziś” i „Klienci”', () => {
     expect(html).toContain(naglowek);
     expect(html).toContain('październik 2026');
     expect(html).toContain('Biuro nie ma jeszcze klientów');
-    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-10-01' });
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-10-01', p_ksef_environment: 'test' });
   });
 
   it.each(Z_DANYMI)('%s: błąd funkcji bazy to komunikat o błędzie, nie pusta lista', async (_naglowek, Strona) => {
@@ -160,7 +163,8 @@ describe('strony „Dziś” i „Klienci”', () => {
       data: [
         {
           tenant_id: 'firma-a', nazwa: 'Alfa', nip: '1234567890', rodzaj: 'spolka', pytania_otwarte: 0,
-          najstarsze_pytanie_o: null, koszty_do_opisania: 0, dokumenty: 0, ksef_podlaczony: false,
+          najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null, koszty_do_opisania: 0,
+          dokumenty: 0, ksef_podlaczony: false, ksef_certyfikat_wygasl_o: null,
           dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [], zatwierdzono_o: null,
           zatwierdzil: null, kwoty_wyslano_o: null,
         },
@@ -175,7 +179,7 @@ describe('strony „Dziś” i „Klienci”', () => {
 
   it('bez miesiąca w adresie czyta poprzedni miesiąc', async () => {
     await Dzis(adres());
-    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-11-01' });
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-11-01', p_ksef_environment: 'test' });
   });
 });
 
@@ -230,7 +234,7 @@ describe('ramka: zakładki i miesiąc', () => {
 
     const cel = new URL(mocks.push.mock.calls[0]![0] as string, 'http://localhost');
     await Klienci({ searchParams: Promise.resolve(Object.fromEntries(cel.searchParams)) });
-    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-09-01' });
+    expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-09-01', p_ksef_environment: 'test' });
   });
 
   it('Statystyki piszą miesiąc z adresu', async () => {

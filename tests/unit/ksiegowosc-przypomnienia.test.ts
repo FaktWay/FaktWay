@@ -23,6 +23,7 @@ const PROFIL: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
+  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 
 const wersja = (rodzaj: Rozliczenie['rodzaj'], kwotaGr: number, z: Partial<Rozliczenie> = {}): Rozliczenie => ({
@@ -47,6 +48,26 @@ const szkic = (rodzaj: PozycjaZeSkrotem['rodzaj'], kwotaGr: number): PozycjaZeSk
   termin: null,
   wejscia: {},
   wejsciaHash: 'b'.repeat(64),
+});
+
+// Z-099: miesiąc bez żadnej kwoty (`pozycje: null`) to zwykłe przypomnienie klienta, zanim sekcje dostaną podpis.
+describe('składki społeczne przy pytaniach z ustawień, gdy miesiąc nie ma żadnej kwoty', () => {
+  const rodzaje = (z: Partial<WersjaProfilu>) =>
+    niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: null, profil: { ...PROFIL, zusOd: '2026-09-01', ...z } });
+  const OBIE = [{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: null }];
+
+  it.each(['ulga_na_start', 'etat_obok'] as const)('etap %s: przy innych osobach w ZUS i bez odpowiedzi składki społeczne są w przypomnieniu', (zusEtap) => {
+    for (const inneOsoby of ['tak', 'nie_wiem', null] as const) expect(rodzaje({ zusEtap, inneOsoby, wylaczenieUlg: 'nie' }), String(inneOsoby)).toEqual(OBIE);
+  });
+
+  it('wyłączenie ulgi: przy uldze na start przypomnienie o składkach, przy etacie obok nie', () => {
+    expect(rodzaje({ zusEtap: 'ulga_na_start', inneOsoby: 'nie', wylaczenieUlg: 'tak' })).toEqual(OBIE);
+    expect(rodzaje({ zusEtap: 'etat_obok', inneOsoby: 'nie', wylaczenieUlg: null })).toEqual([OBIE[1]]);
+  });
+
+  it('odpowiedzi „nie”: dalej bez składek społecznych', () => {
+    for (const zusEtap of ['ulga_na_start', 'etat_obok'] as const) expect(rodzaje({ zusEtap, inneOsoby: 'nie', wylaczenieUlg: 'nie' })).toEqual([OBIE[1]]);
+  });
 });
 
 describe('kiedy przypominać', () => {
@@ -112,6 +133,15 @@ describe('o czym przypominać', () => {
       { rodzaj: 'zdrowotna', kwotaGr: 49_835 },
     ]);
     expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje, profil: PROFIL })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
+  });
+
+  it('Z-071: brak składek z silnika liczy się tylko w miesiącu bez pozycji; pozycje mają pierwszeństwo', () => {
+    const w = { grupy: ['zus'] as const, rozliczenia: [], profil: { ...PROFIL, zusEtap: 'ulga_na_start' as const, zusOd: '2026-01-01' } };
+    const zdrowotna = { rodzaj: 'zdrowotna', kwotaGr: null };
+    expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, zdrowotna]);
+    expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: false })).toEqual([zdrowotna]);
+    const pozycje = [szkic('zus_spoleczne', 0), szkic('zdrowotna', 49_835)];
+    expect(niezaplacone({ ...w, pozycje, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 });
 

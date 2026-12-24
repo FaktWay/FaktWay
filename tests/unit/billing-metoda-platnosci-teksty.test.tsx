@@ -351,7 +351,7 @@ describe('openCustomerPortalAction: ślad warunków BLIK-a pokazanych przed port
   };
 
   async function open(version: string | null) {
-    await expect(openCustomerPortalAction(version))
+    await expect(openCustomerPortalAction(version, 't-1'))
       .rejects.toThrow('redirect:https://billing.stripe.test/portal');
   }
 
@@ -375,7 +375,7 @@ describe('openCustomerPortalAction: ślad warunków BLIK-a pokazanych przed port
 
 describe('startCheckoutAction: BLIK tylko po ujawnieniach, które klient widział', () => {
   async function start(version: string | null | undefined) {
-    await expect(startCheckoutAction('monthly', true, version as string | null))
+    await expect(startCheckoutAction('monthly', true, version as string | null, 't-1'))
       .rejects.toThrow('redirect:https://checkout.stripe.test/cs_test_x');
     return mocks.createCheckoutSession.mock.calls[0][0];
   }

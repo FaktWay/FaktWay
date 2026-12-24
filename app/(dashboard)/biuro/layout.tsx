@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
+import { biuroDemo, wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 
 import { PasekBiura } from './_components/pasek-biura';
@@ -15,7 +15,7 @@ export default async function BiuroLayout({ children }: { children: ReactNode })
 
   return (
     <div className="flex flex-col gap-6 lg:pb-16">
-      <PasekBiura biezacy={biezacyMiesiac(teraz)} teraz={teraz.toISOString()} />
+      <PasekBiura biezacy={biezacyMiesiac(teraz)} teraz={teraz.toISOString()} daneDemo={(await biuroDemo()) !== null} />
       {children}
     </div>
   );

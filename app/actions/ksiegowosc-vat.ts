@@ -19,7 +19,7 @@ import { skrotBase64 } from '@/lib/ksiegowosc/wysylka-jpk/szyfrowanie';
 import { wyslijJpk } from '@/lib/ksiegowosc/wysylka-jpk/wyslij';
 import { czytajWysylke, zalozWysylke, zamknijPrzerwane, zmienWysylke } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { downloadFromR2, uploadToR2IfAbsent } from '@/lib/storage/r2';
-import { ActionAuthError, requireOrgRole, type AuthContext, type UserRole } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole, type AuthContext, type FormTenantCheck, type UserRole } from '@/lib/supabase/auth-context';
 
 /**
  * Akcje ekranu VAT (plan księgowości JDG, K6): plik JPK_V7M(3) do pobrania,
@@ -53,9 +53,14 @@ const WYSYLKA_NIEDOSTEPNA =
 
 const wysylkaSchema = plikVatSchema.extend({ kwotaGr: daneAutoryzujaceSchema.shape.kwotaGr });
 
-async function kontekst(role: UserRole[]): Promise<AuthContext | string> {
+/**
+ * `firma` pomijają tylko status i UPO: szukają wysyłki po id i firmie. Gdy klucz
+ * `expectedTenantId` jest podany, każda wartość inna niż aktywna firma, także
+ * pusta, `null` i `undefined`, to odmowa (`requireUserAndActiveOrg`).
+ */
+async function kontekst(role: UserRole[], firma: Partial<FormTenantCheck> = {}): Promise<AuthContext | string> {
   try {
-    return await requireOrgRole(role);
+    return await requireOrgRole(role, firma);
   } catch (e) {
     if (e instanceof ActionAuthError) return e.message;
     throw e;
@@ -74,15 +79,21 @@ async function stanObszaru(client: SupabaseClient, tenantId: string, obszar: Obs
   }
 }
 
-export async function pobierzJpkV7mAction(wejscie: z.input<typeof plikVatSchema>): Promise<WynikPlikuVat> {
-  const ctx = await kontekst(['owner', 'admin', 'accountant']);
+export async function pobierzJpkV7mAction(
+  wejscie: z.input<typeof plikVatSchema>,
+  expectedTenantId: string,
+): Promise<WynikPlikuVat> {
+  const ctx = await kontekst(['owner', 'admin', 'accountant'], { expectedTenantId });
   if (typeof ctx === 'string') return { success: false, error: ctx };
   // Schemat, wyłącznik, plik (XSD, strażnik) i audyt: `lib/ksiegowosc/vat-plik.ts` (to samo dla telefonu, M10d).
   return pobierzJpkV7m({ client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id }, wejscie);
 }
 
-export async function wyslijJpkV7mAction(wejscie: z.input<typeof wysylkaSchema>): Promise<WynikWysylkiVat> {
-  const ctx = await kontekst(['owner', 'admin']);
+export async function wyslijJpkV7mAction(
+  wejscie: z.input<typeof wysylkaSchema>,
+  expectedTenantId: string,
+): Promise<WynikWysylkiVat> {
+  const ctx = await kontekst(['owner', 'admin'], { expectedTenantId });
   if (typeof ctx === 'string') return { success: false, error: ctx };
   const parsed = wysylkaSchema.safeParse(wejscie);
   if (!parsed.success) return bladPlikuVat(parsed);

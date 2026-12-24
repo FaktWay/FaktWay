@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { RiArrowRightLine, RiCheckLine, RiLoader4Line, RiSparklingLine } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { LegalInline } from '@/components/legal/legal-document';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -132,13 +133,14 @@ interface PlanCardsProps {
 }
 
 export function PlanCards({ blikDisclosure, paymentHint }: PlanCardsProps) {
+  const firma = useFirmaKarty();
   const [isPending, startTransition] = useTransition();
   const [statementAccepted, setStatementAccepted] = useState(false);
 
   const handleSelect = () => {
     startTransition(async () => {
       try {
-        await startCheckoutAction('monthly', statementAccepted, blikDisclosure?.version ?? null);
+        await startCheckoutAction('monthly', statementAccepted, blikDisclosure?.version ?? null, firma);
         // `startCheckoutAction` rzuca NEXT_REDIRECT — kod tu nie dotrze przy
         // sukcesie. Toast wyląduje gdy redirect wróci z `?error=...`.
       } catch (e) {

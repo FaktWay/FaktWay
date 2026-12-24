@@ -61,6 +61,8 @@ import { GET as analizyRoute } from '@/app/api/mobile/v1/analizy/route';
 import { GET as pulpitRoute } from '@/app/api/mobile/v1/pulpit/route';
 import type { PulpitOdpowiedz } from '@/lib/api/mobile/kontrakt-pulpit';
 
+import { warunekOr } from './helpers/warunek-or';
+
 type Wiersz = Record<string, unknown> & { id: string };
 
 /** Baza jednego testu: tabele, które czytają loadery, i awarie wybranych tabel. */
@@ -83,6 +85,7 @@ function spelnia(row: Wiersz, kolumna: string, warunek: string): boolean {
   const kropka = warunek.indexOf('.');
   const op = warunek.slice(0, kropka);
   const arg = warunek.slice(kropka + 1);
+  if (kolumna === 'or') return warunekOr<Wiersz>(warunek.slice(1, -1))(row);
   const v = row[kolumna] ?? null;
   if (op === 'eq') return String(v) === arg;
   if (op === 'is' && arg === 'null') return v === null;
@@ -126,6 +129,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return rows[0] ? Response.json(rows[0]) : Response.json({ code: 'PGRST116', message: 'no rows' }, { status: 406 });
   }
   zapytania.push({ tabela: nazwa, token });
+  // Samochody z innego kraju UE (Z-093): żadnych.
+  if (nazwa === 'pojazdy_z_ue') return Response.json([]);
   if (nazwa in baza) return tabela(nazwa as keyof typeof baza, url, request);
   return Response.json({ message: `nieznana ścieżka ${url.pathname}` }, { status: 404 });
 }

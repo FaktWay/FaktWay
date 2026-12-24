@@ -1,3 +1,4 @@
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { ReminderSettingsForm } from '@/components/reminders/reminder-settings-form';
 import { getPageContextWithRole } from '@/lib/supabase/page-context';
 
@@ -18,6 +19,8 @@ export default async function ReminderSettingsPage() {
   const tenantName = tenant?.name ?? '';
 
   return (
+    <FirmaKarty id={tenantId}>
     <ReminderSettingsForm initialSettings={settings} tenantName={tenantName} />
+    </FirmaKarty>
   );
 }

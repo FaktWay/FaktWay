@@ -18,6 +18,10 @@ import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
 import { numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
 
+import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
@@ -63,7 +67,7 @@ async function dokumenty() {
     faktury: await wiersze('invoices', 'id, direction, issue_date, ksef_number, internal_number, net_total, vat_total, gross_total, paid_amount, xml_storage_path, fa3_data, invoice_line_items(name, quantity, net_amount, vat_amount, gross_amount)', FIRMY),
     koszty: await wiersze('expenses', 'id, issue_date, source, ksef_invoice_id, seller_nip, document_number, gross_amount, is_reviewed', FIRMY),
     karty: (await wiersze('flo_proposals', 'topic_key, tenant_id, kind, status, title, body, payload', FIRMY, 'topic_key')),
-    profile: await wiersze('tax_profiles', 'tenant_id, valid_from, forma, stawka_domyslna, zus_etap, zus_od', FIRMY, 'tenant_id'),
+    profile: await wiersze('tax_profiles', 'tenant_id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, zus_inne_osoby, zus_wylaczenie_ulg', FIRMY, 'tenant_id'),
     funkcje: await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled, exports_enabled', FIRMY, 'tenant_id'),
     logowanie: await wiersze('tenants', 'id, ksef_credentials_encrypted', FIRMY, 'id', 'id'),
     rodzaje: await wiersze('flo_kind_flags', 'tenant_id, kind, enabled', FIRMY, 'tenant_id').then((w) => w.map((x) => JSON.stringify(x)).sort()),
@@ -82,14 +86,20 @@ async function sesjaKonta(firma?: string): Promise<SupabaseClient> {
 }
 
 async function stanMiesiaca(miesiac: string): Promise<BiuroStanMiesiacaRow[]> {
-  const { data, error } = await (await sesjaKonta()).rpc('biuro_stan_miesiaca', { p_miesiac: `${miesiac}-01` });
+  const { data, error } = await (await sesjaKonta()).rpc('biuro_stan_miesiaca', {
+    p_miesiac: `${miesiac}-01`, p_ksef_environment: 'test',
+  });
   if (error) throw error;
   return data as BiuroStanMiesiacaRow[];
 }
 
 function policz(stany: BiuroStanMiesiacaRow[]): Record<string, number> {
   const ile: Record<string, number> = {};
-  for (const w of stany) ile[`${w.rodzaj}/${stanKlienta(w)}`] = (ile[`${w.rodzaj}/${stanKlienta(w)}`] ?? 0) + 1;
+  // Zestaw demo opisuje zakończony miesiąc, stąd `false`.
+  for (const w of stany) {
+    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
+    ile[klucz] = (ile[klucz] ?? 0) + 1;
+  }
   return ile;
 }
 const STANY = {
@@ -182,6 +192,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     vi.stubEnv('DATABASE_URL', getRlsTestDatabaseUrl());
     vi.stubEnv('KSEF_ENV', 'test');
     vi.stubEnv('BIURO_DEMO_HASLO', PASS);
+    vi.stubEnv('BIURO_DEMO_HASLO_KLIENTA', PASS);
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     await usunObca();
     const zapisy = [
@@ -244,6 +255,16 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(flagi.filter((f) => f.ksiegowosc_enabled).map((f) => f.tenant_id).sort()).toEqual([...dzialalnosci].sort());
   });
 
+  // Z-099: bez odpowiedzi „nie” te firmy miałyby „brak” zamiast kwoty.
+  it('działalności mają odpowiedzi „nie”, więc składki społeczne to dalej 420,86 zł', async () => {
+    for (const f of FIRMY_DEMO.filter((x) => x.rodzaj === 'dzialalnosc')) {
+      const [wersja, ...reszta] = await czytajWersjeProfilu(admin, f.id);
+      expect(reszta).toEqual([]);
+      expect(wersja, f.nazwa).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
+      expect(skladkiSpoleczne(MIESIAC, wersja!, parametryRoku(2026)!.zus.liczby), f.nazwa).toMatchObject({ ok: true, skladki: { razemGr: 42_086, funduszPracyGr: 0 } });
+    }
+  });
+
   it('każda firma ma prawdziwe dane, a nie przykładowe', async () => {
     const sesja = await sesjaKonta();
     for (const f of FIRMY_DEMO) {
@@ -253,10 +274,13 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     }
   });
 
-  it('karty powstają przy etapie 0, każda o nieopisanym koszcie spoza KSeF w złotych', async () => {
-    const karty = await wiersze('flo_proposals', 'tenant_id, kind, status, payload, body', FIRMY, 'topic_key');
+  it('karty powstają przy etapie 0, a każda karta kosztu ze zdjęcia jest o nieopisanym koszcie spoza KSeF w złotych', async () => {
+    const wszystkie = await wiersze('flo_proposals', 'tenant_id, kind, status, payload, body', FIRMY, 'topic_key');
+    const karty = wszystkie.filter((k) => k.kind === 'expense.review');
     const koszty = new Map((await wiersze('expenses', 'id, tenant_id, source, ksef_invoice_id, is_reviewed', FIRMY)).map((k) => [k.id, k]));
-    expect(new Set(karty.map((k) => k.tenant_id)).size).toBe(9);
+    expect(new Set(wszystkie.map((k) => k.tenant_id)).size).toBe(9);
+    // Pozostałe siedem firm „czeka” ma od Z-038 tylko pytania nowych rodzajów.
+    expect(karty).toHaveLength(2);
     for (const k of karty) {
       expect(k).toMatchObject({ kind: 'expense.review', status: 'open' });
       const payload = k.payload as { expenseId: string; issues: string[] };
@@ -267,9 +291,10 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect((await admin.from('flo_rollout').select('stage').eq('kind', 'expense.review').single()).data).toEqual({ stage: 0 });
     const rodzaje = await wiersze('flo_kind_flags', 'tenant_id, kind, enabled, reason', FIRMY, 'tenant_id');
     expect(rodzaje.filter((r) => r.kind === 'expense.missing' && r.enabled === false)).toHaveLength(60);
-    expect(rodzaje.filter((r) => r.kind !== 'expense.missing')).toEqual(
-      [...FIRMY].sort().map((tenant_id) => ({ tenant_id, kind: 'expense.review', enabled: true, reason: 'Biuro demo: pytania o koszty' })),
-    );
+    for (const kind of ['expense.review', 'expense.rule', 'expense.vehicle', 'payment.unknown']) {
+      expect(rodzaje.filter((r) => r.kind === kind && r.enabled === true), kind).toHaveLength(60);
+    }
+    expect(rodzaje).toHaveLength(5 * 60);
   });
 
   it('zadania i alarmy KSeF nie widzą żadnej firmy ani faktury demo', async () => {
@@ -325,7 +350,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
-      await admin.from('flo_kind_flags').insert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }),
+      await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];
     for (const { error } of zmiany) expect(error).toBeNull();
     expect(policz(await stanMiesiaca(MIESIAC))).not.toEqual(STANY);

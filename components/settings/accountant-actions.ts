@@ -21,7 +21,8 @@ export type CreateAccountantTokenResult =
   | { success: false; error: string; mfaStepUp?: true };
 
 export async function createAccountantTokenAction(
-  input: z.infer<typeof createTokenSchema>
+  input: z.infer<typeof createTokenSchema>,
+  expectedTenantId: string,
 ): Promise<CreateAccountantTokenResult> {
   const parsed = createTokenSchema.safeParse(input);
   if (!parsed.success) {
@@ -31,7 +32,7 @@ export async function createAccountantTokenAction(
 
   let ctx;
   try {
-    ctx = await requireOwner();
+    ctx = await requireOwner({ expectedTenantId });
   } catch (e) {
     return {
       success: false,
@@ -92,14 +93,15 @@ export type RevokeAccountantTokenResult =
   | { success: false; error: string };
 
 export async function revokeAccountantTokenAction(
-  accessId: string
+  accessId: string,
+  expectedTenantId: string,
 ): Promise<RevokeAccountantTokenResult> {
   // Jak przy tworzeniu: właściciel aktywnej firmy po drugim kroku MFA.
   // Do 02.10 wystarczał `getUser()` (AUD-58); RLS i tak wpuszcza tylko
   // właściciela, ale błąd był wtedy „nie znaleziono wpisu”.
   let ctx: Awaited<ReturnType<typeof requireOwner>>;
   try {
-    ctx = await requireOwner();
+    ctx = await requireOwner({ expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

@@ -31,9 +31,6 @@
       { "regula": "R-0004", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b4105c565f2472dc2777ca5d345136bd1d04a8c7ba55603e61b1895e2499f9a4" },
       { "regula": "R-0045", "wersja": 2, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "adc83171c1c16a8625d00d0677661e835ab6d78afe041d4a450b0410e6da7a0d" }
     ],
-    "lib/ksiegowosc/parametry/index.ts": [
-      { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" }
-    ],
     "lib/ksiegowosc/parametry/typy.ts": [
       { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" }
     ],

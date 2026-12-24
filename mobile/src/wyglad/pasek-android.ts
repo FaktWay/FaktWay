@@ -52,10 +52,21 @@ export function koloryPaska(platforma: Platforma, k: Kolory, naGradiencie: boole
   if (platforma !== 'android') return { ikona: k.etykieta, ikonaAktywna: k.akcent, narzedzia: {} };
   return {
     ikona: naGradiencie ? k.naGradiencie : k.etykieta,
-    // Na niebieskim pasku niebieska ikona zniknęłaby: aktywny filtr zostaje biały, liczbę filtrów pokazuje treść.
+    // Na niebieskim pasku niebieska ikona zniknęłaby: aktywny filtr zostaje biały, liczbę filtrów pokazuje znacznik (`koloryZnacznika`).
     ikonaAktywna: naGradiencie ? k.naGradiencie : k.akcent,
     narzedzia: { tintColor: k.etykieta, backgroundColor: k.tloKomorki, buttonContainerColor: naGradiencie ? k.naGradiencieTlo : 'transparent' },
   };
+}
+
+/**
+ * Znacznik z liczbą włączonych filtrów przy ikonie w pasku (Z-062), taki sam
+ * na obu systemach. Na niebieskim gradiencie biały z niebieską liczbą (niebieski
+ * się z nim zlewał, sprawdzone w symulatorze), poza nim niebieski. Bez własnych
+ * kolorów system rysuje go na czerwono, jak błąd.
+ */
+export function koloryZnacznika(k: Kolory, naGradiencie: boolean): { color: string; backgroundColor: string } {
+  if (naGradiencie) return { color: k.gradientGora, backgroundColor: k.naGradiencie };
+  return { color: k.naAkcencie, backgroundColor: k.akcentWypelnienie };
 }
 
 /** Wyszukiwarka w pasku (lupa, wpisany tekst, podpowiedź) na niebieskim pasku Androida. */

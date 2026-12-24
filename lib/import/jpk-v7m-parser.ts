@@ -106,6 +106,8 @@ const POLA_WIERSZA = {
   sprzedaz: new Set<string>([...POLA_OPISU_JPK_V7M.sprzedaz, ...Object.keys(POLA_KWOT_JPK_V7M.sprzedaz)]),
   zakupy: new Set<string>([...POLA_OPISU_JPK_V7M.zakupy, ...Object.keys(POLA_KWOT_JPK_V7M.zakupy)]),
 };
+/** Kwoty zakupów, które nie są podstawą ani podatkiem samego nabycia. */
+const POZA_NABYCIEM = ['K_44', 'K_45', 'K_46', 'K_47', 'ZakupVAT_Marza'] as const satisfies readonly (keyof (typeof POLA_KWOT_JPK_V7M)['zakupy'])[];
 const POLA_EWIDENCJI = new Set(['SprzedazWiersz', 'SprzedazCtrl', 'ZakupWiersz', 'ZakupCtrl']);
 
 /** Słowniki TDowoduSprzedazy (`TypDokumentu`) i TDowoduZakupu (`DokumentZakupu`) ze schematu. */
@@ -153,12 +155,18 @@ export interface WierszSprzedazyJpkV7m extends WierszJpkV7m {
   typDokumentu: (typeof TYPY_DOKUMENTU_JPK_V7M)['sprzedaz'][number] | null;
   /** null, gdy plik jej nie podaje (schemat: podaje się ją, gdy różni się od daty wystawienia). */
   dataSprzedazy: string | null;
+  /** Pole `KorektaPodstawyOpodt`: korekta podstawy i podatku z art. 89a ust. 1 i 4 (ulga na złe długi). Tylko, gdy wiersz je ma. */
+  korektaPodstawy?: true;
 }
 
 export interface WierszZakupuJpkV7m extends WierszJpkV7m {
   /** MK: metoda kasowa u dostawcy, VAT_RR: faktura od rolnika ryczałtowego, WEW: dowód wewnętrzny. Wszystkie wchodzą do sumy. */
   typDokumentu: (typeof TYPY_DOKUMENTU_JPK_V7M)['zakupy'][number] | null;
   dataWplywu: string | null;
+  /** Oznaczenie `IMP` (import towarów). Tylko, gdy wiersz je ma. */
+  importTowarow?: true;
+  /** Kwota inna niż zero w polu spoza K_40-K_43 (korekty podatku K_44-K_47 albo nabycie w marży). Tylko, gdy taka jest. */
+  kwotyPozaNabyciem?: true;
 }
 
 export interface PlikJpkV7m {
@@ -276,14 +284,20 @@ export function parseJpkV7mXml(xml: string): WynikJpkV7m {
     const dataSprzedazy = dzien(w, 'DataSprzedazy');
     if (dataSprzedazy === undefined) return 'DataSprzedazy';
     const typDokumentu = zeSlownika(w, 'TypDokumentu', TYPY_DOKUMENTU_JPK_V7M.sprzedaz);
-    return typDokumentu === undefined ? 'TypDokumentu' : { ...wspolne, dataSprzedazy, typDokumentu };
+    if (typDokumentu === undefined) return 'TypDokumentu';
+    return { ...wspolne, dataSprzedazy, typDokumentu, ...(Object.hasOwn(w, 'KorektaPodstawyOpodt') ? { korektaPodstawy: true as const } : {}) };
   });
   if (!Array.isArray(sprzedaz)) return sprzedaz;
   const zakupy = wiersze(ewidencja.ZakupWiersz, 'zakupy', (w, wspolne) => {
     const dataWplywu = dzien(w, 'DataWplywu');
     if (dataWplywu === undefined) return 'DataWplywu';
     const typDokumentu = zeSlownika(w, 'DokumentZakupu', TYPY_DOKUMENTU_JPK_V7M.zakupy);
-    return typDokumentu === undefined ? 'DokumentZakupu' : { ...wspolne, dataWplywu, typDokumentu };
+    if (typDokumentu === undefined) return 'DokumentZakupu';
+    return {
+      ...wspolne, dataWplywu, typDokumentu,
+      ...(Object.hasOwn(w, 'IMP') ? { importTowarow: true as const } : {}),
+      ...(POZA_NABYCIEM.some((pole) => kwotaPola(w, pole) !== 0) ? { kwotyPozaNabyciem: true as const } : {}),
+    };
   });
   if (!Array.isArray(zakupy)) return zakupy;
   const zlaLiczba =

@@ -62,6 +62,7 @@ async function usunObce() {
 describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_000 }, () => {
   beforeAll(async () => {
     process.env.BIURO_DEMO_HASLO = PASS;
+    process.env.BIURO_DEMO_HASLO_KLIENTA = PASS;
     await usunWszystko();
     await usunObce();
     const zapisy = [
@@ -77,6 +78,7 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     await usunWszystko();
     await usunObce();
     delete process.env.BIURO_DEMO_HASLO;
+    delete process.env.BIURO_DEMO_HASLO_KLIENTA;
   }, 60_000);
 
   it('zakłada 1 biuro, 60 firm 25/12/8/15, 60 dostępów księgowego i rolę właściciela', async () => {

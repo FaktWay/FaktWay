@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
-import { zapiszProfilPodatkowyAction } from '@/app/actions/ksiegowosc-profil';
+import { zapiszProfilPodatkowyAction, zapiszSkladkiZusAction } from '@/app/actions/ksiegowosc-profil';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -32,6 +33,8 @@ import {
   type Forma,
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
+import { SKLADKI_BEZ_USTAWIEN, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
+import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
  * Kreator ustawień podatkowych (plan księgowości JDG, K2, sekcja 8).
@@ -44,27 +47,41 @@ export function UstawieniaPodatkoweForm({
   poczatkowa,
   domyslnyOd,
   canEdit,
+  tylkoSkladki = false,
   statusVat,
 }: {
   poczatkowa: WersjaProfilu | null;
   domyslnyOd: string;
-  /** Właściciel i administrator; pozostali widzą ustawienia bez zmiany. */
+  /** Właściciel i administrator: wszystkie pola. */
   canEdit: boolean;
+  /** Księgowa: tylko część „Składki ZUS” i dzień, od którego działa (Z-100). Pozostali widzą ustawienia bez zmiany. */
+  tylkoSkladki?: boolean;
   /** Status VAT z ustawień firmy (D3). */
   statusVat: string;
 }) {
+  const firma = useFirmaKarty();
   const [validFrom, setValidFrom] = useState(domyslnyOd);
   const [forma, setForma] = useState<Forma | ''>(poczatkowa?.forma ?? '');
   const [stawka, setStawka] = useState<string>(poczatkowa?.stawkaDomyslna ? String(poczatkowa.stawkaDomyslna) : '');
   const [zusEtap, setZusEtap] = useState<EtapZus | ''>(poczatkowa?.zusEtap ?? '');
   const [zusOd, setZusOd] = useState(poczatkowa?.zusOd ?? '');
   const [chorobowe, setChorobowe] = useState(poczatkowa?.chorobowe ?? false);
+  const [odpowiedzi, setOdpowiedzi] = useState<Record<PoleZus, Odpowiedz | null>>({
+    inneOsoby: poczatkowa?.inneOsoby ?? null,
+    wylaczenieUlg: poczatkowa?.wylaczenieUlg ?? null,
+  });
   const [najem, setNajem] = useState(poczatkowa?.najem ?? false);
   const [nrsZus, setNrsZus] = useState(poczatkowa?.nrsZus ?? '');
   const [zakresV1, setZakresV1] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
+  // Bez zapisanych ustawień księgowa nie ma czego uzupełnić: zaczyna je właściciel.
+  const skladkiKsiegowej = !canEdit && tylkoSkladki && poczatkowa !== null;
+  const edycjaSkladek = canEdit || skladkiKsiegowej;
+
+  const pytania = pytaniaEtapu(zusEtap);
+  const odpowiedz = (pole: PoleZus) => (pytania.some((p) => p.pole === pole) ? odpowiedzi[pole] : null);
   const zSkladkamiSpolecznymi = zusEtap === 'preferencyjny' || zusEtap === 'pelny';
 
   // Komunikat znika, gdy klient zmieni pole, którego dotyczy, albo pole, od którego ono zależy.
@@ -76,21 +93,28 @@ export function UstawieniaPodatkoweForm({
       return reszta;
     });
 
-  const wejscie = () => ({
+  const skladki = () => ({
     validFrom,
-    forma: forma as Forma,
-    stawkaDomyslna: forma === 'ryczalt' && stawka !== '' ? Number(stawka) : null,
     zusEtap: zusEtap as EtapZus,
     zusOd: zusOd === '' ? null : zusOd,
     chorobowe: zSkladkamiSpolecznymi ? chorobowe : false,
+    inneOsoby: odpowiedz('inneOsoby'),
+    wylaczenieUlg: odpowiedz('wylaczenieUlg'),
+  });
+  const wejscie = () => ({
+    ...skladki(),
+    forma: forma as Forma,
+    stawkaDomyslna: forma === 'ryczalt' && stawka !== '' ? Number(stawka) : null,
     najem: forma === 'ryczalt' ? najem : false,
     nrsZus: nrsZus.trim() === '' ? null : nrsZus,
     zakresV1,
   });
 
   const zapisz = () => {
-    const parsed = profilSchema.safeParse(wejscie());
-    if (!parsed.success || !zakresV1) {
+    const parsed = canEdit ? profilSchema.safeParse(wejscie()) : sprawdzSkladkiZus(skladki());
+    // Zakres modułu potwierdza ten, kto wpisuje całe ustawienia.
+    const bezZakresu = canEdit && !zakresV1;
+    if (!parsed.success || bezZakresu) {
       const nowe: Record<string, string> = {};
       if (!parsed.success) {
         for (const issue of parsed.error.issues) {
@@ -98,15 +122,17 @@ export function UstawieniaPodatkoweForm({
           nowe[pole] ??= issue.message;
         }
       }
-      if (!zakresV1) nowe.zakresV1 = ZAKRES_V1_ODMOWA;
+      if (bezZakresu) nowe.zakresV1 = ZAKRES_V1_ODMOWA;
       setBledy(nowe);
       return;
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = await zapiszProfilPodatkowyAction(wejscie());
+      const wynik = canEdit
+        ? await zapiszProfilPodatkowyAction(wejscie(), firma)
+        : await zapiszSkladkiZusAction(skladki(), firma);
       if (wynik.success) {
-        toast.success('Ustawienia podatkowe zapisane');
+        toast.success(canEdit ? 'Ustawienia podatkowe zapisane' : 'Składki ZUS zapisane');
       } else {
         if (wynik.pole) setBledy({ [wynik.pole]: wynik.error });
         toast.error(wynik.error);
@@ -132,7 +158,16 @@ export function UstawieniaPodatkoweForm({
           Z nich liczymy ryczałt albo zaliczkę na PIT, składki ZUS i składkę zdrowotną. Zapis z inną datą tworzy
           nową wersję od tego dnia, a z tą samą datą poprawia obecną.
         </FieldDescription>
-        {canEdit ? null : <FieldDescription>Zmienić je może właściciel albo administrator firmy.</FieldDescription>}
+        {canEdit ? null : (
+          <FieldDescription>
+            {skladkiKsiegowej
+              ? 'Księgowa zapisuje tu tylko część „Składki ZUS”. Forma opodatkowania, stawka i rachunek składkowy zostają takie, ' +
+                'jakie obowiązują w wybranym dniu; zmienia je właściciel albo administrator firmy.'
+              : tylkoSkladki
+                ? SKLADKI_BEZ_USTAWIEN
+                : 'Zmienić je może właściciel albo administrator firmy.'}
+          </FieldDescription>
+        )}
       </div>
 
       <Field orientation="responsive">
@@ -147,7 +182,7 @@ export function UstawieniaPodatkoweForm({
             type="date"
             min={PROFIL_OD_MIN}
             value={validFrom}
-            disabled={!canEdit || pending}
+            disabled={!edycjaSkladek || pending}
             onChange={(e) => {
               setValidFrom(e.target.value);
               wyczysc('validFrom');
@@ -268,10 +303,10 @@ export function UstawieniaPodatkoweForm({
             aria-labelledby="profil-zus"
             aria-describedby={opisBledu('zusEtap')}
             value={zusEtap}
-            disabled={!canEdit || pending}
+            disabled={!edycjaSkladek || pending}
             onValueChange={(v) => {
               setZusEtap(v as EtapZus);
-              wyczysc('zusEtap', 'zusOd');
+              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg');
             }}
           >
             {ETAPY_ZUS.map((e) => (
@@ -298,7 +333,7 @@ export function UstawieniaPodatkoweForm({
             id="profil-zus-od"
             type="date"
             value={zusOd}
-            disabled={!canEdit || pending}
+            disabled={!edycjaSkladek || pending}
             onChange={(e) => {
               setZusOd(e.target.value);
               wyczysc('zusOd');
@@ -309,12 +344,42 @@ export function UstawieniaPodatkoweForm({
         </div>
       </Field>
 
+      {pytania.map((p) => (
+        <Field key={p.pole} orientation="responsive">
+          <FieldContent>
+            <FieldLabel id={`profil-${p.pole}`}>{p.nazwa}</FieldLabel>
+            <FieldDescription id={`pytanie-${p.pole}`}>{p.pytanie}</FieldDescription>
+            {blad(p.pole)}
+          </FieldContent>
+          <div className="flex w-full flex-col gap-2 sm:w-64">
+            <RadioGroup
+              aria-labelledby={`profil-${p.pole}`}
+              aria-describedby={[`pytanie-${p.pole}`, opisBledu(p.pole)].filter(Boolean).join(' ')}
+              value={odpowiedzi[p.pole] ?? ''}
+              disabled={!edycjaSkladek || pending}
+              onValueChange={(v) => {
+                setOdpowiedzi((o) => ({ ...o, [p.pole]: v as Odpowiedz }));
+                wyczysc(p.pole);
+              }}
+            >
+              {ODPOWIEDZI.map((o) => (
+                <label key={o} className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem value={o} />
+                  {NAZWY_ODPOWIEDZI[o]}
+                </label>
+              ))}
+            </RadioGroup>
+          </div>
+        </Field>
+      ))}
+      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
+
       {zSkladkamiSpolecznymi ? (
         <Field orientation="horizontal">
           <Switch
             id="profil-chorobowe"
             checked={chorobowe}
-            disabled={!canEdit || pending}
+            disabled={!edycjaSkladek || pending}
             onCheckedChange={(v) => setChorobowe(Boolean(v))}
           />
           <FieldContent>
@@ -378,7 +443,7 @@ export function UstawieniaPodatkoweForm({
         </Field>
       ) : null}
 
-      {canEdit ? (
+      {edycjaSkladek ? (
         <div className="flex justify-end">
           <Button type="button" onClick={zapisz} disabled={pending}>
             {pending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}

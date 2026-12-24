@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+
+import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
+import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
+import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+
+import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
+
+/** Z-029: każdy wiersz listy kontrolnej w każdym stanie, z tekstem zdania. */
+const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
+  const { stan, zdanie } = listaKontrolna(d).find((w) => w.id === szukany)!;
+  return [stan, zdanie];
+};
+const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
+const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
+const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] });
+const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
+const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
+const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
+const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brak przychodu.' };
+const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
+const firma = (ksefPodlaczony: boolean, certyfikatWygaslO: string | null = null) => ok({ nazwa: 'Klient Testowy', ksefPodlaczony, certyfikatWygaslO });
+const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
+
+const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
+
+type Przypadek = [IdWiersza, string, Partial<DaneKlienta>, StanWiersza, string];
+const PRZYPADKI: Przypadek[] = [
+  ['dokumenty', 'działalność z KSeF', {}, 'ok', '5 dokumentów, firma jest połączona z KSeF.'],
+  ['dokumenty', 'oznaczony komplet', { rodzaj: 'spolka', zapis: ok(zapis({ dokumenty_komplet_o: '2026-12-02T23:30:00Z' })) }, 'ok', '5 dokumentów, komplet oznaczony 03.12.2026.'],
+  ['dokumenty', 'spółka bez kompletu', { rodzaj: 'spolka' }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'działalność z wygasłym certyfikatem', { firma: firma(false, '2026-11-09T23:30:00Z') }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'działalność niepołączona z KSeF', { firma: firma(false) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'KSeF bez żadnego dokumentu', pusto, 'uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'],
+  ['dokumenty', 'spółka bez dokumentów', { ...pusto, rodzaj: 'spolka' }, 'brak', '0 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'błąd odczytu KSeF', { firma: blad('Błąd KSeF.') }, 'brak', 'Błąd KSeF.'],
+
+  ['pytania', 'bez pytań', {}, 'ok', '0 otwartych pytań z tego miesiąca.'],
+  ['pytania', 'jedno', { pytania: ok([pytanie(50)]) }, 'uwaga', '1 pytanie bez odpowiedzi, czeka od 03.12.2026.'],
+  ['pytania', 'dwa', { pytania: ok([pytanie(50), pytanie(51, null, '2026-12-01T10:00:00+00:00')]) }, 'uwaga', '2 pytania bez odpowiedzi, najstarsze czeka od 01.12.2026.'],
+  ['pytania', 'błąd', { pytania: blad('Błąd pytań.') }, 'brak', 'Błąd pytań.'],
+
+  ['sprzedaz', 'faktury z kwotą', {}, 'ok', '3 faktury na 3 000,00 zł netto, po dacie wystawienia.'],
+  ['sprzedaz', 'faktura bez kwoty w złotych', { sprzedaz: sprzedaz(suma(100_050, 2, 1)) }, 'uwaga', '2 faktury na 1 000,50 zł netto, w tym 1 bez kwoty w złotych, poza sumą, po dacie wystawienia.'],
+  ['sprzedaz', 'żadna kwota nie jest znana', { sprzedaz: sprzedaz(suma(0, 2, 2)) }, 'uwaga', '2 faktury bez kwoty w złotych, po dacie wystawienia.'],
+  ['sprzedaz', 'faktura czeka na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 1)) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Nie liczymy 1 faktury bez przyjęcia w KSeF.'],
+  ['dokumenty', 'faktury czekają na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 2)) }, 'uwaga', '3 dokumenty, firma jest połączona z KSeF. Nie liczymy 2 faktur bez przyjęcia w KSeF.'],
+  ['sprzedaz', 'bez faktur', pusto, 'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'],
+  ['sprzedaz', 'błąd', { sprzedaz: blad('Błąd sprzedaży.') }, 'brak', 'Błąd sprzedaży.'],
+
+  ['koszty', 'wszystkie opisane', {}, 'ok', '2 koszty na 246,00 zł brutto, wszystkie opisane.'],
+  ['koszty', 'do opisania', { koszty: koszty([koszt(1, { opisany: false }), koszt(2)]) }, 'uwaga', '2 koszty na 246,00 zł brutto, 1 do opisania.'],
+  [
+    'koszty', 'do opisania i pytanie do klienta',
+    { koszty: koszty([koszt(1, { opisany: false }), koszt(2, { opisany: false }), koszt(3)]), pytania: ok([pytanie(50, id(2))]) },
+    'uwaga', '3 koszty na 369,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.',
+  ],
+  ['koszty', 'tylko pytanie do klienta', { koszty: koszty([koszt(1, { opisany: false })]), pytania: ok([pytanie(50, id(1))]) }, 'uwaga', '1 koszt na 123,00 zł brutto, 1 czeka na odpowiedź klienta.'],
+  ['koszty', 'waluta bez kursu', { koszty: koszty([koszt(1), eur]) }, 'uwaga', '2 koszty na 123,00 zł brutto, w tym 1 bez kwoty w złotych, poza sumą, wszystkie opisane.'],
+  ['koszty', 'żadna kwota nie jest znana', { koszty: koszty([eur]) }, 'uwaga', '1 koszt bez kwoty w złotych, wszystkie opisane.'],
+  [
+    'koszty', 'nieznane pytania', { koszty: koszty([koszt(1, { opisany: false })]), pytania: blad('Błąd pytań.') },
+    'uwaga', '1 koszt na 123,00 zł brutto, 1 bez opisu. Nie wiemy, o ile z nich pytamy klienta: nie udało się odczytać pytań.',
+  ],
+  ['koszty', 'bez kosztów', pusto, 'uwaga', '0 kosztów w tym miesiącu.'],
+  ['koszty', 'błąd', { koszty: blad('Błąd kosztów.') }, 'brak', 'Błąd kosztów.'],
+
+  ['bank', 'wszystko sprawdzone', {}, 'ok', '0 wpływów do dopasowania, 4 wpływy z wyciągu sprawdzone.'],
+  ['bank', 'jeden sprawdzony', { bank: bank(0, 1) }, 'ok', '0 wpływów do dopasowania, 1 wpływ z wyciągu sprawdzony.'],
+  ['bank', 'sprawdzone, lista ucięta', { bank: bank(0, 4, true, false) }, 'ok', '0 wpływów do dopasowania, co najmniej 4 wpływy z wyciągu sprawdzone.'],
+  ['bank', 'czeka', { bank: bank(2, 4) }, 'uwaga', '2 wpływy z wyciągu czekają na dopasowanie do faktury.'],
+  ['bank', 'czeka, lista ucięta', { bank: bank(300, 0, false) }, 'uwaga', 'Co najmniej 300 wpływów z wyciągu czeka na dopasowanie do faktury.'],
+  ['bank', 'miesiąc poza uciętą listą', { bank: bank(0, 4, false) }, 'uwaga', 'Na dopasowanie czeka za dużo wpływów, żeby sprawdzić tutaj ten miesiąc. Pełna lista jest na ekranie „Bank”.'],
+  ['bank', 'nie wiadomo, czy jest wyciąg', { bank: bank(0, 0, true, false) }, 'uwaga', '0 wpływów do dopasowania. Nie wiemy, czy jest wyciąg za ten miesiąc: lista sprawdzonych wpływów sięga za krótko.'],
+  ['bank', 'bez wyciągu', { bank: bank(0, 0) }, 'brak', '0 wpływów z wyciągu w tym miesiącu.'],
+  ['bank', 'błąd', { bank: blad('Błąd banku.') }, 'brak', 'Błąd banku.'],
+
+  [
+    'zmiana', 'mała', {},
+    'ok', 'Sprzedaż netto: 3 000,00 zł, o 500,00 zł więcej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
+  ],
+  [
+    'zmiana', 'dokładnie próg 50%', { sprzedaz: sprzedaz(suma(125_000)) },
+    'ok', 'Sprzedaż netto: 1 250,00 zł, o 1 250,00 zł mniej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
+  ],
+  [
+    'zmiana', 'grosz ponad próg', { sprzedaz: sprzedaz(suma(124_999)) },
+    'uwaga', 'Sprzedaż netto: 1 249,99 zł, o 1 250,01 zł mniej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
+  ],
+  ['zmiana', 'koszt starszy niż poprzedni miesiąc', { koszty: koszty([], [koszt(3, { dataWystawienia: '2026-09-30' })]), sprzedaz: sprzedaz(suma(1), suma(0, 0)) }, 'brak', 'Nie ma z czym porównać: 0 dokumentów w poprzednim miesiącu.'],
+  ['zmiana', 'suma niepełna', { koszty: koszty([eur]) }, 'brak', 'Sum nie porównujemy: 1 dokument bez kwoty w złotych.'],
+  ['zmiana', 'błąd kosztów', { koszty: blad('Błąd kosztów.') }, 'brak', 'Błąd kosztów.'],
+
+  ['wyliczenie', 'obie składki', {}, 'ok', 'Policzone składki: 2 z 2.'],
+  ['wyliczenie', 'jedna składka', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Policzone składki: 1 z 2. Brak przychodu.'],
+  // Z-102: kwota silnika jest, ale biuro jej nie dostaje, więc wiersz podaje powód.
+  [
+    'wyliczenie', 'skala: zdrowotną zna tylko program biura', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, profil: { forma: 'skala' }, zdrowotna: null })) },
+    'uwaga', `Policzone składki: 1 z 2. ${BRAK_ZDROWOTNEJ_OD_DOCHODU}`,
+  ],
+  [
+    'wyliczenie', 'ryczałt blisko progu', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, zdrowotna: { przychodNarastajacoGr: 6_500_000 } })) },
+    'uwaga',
+    'Policzone składki: 1 z 2. Przychód od stycznia po odjęciu znanych nam składek społecznych to 65 000,00 zł, czyli ponad próg 60 000,00 zł. ' +
+      'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.',
+  ],
+  ['wyliczenie', 'żadna', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])) }, 'brak', 'Policzone składki: 0 z 2. Brak profilu. Brak przychodu.'],
+  ['wyliczenie', 'spółka', { rodzaj: 'spolka', wyliczenie: ok(null) }, 'brak', 'Składek właściciela nie liczymy dla spółki.'],
+  ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],
+
+  ['zatwierdzenie', 'zatwierdzony', {}, 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
+  ['zatwierdzenie', 'bez zapisu', { zapis: ok(null) }, 'uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'],
+  ['zatwierdzenie', 'błąd', { zapis: blad('Błąd zapisu.') }, 'brak', 'Błąd zapisu.'],
+];
+
+describe('listaKontrolna', () => {
+  it('zawsze osiem wierszy w tej samej kolejności', () => {
+    expect(listaKontrolna(dane()).map((w) => w.nazwa)).toEqual([
+      'Dokumenty', 'Pytania do klienta', 'Sprzedaż', 'Koszty', 'Bank', 'Co się zmieniło', 'Wyliczenie', 'Zatwierdzenie',
+    ]);
+  });
+
+  it.each(PRZYPADKI)('%s: %s', (szukany, _opis, zmiana, stan, zdanie) => {
+    expect(wiersz(szukany, dane(zmiana))).toEqual([stan, zdanie]);
+  });
+
+  it('tabela obejmuje każdy wiersz w każdym stanie', () => {
+    const pary = new Set(PRZYPADKI.map(([w, , , stan]) => `${w} ${stan}`));
+    expect(pary.size).toBe(8 * 3);
+  });
+
+  it('dokumenty: błąd każdej z trzech części to brak, a nie mniejsza liczba', () => {
+    for (const czesc of ['koszty', 'sprzedaz', 'zapis']) expect(wiersz('dokumenty', dane({ [czesc]: blad('Awaria.') }))).toEqual(['brak', 'Awaria.']);
+  });
+});

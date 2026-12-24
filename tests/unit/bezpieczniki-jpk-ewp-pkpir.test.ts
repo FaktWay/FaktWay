@@ -106,7 +106,11 @@ const supabase = {
   },
 };
 
-const { pobierzJpkEwpAction, pobierzJpkPkpirAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+const { pobierzJpkEwpAction: akcjaPobierzJpkEwp, pobierzJpkPkpirAction: akcjaPobierzJpkPkpir } = await import('@/app/actions/ksiegowosc-ewidencja');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkPkpirAction = (dane: Parameters<typeof akcjaPobierzJpkPkpir>[0]) => akcjaPobierzJpkPkpir(dane, 'firma-1');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkEwpAction = (dane: Parameters<typeof akcjaPobierzJpkEwp>[0]) => akcjaPobierzJpkEwp(dane, 'firma-1');
 
 const ewp = (xml: string) => sprawdzJpkEwp(xml, '2026-12').map((a) => a.kod);
 const pkpir = (xml: string) => sprawdzJpkPkpir(xml, '2026-12').map((a) => a.kod);

@@ -1,0 +1,182 @@
+/**
+ * Wyjątki miesiąca klienta (Z-029, korekty: Z-035): dokumenty, które biuro ma obejrzeć, z powodem.
+ * Funkcja czysta. Wyjątek to prośba o obejrzenie, nie ocena podatkowa.
+ *
+ * Jeden koszt daje jeden wyjątek z połączonymi powodami. Klucz trafia do
+ * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
+ */
+
+import { formatMoneyPlain } from '@/lib/flo/money';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+
+import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+
+/** Wszystkie progi listy kontrolnej i wyjątków. */
+export const PROGI = {
+  miesiaceHistorii: 6,
+  /** Kwota nietypowa: co najmniej 1 000 zł brutto… */
+  nietypowaOdGr: 100_000,
+  /** …i ponad trzykrotność mediany kosztów z historii… */
+  krotnoscMediany: 3,
+  /** …gdy historia ma co najmniej tyle kosztów. Od tylu kosztów z NIP-em (dokumentów, nie dostawców) ma też sens „nowy dostawca”: w pustej
+   * albo krótszej historii (nowy klient biura) nowy byłby prawie każdy i blokowałby zatwierdzenie miesiąca. */
+  minKosztowHistorii: 5,
+  /** „Co się zmieniło”: większa zmiana sumy to „uwaga”. */
+  duzaZmianaProc: 50,
+} as const;
+
+export interface Wyjatek {
+  klucz: string;
+  tytul: string;
+  powod: string;
+  link: string;
+}
+
+export interface WynikWyjatkow {
+  /** Bez kluczy ze `sprawdzone_wyjatki`. */
+  otwarte: Wyjatek[];
+  /** Czego nie udało się odczytać: pusta lista z błędem to nie „nic do obejrzenia”. */
+  bledy: string[];
+}
+
+function kwotaKosztu(k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>): string {
+  if (k.bruttoGr === null) return 'bez czytelnej kwoty';
+  return k.waluta ? formatMoneyPlain(k.bruttoGr / 100, k.waluta) : `${formatMoneyPlain(k.bruttoGr / 100, 'PLN').replace(/ zł$/, '')} w nieustalonej walucie`;
+}
+
+/** Nieopisane koszty, o które nikt nie pyta klienta. Ta sama reguła w wierszu „koszty” i w wyjątkach. */
+export function kosztyDoOpisania(koszty: readonly KosztKlienta[], oKtorePytamy: ReadonlySet<string>): KosztKlienta[] {
+  return koszty.filter((k) => !k.opisany && !oKtorePytamy.has(k.id));
+}
+
+/** Podwojona mediana w groszach: przy parzystej liczbie kosztów połowa grosza zostaje liczbą całkowitą. */
+function podwojonaMediana(kwotyGr: readonly number[]): number {
+  const rosnaco = [...kwotyGr].sort((a, b) => a - b);
+  const gorny = rosnaco.length >> 1;
+  const dolny = (rosnaco.length - 1) >> 1;
+  return rosnaco[dolny]! + rosnaco[gorny]!;
+}
+
+type Powod = { etykieta: string; zdanie: string };
+
+export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
+  // Korekty spółki nic tu nie zmieniają: jej miesiąca program nie rozlicza.
+  const sprzedaz = dane.rodzaj === 'spolka' ? null : dane.sprzedaz;
+  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
+  const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
+  const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
+  const nieWiem = dane.nieWiem.ok ? dane.nieWiem.dane : [];
+
+  const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
+  const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
+  const znaneNipy = nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
+  const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
+  const mediana2 = kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
+
+  const lista: Wyjatek[] = [];
+  for (const k of koszty) {
+    const powody: Powod[] = [];
+    if (doOpisania.has(k.id)) {
+      powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
+    }
+    if (znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
+      powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
+    }
+    if (mediana2 !== null && nietypowa(k, mediana2)) {
+      powody.push({
+        etykieta: 'nietypowa kwota',
+        zdanie:
+          `Kwota ${kwotaKosztu(k)} brutto to ponad ${PROGI.krotnoscMediany} razy więcej niż typowy koszt firmy: ` +
+          `mediana z ${kwotyHistorii.length} kosztów z ${PROGI.miesiaceHistorii} poprzednich miesięcy to ${formatMoneyPlain(mediana2 / 200, 'PLN')}.`,
+      });
+    }
+    const odpowiedzi = nieWiem.filter((n) => n.kosztId === k.id);
+    for (const n of odpowiedzi) powody.push({ etykieta: 'klient nie zna odpowiedzi', zdanie: zdanieNieWiem(n) });
+    if (powody.length === 0) continue;
+    const etykiety = [...new Set(powody.map((p) => p.etykieta))].join(', ');
+    lista.push({
+      klucz: kluczKosztu(k, odpowiedzi),
+      tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
+      powod: powody.map((p) => p.zdanie).join(' '),
+      link: `/expenses/${k.id}`,
+    });
+  }
+
+  // Bez odczytanych kosztów nie wiadomo, czy odpowiedź należy do kosztu miesiąca, a klucz ma być stały.
+  const wMiesiacu = new Set(koszty.map((k) => k.id));
+  for (const n of nieWiem) {
+    if (n.kosztId !== null && (!dane.koszty.ok || wMiesiacu.has(n.kosztId))) continue;
+    lista.push({
+      klucz: `pytanie:${n.kartaId}`,
+      tytul: 'Klient nie zna odpowiedzi',
+      powod: zdanieNieWiem(n),
+      link: n.kosztId ? `/expenses/${n.kosztId}` : '/bank',
+    });
+  }
+
+  // Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia));
+  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
+
+  const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
+  return { otwarte: lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz))), bledy };
+}
+
+/**
+ * Bez przyczyny nie wiadomo, do którego miesiąca korekta należy: korekta błędu rachunkowego
+ * albo oczywistej omyłki należy do miesiąca sprzedaży, inna do miesiąca wystawienia (D35),
+ * a moduł bez przyczyny przyjmuje miesiąc wystawienia (`dzienPrzychodu`).
+ */
+function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
+  return {
+    klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
+    tytul: `Korekta bez przyczyny: ${k.numer}`,
+    powod:
+      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
+      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+    link: `/invoices/${k.id}`,
+  };
+}
+
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
+function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
+  return {
+    klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
+    tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
+    powod:
+      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
+      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
+    link: `/invoices/${f.id}`,
+  };
+}
+
+const kwotaNetto = (f: KorektaBezPrzyczyny) => (f.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(f.nettoGr / 100, f.waluta)} netto`);
+
+function nietypowa(k: KosztKlienta, mediana2: number): boolean {
+  return k.waluta === 'PLN' && k.bruttoGr !== null && k.bruttoGr >= PROGI.nietypowaOdGr && 2 * k.bruttoGr > PROGI.krotnoscMediany * mediana2;
+}
+
+/**
+ * Kwota w kluczu: po jej zmianie sprawdzony wyjątek wraca. Tak samo odpowiedź
+ * „nie wiem”, która przyszła po sprawdzeniu kosztu: bez niej w kluczu nikt by jej nie zobaczył.
+ * Baza przyjmuje do 200 znaków (00244), stąd końcówka id karty i najwyżej 12 kart (w praktyce są jedna albo dwie).
+ */
+function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
+  return ['koszt', k.id, k.bruttoGr ?? 'brak', ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
+}
+
+/**
+ * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
+ * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ */
+function obejmuje(zapisany: string, klucz: string): boolean {
+  if (zapisany === klucz) return true;
+  const [typ, id, kwota, ...odpowiedzi] = klucz.split(':');
+  const [zTyp, zId, zKwota, ...zOdpowiedzi] = zapisany.split(':');
+  return typ === 'koszt' && zTyp === typ && zId === id && zKwota === kwota && odpowiedzi.every((o) => zOdpowiedzi.includes(o));
+}
+
+/** Kwota i sprzedawca stoją w tytule karty (`lib/flo/copy.ts`). */
+function zdanieNieWiem(n: NieWiem): string {
+  return `Na pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
+}

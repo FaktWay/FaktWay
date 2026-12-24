@@ -152,15 +152,17 @@ export const RECEIVABLES_NOTE =
  * potwierdzonego logowania dwuetapowego (poprawka po przeglądzie, decyzja
  * Bartosza 22.10.2026: ponawianie nic by nie dało, więc mówimy, co włączyć).
  */
-export type PauseError = 'failed' | 'mfa';
+export type PauseError = 'failed' | 'mfa' | 'firma';
 
 export function pauseErrorFromParam(value: string | string[] | undefined): PauseError | null {
   if (value === 'blad') return 'failed';
   if (value === '2fa') return 'mfa';
+  if (value === 'firma') return 'firma';
   return null;
 }
 
 export const PAUSE_ERROR_TEXT = 'Nie udało się zmienić ustawienia — spróbuj ponownie.';
+export const PAUSE_FIRM_TEXT = 'Nic nie zmieniliśmy: od otwarcia strony zmieniła się wybrana firma. Odśwież stronę i sprawdź w menu konta, która firma jest wybrana.';
 export const PAUSE_MFA_TEXT = 'Przed wstrzymaniem albo wznowieniem pobierania włącz i potwierdź logowanie dwuetapowe.';
 
 /** Pobrane faktury (bez naprawionych) w obu kierunkach. */

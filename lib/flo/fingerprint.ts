@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { normalizeSellerName, readNameRules } from '@/lib/categorization/name-rule';
+import { normalizeNip } from '@/lib/categorization/rule-engine';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import { amountDueOf } from '@/lib/invoices/amount-due';
@@ -98,10 +99,17 @@ export function diffFacts(
 // Komunikat (funkcja czysta)
 // ═══════════════════════════════════════════════════════════════
 
-/** Klucz reguły sprzedawcy: ten sam przy sprawdzeniu przed zgodą i przy zapisie. */
-export function ruleKeyOf(payload: Record<string, unknown>) {
-  const nip = payload.sellerNip;
-  return typeof nip === 'string' && nip
+/** Sprzedawca z kosztu albo z ładunku karty. */
+type RuleSeller = { sellerName?: unknown; sellerNip?: unknown };
+
+/**
+ * Klucz reguły sprzedawcy: ten sam przy pytaniu, przy sprawdzeniu przed zgodą
+ * i przy zapisie. NIP tylko pełny, w tej samej postaci, w jakiej szuka go
+ * kategoryzacja; reguła pod numerem „526” nigdy by nie zadziałała (Z-081).
+ */
+export function ruleKeyOf(payload: RuleSeller) {
+  const nip = typeof payload.sellerNip === 'string' ? normalizeNip(payload.sellerNip) : null;
+  return nip
     ? { match_type: 'nip' as const, match_value: nip }
     : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
 }
@@ -117,9 +125,10 @@ interface SellerRule {
 /**
  * Reguły tego sprzedawcy: po NIP-ie z karty i po nazwie, porównywanej tak samo
  * jak przy kategoryzacji (bez wielkości liter i nadmiarowych spacji). Dosłowne
- * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy.
+ * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy. Pyta tędy
+ * i producent karty, i wykonawca; błąd odczytu rzuca.
  */
-async function sellerRules(payload: Record<string, unknown>, tenantId: string): Promise<SellerRule[]> {
+export async function sellerRules(payload: RuleSeller, tenantId: string): Promise<SellerRule[]> {
   const key = ruleKeyOf(payload);
   const wanted = normalizeSellerName(String(payload.sellerName ?? ''));
   const byName = wanted
@@ -136,6 +145,26 @@ async function sellerRules(payload: Record<string, unknown>, tenantId: string): 
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data ? [data, ...byName] : byName;
+}
+
+/**
+ * Czy firma ma jeszcze koszt z tym NIP. Karta pamięta numer z chwili powstania,
+ * a klient mógł go potem skasować albo poprawić (Z-105). Wzorzec dopuszcza
+ * dowolny zapis (kreski, odstępy, „PL”) i odpowiada dokładnie `normalizeNip`.
+ * `nip` to dziesięć cyfr z `ruleKeyOf`; inna wartość dałaby wzorzec pasujący do
+ * cudzych numerów, więc rzuca. Pytanie pada raz, przy kliknięciu zgody, a filtr
+ * po firmie ma indeks, dlatego nie ma osobnej kolumny na znormalizowany NIP.
+ */
+async function hasExpenseWithNip(tenantId: string, nip: string): Promise<boolean> {
+  if (!/^\d{10}$/.test(nip)) throw new Error('NIP do sprawdzenia nie ma dziesięciu cyfr');
+  const { data, error } = await createAdminClient()
+    .from('expenses')
+    .select('id')
+    .eq('tenant_id', tenantId)
+    .filter('seller_nip', 'match', `^[^0-9]*${[...nip].join('[^0-9]*')}[^0-9]*$`)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
 }
 
 /**
@@ -175,6 +204,9 @@ export function describeChange(
   // Reguła dopisana po pokazaniu karty: zgoda na drugą, inną nie ma sensu.
   if (kind === 'expense.rule' && after.otherRule) {
     return 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.';
+  }
+  if (kind === 'expense.rule' && after.nipGone) {
+    return 'Dane się zmieniły: żaden Twój koszt nie ma już tego NIP. Reguła nie powstała, nic nie musisz robić.';
   }
 
   if (kind === 'expense.vehicle') {
@@ -356,10 +388,19 @@ export async function readState(
     // inna kolumna, kategoria albo widełki unieważniają pytanie.
     const rules = await sellerRules(payload, tenantId);
     const other = rules.find((rule) => !isSameRule(rule, payload));
+    const alreadyApplied = rules.some((rule) => isSameRule(rule, payload));
+    // Zapisanej reguły zmiana NIP nie cofa: przerwane wykonanie ma się dokończyć.
+    const key = ruleKeyOf(payload);
+    const nipGone =
+      !alreadyApplied && key.match_type === 'nip' && !(await hasExpenseWithNip(tenantId, key.match_value));
     return {
-      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.id } : {}) },
+      facts: {
+        ...factsFromPayload(payload),
+        ...(other ? { otherRule: other.id } : {}),
+        ...(nipGone ? { nipGone: 1 } : {}),
+      },
       context: {},
-      alreadyApplied: rules.some((rule) => isSameRule(rule, payload)),
+      alreadyApplied,
     };
   }
 

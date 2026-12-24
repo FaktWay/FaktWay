@@ -56,7 +56,7 @@ export default async function NewQuotePage() {
           Zapisz szkic, sprawdź podgląd i dopiero wtedy wystaw dokument. Numer nada się przy wystawieniu.
         </p>
       </div>
-      <QuoteForm
+      <QuoteForm key={tenantId}
         tenantId={tenantId}
         contractors={contractors}
         today={todayInWarsaw()}

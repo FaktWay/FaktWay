@@ -35,10 +35,12 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 
 const {
   importBankStatementAction,
-  confirmBankOperationAction,
+  confirmBankOperationAction: akcjaConfirmBankOperation,
   skipBankOperationAction,
   undoBankOperationAction,
 } = await import('@/app/actions/bank-statement');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const confirmBankOperationAction = (dane: Parameters<typeof akcjaConfirmBankOperation>[0]) => akcjaConfirmBankOperation(dane, TENANT);
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -56,6 +58,7 @@ const ELIXIR = [
 function plik(text: string, name = 'wyciag.txt', encoding = 'win1250'): FormData {
   const form = new FormData();
   form.set('file', new File([new Uint8Array(iconv.encode(text, encoding))], name));
+  form.set('tenantId', TENANT);
   return form;
 }
 
@@ -72,7 +75,7 @@ describe('importBankStatementAction', () => {
 
     const result = await importBankStatementAction(plik(ELIXIR));
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member']);
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], { expectedTenantId: TENANT });
     expect(m.rpc).toHaveBeenCalledTimes(1);
     const [fn, args] = m.rpc.mock.calls[0]!;
     expect(fn).toBe('import_bank_operations');
@@ -80,6 +83,8 @@ describe('importBankStatementAction', () => {
     expect(args.p_operations).toEqual([
       {
         key: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
+        // Od Z-104 (00256) wpływ ma też klucz z nadawcą; wypływ go nie ma (wyciag-podatki-akcje).
+        sender_key: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
         account: RACHUNEK,
         booking_date: '2026-11-05',
         amount: '12345.67',
@@ -247,16 +252,16 @@ describe('confirmBankOperationAction', () => {
 describe('skipBankOperationAction i undoBankOperationAction', () => {
   it('pominięcie woła RPC; operacja z zapisaną wpłatą to odmowa z wyjściem', async () => {
     m.rpc.mockResolvedValueOnce({ data: { status: 'skipped' }, error: null });
-    expect(await skipBankOperationAction(OPERATION)).toEqual({ success: true, status: 'skipped', message: 'Pominięto operację. Dane nadawcy i tytuł przelewu usunęliśmy.' });
+    expect(await skipBankOperationAction(OPERATION, TENANT)).toEqual({ success: true, status: 'skipped', message: 'Pominięto operację. Dane nadawcy i tytuł przelewu usunęliśmy.' });
     expect(m.rpc).toHaveBeenCalledWith('skip_bank_operation', { p_operation_id: OPERATION });
 
     m.rpc.mockResolvedValueOnce({ data: { status: 'refused', code: 'operation_confirmed', internal_number: 'FV/1/2026' }, error: null });
-    expect(await skipBankOperationAction(OPERATION)).toEqual({ success: false, error: expect.stringContaining('Najpierw cofnij') });
+    expect(await skipBankOperationAction(OPERATION, TENANT)).toEqual({ success: false, error: expect.stringContaining('Najpierw cofnij') });
   });
 
   it('cofnięcie woła RPC; „Zapłacone” policzone po tej wpłacie to odmowa z dniem i kwotą', async () => {
     m.rpc.mockResolvedValueOnce({ data: { status: 'undone', amount: 1230, internal_number: 'FV/1/2026' }, error: null });
-    const undone = await undoBankOperationAction(OPERATION);
+    const undone = await undoBankOperationAction(OPERATION, TENANT);
     expect(undone).toMatchObject({ success: true, status: 'undone' });
     expect(plain(undone.success ? undone.message : '')).toBe('Cofnięto wpłatę 1230,00 PLN. Operacja wróciła do sprawdzenia.');
     expect(m.rpc).toHaveBeenCalledWith('undo_bank_operation', { p_operation_id: OPERATION });
@@ -265,7 +270,7 @@ describe('skipBankOperationAction i undoBankOperationAction', () => {
       data: { status: 'refused', code: 'manual_first', manual_paid_on: '2026-11-06', manual_amount: 100, internal_number: 'FV/1/2026' },
       error: null,
     });
-    const refused = await undoBankOperationAction(OPERATION);
+    const refused = await undoBankOperationAction(OPERATION, TENANT);
     expect(plain(refused.success ? '' : refused.error)).toContain('Faktura FV/1/2026 ma oznaczenie „Zapłacone” z 06.11.2026 na 100,00 PLN');
   });
 });

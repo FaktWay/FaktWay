@@ -37,6 +37,7 @@ import {
   needsClientAction,
   NO_CERTIFICATE_TEXT,
   PAUSE_ERROR_TEXT,
+  PAUSE_FIRM_TEXT,
   PAUSE_MFA_TEXT,
   pausedText,
   phaseLines,
@@ -76,6 +77,7 @@ import {
  */
 
 export interface KsefHistoryCardProps {
+  tenantId: string;
   hasCertificate: boolean;
   /**
    * Certyfikat potwierdzony dla skonfigurowanego środowiska KSeF
@@ -85,7 +87,7 @@ export interface KsefHistoryCardProps {
   /** `null` — stanu nie udało się wczytać. */
   status: KsefHistorySyncStatus | null;
   isOwner: boolean;
-  /** `?wstrzymanie=blad|2fa` — poprzednia zmiana ustawienia się nie udała. */
+  /** `?wstrzymanie=blad|2fa|firma` — poprzednia zmiana ustawienia się nie udała. */
   pauseError: PauseError | null;
   now?: Date;
 }
@@ -121,10 +123,12 @@ function SettingsLink() {
   );
 }
 
-function PauseForm({ paused }: { paused: boolean }) {
+/** `tenantId`: firma, dla której serwer wyrenderował stronę; akcja odmawia, gdy aktywna jest już inna. */
+function PauseForm({ paused, tenantId }: { paused: boolean; tenantId: string }) {
   return (
     <form action={setKsefHistoryPausedAction}>
       <input type="hidden" name="paused" value={paused ? '0' : '1'} />
+      <input type="hidden" name="tenantId" value={tenantId} />
       <Button type="submit" variant="outline" size="sm">
         {paused ? <RiPlayCircleLine aria-hidden /> : <RiPauseCircleLine aria-hidden />}
         {paused ? 'Wznów pobieranie' : 'Wstrzymaj pobieranie historii'}
@@ -282,7 +286,7 @@ function PauseErrorAlert({ kind }: { kind: PauseError }) {
   }
   return (
     <Alert variant="destructive">
-      <AlertDescription>{PAUSE_ERROR_TEXT}</AlertDescription>
+      <AlertDescription>{kind === 'firma' ? PAUSE_FIRM_TEXT : PAUSE_ERROR_TEXT}</AlertDescription>
     </Alert>
   );
 }
@@ -300,7 +304,7 @@ function ReadFailure() {
   );
 }
 
-function SyncState({ status, isOwner, now }: { status: KsefHistorySyncStatus; isOwner: boolean; now: Date }) {
+function SyncState({ tenantId, status, isOwner, now }: { tenantId: string; status: KsefHistorySyncStatus; isOwner: boolean; now: Date }) {
   const paused = Boolean(status.clientPausedAt);
   // Błąd certyfikatu (odrzucony, wygasły, bez uprawnienia): runner nie woła KSeF —
   // sekcje mówią same fakty, bez „szukamy dalej”, tempa i obietnic (jak przy wstrzymaniu).
@@ -318,7 +322,7 @@ function SyncState({ status, isOwner, now }: { status: KsefHistorySyncStatus; is
           <RiPauseCircleLine aria-hidden />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{pausedText(status.clientPausedAt, blocked)}</span>
-            {isOwner ? <PauseForm paused /> : null}
+            {isOwner ? <PauseForm paused tenantId={tenantId} /> : null}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -381,12 +385,13 @@ function SyncState({ status, isOwner, now }: { status: KsefHistorySyncStatus; is
         />
       ) : null}
 
-      {isOwner && !paused ? <PauseForm paused={false} /> : null}
+      {isOwner && !paused ? <PauseForm paused={false} tenantId={tenantId} /> : null}
     </div>
   );
 }
 
 export function KsefHistoryCard({
+  tenantId,
   hasCertificate,
   certificateConfirmed,
   status,
@@ -418,7 +423,7 @@ export function KsefHistoryCard({
         ) : certificate === 'unconfirmed' ? (
           <UnconfirmedCertificate status={status} />
         ) : status ? (
-          <SyncState status={status} isOwner={isOwner} now={now} />
+          <SyncState tenantId={tenantId} status={status} isOwner={isOwner} now={now} />
         ) : (
           <ReadFailure />
         )}

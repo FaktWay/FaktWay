@@ -6,8 +6,22 @@
  * Okrągłe ikony Remix, liczby cyframi tabelarycznymi, statusy jako plakietki
  * (docs/mobile/ZASADY-DESIGNU.md, sekcja 5).
  */
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type ViewInstance } from 'react-native';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+  type ScrollViewProps,
+  type ViewInstance,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { GradientNaglowka } from '@/komponenty/gradient-naglowka';
 import { Karta } from '@/komponenty/karta';
@@ -15,6 +29,7 @@ import { Kategoria } from '@/komponenty/kategoria';
 import { Ikona, KoloIkony, type NazwaIkony } from '@/komponenty/ikona';
 import { Tekst } from '@/komponenty/tekst';
 import { Znacznik } from '@/komponenty/znacznik';
+import { miejscePrzewiniecia } from '@/lib/przewiniecie';
 import { splaszcz } from '@/lib/splaszcz';
 import { tonKoloru, useKolory, type Kolory } from '@/wyglad/kolory';
 import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
@@ -94,6 +109,42 @@ export function EkranListy({
     </ScrollView>
   );
   return Platform.OS === 'android' && reszta.automaticallyAdjustKeyboardInsets ? <NadKlawiatura tlo={kolory.tloGrupowane}>{lista}</NadKlawiatura> : lista;
+}
+
+/**
+ * Przewijanie `EkranListy` do wskazanego widoku (Z-063: pierwszy błąd formularza).
+ * `lista` idzie do `EkranListy`, `przewinDo` staje tuż pod paskiem nawigacji.
+ * Tylko w ekranie stosu, bo wysokość paska podaje nawigacja.
+ */
+export function usePrzewijanie() {
+  const okno = useRef<ScrollViewInstance>(null);
+  const tresc = useRef<ViewInstance>(null);
+  const pasek = useHeaderHeight();
+  const bezRuchu = useReducedMotion();
+  // iOS: ujemne przesunięcie (sam początek listy pod paskiem) przechodzi tylko ze `scrollToOverflowEnabled`. Na stałe
+  // ta opcja psuje chowanie klawiatury: lista zostaje przewinięta za koniec, z pustym miejscem. Stąd włączenie na chwilę.
+  const [zaPoczatek, setZaPoczatek] = useState<number | null>(null);
+  useEffect(() => {
+    if (zaPoczatek === null) return;
+    okno.current?.scrollTo({ y: zaPoczatek, animated: !bezRuchu });
+    const koniec = setTimeout(() => setZaPoczatek(null), 500);
+    return () => clearTimeout(koniec);
+  }, [zaPoczatek, bezRuchu]);
+  const przewinDo = (cel: ViewInstance) => {
+    if (!okno.current || !tresc.current) return;
+    const ios = Platform.OS === 'ios';
+    cel.measureLayout(tresc.current, (_x, y) => {
+      tresc.current?.measure((_x1, _y1, _s1, wysokoscTresci) => {
+        okno.current?.measure((_x2, _y2, _s2, wysokoscOkna) => {
+          const klawiatura = ios && Keyboard.isVisible() ? (Keyboard.metrics()?.height ?? 0) : 0;
+          const miejsce = miejscePrzewiniecia({ y, zasloniete: ios ? pasek : 0, wysokoscOkna, wysokoscTresci, klawiatura, margines: ODSTEP.xl });
+          if (miejsce < 0) setZaPoczatek(miejsce);
+          else okno.current?.scrollTo({ y: miejsce, animated: !bezRuchu });
+        });
+      });
+    });
+  };
+  return { lista: { scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: zaPoczatek !== null }, przewinDo };
 }
 
 type SekcjaProps = {
@@ -306,10 +357,11 @@ export function Wiersz({
           {tytul}
         </Tekst>
         {kategoria ? (
-          <View style={styles.zKategoria}>
+          // Przy dużym tekście plakietka zajmuje cały wiersz, a podtytuł obok niej łamał się po jednej literze (Z-045).
+          <View style={duzyTekst ? styles.zKategoriaPionowo : styles.zKategoria}>
             <Kategoria nazwa={kategoria} />
             {podtytul ? (
-              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna} style={styles.rozciagniety}>
+              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna} style={duzyTekst ? null : styles.rozciagniety}>
                 {podtytul}
               </Tekst>
             ) : null}
@@ -409,6 +461,7 @@ const styles = StyleSheet.create({
   },
   lewa: { flex: 1, gap: ODSTEP.linia },
   zKategoria: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ODSTEP.xs, marginTop: ODSTEP.linia },
+  zKategoriaPionowo: { alignItems: 'flex-start', gap: ODSTEP.xxs, marginTop: ODSTEP.linia },
   prawa: { alignItems: 'flex-end', gap: ODSTEP.xxs, maxWidth: '55%' },
   prawaPionowa: { alignItems: 'flex-start', gap: ODSTEP.xxs },
   wierszPionowy: { flexDirection: 'column', alignItems: 'stretch', gap: ODSTEP.xxs },

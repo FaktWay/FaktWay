@@ -161,7 +161,7 @@ describe('dane przykładowe w kształcie wykresów Finory', () => {
 
   it('VAT należny: 12 punktów, na początku pary jak linia „Wyświetlenia” (20-20, 50-50)', async () => {
     const { vatSeries } = await getSalesSeries(sb(), T, NOW, { months: 12, withPrevYear: false });
-    const tys = vatSeries.map((v) => Math.round(v / 0.23 * 1.23 / 1000));
+    const tys = vatSeries.map((v) => Math.round(v! / 0.23 * 1.23 / 1000));
     expect(tys).toEqual([11, 11, 26, 26, 16, ...FINANCE_FINORY.map(Math.round)]);
   });
 
