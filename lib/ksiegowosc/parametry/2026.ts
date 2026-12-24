@@ -118,7 +118,7 @@ export const PARAMETRY_2026: ParametryRoku = {
         uwagi:
           'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
           '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe, jeżeli nie ' +
-          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”.',
+          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu, na podstawie ustawy […] o podatku dochodowym od osób fizycznych”.',
       }),
       progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,

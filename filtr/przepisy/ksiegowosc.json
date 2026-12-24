@@ -1704,7 +1704,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Potwierdzone: kwoty 2026 r. (498,35, 830,58 i 1 495,04 zł) i przypisanie do progów. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r. Zwolnienia ze składki (art. 82 ust. 8-9b): biuro ma „brak” przy etacie obok i małym przychodzie, o pozostałych mówi uwaga przy kwocie."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Potwierdzone: kwoty 2026 r. (498,35, 830,58 i 1 495,04 zł) i przypisanie do progów. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r. Zwolnienia ze składki (art. 82 ust. 8-9b): biuro ma „brak” przy etacie obok i małym przychodzie, o pozostałych mówi uwaga przy kwocie."
     },
     {
       "id": "RP-ZDR-PROG-01",
@@ -1750,7 +1750,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt: próg (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Potwierdzone: próg liczy się od przychodu pomniejszonego o zapłacone składki społeczne. Sprzedaż rzeczy używanej w firmie (art. 81 ust. 2zd) nie wchodzi do progu, gdy jest oznaczona. Gdy próg może być inny, biuro ma „brak” zamiast kwoty."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0041-v1. Potwierdzone: próg liczy się od przychodu pomniejszonego o zapłacone składki społeczne. Sprzedaż rzeczy używanej w firmie (art. 81 ust. 2zd) nie wchodzi do progu, gdy jest oznaczona. Gdy przychód jest ponad progiem, a nieznane składki mogą go obniżyć pod próg, biuro ma „brak”. O zawieszeniu, wyborze z ust. 2h i przychodzie spoza FaktWay mówi uwaga przy kwocie."
     },
     {
       "id": "RP-ZDR-STYCZEN-01",
@@ -1773,7 +1773,7 @@
         "lib/ksiegowosc/rok-zdrowotnej.ts#rokZdrowotnej"
       ],
       "testy": [
-        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026",
+        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026 przy ryczałcie: zdrowotna z kwot 2026 r.",
         "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > ryczałt, styczeń 2026 z kwot 2026 r."
       ],
       "parametry": [],
@@ -1795,7 +1795,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna: styczeń przy kontynuacji ryczałtu (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1, R-0043-v1. Potwierdzone: bez wyboru z art. 81 ust. 2h za styczeń liczy się przychód stycznia i rok kalendarzowy."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0041-v1, R-0043-v1. Potwierdzone: bez wyboru z art. 81 ust. 2h za styczeń liczy się przychód stycznia i rok kalendarzowy."
     },
     {
       "id": "RP-ZDR-DOCHOD-01",
@@ -1850,7 +1850,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, skala”, „Zdrowotna, liniowy”, „Zdrowotna od dochodu (K7)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna. Biuro ma przy skali i liniowym zawsze „brak”, bo program nie zna wszystkich zapłaconych składek ani kosztów z księgi biura."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna. Biuro ma przy skali i liniowym zawsze „brak”, bo program nie zna wszystkich zapłaconych składek ani kosztów z księgi biura."
     },
     {
       "id": "RP-ZDR-ROK-01",
@@ -1875,7 +1875,8 @@
       ],
       "testy": [
         "tests/unit/ksiegowosc-parametry.test.ts > styczeń należy do roku poprzedniego",
-        "tests/unit/ksiegowosc-parametry.test.ts > minimalna składka za styczeń 2027 z roku 2026"
+        "tests/unit/ksiegowosc-parametry.test.ts > minimalna składka za styczeń 2027 z roku 2026",
+        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026"
       ],
       "parametry": [],
       "niezmienniki": [],
@@ -1894,7 +1895,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1. Potwierdzone: luty-styczeń przy skali i liniowym, rok kalendarzowy przy ryczałcie. Minimum za styczeń 2026 r. (rok składkowy 2025/2026) nie ma reguły ani parametrów, więc program daje brak."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1. Potwierdzone: luty-styczeń przy skali i liniowym, rok kalendarzowy przy ryczałcie. Minimum za styczeń 2026 r. (rok składkowy 2025/2026) nie ma reguły ani parametrów, więc program daje brak."
     },
     {
       "id": "RP-ZDR-REFORMA-01",
@@ -2198,7 +2199,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Składki: miesiąc niepełny (K4)”, „Start w trakcie miesiąca (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0048-v1: zdrowotna za miesiąc startu w pełnej kwocie."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0048-v1: zdrowotna za miesiąc startu w pełnej kwocie."
     },
     {
       "id": "RP-ZUS-ZAPLATA-01",

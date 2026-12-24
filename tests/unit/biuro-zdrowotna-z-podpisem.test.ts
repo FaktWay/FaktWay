@@ -70,7 +70,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 const { PARAMETRY } = await import('@/lib/ksiegowosc/parametry');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
-const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta } = await import('@/lib/biuro/kwoty-miesiaca');
+const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } = await import('@/lib/biuro/kwoty-miesiaca');
 
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 
@@ -110,7 +110,8 @@ describe('kwotę ma tylko pracownik biura', () => {
     ['ryczałt, równo 60 000 zł', '2026-10', 6_000_000],
   ])('%s: 498,35 zł na ekranie biura, klient i obcy pracownik bez kwoty', async (_opis, miesiac, przychodGr) => {
     m.przychodGr = przychodGr;
-    expect((await zdrowotna(miesiac, 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+    expect((await zdrowotna(miesiac, 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 49_835, uwaga: UWAGA_ZDROWOTNEJ });
+    for (const slowa of [/tylko przychód zapisany w FaktWay/, /zawieszona/, /poprzedniego roku/, /emeryturę/, /etat/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowa);
 
     for (const osoba of [undefined, 'z-innego-biura']) {
       const { dane, naEkranie } = await zdrowotna(miesiac, osoba);
