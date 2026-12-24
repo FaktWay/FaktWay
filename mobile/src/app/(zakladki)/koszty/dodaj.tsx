@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 
 import { NOWY_WYDATEK } from '@/dane-przykladowe';
@@ -14,9 +14,12 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { Tekst } from '@/komponenty/tekst';
 import { kluczZapisu } from '@/lib/faktura/wystawienie';
 import { skanerDostepny, skanujDokument } from '@/lib/skaner';
+import { plikZWyniku } from '@/lib/wydatek/przerwane-zdjecie';
 import { czekajNaOdczyt } from '@/lib/wydatek/zatwierdzenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type PlikDokumentu } from '@/stan/faktury';
+import { zdjeciaSystemu } from '@/stan/przerwane-zdjecie';
+import { useSesja } from '@/stan/sesja';
 import { MARGINES, ODSTEP, PROMIEN_KARTY } from '@/wyglad/odstepy';
 import { useKolory } from '@/wyglad/kolory';
 
@@ -52,6 +55,11 @@ const APARAT_ZAMIAST_SKANERA = Platform.OS === 'android';
  * kluczem: serwer oddaje ten sam odczyt, bez drugiego kosztu. Gdy stan
  * odczytu jest nieznany (sieć), pytamy dalej i nie proponujemy zdjęcia
  * drugi raz (na stronie E16).
+ *
+ * Android potrafi zamknąć aplikację, gdy klient jest w aparacie albo w galerii.
+ * Zdjęcie odbiera wtedy `PrzerwaneZdjecie` po ponownym starcie i otwiera ten
+ * arkusz, a dalej idzie zwykła droga: z kluczem sprzed otwarcia aparatu
+ * i w firmie, w której zdjęcie zrobiono (Z-061).
  */
 export default function EkranDodawaniaWydatku() {
   const router = useRouter();
@@ -62,10 +70,15 @@ export default function EkranDodawaniaWydatku() {
   const firmaTeraz = useKontoFirmy()?.firma?.id ?? null;
   const [firmaArkusza, setFirmaArkusza] = useState(firmaTeraz);
   if (!firmaArkusza && firmaTeraz) setFirmaArkusza(firmaTeraz);
+  const { konto } = useSesja();
+  const kto = konto && firmaArkusza ? { konto: konto.id, firma: firmaArkusza } : null;
+  const { odebrane } = useLocalSearchParams<{ odebrane?: string }>();
   const [etap, setEtap] = useState<Etap>({ rodzaj: 'wybor' });
   const [podglad, setPodglad] = useState<string>();
   const plik = useRef<PlikDokumentu | null>(null);
   const klucz = useRef('');
+  /** Firma zdjęcia odebranego po starcie; przy zwykłym zdjęciu firma arkusza. */
+  const firmaOdebranego = useRef<string | null>(null);
   // Arkusz zamknięty w trakcie: bez dalszych pytań, bez przejścia i bez wibracji.
   const zamkniety = useRef(false);
   useEffect(() => {
@@ -83,14 +96,15 @@ export default function EkranDodawaniaWydatku() {
   const wyslij = async () => {
     const p = plik.current;
     if (!p) return;
+    const firma = firmaOdebranego.current ?? firmaArkusza;
     setEtap({ rodzaj: 'wgrywanie' });
-    const w = await wgrajDokument(p, klucz.current, firmaArkusza);
+    const w = await wgrajDokument(p, klucz.current, firma);
     if (zamkniety.current) return;
     if (!w.ok) {
       return blad(w.ponow ? 'Nie udało się wysłać zdjęcia' : 'FaktWay nie przyjął tego pliku', w.komunikat, w.ponow);
     }
     setEtap({ rodzaj: 'rozpoznaje' });
-    const koniec = await czekajNaOdczyt(() => stanOdczytu(w.odczytId, firmaArkusza), { przerwano: () => zamkniety.current });
+    const koniec = await czekajNaOdczyt(() => stanOdczytu(w.odczytId, firma), { przerwano: () => zamkniety.current });
     if (zamkniety.current || koniec.wynik === 'przerwano') return;
     switch (koniec.wynik) {
       case 'gotowy':
@@ -112,13 +126,25 @@ export default function EkranDodawaniaWydatku() {
     }
   };
 
-  const wybierz = (p: PlikDokumentu) => {
+  const wybierz = (p: PlikDokumentu, kluczZdjecia = kluczZapisu(), firma: string | null = null) => {
     plik.current = p;
     // Jeden klucz na zdjęcie: „Spróbuj ponownie” wysyła je z tym samym kluczem.
-    klucz.current = kluczZapisu();
+    klucz.current = kluczZdjecia;
+    firmaOdebranego.current = firma;
     setPodglad(p.typ.startsWith('image/') && p.uri ? p.uri : undefined);
     void wyslij();
   };
+
+  // Zdjęcie sprzed zamknięcia aplikacji: `wez` oddaje je raz, więc ponowne otwarcie arkusza zaczyna od wyboru.
+  const wezOdebrane = useEffectEvent(() => {
+    const z = zdjeciaSystemu.wez();
+    if (z) wybierz(z.plik, z.klucz, z.firma);
+  });
+  useEffect(() => {
+    if (!odebrane) return;
+    const t = setTimeout(wezOdebrane, 0);
+    return () => clearTimeout(t);
+  }, [odebrane]);
 
   const skanuj = async () => {
     if (!skanerDostepny()) {
@@ -145,21 +171,19 @@ export default function EkranDodawaniaWydatku() {
     if (!zgoda?.granted) {
       return blad('FaktWay nie ma dostępu do aparatu', 'Zezwól na aparat w ustawieniach telefonu albo wybierz zdjęcie dokumentu z galerii.', false);
     }
-    const wynik = await ImagePicker.launchCameraAsync(OPCJE_APARATU).catch(() => null);
+    const powrot = await zdjeciaSystemu.otworz(kto, () => ImagePicker.launchCameraAsync(OPCJE_APARATU)).catch(() => null);
     if (zamkniety.current) return;
-    if (!wynik) return blad('Nie można otworzyć aparatu', 'Spróbuj jeszcze raz albo wybierz zdjęcie z galerii.', false);
-    const zdjecie = wynik.canceled ? undefined : wynik.assets[0];
-    if (!zdjecie) return;
-    wybierz({ uri: zdjecie.uri, nazwa: zdjecie.fileName ?? 'zdjecie.jpg', typ: zdjecie.mimeType ?? 'image/jpeg' });
+    if (!powrot) return blad('Nie można otworzyć aparatu', 'Spróbuj jeszcze raz albo wybierz zdjęcie z galerii.', false);
+    const zdjecie = plikZWyniku(powrot.wynik);
+    if (zdjecie) wybierz(zdjecie, powrot.klucz);
   };
 
   const zGalerii = async () => {
-    const wynik = await ImagePicker.launchImageLibraryAsync(OPCJE_GALERII).catch(() => null);
+    const powrot = await zdjeciaSystemu.otworz(kto, () => ImagePicker.launchImageLibraryAsync(OPCJE_GALERII)).catch(() => null);
     if (zamkniety.current) return;
-    if (!wynik) return blad('Nie można otworzyć galerii', `Spróbuj jeszcze raz albo ${APARAT_ZAMIAST_SKANERA ? 'zrób zdjęcie aparatem' : 'zeskanuj dokument'}.`, false);
-    const zdjecie = wynik.canceled ? undefined : wynik.assets[0];
-    if (!zdjecie) return;
-    wybierz({ uri: zdjecie.uri, nazwa: zdjecie.fileName ?? 'zdjecie.jpg', typ: zdjecie.mimeType ?? 'image/jpeg' });
+    if (!powrot) return blad('Nie można otworzyć galerii', `Spróbuj jeszcze raz albo ${APARAT_ZAMIAST_SKANERA ? 'zrób zdjęcie aparatem' : 'zeskanuj dokument'}.`, false);
+    const zdjecie = plikZWyniku(powrot.wynik);
+    if (zdjecie) wybierz(zdjecie, powrot.klucz);
   };
 
   // Pusty formularz; wydatek powstaje dopiero po „Zapisz” (wyjście bez zapisu nie zostawia pustego wiersza).
