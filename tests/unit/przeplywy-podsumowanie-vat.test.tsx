@@ -68,6 +68,7 @@ describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
   it('liczba faktur, wykres brutto i zmiana miesiąc do miesiąca zostają po dacie wystawienia', async () => {
     faktura('FV/1/01', '2027-01-10', '2027-01-10', 1_000);
     faktura('FV/1/02', '2027-02-03', '2027-01-30', 2_000);
+    expect(renderToStaticMarkup(await karta(LUTY))).toContain('wykres i liczba faktur według daty wystawienia');
     const { acceptedCount, prevAcceptedCount, momGrossPct, sales } = (await karta(LUTY)).props;
     expect({ acceptedCount, prevAcceptedCount, momGrossPct }).toEqual({ acceptedCount: 1, prevAcceptedCount: 1, momGrossPct: 100 });
     expect(sales.currentSeries.slice(-2)).toEqual([1_230, 2_460]);
@@ -77,6 +78,9 @@ describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
     ['faktura przed dostawą', () => faktura('FV/9/01', '2027-01-28', '2027-02-02', 1_000)],
     ['faktura przed dostawą sprzed początku odczytu', () => faktura('FV/9/01', '2026-11-28', '2027-02-02', 1_000)],
     ['metoda kasowa', () => faktura('FV/9/01', '2027-02-02', null, 1_000, { fa3_data: { annotations: { cashMethod: 1 } } })],
+    ['import z niejasną datą', () => faktura('FV/9/01', '2027-01-28', null, 1_000, {
+      origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2027-02-01' }] } },
+    })],
   ])('%s: miesiąc z „brakiem” na stronie VAT nie ma kwot, karta mówi to zdaniem', async (_nazwa, dodaj) => {
     faktura('FV/2/02', '2027-02-10', '2027-02-10', 500);
     dodaj();
@@ -85,6 +89,16 @@ describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
     const markup = renderToStaticMarkup(await karta(LUTY));
     expect(markup).toContain('Nie pokazujemy VAT należnego za luty 2027, bo miesiąc VAT faktury FV/9/01 trzeba ustalić z księgową.');
     expect(markup).toContain('Brak kwoty');
+  });
+
+  it('firma zwolniona (art. 113): kwoty wystawionych faktur zostają, bez zdania o miesiącu VAT', async () => {
+    tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }];
+    const zw = { vat_total: 0, gross_total: 500 };
+    faktura('FV/1/02', '2027-02-05', '2027-02-05', 500, zw);
+    expect(await kwoty(LUTY)).toEqual([500, 0, 500]);
+    faktura('FV/2/02', '2027-02-10', '2027-03-02', 500, zw);
+    expect(await kwoty(LUTY)).toEqual([1_000, 0, 1_000]);
+    expect((await karta(LUTY)).props.vatNote).toBeUndefined();
   });
 
   it('zaliczka i rozliczenie: z rozliczenia tylko reszta, w miesiącu wystawienia', async () => {

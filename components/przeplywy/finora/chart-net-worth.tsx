@@ -260,6 +260,7 @@ const VatSummaryCard = ({
               </div>
             </div>
           ))}
+          <p className='text-muted-foreground text-sm'>Kwoty według miesiąca VAT, wykres i liczba faktur według daty wystawienia.</p>
           <Separator />
           <p className='text-muted-foreground text-sm'>
             Przyjęte przez KSeF:{' '}

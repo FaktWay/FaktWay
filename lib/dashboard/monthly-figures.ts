@@ -78,7 +78,7 @@ export interface MonthlyFigures {
 }
 
 export interface MonthlyFiguresWithVat extends MonthlyFigures {
-  /** Netto, VAT należny i brutto faktur z miesiącem VAT w bieżącym miesiącu; `null`: miesiąc bez kwoty. */
+  /** Netto, VAT należny i brutto tych samych faktur, z miesiącem VAT w bieżącym miesiącu; `null`: bez żadnej z trzech kwot. */
   vatMonth: { net: number; vat: number; gross: number } | null;
   /** Tylko bez kwoty: numery faktur, przez które jej nie ma. */
   vatBezMiesiaca?: VatBezMiesiaca;
@@ -291,6 +291,7 @@ export async function getMonthlyFiguresWithVat(
   const vat = months('vat');
   const vatBezMiesiaca = miesiaceBezVat(vat);
   if (vatBezMiesiaca) return { ...figures, vatMonth: null, vatBezMiesiaca };
+  // `vat` w wyniku `vatMonths` to suma części, którą podał ostatni argument (tu netto, VAT albo brutto).
   const suma = (month: ReturnType<typeof months>) => roundToCents(month.get(key)!.vat) || 0;
   return { ...figures, vatMonth: { net: suma(months('net')), vat: suma(vat), gross: suma(months('gross')) } };
 }

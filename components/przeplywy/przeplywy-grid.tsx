@@ -313,15 +313,17 @@ export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className
       loadMonthlyFigures(supabase, tenantId, nowIso),
       getSalesSeries(supabase, tenantId, new Date(nowIso)),
     ]);
-    // Netto, VAT i brutto faktur z miesiącem VAT w tym miesiącu (Z-089), jak na stronie VAT.
-    const { vatMonth } = figures;
+    // Netto, VAT i brutto faktur z miesiącem VAT w tym miesiącu (Z-089), jak na stronie VAT. Firmy zwolnionej
+    // podmiotowo strona VAT nie dotyczy: zamiast braku kwoty zostają jej faktury wystawione w miesiącu.
+    const zwolniona = figures.vatBezMiesiaca !== undefined && isSubjectiveVatExemption(await loadExemption(supabase, tenantId));
+    const vatMonth = zwolniona ? { net: figures.totalNet, vat: figures.totalVat, gross: figures.totalGross } : figures.vatMonth;
     return (
       <VatSummaryCard
         monthName={figures.monthName}
         totalNet={vatMonth?.net ?? null}
         totalVat={vatMonth?.vat ?? null}
         totalGross={vatMonth?.gross ?? null}
-        vatNote={zdanieBezVat(figures.vatBezMiesiaca)}
+        vatNote={zwolniona ? undefined : zdanieBezVat(figures.vatBezMiesiaca)}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}
         acceptedCount={figures.acceptedCount}
