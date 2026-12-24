@@ -22,7 +22,7 @@ import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
 import { nazwaMiesiaca } from '@/stan/ksiegowosc';
-import { oznaczKwotyNieaktualne } from '@/stan/kwoty-biura';
+import { oznaczKwotyNieaktualne, zapiszZaplateKwoty } from '@/stan/kwoty-biura';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -80,7 +80,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
             {widok.uwaga ? <Nota>{widok.uwaga}</Nota> : null}
             <Sekcja
               naglowek="Do zapłaty"
-              naglowekWartosc={`Zapłacono ${widok.skladki.filter((s) => s.zaplacono !== null).length} z ${widok.skladki.length}`}
+              naglowekWartosc={widok.zaplacono}
               stopka={[widok.zatwierdzenie, widok.bezPrzycisku].filter(Boolean).join(' ')}
             >
               {widok.skladki.flatMap((s) => [
@@ -96,9 +96,9 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
           <>
             <Sekcja naglowek={widok.biuro} swobodna>
               <Tekst styl="body">{widok.rodzaj === 'czeka' ? `${widok.zdanie}.` : widok.zdanie}</Tekst>
-              {widok.rodzaj === 'czeka' ? (
+              {widok.rodzaj === 'czeka' && widok.dopisek ? (
                 <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.dopisek}>
-                  Kwoty i terminy pojawią się tutaj, gdy biuro je wyśle.
+                  {widok.dopisek}
                 </Tekst>
               ) : null}
             </Sekcja>
@@ -193,7 +193,10 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
   const [blad, setBlad] = useState<string>();
   const wToku = useRef(false);
   const otwarty = useRef(true);
-  const [firmaEkranu] = useState(konto.firma?.id ?? null);
+  const [nieaktualne, setNieaktualne] = useState(false);
+  // Arkusz z linku przy zimnym starcie otwiera się, zanim wiadomo, jaka to firma: zapamiętuje pierwszą znaną.
+  const [firmaEkranu, setFirmaEkranu] = useState(konto.firma?.id ?? null);
+  if (firmaEkranu === null && konto.firma) setFirmaEkranu(konto.firma.id);
   useEffect(() => {
     otwarty.current = true;
     return () => {
@@ -216,6 +219,15 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
     );
   }
 
+  // Serwer powiedział, że te kwoty są inne, a nowych nie ma: starej nie wolno zapłacić ani udostępnić.
+  if (nieaktualne && widok.blad) {
+    return (
+      <EkranListy>
+        <BladKwot zdanie={widok.blad} odswiez={odswiez} />
+      </EkranListy>
+    );
+  }
+
   const zaplacone = s.zaplacono !== null;
   // Przy 0 zł nie ma czego płacić, ale wcześniejsze oznaczenie da się cofnąć.
   const przycisk = widok.mozeOznaczyc && (zaplacone || s.kwotaGr > 0);
@@ -227,14 +239,21 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
     setBlad(undefined);
     try {
       const w = await konto.zapytaj<ZaplataKwotyBiuraOdpowiedz>(`biuro/kwoty/${s.id}/zaplata`, { metoda: 'POST', cialo: { zaplacone: !zaplacone }, firmaEkranu });
-      const odmowa = w.ok ? null : poOdmowieZaplaty(w.blad);
-      if (odmowa) setBlad(odmowa.zdanie);
+      const magazyn = konto.konto && firmaEkranu ? { konto: konto.konto.konto.id, firma: firmaEkranu } : null;
       void Haptics.notificationAsync(w.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
-      if (!w.ok && !odmowa?.odNowa) return;
-      if (konto.konto && firmaEkranu) oznaczKwotyNieaktualne(konto.konto.konto.id, firmaEkranu);
-      await odswiez();
-      // Arkusz zamknięty gestem w trakcie zapisu nie może cofnąć ekranu pod nim.
-      if (w.ok && !zaplacone && otwarty.current) router.back();
+      if (w.ok) {
+        if (magazyn) zapiszZaplateKwoty(magazyn.konto, magazyn.firma, s.id, !zaplacone);
+        // Arkusz zamknięty gestem w trakcie zapisu nie może cofnąć ekranu pod nim.
+        if (!zaplacone && otwarty.current) router.back();
+        return;
+      }
+      const odmowa = poOdmowieZaplaty(w.blad);
+      if (odmowa.odNowa) {
+        setNieaktualne(true);
+        if (magazyn) oznaczKwotyNieaktualne(magazyn.konto, magazyn.firma);
+        await odswiez();
+      }
+      setBlad(odmowa.zdanie);
     } finally {
       wToku.current = false;
       setTrwa(false);

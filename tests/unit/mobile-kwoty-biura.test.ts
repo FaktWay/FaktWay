@@ -20,6 +20,7 @@ import {
   sciezkaKwot,
   skladkaZWidoku,
   widokKwot,
+  zeZmienionaZaplata,
   type KwotyMiesiaca,
 } from '../../mobile/src/lib/kwoty-biura';
 
@@ -90,7 +91,7 @@ describe('wysłane kwoty', () => {
 
   it('kwota 0 zł nie ma terminu do pilnowania', () => {
     const k = kwoty(wyslane([zus({ kwotaGr: 0 }), zdrowotna({ kwotaGr: 0 })]), '2026-12-28');
-    expect([k.sumaGr, k.najblizszy, k.status, k.skladki[0]?.opis]).toEqual([0, null, 'Bez składek do zapłaty', 'Nic do zapłaty']);
+    expect([k.sumaGr, k.najblizszy, k.status, k.skladki[0]?.opis, k.zaplacono]).toEqual([0, null, 'Bez składek do zapłaty', 'Nic do zapłaty', undefined]);
   });
 
   it('podatki stoją bez kwoty i bez terminu', () => {
@@ -140,8 +141,13 @@ describe('kwota zmieniona po zapłacie', () => {
 describe('bez wysłanych kwot', () => {
   it('„czeka” nie daje żadnej liczby', () => {
     const w = widok(CZEKA);
-    expect(w).toEqual({ rodzaj: 'czeka', biuro: 'Biuro Rachunkowe Testowe', miesiac: '2026-11', zdanie: 'Biuro jeszcze nie wysłało kwot za listopad 2026', podatki: PODATKI, blad: undefined });
+    expect(w).toEqual({ rodzaj: 'czeka', biuro: 'Biuro Rachunkowe Testowe', miesiac: '2026-11', zdanie: 'Biuro jeszcze nie wysłało kwot za listopad 2026', dopisek: 'Kwoty i terminy pojawią się tutaj, gdy biuro je wyśle.', podatki: PODATKI, blad: undefined });
     expect(JSON.stringify(w)).not.toMatch(/Gr"|zł/);
+  });
+
+  it('starszy miesiąc, może sprzed współpracy: bez „jeszcze” i bez obietnicy', () => {
+    const w = widokKwot(gotowe(wyslane()), gotowe({ ...CZEKA, miesiac: '2026-01' }), '2026-01', DZIS);
+    expect(w).toMatchObject({ rodzaj: 'czeka', zdanie: 'Biuro nie wysłało kwot za styczeń 2026', dopisek: null });
   });
 
   it('spółka widzi zdanie serwera, a nie „jeszcze nie wysłało”', () => {
@@ -212,9 +218,13 @@ describe('VAT', () => {
   it('otwiera się tylko, gdy ostatni odczyt mówi, że firma nie ma biura', () => {
     expect(drogaVat({ stan: 'ladowanie' })).toEqual({ rodzaj: 'ladowanie' });
     for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'ten-miesiac' });
-    expect(drogaVat({ stan: 'blad', blad: 'Awaria.' })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
-    expect(drogaVat(gotowe(BEZ_BIURA, 'Awaria.'))).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
-    for (const d of [BEZ_BIURA, DAWNE]) expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'vat' });
+    expect(drogaVat({ stan: 'blad', blad: 'Awaria.', swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    expect(drogaVat({ ...gotowe(BEZ_BIURA, 'Awaria.'), swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    for (const d of [BEZ_BIURA, DAWNE]) {
+      expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'vat' });
+      // „Bez biura” zapamiętane z poprzedniego ekranu: biuro mogło dojść od tego czasu.
+      expect(drogaVat({ ...gotowe(d), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
+    }
   });
 
   it('o GET /ksiegowosc/vat pyta tylko ekran za tą bramką, a lista firmy z biurem nie ma wejścia', () => {
@@ -252,8 +262,18 @@ describe('arkusz przelewu i zapłata', () => {
       expect(o.odNowa).toBe(true);
       expect(o.zdanie).toContain('nieaktualne');
     }
-    expect(KOMPONENT).toContain('if (!w.ok && !odmowa?.odNowa) return;');
-    expect(KOMPONENT).toContain('oznaczKwotyNieaktualne(');
+    // Zapis w magazynie tylko po zgodzie serwera; po odmowie bez nowych kwot starej nie da się udostępnić.
+    expect(KOMPONENT.match(/zapiszZaplateKwoty\(/g)).toHaveLength(1);
+    expect(KOMPONENT).toMatch(/if \(w\.ok\) \{\s*if \(magazyn\) zapiszZaplateKwoty\(/);
+    expect(KOMPONENT).toMatch(/if \(odmowa\.odNowa\) \{\s*setNieaktualne\(true\);\s*if \(magazyn\) oznaczKwotyNieaktualne\([^)]*\);\s*await odswiez\(\);/);
+    expect(KOMPONENT).toContain('if (nieaktualne && widok.blad) {');
+  });
+
+  it('udany zapis widać od razu: suma i dzień zapłaty zmienia tylko ta kwota', () => {
+    const po = kwoty(zeZmienionaZaplata(wyslane(), 'zus-1', '2026-12-15T08:00:00Z'));
+    expect([po.sumaGr, po.zaplacono, po.skladki.map((s) => s.zaplacono)]).toEqual([49_835, 'Zapłacono 1 z 2', ['2026-12-15', null]]);
+    expect(zeZmienionaZaplata(zeZmienionaZaplata(wyslane(), 'zus-1', '2026-12-15T08:00:00Z'), 'zus-1', null)).toEqual(wyslane());
+    for (const d of [CZEKA, SPOLKA, DAWNE]) expect(zeZmienionaZaplata(d, 'zus-1', null)).toBe(d);
   });
 });
 
@@ -284,7 +304,24 @@ describe('„Nadchodzące” na Pulpicie', () => {
     expect(pulpit(SPOLKA)).toEqual({ rodzaj: 'zdanie', tytul: 'Kwoty i terminy podaje Twoje biuro', opis: SPOLKA.zdanie });
     expect(pulpit(wyslane([zus({ zaplaconoO }), zdrowotna({ zaplaconoO })]))).toEqual({ rodzaj: 'pusto' });
     // Październik zapłacony, a listopada biuro jeszcze nie wysłało: pusta sekcja znaczyłaby „nic do zapłaty”.
-    expect(pulpit(wyslane([zus({ zaplaconoO })], { miesiac: '2026-10' }))).toMatchObject({ rodzaj: 'zdanie', tytul: 'Biuro jeszcze nie wysłało kwot za listopad 2026' });
+    for (const s of [zus({ zaplaconoO }), zus({ kwotaGr: 0 })]) {
+      expect(pulpit(wyslane([s], { miesiac: '2026-10' }))).toEqual({
+        rodzaj: 'zdanie',
+        tytul: 'Biuro jeszcze nie wysłało kwot za listopad 2026',
+        opis: 'Z ostatnich wysłanych kwot nie zostało nic do zapłaty.',
+      });
+    }
+  });
+});
+
+describe('odświeżanie', () => {
+  it('zakładka pyta o biuro po powrocie i przy pociągnięciu w dół, także na własnym wyliczeniu', () => {
+    expect(INDEX).toContain('useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);');
+    expect(INDEX).toContain('Promise.all([ten.odswiez(), odswiezBiuro()])');
+  });
+
+  it('arkusz z linku przy zimnym starcie zapamiętuje firmę, gdy ją pozna', () => {
+    expect(KOMPONENT).toContain('if (firmaEkranu === null && konto.firma) setFirmaEkranu(konto.firma.id);');
   });
 });
 

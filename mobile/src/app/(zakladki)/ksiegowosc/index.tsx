@@ -24,6 +24,7 @@ import { useKontoFirmy, type KontoFirmy } from '@/stan/dane';
 import { useFlaga, useStanFaktur } from '@/stan/faktury';
 import { doZaplatyGr, nazwaMiesiaca, useTenMiesiac } from '@/stan/ksiegowosc';
 import { useKwotyBiura } from '@/stan/kwoty-biura';
+import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
@@ -41,7 +42,10 @@ export default function EkranKsiegowosci() {
 function KsiegowoscKonta({ konto }: { konto: KontoFirmy }) {
   const [miesiac, setMiesiac] = useState<string>();
   const { widok, odswiez } = useKwotyBiura(miesiac);
-  if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy konto={konto} miesiac={miesiac} setMiesiac={setMiesiac} />;
+  const { dane } = useStanFaktur();
+  // Biuro mogło w tym czasie wysłać kwoty albo dopiero zacząć prowadzić firmę.
+  useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);
+  if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy konto={konto} miesiac={miesiac} setMiesiac={setMiesiac} odswiezBiuro={odswiez} />;
   return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={setMiesiac} />;
 }
 
@@ -54,6 +58,8 @@ function stanPozycji(p: PozycjaRozliczeniaTelefonu): { tekst: string; kolor: 'su
   return { tekst: 'Niezatwierdzone', kolor: 'etykietaDrugorzedna' };
 }
 
+type PropsWyliczenia = { konto: KontoFirmy; miesiac: string | undefined; setMiesiac: (m: string) => void; odswiezBiuro: () => Promise<void> };
+
 /**
  * „Ten miesiąc” na prawdziwym koncie (M10b): wyliczenie strony z serwera,
  * terminy pogrupowane po dniu, „Zatwierdź miesiąc” (właściciel, administrator,
@@ -62,7 +68,7 @@ function stanPozycji(p: PozycjaRozliczeniaTelefonu): { tekst: string; kolor: 'su
  * strony, zatwierdzenie niesie tę samą kwotę), zapłaty spoza wyliczenia i ekran
  * VAT z plikiem JPK_V7M w aplikacji. KPiR, ewidencja i eksport otwierają stronę.
  */
-function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac }: { konto: KontoFirmy; miesiac: string | undefined; setMiesiac: (m: string) => void }) {
+function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, odswiezBiuro }: PropsWyliczenia) {
   const pasek = useKoloryPaska(true);
   const router = useRouter();
   // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony.
@@ -178,7 +184,7 @@ function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac }: { konto: KontoFir
   return (
     <>
       {menu}
-      <EkranListy gradient keyboardShouldPersistTaps="handled" onOdswiez={ten.odswiez}>
+      <EkranListy gradient keyboardShouldPersistTaps="handled" onOdswiez={async () => void (await Promise.all([ten.odswiez(), odswiezBiuro()]))}>
         <NaglowekKwoty
           podpis={`Rozliczenie za ${nazwaMiesiaca(d.miesiac)}`}
           wartosc={kwota(doZaplaty)}
