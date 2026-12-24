@@ -66,7 +66,7 @@ function EkranAnalizZBazy() {
     <>
       {d ? (
         <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-          <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Wybierz miesiąc">
+          <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Wybierz miesiąc" accessibilityLabel="Wybierz miesiąc">
             {d.miesiace.map((m) => (
               <Stack.Toolbar.MenuAction key={m.klucz} isOn={d.miesiac === m.klucz} onPress={() => setMiesiac(m.klucz)}>
                 {m.etykieta}
@@ -238,7 +238,7 @@ function EkranAnalizPrzyklad() {
   return (
     <>
       <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-        <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Wybierz miesiąc">
+        <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Wybierz miesiąc" accessibilityLabel="Wybierz miesiąc">
           {MIESIACE.map((m) => (
             <Stack.Toolbar.MenuAction key={m} isOn={miesiac === m} onPress={() => setMiesiac(m)}>
               {m}

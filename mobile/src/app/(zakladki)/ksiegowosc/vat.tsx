@@ -114,7 +114,7 @@ function EkranVatZBazy({ konto }: { konto: KontoFirmy }) {
 
   const menu = d ? (
     <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia VAT">
+      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia VAT" accessibilityLabel="Miesiąc rozliczenia VAT">
         {d.miesiace.map((m) => (
           <Stack.Toolbar.MenuAction key={m} isOn={d.miesiac === m} onPress={() => zmienMiesiac(m)}>
             {nazwaMiesiaca(m)}

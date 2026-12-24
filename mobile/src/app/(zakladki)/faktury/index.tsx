@@ -8,6 +8,7 @@ import { otworzNaStronie } from '@/komponenty/na-stronie';
 import { NotaDanych, StanBledu } from '@/komponenty/stan-danych';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Karta } from '@/komponenty/karta';
+import { NotaFiltrow } from '@/komponenty/nota-filtrow';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { KwotaZGroszami } from '@/komponenty/naglowek';
 import { Tekst } from '@/komponenty/tekst';
@@ -15,6 +16,7 @@ import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { WierszFaktury } from '@/komponenty/wiersz-faktury';
 import { grosze } from '@/lib/dane/mapowanie';
+import { filtryListy } from '@/lib/filtry';
 import { dataKrotka, dniMiedzy, kwota } from '@/lib/format';
 import { dni, doZaplaty, ileFaktur, kartaNaleznosci, statusFaktury, wZlotych } from '@/lib/status-faktury';
 import { useStanFaktur } from '@/stan/faktury';
@@ -22,7 +24,7 @@ import { podpisPrzypomnien, useNaleznosci } from '@/stan/naleznosci';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKolory } from '@/wyglad/kolory';
-import { GRUPY_MENU_W_LINII, useKoloryPaska, useOpcjeWyszukiwarki } from '@/wyglad/naglowki';
+import { GRUPY_MENU_W_LINII, useKoloryPaska, useOpcjeWyszukiwarki, useStylZnacznika } from '@/wyglad/naglowki';
 
 /** Widoki jak zakładki strony: Wystawione, Cykliczne, Po terminie. */
 const WIDOKI = ['Wystawione', 'Cykliczne', 'Po terminie'] as const;
@@ -85,6 +87,7 @@ function widokZParametru(parametr: string | undefined): number {
  */
 export default function EkranFaktur() {
   const pasek = useKoloryPaska(true);
+  const stylZnacznika = useStylZnacznika(true);
   const wyszukiwarka = useOpcjeWyszukiwarki();
   const router = useRouter();
   const { widok: widokParam } = useLocalSearchParams<{ widok?: string }>();
@@ -112,7 +115,7 @@ export default function EkranFaktur() {
   const zaplaconeTeraz = new Set(faktury.filter((f) => f.zaplacona).map((f) => f.id));
   const ilePoTerminie =
     naleznosci?.dane && !naleznosci.dane.blad ? naleznosci.dane.faktury.filter((n) => !zaplaconeTeraz.has(n.id)).length : zalegle.length;
-  const filtrowAktywnych = [statusKsef, platnosc, rodzaj].filter((x) => x !== 'Wszystkie').length;
+  const filtry = filtryListy([statusKsef !== 'Wszystkie', platnosc !== 'Wszystkie', rodzaj !== 'Wszystkie']);
 
   const widoczne = useMemo(() => {
     const fraza = szukaj.trim().toLocaleLowerCase('pl');
@@ -138,7 +141,8 @@ export default function EkranFaktur() {
       <Stack.SearchBar {...wyszukiwarka} placeholder="Numer albo kontrahent" onChangeText={(e) => setSzukaj(e.nativeEvent.text)} />
       {widok === 0 ? (
         <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtrowAktywnych > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtry">
+          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtry.ile > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtry" accessibilityLabel={filtry.napis}>
+            {filtry.znacznik ? <Stack.Toolbar.Badge style={stylZnacznika}>{filtry.znacznik}</Stack.Toolbar.Badge> : null}
             <Stack.Toolbar.Menu title="Status KSeF" inline={GRUPY_MENU_W_LINII}>
               {STATUSY_KSEF.map((s) => (
                 <Stack.Toolbar.MenuAction key={s} isOn={statusKsef === s} onPress={() => setStatusKsef(s)}>
@@ -189,17 +193,19 @@ export default function EkranFaktur() {
           liczniki={[undefined, zBazy ? undefined : cykliczne.length, ilePoTerminie > 0 ? ilePoTerminie : undefined]}
         />
 
+        {widok === 0 ? <NotaFiltrow filtry={filtry} /> : null}
+
         {widok !== 1 && pierwszeWczytanie ? <SzkieletListy /> : null}
         {widok !== 1 && bladBezDanych ? <StanBledu dane={dane} tytul="Nie udało się pobrać faktur" /> : null}
 
         {widok === 0 && !pierwszeWczytanie && !bladBezDanych ? (
           widoczne.length === 0 ? (
             <StanPusty
-              ikona={szukaj || filtrowAktywnych > 0 ? 'search-line' : 'file-text-line'}
-              tytul={szukaj || filtrowAktywnych > 0 ? 'Brak faktur dla tych filtrów' : 'Brak faktur wystawionych'}
-              opis={szukaj || filtrowAktywnych > 0 ? 'Zmień wyszukiwanie albo filtry w menu u góry.' : 'Wystaw pierwszą fakturę, a pojawi się tutaj.'}
+              ikona={szukaj || filtry.ile > 0 ? 'search-line' : 'file-text-line'}
+              tytul={szukaj || filtry.ile > 0 ? 'Brak faktur dla tych filtrów' : 'Brak faktur wystawionych'}
+              opis={szukaj || filtry.ile > 0 ? 'Zmień wyszukiwanie albo filtry w menu u góry.' : 'Wystaw pierwszą fakturę, a pojawi się tutaj.'}
               akcja={
-                filtrowAktywnych > 0
+                filtry.ile > 0
                   ? {
                       tytul: 'Wyczyść filtry',
                       onPress: () => {
@@ -227,7 +233,7 @@ export default function EkranFaktur() {
                   key={miesiac}
                   naglowek={miesiac}
                   naglowekWartosc={kwota(suma(lista))}
-                  stopka={filtrowAktywnych > 0 ? `Filtry: ${[statusKsef, platnosc, rodzaj].filter((x) => x !== 'Wszystkie').join(', ')}.` : undefined}>
+                  stopka={filtry.ile > 0 ? `Filtry: ${[statusKsef, platnosc, rodzaj].filter((x) => x !== 'Wszystkie').join(', ')}.` : undefined}>
                   {lista.map((f) => (
                     <WierszFaktury key={f.id} faktura={f} />
                   ))}

@@ -175,7 +175,7 @@ function EkranEwidencjiZBazy({ konto }: { konto: KontoFirmy }) {
 
   const menu = d ? (
     <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc">
+      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc" accessibilityLabel="Miesiąc">
         {d.miesiace.map((m) => (
           <Stack.Toolbar.MenuAction key={m} isOn={d.miesiac === m} onPress={() => setMiesiac(m)}>
             {nazwaMiesiaca(m)}
