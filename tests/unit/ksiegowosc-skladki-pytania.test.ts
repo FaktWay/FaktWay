@@ -178,6 +178,20 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
   });
 });
 
+// Rok składkowy wypadkowej trwa od kwietnia do marca: w styczniu-marcu 2027 liczy się 2025 r., od kwietnia 2026 r.
+describe('10 ubezpieczonych a rok składkowy', () => {
+  it('pytanie i powód obejmują oba poprzednie lata', async () => {
+    const { pytaniaEtapu } = await import('@/lib/ksiegowosc/skladki-pytania');
+    ustaw({ ...NIE, zus_inne_osoby: 'tak' });
+    for (const tekst of [pytaniaEtapu('pelny')[0]!.pytanie, await brak()]) expect(tekst).toContain('w jednym z dwóch poprzednich lat');
+  });
+
+  it.each(['2027-01', '2027-02', '2027-03', '2027-04'])('%s: „tak” to brak, także przy ustawieniach z poprzedniego roku', async (miesiac) => {
+    ustaw({ ...NIE, zus_inne_osoby: 'tak' });
+    expect(await brak(miesiac)).toContain(INNE);
+  });
+});
+
 describe('Mały ZUS plus', () => {
   const MALY = { ...NIE, zus_etap: 'maly_zus_plus', zus_od: null };
 

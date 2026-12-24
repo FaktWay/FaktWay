@@ -4,7 +4,8 @@
  *
  * - Inne osoby w ZUS, przy każdym etapie: przelew do ZUS jest jeden i obejmuje
  *   ich składki, a płatnikowi z co najmniej 10 ubezpieczonymi stopę wypadkową
- *   ustala ZUS (art. 28 ust. 2 ustawy wypadkowej).
+ *   ustala ZUS (art. 28 ust. 2 ustawy wypadkowej). Stopa obowiązuje od kwietnia
+ *   do marca, więc pytanie obejmuje dwa poprzednie lata: do marca liczy się wcześniejszy.
  * - Wyłączenie ulgi na start i składek preferencyjnych: art. 18a ust. 2 ustawy
  *   o systemie ubezpieczeń społecznych i art. 18 ust. 1 Prawa przedsiębiorców.
  * - Mały ZUS plus: podstawa zależy od dochodu z poprzedniego roku (art. 18c
@@ -41,10 +42,10 @@ const INNE_OSOBY: PytanieZus = {
   nazwa: 'Inne osoby w ZUS',
   pytanie:
     'Czy firma zgłasza do ZUS inne osoby (pracowników, zleceniobiorców, osoby współpracujące) ' +
-    'albo miała w poprzednim roku średnio co najmniej 10 ubezpieczonych?',
+    'albo miała w jednym z dwóch poprzednich lat średnio co najmniej 10 ubezpieczonych?',
   oCo: 'o inne osoby w ZUS',
   tak:
-    'Według ustawień podatkowych firma zgłasza do ZUS inne osoby albo miała w poprzednim roku średnio co najmniej 10 ubezpieczonych. ' +
+    'Według ustawień podatkowych firma zgłasza do ZUS inne osoby albo miała w jednym z dwóch poprzednich lat średnio co najmniej 10 ubezpieczonych. ' +
     'Przelew do ZUS obejmuje wtedy także składki tych osób, a stopa wypadkowa może być inna',
 };
 

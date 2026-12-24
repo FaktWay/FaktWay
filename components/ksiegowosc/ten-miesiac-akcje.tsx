@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { dodajZaplateRecznaAction, oznaczZaplaconeAction, zatwierdzMiesiacAction } from '@/app/actions/ksiegowosc-ten-miesiac';
 import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -15,6 +16,7 @@ import {
   bladDatyZaplatyRecznej,
   ostatniMiesiacZaplatyRecznej,
   ZAPLATA_RECZNA_OD,
+  TYLKO_WLASCICIEL,
   zaplataRecznaSchema,
   type RodzajZaplatyRecznej,
 } from '@/lib/ksiegowosc/zaplata-reczna';
@@ -126,10 +128,11 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
   const [kwota, setKwota] = useState('');
   const [bezFp, setBezFp] = useState('');
   const [dataZaplaty, setDataZaplaty] = useState(domyslnaData);
+  const [tylkoWlasciciel, setTylkoWlasciciel] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
-  const wejscie = () => ({ zaMiesiac, rodzaj, kwota, bezFp: rodzaj === 'zus_spoleczne' ? bezFp : '', dataZaplaty });
+  const wejscie = () => ({ zaMiesiac, rodzaj, kwota, bezFp: rodzaj === 'zus_spoleczne' ? bezFp : '', dataZaplaty, tylkoWlasciciel });
   const blad = (pole: string) =>
     bledy[pole] ? (
       <p id={`zaplata-blad-${pole}`} role="alert" className="text-destructive text-xs">
@@ -158,6 +161,7 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
         toast.success('Zapłata zapisana');
         setKwota('');
         setBezFp('');
+        setTylkoWlasciciel(false);
         router.refresh();
       } else {
         setBledy({ [wynik.pole ?? 'formularz']: wynik.error });
@@ -211,7 +215,6 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
         <Field>
           <FieldLabel htmlFor="zaplata-kwota">Zapłacona kwota (zł)</FieldLabel>
           <Input id="zaplata-kwota" inputMode="decimal" value={kwota} disabled={pending} onChange={(e) => setKwota(e.target.value)} />
-          <FieldDescription>Tylko składki właściciela. Składek innych osób zgłoszonych do ZUS tu się nie wpisuje, bo zapłata pomniejsza podatek właściciela.</FieldDescription>
           {blad('kwota')}
         </Field>
         {rodzaj === 'zus_spoleczne' ? (
@@ -222,6 +225,13 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
             {blad('bezFp')}
           </Field>
         ) : null}
+      </div>
+      <div className="flex flex-col gap-1">
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox checked={tylkoWlasciciel} disabled={pending} onCheckedChange={(v) => setTylkoWlasciciel(Boolean(v))} aria-invalid={bledy.tylkoWlasciciel ? true : undefined} />
+          {TYLKO_WLASCICIEL}
+        </label>
+        {blad('tylkoWlasciciel')}
       </div>
       {blad('formularz')}
       <div className="flex justify-end">

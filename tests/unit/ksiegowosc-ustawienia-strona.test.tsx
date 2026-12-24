@@ -248,6 +248,7 @@ describe('kreator', () => {
     });
     expect(mocks.akcja).toHaveBeenCalledWith(
       expect.objectContaining({ zusEtap, inneOsoby: 'nie_wiem', wylaczenieUlg: pola.includes('wylaczenieUlg') ? 'nie_wiem' : null }),
+      'firma-karty',
     );
   });
 

@@ -125,7 +125,7 @@ const WEJSCIA: Wejscie[] = [
     nazwa: 'Ten miesiąc: zapłata spoza wyliczenia',
     niedostepne: NIEDOSTEPNE_ROZLICZENIE,
     wywolaj: (c) =>
-      dodajZaplateReczna(ctx(c), { zaMiesiac: '2026-10', rodzaj: 'zdrowotna', kwota: '381,78', bezFp: '', dataZaplaty: '2026-11-10' }),
+      dodajZaplateReczna(ctx(c), { zaMiesiac: '2026-10', rodzaj: 'zdrowotna', kwota: '381,78', bezFp: '', dataZaplaty: '2026-11-10', tylkoWlasciciel: true }),
   },
   {
     nazwa: 'Ewidencja: dodanie wpisu ręcznego',

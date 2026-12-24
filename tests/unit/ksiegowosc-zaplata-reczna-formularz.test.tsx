@@ -69,6 +69,7 @@ async function wypelnijKwoty() {
   await wpisz(pole('zaplata-kwota'), '1 000,00');
   await wpisz(pole('zaplata-bez-fp'), '900,00');
 }
+const potwierdz = () => act(async () => (document.querySelector('[role="checkbox"]') as HTMLElement).click());
 
 describe('zapłata spoza wyliczenia: granice pola miesiąca jak w akcji', () => {
   it('pole miesiąca od stycznia 2025 r. do poprzedniego miesiąca, data najpóźniej dziś', () => {
@@ -81,6 +82,7 @@ describe('zapłata spoza wyliczenia: granice pola miesiąca jak w akcji', () => 
     await wpisz(pole('zaplata-za-miesiac'), '2026-11');
     await wpisz(pole('zaplata-data'), '2026-11-07');
     await wypelnijKwoty();
+    await potwierdz();
     await zapisz();
     expect(mocks.akcja).not.toHaveBeenCalled();
     expect(document.getElementById('zaplata-blad-zaMiesiac')?.textContent).toBe('Składki za miesiąc w trakcie zapisuje się po jego zakończeniu.');
@@ -89,6 +91,7 @@ describe('zapłata spoza wyliczenia: granice pola miesiąca jak w akcji', () => 
   it('data zapłaty z przyszłości wpisana ręcznie: komunikat przy polu bez wysyłki do serwera', async () => {
     await wpisz(pole('zaplata-data'), '2026-11-08');
     await wypelnijKwoty();
+    await potwierdz();
     await zapisz();
     expect(mocks.akcja).not.toHaveBeenCalled();
     expect(document.getElementById('zaplata-blad-dataZaplaty')?.textContent).toBe('Data zapłaty nie może być późniejsza niż dziś.');
@@ -96,8 +99,22 @@ describe('zapłata spoza wyliczenia: granice pola miesiąca jak w akcji', () => 
 
   it('poprzedni miesiąc: zapłata idzie do akcji', async () => {
     await wypelnijKwoty();
+    await potwierdz();
     await zapisz();
-    expect(mocks.akcja).toHaveBeenCalledWith({ zaMiesiac: '2026-10', rodzaj: 'zus_spoleczne', kwota: '1 000,00', bezFp: '900,00', dataZaplaty: '2026-10-31' }, 'firma-karty');
+    expect(mocks.akcja).toHaveBeenCalledWith({ zaMiesiac: '2026-10', rodzaj: 'zus_spoleczne', kwota: '1 000,00', bezFp: '900,00', dataZaplaty: '2026-10-31', tylkoWlasciciel: true }, 'firma-karty');
+  });
+
+  it('bez potwierdzenia, że to składki właściciela: komunikat przy polu, a po zapisie potwierdza się od nowa', async () => {
+    await wypelnijKwoty();
+    await zapisz();
+    expect(mocks.akcja).not.toHaveBeenCalled();
+    expect(document.getElementById('zaplata-blad-tylkoWlasciciel')?.textContent).toContain('tylko składki właściciela');
+    await potwierdz();
+    await zapisz();
+    expect(mocks.akcja).toHaveBeenCalledTimes(1);
+    await wypelnijKwoty();
+    await zapisz();
+    expect(mocks.akcja).toHaveBeenCalledTimes(1);
   });
 });
 
