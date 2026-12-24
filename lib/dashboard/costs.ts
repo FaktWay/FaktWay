@@ -157,7 +157,8 @@ export async function getCosts(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
   // Z-093: samochód z innego kraju UE to wydane pieniądze (`outflow`), ale nie koszt ani VAT do odliczenia.
-  const zUe = new Set((await czytajPojazdyZUe(supabase, tenantId, range.from, range.toExclusive)).map((p) => p.expenseId));
+  const pojazdy = visible.length > 0 ? await czytajPojazdyZUe(supabase, tenantId, range.from, range.toExclusive) : [];
+  const zUe = new Set(pojazdy.map((p) => p.expenseId));
 
   return visible.map((row) => ({
     id: row.id,
