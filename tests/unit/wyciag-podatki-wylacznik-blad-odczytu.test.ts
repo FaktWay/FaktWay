@@ -144,7 +144,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
     it('potwierdzenie zapłaty: odmowa bez RPC, ze zdaniem o błędzie odczytu zamiast „nie jest dostępne”, zgłoszenie w Sentry', async () => {
       ustawBlad();
 
-      const result = await confirmBankTaxPaymentAction({ operationId: OPERATION, settlementIds: [SPOLECZNE], matchKind: 'amount' });
+      const result = await confirmBankTaxPaymentAction({ operationId: OPERATION, settlementIds: [SPOLECZNE], matchKind: 'amount' }, TENANT);
 
       expect(m.rpc).not.toHaveBeenCalled();
       expect(result.success).toBe(false);
@@ -158,7 +158,7 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
     it('cofnięcie zapłaty: odmowa bez RPC, ze zdaniem o błędzie odczytu zamiast „nie jest dostępne”, zgłoszenie w Sentry', async () => {
       ustawBlad();
 
-      const result = await undoBankTaxPaymentAction(OPERATION);
+      const result = await undoBankTaxPaymentAction(OPERATION, TENANT);
 
       expect(m.rpc).not.toHaveBeenCalled();
       expect(result.success).toBe(false);
@@ -195,8 +195,8 @@ describe('KSW-02: błąd odczytu wyłącznika zapłat z wyciągu to „nie wiem�
     });
 
     it('potwierdzenie i cofnięcie: „nie jest dostępne”, bez RPC', async () => {
-      const potwierdzenie = await confirmBankTaxPaymentAction({ operationId: OPERATION, settlementIds: [SPOLECZNE], matchKind: 'amount' });
-      const cofniecie = await undoBankTaxPaymentAction(OPERATION);
+      const potwierdzenie = await confirmBankTaxPaymentAction({ operationId: OPERATION, settlementIds: [SPOLECZNE], matchKind: 'amount' }, TENANT);
+      const cofniecie = await undoBankTaxPaymentAction(OPERATION, TENANT);
       expect(potwierdzenie).toEqual({ success: false, error: expect.stringContaining(WYLACZONY) });
       expect(cofniecie).toEqual({ success: false, error: expect.stringContaining(WYLACZONY) });
       expect(m.rpc).not.toHaveBeenCalled();

@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { confirmBankExpensePaymentAction, skipBankExpenseOperationAction, undoBankExpensePaymentAction } from '@/app/actions/bank-statement';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -155,6 +156,7 @@ function ProposalRow({
   canWrite: boolean;
   onResolved: (key: string, oplaconeKoszty: readonly string[]) => void;
 }) {
+  const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [skipOpen, setSkipOpen] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
@@ -163,7 +165,7 @@ function ProposalRow({
 
   const confirm = (expenseIds: string[], matchKind: RodzajDopasowaniaKosztu) =>
     run(
-      () => confirmBankExpensePaymentAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew), expenseIds, matchKind }),
+      () => confirmBankExpensePaymentAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew), expenseIds, matchKind }, firma),
       (ok) => {
         setPickOpen(false);
         if (ok) onResolved(przelew.key, expenseIds);
@@ -234,7 +236,7 @@ function ProposalRow({
               className={TOUCH}
               disabled={pending}
               onClick={() =>
-                run(() => skipBankExpenseOperationAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew) }), (ok) => {
+                run(() => skipBankExpenseOperationAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew) }, firma), (ok) => {
                   setSkipOpen(false);
                   if (ok) onResolved(przelew.key, []);
                 })
@@ -351,6 +353,7 @@ function PickExpenseDialog({
 }
 
 function DecidedRow({ op, canWrite }: { op: ZaplataKosztuRozstrzygnieta; canWrite: boolean }) {
+  const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [open, setOpen] = useState(false);
   const confirmed = op.state === 'confirmed';
@@ -390,7 +393,7 @@ function DecidedRow({ op, canWrite }: { op: ZaplataKosztuRozstrzygnieta; canWrit
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={pending}>Anuluj</AlertDialogCancel>
-                <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => undoBankExpensePaymentAction(op.id), () => setOpen(false))}>
+                <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => undoBankExpensePaymentAction(op.id, firma), () => setOpen(false))}>
                   {pending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
                   Cofnij zapłatę
                 </Button>
