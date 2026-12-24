@@ -56,6 +56,7 @@ function windowMock(names: { root: string; content: string; role: string }) {
 vi.mock('@/components/ui/dialog', windowMock({ root: 'Dialog', content: 'DialogContent', role: 'dialog' }));
 vi.mock('@/components/ui/alert-dialog', windowMock({ root: 'AlertDialog', content: 'AlertDialogContent', role: 'alertdialog' }));
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { BankView } = await import('@/components/bank/bank-view');
 import type { BankOperationsData } from '@/lib/import/bank/ekran';
 import {
@@ -109,7 +110,7 @@ const tekst = () => (container.textContent ?? '').replace(/[  ]/g, ' ');
 const buttons = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(button: HTMLButtonElement | undefined) {
   if (!button) throw new Error('brak przycisku');
@@ -139,7 +140,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     // Przypisanie ma tylko ZUS; przelew do urzędu bez okresu w tytule czeka na wybór.
     expect(buttons('Potwierdź')).toHaveLength(1);
     await klik(buttons('Potwierdź')[0]);
-    expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_ZUS, settlementIds: [SP, ZD], matchKind: 'amount' });
+    expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_ZUS, settlementIds: [SP, ZD], matchKind: 'amount' }, 'firma-karty');
     expect(toast.success).toHaveBeenCalledWith('Zapisano zapłatę ZUS za wrzesień 2026.');
     expect(router.refresh).toHaveBeenCalled();
   });
@@ -155,7 +156,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     // Rozliczenie potwierdzone już innym przelewem nie jest do wyboru.
     expect(dialog.textContent).not.toContain('sierpień 2026');
     await klik(buttons('Wybierz', dialog).find((b) => b.closest('li')?.textContent?.includes('Ryczałt za wrzesień 2026')));
-    expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_US, settlementIds: [RY], matchKind: 'manual' });
+    expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_US, settlementIds: [RY], matchKind: 'manual' }, 'firma-karty');
   });
 
   it('„Cofnij” przy potwierdzonej zapłacie pyta o zgodę i woła cofnięcie', async () => {
@@ -167,7 +168,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     expect(actions.undoTax).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('wrócą do stanu „zatwierdzone”');
     await klik(buttons('Cofnij zapłatę')[0]);
-    expect(actions.undoTax).toHaveBeenCalledWith(OP_DONE);
+    expect(actions.undoTax).toHaveBeenCalledWith(OP_DONE, 'firma-karty');
   });
 
   it('członek firmy widzi przelewy bez przycisków zapłat; bez modułu sekcji nie ma', async () => {

@@ -35,7 +35,11 @@ vi.mock('@/lib/supabase/auth-context', () => {
   return { ActionAuthError, requireOrgRole: m.requireOrgRole };
 });
 
-const { importBankStatementAction, confirmBankTaxPaymentAction, undoBankTaxPaymentAction } = await import('@/app/actions/bank-statement');
+const { importBankStatementAction, confirmBankTaxPaymentAction: akcjaConfirmBankTaxPayment, undoBankTaxPaymentAction: akcjaUndoBankTaxPayment } = await import('@/app/actions/bank-statement');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const undoBankTaxPaymentAction = (dane: Parameters<typeof akcjaUndoBankTaxPayment>[0]) => akcjaUndoBankTaxPayment(dane, TENANT);
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const confirmBankTaxPaymentAction = (dane: Parameters<typeof akcjaConfirmBankTaxPayment>[0]) => akcjaConfirmBankTaxPayment(dane, TENANT);
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -88,6 +92,7 @@ const ELIXIR = [
 function plik(text: string): FormData {
   const form = new FormData();
   form.set('file', new File([new Uint8Array(iconv.encode(text, 'win1250'))], 'wyciag.txt'));
+  form.set('tenantId', TENANT);
   return form;
 }
 
@@ -226,7 +231,7 @@ describe('confirmBankTaxPaymentAction', () => {
     const first = await confirmBankTaxPaymentAction(wejscie);
     const second = await confirmBankTaxPaymentAction(wejscie);
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: TENANT });
     expect(m.rpc).toHaveBeenNthCalledWith(1, 'confirm_bank_tax_payment', {
       p_operation_id: OPERATION,
       p_settlement_ids: [ZDROWOTNA, SPOLECZNE],

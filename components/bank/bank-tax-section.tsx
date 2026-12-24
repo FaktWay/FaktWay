@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { confirmBankTaxPaymentAction, skipBankOperationAction, undoBankTaxPaymentAction } from '@/app/actions/bank-statement';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -144,6 +145,7 @@ function TaxLists({ data, canWrite }: { data: Extract<PrzelewyPodatkoweEkranu, {
 }
 
 function TaxPendingRow({ op, canWrite }: { op: PrzelewNaEkranie; canWrite: boolean }) {
+  const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [skipOpen, setSkipOpen] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
@@ -151,7 +153,7 @@ function TaxPendingRow({ op, canWrite }: { op: PrzelewNaEkranie; canWrite: boole
   const assigned = propozycja?.przypisanie ?? null;
 
   const confirm = (opcja: OpcjaZaplaty, kind: RodzajDopasowaniaPodatku) =>
-    run(() => confirmBankTaxPaymentAction({ operationId: op.id, settlementIds: opcja.ids, matchKind: kind }), () => setPickOpen(false));
+    run(() => confirmBankTaxPaymentAction({ operationId: op.id, settlementIds: opcja.ids, matchKind: kind }, firma), () => setPickOpen(false));
 
   return (
     <li className="flex flex-col gap-2 border-b pb-3 last:border-b-0 last:pb-0">
@@ -212,7 +214,7 @@ function TaxPendingRow({ op, canWrite }: { op: PrzelewNaEkranie; canWrite: boole
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={pending}>Anuluj</AlertDialogCancel>
-            <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => skipBankOperationAction(op.id), () => setSkipOpen(false))}>
+            <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => skipBankOperationAction(op.id, firma), () => setSkipOpen(false))}>
               {pending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Pomiń przelew
             </Button>
@@ -288,6 +290,7 @@ function PickSettlementDialog({
 }
 
 function TaxDecidedRow({ op, canWrite }: { op: RozstrzygniecieNaEkranie; canWrite: boolean }) {
+  const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [open, setOpen] = useState(false);
   const confirmed = op.state === 'confirmed';
@@ -316,7 +319,7 @@ function TaxDecidedRow({ op, canWrite }: { op: RozstrzygniecieNaEkranie; canWrit
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={pending}>Anuluj</AlertDialogCancel>
-                <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => undoBankTaxPaymentAction(op.id), () => setOpen(false))}>
+                <Button type="button" variant="destructive" className={TOUCH} disabled={pending} onClick={() => run(() => undoBankTaxPaymentAction(op.id, firma), () => setOpen(false))}>
                   {pending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
                   Cofnij zapłatę
                 </Button>

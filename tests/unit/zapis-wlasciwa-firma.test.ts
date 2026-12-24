@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Zapis z otwartej karty trafia tylko do firmy tej karty (UX-01, druga część).
@@ -63,6 +63,22 @@ vi.mock('@/lib/supabase/server', () => {
 vi.mock('@/lib/supabase/admin', async () => ({ createAdminClient: (await import('@/lib/supabase/server')).createAdminClient }));
 
 type Akcja = (firma: string) => Promise<{ success: boolean; error?: string }>;
+function plikZFirma(tresc: string, firma: string | undefined): FormData {
+  const dane = new FormData();
+  dane.set('file', new File([tresc], 'plik.txt'));
+  if (firma !== undefined) dane.set('tenantId', firma);
+  return dane;
+}
+/** Wiersz z karty firmy A. */
+const ID_A = '33333333-3333-4333-8333-333333333333';
+const PRZELEW = {
+  fileFormat: 'camt053',
+  przelew: {
+    key: `v1:${'a'.repeat(64)}`, account: 'PL61109010140000071219812874', bookingDate: '2026-11-05', amountGrosze: -1000,
+    counterpartyName: null, counterpartyAccount: 'PL27114020040000300201355387', title: null, reference: null,
+  },
+};
+
 /** Dane są poprawne na tyle, żeby bez sprawdzenia firmy akcja doszła do bazy. */
 const AKCJE: Array<[string, Akcja]> = [
   ['rachunek firmy', async (f) => (await import('@/app/actions/company-bank-account')).updateCompanyBankAccountAction(null, f)],
@@ -83,10 +99,40 @@ const AKCJE: Array<[string, Akcja]> = [
   ['pobranie JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).pobierzJpkV7mAction({} as never, f)],
   ['pobranie JPK_EWP', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkEwpAction({} as never, f)],
   ['pobranie JPK_PKPIR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkPkpirAction({} as never, f)],
+  ['faktura spoza KSeF', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).dodajFakturaSpozaKsefAction({}, undefined, f)],
+  ['faktury z CSV', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).wliczCsvDoKsiegAction(plikZFirma('', f))],
+  ['wyciąg bankowy', async (f) => (await import('@/app/actions/bank-statement')).importBankStatementAction(plikZFirma('111,x', f))],
+  ['przelewy do dostawców z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).proposeBankExpensePaymentsAction(plikZFirma('111,x', f))],
+  ['pominięcie przelewu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankExpenseOperationAction(PRZELEW, f)],
+  ['zapłata faktury z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankOperationAction({ operationId: ID_A, invoiceId: ID_A, matchKind: 'manual' }, f)],
+  ['pominięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankOperationAction(ID_A, f)],
+  ['cofnięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).undoBankOperationAction(ID_A, f)],
+  ['zapłata podatku z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankTaxPaymentAction({ operationId: ID_A, settlementIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty podatku', async (f) => (await import('@/app/actions/bank-statement')).undoBankTaxPaymentAction(ID_A, f)],
+  ['zapłata kosztu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankExpensePaymentAction({ ...PRZELEW, expenseIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty kosztu', async (f) => (await import('@/app/actions/bank-statement')).undoBankExpensePaymentAction(ID_A, f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
+
+/** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
+beforeAll(async () => {
+  await import('@/app/actions/company-bank-account');
+  await import('@/app/actions/company-profile');
+  await import('@/app/actions/business-start');
+  await import('@/app/actions/cash-method');
+  await import('@/app/actions/vat-exemption');
+  await import('@/app/actions/company-logo');
+  await import('@/components/settings/actions');
+  await import('@/app/actions/tax-office');
+  await import('@/app/actions/ksiegowosc-vat');
+  await import('@/app/actions/ksiegowosc-ewidencja');
+  await import('@/app/actions/ksiegowosc-profil');
+  await import('@/app/actions/ksiegowosc-ten-miesiac');
+  await import('@/app/actions/faktury-spoza-ksef');
+  await import('@/app/actions/bank-statement');
+}, 120_000);
 
 beforeEach(() => {
   m.sesja = [];
