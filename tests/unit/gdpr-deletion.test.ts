@@ -71,7 +71,13 @@ function database() {
     };
     return query;
   }
+  // Osoba spoza biura rachunkowego (Z-059); składy biur sprawdza rodo-biuro-po-koncie.
+  const noOffice = {
+    select: () => noOffice, eq: () => noOffice, gt: () => noOffice, order: () => noOffice,
+    limit: async () => ({ data: [], error: null }),
+  };
   const from = vi.fn((table?: string) => {
+    if (table === 'biuro_pracownicy') return noOffice as never;
     if (table === 'support_conversations') return supportTable() as never;
     let fields = '*';
     let due: string | undefined;

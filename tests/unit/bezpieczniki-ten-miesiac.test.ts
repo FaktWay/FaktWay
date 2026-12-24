@@ -432,7 +432,7 @@ describe('straż przed fałszywym alarmem: scenariusze z testów „Ten miesiąc
 describe('wpięcie: `czytajTenMiesiac` zwraca sprawdzone pozycje', () => {
   const client = {
     from: (tabela: string) => {
-      if (tabela !== 'tax_settlements') throw new Error(`nieoczekiwana tabela ${tabela}`);
+      if (tabela !== 'tax_settlements' && tabela !== 'sprzedaz_majatku') throw new Error(`nieoczekiwana tabela ${tabela}`);
       const l: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'lte', 'or', 'order']) l[m] = () => l;
       l.range = async () => ({ data: [], count: 0, error: null });

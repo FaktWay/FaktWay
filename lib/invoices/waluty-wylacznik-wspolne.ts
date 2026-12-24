@@ -11,6 +11,9 @@ export const FLAGA_WALUT = 'foreignCurrencyEnabled' as const satisfies GlobalFla
 /** Wartość `tableNo` kursu wpisanego przez klienta (nie tabela NBP); drukuje ją też PDF. */
 export const KURS_WPISANY_RECZNIE = 'wpisany ręcznie';
 
+/** Waluty z tabeli A NBP najczęściej używane na fakturach (lista pola „Waluta”); „PLN” to złote (bez kursu). */
+export const WALUTY_FORMULARZA = ['PLN', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'SEK', 'NOK', 'DKK', 'HUF', 'CAD', 'AUD', 'JPY'] as const;
+
 export type EtapOdmowyWaluty = 'zapis' | 'wysylka';
 
 /**
@@ -43,4 +46,18 @@ export function tekstOdmowyWaluty(etap: EtapOdmowyWaluty, powod: 'wylaczone' | '
   return powod === 'nieznany'
     ? `Nie udało się sprawdzić, czy faktura w walucie obcej jest dostępna w FaktWay, ${CO_SIE_STALO[etap]}. Spróbuj ponownie za chwilę.`
     : `Faktura w walucie obcej nie jest jeszcze dostępna w FaktWay, ${CO_SIE_STALO[etap]}. ${WYJSCIE[etap]}`;
+}
+
+/** Podkład z faktury w walucie obcej przy włączonym wyłączniku (Z-083): waluta wzoru, bez jego kursu. */
+export function podkladZWaluta(waluta: string): string {
+  return `Waluta jest ta sama (${waluta}), a kurs będzie nowy: pobierzemy go z NBP przy zapisie, według dat tej faktury.`;
+}
+
+/**
+ * Podkład z faktury w walucie obcej przy wyłączonym wyłączniku, błędzie jego odczytu
+ * albo walucie spoza `WALUTY_FORMULARZA` (Z-083): formularz jest w złotych, więc ceny
+ * wzoru zostają puste.
+ */
+export function podkladBezWaluty(waluta: string): string {
+  return `Faktura, z której wypełniliśmy formularz, jest w walucie ${waluta}, a ta będzie w złotych. Ceny pozycji zostawiliśmy puste: wpisz je w złotych, w cenach netto.`;
 }

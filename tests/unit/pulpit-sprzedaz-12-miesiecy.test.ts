@@ -5,6 +5,8 @@ import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figur
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 
+import { warunekOr } from './helpers/warunek-or';
+
 /**
  * Plan Finora E4 (§5 P1, karta „Przychody i koszty”): `getSalesSeries`
  * dostaje okno 12 miesięcy bez roku wcześniej oraz serie netto i VAT z tych
@@ -44,6 +46,7 @@ function database(): PageContext['supabase'] {
         in: (c: string, v: unknown[]) => add('in', c, v, (r) => v.includes(r[c])),
         gte: (c: string, v: string) => add('gte', c, v, (r) => String(r[c]) >= v),
         lt: (c: string, v: string) => add('lt', c, v, (r) => String(r[c]) < v),
+        or: (f: string) => add('or', f, null, warunekOr(f)),
         order(key: string) { sortKey = key; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
         then(resolve: (v: unknown) => unknown) {

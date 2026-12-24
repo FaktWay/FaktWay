@@ -254,6 +254,8 @@ export function expenseFileTooLargeMessage(original: File, result: ShrinkResult)
  */
 export async function sendExpenseFile(
   file: File,
+  /** Firma, z której otwarto stronę; serwer odmawia, gdy aktywna jest już inna. */
+  tenantId: string,
   upload: (form: FormData) => Promise<ExpenseUploadResult>,
 ): Promise<ExpenseUploadResult> {
   const result = await shrinkReceiptPhoto(file);
@@ -262,6 +264,7 @@ export async function sendExpenseFile(
 
   const form = new FormData();
   form.append('photo', result.file);
+  form.append('tenantId', tenantId);
   return upload(form).catch((error: unknown): ExpenseUploadResult => {
     console.error('[koszty] wgranie pliku odrzucone', error);
     return { success: false, error: UPLOAD_FAILED_MESSAGE };

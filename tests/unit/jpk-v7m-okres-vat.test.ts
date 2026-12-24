@@ -16,6 +16,7 @@ import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { JpkV7mOkresVatError, okresVatSprzedazy } from '@/lib/exports/okres-vat';
+import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 
 /**
  * C6 (plan zero zgubionych faktur; decyzja D71-agent, 28.11.2026): JPK_V7M
@@ -114,6 +115,37 @@ describe('C6: okres VAT sprzedaży w JPK_V7M', () => {
     wstaw(faktura('FV/6/11', '2026-11-03', '2026-10-30'));
     const dane = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued' });
     expect(dane.issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/6/11']);
+  });
+});
+
+describe('kontrola środowiska KSeF przed odczytem (klucz serwisowy, bez RLS)', () => {
+  const odczyt = (direction: 'issued' | 'received' | 'both', okresVat: boolean) =>
+    fetchInvoicesForExport({ tenantId: T, periodStart: '2026-10-01', periodEnd: '2026-10-31', direction, okresVat, includeExpenses: false });
+  const zakup = (o: Row) => faktura('ZAKUP/1', '2026-10-12', '2026-10-12', { direction: 'incoming', ...o });
+
+  it.each([
+    ['sprzedaż po okresie VAT', 'issued', true],
+    ['sprzedaż po dacie wystawienia', 'issued', false],
+    ['obie strony po okresie VAT', 'both', true],
+    ['obie strony po dacie wystawienia', 'both', false],
+  ] as const)('%s: faktury innej firmy bez środowiska nie zatrzymują odczytu, a własna zatrzymuje', async (_opis, direction, okresVat) => {
+    const wlasna = faktura('FV/7/10', '2026-10-10', '2026-10-10');
+    const obca = { tenant_id: 'firma-b', ksef_environment: null };
+    wstaw(wlasna, faktura('OBCA/1', '2026-10-10', '2026-10-10', obca), zakup(obca));
+    expect((await odczyt(direction, okresVat)).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/7/10']);
+
+    wlasna.ksef_environment = null;
+    await expect(odczyt(direction, okresVat)).rejects.toBeInstanceOf(AcceptedInvoiceEnvironmentIncompleteError);
+  });
+
+  it.each([
+    ['bez środowiska', null],
+    ['z innego środowiska', 'production'],
+  ])('obie strony: zakup %s zatrzymuje odczyt, a sama sprzedaż idzie dalej', async (_opis, ksef_environment) => {
+    wstaw(faktura('FV/8/10', '2026-10-10', '2026-10-10'), zakup({ ksef_environment }));
+    await expect(odczyt('both', true)).rejects.toBeInstanceOf(AcceptedInvoiceEnvironmentIncompleteError);
+    await expect(odczyt('both', false)).rejects.toBeInstanceOf(AcceptedInvoiceEnvironmentIncompleteError);
+    expect((await odczyt('issued', true)).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/8/10']);
   });
 });
 

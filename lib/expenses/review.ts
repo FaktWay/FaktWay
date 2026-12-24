@@ -515,7 +515,8 @@ export async function reviewExpense(
   ) {
     try {
       await learnFromCorrection(tenantId, {
-        seller_nip: updates.seller_nip ?? existing.seller_nip,
+        // Skasowany NIP (`null`) to brak NIP, więc reguła idzie po nazwie. Pole, którego nie ma w zapisie: jak było.
+        seller_nip: updates.seller_nip !== undefined ? updates.seller_nip : existing.seller_nip,
         seller_name: updates.seller_name ?? existing.seller_name,
         kpir_column: resolvedKpir,
         category_label: resolvedLabel,

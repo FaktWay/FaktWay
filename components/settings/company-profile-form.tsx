@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateCompanyProfileAction } from '@/app/actions/company-profile';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,6 +22,7 @@ export function CompanyProfileForm({
 }: {
   initial: { name: string; addressLine1: string; addressLine2: string };
 }) {
+  const firma = useFirmaKarty();
   const [name, setName] = useState(initial.name);
   const [addressLine1, setAddressLine1] = useState(initial.addressLine1);
   const [addressLine2, setAddressLine2] = useState(initial.addressLine2);
@@ -28,7 +30,7 @@ export function CompanyProfileForm({
 
   const save = () => {
     startTransition(async () => {
-      const result = await updateCompanyProfileAction({ name, addressLine1, addressLine2 });
+      const result = await updateCompanyProfileAction({ name, addressLine1, addressLine2 }, firma);
       if (result.success) {
         toast.success('Dane firmy zapisane — trafią na kolejne faktury');
       } else {

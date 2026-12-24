@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { UstawieniaPodatkoweForm } from '@/components/ksiegowosc/ustawienia-podatkowe-form';
 import { Card, CardContent } from '@/components/ui/card';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
@@ -14,6 +15,7 @@ import {
   STAWKI_RYCZALTU,
   wersjaNa,
 } from '@/lib/ksiegowosc/profil';
+import { opisOdpowiedzi } from '@/lib/ksiegowosc/skladki-pytania';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -44,6 +46,7 @@ export default async function UstawieniaPodatkowePage() {
   const statusVat = zwolnienieVat ? `Zwolnienie z VAT: ${zwolnienieVat}` : 'Czynny podatnik VAT';
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">Ustawienia podatkowe</h1>
       <Card>
@@ -72,6 +75,7 @@ export default async function UstawieniaPodatkowePage() {
                     {w.zusOd ? ` od ${formatIsoDatePl(w.zusOd)}` : ''}
                     {w.chorobowe ? ', z chorobowym' : ''}
                     {w.najem ? ', najem z progiem 100 000 zł' : ''}
+                    {opisOdpowiedzi(w).map((o) => `, ${o}`).join('')}
                   </span>
                 </li>
               ))}
@@ -80,5 +84,6 @@ export default async function UstawieniaPodatkowePage() {
         </Card>
       ) : null}
     </div>
+    </FirmaKarty>
   );
 }

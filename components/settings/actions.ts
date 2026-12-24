@@ -31,10 +31,10 @@ export async function uploadCertificateAction(data: {
   privateKey: string;
   /** Hasło do klucza, tylko gdy klucz jest zaszyfrowany. Nigdzie nie jest zapisywane. */
   password?: string;
-}): Promise<UploadCertificateResult> {
+}, expectedTenantId: string): Promise<UploadCertificateResult> {
   try {
     // A Server Action can be POSTed directly. The page layout is not its guard.
-    const { supabase, tenantId, user } = await requireOwner();
+    const { supabase, tenantId, user } = await requireOwner({ expectedTenantId });
     const mfa = await getVerifiedMfaState(supabase).catch(() => null);
     if (mfa?.status === 'challenge_required' && mfa.user.id === user.id) {
       return {

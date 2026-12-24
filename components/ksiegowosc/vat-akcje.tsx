@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { pobierzJpkV7mAction, pobierzUpoJpkAction, sprawdzStatusJpkAction, wyslijJpkV7mAction } from '@/app/actions/ksiegowosc-vat';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,7 @@ function naGrosze(tekst: string): number | null {
 /** Nadwyżka z deklaracji za poprzedni miesiąc (P_62, pełne złote), wpisana przez klienta: idzie do adresu strony. */
 export function NadwyzkaPoprzednia({ adres, poprzedni, wartosc }: { adres: string; poprzedni: string; wartosc: number | null }) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [tekst, setTekst] = useState(wartosc === null ? '' : String(wartosc));
   const [blad, setBlad] = useState<string | null>(null);
   const zastosuj = () => {
@@ -36,9 +38,15 @@ export function NadwyzkaPoprzednia({ adres, poprzedni, wartosc }: { adres: strin
       setBlad('Nadwyżka w pełnych złotych, bez groszy (także 0).');
       return;
     }
+    if (!firma) {
+      setBlad('Od otwarcia strony zmieniła się wybrana firma. Odśwież stronę i wpisz kwotę jeszcze raz.');
+      return;
+    }
     setBlad(null);
     const url = new URL(adres, window.location.origin);
     url.searchParams.set('nadwyzka', String(Number(t)));
+    // Kwota należy do tej firmy; po przełączeniu strona ją pomija.
+    url.searchParams.set('firma', firma);
     router.push(`${url.pathname}?${url.searchParams.toString()}`);
   };
   return (
@@ -128,6 +136,7 @@ function useBlad() {
 export function JpkV7mPobierz({ miesiac, nadwyzka, email }: { miesiac: string; nadwyzka: number | null; email: string | null }) {
   const osoba = useDaneOsoby(email);
   const { setBlad, komunikat, ogolny } = useBlad();
+  const firma = useFirmaKarty();
   const [pending, startTransition] = useTransition();
   const pobierz = () =>
     startTransition(async () => {
@@ -139,7 +148,7 @@ export function JpkV7mPobierz({ miesiac, nadwyzka, email }: { miesiac: string; n
         nazwisko: osoba.nazwisko,
         dataUrodzenia: osoba.dataUrodzenia,
         email: osoba.email,
-      });
+      }, firma);
       if (wynik.success) {
         saveBlob(new Blob([wynik.xml], { type: 'application/xml' }), wynik.nazwa);
         toast.success('Plik JPK_V7M pobrany');
@@ -182,6 +191,7 @@ export function JpkV7mWyslij({
 }) {
   const router = useRouter();
   const osoba = useDaneOsoby(email);
+  const firma = useFirmaKarty();
   const [kwota, setKwota] = useState('');
   const { setBlad, komunikat, ogolny } = useBlad();
   const [pending, startTransition] = useTransition();
@@ -201,7 +211,7 @@ export function JpkV7mWyslij({
         dataUrodzenia: osoba.dataUrodzenia,
         email: osoba.email,
         kwotaGr,
-      });
+      }, firma);
       if (wynik.success) {
         // Kwota przychodu nie zostaje w formularzu po wysyłce.
         setKwota('');

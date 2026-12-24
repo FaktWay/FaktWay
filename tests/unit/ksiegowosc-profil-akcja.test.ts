@@ -50,7 +50,9 @@ const supabase = {
   },
 };
 
-const { zapiszProfilPodatkowyAction } = await import('@/app/actions/ksiegowosc-profil');
+const { zapiszProfilPodatkowyAction: akcjaZapiszProfilPodatkowy } = await import('@/app/actions/ksiegowosc-profil');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const zapiszProfilPodatkowyAction = (dane: Parameters<typeof akcjaZapiszProfilPodatkowy>[0]) => akcjaZapiszProfilPodatkowy(dane, 'firma-1');
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const WEJSCIE = {
@@ -61,6 +63,7 @@ const WEJSCIE = {
   zusOd: null,
   chorobowe: false,
   nrsZus: null,
+  inneOsoby: 'nie' as const,
   zakresV1: true,
 };
 
@@ -84,7 +87,7 @@ describe('zapis profilu podatkowego', () => {
   it('tylko właściciel i administrator', async () => {
     mocks.requireOrgRole.mockRejectedValueOnce(new ActionAuthError('Brak uprawnień do tej akcji.'));
     expect(await zapiszProfilPodatkowyAction(WEJSCIE)).toEqual({ success: false, error: 'Brak uprawnień do tej akcji.' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'firma-1' });
     expect(mocks.zapisy).toEqual([]);
   });
 
@@ -111,6 +114,28 @@ describe('zapis profilu podatkowego', () => {
     expect(mocks.zapisy).toEqual([]);
   });
 
+  // Z-099: bez odpowiedzi nie ma zapisu, a odpowiedzi dochodzą do wiersza.
+  it.each([
+    ['pelny', { inneOsoby: null }, 'inneOsoby'],
+    ['maly_zus_plus', { inneOsoby: undefined }, 'inneOsoby'],
+    ['preferencyjny', { zusOd: '2027-01-01' }, 'wylaczenieUlg'],
+    ['ulga_na_start', { zusOd: '2027-01-01', wylaczenieUlg: null }, 'wylaczenieUlg'],
+  ] as const)('etap %s bez odpowiedzi %o: odmowa przy polu, bez zapisu', async (zusEtap, z, pole) => {
+    const wynik = await zapiszProfilPodatkowyAction({ ...WEJSCIE, zusEtap, ...z });
+    expect(wynik).toMatchObject({ success: false, pole, error: expect.stringContaining('Brak odpowiedzi na pytanie') });
+    expect(mocks.zapisy).toEqual([]);
+  });
+
+  it('odpowiedzi idą do wiersza, a do pytania spoza etapu nie', async () => {
+    const wspolne = { ...WEJSCIE, inneOsoby: 'tak' as const, wylaczenieUlg: 'nie_wiem' as const };
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'preferencyjny', zusOd: '2027-01-01' });
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'maly_zus_plus' });
+    expect(mocks.zapisy.map((z) => [z.wiersz.zus_etap, z.wiersz.zus_inne_osoby, z.wiersz.zus_wylaczenie_ulg])).toEqual([
+      ['preferencyjny', 'tak', 'nie_wiem'],
+      ['maly_zus_plus', 'tak', null],
+    ]);
+  });
+
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {
     mocks.istniejace = [
       { id: 'p1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null },
@@ -131,6 +156,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },

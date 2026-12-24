@@ -1,0 +1,228 @@
+import { randomUUID } from 'node:crypto';
+
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
+import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/**
+ * Z-029 na prawdziwej bazie: miesiąc jednego klienta czytany sesją pracownika
+ * biura z firmą w nagłówku. A1 i A2 to klienci biura A (w A2 pracownik nie ma
+ * membership), B1 to klient innego biura, w którym pracownik ma membership.
+ */
+const m = vi.hoisted(() => ({ osoba: '', admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown> }));
+vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.klient(org) }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
+
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const opcje = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+const admin: SupabaseClient = environment
+  ? createClient(environment.url, environment.serviceRoleKey, opcje)
+  : (null as unknown as SupabaseClient);
+m.admin = admin;
+
+const uuid = (n: number) => `00290029-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [BIURO_A, BIURO_B, A1, A2, B1] = [uuid(901), uuid(902), uuid(1), uuid(2), uuid(3)] as const;
+const FIRMY = [A1, A2, B1];
+const PASS = 'RlsBiuroKlient2026Aa!';
+const OSOBY = ['pracownik', 'wlasciciel'] as const;
+const id = {} as Record<(typeof OSOBY)[number], string>;
+const email = (o: string) => `rls-biuro-klient-${o}@ksef-saas.test`;
+const TERAZ = new Date();
+
+m.klient = async (org) => {
+  const c = createClient(environment!.url, environment!.anonKey, { ...opcje, global: { headers: { 'x-active-org': org } } });
+  const { error } = await c.auth.signInWithPassword({ email: email(m.osoba), password: PASS });
+  if (error) throw error;
+  return c;
+};
+
+async function userId(adres: string): Promise<string> {
+  for (let page = 1; page < 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const hit = data.users.find((u) => u.email?.toLowerCase() === adres);
+    if (hit) return hit.id;
+    if (data.users.length < 1000) break;
+  }
+  const { data, error } = await admin.auth.admin.createUser({ email: adres, password: PASS, email_confirm: true });
+  if (error || !data.user) throw error ?? new Error('createUser');
+  return data.user.id;
+}
+
+async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<string> {
+  const nowy = { id: randomUUID(), ...wiersz };
+  const { error } = await admin.from(tabela).insert(nowy);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+  return nowy.id;
+}
+
+const TABELE = ['biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
+async function wyczysc() {
+  for (const tabela of TABELE) {
+    const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
+    if (error) throw new Error(`${tabela}: ${error.message}`);
+  }
+}
+async function sprzatnij() {
+  await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
+  await wyczysc();
+  await admin.from('memberships').delete().in('organization_id', FIRMY);
+}
+
+const koszt = (pola: Record<string, unknown> = {}, tenant: string = A1) =>
+  zapisz('expenses', {
+    tenant_id: tenant, created_by: id.wlasciciel, source: 'manual', seller_name: 'Dostawca testowy', seller_nip: '5252241585',
+    issue_date: '2026-11-10', net_amount: 100, vat_amount: 23, gross_amount: 123, is_reviewed: false, ...pola,
+  });
+let numer = 100;
+const faktura = (pola: Record<string, unknown> = {}, tenant: string = A1) =>
+  zapisz('invoices', {
+    tenant_id: tenant, direction: 'outgoing', internal_number: `FV/0029/${++numer}`, invoice_type: 'VAT', invoice_kind: 'regular',
+    issue_date: '2026-11-10', payment_due_date: '2026-11-24', seller_nip: '9480000096', buyer_nip: '1234567890', net_total: 100, vat_total: 23,
+    gross_total: 123, fa3_data: {}, seller_data: {}, buyer_data: {}, ksef_status: 'accepted', ksef_environment: 'test',
+    ksef_number: `9480000096-20261110-${String(numer).padStart(12, '0')}-AB`, ...pola,
+  });
+const karta = (kind: string, payload: Record<string, unknown>, pola: Record<string, unknown> = {}) =>
+  zapisz('flo_proposals', {
+    tenant_id: A1, kind, topic_key: `test:${randomUUID()}`, title: 'Co to było?', body: 'Treść', fingerprint: 'x', payload, expires_at: '2099-01-01T00:00:00Z', ...pola,
+  });
+
+const wplyw = (tenant: string) =>
+  zapisz('payment_imports', {
+    tenant_id: tenant, provider: 'bank_file', account_iban: 'PL61109010140000071219812874', transaction_id: `v1:${randomUUID()}`, transaction_date: '2026-11-12',
+    amount: 50, file_format: 'mt940', import_batch_id: randomUUID(),
+  });
+
+async function czytaj(): Promise<DaneKlienta> {
+  const wynik = await czytajMiesiacKlienta(A1, '2026-11', TERAZ);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return wynik.dane;
+}
+const wiersz = (d: DaneKlienta, szukany: IdWiersza) => listaKontrolna(d).find((w) => w.id === szukany)!;
+
+describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => {
+  beforeAll(async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    for (const o of OSOBY) id[o] = await userId(email(o));
+    await sprzatnij();
+    const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
+    if (osoby.error) throw osoby.error;
+    const firmy = await admin.from('tenants').upsert([
+      { id: A1, nip: '9480000096', name: 'Klient A1', ksef_verified_at: '2026-01-02T10:00:00Z', ksef_verified_environment: 'test' },
+      { id: A2, nip: '9480000104', name: 'Klient A2', ksef_verified_at: null, ksef_verified_environment: null },
+      { id: B1, nip: '9480000110', name: 'Klient B1', ksef_verified_at: null, ksef_verified_environment: null },
+    ]);
+    if (firmy.error) throw firmy.error;
+    const flaga = await admin.from('tenant_feature_flags').upsert({ tenant_id: A1, ksiegowosc_enabled: true }, { onConflict: 'tenant_id' });
+    if (flaga.error) throw flaga.error;
+    for (const [firma, osoba, role] of [[A1, 'wlasciciel', 'owner'], [A1, 'pracownik', 'accountant'], [B1, 'pracownik', 'accountant']] as const) {
+      await zapisz('memberships', { organization_id: firma, user_id: id[osoba], role, status: 'active' });
+    }
+    await zapisz('biura', { id: BIURO_A, nazwa: 'Biuro testowe A' });
+    await zapisz('biura', { id: BIURO_B, nazwa: 'Biuro testowe B' });
+    await zapisz('biuro_pracownicy', { biuro_id: BIURO_A, user_id: id.pracownik, rola: 'pracownik' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: A1, rodzaj: 'dzialalnosc' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: A2, rodzaj: 'dzialalnosc' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'spolka' });
+  }, 60_000);
+
+  beforeEach(async () => {
+    m.osoba = 'pracownik';
+    await wyczysc();
+  });
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    if (hasDatabase) await sprzatnij();
+  });
+
+  it('każda część czyta się z bazy bez błędu, także w firmie bez danych', async () => {
+    const d = await czytaj();
+    const czesci = [d.ksef, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis];
+    expect(czesci.map((c) => c.ok)).toEqual(czesci.map(() => true));
+    expect(wyjatki(d)).toEqual({ otwarte: [], bledy: [] });
+    // Dawne potwierdzenie bez zapisanego certyfikatu to nie połączenie.
+    expect(d.ksef).toEqual({ ok: true, dane: 'brak' });
+  });
+
+  it.each([
+    ['bez membership w firmie klienta', 'pracownik', A2],
+    ['z membership w firmie innego biura', 'pracownik', B1],
+    ['właściciel firmy, który nie pracuje w biurze', 'wlasciciel', A1],
+  ])('%s: żadnych danych', async (_opis, osoba, firma) => {
+    m.osoba = osoba;
+    await koszt({}, firma);
+    await faktura({}, firma);
+    expect(await czytajMiesiacKlienta(firma, '2026-11', TERAZ)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  it('koszty, kopia, pytania, sprzedaż i wpływy składają się w listę i wyjątki', async () => {
+    const zakup = await faktura({ direction: 'incoming', origin: 'ksef_inbox' });
+    const zKsef = await koszt({ source: 'ksef_inbox', ksef_invoice_id: zakup });
+    const kopia = await koszt();
+    await zapisz('expense_ksef_copies', { tenant_id: A1, ksef_expense_id: zKsef, copy_expense_id: kopia, status: 'linked', copy_was_deductible: true });
+    const pytany = await koszt();
+    for (const expenseId of [zKsef, kopia, pytany]) await karta('expense.review', { expenseId });
+    await koszt({ issue_date: '2026-10-10' });
+    await faktura();
+    await faktura({ ksef_environment: 'production' });
+    await wplyw(A1);
+
+    const d = await czytaj();
+    expect(wiersz(d, 'koszty').zdanie).toBe('2 koszty na 246,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.');
+    expect(d.pytania.ok && d.pytania.dane.map((p) => p.kosztId)).toEqual([pytany]);
+    expect(wiersz(d, 'sprzedaz').zdanie).toBe('1 faktura na 100,00 zł netto, po dacie wystawienia.');
+    expect(wiersz(d, 'bank').zdanie).toBe('1 wpływ z wyciągu czeka na dopasowanie do faktury.');
+    expect(wyjatki(d).otwarte.map((w) => w.link)).toEqual([`/expenses/${zKsef}`]);
+  });
+
+  it('wpływy: tylko firma z nagłówka, także gdy pracownik ma dostęp do drugiej, a bez membership odmowa', async () => {
+    for (const firma of [A1, A2, A2, B1, B1, B1]) await wplyw(firma);
+    expect((await czytaj()).bank).toEqual({ ok: true, dane: { czekaja: 1, rozliczone: 0, czekajaKomplet: true, rozliczoneKomplet: true } });
+    const ile = async (firma: string) => {
+      const { data, error } = await ((await m.klient(firma)) as SupabaseClient).rpc('bank_operations');
+      return error ? error.code : (data as { pending_total: number }).pending_total;
+    };
+    expect([await ile(B1), await ile(A2)]).toEqual([3, '42501']);
+  });
+
+  it('wyjątek sprawdzony funkcją bazy znika i wraca dopiero po zmianie kwoty', async () => {
+    const expense = await koszt();
+    await koszt({ issue_date: '2026-10-10', is_reviewed: true });
+    const { klucz } = wyjatki(await czytaj()).otwarte[0]!;
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: klucz })).error).toBeNull();
+    for (let i = 0; i < 2; i++) expect(wyjatki(await czytaj()).otwarte).toEqual([]);
+    expect((await admin.from('expenses').update({ gross_amount: 124 }).eq('id', expense)).error).toBeNull();
+    expect(wyjatki(await czytaj()).otwarte).toHaveLength(1);
+  });
+
+  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
+    const expense = await koszt({ is_reviewed: true });
+    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done' });
+    const oPrzelewie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
+    for (const entity_id of [oKoszcie, oPrzelewie]) {
+      const { error } = await admin.from('audit_logs').insert({
+        tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id, metadata: { odpowiedz: 'nie_wiem' },
+      });
+      expect(error).toBeNull();
+    }
+    const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
+    expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    for (const p_klucz of klucze) {
+      expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz })).error).toBeNull();
+    }
+    expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
+  });
+});

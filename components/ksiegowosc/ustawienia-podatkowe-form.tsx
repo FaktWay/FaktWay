@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { zapiszProfilPodatkowyAction } from '@/app/actions/ksiegowosc-profil';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -32,6 +33,7 @@ import {
   type Forma,
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
+import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
  * Kreator ustawień podatkowych (plan księgowości JDG, K2, sekcja 8).
@@ -53,18 +55,25 @@ export function UstawieniaPodatkoweForm({
   /** Status VAT z ustawień firmy (D3). */
   statusVat: string;
 }) {
+  const firma = useFirmaKarty();
   const [validFrom, setValidFrom] = useState(domyslnyOd);
   const [forma, setForma] = useState<Forma | ''>(poczatkowa?.forma ?? '');
   const [stawka, setStawka] = useState<string>(poczatkowa?.stawkaDomyslna ? String(poczatkowa.stawkaDomyslna) : '');
   const [zusEtap, setZusEtap] = useState<EtapZus | ''>(poczatkowa?.zusEtap ?? '');
   const [zusOd, setZusOd] = useState(poczatkowa?.zusOd ?? '');
   const [chorobowe, setChorobowe] = useState(poczatkowa?.chorobowe ?? false);
+  const [odpowiedzi, setOdpowiedzi] = useState<Record<PoleZus, Odpowiedz | null>>({
+    inneOsoby: poczatkowa?.inneOsoby ?? null,
+    wylaczenieUlg: poczatkowa?.wylaczenieUlg ?? null,
+  });
   const [najem, setNajem] = useState(poczatkowa?.najem ?? false);
   const [nrsZus, setNrsZus] = useState(poczatkowa?.nrsZus ?? '');
   const [zakresV1, setZakresV1] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
+  const pytania = pytaniaEtapu(zusEtap);
+  const odpowiedz = (pole: PoleZus) => (pytania.some((p) => p.pole === pole) ? odpowiedzi[pole] : null);
   const zSkladkamiSpolecznymi = zusEtap === 'preferencyjny' || zusEtap === 'pelny';
 
   // Komunikat znika, gdy klient zmieni pole, którego dotyczy, albo pole, od którego ono zależy.
@@ -83,6 +92,8 @@ export function UstawieniaPodatkoweForm({
     zusEtap: zusEtap as EtapZus,
     zusOd: zusOd === '' ? null : zusOd,
     chorobowe: zSkladkamiSpolecznymi ? chorobowe : false,
+    inneOsoby: odpowiedz('inneOsoby'),
+    wylaczenieUlg: odpowiedz('wylaczenieUlg'),
     najem: forma === 'ryczalt' ? najem : false,
     nrsZus: nrsZus.trim() === '' ? null : nrsZus,
     zakresV1,
@@ -104,7 +115,7 @@ export function UstawieniaPodatkoweForm({
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = await zapiszProfilPodatkowyAction(wejscie());
+      const wynik = await zapiszProfilPodatkowyAction(wejscie(), firma);
       if (wynik.success) {
         toast.success('Ustawienia podatkowe zapisane');
       } else {
@@ -271,7 +282,7 @@ export function UstawieniaPodatkoweForm({
             disabled={!canEdit || pending}
             onValueChange={(v) => {
               setZusEtap(v as EtapZus);
-              wyczysc('zusEtap', 'zusOd');
+              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg');
             }}
           >
             {ETAPY_ZUS.map((e) => (
@@ -308,6 +319,36 @@ export function UstawieniaPodatkoweForm({
           />
         </div>
       </Field>
+
+      {pytania.map((p) => (
+        <Field key={p.pole} orientation="responsive">
+          <FieldContent>
+            <FieldLabel id={`profil-${p.pole}`}>{p.nazwa}</FieldLabel>
+            <FieldDescription id={`pytanie-${p.pole}`}>{p.pytanie}</FieldDescription>
+            {blad(p.pole)}
+          </FieldContent>
+          <div className="flex w-full flex-col gap-2 sm:w-64">
+            <RadioGroup
+              aria-labelledby={`profil-${p.pole}`}
+              aria-describedby={[`pytanie-${p.pole}`, opisBledu(p.pole)].filter(Boolean).join(' ')}
+              value={odpowiedzi[p.pole] ?? ''}
+              disabled={!canEdit || pending}
+              onValueChange={(v) => {
+                setOdpowiedzi((o) => ({ ...o, [p.pole]: v as Odpowiedz }));
+                wyczysc(p.pole);
+              }}
+            >
+              {ODPOWIEDZI.map((o) => (
+                <label key={o} className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem value={o} />
+                  {NAZWY_ODPOWIEDZI[o]}
+                </label>
+              ))}
+            </RadioGroup>
+          </div>
+        </Field>
+      ))}
+      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
 
       {zSkladkamiSpolecznymi ? (
         <Field orientation="horizontal">

@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/app/actions/vat-exemption', () => ({ updateVatExemptionAction: mocks.zapisz }));
 vi.mock('sonner', () => ({ toast: { success: mocks.sukces, error: mocks.blad } }));
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { VatExemptionForm } from '@/components/settings/vat-exemption-form';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,7 +54,7 @@ afterEach(() => {
 
 async function pokaz(initialBasis: string | null) {
   root = createRoot(host);
-  await act(async () => root!.render(<VatExemptionForm initialBasis={initialBasis} canEdit />));
+  await act(async () => root!.render(<FirmaKarty id="firma-karty"><VatExemptionForm initialBasis={initialBasis} canEdit /></FirmaKarty>));
 }
 
 async function wpisz(pole: HTMLInputElement, tekst: string) {
@@ -104,7 +105,7 @@ describe('formularz zwolnienia z VAT: pusta „Inna podstawa” nie zdejmuje zwo
     await act(async () => host.querySelector<HTMLElement>('#vat-exempt')!.click());
     await kliknijZapisz();
 
-    expect(mocks.zapisz).toHaveBeenCalledWith(null);
+    expect(mocks.zapisz).toHaveBeenCalledWith(null, 'firma-karty');
     expect(mocks.sukces).toHaveBeenCalledWith('Firma jest czynnym podatnikiem VAT');
   });
 
@@ -113,7 +114,7 @@ describe('formularz zwolnienia z VAT: pusta „Inna podstawa” nie zdejmuje zwo
     await wpisz(poleInnej(), 'art. 43 ust. 1 pkt 38 ustawy o VAT');
     await kliknijZapisz();
 
-    expect(mocks.zapisz).toHaveBeenCalledWith('art. 43 ust. 1 pkt 38 ustawy o VAT');
+    expect(mocks.zapisz).toHaveBeenCalledWith('art. 43 ust. 1 pkt 38 ustawy o VAT', 'firma-karty');
     expect(mocks.blad).not.toHaveBeenCalled();
   });
 
@@ -122,7 +123,7 @@ describe('formularz zwolnienia z VAT: pusta „Inna podstawa” nie zdejmuje zwo
     await pokaz(null);
     await kliknijZapisz();
 
-    expect(mocks.zapisz).toHaveBeenCalledWith(null);
+    expect(mocks.zapisz).toHaveBeenCalledWith(null, 'firma-karty');
     expect(mocks.sukces).toHaveBeenCalledWith('Firma jest czynnym podatnikiem VAT');
   });
 });

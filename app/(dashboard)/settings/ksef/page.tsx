@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { ksefApplicationUrl } from '@/lib/ksef/application-url';
@@ -94,7 +95,10 @@ export default async function KsefSettingsPage({
   if (!hasNip) {
     return (
       <FieldGroup>
-        <ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} />
+        {/* Formularz NIP-u jest tylko tutaj: przy istniejącym NIP-ie krok „warunki” nie zapisuje nic w firmie. */}
+        <FirmaKarty id={tenantId}>
+          <ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} />
+        </FirmaKarty>
       </FieldGroup>
     );
   }
@@ -144,7 +148,7 @@ export default async function KsefSettingsPage({
       {step === 'certyfikat' ? (
         <CertificateStep nip={nip} env={env} applicationUrl={ksefApplicationUrl(env)} />
       ) : null}
-      {step === 'pliki' ? <FilesStep reconfirm={reconfirm} /> : null}
+      {step === 'pliki' ? <FirmaKarty id={tenantId}><FilesStep reconfirm={reconfirm} /></FirmaKarty> : null}
       {step === 'polaczono' ? (
         <ConnectedStep
           name={tenant?.name ?? ''}

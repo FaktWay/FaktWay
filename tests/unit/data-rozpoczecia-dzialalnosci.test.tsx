@@ -63,10 +63,14 @@ vi.mock('@/app/actions/business-start', async (orig) => {
   };
 });
 
-import { updateBusinessStartAction } from '@/app/actions/business-start';
+import { updateBusinessStartAction as akcjaUpdateBusinessStart } from '@/app/actions/business-start';
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { BusinessStartForm } from '@/components/settings/business-start-form';
 import { businessStartSchema, isMissingColumnError, readTenantBusinessStart } from '@/lib/invoices/business-start';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const updateBusinessStartAction = (dane: Parameters<typeof akcjaUpdateBusinessStart>[0]) => akcjaUpdateBusinessStart(dane, 'ten-1');
 
 const TODAY = '2026-10-19';
 const CTX = { tenantId: 'ten-1', user: { id: 'u-1' }, role: 'owner' };
@@ -141,7 +145,7 @@ describe('updateBusinessStartAction', () => {
   it('rola odmówiona → błąd i brak zapisu', async () => {
     mocks.requireOrgRole.mockRejectedValue(new ActionAuthError('Brak uprawnień'));
     await expect(updateBusinessStartAction('2020-05-01')).resolves.toEqual({ success: false, error: 'Brak uprawnień' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'ten-1' });
     expect(mocks.updates).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
   });
@@ -237,7 +241,7 @@ describe('BusinessStartForm — zachowanie', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
-    act(() => root.render(<BusinessStartForm initialStartedOn={initial} canEdit today={TODAY} />));
+    act(() => root.render(<FirmaKarty id="ten-1"><BusinessStartForm initialStartedOn={initial} canEdit today={TODAY} /></FirmaKarty>));
   };
   afterEach(() => {
     act(() => root.unmount());
@@ -281,7 +285,7 @@ describe('BusinessStartForm — zachowanie', () => {
   it('„Wyczyść” wysyła null', async () => {
     mount('2024-03-01');
     await click('Wyczyść');
-    expect(mocks.actionSpy).toHaveBeenCalledWith(null);
+    expect(mocks.actionSpy).toHaveBeenCalledWith(null, 'ten-1');
   });
   it('bez zmiany (puste bez zapisanej daty, ta sama data) → akcja niewołana, bez audytu „null → null”', async () => {
     mount(null);
@@ -298,6 +302,6 @@ describe('BusinessStartForm — zachowanie', () => {
     mount('2024-03-01');
     type('2020-05-01');
     await click('Zapisz');
-    expect(mocks.actionSpy).toHaveBeenCalledWith('2020-05-01');
+    expect(mocks.actionSpy).toHaveBeenCalledWith('2020-05-01', 'ten-1');
   });
 });

@@ -71,6 +71,7 @@ function jsonAliases(columns?: string): [string, string][] {
 interface Tables {
   invoices: Row[];
   expenses: Row[];
+  expense_ksef_copies: Row[];
   payments: Row[];
   payment_imports: Row[];
   contractors: Row[];
@@ -119,6 +120,7 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
   const tables: Tables = {
     invoices: seed.invoices ?? [],
     expenses: seed.expenses ?? [],
+    expense_ksef_copies: seed.expense_ksef_copies ?? [],
     payments: seed.payments ?? [],
     payment_imports: seed.payment_imports ?? [],
     contractors: seed.contractors ?? [],

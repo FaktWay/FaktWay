@@ -1,0 +1,43 @@
+import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
+import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
+
+/** Dane ekranu „Miesiąc klienta” za listopad 2026 do testów listy kontrolnej i wyjątków (Z-029). */
+export const id = (n: number) => `00290290-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+export const koszt = (n: number, o: Partial<KosztKlienta> = {}): KosztKlienta => ({
+  id: id(n), dataWystawienia: '2026-11-10', dostawca: 'Hurtownia Testowa', nip: '5252241585', bruttoGr: 12_300, waluta: 'PLN', opisany: true, ...o,
+});
+
+export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({
+  id: id(900), biuro_id: id(901), tenant_id: id(1), miesiac: '2026-11-01', dokumenty_komplet_o: null, dokumenty_komplet_kto: null,
+  sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null, created_at: '2026-12-01T10:00:00Z', ...o,
+});
+
+const TERMIN = { rodzaj: 'zus', nominalny: '2026-12-20', faktyczny: '2026-12-21', przesuniety: true };
+export const SKLADKI = [
+  { ok: true, rodzaj: 'zus_spoleczne', kwotaGr: 42_086, spoleczneBezFpGr: 42_086, termin: TERMIN, wejscia: {}, wejsciaHash: 'a' },
+  { ok: true, rodzaj: 'zdrowotna', kwotaGr: 49_835, termin: TERMIN, wejscia: {}, wejsciaHash: 'b' },
+];
+/** Ryczałt z przychodem od stycznia pod pierwszym progiem: przy innym składka zdrowotna klienta biura ma „brak” (Z-102). */
+export const WYNIK_RYCZALTU = { miesiac: '2026-11', profil: { forma: 'ryczalt' }, zdrowotna: { przychodNarastajacoGr: 3_000_000 } };
+export const wyliczenie = (pozycje: unknown[] = SKLADKI, wynik: unknown = WYNIK_RYCZALTU) =>
+  ({ ok: true, wynik, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] }) as unknown as DaneMiesiaca;
+
+export const ok = <T>(dane: T) => ({ ok: true as const, dane });
+export const blad = (komunikat: string) => ({ ok: false as const, komunikat });
+
+/** Miesiąc bez uwag; test zmienia jedną część. */
+export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
+  miesiac: '2026-11',
+  rodzaj: 'dzialalnosc',
+  ksef: ok('polaczono' as const),
+  koszty: ok({ miesiac: [koszt(1), koszt(2)], historia: [koszt(3, { dataWystawienia: '2026-10-05', bruttoGr: 24_600 })] }),
+  sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 } }),
+  pytania: ok([]),
+  nieWiem: ok([]),
+  bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),
+  wyliczenie: ok(wyliczenie()),
+  zapis: ok(zapis({ zatwierdzono_o: '2026-12-05T10:00:00Z' })),
+  ...o,
+});

@@ -1,6 +1,7 @@
 // lib/exports/data-fetcher.ts
 // Pobieranie danych z DB do eksportów (uniform interface)
 
+import { numerDokumentu, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import { fetchAdvanceSettlementRows } from '@/lib/invoices/advance-settlement';
 import {
   assertKsefExpensesReadyForPln,
@@ -21,7 +22,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { filtryOkresuVat, nalezyDoOkresuVat, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
+import { filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -367,8 +368,18 @@ async function fetchInvoiceRows(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 }
 
-/** Ten sam wybór dla odczytu i dla kontroli środowiska KSeF (Z-072). */
-function wierszWOkresieVat(row: InvoiceRow, periodStart: string, periodEnd: string): boolean {
+/** Pola wiersza `invoices`, z których wynika miesiąc VAT sprzedaży. */
+export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_type' | 'issue_date' | 'sale_date' | 'fa3_data'> & {
+  invoice_kind: string | null;
+  origin: string | null;
+};
+
+export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
+  return okresVatSprzedazy(okresVatWejscieZWiersza(row));
+}
+
+/** Ten sam wybór dla odczytu, dla kontroli środowiska KSeF (Z-072) i dla Pulpitu (Z-089). */
+export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, periodEnd: string): boolean {
   return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
 }
 
@@ -384,7 +395,7 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 }
 
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
-function okresVatWejscieZWiersza(row: InvoiceRow): OkresVatWejscie {
+function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
   const flags = importedContentFlags(row.origin, row.fa3_data);
   return {
     invoiceType: mapInvoiceKind(row.invoice_kind),
@@ -484,7 +495,7 @@ async function fetchParentInvoices(
     const batch = ids.slice(from, from + 100);
     const { data, count, error } = await supabase
       .from('invoices')
-      .select('id, internal_number, ksef_number, fa3_data', { count: 'exact' })
+      .select('id, internal_number, ksef_number, origin, fa3_data', { count: 'exact' })
       .eq('tenant_id', tenantId)
       .eq('direction', rows[0]!.direction)
       .eq('ksef_status', 'accepted')
@@ -497,7 +508,7 @@ async function fetchParentInvoices(
     for (const p of data) {
       if (!batch.includes(p.id)) throw new Error('Linked invoice not found in organization');
       map.set(p.id, {
-        number: p.internal_number ?? p.ksef_number ?? '',
+        number: numerDokumentu({ internal_number: p.internal_number, origin: p.origin, numer_z_oryginalu: numerZOryginalu(p.fa3_data) }) ?? p.ksef_number ?? '',
         gtu: gtuMarkingsOfFa3(p.fa3_data),
         lines: gtuLinesOfFa3(p.fa3_data),
       });
@@ -628,7 +639,7 @@ function mapInvoiceRow(
   const lineProblems = [...(contentFlags.importedLineAmountProblems ?? []), ...attached.problems];
 
   return {
-    invoiceNumber: row.internal_number ?? row.ksef_number ?? '',
+    invoiceNumber: numerDokumentu({ internal_number: row.internal_number, origin: row.origin, numer_z_oryginalu: numerZOryginalu(row.fa3_data) }) ?? row.ksef_number ?? '',
     currency: row.currency,
     ...exchangeRateOf(row.fa3_data),
     invoiceType: mapInvoiceKind(row.invoice_kind),
@@ -857,14 +868,14 @@ export function attachKsefLineFields(
  * `invoice_kind = regular` (bez powiązań), a rodzaj z pliku zostaje
  * w `invoice_type`. JPK nie może ich policzyć jak zwykłej sprzedaży.
  */
-function importedDocumentType(row: InvoiceRow): JpkInvoice['importedDocumentType'] {
+function importedDocumentType(row: Pick<WierszOkresuVat, 'invoice_kind' | 'invoice_type'>): JpkInvoice['importedDocumentType'] {
   if (row.invoice_kind !== 'regular') return undefined;
   const type = (row.invoice_type ?? '').toUpperCase();
   return type === 'KOR' || type === 'ZAL' || type === 'ROZ' ? type : undefined;
 }
 
 function mapInvoiceKind(
-  kind: InvoiceRow['invoice_kind'],
+  kind: string | null,
 ): JpkInvoice['invoiceType'] {
   switch (kind) {
     case 'correction':

@@ -100,6 +100,8 @@ const RODZAJ_KODU: Record<MobileApiErrorCode, RodzajBledu> = {
   // Zapisy ustawień (M10c): zdanie z serwera, przy `settings_invalid` pod polem.
   settings_invalid: 'odmowa',
   password_code_required: 'odmowa',
+  // Kwoty od biura (Z-046): zdanie serwera, a ekran wczytuje kwoty od nowa.
+  amounts_changed: 'odmowa',
 };
 
 /** Kod błędu z ciała `{ error: { code } }`, gdy jest w kontrakcie. */

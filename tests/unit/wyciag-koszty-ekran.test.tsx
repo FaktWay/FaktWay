@@ -70,6 +70,7 @@ function windowMock(names: { root: string; content: string; role: string }) {
 vi.mock('@/components/ui/dialog', windowMock({ root: 'Dialog', content: 'DialogContent', role: 'dialog' }));
 vi.mock('@/components/ui/alert-dialog', windowMock({ root: 'AlertDialog', content: 'AlertDialogContent', role: 'alertdialog' }));
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { BankView } = await import('@/components/bank/bank-view');
 const { dopasujKoszty } = await import('@/lib/import/bank/koszty');
 import type { BankOperationsData } from '@/lib/import/bank/ekran';
@@ -121,7 +122,7 @@ const tekst = () => (container.textContent ?? '').replace(/[  ]/g, ' ');
 const buttons = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(element: HTMLElement | undefined) {
   if (!element) throw new Error('brak elementu');
@@ -173,7 +174,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
       },
       expenseIds: [A],
       matchKind: 'ksef_number',
-    });
+    }, 'firma-karty');
     expect(toast.success).toHaveBeenCalledWith('Zapisano zapłatę kosztu FV/7/11/2026.');
     expect(router.refresh).toHaveBeenCalled();
     expect(tekst()).not.toContain('numer KSeF w tytule, kwota i rachunek');
@@ -200,7 +201,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
     await klik(dialog.querySelector<HTMLInputElement>('input[aria-label^="Koszt FV/7/11/2026"]')!);
 
     await klik(buttons('Zapisz zapłatę', dialog)[0]);
-    expect(actions.confirmExpense).toHaveBeenCalledWith(expect.objectContaining({ expenseIds: [B], matchKind: 'amount' }));
+    expect(actions.confirmExpense).toHaveBeenCalledWith(expect.objectContaining({ expenseIds: [B], matchKind: 'amount' }), 'firma-karty');
   });
 
   it('„Pomiń” pyta o zgodę, mówi, czego nie zapiszemy, i woła pominięcie z samym przelewem', async () => {
@@ -212,7 +213,8 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('Tytułu przelewu, nazwy ani rachunku odbiorcy nie zapiszemy');
     expect(actions.skipExpense).not.toHaveBeenCalled();
     await klik(buttons('Pomiń przelew')[0]);
-    expect(actions.skipExpense).toHaveBeenCalledWith({ fileFormat: 'camt053', przelew: expect.objectContaining({ key: KEY_B, amountGrosze: -50000 }) });
+    expect(actions.skipExpense).toHaveBeenCalledWith({ fileFormat: 'camt053', przelew: expect.objectContaining({ key: KEY_B, amountGrosze: -50000 }) }, 'firma-karty');
+    expect(actions.importFile.mock.calls.at(-1)![0].get('tenantId')).toBe('firma-karty');
     expect(tekst()).not.toContain('ZA LISTOPAD');
   });
 
@@ -225,7 +227,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
     await klik(buttons('Cofnij')[0]);
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('wgraj wyciąg jeszcze raz');
     await klik(buttons('Cofnij zapłatę')[0]);
-    expect(actions.undoExpense).toHaveBeenCalledWith(OP_DONE);
+    expect(actions.undoExpense).toHaveBeenCalledWith(OP_DONE, 'firma-karty');
 
     await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite={false} expenses={decyzje} canWriteExpenses={false} />);
     expect(tekst()).toContain('Księgowa ma tu wgląd');

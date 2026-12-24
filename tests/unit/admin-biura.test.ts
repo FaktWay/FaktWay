@@ -255,6 +255,25 @@ describe('pracownicy biura', () => {
   });
 });
 
+describe('drugie okno zmienia rolę między odczytem a zapisem', () => {
+  it.each([
+    ['usunięcie', () => usunPracownikaAction(BIURO, WIERSZ_ANNY)],
+    ['zmiana roli', () => zmienRoleAction(BIURO, WIERSZ_ANNY, 'pracownik')],
+  ])('%s: spóźniony zapis nie trafia w osobę, która ma już inną rolę', async (_opis, pierwszeOkno) => {
+    db.tables.biuro_pracownicy![1]!.rola = 'wlasciciel';
+    // Pierwsze okno zna już rolę Anny i liczy właścicieli; w tej chwili drugie okno kończy swoją zmianę.
+    poZapytaniu = async (_nr, odpowiedz) => {
+      poZapytaniu = (_n, o) => o;
+      expect(await zmienRoleAction(BIURO, WIERSZ_ANNY, 'pracownik')).toMatchObject({ success: true });
+      return odpowiedz;
+    };
+    expect(await pierwszeOkno()).toEqual({ success: false, error: expect.stringMatching(/nie ma już tej osoby/i) });
+    expect(role(BIURO)).toEqual([[ANNA.id, 'pracownik'], [PIOTR.id, 'wlasciciel']]);
+    // Jedyny wpis jest z drugiego okna.
+    expectJedenWpis('admin.biuro.member_role_changed', BIURO, { osoba_id: ANNA.id, rola: 'pracownik', poprzednia: 'wlasciciel' });
+  });
+});
+
 describe('awaria bazy w środku zmiany', () => {
   const AWARIA = { code: '08006', message: 'awaria' };
   /** Zapis wszedł, ale jego odpowiedź zginęła. */
@@ -337,6 +356,19 @@ describe('strony operatora', () => {
     expect(wiersz('Biuro Pokazowe')).toContain('>Demo<');
     expect(wiersz('Biuro Próbne')).not.toContain('>Demo<');
     expect(html).toContain('Załóż biuro');
+  });
+
+  it('biuro bez właściciela ma na liście znacznik, który znika po wyznaczeniu następcy (Z-059)', async () => {
+    const wiersz = async () =>
+      renderToStaticMarkup(await BiuraPage()).split('<tr').find((w) => w.includes('Biuro Próbne'))!;
+    expect(await wiersz()).not.toContain('bez właściciela');
+
+    // Usunięcie konta właściciela zabiera jego wiersz kaskadą; pracownik zostaje.
+    db.tables.biuro_pracownicy = db.tables.biuro_pracownicy!.filter((p) => p.id !== WIERSZ_ANNY);
+    expect(await wiersz()).toContain('>bez właściciela<');
+
+    expect(await zmienRoleAction(BIURO, WIERSZ_PIOTRA, 'wlasciciel')).toMatchObject({ success: true });
+    expect(await wiersz()).not.toContain('bez właściciela');
   });
 
   it('błąd odczytu nie udaje pustej listy, a nieznane biuro to 404', async () => {

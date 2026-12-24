@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { after } from 'next/server';
 import { assertDashboardShellAccess, getDashboardOrgSwitcherProps, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import DashboardProfileMenu from '@/app/(dashboard)/_components/dashboard-profile-menu';
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { DashboardRouteFlags } from '@/components/dashboard/dashboard-route-flags';
 import { KsefHealthBanner } from '@/app/(dashboard)/_components/ksef-health-banner';
 import { AppHeader } from '@/components/dashboard/app-header';
@@ -23,7 +24,7 @@ import { PortalContainerProvider } from '@/components/ui/portal-container';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { REMEMBER_ME_COOKIE, REMEMBER_ME_VALUE } from '@/lib/auth/device-cookies';
-import { nazwaBiura, pokazPanelBiura } from '@/lib/biuro/dostep';
+import { biuroDemo, nazwaBiura, pokazPanelBiura } from '@/lib/biuro/dostep';
 import type { RamkaBiura } from '@/lib/biuro/nawigacja';
 import { getAllHelpArticles } from '@/lib/help/articles';
 import { noteTenantActivityThrottled } from '@/lib/ksef/inbox-activity';
@@ -35,11 +36,12 @@ import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
  */
 async function ramkaBiura(maFirme: boolean): Promise<RamkaBiura | null> {
   if (!(await pokazPanelBiura())) return null;
-  const [nazwa, firma] = await Promise.all([
+  const [nazwa, firma, demo] = await Promise.all([
     nazwaBiura(),
     maFirme ? getDashboardOrgSwitcherProps().then(({ activeName }) => activeName) : null,
+    biuroDemo(),
   ]);
-  return { nazwa, firma };
+  return { nazwa, firma, daneDemo: demo !== null };
 }
 
 /**
@@ -164,7 +166,11 @@ export default async function DashboardLayout({
                 <Suspense fallback={null}>
                   <OdczytZdjeciaBaner />
                 </Suspense>
-                {children}
+                {/* `key`: po zmianie firmy strona montuje się od nowa, więc wartości
+                    wpisane w formularz firmy A nie zostają na ekranie firmy B. */}
+                <FirmaKarty key={activeOrg ?? 'bez-firmy'} id={activeOrg ?? ''}>
+                  {children}
+                </FirmaKarty>
               </div>
               <Footer />
             </div>

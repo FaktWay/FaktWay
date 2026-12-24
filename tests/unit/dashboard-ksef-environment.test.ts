@@ -9,6 +9,8 @@ vi.mock('@/lib/ksef/claim-environment', () => ({
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 
+import { warunekOr } from './helpers/warunek-or';
+
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 type Invoice = {
   id: string;
@@ -78,6 +80,10 @@ function queryClient(source: Invoice[], failRangeStart?: number) {
         },
         lt: (column: 'issue_date', value: string) => {
           predicates.push((row) => row[column] < value);
+          return builder;
+        },
+        or: (filters: string) => {
+          predicates.push(warunekOr<Invoice>(filters));
           return builder;
         },
         order: (column: string) => {

@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateCompanyBankAccountAction } from '@/app/actions/company-bank-account';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -25,6 +26,7 @@ export function CompanyBankAccountForm({
   /** Właściciel i administrator; pozostali widzą numer bez możliwości zmiany. */
   canEdit: boolean;
 }) {
+  const firma = useFirmaKarty();
   const [value, setValue] = useState(initialAccount ? rachunekFirmyDoCzytania(initialAccount) : '');
   const [saved, setSaved] = useState(initialAccount);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function CompanyBankAccountForm({
     setFieldError(null);
     if (numer === saved) return;
     startTransition(async () => {
-      const result = await updateCompanyBankAccountAction(numer).catch(() => ({
+      const result = await updateCompanyBankAccountAction(numer, firma).catch(() => ({
         success: false as const,
         error: 'Nie udało się zapisać rachunku firmy. Sprawdź połączenie i spróbuj ponownie.',
       }));

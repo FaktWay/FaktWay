@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import { createAdminClient } from '@/lib/supabase/server';
 import type { createClient } from '@/lib/supabase/server';
 import { deleteUserSupportConversations } from '@/lib/support/retention';
+import { usunBiuraBezNikogo } from './account-deletion-steps';
 import { findOrganizationsBlockingDeletion, GdprDeletionBlockedError } from './deletion-blockers';
 
 import { GDPR_COOLING_OFF_DAYS } from './deletion-constants';
@@ -194,6 +195,8 @@ export async function executeGdprRequest(requestId: string): Promise<{ ok: boole
     // rozmowy z treścią bez właściciela. Po sprawdzeniach (odmowa = brak skutków),
     // przed anonimizacją i deleteUser; błąd zostawia konto nietknięte.
     await deleteUserSupportConversations(admin, userId);
+    // Skład biura z dnia wykonania: przez 14 dni ktoś mógł dojść albo odejść.
+    await usunBiuraBezNikogo(admin, userId);
     const anonRpc = await (
       admin.rpc as unknown as (
         fn: 'anonymize_user_audit_logs', args: { p_user_id: string },
