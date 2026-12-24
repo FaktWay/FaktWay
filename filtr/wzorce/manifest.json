@@ -8,19 +8,28 @@
       { "regula": "R-0041", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "d26cc64cbf61605fcf7c175c3828effaf40bfcab8a41e51e59ed6e305d50e0da" },
       { "regula": "R-0042", "wersja": 2, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b0ced1d01013874260c3ffa632fceb8006a47b935214ffd87c94b37c8a2b145c" },
       { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" },
-      { "regula": "R-0048", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "f2858d6c3cd54d650b4be3f28f28f7b0dcb4f70de09a6544e4d799879de55a12" }
+      { "regula": "R-0048", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "f2858d6c3cd54d650b4be3f28f28f7b0dcb4f70de09a6544e4d799879de55a12" },
+      { "regula": "R-0001", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "d7f329e863321aa297c4257f3d49cbc5de9f917ef21ac805729d05db69b9d7e6" },
+      { "regula": "R-0004", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b4105c565f2472dc2777ca5d345136bd1d04a8c7ba55603e61b1895e2499f9a4" },
+      { "regula": "R-0045", "wersja": 2, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "adc83171c1c16a8625d00d0677661e835ab6d78afe041d4a450b0410e6da7a0d" },
+      { "regula": "R-0046", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "8a8ca43836b90d3c9dbdabe04eea1691905517e7faa03b3c10f4ff46da54ff28" }
     ],
     "filtr/przepisy/pomocnicze.json": [
       { "regula": "R-0002", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "3a3baaa122a60469a4dee51c728c7e782751a08e4722bbcfea8fcdd6050ae49f" },
-      { "regula": "R-0005", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "58378285ca6948fca0ce10cd80f4e8b15427a7930f76642d18090f6f231e90c8" }
+      { "regula": "R-0005", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "58378285ca6948fca0ce10cd80f4e8b15427a7930f76642d18090f6f231e90c8" },
+      { "regula": "R-0001", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "d7f329e863321aa297c4257f3d49cbc5de9f917ef21ac805729d05db69b9d7e6" },
+      { "regula": "R-0004", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b4105c565f2472dc2777ca5d345136bd1d04a8c7ba55603e61b1895e2499f9a4" }
     ],
     "lib/ksiegowosc/parametry/2026.ts": [
       { "regula": "R-0002", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "3a3baaa122a60469a4dee51c728c7e782751a08e4722bbcfea8fcdd6050ae49f" },
-      { "regula": "R-0040", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "01dcea7857f1910d1ae45f00d64e92f6bee1fdfa9316f2d294c592e20bf4741c" }
+      { "regula": "R-0040", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "01dcea7857f1910d1ae45f00d64e92f6bee1fdfa9316f2d294c592e20bf4741c" },
+      { "regula": "R-0001", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "d7f329e863321aa297c4257f3d49cbc5de9f917ef21ac805729d05db69b9d7e6" }
     ],
     "lib/ksiegowosc/parametry/2027.ts": [
       { "regula": "R-0005", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "58378285ca6948fca0ce10cd80f4e8b15427a7930f76642d18090f6f231e90c8" },
-      { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" }
+      { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" },
+      { "regula": "R-0004", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b4105c565f2472dc2777ca5d345136bd1d04a8c7ba55603e61b1895e2499f9a4" },
+      { "regula": "R-0045", "wersja": 2, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "adc83171c1c16a8625d00d0677661e835ab6d78afe041d4a450b0410e6da7a0d" }
     ],
     "lib/ksiegowosc/parametry/index.ts": [
       { "regula": "R-0043", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "be8f32819b00ef0481b50226a6c3f1cac51d1318a4efe317f3cdc381da91e52b" }
@@ -30,7 +39,9 @@
     ],
     "lib/ksiegowosc/parametry/zrodla.ts": [
       { "regula": "R-0002", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "3a3baaa122a60469a4dee51c728c7e782751a08e4722bbcfea8fcdd6050ae49f" },
-      { "regula": "R-0005", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "58378285ca6948fca0ce10cd80f4e8b15427a7930f76642d18090f6f231e90c8" }
+      { "regula": "R-0005", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "58378285ca6948fca0ce10cd80f4e8b15427a7930f76642d18090f6f231e90c8" },
+      { "regula": "R-0001", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "d7f329e863321aa297c4257f3d49cbc5de9f917ef21ac805729d05db69b9d7e6" },
+      { "regula": "R-0004", "wersja": 1, "commit": "76345aa2e675c70f612aba6d347a0e5b46b4dba5", "sha256": "b4105c565f2472dc2777ca5d345136bd1d04a8c7ba55603e61b1895e2499f9a4" }
     ],
     "lib/ksiegowosc/parametry/terminy.ts": [
       { "regula": "R-0007", "wersja": 3, "commit": "2ba226036c66e2b4629472a1178fcc2ad23a7281", "sha256": "f010486f4bd3757d35817d1749c90cfcab22fe4290ed00de164d341ee5a440aa" },

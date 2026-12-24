@@ -1,21 +1,24 @@
-import { liczba } from './liczba';
+import { liczba, nieznana } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
+  BRAK_REGULY_FUNDUSZU_PRACY,
   LIMIT_VAT,
   ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
   PLACA_MINIMALNA_2026,
+  PRAWO_PRZEDSIEBIORCOW,
+  USTAWA_SUS,
+  USTAWA_WYPADKOWA,
   USTAWA_ZDROWOTNA,
-  ZUS_KOMUNIKAT_2026,
   ZUS_SKLADKI_2026,
 } from './zrodla';
 
 /**
  * Parametry 2026. Każda liczba sprawdzona 5.11.2026 w źródle urzędowym
  * (`zrodla.ts`); `sprawdzila: null`, dopóki nie potwierdzi ich księgowa
- * (warunek B4 w sekcji 11 planu). Składka zdrowotna: podpis dwóch kluczy
- * księgowej AI i ponowny odczyt aktów 23.12.2026.
+ * (warunek B4 w sekcji 11 planu). Składki ZUS i zdrowotna: podpis dwóch
+ * kluczy księgowej AI i ponowny odczyt aktów 23.12.2026.
  *
  * Kontrola spójności: stopy i podstawy ZUS dają co do grosza kwoty z tabeli
  * ZUS (1 926,76 zł i 456,18 zł), a 9 % podstawy z przeciętnego wynagrodzenia
@@ -138,44 +141,62 @@ export const PARAMETRY_2026: ParametryRoku = {
   },
   zus: {
     liczby: {
-      placaMinimalna: liczba(480_600, 'gr', ZUS_KOMUNIKAT_2026, 'wysoka', {
-        uwagi: 'Rozporządzenie Rady Ministrów z 11.09.2025, Dz.U. 2025 poz. 1242.',
+      placaMinimalna: liczba(480_600, 'gr', PLACA_MINIMALNA_2026, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„Od dnia 1 stycznia 2026 r. ustala się minimalne wynagrodzenie za pracę w wysokości 4806 zł”.',
       }),
-      prognozowanePrzecietneWynagrodzenie: liczba(942_000, 'gr', ZUS_KOMUNIKAT_2026, 'wysoka', {
-        uwagi: 'Obwieszczenie MRPiPS z 19.11.2025, M.P. 2025 poz. 1206.',
+      prognozowanePrzecietneWynagrodzenie: liczba(942_000, 'gr', 'Obwieszczenie MRPiPS z 19.11.2025, M.P. 2025 poz. 1206', 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„przyjęta do jej ustalenia kwota prognozowanego przeciętnego wynagrodzenia wynosi 9420 zł”.',
       }),
-      podstawaPelnaProc: liczba(6000, 'pb', ZUS_KOMUNIKAT_2026, 'wysoka', {
-        uwagi: 'Art. 18 ust. 8 ustawy o systemie ubezpieczeń społecznych: podstawa 5 652 zł.',
+      podstawaPelnaProc: liczba(6000, 'pb', `${USTAWA_SUS}, art. 18 ust. 8`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„nieniższa jednak niż 60 % prognozowanego przeciętnego wynagrodzenia miesięcznego”: podstawa 5 652 zł.',
       }),
-      podstawaPreferencyjnaProc: liczba(3000, 'pb', ZUS_KOMUNIKAT_2026, 'wysoka', {
-        uwagi: 'Art. 18a ustawy o systemie ubezpieczeń społecznych: podstawa 1 441,80 zł.',
+      podstawaPreferencyjnaProc: liczba(3000, 'pb', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 441,80 zł.',
       }),
-      stopaEmerytalna: liczba(1952, 'pb', ZUS_KOMUNIKAT_2026, 'wysoka'),
-      stopaRentowa: liczba(800, 'pb', ZUS_KOMUNIKAT_2026, 'wysoka'),
-      stopaChorobowa: liczba(245, 'pb', ZUS_KOMUNIKAT_2026, 'wysoka'),
-      stopaWypadkowaDoMarca: liczba(167, 'pb', ZUS_SKLADKI_2026, 'srednia', {
+      stopaEmerytalna: liczba(1952, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„19,52 % podstawy wymiaru – na ubezpieczenie emerytalne”.',
+      }),
+      stopaRentowa: liczba(800, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 2`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„8,00 % podstawy wymiaru – na ubezpieczenia rentowe”.',
+      }),
+      stopaChorobowa: liczba(245, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 3`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: '„2,45 % podstawy wymiaru – na ubezpieczenie chorobowe”; dla przedsiębiorcy dobrowolne.',
+      }),
+      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi:
-          'Rok składkowy od 1.04.2025. ZUS liczy kwoty 2026 r. stopą 1,67 %; płatnik do 9 osób ' +
-          'stosuje 50 % najwyższej stopy dla grup (art. 28 ust. 1 ustawy wypadkowej).',
+          'Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy procentowej ustalonej na dany rok składkowy ' +
+          'dla grup działalności”. Najwyższa to 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874), a połowę ZUS podaje jako 1,67 %: ' +
+          `${ZUS_SKLADKI_2026}. Rok składkowy od 1.04.2025 do 31.03.2026.`,
       }),
-      stopaWypadkowaOdKwietnia: liczba(167, 'pb', ZUS_SKLADKI_2026, 'srednia', {
-        uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama tabela ZUS na cały 2026 r.',
+      stopaWypadkowaOdKwietnia: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
+        uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama najwyższa stopa 3,33 % i ta sama tabela ZUS na cały 2026 r.',
       }),
-      stopaFunduszPracy: liczba(245, 'pb', ZUS_SKLADKI_2026, 'wysoka', {
+      stopaFunduszPracy: nieznana('pb', BRAK_REGULY_FUNDUSZU_PRACY),
+      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi:
-          'Fundusz Pracy i Fundusz Solidarnościowy razem. W tabeli ZUS jest przy podstawie ' +
-          'pełnej, a przy preferencyjnej go nie ma.',
+          '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +
+          'Składka zdrowotna jest płatna.',
       }),
-      ulgaNaStartMiesiecy: liczba(6, 'mies', 'art. 18 ust. 1 ustawy Prawo przedsiębiorców (Dz.U. 2025 poz. 1480)', 'srednia', {
-        odczyt: '2026-11-04',
+      preferencyjnyMiesiecy: liczba(24, 'mies', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi:
-          'Liczba miesięcy z planu (sekcja 5, odczyt 4.11.2026), bez ponownego odczytu ustawy. ' +
-          'Ulga zwalnia tylko ze składek społecznych, zdrowotna płatna (ZUS, tabela 2026, pkt 3).',
-      }),
-      preferencyjnyMiesiecy: liczba(24, 'mies', ZUS_KOMUNIKAT_2026, 'wysoka', {
-        uwagi: 'Art. 18a ustawy o systemie ubezpieczeń społecznych: pierwsze 24 miesiące kalendarzowe.',
+          '„w okresie pierwszych 24 miesięcy kalendarzowych od dnia rozpoczęcia wykonywania działalności gospodarczej”; ' +
+          'po uldze na start od dnia objęcia ubezpieczeniami (art. 18aa ust. 3).',
       }),
     },
-    sprawdzila: null,
+    // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
+    // Kolejność dat: reguły zatwierdzone 20 grudnia, akty odczytane ponownie przy wpisie 23 grudnia.
+    // Podpis odsłania kwoty tylko pracownikowi biura (Z-018): tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1', data: '2026-12-20' },
   },
 };

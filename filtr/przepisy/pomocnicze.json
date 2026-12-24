@@ -303,11 +303,27 @@
       "powod": "data odczytu źródeł"
     },
     {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#USTAWA_SUS",
+      "powod": "opis źródła"
+    },
+    {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#USTAWA_WYPADKOWA",
+      "powod": "opis źródła"
+    },
+    {
       "symbol": "lib/ksiegowosc/parametry/zrodla.ts#USTAWA_ZDROWOTNA",
       "powod": "opis źródła"
     },
     {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#PRAWO_PRZEDSIEBIORCOW",
+      "powod": "opis źródła"
+    },
+    {
       "symbol": "lib/ksiegowosc/parametry/zrodla.ts#PLACA_MINIMALNA_2026",
+      "powod": "opis źródła"
+    },
+    {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#BRAK_REGULY_FUNDUSZU_PRACY",
       "powod": "opis źródła"
     },
     {

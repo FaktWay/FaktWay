@@ -29,19 +29,31 @@ export const LIMIT_VAT =
   'https://www.biznes.gov.pl/pl/portal/00246';
 
 /**
- * Akty, z których są liczby składki zdrowotnej (teksty jednolite, odczyt
+ * Akty, z których są liczby składek ZUS i zdrowotnej (teksty jednolite, odczyt
  * 23.12.2026). Strony ZUS wyżej są kontrolą pomocniczą, nie źródłem tych liczb.
  */
 export const ODCZYT_SKLADEK = '2026-12-23';
 
+export const USTAWA_SUS = 'ustawa o systemie ubezpieczeń społecznych (t.j. Dz.U. 2026 poz. 1474)';
+
+export const USTAWA_WYPADKOWA =
+  'ustawa o ubezpieczeniu społecznym z tytułu wypadków przy pracy i chorób zawodowych (t.j. Dz.U. 2025 poz. 1644)';
+
 export const USTAWA_ZDROWOTNA =
   'ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych (t.j. Dz.U. 2025 poz. 1461)';
+
+export const PRAWO_PRZEDSIEBIORCOW = 'Prawo przedsiębiorców (t.j. Dz.U. 2026 poz. 1484)';
 
 export const PLACA_MINIMALNA_2026 = 'Rozporządzenie Rady Ministrów z 11.09.2025, Dz.U. 2025 poz. 1242, § 1';
 
 export const PLACA_MINIMALNA_2027 =
   'Rozporządzenie Rady Ministrów z 14.09.2026, Dz.U. 2026 poz. 1213, § 1, ' +
   'https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU20260001213/O/D20261213.pdf';
+
+/** Stopa bez wartości w obu latach (Z-023): pełnych składek nie pokazujemy, dopóki jej nie ma. */
+export const BRAK_REGULY_FUNDUSZU_PRACY =
+  'Fundusz Pracy i Fundusz Solidarnościowy: stopa i obowiązek nie mają zatwierdzonej reguły księgowej AI ' +
+  '(R-0096 i R-0097 czekają na rozstrzygnięcie). Wartość wraca razem z zatwierdzoną regułą.';
 
 /** Rok bez komunikatu na ten rok: liczba przeniesiona z ustawy, `pewnosc: 'srednia'`. */
 export const BEZ_ZAPOWIEDZI_ZMIAN =

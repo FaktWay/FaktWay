@@ -1928,6 +1928,10 @@
       "regula": "Minimalne wynagrodzenie: 4 806 zł w 2026 r., 4 950 zł w 2027 r.; od niego zależy podstawa preferencyjnego ZUS i minimum składki zdrowotnej.",
       "podstawa": [
         {
+          "akt": "rozporządzenie Rady Ministrów w sprawie wysokości minimalnego wynagrodzenia za pracę w 2026 r.",
+          "przepis": "Dz.U. 2025 poz. 1242"
+        },
+        {
           "akt": "rozporządzenie Rady Ministrów w sprawie wysokości minimalnego wynagrodzenia za pracę w 2027 r.",
           "przepis": "Dz.U. 2026 poz. 1213",
           "url": "https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU20260001213/O/D20261213.pdf"
@@ -1963,22 +1967,26 @@
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Płaca minimalna”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1."
     },
     {
       "id": "RP-ZUS-PELNY-01",
-      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia), Fundusz Pracy 2,45 % osobno.",
+      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Stopa Funduszu Pracy jest pusta, a bez niej program nie pokazuje pełnych składek.",
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
-          "przepis": "art. 18 ust. 8, art. 22"
+          "przepis": "art. 18 ust. 8, art. 22 ust. 1 (t.j. Dz.U. 2026 poz. 1474)"
         },
         {
-          "akt": "ustawa o promocji zatrudnienia i instytucjach rynku pracy",
-          "przepis": "Fundusz Pracy"
+          "akt": "ustawa o ubezpieczeniu społecznym z tytułu wypadków przy pracy i chorób zawodowych",
+          "przepis": "art. 28 ust. 1 (t.j. Dz.U. 2025 poz. 1644)"
+        },
+        {
+          "akt": "obwieszczenia MRPiPS o prognozowanym przeciętnym wynagrodzeniu",
+          "przepis": "M.P. 2025 poz. 1206 (9 420 zł na 2026 r.) i M.P. 2026 poz. 1098 (10 033 zł na 2027 r.)"
         }
       ],
       "obowiazuje": {
@@ -2024,17 +2032,17 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Kwoty 2027 zależą od ustawy budżetowej i komunikatu ZUS; porównać w e-Płatniku przed styczniem (protokół ręczny F14).",
+        "pytanie": "Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.).",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2, bez Funduszu Pracy."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2042,7 +2050,7 @@
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
-          "przepis": "art. 18a"
+          "przepis": "art. 18a ust. 1 i art. 18aa ust. 3 (t.j. Dz.U. 2026 poz. 1474)"
         }
       ],
       "obowiazuje": {
@@ -2074,17 +2082,17 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Potwierdzić preferencyjne składki 2026 (456,18 zł z chorobową) i liczenie 24 miesięcy od dnia startu etapu.",
+        "pytanie": "Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24?",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez)."
     },
     {
       "id": "RP-ZUS-ULGA-01",
@@ -2092,7 +2100,7 @@
       "podstawa": [
         {
           "akt": "Prawo przedsiębiorców",
-          "przepis": "art. 18 ust. 1"
+          "przepis": "art. 18 ust. 1 (t.j. Dz.U. 2026 poz. 1484)"
         }
       ],
       "obowiazuje": {
@@ -2120,17 +2128,17 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Potwierdzić 6 miesięcy ulgi na start liczone od dnia rozpoczęcia działalności, także w trakcie miesiąca.",
+        "pytanie": "Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca.",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1: 6 miesięcy."
     },
     {
       "id": "RP-ZUS-ETAP-01",

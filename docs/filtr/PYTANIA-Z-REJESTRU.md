@@ -71,15 +71,15 @@
 - **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Przypadki: G8, G9.
   - Reguła: Składka zdrowotna przy skali 9 %, przy liniowym 4,9 % dochodu z poprzedniego miesiąca (przychód minus koszty z KPiR minus składki społeczne zapłacone w tamtym miesiącu); za styczeń dochód z grudnia; nie mniej niż minimum roku składkowego (9 % płacy minimalnej).
   - Podstawa: art. 79 ust. 1, art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2c i 2d (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
-- **RP-ZUS-PELNY-01** (pewność średnia): Kwoty 2027 zależą od ustawy budżetowej i komunikatu ZUS; porównać w e-Płatniku przed styczniem (protokół ręczny F14).
-  - Reguła: Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia), Fundusz Pracy 2,45 % osobno.
-  - Podstawa: art. 18 ust. 8, art. 22 (ustawa o systemie ubezpieczeń społecznych); Fundusz Pracy (ustawa o promocji zatrudnienia i instytucjach rynku pracy).
-- **RP-ZUS-PREF-01** (pewność średnia): Potwierdzić preferencyjne składki 2026 (456,18 zł z chorobową) i liczenie 24 miesięcy od dnia startu etapu.
+- **RP-ZUS-PELNY-01** (pewność średnia): Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.).
+  - Reguła: Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Stopa Funduszu Pracy jest pusta, a bez niej program nie pokazuje pełnych składek.
+  - Podstawa: art. 18 ust. 8, art. 22 ust. 1 (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych); art. 28 ust. 1 (t.j. Dz.U. 2025 poz. 1644) (ustawa o ubezpieczeniu społecznym z tytułu wypadków przy pracy i chorób zawodowych); M.P. 2025 poz. 1206 (9 420 zł na 2026 r.) i M.P. 2026 poz. 1098 (10 033 zł na 2027 r.) (obwieszczenia MRPiPS o prognozowanym przeciętnym wynagrodzeniu).
+- **RP-ZUS-PREF-01** (pewność średnia): Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24?
   - Reguła: Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia, bez Funduszu Pracy.
-  - Podstawa: art. 18a (ustawa o systemie ubezpieczeń społecznych).
-- **RP-ZUS-ULGA-01** (pewność średnia): Potwierdzić 6 miesięcy ulgi na start liczone od dnia rozpoczęcia działalności, także w trakcie miesiąca.
+  - Podstawa: art. 18a ust. 1 i art. 18aa ust. 3 (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych).
+- **RP-ZUS-ULGA-01** (pewność średnia): Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca.
   - Reguła: Ulga na start: przez 6 miesięcy bez składek społecznych, składka zdrowotna płatna.
-  - Podstawa: art. 18 ust. 1 (Prawo przedsiębiorców).
+  - Podstawa: art. 18 ust. 1 (t.j. Dz.U. 2026 poz. 1484) (Prawo przedsiębiorców).
 - **RP-ZUS-ETAP-01** (pewność średnia): Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia. Przypadki: G13.
   - Reguła: Etap ZUS, który zaczyna się albo kończy w trakcie miesiąca (poza startem ulgi), daje brak samych składek społecznych z wyjściem (PUE ZUS, księgowa); ryczałt i zdrowotna liczą się dalej; zdrowotna za miesiąc startu w pełnej kwocie.
   - Podstawa: art. 18 ust. 9 (podstawa za niepełny miesiąc) (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych); art. 79 ust. 2 (składka miesięczna i niepodzielna) (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych); PLAN-KSIEGOWOSC-JDG §5 K4 (zasada programu).
