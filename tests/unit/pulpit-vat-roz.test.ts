@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
+
+import { warunekOr } from './helpers/warunek-or';
 
 /**
  * AUD-26: faktura rozliczeniowa (ROZ) trzyma w `net_total`/`vat_total`/
@@ -40,7 +41,7 @@ function database(): PageContext['supabase'] {
         },
         or(filter: string) {
           const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(filter);
-          predicates.push(m ? (r) => r.ksef_environment == null || r.ksef_environment !== m[1] : orPredicate(filter));
+          predicates.push(m ? (r) => r.ksef_environment == null || r.ksef_environment !== m[1] : warunekOr(filter));
           return query;
         },
         range(from: number, to: number) { window = [from, to]; return query; },

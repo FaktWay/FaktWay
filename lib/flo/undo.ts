@@ -18,6 +18,8 @@
  * agent ustawił. Jeśli ktoś ją zmienił ręcznie, cofnięcie się wycofuje.
  */
 
+import * as Sentry from '@sentry/nextjs';
+
 import type { AuditAction } from '@/lib/audit/log';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
@@ -327,11 +329,23 @@ export async function undoAction(
   // tego”; cofnięcie znaczy „zgodziłem się, a potem zmieniłem zdanie” — czyli
   // agent zrobił coś, czego człowiek po namyśle nie chciał. Zlepienie ich
   // w jeden zapis kasowało jedyną metrykę, która to mierzy.
-  await db
+  //
+  // Tylko karta wykonana (Z-069): zmienionej w międzyczasie nie nadpisujemy.
+  // Dane są już cofnięte, więc błąd tego zapisu nie może wyglądać jak nieudane
+  // cofnięcie. Idzie do Sentry, a karta zostaje „wykonana”.
+  const closed = await db
     .from('flo_proposals')
     .update({ status: 'dismissed', dismissed_reason: 'undone' })
     .eq('id', proposalId)
-    .eq('tenant_id', tenantId);
+    .eq('tenant_id', tenantId)
+    .eq('status', 'done')
+    .select('id');
+  if (closed.error) {
+    Sentry.captureException(new Error(`FLO: dane cofnięte, stan karty nie zapisany (${closed.error.message})`), {
+      tags: { job: 'flo-undo', kind: proposal.kind, tenant_id: tenantId },
+      extra: { proposalId },
+    });
+  }
 
   await logAuditSystem({
     tenantId: proposal.tenant_id,
@@ -346,6 +360,8 @@ export async function undoAction(
       rowId: record.rowId,
       op: record.op ?? 'restore',
       restored: Object.keys(record.before),
+      // `false`: dane cofnięte, a karta została w innym stanie albo jej zapis padł.
+      cardClosed: (closed.data ?? []).length > 0,
     },
   });
 

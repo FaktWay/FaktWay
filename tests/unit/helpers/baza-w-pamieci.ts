@@ -137,9 +137,9 @@ export function memoryClient(
       },
       // `null` nie spełnia warunku, jak w SQL (tekst „null” jest większy od każdej daty).
       gte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) >= String(v)); return q; },
-      lte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) <= String(v)); return q; },
+      lte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) <= String(v)); return q; },
       gt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) > String(v)); return q; },
-      lt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) < String(v)); return q; },
+      lt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) < String(v)); return q; },
       or: (expr: string) => {
         // Kontrola proweniencji data-fetchera: przyjęte bez środowiska albo z innego.
         const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(expr);

@@ -202,6 +202,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
+  'asset_sale.marked': 'Oznaczono sprzedaż rzeczy używanej w firmie',
+  'asset_sale.unmarked': 'Cofnięto oznaczenie sprzedaży rzeczy używanej w firmie',
   'ledger_inventory.created': 'Dodano spis z natury',
   'ledger_inventory.deleted': 'Usunięto spis z natury',
   'jpk_ewp.downloaded': 'Pobrano plik JPK_EWP',
@@ -284,6 +286,7 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
   'admin.biuro.member_removed': OPERATOR_BEZ_FIRMY,
   'ops.flag.disabled': 'Zapis bramki operatora (migracja 00100) bez tenant_id: reguła RLS dziennika klienta go nie pokazuje.',
   'biuro.updated': 'Zmiana nazwy albo logo biura (migracja 00243) bez tenant_id: dotyczy biura, nie firmy, więc dziennik klienta jej nie pokazuje.',
+  'biuro.deleted': 'Biuro zniknęło razem z kontem ostatniej osoby (lib/gdpr/account-deletion-steps.ts), bez tenant_id: dotyczy biura, nie firmy.',
 };
 
 /**

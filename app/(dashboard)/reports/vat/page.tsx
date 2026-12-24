@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { RiArrowDownCircleLine, RiArrowUpCircleLine, RiScales3Line } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { StatCell, StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
 import { JpkV7mPobierz, JpkV7mWyslij, NadwyzkaPoprzednia, PobierzUpo, SprawdzStatus } from '@/components/ksiegowosc/vat-akcje';
@@ -38,7 +39,7 @@ type DaneOk = Extract<DaneVat, { ok: true }>;
 
 const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 
-export default async function VatPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string }> }) {
+export default async function VatPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string; firma?: string }> }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'vat');
   if (!werdykt.wlaczony) notFound();
@@ -47,7 +48,8 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const dzis = todayInWarsaw();
   const miesiac = miesiacZParametrow(sp, dzis);
   const tytul = monthLabel(miesiac);
-  const nadwyzkaKlienta = nadwyzkaZAdresu(sp.nadwyzka);
+  // Adres przeżywa przełączenie firmy, więc kwota liczy się tylko w firmie, w której ją wpisano.
+  const nadwyzkaKlienta = sp.firma === ctx.tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const srodowisko = srodowiskoMf();
 
@@ -63,6 +65,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const adres = `/reports/vat?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">VAT</h1>
       <Card>
@@ -137,6 +140,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
         </>
       )}
     </div>
+    </FirmaKarty>
   );
 }
 

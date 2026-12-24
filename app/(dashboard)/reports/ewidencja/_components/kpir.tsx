@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
 import { SpisZNaturyForm, UsunSpisPrzycisk } from '@/components/ksiegowosc/spis-z-natury-form';
 import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-reczny-form';
@@ -11,6 +13,7 @@ import { brakiKpirOkresu, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkresu, type Kpir, 
 import { NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
 import type { WynikKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
+import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
 
 /**
  * KPiR w zakładce „Ewidencja” przy skali i liniowym (plan księgowości JDG,
@@ -28,6 +31,10 @@ function kolumnaWiersza(w: WierszKpir): string {
   return k ? NAZWY_KOLUMN[k] : '';
 }
 
+/** Oznaczenie Z-087 przy wpisie: sprzedaż w kolumnach 7 i 8, niezamortyzowana część rzeczy w 13. */
+export type PrzelacznikWpisu = (w: { id: string; dokument: string }, rodzaj?: 'sprzedaz' | 'koszt') => ReactNode;
+const RODZAJ_OZNACZENIA: Partial<Record<WpisKpir['kolumna'], 'sprzedaz' | 'koszt'>> = { k7: 'sprzedaz', k8: 'sprzedaz', k13: 'koszt' };
+
 const jestPrzychod = (w: WierszKpir) => w.kwoty.k7 !== 0 || w.kwoty.k8 !== 0;
 
 export function KpirModulu({
@@ -40,6 +47,7 @@ export function KpirModulu({
   dzis,
   canEdit,
   mozePobrac,
+  przelacznik,
 }: {
   wynik: WynikKpir;
   od: string;
@@ -50,6 +58,7 @@ export function KpirModulu({
   dzis: string;
   canEdit: boolean;
   mozePobrac: boolean;
+  przelacznik: PrzelacznikWpisu;
 }) {
   if (!wynik.ok) {
     return (
@@ -62,7 +71,7 @@ export function KpirModulu({
   return (
     <>
       <KpirMiesiaca kpir={wynik.kpir} od={od} doDnia={doDnia} tytul={tytul} />
-      <WpisyKpir wpisy={wynik.wpisy.filter((w) => w.data >= od && w.data <= doDnia)} domyslnaData={doDnia < dzis ? doDnia : dzis} canEdit={canEdit} />
+      <WpisyKpir wpisy={wynik.wpisy.filter((w) => w.data >= od && w.data <= doDnia)} domyslnaData={doDnia < dzis ? doDnia : dzis} canEdit={canEdit} przelacznik={przelacznik} />
       <SpisZNatury spisy={wynik.spisy} rok={rok} dzis={dzis} canEdit={canEdit} />
       <PlikJpkPkpir kpir={wynik.kpir} spisy={wynik.spisy} rok={rok} miesiac={miesiac} koniecMiesiaca={doDnia} dzis={dzis} mozePobrac={mozePobrac} />
     </>
@@ -93,11 +102,11 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
             </AlertDescription>
           </Alert>
         ) : null}
-        {pominiete.length > 0 ? (
-          <p className="text-muted-foreground text-xs">
-            Poza księgą: {pominiete.map((p) => p.numer).join(', ')}. {pominiete[0].powod}
+        {zdaniaPominietych('Poza księgą', pominiete).map((zdanie) => (
+          <p key={zdanie} className="text-muted-foreground text-xs">
+            {zdanie}
           </p>
-        ) : null}
+        ))}
         {wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu KPiR nie ma wpisów.</p>
         ) : (
@@ -169,7 +178,7 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
   );
 }
 
-function WpisyKpir({ wpisy, domyslnaData, canEdit }: { wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; domyslnaData: string; canEdit: boolean }) {
+function WpisyKpir({ wpisy, domyslnaData, canEdit, przelacznik }: { wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; domyslnaData: string; canEdit: boolean; przelacznik: PrzelacznikWpisu }) {
   return (
     <Card>
       <CardContent className="flex flex-col gap-4">
@@ -201,6 +210,7 @@ function WpisyKpir({ wpisy, domyslnaData, canEdit }: { wpisy: (WpisKpir & { rodz
                   <TableCell>
                     <span className="block">{w.dokument}</span>
                     <span className="text-muted-foreground block text-xs">{NAZWY_RODZAJOW_WPISU[w.rodzaj]}</span>
+                    {przelacznik(w, RODZAJ_OZNACZENIA[w.kolumna])}
                   </TableCell>
                   <TableCell className="max-w-48 text-xs whitespace-normal">{NAZWY_KOLUMN[w.kolumna]}</TableCell>
                   <TableCell className="text-right tabular-nums">{zl(w.kwotaGr)}</TableCell>

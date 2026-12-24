@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Zapis z otwartej karty trafia tylko do firmy tej karty (UX-01, druga część).
@@ -63,6 +63,22 @@ vi.mock('@/lib/supabase/server', () => {
 vi.mock('@/lib/supabase/admin', async () => ({ createAdminClient: (await import('@/lib/supabase/server')).createAdminClient }));
 
 type Akcja = (firma: string) => Promise<{ success: boolean; error?: string }>;
+function plikZFirma(tresc: string, firma: string | undefined): FormData {
+  const dane = new FormData();
+  dane.set('file', new File([tresc], 'plik.txt'));
+  if (firma !== undefined) dane.set('tenantId', firma);
+  return dane;
+}
+/** Wiersz z karty firmy A. */
+const ID_A = '33333333-3333-4333-8333-333333333333';
+const PRZELEW = {
+  fileFormat: 'camt053',
+  przelew: {
+    key: `v1:${'a'.repeat(64)}`, account: 'PL61109010140000071219812874', bookingDate: '2026-11-05', amountGrosze: -1000,
+    counterpartyName: null, counterpartyAccount: 'PL27114020040000300201355387', title: null, reference: null,
+  },
+};
+
 /** Dane są poprawne na tyle, żeby bez sprawdzenia firmy akcja doszła do bazy. */
 const AKCJE: Array<[string, Akcja]> = [
   ['rachunek firmy', async (f) => (await import('@/app/actions/company-bank-account')).updateCompanyBankAccountAction(null, f)],
@@ -72,7 +88,51 @@ const AKCJE: Array<[string, Akcja]> = [
   ['zwolnienie z VAT', async (f) => (await import('@/app/actions/vat-exemption')).updateVatExemptionAction('art. 113 ust. 1 ustawy o VAT', f)],
   ['usunięcie logo', async (f) => (await import('@/app/actions/company-logo')).deleteCompanyLogoAction(f)],
   ['certyfikat KSeF', async (f) => (await import('@/components/settings/actions')).uploadCertificateAction({ certificate: 'YQ==', privateKey: 'YQ==' }, f)],
+  ['urząd skarbowy', async (f) => (await import('@/app/actions/tax-office')).updateTaxOfficeAction('1433', f)],
+  ['wysyłka JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).wyslijJpkV7mAction({ miesiac: '2026-10', nadwyzka: 0, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01', email: 'jan@example.test', kwotaGr: 100 }, f)],
+  ['wpis w ewidencji', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajWpisRecznyAction({} as never, f)],
+  ['wpis w KPiR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajWpisKpirAction({} as never, f)],
+  ['spis z natury', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajSpisAction({} as never, f)],
+  ['ustawienia podatkowe', async (f) => (await import('@/app/actions/ksiegowosc-profil')).zapiszProfilPodatkowyAction({} as never, f)],
+  ['zapłata spoza wyliczenia', async (f) => (await import('@/app/actions/ksiegowosc-ten-miesiac')).dodajZaplateRecznaAction({} as never, f)],
+  ['zatwierdzenie miesiąca', async (f) => (await import('@/app/actions/ksiegowosc-ten-miesiac')).zatwierdzMiesiacAction({} as never, f)],
+  ['pobranie JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).pobierzJpkV7mAction({} as never, f)],
+  ['pobranie JPK_EWP', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkEwpAction({} as never, f)],
+  ['pobranie JPK_PKPIR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkPkpirAction({} as never, f)],
+  ['faktura spoza KSeF', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).dodajFakturaSpozaKsefAction({}, undefined, f)],
+  ['faktury z CSV', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).wliczCsvDoKsiegAction(plikZFirma('', f))],
+  ['wyciąg bankowy', async (f) => (await import('@/app/actions/bank-statement')).importBankStatementAction(plikZFirma('111,x', f))],
+  ['przelewy do dostawców z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).proposeBankExpensePaymentsAction(plikZFirma('111,x', f))],
+  ['pominięcie przelewu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankExpenseOperationAction(PRZELEW, f)],
+  ['zapłata faktury z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankOperationAction({ operationId: ID_A, invoiceId: ID_A, matchKind: 'manual' }, f)],
+  ['pominięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankOperationAction(ID_A, f)],
+  ['cofnięcie wpływu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).undoBankOperationAction(ID_A, f)],
+  ['zapłata podatku z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankTaxPaymentAction({ operationId: ID_A, settlementIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty podatku', async (f) => (await import('@/app/actions/bank-statement')).undoBankTaxPaymentAction(ID_A, f)],
+  ['zapłata kosztu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankExpensePaymentAction({ ...PRZELEW, expenseIds: [ID_A], matchKind: 'manual' }, f)],
+  ['cofnięcie zapłaty kosztu', async (f) => (await import('@/app/actions/bank-statement')).undoBankExpensePaymentAction(ID_A, f)],
 ];
+
+/** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
+
+/** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
+beforeAll(async () => {
+  await import('@/app/actions/company-bank-account');
+  await import('@/app/actions/company-profile');
+  await import('@/app/actions/business-start');
+  await import('@/app/actions/cash-method');
+  await import('@/app/actions/vat-exemption');
+  await import('@/app/actions/company-logo');
+  await import('@/components/settings/actions');
+  await import('@/app/actions/tax-office');
+  await import('@/app/actions/ksiegowosc-vat');
+  await import('@/app/actions/ksiegowosc-ewidencja');
+  await import('@/app/actions/ksiegowosc-profil');
+  await import('@/app/actions/ksiegowosc-ten-miesiac');
+  await import('@/app/actions/faktury-spoza-ksef');
+  await import('@/app/actions/bank-statement');
+}, 120_000);
 
 beforeEach(() => {
   m.sesja = [];
@@ -85,7 +145,9 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it.each([
     ['z karty firmy A przy aktywnej firmie B', A],
     ['bez firmy karty (strona sprzed wdrożenia)', undefined as unknown as string],
+    // Tak odpowiada `useFirmaKarty()`, gdy ramka i strona są z różnych firm albo dostawcy nie ma.
     ['z pustą firmą', ''],
+    ['z firmą `null`', null as unknown as string],
   ])('%s: odmowa z wyjściem, bez odczytu i zapisu', async (_opis, firma) => {
     const wynik = await akcja(firma);
     expect(wynik.success).toBe(false);
@@ -98,8 +160,9 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it('z karty aktywnej firmy: akcja idzie dalej', async () => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
-    // Certyfikat z tego testu odpada na sprawdzeniu pliku, reszta dochodzi do danych firmy.
-    if (nazwa === 'certyfikat KSeF') expect(wynik.error).toMatch(/plik|certyfikat/i);
+    expect(wynik.error ?? '').not.toMatch(/uprawnie|Niezalogowany|dostępu|organizacj/i);
+    // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
+    if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
 });

@@ -1,7 +1,9 @@
 import { notFound } from 'next/navigation';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
+import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
 import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-reczny-form';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,13 +17,15 @@ import { brakiOkresu, etykietaStawki, sumyOkresu, type Ewidencja, type WpisReczn
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
 import { resolveKpirPeriod } from '@/lib/reports/kpir-data';
 import { getPageContext } from '@/lib/supabase/page-context';
 
-import { KpirModulu } from './_components/kpir';
+import { KpirModulu, type PrzelacznikWpisu } from './_components/kpir';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,6 +99,12 @@ export default async function EwidencjaPage({
 
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const mozePobrac = canEdit || ctx.role === 'accountant';
+  // Z-087: te same role oznaczają sprzedaż rzeczy używanych w firmie; wpis bez rodzaju ma przełącznik tylko do cofnięcia.
+  const oznaczenia = mozePobrac ? await oznaczeniaDoPrzelacznikow(ctx.supabase, ctx.tenantId) : null;
+  const przelacznik: PrzelacznikWpisu = (w, rodzaj) =>
+    oznaczenia && (rodzaj || oznaczenia.wpisy.has(w.id)) ? (
+      <PrzelacznikSprzedazyMajatku firma={ctx.tenantId} zrodlo={{ wpis: w.id }} dokument={w.dokument} oznaczona={oznaczenia.wpisy.has(w.id)} rodzaj={rodzaj} />
+    ) : null;
   if (kpir) {
     // Globalny stop i flagę firmy sprawdził już obszar `ewidencja`; `kpir` różni się tylko blokadą w kodzie (K7).
     if (!statusObszaru('kpir').wlaczony) {
@@ -111,6 +121,7 @@ export default async function EwidencjaPage({
       );
     }
     return (
+      <FirmaKarty id={ctx.tenantId}>
       <div className="ff-tab-panel flex flex-1 flex-col gap-6">
         <h1 className="sr-only">KPiR</h1>
         {naglowek}
@@ -124,14 +135,17 @@ export default async function EwidencjaPage({
           dzis={dzis}
           canEdit={canEdit}
           mozePobrac={mozePobrac}
+          przelacznik={przelacznik}
         />
       </div>
+      </FirmaKarty>
     );
   }
 
   const wynik = wersje === null ? { ok: false as const, komunikat: KOMUNIKAT_ODCZYT } : await czytajEwidencje(ctx.supabase, ctx.tenantId, year, { wersje });
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">Ewidencja przychodów</h1>
       {naglowek}
@@ -143,6 +157,7 @@ export default async function EwidencjaPage({
             wersje={wynik.wersje}
             domyslnaData={periodEnd < dzis ? periodEnd : dzis}
             canEdit={canEdit}
+            przelacznik={przelacznik}
           />
           <PlikJpk ewidencja={wynik.ewidencja} rok={year} miesiac={month} koniecMiesiaca={periodEnd} dzis={dzis} mozePobrac={mozePobrac} />
         </>
@@ -153,6 +168,7 @@ export default async function EwidencjaPage({
         </Alert>
       )}
     </div>
+    </FirmaKarty>
   );
 }
 
@@ -187,11 +203,11 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
           </Alert>
         ) : null}
         {zasloniete ? <p className="text-sm">{zasloniete}</p> : null}
-        {pominiete.length > 0 ? (
-          <p className="text-muted-foreground text-xs">
-            Poza ewidencją: {pominiete.map((p) => p.numer).join(', ')}. {pominiete[0].powod}
+        {zdaniaPominietych('Poza ewidencją', pominiete).map((zdanie) => (
+          <p key={zdanie} className="text-muted-foreground text-xs">
+            {zdanie}
           </p>
-        ) : null}
+        ))}
         {wiersze.length === 0 && zasloniete ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu ewidencja nie ma przychodów.</p>
         ) : (
@@ -258,11 +274,13 @@ function WpisyReczne({
   wersje,
   domyslnaData,
   canEdit,
+  przelacznik,
 }: {
   wpisy: WpisReczny[];
   wersje: WersjaProfilu[];
   domyslnaData: string;
   canEdit: boolean;
+  przelacznik: PrzelacznikWpisu;
 }) {
   return (
     <Card>
@@ -294,6 +312,7 @@ function WpisyReczne({
                     <span className="text-muted-foreground block text-xs">
                       {NAZWY_RODZAJOW_WPISU[w.rodzaj]}, wpis z {formatIsoDatePl(w.dataWpisu)}
                     </span>
+                    {przelacznik(w, 'sprzedaz')}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{zl(w.kwotaGr)}</TableCell>
                   <TableCell className="text-right tabular-nums">{etykietaStawki(w.stawkaPb)}</TableCell>

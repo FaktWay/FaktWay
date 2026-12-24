@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 
+import { monthLabel } from '@/lib/expenses/month';
 import { formatPlMoney } from '@/lib/format/pl';
+import { countLabel } from '@/lib/i18n/plural';
 
 import type { AppNotificationInput } from './types';
 
@@ -156,5 +158,54 @@ export function taxDeadlineNotification(input: {
     title: input.tytul,
     body: input.tresc,
     link: input.adres,
+  };
+}
+
+/** „Biuro <nazwa>”; słowa „Biuro” nie powtarza, gdy nazwa sama się od niego zaczyna. */
+function biuroLabel(nazwaBiura: string): string {
+  const nazwa = nazwaBiura.trim();
+  return /^biuro(\s|$)/i.test(nazwa) ? nazwa : `Biuro ${nazwa}`;
+}
+
+/**
+ * Otwarte pytania biura do klienta (Z-033). Klucz to dzień w Polsce, więc firma
+ * dostaje najwyżej jeden wpis dziennie. Bez linku: odpowiada się w aplikacji na
+ * telefonie, strona nie ma takiego ekranu. Bez kwot i nazw kontrahentów.
+ */
+export function biuroPytaniaNotification(input: {
+  tenantId: string;
+  nazwaBiura: string;
+  liczba: number;
+  /** RRRR-MM-DD, Europe/Warsaw. */
+  dzien: string;
+}): AppNotificationInput {
+  const pytania = countLabel(input.liczba, ['krótkie pytanie', 'krótkie pytania', 'krótkich pytań']);
+  return {
+    tenantId: input.tenantId,
+    kind: 'biuro_pytania',
+    objectKey: input.dzien,
+    title: `${biuroLabel(input.nazwaBiura)}: ${pytania}`,
+    body: 'Odpowiesz na nie w aplikacji FaktWay na telefonie.',
+    link: null,
+  };
+}
+
+/** Kwoty wysłane przez biuro (Z-033): jeden wpis na wersję miesiąca, bez samych kwot i bez linku. */
+export function biuroKwotyNotification(input: {
+  tenantId: string;
+  nazwaBiura: string;
+  /** RRRR-MM. */
+  miesiac: string;
+  wersja: number;
+}): AppNotificationInput {
+  // „listopad 2026”: sama nazwa, bo biernik („za listopad”) ma tę samą formę.
+  const [miesiac] = monthLabel(input.miesiac).split(' ');
+  return {
+    tenantId: input.tenantId,
+    kind: 'biuro_kwoty',
+    objectKey: `${input.miesiac}:${input.wersja}`,
+    title: `${biuroLabel(input.nazwaBiura)}: kwoty do zapłaty za ${miesiac}`,
+    body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.',
+    link: null,
   };
 }
