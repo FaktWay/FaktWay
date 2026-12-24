@@ -23,6 +23,7 @@ import {
   OPISY_ETAPOW_ZUS,
   PROFIL_OD_MIN,
   profilSchema,
+  sprawdzZmianeFormy,
   STAWKI_RYCZALTU,
   STAWKI_RYCZALTU_ZRODLO,
   ZAKRES_V1_ETYKIETA,
@@ -79,7 +80,7 @@ export function UstawieniaPodatkoweForm({
   tylkoSkladki = false,
   statusVat,
 }: {
-  /** Wszystkie wersje firmy: z nich formularz wczytuje tę, która obowiązuje w wybranym dniu (Z-110). */
+  /** Wszystkie wersje firmy rosnąco po `validFrom` (`czytajWersjeProfilu`): z nich formularz wczytuje tę, która obowiązuje w wybranym dniu (Z-110). */
   wersje: readonly WersjaProfilu[];
   poczatkowa: WersjaProfilu | null;
   domyslnyOd: string;
@@ -140,6 +141,9 @@ export function UstawieniaPodatkoweForm({
     if (wczytana === null) return przyjmie ? `Zapis utworzy pierwszą wersję ustawień, od ${formatIsoDatePl(validFrom)}.` : null;
     const skad = `Wczytane są ustawienia od ${formatIsoDatePl(wczytana)}.`;
     if (!przyjmie) return skad;
+    // Ta sama reguła odrzuci zapis w akcji; księgowa formy nie zapisuje.
+    const odmowaFormy = canEdit && forma !== '' ? sprawdzZmianeFormy(wersje, { validFrom, forma }) : null;
+    if (odmowaFormy) return `${skad} ${odmowaFormy}`;
     if (validFrom === wczytana) return `${skad} Zapis je poprawi.`;
     // Księgowa nie zaczyna ustawień: dzień sprzed pierwszej wersji odrzuca baza (00255).
     if (!canEdit && wersje[0] && validFrom < wersje[0].validFrom) return `${skad} ${skladkiPrzedPierwszaWersja(wersje[0].validFrom)}`;

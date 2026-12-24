@@ -249,7 +249,7 @@ const PIERWSZY_STYCZNIA = /-01-01$/;
  * sąsiedniej musi zaczynać się 1 stycznia. `null` = wolno zapisać; odmowa
  * mówi, od kiedy nowa forma może obowiązywać albo którą wersję poprawić.
  */
-export function sprawdzZmianeFormy(wersje: readonly WersjaProfilu[], nowa: Profil): string | null {
+export function sprawdzZmianeFormy(wersje: readonly WersjaProfilu[], nowa: Pick<Profil, 'validFrom' | 'forma'>): string | null {
   const inne = wersje.filter((w) => w.validFrom !== nowa.validFrom);
   const poprzednia = inne
     .filter((w) => w.validFrom < nowa.validFrom)

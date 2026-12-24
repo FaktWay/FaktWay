@@ -162,13 +162,16 @@ describe('strona ustawień podatkowych', () => {
  */
 describe('dzień w „Obowiązują od” a wczytana wersja', () => {
   type Wersja = import('@/lib/ksiegowosc/profil').WersjaProfilu;
+  // Zmyślone numery z poprawną sumą kontrolną, inny w każdej wersji.
+  const RACHUNEK_STYCZNIA = '16600000020260000000000001';
+  const RACHUNEK_CZERWCA = '86600000020260000000000002';
   const STYCZEN: Wersja = {
     id: 'w1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'preferencyjny', zusOd: '2025-07-01',
-    chorobowe: false, najem: false, inneOsoby: null, wylaczenieUlg: 'nie', nrsZus: null,
+    chorobowe: false, najem: false, inneOsoby: null, wylaczenieUlg: 'nie', nrsZus: RACHUNEK_STYCZNIA,
   };
   const CZERWIEC: Wersja = {
     id: 'w2', validFrom: '2026-06-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null,
-    chorobowe: true, najem: true, inneOsoby: 'nie', wylaczenieUlg: null, nrsZus: null,
+    chorobowe: true, najem: true, inneOsoby: 'nie', wylaczenieUlg: null, nrsZus: RACHUNEK_CZERWCA,
   };
   const baza = () => mocks.wersje as Wersja[];
   const wersjaOd = (dzien: string) => baza().find((w) => w.validFrom === dzien);
@@ -218,11 +221,11 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
   const RYCZALT = 'Ryczałt od przychodów ewidencjonowanych';
   const POLA_STYCZNIA = {
     forma: RYCZALT, stawka: '12 ', najem: false, etap: 'Składki preferencyjne', etapOd: '2025-07-01', chorobowe: false,
-    inneOsoby: null, wylaczenieUlg: 'Nie', rachunek: '',
+    inneOsoby: null, wylaczenieUlg: 'Nie', rachunek: RACHUNEK_STYCZNIA,
   };
   const POLA_CZERWCA = {
     forma: RYCZALT, stawka: '8,5 ', najem: true, etap: 'Pełne składki', etapOd: '', chorobowe: true,
-    inneOsoby: 'Nie', wylaczenieUlg: null, rachunek: '',
+    inneOsoby: 'Nie', wylaczenieUlg: null, rachunek: RACHUNEK_CZERWCA,
   };
   const zdanie = () => kontener.querySelector('#profil-od-wersja')?.textContent ?? null;
   /** Zapis i odświeżenie strony, które w aplikacji robi `revalidatePath`. */
@@ -277,7 +280,6 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
 
   it.each([
     ['rok wpisywany cyfra po cyfrze', ['0002-06-01', '0020-06-01', '0202-06-01', '2026-06-01']],
-    ['rok z cyfrą za dużo', ['20260-01-01', '2026-06-01']],
     ['puste pole', ['']],
     ['dzień sprzed pierwszej wersji', ['2026-01-15']],
     ['dzień sprzed początku modułu', ['2025-12-31']],
@@ -288,6 +290,13 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
       dzien(d);
       expect(pola()).toEqual({ ...POLA_CZERWCA, stawka: '15 ' });
     }
+  });
+
+  it('rok z cyfrą za dużo nie wczytuje późniejszej wersji', async () => {
+    await otworz('owner', STYCZEN, CZERWIEC);
+    dzien('2026-01-01');
+    dzien('20260-01-01');
+    expect(pola()).toEqual(POLA_STYCZNIA);
   });
 
   it('miesiąc wpisywany cyfra po cyfrze: powrót do wersji oddaje wpisane w niej zmiany', async () => {
@@ -371,6 +380,17 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
       dzien('2026-01-01');
       expect(zdanie()).toContain('zaczynają się 01.02.2026');
       expect(zdanie()).not.toContain('utworzy nową');
+    });
+
+    it('zmiana formy, którą zapis odrzuci: zdanie podaje odmowę zamiast obiecywać zapis', async () => {
+      await otworz('owner', { ...STYCZEN_Z_ODPOWIEDZIA, validFrom: '2026-01-01' }, CZERWIEC);
+      dzien('2026-09-01');
+      zaznacz('forma', 'Skala podatkowa');
+      expect(zdanie()).toMatch(/^Wczytane są ustawienia od 01\.06\.2026\. Forma opodatkowania zmienia się tylko od 1 stycznia/);
+      expect(zdanie()).toContain('może obowiązywać od 01.01.2027');
+      expect(zdanie()).not.toContain('Zapis');
+      zaznacz('forma', RYCZALT);
+      expect(zdanie()).toContain('utworzy nową wersję od 01.09.2026');
     });
 
     it('odmowa przy dniu zastępuje zdanie', async () => {
