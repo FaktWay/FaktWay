@@ -112,7 +112,6 @@
       "opis": "Ewidencja przychodów (ryczałt): wpisy z faktur i wpisy ręczne.",
       "sciezki": [
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
-        "lib/ksiegowosc/zaliczki.ts",
         "app/actions/ksiegowosc-ewidencja.ts",
         "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",
         "lib/ksiegowosc/ewidencja-zapis.ts",

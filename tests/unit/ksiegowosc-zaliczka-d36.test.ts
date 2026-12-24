@@ -8,7 +8,7 @@ import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdaniaPominietych, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
+import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -323,15 +323,6 @@ describe('uwagi i powody', () => {
     const [u] = uwagiRozliczenia(f({ zaliczkiPozaPrzychodem: { kwotaGr: 100, numery } }), zl);
     expect(u).toBe('Rozliczenie w pełnej kwocie, zaliczki poza przychodem 1 PLN (ZAL/1/01/2027, ZAL/2/01/2027, ZAL/3/01/2027, ZAL/4/01/2027 i jeszcze 26)');
     expect(uwagiRozliczenia(f({ rodzaj: 'zwykla' }), zl)).toEqual([]);
-  });
-
-  it('faktura do paragonu i zaliczka w jednym miesiącu: każdy powód przy swoich numerach', () => {
-    const p = (numer: string, powod: string) => ({ numer, dzien: '2027-01-10', powod });
-    expect(zdaniaPominietych('Poza księgą', [p('FP/1', 'Z raportu kasy.'), p('ZAL/1', 'Przed wykonaniem.'), p('FP/2', 'Z raportu kasy.')])).toEqual([
-      'Poza księgą: FP/1, FP/2. Z raportu kasy.',
-      'Poza księgą: ZAL/1. Przed wykonaniem.',
-    ]);
-    expect(zdaniaPominietych('Poza ewidencją', [])).toEqual([]);
   });
 
   it('„Ten miesiąc”: zdanie o zaliczkach bez rozliczenia do końca miesiąca, bez rozliczonych w innym miesiącu', async () => {

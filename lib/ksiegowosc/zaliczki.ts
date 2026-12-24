@@ -251,14 +251,3 @@ export async function zaliczkiOkresowe(
   }
   return wynik;
 }
-
-/**
- * Zdania o dokumentach poza przychodem na stronie i w telefonie, po jednym na
- * powód: w miesiącu mogą być naraz faktura do paragonu z raportu kasy i zaliczka
- * przed wykonaniem, więc powód jednego dokumentu nie może opisywać drugiego.
- */
-export function zdaniaPominietych(poczatek: 'Poza ewidencją' | 'Poza księgą', pominiete: readonly PominietaFaktura[]): string[] {
-  return [...new Set(pominiete.map((p) => p.powod))].map(
-    (powod) => `${poczatek}: ${pominiete.filter((p) => p.powod === powod).map((p) => p.numer).join(', ')}. ${powod}`,
-  );
-}
