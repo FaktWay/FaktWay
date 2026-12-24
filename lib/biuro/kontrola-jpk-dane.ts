@@ -142,12 +142,15 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
   const daty = obiekt(w.sale_dates);
   // Skrzynka zapisuje dzień z pliku w `saleDates.day`, bo kolumny faktury otrzymanej zostają bez zmian.
   const dzien = w.sale_date ?? (typeof daty?.day === 'string' ? daty.day : null);
+  const zeSkrzynki = w.origin === 'ksef_inbox';
+  const krajSprzedawcy = zeSkrzynki ? w.file_seller_country : w.seller_country;
+  const krajNabywcy = zeSkrzynki ? w.file_buyer_country : w.buyer_country;
   return {
     rodzaj,
     dostawa: daty?.unclear || daty?.period ? 'niejasna' : dzien ? { dzien } : 'brak',
     stawki: [...new Set(stawki as string[])],
     waluta: w.currency?.trim().toUpperCase() || 'nieznana',
-    polskieFirmy: polskaFirma(w.seller_nip, w.seller_country ?? w.file_seller_country) && polskaFirma(w.buyer_nip, w.buyer_country ?? w.file_buyer_country),
+    polskieFirmy: polskaFirma(w.seller_nip, krajSprzedawcy) && polskaFirma(w.buyer_nip, krajNabywcy),
     metodaKasowa: adnotacje.cashMethod === 1,
     marza: Boolean(w.margin),
     doParagonu: isReceiptInvoiceColumns(w.receipt, w.ksef_fp),

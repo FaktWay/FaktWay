@@ -4,14 +4,16 @@
  * Skrzynka zapisuje same metadane. Tu ten sam parser co w imporcie (`parseFa3Xml`, `fa3ImportContent`) czyta
  * zapisany plik i dopisuje do `fa3_data`:
  * - `parsed`: rodzaj z pliku, stawki pozycji, kraj obu stron i `correctedInvoices`. Nie cały `ParsedInvoice`:
- *   listy czytają `fa3_data` w całości, a kwoty i warunki płatności mają już swoje miejsca;
+ *   listy czytają `fa3_data` w całości, a kwoty i warunki płatności mają już swoje miejsca. Klucz jest ten sam co
+ *   przy imporcie, bo te same pola czyta stamtąd porównanie z JPK_V7M. Reszta kodu bierze z `parsed` tylko dzień
+ *   zapłaty i rodzaj, przy sprzedaży; pilnuje tego test „kto czyta fa3_data.parsed”;
  * - `annotations`, `annotationProblems`, `saleDates`, `ksefMarkers` w kształcie importu (`contentFa3Fields`),
  *   z jedną różnicą: dzień dostawy jest w `saleDates.day`, bo kolumna `sale_date` zostaje bez zmian.
  *
  * Kwoty, koszt, kategoria, daty w kolumnach, `invoice_type`, `parent_invoice_id` i status się nie zmieniają.
  *
- * `_ksefContent` mówi, czy plik był już czytany: `ok`, `unreadable` (nie da się odczytać) albo `no-file` (nie dało
- * się go pobrać z magazynu przez tydzień prób). W dwóch ostatnich przypadkach faktura nie ma `parsed`: „nie wiemy”, a nie „nie ma”.
+ * `_ksefContent` mówi, czy plik był już czytany: `ok`, `unreadable` (nie da się odczytać) albo `gave-up` (nie dało
+ * się go pobrać z magazynu albo zapisać jego treści przez tydzień prób). W dwóch ostatnich przypadkach faktura nie ma `parsed`: „nie wiemy”, a nie „nie ma”.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -26,10 +28,10 @@ import { downloadFromR2 } from '@/lib/storage/r2';
 import type { KsefEnvironment } from '@/types/ksef';
 
 export const CONTENT_FIELD = '_ksefContent';
-/** Nieudane pobrania pliku: od kiedy, ostatnie i ile razy. */
+/** Nieudane pobrania pliku i zapisy treści: od kiedy, ostatnie i ile razy. */
 const TRY_FIELD = '_ksefContentTry';
 type Tries = { since: string; last: string; count: number };
-type ContentState = 'ok' | 'unreadable' | 'no-file';
+type ContentState = 'ok' | 'unreadable' | 'gave-up';
 
 /** Faktur każdego rodzaju na przebieg: pobrania z magazynu idą po kolei. */
 export const CONTENT_BACKFILL_LIMIT = 100;
@@ -107,7 +109,7 @@ async function patchFa3(
 function reportMissing(state: ContentState, invoiceIds: string[]) {
   if (invoiceIds.length === 0) return;
   Sentry.captureMessage(
-    state === 'no-file' ? 'Treść z KSeF: nie udało się pobrać pliku faktury z magazynu' : 'Treść z KSeF: pliku faktury nie da się odczytać',
+    state === 'gave-up' ? 'Treść z KSeF: nie udało się pobrać pliku faktury albo zapisać treści' : 'Treść z KSeF: pliku faktury nie da się odczytać',
     { level: 'warning', tags: { area: 'ksef.inbox-content' }, extra: { invoiceIds } },
   );
 }
@@ -129,15 +131,15 @@ export async function saveContentFromOriginal(client: SupabaseClient, { bytes, .
 
 type Candidate = { id: string; tenant_id: string; xml_storage_path: string };
 
-/** `true`: to była ostatnia próba i program przestaje szukać tego pliku. */
-async function recordFailedDownload(client: SupabaseClient, key: InvoiceKey): Promise<boolean> {
+/** Przesuwa fakturę na koniec kolejki. `true`: to była ostatnia próba i program z niej rezygnuje. */
+async function recordFailure(client: SupabaseClient, key: InvoiceKey): Promise<boolean> {
   let giveUp = false;
   const saved = await patchFa3(client, key, ({ fa3 }) => {
     const before = fa3[TRY_FIELD] as Tries | undefined;
     const last = new Date().toISOString();
     const tries: Tries = { since: before?.since ?? last, last, count: (before?.count ?? 0) + 1 };
     giveUp = tries.count >= CONTENT_BACKFILL_MAX_ATTEMPTS && Date.parse(last) - Date.parse(tries.since) >= CONTENT_BACKFILL_GIVE_UP_MS;
-    return { [TRY_FIELD]: tries, ...(giveUp ? { [CONTENT_FIELD]: 'no-file' satisfies ContentState } : {}) };
+    return { [TRY_FIELD]: tries, ...(giveUp ? { [CONTENT_FIELD]: 'gave-up' satisfies ContentState } : {}) };
   });
   return saved && giveUp;
 }
@@ -151,6 +153,7 @@ async function candidates(client: SupabaseClient, environment: KsefEnvironment):
   const batches = await Promise.all([
     withFile().eq('origin', 'ksef_inbox').eq('direction', 'incoming').is('fa3_data->parsed', null)
       .order(`fa3_data->${TRY_FIELD}->>last`, { ascending: true, nullsFirst: true }).order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
+    // Import zapisuje KOR, KOR_ZAL i KOR_ROZ tak samo, jako `KOR` (`mapParsedKindToFaVatType`).
     withFile().eq('origin', 'ksef_import').eq('invoice_type', 'KOR').is('fa3_data->parsed->correctedInvoices', null)
       .order(`fa3_data->${TRY_FIELD}->>last`, { ascending: true, nullsFirst: true }).order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
   ]);
@@ -165,10 +168,10 @@ async function candidates(client: SupabaseClient, environment: KsefEnvironment):
  * Ponowienie po każdym kroku zaczyna od zapytania o faktury bez treści, więc nie powtarza zapisanych.
  * Faktura, której nie da się odczytać, pobrać albo zapisać, nie zatrzymuje pozostałych.
  */
-export async function backfillContent(client: SupabaseClient, environment: KsefEnvironment): Promise<{ scanned: number; saved: number; unreadable: number; noFile: number }> {
+export async function backfillContent(client: SupabaseClient, environment: KsefEnvironment): Promise<{ scanned: number; saved: number; unreadable: number; gaveUp: number }> {
   const batches = await candidates(client, environment);
   const unreadable: string[] = [];
-  const noFile: string[] = [];
+  const gaveUp: string[] = [];
   const errors: unknown[] = [];
   let saved = 0;
   for (const rows of batches) {
@@ -186,18 +189,20 @@ export async function backfillContent(client: SupabaseClient, environment: KsefE
           const result = await saveContent(client, key, bytes);
           if (result === 'saved') saved += 1;
           if (result === 'unreadable') unreadable.push(row.id);
-        } else if (await recordFailedDownload(client, key)) {
-          noFile.push(row.id);
+        } else if (await recordFailure(client, key)) {
+          gaveUp.push(row.id);
         }
       } catch (e) {
         errors.push(e);
+        // Treści nie dało się zapisać: sama próba to mały zapis, więc zwykle przejdzie i zwolni początek kolejki.
+        if (bytes && (await recordFailure(client, key).catch(() => false))) gaveUp.push(row.id);
       }
     }
   }
   reportMissing('unreadable', unreadable);
-  reportMissing('no-file', noFile);
+  reportMissing('gave-up', gaveUp);
   if (errors.length > 0) {
     Sentry.captureException(errors[0], { tags: { area: 'ksef.inbox-content' }, extra: { failed: errors.length } });
   }
-  return { scanned: batches.flat().length, saved, unreadable: unreadable.length, noFile: noFile.length };
+  return { scanned: batches.flat().length, saved, unreadable: unreadable.length, gaveUp: gaveUp.length };
 }

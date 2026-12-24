@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JobContext } from '@/lib/jobs/registry';
@@ -34,6 +37,9 @@ vi.mock('@/lib/storage/r2', () => ({
   }),
 }));
 
+import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { parseFa3Xml } from '@/lib/import/fa3-parser';
+import { mapParsedKindToFaVatType } from '@/lib/import/imported-invoice-row';
 import { runInboxBackfill } from '@/lib/jobs/runners/inbox-backfill';
 import { CONTENT_BACKFILL_GIVE_UP_MS, CONTENT_BACKFILL_MAX_ATTEMPTS } from '@/lib/ksef/inbox-content';
 import { archiveInboxInvoiceXml } from '@/lib/ksef/inbox-xml';
@@ -123,6 +129,42 @@ describe('zapis oryginału faktury otrzymanej', () => {
     expect(await adnotacje()).toEqual({ cashMethod: 1 });
     await odbierz({ metodaKasowa: 2 });
     expect(await adnotacje()).toBeUndefined();
+  });
+
+  it('PDF i eksport faktur otrzymanych mają po zapisie treści te same pozycje i kwoty co przed nim', async () => {
+    const pozycje = [{ id: 'poz-1', invoice_id: 'inv-001', ordinal: 1, name: 'Towar', unit: 'szt.', quantity: 1, unit_price_net: 1000, net_amount: 1000, vat_rate: '23', vat_amount: 230, gross_amount: 1230 }];
+    m.client = memoryClient({ get invoices() { return faktury; }, tenants: [{ id: T, nip: '1234567890', name: 'Firma', address_json: null }], invoice_line_items: pozycje } as never);
+    const odczyty = async () => {
+      const pdf = (await loadInvoiceForPdf('inv-001', T))!.invoice;
+      const eksport = await fetchInvoicesForExport({ tenantId: T, direction: 'received', periodStart: '2027-01-01', periodEnd: '2027-01-31', includeCorrections: true, includeExpenses: false });
+      expect(eksport.receivedInvoices).toHaveLength(1);
+      return { pdf: { ...pdf, annotations: null }, eksport: eksport.receivedInvoices.map((f) => ({ ...f, annotations: null })) };
+    };
+    faktury = [zeSkrzynki(1)];
+    const przed = await odczyty();
+    await odbierz({ dostawa: '<P_6>2027-01-29</P_6>', metodaKasowa: 1 });
+    expect(await odczyty()).toEqual(przed);
+  });
+
+  it('kto czyta fa3_data.parsed: poza porównaniem z JPK_V7M tylko dzień zapłaty i rodzaj, których kształt skrzynki nie udaje', () => {
+    const pliki = (katalog: string): string[] => readdirSync(katalog).flatMap((nazwa) => {
+      const sciezka = join(katalog, nazwa);
+      if (statSync(sciezka).isDirectory()) return pliki(sciezka);
+      return /\.(ts|tsx|sql)$/.test(nazwa) ? [sciezka] : [];
+    });
+    const pola = new Map<string, Set<string>>();
+    for (const sciezka of ['lib', 'app', 'components', 'supabase/migrations'].flatMap(pliki)) {
+      const tekst = readFileSync(sciezka, 'utf8').replace(/^\s*(\*|\/\/|--).*$/gm, '');
+      for (const [, pole] of tekst.matchAll(/->\s*'?parsed'?\s*->>?\s*'?(\w+)/g)) pola.set(sciezka, (pola.get(sciezka) ?? new Set()).add(pole));
+      // Odczyt w kodzie, nie w zapytaniu: `(fa3Data as { parsed?: unknown }).parsed`, `dane?.parsed`, `fa3.parsed`.
+      if (/\{ parsed\?: unknown \}|\b(fa3|dane|fa3Data)\??\.parsed\b/.test(tekst)) pola.set(sciezka, (pola.get(sciezka) ?? new Set()).add('(w kodzie)'));
+    }
+    const porownanie = ['lib/biuro/kontrola-jpk-dane.ts', 'lib/biuro/korygowane-faktury.ts', 'lib/ksef/inbox-content.ts'];
+    for (const plikZ of porownanie) expect(pola.has(plikZ)).toBe(true);
+    const inne = [...pola].filter(([sciezka]) => !porownanie.includes(sciezka));
+    expect([...new Set(inne.flatMap(([, p]) => [...p]))].sort()).toEqual(['(w kodzie)', 'invoiceTypeCode', 'paidDate']);
+    // Szczegóły faktury czytają w kodzie sam dzień zapłaty (`fa3PaidDate`).
+    expect(inne.filter(([, p]) => p.has('(w kodzie)')).map(([sciezka]) => sciezka)).toEqual(['app/(dashboard)/invoices/[id]/page.tsx']);
   });
 
   it('korekta otrzymana ma wszystkie poprawiane faktury', async () => {
@@ -223,7 +265,7 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
 
     await przebiegOChwili(CONTENT_BACKFILL_GIVE_UP_MS - 1);
     for (let i = 0; i < CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebiegOChwili(CONTENT_BACKFILL_GIVE_UP_MS + i * KWADRANS);
-    for (const n of [1, 2, 3]) expect(fa3(n)).toMatchObject({ _source: 'inbox-metadata', _ksefContent: 'no-file' });
+    for (const n of [1, 2, 3]) expect(fa3(n)).toMatchObject({ _source: 'inbox-metadata', _ksefContent: 'gave-up' });
     expect(m.komunikat).toHaveBeenCalledWith(expect.stringContaining('nie udało się pobrać'), expect.anything());
     m.pobrania.length = 0;
     await przebiegOChwili(2 * CONTENT_BACKFILL_GIVE_UP_MS);
@@ -263,6 +305,40 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
     expect(fa3(1)).toEqual({ nowsze: true });
     await przebieg();
     expect(fa3(1)).toMatchObject({ nowsze: true, parsed: { invoiceTypeCode: 'VAT' } });
+  });
+
+  it.each(['KOR', 'KOR_ZAL', 'KOR_ROZ'])('wcześniejsza korekta z importu z rodzajem %s też dostaje listę', async (rodzaj) => {
+    const o: PlikFa3 = { rodzaj, korygowane: korygowana('2026-12-10', 'S/1', nr(8, '20261210')) };
+    faktury = [zHistorii(1, { invoice_type: mapParsedKindToFaVatType(parseFa3Xml(plikFa3(o)).invoiceType) })];
+    plik(1, o);
+    await przebieg();
+    expect(fa3(1).parsed).toMatchObject({ correctedInvoices: [{ number: 'S/1' }] });
+  });
+
+  it('treść, której baza stale nie przyjmuje, idzie na koniec kolejki i nie zatrzymuje pozostałych', async () => {
+    faktury = [zeSkrzynki(1), zeSkrzynki(2)];
+    plik(1);
+    plik(2);
+    const prawdziwa = m.client as ReturnType<typeof memoryClient>;
+    m.client = {
+      from: (t: string) => {
+        const q = prawdziwa.from(t);
+        const { eq, update } = q;
+        let tresc = false;
+        q.update = (p: Row) => { tresc = 'parsed' in (p.fa3_data as Row); return update(p); };
+        q.eq = (k: string, v: unknown) => { if (tresc && v === 'inv-001') throw new Error('baza odmówiła'); return eq(k, v); };
+        return q;
+      },
+    };
+    await przebieg();
+    expect(fa3(1)).toMatchObject({ _ksefContentTry: { count: 1 } });
+    expect(fa3(1)).not.toHaveProperty('parsed');
+    expect(fa3(2)).toMatchObject({ _ksefContent: 'ok' });
+    m.pobrania.length = 0;
+    faktury.push(zeSkrzynki(3));
+    plik(3);
+    await przebieg();
+    expect(m.pobrania).toEqual([sciezka(3), sciezka(1)]);
   });
 
   it('nie rusza faktur z FaktWay, zwykłych z importu, bez pliku, z innego środowiska i nieprzyjętych', async () => {
