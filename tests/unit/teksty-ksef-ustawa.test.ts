@@ -24,7 +24,7 @@ const isap = (poz: string) => `https://isap.sejm.gov.pl/isap.nsf/DocDetails.xsp?
 
 /** Twierdzenia, których w ustawie nie ma (pierwsze kryterium Z-015). */
 const ZAKAZANE: Array<[nazwa: string, wzor: RegExp]> = [
-  ['osobny termin 1 października 2026', /(?<!\d)(?:0?1 października|0?1\.10\.)\s*2026|2026-10-01/i],
+  ['osobny termin 1 października 2026', /(?<!\d)(?:0?1 października|0?1\.10\.)\s*2026|2026-10-01|(?:od|w)\s+październik\p{L}*\s+2026/iu],
   ['faktura „nieważna”', /(?<![\p{L}])nieważn/iu],
   ['faktura „istnieje” dopiero z numerem KSeF', /istnieje["”]?\s+(?:dopiero|w obrocie)|nieważna w obrocie/i],
   ['odmowa zapłaty', /odm[óo]w\p{L}*\s+(?:\p{L}+\s+)?zapłaty/iu],
@@ -42,6 +42,7 @@ describe('teksty o KSeF bez twierdzeń, których nie ma w ustawie', () => {
   it('wzory łapią stare zdania, a nie „unieważnić” token', () => {
     const lapie = (s: string) => ZAKAZANE.filter(([, w]) => w.test(s)).map(([n]) => n);
     expect(lapie('- **1 października 2026**: obowiązek dla zwolnionych')).toEqual(['osobny termin 1 października 2026']);
+    expect(lapie('zwolnieni z VAT od października 2026')).toEqual(['osobny termin 1 października 2026']);
     expect(lapie('Twoja faktura jest nieważna.')).toEqual(['faktura „nieważna”']);
     expect(lapie('dokument oficjalnie istnieje w obrocie.')).toEqual(['faktura „istnieje” dopiero z numerem KSeF']);
     expect(lapie('poprawka z 21.10.2026')).toEqual([]);
@@ -92,7 +93,15 @@ describe.each([
     // ogółem”; cały przepis i zmiana z poz. 1745 dosłownie w docs/budowa/postep/Z-015.md.
     expect(tekst).toMatch(/do 18,7% kwoty należności ogółem/);
     expect(tekst).toContain('art. 106ni ust. 1');
-    expect(tekst).toContain('art. 106ni ust. 4');
+    // Art. 106ni ust. 4: wymienione obowiązki, od 1.02.2026, nie od 2028 r.
+    expect(linia(/art\. 106ni ust\. 4/)).toMatch(
+      /od 1 lutego 2026 r\..*nie dopełni obowiązku wystawienia faktury w KSeF albo przesłania.*nie wszczyna się postępowania w sprawach o przestępstwa skarbowe lub wykroczenia skarbowe/,
+    );
+  });
+
+  it('data wystawienia: dzień przesłania, a w trybie offline data z faktury (art. 106na i 106nda)', () => {
+    expect(tekst).toMatch(/za wystawioną w dniu przesłania do KSeF.*art\. 106na ust\. 1/);
+    expect(tekst).toMatch(/w trybie offline \(art\. 106nda ust\. 1\): tam za datę wystawienia uznaje się datę wpisaną na fakturze \(ust\. 10\)/);
   });
 
   it('odnośniki do ISAP i dopisek o poradzie', () => {
