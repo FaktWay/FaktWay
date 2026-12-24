@@ -1,3 +1,4 @@
+import type { DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
 import type { WypelnienieZPdf } from '@/lib/import/outside-ksef-pdf';
 import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
 
@@ -23,6 +24,7 @@ export const LOGO_UPLOAD_URL = '/api/uploads/logo';
 /** Logo biura demo (Z-040): idzie przez proxy, bo plik ma najwyżej 2 MB. */
 export const LOGO_BIURA_UPLOAD_URL = '/api/biuro/dane-demo/logo';
 export const SPOZA_KSEF_UPLOAD_URL = '/api/uploads/faktura-pdf';
+export const KONTROLA_JPK_UPLOAD_URL = '/api/uploads/jpk-v7m';
 
 export type ExpenseUploadResult = { success: true; ocrJobId: string } | { success: false; error: string };
 export type ImportUploadResult = { success: true; importJobId: string } | { success: false; error: string };
@@ -151,4 +153,22 @@ export async function postLogoBiura(plik: File): Promise<{ success: true } | Fai
   form.set('logo', plik);
   const result = await postForm(LOGO_BIURA_UPLOAD_URL, form);
   return 'ok' in result ? { success: true } : result;
+}
+
+export type KontrolaJpkResult = { success: true; dopasowanie: DopasowanieJpk } | { success: false; error: string };
+
+/**
+ * Plik JPK_V7M do porównania z fakturami z KSeF (panel biura, Z-032). Firma
+ * i miesiąc idą w adresie, żeby trasa odmówiła obcej osobie przed odczytem
+ * pliku. Trasa oddaje samo dopasowanie, a wynik liczy ekran (`ocenJpk`).
+ */
+export async function postKontrolaJpk(plik: File, tenantId: string, miesiac: string): Promise<KontrolaJpkResult> {
+  const form = new FormData();
+  form.set('plik', plik);
+  const result = await postForm(`${KONTROLA_JPK_UPLOAD_URL}?${new URLSearchParams({ tenantId, miesiac })}`, form);
+  if (!('ok' in result)) return result;
+  const d = result.body.dopasowanie as Partial<DopasowanieJpk> | null | undefined;
+  return Array.isArray(d?.faktury) && Array.isArray(d.obce) && Array.isArray(d.bezNumeru)
+    ? { success: true, dopasowanie: d as DopasowanieJpk }
+    : failed();
 }

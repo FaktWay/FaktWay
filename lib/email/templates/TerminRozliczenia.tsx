@@ -13,9 +13,13 @@ export interface TerminRozliczeniaProps {
   tresc: string;
   /** Pełny adres strony „Ten miesiąc” za ten miesiąc. */
   adres: string;
+  /**
+   * Z-112: miesiąc prowadzi biuro albo tego nie wiadomo. Zapłaty nie oznacza się wtedy w „Ten miesiąc”, więc mail o tym nie pisze.
+   */
+  bezZdaniaOZaplacie?: true;
 }
 
-export default function TerminRozliczenia({ tytul, tresc, adres }: TerminRozliczeniaProps) {
+export default function TerminRozliczenia({ tytul, tresc, adres, bezZdaniaOZaplacie }: TerminRozliczeniaProps) {
   return (
     <Html lang="pl">
       <Head />
@@ -24,10 +28,12 @@ export default function TerminRozliczenia({ tytul, tresc, adres }: TerminRozlicz
           <EmailLogo />
           <Heading style={headingStyle}>{tytul}</Heading>
           <Text style={textStyle}>{tresc}</Text>
-          <Text style={textSmallStyle}>
-            Dane do przelewu i oznaczanie zapłaty są w FaktWay, w zakładce „Ten miesiąc”. Gdy zapłata jest tam oznaczona,
-            przypomnienia o tym rozliczeniu ustają.
-          </Text>
+          {!bezZdaniaOZaplacie && (
+            <Text style={textSmallStyle}>
+              Dane do przelewu i oznaczanie zapłaty są w FaktWay, w zakładce „Ten miesiąc”. Gdy zapłata jest tam oznaczona,
+              przypomnienia o tym rozliczeniu ustają.
+            </Text>
+          )}
           <Button href={adres} style={buttonStyle}>
             „Ten miesiąc” w FaktWay
           </Button>

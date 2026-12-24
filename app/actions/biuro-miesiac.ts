@@ -29,6 +29,7 @@ const wejscieSchema = z.object({
 export type WynikSprawdzenia = { success: true } | { success: false; error: string };
 
 const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy. Odśwież stronę.';
+const DANE_ZMIENIONE = 'Dane się zmieniły, sprawdź jeszcze raz.';
 const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 
 /**
@@ -67,7 +68,7 @@ const zatwierdzenieSchema = z.object({
   ...firmaIMiesiac,
   /** `skrotMiesiaca` z ekranu, z którego kliknięto przycisk. Kwot żądanie nie niesie. */
   skrot: z.string().regex(/^[0-9a-f]{64}$/),
-  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema }),
+  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema, wakacje_albo_zasilek: odpowiedzSchema }),
 });
 
 /**
@@ -99,7 +100,7 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     if (teraz === null) return { success: false, error: powody.join(' ') || BLAD_ZAPISU };
     if (teraz !== skrot) {
       revalidatePath(strona);
-      return { success: false, error: 'Dane się zmieniły, sprawdź jeszcze raz.' };
+      return { success: false, error: DANE_ZMIENIONE };
     }
     if (powody.length > 0) return { success: false, error: powody.join(' ') };
     const pytania = pytaniaDoBiura(dane);
@@ -121,6 +122,11 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed
     // pomyłką. Odmowę bazy dla spółki, przed końcem miesiąca i bez jednej ze składek dodaje Z-103.
     const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
+    if (!zapis.ok && zapis.powod === 'zmienione') {
+      revalidatePath(strona);
+      return { success: false, error: DANE_ZMIENIONE };
+    }
     if (!zapis.ok) return { success: false, error: zapis.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
