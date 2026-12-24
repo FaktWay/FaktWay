@@ -85,7 +85,7 @@ function dane(z: Record<string, unknown> = {}) {
 }
 
 const strona = async (sp: Record<string, string> = { month: '10', year: '2026' }) =>
-  renderToStaticMarkup(await VatPage({ searchParams: Promise.resolve(sp) }));
+  renderToStaticMarkup(await VatPage({ searchParams: Promise.resolve({ firma: 'firma-1', ...sp }) }));
 
 beforeEach(() => {
   mocks.obszary = { vat: true, wysylka_jpk: false };
@@ -98,6 +98,11 @@ describe('ekran VAT', () => {
   it('poza pilotażem 404', async () => {
     mocks.obszary.vat = false;
     await expect(strona()).rejects.toThrow('NEXT_NOT_FOUND');
+  });
+
+  it.each([['z firmy A po przełączeniu na inną', { firma: 'firma-a' }], ['bez firmy', { firma: '' }]])('nadwyżka w adresie %s nie wchodzi do wyliczenia', async (_opis, firma) => {
+    await strona({ month: '10', year: '2026', nadwyzka: '5000', ...firma });
+    expect(mocks.nadwyzkaOdczytu).toBeNull();
   });
 
   it('kafle z części deklaracyjnej, termin 25 listopada i mikrorachunek z symbolem JPK-V7M; plik do pobrania z nadwyżką klienta', async () => {

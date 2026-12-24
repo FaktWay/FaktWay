@@ -376,8 +376,8 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
 describe('POST /api/mobile/v1/ksiegowosc/ewidencja/plik', () => {
   it('JPK_EWP i JPK_PKPIR: ta sama funkcja i te same dane co „Pobierz” na stronie', async () => {
     const wejscie = { rok: 2026, doMiesiaca: 10, ...OSOBA };
-    await pobierzJpkEwpAction(wejscie);
-    await pobierzJpkPkpirAction(wejscie);
+    await pobierzJpkEwpAction(wejscie, ORG_A);
+    await pobierzJpkPkpirAction(wejscie, ORG_A);
     const response = await plikRoute(req('ksiegowosc/ewidencja/plik', { method: 'POST', body: { plik: 'JPK_EWP', ...wejscie } }));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ nazwa: 'JPK_EWP_1234567890.xml', xml: '<JPK/>' });
