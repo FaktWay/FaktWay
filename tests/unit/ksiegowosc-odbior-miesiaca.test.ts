@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -22,6 +22,7 @@ import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz
 const m = vi.hoisted(() => ({
   profil: null as unknown,
   faktury: [] as unknown[],
+  rozliczenia: [] as unknown[],
 }));
 
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
@@ -63,13 +64,16 @@ afterAll(() => {
   for (const [rok, p] of Object.entries(Z_PLIKU)) podstaw(Number(rok), p);
 });
 
-/** Baza bez zapłaconych i zatwierdzonych rozliczeń. */
-const baza = (() => {
-  const l: Record<string, unknown> = {};
-  for (const metoda of ['select', 'eq', 'lte', 'or', 'order']) l[metoda] = () => l;
-  l.range = async () => ({ data: [], count: 0, error: null });
-  return { from: () => l } as unknown as SupabaseClient;
-})();
+/** Baza z rozliczeniami z `m.rozliczenia`, domyślnie bez zapłaconych i zatwierdzonych; oznaczeń sprzedaży (Z-087) nie ma. */
+const baza = {
+  from: (tabela: string) => {
+    const wiersze = tabela === 'tax_settlements' ? m.rozliczenia : [];
+    const l: Record<string, unknown> = {};
+    for (const metoda of ['select', 'eq', 'lte', 'or', 'order']) l[metoda] = () => l;
+    l.range = async () => ({ data: wiersze, count: wiersze.length, error: null });
+    return l;
+  },
+} as unknown as SupabaseClient;
 
 const PELNE = { zusEtap: 'pelny', zusOd: null } as const;
 const PREFERENCYJNE = { zusEtap: 'preferencyjny', zusOd: '2026-01-01' } as const;
@@ -91,6 +95,8 @@ async function miesiac(ktory: string) {
     modul: dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne'),
     zus: lista.find((p) => p.rodzaj === 'zus_spoleczne'),
     zdrowotna: lista.find((p) => p.rodzaj === 'zdrowotna'),
+    zdrowotnaSilnika: dane.pozycje.find((p) => p.rodzaj === 'zdrowotna'),
+    reszta: lista.filter((p) => p.rodzaj !== 'zdrowotna'),
   };
 }
 
@@ -100,6 +106,7 @@ const TERMIN = '2026-12-21';
 
 beforeEach(() => {
   parametry();
+  m.rozliczenia = [];
   m.profil = profil();
   m.faktury = [faktura('2026-11-10', 1_000_000)];
 });
@@ -181,7 +188,7 @@ describe('składka zdrowotna', () => {
   ])('ryczałt, przychód od początku roku %s (R-0040)', async (_nazwa, przychodGr, kwotaGr) => {
     // Połowa roku wcześniej: próg liczy się narastająco, nie z samego listopada.
     m.faktury = [faktura('2026-03-10', 5_000_000), faktura('2026-11-10', przychodGr - 5_000_000)];
-    expect((await miesiac(LISTOPAD)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin: TERMIN, uwaga: UWAGA_ZDROWOTNEJ });
+    expect((await miesiac(LISTOPAD)).zdrowotnaSilnika).toMatchObject({ ok: true, kwotaGr, termin: { faktyczny: TERMIN } });
   });
 
   it('ryczałt bez kwot na 2027 r.: styczeń 2027 to „brak” z powodem, grudzień 2026 ma 498,35 zł', async () => {
@@ -199,6 +206,122 @@ describe('składka zdrowotna', () => {
   ] as const)('%s', async (_nazwa, forma, ktory, dzien, dochodGr, kwotaGr, termin) => {
     m.profil = profil({ forma, stawkaDomyslna: null });
     m.faktury = [faktura(dzien, dochodGr)];
-    expect((await miesiac(ktory)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, termin, uwaga: UWAGA_ZDROWOTNEJ });
+    const w = await miesiac(ktory);
+    expect(w.zdrowotnaSilnika).toMatchObject({ ok: true, kwotaGr, termin: { faktyczny: termin } });
+    // Z-102: klient biura ma „brak” także przy składce najniższej.
+    expect(w.zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: BRAK_ZDROWOTNEJ_OD_DOCHODU });
+  });
+});
+
+/**
+ * Z-102: w firmie prowadzonej przez biuro program nie zna wszystkich zapłaconych składek społecznych ani kosztów z księgi biura.
+ * Kwoty wpisane z reguł: pełne składki z chorobowym to 1 788,29 zł miesięcznie (R-0011), progi 60 000 i 300 000 zł (R-0041-v1),
+ * składka przy ryczałcie 498,35, 830,58 i 1 495,04 zł (R-0040-v1), skala 9 % i liniowy 4,9 % dochodu (R-0042-v2).
+ */
+describe('Z-102: składka zdrowotna klienta biura', () => {
+  const PELNE_SKLADKI_GR = 178_829;
+  const zPrzychodem = async (ktory: string, przychodGr: number) => {
+    m.faktury = [faktura(`${ktory.slice(0, 4)}-01-10`, przychodGr)];
+    return (await miesiac(ktory)).zdrowotna;
+  };
+  const zKwota = (kwotaGr: number) => expect.objectContaining({ stan: 'kwota', kwotaGr, uwaga: UWAGA_ZDROWOTNEJ });
+  /** Bez pola `uwaga`: `toEqual` porównuje wszystkie pola. */
+  const zProgiem = (progZl: string) => ({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining(`ponad próg ${progZl}`) });
+  const PROG_60 = '60 000,00 zł';
+  const PROG_300 = '300 000,00 zł';
+
+  it.each([
+    ['skala', 1_000_000, 90_000],
+    ['liniowy', 1_000_000, 49_000],
+    ['skala', -100_000, 43_254],
+    ['liniowy', -100_000, 43_254],
+  ] as const)('%s, dochód %s gr: silnik ma kwotę %s gr, a klient biura „brak” z powodem', async (forma, dochodGr, kwotaGr) => {
+    m.profil = profil({ forma, stawkaDomyslna: null });
+    m.faktury = [faktura('2026-10-12', dochodGr)];
+    const w = await miesiac(LISTOPAD);
+    expect(w.zdrowotnaSilnika).toMatchObject({ ok: true, kwotaGr });
+    expect(w.zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: BRAK_ZDROWOTNEJ_OD_DOCHODU });
+  });
+
+  it.each([
+    [6_000_000, zKwota(49_835)],
+    [6_500_000, zProgiem(PROG_60)],
+    [8_000_000, zKwota(83_058)],
+  ])('ryczałt, sierpień 2026 r., przychód od stycznia %s gr', async (przychodGr, oczekiwane) => {
+    expect(await zPrzychodem('2026-08', przychodGr)).toEqual(oczekiwane);
+  });
+
+  it.each([['2026-01', 1], ['2026-12', 12]] as const)('granice progów w miesiącu %s', async (ktory, miesiecy) => {
+    const pomniejszenie = PELNE_SKLADKI_GR * miesiecy;
+    for (const [progGr, prog, nizsza, wyzsza] of [[6_000_000, PROG_60, 49_835, 83_058], [30_000_000, PROG_300, 83_058, 149_504]] as const) {
+      expect(await zPrzychodem(ktory, progGr)).toEqual(zKwota(nizsza));
+      expect(await zPrzychodem(ktory, progGr + 1)).toEqual(zProgiem(prog));
+      expect(await zPrzychodem(ktory, progGr + pomniejszenie)).toEqual(zProgiem(prog));
+      expect(await zPrzychodem(ktory, progGr + pomniejszenie + 1)).toEqual(zKwota(wyzsza));
+    }
+  });
+
+  it('zapłata zapisana w module obniża przychód, z którego wychodzi próg', async () => {
+    const zaplaconeGr = 42_086;
+    m.rozliczenia = [{
+      id: 'r1', okres: '2026-01-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr: zaplaconeGr, termin: '2026-02-20', status: 'zaplacone', wejscia_hash: 'x',
+      zatwierdzone_o: '2026-02-16T10:00:00Z', zaplacone_o: '2026-02-16', spoleczne_bez_fp: zaplaconeGr,
+    }];
+    expect(await zPrzychodem('2026-08', 6_000_000 + zaplaconeGr)).toEqual(zKwota(49_835));
+    expect(await zPrzychodem('2026-08', 6_000_000 + zaplaconeGr + 1)).toEqual(zProgiem(PROG_60));
+    m.rozliczenia = [];
+    expect(await zPrzychodem('2026-08', 6_000_000 + zaplaconeGr)).toEqual(zProgiem(PROG_60));
+  });
+
+  it.each(['prognozowanePrzecietneWynagrodzenie', 'podstawaPelnaProc', 'stopaEmerytalna', 'stopaRentowa', 'stopaChorobowa', 'stopaWypadkowaOdKwietnia'])(
+    'bez podstawy pełnych składek w parametrach roku (%s) kwota jest tylko do 60 000 zł',
+    async (klucz) => {
+      parametry({ bezLiczby: klucz });
+      expect(await zPrzychodem('2026-08', 6_000_000)).toEqual(zKwota(49_835));
+      expect(await zPrzychodem('2026-08', 6_000_001)).toEqual(zProgiem(PROG_60));
+      expect(await zPrzychodem('2026-08', 20_000_000)).toEqual(zProgiem(PROG_60));
+      expect(await zPrzychodem('2026-08', 90_000_000)).toEqual(zProgiem(PROG_300));
+    },
+  );
+
+  it('stopy Funduszu Pracy nie potrzeba: nie obniża przychodu', async () => {
+    parametry({ stopaFp: null });
+    expect(await zPrzychodem('2026-08', 8_000_000)).toEqual(zKwota(83_058));
+  });
+
+  it('„brak” zdrowotnej nie zmienia składek społecznych, podatku ani VAT', async () => {
+    const lista = [
+      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN },
+      { rodzaj: 'podatek_dochodowy', stan: 'liczy_program', tekst: 'liczy Twój program' },
+      { rodzaj: 'vat', stan: 'liczy_program', tekst: 'liczy Twój program' },
+    ];
+    m.faktury = [faktura('2026-01-10', 6_500_000)];
+    for (const forma of ['ryczalt', 'skala', 'liniowy'] as const) {
+      m.profil = profil({ forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null });
+      const w = await miesiac(LISTOPAD);
+      expect(w.zdrowotna).toMatchObject({ stan: 'brak' });
+      expect(w.reszta).toEqual(lista);
+    }
+  });
+
+  it('uwaga przy kwocie mówi o przychodzie z poprzedniego roku', () => {
+    expect(UWAGA_ZDROWOTNEJ).toMatch(/przychód z poprzedniego roku/);
+  });
+
+  it('powody spełniają NZ-TRESC-04 i mówią, gdzie jest kwota', async () => {
+    const zRyczaltu = await zPrzychodem('2026-08', 6_500_000);
+    if (zRyczaltu?.stan !== 'brak') throw new Error('oczekiwany brak');
+    expect(zRyczaltu.powod).toContain('65 000,00 zł');
+    expect(BRAK_ZDROWOTNEJ_OD_DOCHODU).toMatch(/składek społecznych.*księdze biura/);
+    for (const powod of [zRyczaltu.powod, BRAK_ZDROWOTNEJ_OD_DOCHODU]) {
+      // Reguły z tests/filtr/niezmienniki/braki.test.ts: nazwa braku w pierwszym zdaniu, skutek dla tej składki, bez trybu rozkazującego.
+      expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]|próg/iu);
+      expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
+      expect(powod).toMatch(/ma program biura/);
+      expect(powod).not.toMatch(/[—–]/);
+      expect(powod).not.toMatch(
+        /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|oszczędzisz|zaoszczędzisz|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu,
+      );
+    }
   });
 });

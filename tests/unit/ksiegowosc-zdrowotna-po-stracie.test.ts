@@ -16,7 +16,7 @@ import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz
 /**
  * Z-086: składka zdrowotna przy skali i podatku liniowym po miesiącu ze stratą
  * (R-0042-v2), a niżej Z-087: bez oznaczonej sprzedaży rzeczy używanych w firmie. Ścieżka jak na ekranie biura: `czytajTenMiesiac` dla pracownika
- * i `kwotyKlienta`. Atrapy: baza, rola pracownika i odczyt dokumentów; księgi,
+ * (kwota z pozycji silnika: biuro przy tych formach ma „brak”, Z-102). Atrapy: baza, rola pracownika i odczyt dokumentów; księgi,
  * parametry z podstawionym podpisem, silnik i strażnik są prawdziwe. Kwoty są policzone ręcznie z reguły.
  */
 
@@ -100,8 +100,10 @@ const czytaj = (miesiac: string) => czytajTenMiesiac(baza, 't1', miesiac, { odbi
 async function policz(miesiac: string) {
   const dane = await czytaj(miesiac);
   if (!dane.ok) throw new Error(dane.braki.join(' '));
+  const z = dane.pozycje.find((p) => p.rodzaj === 'zdrowotna');
+  if (!z) throw new Error('bez pozycji składki zdrowotnej');
   return {
-    zdrowotna: kwotyKlienta(dane).find((p) => p.rodzaj === 'zdrowotna'),
+    zdrowotna: z.ok ? { rodzaj: z.rodzaj, stan: 'kwota', kwotaGr: z.kwotaGr } : { rodzaj: z.rodzaj, stan: 'brak', powod: z.brak },
     pozycja: (rodzaj: RodzajRozliczenia) => {
       const p = dane.pozycje.find((x) => x.rodzaj === rodzaj);
       if (!p?.ok) throw new Error(p?.brak ?? `bez pozycji ${rodzaj}`);
@@ -306,7 +308,9 @@ it('niezmiennik: kwota jest dokładnie wtedy, gdy strata z wcześniejszych miesi
 it('powód w kwocie klienta biura spełnia NZ-TRESC-04', async () => {
   miesiacKsiegi('2027-03', 1_000, 6_400);
   miesiacKsiegi('2027-04', 7_100);
-  const pozycja = await zdrowotna('2027-05');
+  const pozycja = kwotyKlienta(await czytaj('2027-05')).find((p) => p.rodzaj === 'zdrowotna');
+  // Powód silnika zostaje, nie zastępuje go ogólny „brak” z Z-102.
+  expect(pozycja).toEqual(await zdrowotna('2027-05'));
   if (pozycja?.stan !== 'brak') throw new Error('oczekiwany brak');
   const { powod } = pozycja;
   // Nazwa braku w pierwszym zdaniu, skutek dla tej składki i kto ustala kwotę (reguły z tests/filtr/niezmienniki/braki.test.ts).
@@ -424,10 +428,13 @@ it('błąd bazy: żadnej kwoty i ponowienie zadania; przed wgraniem 00252 kwota 
 
 it('czego program nie wie: uwaga tylko przy składce zdrowotnej z kwotą, a zakres modułu mówi o zawieszeniu', async () => {
   const uwagi = async () => kwotyKlienta(await czytaj('2026-05')).filter((p) => 'uwaga' in p);
-  ustawKsiegi('skala', [zwykla('2026-04-10', 10_000)], null);
+  ustawKsiegi('ryczalt', [zwykla('2026-04-10', 10_000)], null);
   expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
-  ustawKsiegi('skala', [czescRzeczy('2026-03-15', 6_000), zwykla('2026-04-10', 10_000)], null);
-  expect(await uwagi()).toEqual([]);
+  // Skala i liniowy mają u klienta biura „brak”, więc bez uwagi (Z-102).
+  for (const forma of ['skala', 'liniowy'] as const) {
+    ustawKsiegi(forma, [zwykla('2026-04-10', 10_000)], null);
+    expect(await uwagi()).toEqual([]);
+  }
   for (const slowo of [/oznaczon/, /zawiesz/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowo);
   expect(ZAKRES_V1_WARUNKI.join(' ')).toMatch(/zawieszon/);
 });

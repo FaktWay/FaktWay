@@ -9,14 +9,24 @@
  *   wychodzą stąd nigdy, także gdy moduł je policzył.
  * - Składka na Fundusz Pracy nie ma zatwierdzonej reguły: kwota składek, która
  *   ją zawiera, to „brak”, a nie kwota bez niej (przelew do ZUS jest jeden).
+ * - Składka zdrowotna (Z-102): program nie zna wszystkich składek społecznych
+ *   zapłaconych przez klienta ani kosztów z księgi biura. Skala i liniowy
+ *   liczą ją od dochodu po ich odjęciu (R-0042-v2), więc zawsze mają „brak”.
+ *   Przy ryczałcie zależy od nich tylko próg (R-0041-v1), więc kwota zostaje,
+ *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
- *   sprzedaż rzeczy używanych w firmie i nie zna zawieszenia (Z-087).
+ *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
+ *   wyboru przychodu z poprzedniego roku (Z-102).
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
 
 import { RODZAJE_KWOT, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { formatPlnPlain } from '@/lib/flo/money';
+import { parametryRoku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { procentGr } from '@/lib/ksiegowosc/zus';
 
 export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
@@ -24,7 +34,11 @@ const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo skł
 const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /** Czego program nie wie o podstawie składki zdrowotnej (Z-087): ekran pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. */
 export const UWAGA_ZDROWOTNEJ =
-  'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę.';
+  'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
+  'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku (art. 81 ust. 2h ustawy o świadczeniach opieki zdrowotnej), a tego nie wiemy.';
+/** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
+export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
+  'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
 
 export type PozycjaSkladki =
@@ -52,6 +66,62 @@ function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
   if (!poz.ok) return brak(poz.brak);
   // Reszta ponad część bez Funduszu Pracy to Fundusz Pracy; nieznana część też zatrzymuje kwotę.
   if (rodzaj === 'zus_spoleczne' && poz.kwotaGr !== (poz.spoleczneBezFpGr ?? 0)) return brak(BRAK_FUNDUSZU_PRACY);
+  if (rodzaj === 'zdrowotna') {
+    const powod = brakZdrowotnej(dane.wynik);
+    if (powod !== null) return brak(powod);
+  }
   if (!poz.termin) return brak(BEZ_TERMINU);
   return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(rodzaj === 'zdrowotna' ? { uwaga: UWAGA_ZDROWOTNEJ } : {}) };
+}
+
+/** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura; `null`: wychodzi. */
+function brakZdrowotnej({ miesiac, profil, zdrowotna }: WynikMiesiaca): string | null {
+  if (profil.forma !== 'ryczalt') return BRAK_ZDROWOTNEJ_OD_DOCHODU;
+  // Przy ryczałcie progi i kwoty są z roku kalendarzowego, także w styczniu (`rokZdrowotnej`).
+  const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
+  if (!zdrowotna || !parametry) return BEZ_POZYCJI;
+  const przychodGr = zdrowotna.przychodNarastajacoGr;
+  const progGr = progNiepewny(przychodGr, Number(miesiac.slice(5, 7)), parametry);
+  if (progGr === null) return null;
+  return (
+    `Przychód od stycznia po odjęciu znanych nam składek społecznych to ${zl(przychodGr)}, czyli ponad próg ${zl(progGr)}. ` +
+    'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.'
+  );
+}
+
+const zl = (gr: number) => formatPlnPlain(gr / 100);
+
+/**
+ * Próg, nad którym jest przychód, a po odjęciu pełnych składek za każdy miesiąc
+ * od stycznia już by nie był (próg należy do niższej składki). Przychód ma już
+ * odjęte zapłaty zapisane w module; tu mogą się odjąć drugi raz, co daje
+ * najwyżej zbędny „brak”, nigdy złą kwotę.
+ */
+function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: ParametryRoku): number | null {
+  const najnizszyGr = przychodGr - pelneSkladkiGr(miesiecy, zus.liczby);
+  for (const { wartosc: progGr } of [zdrowotna.liczby.progRyczaltu300Tys, zdrowotna.liczby.progRyczaltu60Tys]) {
+    if (progGr !== null && przychodGr > progGr && najnizszyGr <= progGr) return progGr;
+  }
+  return null;
+}
+
+/**
+ * Pełne składki społeczne z chorobowym, bez Funduszu Pracy (nie obniża
+ * przychodu), za miesiące od stycznia. Bez podstawy albo stopy w parametrach
+ * roku nieskończoność: wtedy niepewny jest każdy przychód ponad progiem.
+ * Zgodność z silnikiem sprawdza ksiegowosc-odbior-miesiaca.test.ts.
+ */
+function pelneSkladkiGr(miesiecy: number, zus: ParametryRoku['zus']['liczby']): number {
+  const wynagrodzenieGr = zus.prognozowanePrzecietneWynagrodzenie.wartosc;
+  const podstawaPb = zus.podstawaPelnaProc.wartosc;
+  if (wynagrodzenieGr === null || podstawaPb === null) return Infinity;
+  const podstawaGr = procentGr(wynagrodzenieGr, podstawaPb);
+  let razemGr = 0;
+  for (let m = 1; m <= miesiecy; m++) {
+    const wypadkowa = m >= 4 ? zus.stopaWypadkowaOdKwietnia : zus.stopaWypadkowaDoMarca;
+    for (const { wartosc: stopaPb } of [zus.stopaEmerytalna, zus.stopaRentowa, zus.stopaChorobowa, wypadkowa]) {
+      razemGr += stopaPb === null ? Infinity : procentGr(podstawaGr, stopaPb);
+    }
+  }
+  return razemGr;
 }
