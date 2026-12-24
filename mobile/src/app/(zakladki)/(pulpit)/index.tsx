@@ -1,31 +1,37 @@
 import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { DZIS, MIESIAC, NAZWA_ZRODLA } from '@/dane-przykladowe';
 import { RAPORT_MIESIACA, ZYSK_NARASTAJACO } from '@/dane-przykladowe/pulpit';
 import { CZLONKOWIE } from '@/dane-przykladowe/ustawienia';
-import { useStylKarty } from '@/komponenty/karta';
 import { KartaWyniku } from '@/komponenty/karta-wyniku';
+import { KartyTerminow } from '@/komponenty/karty-terminow';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { PasekMarki } from '@/komponenty/pasek-marki';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
-import { Tekst } from '@/komponenty/tekst';
+import { PulpitKonta } from '@/komponenty/pulpit-konta';
 import { dataKrotka, kwota } from '@/lib/format';
-import { kiedyTermin } from '@/lib/status-faktury';
+import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
 import { useKolory } from '@/wyglad/kolory';
-import { CEL_DOTYKU, MARGINES, ODSTEP } from '@/wyglad/odstepy';
+import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
+
+export default function EkranPulpitu() {
+  const konto = useKontoFirmy();
+  // Klucz firmy: po zmianie firmy w Więcej ekran zaczyna od nowa (zakładka zostaje otwarta).
+  if (konto) return <PulpitKonta key={konto.firma?.id ?? ''} konto={konto} />;
+  return <PulpitPrzyklad />;
+}
 
 /**
- * Pulpit w układzie Copilota (plan aplikacji, D14; makieta z 12.11.2026):
+ * Pulpit na danych przykładowych (prawdziwe konto: `komponenty/pulpit-konta`) w układzie Copilota (plan aplikacji, D14; makieta z 12.11.2026):
  * karta wyniku miesiąca z wykresem, „Nowa faktura” (D7), koszty z KSeF do
  * przejrzenia i nadchodzące płatności. Wykresy, raport, VAT, należności i
  * klienci są na ekranie Finanse, żeby Pulpit mieścił się na ekranie.
  */
-export default function EkranPulpitu() {
+function PulpitPrzyklad() {
   const router = useRouter();
   const kolory = useKolory();
-  const stylKarty = useStylKarty();
   const { koszty } = useStanFaktur();
   const r = RAPORT_MIESIACA;
   const zysk = r.przychodNetto - r.koszty;
@@ -93,30 +99,11 @@ export default function EkranPulpitu() {
 
         {terminy.size > 0 ? (
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} bezKarty>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
-              {[...terminy.entries()].map(([termin, lista]) => (
-                <View key={termin} style={styles.grupa}>
-                  <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.kiedy}>
-                    {`${dataKrotka(termin)}, ${kiedyTermin(DZIS, termin)}`}
-                  </Tekst>
-                  <View style={styles.platnosci}>
-                    {lista.map((p) => (
-                      <Pressable
-                        key={p.id}
-                        onPress={() => router.push('/ksiegowosc')}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${p.nazwa}, ${kwota(p.kwota)}, termin ${dataKrotka(termin)}`}
-                        style={[styles.platnosc, stylKarty]}>
-                        <Tekst styl="callout">{p.nazwa}</Tekst>
-                        <Tekst styl="callout" waga="semibold" cyfry>
-                          {kwota(p.kwota)}
-                        </Tekst>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
+            <KartyTerminow
+              dzis={DZIS}
+              terminy={[...terminy].map(([termin, lista]) => ({ termin, pozycje: lista.map((p) => ({ klucz: p.id, nazwa: p.nazwa, kwotaGr: p.kwota })) }))}
+              onPress={() => router.push('/ksiegowosc')}
+            />
           </Sekcja>
         ) : null}
 
@@ -134,9 +121,4 @@ const styles = StyleSheet.create({
   ekran: { flex: 1 },
   akcja: { marginHorizontal: MARGINES, marginTop: ODSTEP.m },
   kropka: { width: 8, height: 8, borderRadius: 4 },
-  terminy: { paddingHorizontal: MARGINES, gap: ODSTEP.s, paddingBottom: ODSTEP.xs },
-  grupa: { gap: ODSTEP.xs },
-  kiedy: { paddingLeft: ODSTEP.xxs },
-  platnosci: { flexDirection: 'row', gap: ODSTEP.s },
-  platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
 });
