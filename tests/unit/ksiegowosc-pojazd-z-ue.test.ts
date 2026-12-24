@@ -223,6 +223,23 @@ it('po załatwieniu brak w KPiR znika, a kosztów nie przybywa; VAT i JPK_V7M zo
   expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toMatchObject({ ok: false, zwolniona: true });
 });
 
+describe('fakty od biura (Z-095) nie zdejmują braku VAT ani JPK_V7M', () => {
+  it.each([
+    ['faktura z marżą', { sprzedawca: 'firma_vat', podatekNaFakturze: 'marza', odbior: '2027-01-18', faktura: '2027-01-18' }],
+    ['zakup od osoby prywatnej', { sprzedawca: 'osoba_prywatna', podatekNaFakturze: 'bez_vat', odbior: '2027-01-18', faktura: '2027-01-18' }],
+    ['„nie wiem” na każde pytanie', { sprzedawca: null, podatekNaFakturze: null, odbior: null, faktura: null }],
+  ])('%s, także po załatwieniu sprawy', async (_nazwa, fakty) => {
+    const auto = { data: '2027-01-18', dokument: 'RE-2027-18' };
+    for (const stan of ['czeka', 'zalatwione']) {
+      tabele.pojazdy_z_ue = [{ ...sprawa(stan), fakty, fakty_zmieniono_o: '2027-01-20T10:00:00+00:00' }];
+      const powod = stan === 'czeka' ? powodPojazduZUe(auto, true) : powodVatPojazduZUe(auto);
+      expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toEqual({ ok: false, komunikat: powod });
+      await expect(eksport('2027-01-01', '2027-01-31', true)).rejects.toThrow(powod);
+      expect(await czytajVat(sesja(), FIRMA, '2026-12', 0)).toEqual({ ok: false, komunikat: powodVatPojazduZUe(auto, true) });
+    }
+  });
+});
+
 describe('koszt wpisany ręcznie i przełącznik', () => {
   it('oznaczony czeka tak samo, a wyłączony przełącznik przywraca zwykły koszt', async () => {
     tabele.expenses = [koszt('reczny', { net_amount: 50_000, vat_amount: 0, gross_amount: 50_000, vat_deductible_amount: 0 })];

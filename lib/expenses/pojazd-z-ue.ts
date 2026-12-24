@@ -110,7 +110,7 @@ export const ODMOWA_POJAZDU_Z_UE = 'Samochód z innego kraju UE: ';
 /**
  * Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
  * 14 dni to VAT-10, VAT-23 i zapłata VAT przy nowym samochodzie (reguła R-0095-v7); które
- * terminy dotyczą tego zakupu, powie dopiero Z-095.
+ * terminy dotyczą tego zakupu, mówi biuru lib/ksiegowosc/pojazd-z-ue-terminy.ts (Z-095).
  */
 export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem: boolean): string {
   const dalej = zBiurem
@@ -170,8 +170,10 @@ export class PojazdZUeError extends Error {
  * Obowiązek podatkowy nie jest późniejszy niż faktura, a bywa wcześniejszy: przy nowym samochodzie
  * w dniu odbioru, przy innym 15. dnia miesiąca po dostawie (odbiór 10.01, faktura 20.03: 15.02).
  * Wystarcza jeden miesiąc wstecz, bo sprzedawca z UE wystawia fakturę najpóźniej 15. dnia miesiąca
- * po dostawie (art. 222 dyrektywy 2006/112/WE). Fakturę spóźnioną ponad ten termin rozpozna dzień
- * odbioru, który zbierze Z-095; wtedy zostanie jeden właściwy miesiąc.
+ * po dostawie (art. 222 dyrektywy 2006/112/WE).
+ *
+ * Fakty od biura (`fakty`, Z-095) niczego tu nie zmieniają, także marża i zakup od osoby prywatnej: żadna
+ * zatwierdzona reguła nie mówi, kiedy takiego zakupu nie trzeba wykazać w VAT.
  */
 export async function bezPojazdowZUe<T extends { id?: unknown }>(
   client: unknown,
