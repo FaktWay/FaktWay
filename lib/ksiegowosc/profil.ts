@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
-import { bezOdpowiedzi, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { bezOdpowiedzi, ODPOWIEDZI, pytaniaUstawien, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
@@ -116,10 +116,9 @@ export const profilSchema = z
     zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
     zusOd: data.nullable(),
     chorobowe: z.boolean(),
-    /** Odpowiedzi na pytania przy składkach (Z-099, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
+    /** Odpowiedzi na pytania przy składkach (Z-099, Z-111, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
     inneOsoby: z.enum(ODPOWIEDZI).nullish(),
     wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
-    /** Z-111 (00272): podstawa składek wyższa niż najniższa i najniższa pensja na etacie. Pytań w formularzu jeszcze nie ma, więc zostają puste. */
     wyzszaPodstawa: z.enum(ODPOWIEDZI).nullish(),
     najnizszaPensja: z.enum(ODPOWIEDZI).nullish(),
     /** Przychody 8,5 % z progiem (najem, dzierżawa, zakwaterowanie, B+R): ponad 100 tys. zł w roku 12,5 % (00168, K4). */
@@ -142,7 +141,7 @@ export const profilSchema = z
     if ((p.zusEtap === 'ulga_na_start' || p.zusEtap === 'preferencyjny') && p.zusOd === null) {
       ctx.addIssue({ code: 'custom', path: ['zusOd'], message: 'Ulga na start i składki preferencyjne biegną od daty, która jest potrzebna.' });
     }
-    for (const pytanie of pytaniaEtapu(p.zusEtap)) {
+    for (const pytanie of pytaniaUstawien(p.zusEtap, p.forma)) {
       if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
     }
     if (p.najem && p.forma !== 'ryczalt') {
@@ -206,7 +205,7 @@ const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus
 const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus';
 
 /** Wersja z bazy ma zawsze odpowiedź albo jawny brak (`null`), nigdy pominięte pole (Z-099). */
-export type WersjaZBazy = WersjaProfilu & Record<PoleZus | 'wyzszaPodstawa' | 'najnizszaPensja', Odpowiedz | null>;
+export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null>;
 
 export function zWiersza(w: WierszProfilu): WersjaZBazy {
   return {
@@ -227,6 +226,9 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
 }
 
 export function doWiersza(tenantId: string, p: Profil) {
+  // Pytanie, które nie stoi przy etapie i formie, nie ma odpowiedzi.
+  const pytania = pytaniaUstawien(p.zusEtap, p.forma);
+  const odpowiedz = (pole: PoleZus) => (pytania.some((q) => q.pole === pole) ? (p[pole] ?? null) : null);
   return {
     tenant_id: tenantId,
     valid_from: p.validFrom,
@@ -236,11 +238,10 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_od: p.zusOd,
     chorobowe: p.chorobowe,
     najem: p.najem,
-    zus_inne_osoby: p.inneOsoby ?? null,
-    // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
-    zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
-    zus_wyzsza_podstawa: p.wyzszaPodstawa ?? null,
-    zus_najnizsza_pensja: p.najnizszaPensja ?? null,
+    zus_inne_osoby: odpowiedz('inneOsoby'),
+    zus_wylaczenie_ulg: odpowiedz('wylaczenieUlg'),
+    zus_wyzsza_podstawa: odpowiedz('wyzszaPodstawa'),
+    zus_najnizsza_pensja: odpowiedz('najnizszaPensja'),
     nrs_zus: p.nrsZus,
   };
 }

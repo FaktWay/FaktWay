@@ -66,6 +66,7 @@ const WEJSCIE = {
   chorobowe: false,
   nrsZus: null,
   inneOsoby: 'nie' as const,
+  wyzszaPodstawa: 'nie' as const,
   zakresV1: true,
 };
 
@@ -122,6 +123,10 @@ describe('zapis profilu podatkowego', () => {
     ['maly_zus_plus', { inneOsoby: undefined }, 'inneOsoby'],
     ['preferencyjny', { zusOd: '2027-01-01' }, 'wylaczenieUlg'],
     ['ulga_na_start', { zusOd: '2027-01-01', wylaczenieUlg: null }, 'wylaczenieUlg'],
+    // Z-111: podstawa przy pełnych i preferencyjnych, pensja przy ryczałcie i etacie obok.
+    ['pelny', { wyzszaPodstawa: null }, 'wyzszaPodstawa'],
+    ['preferencyjny', { zusOd: '2027-01-01', wylaczenieUlg: 'nie', wyzszaPodstawa: undefined }, 'wyzszaPodstawa'],
+    ['etat_obok', { najnizszaPensja: null }, 'najnizszaPensja'],
   ] as const)('etap %s bez odpowiedzi %o: odmowa przy polu, bez zapisu', async (zusEtap, z, pole) => {
     const wynik = await zapiszProfilPodatkowyAction({ ...WEJSCIE, zusEtap, ...z });
     expect(wynik).toMatchObject({ success: false, pole, error: expect.stringContaining('Brak odpowiedzi na pytanie') });
@@ -135,6 +140,18 @@ describe('zapis profilu podatkowego', () => {
     expect(mocks.zapisy.map((z) => [z.wiersz.zus_etap, z.wiersz.zus_inne_osoby, z.wiersz.zus_wylaczenie_ulg])).toEqual([
       ['preferencyjny', 'tak', 'nie_wiem'],
       ['maly_zus_plus', 'tak', null],
+    ]);
+  });
+
+  it('Z-111: odpowiedź o podstawie i o pensji idzie do wiersza tylko tam, gdzie stoi pytanie', async () => {
+    const wspolne = { ...WEJSCIE, wyzszaPodstawa: 'tak' as const, najnizszaPensja: 'nie' as const };
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'pelny' });
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'etat_obok' });
+    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'etat_obok', forma: 'skala', stawkaDomyslna: null });
+    expect(mocks.zapisy.map((z) => [z.wiersz.zus_etap, z.wiersz.forma, z.wiersz.zus_wyzsza_podstawa, z.wiersz.zus_najnizsza_pensja])).toEqual([
+      ['pelny', 'ryczalt', 'tak', null],
+      ['etat_obok', 'ryczalt', null, 'nie'],
+      ['etat_obok', 'skala', null, null],
     ]);
   });
 
@@ -158,7 +175,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: 'nie', zus_najnizsza_pensja: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
@@ -201,7 +218,7 @@ describe('zapis profilu podatkowego', () => {
 
 /** Z-100: baza (00255) trzyma regułę i ślad, tests/rls-skladki-zus-ksiegowa.test.ts; tu jest to, co akcja dodaje. */
 describe('zapis składek ZUS przez księgową', () => {
-  const SKLADKI = { validFrom: '2027-03-01', zusEtap: 'preferencyjny' as const, zusOd: '2027-02-01', chorobowe: true, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const };
+  const SKLADKI = { validFrom: '2027-03-01', zusEtap: 'preferencyjny' as const, zusOd: '2027-02-01', chorobowe: true, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const, wyzszaPodstawa: 'nie' as const };
   const WIERSZ = {
     id: 'w1', valid_from: '2027-03-01', forma: 'ryczalt', stawka_domyslna: 850, najem: true, nrs_zus: null,
     zus_etap: 'preferencyjny', zus_od: '2027-02-01', chorobowe: true, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie',
@@ -224,7 +241,7 @@ describe('zapis składek ZUS przez księgową', () => {
     const wynik = await zapisz({ forma: 'skala', stawkaDomyslna: null, nrsZus: '1' } as never);
     expect(wynik).toMatchObject({ success: true, wersja: { forma: 'ryczalt', stawkaDomyslna: 850, najem: true, zusEtap: 'preferencyjny' } });
     expect(mocks.rpc.mock.calls).toEqual([
-      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie' }],
+      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null }],
     ]);
     expect(mocks.zapisy).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
@@ -237,9 +254,28 @@ describe('zapis składek ZUS przez księgową', () => {
     expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null });
   });
 
+  // Z-111: forma z wersji, która obowiązuje w dniu zapisu, a nie z ostatniej ani z wejścia.
+  it('pytanie o najniższą pensję stoi według formy obowiązującej w tym dniu', async () => {
+    const wersja = (valid_from: string, forma: string) => ({ ...WIERSZ, id: valid_from, valid_from, forma, stawka_domyslna: forma === 'ryczalt' ? 850 : null });
+    mocks.istniejace = [wersja('2027-01-01', 'ryczalt'), wersja('2028-01-01', 'skala')];
+    const etat = { zusEtap: 'etat_obok' as const, zusOd: null };
+    expect(await zapisz({ ...etat, forma: 'skala' } as never)).toMatchObject({ success: false, pole: 'najnizszaPensja', error: expect.stringContaining('najniższą pensję na etacie') });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(await zapisz({ ...etat, najnizszaPensja: 'nie' })).toMatchObject({ success: true });
+    expect(await zapisz({ ...etat, validFrom: '2028-03-01', najnizszaPensja: 'nie' })).toMatchObject({ success: true });
+    expect(mocks.rpc.mock.calls.map(([, p]) => [p.p_od, p.p_wyzsza_podstawa, p.p_najnizsza_pensja])).toEqual([['2027-03-01', null, 'nie'], ['2028-03-01', null, null]]);
+  });
+
+  it('błąd odczytu ustawień: komunikat, że nic się nie zmieniło, bez zapisu', async () => {
+    mocks.bladOdczytu = { code: '57014', message: 'timeout' };
+    expect(await zapisz()).toMatchObject({ success: false, error: expect.stringContaining('nic się nie zmieniło') });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ inneOsoby: null }, 'inneOsoby'],
     [{ wylaczenieUlg: null }, 'wylaczenieUlg'],
+    [{ wyzszaPodstawa: null }, 'wyzszaPodstawa'],
     [{ zusOd: null }, 'zusOd'],
     [{ validFrom: '2025-12-31' }, 'validFrom'],
   ] as const)('błędne dane %o: odmowa przy polu, bez zapisu', async (z, pole) => {
