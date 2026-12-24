@@ -22,6 +22,7 @@ import {
   revokeInvitationAction,
   revokeMembershipAction,
 } from '@/app/actions/organizations';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
@@ -182,6 +183,7 @@ function RowIcon({ children }: { children: React.ReactNode }) {
 }
 
 function InviteForm({ onInvited, onStepUp }: { onInvited: () => void; onStepUp: (message: string) => void }) {
+  const firma = useFirmaKarty();
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'admin' | 'member' | 'accountant'>('member');
   const [isPending, start] = useTransition();
@@ -192,7 +194,7 @@ function InviteForm({ onInvited, onStepUp }: { onInvited: () => void; onStepUp: 
       return;
     }
     start(async () => {
-      const r = await inviteMemberAction({ email: email.trim(), role });
+      const r = await inviteMemberAction({ email: email.trim(), role }, firma);
       if (r.success) {
         toast.success('Zaproszenie wysłane');
         setEmail('');
@@ -262,6 +264,7 @@ function MemberRow({
   onChanged: () => void;
   onStepUp: (message: string) => void;
 }) {
+  const firma = useFirmaKarty();
   const [isPending, start] = useTransition();
 
   const handleChangeRole = (newRole: Role) => {
@@ -269,7 +272,7 @@ function MemberRow({
       const r = await changeMembershipRoleAction({
         membershipId: member.membershipId,
         newRole,
-      });
+      }, firma);
       if (r.success) {
         toast.success('Rola zmieniona');
         onChanged();
@@ -373,10 +376,11 @@ function InvitationRow({
   row: PendingInvitation;
   onChanged: () => void;
 }) {
+  const firma = useFirmaKarty();
   const [isPending, start] = useTransition();
   const handleRevoke = () => {
     start(async () => {
-      const r = await revokeInvitationAction(row.id);
+      const r = await revokeInvitationAction(row.id, firma);
       if (r.success) {
         toast.success('Zaproszenie cofnięte');
         onChanged();
@@ -423,13 +427,14 @@ function JoinRequestRow({
   onChanged: () => void;
   onStepUp: (message: string) => void;
 }) {
+  const firma = useFirmaKarty();
   const [isPending, start] = useTransition();
 
   const handleApprove = (approve: boolean) => {
     start(async () => {
       const r = approve
-        ? await approveJoinRequestAction(row.id, 'member')
-        : await denyJoinRequestAction(row.id);
+        ? await approveJoinRequestAction(row.id, 'member', firma)
+        : await denyJoinRequestAction(row.id, firma);
       if (r.success) {
         toast.success(approve ? 'Dodano do zespołu' : 'Prośba odrzucona');
         onChanged();
