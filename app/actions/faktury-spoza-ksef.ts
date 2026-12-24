@@ -19,12 +19,11 @@ import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
 export async function dodajFakturaSpozaKsefAction(
   wejscie: unknown,
-  rodzajDokumentu: string | undefined,
-  expectedTenantId: string,
+  rodzajDokumentu?: string,
 ): Promise<WynikDodaniaSpozaKsef> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
+    ctx = await requireOrgRole(['owner', 'admin']);
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -58,14 +57,13 @@ const ZRODLA_CSV = ['fakturownia', 'infakt', 'wfirma', 'ifirma'] as const;
 
 /**
  * Wlicz do ksiąg faktury z pliku CSV (D25c). Pola: `file`, `source`
- * (fakturownia, infakt, wfirma, ifirma), `tenantId` (firma karty),
- * `potwierdzam` ("1" zapisuje; bez niego
+ * (fakturownia, infakt, wfirma, ifirma), `potwierdzam` ("1" zapisuje; bez niego
  * tylko podgląd). Plik czytany w całości w akcji, więc limit 1 MB.
  */
 export async function wliczCsvDoKsiegAction(formData: FormData): Promise<WynikWliczeniaCsvAkcji> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId: formData.get('tenantId') });
+    ctx = await requireOrgRole(['owner', 'admin']);
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

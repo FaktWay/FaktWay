@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 
 import { dodajFakturaSpozaKsefAction } from '@/app/actions/faktury-spoza-ksef';
-import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,7 +50,6 @@ const zl = (v: number | null) => (v === null ? 'brak' : v.toFixed(2).replace('.'
  */
 export function OutsideKsefForm({ opis }: { opis: string }) {
   const router = useRouter();
-  const firma = useFirmaKarty();
   const [pending, startTransition] = useTransition();
   const [rodzaj, setRodzaj] = useState('faktura_vat');
   const [blad, setBlad] = useState<string | null>(null);
@@ -103,7 +101,7 @@ export function OutsideKsefForm({ opis }: { opis: string }) {
       return;
     }
     startTransition(async () => {
-      const wynik = await dodajFakturaSpozaKsefAction(sprawdzenie.ok ? sprawdzenie.wpis : {}, rodzaj, firma);
+      const wynik = await dodajFakturaSpozaKsefAction(sprawdzenie.ok ? sprawdzenie.wpis : {}, rodzaj);
       if (wynik.success) {
         toast.success('Faktura dodana do historii FaktWay.');
         if (plik) {

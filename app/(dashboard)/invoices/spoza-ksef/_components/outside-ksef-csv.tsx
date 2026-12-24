@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 
 import { wliczCsvDoKsiegAction } from '@/app/actions/faktury-spoza-ksef';
-import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -23,7 +22,6 @@ const POLE =
  */
 export function OutsideKsefCsvImport() {
   const router = useRouter();
-  const firma = useFirmaKarty();
   const [pending, startTransition] = useTransition();
   const [plik, setPlik] = useState<File | null>(null);
   const [zrodlo, setZrodlo] = useState<string>(CSV_ZRODLA[0].value);
@@ -40,7 +38,6 @@ export function OutsideKsefCsvImport() {
     const dane = new FormData();
     dane.set('file', plik);
     dane.set('source', zrodlo);
-    dane.set('tenantId', firma);
     if (potwierdzam) dane.set('potwierdzam', '1');
     startTransition(async () => {
       const odp = await wliczCsvDoKsiegAction(dane);
