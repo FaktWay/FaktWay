@@ -58,6 +58,16 @@ export function koloryPaska(platforma: Platforma, k: Kolory, naGradiencie: boole
   };
 }
 
+/**
+ * Znacznik z liczbą włączonych filtrów przy ikonie w pasku (Z-062). Na
+ * niebieskim pasku Androida biały z niebieską liczbą, poza nim i na iPhonie
+ * niebieski. Bez własnych kolorów system rysuje go na czerwono, jak błąd.
+ */
+export function koloryZnacznika(platforma: Platforma, k: Kolory, naGradiencie: boolean): { color: string; backgroundColor: string } {
+  if (platforma === 'android' && naGradiencie) return { color: k.gradientGora, backgroundColor: k.naGradiencie };
+  return { color: k.naAkcencie, backgroundColor: k.akcentWypelnienie };
+}
+
 /** Wyszukiwarka w pasku (lupa, wpisany tekst, podpowiedź) na niebieskim pasku Androida. */
 export function opcjeWyszukiwarkiAndroid(platforma: Platforma, k: Kolory) {
   if (platforma !== 'android') return {};

@@ -10,8 +10,8 @@ import { Platform, type NativeScrollEvent, type NativeSyntheticEvent } from 'rea
 
 import { useCiemny, useKolory } from '@/wyglad/kolory';
 import { GRADIENT } from '@/wyglad/odstepy';
-import { koloryPaska, opcjeGradientuAndroid, opcjeStosuAndroid, opcjeWyszukiwarkiAndroid } from '@/wyglad/pasek-android';
-import { czcionka } from '@/wyglad/typografia';
+import { koloryPaska, koloryZnacznika, opcjeGradientuAndroid, opcjeStosuAndroid, opcjeWyszukiwarkiAndroid } from '@/wyglad/pasek-android';
+import { czcionka, SKALA } from '@/wyglad/typografia';
 
 export function useOpcjeStosu(): NativeStackNavigationOptions {
   const kolory = useKolory();
@@ -65,6 +65,12 @@ export function useOpcjeSzczegoluNaGradiencie(): NativeStackNavigationOptions {
 export function useKoloryPaska(naGradiencie: boolean) {
   const kolory = useKolory();
   return koloryPaska(Platform.OS, kolory, naGradiencie);
+}
+
+/** Styl znacznika z liczbą filtrów (`Stack.Toolbar.Badge`); `naGradiencie` jak w `useKoloryPaska`. */
+export function useStylZnacznika(naGradiencie: boolean) {
+  const kolory = useKolory();
+  return { ...koloryZnacznika(Platform.OS, kolory, naGradiencie), fontFamily: czcionka('semibold'), fontSize: SKALA.caption1.fontSize };
 }
 
 /** Wyszukiwarka w pasku ekranu z gradientem: na Androidzie białe ikony i tekst na niebieskim pasku. */
