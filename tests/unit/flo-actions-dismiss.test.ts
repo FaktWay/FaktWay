@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * całą funkcję.
  */
 
-const fake = vi.hoisted(() => ({ client: null as unknown }));
+const fake = vi.hoisted(() => ({ client: null as unknown, role: 'owner' }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 
@@ -20,7 +20,7 @@ vi.mock('@/lib/supabase/auth-context', () => ({
   requireUserAndActiveOrg: async () => ({
     tenantId: 'ten-1',
     user: { id: 'user-1' },
-    role: 'owner',
+    role: fake.role,
   }),
 }));
 
@@ -79,6 +79,7 @@ beforeEach(() => {
     ],
   });
   fake.client = db.client;
+  fake.role = 'owner';
 });
 
 describe('dismissProposal — co ląduje w pamięci decyzji', () => {
@@ -167,5 +168,59 @@ describe('dismissProposal — co ląduje w pamięci decyzji', () => {
 
     expect(db.tables.flo_decisions).toHaveLength(0);
     expect(db.tables.flo_proposals.find((r) => r.id === 'obca')!.status).toBe('open');
+  });
+});
+
+describe('dismissProposal: odmowa oddaje powód i nic nie zapisuje (Z-052)', () => {
+  it.each([
+    ['rola member', 'p-adobe', 'not_now', 'member', 'forbidden'],
+    ['nieznana odpowiedź', 'p-adobe', 'accepted', 'owner', 'unknown_answer'],
+    ['karta już zamknięta', 'p-zamknieta', 'not_now', 'owner', 'closed'],
+    ['karta cudzej firmy', 'p-obca', 'not_now', 'owner', 'closed'],
+  ])('%s', async (_opis, id, mode, role, reason) => {
+    fake.role = role;
+    db.tables.flo_proposals.push(
+      { ...seedCard('p-zamknieta', `${KIND}:done`), status: 'done' },
+      { ...seedCard('p-obca', `${KIND}:obca`), tenant_id: 'ten-2' },
+    );
+    const before = structuredClone(db.tables);
+
+    expect(await dismissProposal(id, mode as never)).toEqual({ ok: false, reason, message: expect.any(String) });
+    expect(db.tables).toEqual(before);
+  });
+
+  it('przyjęte odrzucenie oddaje ok', async () => {
+    expect(await dismissProposal('p-adobe', 'not_now')).toEqual({ ok: true });
+  });
+});
+
+describe('„Pytaj za każdym razem” to wybór, a nie odmowa (Z-052)', () => {
+  const RULE = 'expense.rule';
+  const rule = (seller: string): CreateProposalInput => ({ ...card(`${RULE}:${seller}`), kind: RULE });
+  const answerAll = async (kind: string, subjects: string[]) => {
+    for (const s of subjects) {
+      db.tables.flo_proposals.push({ ...seedCard(`${kind}-${s}`, `${kind}:${s}`), kind });
+      expect(await dismissProposal(`${kind}-${s}`, 'not_now')).toEqual({ ok: true });
+    }
+  };
+
+  it('pięciu sprzedawców nie ucisza reguł, a o żadnego z nich agent nie pyta przez 90 dni', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    try {
+      db.tables.flo_kind_flags.push({ tenant_id: TENANT, kind: RULE, enabled: true, reason: 'test' });
+      const sellers = ['A', 'B', 'C', 'D', 'E'];
+      await answerAll(RULE, sellers);
+      expect((await createProposal(rule('F'), db.client, noKill)).status).toBe('created');
+
+      vi.setSystemTime(new Date(NOW.getTime() + 89 * 86_400_000));
+      for (const s of sellers) expect((await createProposal(rule(s), db.client, noKill)).status).toBe('muted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cztery różne sprawy odrzucone „Nie teraz” dalej uciszają rodzaj', async () => {
+    await answerAll(KIND, ['a', 'b', 'c', 'd']);
+    expect((await createProposal(card(`${KIND}:nowa`), db.client, noKill)).status).toBe('muted');
   });
 });

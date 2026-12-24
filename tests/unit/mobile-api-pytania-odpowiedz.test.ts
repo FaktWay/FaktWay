@@ -17,16 +17,11 @@ const TERAZ = new Date('2026-12-20T10:00:00Z');
 const m = vi.hoisted(() => ({
   client: null as unknown,
   pytania: true as boolean | Error,
-  rola: 'owner',
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
-vi.mock('@/lib/supabase/auth-context', async (orig) => ({
-  ...(await orig<typeof import('@/lib/supabase/auth-context')>()),
-  requireUserAndActiveOrg: async () => ({ tenantId: 'aaaaaaaa-0000-4000-8000-000000000001', user: { id: 'strona' }, role: m.rola }),
-}));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 vi.mock('@/lib/flo/db-types', async (orig) => ({
   ...(await orig<typeof import('@/lib/flo/db-types')>()),
@@ -48,7 +43,6 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
   checkRateLimit: async () => ({ allowed: true, remaining: 1, retryAfter: 0 }),
 }));
 
-import { dismissProposal } from '@/app/actions/flo';
 import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
 import { POST as opiszKoszt } from '@/app/api/mobile/v1/wydatki/[id]/zatwierdzenie/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
@@ -58,7 +52,7 @@ import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
 import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
-import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+import type { CreateProposalInput } from '@/lib/flo/proposals';
 
 import { createFakeDb } from './flo-fake-db';
 
@@ -153,8 +147,8 @@ const przeglad = (expenseId: string, amountCurrency = 'PLN') =>
     history: { count: 0, medianGross: 0 },
     applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' },
   });
-const regula = (sellerName = 'Hosting Testowy') =>
-  buildRuleProposal({ tenantId: ORG_A, sellerName, sellerNip: null, categoryLabel: 'Oprogramowanie', kpirColumn: 'col_13', amounts: [100, 120], now: TERAZ })!;
+const regula = () =>
+  buildRuleProposal({ tenantId: ORG_A, sellerName: 'Hosting Testowy', sellerNip: null, categoryLabel: 'Oprogramowanie', kpirColumn: 'col_13', amounts: [100, 120], now: TERAZ })!;
 const braki = () =>
   buildMissingDocsProposal({
     tenantId: ORG_A, month: '2026-12', now: TERAZ,
@@ -206,7 +200,6 @@ const JUZ_BYLA = [200, { zapisana: true, juzBylo: true }];
 beforeEach(() => {
   licznik = 0;
   m.pytania = true;
-  m.rola = 'owner';
   m.dziennik = [];
   db = createFakeDb({
     flo_kind_flags: ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'].map((kind) => ({
@@ -327,14 +320,6 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(db.tables.categorization_rules).toEqual([]);
     expect(zatwierdzenia().map((w) => w.metadata.odpowiedz)).toEqual([undefined, 'zawsze_tak', 'prywatne', 'pojazd_2']);
   });
-
-  it('„Pytaj za każdym razem” u pięciu sprzedawców nie ucisza reguł, tylko te pięć spraw na 90 dni', async () => {
-    const sprzedawcy = ['A', 'B', 'C', 'D', 'E'].map((x) => `Sprzedawca ${x}`);
-    for (const s of sprzedawcy) expect(await wynik(await odpowiedz(dodajKarte(regula(s)), 'pytaj_za_kazdym_razem'))).toEqual(ZAPISANA);
-    expect((await createProposal(regula('Sprzedawca F'))).status).toBe('created');
-    vi.setSystemTime(new Date(TERAZ.getTime() + 89 * 86_400_000));
-    for (const s of sprzedawcy) expect((await createProposal(regula(s))).status).toBe('muted');
-  });
 });
 
 describe('zapis odpowiedzi się nie udał', () => {
@@ -414,31 +399,5 @@ describe('opisanie kosztu w aplikacji', () => {
     const pytanie = dodajKarte(przeglad(koszt, 'AED'));
     expect((await opisz(koszt, { is_deductible: false })).status).toBe(200);
     expect(wiersz(pytanie.id).status).toBe('open');
-  });
-});
-
-describe('dismissProposal na stronie oddaje powód odmowy i nic nie zapisuje', () => {
-  it.each([
-    ['rola member', { rola: 'member' }, 'not_now', 'forbidden'],
-    ['nieznana odpowiedź', {}, 'accepted', 'unknown_answer'],
-    ['karta już zamknięta', { status: 'done' as const }, 'not_now', 'closed'],
-    ['karta cudzej firmy', { tenant_id: ORG_B }, 'not_now', 'closed'],
-  ])('%s', async (_opis, { rola = 'owner', ...pola }: { rola?: string } & Partial<FloProposalRow>, tryb, reason) => {
-    m.rola = rola;
-    const karta = dodajKarte(przelew(), pola);
-    const przed = stan();
-    expect(await dismissProposal(karta.id, tryb as never)).toEqual({ ok: false, reason, message: expect.any(String) });
-    expect(stan()).toEqual(przed);
-  });
-
-  it('„Pytaj za każdym razem” ucisza tylko sprzedawcę, a cztery sprawy odrzucone „Nie teraz” dalej uciszają rodzaj', async () => {
-    for (const s of ['A', 'B', 'C', 'D', 'E']) {
-      expect(await dismissProposal(dodajKarte(regula(`Sprzedawca ${s}`)).id, 'not_now')).toEqual({ ok: true });
-    }
-    expect((await createProposal(regula('Sprzedawca F'))).status).toBe('created');
-    expect((await createProposal(regula('Sprzedawca A'))).status).toBe('muted');
-
-    for (let i = 0; i < 4; i++) await dismissProposal(dodajKarte(przelew()).id, 'not_now');
-    expect((await createProposal({ ...regula(), ...przelew(), topicKey: 'payment.unknown:nowy' })).status).toBe('muted');
   });
 });
