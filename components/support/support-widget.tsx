@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { usePortalContainer } from '@/components/ui/portal-container';
 import { cn } from '@/lib/utils';
 import { ANALYTICS_EVENTS, track } from '@/lib/analytics/client';
+import { czyWPaneluBiura } from '@/lib/biuro/nawigacja';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import { getContextualArticleSlugs } from '@/lib/support/contextual-help';
 import { OTWORZ_POMOC } from '@/lib/support/open-support-event';
@@ -40,6 +41,9 @@ import {
  * Stan welcome (brak wiadomości): intro + przykładowe pytania + sekcja
  * "Wideo poradniki" (placeholdery — user nagra 5 tutoriali przed launchem,
  * Fazy 41-43) + link do pełnego centrum pomocy.
+ *
+ * W panelu biura (Z-070) nie ma bąbelka, a powitanie nie ma pytań, poradników ani centrum pomocy,
+ * bo baza wiedzy jest dla przedsiębiorcy. Okno otwiera „Pomoc” w stopce.
  *
  * Chat: streaming odpowiedzi z `/api/support/chat`. Cytowania KB pokazujemy
  * jako klikalne chipsy prowadzące do `/pomoc/<slug>`.
@@ -85,12 +89,17 @@ export function SupportWidget({
   articleTitles: Record<string, string>;
 }) {
   const [open, setOpen] = useState(false);
+  /** Skąd otwarto okno zdarzeniem: tam wraca fokus, gdy bąbelka nie ma. */
+  const otwarteZ = useRef<Element | null>(null);
 
   // Otwarcie z zewnątrz — dolna nawigacja („Więcej” → „Pomoc”) na telefonie,
   // gdzie pływający bąbelek jest ukryty. Zdarzenie zamiast kontekstu, bo
   // widget siedzi w layoucie, a nawigacja to zupełnie inne poddrzewo.
   useEffect(() => {
-    const otworz = () => setOpen(true);
+    const otworz = () => {
+      otwarteZ.current = document.activeElement;
+      setOpen(true);
+    };
     window.addEventListener(OTWORZ_POMOC, otworz);
     return () => window.removeEventListener(OTWORZ_POMOC, otworz);
   }, []);
@@ -110,6 +119,7 @@ export function SupportWidget({
   const bylOtwarty = useRef(false);
   const titleId = useId();
   const pathname = usePathname();
+  const wPanelu = czyWPaneluBiura(pathname);
   // false na serwerze i przy hydratacji, true w przeglądarce: to samo co dawny
   // setState w useLayoutEffect, bez dodatkowego renderu z efektu.
   const portalReady = useSyncExternalStore(subscribeNothing, () => true, () => false);
@@ -119,7 +129,8 @@ export function SupportWidget({
     if (open) {
       inputRef.current?.focus();
     } else if (bylOtwarty.current) {
-      bubbleRef.current?.focus();
+      if (bubbleRef.current) bubbleRef.current.focus();
+      else if (otwarteZ.current instanceof HTMLElement) otwarteZ.current.focus();
     }
     bylOtwarty.current = open;
   }, [open]);
@@ -218,7 +229,7 @@ export function SupportWidget({
       {/* Floating button — portal do kontenera portali panelu (body bez providera) + z nad banerem zgody (z-[60]),
           żeby `fixed` nie był wycinany przez stacking / layout dashboardu
           (localhost z PostHog vs prod bez klucza). */}
-      {!open && (
+      {!open && !wPanelu && (
         <button
           type="button"
           ref={bubbleRef}
@@ -283,6 +294,7 @@ export function SupportWidget({
                 onPick={(q) => void send(q)}
                 contextualSlugs={getContextualArticleSlugs(pathname)}
                 articleTitles={articleTitles}
+                wPanelu={wPanelu}
               />
             ) : (
               messages.map((m, i) => (
@@ -389,10 +401,12 @@ function WelcomeState({
   onPick,
   contextualSlugs,
   articleTitles,
+  wPanelu,
 }: {
   onPick: (q: string) => void;
   contextualSlugs: string[];
   articleTitles: Record<string, string>;
+  wPanelu: boolean;
 }) {
   const contextual = contextualSlugs.filter((s) => articleTitles[s]);
 
@@ -434,6 +448,15 @@ function WelcomeState({
         </div>
       )}
 
+      {wPanelu ? null : <DlaPrzedsiebiorcy onPick={onPick} />}
+    </div>
+  );
+}
+
+/** Pytania, poradniki i centrum pomocy: baza wiedzy nie ma artykułów dla biur, więc panel ich nie pokazuje. */
+function DlaPrzedsiebiorcy({ onPick }: { onPick: (q: string) => void }) {
+  return (
+    <>
       {/* Przykładowe pytania */}
       <div className="space-y-1.5">
         <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -476,7 +499,7 @@ function WelcomeState({
       >
         Przejdź do pełnego centrum pomocy
       </Link>
-    </div>
+    </>
   );
 }
 

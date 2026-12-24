@@ -29,6 +29,7 @@ export const STANY: readonly Opcja<StanKlienta>[] = [
   { value: 'brak_dokumentow', label: 'Brak dokumentów' },
   { value: 'bez_ksef', label: 'Bez połączenia z KSeF' },
   { value: 'gotowy', label: 'Gotowy' },
+  { value: 'trwa', label: 'Miesiąc trwa' },
   { value: 'zatwierdzony', label: 'Zatwierdzony' },
 ];
 

@@ -20,6 +20,7 @@ vi.mock('@/components/invoices/buyer-lookup', () => ({
 }));
 vi.mock('@/app/actions/produkty', () => ({ suggestProductsAction: vi.fn().mockResolvedValue({ ok: true, items: [] }) }));
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { InvoiceForm } from '@/components/invoices/invoice-form';
 import { InvoiceDefaultsForm } from '@/components/settings/invoice-defaults-form';
 
@@ -88,7 +89,7 @@ describe('formularz nowej faktury z domyślnymi firmy', () => {
 describe('ustawienia domyślne w Ustawieniach → Firma', () => {
   const pokaz = (props: Partial<Parameters<typeof InvoiceDefaultsForm>[0]> = {}) =>
     act(async () => {
-      root.render(<InvoiceDefaultsForm initial={null} canEdit {...props} />);
+      root.render(<FirmaKarty id="firma-karty"><InvoiceDefaultsForm initial={null} canEdit {...props} /></FirmaKarty>);
     });
   const ustawInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
   const wpisz = (id: string, tekst: string) =>
@@ -115,7 +116,7 @@ describe('ustawienia domyślne w Ustawieniach → Firma', () => {
     await wpisz('invoice-defaults-days', '21');
     await wpisz('invoice-defaults-copy', 'ksiegowa@example.test');
     await klik('Zapisz ustawienia');
-    expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ paymentDays: 21, accountantCopyEmail: 'ksiegowa@example.test' }));
+    expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ paymentDays: 21, accountantCopyEmail: 'ksiegowa@example.test' }), 'firma-karty');
     expect(m.toast.success).toHaveBeenCalled();
   });
 
@@ -123,7 +124,7 @@ describe('ustawienia domyślne w Ustawieniach → Firma', () => {
     await pokaz({ initial: { paymentMethod: null, paymentDays: 30, accountantCopyEmail: null } });
     await wpisz('invoice-defaults-days', '');
     await klik('Zapisz ustawienia');
-    expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ paymentDays: null }));
+    expect(m.save).toHaveBeenCalledWith(expect.objectContaining({ paymentDays: null }), 'firma-karty');
   });
 
   it('błąd z serwera pokazany, wyjątek akcji nie psuje ekranu', async () => {

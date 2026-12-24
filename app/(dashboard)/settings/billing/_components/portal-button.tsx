@@ -4,6 +4,7 @@ import { useTransition } from 'react';
 import { RiExternalLinkLine, RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 
 import { openCustomerPortalAction } from '../actions';
@@ -20,12 +21,13 @@ interface Props {
  * lokalną subscription.
  */
 export function PortalButton({ disabled, blikStatementVersion = null }: Props) {
+  const firma = useFirmaKarty();
   const [isPending, startTransition] = useTransition();
 
   const handle = () => {
     startTransition(async () => {
       try {
-        await openCustomerPortalAction(blikStatementVersion);
+        await openCustomerPortalAction(blikStatementVersion, firma);
       } catch (e) {
         const err = e as Error;
         if (err.message?.includes('NEXT_REDIRECT')) return;

@@ -53,6 +53,16 @@ function remainder(
   return Number(amount ?? 0) - (settled.get(row.id)?.[part] ?? 0);
 }
 
+/**
+ * Netto, VAT i brutto faktury bez rozliczonych zaliczek (`remainder`), w złotych: `fetchAcceptedInvoices`
+ * i wspólny odczyt Pulpitu przeliczają wszystkie trzy kwoty wcześniej (`outgoingRowsToPln`).
+ */
+const remainders = (settled: ReadonlyMap<string, SettledAdvanceTotals>) => (row: InvoiceSummary) => ({
+  net: remainder(settled, row, row.net_total, 'net'),
+  vat: remainder(settled, row, row.vat_total, 'vat'),
+  gross: remainder(settled, row, row.gross_total, 'gross'),
+});
+
 export interface MonthlyFigures {
   /** „sierpień 2026" */
   monthName: string;
@@ -75,6 +85,13 @@ export interface MonthlyFigures {
   isBestMonthOfYear: boolean;
   /** Czy poprzedni miesiąc ma przyjętą fakturę — bez tego procent nie istnieje. */
   hasPrevMonth: boolean;
+}
+
+export interface MonthlyFiguresWithVat extends MonthlyFigures {
+  /** Netto, VAT należny i brutto tych samych faktur, z miesiącem VAT w bieżącym miesiącu; `null`: bez żadnej z trzech kwot. */
+  vatMonth: { net: number; vat: number; gross: number } | null;
+  /** Tylko bez kwoty: numery faktur, przez które jej nie ma. */
+  vatBezMiesiaca?: VatBezMiesiaca;
 }
 
 /** Wiersz przyjętej faktury sprzedaży, z którego liczą `buildMonthlyFigures` i `buildSalesSeries`. */
@@ -238,11 +255,7 @@ export function monthlyFiguresRange(now: Date): MonthlyFiguresRange {
   };
 }
 
-export async function getMonthlyFigures(
-  supabase: PageContext['supabase'],
-  tenantId: string,
-  now: Date = new Date(),
-): Promise<MonthlyFigures> {
+async function readMonthlyFigures(supabase: PageContext['supabase'], tenantId: string, now: Date) {
   const range = monthlyFiguresRange(now);
   const environment = requireConfiguredKsefEnvironment();
 
@@ -260,7 +273,35 @@ export async function getMonthlyFigures(
   // ROZ bez rozliczonych zaliczek (AUD-26). Okno odczytu to poprzedni miesiąc
   // i rok do dziś, więc jedno odczytanie obejmuje wszystkie trzy zbiory.
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, acceptedInvoices);
-  return buildMonthlyFigures(now, acceptedInvoices, draftCount, settled);
+  return { range, environment, acceptedInvoices, settled, figures: buildMonthlyFigures(now, acceptedInvoices, draftCount, settled) };
+}
+
+export async function getMonthlyFigures(
+  supabase: PageContext['supabase'],
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<MonthlyFigures> {
+  return (await readMonthlyFigures(supabase, tenantId, now)).figures;
+}
+
+/**
+ * `getMonthlyFigures` i kwoty faktur z miesiącem VAT w bieżącym miesiącu (Z-089).
+ * Netto, VAT i brutto zbiera jeden przebieg `vatMonths`, więc są z tych samych faktur.
+ */
+export async function getMonthlyFiguresWithVat(
+  supabase: PageContext['supabase'],
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<MonthlyFiguresWithVat> {
+  const { range, environment, acceptedInvoices, settled, figures } = await readMonthlyFigures(supabase, tenantId, now);
+  const earlier = await fetchEarlierVatRows(supabase, tenantId, environment, range.from, MONTHLY_FIGURES_READ_ERROR);
+  const key = range.monthStart.slice(0, 7);
+  const months = vatMonths([key], acceptedInvoices, earlier, remainders(settled));
+  const vatBezMiesiaca = miesiaceBezVat(months);
+  if (vatBezMiesiaca) return { ...figures, vatMonth: null, vatBezMiesiaca };
+  const { net, vat, gross } = months.get(key)!;
+  const grosze = (kwota: number) => roundToCents(kwota) || 0;
+  return { ...figures, vatMonth: { net: grosze(net), vat: grosze(vat), gross: grosze(gross) } };
 }
 
 /**
@@ -514,7 +555,7 @@ export function buildSalesSeries(
   const prevByMonth = sumByMonth(previous, gross);
   const netByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const prevNetByMonth = sumByMonth(previous, (inv) => remainder(settled, inv, inv.net_total, 'net'));
-  const vat = vatMonths(months.map((m) => m.key), current, earlier, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
+  const vat = vatMonths(months.map((m) => m.key), current, earlier, remainders(settled));
   const vatByMonth = new Map([...vat].map(([key, month]) => [key, month.vat]));
   const vatBezMiesiaca = miesiaceBezVat(vat);
 

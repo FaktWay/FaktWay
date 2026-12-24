@@ -11,6 +11,7 @@ import {
   setInvoiceSeriesActiveAction,
   type SeriesListResult,
 } from '@/app/actions/numeracja';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -47,6 +48,7 @@ export function InvoiceNumberingForm({
   canEdit: boolean;
   today: string;
 }) {
+  const firma = useFirmaKarty();
   const [series, setSeries] = useState(initialSeries);
   const [pending, startTransition] = useTransition();
 
@@ -94,9 +96,9 @@ export function InvoiceNumberingForm({
               canEdit={canEdit}
               pending={pending}
               onArchive={(activeNext) =>
-                run(() => setInvoiceSeriesActiveAction(s.id, activeNext), activeNext ? 'Seria przywrócona' : 'Seria ukryta')
+                run(() => setInvoiceSeriesActiveAction(s.id, activeNext, firma), activeNext ? 'Seria przywrócona' : 'Seria ukryta')
               }
-              onDelete={() => run(() => deleteInvoiceSeriesAction(s.id), 'Seria usunięta')}
+              onDelete={() => run(() => deleteInvoiceSeriesAction(s.id, firma), 'Seria usunięta')}
             />
           ))}
         </ul>
@@ -115,7 +117,7 @@ export function InvoiceNumberingForm({
               series={active}
               canEdit={canEdit}
               pending={pending}
-              onChange={(id) => run(() => setDefaultInvoiceSeriesAction(id, kind), 'Seria domyślna zmieniona')}
+              onChange={(id) => run(() => setDefaultInvoiceSeriesAction(id, kind, firma), 'Seria domyślna zmieniona')}
             />
           ))}
         </div>
@@ -125,7 +127,7 @@ export function InvoiceNumberingForm({
         <NewSeriesForm
           today={today}
           pending={pending}
-          onCreate={(input) => run(() => createInvoiceSeriesAction(input), 'Seria dodana')}
+          onCreate={(input) => run(() => createInvoiceSeriesAction(input, firma), 'Seria dodana')}
         />
       ) : null}
     </div>

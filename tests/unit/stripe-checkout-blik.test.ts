@@ -536,7 +536,7 @@ describe('startCheckoutAction: bramka ujawnień aż do żądania do Stripe', () 
   it('aktualna wersja zgody: karta i BLIK, dowód zgody w audycie', async () => {
     vi.stubEnv('STRIPE_BLIK_RECURRING', 'on');
 
-    await expect(startCheckoutAction('monthly', true, BLIK_RECURRING_STATEMENT.version))
+    await expect(startCheckoutAction('monthly', true, BLIK_RECURRING_STATEMENT.version, '11111111-1111-4111-8111-111111111111'))
       .rejects.toThrow(CHECKOUT_URL);
 
     const [request] = createCalls();
@@ -555,7 +555,7 @@ describe('startCheckoutAction: bramka ujawnień aż do żądania do Stripe', () 
     vi.stubEnv('STRIPE_BLIK_RECURRING', 'on');
     createResponses = [{ status: 200, body: session({ payment_method_types: ['card'] }) }];
 
-    await expect(startCheckoutAction('monthly', true, version)).rejects.toThrow(CHECKOUT_URL);
+    await expect(startCheckoutAction('monthly', true, version, '11111111-1111-4111-8111-111111111111')).rejects.toThrow(CHECKOUT_URL);
 
     expect(createCalls()).toHaveLength(1);
     const [request] = createCalls();
@@ -568,7 +568,7 @@ describe('startCheckoutAction: bramka ujawnień aż do żądania do Stripe', () 
   });
 
   it('przełącznik wyłączony po wyrenderowaniu strony: żądanie sprzed BLIK-a', async () => {
-    await expect(startCheckoutAction('monthly', true, BLIK_RECURRING_STATEMENT.version))
+    await expect(startCheckoutAction('monthly', true, BLIK_RECURRING_STATEMENT.version, '11111111-1111-4111-8111-111111111111'))
       .rejects.toThrow(CHECKOUT_URL);
 
     const [request] = createCalls();

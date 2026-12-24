@@ -148,6 +148,7 @@ export function ImportCenter({
       <ImportHeader tenantName={tenantName} nip={nip} />
       {jobs && showsImportStats(jobs, ksefHistory) ? <StatsCards stats={importStats(jobs, ksefHistory)} /> : null}
       <KsefHistoryCard
+        tenantId={tenantId}
         hasCertificate={hasCertificate}
         certificateConfirmed={certificateConfirmed}
         status={ksefHistory}
