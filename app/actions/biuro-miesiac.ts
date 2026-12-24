@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { faktySchema } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
 const wejscieSchema = z.object({
@@ -49,4 +50,57 @@ export async function sprawdzWyjatekAction(wejscie: z.input<typeof wejscieSchema
   }
   revalidatePath(`/biuro/klient/${tenantId}`);
   return { success: true };
+}
+
+const faktyWejscieSchema = z.object({
+  tenantId: z.uuid(),
+  expenseId: z.uuid(),
+  fakty: faktySchema,
+  /** `SprawaPojazdu.zmienionoO` z chwili otwarcia formularza. */
+  zmienionoO: z.string().max(64).nullable(),
+});
+
+export type WynikFaktow = { success: true; zmienionoO: string | null } | { success: false; error: string };
+
+const ODMOWY_FAKTOW: Readonly<Record<string, string>> = {
+  zmienione: 'Ktoś zapisał te fakty w międzyczasie, więc Twoje zmiany nie są jeszcze zapisane. Zostały w formularzu, a w pozostałych polach są teraz tamte odpowiedzi.',
+  nie_ma_sprawy: 'Ten koszt nie jest już oznaczony jako samochód z innego kraju UE. Odśwież stronę.',
+};
+
+/**
+ * Fakty o samochodzie z innego kraju UE (Z-095). O tym, czy to pracownik biura tego klienta, decyduje
+ * baza (`biuro_pojazd_z_ue_zapisz_fakty`, 00262) i ona pisze dziennik. Ponowienie tych samych
+ * faktów nic nie zmienia. Zapis nie zamyka sprawy i nie rusza ksiąg.
+ */
+export async function zapiszFaktyPojazduAction(wejscie: z.input<typeof faktyWejscieSchema>): Promise<WynikFaktow> {
+  const dane = faktyWejscieSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Któraś odpowiedź ma zły format, np. datę albo liczbę. Nic nie zapisaliśmy.' };
+  const { tenantId, expenseId, fakty, zmienionoO } = dane.data;
+  let zapisano: string | null;
+  try {
+    const { supabase } = await requireVerifiedUser();
+    if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
+    const { data, error } = await (supabase as unknown as KlientRpc).rpc('biuro_pojazd_z_ue_zapisz_fakty', {
+      p_tenant: tenantId,
+      p_expense_id: expenseId,
+      p_fakty: fakty,
+      p_znane: zmienionoO,
+    });
+    if (error) {
+      console.error('[biuro] fakty o samochodzie z UE:', error.message);
+      const odmowa = (error as { code?: string }).code === '42501';
+      return { success: false, error: odmowa ? 'Nie masz już dostępu do tej firmy. Odśwież stronę.' : BLAD_ZAPISU };
+    }
+    const wynik = data as { status?: string; zmieniono_o?: string | null } | null;
+    if (wynik?.status !== 'zapisano' && wynik?.status !== 'bez_zmian') {
+      return { success: false, error: ODMOWY_FAKTOW[wynik?.status ?? ''] ?? BLAD_ZAPISU };
+    }
+    zapisano = wynik.zmieniono_o ?? null;
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    console.error('[biuro] fakty o samochodzie z UE:', e instanceof Error ? e.message : e);
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  revalidatePath(`/biuro/klient/${tenantId}`);
+  return { success: true, zmienionoO: zapisano };
 }

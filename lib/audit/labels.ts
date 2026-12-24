@@ -110,6 +110,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'expense.document_requested': 'Prośba o dokument do kosztu',
   'expense.document_request_resolved': 'Prośba o dokument załatwiona',
   'expense.eu_vehicle_changed': 'Zmieniono oznaczenie samochodu z innego kraju UE przy koszcie',
+  'expense.eu_vehicle_facts_changed': 'Biuro zapisało fakty o samochodzie z innego kraju UE',
   'expense.accepted': 'Koszt zaakceptowany przez księgową',
   'expense.needs_changes': 'Koszt do poprawy (księgowa)',
   'retention.deletion_requested': 'Żądanie usunięcia danych',

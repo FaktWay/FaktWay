@@ -4,7 +4,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
+import { sprawyZBazy } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { czytajFakty } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -239,5 +241,52 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyBiura(await jako('wlasciciel'))).toEqual([]);
     await zmien('biuro_a', k, 'zalatwione');
     expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
+  });
+
+  describe('fakty od biura (00262, Z-095)', () => {
+    const FAKTY = { ...czytajFakty({}), kraj: 'DE', vin: 'WVWZZZ1JZXW000001' };
+    /** Zapis z sesji, w której aktywna jest `firma`; biuro zapisuje bez przełączania na klienta. */
+    async function fakty(osoba: Osoba, expense: string, tresc: unknown, znane: string | null = null, firma: string = KLIENT, tenant: string = KLIENT) {
+      const { data, error } = await (await jako(osoba, firma)).rpc('biuro_pojazd_z_ue_zapisz_fakty', {
+        p_tenant: tenant, p_expense_id: expense, p_fakty: tresc, p_znane: znane,
+      });
+      return error ? { status: error.code } : (data as { status: string; zmieniono_o?: string });
+    }
+    const sprawy = async () => sprawyZBazy(await jako('biuro_a'), KLIENT, '2027-01');
+
+    it('zapisuje pracownik biura, odczyt je oddaje, stan zostaje, a dziennik ma same nazwy pytań', async () => {
+      const k = await zeZdjecia();
+      const { status, zmieniono_o } = await fakty('biuro_a', k, FAKTY);
+      expect(status).toBe('zapisano');
+      const [sprawa] = await sprawy();
+      expect(sprawa).toMatchObject({ expenseId: k, stan: 'czeka', fakty: FAKTY });
+      expect(Date.parse(sprawa!.zmienionoO!)).toBe(Date.parse(zmieniono_o!));
+      const { data } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', k).eq('action', 'expense.eu_vehicle_facts_changed');
+      expect(data).toEqual([{ user_id: id.biuro_a, metadata: { zmienione: ['kraj', 'vin'] } }]);
+      // Znacznik z odczytu pasuje co do mikrosekundy, a załatwioną sprawę dalej można poprawić.
+      await zmien('biuro_a', k, 'zalatwione');
+      expect((await fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' }, sprawa!.zmienionoO)).status).toBe('zapisano');
+      expect((await sprawy())[0]).toMatchObject({ stan: 'zalatwione', fakty: { kraj: 'FR' } });
+    });
+
+    it('klient, księgowa spoza biura i inne biuro nie zapisują', async () => {
+      const k = await zeZdjecia();
+      for (const osoba of ['wlasciciel', 'administrator', 'pracownik', 'ksiegowa'] as const) expect((await fakty(osoba, k, FAKTY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY, OBCY)).status).toBe('nie_ma_sprawy');
+      expect((await fakty('biuro_a', k, [])).status).toBe('22023');
+      expect((await fakty('biuro_a', k, { vin: 'x'.repeat(5_000) })).status).toBe('22023');
+      expect((await fakty('biuro_a', await koszt(), FAKTY)).status).toBe('nie_ma_sprawy');
+      expect((await sprawy())[0]).toMatchObject({ fakty: czytajFakty({}), zmienionoO: null });
+    });
+
+    it('dwa różne zapisy naraz: jeden wchodzi, drugi dowiaduje się o zmianie; ponowienie nic nie zmienia', async () => {
+      const k = await zeZdjecia();
+      const wyniki = await Promise.all([fakty('biuro_a', k, FAKTY), fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' })]);
+      expect(wyniki.map((w) => w.status).sort()).toEqual(['zapisano', 'zmienione']);
+      const [{ fakty: zapisane, zmienionoO }] = await sprawy() as [Awaited<ReturnType<typeof sprawy>>[number]];
+      expect((await fakty('biuro_a', k, zapisane)).status).toBe('bez_zmian');
+      expect((await sprawy())[0]!.zmienionoO).toBe(zmienionoO);
+    });
   });
 });
