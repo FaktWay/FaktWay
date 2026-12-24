@@ -27,6 +27,7 @@ import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { brakujace, parametryRoku, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
+import { BLAD_ODCZYTU_OZNACZEN, czytajPozaZdrowotna, type PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import {
   tenMiesiac,
@@ -418,7 +419,9 @@ async function vatKlienta(vat: VatWejscie, tenantId: string, miesiac: string): P
  * Księga miesiąca według formy: ewidencja przychodów przy ryczałcie (K3), KPiR
  * przy skali i liniowym (K7); za styczeń także KPiR roku poprzedniego, bo
  * składka zdrowotna liczy się od dochodu z grudnia. Wersje profilu są już
- * przeczytane, więc odczyty ksiąg ich nie powtarzają.
+ * przeczytane, więc odczyty ksiąg ich nie powtarzają. Oznaczona sprzedaż rzeczy
+ * używanych w firmie (Z-087) idzie obok ksiąg, osobnym polem; nieudany jej
+ * odczyt to błąd odczytu jak przy księdze, bo składka wyszłaby za wysoka.
  */
 async function czytajKsiegi(
   client: SupabaseClient,
@@ -428,13 +431,20 @@ async function czytajKsiegi(
   wersje: readonly WersjaProfilu[],
   kwotyDlaBiura: boolean,
 ): Promise<
-  | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>; bladOdczytuPoprzedniego?: true }
+  | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir' | 'pozaZdrowotna'>; bladOdczytuPoprzedniego?: true }
   | { ok: false; komunikat: string; bladOdczytu?: true }
 > {
   const rok = Number(miesiac.slice(0, 4));
+  let pozaZdrowotna: PozaZdrowotna | null;
+  try {
+    pozaZdrowotna = await czytajPozaZdrowotna(client, tenantId);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'ksiegowosc.sprzedaz-majatku' }, extra: { tenantId, miesiac } });
+    return { ok: false, komunikat: BLAD_ODCZYTU_OZNACZEN, bladOdczytu: true };
+  }
   if (forma === 'ryczalt') {
     const e = await czytajEwidencje(client, tenantId, rok, { wersje, kwotyDlaBiura });
-    return e.ok ? { ok: true, wejscie: { ewidencja: e.ewidencja } } : { ...e, ...(e.komunikat === KOMUNIKAT_ODCZYT ? { bladOdczytu: true as const } : {}) };
+    return e.ok ? { ok: true, wejscie: { ewidencja: e.ewidencja, pozaZdrowotna } } : { ...e, ...(e.komunikat === KOMUNIKAT_ODCZYT ? { bladOdczytu: true as const } : {}) };
   }
   const [biezacy, poprzedni] = await Promise.all([
     czytajKpir(client, tenantId, rok, { wersje }),
@@ -445,6 +455,7 @@ async function czytajKsiegi(
     ok: true,
     ...(poprzedni && !poprzedni.ok && poprzedni.komunikat === KOMUNIKAT_ODCZYT ? { bladOdczytuPoprzedniego: true as const } : {}),
     wejscie: {
+      pozaZdrowotna,
       kpir: {
         rok: biezacy.kpir,
         poprzedni: poprzedni?.ok ? poprzedni.kpir : null,

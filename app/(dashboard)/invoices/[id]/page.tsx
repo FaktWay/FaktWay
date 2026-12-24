@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { notFound } from 'next/navigation';
 
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
@@ -37,8 +38,13 @@ import { duplicateRecheckView, type DuplicateRecheckView } from '@/lib/ksef/dupl
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
+import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
+import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   InvoiceDetailView,
   type InvoiceDetailInitial,
@@ -66,6 +72,7 @@ export default async function InvoiceDetailPage({
       tenant_id,
       internal_number,
       invoice_type,
+      parent_invoice_id,
       ${KSEF_RESEND_SOURCE_COLUMNS},
       sale_date,
       direction,
@@ -317,7 +324,64 @@ export default async function InvoiceDetailPage({
     correction_vat_rates: correctionEnvelopeVatRates(invoice.special_data),
   };
 
-  return <InvoiceDetailView key={initial.id} initial={initial} />;
+  const majatek = await loadSprzedazMajatku(supabase, invoice, membership?.role ?? null);
+  const widok = <InvoiceDetailView key={initial.id} initial={initial} />;
+  if (!majatek) return widok;
+
+  return (
+    <>
+      {widok}
+      <Card className="mt-6 shadow-none print:hidden">
+        <CardContent>
+          {majatek === 'z-kasy' ? (
+            <p className="text-muted-foreground text-xs">
+              Przychód z faktury do paragonu bierzemy z raportu z kasy, więc tej faktury nie oznacza się jako sprzedaży rzeczy używanej
+              w firmie. Jeśli to taka sprzedaż, składkę zdrowotną ustala księgowa.
+            </p>
+          ) : (
+            <PrzelacznikSprzedazyMajatku
+              firma={invoice.tenant_id as string}
+              zrodlo={{ faktura: initial.id }}
+              dokument={internalNumber ?? 'faktura bez numeru'}
+              oznaczona={majatek.oznaczona}
+              opis={majatek.opis}
+            />
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+}
+
+/**
+ * Przełącznik „sprzedaż rzeczy używanej w firmie” (Z-087): faktura sprzedaży,
+ * włączony moduł księgowości i rola, która oznacza. Korekta z fakturą pierwotną
+ * go nie ma, bo idzie razem z nią; korekta z importu nie zna swojej faktury,
+ * więc oznacza się ją osobno. Faktura do paragonu (`z-kasy`) nie ma własnego
+ * przychodu w księgach, więc oznaczenie nic by nie zmieniło. `null`: bez karty.
+ */
+async function loadSprzedazMajatku(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  invoice: { id: unknown; tenant_id: unknown; direction: unknown; invoice_kind: unknown; invoice_type: unknown; parent_invoice_id: unknown; fa3_data: unknown },
+  role: string | null,
+): Promise<{ oznaczona: boolean; opis: string } | 'z-kasy' | null> {
+  if (invoice.direction !== 'outgoing' || !role || !['owner', 'admin', 'accountant'].includes(role)) return null;
+  const korekta = rodzajFaktury(invoice.invoice_kind as string | null, invoice.invoice_type as string | null) === 'korekta';
+  if (korekta && invoice.parent_invoice_id) return null;
+  const client = supabase as unknown as SupabaseClient;
+  const tenantId = invoice.tenant_id as string;
+  if ((await stanEwidencji(client, tenantId)) !== 'wlaczony') return null;
+  const oznaczenia = await oznaczeniaDoPrzelacznikow(client, tenantId);
+  if (!oznaczenia) return null;
+  if (receiptInvoiceView(invoice.fa3_data)) return 'z-kasy';
+  return {
+    oznaczona: oznaczenia.faktury.has(invoice.id as string),
+    opis:
+      'Od takiej sprzedaży nie liczymy składki zdrowotnej. Podatek i VAT zostają bez zmian. ' +
+      (korekta
+        ? 'Ta korekta jest z importu, więc oznacza się ją osobno, tak samo jak fakturę, której dotyczy.'
+        : 'Oznaczenie obejmuje całą fakturę i korekty wystawione w FaktWay. Korektę z importu oznacza się osobno.'),
+  };
 }
 
 /** MPP (P_18A) z adnotacji dokumentu — sama flaga, bez reszty `fa3_data`. */

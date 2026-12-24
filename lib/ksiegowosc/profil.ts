@@ -152,7 +152,8 @@ export const ZAKRES_V1_WARUNKI = [
   'nie zgłasza do ZUS innych osób (pracowników, zleceniobiorców ani osób współpracujących),',
   'nie płaci składek z Małego ZUS Plus,',
   'płaci zaliczki na podatek dochodowy albo ryczałt co miesiąc,',
-  'jeśli jest czynnym podatnikiem VAT, rozlicza VAT co miesiąc (JPK_V7M).',
+  'jeśli jest czynnym podatnikiem VAT, rozlicza VAT co miesiąc (JPK_V7M),',
+  'nie była w tym roku zawieszona.',
 ];
 export const ZAKRES_V1_SKUTEK =
   'Jeśli Twoja firma nie spełnia któregoś z tych warunków, kwoty z modułu byłyby błędne. Nie zapisuj wtedy ustawień i rozlicz się z księgową. Pozostałe funkcje FaktWay (faktury, KSeF, eksporty) działają bez zmian.';

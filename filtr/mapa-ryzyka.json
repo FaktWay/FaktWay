@@ -163,7 +163,7 @@
         "app/api/mobile/v1/ksiegowosc/**",
         "app/actions/ksiegowosc-ten-miesiac.ts",
         "components/ksiegowosc/ten-miesiac-akcje.tsx",
-        "supabase/migrations/{00168,00172}_*.sql"
+        "supabase/migrations/{00168,00172,00252}_*.sql"
       ]
     },
     {
