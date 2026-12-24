@@ -191,19 +191,15 @@ export function ProductNameInput({
   }
 
   return (
-    <div className="min-w-0">
-      <ProductSuggestInput
-        field={field}
-        onChoose={choose}
-        pricesGross={pricesGross}
-        buyerNip={buyerNip}
-        id={id}
-        ariaLabel={ariaLabel}
-        placeholder={placeholder}
-      />
-      {priceNotice && isForeign(currency) ? (
-        <p role="status" className="text-muted-foreground mt-1 text-xs">{foreignCurrencyText(currency)}</p>
-      ) : null}
-    </div>
+    <ProductSuggestInput
+      field={field}
+      onChoose={choose}
+      notice={priceNotice && isForeign(currency) ? foreignCurrencyText(currency) : null}
+      pricesGross={pricesGross}
+      buyerNip={buyerNip}
+      id={id}
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+    />
   );
 }
