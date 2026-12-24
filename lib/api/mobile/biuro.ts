@@ -31,8 +31,9 @@ async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
   if (!caller.org) throw new Error('biuro: brak firmy');
   try {
     return await czytajBiuroKlienta(caller.db, caller.org.tenantId);
-  } catch {
-    // Powód zapisał już `czytajBiuroKlienta`. Awaria to 503 (ponów), a nie „firma bez biura”.
+  } catch (error) {
+    // Awaria flagi albo bazy to 503 (ponów), a nie „firma bez biura”. Treść rozróżnia, która z nich.
+    console.error('[api.mobile.biuro] biuro:', error instanceof Error ? error.message : 'nieznany błąd');
     throw new MobileUpstreamError('biuro_klienta');
   }
 }

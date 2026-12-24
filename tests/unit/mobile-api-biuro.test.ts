@@ -74,6 +74,7 @@ interface WierszBiura {
 let wiersze: WierszBiura[];
 let flaga: boolean | null;
 let awariaBazy: boolean;
+let awariaFlagi: boolean;
 let zapytania: Array<{ sciezka: string; token: string | null; firma: unknown }>;
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -96,6 +97,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (sciezka === 'memberships') return jeden(url.searchParams.get('organization_id') === `eq.${ORG_A}` ? { role: 'owner' } : null);
   if (sciezka === 'global_feature_flags') {
     if (url.searchParams.get('flag') !== 'eq.biuroEnabled') throw new Error(`nieoczekiwana flaga ${url.search}`);
+    if (awariaFlagi) return Response.json({ message: 'baza nie odpowiada', code: '57014' }, { status: 500 });
     return jeden(flaga === null ? null : { enabled: flaga });
   }
   if (sciezka === 'rpc/biuro_klienta') {
@@ -144,6 +146,7 @@ beforeEach(() => {
   wiersze = [{ biuro_id: BIURO, nazwa: NAZWA, logo_storage_key: LOGO_PNG }];
   flaga = true;
   awariaBazy = false;
+  awariaFlagi = false;
   zapytania = [];
   for (const m of [fake.magazyn, fake.captureException, fake.captureMessage]) m.mockReset();
   fake.magazyn.mockImplementation(async (polecenie: { input: { Key: string } }) => plik(polecenie.input.Key === LOGO_JPG ? JPG : PNG));
@@ -207,12 +210,16 @@ describe('GET /api/mobile/v1/biuro', () => {
     expect(await biuro()).toEqual({ nazwa: NAZWA, logo: null });
   });
 
-  it('awaria bazy to 503, a nie firma bez biura', async () => {
-    awariaBazy = true;
+  it.each([
+    ['bazy', () => { awariaBazy = true; }, 'odczytać biura'],
+    ['flagi', () => { awariaFlagi = true; }, 'wyłącznika'],
+  ])('awaria %s to 503, a nie firma bez biura; powód zostaje w logu', async (_opis, zepsuj, powod) => {
+    zepsuj();
     const response = await biuroRoute(req('biuro'));
     expect(response.status).toBe(503);
     expect(await kod(response)).toBe('service_unavailable');
     expect(fake.captureMessage).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(console.error)).toHaveBeenCalledWith('[api.mobile.biuro] biuro:', expect.stringContaining(powod));
   });
 });
 
