@@ -59,14 +59,21 @@ export function stanKlienta(w: BiuroStanMiesiacaRow): StanKlienta {
 export type Etap = 'dokumenty' | 'pytania' | 'przeglad' | 'zatwierdzenie' | 'kwoty';
 export type StanEtapu = 'zrobione' | 'otwarte';
 
-/** Każdy etap mówi o swoim fakcie, więc po zatwierdzeniu wcześniejszy może być znów otwarty. */
-export function etapy(w: BiuroStanMiesiacaRow): Record<Etap, StanEtapu> {
+/** Brak etapu znaczy „nie dotyczy”. */
+export type EtapyFirmy = Record<'dokumenty' | 'pytania' | 'przeglad', StanEtapu> & Partial<Record<Etap, StanEtapu>>;
+
+/**
+ * Każdy etap mówi o swoim fakcie, więc po zatwierdzeniu wcześniejszy może być znów otwarty.
+ * Miesiąca spółki nikt nie zatwierdza i nie wysyła jej kwot, więc tych dwóch etapów nie ma:
+ * nigdy by się nie zamknęły (Z-031).
+ */
+export function etapy(w: BiuroStanMiesiacaRow): EtapyFirmy {
   const stan = (zrobione: boolean): StanEtapu => (zrobione ? 'zrobione' : 'otwarte');
-  return {
+  const wspolne = {
     dokumenty: stan(!brakujeDokumentow(w)),
     pytania: stan(w.pytania_otwarte === 0),
     przeglad: stan(w.koszty_do_opisania === 0),
-    zatwierdzenie: stan(w.zatwierdzono_o !== null),
-    kwoty: stan(w.kwoty_wyslano_o !== null),
   };
+  if (w.rodzaj === 'spolka') return wspolne;
+  return { ...wspolne, zatwierdzenie: stan(w.zatwierdzono_o !== null), kwoty: stan(w.kwoty_wyslano_o !== null) };
 }
