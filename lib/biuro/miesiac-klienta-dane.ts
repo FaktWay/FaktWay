@@ -337,7 +337,8 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: koszt?.id ?? null, utworzono: karta.created_at }));
 }
 
-/** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka. */
+/** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka;
+ * bez aktywnego membership w niej odmawia (test na bazie: „wpływy: tylko firma z nagłówka”). */
 async function czytajWplaty(client: SupabaseClient, miesiac: string): Promise<WplatyMiesiaca> {
   const { data, error } = await client.rpc('bank_operations');
   if (error) throw new Error(error.message);
