@@ -12,10 +12,10 @@ export type DeleteCompanyLogoResult = { success: true } | { success: false; erro
  * (`lib/invoices/logo-firmy.ts`). Wgranie idzie trasą `/api/uploads/logo`
  * (Server Action przyjmuje najwyżej 1 MiB ciała).
  */
-export async function deleteCompanyLogoAction(): Promise<DeleteCompanyLogoResult> {
+export async function deleteCompanyLogoAction(expectedTenantId: string): Promise<DeleteCompanyLogoResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole([...LOGO_EDIT_ROLES]);
+    ctx = await requireOrgRole([...LOGO_EDIT_ROLES], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message === 'Niewystarczające uprawnienia' ? LOGO_ROLE_MESSAGE : e.message };

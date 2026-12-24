@@ -17,10 +17,13 @@ export type VatExemptionResult =
  * i aktywnego członkostwa (ten sam wzór co uzupełnianie NIP-u firmy).
  * Zmiana statusu podatkowego trafia do dziennika audytu.
  */
-export async function updateVatExemptionAction(basisInput: string | null): Promise<VatExemptionResult> {
+export async function updateVatExemptionAction(
+  basisInput: string | null,
+  expectedTenantId: string,
+): Promise<VatExemptionResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

@@ -70,3 +70,8 @@ export function formatUploadSize(bytes: number): string {
 
 /** Zerwane połączenie, restart serwera, odpowiedź bramki bez JSON. */
 export const UPLOAD_FAILED_MESSAGE = 'Nie udało się wysłać pliku. Sprawdź połączenie i spróbuj ponownie.';
+
+/** Zdjęcie kosztu z karty innej firmy niż aktywna (409): nic nie zapisaliśmy i co dalej. */
+export const EXPENSE_TENANT_CHANGED_MESSAGE =
+  'Nie dodaliśmy tego wydatku: od otwarcia strony zmieniła się wybrana firma. '
+  + 'Odśwież stronę, sprawdź w menu konta, która firma jest wybrana, i dodaj plik jeszcze raz.';

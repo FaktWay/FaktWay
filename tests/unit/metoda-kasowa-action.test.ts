@@ -34,8 +34,11 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
-import { updateCashMethodAction } from '@/app/actions/cash-method';
+import { updateCashMethodAction as akcjaUpdateCashMethod } from '@/app/actions/cash-method';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const updateCashMethodAction = (dane: Parameters<typeof akcjaUpdateCashMethod>[0]) => akcjaUpdateCashMethod(dane, 'ten-1');
 
 /** Metoda kasowa zmienia każdą kolejną fakturę — owner/admin, z audytem. */
 
@@ -51,7 +54,7 @@ describe('ustawienie metody kasowej', () => {
   it('tylko właściciel i administrator — reszta bez zapisu', async () => {
     mocks.requireOrgRole.mockRejectedValue(new ActionAuthError('Brak uprawnień'));
     await expect(updateCashMethodAction(true)).resolves.toEqual({ success: false, error: 'Brak uprawnień' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'ten-1' });
     expect(mocks.updates).toEqual([]);
   });
 

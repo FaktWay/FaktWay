@@ -67,10 +67,13 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => {
   };
 });
 
-import { deleteCompanyLogoAction } from '@/app/actions/company-logo';
+import { deleteCompanyLogoAction as akcjaDeleteCompanyLogo } from '@/app/actions/company-logo';
 import { POST } from '@/app/api/uploads/logo/route';
 import { readCompanyLogoForSettings } from '@/lib/invoices/logo-firmy';
 import { checkStoredLogo } from '@/lib/pdf/logo-obraz';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const deleteCompanyLogoAction = () => akcjaDeleteCompanyLogo(TENANT);
 
 const LOGO_PNG = readFileSync('docs/brand/logo/zestaw/png/faktway-logo-1200.png');
 const JPEG = readFileSync('public/marketing/hero.jpg');

@@ -65,7 +65,10 @@ vi.mock('@/lib/ksef/history-sync/client-pause', () => ({
 }));
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: h.rateLimit }));
 
-import { uploadCertificateAction } from '@/components/settings/actions';
+import { uploadCertificateAction as akcjaUploadCertificate } from '@/components/settings/actions';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const uploadCertificateAction = (dane: Parameters<typeof akcjaUploadCertificate>[0]) => akcjaUploadCertificate(dane, TENANT);
 
 // Akcja czyta pliki naprawdę (kreator KSeF), więc fixture to prawdziwy certyfikat samopodpisany.
 const b64 = (value: string | Buffer) => Buffer.from(value).toString('base64');

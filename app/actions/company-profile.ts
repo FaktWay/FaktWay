@@ -18,10 +18,13 @@ export type CompanyProfileResult = { success: true } | { success: false; error: 
  * zmian. Wystawione faktury mają własną kopię danych sprzedawcy, więc zmiana
  * ich nie dotyka. Logika zapisu: `lib/settings/company-settings.ts` (ta sama dla telefonu, M10c).
  */
-export async function updateCompanyProfileAction(input: CompanyProfileInput): Promise<CompanyProfileResult> {
+export async function updateCompanyProfileAction(
+  input: CompanyProfileInput,
+  expectedTenantId: string,
+): Promise<CompanyProfileResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

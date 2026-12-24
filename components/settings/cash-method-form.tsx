@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateCashMethodAction } from '@/app/actions/cash-method';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -24,12 +25,13 @@ export function CashMethodForm({
   /** Właściciel i administrator; pozostali widzą stan bez możliwości zmiany. */
   canEdit: boolean;
 }) {
+  const firma = useFirmaKarty();
   const [enabled, setEnabled] = useState(initialEnabled);
   const [pending, startTransition] = useTransition();
 
   const save = () => {
     startTransition(async () => {
-      const result = await updateCashMethodAction(enabled);
+      const result = await updateCashMethodAction(enabled, firma);
       if (result.success) {
         toast.success(result.enabled ? 'Metoda kasowa włączona' : 'Metoda memoriałowa (bez metody kasowej)');
       } else {
