@@ -15,7 +15,7 @@ const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, ...o,
 });
 
-function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; bezSrodowiska?: number } = {}) {
+function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[] } = {}) {
   let strony = 0;
   const from = (tabela: string) => {
     let wynik = tabela === 'tenants' ? (o.tenants ?? [{ id: T, nip: '1234567890' }]) : invoices;
@@ -26,7 +26,12 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; 
     q.select = (_: string, opcje?: { head?: boolean }) => { glowa = opcje?.head === true; return q; };
     q.eq = (k: string, v: unknown) => filtr((w) => w[k] === v);
     q.not = (k: string) => filtr((w) => w[k] !== null);
-    q.or = () => q;
+    // Jedyny `or` w tym odczycie: kontrola środowiska KSeF.
+    q.or = (warunek: string) => {
+      const inne = /^ksef_environment\.is\.null,ksef_environment\.neq\.(\w+)$/.exec(warunek)?.[1];
+      if (!inne) throw new Error(`atrapa nie zna warunku ${warunek}`);
+      return filtr((w) => w.ksef_environment === null || w.ksef_environment !== inne);
+    };
     q.in = (k: string, v: unknown[]) => filtr((w) => v.includes(w[k]));
     q.gt = (k: string, v: string) => filtr((w) => String(w[k]) > v);
     q.gte = (k: string, v: string) => filtr((w) => String(w[k]) >= v);
@@ -36,7 +41,7 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; 
     q.returns = () => q;
     q.maybeSingle = async () => ({ data: wynik[0] ?? null, error: null });
     q.then = (ok: (w: unknown) => unknown) => {
-      if (glowa) return Promise.resolve({ data: null, error: null, count: o.bezSrodowiska ?? 0 }).then(ok);
+      if (glowa) return Promise.resolve({ data: null, error: null, count: wynik.length }).then(ok);
       if (limit !== Infinity) strony += 1;
       const padla = limit !== Infinity && strony === o.bladStrony;
       return Promise.resolve(padla ? { data: null, error: { message: 'awaria' } } : { data: wynik.slice(0, limit), error: null }).then(ok);
@@ -56,7 +61,7 @@ describe('czytajFakturyFirmy: które faktury', () => {
     const wynik = await czytajFakturyFirmy(baza([
       wiersz(1, { issue_date: '2026-09-30' }), wiersz(2, { issue_date: '2026-10-01' }), wiersz(3, { direction: 'incoming', issue_date: '2026-11-30' }),
       wiersz(4, { issue_date: '2026-12-01' }), wiersz(5, { ksef_number: null }), wiersz(6, { ksef_status: 'rejected' }),
-      wiersz(7, { ksef_environment: 'production' }), wiersz(8, { tenant_id: 'inna' }),
+      wiersz(8, { tenant_id: 'inna' }), wiersz(9, { tenant_id: 'inna', ksef_environment: null }),
     ]), T, '2026-11');
     expect(wynik).toMatchObject({ nip: '1234567890', miesiac: '2026-11' });
     expect(wynik.faktury).toEqual([
@@ -75,9 +80,20 @@ describe('czytajFakturyFirmy: które faktury', () => {
     await expect(czytaj(duzo, { bladStrony: 2 })).rejects.toThrow('awaria');
   });
 
-  it('brak dostępu do firmy i faktury bez środowiska KSeF zatrzymują odczyt', async () => {
+  it('brak dostępu do firmy zatrzymuje odczyt', async () => {
     await expect(czytaj([], { tenants: [] })).rejects.toThrow('brak dostępu');
-    await expect(czytaj([], { bezSrodowiska: 1 })).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
+  });
+
+  it.each([
+    ['sprzedaż bez środowiska', { ksef_environment: null }],
+    ['sprzedaż z innego środowiska', { ksef_environment: 'production' }],
+    ['zakup bez środowiska', { direction: 'incoming', ksef_environment: null }],
+    ['zakup z innego środowiska', { direction: 'incoming', ksef_environment: 'production' }],
+  ])('%s zatrzymuje odczyt w obu czytanych miesiącach, a poza nimi nie', async (_opis, pola) => {
+    for (const issue_date of ['2026-10-01', '2026-11-30']) {
+      await expect(czytaj([wiersz(1), wiersz(2, { ...pola, issue_date })])).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
+    }
+    expect(await czytaj([wiersz(1), wiersz(2, { ...pola, issue_date: '2026-09-30' })])).toHaveLength(1);
   });
 });
 
