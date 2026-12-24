@@ -10,7 +10,7 @@ describe('baza w pamięci: filtry jak w PostgREST', () => {
       { id: 'z-data', sale_date: '2027-01-30', fa3_data: null },
     ],
   });
-  const ids = async (q: PromiseLike<{ data: unknown }>) => ((await q).data as { id: string }[]).map((r) => r.id);
+  const ids = async (q: ReturnType<ReturnType<typeof memoryClient>['from']>) => ((await q).data as { id: string }[]).map((r) => r.id);
 
   it('`null` nie spełnia gte, gt, lte ani lt', async () => {
     const q = () => db().from('invoices').select('id');
