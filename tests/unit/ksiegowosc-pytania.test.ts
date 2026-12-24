@@ -101,9 +101,9 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   });
   const cykliczna = (id: string, dzien: string, okres = dzien.slice(0, 7), szablon: string | null = 's1') => dok(id, dzien, { szablon, okresCykliczny: okres });
   const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory } = {}) =>
-    okresyFaktur('t1', dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Map());
+    okresyFaktur('t1', dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
   const cele = (w: Awaited<ReturnType<typeof licz>>) => w.pytania.map((p) => `${p.dotyczy}:${p.dotyczyId}`);
-  const WZOR = (miesieczny: boolean): Wzory => new Map([['wzor', { szablon: 's1', miesieczny }]]);
+  const WZOR: Wzory = new Set(['wzor']);
 
   it('powody: najem, faktura cykliczna, okres z pliku i sprzedaż z późniejszego miesiąca; zwykła faktura i dokument z własnymi zasadami bez pytania', async () => {
     const zPowodem = [
@@ -115,12 +115,22 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     expect(m.pytanOBiuro).toBe(0);
   });
 
-  it('miesięczna i wzór pytają o szablon; kwartalna, roczna, po usunięciu szablonu i z własną odpowiedzią o siebie', async () => {
-    expect(cele(await licz([cykliczna('m', '2027-05-10'), dok('wzor', '2027-04-10')], { wzory: WZOR(true) }))).toEqual(['szablon:s1', 'szablon:s1']);
+  it('miesięczna pyta o szablon; wzór, kwartalna, roczna, po usunięciu szablonu i z własną odpowiedzią o siebie', async () => {
+    expect(cele(await licz([cykliczna('m', '2027-05-10'), dok('wzor', '2027-04-10')], { wzory: WZOR }))).toEqual(['szablon:s1', 'faktura:wzor']);
     expect(cele(await licz([cykliczna('q', '2027-05-10', '2027-Q2'), cykliczna('r', '2027-05-10', '2027'), cykliczna('bez', '2027-05-10', '2027-05', null)]))).toEqual(['faktura:q', 'faktura:r', 'faktura:bez']);
-    expect(cele(await licz([dok('wzor', '2027-04-10')], { wzory: WZOR(false) }))).toEqual(['faktura:wzor']);
-    const wlasna = await licz([dok('wzor', '2027-04-10')], { wzory: WZOR(true), odpowiedzi: { 'faktura:wzor': { okres: 'wystawienia' }, 'szablon:s1': { okres: 'nastepny' } } });
-    expect([cele(wlasna), wlasna.okresy.get('wzor')]).toEqual([['faktura:wzor'], { stan: 'dzien', dzien: '2027-04-30' }]);
+    const obie = (own: OdpowiedzOkres) => licz([cykliczna('m', '2027-05-10')], { odpowiedzi: { 'faktura:m': own, 'szablon:s1': { okres: 'nastepny' } } });
+    const wlasna = await obie({ okres: 'wystawienia' });
+    expect([cele(wlasna), wlasna.okresy.get('m')]).toEqual([['faktura:m'], { stan: 'dzien', dzien: '2027-05-31' }]);
+    // Własna odpowiedź spoza okna się nie liczy, więc obowiązuje odpowiedź szablonu.
+    expect((await obie({ okres: 'inny', od: '2072-01-01', do: '2072-01-31' })).okresy.get('m')).toEqual({ stan: 'dzien', dzien: '2027-06-30' });
+  });
+
+  it('zmiana wzoru na starą fakturę: jej przychód nie idzie za odpowiedzią szablonu, tylko ma pytanie', async () => {
+    const stara = dok('wzor', '2027-01-10');
+    const odpowiedzi = { 'szablon:s1': { okres: 'nastepny' } } as const;
+    expect((await licz([stara], { odpowiedzi })).okresy.size).toBe(0);
+    const poZmianie = await licz([stara], { odpowiedzi, wzory: WZOR });
+    expect([poZmianie.okresy.get('wzor')?.stan, cele(poZmianie)]).toEqual(['pytanie', ['faktura:wzor']]);
   });
 
   it('odpowiedź szablonu obowiązuje każdą jego fakturę, a miesiąc ma jedno pytanie, najpierw te bez odpowiedzi', async () => {
@@ -149,7 +159,7 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   it('korekta bez odnalezionej faktury: pytanie, gdy firma ma usługi za okres w dowolnym roku; po odpowiedzi jak zwykła korekta', async () => {
     const kor = dok('k', '2027-12-28', { rodzaj: 'korekta' });
     expect((await licz([kor])).pytania).toEqual([]);
-    for (const z of [{ wzory: WZOR(true) }, { odpowiedzi: { 'szablon:s9': { okres: 'nie' } as const } }]) {
+    for (const z of [{ wzory: WZOR }, { odpowiedzi: { 'szablon:s9': { okres: 'nie' } as const } }]) {
       const w = await licz([kor], z);
       expect([w.okresy.get('k'), pytanieDlaTelefonu(w.pytania[0]).tytul]).toEqual([expect.objectContaining({ stan: 'pytanie', powod: 'korekta' }), 'Korekta K z 28.12.2027']);
     }

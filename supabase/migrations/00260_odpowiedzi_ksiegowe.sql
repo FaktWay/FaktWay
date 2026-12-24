@@ -127,11 +127,11 @@ $$;
 REVOKE ALL ON FUNCTION public.odpowiedz_ksiegowa_zapisz(UUID, TEXT, TEXT, TEXT, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.odpowiedz_ksiegowa_zapisz(UUID, TEXT, TEXT, TEXT, JSONB) TO authenticated;
 
--- Faktura traci związek z szablonem, gdy klient usuwa szablon albo wskazuje inną
--- fakturę-wzór. Odpowiedź szablonu przechodzi wtedy na te faktury: bez tego przychód
--- wróciłby po cichu do miesiąca z dat. Autorem zostaje osoba, która odpowiedziała,
--- a ślad w audycie mówi, że to kopia i kto zmienił szablon. Kwartalna i roczna ma
--- zawsze własną odpowiedź.
+-- Faktura traci związek z szablonem, gdy klient go usuwa. Odpowiedź szablonu
+-- przechodzi wtedy na faktury z niego wystawione: bez tego każda pytałaby od nowa,
+-- a rozliczone miesiące miałyby braki. Autorem zostaje osoba, która odpowiedziała,
+-- a ślad w audycie mówi, że to kopia i kto usunął szablon. Kwartalna i roczna ma
+-- zawsze własną odpowiedź, faktura-wzór też (lib/ksiegowosc/pytania-dane.ts).
 CREATE OR REPLACE FUNCTION public.odpowiedzi_ksiegowe_z_szablonu()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -147,8 +147,7 @@ BEGIN
       FROM public.odpowiedzi_ksiegowe AS o
       JOIN public.invoices AS i ON i.tenant_id = o.tenant_id
      WHERE o.tenant_id = OLD.tenant_id AND o.rodzaj = 'okres_uslugi' AND o.dotyczy = 'szablon' AND o.dotyczy_id = OLD.id::text
-       AND ((i.id = OLD.template_invoice_id AND OLD.frequency = 'monthly')
-            OR (TG_OP = 'DELETE' AND i.recurring_invoice_id = OLD.id AND i.recurring_period ~ '^[0-9]{4}-[0-9]{2}$'))
+       AND i.recurring_invoice_id = OLD.id AND i.recurring_period ~ '^[0-9]{4}-[0-9]{2}$'
     ON CONFLICT ON CONSTRAINT odpowiedzi_ksiegowe_jedna_unique DO NOTHING
     RETURNING n.id, n.rodzaj, n.dotyczy, n.dotyczy_id, n.odpowiedz)
     INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
@@ -156,7 +155,7 @@ BEGIN
            jsonb_build_object('zrodlo', 'kopia_z_szablonu', 'szablonId', OLD.id, 'rodzaj', k.rodzaj, 'dotyczy', k.dotyczy, 'dotyczyId', k.dotyczy_id, 'przed', NULL, 'po', k.odpowiedz)
       FROM kopie AS k;
   END IF;
-  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  RETURN OLD;
 END;
 $$;
 
@@ -166,11 +165,5 @@ DROP TRIGGER IF EXISTS odpowiedzi_ksiegowe_przy_usunieciu_szablonu ON public.rec
 CREATE TRIGGER odpowiedzi_ksiegowe_przy_usunieciu_szablonu
   BEFORE DELETE ON public.recurring_invoices
   FOR EACH ROW EXECUTE FUNCTION public.odpowiedzi_ksiegowe_z_szablonu();
-
-DROP TRIGGER IF EXISTS odpowiedzi_ksiegowe_przy_zmianie_wzoru ON public.recurring_invoices;
-CREATE TRIGGER odpowiedzi_ksiegowe_przy_zmianie_wzoru
-  BEFORE UPDATE OF template_invoice_id ON public.recurring_invoices
-  FOR EACH ROW WHEN (OLD.template_invoice_id IS DISTINCT FROM NEW.template_invoice_id)
-  EXECUTE FUNCTION public.odpowiedzi_ksiegowe_z_szablonu();
 
 NOTIFY pgrst, 'reload schema';

@@ -43,16 +43,16 @@ export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: s
   return mapa;
 }
 
-/** Szablon faktury cyklicznej po `id` faktury-wzoru, która sama powiązania nie ma. */
-export type Wzory = ReadonlyMap<string, { szablon: string; miesieczny: boolean }>;
+/** Faktury-wzory szablonów cyklicznych: też są cykliczne, choć powiązania z szablonem nie mają. */
+export type Wzory = ReadonlySet<string>;
 
 export async function czytajWzoryCykliczne(client: SupabaseClient, tenantId: string): Promise<Wzory> {
-  const wiersze = await readCompletePagesByKey<{ id: string; template_invoice_id: string; frequency: string }>('wzory faktur cyklicznych', ({ afterId, limit, count, head }) => {
-    let q = client.from('recurring_invoices').select('id, template_invoice_id, frequency', count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId);
+  const wiersze = await readCompletePagesByKey<{ id: string; template_invoice_id: string }>('wzory faktur cyklicznych', ({ afterId, limit, count, head }) => {
+    let q = client.from('recurring_invoices').select('id, template_invoice_id', count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId);
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Map(wiersze.map((w) => [w.template_invoice_id, { szablon: w.id, miesieczny: w.frequency === 'monthly' }]));
+  return new Set(wiersze.map((w) => w.template_invoice_id));
 }
 
 /**
@@ -83,13 +83,14 @@ export interface OkresyFaktur {
 
 const BEZ_OKRESOW = (): OkresyFaktur => ({ okresy: new Map(), pytania: [] });
 
-/** Czyje jest pytanie: szablonu przy fakturze miesięcznej, a przy kwartalnej, rocznej i po usunięciu szablonu samej faktury. */
-function czegoDotyczy(d: DokumentOkresu, wzory: Wzory, odpowiedzi: OdpowiedziOkresu): { dotyczy: 'faktura' | 'szablon'; id: string } {
-  const wzor = wzory.get(d.id);
-  const miesieczny = d.szablon ? /^\d{4}-\d{2}$/.test(d.okresCykliczny ?? '') : wzor?.miesieczny === true;
-  const szablon = d.szablon ?? wzor?.szablon ?? null;
-  // Faktura z własną odpowiedzią, z której potem zrobiono szablon, zostaje przy swojej.
-  return szablon && miesieczny && !odpowiedzi.has(kluczOdpowiedzi('faktura', d.id)) ? { dotyczy: 'szablon', id: szablon } : { dotyczy: 'faktura', id: d.id };
+/**
+ * Czyje jest pytanie: szablonu tylko przy fakturze miesięcznej wystawionej z niego. Kwartalna, roczna i po usunięciu
+ * szablonu pyta o siebie. Faktura-wzór też: klient może zmienić wzór na fakturę sprzed miesięcy, a odpowiedź szablonu
+ * przeniosłaby wtedy jej przychód bez pytania.
+ */
+function czegoDotyczy(d: DokumentOkresu, wlasna: boolean): { dotyczy: 'faktura' | 'szablon'; id: string } {
+  const zSzablonu = d.szablon !== null && /^\d{4}-\d{2}$/.test(d.okresCykliczny ?? '');
+  return zSzablonu && !wlasna ? { dotyczy: 'szablon', id: d.szablon as string } : { dotyczy: 'faktura', id: d.id };
 }
 
 function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
@@ -118,7 +119,7 @@ export async function okresyFaktur(
   };
   const zPowodem = dokumenty.flatMap((d) => {
     if (d.rodzaj !== 'faktura') return [];
-    const cel = czegoDotyczy(d, wzory, odpowiedzi);
+    const cel = czegoDotyczy(d, zapisana(d, 'faktura', d.id) !== null);
     const odpowiedz = zapisana(d, cel.dotyczy, cel.id);
     const p = powod(d, wzory) ?? (odpowiedz ? 'najem' : null);
     return p ? [{ d, cel, odpowiedz, powod: p }] : [];

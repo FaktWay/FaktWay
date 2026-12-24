@@ -145,12 +145,12 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     // Okres dłuższy niż rok program odrzuca także przy odczycie, więc to brak odpowiedzi.
     await zapisz('owner', { odpowiedz: { okres: 'inny', od: '2026-01-01', do: '2028-01-01' } });
     expect([...(await czytajOdpowiedziOkresu(klienci.czlonek, FIRMA))]).toEqual([[`szablon:${SZABLON}`, { okres: 'poprzedni' }]]);
-    expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([[FAKTURA, { szablon: SZABLON, miesieczny: true }]]);
+    expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([FAKTURA]);
     expect((await klienci.obcy.from('odpowiedzi_ksiegowe').select('id')).data).toEqual([]);
     expect((await czytajOdpowiedziOkresu(klienci.obcy, FIRMA)).size).toBe(0);
   });
 
-  it('usunięcie szablonu i zmiana wzoru zostawiają odpowiedź przy fakturach, a usunięcie firmy przechodzi', async () => {
+  it('zmiana wzoru nie przenosi odpowiedzi szablonu na żadną fakturę, usunięcie szablonu zostawia ją przy wystawionych z niego, a usunięcie firmy przechodzi', async () => {
     const [DRUGA, MIESIECZNA, KWARTALNA, ZNIKAJACA, JEJ_FV] = ['a4', 'a5', 'a6', '03', 'a7'].map(uuid) as [string, string, string, string, string];
     const poprzedni = { okres: 'poprzedni' };
     const szablon = (tenant: string, wzor: string) => ({ tenant_id: tenant, template_invoice_id: wzor, name: 'Czynsz', frequency: 'monthly', day_of_month: 28, next_run_date: '2026-11-28' });
@@ -162,19 +162,22 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         { ...faktura('FV/5', KWARTALNA, FIRMA), recurring_invoice_id: SZABLON, recurring_period: '2026-Q4' },
       ].map((f) => ({ recurring_invoice_id: null, recurring_period: null, ...f }))));
       await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: poprzedni });
-      bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));
       const przyFakturach = async () => (await wBazie()).filter((w) => w.dotyczy === 'faktura').map((w) => [w.dotyczy_id, w.odpowiedz]).sort();
-      expect(await przyFakturach()).toEqual([[FAKTURA, poprzedni]]);
+      bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));
+      expect(await przyFakturach()).toEqual([]);
+      expect([...(await czytajWzoryCykliczne(klienci.owner, FIRMA))]).toEqual([DRUGA]);
       const kopie = await noweSlady(async () => bezBledu(await klienci.admin.from('recurring_invoices').delete().eq('id', SZABLON)));
-      expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([DRUGA, MIESIECZNA]);
+      expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([MIESIECZNA]);
       expect(kopie[0]).toMatchObject({ user_id: id.admin, zrodlo: 'kopia_z_szablonu', szablonId: SZABLON, przed: null, po: poprzedni });
-      expect(await przyFakturach()).toEqual([[FAKTURA, poprzedni], [DRUGA, poprzedni], [MIESIECZNA, poprzedni]]);
+      expect(await przyFakturach()).toEqual([[MIESIECZNA, poprzedni]]);
 
       bezBledu(await admin.from('tenants').upsert({ id: ZNIKAJACA, nip: '9480000073', name: 'Firma do usunięcia 00260' }));
       bezBledu(await admin.from('invoices').insert(faktura('FV/6', JEJ_FV, ZNIKAJACA)));
+      // Faktura z szablonu, żeby wyzwalacz miał co kopiować w trakcie kaskady.
       const nowy = await admin.from('recurring_invoices').insert(szablon(ZNIKAJACA, JEJ_FV)).select('id').single();
       bezBledu(nowy);
       bezBledu(await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: ZNIKAJACA, rodzaj: 'okres_uslugi', dotyczy: 'szablon', dotyczy_id: (nowy.data as { id: string }).id, odpowiedz: poprzedni }));
+      bezBledu(await admin.from('invoices').insert({ ...faktura('FV/7', uuid('a8'), ZNIKAJACA), recurring_invoice_id: (nowy.data as { id: string }).id, recurring_period: '2026-10' }));
       bezBledu(await admin.from('tenants').delete().eq('id', ZNIKAJACA));
       expect((await admin.from('odpowiedzi_ksiegowe').select('id').eq('tenant_id', ZNIKAJACA)).data).toEqual([]);
     } finally {
