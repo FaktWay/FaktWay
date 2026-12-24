@@ -14,6 +14,7 @@ import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
@@ -77,8 +78,7 @@ export interface SumaSprzedazy {
   nieprzyjete: number;
 }
 
-/** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
-export interface KorektaBezPrzyczyny {
+export interface FakturaDoObejrzenia {
   id: string;
   numer: string;
   dataWystawienia: string;
@@ -86,6 +86,11 @@ export interface KorektaBezPrzyczyny {
   nettoGr: number | null;
   waluta: string;
 }
+
+/** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
+export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
+/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona): moduł jej nie liczy. */
+export type FakturaBezPrzyjecia = FakturaDoObejrzenia;
 
 export interface WplatyMiesiaca {
   czekaja: number;
@@ -110,7 +115,13 @@ export interface DaneKlienta {
   /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. */
   forma: Odczyt<Forma | null>;
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
-  sprzedaz: Odczyt<{ miesiac: SumaSprzedazy; poprzedni: SumaSprzedazy; korektyBezPrzyczyny: KorektaBezPrzyczyny[] }>;
+  sprzedaz: Odczyt<{
+    miesiac: SumaSprzedazy;
+    poprzedni: SumaSprzedazy;
+    korektyBezPrzyczyny: KorektaBezPrzyczyny[];
+    /** Z dniem przychodu od 1 stycznia do końca miesiąca, bo składka zdrowotna zależy od przychodu od początku roku. U spółki pusta. */
+    bezPrzyjeciaWRoku: FakturaBezPrzyjecia[];
+  }>;
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
@@ -157,7 +168,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
-    czytajSprzedaz(client, tenantId, miesiac),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
@@ -262,31 +273,39 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 
-interface WierszSprzedazy {
-  id: string;
-  issue_date: string;
+type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
+
+interface WierszSprzedazy extends WierszDokumentu {
   ksef_status: string;
-  net_total: number | string | null;
-  currency: string | null;
   invoice_kind: string | null;
   advance_invoice_ids: string[] | null;
   ksef_environment: string | null;
-  amounts_unknown: string | null;
   fx_rate: unknown;
   fx_lines: unknown;
   invoice_type: string | null;
   correction_cause: string | null;
+}
+
+/** Tyle, żeby nazwać fakturę: numer, data i kwota. */
+interface WierszDokumentu {
+  id: string;
+  issue_date: string;
+  net_total: number | string | null;
+  currency: string | null;
+  amounts_unknown: string | null;
   internal_number: string | null;
   ksef_number: string | null;
   origin: string | null;
   numer_z_oryginalu: string | null;
 }
+const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:fa3_data->>lineAmountTotalsUnknown, internal_number, ksef_number, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}`;
 
 /** Wystawione, ale nie szkice (00018). */
-const STATUSY = ['accepted', 'queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
-async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string): Promise<DaneKlienta['sprzedaz']> {
+async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['sprzedaz']> {
   const poprzedni = shiftMonth(miesiac, -1);
   const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
     const srodowisko = requireConfiguredKsefEnvironment();
@@ -294,9 +313,8 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       let q = client
         .from('invoices')
         .select(
-          'id, issue_date, ksef_status, net_total, currency, invoice_kind, advance_invoice_ids, ksef_environment, ' +
-            'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ' +
-            `invoice_type, correction_cause, internal_number, ksef_number, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}`,
+          `${KOLUMNY_DOKUMENTU}, ksef_status, invoice_kind, invoice_type, correction_cause, advance_invoice_ids, ksef_environment, ` +
+            'fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines',
         )
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
@@ -308,7 +326,8 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       return q.order('id', { ascending: true }).limit(limit).returns<WierszSprzedazy[]>();
     });
     const idZaliczek = wiersze.flatMap((w) => w.advance_invoice_ids ?? []);
-    const [zaliczki, waluty] = await Promise.all([
+    const [bezPrzyjecia, zaliczki, waluty] = await Promise.all([
+      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko),
       fetchSettledAdvancesTotals(client, tenantId, wiersze),
       readAllByIdInList<{ id: string; currency: string | null }>('waluty zaliczek', idZaliczek, (ids, afterId, limit) => {
         let q = client.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', ids);
@@ -318,11 +337,11 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
     ]);
     // Suma zaliczek jest w ich walucie, więc od złotych odejmujemy tylko złote.
     const obce = new Set(waluty.filter((z) => z.currency?.trim().toUpperCase() !== 'PLN').map((z) => z.id));
-    return { wiersze, nettoGr: (w: WierszSprzedazy) => (w.advance_invoice_ids?.some((id) => obce.has(id)) ? null : nettoGr(w, zaliczki.get(w.id)?.net ?? 0)) };
+    return { wiersze, bezPrzyjecia, nettoGr: (w: WierszSprzedazy) => (w.advance_invoice_ids?.some((id) => obce.has(id)) ? null : nettoGr(w, zaliczki.get(w.id)?.net ?? 0)) };
   });
   if (!odczyt.ok) return odczyt;
 
-  const { wiersze, nettoGr: kwota } = odczyt.dane;
+  const { wiersze, bezPrzyjecia, nettoGr: kwota } = odczyt.dane;
   if (wiersze.some((w) => w.ksef_status === 'accepted' && w.ksef_environment === null)) {
     return { ok: false, komunikat: 'Sprzedaży nie pokazujemy: przyjęta faktura nie ma ustalonego środowiska KSeF. Napisz do nas przez Pomoc.' };
   }
@@ -337,14 +356,48 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac) } };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia) } };
+}
+
+/**
+ * Dzień przychodu jak w ewidencji (`dzienPrzychodu`): dzień sprzedaży, gdy był przed wystawieniem, a przy korekcie
+ * dzień wystawienia. Faktura z grudnia za usługę z listopada jest więc w listopadzie. Granica: korekta z błędu
+ * rachunkowego (D35) też stoi w dniu wystawienia, bo nieprzyjętej nie wiążemy tu z fakturą pierwotną.
+ */
+async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszDokumentu[]> {
+  const od = `${miesiac.slice(0, 4)}-01-01`;
+  const doDnia = monthRange(miesiac).to;
+  const wiersze = await readAllById<WierszBezPrzyjecia>('faktury bez przyjęcia w KSeF', (afterId, limit) => {
+    let q = client
+      .from('invoices')
+      .select(`${KOLUMNY_DOKUMENTU}, sale_date, invoice_kind, invoice_type`)
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .in('ksef_status', BEZ_PRZYJECIA)
+      .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
+      .gte('issue_date', od)
+      .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WierszBezPrzyjecia[]>();
+  });
+  return wiersze.filter((w) => {
+    const korekta = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
+    const dzien = korekta ? w.issue_date : kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
+    return dzien >= od && dzien <= doDnia;
+  });
 }
 
 function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {
+  return dokumenty(
+    wiersze
+      .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
+      // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
+      .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause),
+  );
+}
+
+function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
   return wiersze
-    .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
-    // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
-    .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause)
     .map((w) => ({
       id: w.id,
       numer: (numerDokumentu(w) ?? w.ksef_number ?? '').trim() || 'bez numeru',

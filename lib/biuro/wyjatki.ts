@@ -9,7 +9,7 @@
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -114,7 +114,8 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     });
   }
 
-  // Korekta na 0 zł (np. danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  // Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia));
   if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
 
   const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
@@ -127,16 +128,29 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
  * a moduł bez przyczyny przyjmuje miesiąc wystawienia (`dzienPrzychodu`).
  */
 function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
-  const kwota = k.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(k.nettoGr / 100, k.waluta)} netto`;
   return {
     klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
     tytul: `Korekta bez przyczyny: ${k.numer}`,
     powod:
-      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwota} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
+      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
       'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${k.id}`,
   };
 }
+
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
+function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
+  return {
+    klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
+    tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
+    powod:
+      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
+      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
+    link: `/invoices/${f.id}`,
+  };
+}
+
+const kwotaNetto = (f: KorektaBezPrzyczyny) => (f.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(f.nettoGr / 100, f.waluta)} netto`);
 
 function nietypowa(k: KosztKlienta, mediana2: number): boolean {
   return k.waluta === 'PLN' && k.bruttoGr !== null && k.bruttoGr >= PROGI.nietypowaOdGr && 2 * k.bruttoGr > PROGI.krotnoscMediany * mediana2;
