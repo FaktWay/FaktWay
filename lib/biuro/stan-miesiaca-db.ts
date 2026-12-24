@@ -1,5 +1,5 @@
 /**
- * Stan miesiąca klientów biura: wiersz tabeli i wynik funkcji z migracji 00244 (Z-017).
+ * Stan miesiąca klientów biura: wiersz tabeli i wynik funkcji z migracji 00244 (Z-017) i 00254 (Z-060).
  *
  * Ręcznie, bo `types/database.ts` powstaje z produkcji dopiero po wgraniu
  * migracji (docs/runbooks/wgrywanie-migracji.md); ta sama zasada co w
@@ -29,17 +29,25 @@ export interface BiuroMiesiacRow {
   created_at: string;
 }
 
-/** Wiersz `biuro_stan_miesiaca(p_miesiac)`; bez zapisu w `biuro_miesiace` pola miesiąca są puste. */
+/** Wiersz `biuro_stan_miesiaca(p_miesiac, p_ksef_environment)`; bez zapisu w `biuro_miesiace` pola miesiąca są puste. */
 export interface BiuroStanMiesiacaRow
   extends Omit<BiuroMiesiacRow, 'id' | 'biuro_id' | 'miesiac' | 'created_at'> {
   nazwa: string;
   nip: string;
   rodzaj: BiuroKlientRow['rodzaj'];
-  /** Otwarte pytania do klienta, bez względu na miesiąc, którego dotyczą. */
+  /** Otwarte pytania do klienta, które dotyczą tego miesiąca. */
   pytania_otwarte: number;
   najstarsze_pytanie_o: string | null;
+  /** Otwarte pytania z miesięcy przed wybranym; nie zmieniają stanu firmy. */
+  starsze_pytania: number;
+  /** `RRRR-MM-01`; null, gdy starszych pytań nie ma. */
+  najstarszy_miesiac_pytan: string | null;
+  /** Bez kosztów, o które biuro pyta klienta, i bez kopii połączonych z kosztem z KSeF. */
   koszty_do_opisania: number;
-  /** Przyjęta sprzedaż i koszty z datą wystawienia w miesiącu, w każdym środowisku KSeF. */
+  /** Przyjęta sprzedaż i koszty z datą wystawienia w miesiącu; sprzedaż tylko ze środowiska KSeF z argumentu. */
   dokumenty: number;
+  /** Potwierdzony w środowisku z argumentu, z ważnym certyfikatem (albo bez jego daty). */
   ksef_podlaczony: boolean;
+  /** Koniec certyfikatu, gdy firma jest potwierdzona, ale certyfikat wygasł; inaczej null. */
+  ksef_certyfikat_wygasl_o: string | null;
 }

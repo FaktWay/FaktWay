@@ -1,13 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { statusKsef } from '@/lib/dashboard/moi-klienci';
+import type { KsefEnvironment } from '@/types/ksef';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00244 na prawdziwej bazie (Z-017): stan miesiąca klientów biura.
+ * 00244 i 00254 na prawdziwej bazie (Z-017, Z-060): stan miesiąca klientów biura.
  *
  * Pracownik biura A ma membership w A1 i A3, w A2 nie ma, a w B1 (klient
  * biura B) ma. Funkcja ma oddać część wspólną: tylko A1 i A3.
@@ -32,6 +34,8 @@ const A3 = uuid(3);
 const B1 = uuid(4);
 const FIRMY = [A1, A2, A3, B1];
 const MIESIAC = '2026-11-01';
+/** Zaszyfrowane dane dostępowe KSeF: tu wystarczy, że są (bytea, ponad 28 bajtów jak w 00117). */
+const DANE_KSEF = `\\x${'ab'.repeat(40)}`;
 const PASS = 'RlsBiuroMiesiacPass2026Aa!';
 
 const OSOBY = ['pracownik-a', 'wlasciciel-b', 'klient-a1', 'bez-biura'] as const;
@@ -80,6 +84,8 @@ async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
   for (const tabela of ['biuro_miesiace', 'flo_proposals', 'expenses', 'invoices']) await wyczysc(tabela);
   await admin.from('memberships').delete().in('organization_id', FIRMY);
+  // Firma z danymi KSeF trafiałaby w innych testach do alarmów i zadań KSeF.
+  await admin.from('tenants').update({ ksef_credentials_encrypted: null }).in('id', FIRMY);
   // Firmy zostają: dziennika nie da się kasować (00052), a wpis trzyma firmę. Zakłada je upsert.
 }
 
@@ -115,23 +121,34 @@ const przyjeta = () => ({
   ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `9480000050-20261110-${String(++licznik).padStart(12, '0')}-AB`,
 });
 
+/**
+ * Karta bez podanego `created_at` ma stałą chwilę utworzenia w grudniu 2026, nie chwilę uruchomienia testu,
+ * więc jej miesiąc nie zależy od zegara. Terminy: rok 2099 (ważna) albo `PO_TERMINIE` (minęła na zawsze).
+ */
+const UTWORZENIE_KARTY = '2026-12-05T10:00:00Z';
+const PO_TERMINIE = '2026-12-10T00:00:00Z';
+
 async function karta(tenant: string, kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) {
   await zapisz('flo_proposals', [
     {
       tenant_id: tenant, kind, topic_key: `test:${++licznik}`, title: 'Karta', body: 'Treść', fingerprint: 'x',
-      payload, expires_at: '2099-01-01T00:00:00Z', created_at: '2026-12-05T10:00:00Z', ...pola,
+      payload, expires_at: '2099-01-01T00:00:00Z', created_at: UTWORZENIE_KARTY, ...pola,
     },
   ]);
 }
 
-async function stan(c: SupabaseClient, miesiac = MIESIAC): Promise<BiuroStanMiesiacaRow[]> {
-  const { data, error } = await c.rpc('biuro_stan_miesiaca', { p_miesiac: miesiac });
+async function stan(
+  c: SupabaseClient,
+  miesiac = MIESIAC,
+  srodowisko: KsefEnvironment = 'test',
+): Promise<BiuroStanMiesiacaRow[]> {
+  const { data, error } = await c.rpc('biuro_stan_miesiaca', { p_miesiac: miesiac, p_ksef_environment: srodowisko });
   expect(error).toBeNull();
   return data as BiuroStanMiesiacaRow[];
 }
 
-async function stanA1(miesiac?: string): Promise<BiuroStanMiesiacaRow> {
-  const wiersz = (await stan(await zaloguj('pracownik-a'), miesiac)).find((w) => w.tenant_id === A1);
+async function stanA1(miesiac?: string, srodowisko?: KsefEnvironment): Promise<BiuroStanMiesiacaRow> {
+  const wiersz = (await stan(await zaloguj('pracownik-a'), miesiac, srodowisko)).find((w) => w.tenant_id === A1);
   if (!wiersz) throw new Error('brak wiersza A1');
   return wiersz;
 }
@@ -171,7 +188,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     const firmy = await admin.from('tenants').upsert([
       { id: A1, nip: '9480000050', name: 'Klient A1' },
       { id: A2, nip: '9480000067', name: 'Klient A2' },
-      { id: A3, nip: '9480000073', name: 'Klient A3', ksef_verified_at: '2026-11-02T10:00:00Z', ksef_verified_environment: 'test' },
+      { id: A3, nip: '9480000073', name: 'Klient A3', ksef_verified_at: '2026-11-02T10:00:00Z', ksef_verified_environment: 'test', ksef_credentials_encrypted: DANE_KSEF },
       { id: B1, nip: '9480000080', name: 'Klient B1' },
     ]);
     if (firmy.error) throw firmy.error;
@@ -231,7 +248,8 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
   it('firma bez danych ma zera i puste pola, a nie brak wiersza', async () => {
     expect(await stanA1()).toEqual({
       tenant_id: A1, nazwa: 'Klient A1', nip: '9480000050', rodzaj: 'dzialalnosc',
-      pytania_otwarte: 0, najstarsze_pytanie_o: null, koszty_do_opisania: 0, dokumenty: 0, ksef_podlaczony: false,
+      pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null,
+      koszty_do_opisania: 0, dokumenty: 0, ksef_podlaczony: false, ksef_certyfikat_wygasl_o: null,
       dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [],
       zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
     } satisfies BiuroStanMiesiacaRow);
@@ -275,16 +293,16 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     await karta(A1, 'expense.missing', {}, { created_at: '2026-12-02T10:00:00Z' });
     await karta(A1, 'payment.unknown');
     await karta(A1, 'expense.vehicle');
-    await karta(A1, 'expense.review', { expenseId: await koszt(A1) });
-    const starsze = { created_at: '2026-11-01T10:00:00Z' };
+    await karta(A1, 'expense.review', { expenseId: await koszt(A1, { issue_date: '2026-12-04' }) });
+    const starsze = { created_at: '2026-12-01T10:00:00Z' };
     for (const status of ['approved', 'executing', 'done', 'expired', 'dismissed', 'blocked']) {
       await karta(A1, 'expense.rule', {}, { ...starsze, status });
     }
-    await karta(A1, 'expense.rule', {}, { ...starsze, expires_at: '2026-11-15T00:00:00Z' });
+    await karta(A1, 'expense.rule', {}, { ...starsze, expires_at: PO_TERMINIE });
     await karta(A1, 'payment.chase', {}, starsze);
     await karta(A3, 'expense.rule', {}, starsze);
 
-    const wiersz = await stanA1();
+    const wiersz = await stanA1('2026-12-01');
     expect(wiersz.pytania_otwarte).toBe(5);
     expect(new Date(wiersz.najstarsze_pytanie_o!).toISOString()).toBe('2026-12-02T10:00:00.000Z');
   });
@@ -305,7 +323,9 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     ['expenseId, który nie jest identyfikatorem', async () => ({ expenseId: 'to-nie-uuid' })],
   ])('expense.review nie jest pytaniem do klienta: %s', async (_opis, ladunek) => {
     await karta(A1, 'expense.review', await ladunek());
-    expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, najstarsze_pytanie_o: null });
+    for (const miesiac of [MIESIAC, '2026-12-01']) {
+      expect(await stanA1(miesiac)).toMatchObject({ pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0 });
+    }
   });
 
   it.each([
@@ -324,6 +344,273 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
   it('ksef_podlaczony mówi, czy firma ma potwierdzone połączenie z KSeF', async () => {
     const wiersze = await stan(await zaloguj('pracownik-a'));
     expect(Object.fromEntries(wiersze.map((w) => [w.tenant_id, w.ksef_podlaczony]))).toEqual({ [A1]: false, [A3]: true });
+  });
+
+  // ─── 00254 (Z-060) ──────────────────────────────────────────────
+
+  /** Suma otwartych pytań A1 z podanych miesięcy. */
+  async function pytaniaWMiesiacach(miesiace: string[]): Promise<Record<string, number>> {
+    const wynik: Record<string, number> = {};
+    for (const m of miesiace) wynik[m] = (await stanA1(m)).pytania_otwarte;
+    return wynik;
+  }
+
+  it('sprzedaż liczy się tylko w swoim środowisku KSeF, a koszty w każdym', async () => {
+    await faktura(A1, { ...przyjeta(), ksef_environment: 'production' });
+    await faktura(A1, przyjeta());
+    await faktura(A1, przyjeta());
+    expect((await stanA1(MIESIAC, 'production')).dokumenty).toBe(1);
+    expect((await stanA1(MIESIAC, 'test')).dokumenty).toBe(2);
+    await koszt(A1, { is_reviewed: false });
+    expect(await stanA1(MIESIAC, 'production')).toMatchObject({ dokumenty: 2, koszty_do_opisania: 1 });
+    expect(await stanA1(MIESIAC, 'test')).toMatchObject({ dokumenty: 3, koszty_do_opisania: 1 });
+    expect(await stanA1(MIESIAC, 'demo')).toMatchObject({ dokumenty: 1, koszty_do_opisania: 1 });
+  });
+
+  it('firma sprawdzona w KSeF tylko w środowisku testowym nie jest podłączona na produkcji', async () => {
+    const a3 = async (srodowisko: KsefEnvironment) =>
+      (await stan(await zaloguj('pracownik-a'), MIESIAC, srodowisko)).find((w) => w.tenant_id === A3)?.ksef_podlaczony;
+    expect(await a3('test')).toBe(true);
+    expect(await a3('production')).toBe(false);
+    expect(await a3('demo')).toBe(false);
+  });
+
+  it('brak środowiska i wartość spoza listy to błąd 22023, a wersji z jednym argumentem nie ma', async () => {
+    const c = await zaloguj('pracownik-a');
+    for (const srodowisko of [null, '', 'prod', 'PRODUCTION', ' test']) {
+      const wynik = await c.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC, p_ksef_environment: srodowisko });
+      expect(wynik.error?.code, JSON.stringify(srodowisko)).toBe('22023');
+      expect(wynik.data).toBeNull();
+    }
+    expect((await c.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC })).error?.code).toBe('PGRST202');
+  });
+
+  describe('certyfikat KSeF', () => {
+    const GODZINA = 3_600_000;
+    const ustaw = async (pola: Record<string, unknown>) =>
+      expect((await admin.from('tenants').update(pola).eq('id', A3)).error).toBeNull();
+    const a3 = async () => (await stan(await zaloguj('pracownik-a'))).find((w) => w.tenant_id === A3)!;
+
+    /** Ten sam wiersz firmy z bazy przez regułę ekranu „Moi klienci”. */
+    async function statusMoichKlientow() {
+      const { data, error } = await admin
+        .from('tenants')
+        .select('has_ksef_credentials, ksef_verified_at, ksef_verified_environment, ksef_certificate_expiry')
+        .eq('id', A3)
+        .single();
+      if (error) throw error;
+      vi.stubEnv('KSEF_ENV', 'test');
+      try {
+        return statusKsef(data, new Date());
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+
+    // Granicą jest chwila, nie dzień, więc pora uruchomienia testu nie zmienia wyniku.
+    it.each([
+      ['godzinę przed końcem, w dniu wygaśnięcia', GODZINA, true],
+      ['godzinę po końcu', -GODZINA, false],
+      ['następnego dnia', -24 * GODZINA, false],
+    ])('%s', async (_opis, przesuniecie, podlaczony) => {
+      const koniec = new Date(Date.now() + przesuniecie).toISOString();
+      await ustaw({ ksef_certificate_expiry: koniec });
+      try {
+        const w = await a3();
+        expect(w.ksef_podlaczony).toBe(podlaczony);
+        expect(w.ksef_certyfikat_wygasl_o && new Date(w.ksef_certyfikat_wygasl_o).toISOString()).toBe(podlaczony ? null : koniec);
+        expect(await statusMoichKlientow()).toBe(podlaczony ? 'polaczono' : 'certyfikat_wygasl');
+      } finally {
+        await ustaw({ ksef_certificate_expiry: null });
+      }
+    });
+
+    it('bez daty certyfikatu firma jest podłączona', async () => {
+      expect(await a3()).toMatchObject({ ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null });
+      expect(await statusMoichKlientow()).toBe('polaczono');
+    });
+
+    it('potwierdzona firma bez danych dostępowych nie jest podłączona, chyba że to klient biura pokazowego (Z-026)', async () => {
+      const biuroPokazowe = async (demo: boolean) =>
+        expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
+      await ustaw({ ksef_credentials_encrypted: null });
+      try {
+        expect(await a3()).toMatchObject({ ksef_podlaczony: false, ksef_certyfikat_wygasl_o: null });
+        expect(await statusMoichKlientow()).toBe('brak');
+        await biuroPokazowe(true);
+        expect((await a3()).ksef_podlaczony).toBe(true);
+      } finally {
+        await biuroPokazowe(false);
+        await ustaw({ ksef_credentials_encrypted: DANE_KSEF });
+      }
+    });
+
+    it('firma nie może być klientem dwóch biur, więc wyjątek dla biura pokazowego nie przechodzi na inne biuro', async () => {
+      const { error } = await admin.from('biuro_klienci').insert({ biuro_id: BIURO_B, tenant_id: A3, rodzaj: 'dzialalnosc' });
+      expect(error?.code).toBe('23505');
+    });
+
+    it('wygasły certyfikat firmy niepotwierdzonej w tym środowisku to brak połączenia, bez daty', async () => {
+      await ustaw({ ksef_certificate_expiry: '2026-11-10T10:00:00Z' });
+      try {
+        const produkcja = (await stan(await zaloguj('pracownik-a'), MIESIAC, 'production')).find((w) => w.tenant_id === A3);
+        expect(produkcja).toMatchObject({ ksef_podlaczony: false, ksef_certyfikat_wygasl_o: null });
+      } finally {
+        await ustaw({ ksef_certificate_expiry: null });
+      }
+    });
+  });
+
+  describe('koszt liczony raz', () => {
+    it('koszt z otwartym pytaniem czeka na klienta, a po zamknięciu karty i po jej terminie na biuro', async () => {
+      const expenseId = await koszt(A1, { is_reviewed: false });
+      await karta(A1, 'expense.review', { expenseId });
+      const zmien = async (pola: Record<string, unknown>) =>
+        expect((await admin.from('flo_proposals').update(pola).eq('tenant_id', A1)).error).toBeNull();
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 1, koszty_do_opisania: 0, dokumenty: 1 });
+      await zmien({ status: 'dismissed' });
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
+      await zmien({ status: 'open', expires_at: PO_TERMINIE });
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
+    });
+
+    it('pytanie o jeden koszt nie zabiera innych, a pytanie o auto też odejmuje swój', async () => {
+      await koszt(A1, { is_reviewed: false });
+      await karta(A1, 'expense.vehicle', { expenseId: await koszt(A1, { is_reviewed: false }) });
+      await karta(A1, 'expense.rule', {}, { created_at: '2026-11-20T10:00:00Z' });
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 2, koszty_do_opisania: 1, dokumenty: 2 });
+    });
+
+    it('koszt z KSeF z otwartą kartą expense.review zostaje do opisania', async () => {
+      const expenseId = await koszt(A1, { source: 'ksef_inbox', is_reviewed: false });
+      await karta(A1, 'expense.review', { expenseId });
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
+      expect((await admin.from('flo_proposals').update({ status: 'dismissed' }).eq('tenant_id', A1)).error).toBeNull();
+      expect(await stanA1()).toMatchObject({ pytania_otwarte: 0, koszty_do_opisania: 1 });
+    });
+
+    /** Nieopisany koszt z KSeF i jego nieopisana kopia; zwraca id obu. */
+    async function para(status: 'candidate' | 'linked' | 'dismissed') {
+      const zakup = await faktura(A1, { ...przyjeta(), direction: 'incoming', origin: 'ksef_inbox' });
+      const zKsef = await koszt(A1, { source: 'ksef_inbox', ksef_invoice_id: zakup, is_reviewed: false });
+      const kopia = await koszt(A1, { is_reviewed: false });
+      await zapisz('expense_ksef_copies', [
+        { tenant_id: A1, ksef_expense_id: zKsef, copy_expense_id: kopia, status, copy_was_deductible: true },
+      ]);
+      return { zKsef, kopia };
+    }
+
+    it('połączona kopia nie jest drugim kosztem do opisania', async () => {
+      const { zKsef } = await para('linked');
+      expect(await stanA1()).toMatchObject({ koszty_do_opisania: 1, dokumenty: 1 });
+      expect((await admin.from('expenses').update({ is_reviewed: true }).eq('id', zKsef)).error).toBeNull();
+      expect(await stanA1()).toMatchObject({ koszty_do_opisania: 0, dokumenty: 1 });
+    });
+
+    it.each(['candidate', 'dismissed'] as const)('kopia w stanie %s to osobny koszt', async (status) => {
+      await para(status);
+      expect(await stanA1()).toMatchObject({ koszty_do_opisania: 2, dokumenty: 2 });
+    });
+
+    it('karta expense.review o połączonej kopii nie jest pytaniem w żadnym miesiącu, a po rozłączeniu znów nim jest', async () => {
+      const { kopia } = await para('linked');
+      await karta(A1, 'expense.review', { expenseId: kopia });
+      const miesiace = ['2026-10-01', '2026-11-01', '2026-12-01'];
+      expect(Object.values(await pytaniaWMiesiacach(miesiace))).toEqual([0, 0, 0]);
+      expect(await stanA1()).toMatchObject({ koszty_do_opisania: 1 });
+      expect((await stanA1('2026-12-01')).starsze_pytania).toBe(0);
+      expect((await admin.from('expense_ksef_copies').update({ status: 'dismissed' }).eq('copy_expense_id', kopia)).error).toBeNull();
+      expect(Object.values(await pytaniaWMiesiacach(miesiace))).toEqual([0, 1, 0]);
+      expect(await stanA1()).toMatchObject({ koszty_do_opisania: 1 });
+    });
+  });
+
+  describe('miesiąc pytania', () => {
+    it('pytanie o koszt należy do miesiąca wystawienia, a nie utworzenia karty', async () => {
+      // Kosztu bez daty nie ma, więc każde pytanie ma swój miesiąc.
+      await expect(koszt(A1, { issue_date: null })).rejects.toThrow(/null value in column "issue_date"/);
+      const daty = { '2026-10-01': '2026-12-03T10:00:00.000Z', '2026-11-01': '2026-12-04T10:00:00.000Z' };
+      await karta(A1, 'expense.review', { expenseId: await koszt(A1, { issue_date: '2026-10-31' }) }, { created_at: daty['2026-10-01'] });
+      await karta(A1, 'expense.vehicle', { expenseId: await koszt(A1, { issue_date: '2026-11-01' }) }, { created_at: daty['2026-11-01'] });
+      for (const [miesiac, data] of Object.entries(daty)) {
+        const w = await stanA1(miesiac);
+        expect(w.pytania_otwarte, miesiac).toBe(1);
+        expect(new Date(w.najstarsze_pytanie_o!).toISOString()).toBe(data);
+      }
+      for (const miesiac of ['2026-09-01', '2026-12-01']) {
+        expect(await stanA1(miesiac), miesiac).toMatchObject({ pytania_otwarte: 0, najstarsze_pytanie_o: null });
+      }
+    });
+
+    it('pole month daje miesiąc karcie bez kosztu', async () => {
+      await karta(A1, 'expense.missing', { month: '2026-10' });
+      await karta(A1, 'payment.unknown', { month: '2026-11' });
+      expect(await pytaniaWMiesiacach(['2026-10-01', '2026-11-01', '2026-12-01'])).toEqual({
+        '2026-10-01': 1, '2026-11-01': 1, '2026-12-01': 0,
+      });
+    });
+
+    it('koszt ma pierwszeństwo przed polem month', async () => {
+      await karta(A1, 'expense.vehicle', { expenseId: await koszt(A1, { issue_date: '2026-10-15' }), month: '2026-11' });
+      expect(await pytaniaWMiesiacach(['2026-10-01', '2026-11-01'])).toEqual({ '2026-10-01': 1, '2026-11-01': 0 });
+    });
+
+    it.each<[string, string, Record<string, unknown>]>([
+      ['expense.rule', 'expense.rule', {}],
+      ['expense.vehicle po usuniętym koszcie', 'expense.vehicle', { expenseId: uuid(778) }],
+      ['nieczytelny expenseId', 'expense.vehicle', { expenseId: 'to-nie-uuid' }],
+      ...['2026-13', '0000-01', '2026-11-05', '2026-1', '', 'abc', '2026-11\n', 202611, null, { a: 1 }].map(
+        (month): [string, string, Record<string, unknown>] => [`month ${JSON.stringify(month)}`, 'expense.missing', { month }],
+      ),
+    ])('miesiąc utworzenia według czasu polskiego: %s', async (_opis, kind, ladunek) => {
+      await karta(A1, kind, ladunek, { created_at: '2026-11-30T23:30:00Z' });
+      await karta(A1, kind, ladunek, { created_at: '2026-11-30T22:30:00Z' });
+      expect(await pytaniaWMiesiacach(['2026-10-01', '2026-11-01', '2026-12-01'])).toEqual({
+        '2026-10-01': 0, '2026-11-01': 1, '2026-12-01': 1,
+      });
+    });
+
+    it('koszt innej firmy nie daje miesiąca ani nie znika z jej listy', async () => {
+      const cudzy = await koszt(A3, { issue_date: '2026-10-10', is_reviewed: false });
+      await karta(A1, 'expense.vehicle', { expenseId: cudzy });
+      expect(await pytaniaWMiesiacach(['2026-10-01', '2026-12-01'])).toEqual({ '2026-10-01': 0, '2026-12-01': 1 });
+      const a3 = (await stan(await zaloguj('pracownik-a'), '2026-10-01')).find((w) => w.tenant_id === A3);
+      expect(a3).toMatchObject({ koszty_do_opisania: 1, pytania_otwarte: 0 });
+    });
+
+    it('każde otwarte pytanie jest w dokładnie jednym miesiącu, a zły ładunek nie zatrzymuje listy', async () => {
+      await karta(A1, 'expense.review', { expenseId: await koszt(A1, { issue_date: '2026-10-31' }), month: 'abc' });
+      await karta(A1, 'expense.vehicle', { expenseId: await koszt(A1) });
+      await karta(A1, 'expense.vehicle', { expenseId: 'zły' });
+      await karta(A1, 'expense.missing', { month: '2026-09' });
+      await karta(A1, 'expense.missing', { month: ['2026-09'] });
+      await karta(A1, 'expense.rule', { month: '2026-99' });
+      const liczby = await pytaniaWMiesiacach(['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01', '2026-12-01', '2027-01-01']);
+      expect(liczby).toEqual({
+        '2026-08-01': 0, '2026-09-01': 1, '2026-10-01': 1, '2026-11-01': 1, '2026-12-01': 3, '2027-01-01': 0,
+      });
+      expect((await stanA1('2027-01-01')).starsze_pytania).toBe(6);
+    });
+  });
+
+  it('starsze pytania: liczba i najstarszy miesiąc, bez wpływu na stan klienta', async () => {
+    const pytanie = (month: string, pola: Record<string, unknown> = {}) => karta(A1, 'expense.missing', { month }, pola);
+    await pytanie('2026-09');
+    await pytanie('2026-10');
+    await pytanie('2026-10');
+    await pytanie('2026-11');
+    // Żadne z tych nie jest starszym pytaniem listopada.
+    await pytanie('2026-08', { status: 'done' });
+    await pytanie('2026-08', { expires_at: PO_TERMINIE });
+    await pytanie('2026-12');
+
+    expect(await stanA1()).toMatchObject({ pytania_otwarte: 1, starsze_pytania: 3, najstarszy_miesiac_pytan: '2026-09-01' });
+    expect(await stanA1('2026-09-01')).toMatchObject({ pytania_otwarte: 1, starsze_pytania: 0, najstarszy_miesiac_pytan: null });
+
+    expect((await oznacz(await zaloguj('pracownik-a'), A1, true, '2027-01-01')).error).toBeNull();
+    const styczen = await stanA1('2027-01-01');
+    expect(styczen).toMatchObject({ pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 5 });
+    expect(stanKlienta(styczen)).toBe('gotowy');
   });
 
   it('komplet dokumentów: zapis, ponowienie bez zmiany i cofnięcie', async () => {
@@ -384,7 +671,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
   it('zły miesiąc, klucz albo komplet to błąd 22023 i brak zapisu', async () => {
     const c = await zaloguj('pracownik-a');
     for (const miesiac of ['2026-11-02', 'infinity', null]) {
-      expect((await c.rpc('biuro_stan_miesiaca', { p_miesiac: miesiac })).error?.code).toBe('22023');
+      expect((await c.rpc('biuro_stan_miesiaca', { p_miesiac: miesiac, p_ksef_environment: 'test' })).error?.code).toBe('22023');
       expect((await oznacz(c, A1, true, miesiac)).error?.code).toBe('22023');
       expect((await sprawdz(c, A1, 'k', miesiac)).error?.code).toBe('22023');
     }
@@ -471,7 +758,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
   it('niezalogowany nie woła funkcji i nie czyta tabeli', async () => {
     const anon = klient(A1);
-    expect((await anon.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC })).error?.code).toBe('42501');
+    expect((await anon.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC, p_ksef_environment: 'test' })).error?.code).toBe('42501');
     expect((await oznacz(anon, A1)).error?.code).toBe('42501');
     expect((await sprawdz(anon, A1, 'k')).error?.code).toBe('42501');
     expect((await anon.rpc('moi_klienci_biura')).error?.code).toBe('42501');

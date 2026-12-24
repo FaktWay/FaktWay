@@ -394,7 +394,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
 
   const db = admin as unknown as FloDbClient;
   await poKilka(FIRMY, (tenantId) => setKindForTenant({ tenantId, kind: 'expense.review', enabled: true, reason: 'Biuro demo: pytania o koszty' }, db));
-  // Stali dostawcy demo spełniają regułę brakującej faktury. Jej karta też jest pytaniem (00244) i zmieniłaby stan „gotowy”.
+  // Stali dostawcy demo spełniają regułę brakującej faktury. Jej karta też jest pytaniem (00254) i zmieniłaby stan „gotowy”.
   await poKilka(FIRMY, (tenantId) => setKindForTenant({ tenantId, kind: 'expense.missing', enabled: false, reason: 'Biuro demo: stałe stany miesiąca' }, db));
   await poKilka(pytania, async ({ kosztId, pewnosc }) => {
     const k = koszty.find((x) => x.id === kosztId)!;

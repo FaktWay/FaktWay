@@ -1,5 +1,6 @@
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
-import { czytajStanMiesiaca, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
