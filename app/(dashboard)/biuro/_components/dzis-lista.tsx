@@ -82,13 +82,15 @@ function opisPozaLista(firmy: readonly BiuroStanMiesiacaRow[], trwa: boolean): s
 }
 
 /** Lista pracy bez wierszy: miesiąc trwa, działalności czekają na zatwierdzenie albo naprawdę nie ma nic. */
-function PustaLista({ wiersze, miesiac, trwa }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; trwa: boolean }) {
+function PustaLista({ wiersze, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, 'dzis'>) {
   // Spółek się nie zatwierdza (Z-035), więc na nic nie czekają.
   const doZatwierdzenia = wiersze.filter((w) => w.rodzaj === 'dzialalnosc' && stanKlienta(w, trwa) === 'gotowy').length;
+  // Ukrywa się tylko „Nie ma nic do zrobienia”: trwający miesiąc i czekające działalności to dalej prawda.
+  if (inneSprawy && !trwa && doZatwierdzenia === 0) return null;
   let tytul = 'Nie ma nic do zrobienia';
   let opis: ReactNode = 'Każdy klient ma ten miesiąc gotowy albo zatwierdzony.';
   if (trwa) {
-    tytul = 'Na razie niczego nie brakuje';
+    tytul = inneSprawy ? 'Poza tym na razie niczego nie brakuje' : 'Na razie niczego nie brakuje';
     opis = 'Miesiąc jeszcze trwa, więc mogą dojść nowe dokumenty.';
   } else if (doZatwierdzenia > 0) {
     const czeka = plural(doZatwierdzenia, ['czeka', 'czekają', 'czeka']);
@@ -116,13 +118,15 @@ interface DzisListaProps {
   trwa: boolean;
   /** RRRR-MM-DD w Warszawie. */
   dzis: string;
+  /** Nad listą stoją sprawy spoza miesiąca (samochód z innego kraju UE), więc „Nie ma nic do zrobienia” byłoby nieprawdą. */
+  inneSprawy: boolean;
 }
 
 /**
  * Lista pracy biura. Firma bez otwartych spraw albo zatwierdzona nie zajmuje wiersza,
  * jest tylko w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę.
  */
-export function DzisLista({ wiersze, miesiac, trwa, dzis }: DzisListaProps) {
+export function DzisLista({ wiersze, miesiac, trwa, dzis, inneSprawy }: DzisListaProps) {
   const grupy = GRUPY.map((g) => {
     const firmy = wiersze.filter((w) => stanKlienta(w, trwa) === g.id);
     return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
@@ -132,7 +136,7 @@ export function DzisLista({ wiersze, miesiac, trwa, dzis }: DzisListaProps) {
 
   return (
     <div className="flex min-w-0 flex-col gap-6 xl:flex-1">
-      {grupy.length === 0 ? <PustaLista wiersze={wiersze} miesiac={miesiac} trwa={trwa} /> : null}
+      {grupy.length === 0 ? <PustaLista wiersze={wiersze} miesiac={miesiac} trwa={trwa} inneSprawy={inneSprawy} /> : null}
       {grupy.map((g) => (
         <section key={`${miesiac}-${g.id}`} aria-labelledby={`dzis-${g.id}`} className="flex flex-col gap-2">
           <h2 id={`dzis-${g.id}`} className="text-sm font-medium">

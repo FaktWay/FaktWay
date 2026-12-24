@@ -21,6 +21,13 @@ function normalizeCurrency(value: unknown): unknown {
   return CURRENCY_ALIASES[upper] ?? upper;
 }
 
+/** Kod kraju ISO; grecki przedrostek VAT to EL. Zły zapis to brak pola, a nie odrzucony odczyt. */
+function normalizeCountry(value: unknown): string | undefined {
+  const upper = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (!/^[A-Z]{2}$/.test(upper)) return undefined;
+  return upper === 'EL' ? 'GR' : upper;
+}
+
 export const extractedInvoiceSchema = z.object({
   seller_name: z.string().describe('Pełna nazwa sprzedawcy z faktury'),
   seller_nip: z
@@ -30,6 +37,15 @@ export const extractedInvoiceSchema = z.object({
     ])
     .describe('NIP 10 cyfr bez spacji/myślników, lub null dla paragonu <450 PLN'),
   seller_address: z.string().nullable().describe('Pełny adres sprzedawcy'),
+  // Z-093 (R-0095-v7): oba pola są opcjonalne, bo stare odczyty ich nie mają.
+  seller_country: z
+    .preprocess(normalizeCountry, z.string().optional())
+    .optional()
+    .describe('Kraj sprzedawcy, kod ISO 3166-1, np. PL, DE'),
+  vehicle_purchase: z
+    .preprocess((v) => (typeof v === 'boolean' ? v : undefined), z.boolean().optional())
+    .optional()
+    .describe('true tylko, gdy dokument jest za zakup samochodu'),
 
   document_number: z.string().describe('Numer faktury / paragonu'),
   document_type: z
@@ -95,6 +111,8 @@ Zwróć STRICT JSON o następującej strukturze. Kwoty w walucie dokumentu. Daty
   "seller_name": "Pełna nazwa sprzedawcy",
   "seller_nip": "10 cyfr lub null jeśli paragon <450 PLN",
   "seller_address": "Adres lub null",
+  "seller_country": "Kod kraju sprzedawcy, np. PL, DE, FR, lub null",
+  "vehicle_purchase": false,
   "document_number": "Numer faktury/paragonu",
   "document_type": "invoice | receipt | simplified_invoice | other",
   "issue_date": "YYYY-MM-DD",
@@ -112,6 +130,9 @@ Zwróć STRICT JSON o następującej strukturze. Kwoty w walucie dokumentu. Daty
 
 Zasady:
 - NIP: 10 cyfr ciągiem, bez spacji/myślników. Jeśli na paragonie nie ma - daj null.
+- seller_country: kraj z adresu sprzedawcy albo z przedrostka jego numeru VAT (DE..., FR...). Nie zgaduj z waluty ani języka; gdy go nie widać - null.
+- vehicle_purchase: true TYLKO, gdy dokument jest za zakup samochodu (nowego albo używanego, także zaliczka na niego).
+  Paliwo, naprawa, części, opony, wynajem, leasing, myjnia, parking, transport auta i ubezpieczenie → false.
 - Daty: ZAWSZE format YYYY-MM-DD (np. "2026-04-15"), nie "15.04.2026".
 - Kwoty: liczby (NIE stringi). Kropka jako separator dziesiętny. NIE dodawaj symbolu waluty.
 - Waluta: podaj "currency" dokumentu (np. faktura w euro → "EUR"). Kwoty przepisz DOKŁADNIE

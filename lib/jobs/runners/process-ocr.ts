@@ -32,6 +32,7 @@ import { nbpRateForCost } from '@/lib/nbp/client';
 import { costInPln, documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
 import { sendPushToUser } from '@/lib/push/sender';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
+import { czyPojazdZUe, ZNAK_POJAZDU } from '@/lib/expenses/pojazd-z-ue';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import type { Database, Json } from '@/types/database';
@@ -42,7 +43,9 @@ type OcrJobRow = Database['public']['Tables']['ocr_jobs']['Row'];
 type OcrJobUpdate = Database['public']['Tables']['ocr_jobs']['Update'];
 
 function extractedInvoiceToJson(data: ExtractedInvoice, fx: RateStamp | null = null): Json {
-  return JSON.parse(JSON.stringify(fx ? { ...data, fx } : data)) as Json;
+  // Znak dla bazy (00258): sprawa samochodu z UE powstaje w tej samej transakcji co koszt, bez osobnego kroku do ponowienia.
+  const pojazd = czyPojazdZUe(data) ? { [ZNAK_POJAZDU]: true } : {};
+  return JSON.parse(JSON.stringify({ ...data, ...(fx ? { fx } : {}), ...pojazd })) as Json;
 }
 
 /** Kolumny zapisanego wydatku, z których job kończy zadanie bez ponownego OCR. */
@@ -104,6 +107,7 @@ const savedOcrTraceSchema = z.object({
   currency: z.string().nullish(),
   ocr_confidence: z.number().nullish(),
   fx: z.unknown().optional(),
+  [ZNAK_POJAZDU]: z.unknown().optional(),
 });
 
 /**
@@ -130,6 +134,7 @@ function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
       confidence: trace.success ? (trace.data.ocr_confidence ?? null) : 0,
       categoryLabel: expense.category_label,
       amountCurrency: withoutRate ? currency : HOME_CURRENCY,
+      pojazdZUe: trace.success && trace.data[ZNAK_POJAZDU] === true,
     },
     applied: { kpirColumn: expense.kpir_column, categoryLabel: expense.category_label },
     deductible: expense.is_deductible,
@@ -676,6 +681,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
           categoryLabel: categorization.category_label,
           // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.
           amountCurrency: cost.kind === 'missing_rate' ? currency : HOME_CURRENCY,
+          ...(czyPojazdZUe(extractedData) ? { pojazdZUe: true } : {}),
         },
         applied: {
           kpirColumn: categorization.kpir_column,

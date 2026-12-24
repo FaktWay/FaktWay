@@ -15,6 +15,9 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 const mocks = vi.hoisted(() => ({
   stan: { data: [] as unknown, error: null as { message: string } | null },
+  pojazdy: { data: [] as unknown, error: null as { message: string } | null },
+  otworz: vi.fn(),
+  push: vi.fn(),
   rpc: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -23,9 +26,10 @@ vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
   },
-  useRouter: () => ({ refresh: mocks.refresh, prefetch: () => {}, push: () => {}, replace: () => {} }),
+  useRouter: () => ({ refresh: mocks.refresh, prefetch: () => {}, push: mocks.push, replace: () => {} }),
 }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: mocks.otworz }));
 const klient = { rpc: mocks.rpc };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
@@ -87,8 +91,9 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-22T23:30:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.stan = { data: [], error: null };
+  mocks.pojazdy = { data: [], error: null };
   mocks.rpc.mockReset().mockImplementation(async (nazwa: string) =>
-    nazwa === 'moje_biura' ? { data: ['biuro-1'], error: null } : mocks.stan,
+    nazwa === 'moje_biura' ? { data: ['biuro-1'], error: null } : nazwa === 'biuro_pojazdy_z_ue' ? mocks.pojazdy : mocks.stan,
   );
   mocks.refresh.mockReset().mockImplementation(() => void renderuj());
   host = document.body.appendChild(document.createElement('div'));
@@ -276,8 +281,57 @@ describe('starsze miesiące', () => {
     expect(nazwy()).toEqual(['Beta']);
     expect(podsumowanie()).toEqual(['2 działalności: 1 gotowa, 0 czeka na odpowiedź, 1 do Twojej decyzji']);
     expect(wywolaniaStanu()).toHaveLength(1);
-    // Poza `moje_biura` (dostęp do panelu) nie ma żadnego innego zapytania.
-    expect(new Set(mocks.rpc.mock.calls.map(([nazwa]) => nazwa))).toEqual(new Set(['moje_biura', 'biuro_stan_miesiaca']));
+    // Poza `moje_biura` (dostęp do panelu) i samochodami z UE (Z-093) nie ma żadnego innego zapytania.
+    expect(new Set(mocks.rpc.mock.calls.map(([nazwa]) => nazwa))).toEqual(new Set(['moje_biura', 'biuro_stan_miesiaca', 'biuro_pojazdy_z_ue']));
+  });
+});
+
+describe('samochód z innego kraju UE (Z-093, R-0095-v7)', () => {
+  const POJAZD = { tenant_id: 't-auto', nazwa: 'Klient z autem', expense_id: 'koszt-auto', dokument: 'RE-2027-18', data: '2027-01-18' };
+  const sekcja = () => host.querySelector('section[aria-labelledby="dzis-pojazdy"]');
+
+  it('jest na „Dziś” z wybranym grudniem, choć faktura jest ze stycznia, i znika po załatwieniu', async () => {
+    vi.setSystemTime(new Date('2027-01-20T09:00:00Z'));
+    mocks.pojazdy = { data: [POJAZD], error: null };
+    await otworz([wiersz(ZATWIERDZONY)], '2026-12');
+    expect(tekst()).toContain('grudzień 2026');
+    expect(sekcja()?.textContent).toContain('Klient z autem');
+    expect(sekcja()?.textContent).toContain('Samochód z innego kraju UE, dokument RE-2027-18 z 18.01.2027. Część terminów to tylko 14 dni.');
+    expect(sekcja()?.querySelector('a')?.getAttribute('href')).toBe('/biuro/klient/t-auto?miesiac=2027-01');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+
+    mocks.pojazdy = { data: [], error: null };
+    await renderuj('2026-12');
+    expect(sekcja()).toBeNull();
+    expect(tekst()).toContain('Nie ma nic do zrobienia');
+  });
+
+  it('w miesiącu, który trwa, zostaje informacja o nim, bez „Nie ma nic do zrobienia”', async () => {
+    mocks.pojazdy = { data: [{ ...POJAZD, data: '2026-12-18' }], error: null };
+    await otworz([wiersz()], '2026-12');
+    expect(tekst()).toContain('Poza tym na razie niczego nie brakuje');
+    expect(tekst()).toContain('Miesiąc jeszcze trwa');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+  });
+
+  it('„Otwórz koszt” przełącza firmę dopiero po kliknięciu i otwiera ten koszt', async () => {
+    mocks.otworz.mockReset().mockResolvedValue({ success: true });
+    mocks.pojazdy = { data: [POJAZD], error: null };
+    await otworz([wiersz()]);
+    expect(mocks.otworz).not.toHaveBeenCalled();
+    await act(async () => sekcja()!.querySelector('button')!.click());
+    expect(mocks.otworz).toHaveBeenCalledWith('t-auto');
+    expect(mocks.push).toHaveBeenCalledWith('/expenses/koszt-auto');
+  });
+
+  it.each([
+    ['błąd bazy', { data: null, error: { message: 'x' } }],
+    ['zły wiersz', { data: [{ nazwa: 'A' }], error: null }],
+  ])('%s nie wygląda jak brak spraw', async (_nazwa, odpowiedz) => {
+    mocks.pojazdy = odpowiedz;
+    await otworz([wiersz(ZATWIERDZONY)]);
+    expect(tekst()).toContain('Nie udało się sprawdzić, czy któryś klient kupił samochód z innego kraju UE.');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
   });
 });
 

@@ -87,6 +87,7 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => {
     if (nazwa === 'biuro_klienci_bez_dostepu') return { data: 0, error: null };
+    if (nazwa === 'biuro_pojazdy_z_ue') return { data: [], error: null };
     return nazwa === 'moje_biura' ? mocks.biura : mocks.stan;
   });
 });
