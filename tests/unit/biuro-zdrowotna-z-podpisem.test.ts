@@ -79,7 +79,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 const { PARAMETRY } = await import('@/lib/ksiegowosc/parametry');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
-const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } = await import('@/lib/biuro/kwoty-miesiaca');
+const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
 
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 const TYLKO_BIURO_ZUS = TYLKO_BIURO.replace('składka zdrowotna', 'składki ZUS');
@@ -145,7 +145,7 @@ describe('kwotę ma tylko pracownik biura', () => {
     ['preferencyjne bez chorobowej, styczeń 2027', '2027-01', { chorobowe: false }, 43_347, /43347|433,47/],
   ])('składki ZUS %s: kwota na ekranie biura, klient i obcy pracownik bez kwoty', async (_opis, miesiac, z, kwotaGr, zapis) => {
     Object.assign(m, z);
-    expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr });
+    expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr, uwaga: UWAGA_ZUS });
     for (const osoba of [undefined, 'z-innego-biura']) {
       const { dane, zus } = await odczyt(miesiac, osoba);
       expect(zus).toMatchObject({ stan: 'brak', powod: expect.stringContaining(TYLKO_BIURO_ZUS) });

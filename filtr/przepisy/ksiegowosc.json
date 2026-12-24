@@ -2054,7 +2054,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Program liczy od najniższej podstawy i nie zna wyższej, zgłoszonej przez klienta."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Program liczy od najniższej podstawy; o wyższej, zgłoszonej przez klienta, i o zasiłku mówi uwaga przy kwocie."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2106,7 +2106,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”. O wyższej podstawie, zasiłku i zawieszeniu mówi uwaga przy kwocie."
     },
     {
       "id": "RP-ZUS-ULGA-01",
