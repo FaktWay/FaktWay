@@ -95,7 +95,7 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
       { organization_id: DRUGA_FIRMA, user_id: id.obcy, role: 'owner', status: 'active' },
       { organization_id: FIRMA_BEZ_BIURA, user_id: id.obcy, role: 'owner', status: 'active' },
     ]));
-    await ok(admin.from('biura').insert({ id: BIURO, nazwa: 'Kwiatek' }));
+    await ok(admin.from('biura').insert({ id: BIURO, nazwa: 'Wzorcowe' }));
     await ok(admin.from('biuro_klienci').insert([FIRMA, DRUGA_FIRMA].map((f) => ({ biuro_id: BIURO, tenant_id: f, rodzaj: 'dzialalnosc' }))));
     await ok(admin.from('flo_kind_flags').insert(
       [FIRMA, FIRMA_BEZ_BIURA].map((f) => ({ tenant_id: f, kind: 'payment.unknown', enabled: true, reason: 'test' })),
@@ -125,8 +125,8 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
     expect(await powiadomOKwotach(FIRMA, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 0 });
 
     const wpisy = [
-      { tenant_id: FIRMA, kind: 'biuro_pytania', object_key: dzien, title: 'Biuro Kwiatek: 3 krótkie pytania', link: null },
-      { tenant_id: FIRMA, kind: 'biuro_kwoty', object_key: '2026-11:1', title: 'Biuro Kwiatek: kwoty do zapłaty za listopad', link: null },
+      { tenant_id: FIRMA, kind: 'biuro_pytania', object_key: dzien, title: 'Biuro Wzorcowe: 3 krótkie pytania', link: null },
+      { tenant_id: FIRMA, kind: 'biuro_kwoty', object_key: '2026-11:1', title: 'Biuro Wzorcowe: kwoty do zapłaty za listopad', link: null },
     ];
     expect(await dzwonek('klient', FIRMA)).toEqual(wpisy);
     expect(await dzwonek('zawieszony', FIRMA)).toEqual([]);

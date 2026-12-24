@@ -13,7 +13,7 @@ type Wpis = { p_tenant_id: string; p_kind: string; p_object_key: string; p_title
 
 const m = vi.hoisted(() => ({
   client: null as unknown,
-  biuro: 'Kwiatek' as string | null,
+  biuro: 'Wzorcowe' as string | null,
   biuroWlaczone: true,
   bladBiura: false,
   bladZapisu: false,
@@ -42,6 +42,9 @@ import { createFakeDb } from './flo-fake-db';
 
 const TENANT = 'ten-1';
 const NOW = new Date('2026-11-20T10:00:00.000Z');
+/** Tytuł z modułu treści; samą odmianę sprawdza osobny opis niżej, na gotowych napisach. */
+const tytul = (liczba: number) =>
+  biuroPytaniaNotification({ tenantId: TENANT, nazwaBiura: 'Wzorcowe', liczba, dzien: '2026-11-20' }).title;
 const przelew = (nr: number): Pytanie => ({
   rodzaj: 'payment.unknown', operacjaId: `op-${nr}`, kwotaGr: 230_000, waluta: 'PLN', odbiorca: 'Jan Testowy', data: '2026-10-31',
 });
@@ -65,7 +68,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   sentry.captureException.mockClear();
-  Object.assign(m, { biuro: 'Kwiatek', biuroWlaczone: true, bladBiura: false, bladZapisu: false, wpisy: [], proby: 0 });
+  Object.assign(m, { biuro: 'Wzorcowe', biuroWlaczone: true, bladBiura: false, bladZapisu: false, wpisy: [], proby: 0 });
   db = createFakeDb({
     flo_kind_flags: ['payment.unknown', 'expense.vehicle'].map((kind) => ({ tenant_id: TENANT, kind, enabled: true, reason: 'test' })),
     expenses: [RECZNY, KOPIA, Z_KSEF].map((id) => ({
@@ -102,7 +105,7 @@ describe('powiadomienie o pytaniach', () => {
   it('dwa pytania utworzone razem: jedno powiadomienie z liczbą 2 i nazwą biura; ponowienie nie dodaje drugiego', async () => {
     await zapytajKlienta(TENANT, [przelew(1), AUTO]);
     const oczekiwane = [{
-      p_tenant_id: TENANT, p_kind: 'biuro_pytania', p_object_key: '2026-11-20', p_title: 'Biuro Kwiatek: 2 krótkie pytania',
+      p_tenant_id: TENANT, p_kind: 'biuro_pytania', p_object_key: '2026-11-20', p_title: 'Biuro Wzorcowe: 2 krótkie pytania',
       p_body: 'Odpowiesz na nie w aplikacji FaktWay na telefonie.', p_link: null,
     }];
     expect(m.wpisy).toEqual(oczekiwane);
@@ -129,13 +132,13 @@ describe('powiadomienie o pytaniach', () => {
       { tenant_id: TENANT, copy_expense_id: RECZNY, status: 'rejected' },
     );
     await zapytajKlienta(TENANT, [przelew(1)]);
-    expect(wpisy('biuro_pytania').map((w) => w.p_title)).toEqual(['Biuro Kwiatek: 3 krótkie pytania']);
+    expect(wpisy('biuro_pytania').map((w) => w.p_title)).toEqual(['Biuro Wzorcowe: 3 krótkie pytania']);
   });
 
   it('więcej kart niż jedna strona odczytu: liczba jest pełna', async () => {
     for (let i = 0; i < 230; i++) karta(`k-${String(i).padStart(3, '0')}`);
     await zapytajKlienta(TENANT, [przelew(1)]);
-    expect(wpisy('biuro_pytania').map((w) => w.p_title)).toEqual(['Biuro Kwiatek: 231 krótkich pytań']);
+    expect(wpisy('biuro_pytania').map((w) => w.p_title)).toEqual(['Biuro Wzorcowe: 231 krótkich pytań']);
   });
 
   it('dzień według Europe/Warsaw: 23:30 i 0:30 to dwa dni, choć w UTC jeden', async () => {
@@ -143,10 +146,8 @@ describe('powiadomienie o pytaniach', () => {
     await zapytajKlienta(TENANT, [przelew(1)]);
     vi.setSystemTime(new Date('2026-11-20T23:30:00.000Z'));
     await zapytajKlienta(TENANT, [przelew(2)]);
-    expect(m.wpisy.map((w) => [w.p_object_key, w.p_title])).toEqual([
-      ['2026-11-20', 'Biuro Kwiatek: 1 krótkie pytanie'],
-      ['2026-11-21', 'Biuro Kwiatek: 2 krótkie pytania'],
-    ]);
+    expect(m.wpisy.map((w) => w.p_object_key)).toEqual(['2026-11-20', '2026-11-21']);
+    expect(m.wpisy.map((w) => w.p_title)).toEqual([tytul(1), tytul(2)]);
   });
 
   it('karta sprzed północy, liczenie po północy: powiadomienie jest', async () => {
@@ -160,7 +161,8 @@ describe('powiadomienie o pytaniach', () => {
       },
     });
     await zapytajKlienta(TENANT, [przelew(1)]);
-    expect(m.wpisy.map((w) => [w.p_object_key, w.p_title])).toEqual([['2026-11-21', 'Biuro Kwiatek: 1 krótkie pytanie']]);
+    expect(m.wpisy.map((w) => w.p_object_key)).toEqual(['2026-11-21']);
+    expect(m.wpisy.map((w) => w.p_title)).toEqual([tytul(1)]);
   });
 
   it('te same pytania następnego dnia: bez przypomnienia', async () => {
@@ -199,7 +201,7 @@ describe('powiadomienie o pytaniach', () => {
 
       Object.assign(m, { bladZapisu: false, bladBiura: false });
       expect(await zapytajKlienta(TENANT, [przelew(1), AUTO])).toMatchObject([{ status: 'updated' }, { status: 'updated' }]);
-      expect(m.wpisy.map((w) => w.p_title)).toEqual(['Biuro Kwiatek: 2 krótkie pytania']);
+      expect(m.wpisy.map((w) => w.p_title)).toEqual(['Biuro Wzorcowe: 2 krótkie pytania']);
     },
   );
 });
@@ -210,7 +212,7 @@ describe('powiadomienie o kwotach', () => {
     expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 0 });
     expect(await powiadomOKwotach(TENANT, '2026-11', 2)).toEqual({ status: 'zapisane', nowe: 1 });
     expect(m.wpisy).toEqual([1, 2].map((wersja) => ({
-      p_tenant_id: TENANT, p_kind: 'biuro_kwoty', p_object_key: `2026-11:${wersja}`, p_title: 'Biuro Kwiatek: kwoty do zapłaty za listopad',
+      p_tenant_id: TENANT, p_kind: 'biuro_kwoty', p_object_key: `2026-11:${wersja}`, p_title: 'Biuro Wzorcowe: kwoty do zapłaty za listopad',
       p_body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.', p_link: null,
     })));
   });
@@ -218,7 +220,7 @@ describe('powiadomienie o kwotach', () => {
   it('firma bez biura nie dostaje wpisu, a błąd zapisu wraca jako wynik', async () => {
     m.biuro = null;
     expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'bez_biura' });
-    Object.assign(m, { biuro: 'Kwiatek', bladZapisu: true });
+    Object.assign(m, { biuro: 'Wzorcowe', bladZapisu: true });
     expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'blad' });
     expect(m.wpisy).toEqual([]);
   });
@@ -233,7 +235,7 @@ describe('powiadomienie o kwotach', () => {
 });
 
 describe('treść', () => {
-  const pytania = (liczba: number, nazwaBiura = 'Kwiatek') =>
+  const pytania = (liczba: number, nazwaBiura = 'Wzorcowe') =>
     biuroPytaniaNotification({ tenantId: TENANT, nazwaBiura, liczba, dzien: '2026-11-20' }).title;
 
   it.each([
@@ -242,11 +244,11 @@ describe('treść', () => {
     [5, '5 krótkich pytań'],
     [22, '22 krótkie pytania'],
   ])('odmiana dla %i', (liczba, tekst) => {
-    expect(pytania(liczba)).toBe(`Biuro Kwiatek: ${tekst}`);
+    expect(pytania(liczba)).toBe(`Biuro Wzorcowe: ${tekst}`);
   });
 
   it('nazwa, która sama zaczyna się od „Biuro”, nie powtarza tego słowa', () => {
-    expect(pytania(1, 'Biuro Kwiatek')).toBe('Biuro Kwiatek: 1 krótkie pytanie');
+    expect(pytania(1, 'Biuro Wzorcowe')).toBe('Biuro Wzorcowe: 1 krótkie pytanie');
     expect(pytania(1, 'BIURO KWIATEK')).toBe('BIURO KWIATEK: 1 krótkie pytanie');
     expect(pytania(1, 'Biurowiec')).toBe('Biuro Biurowiec: 1 krótkie pytanie');
   });

@@ -887,7 +887,8 @@
         "lib/app-notifications/**",
         "lib/biuro/powiadomienia.ts",
         "lib/jobs/runners/{app-notifications,new-login-mail}.ts",
-        "supabase/migrations/{00187,00188,00197,00249}_*.sql"
+        "supabase/migrations/{00187,00188,00197}_*.sql",
+        "supabase/migrations/00249_app_notifications_biuro.sql"
       ]
     },
     {
