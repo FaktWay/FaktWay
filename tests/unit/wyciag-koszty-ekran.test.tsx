@@ -122,7 +122,7 @@ const tekst = () => (container.textContent ?? '').replace(/[  ]/g, ' ');
 const buttons = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(element: HTMLElement | undefined) {
   if (!element) throw new Error('brak elementu');
@@ -153,7 +153,7 @@ afterEach(async () => {
 describe('Bank: zapłaty kosztów z wyciągu', () => {
   it('po wgraniu: propozycje bez zapisu, „Potwierdź” tylko przy pewnym dopasowaniu; po zapisie przelew znika, a koszt z wyboru przy innych', async () => {
     actions.confirmExpense.mockResolvedValue({ success: true, status: 'confirmed', message: 'Zapisano zapłatę kosztu FV/7/11/2026.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses />);
 
     await wgraj();
 
@@ -186,7 +186,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('wybór kosztu: propozycja po kwocie zaznaczona, zapis tylko przy sumie równej przelewowi', async () => {
     actions.confirmExpense.mockResolvedValue({ success: true, status: 'confirmed', message: 'ok' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses />);
     await wgraj();
 
     await klik(buttons('Wybierz koszt')[1]);
@@ -206,7 +206,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('„Pomiń” pyta o zgodę, mówi, czego nie zapiszemy, i woła pominięcie z samym przelewem', async () => {
     actions.skipExpense.mockResolvedValue({ success: true, status: 'skipped', message: 'Pominięto przelew.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses />);
     await wgraj();
 
     await klik(buttons('Pomiń')[1]);
@@ -220,7 +220,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('ostatnie decyzje: „Cofnij” z ostrzeżeniem przy zapłacie, pominięty bez danych; księgowa bez przycisków', async () => {
     actions.undoExpense.mockResolvedValue({ success: true, status: 'undone', message: 'Cofnięto zapłatę z przelewu.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={decyzje} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={decyzje} canWriteExpenses />);
 
     expect(tekst()).toContain('Zapłata kosztu FV/1/10/2026 (Dostawca Testowy)');
     expect(tekst()).toContain('Pominięty, tytułu i danych odbiorcy nie zapisaliśmy');
@@ -229,7 +229,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
     await klik(buttons('Cofnij zapłatę')[0]);
     expect(actions.undoExpense).toHaveBeenCalledWith(OP_DONE, 'firma-karty');
 
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite={false} expenses={decyzje} canWriteExpenses={false} /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite={false} expenses={decyzje} canWriteExpenses={false} />);
     expect(tekst()).toContain('Księgowa ma tu wgląd');
     expect(buttons('Cofnij')).toHaveLength(0);
     expect(buttons('Wgraj wyciąg')).toHaveLength(0);
@@ -237,7 +237,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('błędy: propozycji nie udało się policzyć, decyzji nie udało się wczytać; bez długich myślników', async () => {
     actions.propose.mockResolvedValue({ success: false, error: 'Nie udało się sprawdzić przelewów do dostawców z listy „Do zapłaty”, więc nie pokazujemy propozycji.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: false, error: 'Nie udało się wczytać ostatnich zapłat kosztów z wyciągu.' }} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: false, error: 'Nie udało się wczytać ostatnich zapłat kosztów z wyciągu.' }} canWriteExpenses />);
     expect(tekst()).toContain('Nie udało się wczytać ostatnich zapłat kosztów z wyciągu.');
 
     await wgraj();
@@ -248,7 +248,7 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('wgranie bez wypływów do sprawdzenia nie pyta o propozycje kosztów', async () => {
     actions.importFile.mockResolvedValue({ success: true, format: 'camt053', inserted: 1, duplicates: 0, debitsSkipped: 0, otherCurrencySkipped: 0 });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses />);
     await wgraj();
     expect(actions.propose).not.toHaveBeenCalled();
     expect(tekst()).toContain('Po wgraniu wyciągu pojawią się tu przelewy na rachunki dostawców');

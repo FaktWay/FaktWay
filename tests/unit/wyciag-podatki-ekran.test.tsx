@@ -110,7 +110,7 @@ const tekst = () => (container.textContent ?? '').replace(/[  ]/g, ' ');
 const buttons = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(button: HTMLButtonElement | undefined) {
   if (!button) throw new Error('brak przycisku');
@@ -132,7 +132,7 @@ afterEach(async () => {
 describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
   it('przelew do ZUS z kwotą równą składkom: „Potwierdź” zapisuje zapłatę obu rozliczeń miesiąca', async () => {
     actions.confirmTax.mockResolvedValue({ success: true, status: 'confirmed', message: 'Zapisano zapłatę ZUS za wrzesień 2026.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax />);
 
     expect(tekst()).toContain('Zapłaty do ZUS i urzędu skarbowego');
     expect(tekst()).toContain('Zapłata ZUS za wrzesień 2026 (składki społeczne i zdrowotna): kwota równa wyliczonym składkom.');
@@ -147,7 +147,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
 
   it('przelew do urzędu bez okresu: powód i wybór rozliczenia z różnicą; wybór zapisuje się jako ręczny', async () => {
     actions.confirmTax.mockResolvedValue({ success: true, status: 'confirmed', message: 'ok' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax />);
 
     expect(tekst()).toContain('W tytule przelewu nie ma okresu w zapisie MF');
     await klik(buttons('Wybierz rozliczenie')[1]);
@@ -161,7 +161,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
 
   it('„Cofnij” przy potwierdzonej zapłacie pyta o zgodę i woła cofnięcie', async () => {
     actions.undoTax.mockResolvedValue({ success: true, status: 'undone', message: 'Cofnięto potwierdzenie zapłaty z wyciągu.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax />);
 
     expect(tekst()).toContain('Zapłata ryczałtu za sierpień 2026: przelew');
     await klik(buttons('Cofnij')[0]);
@@ -172,19 +172,19 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
   });
 
   it('członek firmy widzi przelewy bez przycisków zapłat; bez modułu sekcji nie ma', async () => {
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax={false} /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax()} canWriteTax={false} />);
     expect(tekst()).toContain('potwierdza właściciel albo administrator firmy');
     expect(buttons('Potwierdź')).toHaveLength(0);
     expect(buttons('Wybierz rozliczenie')).toHaveLength(0);
     expect(buttons('Cofnij')).toHaveLength(0);
 
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite />);
     expect(tekst()).not.toContain('Zapłaty do ZUS i urzędu skarbowego');
     expect(tekst()).toContain('Zapisujemy tylko wpływy w złotych potrzebne do dopasowania. Przy pominiętej');
   });
 
   it('błąd odczytu przelewów: komunikat zamiast pustej listy', async () => {
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite tax={{ ok: false, error: 'Nie udało się wczytać przelewów do ZUS i urzędu skarbowego.' }} canWriteTax /></FirmaKarty>);
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={{ ok: false, error: 'Nie udało się wczytać przelewów do ZUS i urzędu skarbowego.' }} canWriteTax />);
     expect(tekst()).toContain('Nie udało się wczytać przelewów do ZUS i urzędu skarbowego.');
     expect(buttons('Potwierdź')).toHaveLength(0);
   });

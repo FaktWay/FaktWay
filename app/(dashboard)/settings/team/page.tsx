@@ -1,4 +1,3 @@
-import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { TeamManagement } from '@/components/team/team-management';
 import { emailsForUserIds } from '@/lib/auth/auth-users';
 import { ZESPOL_CZLONKOWIE_KOLUMNY, ZESPOL_PROSBY_KOLUMNY } from '@/lib/organizations/zespol-zapytania';
@@ -134,13 +133,11 @@ export default async function TeamSettingsPage() {
   // Zakładka „Zespół” (plan P14, bez odpowiednika w Finorze) — sekcje
   // i wiersze Finory w `TeamManagement`.
   return (
-    <FirmaKarty id={tenantId}>
     <TeamManagement
       members={members}
       invitations={invitations}
       joinRequests={joinRequests}
       currentRole={role}
     />
-    </FirmaKarty>
   );
 }

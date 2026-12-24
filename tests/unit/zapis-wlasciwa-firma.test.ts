@@ -29,7 +29,7 @@ vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
 vi.mock('@/lib/supabase/server', () => {
   const zapytanie = (dane: unknown) => {
     const q: Record<string, unknown> = {};
-    for (const n of ['select', 'eq', 'is', 'in', 'gt', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
+    for (const n of ['select', 'eq', 'is', 'in', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
     q.maybeSingle = q.single = async () => ({ data: dane, error: null });
     q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok);
     return q;
@@ -111,12 +111,6 @@ const AKCJE: Array<[string, Akcja]> = [
   ['cofnięcie zapłaty podatku', async (f) => (await import('@/app/actions/bank-statement')).undoBankTaxPaymentAction(ID_A, f)],
   ['zapłata kosztu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankExpensePaymentAction({ ...PRZELEW, expenseIds: [ID_A], matchKind: 'manual' }, f)],
   ['cofnięcie zapłaty kosztu', async (f) => (await import('@/app/actions/bank-statement')).undoBankExpensePaymentAction(ID_A, f)],
-  ['zaproszenie do firmy', async (f) => (await import('@/app/actions/organizations')).inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }, f)],
-  ['cofnięcie zaproszenia', async (f) => (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', f)],
-  ['przyjęcie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).approveJoinRequestAction('33333333-3333-4333-8333-333333333333', 'member', f)],
-  ['odrzucenie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).denyJoinRequestAction('33333333-3333-4333-8333-333333333333', f)],
-  ['zmiana roli', async (f) => (await import('@/app/actions/organizations')).changeMembershipRoleAction({ membershipId: '33333333-3333-4333-8333-333333333333', newRole: 'member' }, f)],
-  ['link dla księgowej', async (f) => (await import('@/components/settings/accountant-actions')).createAccountantTokenAction({ name: 'Anna', email: 'anna@example.test', accessLevel: 'download', validForDays: 30 }, f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
@@ -138,8 +132,6 @@ beforeAll(async () => {
   await import('@/app/actions/ksiegowosc-ten-miesiac');
   await import('@/app/actions/faktury-spoza-ksef');
   await import('@/app/actions/bank-statement');
-  await import('@/app/actions/organizations');
-  await import('@/components/settings/accountant-actions');
 }, 120_000);
 
 beforeEach(() => {
@@ -173,26 +165,4 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
-});
-
-describe('uzupełnienie NIP-u firmy', () => {
-  // Osobno: akcja nie idzie przez `requireOrgRole`, a NIP-u nie da się potem nią zmienić.
-  const FIRMA = { nip: '1234567890', name: 'Firma A', street: 'Testowa', buildingNumber: '1', localNumber: '', postalCode: '00-001', city: 'Warszawa' };
-  const uzupelnij = async (firma: string) => (await import('@/app/actions/organizations')).completeCompanyNipAction(FIRMA as never, firma);
-
-  it.each([['karta firmy A', A], ['brak firmy', undefined as unknown as string], ['pusta firma', '']])('%s przy aktywnej B: odmowa bez odczytu i zapisu', async (_opis, firma) => {
-    expect(await uzupelnij(firma)).toEqual({ success: false, error: expect.stringContaining('Aktywna firma zmieniła się od otwarcia formularza.') });
-    expect({ sesja: m.sesja, serwis: m.serwis }).toEqual({ sesja: [], serwis: [] });
-  });
-
-  it('karta aktywnej firmy: NIP zapisuje się w niej', async () => {
-    expect(await uzupelnij(B)).toEqual({ success: true });
-    expect(m.serwis).toEqual(['memberships', 'tenants']);
-  });
-});
-
-it('cofnięcie zaproszenia, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
-  const wynik = await (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', B);
-  expect(wynik).toEqual({ success: false, error: expect.stringContaining('nie da się cofnąć') });
-  expect(m.audyt).not.toHaveBeenCalled();
 });

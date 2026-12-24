@@ -70,10 +70,7 @@ function client() {
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => client(), createAdminClient: () => client() }));
 
 import { subscribePushAction } from '@/app/actions/push-subscriptions';
-import { inviteMemberAction as akcjaInviteMember, setActiveOrganizationAction } from '@/app/actions/organizations';
-
-/** Firma otwartej karty zgodna z aktywną (UX-01). */
-const inviteMemberAction = (dane: Parameters<typeof akcjaInviteMember>[0]) => akcjaInviteMember(dane, ORG);
+import { inviteMemberAction, setActiveOrganizationAction } from '@/app/actions/organizations';
 
 beforeEach(() => {
   s.mfa = 'verified';

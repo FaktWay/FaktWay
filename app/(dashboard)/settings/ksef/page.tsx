@@ -95,7 +95,7 @@ export default async function KsefSettingsPage({
   if (!hasNip) {
     return (
       <FieldGroup>
-        <FirmaKarty id={tenantId}><ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} /></FirmaKarty>
+        <ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} />
       </FieldGroup>
     );
   }

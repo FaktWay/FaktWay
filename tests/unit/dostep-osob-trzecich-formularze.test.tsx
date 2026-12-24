@@ -54,7 +54,6 @@ vi.mock('@/app/actions/exports', () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { TeamManagement } = await import('@/components/team/team-management');
-const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { AccountantAccessList } = await import('@/components/settings/accountant-list');
 const { CoPilotSettingsForm } = await import('@/components/exports/co-pilot-settings-form');
 
@@ -141,7 +140,7 @@ describe('zespół firmy', () => {
 
   it('awans na właściciela po biometrii: to samo przejście', async () => {
     mocks.changeRole.mockResolvedValue(STEP_UP('Zmiana roli w firmie wymaga potwierdzenia kodem z aplikacji.'));
-    await render(<FirmaKarty id="firma-karty">{team()}</FirmaKarty>);
+    await render(team());
     const trigger = document.querySelectorAll<HTMLElement>('button[aria-label="Akcje członka"]')[1]!;
     await act(async () => {
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
@@ -153,7 +152,7 @@ describe('zespół firmy', () => {
 
     await click(item);
 
-    expect(mocks.changeRole).toHaveBeenCalledWith({ membershipId: 'm-2', newRole: 'owner' }, 'firma-karty');
+    expect(mocks.changeRole).toHaveBeenCalledWith({ membershipId: 'm-2', newRole: 'owner' });
     expect(noticeLink()?.getAttribute('href')).toBe(TEAM_HREF);
     expect(notice()?.textContent).toContain('Zmiana roli w firmie');
     expect(mocks.toastError).not.toHaveBeenCalled();

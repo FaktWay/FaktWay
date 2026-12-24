@@ -83,7 +83,7 @@ const tekst = () => (container.textContent ?? '').replace(/[\u00A0\u202F]/g, ' '
 const buttons = (label: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(button: HTMLButtonElement | undefined) {
   if (!button) throw new Error('brak przycisku');
@@ -105,7 +105,7 @@ afterEach(async () => {
 describe('ekran Bank', () => {
   it('propozycja z pewnością i resztą; „Potwierdź” zapisuje wpłatę do proponowanej faktury', async () => {
     actions.confirm.mockResolvedValue({ success: true, status: 'confirmed', message: 'Zapisano wpłatę 300,00 PLN do faktury FV/12/11/2026.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={data} invoices={invoices} proposals={proposals} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={data} invoices={invoices} proposals={proposals} canWrite />);
 
     expect(tekst()).toContain('Faktura FV/12/11/2026: Numer faktury w tytule (prawdopodobne). Wpłata częściowa: po niej zostanie do zapłaty 930,00 PLN.');
     // Nadpłata: bez „Potwierdź”, z wyjściem w tekście.
@@ -120,7 +120,7 @@ describe('ekran Bank', () => {
 
   it('wybór ręczny innej faktury zapisuje z rodzajem „manual”; za mała reszta blokuje wybór', async () => {
     actions.confirm.mockResolvedValue({ success: true, status: 'confirmed', message: 'ok' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={data} invoices={invoices} proposals={proposals} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={data} invoices={invoices} proposals={proposals} canWrite />);
 
     await klik(buttons('Wybierz fakturę ręcznie')[0]);
     const dialog = container.querySelector('[role="dialog"]')!;
@@ -134,7 +134,7 @@ describe('ekran Bank', () => {
 
   it('„Pomiń” pyta o zgodę, mówi o usunięciu danych i dopiero wtedy woła akcję', async () => {
     actions.skip.mockResolvedValue({ success: true, status: 'skipped', message: 'Pominięto operację.' });
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={data} invoices={invoices} proposals={proposals} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={data} invoices={invoices} proposals={proposals} canWrite />);
 
     await klik(buttons('Pomiń')[0]);
     expect(actions.skip).not.toHaveBeenCalled();
@@ -144,18 +144,18 @@ describe('ekran Bank', () => {
   });
 
   it('księgowa widzi operacje bez przycisków; błąd odczytu to komunikat zamiast pustej listy', async () => {
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={data} invoices={invoices} proposals={proposals} canWrite={false} /></FirmaKarty>);
+    await renderuj(<BankView data={data} invoices={invoices} proposals={proposals} canWrite={false} />);
     expect(tekst()).toContain('Księgowa ma tu wgląd');
     expect(buttons('Potwierdź')).toHaveLength(0);
     expect(buttons('Pomiń')).toHaveLength(0);
     expect(buttons('Wgraj wyciąg')).toHaveLength(0);
 
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={null} invoices={[]} proposals={{}} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={null} invoices={[]} proposals={{}} canWrite />);
     expect(tekst()).toContain('Nie udało się wczytać operacji z wyciągów');
   });
 
   it('nieudany odczyt faktur: bez propozycji i wyboru, „Pomiń” zostaje', async () => {
-    await renderuj(<FirmaKarty id="firma-karty"><BankView data={data} invoices={null} proposals={{}} canWrite /></FirmaKarty>);
+    await renderuj(<BankView data={data} invoices={null} proposals={{}} canWrite />);
     expect(tekst()).toContain('Nie udało się wczytać niezapłaconych faktur');
     expect(buttons('Potwierdź')).toHaveLength(0);
     expect(buttons('Wybierz fakturę ręcznie')).toHaveLength(0);
