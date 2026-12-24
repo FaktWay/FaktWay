@@ -629,6 +629,7 @@ function mapInvoiceRow(
   const lineProblems = [...(contentFlags.importedLineAmountProblems ?? []), ...attached.problems];
 
   return {
+    // `origin` i `notes` są w wierszu: `fetchInvoiceRows` pobiera `*`.
     invoiceNumber: numerDokumentu(row) ?? row.ksef_number ?? '',
     currency: row.currency,
     ...exchangeRateOf(row.fa3_data),

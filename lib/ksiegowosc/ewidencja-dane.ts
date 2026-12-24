@@ -101,8 +101,8 @@ interface WierszFaktury {
   fp: string | boolean | null;
   /** `fa3_data.receipt`: każdy zapis paragonu (także niepełny) to FP. */
   fp_paragon?: unknown;
-  origin?: string | null;
-  notes?: string | null;
+  origin: string | null;
+  notes: string | null;
   /** `fa3_data.annotations`: brak obiektu przy imporcie z KSeF = import sprzed odczytu treści (C5b). */
   import_adnotacje?: unknown;
   import_daty_niejasne?: string | boolean | null;

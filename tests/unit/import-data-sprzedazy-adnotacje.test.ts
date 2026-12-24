@@ -421,6 +421,17 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
   });
 
+  it.each(['FV&#47;NOTATKA/1', 'FV&#x2F;NOTATKA/1'])('Z-084: import z origin = app i śladem tylko w notatce, %s: JPK podaje numer rozkodowany', async (zapis) => {
+    await importXml(xml23('FV/NOTATKA/1'));
+    Object.assign(stored('FV/NOTATKA/1'), { internal_number: zapis, origin: 'app', notes: '[import] fa3_xml job=dawny' });
+
+    const fa = await jpkFa();
+    expect(fa).toContain('<P_2A>FV/NOTATKA/1</P_2A>');
+    const v7m = await jpkV7m();
+    expect(v7m).toContain('<DowodSprzedazy>FV/NOTATKA/1</DowodSprzedazy>');
+    for (const plik of [fa, v7m]) expect(plik).not.toMatch(/#47;|#x2F;/);
+  });
+
   it('Z-084: dawny zapis numeru faktury korygowanej też jest rozkodowany', async () => {
     for (const numer of ['FV/PIERWOTNA/1', 'KOR/1']) await importXml(xml23(numer));
     const pierwotna = stored('FV/PIERWOTNA/1');

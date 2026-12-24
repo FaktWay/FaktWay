@@ -2,8 +2,9 @@ import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 interface WierszZNumerem {
   internal_number: string | null;
-  origin?: string | null;
-  notes?: string | null;
+  // Wymagane: zapytanie bez tych kolumn ma nie przejść typów, a nie po cichu dać numer dosłowny.
+  origin: string | null;
+  notes: string | null;
 }
 
 /**

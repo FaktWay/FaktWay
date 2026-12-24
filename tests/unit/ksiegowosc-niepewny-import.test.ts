@@ -143,6 +143,12 @@ describe('Z-084: dawny zapis numeru z importu w JPK_EWP i JPK_PKPIR', () => {
     expect(pkpir).toContain('<K_3A>FA/6/09/2026</K_3A>');
   });
 
+  it('import z origin = app i śladem tylko w notatce: numer jak na fakturze', async () => {
+    const { ewp, pkpir } = await pliki(faktura('f8', 'FA&#x2F;8/09/2026', { origin: 'app', notes: '[import] fa3_xml job=dawny' }));
+    expect(ewp).toContain('<K_4>FA/8/09/2026</K_4>');
+    expect(pkpir).toContain('<K_3A>FA/8/09/2026</K_3A>');
+  });
+
   it('numer wpisany ręcznie zostaje dosłownie', async () => {
     const reczna = faktura('f7', 'FA&#47;7/09/2026', { origin: 'app', notes: null });
     const odczyt = await czytajFakturyRoku(atrapa([reczna], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });

@@ -71,6 +71,7 @@ describe('czytajFakturyFirmy: które faktury', () => {
 
   it('Z-084: dawny zapis numeru z importu jest rozkodowany jak w JPK, a wpisany ręcznie zostaje', async () => {
     expect(await jedna({ origin: 'ksef_import', internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV/1' });
+    expect(await jedna({ origin: 'app', notes: '[import] fa3_xml job=dawny', internal_number: 'FV&#x2F;1' })).toMatchObject({ numerDokumentu: 'FV/1' });
     expect(await jedna({ internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV&#47;1' });
   });
 
