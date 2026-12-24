@@ -30,7 +30,8 @@ import { addDaysToIsoDate, dueDateFrom, todayInWarsaw } from '@/lib/format/warsa
 import { EU_BUYER_COUNTRIES, type InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import type { Invoice } from '@/types/invoice';
 import { kursDoFaktury } from '@/lib/invoices/waluta-faktury';
-import { odmowaWaluty } from '@/lib/invoices/waluty-wylacznik';
+import { odmowaWaluty, walutyDostepne } from '@/lib/invoices/waluty-wylacznik';
+import { podkladBezWaluty, podkladZWaluta, walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
 
 // ═══════════════════════════════════════════════════════════════
 // Helpery tenant / snapshot faktury
@@ -177,9 +178,12 @@ export interface PrefillFromLastInvoice {
    * Wyłącznik cen brutto (N6, RP-FA-BRUTTO-01): faktura-wzór ma ceny brutto
    * (faktura FaktWay w cenach brutto albo import z `P_9B`), więc pozycje bez
    * ceny netto w dokumencie wracają z pustą ceną. Tekst do komunikatu nad
-   * formularzem; brak klucza = ceny jak we wzorze.
+   * formularzem; brak klucza = ceny jak we wzorze. Tak samo wzór w walucie
+   * obcej przy wyłączonym wyłączniku walut (Z-083).
    */
   priceNotice?: string;
+  /** Z-083: wzór w walucie obcej, a podkład w tej samej walucie, z nowym kursem. */
+  currencyNotice?: string;
   values: Pick<
     InvoiceFormValues,
     | 'buyerNip'
@@ -192,6 +196,7 @@ export interface PrefillFromLastInvoice {
     | 'buyerEmail'
     | 'lines'
     | 'pricesGross'
+    | 'currency'
     | 'paymentMethod'
     | 'bankAccount'
   >;
@@ -226,7 +231,7 @@ export async function prefillFromLastInvoiceAction(): Promise<PrefillFromLastInv
 
   const { data: ostatnia, error } = await supabase
     .from('invoices')
-    .select('id, fa3_data')
+    .select('id, fa3_data, currency')
     .eq('tenant_id', tenantId)
     .eq('direction', 'outgoing')
     .order('issue_date', { ascending: false })
@@ -250,7 +255,8 @@ export async function prefillFromLastInvoiceAction(): Promise<PrefillFromLastInv
     return null;
   }
   // N6: baner niczego nie mówi o cenach, więc nie podsuwa podkładu z pustymi
-  // cenami (faktura w cenach brutto); taki podkład daje tylko „Duplikuj”
+  // cenami (faktura w cenach brutto albo, przy wyłączonym wyłączniku walut,
+  // w walucie obcej); taki podkład daje tylko „Duplikuj”
   // i „Wystaw teraz”, z komunikatem nad formularzem.
   return core?.priceNotice ? null : core;
 }
@@ -280,7 +286,7 @@ function zglosBladPodkladu(error: { code?: string; message?: string }, invoiceId
  */
 async function prefillCore(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  row: { id: string; fa3_data: unknown },
+  row: { id: string; fa3_data: unknown; currency: string | null },
 ): Promise<PrefillFromLastInvoice | null> {
   if (!row.fa3_data) return null;
 
@@ -317,7 +323,16 @@ async function prefillCore(
     wiersze.some((poz) => poz.unit_price_net == null) &&
     wiersze.every((poz) => poz.unit_price_net != null || cenyBruttoWDokumencie.has(Number(poz.ordinal)));
   const zCenBrutto = fakturaWCenachBrutto || bezCenyNettoMaCenyBrutto;
-  const wlaczone = zCenBrutto ? await cenyBruttoDostepne() : false;
+  // Z-083: waluta wzoru (z dokumentu, a bez niej z kolumny faktury). Przy włączonym
+  // wyłączniku walut podkład zostaje w tej walucie, w cenach netto (cen brutto w walucie
+  // obcej nie ma, D56) i bez kursu wzoru: nowy pobiera zapis (`kursDoFaktury`). Przy
+  // wyłączonym i przy błędzie odczytu formularz jest w złotych, więc każda cena jest
+  // pusta: 1 000 EUR nigdy nie staje się 1 000 zł. Wzór w złotych flagi nie czyta.
+  const walutaWzoru = walutaDokumentu({ currency: faktura.payment?.currency || row.currency });
+  const obca = walutaWzoru !== 'PLN';
+  const zWaluta = obca && (await walutyDostepne());
+  const bezWaluty = obca && !zWaluta;
+  const wlaczone = zCenBrutto && !obca ? await cenyBruttoDostepne() : false;
   const brutto =
     wlaczone &&
     (fakturaWCenachBrutto ||
@@ -327,7 +342,7 @@ async function prefillCore(
       const kody = kodyPozycji.get(Number(poz.ordinal));
       const pkwiuCode = typeof kody?.pkwiuCode === 'string' ? kody.pkwiuCode.trim() : '';
       const cenaBrutto = cenyBruttoWDokumencie.get(Number(poz.ordinal));
-      const bezCenyNetto = fakturaWCenachBrutto || poz.unit_price_net == null;
+      const bezCenyNetto = bezWaluty || fakturaWCenachBrutto || poz.unit_price_net == null;
       return {
         name: String(poz.name ?? ''),
         unit: String(poz.unit ?? 'szt'),
@@ -355,6 +370,11 @@ async function prefillCore(
   // wyłączniku i dokumencie z cenami brutto; inaczej zdanie o braku ceny netto
   // (np. przy włączonym dokument z pozycjami w cenach netto i w cenach brutto).
   const bezCen = !brutto && lines.some((l) => !('unitPriceNet' in l));
+  const komunikatCen = bezWaluty
+    ? podkladBezWaluty(walutaWzoru)
+    : zCenBrutto && !obca && !wlaczone
+      ? CENY_BRUTTO_PODKLAD
+      : PODKLAD_BEZ_CENY_NETTO;
 
   // AUD-70: nabywca z UE wraca jako firma z UE — sam pusty NIP zostawiłby
   // formularz z błędem „NIP firmy”, a numer VAT-UE przepadłby po drodze.
@@ -374,7 +394,8 @@ async function prefillCore(
 
   return {
     contractorName: buyer.name,
-    ...(bezCen ? { priceNotice: zCenBrutto && !wlaczone ? CENY_BRUTTO_PODKLAD : PODKLAD_BEZ_CENY_NETTO } : {}),
+    ...(bezCen ? { priceNotice: komunikatCen } : {}),
+    ...(zWaluta ? { currencyNotice: podkladZWaluta(walutaWzoru) } : {}),
     values: {
       buyerNip: !nabywcaUe && 'nip' in buyer && buyer.nip ? buyer.nip : '',
       ...nabywcaUe,
@@ -385,6 +406,7 @@ async function prefillCore(
       lines: lines as InvoiceFormValues['lines'],
       // Klucz tylko przy cenach brutto: podkład z faktury w cenach netto jak dotąd.
       ...(brutto ? { pricesGross: true } : {}),
+      ...(zWaluta ? { currency: walutaWzoru } : {}),
       // „mobile” ma tylko faktura za abonament opłacony BLIK-iem; formularz tej formy nie zna.
       paymentMethod: faktura.payment?.method === 'mobile' ? 'other' : faktura.payment?.method ?? 'transfer',
       bankAccount: faktura.payment?.bankAccount ?? '',
@@ -408,6 +430,8 @@ export interface PrefillFromInvoice {
   contractorName: string;
   /** Jak w `PrefillFromLastInvoice`: faktura-wzór w cenach brutto, pozycje bez ceny netto mają puste pole ceny. */
   priceNotice?: string;
+  /** Jak w `PrefillFromLastInvoice`: ta sama waluta obca, nowy kurs. */
+  currencyNotice?: string;
   /** Numer faktury, z której wypełniamy — do podpisu „na podstawie FV …”. */
   sourceNumber: string | null;
   values: PrefillFromLastInvoice['values'] &
@@ -482,7 +506,7 @@ export async function prefillFromInvoiceAction(invoiceId: string): Promise<Prefi
   const { data: wzor, error } = await supabase
     .from('invoices')
     .select(
-      'id, fa3_data, internal_number, issue_date, payment_due_date, days_to_payment, is_b2c, buyer_id_type, buyer_pesel, buyer_id_number',
+      'id, fa3_data, currency, internal_number, issue_date, payment_due_date, days_to_payment, is_b2c, buyer_id_type, buyer_pesel, buyer_id_number',
     )
     .eq('id', invoiceId)
     .eq('tenant_id', tenantId)
@@ -510,6 +534,7 @@ export async function prefillFromInvoiceAction(invoiceId: string): Promise<Prefi
     invoiceId: wzor.id,
     contractorName: core.contractorName,
     ...(core.priceNotice ? { priceNotice: core.priceNotice } : {}),
+    ...(core.currencyNotice ? { currencyNotice: core.currencyNotice } : {}),
     sourceNumber: wzor.internal_number ?? null,
     values: {
       ...core.values,

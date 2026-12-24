@@ -44,3 +44,16 @@ export function tekstOdmowyWaluty(etap: EtapOdmowyWaluty, powod: 'wylaczone' | '
     ? `Nie udało się sprawdzić, czy faktura w walucie obcej jest dostępna w FaktWay, ${CO_SIE_STALO[etap]}. Spróbuj ponownie za chwilę.`
     : `Faktura w walucie obcej nie jest jeszcze dostępna w FaktWay, ${CO_SIE_STALO[etap]}. ${WYJSCIE[etap]}`;
 }
+
+/** Podkład z faktury w walucie obcej przy włączonym wyłączniku (Z-083): waluta wzoru, bez jego kursu. */
+export function podkladZWaluta(waluta: string): string {
+  return `Waluta jest ta sama (${waluta}), a kurs będzie nowy: pobierzemy go z NBP przy zapisie, według dat tej faktury.`;
+}
+
+/**
+ * Podkład z faktury w walucie obcej przy wyłączonym wyłączniku albo błędzie jego
+ * odczytu (Z-083): formularz jest w złotych, więc ceny wzoru zostają puste.
+ */
+export function podkladBezWaluty(waluta: string): string {
+  return `Faktura, z której wypełniliśmy formularz, jest w walucie ${waluta}, a ta będzie w złotych. Ceny pozycji zostawiliśmy puste: wpisz je w złotych, w cenach netto.`;
+}

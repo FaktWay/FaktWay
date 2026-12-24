@@ -121,7 +121,13 @@ vi.mock('@/lib/audit/log', () => ({ logAudit: st.audit }));
 vi.mock('@/lib/invoices/ksef-submit-enqueue', () => ({ enqueueKsefSubmitAfterDraft: st.enqueue }));
 vi.mock('@/lib/gus/client', () => ({ lookupCompanyByNip: vi.fn() }));
 
-import { previewInvoiceRateAction, saveAndSendInvoiceAction, saveDraftAction } from '@/components/invoices/actions';
+import {
+  prefillFromInvoiceAction,
+  prefillFromLastInvoiceAction,
+  previewInvoiceRateAction,
+  saveAndSendInvoiceAction,
+  saveDraftAction,
+} from '@/components/invoices/actions';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 
 // 9.11.2026 (poniedziałek) 10:00 w Polsce: wysyłka tylko z dzisiejszą datą (A1).
@@ -277,5 +283,128 @@ describe('podgląd kursu w formularzu', () => {
     st.flaga = false;
     await expect(previewInvoiceRateAction({ currency: 'EUR', issueDate: DZIS })).resolves.toMatchObject({ ok: false });
     await expect(previewInvoiceRateAction({ currency: 'PLN', issueDate: DZIS })).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe('podkład z faktury w walucie obcej („Duplikuj” i „Wypełnij z ostatniej faktury”, Z-083)', () => {
+  const ID = '7f1c2d3e-4b5a-4c6d-8e7f-901234567890';
+  const POZYCJA = { ordinal: 1, name: 'Usługa programistyczna', unit: 'szt', quantity: 1, unit_price_net: 1000, vat_rate: '23' };
+  const wzor = (fa3: Record<string, unknown> = {}, kolumny: Record<string, unknown> = {}) => ({
+    id: ID,
+    internal_number: 'FV/3/10/2026',
+    currency: 'EUR',
+    issue_date: '2026-10-12',
+    payment_due_date: '2026-10-26',
+    days_to_payment: 14,
+    is_b2c: false,
+    buyer_id_type: 'nip',
+    buyer_pesel: null,
+    buyer_id_number: null,
+    fa3_data: {
+      buyer: { nip: '5252241585', name: 'Klient Sp. z o.o.', address: { countryCode: 'PL', addressLine1: 'ul. B 2', addressLine2: '00-002 Warszawa' } },
+      payment: { currency: 'EUR', method: 'transfer', bankAccount: 'PL61109010140000071219812874' },
+      exchangeRate: { rate: 4.9, tableNo: '198/A/NBP/2026', tableDate: '2026-10-09' },
+      ...fa3,
+    },
+    ...kolumny,
+  });
+  const ZLOTE = { payment: { currency: 'PLN', method: 'transfer', bankAccount: 'PL61109010140000071219812874' }, exchangeRate: undefined };
+  const zapisz = (values: object) => saveDraftAction(form({ ...values, internalNumber: 'FV/8/11/2026' }), T);
+
+  beforeEach(() => {
+    st.zrodlo = wzor();
+    st.pozycje = [POZYCJA];
+  });
+
+  it.each([
+    ['kurs NBP', { rate: 4.9, tableNo: '198/A/NBP/2026', tableDate: '2026-10-09' }],
+    ['kurs wpisany ręcznie', { rate: 5.5, tableNo: 'wpisany ręcznie', tableDate: '2026-10-12' }],
+  ])('flaga włączona, wzór miał %s: 1 000 EUR netto, bez kursu wzoru, a zapis bierze kurs NBP dla nowej daty', async (_opis, exchangeRate) => {
+    st.flaga = true;
+    st.zrodlo = wzor({ exchangeRate });
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.currency).toBe('EUR');
+    expect(p?.values.lines).toEqual([{ name: 'Usługa programistyczna', unit: 'szt', quantity: 1, unitPriceNet: 1000, vatRate: '23' }]);
+    expect(p?.values).not.toHaveProperty('exchangeRateManual');
+    expect(JSON.stringify(p)).not.toContain(String(exchangeRate.rate));
+    expect(p).not.toHaveProperty('priceNotice');
+    expect(p?.currencyNotice).toContain('Waluta jest ta sama (EUR), a kurs będzie nowy');
+
+    await expect(zapisz(p!.values)).resolves.toEqual({ success: true, invoiceId: 'inv-new' });
+    expect(faktura()).toMatchObject({
+      currency: 'EUR',
+      net_total: 1000,
+      fa3_data: { payment: { currency: 'EUR' }, exchangeRate: { rate: 4.2345, tableNo: '215/A/NBP/2026', tableDate: '2026-11-06' } },
+    });
+  });
+
+  it.each([
+    ['brak wiersza flagi', undefined],
+    ['flaga wyłączona', false],
+    ['błąd odczytu flagi', 'blad'],
+  ] as const)('%s: puste ceny i komunikat z walutą wzoru; 1 000 zł nie powstaje', async (_opis, flaga) => {
+    st.flaga = flaga;
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.lines).toEqual([{ name: 'Usługa programistyczna', unit: 'szt', quantity: 1, vatRate: '23' }]);
+    expect(p?.values).not.toHaveProperty('currency');
+    expect(p).not.toHaveProperty('currencyNotice');
+    expect(p?.priceNotice).toContain('jest w walucie EUR');
+    expect(p?.priceNotice).toContain('wpisz je w złotych');
+
+    const wynik = await zapisz(p!.values);
+    expect(wynik.success).toBe(false);
+    expect(wstawienia()).toEqual([]);
+  });
+
+  it('waluta tylko w kolumnie faktury (dokument jej nie podaje): też waluta obca, nie złote', async () => {
+    st.zrodlo = wzor({ payment: { method: 'transfer' } });
+    expect((await prefillFromInvoiceAction(ID))?.values.lines[0]).not.toHaveProperty('unitPriceNet');
+    st.flaga = true;
+    expect((await prefillFromInvoiceAction(ID))?.values.currency).toBe('EUR');
+  });
+
+  it('pozycja bez ceny netto w walucie obcej: ceny netto z pustym polem, waluta zostaje, wyłącznika cen brutto nie czytamy', async () => {
+    st.flaga = true;
+    st.zrodlo = wzor({ ksefLineFields: [{ ordinal: 1, P_8B: 1, P_9B: 1230, P_11A: 1230 }] });
+    st.pozycje = [{ ...POZYCJA, unit_price_net: null }];
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.currency).toBe('EUR');
+    expect(p?.values).not.toHaveProperty('pricesGross');
+    expect(p?.values.lines[0]).not.toHaveProperty('unitPriceNet');
+    expect(p?.priceNotice).toContain('ma pozycje bez ceny netto');
+    expect(st.odczytyFlag).toEqual(['foreignCurrencyEnabled']);
+    await expect(prefillFromLastInvoiceAction()).resolves.toBeNull();
+  });
+
+  it('„Wypełnij z ostatniej faktury”: przy włączonej fladze waluta i ceny zostają, bez kursu', async () => {
+    st.flaga = true;
+    const p = await prefillFromLastInvoiceAction();
+    expect(p?.values.currency).toBe('EUR');
+    expect(p?.values.lines[0]).toMatchObject({ unitPriceNet: 1000 });
+    expect(p?.values).not.toHaveProperty('exchangeRateManual');
+  });
+
+  it.each([undefined, false, 'blad'] as const)('„Wypełnij z ostatniej faktury”, flaga %s: faktury w walucie obcej nie podsuwa', async (flaga) => {
+    st.flaga = flaga;
+    await expect(prefillFromLastInvoiceAction()).resolves.toBeNull();
+  });
+
+  it('faktura w złotych, ceny netto: podkład jak dotąd, bez waluty i bez odczytu flag', async () => {
+    st.zrodlo = wzor(ZLOTE, { currency: 'PLN' });
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.values.lines).toEqual([{ name: 'Usługa programistyczna', unit: 'szt', quantity: 1, unitPriceNet: 1000, vatRate: '23' }]);
+    for (const klucz of ['priceNotice', 'currencyNotice']) expect(p).not.toHaveProperty(klucz);
+    expect(p?.values).not.toHaveProperty('currency');
+    expect((await prefillFromLastInvoiceAction())?.values).not.toHaveProperty('currency');
+    expect(st.odczytyFlag).toEqual([]);
+  });
+
+  it('faktura w złotych, ceny brutto: czytamy tylko wyłącznik cen brutto, komunikat jak dotąd', async () => {
+    st.zrodlo = wzor({ ...ZLOTE, pricesGross: true }, { currency: 'PLN' });
+    st.pozycje = [{ ...POZYCJA, unit_price_net: null }];
+    const p = await prefillFromInvoiceAction(ID);
+    expect(p?.priceNotice).toContain('ma ceny brutto');
+    expect(p).not.toHaveProperty('currencyNotice');
+    expect(st.odczytyFlag).toEqual(['grossPricesEnabled']);
   });
 });
