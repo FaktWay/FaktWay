@@ -25,6 +25,7 @@ vi.mock('@/app/actions/ksiegowosc-ten-miesiac', () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { ZaplataReczna } = await import('@/components/ksiegowosc/ten-miesiac-akcje');
 
 let root: Root | null = null;
@@ -36,7 +37,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<ZaplataReczna domyslnyMiesiac="2026-10" domyslnaData="2026-10-31" dzis="2026-11-07" />));
+  act(() => root!.render(<FirmaKarty id="firma-karty"><ZaplataReczna domyslnyMiesiac="2026-10" domyslnaData="2026-10-31" dzis="2026-11-07" /></FirmaKarty>));
 });
 
 afterEach(() => {
@@ -96,7 +97,7 @@ describe('zapłata spoza wyliczenia: granice pola miesiąca jak w akcji', () => 
   it('poprzedni miesiąc: zapłata idzie do akcji', async () => {
     await wypelnijKwoty();
     await zapisz();
-    expect(mocks.akcja).toHaveBeenCalledWith({ zaMiesiac: '2026-10', rodzaj: 'zus_spoleczne', kwota: '1 000,00', bezFp: '900,00', dataZaplaty: '2026-10-31' });
+    expect(mocks.akcja).toHaveBeenCalledWith({ zaMiesiac: '2026-10', rodzaj: 'zus_spoleczne', kwota: '1 000,00', bezFp: '900,00', dataZaplaty: '2026-10-31' }, 'firma-karty');
   });
 });
 

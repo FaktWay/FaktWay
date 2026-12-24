@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { dodajSpisAction, usunSpisAction } from '@/app/actions/ksiegowosc-ewidencja';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -15,6 +16,7 @@ import { spisSchema } from '@/lib/ksiegowosc/spis-z-natury';
  * sam schemat Zod co akcja; poprawka to usunięcie spisu i dodanie nowego.
  */
 export function SpisZNaturyForm({ domyslnaData, dzis }: { domyslnaData: string; dzis: string }) {
+  const firma = useFirmaKarty();
   const [data, setData] = useState(domyslnaData);
   const [kwota, setKwota] = useState('');
   const [opis, setOpis] = useState('');
@@ -39,7 +41,7 @@ export function SpisZNaturyForm({ domyslnaData, dzis }: { domyslnaData: string; 
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = await dodajSpisAction(wejscie());
+      const wynik = await dodajSpisAction(wejscie(), firma);
       if (wynik.success) {
         toast.success('Spis z natury zapisany');
         setKwota('');
