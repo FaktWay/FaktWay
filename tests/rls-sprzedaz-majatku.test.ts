@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { widziKwotyBiura } from '@/lib/biuro/widok-kwot';
 import { czytajOznaczenia, czytajPozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -12,8 +13,11 @@ const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey) : (null as unknown as SupabaseClient);
 
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled' }));
+
 const uuid = (koniec: string) => `00252252-0000-4000-8000-0000000000${koniec}`;
-const [FIRMA, INNA, BIURO, FAKTURA, KOREKTA, ZAKUP, WPIS] = ['01', '02', '09', 'a1', 'a2', 'a4', 'b1'].map(uuid) as [string, string, string, string, string, string, string];
+const [FIRMA, INNA, BIURO, FAKTURA, KOREKTA, ZAKUP, WPIS, TOWAR] = ['01', '02', '09', 'a1', 'a2', 'a4', 'b1', 'b2'].map(uuid) as [string, string, string, string, string, string, string, string];
 const PASS = 'RlsMajatekPass2026Aa!';
 const OSOBY = ['owner', 'admin', 'ksiegowa', 'biuro', 'czlonek', 'obcy'] as const;
 type Osoba = (typeof OSOBY)[number];
@@ -72,8 +76,7 @@ async function noweSlady(co: () => Promise<unknown>) {
 }
 
 async function sprzatnij() {
-  bezBledu(await admin.from('sprzedaz_majatku').delete().in('tenant_id', [FIRMA, INNA]));
-  bezBledu(await admin.from('ledger_manual_entries').delete().in('tenant_id', [FIRMA, INNA]));
+  for (const t of ['sprzedaz_majatku', 'ledger_manual_entries']) bezBledu(await admin.from(t).delete().in('tenant_id', [FIRMA, INNA]));
   for (const f of [KOREKTA, FAKTURA, ZAKUP]) bezBledu(await admin.from('invoices').delete().eq('id', f));
   bezBledu(await admin.from('biura').delete().eq('id', BIURO));
   bezBledu(await admin.from('memberships').delete().in('organization_id', [FIRMA, INNA]));
@@ -108,6 +111,7 @@ describe.skipIf(!hasDatabase)('00252: sprzedaż rzeczy używanej w firmie na pra
       ['invoices', [faktura('KOR/1', KOREKTA, korekta)]],
       ['invoices', [faktura('Z/1', ZAKUP, { direction: 'incoming' })]],
       ['ledger_manual_entries', [{ id: WPIS, tenant_id: FIRMA, rodzaj: 'inny', data_przychodu: '2026-05-20', dokument: 'Umowa 1', kwota_gr: 4_000_000, stawka_pb: 300 }]],
+      ['ledger_manual_entries', [{ id: TOWAR, tenant_id: FIRMA, rodzaj: 'inny', data_przychodu: '2026-05-20', dokument: 'Zakup 1', kwota_gr: 100, stawka_pb: null, kolumna: 'k10' }]],
     ] as [string, object[]][]) bezBledu(await admin.from(tabela).insert(wiersze));
     for (const o of OSOBY) klienci[o] = await zaloguj(o, o === 'obcy' ? INNA : FIRMA);
   }, 60_000);
@@ -147,7 +151,7 @@ describe.skipIf(!hasDatabase)('00252: sprzedaż rzeczy używanej w firmie na pra
         // Obcy z firmą karty A przy swojej aktywnej firmie i z dokumentem A w swojej firmie.
         ['obcy', { wpis: WPIS }, 'tenant'], ['obcy', cofniecie, 'tenant'],
         ['obcy', { wpis: WPIS, firma: INNA }, 'not_found'], ['obcy', { ...cofniecie, firma: INNA }, 'not_found'],
-        ['owner', { faktura: ZAKUP }, 'not_found'], ['owner', { wpis: randomUUID() }, 'not_found'], ['owner', { faktura: KOREKTA }, 'correction'],
+        ['owner', { faktura: ZAKUP }, 'not_found'], ['owner', { wpis: randomUUID() }, 'not_found'], ['owner', { faktura: KOREKTA }, 'correction'], ['owner', { wpis: TOWAR }, 'column'],
       ] as const) expect(await oznacz(osoba, zmiana), `${osoba} ${code}`).toEqual({ status: 'refused', code });
       for (const zle of [{}, { faktura: FAKTURA, wpis: WPIS }]) await expect(oznacz('owner', zle)).rejects.toMatchObject({ code: '22023' });
     });
@@ -186,5 +190,19 @@ describe.skipIf(!hasDatabase)('00252: sprzedaż rzeczy używanej w firmie na pra
     await oznacz('owner', { wpis: WPIS });
     expect(await czytajOznaczenia(klienci.biuro, FIRMA)).toEqual({ faktury: new Set([FAKTURA]), wpisy: new Set([WPIS]) });
     expect(await czytajPozaZdrowotna(klienci.biuro, FIRMA)).toEqual({ faktury: new Set([FAKTURA, KOREKTA]), wpisy: new Set([WPIS]) });
+  });
+
+  it('pracownik biura bez członkostwa w firmie nie widzi kwot ani oznaczeń i nic nie oznaczy', async () => {
+    await oznacz('owner', { faktura: FAKTURA });
+    expect(await widziKwotyBiura(FIRMA, id.biuro)).toBe(true);
+    const czlonkostwo = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', FIRMA).eq('user_id', id.biuro);
+    bezBledu(await czlonkostwo('suspended'));
+    try {
+      expect(await widziKwotyBiura(FIRMA, id.biuro)).toBe(false);
+      expect((await klienci.biuro.from('sprzedaz_majatku').select('id')).data).toEqual([]);
+      await expect(oznacz('biuro', { faktura: FAKTURA, oznacz: false })).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      bezBledu(await czlonkostwo('active'));
+    }
   });
 });

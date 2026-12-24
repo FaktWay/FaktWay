@@ -3,6 +3,8 @@
  * odczyt oznaczeń z `sprzedaz_majatku` (00252) dla składki zdrowotnej, razem
  * z korektami oznaczonych faktur. Bez tabeli (przed wgraniem 00252) nie ma
  * oznaczeń; inny błąd rzuca wyjątek, bo kwota bez oznaczeń byłaby za wysoka.
+ * Bez dostępu do firmy RLS zabiera tak samo ustawienia i księgi, więc nie ma
+ * wtedy żadnej kwoty.
  */
 
 import * as Sentry from '@sentry/nextjs';

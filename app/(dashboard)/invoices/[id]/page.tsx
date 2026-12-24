@@ -368,6 +368,7 @@ async function loadSprzedazMajatku(
   if (korekta && invoice.parent_invoice_id) return null;
   const client = supabase as unknown as SupabaseClient;
   const tenantId = invoice.tenant_id as string;
+  // Awaria odczytu wyłącznika to stan `blad`, nie wyjątek: faktura otwiera się bez przełącznika.
   if ((await stanEwidencji(client, tenantId)) !== 'wlaczony') return null;
   const oznaczenia = await oznaczeniaDoPrzelacznikow(client, tenantId);
   if (!oznaczenia) return null;

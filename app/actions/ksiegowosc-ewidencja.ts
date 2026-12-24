@@ -121,6 +121,7 @@ const ODMOWY_OZNACZENIA: Readonly<Record<string, string>> = {
   tenant: 'W innej karcie wybrano inną firmę, więc nic nie zapisaliśmy. Odśwież stronę i spróbuj jeszcze raz.',
   role: 'Oznaczenie zmienia właściciel, administrator albo księgowa firmy.',
   not_found: 'Tego dokumentu już nie ma. Odśwież stronę.',
+  column: 'Oznacza się tylko sprzedaż (kolumny 7 i 8) i niezamortyzowaną część rzeczy (kolumna 13).',
   correction: 'Korekta idzie razem z fakturą, której dotyczy. Oznacz fakturę pierwotną.',
 };
 
@@ -147,6 +148,7 @@ export async function oznaczSprzedazMajatkuAction(wejscie: z.input<typeof oznacz
   const wynik = data as { status?: string; code?: string } | null;
   if (error || !wynik?.status) return { success: false, error: BLAD_OZNACZENIA };
   if (wynik.status === 'refused') return { success: false, error: ODMOWY_OZNACZENIA[wynik.code ?? ''] ?? BLAD_OZNACZENIA };
+  // Ekrany biura i telefon liczą kwoty przy każdym odczycie, bez pamięci podręcznej.
   if (faktura) revalidatePath(`/invoices/${faktura}`);
   revalidatePath('/reports/ewidencja');
   revalidatePath('/reports/ten-miesiac');

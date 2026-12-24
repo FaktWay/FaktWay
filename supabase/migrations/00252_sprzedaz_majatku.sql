@@ -10,13 +10,10 @@
 -- Oznaczenie zmienia tylko podstawę składki zdrowotnej
 -- (lib/ksiegowosc/ten-miesiac.ts): ewidencja, KPiR, podatek i VAT zostają.
 --
--- 1. sprzedaz_majatku: wiersz na oznaczoną fakturę sprzedaży albo wpis ręczny
---    (dokładnie jedno z dwóch); znika razem z dokumentem albo firmą. Czytają
---    członkowie aktywnej firmy, zapis tylko przez funkcję.
--- 2. sprzedaz_majatku_oznacz(): oznacza i cofa owner, admin i accountant
---    (także pracownik biura) aktywnej firmy; p_firma to firma karty, inna niż
---    aktywna to odmowa. Korekta z fakturą pierwotną idzie za nią. Zmiana
---    i audit_logs w jednej transakcji, drugie kliknięcie zwraca unchanged.
+-- Czytają członkowie aktywnej firmy, zapis tylko przez funkcję: owner, admin
+-- i accountant. Pracownik biura ma w firmie klienta tę samą rolę z memberships
+-- (00243), innej drogi nie ma. p_firma to firma karty. Korekta idzie za
+-- fakturą pierwotną. Drugie kliknięcie zwraca unchanged, bez audytu.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE TABLE IF NOT EXISTS public.sprzedaz_majatku (
@@ -65,6 +62,7 @@ DECLARE
   v_tenant UUID;
   v_role TEXT;
   v_parent UUID;
+  v_kolumna TEXT;
   v_zmian INTEGER;
 BEGIN
   IF p_oznacz IS NULL OR num_nonnulls(p_faktura, p_wpis) <> 1 THEN
@@ -92,7 +90,7 @@ BEGIN
       FROM public.invoices AS i
      WHERE i.id = p_faktura AND i.tenant_id = v_tenant AND i.direction = 'outgoing';
   ELSE
-    PERFORM 1 FROM public.ledger_manual_entries AS w WHERE w.id = p_wpis AND w.tenant_id = v_tenant;
+    SELECT w.kolumna INTO v_kolumna FROM public.ledger_manual_entries AS w WHERE w.id = p_wpis AND w.tenant_id = v_tenant;
   END IF;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('status', 'refused', 'code', 'not_found');
@@ -101,6 +99,10 @@ BEGIN
   IF p_oznacz THEN
     IF v_parent IS NOT NULL THEN
       RETURN jsonb_build_object('status', 'refused', 'code', 'correction');
+    END IF;
+    -- KPiR: sprzedaż (k7, k8) i niezamortyzowana część rzeczy (k13); wpis ewidencji nie ma kolumny.
+    IF v_kolumna NOT IN ('k7', 'k8', 'k13') THEN
+      RETURN jsonb_build_object('status', 'refused', 'code', 'column');
     END IF;
     INSERT INTO public.sprzedaz_majatku (tenant_id, invoice_id, ledger_entry_id, oznaczyl)
     VALUES (v_tenant, p_faktura, p_wpis, v_user)

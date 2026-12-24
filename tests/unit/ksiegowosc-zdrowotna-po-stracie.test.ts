@@ -350,7 +350,7 @@ async function wynikMiesiaca(miesiac: string) {
   const dane = await czytaj(miesiac);
   if (!dane.ok) throw new Error(dane.braki.join(' '));
   const z = dane.pozycje.find((p) => p.rodzaj === 'zdrowotna')!;
-  return { zdrowotna: z.ok ? z.kwotaGr : z.brak, reszta: [dane.pozycje.filter((p) => p !== z), dane.wynik.przychodGr, dane.wynik.kosztyGr] };
+  return { zdrowotna: z.ok ? z.kwotaGr : z.brak, skrot: z.ok ? z.wejsciaHash : null, reszta: [dane.pozycje.filter((p) => p !== z), dane.wynik.przychodGr, dane.wynik.kosztyGr] };
 }
 
 const zwykla = (dzien: string, zl: number): Dok => ({ id: `zwykla-${dzien}`, dzien, zl });
@@ -386,6 +386,10 @@ it.each<[string, Forma, string, Dok[], number | string, number | string]>([
   expect(z.zdrowotna).toEqual(jak(po));
   // Przychód, koszty, podatek i składki społeczne bez zmian.
   expect(z.reszta).toEqual(bez.reszta);
+  // Skrót (D6) zmienia się razem z kwotą, więc zatwierdzony miesiąc dostaje nową wersję; cofnięcie oddaje stary.
+  expect(z.skrot === bez.skrot).toBe(przed === po);
+  m.tabele.sprzedaz_majatku = [];
+  expect(await wynikMiesiaca(miesiac)).toEqual(bez);
 });
 
 it('niezmiennik: składka jak z ksiąg bez oznaczonych dokumentów, a reszta jak bez oznaczeń', async () => {

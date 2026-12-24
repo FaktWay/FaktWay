@@ -85,8 +85,14 @@ vi.mock('@/lib/supabase/admin', () => ({
     throw new Error('strona klienta nie używa klucza serwisowego');
   },
 }));
-// Z-087: strona pyta o moduł księgowości, a globalny stop czyta się kluczem serwisowym; tu moduł jest wyłączony.
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: false }) }));
+// Z-087: jedyny dozwolony odczyt kluczem serwisowym na stronie to globalny stop księgowości (tu włączony); każdy inny liczy `adminCreated`.
+vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
+  ...(await orig<object>()),
+  getGlobalFlagForExecution: async (flaga: string) => {
+    if (flaga !== 'killKsiegowosc') m.adminCreated();
+    return true;
+  },
+}));
 vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: m.archiveRead, downloadInvoiceXml: vi.fn() }));
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => null }));
 vi.mock('next/link', () => ({

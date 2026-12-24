@@ -149,7 +149,7 @@ export interface WejscieMiesiaca {
   /** Wszystkie zapłacone wersje rozliczeń do tego miesiąca (odliczenia liczą się po dniu zapłaty). */
   platnosci: readonly Platnosc[];
   parametry: (rok: number) => ParametryRoku | null;
-  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami. */
+  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami. Do skrótu (D6) wchodzi przez próg albo dochód składki. */
   pozaZdrowotna?: PozaZdrowotna | null;
 }
 
