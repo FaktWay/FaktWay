@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { omijajTurnstile } from '../helpers/auth';
 import { cleanupUser, seedUserWithOrg, type SeededUser } from '../helpers/db-seed';
 import { czekajNaReact, otworzMenuKonta } from '../helpers/hydratacja';
 import { fictionalNip, uniqueEmail } from '../helpers/test-data';
@@ -35,14 +36,7 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
       companyName: 'E2E Dymny Sp. z o.o.',
     });
     page = await browser.newPage({ baseURL });
-    // Build produkcyjny bez klucza Turnstile odmawia logowania; serwer CI ma
-    // LOAD_TEST_MODE, więc nagłówek omija sprawdzenie (`lib/security/turnstile.ts`).
-    // Tylko żądania do aplikacji, nie do Supabase.
-    const origin = new URL(baseURL ?? 'http://localhost:3100').origin;
-    await page.route(
-      (url) => url.origin === origin,
-      (route) => route.continue({ headers: { ...route.request().headers(), 'x-turnstile-bypass': '1' } }),
-    );
+    await omijajTurnstile(page, baseURL);
   });
 
   test.afterAll(async () => {
