@@ -18,10 +18,10 @@ import { UpoDownload } from '@/components/invoices/upo-download';
 
 type Stan = Parameters<typeof UpoDownload>[0]['upoStatus'];
 
-function ekran(upoStatus: Stan) {
+function ekran(upoStatus: Stan, ksefNumber: string | null = '1234567890-20261017-ABC') {
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(
-    <UpoDownload invoiceId="i-1" upoStatus={upoStatus} ksefNumber="1234567890-20261017-ABC" />,
+    <UpoDownload invoiceId="i-1" upoStatus={upoStatus} ksefNumber={ksefNumber} />,
   );
   return {
     tekst: (host.textContent ?? '').replace(/\s+/g, ' '),
@@ -38,11 +38,17 @@ describe('UPO na stronie faktury', () => {
     expect(tekst).toContain('nie udało się jeszcze pobrać');
     expect(tekst).toContain('Nie musisz nic robić');
     expect(tekst).toContain('pokaże się w tym miejscu');
+    // Wyjście dla klienta także wtedy, gdy automat już nie ponawia (błąd trwały).
+    expect(tekst).toContain('napisz do pomocy FaktWay');
 
     expect(tekst).not.toMatch(/w trakcie generowania/i);
     expect(tekst).not.toMatch(/\d|minut|godzin|wkrótce|za chwilę/i);
     expect(kolko).toBe(false);
     expect(przyciski).toEqual([]);
+  });
+
+  it('failed bez numeru KSeF: nic nie pokazuje, więc nie twierdzi, że faktura jest przyjęta', () => {
+    expect(ekran('failed', null).tekst).toBe('');
   });
 
   it.each([['pending'], [null], [undefined]] as Stan[][])('%s: tekst i kółko jak dotąd', (stan) => {

@@ -12,6 +12,8 @@ export function PracownikAkcje({ biuroId, pracownik }: { biuroId: string; pracow
   const nowaRola = pracownik.rola === 'wlasciciel' ? 'pracownik' : 'wlasciciel';
 
   const usun = () => {
+    // Członkostwo w firmie klienta odbiera RPC `revoke_membership` (00103: właściciel
+    // albo administrator tej firmy) z ekranu Ustawienia, zakładka „Zespół”.
     const pytanie =
       `Usunąć ${kto} z biura? Straci dostęp do panelu biura. Konto zostaje.\n\n` +
       'Dostęp do firm klientów zostaje. Trzeba go odebrać osobno w każdej firmie, w ustawieniach zespołu. ' +

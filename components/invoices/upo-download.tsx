@@ -64,7 +64,11 @@ export function UpoDownload({
   };
 
   // `failed` ma i wpis, który automat jeszcze ponawia, i wpis po błędzie trwałym
-  // (lib/ksef/upo-limits.ts), więc tekst musi być prawdziwy w obu przypadkach.
+  // (lib/ksef/upo-limits.ts); po trwałym `download-upo` wysyła alarm do operatora
+  // (test: upo-tenant-boundaries.test.ts, „UPO zamknięte”).
+  // Tekst jest prawdziwy w obu przypadkach, a pomoc to wyjście, gdy plik nie przychodzi.
+  // Numer KSeF jest tu zawsze (warunek wyżej), a stronę faktury dzieli od tego
+  // komponentu jeszcze `ksef_status === 'accepted'`.
   if (upoStatus === 'failed') {
     return (
       <div className="flex items-center gap-3 border bg-muted/40 p-4">
@@ -73,7 +77,8 @@ export function UpoDownload({
           <p className="text-sm font-medium">UPO nie udało się jeszcze pobrać</p>
           <p className="text-muted-foreground text-xs">
             Faktura jest przyjęta w KSeF. Brakuje tylko pliku UPO i sprawdzamy to. Nie musisz nic
-            robić. Gdy plik będzie, pokaże się w tym miejscu.
+            robić. Gdy plik będzie, pokaże się w tym miejscu. Jeśli potrzebujesz go już teraz,
+            napisz do pomocy FaktWay.
           </p>
         </div>
       </div>
