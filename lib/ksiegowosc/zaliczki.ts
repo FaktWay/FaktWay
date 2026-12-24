@@ -298,7 +298,7 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
  * z faktury. To samo sprawdza zapis (00268), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
  */
 async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, wpisane: ReadonlyMap<string, WpisanyDzien>): Promise<Set<string>> {
-  type Wiersz = { id: string; gross_total: number | string | null; currency: string | null; wartosc: number | string | null };
+  type Wiersz = { id: string; gross_total: number | string | null; currency: string | null; wartosc: unknown };
   const zaliczki = new Map<string, Wiersz>();
   for (const porcja of porcje(wpisane.keys())) {
     const odczyt = await readCompletePagesByKey<Wiersz>('zaliczki z wpisanym dniem wykonania', ({ afterId, limit, count, head }) => {
@@ -321,7 +321,7 @@ async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, s
   const pelne = new Set<string>();
   for (const [zamowienie, lista] of zamowienia) {
     const razem = lista.reduce((s, z) => s + toGrosze(Number(z?.gross_total ?? 0)), 0);
-    if (lista.every((z) => z && z.wartosc !== null && toGrosze(Number(z.wartosc)) === razem && waluta(z.currency) === waluta(lista[0]?.currency ?? null))) pelne.add(zamowienie);
+    if (lista.every((z) => z && typeof z.wartosc === 'number' && toGrosze(z.wartosc) === razem && waluta(z.currency) === waluta(lista[0]?.currency ?? null))) pelne.add(zamowienie);
   }
   return pelne;
 }
