@@ -15,7 +15,7 @@ import { loadCompanyPdfLogo } from '@/lib/pdf/logo-odczyt';
 import { noteDraftSchema, noteIssueDateError, type NoteDraftInput } from '@/lib/noty/schemat';
 import { NOTE_TEXTS, noteEmailLimitMessage, noteIssuedLockedMessage } from '@/lib/noty/teksty';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { ActionAuthError, requireUserAndActiveOrg, type AuthContext } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireUserAndActiveOrg, type AuthContext, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 /**
  * Noty obciążeniowe i uznaniowe (plan kompletnej aplikacji, krok 2.9,
@@ -54,9 +54,9 @@ function rpcClient(supabase: AuthContext['supabase']): SupabaseClient {
   return supabase as unknown as SupabaseClient;
 }
 
-async function writerContext(): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
+async function writerContext(formTenant?: FormTenantCheck): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
   try {
-    const ctx = await requireUserAndActiveOrg();
+    const ctx = await requireUserAndActiveOrg(formTenant);
     if (!canWriteNotes(ctx.role)) return { ok: false, error: NOTE_TEXTS.role };
     return { ok: true, ctx };
   } catch (err) {
@@ -77,9 +77,9 @@ async function whyNotDraft(supabase: AuthContext['supabase'], tenantId: string, 
  * trafienia GUS z zapisem do bazy). Nota dalej bierze kontrahenta wyłącznie
  * z bazy firmy, więc identyfikator czytamy z bazy klientem z sesji.
  */
-export async function addNoteContractorAction(nip: string): Promise<AddNoteContractorResult> {
+export async function addNoteContractorAction(nip: string, expectedTenantId: string): Promise<AddNoteContractorResult> {
   const clean = (typeof nip === 'string' ? nip : '').replace(/\D/g, '');
-  const auth = await writerContext();
+  const auth = await writerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   const lookup = await lookupBuyerAction(clean);
   if (!lookup.success) return { success: false, error: lookup.error };

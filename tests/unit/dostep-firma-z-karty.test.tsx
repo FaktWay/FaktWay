@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** Link dla księgowej i adres kalendarza: utworzenie i odebranie odsyłają firmę z otwartej karty (UX-01). */
-const m = vi.hoisted(() => ({ utworzLink: vi.fn(), odbierzLink: vi.fn(), utworzAdres: vi.fn(), usunAdres: vi.fn(), platnosc: vi.fn(), portal: vi.fn(), przypomnienia: vi.fn(), ukryj: vi.fn(), usun: vi.fn() }));
+const m = vi.hoisted(() => ({ utworzLink: vi.fn(), odbierzLink: vi.fn(), utworzAdres: vi.fn(), usunAdres: vi.fn(), platnosc: vi.fn(), portal: vi.fn(), przypomnienia: vi.fn(), ukryj: vi.fn(), usun: vi.fn(), wysylka: vi.fn(), archiwum: vi.fn(), produkt: vi.fn(), cena: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/components/settings/accountant-actions', () => ({ createAccountantTokenAction: m.utworzLink, revokeAccountantTokenAction: m.odbierzLink }));
@@ -12,6 +12,12 @@ vi.mock('@/components/settings/calendar-feed-actions', () => ({ createCalendarFe
 vi.mock('@/app/(dashboard)/settings/billing/actions', () => ({ startCheckoutAction: m.platnosc, openCustomerPortalAction: m.portal }));
 vi.mock('@/app/actions/reminders', () => ({ updateReminderSettingsAction: m.przypomnienia }));
 vi.mock('@/app/actions/numeracja', () => ({ setInvoiceSeriesActiveAction: m.ukryj, deleteInvoiceSeriesAction: m.usun }));
+vi.mock('@/app/actions/exports', () => ({ updateAccountantSettingsAction: m.wysylka, triggerCoPilotNowAction: vi.fn() }));
+vi.mock('@/app/actions/archiwum', () => ({ requestDocumentArchiveAction: m.archiwum, getDocumentArchiveLinkAction: vi.fn() }));
+vi.mock('@/app/actions/produkty', () => ({
+  deleteProductAction: m.produkt, deleteContractorPriceAction: m.cena, listContractorOptionsAction: async () => ({ ok: true, items: [] }),
+  listContractorPricesAction: async () => ({ ok: true, items: [{ contractorId: 'k-1', contractorName: 'Klient', contractorNip: '', priceNet: 1, priceGross: null }] }),
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
@@ -21,6 +27,9 @@ const { PlanCards } = await import('@/app/(dashboard)/settings/billing/_componen
 const { PortalButton } = await import('@/app/(dashboard)/settings/billing/_components/portal-button');
 const { ReminderSettingsForm } = await import('@/components/reminders/reminder-settings-form');
 const { InvoiceNumberingForm } = await import('@/components/settings/invoice-numbering-form');
+const { CoPilotSettingsForm } = await import('@/components/exports/co-pilot-settings-form');
+const { DocumentArchiveForm } = await import('@/components/settings/document-archive-form');
+const { ProductsList } = await import('@/app/(dashboard)/produkty/_components/products-list');
 
 let root: Root;
 let host: HTMLElement;
@@ -85,4 +94,22 @@ it('przypomnienia i serie numerów', async () => {
   expect(m.przypomnienia).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'firma-karty');
   expect(m.ukryj).toHaveBeenCalledExactlyOnceWith('s-1', false, 'firma-karty');
   expect(m.usun).toHaveBeenCalledExactlyOnceWith('s-1', 'firma-karty');
+});
+
+it('wysyłka dla księgowej i paczka archiwum', async () => {
+  await pokaz(<><CoPilotSettingsForm initialSettings={null} recentJobs={[]} /><DocumentArchiveForm canRequest orders={[]} today="2026-12-24" /></>);
+  await kliknij('Zapisz ustawienia');
+  await kliknij('Pobierz archiwum');
+  expect(m.wysylka).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'firma-karty');
+  expect(m.archiwum).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'archive' }), 'firma-karty');
+});
+
+it('katalog: usunięcie produktu i ceny kontrahenta', async () => {
+  const produkt = { id: 'p-1', name: 'Szkolenie', unit: 'godz.', defaultPriceNet: 10, defaultVatRate: '23', isArchived: false, useCount: 0 };
+  await pokaz(<ProductsList contractorPrices rows={[produkt as never]} />);
+  await kliknij('Usuń');
+  await kliknij('Ceny');
+  await act(async () => { document.querySelector<HTMLElement>('[role="dialog"] li button')!.click(); });
+  expect(m.produkt).toHaveBeenCalledExactlyOnceWith('p-1', 'firma-karty');
+  expect(m.cena).toHaveBeenCalledExactlyOnceWith('p-1', 'k-1', 'firma-karty');
 });

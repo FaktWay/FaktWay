@@ -24,6 +24,7 @@ import { JPK_SCHEMA_ERROR_MESSAGES } from '@/lib/exports/jpk-schema-check';
 import { MissingTaxpayerEmailError } from '@/lib/exports/jpk-v7m-generator';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { SUSPENDED_EXPORT_FORMATS } from '@/lib/exports/suspended-formats';
+import { tenantChangedMessage } from '@/lib/supabase/auth-context';
 
 /**
  * Poprawka Bartosza 21.10.2026 (przeprojektowanie Księgowości): nieudany
@@ -154,6 +155,11 @@ describe('exportFixFor — prawdziwe błędy z lib/', () => {
 });
 
 describe('friendlyStartError', () => {
+  it('odmowa z firmą karty dochodzi do klienta w całości', () => {
+    // Tekst jak z `tenantChangedMessage`; „spróbuj ponownie” prowadziłoby donikąd.
+    expect(friendlyStartError(tenantChangedMessage('Firma B'))).toBe(tenantChangedMessage('Firma B'));
+  });
+
   it('daty → „Popraw daty okresu.”; powód wyłączenia bez zmian; reszta ogólnie', () => {
     expect(friendlyStartError('Niepoprawny format dat (YYYY-MM-DD)')).toBe('Popraw daty okresu.');
     expect(friendlyStartError('Data końcowa < początkowa')).toBe('Popraw daty okresu.');

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { RiAddLine, RiSearchLine } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -59,6 +60,7 @@ export default async function ProductsPage({
     : `/produkty?${[qParam, 'zarchiwizowane=1'].filter(Boolean).join('&')}`;
 
   return (
+    <FirmaKarty id={tenantId}>
     <div className='ff-page-fill flex flex-col gap-6'>
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <div>
@@ -115,5 +117,6 @@ export default async function ProductsPage({
         </Card>
       )}
     </div>
+    </FirmaKarty>
   );
 }
