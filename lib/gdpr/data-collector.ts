@@ -123,7 +123,8 @@ const SECTIONS = {
   },
   deletion_requests: {
     table: 'gdpr_deletion_requests',
-    columns: 'id, status, scheduled_for, processing_started_at, executed_at, cancel_reason, ip_address, user_agent, created_at',
+    // Data żądania to `requested_at` (00051); tabela nie ma `created_at`, a zła kolumna psuje cały eksport.
+    columns: 'id, status, requested_at, scheduled_for, processing_started_at, executed_at, cancel_reason, ip_address, user_agent',
     by: 'user_id',
   },
   newsletter: { table: 'newsletter_subscribers', columns: 'email, source, created_at, unsubscribed_at', by: 'email' },

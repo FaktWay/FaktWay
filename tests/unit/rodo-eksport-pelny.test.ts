@@ -92,7 +92,7 @@ beforeEach(() => {
     ],
     organization_join_requests: [{ id: 'j1', requested_by_user_id: USER, organization_id: 'org-2', status: 'pending', message: 'Cześć', created_at: '2026-05-01' }],
     organization_invitations: [{ id: 'i1', email: EMAIL, organization_id: 'org-1', role: 'admin', token_hash: SECRET, invited_by: OTHER, invited_at: '2026-01-01' }],
-    gdpr_deletion_requests: [{ id: 'g1', user_id: USER, status: 'canceled', scheduled_for: '2026-06-15', cancel_token_hash: SECRET, created_at: '2026-06-01' }],
+    gdpr_deletion_requests: [{ id: 'g1', user_id: USER, status: 'canceled', scheduled_for: '2026-06-15', cancel_token_hash: SECRET, requested_at: '2026-06-01' }],
     newsletter_subscribers: [{ id: 'n1', email: EMAIL, source: 'blog', created_at: '2026-01-05', unsubscribed_at: null }],
     invoice_form_drafts: [
       { id: 'd1', tenant_id: 'org-1', user_id: USER, request_key: 'k-1', form_values: { buyerName: 'Acme' }, updated_at: '2026-11-15' },
@@ -121,7 +121,7 @@ describe('eksport danych konta — pełny zakres osoby (AUD-76)', () => {
     ]);
     expect(data.join_requests).toHaveLength(1);
     expect(data.invitations_received).toEqual([expect.objectContaining({ organization_id: 'org-1', role: 'admin' })]);
-    expect(data.deletion_requests).toEqual([expect.objectContaining({ status: 'canceled' })]);
+    expect(data.deletion_requests).toEqual([expect.objectContaining({ status: 'canceled', requested_at: '2026-06-01' })]);
     expect(data.newsletter).toEqual([expect.objectContaining({ source: 'blog' })]);
     expect(data.email_bounces).toEqual([expect.objectContaining({ bounce_type: 'soft' })]);
     // Krok 2.8 (00207): kopie robocze formularza faktury, z danymi nabywcy wpisanymi przez osobę.
