@@ -78,12 +78,20 @@ test.describe('Analizy (plan Finora E7)', () => {
    * a półprzezroczysty tekst dał fałszywy brak kontrastu. Test zatrzymuje te
    * animacje na początku, żeby ta chwila była zawsze taka sama, potem puszcza
    * je dziesięć razy wolniej. Skan po `poAnimacjach` ma być czysty.
+   *
+   * Animacja trwa 220 ms, a `getAnimations()` nie oddaje zakończonej (wypełnienie
+   * `backwards`). Gdy klatka przycięła się na dłużej, `animationstart` przychodził po
+   * końcu i nie było czego zatrzymać (24.12.2026, zadanie 159173514007). Dlatego do
+   * zatrzymania animacja trwa godzinę, a potem wraca do 220 ms.
    */
   test('a11y zalogowana: skan czeka na koniec animacji wejścia (/analizy/koszty)', async ({ authenticatedContext }) => {
     const page = await authenticatedContext.newPage();
     await page.addInitScript(() => {
       const okno = window as unknown as { __wstrzymane: Animation[] };
       okno.__wstrzymane = [];
+      const wolno = new CSSStyleSheet();
+      wolno.replaceSync('.ff-route-template, .ff-route-content { animation-duration: 3600s !important; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, wolno];
       document.addEventListener(
         'animationstart',
         () => {
@@ -91,6 +99,7 @@ test.describe('Analizy (plan Finora E7)', () => {
             const nazwa = (animacja as CSSAnimation).animationName;
             if (nazwa === 'ff-route-enter' && !okno.__wstrzymane.includes(animacja)) {
               animacja.pause();
+              animacja.effect?.updateTiming({ duration: 220 });
               animacja.currentTime = 20;
               okno.__wstrzymane.push(animacja);
             }

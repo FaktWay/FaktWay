@@ -111,7 +111,9 @@ const supabase = {
   },
 };
 
-const { pobierzJpkV7mAction, wyslijJpkV7mAction } = await import('@/app/actions/ksiegowosc-vat');
+const { pobierzJpkV7mAction: akcjaPobierzJpkV7m, wyslijJpkV7mAction } = await import('@/app/actions/ksiegowosc-vat');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkV7mAction = (dane: Parameters<typeof akcjaPobierzJpkV7m>[0]) => akcjaPobierzJpkV7m(dane, 'firma-1');
 
 const kody = (xml: string) => sprawdzJpkV7m(xml, '2026-08').map((a) => a.kod);
 
@@ -435,7 +437,7 @@ describe('wpięcie w akcje VAT: plik z błędem nie trafia do klienta ani do MF'
     ['P_51 sprzeczne z P_38 i P_48', p51Rozjechane, JPK04],
   ])('wysyłka: %s daje tę samą odmowę, bez wiersza w bazie i bez bramki MF', async (_opis, podmiana, kod) => {
     mocks.podmiana = podmiana;
-    expect(await wyslijJpkV7mAction(WYSYLKA)).toEqual({ success: false, error: ODMOWA(kod) });
+    expect(await wyslijJpkV7mAction(WYSYLKA, 'firma-1')).toEqual({ success: false, error: ODMOWA(kod) });
     expect(mocks.wyslij).not.toHaveBeenCalled();
     expect(mocks.zapisy).toEqual([]);
     expect(mocks.sentryKomunikat).toHaveBeenCalledWith(expect.stringContaining(kod), expect.objectContaining({ tags: expect.objectContaining({ straznik: 'jpk-v7m', kod }) }));
@@ -448,7 +450,7 @@ describe('wpięcie w akcje VAT: plik z błędem nie trafia do klienta ani do MF'
     expect(pobrany.success && pobrany.xml).toBe(mocks.ostatni);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'jpk_v7m.downloaded' }));
 
-    expect(await wyslijJpkV7mAction(WYSYLKA)).toEqual({ success: true, numer: NUMER, duplikat: false });
+    expect(await wyslijJpkV7mAction(WYSYLKA, 'firma-1')).toEqual({ success: true, numer: NUMER, duplikat: false });
     expect(mocks.wyslij).toHaveBeenCalledTimes(1);
     expect(mocks.zapisy).toContain('insert');
     expect(mocks.sentryKomunikat).not.toHaveBeenCalled();

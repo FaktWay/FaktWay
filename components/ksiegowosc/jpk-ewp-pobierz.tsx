@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { pobierzJpkEwpAction, pobierzJpkPkpirAction } from '@/app/actions/ksiegowosc-ewidencja';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -17,6 +18,7 @@ import { saveBlob } from '@/lib/download';
  * każdym pobraniu (jak dane autoryzujące w D9).
  */
 export function JpkEwpPobierz({ rok, doMiesiaca, plik = 'JPK_EWP' }: { rok: number; doMiesiaca: number; plik?: 'JPK_EWP' | 'JPK_PKPIR' }) {
+  const firma = useFirmaKarty();
   const [imie, setImie] = useState('');
   const [nazwisko, setNazwisko] = useState('');
   const [dataUrodzenia, setDataUrodzenia] = useState('');
@@ -27,7 +29,7 @@ export function JpkEwpPobierz({ rok, doMiesiaca, plik = 'JPK_EWP' }: { rok: numb
     startTransition(async () => {
       setBlad(null);
       const akcja = plik === 'JPK_PKPIR' ? pobierzJpkPkpirAction : pobierzJpkEwpAction;
-      const wynik = await akcja({ rok, doMiesiaca, imie, nazwisko, dataUrodzenia });
+      const wynik = await akcja({ rok, doMiesiaca, imie, nazwisko, dataUrodzenia }, firma);
       if (wynik.success) {
         saveBlob(new Blob([wynik.xml], { type: 'application/xml' }), wynik.nazwa);
         toast.success(`Plik ${plik} pobrany`);
