@@ -49,6 +49,8 @@ interface Okres {
  * (także późniejszym, bo odpowiedź klienta cofa odliczenie) i z zapłatą w okresie albo w miesiącu przed nim (metoda
  * kasowa, przelew z końca miesiąca). To nadzbiór: dokładny wybór robi `wybierzKosztyOkresu`. Data wystawienia jest
  * z kosztu, nie z faktury: klient może ją przy koszcie poprawić, a miesiąc wystawienia liczy się wtedy z poprawionej.
+ * `paid_at` to w bazie `DATE` (00177), polski dzień bez godziny, więc granice `gte` i `lte` obejmują cały okres.
+ * Koszty z innego środowiska KSeF odrzuca `wybierzKosztyOkresu`.
  */
 export async function kosztyKsefSprzedOkresu<T extends WierszKosztu>(
   supabase: SupabaseClient,
@@ -156,7 +158,7 @@ async function fakturyKosztow(supabase: SupabaseClient, tenantId: string, ids: r
 
 interface KorektaKasowa {
   numer: string;
-  /** Miesiąc numeru KSeF, czyli otrzymania. */
+  /** Miesiąc numeru KSeF, czyli otrzymania; przy dwóch możliwych wcześniejszy. */
   miesiac: string;
   f: FakturaKosztu;
   poprawiane: CorrectedInvoiceRef[];
@@ -195,6 +197,7 @@ async function korektyKasowe(supabase: SupabaseClient, tenantId: string): Promis
   const faktury = await fakturyKosztow(supabase, tenantId, zmniejszajace.map((k) => k.ksef_invoice_id));
   return zmniejszajace.flatMap((k) => {
     const f = faktury.get(k.ksef_invoice_id);
+    // Z dwóch możliwych dni wcześniejszy: zatrzymuje o miesiąc więcej, nigdy mniej.
     const dzien = f ? dniNumeru(f)[0] : undefined;
     // Nieznane P_16 też się liczy: to może być korekta faktury z metodą kasową.
     if (!f || !dzien || metodaKasowa(f) === false) return [];
@@ -232,6 +235,7 @@ const dzien = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\
 export async function wybierzKosztyOkresu<T extends WierszKosztu>(
   supabase: SupabaseClient,
   tenantId: string,
+  environment: KsefEnvironment,
   { periodStart, periodEnd }: Okres,
   koszty: readonly T[],
 ): Promise<OdliczeniaOkresu & { koszty: { wiersz: T; odmowa: string | null }[] }> {
@@ -240,9 +244,15 @@ export async function wybierzKosztyOkresu<T extends WierszKosztu>(
   const zKsef = koszty.filter((k) => typeof k.ksef_invoice_id === 'string' && Number(k.vat_deductible_amount ?? 0) !== 0);
   const faktury = await fakturyKosztow(supabase, tenantId, zKsef.map((k) => k.ksef_invoice_id as string));
 
-  const opisane = zKsef.map((k) => {
+  const obce = new Set<string>();
+  const opisane = zKsef.flatMap((k) => {
     const f = faktury.get(k.ksef_invoice_id as string);
     if (!f) throw new Error(`koszt ${k.id}: nie ma faktury KSeF, z której powstał`);
+    // Faktura ze środowiska testowego nie daje odliczenia na produkcji (i odwrotnie).
+    if (f.ksef_environment !== environment) {
+      obce.add(k.id);
+      return [];
+    }
     const dni = dniNumeru(f);
     const tresc: KosztWTresci = {
       id: k.id,
@@ -252,7 +262,7 @@ export async function wybierzKosztyOkresu<T extends WierszKosztu>(
       zaplacono: dzien(k.paid_at),
     };
     const wejscie: KosztKsefWejscie = { ...tresc, metodaKasowa: metodaKasowa(f), zmniejsza: Number(k.vat_deductible_amount) < 0, wplyw: null, otrzymanie: null };
-    return { k, f, tresc, wejscie, okres: okresZDanych(wejscie, dni) };
+    return [{ k, f, tresc, wejscie, okres: okresZDanych(wejscie, dni) }];
   });
 
   const doPytania = opisane.filter(({ okres }) => okres.stan === 'brak' && okres.pytania.length > 0 && okres.miesiace.some(wOkresie));
@@ -263,6 +273,7 @@ export async function wybierzKosztyOkresu<T extends WierszKosztu>(
   const poId = new Map(opisane.map((o) => [o.k.id, o]));
   const kasowe: { indeks: number; f: FakturaKosztu; tresc: KosztWTresci; miesiac: string }[] = [];
   for (const wiersz of koszty) {
+    if (obce.has(wiersz.id)) continue;
     const o = poId.get(wiersz.id);
     if (!o) {
       if (wiersz.issue_date >= periodStart && wiersz.issue_date <= periodEnd) wynik.koszty.push({ wiersz, odmowa: null });

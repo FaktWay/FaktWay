@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { dzienDozwolony, okresOdliczenia, wplywMozeBycPozniej, type KosztKsefWejscie } from '@/lib/exports/okres-vat';
@@ -92,6 +94,18 @@ describe('miesiąc odliczenia VAT z kosztu z KSeF', () => {
     // 29.01.2027 to piątek, 31.03.2027 środa, 30.12.2027 czwartek przed roboczym piątkiem, 30.04.2027 piątek.
     const dni = ['2027-01-28', '2027-01-29', '2027-01-30', '2027-01-31', '2027-03-30', '2027-03-31', '2027-04-29', '2027-04-30', '2027-12-30', '2027-12-31'];
     expect(dni.filter(wplywMozeBycPozniej)).toEqual(['2027-01-29', '2027-01-30', '2027-01-31', '2027-03-31', '2027-04-30', '2027-12-31']);
+  });
+});
+
+describe('00266: rodzaje odpowiedzi', () => {
+  it('każda migracja, która zmienia listę rodzajów, powtarza wszystkie wcześniejsze', () => {
+    const listy = readdirSync('supabase/migrations').sort().flatMap((plik) => {
+      const m = /CONSTRAINT odpowiedzi_ksiegowe_rodzaj_check\s+CHECK \(rodzaj IN \(([^)]*)\)/.exec(readFileSync(`supabase/migrations/${plik}`, 'utf8'));
+      return m ? [{ plik, rodzaje: [...m[1]!.matchAll(/'([a-z_]+)'/g)].map((x) => x[1]!) }] : [];
+    });
+    expect(listy.length).toBeGreaterThan(1);
+    listy.slice(1).forEach((l, i) => expect(l.rodzaje, l.plik).toEqual(expect.arrayContaining(listy[i]!.rodzaje)));
+    expect(listy.at(-1)!.rodzaje).toEqual(expect.arrayContaining(['odliczenie_otrzymanie', 'odliczenie_wplyw']));
   });
 });
 

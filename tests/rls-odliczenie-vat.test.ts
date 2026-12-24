@@ -28,14 +28,14 @@ const bezBledu = ({ error }: { error: unknown }) => {
 };
 
 /** Koszt ze skrzynki KSeF: faktura otrzymana i wydatek. */
-async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: string; p16: 1 | 2 | null; zaplacono?: string; dataKosztu?: string; zmniejsza?: object[] }): Promise<string> {
+async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: string; srodowisko?: 'test' | 'production'; p16: 1 | 2 | null; zaplacono?: string; dataKosztu?: string; zmniejsza?: object[] }): Promise<string> {
   n += 1;
   const koniec = String(n).padStart(12, '0');
   const znak = k.zmniejsza ? -1 : 1;
   const [faktura, wydatek] = [`f0781111-0000-4000-8000-${koniec}`, `f0782222-0000-4000-8000-${koniec}`];
   bezBledu(await admin.from('invoices').insert({
     id: faktura, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: `FZ/${n}`, invoice_type: 'VAT', invoice_kind: 'regular', issue_date: k.wystawiony,
-    seller_nip: '1234567890', buyer_nip: '9480000014', net_total: 1000, vat_total: 230, gross_total: 1230, ksef_status: 'accepted', ksef_environment: 'test',
+    seller_nip: '1234567890', buyer_nip: '9480000014', net_total: 1000, vat_total: 230, gross_total: 1230, ksef_status: 'accepted', ksef_environment: k.srodowisko ?? 'test',
     ksef_number: k.ksefNumer ?? `1234567890-20270610-${koniec}-00`, ksef_accepted_at: k.numer, xml_storage_path: 'x.xml', seller_data: { nip: '1234567890' }, buyer_data: { nip: '9480000014' },
     fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 }, ...(k.zmniejsza ? { correctedInvoices: k.zmniejsza } : {}) } },
   }));
@@ -54,7 +54,7 @@ async function wybor(mies: string, client: SupabaseClient = owner) {
   const { data, error } = await client.from('expenses').select(kolumny).eq('tenant_id', FIRMA).gte('issue_date', okres.periodStart).lte('issue_date', okres.periodEnd);
   if (error) throw error;
   const dobrane = await kosztyKsefSprzedOkresu<WierszKosztu>(client, FIRMA, 'test', okres, kolumny);
-  return wybierzKosztyOkresu(client, FIRMA, okres, [...(data as WierszKosztu[]), ...dobrane]);
+  return wybierzKosztyOkresu(client, FIRMA, 'test', okres, [...(data as WierszKosztu[]), ...dobrane]);
 }
 /** Numery kosztów miesiąca; z gwiazdką te bez ustalonego miesiąca. */
 async function miesiac(mies: string, client: SupabaseClient = owner): Promise<string[]> {
@@ -122,6 +122,16 @@ describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdz
     await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-04-08' }); // FZ/2: kwiecień, z korektą
     await koszt({ wystawiony: '2027-02-10', numer: '2027-02-10T10:00:00+00:00', p16: 1, zmniejsza: [{ ksefNumber: '1234567890-20270610-000000000002-00' }] }); // FZ/3
     expect([await miesiac('2027-02'), await miesiac('2027-03'), await miesiac('2027-04')]).toEqual([['FZ/3*'], [], ['FZ/1', 'FZ/2*']]);
+  });
+
+  it('zapłata z pierwszego i ostatniego dnia miesiąca należy do niego, a koszt z innego środowiska KSeF nie należy nigdzie', async () => {
+    const styczen = { wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1 } as const;
+    await koszt({ ...styczen, zaplacono: '2027-04-01' }); // FZ/1
+    // 30.04.2027 to ostatni dzień roboczy miesiąca, więc należy do kwietnia albo maja: brak w obu.
+    await koszt({ ...styczen, zaplacono: '2027-04-30' }); // FZ/2
+    await koszt({ ...styczen, zaplacono: '2027-04-08', srodowisko: 'production' }); // FZ/3
+    await koszt({ wystawiony: '2027-03-28', numer: '2027-04-02T10:00:00+00:00', p16: 2, srodowisko: 'production' }); // FZ/4
+    expect([await miesiac('2027-01'), await miesiac('2027-03'), await miesiac('2027-04'), await miesiac('2027-05')]).toEqual([[], [], ['FZ/1', 'FZ/2*'], ['FZ/2*']]);
   });
 
   it('korekta zatrzymuje tylko fakturę, którą może poprawiać', async () => {
