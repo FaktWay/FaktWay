@@ -212,6 +212,9 @@ export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): P
   return [...wynik.values()].sort((a, b) => Number(a.odpowiedz !== null) - Number(b.odpowiedz !== null) || a.faktura.dataWystawienia.localeCompare(b.faktura.dataWystawienia));
 }
 
+/** Pytania z odczytu ewidencji, KPiR albo faktur roku. Odczyt bez tego pola (sprzed drugiego PR zadania Z-074) niczego nie pyta i liczy z samych dat. */
+export const pytaniaOdczytu = (odczyt: { ok: true; pytania?: readonly Pytanie[] }): readonly Pytanie[] => odczyt.pytania ?? [];
+
 export const kluczOdpowiedzi = (dotyczy: DotyczyPytania, id: string) => `${dotyczy}:${id}`;
 
 export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {

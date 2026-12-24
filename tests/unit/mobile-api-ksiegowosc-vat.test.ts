@@ -288,6 +288,8 @@ describe('GET /api/mobile/v1/ksiegowosc/vat', () => {
       expect.objectContaining({ id: WYS_ID, stan: 'Odrzucony', przyjeta: false, testowe: true, numer: 'b7a0', doWplatyGr: 18_000, odmowa: expect.stringContaining('Kod MF 401: Weryfikacja negatywna.') }),
     ]);
     expect(body.miesiace[0]).toBe('2026-11');
+    // Z-074: lista pytań o VAT jest w kontrakcie, na razie pusta.
+    expect(body).toHaveProperty('pytania', []);
   });
 
   it('nieznana nadwyżka: bez kwot, zdanie strony i pole; nadwyżka z MF: bez pola', async () => {
