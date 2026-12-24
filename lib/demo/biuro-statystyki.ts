@@ -15,8 +15,8 @@ const SPOLKI = 12;
 /** Tyle działalności z zestawu rozlicza VAT. */
 const PODATNICY_VAT = 36;
 
-/** Nazwy jak w filtrze na ekranie „Klienci”; `Record` wymusza komplet stanów. */
-const ETAPY: Readonly<Record<StanKlienta, { nazwa: string; klienci: number }>> = {
+/** Nazwy jak w filtrze na ekranie „Klienci”; `Record` wymusza komplet stanów. Przykład to zakończony miesiąc, więc bez „trwa”. */
+const ETAPY: Readonly<Record<Exclude<StanKlienta, 'trwa'>, { nazwa: string; klienci: number }>> = {
   brak_dokumentow: { nazwa: 'Brak dokumentów', klienci: 4 },
   bez_ksef: { nazwa: 'Bez połączenia z KSeF', klienci: 2 },
   do_decyzji: { nazwa: 'Do decyzji', klienci: 9 },

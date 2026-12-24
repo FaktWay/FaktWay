@@ -345,6 +345,50 @@ describe.skipIf(!hasDatabase)('karty kosztów FLO na bazie (Z-006)', () => {
     expect(await listProposals()).toEqual([]);
   });
 
+  it('brakujący dokument (Z-105): euro bez kursu zostaje w euro, a 1300 nowszych kosztów nie zasłania cyklu', async () => {
+    for (const mm of ['08', '09', '10']) {
+      await koszt({
+        seller_name: 'Hosting Testowy', issue_date: `2026-${mm}-05`, ocr_extracted_data: { currency: 'EUR' }, is_deductible: false,
+      });
+    }
+    await ok(
+      admin.from('expenses').insert(
+        Array.from({ length: 1300 }, (_, i) => ({
+          tenant_id: ORG_A, created_by: id[ORG_A], source: 'manual', seller_name: `Zakup ${i}`,
+          issue_date: '2026-11-03', net_amount: 81.3, vat_amount: 18.7, gross_amount: 100, is_reviewed: true,
+        })),
+      ),
+    );
+    expect(await brakujace()).toMatchObject({ outcome: 'created' });
+    expect((await otwarta('expense.missing')).body).toContain('koszt: Hosting Testowy (zwykle 100,00 EUR). W tym');
+  });
+
+  it('reguła z NIP (Z-105): liczy się koszt tej firmy w dowolnym zapisie numeru, po skasowaniu NIP reguła nie powstaje', async () => {
+    const NIP = '5260250995';
+    const nowa = async (sellerName: string) => {
+      await createProposal(
+        buildRuleProposal({
+          tenantId: ORG_A, sellerName, sellerNip: NIP, categoryLabel: 'biurowe', kpirColumn: 'col_13', amounts: [100, 100], now: LISTOPAD,
+        })!,
+      );
+      return otwarta('expense.rule');
+    };
+    const reguly = async () =>
+      (await ok(admin.from('categorization_rules').select('match_type, match_value').eq('tenant_id', ORG_A))).data;
+
+    await koszt({ tenant_id: ORG_B, created_by: id[ORG_B], seller_nip: NIP });
+    await koszt({ seller_nip: null });
+    await koszt({ seller_nip: `${NIP}1` });
+    expect(await zgoda(await nowa('Dostawca testowy'))).toMatchObject({
+      ok: false, reason: 'stale', message: expect.stringContaining('Dane się zmieniły'),
+    });
+    expect(await reguly()).toEqual([]);
+
+    await koszt({ seller_nip: 'PL 526-025-09-95' });
+    expect(await zgoda(await nowa('Dostawca testowy'))).toEqual({ ok: true });
+    expect(await reguly()).toEqual([{ match_type: 'nip', match_value: NIP }]);
+  });
+
   it('zgoda po odrzuceniu karty kosztu niczego nie wykonuje', async () => {
     const expenseId = await paragon();
     const przeglad = await otwarta('expense.review');

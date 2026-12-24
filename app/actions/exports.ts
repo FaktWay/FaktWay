@@ -54,13 +54,13 @@ export async function startExportAction(params: {
   includeIssued?: boolean;
   includeReceived?: boolean;
   includeCorrections?: boolean;
-}): Promise<
+}, expectedTenantId: string): Promise<
   | { success: true; jobId: string }
   | { success: false; error: string }
 > {
   let ctx;
   try {
-    ctx = await requireUserAndTenant(undefined, { allowReadOnly: true });
+    ctx = await requireUserAndTenant({ expectedTenantId }, { allowReadOnly: true });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };
@@ -128,7 +128,7 @@ export async function updateAccountantSettingsAction(settings: {
   include_received_invoices: boolean;
   include_corrections: boolean;
   cc_emails?: string[];
-}): Promise<
+}, expectedTenantId: string): Promise<
   | { success: true }
   // `mfaStepUp`: konto ma 2FA, a ta sesja (logowanie biometrią) kodu nie podała. Formularz pokazuje
   // wtedy przejście na ekran kodu (`MfaStepUpNotice`), nie sam tekst błędu.
@@ -136,7 +136,7 @@ export async function updateAccountantSettingsAction(settings: {
 > {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };
@@ -214,6 +214,7 @@ export async function updateAccountantSettingsAction(settings: {
 export async function triggerCoPilotNowAction(
   periodMonth: number,
   periodYear: number,
+  expectedTenantId: string,
 ): Promise<{ success: true; jobId: string } | { success: false; error: string }> {
   if (
     !Number.isInteger(periodMonth) ||
@@ -228,7 +229,7 @@ export async function triggerCoPilotNowAction(
 
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };
