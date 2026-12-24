@@ -15,10 +15,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
-const m = vi.hoisted(() => ({ forma: 'ryczalt', przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]> }));
+const m = vi.hoisted(() => ({ forma: 'ryczalt', etap: 'preferencyjny', przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]> }));
 
 const wersje = () => [
-  { id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: 'preferencyjny', zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false },
+  { id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: m.etap, zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false },
 ];
 // Telefon nie pokazuje miesięcy z przyszłości, więc „dziś” jest po rozliczanych miesiącach.
 vi.mock('@/lib/format/warsaw-date', async (orig) => ({ ...(await orig<typeof import('@/lib/format/warsaw-date')>()), todayInWarsaw: () => '2027-03-02' }));
@@ -75,7 +75,7 @@ const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta } = await import('@/lib/biuro/k
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 
 beforeEach(() => {
-  Object.assign(m, { forma: 'ryczalt', przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] });
+  Object.assign(m, { forma: 'ryczalt', etap: 'preferencyjny', przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] });
   m.tabele = {
     global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
     biuro_klienci: [{ biuro_id: 'biuro-A', tenant_id: FIRMA }],
@@ -136,6 +136,11 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   it.each([[6_000_001], [15_000_000], [31_000_000]])('ryczałt z przychodem %i gr: bez podpisu sekcji ZUS nie wiadomo, czy próg jest dobry', async (przychodGr) => {
     m.przychodGr = przychodGr;
     expect((await zdrowotna('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('ponad próg') });
+  });
+
+  it.each([[200_000], [4_500_000]])('etat obok, przychód %i gr: składki może nie być (art. 82 ust. 9b), a płaca minimalna stoi w sekcji ZUS bez podpisu', async (przychodGr) => {
+    Object.assign(m, { etap: 'etat_obok', przychodGr });
+    expect((await zdrowotna('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
   });
 
   it('sprzedaż auta firmowego: nieoznaczona ponad progiem to brak, oznaczona nie wchodzi do progu', async () => {
