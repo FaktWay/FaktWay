@@ -162,6 +162,12 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     }
   });
 
+  it('odpowiedź w nowszej wersji nie działa wstecz, a powód wskazuje wersję bez odpowiedzi', async () => {
+    ustaw({}, { ...NIE, id: 'p2', valid_from: '2026-11-01' });
+    expect((await policz()).spoleczne.ok).toBe(true);
+    expect(await brak('2026-10')).toContain('W ustawieniach podatkowych od 01.01.2026 brakuje odpowiedzi');
+  });
+
   it('nieznana wartość z bazy to brak, a nie kwota', async () => {
     ustaw({ ...NIE, zus_inne_osoby: 'moze' });
     expect(await brak()).toContain(INNE);

@@ -16,6 +16,7 @@
  */
 
 import { monthLabel } from '@/lib/expenses/month';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
 import type { EtapZus, WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 export const ODPOWIEDZI = ['nie', 'tak', 'nie_wiem'] as const;
@@ -84,7 +85,8 @@ export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | nul
     if (odpowiedz === undefined || odpowiedz === 'nie') continue;
     if (odpowiedz === 'tak') return `${p.tak}, ${nieLiczymy} ${GDZIE_KWOTA} ${ZMIANA}`;
     if (odpowiedz === 'nie_wiem') return `W ustawieniach podatkowych na pytanie ${p.oCo} jest odpowiedź „nie wiem”, ${nieLiczymy} ${ZMIANA}`;
-    return `W ustawieniach podatkowych brakuje odpowiedzi na pytanie ${p.oCo}, ${nieLiczymy} Odpowiada się ${GDZIE}`;
+    // Każda wersja ustawień ma własne odpowiedzi, więc powód mówi, której brakuje.
+    return `W ustawieniach podatkowych od ${formatIsoDatePl(wersja.validFrom)} brakuje odpowiedzi na pytanie ${p.oCo}, ${nieLiczymy} Odpowiada się ${GDZIE}`;
   }
   return null;
 }
