@@ -89,7 +89,7 @@ const pytanie: Row = {
 /** Zgoda, która zamknęła kartę: ta sama chwila co `executed_at` (Z-109). */
 const nieWiem: Row = {
   id: id(40), tenant_id: T, proposal_id: id(20), user_id: id(2), consumed_at: '2026-12-06T10:00:00Z',
-  snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: [{ id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' }] } },
+  snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: [{ id: 'inne', label: 'Inne' }, { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' }] } },
 };
 
 let tabele: MemoryTables;
