@@ -125,10 +125,12 @@ describe('dzień usługi albo dostawy', () => {
 });
 
 describe('formularz kosztu', () => {
-  it('obca waluta bez kraju: pytanie, a wybrana odpowiedź idzie do zapisu', async () => {
+  it('obca waluta bez kraju: pytanie ze skutkiem, a wybrana odpowiedź idzie do zapisu', async () => {
     await pokaz(koszt());
     expect(lista()!.value).toBe('');
+    expect(host.textContent).toContain('Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT');
     await wybierz('nie');
+    expect(host.textContent).not.toContain('Bez odpowiedzi');
     expect(await zapisz()).toMatchObject({ sellerAbroad: 'nie' });
   });
 

@@ -513,6 +513,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                     </SelectContent>
                   </Select>
                   <p className="text-muted-foreground text-xs">
+                    {spozaPolski === null && rozpoznajZakupZZagranicy(kosztZFormularza) === 'pytanie' ? 'Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ' : ''}
                     Gdy firma z zagranicy nie doliczyła VAT, nalicza go kupujący, a rozlicza go księgowa.
                   </p>
                 </Field>

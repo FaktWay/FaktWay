@@ -2,14 +2,17 @@
  * Zakup bez VAT na dokumencie od firmy z zagranicy (Z-101).
  *
  * VAT od takiego zakupu nalicza kupujący (art. 17 ust. 1 pkt 3-5 ustawy o VAT): reklamy,
- * program w abonamencie, towar z innego kraju UE. Tu jest samo rozpoznanie i odpowiedź
- * przy koszcie; odmowa kwot VAT i pliku JPK_V7M przychodzi w następnym PR (Z-101).
- * Dokument z obcym VAT (hotel, paliwo) tu nie należy.
+ * program w abonamencie, towar z innego kraju UE. FaktWay go nie liczy, więc odmawia:
+ * miesiąc nie ma kwot VAT ani pliku JPK_V7M, a powód podaje numer dokumentu. KPiR,
+ * ryczałt i składki się nie zmieniają. Dokument z obcym VAT (hotel, paliwo) tu nie należy.
  *
  * Bez zależności serwerowych: rozpoznania używa też formularz kosztu.
  */
 
-import type { StanPrzyKoszcie } from '@/lib/expenses/pojazd-z-ue';
+import { readCompletePagesByKey, type KeysetPageQuery } from '@/lib/accounting/read-complete-pages';
+import { shiftMonth } from '@/lib/expenses/month';
+import { stanyPojazdow, zamykaBiuro, type StanPrzyKoszcie } from '@/lib/expenses/pojazd-z-ue';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
 
 /** Odpowiedź na pytanie przy koszcie, w `expenses.ocr_extracted_data`. Pole opcjonalne. */
@@ -88,4 +91,151 @@ export function czyPytacOSprzedawce(k: KosztDoRozpoznania): boolean {
  */
 export function czyPokazacPoleSprzedawcy(pojazd: StanPrzyKoszcie | 'blad' | null): boolean {
   return pojazd !== null && pojazd !== 'blad' && pojazd.stan === 'zwykly' && (!pojazd.maBiuro || pojazd.mozeZamknac);
+}
+
+export interface ZakupZZagranicy {
+  id: string;
+  /** Data wystawienia, RRRR-MM-DD. */
+  data: string;
+  /** Dzień usługi albo dostawy z dokumentu; null, gdy go nie podaje. */
+  dzienUslugi: string | null;
+  dokument: string;
+  rozpoznanie: Exclude<Rozpoznanie, null>;
+}
+
+/**
+ * Miesiące (RRRR-MM), do których może należeć VAT od zakupu: wystawienia i usługi albo dostawy.
+ * Gdy fakturę wystawiono później niż w miesiącu po dostawie, także miesiąc po dostawie: przy towarze
+ * z UE obowiązek powstaje najpóźniej 15. dnia tego miesiąca (art. 20 ust. 5 ustawy o VAT).
+ */
+export function miesiaceZakupu(z: Pick<ZakupZZagranicy, 'data' | 'dzienUslugi'>): string[] {
+  const wystawienia = z.data.slice(0, 7);
+  if (z.dzienUslugi === null) return [wystawienia];
+  const uslugi = z.dzienUslugi.slice(0, 7);
+  const poDostawie = shiftMonth(uslugi, 1);
+  return [...new Set([wystawienia, uslugi, ...(poDostawie < wystawienia ? [poDostawie] : [])])];
+}
+
+type Wiersz = KosztDoRozpoznania & { id: string; issue_date: string; document_number: string | null };
+interface Zapytanie {
+  eq(kolumna: string, wartosc: string): Zapytanie;
+  gte(kolumna: string, wartosc: string): Zapytanie;
+  lte(kolumna: string, wartosc: string): Zapytanie;
+  gt(kolumna: string, wartosc: string): Zapytanie;
+  order(kolumna: string, opcje: { ascending: boolean }): Zapytanie;
+  limit(n: number): PromiseLike<{ data: Wiersz[] | null; count: number | null; error: { message: string } | null }>;
+}
+/** Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny, bo typy nie znają filtra po polu JSON. */
+interface KlientBazy {
+  from(tabela: 'expenses'): { select(kolumny: string, opcje?: { count: 'exact'; head: boolean }): Zapytanie };
+}
+
+const KOLUMNY = 'id, source, ksef_invoice_id, seller_nip, vat_amount, vat_rate, issue_date, document_number, ocr_extracted_data';
+/** `service_date` z odczytu zdjęcia (`lib/ocr/schema.ts`): dzień usługi albo dostawy. */
+const DZIEN_USLUGI = 'ocr_extracted_data->>service_date';
+
+/**
+ * Zakupy z zagranicy z okresu [od, do], także z wyłączonym „Uwzględnij w KPiR”: VAT nie zależy od tego,
+ * czy zakup jest kosztem. Błąd odczytu rzuca, bo bez tej listy VAT wyszedłby za niski.
+ */
+export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ZakupZZagranicy[]> {
+  const czytaj = (kolumna: string, odDnia: string) =>
+    readCompletePagesByKey<Wiersz>('zakupy z zagranicy', ({ afterId, limit, count, head }: KeysetPageQuery) => {
+      const q = (client as KlientBazy)
+        .from('expenses').select(KOLUMNY, count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId).gte(kolumna, odDnia).lte(kolumna, doDnia);
+      return (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
+    });
+  // Drugi odczyt sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
+  const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
+  const [zOkresu, zUsluga] = await Promise.all([czytaj('issue_date', od), czytaj(DZIEN_USLUGI, poprzedni)]);
+
+  const zakupy = new Map<string, ZakupZZagranicy>();
+  for (const w of [...zOkresu, ...zUsluga]) {
+    const rozpoznanie = rozpoznajZakupZZagranicy(w);
+    if (rozpoznanie === null) continue;
+    const dzien = odczytKosztu(w).service_date;
+    const zakup: ZakupZZagranicy = {
+      id: w.id,
+      data: w.issue_date,
+      dzienUslugi: typeof dzien === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dzien) ? dzien : null,
+      dokument: w.document_number?.trim() || 'bez numeru',
+      rozpoznanie,
+    };
+    if (miesiaceZakupu(zakup).some((m) => m >= od.slice(0, 7) && m <= doDnia.slice(0, 7))) zakupy.set(w.id, zakup);
+  }
+  return [...zakupy.values()].sort((a, b) => a.data.localeCompare(b.data) || a.dokument.localeCompare(b.dokument, 'pl'));
+}
+
+/** Początek powodu: rozpoznaje go historia eksportu. */
+export const ODMOWA_ZAKUPU_Z_ZAGRANICY = 'Zakup od firmy z zagranicy: ';
+
+/** Najwyżej trzy dokumenty z datą (i dniem usługi z innego miesiąca), reszta liczbą. */
+function lista(zakupy: readonly ZakupZZagranicy[]): string {
+  const usluga = (z: ZakupZZagranicy) =>
+    z.dzienUslugi !== null && z.dzienUslugi.slice(0, 7) !== z.data.slice(0, 7) ? ` (usługa albo dostawa: ${formatIsoDatePl(z.dzienUslugi)})` : '';
+  const nazwy = zakupy.slice(0, 3).map((z) => `${z.dokument} z ${formatIsoDatePl(z.data)}${usluga(z)}`).join(', ');
+  return zakupy.length > 3 ? `${nazwy} (i jeszcze ${zakupy.length - 3})` : nazwy;
+}
+
+const przy = (zakupy: readonly ZakupZZagranicy[]) => `przy ${zakupy.length === 1 ? 'koszcie' : 'kosztach'} ${lista(zakupy)}`;
+
+const podzial = (zakupy: readonly ZakupZZagranicy[]) => ({
+  pewne: zakupy.filter((z) => z.rozpoznanie === 'zakup'),
+  pytania: zakupy.filter((z) => z.rozpoznanie === 'pytanie'),
+});
+
+/**
+ * Powód braku VAT u czynnego podatnika: dokumenty, skutek i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
+ * Firma z biurem nie dostaje pytania: jej VAT liczy program biura.
+ */
+export function powodZakupuZZagranicy(zakupy: readonly ZakupZZagranicy[], zBiurem: boolean): string {
+  const { pewne, pytania } = podzial(zakupy);
+  const czesci: string[] = [];
+  if (pewne.length > 0) {
+    czesci.push(
+      `${przy(pewne)} VAT nalicza kupujący, a FaktWay go nie liczy, więc za ten miesiąc nie ma kwot VAT ani pliku JPK_V7M. ` +
+        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : 'Ten VAT rozlicza księgowa. Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.'),
+    );
+  }
+  if (pytania.length > 0) {
+    czesci.push(
+      `${przy(pytania)} nie widać, czy sprzedawca jest spoza Polski. Wtedy VAT nalicza kupujący, więc do wyjaśnienia nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ` +
+        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : 'Odpowiedź wybiera się przy tym koszcie na stronie faktway.pl, w polu „Sprzedawca spoza Polski”.'),
+    );
+  }
+  return czesci.map((c, i) => (i === 0 ? ODMOWA_ZAKUPU_Z_ZAGRANICY + c : `Poza tym ${c}`)).join(' ');
+}
+
+/** Odmowa kwot VAT i pliku JPK_V7M za okres; powód jest w treści. */
+export class ZakupZZagranicyError extends Error {
+  constructor(powod: string) {
+    super(powod);
+    this.name = 'ZakupZZagranicyError';
+  }
+}
+
+/** Rzuca `ZakupZZagranicyError`, gdy w okresie jest zakup z zagranicy albo koszt bez odpowiedzi. */
+export async function odmowPrzyZakupieZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<void> {
+  const zakupy = await czytajZakupyZZagranicy(client, tenantId, od, doDnia);
+  if (zakupy.length > 0) throw new ZakupZZagranicyError(powodZakupuZZagranicy(zakupy, await zamykaBiuro(client, tenantId)));
+}
+
+/**
+ * Firma zwolniona z VAT: zdanie o osobnej deklaracji (art. 99 ust. 8 i 9 ustawy o VAT) w miesiącu z takim zakupem, inaczej null.
+ * „Może”, bo np. towar z UE do 50 000 zł rocznie jej nie wymaga (art. 10). Samochodu z UE (Z-093) tu nie ma: nowy ma własną deklarację, VAT-10.
+ */
+export async function zdanieDlaZwolnionej(client: unknown, tenantId: string, od: string, doDnia: string): Promise<string | null> {
+  const wszystkie = await czytajZakupyZZagranicy(client, tenantId, od, doDnia);
+  if (wszystkie.length === 0) return null;
+  const pojazdy = await stanyPojazdow(client, tenantId);
+  const { pewne, pytania } = podzial(wszystkie.filter((z) => !pojazdy.has(z.id)));
+  const zdania: string[] = [];
+  if (pewne.length > 0) {
+    zdania.push(`Zakup od firmy z zagranicy (${pewne.length === 1 ? 'koszt' : 'koszty'} ${lista(pewne)}) może jednak wymagać osobnej deklaracji: VAT-8 albo VAT-9M. Ustala to księgowa.`);
+  }
+  if (pytania.length > 0) {
+    zdania.push(`P${przy(pytania).slice(1)} nie widać, czy sprzedawca jest spoza Polski. Taki zakup może wymagać osobnej deklaracji: VAT-8 albo VAT-9M, a ustala to księgowa.`);
+  }
+  return zdania.length > 0 ? zdania.join(' ') : null;
 }

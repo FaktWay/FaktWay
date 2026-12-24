@@ -98,7 +98,7 @@ export async function czytajPojazdyZUe(client: unknown, tenantId: string, od: st
 }
 
 /** Czy sprawę zamyka biuro (00258); biuro bez dostępu do firmy się nie liczy. */
-async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> {
+export async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> {
   const { data, error } = await (client as KlientBazy).rpc('pojazd_z_ue_zamyka_biuro', { p_tenant: tenantId });
   if (error || typeof data !== 'boolean') throw new Error(`Nie można odczytać biura firmy: ${error?.message ?? 'zła odpowiedź'}`);
   return data;

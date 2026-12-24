@@ -42,9 +42,15 @@ vi.mock('@/lib/ksiegowosc/wpisy-reczne', async (orig) => ({
 
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
+const bezKosztow: Record<string, unknown> = {};
+for (const m of ['select', 'eq', 'gte', 'lte', 'order']) bezKosztow[m] = () => bezKosztow;
+bezKosztow.limit = async () => ({ data: [], count: 0, error: null });
+
 /** Rozliczenia `tax_settlements` puste: nadwyżka z wpisu klienta (0 zł). */
 const client = {
   from: (tabela: string) => {
+    // Z-101: firma zwolniona pyta jeszcze o zakupy z zagranicy; tu ich nie ma.
+    if (tabela === 'expenses') return bezKosztow;
     if (tabela !== 'tax_settlements') throw new Error(tabela);
     const l: Record<string, unknown> = {};
     for (const m of ['select', 'eq', 'in']) l[m] = () => l;
