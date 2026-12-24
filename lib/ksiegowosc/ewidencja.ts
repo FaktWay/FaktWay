@@ -31,6 +31,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt } from '@/lib/format/pl';
 import { NAZWY_FORM, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { brakiOkresuFaktury, uwagaOkresu, type OkresFaktury } from '@/lib/ksiegowosc/pytania';
 import { brakPowiazaniaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem, type BezPowiazaniaZaliczki, type GrupaZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 /** Słownik K_9 JPK_EWP(4) w punktach bazowych: 17, 15, 14, 12,5, 12, 10, 8,5, 5,5 i 3 %. */
@@ -82,6 +83,8 @@ export interface FakturaEwidencji {
   korektaZaliczki?: boolean;
   /** Dokument zaliczki, którego FaktWay nie rozliczy (import bez powiązań, różne waluty): zawsze brak. */
   bezPowiazania?: BezPowiazaniaZaliczki | null;
+  /** Usługa rozliczana okresami (R-0039-v4, Z-074); bez tego pola dzień przychodu wynika z dat. */
+  okres?: OkresFaktury | null;
   /** Pozycje, gdy choć jedna ma własną stawkę ryczałtu; null, gdy żadna nie ma. */
   pozycje: Array<{ nettoGr: number; stawkaRyczaltu: number | string | null }> | null;
 }
@@ -180,10 +183,12 @@ export const kluczKursu = (waluta: string, dzien: string) => `${waluta.toUpperCa
  * Wyjątek (RP-KOR-01, D35): korekta z błędu rachunkowego albo oczywistej
  * omyłki wchodzi w dniu przychodu faktury pierwotnej. Inne przyczyny i brak
  * przyczyny (korekty sprzed 00222): dzień wystawienia korekty.
+ * Usługa za okres i jej korekta sprzed końca okresu: ostatni dzień okresu (R-0039-v4).
  */
 export function dzienPrzychodu(
-  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny'>>,
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny' | 'okres'>>,
 ): string {
+  if (f.okres?.stan === 'dzien') return f.okres.dzien;
   if (f.rodzaj === 'korekta') {
     return f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? f.dzienPierwotny : f.dataWystawienia;
   }
@@ -402,6 +407,9 @@ function stawkiFaktury(f: FakturaEwidencji, wersja: WersjaProfilu, kwotaGr: numb
   return { czesci: [...grupy].map(([stawkaPb, gr]) => ({ stawkaPb, kwotaGr: gr })).filter((c) => c.kwotaGr !== 0) };
 }
 
+/** Dzień przychodu z samych dat, bez okresu usługi. */
+const dzienZDat = (f: FakturaEwidencji): string => dzienPrzychodu({ ...f, okres: null });
+
 function uwagiFaktury(f: FakturaEwidencji): string[] {
   if (f.rodzaj === 'korekta') {
     return f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny
@@ -501,6 +509,12 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
   );
 
   for (const f of wejscie.faktury) {
+    const okresNieznany = brakiOkresuFaktury(f, dzienZDat(f));
+    if (okresNieznany) {
+      const doEwidencji = okresNieznany.filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
+      braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
+      continue;
+    }
     const dzien = dzienPrzychodu(f);
     if (!wRoku(dzien, rok)) continue;
 
@@ -558,7 +572,7 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       continue;
     }
 
-    const uwagi = uwagiFaktury(f);
+    const uwagi = [...uwagiFaktury(f), ...uwagaOkresu(f.okres, dzienZDat(f))];
     let czesci = stawki.czesci;
     if (f.waluta.toUpperCase() !== 'PLN') {
       const kurs = wejscie.kursy.get(kluczKursu(f.waluta, dzien));
@@ -581,7 +595,8 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
 
     for (const c of czesci) {
       wiersze.push({
-        dataWpisu: f.dataWystawienia,
+        // Faktura z grudnia za styczeń należy do ewidencji stycznia, więc wpis nie może być z poprzedniego roku.
+        dataWpisu: f.okres?.stan === 'dzien' && dzien > f.dataWystawienia ? dzien : f.dataWystawienia,
         dataPrzychodu: dzien,
         dowod: f.numer,
         numerKsef: f.numerKsef,
