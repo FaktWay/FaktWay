@@ -167,7 +167,10 @@ interface Zapytanie {
   order(kolumna: string, opcje: { ascending: boolean }): Zapytanie;
   limit(n: number): PromiseLike<{ data: unknown; count: number | null; error: { message: string } | null }>;
 }
-/** Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny: filtra po polu JSON ani tabeli z 00262 nie ma w typach. */
+/**
+ * Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny: filtra po polu JSON ani tabeli z 00262 nie ma w typach.
+ * 00262 jest na main i wgrywa się PRZED wdrożeniem, więc brak tabeli to błąd odczytu, a nie „brak odpowiedzi”.
+ */
 interface KlientBazy {
   from(tabela: 'expenses' | 'zakupy_z_zagranicy'): { select(kolumny: string, opcje?: { count: 'exact'; head: boolean }): Zapytanie };
 }
@@ -183,6 +186,10 @@ const PORCJA = 100;
  * czy zakup jest kosztem. Błąd odczytu rzuca, bo bez tej listy VAT wyszedłby za niski.
  */
 export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ZakupZZagranicy[]> {
+  return (await czytajOkres(client, tenantId, od, doDnia)).zakupy;
+}
+
+async function czytajOkres(client: unknown, tenantId: string, od: string, doDnia: string): Promise<{ zakupy: ZakupZZagranicy[]; obcyVat: ReadonlySet<string> }> {
   const czytaj = <T extends { id: string }>(tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie) =>
     readCompletePagesByKey<T>('zakupy z zagranicy', async ({ afterId, limit, count, head }: KeysetPageQuery) => {
       const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
@@ -216,7 +223,8 @@ export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, 
     };
     if (miesiaceZakupu(zakup).some((m) => m >= od.slice(0, 7) && m <= doDnia.slice(0, 7))) zakupy.push(zakup);
   }
-  return zakupy.sort((a, b) => a.data.localeCompare(b.data) || a.dokument.localeCompare(b.dokument, 'pl'));
+  zakupy.sort((a, b) => a.data.localeCompare(b.data) || a.dokument.localeCompare(b.dokument, 'pl'));
+  return { zakupy, obcyVat: new Set(zapisy.filter((z) => z.odpowiedz === 'obcy_vat').map((z) => z.expense_id)) };
 }
 
 /** Początek powodu: rozpoznaje go historia eksportu. */
@@ -239,26 +247,29 @@ const podzial = (zakupy: readonly ZakupZZagranicy[]) => ({
 
 const GDZIE_ODPOWIEDZ = 'Odpowiedź wybiera się przy tym koszcie na stronie faktway.pl, w polu „Sprzedawca spoza Polski”.';
 
+const BEZ_KWOT = 'nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc';
+
 /**
  * Powód braku VAT u czynnego podatnika: dokumenty, skutek i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
- * Firma z biurem nie dostaje pytania: jej VAT liczy program biura.
+ * Klient firmy z biurem nie dostaje pytania: jej VAT liczy program biura. Samochód z UE (Z-093) trafia tu tylko
+ * w miesiącu dnia odbioru z dokumentu; pola o sprzedawcy przy nim nie ma, więc powód do niego nie odsyła.
  */
-export function powodZakupuZZagranicy(zakupy: readonly ZakupZZagranicy[], zBiurem: boolean): string {
-  const { pewne, pytania } = podzial(zakupy);
+export function powodZakupuZZagranicy(zakupy: readonly ZakupZZagranicy[], zBiurem: boolean, samochody: ReadonlySet<string> = new Set()): string {
+  const auta = zakupy.filter((z) => samochody.has(z.id));
+  const { pewne, pytania } = podzial(zakupy.filter((z) => !samochody.has(z.id)));
+  const kto = zBiurem ? 'biuro rachunkowe' : 'księgowa';
   const czesci: string[] = [];
+  if (auta.length > 0) {
+    czesci.push(`${przy(auta)} (samochód z innego kraju UE) VAT nalicza kupujący, a FaktWay go nie liczy, więc ${BEZ_KWOT}. Rozlicza go ${kto}, a źle odczytany dzień dostawy poprawimy po zgłoszeniu w Pomocy.`);
+  }
   if (pewne.length > 0) {
-    czesci.push(
-      `${przy(pewne)} VAT nalicza kupujący, a FaktWay go nie liczy, więc za ten miesiąc nie ma kwot VAT ani pliku JPK_V7M. ` +
-        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : 'Ten VAT rozlicza księgowa. Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.'),
-    );
+    czesci.push(`${przy(pewne)} VAT nalicza kupujący, a FaktWay go nie liczy, więc ${BEZ_KWOT}. Rozlicza go ${kto}.${zBiurem ? '' : ' Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.'}`);
   }
   if (pytania.length > 0) {
-    czesci.push(
-      `${przy(pytania)} nie widać, czy sprzedawca jest spoza Polski. Wtedy VAT nalicza kupujący, więc do wyjaśnienia nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ` +
-        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : GDZIE_ODPOWIEDZ),
-    );
+    czesci.push(`${przy(pytania)} nie widać, czy sprzedawca jest spoza Polski. Wtedy VAT nalicza kupujący, więc do wyjaśnienia ${BEZ_KWOT}.${zBiurem ? '' : ` ${GDZIE_ODPOWIEDZ}`}`);
   }
-  return czesci.map((c, i) => (i === 0 ? ODMOWA_ZAKUPU_Z_ZAGRANICY + c : `Poza tym ${c}`)).join(' ');
+  if (zBiurem && pewne.length + pytania.length > 0) czesci.push('Dane sprzedawcy przy koszcie poprawia pracownik biura.');
+  return czesci.map((c, i) => (i === 0 ? ODMOWA_ZAKUPU_Z_ZAGRANICY + c : c.startsWith('przy ') ? `Poza tym ${c}` : c)).join(' ');
 }
 
 /** Odmowa kwot VAT i pliku JPK_V7M za okres; powód jest w treści. */
@@ -269,10 +280,15 @@ export class ZakupZZagranicyError extends Error {
   }
 }
 
-/** Rzuca `ZakupZZagranicyError`, gdy w okresie jest zakup z zagranicy albo koszt bez odpowiedzi. */
-export async function odmowPrzyZakupieZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<void> {
-  const zakupy = await czytajZakupyZZagranicy(client, tenantId, od, doDnia);
-  if (zakupy.length > 0) throw new ZakupZZagranicyError(powodZakupuZZagranicy(zakupy, await zamykaBiuro(client, tenantId)));
+/**
+ * Rzuca `ZakupZZagranicyError`, gdy w okresie jest zakup z zagranicy albo koszt bez odpowiedzi. Oddaje koszty
+ * z odpowiedzią „VAT innego kraju”: takiego VAT nie odlicza się w JPK_V7M, a odliczenie mogło się wpisać z odczytu.
+ */
+export async function odmowPrzyZakupieZZagranicy(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ReadonlySet<string>> {
+  const { zakupy, obcyVat } = await czytajOkres(client, tenantId, od, doDnia);
+  if (zakupy.length === 0) return obcyVat;
+  const [zBiurem, samochody] = await Promise.all([zamykaBiuro(client, tenantId), stanyPojazdow(client, tenantId)]);
+  throw new ZakupZZagranicyError(powodZakupuZZagranicy(zakupy, zBiurem, new Set(samochody.keys())));
 }
 
 /**

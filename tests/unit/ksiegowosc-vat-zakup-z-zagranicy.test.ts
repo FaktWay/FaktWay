@@ -99,7 +99,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('faktura za reklamy z Irlandii z 12.01.2027 na 200 EUR bez VAT', () => {
   it('VAT stycznia ma brak z numerem dokumentu, a grudzień i luty liczą się jak zawsze', async () => {
-    expect(await komunikatVat()).toMatch(/^Zakup od firmy z zagranicy: przy koszcie IE-77 z 12\.01\.2027 .*rozlicza księgowa/);
+    expect(await komunikatVat()).toMatch(/^Zakup od firmy z zagranicy: przy koszcie IE-77 z 12\.01\.2027 .*Rozlicza go księgowa/);
     expect((await vat('2026-12')).ok).toBe(true);
     expect((await vat('2027-02')).ok).toBe(true);
   });
@@ -183,6 +183,11 @@ describe('kwoty VAT stycznia', () => {
 
   it.each([
     ['faktura w euro od polskiej firmy z NIP', { seller_nip: POLSKI_NIP }, BEZ_KRAJU, true],
+    ['kraj na dokumencie to Polska, waluta obca', {}, { seller_country: 'PL' }, true],
+    ['firma z Irlandii z polskim NIP', { seller_nip: POLSKI_NIP }, {}, false],
+    ['stawka „oo” w złotych, bez kraju i bez NIP', { vat_rate: 'oo' }, { ...BEZ_KRAJU, currency: 'PLN' }, false],
+    ['dziesięć cyfr, które nie są polskim NIP', { seller_nip: '0123456780' }, BEZ_KRAJU, false],
+    ['odpowiedź: na dokumencie jest VAT innego kraju, choć odczyt go nie widział', {}, { vat_amount: 0 }, true, 'obcy_vat'],
     ['dokument z obcym VAT (hotel, paliwo)', { vat_amount: 80 }, { vat_amount: 19 }, true],
     ['hotel z obcym VAT, który klient wyzerował w formularzu', {}, { vat_amount: 7 }, true],
     ['odpowiedź: sprzedawca z Polski', {}, BEZ_KRAJU, true, 'nie'],
@@ -192,6 +197,26 @@ describe('kwoty VAT stycznia', () => {
     tabele.expenses = [reklamy(pola, odczyt)];
     if (odpowiedz) zapisz(odpowiedz);
     expect((await vat('2027-01')).ok).toBe(saKwoty);
+  });
+
+  it('VAT innego kraju z dokumentu w złotych nie wchodzi do odliczenia po odpowiedzi „obcy VAT”, a w KPiR nic się nie zmienia', async () => {
+    tabele.expenses = [reklamy({ net_amount: 420, vat_amount: 80, gross_amount: 500, vat_deductible_amount: 80, vat_rate: '23' }, { currency: 'PLN', seller_country: 'DE', vat_amount: 80 })];
+    const odliczenie = async () => {
+      const wynik = await vat('2027-01');
+      return wynik.ok && wynik.wynik?.ok ? wynik.wynik.naliczonyGr : null;
+    };
+    expect(await odliczenie()).toBe(8_000);
+    zapisz('obcy_vat');
+    expect(await odliczenie()).toBe(0);
+    expect((await eksport(false)).expenses).toMatchObject([{ vatAmount: 80, vatDeductibleAmount: 80 }]);
+  });
+
+  it('samochód z UE załatwiony, faktura z 20.03, odbiór 10.01: styczeń ma powód bez odsyłania do pola, którego przy nim nie ma', async () => {
+    tabele.expenses = [reklamy({ issue_date: '2027-03-20' }, { ...BEZ_KRAJU, service_date: '2027-01-10' })];
+    tabele.pojazdy_z_ue = [{ id: 's1', expense_id: 'reklamy', tenant_id: FIRMA, stan: 'zalatwione' }];
+    const powod = await komunikatVat();
+    expect(powod).toMatch(/IE-77 z 20\.03\.2027 \(usługa albo dostawa: 10\.01\.2027\) \(samochód z innego kraju UE\) .*Rozlicza go księgowa.*Pomocy\.$/);
+    expect(powod).not.toMatch(/Odpowiedź wybiera się|nie widać/);
   });
 
   it('koszt w obcej walucie bez kraju zatrzymuje VAT i pyta; po odpowiedzi „z Polski” kwoty wracają', async () => {
@@ -235,14 +260,14 @@ describe('treść powodu (NZ-TRESC-04)', () => {
   const zakup = (n: number, rozpoznanie: ZakupZZagranicy['rozpoznanie'] = 'zakup'): ZakupZZagranicy => ({ id: `z${n}`, data: '2027-01-12', dzienUslugi: null, dokument: `IE-${n}`, rozpoznanie });
 
   it.each([false, true])('dokument, skutek i co dalej, bez trybu rozkazującego i długich myślników (biuro: %s)', (biuro) => {
-    const powod = powodZakupuZZagranicy([zakup(1), zakup(2, 'pytanie')], biuro);
+    const powod = powodZakupuZZagranicy([zakup(1), zakup(2, 'pytanie'), zakup(3)], biuro, new Set(['z3']));
     expect(powod.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY)).toBe(true);
     expect(powod).not.toMatch(ZAKAZANE);
     expect(powod).not.toMatch(/[—–]/);
-    expect(powod).toMatch(/IE-1 z 12\.01\.2027.*nie ma kwot VAT ani pliku JPK_V7M.*Poza tym przy koszcie IE-2 z 12\.01\.2027 nie widać/);
+    expect(powod).toMatch(/przy koszcie IE-3 .*samochód.*Poza tym przy koszcie IE-1 z 12\.01\.2027.*nie ma kwot VAT ani pliku JPK_V7M.*Poza tym przy koszcie IE-2 z 12\.01\.2027 nie widać/);
     // Firma z biurem nie dostaje pytania: jej VAT liczy program biura.
     expect(powod.includes('Odpowiedź wybiera się')).toBe(!biuro);
-    expect(powod).toContain(biuro ? 'biuro rachunkowe' : 'rozlicza księgowa');
+    expect(powod).toContain(biuro ? 'Rozlicza go biuro rachunkowe' : 'Rozlicza go księgowa');
   });
 
   it('więcej niż trzy dokumenty: trzy numery i liczba reszty', () => {

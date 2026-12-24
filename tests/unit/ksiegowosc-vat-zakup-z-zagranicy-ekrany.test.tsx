@@ -53,8 +53,8 @@ type Baza = Parameters<typeof czytajTenMiesiac>[0];
 const baza = async () => (await klient()) as unknown as Baza;
 
 const POWOD =
-  'Zakup od firmy z zagranicy: przy koszcie IE-77 z 12.01.2027 VAT nalicza kupujący, a FaktWay go nie liczy, więc za ten miesiąc nie ma kwot VAT ani pliku JPK_V7M. ' +
-  'Ten VAT rozlicza księgowa. Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.';
+  'Zakup od firmy z zagranicy: przy koszcie IE-77 z 12.01.2027 VAT nalicza kupujący, a FaktWay go nie liczy, więc nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ' +
+  'Rozlicza go księgowa. Pomyłkę w odczycie poprawia się przy tym koszcie na stronie faktway.pl.';
 
 const tekst = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
 const stronaVat = async (month = '1') =>
@@ -130,11 +130,20 @@ describe('zakup od firmy z zagranicy: ten sam powód wszędzie', () => {
     expect(m.tables.export_jobs[0]).toMatchObject({ status: 'failed', error_message: POWOD });
   });
 
+  it('firma zwolniona: strona i telefon mówią o osobnej deklaracji tylko w miesiącu z takim zakupem', async () => {
+    m.tables.tenants![0]!.vat_exemption_basis = 'Art. 113 ust. 1 ustawy o VAT';
+    expect(await stronaVat()).toContain('VAT-8 albo VAT-9M');
+    expect((await telefon()).komunikat).toContain('VAT-8 albo VAT-9M');
+    const luty = await stronaVat('2');
+    expect(luty).toContain('nie składa JPK_V7M');
+    expect(luty).not.toContain('VAT-9M');
+  });
+
   it('firma z biurem: bez pytania i bez odsyłania do pola, a „Ten miesiąc” zostaje przy zasadzie biura', async () => {
     m.zBiurem = true;
     (m.tables.expenses![0]!.ocr_extracted_data as Record<string, unknown>).seller_country = undefined;
     const strona = await stronaVat();
-    expect(strona).toContain('Ten VAT rozlicza biuro rachunkowe, a pomyłkę');
+    expect(strona).toContain('Dane sprzedawcy przy koszcie poprawia pracownik biura.');
     expect(strona).not.toContain('Odpowiedź wybiera się');
     expect(await brakTenMiesiac()).toContain('VAT policzy biuro');
   });

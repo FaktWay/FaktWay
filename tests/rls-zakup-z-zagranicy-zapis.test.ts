@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { czytajZakupyZZagranicy, czytajZapisZakupu } from '@/lib/expenses/zakup-z-zagranicy';
+import { czytajZakupyZZagranicy, czytajZapisZakupu, odmowPrzyZakupieZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -131,6 +131,14 @@ describe.skipIf(!hasDatabase)('zakup z zagranicy: zapis odpowiedzi na prawdziwej
     }
     await zapisz('wlasciciel', k, SAMA, 'nie', '2026-12-15');
     expect(await czytajZakupyZZagranicy(admin, SAMA, '2026-12-01', '2027-03-31')).toEqual([]);
+  });
+
+  it.each([[SAMA, 'Rozlicza go księgowa'], [KLIENT, 'Rozlicza go biuro rachunkowe']])('odmowa VAT z sesji i z klucza serwisowego (kolejka eksportu): %s, %s', async (firma, kto) => {
+    await koszt(firma, { source: 'ocr_photo', ocr_extracted_data: { currency: 'EUR', seller_country: 'IE' } });
+    for (const klient of [await jako('wlasciciel', firma), admin]) {
+      await expect(odmowPrzyZakupieZZagranicy(klient, firma, '2027-01-01', '2027-01-31')).rejects.toThrow(kto);
+      expect((await odmowPrzyZakupieZZagranicy(klient, firma, '2027-02-01', '2027-02-28')).size).toBe(0);
+    }
   });
 
   it('brak roli, cudza firma, koszt z KSeF i zła odpowiedź: odmowa', async () => {

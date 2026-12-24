@@ -72,7 +72,7 @@ export function ZakupZZagranicyKarta({ tenantId, expenseId, zapisane, pytanie = 
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              {pytanie ? <p>Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc.</p> : null}
+              {pytanie ? <p>Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT ani pliku JPK_V7M za miesiąc faktury i miesiąc usługi.</p> : null}
               <p className="text-muted-foreground">Gdy firma z zagranicy nie doliczyła VAT, nalicza go kupujący, a rozlicza go księgowa.</p>
             </div>
             <div className="flex flex-col gap-2">

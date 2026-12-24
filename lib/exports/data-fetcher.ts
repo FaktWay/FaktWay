@@ -218,7 +218,7 @@ async function fetchExpensesForExport(
   // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
   const bezPojazdow = await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true });
   // Z-101: VAT od zakupu z zagranicy nalicza kupujący, a FaktWay go nie liczy, więc VAT i JPK_V7M odmawiają. KPiR bez zmian.
-  if (params.okresVat === true) await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd);
+  const obcyVat = params.okresVat === true ? await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd) : null;
   const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, bezPojazdow);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
@@ -262,7 +262,7 @@ async function fetchExpensesForExport(
     netAmount: Number(row.net_amount ?? 0),
     vatAmount: Number(row.vat_amount ?? 0),
     grossAmount: Number(row.gross_amount ?? 0),
-    vatDeductibleAmount: Number(row.vat_deductible_amount ?? 0),
+    vatDeductibleAmount: obcyVat?.has(String(row.id)) ? 0 : Number(row.vat_deductible_amount ?? 0),
     kpirColumn: typeof row.kpir_column === 'string' ? row.kpir_column : null,
     categoryLabel: typeof row.category_label === 'string' ? row.category_label : null,
   }));
