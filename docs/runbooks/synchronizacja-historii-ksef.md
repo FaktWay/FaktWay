@@ -78,7 +78,7 @@ pokazać fakturę wczytaną już pod dawnym numerem jako drugi dokument.
 **Poprawianie numeru w bazie (Z-108).** `cron.import-number-repair` (05:20, `lib/jobs/runners/numery-z-importu.ts`)
 zamienia dawny zapis na zwykły numer: bierze `numerZOryginalu`, a bez niego rozkodowany numer. Dawna jest faktura
 ze śladem importu (`fa3_data.import`) bez znacznika `numerRozkodowany`; nowy import zapisuje znacznik od razu.
-Zadanie nie rusza numeru wpisanego w FaktWay ani faktury, którą FaktWay wysłał do KSeF. Każda zmiana ma wpis
+Zadanie nie rusza numeru wpisanego w FaktWay, numeru z CSV (tam „&#47;” to treść pliku) ani faktury, którą FaktWay wysłał do KSeF. Każda zmiana ma wpis
 `invoice.import_number_corrected` (dawny i nowy numer). Od tej chwili JPK, lista, PDF i korekty podają zwykły numer,
 więc uwaga o korekcie JPK i ponownym CSV wyżej dotyczy także tych faktur.
 
@@ -87,7 +87,7 @@ Faktura, której zadanie nie może poprawić, ma jeden wpis `invoice.import_numb
 
 | `reason` | Co znaczy | Wyjście |
 |---|---|---|
-| `unsent_correction` | czeka niewysłana korekta z dawnym numerem; po zmianie KSeF by jej nie dostał | klient wysyła korektę albo usuwa jej szkic (odrzuconą najpierw przywraca do szkicu) i wystawia ją od nowa po poprawieniu numeru |
+| `unsent_correction` | czeka niewysłana korekta z dawnym numerem; po zmianie KSeF by jej nie dostał | klient wysyła korektę albo usuwa jej szkic i wystawia ją od nowa po poprawieniu numeru; odrzuconą i nieudaną trzeba najpierw przywrócić do szkicu (klient albo operator w `/admin/ksef`). Dopóki wysyłka korekt na produkcji jest wstrzymana, zostaje usunięcie szkicu |
 | `number_taken` | firma ma już fakturę z poprawnym numerem, zwykle tę samą sprzedaż wpisaną drugi raz | porównaj obie faktury (nabywca, dzień, kwota) i ustal z klientem, która jest właściwa; zbędny szkic usuwa klient, a zmiana przyjętej faktury tylko za zgodą właściciela |
 
 Błąd zadania (Sentry, `job: import-number-repair`, w szczegółach `invoiceIds`) nie zatrzymuje pozostałych faktur;

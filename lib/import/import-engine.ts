@@ -857,7 +857,7 @@ async function backfillImportedContent(
   try {
     const { data: row, error: readErr } = await supabase
       .from('invoices')
-      .select('internal_number, origin, notes, fa3_data, sale_date')
+      .select('internal_number, origin, notes, fa3_data, sale_date, updated_at')
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .single();
@@ -877,8 +877,11 @@ async function backfillImportedContent(
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .is('fa3_data->annotations', null)
+      // Z-108: zapis całego `fa3_data` nie może skasować śladu, który inne zadanie dopisało po odczycie.
+      .eq('updated_at', row.updated_at)
       .select('id');
     if (error) throw new Error(error.message);
+    if (!data?.length && stored.annotations == null) throw new Error('faktura zmieniła się w międzyczasie');
     if (data?.length) warnings.push(`${num}: uzupełniono datę sprzedaży i adnotacje z oryginału KSeF (faktura z wcześniejszego importu)`);
     return true;
   } catch (e) {

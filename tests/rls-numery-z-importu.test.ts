@@ -47,11 +47,11 @@ let licznik = 0;
 
 const plik = (numer: string) => `<Faktura><Podmiot1><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Firma Z-108</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 1</AdresL1><AdresL2>00-001 Warszawa</AdresL2></Adres></Podmiot1><Podmiot2><DaneIdentyfikacyjne><NIP>${NABYWCA}</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne><Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 2</AdresL1></Adres></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-09-10</P_1><P_2>${numer}</P_2><P_6>2026-09-10</P_6><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><Adnotacje><P_16>2</P_16><P_17>2</P_17><P_18>2</P_18><P_18A>2</P_18A><Zwolnienie><P_19N>1</P_19N></Zwolnienie><NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu><P_23>2</P_23><PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy></Adnotacje><RodzajFaktury>VAT</RodzajFaktury><FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FaWiersz></Fa></Faktura>`;
 
-const importuj = (xml: string, ksef: string | null) => processImportedInvoices({
+const importuj = (xml: string, ksef: string | null, source = 'jpk_fa') => processImportedInvoices({
   tenantId: FIRMA, importJobId: '01080108-0000-4000-8000-0000000000aa', catalogPolicy: { contractors: 'skip', products: 'skip' },
   ...(ksef
     ? { source: 'ksef_history', invoiceKsefStatus: 'accepted', ksefEnvironment: 'test' as const, invoices: [parseFa3Xml(xml, { ksefNumber: ksef })] }
-    : { source: 'jpk_fa', invoices: [parseFa3Xml(xml)] }),
+    : { source, invoices: [parseFa3Xml(xml)] }),
 });
 
 async function sprawdz<T>(zapytanie: PromiseLike<{ data: T; error: { message: string } | null }>): Promise<T> {
@@ -84,7 +84,10 @@ const dawna = async (zapis: string, zmiana: Record<string, unknown> = {}, ksef?:
 /** Baza jest wspólna dla testów, a zadanie obejmuje wszystkie firmy: odczyty zawężamy do firmy testu. */
 const klient = (awaria: Awaria = () => {}) => ({
   from: (t: string) => ({
-    select: (k: string) => admin.from(t).select(k).eq('tenant_id', FIRMA),
+    select: (k: string, o?: { count?: 'exact'; head?: boolean }) => {
+      const zapytanie = admin.from(t).select(k, o);
+      return t === 'invoice_line_items' ? zapytanie : zapytanie.eq('tenant_id', FIRMA);
+    },
     update: (p: Record<string, unknown>) => {
       const zapytanie = admin.from(t).update(p);
       const wyslij = zapytanie.then.bind(zapytanie);
@@ -171,21 +174,23 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     expect(await jpkV7m()).toEqual(['FV/1/2026', 'FV/2/2026']);
     for (const [przed, numer] of [[a, 'FV/1/2026'], [b, 'FV/2/2026']] as const) {
       const w = po.find((x) => x.id === przed.id)!;
-      const slad = { ...przed.fa3_data.import, numerRozkodowany: true, dawnyNumer: { numer: przed.internal_number, audyt: true } };
+      const slad = { ...przed.fa3_data.import, numerRozkodowany: true, dawnyNumer: { numer: przed.internal_number, od: expect.any(String) } };
       // Poza numerem, śladem importu i `updated_at` wiersz jest bez zmian.
       expect(w).toEqual({ ...przed, internal_number: numer, fa3_data: { ...przed.fa3_data, import: slad }, updated_at: w.updated_at });
-      expect(await audyt(w.id)).toEqual([{ action: 'invoice.import_number_corrected', metadata: { old_number: przed.internal_number, new_number: numer, source: 'system' } }]);
+      expect(await audyt(w.id)).toEqual([{ action: 'invoice.import_number_corrected', metadata: { old_number: przed.internal_number, new_number: numer, changed_at: (w.fa3_data.import!.dawnyNumer as { od: string }).od, source: 'system' } }]);
     }
 
-    expect(await przebieg()).toEqual({ poprawiona: 0, zostawiona: 0, bez_zmian: 0, bledy: [] });
+    // Dwie „bez zmian” to ponowne sprawdzenie świeżych poprawek.
+    expect(await przebieg()).toEqual({ poprawiona: 0, zostawiona: 0, bez_zmian: 2, bledy: [] });
     expect(await wszystkie()).toEqual(po);
+    expect(await audyt(a.id)).toHaveLength(1);
   });
 
   it('szkic z pliku, zakup i dawny import z origin app też dostają zwykły numer', async () => {
     const szkic = await dawna('FV&#47;3/2026', {}, null);
     const zakup = await dawna('FV&#47;4/2026', { direction: 'incoming' });
-    const app = await dawna('FV&#47;5/2026', { origin: 'app' });
-    expect([szkic.ksef_status, szkic.origin, app.notes]).toEqual(['draft', 'file_import', expect.stringMatching(/^\[import\]/)]);
+    const app = await dawna('FV&#47;5/2026', { origin: 'app', notes: 'notatka zmieniona przez klienta' });
+    expect([szkic.ksef_status, szkic.origin]).toEqual(['draft', 'file_import']);
     expect(await przebieg()).toMatchObject({ poprawiona: 3, bledy: [] });
     expect(await Promise.all([szkic, zakup, app].map(async (w) => (await czytaj(w.id)).internal_number))).toEqual(['FV/3/2026', 'FV/4/2026', 'FV/5/2026']);
   });
@@ -206,13 +211,23 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
 
     it.each([
       ['numer wpisany ręcznie, także z notatką „[import]”', { origin: 'app', notes: '[import] wpisane przez klienta', fa3_data: { internalNumber: 'FV&#47;1/2026' } }],
-      ['faktura wystawiona w FaktWay', { origin: 'app', notes: null }],
+      ['faktura wystawiona w FaktWay', { origin: 'app', notes: null, fa3_data: { internalNumber: 'FV&#47;1/2026', lines: [] } }],
       ['szkic z importu zapisany potem w formularzu', { origin: 'file_import', fa3_data: { internalNumber: 'FV&#47;1/2026' } }],
       ['faktura wysłana stąd do KSeF', { submitted_to_ksef_at: '2026-09-10T10:00:00Z' }],
       ['faktura z kolejki offline', { offline_idempotency_key: '01080108-0003-4000-8000-000000000001' }],
       ['faktura po nieudanej wysyłce', { ksef_status: 'failed' }],
     ])('%s', async (_opis, zmiana) => {
       expect(await bezZmian(await dawna('FV&#47;1/2026', zmiana))).toEqual([]);
+    });
+
+    it('numer z CSV: ten sam plik poda go drugi raz i nie tworzy drugiej faktury', async () => {
+      // Parsery CSV nie rozkodowują odwołań, więc „&#47;” to numer z pliku, przed Z-013 i dziś.
+      const csv = () => importuj(plik('FV&amp;#47;1/2026'), null, 'fakturownia_csv');
+      expect(await csv()).toMatchObject({ invoicesImported: 1 });
+      const w = await postarz((await wszystkie())[0]!, 'FV&#47;1/2026');
+      expect(await bezZmian(w)).toEqual([]);
+      expect(await csv()).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
+      expect(await wszystkie()).toHaveLength(1);
     });
 
     it('faktura z próbą wysyłki i oryginał zapisany po decyzji o duplikacie', async () => {
@@ -277,14 +292,40 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     expect(await audyt(w.id)).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ reason: 'number_taken', other_invoice_id: innaId }) })]);
   });
 
-  it('korekta zapisana z dawnym numerem w trakcie przebiegu: numer wraca, korekta da się wysłać', async () => {
+  it.each([
+    ['przed zmianą numeru', 1, (t: string, o: string, d: Record<string, unknown>) => t === 'invoices' && o === 'update' && d.internal_number === 'FV/1/2026'],
+    ['po ostatnim sprawdzeniu', 2, (t: string, o: string) => t === 'audit_logs' && o === 'insert'],
+  ])('korekta z dawnym numerem zapisana %s: numer wraca, a po usunięciu korekty poprawia się z nowym wpisem', async (_opis, przebiegi, chwila) => {
     const w = await dawna('FV&#47;1/2026');
-    await przebieg(async (tabela, operacja, dane) => {
-      if (tabela === 'invoices' && operacja === 'update' && dane.internal_number === 'FV/1/2026') await korekta(w, 'draft');
-    });
+    let kor = '';
+    for (let i = 0; i < przebiegi; i += 1) {
+      await przebieg(async (t, o, d) => { if (!kor && chwila(t, o, d)) kor = await korekta(w, 'draft'); });
+    }
     const po = await czytaj(w.id);
     expect(po).toEqual({ ...w, updated_at: po.updated_at });
-    expect(await audyt(w.id)).toEqual([expect.objectContaining({ action: 'invoice.import_number_left' })]);
+    expect((await audyt(w.id)).at(-1)).toMatchObject({ action: 'invoice.import_number_left', metadata: { reason: 'unsent_correction', other_invoice_id: kor } });
+
+    await sprawdz(admin.from('invoices').delete().eq('id', kor).select('id'));
+    expect(await przebieg()).toMatchObject({ poprawiona: 1, bledy: [] });
+    expect((await czytaj(w.id)).internal_number).toBe('FV/1/2026');
+    expect(await audyt(w.id)).toHaveLength(przebiegi + 1);
+  });
+
+  it('uzupełnienie z historii KSeF w trakcie poprawki nie kasuje jej śladu', async () => {
+    const w = await dawna('FV&#47;1/2026');
+    const { import: slad, parsed } = w.fa3_data;
+    await ustaw(w.id, { fa3_data: { import: slad, parsed } });
+    let raz = true;
+    // Silnik ma już odczytaną fakturę, a przed jego zapisem zadanie zmienia numer.
+    st.client = klient(async (t, o, d) => {
+      if (raz && t === 'invoices' && o === 'update' && d.fa3_data) { raz = false; await przebieg(); }
+    });
+    const uzupelnij = () => importuj(plik('FV&#47;1/2026'), w.ksef_number as string);
+    expect(await uzupelnij()).toMatchObject({ invoicesFailed: 1 });
+    st.client = admin;
+    expect(await uzupelnij()).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
+    expect(await czytaj(w.id)).toMatchObject({ internal_number: 'FV/1/2026', fa3_data: { annotations: { splitPayment: 2 }, import: { dawnyNumer: { numer: 'FV&#47;1/2026' } } } });
+    expect(await audyt(w.id)).toHaveLength(1);
   });
 
   it('faktura zmieniona w trakcie przebiegu zostaje, następny przebieg ją poprawia', async () => {
@@ -298,17 +339,15 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     expect(await czytaj(w.id)).toMatchObject({ internal_number: 'FV/1/2026', notes: 'zmiana klienta' });
   });
 
-  it.each([
-    ['przed wpisem w audycie', (t: string, o: string) => t === 'audit_logs' && o === 'insert'],
-    ['po wpisie w audycie', (t: string, o: string, d: Record<string, unknown>) => t === 'invoices' && o === 'update' && !('internal_number' in d)],
-  ])('przebieg przerwany %s kończy następny, z jednym wpisem w audycie', async (_opis, przerwij) => {
+  it('przebieg przerwany po zmianie numeru kończy następny, z jednym wpisem w audycie', async () => {
     const w = await dawna('FV&#47;1/2026');
-    expect((await przebieg((t, o, d) => { if (przerwij(t, o, d)) throw new Error('worker zatrzymany'); })).bledy).toHaveLength(1);
-    expect(await czytaj(w.id)).toMatchObject({ internal_number: 'FV/1/2026', fa3_data: { import: { dawnyNumer: { audyt: false } } } });
+    expect((await przebieg((t, o) => { if (t === 'audit_logs' && o === 'insert') throw new Error('worker zatrzymany'); })).bledy).toHaveLength(1);
+    expect((await czytaj(w.id)).internal_number).toBe('FV/1/2026');
+    expect(await audyt(w.id)).toEqual([]);
 
     expect(await przebieg()).toMatchObject({ poprawiona: 1, bledy: [] });
-    expect(await czytaj(w.id)).toMatchObject({ internal_number: 'FV/1/2026', fa3_data: { import: { dawnyNumer: { audyt: true } } } });
-    expect(await audyt(w.id)).toHaveLength(1);
+    expect(await przebieg()).toMatchObject({ poprawiona: 0, bledy: [] });
+    expect(await audyt(w.id)).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ old_number: 'FV&#47;1/2026', new_number: 'FV/1/2026' }) })]);
   });
 
   it('błąd jednej faktury nie zatrzymuje pozostałych, a zadanie kończy się błędem, żeby ponowić', async () => {
@@ -320,7 +359,7 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     await expect(runNumeryZImportu(ctx)).rejects.toThrow('1 faktur z błędem');
     expect([(await czytaj(zla.id)).internal_number, (await czytaj(dobra.id)).internal_number]).toEqual(['FV&#47;1/2026', 'FV/2/2026']);
     st.client = klient();
-    await expect(runNumeryZImportu(ctx)).resolves.toEqual({ poprawiona: 1, zostawiona: 0, bez_zmian: 0 });
+    await expect(runNumeryZImportu(ctx)).resolves.toEqual({ poprawiona: 1, zostawiona: 0, bez_zmian: 1 });
     st.client = admin;
   });
 

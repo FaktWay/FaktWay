@@ -54,6 +54,7 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  *
  * Z-108: migawka zmieniona ŚWIADOMIE tylko o znacznik śladu importu `fa3_data.import.numerRozkodowany: true`
  * w każdym zapisanym nagłówku. Migawka surowego JSON bez zmian: znacznik sprawdza tam osobna asercja.
+ * W ponowieniu uzupełnienie sprzed C5b ma dodatkowy warunek zapisu `updated_at` (baza w pamięci go nie nadaje, stąd pusta wartość).
  * NIP fikcyjne: sprzedawca 1234567890, nabywca 1111111111.
  */
 

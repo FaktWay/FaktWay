@@ -5587,6 +5587,11 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "fa3_data->annotations",
           null,
         ],
+        [
+          "eq",
+          "updated_at",
+          undefined,
+        ],
       ],
       "op": "update",
       "payload": {
