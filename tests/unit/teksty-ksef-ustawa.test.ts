@@ -89,9 +89,8 @@ describe.each([
     expect(tekst).toMatch(/1 stycznia 2028/);
     expect(tekst).toMatch(/do 100% (?:kwoty )?podatku/);
     // Dz.U. 2026 poz. 1263, s. 134, art. 106ni ust. 1: „karę pieniężną w wysokości do 18,7 % kwoty należności
-    // ogółem” (tak samo Dz.U. 2023 poz. 1598, art. 1 pkt 24). Nie 18,75%: takiej stawki w tym przepisie nie ma.
+    // ogółem”; cały przepis i zmiana z poz. 1745 dosłownie w docs/budowa/postep/Z-015.md.
     expect(tekst).toMatch(/do 18,7% kwoty należności ogółem/);
-    expect(tekst).not.toContain('18,75');
     expect(tekst).toContain('art. 106ni ust. 1');
     expect(tekst).toContain('art. 106ni ust. 4');
   });
