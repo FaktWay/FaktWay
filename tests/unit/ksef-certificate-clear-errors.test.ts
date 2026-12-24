@@ -49,8 +49,11 @@ vi.mock('@/lib/ksef/auth', () => ({ authenticateWithXades: mocks.ksefAuth }));
 vi.mock('@/lib/ksef/credentials-crypto', () => ({ encryptCredentials: mocks.encrypt }));
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: mocks.rateLimit }));
 
-import { uploadCertificateAction } from '@/components/settings/actions';
+import { uploadCertificateAction as akcjaUploadCertificate } from '@/components/settings/actions';
 import { makeSelfSignedCertificate } from '../helpers/self-signed-cert';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const uploadCertificateAction = (dane: Parameters<typeof akcjaUploadCertificate>[0]) => akcjaUploadCertificate(dane, '11111111-1111-4111-8111-111111111111');
 
 const tenantId = '11111111-1111-4111-8111-111111111111';
 const otherTenant = '33333333-3333-4333-8333-333333333333';

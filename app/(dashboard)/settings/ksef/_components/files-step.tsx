@@ -14,6 +14,7 @@ import {
 } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { uploadCertificateAction, type ConnectFailureReason } from '@/components/settings/actions';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -124,6 +125,7 @@ function FileRow({
  */
 export function FilesStep({ reconfirm = false }: FilesStepProps) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [certificate, setCertificate] = useState<PickedFile | null>(null);
   const [privateKey, setPrivateKey] = useState<PickedFile | null>(null);
   const [password, setPassword] = useState('');
@@ -201,7 +203,7 @@ export function FilesStep({ reconfirm = false }: FilesStepProps) {
         certificate: certificate.base64,
         privateKey: privateKey.base64,
         password: needsPassword ? password : undefined,
-      });
+      }, firma);
       if (result.success) {
         setPhase('done');
         setPassword('');

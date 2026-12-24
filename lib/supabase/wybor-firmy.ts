@@ -13,8 +13,15 @@ type WyborFirmy = { status: 'wybrana'; firma: string } | { status: 'brak-firm' }
 
 /**
  * Ostatnio używana firma, a bez niej ta, do której ktoś dołączył najpóźniej.
- * `obecna` (firma z ciasteczka) zostaje, gdy dalej jest na liście.
+ * `obecna` (firma z ciasteczka) zostaje, gdy ta osoba dalej do niej należy.
+ *
+ * Lista ma najwyżej 50 firm, a biuro rachunkowe miewa ich setki: firmy spoza
+ * listy nie skreślamy, tylko sprawdzamy to jedno członkostwo osobno, jak
+ * telefon (`readMobileActiveFirm`). Inaczej strona i aplikacja otwierałyby
+ * tej samej osobie inną firmę.
  */
+const LIMIT_LISTY = 50;
+
 export async function wybierzFirme(klient: Klient, userId: string, obecna?: string): Promise<WyborFirmy> {
   const { data, error } = await klient
     .from('memberships')
@@ -22,17 +29,43 @@ export async function wybierzFirme(klient: Klient, userId: string, obecna?: stri
     .eq('user_id', userId)
     .eq('status', 'active')
     .order('joined_at', { ascending: false })
-    .limit(50);
+    .limit(LIMIT_LISTY);
   if (error) return { status: 'blad', kod: error.code ?? null };
   const firmy = (data ?? []).map((wiersz) => wiersz.organization_id as string);
   if (firmy.length === 0) return { status: 'brak-firm' };
-  if (obecna !== undefined && firmy.includes(obecna)) return { status: 'wybrana', firma: obecna };
+
+  // Krótsza lista jest pełna, więc nie ma czego dopytywać.
+  const pelna = firmy.length < LIMIT_LISTY;
+  const nalezy = async (firma: string): Promise<{ tak: boolean } | { kod: string | null }> => {
+    if (firmy.includes(firma)) return { tak: true };
+    if (pelna || !isUuid(firma)) return { tak: false };
+    const jedno = await klient
+      .from('memberships')
+      .select('organization_id')
+      .eq('user_id', userId)
+      .eq('organization_id', firma)
+      .eq('status', 'active')
+      .maybeSingle();
+    return jedno.error ? { kod: jedno.error.code ?? null } : { tak: jedno.data !== null };
+  };
+
+  if (obecna !== undefined) {
+    const wynik = await nalezy(obecna);
+    // „Nie wiem” to nie „nie należy”: zmiana firmy po cichu zapisałaby dane nie tam.
+    if ('kod' in wynik) return { status: 'blad', kod: wynik.kod };
+    if (wynik.tak) return { status: 'wybrana', firma: obecna };
+  }
 
   const profil = await klient.from('users').select('last_active_tenant_id').eq('id', userId).maybeSingle();
   // Bez profilu wybór i tak się udaje, tylko może to być inna firma niż ostatnio.
   if (profil.error) console.warn('[wybór firmy] odczyt ostatniej firmy nieudany', { code: profil.error.code ?? null });
-  const ostatnia = firmy.find((firma) => firma === profil.data?.last_active_tenant_id);
-  return { status: 'wybrana', firma: ostatnia ?? firmy[0]! };
+  const ostatnia: unknown = profil.data?.last_active_tenant_id;
+  if (typeof ostatnia === 'string') {
+    const wynik = await nalezy(ostatnia);
+    if ('kod' in wynik) return { status: 'blad', kod: wynik.kod };
+    if (wynik.tak) return { status: 'wybrana', firma: ostatnia };
+  }
+  return { status: 'wybrana', firma: firmy[0]! };
 }
 
 export function ciasteczkoFirmy(firma: string) {

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { RiAddLine } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { BusinessStartForm } from '@/components/settings/business-start-form';
 import { CalendarFeedCard } from '@/components/settings/calendar-feed-card';
 import { CashMethodForm } from '@/components/settings/cash-method-form';
@@ -90,7 +91,7 @@ export default async function SettingsPage() {
   };
 
   return (
-    <FieldGroup>
+    <FirmaKarty id={tenantId}><FieldGroup>
       <div className="flex justify-between gap-2 max-sm:flex-col sm:items-center">
         <div>
           <FieldLabel>Dane firmy</FieldLabel>
@@ -208,7 +209,7 @@ export default async function SettingsPage() {
           sampleDueDate={dueDateFrom(today, 14)}
         />
       </div>
-    </FieldGroup>
+    </FieldGroup></FirmaKarty>
   );
 }
 

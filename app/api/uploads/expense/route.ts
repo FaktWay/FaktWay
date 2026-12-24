@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/nextjs';
 
 import { acceptExpenseDocument } from '@/lib/expenses/accept-upload';
-import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
+import { EXPENSE_TENANT_CHANGED_MESSAGE, UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
 import {
   authorizeUpload,
   checkUploadHeaders,
@@ -22,7 +22,8 @@ const ROUTE = '/api/uploads/expense';
 
 /**
  * POST /api/uploads/expense — zdjęcie albo PDF kosztu z przycisku „Dodaj
- * wydatek” (`components/expenses/use-expense-capture.tsx`), pole `photo`.
+ * wydatek” (`components/expenses/use-expense-capture.tsx`), pola `photo`
+ * i `tenantId` (firma, z której otwarto stronę; inna niż aktywna = 409).
  * Odpowiedź: `{ success: true, ocrJobId }` albo `{ success: false, error }`.
  *
  * Plan skalowania, sesja 31: zamiast Server Action (najwyżej 1 MiB ciała),
@@ -57,6 +58,12 @@ export async function POST(req: Request): Promise<Response> {
 
       const file = body.form.get('photo');
       if (!(file instanceof File)) return uploadJson({ success: false, error: 'Brak pliku' }, 400);
+
+      // UX-01: firma mogła się zmienić od otwarcia strony (przełącznik w drugiej
+      // karcie, odebrany dostęp), a paragon firmy A nie może trafić do firmy B.
+      if (body.form.get('tenantId') !== auth.ctx.tenantId) {
+        return uploadJson({ success: false, error: EXPENSE_TENANT_CHANGED_MESSAGE }, 409);
+      }
 
       const result = await acceptExpenseDocument({ userId: auth.ctx.user.id, tenantId: auth.ctx.tenantId, file });
       if (!result.success) {

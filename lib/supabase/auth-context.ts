@@ -138,6 +138,17 @@ export interface AccessOptions {
 }
 
 /**
+ * Opcje wejścia z rolą. Zapis z formularza podaje też `expectedTenantId`
+ * (firma, dla której otwarto stronę). Liczy się samo podanie klucza: karta,
+ * która nie przysłała firmy (`undefined`), dostaje odmowę, a nie zapis.
+ */
+export type RoleAccessOptions = AccessOptions & Partial<FormTenantCheck>;
+
+function formTenantOf(options: RoleAccessOptions): FormTenantCheck | undefined {
+  return 'expectedTenantId' in options ? { expectedTenantId: options.expectedTenantId } : undefined;
+}
+
+/**
  * Wymaga zalogowanego usera + ważnej aktywnej organizacji
  * (cookie + aktywne membership). Rzuca `ActionAuthError` w razie problemu.
  *
@@ -300,9 +311,9 @@ export async function resolveApiUserAndActiveOrg(): Promise<ApiOrgContext> {
  */
 export async function requireOrgRole(
   roles: UserRole | UserRole[],
-  options: AccessOptions = {},
+  options: RoleAccessOptions = {},
 ): Promise<AuthContext> {
-  const ctx = await requireUserAndActiveOrg(undefined, options);
+  const ctx = await requireUserAndActiveOrg(formTenantOf(options), options);
   const allowed = Array.isArray(roles) ? roles : [roles];
   if (!allowed.includes(ctx.role)) {
     throw new ActionAuthError(
@@ -317,7 +328,7 @@ export async function requireOrgRole(
 /**
  * Wymaga zalogowanego owner-a aktywnej organizacji.
  */
-export async function requireOwner(options: AccessOptions = {}): Promise<AuthContext> {
+export async function requireOwner(options: RoleAccessOptions = {}): Promise<AuthContext> {
   return requireOrgRole('owner', options);
 }
 

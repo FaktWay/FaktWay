@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { RiGoogleLine, RiHistoryLine, RiShieldCheckLine } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -144,7 +145,7 @@ export default async function KsefSettingsPage({
       {step === 'certyfikat' ? (
         <CertificateStep nip={nip} env={env} applicationUrl={ksefApplicationUrl(env)} />
       ) : null}
-      {step === 'pliki' ? <FilesStep reconfirm={reconfirm} /> : null}
+      {step === 'pliki' ? <FirmaKarty id={tenantId}><FilesStep reconfirm={reconfirm} /></FirmaKarty> : null}
       {step === 'polaczono' ? (
         <ConnectedStep
           name={tenant?.name ?? ''}
