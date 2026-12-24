@@ -29,6 +29,7 @@ import {
   type TopClient,
   type TopProduct,
 } from '@/lib/dashboard/rankings';
+import { VAT_FA3_COLUMNS, VAT_ROW_COLUMNS, fetchEarlierVatRows, type VatMonthRow } from '@/lib/dashboard/vat-miesiecy';
 import {
   VAT_LIMIT_READ_ERROR,
   buildVatLimitOverview,
@@ -36,6 +37,7 @@ import {
   type VatLimitOverview,
 } from '@/lib/dashboard/vat-limit';
 import { assertOutgoingInvoicesInPln, outgoingRowsToPln } from '@/lib/exports/currency-guard';
+import { filtryOkresuVat } from '@/lib/exports/okres-vat';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { readTenantBusinessStart } from '@/lib/invoices/business-start';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
@@ -52,7 +54,7 @@ import type { KsefEnvironment } from '@/types/ksef';
  *
  * - przyjęte faktury sprzedaży w aktywnym środowisku od początku okna 24
  *   miesięcy do 1 stycznia następnego roku (limit VAT liczy też faktury
- *   z datą z przyszłości), z sumą kolumn wszystkich kart;
+ *   z datą z przyszłości), z sumą kolumn wszystkich kart (i osobno `vatRows`, Z-089);
  * - daty przyjętych faktur BEZ środowiska w tym samym oknie (zamiast siedmiu
  *   liczników `assertAcceptedEnvironmentKnown`);
  * - zaliczki rozliczone fakturami ROZ z tego zbioru (raz, gdy karta ich
@@ -87,13 +89,10 @@ interface Range {
 
 /** Suma kolumn kart sprzedaży Pulpitu (Finanse, kafle, Przychód, VAT, limit VAT, rankingi). */
 const COLUMNS =
-  'id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines';
+  `id, issue_date, sale_date, invoice_kind, advance_invoice_ids, net_total, vat_total, gross_total, currency, internal_number, buyer_nip, buyer_data, is_b2c, origin, invoice_type, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${VAT_FA3_COLUMNS}`;
 
-export interface SalesHistoryRow {
-  id: string;
-  issue_date: string;
+export interface SalesHistoryRow extends VatMonthRow {
   sale_date: string | null;
-  invoice_kind: string | null;
   advance_invoice_ids: string[] | null;
   net_total: number | string | null;
   vat_total: number | string | null;
@@ -122,9 +121,11 @@ const NO_SETTLEMENTS: ReadonlyMap<string, SettledAdvanceTotals> = new Map();
 interface SalesHistory {
   environment: KsefEnvironment;
   range: Range;
-  /** Przyjęte faktury w aktywnym środowisku, po `id` rosnąco. */
+  /** Przyjęte faktury w aktywnym środowisku z okna `range`, po `id` rosnąco: jedyne źródło kwot kart. */
   rows: Promise<SalesHistoryRow[]>;
-  /** `issue_date` przyjętych faktur bez środowiska. */
+  /** Także starsze niż `range` i bez środowiska: tylko do miesięcy bez kwoty VAT, żadna karta ich nie sumuje. */
+  vatRows: Promise<VatMonthRow[]>;
+  /** `issue_date` przyjętych faktur bez środowiska z okna `range`. */
   unknownEnvironmentDates: Promise<string[]>;
   /** Zaliczki ROZ całego zbioru — leniwie, przy pierwszej karcie, która ich potrzebuje. */
   settled(): Promise<Map<string, SettledAdvanceTotals>>;
@@ -156,8 +157,10 @@ export function salesHistoryRange(now: Date): Range {
 const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: string): SalesHistory => {
   const environment = requireConfiguredKsefEnvironment();
   const range = salesHistoryRange(new Date(nowIso));
+  // Jak strona VAT: wystawienie albo sprzedaż od początku okna, albo niejasna data.
+  const [odPoczatkuOkna] = filtryOkresuVat(range.from, range.toExclusive);
 
-  const rows = logged(readCompletePagesByKey<SalesHistoryRow>(SHARED_READ_LABEL, ({ afterId, limit, count, head }) => {
+  const all = logged(readCompletePagesByKey<SalesHistoryRow>(SHARED_READ_LABEL, ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('invoices')
       .select(COLUMNS, count ? { count: 'exact', head } : undefined)
@@ -165,34 +168,39 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
       .eq('direction', 'outgoing')
       .eq('ksef_status', 'accepted')
       .eq('ksef_environment', environment)
-      .gte('issue_date', range.from)
+      .or(odPoczatkuOkna)
       .lt('issue_date', range.toExclusive);
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<RowsPage>;
   }), 'wspólny odczyt sprzedaży');
+  const rows = handled(all.then((found) => found.filter((row) => inRange(row.issue_date, range))));
 
-  const unknownEnvironmentDates = logged(readCompletePagesByKey<{ id: string; issue_date: string }>(
+  const unknownEnvironment = logged(readCompletePagesByKey<VatMonthRow>(
     UNKNOWN_ENVIRONMENT_READ_LABEL,
     ({ afterId, limit, count, head }) => {
       let query = supabase
         .from('invoices')
-        .select('id, issue_date', count ? { count: 'exact', head } : undefined)
+        .select(VAT_ROW_COLUMNS, count ? { count: 'exact', head } : undefined)
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
         .eq('ksef_status', 'accepted')
         .is('ksef_environment', null)
-        .gte('issue_date', range.from)
+        .or(odPoczatkuOkna)
         .lt('issue_date', range.toExclusive);
       if (afterId !== null) query = query.gt('id', afterId);
       return query.order('id', { ascending: true }).limit(limit);
     },
-  ).then((found) => found.map((row) => row.issue_date)), 'wspólny odczyt faktur bez środowiska');
+  ), 'wspólny odczyt faktur bez środowiska');
+  const unknownEnvironmentDates = handled(unknownEnvironment.then((found) =>
+    found.map((row) => row.issue_date).filter((date) => inRange(date, range))));
+  const vatRows = handled(Promise.all([all, unknownEnvironment]).then(([known, unknown]) => [...known, ...unknown]));
 
   let settled: Promise<Map<string, SettledAdvanceTotals>> | null = null;
   return {
     environment,
     range,
     rows,
+    vatRows,
     unknownEnvironmentDates,
     // Do logu tylko błąd samego odczytu zaliczek — błąd wierszy jest już w logu wyżej.
     settled: () => (settled ??= rows.then((all) =>
@@ -305,6 +313,21 @@ async function settledFor(
   }
 }
 
+/** Faktury wystawione przed oknem karty (`fetchEarlierVatRows`), ze wspólnego zbioru, a gdy padł, z osobnego odczytu. */
+async function earlierVatRows(
+  history: SalesHistory,
+  supabase: Supabase,
+  tenantId: string,
+  before: string,
+  label: string,
+): Promise<readonly VatMonthRow[]> {
+  try {
+    return (await history.vatRows).filter((row) => row.issue_date < before);
+  } catch {
+    return fetchEarlierVatRows(supabase, tenantId, history.environment, before, label);
+  }
+}
+
 // ─── Karty ────────────────────────────────────────────────────────────────
 
 /** „Faktury w KSeF” — to samo co `getMonthlyFigures`. */
@@ -339,7 +362,9 @@ export async function pulpitSalesSeries(
   // Krok 2.1 (D56): waluta obca z kursem z faktury w złotych; bez kursu odmowa.
   const current = outgoingRowsToPln(foundCurrent);
   const previous = outgoingRowsToPln(foundPrevious);
-  return buildSalesSeries(plan, current, previous, await settledFor(history, supabase, tenantId, [...current, ...previous]));
+  const settled = await settledFor(history, supabase, tenantId, [...current, ...previous]);
+  const earlier = await earlierVatRows(history, supabase, tenantId, plan.current.from, SALES_SERIES_READ_ERROR);
+  return buildSalesSeries(plan, current, previous, settled, earlier);
 }
 
 /** „Średnia faktura” — to samo co `getSalesInvoices` dla okna `range`. */

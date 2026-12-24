@@ -4,6 +4,14 @@ import {
   type SettledAdvanceTotals,
 } from '@/lib/invoices/settled-advances';
 import type { PageContext } from '@/lib/supabase/page-context';
+import {
+  VAT_FA3_COLUMNS,
+  fetchEarlierVatRows,
+  miesiaceBezVat,
+  vatMonths,
+  type VatBezMiesiaca,
+  type VatMonthRow,
+} from '@/lib/dashboard/vat-miesiecy';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
@@ -52,6 +60,7 @@ export interface MonthlyFigures {
   acceptedCount: number;
   /** Niezłożone szkice bez przypisanego środowiska KSeF. */
   draftCount: number;
+  /** Netto, VAT i brutto faktur WYSTAWIONYCH w miesiącu; „VAT należny” w miesiącu sprzedaży jest w `SalesSeries.vatSeries`. */
   totalNet: number;
   totalVat: number;
   totalGross: number;
@@ -69,10 +78,7 @@ export interface MonthlyFigures {
 }
 
 /** Wiersz przyjętej faktury sprzedaży, z którego liczą `buildMonthlyFigures` i `buildSalesSeries`. */
-export type InvoiceSummary = {
-  id: string;
-  issue_date: string;
-  invoice_kind: string | null;
+export type InvoiceSummary = VatMonthRow & {
   advance_invoice_ids: string[] | null;
   gross_total: number | string | null;
   net_total: number | string | null;
@@ -166,7 +172,7 @@ async function fetchAcceptedInvoices(
 ): Promise<InvoiceSummary[]> {
   const fetched = await readCompletePages(errorMessage, (from, to) => supabase
       .from('invoices')
-      .select(`issue_date, gross_total, net_total, vat_total, currency, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ${SETTLEMENT_COLUMNS}`, { count: 'exact' })
+      .select(`issue_date, gross_total, net_total, vat_total, currency, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, sale_date, invoice_type, origin, internal_number, ${VAT_FA3_COLUMNS}, ${SETTLEMENT_COLUMNS}`, { count: 'exact' })
       .eq('tenant_id', tenantId)
       .eq('direction', OUTGOING)
       .eq('ksef_status', 'accepted')
@@ -359,11 +365,17 @@ export interface SalesSeries {
   /** Sprzedaż NETTO per miesiąc okna — te same wiersze co `currentSeries`. */
   netSeries: number[];
   /**
-   * VAT należny per miesiąc okna — te same wiersze co `currentSeries`.
-   * Bieżący miesiąc równa się `roundToCents(getMonthlyFigures().totalVat)`.
-   * Wszystkie serie są zaokrąglone do groszy per miesiąc.
+   * VAT należny per miesiąc okna, w miesiącu sprzedaży jak na stronie VAT
+   * (Z-089); pozostałe serie są po dacie wystawienia. `null`: miesiąc bez
+   * kwoty, faktury są w `vatBezMiesiaca`. Pokazują ją tylko karty „Finanse”
+   * i „VAT należny”; telefon bierze z Pulpitu samą liczbę faktur. Wszystkie serie są zaokrąglone do
+   * groszy per miesiąc.
    */
-  vatSeries: number[];
+  vatSeries: (number | null)[];
+  /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */
+  vatBezMiesiaca?: VatBezMiesiaca;
+  /** Tylko z `vatBezMiesiaca`: seria firmy zwolnionej podmiotowo, faktury bez ustalonego miesiąca w miesiącu wystawienia. */
+  vatSeriesZwolnionej?: number[];
 }
 
 export interface SalesSeriesOptions {
@@ -448,7 +460,7 @@ export async function getSalesSeries(
         )]
       : []),
   ]);
-  const [current, previous] = await Promise.all([
+  const [current, previous, earlier] = await Promise.all([
     fetchAcceptedInvoices(
       supabase, tenantId, environment, currentRange.from, currentRange.toExclusive,
       SALES_SERIES_READ_ERROR,
@@ -459,25 +471,28 @@ export async function getSalesSeries(
           SALES_SERIES_READ_ERROR,
         )
       : Promise.resolve<InvoiceSummary[]>([]),
+    fetchEarlierVatRows(supabase, tenantId, environment, currentRange.from, SALES_SERIES_READ_ERROR),
   ]);
 
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, [
     ...current,
     ...previous,
   ]);
-  return buildSalesSeries(plan, current, previous, settled);
+  return buildSalesSeries(plan, current, previous, settled, earlier);
 }
 
 /**
  * Serie z przyjętych faktur okien `plan` (już po strażnikach środowiska
  * i waluty) i rozliczonych zaliczek. Wspólne dla `getSalesSeries`
- * i wspólnego odczytu Pulpitu.
+ * i wspólnego odczytu Pulpitu. `earlier`: faktury wystawione przed oknem,
+ * tylko do miesięcy bez kwoty VAT (`vatMonths`).
  */
 export function buildSalesSeries(
   plan: SalesSeriesPlan,
   current: readonly InvoiceSummary[],
   previous: readonly InvoiceSummary[],
   settled: ReadonlyMap<string, SettledAdvanceTotals>,
+  earlier: readonly VatMonthRow[],
 ): SalesSeries {
   const { today, months } = plan;
   const withPrevYear = plan.previous !== null;
@@ -499,7 +514,9 @@ export function buildSalesSeries(
   const prevByMonth = sumByMonth(previous, gross);
   const netByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const prevNetByMonth = sumByMonth(previous, (inv) => remainder(settled, inv, inv.net_total, 'net'));
-  const vatByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
+  const vat = vatMonths(months.map((m) => m.key), current, earlier, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
+  const vatByMonth = new Map([...vat].map(([key, month]) => [key, month.vat]));
+  const vatBezMiesiaca = miesiaceBezVat(vat);
 
   /**
    * Suma miesiąca w groszach. 10,10 + 20,20 − 30,30 w double daje −3,55e-15:
@@ -517,6 +534,15 @@ export function buildSalesSeries(
     prevNetSeries: withPrevYear ? months.map((m) => cents(prevNetByMonth, m.prevKey)) : [],
     currentMonthKey: today.slice(0, 7),
     netSeries: months.map((m) => cents(netByMonth, m.key)),
-    vatSeries: months.map((m) => cents(vatByMonth, m.key)),
+    vatSeries: months.map((m) => (vatBezMiesiaca?.[m.key] ? null : cents(vatByMonth, m.key))),
+    ...(vatBezMiesiaca
+      ? {
+          vatBezMiesiaca,
+          vatSeriesZwolnionej: months.map(({ key }) => {
+            const month = vat.get(key)!;
+            return roundToCents(month.vat + month.nieustalonyVat) || 0;
+          }),
+        }
+      : {}),
   };
 }
