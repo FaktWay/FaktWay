@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const captureException = vi.hoisted(() => vi.fn());
+vi.mock('@sentry/nextjs', () => ({ captureException }));
+const audit = vi.hoisted(() => vi.fn(async (_entry: { action?: string; entityId?: string; metadata?: Record<string, unknown> }) => undefined));
+vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: audit }));
 
 import {
   captureInsertUndo,
@@ -10,6 +15,7 @@ import {
   UNDO_WINDOW_MS,
   type UndoRecord,
 } from '@/lib/flo/undo';
+import type { FloDbClient } from '@/lib/flo/db-types';
 import { runFloTick, type FloTickSources } from '@/lib/flo/tick';
 
 import { createFakeDb } from './flo-fake-db';
@@ -22,6 +28,11 @@ import { createFakeDb } from './flo-fake-db';
  */
 
 const NOW = new Date('2026-08-26T12:00:00.000Z');
+
+beforeEach(() => {
+  captureException.mockClear();
+  audit.mockClear();
+});
 
 function record(overrides: Partial<UndoRecord> = {}): UndoRecord {
   return {
@@ -184,6 +195,9 @@ describe('cofnięcie — wykonanie', () => {
     await undoAction('prop-1', 'usr-1', 'ten-1', NOW, db.client, rows.client as never);
 
     expect(db.tables.flo_proposals[0]!.dismissed_reason).toBe('undone');
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ cardClosed: true }),
+    }));
     expect(db.tables.flo_proposals[0]!.dismissed_reason).not.toBe('not_now');
   });
 
@@ -195,6 +209,54 @@ describe('cofnięcie — wykonanie', () => {
 
     expect(result).toMatchObject({ ok: false, reason: 'changed' });
     expect(rows.state.updated).toBeNull();
+  });
+
+  // Z-069: zapis karty po cofnięciu danych.
+  it('zmienia tylko kartę „done”: karta zamknięta w trakcie cofania zostaje, jak była', async () => {
+    const db = createFakeDb({ flo_proposals: [{ ...proposal }] });
+    // Karta zmienia stan między odczytem a zapisem: w chwili przywracania danych kosztu.
+    const expenses = createFakeDb(
+      { expenses: [{ id: 'exp-1', tenant_id: 'ten-1', kpir_column: 'col_13', is_reviewed: true }] },
+      () => Object.assign(db.tables.flo_proposals[0]!, { status: 'expired', dismissed_reason: 'auto_expired' }),
+    );
+
+    const result = await undoAction('prop-1', 'usr-1', 'ten-1', NOW, db.client, expenses.client as never);
+
+    expect(result).toEqual({ ok: true });
+    expect(expenses.tables.expenses[0]).toMatchObject({ kpir_column: null, is_reviewed: false });
+    expect(db.tables.flo_proposals[0]).toMatchObject({ status: 'expired', dismissed_reason: 'auto_expired' });
+    // Operator widzi rozjazd: dane cofnięte, karta nie.
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'flo.proposal.undone', metadata: expect.objectContaining({ cardClosed: false }),
+    }));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('błąd zapisu karty trafia do Sentry, a cofnięte dane zostają cofnięte', async () => {
+    const db = createFakeDb({ flo_proposals: [{ ...proposal }] });
+    const rows = fakeRows({ kpir_column: 'col_13', is_reviewed: true });
+    const zapisPada = {
+      from: (table: string) => {
+        const failed: Record<string, unknown> = {
+          eq: () => failed,
+          select: () => failed,
+          then: (resolve: (v: unknown) => unknown) =>
+            Promise.resolve({ data: null, error: { message: 'statement timeout' } }).then(resolve),
+        };
+        return { ...db.client.from(table as 'flo_proposals'), update: () => failed };
+      },
+    } as unknown as FloDbClient;
+
+    const result = await undoAction('prop-1', 'usr-1', 'ten-1', NOW, zapisPada, rows.client as never);
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.state.updated).toEqual({ kpir_column: null, is_reviewed: false });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: expect.stringContaining('statement timeout') }),
+      expect.objectContaining({ tags: expect.objectContaining({ job: 'flo-undo', tenant_id: 'ten-1' }) }),
+    );
+    // Dane są cofnięte, więc wpis w dzienniku powstaje mimo błędu karty.
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'flo.proposal.undone', entityId: 'prop-1' }));
   });
 });
 
