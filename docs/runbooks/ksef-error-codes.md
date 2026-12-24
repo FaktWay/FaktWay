@@ -869,9 +869,9 @@ tej faktury” i alarm Sentry `ksef-duplicate-import-no-session`; I3K (`no_sessi
 2. Skryptu, który wgrywa takie UPO do magazynu i do `upo_receipts`, jeszcze nie ma
    (D-A4-1b-3-UPO). Do tego czasu I3K `no_session` zostaje w raporcie i nie alarmuje
    (monitor jej nie liczy), a K nie trafia do I3.
-3. Uwaga operacyjna: `upo-retry-stale` ponawia co godzinę każdy wiersz `failed`
-   bez sesji i nie ma limitu prób, a bierze najwyżej 50 najstarszych na przebieg.
-   Przy 50 i więcej takich wierszach nowsze `pending` czekają w nieskończoność.
+3. Uwaga operacyjna: `upo-retry-stale` ponawia wiersz `failed` bez sesji, ale
+   nie zajmuje on miejsca świeższym: cron bierze najpierw wiersze z najmniejszą
+   liczbą prób (niżej, „Limit prób UPO”).
    Policz je w sekcji 5 `kontrola-faktur-ksef.sh` (wiersz „Brak numeru sesji KSeF
    dla tej faktury…”, kod `NO_SESSION_REFERENCE`).
 
@@ -1106,7 +1106,21 @@ sekcja 10 (b) bez kodów, których nie znasz.
 | Kod | Znaczenie | Klasa | Akcja |
 |---|---|---|---|
 | 21301 | Invoice not found | CLIENT_INPUT | Race condition — pytamy o status faktury, której KSeF jeszcze nie przetworzył |
-| 21320 | UPO not ready | (poll) | Normalne; cron `upoRetryStaleJob` próbuje co 24h |
+| 21178 | Nie znaleziono UPO dla podanych kryteriów (HTTP 400) | (poll) | Normalne, UPO jeszcze nie ma; ponawia zadanie, potem co godzinę `upo-retry-stale` |
+| 21320 | UPO not ready | (poll) | Normalne; ponawia `upo-retry-stale` |
+
+**Limit prób UPO (`lib/ksef/upo-limits.ts`).** `download_attempts` rośnie najwyżej
+o jeden na zlecenie, niezależnie od ponowień zadania. Początek `last_error` mówi,
+co dalej:
+
+- `UPO_RETRY_EXHAUSTED: …`: co najmniej 10 nieudanych prób. Automat próbuje dalej,
+  ale tylko w miejscach, które zostały po reszcie. Sprawdź przyczynę z dalszej
+  części tekstu.
+- `UPO_PERMANENT_ERROR KSEF_NUMBER_INVALID: …`: KSeF odrzucił dane, a numer KSeF faktury
+  jest spoza urzędowego wzorca. Automat już nie próbuje, a do Sentry idzie alert „UPO
+  zamknięte błędem trwałym”. Sprawdź numer faktury; UPO pobierz ręcznie z Aplikacji Podatnika KSeF.
+- `UPO_IDENTITY_MISMATCH`: wpis nie zgadza się z fakturą. Automat go nie bierze, najpierw trzeba uzgodnić dane.
+- inny tekst: błąd przejściowy, automat wróci do wpisu sam.
 
 ### Infrastruktura KSeF (21900-21999)
 
@@ -1199,7 +1213,8 @@ bez re-encrypt sesji w `ksef_sessions`. Patrz [key-rotation.md](./key-rotation.m
 
 ### "Faktura zaakceptowana, ale nie mam UPO"
 
-UPO retry cron (`upoRetryStaleJob`) powinien dorzucić w ciągu 24h. Manual
+UPO retry cron (`upoRetryStaleJob`) powinien dorzucić w ciągu 24h, chyba że `last_error`
+mówi inaczej („Limit prób UPO” wyżej). Manual
 trigger: `pnpm trigger:submit` (skrypt). Faktura zapisana z KSeF decyzją przy 440
 (K, `origin = 'ksef_import'`) bez sesji oryginału: sekcja „UPO faktury zapisanej
 z KSeF” w „D-A4-1b-3 PR C”.
