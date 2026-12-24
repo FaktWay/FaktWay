@@ -1022,6 +1022,10 @@ export async function denyJoinRequestAction(
 // Membership management (revoke / change role)
 // ═══════════════════════════════════════════════════════════════
 
+/**
+ * Bez `expectedTenantId`: RPC bierze firmę z samego członkostwa, nie z ciasteczka, i w niej sprawdza rolę,
+ * więc usuwa dokładnie tę osobę, którą widać w otwartej karcie.
+ */
 export async function revokeMembershipAction(
   membershipId: string,
 ): Promise<ActionOk | ActionFail> {
