@@ -576,10 +576,10 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it.each<[string, Record<string, string>, string]>([
       ['bez odpowiedzi o sprzedaż i zawieszenie', { ...NIE, sprzedaz_albo_zawieszenie: '' }, BEZ_ODPOWIEDZI],
       ['bez odpowiedzi o wyższe składki', { ...NIE, wyzsze_skladki: '' }, BEZ_ODPOWIEDZI],
-      ['bez odpowiedzi o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: '' }, BEZ_ODPOWIEDZI],
+      ['bez odpowiedzi o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: '' }, 'możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.'],
       ['„tak” o sprzedaż i zawieszenie', { ...NIE, sprzedaz_albo_zawieszenie: 'tak' }, 'Sprzedaż takiej rzeczy oznacz przy jej fakturze'],
       ['„tak” o wyższe składki', { ...NIE, wyzsze_skladki: 'tak' }, 'Kwotę tej składki ma program biura.'],
-      ['„tak” o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: 'tak' }, 'obniża składki społeczne, nawet do zera'],
+      ['„tak” o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: 'tak' }, 'wpisz kwotę z programu biura, także 0,00 zł'],
     ])('%s: odmowa z powodem, bez zapisu i bez śladu „nie”', async (_opis, odpowiedzi, powod) => {
       ustawBaze({ tabele: gotowy() });
       // Pusty tekst w tabeli to pytanie bez odpowiedzi.
@@ -773,16 +773,6 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
 
     describe('pytania dotyczą kwot programu', () => {
       const SPRZEDAZ = { sprzedaz_albo_zawieszenie: 'nie' };
-      it.each<[string, Record<string, string>, string]>([
-        ['bez odpowiedzi', {}, 'możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.'],
-        ['„tak”', { wakacje_albo_zasilek: 'tak' }, 'wpisz kwotę z programu biura, także 0,00 zł'],
-      ])('wakacje składkowe albo zasiłek, %s: odmowa bez zapisu', async (_opis, odpowiedz, powod) => {
-        ustawBaze({ tabele: gotowy() });
-        expect(await wynikAkcji({ odpowiedzi: { ...SPRZEDAZ, wyzsze_skladki: 'nie', ...odpowiedz } })).toContain(powod);
-        expect(zapisaneKwoty()).toEqual([]);
-        expect(m.dziennik).not.toHaveBeenCalled();
-      });
-
       it.each<[string, Row, string, string]>([
         ['zdrowotna: bez pytania o wyższe składki', wpisana('zdrowotna', 85_894), 'więcej niż pełne składki', 'wakacje_albo_zasilek'],
         ['ZUS: bez pytania o wakacje i zasiłek', wpisana('zus_spoleczne', 0), 'wakacji składkowych', 'wyzsze_skladki'],
