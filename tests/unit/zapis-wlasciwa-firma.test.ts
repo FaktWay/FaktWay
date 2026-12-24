@@ -126,7 +126,9 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it.each([
     ['z karty firmy A przy aktywnej firmie B', A],
     ['bez firmy karty (strona sprzed wdrożenia)', undefined as unknown as string],
+    // Tak odpowiada `useFirmaKarty()`, gdy ramka i strona są z różnych firm albo dostawcy nie ma.
     ['z pustą firmą', ''],
+    ['z firmą `null`', null as unknown as string],
   ])('%s: odmowa z wyjściem, bez odczytu i zapisu', async (_opis, firma) => {
     const wynik = await akcja(firma);
     expect(wynik.success).toBe(false);
@@ -139,6 +141,7 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it('z karty aktywnej firmy: akcja idzie dalej', async () => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
+    expect(wynik.error ?? '').not.toMatch(/uprawnie|Niezalogowany|dostępu|organizacj/i);
     // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
