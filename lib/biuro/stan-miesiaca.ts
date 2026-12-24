@@ -56,8 +56,8 @@ function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
  * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
  * znów wymaga pracy, dlatego te dwa są pierwsze. „Gotowy” jest dopiero po końcu
  * miesiąca; wcześniej firma bez otwartych spraw ma stan „trwa” (`trwa` z `miesiacTrwa`).
- * Stan służy tylko do pokazania na
- * ekranach „Dziś” i „Klienci”; o tym, kto co może zapisać, decyduje baza (00244).
+ * Stan służy tylko do pokazania na ekranach „Dziś” i „Klienci”; o tym, kto co może
+ * zapisać, decyduje baza (00244).
  */
 export function stanKlienta(w: BiuroStanMiesiacaRow, trwa: boolean): StanKlienta {
   if (w.pytania_otwarte > 0) return 'czeka';

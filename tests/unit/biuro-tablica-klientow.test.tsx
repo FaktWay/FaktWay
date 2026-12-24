@@ -20,7 +20,7 @@ window.matchMedia ??= ((query: string) => ({
 
 const mocks = vi.hoisted(() => ({
   flaga: true,
-  wiersze: [] as unknown[],
+  wiersze: [] as unknown[] | null,
   pominieci: { data: 0 as unknown, error: null as { message: string } | null },
   zapis: vi.fn(),
   sesja: vi.fn(),
@@ -62,7 +62,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => 
 const klient = {
   rpc: async (nazwa: string, argumenty: unknown) => {
     if (nazwa === 'moje_biura') return { data: ['biuro-1'], error: null };
-    if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: null };
+    if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: mocks.wiersze ? null : { message: 'baza nie odpowiada' } };
     if (nazwa === 'biuro_klienci_bez_dostepu') return mocks.pominieci;
     return mocks.zapis(nazwa, argumenty);
   },
@@ -127,7 +127,7 @@ const szescdziesiat = () =>
 let host: HTMLDivElement;
 let root: Root;
 
-async function otworz(wiersze: BiuroStanMiesiacaRow[], search = '?miesiac=2026-11') {
+async function otworz(wiersze: BiuroStanMiesiacaRow[] | null, search = '?miesiac=2026-11') {
   mocks.wiersze = wiersze;
   oryginalne(null, '', `/biuro/klienci${search}`);
   await odswiez();
@@ -363,6 +363,14 @@ describe('klienci, do których pracownik nie ma dostępu (Z-080)', () => {
     await otworz([]);
     expect(host.textContent).toContain('lista może być niepełna');
     expect(host.textContent).not.toContain('Biuro nie ma jeszcze klientów');
+  });
+
+  it('błąd odczytu listy: strona nie pisze, kogo na niej brakuje', async () => {
+    mocks.pominieci = { data: 2, error: null };
+    await otworz(null);
+    expect(host.textContent).toContain('Nie udało się wczytać klientów');
+    expect(host.textContent).toContain('Klienci biura, listopad 2026.');
+    expect(host.textContent).not.toMatch(/Na liście brakuje|Wszyscy klienci biura/);
   });
 
   it('biuro bez klientów: komunikat jak dotąd', async () => {

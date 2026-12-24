@@ -50,7 +50,8 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
       <div>
         <h1 className="text-2xl font-semibold">Klienci</h1>
         <div className="text-muted-foreground text-sm">
-          <KtoJestNaLiscie bezDostepu={bezDostepu} miesiac={monthLabel(wybrany)} />
+          {/* Bez listy nie ma o czym pisać, kogo na niej brakuje. */}
+          {wynik.ok ? <KtoJestNaLiscie bezDostepu={bezDostepu} miesiac={monthLabel(wybrany)} /> : <p>Klienci biura, {monthLabel(wybrany)}.</p>}
         </div>
       </div>
       <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
