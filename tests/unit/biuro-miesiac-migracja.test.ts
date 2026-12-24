@@ -1,5 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -28,18 +27,6 @@ function cialo(nazwa: string): string {
 describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
   const NOWA = 'supabase/migrations/00248_biuro_stan_miesiaca_srodowisko.sql';
   const nowa = existsSync(NOWA) ? readFileSync(NOWA, 'utf8').replace(/--.*$/gm, '') : '';
-
-  it('kod aplikacji nie usuwa samych danych KSeF, więc potwierdzenie zawsze ma dane (funkcja ich nie sprawdza)', () => {
-    const pliki = ['app', 'lib'].flatMap((katalog) =>
-      (readdirSync(katalog, { recursive: true }) as string[]).filter((p) => /\.tsx?$/.test(p)).map((p) => join(katalog, p)),
-    );
-    const zapisy = pliki.filter((p) => readFileSync(p, 'utf8').includes('ksef_credentials_encrypted'));
-    expect(zapisy).toContain('lib/ksef/reencrypt-credentials.ts');
-    expect(zapisy.filter((p) => /ksef_credentials_encrypted['"]?\s*:\s*null/.test(readFileSync(p, 'utf8')))).toEqual([]);
-    // Funkcje w bazie też nie: zapis samego NULL w migracji.
-    const migracje = readdirSync('supabase/migrations').map((p) => join('supabase/migrations', p)).filter((p) => p.endsWith('.sql'));
-    expect(migracje.filter((p) => /ksef_credentials_encrypted\s*=\s*NULL/i.test(readFileSync(p, 'utf8')))).toEqual([]);
-  });
 
   it('certyfikat wygasa w tej samej chwili co w statusKsef: dopiero po dacie, nie w jej chwili', () => {
     expect(nowa).toContain('t.ksef_certificate_expiry < now()');
@@ -72,7 +59,10 @@ describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', (
 
   it('firmy tylko z moi_klienci_biura, a każda tabela z ich danymi łączy się z tą listą', () => {
     expect(nowa).toMatch(/FROM public\.moi_klienci_biura\(\)/);
-    expect(nowa).not.toMatch(/public\.(biuro_klienci|biuro_pracownicy|memberships)\b/);
+    expect(nowa).not.toMatch(/public\.(biuro_pracownicy|memberships)\b/);
+    // biuro_klienci tylko w wyjątku biura pokazowego (dane dostępowe KSeF), nigdy jako lista firm.
+    expect(nowa.match(/public\.biuro_klienci/g)).toHaveLength(1);
+    expect(nowa).toMatch(/t\.has_ksef_credentials OR EXISTS \(\s+SELECT 1 FROM public\.biuro_klienci AS bk\s[^)]*bk\.tenant_id = t\.id AND b\.demo/);
     for (const tabela of ['flo_proposals', 'expenses', 'invoices']) {
       expect(nowa).toMatch(
         new RegExp(`FROM public\\.${tabela} AS (\\w+)\\s+JOIN firmy AS f ON f\\.tenant_id = \\1\\.tenant_id`),

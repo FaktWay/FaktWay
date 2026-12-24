@@ -29,7 +29,7 @@ import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
-/** Rodzaje kart, które bywają pytaniem do klienta: ta sama lista co w `biuro_stan_miesiaca` (00248). */
+/** Rodzaje kart, które bywają pytaniem do klienta: ta sama lista co w `biuro_stan_miesiaca` (00244). */
 export const RODZAJE_PYTAN_DO_KLIENTA = [
   'expense.review',
   'expense.rule',

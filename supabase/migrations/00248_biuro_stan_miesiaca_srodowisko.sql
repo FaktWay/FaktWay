@@ -20,12 +20,11 @@
 --      i najstarszy_miesiac_pytan.
 --   5. Firma po ksef_certificate_expiry nie jest podłączona; granica ta sama co
 --      w statusKsef (lib/dashboard/moi-klienci.ts). Datę oddaje
---      ksef_certyfikat_wygasl_o. Danych dostępowych (has_ksef_credentials)
---      funkcja nie sprawdza: potwierdzenie zapisuje tylko
---      finalize_ksef_certificate_claim (00117), razem z danymi i nigdy bez
---      nich, a samych danych nikt potem nie usuwa. Potwierdzenie bez danych
---      mają tylko firmy pokazowe (Z-026): mają być podłączone na ekranie,
---      a zadania w tle mają ich nie ruszać.
+--      ksef_certyfikat_wygasl_o. Tak samo jak tam potrzebne są dane
+--      dostępowe (has_ksef_credentials). Jedyny wyjątek to klienci biura
+--      pokazowego (biura.demo): Z-026 celowo nie daje im danych, żeby zadania
+--      w tle ich nie ruszały, a mają być podłączeni.
+--   Wersji z jednym argumentem nie woła żadna inna funkcja w bazie.
 -- ═══════════════════════════════════════════════════════════════
 
 DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);
@@ -79,7 +78,8 @@ BEGIN
            e.id AS koszt_id,
            -- CASE, bo zły ładunek nie może zatrzymać całej listy.
            CASE
-             WHEN e.id IS NOT NULL THEN date_trunc('month', e.issue_date::timestamp)::date
+             -- Koszt zawsze ma datę: expenses.issue_date jest NOT NULL (00034).
+             WHEN e.issue_date IS NOT NULL THEN date_trunc('month', e.issue_date::timestamp)::date
              WHEN q.payload ->> 'month' ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$' THEN ((q.payload ->> 'month') || '-01')::date
              ELSE date_trunc('month', q.created_at AT TIME ZONE 'Europe/Warsaw')::date
            END AS miesiac
@@ -140,6 +140,7 @@ BEGIN
       JOIN firmy AS f ON f.tenant_id = i.tenant_id
      WHERE i.direction = 'outgoing'
        AND i.ksef_status = 'accepted'
+       -- Bez środowiska (dokument sprzed 00117) nie wiadomo, czy to nie próba: jak w 00185.
        AND i.ksef_environment = p_ksef_environment
        AND i.issue_date >= p_miesiac AND i.issue_date < v_koniec
      GROUP BY i.tenant_id
@@ -147,7 +148,12 @@ BEGIN
   ksef AS (
     SELECT t.id AS tenant_id,
            t.ksef_verified_at IS NOT NULL
-             AND t.ksef_verified_environment IS NOT DISTINCT FROM p_ksef_environment AS potwierdzony,
+             AND t.ksef_verified_environment IS NOT DISTINCT FROM p_ksef_environment
+             AND (t.has_ksef_credentials OR EXISTS (
+               SELECT 1 FROM public.biuro_klienci AS bk
+                 JOIN public.biura AS b ON b.id = bk.biuro_id
+                WHERE bk.tenant_id = t.id AND b.demo
+             )) AS potwierdzony,
            COALESCE(t.ksef_certificate_expiry < now(), false) AS wygasl
       FROM public.tenants AS t
       JOIN firmy AS f ON f.tenant_id = t.id

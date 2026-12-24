@@ -84,6 +84,8 @@ async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
   for (const tabela of ['biuro_miesiace', 'flo_proposals', 'expenses', 'invoices']) await wyczysc(tabela);
   await admin.from('memberships').delete().in('organization_id', FIRMY);
+  // Firma z danymi KSeF trafiałaby w innych testach do alarmów i zadań KSeF.
+  await admin.from('tenants').update({ ksef_credentials_encrypted: null }).in('id', FIRMY);
   // Firmy zostają: dziennika nie da się kasować (00052), a wpis trzyma firmę. Zakłada je upsert.
 }
 
@@ -186,7 +188,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     const firmy = await admin.from('tenants').upsert([
       { id: A1, nip: '9480000050', name: 'Klient A1' },
       { id: A2, nip: '9480000067', name: 'Klient A2' },
-      { id: A3, nip: '9480000073', name: 'Klient A3', ksef_verified_at: '2026-11-02T10:00:00Z', ksef_verified_environment: 'test' },
+      { id: A3, nip: '9480000073', name: 'Klient A3', ksef_verified_at: '2026-11-02T10:00:00Z', ksef_verified_environment: 'test', ksef_credentials_encrypted: DANE_KSEF },
       { id: B1, nip: '9480000080', name: 'Klient B1' },
     ]);
     if (firmy.error) throw firmy.error;
@@ -389,10 +391,6 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await admin.from('tenants').update(pola).eq('id', A3)).error).toBeNull();
     const a3 = async () => (await stan(await zaloguj('pracownik-a'))).find((w) => w.tenant_id === A3)!;
 
-    // Dane tylko na czas tej grupy: firma zostaje w bazie, a z danymi trafiałaby do alarmów i zadań KSeF w innych testach.
-    beforeAll(() => ustaw({ ksef_credentials_encrypted: DANE_KSEF }));
-    afterAll(() => ustaw({ ksef_credentials_encrypted: null }));
-
     /** Ten sam wiersz firmy z bazy przez regułę ekranu „Moi klienci”. */
     async function statusMoichKlientow() {
       const { data, error } = await admin
@@ -409,6 +407,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       }
     }
 
+    // Granicą jest chwila, nie dzień, więc pora uruchomienia testu nie zmienia wyniku.
     it.each([
       ['godzinę przed końcem, w dniu wygaśnięcia', GODZINA, true],
       ['godzinę po końcu', -GODZINA, false],
@@ -431,26 +430,18 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect(await statusMoichKlientow()).toBe('polaczono');
     });
 
-    it('potwierdzenie nie powstaje ani nie zostaje bez danych dostępowych, więc oba ekrany mówią to samo', async () => {
-      const wlasciciel = { organization_id: A3, user_id: id['klient-a1'], role: 'owner', status: 'active' };
-      const potwierdz = (dane: string | null) =>
-        admin.rpc('finalize_ksef_certificate_claim', {
-          p_tenant_id: A3, p_actor_user_id: id['klient-a1'], p_expected_nip: '9480000073',
-          p_encrypted_credentials: dane, p_certificate_expiry: null, p_environment: 'test',
-        });
-      await zapisz('memberships', [wlasciciel]);
+    it('potwierdzona firma bez danych dostępowych nie jest podłączona, chyba że to klient biura pokazowego (Z-026)', async () => {
+      const biuroPokazowe = async (demo: boolean) =>
+        expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
+      await ustaw({ ksef_credentials_encrypted: null });
       try {
-        // Jedyna droga potwierdzenia (00117) zapisuje je razem z danymi, a bez danych odmawia.
-        expect((await potwierdz(null)).error?.code).toBe('22023');
-        expect(await potwierdz(DANE_KSEF)).toMatchObject({ error: null, data: 'already_claimed_by_self' });
-        // Właściciel firmy nie usunie samych danych.
-        const c = await zaloguj('klient-a1', A3);
-        const usuniecie = await c.from('tenants').update({ ksef_credentials_encrypted: null }).eq('id', A3);
-        expect(usuniecie.error?.code).toBe('42501');
+        expect(await a3()).toMatchObject({ ksef_podlaczony: false, ksef_certyfikat_wygasl_o: null });
+        expect(await statusMoichKlientow()).toBe('brak');
+        await biuroPokazowe(true);
         expect((await a3()).ksef_podlaczony).toBe(true);
-        expect(await statusMoichKlientow()).toBe('polaczono');
       } finally {
-        await admin.from('memberships').delete().eq('organization_id', A3).eq('user_id', id['klient-a1']);
+        await biuroPokazowe(false);
+        await ustaw({ ksef_credentials_encrypted: DANE_KSEF });
       }
     });
 
@@ -531,6 +522,8 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
   describe('miesiąc pytania', () => {
     it('pytanie o koszt należy do miesiąca wystawienia, a nie utworzenia karty', async () => {
+      // Kosztu bez daty nie ma, więc każde pytanie ma swój miesiąc.
+      await expect(koszt(A1, { issue_date: null })).rejects.toThrow(/null value in column "issue_date"/);
       const daty = { '2026-10-01': '2026-12-03T10:00:00.000Z', '2026-11-01': '2026-12-04T10:00:00.000Z' };
       await karta(A1, 'expense.review', { expenseId: await koszt(A1, { issue_date: '2026-10-31' }) }, { created_at: daty['2026-10-01'] });
       await karta(A1, 'expense.vehicle', { expenseId: await koszt(A1, { issue_date: '2026-11-01' }) }, { created_at: daty['2026-11-01'] });
