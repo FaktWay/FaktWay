@@ -8,12 +8,13 @@ import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { parseJpkV7mXml, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
 import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
-import { zapiszPlikiJpk } from '@/scripts/demo/biuro-demo-jpk';
+import { przygotujPlikiJpk, type SciezkiJpk } from '@/scripts/demo/biuro-demo-jpk';
 
 /** Z-038: pliki JPK_V7M biura demo bez bazy. Ocena względem faktur z bazy: tests/rls-biuro-demo-pytania.test.ts. */
 
 const katalog = mkdtempSync(path.join(tmpdir(), 'biuro-demo-jpk-'));
 afterAll(() => rmSync(katalog, { recursive: true, force: true }));
+const zapiszPlikiJpk = async (sciezki: SciezkiJpk, miesiac: string) => (await przygotujPlikiJpk(sciezki, miesiac, 'test'))();
 const sciezka = (nazwa: string) => path.join(katalog, nazwa);
 
 async function odczytaj(plik: string): Promise<PlikJpkV7m> {
@@ -31,7 +32,7 @@ describe('pliki JPK_V7M biura demo', { timeout: 30_000 }, () => {
   // Kwiecień to najwcześniejszy miesiąc, który przyjmuje --miesiac.
   it.each(['2026-11', '2026-04'])('%s: spółka bez jednej faktury sprzedaży, działalność z każdą fakturą', async (miesiac) => {
     const [spolka, klient] = [sciezka(`spolka-${miesiac}.xml`), sciezka(`klient-${miesiac}.xml`)];
-    expect(await zapiszPlikiJpk({ spolka, klient }, miesiac, 'test')).toEqual([spolka, klient]);
+    expect(await zapiszPlikiJpk({ spolka, klient }, miesiac)).toEqual([spolka, klient]);
     for (const [plik, nr, brakuje] of [[spolka, NR_SPOLKI_JPK, 1], [klient, NR_KLIENTA, 0]] as const) {
       const jpk = await odczytaj(plik);
       const faktury = dokumentyFirmy(nr, miesiac, 'test').faktury.filter((f) => f.issue_date.startsWith(miesiac));
@@ -45,14 +46,14 @@ describe('pliki JPK_V7M biura demo', { timeout: 30_000 }, () => {
 
   it('ta sama ścieżka dla obu plików: odmowa, zanim cokolwiek powstanie', async () => {
     const plik = sciezka('jeden.xml');
-    await expect(zapiszPlikiJpk({ spolka: plik, klient: `${katalog}/./jeden.xml` }, '2026-11', 'test')).rejects.toThrow('ten sam plik');
+    await expect(zapiszPlikiJpk({ spolka: plik, klient: `${katalog}/./jeden.xml` }, '2026-11')).rejects.toThrow('ten sam plik');
     expect(readdirSync(katalog)).not.toContain('jeden.xml');
   });
 
-  it('bez ścieżek nie zapisuje niczego, a zły folder to błąd', async () => {
+  it('bez ścieżek nie zapisuje niczego, a zły folder to błąd jeszcze przed zapisem', async () => {
     const przed = readdirSync(katalog);
-    expect(await zapiszPlikiJpk({}, '2026-11', 'test')).toEqual([]);
+    expect(await zapiszPlikiJpk({}, '2026-11')).toEqual([]);
     expect(readdirSync(katalog)).toEqual(przed);
-    await expect(zapiszPlikiJpk({ klient: sciezka('nie-ma/klient.xml') }, '2026-11', 'test')).rejects.toThrow('ENOENT');
+    await expect(przygotujPlikiJpk({ klient: sciezka('nie-ma/klient.xml') }, '2026-11', 'test')).rejects.toThrow('ENOENT');
   });
 });

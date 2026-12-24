@@ -30,7 +30,11 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
-   gdy sekcje składek w parametrach roku mają podpis księgowej. Bez podpisu stoi tam „brak” z powodem.
+   gdy sekcje składek w parametrach roku mają podpis księgowej. Bez podpisu stoi tam „brak” z powodem,
+   a biuro nie ma czego zatwierdzić ani wysłać.
+
+Ta droga zadziała na ekranach dopiero po zadaniach panelu i aplikacji z `docs/budowa/zadania.json` (między innymi
+Z-030, Z-031 i Z-035). Do tego czasu przechodzi ją test `tests/rls-biuro-demo-pytania.test.ts`.
 
 Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
 bez dokumentu aplikacja nie zapisuje.
@@ -39,7 +43,7 @@ Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed urucho
 
 ## Pliki JPK_V7M do kontroli
 
-Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
+Ekran kontroli doda zadanie Z-032. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
 
 | Opcja | Firma | Co pokaże kontrola |
 |---|---|---|
@@ -72,7 +76,7 @@ pnpm tsx scripts/demo/biuro-demo.ts
 
 **To polecenie odtwarza dokumenty od zera.** Z 60 firm demo znikają wszystkie faktury, koszty, pytania,
 odpowiedzi, zatwierdzenia i kwoty, także dodane ręcznie na pokazie, a wraca zestaw z tabeli wyżej.
-Znikają też wpłaty, operacje bankowe, powiadomienia i reguły kosztów tych firm. Wracają połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
+Wraca też dostęp kont demo do firm. Znikają wpłaty, operacje bankowe, powiadomienia i reguły kosztów tych firm. Wracają połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
 Gdy polecenie skończy się błędem w trakcie, część dokumentów może zniknąć: uruchom je jeszcze raz.
 Po podłączeniu firmy demo do KSeF na pokazie zrób `--reset` i załóż biuro od nowa.
 Uruchom je przed każdym pokazem. Firm dopisanych do biura ręcznie nie dotyka.

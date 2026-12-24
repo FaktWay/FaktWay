@@ -248,7 +248,11 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
 
   it('ponowne uruchomienie i --reset przywracają oba pytania po udzielonych odpowiedziach', async () => {
     expect(await tytuly()).toEqual([]);
+    // Właściciel firmy może na pokazie odebrać dostęp księgowej: wiersz zostaje ze statusem `revoked`.
+    const odebrany = await admin.from('memberships').update({ status: 'revoked' }).eq('organization_id', KLIENT).eq('user_id', KONTO_ID);
+    expect(odebrany.error).toBeNull();
     await uruchom([]);
+    expect(await stany()).toEqual(STANY);
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await wiersze('categorization_rules', 'id')).toEqual([]);
 

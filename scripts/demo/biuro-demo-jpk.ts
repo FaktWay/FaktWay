@@ -7,8 +7,8 @@
  * To pliki na pokaz, do kontroli w panelu biura. Nie wysyła się ich do urzędu.
  */
 
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { accessSync, constants, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { generateJpkV7m } from '../../lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '../../lib/exports/jpk-v7m-validator';
@@ -65,14 +65,20 @@ async function plikJpk(nr: number, miesiac: string, srodowisko: KsefEnvironment,
   return xml;
 }
 
-/** Najpierw oba pliki powstają i przechodzą schemat, potem trafiają na dysk. Oddaje zapisane ścieżki. */
-export async function zapiszPlikiJpk(sciezki: SciezkiJpk, miesiac: string, srodowisko: KsefEnvironment): Promise<string[]> {
+/**
+ * Buduje pliki, sprawdza schemat i foldery. Na dysk zapisuje dopiero oddana funkcja: woła się ją po wpisaniu
+ * dokumentów do bazy, a zwraca zapisane ścieżki.
+ */
+export async function przygotujPlikiJpk(sciezki: SciezkiJpk, miesiac: string, srodowisko: KsefEnvironment): Promise<() => string[]> {
   if (sciezki.spolka !== undefined && sciezki.klient !== undefined && resolve(sciezki.spolka) === resolve(sciezki.klient)) {
     throw new Error('--plik-jpk i --plik-jpk-klient wskazują ten sam plik. Podaj dwie różne ścieżki.');
   }
   const pliki: Array<[sciezka: string, xml: string]> = [];
   if (sciezki.spolka !== undefined) pliki.push([sciezki.spolka, await plikJpk(NR_SPOLKI_JPK, miesiac, srodowisko, POMINIETA)]);
   if (sciezki.klient !== undefined) pliki.push([sciezki.klient, await plikJpk(NR_KLIENTA, miesiac, srodowisko)]);
-  for (const [sciezka, xml] of pliki) writeFileSync(sciezka, xml);
-  return pliki.map(([sciezka]) => sciezka);
+  for (const [sciezka] of pliki) accessSync(dirname(resolve(sciezka)), constants.W_OK);
+  return () => pliki.map(([sciezka, xml]) => {
+    writeFileSync(sciezka, xml);
+    return sciezka;
+  });
 }

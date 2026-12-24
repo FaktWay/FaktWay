@@ -33,7 +33,7 @@ import { createScriptAdminClient } from '../_supabase';
 
 import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, PROFIL_OD } from './biuro-demo-dane';
 import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from './biuro-demo-dokumenty';
-import { zapiszPlikiJpk } from './biuro-demo-jpk';
+import { przygotujPlikiJpk } from './biuro-demo-jpk';
 import { odmowNaProdukcji } from './straznik-produkcji';
 
 function wymagana(nazwa: string): string {
@@ -103,15 +103,15 @@ export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: str
     })),
     'tenant_id,valid_from',
   );
-  await uzupelnij(
-    admin,
-    'memberships',
+  // Odebrany na pokazie dostęp zostawia wiersz ze statusem `revoked` (00103), więc role i statusy wracają, a nie tylko brakujące wiersze.
+  const dostep = await admin.from('memberships').upsert(
     [
       ...FIRMY_DEMO.map((f) => ({ organization_id: f.id, user_id: KONTO_ID, role: 'accountant', status: 'active' })),
       { organization_id: FIRMY_DEMO[NR_KLIENTA]!.id, user_id: KLIENT_ID, role: 'owner', status: 'active' },
     ],
-    'organization_id,user_id',
+    { onConflict: 'organization_id,user_id' },
   );
+  sprawdz('Zapis do memberships', dostep.error);
   await uzupelnij(admin, 'biuro_klienci', FIRMY_DEMO.map((f) => ({ biuro_id: BIURO_ID, tenant_id: f.id, rodzaj: f.rodzaj })), 'tenant_id');
 
   const biuro = await wierszBiura(admin);
@@ -275,7 +275,7 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac), srodowisko: srodowiskoDemo() } : null;
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
   if (logo) await sprawdzMagazyn();
-  const pliki = dokumenty ? await zapiszPlikiJpk(jpk, dokumenty.miesiac, dokumenty.srodowisko) : [];
+  const zapiszJpk = dokumenty ? await przygotujPlikiJpk(jpk, dokumenty.miesiac, dokumenty.srodowisko) : null;
   // Ten sam adres, który sprawdził strażnik.
   const admin = createScriptAdminClient(adresy.NEXT_PUBLIC_SUPABASE_URL ?? wymagana('NEXT_PUBLIC_SUPABASE_URL'));
   const biuro = await zalozBiuroDemo(admin, { nazwa: opcje.nazwa });
@@ -283,6 +283,8 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto biura ${KONTO_EMAIL}, konto klienta ${KLIENT_EMAIL} („${FIRMY_DEMO[NR_KLIENTA]!.nazwa}”).`;
   if (!dokumenty) return `${gotowe} Dokumentów nie zmieniałem.`;
   const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko);
+  // Dopiero teraz, bo po odmowie z bazy plik nie zgadzałby się z jej dokumentami.
+  const pliki = zapiszJpk?.() ?? [];
   return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.${pliki.length > 0 ? ` Pliki JPK_V7M: ${pliki.join(', ')}.` : ''}`;
 }
 
