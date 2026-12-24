@@ -4,7 +4,12 @@
  * Czytamy: sprzedaż wystawioną od pierwszego dnia poprzedniego miesiąca do 15.
  * dnia miesiąca po miesiącu pliku; zakupy z numerem KSeF z miesiąca pliku;
  * każdą fakturę, której numer jest w pliku, choćby z dawnego miesiąca; korekty
- * wystawione do dziś, bo mogą dotyczyć tych faktur.
+ * wystawione do dziś, bo mogą dotyczyć tych faktur. 15. dzień to termin faktury
+ * z art. 106i ust. 1 ustawy o VAT. Faktury spóźnionej, której nie ma też w pliku,
+ * ten odczyt nie widzi: pokaże ją kontrola pliku za miesiąc wystawienia.
+ *
+ * Nic w aplikacji jeszcze tego nie woła. Pierwsza będzie trasa wgrania pliku
+ * z ekranu kontroli (Z-032), która ma już odczytany plik.
  *
  * Klient z sesji użytkownika: o tym, czyje faktury widać, decyduje RLS. Błąd
  * odczytu rzuca, bo lista niepełna wyglądałaby jak lista różnic. Faktury bez
@@ -118,11 +123,12 @@ type RodzajDokumentu = Pick<WierszFaktury, 'invoice_kind' | 'invoice_type' | 'fi
 /** Skrzynka zapisuje korektę tylko w metadanych („Kor”, „KorZal”, „VatCorrective”). */
 const czyKorekta = (w: RodzajDokumentu): boolean =>
   w.invoice_kind === 'correction' || [w.invoice_type, w.file_type].some((t) => /^KOR/i.test(t ?? '')) || /kor|corr/i.test(w.metadata_type ?? '');
-/** Ten sam warunek w zapytaniu. */
+/** Ten sam warunek w zapytaniu; zgodność obu pilnuje test „korektę poznaje tak samo zapytanie i kod”. */
 const FILTR_KOREKT = 'invoice_kind.eq.correction,invoice_type.ilike.KOR*,fa3_data->parsed->>invoiceTypeCode.ilike.KOR*,fa3_data->>invoiceType.ilike.*kor*,fa3_data->>invoiceType.ilike.*corr*';
 
 const obiekt = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-const polskaFirma = (nip: string | null, kraj: string | null) => (nip ?? '').replace(/\D/g, '').length === 10 && (kraj === null || kraj.trim().toUpperCase() === 'PL');
+/** Bez kodu kraju nie wiemy, czy firma jest polska. */
+const polskaFirma = (nip: string | null, kraj: string | null) => (nip ?? '').replace(/\D/g, '').length === 10 && kraj?.trim().toUpperCase() === 'PL';
 
 /**
  * Treść z dokumentu FaktWay albo z pliku FA(3) z importu; `null`, gdy zapis jej nie ma (skrzynka KSeF,
@@ -196,6 +202,7 @@ export async function czytajFakturyFirmy(
   const firma = await client.from('tenants').select('nip').eq('id', tenantId).maybeSingle();
   if (firma.error || !firma.data) throw new Error(`Nie można odczytać firmy do kontroli JPK: ${firma.error?.message ?? 'brak dostępu'}`);
 
+  // Firma ma najwyżej jedno biuro (UNIQUE na `tenant_id` w 00243).
   const klient = await client.from('biuro_klienci').select('rodzaj').eq('tenant_id', tenantId).maybeSingle();
   if (klient.error) throw new Error(`Nie można odczytać rodzaju klienta do kontroli JPK: ${klient.error.message}`);
 
@@ -229,6 +236,7 @@ export async function czytajFakturyFirmy(
   await czytaj('korekty', (q) => q.eq('ksef_environment', environment).gte('issue_date', najwczesniej).lte('issue_date', dzis).or(FILTR_KOREKT));
 
   // Faktura bez środowiska wypadłaby z odczytów wyżej bez słowa, więc kontrola obejmuje te same faktury.
+  // Pole `wybor` ta funkcja ma od Z-072; z niego korzysta też odczyt po okresie VAT w `lib/exports/data-fetcher.ts`.
   await assertAcceptedInvoiceEnvironmentComplete(client, {
     tenantId, periodStart: najwczesniej, periodEnd: dzis, direction: 'both', environment,
     wybor: {
@@ -262,8 +270,9 @@ export async function czytajFakturyFirmy(
       korygowanyNumerKsef: czyKorekta(w) && w.parent_invoice_id ? (korygowane.get(w.parent_invoice_id) ?? null) : null,
     };
   });
+  const rodzaj = (klient.data as Pick<BiuroKlientRow, 'rodzaj'> | null)?.rodzaj;
   return {
     nip: (firma.data as { nip: string | null }).nip, miesiac, faktury,
-    rodzaj: (klient.data as Pick<BiuroKlientRow, 'rodzaj'> | null)?.rodzaj ?? null,
+    rodzaj: rodzaj === 'spolka' || rodzaj === 'dzialalnosc' ? rodzaj : null,
   };
 }

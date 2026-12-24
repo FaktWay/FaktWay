@@ -124,6 +124,24 @@ describe('pytanie od utworzenia do odpowiedzi', () => {
     expect(m.dziennik).toHaveLength(1);
   });
 
+  describe.each([['przelew', PRZELEW], ['auto', AUTO]])('pytanie (%s) czeka na klienta 30 dni', (_opis, pytanie) => {
+    const termin = NOW.getTime() + 30 * 86_400_000;
+
+    it('odpowiedź w ostatniej chwili przechodzi', async () => {
+      const karta = await zadaj(pytanie);
+      expect(karty()[0]!.expires_at).toBe(new Date(termin).toISOString());
+      vi.setSystemTime(termin - 1);
+      expect(await odpowiedz(karta, { value: NIE_WIEM.id })).toEqual({ ok: true });
+    });
+
+    it('odpowiedź po terminie jest odrzucona i nic nie zapisuje', async () => {
+      const karta = await zadaj(pytanie);
+      vi.setSystemTime(termin);
+      expect(await odpowiedz(karta, { value: NIE_WIEM.id })).toMatchObject({ ok: false, reason: 'expired' });
+      expect(m.dziennik.filter((w) => w.action === 'flo.proposal.executed')).toEqual([]);
+    });
+  });
+
   it('dwie różne odpowiedzi naraz: przyjęta najwyżej jedna i tylko ona mówi „ok”', async () => {
     const karta = await zadaj(PRZELEW);
     const wyniki = await Promise.all(['prywatne', 'inne'].map((value) => odpowiedz(karta, { value })));
