@@ -504,7 +504,7 @@ function miesiacKpir(
         ok: false,
         brak:
           `W KPiR koszty i zapłacone składki społeczne są wyższe niż przychód za: ${zeStrata.map(monthLabel).join(', ')}, ` +
-          `a przepis nie mówi jasno, czy ta strata obniża dochód za ${monthLabel(poprzedni)}. ` +
+          `a przepis nie mówi jasno, czy taka strata obniża dochód za ${monthLabel(poprzedni)}. ` +
           'Składki zdrowotnej dlatego nie liczymy, jej kwotę ustala księgowa.',
       };
     }
