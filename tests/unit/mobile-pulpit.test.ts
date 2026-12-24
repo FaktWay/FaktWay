@@ -148,7 +148,7 @@ describe('kartaPulpitu: tryb „przyklad”', () => {
 });
 
 const pozycja = (zmiany: Partial<PozycjaRozliczeniaTelefonu>): PozycjaRozliczeniaTelefonu => ({
-  rodzaj: 'spoleczne',
+  rodzaj: 'zus_spoleczne',
   nazwa: 'ZUS społeczne',
   kwotaGr: 100_000,
   brak: null,
@@ -170,7 +170,7 @@ describe('terminyPulpitu: „Nadchodzące” z rozliczenia miesiąca', () => {
       {
         termin: '2026-12-21',
         pozycje: [
-          { rodzaj: 'spoleczne', nazwa: 'ZUS społeczne', kwotaGr: 100_000 },
+          { rodzaj: 'zus_spoleczne', nazwa: 'ZUS społeczne', kwotaGr: 100_000 },
           { rodzaj: 'zdrowotna', nazwa: 'Składka zdrowotna', kwotaGr: 40_000 },
         ],
       },
