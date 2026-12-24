@@ -11,11 +11,13 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  *
  * Prawdziwe drogi: akcja strony `reviewExpenseAction` i trasa telefonu
  * `reviewExpenseFromMobile`, obie do `reviewExpense`. Kartę buduje ten sam budowniczy
- * co po odczycie zdjęcia. Atrapy: baza w pamięci, sesja, Sentry.
+ * co po odczycie zdjęcia. Atrapy: baza w pamięci, sesja, Sentry i wynik klasyfikatora
+ * kategorii (jego reguły sprawdza `wydatek-ocr-waluta-kategoria-po-zlotych.test.ts`).
  */
-const m = vi.hoisted(() => ({ klient: null as unknown, sentry: vi.fn() }));
+const m = vi.hoisted(() => ({ klient: null as unknown, sentry: vi.fn(), kategoria: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
+vi.mock('@/lib/categorization', async (oryginal) => ({ ...(await oryginal<object>()), categorizeExpense: m.kategoria }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.klient }));
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => m.klient, createClient: async () => m.klient }));
 vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
@@ -39,6 +41,13 @@ const koszt = (pola: Row = {}): Row => ({
   vat_deductible_amount: 23, is_deductible: true, issue_date: '2026-11-10', ocr_extracted_data: null,
   updated_at: '2026-11-11T10:00:00Z', ...pola,
 });
+
+/** Pełny odczyt dokumentu w euro: bez niego klasyfikator nie jest pytany drugi raz. */
+const ODCZYT_EUR = {
+  seller_name: 'Hurtownia Testowa', seller_nip: null, seller_address: null, document_number: 'FV/1', document_type: 'invoice',
+  issue_date: '2026-11-10', currency: 'EUR', net_amount: 20, vat_amount: 4.6, gross_amount: 24.6, vat_rate: '23',
+  line_items: null, ocr_confidence: 0.97, notes: null,
+};
 
 /** Klucz tematu i ładunek z prawdziwego budowniczego: inny klucz w `reviewExpense` psuje te testy. */
 function karta(id: string, expenseId = KOSZT, pola: Row = {}): Row {
@@ -67,7 +76,7 @@ const FORMULARZ = {
   seller_name: 'Hurtownia Testowa', seller_nip: null, document_number: 'FV/1', issue_date: '2026-11-10',
   net_amount: 100, vat_amount: 23, gross_amount: 123, kpir_column: 'col_13', category_label: 'Paliwo', is_deductible: true,
 };
-type Zmiany = { notes: string; is_deductible?: boolean };
+type Zmiany = { notes: string; is_deductible?: boolean; confirmPlnAmounts?: boolean };
 /** `true`, gdy klient zobaczył sukces. */
 const DROGI: Array<[string, (zmiany: Zmiany) => Promise<boolean>]> = [
   ['formularz na stronie', async (zmiany) => (await reviewExpenseAction(KOSZT, { ...FORMULARZ, ...zmiany })).success],
@@ -87,6 +96,7 @@ const DROGI: Array<[string, (zmiany: Zmiany) => Promise<boolean>]> = [
 
 beforeEach(() => {
   m.sentry.mockReset();
+  m.kategoria.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
@@ -123,6 +133,19 @@ describe.each(DROGI)('koszt opisany: %s', (_nazwa, opisz) => {
     expect(await opisz({ is_deductible: false, notes: 'Hotel' })).toBe(true);
     expect(tabele.expenses![0]!.is_reviewed).toBe(false);
     expect(stanKart()).toEqual([['k-1', 'open', null]]);
+  });
+
+  // Klient potwierdza, że kwoty są w złotych, a kategoria od automatu liczy się wtedy od nowa.
+  it.each([
+    { opis: 'ta sama kategoria: koszt opisany, karta gaśnie', kolumna: 'col_13', etykieta: 'Paliwo', opisany: true, stan: ['k-1', 'expired', 'stale'] },
+    { opis: 'inna kategoria: koszt dalej do opisania, karta zostaje', kolumna: 'col_10', etykieta: 'Towary', opisany: false, stan: ['k-1', 'open', null] },
+  ])('potwierdzone złote, $opis', async ({ kolumna, etykieta, opisany, stan }) => {
+    m.kategoria.mockResolvedValue({ kpir_column: kolumna, category_label: etykieta, method: 'learned', confidence: 0.9 });
+    zacznij(koszt({ is_deductible: false, ocr_extracted_data: ODCZYT_EUR }), [karta('k-1')]);
+    expect(await opisz({ notes: 'Hotel', confirmPlnAmounts: true })).toBe(true);
+    expect(m.kategoria).toHaveBeenCalledTimes(1);
+    expect(tabele.expenses![0]!.is_reviewed).toBe(opisany);
+    expect(stanKart()).toEqual([stan]);
   });
 });
 

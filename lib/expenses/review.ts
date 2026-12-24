@@ -281,12 +281,12 @@ async function categoryInPln(
 
 /**
  * Opisany koszt odpowiada na pytanie biura o ten koszt, więc karta `expense.review`
- * gaśnie tak samo jak `closeFailedCard` w `process-ocr.ts` (`stale`). Oba stany są
- * pytaniem: `open` i `approved`, czyli karta, która po nieudanym wykonaniu czeka na
- * ponowną zgodę. Wykonywanej i zamkniętej nie ruszamy.
+ * gaśnie tak samo jak `closeFailedCard` w `process-ocr.ts` (`stale`). Także `approved`:
+ * taka karta po nieudanym wykonaniu czeka na ponowną zgodę, a od Z-117 biuro też liczy
+ * ją jako pytanie. Wykonywanej i zamkniętej nie ruszamy.
  *
  * Koszt jest już zapisany, więc błąd idzie do Sentry i nie zmienia wyniku.
- * Kartę zgasi wtedy następny zapis tego kosztu albo jej termin.
+ * Kartę zgasi wtedy następny zapis tego kosztu, odpowiedź klienta na nią albo jej termin.
  *
  * Klucz serwisowy: klient z sesji nie ma prawa zapisu do `flo_proposals` (00061).
  */
