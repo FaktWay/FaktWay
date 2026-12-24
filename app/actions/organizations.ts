@@ -803,6 +803,7 @@ export async function revokeInvitationAction(
     .eq('id', invitationId)
     .eq('organization_id', tenantId)
     .is('accepted_at', null)
+    .is('revoked_at', null)
     .select('id');
 
   if (error) {
@@ -811,7 +812,7 @@ export async function revokeInvitationAction(
   // Zero wierszy to nie sukces: link z zaproszenia mógłby dalej działać.
   // `select` widzi wiersz także po zmianie: polityka odczytu (00058) sprawdza tylko członkostwo w firmie.
   if (!cofniete?.length) {
-    return { success: false, error: 'Tego zaproszenia nie da się cofnąć: zostało przyjęte albo usunięte. Odśwież stronę.' };
+    return { success: false, error: 'Tego zaproszenia nie da się cofnąć: zostało już przyjęte albo cofnięte. Odśwież stronę.' };
   }
 
   await logAudit({
@@ -1022,6 +1023,10 @@ export async function denyJoinRequestAction(
 // Membership management (revoke / change role)
 // ═══════════════════════════════════════════════════════════════
 
+/**
+ * Bez `expectedTenantId`: RPC bierze firmę z samego członkostwa, nie z ciasteczka, i w niej sprawdza rolę,
+ * więc usuwa dokładnie tę osobę, którą widać w otwartej karcie.
+ */
 export async function revokeMembershipAction(
   membershipId: string,
 ): Promise<ActionOk | ActionFail> {

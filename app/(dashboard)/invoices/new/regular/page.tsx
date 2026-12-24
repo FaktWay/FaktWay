@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { cenyBruttoDostepne } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { walutyDostepne } from '@/lib/invoices/waluty-wylacznik';
+import { czyFakturaWWalucie } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import { readInvoiceDefaults } from '@/lib/invoices/invoice-defaults';
 import { loadInvoiceAutosave } from '@/lib/invoices/form-autosave';
 import { loadTenantSellerForForms } from '@/lib/invoices/load-tenant-seller';
@@ -44,9 +45,10 @@ interface Notice {
 /**
  * Komunikat podkładu z dopiskiem o cenach (N6, wyłącznik cen brutto): wzór
  * w cenach brutto daje pozycje z pustą ceną, którą klient wpisuje w netto.
+ * Z-083: wzór w walucie obcej daje tę samą walutę z nowym kursem albo puste ceny.
  */
-function withPriceNotice(text: string, prefill: Pick<PrefillFromInvoice, 'priceNotice'>): string {
-  return prefill.priceNotice ? `${text} ${prefill.priceNotice}` : text;
+function withPriceNotice(text: string, prefill: Pick<PrefillFromInvoice, 'priceNotice' | 'currencyNotice'>): string {
+  return [text, prefill.currencyNotice, prefill.priceNotice].filter(Boolean).join(' ');
 }
 
 /** Podkład ze wskazanej faktury albo pozycji cyklicznej (plan Finora N1) albo z proformy (krok 2.4). */
@@ -247,6 +249,9 @@ export default async function NewRegularInvoicePage({
     walutyDostepne(),
   ]);
   const seller = loadedSeller?.seller ?? null;
+  // Z-083: podkład w walucie obcej powstaje tylko przy włączonym wyłączniku, więc pole waluty
+  // jest wtedy także po nieudanym drugim odczycie flagi (zapis i tak sprawdza ją sam).
+  const currencyFieldShown = foreignCurrencyAvailable || czyFakturaWWalucie(source ? source.initialValues : podpowiedz?.values);
   const suggestedNumber = selectedNumberingOption(numbering)?.preview ?? null;
 
   // UX-01: `tenantId` — firma tej strony; zapis odsyła ją i odmawia, gdy
@@ -266,7 +271,7 @@ export default async function NewRegularInvoicePage({
       defaults={invoiceDefaults}
       restoredDraft={source ? null : restoredDraft}
       grossPricesAvailable={grossPricesAvailable}
-      foreignCurrencyAvailable={foreignCurrencyAvailable}
+      foreignCurrencyAvailable={currencyFieldShown}
       {...(source
         ? {
             initialValues: source.initialValues,

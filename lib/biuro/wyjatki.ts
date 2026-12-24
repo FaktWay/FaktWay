@@ -3,14 +3,13 @@
  * Funkcja czysta. Wyjątek to prośba o obejrzenie, nie ocena podatkowa.
  *
  * Jeden koszt daje jeden wyjątek z połączonymi powodami. Klucz trafia do
- * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw. Kwota
- * w kluczu sprawia, że po jej zmianie sprawdzony wyjątek wraca.
+ * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, KosztKlienta } from './miesiac-klienta-dane';
+import type { DaneKlienta, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -19,7 +18,8 @@ export const PROGI = {
   nietypowaOdGr: 100_000,
   /** …i ponad trzykrotność mediany kosztów z historii… */
   krotnoscMediany: 3,
-  /** …gdy historia ma co najmniej tyle kosztów. */
+  /** …gdy historia ma co najmniej tyle kosztów. Od tylu kosztów z NIP-em (dokumentów, nie dostawców) ma też sens „nowy dostawca”: w pustej
+   * albo krótszej historii (nowy klient biura) nowy byłby prawie każdy i blokowałby zatwierdzenie miesiąca. */
   minKosztowHistorii: 5,
   /** „Co się zmieniło”: większa zmiana sumy to „uwaga”. */
   duzaZmianaProc: 50,
@@ -60,12 +60,14 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 type Powod = { etykieta: string; zdanie: string };
 
 export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
-  const bledy = [dane.koszty, dane.pytania, dane.zapis].flatMap((o) => (o.ok ? [] : [o.komunikat]));
+  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
+  const nieWiem = dane.nieWiem.ok ? dane.nieWiem.dane : [];
 
   const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
-  const znaneNipy = new Set(historia.flatMap((k) => k.nip ?? []));
+  const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
+  const znaneNipy = nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
   const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
   const mediana2 = kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
 
@@ -75,7 +77,7 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     if (doOpisania.has(k.id)) {
       powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
     }
-    if (k.nip !== null && !znaneNipy.has(k.nip)) {
+    if (znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
     if (mediana2 !== null && nietypowa(k, mediana2)) {
@@ -86,20 +88,59 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
           `mediana z ${kwotyHistorii.length} kosztów z ${PROGI.miesiaceHistorii} poprzednich miesięcy to ${formatMoneyPlain(mediana2 / 200, 'PLN')}.`,
       });
     }
+    const odpowiedzi = nieWiem.filter((n) => n.kosztId === k.id);
+    for (const n of odpowiedzi) powody.push({ etykieta: 'klient nie zna odpowiedzi', zdanie: zdanieNieWiem(n) });
     if (powody.length === 0) continue;
-    const etykiety = powody.map((p) => p.etykieta).join(', ');
+    const etykiety = [...new Set(powody.map((p) => p.etykieta))].join(', ');
     lista.push({
-      klucz: `koszt:${k.id}:${k.bruttoGr ?? 'brak'}`,
+      klucz: kluczKosztu(k, odpowiedzi),
       tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
     });
   }
 
-  const sprawdzone = new Set(dane.zapis.ok ? dane.zapis.dane?.sprawdzone_wyjatki : []);
-  return { otwarte: lista.filter((w) => !sprawdzone.has(w.klucz)), bledy };
+  // Bez odczytanych kosztów nie wiadomo, czy odpowiedź należy do kosztu miesiąca, a klucz ma być stały.
+  const wMiesiacu = new Set(koszty.map((k) => k.id));
+  for (const n of nieWiem) {
+    if (n.kosztId !== null && (!dane.koszty.ok || wMiesiacu.has(n.kosztId))) continue;
+    lista.push({
+      klucz: `pytanie:${n.kartaId}`,
+      tytul: 'Klient nie zna odpowiedzi',
+      powod: zdanieNieWiem(n),
+      link: n.kosztId ? `/expenses/${n.kosztId}` : '/bank',
+    });
+  }
+
+  const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
+  return { otwarte: lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz))), bledy };
 }
 
 function nietypowa(k: KosztKlienta, mediana2: number): boolean {
   return k.waluta === 'PLN' && k.bruttoGr !== null && k.bruttoGr >= PROGI.nietypowaOdGr && 2 * k.bruttoGr > PROGI.krotnoscMediany * mediana2;
+}
+
+/**
+ * Kwota w kluczu: po jej zmianie sprawdzony wyjątek wraca. Tak samo odpowiedź
+ * „nie wiem”, która przyszła po sprawdzeniu kosztu: bez niej w kluczu nikt by jej nie zobaczył.
+ * Baza przyjmuje do 200 znaków (00244), stąd końcówka id karty i najwyżej 12 kart (w praktyce są jedna albo dwie).
+ */
+function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
+  return ['koszt', k.id, k.bruttoGr ?? 'brak', ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
+}
+
+/**
+ * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
+ * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ */
+function obejmuje(zapisany: string, klucz: string): boolean {
+  if (zapisany === klucz) return true;
+  const [typ, id, kwota, ...odpowiedzi] = klucz.split(':');
+  const [zTyp, zId, zKwota, ...zOdpowiedzi] = zapisany.split(':');
+  return typ === 'koszt' && zTyp === typ && zId === id && zKwota === kwota && odpowiedzi.every((o) => zOdpowiedzi.includes(o));
+}
+
+/** Kwota i sprzedawca stoją w tytule karty (`lib/flo/copy.ts`). */
+function zdanieNieWiem(n: NieWiem): string {
+  return `Na pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
 }
