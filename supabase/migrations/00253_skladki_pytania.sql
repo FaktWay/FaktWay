@@ -6,11 +6,8 @@
 -- etapu. Istniejące wiersze się nie zmieniają: zostają bez odpowiedzi, a wtedy
 -- program pokazuje przy składkach społecznych „brak” z powodem, nie kwotę.
 --
--- DROP CONSTRAINT tylko po to, żeby ten sam warunek wrócił z jedną wartością
--- więcej; każdy dotychczasowy wiersz go spełnia.
---
--- Prawa i RLS bez zmian: granty z 00166 są na tabelę, więc obejmują kolumny.
--- Sens odpowiedzi: lib/ksiegowosc/skladki-pytania.ts.
+-- DROP CONSTRAINT tylko z ponownym ADD: warunek ma jedną wartość więcej.
+-- Prawa i RLS bez zmian: granty z 00166 są na tabelę.
 -- ═══════════════════════════════════════════════════════════════
 
 ALTER TABLE public.tax_profiles ADD COLUMN IF NOT EXISTS zus_inne_osoby TEXT;
