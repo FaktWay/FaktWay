@@ -10,8 +10,8 @@
  *
  * Kwoty, koszt, kategoria, daty w kolumnach, `invoice_type`, `parent_invoice_id` i status się nie zmieniają.
  *
- * `_ksefContent` mówi, czy plik był już czytany: `ok`, `unreadable` (nie da się odczytać) albo `no-file` (nie ma go
- * w magazynie mimo kilku prób). W dwóch ostatnich przypadkach faktura nie ma `parsed`: „nie wiemy”, a nie „nie ma”.
+ * `_ksefContent` mówi, czy plik był już czytany: `ok`, `unreadable` (nie da się odczytać) albo `no-file` (nie dało
+ * się go pobrać z magazynu przez tydzień prób). W dwóch ostatnich przypadkach faktura nie ma `parsed`: „nie wiemy”, a nie „nie ma”.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -23,18 +23,23 @@ import { contentFa3Fields } from '@/lib/import/imported-invoice-row';
 import { decodeKsefXml } from '@/lib/import/ksef-xml-archive';
 import { fa3Record } from '@/lib/ksef/inbox-pending';
 import { downloadFromR2 } from '@/lib/storage/r2';
-import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import type { KsefEnvironment } from '@/types/ksef';
 
 export const CONTENT_FIELD = '_ksefContent';
-const ATTEMPTS_FIELD = '_ksefContentAttempts';
+/** Nieudane pobrania pliku: od kiedy, ostatnie i ile razy. */
+const TRY_FIELD = '_ksefContentTry';
+type Tries = { since: string; last: string; count: number };
 type ContentState = 'ok' | 'unreadable' | 'no-file';
 
 /** Faktur każdego rodzaju na przebieg: pobrania z magazynu idą po kolei. */
 export const CONTENT_BACKFILL_LIMIT = 100;
-/** Tyle razy magazyn musi odpowiedzieć, że pliku nie ma, zanim program przestanie go szukać. */
+/**
+ * Program rezygnuje z pliku po tylu próbach, ale nie wcześniej niż po tygodniu od pierwszej: awaria magazynu trwa
+ * krócej, więc nie skreśla faktur, które plik mają. Dotyczy każdego błędu, także stałej odmowy dostępu do jednego pliku.
+ */
 export const CONTENT_BACKFILL_MAX_ATTEMPTS = 6;
-/** Tyle innych błędów magazynu z rzędu to jego awaria: przebieg się kończy i żadna faktura nie traci próby. */
+export const CONTENT_BACKFILL_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1000;
+/** Tyle błędów z rzędu kończy listę (osobno skrzynka, osobno korekty z importu). Następny przebieg zaczyna od innych faktur, bo nieudana próba przesuwa fakturę na koniec kolejki. */
 const STORAGE_FAILURES_IN_ROW = 3;
 
 /**
@@ -102,7 +107,7 @@ async function patchFa3(
 function reportMissing(state: ContentState, invoiceIds: string[]) {
   if (invoiceIds.length === 0) return;
   Sentry.captureMessage(
-    state === 'no-file' ? 'Treść z KSeF: brak pliku faktury w magazynie' : 'Treść z KSeF: pliku faktury nie da się odczytać',
+    state === 'no-file' ? 'Treść z KSeF: nie udało się pobrać pliku faktury z magazynu' : 'Treść z KSeF: pliku faktury nie da się odczytać',
     { level: 'warning', tags: { area: 'ksef.inbox-content' }, extra: { invoiceIds } },
   );
 }
@@ -122,26 +127,34 @@ export async function saveContentFromOriginal(client: SupabaseClient, { bytes, .
   if ((await saveContent(client, key, bytes)) === 'unreadable') reportMissing('unreadable', [key.invoiceId]);
 }
 
-/** Magazyn odpowiedział, że pliku nie ma. Limit czasu, brak połączenia i odmowa dostępu to jego awaria, a nie brak pliku. */
-const isMissingFile = (e: unknown): boolean => {
-  const { name, $metadata } = (e ?? {}) as { name?: string; $metadata?: { httpStatusCode?: number } };
-  return name === 'NoSuchKey' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
-};
-
 type Candidate = { id: string; tenant_id: string; xml_storage_path: string };
 
-async function candidates(client: SupabaseClient, environment: KsefEnvironment): Promise<Candidate[]> {
+/** `true`: to była ostatnia próba i program przestaje szukać tego pliku. */
+async function recordFailedDownload(client: SupabaseClient, key: InvoiceKey): Promise<boolean> {
+  let giveUp = false;
+  const saved = await patchFa3(client, key, ({ fa3 }) => {
+    const before = fa3[TRY_FIELD] as Tries | undefined;
+    const last = new Date().toISOString();
+    const tries: Tries = { since: before?.since ?? last, last, count: (before?.count ?? 0) + 1 };
+    giveUp = tries.count >= CONTENT_BACKFILL_MAX_ATTEMPTS && Date.parse(last) - Date.parse(tries.since) >= CONTENT_BACKFILL_GIVE_UP_MS;
+    return { [TRY_FIELD]: tries, ...(giveUp ? { [CONTENT_FIELD]: 'no-file' satisfies ContentState } : {}) };
+  });
+  return saved && giveUp;
+}
+
+/** Dwie listy: skrzynka i korekty z importu. W każdej najpierw faktury bez nieudanej próby, od najdawniejszych, potem te, których plik próbowano pobrać najdawniej. */
+async function candidates(client: SupabaseClient, environment: KsefEnvironment): Promise<Candidate[][]> {
   const withFile = () => client
     .from('invoices').select('id, tenant_id, xml_storage_path')
     .eq('ksef_status', 'accepted').eq('ksef_environment', environment)
     .not('xml_storage_path', 'is', null).is(`fa3_data->>${CONTENT_FIELD}`, null);
   const batches = await Promise.all([
     withFile().eq('origin', 'ksef_inbox').eq('direction', 'incoming').is('fa3_data->parsed', null)
-      .order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
+      .order(`fa3_data->${TRY_FIELD}->>last`, { ascending: true, nullsFirst: true }).order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
     withFile().eq('origin', 'ksef_import').eq('invoice_type', 'KOR').is('fa3_data->parsed->correctedInvoices', null)
-      .order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
+      .order(`fa3_data->${TRY_FIELD}->>last`, { ascending: true, nullsFirst: true }).order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
   ]);
-  return batches.flatMap(({ data, error }) => {
+  return batches.map(({ data, error }) => {
     if (error) throw new Error(`Treść z KSeF: nie można odczytać faktur do uzupełnienia: ${error.message}`);
     return (data ?? []) as Candidate[];
   });
@@ -153,42 +166,32 @@ async function candidates(client: SupabaseClient, environment: KsefEnvironment):
  * Faktura, której nie da się odczytać, pobrać albo zapisać, nie zatrzymuje pozostałych.
  */
 export async function backfillContent(client: SupabaseClient, environment: KsefEnvironment): Promise<{ scanned: number; saved: number; unreadable: number; noFile: number }> {
-  const rows = await candidates(client, environment);
+  const batches = await candidates(client, environment);
   const unreadable: string[] = [];
   const noFile: string[] = [];
   const errors: unknown[] = [];
   let saved = 0;
-  let storageFailuresInRow = 0;
-  for (const row of rows) {
-    const key = { tenantId: row.tenant_id, invoiceId: row.id };
-    let bytes: Buffer | null = null;
-    try {
-      // Ścieżka spoza folderu firmy nigdy nie da jej pliku, więc liczy się jak brak pliku.
-      if (isTenantStoragePath(row.xml_storage_path, row.tenant_id)) bytes = await downloadFromR2(row.xml_storage_path, row.tenant_id);
-    } catch (e) {
-      if (!isMissingFile(e)) {
+  for (const rows of batches) {
+    let failuresInRow = 0;
+    for (const row of rows) {
+      if (failuresInRow >= STORAGE_FAILURES_IN_ROW) break;
+      const key = { tenantId: row.tenant_id, invoiceId: row.id };
+      const bytes = await downloadFromR2(row.xml_storage_path, row.tenant_id).catch((e: unknown) => {
         errors.push(e);
-        storageFailuresInRow += 1;
-        if (storageFailuresInRow >= STORAGE_FAILURES_IN_ROW) break;
-        continue;
+        return null;
+      });
+      failuresInRow = bytes ? 0 : failuresInRow + 1;
+      try {
+        if (bytes) {
+          const result = await saveContent(client, key, bytes);
+          if (result === 'saved') saved += 1;
+          if (result === 'unreadable') unreadable.push(row.id);
+        } else if (await recordFailedDownload(client, key)) {
+          noFile.push(row.id);
+        }
+      } catch (e) {
+        errors.push(e);
       }
-    }
-    storageFailuresInRow = 0;
-    try {
-      if (bytes) {
-        const result = await saveContent(client, key, bytes);
-        if (result === 'saved') saved += 1;
-        if (result === 'unreadable') unreadable.push(row.id);
-      } else {
-        let attempts = 0;
-        const counted = await patchFa3(client, key, ({ fa3 }) => {
-          attempts = (Number(fa3[ATTEMPTS_FIELD]) || 0) + 1;
-          return { [ATTEMPTS_FIELD]: attempts, ...(attempts >= CONTENT_BACKFILL_MAX_ATTEMPTS ? { [CONTENT_FIELD]: 'no-file' satisfies ContentState } : {}) };
-        });
-        if (counted && attempts >= CONTENT_BACKFILL_MAX_ATTEMPTS) noFile.push(row.id);
-      }
-    } catch (e) {
-      errors.push(e);
     }
   }
   reportMissing('unreadable', unreadable);
@@ -196,5 +199,5 @@ export async function backfillContent(client: SupabaseClient, environment: KsefE
   if (errors.length > 0) {
     Sentry.captureException(errors[0], { tags: { area: 'ksef.inbox-content' }, extra: { failed: errors.length } });
   }
-  return { scanned: rows.length, saved, unreadable: unreadable.length, noFile: noFile.length };
+  return { scanned: batches.flat().length, saved, unreadable: unreadable.length, noFile: noFile.length };
 }

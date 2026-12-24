@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('@sentry/nextjs', () => ({ captureMessage: m.komunikat, captureException: m.wyjatek }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => m.client }));
 vi.mock('@/lib/ksef/history-fetcher', () => ({ fetchInvoiceXmlBytes: m.zKsef }));
 vi.mock('@/lib/storage/xml-documents', () => ({ recordXmlDocument: vi.fn(async () => undefined) }));
 vi.mock('@/lib/jobs/boss', () => ({ startBoss: async () => ({ getDb: () => ({ executeSql: m.czekajace }) }) }));
@@ -34,8 +35,9 @@ vi.mock('@/lib/storage/r2', () => ({
 }));
 
 import { runInboxBackfill } from '@/lib/jobs/runners/inbox-backfill';
-import { CONTENT_BACKFILL_MAX_ATTEMPTS } from '@/lib/ksef/inbox-content';
+import { CONTENT_BACKFILL_GIVE_UP_MS, CONTENT_BACKFILL_MAX_ATTEMPTS } from '@/lib/ksef/inbox-content';
 import { archiveInboxInvoiceXml } from '@/lib/ksef/inbox-xml';
+import { loadInvoiceForPdf } from '@/lib/pdf/invoice-data';
 
 const T = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const nr = (n: number, dzien = '20270130') => `5252241585-${dzien}-010000${String(n).padStart(6, '0')}-AB`;
@@ -74,6 +76,8 @@ beforeEach(() => {
   m.client = memoryClient({ get invoices() { return faktury; }, tenants: [] } as never);
 });
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe('zapis oryginału faktury otrzymanej', () => {
   const odbierz = async (o: PlikFa3) => {
     faktury = [zeSkrzynki(1, { xml_storage_path: null, fa3_data: { ...zeSkrzynki(1).fa3_data as Row, _pendingFullFetch: true, _backfillAttempts: 1 } })];
@@ -109,6 +113,16 @@ describe('zapis oryginału faktury otrzymanej', () => {
   it('marża i faktura w euro: treść jest, kwot program nie rusza', async () => {
     expect(await odbierz({ marza: '<P_PMarzy>1</P_PMarzy><P_PMarzy_3_1>1</P_PMarzy_3_1>', waluta: 'EUR' })).toMatchObject({ annotations: { marginScheme: 'P_PMarzy_3_1' }, parsed: { invoiceTypeCode: 'VAT' } });
     expect(faktury[0]).toMatchObject({ net_total: 1000, vat_total: 230, gross_total: 1230 });
+  });
+
+  it('PDF faktury otrzymanej ma adnotacje tylko z oryginału: bez treści nie ma żadnej', async () => {
+    const adnotacje = async () => (await loadInvoiceForPdf('inv-001', T))?.invoice.annotations;
+    faktury = [zeSkrzynki(1)];
+    expect(await adnotacje()).toBeUndefined();
+    await odbierz({ metodaKasowa: 1 });
+    expect(await adnotacje()).toEqual({ cashMethod: 1 });
+    await odbierz({ metodaKasowa: 2 });
+    expect(await adnotacje()).toBeUndefined();
   });
 
   it('korekta otrzymana ma wszystkie poprawiane faktury', async () => {
@@ -189,39 +203,44 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
     expect(m.pobrania).toEqual([]);
   });
 
-  it('pliku, którego nie ma w magazynie, szuka kilka razy, a potem przestaje', async () => {
-    faktury = [zeSkrzynki(1), zeSkrzynki(2)];
-    plik(2);
-    for (let i = 0; i < CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebieg();
-    expect(m.pobrania.filter((k) => k === sciezka(1))).toHaveLength(CONTENT_BACKFILL_MAX_ATTEMPTS);
-    expect(fa3(1)).toMatchObject({ _ksefContent: 'no-file' });
-    expect(fa3(2).parsed).toBeDefined();
+  /** Przebiegi co 15 minut od podanej chwili, tak jak w cronie. */
+  const START = Date.parse('2027-02-01T00:00:00Z');
+  const KWADRANS = 15 * 60 * 1000;
+  const przebiegOChwili = async (ms: number) => { vi.setSystemTime(START + ms); await przebieg(); };
+  const bledy: [string, Error | null][] = [['pliku nie ma', null], ['stała odmowa dostępu', Object.assign(new Error('Access Denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } })]];
+
+  it.each(bledy)('trzy pliki nie do pobrania na początku kolejki (%s) nie zatrzymują pozostałych i nie wracają bez końca', async (_opis, blad) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    faktury = [...[1, 2, 3, 4, 5].map((n) => zeSkrzynki(n)), zHistorii(6)];
+    if (blad) for (const n of [1, 2, 3]) plik(n, blad);
+    for (const n of [4, 5]) plik(n);
+    plik(6, { rodzaj: 'KOR', korygowane: korygowana('2026-12-10', 'S/1', nr(8, '20261210')) });
+    await przebiegOChwili(0);
+    // Korekty z importu mają własną listę, więc złe pliki ze skrzynki nie wstrzymują ich ani razu.
+    expect(fa3(6)).toMatchObject({ _ksefContent: 'ok' });
+    await przebiegOChwili(KWADRANS);
+    for (const n of [4, 5]) expect(fa3(n)).toMatchObject({ _ksefContent: 'ok' });
+
+    await przebiegOChwili(CONTENT_BACKFILL_GIVE_UP_MS - 1);
+    for (let i = 0; i < CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebiegOChwili(CONTENT_BACKFILL_GIVE_UP_MS + i * KWADRANS);
+    for (const n of [1, 2, 3]) expect(fa3(n)).toMatchObject({ _source: 'inbox-metadata', _ksefContent: 'no-file' });
+    expect(m.komunikat).toHaveBeenCalledWith(expect.stringContaining('nie udało się pobrać'), expect.anything());
     m.pobrania.length = 0;
-    await przebieg();
+    await przebiegOChwili(2 * CONTENT_BACKFILL_GIVE_UP_MS);
     expect(m.pobrania).toEqual([]);
   });
 
-  it('awaria magazynu: przebieg kończy się po trzech błędach, a po awarii każda faktura dostaje treść', async () => {
+  it('awaria magazynu przez dobę: trzy pobrania na przebieg, a po awarii każda faktura dostaje treść', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     faktury = Array.from({ length: 10 }, (_, i) => zeSkrzynki(i + 1));
-    const przed = structuredClone(faktury);
     for (let n = 1; n <= 10; n += 1) plik(n, new Error('connect ECONNREFUSED'));
-    for (let i = 0; i < 2 * CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebieg();
-    expect(m.pobrania).toHaveLength(3 * 2 * CONTENT_BACKFILL_MAX_ATTEMPTS);
-    expect(faktury).toEqual(przed);
+    for (let i = 0; i < 96; i += 1) await przebiegOChwili(i * KWADRANS);
+    expect(m.pobrania).toHaveLength(3 * 96);
+    expect(new Set(m.pobrania).size).toBe(10);
     expect(m.komunikat).not.toHaveBeenCalled();
-    expect(m.wyjatek).toHaveBeenCalled();
     for (let n = 1; n <= 10; n += 1) plik(n);
-    await przebieg();
+    await przebiegOChwili(96 * KWADRANS);
     expect(faktury.map((f) => (f.fa3_data as Row)._ksefContent)).toEqual(Array(10).fill('ok'));
-  });
-
-  it('kilka faktur bez pliku na początku nie wstrzymuje następnych, a ścieżka spoza folderu firmy to brak pliku', async () => {
-    faktury = [...[1, 2, 3, 4].map((n) => zeSkrzynki(n)), zeSkrzynki(5, { xml_storage_path: 'inna-firma/ksef-import/x.xml' }), zeSkrzynki(6)];
-    plik(6);
-    await przebieg();
-    expect(fa3(6)).toMatchObject({ _ksefContent: 'ok' });
-    for (const n of [1, 5]) expect(fa3(n)).toMatchObject({ _ksefContentAttempts: 1 });
-    expect(m.pobrania).not.toContain('inna-firma/ksef-import/x.xml');
   });
 
   it('zapis w trakcie odczytu wygrywa: treść nie nadpisuje nowszego stanu faktury', async () => {

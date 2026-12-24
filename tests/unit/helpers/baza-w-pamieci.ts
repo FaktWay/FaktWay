@@ -64,7 +64,7 @@ export function memoryClient(
     let payload: Row | Row[] = {};
     let head = false;
     let singular = false;
-    let sort: { key: string; ascending: boolean } | null = null;
+    const sorts: { key: string; ascending: boolean }[] = [];
     let limitN: number | null = null;
     let window: [number, number] | null = null;
     let inserted: Row[] = [];
@@ -91,9 +91,10 @@ export function memoryClient(
         const data = hit.map((r) => ({ ...r }));
         return { data: singular ? data[0] ?? null : data, error: null, count: null };
       }
-      if (sort) {
-        const { key, ascending } = sort;
-        hit = [...hit].sort((a, b) => String(a[key] ?? '').localeCompare(String(b[key] ?? '')) * (ascending ? 1 : -1));
+      if (sorts.length > 0) {
+        // Jak w PostgREST: pierwszy `order` jest główny, a klucz może być ścieżką JSON. Brak wartości idzie na początek.
+        hit = [...hit].sort((a, b) => sorts.reduce(
+          (wynik, { key, ascending }) => wynik || String(valueAt(a, key) ?? '').localeCompare(String(valueAt(b, key) ?? '')) * (ascending ? 1 : -1), 0));
       }
       const count = hit.length;
       if (window) hit = hit.slice(window[0], window[1] + 1);
@@ -164,9 +165,9 @@ export function memoryClient(
         predicates.push((r) => tests.some((t) => t(r)));
         return q;
       },
-      /** `filter('fa3_data->>pole', 'gte', '6')`: jeden warunek w zapisie PostgREST. */
+      /** `filter('fa3_data->>pole', 'gte', '6')`: jeden warunek w zapisie PostgREST. Używa go `inbox-backfill` (licznik faktur po wyczerpaniu prób). */
       filter: (k: string, operator: string, v: unknown) => { predicates.push(orPredicate(`${k}.${operator}.${String(v)}`)); return q; },
-      order: (key: string, o?: { ascending?: boolean }) => { sort = { key, ascending: o?.ascending ?? true }; return q; },
+      order: (key: string, o?: { ascending?: boolean }) => { sorts.push({ key, ascending: o?.ascending ?? true }); return q; },
       limit: (n: number) => { limitN = n; return q; },
       range: (a: number, b: number) => { window = [a, b]; return q; },
       single: () => { singular = true; return q; },

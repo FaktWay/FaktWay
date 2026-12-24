@@ -51,7 +51,7 @@ describe.skipIf(!hasDatabase)('Z-090: treść z oryginału KSeF na bazie', () =>
     const { error } = await admin.from('tenants').upsert([{ id: FIRMA, nip: '1234567890', name: 'Treść z KSeF' }], { onConflict: 'id' });
     if (error) throw error;
     for (const wiersz of [
-      faktura(1), faktura(2),
+      faktura(1), faktura(2), faktura(8),
       faktura(3, { direction: 'outgoing', origin: 'ksef_import', invoice_type: 'KOR', fa3_data: { parsed: { invoiceTypeCode: 'KOR', lines: [{ vatRate: '23' }] }, annotations: { cashMethod: 2 } } }),
       faktura(4, { direction: 'outgoing', origin: 'ksef_import' }), faktura(5, { ksef_environment: 'production' }),
       faktura(6, { direction: 'outgoing', origin: 'ksef_import', ksef_number: numer(6).replace('-090090000006-', '-090090-000006-') }),
@@ -74,6 +74,9 @@ describe.skipIf(!hasDatabase)('Z-090: treść z oryginału KSeF na bazie', () =>
     expect((await czytaj(2)).fa3_data).toEqual({ _source: 'inbox-metadata', _pendingFullFetch: false, _ksefContent: 'unreadable' });
     expect((await czytaj(3)).fa3_data).toMatchObject({ parsed: { lines: [{ vatRate: '23' }], correctedInvoices: [{ number: 'TRESC/6', ksefNumber: numer(6) }] }, annotations: { cashMethod: 2 } });
     expect(await Promise.all([4, 5, 6].map(czytaj))).toEqual(przed.slice(1));
+
+    // Pliku faktury 8 nie ma: próba jest zapisana, a kolejka (`order` po ścieżce JSON) stawia ją za fakturami bez prób.
+    expect((await czytaj(8)).fa3_data).toMatchObject({ _source: 'inbox-metadata', _ksefContentTry: { count: 1 } });
 
     const poPierwszym = await Promise.all([1, 2, 3].map(czytaj));
     await backfillContent(admin, 'test');
