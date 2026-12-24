@@ -196,8 +196,10 @@ const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus
 /** Przed wgraniem 00168 kolumny `najem` nie ma: odczyt bez niej, najem = false. */
 const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus';
 
-/** Wersja z bazy ma zawsze odpowiedź albo `null`, nigdy `undefined` (Z-099). */
-export function zWiersza(w: WierszProfilu): WersjaProfilu & Record<PoleZus, Odpowiedz | null> {
+/** Wersja z bazy ma zawsze odpowiedź albo jawny brak (`null`), nigdy pominięte pole (Z-099). */
+export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null>;
+
+export function zWiersza(w: WierszProfilu): WersjaZBazy {
   return {
     id: w.id,
     validFrom: w.valid_from,
@@ -320,7 +322,7 @@ function czyBrakTabeli(kod: string | undefined): boolean {
  * Przed wgraniem 00166 brak tabeli to „brak profilu”, a nie awaria; każdy
  * inny błąd rzuca.
  */
-export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: string): Promise<WersjaProfilu[]> {
+export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: string): Promise<WersjaZBazy[]> {
   const czytaj = (kolumny: string) =>
     client.from('tax_profiles').select(kolumny).eq('tenant_id', tenantId).order('valid_from', { ascending: true });
   let { data: wiersze, error } = await czytaj(KOLUMNY_PROFILU);

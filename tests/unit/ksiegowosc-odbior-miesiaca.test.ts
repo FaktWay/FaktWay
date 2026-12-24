@@ -74,7 +74,7 @@ const baza = (() => {
 const PELNE = { zusEtap: 'pelny', zusOd: null } as const;
 const PREFERENCYJNE = { zusEtap: 'preferencyjny', zusOd: '2026-01-01' } as const;
 const profil = (z: Partial<WersjaProfilu> = {}): WersjaProfilu => ({
-  id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, ...PREFERENCYJNE, chorobowe: true, nrsZus: null, najem: false, inneOsoby: 'nie', wylaczenieUlg: 'nie', ...z,
+  id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, ...PREFERENCYJNE, chorobowe: true, nrsZus: null, najem: false, ...z,
 });
 const faktura = (dzien: string, nettoGr: number): FakturaEwidencji => ({
   id: `f-${dzien}`, numer: `FV/${dzien}`, dataWystawienia: dzien, dataSprzedazy: dzien, rodzaj: 'zwykla', nettoGr, waluta: 'PLN', numerKsef: null, fp: false,

@@ -109,7 +109,6 @@ const PROFIL: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
-  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 
 function wiersz(dzien: string, gr: number): WierszEwidencji {

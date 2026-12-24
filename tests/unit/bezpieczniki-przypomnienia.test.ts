@@ -58,7 +58,7 @@ import { przypomnijOTerminie } from '@/lib/jobs/runners/ksiegowosc-terminy';
 
 const PROFIL: WersjaProfilu = {
   id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'pelny',
-  zusOd: null, chorobowe: true, nrsZus: null, najem: false, inneOsoby: 'nie', wylaczenieUlg: 'nie',
+  zusOd: null, chorobowe: true, nrsZus: null, najem: false,
 };
 
 const wersja = (rodzaj: Rozliczenie['rodzaj'], kwotaGr: number): Rozliczenie => ({

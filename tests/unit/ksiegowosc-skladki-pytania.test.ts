@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -5,11 +7,10 @@ import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
-import { ETAPY_ZUS, profilSchema, type EtapZus, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, ETAPY_ZUS, profilSchema, type EtapZus, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { niezaplacone, trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
-import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
@@ -156,10 +157,17 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(powod).toContain(GDZIE);
   });
 
-  it.each(ETAPY_ZUS)('wersja profilu bez pól odpowiedzi (spoza bazy), etap %s: brak, a nie kwota', (zusEtap) => {
-    const bez: WersjaProfilu = { id: 'x', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap, zusOd: '2026-09-01', chorobowe: true, nrsZus: null, najem: false };
-    expect(skladkiSpoleczne('2026-11', bez, PARAMETRY[2026]!.zus.liczby).ok).toBe(false);
-    expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: null, profil: bez }).map((p) => p.rodzaj)).toEqual(['zus_spoleczne', 'zdrowotna']);
+  it('do silnika prowadzi tylko odczyt, który podaje brak odpowiedzi wprost', async () => {
+    const pliki = ['app', 'lib', 'components'].flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).map((p) => `${k}/${p}`)).filter((p) => /\.tsx?$/.test(p));
+    const zawiera = (wzor: RegExp) => pliki.filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
+    // Zapis w akcji czyta wiersz z powrotem przez `zWiersza`.
+    expect(zawiera(/from\('tax_profiles'\)/)).toEqual(['app/actions/ksiegowosc-profil.ts', 'lib/ksiegowosc/profil.ts']);
+    expect(zawiera(/import [^;]*\bskladkiSpoleczne\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac.ts']);
+    expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
+    expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);
+    ustaw({});
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
+    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg]).toEqual([null, null]);
   });
 
   it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {

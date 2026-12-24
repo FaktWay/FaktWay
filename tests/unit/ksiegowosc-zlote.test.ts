@@ -85,8 +85,6 @@ function wersjeProfilu(p: Przypadek): WersjaProfilu[] {
       zusOd: etap === 'ulga_na_start' || etap === 'preferencyjny' ? (wersje.length === 0 ? (p.zalozenia.start_dzialalnosci ?? od) : od) : null,
       chorobowe: p.zalozenia.chorobowe === true,
       najem,
-      inneOsoby: 'nie',
-      wylaczenieUlg: 'nie',
       nrsZus: null,
     });
   }

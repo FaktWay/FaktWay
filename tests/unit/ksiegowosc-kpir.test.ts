@@ -27,7 +27,6 @@ const SKALA: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
-  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 
 function faktura(dzien: string, gr: number, z: Partial<FakturaEwidencji> = {}): FakturaEwidencji {

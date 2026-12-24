@@ -87,7 +87,6 @@ const PROFIL: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
-  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 // Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na prognozowane przeciętne wynagrodzenie).
 const PREFERENCYJNY: WersjaProfilu = { ...PROFIL, zusEtap: 'preferencyjny', zusOd: '2026-01-01' };

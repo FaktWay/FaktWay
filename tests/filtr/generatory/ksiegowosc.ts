@@ -47,8 +47,6 @@ export function profil(z: Partial<WersjaProfilu> = {}): WersjaProfilu {
     chorobowe: true,
     nrsZus: null,
     najem: false,
-    inneOsoby: 'nie',
-    wylaczenieUlg: 'nie',
     ...z,
   };
 }
