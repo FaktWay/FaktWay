@@ -10,6 +10,7 @@ import { BrakListy } from './_components/brak-listy';
 import { DzisLista } from './_components/dzis-lista';
 import { OdswiezPoPowrocie } from './_components/dzis-odswiezanie';
 import { DzisPodsumowanie } from './_components/dzis-podsumowanie';
+import { DzisStarszePytania } from './_components/dzis-starsze-pytania';
 import { DzisTerminy } from './_components/dzis-terminy';
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,10 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
       <BrakListy wynik={wynik} />
       {wynik.ok && wynik.wiersze.length > 0 ? (
         <>
-          <DzisPodsumowanie wiersze={wynik.wiersze} />
+          <div className="flex flex-col gap-1">
+            <DzisPodsumowanie wiersze={wynik.wiersze} />
+            <DzisStarszePytania wiersze={wynik.wiersze} />
+          </div>
           {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
           <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">
             {wynik.wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
