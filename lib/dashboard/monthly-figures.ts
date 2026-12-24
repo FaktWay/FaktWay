@@ -10,7 +10,6 @@ import {
   miesiaceBezVat,
   vatMonths,
   type VatBezMiesiaca,
-  type VatMonth,
   type VatMonthRow,
 } from '@/lib/dashboard/vat-miesiecy';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -68,10 +67,7 @@ export interface MonthlyFigures {
   acceptedCount: number;
   /** Niezłożone szkice bez przypisanego środowiska KSeF. */
   draftCount: number;
-  /**
-   * Netto, VAT i brutto faktur WYSTAWIONYCH w miesiącu. „VAT należny” to nie
-   * `totalVat`, tylko `vatMonth` (`getMonthlyFiguresWithVat`, miesiąc sprzedaży).
-   */
+  /** Netto, VAT i brutto faktur WYSTAWIONYCH w miesiącu; „VAT należny” w miesiącu sprzedaży jest w `SalesSeries.vatSeries`. */
   totalNet: number;
   totalVat: number;
   totalGross: number;
@@ -86,11 +82,6 @@ export interface MonthlyFigures {
   isBestMonthOfYear: boolean;
   /** Czy poprzedni miesiąc ma przyjętą fakturę — bez tego procent nie istnieje. */
   hasPrevMonth: boolean;
-}
-
-export interface MonthlyFiguresWithVat extends MonthlyFigures {
-  /** Netto, VAT należny i brutto faktur z miesiącem VAT w bieżącym miesiącu (Z-089). */
-  vatMonth: VatMonth;
 }
 
 /** Wiersz przyjętej faktury sprzedaży, z którego liczą `buildMonthlyFigures` i `buildSalesSeries`. */
@@ -254,7 +245,11 @@ export function monthlyFiguresRange(now: Date): MonthlyFiguresRange {
   };
 }
 
-async function readMonthlyFigures(supabase: PageContext['supabase'], tenantId: string, now: Date) {
+export async function getMonthlyFigures(
+  supabase: PageContext['supabase'],
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<MonthlyFigures> {
   const range = monthlyFiguresRange(now);
   const environment = requireConfiguredKsefEnvironment();
 
@@ -272,27 +267,7 @@ async function readMonthlyFigures(supabase: PageContext['supabase'], tenantId: s
   // ROZ bez rozliczonych zaliczek (AUD-26). Okno odczytu to poprzedni miesiąc
   // i rok do dziś, więc jedno odczytanie obejmuje wszystkie trzy zbiory.
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, acceptedInvoices);
-  return { range, environment, acceptedInvoices, settled, figures: buildMonthlyFigures(now, acceptedInvoices, draftCount, settled) };
-}
-
-export async function getMonthlyFigures(
-  supabase: PageContext['supabase'],
-  tenantId: string,
-  now: Date = new Date(),
-): Promise<MonthlyFigures> {
-  return (await readMonthlyFigures(supabase, tenantId, now)).figures;
-}
-
-/** `getMonthlyFigures` i kwoty miesiąca VAT; czyta też faktury sprzed okna, które mogą zabrać kwotę (Z-089). */
-export async function getMonthlyFiguresWithVat(
-  supabase: PageContext['supabase'],
-  tenantId: string,
-  now: Date = new Date(),
-): Promise<MonthlyFiguresWithVat> {
-  const { range, environment, acceptedInvoices, settled, figures } = await readMonthlyFigures(supabase, tenantId, now);
-  const earlier = await fetchEarlierVatRows(supabase, tenantId, environment, range.from, MONTHLY_FIGURES_READ_ERROR);
-  const month = range.monthStart.slice(0, 7);
-  return { ...figures, vatMonth: vatMonths([month], acceptedInvoices, earlier, remainders(settled)).get(month)! };
+  return buildMonthlyFigures(now, acceptedInvoices, draftCount, settled);
 }
 
 /**
@@ -399,9 +374,8 @@ export interface SalesSeries {
   /**
    * VAT należny per miesiąc okna, w miesiącu sprzedaży jak na stronie VAT
    * (Z-089); pozostałe serie są po dacie wystawienia. `null`: miesiąc bez
-   * kwoty, faktury są w `vatBezMiesiaca`. Bieżący miesiąc równa się
-   * `getMonthlyFiguresWithVat().vatMonth.vat` po zaokrągleniu; wszystkie serie
-   * są zaokrąglone do groszy per miesiąc. Karta z VAT czyta z `withVat: true`.
+   * kwoty, faktury są w `vatBezMiesiaca`. Wszystkie serie są zaokrąglone do
+   * groszy per miesiąc. Karta z VAT czyta z `withVat: true`.
    */
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */

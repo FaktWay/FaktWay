@@ -6,7 +6,7 @@ import type { PageContext } from '@/lib/supabase/page-context';
 import type { KsefEnvironment } from '@/types/ksef';
 
 /**
- * „VAT należny” Pulpitu i Przepływów w miesiącu sprzedaży (Z-089, reguły
+ * „VAT należny” Pulpitu w miesiącu sprzedaży (Z-089, reguły
  * R-0019-v3 i R-0101-v1), tak samo jak strona VAT, „Ten miesiąc” i plik
  * JPK_V7M. Miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`,
  * z tych samych pól wiersza co odczyt eksportu (`lib/exports/data-fetcher.ts`).

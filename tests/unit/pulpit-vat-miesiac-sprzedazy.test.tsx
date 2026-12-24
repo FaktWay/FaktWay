@@ -4,17 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FinanceCardProps } from '@/components/dashboard/finora/chart-finance';
 import type { StatisticsImpressionCardProps } from '@/components/dashboard/finora/statistics-impression-card';
-import type { VatSummaryCardProps } from '@/components/przeplywy/finora/chart-net-worth';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
 
 /**
- * Z-089: „VAT należny” na Pulpicie i w Przepływach w miesiącu sprzedaży
+ * Z-089: „VAT należny” na Pulpicie w miesiącu sprzedaży
  * (reguły R-0019-v3 i R-0101-v1), tak samo jak na stronie VAT. Reszta liczb
  * zostaje po dacie wystawienia.
  *
- * Prawdziwe: sloty Pulpitu, karta Przepływów, wspólny odczyt sprzedaży
+ * Prawdziwe: sloty Pulpitu, wspólny odczyt sprzedaży
  * i strona VAT (`czytajVat` z odczytem eksportu). Atrapa: baza w pamięci.
  */
 
@@ -27,7 +26,6 @@ vi.mock('next/navigation', () => ({
 
 const sloty = await import('@/components/dashboard/finora/sloty');
 const { PulpitCardError } = await import('@/components/dashboard/pulpit/card-states');
-const { VatSummarySlotCard } = await import('@/components/przeplywy/przeplywy-grid');
 const { pulpitMonthlyFigures } = await import('@/lib/dashboard/sales-history');
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
@@ -78,8 +76,6 @@ async function finanse(nowIso = LUTY) {
   expect(el.type).not.toBe(PulpitCardError);
   return el;
 }
-const podsumowanie = async (nowIso = LUTY) =>
-  (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso })) as ReactElement<VatSummaryCardProps>;
 
 /** „VAT należny” z karty: „RRRR-MM” → kwota albo `null` (miesiąc bez kwoty). */
 async function vatKarty(): Promise<Record<string, number | null>> {
@@ -119,17 +115,6 @@ describe('„VAT należny” w miesiącu sprzedaży (R-0019-v3)', () => {
     expect(months.slice(-2).map((m) => m.revenue)).toEqual([0, 10_000]);
     const figures = await pulpitMonthlyFigures(klient(), T, LUTY);
     expect(figures).toMatchObject({ acceptedCount: 1, prevAcceptedCount: 0, hasPrevMonth: false, momGrossPct: 0, totalNet: 10_000, totalGross: 12_300 });
-    const { sales, acceptedCount } = (await podsumowanie()).props;
-    expect(sales.currentSeries.slice(-2)).toEqual([0, 12_300]);
-    expect(acceptedCount).toBe(1);
-  });
-
-  it('„Podsumowanie podatku VAT”: w lutym 0 zł, w styczniu 2 300 zł, a netto i VAT dają brutto', async () => {
-    expect((await podsumowanie()).props).toMatchObject({ totalNet: 0, totalVat: 0, totalGross: 0 });
-    // Faktura z 3.02 za styczeń, widziana w lutym, nie wchodzi; faktura z lutego za luty wchodzi cała.
-    faktura('FV/2/02', '2027-02-10', '2027-02-09', { net_total: 500, vat_total: 115 });
-    const { totalNet, totalVat, totalGross, vatNote } = (await podsumowanie()).props;
-    expect([totalNet, totalVat, totalGross, vatNote]).toEqual([500, 115, 615, undefined]);
   });
 });
 
@@ -176,13 +161,10 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     }
   });
 
-  it('bieżący miesiąc bez kwoty: „Brak kwoty” zamiast 0 zł, bez zmiany procentowej, także w „Podsumowaniu podatku VAT”', async () => {
+  it('bieżący miesiąc bez kwoty: „Brak kwoty” zamiast 0 zł, bez zmiany procentowej', async () => {
     faktura('FV/1/01', '2027-01-05', '2027-01-05');
     faktura('FV/9/02', '2027-02-10', '2027-02-10', { fa3_data: { annotations: { cashMethod: 1 } } });
     expect((await kartaVat()).props).toMatchObject({ value: 'Brak kwoty', side: null });
-    const el = await podsumowanie();
-    expect(el.props).toMatchObject({ totalNet: null, totalVat: null, totalGross: null, acceptedCount: 1 });
-    expect(renderToStaticMarkup(el)).toContain('Nie pokazujemy VAT należnego za luty 2027, bo miesiąc VAT faktury FV/9/02');
   });
 
   it('faktura wystawiona przed oknem ze sprzedażą w oknie zabiera kwotę temu miesiącowi, a jej kwota nigdzie nie wchodzi', async () => {
@@ -190,12 +172,6 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     expect(bezKwoty(await vatKarty())).toEqual(['2026-03']);
     // „Finanse” pokazują 7 miesięcy, bez marca 2026, więc nie mają o czym mówić.
     expect((await finanse()).props.vatNote).toBeUndefined();
-    // Przepływy: odczyt od 1 stycznia, a faktura jest z grudnia.
-    tables.invoices = [];
-    faktura('FV/9/12', '2026-12-28', '2027-02-02');
-    const { totalVat, vatNote } = (await podsumowanie()).props;
-    expect(totalVat).toBeNull();
-    expect(vatNote).toContain('FV/9/12');
   });
 
   it('faktura wystawiona ponad 24 miesiące temu (abonament z okresem do lutego 2027) też zabiera kwotę, jak na stronie VAT', async () => {
