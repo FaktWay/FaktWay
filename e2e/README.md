@@ -65,6 +65,20 @@ z losowym fikcyjnym NIP-em (`fictionalNip` w `helpers/test-data.ts`, nigdy
 1234567890 lokalnej firmy dev) zakłada i usuwa sam test. Bez sekretów
 repozytorium. Zestaw biegnie bez ponowień, więc niestabilny test jest czerwony.
 
+`tests/11-biuro-panel.spec.ts` przechodzi drogę pracownika biura: logowanie,
+„Dziś”, „Klienci”, zmiana miesiąca i powrót na „Dziś”. Dane zakłada pomocnik
+`helpers/biuro-demo.ts`: biuro demo z 60 firmami (`docs/runbooks/biuro-demo.md`)
+dla miesiąca, na którym panel się otwiera, konto z losowym hasłem i włączona
+flaga `biuroEnabled`. Po teście, także nieudanym, usuwa dane i przywraca flagę.
+
+- Potrzebuje `DATABASE_URL` tej samej bazy (`pnpm db:local` go ustawia).
+- Gdy w bazie jest już biuro demo, test odmawia i niczego nie usuwa. Tak samo po
+  przebiegu zabitym w połowie. Usuwa je
+  `pnpm tsx scripts/demo/biuro-demo.ts --reset`; zabity przebieg zostawia też
+  włączoną flagę.
+- Dwa przebiegi na jednej bazie czekają na siebie, więc `--repeat-each` działa
+  przy każdej liczbie workerów.
+
 Nowy scenariusz dymny: dopisz tag `@dymny` do testu, który ma pilnować
 podstawowej ścieżki, i trzymaj cały zestaw krótki (job ma limit 25 minut).
 Logowanie w buildzie produkcyjnym omija Turnstile nagłówkiem
