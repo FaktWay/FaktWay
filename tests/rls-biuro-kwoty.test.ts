@@ -531,7 +531,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   it('poprzedniej kwoty nie ma, gdy się nie zmieniła albo klient jej nie zapłacił', async () => {
     await zatwierdz(kwoty(100, 50));
     await wyslij();
-    await zaplacSpoleczne();
+    const zaplacono_o = await zaplacSpoleczne();
     // Społeczne bez zmian (zmienia się zdrowotna, niezapłacona).
     await zatwierdz(kwoty(100, 70));
     await wyslij();
@@ -542,6 +542,12 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(100, 70));
     await wyslij();
     expect(await poprzednie(4)).toEqual({ ok: true, zaplaty: [] });
+    const v4 = (await wBazie()).find((k) => k.wersja === 4 && k.rodzaj === 'zus_spoleczne')!;
+    expect(v4).toMatchObject({ kwota_gr: 100, zaplacono_o });
+    // Następna zmiana: zapłacone 100 nie ginie, choć między wersjami z tą kwotą była inna, niezapłacona.
+    await zatwierdz(kwoty(300, 70));
+    await wyslij();
+    expect(await poprzednie(5)).toEqual({ ok: true, zaplaty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
   });
 
   it('oznaczenie przeniesione do nowej wersji i tam cofnięte nie wraca jako poprzednia zapłata', async () => {

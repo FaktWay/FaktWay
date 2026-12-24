@@ -9,7 +9,10 @@
 -- zapłacona. Funkcja oddaje dla każdego rodzaju z podanej wysłanej wersji
 -- ostatnią wcześniejszą kwotę oznaczoną jako zapłacona, o ile różni się od
 -- kwoty z tej wersji. Liczy się ostatnie oznaczenie danej kwoty, także cofnięte
--- w późniejszej wersji (wysłanie przenosi oznaczenie, 00245). Różnicy nie liczy: o dopłacie albo zwrocie mówi biuro.
+-- w późniejszej wersji. biuro_wyslij_kwoty (00245) przenosi oznaczenie z ostatniej
+-- wysłanej wersji o tej samej kwocie, także gdy między nimi była inna kwota bez
+-- zapłaty (100 zapłacone, 200, znów 100: zapłacone). Późniejsza wersja z tą samą
+-- kwotą i bez zapłaty znaczy więc zawsze, że klient oznaczenie cofnął. Różnicy nie liczy: o dopłacie albo zwrocie mówi biuro.
 --
 -- Wersję podaje wołający (tę, którą właśnie odczytał), a wysłane wersje się nie
 -- zmieniają. Wysłanie nowej między dwoma odczytami nie pomiesza więc kwot.
