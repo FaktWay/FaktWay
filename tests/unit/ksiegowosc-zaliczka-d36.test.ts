@@ -166,6 +166,15 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     expect((await kpir(2027, faktury)).wiersze[0].uwagi).toContain('Dzień wykonania przyjęty z daty wystawienia');
   });
 
+  it('zamówienie w toku: miesiąc się liczy, zaliczka stoi na liście z powodem', async () => {
+    const faktury = [dokument('fv-1', '2027-01-20', 3_000), zaliczka('zal-1', '2027-01-12', 5_000)];
+    expect(await przychod('2027-01', faktury)).toBe(3_000);
+    for (const ksiega of await poza(2027, faktury)) {
+      expect(ksiega.braki).toEqual([]);
+      expect(ksiega.pominiete).toEqual([{ numer: 'ZAL-1', tekst: expect.stringMatching(/czeka na wykonanie zamówienia.*art\. 14 ust\. 3 pkt 1 ustawy o PIT.*po zgłoszeniu w Pomocy/) }]);
+    }
+  });
+
   it('zaliczka bez faktury rozliczającej, także z odrzuconą: czeka na liście pominiętych', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-01-15', 20_000, ['zal-1'], { ksef_status: 'rejected' })];
     for (const ksiega of await poza(2027, faktury)) {

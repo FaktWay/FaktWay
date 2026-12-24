@@ -32,9 +32,12 @@ const POWOD_ZALICZKA =
   'Zaliczka na zamówienie, którego nie wykonano w tym samym miesiącu, nie jest przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). ' +
   'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
 /**
- * Bez przyjętej faktury rozliczającej. Opis zadania Z-073: „Zaliczka czekająca na wykonanie jest na liście pominiętych
- * z powodem”, nie w brakach: do wykonania przychodem jest z przepisu 0 zł, a brak zatrzymałby każdy miesiąc z zamówieniem
- * w toku. Dnia wykonania program nie zna, więc zdanie na ekranie i w telefonie mówi też, co dalej, gdy zamówienie już wykonano.
+ * Zaliczka bez przyjętej faktury rozliczającej stoi na liście pominiętych, a nie w brakach. Opis zadania Z-073:
+ * „Zaliczka czekająca na wykonanie jest na liście pominiętych z powodem”. Art. 14 ust. 3 pkt 1 ustawy o PIT
+ * (Dz.U. z 2026 r. poz. 592): do przychodów „nie zalicza się: 1) pobranych wpłat lub zarachowanych należności na poczet
+ * dostaw towarów i usług, które zostaną wykonane w następnych okresach sprawozdawczych”. Do wykonania przychodem jest
+ * więc 0 zł, a brak zatrzymałby każdy miesiąc z zamówieniem w toku. Dnia wykonania program nie zna, więc zdanie na ekranie
+ * i w telefonie mówi też, co dalej, gdy zamówienie już wykonano.
  */
 const POWOD_ZALICZKA_CZEKA =
   'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
