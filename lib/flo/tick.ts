@@ -444,7 +444,9 @@ const TOPIC_CARD = 'id, tenant_id, topic_key, status, created_at';
  * zwykle to jeden pusty odczyt.
  *
  * Karty porównujemy w pamięci, po firmach: klucz tematu niesie nazwę
- * sprzedawcy, a cudzysłów w liście wartości psuje adres zapytania.
+ * sprzedawcy, a cudzysłów w liście wartości psuje adres zapytania. Pustego
+ * klucza nie ma: `topic_key` jest w bazie NOT NULL (00061), więc karty
+ * o różnych sprawach nie trafią do jednej grupy.
  */
 async function expireSuperseded(cutoff: string, db: FloDbClient): Promise<void> {
   const stuck = await readAllById<TopicCard>('porzucone karty FLO', (afterId, limit) => {
@@ -456,7 +458,7 @@ async function expireSuperseded(cutoff: string, db: FloDbClient): Promise<void> 
 
   const current = await readAllByIdInList<TopicCard>(
     'karty FLO w toku',
-    stuck.map((card) => card.tenant_id),
+    [...new Set(stuck.map((card) => card.tenant_id))],
     (tenantIds, afterId, limit) => {
       let query = db
         .from('flo_proposals')

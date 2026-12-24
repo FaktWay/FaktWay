@@ -338,7 +338,8 @@ export async function undoAction(
     .update({ status: 'dismissed', dismissed_reason: 'undone' })
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
-    .eq('status', 'done');
+    .eq('status', 'done')
+    .select('id');
   if (closed.error) {
     Sentry.captureException(new Error(`FLO: dane cofnięte, stan karty nie zapisany (${closed.error.message})`), {
       tags: { job: 'flo-undo', kind: proposal.kind, tenant_id: tenantId },
@@ -359,6 +360,8 @@ export async function undoAction(
       rowId: record.rowId,
       op: record.op ?? 'restore',
       restored: Object.keys(record.before),
+      // `false`: dane cofnięte, a karta została w innym stanie albo jej zapis padł.
+      cardClosed: (closed.data ?? []).length > 0,
     },
   });
 

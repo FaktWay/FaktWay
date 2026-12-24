@@ -456,6 +456,22 @@ describe.skipIf(!hasDatabase)('Z-069: porzucona karta, której sprawa ma już no
     expect(stan).toEqual([['approved', null], ['expired', 'stale'], ['approved', null]]);
   }, TIMEOUT);
 
+  it('baza nie przyjmuje karty bez tematu, więc różne sprawy nie zleją się w jedną', async () => {
+    const { error } = await admin.from('flo_proposals').insert({ ...karta(ORG_A, 'open', 20), topic_key: null });
+    // 23502 = not_null_violation.
+    expect(error?.code).toBe('23502');
+  }, TIMEOUT);
+
+  it('inna sprawa tej samej firmy nie gasi porzuconej', async () => {
+    const { result, stan } = await puls([
+      karta(ORG_A, 'executing', 60, PORZUCONA),
+      karta(ORG_A, 'open', 20, { topic_key: `${TEMAT}:inna` }),
+    ]);
+
+    expect(result).toMatchObject({ released: 1, failedCleanup: [] });
+    expect(stan).toEqual([['approved', null], ['open', null]]);
+  }, TIMEOUT);
+
   it('zakończona nowsza karta i ta sama sprawa w innej firmie nie gaszą porzuconej', async () => {
     const { result, stan } = await puls([
       karta(ORG_A, 'executing', 60, PORZUCONA),

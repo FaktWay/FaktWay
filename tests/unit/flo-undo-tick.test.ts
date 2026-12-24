@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const captureException = vi.hoisted(() => vi.fn());
 vi.mock('@sentry/nextjs', () => ({ captureException }));
-const audit = vi.hoisted(() => vi.fn(async (_entry: { action?: string; entityId?: string }) => undefined));
+const audit = vi.hoisted(() => vi.fn(async (_entry: { action?: string; entityId?: string; metadata?: Record<string, unknown> }) => undefined));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: audit }));
 
 import {
@@ -195,6 +195,9 @@ describe('cofnięcie — wykonanie', () => {
     await undoAction('prop-1', 'usr-1', 'ten-1', NOW, db.client, rows.client as never);
 
     expect(db.tables.flo_proposals[0]!.dismissed_reason).toBe('undone');
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ cardClosed: true }),
+    }));
     expect(db.tables.flo_proposals[0]!.dismissed_reason).not.toBe('not_now');
   });
 
@@ -222,6 +225,10 @@ describe('cofnięcie — wykonanie', () => {
     expect(result).toEqual({ ok: true });
     expect(expenses.tables.expenses[0]).toMatchObject({ kpir_column: null, is_reviewed: false });
     expect(db.tables.flo_proposals[0]).toMatchObject({ status: 'expired', dismissed_reason: 'auto_expired' });
+    // Operator widzi rozjazd: dane cofnięte, karta nie.
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'flo.proposal.undone', metadata: expect.objectContaining({ cardClosed: false }),
+    }));
     expect(captureException).not.toHaveBeenCalled();
   });
 
@@ -232,6 +239,7 @@ describe('cofnięcie — wykonanie', () => {
       from: (table: string) => {
         const failed: Record<string, unknown> = {
           eq: () => failed,
+          select: () => failed,
           then: (resolve: (v: unknown) => unknown) =>
             Promise.resolve({ data: null, error: { message: 'statement timeout' } }).then(resolve),
         };
