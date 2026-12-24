@@ -164,11 +164,6 @@ widzi pauzę z Redisa z opóźnieniem do 5 s.
   na pauzę, a jego 429 jej nie zapisuje. Ruch mały (ręczne logowanie, limit
   prób), do dopięcia osobno.
 - Sondy zdrowia KSeF i Latarni (bez uwierzytelnienia, bez NIP-u).
-- Wyniku prawdziwego 429 na samym żądaniu UPO: pauza firmy jest zapisana,
-  ale ten jeden wpis UPO dalej kończy się jak dotąd (`HTTP_429`, `failed`,
-  powrót przez `upo-retry-stale` po 24 h). Zmianę klasyfikacji robi sesja D1
-  planu „zero zgubionych faktur”. Pozostałe żądania UPO tej firmy czekają na
-  pauzę.
 - Skrzynki i historii jako harmonogramu: mają własne terminy (`next_poll_at`,
   `paused_until`) liczone z pozostałego czasu pauzy, więc nigdy nie ruszą
   przed jej końcem. Przy 429 bez `Retry-After` skrzynka i historia czekają
@@ -197,8 +192,8 @@ w `queued`. 429 w trakcie wysyłki zwalnia przejęcie (`sending` → `queued`,
 `cykl-zycia-faktury-ksef.md`, sekcja 4), więc pauza nie trzyma faktury
 w `sending` i nie włącza alarmu I2. Po pauzie job najpierw uzgadnia
 poprzednią próbę (zamiar albo wpis `sent`), więc nie wyśle faktury drugi
-raz. UPO w pauzie czeka na ponowienie zamiast kończyć się błędem (poza
-prawdziwym 429 na samym żądaniu UPO, sekcja wyżej). Skrzynka
+raz. UPO w pauzie czeka na ponowienie zamiast kończyć się błędem, także po
+429 z samego żądania UPO (Z-010), i nie zużywa limitu prób. Skrzynka
 przesuwa przebieg firmy na koniec pauzy (`skrzynka-ksef-pojemnosc.md`).
 
 **Skąd widać pauzę.**
