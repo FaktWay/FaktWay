@@ -17,7 +17,8 @@ export interface CategorizationResult {
   method: CategorizationMethod;
 }
 
-function normalizeNip(raw: string): string | null {
+/** NIP jako klucz reguły: pełne 10 cyfr bez kresek i odstępów albo `null`. */
+export function normalizeNip(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
   return digits.length === 10 ? digits : null;
 }

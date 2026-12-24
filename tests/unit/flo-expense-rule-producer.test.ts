@@ -178,18 +178,18 @@ describe('W-03 — kiedy agent pyta o regułę', () => {
   it('szuka reguły po NIP-ie ORAZ po nazwie', async () => {
     // Reguła mogła powstać, gdy sprzedawca nie miał jeszcze odczytanego NIP-u.
     const db = createFakeDb({ flo_kind_flags: [alphaFlag()] });
-    const asked: string[][] = [];
+    const asked: unknown[] = [];
 
     await proposeRuleAfterReview(TENANT, EXPENSE, NOW, db.client, {
       ...sources().value,
       readReviewedExpense: async () => reviewed({ sellerNip: '1234567890' }),
-      hasRuleFor: async (_tenantId, values) => {
-        asked.push([...values]);
+      hasRuleFor: async (_tenantId, seller) => {
+        asked.push({ nip: seller.sellerNip, nazwa: seller.sellerName });
         return false;
       },
     });
 
-    expect(asked[0]).toEqual(['1234567890', 'Adobe']);
+    expect(asked[0]).toEqual({ nip: '1234567890', nazwa: 'Adobe' });
     expect(db.tables.flo_proposals[0]!.topic_key).toBe('expense.rule:1234567890');
   });
 

@@ -27,6 +27,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { approveProposal, cancelScheduled, dismissProposal, listProposals } from '@/app/actions/flo';
+import { categorizeExpense } from '@/lib/categorization';
 import { offersApproval } from '@/lib/flo/approve-proposal';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloDbClient } from '@/lib/flo/db-types';
@@ -507,6 +508,96 @@ describe('wyścigi i przerwane wykonanie', () => {
     expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBeUndefined();
     reguly().push(regula({ match_value: 'sklep biurowy', kpir_column: 'col_10' }));
     expect((await readState('expense.rule', payload, TENANT)).facts.otherRule).toBe('regula-1');
+  });
+});
+
+describe('karta reguły nie powstaje, gdy sprzedawca ma już regułę (Z-081)', () => {
+  const NIP = '5260250995';
+  const opisane = (pola: Record<string, unknown>) => {
+    for (const e of db.tables.expenses) Object.assign(e, pola);
+  };
+
+  it.each([
+    ['reguła wielkimi literami', { match_value: 'SKLEP BIUROWY' }, {}],
+    ['koszt z podwójnym odstępem', {}, { seller_name: 'Sklep  Biurowy' }],
+    ['reguła po NIP, koszt z kreskami', { match_type: 'nip', match_value: NIP }, { seller_nip: '526-025-09-95' }],
+    ['reguła po NIP, koszt z odstępami i PL', { match_type: 'nip', match_value: NIP }, { seller_nip: 'PL 526 025 09 95' }],
+    ['reguła po nazwie, koszt z NIP', { match_value: 'SKLEP BIUROWY' }, { seller_nip: NIP }],
+  ])('%s: karta nie powstaje, reguła bez zmian', async (_nazwa, polaReguly, polaKosztu) => {
+    opisane(polaKosztu);
+    reguly().push(regula({ kpir_column: 'col_10', ...polaReguly }));
+
+    expect(await utworz['expense.rule']()).toBe('rule_exists');
+    expect(db.tables.flo_proposals).toHaveLength(0);
+    expect(reguly()).toEqual([regula({ kpir_column: 'col_10', ...polaReguly })]);
+  });
+
+  it('odmowa zgody, bo regułę dodano po pokazaniu karty: następny koszt nie daje nowej karty', async () => {
+    const karta = await nowaKarta('expense.rule');
+    const poprawka = regula({ match_value: 'SKLEP BIUROWY', kpir_column: 'col_10', min_amount: null, max_amount: null });
+    reguly().push({ ...poprawka });
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+
+    db.tables.expenses.push(koszt('exp-3', { is_reviewed: true }));
+    expect(
+      await proposeRuleAfterReview(TENANT, 'exp-3', NOW, db.client, productionRuleLearningSources()),
+    ).toBe('rule_exists');
+    expect(await listProposals()).toEqual([]);
+    expect(db.tables.flo_proposals).toHaveLength(1);
+    expect(reguly()).toEqual([poprawka]);
+  });
+
+  it('niepełny NIP „526”: zgoda zapisuje regułę po nazwie i następny koszt dostaje z niej kategorię', async () => {
+    opisane({ seller_nip: '526' });
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(1);
+    expect(reguly()[0]).toMatchObject({ match_type: 'name_exact', match_value: 'Sklep Biurowy' });
+
+    const nastepny = {
+      seller_name: 'SKLEP BIUROWY', seller_nip: '526', seller_address: null, document_number: 'P/2', document_type: 'receipt' as const,
+      issue_date: '2026-11-19', net_amount: 81.3, vat_amount: 18.7, gross_amount: 100, vat_rate: '23' as const, line_items: null,
+      ocr_confidence: 0.97, notes: null,
+    };
+    expect(await categorizeExpense(TENANT, nastepny)).toMatchObject({
+      kpir_column: 'col_13', category_label: 'biurowe', method: 'learned',
+    });
+  });
+
+  it('NIP z kreskami, z odstępami i bez daje jeden klucz po NIP i jeden temat karty', async () => {
+    for (const zapis of [NIP, '526-025-09-95', '526 025 09 95']) {
+      db.tables.flo_proposals.length = 0;
+      reguly().length = 0;
+      opisane({ seller_nip: zapis });
+      const karta = await nowaKarta('expense.rule');
+      expect(wiersz(karta.id).topic_key).toBe(`expense.rule:${NIP}`);
+      expect(await zgoda(karta)).toEqual({ ok: true });
+      expect(reguly()).toHaveLength(1);
+      expect(reguly()[0]).toMatchObject({ match_type: 'nip', match_value: NIP });
+    }
+  });
+
+  it.each([
+    ['bez żadnej reguły', []],
+    ['z regułą innego sprzedawcy', [regula({ match_value: 'Sklep Biurowy Plus' }), regula({ id: 'regula-2', match_type: 'nip', match_value: '1234567890' })]],
+    ['z regułą innej firmy', [regula({ tenant_id: 'ten-2' })]],
+  ])('sprzedawca %s: karta powstaje, zgoda i jej powtórzenie zapisują jedną regułę', async (_nazwa, dotychczasowe) => {
+    reguly().push(...dotychczasowe);
+    opisane({ seller_nip: NIP });
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    wiersz(karta.id).status = 'approved';
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toHaveLength(dotychczasowe.length + 1);
+  });
+
+  it.each([['po nazwie', null], ['po NIP', NIP]])('błąd odczytu reguł (%s) nie tworzy karty', async (_nazwa, seller_nip) => {
+    opisane({ seller_nip });
+    podstaw('categorization_rules', () => {
+      throw new Error('baza niedostępna');
+    });
+    await expect(utworz['expense.rule']()).rejects.toThrow('baza niedostępna');
+    expect(db.tables.flo_proposals).toHaveLength(0);
   });
 });
 
