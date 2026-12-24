@@ -236,10 +236,9 @@ function powodyKorekt(faktury: readonly DopasowanaFaktura[]): (f: FakturaKsef) =
   const nieznanegoCelu = new Map<string, FakturaKsef>();
   for (const { faktura: k } of faktury) {
     if (!k.korekta) continue;
-    if (k.korygowanyNumerKsef) {
-      znane.set(klucz(k.korygowanyNumerKsef), k);
-      continue;
-    }
+    const cele = k.korygowaneNumeryKsef ?? [];
+    for (const numer of cele) znane.set(klucz(numer), k);
+    if (cele.length > 0 && !k.korygujeNieznana) continue;
     // Wystarczy najpóźniejsza korekta kontrahenta: jest w dniu faktury albo po nim, gdy choć jedna jest.
     const klucze = kluczeKontrahenta(k);
     for (const kto of klucze.length > 0 ? klucze : [`${k.kierunek} nieznany`]) {
