@@ -4,7 +4,7 @@
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Nowa tabela, indeks, polityka RLS
 -- i jedna funkcja; bez DROP tabel i kolumn, bez zmiany istniejących danych.
--- Bez tej migracji księgi liczą się jak dotąd, a pola na stronie faktury nie ma.
+-- Bez tej migracji księgi liczą się jak dotąd, a zapis dnia na stronie faktury kończy się odmową.
 --
 -- Zaliczka jest przychodem dopiero w dniu wykonania zamówienia. Zwykle podaje go
 -- faktura rozliczająca, ale przy zaliczkach na całą cenę jej się nie wystawia

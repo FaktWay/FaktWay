@@ -53,7 +53,7 @@ function BezDnia({ firma, stan, dzis }: { firma: string; stan: Extract<StanWykon
     <>
       {stan.inne.length > 0 ? (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-xs">Inne zaliczki tego nabywcy przy tej samej wartości zamówienia. Zaznacz te, które są na to samo zamówienie:</legend>
+          <legend className="mb-2 text-xs">Inne zaliczki tego nabywcy przy tej samej wartości zamówienia. Zaznacza się te, które są na to samo zamówienie:</legend>
           {stan.inne.map((z) => (
             <div key={z.id} className="flex items-center gap-2">
               <Checkbox
@@ -131,7 +131,8 @@ function Pole({ firma, zaliczki, zapisany, dzis }: { firma: string; zaliczki: Za
       ) : null}
       <p id={`${id}-opis`} className="text-muted-foreground text-xs">
         Zaliczki obejmują całą cenę, więc faktury rozliczającej może nie być. Dzień wydania towaru albo wykonania usługi mówi, w którym miesiącu
-        pełna kwota netto wejdzie do przychodu. Najwcześniej {formatIsoDatePl(najwczesniej)}, czyli w dniu otrzymania zaliczki. VAT się nie zmienia.
+        pełna kwota netto wejdzie do przychodu. Najwcześniej {formatIsoDatePl(najwczesniej)}, czyli w dniu otrzymania {zaliczki.length > 1 ? 'ostatniej zaliczki' : 'zaliczki'}. Jeśli zamówienie
+        wykonano wcześniej, przychód ustalimy po zgłoszeniu w Pomocy. VAT się nie zmienia.
         Po zmianie dnia kwoty z obu miesięcy liczą się od nowa.
       </p>
     </div>

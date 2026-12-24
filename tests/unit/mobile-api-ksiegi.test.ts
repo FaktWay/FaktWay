@@ -307,10 +307,10 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
     const czekajaceZPoprzednichLat = [{ numer: 'ZAL/1', dzien: '2025-12-15', powod: 'czeka' }];
     const opis = async () => ((await (await ewidencjaRoute(req('ksiegowosc/ewidencja?miesiac=2026-10'))).json()) as KsiegaTelefonuOdpowiedz).plik?.opis;
     fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: { ...ewidencja(), czekajaceZPoprzednichLat }, wpisy: [], pytania: [], wersje: [wersja('ryczalt')] });
-    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*czekają na wykonanie zamówienia: ZAL\/1\./);
+    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*nie znamy dnia wykonania zamówienia: ZAL\/1\./);
     fake.wersje.mockResolvedValue([wersja('skala')]);
     fake.czytajKpir.mockResolvedValue({ ok: true, kpir: { ...kpirModulu(), czekajaceZPoprzednichLat }, wpisy: [], pytania: [], wersje: [wersja('skala')], spisy: [] });
-    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*czekają na wykonanie zamówienia: ZAL\/1\./);
+    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*nie znamy dnia wykonania zamówienia: ZAL\/1\./);
   });
 
   it('skala albo liniowy: KPiR modułu z numerem z roku, sumami z `sumyKpir`, B+R w uwagach i plikiem JPK_PKPIR', async () => {

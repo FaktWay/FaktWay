@@ -173,9 +173,18 @@ describe('„Ten miesiąc” po zmianie dnia', () => {
 
 describe('zdanie o zaliczkach, które czekają', () => {
   it('grudniowa zaliczka bez wykonania jest w zdaniu za styczeń następnego roku, a z dniem wykonania już nie', async () => {
-    expect(await zdania(2027, '2027-01-31', NA_CALA_CENE)).toMatch(/: ZAL-1\. .*dzień wykonania.*na stronie faktury zaliczkowej.*po zgłoszeniu w Pomocy/);
+    expect(await zdania(2027, '2027-01-31', NA_CALA_CENE)).toMatch(/: ZAL-1\. .*dzień wpisuje się.*na stronie faktury zaliczkowej.*po zgłoszeniu w Pomocy/);
     expect(await zdania(2027, '2027-01-31', NA_CALA_CENE, wykonanie('2027-01-14', 'zal-1'))).toBeNull();
     expect(await zdania(2027, '2027-01-31', [...NA_CALA_CENE, rozliczajaca('roz-1', '2027-01-20', 8_000, ['zal-1'])])).toBeNull();
+  });
+
+  it('zaliczka otrzymana w grudniu, z fakturą ze stycznia: też jest w zdaniach nowego roku, a po wykonaniu w przychodzie', async () => {
+    const faktury = [zaliczka('zal-1', '2027-01-10', 8_000, { sale_date: '2026-12-28' })];
+    expect(await zdania(2027, '2027-01-31', faktury)).toContain(': ZAL-1. ');
+    expect(await zdania(2026, '2026-12-31', faktury)).toContain(': ZAL-1. ');
+    const dni = wykonanie('2027-01-14', 'zal-1');
+    expect(await zdania(2027, '2027-01-31', faktury, dni)).toBeNull();
+    expect(await przychody(['2026-12', '2027-01'], faktury, dni)).toEqual([0, 8_000]);
   });
 
   it('stare i nowe razem, bez paragonów, innego środowiska KSeF i zaliczek po dniu, na który jest zdanie', async () => {

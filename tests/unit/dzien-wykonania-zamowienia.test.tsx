@@ -3,15 +3,11 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { zbudujEwidencje, type Ewidencja } from '@/lib/ksiegowosc/ewidencja';
-import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
-import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import type { StanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
-import { POWOD_ZALICZKA_CZEKA } from '@/lib/ksiegowosc/zaliczki';
 
 import { memoryDb, type Row } from './helpers/ponowienie-specjalne-baza';
 
-/** Z-107: prawdziwe są pole, akcja i strony; atrapy: baza, rola, wyłącznik i odczyt ksiąg. Zapis i odczyt stanu z bazy sprawdza `rls-zaliczki-wykonanie`. */
+/** Z-107: prawdziwe są pole, akcja i strona faktury; atrapy: baza, rola i wyłącznik. Zapis i odczyt stanu z bazy sprawdza `rls-zaliczki-wykonanie`. */
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
 const ZAL = '33333333-3333-4333-8333-333333333331';
@@ -22,8 +18,6 @@ const m = vi.hoisted(() => ({
   rola: 'accountant',
   wlaczony: true,
   stan: vi.fn(),
-  profil: null as unknown,
-  ksiegi: null as unknown,
   rpc: vi.fn(),
   odswiez: vi.fn(),
   rolaAkcji: vi.fn(),
@@ -40,19 +34,13 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }));
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireOrgRole: m.rolaAkcji }));
-vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: {}, tenantId: FIRMA, role: m.rola }) }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<object>()), oznaczeniaDoPrzelacznikow: async () => null }));
 vi.mock('@/lib/ksiegowosc/wykonanie-zamowienia', () => ({ stanWykonania: m.stan }));
-vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({ ...(await orig<object>()), czytajWersjeProfilu: async () => [m.profil] }));
-vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({ ...(await orig<object>()), czytajEwidencje: async () => m.ksiegi }));
-vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({ czytajKpir: async () => m.ksiegi }));
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => <p>widok faktury</p> }));
-vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
 
 const { DzienWykonaniaZamowienia } = await import('@/components/ksiegowosc/dzien-wykonania-zamowienia');
 const { default: StronaFaktury } = await import('@/app/(dashboard)/invoices/[id]/page');
-const { default: StronaEwidencji } = await import('@/app/(dashboard)/reports/ewidencja/page');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let korzen: Root | null = null;
@@ -165,29 +153,4 @@ it.each<[string, () => void, Row, boolean]>([
   expect(ekran.textContent?.includes('Dzień wykonania zamówienia')).toBe(jest);
   if (jest) expect(m.stan).toHaveBeenCalledWith(expect.anything(), FIRMA, ZAL);
   else expect(m.stan).not.toHaveBeenCalled();
-});
-
-describe('karta pliku JPK', () => {
-  const profil = (forma: WersjaProfilu['forma']): WersjaProfilu => ({
-    id: 'p1', validFrom: '2026-01-01', forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false,
-  });
-  const czekajaceZPoprzednichLat = [{ numer: 'ZAL/1', dzien: '2026-12-15', powod: POWOD_ZALICZKA_CZEKA }];
-  const strona = async () => render((await StronaEwidencji({ searchParams: Promise.resolve({ month: '1', year: '2027' }) })) as ReactElement);
-  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-02-03T10:00:00Z') }));
-  afterEach(() => void vi.useRealTimers());
-
-  it.each(['ryczalt', 'skala'] as const)('%s: zaliczka z grudnia 2026 bez wykonania stoi przy pliku za styczeń 2027, także pustym', async (forma) => {
-    m.profil = profil(forma);
-    const wspolne = { rok: 2027, faktury: [], wpisy: [], wersje: [profil(forma)], kursy: new Map() };
-    const ksiega = (stare: Ewidencja['czekajaceZPoprzednichLat']) =>
-      forma === 'ryczalt'
-        ? { ok: true, ewidencja: { ...zbudujEwidencje(wspolne), czekajaceZPoprzednichLat: stare }, wpisy: [], wersje: [profil(forma)] }
-        : { ok: true, kpir: { ...zbudujKpir({ ...wspolne, koszty: [] }), czekajaceZPoprzednichLat: stare }, wpisy: [], spisy: [], wersje: [profil(forma)] };
-    m.ksiegi = ksiega(czekajaceZPoprzednichLat);
-    await strona();
-    expect(ekran.textContent).toContain('czekają na wykonanie zamówienia: ZAL/1.');
-    m.ksiegi = ksiega([]);
-    await strona();
-    expect(ekran.textContent).not.toContain('czekają na wykonanie');
-  });
 });

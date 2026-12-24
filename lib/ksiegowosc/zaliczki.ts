@@ -191,9 +191,9 @@ export function zdanieCzekajacychZaliczek(ksiega: { pominiete: readonly Pominiet
   if (numery.length === 0) return null;
   const reszta = numery.length - MAKS_CZEKAJACYCH;
   return (
-    `Poza przychodem są zaliczki, które czekają na wykonanie zamówienia: ${numery.slice(0, MAKS_CZEKAJACYCH).join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''}. ` +
-    'Gdy zaliczki obejmują całą cenę, dzień wykonania wpisuje się w przeglądarce, na stronie faktury zaliczkowej. ' +
-    'Jeśli obejmują część ceny, zamówienie już wykonano, a faktury rozliczającej nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.'
+    `Poza przychodem są zaliczki, dla których nie znamy dnia wykonania zamówienia: ${numery.slice(0, MAKS_CZEKAJACYCH).join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''}. ` +
+    'Gdy zaliczki obejmują całą cenę, ten dzień wpisuje się w przeglądarce, na stronie faktury zaliczkowej. ' +
+    'W innych przypadkach, gdy zamówienie już wykonano albo zaliczkę zwrócono, przychód ustalimy po zgłoszeniu w Pomocy.'
   );
 }
 

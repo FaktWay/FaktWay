@@ -666,9 +666,10 @@ export async function czytajFakturyRoku(
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
     const doFaktury = (w: WierszFaktury) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null);
     const faktury = [...wiersze, ...dolaczone, ...wykonaneWRoku].map(doFaktury);
-    const czekajaceZPoprzednichLat = stareZaliczki
+    // Zaliczka z grudnia z fakturą ze stycznia (art. 106i ust. 2 ustawy o VAT) jest w `wiersze`, ale jej dzień należy do poprzedniego roku.
+    const czekajaceZPoprzednichLat = [...stareZaliczki, ...wiersze]
       .map(doFaktury)
-      .filter(zaliczkaCzeka)
+      .filter((f) => zaliczkaCzeka(f) && dzienPrzychodu(f) < od)
       .map((f) => ({ numer: f.numer, dzien: dzienPrzychodu(f), powod: POWOD_ZALICZKA_CZEKA }))
       .sort((a, b) => a.dzien.localeCompare(b.dzien) || a.numer.localeCompare(b.numer, 'pl'));
     return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost), pytania, ...(czekajaceZPoprzednichLat.length > 0 ? { czekajaceZPoprzednichLat } : {}) };
