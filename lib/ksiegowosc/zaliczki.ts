@@ -25,7 +25,7 @@ import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
-import type { FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
+import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -145,6 +145,19 @@ export function uwagiRozliczenia(
     uwagi.push(`${uwagi.length === 0 ? 'Rozliczenie w pełnej kwocie, zaliczki' : 'Zaliczki'} poza przychodem ${kwotaTekst(poza.kwotaGr)} ${f.waluta}${numeryTekst(poza.numery)}`);
   }
   return uwagi;
+}
+
+/**
+ * Zdanie w „Ten miesiąc”: zaliczki z roku do `doDnia` bez faktury rozliczającej.
+ * Podatek liczy się bez nich, a listy pominiętych na tym ekranie nie ma.
+ */
+export function zdanieCzekajacychZaliczek(pominiete: readonly PominietaFaktura[], doDnia: string): string | null {
+  const numery = pominiete.filter((p) => p.powod === POWOD_ZALICZKA_CZEKA && p.dzien <= doDnia).map((p) => p.numer);
+  if (numery.length === 0) return null;
+  return (
+    `Poza przychodem są zaliczki, które czekają na wykonanie zamówienia: ${numery.join(', ')}. ` +
+    'Jeśli zamówienie już wykonano, a faktury rozliczającej nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.'
+  );
 }
 
 export interface ZaliczkiOkresowe {
