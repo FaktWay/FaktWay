@@ -9,7 +9,8 @@ import type { FloDismissMode, FloDismissResult } from '@/types/flo';
 
 /**
  * Odrzucenie propozycji. Wspólne dla akcji strony (`dismissProposal` w
- * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu (Z-052, następny PR).
+ * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu
+ * (`lib/api/mobile/pytania-odpowiedz.ts`).
  * Rolę sprawdza ta funkcja, dla obu dróg. Tryby z przeglądarki zawęża wcześniej
  * `isDismissMode`; `silence_subject` podaje tylko kod serwera.
  *

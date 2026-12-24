@@ -3,18 +3,20 @@
  * przejrzenia” z listy wydatków, „Nadchodzące” z `GET /ksiegowosc`. Czego nie
  * ma, tego ekran nie zastępuje przykładem (pilnuje `tests/unit/mobile-pulpit.test.ts`).
  */
-import { useIsFocused, useRouter } from 'expo-router';
-import { useEffect, useEffectEvent, useRef } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import type { ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { KartaWyniku } from '@/komponenty/karta-wyniku';
 import { KartyTerminow } from '@/komponenty/karty-terminow';
+import { NadchodzaceOdBiura } from '@/komponenty/kwoty-biura';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { PasekMarki } from '@/komponenty/pasek-marki';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { NotaDanych, StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
+import { WierszPytan } from '@/komponenty/wiersz-pytan';
 import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
@@ -22,7 +24,10 @@ import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTermi
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
+import { useKwotyBiura } from '@/stan/kwoty-biura';
 import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
+import { usePytania } from '@/stan/pytania';
+import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { useKolory } from '@/wyglad/kolory';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 
@@ -34,38 +39,7 @@ const ZRODLO: Record<Koszt['zrodlo'], string> = { ksef: 'KSeF', zdjecie: 'Zdjęc
 /** Prawdziwe konto może mieć setki nieopisanych kosztów: Pulpit pokazuje najnowsze, reszta jest w Kosztach. */
 const NAJWYZEJ_KOSZTOW = 5;
 
-/** Po powrocie do aplikacji pytamy, gdy ostatnie pytanie jest starsze (jak `SWIEZE_MS` w `stan/dane.tsx`). */
-const SWIEZE_MS = 2 * 60 * 1000;
-
 const nieOdswiezono = (blad: string | undefined) => (blad ? `Nie udało się odświeżyć: ${blad}` : undefined);
-
-/**
- * Pulpit jest pierwszą zakładką i nie zamyka się, więc sam odczyt przy
- * otwarciu nie wystarcza: po wystawieniu faktury, zapłacie albo nocy w tle
- * pokazywałby stare liczby. Pytamy od nowa po powrocie na zakładkę, do
- * aplikacji i do sieci.
- */
-function useSwiezyPoPowrocie(odswiez: () => void, bezSieci: boolean) {
-  const naWierzchu = useIsFocused();
-  const pierwszyRaz = useRef(true);
-  const ostatnio = useRef(0);
-  const odswiezTeraz = useEffectEvent(() => {
-    ostatnio.current = Date.now();
-    odswiez();
-  });
-  useEffect(() => {
-    // Pierwsze pytanie wysyłają same odczyty.
-    const poPowrocie = !pierwszyRaz.current;
-    pierwszyRaz.current = false;
-    if (!naWierzchu || bezSieci) return;
-    if (poPowrocie) odswiezTeraz();
-    else ostatnio.current = Date.now();
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active' && Date.now() - ostatnio.current > SWIEZE_MS) odswiezTeraz();
-    });
-    return () => sub.remove();
-  }, [naWierzchu, bezSieci]);
-}
 
 export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const router = useRouter();
@@ -73,8 +47,11 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   // Magazyny odczytów mają w kluczu konto i firmę (`kluczOdczytu`), więc po zmianie firmy nie widać kwot poprzedniej.
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
+  // Kwoty od biura mają pierwszeństwo: własne terminy tylko, gdy serwer powie, że firma nie ma biura (Z-036).
+  const kwotyBiura = useKwotyBiura();
   // Czy firmę prowadzi biuro, ma znaczenie tylko, gdy nie ma żadnej kwoty do zapłaty.
   const biuro = useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro');
+  const pytania = usePytania();
   const firma = konto.firma;
 
   // Listę wydatków odświeża samo `stan/dane.tsx`: po każdym zapisie kosztu i po powrocie do aplikacji.
@@ -82,10 +59,13 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     void pulpit?.odswiez();
     void ten?.odswiez();
     void biuro?.odswiez();
+    void kwotyBiura.odswiez();
   }, dane.bezSieci);
+  // Pytania od biura przy każdym powrocie: powiadomień jeszcze nie ma (Z-049), więc klient dowiaduje się o nich tutaj.
+  useSwiezyPoPowrocie(() => void pytania.odswiez(), dane.bezSieci, 0);
 
   const odswiez = async () => {
-    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), dane.odswiez()]);
+    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), kwotyBiura.odswiez(), pytania.odswiez(), dane.odswiez()]);
   };
 
   const pasek = (
@@ -123,9 +103,11 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         </View>
         <NotaDanych dane={dane} />
 
-        <DoPrzejrzenia koszty={koszty} dane={dane} />
+        <DoPrzejrzenia koszty={koszty} dane={dane} wierszPytan={<WierszPytan pytania={pytania} bezSieci={dane.bezSieci} />} />
 
-        {terminy.length > 0 ? (
+        {kwotyBiura.widok.rodzaj !== 'bez-biura' ? (
+          <NadchodzaceOdBiura widok={kwotyBiura.widok} odswiez={kwotyBiura.odswiez} />
+        ) : terminy.length > 0 ? (
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty>
             <KartyTerminow
               dzis={dzis}
@@ -159,7 +141,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   );
 }
 
-function Ekran({ pasek, children }: { pasek: React.ReactNode; children: React.ReactNode }) {
+function Ekran({ pasek, children }: { pasek: ReactNode; children: ReactNode }) {
   const kolory = useKolory();
   return (
     <View style={[styles.ekran, { backgroundColor: kolory.tloGrupowane }]}>
@@ -229,8 +211,8 @@ function Wynik({ pulpit }: { pulpit: StanOdczytu<PulpitOdpowiedz> }) {
   );
 }
 
-/** Koszty bez kategorii i kolumny KPiR z listy wydatków (200 najnowszych, jak w Kosztach). */
-function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
+/** Pytania od biura (Z-030), a pod nimi koszty bez kategorii i kolumny KPiR z listy wydatków (200 najnowszych, jak w Kosztach). */
+function DoPrzejrzenia({ koszty, dane, wierszPytan }: Pick<Stan, 'koszty' | 'dane'> & { wierszPytan: ReactNode }) {
   const kolory = useKolory();
   const router = useRouter();
   const nieopisane = koszty.filter((k) => k.doOpisania);
@@ -241,6 +223,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
   if (stan.rodzaj === 'blad') {
     return (
       <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
+        {wierszPytan}
         <Wiersz tytul="Nie udało się wczytać kosztów" podtytul={stan.zdanie} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
         <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void dane.odswiez()} />
       </Sekcja>
@@ -249,6 +232,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
   if (stan.rodzaj === 'pusto') {
     return (
       <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
+        {wierszPytan}
         <Wiersz tytul="Nie ma kosztów na liście" podtytul="Koszty, które trzeba opisać, pojawią się tutaj." />
       </Sekcja>
     );
@@ -256,6 +240,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
   if (stan.rodzaj === 'opisane') {
     return (
       <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
+        {wierszPytan}
         <Wiersz
           tytul={dane.wydatkiPelne ? 'Wszystko opisane' : 'Najnowsze koszty są opisane'}
           podtytul="Koszty, które trzeba opisać, pojawią się tutaj."
@@ -267,6 +252,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
   }
   return (
     <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja} stopka={nieOdswiezono(stan.blad) ?? 'Dotknij, żeby przypisać kategorię i kolumnę KPiR.'}>
+      {wierszPytan}
       {nieopisane.slice(0, NAJWYZEJ_KOSZTOW).map((k) => {
         const brutto = kwota(k.brutto, k.walutaKwot ?? 'PLN');
         return (

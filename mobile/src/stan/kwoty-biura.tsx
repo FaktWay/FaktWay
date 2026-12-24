@@ -7,7 +7,7 @@
 import type { KwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { drogaVat, miesiacDoDopytania, sciezkaKwot, widokKwot, zeZmienionaZaplata, type WidokKwot } from '@/lib/kwoty-biura';
 import { useStanFaktur } from '@/stan/faktury';
-import { oznaczNieaktualne, useOdczyt, zmienOdczyty } from '@/stan/odczyt';
+import { oznaczNieaktualne, useOdczyt, zmienOdczyt } from '@/stan/odczyt';
 
 /** `miesiac`: RRRR-MM z menu albo z linku; bez niego ostatni miesiąc z wysłanymi kwotami. */
 export function useKwotyBiura(miesiac?: string): { widok: WidokKwot; odswiez: () => Promise<void> } {
@@ -29,15 +29,13 @@ export function useDrogaVat() {
   return { droga: drogaVat(glowny), odswiez: async () => glowny?.odswiez() };
 }
 
-const sciezkiKwot = (sciezka: string) => sciezka.startsWith(sciezkaKwot());
-
 /** Po zapisie: lista i arkusz pokazują nowy stan od razu, a serwer potwierdza go w tle. */
-export function zapiszZaplateKwoty(konto: string, firma: string, id: string, zaplacone: boolean): void {
+export function zapiszZaplateKwoty(konto: string, firma: string, miesiac: string, id: string, zaplacone: boolean): void {
   const zaplaconoO = zaplacone ? new Date().toISOString() : null;
-  zmienOdczyty<KwotyBiuraOdpowiedz>(konto, firma, sciezkiKwot, (d) => zeZmienionaZaplata(d, id, zaplaconoO));
+  for (const sciezka of [sciezkaKwot(), sciezkaKwot(miesiac)]) zmienOdczyt<KwotyBiuraOdpowiedz>(konto, firma, sciezka, (d) => zeZmienionaZaplata(d, id, zaplaconoO));
 }
 
 /** Serwer mówi, że kwoty są inne: każdy miesiąc pobierze się od nowa. */
 export function oznaczKwotyNieaktualne(konto: string, firma: string): void {
-  oznaczNieaktualne(konto, firma, sciezkiKwot);
+  oznaczNieaktualne(konto, firma, (sciezka) => sciezka.startsWith(sciezkaKwot()));
 }

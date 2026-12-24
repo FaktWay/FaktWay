@@ -315,6 +315,13 @@ describe('„Nadchodzące” na Pulpicie', () => {
 });
 
 describe('odświeżanie', () => {
+  it('Pulpit: kwoty biura przed własnymi terminami, z tego samego odczytu', () => {
+    const pulpit = plik('komponenty/pulpit-konta.tsx');
+    expect(pulpit).toMatch(/kwotyBiura\.widok\.rodzaj !== 'bez-biura' \? \(\s*<NadchodzaceOdBiura /);
+    expect(pulpit.match(/kwotyBiura\.odswiez\(\)/g)).toHaveLength(2);
+    expect(plik('stan/kwoty-biura.tsx').match(/sciezkaKwot\(\)\)/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
   it('zakładka pyta o biuro po powrocie i przy pociągnięciu w dół, także na własnym wyliczeniu', () => {
     expect(INDEX).toContain('useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);');
     expect(INDEX).toContain('Promise.all([ten.odswiez(), odswiezBiuro()])');

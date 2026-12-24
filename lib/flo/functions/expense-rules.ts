@@ -456,8 +456,19 @@ export async function invalidateRulesForTenant(
  * bez drugiego wiersza. Inna reguła tego sprzedawcy (kolumna, kategoria albo
  * widełki, także ich brak) to odmowa bez nadpisania; zwykle zatrzyma ją już `readState`.
  * Tak samo karta z NIP, którego nie ma już żaden koszt firmy (Z-105).
+ *
+ * „Zawsze tak” z aplikacji (Z-052) jest tylko informacją w szczegółach decyzji:
+ * granice tej odpowiedzi czekają na zatwierdzoną kartę reguły.
  */
+export const ZAWSZE_TAK = { id: 'zawsze_tak', label: 'Zawsze tak' } as const;
+
 registerFloHandler('expense.rule', async (ctx) => {
+  if (ctx.input?.value === ZAWSZE_TAK.id) {
+    return {
+      summary: `Odpowiedź klienta: ${ZAWSZE_TAK.label}`,
+      details: { odpowiedz: ZAWSZE_TAK.id, odpowiedzEtykieta: ZAWSZE_TAK.label },
+    };
+  }
   const payload = ctx.proposal.payload ?? {};
   const sellerName = payload.sellerName;
   const kpirColumn = payload.kpirColumn;

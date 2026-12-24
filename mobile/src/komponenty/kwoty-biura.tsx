@@ -8,6 +8,7 @@ import { Stack, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Share, StyleSheet, View } from 'react-native';
 
+import { KartyTerminow } from '@/komponenty/karty-terminow';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
@@ -17,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
-import { miesiaceKwot, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -165,6 +166,42 @@ function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
   );
 }
 
+/** „Nadchodzące” na Pulpicie: te same kwoty co w „Ten miesiąc” (`nadchodzaceBiura`). */
+export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odswiez: () => Promise<void> }) {
+  const router = useRouter();
+  const { dzis } = useStanFaktur();
+  const otworz = () => router.push('/ksiegowosc');
+  if (widok.rodzaj === 'ladowanie') return null;
+  if (widok.rodzaj === 'blad') {
+    // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
+    return (
+      <Sekcja naglowek="Nadchodzące">
+        <Wiersz tytul="Nie udało się wczytać terminów" podtytul={widok.zdanie} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
+        <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void odswiez()} />
+      </Sekcja>
+    );
+  }
+  const n = nadchodzaceBiura(widok);
+  const nieOdswiezono = widok.blad ? `Nie udało się odświeżyć: ${widok.blad}` : '';
+  if (n.rodzaj === 'terminy') {
+    return (
+      <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: otworz }} stopka={[n.zdanie, nieOdswiezono].filter(Boolean).join(' ') || undefined} bezKarty>
+        <KartyTerminow
+          dzis={dzis}
+          terminy={n.terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
+          onPress={otworz}
+        />
+      </Sekcja>
+    );
+  }
+  if (n.rodzaj === 'pusto') return nieOdswiezono ? <Nota>{nieOdswiezono}</Nota> : null;
+  return (
+    <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono || undefined}>
+      <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={otworz} />
+    </Sekcja>
+  );
+}
+
 /** Wejścia bez kwot podatku. Ekran VAT pokazuje kwotę do wpłaty z pominięciem biura, więc ma go tylko firma bez biura. */
 function RejestryFirmyZBiurem({ miesiac, vat }: { miesiac: string | undefined; vat: boolean }) {
   const router = useRouter();
@@ -242,7 +279,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
       const magazyn = konto.konto && firmaEkranu ? { konto: konto.konto.konto.id, firma: firmaEkranu } : null;
       void Haptics.notificationAsync(w.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
       if (w.ok) {
-        if (magazyn) zapiszZaplateKwoty(magazyn.konto, magazyn.firma, s.id, !zaplacone);
+        if (magazyn) zapiszZaplateKwoty(magazyn.konto, magazyn.firma, widok.miesiac, s.id, !zaplacone);
         // Arkusz zamknięty gestem w trakcie zapisu nie może cofnąć ekranu pod nim.
         if (!zaplacone && otwarty.current) router.back();
         return;
