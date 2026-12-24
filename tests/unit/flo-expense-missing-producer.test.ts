@@ -370,7 +370,6 @@ describe('W-04: „Nie mam tych dokumentów”', () => {
     expect(await acc.tick('2026-08-12')).toBe('created');
     expect(acc.sellers('2026-08')).toEqual(['Adobe', 'OVH']);
     await acc.answer('2026-08-12', 'never_subject');
-    // Cisza na temat sierpnia nie może tłumaczyć ciszy we wrześniu.
     return acc;
   }
 
