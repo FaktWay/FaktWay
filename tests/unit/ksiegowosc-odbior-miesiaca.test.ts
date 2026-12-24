@@ -304,6 +304,15 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     },
   );
 
+  it.each([
+    ['stopaWypadkowaOdKwietnia', '2026-03', zKwota(83_058)],
+    ['stopaWypadkowaOdKwietnia', '2026-04', zProgiem(PROG_60)],
+    ['stopaWypadkowaDoMarca', '2026-08', zProgiem(PROG_60)],
+  ])('stopa wypadkowa zmienia się w kwietniu: bez %s, miesiąc %s, przychód 80 000 zł', async (klucz, ktory, oczekiwane) => {
+    parametry({ bezLiczby: klucz });
+    expect(await zPrzychodem(ktory, 8_000_000)).toEqual(oczekiwane);
+  });
+
   it('stopy Funduszu Pracy nie potrzeba: nie obniża przychodu', async () => {
     parametry({ stopaFp: null });
     expect(await zPrzychodem('2026-08', 8_000_000)).toEqual(zKwota(83_058));

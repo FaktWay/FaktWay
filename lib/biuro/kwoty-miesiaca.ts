@@ -1,6 +1,6 @@
 /**
  * Kwoty miesiąca klienta biura (Z-023): jedna lista pozycji dla ekranów biura
- * i klienta. Funkcja czysta: niczego nie liczy, bierze pozycje z wyniku
+ * i klienta. Funkcja czysta: kwot nie liczy, bierze pozycje z wyniku
  * `czytajTenMiesiac` (odczyt dla pracownika biura).
  *
  * - Składki społeczne i zdrowotna: kwota z terminem albo „brak” z powodem.
@@ -95,7 +95,7 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * Próg, nad którym jest przychód, a po odjęciu pełnych składek za każdy miesiąc
  * od stycznia już by nie był (próg należy do niższej składki). Przychód ma już
  * odjęte zapłaty zapisane w module; tu mogą się odjąć drugi raz, co daje
- * najwyżej zbędny „brak”, nigdy złą kwotę.
+ * najwyżej zbędny „brak”.
  */
 function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: ParametryRoku): number | null {
   const najnizszyGr = przychodGr - pelneSkladkiGr(miesiecy, zus.liczby);
@@ -109,6 +109,8 @@ function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: 
  * Pełne składki społeczne z chorobowym, bez Funduszu Pracy (nie obniża
  * przychodu), za miesiące od stycznia. Bez podstawy albo stopy w parametrach
  * roku nieskończoność: wtedy niepewny jest każdy przychód ponad progiem.
+ * Podpisu sekcji ZUS nie wymaga: te składki służą tylko porównaniu z progiem,
+ * a pokazywana kwota czeka na podpis swojej sekcji w `czytajTenMiesiac`.
  * Zgodność z silnikiem sprawdza ksiegowosc-odbior-miesiaca.test.ts.
  */
 function pelneSkladkiGr(miesiecy: number, zus: ParametryRoku['zus']['liczby']): number {
