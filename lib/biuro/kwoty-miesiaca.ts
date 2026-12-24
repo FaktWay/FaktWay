@@ -18,6 +18,8 @@
  *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
  *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`, także
  *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
+ * - Kwota składek ZUS większa od zera też ma `uwaga` (`UWAGA_ZUS`): podstawę
+ *   zgłasza klient, a program zna tylko najniższą.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
@@ -50,6 +52,14 @@ export const UWAGA_ZDROWOTNEJ =
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
   'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy. ' +
   'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
+/**
+ * Czego program nie wie o podstawie składek ZUS: liczy od najniższej, a klient
+ * mógł zgłosić wyższą (art. 18 ust. 8 i art. 18a ust. 1 ustawy o systemie
+ * ubezpieczeń społecznych, t.j. Dz.U. 2026 poz. 1474); przy zasiłku przez część
+ * miesiąca najniższa podstawa jest mniejsza (art. 18 ust. 9 i 10).
+ */
+export const UWAGA_ZUS =
+  'Liczymy od najniższej podstawy. Nie wiemy, czy klient zgłosił do ZUS wyższą, czy przez część miesiąca miał prawo do zasiłku ani czy działalność była zawieszona. Każda z tych rzeczy zmienia tę kwotę.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -85,7 +95,9 @@ function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
     if (powod !== null) return brak(powod);
   }
   if (!poz.termin) return brak(BEZ_TERMINU);
-  return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(rodzaj === 'zdrowotna' ? { uwaga: UWAGA_ZDROWOTNEJ } : {}) };
+  // Zerowe składki ZUS (ulga na start, etat obok) nie mają podstawy, więc nie ma o czym uprzedzać.
+  const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : poz.kwotaGr > 0 ? UWAGA_ZUS : null;
+  return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(uwaga === null ? {} : { uwaga }) };
 }
 
 /** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura; `null`: wychodzi. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { kwotyKlienta, UWAGA_ZDROWOTNEJ, type PozycjaKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca, PozycjaPoliczona, PozycjaZeSkrotem } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
@@ -26,7 +26,7 @@ const SKLADKI = [pozycja('zus_spoleczne', 42_086), pozycja('zdrowotna', 49_835)]
 describe('kwotyKlienta', () => {
   it('składki z kwotą i terminem po przesunięciu na dzień roboczy, podatek i VAT liczy program', () => {
     expect(kwotyKlienta(dane(...SKLADKI))).toEqual([
-      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: '2026-12-21' },
+      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: '2026-12-21', uwaga: UWAGA_ZUS },
       // Z-087: przy kwocie zdrowotnej stoi uwaga, czego program nie wie o jej podstawie.
       { rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr: 49_835, termin: '2026-12-21', uwaga: UWAGA_ZDROWOTNEJ },
       { rodzaj: 'podatek_dochodowy', stan: 'liczy_program', tekst: 'liczy Twój program' },
