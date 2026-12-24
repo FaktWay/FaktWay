@@ -1,0 +1,289 @@
+/**
+ * „Ten miesiąc” i „Dane do przelewu” z kwotami od biura (Z-036). Rysuje to, co
+ * ustalił `lib/kwoty-biura.ts` z odpowiedzi serwera. Własnego wyliczenia, zatwierdzania
+ * miesiąca i nadwyżki VAT tu nie ma, żeby klient nie widział dwóch różnych kwot.
+ */
+import * as Haptics from 'expo-haptics';
+import { Stack, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Share, StyleSheet, View } from 'react-native';
+
+import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
+import { otworzStrone } from '@/komponenty/na-stronie';
+import { NaglowekKwoty } from '@/komponenty/naglowek';
+import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
+import { StanPusty } from '@/komponenty/stan-pusty';
+import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
+import { Tekst } from '@/komponenty/tekst';
+import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
+import { dataPelna, kwota } from '@/lib/format';
+import { miesiaceKwot, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { kiedyTermin } from '@/lib/status-faktury';
+import type { KontoFirmy } from '@/stan/dane';
+import { useStanFaktur } from '@/stan/faktury';
+import { nazwaMiesiaca } from '@/stan/ksiegowosc';
+import { oznaczKwotyNieaktualne } from '@/stan/kwoty-biura';
+import { IKONY_PASKA } from '@/wyglad/ikony-paska';
+import { useKoloryPaska } from '@/wyglad/naglowki';
+import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
+
+/** Bez `bez-biura`: tę firmę obsługuje dotychczasowy ekran. */
+export type WidokBiura = Exclude<WidokKwot, { rodzaj: 'bez-biura' }>;
+
+type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: string | undefined; onMiesiac: (m: string) => void };
+
+/** „Ten miesiąc” firmy z biurem oraz miesiąca, za który kwoty wysłało biuro, którego firma już nie ma. */
+export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkranu) {
+  const pasek = useKoloryPaska(true);
+  const { dzis } = useStanFaktur();
+  const otwarty = 'miesiac' in widok ? widok.miesiac : miesiac;
+
+  // Spółka nie ma tu kwot za żaden miesiąc, więc nie ma czego wybierać.
+  const menu =
+    widok.rodzaj === 'spolka' ? null : (
+      <Stack.Toolbar placement="right" {...pasek.narzedzia}>
+        <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia" accessibilityLabel="Miesiąc rozliczenia">
+          {miesiaceKwot(dzis).map((m) => (
+            <Stack.Toolbar.MenuAction key={m} isOn={otwarty === m} onPress={() => onMiesiac(m)}>
+              {nazwaMiesiaca(m)}
+            </Stack.Toolbar.MenuAction>
+          ))}
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
+    );
+
+  if (widok.rodzaj === 'ladowanie' || widok.rodzaj === 'blad') {
+    return (
+      <>
+        {menu}
+        <EkranListy gradient>
+          {widok.rodzaj === 'blad' ? (
+            <BladKwot zdanie={widok.zdanie} odswiez={odswiez} />
+          ) : (
+            <>
+              <SzkieletKwoty />
+              <SzkieletListy wiersze={4} etykieta="Wczytujemy rozliczenie" />
+            </>
+          )}
+        </EkranListy>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {menu}
+      <EkranListy gradient onOdswiez={odswiez}>
+        {widok.rodzaj === 'kwoty' ? (
+          <>
+            <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
+            {widok.uwaga ? <Nota>{widok.uwaga}</Nota> : null}
+            <Sekcja
+              naglowek="Do zapłaty"
+              naglowekWartosc={`Zapłacono ${widok.skladki.filter((s) => s.zaplacono !== null).length} z ${widok.skladki.length}`}
+              stopka={[widok.zatwierdzenie, widok.bezPrzycisku].filter(Boolean).join(' ')}
+            >
+              {widok.skladki.flatMap((s) => [
+                <WierszSkladki key={s.id} skladka={s} miesiac={widok.miesiac} />,
+                s.zmiana ? <ZmianaKwoty key={`${s.id}-zmiana`} zmiana={s.zmiana} /> : null,
+              ])}
+              {widok.podatki.map((p) => (
+                <WierszPodatku key={p.rodzaj} podatek={p} />
+              ))}
+            </Sekcja>
+          </>
+        ) : (
+          <>
+            <Sekcja naglowek={widok.biuro} swobodna>
+              <Tekst styl="body">{widok.rodzaj === 'czeka' ? `${widok.zdanie}.` : widok.zdanie}</Tekst>
+              {widok.rodzaj === 'czeka' ? (
+                <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.dopisek}>
+                  Kwoty i terminy pojawią się tutaj, gdy biuro je wyśle.
+                </Tekst>
+              ) : null}
+            </Sekcja>
+            {widok.rodzaj === 'czeka' ? (
+              <Sekcja naglowek="Podatki">
+                {widok.podatki.map((p) => (
+                  <WierszPodatku key={p.rodzaj} podatek={p} />
+                ))}
+              </Sekcja>
+            ) : null}
+          </>
+        )}
+        {widok.blad ? <Nota>{`Nie udało się odświeżyć: ${widok.blad}`}</Nota> : null}
+        <RejestryFirmyZBiurem miesiac={otwarty} vat={widok.rodzaj === 'kwoty' && widok.dawne} />
+      </EkranListy>
+    </>
+  );
+}
+
+function BladKwot({ zdanie, odswiez }: { zdanie: string; odswiez: () => Promise<void> }) {
+  return <StanPusty ikona="error-warning-line" tytul="Nie udało się wczytać kwot" opis={zdanie} akcja={{ tytul: 'Spróbuj ponownie', onPress: () => void odswiez() }} />;
+}
+
+function Nota({ children, blad }: { children: string; blad?: boolean }) {
+  return (
+    <Tekst styl="footnote" kolor={blad ? 'blad' : 'etykietaDrugorzedna'} style={styles.nota}>
+      {children}
+    </Tekst>
+  );
+}
+
+function WierszSkladki({ skladka: s, miesiac }: { skladka: Skladka; miesiac: string }) {
+  const router = useRouter();
+  const zaplacone = podpisZaplaty(s);
+  return (
+    <Wiersz
+      tytul={s.nazwa}
+      podtytul={s.opis}
+      wartosc={kwota(s.kwotaGr)}
+      wartoscPodpis={zaplacone}
+      wartoscPodpisKolor="sukces"
+      strzalka
+      onPress={() => router.push({ pathname: '/ksiegowosc/przelew', params: { id: s.rodzaj, miesiac } })}
+      etykietaDostepnosci={`${s.nazwa}, ${kwota(s.kwotaGr)}, ${zaplacone ?? s.opis}. Dotknij, żeby zobaczyć dane przelewu.`}
+    />
+  );
+}
+
+function WierszPodatku({ podatek }: { podatek: PodatekPoliczyBiuro }) {
+  return <Wiersz tytul={podatek.nazwa} wartosc="policzy biuro" />;
+}
+
+/** Kwota zmieniona po zapłacie: poprzednia obok nowej, bez policzonej różnicy. */
+function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
+  return (
+    <View style={styles.zmiana} accessible>
+      <Tekst styl="footnote" waga="medium" cyfry>
+        {zmiana.poprzednia}
+      </Tekst>
+      <Tekst styl="footnote" kolor="etykietaDrugorzedna">
+        {zmiana.zdanie}
+      </Tekst>
+    </View>
+  );
+}
+
+/** Wejścia bez kwot podatku. Ekran VAT pokazuje kwotę do wpłaty z pominięciem biura, więc ma go tylko firma bez biura. */
+function RejestryFirmyZBiurem({ miesiac, vat }: { miesiac: string | undefined; vat: boolean }) {
+  const router = useRouter();
+  const params = miesiac ? { miesiac } : {};
+  return (
+    <Sekcja naglowek="Rejestry i pliki" stopka="Wpisy ręczne, spis z natury i ustawienia podatkowe prowadzisz na faktway.pl.">
+      {vat ? (
+        <Wiersz tytul="VAT i JPK_V7M" podtytul="Deklaracja, termin, przelew i plik" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/vat', params })} />
+      ) : null}
+      <Wiersz tytul="Ewidencja i księga" podtytul="Wpisy, sumy i plik JPK" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/ewidencja', params })} />
+      <Wiersz tytul="KPiR raportu" podtytul="Wynik, koszty według kolumn i księga" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/kpir', params })} />
+      <Wiersz tytul="Eksport" podtytul="Pliki dla księgowej i programów" strzalka onPress={() => router.push('/ksiegowosc/eksport')} />
+      <Wiersz tytul="Ustawienia podatkowe" strzalka onPress={() => otworzStrone('/reports/ustawienia-podatkowe')} />
+    </Sekcja>
+  );
+}
+
+/**
+ * „Dane do przelewu” jednej składki: kwota, termin i rachunek z tej samej odpowiedzi co lista.
+ * Zapis ustawia stan, więc ponowiony po zerwanym połączeniu nic nie psuje, a data zostaje pierwsza.
+ */
+export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: KontoFirmy; widok: WidokBiura; rodzaj: string | undefined; odswiez: () => Promise<void> }) {
+  const router = useRouter();
+  const { dzis } = useStanFaktur();
+  const [trwa, setTrwa] = useState(false);
+  const [blad, setBlad] = useState<string>();
+  const wToku = useRef(false);
+  const otwarty = useRef(true);
+  const [firmaEkranu] = useState(konto.firma?.id ?? null);
+  useEffect(() => {
+    otwarty.current = true;
+    return () => {
+      otwarty.current = false;
+    };
+  }, []);
+
+  const s = skladkaZWidoku(widok, rodzaj);
+  if (widok.rodzaj !== 'kwoty' || !s) {
+    return (
+      <EkranListy>
+        {widok.rodzaj === 'ladowanie' ? (
+          <SzkieletListy wiersze={3} etykieta="Wczytujemy dane przelewu" />
+        ) : widok.rodzaj === 'blad' ? (
+          <BladKwot zdanie={widok.zdanie} odswiez={odswiez} />
+        ) : (
+          <StanPusty ikona="file-unknow-line" tytul="Nie ma takiej płatności" opis={blad ?? (widok.rodzaj === 'kwoty' ? 'Wróć do „Ten miesiąc” i wybierz płatność z listy.' : widok.zdanie)} />
+        )}
+      </EkranListy>
+    );
+  }
+
+  const zaplacone = s.zaplacono !== null;
+  // Przy 0 zł nie ma czego płacić, ale wcześniejsze oznaczenie da się cofnąć.
+  const przycisk = widok.mozeOznaczyc && (zaplacone || s.kwotaGr > 0);
+
+  const zapisz = async () => {
+    if (wToku.current) return;
+    wToku.current = true;
+    setTrwa(true);
+    setBlad(undefined);
+    try {
+      const w = await konto.zapytaj<ZaplataKwotyBiuraOdpowiedz>(`biuro/kwoty/${s.id}/zaplata`, { metoda: 'POST', cialo: { zaplacone: !zaplacone }, firmaEkranu });
+      const odmowa = w.ok ? null : poOdmowieZaplaty(w.blad);
+      if (odmowa) setBlad(odmowa.zdanie);
+      void Haptics.notificationAsync(w.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
+      if (!w.ok && !odmowa?.odNowa) return;
+      if (konto.konto && firmaEkranu) oznaczKwotyNieaktualne(konto.konto.konto.id, firmaEkranu);
+      await odswiez();
+      // Arkusz zamknięty gestem w trakcie zapisu nie może cofnąć ekranu pod nim.
+      if (w.ok && !zaplacone && otwarty.current) router.back();
+    } finally {
+      wToku.current = false;
+      setTrwa(false);
+    }
+  };
+
+  return (
+    <EkranListy>
+      <NaglowekKwoty
+        podpis={`${s.nazwa}, ${nazwaMiesiaca(widok.miesiac)}`}
+        podpisWyrozniony
+        wartosc={kwota(s.kwotaGr)}
+        status={s.zaplacono ? `Zapłacone ${dataPelna(s.zaplacono)}` : s.poTerminie || s.kwotaGr === 0 ? s.opis : `${s.opis}, ${kiedyTermin(dzis, s.termin)}`}
+        statusKolor={zaplacone ? 'sukces' : s.poTerminie ? 'ostrzezenie' : 'etykietaDrugorzedna'}
+      />
+      <Sekcja naglowek="Dane do przelewu" stopka="Przytrzymaj tekst, żeby go zaznaczyć i skopiować.">
+        <Wiersz tytul="Kwota" wartosc={kwota(s.kwotaGr)} wartoscKolor="etykieta" zaznaczalna />
+        {s.zmiana ? <ZmianaKwoty zmiana={s.zmiana} /> : null}
+        <Wiersz tytul="Termin" wartosc={dataPelna(s.termin)} />
+        <Wiersz tytul="Rachunek i opis" podtytul={s.przelew} zaznaczalna />
+      </Sekcja>
+      <Nota>{widok.zatwierdzenie}</Nota>
+      {blad ? <Nota blad>{blad}</Nota> : null}
+      {widok.blad ? <Nota>{`Nie udało się odświeżyć: ${widok.blad}`}</Nota> : null}
+      {widok.bezPrzycisku ? <Nota>{widok.bezPrzycisku}</Nota> : null}
+      <View style={styles.akcje}>
+        <PrzyciskGlowny
+          tytul="Udostępnij dane przelewu"
+          ikona="share-forward-line"
+          wariant="drugorzedny"
+          onPress={() => void Share.share({ message: `${s.nazwa}: ${kwota(s.kwotaGr)}, termin ${dataPelna(s.termin)}. ${s.przelew}` })}
+        />
+        {przycisk ? (
+          <PrzyciskGlowny
+            tytul={zaplacone ? 'Cofnij zapłatę' : 'Oznacz jako zapłacone'}
+            ikona={zaplacone ? 'arrow-go-back-line' : 'check-line'}
+            wariant={zaplacone ? 'drugorzedny' : 'glowny'}
+            trwa={trwa}
+            onPress={() => void zapisz()}
+          />
+        ) : null}
+      </View>
+    </EkranListy>
+  );
+}
+
+const styles = StyleSheet.create({
+  nota: { marginHorizontal: MARGINES, marginTop: ODSTEP.s },
+  dopisek: { marginTop: ODSTEP.xs },
+  zmiana: { paddingHorizontal: MARGINES, paddingBottom: ODSTEP.s, gap: ODSTEP.linia },
+  akcje: { marginHorizontal: MARGINES, marginTop: ODSTEP.l, gap: ODSTEP.s },
+});

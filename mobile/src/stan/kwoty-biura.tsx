@@ -1,0 +1,35 @@
+/**
+ * Kwoty od biura (Z-036) z `GET /biuro/kwoty` w magazynie odczytów (`stan/odczyt.tsx`):
+ * „Ten miesiąc”, arkusz przelewu, VAT i Pulpit widzą tę samą odpowiedź. Co z niej
+ * wynika, mówi `lib/kwoty-biura.ts`. Tylko prawdziwe konto: na danych przykładowych
+ * odczytu nie ma i ekrany tego nie używają.
+ */
+import type { KwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
+import { drogaVat, miesiacDoDopytania, sciezkaKwot, widokKwot, type WidokKwot } from '@/lib/kwoty-biura';
+import { useStanFaktur } from '@/stan/faktury';
+import { oznaczNieaktualne, useOdczyt } from '@/stan/odczyt';
+
+/** `miesiac`: RRRR-MM z menu albo z linku; bez niego ostatni miesiąc z wysłanymi kwotami. */
+export function useKwotyBiura(miesiac?: string): { widok: WidokKwot; odswiez: () => Promise<void> } {
+  const { dzis } = useStanFaktur();
+  const glowny = useOdczyt<KwotyBiuraOdpowiedz>(sciezkaKwot());
+  const inny = miesiacDoDopytania(glowny?.dane, miesiac, dzis);
+  const dokladny = useOdczyt<KwotyBiuraOdpowiedz>(inny === null ? null : sciezkaKwot(inny));
+  return {
+    widok: widokKwot(glowny, dokladny, miesiac, dzis),
+    odswiez: async () => {
+      await Promise.all([glowny?.odswiez(), dokladny?.odswiez()]);
+    },
+  };
+}
+
+/** Bramka ekranu VAT: sam odczyt, czy firma ma biuro. */
+export function useDrogaVat() {
+  const glowny = useOdczyt<KwotyBiuraOdpowiedz>(sciezkaKwot());
+  return { droga: drogaVat(glowny), odswiez: async () => glowny?.odswiez() };
+}
+
+/** Po zapisie zapłaty albo gdy serwer mówi, że kwoty są inne: każdy miesiąc pobierze się od nowa. */
+export function oznaczKwotyNieaktualne(konto: string, firma: string): void {
+  oznaczNieaktualne(konto, firma, (sciezka) => sciezka.startsWith(sciezkaKwot()));
+}

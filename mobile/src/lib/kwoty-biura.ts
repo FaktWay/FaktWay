@@ -1,0 +1,247 @@
+/**
+ * „Do zapłaty” w firmie z biurem (Z-036): z odpowiedzi `GET /biuro/kwoty` robi to,
+ * co rysują `komponenty/kwoty-biura.tsx` i Pulpit. Kwoty, terminy i nazwy przepisuje
+ * z serwera; sam liczy tylko sumę niezapłaconych. Różnicy po zmianie zapłaconej kwoty
+ * nie liczy nigdzie: o dopłatę albo zwrot klient pyta biuro.
+ *
+ * Własne wyliczenie aplikacji wolno pokazać tylko przy `bez-biura`. Nieudany odczyt
+ * to `blad`, nigdy `bez-biura`, bo klient zobaczyłby inną kwotę niż ta od biura.
+ *
+ * Bez React Native: czyta go test strony (`tests/unit/mobile-kwoty-biura.test.ts`), stąd importy względne.
+ */
+import { bezDlugichMyslnikow, type BladApi } from './api/bledy';
+import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraOdpowiedz, KwotyBiuraWyslane, PodatekPoliczyBiuro } from './api/kontrakt-kwoty-biura';
+import { dataKrotka, dataPelna, kwota } from './format';
+import { miesiaceWstecz } from './miesiace';
+import { kiedyTermin } from './status-faktury';
+import { dzienZnacznika } from './wiecej';
+
+/** Tyle z odczytu (`useOdczyt`) potrzeba do decyzji. */
+type Odczyt = { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: KwotyBiuraOdpowiedz; blad?: string } | null;
+
+/** Początek „Ten miesiąc” (`PIERWSZY_MIESIAC` w `lib/api/mobile/ksiegowosc-vat.ts` strony). */
+const PIERWSZY_MIESIAC = '2026-01';
+const SPROBUJ = 'Spróbuj ponownie za chwilę.';
+
+export const sciezkaKwot = (miesiac?: string | null) => (miesiac ? `biuro/kwoty?miesiac=${miesiac}` : 'biuro/kwoty');
+
+/** Miesiące do wyboru jak w „Ten miesiąc” firmy bez biura: od bieżącego wstecz, najwyżej 12. */
+export const miesiaceKwot = (dzis: string) => miesiaceWstecz(PIERWSZY_MIESIAC, dzis.slice(0, 7)).slice(0, 12);
+
+/** Miesiąc, który serwer podaje bez parametru w „Ten miesiąc” firmy bez biura. */
+export const poprzedniMiesiac = (dzis: string) => miesiaceWstecz('2000-01', dzis.slice(0, 7))[1] ?? dzis.slice(0, 7);
+
+const MIESIAC = new Intl.DateTimeFormat('pl-PL', { month: 'long', year: 'numeric' });
+const nazwaMiesiaca = (miesiac: string) => MIESIAC.format(new Date(`${miesiac}-15T12:00:00Z`));
+
+/** „Biuro <nazwa>” bez powtórzonego słowa, jak `biuroLabel` w `lib/app-notifications/texts.ts` strony. */
+export function nazwaZBiurem(nazwa: string): string {
+  const n = nazwa.trim();
+  return /^biuro(\s|$)/i.test(n) ? n : `Biuro ${n}`;
+}
+
+/**
+ * Pytanie bez miesiąca oddaje ostatni miesiąc z wysłanymi kwotami. O inny pytamy osobno,
+ * a firmy, której żadne biuro nic nie wysłało, nie pytamy drugi raz nigdy.
+ */
+export function miesiacDoDopytania(dane: KwotyBiuraOdpowiedz | undefined, wybrany: string | undefined, dzis: string): string | null {
+  if (!dane) return null;
+  if (dane.biuro === null) {
+    const otwarty = wybrany ?? poprzedniMiesiac(dzis);
+    return dane.wyslane && dane.wyslane.miesiac !== otwarty ? otwarty : null;
+  }
+  return dane.stan !== 'spolka' && wybrany && wybrany !== dane.miesiac ? wybrany : null;
+}
+
+export type Skladka = {
+  id: string;
+  rodzaj: KwotaOdBiura['rodzaj'];
+  nazwa: string;
+  kwotaGr: number;
+  termin: string;
+  /** „Termin 21 grudnia”, „Termin minął 21 grudnia”, „Nic do zapłaty”; zapłacona mówi to w `zaplacono`. */
+  opis: string;
+  poTerminie: boolean;
+  /** Dzień zapłaty RRRR-MM-DD albo `null`. */
+  zaplacono: string | null;
+  przelew: string;
+  /** Kwota zmieniona po zapłacie: poprzednia z datą i zdanie, co dalej. */
+  zmiana: { poprzednia: string; zdanie: string } | null;
+};
+
+export type KwotyMiesiaca = {
+  rodzaj: 'kwoty';
+  miesiac: string;
+  /** Suma niezapłaconych składek; po zmianie zapłaconej kwoty wchodzi cała nowa. */
+  sumaGr: number;
+  najblizszy: string | null;
+  status: string;
+  statusKolor: 'etykietaDrugorzedna' | 'ostrzezenie' | 'sukces';
+  skladki: Skladka[];
+  podatki: PodatekPoliczyBiuro[];
+  /** Kto i kiedy zatwierdził. */
+  zatwierdzenie: string;
+  /** Biuro nie wysłało jeszcze kwot za miesiąc, na który klient czeka. */
+  uwaga: string | null;
+  mozeOznaczyc: boolean;
+  /** Dlaczego nie ma przycisku zapłaty; `null`, gdy jest. */
+  bezPrzycisku: string | null;
+  /** Firma nie ma już biura, które wysłało te kwoty. */
+  dawne: boolean;
+  /** Ostatnie odświeżenie się nie udało, kwoty są z poprzedniego. */
+  blad?: string;
+};
+
+export type WidokKwot =
+  | { rodzaj: 'ladowanie' }
+  | { rodzaj: 'blad'; zdanie: string }
+  | { rodzaj: 'bez-biura' }
+  | { rodzaj: 'spolka'; biuro: string; zdanie: string; blad?: string }
+  | { rodzaj: 'czeka'; biuro: string; miesiac: string; zdanie: string; podatki: PodatekPoliczyBiuro[]; blad?: string }
+  | KwotyMiesiaca;
+
+const jeszczeNie = (miesiac: string) => `Biuro jeszcze nie wysłało kwot za ${nazwaMiesiaca(miesiac)}`;
+const bezRoku = (dzien: string) => dataPelna(dzien).replace(/ \d{4}$/, '');
+const dzienZapisu = (znacznik: string) => dataPelna(dzienZnacznika(znacznik) ?? znacznik.slice(0, 10));
+const doZaplaty = (s: Skladka) => (s.zaplacono === null ? s.kwotaGr : 0);
+
+function skladka(k: KwotaOdBiura, dzis: string, dawne: boolean): Skladka {
+  const zaplacono = dzienZnacznika(k.zaplaconoO);
+  const poTerminie = zaplacono === null && k.kwotaGr > 0 && k.termin < dzis;
+  return {
+    id: k.id,
+    rodzaj: k.rodzaj,
+    nazwa: k.nazwa,
+    kwotaGr: k.kwotaGr,
+    termin: k.termin,
+    opis: zaplacono === null && k.kwotaGr === 0 ? 'Nic do zapłaty' : `${poTerminie ? 'Termin minął' : 'Termin'} ${bezRoku(k.termin)}`,
+    poTerminie,
+    zaplacono,
+    przelew: k.przelew,
+    zmiana: k.poprzednia
+      ? {
+          poprzednia: `Poprzednia: ${kwota(k.poprzednia.kwotaGr)}, zapłacona ${dzienZapisu(k.poprzednia.zaplaconoO)}`,
+          zdanie: dawne ? 'Biuro zmieniło tę kwotę po zapłacie.' : 'Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.',
+        }
+      : null,
+  };
+}
+
+const KOLEJNOSC: Record<KwotaOdBiura['rodzaj'], number> = { zus_spoleczne: 0, zdrowotna: 1 };
+
+type Podsumowanie = Pick<KwotyMiesiaca, 'sumaGr' | 'najblizszy' | 'status' | 'statusKolor' | 'skladki'>;
+
+function podsumuj(pozycje: KwotaOdBiura[], dzis: string, dawne: boolean): Podsumowanie {
+  const skladki = pozycje
+    .map((k) => skladka(k, dzis, dawne))
+    .sort((a, b) => a.termin.localeCompare(b.termin) || KOLEJNOSC[a.rodzaj] - KOLEJNOSC[b.rodzaj]);
+  const sumaGr = skladki.reduce((s, k) => s + doZaplaty(k), 0);
+  const najblizszy = skladki.find((k) => doZaplaty(k) > 0)?.termin ?? null;
+  if (najblizszy === null) {
+    // Suma obejmuje same składki, więc „wszystko zapłacone” byłoby nieprawdą: podatki podaje biuro.
+    const status = skladki.some((k) => k.zaplacono !== null) ? 'Składki zapłacone' : 'Bez składek do zapłaty';
+    return { skladki, sumaGr, najblizszy, status, statusKolor: 'sukces' };
+  }
+  const minal = najblizszy < dzis;
+  const status = minal ? `Do zapłaty, termin minął ${bezRoku(najblizszy)}` : `Do zapłaty, najbliższy termin ${kiedyTermin(dzis, najblizszy)}`;
+  return { skladki, sumaGr, najblizszy, status, statusKolor: minal ? 'ostrzezenie' : 'etykietaDrugorzedna' };
+}
+
+const czyKwota = (p: KwotaOdBiura | PodatekPoliczyBiuro): p is KwotaOdBiura => p.stan === 'kwota';
+const czyPodatek = (p: KwotaOdBiura | PodatekPoliczyBiuro): p is PodatekPoliczyBiuro => p.stan === 'policzy_biuro';
+
+function odBiura(d: KwotyBiuraWyslane, wybrany: string | undefined, dzis: string, blad: string | undefined): KwotyMiesiaca {
+  const poprzedni = poprzedniMiesiac(dzis);
+  const kto = d.zatwierdzono.przezObecneBiuro ? nazwaZBiurem(d.biuro.nazwa) : 'poprzednie biuro firmy';
+  return {
+    rodzaj: 'kwoty',
+    miesiac: d.miesiac,
+    ...podsumuj(d.pozycje.filter(czyKwota), dzis, false),
+    podatki: d.pozycje.filter(czyPodatek),
+    zatwierdzenie: `Kwoty zatwierdziło ${kto}, ${dzienZapisu(d.zatwierdzono.o)}.`,
+    // Bez wybranego miesiąca serwer oddaje ostatni wysłany, więc za późniejszy kwot jeszcze nie ma.
+    uwaga: !wybrany && d.miesiac < poprzedni ? `${jeszczeNie(poprzedni)}.` : null,
+    mozeOznaczyc: d.mozeOznaczycZaplate,
+    bezPrzycisku: d.mozeOznaczycZaplate ? null : 'Zapłatę oznacza właściciel albo administrator firmy, a nie pracownik jej biura.',
+    dawne: false,
+    blad,
+  };
+}
+
+function poBiurze(d: NonNullable<FirmaBezBiura['wyslane']>, dzis: string): KwotyMiesiaca {
+  return {
+    rodzaj: 'kwoty',
+    miesiac: d.miesiac,
+    ...podsumuj(d.pozycje, dzis, true),
+    podatki: [],
+    zatwierdzenie: `Kwoty zatwierdziło biuro, które wcześniej prowadziło firmę, ${dzienZapisu(d.zatwierdzonoO)}.`,
+    uwaga: null,
+    mozeOznaczyc: false,
+    bezPrzycisku: 'Tych kwot nie da się już oznaczyć, bo firma nie ma teraz tego biura.',
+    dawne: true,
+  };
+}
+
+/**
+ * Co pokazać w „Ten miesiąc”: `glowny` to odczyt bez miesiąca, `dokladny` odczyt
+ * miesiąca z `miesiacDoDopytania`, a `wybrany` miesiąc z menu albo z linku.
+ */
+export function widokKwot(glowny: Odczyt, dokladny: Odczyt, wybrany: string | undefined, dzis: string): WidokKwot {
+  const zrodlo = miesiacDoDopytania(glowny?.dane, wybrany, dzis) === null ? glowny : dokladny;
+  const blad = glowny?.blad ?? zrodlo?.blad;
+  const d = zrodlo?.dane;
+  if (!d) return blad ? { rodzaj: 'blad', zdanie: blad } : zrodlo?.stan === 'blad' ? { rodzaj: 'blad', zdanie: SPROBUJ } : { rodzaj: 'ladowanie' };
+  if (d.biuro === null) {
+    // Stare „bez biura” nie wystarcza: firma mogła od tego czasu dostać biuro.
+    if (blad) return { rodzaj: 'blad', zdanie: blad };
+    return d.wyslane?.miesiac === (wybrany ?? poprzedniMiesiac(dzis)) ? poBiurze(d.wyslane, dzis) : { rodzaj: 'bez-biura' };
+  }
+  const biuro = nazwaZBiurem(d.biuro.nazwa);
+  if (d.stan === 'spolka') return { rodzaj: 'spolka', biuro, zdanie: bezDlugichMyslnikow(d.zdanie), blad };
+  if (d.stan === 'czeka') return { rodzaj: 'czeka', biuro, miesiac: d.miesiac, zdanie: jeszczeNie(d.miesiac), podatki: d.pozycje, blad };
+  return odBiura(d, wybrany, dzis, blad);
+}
+
+/** Czy wolno otworzyć ekran VAT z własnym wyliczeniem: tylko, gdy ostatni odczyt mówi, że firma nie ma biura. */
+export function drogaVat(glowny: Odczyt): { rodzaj: 'ladowanie' | 'vat' | 'ten-miesiac' } | { rodzaj: 'blad'; zdanie: string } {
+  if (glowny?.dane?.biuro) return { rodzaj: 'ten-miesiac' };
+  if (glowny?.blad || glowny?.stan === 'blad') return { rodzaj: 'blad', zdanie: glowny.blad ?? SPROBUJ };
+  return { rodzaj: glowny?.dane ? 'vat' : 'ladowanie' };
+}
+
+/** Płatność do arkusza „Dane do przelewu”; pozycja spoza kwot biura nie ma w nim żadnej kwoty. */
+export function skladkaZWidoku(widok: WidokKwot, rodzaj: string | undefined): Skladka | null {
+  return widok.rodzaj === 'kwoty' ? (widok.skladki.find((k) => k.rodzaj === rodzaj) ?? null) : null;
+}
+
+/** „Nadchodzące” na Pulpicie firmy z biurem; `pusto`: nic nie zostało do zapłaty, więc sekcji nie ma. */
+export type NadchodzaceBiura =
+  | { rodzaj: 'terminy'; terminy: { termin: string; pozycje: { rodzaj: string; nazwa: string; kwotaGr: number }[] }[]; zdanie: string }
+  | { rodzaj: 'zdanie'; tytul: string; opis: string }
+  | { rodzaj: 'pusto' };
+
+/** Te same kwoty co w „Ten miesiąc”. Brak wysłanych kwot to zdanie, bo pusta sekcja znaczyłaby „nic do zapłaty”. */
+export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 'czeka' | 'kwoty' }>): NadchodzaceBiura {
+  if (widok.rodzaj !== 'kwoty') return { rodzaj: 'zdanie', tytul: widok.rodzaj === 'czeka' ? widok.zdanie : 'Kwoty i terminy podaje Twoje biuro', opis: widok.rodzaj === 'czeka' ? widok.biuro : widok.zdanie };
+  const grupy = new Map<string, { rodzaj: string; nazwa: string; kwotaGr: number }[]>();
+  for (const s of widok.skladki) {
+    if (doZaplaty(s) > 0) grupy.set(s.termin, [...(grupy.get(s.termin) ?? []), { rodzaj: s.rodzaj, nazwa: s.nazwa, kwotaGr: s.kwotaGr }]);
+  }
+  if (grupy.size > 0) {
+    const podatki = widok.podatki.length > 0 ? 'Podatek dochodowy i VAT policzy biuro.' : '';
+    return { rodzaj: 'terminy', terminy: [...grupy].map(([termin, pozycje]) => ({ termin, pozycje })), zdanie: [widok.uwaga, podatki].filter(Boolean).join(' ') };
+  }
+  return widok.uwaga ? { rodzaj: 'zdanie', tytul: widok.uwaga.replace(/\.$/, ''), opis: 'Składki z ostatnich wysłanych kwot są zapłacone.' } : { rodzaj: 'pusto' };
+}
+
+/** Status w arkuszu i podpis wiersza: „Zapłacone 18 gru” albo nic. */
+export const podpisZaplaty = (s: Skladka) => (s.zaplacono ? `Zapłacone ${dataKrotka(s.zaplacono)}` : undefined);
+
+/**
+ * Co po odmowie zapisu „zapłacone”. 404 i 409: biuro wysłało inne kwoty albo tej już nie ma,
+ * więc ekran mówi to i wczytuje je od nowa. Przy każdej innej zostaje poprzedni stan i zdanie serwera.
+ */
+export function poOdmowieZaplaty(blad: Pick<BladApi, 'status' | 'komunikat'>): { zdanie: string; odNowa: boolean } {
+  if (blad.status === 404 || blad.status === 409) return { zdanie: 'Kwoty na tym ekranie były nieaktualne. Wczytujemy je od nowa, sprawdź je jeszcze raz.', odNowa: true };
+  return { zdanie: blad.komunikat, odNowa: false };
+}
