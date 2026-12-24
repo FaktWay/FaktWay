@@ -21,7 +21,7 @@ import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environme
 import type { InvoiceAnnotations } from '../../types/invoice';
 import type { KsefEnvironment } from '../../types/ksef';
 
-import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, PROFIL_OD, pulaNip } from './biuro-demo-dane';
 import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './biuro-demo-pytania';
 
 export const MIESIAC_DOMYSLNY = '2026-11';
@@ -107,13 +107,6 @@ const KLIENCI = zNip(KLIENCI_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.leng
 const PALIWO = { ...zNip(PALIWO_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.length + KLIENCI.length)[0]!, kategoria: 'Paliwo', kolumna: 'col_13' as const };
 /** Koszt, o który pytamy klienta: 231,38 zł netto i 53,22 zł VAT, razem 284,60 zł. */
 const PALIWO_KLIENTA_NETTO_GR = 23_138;
-/**
- * Dostawcy spółki z plikiem JPK: same zwykłe zakupy. Telefon, prąd, najem i abonament mają własną regułę
- * miesiąca (art. 19a ust. 3 i 5 ustawy o VAT), więc przy nich potwierdzenie z `ocena-jpk.ts` byłoby nieprawdą.
- */
-const DOSTAWCY_SPOLKI_JPK = DOSTAWCY.filter((d) => ['Towary i materiały', 'Materiały biurowe', 'Marketing'].includes(d.kategoria));
-/** Miesiąc tej spółki: 75 faktur sprzedaży i 12 zakupu, każda z numerem KSeF. */
-const FAKTURY_SPOLKI_JPK = { sprzedaz: 75, zakup: 12 };
 /** Rachunek firmy demo: numer rozliczeniowy 99999999 nie należy do żadnego banku. */
 const RACHUNEK_KLIENTA = 'PL40999999990000000000003801';
 
@@ -157,12 +150,6 @@ const strona = (k: Kontrahent) => ({
   nip: k.nip, name: k.nazwa, address: { countryCode: 'PL', addressLine1: 'ul. Zmyślona 1', addressLine2: '00-000 Demowo' },
 });
 
-/** `fa3_data.parsed` z importu pliku FA(3): tyle, ile czyta kontrola JPK (`lib/biuro/kontrola-jpk-dane.ts`). */
-const trescPliku = (nazwa: string, nettoGr: number) => ({
-  invoiceTypeCode: 'VAT',
-  lines: [{ position: 1, name: nazwa, unit: 'szt.', quantity: 1, unitPriceNet: zl(nettoGr), vatRate: '23', netAmount: zl(nettoGr) }],
-});
-
 /** Kolumny wierszy, które skrypt wypełnia; reszta zostaje przy wartościach domyślnych bazy. */
 interface WierszFaktury {
   id: string; tenant_id: string; direction: 'outgoing' | 'incoming'; origin: 'ksef_import' | 'ksef_inbox';
@@ -171,7 +158,7 @@ interface WierszFaktury {
   issue_date: string; sale_date: string; payment_due_date: string;
   seller_nip: string; buyer_nip: string; seller_data: object; buyer_data: { name: string };
   currency: 'PLN'; net_total: number; vat_total: number; gross_total: number; paid_amount: number; paid_at: string | null;
-  fa3_data: { import: object; annotations: object; parsed: ReturnType<typeof trescPliku> }; xml_storage_path: string | null;
+  fa3_data: object; xml_storage_path: string | null;
 }
 interface WierszPozycji {
   id: string; invoice_id: string; ordinal: number; name: string; unit: string; quantity: number; vat_rate: '23';
@@ -248,7 +235,7 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
       gross_total: zl(nettoGr + vatGr),
       paid_amount: zaplacona ? zl(nettoGr + vatGr) : 0,
       paid_at: zaplacona ? `${dzien}T12:00:00Z` : null,
-      fa3_data: { import: { source: 'biuro-demo' }, parsed: trescPliku(nazwaPozycji, nettoGr), annotations: ADNOTACJE },
+      fa3_data: { import: { source: 'biuro-demo' }, annotations: ADNOTACJE },
       // Pliku pod tą ścieżką nie ma; bez niej przyjęta sprzedaż to naruszenie I3 (00221).
       xml_storage_path: kierunek === 'outgoing' ? `${firma.id}/demo/${ksef}.xml` : null,
     };
@@ -289,14 +276,11 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     return wiersz;
   };
 
-  const staly = (k: number): Dostawca =>
-    nr === NR_SPOLKI_JPK ? DOSTAWCY_SPOLKI_JPK[k % DOSTAWCY_SPOLKI_JPK.length]! : DOSTAWCY[(nr + (k % STALI)) % DOSTAWCY.length]!;
-  /** Obie firmy z plikiem JPK mają w miesiącu demo same koszty z KSeF: koszt bez numeru byłby w pliku wierszem do sprawdzenia. */
-  const wszystkieZKsef = nr === NR_SPOLKI_JPK || nr === NR_KLIENTA;
+  const staly = (k: number): Dostawca => DOSTAWCY[(nr + (k % STALI)) % DOSTAWCY.length]!;
   /** Kwota zwykłego kosztu waha się o 15 %, więc żaden nie wygląda na nietypowy. */
-  const zwykly = (dzien: string, k: number, zKsef = k % 3 !== 2) => {
+  const zwykly = (dzien: string, k: number) => {
     const d = staly(k);
-    koszt(dzien, { ...d, nettoGr: Math.round((d.nettoGr * losuj(85, 115)) / 100) }, zKsef, true);
+    koszt(dzien, { ...d, nettoGr: Math.round((d.nettoGr * losuj(85, 115)) / 100) }, k % 3 !== 2, true);
   };
   /** Suma sprzedaży wynika z kosztów miesiąca, więc żaden miesiąc nie kończy się stratą. */
   const sprzedaz = (m: string, ile: number) => {
@@ -321,8 +305,8 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     sprzedaz(m, firma.rodzaj === 'spolka' ? 4 : 2);
   }
 
-  const ileKosztow = nr === NR_SPOLKI_JPK ? FAKTURY_SPOLKI_JPK.zakup : firma.rodzaj === 'spolka' ? losuj(4, 12) : losuj(5, 13);
-  for (let i = 0; i < ileKosztow; i += 1) zwykly(dzienSlotu(miesiac, i, ileKosztow), i, wszystkieZKsef || undefined);
+  const ileKosztow = firma.rodzaj === 'spolka' ? losuj(4, 12) : losuj(5, 13);
+  for (let i = 0; i < ileKosztow; i += 1) zwykly(dzienSlotu(miesiac, i, ileKosztow), i);
   if (stan === 'do_decyzji') {
     const n = DO_DECYZJI.indexOf(nr);
     const { kategoria, kolumna } = DOSTAWCY[3]!;
@@ -353,7 +337,7 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
       pytania.push({ rodzaj: wzor.rodzaj, operacjaId: id('f', i + 1), kwotaGr: wzor.kwotaGr, odbiorca: wzor.odbiorca, data: `${miesiac}-14` });
     }
   });
-  sprzedaz(miesiac, nr === NR_SPOLKI_JPK ? FAKTURY_SPOLKI_JPK.sprzedaz : firma.rodzaj === 'spolka' ? losuj(10, 18) : losuj(3, 8));
+  sprzedaz(miesiac, firma.rodzaj === 'spolka' ? losuj(10, 18) : losuj(3, 8));
 
   const wplaty: WierszWplaty[] = [];
   const operacje: WierszOperacji[] = [];

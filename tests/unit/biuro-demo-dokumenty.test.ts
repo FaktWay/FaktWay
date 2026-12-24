@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
 import {
   dokumentyFirmy, miesiacDemo, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
 } from '@/scripts/demo/biuro-demo-dokumenty';
@@ -60,7 +60,7 @@ describe('dokumenty firm', () => {
         expect(k, f.nazwa).toBeLessThanOrEqual(15);
       } else {
         expect(s, f.nazwa).toBeGreaterThanOrEqual(10);
-        if (f.id !== FIRMY_DEMO[NR_SPOLKI_JPK]!.id) expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
+        expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
       }
       for (const m of ['2026-08', '2026-09', '2026-10']) {
         const historia = w(sprzedaz(d), m).length + w(d.koszty, m).length;
@@ -177,7 +177,7 @@ describe('dokumenty firm', () => {
   });
 });
 
-describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
+describe('pytania i bank (Z-038)', () => {
   const klient = () => dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test');
   const kosztKlienta = (id: string) => klient().koszty.find((k) => k.id === id)!;
 
@@ -209,14 +209,5 @@ describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
     );
     expect(wplaty.map((x) => x.bank_import_id)).toEqual(operacje.map((o) => o.id));
     for (const { f, d } of zestaw()) if (f.id !== FIRMY_DEMO[NR_KLIENTA]!.id) expect([...d.wplaty, ...d.operacje], f.nazwa).toEqual([]);
-  });
-
-  it('spółka z plikiem JPK ma w miesiącu 87 faktur z numerem KSeF, żadnego kosztu spoza KSeF i żadnego dostawcy z art. 19a ust. 5', () => {
-    const d = dokumentyFirmy(NR_SPOLKI_JPK, MIESIAC, 'test');
-    expect(FIRMY_DEMO[NR_SPOLKI_JPK]!.rodzaj).toBe('spolka');
-    expect(w(d.faktury, MIESIAC)).toHaveLength(87);
-    expect(w(d.koszty, MIESIAC).every((k) => k.source === 'ksef_inbox')).toBe(true);
-    const zWlasnaRegula = ['Telekomunikacja', 'Media', 'Usługi obce', 'Oprogramowanie'];
-    expect(d.koszty.filter((k) => zWlasnaRegula.includes(k.category_label))).toEqual([]);
   });
 });

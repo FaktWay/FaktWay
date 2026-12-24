@@ -16,8 +16,6 @@ export const KLIENT_ID = '0de00000-0000-4000-8000-000000000003';
 export const KLIENT_EMAIL = 'klient-demo@ksef-saas.test';
 /** Numer tej działalności w `FIRMY_DEMO` („Remonty Gipsoria”): ryczałt, płatnik VAT, stan „czeka”. */
 export const NR_KLIENTA = 6;
-/** Numer spółki, do której jest plik JPK_V7M bez jednej faktury („Meblorytm”): stan „gotowy”. */
-export const NR_SPOLKI_JPK = 46;
 
 /** Profil podatkowy firm: od pierwszego dnia, który przyjmuje baza (00166). */
 export const PROFIL_OD = '2026-01-01';
