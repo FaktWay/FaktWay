@@ -209,6 +209,38 @@ describe('porownajZJpk: informacje zamiast błędów', () => {
   });
 });
 
+describe('porownajZJpk: szerszy odczyt faktur (Z-088)', () => {
+  const listopad = faktura(1);
+  const grudzien = faktura(2, { numerKsef: nr(2, '20261210'), dataWystawienia: '2026-12-10', dataSprzedazy: '2026-12-10' });
+  const korekta = faktura(3, { numerKsef: nr(3, '20270110'), dataWystawienia: '2027-01-10', nettoGr: -500, vatGr: -115, korekta: true });
+  const poznyNumer = zakup(4, { dataWystawienia: '2026-08-05' });
+  const dawny = zakup(5, { numerKsef: nr(5, '20260710'), dataWystawienia: '2026-07-10' });
+  const wszystkie = [listopad, grudzien, korekta, poznyNumer, dawny];
+
+  it('faktura z grudnia, korekta ze stycznia i zakup z sierpnia, których w pliku nie ma, to nie błąd i nie „razem”', () => {
+    const w = porownaj(wszystkie, plik([wierszS(listopad)], [wierszZ(dawny)]));
+    expect(skrot(w)).toEqual([['brak_w_pliku', 'informacja', 'sprawdz_miesiac'], ['brak_w_pliku', 'informacja', 'sprawdz_miesiac'], ['brak_w_pliku', 'informacja', 'sprawdz_miesiac']]);
+    expect(w.liczby).toMatchObject({ razem: 2, zgodne: 2, brakWPliku: 0, brakWKsef: 0 });
+    expect(w.podsumowanie).toBe('2 z 2 zgodne; wszystkie faktury z tego miesiąca są w rejestrze');
+  });
+
+  it('dawna faktura doczytana po numerze z pliku jest porównywana jak każda, a nowe pola wyniku nie zmieniają', () => {
+    expect(skrot(porownaj([dawny], plik([], [wierszZ(dawny, { nettoGr: 1 })])))).toEqual([['inna_kwota', 'blad', null]]);
+    const zPolami = wszystkie.map((f): FakturaKsef => ({ ...f, tresc: null, korekta: f.korekta ?? false, korygowanyNumerKsef: null }));
+    const bezPol = wszystkie.map((f): FakturaKsef => ({ ...f, korekta: undefined }));
+    const p = plik([wierszS(listopad)], [wierszZ(poznyNumer), wierszZ(dawny)]);
+    const wynik = (faktury: FakturaKsef[]) => { const { roznice, liczby, podsumowanie } = porownaj(faktury, p); return { roznice, liczby, podsumowanie }; };
+    expect(wynik(zPolami)).toEqual(wynik(bezPol));
+  });
+
+  it('faktura z 5.12 za dostawę z listopada, której nie ma w pliku, liczy się do sprawdzenia', () => {
+    const f = faktura(6, { numerKsef: nr(6, '20261205'), dataWystawienia: '2026-12-05', dataSprzedazy: '2026-11-28' });
+    const w = porownaj([f], plik([]));
+    expect(skrot(w)).toEqual([['brak_w_pliku', 'informacja', 'sprawdz_miesiac']]);
+    expect(w.liczby).toMatchObject({ razem: 1, doSprawdzenia: 1 });
+  });
+});
+
 describe('porownajZJpk: wiersze bez numeru KSeF', () => {
   it('OFF, BFK i DI są policzone osobno i nie są błędem', () => {
     const f = faktura(1);

@@ -147,6 +147,37 @@ describe('parseJpkV7mXml: plik z naszego generatora wraca bez zmian', () => {
   });
 });
 
+describe('parseJpkV7mXml: oznaczenia potrzebne do oceny wiersza (Z-088)', () => {
+  const wiersz = (rejestr: 'sprzedaz' | 'zakupy', pola: string) => {
+    const [s, z] = rejestr === 'sprzedaz' ? [pola, null] : [null, pola];
+    const xml =
+      '<JPK xmlns="http://crd.gov.pl/wzor/2025/12/19/14090/"><Naglowek><KodFormularza kodSystemowy="JPK_V7M (3)">JPK_VAT</KodFormularza><CelZlozenia>1</CelZlozenia><Rok>2027</Rok><Miesiac>1</Miesiac></Naglowek>' +
+      '<Podmiot1><OsobaNiefizyczna><NIP>1234567890</NIP></OsobaNiefizyczna></Podmiot1><Ewidencja>' +
+      (s === null ? '' : `<SprzedazWiersz><LpSprzedazy>1</LpSprzedazy><NrKontrahenta>BRAK</NrKontrahenta><DowodSprzedazy>S</DowodSprzedazy><DataWystawienia>2027-01-01</DataWystawienia><BFK>1</BFK>${s}</SprzedazWiersz>`) +
+      `<SprzedazCtrl><LiczbaWierszySprzedazy>${s === null ? 0 : 1}</LiczbaWierszySprzedazy></SprzedazCtrl>` +
+      (z === null ? '' : `<ZakupWiersz><LpZakupu>1</LpZakupu><NrDostawcy>BRAK</NrDostawcy><DowodZakupu>Z</DowodZakupu><DataZakupu>2027-01-01</DataZakupu><BFK>1</BFK>${z}</ZakupWiersz>`) +
+      `<ZakupCtrl><LiczbaWierszyZakupow>${z === null ? 0 : 1}</LiczbaWierszyZakupow></ZakupCtrl></Ewidencja></JPK>`;
+    return odczytaj(xml)[rejestr][0];
+  };
+
+  it('korekta podstawy (ulga na złe długi) w sprzedaży', () => {
+    expect(wiersz('sprzedaz', '<KorektaPodstawyOpodt>1</KorektaPodstawyOpodt><TerminPlatnosci>2026-10-01</TerminPlatnosci>')).toMatchObject({ korektaPodstawy: true });
+    expect(wiersz('sprzedaz', '')).not.toHaveProperty('korektaPodstawy');
+  });
+
+  it('import towarów i kwoty poza K_40-K_43 w zakupach', () => {
+    expect(wiersz('zakupy', '<IMP>1</IMP><K_42>1.00</K_42><K_43>0.23</K_43>')).toMatchObject({ importTowarow: true });
+    for (const pole of ['K_44', 'K_45', 'K_46', 'K_47', 'ZakupVAT_Marza']) {
+      expect(wiersz('zakupy', `<${pole}>-0.01</${pole}>`)).toMatchObject({ kwotyPozaNabyciem: true });
+    }
+    // Pola, które się znoszą, dalej są kwotami spoza nabycia; jawne zero nie.
+    expect(wiersz('zakupy', '<K_44>5.00</K_44><K_45>-5.00</K_45>')).toMatchObject({ vatGr: 0, kwotyPozaNabyciem: true });
+    const zwykly = wiersz('zakupy', '<K_40>1.00</K_40><K_41>0.23</K_41><K_42>1.00</K_42><K_43>0.23</K_43><K_44>0.00</K_44>');
+    expect(zwykly).not.toHaveProperty('kwotyPozaNabyciem');
+    expect(zwykly).not.toHaveProperty('importTowarow');
+  });
+});
+
 describe('parseJpkV7mXml: plik z innego programu', () => {
   it('pliki testowe przechodzą oficjalny XSD', async () => {
     expect((await validateJpkV7m(BEZ_PREFIKSU)).errors).toEqual([]);
