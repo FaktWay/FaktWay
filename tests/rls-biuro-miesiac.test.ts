@@ -34,6 +34,8 @@ const A3 = uuid(3);
 const B1 = uuid(4);
 const FIRMY = [A1, A2, A3, B1];
 const MIESIAC = '2026-11-01';
+/** Zaszyfrowane dane dostępowe KSeF: tu wystarczy, że są (bytea, ponad 28 bajtów jak w 00117). */
+const DANE_KSEF = `\\x${'ab'.repeat(40)}`;
 const PASS = 'RlsBiuroMiesiacPass2026Aa!';
 
 const OSOBY = ['pracownik-a', 'wlasciciel-b', 'klient-a1', 'bez-biura'] as const;
@@ -380,17 +382,21 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await admin.from('tenants').update(pola).eq('id', A3)).error).toBeNull();
     const a3 = async () => (await stan(await zaloguj('pracownik-a'))).find((w) => w.tenant_id === A3)!;
 
-    /** Ten sam wiersz firmy przez regułę ekranu „Moi klienci”; certyfikat uznajemy za wgrany, bo funkcja go nie sprawdza. */
+    // Dane tylko na czas tej grupy: firma zostaje w bazie, a z danymi trafiałaby do alarmów i zadań KSeF w innych testach.
+    beforeAll(() => ustaw({ ksef_credentials_encrypted: DANE_KSEF }));
+    afterAll(() => ustaw({ ksef_credentials_encrypted: null }));
+
+    /** Ten sam wiersz firmy z bazy przez regułę ekranu „Moi klienci”. */
     async function statusMoichKlientow() {
       const { data, error } = await admin
         .from('tenants')
-        .select('ksef_verified_at, ksef_verified_environment, ksef_certificate_expiry')
+        .select('has_ksef_credentials, ksef_verified_at, ksef_verified_environment, ksef_certificate_expiry')
         .eq('id', A3)
         .single();
       if (error) throw error;
       vi.stubEnv('KSEF_ENV', 'test');
       try {
-        return statusKsef({ has_ksef_credentials: true, ...data }, new Date());
+        return statusKsef(data, new Date());
       } finally {
         vi.unstubAllEnvs();
       }
@@ -416,6 +422,29 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     it('bez daty certyfikatu firma jest podłączona', async () => {
       expect(await a3()).toMatchObject({ ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null });
       expect(await statusMoichKlientow()).toBe('polaczono');
+    });
+
+    it('potwierdzenie nie powstaje ani nie zostaje bez danych dostępowych, więc oba ekrany mówią to samo', async () => {
+      const wlasciciel = { organization_id: A3, user_id: id['klient-a1'], role: 'owner', status: 'active' };
+      const potwierdz = (dane: string | null) =>
+        admin.rpc('finalize_ksef_certificate_claim', {
+          p_tenant_id: A3, p_actor_user_id: id['klient-a1'], p_expected_nip: '9480000073',
+          p_encrypted_credentials: dane, p_certificate_expiry: null, p_environment: 'test',
+        });
+      await zapisz('memberships', [wlasciciel]);
+      try {
+        // Jedyna droga potwierdzenia (00117) zapisuje je razem z danymi, a bez danych odmawia.
+        expect((await potwierdz(null)).error?.code).toBe('22023');
+        expect(await potwierdz(DANE_KSEF)).toMatchObject({ error: null, data: 'already_claimed_by_self' });
+        // Właściciel firmy nie usunie samych danych.
+        const c = await zaloguj('klient-a1', A3);
+        const usuniecie = await c.from('tenants').update({ ksef_credentials_encrypted: null }).eq('id', A3);
+        expect(usuniecie.error?.code).toBe('42501');
+        expect((await a3()).ksef_podlaczony).toBe(true);
+        expect(await statusMoichKlientow()).toBe('polaczono');
+      } finally {
+        await admin.from('memberships').delete().eq('organization_id', A3).eq('user_id', id['klient-a1']);
+      }
     });
 
     it('wygasły certyfikat firmy niepotwierdzonej w tym środowisku to brak połączenia, bez daty', async () => {

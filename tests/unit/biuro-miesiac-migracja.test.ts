@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -26,6 +27,15 @@ function cialo(nazwa: string): string {
 describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
   const NOWA = 'supabase/migrations/00248_biuro_stan_miesiaca_srodowisko.sql';
   const nowa = existsSync(NOWA) ? readFileSync(NOWA, 'utf8').replace(/--.*$/gm, '') : '';
+
+  it('kod aplikacji nie usuwa samych danych KSeF, więc potwierdzenie zawsze ma dane (funkcja ich nie sprawdza)', () => {
+    const pliki = ['app', 'lib'].flatMap((katalog) =>
+      (readdirSync(katalog, { recursive: true }) as string[]).filter((p) => /\.tsx?$/.test(p)).map((p) => join(katalog, p)),
+    );
+    const zapisy = pliki.filter((p) => readFileSync(p, 'utf8').includes('ksef_credentials_encrypted'));
+    expect(zapisy).toContain('lib/ksef/reencrypt-credentials.ts');
+    expect(zapisy.filter((p) => /ksef_credentials_encrypted['"]?\s*:\s*null/.test(readFileSync(p, 'utf8')))).toEqual([]);
+  });
 
   it('usuwa wersję z jednym argumentem, a nowy argument nie ma wartości domyślnej', () => {
     expect(nowa).toContain('DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);');

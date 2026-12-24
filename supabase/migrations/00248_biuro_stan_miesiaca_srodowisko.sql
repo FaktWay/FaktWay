@@ -19,7 +19,12 @@
 --      i najstarszy_miesiac_pytan.
 --   5. Firma po ksef_certificate_expiry nie jest podłączona; granica ta sama co
 --      w statusKsef (lib/dashboard/moi-klienci.ts). Datę oddaje
---      ksef_certyfikat_wygasl_o.
+--      ksef_certyfikat_wygasl_o. Danych dostępowych (has_ksef_credentials)
+--      funkcja nie sprawdza: potwierdzenie zapisuje tylko
+--      finalize_ksef_certificate_claim (00117), razem z danymi i nigdy bez
+--      nich, a samych danych nikt potem nie usuwa. Potwierdzenie bez danych
+--      mają tylko firmy pokazowe (Z-026): mają być podłączone na ekranie,
+--      a zadania w tle mają ich nie ruszać.
 -- ═══════════════════════════════════════════════════════════════
 
 DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);
