@@ -144,15 +144,15 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'poprzedni' } });
     // Okres dłuższy niż rok program odrzuca także przy odczycie, więc to brak odpowiedzi.
     await zapisz('owner', { odpowiedz: { okres: 'inny', od: '2026-01-01', do: '2028-01-01' } });
-    expect([...(await czytajOdpowiedziOkresu(klienci.czlonek, FIRMA))]).toEqual([[`szablon:${SZABLON}`, { okres: 'poprzedni' }]]);
+    expect([...(await czytajOdpowiedziOkresu(klienci.czlonek, FIRMA)).odpowiedzi]).toEqual([[`szablon:${SZABLON}`, { okres: 'poprzedni' }]]);
     expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([FAKTURA]);
     expect((await klienci.obcy.from('odpowiedzi_ksiegowe').select('id')).data).toEqual([]);
-    expect((await czytajOdpowiedziOkresu(klienci.obcy, FIRMA)).size).toBe(0);
+    expect((await czytajOdpowiedziOkresu(klienci.obcy, FIRMA)).odpowiedzi.size).toBe(0);
   });
 
-  it('zmiana wzoru nie przenosi odpowiedzi szablonu na żadną fakturę, usunięcie szablonu zostawia ją przy wystawionych z niego, a usunięcie firmy przechodzi', async () => {
+  it('po zmianie wzoru dawny wzór czeka na odpowiedź, po usunięciu szablonu jego odpowiedź zostaje przy fakturach, a usunięcie firmy przechodzi', async () => {
     const [DRUGA, MIESIECZNA, KWARTALNA, ZNIKAJACA, JEJ_FV] = ['a4', 'a5', 'a6', '03', 'a7'].map(uuid) as [string, string, string, string, string];
-    const poprzedni = { okres: 'poprzedni' };
+    const [poprzedni, czeka] = [{ okres: 'poprzedni' }, { okres: 'czeka' }];
     const szablon = (tenant: string, wzor: string) => ({ tenant_id: tenant, template_invoice_id: wzor, name: 'Czynsz', frequency: 'monthly', day_of_month: 28, next_run_date: '2026-11-28' });
     const dodane = [DRUGA, MIESIECZNA, KWARTALNA];
     try {
@@ -164,12 +164,17 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: poprzedni });
       const przyFakturach = async () => (await wBazie()).filter((w) => w.dotyczy === 'faktura').map((w) => [w.dotyczy_id, w.odpowiedz]).sort();
       bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));
-      expect(await przyFakturach()).toEqual([]);
+      expect(await przyFakturach()).toEqual([[FAKTURA, czeka]]);
+      expect((await czytajOdpowiedziOkresu(klienci.owner, FIRMA)).dawneWzory).toEqual([FAKTURA]);
       expect([...(await czytajWzoryCykliczne(klienci.owner, FIRMA))]).toEqual([DRUGA]);
       const kopie = await noweSlady(async () => bezBledu(await klienci.admin.from('recurring_invoices').delete().eq('id', SZABLON)));
-      expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([MIESIECZNA]);
-      expect(kopie[0]).toMatchObject({ user_id: id.admin, zrodlo: 'kopia_z_szablonu', szablonId: SZABLON, przed: null, po: poprzedni });
-      expect(await przyFakturach()).toEqual([[MIESIECZNA, poprzedni]]);
+      expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([DRUGA, MIESIECZNA]);
+      expect(kopie.find((k) => (k as { dotyczyId?: string }).dotyczyId === DRUGA)).toMatchObject({ user_id: id.admin, zrodlo: 'dawny_wzor', po: czeka });
+      expect(kopie.find((k) => (k as { dotyczyId?: string }).dotyczyId === MIESIECZNA)).toMatchObject({ user_id: id.admin, zrodlo: 'kopia_z_szablonu', szablonId: SZABLON, przed: null, po: poprzedni });
+      expect(await przyFakturach()).toEqual([[FAKTURA, czeka], [DRUGA, czeka], [MIESIECZNA, poprzedni]]);
+      // Odpowiedź klienta zastępuje znacznik.
+      expect(await zapisz('owner', { id: DRUGA })).toEqual({ status: 'saved' });
+      expect((await czytajOdpowiedziOkresu(klienci.owner, FIRMA)).dawneWzory).toEqual([FAKTURA]);
 
       bezBledu(await admin.from('tenants').upsert({ id: ZNIKAJACA, nip: '9480000073', name: 'Firma do usunięcia 00260' }));
       bezBledu(await admin.from('invoices').insert(faktura('FV/6', JEJ_FV, ZNIKAJACA)));

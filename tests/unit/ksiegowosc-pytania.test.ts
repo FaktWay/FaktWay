@@ -37,6 +37,8 @@ describe('dozwolone odpowiedzi', () => {
     expect(pozaOknem(o('2027-08-01', '2027-08-31'), f('2027-11-28'), 'faktura')).toBe(true);
     expect(pozaOknem(o('2027-08-01', '2027-08-31'), f('2027-11-28', '2027-08-31'), 'faktura')).toBe(false);
     expect(pozaOknem(o('2026-10-01', '2027-09-30'), f('2026-10-05'), 'faktura')).toBe(false);
+    // Abonament za cały następny rok wystawiony jesienią kończy się 13 miesięcy po wystawieniu.
+    expect(pozaOknem(o('2027-01-01', '2027-12-31'), f('2026-11-15'), 'faktura')).toBe(false);
     expect(pozaOknem({ okres: 'nie' }, f('2027-11-28'), 'faktura')).toBe(false);
   });
 });
@@ -50,10 +52,10 @@ describe('dzień przychodu i brak', () => {
     expect(okresFaktury(f(wystawiona), 'najem', { okres })).toEqual({ stan: 'dzien', dzien });
   });
 
-  it('bez odpowiedzi brak ma każdy miesiąc, w którym okres może się kończyć: szablon 3 miesiące, faktura 14', () => {
+  it('bez odpowiedzi brak ma każdy miesiąc, w którym okres może się kończyć: szablon do następnego miesiąca, faktura do końca następnego roku', () => {
     const miesiace = (dotyczy: 'faktura' | 'szablon') => (okresFaktury(f('2027-11-28'), 'cykliczna', null, dotyczy) as { miesiace: string[] }).miesiace;
     expect(miesiace('szablon')).toEqual(['2027-10', '2027-11', '2027-12']);
-    expect([miesiace('faktura')[0], miesiace('faktura').at(-1), miesiace('faktura').length]).toEqual(['2027-10', '2028-11', 14]);
+    expect([miesiace('faktura')[0], miesiace('faktura').at(-1), miesiace('faktura').length]).toEqual(['2027-10', '2028-12', 15]);
   });
 
   it('niezmiennik: dzień każdej dozwolonej odpowiedzi wpada w miesiąc, który bez niej miał brak', () => {
@@ -92,6 +94,9 @@ it('pytanie o szablon nie ma „innego okresu”, bo odpowiedź obowiązuje też
   const p = pytanieDlaTelefonu({ rodzaj: 'okres_uslugi', dotyczy: 'szablon', dotyczyId: 's1', faktura: f('2027-10-28'), okresZPliku: null, odpowiedz: { okres: 'nastepny' }, miesiace: ['2027-10'] });
   expect(p).toMatchObject({ odpowiedz: { okres: 'nastepny' }, odpowiedzTekst: 'Za następny miesiąc', pola: [{ rodzaj: 'wybor' }] });
   expect(p.pola).toHaveLength(1);
+  expect(p.tresc).toContain('wcześniejsze i następne');
+  const zPliku = pytanieDlaTelefonu({ rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: 'f1', faktura: f('2027-10-28'), okresZPliku: { od: '2027-10-01', do: '2027-12-31' }, odpowiedz: null, miesiace: [] });
+  expect(zPliku.pola[1]).toMatchObject({ rodzaj: 'okres', domyslnie: { od: '2027-10-01', do: '2027-12-31' } });
 });
 
 describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {

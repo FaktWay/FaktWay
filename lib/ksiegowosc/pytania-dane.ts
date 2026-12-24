@@ -23,8 +23,14 @@ import {
 
 export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
 
-/** Odpowiedzi firmy o okresach. Zapis, którego program nie rozumie, to brak odpowiedzi: pytanie wraca. */
-export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<OdpowiedziOkresu> {
+/** Zapis wyzwalacza z 00260: faktura była wzorem szablonu i dalej czeka na odpowiedź, choć szablonu już nie ma. */
+const CZEKA = 'czeka';
+
+/**
+ * Odpowiedzi firmy o okresach. Zapis, którego program nie rozumie, to brak odpowiedzi: pytanie wraca.
+ * `dawneWzory`: faktury ze znacznikiem `czeka`, które pytają dalej jak faktury-wzory.
+ */
+export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[] }> {
   // `odpowiedzi_ksiegowe` dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
   const wiersze = await readCompletePagesByKey<{ id: string; dotyczy: string; dotyczy_id: string; odpowiedz: unknown }>('odpowiedzi o okres faktur', ({ afterId, limit, count, head }) => {
     let q = client
@@ -36,14 +42,16 @@ export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: s
     return q.order('id', { ascending: true }).limit(limit);
   });
   const mapa = new Map<string, OdpowiedzOkres>();
+  const dawneWzory: string[] = [];
   for (const w of wiersze) {
     const o = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
     if (o.ok) mapa.set(kluczOdpowiedzi(w.dotyczy as 'faktura' | 'szablon', w.dotyczy_id), o.odpowiedz);
+    else if (w.dotyczy === 'faktura' && (w.odpowiedz as { okres?: unknown } | null)?.okres === CZEKA) dawneWzory.push(w.dotyczy_id);
   }
-  return mapa;
+  return { odpowiedzi: mapa, dawneWzory };
 }
 
-/** Faktury-wzory szablonów cyklicznych: też są cykliczne, choć powiązania z szablonem nie mają. */
+/** Faktury-wzory szablonów cyklicznych, obecne i dawne (`dawneWzory`): też są cykliczne, choć powiązania z szablonem nie mają. */
 export type Wzory = ReadonlySet<string>;
 
 export async function czytajWzoryCykliczne(client: SupabaseClient, tenantId: string): Promise<Wzory> {

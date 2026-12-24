@@ -86,12 +86,15 @@ export interface FakturaDoPytania {
 function miesiaceMiedzy(a: string, b: string): string[] {
   const [od, doMiesiaca] = a <= b ? [a, b] : [b, a];
   const wynik = [od];
-  while (wynik.at(-1)! < doMiesiaca && wynik.length < 24) wynik.push(shiftMonth(wynik.at(-1)!, 1));
+  while (wynik.at(-1)! < doMiesiaca && wynik.length < 36) wynik.push(shiftMonth(wynik.at(-1)!, 1));
   return wynik.at(-1) === doMiesiaca ? wynik : [od, doMiesiaca];
 }
 
-/** Okres ma najwyżej rok, a faktura bywa wystawiona na jego początku. Odpowiedź przy szablonie sięga najwyżej następnego miesiąca. */
-const MIESIECY_PO_WYSTAWIENIU = { szablon: 1, faktura: 12 } as const;
+/**
+ * Najdalszy miesiąc, w którym może kończyć się okres: przy szablonie następny, a przy fakturze grudzień
+ * następnego roku, bo abonament za cały 2027 r. bywa wystawiony jesienią 2026 r.
+ */
+const najdalszy = (wystawienie: string, dotyczy: 'faktura' | 'szablon') => (dotyczy === 'szablon' ? shiftMonth(wystawienie, 1) : `${Number(wystawienie.slice(0, 4)) + 1}-12`);
 
 /**
  * Miesiące, w których może kończyć się okres faktury: od poprzedniego przed
@@ -102,7 +105,7 @@ const MIESIECY_PO_WYSTAWIENIU = { szablon: 1, faktura: 12 } as const;
 export function miesiaceMozliwe(f: Omit<FakturaDoPytania, 'numer'>, dotyczy: 'faktura' | 'szablon'): string[] {
   const wystawienie = miesiacDnia(f.dataWystawienia);
   const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
-  const okno = miesiaceMiedzy(shiftMonth(wystawienie, -1), shiftMonth(wystawienie, MIESIECY_PO_WYSTAWIENIU[dotyczy]));
+  const okno = miesiaceMiedzy(shiftMonth(wystawienie, -1), najdalszy(wystawienie, dotyczy));
   return [...new Set([...okno, ...miesiaceMiedzy(wystawienie, sprzedaz)])].sort();
 }
 
@@ -113,7 +116,7 @@ export function pozaOknem(o: OdpowiedzOkres, f: Omit<FakturaDoPytania, 'numer'>,
 }
 
 export const KOMUNIKAT_POZA_OKNEM =
-  'Okres kończy się dawniej niż w miesiącu przed wystawieniem faktury i przed dniem sprzedaży albo później niż rok po wystawieniu. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.';
+  'Okres kończy się dawniej niż w miesiącu przed wystawieniem faktury i przed dniem sprzedaży albo później niż w następnym roku. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.';
 
 /** Bez odpowiedzi każdy miesiąc z okna ma brak, nigdy kwotę z samych dat. */
 export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, dotyczy: 'faktura' | 'szablon' = 'faktura'): OkresFaktury | null {
@@ -216,12 +219,12 @@ export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {
     dotyczyId: p.dotyczyId,
     tytul: `${p.korekta ? 'Korekta' : 'Faktura'} ${numer} z ${formatIsoDatePl(dataWystawienia)}`,
     tresc: szablon
-      ? 'Za jaki miesiąc są faktury z tego szablonu? Odpowiedź obowiązuje też następne faktury.'
+      ? 'Za jaki miesiąc są faktury z tego szablonu? Odpowiedź obowiązuje wszystkie jego miesięczne faktury, wcześniejsze i następne.'
       : (p.korekta ? 'Za jaki okres jest usługa z faktury, którą poprawia ta korekta?' : 'Za jaki okres jest ta usługa, na przykład czynsz albo abonament?') +
         (p.okresZPliku ? ` W pliku z KSeF jest okres od ${formatIsoDatePl(p.okresZPliku.od)} do ${formatIsoDatePl(p.okresZPliku.do)}.` : ''),
     pola: [
       { klucz: 'okres', rodzaj: 'wybor', etykieta: 'Okres', opcje },
-      ...(szablon ? [] : [{ klucz: 'od', kluczDo: 'do', rodzaj: 'okres' as const, etykieta: 'Okres usługi', gdy: { klucz: 'okres', wartosc: 'inny' } }]),
+      ...(szablon ? [] : [{ klucz: 'od', kluczDo: 'do', rodzaj: 'okres' as const, etykieta: 'Okres usługi', gdy: { klucz: 'okres', wartosc: 'inny' }, ...(p.okresZPliku ? { domyslnie: p.okresZPliku } : {}) }]),
     ],
     odpowiedz: o ? ({ ...o } as Record<string, string>) : null,
     odpowiedzTekst: !o ? null : o.okres === 'inny' ? `Za okres od ${formatIsoDatePl(o.od)} do ${formatIsoDatePl(o.do)}` : opcje.find((x) => x.wartosc === o.okres)!.nazwa,

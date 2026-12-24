@@ -87,7 +87,8 @@ export type PolePytaniaTelefonu = {
 } & (
   | { rodzaj: 'wybor'; opcje: Array<{ wartosc: string; nazwa: string }> }
   | { rodzaj: 'dzien' }
-  | { rodzaj: 'okres'; kluczDo: string }
+  /** `domyslnie`: okres z pliku KSeF, od którego zaczyna puste pole. */
+  | { rodzaj: 'okres'; kluczDo: string; domyslnie?: { od: string; do: string } }
   | { rodzaj: 'kwota' }
   | { rodzaj: 'tekst'; maks: number }
 );
