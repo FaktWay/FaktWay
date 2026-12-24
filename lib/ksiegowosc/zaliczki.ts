@@ -39,6 +39,9 @@ const POWOD_ZALICZKA =
  * dostaw towarów i usług, które zostaną wykonane w następnych okresach sprawozdawczych”. Do wykonania przychodem jest
  * więc 0 zł, a brak zatrzymałby każdy miesiąc z zamówieniem w toku. Dnia wykonania program nie zna, więc zdanie na ekranie
  * i w telefonie mówi też, co dalej, gdy zamówienie już wykonano.
+ *
+ * Bramka: ewidencja, KPiR, „Ten miesiąc” i pliki JPK działają tylko w firmie z ręcznie włączonym modułem
+ * (`tenant_feature_flags.ksiegowosc_enabled`, 00165, domyślnie `false`; `czyKsiegowoscWlaczona` w `wylacznik.ts`).
  */
 const POWOD_ZALICZKA_CZEKA =
   'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
