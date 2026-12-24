@@ -65,6 +65,8 @@ a w bazie zostaje bez zmian. Pozycje, które utknęły na nim wcześniej (`repai
 albo `save_failed`), same nie wrócą. Szczegół zwykle zawiera „(nagłówek)”, a numer
 faktury w bazie ma „&#”. Po wdrożeniu sprawdź je przez `pozycje <firma> blocked <powód>`
 i zwolnij przez `odblokuj`.
+JPK i ewidencja podają numer rozkodowany. Korekta JPK za okres złożony wcześniej może więc
+mieć przy zapisie szesnastkowym (`FV&#x2F;1`) inny numer dowodu niż plik pierwotny; poprawny jest nowy.
 
 ## 2. Budżet i ustępowanie
 

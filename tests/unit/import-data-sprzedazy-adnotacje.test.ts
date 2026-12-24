@@ -421,19 +421,15 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
   });
 
-  it('Z-084: dawny zapis numeru faktury korygowanej i zaliczki też jest rozkodowany', async () => {
-    for (const numer of ['FV/PIERWOTNA/1', 'ZAL/1', 'KOR/1', 'ROZ/1']) await importXml(xml23(numer));
+  it('Z-084: dawny zapis numeru faktury korygowanej też jest rozkodowany', async () => {
+    for (const numer of ['FV/PIERWOTNA/1', 'KOR/1']) await importXml(xml23(numer));
     const pierwotna = stored('FV/PIERWOTNA/1');
-    const zaliczka = stored('ZAL/1');
     Object.assign(pierwotna, { internal_number: 'FV&#47;PIERWOTNA/1' });
-    Object.assign(zaliczka, { internal_number: 'ZAL&#47;1', invoice_kind: 'advance' });
     Object.assign(stored('KOR/1'), { invoice_kind: 'correction', parent_invoice_id: pierwotna.id });
-    Object.assign(stored('ROZ/1'), { invoice_kind: 'final', advance_invoice_ids: [zaliczka.id] });
 
     const faktury = (await exportData()).issuedInvoices;
-    expect(faktury.map((i) => i.invoiceNumber).sort()).toEqual(['FV/PIERWOTNA/1', 'KOR/1', 'ROZ/1', 'ZAL/1']);
+    expect(faktury.map((i) => i.invoiceNumber).sort()).toEqual(['FV/PIERWOTNA/1', 'KOR/1']);
     expect(faktury.find((i) => i.invoiceNumber === 'KOR/1')!.correctedInvoiceNumber).toBe('FV/PIERWOTNA/1');
-    expect(faktury.find((i) => i.invoiceNumber === 'ROZ/1')!.advanceSettlement!.map((a) => a.internal_number)).toEqual(['ZAL/1']);
   });
 
   it('wiersz z adnotacjami nie jest nadpisywany ponownym importem (warunek uzupełnienia), bez komunikatu „uzupełniono”', async () => {

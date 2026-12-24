@@ -15,6 +15,7 @@ vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async ()
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
+import { numerDokumentu } from '@/lib/import/numer-z-importu';
 import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -108,5 +109,21 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
     });
     expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: 1 });
     expect(wynik.warnings).toContain('FV/1/2026: konflikt numeru faktury z innym numerem KSeF w bazie');
+  });
+});
+
+describe('Z-084: numerDokumentu', () => {
+  it.each([
+    ['FV&#47;1&#x2F;2026', 'FV/1/2026'],
+    ['A&B&#47;1', 'A&B/1'],
+    ['A&amp;B&#47;1', 'A&B/1'],
+    // Jedno przejście: rozkodowany „&” nie tworzy nowego odwołania.
+    ['FV&#38;#47;1', 'FV&#47;1'],
+    // Bez odwołania liczbowego zapis zostaje, a numer nigdy nie jest pusty.
+    ['A&amp;B/1', 'A&amp;B/1'],
+    ['&#0;', '&#0;'],
+  ])('numer z importu %s to %s, a wpisany ręcznie zostaje', (internal_number, numer) => {
+    expect(numerDokumentu({ internal_number, origin: 'ksef_import', notes: null })).toBe(numer);
+    expect(numerDokumentu({ internal_number, origin: 'app', notes: null })).toBe(internal_number);
   });
 });

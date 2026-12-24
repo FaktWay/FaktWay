@@ -11,7 +11,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { numerDokumentu } from '@/lib/import/numer-z-importu';
 import type { AdvanceInvoiceSettlementRow } from '@/lib/ksef/fa3-advance-generator';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 
@@ -86,16 +85,14 @@ export async function fetchAdvanceSettlementRows(
   for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
     const { data, error } = await client
       .from('invoices')
-      .select('id, internal_number, origin, notes, ksef_number, issue_date, advance_amount, gross_total, net_total, vat_total, fa3_data')
+      .select('id, internal_number, ksef_number, issue_date, advance_amount, gross_total, net_total, vat_total, fa3_data')
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
       .eq('invoice_kind', 'advance')
       .eq('ksef_status', 'accepted')
       .in('id', ids.slice(i, i + LOOKUP_CHUNK));
     if (error) throw new Error(`Nie można odczytać zaliczek rozliczonych fakturą końcową: ${error.message}`);
-    for (const row of (data ?? []) as Array<AdvanceInvoiceDbRow & { origin: string | null; notes: string | null }>) {
-      byId.set(row.id, settlementRowFromAdvance({ ...row, internal_number: numerDokumentu(row) }));
-    }
+    for (const row of (data ?? []) as AdvanceInvoiceDbRow[]) byId.set(row.id, settlementRowFromAdvance(row));
   }
 
   for (const inv of finals) {
