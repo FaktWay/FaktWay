@@ -135,6 +135,8 @@ const AKCJE: Array<[string, Akcja]> = [
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
 const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook']);
 
+const BRAK_WPISU = 'Nie znaleziono wpisu lub brak uprawnień.';
+
 /** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
 beforeAll(async () => {
   await import('@/app/actions/company-bank-account');
@@ -185,7 +187,9 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it('z karty aktywnej firmy: akcja idzie dalej', async () => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
-    expect(wynik.error ?? '').not.toMatch(/Niewystarczające uprawnienia|Niezalogowany|Brak dostępu|Brak aktywnej|Tylko właściciel/);
+    // Odwołanie linku dochodzi do zapisu, a zaślepka bazy nie ma tego wiersza; zwolniony jest tylko ten jeden pełny komunikat.
+    if (nazwa === 'odwołanie linku księgowej') expect(wynik.error).toBe(BRAK_WPISU);
+    else expect(wynik.error ?? '').not.toMatch(/uprawnie|Niezalogowany|dostępu|organizacj/i);
     // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
