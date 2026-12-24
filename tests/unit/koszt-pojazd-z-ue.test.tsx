@@ -78,7 +78,7 @@ describe('zamknięcie', () => {
     expect(tekst()).toContain('Twoje biuro rachunkowe');
     await pokaz({ ...klient, stan: 'zalatwione' });
     expect(tekst()).toContain('wpisem ręcznym');
-    expect(tekst()).toContain('kwoty VAT za ten miesiąc rozlicza się poza FaktWay');
+    expect(tekst()).toContain('kwoty VAT za ten i poprzedni miesiąc rozlicza się poza FaktWay');
     await kliknij(przelacznik());
     expect(m.rpc).not.toHaveBeenCalled();
   });

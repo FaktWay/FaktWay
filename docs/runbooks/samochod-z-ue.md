@@ -21,7 +21,8 @@ liczą samochód jako wydane pieniądze, ale nie jako koszt.
 Po załatwieniu ceny dalej nie ma w kosztach: amortyzację dodaje się wpisem ręcznym w KPiR.
 KPiR i składka zdrowotna liczą się znowu, a VAT i JPK_V7M tego miesiąca u czynnego podatnika
 zostają bez kwot: FaktWay nie wykazuje nabycia z innego kraju UE, więc VAT do zapłaty
-wyszedłby za niski. Rozlicza się go poza FaktWay.
+wyszedłby za niski. To samo dotyczy miesiąca przed fakturą, bo przy wcześniejszym odbiorze
+VAT należy do tamtego miesiąca. Rozlicza się go poza FaktWay.
 „Zgadza się”, opis kosztu i „Uwzględnij w KPiR” sprawy nie zmieniają.
 
 ## Operator

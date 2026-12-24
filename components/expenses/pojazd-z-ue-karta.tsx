@@ -19,7 +19,7 @@ const ZAPISANO: Readonly<Record<StanPojazdu, string>> = {
 
 function opis({ stan, maBiuro }: StanPrzyKoszcie): string {
   if (stan === 'zwykly') return 'Faktura za nowy albo używany samochód od sprzedawcy z innego kraju UE. Paliwo, naprawa i wynajem to zwykłe koszty.';
-  if (stan === 'zalatwione') return 'Sprawa jest załatwiona. Ceny samochodu nie ma w kosztach: amortyzację dodaje się wpisem ręcznym w KPiR. U czynnego podatnika VAT kwoty VAT za ten miesiąc rozlicza się poza FaktWay.';
+  if (stan === 'zalatwione') return 'Sprawa jest załatwiona. Ceny samochodu nie ma w kosztach: amortyzację dodaje się wpisem ręcznym w KPiR. U czynnego podatnika VAT kwoty VAT za ten i poprzedni miesiąc rozlicza się poza FaktWay.';
   return (
     'Ceny samochodu nie ma w kosztach ani w VAT do odliczenia, a kwot za ten miesiąc nie liczymy, dopóki sprawa czeka. Część terminów to tylko 14 dni. ' +
     (maBiuro
