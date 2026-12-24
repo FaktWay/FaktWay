@@ -88,7 +88,10 @@ describe.each([
   it('kary dopiero od 1 stycznia 2028, w wysokości z art. 106ni ust. 1', () => {
     expect(tekst).toMatch(/1 stycznia 2028/);
     expect(tekst).toMatch(/do 100% (?:kwoty )?podatku/);
-    expect(tekst).toMatch(/do 18,7% kwoty należności/);
+    // Dz.U. 2026 poz. 1263, s. 134, art. 106ni ust. 1: „karę pieniężną w wysokości do 18,7 % kwoty należności
+    // ogółem” (tak samo Dz.U. 2023 poz. 1598, art. 1 pkt 24). Nie 18,75%: takiej stawki w tym przepisie nie ma.
+    expect(tekst).toMatch(/do 18,7% kwoty należności ogółem/);
+    expect(tekst).not.toContain('18,75');
     expect(tekst).toContain('art. 106ni ust. 1');
     expect(tekst).toContain('art. 106ni ust. 4');
   });
