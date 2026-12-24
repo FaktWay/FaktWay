@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
 import { AccessibilityInfo, StyleSheet, View } from 'react-native';
@@ -42,12 +42,17 @@ export default function EkranPytan() {
 /** Zdanie pod pytaniem, którego dotyczy. `odpowiedz`: ta sama odpowiedź do ponowienia. */
 type Klopot = { pytanieId: string; zdanie: string; odpowiedz?: string };
 
+/** Pytania, którego dotyczyła nieudana wysyłka, nie ma już na ekranie, a odpowiedź mogła mimo błędu dojść. */
+const BEZ_POTWIERDZENIA = 'Nie mamy potwierdzenia, że poprzednia odpowiedź się zapisała. Jeśli nie, pytanie wróci na listę.';
+
 function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const router = useRouter();
-  const { dane: konto } = useStanFaktur();
+  const nawigacja = useNavigation();
+  const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
   const [wyslij] = useState(utworzWysylanie);
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
-  const [wysylana, setWysylana] = useState<{ pytanieId: string; odpowiedz: string }>();
+  const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
+  const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
   const [nieaktualne, setNieaktualne] = useState<string>();
 
@@ -55,8 +60,9 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
 
   const lista = pytaniaDoPokazania(pytania.dane);
-  // Bez odpowiedzi serwera nie ma czego zgrywać; zmiana stanu przy rysowaniu jak w `koszty/[id].tsx`.
-  const przebieg = pytania.dane ? zgraj(zapamietany, lista) : zapamietany;
+  // Bez odpowiedzi serwera nie ma czego zgrywać. W trakcie wysyłania też nie: serwer zdejmuje wtedy pytanie z
+  // listy, a po nieudanym zapisie oddaje je z powrotem, więc ekran czeka z nim na wynik. Zmiana stanu przy rysowaniu jak w `koszty/[id].tsx`.
+  const przebieg = pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany;
   if (przebieg !== zapamietany) setPrzebieg(przebieg);
 
   if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan === 'blad') {
@@ -68,12 +74,14 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   }
 
   const odpowiedz = async (p: PytanieOdBiura, id: string) => {
-    setWysylana({ pytanieId: p.id, odpowiedz: id });
+    setWysylana({ p, odpowiedz: id });
     setKlopot(undefined);
     setNieaktualne(undefined);
     const usun = (pytanieId: string) => {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
       pytania.usun(pytanieId);
+      // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
+      if (p.rodzaj === 'expense.review') void odswiezWydatki();
     };
     const skutek = await wyslij({ ...pytania, usun }, p, id, pytania.firma);
     // `null`: drugie dotknięcie, wynik pokaże pierwsze.
@@ -88,18 +96,40 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     else setKlopot({ pytanieId: p.id, zdanie: skutek.zdanie, odpowiedz: skutek.ponow ? id : undefined });
   };
 
+  const otworzKoszt = async (akcja: { id: string }) => {
+    // Formularz czyta koszt z listy w pamięci, a ten mógł dojść po jej wczytaniu (np. zdjęcie od wspólnika).
+    if (!koszty.some((k) => k.id === akcja.id)) {
+      setOtwierany(true);
+      await odswiezWydatki();
+      setOtwierany(false);
+      if (!nawigacja.isFocused()) return;
+    }
+    router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
+  };
+
   const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) => {
     if (akcja.rodzaj === 'odpowiedz') void odpowiedz(p, akcja.id);
-    else if (akcja.rodzaj === 'koszt') router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
+    else if (akcja.rodzaj === 'koszt') void otworzKoszt(akcja);
     else router.push('/koszty/dodaj');
   };
 
-  const p = lista.find((x) => x.id === przebieg.biezace);
+  const p = wysylana?.p.id === przebieg.biezace ? wysylana?.p : lista.find((x) => x.id === przebieg.biezace);
   return (
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
     <EkranOdczytu key={przebieg.biezace ?? ''} odczyt={pytania} tytulBledu="Nie udało się wczytać pytań" szkielet="Wczytujemy pytania od biura">
       {({ mozeOdpowiadac }) => {
-        const nota = nieaktualne ? <Sekcja stopka={nieaktualne} /> : null;
+        const bezPotwierdzenia = klopot && klopot.pytanieId !== p?.id;
+        const nota = nieaktualne || (bezPotwierdzenia && p) ? <Sekcja stopka={nieaktualne ?? BEZ_POTWIERDZENIA} /> : null;
+        if (!p && bezPotwierdzenia) {
+          return (
+            <StanPusty
+              ikona="error-warning-line"
+              tytul="Sprawdź, czy odpowiedź dotarła"
+              opis={BEZ_POTWIERDZENIA}
+              akcja={{ tytul: 'Sprawdź', onPress: () => void pytania.odswiez().then(() => setKlopot(undefined)) }}
+            />
+          );
+        }
         if (!p) {
           const koniec = przebieg.odpowiedziane.length > 0;
           return (
@@ -114,7 +144,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
             </>
           );
         }
-        const trwa = wysylana !== undefined;
+        const trwa = wysylana !== undefined || otwierany;
         const blad = klopot?.pytanieId === p.id ? klopot : undefined;
         const ponow = blad?.odpowiedz;
         return (
@@ -147,7 +177,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
                   <Przycisk
                     key={x.tytul}
                     p={x}
-                    trwa={x.akcja.rodzaj === 'odpowiedz' && wysylana?.pytanieId === p.id && wysylana.odpowiedz === x.akcja.id}
+                    trwa={x.akcja.rodzaj === 'odpowiedz' ? wysylana?.p.id === p.id && wysylana.odpowiedz === x.akcja.id : x.akcja.rodzaj === 'koszt' && otwierany}
                     onPress={() => (trwa ? undefined : dotkniecie(p, x))}
                   />
                 ))}

@@ -136,6 +136,8 @@ export function utworzWysylanie() {
         z.usun(p.id);
         return { rodzaj: 'zapisana' };
       }
+      // Serwer odpowiedział błędem: pytanie mogło w trakcie zapisu zejść z listy i wrócić. Bez sieci nie ma po co pytać.
+      if (w.blad.status >= 500) z.odNowa();
       if (w.blad.rodzaj !== 'odmowa') return { rodzaj: 'nieudana', zdanie: w.blad.komunikat, ponow: true };
       z.odNowa();
       if (w.blad.kod === 'question_closed' || w.blad.kod === 'not_found') {

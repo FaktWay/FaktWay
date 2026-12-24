@@ -236,10 +236,11 @@ describe('wysłanie odpowiedzi', () => {
     expect(pobierz.mock.calls[1]).toEqual(pobierz.mock.calls[0]);
   });
 
-  it('503 też zostawia pytanie z ponowieniem', async () => {
+  it('503 zostawia ponowienie i wczytuje listę: pytanie mogło z niej zejść na czas zapisu', async () => {
     const z = zestaw(odmowa(503, 'service_unavailable', 'x'));
     expect(await z.wyslij()).toMatchObject({ rodzaj: 'nieudana', ponow: true });
-    expect(z.odNowa).not.toHaveBeenCalled();
+    expect(z.odNowa).toHaveBeenCalledTimes(1);
+    expect(z.usun).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -308,6 +309,13 @@ describe('ekrany', () => {
 
   it('pytania pobierają się przy każdym powrocie na Pulpit i do aplikacji, bez czekania 2 minut', () => {
     expect(plik('komponenty/pulpit-konta.tsx')).toContain('useSwiezyPoPowrocie(() => void pytania.odswiez(), dane.bezSieci, 0)');
+  });
+
+  it('ekran trzyma wysyłane pytanie, a po „Zgadza się” i przed „Popraw” odświeża listę kosztów', () => {
+    const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
+    expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
+    expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
+    expect(ekran).toMatch(/if \(!koszty\.some\(\(k\) => k\.id === akcja\.id\)\) \{[^}]*await odswiezWydatki\(\)/);
   });
 
   it('bez zdań asystenta i bez długich myślników (D13)', () => {
