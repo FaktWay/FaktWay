@@ -77,10 +77,10 @@ describe('każda liczba ma źródło', () => {
     }
   });
 
-  it('poza zdrowotną żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
-    // Podpis `zdrowotna` sprawdza ksiegowosc-podpis-zdrowotnej.test.ts.
+  it('poza składkami ZUS i zdrowotną żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
+    // Podpisy `zus` i `zdrowotna`: ksiegowosc-podpis-zus.test.ts i ksiegowosc-podpis-zdrowotnej.test.ts.
     for (const p of LATA) {
-      for (const sekcja of SEKCJE.filter((x) => x !== 'zdrowotna')) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
+      for (const sekcja of SEKCJE.filter((x) => x !== 'zus' && x !== 'zdrowotna')) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
     }
   });
 });
@@ -182,10 +182,9 @@ describe('fail-closed', () => {
       expect.arrayContaining(['przecietneWynagrodzenieIvKw', 'ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys']),
     );
     const zus = brakujace(2027, ['zus']).find((b) => b.powod === 'brak_liczby');
-    const nieogloszone = ['prognozowanePrzecietneWynagrodzenie', 'stopaWypadkowaOdKwietnia'];
-    // Stopa Funduszu Pracy nie ma zatwierdzonej reguły i w pliku może być pusta (Z-023).
-    const pustaStopa = PARAMETRY[2027]!.zus.liczby.stopaFunduszPracy.wartosc === null ? ['stopaFunduszPracy'] : [];
-    expect([...(zus?.liczby ?? [])].sort()).toEqual([...nieogloszone, ...pustaStopa].sort());
+    // Prognozowane wynagrodzenie na 2027 r. jest ogłoszone (M.P. 2026 poz. 1098). Stopa Funduszu Pracy
+    // nie ma zatwierdzonej reguły, więc jest pusta (Z-023).
+    expect([...(zus?.liczby ?? [])].sort()).toEqual(['stopaFunduszPracy', 'stopaWypadkowaOdKwietnia']);
   });
 
   it('komunikaty dla klienta bez trybu rozkazującego i długich myślników (D8)', () => {
@@ -241,9 +240,9 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
   });
 
-  it('stopa Funduszu Pracy na 2026 r. to 2,45 % albo brak, nigdy inna liczba (Z-023)', () => {
+  it('stopa Funduszu Pracy jest pusta w obu latach, dopóki nie ma zatwierdzonej reguły (Z-023)', () => {
     // Pozostałe testy biorą stopę z `helpers/fundusz-pracy`, więc wartości z pliku pilnuje tylko ten.
-    expect([STOPA_FUNDUSZU_PRACY_PB, null]).toContain(p.zus.liczby.stopaFunduszPracy.wartosc);
+    for (const rok of LATA) expect(rok.zus.liczby.stopaFunduszPracy.wartosc, String(rok.rok)).toBeNull();
     expect(STOPA_FUNDUSZU_PRACY_PB).toBe(245);
   });
 

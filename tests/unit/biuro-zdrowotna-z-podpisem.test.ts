@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Kto widzi składkę zdrowotną po podpisie „księgowa AI, dwa klucze” (Z-018):
+ * Kto widzi składkę zdrowotną i składki ZUS po podpisie „księgowa AI, dwa klucze” (Z-018):
  * klient nie dostaje żadnej kwoty, tylko zdanie o biurze, a kwotę dostaje
  * sprawdzony pracownik biura, które prowadzi firmę.
  *
@@ -14,10 +14,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
-const m = vi.hoisted(() => ({ forma: 'ryczalt', przychodGr: 0, tabele: {} as Record<string, Record<string, unknown>[]> }));
+const m = vi.hoisted(() => ({ forma: 'ryczalt', etap: 'preferencyjny', chorobowe: true, przychodGr: 0, tabele: {} as Record<string, Record<string, unknown>[]> }));
 
 const wersje = () => [
-  { id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: 'preferencyjny', zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false },
+  { id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: m.etap, zusOd: '2026-01-01', chorobowe: m.chorobowe, nrsZus: null, najem: false },
 ];
 // Telefon nie pokazuje miesięcy z przyszłości, więc „dziś” jest po rozliczanych miesiącach.
 vi.mock('@/lib/format/warsaw-date', async (orig) => ({ ...(await orig<typeof import('@/lib/format/warsaw-date')>()), todayInWarsaw: () => '2027-03-02' }));
@@ -72,6 +72,7 @@ const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 
 beforeEach(() => {
+  Object.assign(m, { forma: 'ryczalt', etap: 'preferencyjny', chorobowe: true, przychodGr: 100_000 });
   m.tabele = {
     global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
     biuro_klienci: [{ biuro_id: 'biuro-A', tenant_id: FIRMA }],
@@ -125,5 +126,31 @@ describe('składka zdrowotna z podpisem z pliku: kto widzi kwotę', () => {
     const { dane } = await zdrowotna('2026-10', 'pracownik');
     expect(JSON.stringify(dane)).not.toContain('49835');
     expect(JSON.stringify(dane)).toContain(TYLKO_BIURO);
+  });
+});
+
+describe('składki ZUS z podpisem z pliku: kto widzi kwotę', () => {
+  const zus = async (miesiac: string, biuro?: string) => {
+    const dane = await czytajTenMiesiac(baza, FIRMA, miesiac, biuro ? { odbiorca: { biuro } } : {});
+    return { dane, pozycja: dane.ok ? dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne') : undefined };
+  };
+
+  it.each([
+    ['preferencyjne z chorobową, październik 2026', '2026-10', true, 45_618],
+    ['preferencyjne bez chorobowej, październik 2026', '2026-10', false, 42_086],
+    ['preferencyjne bez chorobowej, styczeń 2027', '2027-01', false, 43_347],
+  ])('%s: pracownik biura ma kwotę, klient i obcy pracownik nie', async (_opis, miesiac, chorobowe, kwotaGr) => {
+    m.chorobowe = chorobowe;
+    expect((await zus(miesiac, 'pracownik')).pozycja).toMatchObject({ ok: true, kwotaGr });
+    for (const osoba of [undefined, 'z-innego-biura']) {
+      const { dane } = await zus(miesiac, osoba);
+      expect(JSON.stringify(dane)).toContain('Kwoty z tej części (składki ZUS) pokazujemy tylko biuru rachunkowemu');
+      expect(JSON.stringify(dane)).not.toContain(String(kwotaGr));
+    }
+  });
+
+  it.each(['2026-10', '2027-01'])('pełne składki za %s: także pracownik biura ma brak, bo nie ma stopy Funduszu Pracy', async (miesiac) => {
+    m.etap = 'pelny';
+    expect((await zus(miesiac, 'pracownik')).pozycja).toMatchObject({ ok: false, brak: expect.stringContaining('Fundusz Pracy') });
   });
 });
