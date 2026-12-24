@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   client: null as unknown,
   pytania: true as boolean | Error,
   agentWylaczony: false,
+  kategoria: null as unknown,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
 }));
 
@@ -27,6 +28,10 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 vi.mock('@/lib/flo/db-types', async (orig) => ({
   ...(await orig<typeof import('@/lib/flo/db-types')>()),
   floDb: () => m.client,
+}));
+vi.mock('@/lib/categorization', async (orig) => ({
+  ...(await orig<typeof import('@/lib/categorization')>()),
+  categorizeExpense: async () => m.kategoria,
 }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async (wpis: (typeof m.dziennik)[number]) => void m.dziennik.push(wpis) }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
@@ -426,6 +431,15 @@ describe('opisanie kosztu w aplikacji', () => {
     expect(inne.map((k) => wiersz(k.id).status)).toEqual(['open', 'open', 'open']);
     expect(db.tables.flo_decisions).toEqual([]);
     expect(await wynik(await odpowiedz(pytanie, 'zgadza_sie'))).toEqual([409, 'question_closed']);
+  });
+
+  it('kwota podana w złotych zamyka pytanie o nią, także gdy nowa kategoria zostawia koszt do opisania', async () => {
+    const koszt = dodajKoszt({ ocr_extracted_data: { currency: 'AED' }, is_deductible: false, categorization_method: 'ai_claude', categorization_confidence: 0.6 });
+    const pytanie = dodajKarte(przeglad(koszt, 'AED'));
+    m.kategoria = { kpir_column: 'col_10', category_label: 'Towary', method: 'ai_claude', confidence: 0.9 };
+    expect((await opisz(koszt, { confirmPlnAmounts: true })).status).toBe(200);
+    expect(db.tables.expenses[0]).toMatchObject({ is_reviewed: false, kpir_column: 'col_10' });
+    expect(wiersz(pytanie.id).status).toBe('expired');
   });
 
   it('koszt w walucie bez potwierdzonych złotych zostaje do opisania, więc pytanie dalej czeka', async () => {
