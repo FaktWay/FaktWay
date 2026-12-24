@@ -13,11 +13,12 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
+import { pytanieOKorekteDlaTelefonu, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 export type DotyczyPytania = PytanieTelefonu['dotyczy'];
-export type RodzajPytania = 'okres_uslugi';
+export type RodzajPytania = Pytanie['rodzaj'];
 
 /**
  * Cztery powody z R-0039-v4, a do nich `korekta` (poprawia fakturę, której nie da się odnaleźć, a firma ma usługi
@@ -186,8 +187,8 @@ export const uwagaOkresu = (o: OkresFaktury | null | undefined, dzienZDat: strin
 // ─── Pytanie dla telefonu ────────────────────────────────────────────────────
 
 /** Pytanie znalezione przy odczycie roku; `miesiace`: gdzie je pokazać (także po odpowiedzi, żeby dało się ją zmienić). */
-export interface Pytanie {
-  rodzaj: RodzajPytania;
+export interface PytanieOOkres {
+  rodzaj: 'okres_uslugi';
   dotyczy: Extract<DotyczyPytania, 'faktura' | 'szablon'>;
   dotyczyId: string;
   faktura: FakturaDoPytania;
@@ -199,14 +200,17 @@ export interface Pytanie {
   miesiace: string[];
 }
 
+/** Pytanie o okres (Z-074) albo o korektę (Z-076, `korekty.ts`). */
+export type Pytanie = PytanieOOkres | PytanieOKorekte;
+
 /** Okno dozwolonych odpowiedzi na pytanie, dla `pozaOknem`. */
-export const oknoPytania = (p: Pytanie): Okno => (p.korekta ? 'korekta' : p.dotyczy);
+export const oknoPytania = (p: PytanieOOkres): Okno => (p.korekta ? 'korekta' : p.dotyczy);
 
 /** Pytania miesiąca, każde raz: faktury z jednego szablonu mają jedno. Bez odpowiedzi stoją pierwsze. */
 export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): Pytanie[] {
   const wynik = new Map<string, Pytanie>();
   for (const p of pytania) {
-    const klucz = kluczOdpowiedzi(p.dotyczy, p.dotyczyId);
+    const klucz = `${p.rodzaj}:${kluczOdpowiedzi(p.dotyczy, p.dotyczyId)}`;
     if (p.miesiace.includes(miesiac) && !wynik.has(klucz)) wynik.set(klucz, p);
   }
   return [...wynik.values()].sort((a, b) => Number(a.odpowiedz !== null) - Number(b.odpowiedz !== null) || a.faktura.dataWystawienia.localeCompare(b.faktura.dataWystawienia));
@@ -218,6 +222,7 @@ export const pytaniaOdczytu = (odczyt: { ok: true; pytania?: readonly Pytanie[] 
 export const kluczOdpowiedzi = (dotyczy: DotyczyPytania, id: string) => `${dotyczy}:${id}`;
 
 export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {
+  if (p.rodzaj === 'korekta') return pytanieOKorekteDlaTelefonu(p);
   const szablon = p.dotyczy === 'szablon';
   const { numer, dataWystawienia } = p.faktura;
   const nazwa = (przesuniecie: number) => (szablon ? '' : ` (${monthLabel(shiftMonth(miesiacDnia(dataWystawienia), przesuniecie))})`);

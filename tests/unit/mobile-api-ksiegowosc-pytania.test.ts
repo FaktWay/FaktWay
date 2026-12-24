@@ -175,9 +175,10 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     expect((await odpowiedz(PYTANIE)).status).toBe(422);
   });
 
-  it('w przeglądarce klient widzi samo zdanie: żaden ekran panelu nie ma pól odpowiedzi', () => {
+  it('w przeglądarce klient widzi samo zdanie: pola odpowiedzi ma tylko strona korekty, na jedno pytanie o nią (Z-076)', () => {
     const pliki = readdirSync('app/(dashboard)', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(pliki.length).toBeGreaterThan(100);
-    expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual([]);
+    expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual(['invoices/[id]/page.tsx']);
+    expect(readFileSync('app/(dashboard)/invoices/[id]/page.tsx', 'utf8')).not.toContain('zapiszOdpowiedz');
   });
 });

@@ -19,7 +19,7 @@ import {
   type OdpowiedzOkres,
   type OkresFaktury,
   type PowodOkresu,
-  type Pytanie,
+  type PytanieOOkres,
 } from '@/lib/ksiegowosc/pytania';
 
 export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
@@ -144,7 +144,7 @@ export interface KorektaOkresu {
 export interface OkresyFaktur {
   /** Po `id` faktury albo korekty; bez wpisu dzień przychodu wynika z dat. */
   okresy: Map<string, OkresFaktury>;
-  pytania: Pytanie[];
+  pytania: PytanieOOkres[];
 }
 
 const BEZ_OKRESOW = (): OkresyFaktur => ({ okresy: new Map(), pytania: [] });
@@ -212,7 +212,7 @@ export async function okresyFaktur(
   if (doPytania.length === 0 || (await firmaMaBiuro(tenantId))) return BEZ_OKRESOW();
 
   const wynik = BEZ_OKRESOW();
-  const pytania = new Map<string, Pytanie>();
+  const pytania = new Map<string, PytanieOOkres>();
   for (const { d, cel, odpowiedz, powod: p } of doPytania) {
     const wedlugOkresu = okresFaktury(d.rodzaj === 'korekta' ? { ...d, dataSprzedazy: null } : d, p, odpowiedz, d.rodzaj === 'korekta' ? 'korekta' : cel.dotyczy);
     const okres = d.rodzaj === 'korekta' && wedlugOkresu?.stan === 'dzien' ? okresKorekty({ dataWystawienia: d.dataWystawienia, bladRachunkowy: false }, wedlugOkresu) : wedlugOkresu;

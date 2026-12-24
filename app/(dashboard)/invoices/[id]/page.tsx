@@ -38,11 +38,13 @@ import { duplicateRecheckView, type DuplicateRecheckView } from '@/lib/ksef/dupl
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
-import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajPytanieOKorekte, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
+import { PytanieOKorekteForm } from '@/components/ksiegowosc/pytanie-o-korekte-form';
 import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -324,8 +326,33 @@ export default async function InvoiceDetailPage({
     correction_vat_rates: correctionEnvelopeVatRates(invoice.special_data),
   };
 
-  const majatek = await loadSprzedazMajatku(supabase, invoice, membership?.role ?? null);
-  const widok = <InvoiceDetailView key={initial.id} initial={initial} />;
+  const [majatek, pytanie] = await Promise.all([
+    loadSprzedazMajatku(supabase, invoice, membership?.role ?? null),
+    loadPytanieOKorekte(supabase, invoice, membership?.role ?? null),
+  ]);
+  const faktura = <InvoiceDetailView key={initial.id} initial={initial} />;
+  const widok = pytanie ? (
+    <>
+      {faktura}
+      <Card className="mt-6 shadow-none print:hidden">
+        <CardContent>
+          {'komunikat' in pytanie ? (
+            <p className="text-muted-foreground text-xs">Nie wiemy teraz, do którego miesiąca należy ta korekta. {pytanie.komunikat}</p>
+          ) : (
+            <PytanieOKorekteForm
+              key={JSON.stringify(pytanie)}
+              firma={invoice.tenant_id as string}
+              miesiac={(invoice.issue_date as string).slice(0, 7)}
+              pytanie={pytanieDlaTelefonu(pytanie)}
+              przyczyna={pytanie.przyczyna}
+            />
+          )}
+        </CardContent>
+      </Card>
+    </>
+  ) : (
+    faktura
+  );
   if (!majatek) return widok;
 
   return (
@@ -351,6 +378,20 @@ export default async function InvoiceDetailPage({
       </Card>
     </>
   );
+}
+
+/** Pytanie programu o tę korektę (Z-076): odpowiada na nie właściciel, administrator i księgowa firmy, także z biura. */
+async function loadPytanieOKorekte(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  invoice: { id: unknown; tenant_id: unknown; direction: unknown; ksef_status: unknown; invoice_kind: unknown; invoice_type: unknown; issue_date: unknown },
+  role: string | null,
+) {
+  if (invoice.direction !== 'outgoing' || invoice.ksef_status !== 'accepted' || !role || !['owner', 'admin', 'accountant'].includes(role)) return null;
+  if (rodzajFaktury(invoice.invoice_kind as string | null, invoice.invoice_type as string | null) !== 'korekta') return null;
+  const client = supabase as unknown as SupabaseClient;
+  const tenantId = invoice.tenant_id as string;
+  if ((await stanEwidencji(client, tenantId)) !== 'wlaczony') return null;
+  return czytajPytanieOKorekte(client, tenantId, { id: invoice.id as string, dataWystawienia: invoice.issue_date as string });
 }
 
 /**

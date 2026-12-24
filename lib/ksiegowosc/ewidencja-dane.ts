@@ -50,6 +50,7 @@ import {
   type RodzajFaktury,
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
+import type { PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -647,6 +648,13 @@ export async function czytajFakturyRoku(
     if (e instanceof BrakFakturyPierwotnej) return { ok: false, komunikat: komunikatBrakuPierwotnej(e.numerKorekty) };
     return { ok: false, komunikat: KOMUNIKAT_ODCZYT };
   }
+}
+
+/** Pytanie o jedną korektę dla jej strony w przeglądarce (Z-076); `null`: program o nic nie pyta, `komunikat`: roku nie da się teraz odczytać. */
+export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {
+  const w = await czytajFakturyRoku(client, tenantId, Number(korekta.dataWystawienia.slice(0, 4)), { kurs: async () => ({ found: false, reason: 'no_table_before' }) });
+  if (!w.ok) return { komunikat: w.komunikat };
+  return w.pytania.find((p): p is PytanieOKorekte => p.rodzaj === 'korekta' && p.dotyczyId === korekta.id) ?? null;
 }
 
 export async function czytajEwidencje(

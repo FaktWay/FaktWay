@@ -115,6 +115,7 @@
       "sciezki": [
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
         "lib/ksiegowosc/{korekty,korekty-dane}.ts",
+        "components/ksiegowosc/pytanie-o-korekte-form.tsx",
         "supabase/migrations/00267_*.sql",
         "app/actions/ksiegowosc-ewidencja.ts",
         "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",

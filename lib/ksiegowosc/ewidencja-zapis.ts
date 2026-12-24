@@ -11,7 +11,8 @@ import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type 
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
-import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
+import { brakWOdpowiedzi, odczytajOdpowiedzKorekta, type OdpowiedzKorekta, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
+import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu, type OdpowiedzOkres, type Pytanie, type PytanieOOkres } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -262,9 +263,22 @@ export interface OdpowiedzWejscie {
 const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświeżeniu księgi widać aktualne pytania.';
 const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
 
+type OdmowaOdpowiedzi = { komunikat: string; pole: string } | null;
+/** Odczyt i sprawdzenie odpowiedzi według rodzaju pytania. */
+const RODZAJE = {
+  okres_uslugi: {
+    odczytaj: odczytajOdpowiedzOkres,
+    odmowa: (p: Pytanie, o: unknown): OdmowaOdpowiedzi =>
+      pozaOknem(o as OdpowiedzOkres, p.faktura, oknoPytania(p as PytanieOOkres)) ? { komunikat: KOMUNIKAT_POZA_OKNEM, pole: 'do' } : null,
+  },
+  korekta: { odczytaj: odczytajOdpowiedzKorekta, odmowa: (p: Pytanie, o: unknown): OdmowaOdpowiedzi => brakWOdpowiedzi(p as PytanieOKorekte, o as OdpowiedzKorekta) },
+};
+
+/** Rolę sprawdza wołający, a drugi raz funkcja w bazie (na pytanie o korektę odpowiada też księgowa). */
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
-  if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
-  const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
+  if (w.rodzaj !== 'okres_uslugi' && w.rodzaj !== 'korekta') return { success: false, error: NIE_MA_PYTANIA };
+  const rodzaj = RODZAJE[w.rodzaj];
+  const odczytana = rodzaj.odczytaj(w.dotyczy, w.odpowiedz);
   if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
 
   // Forma z ustawień na ten miesiąc, ten sam wyłącznik i ten sam odczyt co ekran (`ledgerForMobile`): na pytanie, które
@@ -280,7 +294,8 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   const stan = kpir ? await stanKpir(ctx.client, ctx.tenantId) : await stanEwidencji(ctx.client, ctx.tenantId);
   if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, kpir ? KPIR_NIEDOSTEPNA : NIEDOSTEPNE) };
   try {
-    if (await firmaMaBiuro(ctx.tenantId)) return { success: false, error: FIRMA_Z_BIUREM };
+    // Od miesiąca korekty zależy składka zdrowotna, więc o nią pytamy także firmę z biurem (Z-076).
+    if (w.rodzaj === 'okres_uslugi' && (await firmaMaBiuro(ctx.tenantId))) return { success: false, error: FIRMA_Z_BIUREM };
   } catch {
     return { success: false, error: BLAD_ZAPISU };
   }
@@ -289,9 +304,10 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   const ksiega = kpir ? await czytajKpir(ctx.client, ctx.tenantId, rok, { wersje }) : await czytajEwidencje(ctx.client, ctx.tenantId, rok, { wersje });
   // Odmowa, której ponowienie nie zmieni (np. faktury bez środowiska KSeF), wraca własnym zdaniem.
   if (!ksiega.ok) return { success: false, error: ksiega.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : ksiega.komunikat };
-  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
+  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.rodzaj === w.rodzaj && p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
   if (!pytanie) return { success: false, error: NIE_MA_PYTANIA };
-  if (pozaOknem(odczytana.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
+  const odmowa = rodzaj.odmowa(pytanie, odczytana.odpowiedz);
+  if (odmowa) return { success: false, error: odmowa.komunikat, pole: odmowa.pole };
 
   // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji, docs/runbooks/wgrywanie-migracji.md). Migracja
   // jest na `main` z nagłówkiem PRZED, więc noc wgrywa ją przed tą trasą; parametry sprawdza test na bazie.
@@ -306,6 +322,7 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   // Faktura albo szablon zniknęły między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.
   if (!error && code === 'not_found') return { success: false, error: NIE_MA_PYTANIA };
   if (error || (status !== 'saved' && status !== 'unchanged')) return { success: false, error: BLAD_ZAPISU };
+  if (w.rodzaj === 'korekta') revalidatePath(`/invoices/${pytanie.dotyczyId}`);
   // Ta strona pokazuje obie księgi, ewidencję i KPiR modułu; okres zmienia też kwoty w „Ten miesiąc”.
   revalidatePath('/reports/ewidencja');
   revalidatePath('/reports/ten-miesiac');
