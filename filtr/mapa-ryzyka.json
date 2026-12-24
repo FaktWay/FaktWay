@@ -1076,6 +1076,7 @@
         "components/invoices/invoice-form-parts/validation-message.ts",
         "components/invoices/invoice-form-parts/validation-issues.ts",
         "components/invoices/invoice-row-types.ts",
+        "lib/biuro/powrot.ts",
         "components/settings/finora/format-date.ts",
         "app/(dashboard)/(koszty)/inbox/_components/inbox-rows.ts",
         "components/onboarding/actions.ts",
