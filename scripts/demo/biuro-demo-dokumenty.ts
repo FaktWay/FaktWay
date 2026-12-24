@@ -363,7 +363,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     throw new Error('Wyłącznik killFloAgent jest włączony, więc pytania o koszty nie powstaną. Dokumentów nie zmieniam. Wyłącz go w /admin i uruchom skrypt ponownie.');
   }
   // Operacje przed wpłatami, a koszty i wpłaty przed fakturami, bo na nie wskazują. Reguły kosztów i powiadomienia
-  // zostają po odpowiedziach z pokazu: reguła zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
+  // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
   for (const tabela of [
     'payment_imports', 'payments', 'categorization_rules', 'app_notifications', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
     'biuro_kwoty', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
