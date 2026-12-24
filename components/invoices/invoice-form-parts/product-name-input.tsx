@@ -16,6 +16,10 @@ const CONTRACTOR_PRICE_MISSING_NET = 'Cennik tego kontrahenta nie ma ceny netto 
 const CONTRACTOR_PRICE_MISSING_GROSS = 'Cennik tego kontrahenta nie ma ceny brutto tego produktu, więc cenę brutto wpiszesz sam.';
 const NO_GROSS_PRICE = 'Produkt nie ma w katalogu ceny brutto, więc cenę brutto pozycji wpiszesz albo sprawdzisz w polu ceny.';
 
+/** Katalog i cenniki kontrahentów są w złotych, więc faktura w innej walucie nie bierze z nich ceny (Z-109). */
+const foreignCurrencyText = (currency: string) =>
+  `Ceny w katalogu są w złotych, a faktura jest w ${currency}, więc cenę pozycji wpiszesz albo sprawdzisz w polu ceny.`;
+
 /** Firma zwolniona z VAT, produkt ze stawką z podatkiem: stawka pozycji zostaje, klient widzi dlaczego. */
 function exemptRateText(p: ProductSuggestion): string {
   const rate = p.vatRate ? PRODUCT_VAT_RATE_LABELS[p.vatRate] : '';
@@ -49,6 +53,9 @@ function exemptRateText(p: ProductSuggestion): string {
  * brutto wstawioną wcześniej z katalogu (jak PKWiU i GTU) i mówi, że cenę
  * trzeba wpisać; cena wpisana ręcznie zostaje. Faktura w cenach netto bierze
  * cenę netto jak dotąd, bez ceny brutto w pozycji.
+ *
+ * Faktura w walucie innej niż złoty nie dostaje ceny wcale: 1 000 zł stałoby się 1 000 EUR.
+ * Pole ceny zostaje puste, a cena wpisana ręcznie zostaje; pod polem jest zdanie dlaczego.
  */
 export function ProductNameInput({
   form,
@@ -70,6 +77,8 @@ export function ProductNameInput({
   const catalogPkwiu = useRef<string | null>(null);
   /** GTU wstawione z katalogu do tej pozycji (do cofnięcia przy produkcie bez GTU). */
   const catalogGtu = useRef<string | null>(null);
+  /** Cena netto wstawiona z katalogu do tej pozycji (do cofnięcia, gdy faktura zmieni potem walutę). */
+  const catalogNet = useRef<number | null>(null);
   /** Cena brutto wstawiona z katalogu do tej pozycji (do cofnięcia przy produkcie bez ceny brutto). */
   const catalogGross = useRef<number | null>(null);
   const pricesGross = useWatch({ control: form.control, name: 'pricesGross' }) === true;
@@ -79,13 +88,37 @@ export function ProductNameInput({
 
   const field = form.register(`lines.${index}.name`);
 
+  /** Waluta obca: cena z katalogu wstawiona wcześniej i nietknięte zero znikają, cena wpisana ręcznie zostaje. */
+  function clearCatalogPrices(opts: { shouldDirty: boolean; shouldTouch: boolean; shouldValidate: boolean }) {
+    const net = form.getValues(`lines.${index}.unitPriceNet`);
+    if (form.getValues('pricesGross') === true) {
+      // Ukryte pole ceny netto musi być liczbą, inaczej zatrzymałoby zapis (`ustawCenyBrutto`).
+      if (net === catalogNet.current) form.setValue(`lines.${index}.unitPriceNet`, 0, opts);
+    } else if (net === 0 || net === catalogNet.current) {
+      // NaN to puste pole ceny, tak samo jak po ręcznym wyczyszczeniu (`valueAsNumber`).
+      form.setValue(`lines.${index}.unitPriceNet`, Number.NaN, opts);
+    }
+    if (catalogGross.current !== null && form.getValues(`lines.${index}.unitPriceGross`) === catalogGross.current) {
+      form.setValue(`lines.${index}.unitPriceGross`, undefined, opts);
+    }
+    catalogNet.current = null;
+    catalogGross.current = null;
+  }
+
   function choose(p: ProductSuggestion): string | null {
     const opts = { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted };
     form.setValue(`lines.${index}.name`, p.name, opts);
     form.setValue(`lines.${index}.unit`, p.unit, opts);
-    if (p.priceNet !== null) form.setValue(`lines.${index}.unitPriceNet`, p.priceNet, opts);
+    const currency = form.getValues('currency')?.trim().toUpperCase() || 'PLN';
+    const foreign = currency !== 'PLN';
+    if (foreign) {
+      clearCatalogPrices(opts);
+    } else if (p.priceNet !== null) {
+      form.setValue(`lines.${index}.unitPriceNet`, p.priceNet, opts);
+      catalogNet.current = p.priceNet;
+    }
     let grossNote: string | null = null;
-    if (form.getValues('pricesGross') === true) {
+    if (!foreign && form.getValues('pricesGross') === true) {
       if (p.priceGross !== null) {
         form.setValue(`lines.${index}.unitPriceGross`, p.priceGross, opts);
         catalogGross.current = p.priceGross;
@@ -99,7 +132,7 @@ export function ProductNameInput({
     }
     // Cennik kontrahenta zastępuje cenę z katalogu w całości: brak ceny netto nie zostawia
     // ceny z poprzedniej podpowiedzi bez słowa.
-    const contractorNote = p.contractorPrice
+    const contractorNote = p.contractorPrice && !foreign
       ? [CONTRACTOR_PRICE_USED, !form.getValues('pricesGross') && p.priceNet === null ? CONTRACTOR_PRICE_MISSING_NET : null]
           .filter(Boolean)
           .join(' ')
@@ -131,7 +164,8 @@ export function ProductNameInput({
       catalogGtu.current = null;
     }
     const exemptNote = keepExemptRate ? exemptRateText(p) : null;
-    return [contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
+    const currencyNote = foreign ? foreignCurrencyText(currency) : null;
+    return [currencyNote, contractorNote, exemptNote, grossNote].filter(Boolean).join(' ') || null;
   }
 
   return (

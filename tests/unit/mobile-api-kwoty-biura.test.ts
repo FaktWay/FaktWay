@@ -61,6 +61,8 @@ type Kwota = ReturnType<typeof skladka>;
 
 let kwoty: Kwota[];
 let biura: unknown[];
+/** `biuro_rodzaj_klienta` (00268). */
+let rodzaj: unknown;
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
 let pytanieOPoprzednie: unknown;
@@ -98,6 +100,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     case 'memberships':
       return eq('organization_id') === ORG_A ? Response.json(jeden ? { role: KONTA[kto].rola } : [{ role: KONTA[kto].rola }]) : Response.json([]);
     case 'rpc/biuro_klienta': return Response.json(biura);
+    case 'rpc/biuro_rodzaj_klienta': return Response.json(((await request.json()) as { p_tenant: string }).p_tenant === ORG_A ? rodzaj : null);
     case 'rpc/moi_klienci_biura': return Response.json(KONTA[kto].zBiura ? [{ tenant_id: eq('tenant_id') }] : []);
     case 'rpc/moje_poprzednio_zaplacone':
       pytanieOPoprzednie = await request.json();
@@ -145,6 +148,7 @@ beforeEach(() => {
   fake.flaga.mockReset().mockImplementation(async (nazwa) => flagi[nazwa] ?? false);
   kwoty = [skladka({}), skladka({ id: ZDROWOTNA_V1, rodzaj: 'zdrowotna', kwota_gr: 43_258 }), skladka({ id: CUDZA, tenant_id: ORG_B })];
   biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
+  rodzaj = 'dzialalnosc';
   profile = [{ id: 'p1', valid_from: '2026-01-01', forma: 'skala', stawka_domyslna: null, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: NRS, najem: false }];
   poprzednie = [];
   awarie = {};
@@ -177,6 +181,25 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     }
   });
 
+  it('spółka z biurem: osobny stan ze zdaniem i żadnej liczby, także gdy w bazie są wysłane kwoty; zapłaty nie oznaczy (Z-109)', async () => {
+    rodzaj = 'spolka';
+    for (const wBazie of [[], kwoty]) {
+      kwoty = wBazie;
+      const r = await pobierz();
+      expect(r.status).toBe(200);
+      const tekst = await r.clone().text();
+      expect(await r.json()).toEqual({ biuro: { nazwa: 'Biuro testowe' }, stan: 'spolka', zdanie: 'Kwoty do zapłaty za spółkę biuro podaje poza aplikacją.' });
+      expect(tekst).not.toMatch(/\d/);
+    }
+    expect(await kodBledu(await zaplata(ZUS_V1))).toEqual([404, 'not_found']);
+    expect(wywolania).not.toContain('rpc/klient_oznacz_zaplacone');
+  });
+
+  it.each([[null], ['fundacja']])('rodzaj firmy %j to 503, a nie „czeka”', async (zly) => {
+    rodzaj = zly;
+    expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
+  });
+
   it('po wysłaniu: dwie kwoty z terminami i przelewem, podatki bez kwoty, bez danych pracownika', async () => {
     const r = await pobierz();
     const tekst = await r.clone().text();
@@ -204,7 +227,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((po.pozycje[0] as KwotaOdBiura).przelew).toContain('PUE ZUS');
     // Żadnych faktur, kosztów ani rozliczeń: nie ma z czego policzyć kwoty od nowa.
     expect(new Set(wywolania)).toEqual(new Set([
-      'memberships', 'rpc/biuro_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
+      'memberships', 'rpc/biuro_klienta', 'rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
     ]));
   });
 
@@ -259,6 +282,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
 
   it('firma bez biura i wyłączona flaga: biuro null i nic więcej', async () => {
     biura = [];
+    rodzaj = 'spolka';
     expect(await (await pobierz()).json()).toEqual({ biuro: null });
     biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
     flagi.biuroEnabled = false;
@@ -274,7 +298,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });
 
-  it.each(['biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
+  it.each(['rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
     awarie = { [sciezka]: awaria };
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });

@@ -1,6 +1,7 @@
 /**
  * Powiadomienia od biura dla firmy klienta (Z-033): o pytaniach i o wysłanych
- * kwotach. Sam zapis w `app_notifications`, bez push (Z-049).
+ * kwotach. Sam zapis w `app_notifications`, bez push (Z-049). Pracownicy biura, które
+ * prowadzi firmę, ich nie dostają (warunek w `app_notification_publish`, 00268).
  *
  * Są dodatkiem do pracy, która już się udała (karty pytań, wysłane kwoty), więc
  * zapis nie rzuca: błąd idzie do logu i Sentry i wraca jako `blad`.
@@ -12,12 +13,13 @@ import { publishAppNotification } from '@/lib/app-notifications/publish';
 import { biuroKwotyNotification, biuroPytaniaNotification, kluczKwotBiura } from '@/lib/app-notifications/texts';
 import type { AppNotificationInput } from '@/lib/app-notifications/types';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export type WynikPowiadomienia =
-  /** `nowe`: ile osób dostało wpis teraz; 0, gdy ten sam wpis już był. */
+  /** `nowe`: ile osób dostało wpis teraz; 0, gdy ten sam wpis już był albo w firmie są tylko pracownicy biura. */
   | { status: 'zapisane'; nowe: number }
   /** Firma nie ma biura albo biura są wyłączone. */
   | { status: 'bez_biura' }
@@ -47,8 +49,9 @@ export function powiadomOKwotach(tenantId: string, miesiac: string, wersja: numb
 
 /**
  * Firmy z `wersje` (firma → wysłana wersja kwot) bez żadnego wpisu o tej wersji: zapis padł albo praca
- * urwała się po wysłaniu. Zapis to jeden INSERT dla wszystkich członków firmy, więc jeden wpis znaczy komplet. Klucz serwisowy, bo RLS oddaje każdemu tylko jego wpisy;
- * firmy podaje wołający, już po sprawdzeniu dostępu. Błąd odczytu rzuca.
+ * urwała się po wysłaniu. Zapis to jeden INSERT dla wszystkich odbiorców w firmie, więc jeden wpis znaczy komplet. Firmy, w której
+ * są tylko pracownicy biura, tu nie ma: nikt nie dostanie wpisu, więc zaległość nigdy by nie zniknęła. Klucz serwisowy, bo RLS oddaje
+ * każdemu tylko jego wpisy; firmy podaje wołający, już po sprawdzeniu dostępu. Błąd odczytu rzuca.
  */
 export async function firmyBezPowiadomieniaOKwotach(miesiac: string, wersje: ReadonlyMap<string, number>): Promise<Set<string>> {
   const klucze = [...new Set([...wersje.values()].map((w) => kluczKwotBiura(miesiac, w)))];
@@ -59,7 +62,12 @@ export async function firmyBezPowiadomieniaOKwotach(miesiac: string, wersje: Rea
     return q.order('id', { ascending: true }).limit(limit);
   });
   const sa = new Set(wpisy.map((w) => `${w.tenant_id} ${w.object_key}`));
-  return new Set([...wersje].filter(([firma, wersja]) => !sa.has(`${firma} ${kluczKwotBiura(miesiac, wersja)}`)).map(([firma]) => firma));
+  const bez = [...wersje].filter(([firma, wersja]) => !sa.has(`${firma} ${kluczKwotBiura(miesiac, wersja)}`)).map(([firma]) => firma);
+  if (bez.length === 0) return new Set();
+  const { data, error } = await (db as unknown as KlientRpc).rpc('biuro_firmy_z_odbiorca', { p_tenants: bez });
+  if (error || !Array.isArray(data)) throw new Error(`odbiorcy powiadomień: ${error?.message ?? 'odpowiedź poza kształtem z 00268'}`);
+  const zOdbiorca = new Set<unknown>(data);
+  return new Set(bez.filter((firma) => zOdbiorca.has(firma)));
 }
 
 async function powiadom(

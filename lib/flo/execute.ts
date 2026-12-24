@@ -265,7 +265,7 @@ export async function executeProposal(
     stateError = e instanceof Error ? e.message : 'nieznany błąd';
   }
 
-  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją ze zgody, która zamknęła kartę, więc ta nie zostawia wpisu „executed”.
   if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
     await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
     return { ok: true };
