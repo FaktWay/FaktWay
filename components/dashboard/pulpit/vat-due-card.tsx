@@ -70,7 +70,7 @@ export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, 
                   />
                 }
               />
-              <Line dataKey="vat" type="linear" dot={false} stroke="var(--color-vat)" strokeWidth={3} />
+              <Line dataKey="vat" type="linear" dot={note ? { r: 2 } : false} stroke="var(--color-vat)" strokeWidth={3} />
             </LineChart>
           </ChartContainer>
         )}
