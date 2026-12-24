@@ -71,6 +71,8 @@ async function dokumenty() {
     funkcje: await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled, exports_enabled', FIRMY, 'tenant_id'),
     logowanie: await wiersze('tenants', 'id, ksef_credentials_encrypted', FIRMY, 'id', 'id'),
     rodzaje: await wiersze('flo_kind_flags', 'tenant_id, kind, enabled', FIRMY, 'tenant_id').then((w) => w.map((x) => JSON.stringify(x)).sort()),
+    wplaty: await wiersze('payments', 'id, invoice_id, amount, payment_date, bank_import_id', FIRMY),
+    operacje: await wiersze('payment_imports', 'id, transaction_id, booking_date, amount, matched_payment_id, is_matched', FIRMY),
     komplety: await wiersze('biuro_miesiace', 'tenant_id, miesiac, dokumenty_komplet_o', FIRMY, 'tenant_id'),
   };
 }
@@ -188,6 +190,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     vi.stubEnv('DATABASE_URL', getRlsTestDatabaseUrl());
     vi.stubEnv('KSEF_ENV', 'test');
     vi.stubEnv('BIURO_DEMO_HASLO', PASS);
+    vi.stubEnv('BIURO_DEMO_HASLO_KLIENTA', PASS);
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     await usunObca();
     const zapisy = [
@@ -269,10 +272,13 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     }
   });
 
-  it('karty powstają przy etapie 0, każda o nieopisanym koszcie spoza KSeF w złotych', async () => {
-    const karty = await wiersze('flo_proposals', 'tenant_id, kind, status, payload, body', FIRMY, 'topic_key');
+  it('karty powstają przy etapie 0, a każda karta kosztu ze zdjęcia jest o nieopisanym koszcie spoza KSeF w złotych', async () => {
+    const wszystkie = await wiersze('flo_proposals', 'tenant_id, kind, status, payload, body', FIRMY, 'topic_key');
+    const karty = wszystkie.filter((k) => k.kind === 'expense.review');
     const koszty = new Map((await wiersze('expenses', 'id, tenant_id, source, ksef_invoice_id, is_reviewed', FIRMY)).map((k) => [k.id, k]));
-    expect(new Set(karty.map((k) => k.tenant_id)).size).toBe(9);
+    expect(new Set(wszystkie.map((k) => k.tenant_id)).size).toBe(9);
+    // Pozostałe siedem firm „czeka” ma od Z-038 tylko pytania nowych rodzajów.
+    expect(karty).toHaveLength(2);
     for (const k of karty) {
       expect(k).toMatchObject({ kind: 'expense.review', status: 'open' });
       const payload = k.payload as { expenseId: string; issues: string[] };
@@ -283,9 +289,10 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect((await admin.from('flo_rollout').select('stage').eq('kind', 'expense.review').single()).data).toEqual({ stage: 0 });
     const rodzaje = await wiersze('flo_kind_flags', 'tenant_id, kind, enabled, reason', FIRMY, 'tenant_id');
     expect(rodzaje.filter((r) => r.kind === 'expense.missing' && r.enabled === false)).toHaveLength(60);
-    expect(rodzaje.filter((r) => r.kind !== 'expense.missing')).toEqual(
-      [...FIRMY].sort().map((tenant_id) => ({ tenant_id, kind: 'expense.review', enabled: true, reason: 'Biuro demo: pytania o koszty' })),
-    );
+    for (const kind of ['expense.review', 'expense.rule', 'expense.vehicle', 'payment.unknown']) {
+      expect(rodzaje.filter((r) => r.kind === kind && r.enabled === true), kind).toHaveLength(60);
+    }
+    expect(rodzaje).toHaveLength(5 * 60);
   });
 
   it('zadania i alarmy KSeF nie widzą żadnej firmy ani faktury demo', async () => {
@@ -422,7 +429,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await obca()).toEqual(obcaPrzed);
     for (const wiersze of Object.values(await dokumenty())) expect(wiersze).not.toEqual([]);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
-    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags']) {
+    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
       expect(await wiersze(tabela, 'tenant_id', FIRMY, 'tenant_id'), tabela).toEqual([]);
     }
     expect(await obca()).toEqual(obcaPrzed);

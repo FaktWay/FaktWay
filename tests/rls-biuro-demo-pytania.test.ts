@@ -1,0 +1,262 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Z-038 na prawdziwej bazie: pytania, bank, konto klienta i pliki JPK biura demo.
+ * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka), flagi globalne, wspólne w bazie
+ * testowej dla wszystkich plików, i podpisy sekcji składek w parametrach roku.
+ */
+const m = vi.hoisted(() => ({ admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown> }));
+vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.klient(org), createAdminClient: () => m.admin }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
+  ...(await oryginal<object>()),
+  getGlobalFlag: async () => false,
+  getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled',
+}));
+
+import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { czytajWyslaneKwoty, wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
+import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
+import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import { czyPytanieDoKlienta, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import { listOpen } from '@/lib/flo/proposals';
+import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
+import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
+import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
+import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim() &&
+    process.env.RLS_TEST_DATABASE_URL?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const bezSesji = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+const admin: SupabaseClient = environment
+  ? createClient(environment.url, environment.serviceRoleKey, bezSesji)
+  : (null as unknown as SupabaseClient);
+m.admin = admin;
+
+const MIESIAC = '2026-11';
+const HASLA = { [KONTO_EMAIL]: 'RlsDemoBiuro2026Aa!', [KLIENT_EMAIL]: 'RlsDemoKlient2026Bb!' };
+const FIRMY = FIRMY_DEMO.map((f) => f.id);
+const KLIENT = FIRMY_DEMO[NR_KLIENTA]!.id;
+const SPOLKA = FIRMY_DEMO[NR_SPOLKI_JPK]!.id;
+
+async function sesja(email: keyof typeof HASLA, firma: string): Promise<SupabaseClient> {
+  const c = createClient(environment!.url, environment!.anonKey, { ...bezSesji, global: { headers: { 'x-active-org': firma } } });
+  const { error } = await c.auth.signInWithPassword({ email, password: HASLA[email]! });
+  if (error) throw error;
+  return c;
+}
+const biuro = (firma: string) => sesja(KONTO_EMAIL, firma);
+m.klient = biuro;
+
+async function wiersze<T = Record<string, unknown>>(tabela: string, kolumny: string, firmy: string[] = FIRMY): Promise<T[]> {
+  const { data, error } = await admin.from(tabela).select(kolumny).in('tenant_id', firmy);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+  return data as T[];
+}
+
+type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; payload: Record<string, unknown> };
+const otwarte = async (firmy?: string[]) =>
+  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, payload', firmy)).filter((k) => k.status === 'open');
+const tytuly = async () => (await otwarte([KLIENT])).map((k) => k.title).sort();
+const PYTANIA_KLIENTA = ['Przelew 2 300,00 zł. Co to było?', 'Stacja Paliw Kanisterek, 284,60 zł. Do którego auta?'];
+
+/** Klient odpowiada na każde otwarte pytanie firmy pierwszą odpowiedzią z karty. */
+async function odpowiedz(tenantId: string): Promise<number> {
+  const karty = await listOpen(tenantId);
+  for (const k of karty) {
+    const wynik = await approveFloProposal({ tenantId, userId: KLIENT_ID, role: 'owner' }, k.id, k.approvalVersion!, { value: k.odpowiedzi?.[0]?.id });
+    expect(wynik, k.title).toEqual({ ok: true });
+  }
+  return karty.length;
+}
+
+async function stany(): Promise<Record<string, number>> {
+  const { data, error } = await (await biuro(KLIENT)).rpc('biuro_stan_miesiaca', { p_miesiac: `${MIESIAC}-01`, p_ksef_environment: 'test' });
+  if (error) throw error;
+  const ile: Record<string, number> = {};
+  for (const w of data as BiuroStanMiesiacaRow[]) ile[`${w.rodzaj}/${stanKlienta(w)}`] = (ile[`${w.rodzaj}/${stanKlienta(w)}`] ?? 0) + 1;
+  return ile;
+}
+const STANY = {
+  'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,
+};
+
+async function miesiacKlienta(): Promise<DaneKlienta> {
+  const wynik = await czytajMiesiacKlienta(KLIENT, MIESIAC);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return wynik.dane;
+}
+
+/** Ta sama droga co trasa kontroli pliku: odczyt sesją biura, porównanie, a ocena po trzech potwierdzeniach. */
+async function ocena(firma: string, plik: string) {
+  const xml = readFileSync(plik, 'utf8');
+  expect(await validateJpkV7m(xml)).toEqual({ valid: true, errors: [] });
+  const jpk = parseJpkV7mXml(xml);
+  if (!jpk.ok) throw new Error(jpk.komunikat);
+  const porownanie = porownajZJpk(await czytajFakturyFirmy(await biuro(firma), firma, MIESIAC, jpk.plik), jpk.plik);
+  if (!porownanie.ok) throw new Error(porownanie.komunikat);
+  return ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+}
+
+describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', { timeout: 60_000 }, () => {
+  const katalog = mkdtempSync(path.join(tmpdir(), 'biuro-demo-'));
+  const [plikSpolki, plikKlienta] = [path.join(katalog, 'spolka.xml'), path.join(katalog, 'klient.xml')];
+  const wypisane: unknown[] = [];
+
+  beforeAll(async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', environment!.url);
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', environment!.serviceRoleKey);
+    vi.stubEnv('DATABASE_URL', getRlsTestDatabaseUrl());
+    vi.stubEnv('KSEF_ENV', 'test');
+    vi.stubEnv('BIURO_DEMO_HASLO', HASLA[KONTO_EMAIL]!);
+    vi.stubEnv('BIURO_DEMO_HASLO_KLIENTA', HASLA[KLIENT_EMAIL]!);
+    for (const metoda of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, metoda).mockImplementation((...a) => void wypisane.push(...a));
+    await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
+  }, 60_000);
+
+  afterAll(async () => {
+    rmSync(katalog, { recursive: true, force: true });
+    if (!hasDatabase) return;
+    await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }, 60_000);
+
+  it.each(['BIURO_DEMO_HASLO', 'BIURO_DEMO_HASLO_KLIENTA'])('bez %s odmawia, zanim powstanie biuro, konto albo plik', async (zmienna) => {
+    const haslo = process.env[zmienna]!;
+    vi.stubEnv(zmienna, '');
+    try {
+      await expect(uruchom(['--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
+    } finally {
+      vi.stubEnv(zmienna, haslo);
+    }
+    expect((await admin.from('biura').select('id').eq('id', BIURO_ID)).data).toEqual([]);
+    for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
+    expect(existsSync(plikSpolki)).toBe(false);
+  });
+
+  it('po uruchomieniu: dwa pytania u klienta, jedna karta „Zawsze tak?”, stany firm bez zmian, a na wyjściu nie ma haseł', async () => {
+    wypisane.push(await uruchom(['--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta]));
+    expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
+    expect((await otwarte()).filter((k) => k.kind === 'expense.rule')).toHaveLength(1);
+    expect(await stany()).toEqual(STANY);
+    const wyjscie = JSON.stringify(wypisane);
+    expect(wyjscie).toContain(KLIENT_EMAIL);
+    for (const haslo of Object.values(HASLA)) expect(wyjscie).not.toContain(haslo);
+  });
+
+  it('konto klienta jest właścicielem tylko tej jednej firmy', async () => {
+    const { data } = await admin.from('memberships').select('organization_id, role, status').eq('user_id', KLIENT_ID);
+    expect(data).toEqual([{ organization_id: KLIENT, role: 'owner', status: 'active' }]);
+  });
+
+  it('powiadomienie o pytaniach ma tylko firma z kontem klienta', async () => {
+    const wpisy = await wiersze<{ tenant_id: string; user_id: string; kind: string; title: string }>('app_notifications', 'tenant_id, user_id, kind, title');
+    expect(new Set(wpisy.map((w) => w.tenant_id))).toEqual(new Set([KLIENT]));
+    expect(wpisy.find((w) => w.user_id === KLIENT_ID)).toMatchObject({ kind: 'biuro_pytania', title: 'Biuro Demo: 2 krótkie pytania' });
+  });
+
+  it('ocena JPK: spółka ma 86 z 87 zgodnych i jeden błąd, a działalność ma w pliku każdą fakturę z tą samą kwotą', async () => {
+    const spolka = await ocena(SPOLKA, plikSpolki);
+    expect(spolka.liczby).toMatchObject({ razem: 87, zgodne: 86, brakWPliku: 1, doSprawdzenia: 0, informacje: 0, niezgodneKwoty: 0, wierszeDoSprawdzenia: 0 });
+    expect(spolka.faktury[0]).toMatchObject({ wynik: 'blad', kod: 'brak_w_pliku', rejestr: 'sprzedaz' });
+    expect(spolka.podsumowanie).toBe('86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku');
+
+    const klient = await ocena(KLIENT, plikKlienta);
+    expect(klient.tryb).toBe('dopasowanie');
+    expect(klient.liczby.razem).toBeGreaterThan(8);
+    expect(klient.liczby).toMatchObject({ tejSamejKwoty: klient.liczby.razem, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 });
+  });
+
+  it('po dwóch odpowiedziach zostają dwa wyjątki, a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
+    const parametry = PARAMETRY[2026]!;
+    const podpisy = [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila];
+    parametry.zus.sprawdzila = parametry.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    try {
+      expect(await odpowiedz(KLIENT)).toBe(2);
+      const dane = await miesiacKlienta();
+      expect(dane.pytania).toEqual({ ok: true, dane: [] });
+      expect(dane.koszty.ok && dane.koszty.dane.miesiac.every((k) => k.opisany)).toBe(true);
+      const zaplacone = (await wiersze<{ booking_date: string }>('payment_imports', 'booking_date', [KLIENT])).filter((o) => o.booking_date.startsWith(MIESIAC));
+      expect(zaplacone.length).toBeGreaterThan(0);
+      expect(dane.bank).toEqual({ ok: true, dane: { czekaja: 0, rozliczone: zaplacone.length, czekajaKomplet: true, rozliczoneKomplet: true } });
+
+      const { otwarte: doObejrzenia, bledy } = wyjatki(dane);
+      expect(bledy).toEqual([]);
+      expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
+      const pracownik = await biuro(KLIENT);
+      for (const w of doObejrzenia) {
+        const { error } = await pracownik.rpc('biuro_sprawdz_wyjatek', { p_tenant: KLIENT, p_miesiac: `${MIESIAC}-01`, p_klucz: w.klucz });
+        expect(error).toBeNull();
+      }
+      const poSprawdzeniu = await miesiacKlienta();
+      expect(wyjatki(poSprawdzeniu)).toEqual({ otwarte: [], bledy: [] });
+
+      if (!poSprawdzeniu.wyliczenie.ok || !poSprawdzeniu.wyliczenie.dane) throw new Error('brak wyliczenia');
+      const kwoty = kwotyKlienta(poSprawdzeniu.wyliczenie.dane).flatMap((k) =>
+        k.stan === 'kwota' ? [{ rodzaj: k.rodzaj, kwota_gr: k.kwotaGr, termin: k.termin }] : [],
+      );
+      // Składki preferencyjne bez chorobowego i zdrowotna z ryczałtu przy przychodzie do 60 000 zł, za listopad 2026 r.
+      expect(kwoty).toEqual([
+        { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
+        { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
+      ]);
+      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty)).toEqual({ ok: true, wersja: 1 });
+      expect(await wyslijKwotyKlientom(pracownik, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
+      expect(await czytajWyslaneKwoty(await sesja(KLIENT_EMAIL, KLIENT), KLIENT, MIESIAC)).toMatchObject({ ok: true, kwoty });
+    } finally {
+      [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila] = podpisy as [typeof parametry.zus.sprawdzila, typeof parametry.zdrowotna.sprawdzila];
+    }
+  });
+
+  it('każde otwarte pytanie jest pytaniem do klienta, jest ważne prawie rok i da się na nie odpowiedzieć', async () => {
+    await uruchom([]);
+    const karty = await otwarte();
+    expect(karty).toHaveLength(Object.values(PYTANIA_FIRM).flat().length);
+    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
+    for (const k of karty) {
+      const koszt = koszty.get(String(k.payload.expenseId));
+      const zaTrzystaDni = new Date(Date.now() + 300 * 86_400_000);
+      expect(czyPytanieDoKlienta({ ...k, kind: k.kind as Parameters<typeof czyPytanieDoKlienta>[0]['kind'], status: 'open' }, koszt ? { ...koszt, polaczonaKopia: false } : null, zaTrzystaDni), k.title).toBe(true);
+    }
+    let odpowiedzi = 0;
+    for (const firma of new Set(karty.map((k) => k.tenant_id))) odpowiedzi += await odpowiedz(firma);
+    expect(odpowiedzi).toBe(karty.length);
+    // Zgoda na „Zawsze tak?” zostawia regułę, która zmieniłaby następny pokaz.
+    expect(await wiersze('categorization_rules', 'id')).not.toEqual([]);
+  });
+
+  it('ponowne uruchomienie i --reset przywracają oba pytania po udzielonych odpowiedziach', async () => {
+    expect(await tytuly()).toEqual([]);
+    await uruchom([]);
+    expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
+    expect(await wiersze('categorization_rules', 'id')).toEqual([]);
+
+    await odpowiedz(KLIENT);
+    expect(await uruchom(['--reset'])).toContain('firmy (60)');
+    for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
+    await uruchom([]);
+    expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
+    expect(await stany()).toEqual(STANY);
+  });
+});

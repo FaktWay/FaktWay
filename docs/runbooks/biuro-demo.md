@@ -1,8 +1,8 @@
 # Biuro demo na bazie testowej
 
-Skrypt `scripts/demo/biuro-demo.ts` zakłada biuro „Biuro Demo”, jedno konto z rolą `wlasciciel`
-i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12 skala, 8 liniowy) i 15 spółek.
-Konto ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
+Skrypt `scripts/demo/biuro-demo.ts` zakłada biuro „Biuro Demo”, konto biura z rolą `wlasciciel`,
+konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12 skala, 8 liniowy) i 15 spółek.
+Konto biura ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
 i przy każdym uruchomieniu takie same.
 
 Do firm skrypt dokłada dokumenty jednego miesiąca (domyślnie listopad 2026) i mniejszą historię z trzech
@@ -11,7 +11,7 @@ poprzednich. Na ekranach biura wychodzi z tego:
 | Firmy | Stan w miesiącu demo |
 |---|---|
 | 31 działalności | gotowe do zatwierdzenia |
-| 9 działalności | czekają na odpowiedź klienta: 1-2 pytania o koszt ze zdjęcia |
+| 9 działalności | czekają na odpowiedź klienta: od 1 do 3 pytań |
 | 5 działalności | do decyzji biura: koszt od nowego dostawcy albo wyraźnie większy niż zwykle |
 | 12 spółek | dokumenty oznaczone jako kompletne |
 | 3 spółki | brakuje dokumentów |
@@ -19,6 +19,34 @@ poprzednich. Na ekranach biura wychodzi z tego:
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+
+## Firma z kontem klienta
+
+Całą drogę miesiąca pokazuje jedna działalność: „Remonty Gipsoria” (ryczałt, płatnik VAT, składki
+preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
+
+1. Klient ma dwa pytania: do którego auta jest paliwo za 284,60 zł i czym był przelew na 2 300,00 zł.
+   Odpowiada na nie w aplikacji na telefon.
+2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
+   Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
+3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
+   gdy sekcje składek w parametrach roku mają podpis księgowej. Bez podpisu stoi tam „brak” z powodem.
+
+Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
+bez dokumentu aplikacja nie zapisuje.
+
+Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed uruchomieniem skryptu flaga `biuroEnabled` jest włączona.
+
+## Pliki JPK_V7M do kontroli
+
+Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
+
+| Opcja | Firma | Co pokaże kontrola |
+|---|---|---|
+| `--plik-jpk` | „Meblorytm sp. z o.o.”, 87 faktur | 86 zgodnych i jeden błąd: w pliku nie ma jednej faktury sprzedaży. Najpierw trzeba potwierdzić trzy grupy zdań |
+| `--plik-jpk-klient` | „Remonty Gipsoria” | każda faktura jest w pliku z tą samą kwotą |
+
+Plików nie wysyłaj do urzędu: firmy, osoba i kwoty są zmyślone.
 
 ## Zmienne
 
@@ -28,11 +56,11 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | zakładanie, `--nazwa`, `--logo` |
 | `KSEF_ENV` | dokumenty: `test` albo `demo`, to samo co w aplikacji na tej bazie. Przy innym środowisku aplikacja pokaże firmom dane przykładowe |
-| `BIURO_DEMO_HASLO` | pierwsze uruchomienie: hasło konta `biuro-demo@ksef-saas.test`. Nie zapisuj go w repo |
+| `BIURO_DEMO_HASLO`, `BIURO_DEMO_HASLO_KLIENTA` | każde uruchomienie poza `--reset`: hasła kont `biuro-demo@ksef-saas.test` i `klient-demo@ksef-saas.test`. Skrypt ich nie wypisuje. Nie zapisuj ich w repo |
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00245.
+Baza musi mieć migracje do 00254.
 
 ## Polecenia
 
@@ -44,7 +72,7 @@ pnpm tsx scripts/demo/biuro-demo.ts
 
 **To polecenie odtwarza dokumenty od zera.** Z 60 firm demo znikają wszystkie faktury, koszty, pytania,
 odpowiedzi, zatwierdzenia i kwoty, także dodane ręcznie na pokazie, a wraca zestaw z tabeli wyżej.
-Wracają też połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
+Znikają też wpłaty, operacje bankowe, powiadomienia i reguły kosztów tych firm. Wracają połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
 Gdy polecenie skończy się błędem w trakcie, część dokumentów może zniknąć: uruchom je jeszcze raz.
 Po podłączeniu firmy demo do KSeF na pokazie zrób `--reset` i załóż biuro od nowa.
 Uruchom je przed każdym pokazem. Firm dopisanych do biura ręcznie nie dotyka.
@@ -55,14 +83,20 @@ Inny miesiąc, zakończony i nie wcześniejszy niż kwiecień 2026 (daty się pr
 pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10
 ```
 
+Do tego pliki JPK_V7M (można podać jeden z nich). Foldery muszą istnieć, a dokumenty wracają do stanu początkowego:
+
+```bash
+pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk ./spolka.xml --plik-jpk-klient ./klient.xml
+```
+
 Nazwa i logo (PNG albo JPEG do 2 MB). Zostają do następnej zmiany albo do resetu, a dokumentów to
-polecenie nie zmienia, chyba że ma też `--miesiac`:
+polecenie nie zmienia, chyba że ma też `--miesiac` albo plik JPK:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts --nazwa "Biuro na pokaz" --logo ./logo.png
 ```
 
-Usunięcie biura demo, jego konta i firm razem z dokumentami:
+Usunięcie biura demo, obu kont i firm razem z dokumentami:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts --reset
@@ -73,6 +107,8 @@ usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędz
 
 ## Kiedy skrypt odmawia
 
+- **„Brakuje zmiennej …”**: ustaw zmienną z komunikatu. Przy brakującym haśle nic jeszcze nie zostało zapisane.
+- **„Pytania firmy … nie powstały”**: dokumenty są już nowe, a część pytań może nie istnieć. Uruchom skrypt jeszcze raz.
 - **„wskazuje produkcję”**: adres bazy albo magazynu plików jest w naszej domenie albo na serwerze
   z `.agents/infra.env`, albo środowisko ma znacznik `production`. Popraw `.env.local`.
 - **„bez pełnego .agents/infra.env”**: adres jest zdalny, a skrypt nie zna adresów produkcji.
@@ -85,7 +121,7 @@ usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędz
 - **„Ustaw KSEF_ENV”**: bez tej zmiennej nie wiadomo, w którym środowisku firmy mają być połączone z KSeF.
 - **„Wyłącznik killFloAgent jest włączony”**: bez agenta FLO nie powstaną pytania do klientów. Wyłącz go
   na bazie testowej (`/admin`) i uruchom skrypt jeszcze raz. Dokumenty są nietknięte.
-- **„ma dane poza firmami biura demo”** (`--reset`): na konto demo wskazują wiersze tabel z komunikatu,
+- **„ma dane poza firmami biura demo”** (`--reset`): na konto z komunikatu wskazują wiersze tabel z komunikatu,
   np. skrzynka na koszty innej firmy. Aplikacja ich nie usuwa: usuń je albo przepisz na inne konto
   w bazie testowej i powtórz reset, albo postaw bazę od nowa.
 - **„plik logo został w magazynie”** (`--reset`): dane są usunięte, został sam plik. Usuń go z magazynu
@@ -96,4 +132,4 @@ tunele do bazy.
 
 ## Zmiana hasła konta
 
-Skrypt nie zmienia hasła istniejącego konta. Zrób `--reset` i załóż biuro od nowa.
+Skrypt nie zmienia hasła istniejącego konta: zmienna z innym hasłem nic wtedy nie robi. Zrób `--reset` i załóż biuro od nowa.
