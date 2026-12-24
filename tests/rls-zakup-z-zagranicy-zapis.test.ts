@@ -141,6 +141,28 @@ describe.skipIf(!hasDatabase)('zakup z zagranicy: zapis odpowiedzi na prawdziwej
     }
   });
 
+  it.each(['wlasciciel', 'administrator', 'pracownik', 'ksiegowa', 'biuro'] as const)('kto widzi koszt, widzi też odpowiedź i dzień usługi, więc VAT jest taki sam: %s', async (osoba) => {
+    const [zUsluga, zObcymVat] = [await koszt(KLIENT, { issue_date: '2027-03-20' }), await koszt(KLIENT, { vat_amount: 80, gross_amount: 930 })];
+    await zapisz('biuro', zUsluga, KLIENT, 'tak', '2026-12-15');
+    await zapisz('biuro', zObcymVat, KLIENT, 'obcy_vat');
+    const sesja = await jako(osoba, KLIENT);
+    await expect(odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2026-12-01', '2026-12-31')).rejects.toThrow('IE-77 z 20.03.2027');
+    expect([...(await odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2027-01-01', '2027-01-31'))]).toEqual([zObcymVat]);
+  });
+
+  it('kto nie ma dostępu do firmy, nie widzi ani odpowiedzi, ani kosztu, więc VAT bez odpowiedzi nie policzy', async () => {
+    const k = await koszt(KLIENT);
+    await zapisz('biuro', k, KLIENT);
+    const czlonek = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', KLIENT).eq('user_id', id.administrator);
+    const sesja = await jako('administrator', KLIENT);
+    expect((await czlonek('suspended')).error).toBeNull();
+    try {
+      for (const tabela of ['expenses', 'zakupy_z_zagranicy']) expect((await sesja.from(tabela).select('id').eq('tenant_id', KLIENT)).data).toEqual([]);
+    } finally {
+      await czlonek('active');
+    }
+  });
+
   it('brak roli, cudza firma, koszt z KSeF i zła odpowiedź: odmowa', async () => {
     const k = await koszt(SAMA);
     expect(await zapisz('pracownik', k, SAMA)).toBe('42501');

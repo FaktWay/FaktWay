@@ -170,13 +170,14 @@ interface Zapytanie {
 /**
  * Klient z sesji (RLS firmy) albo administracyjny; kształt ręczny: filtra po polu JSON ani tabeli z 00262 nie ma w typach.
  * 00262 jest na main i wgrywa się PRZED wdrożeniem, więc brak tabeli to błąd odczytu, a nie „brak odpowiedzi”.
+ * Polityka odczytu jest ta sama co przy `expenses` (aktywna firma), więc kto widzi koszt, widzi odpowiedź: rls-zakup-z-zagranicy-zapis.test.ts.
  */
 interface KlientBazy {
   from(tabela: 'expenses' | 'zakupy_z_zagranicy'): { select(kolumny: string, opcje?: { count: 'exact'; head: boolean }): Zapytanie };
 }
 
 const KOLUMNY = 'id, source, ksef_invoice_id, seller_nip, vat_amount, vat_rate, issue_date, document_number, ocr_extracted_data';
-/** Dzień usługi z odczytu zdjęcia (`service_date`, `lib/ocr/schema.ts`). */
+/** Dzień usługi z odczytu zdjęcia; schemat (`lib/ocr/schema.ts`) i `dzienUslugi` przepuszczają tylko RRRR-MM-DD. */
 const DZIEN_Z_ODCZYTU = 'ocr_extracted_data->>service_date';
 /** Tyle identyfikatorów mieści się w adresie jednego zapytania. */
 const PORCJA = 100;

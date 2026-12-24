@@ -270,6 +270,21 @@ describe('treść powodu (NZ-TRESC-04)', () => {
     expect(powod).toContain(biuro ? 'Rozlicza go biuro rachunkowe' : 'Rozlicza go księgowa');
   });
 
+  it('firma zwolniona z VAT: zdania bez trybu rozkazującego i długich myślników', async () => {
+    tabele.tenants[0]!.vat_exemption_basis = 'Art. 113 ust. 1 ustawy o VAT';
+    tabele.expenses = [reklamy(), reklamy({ id: 'drugi', document_number: 'US-5' }, BEZ_KRAJU)];
+    const komunikat = await komunikatVat();
+    expect(komunikat).toMatch(/koszt IE-77 .*Przy koszcie US-5 /);
+    expect(komunikat).not.toMatch(ZAKAZANE);
+    expect(komunikat).not.toMatch(/[—–]/);
+  });
+
+  it('dzień usługi w złym zapisie jest pomijany: zostaje miesiąc wystawienia', async () => {
+    tabele.expenses = [reklamy({}, { service_date: '31.12.2026' })];
+    expect((await vat('2026-12')).ok).toBe(true);
+    expect(await komunikatVat()).toContain('IE-77');
+  });
+
   it('więcej niż trzy dokumenty: trzy numery i liczba reszty', () => {
     expect(powodZakupuZZagranicy([1, 2, 3, 4, 5].map((n) => zakup(n)), false)).toContain('przy kosztach IE-1 z 12.01.2027, IE-2 z 12.01.2027, IE-3 z 12.01.2027 (i jeszcze 2) VAT');
   });
