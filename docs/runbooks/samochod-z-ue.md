@@ -31,7 +31,8 @@ VAT należy do tamtego miesiąca. Rozlicza się go poza FaktWay.
 W „Miesiącu klienta”, w miesiącu daty dokumentu, pracownik biura wpisuje fakty. Puste pole to „nie wiem”.
 Terminy są tylko w trzech grupach opisanych w `pojazd-z-ue-terminy.ts`; w każdym innym przypadku ekran
 mówi, którego faktu brakuje, i że część terminów to tylko 14 dni. Fakty nie zamykają sprawy i nie
-odblokowują VAT ani JPK_V7M, także przy marży i zakupie od osoby prywatnej.
+odblokowują VAT ani JPK_V7M, także przy marży i zakupie od osoby prywatnej. Dzień odbioru dużo przed fakturą
+dokłada brak VAT od miesiąca odbioru. Pomyłkę (np. zły rok) poprawia się w tym samym formularzu.
 Gdy dwie osoby zapisują naraz, druga dostaje odmowę, a jej wpisane dane zostają w formularzu.
 
 ## Operator

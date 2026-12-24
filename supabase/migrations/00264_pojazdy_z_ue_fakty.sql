@@ -48,6 +48,7 @@ BEGIN
     RAISE EXCEPTION 'invalid_facts' USING ERRCODE = '22023';
   END IF;
 
+  -- Kluczy i wartości baza nie sprawdza: przy odczycie czytajFakty() zamienia obce na „nie wiem”, a to nie daje terminu.
   -- Blokada ustawia dwa zapisy w kolejkę, więc drugi widzi fakty pierwszego.
   SELECT * INTO v_jest FROM public.pojazdy_z_ue AS p
    WHERE p.expense_id = p_expense_id AND p.tenant_id = p_tenant AND p.stan IN ('czeka', 'zalatwione')
@@ -64,6 +65,7 @@ BEGIN
      SET fakty = p_fakty, fakty_zmienil = v_user, fakty_zmieniono_o = v_teraz
    WHERE p.id = v_jest.id;
 
+  -- fakty mają NOT NULL i domyślne {} (00258), więc suma obiektów nie da NULL.
   -- W dzienniku same nazwy zmienionych pytań: VIN i numer rejestracyjny zostają przy sprawie.
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (p_tenant, v_user, 'expense.eu_vehicle_facts_changed', 'expense', p_expense_id,

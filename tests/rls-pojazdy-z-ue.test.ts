@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { sprawyZBazy } from '@/lib/biuro/pojazdy-z-ue-fakty';
-import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { bezPojazdowZUe, czytajPojazdyZUe, ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
 import { czytajFakty } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -278,6 +278,33 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       expect((await fakty('biuro_a', k, { vin: 'x'.repeat(5_000) })).status).toBe('22023');
       expect((await fakty('biuro_a', await koszt(), FAKTY)).status).toBe('nie_ma_sprawy');
       expect((await sprawy())[0]).toMatchObject({ fakty: czytajFakty({}), zmienionoO: null });
+    });
+
+    it('zapisane fakty nie zdejmują braku VAT: marża, osoba prywatna i „nie wiem”, także po załatwieniu', async () => {
+      const k = await zeZdjecia();
+      const okres = (od: string, doDnia: string) => ({ od, doDnia, koszty: [], vat: true });
+      let znane: string | null = null;
+      for (const stanSprawy of ['czeka', 'zalatwione']) {
+        if (stanSprawy === 'zalatwione') expect(await zmien('biuro_a', k, 'zalatwione')).toBe('zapisano');
+        for (const pola of [{ podatekNaFakturze: 'marza' }, { sprzedawca: 'osoba_prywatna' }, {}]) {
+          const wynik = await fakty('biuro_a', k, { ...FAKTY, ...pola, odbior: '2027-01-18' }, znane);
+          expect(wynik.status).toBe('zapisano');
+          znane = wynik.zmieniono_o!;
+          for (const m of [okres('2027-01-01', '2027-01-31'), okres('2026-12-01', '2026-12-31')]) {
+            await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, m)).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+          }
+        }
+      }
+      // Odbiór w listopadzie dokłada brak w listopadzie; październik liczy się jak zawsze.
+      expect((await fakty('biuro_a', k, { ...FAKTY, odbior: '2026-11-20' }, znane)).status).toBe('zapisano');
+      await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-11-01', '2026-11-30'))).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+      expect(await bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-10-01', '2026-10-31'))).toEqual([]);
+    });
+
+    it('zapis z pominięciem formularza: obce klucze i złe typy to przy odczycie „nie wiem”', async () => {
+      const k = await zeZdjecia();
+      expect((await fakty('biuro_a', k, { kraj: 'DE', moc: '110', odbior: 'wczoraj', aukcja: 'może', obcy: 1 })).status).toBe('zapisano');
+      expect((await sprawy())[0]!.fakty).toEqual({ ...czytajFakty({}), kraj: 'DE' });
     });
 
     it('dwa różne zapisy naraz: jeden wchodzi, drugi dowiaduje się o zmianie; ponowienie nic nie zmienia', async () => {
