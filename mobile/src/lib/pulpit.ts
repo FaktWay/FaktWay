@@ -90,6 +90,9 @@ export function kartaPulpitu(d: PulpitOdpowiedz): KartaPulpitu {
   };
 }
 
+/** Tyle Pulpit czyta z „Ten miesiąc”. */
+type Rozliczenie = Pick<TenMiesiacOdpowiedz, 'wlaczona' | 'braki' | 'pozycje'>;
+
 export type TerminPulpitu = { termin: string; pozycje: { rodzaj: string; nazwa: string; kwotaGr: number }[] };
 
 /**
@@ -97,7 +100,7 @@ export type TerminPulpitu = { termin: string; pozycje: { rodzaj: string; nazwa: 
  * faktycznym terminie, od najbliższego. Pozycja bez kwoty i zapłacona terminu
  * nie tworzy; przy wyłączonym module albo brakach nie ma żadnego.
  */
-export function terminyPulpitu(d: Pick<TenMiesiacOdpowiedz, 'wlaczona' | 'braki' | 'pozycje'> | undefined): TerminPulpitu[] {
+export function terminyPulpitu(d: Rozliczenie | undefined): TerminPulpitu[] {
   if (!d?.wlaczona || d.braki) return [];
   const grupy = new Map<string, TerminPulpitu['pozycje']>();
   for (const p of d.pozycje) {
@@ -108,6 +111,57 @@ export function terminyPulpitu(d: Pick<TenMiesiacOdpowiedz, 'wlaczona' | 'braki'
     grupy.set(p.termin.faktyczny, pozycje);
   }
   return [...grupy].map(([termin, pozycje]) => ({ termin, pozycje })).sort((a, b) => a.termin.localeCompare(b.termin));
+}
+
+/**
+ * Terminy i zdanie o nieudanym odczycie. Brak sekcji znaczy „nic do zapłaty”,
+ * więc błąd widać także przy starych danych. Przy wyłączonym module i brakach
+ * sekcji nie ma wcale.
+ */
+export function stanTerminow(ten: { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: Rozliczenie; blad?: string } | null): { terminy: TerminPulpitu[]; blad: string | undefined } {
+  const bezSekcji = ten?.dane && (!ten.dane.wlaczona || ten.dane.braki);
+  return { terminy: terminyPulpitu(ten?.dane), blad: bezSekcji ? undefined : ten?.blad };
+}
+
+export type StanDoPrzejrzenia =
+  | { rodzaj: 'szkielet' }
+  | { rodzaj: 'blad'; zdanie: string }
+  | { rodzaj: 'lista'; blad: string | undefined }
+  | { rodzaj: 'pusto' }
+  | { rodzaj: 'opisane' };
+
+/**
+ * „Do przejrzenia”. Stan konta podaje pustą listę także wtedy, gdy wydatków
+ * jeszcze nie wczytano, a faktury są z pamięci: pusta lista nie znaczy więc
+ * „wszystko opisane”, a po nieudanym odczycie widać błąd.
+ */
+export function stanDoPrzejrzenia(z: {
+  kosztow: number;
+  nieopisanych: number;
+  dane: { stan: 'ladowanie' | 'gotowe' | 'blad'; blad?: string; wydatkiBlad?: string; bezSieci: boolean };
+}): StanDoPrzejrzenia {
+  const { dane } = z;
+  // Przy błędzie całego pobrania zdanie nad listą daje już `NotaDanych`.
+  if (z.nieopisanych > 0) return { rodzaj: 'lista', blad: dane.wydatkiBlad };
+  if (dane.stan === 'ladowanie') return { rodzaj: 'szkielet' };
+  const zdanie = dane.wydatkiBlad ?? dane.blad;
+  if (zdanie || dane.stan === 'blad' || dane.bezSieci) return { rodzaj: 'blad', zdanie: zdanie ?? 'Spróbuj ponownie za chwilę.' };
+  return { rodzaj: z.kosztow === 0 ? 'pusto' : 'opisane' };
+}
+
+/**
+ * Plakietka „+123,00 zł wobec średniej”: wynik minus część średniego miesiąca
+ * za dni, które minęły. `null`: nie ma z czym porównać.
+ */
+export function porownanieZeSrednia(z: { wynikGr: number; sredniGr: number | null; dni: number; dniWMiesiacu: number }): number | null {
+  if (z.sredniGr === null || z.dni === 0) return null;
+  return z.wynikGr - Math.round((z.sredniGr * z.dni) / z.dniWMiesiacu);
+}
+
+/** Zakres osi wykresu z zapasem 8%: od zera, a przy stracie od kwoty ujemnej, żeby linia nie leżała na zerze. */
+export function skalaWyniku(punkty: number[], sredniGr: number | null): { min: number; maks: number } {
+  const wszystkie = [0, ...punkty, sredniGr ?? 0];
+  return { min: Math.min(...wszystkie) * 1.08, maks: Math.max(...wszystkie, 1) * 1.08 };
 }
 
 /** Litera (ma wielką i małą postać) albo cyfra; bez `\p{L}`, bo nie każda wersja Hermesa je zna. */

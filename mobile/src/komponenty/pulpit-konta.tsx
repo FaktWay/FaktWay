@@ -20,7 +20,7 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
-import { inicjalyFirmy, kartaPulpitu, terminyPulpitu } from '@/lib/pulpit';
+import { inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow } from '@/lib/pulpit';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
@@ -36,6 +36,11 @@ const ZRODLO: Record<Koszt['zrodlo'], string> = { ksef: 'KSeF', zdjecie: 'Zdjęc
 /** Prawdziwe konto może mieć setki nieopisanych kosztów: Pulpit pokazuje najnowsze, reszta jest w Kosztach. */
 const NAJWYZEJ_KOSZTOW = 5;
 
+/** Po powrocie do aplikacji pytamy, gdy ostatnie pytanie jest starsze (jak `SWIEZE_MS` w `stan/dane.tsx`). */
+const SWIEZE_MS = 2 * 60 * 1000;
+
+const nieOdswiezono = (blad: string | undefined) => (blad ? `Nie udało się odświeżyć: ${blad}` : undefined);
+
 /**
  * Pulpit jest pierwszą zakładką i nie zamyka się, więc sam odczyt przy
  * otwarciu nie wystarcza: po wystawieniu faktury, zapłacie albo nocy w tle
@@ -45,15 +50,20 @@ const NAJWYZEJ_KOSZTOW = 5;
 function useSwiezyPoPowrocie(odswiez: () => void, bezSieci: boolean) {
   const naWierzchu = useIsFocused();
   const pierwszyRaz = useRef(true);
-  const odswiezTeraz = useEffectEvent(odswiez);
+  const ostatnio = useRef(0);
+  const odswiezTeraz = useEffectEvent(() => {
+    ostatnio.current = Date.now();
+    odswiez();
+  });
   useEffect(() => {
     // Pierwsze pytanie wysyłają same odczyty.
     const poPowrocie = !pierwszyRaz.current;
     pierwszyRaz.current = false;
     if (!naWierzchu || bezSieci) return;
     if (poPowrocie) odswiezTeraz();
+    else ostatnio.current = Date.now();
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') odswiezTeraz();
+      if (s === 'active' && Date.now() - ostatnio.current > SWIEZE_MS) odswiezTeraz();
     });
     return () => sub.remove();
   }, [naWierzchu, bezSieci]);
@@ -61,7 +71,7 @@ function useSwiezyPoPowrocie(odswiez: () => void, bezSieci: boolean) {
 
 export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const router = useRouter();
-  const { koszty, dane } = useStanFaktur();
+  const { koszty, dane, dzis } = useStanFaktur();
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
   const firma = konto.firma;
@@ -86,7 +96,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         <EkranListy onOdswiez={dane.odswiez}>
           {dane.stan === 'blad' ? (
             <StanBledu dane={dane} tytul="Nie udało się wczytać Pulpitu" />
-          ) : konto.konto && dane.stan === 'gotowe' ? (
+          ) : konto.konto?.firmy.length === 0 && dane.stan === 'gotowe' ? (
             <StanPusty ikona="building2-line" tytul="Konto bez firmy" opis="Pulpit pokaże wynik, gdy dodasz firmę albo dołączysz do firmy na faktway.pl." akcja={{ tytul: 'Sprawdź ponownie', onPress: () => void dane.odswiez() }} />
           ) : (
             <Szkielet />
@@ -96,7 +106,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     );
   }
 
-  const terminy = terminyPulpitu(ten?.dane);
+  const { terminy, blad: bladTerminow } = stanTerminow(ten);
   return (
     <Ekran pasek={pasek}>
       <EkranListy gradient="pod-paskiem" onOdswiez={odswiez}>
@@ -109,19 +119,19 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
 
         <DoPrzejrzenia koszty={koszty} dane={dane} />
 
-        {ten?.dane && terminy.length > 0 ? (
-          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} bezKarty>
+        {terminy.length > 0 ? (
+          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={nieOdswiezono(bladTerminow)} bezKarty>
             <KartyTerminow
-              dzis={ten.dane.dzis}
+              dzis={dzis}
               terminy={terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
               onPress={() => router.push('/ksiegowosc')}
             />
           </Sekcja>
-        ) : ten?.stan === 'blad' ? (
+        ) : bladTerminow ? (
           // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
           <Sekcja naglowek="Nadchodzące">
-            <Wiersz tytul="Nie udało się wczytać terminów" podtytul={ten.blad} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
-            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void ten.odswiez()} />
+            <Wiersz tytul="Nie udało się wczytać terminów" podtytul={bladTerminow} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
+            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void ten?.odswiez()} />
           </Sekcja>
         ) : null}
 
@@ -168,14 +178,14 @@ function Wynik({ pulpit }: { pulpit: StanOdczytu<PulpitOdpowiedz> }) {
   const karta = kartaPulpitu(pulpit.dane);
   if (karta.rodzaj === 'podlacz') {
     return (
-      <Sekcja>
+      <Sekcja stopka={nieOdswiezono(pulpit.blad)}>
         <Wiersz tytul={karta.tytul} podtytul={karta.zdanie} akcja strzalka onPress={() => router.push('/wiecej/ustawienia/ksef')} />
       </Sekcja>
     );
   }
   if (karta.rodzaj === 'blad') {
     return (
-      <Sekcja>
+      <Sekcja stopka={nieOdswiezono(pulpit.blad)}>
         <Wiersz tytul={karta.tytul} podtytul={karta.zdanie} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
         <Wiersz tytul="Faktury w KSeF" wartosc={karta.faktury} wartoscKolor="etykieta" strzalka onPress={() => router.push('/faktury')} />
         <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void pulpit.odswiez()} />
@@ -198,7 +208,7 @@ function Wynik({ pulpit }: { pulpit: StanOdczytu<PulpitOdpowiedz> }) {
         { wartosc: kwota(karta.kosztyGr), podpis: 'koszty', onPress: () => router.push('/koszty') },
         { wartosc: karta.faktury, podpis: 'faktur w KSeF', onPress: () => router.push('/faktury') },
       ]}
-      uwagi={pulpit.blad ? [...karta.uwagi, `Nie udało się odświeżyć: ${pulpit.blad}`] : karta.uwagi}
+      uwagi={[...karta.uwagi, nieOdswiezono(pulpit.blad)].filter((u) => u !== undefined)}
     />
   );
 }
@@ -208,24 +218,31 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
   const kolory = useKolory();
   const router = useRouter();
   const nieopisane = koszty.filter((k) => k.doOpisania);
-  const blad = dane.wydatkiBlad ?? (dane.stan === 'blad' ? dane.blad : undefined);
+  const stan = stanDoPrzejrzenia({ kosztow: koszty.length, nieopisanych: nieopisane.length, dane });
   const naglowekAkcja = { tytul: 'Koszty', onPress: () => router.push('/koszty') };
 
-  if (koszty.length === 0 && dane.stan === 'ladowanie') return <SzkieletListy wiersze={2} etykieta="Wczytujemy koszty" />;
-  if (koszty.length === 0 && blad) {
+  if (stan.rodzaj === 'szkielet') return <SzkieletListy wiersze={2} etykieta="Wczytujemy koszty" />;
+  if (stan.rodzaj === 'blad') {
     return (
       <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
-        <Wiersz tytul="Nie udało się wczytać kosztów" podtytul={blad} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
+        <Wiersz tytul="Nie udało się wczytać kosztów" podtytul={stan.zdanie} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
         <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void dane.odswiez()} />
       </Sekcja>
     );
   }
-  if (nieopisane.length === 0) {
+  if (stan.rodzaj === 'pusto') {
+    return (
+      <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
+        <Wiersz tytul="Nie ma kosztów na liście" podtytul="Koszty, które trzeba opisać, pojawią się tutaj." />
+      </Sekcja>
+    );
+  }
+  if (stan.rodzaj === 'opisane') {
     return (
       <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja}>
         <Wiersz
           tytul={dane.wydatkiPelne ? 'Wszystko opisane' : 'Najnowsze koszty są opisane'}
-          podtytul="Nowe faktury kosztowe z KSeF pojawią się tutaj."
+          podtytul="Koszty, które trzeba opisać, pojawią się tutaj."
           ikona="checkbox-circle-line"
           ikonaKolor="sukces"
         />
@@ -233,7 +250,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
     );
   }
   return (
-    <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja} stopka="Dotknij, żeby przypisać kategorię i kolumnę KPiR.">
+    <Sekcja naglowek="Do przejrzenia" naglowekAkcja={naglowekAkcja} stopka={nieOdswiezono(stan.blad) ?? 'Dotknij, żeby przypisać kategorię i kolumnę KPiR.'}>
       {nieopisane.slice(0, NAJWYZEJ_KOSZTOW).map((k) => {
         const brutto = kwota(k.brutto, k.walutaKwot ?? 'PLN');
         return (
@@ -250,7 +267,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
           />
         );
       })}
-      {nieopisane.length > NAJWYZEJ_KOSZTOW ? <Wiersz tytul={`Zobacz wszystkie (${nieopisane.length})`} akcja strzalka onPress={() => router.push('/koszty')} /> : null}
+      {nieopisane.length > NAJWYZEJ_KOSZTOW ? <Wiersz tytul={dane.wydatkiPelne ? `Zobacz wszystkie (${nieopisane.length})` : 'Zobacz wszystkie'} akcja strzalka onPress={() => router.push('/koszty')} /> : null}
     </Sekcja>
   );
 }

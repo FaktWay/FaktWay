@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import type { PozycjaRozliczeniaTelefonu } from '../../mobile/src/lib/api/kontrakt';
 import type { PulpitFirmy, PulpitPrzykladowy } from '../../mobile/src/lib/api/kontrakt-pulpit';
 import { doZaplatyGr } from '../../mobile/src/lib/do-zaplaty';
-import { inicjalyFirmy, kartaPulpitu, terminyPulpitu } from '../../mobile/src/lib/pulpit';
+import { inicjalyFirmy, kartaPulpitu, porownanieZeSrednia, skalaWyniku, stanDoPrzejrzenia, stanTerminow, terminyPulpitu } from '../../mobile/src/lib/pulpit';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 
@@ -208,6 +208,79 @@ describe('terminyPulpitu: „Nadchodzące” z rozliczenia miesiąca', () => {
   });
 });
 
+describe('stanTerminow: brak sekcji znaczy „nic do zapłaty”, więc błąd zawsze widać', () => {
+  const zapytanie = { stan: 'gotowe' as const, dane: rozliczenie([pozycja({})]) };
+
+  it('nieudane odświeżenie zostawia terminy i dopisuje zdanie', () => {
+    expect(stanTerminow(zapytanie)).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: undefined });
+    expect(stanTerminow({ ...zapytanie, blad: 'Brak internetu.' })).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: 'Brak internetu.' });
+  });
+
+  it('błąd widać także bez danych i przy pustych starych danych', () => {
+    expect(stanTerminow({ stan: 'blad', blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([]), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+  });
+
+  it('w czasie ładowania, przy wyłączonym module i brakach nie ma nic, także błędu', () => {
+    expect(stanTerminow({ stan: 'ladowanie' })).toEqual({ terminy: [], blad: undefined });
+    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([], { wlaczona: false }), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: undefined });
+    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([], { braki: ['Uzupełnij.'] }), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: undefined });
+  });
+});
+
+describe('stanDoPrzejrzenia: „Wszystko opisane” tylko po udanym odczycie', () => {
+  const gotowe = { stan: 'gotowe' as const, bezSieci: false };
+
+  it('opisane koszty z udanego odczytu', () => {
+    expect(stanDoPrzejrzenia({ kosztow: 3, nieopisanych: 0, dane: gotowe })).toEqual({ rodzaj: 'opisane' });
+  });
+
+  it('pusta lista to „nie ma kosztów”, nie „opisane” (brak odczytu wygląda tak samo)', () => {
+    expect(stanDoPrzejrzenia({ kosztow: 0, nieopisanych: 0, dane: gotowe })).toEqual({ rodzaj: 'pusto' });
+  });
+
+  it.each([
+    ['wydatki padły, faktury przyszły', { ...gotowe, wydatkiBlad: 'Błąd odczytu.' }, 'Błąd odczytu.'],
+    ['bez sieci, faktury z pamięci', { ...gotowe, bezSieci: true, blad: 'Brak internetu.' }, 'Brak internetu.'],
+    ['nic się nie wczytało', { stan: 'blad' as const, bezSieci: false, blad: 'Błąd serwera.' }, 'Błąd serwera.'],
+  ])('%s: błąd, także przy starej liście bez kosztów do opisania', (_opis, dane, zdanie) => {
+    for (const kosztow of [0, 3]) expect(stanDoPrzejrzenia({ kosztow, nieopisanych: 0, dane })).toEqual({ rodzaj: 'blad', zdanie });
+  });
+
+  it('nieopisane koszty widać zawsze, a przy nieudanym odświeżeniu ze zdaniem', () => {
+    expect(stanDoPrzejrzenia({ kosztow: 3, nieopisanych: 1, dane: gotowe })).toEqual({ rodzaj: 'lista', blad: undefined });
+    expect(stanDoPrzejrzenia({ kosztow: 3, nieopisanych: 1, dane: { ...gotowe, wydatkiBlad: 'Błąd odczytu.' } })).toEqual({ rodzaj: 'lista', blad: 'Błąd odczytu.' });
+  });
+
+  it('pierwsze wczytywanie to szkielet', () => {
+    expect(stanDoPrzejrzenia({ kosztow: 0, nieopisanych: 0, dane: { stan: 'ladowanie', bezSieci: false } })).toEqual({ rodzaj: 'szkielet' });
+  });
+});
+
+describe('wykres karty wyniku', () => {
+  it('porównuje z częścią średniej za dni, które minęły; bez średniej albo punktów nie porównuje', () => {
+    // 3 z 30 dni przy średniej 9 000,00 to 900,00.
+    expect(porownanieZeSrednia({ wynikGr: 100_000, sredniGr: 900_000, dni: 3, dniWMiesiacu: 30 })).toBe(10_000);
+    expect(porownanieZeSrednia({ wynikGr: 100_000, sredniGr: null, dni: 3, dniWMiesiacu: 30 })).toBeNull();
+    expect(porownanieZeSrednia({ wynikGr: 100_000, sredniGr: 900_000, dni: 0, dniWMiesiacu: 30 })).toBeNull();
+  });
+
+  it('oś zaczyna się od zera, a przy stracie obejmuje kwoty ujemne', () => {
+    expect(skalaWyniku([0, 50, 100], null)).toEqual({ min: 0, maks: 108 });
+    expect(skalaWyniku([0, 50], 200)).toEqual({ min: 0, maks: 216 });
+    expect(skalaWyniku([0, -100, 0], null)).toEqual({ min: -108, maks: 1.08 });
+    expect(skalaWyniku([0, 100], -200)).toEqual({ min: -216, maks: 108 });
+  });
+
+  it('linia średniej, plakietka i legenda stoją za warunkiem na średnią', () => {
+    const KARTA = plik('komponenty/karta-wyniku.tsx');
+    expect(KARTA).toContain('{sredniMiesiac === null ? null : (');
+    expect(KARTA.match(/duzyTekst \|\| plakietka === null \? null : \(/g)).toHaveLength(2);
+    expect(KARTA.match(/duzyTekst && plakietka !== null \? \(/g)).toHaveLength(2);
+    expect(KARTA.match(/przerywana: średni miesiąc/g)).toHaveLength(2);
+  });
+});
+
 describe('inicjalyFirmy: awatar z nazwy firmy', () => {
   it.each([
     ['Żółty Rower Sp. z o.o.', 'ŻR'],
@@ -227,11 +300,16 @@ describe('ekran prawdziwego konta', () => {
 
   it('nie używa nic z danych przykładowych', () => {
     expect(KONTO).toContain('export function PulpitKonta');
-    for (const zrodlo of [KONTO, plik('lib/pulpit.ts'), plik('lib/do-zaplaty.ts')]) expect(zrodlo).not.toContain('dane-przykladowe');
+    for (const zrodlo of [KONTO, ...['lib/pulpit.ts', 'lib/do-zaplaty.ts', 'komponenty/karta-wyniku.tsx', 'komponenty/karty-terminow.tsx'].map(plik)]) expect(zrodlo).not.toContain('dane-przykladowe');
   });
 
   it('konto z bazy dostaje tę wersję przed wersją przykładową', () => {
     expect(EKRAN).toMatch(/if \(konto\) return <PulpitKonta key=\{konto\.firma\?\.id \?\? ''\} konto=\{konto\} \/>;\s+return <PulpitPrzyklad \/>;/);
+  });
+
+  it('dni do terminu liczy od dzisiaj, nie od dnia ostatniej odpowiedzi serwera', () => {
+    expect(KONTO).toContain('dzis={dzis}');
+    expect(KONTO).not.toContain('dane.dzis');
   });
 
   it('„Finanse” prowadzą do Przepływów i Analiz, nie do przykładowego ekranu /finanse', () => {

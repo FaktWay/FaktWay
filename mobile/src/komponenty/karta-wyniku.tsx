@@ -19,6 +19,7 @@ import { RzadLiczb, type Liczba } from '@/komponenty/rzad-liczb';
 import { Tekst } from '@/komponenty/tekst';
 import { Znacznik } from '@/komponenty/znacznik';
 import { kwota } from '@/lib/format';
+import { porownanieZeSrednia, skalaWyniku } from '@/lib/pulpit';
 import { useKolory } from '@/wyglad/kolory';
 import { MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 
@@ -53,13 +54,12 @@ export function KartaWyniku({ podpis, wynik, opis, narastajaco, dniWMiesiacu, sr
   const [szerokosc, setSzerokosc] = useState(0);
   const dzis = narastajaco?.length ?? 0;
   // Porównanie ze średnią jest na wykresie: bez punktów albo bez średniej go nie ma.
-  const roznica = sredniMiesiac === null || narastajaco === null ? null : wynik - Math.round((sredniMiesiac * dzis) / dniWMiesiacu);
+  const roznica = porownanieZeSrednia({ wynikGr: wynik, sredniGr: sredniMiesiac, dni: dzis, dniWMiesiacu });
   const plakietka = roznica === null ? null : `${roznica >= 0 ? '+' : '−'}${kwota(Math.abs(roznica))} wobec średniej`;
   const tonPlakietki = roznica !== null && roznica < 0 ? 'blad' : 'sukces';
 
   const punkty = [0, ...(narastajaco ?? [])];
-  const maks = Math.max(sredniMiesiac ?? 0, ...punkty, 1) * 1.08;
-  const min = Math.min(sredniMiesiac ?? 0, ...punkty) * 1.08;
+  const { min, maks } = skalaWyniku(punkty, sredniMiesiac);
   const x = (dzien: number) => MARGINES_WYKRESU + (dzien / dniWMiesiacu) * (szerokosc - 2 * MARGINES_WYKRESU);
   const y = (v: number) => WYSOKOSC - MARGINES_WYKRESU - ((v - min) / (maks - min)) * (WYSOKOSC - 2 * MARGINES_WYKRESU);
   const linia = punkty.map((v, d) => `${d === 0 ? 'M' : 'L'}${x(d).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
