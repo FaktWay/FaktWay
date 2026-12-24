@@ -30,7 +30,7 @@ import {
   type PozycjaZeSkrotem,
   type Rozliczenie,
 } from '@/lib/ksiegowosc/ten-miesiac-dane';
-import { nadwyzkaZAdresu } from '@/lib/ksiegowosc/vat-dane';
+import { nadwyzkaStrony } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -54,7 +54,7 @@ type DaneOk = Extract<DaneMiesiaca, { ok: true }>;
 const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 
 /** Podpis każdej kwoty (plan, sekcja 8): rok stawek, a dla zdrowotnej przy skali i liniowym rok składkowy, gdy jest inny. Kończy się kropką. */
-export default async function TenMiesiacPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string }> }) {
+export default async function TenMiesiacPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string; firma?: string }> }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ten_miesiac');
   if (!werdykt.wlaczony) notFound();
@@ -62,7 +62,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const dzis = todayInWarsaw();
   const sp = await searchParams;
   const miesiac = miesiacZParametrow(sp, dzis);
-  const nadwyzkaVat = nadwyzkaZAdresu(sp.nadwyzka);
+  const nadwyzkaVat = nadwyzkaStrony(sp, ctx.tenantId);
   const tytul = monthLabel(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 

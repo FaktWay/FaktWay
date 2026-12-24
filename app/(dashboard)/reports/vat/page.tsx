@@ -16,7 +16,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';
 import { miesiacZParametrow } from '@/lib/ksiegowosc/miesiac-strony';
 import { formatujRachunek, mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
-import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
+import { brakNadwyzki, czytajVat, nadwyzkaStrony, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki, zmianaPoWyslaniu } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
@@ -39,7 +39,7 @@ type DaneOk = Extract<DaneVat, { ok: true }>;
 
 const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 
-export default async function VatPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string }> }) {
+export default async function VatPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string; firma?: string }> }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'vat');
   if (!werdykt.wlaczony) notFound();
@@ -48,7 +48,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const dzis = todayInWarsaw();
   const miesiac = miesiacZParametrow(sp, dzis);
   const tytul = monthLabel(miesiac);
-  const nadwyzkaKlienta = nadwyzkaZAdresu(sp.nadwyzka);
+  const nadwyzkaKlienta = nadwyzkaStrony(sp, ctx.tenantId);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const srodowisko = srodowiskoMf();
 

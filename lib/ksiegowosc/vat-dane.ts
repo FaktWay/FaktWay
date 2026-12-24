@@ -210,6 +210,15 @@ export function nadwyzkaZAdresu(wartosc: string | undefined): number | null {
   return wartosc !== undefined && /^\d{1,13}$/.test(wartosc) ? Number(wartosc) : null;
 }
 
+/**
+ * P_39 wpisane na stronie, tylko dla firmy, w której je wpisano (`&firma=`).
+ * Adres przeżywa przełączenie firmy, więc sama kwota weszłaby do VAT firmy B,
+ * choć pochodzi z deklaracji firmy A. Kwota bez firmy albo z inną: jak brak.
+ */
+export function nadwyzkaStrony(sp: { nadwyzka?: string; firma?: string }, tenantId: string): number | null {
+  return sp.firma === tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
+}
+
 /** Komunikat, gdy nadwyżka z poprzedniej deklaracji jest nieznana. */
 export function brakNadwyzki(miesiac: string): string {
   return (
