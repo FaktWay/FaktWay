@@ -387,7 +387,7 @@ async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: 
       kartaId: karta.id,
       tytul: karta.title,
       kosztId: dokument(koszt, kopie),
-      data: typeof karta.payload?.data === 'string' ? karta.payload.data : null,
+      data: typeof karta.payload?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(karta.payload.data) ? karta.payload.data : null,
     }));
 }
 

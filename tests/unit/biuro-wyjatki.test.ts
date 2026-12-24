@@ -127,9 +127,12 @@ describe('wyjatki', () => {
     expect(wyjatki(dane(o)).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${id(71)}`]);
   });
 
-  it('klucz mieści się w granicy bazy (200 znaków)', () => {
-    const { otwarte } = wynik([koszt(1, { opisany: false, bruttoGr: 999_999_999_999_999 })], PIEC, { nieWiem: ok([nieWiem({ kosztId: id(1) })]) });
-    expect(otwarte[0]!.klucz.length).toBeLessThanOrEqual(200);
+  it('klucz mieści się w granicy bazy (200 znaków) także przy wielu odpowiedziach, a sprawdzony znika', () => {
+    const k = koszt(1, { opisany: false, bruttoGr: 999_999_999_999_999 });
+    const wiele = ok(Array.from({ length: 40 }, (_, i) => nieWiem({ kartaId: crypto.randomUUID(), kosztId: id(1), tytul: `Pytanie ${i}` })));
+    const { klucz } = wynik([k], PIEC, { nieWiem: wiele }).otwarte[0]!;
+    expect(klucz.length).toBeLessThanOrEqual(200);
+    expect(wynik([k], PIEC, { nieWiem: wiele, zapis: ok(zapis({ sprawdzone_wyjatki: [klucz] })) }).otwarte).toEqual([]);
   });
 
   it.each(['koszty', 'pytania', 'nieWiem', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {

@@ -18,7 +18,7 @@ export const PROGI = {
   nietypowaOdGr: 100_000,
   /** …i ponad trzykrotność mediany kosztów z historii… */
   krotnoscMediany: 3,
-  /** …gdy historia ma co najmniej tyle kosztów. Od tylu kosztów z NIP-em ma też sens „nowy dostawca”: w pustej
+  /** …gdy historia ma co najmniej tyle kosztów. Od tylu kosztów z NIP-em (dokumentów, nie dostawców) ma też sens „nowy dostawca”: w pustej
    * albo krótszej historii (nowy klient biura) nowy byłby prawie każdy i blokowałby zatwierdzenie miesiąca. */
   minKosztowHistorii: 5,
   /** „Co się zmieniło”: większa zmiana sumy to „uwaga”. */
@@ -123,9 +123,10 @@ function nietypowa(k: KosztKlienta, mediana2: number): boolean {
 /**
  * Kwota w kluczu: po jej zmianie sprawdzony wyjątek wraca. Tak samo odpowiedź
  * „nie wiem”, która przyszła po sprawdzeniu kosztu: bez niej w kluczu nikt by jej nie zobaczył.
+ * Baza przyjmuje do 200 znaków (00244), stąd końcówka id karty i najwyżej 12 kart (w praktyce są jedna albo dwie).
  */
 function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
-  return ['koszt', k.id, k.bruttoGr ?? 'brak', ...odpowiedzi.map((n) => n.kartaId).sort()].join(':');
+  return ['koszt', k.id, k.bruttoGr ?? 'brak', ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
 }
 
 /**

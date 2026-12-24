@@ -160,6 +160,14 @@ describe('koszty i pytania', () => {
     expect(tytuly(await z('done'))).toEqual(['Koszt do opisania, klient nie zna odpowiedzi: Hurtownia']);
   });
 
+  it('data z ładunku karty w złej postaci znika, zamiast psuć listę', async () => {
+    const d = await czytaj({
+      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done' })],
+      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+    });
+    expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
+  });
+
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
     const d = await czytaj({
       flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z' })],

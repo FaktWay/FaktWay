@@ -207,12 +207,22 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wyjatki(await czytaj()).otwarte).toHaveLength(1);
   });
 
-  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem', async () => {
-    const pytanie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
-    const { error } = await admin.from('audit_logs').insert({
-      tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id: pytanie, metadata: { odpowiedz: 'nie_wiem' },
-    });
-    expect(error).toBeNull();
-    expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${pytanie}`]);
+  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
+    const expense = await koszt({ is_reviewed: true });
+    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done' });
+    const oPrzelewie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
+    for (const entity_id of [oKoszcie, oPrzelewie]) {
+      const { error } = await admin.from('audit_logs').insert({
+        tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id, metadata: { odpowiedz: 'nie_wiem' },
+      });
+      expect(error).toBeNull();
+    }
+    const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
+    expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    for (const p_klucz of klucze) {
+      expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz })).error).toBeNull();
+    }
+    expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 });
