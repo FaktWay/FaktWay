@@ -82,6 +82,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'calendar_feed.deleted': 'Adres kalendarza usunięty',
   'biuro.documents_marked': 'Biuro oznaczyło komplet dokumentów miesiąca albo go cofnęło',
   'biuro.exception_checked': 'Biuro sprawdziło wyjątek w miesiącu',
+  'biuro.approval_questions_answered': 'Biuro odpowiedziało na pytania przed zatwierdzeniem miesiąca',
   'biuro.month_approved': 'Biuro zatwierdziło kwoty za miesiąc',
   'biuro.amounts_sent': 'Biuro wysłało kwoty do zapłaty',
   'biuro.amount_paid_marked': 'Oznaczono kwotę od biura jako zapłaconą albo to cofnięto',

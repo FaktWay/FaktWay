@@ -1,11 +1,11 @@
 import { kwotyKlienta, type PozycjaKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { NAZWY_SKLADEK } from '@/lib/biuro/zatwierdzenie';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 const NAZWY: Readonly<Record<PozycjaKlienta['rodzaj'], string>> = {
-  zus_spoleczne: 'Składki społeczne ZUS',
-  zdrowotna: 'Składka zdrowotna',
+  ...NAZWY_SKLADEK,
   podatek_dochodowy: 'Podatek dochodowy',
   vat: 'VAT',
 };

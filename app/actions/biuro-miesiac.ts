@@ -1,23 +1,33 @@
 'use server';
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
+import { logAuditWithResult } from '@/lib/audit/log';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
+import { zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
-const wejscieSchema = z.object({
+const firmaIMiesiac = {
   tenantId: z.uuid(),
   /** `RRRR-MM`; przyszły albo zły miesiąc to odmowa, nie miesiąc domyślny. */
   miesiac: z.string().refine((m) => miesiacBiura(m) === m),
+};
+
+const wejscieSchema = z.object({
+  ...firmaIMiesiac,
   /** `Wyjatek.klucz`; granice jak w `biuro_sprawdz_wyjatek` (00244). */
   klucz: z.string().max(200).refine((k) => k.trim() !== ''),
 });
 
 export type WynikSprawdzenia = { success: true } | { success: false; error: string };
 
+const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy. Odśwież stronę.';
 const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 
 /**
@@ -40,7 +50,7 @@ export async function sprawdzWyjatekAction(wejscie: z.input<typeof wejscieSchema
     if (error) {
       console.error('[biuro] sprawdzony wyjątek:', error.message);
       const odmowa = (error as { code?: string }).code === '42501';
-      return { success: false, error: odmowa ? 'Nie masz już dostępu do tej firmy. Odśwież stronę.' : BLAD_ZAPISU };
+      return { success: false, error: odmowa ? BRAK_DOSTEPU : BLAD_ZAPISU };
     }
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
@@ -48,5 +58,66 @@ export async function sprawdzWyjatekAction(wejscie: z.input<typeof wejscieSchema
     return { success: false, error: BLAD_ZAPISU };
   }
   revalidatePath(`/biuro/klient/${tenantId}`);
+  return { success: true };
+}
+
+const odpowiedzSchema = z.enum(['tak', 'nie']).optional();
+const zatwierdzenieSchema = z.object({
+  ...firmaIMiesiac,
+  /** `skrotMiesiaca` z ekranu, z którego kliknięto przycisk. Kwot żądanie nie niesie. */
+  skrot: z.string().regex(/^[0-9a-f]{64}$/),
+  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema }),
+});
+
+/**
+ * „Zatwierdź miesiąc” (Z-035). Serwer czyta miesiąc jeszcze raz i zapisuje kwoty, które sam
+ * policzył; z żądania bierze tylko skrót ekranu i odpowiedzi biura. Spółki, końca miesiąca
+ * ani przeszkód baza nie sprawdza (00245), więc odmawia tu akcja. Nic nie wysyła do klienta.
+ *
+ * Ponowienie po każdym kroku jest bezpieczne: drugi wpis z odpowiedziami to druga odpowiedź,
+ * a te same kwoty nie tworzą w bazie nowej wersji.
+ */
+export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
+  const parsed = zatwierdzenieSchema.safeParse(wejscie);
+  if (!parsed.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  const { tenantId, miesiac, skrot, odpowiedzi } = parsed.data;
+  const strona = `/biuro/klient/${tenantId}`;
+  try {
+    const { supabase, user } = await requireVerifiedUser();
+    if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
+    const wynik = await czytajMiesiacKlienta(tenantId, miesiac);
+    if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
+    const { dane } = wynik;
+
+    const teraz = skrotMiesiaca(dane);
+    if (teraz !== null && teraz !== skrot) {
+      revalidatePath(strona);
+      return { success: false, error: 'Dane się zmieniły, sprawdź jeszcze raz.' };
+    }
+    const powody = przeszkody(dane);
+    if (powody.length > 0) return { success: false, error: powody.join(' ') };
+    const pytania = pytaniaDoBiura(dane);
+    const odmowa = odmowaZOdpowiedzi(pytania, odpowiedzi);
+    if (odmowa !== null) return { success: false, error: odmowa };
+
+    // Wpis jest dowodem odpowiedzi, więc bez niego nie ma zatwierdzenia. Bez kwot: dziennik widzi klient.
+    const zapisano = await logAuditWithResult({
+      action: 'biuro.approval_questions_answered',
+      tenantId,
+      userId: user.id,
+      entityType: 'tenant',
+      entityId: tenantId,
+      metadata: { miesiac: `${miesiac}-01`, odpowiedzi: Object.fromEntries(pytania.map((p) => [p.id, odpowiedzi[p.id]])) },
+    });
+    if (!zapisano) return { success: false, error: BLAD_ZAPISU };
+
+    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    if (!zapis.ok) return { success: false, error: zapis.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    console.error('[biuro] zatwierdzenie miesiąca:', e instanceof Error ? e.message : e);
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  revalidatePath(strona);
   return { success: true };
 }

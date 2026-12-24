@@ -267,6 +267,7 @@ export type AuditAction =
   | 'admin.biuro.member_added'
   | 'admin.biuro.member_role_changed'
   | 'admin.biuro.member_removed'
+  | 'biuro.approval_questions_answered' // Z-035: odpowiedzi biura przed zatwierdzeniem miesiąca, bez kwot
   | 'biuro.deleted' // Z-059: biuro zniknęło z kontem ostatniej osoby; bez osoby i nazwy biura
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
   | 'admin.flo.rollout.changed'
