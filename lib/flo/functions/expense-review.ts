@@ -94,6 +94,8 @@ export interface OcrFacts {
    * są w walucie dokumentu. Brak = PLN.
    */
   amountCurrency?: string | null;
+  /** Samochód z innego kraju UE (Z-093): koszt nie wchodzi do KPiR, więc karta nie może mówić „Zaksięgowałem”. */
+  pojazdZUe?: boolean;
 }
 
 /** Jeden wcześniejszy dokument sprzedawcy — surowiec historii. */
@@ -126,6 +128,7 @@ export interface SellerHistory {
 }
 
 export type ExpenseIssue =
+  | 'eu_vehicle'
   | 'missing_rate'
   | 'low_confidence'
   | 'missing_field'
@@ -143,6 +146,8 @@ export interface ExpenseAssessment {
 }
 
 const ISSUE_REASON: Record<ExpenseIssue, string> = {
+  eu_vehicle:
+    'To samochód z innego kraju UE.',
   missing_rate:
     'Kwota jest w obcej walucie, a kursu NBP do niej nie mam — do KPiR wejdzie dopiero z kwotą w złotych.',
   low_confidence: 'Zdjęcie jest słabo czytelne, więc nie ufam swojemu odczytowi.',
@@ -157,7 +162,7 @@ export function assessExpense(
   facts: OcrFacts,
   history: SellerHistory,
 ): ExpenseAssessment {
-  const issues: ExpenseIssue[] = [];
+  const issues: ExpenseIssue[] = facts.pojazdZUe ? ['eu_vehicle'] : [];
 
   // Kwoty w walucie bez kursu — PIERWSZE, bo to ono jest powodem na karcie
   // (`issues[0]`): dopóki kwota nie jest w złotych, reszta sit nie ma sensu,
@@ -304,7 +309,9 @@ export function buildExpenseReviewProposal(
   const amount = formatMoneyPlain(gross, currency);
   const category = input.applied.categoryLabel ?? 'do decyzji';
 
-  const copy = assessment.needsQuestion
+  const copy = input.facts.pojazdZUe
+    ? renderCopyVariant('expense.review', 'eu_vehicle', { sprzedawca: seller, kwota: amount })
+    : assessment.needsQuestion
     ? renderCopyVariant('expense.review', 'ask', {
         sprzedawca: seller,
         kwota: amount,

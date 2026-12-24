@@ -76,8 +76,14 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
 /**
  * Lista pracy biura. Firma gotowa albo zatwierdzona nie zajmuje wiersza, jest
  * tylko w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę. `dzis` to RRRR-MM-DD w Warszawie.
+ * `inneSprawy`: nad listą stoją sprawy spoza miesiąca, więc „Nie ma nic do zrobienia” byłoby nieprawdą.
  */
-export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string; dzis: string }) {
+export function DzisLista({ wiersze, miesiac, dzis, inneSprawy }: {
+  wiersze: readonly BiuroStanMiesiacaRow[];
+  miesiac: string;
+  dzis: string;
+  inneSprawy: boolean;
+}) {
   const grupy = GRUPY.map((g) => {
     const firmy = wiersze.filter((w) => stanKlienta(w) === g.id);
     return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
@@ -86,7 +92,7 @@ export function DzisLista({ wiersze, miesiac, dzis }: { wiersze: readonly BiuroS
 
   return (
     <div className="flex min-w-0 flex-col gap-6 xl:flex-1">
-      {grupy.length === 0 ? (
+      {grupy.length === 0 && !inneSprawy ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>Nie ma nic do zrobienia</EmptyTitle>

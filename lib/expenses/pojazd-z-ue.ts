@@ -15,6 +15,24 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 export type StanPojazdu = 'czeka' | 'zalatwione' | 'zwykly';
 
+/** Znak w `expenses.ocr_extracted_data`, po którym baza zakłada sprawę w tej samej transakcji co koszt (00258). */
+export const ZNAK_POJAZDU = 'pojazd_z_ue';
+
+/** Kraje UE bez Polski; zgodność z listą VIES pilnuje test. */
+export const KRAJE_UE_BEZ_PL: ReadonlySet<string> = new Set([
+  'AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU',
+  'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PT', 'RO', 'SE', 'SI', 'SK',
+]);
+
+/**
+ * Odczyt dokumentu mówi, że to zakup samochodu od sprzedawcy z innego kraju UE.
+ * Polska, kraj spoza UE i brak któregoś pola (stary odczyt) to zwykły koszt:
+ * poprawia go przełącznik przy koszcie.
+ */
+export function czyPojazdZUe(odczyt: { seller_country?: string | null; vehicle_purchase?: boolean | null }): boolean {
+  return odczyt.vehicle_purchase === true && KRAJE_UE_BEZ_PL.has(odczyt.seller_country ?? '');
+}
+
 export interface PojazdZUe {
   expenseId: string;
   stan: Exclude<StanPojazdu, 'zwykly'>;
@@ -118,4 +136,23 @@ export async function kosztyPozaKsiegami(client: unknown, tenantId: string, od: 
   const [brak] = await brakiPojazdow(client, tenantId, pojazdy);
   if (brak) throw new PojazdZUeCzekaError(brak.komunikat);
   return new Set(pojazdy.map((p) => p.expenseId));
+}
+
+/** Stan sprawy przy jednym koszcie dla osoby, która go otworzyła. */
+export interface StanPrzyKoszcie {
+  stan: StanPojazdu;
+  maBiuro: boolean;
+  mozeZmienic: boolean;
+  mozeZamknac: boolean;
+}
+
+/** `null`: koszt z KSeF albo z innej firmy, przełącznika nie ma. `blad`: nie wiadomo, więc ekran to mówi. */
+export async function czytajStanPojazdu(client: unknown, expenseId: string): Promise<StanPrzyKoszcie | 'blad' | null> {
+  const { data, error } = await (client as KlientBazy).rpc('pojazd_z_ue_stan', { p_expense_id: expenseId });
+  if (error || !Array.isArray(data)) {
+    console.error('[koszty] stan samochodu z UE:', error?.message ?? 'zła odpowiedź');
+    return 'blad';
+  }
+  const w = data[0] as { stan: StanPojazdu; ma_biuro: boolean; moze_zmienic: boolean; moze_zamknac: boolean } | undefined;
+  return w ? { stan: w.stan, maBiuro: w.ma_biuro, mozeZmienic: w.moze_zmienic, mozeZamknac: w.moze_zamknac } : null;
 }

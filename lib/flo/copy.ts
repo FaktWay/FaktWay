@@ -126,6 +126,11 @@ export const FLO_TEMPLATE_VARIANTS: Record<string, FloTemplate> = {
     title: '{{sprzedawca}}, {{kwota}} — do sprawdzenia',
     body: '{{powod}} Zajrzyj na chwilę, zanim to zaksięguję.',
   },
+  // Z-093: samochód z innego kraju UE. Program go nie księguje, także po odpowiedzi.
+  'expense.review:eu_vehicle': {
+    title: '{{sprzedawca}}, {{kwota}} — do sprawdzenia',
+    body: 'To samochód z innego kraju UE, więc nie wpisuję go do kosztów ani do VAT. Zakup rozlicza księgowa, a część terminów to tylko 14 dni.',
+  },
   // W-01: odczyt się nie udał, zdjęcie jest w archiwum.
   'expense.review:failed': {
     title: 'Nie odczytałem tego zdjęcia',

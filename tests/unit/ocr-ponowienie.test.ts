@@ -523,6 +523,12 @@ describe('E15 — ponowienie po zapisie: bez płatnego OCR, karta i powiadomieni
     }));
   });
 
+  it('samochód z innego kraju UE (Z-093): karta po ponowieniu wie o nim ze śladu przy koszcie', async () => {
+    state.expenses.push(savedRow('exp-1', { ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.95, pojazd_z_ue: true } }));
+    await runProcessOcr(event, ctx);
+    expect(state.review).toHaveBeenCalledWith(expect.objectContaining({ facts: expect.objectContaining({ pojazdZUe: true }) }));
+  });
+
   it.each([true, false])('stan KPiR do karty prosto z wiersza: is_deductible = %s', async (isDeductible) => {
     state.expenses.push(savedRow('exp-1', { is_deductible: isDeductible }));
 

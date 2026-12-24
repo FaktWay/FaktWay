@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -215,5 +216,16 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyZUe(await jako('biuro_b', OBCY), KLIENT, '2027-01-01', '2027-01-31')).toEqual([]);
     expect((await u.from('pojazdy_z_ue').update({ stan: 'zalatwione' }).eq('expense_id', k)).error?.code).toBe('42501');
     expect((await u.from('pojazdy_z_ue').insert({ expense_id: await koszt(), tenant_id: KLIENT })).error?.code).toBe('42501');
+  });
+
+  it('„Dziś”: biuro widzi czekające sprawy swoich klientów, inne biuro i klient nie', async () => {
+    const k = await zeZdjecia();
+    const cudzy = await zeZdjecia(OBCY);
+    const wiersz = { tenant_id: KLIENT, nazwa: 'Klient biura A', expense_id: k, dokument: 'RE-18', data: '2027-01-18' };
+    expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([wiersz]);
+    expect((await czytajPojazdyBiura(await jako('biuro_b', OBCY)))?.map((w) => w.expense_id)).toEqual([cudzy]);
+    expect(await czytajPojazdyBiura(await jako('wlasciciel'))).toEqual([]);
+    await zmien('biuro_a', k, 'zalatwione');
+    expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
   });
 });

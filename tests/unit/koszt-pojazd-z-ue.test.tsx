@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { StanPrzyKoszcie } from '@/lib/expenses/pojazd-z-ue';
+
+/** Z-093: przełącznik „Samochód z innego kraju UE” przy koszcie, od kliknięcia do funkcji bazy. Atrapą są sesja i baza. */
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const m = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  rola: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
+  refresh: vi.fn(),
+}));
+vi.mock('sonner', () => ({ toast: m.toast }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: m.refresh }) }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/supabase/auth-context', () => ({ ActionAuthError: class extends Error {}, requireOrgRole: m.rola }));
+
+const { PojazdZUeKarta } = await import('@/components/expenses/pojazd-z-ue-karta');
+const { ActionAuthError } = await import('@/lib/supabase/auth-context');
+
+const FIRMA = '11111111-1111-4111-8111-111111111111';
+const KOSZT = '22222222-2222-4222-8222-222222222222';
+const WLASCICIEL: StanPrzyKoszcie = { stan: 'czeka', maBiuro: false, mozeZmienic: true, mozeZamknac: true };
+
+let host: HTMLElement;
+let root: Root;
+async function pokaz(pojazd: StanPrzyKoszcie | 'blad' | null) {
+  await act(async () => root.render(<PojazdZUeKarta tenantId={FIRMA} expenseId={KOSZT} pojazd={pojazd} />));
+}
+const tekst = () => host.textContent ?? '';
+const przelacznik = () => host.querySelector<HTMLElement>('[role="switch"]')!;
+const zamknij = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Sprawa załatwiona');
+const kliknij = (e: HTMLElement) => act(async () => e.click());
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  m.rpc.mockResolvedValue({ data: 'zapisano', error: null });
+  m.rola.mockResolvedValue({ supabase: { rpc: m.rpc } });
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+it('włączony przełącznik zapisuje „czeka”, a wyłączony „zwykly”, w firmie z ekranu', async () => {
+  await pokaz({ ...WLASCICIEL, stan: 'zwykly' });
+  await kliknij(przelacznik());
+  await pokaz(WLASCICIEL);
+  await kliknij(przelacznik());
+  expect(m.rpc.mock.calls).toEqual([
+    ['pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'czeka' }],
+    ['pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'zwykly' }],
+  ]);
+  expect(m.rola).toHaveBeenCalledWith(['owner', 'admin', 'accountant'], { expectedTenantId: FIRMA });
+  expect(m.refresh).toHaveBeenCalledTimes(2);
+});
+
+describe('zamknięcie', () => {
+  it('w firmie bez biura robi to właściciel, a opis mówi, co przygotować dla księgowej', async () => {
+    await pokaz(WLASCICIEL);
+    expect(tekst()).toContain('Księgowej potrzebne są: faktura');
+    await kliknij(zamknij()!);
+    expect(m.rpc).toHaveBeenCalledWith('pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'zalatwione' });
+  });
+
+  it('w firmie z biurem klient nie ma przycisku, a po załatwieniu przełącznik jest zablokowany', async () => {
+    const klient = { ...WLASCICIEL, maBiuro: true, mozeZamknac: false };
+    await pokaz(klient);
+    expect(zamknij()).toBeUndefined();
+    expect(tekst()).toContain('Twoje biuro rachunkowe');
+    await pokaz({ ...klient, stan: 'zalatwione' });
+    expect(tekst()).toContain('wpisem ręcznym');
+    await kliknij(przelacznik());
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+});
+
+it.each([
+  ['tylko biuro', { data: 'tylko_biuro', error: null }, 'Tę sprawę zamyka i otwiera ponownie Twoje biuro rachunkowe.'],
+  ['brak roli', { data: null, error: { code: '42501', message: 'insufficient_role' } }, 'Nie masz uprawnień do tego kosztu. Odśwież stronę.'],
+  ['awaria', { data: null, error: { message: 'x' } }, 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+])('odmowa (%s) to komunikat, nie sukces', async (_nazwa, odpowiedz, komunikat) => {
+  m.rpc.mockResolvedValue(odpowiedz);
+  await pokaz(WLASCICIEL);
+  await kliknij(zamknij()!);
+  expect(m.toast.error).toHaveBeenCalledWith(komunikat);
+  expect(m.toast.success).not.toHaveBeenCalled();
+});
+
+it('firma zmieniona w innej karcie: odmowa sesji trafia do klienta', async () => {
+  m.rola.mockRejectedValue(new ActionAuthError('Aktywna firma się zmieniła'));
+  await pokaz(WLASCICIEL);
+  await kliknij(zamknij()!);
+  expect(m.rpc).not.toHaveBeenCalled();
+  expect(m.toast.error).toHaveBeenCalledWith('Aktywna firma się zmieniła');
+});
+
+it('koszt z KSeF i osoba bez uprawnień nie mają przełącznika, a błąd odczytu nie wygląda jak zwykły koszt', async () => {
+  await pokaz(null);
+  expect(host.innerHTML).toBe('');
+  await pokaz({ ...WLASCICIEL, stan: 'zwykly', mozeZmienic: false, mozeZamknac: false });
+  expect(host.innerHTML).toBe('');
+  await pokaz('blad');
+  expect(tekst()).toContain('Nie udało się sprawdzić');
+});

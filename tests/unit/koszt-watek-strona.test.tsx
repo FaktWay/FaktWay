@@ -17,6 +17,8 @@ const m = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
+    // Przełącznik „Samochód z innego kraju UE” (Z-093) ma własny test; tu koszt go nie ma.
+    rpc: async () => ({ data: [], error: null }),
     from: () => {
       const q: Record<string, unknown> = {};
       Object.assign(q, {

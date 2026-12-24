@@ -87,6 +87,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
+import { createProposal } from '@/lib/flo/proposals';
 import { fetchNbpTablesBefore } from '@/lib/nbp/client';
 import { costInPln, documentCurrency } from '@/lib/ocr/currency';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
@@ -320,5 +321,44 @@ describe('KWN-01: kurs w notatce kosztu to kurs, którym liczono', () => {
       }
     }
     expect(rozne.slice(0, 5), `${rozne.length} z ${kursy.length} kursów`).toEqual([]);
+  });
+});
+
+/**
+ * Z-093 (R-0095-v7): znak `pojazd_z_ue` przy koszcie. Baza (00258) zakłada po nim
+ * sprawę w tej samej transakcji, a sprawa trzyma koszt poza KPiR i VAT
+ * (tests/rls-pojazdy-z-ue.test.ts, tests/unit/ksiegowosc-pojazd-z-ue.test.ts).
+ */
+describe('Z-093: samochód z innego kraju UE na zdjęciu', () => {
+  const FAKTURA = { ...DOKUMENT, seller_name: 'Autohaus Muster GmbH', issue_date: '2027-01-18', net_amount: 30_000, gross_amount: 30_000, currency: 'EUR' };
+  const zapisany = async (pola: Row) => {
+    db.doc = { ...FAKTURA, ...pola };
+    await runProcessOcr({ ocrJobId: OCR_JOB, tenantId: TENANT }, ctx);
+    return db.inserts[0]!.ocr_extracted_data as Row;
+  };
+
+  it('faktura z Niemiec na 30 000 EUR z 18.01.2027 ma znak, a karta nie obiecuje księgowania', async () => {
+    expect(await zapisany({ seller_country: 'de', vehicle_purchase: true })).toMatchObject({ pojazd_z_ue: true, seller_country: 'DE' });
+    const karta = vi.mocked(createProposal).mock.lastCall![0];
+    expect(karta.body).toContain('To samochód z innego kraju UE');
+    expect(karta.body).not.toMatch(/zaksięguj|zaksięgowałem/iu);
+  });
+
+  it.each([
+    ['paliwo, naprawa i wynajem', { seller_country: 'DE', vehicle_purchase: false }],
+    ['program w euro', { seller_country: 'IE', vehicle_purchase: false }],
+    ['polski sprzedawca', { seller_country: 'PL', vehicle_purchase: true }],
+    ['sprzedawca spoza UE', { seller_country: 'CH', vehicle_purchase: true }],
+    ['stary odczyt bez nowych pól', {}],
+  ])('%s: zwykły koszt bez znaku', async (_nazwa, pola) => {
+    expect(await zapisany(pola)).not.toHaveProperty('pojazd_z_ue');
+  });
+
+  it('zły zapis nowych pól nie odrzuca odczytu, a przedrostek EL to Grecja', () => {
+    const odczyt = (pola: Row) => extractedInvoiceSchema.parse({ ...FAKTURA, ...pola });
+    expect(odczyt({ seller_country: 'Niemcy', vehicle_purchase: 'tak' })).toMatchObject({ seller_name: 'Autohaus Muster GmbH' });
+    expect(odczyt({ seller_country: 'Niemcy' }).seller_country).toBeUndefined();
+    expect(odczyt({ seller_country: null, vehicle_purchase: null }).vehicle_purchase).toBeUndefined();
+    expect(odczyt({ seller_country: 'EL' }).seller_country).toBe('GR');
   });
 });
