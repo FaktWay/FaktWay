@@ -15,7 +15,7 @@ const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, ...o,
 });
 
-function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[] } = {}) {
+function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; poKontroli?: Wiersz[] } = {}) {
   let strony = 0;
   const from = (tabela: string) => {
     let wynik = tabela === 'tenants' ? (o.tenants ?? [{ id: T, nip: '1234567890' }]) : invoices;
@@ -41,7 +41,12 @@ function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[] }
     q.returns = () => q;
     q.maybeSingle = async () => ({ data: wynik[0] ?? null, error: null });
     q.then = (ok: (w: unknown) => unknown) => {
-      if (glowa) return Promise.resolve({ data: null, error: null, count: wynik.length }).then(ok);
+      if (glowa) {
+        const count = wynik.length;
+        // Faktury zapisane między kontrolą środowiska a odczytem.
+        invoices = [...invoices, ...(o.poKontroli ?? [])];
+        return Promise.resolve({ data: null, error: null, count }).then(ok);
+      }
       if (limit !== Infinity) strony += 1;
       const padla = limit !== Infinity && strony === o.bladStrony;
       return Promise.resolve(padla ? { data: null, error: { message: 'awaria' } } : { data: wynik.slice(0, limit), error: null }).then(ok);
@@ -94,6 +99,11 @@ describe('czytajFakturyFirmy: które faktury', () => {
       await expect(czytaj([wiersz(1), wiersz(2, { ...pola, issue_date })])).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
     }
     expect(await czytaj([wiersz(1), wiersz(2, { ...pola, issue_date: '2026-09-30' })])).toHaveLength(1);
+  });
+
+  it('faktura z innego środowiska albo bez niego, zapisana tuż po kontroli, nie wchodzi do porównania', async () => {
+    const poKontroli = [wiersz(2, { ksef_environment: 'production' }), wiersz(3, { ksef_environment: null }), wiersz(4)];
+    expect((await czytaj([wiersz(1)], { poKontroli })).map((f) => f.numerKsef)).toEqual(['K1', 'K4']);
   });
 });
 

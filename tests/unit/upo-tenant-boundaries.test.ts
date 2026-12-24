@@ -862,6 +862,17 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', download_attempts: attempts, last_error: null });
   });
 
+  it('inne zlecenie pobrało UPO tuż przed zapisem porażki: pobrany wpis nie wraca do nieudanych', async () => {
+    tables.invoices = [oldInvoice()];
+    tables.upo_receipts = [receipt()];
+    beforeQuery = (q) => {
+      if (q.table === 'upo_receipts' && q.patch?.status === 'failed') Object.assign(tables.upo_receipts[0], { status: 'downloaded' });
+    };
+    mocks.download.mockResolvedValue(failure('HTTP_503', true));
+    await expect(runDownloadUpo(event, context)).rejects.toThrow('Nie można zapisać nieudanego pobrania UPO');
+    expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', download_attempts: 0, last_error: null });
+  });
+
   it('zdarzenie po wysyłce (bez licznika) i dwa zlecenia z tym samym licznikiem to po jednej próbie', async () => {
     tables.invoices = [oldInvoice()];
     mocks.download.mockResolvedValue(failure('HTTP_503', true));

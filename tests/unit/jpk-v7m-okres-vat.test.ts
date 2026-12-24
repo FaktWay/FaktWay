@@ -141,9 +141,10 @@ describe('kontrola środowiska KSeF przed odczytem (klucz serwisowy, bez RLS)', 
   it.each([
     ['bez środowiska', null],
     ['z innego środowiska', 'production'],
-  ])('okres VAT, obie strony: zakup %s zatrzymuje odczyt, a sama sprzedaż idzie dalej', async (_opis, ksef_environment) => {
+  ])('obie strony: zakup %s zatrzymuje odczyt, a sama sprzedaż idzie dalej', async (_opis, ksef_environment) => {
     wstaw(faktura('FV/8/10', '2026-10-10', '2026-10-10'), zakup({ ksef_environment }));
     await expect(odczyt('both', true)).rejects.toBeInstanceOf(AcceptedInvoiceEnvironmentIncompleteError);
+    await expect(odczyt('both', false)).rejects.toBeInstanceOf(AcceptedInvoiceEnvironmentIncompleteError);
     expect((await odczyt('issued', true)).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/8/10']);
   });
 });
