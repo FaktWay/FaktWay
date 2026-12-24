@@ -74,7 +74,7 @@ Nagłówek każdej nowej migracji ma linię `-- KIEDY WGRAĆ: PRZED wdrożeniem 
 z powodem (od 00207 wymaga jej test rejestru; kontrola przyjmuje też zapis `-- Wdrożenie: PRZED|PO`). Z 187
 istniejących migracji kontrola zatrzymałaby 9, wszystkie sprzed 00164, które
 robią `UPDATE`, `DELETE` albo `DROP COLUMN`; migracje od 00164 przechodzą (poza 00200,
-wgraną już bez nagłówka fazy, i 00248, która usuwa wiersze i czeka na zgodę właściciela).
+wgraną już bez nagłówka fazy, i 00251, która usuwa wiersze i czeka na zgodę właściciela).
 
 ### Migracje zatrzymane
 

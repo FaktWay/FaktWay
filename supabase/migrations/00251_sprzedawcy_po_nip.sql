@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00248: lista sprzedawców po NIP z 00034 znika (zadanie Z-082)
+-- 00251: lista sprzedawców po NIP z 00034 znika (zadanie Z-082)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem kodu, który zapisuje koszt z metodą
 -- rule_global_nip (00242). Stary kod działa po niej bez zmian.
