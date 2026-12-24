@@ -8,7 +8,7 @@ import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { UsuniecieKsiegiOdpowiedz, ZapisKsiegiOdpowiedz } from '@/lib/api/mobile/kontrakt-ksiegi';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
-import { BLAD_USUNIECIA, BLAD_ZAPISU, dodajSpis, dodajWpisKpir, dodajWpisReczny, usunSpis, usunWpisReczny, type KontekstZapisu, type WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
+import { BLAD_USUNIECIA, BLAD_ZAPISU, dodajSpis, dodajWpisKpir, dodajWpisReczny, usunSpis, usunWpisReczny, zapiszOdpowiedz, type KontekstZapisu, type WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
 import { isUuid } from '@/lib/supabase/active-org';
 
 /**
@@ -107,4 +107,28 @@ export async function inventoryDeleteFromMobile(caller: MobileCaller, id: string
   if (!wynik.success) return odmowa(wynik, headers);
   const odpowiedz: UsuniecieKsiegiOdpowiedz = { usunieto: true };
   return mobileJson(odpowiedz, 200, headers);
+}
+
+const odpowiedzSchema = z
+  .object({
+    miesiac: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/),
+    rodzaj: z.string(),
+    dotyczy: z.string(),
+    dotyczyId: z.string(),
+    odpowiedz: z.record(z.string(), z.string()),
+  })
+  .strict();
+
+/** `POST /api/mobile/v1/ksiegowosc/odpowiedzi` (Z-074): odpowiedź na pytanie programu. Dozwolone odpowiedzi sprawdza `zapiszOdpowiedz`. */
+export async function answerFromMobile(caller: MobileCaller, request: Request): Promise<NextResponse> {
+  const headers = caller.headers;
+  if (!ROLE_ZAPISU.has(orgOf(caller).role)) return mobileError(403, 'forbidden', 'Na pytania o księgę odpowiada właściciel albo administrator firmy.', headers);
+  const raw = await readJsonBody(request, headers, { maxBytes: MAX_BODY_BYTES, tooLarge: 'Treść jest za długa.' });
+  if (!raw.ok) return raw.response;
+  const parsed = odpowiedzSchema.safeParse(raw.value);
+  if (!parsed.success) return mobileError(400, 'invalid_request', POZA_KONTRAKTEM, headers);
+  const wynik = await zapiszOdpowiedz(kontekst(caller), parsed.data);
+  if (!wynik.success) return odmowa(wynik, headers);
+  const odpowiedz: ZapisKsiegiOdpowiedz = { zapisano: true };
+  return mobileJson(odpowiedz, 201, headers);
 }

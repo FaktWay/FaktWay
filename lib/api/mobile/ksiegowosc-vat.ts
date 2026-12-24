@@ -13,6 +13,7 @@ import type {
   ZaplataRecznaOdpowiedz,
   ZaplataRecznaTelefonu,
 } from '@/lib/api/mobile/kontrakt-ksiegowosc';
+import type { PytaniaTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
@@ -163,7 +164,9 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
     // Jak strona: „nie wiem” to nie „tak”; telefon ponawia.
     throw new MobileUpstreamError('ksiegowosc.vat.wylacznik');
   }
-  const pusta: VatTelefonuOdpowiedz = {
+  const pusta: VatTelefonuOdpowiedz & PytaniaTelefonu = {
+    // Pytania o VAT dołożą następne zadania (Z-075, Z-078); aplikacja już je pokazuje.
+    pytania: [],
     wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis), dzis, komunikat: null, zwolniona: false, nadwyzka: null, kwoty: null, podpis: null,
     termin: termin ? { faktyczny: termin.faktyczny, nominalny: termin.nominalny, przesuniety: termin.przesuniety } : null,
     przelew: '', zakonczony, plik: { mozna: false, powod: null, email: caller.user.email }, wysylkaWlaczona: false, wysylki: [],
@@ -183,7 +186,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
 
   // Jak strona: termin i przelew tylko przy odczytanym VAT (firma zwolniona nie składa JPK_V7M, więc nie dostaje jego terminu).
   if (!dane.ok) {
-    return mobileJson({ ...wspolne, termin: null, przelew: '', komunikat: dane.komunikat, zwolniona: dane.zwolniona === true } satisfies VatTelefonuOdpowiedz, 200, headers);
+    return mobileJson({ ...wspolne, termin: null, przelew: '', komunikat: dane.komunikat, zwolniona: dane.zwolniona === true } satisfies VatTelefonuOdpowiedz & PytaniaTelefonu, 200, headers);
   }
 
   const wynik = dane.wynik;
@@ -191,7 +194,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
   const poWyslaniu = zmianaPoWyslaniu(dane, srodowisko);
   // Ta sama granica co `plikJpkV7m`: klient wie od razu, zanim wpisze dane osoby.
   const przedV7m3 = miesiac < '2026-02';
-  const odpowiedz: VatTelefonuOdpowiedz = {
+  const odpowiedz: VatTelefonuOdpowiedz & PytaniaTelefonu = {
     ...wspolne,
     komunikat: wynik && !wynik.ok ? wynik.brak : null,
     nadwyzka: poleNadwyzki(dane.nadwyzka, miesiac, 'vat'),
