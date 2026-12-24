@@ -81,7 +81,7 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-/** Zdjęcie albo PDF kosztu w polu `photo`. */
+/** Zdjęcie albo PDF kosztu w polu `photo` z `tenantId`. */
 export async function postExpenseUpload(form: FormData): Promise<ExpenseUploadResult> {
   const result = await postForm(EXPENSE_UPLOAD_URL, form);
   if (!('ok' in result)) return result;

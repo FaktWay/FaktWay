@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { after } from 'next/server';
 import { assertDashboardShellAccess, getDashboardOrgSwitcherProps, getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import DashboardProfileMenu from '@/app/(dashboard)/_components/dashboard-profile-menu';
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { DashboardRouteFlags } from '@/components/dashboard/dashboard-route-flags';
 import { KsefHealthBanner } from '@/app/(dashboard)/_components/ksef-health-banner';
 import { AppHeader } from '@/components/dashboard/app-header';
@@ -164,7 +165,11 @@ export default async function DashboardLayout({
                 <Suspense fallback={null}>
                   <OdczytZdjeciaBaner />
                 </Suspense>
-                {children}
+                {/* `key`: po zmianie firmy strona montuje się od nowa, więc wartości
+                    wpisane w formularz firmy A nie zostają na ekranie firmy B. */}
+                <FirmaKarty key={activeOrg ?? 'bez-firmy'} id={activeOrg ?? ''}>
+                  {children}
+                </FirmaKarty>
               </div>
               <Footer />
             </div>

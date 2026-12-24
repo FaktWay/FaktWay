@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { prerenderToNodeStream } from 'react-dom/static';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FirmaKarty, useFirmaKarty } from '@/components/dashboard/firma-karty';
+
 /**
  * Sesja 9 planu skalowania (REQ-04, CAC-09): jedno sprawdzenie sesji i jedno
  * zapytanie o członkostwo na render RSC. Produkcja podpisuje sesje kluczem
@@ -401,6 +403,16 @@ describe('jedno sprawdzenie sesji i jedno zapytanie o członkostwo na render', (
     );
     expect(out).toContain('data-firma="Firma Atrapa"');
     expect(liczniki()).toEqual(RAZ);
+  });
+
+  it('ramka podaje formularzom firmę, dla której wyrenderowała kartę (UX-01)', async () => {
+    const Firma = () => <i data-firma-karty={useFirmaKarty()} />;
+    expect(await wyrenderuj(<DashboardLayout><Firma /></DashboardLayout>)).toContain(`data-firma-karty="${ORG}"`);
+    // Strona z tej samej odpowiedzi co ramka: ta sama firma.
+    expect(await wyrenderuj(<DashboardLayout><FirmaKarty id={ORG}><Firma /></FirmaKarty></DashboardLayout>)).toContain(`data-firma-karty="${ORG}"`);
+    // Ramka firmy A i strona z danymi firmy B (przejście bez ponownego pobrania
+    // ramki): pusta firma, więc serwer odmawia także po powrocie aktywnej na A.
+    expect(await wyrenderuj(<DashboardLayout><FirmaKarty id={ORG_B}><Firma /></FirmaKarty></DashboardLayout>)).toContain('data-firma-karty=""');
   });
 
   it('/dashboard, miękka nawigacja (sama strona, layout się nie renderuje)', async () => {

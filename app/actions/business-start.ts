@@ -15,10 +15,10 @@ export type BusinessStartResult =
  * sprawdzeniu roli (jak zwolnienie z VAT). Data zmienia limit zwolnienia
  * z VAT na Pulpicie, więc zmiana trafia do dziennika audytu.
  */
-export async function updateBusinessStartAction(input: string | null): Promise<BusinessStartResult> {
+export async function updateBusinessStartAction(input: string | null, expectedTenantId: string): Promise<BusinessStartResult> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

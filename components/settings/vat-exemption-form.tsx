@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateVatExemptionAction } from '@/app/actions/vat-exemption';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -37,6 +38,7 @@ export function VatExemptionForm({
   canEdit: boolean;
 }) {
   const presetMatch = VAT_EXEMPTION_PRESETS.find((p) => p.value === initialBasis)?.value;
+  const firma = useFirmaKarty();
   const [exempt, setExempt] = useState(initialBasis !== null);
   const [choice, setChoice] = useState<string>(presetMatch ?? (initialBasis ? CUSTOM : VAT_EXEMPTION_PRESETS[0].value));
   const [custom, setCustom] = useState(presetMatch ? '' : initialBasis ?? '');
@@ -55,7 +57,7 @@ export function VatExemptionForm({
     }
     const basis = !exempt ? null : choice === CUSTOM ? custom : choice;
     startTransition(async () => {
-      const result = await updateVatExemptionAction(basis);
+      const result = await updateVatExemptionAction(basis, firma);
       if (result.success) {
         toast.success(result.basis ? 'Zwolnienie z VAT zapisane' : 'Firma jest czynnym podatnikiem VAT');
       } else {
