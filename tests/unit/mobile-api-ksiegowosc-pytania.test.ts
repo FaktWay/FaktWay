@@ -14,19 +14,22 @@ import { brakiOkresuFaktury, odczytajOdpowiedzOkres, type OdpowiedzOkres } from 
  * Bramkę tokenu trasy sprawdza `mobile-api-ksiegowosc-zapisy.test.ts`.
  */
 
-const m = vi.hoisted(() => ({ biuro: false, wlaczona: true, odczyt: null as null | ((rok: number) => Promise<Record<string, unknown>>) }));
+const m = vi.hoisted(() => ({ biuro: false, wlaczona: true, kpir: true, forma: 'ryczalt', wywolania: [] as unknown[], odczyt: null as null | ((rok: number) => Promise<Record<string, unknown>>) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => m.biuro }));
-vi.mock('@/lib/ksiegowosc/wylacznik', () => ({ czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczona }), statusObszaru: () => ({ wlaczony: true }) }));
+vi.mock('@/lib/ksiegowosc/wylacznik', () => ({ czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczona }), statusObszaru: () => ({ wlaczony: m.kpir }) }));
 
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<object>()),
-  czytajEwidencje: async (_c: unknown, _t: string, rok: number) => m.odczyt!(rok),
-  czytajFakturyRoku: async (_c: unknown, _t: string, rok: number) => m.odczyt!(rok),
+  czytajEwidencje: async (_c: unknown, t: string, rok: number, opcje: object) => (m.wywolania.push(['ewidencja', t, rok, opcje]), m.odczyt!(rok)),
+}));
+vi.mock('@/lib/ksiegowosc/kpir-dane', async (orig) => ({
+  ...(await orig<object>()),
+  czytajKpir: async (_c: unknown, t: string, rok: number, opcje: object) => (m.wywolania.push(['kpir', t, rok, opcje]), m.odczyt!(rok)),
 }));
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<object>()),
-  czytajWersjeProfilu: async () => [{ id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false }],
+  czytajWersjeProfilu: async () => [{ id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false }],
 }));
 
 import { okresyFaktur, zakresFaktur } from '@/lib/ksiegowosc/pytania-dane';
@@ -51,7 +54,7 @@ m.odczyt = async (rok) => {
   const dokument = { ...FV, id: FAKTURA, rodzaj: 'faktura' as const, najem: false, szablon: SZABLON, okresCykliczny: '2026-Q4', okresZPliku: null };
   const { okresy, pytania } = await okresyFaktur(FIRMA, { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: false }, [dokument], [], zapisane, new Set());
   const braki = (brakiOkresuFaktury({ ...FV, okres: okresy.get(FAKTURA) ?? null }, FV.dataWystawienia) ?? []).map((b) => ({ ...b, dokument: FV.numer }));
-  return { ok: true, faktury: [], ewidencja: { rok, wiersze: [], braki, pominiete: [], ryczaltWRoku: true }, wpisy: [], wersje: [], pytania };
+  return { ok: true, faktury: [], ewidencja: { rok, wiersze: [], braki, pominiete: [], ryczaltWRoku: true }, kpir: { rok, wiersze: [], braki, pominiete: [] }, wpisy: [], spisy: [], wersje: [], pytania };
 };
 
 const dzwoniacy = (rola = 'owner') => ({ headers: {}, org: { tenantId: FIRMA, role: rola }, db: { rpc } as unknown as SupabaseClient, user: { id: 'u1' } }) as unknown as MobileCaller;
@@ -65,7 +68,7 @@ const blad = async (r: Response) => ((await r.json()) as { error: { code: string
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-14T09:00:00Z') });
   rpc.mockClear();
-  Object.assign(m, { biuro: false, wlaczona: true });
+  Object.assign(m, { biuro: false, wlaczona: true, kpir: true, forma: 'ryczalt', wywolania: [] });
   zapisane = new Map();
 });
 afterEach(() => void vi.useRealTimers());
@@ -128,6 +131,30 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     for (const rola of ['member', 'accountant']) expect((await odpowiedz(PYTANIE, rola)).status).toBe(403);
     m.wlaczona = false;
     expect((await odpowiedz(PYTANIE)).status).toBe(422);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(['ryczalt', 'skala', 'liniowy'])('%s: zapis szuka pytania tym samym odczytem i z tymi samymi opcjami co ekran, także przy fakturze z poprzedniego roku', async (forma) => {
+    m.forma = forma;
+    expect((await ksiega('2026-10')).pytania).toHaveLength(1);
+    expect((await odpowiedz(PYTANIE)).status).toBe(201);
+    // Faktura z października 2026 może mieć okres kończący się w 2027 r., więc pytanie stoi też tam.
+    vi.setSystemTime(new Date('2027-02-14T09:00:00Z'));
+    zapisane = new Map();
+    expect((await ksiega('2027-01')).pytania).toMatchObject([{ dotyczyId: FAKTURA, odpowiedz: null }]);
+    expect((await odpowiedz({ ...PYTANIE, miesiac: '2027-01' })).status).toBe(201);
+    const [ekran, zapis, ekran27, zapis27] = m.wywolania;
+    expect([zapis, zapis27]).toEqual([ekran, ekran27]);
+    expect(ekran).toEqual([forma === 'ryczalt' ? 'ewidencja' : 'kpir', FIRMA, 2026, { wersje: expect.any(Array) }]);
+  });
+
+  it('KPiR wyłączona w kodzie: księgi nie widać i odpowiedzi nie da się zapisać; ryczałtu to nie dotyczy', async () => {
+    m.kpir = false;
+    expect((await odpowiedz(PYTANIE)).status).toBe(201);
+    rpc.mockClear();
+    m.forma = 'skala';
+    expect((await ksiega('2026-10')).pytania).toEqual([]);
+    expect((await blad(await odpowiedz(PYTANIE))).message).toBe('KPiR w module księgowości jest chwilowo niedostępna dla tej firmy.');
     expect(rpc).not.toHaveBeenCalled();
   });
 

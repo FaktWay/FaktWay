@@ -8,7 +8,9 @@ import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type KontekstPliku } from '@/lib/ksiegowosc/ewidencja-pliki';
-import { czytajFakturyRoku, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
+import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
@@ -265,23 +267,34 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
   if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
 
-  const stan = await stanEwidencji(ctx.client, ctx.tenantId);
-  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
+  // Forma z ustawień na ten miesiąc, ten sam wyłącznik i ten sam odczyt co ekran (`ledgerForMobile`): na pytanie, które
+  // widać, da się odpowiedzieć, a na inne nie. Dotyczy to też faktur w walucie i z poprzedniego roku.
+  let wersje;
+  try {
+    wersje = await czytajWersjeProfilu(ctx.client, ctx.tenantId);
+  } catch {
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  const forma = wersjaMiesiaca(wersje, w.miesiac)?.forma;
+  const kpir = forma === 'skala' || forma === 'liniowy';
+  const stan = kpir ? await stanKpir(ctx.client, ctx.tenantId) : await stanEwidencji(ctx.client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, kpir ? KPIR_NIEDOSTEPNA : NIEDOSTEPNE) };
   try {
     if (await firmaMaBiuro(ctx.tenantId)) return { success: false, error: FIRMA_Z_BIUREM };
   } catch {
     return { success: false, error: BLAD_ZAPISU };
   }
 
-  // Te same pytania co na ekranie; kursy NBP nie są tu potrzebne.
-  const rok = await czytajFakturyRoku(ctx.client, ctx.tenantId, Number(w.miesiac.slice(0, 4)), { kurs: async () => ({ found: false, reason: 'unknown_currency' }) });
+  const rok = Number(w.miesiac.slice(0, 4));
+  const ksiega = kpir ? await czytajKpir(ctx.client, ctx.tenantId, rok, { wersje }) : await czytajEwidencje(ctx.client, ctx.tenantId, rok, { wersje });
   // Odmowa, której ponowienie nie zmieni (np. faktury bez środowiska KSeF), wraca własnym zdaniem.
-  if (!rok.ok) return { success: false, error: rok.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : rok.komunikat };
-  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(rok), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
+  if (!ksiega.ok) return { success: false, error: ksiega.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : ksiega.komunikat };
+  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
   if (!pytanie) return { success: false, error: NIE_MA_PYTANIA };
   if (pozaOknem(odczytana.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
 
-  // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
+  // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji, docs/runbooks/wgrywanie-migracji.md). Migracja
+  // jest na `main` z nagłówkiem PRZED, więc noc wgrywa ją przed tą trasą; parametry sprawdza test na bazie.
   const { data, error } = await ctx.client.rpc('odpowiedz_ksiegowa_zapisz', {
     p_firma: ctx.tenantId,
     p_rodzaj: w.rodzaj,
@@ -293,6 +306,8 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   // Faktura albo szablon zniknęły między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.
   if (!error && code === 'not_found') return { success: false, error: NIE_MA_PYTANIA };
   if (error || (status !== 'saved' && status !== 'unchanged')) return { success: false, error: BLAD_ZAPISU };
+  // Ta strona pokazuje obie księgi, ewidencję i KPiR modułu; okres zmienia też kwoty w „Ten miesiąc”.
   revalidatePath('/reports/ewidencja');
+  revalidatePath('/reports/ten-miesiac');
   return { success: true };
 }

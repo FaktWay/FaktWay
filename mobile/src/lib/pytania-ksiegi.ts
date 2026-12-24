@@ -34,7 +34,7 @@ export function zadanieOdpowiedzi(p: PytanieTelefonu, miesiac: string, w: Wartos
   const odpowiedz: WartosciPytania = {};
   for (const pole of polaWidoczne(p, w)) {
     odpowiedz[pole.klucz] = (w[pole.klucz] ?? '').trim();
-    if (pole.rodzaj === 'okres') odpowiedz[pole.kluczDo] = w[pole.kluczDo] ?? '';
+    if (pole.rodzaj === 'okres') odpowiedz[pole.kluczDo] = (w[pole.kluczDo] ?? '').trim();
   }
   return { miesiac, rodzaj: p.rodzaj, dotyczy: p.dotyczy, dotyczyId: p.dotyczyId, odpowiedz };
 }
