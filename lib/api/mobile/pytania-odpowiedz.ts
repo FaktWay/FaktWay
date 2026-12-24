@@ -1,0 +1,158 @@
+import 'server-only';
+
+import type { NextResponse } from 'next/server';
+import { z } from 'zod';
+
+import type { MobileCaller } from '@/lib/api/mobile/auth';
+import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
+import { czyPytaniaWlaczone, czytajPytania } from '@/lib/api/mobile/pytania';
+import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
+import { readJsonBody } from '@/lib/api/mobile/tresc';
+import { isApprovalVersion } from '@/lib/flo/approval-version';
+import { approveFloProposal, IN_PROGRESS_REFUSAL, mayApproveProposal, type ApprovalActor } from '@/lib/flo/approve-proposal';
+import type { FloApprovalRow, FloCardDecision, FloProposalRow } from '@/lib/flo/db-types';
+import { dismissFloProposal } from '@/lib/flo/dismiss-proposal';
+import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
+import { isUuid } from '@/lib/supabase/active-org';
+
+/**
+ * Odpowiedź klienta na pytanie od biura (Z-052). Przyjmuje tylko to, co klient widzi
+ * na liście z Z-007 (`czytajPytania`): to samo pytanie, ta sama wersja, id z listy.
+ *
+ * Odczyt tokenem telefonu (RLS). Zapis tą samą drogą co na stronie: zgoda przez
+ * `approveFloProposal`, a „Nie mam dokumentów” i „Pytaj za każdym razem” przez
+ * `dismissFloProposal`.
+ *
+ * Ponowienie po zerwanym połączeniu: o wyniku rozstrzyga karta, nie to, kto wygrał.
+ * Zamknięta z tą samą odpowiedzią daje 200 bez zapisu, z inną 409.
+ */
+
+type Karta = FloProposalRow;
+
+const BRAK = 'Nie ma takiego pytania w wybranej firmie. Odśwież listę pytań.';
+const ZAMKNIETE = 'To pytanie ma już odpowiedź albo jest nieaktualne. Odśwież listę pytań.';
+const ZMIENIONE = 'To pytanie zmieniło się w międzyczasie. Odśwież listę i odpowiedz jeszcze raz.';
+const NIEZAPISANA = 'Odpowiedź się nie zapisała. Spróbuj ponownie za chwilę.';
+
+const zadanieSchema = z.object({ wersja: z.string().refine(isApprovalVersion), odpowiedz: z.string().min(1).max(200) }).strict();
+
+/** Odpowiedzi, które zamykają kartę bez zgody, i decyzja, którą zapisują. */
+const BEZ_ZGODY: Partial<Record<string, Exclude<FloCardDecision, 'accepted'>>> = {
+  [ID_ODPOWIEDZI.nieMamDokumentow]: 'never_subject',
+  [ID_ODPOWIEDZI.pytajZaKazdymRazem]: 'silence_subject',
+};
+
+/** Ile czekamy na wynik równoległego żądania; telefon przerywa po 15 s. */
+const CZEKAJ_MS = 3_000;
+const KROK_MS = 100;
+const poczekaj = () => new Promise((dalej) => setTimeout(dalej, KROK_MS));
+
+async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): Promise<Karta | null> {
+  const { data, error } = await db.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('id', id).maybeSingle();
+  if (error) throw new MobileUpstreamError('biuro.pytania.karta');
+  const karta = data as Karta | null;
+  return karta && (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind) ? karta : null;
+}
+
+/** Id odpowiedzi, z którą zamknięto kartę, także na stronie. `null`: zamknęło ją coś innego. */
+async function zapisanaOdpowiedz({ db }: MobileCaller, karta: Karta): Promise<string | null> {
+  if (karta.status === 'dismissed') {
+    if (karta.kind === 'expense.missing' && karta.dismissed_reason === 'never_subject') return ID_ODPOWIEDZI.nieMamDokumentow;
+    if (karta.kind === 'expense.rule' && karta.dismissed_reason === 'silence_subject') return ID_ODPOWIEDZI.pytajZaKazdymRazem;
+    return null;
+  }
+  if (karta.status !== 'done') return null;
+  if (karta.kind === 'expense.review') return ID_ODPOWIEDZI.zgadzaSie;
+  if (karta.kind === 'expense.rule') return ID_ODPOWIEDZI.zawszeTak;
+  if (!maWyborOdpowiedzi(karta.kind)) return null;
+
+  const { data, error } = await db
+    .from('flo_approvals')
+    .select('id, consumed_at, snapshot')
+    .eq('tenant_id', karta.tenant_id)
+    .eq('proposal_id', karta.id);
+  if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
+  // Wykonawca zużywa zgodę i zamyka kartę z tym samym czasem, więc zgoda z innej próby nie pasuje.
+  const zgoda = (data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]).find(
+    (z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(karta.executed_at ?? ''),
+  );
+  const wybor = (zgoda?.snapshot.input as { value?: unknown } | null | undefined)?.value;
+  return typeof wybor === 'string' ? wybor : null;
+}
+
+type Zapis = 'zapisana' | 'w_toku' | 'odmowa' | 'blad';
+
+async function zapisz(actor: ApprovalActor, id: string, wersja: string, odpowiedz: string): Promise<Zapis> {
+  try {
+    const decyzja = BEZ_ZGODY[odpowiedz];
+    if (decyzja) return (await dismissFloProposal(actor, id, decyzja)).ok ? 'zapisana' : 'odmowa';
+    const wynik = await approveFloProposal(actor, id, wersja, { value: odpowiedz });
+    if (wynik.ok) return 'zapisana';
+    return wynik.message === IN_PROGRESS_REFUSAL ? 'w_toku' : 'odmowa';
+  } catch (error) {
+    // Zapis mógł wejść mimo błędu: rozstrzyga ponowny odczyt karty.
+    console.error('[api.mobile.pytania] zapis odpowiedzi:', error instanceof Error ? error.message : 'nieznany błąd');
+    return 'blad';
+  }
+}
+
+/** `POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz`. */
+export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: string, request: Request): Promise<NextResponse> {
+  if (!caller.org) throw new Error('Trasa odpowiedzi na pytanie bez firmy (org: required)');
+  const { headers, org } = caller;
+  const odmowa = (status: number, kod: Parameters<typeof mobileError>[1], opis: string) => mobileError(status, kod, opis, headers);
+  const sukces = (juzBylo: boolean) => mobileJson({ zapisana: true, juzBylo } satisfies OdpowiedzNaPytanieOdpowiedz, 200, headers);
+
+  if (!isUuid(pytanieId)) return odmowa(404, 'not_found', BRAK);
+  const id = pytanieId.toLowerCase();
+  if (!(await czyPytaniaWlaczone())) return odmowa(422, 'question_refused', 'Odpowiadanie na pytania od biura jest teraz wyłączone.');
+  if (!mayApproveProposal(org.role)) return odmowa(403, 'forbidden', 'Na pytania od biura odpowiada właściciel albo administrator firmy.');
+  const tresc = await readJsonBody(request, headers, { maxBytes: 10_000, tooLarge: 'Treść jest za długa do wysłania z telefonu.' });
+  if (!tresc.ok) return tresc.response;
+  const zadanie = zadanieSchema.safeParse(tresc.value);
+  if (!zadanie.success) return odmowa(400, 'invalid_request', 'Treść żądania nie pasuje do kontraktu. Zaktualizuj aplikację FaktWay.');
+  const { wersja, odpowiedz } = zadanie.data;
+  const actor: ApprovalActor = { tenantId: org.tenantId, userId: caller.user.id, role: org.role };
+
+  // `performance.now`, bo to pomiar czekania, a nie data.
+  const koniec = performance.now() + CZEKAJ_MS;
+  let proba: Zapis | null = null;
+  for (;;) {
+    const karta = await czytajKarte(caller, org.tenantId, id);
+    if (!karta) return odmowa(404, 'not_found', BRAK);
+
+    const wykonywana = karta.status === 'executing';
+    // `approved` przy koszcie: poprzednia próba nie dokończyła opisu, ta sama odpowiedź ją ponawia.
+    const doPonowienia = karta.status === 'approved' && karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
+    if (karta.status !== 'open' && !wykonywana && !doPonowienia) {
+      const zapisana = await zapisanaOdpowiedz(caller, karta);
+      return zapisana === odpowiedz ? sukces(true) : odmowa(409, 'question_closed', ZAMKNIETE);
+    }
+    // Własna próba nieudana, a karta dalej bez odpowiedzi.
+    if (proba === 'blad' || (proba === 'odmowa' && !wykonywana)) return odmowa(503, 'service_unavailable', NIEZAPISANA);
+    if (wykonywana || proba === 'w_toku') {
+      if (performance.now() >= koniec) return odmowa(503, 'service_unavailable', NIEZAPISANA);
+      await poczekaj();
+      proba = null;
+      continue;
+    }
+
+    if (karta.status === 'open') {
+      const teraz = new Date();
+      const [pytanie] = await czytajPytania(caller, org.tenantId, teraz, id);
+      if (!pytanie) {
+        if (!(Date.parse(karta.expires_at) > teraz.getTime())) return odmowa(409, 'question_closed', ZAMKNIETE);
+        // Zamknięta między dwoma odczytami: rozstrzygnie następny obrót.
+        if ((await czytajKarte(caller, org.tenantId, id))?.status !== 'open') continue;
+        return odmowa(404, 'not_found', BRAK);
+      }
+      if (pytanie.wersja !== wersja) return odmowa(409, 'question_closed', ZMIENIONE);
+      if (!pytanie.odpowiedzi.some((o) => o.id === odpowiedz)) {
+        return odmowa(422, 'question_refused', 'Tej odpowiedzi nie ma na liście. Odśwież pytanie i wybierz jedną z podanych.');
+      }
+    }
+    proba = await zapisz(actor, id, wersja, odpowiedz);
+    if (proba === 'zapisana') return sukces(false);
+  }
+}

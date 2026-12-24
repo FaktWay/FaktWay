@@ -1,6 +1,6 @@
 /**
- * Kontrakt pytań od biura (Z-007): `GET /api/mobile/v1/biuro/pytania`. Odpowiedź
- * klienta to osobna trasa (Z-052). Czyta go też aplikacja przez Metro
+ * Kontrakt pytań od biura: lista `GET /api/mobile/v1/biuro/pytania` (Z-007) i odpowiedź
+ * klienta `POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz` (Z-052). Czyta go też aplikacja przez Metro
  * (`mobile/src/lib/api/kontrakt-pytania.ts`), więc plik nie ma importów
  * (pilnuje `tests/unit/mobile-api-pytania.test.ts`).
  *
@@ -79,4 +79,24 @@ export interface PytaniaOdpowiedz {
   mozeOdpowiadac: boolean;
   /** Tylko pytania, które czekają na odpowiedź, od najstarszego. */
   pytania: PytanieOdBiura[];
+}
+
+/** Treść `POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz`. */
+export interface OdpowiedzNaPytanieZadanie {
+  /** `wersja` pytania, które klient ma na ekranie. */
+  wersja: string;
+  /** `id` z listy `odpowiedzi` tego pytania. */
+  odpowiedz: string;
+}
+
+/**
+ * Odpowiedź jest zapisana. Ponowienie z tą samą odpowiedzią niczego nie zapisuje
+ * i też daje 200. Odmowy: 409 `question_closed` (inna odpowiedź jest już zapisana,
+ * minął termin albo zmieniła się treść: wczytaj listę od nowa), 422
+ * `question_refused`, 403 `forbidden`, 404 `not_found`. 503: nie zapisała się, ponów.
+ */
+export interface OdpowiedzNaPytanieOdpowiedz {
+  zapisana: true;
+  /** `true`: ta odpowiedź była zapisana już wcześniej. */
+  juzBylo: boolean;
 }

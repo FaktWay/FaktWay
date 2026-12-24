@@ -20,6 +20,7 @@ vi.mock('@/lib/supabase/auth-context', () => ({
   requireUserAndActiveOrg: async () => ({
     tenantId: 'ten-1',
     user: { id: 'user-1' },
+    role: 'owner',
   }),
 }));
 

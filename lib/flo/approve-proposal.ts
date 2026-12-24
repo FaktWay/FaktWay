@@ -51,6 +51,9 @@ export interface ApprovalOptions {
 export const APPROVAL_ROLE_REFUSAL = 'Działania FLO zatwierdza właściciel albo administrator firmy.';
 export const OTHER_KIND_REFUSAL = 'Tę propozycję zatwierdzisz na faktway.pl.';
 
+/** Zgodę na tę kartę ma już inne żądanie: jego wynik widać na karcie za chwilę. */
+export const IN_PROGRESS_REFUSAL = 'Ta sprawa jest już w toku.';
+
 const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknięciem. Otwórz ją i uzupełnij dane.';
 
 /**
@@ -178,7 +181,7 @@ export async function approveFloProposal(
     return {
       ok: false,
       reason: 'blocked',
-      message: 'Ta sprawa jest już w toku.',
+      message: IN_PROGRESS_REFUSAL,
     };
   }
 

@@ -36,6 +36,9 @@ import { isFloProposalKind, type FloApproveInput, type FloApproveResult } from '
 /** Odpowiedź, gdy wykonanie padło po zużyciu żetonu (telefon zamienia ją na zdanie bez Flo, plan D13). */
 export const EXECUTION_FAILED_MESSAGE = 'Nie udało mi się tego dokończyć. Zajmujemy się tym.';
 
+/** Pytanie z wyborem wróciło do otwartych: odpowiedź się nie zapisała i można ją wysłać jeszcze raz. */
+export const ANSWER_NOT_SAVED_MESSAGE = 'Odpowiedź się nie zapisała. Spróbuj jeszcze raz.';
+
 export interface ExecuteProposalInput {
   proposalId: string;
   tenantId: string;
@@ -265,6 +268,18 @@ export async function executeProposal(
     stateError = e instanceof Error ? e.message : 'nieznany błąd';
   }
 
+  // Odpowiedź na pytanie z wyborem nie ma skutku poza zapisem, więc nieudany zapis
+  // można cofnąć od razu, zamiast trzymać pytanie w „wykonuję” do porannego `flo.tick`.
+  if (stateError && maWyborOdpowiedzi(proposal.kind)) {
+    const los = await losOdpowiedzi(db, proposalId, tenantId, now);
+    if (los === 'nie_zapisana') {
+      await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: stateError.slice(0, 500) });
+      return { ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE };
+    }
+    closed = los === 'zapisana';
+    stateError = null;
+  }
+
   // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
   if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
     await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
@@ -339,6 +354,36 @@ async function expireLive(
     .select('id');
   if (error) throw new Error(error.message);
   return (data ?? []).length > 0 ? null : lostRace(db, proposalId, tenantId, version);
+}
+
+/**
+ * Co się stało z odpowiedzią, gdy baza oddała błąd zamknięcia karty. Zapis mógł
+ * wejść, a zginąć tylko odpowiedź, więc pytanie wraca do otwartych jedynie ze stanu
+ * „wykonuję”. Zamkniętą przez nas poznajemy po czasie: `closeProposal` zapisuje `now`.
+ */
+async function losOdpowiedzi(
+  db: FloDbClient,
+  proposalId: string,
+  tenantId: string,
+  now: Date,
+): Promise<'zapisana' | 'nie_zapisana' | 'inna'> {
+  const wrocila = await db
+    .from('flo_proposals')
+    .update({ status: 'open', approved_at: null, approved_by: null })
+    .eq('id', proposalId)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'executing')
+    .select('id');
+  if (wrocila.error) {
+    // Karta zostaje w „wykonuję” i podniesie ją strażnik (`flo.tick`).
+    console.error('[flo/execute] nie udało się otworzyć pytania ponownie:', wrocila.error.message);
+    return 'nie_zapisana';
+  }
+  if ((wrocila.data ?? []).length > 0) return 'nie_zapisana';
+
+  const teraz = await db.from('flo_proposals').select('*').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle();
+  if (teraz.error || teraz.data?.status !== 'done') return 'nie_zapisana';
+  return Date.parse(teraz.data.executed_at ?? '') === now.getTime() ? 'zapisana' : 'inna';
 }
 
 async function release(

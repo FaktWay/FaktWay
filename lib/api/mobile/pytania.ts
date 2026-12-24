@@ -166,10 +166,12 @@ function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
 
 const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
 
-async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date): Promise<PytanieOdBiura[]> {
+/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego (odpowiedź, Z-052). */
+export async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date, id?: string): Promise<PytanieOdBiura[]> {
   const karty = await readAllById<Karta>('pytania od biura', (afterId, limit) => {
     // Cały wiersz: z niego liczy się wersja, którą odpowiedź porówna z kartą.
     let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('status', 'open').in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+    if (id) q = q.eq('id', id);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
@@ -194,7 +196,7 @@ async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date
 }
 
 /** Bez wiersza, przy `false` i przy błędzie odczytu funkcja jest wyłączona. */
-async function czyWlaczone(): Promise<boolean> {
+export async function czyPytaniaWlaczone(): Promise<boolean> {
   try {
     return await getGlobalFlagForExecution('pytaniaKlientaEnabled');
   } catch (error) {
@@ -208,7 +210,7 @@ export async function officeQuestionsForMobile(caller: MobileCaller): Promise<Ne
   if (!caller.org) throw new Error('Trasa pytań od biura bez firmy (org: required)');
   const { tenantId, role } = caller.org;
   const odpowiedz = (body: PytaniaOdpowiedz) => mobileJson(body, 200, caller.headers);
-  if (!(await czyWlaczone())) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
+  if (!(await czyPytaniaWlaczone())) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
 
   let pytania: PytanieOdBiura[];
   try {
