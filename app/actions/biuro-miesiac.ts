@@ -60,10 +60,11 @@ const faktyWejscieSchema = z.object({
   zmienionoO: z.string().max(64).nullable(),
 });
 
-export type WynikFaktow = { success: true; zmienionoO: string | null } | { success: false; error: string };
+/** `zmienione`: ktoś zapisał wcześniej i strona ma pobrać jego odpowiedzi. */
+export type WynikFaktow = { success: true; zmienionoO: string | null } | { success: false; error: string; zmienione?: true };
 
 const ODMOWY_FAKTOW: Readonly<Record<string, string>> = {
-  zmienione: 'Ktoś zapisał te fakty w międzyczasie, więc Twoje zmiany nie są jeszcze zapisane. Zostały w formularzu, a w pozostałych polach są teraz tamte odpowiedzi.',
+  zmienione: 'Ktoś zapisał te fakty w międzyczasie, więc Twoje zmiany nie są jeszcze zapisane. Zostały w formularzu, a w polach, których nie zmieniasz, są teraz tamte odpowiedzi. Następny zapis zastąpi tamte w polach zmienionych przez Ciebie.',
   nie_ma_sprawy: 'Ten koszt nie jest już oznaczony jako samochód z innego kraju UE. Odśwież stronę.',
 };
 
@@ -89,11 +90,12 @@ export async function zapiszFaktyPojazduAction(wejscie: z.input<typeof faktyWejs
     if (error) {
       console.error('[biuro] fakty o samochodzie z UE:', error.message);
       const odmowa = (error as { code?: string }).code === '42501';
-      return { success: false, error: odmowa ? 'Nie masz już dostępu do tej firmy. Odśwież stronę.' : BLAD_ZAPISU };
+      return { success: false, error: odmowa ? 'Nie masz uprawnień do zapisu w tej firmie. Potrzebna jest rola księgowej, administratora albo właściciela.' : BLAD_ZAPISU };
     }
     const wynik = data as { status?: string; zmieniono_o?: string | null } | null;
     if (wynik?.status !== 'zapisano' && wynik?.status !== 'bez_zmian') {
-      return { success: false, error: ODMOWY_FAKTOW[wynik?.status ?? ''] ?? BLAD_ZAPISU };
+      const error = ODMOWY_FAKTOW[wynik?.status ?? ''] ?? BLAD_ZAPISU;
+      return wynik?.status === 'zmienione' ? { success: false, error, zmienione: true } : { success: false, error };
     }
     zapisano = wynik.zmieniono_o ?? null;
   } catch (e) {

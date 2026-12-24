@@ -74,7 +74,7 @@ describe('co widać', () => {
 
   it('z kompletem faktów: terminy, a lista spraw zostaje, także po załatwieniu', async () => {
     await pokaz([sprawa({ fakty: KOMPLET, stan: 'zalatwione' })]);
-    expect(lista('Terminy')).toEqual(['JPK_V7Mdo 25.02.2027', 'Zapłata VATdo 25.02.2027', 'VAT-23 Z kopią faktury.do 25.02.2027', 'Informacja podsumowująca VAT-UEdo 25.02.2027']);
+    expect(lista('Terminy')).toEqual(['JPK_V7Mdo 25.02.2027', 'Zapłata VATdo 25.02.2027', 'VAT-23 Z kopią faktury, nie później niż JPK_V7M.do 25.02.2027', 'Informacja podsumowująca VAT-UEdo 25.02.2027']);
     expect(lista('Sprawy dla biura')).toHaveLength(5);
     expect(host.textContent).toContain('Sprawa załatwiona. VAT i JPK_V7M z tym zakupem rozlicza się poza FaktWay');
   });
@@ -87,6 +87,13 @@ describe('co widać', () => {
     expect(listy.length + host.querySelectorAll('form input').length).toBe(Object.keys(KOMPLET).length);
     expect(host.textContent).toContain('Puste pole znaczy „nie wiem”');
   });
+});
+
+it('dzień faktury inny niż data dokumentu przy koszcie jest na ekranie', async () => {
+  await pokaz([sprawa({ fakty: { ...KOMPLET, faktura: '2027-02-18' } })]);
+  expect(host.textContent).toContain('Dzień faktury w faktach (18.02.2027) jest inny niż data dokumentu przy koszcie (18.01.2027).');
+  await pokaz([sprawa({ fakty: KOMPLET })]);
+  expect(host.textContent).not.toContain('jest inny niż data dokumentu');
 });
 
 describe('zapis', () => {
@@ -111,7 +118,7 @@ describe('zapis', () => {
   });
 
   it.each<[string, () => void, RegExp]>([
-    ['brak dostępu do firmy', () => m.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'x' } }), /Nie masz już dostępu do tej firmy/],
+    ['brak dostępu do firmy', () => m.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'x' } }), /Nie masz uprawnień do zapisu w tej firmie/],
     ['błąd bazy', () => m.rpc.mockResolvedValue({ data: null, error: { message: 'x' } }), /Nie udało się zapisać/],
     ['ktoś zapisał wcześniej', () => m.rpc.mockResolvedValue({ data: { status: 'zmienione' }, error: null }), /Ktoś zapisał te fakty w międzyczasie/],
     ['koszt bez sprawy', () => m.rpc.mockResolvedValue({ data: { status: 'nie_ma_sprawy' }, error: null }), /nie jest już oznaczony/],
@@ -127,13 +134,63 @@ describe('zapis', () => {
     expect(przycisk().disabled).toBe(false);
   });
 
-  it('zła liczba nie wychodzi z formularza i nie zmienia się w „nie wiem”', async () => {
+  it.each([['przebieg', 'ok. 6 tys.'], ['przebieg', '120.000'], ['przebieg', '8.000'], ['przebieg', '6,000'], ['pojemnosc', '2.000'], ['moc', '1.234,5']])(
+    '%s „%s” nie wychodzi z formularza: 120.000 to nie 120', async (nazwa, wartosc) => {
+      await pokaz([sprawa()]);
+      await wpisz(nazwa, wartosc);
+      await zapisz();
+      expect(m.rpc).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('sama liczba');
+      expect(pole(nazwa).value).toBe(wartosc);
+      await wpisz(nazwa, '120 000');
+      expect(host.textContent).not.toContain('sama liczba');
+    });
+
+  it('data wpisana do połowy nie zapisuje się jako „nie wiem”', async () => {
     await pokaz([sprawa()]);
-    await wpisz('przebieg', 'ok. 6 tys.');
-    await zapisz();
+    await wpisz('marka', 'Testowa');
+    Object.defineProperty(pole('odbior'), 'validity', { value: { badInput: true } });
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(m.rpc).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('Potrzebna jest sama liczba.');
-    expect(pole('przebieg').value).toBe('ok. 6 tys.');
+    expect(host.textContent).toContain('Nic nie zapisaliśmy');
+  });
+
+  it('strona odświeża się po zapisie i po cudzym zapisie, a po innej odmowie i bez sieci nie, bo zabrałaby wpisane dane', async () => {
+    await pokaz([sprawa()]);
+    await wpisz('marka', 'Testowa');
+    for (const [ustaw, razy] of [
+      [() => m.rpc.mockRejectedValueOnce(new Error('sieć')), 0],
+      [() => m.rpc.mockResolvedValueOnce({ data: null, error: { message: 'x' } }), 0],
+      [() => m.rpc.mockResolvedValueOnce({ data: { status: 'nie_ma_sprawy' }, error: null }), 0],
+      [() => m.rpc.mockResolvedValueOnce({ data: { status: 'zmienione' }, error: null }), 1],
+      [() => m.rpc.mockResolvedValueOnce({ data: { status: 'zapisano', zmieniono_o: 'z2' }, error: null }), 2],
+    ] as const) {
+      ustaw();
+      await zapisz();
+      expect(m.refresh).toHaveBeenCalledTimes(razy);
+    }
+  });
+
+  it('nieudany odczyt przy odświeżeniu pokazuje błąd, a formularz z wpisanymi danymi zostaje', async () => {
+    await pokaz([sprawa()]);
+    await wpisz('marka', 'Testowa');
+    await pokaz(null);
+    expect(host.textContent).toContain('Nie udało się sprawdzić');
+    expect(pole('marka').value).toBe('Testowa');
+    await pokaz([sprawa()]);
+    expect(host.textContent).not.toContain('Nie udało się sprawdzić');
+    expect(pole('marka').value).toBe('Testowa');
+  });
+
+  it('pole zmienione w trakcie zapisu zostaje niezapisane', async () => {
+    await pokaz([sprawa()]);
+    await wpisz('marka', 'Pierwsza');
+    let odpowiedz = (_w: unknown) => {};
+    m.rpc.mockReturnValueOnce(new Promise((tak) => { odpowiedz = tak; }));
+    await zapisz();
+    await wpisz('marka', 'Druga');
+    await act(async () => odpowiedz({ data: { status: 'zapisano', zmieniono_o: 'z2' }, error: null }));
+    expect([pole('marka').value, przycisk().disabled]).toEqual(['Druga', false]);
   });
 
   it('cudzy zapis w międzyczasie: jego odpowiedzi wchodzą w pola, których nikt tu nie zmienił', async () => {

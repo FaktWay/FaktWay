@@ -28,16 +28,19 @@ function zEkranu(w: Wpisane): Record<string, unknown> {
     KLUCZE_FAKTOW.map((k) => {
       const tekst = w[k].trim();
       if (tekst === '') return [k, null];
-      if (czyWybor(k) || POLA[k].typ !== 'liczba') return [k, tekst];
-      const liczba = tekst.replace(/\s/g, '').replace(',', '.');
-      return [k, /^\d+(\.\d+)?$/.test(liczba) ? Number(liczba) : tekst];
+      const pole = czyWybor(k) ? null : POLA[k];
+      if (pole?.typ !== 'liczba') return [k, tekst];
+      // „120.000” z niemieckiej umowy to nie 120: ułamek ma tylko moc, najwyżej dwie cyfry.
+      const liczba = tekst.replace(/\s/g, '');
+      return [k, (pole.krok === 1 ? /^\d+$/ : /^\d+([.,]\d{1,2})?$/).test(liczba) ? Number(liczba.replace(',', '.')) : tekst];
     }),
   );
 }
 
 /**
  * Fakty o samochodzie (Z-095). Odmowa zostawia wpisane dane. Gdy ktoś zapisał fakty w międzyczasie,
- * odświeżona strona wpisuje jego odpowiedzi tylko w pola, których tu nikt nie zmienił.
+ * odświeżona strona wpisuje jego odpowiedzi tylko w pola, których tu nikt nie zmienił. Po innej odmowie
+ * strona się nie odświeża: przy braku sieci przeładowałaby się i zabrała wpisane dane.
  */
 export function FaktyPojazduForm({ tenantId, expenseId, fakty, zmienionoO }: {
   tenantId: string;
@@ -63,14 +66,19 @@ export function FaktyPojazduForm({ tenantId, expenseId, fakty, zmienionoO }: {
     }
   }
   const zmienione = KLUCZE_FAKTOW.some((k) => wpisane[k] !== zapisane[k]);
-  const ustaw = (k: Klucz, wartosc: string) => setWpisane((w) => ({ ...w, [k]: wartosc }));
+  const ustaw = (k: Klucz, wartosc: string) => {
+    setWpisane((w) => ({ ...w, [k]: wartosc }));
+    setZle((z) => new Set([...z].filter((x) => x !== k)));
+  };
 
-  const zapisz = (e: React.FormEvent) => {
+  const zapisz = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const wyslane = wpisane;
     const dane = faktySchema.safeParse(zEkranu(wyslane));
-    setZle(new Set(dane.success ? [] : dane.error.issues.map((i) => String(i.path[0]))));
-    if (!dane.success) return;
+    // Data wpisana do połowy ma pustą wartość, a to nie „nie wiem”.
+    const polowiczne = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input[type="date"]')].filter((i) => i.validity.badInput).map((i) => i.name);
+    setZle(new Set([...polowiczne, ...(dane.success ? [] : dane.error.issues.map((i) => String(i.path[0])))]));
+    if (!dane.success || polowiczne.length > 0) return;
     startZapisu(async () => {
       try {
         const wynik = await zapiszFaktyPojazduAction({ tenantId, expenseId, fakty: dane.data, zmienionoO: znane });
@@ -79,10 +87,10 @@ export function FaktyPojazduForm({ tenantId, expenseId, fakty, zmienionoO }: {
           setZnane(wynik.zmienionoO);
           toast.success('Fakty zapisane');
         } else toast.error(wynik.error);
+        if (wynik.success || wynik.zmienione) router.refresh();
       } catch {
         toast.error('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
       }
-      router.refresh();
     });
   };
 
@@ -106,7 +114,7 @@ export function FaktyPojazduForm({ tenantId, expenseId, fakty, zmienionoO }: {
             onChange={(e) => ustaw(k, e.target.value)}
           />
         )}
-        {zle.has(k) ? <FieldError>{czyWybor(k) || POLA[k].typ !== 'liczba' ? 'Zła wartość albo za długi tekst.' : 'Potrzebna jest sama liczba.'}</FieldError> : null}
+        {zle.has(k) ? <FieldError>{czyWybor(k) || POLA[k].typ !== 'liczba' ? 'Zła wartość albo za długi tekst.' : 'Potrzebna jest sama liczba, np. 120000.'}</FieldError> : null}
       </Field>
     );
   };

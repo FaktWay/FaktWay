@@ -17,7 +17,7 @@
  *     15. dnia miesiąca następującego po miesiącu, w którym dokonano dostawy”;
  *   - art. 99 ust. 1, art. 100 ust. 3 i art. 103 ust. 1: JPK_V7M, informacja podsumowująca i zapłata do 25. dnia;
  *   - art. 99 ust. 10 i art. 103 ust. 3: VAT-10 i zapłata w 14 dni, gdy podatnik nie składa innych deklaracji;
- *   - art. 99 ust. 10a i 10b (od 2027 r.): informacja VAT-23 w terminie tej deklaracji, a u składających JPK_V7M
+ *   - art. 99 ust. 10a i 10b (od 2027 r.): informacja VAT-23 „w terminie do złożenia” tej deklaracji, a u składających JPK_V7M
  *     tylko, gdy auto ma być zarejestrowane w Polsce. Do końca 2026 r.: 14 dni (uchylony art. 103 ust. 4 i 5).
  */
 
@@ -72,6 +72,8 @@ export function nowoscPojazdu(f: FaktyPojazdu): 'nowy' | 'uzywany' | 'zalezy' | 
   // Przepis łączy przebieg i czas słowem „lub”, więc jeden spełniony wystarcza, także gdy drugiego nie znamy.
   if (f.przebieg !== null && f.przebieg <= LIMIT_KM) return 'nowy';
   if (f.pierwszaRejestracja === null || f.odbior === null || f.faktura === null) return null;
+  // Duży przebieg przed pierwszą rejestracją to sprzeczne fakty, np. pomyłka w roku.
+  if (f.przebieg !== null && f.pierwszaRejestracja > f.odbior && f.pierwszaRejestracja > f.faktura) return null;
   // Termin w miesiącach kończy się tego samego dnia miesiąca, a gdy go nie ma, ostatniego (art. 12 § 3 Ordynacji podatkowej).
   const ostatniDzienNowego = dodajMiesiace(f.pierwszaRejestracja, LIMIT_MIESIECY);
   const przyOdbiorze = f.odbior <= ostatniDzienNowego;
@@ -122,7 +124,7 @@ export function terminyPojazdu(f: FaktyPojazdu): Ustalenia {
   if (f.rodzaj !== 'osobowy' && f.rodzaj !== 'ciezarowy') przeszkody.push('Nie ma potwierdzenia, że to samochód.');
   else if (nowosc === 'zalezy') {
     przeszkody.push('Według dnia odbioru i według dnia faktury wychodzi co innego: raz samochód nowy, raz używany. Który dzień się liczy, decyduje biuro.');
-  } else if (nowosc === null && f.odbior !== null && f.faktura !== null) {
+  } else if (nowosc === null) {
     przeszkody.push('Z przebiegu, dnia pierwszej rejestracji, pojemności i mocy nie wynika, czy samochód jest nowy.');
   }
 
@@ -153,7 +155,7 @@ export function terminyPojazdu(f: FaktyPojazdu): Ustalenia {
     const dzien = za14Dni(obowiazek);
     return {
       grupa: 'II', nowy, dzienObowiazku: obowiazek, przeszkody: [],
-      terminy: [{ co: 'VAT-10', dzien }, { co: 'VAT-23', dzien, uwaga: 'Z kopią faktury.' }, { co: 'Zapłata VAT, bez odliczenia', dzien }],
+      terminy: [{ co: 'VAT-10', dzien }, { co: 'VAT-23', dzien, uwaga: 'Z kopią faktury, nie później niż VAT-10.' }, { co: 'Zapłata VAT, bez odliczenia', dzien }],
     };
   }
 
@@ -167,14 +169,14 @@ export function terminyPojazdu(f: FaktyPojazdu): Ustalenia {
       grupa: 'III', nowy, dzienObowiazku: obowiazek, przeszkody: [],
       terminy: [
         { co: 'Wcześniejszy termin 14 dni', dzien: za14Dni(obowiazek), uwaga: 'Zasady z 2026 r.: co trzeba zrobić do tego dnia, sprawdza biuro.' },
-        { co: 'JPK_V7M', dzien },
+        { co: 'JPK_V7M', dzien, uwaga: 'Pozostałe obowiązki za grudzień ustala biuro.' },
       ],
     };
   }
   return {
     grupa: 'I', nowy, dzienObowiazku: obowiazek, przeszkody: [],
     terminy: [
-      { co: 'JPK_V7M', dzien }, { co: 'Zapłata VAT', dzien }, { co: 'VAT-23', dzien, uwaga: 'Z kopią faktury.' },
+      { co: 'JPK_V7M', dzien }, { co: 'Zapłata VAT', dzien }, { co: 'VAT-23', dzien, uwaga: 'Z kopią faktury, nie później niż JPK_V7M.' },
       { co: 'Informacja podsumowująca VAT-UE', dzien },
     ],
   };

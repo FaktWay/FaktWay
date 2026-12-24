@@ -135,6 +135,11 @@ describe('nowy albo używany (art. 2 pkt 10 lit. a)', () => {
     expect(nowoscPojazdu({ ...STARY, pierwszaRejestracja: null })).toBeNull();
   });
 
+  it('rejestracja po odbiorze i po fakturze przy dużym przebiegu to sprzeczne fakty', () => {
+    expect(nowoscPojazdu({ ...STARY, przebieg: 80_000, pierwszaRejestracja: '2027-03-03' })).toBeNull();
+    expect(nowoscPojazdu({ ...STARY, przebieg: 10, pierwszaRejestracja: '2027-03-03' })).toBe('nowy');
+  });
+
   it('elektryczny liczy się po mocy, a pojazd poniżej obu progów silnika zostaje biuru', () => {
     expect(nowoscPojazdu({ ...GRUPA_I, pojemnosc: 0, moc: 150 })).toBe('nowy');
     expect(nowoscPojazdu({ ...GRUPA_I, pojemnosc: 48, moc: 7.2 })).toBeNull();

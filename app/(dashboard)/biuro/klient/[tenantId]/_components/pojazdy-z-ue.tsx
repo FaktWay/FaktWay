@@ -5,6 +5,7 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { SPRAWY_BIURA, terminyPojazdu, ZDANIE_14_DNI, type Ustalenia } from '@/lib/ksiegowosc/pojazd-z-ue-terminy';
 
 import { FaktyPojazduForm } from './fakty-pojazdu-form';
+import { ZostawPrzyBledzie } from './zostaw-przy-bledzie';
 
 function Terminy({ ustalenia }: { ustalenia: Ustalenia }) {
   if (ustalenia.grupa === null) {
@@ -45,16 +46,17 @@ function Terminy({ ustalenia }: { ustalenia: Ustalenia }) {
  * sprawy, których program nie rozstrzyga, i formularz faktów. Bez kwot.
  */
 export function PojazdyZUe({ tenantId, nazwa, sprawy }: { tenantId: string; nazwa: string; sprawy: readonly SprawaPojazdu[] | null }) {
-  if (sprawy === null) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>
-          Nie udało się sprawdzić, czy w tym miesiącu jest samochód z innego kraju UE. {ZDANIE_14_DNI} Odśwież stronę.
-        </AlertDescription>
-      </Alert>
-    );
-  }
-  if (sprawy.length === 0) return null;
+  const blad = sprawy === null && (
+    <Alert variant="destructive">
+      <AlertDescription>
+        Nie udało się sprawdzić, czy w tym miesiącu jest samochód z innego kraju UE. {ZDANIE_14_DNI} Odśwież stronę.
+      </AlertDescription>
+    </Alert>
+  );
+  return <ZostawPrzyBledzie blad={blad}>{sprawy?.length ? <Sprawy tenantId={tenantId} nazwa={nazwa} sprawy={sprawy} /> : null}</ZostawPrzyBledzie>;
+}
+
+function Sprawy({ tenantId, nazwa, sprawy }: { tenantId: string; nazwa: string; sprawy: readonly SprawaPojazdu[] }) {
   return (
     <section aria-labelledby="pojazdy-z-ue" className="flex flex-col gap-2">
       <h2 id="pojazdy-z-ue" className="text-sm font-medium">Samochód z innego kraju UE</h2>
@@ -76,6 +78,11 @@ export function PojazdyZUe({ tenantId, nazwa, sprawy }: { tenantId: string; nazw
               etykieta={`Otwórz koszt za samochód: ${s.dokument}`}
             />
           </div>
+          {s.fakty.faktura !== null && s.fakty.faktura !== s.data ? (
+            <p>
+              Dzień faktury w faktach ({formatIsoDatePl(s.fakty.faktura)}) jest inny niż data dokumentu przy koszcie ({formatIsoDatePl(s.data)}).
+            </p>
+          ) : null}
           <Terminy ustalenia={terminyPojazdu(s.fakty)} />
           <div className="flex flex-col gap-2">
             <h4 className="font-medium">Tego program nie rozstrzyga</h4>
