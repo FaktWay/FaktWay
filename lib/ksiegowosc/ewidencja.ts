@@ -80,9 +80,9 @@ export interface FakturaEwidencji {
   zaliczkiPozaPrzychodem?: GrupaZaliczek | null;
   /** Zaliczka: dzień wykonania (dzień przychodu faktury rozliczającej); bez niego zaliczka czeka i nie jest przychodem (D36). */
   zaliczkaRozliczonaDnia?: string | null;
-  /** Korekta zaliczki: dzień i wykonanie zaliczki, której dotyczy. Korekta zaliczki spoza przychodu też nim nie jest. */
-  korygowanaZaliczka?: { dzien: string; rozliczonaDnia: string | null } | null;
-  /** Zaliczka, rozliczenie albo korekta zaliczki z importu, bez powiązań: zawsze brak. */
+  /** Korekta faktury zaliczkowej: nie zmienia przychodu (D36). */
+  korektaZaliczki?: boolean;
+  /** Dokument zaliczki, którego FaktWay nie rozliczy (import bez powiązań, różne waluty): zawsze brak. */
   bezPowiazania?: BezPowiazaniaZaliczki | null;
   /** Pozycje, gdy choć jedna ma własną stawkę ryczałtu; null, gdy żadna nie ma. */
   pozycje: Array<{ nettoGr: number; stawkaRyczaltu: number | string | null }> | null;

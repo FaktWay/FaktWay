@@ -304,14 +304,14 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.kwotaGr])).toEqual([['2026-03-10', -425_00]]);
   });
 
-  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, a fakturę pierwotną czytamy tylko po rodzaj', async () => {
+  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, a z faktury pierwotnej tylko rodzaj, jednym odczytem', async () => {
     for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
       const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
-      // Z-073 (świadoma zmiana, było zero odczytów): korekta zaliczki spoza przychodu też nim nie jest (D36),
-      // więc rodzaj faktury pierwotnej czytamy przy każdej korekcie, jednym zapytaniem. Dzień korekty bez zmian.
+      // Było „zero odczytów”. Zmienia to wprost opis zadania Z-073 (docs/budowa/zadania.json, słabe miejsce 2): „rodzaj
+      // faktury pierwotnej trzeba czytać przy każdej korekcie, a nie tylko przy błędzie rachunkowym”. Dzień i kwota bez zmian.
       expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
   });

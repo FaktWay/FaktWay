@@ -36,8 +36,8 @@
     "wersje": 1,
     "spisy": 520
    },
-   "sha256": "e55fb652df01bd1393812f11c03a924607fb8fb08465b7e63aa42302e2742152",
-   "znaki": 1423615
+   "sha256": "6c32502faf0f8153ef42868767456faf5dfba78da9fa9c071b1f27b1ad8872e9",
+   "znaki": 1423404
   },
   "ewidencja przychodów (czytajEwidencje)": {
    "liczby": {
@@ -50,8 +50,8 @@
     "wpisy": 520,
     "wersje": 1
    },
-   "sha256": "e145bfa4654112cb7c9d7261486a80ca161eeab0d85e221e220601cf5296a8bd",
-   "znaki": 2539865
+   "sha256": "5a0fee1865a351bd7450b434b3d20994ad918f57b176e2f01f8983afe171c72d",
+   "znaki": 2539836
   }
  },
  "mała firma: każdy odczyt na jednej stronie": {
@@ -91,8 +91,8 @@
     "wersje": 1,
     "spisy": 2
    },
-   "sha256": "d7b355945ec5eb9e65b4a91b7f899b79650ffedb4ed5daade7c31d0b3cada59a",
-   "znaki": 20363
+   "sha256": "bc76f01b76df49802f27a8d1f3ac6bfa84a5e3e5cc98898ad46299dde85bd1b6",
+   "znaki": 20351
   },
   "ewidencja przychodów (czytajEwidencje)": {
    "liczby": {

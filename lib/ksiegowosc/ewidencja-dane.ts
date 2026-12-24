@@ -82,7 +82,7 @@ const KOLUMNY_FAKTURY =
   'id, internal_number, issue_date, sale_date, net_total, invoice_kind, invoice_type, advance_invoice_ids, ' +
   'currency, ksef_number, buyer_data, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt, origin, ' +
   'import_adnotacje:fa3_data->annotations, import_daty_niejasne:fa3_data->saleDates->>unclear, ' +
-  'import_sumy_nieznane:fa3_data->>lineAmountTotalsUnknown, correction_cause, parent_invoice_id';
+  'import_rodzaj:fa3_data->parsed->>invoiceTypeCode, import_sumy_nieznane:fa3_data->>lineAmountTotalsUnknown, correction_cause, parent_invoice_id';
 const KAWALEK = 100;
 
 interface WierszFaktury {
@@ -104,6 +104,8 @@ interface WierszFaktury {
   /** `fa3_data.annotations`: brak obiektu przy imporcie z KSeF = import sprzed odczytu treści (C5b). */
   import_adnotacje?: unknown;
   import_daty_niejasne?: string | boolean | null;
+  /** `Fa/RodzajFaktury` z pliku (C0b): kolumna `invoice_type` ma dla każdej korekty z importu samo KOR. */
+  import_rodzaj?: string | null;
   import_sumy_nieznane?: string | boolean | null;
   /** D35 (00222). */
   correction_cause?: string | null;
@@ -142,7 +144,6 @@ const KOLUMNY_PIERWOTNEJ = 'id, issue_date, sale_date, invoice_kind, invoice_typ
 const MAKS_GLEBOKOSC_LANCUCHA = 5;
 
 interface Pierwotna {
-  id: string;
   dzien: string;
   /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem. */
   zaliczka: 'wystawiona' | 'z_importu' | null;
@@ -193,7 +194,6 @@ async function dniPierwotne(
       throw new BrakFakturyPierwotnej(w.id, (w.internal_number ?? w.ksef_number ?? w.id).trim());
     }
     wynik.set(w.id, {
-      id: r.id,
       dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
       zaliczka: rodzajFaktury(r.invoice_kind, r.invoice_type) !== 'zaliczka' ? null : r.invoice_kind === 'advance' ? 'wystawiona' : 'z_importu',
     });
@@ -241,14 +241,14 @@ export function rodzajFaktury(kind: string | null, type: string | null): RodzajF
  * z pliku i bez powiązań (`normalizeInvoiceKindForInsert`), więc nie wiadomo,
  * czy zaliczka jest już przychodem ani jaka jest pełna kwota zamówienia (D36).
  */
-function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined): BezPowiazaniaZaliczki | null {
+function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, innaWaluta: boolean): BezPowiazaniaZaliczki | null {
   const typ = (w.invoice_type ?? '').toUpperCase();
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
-    return pierwotna?.zaliczka === 'z_importu' || (!pierwotna && typ === 'KOR_ZAL') ? 'korekta' : null;
+    return pierwotna?.zaliczka === 'z_importu' || (!pierwotna && (typ === 'KOR_ZAL' || w.import_rodzaj?.trim().toUpperCase() === 'KOR_ZAL')) ? 'korekta' : null;
   }
   if (typ === 'ZAL' && w.invoice_kind !== 'advance') return 'zaliczka';
   if (typ === 'ROZ' && w.invoice_kind !== 'final') return 'rozliczenie';
-  return null;
+  return innaWaluta ? 'waluta' : null;
 }
 
 /** Nazwa i adres nabywcy (KPiR, K_5A i K_5B); bez danych `null`. */
@@ -394,8 +394,8 @@ function zWierszaFaktury(
     numeryZaliczek: rozliczenie?.wPrzychodzie.numery ?? [],
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
-    korygowanaZaliczka: pierwotna?.zaliczka ? { dzien: pierwotna.dzien, rozliczonaDnia: zaliczki.rozliczonaDnia.get(pierwotna.id) ?? null } : null,
-    bezPowiazania: bezPowiazania(w, pierwotna),
+    korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
+    bezPowiazania: bezPowiazania(w, pierwotna, rozliczenie?.innaWaluta ?? false),
     pozycje: zeStawkami.get(w.id) ?? null,
   };
 }
@@ -452,12 +452,10 @@ export async function czytajFakturyRoku(
       const wynik = await q.order('id', { ascending: true }).limit(limit);
       return { data: wynik.data as WierszFaktury[] | null, count: wynik.count, error: wynik.error };
     });
-    const [zeStawkami, [pierwotne, zaliczki]] = await Promise.all([
+    const [zaliczki, zeStawkami, pierwotne] = await Promise.all([
+      zaliczkiOkresowe(client, tenantId, srodowisko, wiersze),
       pozycjeZeStawkami(client, wiersze.map((w) => w.id)),
-      dniPierwotne(client, tenantId, wiersze).then(async (p) => {
-        const korygowane = [...p.values()].filter((x) => x.zaliczka === 'wystawiona').map((x) => x.id);
-        return [p, await zaliczkiOkresowe(client, tenantId, srodowisko, wiersze, korygowane)] as const;
-      }),
+      dniPierwotne(client, tenantId, wiersze),
     ]);
     const faktury = wiersze.map((w) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne));
     return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost) };

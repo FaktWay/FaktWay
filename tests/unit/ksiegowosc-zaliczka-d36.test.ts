@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { sumyOkresu, wierszeOkresu, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { czytajEwidencje } from '@/lib/ksiegowosc/ewidencja-dane';
 import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
+import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdaniaPominietych } from '@/lib/ksiegowosc/zaliczki';
+import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdaniaPominietych, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -102,7 +104,11 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     expect(await przychod('2026-12', faktury)).toBe(0);
     expect(await przychod('2027-01', faktury)).toBe(10_000);
     const styczen = wierszeOkresu(await ewidencja(2027, faktury), ...okres('2027-01'));
-    expect(styczen.reduce((s, w) => s + (w.kwotaGr * w.stawkaPb) / 10_000, 0)).toBe(850_00);
+    const w = ryczaltMiesiaca(
+      { przychodWgStawekGr: sumyOkresu(styczen).stawki, spoleczneZaplaconeGr: 0, zdrowotnaZaplaconaGr: 0, nadwyzkaZPoprzednichGr: 0 },
+      parametryRoku(2026)!.ryczalt.liczby,
+    );
+    expect(w.ok && w.ryczalt.ryczaltGr).toBe(850_00);
   });
 
   it('ten sam miesiąc (marzec 2027): zaliczka i rozliczenie dają jeden przychód 8 000 zł', async () => {
@@ -137,6 +143,19 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     expect(await przychod('2027-02', faktury)).toBe(4_000);
   });
 
+  it('zaliczka w innej walucie niż rozliczenie: brak z wyjściem, nie różnica dwóch walut', async () => {
+    const faktury = [zaliczka('zal-1', '2027-02-03', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1'], { currency: 'EUR' })];
+    for (const ksiega of await poza(2027, faktury)) {
+      expect(ksiega.braki).toEqual([{ numer: 'ROZ-1', dzien: '2027-02-15', tekst: expect.stringMatching(/w innej walucie.*po zgłoszeniu w Pomocy/) }]);
+    }
+  });
+
+  it('rozliczenie bez daty wykonania: przychód w dniu wystawienia, a uwagi mówią, skąd ten dzień', async () => {
+    const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1'], { sale_date: null })];
+    expect(await przychod('2027-02', faktury)).toBe(20_000);
+    expect((await kpir(2027, faktury)).wiersze[0].uwagi).toContain('Dzień wykonania przyjęty z daty wystawienia');
+  });
+
   it('zaliczka bez faktury rozliczającej, także z odrzuconą: czeka na liście pominiętych', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-01-15', 20_000, ['zal-1'], { ksef_status: 'rejected' })];
     for (const ksiega of await poza(2027, faktury)) {
@@ -148,15 +167,16 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
 });
 
 describe('niezmiennik D36', () => {
-  it('dowolne zaliczki i miesiąc wykonania: cały przychód zamówienia jest w miesiącu wykonania, w innych miesiącach zero', async () => {
+  it('dowolne zaliczki, ich korekta i miesiąc wykonania: cały przychód zamówienia jest w miesiącu wykonania, w innych miesiącach zero', async () => {
     const mies = fc.integer({ min: 1, max: 12 });
     await fc.assert(
-      fc.asyncProperty(fc.array(fc.tuple(mies, fc.integer({ min: 1, max: 500_000 })), { minLength: 1, maxLength: 4 }), mies, fc.integer({ min: 0, max: 900_000 }), async (zaliczki, mW, resztaGr) => {
+      fc.asyncProperty(fc.array(fc.tuple(mies, fc.integer({ min: 1, max: 500_000 })), { minLength: 1, maxLength: 4 }), mies, fc.integer({ min: 0, max: 900_000 }), mies, async (zaliczki, mW, resztaGr, mKorekty) => {
         const data = (m: number, d: number) => `2027-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         const nettoGr = zaliczki.reduce((s, [, gr]) => s + gr, resztaGr);
         const faktury = [
           ...zaliczki.map(([m, gr], i) => zaliczka(`zal-${i}`, data(m, 5 + i), gr / 100)),
           rozliczajaca('roz-1', data(mW, 20), nettoGr / 100, zaliczki.map((_, i) => `zal-${i}`)),
+          korekta('kor-1', data(mKorekty, 25), -zaliczki[0][1] / 100, 'zal-0'),
         ];
         const [k, e] = [await kpir(2027, faktury), await ewidencja(2027, faktury)];
         for (let m = 1; m <= 12; m++) {
@@ -164,9 +184,11 @@ describe('niezmiennik D36', () => {
           const oczekiwane = m === mW ? nettoGr : 0;
           expect([sumyKpir(wierszeKpirOkresu(k, od, doDnia)).kolumny.k7, sumyOkresu(wierszeOkresu(e, od, doDnia)).razemGr]).toEqual([oczekiwane, oczekiwane]);
         }
-        const inne = zaliczki.flatMap(([m], i) => (m === mW ? [] : [`ZAL-${i}`])).sort();
-        expect(k.pominiete.map((p) => p.numer).sort()).toEqual(inne);
-        expect(k.braki).toEqual([]);
+        const inne = ['KOR-1', ...zaliczki.flatMap(([m], i) => (m === mW ? [] : [`ZAL-${i}`]))].sort();
+        for (const ksiega of [k, e]) {
+          expect(ksiega.pominiete.map((p) => p.numer).sort()).toEqual(inne);
+          expect(ksiega.braki).toEqual([]);
+        }
       }),
       { numRuns: 60 },
     );
@@ -187,8 +209,13 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
     }
   });
 
-  it('zwykła faktura i korekta z importu wchodzą jak dotąd', async () => {
-    const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), zImportu('imp-2', 'KOR', '2027-02-11', -1_000)];
+  it('korekta z importu: rodzaj z pliku (KOR_ZAL) daje brak, choć kolumna ma samo KOR; korekta zwykłej faktury wchodzi różnicą', async () => {
+    const korektaZPliku = (rodzaj: string) => ({ ...zImportu('imp-2', 'KOR', '2027-02-11', -1_000), fa3_data: { annotations: {}, parsed: { invoiceTypeCode: rodzaj } } });
+    for (const ksiega of await poza(2027, [korektaZPliku('KOR_ZAL')])) {
+      expect(ksiega.wiersze).toEqual([]);
+      expect(ksiega.braki.map((b) => [b.numer, /korekta zaliczki.*po zgłoszeniu w Pomocy/.test(b.tekst)])).toEqual([['IMP-2', true]]);
+    }
+    const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR')];
     expect(await przychod('2027-02', faktury)).toBe(4_000);
   });
 });
@@ -212,9 +239,9 @@ describe('korekta zaliczki', () => {
     expect(await Promise.all(['2027-01', '2027-03', '2027-04'].map((m) => przychod(m, faktury)))).toEqual([0, 20_000, 0]);
   });
 
-  it('korekta zaliczki, która jest przychodem (miesiąc wykonania), i korekta zwykłej faktury wchodzą różnicą', async () => {
-    const zamowienie = [zaliczka('zal-1', '2027-03-02', 3_000), rozliczajaca('roz-1', '2027-03-15', 8_000, ['zal-1'])];
-    expect(await przychod('2027-03', [...zamowienie, korekta('kor-1', '2027-03-20', -1_000, 'zal-1')])).toBe(7_000);
+  it('zaliczka z miesiąca wykonania: korekta też nie zmienia pełnej kwoty zamówienia; korekta zwykłej faktury wchodzi różnicą', async () => {
+    const zamowienie = [zaliczka('zal-1', '2027-03-02', 3_000), rozliczajaca('roz-1', '2027-03-15', 8_000, ['zal-1']), korekta('kor-1', '2027-03-20', -1_000, 'zal-1')];
+    expect(await przychod('2027-03', zamowienie)).toBe(8_000);
     expect(await przychod('2027-03', [dokument('fv-1', '2027-03-02', 3_000), korekta('kor-1', '2027-03-20', -1_000, 'fv-1')])).toBe(2_000);
   });
 
@@ -224,7 +251,6 @@ describe('korekta zaliczki', () => {
       expect(ksiega.wiersze).toEqual([]);
       expect(ksiega.braki.map((b) => [b.numer, b.dzien])).toEqual([['IMP-1', '2027-01-10'], ['KOR-1', '2027-02-05']]);
     }
-    // Import zapisuje dziś KOR_ZAL jako zwykłe KOR (pytanie 1 w postępie Z-073); gdy zachowa rodzaj, księgi dają brak.
     for (const ksiega of await poza(2027, [zImportu('imp-2', 'KOR_ZAL', '2027-02-05', -1_000)])) {
       expect(ksiega.braki.map((b) => b.numer)).toEqual(['IMP-2']);
       expect(ksiega.wiersze).toEqual([]);
@@ -289,7 +315,7 @@ describe('odczyt i forma opodatkowania', () => {
 });
 
 describe('uwagi i powody', () => {
-  const f = (z: Partial<FakturaEwidencji>) => ({ rodzaj: 'rozliczenie', waluta: 'PLN', rozliczoneZaliczkiGr: 0, ...z }) as FakturaEwidencji;
+  const f = (z: Partial<FakturaEwidencji>) => ({ rodzaj: 'rozliczenie', dataSprzedazy: '2027-02-15', waluta: 'PLN', rozliczoneZaliczkiGr: 0, ...z }) as FakturaEwidencji;
   const zl = (gr: number) => String(gr / 100);
 
   it('długa lista numerów jest skrócona z liczbą pozostałych, więc kurs po niej mieści się w 256 znakach', () => {
@@ -306,6 +332,15 @@ describe('uwagi i powody', () => {
       'Poza księgą: ZAL/1. Przed wykonaniem.',
     ]);
     expect(zdaniaPominietych('Poza ewidencją', [])).toEqual([]);
+  });
+
+  it('„Ten miesiąc”: zdanie o zaliczkach bez rozliczenia do końca miesiąca, bez rozliczonych w innym miesiącu', async () => {
+    const { pominiete } = await kpir(2027, [
+      zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1']),
+      zaliczka('zal-2', '2027-02-20', 700), zaliczka('zal-3', '2027-03-02', 800),
+    ]);
+    expect(zdanieCzekajacychZaliczek(pominiete, '2027-01-31')).toBeNull();
+    expect(zdanieCzekajacychZaliczek(pominiete, '2027-02-28')).toMatch(/: ZAL-2\. Jeśli zamówienie już wykonano.*po zgłoszeniu w Pomocy/);
   });
 
   it('miesiąc wykonania rozstrzyga: ten sam miesiąc innego roku to nie ten sam okres', () => {

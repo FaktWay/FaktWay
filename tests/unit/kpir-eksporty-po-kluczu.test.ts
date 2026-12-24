@@ -34,11 +34,6 @@ import { fakePostgrest, type Row, type Tables } from '../helpers/fake-postgrest'
  * zmianie te same dane mają dać ten sam wynik, bajt po bajcie. Wzorzec
  * zapisuje się tylko na żądanie:
  * `KPIR_WZORZEC=zapisz pnpm vitest run tests/unit/kpir-eksporty-po-kluczu`.
- *
- * Zapisany ponownie 23.12.2026 (Z-073, D36): uwagi faktury rozliczającej w KPiR
- * modułu i w ewidencji mają numery zaliczek. Porównanie pełnych wyników sprzed
- * i po zmianie: różni się tylko ten tekst, a wiersze, kwoty, dni, braki, raport
- * KPiR i eksport są takie same (zaliczki w tych danych są z miesiąca wykonania).
  */
 
 vi.mock('@/lib/supabase/admin', () => ({
@@ -498,7 +493,9 @@ async function uruchom(rozmiar: Rozmiar) {
     } catch (e) {
       wynik = { blad: e instanceof Error ? e.message : String(e) };
     }
-    const tekst = kanon(wynik);
+    // Z-073 (D36): uwagi faktury rozliczającej dostały numery zaliczek w nawiasie. Bez tego dopisku wynik ma być
+    // co do bajtu taki jak przed zmianą (kwoty, dni, braki, kolejność), więc wzorzec zostaje ten sam.
+    const tekst = kanon(wynik).replace(/(Rozliczenie, pomniejszone o zaliczki \d+,\d\d PLN) \(FV\/\d+\/2026\)/g, '$1');
     wyniki[nazwa] = { liczby: liczby(wynik), sha256: createHash('sha256').update(tekst).digest('hex'), znaki: tekst.length };
     logi[nazwa] = log;
   }

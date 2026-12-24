@@ -154,6 +154,10 @@ describe('GET /api/mobile/v1/ksiegowosc', () => {
       fake.czytaj.mockResolvedValue({ ...d, wynik: { ...d.wynik, profil: { ...d.wynik.profil, forma } } });
       expect(await podpis()).toContain('roku składkowego od lutego 2025 r. do stycznia 2026 r.');
     }
+    // D36 (Z-073): pod kwotami stoi też zdanie o zaliczkach, których podatek nie obejmuje.
+    const d = dane();
+    fake.czytaj.mockResolvedValue({ ...d, wynik: { ...d.wynik, czekajaceZaliczki: 'Poza przychodem są zaliczki: ZAL/7.' } });
+    expect(await podpis()).toBe('Według Twoich danych i stawek na 2026 r. Poza przychodem są zaliczki: ZAL/7.');
     fake.czytaj.mockResolvedValue({ ok: false, braki: ['Brak ustawień podatkowych.'], rozliczenia: [], zaplatyReczne: [] });
     expect(await podpis()).toBe('Według Twoich danych i stawek na 2026 r.');
   });
