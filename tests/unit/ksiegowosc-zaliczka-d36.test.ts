@@ -172,10 +172,15 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     }
   });
 
-  it('rozliczenie bez daty wykonania: przychód w dniu wystawienia, a uwagi mówią, skąd ten dzień', async () => {
-    const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1'], { sale_date: null })];
-    expect(await przychod('2027-02', faktury)).toBe(20_000);
-    expect((await kpir(2027, faktury)).wiersze[0].uwagi).toContain('Dzień wykonania przyjęty z daty wystawienia');
+  it('rozliczenie zaliczek bez daty wykonania (tak zapisuje je FaktWay): brak, a nie pełna kwota w miesiącu wystawienia', async () => {
+    for (const dzienZaliczki of ['2027-02-03', '2027-03-02']) {
+      const faktury = [zaliczka('zal-1', dzienZaliczki, 5_000), rozliczajaca('roz-1', '2027-03-10', 20_000, ['zal-1'], { sale_date: null })];
+      for (const ksiega of await poza(2027, faktury)) {
+        expect(ksiega.wiersze).toEqual([]);
+        expect(ksiega.braki).toEqual([{ numer: 'ROZ-1', dzien: '2027-03-10', tekst: expect.stringMatching(/nie ma daty wykonania.*po zgłoszeniu w Pomocy/) }]);
+        expect(ksiega.pominiete).toEqual([{ numer: 'ZAL-1', tekst: expect.stringContaining('po zgłoszeniu w Pomocy') }]);
+      }
+    }
   });
 
   it('zamówienie w toku: miesiąc się liczy, zaliczka stoi na liście z powodem', async () => {
@@ -387,7 +392,7 @@ describe('odczyt i forma opodatkowania', () => {
 });
 
 describe('uwagi i powody', () => {
-  const f = (z: Partial<FakturaEwidencji>) => ({ rodzaj: 'rozliczenie', dataSprzedazy: '2027-02-15', waluta: 'PLN', rozliczoneZaliczkiGr: 0, ...z }) as FakturaEwidencji;
+  const f = (z: Partial<FakturaEwidencji>) => ({ rodzaj: 'rozliczenie', waluta: 'PLN', rozliczoneZaliczkiGr: 0, ...z }) as FakturaEwidencji;
   const zl = (gr: number) => String(gr / 100);
 
   it('długa lista numerów jest skrócona z liczbą pozostałych, więc kurs po niej mieści się w 256 znakach', () => {

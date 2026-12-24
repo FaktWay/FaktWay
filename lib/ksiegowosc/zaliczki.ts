@@ -60,12 +60,15 @@ export interface RozliczoneZaliczki {
   wPrzychodzie: GrupaZaliczek;
   /** Zaliczki z innych miesięcy: przychodem nie były, rozliczenie wchodzi w pełnej kwocie. */
   pozaPrzychodem: GrupaZaliczek;
-  /** Zaliczka w innej walucie niż rozliczenie albo do paragonu (jej kwota jest w raporcie kasy): rozliczenia nie da się policzyć. */
-  przeszkoda: 'waluta' | 'paragon' | null;
+  /**
+   * Czego nie da się policzyć: rozliczenie bez daty wykonania (FaktWay jej dziś nie zapisuje, `issue-final.ts`), zaliczka do
+   * paragonu (jej kwota jest w raporcie kasy) albo w innej walucie.
+   */
+  przeszkoda: 'bez_daty' | 'waluta' | 'paragon' | null;
 }
 
-/** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; `waluta` i `paragon`: rozliczenie zaliczki w innej walucie albo zaliczki z raportu kasy. */
-export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'waluta' | 'paragon';
+/** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; reszta: rozliczenie, którego FaktWay nie policzy (`przeszkoda`). */
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'waluta' | 'paragon' | 'bez_daty';
 
 /** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
 const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
@@ -100,6 +103,8 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
     'to korekta faktury, której nie udało się odczytać, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
   paragon:
     'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
+  bez_daty:
+    'rozlicza zaliczki, ale nie ma daty wykonania zamówienia, a pełna kwota zamówienia jest przychodem w dniu wykonania, nie wystawienia faktury',
   waluta: 'rozlicza zaliczkę w innej walucie, więc nie wiadomo, jaka część zamówienia jest już przychodem',
 };
 
@@ -127,7 +132,7 @@ function numeryTekst(numery: readonly string[]): string {
 
 /** Uwagi wiersza faktury rozliczającej, wspólne dla ewidencji i KPiR: przy zaliczkach spoza przychodu z ich numerami. */
 export function uwagiRozliczenia(
-  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataSprzedazy' | 'waluta' | 'rozliczoneZaliczkiGr' | 'zaliczkiPozaPrzychodem'>,
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'waluta' | 'rozliczoneZaliczkiGr' | 'zaliczkiPozaPrzychodem'>,
   kwotaTekst: (gr: number) => string,
 ): string[] {
   if (f.rodzaj !== 'rozliczenie') return [];
@@ -139,9 +144,6 @@ export function uwagiRozliczenia(
   if (poza && poza.numery.length > 0) {
     uwagi.push(`${uwagi.length === 0 ? 'Rozliczenie w pełnej kwocie, zaliczki' : 'Zaliczki'} poza przychodem ${kwotaTekst(poza.kwotaGr)} ${f.waluta}${numeryTekst(poza.numery)}`);
   }
-  // FaktWay nie pyta dziś o dzień wykonania w fakturze rozliczającej, więc wiersz mówi, skąd jest data.
-  // Na początku, bo uwagi są obcinane do 256 znaków, a numery zaliczek mogą je wypełnić.
-  if (!f.dataSprzedazy) uwagi.unshift('Dzień wykonania przyjęty z daty wystawienia');
   return uwagi;
 }
 
@@ -240,11 +242,11 @@ export async function zaliczkiOkresowe(
   }
   for (const roz of rozliczajace) {
     const wykonanie = miesiac(dzienZDat(roz.sale_date, roz.issue_date));
-    const grupy: RozliczoneZaliczki = { wPrzychodzie: { kwotaGr: 0, numery: [] }, pozaPrzychodem: { kwotaGr: 0, numery: [] }, przeszkoda: null };
+    const grupy: RozliczoneZaliczki = { wPrzychodzie: { kwotaGr: 0, numery: [] }, pozaPrzychodem: { kwotaGr: 0, numery: [] }, przeszkoda: roz.sale_date ? null : 'bez_daty' };
     for (const id of new Set(roz.advance_invoice_ids ?? [])) {
       const z = zaliczki.get(id);
       if (!z) continue;
-      if (z.paragon) grupy.przeszkoda = 'paragon';
+      if (z.paragon) grupy.przeszkoda ??= 'paragon';
       else if (z.waluta !== waluta(roz.currency)) grupy.przeszkoda ??= 'waluta';
       const grupa = miesiac(z.dzien) === wykonanie ? grupy.wPrzychodzie : grupy.pozaPrzychodem;
       grupa.kwotaGr += z.nettoGr;
@@ -268,6 +270,8 @@ export async function zaliczkiOkresowe(
       return q.order('id', { ascending: true }).limit(limit);
     });
     for (const r of odczyt) {
+      // Bez daty wykonania nie wiadomo, czy to miesiąc zaliczki: zaliczka czeka na liście, a rozliczenie daje brak.
+      if (!r.sale_date) continue;
       const dzien = dzienZDat(r.sale_date, r.issue_date);
       for (const id of r.advance_invoice_ids ?? []) {
         const dotychczas = wynik.rozliczonaDnia.get(id);
