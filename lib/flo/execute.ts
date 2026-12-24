@@ -362,7 +362,9 @@ async function expireLive(
 /**
  * Co się stało z odpowiedzią, gdy baza oddała błąd zamknięcia karty. Zapis mógł
  * wejść, a zginąć tylko odpowiedź, więc pytanie wraca do otwartych jedynie ze stanu
- * „wykonuję”. Zamkniętą przez nas poznajemy po czasie: `closeProposal` zapisuje `now`.
+ * „wykonuję”. Zamkniętą przez nas poznajemy po czasie: `flo_close_proposal` (00247) wpisuje do
+ * `executed_at` dokładnie `now` z tego wywołania (`p_now`), nie zegar bazy. Pilnuje tego na
+ * prawdziwej bazie `tests/rls-flo-pytania-klienta.test.ts`.
  */
 async function losOdpowiedzi(
   db: FloDbClient,
