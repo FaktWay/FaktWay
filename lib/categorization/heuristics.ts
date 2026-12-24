@@ -17,6 +17,8 @@ interface HeuristicRule {
    * KPiR pomija.
    */
   nowe?: readonly string[];
+  /** Gdy to stoi gdziekolwiek na dokumencie, `nowe` tej reguły nie działają. */
+  noweBezObok?: RegExp;
   /**
    * Krótkie słowo o wielu znaczeniach („on”, „bar”). Przed spacją i kolejnym
    * wyrazem trafia tak jak dotąd. Poza tym, na równi z `nowe`, tylko w jawnych
@@ -106,6 +108,8 @@ const HEURISTIC_RULES: HeuristicRule[] = [
   {
     keywords: ['wynagrodzenie', 'umowa zlecenie', 'umowa o dzieło', 'honorarium'],
     nowe: ['umowa o pracę'],
+    // Faktura biura kadrowego za obsługę umów to usługa, a nie wypłata w kolumnie 12.
+    noweBezObok: /(?<![\p{L}\p{M}])(?:obsłu|usłu|doradztw|doradcz|biur|kadr)\p{L}*/u,
     kpir_column: 'col_12',
     category_label: 'Wynagrodzenia',
   },
@@ -181,8 +185,8 @@ export function classifyByHeuristics(
   const wygrywaNocleg = noclegZPosilkiem && !dawna?.bezPosilkow.test(searchText);
   const nowa = () =>
     REGULY.find(
-      ({ rule: { krotkie }, nowe }) =>
-        nowe?.test(searchText) ||
+      ({ rule: { krotkie, noweBezObok }, nowe }) =>
+        (nowe?.test(searchText) && !noweBezObok?.test(searchText)) ||
         (krotkie && (pola.some((pole) => krotkie.pole.test(pole)) || krotkie.sprzedawca?.test(sprzedawca))),
     );
   const rule = wygrywaNocleg ? PODROZE : (dawna ?? (tylkoDawne ? undefined : nowa()))?.rule;

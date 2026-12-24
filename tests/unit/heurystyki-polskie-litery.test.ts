@@ -62,6 +62,23 @@ describe('słowa z polskimi literami i rdzenie', () => {
     expect(kategoria(nazwa.normalize('NFD'))).toBe(oczekiwana);
   });
 
+  // Faktura od firmy kadrowej to usługa obca, a nie wypłata w kolumnie 12.
+  it.each([
+    ['Firma Testowa', ['Obsługa kadrowa, umowa o pracę']],
+    ['Firma Testowa', ['Usługa: umowa o pracę']],
+    ['Firma Testowa', ['Przygotowanie dokumentu, umowa o pracę', 'Usługi dodatkowe']],
+    ['Biuro Kadr Testowe', ['Umowa o pracę 11/2026']],
+    ['KADRY I PŁACE TESTOWE', ['Umowa o pracę']],
+    ['Kancelaria Testowa', ['Umowa o pracę']],
+    ['Doradztwo Testowe', ['Umowa o pracę']],
+  ])('„%s” z pozycjami %j to nie Wynagrodzenia', (sprzedawca, pozycje) => {
+    expect(klasyfikuj(sprzedawca, pozycje)?.category_label).not.toBe('Wynagrodzenia');
+  });
+
+  it('dawne słowo „wynagrodzenie” obok usługi zostaje jak dotąd', () => {
+    expect(kategoria('Usługa, wynagrodzenie')).toBe('Wynagrodzenia');
+  });
+
   it('trafia także w nazwę pozycji', () => {
     expect(klasyfikuj('Firma Testowa', ['Śniadanie'])?.category_label).toBe('Reprezentacja');
   });
