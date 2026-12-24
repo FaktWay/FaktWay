@@ -27,6 +27,7 @@ import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { podpisKwotMiesiaca } from '@/lib/ksiegowosc/przelew';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { skladkiBezKwoty } from '@/lib/ksiegowosc/skladki-pytania';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { aktualne, zaplacono, type PozycjaZeSkrotem, type Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
@@ -113,7 +114,8 @@ export interface PozycjaPrzypomnienia {
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
  * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik daje
  * dla nich brak: ulga się skończyła (6 miesięcy), a ustawień nie zmieniono,
- * albo etap zmienia się w trakcie miesiąca (F11-B1). Wtedy przypomnienie
+ * albo etap zmienia się w trakcie miesiąca (F11-B1), albo odpowiedzi w ustawieniach
+ * zatrzymują kwotę (Z-099, także w miesiącu bez żadnej kwoty). Wtedy przypomnienie
  * wymienia składki bez kwoty, jak przy każdym braku. Kwota zero nie wymaga
  * przypomnienia.
  */
@@ -144,7 +146,7 @@ export function niezaplacone(w: {
   const wynik: PozycjaPrzypomnienia[] = [];
   const brakSkladek = !w.bezSkladekSpolecznych && (w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
-    const etapBezSkladek = w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok';
+    const etapBezSkladek = (w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(w.profil);
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;
     const ostatnia = aktualne(w.rozliczenia).get(rodzaj) ?? null;
     const szkic = w.pozycje?.find((p) => p.rodzaj === rodzaj && p.ok);

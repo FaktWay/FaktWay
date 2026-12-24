@@ -370,6 +370,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     dzialalnosci.map((f) => ({
       tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka,
       zus_etap: 'preferencyjny', zus_od: poczatekPreferencyjnych(miesiac),
+      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie',
     })),
     { onConflict: 'tenant_id,valid_from' },
   );
