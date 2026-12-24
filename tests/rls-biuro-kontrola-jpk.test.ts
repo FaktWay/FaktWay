@@ -39,9 +39,13 @@ async function userId(): Promise<string> {
 }
 
 async function sprzatnij() {
-  await admin.from('invoices').delete().in('tenant_id', [FIRMA, OBCA]);
-  await admin.from('memberships').delete().in('organization_id', [FIRMA, OBCA]);
-  await admin.from('biura').delete().eq('id', BIURO);
+  for (const { error } of [
+    await admin.from('invoices').delete().in('tenant_id', [FIRMA, OBCA]),
+    await admin.from('memberships').delete().in('organization_id', [FIRMA, OBCA]),
+    await admin.from('biuro_klienci').delete().eq('biuro_id', BIURO),
+    await admin.from('biuro_pracownicy').delete().eq('biuro_id', BIURO),
+    await admin.from('biura').delete().eq('id', BIURO),
+  ]) if (error) throw error;
 }
 
 const faktura = (n: number, o: Record<string, unknown> = {}) => ({
