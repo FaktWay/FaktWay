@@ -31,11 +31,10 @@ export const blad = (komunikat: string) => ({ ok: false as const, komunikat });
 export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   miesiac: '2026-11',
   rodzaj: 'dzialalnosc',
-  firma: ok({ nazwa: 'Klient Testowy', certyfikatWygaslO: null }),
+  firma: ok({ nazwa: 'Klient Testowy', ksefPodlaczony: true, certyfikatWygaslO: null }),
   forma: ok('ryczalt' as const),
-  ksef: ok('polaczono' as const),
   koszty: ok({ miesiac: [koszt(1), koszt(2)], historia: [koszt(3, { dataWystawienia: '2026-10-05', bruttoGr: 24_600 })] }),
-  sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 } }),
+  sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [] }),
   pytania: ok([]),
   nieWiem: ok([]),
   bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),

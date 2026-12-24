@@ -5,7 +5,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { etapy } from '@/lib/biuro/stan-miesiaca';
+import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { wyjatki } from '@/lib/biuro/wyjatki';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -148,15 +151,15 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
   it('każda część czyta się z bazy bez błędu, także w firmie bez danych', async () => {
     const d = await czytaj();
-    const czesci = [d.ksef, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis];
+    const czesci = [d.firma, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis];
     expect(czesci.map((c) => c.ok)).toEqual(czesci.map(() => true));
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: [] });
     // Dawne potwierdzenie bez zapisanego certyfikatu to nie połączenie.
-    expect(d.ksef).toEqual({ ok: true, dane: 'brak' });
+    expect(d.firma.ok && d.firma.dane.ksefPodlaczony).toBe(false);
   });
 
   it('nazwa, data wygaśnięcia certyfikatu i forma opodatkowania na wybrany miesiąc (Z-031)', async () => {
-    expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', certyfikatWygaslO: null } });
+    expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', ksefPodlaczony: false, certyfikatWygaslO: null } });
     expect((await czytaj()).forma).toEqual({ ok: true, dane: null });
     const certyfikat = async (pola: Record<string, unknown>) => {
       const { error } = await admin.from('tenants').update(pola).eq('id', A1);
@@ -168,9 +171,9 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       const d = await czytaj();
       expect(d.forma).toEqual({ ok: true, dane: 'liniowy' });
       expect(d.firma.ok && Date.parse(d.firma.dane.certyfikatWygaslO!)).toBe(Date.parse('2026-11-09T23:30:00Z'));
-      expect(d.ksef).toEqual({ ok: true, dane: 'certyfikat_wygasl' });
+      expect(d.firma.ok && d.firma.dane.ksefPodlaczony).toBe(false);
       await certyfikat({ ksef_certificate_expiry: '2099-01-01T00:00:00Z' });
-      expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', certyfikatWygaslO: null } });
+      expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', ksefPodlaczony: true, certyfikatWygaslO: null } });
     } finally {
       await certyfikat({ ksef_credentials_encrypted: null, ksef_certificate_expiry: null });
       await admin.from('tax_profiles').delete().eq('tenant_id', A1);
@@ -246,5 +249,35 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz })).error).toBeNull();
     }
     expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
+  });
+
+  it('korekta bez przyczyny z bazy jest wyjątkiem, a baza przyjmuje jego klucz (Z-035)', async () => {
+    // Korekta pobrana z KSeF: bez faktury pierwotnej, więc `invoice_kind` zostaje `regular` (00118), a o korekcie mówi `invoice_type`.
+    const korekta = { origin: 'ksef_import', invoice_kind: 'regular', invoice_type: 'KOR', net_total: -50.05, vat_total: -11.51, gross_total: -61.56 };
+    const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
+    await faktura({ ...korekta, correction_cause: 'nowa_okolicznosc' });
+    await faktura({ ...korekta, ksef_environment: 'production' });
+    const { otwarte } = wyjatki(await czytaj());
+    expect(otwarte.map((w) => [w.klucz, w.tytul])).toEqual([[`korekta:${bezPrzyczyny}:-5005`, 'Korekta bez przyczyny: KOR/0035/1']]);
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: otwarte[0]!.klucz })).error).toBeNull();
+    expect(wyjatki(await czytaj()).otwarte).toEqual([]);
+  });
+
+  it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
+    await koszt({ is_reviewed: true });
+    const dokumenty = async () => {
+      const stan = await czytajStanMiesiaca((await m.klient(A1)) as unknown as KlientRpc, '2026-11');
+      if (!stan.ok) throw new Error(stan.powod);
+      return { tablica: etapy(stan.wiersze.find((w) => w.tenant_id === A1)!).dokumenty, strona: wiersz(await czytaj(), 'dokumenty').stan };
+    };
+    const pokazowe = async (demo: boolean) => expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
+    expect(await dokumenty()).toEqual({ tablica: 'otwarte', strona: 'uwaga' });
+    await pokazowe(true);
+    try {
+      expect(await dokumenty()).toEqual({ tablica: 'zrobione', strona: 'ok' });
+    } finally {
+      await pokazowe(false);
+    }
   });
 });

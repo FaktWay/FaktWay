@@ -81,15 +81,16 @@ interface Ustawienia {
   rodzaj?: Rodzaj;
   tabele?: MemoryTables;
   wygaslO?: string | null;
+  /** `ksef_podlaczony` z tablicy; domyślnie według certyfikatu. */
+  ksef?: boolean;
   biura?: string[];
   /** Firmy, które oddaje `moi_klienci_biura` (z aktywnym membership). */
   klienci?: string[];
   pada?: string[];
 }
 
-function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
+function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
   const pamiec = memoryClient({
-    tenants: [{ id: T, has_ksef_credentials: true, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: wygaslO }],
     tax_profiles: [profil()],
     ...tabele,
   }, { maxRows: 1000 });
@@ -105,7 +106,7 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, biura 
       if (pada.includes(nazwa)) return padnij();
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') return lista(klienci.map((tenant_id) => ({ tenant_id, biuro_id: id(3), rodzaj })));
-      if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
+      if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_podlaczony: ksef, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
       }
