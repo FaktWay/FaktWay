@@ -111,8 +111,8 @@ const KOSZT: KosztKpir = {
 const POBRANIE = { rok: 2026, doMiesiaca: 12, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01' };
 
 const PLIKI = [
-  ['JPK_EWP', () => pobierzJpkEwpAction(POBRANIE)],
-  ['JPK_PKPIR', () => pobierzJpkPkpirAction(POBRANIE)],
+  ['JPK_EWP', () => pobierzJpkEwpAction(POBRANIE, 'firma-1')],
+  ['JPK_PKPIR', () => pobierzJpkPkpirAction(POBRANIE, 'firma-1')],
 ] as const;
 
 const BLAD_BAZY = { message: 'canceling statement due to statement timeout', code: '57014' };

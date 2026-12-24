@@ -33,6 +33,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   koszty: ok({ miesiac: [koszt(1), koszt(2)], historia: [koszt(3, { dataWystawienia: '2026-10-05', bruttoGr: 24_600 })] }),
   sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 } }),
   pytania: ok([]),
+  nieWiem: ok([]),
   bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),
   wyliczenie: ok(wyliczenie()),
   zapis: ok(zapis({ zatwierdzono_o: '2026-12-05T10:00:00Z' })),

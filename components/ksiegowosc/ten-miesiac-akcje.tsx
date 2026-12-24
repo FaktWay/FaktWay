@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { dodajZaplateRecznaAction, oznaczZaplaconeAction, zatwierdzMiesiacAction } from '@/app/actions/ksiegowosc-ten-miesiac';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -36,10 +37,11 @@ export function ZatwierdzMiesiac({
   nadwyzkaVat?: number | null;
 }) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [pending, startTransition] = useTransition();
   const zatwierdz = () =>
     startTransition(async () => {
-      const wynik = await zatwierdzMiesiacAction({ miesiac, skroty, nadwyzkaVat });
+      const wynik = await zatwierdzMiesiacAction({ miesiac, skroty, nadwyzkaVat }, firma);
       if (wynik.success) {
         toast.success(wynik.nowe > 0 ? 'Miesiąc zatwierdzony' : 'Miesiąc był już zatwierdzony w tej wersji');
       } else {
@@ -118,6 +120,7 @@ export function ZaplaconeRozliczenie({
  */
 export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domyslnyMiesiac: string; domyslnaData: string; dzis: string }) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [zaMiesiac, setZaMiesiac] = useState(domyslnyMiesiac);
   const [rodzaj, setRodzaj] = useState<RodzajZaplatyRecznej>('zus_spoleczne');
   const [kwota, setKwota] = useState('');
@@ -150,7 +153,7 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = await dodajZaplateRecznaAction(wejscie());
+      const wynik = await dodajZaplateRecznaAction(wejscie(), firma);
       if (wynik.success) {
         toast.success('Zapłata zapisana');
         setKwota('');

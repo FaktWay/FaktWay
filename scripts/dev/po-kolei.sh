@@ -3,14 +3,14 @@
 #
 #   bash scripts/dev/po-kolei.sh pnpm build
 #   bash scripts/dev/po-kolei.sh bash -c 'polecenie 1 && polecenie 2'   # jedno zajęcie
-#   bash scripts/dev/po-kolei.sh --pas baza <polecenie>    # lokalna baza, testy RLS
+#   bash scripts/dev/po-kolei.sh --pas baza <polecenie>    # lokalna baza, testy RLS, E2E
 #   bash scripts/dev/po-kolei.sh --pas build pnpm build
 #   bash scripts/dev/po-kolei.sh --pas testy <polecenie>   # najwyżej dwa naraz
 #
 # Dwa buildy naraz nie mieszczą się w 16 GB pamięci, a lokalna baza i serwer E2E są
 # jedne dla wszystkich worktree. Pasy nie przeszkadzają sobie nawzajem. Bez `--pas`
 # polecenie jest samo: zbiera po kolei wszystkie pasy, a zebranych już nie oddaje, więc inni
-# czekają także na nie. Tak idzie lokalny E2E (baza, port i serwer).
+# czekają także na nie. Dlatego podawaj pas; lokalny E2E (baza, port i serwer) idzie w `baza`.
 # Blokady leżą we wspólnym katalogu gita. Trzyma je jądro
 # (`lockf` na macOS, `flock` na Linuksie), więc znikają razem ze skryptem, także zabitym.
 # Usługi zostawione w tle (Colima, kontenery) ich nie dziedziczą.

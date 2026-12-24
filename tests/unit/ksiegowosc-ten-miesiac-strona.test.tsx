@@ -111,7 +111,7 @@ const zatw = (rodzaj: string, hash: string, z: Record<string, unknown> = {}) => 
   ...z,
 });
 const dane = (rozliczenia: unknown[] = [], pozycje: unknown[] = POZYCJE) => ({ ok: true, wynik: { ...WYNIK, pozycje }, pozycje, parametryWersja: 'x', rozliczenia, wersje: [PROFIL], zaplatyReczne: [] });
-const strona = async (sp: Record<string, string> = { month: '10', year: '2026' }) => renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve(sp) }));
+const strona = async (sp: Record<string, string> = { month: '10', year: '2026' }) => renderToStaticMarkup(await TenMiesiacPage({ searchParams: Promise.resolve({ firma: 'firma-1', ...sp }) }));
 /** Tekst strony bez znaczników (sprawdza zdania niezależnie od podziału na elementy). */
 const tekst = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -204,6 +204,9 @@ describe('strona „Ten miesiąc”', () => {
     );
     const html = await strona({ month: '10', year: '2026', nadwyzka: '1200' });
     expect(mocks.opcjeOdczytu).toEqual({ nadwyzkaVat: 1200 });
+    // Adres przeżywa przełączenie firmy: kwota wpisana w firmie A nie wchodzi do tej.
+    await strona({ month: '10', year: '2026', nadwyzka: '5000', firma: 'firma-a' });
+    expect(mocks.opcjeOdczytu).toEqual({ nadwyzkaVat: null });
     expect(html).toMatch(/3745,00 zł<\/h4><p[^>]*>VAT do zapłaty/);
     expect(html).toContain('Termin: 25.11.2026');
     expect(tekst(html)).toContain('Ryczałt, składki społeczne, składka zdrowotna i VAT z terminami i danymi do przelewu.');
