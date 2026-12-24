@@ -290,7 +290,7 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
     }
   });
 
-  it('miesiąc wpisywany cyfra po cyfrze: powrót do wersji oddaje wpisane w niej zmiany, a zapis je kończy', async () => {
+  it('miesiąc wpisywany cyfra po cyfrze: powrót do wersji oddaje wpisane w niej zmiany', async () => {
     await otworz('owner', { ...STYCZEN, inneOsoby: 'nie' }, CZERWIEC);
     zaznacz('stawka', '15 %');
     // „10” w polu miesiąca przeglądarka podaje najpierw jako styczeń.
@@ -298,8 +298,11 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
     expect(pola()).toEqual({ ...POLA_STYCZNIA, inneOsoby: 'Nie' });
     dzien('2026-10-01');
     expect(pola()).toEqual({ ...POLA_CZERWCA, stawka: '15 ' });
+  });
 
-    // Zapis innej wersji: niezapisane zmiany tej nie wracają, w polach jest to, co w bazie.
+  it('po zapisie innej wersji niezapisane zmiany tej nie wracają: w polach jest to, co w bazie', async () => {
+    await otworz('owner', { ...STYCZEN, inneOsoby: 'nie' }, CZERWIEC);
+    zaznacz('stawka', '15 %');
     dzien('2026-01-01');
     potwierdzZakres();
     await zapisz();
