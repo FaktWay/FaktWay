@@ -1,0 +1,263 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { porownajZJpk, type FakturaKsef, type RodzajKlienta } from '@/lib/biuro/kontrola-jpk';
+import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import { UPLOAD_FILE_LIMIT_BYTES } from '@/lib/upload-limit';
+
+/**
+ * Z-032: ekran kontroli JPK od strony po listę różnic. Prawdziwe: strona, wysyłka pliku,
+ * dopasowanie i ocena według reguły R-0092-v8. Atrapy: `fetch`, baza i sesja.
+ */
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const m = vi.hoisted(() => ({ flaga: true, klienci: [] as unknown[], blad: null as unknown, nazwa: 'Klient Testowy' as string | null }));
+vi.mock('next/navigation', () => ({
+  notFound: () => { throw new Error('NOT_FOUND'); },
+  useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
+}));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => m.flaga }));
+const baza = {
+  auth: { getUser: async () => ({ data: { user: { id: 'u-1' } }, error: null }) },
+  rpc: (nazwa: string) => (nazwa === 'moje_biura' ? Promise.resolve({ data: ['b'], error: null }) : { eq: async () => ({ data: m.blad ? null : m.klienci, error: m.blad }) }),
+  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: m.nazwa && { name: m.nazwa }, error: null }) }) }) }),
+};
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => baza, createClientForOrg: async () => baza, createAdminClient: () => baza }));
+
+const { default: KontrolaJpkPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/kontrola-jpk/page');
+
+const T = '00000000-0000-4000-8000-000000000001';
+const NIP = '1234567890';
+const nr = (n: number) => `${NIP}-20261110-010000${n.toString(16).toUpperCase().padStart(6, '0')}-AB`;
+const faktura = (n: number, o: Partial<FakturaKsef> = {}): FakturaKsef => ({
+  kierunek: 'sprzedaz', numerKsef: nr(n), numerDokumentu: `FV/${n}`, kontrahent: `Kontrahent ${n}`, nipKontrahenta: '5252241585',
+  dataWystawienia: '2026-11-10', dataSprzedazy: null, nettoGr: 100_000, vatGr: 23_000,
+  tresc: { rodzaj: 'VAT', dostawa: { dzien: '2026-11-10' }, stawki: ['23'], waluta: 'PLN', polskieFirmy: true, metodaKasowa: false, marza: false, doParagonu: false }, ...o,
+});
+const zakup = (n: number, o: Partial<FakturaKsef> = {}) => faktura(n, { kierunek: 'zakupy', ...o });
+const wiersz = (f: FakturaKsef, lp: number) => ({
+  lp, numerDokumentu: f.numerDokumentu ?? 'BRAK', nipKontrahenta: f.nipKontrahenta, numerKontrahenta: f.nipKontrahenta, krajKontrahenta: null, dataWystawienia: f.dataWystawienia,
+  oznaczenie: { rodzaj: 'numer' as const, numer: f.numerKsef }, nettoGr: f.nettoGr ?? 0, vatGr: f.vatGr ?? 0, marzaBruttoGr: 0, typDokumentu: null,
+});
+/** Odpowiedź trasy: dopasowanie faktur firmy z plikiem, który ma `wPliku`. */
+function odpowiedz(faktury: FakturaKsef[], wPliku: FakturaKsef[], rodzaj: RodzajKlienta = 'spolka') {
+  const plik: PlikJpkV7m = {
+    naglowek: { kodSystemowy: 'JPK_V7M (3)', nip: NIP, rok: 2026, miesiac: 11, cel: 'zlozenie' },
+    sprzedaz: wPliku.filter((f) => f.kierunek === 'sprzedaz').map((f, i) => ({ ...wiersz(f, i + 1), dataSprzedazy: null })),
+    zakupy: wPliku.filter((f) => f.kierunek === 'zakupy').map((f, i) => ({ ...wiersz(f, i + 1), dataWplywu: null })),
+  };
+  const w = porownajZJpk({ nip: NIP, miesiac: '2026-11', faktury, rodzaj }, plik);
+  if (!w.ok) throw new Error(w.komunikat);
+  return { success: true, dopasowanie: w.dopasowanie };
+}
+
+let host: HTMLDivElement;
+let root: Root;
+const wyslane = vi.fn();
+const tekst = () => (host.textContent ?? '').replace(/\u00a0/g, ' ');
+const strona = async (miesiac = '2026-11') => {
+  const element = await KontrolaJpkPage({ params: Promise.resolve({ tenantId: T }), searchParams: Promise.resolve({ miesiac }) });
+  await act(async () => root.render(element));
+};
+async function wgraj(body: unknown, status = 200, plik = new File(['<JPK/>'], 'jpk.xml')) {
+  wyslane.mockResolvedValue(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+  const pole = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(pole, 'files', { configurable: true, value: [plik] });
+  await act(async () => { pole.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+const zaznacz = (nazwa: string) => act(async () => {
+  const pole = [...host.querySelectorAll<HTMLElement>('[role="checkbox"]')].find((p) => p.getAttribute('aria-label') === nazwa);
+  if (!pole) throw new Error(`brak pola: ${nazwa}`);
+  pole.click();
+});
+const rozwin = (nazwa: string) => act(async () => {
+  const b = [...host.querySelectorAll('button')].find((x) => x.textContent?.startsWith(nazwa));
+  if (!b) throw new Error(`brak przycisku: ${nazwa}`);
+  b.click();
+});
+const GRUPY = ['Potwierdzam: o spółce', 'Potwierdzam: o sprzedaży', 'Potwierdzam: o zakupach'];
+const potwierdz = async () => { for (const g of GRUPY) await zaznacz(g); };
+const podsumowanie = () => host.querySelector('[data-podsumowanie]')?.textContent;
+const sekcja = (id: string) => (host.querySelector(`[data-sekcja="${id}"]`)?.textContent ?? '').replace(/\u00a0/g, ' ');
+const wyjatek = (n: number) => `Potwierdzenie nie dotyczy faktury FV/${n}`;
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
+  vi.stubGlobal('fetch', wyslane);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  wyslane.mockReset();
+  m.flaga = true;
+  m.klienci = [{ tenant_id: T, biuro_id: 'b', rodzaj: 'spolka' }];
+  m.blad = null;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('strona', () => {
+  it.each<[string, () => void]>([
+    ['wyłączona flaga', () => { m.flaga = false; }], ['firma spoza biura', () => { m.klienci = []; }],
+  ])('%s: nie znaleziono', async (_opis, ustaw) => {
+    ustaw();
+    await expect(strona()).rejects.toThrow('NOT_FOUND');
+  });
+
+  it('awaria sprawdzenia dostępu to komunikat, a nie „nie znaleziono”', async () => {
+    m.blad = { message: 'awaria' };
+    await strona();
+    expect(tekst()).toContain('Nie udało się wczytać klienta');
+    expect(host.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  it('przy wgraniu stoi firma, miesiąc i zdanie o ostatnim pliku z ewidencją', async () => {
+    await strona();
+    expect(tekst()).toContain('Klient Testowy, listopad 2026');
+    expect(tekst()).toContain('Gdy za ten miesiąc jest kilka plików, liczy się ostatni, który ma ewidencję.');
+  });
+});
+
+describe('spółka: 87 faktur, jednej nie ma w pliku', () => {
+  // 60 sprzedaży i 27 zakupów; w pliku brakuje sprzedaży FV/60.
+  const faktury = Array.from({ length: 87 }, (_, i) => (i < 60 ? faktura(i + 1) : zakup(i + 1)));
+  const wPliku = faktury.filter((f) => f.numerDokumentu !== 'FV/60');
+  beforeEach(async () => {
+    await strona();
+    await wgraj(odpowiedz(faktury, wPliku));
+  });
+
+  it('wysyła plik raz, z firmą i miesiącem w adresie', () => {
+    expect(wyslane).toHaveBeenCalledTimes(1);
+    expect(wyslane.mock.calls[0]![0]).toBe(`/api/uploads/jpk-v7m?tenantId=${T}&miesiac=2026-11`);
+    expect((wyslane.mock.calls[0]![1] as { body: FormData }).body.get('plik')).toBeInstanceOf(File);
+  });
+
+  it('bez potwierdzeń: „brak w pliku, do sprawdzenia” i o co ekran jeszcze pyta', () => {
+    expect(podsumowanie()).toBe('0 z 87 zgodne; 87 faktur do sprawdzenia');
+    expect(sekcja('do-sprawdzenia')).toContain('FV/60');
+    expect(sekcja('do-sprawdzenia')).toContain('brak w pliku, do sprawdzenia');
+    expect(sekcja('do-sprawdzenia')).toContain('86 faktur jest w pliku z tą samą kwotą i czeka na potwierdzenie');
+    expect(tekst()).toContain('Żeby ocenić wszystkie faktury, potwierdź jeszcze: o spółce, o sprzedaży, o zakupach.');
+    expect(host.querySelector('[data-sekcja="bledy"]')).toBeNull();
+    expect(host.querySelector('[data-bez-roznic]')).toBeNull();
+  });
+
+  it('po trzech potwierdzeniach 86 z 87 i jeden błąd z numerem, kontrahentem i kwotami, bez drugiego wgrania', async () => {
+    await potwierdz();
+    expect(podsumowanie()).toBe('86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku');
+    const bledy = sekcja('bledy');
+    for (const czesc of ['FV/60', nr(60), 'Kontrahent 60', 'błąd: brak w pliku', '1 000,00 zł', '230,00 zł', 'nie ma w pliku']) expect(bledy).toContain(czesc);
+    expect(host.querySelectorAll('[data-sekcja="bledy"] li[data-faktura]')).toHaveLength(1);
+    expect(tekst()).not.toContain('potwierdź jeszcze');
+    expect(wyslane).toHaveBeenCalledTimes(1);
+  });
+
+  it('cofnięte potwierdzenie zmienia wynik od razu', async () => {
+    await potwierdz();
+    await zaznacz(GRUPY[2]!);
+    expect(podsumowanie()).toBe('59 z 87 zgodne; jednej faktury z KSeF nie ma w pliku; 27 faktur do sprawdzenia');
+    expect(tekst()).toContain('potwierdź jeszcze: o zakupach.');
+  });
+
+  it('faktura zaznaczona jako wyjątek przestaje być błędem, a odznaczona wraca', async () => {
+    await potwierdz();
+    await zaznacz(wyjatek(60));
+    expect(podsumowanie()).toBe('86 z 87 zgodne; jedna faktura do sprawdzenia');
+    expect(sekcja('do-sprawdzenia')).toContain('biuro wskazało, że potwierdzenie nie dotyczy tej faktury');
+    await zaznacz(wyjatek(60));
+    expect(podsumowanie()).toBe('86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku');
+  });
+
+  it('wyjątkiem może być też faktura zgodna, po rozwinięciu listy', async () => {
+    await potwierdz();
+    await rozwin('Zgodne (86)');
+    await zaznacz(wyjatek(1));
+    expect(podsumowanie()).toBe('85 z 87 zgodne; jednej faktury z KSeF nie ma w pliku; jedna faktura do sprawdzenia');
+  });
+
+  it('nowy plik zaczyna od nowa: potwierdzenia dotyczą jednego pliku', async () => {
+    await potwierdz();
+    await wgraj(odpowiedz(faktury, faktury));
+    expect(podsumowanie()).toBe('0 z 87 zgodne; 87 faktur do sprawdzenia');
+    expect(host.querySelector('[data-bez-roznic]')).toBeNull();
+    await potwierdz();
+    expect(podsumowanie()).toBe('87 z 87 zgodne');
+    expect(host.querySelector('[data-bez-roznic]')?.textContent).toContain('Bez różnic');
+  });
+
+  it('odmowa przy następnym pliku chowa poprzedni wynik', async () => {
+    const komunikat = 'To plik za październik 2026, a wybrany miesiąc to listopad 2026. Zmień miesiąc albo wgraj właściwy plik.';
+    await wgraj({ success: false, error: komunikat }, 422);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(komunikat);
+    expect(podsumowanie()).toBeUndefined();
+  });
+});
+
+describe('pozostałe wyniki', () => {
+  it('niezgodne kwoty z obiema kwotami, a informacje zwinięte na końcu', async () => {
+    const f = faktura(1);
+    const z = zakup(2);
+    await strona();
+    await wgraj(odpowiedz([f, z], [{ ...f, vatGr: 23_001 }]));
+    await potwierdz();
+    expect(sekcja('bledy')).toContain('niezgodne kwoty');
+    expect(sekcja('bledy')).toContain('230,00 zł');
+    expect(sekcja('bledy')).toContain('230,01 zł');
+    expect(tekst()).not.toContain('podatek wolno odliczyć');
+    await rozwin('Informacje (1)');
+    expect(sekcja('informacje')).toContain('podatek wolno odliczyć od listopada 2026 r. do lutego 2027 r.');
+    expect([...host.querySelectorAll('[data-sekcja]')].at(-1)?.getAttribute('data-sekcja')).toBe('informacje');
+  });
+
+  it('numer z pliku, którego firma nie ma: do sprawdzenia, bez pola wyjątku', async () => {
+    await strona();
+    await wgraj(odpowiedz([faktura(1)], [faktura(1), faktura(9)]));
+    await potwierdz();
+    expect(sekcja('do-sprawdzenia')).toContain('tego numeru KSeF nie ma wśród faktur firmy');
+    expect(sekcja('do-sprawdzenia')).not.toContain('Potwierdzenie nie dotyczy');
+    expect(host.querySelector('[data-bez-roznic]')).toBeNull();
+  });
+
+  it('nieznana kwota to „nieznana”, nie zero', async () => {
+    await strona();
+    await wgraj(odpowiedz([faktura(1, { nettoGr: null, vatGr: null })], [faktura(1)]));
+    expect(sekcja('do-sprawdzenia')).toContain('nieznana');
+    expect(sekcja('do-sprawdzenia')).not.toContain(' 0,00 zł');
+  });
+
+  it('działalność: samo dopasowanie, bez potwierdzeń i bez ocen', async () => {
+    m.klienci = [{ tenant_id: T, biuro_id: 'b', rodzaj: 'dzialalnosc' }];
+    await strona();
+    await wgraj(odpowiedz([faktura(1), faktura(2)], [faktura(1)], 'dzialalnosc'));
+    expect(podsumowanie()).toBe('W pliku z tą samą kwotą: 1 z 2; jedna faktura do sprawdzenia');
+    expect(host.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
+    expect(tekst()).not.toMatch(/błąd|Potwierdz|zgodne/);
+    await wgraj(odpowiedz([faktura(1)], [faktura(1)], 'dzialalnosc'));
+    expect(host.querySelector('[data-bez-roznic]')?.textContent).toContain('Bez różnic');
+  });
+
+  it('plik ponad limit nie wychodzi z przeglądarki', async () => {
+    await strona();
+    const duzy = new File(['x'], 'jpk.xml');
+    Object.defineProperty(duzy, 'size', { value: UPLOAD_FILE_LIMIT_BYTES + 1 });
+    await wgraj({}, 200, duzy);
+    expect(wyslane).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('najwyżej 10 MB');
+  });
+
+  it('odpowiedź bez dopasowania to błąd, a nie pusty wynik', async () => {
+    await strona();
+    await wgraj({ success: true });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Nie udało się wysłać pliku');
+    expect(podsumowanie()).toBeUndefined();
+  });
+});

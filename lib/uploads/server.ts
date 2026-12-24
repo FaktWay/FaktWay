@@ -39,7 +39,7 @@ import { formatUploadSize, UPLOAD_BODY_LIMIT_BYTES, UPLOAD_FILE_LIMIT_LABEL } fr
  * w toaście, `/share-target` zamienia ją na komunikat na Kosztach.
  */
 
-export type UploadKind = 'expense' | 'import' | 'logo' | 'outside_ksef';
+export type UploadKind = 'expense' | 'import' | 'logo' | 'outside_ksef' | 'jpk_v7m';
 
 export type UploadRefusalReason =
   | 'bad_type'
@@ -77,7 +77,7 @@ export const UPLOAD_RATE_WINDOW_SECONDS = 600;
  * a nie człowieka; odczyty OCR ma osobno budżet AI firmy
  * (`lib/ai/tenant-ai-budget.ts`).
  */
-export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10, outside_ksef: 20 };
+export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10, outside_ksef: 20, jpk_v7m: 20 };
 
 /**
  * Budżet bajtów wgrań naraz w procesie web: cztery największe pliki albo
@@ -213,23 +213,31 @@ export async function authorizeUpload(options: { maintenanceGate: boolean }): Pr
   try {
     ctx = await requireUserAndActiveOrg();
   } catch (error) {
-    if (!(error instanceof ActionAuthError)) throw error;
-    if (error.message === 'Niezalogowany') {
-      return refuse(401, 'unauthenticated', 'Sesja wygasła. Zaloguj się ponownie i wgraj plik jeszcze raz.');
-    }
-    if (RETRY_LATER_MESSAGES.has(error.message)) {
-      return refuse(503, 'auth_unavailable', error.message);
-    }
-    if (error.message.startsWith('Nie udało się zweryfikować sesji')) {
-      return refuse(401, 'unauthenticated', error.message);
-    }
-    return refuse(403, 'forbidden', error.message);
+    return refusalFromAuthError(error);
   }
 
-  if (options.maintenanceGate && (await isMaintenanceMode())) {
-    return refuse(503, 'maintenance', 'Trwa przerwa techniczna. Spróbuj wgrać plik za kilka minut.', { retryAfter: 60 });
+  const maintenance = options.maintenanceGate ? await maintenanceRefusal() : null;
+  return maintenance ?? { ok: true, ctx };
+}
+
+/** Odmowa granicy sesji jako odmowa wgrania (tabela wyżej); inny błąd leci dalej. */
+export function refusalFromAuthError(error: unknown): UploadRefusal {
+  if (!(error instanceof ActionAuthError)) throw error;
+  if (error.message === 'Niezalogowany') {
+    return refuse(401, 'unauthenticated', 'Sesja wygasła. Zaloguj się ponownie i wgraj plik jeszcze raz.');
   }
-  return { ok: true, ctx };
+  if (RETRY_LATER_MESSAGES.has(error.message)) {
+    return refuse(503, 'auth_unavailable', error.message);
+  }
+  if (error.message.startsWith('Nie udało się zweryfikować sesji')) {
+    return refuse(401, 'unauthenticated', error.message);
+  }
+  return refuse(403, 'forbidden', error.message);
+}
+
+export async function maintenanceRefusal(): Promise<UploadRefusal | null> {
+  if (!(await isMaintenanceMode())) return null;
+  return refuse(503, 'maintenance', 'Trwa przerwa techniczna. Spróbuj wgrać plik za kilka minut.', { retryAfter: 60 });
 }
 
 /**

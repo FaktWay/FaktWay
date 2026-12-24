@@ -1,0 +1,100 @@
+import 'server-only';
+
+/**
+ * Kontrola pliku JPK_V7M wgranego przez pracownika biura (Z-032): dostęp do
+ * firmy z adresu, odczyt pliku i porównanie z fakturami z KSeF.
+ *
+ * Plik żyje tylko w pamięci tego żądania: nic tu nie zapisuje ani nie loguje.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import iconv from 'iconv-lite';
+
+import { maDostepDoBiura } from '@/lib/biuro/dostep';
+import { odmowaPliku, porownajZJpk, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
+import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { otworzKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { parseJpkV7mXml, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
+import { MEMBERSHIP_RETRY_MESSAGE, requireVerifiedUser } from '@/lib/supabase/auth-context';
+import { maintenanceRefusal, refusalFromAuthError, type UploadRefusal } from '@/lib/uploads/server';
+
+export interface KlientKontroli {
+  /** Klient sesji z firmą z adresu w nagłówku, więc RLS pokazuje tylko ją. */
+  client: SupabaseClient;
+  tenantId: string;
+  user: { id: string };
+}
+
+const odmowa = (status: number, reason: UploadRefusal['reason'], error: string): UploadRefusal => ({ ok: false, status, reason, error });
+
+/**
+ * Odpowiednik `authorizeUpload` dla firmy z adresu, a nie z ciasteczka: sesja
+ * i 2FA, przerwa techniczna, praca w biurze, a na końcu `moi_klienci_biura()`,
+ * czyli firma prowadzona przez to biuro z aktywnym membership tej osoby.
+ * Firma po końcu abonamentu też przechodzi, bo kontrola niczego nie zapisuje.
+ */
+export async function authorizeBiuroUpload(tenantId: string): Promise<UploadRefusal | { ok: true; ctx: KlientKontroli }> {
+  try {
+    await requireVerifiedUser();
+  } catch (error) {
+    return refusalFromAuthError(error);
+  }
+  const przerwa = await maintenanceRefusal();
+  if (przerwa) return przerwa;
+  let wBiurze: boolean;
+  try {
+    wBiurze = await maDostepDoBiura();
+  } catch {
+    return odmowa(503, 'auth_unavailable', MEMBERSHIP_RETRY_MESSAGE);
+  }
+  if (!wBiurze) return odmowa(403, 'forbidden', 'Panel biura jest niedostępny. Odśwież stronę.');
+  const klient = await otworzKlienta(tenantId);
+  if (klient.ok) return { ok: true, ctx: { client: klient.client, tenantId, user: { id: klient.userId } } };
+  return klient.powod === 'odczyt'
+    ? odmowa(503, 'auth_unavailable', MEMBERSHIP_RETRY_MESSAGE)
+    : odmowa(403, 'forbidden', 'Nie masz dostępu do tej firmy. Odśwież listę klientów.');
+}
+
+type Odmowa = { ok: false; status: number; komunikat: string };
+
+/** UTF-8 albo kodowanie z deklaracji XML. Zgadywane litery dałyby zły numer dokumentu, więc inny plik to `null`. */
+function tekstXml(bajty: Buffer): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bajty);
+  } catch {
+    const kodowanie = /^\s*<\?xml[^>]*encoding=["']([A-Za-z0-9_.:-]+)["']/.exec(bajty.subarray(0, 200).toString('latin1'))?.[1];
+    return kodowanie && !/^utf-?8$/i.test(kodowanie) && iconv.encodingExists(kodowanie) ? iconv.decode(bajty, kodowanie) : null;
+  }
+}
+
+export async function odczytajPlikJpk(plik: File): Promise<Odmowa | { ok: true; plik: PlikJpkV7m }> {
+  const xml = tekstXml(Buffer.from(await plik.arrayBuffer()));
+  if (xml === null) {
+    return { ok: false, status: 422, komunikat: 'Nie da się odczytać znaków w tym pliku. Wgraj plik XML w kodowaniu UTF-8, tak jak zapisuje go program do JPK.' };
+  }
+  const wynik = parseJpkV7mXml(xml);
+  return wynik.ok ? wynik : { ok: false, status: wynik.kod === 'za_duzy' ? 413 : 422, komunikat: wynik.komunikat };
+}
+
+/** Błąd bazy rzuca. Zły NIP i zły miesiąc odmawiają przed odczytem faktur. */
+export async function porownajPlikFirmy(
+  { client, tenantId }: Pick<KlientKontroli, 'client' | 'tenantId'>,
+  miesiac: string,
+  plik: PlikJpkV7m,
+): Promise<Odmowa | { ok: true; dopasowanie: DopasowanieJpk }> {
+  const firma = await client.from('tenants').select('nip').eq('id', tenantId).maybeSingle();
+  if (firma.error || !firma.data) throw new Error('Nie można odczytać NIP firmy do kontroli JPK');
+  const zlyPlik = odmowaPliku({ nip: (firma.data as { nip: string | null }).nip, miesiac }, plik);
+  if (zlyPlik) return { ok: false, status: 422, komunikat: zlyPlik.komunikat };
+  try {
+    const wynik = porownajZJpk(await czytajFakturyFirmy(client, tenantId, miesiac, plik), plik);
+    return wynik.ok ? { ok: true, dopasowanie: wynik.dopasowanie } : { ok: false, status: 422, komunikat: wynik.komunikat };
+  } catch (error) {
+    if (!(error instanceof AcceptedInvoiceEnvironmentIncompleteError)) throw error;
+    return {
+      ok: false, status: 409,
+      komunikat: 'Część przyjętych faktur tej firmy nie ma zapisanego środowiska KSeF, więc nie porównujemy pliku: któraś faktura mogłaby wypaść z listy. Napisz do nas przez Pomoc.',
+    };
+  }
+}

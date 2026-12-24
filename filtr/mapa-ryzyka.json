@@ -158,7 +158,9 @@
         "lib/expenses/zakup-z-zagranicy.ts",
         "app/actions/zakup-z-zagranicy.ts",
         "supabase/migrations/00262_zakupy_z_zagranicy.sql",
-        "lib/biuro/ocena-jpk.ts"
+        "lib/biuro/ocena-jpk.ts",
+        "lib/biuro/kontrola-jpk-plik.ts",
+        "app/api/uploads/jpk-v7m/route.ts"
       ]
     },
     {
@@ -1197,6 +1199,7 @@
         "supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql",
         "supabase/migrations/00257_biuro_klienci_bez_dostepu.sql",
         "lib/biuro/biuro-klienta.ts",
+        "proxy.ts",
         "lib/biuro/pojazdy-z-ue.ts",
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",

@@ -301,19 +301,29 @@ function policzBezNumeru(wiersze: readonly Wiersz[]): LiczbaBezNumeru {
   return wynik;
 }
 
-export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJpk | OdmowaPorownania {
+/** `null`: plik jest tej firmy i za ten miesiąc. Trasa wgrania pyta o to przed odczytem faktur. */
+export function odmowaPliku(firma: Pick<FakturyFirmy, 'nip' | 'miesiac'>, plik: Pick<PlikJpkV7m, 'naglowek'>): OdmowaPorownania | null {
   const nip = cyfry(firma.nip);
   if (nip !== cyfry(plik.naglowek.nip)) {
     const wybrana = nip ? `wybrana firma ma NIP ${nip}` : 'wybrana firma nie ma wpisanego NIP';
     return { ok: false, kod: 'inny_nip', komunikat: `To plik firmy z NIP ${plik.naglowek.nip}, a ${wybrana}. Wybierz właściwą firmę albo plik.` };
   }
-  const miesiacPliku = `${plik.naglowek.rok}-${String(plik.naglowek.miesiac).padStart(2, '0')}`;
+  const miesiacPliku = miesiacZNaglowka(plik);
   if (miesiacPliku !== firma.miesiac) {
     return {
       ok: false, kod: 'inny_miesiac',
       komunikat: `To plik za ${monthLabel(miesiacPliku)}, a wybrany miesiąc to ${monthLabel(firma.miesiac)}. Zmień miesiąc albo wgraj właściwy plik.`,
     };
   }
+  return null;
+}
+
+const miesiacZNaglowka = ({ naglowek }: Pick<PlikJpkV7m, 'naglowek'>) => `${naglowek.rok}-${String(naglowek.miesiac).padStart(2, '0')}`;
+
+export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJpk | OdmowaPorownania {
+  const odmowa = odmowaPliku(firma, plik);
+  if (odmowa) return odmowa;
+  const miesiacPliku = miesiacZNaglowka(plik);
 
   const faktury = {
     sprzedaz: bezKopii(firma.faktury.filter((f) => f.kierunek === 'sprzedaz')),
