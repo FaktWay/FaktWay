@@ -1198,6 +1198,8 @@
         "supabase/migrations/00257_biuro_klienci_bez_dostepu.sql",
         "lib/biuro/biuro-klienta.ts",
         "lib/biuro/pojazdy-z-ue.ts",
+        "lib/biuro/pojazdy-z-ue-fakty.ts",
+        "supabase/migrations/00264_pojazdy_z_ue_fakty.sql",
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
