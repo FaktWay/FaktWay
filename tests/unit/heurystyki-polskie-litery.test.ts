@@ -168,7 +168,7 @@ describe('dotychczasowe słowa bez zmian', () => {
   describe('nocleg i posiłek na jednym rachunku', () => {
     const NOCLEGI = [
       'nocleg', 'noclegi', 'noclegów', 'usługa noclegowa', 'usługi noclegowe', 'usługa hotelowa', 'usługi hotelowe',
-      'doba hotelowa', 'doby hotelowe', 'pokój', 'pokój 1-osobowy', 'pokoje', 'hotel', 'pensjonat',
+      'usługi hotelarskie', 'usł. hotelowa', 'doba hotelowa', 'doby hotelowe', 'pokój', 'pokój 1-osobowy', 'pokoje', 'hotel', 'pensjonat',
     ];
     const POSILKI = ['śniadanie', 'kolacja', 'obiad', 'obiadów'];
 
@@ -185,9 +185,12 @@ describe('dotychczasowe słowa bez zmian', () => {
       [['Pokój'], null],
       [['Usługa noclegowa'], null],
       [['Malowanie pokój', 'Pizza'], 'Reprezentacja'],
-      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Reprezentacja'],
-      [['Pokój', 'Catering', 'Kolacja'], 'Reprezentacja'],
-      [['Pokój', 'Bar piwny', 'Kolacja'], 'Reprezentacja'],
+      [['Nocleg', 'Restauracja'], 'Reprezentacja'],
+      // Przy noclegu z posiłkiem inne pozycje gastronomiczne nie wyrzucają rachunku z KPiR.
+      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Podróże służbowe'],
+      [['Pokój', 'Catering', 'Kolacja'], 'Podróże służbowe'],
+      [['Nocleg', 'Bar', 'Kolacja'], 'Podróże służbowe'],
+      [['Nocleg', 'Kolacja', 'Bar'], 'Podróże służbowe'],
       [['Kolacja służbowa w hotelu'], 'Reprezentacja'],
       [['Pokój', 'Paliwo', 'Kolacja'], 'Paliwo'],
       [['Pokój', 'Reklama', 'Śniadanie'], 'Marketing'],

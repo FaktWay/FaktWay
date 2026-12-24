@@ -16,9 +16,8 @@ export const FORMY_SLOW: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Formy dopisane w Z-050. Działają dopiero, gdy nie trafiło żadne dawne słowo
- * (`classifyByKeyword`): „Hotele i Restauracje” to dalej podróż, a nie
- * reprezentacja, którą KPiR pomija.
+ * Formy dopisane w Z-050. Ustępują dawnym słowom (`classifyByKeyword`):
+ * „Hotele i Restauracje” to dalej podróż, a nie reprezentacja, którą KPiR pomija.
  */
 export const NOWE_FORMY_SLOW: Readonly<Record<string, readonly string[]>> = {
   restauracja: ['restauracje'],
@@ -26,16 +25,16 @@ export const NOWE_FORMY_SLOW: Readonly<Record<string, readonly string[]>> = {
   stacja: ['stacje'],
 };
 
-/**
- * Paliwo w nazwie sprzedawcy: rdzenie, LPG i sieci z reguł migracji 00034
- * (BP i AMIC są tam po NIP).
- */
-const PALIWO_OBOK =
-  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|orlenu?|lotosu?|shell|circle k|bp|amic)(?![\p{L}\p{M}])/u;
+/** Paliwo w nazwie sprzedawcy: rdzenie, LPG i sieci z reguł migracji 00034 (BP i AMIC są tam po NIP). */
+const PALIWO_W_NAZWIE =
+  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|orlenu?|lotosu?|shell|circle ?k|bp|amic)(?![\p{L}\p{M}])/u;
+/** Paliwo w pozycji: także nazwy z paragonu. „ON” tylko na początku, bo „roll on” i „on-line” to nie paliwo. */
+const PALIWO_W_POZYCJI =
+  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|autogaz|olej napędowy|diesel|pb ?9[58]|eurosuper|verva)(?![\p{L}\p{M}])|^(?:(?:tankowanie|zakup|dostawa|olej) )?on(?![\p{L}\p{M}-])/u;
 
 /** „Stacja” sama nie znaczy paliwa: jest też stacja narciarska i kontroli pojazdów. */
-export function maPaliwoObok(nazwa: string): boolean {
-  return PALIWO_OBOK.test(ujednolic(nazwa));
+export function maPaliwoObok(nazwa: string, pozycje: readonly string[]): boolean {
+  return PALIWO_W_NAZWIE.test(ujednolic(nazwa)) || pozycje.some((pozycja) => PALIWO_W_POZYCJI.test(ujednolic(pozycja)));
 }
 
 /** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */

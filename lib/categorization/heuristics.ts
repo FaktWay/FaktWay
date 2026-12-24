@@ -135,25 +135,19 @@ function calyWyraz(wzorce: readonly string[]): RegExp {
  */
 const NOCLEG = calyWyraz([
   'nocleg', 'noclegi', 'noclegu', 'noclegów',
-  '(?:usługa|usługi|usług|usługę|doba|doby|dób|dobę) (?:noclegow|hotelow)(?:a|e|ych|ej|ą)',
+  '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
   'pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty',
 ]);
-const DAWNE_POSILKI = ['obiad', 'obiadów', 'kolacja'];
-const POSILEK = calyWyraz([...DAWNE_POSILKI, 'śniadanie']);
+const POSILEK = calyWyraz(['obiad', 'obiadów', 'kolacja', 'śniadanie']);
 
 const doslownie = (slowo: string) => slowo.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 
-const dotychczasowe = (rule: HeuristicRule, slowa: readonly string[]) =>
-  calyWyraz([
-    ...slowa.map(doslownie),
-    ...(rule.krotkie ? [`${rule.krotkie.slowo}(?= [a-z0-9_])`] : []),
-  ]);
-
 const REGULY = HEURISTIC_RULES.map((rule) => ({
   rule,
-  dotychczasowe: dotychczasowe(rule, rule.keywords),
-  /** To samo bez posiłków: restauracja, catering czy bar wygrywają także z noclegiem. */
-  bezPosilkow: dotychczasowe(rule, rule.keywords.filter((slowo) => !DAWNE_POSILKI.includes(slowo))),
+  dotychczasowe: calyWyraz([
+    ...rule.keywords.map(doslownie),
+    ...(rule.krotkie ? [`${rule.krotkie.slowo}(?= [a-z0-9_])`] : []),
+  ]),
   nowe: rule.nowe ? calyWyraz(rule.nowe.map(doslownie)) : null,
 }));
 
@@ -171,7 +165,7 @@ function ujednolic(tekst: string | null | undefined): string {
  * z posiłkiem rozstrzyga w obu trybach.
  */
 export function classifyByHeuristics(
-  data: ExtractedInvoice,
+  data: Pick<ExtractedInvoice, 'seller_name' | 'line_items'>,
   { tylkoDawne = false }: { tylkoDawne?: boolean } = {},
 ): CategorizationResult | null {
   const sprzedawca = ujednolic(data.seller_name);
@@ -181,8 +175,7 @@ export function classifyByHeuristics(
   const noclegZPosilkiem = NOCLEG.test(searchText) && POSILEK.test(searchText);
 
   const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
-  // Regułę dał sam posiłek albo żadna dawna nie trafiła: rozstrzyga nocleg.
-  const wygrywaNocleg = noclegZPosilkiem && !dawna?.bezPosilkow.test(searchText);
+  const wygrywaNocleg = noclegZPosilkiem && (!dawna || dawna.rule.category_label === 'Reprezentacja');
   const nowa = () =>
     REGULY.find(
       ({ rule: { krotkie, noweBezObok }, nowe }) =>

@@ -260,9 +260,14 @@ describe('nowa forma ustępuje każdemu dawnemu słowu', () => {
     ['Restauracje i Hotel Testowy', [], 'Podróże służbowe'],
     ['Hurtownie i Restauracja', [], 'Reprezentacja'],
     ['Stacje Paliw i Hotele', [], 'Podróże służbowe'],
-    // Dawne słowo w pozycji też jest pierwsze: „Reprezentacja” wyrzuca koszt z KPiR.
+    ['Hurtownie Testowe Papier', [], 'Materiały biurowe'],
+    // Przed „Reprezentacją”, która wyrzuca koszt z KPiR, jest też dawne słowo w pozycji.
     ['Restauracje Testowe', ['Nocleg'], 'Podróże służbowe'],
-    ['Hurtownie Testowe', ['Papier ksero'], 'Materiały biurowe'],
+    // Hurtowni i stacji paliw pojedynczy towar nie zmienia kategorii, tak jak „Hurtowni” i „Stacji”.
+    ['Hurtownie Spożywcze', ['Pizza mrożona'], 'Zakupy towarów'],
+    ['Hurtownie Testowe', ['Papier ksero'], 'Zakupy towarów'],
+    ['Stacje Paliw Testowe', ['Verva 98', 'Kebab'], 'Paliwo'],
+    ['Stacje Paliw Testowe', ['Papier toaletowy'], 'Paliwo'],
     ['Restauracje Testowe', ['Zestaw dnia'], 'Reprezentacja'],
     ['Hurtownie Testowe', ['Towar'], 'Zakupy towarów'],
   ])('„%s” z pozycjami %j to %s', async (sprzedawca, pozycje, oczekiwana) => {
@@ -280,7 +285,7 @@ describe('stacja to paliwo tylko z paliwem obok', () => {
   it.each([
     'Stacja Paliw', 'Stacje Paliw', 'Stacja paliwowa', 'STACJA BENZYNOWA', 'Stacje Benzynowe Testowe', 'Stacja LPG',
     'Paliwa Testowe Stacja nr 3', 'Stacja Orlen', 'Stacje Orlen', 'Stacja Lotos', 'Stacja Shell', 'Stacja Circle K',
-    'Stacja BP 12', 'Stacja AMIC',
+    'Stacja BP 12', 'Stacja AMIC', 'Stacja CircleK',
   ])('„%s” to Paliwo', async (nazwa) => {
     expect(await kategoria(nazwa)).toBe('Paliwo');
   });
@@ -291,6 +296,18 @@ describe('stacja to paliwo tylko z paliwem obok', () => {
   ])('„%s” nie dostaje paliwa', async (nazwa) => {
     expect(await klasyfikuj(nazwa)).toBeNull();
     expect(await kategoria(nazwa, ['Karnet'])).toBe('Pozostałe wydatki');
+  });
+
+  it.each(['Eurosuper 95', 'Pb 95', 'PB98', 'Verva ON', 'ON 40 l', 'Tankowanie ON', 'Olej napędowy', 'Diesel', 'Autogaz', 'Sprzedaż paliwa', 'Benzyny'])(
+    'stacja bez paliwa w nazwie z pozycjami „%s” i „Kebab” to Paliwo',
+    async (pozycja) => {
+      expect(await kategoria('Stacja Testowa 24', [pozycja, 'Kebab'])).toBe('Paliwo');
+      expect(await kategoria('Stacje Testowe', ['Kebab', pozycja])).toBe('Paliwo');
+    },
+  );
+
+  it.each(['On-line', 'Online', 'Dezodorant roll on', 'Bilet', 'Karnet 95'])('pozycja „%s” to nie paliwo', async (pozycja) => {
+    expect(await kategoria('Stacja Narciarska', [pozycja])).not.toBe('Paliwo');
   });
 
   it('paliwo w pozycji dalej daje Paliwo, a inne słowo swoją kategorię', async () => {

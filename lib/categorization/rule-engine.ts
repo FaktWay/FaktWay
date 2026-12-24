@@ -1,9 +1,11 @@
 // Warstwa 1: dopasowanie po NIP lub keyword (najszybsze, najpewniejsze)
 
+import type { ExtractedInvoice } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
 import { maPaliwoObok, pasujeSlowo } from './dopasowanie-slowa';
+import { classifyByHeuristics } from './heuristics';
 import type { CategorizationMethod } from './methods';
 
 export type { CategorizationMethod } from './methods';
@@ -95,15 +97,16 @@ export async function classifyByNip(
  * Próbuj sklasyfikować po keyword w nazwie sprzedawcy. Słowo musi być całym
  * wyrazem nazwy („Uber” nie pasuje do „Huber”), patrz `pasujeSlowo`.
  *
- * Kolejność: dawne słowa i formy (reguły firmy, potem globalne),
- * `przedNowymiFormami`, na końcu `NOWE_FORMY_SLOW`. Drugi krok daje
- * pierwszeństwo dawnym słowom z heurystyk, więc „Restauracje Testowe”
- * z pozycją „Nocleg” to podróż.
+ * Najpierw dawne słowa i formy (reguły firmy, potem globalne), na końcu
+ * `NOWE_FORMY_SLOW`. Nowa forma ustępuje też dawnym słowom heurystyk w nazwie
+ * sprzedawcy, a „restauracje” także w pozycjach, bo KPiR pomija reprezentację:
+ * „Restauracje Testowe” z pozycją „Nocleg” to podróż. Hurtowni i stacji paliw
+ * pozycja nie zmienia: „Hurtownie” z pizzą to dalej zakup towarów.
  */
 export async function classifyByKeyword(
   tenantId: string,
   sellerName: string,
-  przedNowymiFormami: () => CategorizationResult | null = () => null,
+  lineItems: ExtractedInvoice['line_items'] = [],
 ): Promise<CategorizationResult | null> {
   if (!sellerName.trim()) return null;
 
@@ -122,7 +125,7 @@ export async function classifyByKeyword(
 
   const dluzszePierwsze = (a: { slowo: string }, b: { slowo: string }) => b.slowo.length - a.slowo.length;
   // Własnej reguły firmy ze słowem „Stacja” warunek paliwa nie dotyczy: firma wpisała ją świadomie.
-  const stacjaBezPaliwa = !maPaliwoObok(sellerName);
+  const stacjaBezPaliwa = !maPaliwoObok(sellerName, (lineItems ?? []).map((l) => l.name ?? ''));
   const reguly = [
     ...(tenantRules ?? [])
       .map((r) => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' as const }))
@@ -144,7 +147,12 @@ export async function classifyByKeyword(
     };
   };
 
-  return szukaj('dawne') ?? przedNowymiFormami() ?? szukaj('nowe');
+  const dawna = szukaj('dawne');
+  if (dawna) return dawna;
+  const nowa = szukaj('nowe');
+  if (!nowa) return null;
+  const pozycje = nowa.category_label === 'Reprezentacja' ? lineItems : [];
+  return classifyByHeuristics({ seller_name: sellerName, line_items: pozycje }, { tylkoDawne: true }) ?? nowa;
 }
 
 /**
