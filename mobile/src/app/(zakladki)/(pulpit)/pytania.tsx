@@ -1,7 +1,7 @@
 import { useNavigation, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { Dotyk } from '@/komponenty/dotyk';
 import { EkranOdczytu } from '@/komponenty/ekran-odczytu';
@@ -22,8 +22,12 @@ import {
   przyciskiPytania,
   pytaniaDoPokazania,
   utworzWysylanie,
+  wierszeSprzedawcow,
+  zdanieKlopotu,
   zgraj,
+  type Klopot,
   type PrzyciskPytania,
+  type SkutekOdpowiedzi,
 } from '@/lib/pytania';
 import { useStanFaktur } from '@/stan/faktury';
 import { usePytania, type Pytania } from '@/stan/pytania';
@@ -39,22 +43,16 @@ export default function EkranPytan() {
   return <PytaniaFirmy key={pytania.firma ?? ''} pytania={pytania} />;
 }
 
-/** Zdanie pod pytaniem, którego dotyczy. `odpowiedz`: ta sama odpowiedź do ponowienia. */
-type Klopot = { pytanieId: string; zdanie: string; odpowiedz?: string };
-
-/** Pytania, którego dotyczyła nieudana wysyłka, nie ma już na ekranie, a odpowiedź mogła mimo błędu dojść. */
-const BEZ_POTWIERDZENIA = 'Nie mamy potwierdzenia, że poprzednia odpowiedź się zapisała. Jeśli nie, pytanie wróci na listę.';
-
 function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const router = useRouter();
   const nawigacja = useNavigation();
   const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
-  const [wyslij] = useState(utworzWysylanie);
+  const [wyslij] = useState(() => utworzWysylanie());
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
   const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
-  const [nieaktualne, setNieaktualne] = useState<string>();
+  const [szukany, setSzukany] = useState<string>();
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
@@ -65,25 +63,20 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const przebieg = pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany;
   if (przebieg !== zapamietany) setPrzebieg(przebieg);
 
-  if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan === 'blad') {
-    return (
-      <EkranListy onOdswiez={konto.odswiez}>
-        <StanBledu dane={konto} tytul="Nie udało się wczytać pytań" />
-      </EkranListy>
-    );
-  }
-
   const odpowiedz = async (p: PytanieOdBiura, id: string) => {
-    setWysylana({ p, odpowiedz: id });
-    setKlopot(undefined);
-    setNieaktualne(undefined);
+    const start = () => {
+      setWysylana({ p, odpowiedz: id });
+      setKlopot(undefined);
+    };
     const usun = (pytanieId: string) => {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
       pytania.usun(pytanieId);
       // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
       if (p.rodzaj === 'expense.review') void odswiezWydatki();
     };
-    const skutek = await wyslij({ ...pytania, usun }, p, id, pytania.firma);
+    const skutek = await wyslij({ ...pytania, usun, start }, p, id, pytania.firma).catch(
+      (): SkutekOdpowiedzi => ({ rodzaj: 'nieudana', zdanie: 'Spróbuj ponownie za chwilę.', ponow: true }),
+    );
     // `null`: drugie dotknięcie, wynik pokaże pierwsze.
     if (!skutek) return;
     setWysylana(undefined);
@@ -92,20 +85,31 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
       return void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    if (skutek.rodzaj === 'nieaktualne') setNieaktualne(skutek.zdanie);
-    else setKlopot({ pytanieId: p.id, zdanie: skutek.zdanie, odpowiedz: skutek.ponow ? id : undefined });
+    const nowy: Klopot =
+      skutek.rodzaj === 'nieaktualne' ? { pytanieId: p.id, rodzaj: 'nieaktualne' } : { pytanieId: p.id, rodzaj: 'nieudana', zdanie: skutek.zdanie, odpowiedz: skutek.ponow ? id : undefined };
+    setKlopot(nowy);
+    // `accessibilityLiveRegion` działa tylko na Androidzie, VoiceOver potrzebuje ogłoszenia.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(zdanieKlopotu(nowy, p.id).tytul);
   };
 
+  const naLiscie = (id: string | undefined) => koszty.some((k) => k.id === id);
   const otworzKoszt = async (akcja: { id: string }) => {
+    setSzukany(undefined);
+    if (naLiscie(akcja.id)) return router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
     // Formularz czyta koszt z listy w pamięci, a ten mógł dojść po jej wczytaniu (np. zdjęcie od wspólnika).
-    if (!koszty.some((k) => k.id === akcja.id)) {
-      setOtwierany(true);
-      await odswiezWydatki();
-      setOtwierany(false);
-      if (!nawigacja.isFocused()) return;
-    }
-    router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
+    setOtwierany(true);
+    await odswiezWydatki();
+    setOtwierany(false);
+    setSzukany(akcja.id);
   };
+  // Otwarcie dopiero po rysowaniu z nową listą; gdy kosztu dalej nie ma, ekran mówi, co zrobić.
+  const znaleziony = szukany !== undefined && naLiscie(szukany);
+  const otworzZnaleziony = useEffectEvent(() => {
+    if (szukany && nawigacja.isFocused()) router.push({ pathname: '/koszty/[id]', params: { id: szukany } });
+  });
+  useEffect(() => {
+    if (znaleziony) otworzZnaleziony();
+  }, [znaleziony]);
 
   const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) => {
     if (akcja.rodzaj === 'odpowiedz') void odpowiedz(p, akcja.id);
@@ -113,20 +117,31 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     else router.push('/koszty/dodaj');
   };
 
+  if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan !== 'ladowanie') {
+    return (
+      <EkranListy onOdswiez={konto.odswiez}>
+        {konto.stan === 'blad' ? (
+          <StanBledu dane={konto} tytul="Nie udało się wczytać pytań" />
+        ) : (
+          <StanPusty ikona="building2-line" tytul="Nie ma wybranej firmy" opis="Pytania od biura dotyczą firmy. Wybierz ją w zakładce Więcej." />
+        )}
+      </EkranListy>
+    );
+  }
+
   const p = wysylana?.p.id === przebieg.biezace ? wysylana?.p : lista.find((x) => x.id === przebieg.biezace);
   return (
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
     <EkranOdczytu key={przebieg.biezace ?? ''} odczyt={pytania} tytulBledu="Nie udało się wczytać pytań" szkielet="Wczytujemy pytania od biura">
       {({ mozeOdpowiadac }) => {
-        const bezPotwierdzenia = klopot && klopot.pytanieId !== p?.id;
-        const nota = nieaktualne || (bezPotwierdzenia && p) ? <Sekcja stopka={nieaktualne ?? BEZ_POTWIERDZENIA} /> : null;
-        if (!p && bezPotwierdzenia) {
+        const zdanie = klopot ? zdanieKlopotu(klopot, p?.id ?? null) : undefined;
+        if (!p && zdanie && klopot?.rodzaj === 'nieudana') {
           return (
             <StanPusty
               ikona="error-warning-line"
-              tytul="Sprawdź, czy odpowiedź dotarła"
-              opis={BEZ_POTWIERDZENIA}
-              akcja={{ tytul: 'Sprawdź', onPress: () => void pytania.odswiez().then(() => setKlopot(undefined)) }}
+              tytul={zdanie.tytul}
+              opis={zdanie.opis}
+              akcja={{ tytul: 'Sprawdź listę pytań', onPress: () => void pytania.odswiez().then(() => setKlopot(undefined)) }}
             />
           );
         }
@@ -134,7 +149,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           const koniec = przebieg.odpowiedziane.length > 0;
           return (
             <>
-              {nota}
+              {zdanie ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
               <StanPusty
                 ikona={koniec ? 'checkbox-circle-line' : 'question-line'}
                 tytul={koniec ? 'Dziękujemy, to wszystko' : 'Nie ma pytań od biura'}
@@ -145,29 +160,46 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         const trwa = wysylana !== undefined || otwierany;
-        const blad = klopot?.pytanieId === p.id ? klopot : undefined;
-        const ponow = blad?.odpowiedz;
+        const ponow = klopot?.rodzaj === 'nieudana' && klopot.pytanieId === p.id ? klopot.odpowiedz : undefined;
+        const oPoprzednim = klopot !== undefined && klopot.pytanieId !== p.id;
+        const sprzedawcy = wierszeSprzedawcow(p);
+        const dalej = () => {
+          setKlopot(undefined);
+          setPrzebieg(nastepne);
+        };
         return (
           <>
-            {nota}
+            {zdanie && oPoprzednim ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
             <Sekcja
               naglowek={licznik(przebieg)}
-              naglowekAkcja={ileBezOdpowiedzi(przebieg) > 1 && !trwa ? { tytul: 'Następne', onPress: () => setPrzebieg(nastepne) } : undefined}
+              naglowekAkcja={ileBezOdpowiedzi(przebieg) > 1 && !trwa ? { tytul: 'Następne', onPress: dalej } : undefined}
               swobodna>
               <Tresc p={p} />
             </Sekcja>
-            {p.sprzedawcy.length > 0 ? (
-              <Sekcja naglowek={p.sprzedawcy.length === 1 ? 'Brakuje dokumentu' : 'Brakuje dokumentów'}>
-                {p.sprzedawcy.map((s, i) => (
-                  <Wiersz key={`${i}-${s.nazwa}`} tytul={s.nazwa} podtytul={s.zwykle ? `Zwykle ${kwota(s.zwykle.kwotaGr, s.zwykle.waluta)}` : undefined} />
+            {sprzedawcy ? (
+              <Sekcja naglowek={sprzedawcy.naglowek}>
+                {sprzedawcy.wiersze.map((w, i) => (
+                  <Wiersz key={`${i}-${w.tytul}`} {...w} />
                 ))}
               </Sekcja>
             ) : null}
-            {blad ? (
+            {zdanie && !oPoprzednim ? (
               <View accessibilityLiveRegion="polite">
                 <Sekcja>
-                  <Wiersz tytul="Nie udało się wysłać odpowiedzi" podtytul={blad.zdanie} ikona="error-warning-line" ikonaKolor="blad" />
-                  {ponow ? <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void odpowiedz(p, ponow)} /> : null}
+                  <Wiersz tytul={zdanie.tytul} podtytul={zdanie.opis} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
+                  {ponow ? <Wiersz tytul="Wyślij jeszcze raz" akcja onPress={() => void odpowiedz(p, ponow)} /> : null}
+                </Sekcja>
+              </View>
+            ) : null}
+            {szukany !== undefined && szukany === p.kosztId && !znaleziony ? (
+              <View accessibilityLiveRegion="polite">
+                <Sekcja>
+                  <Wiersz
+                    tytul="Nie możemy otworzyć tego wydatku"
+                    podtytul="Sprawdź internet i spróbuj jeszcze raz. Telefon ma 200 najnowszych wydatków, starszy poprawisz na komputerze."
+                    ikona="error-warning-line"
+                    ikonaKolor="ostrzezenie"
+                  />
                 </Sekcja>
               </View>
             ) : null}

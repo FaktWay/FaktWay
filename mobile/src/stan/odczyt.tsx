@@ -17,7 +17,7 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 
 import { czyscPrzyKoncuSesji } from '@/stan/czyszczenie';
-import { useKontoFirmy } from '@/stan/dane';
+import { INNA_FIRMA_EKRANU, useKontoFirmy } from '@/stan/dane';
 
 export type StanOdczytu<T> = {
   stan: 'ladowanie' | 'gotowe' | 'blad';
@@ -108,8 +108,9 @@ export function useOdczyt<T>(sciezka: string | null): StanOdczytu<T> | null {
     wToku.add(kl);
     let jeszczeRaz = false;
     try {
-      const w = await k.zapytaj<T>(sc);
-      if (start.epoka !== epoka) return;
+      // Firma z klucza: ponowienie po zmianie firmy zapisałoby dane nowej firmy pod kluczem poprzedniej.
+      const w = await k.zapytaj<T>(sc, { firmaEkranu: firma });
+      if (start.epoka !== epoka || (!w.ok && w.blad.komunikat === INNA_FIRMA_EKRANU)) return;
       const teraz = wpisy.get(kl) ?? LADOWANIE;
       // Zapis w trakcie pytania: odpowiedź jest sprzed zapisu, pytamy jeszcze raz.
       if (teraz.wersja !== start.wersja) {

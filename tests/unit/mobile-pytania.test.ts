@@ -19,9 +19,10 @@ import {
   POCZATEK,
   przyciskiPytania,
   utworzWysylanie,
+  wierszeSprzedawcow,
   wierszPytan,
+  zdanieKlopotu,
   zgraj,
-  type Przebieg,
 } from '../../mobile/src/lib/pytania';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
@@ -121,6 +122,7 @@ describe('wiersz na Pulpicie', () => {
 
   it('nieudany odczyt mówi o sobie, a nie wygląda jak brak pytań; stare pytania zostają', () => {
     expect(wierszPytan({ stan: 'blad', blad: 'Nie możemy się połączyć.' })).toEqual({ rodzaj: 'blad', zdanie: 'Nie możemy się połączyć.' });
+    expect(wierszPytan({ stan: 'blad', blad: 'Nie możemy się połączyć.' }, true)).toBeNull();
     expect(wierszPytan({ stan: 'gotowe', dane: lista(P1), blad: 'Nie możemy się połączyć.' })).toEqual({ rodzaj: 'pytania', tytul: '1 pytanie od biura' });
   });
 });
@@ -146,6 +148,28 @@ describe('przyciski pytania', () => {
       ['Dodaj zdjęcie', 'glowny', { rodzaj: 'zdjecie' }],
       ['Nie mam tych dokumentów', 'drugorzedny', { rodzaj: 'odpowiedz', id: 'nie_mam_dokumentow' }],
     ]);
+  });
+
+  it('brakujące dokumenty: na ekranie są wszyscy sprzedawcy, ze zwykłą kwotą, gdy jest znana', () => {
+    const p = pytanie('p1', {
+      rodzaj: 'expense.missing',
+      sprzedawcy: [
+        { nazwa: 'Telekom Wschód', zwykle: { kwotaGr: 9_840, waluta: 'PLN' } },
+        { nazwa: 'Biuro Kwadrat', zwykle: null },
+        { nazwa: 'Serwer w chmurze', zwykle: { kwotaGr: 2_000, waluta: 'EUR' } },
+      ],
+    });
+    expect(wierszeSprzedawcow(p)).toEqual({
+      naglowek: 'Brakuje dokumentów',
+      wiersze: [
+        { tytul: 'Telekom Wschód', podtytul: 'Zwykle 98,40\u00a0zł' },
+        { tytul: 'Biuro Kwadrat', podtytul: undefined },
+        { tytul: 'Serwer w chmurze', podtytul: 'Zwykle 20,00\u00a0€' },
+      ],
+    });
+    expect(wierszeSprzedawcow({ ...p, sprzedawcy: p.sprzedawcy.slice(0, 1) })?.naglowek).toBe('Brakuje dokumentu');
+    expect(wierszeSprzedawcow(P1)).toBeNull();
+    expect(plik('app/(zakladki)/(pulpit)/pytania.tsx')).toContain('sprzedawcy.wiersze.map(');
   });
 
   it('wybór z listy: odpowiedzi równorzędne w kolejności serwera, „Nie wiem” na końcu i mniej wyraźnie', () => {
@@ -186,8 +210,10 @@ describe('wysłanie odpowiedzi', () => {
   function zestaw(zapytaj: Parameters<ReturnType<typeof utworzWysylanie>>[0]['zapytaj']) {
     const usun = vi.fn();
     const odNowa = vi.fn();
-    const wyslij = utworzWysylanie();
-    return { usun, odNowa, wyslij: (p = P1, id = 'zgadza_sie', firma = FIRMA_A) => wyslij({ zapytaj, usun, odNowa }, p, id, firma) };
+    const start = vi.fn();
+    const zegar = { teraz: 0 };
+    const wyslij = utworzWysylanie(() => zegar.teraz);
+    return { usun, odNowa, start, zegar, wyslij: (p = P1, id = 'zgadza_sie', firma = FIRMA_A) => wyslij({ zapytaj, usun, odNowa, start }, p, id, firma) };
   }
 
   it('wysyła wersję i id odpowiedzi do firmy ekranu, a zapisane pytanie schodzi z listy', async () => {
@@ -207,11 +233,24 @@ describe('wysłanie odpowiedzi', () => {
     expect(await z.wyslij()).toBeNull();
     expect(await z.wyslij(P1, 'inna')).toBeNull();
     expect(zapytaj).toHaveBeenCalledTimes(1);
+    expect(z.start).toHaveBeenCalledTimes(1);
     odpowiedz(zapisana);
     await pierwsze;
     expect(z.usun).toHaveBeenCalledTimes(1);
+    z.zegar.teraz = 1000;
     void z.wyslij(P2);
     expect(zapytaj).toHaveBeenCalledTimes(2);
+  });
+
+  it('podwójne stuknięcie nie odpowiada na następne pytanie, które właśnie weszło pod palec', async () => {
+    const zapytaj = vi.fn(async () => zapisana);
+    const z = zestaw(zapytaj);
+    await z.wyslij(P1);
+    z.zegar.teraz = 300;
+    expect(await z.wyslij(P2)).toBeNull();
+    expect(zapytaj).toHaveBeenCalledTimes(1);
+    z.zegar.teraz = 700;
+    expect(await z.wyslij(P2)).toEqual({ rodzaj: 'zapisana' });
   });
 
   /** Prawdziwy klient API aplikacji, atrapą jest tylko `fetch`. */
@@ -248,7 +287,7 @@ describe('wysłanie odpowiedzi', () => {
     [404, 'not_found'],
   ])('%i odświeża listę i nie liczy pytania jako odpowiedzi', async (status, kod) => {
     const z = zestaw(odmowa(status, kod, 'Odśwież listę pytań.'));
-    expect(await z.wyslij()).toEqual({ rodzaj: 'nieaktualne', zdanie: 'To pytanie ma już odpowiedź albo się zmieniło. Lista pytań wczytuje się od nowa.' });
+    expect(await z.wyslij()).toEqual({ rodzaj: 'nieaktualne' });
     expect(z.odNowa).toHaveBeenCalledTimes(1);
     expect(z.usun).not.toHaveBeenCalled();
   });
@@ -270,11 +309,25 @@ describe('wysłanie odpowiedzi', () => {
   });
 });
 
+describe('zdanie o nieudanej wysyłce', () => {
+  it('po zerwanym połączeniu nie twierdzi, że odpowiedź się nie zapisała', () => {
+    const k = { pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'Sprawdź internet.', odpowiedz: 'prywatne' } as const;
+    expect(zdanieKlopotu(k, 'p1')).toEqual({ tytul: 'Nie wiemy, czy odpowiedź się zapisała', opis: 'Sprawdź internet.' });
+    expect(zdanieKlopotu({ ...k, odpowiedz: undefined }, 'p1').tytul).toBe('Odpowiedź nie została przyjęta');
+  });
+
+  it('nad innym pytaniem mówi o poprzednim, więc klient nie pominie tego na ekranie', () => {
+    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p2').tytul).toBe('Poprzednie pytanie zeszło z listy');
+    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p1').tytul).toBe('To pytanie zmieniło się w międzyczasie');
+    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'x' }, null).tytul).toContain('poprzedniej odpowiedzi');
+  });
+});
+
 describe('zmiana firmy w trakcie odpowiadania', () => {
   it('odpowiedź niesie firmę, w której otwarto pytanie, a nie wybraną teraz', async () => {
     const zapytaj = vi.fn(async () => zapisana);
     const wyslij = utworzWysylanie();
-    await wyslij({ zapytaj, usun: () => undefined, odNowa: () => undefined }, P1, 'zgadza_sie', FIRMA_A);
+    await wyslij({ zapytaj, usun: () => undefined, odNowa: () => undefined, start: () => undefined }, P1, 'zgadza_sie', FIRMA_A);
     expect(zapytaj.mock.calls[0]).toEqual([expect.any(String), expect.objectContaining({ firmaEkranu: FIRMA_A })]);
     expect(JSON.stringify(zapytaj.mock.calls)).not.toContain(FIRMA_B);
   });
@@ -315,7 +368,7 @@ describe('ekrany', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
     expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
     expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
-    expect(ekran).toMatch(/if \(!koszty\.some\(\(k\) => k\.id === akcja\.id\)\) \{[^}]*await odswiezWydatki\(\)/);
+    expect(ekran).toMatch(/if \(naLiscie\(akcja\.id\)\) return router\.push[^]*?await odswiezWydatki\(\);/);
   });
 
   it('bez zdań asystenta i bez długich myślników (D13)', () => {
@@ -336,7 +389,3 @@ describe('dane przykładowe', () => {
     }
   });
 });
-
-/** Typ stanu jest częścią umowy z ekranem. */
-const _stan: Przebieg = POCZATEK;
-void _stan;

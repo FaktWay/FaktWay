@@ -5,6 +5,7 @@
  */
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz, type OdpowiedzNaPytanieZadanie, type PytaniaOdpowiedz, type PytanieOdBiura } from './api/kontrakt-pytania';
 import type { Wynik } from './api/rdzen';
+import { kwota } from './format';
 import { odmiana } from './wiecej';
 
 export const SCIEZKA_PYTAN = 'biuro/pytania';
@@ -70,10 +71,13 @@ type Odczyt = { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: PytaniaOdpowiedz; 
 /** Pytania do pokazania; wyłączona funkcja nie pokazuje nic. */
 export const pytaniaDoPokazania = (dane: PytaniaOdpowiedz | undefined): PytanieOdBiura[] => (dane?.wlaczone ? dane.pytania : []);
 
-/** Wiersz na Pulpicie; `null`: bez wiersza. Nieudany odczyt ma swój, bo brak wiersza znaczy „biuro o nic nie pyta”. */
-export function wierszPytan(odczyt: Odczyt | null): { rodzaj: 'pytania'; tytul: string } | { rodzaj: 'blad'; zdanie: string } | null {
+/**
+ * Wiersz na Pulpicie; `null`: bez wiersza. Nieudany odczyt ma swój, bo brak wiersza znaczy „biuro o nic nie
+ * pyta”. Bez internetu go nie ma: o tym mówi już cały Pulpit, a telefon nie wie, czy firma ma biuro.
+ */
+export function wierszPytan(odczyt: Odczyt | null, bezSieci = false): { rodzaj: 'pytania'; tytul: string } | { rodzaj: 'blad'; zdanie: string } | null {
   if (!odczyt) return null;
-  if (!odczyt.dane) return odczyt.stan === 'blad' ? { rodzaj: 'blad', zdanie: odczyt.blad ?? 'Spróbuj ponownie za chwilę.' } : null;
+  if (!odczyt.dane) return odczyt.stan === 'blad' && !bezSieci ? { rodzaj: 'blad', zdanie: odczyt.blad ?? 'Spróbuj ponownie za chwilę.' } : null;
   const ile = pytaniaDoPokazania(odczyt.dane).length;
   return ile > 0 ? { rodzaj: 'pytania', tytul: odmiana(ile, ['pytanie od biura', 'pytania od biura', 'pytań od biura']) } : null;
 }
@@ -96,11 +100,20 @@ export function przyciskiPytania(p: PytanieOdBiura, mozeOdpowiadac: boolean): Pr
   if (p.rodzaj === 'expense.review') {
     const formularz = (tytul: string, wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania[] => (p.kosztId ? [{ tytul, wyglad, akcja: { rodzaj: 'koszt', id: p.kosztId } }] : []);
     // Pusta lista odpowiedzi: koszt bez kursu waluty, nie ma czego potwierdzić.
-    return p.odpowiedzi.length === 0 ? formularz('Uzupełnij kwotę w złotych', 'glowny') : [...odpowiedzi('glowny'), ...nieWiem, ...formularz('Popraw', 'drugorzedny')];
+    return p.odpowiedzi.length === 0 ? formularz('Uzupełnij kwotę w złotych', 'glowny') : [...odpowiedzi('glowny'), ...formularz('Popraw', 'drugorzedny'), ...nieWiem];
   }
   if (p.rodzaj === 'expense.missing') return [{ tytul: 'Dodaj zdjęcie', wyglad: 'glowny', akcja: { rodzaj: 'zdjecie' } }, ...odpowiedzi('drugorzedny'), ...nieWiem];
   // Równorzędne odpowiedzi: żadna nie jest podpowiedziana kolorem.
   return [...odpowiedzi('drugorzedny'), ...nieWiem];
+}
+
+/** Wszyscy sprzedawcy, od których brakuje dokumentu, ze zwykłą kwotą, gdy ją znamy. */
+export function wierszeSprzedawcow(p: PytanieOdBiura): { naglowek: string; wiersze: { tytul: string; podtytul?: string }[] } | null {
+  if (p.sprzedawcy.length === 0) return null;
+  return {
+    naglowek: p.sprzedawcy.length === 1 ? 'Brakuje dokumentu' : 'Brakuje dokumentów',
+    wiersze: p.sprzedawcy.map((s) => ({ tytul: s.nazwa, podtytul: s.zwykle ? `Zwykle ${kwota(s.zwykle.kwotaGr, s.zwykle.waluta)}` : undefined })),
+  };
 }
 
 /** Lista bez pytania, na które serwer właśnie przyjął odpowiedź. */
@@ -109,7 +122,7 @@ export function bezPytania(dane: PytaniaOdpowiedz, id: string): PytaniaOdpowiedz
 }
 
 /** Co ekran robi po wysłaniu. `ponow`: ta sama odpowiedź może się udać za drugim razem. */
-export type SkutekOdpowiedzi = { rodzaj: 'zapisana' } | { rodzaj: 'nieaktualne'; zdanie: string } | { rodzaj: 'nieudana'; zdanie: string; ponow: boolean };
+export type SkutekOdpowiedzi = { rodzaj: 'zapisana' } | { rodzaj: 'nieaktualne' } | { rodzaj: 'nieudana'; zdanie: string; ponow: boolean };
 
 /** Skąd idzie odpowiedź i co robi z listą: konto (API) albo dane przykładowe (`stan/pytania.tsx`). */
 export type Wysylka = {
@@ -120,19 +133,26 @@ export type Wysylka = {
   odNowa: () => void;
 };
 
+/** Tyle po zapisanej odpowiedzi nie przyjmujemy następnej: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
+const PRZERWA_MS = 600;
+
 /**
  * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i
  * oddaje `null`: blokada jest tutaj, bo stan przycisku zmienia się dopiero przy następnym rysowaniu.
+ * To samo tuż po zapisie: podwójne stuknięcie nie odpowiada na pytanie, którego klient jeszcze nie przeczytał.
  * Ponowienie po zerwanym połączeniu jest bezpieczne, serwer nie zapisze odpowiedzi drugi raz.
  */
-export function utworzWysylanie() {
+export function utworzWysylanie(zegar: () => number = Date.now) {
   let trwa = false;
-  return async (z: Wysylka, p: PytanieOdBiura, odpowiedz: string, firmaEkranu: string | null): Promise<SkutekOdpowiedzi | null> => {
-    if (trwa) return null;
+  let zapisano = -Infinity;
+  return async (z: Wysylka & { start: () => void }, p: PytanieOdBiura, odpowiedz: string, firmaEkranu: string | null): Promise<SkutekOdpowiedzi | null> => {
+    if (trwa || zegar() - zapisano < PRZERWA_MS) return null;
     trwa = true;
     try {
+      z.start();
       const w = await z.zapytaj(`${SCIEZKA_PYTAN}/${encodeURIComponent(p.id)}/odpowiedz`, { metoda: 'POST', cialo: { wersja: p.wersja, odpowiedz }, firmaEkranu });
       if (w.ok) {
+        zapisano = zegar();
         z.usun(p.id);
         return { rodzaj: 'zapisana' };
       }
@@ -140,12 +160,28 @@ export function utworzWysylanie() {
       if (w.blad.status >= 500) z.odNowa();
       if (w.blad.rodzaj !== 'odmowa') return { rodzaj: 'nieudana', zdanie: w.blad.komunikat, ponow: true };
       z.odNowa();
-      if (w.blad.kod === 'question_closed' || w.blad.kod === 'not_found') {
-        return { rodzaj: 'nieaktualne', zdanie: 'To pytanie ma już odpowiedź albo się zmieniło. Lista pytań wczytuje się od nowa.' };
-      }
+      if (w.blad.kod === 'question_closed' || w.blad.kod === 'not_found') return { rodzaj: 'nieaktualne' };
       return { rodzaj: 'nieudana', zdanie: w.blad.komunikat, ponow: false };
     } finally {
       trwa = false;
     }
   };
+}
+
+/** Nieudana wysyłka: którego pytania dotyczy i co z nią. `odpowiedz`: do ponowienia. */
+export type Klopot = { pytanieId: string; rodzaj: 'nieaktualne' } | { pytanieId: string; rodzaj: 'nieudana'; zdanie: string; odpowiedz?: string };
+
+/**
+ * Zdanie o nieudanej wysyłce. Gdy na ekranie jest już inne pytanie (`biezace`), mówi o poprzednim. Po zerwanym
+ * połączeniu i po 503 odpowiedź mogła się zapisać, więc nie piszemy, że się nie udało.
+ */
+export function zdanieKlopotu(k: Klopot, biezace: string | null): { tytul: string; opis: string } {
+  const poprzednie = k.pytanieId !== biezace;
+  if (k.rodzaj === 'nieaktualne') {
+    return poprzednie
+      ? { tytul: 'Poprzednie pytanie zeszło z listy', opis: 'Miało już odpowiedź albo było nieaktualne.' }
+      : { tytul: 'To pytanie zmieniło się w międzyczasie', opis: 'Sprawdź je i odpowiedz jeszcze raz.' };
+  }
+  if (poprzednie) return { tytul: 'Nie mamy potwierdzenia poprzedniej odpowiedzi', opis: 'Jeśli się nie zapisała, pytanie wróci na listę.' };
+  return { tytul: k.odpowiedz ? 'Nie wiemy, czy odpowiedź się zapisała' : 'Odpowiedź nie została przyjęta', opis: k.zdanie };
 }

@@ -98,7 +98,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         </View>
         <NotaDanych dane={dane} />
 
-        <DoPrzejrzenia koszty={koszty} dane={dane} wierszPytan={<WierszPytan pytania={pytania} />} />
+        <DoPrzejrzenia koszty={koszty} dane={dane} wierszPytan={<WierszPytan pytania={pytania} bezSieci={dane.bezSieci} />} />
 
         {terminy.length > 0 ? (
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={nieOdswiezono(bladTerminow)} bezKarty>

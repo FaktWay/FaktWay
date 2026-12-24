@@ -7,10 +7,10 @@ import type { Pytania } from '@/stan/pytania';
 import { useKolory } from '@/wyglad/kolory';
 
 /** „2 pytania od biura” na początku „Do przejrzenia” (Z-030); bez pytań nie rysuje nic. */
-export function WierszPytan({ pytania }: { pytania: Pytania }) {
+export function WierszPytan({ pytania, bezSieci }: { pytania: Pytania; bezSieci?: boolean }) {
   const router = useRouter();
   const kolory = useKolory();
-  const w = wierszPytan(pytania);
+  const w = wierszPytan(pytania, bezSieci);
   if (!w) return null;
   if (w.rodzaj === 'blad') {
     return (
@@ -23,13 +23,14 @@ export function WierszPytan({ pytania }: { pytania: Pytania }) {
       />
     );
   }
+  const podtytul = pytania.dane?.mozeOdpowiadac ? 'Dotknij, żeby odpowiedzieć.' : 'Odpowiada właściciel albo administrator.';
   return (
     <Wiersz
       tytul={w.tytul}
-      podtytul={pytania.dane?.mozeOdpowiadac ? 'Dotknij, żeby odpowiedzieć.' : 'Odpowiada właściciel albo administrator.'}
+      podtytul={podtytul}
       prawaStrona={<View style={[styles.kropka, { backgroundColor: kolory.akcent }]} />}
       onPress={() => router.push('/pytania')}
-      etykietaDostepnosci={`${w.tytul}, czekają na odpowiedź`}
+      etykietaDostepnosci={`${w.tytul}. ${podtytul}`}
     />
   );
 }
