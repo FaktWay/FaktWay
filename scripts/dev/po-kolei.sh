@@ -27,13 +27,41 @@ set -uo pipefail
 SPRZATAJ_PONIZEJ_GB=12
 ODMOW_PONIZEJ_GB=6
 
-zle_uzycie() { echo "Użycie: bash scripts/dev/po-kolei.sh [--pas baza|build|testy] <polecenie> [argumenty]" >&2; exit 2; }
+opis() {
+  cat <<'KONIEC'
+Użycie: bash scripts/dev/po-kolei.sh --pas baza|build|testy <polecenie> [argumenty]
+
+Puszcza ciężkie polecenie, gdy zwolni się jego pas. Różne pasy sobie nie przeszkadzają.
+
+  baza    lokalna baza, testy RLS, test w przeglądarce
+  build   pnpm build, budowanie aplikacji w Xcode
+  testy   testy i git push (najwyżej dwa naraz)
+
+Przykłady:
+  bash scripts/dev/po-kolei.sh --pas baza pnpm test:e2e <plik>
+  bash scripts/dev/po-kolei.sh --pas build pnpm build
+  bash scripts/dev/po-kolei.sh --pas testy git push
+  bash scripts/dev/po-kolei.sh --pas baza bash -c '<postaw bazę> && <testy>'
+
+Bez --pas polecenie zbiera wszystkie pasy i wstrzymuje innych: podawaj pas.
+KONIEC
+}
+zle_uzycie() { { echo "$1"; opis; } >&2; exit 2; }
 pas=wszystkie
 if [ "${1:-}" = --pas ]; then
-  case "${2:-}" in baza | build | testy) pas="$2" ;; *) zle_uzycie ;; esac
+  case "${2:-}" in
+    baza | build | testy) pas="$2" ;;
+    *) zle_uzycie "Zła nazwa pasa: --pas ${2:-}" ;;
+  esac
   shift 2
 fi
-case "${1:-}" in '' | --pas*) zle_uzycie ;; esac
+# Opcja przed poleceniem nie może wejść do kolejki: 24.12.2026 zrobiło to samo `--help`
+# i zebrało wszystkie pasy. Opcje po nazwie polecenia należą do niego.
+case "${1:-}" in
+  --help | -h) opis; exit 0 ;;
+  '') zle_uzycie "Brak polecenia." ;;
+  -*) zle_uzycie "Nieznana opcja: $1" ;;
+esac
 
 # Wywołanie w środku zajęcia nie czeka samo na siebie. Zmienna to PID trzymającego skryptu:
 # usługa, która go przeżyła i ją odziedziczyła, staje w kolejce jak każdy.

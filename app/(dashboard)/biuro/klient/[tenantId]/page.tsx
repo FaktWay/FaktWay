@@ -7,6 +7,7 @@ import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
+import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
@@ -19,6 +20,7 @@ import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
 import { Odpowiedzi } from './_components/odpowiedzi';
+import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
 import { Zatwierdzenie } from './_components/zatwierdzenie';
 
@@ -47,7 +49,11 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   await wymagajDostepuDoBiura();
   const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(zAdresu);
-  const [wynik, odpowiedzi] = await Promise.all([czytajMiesiacKlienta(tenantId, miesiac), czytajOdpowiedziKlienta(tenantId, miesiac)]);
+  const [wynik, odpowiedzi, pojazdy] = await Promise.all([
+    czytajMiesiacKlienta(tenantId, miesiac),
+    czytajOdpowiedziKlienta(tenantId, miesiac),
+    czytajSprawyPojazdow(tenantId, miesiac),
+  ]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
   const powrot = (
@@ -85,6 +91,17 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
     <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
   );
 
+  const kontrolaJpk = (
+    <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
+      <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
+      <p className="bg-card border px-4 py-3 text-sm">
+        <Link href={`/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`} prefetch={false} className="underline underline-offset-4">
+          Porównaj plik JPK_V7M z fakturami z KSeF
+        </Link>
+      </p>
+    </section>
+  );
+
   return (
     <div className="flex flex-col gap-6">
       {powrot}
@@ -103,20 +120,19 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         />
       </div>
       <Certyfikat firma={dane.firma} />
+      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {spolka ? (
         <>
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
           {pytaniaKlienta}
-          <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
-            <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
-            <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Pliku JPK_V7M z tego miesiąca nikt tu jeszcze nie sprawdził.</p>
-          </section>
+          {kontrolaJpk}
         </>
       ) : (
         <>
           <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
+          {kontrolaJpk}
           <Kwoty wyliczenie={dane.wyliczenie} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie

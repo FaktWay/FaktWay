@@ -11,6 +11,7 @@ import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { faktySchema } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
 const firmaIMiesiac = {
@@ -28,6 +29,7 @@ const wejscieSchema = z.object({
 export type WynikSprawdzenia = { success: true } | { success: false; error: string };
 
 const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy. Odśwież stronę.';
+const DANE_ZMIENIONE = 'Dane się zmieniły, sprawdź jeszcze raz.';
 const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 
 /**
@@ -66,7 +68,7 @@ const zatwierdzenieSchema = z.object({
   ...firmaIMiesiac,
   /** `skrotMiesiaca` z ekranu, z którego kliknięto przycisk. Kwot żądanie nie niesie. */
   skrot: z.string().regex(/^[0-9a-f]{64}$/),
-  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema }),
+  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema, wakacje_albo_zasilek: odpowiedzSchema }),
 });
 
 /**
@@ -98,7 +100,7 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     if (teraz === null) return { success: false, error: powody.join(' ') || BLAD_ZAPISU };
     if (teraz !== skrot) {
       revalidatePath(strona);
-      return { success: false, error: 'Dane się zmieniły, sprawdź jeszcze raz.' };
+      return { success: false, error: DANE_ZMIENIONE };
     }
     if (powody.length > 0) return { success: false, error: powody.join(' ') };
     const pytania = pytaniaDoBiura(dane);
@@ -120,6 +122,11 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed
     // pomyłką. Odmowę bazy dla spółki, przed końcem miesiąca i bez jednej ze składek dodaje Z-103.
     const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
+    if (!zapis.ok && zapis.powod === 'zmienione') {
+      revalidatePath(strona);
+      return { success: false, error: DANE_ZMIENIONE };
+    }
     if (!zapis.ok) return { success: false, error: zapis.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
@@ -128,4 +135,59 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
   }
   revalidatePath(strona);
   return { success: true };
+}
+
+const faktyWejscieSchema = z.object({
+  tenantId: z.uuid(),
+  expenseId: z.uuid(),
+  fakty: faktySchema,
+  /** `SprawaPojazdu.zmienionoO` z chwili otwarcia formularza. */
+  zmienionoO: z.string().max(64).nullable(),
+});
+
+/** `zmienione`: ktoś zapisał wcześniej i strona ma pobrać jego odpowiedzi. */
+export type WynikFaktow = { success: true; zmienionoO: string | null } | { success: false; error: string; zmienione?: true };
+
+const ODMOWY_FAKTOW: Readonly<Record<string, string>> = {
+  zmienione: 'Ktoś zapisał te fakty w międzyczasie, więc Twoje zmiany nie są jeszcze zapisane. Zostały w formularzu, a w polach, których nie zmieniasz, są teraz tamte odpowiedzi. Następny zapis zastąpi tamte w polach zmienionych przez Ciebie.',
+  nie_ma_sprawy: 'Ten koszt nie jest już oznaczony jako samochód z innego kraju UE. Odśwież stronę.',
+};
+
+/**
+ * Fakty o samochodzie z innego kraju UE (Z-095). O tym, czy to pracownik biura tego klienta, decyduje
+ * baza (`biuro_pojazd_z_ue_zapisz_fakty`, 00264) i ona pisze dziennik. Ponowienie tych samych
+ * faktów nic nie zmienia. Zapis nie zamyka sprawy i nie rusza ksiąg.
+ */
+export async function zapiszFaktyPojazduAction(wejscie: z.input<typeof faktyWejscieSchema>): Promise<WynikFaktow> {
+  const dane = faktyWejscieSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Któraś odpowiedź ma zły format, np. datę albo liczbę. Nic nie zapisaliśmy.' };
+  const { tenantId, expenseId, fakty, zmienionoO } = dane.data;
+  let zapisano: string | null;
+  try {
+    const { supabase } = await requireVerifiedUser();
+    if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
+    const { data, error } = await (supabase as unknown as KlientRpc).rpc('biuro_pojazd_z_ue_zapisz_fakty', {
+      p_tenant: tenantId,
+      p_expense_id: expenseId,
+      p_fakty: fakty,
+      p_znane: zmienionoO,
+    });
+    if (error) {
+      console.error('[biuro] fakty o samochodzie z UE:', error.message);
+      const odmowa = (error as { code?: string }).code === '42501';
+      return { success: false, error: odmowa ? 'Nie masz uprawnień do zapisu w tej firmie. Potrzebna jest rola księgowej, administratora albo właściciela.' : BLAD_ZAPISU };
+    }
+    const wynik = data as { status?: string; zmieniono_o?: string | null } | null;
+    if (wynik?.status !== 'zapisano' && wynik?.status !== 'bez_zmian') {
+      const error = ODMOWY_FAKTOW[wynik?.status ?? ''] ?? BLAD_ZAPISU;
+      return wynik?.status === 'zmienione' ? { success: false, error, zmienione: true } : { success: false, error };
+    }
+    zapisano = wynik.zmieniono_o ?? null;
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    console.error('[biuro] fakty o samochodzie z UE:', e instanceof Error ? e.message : e);
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  revalidatePath(`/biuro/klient/${tenantId}`);
+  return { success: true, zmienionoO: zapisano };
 }

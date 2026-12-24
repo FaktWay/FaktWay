@@ -111,6 +111,7 @@ type Row = Record<string, unknown>;
 let jobs: Row[] = [];
 let keys: Row[] = [];
 let expenses: Row[] = [];
+let cards: Row[] = [];
 let jobCounter = 0;
 let keyInsertFails = false;
 let jobReadFails = false;
@@ -156,9 +157,15 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const table = url.pathname.replace('/rest/v1/', '');
   const method = request.method;
 
-  // Klucz serwisowy: tylko zadania OCR (wgranie jak na stronie) i RPC kosztu KSeF.
+  // Klucz serwisowy: zadania OCR (wgranie jak na stronie) i zgaszenie karty opisanego kosztu (Z-118).
   if (token === SERVICE_ROLE_KEY) {
     if (method !== 'GET') writes.push({ table, method, role: 'service' });
+    if (table === 'flo_proposals' && method === 'PATCH') {
+      const patch = JSON.parse(await request.text()) as Row;
+      const statuses = /^in\.\((.*)\)$/.exec(url.searchParams.get('status') ?? '')?.[1]?.split(',') ?? [];
+      for (const c of cards) if (matches(url, c, ['tenant_id', 'topic_key']) && statuses.includes(String(c.status))) Object.assign(c, patch);
+      return new Response(null, { status: 204 });
+    }
     if (table !== 'ocr_jobs') return Response.json({ message: `klucz serwisowy poza ocr_jobs: ${table}` }, { status: 418 });
     if (method === 'POST') {
       const row = JSON.parse(await request.text()) as Row;
@@ -323,6 +330,7 @@ beforeEach(() => {
   fake.sets.clear();
   jobs = [];
   keys = [];
+  cards = [];
   jobCounter = 0;
   keyInsertFails = false;
   jobReadFails = false;
@@ -669,6 +677,17 @@ describe('POST /api/mobile/v1/wydatki/{id}/zatwierdzenie', () => {
     expect(expenses[0]).toMatchObject({ is_reviewed: true, category_label: 'Paliwo', categorization_method: 'manual', document_number: '0051/2026' });
     expect(fake.learn).toHaveBeenCalledWith(ORG_A, { seller_nip: '1234567890', seller_name: 'Stacja Testowa', kpir_column: 'col_13', category_label: 'Paliwo' });
     expect(writes.filter((w) => w.table === 'expenses')).toEqual([{ table: 'expenses', method: 'PATCH', role: 'user' }]);
+  });
+
+  it('opis kosztu gasi pytanie biura o ten koszt i tylko o ten (Z-118)', async () => {
+    const card = (id: string, extra: Row = {}): Row => ({ id, tenant_id: ORG_A, topic_key: `expense.review:${EXP_OCR}`, status: 'open', dismissed_reason: null, ...extra });
+    cards = [card('ta'), card('inny-koszt', { topic_key: `expense.review:${EXP_KSEF}` }), card('inna-firma', { tenant_id: ORG_B })];
+    expect((await zatwierdz(EXP_OCR, { zmiany: zmiany() })).status).toBe(200);
+    expect(cards.map((c) => [c.id, c.status, c.dismissed_reason])).toEqual([
+      ['ta', 'expired', 'stale'],
+      ['inny-koszt', 'open', null],
+      ['inna-firma', 'open', null],
+    ]);
   });
 
   it('ponowienie tej samej treści: 200, ten sam stan, bez drugiego uczenia reguły', async () => {
