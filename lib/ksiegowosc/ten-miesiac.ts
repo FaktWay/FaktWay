@@ -275,6 +275,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const termin = (rodzaj: 'ryczalt' | 'zaliczkaPit' | 'zus' | 'vatJpk') => terminDla({ rodzaj, rok, miesiac: nr });
   // VAT (K7.1) po podatku i składkach, w obu formach.
   const zVatem = (bezVatu: WynikMiesiaca): WynikMiesiaca => {
+    // Bez ewidencji miesiąca nie ma wcale, a bez KPiR (`w.kpir`) każda pozycja z niej ma brak, więc zdanie nie jest wtedy jedynym śladem.
     const czekajace = zdanieCzekajacychZaliczek((wersja.forma === 'ryczalt' ? w.ewidencja : w.kpir?.rok) ?? { pominiete: [] }, koniec);
     const wynik = czekajace ? { ...bezVatu, czekajaceZaliczki: czekajace } : bezVatu;
     return w.vat ? { ...wynik, pozycje: [...wynik.pozycje, pozycjaVat(w.vat, termin('vatJpk'))], vat: vatWyniku(w.vat) } : wynik;

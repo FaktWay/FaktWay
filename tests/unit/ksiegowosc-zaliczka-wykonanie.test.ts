@@ -29,7 +29,10 @@ const dokument = (id: string, dzien: string, netto: number, z: Record<string, un
   invoice_kind: 'regular', invoice_type: 'VAT', advance_invoice_ids: null, parent_invoice_id: null, correction_cause: null,
   currency: 'PLN', buyer_data: { nip: '1234567890', name: 'Nabywca' }, origin: null, fa3_data: {}, ...z,
 });
-const zaliczka = (id: string, dzien: string, netto: number, z: Record<string, unknown> = {}) => dokument(id, dzien, netto, { invoice_kind: 'advance', invoice_type: 'ZAL', ...z });
+/** Wartość zamówienia brutto na fakturze zaliczkowej; `zaliczka` domyślnie obejmuje całą cenę. */
+const zamowienie = (netto: number) => ({ fa3_data: { advanceEnvelope: { totalContractAmount: netto * 1.23 } } });
+const zaliczka = (id: string, dzien: string, netto: number, z: Record<string, unknown> = {}) =>
+  dokument(id, dzien, netto, { invoice_kind: 'advance', invoice_type: 'ZAL', gross_total: netto * 1.23, ...zamowienie(netto), ...z });
 const rozliczajaca = (id: string, dzien: string, netto: number, zaliczki: string[], z: Record<string, unknown> = {}) =>
   dokument(id, dzien, netto, { invoice_kind: 'final', invoice_type: 'ROZ', advance_invoice_ids: zaliczki, ...z });
 /** Dzień wykonania jednego zamówienia, wspólny dla jego zaliczek (00268). */
@@ -98,7 +101,7 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
   });
 
   it('dwie zaliczki na całą cenę i jeden dzień: jeden przychód w pełnej kwocie, także gdy druga jest z miesiąca wykonania', async () => {
-    const faktury = [zaliczka('zal-1', '2026-12-15', 3_000), zaliczka('zal-2', '2027-01-04', 5_000)];
+    const faktury = [zaliczka('zal-1', '2026-12-15', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2027-01-04', 5_000, zamowienie(8_000))];
     const dni = wykonanie('2027-01-14', 'zal-1', 'zal-2');
     expect(await przychody(['2026-12', '2027-01'], faktury, dni)).toEqual([0, 8_000]);
     expect(await zdania(2027, '2027-01-31', faktury, dni)).toBeNull();
@@ -106,7 +109,7 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
 
   it('przyjęta faktura rozliczająca: liczy się jej data i kwota, a wpisany dzień nic nie zmienia', async () => {
     const dni = wykonanie('2027-01-14', 'zal-1', 'zal-2');
-    const zaliczki = [zaliczka('zal-1', '2026-12-15', 3_000), zaliczka('zal-2', '2026-12-16', 5_000)];
+    const zaliczki = [zaliczka('zal-1', '2026-12-15', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2026-12-16', 5_000, zamowienie(8_000))];
     const miesiace = ['2026-12', '2027-01', '2027-02'];
     const obie = [...zaliczki, rozliczajaca('roz-1', '2027-02-10', 8_000, ['zal-1', 'zal-2'])];
     expect(await przychody(miesiace, obie, dni)).toEqual([0, 0, 8_000]);
@@ -130,6 +133,35 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     const faktury = [...NA_CALA_CENE, dokument('kor-1', '2027-01-20', -1_000, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: 'zal-1' })];
     const { kpir, ewidencja } = await ksiegi(2027, faktury, wykonanie('2027-01-14', 'zal-1'));
     for (const k of [kpir, ewidencja]) expect(k.braki).toEqual([{ dokument: 'KOR-1', dzien: '2027-01-20', komunikat: expect.stringMatching(/dniem wykonania.*po zgłoszeniu w Pomocy/) }]);
+  });
+
+  it('zaliczka wystawiona w grudniu, otrzymana i wykonana w styczniu: przychód stycznia jest jeden', async () => {
+    const faktury = [zaliczka('zal-1', '2026-12-20', 8_000, { sale_date: '2027-01-05' })];
+    expect(await przychody(['2026-12', '2027-01'], faktury, wykonanie('2027-01-14', 'zal-1'))).toEqual([0, 8_000]);
+    expect((await zdania(2027, '2027-01-31', faktury))?.match(/ZAL-1/g)).toHaveLength(1);
+  });
+
+  it('zaliczka do paragonu z wpisanym dniem: zostaje w swoim miesiącu, w raporcie kasy, i nie wchodzi drugi raz', async () => {
+    const faktury = [zaliczka('zal-1', '2027-01-10', 8_000, { fa3_data: { receipt: { number: '1' }, ...zamowienie(8_000).fa3_data } })];
+    const { kpir, ewidencja } = await ksiegi(2027, faktury, wykonanie('2027-02-14', 'zal-1'));
+    for (const k of [kpir, ewidencja]) expect([k.wiersze, k.braki.map((b) => [b.dokument, b.dzien])]).toEqual([[], [['ZAL-1', '2027-01-10']]]);
+  });
+
+  it('wpisany dzień przy zaliczkach, które nie dają całej ceny albo są w różnych walutach: brak, nie niższy przychód', async () => {
+    const druga = (z: Record<string, unknown>) => [zaliczka('zal-1', '2027-01-10', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2027-01-11', 5_000, { ...zamowienie(8_000), ...z })];
+    const inneSrodowisko = ENV === 'test' ? 'production' : 'test';
+    for (const [faktury, dni] of [
+      [druga({}), wykonanie('2027-02-14', 'zal-1')],
+      [druga({ currency: 'EUR' }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
+      [druga({ ksef_environment: inneSrodowisko, issue_date: '2026-12-20', sale_date: '2026-12-20' }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
+      [druga({ fa3_data: {} }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
+    ] as const) {
+      const { kpir, ewidencja } = await ksiegi(2027, [...faktury], [...dni]);
+      for (const k of [kpir, ewidencja]) {
+        expect(k.wiersze).toEqual([]);
+        expect(k.braki).toContainEqual({ dokument: 'ZAL-1', dzien: '2027-01-10', komunikat: expect.stringMatching(/nie dają razem całej jego ceny.*po zgłoszeniu w Pomocy/) });
+      }
+    }
   });
 
   it('zapisany dzień sprzed otrzymania zaliczki: brak w miesiącu otrzymania, a nie przychód zgubiony w obu latach', async () => {
@@ -175,6 +207,13 @@ describe('„Ten miesiąc” po zmianie dnia', () => {
     for (const [a, b] of [[p.przed, p.po], [p.przed, p.bez], [l.przed, l.po]] as const) expect(zmienione(a, b)).toContain('ryczalt');
     expect(zmienione(p.przed, await miesiac(pazdziernik, przed))).toEqual([]);
     expect([p.bez.wynik.czekajaceZaliczki, p.przed.wynik.czekajaceZaliczki]).toEqual([expect.stringContaining('ZAL-1'), undefined]);
+  });
+
+  it('grudniowa zaliczka bez wykonania stoi w „Ten miesiąc” za styczeń 2027 także przy skali', async () => {
+    const k = await czytajKpir(klient(NA_CALA_CENE, 'skala', []), FIRMA, 2027, { kurs: kurs as never });
+    if (!k.ok) throw new Error(k.komunikat);
+    const w = tenMiesiac({ miesiac: '2027-01', kpir: { rok: k.kpir, poprzedni: null }, wersje: k.wersje, platnosci: [], parametry: parametryRoku });
+    expect(w.ok && w.wynik.czekajaceZaliczki).toContain('ZAL-1');
   });
 
   it('grudniowa zaliczka bez wykonania stoi w „Ten miesiąc” za styczeń 2027', async () => {

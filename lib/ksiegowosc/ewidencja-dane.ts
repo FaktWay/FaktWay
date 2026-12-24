@@ -459,7 +459,9 @@ function zWierszaFaktury(
   const pierwotna = pierwotne.dni.get(w.id);
   const rozliczenie = zaliczki.rozliczenia.get(w.id);
   // Dnia przed otrzymaniem zaliczki baza nie przyjmuje (00268). Gdyby jednak był, zaliczka daje brak w dniu otrzymania, a nie znika z obu lat.
-  const wykonana = zaliczki.wykonanaDnia.get(w.id) ?? null;
+  // Zaliczka do paragonu jest w raporcie kasy ze swojego miesiąca, więc wpisany dzień jej nie przesuwa.
+  const fp = isReceiptInvoiceColumns(w.fp_paragon, w.fp);
+  const wykonana = fp ? null : (zaliczki.wykonanaDnia.get(w.id) ?? null);
   const zlyDzien = wykonana !== null && wykonana < (w.sale_date ?? w.issue_date);
   return {
     id: w.id,
@@ -472,7 +474,7 @@ function zWierszaFaktury(
     nettoGr: doGroszy(w.net_total),
     waluta: (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN',
     numerKsef: w.ksef_number,
-    fp: isReceiptInvoiceColumns(w.fp_paragon, w.fp),
+    fp,
     niepewnyImport: niepewnyImport(w),
     kontrahent: { ...kontrahentJpk(w.buyer_data), ...nazwaIAdres(w.buyer_data) },
     rozliczoneZaliczkiGr: rozliczenie?.wPrzychodzie.kwotaGr ?? 0,
@@ -480,7 +482,7 @@ function zWierszaFaktury(
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
     zaliczkaWykonanaDnia: zlyDzien ? null : wykonana,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
-    bezPowiazania: zlyDzien ? 'zly_dzien' : bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
+    bezPowiazania: zlyDzien ? 'zly_dzien' : !fp && zaliczki.nieCalaCena.has(w.id) ? 'nie_cala_cena' : bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
     pozycje: zeStawkami.get(w.id) ?? null,
     okres,
   };
@@ -668,9 +670,11 @@ export async function czytajFakturyRoku(
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
     const doFaktury = (w: WierszFaktury) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null);
-    const faktury = [...wiersze, ...dolaczone, ...wykonaneWRoku].map(doFaktury);
+    // Zbiory się nie nakładają (wystawione od początku roku albo przed nim), a klucz po `id` pilnuje, żeby tak zostało.
+    const bezPowtorzen = (lista: WierszFaktury[]) => [...new Map(lista.map((w) => [w.id, w])).values()];
+    const faktury = bezPowtorzen([...wiersze, ...dolaczone, ...wykonaneWRoku]).map(doFaktury);
     // Zaliczka z grudnia z fakturą ze stycznia (art. 106i ust. 2 ustawy o VAT) jest w `wiersze`, ale jej dzień należy do poprzedniego roku.
-    const czekajaceZPoprzednichLat = [...stareZaliczki, ...wiersze]
+    const czekajaceZPoprzednichLat = bezPowtorzen([...stareZaliczki, ...wiersze])
       .map(doFaktury)
       .filter((f) => zaliczkaCzeka(f) && dzienPrzychodu(f) < od)
       .map((f) => ({ numer: f.numer, dzien: dzienPrzychodu(f), powod: POWOD_ZALICZKA_CZEKA }))

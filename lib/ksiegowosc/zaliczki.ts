@@ -74,7 +74,7 @@ export interface RozliczoneZaliczki {
 }
 
 /** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; reszta: rozliczenie, którego FaktWay nie policzy (`przeszkoda`). */
-export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'korekta_wykonanej' | 'zly_dzien' | 'waluta' | 'paragon' | 'bez_daty';
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'korekta_wykonanej' | 'zly_dzien' | 'nie_cala_cena' | 'waluta' | 'paragon' | 'bez_daty';
 
 /** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
 const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
@@ -128,6 +128,8 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
     'to korekta faktury, której nie udało się odczytać, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
   korekta_wykonanej:
     'to korekta zaliczki z wpisanym dniem wykonania zamówienia, więc nie wiadomo, jaka jest pełna kwota zamówienia po korekcie',
+  nie_cala_cena:
+    'to zaliczka z zapisanym dniem wykonania, ale zaliczki tego zamówienia nie dają razem całej jego ceny w jednej walucie, więc nie wiadomo, jaka jest pełna kwota zamówienia',
   zly_dzien: 'to zaliczka z zapisanym dniem wykonania wcześniejszym niż jej otrzymanie, więc nie wiadomo, w którym miesiącu wykonano zamówienie',
   paragon:
     'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
@@ -241,6 +243,8 @@ export interface ZaliczkiOkresowe {
    * zaliczkę zamówienia (także bez daty) wyłącza go wszystkim: pełną kwotę zamówienia ma ona, więc przychód jest jeden.
    */
   wykonanaDnia: Map<string, string>;
+  /** Zaliczki z wpisanym dniem, które razem nie dają całej ceny zamówienia: dzień nie działa, a zaliczka daje brak. */
+  nieCalaCena: Set<string>;
 }
 
 /** Tyle identyfikatorów na jedno zapytanie (długość adresu PostgREST). */
@@ -290,6 +294,39 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
 }
 
 /**
+ * Zamówienia, których zaliczki (przyjęte w tym środowisku KSeF, w jednej walucie) dają razem dokładnie jego wartość brutto
+ * z faktury. To samo sprawdza zapis (00268), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
+ */
+async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, wpisane: ReadonlyMap<string, WpisanyDzien>): Promise<Set<string>> {
+  type Wiersz = { id: string; gross_total: number | string | null; currency: string | null; wartosc: number | string | null };
+  const zaliczki = new Map<string, Wiersz>();
+  for (const porcja of porcje(wpisane.keys())) {
+    const odczyt = await readCompletePagesByKey<Wiersz>('zaliczki z wpisanym dniem wykonania', ({ afterId, limit, count, head }) => {
+      let q = client
+        .from('invoices')
+        .select('id, gross_total, currency, wartosc:fa3_data->advanceEnvelope->totalContractAmount', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('invoice_kind', 'advance')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', srodowisko)
+        .in('id', porcja);
+      if (afterId !== null) q = q.gt('id', afterId);
+      return q.order('id', { ascending: true }).limit(limit);
+    });
+    for (const z of odczyt) zaliczki.set(z.id, z);
+  }
+  const zamowienia = new Map<string, (Wiersz | undefined)[]>();
+  for (const [id, w] of wpisane) zamowienia.set(w.zamowienie, [...(zamowienia.get(w.zamowienie) ?? []), zaliczki.get(id)]);
+  const pelne = new Set<string>();
+  for (const [zamowienie, lista] of zamowienia) {
+    const razem = lista.reduce((s, z) => s + toGrosze(Number(z?.gross_total ?? 0)), 0);
+    if (lista.every((z) => z && z.wartosc !== null && toGrosze(Number(z.wartosc)) === razem && waluta(z.currency) === waluta(lista[0]?.currency ?? null))) pelne.add(zamowienie);
+  }
+  return pelne;
+}
+
+/**
  * Które zaliczki są przychodem: zaliczki rozliczone fakturami z `wiersze`
  * i dzień wykonania zaliczek z `wiersze`. Tylko dokumenty firmy przyjęte
  * w podanym środowisku KSeF, jak reszta ewidencji. Błąd odczytu rzuca:
@@ -302,7 +339,7 @@ export async function zaliczkiOkresowe(
   wiersze: ReadonlyArray<{ id: string; invoice_kind: string | null; issue_date: string; sale_date: string | null; currency: string | null; advance_invoice_ids: string[] | null }>,
   wpisane: ReadonlyMap<string, WpisanyDzien> = new Map(),
 ): Promise<ZaliczkiOkresowe> {
-  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map() };
+  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), nieCalaCena: new Set() };
   const rozliczoneZamowienia = new Set<string>();
 
   const rozliczajace = wiersze.filter((w) => w.invoice_kind === 'final' && (w.advance_invoice_ids?.length ?? 0) > 0);
@@ -374,6 +411,11 @@ export async function zaliczkiOkresowe(
       }
     }
   }
-  for (const [id, w] of wpisane) if (!rozliczoneZamowienia.has(w.zamowienie)) wynik.wykonanaDnia.set(id, w.dzien);
+  const pelne = await zamowieniaWCalejCenie(client, tenantId, srodowisko, wpisane);
+  for (const [id, w] of wpisane) {
+    if (rozliczoneZamowienia.has(w.zamowienie)) continue;
+    if (pelne.has(w.zamowienie)) wynik.wykonanaDnia.set(id, w.dzien);
+    else wynik.nieCalaCena.add(id);
+  }
   return wynik;
 }
