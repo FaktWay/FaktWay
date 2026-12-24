@@ -433,8 +433,13 @@ describe('opisanie kosztu w aplikacji', () => {
     expect(await wynik(await odpowiedz(pytanie, 'zgadza_sie'))).toEqual([409, 'question_closed']);
   });
 
+  const ODCZYT = {
+    seller_name: 'Stacja Testowa', seller_nip: null, seller_address: null, document_number: 'T/1', document_type: 'invoice', issue_date: '2026-12-03',
+    currency: 'AED', net_amount: 253.98, vat_amount: 58.42, gross_amount: 312.4, vat_rate: '23', line_items: null, ocr_confidence: 0.9, notes: null,
+  };
+
   it('kwota podana w złotych zamyka pytanie o nią, także gdy nowa kategoria zostawia koszt do opisania', async () => {
-    const koszt = dodajKoszt({ ocr_extracted_data: { currency: 'AED' }, is_deductible: false, categorization_method: 'ai_claude', categorization_confidence: 0.6 });
+    const koszt = dodajKoszt({ ocr_extracted_data: ODCZYT, is_deductible: false, categorization_method: 'ai_claude', categorization_confidence: 0.6 });
     const pytanie = dodajKarte(przeglad(koszt, 'AED'));
     m.kategoria = { kpir_column: 'col_10', category_label: 'Towary', method: 'ai_claude', confidence: 0.9 };
     expect((await opisz(koszt, { confirmPlnAmounts: true })).status).toBe(200);
