@@ -126,7 +126,7 @@ export async function przypomnijOTerminie(
     pozycje: bezKwot ? null : dane.pozycje,
     profil,
     bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true,
-    brakSkladekSpolecznych: dane.brakSkladekSpolecznych === true,
+    brakSkladekSpolecznych: !dane.ok && dane.brakSkladekSpolecznych === true,
     vatBiura: dane.ok ? dane.vatBiura : undefined,
   };
   let pozycje = niezaplacone(wejscie);

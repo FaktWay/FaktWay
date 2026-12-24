@@ -213,7 +213,8 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
 
 /**
  * Z-071: rok miesiąca nie ma jeszcze parametrów. Etat obok ich nie potrzebuje, a czy ulga na start trwa, silnik wie
- * z parametrów roku, w którym się zaczęła (jej długość). Każdy inny etap to składki, których nie da się policzyć.
+ * z parametrów roku, w którym się zaczęła (jej długość); przy uldze `ok` znaczy wyłącznie, że trwa, po jej końcu jest brak,
+ * nigdy kwota. Każdy inny etap to składki, których nie da się policzyć.
  */
 function bezSkladekBezParametrow(w: WejscieMiesiaca, wersja: WersjaProfilu): boolean {
   if (wersja.zusEtap === 'etat_obok') return true;

@@ -419,6 +419,25 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
   });
 
+  it.each([
+    ['od 1.08.2026 nie zmienia przypomnienia za lipiec', '2026-08-01', true],
+    ['od 31.07.2026, ostatniego dnia miesiąca, już decyduje', '2026-07-31', false],
+  ])('granica miesiąca, nowe ustawienia (etat obok) %s', async (_n, validFrom, sa) => {
+    m.kolejneWersje = [{ id: 'p2', validFrom, ...ETAT }];
+    expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each([['firma z biurem', firmaZBiurem], ['firma bez biura', firmaBezBiura]])('sekcje z podpisem, kwoty widzi tylko biuro, %s: tak samo', async (_n, ustaw) => {
+    m.bezPodpisu = new Set();
+    ustaw();
+    for (const [dzis, sa] of [[PO_LIPCU, true], [PO_CZERWCU, false]] as const) {
+      wyczyscWysylki();
+      expect(await przypomnij(dzis)).toBe('wyslane');
+      for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+    }
+  });
+
   it('klient, telefon i strona nie dostają nowego pola', async () => {
     expect(await czytajTenMiesiac(baza, FIRMA, '2026-07', { dlaPrzypomnienia: true })).toMatchObject({ ok: false, brakSkladekSpolecznych: true });
     expect(await czytajTenMiesiac(baza, FIRMA, '2026-07')).not.toHaveProperty('brakSkladekSpolecznych');

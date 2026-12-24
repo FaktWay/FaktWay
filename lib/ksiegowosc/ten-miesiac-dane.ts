@@ -97,8 +97,6 @@ export type DaneMiesiaca =
        * bez biura miesiąc nie miałby żadnej kwoty (`ok: false`). Strona i telefon tego pola nie pokazują.
        */
       vatBiura?: PozycjaZeSkrotem | null;
-      /** Jak w miesiącu bez pozycji niżej; przy pozycjach przypomnienie go nie używa. */
-      brakSkladekSpolecznych?: true;
     }
   | {
       ok: false;
@@ -237,31 +235,32 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // który jej używa, więc nie zabiera ona miesięcy, które jej nie potrzebują.
   const brakPodpisu: BrakPodpisu = (r, sekcja) => brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby') ?? null;
   // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
-  const odczytane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
+  const zapisane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
   if (!wersjeOdczyt.ok) {
     console.error('[ten-miesiac] profil', trescBledu(wersjeOdczyt.e));
-    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...odczytane, bladOdczytu: true };
+    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...zapisane, bladOdczytu: true };
   }
   const platnosci = zaplacone(odczyt.w);
   const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi, wersje: readonly WersjaProfilu[] = wersjeOdczyt.w) =>
     tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje, platnosci, parametry: parametryRoku });
   // Z-071: składki społeczne nie zależą od ksiąg, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
-  // Tylko firma zwolniona z VAT: firma z VAT ma pozycje, a jej przypomnienie zostaje, jakie było. Wersja ta sama co w przypomnieniu.
+  // Tylko firma zwolniona z VAT: firma z VAT ma pozycje, a jej przypomnienie zostaje, jakie było. Wersja z ostatniego dnia miesiąca
+  // (`monthRange().to` należy do miesiąca), ta sama, z której `przypomnijOTerminie` bierze etap ZUS, a nie `wersjaMiesiaca` (pierwszy dzień).
   const wersjaPrzypomnienia = opcje.dlaPrzypomnienia && daneVat?.ok === false && daneVat.zwolniona ? wersjaNa(wersjeOdczyt.w, monthRange(miesiac).to) : null;
   const brakSkladek = wersjaPrzypomnienia !== null && spoleczneMimoEtapu(wersjaPrzypomnienia, policz(null, {}, [wersjaPrzypomnienia]));
-  const zapisane = { ...odczytane, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
+  const bezPozycji = { ...zapisane, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
   const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
-  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
+  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...bezPozycji };
 
   const { d7, dlaBiura, pytanieOVat, vat, zusZasloniety, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
-  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...bezPozycji };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...bezPozycji, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const wynik = policz(vat, ksiegi.wejscie);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...bezPozycji };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
