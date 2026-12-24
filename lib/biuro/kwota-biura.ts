@@ -1,5 +1,5 @@
 /**
- * Kwota składki z programu biura (Z-103, migracja 00263): odczyt, zapis i wycofanie.
+ * Kwota składki z programu biura (Z-103, migracja 00271): odczyt, zapis i wycofanie.
  * Pole na ekranie i zatwierdzanie tej kwoty dochodzą następnym PR.
  *
  * Program nie zna wszystkiego, co jest w księdze biura, i daje wtedy „brak”
@@ -31,8 +31,8 @@ export async function czytajWpisaneKwoty(client: SupabaseClient, tenantId: strin
     .is('wycofano_o', null);
   if (error) throw new Error(error.message);
   const poprawna = (w: Partial<KwotaWpisanaRow>) =>
-    (RODZAJE_KWOT as readonly unknown[]).includes(w.rodzaj) && Number.isSafeInteger(w.kwota_gr) && w.kwota_gr! >= 0 && typeof w.wpisano_o === 'string';
-  if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00263');
+    (RODZAJE_KWOT as readonly unknown[]).includes(w.rodzaj) && Number.isSafeInteger(w.kwota_gr) && w.kwota_gr! >= 0 && typeof w.wpisano_o === 'string' && (w.wpisal === null || typeof w.wpisal === 'string');
+  if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00271');
   return data as KwotaWpisanaRow[];
 }
 

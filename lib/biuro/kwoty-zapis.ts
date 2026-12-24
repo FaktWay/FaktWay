@@ -36,7 +36,7 @@ export interface BiuroKwotaRow {
   wyslano_o: string | null;
   zaplacono_o: string | null;
   zaplacil: string | null;
-  /** Skąd biuro ma kwotę (00263). Ekrany klienta tego nie pokazują. */
+  /** Skąd biuro ma kwotę (00271). Ekrany klienta tego nie pokazują. */
   zrodlo: ZrodloKwoty;
 }
 
@@ -61,7 +61,7 @@ const LIMIT_FIRM = 1000;
 
 /**
  * `nowsza_wersja`: biuro wysłało już poprawione kwoty, ekran trzeba odświeżyć.
- * `zmienione`: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00263).
+ * `zmienione`: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00271).
  * `odrzucone`: baza nie przyjęła wartości. `blad`: nie wiadomo, co się stało.
  */
 export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'zmienione' | 'blad';

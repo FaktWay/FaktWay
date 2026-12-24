@@ -3,13 +3,13 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PgBoss } from 'pg-boss';
 
 import { czytajWpisaneKwoty, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
-import { zatwierdzMiesiacKlienta, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00263 na prawdziwej bazie (Z-103): kwoty składek wpisane z programu biura i odmowy
+ * 00271 na prawdziwej bazie (Z-103): kwoty składek wpisane z programu biura i odmowy
  * `biuro_zatwierdz_miesiac` wywołanego wprost, z pominięciem akcji.
  *
  * FIRMA (działalność) i SPOLKA to klienci biura A. `pracownik-b` pracuje w biurze B i ma w FIRMIE
@@ -26,7 +26,7 @@ const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const opcje = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey, opcje) : (null as unknown as SupabaseClient);
 
-const uuid = (n: number) => `00263263-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const uuid = (n: number) => `00271271-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [BIURO_A, BIURO_B, FIRMA, SPOLKA] = [uuid(901), uuid(902), uuid(1), uuid(2)] as const;
 const FIRMY = [FIRMA, SPOLKA];
 const MIESIAC = '2026-11';
@@ -93,7 +93,7 @@ async function zatwierdzone() {
   return data.map((k) => [k.wersja, k.rodzaj, k.kwota_gr, k.zrodlo]);
 }
 
-describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym PostgREST', () => {
+describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym PostgREST', () => {
   beforeAll(async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const o of OSOBY) id[o] = await userId(email(o));
@@ -187,6 +187,32 @@ describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym Postg
     });
   });
 
+  it('kwota zmieniona po zatwierdzeniu wstrzymuje wysłanie do ponownego zatwierdzenia; wysłana wersja się nie zmienia', async () => {
+    const zatwierdz = async (zdrowotna: number) => expect((await zatwierdzWprost(kwoty(42_086, zdrowotna))).error).toBeNull();
+    const wyslij = async () => {
+      const w = await wyslijKwotyKlientom(sesje['pracownik-a'], [FIRMA], MIESIAC);
+      return w.ok && w.wyniki.get(FIRMA);
+    };
+    const klientWidzi = async () => (await sesje.klient.from('biuro_kwoty').select('kwota_gr').eq('rodzaj', 'zdrowotna')).data;
+
+    await zatwierdz(49_835);
+    await wpisz('pracownik-a', 85_894);
+    expect([await wyslij(), await klientWidzi()]).toEqual(['niezatwierdzony', []]);
+    await zatwierdz(85_894);
+    await wycofajKwoteBiura(sesje['pracownik-a'], gdzie());
+    expect([await wyslij(), await klientWidzi()]).toEqual(['niezatwierdzony', []]);
+    await wpisz('pracownik-a', 85_894);
+    expect([await wyslij(), await klientWidzi()]).toEqual(['wyslano', [{ kwota_gr: 85_894 }]]);
+    // Drugie kliknięcie po wysłaniu działa dalej, a nowa kwota czeka na zatwierdzenie.
+    expect(await wyslij()).toBe('wyslano');
+    await wpisz('pracownik-a', 90_000);
+    expect([await wyslij(), await klientWidzi()]).toEqual(['niezatwierdzony', [{ kwota_gr: 85_894 }]]);
+    // Ta sama kwota zatwierdzona jako kwota programu nie zmienia źródła w wersji, którą klient już ma.
+    await wycofajKwoteBiura(sesje['pracownik-a'], gdzie());
+    await zatwierdz(85_894);
+    expect(await zatwierdzone()).toContainEqual([2, 'zdrowotna', 85_894, 'biuro']);
+  });
+
   it('poprawka i wycofanie zostawiają ślad, ponowienie nic nie zmienia, a dziennik nie ma kwoty', async () => {
     const od = (await wpisy()).length;
     expect(await wpisz('pracownik-a', 85_894)).toEqual({ ok: true });
@@ -222,7 +248,7 @@ describe.skipIf(!hasDatabase)('00263: kwota z programu biura na prawdziwym Postg
     expect(await wycofajKwoteBiura(sesje[osoba], gdzie())).toEqual(odmowa);
     expect((await sesje[osoba].from('biuro_kwoty_wpisane').select('*')).data).toEqual([]);
     // Dziennik klient widzi, ale kwoty w nim nie ma.
-    const dziennik = await sesje[osoba].from('audit_logs').select('*').eq('tenant_id', FIRMA).like('action', 'biuro.%');
+    const dziennik = await sesje[osoba].from('audit_logs').select('action, metadata').eq('tenant_id', FIRMA).like('action', 'biuro.%');
     expect(JSON.stringify(dziennik.data ?? [])).not.toMatch(/85\D?894/);
     expect(await wBazie()).toEqual(przed);
   });

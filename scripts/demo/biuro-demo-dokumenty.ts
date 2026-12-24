@@ -74,6 +74,7 @@ const DO_DECYZJI = [3, 12, 20, 29, 38];
  * Miesiąc zostaje niezatwierdzony, więc stan firmy się nie zmienia.
  */
 export const NR_Z_KWOTA_BIURA = FIRMY_DEMO.findIndex((f, nr) => f.forma === 'skala' && stanDocelowy(nr) === 'gotowy');
+if (NR_Z_KWOTA_BIURA < 0) throw new Error('Zestaw demo nie ma gotowej działalności na skali, której biuro wpisuje kwotę.');
 export const KWOTA_BIURA_GR = 85_894;
 
 /** Stan, który firma ma mieć w miesiącu demo według `stanKlienta`. */

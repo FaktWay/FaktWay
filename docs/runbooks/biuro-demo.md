@@ -67,7 +67,7 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00263.
+Baza musi mieć migracje do 00271.
 
 ## Polecenia
 

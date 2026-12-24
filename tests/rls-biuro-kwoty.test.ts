@@ -311,7 +311,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   });
 
   const zus = { rodzaj: 'zus_spoleczne', kwota_gr: 1, termin: '2026-12-21' };
-  // Druga składka jest dobra, więc każdą z tych list odrzuca to, co w nazwie, a nie brak składki (00263).
+  // Druga składka jest dobra, więc każdą z tych list odrzuca to, co w nazwie, a nie brak składki (00271).
   const zdr = { ...zus, rodzaj: 'zdrowotna' };
   it.each<[string, unknown]>([
     ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }, zdr]],
@@ -382,7 +382,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(po.kwoty_wyslano_o).toBe(miesiac.kwoty_wyslano_o);
     expect(Date.parse(po.zatwierdzono_o)).toBeGreaterThan(Date.parse(miesiac.zatwierdzono_o));
 
-    // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00263).
+    // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00271).
     const [zus, zdrowotna] = kwoty(100);
     expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
     expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus])).toEqual({ ok: false, powod: 'odrzucone' });

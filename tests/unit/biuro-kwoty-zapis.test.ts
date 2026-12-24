@@ -168,13 +168,14 @@ describe('00245: treść migracji', () => {
   });
 });
 
-describe('00263: treść migracji', () => {
-  const PLIK = 'supabase/migrations/00263_biuro_kwota_z_programu.sql';
+describe('00271: treść migracji', () => {
+  const PLIK = 'supabase/migrations/00271_biuro_kwota_z_programu.sql';
   const kod = existsSync(PLIK) ? readFileSync(PLIK, 'utf8').replace(/--.*$/gm, '') : '';
 
   it.each([
     ['biuro_wpisz_kwote', 'UUID, DATE, TEXT, BIGINT'],
     ['biuro_wycofaj_kwote', 'UUID, DATE, TEXT'],
+    ['biuro_wyslij_kwoty', 'UUID[], DATE'],
     ['biuro_zatwierdz_miesiac', 'UUID, DATE, JSONB'],
   ])('%s: SECURITY DEFINER, pusty search_path, tylko dla zalogowanych, dostęp ze wspólnej funkcji', (nazwa, argumenty) => {
     const cialo = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nazwa}\\([\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`).exec(kod)?.[0] ?? '';

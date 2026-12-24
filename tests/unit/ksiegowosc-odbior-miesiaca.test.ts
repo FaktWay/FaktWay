@@ -474,7 +474,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
     expect(UWAGA_ZERO_PRZY_ETACIE).toMatch(/części etatu/);
   });
 
-  // 00263 przyjmuje tylko obie składki, więc klient, który płaci samą zdrowotną, musi mieć składki społeczne równe zero, a nie ich brak.
+  // 00271 przyjmuje tylko obie składki, więc klient, który płaci samą zdrowotną, musi mieć składki społeczne równe zero, a nie ich brak.
   it.each<[string, Partial<WersjaProfilu>]>([
     ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-08-01' }],
     ['etat obok (zbieg tytułów)', { zusEtap: 'etat_obok', zusOd: null }],
