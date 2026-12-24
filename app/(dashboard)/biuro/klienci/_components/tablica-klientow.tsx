@@ -27,9 +27,9 @@ type Wiersze = readonly BiuroStanMiesiacaRow[];
 /**
  * Tablica miesiąca (Z-028). Wszyscy klienci są już na stronie, więc filtry
  * działają w przeglądarce, a adres tylko je pamięta: `replaceState` nie woła
- * serwera, a powrót z klienta oddaje ten sam widok.
+ * serwera, a powrót z klienta oddaje ten sam widok. `trwa` rozstrzyga serwer.
  */
-export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesiac: string }) {
+export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; miesiac: string; trwa: boolean }) {
   const pathname = usePathname();
   const parametry = useSearchParams();
   const pole = useRef<HTMLInputElement>(null);
@@ -82,7 +82,7 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
   const widoczne = szukajFirm(aktualne, wpis).filter(
     (w) =>
       (rodzaj === null || w.rodzaj === rodzaj) &&
-      (stan === null || stanKlienta(w) === stan || przypiete.firmy.includes(w.tenant_id)),
+      (stan === null || stanKlienta(w, trwa) === stan || przypiete.firmy.includes(w.tenant_id)),
   );
   const zawezone = rodzaj !== null || stan !== null || wpis.trim() !== '';
 
@@ -90,7 +90,7 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
     w,
     href: `/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`,
     etapy: etapy(w),
-    braki: czegoBrakuje(w),
+    braki: czegoBrakuje(w, trwa),
     przycisk:
       // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
       w.rodzaj === 'spolka' || !w.ksef_podlaczony || w.dokumenty_komplet_o !== null ? (
