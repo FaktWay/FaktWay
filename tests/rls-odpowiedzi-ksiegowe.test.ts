@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
-import { czytajPodstawyOkresu } from '@/lib/ksiegowosc/pytania-dane';
+import { czytajPodstawyOkresu, firmaMaUslugiZaOkres } from '@/lib/ksiegowosc/pytania-dane';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -121,7 +121,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         ['owner', { id: CUDZA }, 'not_found'], ['owner', { id: ZAKUP }, 'not_found'], ['owner', { id: 'nie-uuid' }, 'not_found'],
         ['owner', { dotyczy: 'szablon' }, 'not_found'], ['owner', { dotyczy: 'nabywca', id: '1234567890' }, 'not_found'],
       ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
-      for (const odpowiedz of [['tablica'], {}, { okres: 'kiedys' }, { okres: 'inny', od: '2026-11-01' }]) {
+      for (const odpowiedz of [['tablica'], {}, { okres: 'kiedys' }, { okres: 'inny', od: '2026-11-01' }, { okres: 'nie', x: 1 }]) {
         await expect(zapisz('owner', { odpowiedz }), JSON.stringify(odpowiedz)).rejects.toMatchObject({ code: '23514' });
       }
       for (const odpowiedz of [{ okres: 'czeka' }, { okres: 'inny', od: '2026-11-30', do: '2026-11-01' }, { okres: 'inny', od: '2026-01-01', do: '2027-01-01' }]) {
@@ -160,6 +160,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     const podstawy = await czytajPodstawyOkresu(klienci.czlonek, FIRMA);
     expect([[...podstawy.odpowiedzi], [...podstawy.wzory]]).toEqual([[[`szablon:${SZABLON}`, { okres: 'poprzedni' }]], [FAKTURA]]);
     expect((await klienci.obcy.from('odpowiedzi_ksiegowe').select('id')).data).toEqual([]);
+    expect(await firmaMaUslugiZaOkres(klienci.czlonek, FIRMA, { odpowiedzi: new Map(), wzory: new Set() }, [])).toBe(false);
     const obce = await czytajPodstawyOkresu(klienci.obcy, FIRMA);
     expect([obce.odpowiedzi.size, obce.wzory.size]).toEqual([0, 0]);
   });
@@ -175,6 +176,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         { ...faktura('FV/4', MIESIECZNA, FIRMA), recurring_invoice_id: SZABLON, recurring_period: '2026-10' },
         { ...faktura('FV/5', KWARTALNA, FIRMA), recurring_invoice_id: SZABLON, recurring_period: '2026-Q4' },
       ].map((f) => ({ recurring_invoice_id: null, recurring_period: null, ...f }))));
+      expect(await firmaMaUslugiZaOkres(klienci.owner, FIRMA, { odpowiedzi: new Map(), wzory: new Set() }, [])).toBe(true);
       await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: poprzedni });
       const przyFakturach = async () => (await wBazie()).filter((w) => w.dotyczy === 'faktura').map((w) => [w.dotyczy_id, w.odpowiedz]).sort();
       bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));

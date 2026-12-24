@@ -30,9 +30,9 @@ CREATE TABLE IF NOT EXISTS public.odpowiedzi_ksiegowe (
   CONSTRAINT odpowiedzi_ksiegowe_odpowiedz_check CHECK (jsonb_typeof(odpowiedz) = 'object' AND octet_length(odpowiedz::text) <= 2000),
   -- Kształt odpowiedzi o okres; zasady (kolejność dni, najwyżej rok) sprawdza aplikacja. COALESCE, bo NULL przeszedłby przez CHECK.
   CONSTRAINT odpowiedzi_ksiegowe_okres_check CHECK (rodzaj <> 'okres_uslugi' OR COALESCE(
-    odpowiedz ->> 'okres' IN ('wystawienia', 'poprzedni', 'nastepny', 'nie')
+    (odpowiedz ->> 'okres' IN ('wystawienia', 'poprzedni', 'nastepny', 'nie') AND odpowiedz - 'okres' = '{}'::jsonb)
     OR (odpowiedz ->> 'okres' = 'czeka' AND dotyczy = 'faktura')
-    OR (odpowiedz ->> 'okres' = 'inny' AND dotyczy = 'faktura'
+    OR (odpowiedz ->> 'okres' = 'inny' AND dotyczy = 'faktura' AND odpowiedz - 'okres' - 'od' - 'do' = '{}'::jsonb
         AND odpowiedz ->> 'od' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND odpowiedz ->> 'do' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'), false)),
   -- Obsługuje też odczyt po firmie, więc osobnego indeksu nie ma.
   CONSTRAINT odpowiedzi_ksiegowe_jedna_unique UNIQUE (tenant_id, rodzaj, dotyczy, dotyczy_id)
@@ -92,10 +92,15 @@ BEGIN
   -- Dokument innej firmy wygląda jak brak dokumentu. Porównanie tekstem: zły identyfikator to też brak.
   IF (p_dotyczy = 'faktura' AND NOT EXISTS (
         SELECT 1 FROM public.invoices AS i WHERE i.tenant_id = v_tenant AND i.id::text = p_dotyczy_id AND i.direction = 'outgoing'))
-     OR (p_dotyczy = 'szablon' AND NOT EXISTS (
-        SELECT 1 FROM public.recurring_invoices AS r WHERE r.tenant_id = v_tenant AND r.id::text = p_dotyczy_id))
      OR (p_rodzaj = 'okres_uslugi' AND p_dotyczy NOT IN ('faktura', 'szablon')) THEN
     RETURN jsonb_build_object('status', 'refused', 'code', 'not_found');
+  END IF;
+  -- Blokada do końca transakcji: usunięcie szablonu w tej chwili przeniosłoby na faktury starą odpowiedź.
+  IF p_dotyczy = 'szablon' THEN
+    PERFORM 1 FROM public.recurring_invoices AS r WHERE r.tenant_id = v_tenant AND r.id::text = p_dotyczy_id FOR KEY SHARE;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('status', 'refused', 'code', 'not_found');
+    END IF;
   END IF;
 
   -- Znacznik 'czeka' wpisuje tylko wyzwalacz, a okres ma po kolei dni i najwyżej rok

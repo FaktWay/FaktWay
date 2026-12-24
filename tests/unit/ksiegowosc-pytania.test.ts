@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ biuro: false, pytanOBiuro: 0 }));
 vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => (m.pytanOBiuro++, m.biuro) }));
 
-import { koniecOkresu, miesiaceMozliwe, odczytajOdpowiedzOkres, okresFaktury, okresKorekty, pozaOknem, pytaniaMiesiaca, pytanieDlaTelefonu, type OdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
-import { czytajPodstawyOkresu, fakturaRoku, okresyFaktur, zakresFaktur, type DokumentOkresu, type KorektaOkresu, type Wzory } from '@/lib/ksiegowosc/pytania-dane';
+import { brakiOkresuFaktury, koniecOkresu, miesiaceMozliwe, odczytajOdpowiedzOkres, okresFaktury, okresKorekty, pozaOknem, pytaniaMiesiaca, pytanieDlaTelefonu, uwagaOkresu, type OdpowiedzOkres, type OkresFaktury } from '@/lib/ksiegowosc/pytania';
+import { czytajPodstawyOkresu, fakturaRoku, firmaMaUslugiZaOkres, korektaRoku, okresyFaktur, zakresFaktur, type DokumentOkresu, type KorektaOkresu, type Wzory } from '@/lib/ksiegowosc/pytania-dane';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -101,14 +101,34 @@ it('pytanie o szablon nie ma „innego okresu”, bo odpowiedź obowiązuje też
   expect(zPliku.pola[1]).toMatchObject({ rodzaj: 'okres', domyslnie: { od: '2027-10-01', do: '2027-12-31' } });
 });
 
+describe('brak i uwaga w księdze', () => {
+  const braki = (numer: string, okres: OkresFaktury | null, zDat = '2027-10-28') => brakiOkresuFaktury({ numer, dataWystawienia: '2027-10-28', okres }, zDat);
+  it('brak stoi w każdym możliwym miesiącu: wcześniejszy ostatniego dnia, miesiąc faktury w jej dniu, późniejszy pierwszego', () => {
+    const b = braki('FV/1', { stan: 'pytanie', numer: 'FV/1', powod: 'najem', miesiace: ['2027-09', '2027-10', '2027-11'] })!;
+    expect(b.map((x) => x.dzien)).toEqual(['2027-09-30', '2027-10-28', '2027-11-01']);
+    expect(b[2].komunikat).toMatch(/^Faktura FV\/1 ma stawkę najmu, a nie wiadomo, za jaki okres\. .*\(listopad 2027\).*Pytanie o okres jest w najnowszej aplikacji/);
+  });
+
+  it('korekta mówi, której faktury dotyczy, sprawa dla księgowej ma drogę do Pomocy, a ustalony okres nie daje braku', () => {
+    expect(braki('KOR/1', { stan: 'pytanie', numer: 'FV/1', powod: 'cykliczna', miesiace: ['2027-10'] })![0].komunikat).toContain('Korekta KOR/1 dotyczy faktury FV/1, która jest fakturą cykliczną');
+    expect(braki('KOR/2', { stan: 'pytanie', numer: 'KOR/2', powod: 'korekta', miesiace: ['2027-10'] })![0].komunikat).toContain('Korekta KOR/2 poprawia fakturę, której FaktWay nie odnalazł');
+    expect(braki('FV/1', { stan: 'ksiegowa', numer: 'FV/1', miesiace: ['2027-10'] })![0].komunikat).toMatch(/ustala wtedy księgowa.*Pomocy/);
+    expect([braki('FV/1', null), braki('FV/1', { stan: 'dzien', dzien: '2027-11-30' })]).toEqual([null, null]);
+  });
+
+  it('uwaga w księdze tylko wtedy, gdy dzień przychodu nie wynika z dat', () => {
+    expect([uwagaOkresu({ stan: 'dzien', dzien: '2027-11-30' }, '2027-10-28'), uwagaOkresu({ stan: 'dzien', dzien: '2027-10-31' }, '2027-10-31'), uwagaOkresu(null, '2027-10-28')]).toEqual([['Usługa za okres do 30.11.2027'], [], []]);
+  });
+});
+
 describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   beforeEach(() => void Object.assign(m, { biuro: false, pytanOBiuro: 0 }));
   const dok = (id: string, dataWystawienia: string, z: Partial<DokumentOkresu> = {}): DokumentOkresu => ({
     id, numer: id.toUpperCase(), dataWystawienia, dataSprzedazy: dataWystawienia, rodzaj: 'faktura', najem: false, szablon: null, okresCykliczny: null, okresZPliku: null, ...z,
   });
   const cykliczna = (id: string, dzien: string, okres = dzien.slice(0, 7), szablon: string | null = 's1') => dok(id, dzien, { szablon, okresCykliczny: okres });
-  const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory } = {}) =>
-    okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027) }, dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
+  const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory; uslugi?: boolean } = {}) =>
+    okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027), uslugiZaOkres: z.uslugi ?? false }, dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
   const cele = (w: Awaited<ReturnType<typeof licz>>) => w.pytania.map((p) => `${p.dotyczy}:${p.dotyczyId}`);
   const WZOR: Wzory = new Set(['wzor']);
 
@@ -158,20 +178,46 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     const odpowiedzi = { 'faktura:a': { okres: 'nastepny' } } as const;
     const dzien = async (kor: KorektaOkresu) => (await licz([a], { korekty: [kor], odpowiedzi })).okresy.get('k');
     expect([await dzien(k('2027-10-30')), await dzien(k('2027-12-02')), await dzien(k('2027-12-02', true))]).toEqual([{ stan: 'dzien', dzien: '2027-11-30' }, undefined, { stan: 'dzien', dzien: '2027-11-30' }]);
-    const bez = await licz([a], { korekty: [k('2029-03-02')] });
-    expect(bez.okresy.get('k')).toMatchObject({ stan: 'pytanie', numer: 'A' });
-    expect(pytaniaMiesiaca(bez.pytania, '2029-03')).toHaveLength(1);
+    // Bez odpowiedzi korekta czeka z fakturą, a po ostatnim możliwym miesiącu okresu ma już swój miesiąc; błąd rachunkowy zawsze czeka.
+    const bez = async (kor: KorektaOkresu) => licz([a], { korekty: [kor] });
+    expect((await bez(k('2028-03-02'))).okresy.get('k')).toMatchObject({ stan: 'pytanie', numer: 'A' });
+    expect((await bez(k('2029-03-02'))).okresy.get('k')).toBeUndefined();
+    expect(pytaniaMiesiaca((await bez(k('2029-03-02', true))).pytania, '2029-03')).toHaveLength(1);
   });
 
-  it('korekta bez odnalezionej faktury: pytanie, gdy firma ma usługi za okres w dowolnym roku; po odpowiedzi jak zwykła korekta', async () => {
-    const kor = dok('k', '2027-12-28', { rodzaj: 'korekta' });
-    expect((await licz([kor])).pytania).toEqual([]);
-    for (const z of [{ wzory: WZOR }, { odpowiedzi: { 'szablon:s9': { okres: 'nie' } as const } }]) {
-      const w = await licz([kor], z);
-      expect([w.okresy.get('k'), pytanieDlaTelefonu(w.pytania[0]).tytul]).toEqual([expect.objectContaining({ stan: 'pytanie', powod: 'korekta' }), 'Korekta K z 28.12.2027']);
+  it('korekta bez odnalezionej faktury: pytanie, gdy firma ma usługi za okres, od miesiąca korekty; dawny okres to dzień wystawienia', async () => {
+    const kor = dok('k', '2027-12-28', { rodzaj: 'korekta', dataSprzedazy: null });
+    expect((await licz([kor, dok('najem', '2027-05-10', { najem: true })])).okresy.get('k')).toBeUndefined();
+    const w = await licz([kor], { uslugi: true });
+    expect(w.okresy.get('k')).toMatchObject({ stan: 'pytanie', powod: 'korekta', numer: 'K' });
+    expect([w.pytania[0].miesiace[0], w.pytania[0].miesiace.at(-1), pytanieDlaTelefonu(w.pytania[0]).tytul]).toEqual(['2027-12', '2028-12', 'Korekta K z 28.12.2027']);
+    const po = async (o: OdpowiedzOkres) => {
+      const x = await licz([kor], { uslugi: true, odpowiedzi: { 'faktura:k': o } });
+      return [x.okresy.get('k')?.stan === 'dzien' ? (x.okresy.get('k') as { dzien: string }).dzien : x.okresy.get('k'), x.pytania[0].odpowiedz !== null, x.pytania[0].miesiace[0]];
+    };
+    expect(await po({ okres: 'nastepny' })).toEqual(['2028-01-31', true, '2027-12']);
+    expect(await po({ okres: 'inny', od: '2027-03-01', do: '2027-03-31' })).toEqual([undefined, true, '2027-12']);
+    expect(await po({ okres: 'nie' })).toEqual([undefined, true, '2027-12']);
+  });
+
+  it('usługi za okres sprawdza się w całej firmie: szablony, odpowiedzi, najem w dowolnych ustawieniach, faktury cykliczne', async () => {
+    const klient = (invoices: object[]) => fakePostgrest({ invoices } as never) as unknown as SupabaseClient;
+    const puste = { odpowiedzi: new Map(), wzory: new Set<string>() };
+    const wiersz = { id: 'a', tenant_id: 't1', direction: 'outgoing', recurring_period: null };
+    const ma = (invoices: object[], podstawy: typeof puste = puste, wersje: { najem: boolean }[] = [{ najem: false }]) => firmaMaUslugiZaOkres(klient(invoices), 't1', podstawy, wersje);
+    expect(await Promise.all([ma([wiersz]), ma([{ ...wiersz, recurring_period: '2026' }]), ma([], { ...puste, wzory: WZOR as Set<string> }), ma([], puste, [{ najem: true }, { najem: false }])])).toEqual([false, true, true, true]);
+  });
+
+  it('korekta, której faktury pierwotnej nie ma na liście albo która wskazuje korektę, to błąd odczytu, nie cicha kwota', async () => {
+    const k = (pierwotna: string): KorektaOkresu => ({ id: 'k2', dataWystawienia: '2027-10-30', bladRachunkowy: false, pierwotna });
+    for (const pierwotna of ['brak', 'k1']) {
+      await expect(licz([dok('a', '2027-10-28', { najem: true }), dok('k1', '2027-10-29', { rodzaj: 'korekta' })], { korekty: [k(pierwotna)] })).rejects.toThrow('k2');
     }
-    const po = async (okres: 'poprzedni' | 'nastepny' | 'nie') => (await licz([kor], { odpowiedzi: { 'faktura:k': { okres } } })).okresy.get('k');
-    expect([await po('nastepny'), await po('poprzedni'), await po('nie')]).toEqual([{ stan: 'dzien', dzien: '2028-01-31' }, undefined, undefined]);
+  });
+
+  it('zapis nie do użycia przy fakturze bez innego powodu: pytanie wraca, a nie kwota z dat', async () => {
+    const w = await licz([dok('a', '2027-05-10')], { odpowiedzi: { 'faktura:a': { okres: 'inny', od: '2072-05-01', do: '2072-05-31' } } });
+    expect([w.okresy.get('a'), w.pytania[0].odpowiedz]).toEqual([expect.objectContaining({ stan: 'pytanie', powod: 'zapisana' }), null]);
   });
 
   it('firma z biurem: bez pytań i bez okresów, także przy zapisanej odpowiedzi', async () => {
@@ -189,7 +235,7 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     } as never) as unknown as SupabaseClient;
     const podstawy = await czytajPodstawyOkresu(klient, 't1');
     expect([[...podstawy.wzory], [...podstawy.odpowiedzi]]).toEqual([['wzor', 'dawny'], [['faktura:a', { okres: 'nie' }]]]);
-    const w = await okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027) }, [dok('dawny', '2027-05-10')], [], podstawy.odpowiedzi, podstawy.wzory);
+    const w = await okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027), uslugiZaOkres: true }, [dok('dawny', '2027-05-10')], [], podstawy.odpowiedzi, podstawy.wzory);
     expect([w.okresy.get('dawny')?.stan, cele(w)]).toEqual(['pytanie', ['faktura:dawny']]);
   });
 
@@ -198,10 +244,10 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     const odpowiedzi = new Map([['faktura:a', { okres: 'nastepny' } as const]]);
     for (const rok of [2027, 2028]) {
       expect(fakturaRoku(grudniowa[0], zakresFaktur(rok))).toBe(true);
-      expect((await okresyFaktur('t1', { rok, przeczytane: zakresFaktur(rok) }, grudniowa, [], odpowiedzi, new Set())).okresy.get('a')).toEqual({ stan: 'dzien', dzien: '2028-01-31' });
+      expect((await okresyFaktur('t1', { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: true }, grudniowa, [], odpowiedzi, new Set())).okresy.get('a')).toEqual({ stan: 'dzien', dzien: '2028-01-31' });
     }
     for (const wezszy of [{ wystawioneOd: '2028-01-01' }, { wystawioneDo: '2028-12-31' }, { sprzedazOd: '2028-02-01' }, { sprzedazDo: '2028-11-30' }]) {
-      await expect(okresyFaktur('t1', { rok: 2028, przeczytane: { ...zakresFaktur(2028), ...wezszy } }, [], [], odpowiedzi, new Set())).rejects.toThrow('za wąski zakres');
+      await expect(okresyFaktur('t1', { rok: 2028, przeczytane: { ...zakresFaktur(2028), ...wezszy }, uslugiZaOkres: true }, [], [], odpowiedzi, new Set())).rejects.toThrow('za wąski zakres');
     }
   });
 
@@ -210,6 +256,27 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     expect(pozaOknem({ okres: 'inny', od: '2027-11-01', do: '2027-11-30' }, zDolu, 'faktura')).toBe(false);
     expect([2027, 2028].map((rok) => fakturaRoku(zDolu, zakresFaktur(rok)))).toEqual([true, true]);
     expect([2026, 2027, 2028].map((rok) => fakturaRoku(naprzod, zakresFaktur(rok)))).toEqual([true, true, true]);
+  });
+
+  it('niezmiennik: odczyt roku obejmuje każdą korektę, która do niego wchodzi, także późny błąd rachunkowy', () => {
+    const blad = { dataWystawienia: '2028-03-15', bladRachunkowy: true };
+    expect(korektaRoku(blad, { dataWystawienia: '2028-01-10', dataSprzedazy: null }, zakresFaktur(2027))).toBe(true);
+    const dni = fc.integer({ min: 0, max: 1_500 });
+    const dzien = (n: number) => new Date(Date.parse('2026-01-01') + n * 86_400_000).toISOString().slice(0, 10);
+    let wchodzace = 0;
+    fc.assert(
+      fc.property(dni, fc.option(dni), dni, fc.boolean(), fc.integer({ min: 0, max: 40 }), (w, s, k, bladRachunkowy, ktory) => {
+        const faktura = f(dzien(w), s === null ? null : dzien(s));
+        const kor = { dataWystawienia: dzien(w + k), bladRachunkowy };
+        const miesiace = miesiaceMozliwe(faktura, 'faktura');
+        const okres = okresKorekty(kor, { stan: 'dzien', dzien: `${miesiace[ktory % miesiace.length]}-28` });
+        const dzienKorekty = okres?.stan === 'dzien' ? okres.dzien : kor.dataWystawienia;
+        wchodzace++;
+        expect(korektaRoku(kor, faktura, zakresFaktur(Number(dzienKorekty.slice(0, 4))))).toBe(true);
+      }),
+      { numRuns: 3_000 },
+    );
+    expect(wchodzace).toBe(3_000);
   });
 
   it('niezmiennik: odczyt roku obejmuje każdą fakturę, której okno go sięga, przy dowolnej dacie sprzedaży', () => {

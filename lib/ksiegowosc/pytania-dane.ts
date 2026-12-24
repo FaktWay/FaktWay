@@ -14,6 +14,7 @@ import {
   okresFaktury,
   okresKorekty,
   pozaOknem,
+  type Okno,
   type FakturaDoPytania,
   type OdpowiedzOkres,
   type OkresFaktury,
@@ -23,12 +24,10 @@ import {
 
 export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
 
-/** Zapis wyzwalacza z 00260: faktura była wzorem szablonu i dalej czeka na odpowiedź, choć szablonu już nie ma. */
-const CZEKA = 'czeka';
-
 /**
  * Odpowiedzi firmy o okresach i faktury-wzory, zawsze razem: `czytajPodstawyOkresu`. Zapis, którego program nie rozumie, to brak odpowiedzi: pytanie wraca.
- * `dawneWzory`: faktury ze znacznikiem `czeka`, które pytają dalej jak faktury-wzory.
+ * `dawneWzory`: faktury ze znacznikiem `czeka` (wyzwalacz z 00260: były wzorem szablonu, którego już nie ma)
+ * i z zapisem nie do odczytania; pytają dalej jak faktury-wzory.
  */
 async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[] }> {
   // `odpowiedzi_ksiegowe` dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
@@ -46,7 +45,7 @@ async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string):
   for (const w of wiersze) {
     const o = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
     if (o.ok) mapa.set(kluczOdpowiedzi(w.dotyczy as 'faktura' | 'szablon', w.dotyczy_id), o.odpowiedz);
-    else if (w.dotyczy === 'faktura' && (w.odpowiedz as { okres?: unknown } | null)?.okres === CZEKA) dawneWzory.push(w.dotyczy_id);
+    else if (w.dotyczy === 'faktura') dawneWzory.push(w.dotyczy_id);
   }
   return { odpowiedzi: mapa, dawneWzory };
 }
@@ -68,6 +67,20 @@ async function czytajObecneWzory(client: SupabaseClient, tenantId: string): Prom
 export async function czytajPodstawyOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; wzory: Wzory }> {
   const [{ odpowiedzi, dawneWzory }, obecne] = await Promise.all([czytajOdpowiedziOkresu(client, tenantId), czytajObecneWzory(client, tenantId)]);
   return { odpowiedzi, wzory: new Set([...obecne, ...dawneWzory]) };
+}
+
+/**
+ * Czy firma ma usługi za okres, w dowolnym roku: tylko wtedy korekta bez odnalezionej faktury może poprawiać jedną
+ * z nich. Z całej firmy, nie z czytanego roku, bo ta sama korekta musi mieć w obu latach ten sam stan.
+ */
+export async function firmaMaUslugiZaOkres(client: SupabaseClient, tenantId: string, podstawy: { odpowiedzi: OdpowiedziOkresu; wzory: Wzory }, wersje: readonly { najem: boolean }[]): Promise<boolean> {
+  if (podstawy.odpowiedzi.size > 0 || podstawy.wzory.size > 0 || wersje.some((w) => w.najem)) return true;
+  for (const kolumna of ['recurring_period', 'fa3_data->saleDates->period']) {
+    const { count, error } = await client.from('invoices').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('direction', 'outgoing').not(kolumna, 'is', null);
+    if (error || typeof count !== 'number') throw new Error(`Nie można sprawdzić, czy firma ma usługi za okres: ${error?.message ?? 'brak licznika'}`);
+    if (count > 0) return true;
+  }
+  return false;
 }
 
 /** Które faktury trzeba przeczytać, żeby policzyć rok: spełniające choć jeden warunek z `fakturaRoku`. */
@@ -92,15 +105,24 @@ export const zakresFaktur = (rok: number): ZakresFaktur => ({
   sprzedazDo: `${rok}-12-31`,
 });
 
-/** Warunek zapytania o faktury roku, słowo w słowo; niezmiennik w teście sprawdza, że obejmuje każde okno. */
+/** Warunek odczytu faktury roku; niezmiennik w teście sprawdza, że obejmuje każde okno. Korekta: `korektaRoku`. */
 export function fakturaRoku(f: { dataWystawienia: string; dataSprzedazy: string | null }, z: ZakresFaktur): boolean {
   const { dataWystawienia: w, dataSprzedazy: s } = f;
   return (w >= z.wystawioneOd && w <= z.wystawioneDo) || (s !== null && ((w < z.sprzedazOd && s >= z.sprzedazOd) || (w > z.sprzedazDo && s <= z.sprzedazDo)));
 }
 
 /**
+ * Warunek odczytu korekty: jak faktura, do tego błąd rachunkowy wystawiony dowolnie później (wraca do okresu faktury)
+ * i korekta faktury z tego roku wystawiona przed jego zakresem.
+ */
+export const korektaRoku = (k: { dataWystawienia: string; bladRachunkowy: boolean }, pierwotna: { dataWystawienia: string; dataSprzedazy: string | null } | null, z: ZakresFaktur): boolean =>
+  fakturaRoku({ dataWystawienia: k.dataWystawienia, dataSprzedazy: null }, z) ||
+  (k.bladRachunkowy && k.dataWystawienia >= z.sprzedazOd) ||
+  (pierwotna !== null && k.dataWystawienia < z.wystawioneOd && fakturaRoku(pierwotna, z));
+
+/**
  * Faktura sprzedaży w postaci, której potrzebuje pytanie. `faktura`: zwykła, bez zaliczek, paragonów i niepewnego
- * importu; `korekta`: bez odnalezionej faktury pierwotnej; `null`: ma własne zasady.
+ * importu; `korekta`: bez odnalezionej faktury pierwotnej (błąd rachunkowy bez niej zatrzymuje odczyt wcześniej); `null`: ma własne zasady.
  */
 export interface DokumentOkresu extends FakturaDoPytania {
   id: string;
@@ -115,6 +137,7 @@ export interface KorektaOkresu {
   id: string;
   dataWystawienia: string;
   bladRachunkowy: boolean;
+  /** Pierwsza faktura łańcucha, która nie jest korektą; musi być w `dokumenty`. */
   pierwotna: string;
 }
 
@@ -149,11 +172,12 @@ function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
  * do dat. Firma prowadzona przez biuro pytań nie dostaje i liczy się z samych dat:
  * podatek liczy program biura. Biuro sprawdzamy tylko, gdy jest o co pytać.
  *
- * `przeczytane`: zakres, z którego wołający wziął faktury roku `rok`. Węższy niż `zakresFaktur` rzuca. Faktura pierwotna korekty musi być w `dokumenty` także spoza zakresu.
+ * `przeczytane`: zakres, z którego wołający wziął faktury roku `rok`. Węższy niż `zakresFaktur` rzuca.  Tak samo faktura pierwotna,
+ * której nie ma w `dokumenty` (także spoza zakresu) albo która sama jest korektą. `uslugiZaOkres`: `firmaMaUslugiZaOkres`.
  */
 export async function okresyFaktur(
   tenantId: string,
-  { rok, przeczytane }: { rok: number; przeczytane: ZakresFaktur },
+  { rok, przeczytane, uslugiZaOkres }: { rok: number; przeczytane: ZakresFaktur; uslugiZaOkres: boolean },
   dokumenty: readonly DokumentOkresu[],
   korekty: readonly KorektaOkresu[],
   odpowiedzi: OdpowiedziOkresu,
@@ -163,23 +187,25 @@ export async function okresyFaktur(
   if (przeczytane.wystawioneOd > z.wystawioneOd || przeczytane.wystawioneDo < z.wystawioneDo || przeczytane.sprzedazOd > z.sprzedazOd || przeczytane.sprzedazDo < z.sprzedazDo) {
     throw new Error(`okresy faktur ${rok}: za wąski zakres ${JSON.stringify(przeczytane)}, potrzebny ${JSON.stringify(z)}`);
   }
-  const zapisana = (d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', id: string) => {
+  const poId = new Map(dokumenty.map((d) => [d.id, d]));
+  const zle = korekty.filter((k) => (poId.get(k.pierwotna)?.rodzaj ?? 'brak') === 'korekta' || !poId.has(k.pierwotna));
+  if (zle.length > 0) throw new Error(`okresy faktur ${rok}: korekty bez faktury pierwotnej na liście: ${zle.map((k) => k.id).join(', ')}`);
+
+  const zapisana = (d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', id: string, okno: Okno = dotyczy) => {
     const o = odpowiedzi.get(kluczOdpowiedzi(dotyczy, id)) ?? null;
-    return o && !pozaOknem(o, d, dotyczy) ? o : null;
+    return o && !pozaOknem(o, d, okno) ? o : null;
   };
   const zPowodem = dokumenty.flatMap((d) => {
     if (d.rodzaj !== 'faktura') return [];
     const cel = czegoDotyczy(d, zapisana(d, 'faktura', d.id) !== null);
     const odpowiedz = zapisana(d, cel.dotyczy, cel.id);
-    const p = powod(d, wzory) ?? (odpowiedz ? 'najem' : null);
+    const p = powod(d, wzory) ?? (odpowiedzi.has(kluczOdpowiedzi('faktura', d.id)) ? 'zapisana' : null);
     return p ? [{ d, cel, odpowiedz, powod: p }] : [];
   });
-  // Korekta nie wie, którą fakturę poprawia: gdy firma ma usługi za okres, to może być jedna z nich. Odpowiedzi i szablony
-  // są z całej firmy, nie z czytanego roku: inaczej korekta z grudnia za styczeń wypadłaby z obu lat.
-  const uslugiZaOkres = zPowodem.length > 0 || odpowiedzi.size > 0 || wzory.size > 0;
+  // Korekta nie wie, którą fakturę poprawia: gdy firma ma usługi za okres, to może być jedna z nich.
   const korektyBezFaktury = dokumenty.flatMap((d) =>
-    d.rodzaj === 'korekta' && (d.najem || uslugiZaOkres)
-      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, 'faktura', d.id), powod: 'korekta' as const }]
+    d.rodzaj === 'korekta' && uslugiZaOkres
+      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, 'faktura', d.id, 'korekta'), powod: 'korekta' as const }]
       : [],
   );
   const doPytania = [...zPowodem, ...korektyBezFaktury];
@@ -188,10 +214,10 @@ export async function okresyFaktur(
   const wynik = BEZ_OKRESOW();
   const pytania = new Map<string, Pytanie>();
   for (const { d, cel, odpowiedz, powod: p } of doPytania) {
-    const wedlugOkresu = okresFaktury(d, p, odpowiedz, cel.dotyczy);
+    const wedlugOkresu = okresFaktury(d.rodzaj === 'korekta' ? { ...d, dataSprzedazy: null } : d, p, odpowiedz, d.rodzaj === 'korekta' ? 'korekta' : cel.dotyczy);
     const okres = d.rodzaj === 'korekta' && wedlugOkresu?.stan === 'dzien' ? okresKorekty({ dataWystawienia: d.dataWystawienia, bladRachunkowy: false }, wedlugOkresu) : wedlugOkresu;
     if (okres) wynik.okresy.set(d.id, okres);
-    const zDat = (d.dataSprzedazy && d.dataSprzedazy < d.dataWystawienia ? d.dataSprzedazy : d.dataWystawienia).slice(0, 7);
+    const zDat = (d.rodzaj !== 'korekta' && d.dataSprzedazy && d.dataSprzedazy < d.dataWystawienia ? d.dataSprzedazy : d.dataWystawienia).slice(0, 7);
     pytania.set(d.id, {
       rodzaj: 'okres_uslugi',
       dotyczy: cel.dotyczy,

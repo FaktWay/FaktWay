@@ -19,8 +19,11 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 export type DotyczyPytania = PytanieTelefonu['dotyczy'];
 export type RodzajPytania = 'okres_uslugi';
 
-/** Cztery powody z R-0039-v4 i `korekta`: poprawia fakturę, której nie da się odnaleźć, a firma ma usługi za okres. */
-export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' | 'korekta';
+/**
+ * Cztery powody z R-0039-v4, a do nich `korekta` (poprawia fakturę, której nie da się odnaleźć, a firma ma usługi
+ * za okres) i `zapisana` (powód zniknął, a zapisana odpowiedź jest nie do użycia: pytanie wraca, nie kwota z dat).
+ */
+export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' | 'korekta' | 'zapisana';
 
 /**
  * Okres faktury dla silnika ewidencji i KPiR. `dzien`: przychód ostatniego dnia
@@ -90,28 +93,34 @@ function miesiaceMiedzy(a: string, b: string): string[] {
   return wynik.at(-1) === doMiesiaca ? wynik : [od, doMiesiaca];
 }
 
+/** Czyje okno: `korekta` to korekta bez odnalezionej faktury. */
+export type Okno = 'faktura' | 'szablon' | 'korekta';
+
 /**
  * Najdalszy miesiąc, w którym może kończyć się okres: przy szablonie następny, a przy fakturze grudzień
  * następnego roku, bo abonament za cały 2027 r. bywa wystawiony jesienią 2026 r.
  */
-const najdalszy = (wystawienie: string, dotyczy: 'faktura' | 'szablon') => (dotyczy === 'szablon' ? shiftMonth(wystawienie, 1) : `${Number(wystawienie.slice(0, 4)) + 1}-12`);
+const najdalszy = (wystawienie: string, dotyczy: Okno) => (dotyczy === 'szablon' ? shiftMonth(wystawienie, 1) : `${Number(wystawienie.slice(0, 4)) + 1}-12`);
 
 /**
  * Miesiące, w których może kończyć się okres faktury: od poprzedniego przed
  * wystawieniem do najdalszego dozwolonego i do miesiąca sprzedaży. To jedno okno
  * wyznacza i braki bez odpowiedzi, i dozwolone odpowiedzi (`pozaOknem`), więc
  * przychód nigdy nie trafi do miesiąca, który bez odpowiedzi wyglądał na kompletny.
+ * Korekta wchodzi najwcześniej w miesiącu swojego wystawienia (`okresKorekty`).
  */
-export function miesiaceMozliwe(f: Omit<FakturaDoPytania, 'numer'>, dotyczy: 'faktura' | 'szablon'): string[] {
+export function miesiaceMozliwe(f: Omit<FakturaDoPytania, 'numer'>, dotyczy: Okno): string[] {
   const wystawienie = miesiacDnia(f.dataWystawienia);
+  if (dotyczy === 'korekta') return miesiaceMiedzy(wystawienie, najdalszy(wystawienie, dotyczy));
   const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
   const okno = miesiaceMiedzy(shiftMonth(wystawienie, -1), najdalszy(wystawienie, dotyczy));
   return [...new Set([...okno, ...miesiaceMiedzy(wystawienie, sprzedaz)])].sort();
 }
 
-/** Odpowiedź z okresem spoza okna: literówka w roku albo okres sprzed miesięcy, którego faktura nie potwierdza datą sprzedaży. */
-export function pozaOknem(o: OdpowiedzOkres, f: Omit<FakturaDoPytania, 'numer'>, dotyczy: 'faktura' | 'szablon'): boolean {
+/** Odpowiedź z okresem spoza okna: literówka w roku albo okres sprzed miesięcy, którego faktura nie potwierdza datą sprzedaży. Przy korekcie dawny okres jest zwykły: wchodzi wtedy w dniu wystawienia. */
+export function pozaOknem(o: OdpowiedzOkres, f: Omit<FakturaDoPytania, 'numer'>, dotyczy: Okno): boolean {
   const dzien = koniecOkresu(o, f.dataWystawienia);
+  if (dzien !== null && dotyczy === 'korekta' && dzien < f.dataWystawienia) return false;
   return dzien !== null && !miesiaceMozliwe(f, dotyczy).includes(miesiacDnia(dzien));
 }
 
@@ -119,7 +128,7 @@ export const KOMUNIKAT_POZA_OKNEM =
   'Okres kończy się dawniej niż w miesiącu przed wystawieniem faktury i przed dniem sprzedaży albo później niż w następnym roku. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.';
 
 /** Bez odpowiedzi każdy miesiąc z okna ma brak, nigdy kwotę z samych dat. */
-export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, dotyczy: 'faktura' | 'szablon' = 'faktura'): OkresFaktury | null {
+export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, dotyczy: Okno = 'faktura'): OkresFaktury | null {
   if (!odpowiedz) return { stan: 'pytanie', numer: f.numer, powod, miesiace: miesiaceMozliwe(f, dotyczy) };
   const wystawienie = miesiacDnia(f.dataWystawienia);
   const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
@@ -137,8 +146,8 @@ export function okresKorekty(k: { dataWystawienia: string; bladRachunkowy: boole
   if (!pierwotna) return null;
   if (pierwotna.stan === 'dzien') return k.bladRachunkowy || k.dataWystawienia <= pierwotna.dzien ? pierwotna : null;
   const miesiac = miesiacDnia(k.dataWystawienia);
-  // Sprzedaż już była: korekta ma swój miesiąc bez względu na to, co ustali księgowa.
-  if (pierwotna.stan === 'ksiegowa' && !k.bladRachunkowy && miesiac > pierwotna.miesiace.at(-1)!) return null;
+  // Każdy możliwy okres już się skończył: korekta ma swój miesiąc bez względu na odpowiedź.
+  if (!k.bladRachunkowy && miesiac > pierwotna.miesiace.at(-1)!) return null;
   return { ...pierwotna, miesiace: [...new Set([...pierwotna.miesiace, miesiac])].sort() };
 }
 
@@ -148,6 +157,7 @@ const POWODY: Readonly<Record<PowodOkresu, string>> = {
   import: 'ma w pliku z KSeF okres sprzedaży zamiast dnia',
   sprzedaz_pozniej: 'ma dzień sprzedaży z miesiąca późniejszego niż wystawienie',
   korekta: 'poprawia fakturę, której FaktWay nie odnalazł',
+  zapisana: 'ma zapisaną odpowiedź, której nie da się użyć',
 };
 
 /** Braki faktury bez ustalonego okresu, po jednym na miesiąc, do którego przychód może należeć; `null`: okres nie przeszkadza. */
@@ -188,6 +198,9 @@ export interface Pytanie {
   odpowiedz: OdpowiedzOkres | null;
   miesiace: string[];
 }
+
+/** Okno dozwolonych odpowiedzi na pytanie, dla `pozaOknem`. */
+export const oknoPytania = (p: Pytanie): Okno => (p.korekta ? 'korekta' : p.dotyczy);
 
 /** Pytania miesiąca, każde raz: faktury z jednego szablonu mają jedno. Bez odpowiedzi stoją pierwsze. */
 export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): Pytanie[] {
