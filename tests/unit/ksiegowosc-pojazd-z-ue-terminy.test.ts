@@ -34,7 +34,8 @@ describe('grupa I: klient co miesiąc rozlicza VAT', () => {
     expect(terminy(GRUPA_I)).toEqual(DO_25_LUTEGO);
   });
 
-  it('używany, 8 000 km, zarejestrowany 3.03.2026, dostawa 20.01.2027: tak samo', () => {
+  // Kryterium 1 zadania i art. 99 ust. 10a: VAT-23 przy nabyciu „nowych środków transportu lub innych środków transportu”.
+  it('używany, 8 000 km, zarejestrowany 3.03.2026, dostawa 20.01.2027: tak samo, razem z VAT-23', () => {
     const f = { ...GRUPA_I, przebieg: 8_000, pierwszaRejestracja: '2026-03-03', odbior: '2027-01-20', faktura: '2027-01-20' };
     expect(terminyPojazdu(f)).toMatchObject({ grupa: 'I', nowy: false, dzienObowiazku: '2027-01-20' });
     expect(terminy(f)).toEqual(DO_25_LUTEGO);
@@ -90,6 +91,7 @@ describe('grupa III: obowiązek od 18 do 31 grudnia 2026 r.', () => {
     expect(terminyPojazdu(GRUPA_III).terminy[0]?.uwaga).toContain('sprawdza biuro');
   });
 
+  // Art. 103 ust. 4 do końca 2026 r. też mówił o „nowych (…) lub innych środkach transportu”, więc używany ma ten sam termin.
   it.each([['nowy', {}], ['używany', { przebieg: 8_000, pierwszaRejestracja: '2026-03-03' }]] as const)(
     '%s: faktura z 29.12.2026, odbiór 4.01.2027, wcześniejszy termin 12.01.2027', (_opis, zmiana) => {
       expect(terminy({ ...GRUPA_III, ...zmiana, faktura: '2026-12-29', odbior: '2027-01-04' })).toEqual(wIII('2027-01-12'));

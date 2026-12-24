@@ -17,8 +17,12 @@
  *     15. dnia miesiąca następującego po miesiącu, w którym dokonano dostawy”;
  *   - art. 99 ust. 1, art. 100 ust. 3 i art. 103 ust. 1: JPK_V7M, informacja podsumowująca i zapłata do 25. dnia;
  *   - art. 99 ust. 10 i art. 103 ust. 3: VAT-10 i zapłata w 14 dni, gdy podatnik nie składa innych deklaracji;
- *   - art. 99 ust. 10a i 10b (od 2027 r.): informacja VAT-23 „w terminie do złożenia” tej deklaracji, a u składających JPK_V7M
- *     tylko, gdy auto ma być zarejestrowane w Polsce. Do końca 2026 r.: 14 dni (uchylony art. 103 ust. 4 i 5).
+ *   - art. 99 ust. 10a i 10b (od 2027 r.): informację (VAT-23) składa się „w przypadku wewnątrzwspólnotowego
+ *     nabycia nowych środków transportu lub innych środków transportu”, więc także przy UŻYWANYM samochodzie,
+ *     „w terminie do złożenia deklaracji”. U składających JPK_V7M (pkt 1) tylko, „jeżeli środek transportu ma
+ *     być przez nabywcę zarejestrowany na terytorium kraju”; przy VAT-10 (pkt 2) bez tego warunku;
+ *   - art. 103 ust. 4 i 5 (do końca 2026 r.): 14 dni na zapłatę i VAT-23, też przy nabyciu „nowych środków
+ *     transportu lub innych środków transportu”, więc grupa III ma ten termin i dla nowego, i dla używanego.
  */
 
 import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -36,7 +40,7 @@ const PROG_KW = 7.2;
 const DNI_NA_VAT_10 = 14;
 /** Od tego dnia obowiązuje Dz.U. 2026 poz. 1270 (jej art. 9). */
 const NOWE_ZASADY_OD = '2027-01-01';
-/** Początek grupy III według R-0095-v7. Wcześniejszego obowiązku reguła nie obejmuje. */
+/** Początek grupy III w R-0095-v7: od tego dnia 14 dni kończy się już w 2027 r. (18.12 + 14 = 1.01). Wcześniejszego obowiązku reguła nie obejmuje. */
 const GRUPA_III_OD = '2026-12-18';
 
 export const ZDANIE_14_DNI = 'Część terminów przy takim zakupie to tylko 14 dni od dnia obowiązku podatkowego.';
@@ -74,7 +78,8 @@ export function nowoscPojazdu(f: FaktyPojazdu): 'nowy' | 'uzywany' | 'zalezy' | 
   if (f.pierwszaRejestracja === null || f.odbior === null || f.faktura === null) return null;
   // Duży przebieg przed pierwszą rejestracją to sprzeczne fakty, np. pomyłka w roku.
   if (f.przebieg !== null && f.pierwszaRejestracja > f.odbior && f.pierwszaRejestracja > f.faktura) return null;
-  // Termin w miesiącach kończy się tego samego dnia miesiąca, a gdy go nie ma, ostatniego (art. 12 § 3 Ordynacji podatkowej).
+  // Ustawa o VAT nie mówi, jak liczyć te miesiące. Przyjęte jak termin w miesiącach w art. 12 § 3 Ordynacji podatkowej:
+  // ten sam dzień miesiąca, a gdy go nie ma, ostatni.
   const ostatniDzienNowego = dodajMiesiace(f.pierwszaRejestracja, LIMIT_MIESIECY);
   const przyOdbiorze = f.odbior <= ostatniDzienNowego;
   const przyFakturze = f.faktura <= ostatniDzienNowego;
