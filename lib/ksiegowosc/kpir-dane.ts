@@ -235,7 +235,7 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     ok: true,
     kpir: {
       ...zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
-      czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat,
+      ...(faktury.czekajaceZPoprzednichLat ? { czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat } : {}),
     },
     wpisy,
     wersje,

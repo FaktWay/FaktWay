@@ -83,7 +83,7 @@ function faktura(idFaktury: string, brutto: number, wartosc: number | null, z: R
   const nr = String(licznik).padStart(12, '0');
   return {
     id: idFaktury, tenant_id: FIRMA, direction: 'outgoing', origin: 'app', internal_number: `ZAL/${licznik}`, invoice_type: 'ZAL', invoice_kind: 'advance',
-    issue_date: '2026-11-10', sale_date: '2026-11-12', seller_nip: '9480000050', buyer_nip: '9480000050', gross_total: brutto, net_total: Math.round((brutto / 1.23) * 100) / 100, vat_total: 0,
+    issue_date: '2026-11-10', sale_date: '2026-11-12', seller_nip: '9480000050', buyer_nip: '9480000050', gross_total: brutto, net_total: Math.round((brutto / 1.23) * 100) / 100, vat_total: 0, advance_amount: brutto,
     currency: 'PLN', ksef_status: 'accepted', ksef_environment: 'test', xml_storage_path: 'x.xml', ksef_number: `9480000050-20261110-${nr}-00`,
     seller_data: { nip: '9480000050' }, buyer_data: { nip: '9480000050', name: 'Kontrahent testowy' },
     fa3_data: { ...(wartosc === null ? {} : { advanceEnvelope: { totalContractAmount: wartosc } }), ...fa3 }, ...z,

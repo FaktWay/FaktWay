@@ -39,16 +39,24 @@ interface Wiersz {
   sale_date: string | null;
   gross_total: number | string | null;
   buyer_nip: string | null;
+  vat_ue: string | null;
+  nazwa: string | null;
   wartosc: number | string | null;
   fp: string | boolean | null;
   fp_paragon: unknown;
   ksef_environment: string | null;
 }
 const KOLUMNY =
-  'id, internal_number, ksef_number, issue_date, sale_date, gross_total, buyer_nip, ksef_environment, ' +
+  'id, internal_number, ksef_number, issue_date, sale_date, gross_total, buyer_nip, vat_ue:buyer_data->>vatUeNumber, nazwa:buyer_data->>name, ksef_environment, ' +
   'wartosc:fa3_data->advanceEnvelope->totalContractAmount, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt';
 
 const numer = (w: Pick<Wiersz, 'internal_number' | 'ksef_number'>) => (w.internal_number ?? w.ksef_number ?? '').trim() || 'bez numeru';
+/** Ten sam nabywca jak w `zaliczki_wykonanie_zapisz`: NIP, bez niego numer VAT UE, bez niego nazwa. */
+function nabywca(w: Wiersz): string {
+  const nip = (w.buyer_nip ?? '').replace(/\D/g, '');
+  const ue = (w.vat_ue ?? '').replace(/\s/g, '').toUpperCase();
+  return nip ? `nip:${nip}` : ue ? `ue:${ue}` : `nazwa:${(w.nazwa ?? '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+}
 function zaliczka(w: Wiersz): ZaliczkaZamowienia {
   const otrzymana = w.sale_date ?? w.issue_date;
   return { id: w.id, nazwa: `${numer(w)} z ${formatIsoDatePl(otrzymana)}`, bruttoGr: toGrosze(Number(w.gross_total ?? 0)), otrzymana };
@@ -71,18 +79,22 @@ async function stan(client: SupabaseClient, tenantId: string, invoiceId: string)
   const ta = wiersze.find((w) => w.id === invoiceId);
   if (!ta || isReceiptInvoiceColumns(ta.fp_paragon, ta.fp)) return null;
 
-  const rozliczajace = await client
-    .from('invoices')
-    .select('id, internal_number, ksef_number, advance_invoice_ids')
-    .eq('tenant_id', tenantId)
-    .eq('direction', 'outgoing')
-    .eq('invoice_kind', 'final')
-    .eq('ksef_status', 'accepted');
-  if (rozliczajace.error) throw new Error(`dzień wykonania: faktury rozliczające: ${rozliczajace.error.message}`);
+  type Rozliczajaca = Pick<Wiersz, 'id' | 'internal_number' | 'ksef_number'> & { advance_invoice_ids: string[] | null };
+  const rozliczenia = await readCompletePagesByKey<Rozliczajaca>('dzień wykonania: faktury rozliczające', async ({ afterId, limit, count, head }) => {
+    let q = client
+      .from('invoices')
+      .select('id, internal_number, ksef_number, advance_invoice_ids', count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .eq('invoice_kind', 'final')
+      .eq('ksef_status', 'accepted');
+    if (afterId !== null) q = q.gt('id', afterId);
+    const w = await q.order('id', { ascending: true }).limit(limit);
+    return { data: w.data as Rozliczajaca[] | null, count: w.count, error: w.error };
+  });
   const dni = await czytajDniWykonania(client, tenantId);
   const zapisany = dni.get(invoiceId);
   const zamowienie = zapisany ? wiersze.filter((w) => dni.get(w.id)?.zamowienie === zapisany.zamowienie) : [ta];
-  const rozliczenia = (rozliczajace.data ?? []) as { internal_number: string | null; ksef_number: string | null; advance_invoice_ids: string[] | null }[];
   const rozliczajaca = rozliczenia.find((r) => zamowienie.some((w) => r.advance_invoice_ids?.includes(w.id)));
   if (rozliczajaca) return { rodzaj: 'rozliczona', numer: numer(rozliczajaca) };
   if (zapisany) return { rodzaj: 'zapisany', dzien: zapisany.dzien, zaliczki: zamowienie.map(zaliczka) };
@@ -92,7 +104,7 @@ async function stan(client: SupabaseClient, tenantId: string, invoiceId: string)
   const rozliczone = new Set(rozliczenia.flatMap((r) => r.advance_invoice_ids ?? []));
   const inne = wiersze.filter(
     (w) =>
-      w.id !== ta.id && w.ksef_environment === ta.ksef_environment && w.buyer_nip === ta.buyer_nip && w.wartosc !== null && toGrosze(Number(w.wartosc)) === wartoscGr &&
+      w.id !== ta.id && w.ksef_environment === ta.ksef_environment && nabywca(w) === nabywca(ta) && w.wartosc !== null && toGrosze(Number(w.wartosc)) === wartoscGr &&
       toGrosze(Number(w.gross_total ?? 0)) < wartoscGr && !rozliczone.has(w.id) && !dni.has(w.id) && !isReceiptInvoiceColumns(w.fp_paragon, w.fp),
   );
   const zTa = zaliczka(ta);

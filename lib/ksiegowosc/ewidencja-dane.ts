@@ -552,7 +552,10 @@ function maNajem(w: WierszFaktury, wersje: readonly WersjaProfilu[], pozycje: Fa
 /** Czy okres faktury z brzegu może wypaść w czytanym roku: inaczej do tego roku nie należy. */
 const wRokuOkresu = (o: OkresFaktury | undefined, rok: number): boolean => !!o && (o.stan === 'dzien' ? [o.dzien] : o.miesiace).some((x) => x.startsWith(String(rok)));
 
-export type FakturyRoku = { ok: true; faktury: FakturaEwidencji[]; kursy: Map<string, KursPrzychodu>; pytania: Pytanie[]; czekajaceZPoprzednichLat: PominietaFaktura[] } | { ok: false; komunikat: string };
+/** Bez czekających zaliczek pola nie ma, więc wynik księgi jest wtedy taki jak przed Z-107. */
+type ZaliczkiZPoprzednichLat = { czekajaceZPoprzednichLat?: PominietaFaktura[] };
+
+export type FakturyRoku = { ok: true; faktury: FakturaEwidencji[]; kursy: Map<string, KursPrzychodu>; pytania: Pytanie[] } & ZaliczkiZPoprzednichLat | { ok: false; komunikat: string };
 
 /**
  * Zaliczki przyjęte w KSeF przed początkiem roku (Z-107): z dniem wykonania w tym roku są jego przychodem, a te, które dalej
@@ -668,7 +671,7 @@ export async function czytajFakturyRoku(
       .filter(zaliczkaCzeka)
       .map((f) => ({ numer: f.numer, dzien: dzienPrzychodu(f), powod: POWOD_ZALICZKA_CZEKA }))
       .sort((a, b) => a.dzien.localeCompare(b.dzien) || a.numer.localeCompare(b.numer, 'pl'));
-    return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost), pytania, czekajaceZPoprzednichLat };
+    return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost), pytania, ...(czekajaceZPoprzednichLat.length > 0 ? { czekajaceZPoprzednichLat } : {}) };
   } catch (e) {
     console.error('[ewidencja] odczyt', e instanceof Error ? e.message : e);
     if (e instanceof BrakFakturyPierwotnej) return { ok: false, komunikat: komunikatBrakuPierwotnej(e.numerKorekty) };
@@ -693,7 +696,7 @@ export async function czytajEwidencje(
       ok: true,
       ewidencja: {
         ...zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura === true || opcje.doPliku === true) }),
-        czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat,
+        ...(faktury.czekajaceZPoprzednichLat ? { czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat } : {}),
       },
       wpisy,
       wersje,
