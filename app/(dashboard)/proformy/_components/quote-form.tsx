@@ -179,7 +179,7 @@ export function QuoteForm({
   const findByNip = () => {
     setNipError(null);
     startLookup(async () => {
-      const result = await addQuoteContractorAction(nip);
+      const result = await addQuoteContractorAction(nip, tenantId);
       if (!result.success) {
         setNipError(result.error);
         return;
