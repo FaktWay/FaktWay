@@ -170,6 +170,52 @@ describe('R-0039-v4: przychód ostatniego dnia okresu, w kwocie po korekcie', ()
   });
 });
 
+describe('KPiR: te same braki i ten sam dzień co w ewidencji', () => {
+  const kpir = async (b: Baza, rok: number) => {
+    const w = await czytajKpir(klient({ profil: 'skala', ...b }), FIRMA, rok);
+    if (!w.ok) throw new Error(w.komunikat);
+    return { ...w.kpir, pytania: w.pytania };
+  };
+  const braki = async (b: Baza, rok: number) => (await kpir(b, rok)).braki.map((x) => [x.dokument, x.dzien]);
+
+  it('bez odpowiedzi: brak z numerem w każdym możliwym miesiącu czytanego roku, bez wiersza, z pytaniem', async () => {
+    const maj = { faktury: [cykliczna('maj', '2027-05-28', 900, { sale_date: '2027-05-20' })] };
+    const k = await kpir(maj, 2027);
+    expect(k.braki.map((x) => [x.dokument, x.dzien])).toEqual([['MAJ', '2027-04-30'], ['MAJ', '2027-05-20'], ['MAJ', '2027-06-01']]);
+    expect(k.braki[1].komunikat).toContain('Faktura MAJ jest fakturą cykliczną, a nie wiadomo, za jaki okres');
+    expect([k.wiersze, k.pytania.map((p) => p.dotyczyId)]).toEqual([[], ['szablon-1']]);
+    const grudzien = { faktury: [cykliczna('grudzien', '2026-12-28', 900)] };
+    expect([await braki(grudzien, 2026), await braki(grudzien, 2027)]).toEqual([[['GRUDZIEN', '2026-11-30'], ['GRUDZIEN', '2026-12-28']], [['GRUDZIEN', '2027-01-01']]]);
+  });
+
+  it('miesiąc z ryczałtem ma brak w ewidencji, a nie w KPiR; miesiąc bez ustawień w obu', async () => {
+    const faktury = [cykliczna('maj', '2027-05-28', 900)];
+    const zmiana: Baza = { faktury, wersje: [['2026-01-01', 'skala'], ['2027-06-01', 'ryczalt']] };
+    expect(await braki(zmiana, 2027)).toEqual([['MAJ', '2027-04-30'], ['MAJ', '2027-05-28']]);
+    expect((await ewidencja(zmiana)).ewidencja.braki.map((x) => x.dzien)).toEqual(['2027-06-01']);
+    const start: Baza = { faktury, wersje: [['2027-05-01', 'skala']] };
+    expect((await braki(start, 2027)).map((x) => x[1])).toEqual(['2027-04-30', '2027-05-28', '2027-06-01']);
+    expect((await ewidencja(start)).ewidencja.braki.map((x) => x.dzien)).toEqual(['2027-04-30']);
+  });
+
+  it('po odpowiedzi: dzień i uwaga z okresu, a gdy okres kończy się w dniu z dat, bez uwagi', async () => {
+    const po = async (b: Baza) => (await kpir(b, 2027)).wiersze.map((w) => [w.dowod, w.data, w.kwoty.k7, w.uwagi]);
+    const odpowiedzi = [odp('szablon-1', { okres: 'nastepny' }, 'szablon')];
+    expect(await po({ faktury: [cykliczna('maj', '2027-05-28', 900), korekta('kor', '2027-05-30', -100, 'maj')], odpowiedzi })).toEqual([
+      ['KOR', '2027-06-30', -100_00, 'Korekta (różnica); Usługa za okres do 30.06.2027'],
+      ['MAJ', '2027-06-30', 900_00, 'Usługa za okres do 30.06.2027'],
+    ]);
+    expect(await po({ faktury: [cykliczna('maj', '2027-05-31', 900)], odpowiedzi: [odp('szablon-1', { okres: 'wystawienia' }, 'szablon')] })).toEqual([['MAJ', '2027-05-31', 900_00, null]]);
+  });
+
+  it('brak z importu mówi o księdze, nie o ewidencji', async () => {
+    const imp = faktura('imp', '2027-05-10', 100, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true } } });
+    const zal = faktura('zal', '2027-05-11', 100, { origin: 'ksef_import', invoice_type: 'ZAL', fa3_data: { annotations: {} } });
+    const teksty = (await kpir({ faktury: [imp, zal] }, 2027)).braki.map((x) => x.komunikat);
+    expect(teksty).toEqual([expect.stringContaining('nie wszedł do księgi z błędną datą'), expect.stringContaining('nie wszedł do księgi w złej kwocie')]);
+  });
+});
+
 describe('niezmiennik: faktura i korekta są w dokładnie jednym miesiącu, a bez odpowiedzi w żadnym', () => {
   it('dowolne daty, okresy i korekty przez cztery lata', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-15T10:00:00Z') });
