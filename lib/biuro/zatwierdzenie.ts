@@ -44,7 +44,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
   const { miesiac, koszty, sprzedaz, wyliczenie } = dane;
   if (!koszty.ok || !sprzedaz.ok || !wyliczenie.ok || wyliczenie.dane === null) return null;
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
-  return skrot(stabilnyJson({ miesiac, skladki: skladkiMiesiaca(dane), wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny }));
+  return skrot(stabilnyJson({ miesiac, skladki: skladkiMiesiaca(dane), wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────

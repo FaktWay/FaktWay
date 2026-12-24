@@ -420,6 +420,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     id: id(61), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-12', net_total: '-50.05', currency: 'PLN',
     invoice_kind: 'correction', invoice_type: 'KOR', advance_invoice_ids: [], fa3_data: {}, internal_number: 'KOR/1', origin: 'ksef_import', correction_cause: null, ...o,
   });
+  const odrzucona = korekta({ invoice_kind: 'regular', invoice_type: 'VAT', net_total: '100.00', ksef_status: 'rejected', ksef_environment: null, issue_date: '2026-03-10' });
   const brak = (rodzaj: string, powod: string) => ({ ok: false, rodzaj, termin: null, brak: powod });
 
   /** Skrót tego, co jest teraz na ekranie. */
@@ -494,6 +495,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       ['otwarte pytanie do klienta', { tabele: gotowy({ flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }) }, '1 pytanie do klienta czeka na odpowiedź.'],
       ['nieopisany koszt z KSeF', { tabele: gotowy({ expenses: [koszt(10, { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } })] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
       ['korekta bez przyczyny', { tabele: gotowy({ invoices: [korekta()] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+      ['odrzucona faktura sprzedaży z marca', { tabele: gotowy({ invoices: [odrzucona] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
       ['wygasły certyfikat', { tabele: gotowy(), wygaslO: WYGASL_O }, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
       ['firma niepołączona z KSeF', { tabele: gotowy(), ksef: false }, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
       ['nieodczytane koszty', { tabele: gotowy(), pada: ['expenses'] }, 'Nie udało się odczytać kosztów.'],
@@ -557,6 +559,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       tabele: gotowy({ expenses: [koszt(10, { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } })], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`koszt:${id(10)}:12300`] })] }),
     }],
     ['korekta bez przyczyny sprawdzona przez biuro', { tabele: gotowy({ invoices: [korekta()], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`korekta:${id(61)}:-5005`] })] }) }],
+    ['odrzucona faktura sprawdzona przez biuro', { tabele: gotowy({ invoices: [odrzucona], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`nieprzyjeta:${id(61)}:10000`] })] }) }],
     ['korekta z przyczyną', { tabele: gotowy({ invoices: [korekta({ correction_cause: 'nowa_okolicznosc' })] }) }],
   ])('nie blokuje: %s', async (_opis, u) => {
     ustawBaze(u);

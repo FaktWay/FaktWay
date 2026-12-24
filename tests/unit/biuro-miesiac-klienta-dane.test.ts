@@ -230,7 +230,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })] } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
   });
 
   it('korekta bez przyczyny: z tego miesiąca i środowiska, przyjęta, także z importu; numer z oryginału', async () => {
@@ -265,6 +265,22 @@ describe('sprzedaż, bank, wyliczenie', () => {
     const statusy = ['queued', 'sending', 'offline_queued', 'rejected', 'failed', 'draft'];
     const d = await czytaj({ invoices: [faktura(60), ...statusy.map((ksef_status, i) => faktura(61 + i, { ksef_status, ksef_environment: null }))] });
     expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac).toEqual({ liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 5 });
+  });
+
+  it('faktury bez przyjęcia w KSeF są zebrane od początku roku do końca miesiąca, z bieżącego środowiska', async () => {
+    const f = (n: number, ksef_status: string, issue_date: string, o: Row = {}) => faktura(n, { ksef_status, issue_date, ksef_environment: null, internal_number: `FV/${n}`, origin: 'app', ...o });
+    const d = await czytaj({
+      invoices: [
+        f(60, 'rejected', '2026-01-01'), f(61, 'queued', '2026-11-30'), f(62, 'offline_queued', '2026-06-15'), f(63, 'rejected', '2025-12-31'), f(64, 'queued', '2026-12-01'),
+        f(65, 'failed', '2026-05-05', { ksef_environment: 'production' }), f(66, 'draft', '2026-11-10'), faktura(67),
+      ],
+    });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.bezPrzyjeciaWRoku.map((x) => x.numer)).toEqual(['FV/60', 'FV/62', 'FV/61']);
+    expect(wyjatki(d).otwarte.find((w) => w.klucz === `nieprzyjeta:${id(60)}:10010`)).toMatchObject({
+      tytul: 'Faktura bez przyjęcia w KSeF: FV/60', link: `/invoices/${id(60)}`,
+      powod: expect.stringContaining('Faktura sprzedaży FV/60 z 01.01.2026 na 100,10 zł netto nie jest przyjęta w KSeF, więc program jej nie policzył.'),
+    });
+    expect(wyjatki({ ...d, rodzaj: 'spolka' }).otwarte).toEqual([]);
   });
 
   it('przyjęta faktura bez środowiska zatrzymuje wiersz, zamiast zniknąć z sumy', async () => {
