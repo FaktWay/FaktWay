@@ -80,6 +80,17 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
       .resolves.toEqual({ success: true, imported: 0 });
   });
 
+  it('Z-084: faktura z historii KSeF bez notatki [import] też jest duplikatem przy imporcie z pliku', async () => {
+    tables.invoices = [{
+      ...zapisana('a0000006-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'),
+      origin: 'ksef_import', notes: 'notatka klienta', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `${NIP}-20260915-0A1B2C3D4E5F-7A`,
+    }];
+    state.plik = jpk('FV/1/2026');
+    await expect(runBulkImportFile({ importJobId: JOB, tenantId: T, filePath: PLIK, source: 'jpk_fa' }, ctx))
+      .resolves.toEqual({ success: true, imported: 0 });
+    expect(tables.invoices).toHaveLength(1);
+  });
+
   it('numer wpisany ręcznie w FaktWay nie jest dekodowany, więc nie blokuje innej faktury', async () => {
     tables.invoices = [{ ...zapisana('a0000004-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'), origin: 'app' }];
     state.plik = jpk('FV/1/2026');

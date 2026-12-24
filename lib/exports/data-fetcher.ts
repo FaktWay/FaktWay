@@ -1,6 +1,7 @@
 // lib/exports/data-fetcher.ts
 // Pobieranie danych z DB do eksportów (uniform interface)
 
+import { numerDokumentu } from '@/lib/import/numer-z-importu';
 import { fetchAdvanceSettlementRows } from '@/lib/invoices/advance-settlement';
 import {
   assertKsefExpensesReadyForPln,
@@ -484,7 +485,7 @@ async function fetchParentInvoices(
     const batch = ids.slice(from, from + 100);
     const { data, count, error } = await supabase
       .from('invoices')
-      .select('id, internal_number, ksef_number, fa3_data', { count: 'exact' })
+      .select('id, internal_number, ksef_number, origin, notes, fa3_data', { count: 'exact' })
       .eq('tenant_id', tenantId)
       .eq('direction', rows[0]!.direction)
       .eq('ksef_status', 'accepted')
@@ -497,7 +498,7 @@ async function fetchParentInvoices(
     for (const p of data) {
       if (!batch.includes(p.id)) throw new Error('Linked invoice not found in organization');
       map.set(p.id, {
-        number: p.internal_number ?? p.ksef_number ?? '',
+        number: numerDokumentu(p) ?? p.ksef_number ?? '',
         gtu: gtuMarkingsOfFa3(p.fa3_data),
         lines: gtuLinesOfFa3(p.fa3_data),
       });
@@ -628,7 +629,7 @@ function mapInvoiceRow(
   const lineProblems = [...(contentFlags.importedLineAmountProblems ?? []), ...attached.problems];
 
   return {
-    invoiceNumber: row.internal_number ?? row.ksef_number ?? '',
+    invoiceNumber: numerDokumentu(row) ?? row.ksef_number ?? '',
     currency: row.currency,
     ...exchangeRateOf(row.fa3_data),
     invoiceType: mapInvoiceKind(row.invoice_kind),

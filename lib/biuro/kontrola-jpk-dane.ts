@@ -13,6 +13,7 @@ import { poczatekOdczytu, type FakturaKsef, type FakturyFirmy, type KwotyGr } fr
 import { monthRange } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { numerDokumentu } from '@/lib/import/numer-z-importu';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -20,7 +21,7 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readAllById } from '@/lib/pagination/keyset';
 
 const KOLUMNY =
-  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, invoice_kind, invoice_type, advance_invoice_ids, ' +
+  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, notes, invoice_kind, invoice_type, advance_invoice_ids, ' +
   'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, inbox_seller_name:fa3_data->seller->>name, ' +
   'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ' +
   'receipt:fa3_data->receipt, ksef_fp:fa3_data->ksefMarkers->>fp';
@@ -36,6 +37,7 @@ interface WierszFaktury {
   vat_total: number | string | null;
   currency: string | null;
   origin: string;
+  notes: string | null;
   invoice_kind: string;
   invoice_type: string | null;
   advance_invoice_ids: string[] | null;
@@ -118,7 +120,7 @@ export async function czytajFakturyFirmy(client: SupabaseClient, tenantId: strin
     return {
       kierunek: sprzedaz ? 'sprzedaz' : 'zakupy',
       numerKsef: w.ksef_number,
-      numerDokumentu: w.internal_number,
+      numerDokumentu: numerDokumentu(w),
       kontrahent: sprzedaz ? w.buyer_name : (w.seller_name ?? w.inbox_seller_name),
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,

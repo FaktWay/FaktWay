@@ -391,6 +391,51 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     expect(fragment(await jpkFa(), '<P_2A>FV/STARA/1', '</Faktura>')).toContain('<P_18A>true</P_18A>');
   });
 
+  it.each(['FV&#47;STARA/2', 'FV&#x2F;STARA/2'])('Z-084: dawny zapis numeru %s, po uzupełnieniu JPK podaje numer z oryginału, a baza go nie zmienia', async (zapis) => {
+    const xml = flag(xml23('FV/STARA/2'), 'P_18A', '1');
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    const row = stored('FV/STARA/2');
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    Object.assign(row, { internal_number: zapis, notes: 'notatka klienta', fa3_data: { import: meta, parsed } });
+    // Komunikat odmowy też podaje numer, który klient zna z oryginału.
+    await expectJpkRefusal('FV/STARA/2', /zaimportowana przed .*uzupełnia te dane automatycznie/i);
+
+    expect((await importXml(xml, { ksef })).invoicesFailed).toBe(0);
+    expect(db.tables.invoices).toHaveLength(1);
+    expect(row.internal_number).toBe(zapis);
+
+    const fa = await jpkFa();
+    expect(fa).toContain('<P_2A>FV/STARA/2</P_2A>');
+    expect(fa).toContain('<P_2B>FV/STARA/2</P_2B>');
+    expect((await validateJpkFa(fa)).errors).toEqual([]);
+    const v7m = await jpkV7m();
+    expect(v7m).toContain('<DowodSprzedazy>FV/STARA/2</DowodSprzedazy>');
+    expect((await validateJpkV7m(v7m)).errors).toEqual([]);
+    for (const plik of [fa, v7m]) expect(plik).not.toMatch(/#47;|#x2F;/);
+  });
+
+  it('Z-084: numer wpisany ręcznie z „&#47;” zostaje w JPK dosłownie', async () => {
+    await importXml(xml23('FV/RECZNA/1'));
+    Object.assign(stored('FV/RECZNA/1'), { internal_number: 'FV&#47;RECZNA/1', origin: 'app', notes: null });
+    expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
+  });
+
+  it('Z-084: dawny zapis numeru faktury korygowanej i zaliczki też jest rozkodowany', async () => {
+    for (const numer of ['FV/PIERWOTNA/1', 'ZAL/1', 'KOR/1', 'ROZ/1']) await importXml(xml23(numer));
+    const pierwotna = stored('FV/PIERWOTNA/1');
+    const zaliczka = stored('ZAL/1');
+    Object.assign(pierwotna, { internal_number: 'FV&#47;PIERWOTNA/1' });
+    Object.assign(zaliczka, { internal_number: 'ZAL&#47;1', invoice_kind: 'advance' });
+    Object.assign(stored('KOR/1'), { invoice_kind: 'correction', parent_invoice_id: pierwotna.id });
+    Object.assign(stored('ROZ/1'), { invoice_kind: 'final', advance_invoice_ids: [zaliczka.id] });
+
+    const faktury = (await exportData()).issuedInvoices;
+    expect(faktury.map((i) => i.invoiceNumber).sort()).toEqual(['FV/PIERWOTNA/1', 'KOR/1', 'ROZ/1', 'ZAL/1']);
+    expect(faktury.find((i) => i.invoiceNumber === 'KOR/1')!.correctedInvoiceNumber).toBe('FV/PIERWOTNA/1');
+    expect(faktury.find((i) => i.invoiceNumber === 'ROZ/1')!.advanceSettlement!.map((a) => a.internal_number)).toEqual(['ZAL/1']);
+  });
+
   it('wiersz z adnotacjami nie jest nadpisywany ponownym importem (warunek uzupełnienia), bez komunikatu „uzupełniono”', async () => {
     const xml = xml23('FV/NIE/1');
     const ksef = ksefNumber();

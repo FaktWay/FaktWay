@@ -12,7 +12,7 @@ const wiersz = (n: number, o: Wiersz = {}): Wiersz => ({
   id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `K${n}`, internal_number: `FV/${n}`,
   issue_date: '2026-11-10', sale_date: '2026-11-09', net_total: 100.1, vat_total: '23.02', gross_total: 123.12, currency: 'PLN', origin: 'app', invoice_kind: 'regular',
   advance_invoice_ids: [], buyer_nip: '5252241585', buyer_name: 'Nabywca', seller_nip: '1234567890', seller_name: 'Sprzedawca', inbox_seller_name: null,
-  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, ...o,
+  amounts_unknown: null, margin: null, fx_rate: null, fx_lines: null, invoice_type: 'VAT', receipt: null, ksef_fp: null, notes: null, ...o,
 });
 
 function baza(invoices: Wiersz[], o: { bladStrony?: number; tenants?: Wiersz[]; bezSrodowiska?: number } = {}) {
@@ -67,6 +67,11 @@ describe('czytajFakturyFirmy: które faktury', () => {
 
   it('zakup ze skrzynki KSeF: nazwa sprzedawcy z metadanych', async () => {
     expect(await jedna({ direction: 'incoming', origin: 'ksef_inbox', seller_name: null, inbox_seller_name: 'Dostawca' })).toMatchObject({ kontrahent: 'Dostawca' });
+  });
+
+  it('Z-084: dawny zapis numeru z importu jest rozkodowany jak w JPK, a wpisany ręcznie zostaje', async () => {
+    expect(await jedna({ origin: 'ksef_import', internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV/1' });
+    expect(await jedna({ internal_number: 'FV&#47;1' })).toMatchObject({ numerDokumentu: 'FV&#47;1' });
   });
 
   it('czyta wszystkie strony, a błąd drugiej strony to wyjątek, nie krótsza lista', async () => {
