@@ -114,10 +114,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 const GRANTS = [
-  ['zaproszenie do firmy', () => inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }), 'insert:organization_invitations'],
-  ['przyjęcie prośby o dostęp', () => approveJoinRequestAction(REQUEST, 'member'), 'rpc:approve_join_request'],
-  ['zmiana roli na właściciela', () => changeMembershipRoleAction({ membershipId: REQUEST, newRole: 'owner' }), 'rpc:change_membership_role'],
-  ['link dla księgowej', () => createAccountantTokenAction({ name: 'Anna', email: 'anna@biuro.example', accessLevel: 'download', validForDays: 30 }), 'insert:accountant_access'],
+  ['zaproszenie do firmy', () => inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }, '11111111-1111-4111-8111-111111111111'), 'insert:organization_invitations'],
+  ['przyjęcie prośby o dostęp', () => approveJoinRequestAction(REQUEST, 'member', '11111111-1111-4111-8111-111111111111'), 'rpc:approve_join_request'],
+  ['zmiana roli na właściciela', () => changeMembershipRoleAction({ membershipId: REQUEST, newRole: 'owner' }, '11111111-1111-4111-8111-111111111111'), 'rpc:change_membership_role'],
+  ['link dla księgowej', () => createAccountantTokenAction({ name: 'Anna', email: 'anna@biuro.example', accessLevel: 'download', validForDays: 30 }, '11111111-1111-4111-8111-111111111111'), 'insert:accountant_access'],
 ] as const;
 
 describe.each(GRANTS)('%s', (_name, grant, effect) => {
@@ -164,7 +164,7 @@ describe('cofanie dostępu księgowej niczego nie nadaje, więc zostaje bez krok
   it('sesja po biometrii cofa token', async () => {
     passkeySession();
 
-    const result = await revokeAccountantTokenAction('acc-1');
+    const result = await revokeAccountantTokenAction('acc-1', '11111111-1111-4111-8111-111111111111');
 
     expect(result).toEqual({ success: true });
     expect(s.ops).toContain('update:accountant_access');

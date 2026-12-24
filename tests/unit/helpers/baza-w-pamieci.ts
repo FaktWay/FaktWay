@@ -42,6 +42,9 @@ function jsonAliases(columns: string | undefined): Array<[string, string]> {
   });
 }
 
+/** `->>` daje w PostgREST tekst, więc `true` z JSON porównuje się z „true”. */
+const tekstJson = (key: string, value: unknown): unknown => (key.includes('->>') && value != null ? String(value) : value);
+
 export function memoryClient(
   tables: MemoryTables,
   options: {
@@ -109,7 +112,7 @@ export function memoryClient(
       insert: (p: Row | Row[]) => { op = 'insert'; payload = p; return q; },
       update: (p: Row) => { op = 'update'; payload = p; return q; },
       delete: () => { op = 'delete'; return q; },
-      eq: (k: string, v: unknown) => { predicates.push((r) => valueAt(r, k) === v); return q; },
+      eq: (k: string, v: unknown) => { predicates.push((r) => tekstJson(k, valueAt(r, k)) === v); return q; },
       neq: (k: string, v: unknown) => { predicates.push((r) => r[k] !== v); return q; },
       in: (k: string, vs: unknown[]) => { predicates.push((r) => vs.includes(r[k])); return q; },
       /** Tylko wzorzec `%tekst%` (zawiera), z rozróżnianiem wielkości liter jak LIKE. */
@@ -132,10 +135,11 @@ export function memoryClient(
         } else predicates.push((r) => r[k] !== v);
         return q;
       },
-      gte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) >= String(v)); return q; },
-      lte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) <= String(v)); return q; },
-      gt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) > String(v)); return q; },
-      lt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) < String(v)); return q; },
+      // `null` nie spełnia warunku, jak w SQL (tekst „null” jest większy od każdej daty).
+      gte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) >= String(v)); return q; },
+      lte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) <= String(v)); return q; },
+      gt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) > String(v)); return q; },
+      lt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) < String(v)); return q; },
       or: (expr: string) => {
         // Kontrola proweniencji data-fetchera: przyjęte bez środowiska albo z innego.
         const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(expr);

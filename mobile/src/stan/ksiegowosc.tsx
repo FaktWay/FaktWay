@@ -15,7 +15,7 @@
  */
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 
-import type { PozycjaRozliczeniaTelefonu, TenMiesiacOdpowiedz } from '@/lib/api/kontrakt';
+import type { TenMiesiacOdpowiedz } from '@/lib/api/kontrakt';
 import type { TenMiesiacDodatki } from '@/lib/api/kontrakt-ksiegowosc';
 import type { Wynik } from '@/lib/api/rdzen';
 import { czyscPrzyKoncuSesji } from '@/stan/czyszczenie';
@@ -102,7 +102,5 @@ export function nazwaMiesiaca(miesiac: string): string {
   return MIESIAC.format(new Date(`${miesiac}-15T12:00:00Z`));
 }
 
-/** Ile zostało do zapłaty z pozycji: kwota minus to, co już zapłacono (dopłata po nowej wersji). */
-export function doZaplatyGr(p: PozycjaRozliczeniaTelefonu): number {
-  return p.kwotaGr === null ? 0 : Math.max(0, p.kwotaGr - p.zaplaconoGr);
-}
+/** Reguła w pliku bez React Native, bo używa jej też Pulpit (`lib/pulpit.ts`). */
+export { doZaplatyGr } from '@/lib/do-zaplaty';

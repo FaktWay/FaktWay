@@ -135,7 +135,8 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await wybierz('Stan', 'Czeka na odpowiedź');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
-    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: do zrobienia');
+    // Jedyny nieopisany koszt tej firmy to ten z pytania: czeka na klienta, a nie na przegląd biura (00254).
+    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
   });
 
   test('zmiana miesiąca zmienia dane i zostaje po przejściu na „Dziś”', async () => {
@@ -143,15 +144,15 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await wybierz('Miesiąc rozliczenia', monthLabel(poprzedni));
     await page.waitForURL((url) => url.pathname === '/biuro/klienci' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Wszyscy klienci biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
-    // Nieopisany koszt jest tylko w miesiącu demo. Pytanie do klienta czeka niezależnie od miesiąca (00244).
+    // Pytanie należy do miesiąca swojego kosztu (00254), a koszty z pytań są tylko w miesiącu demo.
     await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
-    await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
+    await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: zrobione');
 
     await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      '45 działalności: 36 gotowych, 9 czeka na odpowiedź, 0 do Twojej decyzji',
+      '45 działalności: 45 gotowych, 0 czeka na odpowiedź, 0 do Twojej decyzji',
       '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
     ]);
   });

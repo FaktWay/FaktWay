@@ -7,6 +7,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { countLabel, plural } from '@/lib/i18n/plural';
 
 import { DzisGrupa } from './dzis-grupa';
+import { dzienSlownie } from './dzien-slownie';
 
 type Grupa = 'do_decyzji' | 'czeka' | 'brak_dokumentow' | 'bez_ksef';
 
@@ -51,6 +52,14 @@ function zdaniePytan(w: BiuroStanMiesiacaRow, dzis: string): string {
   return `${pytania}, ${dni === 0 ? 'zadane dzisiaj' : czeka}${koszty}`;
 }
 
+function brakKsef(w: BiuroStanMiesiacaRow): string {
+  return w.ksef_certyfikat_wygasl_o === null
+    ? 'klient nie ma połączenia z KSeF'
+    : `certyfikat KSeF klienta wygasł ${dzienSlownie(w.ksef_certyfikat_wygasl_o)}`;
+}
+
+const wielkaLitera = (tekst: string) => tekst.charAt(0).toUpperCase() + tekst.slice(1);
+
 function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): string {
   switch (grupa) {
     case 'do_decyzji':
@@ -58,9 +67,9 @@ function coDoZrobienia(grupa: Grupa, w: BiuroStanMiesiacaRow, dzis: string): str
     case 'czeka':
       return zdaniePytan(w, dzis);
     case 'brak_dokumentow':
-      return `Dokumenty nie są oznaczone jako kompletne${w.ksef_podlaczony ? '' : '; klient nie ma połączenia z KSeF'}`;
+      return `Dokumenty nie są oznaczone jako kompletne${w.ksef_podlaczony ? '' : `; ${brakKsef(w)}`}`;
     case 'bez_ksef':
-      return 'Klient nie ma połączenia z KSeF';
+      return wielkaLitera(brakKsef(w));
   }
 }
 

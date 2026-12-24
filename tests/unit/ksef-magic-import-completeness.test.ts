@@ -16,6 +16,8 @@ type StoredInvoice = {
   ksef_number: string | null;
   ksef_status: string;
   ksef_environment: string | null;
+  origin?: string;
+  notes?: string | null;
 };
 
 const parsedInvoice: ParsedInvoice = {
@@ -203,6 +205,48 @@ describe('magic KSeF import completeness', () => {
     expect(result).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
     expect(result.warnings).toContainEqual(expect.stringContaining('Pominięto duplikat (DB, KSeF)'));
     expect(db.invoiceInsertCount).toBe(0);
+  });
+
+  describe('Z-084: numer zapisany w bazie odwołaniem do znaku', () => {
+    const dawna = (patch: Partial<StoredInvoice> = {}): StoredInvoice => ({
+      ...storedInvoice('KSEF-TEST-1'), internal_number: 'FV&#47;1/2026', origin: 'ksef_import', notes: null, ...patch,
+    });
+    const przebieg = async (wiersz: StoredInvoice, pozycje = ['stored-1'], numer = parsedInvoice.invoiceNumber) => {
+      const db = database([{ ...wiersz }], pozycje);
+      mocks.createAdminClient.mockReturnValue(db.client);
+      const wynik = await importHistory([{ ...parsedInvoice, invoiceNumber: numer }]);
+      expect(db.invoiceInsertCount).toBe(0);
+      expect(db.invoices).toEqual([wiersz]);
+      return wynik;
+    };
+
+    it.each<[string, Partial<StoredInvoice>]>([
+      ['z historii KSeF', {}],
+      ['zapis szesnastkowy', { internal_number: 'FV&#x2F;1/2026' }],
+      ['z importu pliku', { origin: 'file_import' }],
+      ['dawny import ze śladem tylko w notatce', { origin: 'app', notes: '[import] ksef_history job=dawny' }],
+    ])('%s: potwierdzony duplikat bez błędu', async (_opis, patch) => {
+      const wynik = await przebieg(dawna(patch));
+      expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
+      expect(wynik.warnings).toContain('Pominięto duplikat (DB, KSeF): KSEF-TEST-1');
+    });
+
+    it('numer, który także w KSeF ma dosłowne „&#47;”, zgadza się bez dekodowania', async () => {
+      expect(await przebieg(dawna(), ['stored-1'], 'FV&#47;1/2026')).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
+    });
+
+    it.each<[string, Partial<StoredInvoice>, string[], string]>([
+      ['numer wpisany ręcznie', { origin: 'app' }, ['stored-1'], '(nagłówek)'],
+      ['numer wpisany ręcznie, „[import]” w środku notatki', { origin: 'app', notes: 'uwaga [import]' }, ['stored-1'], '(nagłówek)'],
+      ['numer po rozkodowaniu dalej inny', { internal_number: 'FV&#47;2/2026' }, ['stored-1'], '(nagłówek)'],
+      ['inne środowisko', { ksef_environment: 'production' }, ['stored-1'], '(nagłówek)'],
+      ['nieprzyjęta w KSeF', { ksef_status: 'draft' }, ['stored-1'], '(nagłówek)'],
+      ['inna liczba pozycji', {}, ['stored-1', 'stored-1'], '(pozycje: niezgodna lub nieznana liczba)'],
+    ])('%s: odmowa jak dotąd', async (_opis, patch, pozycje, powod) => {
+      const wynik = await przebieg(dawna(patch), pozycje);
+      expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: 1 });
+      expect(wynik.warnings).toContain(`FV/1/2026: nie można potwierdzić kompletności duplikatu KSeF KSEF-TEST-1 ${powod}`);
+    });
   });
 
   it('does not accept a matching KSeF number when the line read sees no rows', async () => {

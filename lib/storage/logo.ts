@@ -155,6 +155,11 @@ export async function tenantLogoExists(key: string, tenantId: string): Promise<b
 /** Usuwa jeden plik logo tej firmy. Brak obiektu to sukces (ponowienie po udanym usunięciu). */
 export async function deleteTenantLogo(key: string, tenantId: string): Promise<void> {
   assertLogoKey(key, tenantId);
+  await usunObiektLogo(key);
+}
+
+/** Samo usunięcie obiektu, wspólne z logo biura (`logo-biura.ts`). Klucza nie sprawdza: robi to wywołujący. */
+export async function usunObiektLogo(key: string): Promise<void> {
   const { bucketName } = getR2Config();
   try {
     await getR2Client().send(new DeleteObjectCommand({ Bucket: bucketName, Key: key }));

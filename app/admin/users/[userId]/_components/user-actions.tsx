@@ -119,7 +119,9 @@ export function UserActions({ userId, isSuspended }: Props) {
               Firmy, których user jest właścicielem, <strong>zostają i działają
               dalej</strong> — jeśli jest jedynym właścicielem, najpierw dodaj
               firmie innego albo zleć usunięcie firmy
-              (docs/support/escalation-matrix.md). Wpisz
+              (docs/support/escalation-matrix.md). Biuro rachunkowe, w którym
+              nie pracuje nikt inny, zniknie razem z kontem; biuro bez innego
+              właściciela trzeba potem uzupełnić w /admin/biura. Wpisz
               <code className="mx-1 rounded bg-foreground/10 px-1 py-0.5 text-xs font-mono">
                 DELETE
               </code>

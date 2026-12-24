@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { logAuditSystem } from '@/lib/audit/log-system';
-import { anonymizeUserAuditLogs, findUserDeletionForeignKeyBlockers } from '@/lib/gdpr/account-deletion-steps';
+import { anonymizeUserAuditLogs, findUserDeletionForeignKeyBlockers, usunBiuraBezNikogo } from '@/lib/gdpr/account-deletion-steps';
 import { findOrganizationsBlockingDeletion } from '@/lib/gdpr/deletion-blockers';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { deleteUserSupportConversations } from '@/lib/support/retention';
@@ -222,7 +222,18 @@ export async function deleteUserGdprAction(
     return { success: false, error: 'Nie udało się usunąć rozmów z czatem pomocy; konto nie zostało usunięte' };
   }
 
-  // Krok 4: usuń konto z auth.users (cascada wpieprza notki, kontrahentów
+  // Krok 4: biura rachunkowe, w których nie zostaje nikt (Z-059), tak samo jak
+  // w ścieżce samoobsługowej. Biuro z innym pracownikiem działa dalej.
+  try {
+    await usunBiuraBezNikogo(supabase, userId);
+  } catch {
+    return {
+      success: false,
+      error: 'Nie udało się sprawdzić albo usunąć biura rachunkowego tej osoby; konto nie zostało usunięte. Spróbuj ponownie.',
+    };
+  }
+
+  // Krok 5: usuń konto z auth.users (cascada wpieprza notki, kontrahentów
   // gdzie user był created_by, etc.). Audyt zachowuje user_id w `audit_logs`
   // (snapshot ID po deletion).
   //

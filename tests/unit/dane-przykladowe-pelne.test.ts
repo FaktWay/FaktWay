@@ -134,9 +134,9 @@ describe('T4 Pulpit: loadery kart na atrapie dają pełne wyniki', () => {
     expect(await readTenantVatExemption(sb, T)).toBeNull();
     const series = await getSalesSeries(sb, T, NOW, { months: 12, withPrevYear: false });
     expect(series.vatSeries).toHaveLength(12);
-    expect(series.vatSeries.every((v) => v > 0)).toBe(true);
+    expect(series.vatSeries.every((v) => v !== null && v > 0)).toBe(true);
     // Stawka 23%: VAT należny miesiąca to ~23% netto (bez korekt dokładnie).
-    series.vatSeries.forEach((vat, i) => expect(vat / series.netSeries[i]!).toBeCloseTo(0.23, 2));
+    series.vatSeries.forEach((vat, i) => expect(vat! / series.netSeries[i]!).toBeCloseTo(0.23, 2));
   });
 
   it('wariant „zwolniony z VAT” (tylko testy): podstawa w tenants, VAT 0, limit poniżej progu', async () => {
@@ -344,7 +344,7 @@ describe('T5 spójność: firma usługowa, liczby i daty względem now', () => {
       const series = await getSalesSeries(sb, T, now, { months: 12, withPrevYear: true });
       expect(series.netSeries.every((v) => v > 0)).toBe(true);
       expect(series.prevSeries.every((v) => v > 0)).toBe(true);
-      expect(series.vatSeries.every((v) => v > 0)).toBe(true);
+      expect(series.vatSeries.every((v) => v !== null && v > 0)).toBe(true);
 
       const recent = warsawMonthWindow(now, 12);
       const costs = await getCostsWithKsefPurchases(sb, T, recent);

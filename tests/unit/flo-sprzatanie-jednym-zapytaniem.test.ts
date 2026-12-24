@@ -63,6 +63,8 @@ function condition(column: string, raw: string): (row: Row) => boolean {
       return (row) => row[column] != null && String(row[column]) === value;
     case 'lt':
       return (row) => row[column] != null && String(row[column]) < value;
+    case 'gt':
+      return (row) => row[column] != null && String(row[column]) > value;
     case 'gte':
       return (row) => row[column] != null && String(row[column]) >= value;
     case 'in': {
@@ -87,6 +89,7 @@ function server(
   tables: Record<string, Row[]>,
   /** Które żądanie ma paść — po treści zapisu, żeby nie zależeć od kształtu adresu. */
   failWhen?: (method: string, body: Row | null) => boolean,
+  failure = { code: '57014', message: 'canceling statement due to statement timeout' },
 ) {
   const sent: Sent[] = [];
   const client = createClient('https://database.example.invalid', 'synthetic-local-key', {
@@ -100,8 +103,8 @@ function server(
 
         if (failWhen?.(method, body)) {
           return Response.json(
-            { code: '57014', message: 'canceling statement due to statement timeout', details: null, hint: null },
-            { status: 500 },
+            { ...failure, details: null, hint: null },
+            { status: failure.code === '23505' ? 409 : 500 },
           );
         }
 
@@ -126,7 +129,12 @@ function server(
             : Object.fromEntries(columns.map((c) => [c, row[c] ?? null]));
 
         if (method === 'GET') {
-          const page = matching.slice(0, MAX_ROWS).map(project);
+          // Odczyt stronami po kluczu (Z-069): kolejność i limit jak w bazie.
+          if (url.searchParams.get('order') === 'id.asc') {
+            matching.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+          }
+          const limit = Math.min(MAX_ROWS, Number(url.searchParams.get('limit') ?? MAX_ROWS));
+          const page = matching.slice(0, limit).map(project);
           return Response.json(page, {
             headers: { 'content-range': contentRange(page.length, matching.length) },
           });
@@ -187,8 +195,10 @@ function stuckCards(n: number): Row[] {
     tenant_id: uuid(9, i % 7),
     // Różne rodzaje: wpis audytu ma nieść rodzaj TEJ karty.
     kind: i % 3 === 0 ? 'payment.confirm' : 'payment.chase',
+    topic_key: `sprawa:${i}`,
     status: 'executing',
     expires_at: FUTURE,
+    created_at: PAST,
     approved_at: LONG_AGO,
     dismissed_reason: null,
   }));
@@ -215,9 +225,9 @@ function jobContext() {
   return { ctx: { logger } as unknown as JobContext, logger };
 }
 
-/** Żądania strażnika zawieszonych kart — jedyne, które dotyczą stanu „wykonuję”. */
+/** Zapisy strażnika zawieszonych kart — jedyne, które dotyczą stanu „wykonuję”. */
 function releaseRequests(sent: readonly Sent[]): Sent[] {
-  return sent.filter((s) => new URL(s.url).searchParams.get('status') === 'eq.executing');
+  return sent.filter((s) => s.method === 'PATCH' && new URL(s.url).searchParams.get('status') === 'eq.executing');
 }
 
 /** Zapis wygaszający karty — niezależnie od tego, jak wygląda jego adres. */
@@ -335,6 +345,45 @@ describe('FLO-01 — strażnik kart porzuconych w „wykonuję”', () => {
     expect(second.released).toBe(0);
     expect(proposals).toEqual(afterFirst);
     expect(audit).not.toHaveBeenCalled();
+  });
+});
+
+describe('Z-069 — karta, której sprawa dostała nowszą kartę w trakcie sprzątania', () => {
+  const kolizja = { code: '23505', message: 'duplicate key value violates unique constraint "flo_proposals_topic_live"' };
+
+  it('kolizja na zapisie: zastąpiona karta gaśnie, a druga firma odzyskuje swoją', async () => {
+    const [zastapiona, drugiej] = stuckCards(2) as [Row, Row];
+    const proposals = [zastapiona, drugiej];
+    let zapisy = 0;
+    const db = server({ flo_proposals: proposals }, (method, body) => {
+      if (!isRelease(method, body) || ++zapisy > 1) return false;
+      // Nowsza karta powstała po odczycie strażnika, a przed jego zapisem.
+      proposals.push({ ...zastapiona, id: uuid(5, 1), status: 'open', approved_at: null, created_at: LONG_AGO });
+      return true;
+    }, kolizja);
+
+    const result = await runFloTick(undefined, NOW, db.client, noTenants());
+
+    expect(result).toMatchObject({ released: 1, failedCleanup: [] });
+    expect(zapisy).toBe(2);
+    expect(proposals.map((p) => [p.status, p.dismissed_reason])).toEqual([
+      ['expired', 'stale'], ['approved', null], ['open', null],
+    ]);
+  });
+
+  it('kolizja, która nie mija, kończy się awarią kroku po trzech próbach, a nie pętlą', async () => {
+    let zapisy = 0;
+    const db = server({ flo_proposals: stuckCards(1) }, (method, body) => {
+      if (!isRelease(method, body)) return false;
+      zapisy += 1;
+      return true;
+    }, kolizja);
+
+    const result = await runFloTick(undefined, NOW, db.client, noTenants());
+
+    expect(result).toMatchObject({ released: 0, failedCleanup: ['release'] });
+    expect(zapisy).toBe(3);
+    expect(captureException).toHaveBeenCalledOnce();
   });
 });
 

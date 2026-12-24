@@ -30,6 +30,8 @@ const RYCZALT: Profil = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
+  inneOsoby: 'nie',
+  wylaczenieUlg: 'nie',
 };
 
 function wersja(nadpisz: Partial<WersjaProfilu>): WersjaProfilu {
@@ -175,7 +177,7 @@ describe('fail-closed', () => {
       zus_od: null, chorobowe: false, nrs_zus: null,
     };
     expect(await czytajWersjeProfilu(klient({ data: [wiersz], error: null }), 'f')).toEqual([
-      { id: 'p1', validFrom: '2027-01-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null, chorobowe: false, najem: false, nrsZus: null },
+      { id: 'p1', validFrom: '2027-01-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null, chorobowe: false, najem: false, nrsZus: null, inneOsoby: null, wylaczenieUlg: null },
     ]);
     expect(await czytajWersjeProfilu(klient({ data: null, error: { code: 'PGRST205', message: 'brak tabeli' } }), 'f')).toEqual([]);
     await expect(czytajWersjeProfilu(klient({ data: null, error: { code: '57014', message: 'timeout' } }), 'f')).rejects.toThrow(

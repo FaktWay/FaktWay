@@ -1,0 +1,296 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
+import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
+import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { czytajWersjeProfilu, ETAPY_ZUS, profilSchema, type EtapZus, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { niezaplacone, trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
+import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
+import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
+
+import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+
+/**
+ * Z-099: składki społeczne tylko przy odpowiedzi „nie” na pytania z ustawień podatkowych.
+ * Ścieżka jak na ekranie biura: wiersz `tax_profiles`, prawdziwy `czytajWersjeProfilu`,
+ * `czytajTenMiesiac` i `kwotyKlienta`. Atrapy: baza, rola pracownika i dokumenty ksiąg.
+ */
+
+type Wiersz = Record<string, unknown>;
+const m = vi.hoisted(() => ({ profile: [] as Record<string, unknown>[], brakKolumn: [] as string[], zapytania: [] as string[], faktury: [] as unknown[], rozliczenia: [] as unknown[] }));
+
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
+  ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
+  widziKwotyBiura: async () => true,
+  firmaMaBiuro: async () => true,
+}));
+const ksiega = (rok: number, wersje: readonly WersjaProfilu[]) => ({ rok, faktury: m.faktury as FakturaEwidencji[], wpisy: [], wersje, kursy: new Map() });
+type Opcje = { wersje: readonly WersjaProfilu[] };
+vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
+  czytajEwidencje: async (_c: unknown, _t: string, rok: number, o: Opcje) => ({ ok: true, ewidencja: zbudujEwidencje(ksiega(rok, o.wersje)) }),
+}));
+vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({
+  czytajKpir: async (_c: unknown, _t: string, rok: number, o: Opcje) => ({ ok: true, kpir: zbudujKpir({ ...ksiega(rok, o.wersje), koszty: [] }) }),
+}));
+const VAT = { ok: true as const, doZaplatyGr: 123_400, liczbaSprzedazy: 1, liczbaZakupow: 0 };
+vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ksiegowosc/vat-dane')>()),
+  czytajVat: async () => ({ ok: true, miesiac: '2026-11', nadwyzka: { zl: 0, zrodlo: 'brak' }, wynik: VAT }),
+}));
+
+const Z_PLIKU = { ...PARAMETRY };
+const podstaw = (rok: number, p: ParametryRoku) => void ((PARAMETRY as Record<number, ParametryRoku>)[rok] = p);
+beforeAll(() => {
+  for (const [rok, zPliku] of Object.entries(Z_PLIKU)) {
+    const p = structuredClone(zeStopaFunduszuPracy(zPliku, STOPA_FUNDUSZU_PRACY_PB));
+    for (const sekcja of Object.values(p)) if (typeof sekcja === 'object') sekcja.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    podstaw(Number(rok), p);
+  }
+});
+afterAll(() => {
+  for (const [rok, p] of Object.entries(Z_PLIKU)) podstaw(Number(rok), p);
+});
+
+const baza = {
+  from: (tabela: string) => {
+    if (tabela === 'tax_profiles') {
+      let kolumny: string[] = [];
+      const l = {
+        select: (k: string) => ((kolumny = k.split(', ')), m.zapytania.push(k), l),
+        eq: () => l,
+        // Jak PostgREST: nieznana kolumna to błąd, a odpowiedź ma tylko kolumny z zapytania.
+        order: async () =>
+          kolumny.some((k) => m.brakKolumn.includes(k))
+            ? { data: null, error: { code: '42703', message: 'column does not exist' } }
+            : { data: m.profile.map((w) => Object.fromEntries(kolumny.map((k) => [k, w[k] ?? null]))), error: null },
+      };
+      return l;
+    }
+    const l: Record<string, unknown> = {};
+    for (const metoda of ['select', 'eq', 'lte', 'or', 'order']) l[metoda] = () => l;
+    l.range = async () => ({ data: m.rozliczenia, count: m.rozliczenia.length, error: null });
+    return l;
+  },
+} as unknown as SupabaseClient;
+
+const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie' };
+const wiersz = (z: Wiersz = {}): Wiersz => ({
+  id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, ...z,
+});
+const ustaw = (...wiersze: Wiersz[]) => void (m.profile = wiersze.map(wiersz));
+
+async function policz(miesiac = '2026-11') {
+  const dane = await czytajTenMiesiac(baza, 't1', miesiac, { odbiorca: { biuro: 'pracownik' } });
+  if (!dane.ok) throw new Error(dane.braki.join(' '));
+  const pozycja = (rodzaj: RodzajRozliczenia) => dane.pozycje.find((x) => x.rodzaj === rodzaj);
+  const spoleczne = pozycja('zus_spoleczne')!;
+  return { dane, pozycja, spoleczne, klient: kwotyKlienta(dane).find((p) => p.rodzaj === 'zus_spoleczne') };
+}
+const brak = async (miesiac?: string) => {
+  const { spoleczne, klient } = await policz(miesiac);
+  if (spoleczne.ok) throw new Error(`kwota ${spoleczne.kwotaGr} zamiast braku`);
+  expect(klient).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: spoleczne.brak });
+  return spoleczne.brak;
+};
+const kwota = async (miesiac?: string) => {
+  const { spoleczne } = await policz(miesiac);
+  if (!spoleczne.ok) throw new Error(spoleczne.brak);
+  return [spoleczne.kwotaGr, spoleczne.wejsciaHash];
+};
+
+beforeEach(() => {
+  m.brakKolumn = [];
+  m.zapytania = [];
+  m.rozliczenia = [];
+  m.faktury = ['2026-10-10', '2026-11-10'].map((dzien) => ({
+    id: `f-${dzien}`, numer: `FV/${dzien}`, dataWystawienia: dzien, dataSprzedazy: dzien, rodzaj: 'zwykla', nettoGr: 1_000_000, waluta: 'PLN', numerKsef: null, fp: false,
+    kontrahent: { kraj: 'PL', identyfikator: '1234567890', nazwa: 'Klient', adres: 'ul. Prosta 1, 00-001 Warszawa' }, rozliczoneZaliczkiGr: 0, pozycje: null,
+  }) satisfies FakturaEwidencji);
+});
+
+const GDZIE = 'w Księgowości, w zakładce „Ustawienia podatkowe”, w części „Składki ZUS”';
+const INNE = 'inne osoby';
+const WYLACZENIE = 'inną działalność i byłego pracodawcę';
+
+describe('odpowiedzi na pytania przy składkach społecznych', () => {
+  // Kwoty i skróty z kodu sprzed Z-099.
+  it.each([
+    ['preferencyjne z chorobowym', {}, 45_618, '92ed3f8f517d7b3913349c428a426bf217b6536d5c99a8f1e33f043ef821a0e6'],
+    ['pełne z chorobowym', { zus_etap: 'pelny', zus_od: null }, 192_676, 'a96411119d1efde49ccdb0483f75d6d0d3df1b1a75e7fe2c579e0cb994aa195c'],
+    ['ulga na start', { zus_etap: 'ulga_na_start', zus_od: '2026-09-01', chorobowe: false }, 0, '5adcb1d1f14449bc74bf030272ca03aac2c5a6764058324f893d0910c4e062bd'],
+    ['etat obok', { zus_etap: 'etat_obok', zus_od: null, chorobowe: false }, 0, 'ef7770ac2cff0b808852240c611529aa1a1744b7cce7a39126d71aacc1cf4975'],
+  ])('„nie” przy obu: %s bez zmian kwoty i skrótu', async (_nazwa, z, kwotaGr, skrot) => {
+    ustaw({ ...NIE, ...z });
+    expect(await kwota()).toEqual([kwotaGr, skrot]);
+  });
+
+  it('preferencyjne z „nie” dochodzą do kwoty klienta biura: 456,18 zł', async () => {
+    ustaw(NIE);
+    expect((await policz()).klient).toMatchObject({ stan: 'kwota', kwotaGr: 45_618 });
+  });
+
+  const ODPOWIEDZI = [null, 'tak', 'nie_wiem'] as const;
+  const Z_WYLACZENIEM: readonly EtapZus[] = ['ulga_na_start', 'preferencyjny'];
+  const etapWiersza = (e: EtapZus) => ({ zus_etap: e, zus_od: Z_WYLACZENIEM.includes(e) ? '2026-09-01' : null });
+
+  it.each(ETAPY_ZUS.filter((e) => e !== 'maly_zus_plus').flatMap((e) => ODPOWIEDZI.map((o) => [e, o] as const)))(
+    'inne osoby w ZUS, etap %s, odpowiedź %s: brak z powodem i miejscem',
+    async (etap, odpowiedz) => {
+      ustaw({ ...NIE, ...etapWiersza(etap), zus_inne_osoby: odpowiedz });
+      const powod = await brak();
+      expect(powod).toContain(INNE);
+      expect(powod).toContain('składek społecznych za listopad 2026 nie liczymy');
+      expect(powod).toContain(GDZIE);
+    },
+  );
+
+  it.each(Z_WYLACZENIEM.flatMap((e) => ODPOWIEDZI.map((o) => [e, o] as const)))('wyłączenie ulgi, etap %s, odpowiedź %s: brak z powodem i miejscem', async (etap, odpowiedz) => {
+    ustaw({ ...NIE, ...etapWiersza(etap), zus_wylaczenie_ulg: odpowiedz });
+    const powod = await brak();
+    expect(powod).toContain(WYLACZENIE);
+    expect(powod).toContain('składek społecznych za listopad 2026 nie liczymy');
+    expect(powod).toContain(GDZIE);
+  });
+
+  it('do silnika prowadzi tylko odczyt, który podaje brak odpowiedzi wprost', async () => {
+    const pliki = ['app', 'lib', 'components'].flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).map((p) => `${k}/${p}`)).filter((p) => /\.tsx?$/.test(p));
+    const zawiera = (wzor: RegExp) => pliki.filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
+    // Zapis w akcji czyta wiersz z powrotem przez `zWiersza`.
+    expect(zawiera(/from\('tax_profiles'\)/)).toEqual(['app/actions/ksiegowosc-profil.ts', 'lib/ksiegowosc/profil.ts']);
+    expect(zawiera(/import [^;]*\bskladkiSpoleczne\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac.ts']);
+    expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
+    expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);
+    ustaw({});
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
+    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg]).toEqual([null, null]);
+  });
+
+  it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {
+    for (const etap of ['pelny', 'etat_obok'] as const) {
+      ustaw({ ...NIE, ...etapWiersza(etap), zus_wylaczenie_ulg: null });
+      expect((await policz()).spoleczne.ok, etap).toBe(true);
+    }
+  });
+
+  it('odpowiedź w nowszej wersji nie działa wstecz, a powód wskazuje wersję bez odpowiedzi', async () => {
+    ustaw({}, { ...NIE, id: 'p2', valid_from: '2026-11-01' });
+    expect((await policz()).spoleczne.ok).toBe(true);
+    expect(await brak('2026-10')).toContain('W ustawieniach podatkowych od 01.01.2026 brakuje odpowiedzi');
+  });
+
+  it('przed migracją: odczyt działa bez nowych kolumn i daje brak, bez 00168 też', async () => {
+    ustaw({});
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
+    expect(await brak()).toContain(INNE);
+    expect(m.zapytania.at(-1)).toContain('najem');
+    m.brakKolumn.push('najem');
+    expect(await brak()).toContain(INNE);
+  });
+});
+
+// Rok składkowy wypadkowej trwa od kwietnia do marca: w styczniu-marcu 2027 liczy się 2025 r., od kwietnia 2026 r.
+describe('10 ubezpieczonych a rok składkowy', () => {
+  it('pytanie i powód obejmują oba poprzednie lata', async () => {
+    const { pytaniaEtapu } = await import('@/lib/ksiegowosc/skladki-pytania');
+    ustaw({ ...NIE, zus_inne_osoby: 'tak' });
+    for (const tekst of [pytaniaEtapu('pelny')[0]!.pytanie, await brak()]) expect(tekst).toContain('w jednym z dwóch poprzednich lat');
+  });
+
+  it.each(['2027-01', '2027-02', '2027-03', '2027-04'])('%s: „tak” to brak, także przy ustawieniach z poprzedniego roku', async (miesiac) => {
+    ustaw({ ...NIE, zus_inne_osoby: 'tak' });
+    expect(await brak(miesiac)).toContain(INNE);
+  });
+});
+
+describe('Mały ZUS plus', () => {
+  const MALY = { ...NIE, zus_etap: 'maly_zus_plus', zus_od: null };
+
+  it('zapisuje się jako etap, bez daty', () => {
+    const w = { validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'maly_zus_plus', zusOd: null, chorobowe: true, nrsZus: null, inneOsoby: 'nie' };
+    expect(profilSchema.safeParse(w).success).toBe(true);
+  });
+
+  it.each([null, '2025-01-01', '2026-11-01', '2026-11-15', '2027-01-01'])('zawsze brak, także z datą etapu %s', async (zusOd) => {
+    ustaw({ ...MALY, zus_od: zusOd });
+    const powod = await brak();
+    expect(powod).toContain('Mały ZUS plus');
+    expect(powod).toContain('dochodu z poprzedniego roku');
+    expect(powod).toContain('składek społecznych za listopad 2026 nie liczymy');
+  });
+
+  it.each(['ryczalt', 'skala', 'liniowy'])('zdrowotna, podatek i VAT jak przy innym etapie z tymi samymi zapłatami (%s)', async (forma) => {
+    m.rozliczenia = [{
+      id: 'r1', okres: '2026-10-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr: 45_618, termin: '2026-11-20', status: 'zaplacone', wejscia_hash: 'x',
+      zatwierdzone_o: '2026-11-15T10:00:00Z', zaplacone_o: '2026-11-15', spoleczne_bez_fp: 45_618,
+    }];
+    const z = { forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null };
+    const reszta = async () => {
+      const { dane } = await policz();
+      return dane.pozycje.filter((p) => p.rodzaj !== 'zus_spoleczne');
+    };
+    ustaw({ ...NIE, ...z });
+    const wzor = await reszta();
+    expect(wzor.map((p) => [p.rodzaj, p.ok])).toEqual([[forma === 'ryczalt' ? 'ryczalt' : 'pit', true], ['zdrowotna', true], ['vat', true]]);
+    ustaw({ ...MALY, ...z });
+    expect(await reszta()).toEqual(wzor);
+    // Tak samo brak odpowiedzi zabiera tylko składki społeczne.
+    ustaw({ ...z });
+    expect(await reszta()).toEqual(wzor);
+  });
+});
+
+describe('treść powodów (NZ-TRESC-04)', () => {
+  // Te same zasady co w tests/filtr/niezmienniki/braki.test.ts, który odpowiedzi nie zna.
+  const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|powinieneś|powinnaś|należy|zalecamy|radzimy|wybierz\p{L}*|lepiej|uzupełnij|sprawdź|dodaj|wpisz|zmień|przejdź|ustaw|podaj|popraw|zaznacz)(?![\p{L}])/iu;
+
+  it('każdy powód ma nazwę braku w pierwszym zdaniu i skutek, bez trybu rozkazującego i długich myślników', async () => {
+    const powody = new Set<string>();
+    for (const zus_etap of ETAPY_ZUS) {
+      for (const pole of ['zus_inne_osoby', 'zus_wylaczenie_ulg']) {
+        for (const odpowiedz of [null, 'tak', 'nie_wiem']) {
+          ustaw({ ...NIE, zus_etap, zus_od: '2026-09-01', [pole]: odpowiedz });
+          const { spoleczne } = await policz();
+          if (!spoleczne.ok) powody.add(spoleczne.brak);
+        }
+      }
+    }
+    expect(powody.size).toBe(7);
+    for (const powod of powody) {
+      expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/ustawie|etap/iu);
+      expect(powod).toMatch(/składek społecznych za listopad 2026 nie liczymy/);
+      expect(powod).not.toMatch(ZAKAZANE);
+      expect(powod).not.toMatch(/[—–]/);
+    }
+  });
+});
+
+describe('zmiana odpowiedzi w trakcie miesiąca', () => {
+  const zmiana = (z: Wiersz) => ustaw(NIE, { ...NIE, id: 'p2', valid_from: '2026-11-15', ...z });
+
+  it.each([{ zus_inne_osoby: 'tak' }, { zus_wylaczenie_ulg: 'nie_wiem' }])('%o: brak tego miesiąca, a poprzedni bez zmian', async (z) => {
+    zmiana(z);
+    expect(await brak()).toContain('zmieniają się w trakcie miesiąca (od 15.11.2026)');
+    expect((await policz('2026-10')).spoleczne.ok).toBe(true);
+  });
+
+  it('nowa wersja z tymi samymi odpowiedziami niczego nie zatrzymuje', async () => {
+    zmiana({ stawka_domyslna: 850 });
+    expect((await policz()).spoleczne).toMatchObject({ ok: true, kwotaGr: 45_618 });
+  });
+});
+
+describe('przypomnienie o terminie', () => {
+  it.each(['ulga_na_start', 'preferencyjny', 'maly_zus_plus'])('etap %s: składki społeczne bez kwoty, zdrowotna z kwotą', async (etap) => {
+    ustaw({ zus_etap: etap, zus_od: '2026-09-01' });
+    const { dane } = await policz();
+    const wynik = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: dane.pozycje, profil: dane.ok ? dane.wynik.profil : (null as never) });
+    expect(wynik).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: expect.any(Number) }]);
+    const { tresc } = trescTerminu({ miesiac: '2026-11', termin: dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')!.termin!, dni: 5, pozycje: wynik });
+    expect(tresc).toMatch(/składki społeczne, składka zdrowotna \d/);
+  });
+});

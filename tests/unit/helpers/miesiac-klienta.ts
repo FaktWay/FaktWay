@@ -19,8 +19,10 @@ export const SKLADKI = [
   { ok: true, rodzaj: 'zus_spoleczne', kwotaGr: 42_086, spoleczneBezFpGr: 42_086, termin: TERMIN, wejscia: {}, wejsciaHash: 'a' },
   { ok: true, rodzaj: 'zdrowotna', kwotaGr: 49_835, termin: TERMIN, wejscia: {}, wejsciaHash: 'b' },
 ];
-export const wyliczenie = (pozycje: unknown[] = SKLADKI) =>
-  ({ ok: true, wynik: {}, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] }) as unknown as DaneMiesiaca;
+/** Ryczałt z przychodem od stycznia pod pierwszym progiem: przy innym składka zdrowotna klienta biura ma „brak” (Z-102). */
+export const WYNIK_RYCZALTU = { miesiac: '2026-11', profil: { forma: 'ryczalt' }, zdrowotna: { przychodNarastajacoGr: 3_000_000 } };
+export const wyliczenie = (pozycje: unknown[] = SKLADKI, wynik: unknown = WYNIK_RYCZALTU) =>
+  ({ ok: true, wynik, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] }) as unknown as DaneMiesiaca;
 
 export const ok = <T>(dane: T) => ({ ok: true as const, dane });
 export const blad = (komunikat: string) => ({ ok: false as const, komunikat });

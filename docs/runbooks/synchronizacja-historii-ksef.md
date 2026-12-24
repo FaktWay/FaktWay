@@ -59,6 +59,21 @@ uzupełnienia — pozycja wraca do kolejki i silnik w trybie uzupełnienia (bez
 katalogów) dopisuje brakujące. Nagłówek bez pozycji nie przejdzie jego
 sprawdzenia liczby pozycji i po 3 próbach trafia do operatora (`save_failed`).
 
+**Dawny zapis numeru (Z-084).** Uzupełnienie wymaga tego samego numeru faktury. Numer
+z importu zapisany dawniej z odwołaniem do znaku (`FV&#47;1`) liczy się jak `FV/1`,
+a w bazie zostaje bez zmian. Pozycje, które utknęły na nim wcześniej, same nie wrócą:
+`metadata_mismatch` (szczegół „plik: FV&#47;1 …”, próba sprzed 22.12.2026) oraz `repair_failed`
+albo `save_failed` (szczegół zwykle zawiera „(nagłówek)”). Numer faktury w bazie ma „&#”.
+Po wdrożeniu sprawdź je przez `pozycje <firma> blocked <powód>` i zwolnij przez `odblokuj`.
+Pozycja powiązana z dawnym importem tej samej faktury, z „&#” w numerze w bazie, wraca wtedy
+jako naprawa (`repair_content`), niezależnie od powodu; bez tego skończyłaby jako `already_present`.
+Uzupełnienie zapisuje przy takiej fakturze numer z oryginału (`fa3_data.numerZOryginalu`)
+i ten numer podają JPK i ewidencja. Bez niego podają zapis z bazy, bo „&#47;” zapisane
+po 22.12.2026 to prawdziwa część numeru. Korekta JPK za okres złożony przed uzupełnieniem
+może mieć przy zapisie szesnastkowym (`FV&#x2F;1`) inny numer dowodu niż plik pierwotny; poprawny jest nowy.
+Tak samo ponowny CSV, EDI++ i Comarch, tu także przy zapisie dziesiętnym: program księgowej może
+pokazać fakturę wczytaną już pod dawnym numerem jako drugi dokument.
+
 ## 2. Budżet i ustępowanie
 
 KSeF pozwala na (NIP, IP): 20 zapytań o metadane/h i 64 pobrania/h (16/min).

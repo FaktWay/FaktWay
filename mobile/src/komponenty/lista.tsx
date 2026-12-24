@@ -306,10 +306,11 @@ export function Wiersz({
           {tytul}
         </Tekst>
         {kategoria ? (
-          <View style={styles.zKategoria}>
+          // Przy dużym tekście plakietka zajmuje cały wiersz, a podtytuł obok niej łamał się po jednej literze (Z-045).
+          <View style={duzyTekst ? styles.zKategoriaPionowo : styles.zKategoria}>
             <Kategoria nazwa={kategoria} />
             {podtytul ? (
-              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna} style={styles.rozciagniety}>
+              <Tekst styl="footnote" kolor="etykietaDrugorzedna" numberOfLines={duzyTekst ? undefined : 4} selectable={zaznaczalna} style={duzyTekst ? null : styles.rozciagniety}>
                 {podtytul}
               </Tekst>
             ) : null}
@@ -409,6 +410,7 @@ const styles = StyleSheet.create({
   },
   lewa: { flex: 1, gap: ODSTEP.linia },
   zKategoria: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: ODSTEP.xs, marginTop: ODSTEP.linia },
+  zKategoriaPionowo: { alignItems: 'flex-start', gap: ODSTEP.xxs, marginTop: ODSTEP.linia },
   prawa: { alignItems: 'flex-end', gap: ODSTEP.xxs, maxWidth: '55%' },
   prawaPionowa: { alignItems: 'flex-start', gap: ODSTEP.xxs },
   wierszPionowy: { flexDirection: 'column', alignItems: 'stretch', gap: ODSTEP.xxs },

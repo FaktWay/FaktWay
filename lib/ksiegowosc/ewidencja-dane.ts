@@ -21,6 +21,7 @@ import { formatBuyerAddress, type BuyerDataJson } from '@/lib/exports/data-fetch
 import type { RateLookup } from '@/lib/flo/nbp';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -81,7 +82,7 @@ export const KOMUNIKAT_ODCZYT =
 // F11-C4: pochodzenie i flagi treści z pliku KSeF, jak `importedContentFlags` w eksporcie.
 const KOLUMNY_FAKTURY =
   'id, internal_number, issue_date, sale_date, net_total, invoice_kind, invoice_type, advance_invoice_ids, ' +
-  'currency, ksef_number, buyer_data, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt, origin, ' +
+  `currency, ksef_number, buyer_data, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}, ` +
   'import_adnotacje:fa3_data->annotations, import_daty_niejasne:fa3_data->saleDates->>unclear, ' +
   'import_rodzaj:fa3_data->parsed->>invoiceTypeCode, import_sumy_nieznane:fa3_data->>lineAmountTotalsUnknown, correction_cause, parent_invoice_id';
 const KAWALEK = 100;
@@ -101,7 +102,8 @@ interface WierszFaktury {
   fp: string | boolean | null;
   /** `fa3_data.receipt`: każdy zapis paragonu (także niepełny) to FP. */
   fp_paragon?: unknown;
-  origin?: string | null;
+  origin: string | null;
+  numer_z_oryginalu: string | null;
   /** `fa3_data.annotations`: brak obiektu przy imporcie z KSeF = import sprzed odczytu treści (C5b). */
   import_adnotacje?: unknown;
   import_daty_niejasne?: string | boolean | null;
@@ -207,7 +209,7 @@ async function dniPierwotne(
         else if (importBezRodzaju(w)) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
         continue;
       }
-      throw new BrakFakturyPierwotnej(w.id, (w.internal_number ?? w.ksef_number ?? w.id).trim());
+      throw new BrakFakturyPierwotnej(w.id, (numerDokumentu(w) ?? w.ksef_number ?? w.id).trim());
     }
     wynik.set(w.id, {
       dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
@@ -398,7 +400,7 @@ function zWierszaFaktury(
 ): FakturaEwidencji {
   const pierwotna = pierwotne.get(w.id);
   const rozliczenie = zaliczki.rozliczenia.get(w.id);
-  const numer = (w.internal_number ?? w.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'faktura bez numeru';
+  const numer = (numerDokumentu(w) ?? w.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'faktura bez numeru';
   return {
     id: w.id,
     numer,
