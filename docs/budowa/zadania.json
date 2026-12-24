@@ -808,6 +808,7 @@
         "Test: brak zmiennych z hasłami kończy skrypt przed zapisem, a wyjście skryptu nie zawiera haseł.",
         "Test: --reset i ponowne uruchomienie przywraca oba pytania, także po udzielonej odpowiedzi.",
         "Test, z sekcjami parametrów podpisanymi w atrapie: po dwóch odpowiedziach wskazana działalność ma dokładnie 2 wyjątki, a po ich sprawdzeniu kwotyKlienta daje kwotę ZUS i zdrowotnej, biuro_zatwierdz_miesiac i biuro_wyslij_kwoty się udają, a konto klienta czyta te kwoty.",
+        "Wskazana działalność jest na ryczałcie: przy skali i podatku liniowym składka zdrowotna ma „brak”, dopóki biuro nie wpisze kwoty (Z-102, Z-103).",
         "Test: sianie zapisuje powiadomienie tylko wskazanej działalności.",
         "Test: każde otwarte pytanie firm demo jest na liście z czyPytanieDoKlienta, a klient może na nie odpowiedzieć.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts i pnpm typecheck zielone."
@@ -990,6 +991,7 @@
       "kryteria": [
         "Logowanie do panelu, „Dziś”, „Klienci” i zmianę miesiąca sprawdza już Z-097 w zestawie dymnym: ten scenariusz korzysta z jego pomocnika e2e/helpers/biuro-demo.ts i tych kroków nie powtarza.",
         "Scenariusz przechodzi 3 razy z rzędu bez ponowień (--retries=0 --repeat-each=3), a wynik jest w postępie.",
+        "Druga działalność, którą biuro zatwierdza w panelu, jest na ryczałcie, bo przy skali i podatku liniowym zdrowotna ma „brak” (Z-102). Gdy Z-103 jest już na main, jest nią klient z kwotą z programu biura.",
         "Kroki klienta używają tylko tras app/api/mobile/v1; test nie zapisuje odpowiedzi ani zapłaty wprost do bazy.",
         "Żaden krok nie używa stałego oczekiwania (waitForTimeout), a błąd w konsoli przeglądarki kończy test niepowodzeniem.",
         "Scenariusz po sobie sprząta: reset przywraca dane, a flagi wracają do poprzednich wartości także po nieudanym teście.",
@@ -1038,6 +1040,7 @@
       "kryteria": [
         "Test (najpierw czerwony): z odpowiedzi serwera powstaje suma, najbliższy termin i kolejność; pozycja zapłacona nie wchodzi do sumy.",
         "Test: stan „czeka” nie daje żadnej liczby, a podatek dochodowy i VAT nie mają kwoty.",
+        "Test: spółka prowadzona przez biuro widzi zdanie z odpowiedzi serwera (osobny stan z Z-109), a nie „Biuro jeszcze nie wysłało kwot”.",
         "Test: kwota zmieniona po zapłacie w górę i, osobno, w dół daje nową kwotę, poprzednią z datą zapłaty i zdanie o biurze; różnicy nie ma nigdzie, a do sumy wchodzi cała nowa kwota.",
         "Test: błąd odczytu biura nie przełącza ekranu na własne wyliczenie; firma bez biura dostaje dotychczasowy ekran, z „nie pokazujemy” zamiast „nie liczymy”.",
         "Test: odmowa zapisu „zapłacone” zostawia poprzedni stan ze zdaniem serwera, a 404 i 409 wczytują kwoty od nowa; osoba bez prawa zapisu, także pracownik biura we własnej firmie, widzi kwoty bez przycisku.",
@@ -1435,6 +1438,22 @@
       ]
     },
     {
+      "id": "Z-107",
+      "tytul": "Zaliczka na całą cenę: dzień wykonania zamówienia i przypomnienie po Nowym Roku",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-073"],
+      "opis": "Warunek: wchodzi przed włączeniem modułu księgowości firmie bez biura. Po Z-073 zaliczka jest przychodem dopiero w dniu wykonania zamówienia, a ten dzień program bierze z faktury rozliczającej. Zaliczka na 100 % ceny takiej faktury nie wymaga (art. 106f ust. 3 i 4 ustawy o VAT), a rozliczających FaktWay dziś nie wysyła (lib/ksef/kind-holds.ts). Wykonane zamówienie nie jest więc przychodem w żadnym miesiącu, a klient ma tylko zdanie z odesłaniem do Pomocy. (1) Pole „dzień wykonania zamówienia” na istniejącej stronie faktury zaliczkowej, tylko gdy zaliczki obejmują całą wartość zamówienia (WartoscZamowienia z faktury). Przy częściowej zaliczce strona mówi, że potrzebna jest faktura rozliczająca. Zapisuje je i poprawia właściciel, administrator i księgowa firmy (tę rolę ma pracownik biura), ze śladem w audycie. Przyjętej faktury sesja nie zmienia, więc zapis idzie osobno od niej (wzór: 00252 z Z-087). (2) Z tym dniem przychodem jest pełna kwota netto zamówienia w miesiącu wykonania (R-0032-v4, R-0076-v4), w KPiR i w ewidencji ryczałtu. Gdy później jest przyjęta faktura rozliczająca, liczy się ona, a pole przestaje działać, więc przychód jest zawsze jeden. (3) Zdanie o czekających zaliczkach w „Ten miesiąc” (strona i telefon) wymienia też zaliczki z poprzednich lat; dziś grudniowa znika z niego w styczniu. VAT od zaliczki się nie zmienia (Z-075). Data wykonania w samej fakturze rozliczającej, w formularzu i w pliku FA(3), zostaje warunkiem wznowienia ich wysyłki i nie należy do tego zadania. Migracja: następny wolny numer, addytywna; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md). Potrzebna karta reguły: nie, reguły są zatwierdzone. Pliki: nowa migracja, lib/ksiegowosc/{zaliczki,ewidencja-dane,kpir-dane}.ts, app/(dashboard)/invoices/[id]/page.tsx z nowym polem, app/actions/ksiegowosc-ewidencja.ts, testy jednostkowe i RLS.",
+      "kryteria": [
+        "Test (najpierw czerwony; R-0032-v4, R-0076-v4): zaliczka na całą cenę 8 000 zł netto z 15.12.2026 i dzień wykonania 14.01.2027: grudzień bez przychodu, styczeń 8 000 zł, w KPiR i w ewidencji (dziś w żadnym miesiącu).",
+        "Test: dwie zaliczki, które razem obejmują całą cenę, i jeden dzień wykonania dają jeden przychód w pełnej kwocie. Częściowa zaliczka nie ma pola, a zapis wprost jest odrzucony.",
+        "Test: po przyjęciu faktury rozliczającej liczy się jej data i kwota, a pole nic nie zmienia. Poprawka i wyczyszczenie dnia przeliczają oba miesiące, a zatwierdzony miesiąc pokazuje zmianę po zatwierdzeniu.",
+        "Test (najpierw czerwony): zaliczka z grudnia 2026 r. bez wykonania jest w zdaniu „Ten miesiąc” za styczeń 2027 r.; zaliczka z dniem wykonania już nie.",
+        "Test na bazie: dzień zapisuje właściciel, administrator i księgowa firmy, inna firma i member nie; zmiana ma ślad w audycie, a dzień wcześniejszy niż otrzymanie zaliczki i dzień z przyszłości są odrzucone.",
+        "Treści spełniają NZ-TRESC-04. PR nie zmienia filtr/przepisy/** ani istniejących linii w tests/filtr/**; nowe pole faktury w silniku jest opcjonalne.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-*, pnpm vitest run -c vitest.rls.config.ts na nowym teście, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
       "id": "Z-076",
       "tytul": "Korekta sprzedaży: pięć przyczyn i miesiąc przychodu",
       "status": "do-zrobienia",
@@ -1572,6 +1591,81 @@
         "Test: strona VAT, telefon, „Ten miesiąc” i eksport podają ten sam powód. Treść spełnia NZ-TRESC-04.",
         "PR nie zmienia filtr/przepisy/** ani istniejących linii w tests/filtr/**; nowe pole kosztu jest opcjonalne.",
         "Sprawdzenie: pnpm vitest run na testach ksiegowosc-vat-*, jpk-v7m-*, koszt-* i mobile-api-ksiegowosc-vat, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-106",
+      "tytul": "Zakup ponad 10 000 zł czeka, aż biuro powie, czy to środek trwały",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-093"],
+      "opis": "Rzecz droższa niż 10 000 zł, np. maszyna, serwer albo auto z Polski, wchodzi dziś w całości w koszty miesiąca. Według ustawy o PIT trafia ona do ewidencji środków trwałych, a kosztem są odpisy (art. 22d i 22f). Program tego nie odróżni, więc koszt ma poczekać na decyzję, tak jak samochód z UE w Z-093 i w tej samej tabeli spraw. (1) Kogo dotyczy. Działalność na skali albo podatku liniowym i koszt wystawiony od 1 stycznia 2027 r., który jest w KPiR, z kwotą powyżej 10 000 zł: netto u czynnego podatnika VAT, brutto u zwolnionego. Próg dotyczy ceny jednej rzeczy, a nie sumy faktury (R-0093-v3), więc gdy dokument ma pozycje, liczy się najdroższa. Nie czekają towary i materiały (kolumna 10) ani koszty, które rzeczą nie są: paliwo, media, telekomunikacja, marketing, podróże, reprezentacja, usługi obce i finansowe, wynagrodzenia. (2) Do decyzji koszt nie wchodzi do KPiR, a miesiąc ma „brak” z numerem dokumentu i powodem. VAT do odliczenia zostaje jak dziś. W „Miesiącu klienta” to jeden wyjątek z tym powodem, bez drugiego „kwota nietypowa” o tym samym koszcie. (3) Decyzja: „zwykły koszt” (wchodzi w całości w swoim miesiącu) albo „środek trwały” (w kosztach go nie ma). Odpisów program nie liczy: wpisuje się je wpisem ręcznym, a powód to mówi. Decyduje biuro, w firmie bez biura właściciel albo administrator; decyzję można zmienić, a zmiana ma ślad w audycie. Potrzebna karta reguły: nie, program tu tylko wstrzymuje koszt. Pliki: lib/ksiegowosc/{pojazd-z-ue,kpir-dane}.ts, lib/biuro/wyjatki.ts, components/expenses/expense-edit-form.tsx, migracja tylko wtedy, gdy tabela z Z-093 nie zna rodzaju sprawy, testy jednostkowe i RLS.",
+      "kryteria": [
+        "Test (najpierw czerwony): serwer za 12 000 zł netto z 12.01.2027 u czynnego podatnika VAT nie wchodzi do KPiR, a styczeń ma „brak” z numerem dokumentu (dziś 12 000 zł w kosztach). Po „zwykły koszt” koszt jest w styczniu, po „środek trwały” go nie ma, a „brak” znika w obu przypadkach.",
+        "Test graniczny: 10 000,00 zł nie czeka, 10 000,01 zł czeka; u zwolnionego z VAT liczy się brutto. Faktura na 15 000 zł z dwiema pozycjami po 7 500 zł nie czeka.",
+        "Test tabelaryczny: towary, usługi obce, paliwo, ryczałt, spółka i koszt z grudnia 2026 r. działają jak dziś. VAT do odliczenia jest taki sam przed decyzją i po niej.",
+        "Test: w „Miesiącu klienta” taki koszt to jeden otwarty wyjątek, a decyzja go zamyka. „Zgadza się” klienta i opisanie kosztu go nie zamykają.",
+        "Test na bazie: decyduje pracownik biura, a w firmie bez biura właściciel i administrator; klient firmy z biurem i inna firma dostają odmowę. Zmiana decyzji zostawia ślad, a dwa kliknięcia naraz jeden stan.",
+        "Treści spełniają NZ-TRESC-04. PR nie zmienia lib/ksiegowosc/parametry/**, filtr/przepisy/** ani istniejących linii w tests/filtr/**.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-kpir*, koszt-* i biuro-*, pnpm vitest run -c vitest.rls.config.ts na nowym teście, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-104",
+      "tytul": "Bank: ten sam wpływ z dwóch formatów wyciągu wchodzi raz, a dwa różne wchodzą oba",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Duplikat wpływu poznaje dziś sam klucz z rachunku firmy, dnia, kwoty i rachunku nadawcy (lib/import/bank/klucz.ts). Gdy bank zapisze rachunek nadawcy w CAMT.053 z odwołaniem do znaku (PL27…&#13;), klucz jest na stałe bez tego rachunku (Z-064). Stąd dwa błędy. (1) Klient wgrywa CAMT.053, a potem MT940 albo CSV za ten sam okres: ten sam wpływ ma dwa klucze i wchodzi drugi raz, więc można nim zapłacić dwie faktury. (2) W bazie jest już inny wpływ bez rachunku nadawcy na tę samą kwotę i dzień: nowy wpływ wygląda jak duplikat i znika. Naprawa w import_bank_operations (ostatnia definicja w 00189). Aplikacja podaje przy wpływie oba możliwe klucze: z rachunkiem nadawcy i bez niego. Wpływ jest duplikatem, gdy któryś klucz jest w bazie, a nadawca jest ten sam: porównuje się rachunek bez odwołań i odstępów, a gdy jeden z wpisów go nie ma, nazwę. Gdy klucz bez rachunku należy do kogoś innego, wpływ zapisuje się pod kluczem z rachunkiem. Klucze i wiersze, które już są w bazie, zostają, a dwa wpisy tego samego wpływu z przeszłości rozstrzyga klient przyciskiem „Pomiń”. Wypływy (podatki i koszty) działają jak dziś. Migracja: następny wolny numer, addytywna, nowa treść jednej funkcji z tymi samymi kontrolami i prawami; types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md). Potrzebna karta reguły: nie. Pliki: nowa migracja, lib/import/bank/klucz.ts, app/actions/bank-statement.ts, testy wyciag-* i testy bazy wyciągu.",
+      "kryteria": [
+        "Test na bazie (najpierw czerwony): wpływ 1 230,00 zł z CAMT.053 z rachunkiem zapisanym z odwołaniem i ten sam wpływ z MT940 oraz z CSV dają jeden wiersz, w każdej kolejności wgrywania (dziś dwa).",
+        "Test na bazie (najpierw czerwony): dwa różne wpływy na tę samą kwotę z tego samego dnia, jeden bez rachunku nadawcy, a drugi z rachunkiem z odwołaniem, wchodzą oba, w każdej kolejności (dziś drugi znika jako duplikat).",
+        "Test: wpływ z CAMT.053 zapisany przed Z-064 i wgrany jeszcze raz nie wchodzi drugi raz.",
+        "Test: ten sam plik drugi raz, dwa identyczne przelewy jednego dnia w jednym pliku i wpływ bez rachunku nadawcy w dwóch formatach dają to, co dziś. Liczby „nowe” i „pominięte” na ekranie zgadzają się z bazą.",
+        "Przelewy podatkowe i zapłaty kosztów mają te same klucze i wyniki co dziś. Migracja nie zmienia żadnego wiersza.",
+        "Sprawdzenie: pnpm vitest run na testach wyciag-*, pnpm vitest run -c vitest.rls.config.ts na testach wyciągu, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-105",
+      "tytul": "Karty FLO o kosztach: kwota w obcej walucie, skasowany NIP i firma z wieloma kosztami",
+      "status": "do-zrobienia",
+      "zalezy_od": [],
+      "opis": "Trzy usterki kart o kosztach, znalezione przy Z-068 i Z-082. (1) Karta expense.missing podpisuje kwotę dokumentu jako złote: koszt 100 EUR bez kursu daje „zwykle 100,00 zł”. Ma podawać złote tylko wtedy, gdy koszt je ma (storedGrossPln z lib/ocr/currency.ts), a inaczej kwotę z jej walutą. Koszty jednego sprzedawcy w różnych walutach nie dają kwoty, ale nie psują też cyklu. (2) Karta expense.rule („zawsze tak księguj”) pamięta NIP z chwili powstania. Gdy klient skasował albo poprawił NIP w koszcie i dopiero potem się zgodził, reguła powstaje pod dawnym numerem. Przy zgodzie sprawdź, czy firma ma jeszcze koszt z tym NIP. Gdy nie ma, karta jest nieaktualna i reguła nie powstaje; działa to też dla kart, które już czekają. (3) Odczyt do expense.missing bierze najwyżej 500 najnowszych kosztów. Przy ponad 200 kosztach miesięcznie nie widać w nich trzech miesięcy z rzędu, więc pytanie o brakujący dokument nie powstaje nigdy. Czytaj wszystkie koszty z okna stronami. Bez migracji i bez zmian w ekranach. Potrzebna karta reguły: nie. Pliki: lib/flo/functions/{expense-missing,expense-missing-producer,expense-rules}.ts, lib/flo/fingerprint.ts, testy flo-*.",
+      "kryteria": [
+        "Test (najpierw czerwony): trzy miesiące po 100 EUR bez kursu dają na karcie „zwykle 100,00 EUR”, a z kursem kwotę w złotych (dziś 100,00 zł). Koszty w złotych bez zmian.",
+        "Test: sprzedawca z kosztami w złotych i w euro ma na karcie samą nazwę, bez kwoty.",
+        "Test (najpierw czerwony): karta reguły z NIP, którego nie ma już żaden koszt firmy, kończy się odmową „dane się zmieniły” i nie zapisuje reguły, także gdy karta powstała przed zmianą. Karta z aktualnym NIP i karta bez NIP działają jak dziś.",
+        "Test (najpierw czerwony): firma z 250 kosztami miesięcznie przez rok dostaje pytanie o brakujący dokument stałego dostawcy; błąd odczytu jednej strony nie daje karty z niepełnych danych.",
+        "Sprawdzenie: pnpm vitest run na testach flo-*, pnpm vitest run -c vitest.rls.config.ts tests/rls-flo-karty-kosztow.test.ts, pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-108",
+      "tytul": "Faktury z importu: numer „FV&#47;1/2026” w bazie staje się „FV/1/2026”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-084"],
+      "opis": "Import sprzed Z-013 zapisał numer faktury dosłownie, z odwołaniem do znaku. Z-084 poprawia go w plikach JPK i w eksportach, ale lista faktur, strona faktury, PDF, spis archiwum, telefon i starszy raport KPiR dalej pokazują „FV&#47;1/2026”, a korekta do takiej faktury poda KSeF dawny zapis numeru (NrFaKorygowanej). Miejsc, które czytają numer, jest około czterdziestu, więc zamiast dekodować go w każdym, popraw go w bazie. Robi to zadanie w tle, paczkami i kluczem serwisowym (istniejące inbox-backfill albo nowy krok obok niego): numer faktury z importu zamienia na wynik dawnyNumerZImportu z Z-084, tylko gdy w bazie stoi jeszcze dawny zapis. Nie zmienia numeru wpisanego ręcznie, faktury wystawionej w FaktWay ani faktury, którą FaktWay wysłał do KSeF. Gdy poprawny numer ma już inna faktura tej firmy, zostawia dawny i zapisuje to dla operatora. Każda zmiana ma ślad w audycie z dawnym i nowym numerem. To nie migracja, bo migracja nie zmienia istniejących wierszy (scripts/ops/kontrola-migracji.mjs). Potrzebna karta reguły: nie. Pliki: lib/jobs/runners/inbox-backfill.ts albo nowy runner z wpisem w lib/jobs/queues.ts, lib/import/numer-z-importu.ts, docs/runbooks/synchronizacja-historii-ksef.md, testy.",
+      "kryteria": [
+        "Test na bazie (najpierw czerwony): faktura z importu z numerem „FV&#47;1/2026” i druga z zapisem szesnastkowym mają po przebiegu „FV/1/2026” i swój numer bez odwołań. Drugi przebieg niczego nie zmienia.",
+        "Test, każde osobno: numer z „&#” wpisany ręcznie, faktura wystawiona w FaktWay, faktura wysłana stąd do KSeF i numer zajęty przez inną fakturę firmy zostają bez zmian; przy zajętym jest wpis dla operatora.",
+        "Test: po poprawce historia KSeF i ponowny import tego samego pliku poznają fakturę i nie tworzą drugiej, a pliki JPK mają ten sam numer co przed nią.",
+        "Test: korekta do poprawionej faktury ma w pliku FA(3) numer „FV/1/2026”.",
+        "Test: przerwany przebieg kończy się przy następnym, a błąd jednej faktury nie zatrzymuje pozostałych.",
+        "Sprawdzenie: pnpm vitest run na testach ksef-historia-*, import-* i nowych, pnpm vitest run -c vitest.rls.config.ts na nowym teście i pnpm typecheck zielone."
+      ]
+    },
+    {
+      "id": "Z-109",
+      "tytul": "Pięć drobnych poprawek: teksty o KSeF, powiadomienia biura, spółka w aplikacji, cena w euro i odpowiedź „nie wiem”",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-015", "Z-029"],
+      "opis": "Drobne błędy z postępów z 24 grudnia, które widzi klient albo biuro. (1) Dwa teksty o KSeF, których nie objęło Z-015: e-mail o certyfikacie (lib/email/templates/CertExpiry.tsx) pisze o „paraliżu sprzedaży” i obowiązku „dla wszystkich firm B2B”, a baner na Pulpicie (components/dashboard/zmiany-2027-baner.tsx), że od 1 stycznia 2027 r. KSeF obowiązuje wszystkich. Mają mówić to, co wpis i pomoc po Z-015: bez straszenia i ze stałymi wyjątkami (art. 106ga ust. 2 ustawy o VAT). (2) Powiadomienie „Biuro <nazwa>: 2 krótkie pytania” i to o kwotach dostaje każdy członek firmy, także pracownik tego biura z członkostwem w firmie klienta. Przy wielu klientach ma dzwonek pełen własnych pytań. Pracownicy biura, które prowadzi firmę, mają ich nie dostawać; pozostałe rodzaje powiadomień bez zmian. (3) Spółka prowadzona przez biuro dostaje z GET /api/mobile/v1/biuro/kwoty zawsze stan „czeka”, bo Z-035 spółek nie zatwierdza, więc aplikacja napisze jej, że biuro jeszcze nie wysłało kwot, i nigdy się to nie zmieni. Trasa oddaje dla spółki osobny stan ze zdaniem, że kwoty spółki podaje biuro poza aplikacją; ekran (Z-036) pokazuje to zdanie. (4) Cena z katalogu produktów jest w złotych, a wybór produktu wstawia ją do faktury w euro bez zmiany: 1 000 zł staje się 1 000 EUR. Przy walucie innej niż złoty wybór ma wstawić nazwę, jednostkę i stawkę, a cenę zostawić pustą z jednym zdaniem dlaczego. Musi to wejść przed włączeniem flagi foreignCurrencyEnabled. (5) Wyjątek „klient odpowiedział: nie wiem” z PR 1302 (lib/biuro/miesiac-klienta-dane.ts) czyta odpowiedź z dziennika. Zapis do dziennika może się nie udać, a po 12 miesiącach dziennik się kasuje, i biuro nie widzi wtedy odpowiedzi. Czytaj ją ze zgody zapisanej przy karcie (flo_approvals). Potrzebna karta reguły: nie. Pliki: wymienione wyżej, lib/biuro/powiadomienia.ts, lib/api/mobile/{kwoty-biura,kontrakt-kwoty-biura}.ts, components/invoices/invoice-form-parts/product-name-input.tsx, jedna addytywna migracja dla punktów 2 i 3, testy.",
+      "kryteria": [
+        "Test (najpierw czerwony): e-mail o certyfikacie i baner nie mają zdań z punktu 1, a mówią o stałych wyjątkach; test treści z Z-015 obejmuje też te dwa pliki.",
+        "Test na bazie (najpierw czerwony): powiadomienie o pytaniach i o kwotach dostaje właściciel firmy, a pracownik biura, które ją prowadzi, nie. Pracownik innego biura, który jest zwykłym członkiem firmy, dostaje je dalej; faktura odrzucona w KSeF trafia do wszystkich jak dziś.",
+        "Test (najpierw czerwony): spółka z biurem dostaje nowy stan ze zdaniem i bez żadnej liczby. Działalność przed wysłaniem kwot ma dalej „czeka”, a firma bez biura null.",
+        "Test (najpierw czerwony): produkt za 1 000 zł wybrany w fakturze w euro zostawia pustą cenę i pokazuje zdanie, a cena wpisana wcześniej zostaje. Faktura w złotych, także w cenach brutto i z cennikiem kontrahenta, działa jak dziś.",
+        "Test na bazie (najpierw czerwony): odpowiedź „nie wiem” jest wyjątkiem także bez wpisu w dzienniku. Późniejsza inna odpowiedź na to samo pytanie zdejmuje go tak jak dziś.",
+        "Sprawdzenie: pnpm vitest run na testach teksty-*, biuro-*, mobile-api-kwoty-biura i waluta-*, pnpm vitest run -c vitest.rls.config.ts na zmienionych testach, pnpm typecheck i pnpm build zielone."
       ]
     },
     {
