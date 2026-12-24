@@ -34,7 +34,7 @@ Gdy kopia spoza KSeF ma źle odczytany numer albo datę i to w rzeczywistości
 inny dokument, poprawia się te dane w formularzu kosztu tak, jak są na
 dokumencie.
 
-## Dwa podobne koszty: pytanie do klienta (Z-077, 00267)
+## Dwa podobne koszty: pytanie do klienta (Z-077, 00269)
 
 Odmowa „Dwa koszty wyglądają na ten sam dokument: …” to podejrzenie, nie pewny
 dubel. Dają je te same litery i cyfry numeru przy tym samym NIP-ie i roku

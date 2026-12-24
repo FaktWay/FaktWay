@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00267: odpowiedź klienta, czy dwa koszty to ten sam dokument (Z-077, R-0029-v4, R-0070-v4)
+-- 00269: odpowiedź klienta, czy dwa koszty to ten sam dokument (Z-077, R-0029-v4, R-0070-v4)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Nowy rodzaj odpowiedzi w tabeli z 00260 i jedna funkcja;
 -- bez DROP tabel i kolumn, bez zmiany istniejących danych. Bez tej migracji nowy kod

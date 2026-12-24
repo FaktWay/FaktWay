@@ -12,7 +12,7 @@ import type { KontekstZapisu, OdpowiedzWejscie, WynikWpisu } from '@/lib/ksiegow
 /**
  * Zapis odpowiedzi „ten sam dokument” albo „dwa różne dokumenty” (Z-077). Parę sprawdzamy tymi samymi zasadami co
  * odczyt, na świeżych kosztach; rolę, firmę, blokadę wierszy, wyłączenie kosztu i ślad w audycie robi jedna
- * transakcja w bazie (`dubel_kosztu_zapisz`, 00267).
+ * transakcja w bazie (`dubel_kosztu_zapisz`, 00269).
  *
  * Ponowienie: gdy koszt jest już wyłączony tak, jak chce odpowiedź, kończy się sukcesem bez zapisu, a powtórzone
  * „dwa różne dokumenty” baza zwraca jako `unchanged`.
@@ -58,7 +58,7 @@ export async function zapiszOdpowiedzDubla({ client, tenantId }: KontekstZapisu,
   const poza = koszty.filter((k) => !k.is_deductible);
   if (poza.length > 0) return poza.length === 1 && poza[0]!.id === wylacz?.id ? { success: true } : { success: false, error: NIE_MA_PYTANIA };
 
-  // Funkcja dojdzie do types/database.ts po wgraniu 00267 (typy z produkcji).
+  // Funkcja dojdzie do types/database.ts po wgraniu 00269 (typy z produkcji).
   const { data, error } = await client.rpc('dubel_kosztu_zapisz', { p_firma: tenantId, p_koszt_a: ids[0], p_koszt_b: ids[1], p_dokument: opcja.dokument, p_wylacz: wylacz?.id ?? null });
   const { status, code } = (data ?? {}) as { status?: string; code?: string };
   // Koszt zniknął albo zmienił się między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.

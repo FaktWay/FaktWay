@@ -43,6 +43,8 @@ describe('grupa I: klient co miesiąc rozlicza VAT', () => {
 
   it.each([
     ['nowy, faktura po odbiorze: dzień odbioru', { odbior: '2027-01-29', faktura: '2027-02-03' }, '2027-01-29', '2027-02-25'],
+    // Art. 20 ust. 9: „z chwilą otrzymania tych towarów”. 15. dzień następnego miesiąca (ust. 5) jest tylko dla używanych.
+    ['nowy, faktura dwa miesiące po odbiorze: dalej dzień odbioru', { pierwszaRejestracja: '2027-01-05', odbior: '2027-01-10', faktura: '2027-03-20' }, '2027-01-10', '2027-02-25'],
     ['nowy, faktura przed odbiorem: dzień faktury', { odbior: '2027-02-03', faktura: '2027-01-29' }, '2027-01-29', '2027-02-25'],
     ['używany, faktura po odbiorze: dzień faktury', { przebieg: 8_000, pierwszaRejestracja: '2026-03-03', odbior: '2027-01-29', faktura: '2027-02-03' }, '2027-02-03', '2027-03-25'],
     ['używany, faktura 15. dnia: dzień faktury', { przebieg: 8_000, pierwszaRejestracja: '2026-03-03', odbior: '2027-01-10', faktura: '2027-02-15' }, '2027-02-15', '2027-03-25'],
