@@ -130,10 +130,18 @@ export function brakTerminow(d: Rozliczenie | undefined): string | null {
   return bezDlugichMyslnikow(powod ?? 'Szczegóły są w Księgowości.');
 }
 
-/** Zdanie pod terminami, gdy część pozycji nie ma kwoty: bez niego sam VAT wyglądałby na wszystko, co jest do zapłaty. */
+/**
+ * Zdanie pod terminami, gdy część pozycji nie ma kwoty: bez niego sam VAT wyglądałby na wszystko, co jest do zapłaty.
+ * Dotyczy tylko firmy bez biura: w firmie z biurem serwer nie podaje żadnej kwoty, także VAT (`vatKlienta`, lib/ksiegowosc/ten-miesiac-dane.ts).
+ */
 function resztaBezKwot(d: Rozliczenie | undefined): string | undefined {
   const nazwy = d?.pozycje.filter((p) => p.kwotaGr === null).map((p) => p.nazwa) ?? [];
   return nazwy.length === 0 ? undefined : `Kwot pozostałych rozliczeń tu nie pokazujemy: ${nazwy.join(', ')}. Powód jest w „Ten miesiąc”.`;
+}
+
+/** Stopka sekcji z terminami; `undefined`, gdy nie ma nic do powiedzenia (zwykły Pulpit), nigdy pusty napis. */
+export function stopkaTerminow(reszta: string | undefined, nieOdswiezono: string | undefined): string | undefined {
+  return [reszta, nieOdswiezono].filter(Boolean).join(' ') || undefined;
 }
 
 /**

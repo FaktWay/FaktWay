@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
-import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow } from '@/lib/pulpit';
+import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow, stopkaTerminow } from '@/lib/pulpit';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
@@ -126,7 +126,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         <DoPrzejrzenia koszty={koszty} dane={dane} />
 
         {terminy.length > 0 ? (
-          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={[reszta, nieOdswiezono(bladTerminow)].filter(Boolean).join(' ')} bezKarty>
+          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty>
             <KartyTerminow
               dzis={dzis}
               terminy={terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p, i) => ({ klucz: `${p.rodzaj}-${i}`, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}

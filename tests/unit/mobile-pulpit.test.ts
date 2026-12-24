@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { PozycjaRozliczeniaTelefonu } from '../../mobile/src/lib/api/kontrakt';
 import type { PulpitFirmy, PulpitPrzykladowy } from '../../mobile/src/lib/api/kontrakt-pulpit';
 import { doZaplatyGr } from '../../mobile/src/lib/do-zaplaty';
-import { brakTerminow, inicjalyFirmy, kartaPulpitu, porownanieZeSrednia, skalaWyniku, stanDoPrzejrzenia, stanTerminow, terminyPulpitu } from '../../mobile/src/lib/pulpit';
+import { brakTerminow, inicjalyFirmy, kartaPulpitu, porownanieZeSrednia, skalaWyniku, stanDoPrzejrzenia, stanTerminow, stopkaTerminow, terminyPulpitu } from '../../mobile/src/lib/pulpit';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 
@@ -297,6 +297,14 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
     const s = stanTerminow(gotowe([pozycja({}), pozycja({ rodzaj: 'zdrowotna', kwotaGr: 0 }), vat({ kwotaGr: 230_000 })]), null);
     expect(s.terminy).toHaveLength(2);
     expect(s.reszta).toBeUndefined();
+  });
+
+  it('zwykły Pulpit (każda pozycja z kwotą, odczyt udany) nie ma stopki, a nie pusty napis', () => {
+    const s = stanTerminow(gotowe([pozycja({}), vat({ kwotaGr: 230_000 })]), null);
+    expect(stopkaTerminow(s.reszta, s.blad)).toBeUndefined();
+    expect(stopkaTerminow(undefined, 'Nie udało się odświeżyć: Brak internetu.')).toBe('Nie udało się odświeżyć: Brak internetu.');
+    expect(stopkaTerminow('Kwot pozostałych rozliczeń tu nie pokazujemy.', 'Nie udało się odświeżyć.')).toBe('Kwot pozostałych rozliczeń tu nie pokazujemy. Nie udało się odświeżyć.');
+    expect(plik('komponenty/pulpit-konta.tsx')).toContain('stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty');
   });
 
   it('wszystko zapłacone, same kwoty 0 zł i wyłączony moduł dają pustą sekcję', () => {
