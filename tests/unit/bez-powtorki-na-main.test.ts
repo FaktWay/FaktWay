@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { summarizeChecks } from '../../ops/bramka/src/clients.mjs';
+
 /**
  * Kolejka scalania sprawdza commit (`merge_group`) i dopiero ten sam SHA wypycha na `main`.
  * Do 24.12.2026 CI i filtr szły na nim drugi raz, a następne scalenie przerywało powtórkę:
@@ -63,12 +65,28 @@ const WSZYSTKIE = ['ci.yml', 'filtr.yml', 'security.yml', 'mobile.yml'];
 const TYLKO_PR = ['test-first', 'dependency-review', 'automat-po-ci'];
 
 describe('push na main zrobiony przez kolejkę nie powtarza sprawdzenia tego samego SHA', () => {
-  it('ci.yml: zostaje sam `static` (zapisuje na main pamięć tsc i ESLinta, z której czytają PR)', () => {
-    expect(ruszaja('ci.yml', zdarzenie('push', KOLEJKA))).toEqual(['static']);
+  // `static` zapisuje na main pamięć tsc i ESLinta, z której czytają PR. „Piny akcji” nie są wymagane
+  // do scalenia, a bramka Telegrama (`summarizeChecks`) bierze najnowszy wynik danej nazwy.
+  it('ci.yml: zostają tylko `static` i `piny-akcji`', () => {
+    expect(ruszaja('ci.yml', zdarzenie('push', KOLEJKA))).toEqual(['static', 'piny-akcji']);
+  });
+
+  it('bramka Telegrama nie gubi czerwonych „Piny akcji” z tego commitu', () => {
+    const kontrole = kontroleCommitu().map((k, i) => ({ ...k, id: i + 1 }));
+    const wymagane = ['Typecheck + Lint + Unit tests', 'Next build'];
+    expect(summarizeChecks(kontrole, wymagane).ok).toBe(true);
+    // Przypięte SHA nie zmienia się między kolejką a main, więc czerwone jest w obu przebiegach.
+    for (const k of kontrole) if (k.name === 'Piny akcji' && k.conclusion !== 'skipped') k.conclusion = 'failure';
+    expect(summarizeChecks(kontrole, wymagane)).toMatchObject({ ok: false, failed: ['Piny akcji'] });
   });
 
   it('filtr.yml: nie rusza nic', () => {
     expect(ruszaja('filtr.yml', zdarzenie('push', KOLEJKA))).toEqual([]);
+  });
+
+  it('mobile.yml: idzie w całości (pamięć pnpm dla mobile/), tylko po zmianie w mobile/', () => {
+    expect(ruszaja('mobile.yml', zdarzenie('push', KOLEJKA))).toEqual(joby(czytaj('mobile.yml')).map((j) => j.id));
+    expect(czytaj('mobile.yml')).toMatch(/^ {2}push:\n {4}branches: \[main\]\n {4}paths:\n {6}- 'mobile\/\*\*'$/m);
   });
 
   it('security.yml: idzie w całości, bo GitHub porównuje alerty CodeQL z wynikiem na main', () => {

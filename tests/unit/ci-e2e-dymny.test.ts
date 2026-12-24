@@ -29,7 +29,7 @@ describe('CI: zestaw dymny E2E', () => {
     expect(job).toContain('run: scripts/ci/przegladarka.sh');
   });
 
-  it('job biegnie zawsze i jego porażka jest porażką (kontrola wymagana)', () => {
+  it('job biegnie na każdym PR i w kolejce, a jego porażka jest porażką (kontrola wymagana)', () => {
     const job = jobBlock('e2e-dymny');
     // Jedyny wyjątek: push kolejki na main, bo ten sam SHA przeszedł już `merge_group`.
     expect(job.match(/^\s+if:.*$/gm)).toEqual(["    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'"]);

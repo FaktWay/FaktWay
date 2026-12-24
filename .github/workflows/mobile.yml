@@ -25,6 +25,8 @@ concurrency:
   group: mobile-${{ github.ref }}-${{ contains(fromJSON('["opened","synchronize"]'), github.event.action) && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
+# Po pushu kolejki na `main` job idzie drugi raz celowo: zapisuje tam pamięć pnpm dla `mobile/`,
+# z której czytają PR. Rusza tylko po zmianie w `mobile/` i trwa około pół minuty.
 jobs:
   sprawdz:
     name: Mobile (typy i eslint)

@@ -22,7 +22,8 @@ concurrency:
 # Kolejka scalania sprawdza commit w `merge_group` i dopiero ten sam SHA wypycha na `main`,
 # więc po jej pushu joby z tym warunkiem nie idą drugi raz. Push kogokolwiek innego uruchamia
 # wszystko. `static` idzie zawsze: zapisuje na `main` pamięć tsc i ESLinta, a PR czyta tylko
-# swoją i z `main`. Pilnuje tego tests/unit/bez-powtorki-na-main.test.ts.
+# swoją i z `main`. „Piny akcji” też: nie są wymagane do scalenia, a bramka Telegrama bierze
+# najnowszy wynik danej nazwy, więc pominięty job zasłoniłby jej czerwony. Pilnuje tego tests/unit/bez-powtorki-na-main.test.ts.
 jobs:
   # Plan usprawnień 2.8: Vitest jedzie szeregowo (vitest.config.ts), więc dzielimy
   # go na 3 maszyny, a typy, lint i reszta testów idą obok. Wymagana kontrola
@@ -314,7 +315,6 @@ jobs:
   # nie commit z forka (scripts/ci/piny-akcji.mjs). Tylko odczyt API, bez sekretów.
   piny-akcji:
     name: Piny akcji
-    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
