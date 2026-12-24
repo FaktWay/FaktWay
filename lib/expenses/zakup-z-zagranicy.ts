@@ -166,11 +166,10 @@ export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, 
   for (const w of [...zOkresu, ...zUsluga]) {
     const rozpoznanie = rozpoznajZakupZZagranicy(w);
     if (rozpoznanie === null) continue;
-    const dzien = odczytKosztu(w).service_date;
     const zakup: ZakupZZagranicy = {
       id: w.id,
       data: w.issue_date,
-      dzienUslugi: typeof dzien === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dzien) ? dzien : null,
+      dzienUslugi: dzienUslugi(w),
       dokument: w.document_number?.trim() || 'bez numeru',
       rozpoznanie,
     };
@@ -197,6 +196,8 @@ const podzial = (zakupy: readonly ZakupZZagranicy[]) => ({
   pytania: zakupy.filter((z) => z.rozpoznanie === 'pytanie'),
 });
 
+const GDZIE_ODPOWIEDZ = 'Odpowiedź wybiera się przy tym koszcie na stronie faktway.pl, w polu „Sprzedawca spoza Polski”.';
+
 /**
  * Powód braku VAT u czynnego podatnika: dokumenty, skutek i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
  * Firma z biurem nie dostaje pytania: jej VAT liczy program biura.
@@ -213,7 +214,7 @@ export function powodZakupuZZagranicy(zakupy: readonly ZakupZZagranicy[], zBiure
   if (pytania.length > 0) {
     czesci.push(
       `${przy(pytania)} nie widać, czy sprzedawca jest spoza Polski. Wtedy VAT nalicza kupujący, więc do wyjaśnienia nie ma kwot VAT ani pliku JPK_V7M za ten miesiąc. ` +
-        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : 'Odpowiedź wybiera się przy tym koszcie na stronie faktway.pl, w polu „Sprzedawca spoza Polski”.'),
+        (zBiurem ? 'Ten VAT rozlicza biuro rachunkowe, a pomyłkę w odczycie poprawia przy tym koszcie pracownik biura.' : GDZIE_ODPOWIEDZ),
     );
   }
   return czesci.map((c, i) => (i === 0 ? ODMOWA_ZAKUPU_Z_ZAGRANICY + c : `Poza tym ${c}`)).join(' ');
@@ -246,8 +247,9 @@ export async function zdanieDlaZwolnionej(client: unknown, tenantId: string, od:
   if (pewne.length > 0) {
     zdania.push(`Zakup od firmy z zagranicy (${pewne.length === 1 ? 'koszt' : 'koszty'} ${lista(pewne)}) może jednak wymagać osobnej deklaracji: VAT-8 albo VAT-9M. Ustala to księgowa.`);
   }
-  if (pytania.length > 0) {
-    zdania.push(`P${przy(pytania).slice(1)} nie widać, czy sprzedawca jest spoza Polski. Taki zakup może wymagać osobnej deklaracji: VAT-8 albo VAT-9M, a ustala to księgowa.`);
+  // Klient firmy z biurem pytania nie dostaje.
+  if (pytania.length > 0 && !(await zamykaBiuro(client, tenantId))) {
+    zdania.push(`P${przy(pytania).slice(1)} nie widać, czy sprzedawca jest spoza Polski. Taki zakup może wymagać osobnej deklaracji: VAT-8 albo VAT-9M, a ustala to księgowa. ${GDZIE_ODPOWIEDZ}`);
   }
   return zdania.length > 0 ? zdania.join(' ') : null;
 }

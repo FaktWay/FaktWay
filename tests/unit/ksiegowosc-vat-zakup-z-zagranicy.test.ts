@@ -134,6 +134,13 @@ describe('miesiąc usługi albo dostawy', () => {
     for (const miesiac of ['2026-11', '2027-02']) expect((await vat(miesiac)).ok).toBe(true);
   });
 
+  it('historia eksportu za grudzień prowadzi do stycznia, bo tam jest faktura', async () => {
+    tabele.expenses = [reklamy({ issue_date: '2027-01-03' }, { service_date: '2026-12-31' })];
+    const error_message = await komunikatVat('2026-12');
+    expect(exportFixFor({ status: 'failed', format: 'kpir_excel', error_message, period_start: '2026-12-01', period_end: '2026-12-31' }))
+      .toEqual({ kind: 'link', label: 'Koszty', href: '/expenses?miesiac=2027-01' });
+  });
+
   it.each([
     ['bez dnia usługi: miesiąc wystawienia', '2027-01-12', null, ['2027-01']],
     ['ten sam miesiąc', '2027-01-12', '2027-01-10', ['2027-01']],
@@ -149,6 +156,16 @@ describe('miesiąc usługi albo dostawy', () => {
 
 /** Pełna tabela rozpoznania: koszt-sprzedawca-spoza-polski.test.tsx. */
 describe('kwoty VAT stycznia', () => {
+  it('zwykła faktura z KSeF, także ze stawką „np”, nie zatrzymuje VAT', async () => {
+    tabele.expenses = [reklamy({ id: 'z-ksef', source: 'ksef_inbox', ksef_invoice_id: 'k1', ocr_extracted_data: null })];
+    tabele.invoices = [{
+      id: 'k1', tenant_id: FIRMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', issue_date: '2027-01-12',
+      ksef_number: '5260001246-20270112-0100A0B0C0D1-AF', invoice_kind: 'regular',
+    }];
+    const wynik = await vat('2027-01');
+    expect(wynik.ok ? wynik.dane.expenses.map((k) => k.documentNumber) : wynik.komunikat).toEqual(['IE-77']);
+  });
+
   it.each([
     ['faktura w euro od polskiej firmy z NIP', { seller_nip: POLSKI_NIP }, BEZ_KRAJU, true],
     ['dokument z obcym VAT (hotel, paliwo)', { vat_amount: 80 }, { vat_amount: 19 }, true],
@@ -181,6 +198,13 @@ describe('firma zwolniona z VAT', () => {
         'Zakup od firmy z zagranicy (koszt IE-77 z 12.01.2027) może jednak wymagać osobnej deklaracji: VAT-8 albo VAT-9M. Ustala to księgowa.',
     });
     expect(await komunikatVat('2027-02')).toBe('Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.');
+  });
+
+  it('kraju nie widać: zdanie mówi, gdzie odpowiedzieć, a klient firmy z biurem pytania nie dostaje', async () => {
+    tabele.expenses = [reklamy({}, BEZ_KRAJU)];
+    expect(await komunikatVat()).toMatch(/Przy koszcie IE-77 z 12\.01\.2027 nie widać, czy sprzedawca jest spoza Polski.*VAT-9M.*Odpowiedź wybiera się przy tym koszcie/);
+    zBiurem = true;
+    expect(await komunikatVat()).toBe('Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.');
   });
 
   it('samochód z UE (Z-093) nie dostaje tego zdania, bo nowy ma VAT-10', async () => {

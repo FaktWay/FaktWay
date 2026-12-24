@@ -106,9 +106,13 @@ export function exportFixFor(job: FixableJob): ExportFix | null {
   }
   // FZ-022: ten sam dokument kosztu dwa razy; wyjście w Kosztach („Uwzględnij w KPiR”), od miesiąca okresu.
   // Z-093: samochód z innego kraju UE; sprawę oznacza się przy tym koszcie.
-  // Z-101: zakup od firmy z zagranicy; pytanie o sprzedawcę stoi przy tym koszcie.
-  if ([ODMOWA_DUBLA_KOSZTU, ODMOWA_POJAZDU_Z_UE, ODMOWA_ZAKUPU_Z_ZAGRANICY].some((odmowa) => message.startsWith(odmowa))) {
+  if (message.startsWith(ODMOWA_DUBLA_KOSZTU) || message.startsWith(ODMOWA_POJAZDU_Z_UE)) {
     return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${job.period_start.slice(0, 7)}` };
+  }
+  // Z-101: zakup od firmy z zagranicy; miesiąc z daty pierwszego dokumentu, bo grudzień może zatrzymać faktura ze stycznia.
+  if (message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY)) {
+    const [, , miesiac, rok] = / z (\d{2})\.(\d{2})\.(\d{4})/.exec(message) ?? [];
+    return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${miesiac && rok ? `${rok}-${miesiac}` : job.period_start.slice(0, 7)}` };
   }
   const invoiceNumber = refusedInvoiceNumber(message);
   if (invoiceNumber) {
