@@ -28,6 +28,12 @@ import type { CreateProposalInput } from '@/lib/flo/proposals';
 /** Ile miesięcy z rzędu musi wystąpić koszt, żeby nazwać to cyklem. */
 const CYCLE_MIN_MONTHS = 3;
 
+/**
+ * W ilu poprzednich miesiącach szukamy ostatniego kosztu. Zakończony abonament
+ * daje więc najwyżej dwa pytania, nawet gdy klient nie odpowie na żadne.
+ */
+const CYCLE_ALIVE_MONTHS = 2;
+
 /** O ile kwota może się wahać, a nadal jest „tym samym kosztem". */
 const AMOUNT_TOLERANCE = 0.35;
 
@@ -54,6 +60,25 @@ function monthKey(isoDate: string): string {
   return isoDate.slice(0, 7);
 }
 
+/** Miesiąc (YYYY-MM) o tyle miesięcy wcześniejszy. */
+export function monthsBefore(month: string, count: number): string {
+  const [year, number] = month.split('-').map(Number);
+  return new Date(Date.UTC(year!, number! - 1 - count, 1)).toISOString().slice(0, 7);
+}
+
+/** Po czym poznajemy tego samego sprzedawcę: w cyklu i na liście zapomnianych. */
+function sellerKey(sellerName: string): string {
+  return sellerName.trim().toLowerCase();
+}
+
+function hasMonthsInRow(months: readonly string[], count: number): boolean {
+  return months.some((month) =>
+    Array.from({ length: count }, (_, back) => monthsBefore(month, back)).every((m) =>
+      months.includes(m),
+    ),
+  );
+}
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -66,8 +91,9 @@ function median(values: number[]): number {
 /**
  * Znajduje koszty powtarzające się miesiąc w miesiąc.
  *
- * Wymagamy trzech różnych miesięcy, nie trzech dokumentów: dwie faktury
- * z tego samego miesiąca to nie jest rytm, tylko dwa zakupy.
+ * Wymagamy trzech miesięcy z rzędu, nie trzech dokumentów: dwie faktury
+ * z tego samego miesiąca to nie jest rytm, tylko dwa zakupy, a faktury co
+ * kwartał nie mają prawa być szukane co miesiąc.
  */
 export function detectRecurringCycles(
   expenses: readonly ExpenseRecord[],
@@ -76,7 +102,7 @@ export function detectRecurringCycles(
 
   for (const expense of expenses) {
     if (!expense.sellerName) continue;
-    const key = expense.sellerName.trim().toLowerCase();
+    const key = sellerKey(expense.sellerName);
     const list = bySeller.get(key) ?? [];
     list.push(expense);
     bySeller.set(key, list);
@@ -86,7 +112,7 @@ export function detectRecurringCycles(
 
   for (const records of bySeller.values()) {
     const months = [...new Set(records.map((r) => monthKey(r.issueDate)))].sort();
-    if (months.length < CYCLE_MIN_MONTHS) continue;
+    if (!hasMonthsInRow(months, CYCLE_MIN_MONTHS)) continue;
 
     const typical = median(records.map((r) => r.grossAmount));
     if (typical <= 0) continue;
@@ -120,6 +146,8 @@ export interface MissingDocument {
  *
  * Sprawdzamy dopiero po dziesiątym dniu: faktura za hosting potrafi przyjść
  * piątego, a pytanie pierwszego byłoby nagabywaniem o coś, co jest w drodze.
+ *
+ * Cykl bez kosztu w dwóch poprzednich miesiącach uznajemy za zakończony.
  */
 export function findMissingThisMonth(
   cycles: readonly RecurringCycle[],
@@ -129,9 +157,13 @@ export function findMissingThisMonth(
   if (now.getUTCDate() < minDayOfMonth) return [];
 
   const current = now.toISOString().slice(0, 7);
+  const recent = Array.from({ length: CYCLE_ALIVE_MONTHS }, (_, i) =>
+    monthsBefore(current, i + 1),
+  );
 
   return cycles
     .filter((cycle) => !cycle.months.includes(current))
+    .filter((cycle) => recent.some((month) => cycle.months.includes(month)))
     .map((cycle) => ({
       sellerName: cycle.sellerName,
       typicalAmount: cycle.typicalAmount,
@@ -200,11 +232,10 @@ export function buildMissingDocsProposal(input: {
 }
 
 /**
- * „Już tego nie mam" — kasuje cykl na stałe.
+ * Sprzedawcy z karty, na którą klient odpowiedział „Nie mam tych dokumentów”.
  *
- * Zwraca listę sprzedawców do wyciszenia; zapis idzie przez pamięć decyzji,
- * a nie przez kasowanie dokumentów. Klient rezygnujący z hostingu ma usłyszeć
- * pytanie raz, nie co miesiąc do końca świata.
+ * Klient rezygnujący z hostingu ma usłyszeć pytanie raz, nie co miesiąc.
+ * Listę czyta z zamkniętych kart producent; niczego osobno nie zapisujemy.
  */
 export function sellersToForget(
   payload: Record<string, unknown>,
@@ -218,4 +249,44 @@ export function sellersToForget(
         : '',
     )
     .filter((name) => name.length > 0);
+}
+
+/** Karta z odpowiedzią „Nie mam tych dokumentów” i miesiąc (YYYY-MM), o który pytała. */
+export interface ForgottenCard {
+  month: string;
+  payload: Record<string, unknown>;
+}
+
+/**
+ * Zdejmuje z listy braków sprzedawców, których dokumentów klient już nie ma.
+ *
+ * Sprzedawca wraca, gdy ma koszt z datą w miesiącu pytania albo późniejszą:
+ * skoro znowu coś przysłał, to jednak jest. Przy kilku odpowiedziach liczy się
+ * ostatnia, inaczej koszt sprzed niej unieważniałby ją od razu.
+ */
+export function withoutForgotten(
+  missing: readonly MissingDocument[],
+  cards: readonly ForgottenCard[],
+  expenses: readonly ExpenseRecord[],
+): MissingDocument[] {
+  const askedIn = new Map<string, string>();
+  for (const card of cards) {
+    for (const seller of sellersToForget(card.payload)) {
+      const key = sellerKey(seller);
+      const known = askedIn.get(key);
+      if (!known || known < card.month) askedIn.set(key, card.month);
+    }
+  }
+
+  return missing.filter(({ sellerName }) => {
+    const key = sellerKey(sellerName);
+    const month = askedIn.get(key);
+    if (!month) return true;
+    return expenses.some(
+      (expense) =>
+        expense.sellerName !== null &&
+        sellerKey(expense.sellerName) === key &&
+        monthKey(expense.issueDate) >= month,
+    );
+  });
 }

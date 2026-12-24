@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { updateBusinessStartAction } from '@/app/actions/business-start';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,6 +30,7 @@ export function BusinessStartForm({
   /** Dziś w Europe/Warsaw (RRRR-MM-DD) — górna granica pola. */
   today: string;
 }) {
+  const firma = useFirmaKarty();
   const [value, setValue] = useState(initialStartedOn ?? '');
   const [saved, setSaved] = useState(initialStartedOn);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function BusinessStartForm({
     // Bez zmiany nie wołamy akcji (ani wpisu audytu „null → null”).
     if (parsed.data === saved) return;
     startTransition(async () => {
-      const result = await updateBusinessStartAction(parsed.data);
+      const result = await updateBusinessStartAction(parsed.data, firma);
       if (result.success) {
         setSaved(result.startedOn);
         setValue(result.startedOn ?? '');

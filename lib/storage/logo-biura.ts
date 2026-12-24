@@ -1,7 +1,11 @@
-import { czytajObiektLogo } from './logo';
+import { randomUUID } from 'node:crypto';
+
+import type { PreparedLogo } from '@/lib/pdf/logo-obraz';
+
+import { czytajObiektLogo, zapiszObiektLogo } from './logo';
 
 /**
- * Logo biura rachunkowego w magazynie plików (Z-004), odczyt. Klucz:
+ * Logo biura rachunkowego w magazynie plików (odczyt Z-004, zapis Z-040). Klucz:
  * `biura/<id biura>/logo/<uuid>.png|jpg`; ten sam wzór pilnuje CHECK
  * `biura_logo_storage_key_check` (00243). Wzorem jest logo firmy (`logo.ts`).
  */
@@ -26,4 +30,15 @@ export async function czytajLogoBiura(klucz: string | null, biuroId: string): Pr
   // Celowo bez klucza i biura w treści (jak w logo.ts).
   if (!czyKluczLogoBiura(klucz, biuroId)) throw new Error('Storage key is not a logo of this office');
   return czytajObiektLogo(klucz);
+}
+
+/**
+ * Zapisuje sprawdzone logo (`prepareLogoUpload`) pod nowym kluczem w katalogu
+ * biura i oddaje ten klucz. Plik pod kluczem nigdy się nie zmienia.
+ */
+export async function zapiszLogoBiura(biuroId: string, logo: PreparedLogo): Promise<string> {
+  const klucz = `biura/${biuroId}/logo/${randomUUID()}.${logo.format === 'jpeg' ? 'jpg' : 'png'}`;
+  if (!czyKluczLogoBiura(klucz, biuroId)) throw new Error('Invalid office id for a logo key');
+  await zapiszObiektLogo(klucz, logo.data, logo.format, { 'biuro-id': biuroId, 'document-type': 'office-logo' });
+  return klucz;
 }

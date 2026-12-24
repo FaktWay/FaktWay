@@ -41,6 +41,7 @@ vi.mock('@/app/actions/app-notifications', () => ({
 }));
 
 const { AppHeader } = await import('@/components/dashboard/app-header');
+const { PasekBiura } = await import('@/app/(dashboard)/biuro/_components/pasek-biura');
 const { AppSidebar } = await import('@/components/dashboard/app-sidebar');
 const { ProfileMenu } = await import('@/components/dashboard/profile-menu');
 const { BottomNav } = await import('@/components/dashboard/bottom-nav');
@@ -100,6 +101,26 @@ describe('menu po lewej w panelu biura', () => {
     const host = await pokaz(<AppSidebar biuro={{ nazwa: null, firma: 'Alfa' }} />, '/biuro');
     expect(host.textContent).toContain('Panel biura');
     expect(host.querySelector('[data-testid="nowa-faktura"]')).toBeNull();
+  });
+});
+
+describe('„Dane demo” w menu i w zakładkach (Z-040)', () => {
+  const ekrany = (host: HTMLElement) => linki(host.querySelector('nav[aria-label="Panel biura"]')!).map(([nazwa]) => nazwa);
+  const menu = (daneDemo?: boolean) => <AppSidebar biuro={{ ...BIURO, daneDemo }} />;
+  const zakladki = (daneDemo?: boolean) => <PasekBiura biezacy="2026-12" teraz="2026-12-23T12:00:00Z" daneDemo={daneDemo} />;
+
+  it.each([['menu po lewej', menu], ['zakładki na telefonie', zakladki]] as const)('%s: tylko gdy strona jest dostępna', async (_opis, rysunek) => {
+    expect(ekrany(await pokaz(rysunek(true), '/biuro'))).toEqual(['Dziś', 'Klienci', 'Statystyki', 'Dane demo']);
+    for (const daneDemo of [false, undefined]) {
+      act(() => root!.unmount());
+      expect(ekrany(await pokaz(rysunek(daneDemo), '/biuro'))).toEqual(['Dziś', 'Klienci', 'Statystyki']);
+    }
+  });
+
+  it('nazwa ze znacznikiem HTML jest w menu zwykłym tekstem', async () => {
+    const host = await pokaz(<AppSidebar biuro={{ ...BIURO, nazwa: '<b>Biuro</b>' }} />, '/biuro');
+    expect(host.querySelector('nav p')!.textContent).toBe('<b>Biuro</b>');
+    expect(host.querySelector('nav b')).toBeNull();
   });
 });
 
@@ -208,7 +229,7 @@ describe('menu konta', () => {
 });
 
 describe('⌘K', () => {
-  async function szukaj(biuro: typeof BIURO | null, pathname: string, fraza: string): Promise<string[]> {
+  async function szukaj(biuro: (typeof BIURO & { daneDemo?: boolean }) | null, pathname: string, fraza: string): Promise<string[]> {
     await pokaz(<AppHeader profile={null} biuro={biuro} />, pathname);
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); });
     const pole = document.querySelector<HTMLInputElement>('[cmdk-input]')!;
@@ -270,6 +291,15 @@ describe('⌘K', () => {
       expect(szukajWFirmie).toHaveBeenCalledWith('wystaw');
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it.each([[true, ['Panel biura: Dane demo']], [false, []]])('„Dane demo” przy daneDemo = %s, w panelu i w firmie', async (daneDemo, oczekiwane) => {
+    for (const pathname of ['/biuro', '/dashboard']) {
+      const wyniki = await szukaj({ ...BIURO, daneDemo }, pathname, 'dane demo');
+      expect(wyniki.filter((t) => t.includes('Dane demo')), pathname).toEqual(oczekiwane);
+      act(() => root!.unmount());
+      document.body.innerHTML = '';
     }
   });
 

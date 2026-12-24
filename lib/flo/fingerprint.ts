@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { normalizeSellerName, readNameRules } from '@/lib/categorization/name-rule';
+import { normalizeNip } from '@/lib/categorization/rule-engine';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import { amountDueOf } from '@/lib/invoices/amount-due';
@@ -98,10 +99,17 @@ export function diffFacts(
 // Komunikat (funkcja czysta)
 // ═══════════════════════════════════════════════════════════════
 
-/** Klucz reguły sprzedawcy: ten sam przy sprawdzeniu przed zgodą i przy zapisie. */
-export function ruleKeyOf(payload: Record<string, unknown>) {
-  const nip = payload.sellerNip;
-  return typeof nip === 'string' && nip
+/** Sprzedawca z kosztu albo z ładunku karty. */
+type RuleSeller = { sellerName?: unknown; sellerNip?: unknown };
+
+/**
+ * Klucz reguły sprzedawcy: ten sam przy pytaniu, przy sprawdzeniu przed zgodą
+ * i przy zapisie. NIP tylko pełny, w tej samej postaci, w jakiej szuka go
+ * kategoryzacja; reguła pod numerem „526” nigdy by nie zadziałała (Z-081).
+ */
+export function ruleKeyOf(payload: RuleSeller) {
+  const nip = typeof payload.sellerNip === 'string' ? normalizeNip(payload.sellerNip) : null;
+  return nip
     ? { match_type: 'nip' as const, match_value: nip }
     : { match_type: 'name_exact' as const, match_value: String(payload.sellerName ?? '') };
 }
@@ -117,9 +125,10 @@ interface SellerRule {
 /**
  * Reguły tego sprzedawcy: po NIP-ie z karty i po nazwie, porównywanej tak samo
  * jak przy kategoryzacji (bez wielkości liter i nadmiarowych spacji). Dosłowne
- * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy.
+ * porównanie przepuszczało dwie sprzeczne reguły dla jednej firmy. Pyta tędy
+ * i producent karty, i wykonawca; błąd odczytu rzuca.
  */
-async function sellerRules(payload: Record<string, unknown>, tenantId: string): Promise<SellerRule[]> {
+export async function sellerRules(payload: RuleSeller, tenantId: string): Promise<SellerRule[]> {
   const key = ruleKeyOf(payload);
   const wanted = normalizeSellerName(String(payload.sellerName ?? ''));
   const byName = wanted

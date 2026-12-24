@@ -38,8 +38,11 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
-import { updateVatExemptionAction } from '@/app/actions/vat-exemption';
+import { updateVatExemptionAction as akcjaUpdateVatExemption } from '@/app/actions/vat-exemption';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const updateVatExemptionAction = (dane: Parameters<typeof akcjaUpdateVatExemption>[0]) => akcjaUpdateVatExemption(dane, 'ten-1');
 
 /**
  * Zmiana statusu VAT firmy zmienia treść każdej kolejnej faktury w KSeF —
@@ -64,7 +67,7 @@ describe('ustawienie zwolnienia z VAT', () => {
       success: false,
       error: 'Brak uprawnień',
     });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'ten-1' });
     expect(mocks.updates).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
   });

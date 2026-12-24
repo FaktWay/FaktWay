@@ -17,12 +17,13 @@
  * - Okres składek społecznych, którego zapłacone wersje różnie dzielą kwotę
  *   między FP i część bez FP (`zmianyPodzialu`, FZ-027), to brak każdej kwoty
  *   liczonej z odliczeń od miesiąca pierwszej jego zapłaty (ryczałt, próg
- *   zdrowotnej, zaliczka PIT, zdrowotna od dochodu z miesiąca zapłaty).
+ *   zdrowotnej, zaliczka PIT, zdrowotna od dochodu do końca roku zapłaty).
  * - Firma, która zaczyna w trakcie miesiąca, liczy się z pierwszej wersji
  *   ustawień z tego miesiąca; składka zdrowotna jest wtedy pełna.
  * - Skala i liniowy (K7): zamiast ryczałtu zaliczka PIT narastająco z KPiR
  *   (`pit.ts`), a składka zdrowotna od dochodu z poprzedniego miesiąca (za
- *   styczeń z grudnia, więc z KPiR roku poprzedniego).
+ *   styczeń z grudnia, więc z KPiR roku poprzedniego). Po stracie wcześniej
+ *   w tym samym roku kwota tylko wtedy, gdy strata jej nie zmienia (Z-086).
  * - VAT (K7.1): przy czynnym VAT pozycja z P_51 deklaracji (`vat.ts`) i terminem
  *   25.; kwoty liczy odczyt VAT (`vat-dane.ts`), tu powstaje sama pozycja.
  */
@@ -412,7 +413,8 @@ type Przyrost = ReturnType<typeof przyrostyZaplat>[number];
  * Skala i liniowy (K7): zaliczka PIT narastająco od stycznia z KPiR
  * i zapłat (społeczne bez FP, przy liniowym też zdrowotna), składka zdrowotna
  * od dochodu z poprzedniego miesiąca. Brak w KPiR od stycznia do miesiąca
- * zabiera zaliczkę; brak w poprzednim miesiącu zabiera składkę zdrowotną.
+ * zabiera zaliczkę; brak od stycznia do poprzedniego miesiąca zabiera składkę
+ * zdrowotną, bo nie wyklucza straty (Z-086).
  * Zmiana podziału składek (FZ-027) zabiera je tak samo, także gdy KPiR
  * zbudowano bez `zmianyPodzialu`.
  */
@@ -479,13 +481,40 @@ function miesiacKpir(
           : `Nie udało się odczytać KPiR za ${monthLabel(poprzedni)}, więc składki zdrowotnej nie liczymy.`,
       };
     }
-    const g = monthRange(poprzedni);
-    if (brakiKpirOkresu(ksiega, g.from, g.to).length > 0) return { ok: false, brak: brakKpir([poprzedni]) };
-    const podzial = brakPodzialu(w.platnosci, poprzedni, poprzedni);
+    const rokDochodu = Number(poprzedni.slice(0, 4));
+    const braki = brakiKpirOkresu(ksiega, `${rokDochodu}-01-01`, monthRange(poprzedni).to);
+    if (braki.length > 0) return { ok: false, brak: brakKpir([...new Set(braki.map((b) => b.dzien.slice(0, 7)))]) };
+    const podzial = brakPodzialu(w.platnosci, `${rokDochodu}-01`, poprzedni);
     if (podzial) return { ok: false, brak: podzial };
-    const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to));
-    const dochod = sumy.przychodGr - sumy.kosztyGr - zaplaconeW(poprzedni, 'zus_spoleczne', 'spoleczneBezFpGr');
-    return zdrowotnaOdDochodu(forma, dochod, pz.zdrowotna.liczby);
+    // Z-086 (R-0042-v2): art. 81 ust. 2c nie mówi jasno, czy strata z wcześniejszego miesiąca roku obniża dochód
+    // następnych. Kwota jest pewna tylko wtedy, gdy z przeniesieniem straty i bez niego wychodzi ta sama składka.
+    let dochod = 0;
+    let dochodPoStracie = 0;
+    let strataGr = 0;
+    let zeStrata: string[] = [];
+    for (let m = 1; m <= Number(poprzedni.slice(5, 7)); m++) {
+      const miesiac = miesiacNr(rokDochodu, m);
+      const g = monthRange(miesiac);
+      const sumy = sumyKpir(wierszeKpirOkresu(ksiega, g.from, g.to));
+      dochod = sumy.przychodGr - sumy.kosztyGr - zaplaconeW(miesiac, 'zus_spoleczne', 'spoleczneBezFpGr');
+      // Strata zużyta przed tym miesiącem już na niego nie wpływa, więc powód jej nie nazywa.
+      if (strataGr === 0) zeStrata = [];
+      if (dochod < 0) zeStrata.push(miesiac);
+      dochodPoStracie = dochod - strataGr;
+      strataGr = Math.max(0, -dochodPoStracie);
+    }
+    const bezStraty = zdrowotnaOdDochodu(forma, dochod, pz.zdrowotna.liczby);
+    const poStracie = zdrowotnaOdDochodu(forma, dochodPoStracie, pz.zdrowotna.liczby);
+    if (bezStraty.ok && poStracie.ok && bezStraty.zdrowotna.skladkaGr !== poStracie.zdrowotna.skladkaGr) {
+      return {
+        ok: false,
+        brak:
+          `W KPiR koszty i zapłacone składki społeczne są wyższe niż przychód za: ${zeStrata.map(monthLabel).join(', ')}, ` +
+          `a przepis nie mówi jasno, czy taka strata obniża dochód za ${monthLabel(poprzedni)}. ` +
+          'Składki zdrowotnej dlatego nie liczymy, jej kwotę ustala księgowa.',
+      };
+    }
+    return bezStraty;
   })();
 
   const pozycje: PozycjaMiesiaca[] = [
