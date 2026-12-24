@@ -120,6 +120,9 @@
         "lib/api/mobile/ksiegowosc-zapisy.ts",
         "components/ksiegowosc/wpis-reczny-form.tsx",
         "supabase/migrations/00260_*.sql",
+        "lib/ksiegowosc/najem-powiazani.ts",
+        "lib/ksiegowosc/najem-powiazani-dane.ts",
+        "supabase/migrations/00265_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },
