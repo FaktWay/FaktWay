@@ -132,7 +132,10 @@ export interface WynikMiesiaca {
   pozycje: PozycjaMiesiaca[];
 }
 
-export type TenMiesiac = { ok: true; wynik: WynikMiesiaca } | { ok: false; braki: string[] };
+export type TenMiesiac =
+  | { ok: true; wynik: WynikMiesiaca }
+  /** `brakSpolecznych` (Z-071): składek społecznych też nie da się policzyć, np. ulga na start minęła; samo „tak”, bez kwoty. Bez ustawień na miesiąc pola nie ma: nie ma etapu do oceny. */
+  | { ok: false; braki: string[]; brakSpolecznych?: boolean };
 
 export interface WejscieMiesiaca {
   /** RRRR-MM */
@@ -220,6 +223,18 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
   );
 }
 
+/**
+ * Z-071: rok miesiąca nie ma jeszcze parametrów. Etat obok ich nie potrzebuje, a czy ulga na start trwa, silnik wie
+ * z parametrów roku, w którym się zaczęła (jej długość); przy uldze `ok` znaczy wyłącznie, że trwa, po jej końcu jest brak,
+ * nigdy kwota. Każdy inny etap to składki, których nie da się policzyć.
+ */
+function bezSkladekBezParametrow(w: WejscieMiesiaca, wersja: WersjaProfilu): boolean {
+  if (wersja.zusEtap === 'etat_obok') return true;
+  if (wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null) return false;
+  const rokStartu = w.parametry(Number(wersja.zusOd.slice(0, 4)));
+  return rokStartu !== null && skladkiSpoleczne(w.miesiac, wersja, rokStartu.zus.liczby).ok;
+}
+
 export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const rok = Number(w.miesiac.slice(0, 4));
   const nr = Number(w.miesiac.slice(5, 7));
@@ -228,7 +243,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const wersja = wersjaMiesiaca(w.wersje, w.miesiac);
   if (!wersja) return { ok: false, braki: [`Na ${monthLabel(w.miesiac)} nie ma ustawień podatkowych, więc nic nie liczymy. ${PROFIL}`] };
   const p = w.parametry(rok);
-  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`] };
+  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`], brakSpolecznych: !bezSkladekBezParametrow(w, wersja) };
 
   const przyrosty = przyrostyZaplat(w.platnosci);
   const zaplaconeW = (miesiac: string, rodzaj: RodzajRozliczenia, pole: 'kwotaGr' | 'spoleczneBezFpGr') =>
@@ -277,7 +292,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   }
 
   const ewidencja = w.ewidencja;
-  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'] };
+  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'], brakSpolecznych: !zus.ok };
   const brakiRoku = brakiOkresu(ewidencja, `${rok}-01-01`, koniec);
   const brakEwidencji =
     brakiRoku.length > 0

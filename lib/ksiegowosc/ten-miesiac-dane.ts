@@ -27,7 +27,7 @@ import { brakDlaKlienta, firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widzi
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { brakujace, parametryRoku, type Brak, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -111,6 +111,12 @@ export type DaneMiesiaca =
        * co firma zapłaciła. Crony po ostatniej próbie nie wysyłają wtedy zdania „bez oznaczonej zapłaty”.
        */
       bladOdczytuRozliczen?: true;
+      /**
+       * Tylko dla przypomnienia o terminie, firma bez VAT (Z-071): etap z ustawień nie ma składek społecznych, a mogą być
+       * należne, np. ulga na start minęła. Bez pozycji przypomnienie nie wie tego znikąd indziej. To samo „tak” bez kwoty,
+       * więc nie czeka na podpis sekcji (opis zadania Z-071).
+       */
+      brakSkladekSpolecznych?: true;
     };
 
 export const KOLUMNY_ROZLICZENIA =
@@ -215,7 +221,7 @@ export interface OpcjeMiesiaca {
   nadwyzkaVat?: number | null;
   /** Kto zobaczy kwoty (Z-018); bez opcji klient. `biuro` podaje tylko panel biura, z id zalogowanego z sesji. */
   odbiorca?: OdbiorcaKwot;
-  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `bezSkladekSpolecznych`; bez opcji wynik ich nie ma. */
+  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura`, `bezSkladekSpolecznych` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
 }
 
@@ -235,21 +241,27 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     console.error('[ten-miesiac] profil', trescBledu(wersjeOdczyt.e));
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...zapisane, bladOdczytu: true };
   }
+  const platnosci = zaplacone(odczyt.w);
+  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi, wersje: readonly WersjaProfilu[] = wersjeOdczyt.w) =>
+    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje, platnosci, parametry: parametryRoku });
+  // Z-071: składki społeczne nie zależą od ksiąg, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
+  // Tylko firma zwolniona z VAT: firma z VAT ma pozycje, a jej przypomnienie zostaje, jakie było. Wersja z ostatniego dnia miesiąca
+  // (`monthRange().to` należy do miesiąca), ta sama, z której `przypomnijOTerminie` bierze etap ZUS, a nie `wersjaMiesiaca` (pierwszy dzień).
+  const wersjaPrzypomnienia = opcje.dlaPrzypomnienia && daneVat?.ok === false && daneVat.zwolniona ? wersjaNa(wersjeOdczyt.w, monthRange(miesiac).to) : null;
+  const brakSkladek = wersjaPrzypomnienia !== null && spoleczneMimoEtapu(wersjaPrzypomnienia, policz(null, {}, [wersjaPrzypomnienia]));
+  const bezPozycji = { ...zapisane, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
   const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
-  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
+  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...bezPozycji };
 
   const { d7, dlaBiura, pytanieOVat, vat, zusZasloniety, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
-  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...bezPozycji };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...bezPozycji, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
-  const platnosci = zaplacone(odczyt.w);
-  const policz = (zVat: VatWejscie | null) =>
-    tenMiesiac({ miesiac, ...ksiegi.wejscie, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
-  const wynik = policz(vat);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
+  const wynik = policz(vat, ksiegi.wejscie);
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...bezPozycji };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
@@ -268,9 +280,21 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
-    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz, wynik: wynik.wynik, zusZasloniety }) : {}),
+    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie), wynik: wynik.wynik, zusZasloniety }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
+}
+
+/** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy, i sprzedaż poza składką zdrowotną. */
+type Ksiegi = Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir' | 'pozaZdrowotna'>;
+
+/**
+ * Z-071 (RP-ZUS-ULGA-01): etap z ustawień nie ma składek społecznych, ale silnik tego za ten miesiąc nie potwierdza:
+ * ulga na start minęła, kończy się w jego trakcie albo nie da się tego policzyć.
+ */
+function spoleczneMimoEtapu(wersja: WersjaProfilu, wynik: ReturnType<typeof tenMiesiac>): boolean {
+  if (wersja.zusEtap !== 'ulga_na_start' && wersja.zusEtap !== 'etat_obok') return false;
+  return wynik.ok ? wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : wynik.brakSpolecznych === true;
 }
 
 /** Bramka D7 podana przez `czytajTenMiesiac`: brak podpisu księgowej pod sekcją roku albo `null`. */
@@ -497,7 +521,7 @@ async function czytajKsiegi(
   wersje: readonly WersjaProfilu[],
   kwotyDlaBiura: boolean,
 ): Promise<
-  | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir' | 'pozaZdrowotna'>; bladOdczytuPoprzedniego?: true }
+  | { ok: true; wejscie: Ksiegi; bladOdczytuPoprzedniego?: true }
   | { ok: false; komunikat: string; bladOdczytu?: true }
 > {
   const rok = Number(miesiac.slice(0, 4));
