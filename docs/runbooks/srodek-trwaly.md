@@ -4,7 +4,7 @@ Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trw
 
 ## Co widzi klient
 
-Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego z art. 113) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle.
+Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego; VAT nieodliczony dolicza się do ceny) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle.
 
 ## Wyjście
 

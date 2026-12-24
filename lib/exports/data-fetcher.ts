@@ -237,7 +237,8 @@ async function fetchExpensesForExport(
   })));
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
-  assertJedenKosztNaDokument(eligible.map((row) => ({
+  // Szukany także wśród środków trwałych (Z-106): ich kopia nie może wejść w koszty po cichu.
+  assertJedenKosztNaDokument(wSrodowisku.map((row) => ({
     seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
     document_number: typeof row.document_number === 'string' ? row.document_number : null,
     issue_date: String(row.issue_date),

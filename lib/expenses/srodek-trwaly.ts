@@ -9,7 +9,7 @@ export const DECYZJE = ['zwykly_koszt', 'srodek_trwaly'] as const;
 export type Decyzja = (typeof DECYZJE)[number];
 export type StanZakupu = 'czeka' | Decyzja;
 
-/** Początek powodu: rozpoznają go zadanie eksportu i historia eksportu. */
+/** Początek powodu: po nim zadanie i historia eksportu rozpoznają odmowę. */
 export const ODMOWA_SRODKA_TRWALEGO = 'Zakup powyżej 10 000 zł: ';
 
 /** Powód braku (bez trybu rozkazującego, NZ-TRESC-04). */
@@ -24,6 +24,8 @@ export function powodSrodkaTrwalego(k: { data: string; dokument: string }, zBiur
 /** `moze`: kto decyduje, mówi baza (00268), ta sama reguła co przy zapisie. */
 export interface DecyzjaPrzyKoszcie {
   stan: StanZakupu;
+  /** Kwota brutto z ekranu: baza odmawia, gdy koszt ma już inną. */
+  brutto: number;
   maBiuro: boolean;
   moze: boolean;
 }

@@ -12,6 +12,8 @@ const wejscieSchema = z.object({
   tenantId: z.uuid(),
   expenseId: z.uuid(),
   decyzja: z.enum(DECYZJE),
+  /** Kwota brutto, którą widać przy decyzji. */
+  brutto: z.number(),
 });
 
 export type WynikDecyzji = { success: true } | { success: false; error: string };
@@ -25,10 +27,14 @@ const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 export async function zapiszSrodekTrwalyAction(wejscie: z.input<typeof wejscieSchema>): Promise<WynikDecyzji> {
   const dane = wejscieSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
-  const { tenantId, expenseId, decyzja } = dane.data;
+  const { tenantId, expenseId, decyzja, brutto } = dane.data;
   try {
     const { supabase } = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId: tenantId });
-    const { data, error } = await (supabase as unknown as KlientRpc).rpc('srodek_trwaly_zapisz', { p_expense_id: expenseId, p_decyzja: decyzja });
+    const { data, error } = await (supabase as unknown as KlientRpc).rpc('srodek_trwaly_zapisz', { p_expense_id: expenseId, p_decyzja: decyzja, p_brutto: brutto });
+    if (!error && data === 'zmienione') {
+      revalidatePath(`/expenses/${expenseId}`);
+      return { success: false, error: 'Kwota kosztu zmieniła się w międzyczasie. Sprawdź ją i zdecyduj jeszcze raz.' };
+    }
     if (error || (data !== 'zapisano' && data !== 'bez_zmian')) {
       console.error('[koszty] środek trwały:', error?.message ?? 'zła odpowiedź');
       const odmowa = (error as { code?: string } | null)?.code === '42501';

@@ -60,8 +60,8 @@ const koszt = (tenant: string, pola: Record<string, unknown> = {}) =>
     tenant_id: tenant, created_by: id.wlasciciel, source: 'ksef_inbox', seller_name: 'Serwery sp. z o.o.', document_number: 'FV/12',
     issue_date: '2027-01-12', net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760, vat_deductible_amount: 2_760, ...pola,
   });
-async function decyduj(osoba: Osoba, firma: string, expense: string, decyzja: string): Promise<string> {
-  const { data, error } = await (await jako(osoba, firma)).rpc('srodek_trwaly_zapisz', { p_expense_id: expense, p_decyzja: decyzja });
+async function decyduj(osoba: Osoba, firma: string, expense: string, decyzja: string, brutto = 14_760): Promise<string> {
+  const { data, error } = await (await jako(osoba, firma)).rpc('srodek_trwaly_zapisz', { p_expense_id: expense, p_decyzja: decyzja, p_brutto: brutto });
   return error ? (error.code ?? error.message) : (data as string);
 }
 async function prawo(osoba: Osoba, firma: string, expense: string): Promise<unknown[]> {
@@ -128,7 +128,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     for (const osoba of ['ksiegowa', 'pracownik'] as const) expect(await decyduj(osoba, SAMA, k, 'srodek_trwaly')).toBe('42501');
     expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
     expect(await decyduj('administrator', SAMA, k, 'srodek_trwaly')).toBe('zapisano');
-    expect(await dziennik(k)).toEqual([[id.wlasciciel, { z: null, na: 'zwykly_koszt' }], [id.administrator, { z: 'zwykly_koszt', na: 'srodek_trwaly' }]]);
+    expect(await dziennik(k)).toEqual([[id.wlasciciel, { z: null, na: 'zwykly_koszt', brutto: 14_760 }], [id.administrator, { z: 'zwykly_koszt', na: 'srodek_trwaly', brutto: 14_760 }]]);
   });
 
   it('inna firma, inne biuro, zła wartość i zapis wprost do tabeli: odmowa bez zapisu', async () => {
@@ -141,13 +141,15 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(k)).toBeNull();
   });
 
-  it('dwa kliknięcia naraz zostawiają jeden stan i jeden wpis, a zmieniona kwota przyjmuje decyzję od nowa', async () => {
+  it('dwa kliknięcia naraz zostawiają jeden stan i jeden wpis, a kwota zmieniona po otwarciu strony to odmowa', async () => {
     const k = await koszt(SAMA);
     const wyniki = await Promise.all((['wlasciciel', 'administrator', 'wlasciciel'] as const).map((o) => decyduj(o, SAMA, k, 'zwykly_koszt')));
     expect(wyniki.sort()).toEqual(['bez_zmian', 'bez_zmian', 'zapisano']);
     expect(await dziennik(k)).toHaveLength(1);
     await admin.from('expenses').update({ gross_amount: 20_000 }).eq('id', k);
-    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zmienione');
+    expect(await dziennik(k)).toHaveLength(1);
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt', 20_000)).toBe('zapisano');
   });
 
   it('sprawa samochodu z innego kraju UE: decyzja jej nie zamyka, a sama sprawa nie jest decyzją', async () => {
@@ -158,12 +160,8 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await czytajPojazdyZUe(await jako('wlasciciel', SAMA), SAMA, '2027-01-01', '2027-01-31')).toHaveLength(1);
   });
 
-  it('odczyt do ksiąg: pozycje faktury z KSeF, „czeka” i obie decyzje', async () => {
-    const faktura = await zapisz('invoices', {
-      tenant_id: SAMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2027-01-12', invoice_type: 'VAT', seller_nip: '1060000037',
-      buyer_nip: '1060000020', net_total: 12_000, vat_total: 2_760, gross_total: 14_760, currency: 'PLN', internal_number: 'FV/12',
-    });
-    const k = await koszt(SAMA, { ksef_invoice_id: faktura });
+  it('odczyt do ksiąg przy koszcie z KSeF: „czeka” i obie decyzje', async () => {
+    const k = await koszt(SAMA);
     const u = await jako('wlasciciel', SAMA);
     const odczyt = async () => {
       const { data, error } = await u.from('expenses').select('*').eq('id', k);
@@ -171,14 +169,10 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
       const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
       return [w.koszty.length, w.braki.map((b) => b.dokument)];
     };
-    await zapisz('invoice_line_items', { invoice_id: faktura, ordinal: 1, name: 'Serwer', quantity: 1, unit: 'szt.', net_amount: 12_000 });
     expect(await odczyt()).toEqual([0, ['FV/12']]);
     await decyduj('wlasciciel', SAMA, k, 'srodek_trwaly');
     expect(await odczyt()).toEqual([0, []]);
     await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt');
-    expect(await odczyt()).toEqual([1, []]);
-    await admin.from('pojazdy_z_ue').delete().eq('expense_id', k);
-    await admin.from('invoice_line_items').update({ quantity: 2 }).eq('invoice_id', faktura);
     expect(await odczyt()).toEqual([1, []]);
   });
 });

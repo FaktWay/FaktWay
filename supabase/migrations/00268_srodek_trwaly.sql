@@ -43,8 +43,9 @@ AS $$
      AND e.tenant_id = public.get_current_tenant_id();
 $$;
 
--- Oddaje: zapisano albo bez_zmian (ponowienie). Brak prawa i cudzy koszt: 42501.
-CREATE OR REPLACE FUNCTION public.srodek_trwaly_zapisz(p_expense_id UUID, p_decyzja TEXT)
+-- p_brutto: kwota, którą widać było przy decyzji. Oddaje: zapisano, bez_zmian (ponowienie)
+-- albo zmienione (koszt ma już inną kwotę). Brak prawa i cudzy koszt: 42501.
+CREATE OR REPLACE FUNCTION public.srodek_trwaly_zapisz(p_expense_id UUID, p_decyzja TEXT, p_brutto NUMERIC)
 RETURNS TEXT
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -66,6 +67,8 @@ BEGIN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
 
+  IF v_brutto IS DISTINCT FROM p_brutto THEN RETURN 'zmienione'; END IF;
+
   SELECT s.srodek_trwaly AS decyzja, s.srodek_trwaly_brutto AS brutto INTO v_jest
     FROM public.pojazdy_z_ue AS s WHERE s.expense_id = p_expense_id;
   IF v_jest.decyzja = p_decyzja AND v_jest.brutto IS NOT DISTINCT FROM v_brutto THEN RETURN 'bez_zmian'; END IF;
@@ -79,15 +82,15 @@ BEGIN
 
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (v_tenant, v_user, 'expense.fixed_asset_decided', 'expense', p_expense_id,
-          jsonb_build_object('z', v_jest.decyzja, 'na', p_decyzja));
+          jsonb_build_object('z', v_jest.decyzja, 'na', p_decyzja, 'brutto', v_brutto));
   RETURN 'zapisano';
 END;
 $$;
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.srodek_trwaly_prawo(UUID) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.srodek_trwaly_zapisz(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.srodek_trwaly_zapisz(UUID, TEXT, NUMERIC) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.srodek_trwaly_prawo(UUID) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.srodek_trwaly_zapisz(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.srodek_trwaly_zapisz(UUID, TEXT, NUMERIC) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';

@@ -295,6 +295,9 @@ interface WierszKosztu {
   is_reviewed: boolean;
   is_deductible: boolean;
   net_amount: number | string | null;
+  vat_amount: number | string | null;
+  vat_deductible_amount: number | string | null;
+  document_type: string | null;
   kpir_column: string | null;
   category_label: string | null;
   source: string;
@@ -310,7 +313,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        'id, issue_date, seller_name, seller_nip, net_amount, gross_amount, kpir_column, category_label, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, ' +
+        'id, issue_date, seller_name, seller_nip, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, ' +
           'faktura:invoices!expenses_ksef_invoice_id_fkey(currency)',
       )
       .eq('tenant_id', tenantId)

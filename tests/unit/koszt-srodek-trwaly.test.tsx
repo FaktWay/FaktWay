@@ -20,7 +20,7 @@ const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
 const KOSZT = '22222222-2222-4222-8222-222222222222';
-const DECYDUJE: DecyzjaPrzyKoszcie = { stan: 'czeka', maBiuro: false, moze: true };
+const DECYDUJE: DecyzjaPrzyKoszcie = { stan: 'czeka', brutto: 14_760, maBiuro: false, moze: true };
 
 let host: HTMLElement;
 let root: Root;
@@ -51,17 +51,17 @@ it('czekający koszt ma dwie decyzje, a podjętą można zmienić', async () => 
   expect(host.textContent).toContain('wpisem ręcznym');
   await kliknij('Zmień na: zwykły koszt');
   expect(m.rpc.mock.calls).toEqual([
-    ['srodek_trwaly_zapisz', { p_expense_id: KOSZT, p_decyzja: 'srodek_trwaly' }],
-    ['srodek_trwaly_zapisz', { p_expense_id: KOSZT, p_decyzja: 'zwykly_koszt' }],
+    ['srodek_trwaly_zapisz', { p_expense_id: KOSZT, p_decyzja: 'srodek_trwaly', p_brutto: 14_760 }],
+    ['srodek_trwaly_zapisz', { p_expense_id: KOSZT, p_decyzja: 'zwykly_koszt', p_brutto: 14_760 }],
   ]);
   expect(m.rola).toHaveBeenCalledWith(['owner', 'admin', 'accountant'], { expectedTenantId: FIRMA });
   expect(m.refresh).toHaveBeenCalledTimes(2);
 });
 
 it('kto nie decyduje, widzi, na kogo koszt czeka; błąd odczytu nie wygląda jak brak sprawy', async () => {
-  await pokaz({ stan: 'czeka', maBiuro: true, moze: false });
+  await pokaz({ stan: 'czeka', brutto: 14_760, maBiuro: true, moze: false });
   expect([przyciski(), host.textContent]).toEqual([[], expect.stringContaining('Decyduje biuro rachunkowe.')]);
-  await pokaz({ stan: 'czeka', maBiuro: false, moze: false });
+  await pokaz({ stan: 'czeka', brutto: 14_760, maBiuro: false, moze: false });
   expect(host.textContent).toContain('Decyduje właściciel albo administrator firmy.');
   await pokaz('blad');
   expect(host.textContent).toContain('Nie udało się sprawdzić');
@@ -71,6 +71,7 @@ it('kto nie decyduje, widzi, na kogo koszt czeka; błąd odczytu nie wygląda ja
 
 it.each([
   ['brak prawa', { data: null, error: { code: '42501', message: 'insufficient_role' } }, 'Nie możesz podjąć tej decyzji. Odśwież stronę.'],
+  ['zmieniona kwota', { data: 'zmienione', error: null }, 'Kwota kosztu zmieniła się w międzyczasie. Sprawdź ją i zdecyduj jeszcze raz.'],
   ['awaria', { data: null, error: { message: 'x' } }, 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
 ])('odmowa (%s) to komunikat, nie sukces', async (_nazwa, odpowiedz, komunikat) => {
   m.rpc.mockResolvedValue(odpowiedz);

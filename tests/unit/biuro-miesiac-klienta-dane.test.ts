@@ -202,7 +202,7 @@ describe('koszty i pytania', () => {
   });
 
   it('Z-106: zakup powyżej 10 000 zł czeka na decyzję, ale nie samochód z UE (ma swoją sprawę) ani koszt poza KPiR', async () => {
-    const drogi = (n: number, o: Row = {}) => koszt(n, { issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', gross_amount: '14760.00', kpir_column: 'col_13', category_label: null, ...o });
+    const drogi = (n: number, o: Row = {}) => koszt(n, { issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', vat_amount: '2760.00', gross_amount: '14760.00', vat_deductible_amount: '2760.00', document_type: 'invoice', kpir_column: 'col_13', category_label: null, ...o });
     baza({
       tenants: [{ id: T, vat_exemption_basis: null }],
       tax_profiles: [{ id: id(30), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy' }],

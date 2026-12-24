@@ -107,10 +107,11 @@ export async function getKpirData(
   const pojazdy = await czytajPojazdyZUe(supabase, tenantId, periodStart, periodEnd);
   const [pojazdCzeka] = await brakiPojazdow(supabase, tenantId, pojazdy);
   const pojazdyIds = new Set(pojazdy.map((p) => p.expenseId));
-  // Z-106: tak samo zakup powyżej 10 000 zł, który czeka na decyzję, i środek trwały.
-  const { koszty: visibleExpenses, braki: [drogiCzeka] } = await kosztyBezSrodkow(supabase, tenantId, (await filterExpensesForKsefEnvironment(
+  const doKpir = (await filterExpensesForKsefEnvironment(
     supabase, tenantId, environment, expenses,
-  )).filter((e) => !pojazdyIds.has(e.id)));
+  )).filter((e) => !pojazdyIds.has(e.id));
+  // Z-106: tak samo zakup powyżej 10 000 zł, który czeka na decyzję, i środek trwały.
+  const { koszty: visibleExpenses, braki: [drogiCzeka] } = await kosztyBezSrodkow(supabase, tenantId, doKpir);
   visibleExpenses.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
@@ -172,7 +173,7 @@ export async function getKpirData(
   const receiptError = receiptNumbers.length > 0 ? new ReceiptInvoiceRevenueError(receiptNumbers).message : null;
   // FZ-022: ten sam dokument wśród kosztów dwa razy (np. zdjęcie i ta sama
   // faktura ze Skrzynki KSeF) to podwójny koszt: raport wstrzymany z numerem.
-  const dubel = zdublowanyDokument(visibleExpenses);
+  const dubel = zdublowanyDokument(doKpir);
   const duplicateError = dubel ? komunikatDublaKosztu(dubel) : null;
   const currencyBlocked = pojazdCzeka?.komunikat ?? drogiCzeka?.komunikat ?? currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
 
