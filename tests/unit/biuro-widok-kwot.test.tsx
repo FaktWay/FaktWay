@@ -1315,6 +1315,17 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(m.odczyty).not.toContain('biuro_kwoty');
   });
 
+  it('firma z biurem, miesiąc sprzed biura: VAT po oznaczonej zapłacie i z dopłatą dalej ma zdanie o oznaczonej zapłacie', async () => {
+    firmaZBiurem('2027-01-10T09:00:00Z');
+    m.vat = vatZKwota();
+    m.tabele.tax_settlements = [wierszModulu('vat', { reczna: false })];
+    expect(await przypomnij(PIEC_DNI_PRZED_28_12)).toBe('wyslane');
+    for (const [, wyslane] of kanaly) {
+      expect(wyslane()).toContain('Z oznaczoną zapłatą');
+      expect(wyslane()).not.toContain('podaje biuro');
+    }
+  });
+
   const SENTRY = (krok: string) => expect.objectContaining({ tags: { area: 'ksiegowosc.terminy' }, extra: expect.objectContaining({ krok }) });
 
   it('błąd odczytu kwot biura ponawia zadanie, a ostatnia próba przypomina bez zdania o zapłacie', async () => {

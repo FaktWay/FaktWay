@@ -21,6 +21,11 @@ chroni przed drugim przypomnieniem przy ponowieniu.
 | KPiR roku poprzedniego, składka zdrowotna w styczniu (`bladOdczytuPoprzedniego`, D63) | termin ZUS za styczeń | ponowienie; ostatnia próba: zdrowotna bez kwoty i bez zdania po zapłacie, w Sentry `krok: kpir-poprzedni-ostatnia-proba` |
 | „Wyliczone” (`cron.ksiegowosc-miesiac`, D63) | dni uruchomień crona | błąd odczytu (miesiąc, VAT, KPiR poprzedniego roku) to ponowienie; ostatnia próba wysyła bez pozycji z błędem albo pomija, w Sentry `krok: odczyt-ostatnia-proba` |
 | Dane VAT (`BLAD_ODCZYTU_VAT`, D32 z FZ-030) | tylko w dniu przypomnienia o VAT | ponowienie; ostatnia próba idzie dalej jak przy braku: VAT bez oznaczonej zapłaty wychodzi bez kwoty („Bez oznaczonej zapłaty: VAT.”), a VAT oznaczony jako zapłacony nie dostaje przypomnienia (błąd odczytu to nie brak z danych); w Sentry błąd z `krok: vat-ostatnia-proba` |
+| Miesiąc biura i kwoty wysłane przez biuro (`biuro_klienci`, `biuro_miesiace`, `biuro_kwoty`, flaga `biuroEnabled`, Z-112) | każdy termin | ponowienie; ostatnia próba bez zdania o zapłacie: „Kwotę podaje biuro: …”, a gdy nie wiadomo, czy miesiąc prowadzi biuro, „Rozliczenia z tym terminem: …”; w Sentry `krok: kwoty-biura-ostatnia-proba` |
+
+W miesiącu, który prowadzi biuro, zdanie „Bez oznaczonej zapłaty” dotyczy tylko
+składek z ostatniej wysłanej wersji kwot. Podatek, VAT i składki przed wysłaniem
+stoją w zdaniu „Kwotę podaje biuro”, także w wierszach tabeli wyżej (Z-112).
 
 Błąd odczytu VAT w inny dzień (np. 15. przed terminem ryczałtu i ZUS) niczego
 nie zatrzymuje, bo przypomnienie VAT nie dotyczy.

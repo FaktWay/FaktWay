@@ -1,12 +1,15 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { terminDla } from '@/lib/ksiegowosc/kalendarz';
-import { niezaplacone, trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
+import { niezaplacone } from '@/lib/ksiegowosc/przypomnienia';
 import type { PozycjaZeSkrotem, Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { profil } from '../generatory/ksiegowosc';
 import { opcje } from '../generatory/ustawienia';
+
+// Z-112: osobne linie, bo istniejących w tests/filtr/** się nie zmienia.
+import { terminDla } from '@/lib/ksiegowosc/kalendarz';
+import { trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
 
 /**
  * FZ-030 (niezmiennik przypomnień): gdy bieżące dane dają dla pozycji brak,
