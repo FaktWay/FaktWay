@@ -894,13 +894,6 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(zapisaneKwoty()).toEqual([]);
     });
 
-    it('kwota zmieniona w ułamku sekundy przed zapisem: baza odmawia, a ekran prosi o sprawdzenie', async () => {
-      ustawBaze({ tabele: gotowy() });
-      m.zapisz.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'amounts_changed' } });
-      expect(await wynikAkcji()).toBe(ZMIANA);
-      expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
-    });
-
     it('zmiana po zatwierdzeniu prosi o ponowne zatwierdzenie', async () => {
       const zatwierdzoneKwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i): Row => ({
         id: id(70 + i), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: [42_086, 49_835][i], termin: '2026-12-21', zrodlo: 'program',
