@@ -10,6 +10,7 @@ import { KwotaZGroszami } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
+import { SzkieletKwoty } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PytanieOdBiura } from '@/lib/api/kontrakt-pytania';
 import { dataPelna, kwota } from '@/lib/format';
@@ -125,6 +126,17 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
         ) : (
           <StanPusty ikona="building2-line" tytul="Nie ma wybranej firmy" opis="Pytania od biura dotyczą firmy. Wybierz ją w zakładce Więcej." />
         )}
+      </EkranListy>
+    );
+  }
+
+  if (!pytania.dane && pytania.stan === 'ladowanie') {
+    // Szkielet w kształcie jednej karty pytania, nie listy.
+    return (
+      <EkranListy>
+        <View accessible accessibilityRole="progressbar" accessibilityLabel="Wczytujemy pytania od biura…">
+          <SzkieletKwoty />
+        </View>
       </EkranListy>
     );
   }
