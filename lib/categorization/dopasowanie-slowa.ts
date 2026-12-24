@@ -32,9 +32,9 @@ export const NOWE_FORMY_SLOW: Readonly<Record<string, readonly string[]>> = {
  */
 const PALIWO_W_NAZWIE =
   /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|orlenu?|lotosu?|shell|circle ?k|bp|amic|moya|avia|mol|lukoil|huzar)(?![\p{L}\p{M}])/u;
-/** Paliwo w pozycji: także nazwy z paragonu. „ON” tylko samo albo przed liczbą, bo „roll on” i „on-line” to nie paliwo. */
+/** Paliwo w pozycji: także nazwy z paragonu. „ON” tylko samo, przed liczbą albo nawiasem, bo „roll on” i „on-line” to nie paliwo. */
 const PALIWO_W_POZYCJI =
-  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|autogaz|olej napędowy|(?:eko)?diesel|pb[ -]?9[58](?!\p{N})|eurosuper|verva|efecta|dynamic ?9[58](?!\p{N})|e9[58](?!\p{N})|adblue)(?![\p{L}\p{M}])|^(?:(?:tankowanie|zakup|dostawa|olej) )?on(?=$|[ ,]+\d)/u;
+  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|autogaz|olej napędowy|(?:eko)?diesel|pb[ -]?9[58](?!\p{N})|eurosuper|verva|efecta|dynamic ?9[58](?!\p{N})|e9[58](?!\p{N})|adblue)(?![\p{L}\p{M}])|^(?:(?:tankowanie|zakup|dostawa|olej) )?on(?=[ ,.:;*]*(?:$|[\d(]))/u;
 
 /** „Stacja” sama nie znaczy paliwa: jest też stacja narciarska i kontroli pojazdów. */
 export function maPaliwoObok(nazwa: string, pozycje: readonly string[]): boolean {

@@ -75,6 +75,10 @@ describe('słowa z polskimi literami i rdzenie', () => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label).not.toBe('Wynagrodzenia');
   });
 
+  it('„biurowy” to nie biuro', () => {
+    expect(kategoria('Umowa o pracę, pracownik biurowy')).toBe('Wynagrodzenia');
+  });
+
   it('dawne słowo „wynagrodzenie” obok usługi zostaje jak dotąd', () => {
     expect(kategoria('Usługa, wynagrodzenie')).toBe('Wynagrodzenia');
   });
@@ -199,6 +203,28 @@ describe('dotychczasowe słowa bez zmian', () => {
       [['Obiad', 'Pokój nr 12'], 'Reprezentacja'],
       [['Obiad', 'Pokój konferencyjny'], 'Reprezentacja'],
       [['Obiad', 'Sala/Pokój 12'], 'Reprezentacja'],
+      [['Pokój 204 - kolacja'], 'Reprezentacja'],
+      [['Obiad', 'Pokój 204, dostawa'], 'Reprezentacja'],
+      [['Obiad', 'Pokój 12A'], 'Reprezentacja'],
+      [['Obiad', 'Pokój: 12'], 'Reprezentacja'],
+      [['Obiad', 'Pokój socjalny'], 'Reprezentacja'],
+      [['Obiad', 'Pokój VIP'], 'Reprezentacja'],
+      [['Konferencja bez noclegu', 'Obiad'], 'Reprezentacja'],
+      [['Szkolenie (bez noclegów), obiad'], 'Reprezentacja'],
+      // Sam numer pokoju wystarcza przy śniadaniu, bo z obiadem albo kolacją to bywa dostawa.
+      [['Pokój 204', 'Śniadanie'], 'Podróże służbowe'],
+      [['Pokój nr 12', 'Śniadanie', 'Kolacja'], 'Reprezentacja'],
+      [['1 pokój dwuosobowy', 'Kolacja'], 'Podróże służbowe'],
+      [['2 pokoje', 'Śniadanie'], 'Podróże służbowe'],
+      [['2 x Pokój 1-osobowy', 'Śniadanie'], 'Podróże służbowe'],
+      [['Pokój 2 os.', 'Obiad'], 'Podróże służbowe'],
+      [['Pokój nr 5, 2-osobowy', 'Obiad'], 'Podróże służbowe'],
+      [['Dwuosobowy pokój', 'Obiad'], 'Podróże służbowe'],
+      [['Pokój spotkań, obiad dla 8 osób'], 'Reprezentacja'],
+      [['Opłata za pokój', 'Śniadanie'], 'Podróże służbowe'],
+      [['Najem pokoju', 'Śniadanie'], 'Podróże służbowe'],
+      [['Hotel, 2 doby', 'Kolacja'], 'Podróże służbowe'],
+      [['Hotel: 2 noce', 'Kolacja'], 'Podróże służbowe'],
       [['Pokój 204, 2 noce', 'Kolacja'], 'Podróże służbowe'],
       [['Wynajem pokoju', 'Śniadanie'], 'Podróże służbowe'],
       [['Hotel Testowy 2 noce', 'Kolacja'], 'Podróże służbowe'],
@@ -229,6 +255,8 @@ describe('dotychczasowe słowa bez zmian', () => {
     ['Kawiarnia Testowa', ['Kolacja', 'Pokój 204'], 'Reprezentacja'],
     ['Mleczny Bar', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
     ['Bar „Pod Lipą”', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
+    ['Bar „Pod Lipą”', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
+    ['Restauracje Testowe', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
     ['Restauracje Testowe', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
     ['Sieć Restauracji Testowych', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
     ['Kawiarnia Testowa', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],

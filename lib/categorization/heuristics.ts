@@ -109,7 +109,7 @@ const HEURISTIC_RULES: HeuristicRule[] = [
     keywords: ['wynagrodzenie', 'umowa zlecenie', 'umowa o dzieło', 'honorarium'],
     nowe: ['umowa o pracę'],
     // Faktura biura kadrowego za obsługę umów to usługa, a nie wypłata w kolumnie 12.
-    noweBezObok: /(?<![\p{L}\p{M}])(?:obsłu|usłu|doradztw|doradcz|biur|kadr)\p{L}*/u,
+    noweBezObok: /(?<![\p{L}\p{M}])(?:(?:obsłu|usłu|doradztw|doradcz|kadr)\p{L}*|biur(?:o|a|u|em|ze))(?![\p{L}\p{M}])/u,
     kpir_column: 'col_12',
     category_label: 'Wynagrodzenia',
   },
@@ -132,7 +132,7 @@ function calyWyraz(wzorce: readonly string[]): RegExp {
  * Lista rozstrzyga tylko spór z posiłkiem i tylko w pozycjach: kolacja
  * w „Pensjonacie Testowym” bez noclegu na rachunku to dalej sam posiłek. Bez
  * posiłku „pokój” czy „pensjonat” niczego nie podpowiadają (remont, meble).
- * Nie ma na niej „hotelu”, bo „kolacja w hotelu” to miejsce posiłku.
+ * „Kolacja w hotelu” to miejsce posiłku, a nie nocleg.
  * „Śniadanie” to słowo z `nowe`, więc rachunek z innym dawnym słowem
  * („Reklama”) zostaje przy jego kategorii.
  */
@@ -140,20 +140,32 @@ const NOCLEG_PEWNY = calyWyraz([
   'nocleg', 'noclegi', 'noclegu', 'noclegów',
   '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
 ]);
+/** „Konferencja bez noclegu” to nie nocleg. */
+const BEZ_NOCLEGU = calyWyraz(['bez nocleg(?:u|ów)']);
 /**
- * Pozycja, która zaczyna się od pokoju albo hotelu. Miejsce dostawy („Dostawa:
- * Hotel Testowy”), sala i sam numer („Pokój 204”) nie wystarczają, a sam
- * „pobyt” to także przedszkole albo termy.
+ * „Pokój”, „hotel” i „pobyt” same nie znaczą noclegu: to także miejsce dostawy
+ * obiadu, sala spotkań albo przedszkole. Liczą się jako cała pozycja albo
+ * z dobą, nocą lub liczbą osób obok.
  */
-const NOC = '(?:doba|doby|dób|noc|noce|nocy)';
-const NOCLEG_MIEJSCE = new RegExp(
-  '^(?:(?:wynajem|rezerwacja):? )?(?:' +
-    '(?:pokój|pokoje|pokoju|pokoi)(?![\\p{L}\\p{M}\\p{N}])(?! konferencyjn)(?! (?:nr )?\\d+$)' +
-    `|(?:hotel|pensjonat|pensjonaty)(?:$| .*(?<![\\p{L}\\p{M}])${NOC}(?![\\p{L}\\p{M}]))` +
-    `|pobyt (?:(?:\\d+ )?${NOC}(?![\\p{L}\\p{M}])|w hotelu|w pensjonacie)` +
-    ')',
+const POKOJ = '(?:pokój|pokoje|pokoju|pokoi)';
+const MIEJSCE = calyWyraz([POKOJ, 'hotel', 'hotelu', 'pensjonat', 'pensjonaty', 'pensjonacie', 'pobyt']);
+const DOBA = calyWyraz(['doba', 'doby', 'dób', 'dobę', 'noc', 'noce', 'nocy']);
+const POKOJ_DLA_OSOB = calyWyraz([
+  `${POKOJ} (?:(?:nr )?\\d+,? )?(?:dla )?(?:\\d ?-? ?os(?:ob\\p{L}*)?|(?:jedno|dwu|trzy|cztero)osobow\\p{L}*)`,
+  `(?:\\d-|jedno|dwu|trzy|cztero)osobow\\p{L}* ${POKOJ}`,
+]);
+const CALA_POZYCJA = new RegExp(
+  `^(?:(?:wynajem|najem|rezerwacja|opłata za):? )?(?:\\d+ (?:x )?)?(?:${POKOJ}|hotel|pensjonat|pensjonaty)$` +
+    '|^pobyt w (?:hotelu|pensjonacie)$',
   'u',
 );
+const NUMER_POKOJU = /^pokój (?:nr )?\d+$/u;
+
+function toNocleg(pozycja: string): boolean {
+  if (NOCLEG_PEWNY.test(pozycja) && !BEZ_NOCLEGU.test(pozycja)) return true;
+  return (MIEJSCE.test(pozycja) && DOBA.test(pozycja)) || POKOJ_DLA_OSOB.test(pozycja) || CALA_POZYCJA.test(pozycja);
+}
+
 const DAWNE_POSILKI = ['obiad', 'obiadów', 'kolacja'];
 const DAWNY_POSILEK = calyWyraz(DAWNE_POSILKI);
 const SNIADANIE = calyWyraz(['śniadanie']);
@@ -194,9 +206,13 @@ export function classifyByHeuristics(
   const pola = [sprzedawca, ...pozycje].filter(Boolean);
   const searchText = pola.join(' ');
 
-  const nocleg = pozycje.some((p) => NOCLEG_PEWNY.test(p) || NOCLEG_MIEJSCE.test(p));
   const gastronomia = pozycje.some((p) => GASTRONOMIA.test(p) || REPREZENTACJA.rule.krotkie?.pole.test(p));
   const dawnyPosilek = pozycje.some((p) => DAWNY_POSILEK.test(p));
+  // Sam numer pokoju wystarcza tylko przy śniadaniu i nie od restauracji ani baru: „Obiad, Pokój 204” to dostawa.
+  const lokal =
+    /(?<![\p{L}\p{M}])restauracj/u.test(sprzedawca) || GASTRONOMIA.test(sprzedawca) ||
+    REPREZENTACJA.rule.krotkie?.pole.test(sprzedawca) || REPREZENTACJA.rule.krotkie?.sprzedawca?.test(sprzedawca);
+  const nocleg = pozycje.some((p) => toNocleg(p) || (!dawnyPosilek && !lokal && NUMER_POKOJU.test(p)));
   const noclegZPosilkiem = nocleg && !gastronomia && (dawnyPosilek || pozycje.some((p) => SNIADANIE.test(p)));
 
   const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
