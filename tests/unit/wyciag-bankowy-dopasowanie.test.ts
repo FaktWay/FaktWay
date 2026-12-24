@@ -85,6 +85,19 @@ describe('klucz wpływu z nadawcą (Z-104)', () => {
     expect([...operationKeys([bezRachunku, bezRachunku]), ...operationKeys([zOdwolaniem, op()])]).not.toContain(klucz);
   });
 
+  it('wpływ bez rachunku nadawcy ma klucz z nazwą: inna osoba to inny klucz, inny zapis tej samej nazwy ten sam', () => {
+    const jan = { ...bezRachunku, counterpartyName: 'Jan Żółty' };
+    const ewa = { ...bezRachunku, counterpartyName: 'Ewa Nowak' };
+    const [kluczJana, kluczEwy] = senderKeys([jan, ewa]);
+    expect(senderKeys([ewa, { ...jan, counterpartyName: 'JAN  ZOLTY ' }])).toEqual([kluczEwy, kluczJana]);
+    expect(kluczJana).not.toBe(kluczEwy);
+  });
+
+  it('pozycja zbiorcza, w której dawniej czytelny był jeden z dwóch rachunków, zachowuje dawny klucz', () => {
+    const zbiorcza = op({ counterpartyAccount: null, counterpartyName: null, dawnyRachunekKontrahenta: KONTRAHENT });
+    expect(senderKeys([zbiorcza])).toEqual(operationKeys([zbiorcza]));
+  });
+
   it('numeracja identycznych wpływów nie zależy od innych nadawców w pliku', () => {
     const [, drugi] = senderKeys([bezRachunku, zOdwolaniem]);
     expect(drugi).toBe(senderKeys([op()])[0]);

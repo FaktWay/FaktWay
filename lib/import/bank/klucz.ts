@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { rachunekZnormalizowany } from './rachunek';
+import { cleanText, foldText } from './tekst';
 import type { BankOperation } from './typy';
 
 /**
@@ -35,12 +36,16 @@ export function operationKeys(operations: ReadonlyArray<Pick<BankOperation, 'acc
 
 /**
  * Klucze wpływów z nadawcą (Z-104, 00256), pod którymi baza zapisuje nowe wpływy: rachunek nadawcy po
- * rozkodowaniu, więc ten sam w MT940, CAMT.053 i CSV, a przy braku rachunku stały znacznik. Wpływ bez rachunku
- * nie ma dzięki temu wspólnego klucza z cudzym wpływem, którego rachunek był kiedyś nieczytelny.
- * Przy czytelnym rachunku to ten sam klucz co w `operationKeys`.
+ * rozkodowaniu, więc ten sam w MT940, CAMT.053 i CSV, a przy braku rachunku nazwa (w skrócie, jak rachunek).
+ * Sam numer kolejny wpływu bez rachunku nie mówi, kto zapłacił: w drugim pliku pierwszy może być ktoś inny.
+ * Przy czytelnym rachunku to ten sam klucz co w `operationKeys`. Rachunek z dawnego odczytu liczy się, gdy
+ * dziś go nie ma: pozycja zbiorcza z dwoma płacącymi, z których dawniej czytelny był jeden.
  */
-export function senderKeys(credits: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyAccount'>>): string[] {
-  return ponumerowane(credits.map((op) => podstawa(op, rachunekZnormalizowany(op.counterpartyAccount) ?? 'bez-rachunku')));
+export function senderKeys(credits: ReadonlyArray<Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze' | 'counterpartyName' | 'counterpartyAccount' | 'dawnyRachunekKontrahenta'>>): string[] {
+  return ponumerowane(credits.map((op) => podstawa(
+    op,
+    rachunekZnormalizowany(op.counterpartyAccount ?? op.dawnyRachunekKontrahenta) ?? `nazwa:${foldText(cleanText(op.counterpartyName) ?? '')}`,
+  )));
 }
 
 function podstawa(op: Pick<BankOperation, 'account' | 'bookingDate' | 'amountGrosze'>, kontrahent: string): string {

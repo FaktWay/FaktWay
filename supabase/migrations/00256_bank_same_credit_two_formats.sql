@@ -126,13 +126,14 @@ BEGIN
   -- Ten sam wpływ (Z-104): porównanie z wierszami firmy z tego samego rachunku, dnia i na tę samą kwotę.
   -- Jeden wiersz z bazy zrównuje się najwyżej z jednym wpływem z pliku, więc drugi taki sam przelew wchodzi.
   -- Najpierw najpewniejszy dowód; w każdym etapie równa `klasa` to ten sam wpływ:
-  --   1. klucz nadawcy, czyli wiersz zapisany od Z-104 albo dawny z czytelnym rachunkiem nadawcy;
+  --   1. klucz nadawcy: ten sam rachunek, a bez rachunku ta sama nazwa (`senderKeys` w lib/import/bank/klucz.ts);
   --   2. ten sam rachunek nadawcy pod innym kluczem (wiersz z CAMT.053 zapisany przed Z-104);
   --   3. obie strony bez rachunku nadawcy, ta sama nazwa;
   --   4. wiersz bez danych nadawcy (pominięty przez klienta albo bez nazwy): zostaje tylko dawny klucz.
   --      Wpływ z rachunkiem miał go wyłącznie z CAMT.053, więc wiersz z innego pliku to ktoś inny;
   --   5. rachunek podaje tylko jedna strona, ta sama nazwa;
-  --   6. obie strony bez rachunku, nazwa inna: bank zapisuje ją różnie w różnych formatach (jak przed Z-104).
+  --   6. obie strony bez rachunku, nazwa inna, dwa różne formaty: każdy zapisuje nazwę po swojemu (jak przed
+  --      Z-104). W tym samym formacie inna nazwa to inny wpływ.
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_operations) AS e(o) WHERE o ->> 'sender_key' IS NOT NULL AND NULLIF(o ->> 'tax_kind', '') IS NULL) THEN
     -- Dwa pliki naraz: drugi czeka i widzi wiersze pierwszego.
     PERFORM pg_advisory_xact_lock(hashtextextended('bank_import:' || v_tenant_id::text, 0));
@@ -158,14 +159,16 @@ BEGIN
              'z_pliku', r.z_pliku, 'nr', r.nr, 'klucz', r.klucz, 'klucz_dawny', r.klucz_dawny, 'format', r.format, 'pominiety', r.pominiety,
              'grupa', concat_ws('|', r.konto, r.dzien, r.kwota),
              'rachunek', NULLIF(upper(regexp_replace(regexp_replace(r.rachunek, '&#[0-9a-z]+;', '', 'gi'), '[\s/-]', '', 'g')), ''),
-             -- Nazwy sprzed Z-064 mają odwołania do znaków zapisane tekstem (`&#x141;`).
-             'nazwa', NULLIF(upper(btrim(regexp_replace((
+             -- Nazwy sprzed Z-064 mają odwołania do znaków zapisane tekstem (`&#x141;`). Porównanie bez wielkości
+             -- liter i polskich znaków; 160, 255 i 729 to spacje jak w `cleanText`.
+             'nazwa', NULLIF(translate(upper(btrim(regexp_replace((
                SELECT string_agg(CASE WHEN z.kod IS NULL THEN z.tekst
+                                      WHEN z.kod IN (160, 255, 729) THEN ' '
                                       WHEN z.kod BETWEEN 32 AND 55295 OR z.kod BETWEEN 57344 AND 65533 THEN chr(z.kod)
                                       ELSE ' ' END, '' ORDER BY z.lp)
                  FROM (SELECT t.lp, t.m[3] AS tekst, COALESCE(('x' || lpad(t.m[1], 8, '0'))::bit(32)::integer, t.m[2]::integer) AS kod
                          FROM regexp_matches(r.nazwa, '&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|([^&]+|&)', 'gi') WITH ORDINALITY AS t(m, lp)) AS z
-             ), '\s+', ' ', 'g'))), '')))
+             ), '\s+', ' ', 'g'))), 'ĄĆĘŁŃÓŚŹŻ', 'ACELNOSZZ'), '')))
       INTO v_wpisy
       FROM razem AS r;
 
@@ -190,7 +193,8 @@ BEGIN
         FROM kolejne AS o
         JOIN kolejne AS b ON b.klasa = o.klasa AND b.lp = o.lp AND NOT b.z_pliku
        WHERE o.z_pliku
-         AND (v_etap <> 4 OR o.rachunek IS NULL OR (b.format = 'camt053' AND (b.pominiety OR o.nazwa IS NULL)));
+         AND (v_etap <> 4 OR o.rachunek IS NULL OR (b.format = 'camt053' AND (b.pominiety OR o.nazwa IS NULL)))
+         AND (v_etap <> 6 OR b.format <> o.format OR (b.nazwa IS NULL AND o.nazwa IS NULL));
       v_znane_op := v_znane_op || COALESCE(v_nowe_op, '{}');
       v_zajete_wiersze := v_zajete_wiersze || COALESCE(v_nowe_wiersze, '{}');
     END LOOP;

@@ -31,6 +31,7 @@ const admin: SupabaseClient = environment
   : (null as unknown as SupabaseClient);
 
 const ORG = '00256256-0000-4000-8000-00000000000a';
+const ORG_B = '00256256-0000-4000-8000-00000000000b';
 const EMAIL = 'rls-dwa-formaty@ksef-saas.test';
 const PASS = 'RlsFormaty2026Aa!';
 const NIP = '1234567890';
@@ -46,6 +47,9 @@ interface Wplyw {
 const NABYWCA: Wplyw = { rachunek: 'PL27114020040000300201355387', nazwa: 'Żółta Łódź' };
 const DRUGI: Wplyw = { rachunek: 'PL49101010100160562221000000', nazwa: 'Drugi Nabywca' };
 const BEZ_RACHUNKU: Wplyw = { rachunek: null, nazwa: 'Wpłata w okienku' };
+const INNY_BEZ_RACHUNKU: Wplyw = { rachunek: null, nazwa: 'Ewa Nowak' };
+/** Ten sam wpływ co NABYWCA w pliku, w którym bank nie podał rachunku. */
+const NABYWCA_SAMA_NAZWA: Wplyw = { ...NABYWCA, rachunek: null };
 
 let owner: SupabaseClient;
 let ownerId = '';
@@ -139,7 +143,7 @@ async function jedynyId(): Promise<string> {
   return data.id as string;
 }
 
-const sprzataj = () => admin.from('payment_imports').delete().eq('tenant_id', ORG);
+const sprzataj = () => admin.from('payment_imports').delete().in('tenant_id', [ORG, ORG_B]);
 
 describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256)', () => {
   beforeAll(async () => {
@@ -152,9 +156,10 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       ownerId = data.user.id;
     }
     await sprzataj();
-    await admin.from('memberships').delete().eq('organization_id', ORG);
+    await admin.from('memberships').delete().in('organization_id', [ORG, ORG_B]);
     for (const { error } of [
-      await admin.from('tenants').upsert({ id: ORG, nip: NIP, name: 'Firma Dwa Formaty' }, { onConflict: 'id' }),
+      await admin.from('tenants').upsert([{ id: ORG, nip: NIP, name: 'Firma Dwa Formaty' }, { id: ORG_B, nip: NIP, name: 'Druga firma' }], { onConflict: 'id' }),
+      await admin.from('tenant_feature_flags').upsert({ tenant_id: ORG, ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('users').upsert({ id: ownerId, name: 'owner' }, { onConflict: 'id' }),
       await admin.from('memberships').insert({ organization_id: ORG, user_id: ownerId, role: 'owner', status: 'active' }),
     ]) if (error) throw error;
@@ -203,7 +208,7 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
     });
 
     it('jeden format podaje rachunek nadawcy, drugi tylko tę samą nazwę: jeden wiersz w każdej kolejności', async () => {
-      const samaNazwa = { ...NABYWCA, rachunek: null, nazwa: NABYWCA.nazwa.toUpperCase() };
+      const samaNazwa = { ...NABYWCA_SAMA_NAZWA, nazwa: NABYWCA.nazwa.toUpperCase() };
       await wgraj(camt([NABYWCA]));
       expect(await wgraj(mt940([samaNazwa]))).toEqual({ nowe: 0, pominiete: 1 });
       await sprzataj();
@@ -225,6 +230,48 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       // Cały dzień w jednym pliku, w innym formacie i kolejności: nic nowego.
       expect(await wgraj(mt940([NABYWCA, BEZ_RACHUNKU]))).toEqual({ nowe: 0, pominiete: 2 });
       expect(await wgraj(camt([BEZ_RACHUNKU, NABYWCA]))).toEqual({ nowe: 0, pominiete: 2 });
+    });
+
+    it('dwa wpływy bez rachunku od różnych osób, w dłuższym pliku w innej kolejności: oba, każdy raz', async () => {
+      await wgraj(mt940([BEZ_RACHUNKU]));
+      expect(await wgraj(csv([INNY_BEZ_RACHUNKU, BEZ_RACHUNKU]))).toEqual({ nowe: 1, pominiete: 1 });
+      expect(await nadawcy()).toEqual([INNY_BEZ_RACHUNKU.nazwa, BEZ_RACHUNKU.nazwa]);
+      expect(await wgraj(mt940([BEZ_RACHUNKU, INNY_BEZ_RACHUNKU]))).toEqual({ nowe: 0, pominiete: 2 });
+    });
+
+    it('w bazie nabywca bez rachunku, w CAMT.053 on z rachunkiem i ktoś inny bez: wchodzi tylko ten drugi', async () => {
+      await wgraj(mt940([NABYWCA_SAMA_NAZWA]));
+      expect(await wgraj(camt([NABYWCA, BEZ_RACHUNKU]))).toEqual({ nowe: 1, pominiete: 1 });
+      expect(await nadawcy()).toEqual([BEZ_RACHUNKU.nazwa, NABYWCA.nazwa]);
+    });
+
+    it('ten sam format, dwa pliki, dwie różne osoby bez rachunku: dwa wiersze', async () => {
+      await wgraj(camt([BEZ_RACHUNKU]));
+      expect(await wgraj(camt([INNY_BEZ_RACHUNKU]))).toEqual({ nowe: 1, pominiete: 0 });
+    });
+
+    /**
+     * Niezmiennik: klient wgrywa coraz dłuższe pliki z tego samego dnia, w dowolnych formatach i kolejności
+     * wpisów. Po każdym pliku w bazie jest każdy wpływ z niego dokładnie raz.
+     */
+    it('niezmiennik: rosnące pliki w losowych formatach i kolejności dają każdy wpływ dokładnie raz', async () => {
+      let ziarno = 20261224;
+      const losowa = (n: number) => { ziarno = (ziarno * 48271) % 2147483647; return ziarno % n; };
+      const tasuj = <T,>(lista: readonly T[]) => lista.map((w) => [losowa(1e6), w] as const).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
+      // NABYWCA jest dwa razy (dwa identyczne przelewy); trzeci nadawca ma rachunek tylko w CAMT.053.
+      const TRZECI: Wplyw = { rachunek: 'PL10105000997603123456789123', nazwa: 'Trzeci Nabywca' };
+      for (let proba = 0; proba < 25; proba += 1) {
+        await sprzataj();
+        const dzien = tasuj([NABYWCA, NABYWCA, DRUGI, TRZECI, BEZ_RACHUNKU, INNY_BEZ_RACHUNKU]);
+        const historia: string[] = [];
+        for (let ile = 1 + losowa(3); ile <= dzien.length; ile += 1 + losowa(2)) {
+          const format = (['camt', 'mt940', 'csv'] as const)[losowa(3)]!;
+          const plik = tasuj(dzien.slice(0, ile)).map((w) => (w === TRZECI && format !== 'camt' ? { ...w, rachunek: null } : w));
+          historia.push(`${format}: ${plik.map((w) => w.nazwa).join(', ')}`);
+          await wgraj(FORMATY[format](plik));
+          expect(await nadawcy(), historia.join(' | ')).toEqual(plik.map((w) => w.nazwa).sort());
+        }
+      }
     });
 
     it('wpływ bez rachunku jest pominięty przez klienta: inny wpływ z rachunkiem z odwołaniem i tak wchodzi', async () => {
@@ -253,6 +300,7 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
     it.each([
       ['przed Z-064, zwykła nazwa', { rachunek: null, nazwa: 'Żółta Łódź' }],
       ['przed Z-064, nazwa z odwołaniami', { rachunek: null, nazwa: '&#x17B;&#243;łta &#321;ódź' }],
+      ['przed Z-064, twarda spacja w nazwie', { rachunek: null, nazwa: 'Żółta&#160;Łódź' }],
       ['po Z-064, rachunek rozkodowany', NABYWCA],
     ])('%s: ten sam CAMT.053 jeszcze raz nic nie dodaje', async (_opis, wiersz) => {
       await dawnyWiersz(0, wiersz);
@@ -290,6 +338,27 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
     it('wpływ bez rachunku nadawcy w dwóch formatach: jeden wiersz, także gdy bank inaczej zapisze nazwę', async () => {
       await wgraj(camt([BEZ_RACHUNKU]));
       expect(await wgraj(csv([{ ...BEZ_RACHUNKU, nazwa: 'WPŁATA W OKIENKU UL. KRÓTKA 1' }]))).toEqual({ nowe: 0, pominiete: 1 });
+    });
+
+    it('druga firma: ten sam wpływ wchodzi w obu, a wiersz jednej nie zabiera wpływu drugiej', async () => {
+      const { data: cudzy } = await admin.from('payment_imports').insert({
+        tenant_id: ORG_B, provider: 'bank_file', account_iban: RACHUNEK, account_currency: 'PLN', transaction_id: dawnyKlucz(0),
+        transaction_date: DZIEN, booking_date: DZIEN, amount: KWOTA, currency: 'PLN', counterparty_name: NABYWCA.nazwa,
+        counterparty_account: NABYWCA.rachunek, file_format: 'camt053', import_batch_id: crypto.randomUUID(), imported_by: ownerId,
+      }).select('id').single();
+      expect(cudzy).not.toBeNull();
+      expect(await wgraj(camt([NABYWCA]))).toEqual({ nowe: 1, pominiete: 0 });
+    });
+
+    it('wpływ i przelew podatkowy w jednej paczce: podatek zostaje pod swoim kluczem, liczby osobno', async () => {
+      await dawnyWiersz(0, NABYWCA);
+      const podatek = { key: dawnyKlucz(7), account: RACHUNEK, booking_date: DZIEN, amount: '-100.00', currency: 'PLN', tax_kind: 'us', counterparty_account: `PL12101000712222${NIP}00` };
+      const wplyw = { key: dawnyKlucz(0), sender_key: dawnyKlucz(8), account: RACHUNEK, booking_date: DZIEN, amount: KWOTA, currency: 'PLN', counterparty_account: NABYWCA.rachunek };
+      const paczka = { p_file_format: 'camt053', p_operations: [podatek, wplyw] };
+      expect((await owner.rpc('import_bank_operations', paczka)).data).toMatchObject({ status: 'imported', inserted: 1, duplicates: 1, tax_inserted: 1 });
+      expect((await owner.rpc('import_bank_operations', paczka)).data).toMatchObject({ status: 'imported', inserted: 0, duplicates: 2, tax_inserted: 0 });
+      const { data } = await admin.from('payment_imports').select('transaction_id').eq('tenant_id', ORG).lt('amount', 0);
+      expect(data).toEqual([{ transaction_id: podatek.key }]);
     });
 
     it('zły klucz nadawcy: odmowa całej paczki bez zapisu', async () => {
