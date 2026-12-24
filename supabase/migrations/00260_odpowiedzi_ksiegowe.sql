@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS public.odpowiedzi_ksiegowe (
   odpowiedziano_o TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT odpowiedzi_ksiegowe_rodzaj_check CHECK (rodzaj IN ('okres_uslugi')),
   CONSTRAINT odpowiedzi_ksiegowe_odpowiedz_check CHECK (jsonb_typeof(odpowiedz) = 'object' AND octet_length(odpowiedz::text) <= 2000),
+  -- Kształt odpowiedzi o okres; zasady (kolejność dni, najwyżej rok) sprawdza aplikacja. COALESCE, bo NULL przeszedłby przez CHECK.
+  CONSTRAINT odpowiedzi_ksiegowe_okres_check CHECK (rodzaj <> 'okres_uslugi' OR COALESCE(
+    odpowiedz ->> 'okres' IN ('wystawienia', 'poprzedni', 'nastepny', 'nie')
+    OR (odpowiedz ->> 'okres' = 'inny' AND dotyczy = 'faktura'
+        AND odpowiedz ->> 'od' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND odpowiedz ->> 'do' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'), false)),
   -- Obsługuje też odczyt po firmie, więc osobnego indeksu nie ma.
   CONSTRAINT odpowiedzi_ksiegowe_jedna_unique UNIQUE (tenant_id, rodzaj, dotyczy, dotyczy_id)
 );
@@ -124,8 +129,9 @@ GRANT EXECUTE ON FUNCTION public.odpowiedz_ksiegowa_zapisz(UUID, TEXT, TEXT, TEX
 
 -- Faktura traci związek z szablonem, gdy klient usuwa szablon albo wskazuje inną
 -- fakturę-wzór. Odpowiedź szablonu przechodzi wtedy na te faktury: bez tego przychód
--- wróciłby po cichu do miesiąca z dat. To kopia tej samej odpowiedzi, nie zmiana,
--- więc nie ma śladu w audycie. Kwartalna i roczna ma zawsze własną odpowiedź.
+-- wróciłby po cichu do miesiąca z dat. Autorem zostaje osoba, która odpowiedziała,
+-- a ślad w audycie mówi, że to kopia i kto zmienił szablon. Kwartalna i roczna ma
+-- zawsze własną odpowiedź.
 CREATE OR REPLACE FUNCTION public.odpowiedzi_ksiegowe_z_szablonu()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -135,14 +141,20 @@ AS $$
 BEGIN
   -- Usuwana jest cała firma: odpowiedzi znikają razem z nią, a nowy wiersz złamałby klucz obcy.
   IF EXISTS (SELECT 1 FROM public.tenants AS t WHERE t.id = OLD.tenant_id) THEN
-    INSERT INTO public.odpowiedzi_ksiegowe (tenant_id, rodzaj, dotyczy, dotyczy_id, odpowiedz, odpowiedzial, odpowiedziano_o)
+    WITH kopie AS (
+    INSERT INTO public.odpowiedzi_ksiegowe AS n (tenant_id, rodzaj, dotyczy, dotyczy_id, odpowiedz, odpowiedzial, odpowiedziano_o)
     SELECT o.tenant_id, o.rodzaj, 'faktura', i.id::text, o.odpowiedz, o.odpowiedzial, o.odpowiedziano_o
       FROM public.odpowiedzi_ksiegowe AS o
       JOIN public.invoices AS i ON i.tenant_id = o.tenant_id
      WHERE o.tenant_id = OLD.tenant_id AND o.rodzaj = 'okres_uslugi' AND o.dotyczy = 'szablon' AND o.dotyczy_id = OLD.id::text
        AND ((i.id = OLD.template_invoice_id AND OLD.frequency = 'monthly')
             OR (TG_OP = 'DELETE' AND i.recurring_invoice_id = OLD.id AND i.recurring_period ~ '^[0-9]{4}-[0-9]{2}$'))
-    ON CONFLICT ON CONSTRAINT odpowiedzi_ksiegowe_jedna_unique DO NOTHING;
+    ON CONFLICT ON CONSTRAINT odpowiedzi_ksiegowe_jedna_unique DO NOTHING
+    RETURNING n.id, n.rodzaj, n.dotyczy, n.dotyczy_id, n.odpowiedz)
+    INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+    SELECT OLD.tenant_id, auth.uid(), 'ledger_answer.saved', 'ledger_answer', k.id,
+           jsonb_build_object('zrodlo', 'kopia_z_szablonu', 'szablonId', OLD.id, 'rodzaj', k.rodzaj, 'dotyczy', k.dotyczy, 'dotyczyId', k.dotyczy_id, 'przed', NULL, 'po', k.odpowiedz)
+      FROM kopie AS k;
   END IF;
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END;

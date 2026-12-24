@@ -9,12 +9,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import {
-  DALEKO,
   kluczOdpowiedzi,
   odczytajOdpowiedzOkres,
-  okresDaleko,
   okresFaktury,
   okresKorekty,
+  pozaOknem,
   type FakturaDoPytania,
   type OdpowiedzOkres,
   type OkresFaktury,
@@ -45,15 +44,15 @@ export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: s
 }
 
 /** Szablon faktury cyklicznej po `id` faktury-wzoru, która sama powiązania nie ma. */
-export type Wzory = ReadonlyMap<string, { szablon: string; czestotliwosc: 'monthly' | 'quarterly' | 'yearly' }>;
+export type Wzory = ReadonlyMap<string, { szablon: string; miesieczny: boolean }>;
 
 export async function czytajWzoryCykliczne(client: SupabaseClient, tenantId: string): Promise<Wzory> {
-  const wiersze = await readCompletePagesByKey<{ id: string; template_invoice_id: string; frequency: 'monthly' | 'quarterly' | 'yearly' }>('wzory faktur cyklicznych', ({ afterId, limit, count, head }) => {
+  const wiersze = await readCompletePagesByKey<{ id: string; template_invoice_id: string; frequency: string }>('wzory faktur cyklicznych', ({ afterId, limit, count, head }) => {
     let q = client.from('recurring_invoices').select('id, template_invoice_id, frequency', count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId);
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Map(wiersze.map((w) => [w.template_invoice_id, { szablon: w.id, czestotliwosc: w.frequency }]));
+  return new Map(wiersze.map((w) => [w.template_invoice_id, { szablon: w.id, miesieczny: w.frequency === 'monthly' }]));
 }
 
 /**
@@ -87,16 +86,10 @@ const BEZ_OKRESOW = (): OkresyFaktur => ({ okresy: new Map(), pytania: [] });
 /** Czyje jest pytanie: szablonu przy fakturze miesięcznej, a przy kwartalnej, rocznej i po usunięciu szablonu samej faktury. */
 function czegoDotyczy(d: DokumentOkresu, wzory: Wzory, odpowiedzi: OdpowiedziOkresu): { dotyczy: 'faktura' | 'szablon'; id: string } {
   const wzor = wzory.get(d.id);
-  const miesieczny = d.szablon ? /^\d{4}-\d{2}$/.test(d.okresCykliczny ?? '') : wzor?.czestotliwosc === 'monthly';
+  const miesieczny = d.szablon ? /^\d{4}-\d{2}$/.test(d.okresCykliczny ?? '') : wzor?.miesieczny === true;
   const szablon = d.szablon ?? wzor?.szablon ?? null;
   // Faktura z własną odpowiedzią, z której potem zrobiono szablon, zostaje przy swojej.
   return szablon && miesieczny && !odpowiedzi.has(kluczOdpowiedzi('faktura', d.id)) ? { dotyczy: 'szablon', id: szablon } : { dotyczy: 'faktura', id: d.id };
-}
-
-/** Do ilu miesięcy po wystawieniu może kończyć się okres. Wzór nie ma zapisanego okresu, więc mówi o nim częstotliwość szablonu. */
-function jakDaleko(d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', wzory: Wzory): number {
-  if (dotyczy === 'szablon') return DALEKO.miesiac;
-  return /^\d{4}$/.test(d.okresCykliczny ?? '') || wzory.get(d.id)?.czestotliwosc === 'yearly' ? DALEKO.rok : DALEKO.kwartal;
 }
 
 function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
@@ -119,14 +112,14 @@ export async function okresyFaktur(
   odpowiedzi: OdpowiedziOkresu,
   wzory: Wzory,
 ): Promise<OkresyFaktur> {
-  const zapisana = (d: DokumentOkresu, klucz: string) => {
-    const o = odpowiedzi.get(klucz) ?? null;
-    return o && !okresDaleko(o, d.dataWystawienia) ? o : null;
+  const zapisana = (d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', id: string) => {
+    const o = odpowiedzi.get(kluczOdpowiedzi(dotyczy, id)) ?? null;
+    return o && !pozaOknem(o, d, dotyczy) ? o : null;
   };
   const zPowodem = dokumenty.flatMap((d) => {
     if (d.rodzaj !== 'faktura') return [];
     const cel = czegoDotyczy(d, wzory, odpowiedzi);
-    const odpowiedz = zapisana(d, kluczOdpowiedzi(cel.dotyczy, cel.id));
+    const odpowiedz = zapisana(d, cel.dotyczy, cel.id);
     const p = powod(d, wzory) ?? (odpowiedz ? 'najem' : null);
     return p ? [{ d, cel, odpowiedz, powod: p }] : [];
   });
@@ -135,7 +128,7 @@ export async function okresyFaktur(
   const uslugiZaOkres = zPowodem.length > 0 || odpowiedzi.size > 0 || wzory.size > 0;
   const korektyBezFaktury = dokumenty.flatMap((d) =>
     d.rodzaj === 'korekta' && (d.najem || uslugiZaOkres)
-      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, kluczOdpowiedzi('faktura', d.id)), powod: 'korekta' as const }]
+      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, 'faktura', d.id), powod: 'korekta' as const }]
       : [],
   );
   const doPytania = [...zPowodem, ...korektyBezFaktury];
@@ -144,7 +137,7 @@ export async function okresyFaktur(
   const wynik = BEZ_OKRESOW();
   const pytania = new Map<string, Pytanie>();
   for (const { d, cel, odpowiedz, powod: p } of doPytania) {
-    const wedlugOkresu = okresFaktury(d, p, odpowiedz, jakDaleko(d, cel.dotyczy, wzory));
+    const wedlugOkresu = okresFaktury(d, p, odpowiedz, cel.dotyczy);
     const okres = d.rodzaj === 'korekta' && wedlugOkresu?.stan === 'dzien' ? okresKorekty({ dataWystawienia: d.dataWystawienia, bladRachunkowy: false }, wedlugOkresu) : wedlugOkresu;
     if (okres) wynik.okresy.set(d.id, okres);
     const zDat = (d.dataSprzedazy && d.dataSprzedazy < d.dataWystawienia ? d.dataSprzedazy : d.dataWystawienia).slice(0, 7);

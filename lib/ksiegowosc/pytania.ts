@@ -74,12 +74,6 @@ export function koniecOkresu(o: OdpowiedzOkres, dataWystawienia: string): string
   return o.okres === 'inny' ? o.do : monthRange(shiftMonth(miesiacDnia(dataWystawienia), PRZESUNIECIE[o.okres])).to;
 }
 
-/** Literówka w roku („2072”) wyniosłaby przychód z każdego oglądanego miesiąca, więc okres mieści się w dwóch latach od wystawienia. */
-export function okresDaleko(o: OdpowiedzOkres, dataWystawienia: string): boolean {
-  const rok = Number(dataWystawienia.slice(0, 4));
-  return o.okres === 'inny' && (Number(o.od.slice(0, 4)) < rok - 2 || Number(o.do.slice(0, 4)) > rok + 2);
-}
-
 // ─── Okres faktury ───────────────────────────────────────────────────────────
 
 export interface FakturaDoPytania {
@@ -96,21 +90,36 @@ function miesiaceMiedzy(a: string, b: string): string[] {
   return wynik.at(-1) === doMiesiaca ? wynik : [od, doMiesiaca];
 }
 
-/** Ile miesięcy po wystawieniu może kończyć się okres: szablon miesięczny pyta o najwyżej następny miesiąc, faktura roczna o rok, pozostałe o kwartał. */
-export const DALEKO = { miesiac: 1, kwartal: 3, rok: 12 } as const;
+/** Okres ma najwyżej rok, a faktura bywa wystawiona na jego początku. Odpowiedź przy szablonie sięga najwyżej następnego miesiąca. */
+const MIESIECY_PO_WYSTAWIENIU = { szablon: 1, faktura: 12 } as const;
 
 /**
- * Bez odpowiedzi przychód może należeć do miesiąca sprzedaży, do miesiąca przed
- * wystawieniem i do każdego, w którym może kończyć się okres (`daleko`), więc
- * wszystkie mają brak, nigdy kwotę z samych dat.
+ * Miesiące, w których może kończyć się okres faktury: od poprzedniego przed
+ * wystawieniem do najdalszego dozwolonego i do miesiąca sprzedaży. To jedno okno
+ * wyznacza i braki bez odpowiedzi, i dozwolone odpowiedzi (`pozaOknem`), więc
+ * przychód nigdy nie trafi do miesiąca, który bez odpowiedzi wyglądał na kompletny.
  */
-export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, daleko: number = DALEKO.kwartal): OkresFaktury | null {
+export function miesiaceMozliwe(f: Omit<FakturaDoPytania, 'numer'>, dotyczy: 'faktura' | 'szablon'): string[] {
   const wystawienie = miesiacDnia(f.dataWystawienia);
   const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
-  if (!odpowiedz) {
-    const miesiace = [...miesiaceMiedzy(shiftMonth(wystawienie, -1), shiftMonth(wystawienie, daleko)), ...miesiaceMiedzy(wystawienie, sprzedaz)];
-    return { stan: 'pytanie', numer: f.numer, powod, miesiace: [...new Set(miesiace)].sort() };
-  }
+  const okno = miesiaceMiedzy(shiftMonth(wystawienie, -1), shiftMonth(wystawienie, MIESIECY_PO_WYSTAWIENIU[dotyczy]));
+  return [...new Set([...okno, ...miesiaceMiedzy(wystawienie, sprzedaz)])].sort();
+}
+
+/** Odpowiedź z okresem spoza okna: literówka w roku albo okres sprzed miesięcy, którego faktura nie potwierdza datą sprzedaży. */
+export function pozaOknem(o: OdpowiedzOkres, f: Omit<FakturaDoPytania, 'numer'>, dotyczy: 'faktura' | 'szablon'): boolean {
+  const dzien = koniecOkresu(o, f.dataWystawienia);
+  return dzien !== null && !miesiaceMozliwe(f, dotyczy).includes(miesiacDnia(dzien));
+}
+
+export const KOMUNIKAT_POZA_OKNEM =
+  'Okres kończy się dawniej niż w miesiącu przed wystawieniem faktury i przed dniem sprzedaży albo później niż rok po wystawieniu. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.';
+
+/** Bez odpowiedzi każdy miesiąc z okna ma brak, nigdy kwotę z samych dat. */
+export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, dotyczy: 'faktura' | 'szablon' = 'faktura'): OkresFaktury | null {
+  if (!odpowiedz) return { stan: 'pytanie', numer: f.numer, powod, miesiace: miesiaceMozliwe(f, dotyczy) };
+  const wystawienie = miesiacDnia(f.dataWystawienia);
+  const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
   const dzien = koniecOkresu(odpowiedz, f.dataWystawienia);
   if (dzien) return { stan: 'dzien', dzien };
   return sprzedaz > wystawienie ? { stan: 'ksiegowa', numer: f.numer, miesiace: miesiaceMiedzy(wystawienie, sprzedaz) } : null;

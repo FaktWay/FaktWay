@@ -120,7 +120,10 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         ['owner', { id: CUDZA }, 'not_found'], ['owner', { id: ZAKUP }, 'not_found'], ['owner', { id: 'nie-uuid' }, 'not_found'],
         ['owner', { dotyczy: 'szablon' }, 'not_found'], ['owner', { dotyczy: 'nabywca', id: '1234567890' }, 'not_found'],
       ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
-      await expect(zapisz('owner', { odpowiedz: ['tablica'] })).rejects.toMatchObject({ code: '23514' });
+      for (const odpowiedz of [['tablica'], {}, { okres: 'kiedys' }, { okres: 'inny', od: '2026-11-01' }, { okres: 'inny', od: 'jutro', do: '2026-11-30' }]) {
+        await expect(zapisz('owner', { odpowiedz }), JSON.stringify(odpowiedz)).rejects.toMatchObject({ code: '23514' });
+      }
+      await expect(zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'inny', od: '2026-11-01', do: '2026-11-30' } })).rejects.toMatchObject({ code: '23514' });
     });
     expect([await wBazie(), dodane]).toEqual([[], []]);
   });
@@ -139,10 +142,10 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
 
   it('odczyt programu: członek firmy widzi odpowiedzi i wzór szablonu, inna firma nie widzi niczego', async () => {
     await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'poprzedni' } });
-    // Zapis, którego program nie zna (np. z późniejszej wersji), to brak odpowiedzi.
-    await zapisz('owner', { odpowiedz: { okres: 'kiedys' } });
+    // Okres dłuższy niż rok program odrzuca także przy odczycie, więc to brak odpowiedzi.
+    await zapisz('owner', { odpowiedz: { okres: 'inny', od: '2026-01-01', do: '2028-01-01' } });
     expect([...(await czytajOdpowiedziOkresu(klienci.czlonek, FIRMA))]).toEqual([[`szablon:${SZABLON}`, { okres: 'poprzedni' }]]);
-    expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([[FAKTURA, { szablon: SZABLON, czestotliwosc: 'monthly' }]]);
+    expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([[FAKTURA, { szablon: SZABLON, miesieczny: true }]]);
     expect((await klienci.obcy.from('odpowiedzi_ksiegowe').select('id')).data).toEqual([]);
     expect((await czytajOdpowiedziOkresu(klienci.obcy, FIRMA)).size).toBe(0);
   });
@@ -162,7 +165,9 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));
       const przyFakturach = async () => (await wBazie()).filter((w) => w.dotyczy === 'faktura').map((w) => [w.dotyczy_id, w.odpowiedz]).sort();
       expect(await przyFakturach()).toEqual([[FAKTURA, poprzedni]]);
-      bezBledu(await klienci.owner.from('recurring_invoices').delete().eq('id', SZABLON));
+      const kopie = await noweSlady(async () => bezBledu(await klienci.admin.from('recurring_invoices').delete().eq('id', SZABLON)));
+      expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([DRUGA, MIESIECZNA]);
+      expect(kopie[0]).toMatchObject({ user_id: id.admin, zrodlo: 'kopia_z_szablonu', szablonId: SZABLON, przed: null, po: poprzedni });
       expect(await przyFakturach()).toEqual([[FAKTURA, poprzedni], [DRUGA, poprzedni], [MIESIECZNA, poprzedni]]);
 
       bezBledu(await admin.from('tenants').upsert({ id: ZNIKAJACA, nip: '9480000073', name: 'Firma do usunięcia 00260' }));
