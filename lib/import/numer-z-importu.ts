@@ -2,8 +2,8 @@ import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 interface WierszZNumerem {
   internal_number: string | null;
-  origin: string | null;
-  notes: string | null;
+  origin?: string | null;
+  notes?: string | null;
 }
 
 /**
@@ -22,5 +22,5 @@ export function dawnyNumerZImportu(row: WierszZNumerem): string | null {
 
 /** Numer do JPK, eksportów i kontroli: taki, jaki stoi na fakturze, także przy dawnym zapisie w bazie. */
 export function numerDokumentu(row: WierszZNumerem): string | null {
-  return dawnyNumerZImportu(row) ?? row.internal_number;
+  return dawnyNumerZImportu(row) || row.internal_number;
 }
