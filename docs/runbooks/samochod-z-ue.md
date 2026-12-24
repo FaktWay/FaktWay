@@ -6,8 +6,8 @@ Kod: `lib/expenses/pojazd-z-ue.ts`, tabela `pojazdy_z_ue` i funkcje z migracji 0
 
 Koszt za nowy albo używany samochód od sprzedawcy z innego kraju UE nie wchodzi
 do KPiR ani do VAT do odliczenia. Dopóki sprawa czeka, miesiąc z datą dokumentu ma
-brak: KPiR modułu, raport i eksport KPiR oraz JPK_V7M odmawiają z tekstem „Koszt za
-samochód z innego kraju UE czeka na rozliczenie: {numer} z {data} …”. Karty kosztów
+brak: KPiR modułu, raport i eksport KPiR oraz JPK_V7M odmawiają z tekstem „Samochód
+z innego kraju UE: koszt {numer} z {data} czeka na rozliczenie …”. Karty kosztów
 liczą samochód jako wydane pieniądze, ale nie jako koszt.
 
 ## Wyjście
@@ -19,6 +19,9 @@ liczą samochód jako wydane pieniądze, ale nie jako koszt.
 | Załatwione przez pomyłkę | ta sama osoba wyłącza i włącza przełącznik |
 
 Po załatwieniu ceny dalej nie ma w kosztach: amortyzację dodaje się wpisem ręcznym w KPiR.
+KPiR i składka zdrowotna liczą się znowu, a VAT i JPK_V7M tego miesiąca u czynnego podatnika
+zostają bez kwot: FaktWay nie wykazuje nabycia z innego kraju UE, więc VAT do zapłaty
+wyszedłby za niski. Rozlicza się go poza FaktWay.
 „Zgadza się”, opis kosztu i „Uwzględnij w KPiR” sprawy nie zmieniają.
 
 ## Operator

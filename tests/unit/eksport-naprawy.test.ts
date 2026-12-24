@@ -9,7 +9,7 @@ import {
 } from '@/components/exports/export-fixes';
 import type { ManualExportJobWithFiles } from '@/components/exports/export-formats';
 import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
-import { PojazdZUeCzekaError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { PojazdZUeError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { OptimaForeignCurrencyNotSupportedError } from '@/lib/exports/comarch-optima-generator';
 import { CsvForeignCurrencyNotSupportedError } from '@/lib/exports/csv-generators';
@@ -80,7 +80,7 @@ describe('exportFixFor — prawdziwe błędy z lib/', () => {
     ],
     [
       'samochód z innego kraju UE czeka (Z-093)',
-      failed(new PojazdZUeCzekaError(powodPojazduZUe({ data: '2026-09-18', dokument: 'RE-18' }, false)), 'kpir_excel'),
+      failed(new PojazdZUeError(powodPojazduZUe({ data: '2026-09-18', dokument: 'RE-18' }, false)), 'kpir_excel'),
       link('Koszty', '/expenses?miesiac=2026-09'),
     ],
     ['sprzedaż bez PLN', failed(new OutgoingInvoiceCurrencyNotSupportedError(), 'kpir_excel'), link('Faktury', '/invoices')],

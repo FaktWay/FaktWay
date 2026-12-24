@@ -30,7 +30,7 @@ import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices
 import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import type { createAdminClient } from '@/lib/supabase/admin';
 
-import { PojazdZUeCzekaError } from '@/lib/expenses/pojazd-z-ue';
+import { PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
 import { vatMiesiaca, type VatMiesiaca } from './vat';
 import { czytajWpisyKpir, czytajWpisyReczne, NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from './wpisy-reczne';
 import { srodowiskoMf } from './wysylka-jpk/certyfikaty';
@@ -78,7 +78,7 @@ export async function czytajVat(
   // FIR-01: zakres jak eksport JPK_V7M (cała sprzedaż z korektami i koszty).
   const scope = exportScopeFor('jpk_v7m');
   let zwolnienie: string | null;
-  let odczyt: FetchedInvoiceData | PojazdZUeCzekaError;
+  let odczyt: FetchedInvoiceData | PojazdZUeError;
   let wysylki: Wysylka[];
   let zatwierdzone: NadwyzkiZatwierdzone;
   let przychodyReczne: PrzychodReczny[];
@@ -98,7 +98,7 @@ export async function czytajVat(
         client as unknown as ReturnType<typeof createAdminClient>,
       ).catch((e: unknown) => {
         // Z-093: samochód z innego kraju UE czeka; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
-        if (e instanceof PojazdZUeCzekaError) return e;
+        if (e instanceof PojazdZUeError) return e;
         throw e;
       }),
       czytajWysylki(client, tenantId, [`${miesiac}-01`, `${poprzedni}-01`]),
@@ -118,7 +118,7 @@ export async function czytajVat(
   if (isSubjectiveVatExemption(zwolnienie)) {
     return { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.', zwolniona: true };
   }
-  if (odczyt instanceof PojazdZUeCzekaError) return { ok: false, komunikat: odczyt.message };
+  if (odczyt instanceof PojazdZUeError) return { ok: false, komunikat: odczyt.message };
   const dane = odczyt;
   // F11-A1: sprzedaż z wpisów ręcznych (raport z kasy, inny dowód) nie ma
   // stawki VAT, a JPK_V7M jej nie wykazuje, więc kwoty VAT byłyby zaniżone.

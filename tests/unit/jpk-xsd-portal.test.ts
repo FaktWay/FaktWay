@@ -111,9 +111,9 @@ describe('portal: KPiR z tym samym dokumentem kosztu dwa razy (FZ-022)', () => {
   });
 
   it('Z-093: czekający samochód z innego kraju UE to też 422 z powodem', async () => {
-    const { PojazdZUeCzekaError, powodPojazduZUe } = await import('@/lib/expenses/pojazd-z-ue');
+    const { PojazdZUeError, powodPojazduZUe } = await import('@/lib/expenses/pojazd-z-ue');
     const powod = powodPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, true);
-    mocks.bladDanych = new PojazdZUeCzekaError(powod);
+    mocks.bladDanych = new PojazdZUeError(powod);
     const odp = await POST(new NextRequest('https://app.example.test/api/portal/exports/generate', {
       method: 'POST',
       headers: { 'x-accountant-token': 'token-ksiegowej' },

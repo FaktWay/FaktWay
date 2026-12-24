@@ -212,13 +212,13 @@ async function fetchExpensesForExport(
     return query.order('id', { ascending: true }).limit(limit);
   });
 
-  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT, a dopóki czeka na rozliczenie, zatrzymuje okres.
+  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony.
   // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
   const eligible = await filterExpensesForKsefEnvironment(
     supabase,
     params.tenantId,
     environment,
-    await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows }),
+    await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true }),
   );
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
