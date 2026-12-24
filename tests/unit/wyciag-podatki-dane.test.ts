@@ -147,6 +147,26 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     expect((await przelewy()).maBiuro).toBe(true);
   });
 
+  it('przelew do urzędu bez okresu w tytule: w firmie z biurem nie każe wybierać ręcznie z pustej listy', async () => {
+    m.rpc.mockResolvedValue({ data: { ...RPC, pending: [{ ...PRZELEWY[1], title: 'PODATEK ZA WRZESIEŃ' }], pending_total: 1, decided: [], links: [] }, error: null });
+    flagaBiura(true);
+    expect((await opisy())[OP_US]).toContain('wybiera się ręcznie');
+    zBiurem();
+    const opis = (await opisy())[OP_US];
+    expect(opis).toContain(BIURO);
+    expect(opis).not.toContain('ręcznie');
+  });
+
+  it('rozliczenia sprzed przyjścia biura: przelew, który do nich nie pasuje, też ma zdanie o biurze', async () => {
+    db.rozliczenia = zapisane;
+    const niepasujace = [{ ...PRZELEWY[0], amount: -1999 }, { ...PRZELEWY[1], title: 'PODATEK' }];
+    m.rpc.mockResolvedValue({ data: { ...RPC, pending: niepasujace, decided: [], links: [], pending_total: 2 }, error: null });
+    flagaBiura(true);
+    for (const opis of Object.values(await opisy())) expect(opis).not.toContain('biuro');
+    zBiurem();
+    for (const opis of Object.values(await opisy())) expect(opis).toContain(BIURO);
+  });
+
   it.each([
     ['firma bez biura', () => flagaBiura(true)],
     ['wyłączona flaga', () => { flagaBiura(false); zBiurem(); }],

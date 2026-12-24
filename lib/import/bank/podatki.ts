@@ -373,6 +373,8 @@ export function propozycjaZaplaty(
   maBiuro: boolean | null = false,
 ): PropozycjaZaplaty {
   const coDalej = maBiuro === null ? NIE_WIADOMO_CZY_BIURO : maBiuro ? KWOTY_OD_BIURA : PO_ZATWIERDZENIU;
+  // Do wyboru są tylko rozliczenia sprzed biura, więc przy niepasującym przelewie też mówimy, kto podaje kwoty.
+  const obokWyboru = maBiuro ? ` ${KWOTY_OD_BIURA}` : '';
   const kwotaGr = -op.amountGrosze;
   const miesiacPrzelewu = op.bookingDate.slice(0, 7);
   const wolne = (r: RozliczenieZaplaty) => {
@@ -394,7 +396,11 @@ export function propozycjaZaplaty(
       kwotaGr,
     );
     const powod = powodBezPrzypisaniaUs(odczyt);
-    if (powod) return wynik(null, powod, odczyt, opcje);
+    if (powod) {
+      // Bez rozliczeń nie ma czego wybrać ręcznie, a w firmie z biurem moduł już ich nie doda (Z-114).
+      if (maBiuro && opcje.length === 0) return wynik(null, `Nie ma zatwierdzonych rozliczeń podatku za miesiące do dnia przelewu. ${coDalej}`, odczyt, opcje);
+      return wynik(null, `${powod}${obokWyboru}`, odczyt, opcje);
+    }
     const miesiac = odczyt.okres!.miesiac!;
     const podatek = odczyt.podatek!;
     const cel = `${NAZWA[podatek]} za ${monthLabel(miesiac)}`;
@@ -420,7 +426,7 @@ export function propozycjaZaplaty(
   if (pasujace.length === 0) pasujace = rowne(opcje.filter((o) => o.zaplacone));
   if (pasujace.length === 1) return wynik({ opcja: pasujace[0]!, sposob: 'kwota' }, null, null, opcje);
   if (pasujace.length > 1) return wynik(null, 'Kwota przelewu jest równa składkom za kilka miesięcy, więc miesiąc wybiera się ręcznie.', null, opcje);
-  return wynik(null, 'Kwota przelewu nie jest równa składkom za żaden zatwierdzony miesiąc, więc miesiąc wybiera się ręcznie; przy wyborze widać różnicę.', null, opcje);
+  return wynik(null, `Kwota przelewu nie jest równa składkom za żaden zatwierdzony miesiąc, więc miesiąc wybiera się ręcznie; przy wyborze widać różnicę.${obokWyboru}`, null, opcje);
 }
 
 // ─── Teksty ekranu ───────────────────────────────────────────────────────
