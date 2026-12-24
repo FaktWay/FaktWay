@@ -85,11 +85,12 @@ function opisPozaLista(firmy: readonly BiuroStanMiesiacaRow[], trwa: boolean): s
 function PustaLista({ wiersze, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, 'dzis'>) {
   // Spółek się nie zatwierdza (Z-035), więc na nic nie czekają.
   const doZatwierdzenia = wiersze.filter((w) => w.rodzaj === 'dzialalnosc' && stanKlienta(w, trwa) === 'gotowy').length;
-  if (inneSprawy && (trwa || doZatwierdzenia === 0)) return null;
+  // Ukrywa się tylko „Nie ma nic do zrobienia”: trwający miesiąc i czekające działalności to dalej prawda.
+  if (inneSprawy && !trwa && doZatwierdzenia === 0) return null;
   let tytul = 'Nie ma nic do zrobienia';
   let opis: ReactNode = 'Każdy klient ma ten miesiąc gotowy albo zatwierdzony.';
   if (trwa) {
-    tytul = 'Na razie niczego nie brakuje';
+    tytul = inneSprawy ? 'Poza tym na razie niczego nie brakuje' : 'Na razie niczego nie brakuje';
     opis = 'Miesiąc jeszcze trwa, więc mogą dojść nowe dokumenty.';
   } else if (doZatwierdzenia > 0) {
     const czeka = plural(doZatwierdzenia, ['czeka', 'czekają', 'czeka']);

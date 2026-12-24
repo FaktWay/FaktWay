@@ -14,7 +14,7 @@ liczą samochód jako wydane pieniądze, ale nie jako koszt.
 
 | Sytuacja | Kto i gdzie |
 |---|---|
-| To nie samochód z UE | właściciel, administrator albo księgowa wyłącza przełącznik przy koszcie |
+| To nie samochód z UE | firma z biurem: tylko pracownik biura; firma bez biura: właściciel, administrator albo księgowa. Wyłącza przełącznik przy koszcie |
 | Zakup rozliczony | firma z biurem: pracownik biura; firma bez biura: właściciel, administrator albo księgowa. „Sprawa załatwiona” przy koszcie |
 | Załatwione przez pomyłkę | ta sama osoba wyłącza i włącza przełącznik |
 

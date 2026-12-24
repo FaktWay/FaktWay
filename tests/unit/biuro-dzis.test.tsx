@@ -306,6 +306,14 @@ describe('samochód z innego kraju UE (Z-093, R-0095-v7)', () => {
     expect(tekst()).toContain('Nie ma nic do zrobienia');
   });
 
+  it('w miesiącu, który trwa, zostaje informacja o nim, bez „Nie ma nic do zrobienia”', async () => {
+    mocks.pojazdy = { data: [{ ...POJAZD, data: '2026-12-18' }], error: null };
+    await otworz([wiersz()], '2026-12');
+    expect(tekst()).toContain('Poza tym na razie niczego nie brakuje');
+    expect(tekst()).toContain('Miesiąc jeszcze trwa');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+  });
+
   it('„Otwórz koszt” przełącza firmę dopiero po kliknięciu i otwiera ten koszt', async () => {
     mocks.otworz.mockReset().mockResolvedValue({ success: true });
     mocks.pojazdy = { data: [POJAZD], error: null };

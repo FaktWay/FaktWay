@@ -17,13 +17,13 @@ const ZAPISANO: Readonly<Record<StanPojazdu, string>> = {
   zwykly: 'Koszt liczy się jak zwykły wydatek',
 };
 
-function opis({ stan, maBiuro }: StanPrzyKoszcie): string {
-  if (stan === 'zwykly') return 'Faktura za nowy albo używany samochód od sprzedawcy z innego kraju UE. Paliwo, naprawa i wynajem to zwykłe koszty.';
+function opis({ stan, maBiuro, mozeZamknac }: StanPrzyKoszcie): string {
+  if (stan === 'zwykly') return (mozeZamknac ? '' : 'Po włączeniu wyłączy go tylko biuro rachunkowe. ') + 'Faktura za nowy albo używany samochód od sprzedawcy z innego kraju UE. Paliwo, naprawa i wynajem to zwykłe koszty.';
   if (stan === 'zalatwione') return 'Sprawa jest załatwiona. Ceny samochodu nie ma w kosztach: amortyzację dodaje się wpisem ręcznym w KPiR. U czynnego podatnika VAT kwoty VAT za ten i poprzedni miesiąc rozlicza się poza FaktWay.';
   return (
     'Ceny samochodu nie ma w kosztach ani w VAT do odliczenia, a kwot za ten miesiąc nie liczymy, dopóki sprawa czeka. Część terminów to tylko 14 dni. ' +
     (maBiuro
-      ? 'Zakup rozlicza Twoje biuro rachunkowe i ono zamyka sprawę.'
+      ? 'Przełącznik wyłącza i sprawę zamyka tylko biuro rachunkowe, żeby nie przepadł mu żaden termin.'
       : 'Księgowej potrzebne są: faktura, umowa, dzień odbioru, przebieg w dniu odbioru i dzień pierwszej rejestracji.')
   );
 }
@@ -70,7 +70,7 @@ export function PojazdZUeKarta({ tenantId, expenseId, pojazd }: {
               <Switch
                 id="pojazd-z-ue"
                 checked={pojazd.stan !== 'zwykly'}
-                disabled={zapisuje || !pojazd.mozeZmienic || (pojazd.stan === 'zalatwione' && !pojazd.mozeZamknac)}
+                disabled={zapisuje || !pojazd.mozeZmienic || (pojazd.stan !== 'zwykly' && !pojazd.mozeZamknac)}
                 onCheckedChange={(tak: boolean) => zapisz(tak ? 'czeka' : 'zwykly')}
               />
             </div>

@@ -17,7 +17,7 @@ export type WynikPojazdu = { success: true } | { success: false; error: string }
 
 const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 const ODMOWY: Readonly<Record<string, string>> = {
-  tylko_biuro: 'Tę sprawę zamyka i otwiera ponownie Twoje biuro rachunkowe.',
+  tylko_biuro: 'Tę sprawę zamyka, otwiera ponownie i wyłącza tylko Twoje biuro rachunkowe.',
   nie_czeka: 'Stan sprawy zmienił się w międzyczasie. Odśwież stronę.',
 };
 

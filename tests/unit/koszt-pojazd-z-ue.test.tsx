@@ -71,21 +71,31 @@ describe('zamknięcie', () => {
     expect(m.rpc).toHaveBeenCalledWith('pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'zalatwione' });
   });
 
-  it('w firmie z biurem klient nie ma przycisku, a po załatwieniu przełącznik jest zablokowany', async () => {
+  it('w firmie z biurem klient włącza przełącznik, ale sprawy ani nie zamknie, ani nie wyłączy; pracownik biura tak', async () => {
     const klient = { ...WLASCICIEL, maBiuro: true, mozeZamknac: false };
+    await pokaz({ ...klient, stan: 'zwykly' });
+    expect(tekst()).toContain('Po włączeniu wyłączy go tylko biuro rachunkowe.');
+    await kliknij(przelacznik());
+    expect(m.rpc).toHaveBeenCalledWith('pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'czeka' });
+    m.rpc.mockClear();
     await pokaz(klient);
     expect(zamknij()).toBeUndefined();
-    expect(tekst()).toContain('Twoje biuro rachunkowe');
+    expect(tekst()).toContain('Przełącznik wyłącza i sprawę zamyka tylko biuro rachunkowe');
+    await kliknij(przelacznik());
+    expect(m.rpc).not.toHaveBeenCalled();
     await pokaz({ ...klient, stan: 'zalatwione' });
     expect(tekst()).toContain('wpisem ręcznym');
     expect(tekst()).toContain('kwoty VAT za ten i poprzedni miesiąc rozlicza się poza FaktWay');
     await kliknij(przelacznik());
     expect(m.rpc).not.toHaveBeenCalled();
+    await pokaz({ ...klient, mozeZamknac: true });
+    await kliknij(przelacznik());
+    expect(m.rpc).toHaveBeenCalledWith('pojazd_z_ue_zapisz', { p_expense_id: KOSZT, p_stan: 'zwykly' });
   });
 });
 
 it.each([
-  ['tylko biuro', { data: 'tylko_biuro', error: null }, 'Tę sprawę zamyka i otwiera ponownie Twoje biuro rachunkowe.'],
+  ['tylko biuro', { data: 'tylko_biuro', error: null }, 'Tę sprawę zamyka, otwiera ponownie i wyłącza tylko Twoje biuro rachunkowe.'],
   ['brak roli', { data: null, error: { code: '42501', message: 'insufficient_role' } }, 'Nie masz uprawnień do tego kosztu. Odśwież stronę.'],
   ['awaria', { data: null, error: { message: 'x' } }, 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
 ])('odmowa (%s) to komunikat, nie sukces', async (_nazwa, odpowiedz, komunikat) => {

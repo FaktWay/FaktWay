@@ -162,9 +162,11 @@ export function assessExpense(
   facts: OcrFacts,
   history: SellerHistory,
 ): ExpenseAssessment {
+  // Samochód z innego kraju UE przed wszystkim: karta ma wtedy własną treść (`eu_vehicle`),
+  // bo kwota w złotych niczego tu nie zmieni.
   const issues: ExpenseIssue[] = facts.pojazdZUe ? ['eu_vehicle'] : [];
 
-  // Kwoty w walucie bez kursu — PIERWSZE, bo to ono jest powodem na karcie
+  // Kwoty w walucie bez kursu — PIERWSZE z pozostałych, bo to ono jest powodem na karcie
   // (`issues[0]`): dopóki kwota nie jest w złotych, reszta sit nie ma sensu,
   // a klient ma najpierw wiedzieć, czego brakuje.
   const inPln = amountCurrencyOf(facts) === HOME_CURRENCY;

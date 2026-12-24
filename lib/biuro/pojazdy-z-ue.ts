@@ -1,6 +1,6 @@
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
-/** Wiersz `biuro_pojazdy_z_ue()` (00259): czekająca sprawa samochodu z innego kraju UE. */
+/** Wiersz `biuro_pojazdy_z_ue()` (00261): czekająca sprawa samochodu z innego kraju UE. */
 export interface PojazdBiura {
   tenant_id: string;
   nazwa: string;
@@ -28,7 +28,7 @@ export async function czytajPojazdyBiura(client: KlientRpc): Promise<PojazdBiura
     const { data, error } = await client.rpc('biuro_pojazdy_z_ue', {});
     if (error) throw new Error(error.message);
     if (!Array.isArray(data) || data.length >= LIMIT_WIERSZY || !data.every(poprawnyWiersz)) {
-      throw new Error('odpowiedź poza kształtem z 00259');
+      throw new Error('odpowiedź poza kształtem z 00261');
     }
     return data;
   } catch (e) {
