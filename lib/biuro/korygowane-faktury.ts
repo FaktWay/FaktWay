@@ -37,6 +37,8 @@ export const czyKorekta = (w: RodzajDokumentu): boolean =>
 
 /** Dwa zapisy każdego numeru po 36 znaków mieszczą się w adresie zapytania. */
 const NUMEROW_NARAZ = 50;
+/** Korekta zbiorcza ma w schemacie do 50 000 faktur. Tyle numerów na kierunek szukamy w bazie; reszta zostaje nieznana (`niepelne`). */
+export const MAKS_NUMEROW = 1000;
 export const paczki = <T>(lista: readonly T[]): T[][] =>
   Array.from({ length: Math.ceil(lista.length / NUMEROW_NARAZ) }, (_, i) => lista.slice(i * NUMEROW_NARAZ, (i + 1) * NUMEROW_NARAZ));
 
@@ -58,11 +60,15 @@ export async function celeKorekt(
   const adres = (kierunek: Kierunek, n: string) => `${kierunek} ${klucz(n)}`;
   const zapamietaj = (r: WierszZNumerem) => {
     poId.set(r.id, numer(r));
-    if (r.ksef_number) poNumerze.set(adres(r.direction, r.ksef_number), numer(r));
+    if (!r.ksef_number) return;
+    // Baza nie pilnuje, żeby numer był jeden: gdy choć jedna kopia jest korektą, faktura jest nieznana, niezależnie od kolejności.
+    const miejsce = adres(r.direction, r.ksef_number);
+    poNumerze.set(miejsce, poNumerze.get(miejsce) === null ? null : numer(r));
   };
   znane.forEach(zapamietaj);
 
-  const korekty = znane.filter(czyKorekta).map((w) => ({ w, lista: zPliku(w.corrected) }));
+  // Od najkrótszych list: jedna wielka korekta zbiorcza nie zabiera limitu numerów pozostałym.
+  const korekty = znane.filter(czyKorekta).map((w) => ({ w, lista: zPliku(w.corrected) })).sort((a, b) => (a.lista?.length ?? 0) - (b.lista?.length ?? 0));
   const doczytaj = async (kolumna: 'id' | 'ksef_number', wartosci: readonly string[], kierunek?: Kierunek) => {
     let zapytanie = client
       .from('invoices')
@@ -78,7 +84,7 @@ export async function celeKorekt(
   for (const kierunek of ['outgoing', 'incoming'] as const) {
     const numery = new Set(korekty.flatMap(({ w, lista }) => (w.direction === kierunek ? (lista ?? []) : [])
       .flatMap((r) => (r.ksefNumber && !poNumerze.has(adres(kierunek, r.ksefNumber)) ? [klucz(r.ksefNumber)] : []))));
-    for (const paczka of paczki([...numery])) await doczytaj('ksef_number', paczka.flatMap(zapisyNumeru), kierunek);
+    for (const paczka of paczki([...numery].slice(0, MAKS_NUMEROW))) await doczytaj('ksef_number', paczka.flatMap(zapisyNumeru), kierunek);
   }
 
   return new Map(korekty.map(({ w, lista }) => {

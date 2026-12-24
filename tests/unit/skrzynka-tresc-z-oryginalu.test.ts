@@ -27,7 +27,7 @@ vi.mock('@/lib/storage/r2', () => ({
   uploadToR2IfAbsent: vi.fn(async () => true),
   downloadFromR2: vi.fn(async (klucz: string) => {
     m.pobrania.push(klucz);
-    const plik = m.pliki.get(klucz) ?? new Error(`brak obiektu ${klucz}`);
+    const plik = m.pliki.get(klucz) ?? Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey' });
     if (plik instanceof Error) throw plik;
     return Buffer.from(plik, 'utf8');
   }),
@@ -191,7 +191,6 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
 
   it('pliku, którego nie ma w magazynie, szuka kilka razy, a potem przestaje', async () => {
     faktury = [zeSkrzynki(1), zeSkrzynki(2)];
-    plik(1, new Error('NoSuchKey'));
     plik(2);
     for (let i = 0; i < CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebieg();
     expect(m.pobrania.filter((k) => k === sciezka(1))).toHaveLength(CONTENT_BACKFILL_MAX_ATTEMPTS);
@@ -202,11 +201,27 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
     expect(m.pobrania).toEqual([]);
   });
 
-  it('awaria magazynu: po trzech błędach z rzędu przebieg kończy się, a reszta czeka bez zużytej próby', async () => {
+  it('awaria magazynu: przebieg kończy się po trzech błędach, a po awarii każda faktura dostaje treść', async () => {
     faktury = Array.from({ length: 10 }, (_, i) => zeSkrzynki(i + 1));
+    const przed = structuredClone(faktury);
+    for (let n = 1; n <= 10; n += 1) plik(n, new Error('connect ECONNREFUSED'));
+    for (let i = 0; i < 2 * CONTENT_BACKFILL_MAX_ATTEMPTS; i += 1) await przebieg();
+    expect(m.pobrania).toHaveLength(3 * 2 * CONTENT_BACKFILL_MAX_ATTEMPTS);
+    expect(faktury).toEqual(przed);
+    expect(m.komunikat).not.toHaveBeenCalled();
+    expect(m.wyjatek).toHaveBeenCalled();
+    for (let n = 1; n <= 10; n += 1) plik(n);
     await przebieg();
-    expect(m.pobrania).toHaveLength(3);
-    expect(fa3(4)).not.toHaveProperty('_ksefContentAttempts');
+    expect(faktury.map((f) => (f.fa3_data as Row)._ksefContent)).toEqual(Array(10).fill('ok'));
+  });
+
+  it('kilka faktur bez pliku na początku nie wstrzymuje następnych, a ścieżka spoza folderu firmy to brak pliku', async () => {
+    faktury = [...[1, 2, 3, 4].map((n) => zeSkrzynki(n)), zeSkrzynki(5, { xml_storage_path: 'inna-firma/ksef-import/x.xml' }), zeSkrzynki(6)];
+    plik(6);
+    await przebieg();
+    expect(fa3(6)).toMatchObject({ _ksefContent: 'ok' });
+    for (const n of [1, 5]) expect(fa3(n)).toMatchObject({ _ksefContentAttempts: 1 });
+    expect(m.pobrania).not.toContain('inna-firma/ksef-import/x.xml');
   });
 
   it('zapis w trakcie odczytu wygrywa: treść nie nadpisuje nowszego stanu faktury', async () => {

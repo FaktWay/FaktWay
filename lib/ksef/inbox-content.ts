@@ -23,6 +23,7 @@ import { contentFa3Fields } from '@/lib/import/imported-invoice-row';
 import { decodeKsefXml } from '@/lib/import/ksef-xml-archive';
 import { fa3Record } from '@/lib/ksef/inbox-pending';
 import { downloadFromR2 } from '@/lib/storage/r2';
+import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import type { KsefEnvironment } from '@/types/ksef';
 
 export const CONTENT_FIELD = '_ksefContent';
@@ -31,9 +32,9 @@ type ContentState = 'ok' | 'unreadable' | 'no-file';
 
 /** Faktur każdego rodzaju na przebieg: pobrania z magazynu idą po kolei. */
 export const CONTENT_BACKFILL_LIMIT = 100;
-/** Nieudane pobrania jednego pliku, po których program przestaje go szukać. */
+/** Tyle razy magazyn musi odpowiedzieć, że pliku nie ma, zanim program przestanie go szukać. */
 export const CONTENT_BACKFILL_MAX_ATTEMPTS = 6;
-/** Tyle błędów magazynu z rzędu to jego awaria, a nie brak plików: przebieg się kończy. */
+/** Tyle innych błędów magazynu z rzędu to jego awaria: przebieg się kończy i żadna faktura nie traci próby. */
 const STORAGE_FAILURES_IN_ROW = 3;
 
 /**
@@ -121,6 +122,12 @@ export async function saveContentFromOriginal(client: SupabaseClient, { bytes, .
   if ((await saveContent(client, key, bytes)) === 'unreadable') reportMissing('unreadable', [key.invoiceId]);
 }
 
+/** Magazyn odpowiedział, że pliku nie ma. Limit czasu, brak połączenia i odmowa dostępu to jego awaria, a nie brak pliku. */
+const isMissingFile = (e: unknown): boolean => {
+  const { name, $metadata } = (e ?? {}) as { name?: string; $metadata?: { httpStatusCode?: number } };
+  return name === 'NoSuchKey' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
+};
+
 type Candidate = { id: string; tenant_id: string; xml_storage_path: string };
 
 async function candidates(client: SupabaseClient, environment: KsefEnvironment): Promise<Candidate[]> {
@@ -149,13 +156,24 @@ export async function backfillContent(client: SupabaseClient, environment: KsefE
   const rows = await candidates(client, environment);
   const unreadable: string[] = [];
   const noFile: string[] = [];
-  const saveErrors: unknown[] = [];
+  const errors: unknown[] = [];
   let saved = 0;
-  let failuresInRow = 0;
+  let storageFailuresInRow = 0;
   for (const row of rows) {
     const key = { tenantId: row.tenant_id, invoiceId: row.id };
-    const bytes = await downloadFromR2(row.xml_storage_path, row.tenant_id).catch(() => null);
-    failuresInRow = bytes ? 0 : failuresInRow + 1;
+    let bytes: Buffer | null = null;
+    try {
+      // Ścieżka spoza folderu firmy nigdy nie da jej pliku, więc liczy się jak brak pliku.
+      if (isTenantStoragePath(row.xml_storage_path, row.tenant_id)) bytes = await downloadFromR2(row.xml_storage_path, row.tenant_id);
+    } catch (e) {
+      if (!isMissingFile(e)) {
+        errors.push(e);
+        storageFailuresInRow += 1;
+        if (storageFailuresInRow >= STORAGE_FAILURES_IN_ROW) break;
+        continue;
+      }
+    }
+    storageFailuresInRow = 0;
     try {
       if (bytes) {
         const result = await saveContent(client, key, bytes);
@@ -170,14 +188,13 @@ export async function backfillContent(client: SupabaseClient, environment: KsefE
         if (counted && attempts >= CONTENT_BACKFILL_MAX_ATTEMPTS) noFile.push(row.id);
       }
     } catch (e) {
-      saveErrors.push(e);
+      errors.push(e);
     }
-    if (failuresInRow >= STORAGE_FAILURES_IN_ROW) break;
   }
   reportMissing('unreadable', unreadable);
   reportMissing('no-file', noFile);
-  if (saveErrors.length > 0) {
-    Sentry.captureException(saveErrors[0], { tags: { area: 'ksef.inbox-content' }, extra: { failed: saveErrors.length } });
+  if (errors.length > 0) {
+    Sentry.captureException(errors[0], { tags: { area: 'ksef.inbox-content' }, extra: { failed: errors.length } });
   }
   return { scanned: rows.length, saved, unreadable: unreadable.length, noFile: noFile.length };
 }

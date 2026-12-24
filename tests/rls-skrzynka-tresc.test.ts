@@ -10,7 +10,7 @@ vi.mock('@/lib/storage/r2', () => ({
   uploadToR2IfAbsent: vi.fn(),
   downloadFromR2: async (klucz: string) => {
     const plik = pliki.get(klucz);
-    if (plik === undefined) throw new Error('brak pliku');
+    if (plik === undefined) throw new Error('plik innego testu');
     return Buffer.from(plik, 'utf8');
   },
 }));
