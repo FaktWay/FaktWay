@@ -148,6 +148,26 @@ export async function sellerRules(payload: RuleSeller, tenantId: string): Promis
 }
 
 /**
+ * Czy firma ma jeszcze koszt z tym NIP. Karta pamięta numer z chwili powstania,
+ * a klient mógł go potem skasować albo poprawić (Z-105). Wzorzec dopuszcza
+ * dowolny zapis (kreski, odstępy, „PL”) i odpowiada dokładnie `normalizeNip`.
+ * `nip` to dziesięć cyfr z `ruleKeyOf`; inna wartość dałaby wzorzec pasujący do
+ * cudzych numerów, więc rzuca. Pytanie pada raz, przy kliknięciu zgody, a filtr
+ * po firmie ma indeks, dlatego nie ma osobnej kolumny na znormalizowany NIP.
+ */
+async function hasExpenseWithNip(tenantId: string, nip: string): Promise<boolean> {
+  if (!/^\d{10}$/.test(nip)) throw new Error('NIP do sprawdzenia nie ma dziesięciu cyfr');
+  const { data, error } = await createAdminClient()
+    .from('expenses')
+    .select('id')
+    .eq('tenant_id', tenantId)
+    .filter('seller_nip', 'match', `^[^0-9]*${[...nip].join('[^0-9]*')}[^0-9]*$`)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+/**
  * Czy zapisana reguła mówi to samo, co karta: kolumna, kategoria i widełki.
  * Reguła bez widełek albo z innymi obejmuje kwoty, o które klient nie był pytany.
  */
@@ -184,6 +204,9 @@ export function describeChange(
   // Reguła dopisana po pokazaniu karty: zgoda na drugą, inną nie ma sensu.
   if (kind === 'expense.rule' && after.otherRule) {
     return 'Ten sprzedawca ma już inną regułę, więc niczego nie zmieniłem.';
+  }
+  if (kind === 'expense.rule' && after.nipGone) {
+    return 'Dane się zmieniły: żaden Twój koszt nie ma już tego NIP. Reguła nie powstała, nic nie musisz robić.';
   }
 
   if (kind === 'expense.vehicle') {
@@ -365,10 +388,19 @@ export async function readState(
     // inna kolumna, kategoria albo widełki unieważniają pytanie.
     const rules = await sellerRules(payload, tenantId);
     const other = rules.find((rule) => !isSameRule(rule, payload));
+    const alreadyApplied = rules.some((rule) => isSameRule(rule, payload));
+    // Zapisanej reguły zmiana NIP nie cofa: przerwane wykonanie ma się dokończyć.
+    const key = ruleKeyOf(payload);
+    const nipGone =
+      !alreadyApplied && key.match_type === 'nip' && !(await hasExpenseWithNip(tenantId, key.match_value));
     return {
-      facts: { ...factsFromPayload(payload), ...(other ? { otherRule: other.id } : {}) },
+      facts: {
+        ...factsFromPayload(payload),
+        ...(other ? { otherRule: other.id } : {}),
+        ...(nipGone ? { nipGone: 1 } : {}),
+      },
       context: {},
-      alreadyApplied: rules.some((rule) => isSameRule(rule, payload)),
+      alreadyApplied,
     };
   }
 

@@ -31,7 +31,7 @@ export interface Liczba {
 }
 
 export interface Sprawdzenie {
-  /** Imię i nazwisko księgowej. */
+  /** Imię i nazwisko księgowej albo „księgowa AI, dwa klucze” z numerami reguł. */
   kto: string;
   /** RRRR-MM-DD */
   data: string;
@@ -90,8 +90,9 @@ export interface ParametryRoku {
   skala: Sekcja<'stawkaDoProgu' | 'stawkaPonadProg' | 'prog' | 'kwotaZmniejszajaca'>;
   liniowy: Sekcja<'stawka' | 'limitOdliczeniaZdrowotnej'>;
   /**
-   * ROK SKŁADKOWY zdrowotnej: od 1 lutego `rok` do 31 stycznia `rok + 1`.
-   * Za styczeń obowiązuje sekcja z roku poprzedniego (`zdrowotnaNa`).
+   * Skala i liniowy: ROK SKŁADKOWY od 1 lutego `rok` do 31 stycznia `rok + 1`,
+   * więc za styczeń obowiązuje sekcja z roku poprzedniego (`zdrowotnaNa`).
+   * Ryczałt: rok kalendarzowy, także za styczeń (`rok-zdrowotnej.ts`).
    */
   zdrowotna: Sekcja<KluczZdrowotnej>;
   zus: Sekcja<KluczZus>;

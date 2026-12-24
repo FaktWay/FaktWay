@@ -251,6 +251,8 @@ export interface WejscieKpir {
   zaplatyFp?: readonly ZaplataFp[];
   /** Okresy składek, których wersje różnie dzielą kwotę (`zmianyPodzialu`, FZ-027): brak w dniu każdej zapłaty okresu; bez pola: brak takich okresów. */
   zmianyPodzialu?: readonly ZmianaPodzialu[];
+  /** Koszty poza księgą, które czekają na rozliczenie (samochód z innego kraju UE, Z-093): brak w dniu dokumentu. */
+  czekajace?: readonly BrakEwidencji[];
   wersje: readonly WersjaProfilu[];
   kursy: ReadonlyMap<string, KursPrzychodu>;
 }
@@ -532,6 +534,13 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
         braki.push({ dzien, dokument: dowod, komunikat });
       }
     }
+  }
+
+  for (const c of wejscie.czekajace ?? []) {
+    if (!wRoku(c.dzien, rok)) continue;
+    const nalezy = dzienKsiegi(wersje, c.dzien, `Koszt ${c.dokument}`);
+    if (nalezy.tak) braki.push(c);
+    else if (nalezy.brak) braki.push({ ...c, komunikat: nalezy.brak });
   }
 
   // Przychody przed kosztami w tym samym dniu, jak KPiR w aplikacji.

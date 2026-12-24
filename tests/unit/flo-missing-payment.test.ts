@@ -34,6 +34,7 @@ function expense(month: string, amount: number, seller = 'OVH'): ExpenseRecord {
     id: `${seller}-${month}`,
     sellerName: seller,
     grossAmount: amount,
+    currency: 'PLN',
     issueDate: `${month}-05`,
   };
 }
@@ -46,15 +47,15 @@ describe('W-04 — wykrywanie cykli', () => {
       expense('2026-07', 49),
     ]);
     expect(cycles).toHaveLength(1);
-    expect(cycles[0]!.typicalAmount).toBe(49);
+    expect(cycles[0]!.typical).toEqual({ amount: 49, currency: 'PLN' });
   });
 
   it('trzy dokumenty z jednego miesiąca to nie rytm', () => {
     // To są trzy zakupy, nie abonament.
     const cycles = detectRecurringCycles([
-      { id: 'a', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-01' },
-      { id: 'b', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-10' },
-      { id: 'c', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-20' },
+      { id: 'a', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-07-01' },
+      { id: 'b', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-07-10' },
+      { id: 'c', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-07-20' },
     ]);
     expect(cycles).toHaveLength(0);
   });
@@ -104,7 +105,7 @@ describe('W-04 — brakujące dokumenty', () => {
 describe('W-04 — karta', () => {
   const many = Array.from({ length: 6 }, (_, i) => ({
     sellerName: `Dostawca ${i}`,
-    typicalAmount: 100 * (i + 1),
+    typical: { amount: 100 * (i + 1), currency: 'PLN' },
     month: '2026-08',
   }));
 

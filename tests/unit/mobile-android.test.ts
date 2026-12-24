@@ -40,6 +40,7 @@ type Pasek = {
   opcjeStosuAndroid: (p: string, ciemny: boolean) => Record<string, unknown>;
   opcjeGradientuAndroid: (p: string, k: Kolory, czcionka: string) => Record<string, unknown>;
   koloryPaska: (p: string, k: Kolory, naGradiencie: boolean) => { ikona: string; ikonaAktywna: string; narzedzia: Record<string, unknown> };
+  koloryZnacznika: (k: Kolory, naGradiencie: boolean) => { color: string; backgroundColor: string };
   opcjeWyszukiwarkiAndroid: (p: string, k: Kolory) => Record<string, unknown>;
   stopyPodPaskiemAndroid: (nad: number, pod: number) => { y: number; kolor: keyof Kolory }[];
 };
@@ -98,6 +99,67 @@ describe('pasek u góry na Androidzie: przyciski i menu', () => {
     expect(bledy).toEqual([]);
   });
 
+  /** Menu najwyższego poziomu: otwierający znacznik i to, co stoi w nim przed pierwszym podmenu albo pozycją. */
+  const menuPaska = () =>
+    ekrany.flatMap((e) => {
+      const wynik: { plik: string; znacznik: string; poczatek: string; podmenu: number }[] = [];
+      let glebokosc = 0;
+      for (const m of e.zrodlo.matchAll(/<(\/?)Stack\.Toolbar\.Menu(?=[\s>])/g)) {
+        if (m[1]) {
+          glebokosc--;
+          continue;
+        }
+        if (glebokosc === 0) {
+          const reszta = e.zrodlo.slice(m.index);
+          const znacznik = znaczniki(reszta, 'Stack.Toolbar.Menu')[0] ?? '';
+          const tresc = reszta.slice(znacznik.length);
+          wynik.push({ plik: e.plik, znacznik, poczatek: tresc.slice(0, tresc.search(/<\/?Stack\.Toolbar\.Menu/)), podmenu: 0 });
+        } else if (glebokosc === 1) {
+          wynik[wynik.length - 1]!.podmenu++;
+        }
+        glebokosc++;
+      }
+      return wynik;
+    });
+
+  it('każde menu w pasku ma nazwę dla czytnika ekranu (samo `title` jej nie daje, AN1)', () => {
+    const wszystkie = menuPaska();
+    // Pilnuje samego testu: 4 menu filtra, 8 menu miesiąca i „Akcje faktury”.
+    expect(wszystkie.length).toBeGreaterThanOrEqual(13);
+    const bezNazwy = wszystkie.filter((m) => !/\baccessibilityLabel=/.test(m.znacznik)).map((m) => `${m.plik}: ${m.znacznik}`);
+    expect(bezNazwy).toEqual([]);
+    // Menu miesiąca nazywa się tak jak jego tytuł.
+    const innaNazwa = wszystkie
+      .filter((m) => /IKONY_PASKA\.kalendarz/.test(m.znacznik))
+      .filter((m) => /\btitle="([^"]+)"/.exec(m.znacznik)?.[1] !== /\baccessibilityLabel="([^"]+)"/.exec(m.znacznik)?.[1])
+      .map((m) => `${m.plik}: ${m.znacznik}`);
+    expect(innaNazwa).toEqual([]);
+  });
+
+  it('każde menu filtra ma znacznik z liczbą i nazwę z tą samą liczbą (AN8)', () => {
+    const filtry = menuPaska().filter((m) => /IKONY_PASKA\.filtr\b/.test(m.znacznik));
+    // Przepływy mają dwie wersje ekranu: na koncie i na danych przykładowych.
+    expect(filtry.map((m) => m.plik.split('/').slice(-2).join('/')).sort()).toEqual(['(pulpit)/przeplywy.tsx', '(pulpit)/przeplywy.tsx', 'faktury/index.tsx', 'koszty/index.tsx']);
+    for (const m of filtry) {
+      expect(m.znacznik, m.plik).toContain('accessibilityLabel={filtry.napis}');
+      expect(m.poczatek, m.plik).toMatch(/\{filtry\.znacznik \? <Stack\.Toolbar\.Badge style=\{stylZnacznika\}>\{filtry\.znacznik\}<\/Stack\.Toolbar\.Badge> : null\}/);
+    }
+  });
+
+  it('do liczby wchodzi każdy filtr z menu, a iPhone bez znacznika w pasku (przed iOS 26) dostaje ją nad listą', () => {
+    for (const plik of ['faktury/index.tsx', 'koszty/index.tsx', '(pulpit)/przeplywy.tsx']) {
+      const zrodlo = ekrany.find((e) => e.plik.endsWith(plik))?.zrodlo ?? '';
+      const podmenu = menuPaska().filter((m) => m.plik.endsWith(plik) && /IKONY_PASKA\.filtr\b/.test(m.znacznik)).map((m) => m.podmenu);
+      const policzone = [...zrodlo.matchAll(/filtryListy\(\[([^\]]*)\]\)/g)].map((m) => m[1]!.split(',').length);
+      expect(policzone, plik).toEqual(podmenu);
+      expect(zrodlo.match(/<NotaFiltrow filtry=\{filtry\} \/>/g), plik).toHaveLength(podmenu.length);
+    }
+    const wywolania = (plik: string) => [...(ekrany.find((e) => e.plik.endsWith(plik))?.zrodlo ?? '').matchAll(/filtryListy\((\[[^\]]*\])\)/g)].map((m) => m[1]);
+    expect(wywolania('faktury/index.tsx')).toEqual(["[statusKsef !== 'Wszystkie', platnosc !== 'Wszystkie', rodzaj !== 'Wszystkie']"]);
+    expect(wywolania('koszty/index.tsx')).toEqual(["[tylkoDoOpisania, zrodlo !== 'Wszystkie źródła', kategoria !== 'Wszystkie kategorie']"]);
+    expect(wywolania('(pulpit)/przeplywy.tsx')).toEqual(["[kategoria !== 'Wszystkie', status !== 'Wszystkie']", "[kategoria !== 'Wszystkie', status !== 'Wszystkie']"]);
+  });
+
   it('PrzyciskPaska na iOS zostaje systemowym przyciskiem paska z tym samym napisem', () => {
     const zrodlo = readFileSync(join(SRC, 'komponenty/przycisk-paska.tsx'), 'utf8');
     expect(zrodlo).toMatch(/if \(Platform\.OS !== 'android'\) \{\s*return \(\s*<Stack\.Toolbar placement=\{placement\}>/);
@@ -148,6 +210,15 @@ describe('opcje pasków: iOS bez zmian, Android z paskiem Material', () => {
         narzedzia: { tintColor: k.etykieta, backgroundColor: k.tloKomorki, buttonContainerColor: 'transparent' },
       });
       expect(p.opcjeWyszukiwarkiAndroid('android', k)).toMatchObject({ headerIconColor: k.naGradiencie, textColor: k.naGradiencie });
+    }
+  });
+
+  it('znacznik filtra: na niebieskim gradiencie biały, gdzie indziej w kolorze marki, nigdy systemowy czerwony (Z-062)', () => {
+    const p = pasek();
+    for (const k of [JASNE, CIEMNE]) {
+      // Obie pary kolorów mają próg 4.5:1 w mobile-kontrast.test.ts.
+      expect(p.koloryZnacznika(k, true)).toEqual({ color: k.gradientGora, backgroundColor: k.naGradiencie });
+      expect(p.koloryZnacznika(k, false)).toEqual({ color: k.naAkcencie, backgroundColor: k.akcentWypelnienie });
     }
   });
 

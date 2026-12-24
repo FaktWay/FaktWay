@@ -40,7 +40,7 @@ it('każda strona z formularzem firmy podaje własną firmę karty', () => {
   expect(zFormularzem.filter((s) => !s.strona.startsWith('app/(dashboard)/') || !/<FirmaKarty id=\{(ctx\.)?tenantId\}>/.test(czytaj(resolve(s.strona))))).toEqual([]);
 });
 
-/** Formularze dostępów i ustawień oraz strony, które podają im firmę: jawnie, żeby brak dostawcy było widać z nazwy. */
+/** Formularze dostępów, ustawień i wysyłki oraz strony, które podają im firmę: jawnie, żeby brak dostawcy było widać z nazwy. */
 const FORMULARZE: Array<[formularz: string, strona: string]> = [
   ['components/settings/accountant-list.tsx', 'app/(dashboard)/settings/accountant/page.tsx'],
   ['components/settings/calendar-feed-card.tsx', 'app/(dashboard)/settings/page.tsx'],
@@ -51,6 +51,8 @@ const FORMULARZE: Array<[formularz: string, strona: string]> = [
   ['components/settings/invoice-defaults-form.tsx', 'app/(dashboard)/settings/page.tsx'],
   ['components/settings/invoice-email-template-form.tsx', 'app/(dashboard)/settings/page.tsx'],
   ['components/settings/invoice-numbering-form.tsx', 'app/(dashboard)/settings/page.tsx'],
+  ['components/settings/document-archive-form.tsx', 'app/(dashboard)/settings/page.tsx'],
+  ['components/exports/co-pilot-settings-form.tsx', 'app/(dashboard)/settings/accountant/page.tsx'],
 ];
 
 it.each(FORMULARZE)('%s dostaje firmę ze strony %s', (plik, strona) => {

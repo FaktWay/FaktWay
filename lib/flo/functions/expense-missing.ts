@@ -18,8 +18,9 @@
  */
 
 import { fingerprintOf } from '@/lib/flo/fingerprint';
-import { formatPlnPlain } from '@/lib/flo/money';
+import { formatMoneyPlain } from '@/lib/flo/money';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
+import { HOME_CURRENCY } from '@/lib/ocr/currency';
 
 // ═══════════════════════════════════════════════════════════════
 // Wykrywanie cykli
@@ -44,14 +45,21 @@ export interface ExpenseRecord {
   id: string;
   sellerName: string | null;
   grossAmount: number;
+  /** Waluta `grossAmount`: złote tylko wtedy, gdy koszt je naprawdę ma. */
+  currency: string;
   /** YYYY-MM-DD */
   issueDate: string;
 }
 
+export interface TypicalAmount {
+  amount: number;
+  currency: string;
+}
+
 export interface RecurringCycle {
   sellerName: string;
-  /** Mediana kwoty — do opisu, nie do księgowania. */
-  typicalAmount: number;
+  /** Mediana kwoty do opisu, nie do księgowania; `null`, gdy koszty są w różnych walutach. */
+  typical: TypicalAmount | null;
   /** Miesiące, w których koszt wystąpił, jako YYYY-MM. */
   months: string[];
 }
@@ -89,6 +97,29 @@ function median(values: number[]): number {
 }
 
 /**
+ * Mediana kwot w każdej walucie osobno albo `null`, gdy w którejś nie ma rytmu.
+ *
+ * Kwoty muszą być do siebie podobne. Sprzedawca, u którego raz jest 50 zł,
+ * a raz 5000, nie ma rytmu, tylko dużo zakupów. Sto euro obok czterystu
+ * złotych niczego takiego nie dowodzi, więc walut nie porównujemy ze sobą.
+ */
+function typicalAmounts(records: readonly ExpenseRecord[]): TypicalAmount[] | null {
+  const byCurrency = new Map<string, number[]>();
+  for (const { currency, grossAmount } of records) {
+    byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), grossAmount]);
+  }
+
+  const result: TypicalAmount[] = [];
+  for (const [currency, amounts] of byCurrency) {
+    const typical = median(amounts);
+    if (typical <= 0) return null;
+    if (amounts.some((a) => Math.abs(a - typical) / typical > AMOUNT_TOLERANCE)) return null;
+    result.push({ amount: typical, currency });
+  }
+  return result;
+}
+
+/**
  * Znajduje koszty powtarzające się miesiąc w miesiąc.
  *
  * Wymagamy trzech miesięcy z rzędu, nie trzech dokumentów: dwie faktury
@@ -114,19 +145,12 @@ export function detectRecurringCycles(
     const months = [...new Set(records.map((r) => monthKey(r.issueDate)))].sort();
     if (!hasMonthsInRow(months, CYCLE_MIN_MONTHS)) continue;
 
-    const typical = median(records.map((r) => r.grossAmount));
-    if (typical <= 0) continue;
-
-    // Kwoty muszą być do siebie podobne. Sprzedawca, u którego raz jest
-    // 50 zł, a raz 5000, nie ma rytmu — ma po prostu dużo zakupów.
-    const consistent = records.every(
-      (r) => Math.abs(r.grossAmount - typical) / typical <= AMOUNT_TOLERANCE,
-    );
-    if (!consistent) continue;
+    const typical = typicalAmounts(records);
+    if (!typical) continue;
 
     cycles.push({
       sellerName: records[0]!.sellerName!,
-      typicalAmount: typical,
+      typical: typical.length === 1 ? typical[0]! : null,
       months,
     });
   }
@@ -136,9 +160,23 @@ export function detectRecurringCycles(
 
 export interface MissingDocument {
   sellerName: string;
-  typicalAmount: number;
+  /** `null`: koszty w różnych walutach, karta podaje samą nazwę. */
+  typical: TypicalAmount | null;
   /** Miesiąc, w którym brakuje dokumentu (YYYY-MM). */
   month: string;
+}
+
+/**
+ * Najpierw złote od największej kwoty (największa realna strata na górze),
+ * potem reszta po nazwie: kwot w różnych walutach nie da się porównać.
+ */
+function byLoss(a: MissingDocument, b: MissingDocument): number {
+  const pln = ({ typical }: MissingDocument) =>
+    typical?.currency === HOME_CURRENCY ? typical.amount : null;
+  const [x, y] = [pln(a), pln(b)];
+  if (x !== null && y !== null) return y - x;
+  if (x === null && y === null) return a.sellerName.localeCompare(b.sellerName, 'pl');
+  return x === null ? 1 : -1;
 }
 
 /**
@@ -166,11 +204,10 @@ export function findMissingThisMonth(
     .filter((cycle) => recent.some((month) => cycle.months.includes(month)))
     .map((cycle) => ({
       sellerName: cycle.sellerName,
-      typicalAmount: cycle.typicalAmount,
+      typical: cycle.typical,
       month: current,
     }))
-    // Kolejność po kwocie: największa realna strata na górze.
-    .sort((a, b) => b.typicalAmount - a.typicalAmount);
+    .sort(byLoss);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -190,7 +227,11 @@ export function buildMissingDocsProposal(input: {
   const hidden = input.missing.length - shown.length;
 
   const list = shown
-    .map((m) => `${m.sellerName} (zwykle ${formatPlnPlain(m.typicalAmount)})`)
+    .map(({ sellerName, typical }) =>
+      typical
+        ? `${sellerName} (zwykle ${formatMoneyPlain(typical.amount, typical.currency)})`
+        : sellerName,
+    )
     .join(', ');
 
   const title =
@@ -215,12 +256,10 @@ export function buildMissingDocsProposal(input: {
     priority: 75,
     payload: {
       month: input.month,
-      // Ładunek niesie nazwy i typowe kwoty WYŁĄCZNIE do treści karty.
-      // Nie ma tu niczego, z czego dałoby się utworzyć wydatek.
-      missing: input.missing.map((m) => ({
-        sellerName: m.sellerName,
-        typicalAmount: m.typicalAmount,
-      })),
+      // Same nazwy: czyta je tylko `sellersToForget`. Kwota jest wyłącznie
+      // w treści karty, razem z walutą, i nie ma jej tu nikt odczytać jako
+      // złotych. Nie ma tu też niczego, z czego dałoby się utworzyć wydatek.
+      missing: input.missing.map(({ sellerName }) => ({ sellerName })),
       hiddenCount: hidden,
       // Ta karta nie ma czego wykonać — prowadzi do wgrania dokumentu.
       // Gdyby miała akcję „wykonaj", handler musiałby udawać, że coś zrobił.

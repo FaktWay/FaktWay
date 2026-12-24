@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
 import {
   dokumentyFirmy, miesiacDemo, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
 } from '@/scripts/demo/biuro-demo-dokumenty';
+import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -130,14 +131,16 @@ describe('dokumenty firm', () => {
     for (const { f, stan, d } of zestaw()) {
       const nieopisane = d.koszty.filter((k) => !k.is_reviewed);
       expect(nieopisane.every((k) => k.issue_date.startsWith(MIESIAC))).toBe(true);
-      const ile = stan === 'czeka' || stan === 'do_decyzji' ? [1, 2] : [0];
-      expect(ile, `${f.nazwa} ${stan}`).toContain(nieopisane.length);
-      expect(d.pytania.map((p) => p.kosztId).sort()).toEqual(stan === 'czeka' ? nieopisane.map((k) => k.id).sort() : []);
+      const zeZdjecia = d.pytania.flatMap((p) => (p.rodzaj === 'expense.review' ? [p.kosztId] : []));
+      if (stan === 'do_decyzji') expect([1, 2], f.nazwa).toContain(nieopisane.length);
+      else expect(nieopisane.map((k) => k.id), `${f.nazwa} ${stan}`).toEqual(zeZdjecia);
+      expect(d.pytania.length > 0, f.nazwa).toBe(stan === 'czeka');
       if (stan === 'czeka') expect(nieopisane.every((k) => k.source !== 'ksef_inbox' && k.ksef_invoice_id === null)).toBe(true);
     }
   });
 
   it('do decyzji są koszty od nowego dostawcy i wyraźnie większe niż zwykle, a opisane są zwyczajne', () => {
+    const klienta: { nowy: boolean; duzy: boolean }[] = [];
     let nowych = 0;
     let duzych = 0;
     for (const { f, stan, d } of zestaw()) {
@@ -149,13 +152,17 @@ describe('dokumenty firm', () => {
       for (const k of w(d.koszty, MIESIAC)) {
         const nowy = !znani.has(k.seller_nip);
         const duzy = k.gross_amount >= 1000 && k.gross_amount > 3 * mediana;
-        if (k.is_reviewed) expect([nowy, duzy], `${f.nazwa} ${k.document_number}`).toEqual([false, false]);
+        if (f.id === FIRMY_DEMO[NR_KLIENTA]!.id) {
+          if (nowy || duzy) klienta.push({ nowy, duzy });
+        } else if (k.is_reviewed) expect([nowy, duzy], `${f.nazwa} ${k.document_number}`).toEqual([false, false]);
         if (stan === 'do_decyzji' && !k.is_reviewed) {
           expect(nowy !== duzy).toBe(true);
           if (nowy) nowych += 1; else duzych += 1;
         }
       }
     }
+    // Działalność z kontem klienta ma dokładnie dwa koszty do obejrzenia, po jednym na powód.
+    expect(klienta).toEqual([{ nowy: true, duzy: false }, { nowy: false, duzy: true }]);
     expect(nowych).toBeGreaterThan(0);
     expect(duzych).toBeGreaterThan(0);
   });
@@ -164,12 +171,35 @@ describe('dokumenty firm', () => {
     expect(zestaw()).toEqual(zestaw());
     const bezDat = (miesiac: string) => zestaw(miesiac).map(({ stan, d }) => ({
       stan,
-      pytania: d.pytania,
+      pytania: d.pytania.map((p) => (p.rodzaj === 'payment.unknown' ? { ...p, data: p.data.slice(8) } : p)),
       faktury: d.faktury.map((x) => [x.id, x.direction, x.issue_date.slice(8), x.net_total, x.gross_total, x.buyer_nip, x.seller_nip]),
       koszty: d.koszty.map((k) => [k.id, k.source, k.issue_date.slice(8), k.gross_amount, k.is_reviewed, k.seller_nip]),
     }));
     expect(bezDat('2026-06')).toEqual(bezDat(MIESIAC));
     const daty = new Set(zestaw('2026-06').flatMap(({ d }) => d.koszty.map((k) => k.issue_date.slice(0, 7))));
     expect([...daty].sort()).toEqual(['2026-03', '2026-04', '2026-05', '2026-06']);
+  });
+});
+
+describe('pytania (Z-038)', () => {
+  const klient = () => dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test');
+  const kosztKlienta = (id: string) => klient().koszty.find((k) => k.id === id)!;
+
+  it('działalność z kontem klienta: ryczałt, stan „czeka”, pytanie o auto przy paliwie za 284,60 zł i o przelew 2 300,00 zł', () => {
+    expect(FIRMY_DEMO[NR_KLIENTA]).toMatchObject({ rodzaj: 'dzialalnosc', forma: 'ryczalt' });
+    expect(stanDocelowy(NR_KLIENTA)).toBe('czeka');
+    const [auto, przelew, ...reszta] = klient().pytania;
+    expect(reszta).toEqual([]);
+    if (auto?.rodzaj !== 'expense.vehicle' || przelew?.rodzaj !== 'payment.unknown') throw new Error('inne rodzaje pytań');
+    expect(auto.pojazdy).toHaveLength(2);
+    expect(kosztKlienta(auto.kosztId)).toMatchObject({ net_amount: 231.38, vat_amount: 53.22, gross_amount: 284.6, is_reviewed: true });
+    expect(przelew).toMatchObject({ kwotaGr: 230_000, data: '2026-11-14' });
+  });
+
+  it('każda z pozostałych ośmiu firm „czeka” ma jedno pytanie nowego rodzaju, a jedna kartę o koszcie i o stałej regule', () => {
+    const rodzaje = Object.entries(PYTANIA_FIRM).filter(([nr]) => Number(nr) !== NR_KLIENTA).map(([, p]) => p.map((x) => x.rodzaj));
+    expect(rodzaje).toHaveLength(8);
+    for (const r of rodzaje) expect(r.filter((x) => x === 'payment.unknown' || x === 'expense.vehicle')).toHaveLength(1);
+    expect(rodzaje.filter((r) => r.includes('expense.rule'))).toEqual([['expense.review', 'expense.rule', 'payment.unknown']]);
   });
 });

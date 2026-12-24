@@ -22,6 +22,7 @@ vi.mock('sonner', () => ({ toast }));
 
 import { UnrecognizedActionError } from 'next/dist/client/components/unrecognized-action-error';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { RecentExports } from '@/components/exports/export-history';
 import type { ManualExportJobWithFiles } from '@/components/exports/export-formats';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
@@ -89,12 +90,12 @@ function mount(jobs: ManualExportJobWithFiles[]) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<RecentExports jobs={jobs} />));
+  act(() => root!.render(<FirmaKarty id="firma-karty"><RecentExports jobs={jobs} /></FirmaKarty>));
   return host;
 }
 
 function rerender(jobs: ManualExportJobWithFiles[]) {
-  act(() => root!.render(<RecentExports jobs={jobs} />));
+  act(() => root!.render(<FirmaKarty id="firma-karty"><RecentExports jobs={jobs} /></FirmaKarty>));
 }
 
 /** Ukryty komunikat dla czytników ekranu (`p.sr-only[aria-live]`). */
@@ -464,7 +465,7 @@ describe('Historia — wiersze', () => {
       // F-058: KPiR zawsze z kosztami, także przy ponowieniu starego zlecenia.
       includeReceived: true,
       includeCorrections: true,
-    });
+    }, 'firma-karty');
     expect(router.refresh).toHaveBeenCalled();
   });
 

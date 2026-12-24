@@ -83,6 +83,8 @@ describe('importBankStatementAction', () => {
     expect(args.p_operations).toEqual([
       {
         key: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
+        // Od Z-104 (00256) wpływ ma też klucz z nadawcą; wypływ go nie ma (wyciag-podatki-akcje).
+        sender_key: expect.stringMatching(/^v1:[0-9a-f]{64}$/),
         account: RACHUNEK,
         booking_date: '2026-11-05',
         amount: '12345.67',

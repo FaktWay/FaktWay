@@ -95,6 +95,7 @@ const client = {
     if (tabela === 'tax_settlements') return lancuch(() => ({ data: mocks.bladZaplat ? null : mocks.zaplacone, count: mocks.zaplacone.length, error: mocks.bladZaplat }));
     // Spisy z natury (K7.4) mają własny test odczytu; tu żadnych.
     if (tabela === 'ledger_inventory_counts') return lancuch(() => ({ data: [], count: 0, error: null }));
+    if (tabela === 'pojazdy_z_ue') return lancuch(() => ({ data: [], error: null }));
     throw new Error(tabela);
   },
 } as unknown as import('@supabase/supabase-js').SupabaseClient;

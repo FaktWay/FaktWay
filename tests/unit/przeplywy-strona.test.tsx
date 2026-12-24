@@ -73,8 +73,10 @@ const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvir
  * K5 księgowości (07.11.2026) świadomie +1: karta „Odłóż na podatek” płatnika
  * VAT czyta flagę pilotażu firmy (`tenant_feature_flags`, jeden wiersz po
  * kluczu), bo firma w pilotażu dostaje szacunek z modułu zamiast 19 %.
+ * Z-093 świadomie +6: każdy z sześciu odczytów kosztów pyta o samochody z innego
+ * kraju UE (`pojazdy_z_ue`), które nie są kosztem.
  */
-const READS_PRZEPLYWOW = 52;
+const READS_PRZEPLYWOW = 58;
 
 /** Klasy dzisiejszych (sprzed E6) Przepływów Finory — zrzut z renderu 23.10.2026. */
 const KLASY_FINORY: string[] = JSON.parse(

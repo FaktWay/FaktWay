@@ -63,3 +63,19 @@ export async function czytajStanMiesiaca(client: KlientRpc, miesiac: string): Pr
     return { ok: false, powod: 'odczyt' };
   }
 }
+
+/**
+ * Ilu klientów biura nie ma na liście, bo zalogowany nie ma do nich dostępu (00257).
+ * `null` to „nie wiadomo”: ekran ma wtedy powiedzieć, że lista może być niepełna.
+ */
+export async function czytajKlientowBezDostepu(client: KlientRpc): Promise<number | null> {
+  try {
+    const { data, error } = await client.rpc('biuro_klienci_bez_dostepu', {});
+    if (error) throw new Error(error.message);
+    if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) throw new Error('odpowiedź funkcji nie jest liczbą');
+    return data;
+  } catch (e) {
+    console.error('[biuro] klienci bez dostępu:', e instanceof Error ? e.message : e);
+    return null;
+  }
+}

@@ -77,9 +77,10 @@ describe('każda liczba ma źródło', () => {
     }
   });
 
-  it('żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
+  it('poza zdrowotną żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
+    // Podpis `zdrowotna` sprawdza ksiegowosc-podpis-zdrowotnej.test.ts.
     for (const p of LATA) {
-      for (const sekcja of SEKCJE) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
+      for (const sekcja of SEKCJE.filter((x) => x !== 'zdrowotna')) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
     }
   });
 });

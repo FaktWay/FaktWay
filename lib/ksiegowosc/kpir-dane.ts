@@ -6,6 +6,7 @@
  *   koszt (`is_deductible`), pełne strony, filtr środowiska KSeF, a koszt
  *   z KSeF w walucie obcej bez przeglądu zatrzymuje księgę (C-11), tak jak
  *   koszt ze zdjęcia w walucie bez potwierdzonych złotych (FZ-042);
+ * - bez samochodów z innego kraju UE (Z-093): czekający daje brak w dniu dokumentu;
  * - wpisy ręczne z kolumną KPiR (00171) i wersje profilu (chyba że poda je
  *   wołający, który już je przeczytał);
  * - zapłacone składki społeczne z `tax_settlements` (K7.3, D21): Fundusz Pracy
@@ -24,8 +25,10 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { assertOcrExpensesReadyForPln, KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, type OpcjeOdczytu } from '@/lib/ksiegowosc/ewidencja-dane';
 import { zaplatyFunduszuPracy, zbudujKpir, zmianyPodzialu, type KosztKpir, type Kpir, type WpisKpir, type ZaplaconeSkladki } from '@/lib/ksiegowosc/kpir';
+import { brakiPojazdow, czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import type { Pytanie } from '@/lib/ksiegowosc/pytania';
 import { czytajSpisy, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
@@ -86,7 +89,7 @@ export const KOMUNIKAT_WALUTA_KOSZTU =
   'Część kosztów z KSeF jest w walucie obcej i czeka na przegląd kursu, więc KPiR teraz nie liczymy. Przegląd jest w Kosztach.';
 
 /** Koszty roku z KSeF i spoza KSeF, z numerem KSeF powiązanej faktury. */
-async function koszty(client: SupabaseClient, tenantId: string, rok: number): Promise<KosztKpir[] | { komunikat: string }> {
+async function koszty(client: SupabaseClient, tenantId: string, rok: number): Promise<{ koszty: KosztKpir[]; braki: BrakEwidencji[] } | { komunikat: string }> {
   const srodowisko = requireConfiguredKsefEnvironment();
   const wiersze = await readCompletePagesByKey<WierszKosztu>('kpir: koszty', async ({ afterId, limit, count, head }) => {
     let q = client
@@ -100,9 +103,13 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number): Pr
     const wynik = await q.order('id', { ascending: true }).limit(limit);
     return { data: wynik.data as WierszKosztu[] | null, count: wynik.count, error: wynik.error };
   });
+  // Z-093: osobny odczyt, bo sprawa trwa także przy wyłączonym „Uwzględnij w KPiR”.
+  // Po odczycie kosztów: koszt zapisany w międzyczasie ma już swoją sprawę.
+  const pojazdy = await czytajPojazdyZUe(client, tenantId, `${rok}-01-01`, `${rok}-12-31`);
+  const zUe = new Set(pojazdy.map((p) => p.expenseId));
   // F11-C2: wydatki na reprezentację nie są kosztem (art. 23 ust. 1 pkt 23 ustawy o PIT).
   const widoczne = (await filterExpensesForKsefEnvironment(client, tenantId, srodowisko, wiersze)).filter(
-    (w) => !czyReprezentacja(w.category_label),
+    (w) => !czyReprezentacja(w.category_label) && !zUe.has(w.id),
   );
   try {
     await assertKsefExpensesReadyForPln(widoczne, async (ids) => {
@@ -150,7 +157,7 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number): Pr
     new Map(widoczne.filter((w) => w.ksef_invoice_id).map((w) => [w.id, w.ksef_invoice_id as string])),
   );
 
-  return widoczne.map((w, i) => ({
+  const pozycje = widoczne.map((w, i) => ({
     id: w.id,
     data: w.issue_date,
     dowod: (w.document_number ?? '').trim(),
@@ -160,6 +167,7 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number): Pr
     kolumnaAplikacji: w.kpir_column,
     kwotaGr: doGroszy(kpirCostAmount(w)),
   }));
+  return { koszty: pozycje, braki: await brakiPojazdow(client, tenantId, pojazdy) };
 }
 
 interface WierszZaplaty {
@@ -221,11 +229,11 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     return { ok: false, komunikat: e instanceof Error && e.message.includes('environment') ? KOMUNIKAT_SRODOWISKO : KOMUNIKAT_ODCZYT };
   }
   const [k, wpisy, wersje, skladki, spisy] = odczyt.r;
-  if (!Array.isArray(k)) return { ok: false, komunikat: k.komunikat };
+  if ('komunikat' in k) return { ok: false, komunikat: k.komunikat };
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
   return {
     ok: true,
-    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), wersje, kursy: faktury.kursy }),
+    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
     wpisy,
     wersje,
     spisy,

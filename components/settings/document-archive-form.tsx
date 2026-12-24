@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { getDocumentArchiveLinkAction, requestDocumentArchiveAction } from '@/app/actions/archiwum';
 import { getDocumentArchiveStatusesAction } from '@/app/actions/job-statuses';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -92,6 +93,7 @@ export function DocumentArchiveForm({
     }),
     { value: MONTHS, label: 'Wybrane miesiące' },
   ];
+  const firma = useFirmaKarty();
   const [kind, setKind] = useState<string>('archive');
   const [period, setPeriod] = useState<string>(String(currentYear));
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01`);
@@ -137,7 +139,7 @@ export function DocumentArchiveForm({
     }
     setFieldError(null);
     startTransition(async () => {
-      const result = await requestDocumentArchiveAction({ kind, ...range });
+      const result = await requestDocumentArchiveAction({ kind, ...range }, firma);
       if (result.success) {
         toast.success('Przygotowujemy paczkę. Wyślemy e-mail, gdy będzie gotowa.');
         setNow(Date.now());

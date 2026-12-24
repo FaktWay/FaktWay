@@ -9,7 +9,7 @@ import { createScriptAdminClient } from '../../scripts/_supabase';
 // eslint-disable-next-line no-restricted-imports -- reguła pilnuje lib/demo; to skrypt danych biura demo
 import { uruchom } from '../../scripts/demo/biuro-demo';
 // eslint-disable-next-line no-restricted-imports -- jak wyżej
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '../../scripts/demo/biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_EMAIL, KONTO_ID } from '../../scripts/demo/biuro-demo-dane';
 
 /**
  * Biuro demo dla testów panelu biura (Z-097): te same dane co na pokazie
@@ -83,18 +83,19 @@ async function zajmijBaze(databaseUrl: string): Promise<() => Promise<void>> {
 
 /** Co z biura demo jest w bazie; pusta lista znaczy: nic. */
 async function slady(admin: SupabaseClient): Promise<string[]> {
-  const [biura, firmy, konto] = await Promise.all([
+  const [biura, firmy, ...konta] = await Promise.all([
     admin.from('biura').select('id').eq('id', BIURO_ID),
     admin.from('tenants').select('id').in('id', FIRMY_DEMO.map((f) => f.id)),
     admin.auth.admin.getUserById(KONTO_ID),
+    admin.auth.admin.getUserById(KLIENT_ID),
   ]);
   sprawdzZapis('odczyt biura', biura.error);
   sprawdzZapis('odczyt firm', firmy.error);
-  if (konto.error && konto.error.status !== 404) sprawdzZapis('odczyt konta', konto.error);
+  for (const { error } of konta) if (error && error.status !== 404) sprawdzZapis('odczyt konta', error);
   return [
     ...(biura.data!.length > 0 ? ['biuro'] : []),
     ...(firmy.data!.length > 0 ? [`firmy (${firmy.data!.length})`] : []),
-    ...(konto.data.user ? ['konto'] : []),
+    ...(konta.some((k) => k.data.user) ? ['konto'] : []),
   ];
 }
 
@@ -141,7 +142,8 @@ export function biuroDemoE2E(): BiuroDemoE2E {
 
     doSprzatniecia.push(await wlaczFlage(admin));
 
-    const haslo = `E2e!${randomBytes(18).toString('base64url')}`;
+    const losowe = () => `E2e!${randomBytes(18).toString('base64url')}`;
+    const haslo = losowe();
     const miesiac = domyslnyMiesiacBiura();
     doSprzatniecia.push(async () => {
       await uruchom(['--reset']);
@@ -149,8 +151,10 @@ export function biuroDemoE2E(): BiuroDemoE2E {
       if (zostalo.length > 0) throw new Error(`E2E biuro demo: po sprzątaniu zostało: ${zostalo.join(', ')}.`);
     });
     // Skrypt czyta je ze środowiska. Serwer testów ma KSEF_ENV=test (`playwright.config.ts`, `scripts/ci/e2e-dymny.sh`).
-    const srodowisko = { KSEF_ENV: process.env.KSEF_ENV, BIURO_DEMO_HASLO: process.env.BIURO_DEMO_HASLO };
-    Object.assign(process.env, { KSEF_ENV: 'test', BIURO_DEMO_HASLO: haslo });
+    const { KSEF_ENV, BIURO_DEMO_HASLO, BIURO_DEMO_HASLO_KLIENTA } = process.env;
+    const srodowisko = { KSEF_ENV, BIURO_DEMO_HASLO, BIURO_DEMO_HASLO_KLIENTA };
+    // Na konto klienta demo nikt się tu nie loguje, ale skrypt wymaga obu haseł.
+    Object.assign(process.env, { KSEF_ENV: 'test', BIURO_DEMO_HASLO: haslo, BIURO_DEMO_HASLO_KLIENTA: losowe() });
     try {
       await uruchom(['--miesiac', miesiac]);
     } finally {

@@ -200,6 +200,14 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
         makeQuery(rows, [...filters, (r) => String(r[col] ?? '') > String(value)], mode, patch, options),
       gte: (col: string, value: string | number) =>
         makeQuery(rows, [...filters, (r) => String(r[col] ?? '') >= String(value)], mode, patch, options),
+      /** Operator `match` z PostgREST, czyli `~` w Postgresie: NULL nie pasuje nigdy. */
+      filter: (col: string, operator: 'match', pattern: string) => {
+        if (operator !== 'match') throw new Error('Unsupported fake filter');
+        return makeQuery(rows, [...filters, (r) => {
+          const value = columnValue(r, col);
+          return typeof value === 'string' && new RegExp(pattern).test(value);
+        }], mode, patch, options);
+      },
       or: (expression: string) => {
         const clauses = expression.split(',').map((part) => {
           const match = /^(payment_date|created_at|transaction_date|booking_date|imported_at)\.gte\.(.+)$/.exec(part);
