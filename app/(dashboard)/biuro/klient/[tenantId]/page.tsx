@@ -109,7 +109,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         />
       </div>
       <Certyfikat firma={dane.firma} />
-      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} nazwa={nazwa} sprawy={pojazdy} />
+      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {spolka ? (
         <>
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />

@@ -230,6 +230,14 @@ describe('koszt otwarty z wyjątku za listopad 2026 r.', () => {
     expect(wyjatki()).not.toContain(DO_OPISANIA);
   });
 
+  it('koszt otwarty z sekcji „Samochód z innego kraju UE” ma ten sam powrót', async () => {
+    tabele.pojazdy_z_ue = [{ tenant_id: T, expense_id: id(10), stan: 'czeka', fakty: {}, fakty_zmieniono_o: null }];
+    await otworzZWyjatku('Otwórz koszt za samochód: FV/10');
+    expect(powrot()).toBe(MIESIAC_KLIENTA);
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe(MIESIAC_KLIENTA);
+  });
+
   it('odmowa zapisu zostawia wpisane dane, komunikat i powrót', async () => {
     await otworzZWyjatku(`Otwórz dokument: ${DO_OPISANIA}`);
     const pole = [...host.querySelectorAll('input')].find((i) => i.value === 'Dostawca 10')!;

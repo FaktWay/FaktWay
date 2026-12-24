@@ -1,6 +1,7 @@
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import type { SprawaPojazdu } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { SPRAWY_BIURA, terminyPojazdu, ZDANIE_14_DNI, type Ustalenia } from '@/lib/ksiegowosc/pojazd-z-ue-terminy';
 
@@ -41,11 +42,18 @@ function Terminy({ ustalenia }: { ustalenia: Ustalenia }) {
   );
 }
 
+interface Props {
+  tenantId: string;
+  /** RRRR-MM: z nim koszt ma powrót do tej strony (`lib/biuro/powrot.ts`). */
+  miesiac: string;
+  nazwa: string;
+}
+
 /**
  * Samochody z innego kraju UE w „Miesiącu klienta” (Z-095, R-0095-v7): terminy z zapisanych faktów,
  * sprawy, których program nie rozstrzyga, i formularz faktów. Bez kwot.
  */
-export function PojazdyZUe({ tenantId, nazwa, sprawy }: { tenantId: string; nazwa: string; sprawy: readonly SprawaPojazdu[] | null }) {
+export function PojazdyZUe({ sprawy, ...firma }: Props & { sprawy: readonly SprawaPojazdu[] | null }) {
   const blad = sprawy === null && (
     <Alert variant="destructive">
       <AlertDescription>
@@ -53,10 +61,10 @@ export function PojazdyZUe({ tenantId, nazwa, sprawy }: { tenantId: string; nazw
       </AlertDescription>
     </Alert>
   );
-  return <ZostawPrzyBledzie blad={blad}>{sprawy?.length ? <Sprawy tenantId={tenantId} nazwa={nazwa} sprawy={sprawy} /> : null}</ZostawPrzyBledzie>;
+  return <ZostawPrzyBledzie blad={blad}>{sprawy?.length ? <Sprawy {...firma} sprawy={sprawy} /> : null}</ZostawPrzyBledzie>;
 }
 
-function Sprawy({ tenantId, nazwa, sprawy }: { tenantId: string; nazwa: string; sprawy: readonly SprawaPojazdu[] }) {
+function Sprawy({ tenantId, miesiac, nazwa, sprawy }: Props & { sprawy: readonly SprawaPojazdu[] }) {
   return (
     <section aria-labelledby="pojazdy-z-ue" className="flex flex-col gap-2">
       <h2 id="pojazdy-z-ue" className="text-sm font-medium">Samochód z innego kraju UE</h2>
@@ -73,7 +81,7 @@ function Sprawy({ tenantId, nazwa, sprawy }: { tenantId: string; nazwa: string; 
             <OtworzFirme
               organizationId={tenantId}
               nazwa={nazwa}
-              cel={`/expenses/${s.expenseId}`}
+              cel={`/expenses/${s.expenseId}?${PARAMETR_MIESIACA}=${miesiac}`}
               tekst="Otwórz koszt"
               etykieta={`Otwórz koszt za samochód: ${s.dokument}`}
             />
