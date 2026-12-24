@@ -10,13 +10,17 @@
 --    od biura omijają pracowników biura, które prowadzi tę firmę. Mają
 --    membership w firmie klienta, więc dostawali w dzwonku własne pytania.
 --    Pracownik innego biura jest tu zwykłym członkiem i dostaje je dalej.
+--    Rola w firmie nic nie zmienia: pracownik biura jest pracownikiem także we
+--    własnej firmie, tak samo jak przy oznaczaniu zapłaty (klient_oznacz_zaplacone,
+--    00245). biuro_pracownicy nie ma stanu „nieaktywny”: kto odszedł, nie ma wiersza.
 --    Pozostałe rodzaje idą do każdego aktywnego członka, jak w 00188.
 -- 2. biuro_firmy_z_odbiorca(p_tenants): firmy z listy, w których taki wpis ma
 --    kto dostać. Bez tego firma, w której jest na razie tylko pracownik biura,
 --    byłaby na zawsze na liście zaległych powiadomień o kwotach.
 -- 3. biuro_rodzaj_klienta(p_tenant): „dzialalnosc” albo „spolka”. Kto pyta,
 --    ten sam warunek co w biuro_klienta (00246); obcy dostaje NULL, tak samo
---    jak przy firmie bez biura. Osobna funkcja, bo nowa kolumna w wyniku
+--    jak przy firmie bez biura. Najwyżej jeden wiersz, bo
+--    biuro_klienci.tenant_id jest UNIQUE (00243). Osobna funkcja, bo nowa kolumna w wyniku
 --    biuro_klienta wymagałaby jej usunięcia.
 -- ═══════════════════════════════════════════════════════════════
 

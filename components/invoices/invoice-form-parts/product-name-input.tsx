@@ -42,6 +42,15 @@ function clearCatalogPrices(
   return net || gross;
 }
 
+/**
+ * Zero w widocznym polu ceny netto zamienia na puste pole (NaN): puste zatrzyma zapis, a zero
+ * przepuściłoby pozycję za 0 EUR. W cenach brutto pole jest ukryte i zostaje liczbą.
+ */
+function blankZeroNet(form: UseFormReturn<InvoiceFormValues>, index: number) {
+  if (form.getValues('pricesGross') === true || form.getValues(`lines.${index}.unitPriceNet`) !== 0) return;
+  form.setValue(`lines.${index}.unitPriceNet`, Number.NaN, { shouldDirty: true, shouldTouch: true, shouldValidate: form.formState.isSubmitted });
+}
+
 /** Firma zwolniona z VAT, produkt ze stawką z podatkiem: stawka pozycji zostaje, klient widzi dlaczego. */
 function exemptRateText(p: ProductSuggestion): string {
   const rate = p.vatRate ? PRODUCT_VAT_RATE_LABELS[p.vatRate] : '';
@@ -104,6 +113,8 @@ export function ProductNameInput({
   const catalogNet = useRef<number | null>(null);
   /** Cena brutto wstawiona z katalogu do tej pozycji (do cofnięcia przy produkcie bez ceny brutto). */
   const catalogGross = useRef<number | null>(null);
+  /** Cena netto do wpisania ręcznie: w cenach brutto ukryte pole ma 0, a po powrocie na netto musi być puste. */
+  const netToEnter = useRef(false);
   /** Zdanie o cenie w walucie obcej; znika po powrocie do złotych. */
   const [priceNotice, setPriceNotice] = useState(false);
   const currency = useWatch({ control: form.control, name: 'currency' })?.trim().toUpperCase() || 'PLN';
@@ -117,9 +128,17 @@ export function ProductNameInput({
   // Pole waluty stoi pod pozycjami, więc walutę często zmienia się po wyborze produktu.
   useEffect(() => {
     const subscription = form.watch((_values, { name }) => {
+      const foreign = isForeign(currencyOf(form));
+      if (name === 'pricesGross') {
+        if (foreign && netToEnter.current) blankZeroNet(form, index);
+        return;
+      }
       if (name !== 'currency') return;
-      if (!isForeign(currencyOf(form))) setPriceNotice(false);
-      else if (clearCatalogPrices(form, index, catalogNet, catalogGross)) setPriceNotice(true);
+      if (!foreign) setPriceNotice(false);
+      else if (clearCatalogPrices(form, index, catalogNet, catalogGross)) {
+        netToEnter.current = true;
+        setPriceNotice(true);
+      }
     });
     return () => subscription.unsubscribe();
   }, [form, index]);
@@ -132,10 +151,8 @@ export function ProductNameInput({
     setPriceNotice(foreign);
     if (foreign) {
       clearCatalogPrices(form, index, catalogNet, catalogGross);
-      // Nietknięte zero nowej pozycji też nie jest ceną: puste pole zatrzyma zapis, zamiast przepuścić 0 EUR.
-      if (form.getValues('pricesGross') !== true && form.getValues(`lines.${index}.unitPriceNet`) === 0) {
-        form.setValue(`lines.${index}.unitPriceNet`, Number.NaN, opts);
-      }
+      netToEnter.current = true;
+      blankZeroNet(form, index);
     } else if (p.priceNet !== null) {
       form.setValue(`lines.${index}.unitPriceNet`, p.priceNet, opts);
       catalogNet.current = p.priceNet;

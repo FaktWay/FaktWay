@@ -494,22 +494,36 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(pole<HTMLSelectElement>('#line-0-gtu').value).toBe('GTU_12');
   });
 
-  it('zapis bez wpisanej ceny zatrzymuje formularz polskim komunikatem', async () => {
+  it.each([
+    ['netto', ['netto'], 'Podaj cenę netto pozycji'],
+    ['brutto', ['brutto'], 'Podaj cenę brutto pozycji'],
+    ['brutto i z powrotem netto', ['brutto', 'netto'], 'Podaj cenę netto pozycji'],
+    ['brutto, netto, brutto i netto', ['brutto', 'netto', 'brutto', 'netto'], 'Podaj cenę netto pozycji'],
+  ])('produkt w euro bez wpisanej ceny, ceny %s: szkic i wysyłka stają, nic nie idzie za 0 EUR', async (_opis, metody, komunikat) => {
     ustawUklad(false);
     await act(async () => {
-      root.render(<InvoiceForm tenantId={TENANT} foreignCurrencyAvailable initialValues={{
+      root.render(<InvoiceForm tenantId={TENANT} foreignCurrencyAvailable grossPricesAvailable initialValues={{
         internalNumber: 'FV/9/11/2026', buyerNip: '5252241585', buyerName: 'Klient Sp. z o.o.', buyerAddressLine1: 'ul. B 2', buyerAddressLine2: '00-002 Warszawa',
         paymentMethod: 'transfer', bankAccount: 'PL61109010140000071219812874',
       }} />);
     });
     await waluta('EUR');
-    await wybierzProdukt(pola(false).nazwa);
-    await act(async () => {
-      [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Szkic')?.click();
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    const [pierwsza, ...kolejne] = metody;
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), pierwsza!);
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    for (const metoda of kolejne) await wybierz(pole<HTMLSelectElement>('#prices-mode'), metoda);
+    for (const przycisk of [/^Szkic$/, /Wystaw i wyślij/]) {
+      m.toastError.mockClear();
+      const el = [...container.querySelectorAll('button')].find((b) => przycisk.test(b.textContent?.trim() ?? ''));
+      if (!el) throw new Error(`brak przycisku ${przycisk}`);
+      await act(async () => {
+        el.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(m.toastError, String(przycisk)).toHaveBeenCalledWith(komunikat, expect.anything());
+    }
     expect(m.saveDraft).not.toHaveBeenCalled();
-    expect(m.toastError).toHaveBeenCalledWith('Podaj cenę netto pozycji', expect.anything());
+    expect(m.send).not.toHaveBeenCalled();
   });
 
   it('cena wpisana wcześniej w euro zostaje', async () => {
@@ -539,7 +553,7 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(p.cena.value).toBe('250');
   });
 
-  it('waluta zmieniona po wyborze w cenach brutto: znika cena brutto i ukryta cena netto z katalogu', async () => {
+  it('waluta zmieniona po wyborze w cenach brutto: znika cena brutto, a po powrocie na netto pole jest puste', async () => {
     await pokazZWalutami();
     await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
     await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
@@ -547,10 +561,10 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     await waluta('EUR');
     expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
     await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
-    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('0');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
   });
 
-  it('ceny brutto w euro: cena brutto pusta, a ukryta cena netto zostaje liczbą; cennik kontrahenta też jest w złotych', async () => {
+  it('ceny brutto w euro: cena brutto pusta, a po powrocie na netto pole też jest puste; cennik kontrahenta też jest w złotych', async () => {
     m.suggest.mockResolvedValue({ ok: true, items: [{ ...ZA_TYSIAC, contractorPrice: true }] });
     await pokazZWalutami();
     await waluta('EUR');
@@ -560,7 +574,7 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(container.textContent).toContain(ZDANIE);
     expect(container.textContent).not.toContain('Cena z cennika tego kontrahenta');
     await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
-    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('0');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
   });
 
   it('faktura w złotych przy włączonych walutach: cena netto i brutto z katalogu jak dotąd, bez zdania', async () => {
