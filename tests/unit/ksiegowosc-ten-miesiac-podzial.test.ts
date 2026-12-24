@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { ESLint, type Linter } from 'eslint';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -347,4 +351,28 @@ describe('odczyty idą naraz', () => {
     expect(kroki.slice(0, 3)).toEqual(['> vat', '> klient.tax_settlements', '> klient.tax_profiles']);
     expect(kroki.slice(-4, -2)).toEqual(['> kpir-2027', '> kpir-2026']);
   });
+});
+
+/**
+ * Regułę włącza komentarz w samym pliku, więc `pnpm lint` pilnuje jej na zwykłej konfiguracji. `eslint.config.mjs` to maszyneria
+ * filtra i zmienia się tylko z gałęzi `ustawienia/*`. Drugi test podaje regułę sam, więc usunięcie komentarza nic nie daje.
+ */
+describe('złożoność funkcji najwyżej 25', () => {
+  const PLIK = 'lib/ksiegowosc/ten-miesiac-dane.ts';
+  const cwd = resolve(__dirname, '../..');
+  const zrodlo = readFileSync(resolve(cwd, PLIK), 'utf8');
+  const zlozonosc = async (kod: string, rules: Linter.RulesRecord = {}, allowInlineConfig = true) => {
+    const [wynik] = await new ESLint({ cwd, allowInlineConfig, overrideConfig: { rules } }).lintText(kod, { filePath: PLIK });
+    return wynik.messages.filter((w) => w.fatal || (w.ruleId === 'complexity' && w.severity === 2)).map((w) => w.message);
+  };
+
+  it('zwykła konfiguracja (`pnpm lint`) zatrzymuje w tym pliku funkcję o złożoności 26, a 25 przepuszcza', async () => {
+    const funkcja = (n: number) => `${zrodlo}\nexport function proba(x: number) {\n${'  if (x) x += 1;\n'.repeat(n - 1)}  return x;\n}\n`;
+    expect(await zlozonosc(funkcja(26))).toEqual([expect.stringContaining("'proba' has a complexity of 26")]);
+    expect(await zlozonosc(funkcja(25))).toEqual([]);
+  }, 60_000);
+
+  it('żadna funkcja w pliku nie przekracza 25, także bez komentarza', async () => {
+    expect(await zlozonosc(zrodlo, { complexity: ['error', 25] }, false)).toEqual([]);
+  }, 60_000);
 });
