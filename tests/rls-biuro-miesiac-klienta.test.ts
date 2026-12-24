@@ -84,7 +84,8 @@ async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<
   return nowy.id;
 }
 
-m.sesja = async () => ({ supabase: await m.klient(A1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
+/** Jak na produkcji: sesja akcji ma w nagłówku aktywną firmę z ciasteczka, zwykle inną (B1) niż zatwierdzana (A1). */
+m.sesja = async () => ({ supabase: await m.klient(B1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
 
 const TABELE = ['biuro_kwoty', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
 async function wyczysc() {
@@ -360,6 +361,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       const skrot = skrotMiesiaca(await czytaj())!;
       expect(await zatwierdz(skrot)).toEqual({ success: true });
       expect(powodPonowienia(await czytaj())).toBeNull();
+      // Komplet dokumentów należy do firmy i miesiąca (00244), więc oznaczenie poprzedniego biura zostaje ważne.
       await zmien('biuro_klienci', { biuro_id: BIURO_B }, 'tenant_id', A1);
       try {
         m.osoba = 'pracownik-b';

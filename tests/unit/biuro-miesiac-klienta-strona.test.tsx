@@ -536,7 +536,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect((await przeszkoda({ tabele: gotowy() }, 'Nie udało się odczytać wyliczenia składek.'))!.disabled).toBe(true);
     });
 
-    it('miesiąc, który trwa', async () => {
+    it('miesiąc, który trwa (zegar testu stoi na 10 grudnia 2026)', async () => {
       expect((await przeszkoda({ tabele: gotowy({ expenses: [] }) }, 'Miesiąc zatwierdza się po jego zakończeniu', '2026-12'))!.disabled).toBe(true);
     });
 
