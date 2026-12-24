@@ -78,7 +78,9 @@ const supabase = {
   },
 };
 
-const { dodajZaplateRecznaAction, oznaczZaplaconeAction, zatwierdzMiesiacAction } = await import('@/app/actions/ksiegowosc-ten-miesiac');
+const { dodajZaplateRecznaAction: akcjaDodajZaplateReczna, oznaczZaplaconeAction, zatwierdzMiesiacAction } = await import('@/app/actions/ksiegowosc-ten-miesiac');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const dodajZaplateRecznaAction = (dane: Parameters<typeof akcjaDodajZaplateReczna>[0]) => akcjaDodajZaplateReczna(dane, 'firma-1');
 
 const POZYCJE = [
   { ok: true, rodzaj: 'ryczalt', kwotaGr: 155_600, termin: { faktyczny: '2026-11-20' }, wejscia: { a: 1 }, szczegoly: { lancuch: [] }, wejsciaHash: H('a') },
@@ -87,7 +89,7 @@ const POZYCJE = [
 ];
 /** Skróty, które widać na ekranie przy kliknięciu. */
 const SKROTY = { ryczalt: H('a'), zus_spoleczne: H('b'), zdrowotna: H('c') };
-const zatwierdz = (skroty: Record<string, string> = SKROTY, miesiac = '2026-10') => zatwierdzMiesiacAction({ miesiac, skroty });
+const zatwierdz = (skroty: Record<string, string> = SKROTY, miesiac = '2026-10') => zatwierdzMiesiacAction({ miesiac, skroty }, 'firma-1');
 
 const rozliczenie = (rodzaj: string, wersja: number, hash: string, z: Record<string, unknown> = {}) => ({
   id: `00168168-0000-4000-8000-00000000000${wersja}`,
@@ -143,7 +145,7 @@ describe('zatwierdzenie miesiąca', () => {
       wejsciaHash: H('d'),
     };
     mocks.dane = { ok: true, wynik: {}, pozycje: [...POZYCJE, vat], parametryWersja: 'abcd1234abcd1234', rozliczenia: [] };
-    expect(await zatwierdzMiesiacAction({ miesiac: '2026-10', skroty: { ...SKROTY, vat: H('d') }, nadwyzkaVat: 1200 })).toEqual({ success: true, nowe: 4 });
+    expect(await zatwierdzMiesiacAction({ miesiac: '2026-10', skroty: { ...SKROTY, vat: H('d') }, nadwyzkaVat: 1200 }, 'firma-1')).toEqual({ success: true, nowe: 4 });
     expect(mocks.opcjeOdczytu).toEqual([{ nadwyzkaVat: 1200 }]);
     expect(mocks.wstawione[0][3]).toMatchObject({ rodzaj: 'vat', kwota_gr: 374_500, termin: '2026-11-25', migawka: { wejscia: { nadwyzkaNaNastepnyGr: 0 } } });
     // Bez nadwyżki z ekranu odczyt dostaje null, a nie zgadnięte zero.

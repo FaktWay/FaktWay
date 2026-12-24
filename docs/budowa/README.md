@@ -77,13 +77,16 @@ tylko pokazuje stan i niczego nie zajmuje.
 - **Ręczne zwolnienie**, gdy budowniczy na pewno padł i nie ma co czekać:
   `git push origin :refs/zajete/Z-014`. Podgląd: `git ls-remote origin 'refs/zajete/*'`.
 
-- **Ciężkie polecenia po kolei:** build, lokalny E2E, lokalną bazę i budowanie
-  aplikacji z `mobile/` w Xcode (z `--no-bundler`) puszcza się przez
-  `bash scripts/dev/po-kolei.sh <polecenie>`. Drugi budowniczy na tym samym komputerze
-  czeka, aż pierwszy skończy. Kilka kroków, które muszą iść razem (baza i testy na niej),
-  to jedno wywołanie z `bash -c '… && …'`.
-  Z `--pas baza` (lokalna baza, testy RLS), `--pas build` albo `--pas testy` (najwyżej dwa
-  naraz) polecenie czeka na swój pas i na polecenia bez opcji, które, jak lokalny E2E, działają same.
+- **Ciężkie polecenia po kolei:** puszcza się je przez
+  `bash scripts/dev/po-kolei.sh --pas <pas> <polecenie>`. Drugi budowniczy na tym samym komputerze
+  czeka, aż zwolni się ten sam pas; różne pasy sobie nie przeszkadzają:
+  - `--pas baza`: lokalna baza, testy RLS i test w przeglądarce (E2E);
+  - `--pas build`: `pnpm build` i budowanie aplikacji z `mobile/` w Xcode (z `--no-bundler`);
+  - `--pas testy` (najwyżej dwa naraz): testy i `git push`, bo hook przed pushem też je puszcza.
+
+  Kilka kroków, które muszą iść razem (baza i testy na niej), to jedno wywołanie
+  z `bash -c '… && …'`. Nic nie idzie bez `--pas`: takie polecenie zbiera pasy po kolei i trzyma
+  już zebrane, czekając na resztę (24.12.2026 o 3:14 tak stanęła baza).
   Pełny vitest puszcza `bash scripts/dev/pelny-vitest.sh`: trzy części naraz w pasie `testy`,
   jedna suma i czerwone testy z nazwą na końcu.
 

@@ -49,6 +49,11 @@ vi.mock('@/lib/cache/redis', async (importOriginal) => {
 vi.mock('@/lib/feature-flags/maintenance', () => ({ isMaintenanceMode: async () => false, MAINTENANCE_PATH: '/przerwa-techniczna' }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// Z-065: ekran pyta o miesiąc biura przed dawną wersją; tu panel biura jest wyłączony, a firmę z biurem sprawdza `biuro-widok-kwot`.
+vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
+  ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
+  getGlobalFlagForExecution: async () => false,
+}));
 vi.mock('@/lib/ksiegowosc/wylacznik', () => ({ czyKsiegowoscWlaczona: fake.wlaczona }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>();

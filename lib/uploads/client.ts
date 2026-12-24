@@ -105,21 +105,23 @@ export async function postImportUpload(form: FormData): Promise<ImportUploadResu
 export type SpozaKsefOdczytResult = { success: true; wypelnienie: WypelnienieZPdf } | { success: false; error: string };
 export type SpozaKsefOryginalResult = { success: true } | { success: false; error: string };
 
-export async function postSpozaKsefOdczyt(file: File): Promise<SpozaKsefOdczytResult> {
+export async function postSpozaKsefOdczyt(file: File, tenantId: string): Promise<SpozaKsefOdczytResult> {
   const form = new FormData();
   form.set('tryb', 'odczyt');
   form.set('plik', file);
+  form.set('tenantId', tenantId);
   const result = await postForm(SPOZA_KSEF_UPLOAD_URL, form);
   if (!('ok' in result)) return result;
   const w = result.body.wypelnienie;
   return w && typeof w === 'object' ? { success: true, wypelnienie: w as WypelnienieZPdf } : failed();
 }
 
-export async function postSpozaKsefOryginal(invoiceId: string, file: File): Promise<SpozaKsefOryginalResult> {
+export async function postSpozaKsefOryginal(invoiceId: string, file: File, tenantId: string): Promise<SpozaKsefOryginalResult> {
   const form = new FormData();
   form.set('tryb', 'oryginal');
   form.set('invoiceId', invoiceId);
   form.set('plik', file);
+  form.set('tenantId', tenantId);
   const result = await postForm(SPOZA_KSEF_UPLOAD_URL, form);
   return 'ok' in result ? { success: true } : result;
 }

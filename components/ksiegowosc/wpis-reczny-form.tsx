@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { dodajWpisKpirAction, dodajWpisRecznyAction, usunWpisRecznyAction } from '@/app/actions/ksiegowosc-ewidencja';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -43,6 +44,7 @@ export function WpisRecznyForm({
   ksiega?: 'ewidencja' | 'kpir';
 }) {
   const kpir = ksiega === 'kpir';
+  const firma = useFirmaKarty();
   const [rodzaj, setRodzaj] = useState<RodzajWpisu>('raport_kasy');
   const [dataPrzychodu, setDataPrzychodu] = useState(domyslnaData);
   const [dokument, setDokument] = useState('');
@@ -76,7 +78,7 @@ export function WpisRecznyForm({
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = kpir ? await dodajWpisKpirAction(wejscieKpir()) : await dodajWpisRecznyAction(wejscie());
+      const wynik = kpir ? await dodajWpisKpirAction(wejscieKpir(), firma) : await dodajWpisRecznyAction(wejscie(), firma);
       if (wynik.success) {
         toast.success(kpir ? 'Wpis dodany do KPiR' : 'Wpis dodany do ewidencji');
         setDokument('');

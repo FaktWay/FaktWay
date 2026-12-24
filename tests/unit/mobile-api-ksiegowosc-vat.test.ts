@@ -333,7 +333,7 @@ describe('GET /api/mobile/v1/ksiegowosc/vat', () => {
 describe('POST /api/mobile/v1/ksiegowosc/vat/plik', () => {
   it('ten sam plik JPK_V7M co „Pobierz” na stronie (bajt w bajt) i ten sam wpis audytu', async () => {
     const wejscie = { miesiac: '2026-10', nadwyzka: 50, ...OSOBA };
-    const strona = await pobierzJpkV7mAction(wejscie);
+    const strona = await pobierzJpkV7mAction(wejscie, ORG_A);
     if (!strona.success) throw new Error(strona.error);
     const response = await plikRoute(req('ksiegowosc/vat/plik', { method: 'POST', body: wejscie }));
     expect(response.status).toBe(200);
@@ -394,7 +394,7 @@ describe('„Ten miesiąc”: nadwyżka VAT i zapłaty spoza wyliczenia', () => 
   it('zapłata spoza wyliczenia: ta sama funkcja i te same dane co akcja strony; członek 403; odmowa z polem', async () => {
     const wejscie = { zaMiesiac: '2025-12', rodzaj: 'zus_spoleczne' as const, kwota: '1500,00', bezFp: '1400,00', dataZaplaty: '2026-10-15' };
     fake.reczna.mockResolvedValue({ success: true });
-    await dodajZaplateRecznaAction(wejscie);
+    await dodajZaplateRecznaAction(wejscie, ORG_A);
     const response = await recznaRoute(req('ksiegowosc/zaplaty-reczne', { method: 'POST', body: wejscie }));
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ zapisano: true });

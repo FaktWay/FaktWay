@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { RiCalculatorLine, RiFileList3Line, RiHeartPulseLine, RiPercentLine, RiScales3Line, RiShieldUserLine, RiShoppingBag3Line } from '@remixicon/react';
 import type { ComponentType } from 'react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { StatCell, StatCellError, StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
 import { ZaplaconeRozliczenie, ZaplataReczna, ZatwierdzMiesiac } from '@/components/ksiegowosc/ten-miesiac-akcje';
@@ -53,7 +54,7 @@ type DaneOk = Extract<DaneMiesiaca, { ok: true }>;
 const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 
 /** Podpis każdej kwoty (plan, sekcja 8): rok stawek, a dla zdrowotnej przy skali i liniowym rok składkowy, gdy jest inny. Kończy się kropką. */
-export default async function TenMiesiacPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string }> }) {
+export default async function TenMiesiacPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; nadwyzka?: string; firma?: string }> }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ten_miesiac');
   if (!werdykt.wlaczony) notFound();
@@ -61,7 +62,9 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const dzis = todayInWarsaw();
   const sp = await searchParams;
   const miesiac = miesiacZParametrow(sp, dzis);
-  const nadwyzkaVat = nadwyzkaZAdresu(sp.nadwyzka);
+  // Adres przeżywa przełączenie firmy, więc kwota liczy się tylko w firmie, w której ją wpisano.
+  // Dopisuje ją wyłącznie `NadwyzkaPoprzednia` (niżej, przy pozycji VAT), zawsze razem z firmą.
+  const nadwyzkaVat = sp.firma === ctx.tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
   const tytul = monthLabel(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 
@@ -69,14 +72,15 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
     czytajTenMiesiac(ctx.supabase, ctx.tenantId, miesiac, { nadwyzkaVat }),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
   ]);
-  // Z-018: bez zatwierdzonych wersji, których kwotę widzi tylko biuro.
-  const dane = { ...odczyt, rozliczenia: rozliczeniaDlaKlienta(odczyt.rozliczenia) };
+  // Z-018 i Z-065: bez zatwierdzonych wersji, których kwotę widzi tylko biuro, i bez dawnych kwot modułu w miesiącu biura.
+  const dane = { ...odczyt, rozliczenia: await rozliczeniaDlaKlienta(ctx.tenantId, miesiac, odczyt) };
   // `null`: NIP-u nie udało się odczytać (inny komunikat niż „brak NIP w ustawieniach”).
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;
   const podatek = dane.ok && dane.wynik.profil.forma !== 'ryczalt' ? 'Zaliczka na podatek dochodowy' : 'Ryczałt';
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">Rozliczenie miesiąca</h1>
       <Card>
@@ -155,6 +159,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
         />
       ) : null}
     </div>
+    </FirmaKarty>
   );
 }
 

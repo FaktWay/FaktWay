@@ -46,6 +46,7 @@ function windowMock(names: { root: string; content: string; role: string }) {
 vi.mock('@/components/ui/dialog', windowMock({ root: 'Dialog', content: 'DialogContent', role: 'dialog' }));
 vi.mock('@/components/ui/alert-dialog', windowMock({ root: 'AlertDialog', content: 'AlertDialogContent', role: 'alertdialog' }));
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { BankView } = await import('@/components/bank/bank-view');
 import type { BankOperationsData } from '@/lib/import/bank/ekran';
 import type { BankInvoiceOption } from '@/lib/import/bank/kandydaci';
@@ -82,7 +83,7 @@ const tekst = () => (container.textContent ?? '').replace(/[\u00A0\u202F]/g, ' '
 const buttons = (label: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
 
 async function renderuj(node: ReactNode) {
-  await act(async () => root.render(node));
+  await act(async () => root.render(<FirmaKarty id="firma-karty">{node}</FirmaKarty>));
 }
 async function klik(button: HTMLButtonElement | undefined) {
   if (!button) throw new Error('brak przycisku');
@@ -112,7 +113,7 @@ describe('ekran Bank', () => {
     expect(buttons('Potwierdź')).toHaveLength(1);
 
     await klik(buttons('Potwierdź')[0]);
-    expect(actions.confirm).toHaveBeenCalledWith({ operationId: OP, invoiceId: INV, matchKind: 'invoice_number' });
+    expect(actions.confirm).toHaveBeenCalledWith({ operationId: OP, invoiceId: INV, matchKind: 'invoice_number' }, 'firma-karty');
     expect(toast.success).toHaveBeenCalledWith('Zapisano wpłatę 300,00 PLN do faktury FV/12/11/2026.');
     expect(router.refresh).toHaveBeenCalled();
   });
@@ -128,7 +129,7 @@ describe('ekran Bank', () => {
     expect(wybierz).toHaveLength(2);
     // Druga faktura z listy (FV/13, reszta 500 zł) dla wpływu 300 zł: wybór ręczny.
     await klik(wybierz.find((b) => b.closest('li')?.textContent?.includes('FV/13/11/2026')));
-    expect(actions.confirm).toHaveBeenCalledWith({ operationId: OP, invoiceId: INV_2, matchKind: 'manual' });
+    expect(actions.confirm).toHaveBeenCalledWith({ operationId: OP, invoiceId: INV_2, matchKind: 'manual' }, 'firma-karty');
   });
 
   it('„Pomiń” pyta o zgodę, mówi o usunięciu danych i dopiero wtedy woła akcję', async () => {
@@ -139,7 +140,7 @@ describe('ekran Bank', () => {
     expect(actions.skip).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('Usuniemy tytuł przelewu, nazwę i rachunek nadawcy');
     await klik(buttons('Pomiń operację')[0]);
-    expect(actions.skip).toHaveBeenCalledWith(OP);
+    expect(actions.skip).toHaveBeenCalledWith(OP, 'firma-karty');
   });
 
   it('księgowa widzi operacje bez przycisków; błąd odczytu to komunikat zamiast pustej listy', async () => {

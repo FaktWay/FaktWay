@@ -24,6 +24,23 @@ export interface KwotyGr {
   vatGr: number | null;
 }
 
+/** To, co ocena według reguły R-0092-v8 musi wiedzieć z treści faktury. */
+export interface TrescFaktury {
+  /** `RodzajFaktury` z KSeF: VAT, ZAL, ROZ, UPR. Korektę mówi `FakturaKsef.korekta`. */
+  rodzaj: string;
+  /** `brak`: na fakturze nie ma dnia dostawy; `niejasna`: okres, kilka różnych dni albo data nie do odczytania. */
+  dostawa: { dzien: string } | 'brak' | 'niejasna';
+  /** Różne stawki pozycji, tak jak zapisane („23”, „zw”, „0 WDT”). */
+  stawki: string[];
+  waluta: string;
+  /** Sprzedawca i nabywca mają polski NIP i polski adres. */
+  polskieFirmy: boolean;
+  metodaKasowa: boolean;
+  marza: boolean;
+  /** Faktura do paragonu (FP): ta sprzedaż jest też w raporcie z kasy. */
+  doParagonu: boolean;
+}
+
 export interface FakturaKsef extends KwotyGr {
   kierunek: RejestrJpkV7m;
   numerKsef: string;
@@ -34,13 +51,23 @@ export interface FakturaKsef extends KwotyGr {
   dataWystawienia: string;
   /** Tylko zwykła faktura sprzedaży, bo inne należą do miesiąca wystawienia; `null` też, gdy jej nie znamy. */
   dataSprzedazy: string | null;
+  // Pola niżej czyta dopiero ocena według reguły R-0092-v8 (Z-088); `porownajZJpk` ich nie używa.
+  /** `null` albo brak pola: program treści tej faktury nie zna (np. zakup ze skrzynki KSeF). */
+  tresc?: TrescFaktury | null;
+  korekta?: boolean;
+  /** Numer KSeF faktury, której dotyczy ta korekta; `null` albo brak pola: program go nie zna. */
+  korygowanyNumerKsef?: string | null;
 }
+
+export type RodzajKlienta = 'spolka' | 'dzialalnosc';
 
 export interface FakturyFirmy {
   nip: string | null;
-  /** Wybrany miesiąc, `RRRR-MM`. Faktury obejmują też miesiąc poprzedni. */
+  /** Wybrany miesiąc, `RRRR-MM`. Zakres faktur opisuje `kontrola-jpk-dane.ts`. */
   miesiac: string;
   faktury: readonly FakturaKsef[];
+  /** Rodzaj z `biuro_klienci`; `null` albo brak pola: nieznany, więc bez ocen. */
+  rodzaj?: RodzajKlienta | null;
 }
 
 /** Pierwszy dzień odczytu faktur: początek miesiąca przed miesiącem pliku. */
@@ -126,7 +153,7 @@ const BLAD: Ocena = { poziom: 'blad', uwaga: null };
 const informacja = (uwaga: UwagaRoznicy): Ocena => ({ poziom: 'informacja', uwaga });
 
 /** Schemat dopuszcza numer z dodatkową kreską i bez niej: to ta sama faktura. */
-const klucz = (numer: string) => canonicalKsefNumber(numer) ?? numer.trim().toUpperCase();
+export const klucz = (numer: string) => canonicalKsefNumber(numer) ?? numer.trim().toUpperCase();
 const cyfry = (nip: string | null) => (nip ?? '').replace(/\D/g, '');
 const dokument = (numer: string | null) => (numer ?? '').replace(/\s+/g, '').toUpperCase();
 /** Numer KSeF zawiera dzień nadania (RRRRMMDD), a faktura nie może być wystawiona później. */
@@ -285,7 +312,7 @@ export function porownajZJpk(firma: FakturyFirmy, plik: PlikJpkV7m): PorownanieJ
       const wDrugim = faktury[drugi].get(numerKsef);
       const w = grupa[0];
       const dzien = dzienNumeru(numerKsef);
-      // Faktur spoza dwóch miesięcy odczytu nie czytaliśmy, więc „firma jej nie ma” byłoby zgadywaniem.
+      // Ta funkcja nie wie, czy wołający czytał faktury spoza dwóch miesięcy, więc „firma jej nie ma” byłoby zgadywaniem.
       const od = poczatekOdczytu(miesiacPliku);
       const nieczytana = w.dataWystawienia < od || w.dataWystawienia.slice(0, 7) > miesiacPliku || (dzien !== null && dzien < od);
       let ocena = BLAD;

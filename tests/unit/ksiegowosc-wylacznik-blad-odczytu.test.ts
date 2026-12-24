@@ -172,7 +172,7 @@ const WEJSCIA: Wejscie[] = [
   {
     nazwa: 'VAT: wysyłka JPK_V7M (akcja)',
     niedostepne: NIEDOSTEPNY_VAT,
-    wywolaj: akcja(() => wyslijJpkV7mAction({ miesiac: '2026-10', nadwyzka: 50, ...OSOBA, email: 'jan@example.test', kwotaGr: 1_000_000 })),
+    wywolaj: akcja(() => wyslijJpkV7mAction({ miesiac: '2026-10', nadwyzka: 50, ...OSOBA, email: 'jan@example.test', kwotaGr: 1_000_000 }, TENANT)),
   },
   {
     nazwa: 'VAT: sprawdzenie statusu wysyłki (akcja)',
