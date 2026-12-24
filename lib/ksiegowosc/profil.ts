@@ -107,18 +107,37 @@ const data = z
   .string()
   .refine(czyDataKalendarzowa, { message: 'Data w formacie DD.MM.RRRR.' });
 
+/** Część „Składki ZUS” z dniem, od którego działa: te same pola i reguły u właściciela i u księgowej (Z-100). */
+const polaSkladek = {
+  validFrom: data.refine((v) => v >= PROFIL_OD_MIN, { message: 'Ustawienia działają od 1 stycznia 2026 r.' }),
+  zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
+  zusOd: data.nullable(),
+  chorobowe: z.boolean(),
+  /** Odpowiedzi na pytania przy składkach (Z-099, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
+  inneOsoby: z.enum(ODPOWIEDZI).nullish(),
+  wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
+};
+type Skladki = z.output<z.ZodObject<typeof polaSkladek>>;
+
+function sprawdzSkladki(p: Skladki, ctx: z.RefinementCtx): void {
+  if ((p.zusEtap === 'ulga_na_start' || p.zusEtap === 'preferencyjny') && p.zusOd === null) {
+    ctx.addIssue({ code: 'custom', path: ['zusOd'], message: 'Ulga na start i składki preferencyjne biegną od daty, która jest potrzebna.' });
+  }
+  for (const pytanie of pytaniaEtapu(p.zusEtap)) {
+    if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
+  }
+}
+
+/** Wejście akcji księgowej: tylko składki ZUS. Resztę wersji przepisuje baza (00255). */
+export const skladkiZusSchema = z.object(polaSkladek).superRefine(sprawdzSkladki);
+export type SkladkiZusWejscie = z.input<typeof skladkiZusSchema>;
+
 /** Wejście kreatora i akcji. `nrsZus` z kreatora może mieć spacje. */
 export const profilSchema = z
   .object({
-    validFrom: data.refine((v) => v >= PROFIL_OD_MIN, { message: 'Ustawienia działają od 1 stycznia 2026 r.' }),
+    ...polaSkladek,
     forma: z.enum(FORMY, { message: 'Brak formy opodatkowania.' }),
     stawkaDomyslna: z.number().int().nullable(),
-    zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
-    zusOd: data.nullable(),
-    chorobowe: z.boolean(),
-    /** Odpowiedzi na pytania przy składkach (Z-099, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
-    inneOsoby: z.enum(ODPOWIEDZI).nullish(),
-    wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
     /** Przychody 8,5 % z progiem (najem, dzierżawa, zakwaterowanie, B+R): ponad 100 tys. zł w roku 12,5 % (00168, K4). */
     najem: z.boolean().default(false),
     nrsZus: z
@@ -136,12 +155,7 @@ export const profilSchema = z
     if (p.forma !== 'ryczalt' && p.stawkaDomyslna !== null) {
       ctx.addIssue({ code: 'custom', path: ['stawkaDomyslna'], message: 'Stawka dotyczy tylko ryczałtu.' });
     }
-    if ((p.zusEtap === 'ulga_na_start' || p.zusEtap === 'preferencyjny') && p.zusOd === null) {
-      ctx.addIssue({ code: 'custom', path: ['zusOd'], message: 'Ulga na start i składki preferencyjne biegną od daty, która jest potrzebna.' });
-    }
-    for (const pytanie of pytaniaEtapu(p.zusEtap)) {
-      if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
-    }
+    sprawdzSkladki(p, ctx);
     if (p.najem && p.forma !== 'ryczalt') {
       ctx.addIssue({ code: 'custom', path: ['najem'], message: 'Próg najmu dotyczy tylko ryczałtu.' });
     }
@@ -216,6 +230,29 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
   };
 }
 
+/** Pytanie, które nie stoi przy etapie, nie ma odpowiedzi. */
+const wylaczenieUlgEtapu = (p: Skladki): Odpowiedz | null =>
+  pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null;
+
+/** Argumenty `skladki_zus_zapisz` (00255). */
+export function doSkladekZus(p: Skladki) {
+  return {
+    p_od: p.validFrom,
+    p_etap: p.zusEtap,
+    p_etap_od: p.zusOd,
+    p_chorobowe: p.chorobowe,
+    p_inne_osoby: p.inneOsoby ?? null,
+    p_wylaczenie_ulg: wylaczenieUlgEtapu(p),
+  };
+}
+
+export const SKLADKI_BEZ_USTAWIEN =
+  'Ta firma nie ma jeszcze ustawień podatkowych. Zaczyna je właściciel albo administrator firmy, bo wpisuje formę ' +
+  'opodatkowania. Potem księgowa może uzupełnić składki ZUS.';
+export const skladkiPrzedPierwszaWersja = (pierwsza: string): string =>
+  `Ustawienia podatkowe tej firmy zaczynają się ${formatIsoDatePl(pierwsza)}, więc składki ZUS można zapisać od tego dnia. ` +
+  'Wcześniejsze ustawienia dodaje właściciel albo administrator firmy.';
+
 export function doWiersza(tenantId: string, p: Profil) {
   return {
     tenant_id: tenantId,
@@ -227,8 +264,7 @@ export function doWiersza(tenantId: string, p: Profil) {
     chorobowe: p.chorobowe,
     najem: p.najem,
     zus_inne_osoby: p.inneOsoby ?? null,
-    // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
-    zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
+    zus_wylaczenie_ulg: wylaczenieUlgEtapu(p),
     nrs_zus: p.nrsZus,
   };
 }

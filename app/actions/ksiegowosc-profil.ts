@@ -6,12 +6,17 @@ import { revalidatePath } from 'next/cache';
 import { logAudit } from '@/lib/audit/log';
 import {
   czytajWersjeProfilu,
+  doSkladekZus,
   doWiersza,
   KOLUMNY_PROFILU,
   profilSchema,
+  SKLADKI_BEZ_USTAWIEN,
+  skladkiPrzedPierwszaWersja,
+  skladkiZusSchema,
   sprawdzZmianeFormy,
   zWiersza,
   ZAKRES_V1_ODMOWA,
+  type SkladkiZusWejscie,
   type ZapisProfiluWejscie,
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
@@ -110,4 +115,56 @@ export async function zapiszProfilPodatkowyAction(
 
   revalidatePath('/reports/ustawienia-podatkowe');
   return { success: true, wersja };
+}
+
+/** Odpowiedź `skladki_zus_zapisz` (00255). */
+type OdpowiedzSkladek =
+  | { status: 'saved' | 'exists'; wersja: Parameters<typeof zWiersza>[0] }
+  | { status: 'refused'; code: 'no_settings' }
+  | { status: 'refused'; code: 'before_first'; first_from: string };
+
+/**
+ * Księgowa firmy (także pracownik biura) zapisuje tylko część „Składki ZUS”
+ * (Z-100). Formę, stawkę, najem i rachunek przepisuje baza z wersji
+ * obowiązującej w `validFrom`, a ślad w `audit_logs` powstaje w tej samej
+ * transakcji. Drugi taki sam zapis nie zmienia nic i nie dodaje śladu.
+ */
+export async function zapiszSkladkiZusAction(
+  wejscie: SkladkiZusWejscie,
+  expectedTenantId: string,
+): Promise<ZapisProfiluWynik> {
+  let ctx;
+  try {
+    ctx = await requireOrgRole('accountant', { expectedTenantId });
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    throw e;
+  }
+
+  const parsed = skladkiZusSchema.safeParse(wejscie);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return { success: false, error: issue?.message ?? 'Nieprawidłowe składki ZUS.', pole: issue?.path.join('.') };
+  }
+
+  let odpowiedz: OdpowiedzSkladek;
+  try {
+    const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ustawienia');
+    if (!werdykt.wlaczony) return { success: false, error: NIEDOSTEPNE };
+    // `skladki_zus_zapisz` dojdzie do types/database.ts po wgraniu 00255 (typy z produkcji).
+    const { data, error } = await (ctx.supabase as unknown as SupabaseClient).rpc('skladki_zus_zapisz', doSkladekZus(parsed.data));
+    if (error || !data) return { success: false, error: BLAD_ZAPISU };
+    odpowiedz = data as OdpowiedzSkladek;
+  } catch {
+    return { success: false, error: BLAD_ZAPISU };
+  }
+
+  if (odpowiedz.status === 'refused') {
+    return odpowiedz.code === 'no_settings'
+      ? { success: false, error: SKLADKI_BEZ_USTAWIEN }
+      : { success: false, error: skladkiPrzedPierwszaWersja(odpowiedz.first_from), pole: 'validFrom' };
+  }
+
+  revalidatePath('/reports/ustawienia-podatkowe');
+  return { success: true, wersja: zWiersza(odpowiedz.wersja) };
 }
