@@ -9,9 +9,7 @@ import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * Z-099 na prawdziwej bazie: odpowiedzi przy składkach i etap „Mały ZUS plus”
- * w `tax_profiles`. Stare wiersze zostają bez odpowiedzi, a prawa do tabeli
- * są takie jak w 00166. Reszta profilu: tests/rls-ksiegowosc-profil.test.ts.
+ * Z-099 na prawdziwej bazie. Reszta profilu: tests/rls-ksiegowosc-profil.test.ts.
  */
 
 const hasDatabase = Boolean(
