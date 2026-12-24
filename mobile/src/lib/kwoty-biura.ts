@@ -147,7 +147,8 @@ function podsumuj(pozycje: KwotaOdBiura[], dzis: string, dawne: boolean): Podsum
     return { skladki, zaplacono, sumaGr, najblizszy, status, statusKolor: 'sukces' };
   }
   const minal = najblizszy < dzis;
-  const status = minal ? `Do zapłaty, termin minął ${bezRoku(najblizszy)}` : `Do zapłaty, najbliższy termin ${kiedyTermin(dzis, najblizszy)}`;
+  // Krótko: plakietka ma dwie linie, a przy największym tekście dłuższa ucinała datę.
+  const status = minal ? `Termin minął ${bezRoku(najblizszy)}` : `Do zapłaty, najbliższy termin ${kiedyTermin(dzis, najblizszy)}`;
   return { skladki, zaplacono, sumaGr, najblizszy, status, statusKolor: minal ? 'ostrzezenie' : 'etykietaDrugorzedna' };
 }
 

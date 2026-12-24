@@ -84,7 +84,7 @@ describe('wysłane kwoty', () => {
 
   it('po terminie bez zapłaty mówi, kiedy minął; w dniu terminu jeszcze nie', () => {
     const po = kwoty(wyslane(), '2026-12-22');
-    expect([po.status, po.statusKolor, po.skladki[0]?.opis]).toEqual(['Do zapłaty, termin minął 21 grudnia', 'ostrzezenie', 'Termin minął 21 grudnia']);
+    expect([po.status, po.statusKolor, po.skladki[0]?.opis]).toEqual(['Termin minął 21 grudnia', 'ostrzezenie', 'Termin minął 21 grudnia']);
     expect(JSON.stringify(po)).not.toMatch(/odsetk/i);
     expect(kwoty(wyslane(), '2026-12-21').skladki[0]).toMatchObject({ poTerminie: false, opis: 'Termin 21 grudnia' });
   });

@@ -95,7 +95,11 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
           </>
         ) : (
           <>
-            <Sekcja naglowek={widok.biuro} swobodna>
+            {/* Nazwa w karcie, nie nad nią: nagłówek sekcji na gradiencie traci kontrast. */}
+            <Sekcja swobodna>
+              <Tekst styl="headline" style={styles.biuro}>
+                {widok.biuro}
+              </Tekst>
               <Tekst styl="body">{widok.rodzaj === 'czeka' ? `${widok.zdanie}.` : widok.zdanie}</Tekst>
               {widok.rodzaj === 'czeka' && widok.dopisek ? (
                 <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.dopisek}>
@@ -312,7 +316,6 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
         <Wiersz tytul="Termin" wartosc={dataPelna(s.termin)} />
         <Wiersz tytul="Rachunek i opis" podtytul={s.przelew} zaznaczalna />
       </Sekcja>
-      <Nota>{widok.zatwierdzenie}</Nota>
       {blad ? <Nota blad>{blad}</Nota> : null}
       {widok.blad ? <Nota>{`Nie udało się odświeżyć: ${widok.blad}`}</Nota> : null}
       {widok.bezPrzycisku ? <Nota>{widok.bezPrzycisku}</Nota> : null}
@@ -339,6 +342,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
 
 const styles = StyleSheet.create({
   nota: { marginHorizontal: MARGINES, marginTop: ODSTEP.s },
+  biuro: { marginBottom: ODSTEP.xxs },
   dopisek: { marginTop: ODSTEP.xs },
   zmiana: { paddingHorizontal: MARGINES, paddingBottom: ODSTEP.s, gap: ODSTEP.linia },
   akcje: { marginHorizontal: MARGINES, marginTop: ODSTEP.l, gap: ODSTEP.s },
