@@ -122,6 +122,7 @@ async function wlaczFlage(admin: SupabaseClient): Promise<() => Promise<void>> {
 export function biuroDemoE2E(): BiuroDemoE2E {
   /** W kolejności zakładania; sprzątanie idzie od końca. */
   const doSprzatniecia: Array<() => Promise<void>> = [];
+  let przerwane = false;
 
   const zaloz = async (): Promise<DaneBiuraDemo> => {
     const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -129,6 +130,8 @@ export function biuroDemoE2E(): BiuroDemoE2E {
     if (!databaseUrl) throw new Error('E2E biuro demo: brak DATABASE_URL (adres Postgresa tej samej bazy).');
     const admin = createScriptAdminClient();
     doSprzatniecia.push(await zajmijBaze(databaseUrl));
+    // Blokada mogła przyjść już po limicie czasu testu: wtedy niczego nie zakładamy.
+    if (przerwane) throw new Error('E2E biuro demo: przerwane w czasie czekania na inny przebieg.');
 
     // Cudzego biura demo nie kasujemy: ktoś mógł je przygotować na pokaz, a jego hasła nie znamy.
     const zastane = await slady(admin);
@@ -140,18 +143,21 @@ export function biuroDemoE2E(): BiuroDemoE2E {
 
     const haslo = `E2e!${randomBytes(18).toString('base64url')}`;
     const miesiac = domyslnyMiesiacBiura();
-    // Serwer testów zawsze ma KSEF_ENV=test (`playwright.config.ts`, `scripts/ci/e2e-dymny.sh`).
-    process.env.KSEF_ENV = 'test';
-    process.env.BIURO_DEMO_HASLO = haslo;
     doSprzatniecia.push(async () => {
       await uruchom(['--reset']);
       const zostalo = await slady(admin);
       if (zostalo.length > 0) throw new Error(`E2E biuro demo: po sprzątaniu zostało: ${zostalo.join(', ')}.`);
     });
+    // Skrypt czyta je ze środowiska. Serwer testów ma KSEF_ENV=test (`playwright.config.ts`, `scripts/ci/e2e-dymny.sh`).
+    const srodowisko = { KSEF_ENV: process.env.KSEF_ENV, BIURO_DEMO_HASLO: process.env.BIURO_DEMO_HASLO };
+    Object.assign(process.env, { KSEF_ENV: 'test', BIURO_DEMO_HASLO: haslo });
     try {
       await uruchom(['--miesiac', miesiac]);
     } finally {
-      delete process.env.BIURO_DEMO_HASLO;
+      for (const [nazwa, wartosc] of Object.entries(srodowisko)) {
+        if (wartosc === undefined) delete process.env[nazwa];
+        else process.env[nazwa] = wartosc;
+      }
     }
     return { email: KONTO_EMAIL, haslo, miesiac };
   };
@@ -161,6 +167,7 @@ export function biuroDemoE2E(): BiuroDemoE2E {
     gotowe,
     sprzatnij: async () => {
       // Zakładanie przerwane limitem czasu biegnie dalej: bez tego czekania dopisałoby dane po sprzątaniu.
+      przerwane = true;
       await gotowe.catch(() => {});
       const bledy: unknown[] = [];
       for (const krok of doSprzatniecia.splice(0).reverse()) await krok().catch((e: unknown) => bledy.push(e));

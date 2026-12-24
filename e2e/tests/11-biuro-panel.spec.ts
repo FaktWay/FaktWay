@@ -46,9 +46,19 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     dane = await demo.gotowe;
     page = await browser.newPage({ baseURL });
     page.on('pageerror', (e) => bledy.push(`wyjątek: ${e.message}`));
+    const origin = new URL(baseURL ?? 'http://localhost:3100').origin;
     page.on('console', (m) => {
-      if (m.type() === 'error') bledy.push(`konsola: ${m.text()} (${m.location().url})`);
+      const { url } = m.location();
+      // Bez błędów obcych stron (nocny zestaw rysuje na /login widżet Cloudflare).
+      if (m.type() === 'error' && (!url || url.startsWith(origin))) bledy.push(`konsola: ${m.text()} (${url})`);
     });
+    // Podpowiedź biometrii na /login pyta serwer, a build produkcyjny pod http odpowiada 503
+    // i Chromium pisze błąd w konsoli. Biometrię sprawdza `09-biometria.spec.ts`.
+    await page.addInitScript(() => {
+      if (window.PublicKeyCredential) window.PublicKeyCredential.isConditionalMediationAvailable = async () => false;
+    });
+    // Konto demo ma stały adres e-mail, a limit to 5 logowań na 15 minut z jednego IP: każdy przebieg ma własne.
+    await page.setExtraHTTPHeaders({ 'x-real-ip': `198.51.100.${1 + Math.floor(Math.random() * 250)}` });
     await omijajTurnstile(page, baseURL);
   });
 
@@ -61,8 +71,11 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
 
   test.afterAll(async ({}, testInfo) => {
     testInfo.setTimeout(120_000);
-    await page?.close();
-    await demo?.sprzatnij();
+    try {
+      await page?.close();
+    } finally {
+      await demo?.sprzatnij();
+    }
   });
 
   test('logowanie formularzem prowadzi do panelu biura', async () => {
@@ -70,13 +83,21 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await page.goto('/login');
     await czekajNaReact(page.locator('#email'));
     await page.locator('#email').fill(dane.email);
-    // `fill` wpisałby hasło do raportu i logu Playwrighta.
-    await page.locator('#password').evaluate((pole: HTMLInputElement, haslo) => {
-      pole.value = haslo;
-      pole.dispatchEvent(new Event('input', { bubbles: true }));
-    }, dane.haslo);
-    await page.getByRole('button', { name: 'Zaloguj się', exact: true }).click();
-    await page.waitForURL(/\/(biuro|dashboard)(\?|$)/);
+    const wpiszHaslo = (haslo: string) =>
+      // `fill` wpisałby hasło do raportu i logu Playwrighta.
+      page.locator('#password').evaluate((pole: HTMLInputElement, wartosc) => {
+        pole.value = wartosc;
+        pole.dispatchEvent(new Event('input', { bubbles: true }));
+      }, haslo);
+    await wpiszHaslo(dane.haslo);
+    try {
+      await page.getByRole('button', { name: 'Zaloguj się', exact: true }).click();
+      await page.waitForURL(/\/(biuro|dashboard)(\?|$)/);
+    } catch (e) {
+      // Po błędzie Playwright zapisuje w `test-results` treść strony razem z wartościami pól.
+      if (new URL(page.url()).pathname === '/login') await wpiszHaslo('').catch(() => {});
+      throw e;
+    }
 
     // Pulpit zamiast panelu: serwer pamięta jeszcze wyłączoną flagę (do 60 s) albo sprawdzenie
     // biura trwało ponad 2 s. Link w menu pojawia się, gdy serwer przeczyta flagę od nowa.
@@ -114,7 +135,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await wybierz('Stan', 'Czeka na odpowiedź');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
-    await expect(wiersz(czekajaca).locator('[data-braki]')).toContainText('Brakuje: odpowiedzi na');
+    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: do zrobienia');
   });
 
   test('zmiana miesiąca zmienia dane i zostaje po przejściu na „Dziś”', async () => {
@@ -122,14 +143,15 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await wybierz('Miesiąc rozliczenia', monthLabel(poprzedni));
     await page.waitForURL((url) => url.pathname === '/biuro/klienci' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Wszyscy klienci biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
-    // Pytania demo dotyczą kosztów z miesiąca demo, więc w poprzednim ta sama firma na nic nie czeka.
-    await expect(wiersz(czekajaca).locator('[data-braki]')).toHaveText('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    // Nieopisany koszt jest tylko w miesiącu demo. Pytanie do klienta czeka niezależnie od miesiąca (00244).
+    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
+    await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
 
     await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      '45 działalności: 45 gotowych, 0 czeka na odpowiedź, 0 do Twojej decyzji',
+      '45 działalności: 36 gotowych, 9 czeka na odpowiedź, 0 do Twojej decyzji',
       '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
     ]);
   });
