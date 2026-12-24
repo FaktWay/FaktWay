@@ -188,7 +188,8 @@ BEGIN
        OR jsonb_typeof(v_kwota -> 'termin') IS DISTINCT FROM 'string'
        OR jsonb_typeof(v_kwota -> 'kwota_gr') IS DISTINCT FROM 'number'
        OR (v_kwota ->> 'termin') !~ '^\d{4}-\d{2}-\d{2}$'
-       OR (v_kwota ->> 'kwota_gr') !~ '^-?\d{1,18}$' THEN
+       OR (v_kwota ->> 'kwota_gr') !~ '^-?\d{1,18}$'
+       OR v_kwota ->> 'zrodlo' NOT IN ('program', 'biuro') THEN
       RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
     END IF;
   END LOOP;

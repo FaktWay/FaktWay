@@ -69,14 +69,6 @@ export function srodowiskoDemo(): KsefEnvironment {
 const PIERWSZA_SPOLKA = FIRMY_DEMO.findIndex((f) => f.rodzaj === 'spolka');
 const DO_DECYZJI = [3, 12, 20, 29, 38];
 
-/**
- * Gotowa działalność na skali, której biuro wpisało już zdrowotną ze swojego programu (Z-103). Kwota jest zmyślona.
- * Miesiąc zostaje niezatwierdzony, więc stan firmy się nie zmienia.
- */
-export const NR_Z_KWOTA_BIURA = FIRMY_DEMO.findIndex((f, nr) => f.forma === 'skala' && stanDocelowy(nr) === 'gotowy');
-if (NR_Z_KWOTA_BIURA < 0) throw new Error('Zestaw demo nie ma gotowej działalności na skali, której biuro wpisuje kwotę.');
-export const KWOTA_BIURA_GR = 85_894;
-
 /** Stan, który firma ma mieć w miesiącu demo według `stanKlienta`. */
 export function stanDocelowy(nr: number): StanKlienta {
   if (nr >= PIERWSZA_SPOLKA) return (nr - PIERWSZA_SPOLKA) % 5 === 2 ? 'brak_dokumentow' : 'gotowy';
@@ -462,11 +454,6 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     biuro_id: BIURO_ID, tenant_id: f.id, miesiac: `${miesiac}-01`,
     dokumenty_komplet_o: `${miesiac}-28T15:00:00Z`, dokumenty_komplet_kto: KONTO_ID,
   })));
-
-  await wstaw(admin, 'biuro_kwoty_wpisane', [{
-    biuro_id: BIURO_ID, tenant_id: FIRMY[NR_Z_KWOTA_BIURA], miesiac: `${miesiac}-01`, rodzaj: 'zdrowotna', kwota_gr: KWOTA_BIURA_GR,
-    wpisal: KONTO_ID, wpisano_o: `${miesiac}-28T15:00:00Z`,
-  }]);
 
   await wstaw(admin, 'payments', zestawy.flatMap((z) => z.wplaty));
   await wstaw(admin, 'payment_imports', zestawy.flatMap((z) => z.operacje));

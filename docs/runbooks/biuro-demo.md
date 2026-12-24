@@ -20,9 +20,6 @@ Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, wi�
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
 
-Jedna z gotowych działalności na skali, „Auto Serwis Gaźnikowo”, ma już wpisaną składkę zdrowotną z programu biura:
-858,94 zł. Kwota jest zmyślona.
-
 ## Firma z kontem klienta
 
 Całą drogę miesiąca pokazuje jedna działalność: „Remonty Gipsoria” (ryczałt, płatnik VAT, składki
@@ -67,7 +64,7 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00271.
+Baza musi mieć migracje do 00254.
 
 ## Polecenia
 

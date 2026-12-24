@@ -16,7 +16,7 @@ import { runKsefHistorySync } from '@/lib/jobs/runners/ksef-history-sync';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
-import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
+import { numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
 
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
@@ -74,7 +74,6 @@ async function dokumenty() {
     wplaty: await wiersze('payments', 'id, invoice_id, amount, payment_date, bank_import_id', FIRMY),
     operacje: await wiersze('payment_imports', 'id, transaction_id, booking_date, amount, matched_payment_id, is_matched', FIRMY),
     komplety: await wiersze('biuro_miesiace', 'tenant_id, miesiac, dokumenty_komplet_o', FIRMY, 'tenant_id'),
-    kwotyBiura: await wiersze('biuro_kwoty_wpisane', 'tenant_id, miesiac, rodzaj, kwota_gr, wpisal, wpisano_o, wycofano_o', FIRMY, 'tenant_id'),
   };
 }
 
@@ -268,16 +267,6 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     }
   });
 
-  it('jedna gotowa działalność na skali ma zdrowotną z programu biura (Z-103)', async () => {
-    const firma = FIRMY_DEMO[NR_Z_KWOTA_BIURA]!;
-    expect(firma).toMatchObject({ rodzaj: 'dzialalnosc', forma: 'skala' });
-    expect((await dokumenty()).kwotyBiura).toMatchObject([
-      { tenant_id: firma.id, miesiac: `${MIESIAC}-01`, rodzaj: 'zdrowotna', kwota_gr: KWOTA_BIURA_GR, wpisal: KONTO_ID, wycofano_o: null },
-    ]);
-    const stan = (await stanMiesiaca(MIESIAC)).find((w) => w.tenant_id === firma.id)!;
-    expect(stanKlienta(stan, false)).toBe('gotowy');
-  });
-
   it('każda firma ma prawdziwe dane, a nie przykładowe', async () => {
     const sesja = await sesjaKonta();
     for (const f of FIRMY_DEMO) {
@@ -363,7 +352,6 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
-      await admin.from('biuro_kwoty_wpisane').update({ kwota_gr: 1 }).eq('tenant_id', FIRMY[NR_Z_KWOTA_BIURA]!),
       await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];
     for (const { error } of zmiany) expect(error).toBeNull();
@@ -445,7 +433,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await obca()).toEqual(obcaPrzed);
     for (const wiersze of Object.values(await dokumenty())) expect(wiersze).not.toEqual([]);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
-    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'biuro_kwoty_wpisane', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
+    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
       expect(await wiersze(tabela, 'tenant_id', FIRMY, 'tenant_id'), tabela).toEqual([]);
     }
     expect(await obca()).toEqual(obcaPrzed);

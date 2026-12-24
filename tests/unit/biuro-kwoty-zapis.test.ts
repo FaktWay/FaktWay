@@ -64,7 +64,6 @@ describe('kwoty biura: zapis', () => {
   it.each([
     [{ code: '42501', message: 'insufficient_role' }, 'brak_dostepu'],
     [{ code: 'P0001', message: 'newer_version_sent' }, 'nowsza_wersja'],
-    [{ code: 'P0001', message: 'amounts_changed' }, 'zmienione'],
     [{ code: '23514', message: 'więz' }, 'odrzucone'],
     [{ code: '22023', message: 'invalid_amounts' }, 'odrzucone'],
     [{ code: '22P02', message: 'zły uuid' }, 'odrzucone'],
@@ -77,6 +76,11 @@ describe('kwoty biura: zapis', () => {
     expect(await wyslijKwotyKlientom(client, [T1], '2026-11')).toEqual(oczekiwane);
     expect(await oznaczKwoteZaplacona(client, 'k1', true)).toEqual(oczekiwane);
     expect(await czytajWyslaneKwoty(client, T1)).toEqual(oczekiwane);
+  });
+
+  it('kwota wpisana albo wycofana w trakcie zatwierdzania ma własny powód', async () => {
+    const { client } = atrapa({ error: { code: 'P0001', message: 'amounts_changed' } });
+    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [])).toEqual({ ok: false, powod: 'zmienione' });
   });
 
   it('zerwane połączenie to błąd, a nie wyjątek ani sukces', async () => {

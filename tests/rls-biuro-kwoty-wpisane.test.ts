@@ -132,6 +132,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       ['miesiąc, który trwa', () => zatwierdzWprost(kwoty(1, 1).map((k) => ({ ...k, termin: '2099-01-20' })), FIRMA, biezacyMiesiac())],
       ['sam ZUS', () => zatwierdzWprost(kwoty(1, 1).slice(0, 1))],
       ['sama zdrowotna', () => zatwierdzWprost(kwoty(1, 1).slice(1))],
+      ['nieznane źródło', () => zatwierdzWprost(kwoty(1, 1).map((k) => ({ ...k, zrodlo: 'inne' })))],
       ['ta sama składka dwa razy', () => zatwierdzWprost([kwoty(1, 1)[0], kwoty(1, 1)[0]])],
     ])('odmowa: %s', async (_opis, wywolaj) => {
       expect((await wywolaj()).error?.code).toBe('22023');
