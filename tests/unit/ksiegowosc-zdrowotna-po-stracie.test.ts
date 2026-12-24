@@ -397,7 +397,7 @@ it('niezmiennik: składka jak z ksiąg bez oznaczonych dokumentów, a reszta jak
   });
   await fc.assert(
     fc.asyncProperty(fc.constantFrom('skala' as const, 'liniowy' as const), fc.array(dokument, { minLength: 1, maxLength: 12 }), async (forma, lista) => {
-      const dokumenty = lista.map((d, i) => ({ ...d, id: `d${i}` }));
+      const dokumenty = lista.map((d, i) => ({ ...d, id: `d${i + 10}` }));
       const licz = (jakie: Dok[], oznacza: string | null) => {
         ustawKsiegi(forma, jakie, oznacza);
         return wynikMiesiaca('2026-09');
