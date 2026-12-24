@@ -30,7 +30,7 @@ import {
   type PozycjaZeSkrotem,
   type Rozliczenie,
 } from '@/lib/ksiegowosc/ten-miesiac-dane';
-import { nadwyzkaStrony } from '@/lib/ksiegowosc/vat-dane';
+import { nadwyzkaZAdresu } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -62,7 +62,8 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const dzis = todayInWarsaw();
   const sp = await searchParams;
   const miesiac = miesiacZParametrow(sp, dzis);
-  const nadwyzkaVat = nadwyzkaStrony(sp, ctx.tenantId);
+  // Adres przeżywa przełączenie firmy, więc kwota liczy się tylko w firmie, w której ją wpisano.
+  const nadwyzkaVat = sp.firma === ctx.tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
   const tytul = monthLabel(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 

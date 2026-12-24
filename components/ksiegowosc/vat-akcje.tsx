@@ -45,7 +45,7 @@ export function NadwyzkaPoprzednia({ adres, poprzedni, wartosc }: { adres: strin
     setBlad(null);
     const url = new URL(adres, window.location.origin);
     url.searchParams.set('nadwyzka', String(Number(t)));
-    // Kwota należy do tej firmy; po przełączeniu strona ją pomija (`nadwyzkaStrony`).
+    // Kwota należy do tej firmy; po przełączeniu strona ją pomija.
     url.searchParams.set('firma', firma);
     router.push(`${url.pathname}?${url.searchParams.toString()}`);
   };

@@ -16,7 +16,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';
 import { miesiacZParametrow } from '@/lib/ksiegowosc/miesiac-strony';
 import { formatujRachunek, mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
-import { brakNadwyzki, czytajVat, nadwyzkaStrony, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
+import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { NAZWY_STANOW_WYSYLKI, opisOdmowyWysylki, zmianaPoWyslaniu } from '@/lib/ksiegowosc/wysylka-jpk/statusy';
@@ -48,7 +48,8 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const dzis = todayInWarsaw();
   const miesiac = miesiacZParametrow(sp, dzis);
   const tytul = monthLabel(miesiac);
-  const nadwyzkaKlienta = nadwyzkaStrony(sp, ctx.tenantId);
+  // Adres przeżywa przełączenie firmy, więc kwota liczy się tylko w firmie, w której ją wpisano.
+  const nadwyzkaKlienta = sp.firma === ctx.tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const srodowisko = srodowiskoMf();
 
