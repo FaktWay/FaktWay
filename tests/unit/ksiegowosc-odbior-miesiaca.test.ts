@@ -346,12 +346,12 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     }
   });
 
-  it('uwaga przy kwocie mówi o przychodzie z poprzedniego roku i o składkach wyższych niż pełne za klienta', async () => {
+  it('uwaga przy kwocie mówi o przychodzie spoza FaktWay i z poprzedniego roku i o składkach wyższych niż pełne za klienta', async () => {
     // Osoba współpracująca na pełnych składkach: 80 000 zł minus 2 × 14 306,32 zł to już pierwszy próg, a program o niej nie wie.
     expect(8_000_000 - 2 * 8 * PELNE_SKLADKI_GR).toBeLessThan(6_000_000);
     const pozycja = await zPrzychodem('2026-08', 8_000_000);
     if (pozycja?.stan !== 'kwota') throw new Error('oczekiwana kwota');
-    for (const slowa of [/przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zapłacone z góry/, /zagraniczne/, /wyższej podstawy/]) {
+    for (const slowa of [/tylko przychód zapisany w FaktWay/, /sprzed założenia konta/, /drugiej działalności/, /zakończona/, /przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zapłacone z góry/, /zagraniczne/, /wyższej podstawy/]) {
       expect(pozycja.uwaga).toMatch(slowa);
     }
   });

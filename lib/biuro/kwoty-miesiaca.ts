@@ -41,10 +41,12 @@ const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
  * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu
  * tylko ryczałt. Wybór przychodu z poprzedniego roku: art. 81 ust. 2h ustawy
- * o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461).
+ * o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461); suma przychodów
+ * z kilku działalności na ryczałcie: art. 82 ust. 2b.
  */
 export const UWAGA_ZDROWOTNEJ =
-  'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
+  'Liczymy tylko przychód zapisany w FaktWay. Przychód sprzed założenia konta, z innego programu albo z drugiej działalności na ryczałcie też wchodzi do progu, a wtedy składka może być wyższa. ' +
+  'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona albo zakończona. Każda z tych rzeczy może zmienić tę składkę. ' +
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
   'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy. ' +
   'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
