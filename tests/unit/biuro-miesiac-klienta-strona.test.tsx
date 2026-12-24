@@ -407,7 +407,7 @@ describe('spółka', () => {
 });
 
 describe('zatwierdzenie miesiąca (Z-035)', () => {
-  const NIE = { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' } as const;
+  const NIE = { sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie', wakacje_albo_zasilek: 'nie' } as const;
   const ZMIANA = 'Dane się zmieniły, sprawdź jeszcze raz.';
   const ryczalt: MemoryTables = { tax_profiles: [profil({ forma: 'ryczalt' })] };
   /** Miesiąc gotowy do zatwierdzenia: jeden opisany koszt. */
@@ -447,12 +447,13 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     p_kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' }, { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' }],
   };
 
-  it('z ekranu: po odpowiedzi „Nie” na oba pytania zapisuje dwie kwoty policzone na serwerze', async () => {
+  it('z ekranu: po odpowiedzi „Nie” na każde pytanie zapisuje dwie kwoty policzone na serwerze', async () => {
     await otworz({ tabele: gotowy() });
     expect(zatwierdzPrzycisk()!.disabled).toBe(true);
-    await zaznacz('Nie', 0);
-    expect(zatwierdzPrzycisk()!.disabled).toBe(true);
-    await zaznacz('Nie', 1);
+    for (const nr of [0, 1, 2]) {
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+      await zaznacz('Nie', nr);
+    }
     await kliknij(zatwierdzPrzycisk());
     expect(m.blad).not.toHaveBeenCalled();
     expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
@@ -570,13 +571,16 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   describe('pytania, których program sam nie rozstrzygnie', () => {
     const BEZ_ODPOWIEDZI = 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.';
     it.each<[string, Record<string, string>, string]>([
-      ['bez odpowiedzi o sprzedaż i zawieszenie', { wyzsze_skladki: 'nie' }, BEZ_ODPOWIEDZI],
-      ['bez odpowiedzi o wyższe składki', { sprzedaz_albo_zawieszenie: 'nie' }, BEZ_ODPOWIEDZI],
+      ['bez odpowiedzi o sprzedaż i zawieszenie', { ...NIE, sprzedaz_albo_zawieszenie: '' }, BEZ_ODPOWIEDZI],
+      ['bez odpowiedzi o wyższe składki', { ...NIE, wyzsze_skladki: '' }, BEZ_ODPOWIEDZI],
+      ['bez odpowiedzi o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: '' }, BEZ_ODPOWIEDZI],
       ['„tak” o sprzedaż i zawieszenie', { ...NIE, sprzedaz_albo_zawieszenie: 'tak' }, 'Sprzedaż takiej rzeczy oznacz przy jej fakturze'],
       ['„tak” o wyższe składki', { ...NIE, wyzsze_skladki: 'tak' }, 'Kwotę tej składki ma program biura.'],
+      ['„tak” o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: 'tak' }, 'obniża składki społeczne, nawet do zera'],
     ])('%s: odmowa z powodem, bez zapisu i bez śladu „nie”', async (_opis, odpowiedzi, powod) => {
       ustawBaze({ tabele: gotowy() });
-      const wynik = await zatwierdz({ odpowiedzi });
+      // Pusty tekst w tabeli to pytanie bez odpowiedzi.
+      const wynik = await zatwierdz({ odpowiedzi: Object.fromEntries(Object.entries(odpowiedzi).filter(([, o]) => o !== '')) });
       expect(wynik.success ? null : wynik.error).toContain(powod);
       expect(zapisaneKwoty()).toEqual([]);
       expect(m.dziennik).not.toHaveBeenCalled();
@@ -600,7 +604,8 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     ])('%s: nie ma pytania o wyższe składki', async (_opis, pozycje, forma) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie(pozycje, { miesiac: '2026-11', profil: { forma }, zdrowotna: { przychodNarastajacoGr: 0 } }));
       await otworz({ tabele: gotowy() });
-      expect(sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')).toHaveLength(1);
+      // O sprzedaż i zawieszenie oraz o wakacje składkowe i zasiłek.
+      expect(sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')).toHaveLength(2);
       expect(sekcjaZatwierdzenia().textContent).not.toContain('więcej niż pełne składki');
     });
   });

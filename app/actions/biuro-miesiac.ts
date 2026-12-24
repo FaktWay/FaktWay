@@ -67,7 +67,7 @@ const zatwierdzenieSchema = z.object({
   ...firmaIMiesiac,
   /** `skrotMiesiaca` z ekranu, z którego kliknięto przycisk. Kwot żądanie nie niesie. */
   skrot: z.string().regex(/^[0-9a-f]{64}$/),
-  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema }),
+  odpowiedzi: z.object({ sprzedaz_albo_zawieszenie: odpowiedzSchema, wyzsze_skladki: odpowiedzSchema, wakacje_albo_zasilek: odpowiedzSchema }),
 });
 
 /**
