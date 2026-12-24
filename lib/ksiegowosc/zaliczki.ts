@@ -24,6 +24,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import type { FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -56,12 +57,12 @@ export interface RozliczoneZaliczki {
   wPrzychodzie: GrupaZaliczek;
   /** Zaliczki z innych miesięcy: przychodem nie były, rozliczenie wchodzi w pełnej kwocie. */
   pozaPrzychodem: GrupaZaliczek;
-  /** Choć jedna zaliczka jest w innej walucie niż rozliczenie, więc kwot nie da się odjąć. */
-  innaWaluta: boolean;
+  /** Zaliczka w innej walucie niż rozliczenie albo do paragonu (jej kwota jest w raporcie kasy): rozliczenia nie da się policzyć. */
+  przeszkoda: 'waluta' | 'paragon' | null;
 }
 
-/** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; `waluta`: rozliczenie w innej walucie niż jego zaliczka. */
-export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'waluta';
+/** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; `waluta` i `paragon`: rozliczenie zaliczki w innej walucie albo zaliczki z raportu kasy. */
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'korekta_nieodczytana' | 'waluta' | 'paragon';
 
 /** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
 const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
@@ -91,7 +92,11 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
   korekta:
     'to korekta zaliczki bez powiązania z fakturą rozliczającą, więc nie wiadomo, jaka jest pełna kwota zamówienia i kiedy je wykonano',
   korekta_nieznana:
-    'to korekta bez faktury pierwotnej i bez zapisanego rodzaju z pliku KSeF, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
+    'to korekta z importu bez zapisanego rodzaju z pliku KSeF, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
+  korekta_nieodczytana:
+    'to korekta faktury, której nie udało się odczytać, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
+  paragon:
+    'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
   waluta: 'rozlicza zaliczkę w innej walucie, więc nie wiadomo, jaka część zamówienia jest już przychodem',
 };
 
@@ -160,6 +165,8 @@ interface WierszZaliczki {
   ksef_number: string | null;
   net_total: number | string | null;
   currency: string | null;
+  fp: string | boolean | null;
+  fp_paragon?: unknown;
   issue_date: string;
   sale_date: string | null;
 }
@@ -172,7 +179,7 @@ interface WierszRozliczenia {
 }
 
 /**
- * Czy firma ma w tym środowisku choć jedną fakturę zaliczkową (także z importu).
+ * Czy firma ma w tym środowisku choć jedną fakturę zaliczkową albo rozliczającą (także z importu).
  * Bez niej żadna korekta nie jest korektą zaliczki, więc nie trzeba czytać faktur pierwotnych.
  */
 export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<boolean> {
@@ -183,7 +190,7 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
     .eq('direction', 'outgoing')
     .eq('ksef_status', 'accepted')
     .eq('ksef_environment', srodowisko)
-    .or('invoice_kind.eq.advance,invoice_type.eq.ZAL');
+    .or('invoice_kind.eq.advance,invoice_kind.eq.final,invoice_type.eq.ZAL,invoice_type.eq.ROZ');
   if (error || typeof count !== 'number') throw new Error(`Nie można sprawdzić, czy firma ma zaliczki: ${error?.message ?? 'brak licznika'}`);
   return count > 0;
 }
@@ -203,12 +210,12 @@ export async function zaliczkiOkresowe(
   const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map() };
 
   const rozliczajace = wiersze.filter((w) => w.invoice_kind === 'final' && (w.advance_invoice_ids?.length ?? 0) > 0);
-  const zaliczki = new Map<string, { nettoGr: number; waluta: string; dzien: string; numer: string }>();
+  const zaliczki = new Map<string, { nettoGr: number; waluta: string; paragon: boolean; dzien: string; numer: string }>();
   for (const porcja of porcje(rozliczajace.flatMap((w) => w.advance_invoice_ids ?? []))) {
     const odczyt = await readCompletePagesByKey<WierszZaliczki>('zaliczki rozliczone fakturą rozliczającą', ({ afterId, limit, count, head }) => {
       let q = client
         .from('invoices')
-        .select('id, internal_number, ksef_number, net_total, currency, issue_date, sale_date', count ? { count: 'exact', head } : undefined)
+        .select('id, internal_number, ksef_number, net_total, currency, issue_date, sale_date, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt', count ? { count: 'exact', head } : undefined)
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
         .eq('invoice_kind', 'advance')
@@ -222,6 +229,7 @@ export async function zaliczkiOkresowe(
       zaliczki.set(r.id, {
         nettoGr: toGrosze(Number(r.net_total ?? 0)),
         waluta: waluta(r.currency),
+        paragon: isReceiptInvoiceColumns(r.fp_paragon, r.fp),
         dzien: dzienZDat(r.sale_date, r.issue_date),
         numer: (r.internal_number ?? r.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'zaliczka bez numeru',
       });
@@ -229,11 +237,12 @@ export async function zaliczkiOkresowe(
   }
   for (const roz of rozliczajace) {
     const wykonanie = miesiac(dzienZDat(roz.sale_date, roz.issue_date));
-    const grupy: RozliczoneZaliczki = { wPrzychodzie: { kwotaGr: 0, numery: [] }, pozaPrzychodem: { kwotaGr: 0, numery: [] }, innaWaluta: false };
+    const grupy: RozliczoneZaliczki = { wPrzychodzie: { kwotaGr: 0, numery: [] }, pozaPrzychodem: { kwotaGr: 0, numery: [] }, przeszkoda: null };
     for (const id of new Set(roz.advance_invoice_ids ?? [])) {
       const z = zaliczki.get(id);
       if (!z) continue;
-      if (z.waluta !== waluta(roz.currency)) grupy.innaWaluta = true;
+      if (z.paragon) grupy.przeszkoda = 'paragon';
+      else if (z.waluta !== waluta(roz.currency)) grupy.przeszkoda ??= 'waluta';
       const grupa = miesiac(z.dzien) === wykonanie ? grupy.wPrzychodzie : grupy.pozaPrzychodem;
       grupa.kwotaGr += z.nettoGr;
       grupa.numery.push(z.numer);

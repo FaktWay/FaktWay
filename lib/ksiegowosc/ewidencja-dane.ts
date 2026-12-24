@@ -41,7 +41,7 @@ import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
-import { firmaMaZaliczki, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
+import { firmaMaZaliczki, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { nbpRateForCost } from '@/lib/nbp/client';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -146,9 +146,13 @@ const MAKS_GLEBOKOSC_LANCUCHA = 5;
 
 interface Pierwotna {
   dzien: string;
-  /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem; `nieznana`: faktury pierwotnej nie da się odczytać, a firma ma zaliczki. */
-  zaliczka: 'wystawiona' | 'z_importu' | 'nieznana' | null;
+  /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem; `nieznana` (import bez rodzaju z pliku)
+   * i `nieodczytana` (faktury pierwotnej nie da się odczytać): firma ma zaliczki, więc to może być korekta zaliczki. */
+  zaliczka: 'wystawiona' | 'z_importu' | 'nieznana' | 'nieodczytana' | null;
 }
+
+/** Import z KSeF sprzed zapisu rodzaju z pliku (C0b); uzupełnianie importu tego rodzaju nie dopisuje. */
+const importBezRodzaju = (w: WierszFaktury) => w.origin === 'ksef_import' && !w.import_rodzaj?.trim();
 
 /**
  * Faktura pierwotna korekt: dzień przychodu przy błędzie rachunkowym, a gdy firma
@@ -168,7 +172,7 @@ async function dniPierwotne(
   const wynik = new Map<string, Pierwotna>();
   const korekty = wiersze.filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta');
   const bledy = korekty.filter((w) => przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy');
-  const mozeZaliczki = korekty.length > bledy.length && korekty.some((w) => w.parent_invoice_id) && (await firmaMaZaliczki(client, tenantId, srodowisko));
+  const mozeZaliczki = korekty.length > bledy.length && korekty.some((w) => w.parent_invoice_id || importBezRodzaju(w)) && (await firmaMaZaliczki(client, tenantId, srodowisko));
   const potrzebne = mozeZaliczki ? korekty : bledy;
   if (potrzebne.length === 0) return wynik;
   const znane = new Map<string, WierszPierwotnej>();
@@ -199,7 +203,8 @@ async function dniPierwotne(
     if (!r || rodzajFaktury(r.invoice_kind, r.invoice_type) === 'korekta') {
       if (przyczynaKorekty(w.correction_cause) !== 'blad_rachunkowy') {
         // „Nie wiem, co koryguje” to nie „zwykłą fakturę”: korekta zaliczki nie zmienia przychodu (D36).
-        if (w.parent_invoice_id) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
+        if (w.parent_invoice_id) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieodczytana' });
+        else if (importBezRodzaju(w)) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
         continue;
       }
       throw new BrakFakturyPierwotnej(w.id, (w.internal_number ?? w.ksef_number ?? w.id).trim());
@@ -252,19 +257,17 @@ export function rodzajFaktury(kind: string | null, type: string | null): RodzajF
  * z pliku i bez powiązań (`normalizeInvoiceKindForInsert`), więc nie wiadomo,
  * czy zaliczka jest już przychodem ani jaka jest pełna kwota zamówienia (D36).
  */
-function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, innaWaluta: boolean): BezPowiazaniaZaliczki | null {
+function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, przeszkoda: RozliczoneZaliczki['przeszkoda']): BezPowiazaniaZaliczki | null {
   const typ = (w.invoice_type ?? '').toUpperCase();
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
     if (pierwotna?.zaliczka === 'nieznana') return 'korekta_nieznana';
+    if (pierwotna?.zaliczka === 'nieodczytana') return 'korekta_nieodczytana';
     if (pierwotna) return pierwotna.zaliczka === 'z_importu' ? 'korekta' : null;
-    const rodzaj = w.import_rodzaj?.trim().toUpperCase();
-    if (typ === 'KOR_ZAL' || rodzaj === 'KOR_ZAL') return 'korekta';
-    // Import z KSeF sprzed zapisu rodzaju z pliku (C0b): nie wiadomo, czy to korekta zaliczki, a uzupełnianie importu rodzaju nie dopisuje.
-    return w.origin === 'ksef_import' && !rodzaj ? 'korekta_nieznana' : null;
+    return typ === 'KOR_ZAL' || w.import_rodzaj?.trim().toUpperCase() === 'KOR_ZAL' ? 'korekta' : null;
   }
   if (typ === 'ZAL' && w.invoice_kind !== 'advance') return 'zaliczka';
   if (typ === 'ROZ' && w.invoice_kind !== 'final') return 'rozliczenie';
-  return innaWaluta ? 'waluta' : null;
+  return przeszkoda;
 }
 
 /** Nazwa i adres nabywcy (KPiR, K_5A i K_5B); bez danych `null`. */
@@ -410,7 +413,7 @@ function zWierszaFaktury(
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
-    bezPowiazania: bezPowiazania(w, pierwotna, rozliczenie?.innaWaluta ?? false),
+    bezPowiazania: bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null),
     pozycje: zeStawkami.get(w.id) ?? null,
   };
 }

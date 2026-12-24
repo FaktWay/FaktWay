@@ -160,6 +160,18 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     }
   });
 
+  it('zaliczka do paragonu (jest w raporcie kasy): rozliczenie daje brak, a nie pełną kwotę drugi raz', async () => {
+    for (const fa3_data of [{ receipt: { number: '12' } }, { ksefMarkers: { fp: true } }]) {
+      for (const dzienZaliczki of ['2027-01-12', '2027-02-03']) {
+        const faktury = [zaliczka('zal-1', dzienZaliczki, 5_000, { fa3_data }), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1'])];
+        for (const ksiega of await poza(2027, faktury)) {
+          expect(ksiega.wiersze).toEqual([]);
+          expect(ksiega.braki.find((b) => b.numer === 'ROZ-1')).toMatchObject({ dzien: '2027-02-15', tekst: expect.stringMatching(/raportem kasy.*po zgłoszeniu w Pomocy/) });
+        }
+      }
+    }
+  });
+
   it('rozliczenie bez daty wykonania: przychód w dniu wystawienia, a uwagi mówią, skąd ten dzień', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1'], { sale_date: null })];
     expect(await przychod('2027-02', faktury)).toBe(20_000);
@@ -234,8 +246,10 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
       expect(ksiega.wiersze).toEqual([]);
       expect(ksiega.braki.map((b) => [b.numer, /korekta zaliczki.*po zgłoszeniu w Pomocy/.test(b.tekst)])).toEqual([['IMP-2', true]]);
     }
-    // Import sprzed zapisu rodzaju z pliku: korekty zwykłej faktury nie da się odróżnić od korekty zaliczki.
-    for (const ksiega of await poza(2027, [zImportu('imp-3', 'KOR', '2027-02-11', -1_000)])) {
+    // Import sprzed zapisu rodzaju z pliku: w firmie z zaliczkami korekty zwykłej faktury nie da się odróżnić od korekty zaliczki.
+    const bezRodzaju = zImportu('imp-3', 'KOR', '2027-02-11', -1_000);
+    expect(await przychod('2027-02', [bezRodzaju])).toBe(-1_000);
+    for (const ksiega of await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), bezRodzaju])) {
       expect(ksiega.braki).toEqual([{ numer: 'IMP-3', dzien: '2027-02-11', tekst: expect.stringMatching(/bez zapisanego rodzaju.*po zgłoszeniu w Pomocy/) }]);
     }
     const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR')];
@@ -272,7 +286,7 @@ describe('korekta zaliczki', () => {
     const kor = korekta('kor-1', '2027-02-05', -1_000, 'nie-ma');
     for (const ksiega of await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), kor])) {
       expect(ksiega.wiersze).toEqual([]);
-      expect(ksiega.braki).toEqual([{ numer: 'KOR-1', dzien: '2027-02-05', tekst: expect.stringMatching(/faktury pierwotnej.*po zgłoszeniu w Pomocy/) }]);
+      expect(ksiega.braki).toEqual([{ numer: 'KOR-1', dzien: '2027-02-05', tekst: expect.stringMatching(/nie udało się odczytać.*po zgłoszeniu w Pomocy/) }]);
     }
     // Łańcuch korekt dłuższy niż granica odczytu: też nie wiadomo, co koryguje ostatnia.
     const lancuch = Array.from({ length: 7 }, (_, i) => korekta(`k-${i}`, '2027-02-05', -10, i === 0 ? 'zal-1' : `k-${i - 1}`));
