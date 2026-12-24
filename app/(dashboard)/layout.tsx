@@ -23,7 +23,7 @@ import { PortalContainerProvider } from '@/components/ui/portal-container';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { REMEMBER_ME_COOKIE, REMEMBER_ME_VALUE } from '@/lib/auth/device-cookies';
-import { nazwaBiura, pokazPanelBiura } from '@/lib/biuro/dostep';
+import { biuroDemo, nazwaBiura, pokazPanelBiura } from '@/lib/biuro/dostep';
 import type { RamkaBiura } from '@/lib/biuro/nawigacja';
 import { getAllHelpArticles } from '@/lib/help/articles';
 import { noteTenantActivityThrottled } from '@/lib/ksef/inbox-activity';
@@ -35,11 +35,12 @@ import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
  */
 async function ramkaBiura(maFirme: boolean): Promise<RamkaBiura | null> {
   if (!(await pokazPanelBiura())) return null;
-  const [nazwa, firma] = await Promise.all([
+  const [nazwa, firma, demo] = await Promise.all([
     nazwaBiura(),
     maFirme ? getDashboardOrgSwitcherProps().then(({ activeName }) => activeName) : null,
+    biuroDemo(),
   ]);
-  return { nazwa, firma };
+  return { nazwa, firma, daneDemo: demo !== null };
 }
 
 /**
