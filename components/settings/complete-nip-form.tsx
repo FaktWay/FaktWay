@@ -15,6 +15,7 @@ import {
   type OnboardingCompanyData,
 } from '@/components/onboarding/actions';
 import { completeCompanyNipAction } from '@/app/actions/organizations';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -32,6 +33,7 @@ import {
  * zamiast tworzenia nowego. Renderowane na /settings/ksef, gdy nip = ''.
  */
 export function CompleteNipForm() {
+  const firma = useFirmaKarty();
   const router = useRouter();
   const [nipInput, setNipInput] = useState('');
   const [company, setCompany] = useState<OnboardingCompanyData | null>(null);
@@ -55,7 +57,7 @@ export function CompleteNipForm() {
   const handleConfirm = () => {
     if (!company) return;
     startSaving(async () => {
-      const result = await completeCompanyNipAction(company);
+      const result = await completeCompanyNipAction(company, firma);
       if (result.success) {
         toast.success('NIP uzupełniony — możesz teraz wgrać certyfikat KSeF.');
         router.refresh();

@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { RiGoogleLine, RiHistoryLine, RiShieldCheckLine } from '@remixicon/react';
 
-import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -9,6 +8,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { getVerifiedMfaState } from '@/lib/auth/verified-mfa';
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { ksefApplicationUrl } from '@/lib/ksef/application-url';
@@ -95,7 +95,10 @@ export default async function KsefSettingsPage({
   if (!hasNip) {
     return (
       <FieldGroup>
-        <ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} />
+        {/* Formularz NIP-u jest tylko tutaj: przy istniejącym NIP-ie krok „warunki” nie zapisuje nic w firmie. */}
+        <FirmaKarty id={tenantId}>
+          <ConditionsStep hasNip={false} nip="" isOwner={isOwner} mfa={mfa} />
+        </FirmaKarty>
       </FieldGroup>
     );
   }

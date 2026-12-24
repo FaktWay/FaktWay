@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { ApiKeysList, type ApiKeyPublicRow } from '@/components/settings/api-keys-list';
 import { WebhooksList, type WebhookDeliveryRow, type WebhookPublicRow } from '@/components/settings/webhooks-list';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -92,6 +93,7 @@ export default async function ApiKeysPage() {
   ]);
 
   return (
+    <FirmaKarty id={tenantId}>
     <FieldGroup>
       <div>
         <FieldLabel>Klucze API</FieldLabel>
@@ -131,5 +133,6 @@ export default async function ApiKeysPage() {
         />
       )}
     </FieldGroup>
+    </FirmaKarty>
   );
 }

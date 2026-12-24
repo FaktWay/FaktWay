@@ -22,6 +22,7 @@ import {
   requireOrgRole,
   requireVerifiedUser,
   type UserRole,
+  tenantChangedMessage,
 } from '@/lib/supabase/auth-context';
 import {
   getCachedMembershipRowsWithTenants,
@@ -483,6 +484,7 @@ export async function skipOnboardingWithoutNipAction(): Promise<ActionFail> {
  */
 export async function completeCompanyNipAction(
   company: OrganizationCompanyInput,
+  expectedTenantId: string,
 ): Promise<ActionOk | ActionFail> {
   // Sesja po drugim kroku MFA (AUD-58); rola właściciela sprawdzana niżej.
   let verified: Awaited<ReturnType<typeof requireVerifiedUser>>;
@@ -499,6 +501,8 @@ export async function completeCompanyNipAction(
   if (!isUuid(orgId)) {
     return { success: false, error: 'Brak aktywnej organizacji' };
   }
+  // NIP-u nie da się potem zmienić tą akcją, więc musi trafić do firmy z otwartej karty (UX-01).
+  if (expectedTenantId !== orgId) return { success: false, error: tenantChangedMessage(null) };
 
   if (!/^\d{10}$/.test(company.nip)) {
     return { success: false, error: 'NIP musi zawierać 10 cyfr' };
@@ -624,10 +628,10 @@ function isValidEmail(email: string): boolean {
 export async function inviteMemberAction(params: {
   email: string;
   role: 'admin' | 'member' | 'accountant';
-}): Promise<ActionOk<{ invitationId: string }> | ActionFail> {
+}, expectedTenantId: string): Promise<ActionOk<{ invitationId: string }> | ActionFail> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -782,25 +786,33 @@ export async function inviteMemberAction(params: {
 
 export async function revokeInvitationAction(
   invitationId: string,
+  expectedTenantId: string,
 ): Promise<ActionOk | ActionFail> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
   }
   const { supabase, tenantId, user } = ctx;
 
-  const { error } = await supabase
+  const { data: cofniete, error } = await supabase
     .from('organization_invitations')
     .update({ revoked_at: new Date().toISOString() })
     .eq('id', invitationId)
     .eq('organization_id', tenantId)
-    .is('accepted_at', null);
+    .is('accepted_at', null)
+    .is('revoked_at', null)
+    .select('id');
 
   if (error) {
     return { success: false, error: error.message };
+  }
+  // Zero wierszy to nie sukces: link z zaproszenia mógłby dalej działać.
+  // `select` widzi wiersz także po zmianie: polityka odczytu (00058) sprawdza tylko członkostwo w firmie.
+  if (!cofniete?.length) {
+    return { success: false, error: 'Tego zaproszenia nie da się cofnąć: zostało już przyjęte albo cofnięte. Odśwież stronę.' };
   }
 
   await logAudit({
@@ -939,11 +951,12 @@ export async function requestJoinAction(params: {
 
 export async function approveJoinRequestAction(
   requestId: string,
-  role: 'admin' | 'member' | 'accountant' = 'member',
+  role: 'admin' | 'member' | 'accountant',
+  expectedTenantId: string,
 ): Promise<ActionOk | ActionFail> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -976,10 +989,11 @@ export async function approveJoinRequestAction(
 
 export async function denyJoinRequestAction(
   requestId: string,
+  expectedTenantId: string,
 ): Promise<ActionOk | ActionFail> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -1009,6 +1023,10 @@ export async function denyJoinRequestAction(
 // Membership management (revoke / change role)
 // ═══════════════════════════════════════════════════════════════
 
+/**
+ * Bez `expectedTenantId`: RPC bierze firmę z samego członkostwa, nie z ciasteczka, i w niej sprawdza rolę,
+ * więc usuwa dokładnie tę osobę, którą widać w otwartej karcie.
+ */
 export async function revokeMembershipAction(
   membershipId: string,
 ): Promise<ActionOk | ActionFail> {
@@ -1050,10 +1068,10 @@ export async function revokeMembershipAction(
 export async function changeMembershipRoleAction(params: {
   membershipId: string;
   newRole: 'owner' | 'admin' | 'member' | 'accountant';
-}): Promise<ActionOk | ActionFail> {
+}, expectedTenantId: string): Promise<ActionOk | ActionFail> {
   let ctx;
   try {
-    ctx = await requireOrgRole('owner');
+    ctx = await requireOrgRole('owner', { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
