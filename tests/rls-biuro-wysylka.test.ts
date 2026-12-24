@@ -197,11 +197,22 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
       ok((await sesja('pracownik', A1)).rpc('biuro_wpisz_kwote', { p_tenant: A1, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: kwota }));
     await wpisz(85_894);
     await zatwierdz(A1, 85_894);
+    // Ta sama kwota wpisana jeszcze raz niczego nie wstrzymuje.
+    await wpisz(85_894);
     expect((await podsumuj()).doWyslania).toEqual(['Firma 0054 1']);
     await wpisz(90_000);
     const p = await podsumuj();
     expect(p.doWyslania).toEqual([]);
     expect(p.pominieci).toContainEqual({ powod: expect.stringContaining('Dane się zmieniły'), firmy: ['Firma 0054 1'] });
+  });
+
+  it('ta sama kwota wpisana po zatwierdzeniu kwoty programu (Z-103): wysłanie idzie bez ponownego zatwierdzenia', async () => {
+    await zatwierdz(A1);
+    await ok((await sesja('pracownik', A1)).rpc('biuro_wpisz_kwote', { p_tenant: A1, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 49_835 }));
+    const p = await podsumuj();
+    expect(p.doWyslania).toEqual(['Firma 0054 1']);
+    expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }], niewyslane: [] });
+    expect(await wersje()).toEqual([[A1, 1]]);
   });
 
   it('błąd zapisu powiadomienia zostawia kwoty wysłane, a ponowienie dopisuje samo powiadomienie', async () => {

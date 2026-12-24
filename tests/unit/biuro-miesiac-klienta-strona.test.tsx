@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { terminyNa } from '@/lib/ksiegowosc/parametry';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
@@ -789,6 +790,13 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(zapisaneKwoty()).toEqual([doZapisu([42_086, 'program'], [85_894, 'biuro'])]);
     });
 
+    it('termin 20. dnia dotyczy też przedsiębiorcy z pracownikami: 15. dzień mają osoby prawne (R-0007-v3)', () => {
+      const { zus } = terminyNa('2026-12-01')!.liczby;
+      expect(zus).toMatchObject({ wartosc: 20, zrodlo: expect.stringContaining('art. 47 ust. 1 pkt 4') });
+      expect(zus.uwagi).toContain('Dotyczy każdej osoby fizycznej prowadzącej firmę; 15. dzień jest dla płatników z osobowością prawną (pkt 3).');
+    });
+
+    // 20.12.2026 to niedziela, więc termin to poniedziałek 21.12.
     it.each(['Firma zgłasza do ZUS inne osoby.', 'Mały ZUS plus ma podstawę z dochodu.'])('ZUS z „brakiem” (%s): kwota biura go zastępuje', async (powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie([brak('zus_spoleczne', powod), SKLADKI[1]]));
       ustawBaze({ tabele: gotowy() });
@@ -824,6 +832,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await otworz({ tabele: gotowy(), pada: ['biuro_kwoty_wpisane'] });
       expect(zatwierdzPrzycisk()!.disabled).toBe(true);
       expect(wierszeKwot().slice(0, 2).join()).not.toMatch(/\d,\d\d zł/);
+      expect(sekcja('Kwoty')!.querySelectorAll('input')).toHaveLength(0);
       expect(await wynikAkcji()).toContain('Nie udało się odczytać kwot wpisanych przez biuro.');
       expect(zapisaneKwoty()).toEqual([]);
     });
@@ -905,7 +914,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       const zapiszKwote = (kwota: unknown, o: Row = {}) =>
         wpiszKwoteBiuraAction({ tenantId: T, miesiac: '2026-11', rodzaj: 'zdrowotna', kwota, ...o } as Parameters<typeof wpiszKwoteBiuraAction>[0]);
 
-      it.each(['-1', '-0', '858,945', '', '  ', 'osiemset', '1.234,56'])('„%s” to odmowa przy polu', async (kwota) => {
+      it.each(['-1', '-0', '858,945', '', '  ', 'osiemset', '1.234,56', '1234567890123'])('„%s” to odmowa przy polu', async (kwota) => {
         ustawBaze();
         expect(await zapiszKwote(kwota)).toEqual({ success: false, error: 'Wpisz kwotę w złotych od 0,00 zł, z najwyżej dwoma miejscami po przecinku.' });
         expect(m.zapisz).not.toHaveBeenCalled();
@@ -957,6 +966,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       }));
       const po = { biuro_miesiace: [zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) })], biuro_kwoty: zatwierdzoneKwoty };
       await otworz({ tabele: { ...gotowy(), ...po } });
+      expect(zatwierdzPrzycisk()).toBeNull();
+      // Ta sama kwota, tylko z innego źródła: klientowi nic się nie zmienia.
+      await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 49_835)), ...po } });
       expect(zatwierdzPrzycisk()).toBeNull();
       await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 85_894)), ...po } });
       expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
