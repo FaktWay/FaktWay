@@ -91,7 +91,7 @@ export function ZaplatySpozaWyliczenia({
       naglowek="Zapłaty spoza wyliczenia"
       stopka={
         f
-          ? 'Składki za okres, którego FaktWay nie liczy (np. za grudzień 2025 r. albo niepełny miesiąc), zapisuje się tutaj z kwotą z PUE ZUS. Zapisana zapłata pomniejsza podatek tak samo jak składki z wyliczenia oznaczone jako zapłacone.'
+          ? 'Składki za okres, którego FaktWay nie liczy (np. za grudzień 2025 r. albo niepełny miesiąc), zapisuje się tutaj z kwotą z PUE ZUS. Tylko składki właściciela, bez innych osób zgłoszonych do ZUS. Zapisana zapłata pomniejsza podatek tak samo jak składki z wyliczenia oznaczone jako zapłacone.'
           : 'Zapłaty zapisuje właściciel albo administrator firmy.'
       }
     >

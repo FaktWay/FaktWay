@@ -208,13 +208,14 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
         <Field>
           <FieldLabel htmlFor="zaplata-kwota">Zapłacona kwota (zł)</FieldLabel>
           <Input id="zaplata-kwota" inputMode="decimal" value={kwota} disabled={pending} onChange={(e) => setKwota(e.target.value)} />
+          <FieldDescription>Tylko składki właściciela. Składek innych osób zgłoszonych do ZUS tu się nie wpisuje, bo zapłata pomniejsza podatek właściciela.</FieldDescription>
           {blad('kwota')}
         </Field>
         {rodzaj === 'zus_spoleczne' ? (
           <Field>
             <FieldLabel htmlFor="zaplata-bez-fp">W tym bez Funduszu Pracy i FS (zł)</FieldLabel>
             <Input id="zaplata-bez-fp" inputMode="decimal" value={bezFp} disabled={pending} onChange={(e) => setBezFp(e.target.value)} />
-            <FieldDescription>Kwota składek na ubezpieczenia społeczne z DRA, bez Funduszu Pracy i FS.</FieldDescription>
+            <FieldDescription>Składki właściciela na ubezpieczenia społeczne z DRA, bez Funduszu Pracy i FS.</FieldDescription>
             {blad('bezFp')}
           </Field>
         ) : null}

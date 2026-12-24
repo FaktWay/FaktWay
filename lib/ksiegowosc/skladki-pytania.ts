@@ -53,8 +53,8 @@ const WYLACZENIE_ULG: PytanieZus = {
   pole: 'wylaczenieUlg',
   nazwa: 'Inna działalność i były pracodawca',
   pytanie:
-    'Czy właściciel prowadzi inną działalność albo prowadził ją w 60 miesiącach przed startem tej, ' +
-    'albo robi dla byłego pracodawcy to, co robił u niego na etacie przed dniem rozpoczęcia działalności, w bieżącym lub w poprzednim roku kalendarzowym?',
+    'Czy właściciel prowadzi inną pozarolniczą działalność albo prowadził ją w 60 miesiącach kalendarzowych przed startem tej, ' +
+    'albo robi dla byłego pracodawcy to, co robił u niego na etacie przed dniem rozpoczęcia działalności w bieżącym lub w poprzednim roku kalendarzowym?',
   oCo: 'o inną działalność i byłego pracodawcę',
   tak:
     'W ustawieniach podatkowych na pytanie o inną działalność i byłego pracodawcę jest odpowiedź „tak”. ' +
@@ -89,6 +89,11 @@ export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | nul
     return `W ustawieniach podatkowych od ${formatIsoDatePl(wersja.validFrom)} brakuje odpowiedzi na pytanie ${p.oCo}, ${nieLiczymy} Odpowiada się ${GDZIE}`;
   }
   return null;
+}
+
+/** Czy składki społeczne tej wersji mają zawsze „brak”, niezależnie od miesiąca. */
+export function skladkiBezKwoty(w: WersjaProfilu): boolean {
+  return w.zusEtap === 'maly_zus_plus' || pytaniaEtapu(w.zusEtap).some((p) => w[p.pole] !== undefined && w[p.pole] !== 'nie');
 }
 
 /** Czy wersje różnią się odpowiedzią na pytanie, które stoi przy etapie. */
