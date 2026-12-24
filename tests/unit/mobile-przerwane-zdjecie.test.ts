@@ -155,14 +155,55 @@ describe('zdjęcie po zamknięciu aplikacji przez system', () => {
     expect(await po.odbierz(KTO)).toEqual({ rodzaj: 'nic' });
   });
 
-  it('inne konto: cisza, zapis znika, systemu nawet nie pytamy', async () => {
+  it('inne konto: cisza, zapis znika', async () => {
     const t = telefon();
     await t.zamknietaWAparacie(ZE_ZDJECIEM);
     const po = t.start();
     expect(await po.odbierz({ ...KTO, konto: 'konto-2' })).toEqual({ rodzaj: 'nic' });
     expect(po.wez()).toBeNull();
-    expect(t.oczekujacy).not.toHaveBeenCalled();
     expect(t.dysk.size).toBe(0);
+  });
+
+  /**
+   * Zapis zniknął, ale zdjęcie dalej czeka w systemie. Gdy następny klient
+   * otworzy aparat, powrót na wierzch pyta system, zanim aparat odda swoje
+   * zdjęcie: stare nie może wejść pod nowy zapis (inne konto, firma i klucz).
+   */
+  it.each<[string, (po: ReturnType<ReturnType<typeof telefon>['start']>) => Promise<unknown> | void]>([
+    ['po wylogowaniu', () => wyczyscMagazyny()],
+    ['po odrzuceniu na innym koncie', (po) => po.odbierz({ konto: 'konto-2', firma: 'firma-2' })],
+    ['po otwarciu galerii bez firmy', (po) => po.otworz(null, async () => ({ canceled: true, assets: null }))],
+    ['gdy nikt go wcześniej nie odebrał', () => {}],
+  ])('stare zdjęcie nie wraca przy następnym otwarciu aparatu: %s', async (_nazwa, wczesniej) => {
+    const t = telefon();
+    await t.zamknietaWAparacie(ZE_ZDJECIEM);
+    const po = t.start();
+    await wczesniej(po);
+    const drugi = { konto: 'konto-2', firma: 'firma-2' };
+    const swoje: WynikSystemu = { canceled: false, assets: [{ uri: 'file:///cache/drugie.jpg' }] };
+    const powrot = await po.otworz(drugi, async () => {
+      expect(await po.odbierz(drugi)).toEqual({ rodzaj: 'nic' });
+      return swoje;
+    });
+    expect(powrot.wynik).toBe(swoje);
+    expect(po.wez()).toBeNull();
+  });
+
+  it('otwarcie aparatu w trakcie odbierania nie traci nowego zapisu i nie miesza zdjęć', async () => {
+    const t = telefon();
+    await t.zamknietaWAparacie(null);
+    const po = t.start();
+    let oddaj: ((w: WynikSystemu) => void) | undefined;
+    t.oczekujacy.mockImplementationOnce(() => new Promise((ok) => (oddaj = ok)));
+    const odbieranie = po.odbierz(KTO);
+    await vi.waitFor(() => expect(oddaj).toBeDefined());
+    await po.otworz(KTO, async () => {
+      oddaj!(ZE_ZDJECIEM);
+      expect(await odbieranie).toEqual({ rodzaj: 'nic' });
+      expect(t.dysk.size).toBe(1);
+      return { canceled: true, assets: null };
+    });
+    expect(po.wez()).toBeNull();
   });
 
   it('zapis po 24 godzinach znika przy starcie', async () => {
@@ -289,6 +330,15 @@ describe('podpięcie w aplikacji', () => {
 
   it('zakładki odbierają zdjęcie, a „Dodaj wydatek” bierze je raz', () => {
     expect(czytaj('app/(zakladki)/_layout.tsx')).toContain('<PrzerwaneZdjecie />');
-    expect(czytaj('app/(zakladki)/koszty/dodaj.tsx').match(/zdjeciaSystemu\.wez\(\)/g)).toHaveLength(1);
+    const dodaj = czytaj('app/(zakladki)/koszty/dodaj.tsx');
+    expect(dodaj.match(/zdjeciaSystemu\.wez\(\)/g)).toHaveLength(1);
+    // Klucz i firma zdjęcia idą dalej: od nich zależy jeden koszt we właściwej firmie.
+    expect(dodaj).toContain('wybierz(z.plik, z.klucz, z.firma)');
+    expect(dodaj.match(/wybierz\(zdjecie, powrot\.klucz\)/g)).toHaveLength(2);
+    expect(dodaj).toContain('wgrajDokument(p, klucz.current, firma)');
+  });
+
+  it('zapis i odbieranie włącza tylko Android', () => {
+    expect(czytaj('stan/przerwane-zdjecie.tsx')).toContain("android: Platform.OS === 'android',");
   });
 });

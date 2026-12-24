@@ -85,12 +85,12 @@ type Telefon = {
 
 export function utworzZdjeciaSystemu({ android, pek, oczekujacy, teraz = Date.now, klucz = () => kluczZapisu() }: Telefon) {
   let odebrane: OdebraneZdjecie | null = null;
-  /** Rośnie przy końcu sesji: odbieranie zaczęte wcześniej nic już nie oddaje. */
-  let sesja = 0;
+  /** Rośnie przy końcu sesji i przy otwarciu aparatu: odbieranie zaczęte wcześniej nic już nie oddaje ani nie usuwa. */
+  let pokolenie = 0;
   const usunZapis = () => pek.usun(ZAPIS_PRZERWANEGO).catch(() => undefined);
 
   czyscPrzyKoncuSesji(() => {
-    sesja++;
+    pokolenie++;
     odebrane = null;
     if (android) void usunZapis();
   });
@@ -104,6 +104,10 @@ export function utworzZdjeciaSystemu({ android, pek, oczekujacy, teraz = Date.no
     async otworz<W>(kto: Kto | null, otwieranie: () => Promise<W>): Promise<{ wynik: W; klucz: string }> {
       const kluczZdjecia = klucz();
       if (!android) return { wynik: await otwieranie(), klucz: kluczZdjecia };
+      pokolenie++;
+      // Wyrzuca zdjęcie, którego nikt nie odebrał (np. zrobione przed wylogowaniem). Inaczej powrót
+      // na wierzch oddałby je pod nowym zapisem: na innym koncie, w innej firmie i z kluczem nowego zdjęcia.
+      await oczekujacy().catch(() => null);
       // Stary zapis nie może opisać nowego zdjęcia (inna firma), gdy nowego nie da się zapisać.
       if (!kto) await usunZapis();
       else await pek.zapisz(ZAPIS_PRZERWANEGO, JSON.stringify({ ...kto, czas: teraz(), klucz: kluczZdjecia } satisfies ZapisZdjecia)).catch(usunZapis);
@@ -117,9 +121,9 @@ export function utworzZdjeciaSystemu({ android, pek, oczekujacy, teraz = Date.no
     /** Pyta system o zdjęcie sprzed zamknięcia aplikacji. Zdjęcie do dodania czeka potem na `wez`. */
     async odbierz(kto: Kto): Promise<Decyzja> {
       if (!android) return NIC;
-      const moja = sesja;
+      const moje = pokolenie;
       const tekst = await pek.wczytaj(ZAPIS_PRZERWANEGO).catch(() => null);
-      if (tekst === null || sesja !== moja) return NIC;
+      if (tekst === null || pokolenie !== moje) return NIC;
       const zapis = zapisZTekstu(tekst);
       if (!zapis || !wazny(zapis, kto, teraz())) {
         await usunZapis();
@@ -127,9 +131,9 @@ export function utworzZdjeciaSystemu({ android, pek, oczekujacy, teraz = Date.no
       }
       const wynik = await oczekujacy().catch((): WynikSystemu => ({ code: 'nieodczytany' }));
       // Bez wyniku zapis zostaje: klient może być jeszcze w aparacie albo system odda zdjęcie za chwilę.
-      if (!wynik) return NIC;
+      if (!wynik || pokolenie !== moje) return NIC;
       await usunZapis();
-      if (sesja !== moja) return NIC;
+      if (pokolenie !== moje) return NIC;
       const decyzja = rozstrzygnij(zapis, wynik, kto, teraz());
       if (decyzja.rodzaj === 'dodaj') odebrane = { plik: decyzja.plik, klucz: decyzja.klucz, firma: decyzja.firma };
       return decyzja;
