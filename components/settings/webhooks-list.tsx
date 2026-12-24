@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { RiAddLine, RiCloseLine, RiFileCopyLine, RiLoader4Line, RiWebhookLine } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
 import { createWebhookAction, deleteWebhookAction, enableWebhookAction } from '@/components/settings/webhooks-actions';
@@ -144,6 +145,7 @@ export function WebhooksList({ webhooks }: { webhooks: WebhookPublicRow[] }) {
 }
 
 function CreateWebhookForm({ onSuccess, onCancel }: { onSuccess: (signingSecret: string) => void; onCancel: () => void }) {
+  const firma = useFirmaKarty();
   const [url, setUrl] = useState('');
   const [events, setEvents] = useState<WebhookEventType[]>([...WEBHOOK_EVENT_TYPES]);
   const [stepUp, setStepUp] = useState<string | null>(null);
@@ -161,7 +163,7 @@ function CreateWebhookForm({ onSuccess, onCancel }: { onSuccess: (signingSecret:
     }
     setStepUp(null);
     startCreating(async () => {
-      const result = await createWebhookAction(parsed.data);
+      const result = await createWebhookAction(parsed.data, firma);
       if (result.success) {
         toast.success('Webhook dodany');
         onSuccess(result.signingSecret);

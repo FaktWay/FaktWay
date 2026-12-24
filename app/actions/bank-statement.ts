@@ -66,7 +66,7 @@ import { czytajKontaPodatkowe, zaplatyZWyciaguWlaczone } from '@/lib/import/bank
 import { INVOICE_PAYMENT_ROLES } from '@/lib/invoices/manual-payment';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { RODZAJE_ROZLICZEN, type RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
-import { ActionAuthError, requireOrgRole, type AuthContext } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole, type AuthContext, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 /**
  * Ekran „Bank” (plan kompletnej aplikacji, krok 3.2, część 1): wgranie wyciągu,
@@ -184,9 +184,9 @@ async function taxDebits(
 
 const uuid = z.string().uuid();
 
-async function authorized(): Promise<{ ctx: AuthContext } | { error: string }> {
+async function authorized(firma: Partial<FormTenantCheck> = {}): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
-    return { ctx: await requireOrgRole([...INVOICE_PAYMENT_ROLES]) };
+    return { ctx: await requireOrgRole([...INVOICE_PAYMENT_ROLES], firma) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { error: e.message === 'Niewystarczające uprawnienia' ? BANK_ROLE_REFUSAL : e.message };
@@ -215,13 +215,17 @@ function revalidateBankViews(invoiceId: string | null): void {
   revalidatePath('/analizy/sprzedaz');
 }
 
+/**
+ * Pola formularza: `file` i `tenantId` (firma otwartej karty). Wyciąg firmy A
+ * nie może zapisać się w firmie B, gdy aktywna zmieniła się w międzyczasie (UX-01).
+ */
 export async function importBankStatementAction(formData: FormData): Promise<ImportBankStatementResult> {
   const file = formData.get('file');
   if (!(file instanceof File)) return { success: false, error: FILE_EMPTY };
   if (file.size === 0) return { success: false, error: FILE_EMPTY };
   if (file.size > MAX_BANK_FILE_BYTES) return { success: false, error: FILE_TOO_BIG };
 
-  const auth = await authorized();
+  const auth = await authorized({ expectedTenantId: formData.get('tenantId') });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
 
@@ -506,9 +510,9 @@ interface ExpenseOperationRow {
 type SkippedExpenseOperationRow = Pick<ExpenseOperationRow, 'key' | 'account' | 'booking_date' | 'amount' | 'currency' | 'counterparty_account'>;
 
 /** Zapłatę kosztu oznacza owner, admin albo member, jak „Oznacz jako zapłacone” (00177); księgowa ma wgląd. */
-async function authorizedExpense(): Promise<{ ctx: AuthContext } | { error: string }> {
+async function authorizedExpense(firma: Partial<FormTenantCheck> = {}): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
-    return { ctx: await requireOrgRole([...EXPENSE_PAYMENT_ROLES]) };
+    return { ctx: await requireOrgRole([...EXPENSE_PAYMENT_ROLES], firma) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { error: e.message === 'Niewystarczające uprawnienia' ? EXPENSE_BANK_ROLE_REFUSAL : e.message };
@@ -588,7 +592,7 @@ export async function proposeBankExpensePaymentsAction(formData: FormData): Prom
   if (!(file instanceof File) || file.size === 0) return { success: false, error: FILE_EMPTY };
   if (file.size > MAX_BANK_FILE_BYTES) return { success: false, error: FILE_TOO_BIG };
 
-  const auth = await authorizedExpense();
+  const auth = await authorizedExpense({ expectedTenantId: formData.get('tenantId') });
   if ('error' in auth) return { success: false, error: auth.error };
   const { supabase, tenantId } = auth.ctx;
 
@@ -713,10 +717,13 @@ export async function confirmBankExpensePaymentAction(input: {
  * kolejnym wgraniu. Do RPC nie idą tytuł, nazwa ani referencja; rachunek
  * odbiorcy tylko do sprawdzenia, że to rachunek z kosztów firmy (nie zapisuje się).
  */
-export async function skipBankExpenseOperationAction(input: { fileFormat: string; przelew: ExpenseTransfer }): Promise<BankDecisionResult> {
+export async function skipBankExpenseOperationAction(
+  input: { fileFormat: string; przelew: ExpenseTransfer },
+  expectedTenantId: string,
+): Promise<BankDecisionResult> {
   const parsed = expenseSkipSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: DECISION_FAILED };
-  const auth = await authorizedExpense();
+  const auth = await authorizedExpense({ expectedTenantId });
   if ('error' in auth) return { success: false, error: auth.error };
 
   const row = expenseOperationRow(parsed.data.przelew);

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { buttonVariants } from '@/components/ui/button';
 import { spozaKsefDostepne } from '@/lib/import/outside-ksef-wylacznik';
@@ -18,7 +19,7 @@ export const dynamic = 'force-dynamic';
  * nie formularz. Zapis i tak sprawdza oba warunki w akcji serwera.
  */
 export default async function OutsideKsefPage() {
-  const { role } = await getPageContext();
+  const { role, tenantId } = await getPageContext();
   const wolno = role === 'owner' || role === 'admin';
   const dostepne = wolno ? await spozaKsefDostepne() : false;
 
@@ -41,9 +42,11 @@ export default async function OutsideKsefPage() {
   }
 
   return (
+    <FirmaKarty id={tenantId}>
     <>
       <OutsideKsefForm opis={SPOZA_KSEF_OPIS} />
       <OutsideKsefCsvImport />
     </>
+    </FirmaKarty>
   );
 }

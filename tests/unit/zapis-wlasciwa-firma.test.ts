@@ -22,6 +22,10 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audyt }));
+vi.mock('@/lib/api/v1/availability', async (orig) => ({
+  ...(await orig<typeof import('@/lib/api/v1/availability')>()),
+  isPublicApiEnabled: async () => true,
+}));
 vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
   ...(await orig<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,
@@ -29,7 +33,7 @@ vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
 vi.mock('@/lib/supabase/server', () => {
   const zapytanie = (dane: unknown) => {
     const q: Record<string, unknown> = {};
-    for (const n of ['select', 'eq', 'is', 'in', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
+    for (const n of ['select', 'eq', 'is', 'in', 'gt', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
     q.maybeSingle = q.single = async () => ({ data: dane, error: null });
     q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok);
     return q;
@@ -63,6 +67,20 @@ vi.mock('@/lib/supabase/server', () => {
 vi.mock('@/lib/supabase/admin', async () => ({ createAdminClient: (await import('@/lib/supabase/server')).createAdminClient }));
 
 type Akcja = (firma: string) => Promise<{ success: boolean; error?: string }>;
+function plikZFirma(tresc: string, firma: string | undefined): FormData {
+  const dane = new FormData();
+  dane.set('file', new File([tresc], 'plik.txt'));
+  if (firma !== undefined) dane.set('tenantId', firma);
+  return dane;
+}
+const PRZELEW = {
+  fileFormat: 'camt053',
+  przelew: {
+    key: `v1:${'a'.repeat(64)}`, account: 'PL61109010140000071219812874', bookingDate: '2026-11-05', amountGrosze: -1000,
+    counterpartyName: null, counterpartyAccount: 'PL27114020040000300201355387', title: null, reference: null,
+  },
+};
+
 /** Dane są poprawne na tyle, żeby bez sprawdzenia firmy akcja doszła do bazy. */
 const AKCJE: Array<[string, Akcja]> = [
   ['rachunek firmy', async (f) => (await import('@/app/actions/company-bank-account')).updateCompanyBankAccountAction(null, f)],
@@ -83,15 +101,31 @@ const AKCJE: Array<[string, Akcja]> = [
   ['pobranie JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).pobierzJpkV7mAction({} as never, f)],
   ['pobranie JPK_EWP', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkEwpAction({} as never, f)],
   ['pobranie JPK_PKPIR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkPkpirAction({} as never, f)],
+  ['faktura spoza KSeF', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).dodajFakturaSpozaKsefAction({}, undefined, f)],
+  ['faktury z CSV', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).wliczCsvDoKsiegAction(plikZFirma('', f))],
+  ['wyciąg bankowy', async (f) => (await import('@/app/actions/bank-statement')).importBankStatementAction(plikZFirma('111,x', f))],
+  ['przelewy do dostawców z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).proposeBankExpensePaymentsAction(plikZFirma('111,x', f))],
+  ['pominięcie przelewu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).skipBankExpenseOperationAction(PRZELEW, f)],
+  ['zaproszenie do firmy', async (f) => (await import('@/app/actions/organizations')).inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }, f)],
+  ['cofnięcie zaproszenia', async (f) => (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', f)],
+  ['przyjęcie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).approveJoinRequestAction('33333333-3333-4333-8333-333333333333', 'member', f)],
+  ['odrzucenie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).denyJoinRequestAction('33333333-3333-4333-8333-333333333333', f)],
+  ['zmiana roli', async (f) => (await import('@/app/actions/organizations')).changeMembershipRoleAction({ membershipId: '33333333-3333-4333-8333-333333333333', newRole: 'member' }, f)],
+  ['link dla księgowej', async (f) => (await import('@/components/settings/accountant-actions')).createAccountantTokenAction({ name: 'Anna', email: 'anna@example.test', accessLevel: 'download', validForDays: 30 }, f)],
+  ['klucz API', async (f) => (await import('@/components/settings/api-keys-actions')).createCompanyKeyAction({ name: 'Program', scopes: ['invoices:read'] }, f)],
+  ['webhook', async (f) => (await import('@/components/settings/webhooks-actions')).createWebhookAction({ url: 'https://hooks.example.com/f', events: ['invoice.ksef_accepted'] }, f)],
+  ['adres kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).createCalendarFeedAction(f)],
+  ['usunięcie adresu kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).deleteCalendarFeedAction(f)],
 ];
 
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook']);
 
 beforeEach(() => {
   m.sesja = [];
   m.serwis = [];
   m.audyt.mockReset();
   m.aktywna = B;
+  vi.stubEnv('WEBHOOK_SECRETS_ENCRYPTION_KEY', 'k'.repeat(44));
 });
 
 describe.each(AKCJE)('%s', (nazwa, akcja) => {
@@ -115,4 +149,26 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
+});
+
+describe('uzupełnienie NIP-u firmy', () => {
+  // Osobno: akcja nie idzie przez `requireOrgRole`, a NIP-u nie da się potem nią zmienić.
+  const FIRMA = { nip: '1234567890', name: 'Firma A', street: 'Testowa', buildingNumber: '1', localNumber: '', postalCode: '00-001', city: 'Warszawa' };
+  const uzupelnij = async (firma: string) => (await import('@/app/actions/organizations')).completeCompanyNipAction(FIRMA as never, firma);
+
+  it.each([['karta firmy A', A], ['brak firmy', undefined as unknown as string], ['pusta firma', '']])('%s przy aktywnej B: odmowa bez odczytu i zapisu', async (_opis, firma) => {
+    expect(await uzupelnij(firma)).toEqual({ success: false, error: expect.stringContaining('Aktywna firma zmieniła się od otwarcia formularza.') });
+    expect({ sesja: m.sesja, serwis: m.serwis }).toEqual({ sesja: [], serwis: [] });
+  });
+
+  it('karta aktywnej firmy: NIP zapisuje się w niej', async () => {
+    expect(await uzupelnij(B)).toEqual({ success: true });
+    expect(m.serwis).toEqual(['memberships', 'tenants']);
+  });
+});
+
+it('cofnięcie zaproszenia, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
+  const wynik = await (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', B);
+  expect(wynik).toEqual({ success: false, error: expect.stringContaining('nie da się cofnąć') });
+  expect(m.audyt).not.toHaveBeenCalled();
 });

@@ -21,7 +21,8 @@ export type CreateAccountantTokenResult =
   | { success: false; error: string; mfaStepUp?: true };
 
 export async function createAccountantTokenAction(
-  input: z.infer<typeof createTokenSchema>
+  input: z.infer<typeof createTokenSchema>,
+  expectedTenantId: string,
 ): Promise<CreateAccountantTokenResult> {
   const parsed = createTokenSchema.safeParse(input);
   if (!parsed.success) {
@@ -31,7 +32,7 @@ export async function createAccountantTokenAction(
 
   let ctx;
   try {
-    ctx = await requireOwner();
+    ctx = await requireOwner({ expectedTenantId });
   } catch (e) {
     return {
       success: false,

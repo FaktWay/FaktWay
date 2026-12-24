@@ -11,6 +11,7 @@ import {
 } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import {
   createAccountantTokenAction,
@@ -139,6 +140,7 @@ function CreateTokenForm({
   onSuccess: (url: string) => void;
   onCancel: () => void;
 }) {
+  const firma = useFirmaKarty();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [accessLevel, setAccessLevel] = useState<'read_only' | 'download'>(
@@ -162,7 +164,7 @@ function CreateTokenForm({
         email,
         accessLevel,
         validForDays: Number(validForDays),
-      });
+      }, firma);
 
       if (result.success) {
         toast.success('Dostęp utworzony');

@@ -70,6 +70,7 @@ function windowMock(names: { root: string; content: string; role: string }) {
 vi.mock('@/components/ui/dialog', windowMock({ root: 'Dialog', content: 'DialogContent', role: 'dialog' }));
 vi.mock('@/components/ui/alert-dialog', windowMock({ root: 'AlertDialog', content: 'AlertDialogContent', role: 'alertdialog' }));
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { BankView } = await import('@/components/bank/bank-view');
 const { dopasujKoszty } = await import('@/lib/import/bank/koszty');
 import type { BankOperationsData } from '@/lib/import/bank/ekran';
@@ -205,14 +206,15 @@ describe('Bank: zapłaty kosztów z wyciągu', () => {
 
   it('„Pomiń” pyta o zgodę, mówi, czego nie zapiszemy, i woła pominięcie z samym przelewem', async () => {
     actions.skipExpense.mockResolvedValue({ success: true, status: 'skipped', message: 'Pominięto przelew.' });
-    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses />);
+    await renderuj(<FirmaKarty id="firma-karty"><BankView data={empty} invoices={[]} proposals={{}} canWrite expenses={{ ok: true, confirmedTotal: 0, decided: [] }} canWriteExpenses /></FirmaKarty>);
     await wgraj();
 
     await klik(buttons('Pomiń')[1]);
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('Tytułu przelewu, nazwy ani rachunku odbiorcy nie zapiszemy');
     expect(actions.skipExpense).not.toHaveBeenCalled();
     await klik(buttons('Pomiń przelew')[0]);
-    expect(actions.skipExpense).toHaveBeenCalledWith({ fileFormat: 'camt053', przelew: expect.objectContaining({ key: KEY_B, amountGrosze: -50000 }) });
+    expect(actions.skipExpense).toHaveBeenCalledWith({ fileFormat: 'camt053', przelew: expect.objectContaining({ key: KEY_B, amountGrosze: -50000 }) }, 'firma-karty');
+    expect(actions.importFile.mock.calls.at(-1)![0].get('tenantId')).toBe('firma-karty');
     expect(tekst()).not.toContain('ZA LISTOPAD');
   });
 

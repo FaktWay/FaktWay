@@ -88,6 +88,7 @@ const ELIXIR = [
 function plik(text: string): FormData {
   const form = new FormData();
   form.set('file', new File([new Uint8Array(iconv.encode(text, 'win1250'))], 'wyciag.txt'));
+  form.set('tenantId', TENANT);
   return form;
 }
 

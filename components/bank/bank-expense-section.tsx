@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { confirmBankExpensePaymentAction, skipBankExpenseOperationAction, undoBankExpensePaymentAction } from '@/app/actions/bank-statement';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -155,6 +156,7 @@ function ProposalRow({
   canWrite: boolean;
   onResolved: (key: string, oplaconeKoszty: readonly string[]) => void;
 }) {
+  const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [skipOpen, setSkipOpen] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
@@ -234,7 +236,7 @@ function ProposalRow({
               className={TOUCH}
               disabled={pending}
               onClick={() =>
-                run(() => skipBankExpenseOperationAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew) }), (ok) => {
+                run(() => skipBankExpenseOperationAction({ fileFormat: przelew.fileFormat, przelew: bezPropozycji(przelew) }, firma), (ok) => {
                   setSkipOpen(false);
                   if (ok) onResolved(przelew.key, []);
                 })

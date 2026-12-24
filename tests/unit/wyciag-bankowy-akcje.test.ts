@@ -56,6 +56,7 @@ const ELIXIR = [
 function plik(text: string, name = 'wyciag.txt', encoding = 'win1250'): FormData {
   const form = new FormData();
   form.set('file', new File([new Uint8Array(iconv.encode(text, encoding))], name));
+  form.set('tenantId', TENANT);
   return form;
 }
 
@@ -72,7 +73,7 @@ describe('importBankStatementAction', () => {
 
     const result = await importBankStatementAction(plik(ELIXIR));
 
-    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member']);
+    expect(m.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'member'], { expectedTenantId: TENANT });
     expect(m.rpc).toHaveBeenCalledTimes(1);
     const [fn, args] = m.rpc.mock.calls[0]!;
     expect(fn).toBe('import_bank_operations');

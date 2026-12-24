@@ -19,6 +19,7 @@ import {
   skipBankOperationAction,
   undoBankOperationAction,
 } from '@/app/actions/bank-statement';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import StatsCards, { type StatItem } from '@/components/dashboard/stats-cards';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -231,6 +232,7 @@ function ImportCard({ onExpenseProposals }: { onExpenseProposals: (wynik: Propos
   const router = useRouter();
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
+  const firma = useFirmaKarty();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -246,6 +248,7 @@ function ImportCard({ onExpenseProposals }: { onExpenseProposals: (wynik: Propos
     }
     const form = new FormData();
     form.set('file', file);
+    form.set('tenantId', firma);
     startTransition(async () => {
       const result: ImportBankStatementResult = await safely(() => importBankStatementAction(form), IMPORT_FAILED);
       if (!result.success) {
