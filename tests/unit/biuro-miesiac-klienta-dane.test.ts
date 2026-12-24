@@ -283,6 +283,20 @@ describe('sprzedaż, bank, wyliczenie', () => {
     expect(wyjatki({ ...d, rodzaj: 'spolka' }).otwarte).toEqual([]);
   });
 
+  it('faktura bez przyjęcia należy do miesiąca sprzedaży, a korekta do miesiąca wystawienia; kwota 0 zł i spółka nic nie dają', async () => {
+    const f = (n: number, issue_date: string, sale_date: string | null, o: Row = {}) => faktura(n, { ksef_status: 'sending', issue_date, sale_date, ksef_environment: null, internal_number: `FV/${n}`, origin: 'app', ...o });
+    const invoices = [
+      f(60, '2026-12-03', '2026-11-30'), f(61, '2026-12-03', '2026-12-01'), f(62, '2026-01-05', '2025-12-31'), f(63, '2026-11-20', '2026-12-05', { ksef_status: 'failed' }),
+      f(64, '2026-12-03', '2026-11-10', { invoice_kind: 'correction', invoice_type: 'KOR' }), f(65, '2026-11-12', null, { net_total: '0.00' }),
+    ];
+    const d = await czytaj({ invoices });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.bezPrzyjeciaWRoku.map((x) => x.numer)).toEqual(['FV/65', 'FV/63', 'FV/60']);
+    expect(wyjatki(d).otwarte.map((w) => w.tytul)).toEqual(['Faktura bez przyjęcia w KSeF: FV/63', 'Faktura bez przyjęcia w KSeF: FV/60']);
+    expect(wyjatki(d).otwarte[0]!.powod).toContain('albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay');
+    const spolka = await czytaj({ invoices }, { klienci: [{ tenant_id: T, biuro_id: id(3), rodzaj: 'spolka' }] });
+    expect(spolka.sprzedaz.ok && spolka.sprzedaz.dane.bezPrzyjeciaWRoku).toEqual([]);
+  });
+
   it('przyjęta faktura bez środowiska zatrzymuje wiersz, zamiast zniknąć z sumy', async () => {
     const w = wiersz(await czytaj({ invoices: [faktura(60), faktura(61, { ksef_environment: null })] }), 'sprzedaz');
     expect([w.stan, w.zdanie]).toEqual(['brak', expect.stringContaining('nie ma ustalonego środowiska KSeF')]);

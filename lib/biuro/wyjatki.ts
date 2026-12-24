@@ -114,8 +114,8 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     });
   }
 
-  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.map(wyjatekBezPrzyjecia));
-  // Korekta na 0 zł (np. danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  // Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia));
   if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
 
   const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
@@ -138,14 +138,14 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
   };
 }
 
-/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Po przyjęciu w KSeF znika sama. */
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
 function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
   return {
     klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
     tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
     powod:
       `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
-      'Jeśli ta sprzedaż była, poczekaj z zatwierdzeniem na przyjęcie faktury. Oznacz jako sprawdzoną, gdy klient z niej zrezygnował albo wystawił ją jeszcze raz.',
+      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${f.id}`,
   };
 }
