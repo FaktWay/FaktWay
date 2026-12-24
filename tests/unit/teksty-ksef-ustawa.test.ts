@@ -24,8 +24,9 @@ const isap = (poz: string) => `https://isap.sejm.gov.pl/isap.nsf/DocDetails.xsp?
 
 /** Twierdzenia, których w ustawie nie ma (pierwsze kryterium Z-015). */
 const ZAKAZANE: Array<[nazwa: string, wzor: RegExp]> = [
-  ['osobny termin 1 października 2026', /(?:0?1 października|0?1\.10\.)\s*2026|2026-10-01/i],
+  ['osobny termin 1 października 2026', /(?<!\d)(?:0?1 października|0?1\.10\.)\s*2026|2026-10-01/i],
   ['faktura „nieważna”', /(?<![\p{L}])nieważn/iu],
+  ['faktura „istnieje” dopiero z numerem KSeF', /istnieje["”]?\s+(?:dopiero|w obrocie)|nieważna w obrocie/i],
   ['odmowa zapłaty', /odm[óo]w\p{L}*\s+(?:\p{L}+\s+)?zapłaty/iu],
   ['grzywny', /grzyw/i],
 ];
@@ -42,6 +43,8 @@ describe('teksty o KSeF bez twierdzeń, których nie ma w ustawie', () => {
     const lapie = (s: string) => ZAKAZANE.filter(([, w]) => w.test(s)).map(([n]) => n);
     expect(lapie('- **1 października 2026**: obowiązek dla zwolnionych')).toEqual(['osobny termin 1 października 2026']);
     expect(lapie('Twoja faktura jest nieważna.')).toEqual(['faktura „nieważna”']);
+    expect(lapie('dokument oficjalnie istnieje w obrocie.')).toEqual(['faktura „istnieje” dopiero z numerem KSeF']);
+    expect(lapie('poprawka z 21.10.2026')).toEqual([]);
     expect(lapie('może **odmówić zapłaty** do czasu')).toEqual(['odmowa zapłaty']);
     expect(lapie('od grzywien po ograniczenia')).toEqual(['grzywny']);
     expect(lapie('Token portalu możesz unieważnić')).toEqual([]);
