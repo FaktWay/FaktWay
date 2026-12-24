@@ -212,7 +212,7 @@ describe('magic KSeF import completeness', () => {
       ...storedInvoice('KSEF-TEST-1'), internal_number: 'FV&#47;1/2026', origin: 'ksef_import', notes: null, ...patch,
     });
     const przebieg = async (wiersz: StoredInvoice, pozycje = ['stored-1'], numer = parsedInvoice.invoiceNumber) => {
-      const db = database([wiersz], pozycje);
+      const db = database([{ ...wiersz }], pozycje);
       mocks.createAdminClient.mockReturnValue(db.client);
       const wynik = await importHistory([{ ...parsedInvoice, invoiceNumber: numer }]);
       expect(db.invoiceInsertCount).toBe(0);

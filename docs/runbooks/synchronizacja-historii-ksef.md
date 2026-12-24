@@ -62,8 +62,9 @@ sprawdzenia liczby pozycji i po 3 próbach trafia do operatora (`save_failed`).
 **Dawny zapis numeru (Z-084).** Uzupełnienie wymaga tego samego numeru faktury. Numer
 z importu zapisany dawniej z odwołaniem do znaku (`FV&#47;1`) liczy się jak `FV/1`,
 a w bazie zostaje bez zmian. Pozycje, które utknęły na nim wcześniej (`repair_failed`
-albo `save_failed`, szczegół kończy się na „(nagłówek)”), same nie wrócą: po wdrożeniu
-sprawdź je przez `pozycje <firma> blocked <powód>` i zwolnij przez `odblokuj`.
+albo `save_failed`), same nie wrócą. Szczegół zwykle zawiera „(nagłówek)”, a numer
+faktury w bazie ma „&#”. Po wdrożeniu sprawdź je przez `pozycje <firma> blocked <powód>`
+i zwolnij przez `odblokuj`.
 
 ## 2. Budżet i ustępowanie
 
