@@ -9,7 +9,8 @@ import type { FloDismissMode, FloDismissResult } from '@/types/flo';
 
 /**
  * Odrzucenie propozycji. Wspólne dla akcji strony (`dismissProposal` w
- * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu (Z-052, następny PR).
+ * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu
+ * (`lib/api/mobile/pytania-odpowiedz.ts`).
  * Rolę sprawdza ta funkcja, dla obu dróg. Tryby z przeglądarki zawęża wcześniej
  * `isDismissMode`; `silence_subject` podaje tylko kod serwera.
  *
@@ -85,19 +86,4 @@ async function isRuleQuestion(id: string, tenantId: string): Promise<boolean> {
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data?.kind === 'expense.rule';
-}
-
-/**
- * Koszt opisany w formularzu: jego pytanie „Zgadza się?” jest nieaktualne. Zamyka
- * je tak, jak producenci zamykają sprawy rozwiązane poza kartą, bez zapisu decyzji.
- */
-export async function closeReviewQuestion(tenantId: string, expenseId: string): Promise<void> {
-  const { error } = await floDb()
-    .from('flo_proposals')
-    .update({ status: 'expired', dismissed_reason: 'stale' })
-    .eq('tenant_id', tenantId)
-    .eq('kind', 'expense.review')
-    .eq('payload->>expenseId', expenseId)
-    .eq('status', 'open');
-  if (error) throw new Error(error.message);
 }

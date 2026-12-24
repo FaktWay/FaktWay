@@ -18,7 +18,6 @@ const m = vi.hoisted(() => ({
   client: null as unknown,
   pytania: true as boolean | Error,
   agentWylaczony: false,
-  kategoria: null as unknown,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
 }));
 
@@ -28,10 +27,6 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 vi.mock('@/lib/flo/db-types', async (orig) => ({
   ...(await orig<typeof import('@/lib/flo/db-types')>()),
   floDb: () => m.client,
-}));
-vi.mock('@/lib/categorization', async (orig) => ({
-  ...(await orig<typeof import('@/lib/categorization')>()),
-  categorizeExpense: async () => m.kategoria,
 }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async (wpis: (typeof m.dziennik)[number]) => void m.dziennik.push(wpis) }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
@@ -51,7 +46,6 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
 }));
 
 import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
-import { POST as opiszKoszt } from '@/app/api/mobile/v1/wydatki/[id]/zatwierdzenie/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
@@ -111,13 +105,6 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return Response.json(nalezy ? [{ role: rola }] : []);
   }
   const wiersze = (db.tables as unknown as Record<string, Wiersz[]>)[tabela];
-  if (request.method === 'PATCH' && tabela === 'expenses') {
-    // Opis kosztu w aplikacji: jedyny zapis tokenem telefonu w tym pliku.
-    const zmienione = wiersze!.filter((w) => url.searchParams.get('id') === `eq.${String(w.id)}`);
-    const zmiana = (await request.json()) as Wiersz;
-    for (const w of zmienione) Object.assign(w, zmiana);
-    return Response.json(request.headers.get('accept')?.includes('pgrst.object') ? zmienione[0] : zmienione);
-  }
   if (request.method !== 'GET') throw new Error(`zapis tokenem telefonu: ${tabela}`);
   if (!wiersze) return Response.json({ message: tabela }, { status: 404 });
   return Response.json(filtruj(wiersze.filter((w) => w.tenant_id === request.headers.get('x-active-org')), url));
@@ -403,54 +390,5 @@ describe('zapis odpowiedzi się nie udał', () => {
     expect((await odpowiedz(karta, 'zgadza_sie')).status).toBe(503);
     expect(wiersz(karta.id).status).toBe('executing');
     expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { stateWriteFailed: true } }]);
-  });
-});
-
-describe('opisanie kosztu w aplikacji', () => {
-  const FORMULARZ = {
-    seller_name: 'Stacja Testowa', seller_nip: null, issue_date: '2026-12-03', net_amount: 253.98, vat_amount: 58.42, gross_amount: 312.4,
-    kpir_column: 'col_13', category_label: 'Paliwo', is_deductible: true,
-  };
-  const opisz = (id: string, zmiany: Record<string, unknown> = {}) =>
-    opiszKoszt(
-      new Request(`https://app.example.test/api/mobile/v1/wydatki/${id}/zatwierdzenie`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-active-org': ORG_A, authorization: `Bearer ${token('owner')}` },
-        body: JSON.stringify({ zmiany: { ...FORMULARZ, ...zmiany } }),
-      }),
-      { params: Promise.resolve({ id }) },
-    );
-
-  it('zamyka otwarte pytanie o ten koszt i żadne inne, bez decyzji w pamięci agenta', async () => {
-    const koszt = dodajKoszt();
-    const pytanie = dodajKarte(przeglad(koszt));
-    const inne = [dodajKarte(przeglad(dodajKoszt())), dodajKarte(przelew()), dodajKarte(przeglad(koszt), { tenant_id: ORG_B })];
-
-    expect((await opisz(koszt)).status).toBe(200);
-    expect(wiersz(pytanie.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
-    expect(inne.map((k) => wiersz(k.id).status)).toEqual(['open', 'open', 'open']);
-    expect(db.tables.flo_decisions).toEqual([]);
-    expect(await wynik(await odpowiedz(pytanie, 'zgadza_sie'))).toEqual([409, 'question_closed']);
-  });
-
-  const ODCZYT = {
-    seller_name: 'Stacja Testowa', seller_nip: null, seller_address: null, document_number: 'T/1', document_type: 'invoice', issue_date: '2026-12-03',
-    currency: 'AED', net_amount: 253.98, vat_amount: 58.42, gross_amount: 312.4, vat_rate: '23', line_items: null, ocr_confidence: 0.9, notes: null,
-  };
-
-  it('kwota podana w złotych zamyka pytanie o nią, także gdy nowa kategoria zostawia koszt do opisania', async () => {
-    const koszt = dodajKoszt({ ocr_extracted_data: ODCZYT, is_deductible: false, categorization_method: 'ai_claude', categorization_confidence: 0.6 });
-    const pytanie = dodajKarte(przeglad(koszt, 'AED'));
-    m.kategoria = { kpir_column: 'col_10', category_label: 'Towary', method: 'ai_claude', confidence: 0.9 };
-    expect((await opisz(koszt, { confirmPlnAmounts: true })).status).toBe(200);
-    expect(db.tables.expenses[0]).toMatchObject({ is_reviewed: false, kpir_column: 'col_10' });
-    expect(wiersz(pytanie.id).status).toBe('expired');
-  });
-
-  it('koszt w walucie bez potwierdzonych złotych zostaje do opisania, więc pytanie dalej czeka', async () => {
-    const koszt = dodajKoszt({ ocr_extracted_data: { currency: 'AED' }, is_deductible: false });
-    const pytanie = dodajKarte(przeglad(koszt, 'AED'));
-    expect((await opisz(koszt, { is_deductible: false })).status).toBe(200);
-    expect(wiersz(pytanie.id).status).toBe('open');
   });
 });

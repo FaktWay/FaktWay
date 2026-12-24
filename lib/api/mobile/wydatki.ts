@@ -2,7 +2,6 @@ import 'server-only';
 
 import { createHash } from 'node:crypto';
 
-import * as Sentry from '@sentry/nextjs';
 import type { NextResponse } from 'next/server';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
@@ -18,7 +17,6 @@ import { sciezkaPola, zatwierdzenieWydatkuSchema } from '@/lib/api/mobile/schema
 import { acceptExpenseDocument } from '@/lib/expenses/accept-upload';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import { reviewExpense, type ExpenseReviewContext, type ExpenseReviewRefusal } from '@/lib/expenses/review';
-import { closeReviewQuestion } from '@/lib/flo/dismiss-proposal';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
 import { ocrProcessPhotoRequested } from '@/lib/jobs/events';
 import { isUuid } from '@/lib/supabase/active-org';
@@ -391,15 +389,6 @@ export async function reviewExpenseFromMobile(caller: MobileCaller, expenseId: s
     .eq('tenant_id', tenantId)
     .maybeSingle();
   if (error || !data) throw new MobileUpstreamError('expenses.after_review');
-  // Opisany koszt nie czeka już na „Zgadza się?”; bez tego biuro dalej widziałoby otwarte pytanie.
-  // Kwota podana w złotych też jest odpowiedzią, choć nowa kategoria od niej zostawia koszt do opisania.
-  // Koszt jest zapisany, więc nieudane zamknięcie nie zmienia odpowiedzi. Pytanie
-  // czeka wtedy do terminu karty albo do odpowiedzi klienta, która zamyka je jako nieaktualne.
-  if (data.is_reviewed === true || parsed.data.zmiany.confirmPlnAmounts === true) {
-    await closeReviewQuestion(tenantId, id).catch((e: unknown) => {
-      Sentry.captureException(e, { tags: { area: 'api.mobile', step: 'close_review_question' } });
-    });
-  }
   const body: ZatwierdzenieWydatkuOdpowiedz = {
     wydatek: { id: String(data.id), opisany: data.is_reviewed === true, wKpir: data.is_deductible === true },
   };
