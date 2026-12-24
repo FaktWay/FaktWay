@@ -13,7 +13,6 @@ export interface VatDueCardProps {
   months: { key: string; label: string }[];
   /** `null`: miesiąc bez kwoty (Z-089). */
   vat: (number | null)[];
-  note?: string;
   /** Sprzedaż netto z tych samych miesięcy — od niej zależy pusty stan. */
   net: number[];
   vatDueLabel: string;
@@ -25,7 +24,7 @@ const chartConfig = {
   vat: { label: 'VAT należny', theme: { light: 'var(--chart-5)', dark: 'var(--chart-1)' } },
 } satisfies ChartConfig;
 
-export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, className }: VatDueCardProps) {
+export function VatDueCard({ months, vat, net, vatDueLabel, daysToVatDue, className }: VatDueCardProps) {
   const data = months.map((m, i) => ({ month: m.label, vat: vat[i] === undefined ? 0 : vat[i] }));
   const salesMonths = months.filter((_, i) => (net[i] ?? 0) !== 0).length;
   const last = data[data.length - 1];
@@ -70,7 +69,7 @@ export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, 
                   />
                 }
               />
-              <Line dataKey="vat" type="linear" dot={note ? { r: 2 } : false} stroke="var(--color-vat)" strokeWidth={3} />
+              <Line dataKey="vat" type="linear" dot={false} stroke="var(--color-vat)" strokeWidth={3} />
             </LineChart>
           </ChartContainer>
         )}
@@ -82,7 +81,6 @@ export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, 
         <span className="text-muted-foreground text-right text-sm">
           Termin: {vatDueLabel}, {when}
         </span>
-        {note ? <p className="text-muted-foreground w-full text-sm">{note}</p> : null}
       </CardContent>
     </Card>
   );

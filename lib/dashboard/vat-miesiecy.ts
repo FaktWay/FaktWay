@@ -8,8 +8,7 @@ import type { KsefEnvironment } from '@/types/ksef';
 /**
  * „VAT należny” Pulpitu w miesiącu sprzedaży (Z-089, reguły
  * R-0019-v3 i R-0101-v1), tak samo jak strona VAT, „Ten miesiąc” i plik
- * JPK_V7M. Miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`,
- * z tych samych pól wiersza co odczyt eksportu (`lib/exports/data-fetcher.ts`).
+ * JPK_V7M. Miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`.
  *
  * Faktura, której miesiąca program nie ustala (przed dostawą, metoda kasowa,
  * niejasna data), zabiera kwotę każdemu miesiącowi, który ma przez nią „brak”

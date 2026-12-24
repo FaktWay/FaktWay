@@ -54,10 +54,7 @@ import type { KsefEnvironment } from '@/types/ksef';
  *
  * - przyjęte faktury sprzedaży w aktywnym środowisku od początku okna 24
  *   miesięcy do 1 stycznia następnego roku (limit VAT liczy też faktury
- *   z datą z przyszłości), z sumą kolumn wszystkich kart; tym samym zapytaniem
- *   starsze faktury ze sprzedażą w tym oknie albo z niejasną datą sprzedaży,
- *   które mogą zabrać kwotę VAT miesiącowi okna (Z-089); okna kart i zaliczki
- *   ich nie biorą;
+ *   z datą z przyszłości), z sumą kolumn wszystkich kart (i osobno `older`, Z-089);
  * - daty przyjętych faktur BEZ środowiska w tym samym oknie (zamiast siedmiu
  *   liczników `assertAcceptedEnvironmentKnown`);
  * - zaliczki rozliczone fakturami ROZ z tego zbioru (raz, gdy karta ich
@@ -124,8 +121,10 @@ const NO_SETTLEMENTS: ReadonlyMap<string, SettledAdvanceTotals> = new Map();
 interface SalesHistory {
   environment: KsefEnvironment;
   range: Range;
-  /** Przyjęte faktury w aktywnym środowisku, po `id` rosnąco; także starsze niż `range`, tylko do miesięcy bez kwoty VAT. */
+  /** Przyjęte faktury w aktywnym środowisku z okna `range`, po `id` rosnąco: jedyne źródło kwot kart. */
   rows: Promise<SalesHistoryRow[]>;
+  /** Wystawione przed `range`: tylko do miesięcy bez kwoty VAT, żadna karta ich nie sumuje. */
+  older: Promise<VatMonthRow[]>;
   /** `issue_date` przyjętych faktur bez środowiska. */
   unknownEnvironmentDates: Promise<string[]>;
   /** Zaliczki ROZ całego zbioru — leniwie, przy pierwszej karcie, która ich potrzebuje. */
@@ -158,10 +157,10 @@ export function salesHistoryRange(now: Date): Range {
 const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: string): SalesHistory => {
   const environment = requireConfiguredKsefEnvironment();
   const range = salesHistoryRange(new Date(nowIso));
-  // Ten sam warunek co w odczycie strony VAT: wystawienie albo sprzedaż od początku okna, albo niejasna data.
+  // Jak strona VAT: wystawienie albo sprzedaż od początku okna, albo niejasna data.
   const [odPoczatkuOkna] = filtryOkresuVat(range.from, range.toExclusive);
 
-  const rows = logged(readCompletePagesByKey<SalesHistoryRow>(SHARED_READ_LABEL, ({ afterId, limit, count, head }) => {
+  const all = logged(readCompletePagesByKey<SalesHistoryRow>(SHARED_READ_LABEL, ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('invoices')
       .select(COLUMNS, count ? { count: 'exact', head } : undefined)
@@ -174,6 +173,8 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<RowsPage>;
   }), 'wspólny odczyt sprzedaży');
+  const rows = handled(all.then((found) => found.filter((row) => inRange(row.issue_date, range))));
+  const older = handled(all.then((found) => found.filter((row) => row.issue_date < range.from)));
 
   const unknownEnvironmentDates = logged(readCompletePagesByKey<{ id: string; issue_date: string }>(
     UNKNOWN_ENVIRONMENT_READ_LABEL,
@@ -197,10 +198,11 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
     environment,
     range,
     rows,
+    older,
     unknownEnvironmentDates,
     // Do logu tylko błąd samego odczytu zaliczek — błąd wierszy jest już w logu wyżej.
-    settled: () => (settled ??= rows.then((all) =>
-      logged(fetchSettledAdvancesTotals(supabase, tenantId, all.filter((row) => inRange(row.issue_date, range))), 'wspólny odczyt zaliczek ROZ'))),
+    settled: () => (settled ??= rows.then((found) =>
+      logged(fetchSettledAdvancesTotals(supabase, tenantId, found), 'wspólny odczyt zaliczek ROZ'))),
   };
 });
 
@@ -309,11 +311,7 @@ async function settledFor(
   }
 }
 
-/**
- * Faktury wystawione przed oknem karty, które mogą zabrać kwotę VAT jego
- * miesiącom (Z-089): ze wspólnego zbioru, a gdy padł, z osobnego odczytu,
- * jak okna karty.
- */
+/** Faktury wystawione przed oknem karty (`fetchEarlierVatRows`), ze wspólnego zbioru, a gdy padł, z osobnego odczytu. */
 async function earlierVatRows(
   history: SalesHistory,
   supabase: Supabase,
@@ -321,13 +319,12 @@ async function earlierVatRows(
   before: string,
   label: string,
 ): Promise<readonly VatMonthRow[]> {
-  let rows: SalesHistoryRow[];
   try {
-    rows = await history.rows;
+    const [rows, older] = await Promise.all([history.rows, history.older]);
+    return [...older, ...rows.filter((row) => row.issue_date < before)];
   } catch {
     return fetchEarlierVatRows(supabase, tenantId, history.environment, before, label);
   }
-  return rows.filter((row) => row.issue_date < before);
 }
 
 // ─── Karty ────────────────────────────────────────────────────────────────

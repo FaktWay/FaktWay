@@ -24,9 +24,8 @@ import { cn } from '@/lib/utils'
 /**
  * Miesiąc wykresu „Finanse” (PLAN-PRAWDZIWE-DANE E5, Z17 po zmianie Bartosza
  * 23.10.2026): te same trzy serie w stosie, ale Koszty (netto) + Zysk (netto)
- * + VAT należny. VAT jest w miesiącu sprzedaży, jak na stronie VAT (Z-089),
- * a przychód po dacie wystawienia, więc na przełomie miesięcy słupek może się
- * różnić od sprzedaży brutto. Słupki nie schodzą pod oś: przy
+ * + VAT należny. VAT jest w miesiącu sprzedaży (Z-089), a przychód po dacie
+ * wystawienia, więc słupek nie musi być sprzedażą brutto. Słupki nie schodzą pod oś: przy
  * stracie zysk w słupku = 0, a strata jest w dymku (`result` < 0).
  */
 export type FinanseMiesiac = {

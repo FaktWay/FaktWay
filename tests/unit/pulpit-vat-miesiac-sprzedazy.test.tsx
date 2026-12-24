@@ -13,8 +13,7 @@ import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
  * (reguły R-0019-v3 i R-0101-v1), tak samo jak na stronie VAT. Reszta liczb
  * zostaje po dacie wystawienia.
  *
- * Prawdziwe: sloty Pulpitu, wspólny odczyt sprzedaży
- * i strona VAT (`czytajVat` z odczytem eksportu). Atrapa: baza w pamięci.
+ * Prawdziwe: sloty, wspólny odczyt i strona VAT (`czytajVat`). Atrapa: baza.
  */
 
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
@@ -26,7 +25,7 @@ vi.mock('next/navigation', () => ({
 
 const sloty = await import('@/components/dashboard/finora/sloty');
 const { PulpitCardError } = await import('@/components/dashboard/pulpit/card-states');
-const { pulpitMonthlyFigures } = await import('@/lib/dashboard/sales-history');
+const { pulpitMonthlyFigures, pulpitVatLimit } = await import('@/lib/dashboard/sales-history');
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
 type Row = Record<string, unknown>;
@@ -185,6 +184,23 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     // Liczby po dacie wystawienia tych starych faktur nie widzą.
     expect((await finanse()).props.months.map((m) => m.revenue)).toEqual([0, 0, 0, 0, 0, 0, 1000]);
     expect((await pulpitMonthlyFigures(klient(), T, LUTY)).acceptedCount).toBe(1);
+  });
+
+  it('stara faktura w EUR bez kursu nie zmienia żadnej innej karty ani limitu VAT', async () => {
+    faktura('FV/1/01', '2027-01-10', '2027-01-10');
+    faktura('FV/1/02', '2027-02-10', '2027-02-10');
+    const reszta = [sloty.KafelFakturSlot, sloty.KafelSredniejSlot, sloty.PrzychodSlot, sloty.RankingiSlot];
+    const karty = async () => {
+      const wynik = [];
+      for (const slot of reszta) wynik.push(renderToStaticMarkup(await karta(slot(props()))));
+      return [...wynik, await pulpitVatLimit(klient(), T, LUTY), (await finanse()).props.report];
+    };
+    const przed = await karty();
+    expect(przed.join()).toContain('Klient');
+    faktura('FV/9/02', '2024-02-10', '2027-01-09', { currency: 'EUR' });
+    expect(await karty()).toEqual(przed);
+    // Poprzedni miesiąc bez kwoty: bieżący ją ma, ale zmiany procentowej nie ma z czego policzyć.
+    expect((await kartaVat()).props).toMatchObject({ side: null, valueTitle: expect.stringContaining('230,00') });
   });
 
   it('gdy wspólny odczyt Pulpitu padnie, osobne odczyty dają te same miesiące bez kwoty', async () => {
