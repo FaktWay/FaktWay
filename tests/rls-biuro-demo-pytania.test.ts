@@ -36,6 +36,7 @@ import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
+import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
 import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
@@ -201,6 +202,14 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const wpisy = await wiersze<{ tenant_id: string; user_id: string; kind: string; title: string }>('app_notifications', 'tenant_id, user_id, kind, title');
     expect(new Set(wpisy.map((w) => w.tenant_id))).toEqual(new Set([KLIENT]));
     expect(wpisy.find((w) => w.user_id === KLIENT_ID)).toMatchObject({ kind: 'biuro_pytania', title: 'Biuro Demo: 2 krótkie pytania' });
+  });
+
+  it('wpłaty zostawiają na fakturach klienta tę samą kwotę i dzień zapłaty, z którymi je wpisano', async () => {
+    const zapisane = await wiersze<{ id: string; paid_amount: number; paid_at: string | null }>('invoices', 'id, paid_amount, paid_at', [KLIENT]);
+    const oczekiwane = dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test').faktury;
+    const stan = (lista: typeof zapisane) => lista.map((f) => [f.id, Number(f.paid_amount), f.paid_at && Date.parse(f.paid_at)]).sort();
+    expect(stan(zapisane)).toEqual(stan(oczekiwane));
+    expect(oczekiwane.filter((f) => f.paid_amount > 0)).toHaveLength((await wiersze('payments', 'id', [KLIENT])).length);
   });
 
   it('ocena JPK: spółka ma 86 z 87 zgodnych i jeden błąd, a działalność ma w pliku każdą fakturę z tą samą kwotą', async () => {

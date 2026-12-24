@@ -60,7 +60,8 @@ describe('dokumenty firm', () => {
         expect(k, f.nazwa).toBeLessThanOrEqual(15);
       } else {
         expect(s, f.nazwa).toBeGreaterThanOrEqual(10);
-        if (f.id !== FIRMY_DEMO[NR_SPOLKI_JPK]!.id) expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
+        if (f.id === FIRMY_DEMO[NR_SPOLKI_JPK]!.id) expect([s, k]).toEqual([75, 12]);
+        else expect(s + k, f.nazwa).toBeLessThanOrEqual(30);
       }
       for (const m of ['2026-08', '2026-09', '2026-10']) {
         const historia = w(sprzedaz(d), m).length + w(d.koszty, m).length;
@@ -208,6 +209,7 @@ describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
     const { faktury, wplaty, operacje } = klient();
     const zaplacone = faktury.filter((f) => f.paid_amount > 0);
     expect(zaplacone.some((f) => f.issue_date.startsWith(MIESIAC))).toBe(true);
+    expect(zaplacone.every((f) => f.direction === 'outgoing')).toBe(true);
     expect(wplaty.map((x) => [x.invoice_id, x.amount, x.payment_date])).toEqual(zaplacone.map((f) => [f.id, f.gross_total, f.issue_date]));
     expect(operacje.map((o) => [o.matched_payment_id, o.amount, o.counterparty_name])).toEqual(
       zaplacone.map((f, i) => [wplaty[i]!.id, f.gross_total, f.buyer_data.name]),

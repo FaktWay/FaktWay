@@ -357,7 +357,8 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
 
   const wplaty: WierszWplaty[] = [];
   const operacje: WierszOperacji[] = [];
-  const zaplacone = nr === NR_KLIENTA ? faktury.filter((f) => f.paid_amount > 0) : [];
+  // Tylko sprzedaż: zapłata za zakup byłaby wypływem. `paid_amount` faktury po wpłacie liczy baza jako sumę wpłat (00176), więc zostaje takie samo.
+  const zaplacone = nr === NR_KLIENTA ? faktury.filter((f) => f.direction === 'outgoing' && f.paid_amount > 0) : [];
   zaplacone.forEach((f, i) => {
     const [wplata, operacja, dzien] = [id('d', i + 1), id('e', i + 1), f.issue_date];
     wplaty.push({
