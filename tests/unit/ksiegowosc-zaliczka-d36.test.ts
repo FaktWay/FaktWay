@@ -8,7 +8,7 @@ import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
+import { uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -48,8 +48,18 @@ const profil = (forma: 'skala' | 'ryczalt') => ({
   zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, najem: false,
 });
 const kurs = vi.fn(async () => ({ found: true as const, gapDays: 1, rate: { currency: 'EUR', mid: 4, tableNo: '001/A/NBP/2027', effectiveDate: '2027-02-01' } }));
-const klient = (invoices: Wiersz[], forma: 'skala' | 'ryczalt') =>
-  fakePostgrest({ invoices, tax_profiles: [profil(forma)] } as never) as unknown as SupabaseClient;
+type Zapytanie = { or(f: string): Zapytanie; lte?: unknown };
+/** Wspólna atrapa bazy z `lte`, którego nie ma (kontrola środowiska, wpisy ręczne, spis z natury). */
+function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt'): SupabaseClient {
+  const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)] } as never) as unknown as { from(t: string): Zapytanie };
+  return {
+    from(tabela: string) {
+      const q = baza.from(tabela);
+      q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
+      return q;
+    },
+  } as unknown as SupabaseClient;
+}
 
 async function kpir(rok: number, faktury: Wiersz[]) {
   const w = await czytajKpir(klient(faktury, 'skala'), FIRMA, rok, { kurs });
@@ -106,7 +116,7 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     const styczen = wierszeOkresu(await ewidencja(2027, faktury), ...okres('2027-01'));
     const w = ryczaltMiesiaca(
       { przychodWgStawekGr: sumyOkresu(styczen).stawki, spoleczneZaplaconeGr: 0, zdrowotnaZaplaconaGr: 0, nadwyzkaZPoprzednichGr: 0 },
-      parametryRoku(2026)!.ryczalt.liczby,
+      parametryRoku(2027)!.ryczalt.liczby,
     );
     expect(w.ok && w.ryczalt.ryczaltGr).toBe(850_00);
   });
@@ -116,17 +126,17 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
     expect(await przychod('2027-03', faktury)).toBe(8_000);
     const k = await kpir(2027, faktury);
     expect(k.wiersze.map((w) => [w.dowod, w.kwoty.k7])).toEqual([['ZAL-1', 3_000_00], ['ROZ-1', 5_000_00]]);
-    expect(k.wiersze[1].uwagi).toBe('Rozliczenie, pomniejszone o zaliczki 3000,00 PLN (ZAL-1)');
+    expect(k.wiersze[1].uwagi).toBe('Rozliczenie, pomniejszone o zaliczki 3000,00 PLN');
     expect(k.pominiete).toEqual([]);
   });
 
-  it('dwie zaliczki, jedna z miesiąca wykonania: razem pełna kwota, obie w uwagach', async () => {
+  it('dwie zaliczki, jedna z miesiąca wykonania: razem pełna kwota, w uwagach numer tej spoza przychodu', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), zaliczka('zal-2', '2027-02-03', 1_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1', 'zal-2'])];
     expect(await przychod('2027-01', faktury)).toBe(0);
     expect(await przychod('2027-02', faktury)).toBe(20_000);
     expect((await kpir(2027, faktury)).wiersze.map((w) => w.uwagi)).toEqual([
       'Zaliczka',
-      'Rozliczenie, pomniejszone o zaliczki 1000,00 PLN (ZAL-2); Zaliczki poza przychodem 5000,00 PLN (ZAL-1)',
+      'Rozliczenie, pomniejszone o zaliczki 1000,00 PLN; Zaliczki poza przychodem 5000,00 PLN (ZAL-1)',
     ]);
   });
 
@@ -327,15 +337,6 @@ describe('uwagi i powody', () => {
     const [u] = uwagiRozliczenia(f({ zaliczkiPozaPrzychodem: { kwotaGr: 100, numery } }), zl);
     expect(u).toBe('Rozliczenie w pełnej kwocie, zaliczki poza przychodem 1 PLN (ZAL/1/01/2027, ZAL/2/01/2027, ZAL/3/01/2027, ZAL/4/01/2027 i jeszcze 26)');
     expect(uwagiRozliczenia(f({ rodzaj: 'zwykla' }), zl)).toEqual([]);
-  });
-
-  it('„Ten miesiąc”: zdanie o zaliczkach bez rozliczenia do końca miesiąca, bez rozliczonych w innym miesiącu', async () => {
-    const { pominiete } = await kpir(2027, [
-      zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1']),
-      zaliczka('zal-2', '2027-02-20', 700), zaliczka('zal-3', '2027-03-02', 800),
-    ]);
-    expect(zdanieCzekajacychZaliczek(pominiete, '2027-01-31')).toBeNull();
-    expect(zdanieCzekajacychZaliczek(pominiete, '2027-02-28')).toMatch(/: ZAL-2\. Jeśli zamówienie już wykonano.*po zgłoszeniu w Pomocy/);
   });
 
   it('miesiąc wykonania rozstrzyga: ten sam miesiąc innego roku to nie ten sam okres', () => {

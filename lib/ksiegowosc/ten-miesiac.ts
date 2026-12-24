@@ -42,7 +42,6 @@ import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type Zd
 import { PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import type { WynikVat } from '@/lib/ksiegowosc/vat';
 import type { ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
-import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 export const RODZAJE_ROZLICZEN = ['ryczalt', 'pit', 'zus_spoleczne', 'zdrowotna', 'vat'] as const;
 export type RodzajRozliczenia = (typeof RODZAJE_ROZLICZEN)[number];
@@ -127,8 +126,6 @@ export interface WynikMiesiaca {
   /** VAT (K7.1); null, gdy firma nie płaci VAT. */
   vat: VatWyniku | null;
   pozycje: PozycjaMiesiaca[];
-  /** D36: zdanie o zaliczkach poza przychodem, które czekają na fakturę rozliczającą; brak pola: nie ma takich. */
-  czekajaceZaliczki?: string;
 }
 
 export type TenMiesiac = { ok: true; wynik: WynikMiesiaca } | { ok: false; braki: string[] };
@@ -247,11 +244,8 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   })();
   const termin = (rodzaj: 'ryczalt' | 'zaliczkaPit' | 'zus' | 'vatJpk') => terminDla({ rodzaj, rok, miesiac: nr });
   // VAT (K7.1) po podatku i składkach, w obu formach.
-  const zVatem = (bezVatu: WynikMiesiaca): WynikMiesiaca => {
-    const czekajace = zdanieCzekajacychZaliczek((wersja.forma === 'ryczalt' ? w.ewidencja : w.kpir?.rok)?.pominiete ?? [], koniec);
-    const wynik = czekajace ? { ...bezVatu, czekajaceZaliczki: czekajace } : bezVatu;
-    return w.vat ? { ...wynik, pozycje: [...wynik.pozycje, pozycjaVat(w.vat, termin('vatJpk'))], vat: vatWyniku(w.vat) } : wynik;
-  };
+  const zVatem = (wynik: WynikMiesiaca): WynikMiesiaca =>
+    w.vat ? { ...wynik, pozycje: [...wynik.pozycje, pozycjaVat(w.vat, termin('vatJpk'))], vat: vatWyniku(w.vat) } : wynik;
   const pozycjaZus: PozycjaMiesiaca = zus.ok
     ? {
         ok: true,

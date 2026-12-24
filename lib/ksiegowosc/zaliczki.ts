@@ -24,7 +24,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
-import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
+import type { FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -110,16 +110,16 @@ function numeryTekst(numery: readonly string[]): string {
   return ` (${wypisane.join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''})`;
 }
 
-/** Uwagi wiersza faktury rozliczającej: kwoty i numery zaliczek, wspólne dla ewidencji i KPiR. */
+/** Uwagi wiersza faktury rozliczającej, wspólne dla ewidencji i KPiR: przy zaliczkach spoza przychodu z ich numerami. */
 export function uwagiRozliczenia(
-  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataSprzedazy' | 'waluta' | 'rozliczoneZaliczkiGr' | 'numeryZaliczek' | 'zaliczkiPozaPrzychodem'>,
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataSprzedazy' | 'waluta' | 'rozliczoneZaliczkiGr' | 'zaliczkiPozaPrzychodem'>,
   kwotaTekst: (gr: number) => string,
 ): string[] {
   if (f.rodzaj !== 'rozliczenie') return [];
   const uwagi: string[] = [];
   const poza = f.zaliczkiPozaPrzychodem;
   if (f.rozliczoneZaliczkiGr !== 0) {
-    uwagi.push(`Rozliczenie, pomniejszone o zaliczki ${kwotaTekst(f.rozliczoneZaliczkiGr)} ${f.waluta}${numeryTekst(f.numeryZaliczek ?? [])}`);
+    uwagi.push(`Rozliczenie, pomniejszone o zaliczki ${kwotaTekst(f.rozliczoneZaliczkiGr)} ${f.waluta}`);
   }
   if (poza && poza.numery.length > 0) {
     uwagi.push(`${uwagi.length === 0 ? 'Rozliczenie w pełnej kwocie, zaliczki' : 'Zaliczki'} poza przychodem ${kwotaTekst(poza.kwotaGr)} ${f.waluta}${numeryTekst(poza.numery)}`);
@@ -130,23 +130,10 @@ export function uwagiRozliczenia(
   return uwagi;
 }
 
-/**
- * Zdanie w „Ten miesiąc”: zaliczki z roku do `doDnia` bez faktury rozliczającej.
- * Podatek liczy się bez nich, a listy pominiętych na tym ekranie nie ma.
- */
-export function zdanieCzekajacychZaliczek(pominiete: readonly PominietaFaktura[], doDnia: string): string | null {
-  const numery = pominiete.filter((p) => p.powod === POWOD_ZALICZKA_CZEKA && p.dzien <= doDnia).map((p) => p.numer);
-  if (numery.length === 0) return null;
-  return (
-    `Poza przychodem są zaliczki, które czekają na wykonanie zamówienia: ${numery.join(', ')}. ` +
-    'Jeśli zamówienie już wykonano, a faktury rozliczającej nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.'
-  );
-}
-
 export interface ZaliczkiOkresowe {
   /** Po `id` faktury rozliczającej. */
   rozliczenia: Map<string, RozliczoneZaliczki>;
-  /** Po `id` zaliczki: dzień wykonania, czyli dzień przychodu rozliczającej ją faktury (najwcześniejszy). */
+  /** Po `id` zaliczki: dzień wykonania, czyli dzień przychodu rozliczającej ją faktury. Jedną zaliczkę rozlicza jedna faktura (wyzwalacz z 00125). */
   rozliczonaDnia: Map<string, string>;
 }
 
@@ -175,6 +162,23 @@ interface WierszRozliczenia {
   issue_date: string;
   sale_date: string | null;
   advance_invoice_ids: string[] | null;
+}
+
+/**
+ * Czy firma ma w tym środowisku choć jedną fakturę zaliczkową (także z importu).
+ * Bez niej żadna korekta nie jest korektą zaliczki, więc nie trzeba czytać faktur pierwotnych.
+ */
+export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<boolean> {
+  const { count, error } = await client
+    .from('invoices')
+    .select('id', { count: 'exact', head: true })
+    .eq('tenant_id', tenantId)
+    .eq('direction', 'outgoing')
+    .eq('ksef_status', 'accepted')
+    .eq('ksef_environment', srodowisko)
+    .or('invoice_kind.eq.advance,invoice_type.eq.ZAL');
+  if (error || typeof count !== 'number') throw new Error(`Nie można sprawdzić, czy firma ma zaliczki: ${error?.message ?? 'brak licznika'}`);
+  return count > 0;
 }
 
 /**

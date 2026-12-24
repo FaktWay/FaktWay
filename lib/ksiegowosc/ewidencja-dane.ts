@@ -41,7 +41,7 @@ import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
-import { zaliczkiOkresowe, type BezPowiazaniaZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
+import { firmaMaZaliczki, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { nbpRateForCost } from '@/lib/nbp/client';
 
 /**
@@ -150,7 +150,8 @@ interface Pierwotna {
 }
 
 /**
- * Faktura pierwotna każdej korekty (dzień przychodu i czy to zaliczka). Idzie
+ * Faktura pierwotna korekt: dzień przychodu przy błędzie rachunkowym, a gdy firma
+ * ma zaliczki, przy każdej korekcie także to, czy koryguje zaliczkę (D36). Idzie
  * po `parent_invoice_id` do pierwszej faktury, która nie jest korektą. Gdy nie
  * da się jej odczytać przy błędzie rachunkowym albo omyłce, rzuca (odczyt
  * ewidencji kończy się komunikatem, zamiast włożyć korektę w zły okres);
@@ -159,10 +160,14 @@ interface Pierwotna {
 async function dniPierwotne(
   client: SupabaseClient,
   tenantId: string,
+  srodowisko: KsefEnvironment,
   wiersze: WierszFaktury[],
 ): Promise<Map<string, Pierwotna>> {
   const wynik = new Map<string, Pierwotna>();
-  const potrzebne = wiersze.filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta');
+  const korekty = wiersze.filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta');
+  const bledy = korekty.filter((w) => przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy');
+  const mozeZaliczki = korekty.length > bledy.length && korekty.some((w) => w.parent_invoice_id) && (await firmaMaZaliczki(client, tenantId, srodowisko));
+  const potrzebne = mozeZaliczki ? korekty : bledy;
   if (potrzebne.length === 0) return wynik;
   const znane = new Map<string, WierszPierwotnej>();
   let kolejka = [...new Set(potrzebne.map((w) => w.parent_invoice_id).filter((id): id is string => !!id))];
@@ -395,7 +400,6 @@ function zWierszaFaktury(
     niepewnyImport: niepewnyImport(w),
     kontrahent: { ...kontrahentJpk(w.buyer_data), ...nazwaIAdres(w.buyer_data) },
     rozliczoneZaliczkiGr: rozliczenie?.wPrzychodzie.kwotaGr ?? 0,
-    numeryZaliczek: rozliczenie?.wPrzychodzie.numery ?? [],
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
@@ -459,7 +463,7 @@ export async function czytajFakturyRoku(
     const [zaliczki, zeStawkami, pierwotne] = await Promise.all([
       zaliczkiOkresowe(client, tenantId, srodowisko, wiersze),
       pozycjeZeStawkami(client, wiersze.map((w) => w.id)),
-      dniPierwotne(client, tenantId, wiersze),
+      dniPierwotne(client, tenantId, srodowisko, wiersze),
     ]);
     const faktury = wiersze.map((w) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne));
     return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost) };

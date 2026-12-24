@@ -183,9 +183,8 @@ export function fakePostgrest(tables: Tables, reads: Read[] = []): PageContext['
         },
         gte(c: string, v: string) { predicates.push((r) => r[c] != null && String(r[c]) >= v); return builder; },
         lt(c: string, v: string) { predicates.push((r) => r[c] != null && String(r[c]) < v); return builder; },
-        lte(c: string, v: string) { predicates.push((r) => r[c] != null && String(r[c]) <= v); return builder; },
         in(c: string, v: unknown[]) { predicates.push((r) => v.includes(r[c])); return builder; },
-        /** Jak `&&` w PostgREST: tablica w kolumnie ma wspólny element z `v`. */
+        /** Jak `&&` w PostgREST: tablica w kolumnie ma wspólny element z `v` (faktury rozliczające zaliczki w ewidencji i KPiR). */
         overlaps(c: string, v: unknown[]) {
           predicates.push((r) => Array.isArray(r[c]) && (r[c] as unknown[]).some((x) => v.includes(x)));
           return builder;

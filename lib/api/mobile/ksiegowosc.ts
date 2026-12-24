@@ -120,8 +120,7 @@ export async function monthForMobile(caller: MobileCaller, request: Request): Pr
     ...zaplaty,
     // Pole przy pozycji VAT jak `NadwyzkaVat` strony: bez nadwyżki z innego powodu niż nieznana kwota pole nic nie zmieni.
     nadwyzkaVat: vat && (vat.nadwyzka || vat.nadwyzkaNieznana) ? poleNadwyzki(vat.nadwyzka, miesiac, 'ten_miesiac') : null,
-    // Stopka „Do zapłaty”: jak na stronie, z zaliczkami, których podatek nie obejmuje (D36).
-    podpis: [podpis, dane.wynik.czekajaceZaliczki].filter(Boolean).join(' '),
+    podpis,
     forma: profil.forma,
     przychodGr: dane.wynik.przychodGr,
     kosztyGr: dane.wynik.kosztyGr,

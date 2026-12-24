@@ -74,8 +74,6 @@ export interface FakturaEwidencji {
    * wykonania, D36), w groszach waluty faktury; o tyle rozliczenie jest pomniejszone.
    */
   rozliczoneZaliczkiGr: number;
-  /** Rozliczenie: numery zaliczek z `rozliczoneZaliczkiGr`, do uwag. */
-  numeryZaliczek?: string[];
   /** Rozliczenie: zaliczki z innych miesięcy, które przychodem nie były (D36), do uwag. */
   zaliczkiPozaPrzychodem?: GrupaZaliczek | null;
   /** Zaliczka: dzień wykonania (dzień przychodu faktury rozliczającej); bez niego zaliczka czeka i nie jest przychodem (D36). */

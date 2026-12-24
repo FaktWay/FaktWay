@@ -493,9 +493,7 @@ async function uruchom(rozmiar: Rozmiar) {
     } catch (e) {
       wynik = { blad: e instanceof Error ? e.message : String(e) };
     }
-    // Z-073 (D36): uwagi faktury rozliczającej dostały numery zaliczek w nawiasie. Bez tego dopisku wynik ma być
-    // co do bajtu taki jak przed zmianą (kwoty, dni, braki, kolejność), więc wzorzec zostaje ten sam.
-    const tekst = kanon(wynik).replace(/(Rozliczenie, pomniejszone o zaliczki \d+,\d\d PLN) \(FV\/\d+\/2026\)/g, '$1');
+    const tekst = kanon(wynik);
     wyniki[nazwa] = { liczby: liczby(wynik), sha256: createHash('sha256').update(tekst).digest('hex'), znaki: tekst.length };
     logi[nazwa] = log;
   }

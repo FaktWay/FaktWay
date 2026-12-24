@@ -113,15 +113,6 @@ describe('ten miesiąc przy ryczałcie', () => {
     expect(w.wynik.zdrowotna).toEqual({ przychodNarastajacoGr: 2_821_171, prog: 'do 60 tys.', skladkaGr: 49_835 });
   });
 
-  it('D36: zaliczka bez faktury rozliczającej nie wchodzi do podatku, a wynik miesiąca o niej mówi', () => {
-    const zal = { ...faktura('2026-02-10', 400_000), id: 'zal', numer: 'ZAL/7', rodzaj: 'zaliczka' as const };
-    const w = tenMiesiac(wejscie({ faktury: [faktura('2026-02-28', 1_500_000), zal] }));
-    if (!w.ok) throw new Error(w.braki.join(' '));
-    expect([w.wynik.przychodGr, w.wynik.czekajaceZaliczki]).toEqual([1_500_000, expect.stringContaining('ZAL/7')]);
-    const bez = tenMiesiac(wejscie());
-    expect(bez.ok && bez.wynik.czekajaceZaliczki).toBeUndefined();
-  });
-
   it('nadwyżka odliczeń ze stycznia przechodzi na luty', () => {
     const w = tenMiesiac(
       wejscie({
