@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
-import { PoleDaty, PolePrzelacznik, PoleTekstowe, PoleWyboru } from '@/komponenty/formularz';
+import { PoleDaty, PoleTekstowe, PoleWyboru } from '@/komponenty/formularz';
 import { Sekcja, Wiersz } from '@/komponenty/lista';
 import { Tekst } from '@/komponenty/tekst';
 import type { ZaplataRozliczeniaOdpowiedz } from '@/lib/api/kontrakt';
@@ -44,7 +44,6 @@ export function ZaplatySpozaWyliczenia({
   const [kwota, setKwota] = useState('');
   const [bezFp, setBezFp] = useState('');
   const [dataZaplaty, setDataZaplaty] = useState(f?.domyslnaData ?? d.dzis);
-  const [tylkoWlasciciel, setTylkoWlasciciel] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [blad, setBlad] = useState<string>();
   const [wybrana, setWybrana] = useState<string>();
@@ -77,12 +76,11 @@ export function ZaplatySpozaWyliczenia({
   };
 
   const dodaj = () => {
-    const cialo: ZaplataRecznaZadanie = { zaMiesiac, rodzaj, kwota: kwota.trim(), bezFp: rodzaj === 'zus_spoleczne' ? bezFp.trim() : '', dataZaplaty, tylkoWlasciciel };
+    const cialo: ZaplataRecznaZadanie = { zaMiesiac, rodzaj, kwota: kwota.trim(), bezFp: rodzaj === 'zus_spoleczne' ? bezFp.trim() : '', dataZaplaty };
     void zapisz('ksiegowosc/zaplaty-reczne', cialo, () => {
       setOtwarty(false);
       setKwota('');
       setBezFp('');
-      setTylkoWlasciciel(false);
     });
   };
 
@@ -134,8 +132,6 @@ export function ZaplatySpozaWyliczenia({
           ) : null}
           <PoleDaty etykieta="Data zapłaty" wartosc={dataZaplaty} onZmiana={setDataZaplaty} najwczesniej={`${zaMiesiac}-01`} />
           {bledy.dataZaplaty ? <Tekst styl="footnote" kolor="blad" style={styles.blad}>{bledy.dataZaplaty}</Tekst> : null}
-          <PolePrzelacznik etykieta="Tylko składki właściciela" opis="Bez składek innych osób zgłoszonych do ZUS." wartosc={tylkoWlasciciel} onZmiana={setTylkoWlasciciel} />
-          {bledy.tylkoWlasciciel ? <Tekst styl="footnote" kolor="blad" style={styles.blad}>{bledy.tylkoWlasciciel}</Tekst> : null}
           <Wiersz tytul={trwa ? 'Zapisujemy' : 'Zapisz zapłatę'} ikona="checkbox-circle-fill" akcja onPress={trwa ? undefined : dodaj} />
         </>
       ) : f ? (

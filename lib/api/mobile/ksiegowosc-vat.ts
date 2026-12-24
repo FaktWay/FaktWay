@@ -249,7 +249,7 @@ export async function vatFileFromMobile(caller: MobileCaller, request: Request):
 }
 
 const zaplataTelefonuSchema = z
-  .object({ zaMiesiac: z.string(), rodzaj: z.string(), kwota: z.string(), bezFp: z.string(), dataZaplaty: z.string(), tylkoWlasciciel: z.boolean().optional() })
+  .object({ zaMiesiac: z.string(), rodzaj: z.string(), kwota: z.string(), bezFp: z.string(), dataZaplaty: z.string() })
   .strict();
 
 /** `POST /api/mobile/v1/ksiegowosc/zaplaty-reczne`. */

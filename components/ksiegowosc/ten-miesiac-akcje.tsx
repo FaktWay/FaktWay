@@ -8,7 +8,6 @@ import { toast } from 'sonner';
 import { dodajZaplateRecznaAction, oznaczZaplaconeAction, zatwierdzMiesiacAction } from '@/app/actions/ksiegowosc-ten-miesiac';
 import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -127,11 +126,10 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
   const [kwota, setKwota] = useState('');
   const [bezFp, setBezFp] = useState('');
   const [dataZaplaty, setDataZaplaty] = useState(domyslnaData);
-  const [tylkoWlasciciel, setTylkoWlasciciel] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
-  const wejscie = () => ({ zaMiesiac, rodzaj, kwota, bezFp: rodzaj === 'zus_spoleczne' ? bezFp : '', dataZaplaty, tylkoWlasciciel });
+  const wejscie = () => ({ zaMiesiac, rodzaj, kwota, bezFp: rodzaj === 'zus_spoleczne' ? bezFp : '', dataZaplaty });
   const blad = (pole: string) =>
     bledy[pole] ? (
       <p id={`zaplata-blad-${pole}`} role="alert" className="text-destructive text-xs">
@@ -160,7 +158,6 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
         toast.success('Zapłata zapisana');
         setKwota('');
         setBezFp('');
-        setTylkoWlasciciel(false);
         router.refresh();
       } else {
         setBledy({ [wynik.pole ?? 'formularz']: wynik.error });
@@ -220,17 +217,10 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
           <Field>
             <FieldLabel htmlFor="zaplata-bez-fp">W tym bez Funduszu Pracy i FS (zł)</FieldLabel>
             <Input id="zaplata-bez-fp" inputMode="decimal" value={bezFp} disabled={pending} onChange={(e) => setBezFp(e.target.value)} />
-            <FieldDescription>Składki właściciela na ubezpieczenia społeczne z DRA, bez Funduszu Pracy i FS.</FieldDescription>
+            <FieldDescription>Kwota składek na ubezpieczenia społeczne z DRA, bez Funduszu Pracy i FS.</FieldDescription>
             {blad('bezFp')}
           </Field>
         ) : null}
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="flex items-start gap-2 text-sm">
-          <Checkbox checked={tylkoWlasciciel} disabled={pending} onCheckedChange={(v) => setTylkoWlasciciel(Boolean(v))} aria-invalid={bledy.tylkoWlasciciel ? true : undefined} />
-          To tylko składki właściciela, bez składek innych osób zgłoszonych do ZUS
-        </label>
-        {blad('tylkoWlasciciel')}
       </div>
       {blad('formularz')}
       <div className="flex justify-end">

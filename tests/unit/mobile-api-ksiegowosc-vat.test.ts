@@ -392,7 +392,7 @@ describe('„Ten miesiąc”: nadwyżka VAT i zapłaty spoza wyliczenia', () => 
   });
 
   it('zapłata spoza wyliczenia: ta sama funkcja i te same dane co akcja strony; członek 403; odmowa z polem', async () => {
-    const wejscie = { zaMiesiac: '2025-12', rodzaj: 'zus_spoleczne' as const, kwota: '1500,00', bezFp: '1400,00', dataZaplaty: '2026-10-15', tylkoWlasciciel: true };
+    const wejscie = { zaMiesiac: '2025-12', rodzaj: 'zus_spoleczne' as const, kwota: '1500,00', bezFp: '1400,00', dataZaplaty: '2026-10-15' };
     fake.reczna.mockResolvedValue({ success: true });
     await dodajZaplateRecznaAction(wejscie, ORG_A);
     const response = await recznaRoute(req('ksiegowosc/zaplaty-reczne', { method: 'POST', body: wejscie }));

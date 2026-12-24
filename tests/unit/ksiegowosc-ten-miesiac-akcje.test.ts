@@ -250,7 +250,7 @@ describe('oznaczenie zapłaty', () => {
 });
 
 describe('zapłata spoza wyliczenia (K7.2, D15)', () => {
-  const ZAPLATA = { zaMiesiac: '2025-12', rodzaj: 'zus_spoleczne' as const, kwota: '1926,76', bezFp: '1788,29', dataZaplaty: '2026-01-15', tylkoWlasciciel: true };
+  const ZAPLATA = { zaMiesiac: '2025-12', rodzaj: 'zus_spoleczne' as const, kwota: '1926,76', bezFp: '1788,29', dataZaplaty: '2026-01-15' };
 
   it('zapisuje wersję rozliczenia z migawką ręcznej zapłaty i od razu datę zapłaty, z audytem', async () => {
     expect(await dodajZaplateRecznaAction(ZAPLATA)).toEqual({ success: true });
@@ -280,17 +280,6 @@ describe('zapłata spoza wyliczenia (K7.2, D15)', () => {
     mocks.ostatniaWersja = { wersja: 2 };
     expect(await dodajZaplateRecznaAction({ ...ZAPLATA, rodzaj: 'zdrowotna', kwota: '432,54', bezFp: '' })).toEqual({ success: true });
     expect(mocks.wstawione[0][0]).toMatchObject({ rodzaj: 'zdrowotna', wersja: 3, kwota_gr: 43_254, migawka: { spoleczneBezFpGr: 0 } });
-  });
-
-  // Z-099: zapłata pomniejsza podatek, więc przelew ze składkami pracowników zaniżyłby go. Bez wersji w bazie nie ma odliczenia.
-  it.each(['zus_spoleczne', 'zdrowotna'] as const)('%s bez potwierdzenia, że to składki właściciela: odmowa przy polu i żadnej zapłaty do odliczenia', async (rodzaj) => {
-    for (const tylkoWlasciciel of [false, undefined]) {
-      expect(await dodajZaplateRecznaAction({ ...ZAPLATA, rodzaj, tylkoWlasciciel })).toMatchObject({
-        success: false, pole: 'tylkoWlasciciel', error: expect.stringContaining('tylko składki właściciela'),
-      });
-    }
-    expect([mocks.wstawione, mocks.aktualizacje]).toEqual([[], []]);
-    expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it('odmowy przy polu bez zapisu: część bez FP ponad kwotę, data sprzed okresu albo z przyszłości, okres sprzed 2025 r. albo w trakcie', async () => {

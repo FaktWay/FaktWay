@@ -143,11 +143,9 @@ export interface ZaplataRecznaZadanie {
   kwota: string;
   bezFp: string;
   dataZaplaty: string;
-  /** Potwierdzenie, że to tylko składki właściciela; bez niego 422 z tym polem. */
-  tylkoWlasciciel: boolean;
 }
 
-/** 201: zapisano. Odmowa: 422 `settlement_refused` z `field` (`zaMiesiac`, `kwota`, `bezFp`, `dataZaplaty`, `tylkoWlasciciel`). */
+/** 201: zapisano. Odmowa: 422 `settlement_refused` z `field` (`zaMiesiac`, `kwota`, `bezFp`, `dataZaplaty`). */
 export interface ZaplataRecznaOdpowiedz {
   zapisano: true;
 }

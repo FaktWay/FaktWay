@@ -135,7 +135,7 @@ describe('strona ustawień podatkowych', () => {
   it('kreator mówi o zakresie v1 i prosi o potwierdzenie', async () => {
     const html = renderToStaticMarkup(await UstawieniaPodatkowePage());
     expect(html).toContain('JPK_V7M');
-    expect(html).not.toContain('nie zgłasza do ZUS innych osób');
+    expect(html).toContain('nie zgłasza do ZUS innych osób');
     expect(html).not.toContain('nie płaci składek z Małego ZUS Plus');
     expect(html).toContain('Moje rozliczenie mieści się w zakresie modułu');
   });

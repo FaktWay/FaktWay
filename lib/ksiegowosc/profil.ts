@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
-import { bezOdpowiedzi, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz } from '@/lib/ksiegowosc/skladki-pytania';
+import { bezOdpowiedzi, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
@@ -158,6 +158,7 @@ export type ZapisProfiluWejscie = ProfilWejscie & { zakresV1?: boolean };
 
 export const ZAKRES_V1_WSTEP = 'Moduł księgowości FaktWay liczy na razie tylko jednoosobową działalność, która:';
 export const ZAKRES_V1_WARUNKI = [
+  'nie zgłasza do ZUS innych osób (pracowników, zleceniobiorców ani osób współpracujących),',
   'płaci zaliczki na podatek dochodowy albo ryczałt co miesiąc,',
   'jeśli jest czynnym podatnikiem VAT, rozlicza VAT co miesiąc (JPK_V7M).',
 ];
@@ -193,7 +194,8 @@ const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus
 /** Przed wgraniem 00168 kolumny `najem` nie ma: odczyt bez niej, najem = false. */
 const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus';
 
-export function zWiersza(w: WierszProfilu): WersjaProfilu {
+/** Wersja z bazy ma zawsze odpowiedź albo `null`, nigdy `undefined` (Z-099). */
+export function zWiersza(w: WierszProfilu): WersjaProfilu & Record<PoleZus, Odpowiedz | null> {
   return {
     id: w.id,
     validFrom: w.valid_from,

@@ -42,8 +42,6 @@ export const zaplataRecznaSchema = z
     /** Składki społeczne: część bez Funduszu Pracy i FS (odlicza się od przychodu albo dochodu). */
     bezFp: z.string(),
     dataZaplaty: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Brak daty zapłaty.'),
-    /** Z-099: przelew do ZUS obejmuje też składki pracowników, a te nie pomniejszają podatku właściciela jak jego własne. */
-    tylkoWlasciciel: z.boolean().optional(),
   })
   .transform((w, ctx) => {
     let bezFpGr = 0;
@@ -61,10 +59,6 @@ export const zaplataRecznaSchema = z
     }
     if (w.dataZaplaty < `${w.zaMiesiac}-01`) {
       ctx.addIssue({ code: 'custom', path: ['dataZaplaty'], message: 'Data zapłaty nie może być wcześniejsza niż miesiąc, za który są składki.' });
-      return z.NEVER;
-    }
-    if (w.tylkoWlasciciel !== true) {
-      ctx.addIssue({ code: 'custom', path: ['tylkoWlasciciel'], message: 'Zapłata pomniejsza podatek, więc zapisuje się tu tylko składki właściciela. Bez potwierdzenia zapłaty nie zapisujemy.' });
       return z.NEVER;
     }
     return { zaMiesiac: w.zaMiesiac, rodzaj: w.rodzaj, kwotaGr: w.kwota, bezFpGr, dataZaplaty: w.dataZaplaty };
