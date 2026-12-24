@@ -773,6 +773,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await otworz({ tabele: gotowy(), pada: ['biuro_kwoty_wpisane'] });
       expect(zatwierdzPrzycisk()!.disabled).toBe(true);
       expect(wierszeKwot().slice(0, 2).join()).not.toMatch(/\d,\d\d zł/);
+      expect(sekcja('Kwoty')!.querySelectorAll('input')).toHaveLength(0);
       expect(await wynikAkcji()).toContain('Nie udało się odczytać kwot wpisanych przez biuro.');
       expect(zapisaneKwoty()).toEqual([]);
     });
@@ -906,6 +907,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       }));
       const po = { biuro_miesiace: [zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) })], biuro_kwoty: zatwierdzoneKwoty };
       await otworz({ tabele: { ...gotowy(), ...po } });
+      expect(zatwierdzPrzycisk()).toBeNull();
+      // Ta sama kwota, tylko z innego źródła: klientowi nic się nie zmienia.
+      await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 49_835)), ...po } });
       expect(zatwierdzPrzycisk()).toBeNull();
       await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 85_894)), ...po } });
       expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');

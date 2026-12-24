@@ -29,14 +29,16 @@ export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKli
             <span className="font-medium">{NAZWY_SKLADEK[s.rodzaj]}</span>
             <div className="flex flex-col gap-3">
               <Skladka skladka={s} />
-              {/* Klucz z kwotą: po zapisie albo wycofaniu pole pokazuje to, co jest w bazie. */}
-              <PoleKwotyBiura
-                key={`${tenantId}-${dane.miesiac}-${s.biuro?.kwotaGr ?? 'bez'}`}
-                tenantId={tenantId}
-                miesiac={dane.miesiac}
-                rodzaj={s.rodzaj}
-                wpisana={s.biuro && doPola(s.biuro.kwotaGr)}
-              />
+              {/* Klucz z kwotą: po zapisie albo wycofaniu pole pokazuje to, co jest w bazie. Bez odczytu pola nie ma: puste udawałoby, że nic nie wpisano. */}
+              {dane.kwotyBiura.ok ? (
+                <PoleKwotyBiura
+                  key={`${tenantId}-${dane.miesiac}-${s.biuro?.kwotaGr ?? 'bez'}`}
+                  tenantId={tenantId}
+                  miesiac={dane.miesiac}
+                  rodzaj={s.rodzaj}
+                  wpisana={s.biuro && doPola(s.biuro.kwotaGr)}
+                />
+              ) : null}
             </div>
           </li>
         ))}
@@ -52,7 +54,7 @@ export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKli
 }
 
 function Skladka({ skladka: { program, biuro, doZatwierdzenia: p } }: { skladka: SkladkaMiesiaca }) {
-  if (p.stan === 'brak') return <p>Brak kwoty. {p.powod}</p>;
+  if (p.stan === 'brak') return <p>Brak kwoty. {p.powod}{biuro ? ` Z programu biura wpisano ${zl(biuro.kwotaGr)}.` : null}</p>;
   const inna = program.stan === 'kwota' && program.kwotaGr !== p.kwotaGr;
   return (
     <div className="flex flex-col gap-1">
