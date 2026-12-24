@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from 'xmlbuilder2';
 
 import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
 
@@ -15,6 +16,7 @@ vi.mock('@/lib/import/file-storage', () => ({ downloadImportFile: vi.fn(async ()
 
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
+import { dawnyNumerZImportu, numerDokumentu, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import { runBulkImportFile } from '@/lib/jobs/runners/bulk-import';
 import type { JobContext } from '@/lib/jobs/registry';
 
@@ -80,6 +82,17 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
       .resolves.toEqual({ success: true, imported: 0 });
   });
 
+  it('Z-084: faktura z historii KSeF bez notatki [import] też jest duplikatem przy imporcie z pliku', async () => {
+    tables.invoices = [{
+      ...zapisana('a0000006-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'),
+      origin: 'ksef_import', notes: 'notatka klienta', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `${NIP}-20260915-0A1B2C3D4E5F-7A`,
+    }];
+    state.plik = jpk('FV/1/2026');
+    await expect(runBulkImportFile({ importJobId: JOB, tenantId: T, filePath: PLIK, source: 'jpk_fa' }, ctx))
+      .resolves.toEqual({ success: true, imported: 0 });
+    expect(tables.invoices).toHaveLength(1);
+  });
+
   it('numer wpisany ręcznie w FaktWay nie jest dekodowany, więc nie blokuje innej faktury', async () => {
     tables.invoices = [{ ...zapisana('a0000004-0000-4000-8000-000000000000', T, 'FV&#47;1/2026'), origin: 'app' }];
     state.plik = jpk('FV/1/2026');
@@ -97,5 +110,45 @@ describe('ponowny import JPK_FA z numerem zapisanym odwołaniem', () => {
     });
     expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: 1 });
     expect(wynik.warnings).toContain('FV/1/2026: konflikt numeru faktury z innym numerem KSeF w bazie');
+  });
+});
+
+describe('Z-084: dawny zapis numeru i numer z oryginału', () => {
+  it.each([
+    ['FV&#47;1&#x2F;2026', 'FV/1/2026'],
+    ['A&B&#47;1', 'A&B/1'],
+    ['A&amp;B&#47;1', 'A&B/1'],
+    // Jedno przejście: rozkodowany „&” nie tworzy nowego odwołania.
+    ['FV&#38;#47;1', 'FV&#47;1'],
+    ['A&amp;B/1', null],
+  ])('rozpoznanie tej samej faktury: %s z importu to %s, a wpisany ręcznie się nie liczy', (internal_number, numer) => {
+    expect(dawnyNumerZImportu({ internal_number, origin: 'ksef_import', notes: null })).toBe(numer);
+    expect(dawnyNumerZImportu({ internal_number, origin: 'app', notes: null })).toBeNull();
+  });
+
+  it.each([
+    [{ numerZOryginalu: 'FV/1' }, 'FV/1'],
+    [{ parsed: {} }, 'FV&#47;1'],
+    [{ numerZOryginalu: '' }, 'FV&#47;1'],
+    [{ numerZOryginalu: 5 }, 'FV&#47;1'],
+    [null, 'FV&#47;1'],
+    [[], 'FV&#47;1'],
+  ])('numer do plików przy fa3_data %j: %s', (fa3, numer) => {
+    expect(numerDokumentu({ internal_number: 'FV&#47;1', origin: 'ksef_import', numer_z_oryginalu: numerZOryginalu(fa3) })).toBe(numer);
+  });
+
+  it.each(['app', 'file_import', 'ksef_inbox', null])('klucz dopisany fakturze z origin = %s się nie liczy', (origin) => {
+    expect(numerDokumentu({ internal_number: 'FV/1', origin, numer_z_oryginalu: 'X' })).toBe('FV/1');
+  });
+});
+
+// Od tego zależy, które pliki JPK sprzed Z-084 miały zły numer (runbook `synchronizacja-historii-ksef.md`).
+describe('Z-084: dawny zapis numeru wpisany do pliku przez xmlbuilder2', () => {
+  it.each([
+    ['dziesiętny zostaje odwołaniem, czyli „/”', 'FV&#47;1', 'FV&#47;1'],
+    ['szesnastkowy ma zakodowany „&”, czyli dosłowne „&#x2F;”', 'FV&#x2F;1', 'FV&amp;#x2F;1'],
+  ])('%s', (_opis, zapis, wPliku) => {
+    // Surowy tekst: czytnik `xmlbuilder2` rozkodowuje dwa razy i ukryłby różnicę.
+    expect(create().ele('Numer').txt(zapis).end()).toContain(`<Numer>${wPliku}</Numer>`);
   });
 });
