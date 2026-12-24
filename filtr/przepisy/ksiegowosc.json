@@ -1728,7 +1728,8 @@
         "lib/ksiegowosc/ten-miesiac.ts#tenMiesiac"
       ],
       "testy": [
-        "tests/unit/ksiegowosc-ten-miesiac.test.ts > próg zdrowotnej: wyższa składka od miesiąca przekroczenia 60 tys. zł"
+        "tests/unit/ksiegowosc-ten-miesiac.test.ts > próg zdrowotnej: wyższa składka od miesiąca przekroczenia 60 tys. zł",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > sprzedaż auta firmowego: nieoznaczona ponad progiem to brak"
       ],
       "parametry": [],
       "niezmienniki": [],
@@ -1737,7 +1738,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza. Prawnik: potwierdzić numery artykułów (art. 81 ust. 2f i 2g zamiast ust. 2h).",
+        "pytanie": "Czy program ma pytać o okres zawieszenia (art. 81 ust. 2zd pkt 1), którego dziś nie zna? Prawnik: potwierdzić numery artykułów (art. 81 ust. 2f i 2g zamiast ust. 2h).",
         "przypadki": [
           "G5"
         ]
@@ -1749,7 +1750,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt: próg (K4)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Potwierdzone: próg liczy się od przychodu pomniejszonego o zapłacone składki społeczne. Wyłączeń z art. 81 ust. 2zd program jeszcze nie ma, więc taki przychód wchodzi do progu."
+      "uwagi": "Dwa klucze księgowej AI: R-0041-v1. Potwierdzone: próg liczy się od przychodu pomniejszonego o zapłacone składki społeczne. Sprzedaż rzeczy używanej w firmie (art. 81 ust. 2zd) nie wchodzi do progu, gdy jest oznaczona. Gdy próg może być inny, biuro ma „brak” zamiast kwoty."
     },
     {
       "id": "RP-ZDR-STYCZEN-01",
@@ -1820,7 +1821,8 @@
         "tests/unit/ksiegowosc-pit.test.ts > skala 9 % dochodu z poprzedniego miesiąca",
         "tests/unit/ksiegowosc-pit.test.ts > liniowy 4,9 % dochodu",
         "tests/unit/ksiegowosc-kpir.test.ts > styczeń bierze dochód z grudnia",
-        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > od dochodu, nie mniej niż 9"
+        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > od dochodu, nie mniej niż 9",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > brak, bo program nie zna wszystkich składek i kosztów"
       ],
       "parametry": [
         "zdrowotna.stawkaLiniowy",
@@ -1835,7 +1837,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Prawnik: potwierdzić numery artykułów (art. 79a ust. 1 pkt 1 i art. 81 ust. 2c-2d zamiast art. 79 ust. 1a i art. 81 ust. 2b).",
+        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Do odpowiedzi program daje „brak”, gdy wynik od tego zależy. Prawnik: potwierdzić numery artykułów (art. 79a ust. 1 pkt 1 i art. 81 ust. 2c-2d zamiast art. 79 ust. 1a i art. 81 ust. 2b).",
         "przypadki": [
           "G8",
           "G9"
@@ -1848,7 +1850,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, skala”, „Zdrowotna, liniowy”, „Zdrowotna od dochodu (K7)”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna. Wyłączeń z art. 81 ust. 2zd i poprawek z ust. 2c pkt 5 program jeszcze nie ma."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0042-v2. Potwierdzone: dochód z poprzedniego miesiąca, za styczeń z grudnia, a przy stracie składka minimalna. Biuro ma przy skali i liniowym zawsze „brak”, bo program nie zna wszystkich zapłaconych składek ani kosztów z księgi biura."
     },
     {
       "id": "RP-ZDR-ROK-01",
