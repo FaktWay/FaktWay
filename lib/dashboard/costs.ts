@@ -4,7 +4,7 @@ import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard/ksef-invoice-cost';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
-import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
@@ -157,8 +157,7 @@ export async function getCosts(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
   // Z-093: samochód z innego kraju UE to wydane pieniądze (`outflow`), ale nie koszt ani VAT do odliczenia.
-  const pojazdy = visible.length > 0 ? await czytajPojazdyZUe(supabase, tenantId, range.from, range.toExclusive) : [];
-  const zUe = new Set(pojazdy.map((p) => p.expenseId));
+  const zUe = visible.length > 0 ? await stanyPojazdow(supabase, tenantId) : new Map<string, never>();
 
   return visible.map((row) => ({
     id: row.id,

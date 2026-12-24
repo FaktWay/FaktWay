@@ -10,6 +10,8 @@ import {
 } from '@/lib/expenses/pojazd-z-ue';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
+import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
+import { tenMiesiac } from '@/lib/ksiegowosc/ten-miesiac';
 import { getKpirData } from '@/lib/reports/kpir-data';
 import { EU_COUNTRY_CODES } from '@/lib/validation/vies-client';
 
@@ -120,6 +122,29 @@ describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', 
     expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toMatchObject({ ok: false, komunikat: expect.stringContaining('RE-2027-18') });
     expect((await eksport('2027-02-01', '2027-02-28')).expenses).toEqual([]);
     expect((await eksport('2026-12-01', '2026-12-31')).expenses).toEqual([]);
+  });
+
+  it.each(['czeka', 'zalatwione'])('VAT grudnia przy fakturze ze stycznia (%s): bez kwot, bo odbiór mógł być przed fakturą; listopad i luty liczą się', async (stan) => {
+    tabele.pojazdy_z_ue = [sprawa(stan)];
+    const grudzien = await czytajVat(sesja(), FIRMA, '2026-12', 0);
+    expect(grudzien).toEqual({ ok: false, komunikat: powodVatPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, true) });
+    for (const miesiac of ['2026-11', '2027-02']) expect((await czytajVat(sesja(), FIRMA, miesiac, 0)).ok).toBe(true);
+    // KPiR grudnia zostaje bez zmian: koszt należy do dnia faktury.
+    expect((await kpir(2026)).braki).toEqual([]);
+  });
+
+  it('styczeń i luty nie mają sum ani składki zdrowotnej, dopóki sprawa czeka, a po załatwieniu mają', async () => {
+    const luty = async () => {
+      const wynik = await czytajKpir(sesja(), FIRMA, 2027, { wersje: [SKALA] });
+      if (!wynik.ok) throw new Error(wynik.komunikat);
+      const m = tenMiesiac({ miesiac: '2027-02', kpir: { rok: wynik.kpir, poprzedni: null }, wersje: [SKALA], platnosci: [], parametry: (rok) => PARAMETRY[rok as keyof typeof PARAMETRY] ?? null });
+      if (!m.ok) throw new Error(m.braki.join());
+      return m.wynik.pozycje.filter((p) => !p.ok).map((p) => (p.ok ? '' : p.brak)).join(' ');
+    };
+    const brakStycznia = /KPiR ma braki w miesiącach: styczeń 2027/;
+    expect(await luty()).toMatch(brakStycznia);
+    tabele.pojazdy_z_ue = [sprawa('zalatwione')];
+    expect(await luty()).not.toMatch(brakStycznia);
   });
 
   it('firma zwolniona z VAT dalej jest zwolniona, a nie „z brakiem VAT”', async () => {
@@ -242,7 +267,7 @@ describe('treść powodu (NZ-TRESC-04)', () => {
   const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy(?!\s+do\s+[^\d\s])|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu;
   it('VAT po załatwieniu: jedno zdanie z dokumentem, skutkiem i tym, gdzie rozlicza się VAT', () => {
     const powod = powodVatPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' });
-    expect(powod).not.toMatch(ZAKAZANE);
+    expect(powod + powodVatPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, true)).not.toMatch(ZAKAZANE);
     expect(powod).not.toMatch(/[—–]/);
     expect(powod).toMatch(/^Samochód z innego kraju UE: zakupu RE-2027-18 z 18\.01\.2027 .*JPK_V7M.*kwot VAT za ten miesiąc nie liczymy.*poza FaktWay, np\. u księgowej\.$/);
   });

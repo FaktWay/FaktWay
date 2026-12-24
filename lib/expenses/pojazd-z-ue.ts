@@ -13,6 +13,7 @@
  * serwerowych: stałą odmowy czyta też ekran eksportu.
  */
 
+import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 export type StanPojazdu = 'czeka' | 'zalatwione' | 'zwykly';
@@ -66,6 +67,13 @@ function wiersze<T>({ data, error }: Wynik): T[] {
   return data as T[];
 }
 
+/** Stan każdego kosztu firmy, który jest samochodem z UE (czeka albo załatwiony), po identyfikatorze kosztu. */
+export async function stanyPojazdow(client: unknown, tenantId: string): Promise<ReadonlyMap<string, PojazdZUe['stan']>> {
+  const sprawy = await (client as KlientBazy)
+    .from('pojazdy_z_ue').select('expense_id, stan').eq('tenant_id', tenantId).in('stan', ['czeka', 'zalatwione']);
+  return new Map(wiersze<{ expense_id: string; stan: PojazdZUe['stan'] }>(sprawy).map((w) => [w.expense_id, w.stan]));
+}
+
 /**
  * Samochody z UE z datą wystawienia w [od, do], czekające i załatwione, także
  * z wyłączonym „Uwzględnij w KPiR”. Błąd odczytu rzuca: bez tej listy cena
@@ -74,8 +82,7 @@ function wiersze<T>({ data, error }: Wynik): T[] {
  */
 export async function czytajPojazdyZUe(client: unknown, tenantId: string, od: string, doDnia: string): Promise<PojazdZUe[]> {
   const baza = client as KlientBazy;
-  const sprawy = await baza.from('pojazdy_z_ue').select('expense_id, stan').eq('tenant_id', tenantId).in('stan', ['czeka', 'zalatwione']);
-  const stany = new Map(wiersze<{ expense_id: string; stan: PojazdZUe['stan'] }>(sprawy).map((w) => [w.expense_id, w.stan]));
+  const stany = await stanyPojazdow(client, tenantId);
   if (stany.size === 0) return [];
   const ids = [...stany.keys()];
   const koszty: { id: string; issue_date: string; document_number: string | null }[] = [];
@@ -116,8 +123,17 @@ export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem
   );
 }
 
-/** Powód braku VAT po załatwieniu sprawy. */
-export function powodVatPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>): string {
+/**
+ * Powód braku VAT, w miesiącu faktury także po załatwieniu. `wczesniejszy`: miesiąc przed
+ * fakturą, do którego VAT należy, gdy samochód odebrano przed jej wystawieniem.
+ */
+export function powodVatPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, wczesniejszy = false): string {
+  if (wczesniejszy) {
+    return (
+      `${ODMOWA_POJAZDU_Z_UE}zakup ${p.dokument} z ${formatIsoDatePl(p.data)} należy do VAT wcześniejszego miesiąca, jeżeli odbiór był przed fakturą, ` +
+      'a FaktWay nie wykazuje go w JPK_V7M, więc kwot VAT za ten miesiąc nie liczymy i rozlicza się je poza FaktWay, np. u księgowej.'
+    );
+  }
   return (
     `${ODMOWA_POJAZDU_Z_UE}zakupu ${p.dokument} z ${formatIsoDatePl(p.data)} FaktWay nie wykazuje w JPK_V7M, ` +
     'więc kwot VAT za ten miesiąc nie liczymy i rozlicza się je poza FaktWay, np. u księgowej.'
@@ -149,7 +165,10 @@ export class PojazdZUeError extends Error {
  * kosztów, nie po oknie dat, więc cena nie wejdzie do sum, nawet gdyby odczyt dobrał
  * koszt spoza [od, do]. Rzuca `PojazdZUeError`, gdy czeka samochód z odczytu
  * albo z datą w okresie (także z wyłączonym „Uwzględnij w KPiR”, więc spoza odczytu).
- * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony.
+ * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony oraz miesiąc przed fakturą:
+ * przy nowym samochodzie obowiązek podatkowy powstaje w dniu odbioru, a przy innym najpóźniej
+ * 15. dnia miesiąca po dostawie, więc bywa wcześniejszy niż faktura, nigdy późniejszy. Dzień
+ * odbioru zbierze Z-095 i wtedy zostanie jeden właściwy miesiąc.
  */
 export async function bezPojazdowZUe<T extends { id?: unknown }>(
   client: unknown,
@@ -163,6 +182,8 @@ export async function bezPojazdowZUe<T extends { id?: unknown }>(
   const [brak] = await brakiPojazdow(client, tenantId, okresu);
   if (brak) throw new PojazdZUeError(brak.komunikat);
   if (vat && okresu[0]) throw new PojazdZUeError(powodVatPojazduZUe(okresu[0]));
+  const wczesniejszy = vat && pojazdy.find((p) => p.data > doDnia && p.data <= monthRange(shiftMonth(doDnia.slice(0, 7), 1)).to);
+  if (wczesniejszy) throw new PojazdZUeError(powodVatPojazduZUe(wczesniejszy, true));
   const zUe = new Set(okresu.map((p) => p.expenseId));
   return koszty.filter((k) => !zUe.has(String(k.id)));
 }

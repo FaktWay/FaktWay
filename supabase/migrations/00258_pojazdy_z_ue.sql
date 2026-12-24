@@ -3,7 +3,7 @@
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa tabela, jeden wyzwalacz
 -- na expenses (tylko INSERT) i funkcje. Istniejących wierszy nie zmienia.
--- Potrzebuje 00244 (moi_klienci_biura).
+-- Potrzebuje 00243 (biura).
 --
 -- Sprawa jest przy koszcie. Bez wiersza albo ze stanem „zwykly” koszt liczy się
 -- jak każdy inny. „czeka” i „zalatwione” trzymają go poza KPiR i odliczeniem VAT,
@@ -97,7 +97,12 @@ AS $$
          b.jest,
          m.role IN ('owner', 'admin', 'accountant'),
          m.role IN ('owner', 'admin', 'accountant') AND (
-           NOT b.jest OR EXISTS (SELECT 1 FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = e.tenant_id)
+           -- Te same tabele i role co w pojazd_z_ue_zamyka_biuro, tylko dla pytającego: kto daje „biuro”, ten może zamknąć.
+           NOT b.jest OR EXISTS (
+             SELECT 1 FROM public.biuro_klienci AS k
+               JOIN public.biuro_pracownicy AS bp ON bp.biuro_id = k.biuro_id AND bp.user_id = m.user_id
+              WHERE k.tenant_id = e.tenant_id
+           )
          )
     FROM public.expenses AS e
     JOIN public.memberships AS m
@@ -139,7 +144,8 @@ BEGIN
 
   IF v_jest.stan = p_stan THEN RETURN 'bez_zmian'; END IF;
   -- Czekającą sprawę klient może zdjąć (pomyłka odczytu, kryterium 2 zadania), ze śladem w dzienniku.
-  -- Załatwionej nie otwiera ani nie zdejmuje.
+  -- Załatwionej nie otwiera ani nie zdejmuje. Kto może zamknąć, może też cofnąć własną pomyłkę
+  -- (także na „zwykly”, gdy to jednak nie był samochód z UE), również ze śladem.
   IF (p_stan = 'zalatwione' OR v_jest.stan = 'zalatwione') AND NOT v_jest.moze_zamknac THEN
     RETURN 'tylko_biuro';
   END IF;
