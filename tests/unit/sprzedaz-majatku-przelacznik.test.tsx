@@ -9,12 +9,7 @@ import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 import { memoryDb, type Row } from './helpers/ponowienie-specjalne-baza';
 
-/**
- * Z-087: przełącznik „To sprzedaż rzeczy używanej w firmie” przy fakturze
- * sprzedaży i wpisie ręcznym. Prawdziwe: przełącznik, akcja i strony. Atrapy:
- * baza, rola, wyłącznik modułu i odczyt ksiąg. Zapis w bazie sprawdza
- * `tests/rls-sprzedaz-majatku.test.ts`.
- */
+/** Z-087: prawdziwe są przełącznik, akcja i strony; atrapy: baza, rola, wyłącznik i odczyt ksiąg. Zapis sprawdza `rls-sprzedaz-majatku`. */
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
 const FAKTURA = '33333333-3333-4333-8333-333333333331';
@@ -45,12 +40,12 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: async () => ({ data: [], error: null }),
   }),
 }));
-vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<typeof import('@/lib/supabase/auth-context')>()), requireOrgRole: m.rolaAkcji }));
+vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireOrgRole: m.rolaAkcji }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: {}, tenantId: FIRMA, role: m.rola }) }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
-vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<typeof import('@/lib/ksiegowosc/sprzedaz-majatku')>()), oznaczeniaDoPrzelacznikow: async () => m.oznaczenia }));
-vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({ ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()), czytajWersjeProfilu: async () => [m.profil] }));
-vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({ ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()), czytajEwidencje: async () => m.ksiegi }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
+vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<object>()), oznaczeniaDoPrzelacznikow: async () => m.oznaczenia }));
+vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({ ...(await orig<object>()), czytajWersjeProfilu: async () => [m.profil] }));
+vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({ ...(await orig<object>()), czytajEwidencje: async () => m.ksiegi }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({ czytajKpir: async () => m.ksiegi }));
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => <p>widok faktury</p> }));
 vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
@@ -112,81 +107,53 @@ describe('przełącznik', () => {
     expect(m.toast).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['odmowa bazy', { data: { status: 'refused', code: 'correction' }, error: null }, /Oznacz fakturę pierwotną/],
-    ['błąd bazy', { data: null, error: { message: 'timeout' } }, /nic się nie zmieniło/],
-  ])('%s cofa przełącznik i mówi dlaczego', async (_nazwa, odpowiedz, komunikat) => {
-    let odpowiedzBazy: (v: unknown) => void = () => {};
-    m.rpc.mockReturnValue(new Promise((r) => (odpowiedzBazy = r)));
+  const zBazy = (odpowiedz: unknown) => () => void m.rpc.mockResolvedValue(odpowiedz);
+  it.each<[string, () => void, RegExp, number]>([
+    ['odmowa bazy', zBazy({ data: { status: 'refused', code: 'correction' }, error: null }), /Oznacz fakturę pierwotną/, 1],
+    ['błąd bazy', zBazy({ data: null, error: { message: 'timeout' } }), /nic się nie zmieniło/, 1],
+    ['zerwane połączenie (serwer mógł zapisać)', () => void m.rolaAkcji.mockRejectedValue(new Error('Failed to fetch')), /Nie wiemy, czy/, 0],
+    ['wyłączony moduł', () => void (m.wlaczony = false), /./, 0],
+  ])('%s: przełącznik włącza się od razu, a potem cofa z komunikatem', async (_nazwa, ustaw, komunikat, zapisy) => {
+    ustaw();
+    let puscAkcje: () => void = () => {};
+    const akcja = m.rolaAkcji.getMockImplementation()!;
+    m.rolaAkcji.mockImplementation(async (...a: unknown[]) => {
+      await new Promise<void>((r) => (puscAkcje = r));
+      return akcja(...a);
+    });
     await render(przelacznik());
     await kliknij();
     expect(stany()).toEqual({ [NAZWA]: true });
-    await act(async () => odpowiedzBazy(odpowiedz));
+    await act(async () => puscAkcje());
     expect(m.toast).toHaveBeenCalledWith(expect.stringMatching(komunikat));
     expect(stany()).toEqual({ [NAZWA]: false });
-    expect(m.odswiez).not.toHaveBeenCalled();
-  });
-
-  it('zerwane połączenie: nie obiecuje, że nic się nie zmieniło', async () => {
-    m.rolaAkcji.mockRejectedValue(new Error('Failed to fetch'));
-    await render(przelacznik());
-    await kliknij();
-    expect(m.toast).toHaveBeenCalledWith(expect.stringMatching(/Nie wiemy, czy/));
-  });
-
-  it('wyłączony moduł: odmowa bez zapisu', async () => {
-    m.wlaczony = false;
-    await render(przelacznik());
-    await kliknij();
-    expect(m.toast).toHaveBeenCalled();
-    expect(m.rpc).not.toHaveBeenCalled();
-    expect(stany()).toEqual({ [NAZWA]: false });
+    expect([m.rpc.mock.calls.length, m.odswiez.mock.calls.length]).toEqual([zapisy, 0]);
   });
 });
 
-describe('strona faktury', () => {
-  const strona = async (faktura: Row = {}) => {
-    m.db = memoryDb({
-      invoices: [{ id: FAKTURA, tenant_id: FIRMA, direction: 'outgoing', internal_number: 'FV/1', invoice_type: 'VAT', invoice_kind: 'regular', parent_invoice_id: null, issue_date: '2026-05-20', ksef_status: 'draft', ...faktura }],
-      memberships: [{ user_id: 'osoba', organization_id: FIRMA, status: 'active', role: m.rola }],
-      upo_receipts: [], ksef_submissions: [], xml_documents: [],
-    });
-    await render((await StronaFaktury({ params: Promise.resolve({ id: FAKTURA }) })) as ReactElement);
-    expect(ekran.textContent).toContain('widok faktury');
-    return stany();
-  };
-
-  it('faktura sprzedaży ma przełącznik ze stanem z bazy', async () => {
-    expect(await strona()).toEqual({ [`${SPRZEDAZ}: FV/1`]: false });
-    await cleanup();
-    m.oznaczenia = { ...bezOznaczen, faktury: new Set([FAKTURA]) };
-    expect(await strona()).toEqual({ [`${SPRZEDAZ}: FV/1`]: true });
+const NIC = () => {};
+// Import zapisuje korektę jako `regular` z typem KOR i bez faktury pierwotnej.
+it.each<[string, () => void, Row, boolean | null, string]>([
+  ['sprzedaż bez oznaczenia', NIC, {}, false, 'Korektę z importu oznacza się osobno'],
+  ['sprzedaż oznaczona', () => void (m.oznaczenia = { ...bezOznaczen, faktury: new Set([FAKTURA]) }), {}, true, ''],
+  ['korekta z importu', NIC, { invoice_type: 'KOR' }, false, 'z importu, więc oznacza się ją osobno'],
+  ['korekta z fakturą pierwotną', NIC, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: 'f-0' }, null, ''],
+  ['faktura do paragonu: oznaczenie nic by nie zmieniło', NIC, { fa3_data: { receipt: { number: '12' } } }, null, 'raportu z kasy'],
+  ['zakup', NIC, { direction: 'incoming' }, null, ''],
+  ['wyłączony moduł księgowości', () => void (m.wlaczony = false), {}, null, ''],
+  ['członek bez prawa do oznaczania', () => void (m.rola = 'member'), {}, null, ''],
+  ['nieudany odczyt oznaczeń', () => void (m.oznaczenia = null), {}, null, ''],
+])('strona faktury, %s', async (_nazwa, ustaw, faktura, stan, tekst) => {
+  ustaw();
+  m.db = memoryDb({
+    invoices: [{ id: FAKTURA, tenant_id: FIRMA, direction: 'outgoing', internal_number: 'FV/1', invoice_type: 'VAT', invoice_kind: 'regular', parent_invoice_id: null, issue_date: '2026-05-20', ksef_status: 'draft', ...faktura }],
+    memberships: [{ user_id: 'osoba', organization_id: FIRMA, status: 'active', role: m.rola }],
+    upo_receipts: [], ksef_submissions: [], xml_documents: [],
   });
-
-  it.each<[string, () => void, Row]>([
-    ['faktura zakupu', () => {}, { direction: 'incoming' }],
-    ['wyłączony moduł księgowości', () => void (m.wlaczony = false), {}],
-    ['członek bez prawa do oznaczania', () => void (m.rola = 'member'), {}],
-    ['korekta z fakturą pierwotną', () => {}, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: 'f-0' }],
-    ['nieudany odczyt oznaczeń', () => void (m.oznaczenia = null), {}],
-  ])('bez przełącznika: %s', async (_nazwa, ustaw, faktura) => {
-    ustaw();
-    expect(await strona(faktura)).toEqual({});
-  });
-
-  it('korekta z importu bez faktury pierwotnej ma własny przełącznik, a karty obu mówią, że oznacza się ją osobno', async () => {
-    // Import zapisuje korektę jako `regular` z typem KOR i bez faktury pierwotnej.
-    expect(Object.keys(await strona({ invoice_kind: 'regular', invoice_type: 'KOR' }))).toHaveLength(1);
-    expect(ekran.textContent).toContain('z importu, więc oznacza się ją osobno');
-    await cleanup();
-    await strona();
-    expect(ekran.textContent).toContain('Korektę z importu oznacza się osobno');
-  });
-
-  it('faktura do paragonu: zdanie o raporcie z kasy zamiast przełącznika, który nic by nie zmienił', async () => {
-    expect(await strona({ fa3_data: { receipt: { number: '12', date: '2026-05-20' }, ksefFp: true } })).toEqual({});
-    expect(ekran.textContent).toContain('raportu z kasy');
-  });
+  await render((await StronaFaktury({ params: Promise.resolve({ id: FAKTURA }) })) as ReactElement);
+  expect(ekran.textContent).toContain('widok faktury');
+  expect(ekran.textContent).toContain(tekst);
+  expect(stany()).toEqual(stan === null ? {} : { [`${SPRZEDAZ}: FV/1`]: stan });
 });
 
 describe('wpisy ręczne na stronie ewidencji', () => {

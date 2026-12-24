@@ -419,9 +419,8 @@ async function vatKlienta(vat: VatWejscie, tenantId: string, miesiac: string): P
  * Księga miesiąca według formy: ewidencja przychodów przy ryczałcie (K3), KPiR
  * przy skali i liniowym (K7); za styczeń także KPiR roku poprzedniego, bo
  * składka zdrowotna liczy się od dochodu z grudnia. Wersje profilu są już
- * przeczytane, więc odczyty ksiąg ich nie powtarzają. Oznaczona sprzedaż rzeczy
- * używanych w firmie (Z-087) idzie obok ksiąg, osobnym polem; nieudany jej
- * odczyt to błąd odczytu jak przy księdze, bo składka wyszłaby za wysoka.
+ * przeczytane, więc odczyty ksiąg ich nie powtarzają. Oznaczenia Z-087 idą
+ * obok ksiąg; nieudany ich odczyt to błąd odczytu, bo składka wyszłaby za wysoka.
  */
 async function czytajKsiegi(
   client: SupabaseClient,

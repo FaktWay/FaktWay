@@ -89,7 +89,6 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
-      // Oznaczenia Z-087: firma nic nie oznaczyła.
       if (tabela === 'tax_settlements' || tabela === 'sprzedaz_majatku') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };

@@ -125,10 +125,8 @@ const ODMOWY_OZNACZENIA: Readonly<Record<string, string>> = {
 };
 
 /**
- * Oznaczenie sprzedaży rzeczy używanej w firmie (Z-087): faktura sprzedaży albo
- * wpis ręczny; owner, admin i księgowa, także pracownik biura. Zapis i audyt
- * robi `sprzedaz_majatku_oznacz` (00252) w jednej transakcji. Ponowienie: to
- * samo oznaczenie drugi raz niczego nie zmienia i nie dopisuje audytu.
+ * Oznaczenie sprzedaży rzeczy używanej w firmie (Z-087). Zapis i audyt robi
+ * `sprzedaz_majatku_oznacz` (00252) w jednej transakcji; ponowienie nic nie zmienia.
  */
 export async function oznaczSprzedazMajatkuAction(wejscie: z.input<typeof oznaczenieSchema>): Promise<WynikWpisu> {
   const parsed = oznaczenieSchema.safeParse(wejscie);

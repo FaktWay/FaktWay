@@ -7,29 +7,13 @@ import { czytajOznaczenia, czytajPozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-/**
- * 00252 na prawdziwej bazie (Z-087): oznaczenie sprzedaży rzeczy używanej
- * w firmie. Oznacza i cofa właściciel, administrator i księgowa, w tym
- * pracownik biura; członek z inną rolą i inna firma nie. Każda zmiana ma ślad
- * w audycie, a dwa kliknięcia naraz zostawiają jeden zapis i jeden ślad.
- *
- * `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy
- * liczą przyrost wpisów.
- */
-
-const hasDatabase = Boolean(
-  process.env.RLS_TEST_SUPABASE_URL?.trim() && process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() && process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
-);
+/** 00252 na prawdziwej bazie (Z-087). `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy liczą przyrost śladów. */
+const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey) : (null as unknown as SupabaseClient);
 
-const FIRMA = '00252252-0000-4000-8000-000000000001';
-const INNA = '00252252-0000-4000-8000-000000000002';
-const BIURO = '00252252-0000-4000-8000-000000000009';
-const FAKTURA = '00252252-0000-4000-8000-0000000000a1';
-const KOREKTA = '00252252-0000-4000-8000-0000000000a2';
-const ZAKUP = '00252252-0000-4000-8000-0000000000a4';
-const WPIS = '00252252-0000-4000-8000-0000000000b1';
+const uuid = (koniec: string) => `00252252-0000-4000-8000-0000000000${koniec}`;
+const [FIRMA, INNA, BIURO, FAKTURA, KOREKTA, ZAKUP, WPIS] = ['01', '02', '09', 'a1', 'a2', 'a4', 'b1'].map(uuid) as [string, string, string, string, string, string, string];
 const PASS = 'RlsMajatekPass2026Aa!';
 const OSOBY = ['owner', 'admin', 'ksiegowa', 'biuro', 'czlonek', 'obcy'] as const;
 type Osoba = (typeof OSOBY)[number];
@@ -38,16 +22,13 @@ const klienci = {} as Record<Osoba, SupabaseClient>;
 const email = (o: Osoba) => `rls-majatek-${o}@ksef-saas.test`;
 
 async function zapewnijOsobe(adres: string): Promise<string> {
+  const { data } = await admin.auth.admin.createUser({ email: adres, password: PASS, email_confirm: true });
+  if (data.user) return data.user.id;
   for (let page = 1; page < 50; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error) throw error;
-    const jest = data.users.find((u) => u.email?.toLowerCase() === adres);
+    const jest = (await admin.auth.admin.listUsers({ page, perPage: 1000 })).data.users.find((u) => u.email?.toLowerCase() === adres);
     if (jest) return jest.id;
-    if (data.users.length < 1000) break;
   }
-  const { data, error } = await admin.auth.admin.createUser({ email: adres, password: PASS, email_confirm: true });
-  if (error || !data.user) throw error ?? new Error('createUser');
-  return data.user.id;
+  throw new Error(`nie ma konta ${adres}`);
 }
 
 async function zaloguj(osoba: Osoba, firma: string): Promise<SupabaseClient> {
@@ -73,9 +54,9 @@ const oznacz = async (osoba: Osoba, z: { faktura?: string; wpis?: string; firma?
 };
 
 async function wBazie() {
-  const { data, error } = await admin.from('sprzedaz_majatku').select('tenant_id, invoice_id, ledger_entry_id, oznaczyl').eq('tenant_id', FIRMA).order('invoice_id');
+  const { data, error } = await admin.from('sprzedaz_majatku').select('invoice_id, ledger_entry_id, oznaczyl').eq('tenant_id', FIRMA).order('invoice_id');
   if (error) throw error;
-  return data;
+  return data.map((w) => ({ dokument: w.invoice_id ?? w.ledger_entry_id, oznaczyl: w.oznaczyl }));
 }
 
 async function slady() {
@@ -114,19 +95,20 @@ describe.skipIf(!hasDatabase)('00252: sprzedaż rzeczy używanej w firmie na pra
     bezBledu(await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' }));
     bezBledu(await admin.from('tenants').upsert([{ id: FIRMA, nip: '9480000050', name: 'Firma 00252' }, { id: INNA, nip: '9480000067', name: 'Inna firma 00252' }]));
     const czlonek = (organization_id: string, o: Osoba, role: string) => ({ organization_id, user_id: id[o], role, status: 'active' });
-    bezBledu(
-      await admin.from('memberships').insert([
+    const korekta = { invoice_type: 'KOR', invoice_kind: 'correction', parent_invoice_id: FAKTURA, correction_reason: 'test', correction_type: 'before_after' };
+    for (const [tabela, wiersze] of [
+      ['memberships', [
         czlonek(FIRMA, 'owner', 'owner'), czlonek(FIRMA, 'admin', 'admin'), czlonek(FIRMA, 'ksiegowa', 'accountant'),
         czlonek(FIRMA, 'biuro', 'accountant'), czlonek(FIRMA, 'czlonek', 'member'), czlonek(INNA, 'obcy', 'owner'),
-      ]),
-    );
-    bezBledu(await admin.from('biura').insert([{ id: BIURO, nazwa: 'Biuro testowe 00252' }]));
-    bezBledu(await admin.from('biuro_pracownicy').insert([{ biuro_id: BIURO, user_id: id.biuro, rola: 'wlasciciel' }]));
-    bezBledu(await admin.from('biuro_klienci').insert([{ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }]));
-    bezBledu(await admin.from('invoices').insert(faktura('FV/1', FAKTURA, PRZYJETA)));
-    bezBledu(await admin.from('invoices').insert(faktura('KOR/1', KOREKTA, { invoice_type: 'KOR', invoice_kind: 'correction', parent_invoice_id: FAKTURA, correction_reason: 'test', correction_type: 'before_after' })));
-    bezBledu(await admin.from('invoices').insert(faktura('Z/1', ZAKUP, { direction: 'incoming' })));
-    bezBledu(await admin.from('ledger_manual_entries').insert({ id: WPIS, tenant_id: FIRMA, rodzaj: 'inny', data_przychodu: '2026-05-20', dokument: 'Umowa 1', kwota_gr: 4_000_000, stawka_pb: 300 }));
+      ]],
+      ['biura', [{ id: BIURO, nazwa: 'Biuro testowe 00252' }]],
+      ['biuro_pracownicy', [{ biuro_id: BIURO, user_id: id.biuro, rola: 'wlasciciel' }]],
+      ['biuro_klienci', [{ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }]],
+      ['invoices', [faktura('FV/1', FAKTURA, PRZYJETA)]],
+      ['invoices', [faktura('KOR/1', KOREKTA, korekta)]],
+      ['invoices', [faktura('Z/1', ZAKUP, { direction: 'incoming' })]],
+      ['ledger_manual_entries', [{ id: WPIS, tenant_id: FIRMA, rodzaj: 'inny', data_przychodu: '2026-05-20', dokument: 'Umowa 1', kwota_gr: 4_000_000, stawka_pb: 300 }]],
+    ] as [string, object[]][]) bezBledu(await admin.from(tabela).insert(wiersze));
     for (const o of OSOBY) klienci[o] = await zaloguj(o, o === 'obcy' ? INNA : FIRMA);
   }, 60_000);
 
@@ -136,74 +118,73 @@ describe.skipIf(!hasDatabase)('00252: sprzedaż rzeczy używanej w firmie na pra
   });
 
   it.each([['owner', 'owner'], ['admin', 'admin'], ['ksiegowa', 'accountant'], ['biuro', 'accountant']] as const)('%s oznacza i cofa fakturę i wpis, ze śladem w audycie', async (osoba, role) => {
+    const kroki = [
+      [{ faktura: FAKTURA }, 'marked', [FAKTURA]],
+      [{ wpis: WPIS }, 'marked', [FAKTURA, WPIS]],
+      [{ faktura: FAKTURA, oznacz: false }, 'unmarked', [WPIS]],
+      [{ wpis: WPIS, oznacz: false }, 'unmarked', []],
+    ] as const;
     const dodane = await noweSlady(async () => {
-      expect(await oznacz(osoba, { faktura: FAKTURA })).toEqual({ status: 'marked' });
-      expect(await oznacz(osoba, { wpis: WPIS })).toEqual({ status: 'marked' });
-      expect(await wBazie()).toEqual([
-        { tenant_id: FIRMA, invoice_id: FAKTURA, ledger_entry_id: null, oznaczyl: id[osoba] },
-        { tenant_id: FIRMA, invoice_id: null, ledger_entry_id: WPIS, oznaczyl: id[osoba] },
-      ]);
-      expect(await oznacz(osoba, { faktura: FAKTURA, oznacz: false })).toEqual({ status: 'unmarked' });
-      expect((await wBazie()).map((w) => w.ledger_entry_id)).toEqual([WPIS]);
-      expect(await oznacz(osoba, { wpis: WPIS, oznacz: false })).toEqual({ status: 'unmarked' });
-    });
-    expect(await wBazie()).toEqual([]);
-    const slad = (action: string, entity_type: string, entity_id: string) => ({ user_id: id[osoba], action: `asset_sale.${action}`, entity_type, entity_id, metadata: { role } });
-    expect(dodane).toEqual([
-      slad('marked', 'invoice', FAKTURA), slad('marked', 'ledger_manual_entry', WPIS), slad('unmarked', 'invoice', FAKTURA), slad('unmarked', 'ledger_manual_entry', WPIS),
-    ]);
-  });
-
-  it('członek z inną rolą i inna firma nie oznaczą ani nie cofną', async () => {
-    await oznacz('owner', { faktura: FAKTURA });
-    const dodane = await noweSlady(async () => {
-      for (const zmiana of [{ wpis: WPIS }, { faktura: FAKTURA, oznacz: false }]) {
-        expect(await oznacz('czlonek', zmiana)).toEqual({ status: 'refused', code: 'role' });
-        // Obcy z firmą karty A przy swojej aktywnej firmie i z dokumentem A w swojej firmie.
-        expect(await oznacz('obcy', zmiana)).toEqual({ status: 'refused', code: 'tenant' });
-        expect(await oznacz('obcy', { ...zmiana, firma: INNA })).toEqual({ status: 'refused', code: 'not_found' });
+      for (const [zmiana, status, zostaje] of kroki) {
+        expect(await oznacz(osoba, zmiana)).toEqual({ status });
+        expect(await wBazie()).toEqual(zostaje.map((dokument) => ({ dokument, oznaczyl: id[osoba] })));
       }
     });
+    expect(dodane).toEqual(
+      kroki.map(([z, status]) => ({
+        user_id: id[osoba], action: `asset_sale.${status}`, metadata: { role },
+        ...('faktura' in z ? { entity_type: 'invoice', entity_id: FAKTURA } : { entity_type: 'ledger_manual_entry', entity_id: WPIS }),
+      })),
+    );
+  });
+
+  it('odmowy niczego nie zmieniają i nie zostawiają śladu: inna rola, inna firma, zakup, korekta, brak dokumentu', async () => {
+    await oznacz('owner', { faktura: FAKTURA });
+    const cofniecie = { faktura: FAKTURA, oznacz: false };
+    const dodane = await noweSlady(async () => {
+      for (const [osoba, zmiana, code] of [
+        ['czlonek', { wpis: WPIS }, 'role'], ['czlonek', cofniecie, 'role'],
+        // Obcy z firmą karty A przy swojej aktywnej firmie i z dokumentem A w swojej firmie.
+        ['obcy', { wpis: WPIS }, 'tenant'], ['obcy', cofniecie, 'tenant'],
+        ['obcy', { wpis: WPIS, firma: INNA }, 'not_found'], ['obcy', { ...cofniecie, firma: INNA }, 'not_found'],
+        ['owner', { faktura: ZAKUP }, 'not_found'], ['owner', { wpis: randomUUID() }, 'not_found'], ['owner', { faktura: KOREKTA }, 'correction'],
+      ] as const) expect(await oznacz(osoba, zmiana), `${osoba} ${code}`).toEqual({ status: 'refused', code });
+      for (const zle of [{}, { faktura: FAKTURA, wpis: WPIS }]) await expect(oznacz('owner', zle)).rejects.toMatchObject({ code: '22023' });
+    });
     expect(dodane).toEqual([]);
-    expect((await wBazie()).map((w) => w.invoice_id)).toEqual([FAKTURA]);
+    expect((await wBazie()).map((w) => w.dokument)).toEqual([FAKTURA]);
     expect((await klienci.czlonek.from('sprzedaz_majatku').select('invoice_id')).data).toEqual([{ invoice_id: FAKTURA }]);
     expect((await klienci.obcy.from('sprzedaz_majatku').select('invoice_id')).data).toEqual([]);
   });
 
-  it('kluczem użytkownika nie da się pisać do tabeli obok funkcji', async () => {
+  it('kluczem użytkownika nie da się pisać do tabeli obok funkcji, a bez logowania wołać funkcji', async () => {
     await oznacz('owner', { faktura: FAKTURA });
     const wprost = klienci.owner.from('sprzedaz_majatku');
-    expect((await wprost.insert({ tenant_id: FIRMA, ledger_entry_id: WPIS })).error?.code).toBe('42501');
-    expect((await wprost.delete().eq('tenant_id', FIRMA)).error?.code).toBe('42501');
     const anonim = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
-    expect((await anonim.rpc('sprzedaz_majatku_oznacz', { p_firma: FIRMA, p_faktura: FAKTURA, p_wpis: null, p_oznacz: false })).error?.code).toBe('42501');
+    const proby = [
+      await wprost.insert({ tenant_id: FIRMA, ledger_entry_id: WPIS }),
+      await wprost.delete().eq('tenant_id', FIRMA),
+      await anonim.rpc('sprzedaz_majatku_oznacz', { p_firma: FIRMA, p_faktura: FAKTURA, p_wpis: null, p_oznacz: false }),
+    ];
+    expect(proby.map((p) => p.error?.code)).toEqual(['42501', '42501', '42501']);
     expect(await wBazie()).toHaveLength(1);
   });
 
   it('dwa kliknięcia naraz: jeden zapis i jeden ślad, także przy cofaniu', async () => {
-    for (const [kierunek, status] of [[true, 'marked'], [false, 'unmarked']] as const) {
+    for (const [kierunek, status, wierszy] of [[true, 'marked', 1], [false, 'unmarked', 0]] as const) {
       const dodane = await noweSlady(async () => {
-        const wyniki = await Promise.all([oznacz('owner', { faktura: FAKTURA, oznacz: kierunek }), oznacz('ksiegowa', { faktura: FAKTURA, oznacz: kierunek })]);
+        const wyniki = await Promise.all((['owner', 'ksiegowa'] as const).map((o) => oznacz(o, { faktura: FAKTURA, oznacz: kierunek })));
         expect(wyniki.map((w) => w.status).sort()).toEqual([status, 'unchanged'].sort());
       });
-      expect(dodane).toHaveLength(1);
-      expect(await wBazie()).toHaveLength(kierunek ? 1 : 0);
+      expect([dodane.length, (await wBazie()).length]).toEqual([1, wierszy]);
     }
   });
 
-  it('korekta idzie za fakturą: sama nie ma oznaczenia, a odczyt ją dokłada', async () => {
-    expect(await oznacz('owner', { faktura: KOREKTA })).toEqual({ status: 'refused', code: 'correction' });
+  it('odczyt pracownika biura dokłada korektę oznaczonej faktury', async () => {
     expect(await czytajPozaZdrowotna(klienci.biuro, FIRMA)).toBeNull();
     await oznacz('owner', { faktura: FAKTURA });
     await oznacz('owner', { wpis: WPIS });
     expect(await czytajOznaczenia(klienci.biuro, FIRMA)).toEqual({ faktury: new Set([FAKTURA]), wpisy: new Set([WPIS]) });
     expect(await czytajPozaZdrowotna(klienci.biuro, FIRMA)).toEqual({ faktury: new Set([FAKTURA, KOREKTA]), wpisy: new Set([WPIS]) });
-  });
-
-  it('faktury zakupu i nieistniejącego dokumentu nie da się oznaczyć', async () => {
-    expect(await oznacz('owner', { faktura: ZAKUP })).toEqual({ status: 'refused', code: 'not_found' });
-    expect(await oznacz('owner', { wpis: randomUUID() })).toEqual({ status: 'refused', code: 'not_found' });
-    await expect(oznacz('owner', { faktura: FAKTURA, wpis: WPIS })).rejects.toMatchObject({ code: '22023' });
-    await expect(oznacz('owner', {})).rejects.toMatchObject({ code: '22023' });
   });
 });

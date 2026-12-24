@@ -149,11 +149,11 @@ export interface WejscieMiesiaca {
   /** Wszystkie zapłacone wersje rozliczeń do tego miesiąca (odliczenia liczą się po dniu zapłaty). */
   platnosci: readonly Platnosc[];
   parametry: (rok: number) => ParametryRoku | null;
-  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami: nie wchodzi tylko do podstawy składki zdrowotnej. */
+  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087), z korektami. */
   pozaZdrowotna?: PozaZdrowotna | null;
 }
 
-/** Czy wiersz księgi wchodzi do podstawy składki zdrowotnej (Z-087: bez oznaczonej sprzedaży i kosztu rzeczy używanych w firmie). */
+/** Czy wiersz księgi wchodzi do podstawy składki zdrowotnej (Z-087). */
 const doZdrowotnej =
   (poza: PozaZdrowotna | null | undefined) =>
   ({ zrodlo }: { zrodlo: { typ: string; id: string } }): boolean =>

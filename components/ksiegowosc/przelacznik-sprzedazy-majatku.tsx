@@ -14,10 +14,8 @@ const ETYKIETY = {
 const BEZ_ODPOWIEDZI = 'Nie wiemy, czy oznaczenie się zapisało. Odśwież stronę i sprawdź przełącznik.';
 
 /**
- * Oznaczenie sprzedaży rzeczy używanej w firmie (Z-087) przy fakturze sprzedaży
- * i wpisie ręcznym: składka zdrowotna jej nie obejmuje. Przełącznik zmienia się
- * od razu, a odmowa serwera cofa go i pokazuje powód. `firma` to firma, dla
- * której serwer wyrenderował tę kartę.
+ * Oznaczenie sprzedaży rzeczy używanej w firmie (Z-087). Przełącznik zmienia się
+ * od razu, a odmowa serwera cofa go i pokazuje powód. `firma`: firma tej karty.
  */
 export function PrzelacznikSprzedazyMajatku({
   firma,

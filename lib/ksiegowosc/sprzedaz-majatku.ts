@@ -1,12 +1,8 @@
 /**
  * Sprzedaż rzeczy używanej w firmie (Z-087; R-0002-v1, R-0040-v1, R-0042-v2):
- * odczyt oznaczeń z `sprzedaz_majatku` (00252) dla składki zdrowotnej. Program
- * nie wie, która sprzedaż jest taka, więc bierze tylko oznaczenia człowieka.
- *
- * Korekta idzie za fakturą pierwotną, także korekta korekty: odczyt dokłada
- * korekty oznaczonych faktur po `parent_invoice_id`. Bez tabeli (przed
- * wgraniem 00252) nie ma oznaczeń; inny błąd bazy rzuca wyjątek, bo kwota bez
- * oznaczeń byłaby za wysoka.
+ * odczyt oznaczeń z `sprzedaz_majatku` (00252) dla składki zdrowotnej, razem
+ * z korektami oznaczonych faktur. Bez tabeli (przed wgraniem 00252) nie ma
+ * oznaczeń; inny błąd rzuca wyjątek, bo kwota bez oznaczeń byłaby za wysoka.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -32,12 +28,10 @@ interface WierszOznaczenia {
   ledger_entry_id: string | null;
 }
 
-function czyBrakTabeli(kod: string | undefined): boolean {
-  // Przed wgraniem 00252: Postgres 42P01, PostgREST PGRST205.
-  return kod === '42P01' || kod === 'PGRST205';
-}
+/** Przed wgraniem 00252: Postgres 42P01, PostgREST PGRST205. */
+const BRAK_TABELI = ['42P01', 'PGRST205'];
 
-/** Oznaczenia firmy bez korekt: to, co stoi na przełącznikach. `null`: tabeli jeszcze nie ma. */
+/** Same oznaczenia, bez korekt. `null`: tabeli jeszcze nie ma. */
 export async function czytajOznaczenia(client: SupabaseClient, tenantId: string): Promise<PozaZdrowotna | null> {
   let bezTabeli = false;
   const wiersze = await readCompletePages<WierszOznaczenia>('sprzedaż majątku: oznaczenia', async (from, to) => {
@@ -47,7 +41,7 @@ export async function czytajOznaczenia(client: SupabaseClient, tenantId: string)
       .eq('tenant_id', tenantId)
       .order('id', { ascending: true })
       .range(from, to);
-    if (wynik.error && czyBrakTabeli(wynik.error.code)) {
+    if (wynik.error && BRAK_TABELI.includes(wynik.error.code)) {
       bezTabeli = true;
       return { data: [], count: 0, error: null };
     }
@@ -85,7 +79,7 @@ export async function czytajPozaZdrowotna(client: SupabaseClient, tenantId: stri
   return { faktury, wpisy: oznaczenia.wpisy };
 }
 
-/** Oznaczenia do przełączników na ekranie; błąd odczytu chowa przełączniki, bo nie wiadomo, co jest oznaczone. */
+/** Oznaczenia do przełączników; błąd odczytu je chowa, bo nie wiadomo, co jest oznaczone. */
 export async function oznaczeniaDoPrzelacznikow(client: SupabaseClient, tenantId: string): Promise<PozaZdrowotna | null> {
   try {
     return await czytajOznaczenia(client, tenantId);

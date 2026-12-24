@@ -16,14 +16,14 @@ import { brakiOkresu, etykietaStawki, sumyOkresu, type Ewidencja, type WpisReczn
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { oznaczeniaDoPrzelacznikow, type PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
+import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { resolveKpirPeriod } from '@/lib/reports/kpir-data';
 import { getPageContext } from '@/lib/supabase/page-context';
 
-import { KpirModulu } from './_components/kpir';
+import { KpirModulu, type PrzelacznikWpisu } from './_components/kpir';
 
 export const dynamic = 'force-dynamic';
 
@@ -97,8 +97,12 @@ export default async function EwidencjaPage({
 
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const mozePobrac = canEdit || ctx.role === 'accountant';
-  // Z-087: te same role oznaczają sprzedaż rzeczy używanych w firmie.
+  // Z-087: te same role oznaczają sprzedaż rzeczy używanych w firmie; wpis bez rodzaju ma przełącznik tylko do cofnięcia.
   const oznaczenia = mozePobrac ? await oznaczeniaDoPrzelacznikow(ctx.supabase, ctx.tenantId) : null;
+  const przelacznik: PrzelacznikWpisu = (w, rodzaj) =>
+    oznaczenia && (rodzaj || oznaczenia.wpisy.has(w.id)) ? (
+      <PrzelacznikSprzedazyMajatku firma={ctx.tenantId} zrodlo={{ wpis: w.id }} dokument={w.dokument} oznaczona={oznaczenia.wpisy.has(w.id)} rodzaj={rodzaj} />
+    ) : null;
   if (kpir) {
     // Globalny stop i flagę firmy sprawdził już obszar `ewidencja`; `kpir` różni się tylko blokadą w kodzie (K7).
     if (!statusObszaru('kpir').wlaczony) {
@@ -128,8 +132,7 @@ export default async function EwidencjaPage({
           dzis={dzis}
           canEdit={canEdit}
           mozePobrac={mozePobrac}
-          firma={ctx.tenantId}
-          oznaczenia={oznaczenia}
+          przelacznik={przelacznik}
         />
       </div>
     );
@@ -149,8 +152,7 @@ export default async function EwidencjaPage({
             wersje={wynik.wersje}
             domyslnaData={periodEnd < dzis ? periodEnd : dzis}
             canEdit={canEdit}
-            firma={ctx.tenantId}
-            oznaczenia={oznaczenia}
+            przelacznik={przelacznik}
           />
           <PlikJpk ewidencja={wynik.ewidencja} rok={year} miesiac={month} koniecMiesiaca={periodEnd} dzis={dzis} mozePobrac={mozePobrac} />
         </>
@@ -266,15 +268,13 @@ function WpisyReczne({
   wersje,
   domyslnaData,
   canEdit,
-  firma,
-  oznaczenia,
+  przelacznik,
 }: {
   wpisy: WpisReczny[];
   wersje: WersjaProfilu[];
   domyslnaData: string;
   canEdit: boolean;
-  firma: string;
-  oznaczenia: PozaZdrowotna | null;
+  przelacznik: PrzelacznikWpisu;
 }) {
   return (
     <Card>
@@ -306,14 +306,7 @@ function WpisyReczne({
                     <span className="text-muted-foreground block text-xs">
                       {NAZWY_RODZAJOW_WPISU[w.rodzaj]}, wpis z {formatIsoDatePl(w.dataWpisu)}
                     </span>
-                    {oznaczenia ? (
-                      <PrzelacznikSprzedazyMajatku
-                        firma={firma}
-                        zrodlo={{ wpis: w.id }}
-                        dokument={w.dokument}
-                        oznaczona={oznaczenia.wpisy.has(w.id)}
-                      />
-                    ) : null}
+                    {przelacznik(w, 'sprzedaz')}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{zl(w.kwotaGr)}</TableCell>
                   <TableCell className="text-right tabular-nums">{etykietaStawki(w.stawkaPb)}</TableCell>

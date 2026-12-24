@@ -146,7 +146,7 @@ const rozliczenie = (okres: string, rodzaj: string, kwota: number, zaplaconeO: s
 const client = {
   from: (tabela: string) => {
     const l: Record<string, unknown> = {};
-    // Z-087: firma nic nie oznaczyła; ten odczyt nie wchodzi do `mocks.filtry` rozliczeń.
+    // Z-087: ten odczyt nie wchodzi do `mocks.filtry` rozliczeń.
     if (tabela === 'sprzedaz_majatku') return Object.assign(l, { select: () => l, eq: () => l, order: () => l, range: async () => ({ data: [], count: 0, error: null }) });
     if (tabela !== 'tax_settlements') throw new Error(tabela);
     for (const m of ['select', 'eq', 'lte', 'gte', 'or', 'order']) {

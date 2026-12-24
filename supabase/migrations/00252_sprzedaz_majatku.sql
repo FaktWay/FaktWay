@@ -1,34 +1,22 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00252: oznaczenie sprzedaży rzeczy używanej w firmie (zadanie Z-087,
--- docs/budowa/zadania.json; reguły R-0002-v1, R-0040-v1 i R-0042-v2)
+-- 00252: oznaczenie sprzedaży rzeczy używanej w firmie (Z-087; reguły
+-- R-0002-v1, R-0040-v1 i R-0042-v2, art. 81 ust. 2zd ustawy o świadczeniach
+-- opieki zdrowotnej)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Nowa tabela, indeks, polityka RLS
 -- i jedna funkcja; bez DROP tabel i kolumn, bez zmiany istniejących danych.
 -- Bez tej migracji miesiąc liczy się jak dotąd, a przełącznika nie widać.
 --
--- Składki zdrowotnej przedsiębiorcy nie liczy się od sprzedaży rzeczy
--- używanych w firmie (auto, maszyna, laptop), a przy skali i podatku liniowym
--- także od niezamortyzowanej części takiej rzeczy w kosztach (art. 81
--- ust. 2zd ustawy o świadczeniach opieki zdrowotnej). Program nie wie, która
--- sprzedaż jest taka, więc oznacza ją człowiek. Oznaczenie zmienia tylko
--- podstawę składki zdrowotnej (lib/ksiegowosc/ten-miesiac.ts): ewidencja,
--- KPiR, podatek i VAT zostają bez zmian.
+-- Oznaczenie zmienia tylko podstawę składki zdrowotnej
+-- (lib/ksiegowosc/ten-miesiac.ts): ewidencja, KPiR, podatek i VAT zostają.
 --
--- 1. sprzedaz_majatku: jeden wiersz na oznaczoną fakturę sprzedaży albo wpis
---    ręczny (dokładnie jedno z dwóch). Brak wiersza to brak oznaczenia. Wiersz
---    znika razem z fakturą, wpisem albo firmą, a po usunięciu konta zostaje
---    bez osoby.
--- 2. Odczyt: członkowie aktywnej firmy. Klucz użytkownika ma na tabeli tylko
---    SELECT; zapis wyłącznie przez sprzedaz_majatku_oznacz.
--- 3. sprzedaz_majatku_oznacz(): oznacza i cofa właściciel, administrator
---    i księgowa (także pracownik biura, który ma w firmie tę rolę) aktywnej
---    firmy. p_firma to firma, dla której wyrenderowano kartę: inna niż aktywna
---    to odmowa. Korekta z fakturą pierwotną idzie za nią, więc osobno się jej
---    nie oznacza. Zmiana i wiersz audit_logs są w jednej transakcji, a drugie
---    takie samo kliknięcie zwraca unchanged bez audytu.
---
--- audit_logs: ip_address i user_agent zostają puste jak w 00158 i 00214 (baza
--- nie zna adresu klienta).
+-- 1. sprzedaz_majatku: wiersz na oznaczoną fakturę sprzedaży albo wpis ręczny
+--    (dokładnie jedno z dwóch); znika razem z dokumentem albo firmą. Czytają
+--    członkowie aktywnej firmy, zapis tylko przez funkcję.
+-- 2. sprzedaz_majatku_oznacz(): oznacza i cofa owner, admin i accountant
+--    (także pracownik biura) aktywnej firmy; p_firma to firma karty, inna niż
+--    aktywna to odmowa. Korekta z fakturą pierwotną idzie za nią. Zmiana
+--    i audit_logs w jednej transakcji, drugie kliknięcie zwraca unchanged.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE TABLE IF NOT EXISTS public.sprzedaz_majatku (
@@ -42,7 +30,7 @@ CREATE TABLE IF NOT EXISTS public.sprzedaz_majatku (
 );
 
 COMMENT ON TABLE public.sprzedaz_majatku IS
-  'Sprzedaż rzeczy używanej w firmie (Z-087): faktury i wpisy ręczne pominięte w podstawie składki zdrowotnej. Zapis tylko przez sprzedaz_majatku_oznacz (00252); nie wpływa na ewidencję, KPiR, podatek ani VAT.';
+  'Sprzedaż rzeczy używanej w firmie (Z-087): dokumenty pominięte w podstawie składki zdrowotnej. Zapis tylko przez sprzedaz_majatku_oznacz.';
 
 CREATE INDEX IF NOT EXISTS sprzedaz_majatku_tenant_idx
   ON public.sprzedaz_majatku (tenant_id);
@@ -60,9 +48,7 @@ REVOKE ALL ON public.sprzedaz_majatku FROM PUBLIC, anon, authenticated, service_
 GRANT SELECT ON public.sprzedaz_majatku TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sprzedaz_majatku TO service_role;
 
--- ─── Oznaczenie i cofnięcie ───
--- Zwraca status: marked, unmarked, unchanged albo refused z kodem (tenant,
--- role, not_found, correction).
+-- Zwraca status: marked, unmarked, unchanged albo refused z kodem.
 CREATE OR REPLACE FUNCTION public.sprzedaz_majatku_oznacz(
   p_firma UUID,
   p_faktura UUID,
@@ -81,15 +67,12 @@ DECLARE
   v_parent UUID;
   v_zmian INTEGER;
 BEGIN
-  IF v_user IS NULL THEN
-    RAISE EXCEPTION 'Marking an asset sale requires a session' USING ERRCODE = '42501';
-  END IF;
   IF p_oznacz IS NULL OR num_nonnulls(p_faktura, p_wpis) <> 1 THEN
     RAISE EXCEPTION 'Exactly one source is required' USING ERRCODE = '22023';
   END IF;
   v_tenant := public.get_current_tenant_id();
-  IF v_tenant IS NULL THEN
-    RAISE EXCEPTION 'No active organization' USING ERRCODE = '42501';
+  IF v_user IS NULL OR v_tenant IS NULL THEN
+    RAISE EXCEPTION 'Marking an asset sale requires a session and an active organization' USING ERRCODE = '42501';
   END IF;
   IF p_firma IS DISTINCT FROM v_tenant THEN
     RETURN jsonb_build_object('status', 'refused', 'code', 'tenant');
@@ -142,9 +125,6 @@ BEGIN
   RETURN jsonb_build_object('status', CASE WHEN p_oznacz THEN 'marked' ELSE 'unmarked' END);
 END;
 $$;
-
-COMMENT ON FUNCTION public.sprzedaz_majatku_oznacz(UUID, UUID, UUID, BOOLEAN) IS
-  'Sprzedaż rzeczy używanej w firmie (Z-087, 00252): oznacza albo cofa jedną fakturę sprzedaży albo wpis ręczny aktywnej firmy, z wpisem audit_logs; owner, admin, accountant. Tylko authenticated.';
 
 REVOKE ALL ON FUNCTION public.sprzedaz_majatku_oznacz(UUID, UUID, UUID, BOOLEAN) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.sprzedaz_majatku_oznacz(UUID, UUID, UUID, BOOLEAN) TO authenticated;

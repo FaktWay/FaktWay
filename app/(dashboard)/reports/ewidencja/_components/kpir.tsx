@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react';
+
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
 import { SpisZNaturyForm, UsunSpisPrzycisk } from '@/components/ksiegowosc/spis-z-natury-form';
 import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-reczny-form';
-import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -9,7 +10,6 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
 import { brakiKpirOkresu, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkresu, type Kpir, type WierszKpir, type WpisKpir } from '@/lib/ksiegowosc/kpir';
-import type { PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
 import type { WynikKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
@@ -30,8 +30,9 @@ function kolumnaWiersza(w: WierszKpir): string {
   return k ? NAZWY_KOLUMN[k] : '';
 }
 
-/** Wpisy z przełącznikiem Z-087: sprzedaż (7 i 8) i pozostałe wydatki (13), gdzie idzie niezamortyzowana część rzeczy. */
-const PRZYCHOD_ALBO_POZOSTALE: ReadonlySet<WpisKpir['kolumna']> = new Set(['k7', 'k8', 'k13']);
+/** Oznaczenie Z-087 przy wpisie: sprzedaż w kolumnach 7 i 8, niezamortyzowana część rzeczy w 13. */
+export type PrzelacznikWpisu = (w: { id: string; dokument: string }, rodzaj?: 'sprzedaz' | 'koszt') => ReactNode;
+const RODZAJ_OZNACZENIA: Partial<Record<WpisKpir['kolumna'], 'sprzedaz' | 'koszt'>> = { k7: 'sprzedaz', k8: 'sprzedaz', k13: 'koszt' };
 
 const jestPrzychod = (w: WierszKpir) => w.kwoty.k7 !== 0 || w.kwoty.k8 !== 0;
 
@@ -45,8 +46,7 @@ export function KpirModulu({
   dzis,
   canEdit,
   mozePobrac,
-  firma,
-  oznaczenia,
+  przelacznik,
 }: {
   wynik: WynikKpir;
   od: string;
@@ -57,9 +57,7 @@ export function KpirModulu({
   dzis: string;
   canEdit: boolean;
   mozePobrac: boolean;
-  firma: string;
-  /** Oznaczona sprzedaż rzeczy używanych w firmie (Z-087); `null`: bez przełączników. */
-  oznaczenia: PozaZdrowotna | null;
+  przelacznik: PrzelacznikWpisu;
 }) {
   if (!wynik.ok) {
     return (
@@ -72,7 +70,7 @@ export function KpirModulu({
   return (
     <>
       <KpirMiesiaca kpir={wynik.kpir} od={od} doDnia={doDnia} tytul={tytul} />
-      <WpisyKpir wpisy={wynik.wpisy.filter((w) => w.data >= od && w.data <= doDnia)} domyslnaData={doDnia < dzis ? doDnia : dzis} canEdit={canEdit} firma={firma} oznaczenia={oznaczenia} />
+      <WpisyKpir wpisy={wynik.wpisy.filter((w) => w.data >= od && w.data <= doDnia)} domyslnaData={doDnia < dzis ? doDnia : dzis} canEdit={canEdit} przelacznik={przelacznik} />
       <SpisZNatury spisy={wynik.spisy} rok={rok} dzis={dzis} canEdit={canEdit} />
       <PlikJpkPkpir kpir={wynik.kpir} spisy={wynik.spisy} rok={rok} miesiac={miesiac} koniecMiesiaca={doDnia} dzis={dzis} mozePobrac={mozePobrac} />
     </>
@@ -179,19 +177,7 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
   );
 }
 
-function WpisyKpir({
-  wpisy,
-  domyslnaData,
-  canEdit,
-  firma,
-  oznaczenia,
-}: {
-  wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[];
-  domyslnaData: string;
-  canEdit: boolean;
-  firma: string;
-  oznaczenia: PozaZdrowotna | null;
-}) {
+function WpisyKpir({ wpisy, domyslnaData, canEdit, przelacznik }: { wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; domyslnaData: string; canEdit: boolean; przelacznik: PrzelacznikWpisu }) {
   return (
     <Card>
       <CardContent className="flex flex-col gap-4">
@@ -223,15 +209,7 @@ function WpisyKpir({
                   <TableCell>
                     <span className="block">{w.dokument}</span>
                     <span className="text-muted-foreground block text-xs">{NAZWY_RODZAJOW_WPISU[w.rodzaj]}</span>
-                    {oznaczenia && (PRZYCHOD_ALBO_POZOSTALE.has(w.kolumna) || oznaczenia.wpisy.has(w.id)) ? (
-                      <PrzelacznikSprzedazyMajatku
-                        firma={firma}
-                        zrodlo={{ wpis: w.id }}
-                        dokument={w.dokument}
-                        oznaczona={oznaczenia.wpisy.has(w.id)}
-                        rodzaj={w.kolumna === 'k7' || w.kolumna === 'k8' ? 'sprzedaz' : 'koszt'}
-                      />
-                    ) : null}
+                    {przelacznik(w, RODZAJ_OZNACZENIA[w.kolumna])}
                   </TableCell>
                   <TableCell className="max-w-48 text-xs whitespace-normal">{NAZWY_KOLUMN[w.kolumna]}</TableCell>
                   <TableCell className="text-right tabular-nums">{zl(w.kwotaGr)}</TableCell>

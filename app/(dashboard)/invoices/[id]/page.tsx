@@ -354,11 +354,9 @@ export default async function InvoiceDetailPage({
 }
 
 /**
- * Przełącznik „sprzedaż rzeczy używanej w firmie” (Z-087): faktura sprzedaży,
- * włączony moduł księgowości i rola, która oznacza. Korekta z fakturą pierwotną
- * go nie ma, bo idzie razem z nią; korekta z importu nie zna swojej faktury,
- * więc oznacza się ją osobno. Faktura do paragonu (`z-kasy`) nie ma własnego
- * przychodu w księgach, więc oznaczenie nic by nie zmieniło. `null`: bez karty.
+ * Przełącznik „sprzedaż rzeczy używanej w firmie” (Z-087). Korekta idzie za
+ * fakturą pierwotną, a korekta z importu jej nie zna, więc ma swój. Faktura do
+ * paragonu (`z-kasy`) nie ma przychodu w księgach, więc oznaczenie nic by nie dało.
  */
 async function loadSprzedazMajatku(
   supabase: Awaited<ReturnType<typeof createClient>>,

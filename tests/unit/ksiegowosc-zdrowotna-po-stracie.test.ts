@@ -2,11 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
-import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
-import { zbudujKpir, type KosztKpir } from '@/lib/ksiegowosc/kpir';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
+import { zbudujEwidencje, type FakturaEwidencji, type WpisReczny } from '@/lib/ksiegowosc/ewidencja';
+import { zbudujKpir, type KosztKpir, type WpisKpir } from '@/lib/ksiegowosc/kpir';
 import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
-import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { ZAKRES_V1_WARUNKI, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { BLAD_ODCZYTU_OZNACZEN } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
@@ -14,12 +15,12 @@ import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz
 
 /**
  * Z-086: składka zdrowotna przy skali i podatku liniowym po miesiącu ze stratą
- * (R-0042-v2). Ścieżka jak na ekranie biura: `czytajTenMiesiac` dla pracownika
+ * (R-0042-v2), a niżej Z-087: bez oznaczonej sprzedaży rzeczy używanych w firmie. Ścieżka jak na ekranie biura: `czytajTenMiesiac` dla pracownika
  * i `kwotyKlienta`. Atrapy: baza, rola pracownika i odczyt dokumentów; księgi,
  * parametry z podstawionym podpisem, silnik i strażnik są prawdziwe. Kwoty są policzone ręcznie z reguły.
  */
 
-const m = vi.hoisted(() => ({ profil: null as unknown, faktury: [] as unknown[], koszty: [] as unknown[], rozliczenia: [] as unknown[] }));
+const m = vi.hoisted(() => ({ profil: null as unknown, faktury: [] as unknown[], koszty: [] as unknown[], rozliczenia: [] as unknown[], wpisy: [] as unknown[], tabele: {} as Record<string, Record<string, unknown>[]>, blad: null as unknown }));
 
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
@@ -30,14 +31,14 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
   czytajWersjeProfilu: async () => [m.profil],
 }));
-const ksiega = (rok: number) => ({ rok, faktury: m.faktury as FakturaEwidencji[], wpisy: [], wersje: [m.profil as WersjaProfilu], kursy: new Map() });
+const ksiega = (rok: number) => ({ rok, faktury: m.faktury as FakturaEwidencji[], wersje: [m.profil as WersjaProfilu], kursy: new Map() });
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ewidencja-dane')>()),
-  czytajEwidencje: async (_c: unknown, _t: string, rok: number) => ({ ok: true, ewidencja: zbudujEwidencje(ksiega(rok)) }),
+  czytajEwidencje: async (_c: unknown, _t: string, rok: number) => ({ ok: true, ewidencja: zbudujEwidencje({ ...ksiega(rok), wpisy: m.wpisy as WpisReczny[] }) }),
 }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({
   // Bez `zmianyPodzialu`: zmianę podziału składek musi zobaczyć sam silnik.
-  czytajKpir: async (_c: unknown, _t: string, rok: number) => ({ ok: true, kpir: zbudujKpir({ ...ksiega(rok), koszty: m.koszty as KosztKpir[] }) }),
+  czytajKpir: async (_c: unknown, _t: string, rok: number) => ({ ok: true, kpir: zbudujKpir({ ...ksiega(rok), wpisy: m.wpisy as WpisKpir[], koszty: m.koszty as KosztKpir[] }) }),
 }));
 vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/vat-dane')>()),
@@ -57,12 +58,17 @@ afterAll(() => {
   for (const [rok, p] of Object.entries(Z_PLIKU)) podstaw(Number(rok), p);
 });
 
-const baza = (() => {
-  const l: Record<string, unknown> = {};
-  for (const metoda of ['select', 'eq', 'lte', 'or', 'order']) l[metoda] = () => l;
-  l.range = async () => ({ data: m.rozliczenia, count: m.rozliczenia.length, error: null });
-  return { from: () => l } as unknown as SupabaseClient;
-})();
+/** Rozliczenia bez filtrów; oznaczenia i korekty (Z-087) filtruje jak PostgREST. */
+const baza = {
+  from: (tabela: string) => {
+    let wiersze = (m.tabele[tabela] ?? m.rozliczenia) as Record<string, unknown>[];
+    const zawez = (pole: string, lista: unknown[]) => ((wiersze = m.tabele[tabela] ? wiersze.filter((w) => lista.includes(w[pole])) : wiersze), l);
+    const l: Record<string, unknown> = { eq: (pole: string, w: unknown) => zawez(pole, [w]), in: zawez };
+    for (const metoda of ['select', 'lte', 'or', 'order']) l[metoda] = () => l;
+    l.range = async () => (tabela === 'sprzedaz_majatku' && m.blad ? { data: null, count: null, error: m.blad } : { data: wiersze, count: wiersze.length, error: null });
+    return l;
+  },
+} as unknown as SupabaseClient;
 
 const ustaw = (z: Partial<WersjaProfilu>) =>
   void (m.profil = {
@@ -90,8 +96,9 @@ const zaplata = (okres: string, dzien: string, kwotaGr: number, bezFpGr: number,
     zatwierdzone_o: `${dzien}T10:00:00Z`, zaplacone_o: dzien, spoleczne_bez_fp: bezFpGr,
   });
 
+const czytaj = (miesiac: string) => czytajTenMiesiac(baza, 't1', miesiac, { odbiorca: { biuro: 'pracownik' } });
 async function policz(miesiac: string) {
-  const dane = await czytajTenMiesiac(baza, 't1', miesiac, { odbiorca: { biuro: 'pracownik' } });
+  const dane = await czytaj(miesiac);
   if (!dane.ok) throw new Error(dane.braki.join(' '));
   return {
     zdrowotna: kwotyKlienta(dane).find((p) => p.rodzaj === 'zdrowotna'),
@@ -110,6 +117,9 @@ beforeEach(() => {
   m.faktury = [];
   m.koszty = [];
   m.rozliczenia = [];
+  m.wpisy = [];
+  m.tabele = { invoices: [], sprzedaz_majatku: [] };
+  m.blad = null;
   ustaw({});
 });
 
@@ -307,4 +317,113 @@ it('powód w kwocie klienta biura spełnia NZ-TRESC-04', async () => {
   expect(powod).not.toMatch(
     /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu,
   );
+});
+
+// ─── Z-087: sprzedaż rzeczy używanych w firmie (R-0002-v1, R-0040-v1, R-0042-v2) ───
+
+type Forma = WersjaProfilu['forma'];
+/** `typ`: faktura, wpis w ewidencji albo kolumna KPiR; `ozn`: oznaczony; `do`: korekta tej faktury. */
+type Dok = { id: string; dzien: string; zl: number; typ?: 'wpis' | 'k8' | 'k13'; ozn?: boolean; do?: string };
+
+/** Księgi z dokumentami; oznaczenia zapisuje firma `oznacza` (`null`: nikt). */
+function ustawKsiegi(forma: Forma, dokumenty: readonly Dok[], oznacza: string | null) {
+  m.faktury = [];
+  m.wpisy = [];
+  m.tabele = { invoices: [], sprzedaz_majatku: [] };
+  ustaw({ forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null });
+  for (const { id, dzien, zl, typ, ozn, do: pierwotna = null } of dokumenty) {
+    const kwotaGr = zl * 100;
+    if (typ === 'wpis') m.wpisy.push({ id, dataPrzychodu: dzien, dataWpisu: dzien, dokument: id, kwotaGr, stawkaPb: 300, opis: null, rodzaj: 'inny' } satisfies WpisReczny);
+    else if (typ) m.wpisy.push({ id, data: dzien, dokument: id, kolumna: typ, kwotaGr, opis: null, rodzaj: 'inny' } satisfies WpisKpir);
+    else {
+      m.faktury.push({
+        id, numer: id, dataWystawienia: dzien, dataSprzedazy: dzien, rodzaj: pierwotna ? 'korekta' : 'zwykla', nettoGr: kwotaGr, waluta: 'PLN',
+        numerKsef: null, fp: false, kontrahent, rozliczoneZaliczkiGr: 0, pozycje: null,
+      } satisfies FakturaEwidencji);
+      m.tabele.invoices!.push({ id, tenant_id: 't1', parent_invoice_id: pierwotna });
+    }
+    if (ozn && oznacza) m.tabele.sprzedaz_majatku!.push({ id: `o-${id}`, tenant_id: oznacza, invoice_id: typ ? null : id, ledger_entry_id: typ ? id : null });
+  }
+}
+
+async function wynikMiesiaca(miesiac: string) {
+  const dane = await czytaj(miesiac);
+  if (!dane.ok) throw new Error(dane.braki.join(' '));
+  const z = dane.pozycje.find((p) => p.rodzaj === 'zdrowotna')!;
+  return { zdrowotna: z.ok ? z.kwotaGr : z.brak, reszta: [dane.pozycje.filter((p) => p !== z), dane.wynik.przychodGr, dane.wynik.kosztyGr] };
+}
+
+const zwykla = (dzien: string, zl: number): Dok => ({ id: `zwykla-${dzien}`, dzien, zl });
+const maszyna = (dzien: string, zl: number): Dok => ({ id: 'maszyna', dzien, zl, ozn: true });
+const czescRzeczy = (dzien: string, zl: number): Dok => ({ id: 'koszt', dzien, zl, typ: 'k13', ozn: true });
+const auto: Dok = { id: 'auto', dzien: '2026-05-20', zl: 40_000, ozn: true };
+const kwiecien = [zwykla('2026-04-10', 6_000), maszyna('2026-04-20', 4_000)];
+const zKosztem = [zwykla('2026-04-10', 10_000), czescRzeczy('2026-04-20', 4_000)];
+
+// Kwoty w groszach; tekst to fragment powodu. Liniowy: 4,9 % z 6 000 zł to 294 zł, więc zostaje najniższa składka roku 2026.
+it.each<[string, Forma, string, Dok[], number | string, number | string]>([
+  ['R-0040-v1: auto za 40 000 zł przy 45 000 zł zwykłej sprzedaży', 'ryczalt', '2026-05', [...['01', '02', '03', '04', '05'].map((nr) => zwykla(`2026-${nr}-10`, 9_000)), auto], 83_058, 49_835],
+  ['wpis ręczny działa jak faktura', 'ryczalt', '2026-05', [zwykla('2026-01-10', 45_000), { ...auto, typ: 'wpis' }], 83_058, 49_835],
+  // Zwykła sprzedaż 60 200 zł jest nad progiem; korekty auta (razem -300 zł) nie mogą jej pod niego ściągnąć.
+  ['korekta idzie za oznaczoną fakturą, także korekta korekty', 'ryczalt', '2026-06',
+    [zwykla('2026-01-10', 60_200), auto, { id: 'kor-1', dzien: '2026-06-10', zl: -200, do: 'auto' }, { id: 'kor-2', dzien: '2026-06-20', zl: -100, do: 'kor-1' }], 83_058, 83_058],
+  ['R-0042-v2: dochód 10 000 zł, w tym 4 000 zł ze sprzedaży maszyny', 'skala', '2026-05', kwiecien, 90_000, 54_000],
+  ['ta sama sprzedaż', 'liniowy', '2026-05', kwiecien, 49_000, 43_254],
+  ['koszt niezamortyzowanej części nie obniża dochodu', 'skala', '2026-05', zKosztem, 54_000, 90_000],
+  ['ten sam koszt', 'liniowy', '2026-05', zKosztem, 43_254, 49_000],
+  ['narastająco (Z-086): strata, którą zakrywała sprzedaż maszyny', 'skala', '2026-05',
+    [zwykla('2026-03-10', 1_000), { id: 'towar', dzien: '2026-03-15', zl: 6_000, typ: 'k13' }, maszyna('2026-03-20', 5_000), zwykla('2026-04-10', 10_000)], 90_000, 'marzec 2026'],
+  ['narastająco (Z-086): strata z samego oznaczonego kosztu', 'skala', '2026-05', [czescRzeczy('2026-03-15', 6_000), zwykla('2026-04-10', 10_000)], 'marzec 2026', 90_000],
+  ['styczeń: oznaczenie z grudnia poprzedniego roku', 'skala', '2027-01', [zwykla('2026-12-10', 6_000), maszyna('2026-12-20', 4_000)], 90_000, 54_000],
+])('%s (%s, składka za %s)', async (_nazwa, forma, miesiac, dokumenty, przed, po) => {
+  const jak = (v: number | string) => (typeof v === 'number' ? v : expect.stringContaining(v));
+  // Oznaczenie innej firmy niczego nie zmienia.
+  ustawKsiegi(forma, dokumenty, 'inna-firma');
+  const bez = await wynikMiesiaca(miesiac);
+  expect(bez.zdrowotna).toEqual(jak(przed));
+  ustawKsiegi(forma, dokumenty, 't1');
+  const z = await wynikMiesiaca(miesiac);
+  expect(z.zdrowotna).toEqual(jak(po));
+  // Przychód, koszty, podatek i składki społeczne bez zmian.
+  expect(z.reszta).toEqual(bez.reszta);
+});
+
+it('niezmiennik: składka jak z ksiąg bez oznaczonych dokumentów, a reszta jak bez oznaczeń', async () => {
+  const dokument = fc.record({
+    dzien: fc.integer({ min: 1, max: 8 }).map((nr) => `2026-0${nr}-15`),
+    zl: fc.integer({ min: 1, max: 30_000 }),
+    typ: fc.constantFrom(undefined, 'k8' as const, 'k13' as const),
+    ozn: fc.boolean(),
+  });
+  await fc.assert(
+    fc.asyncProperty(fc.constantFrom('skala' as const, 'liniowy' as const), fc.array(dokument, { minLength: 1, maxLength: 12 }), async (forma, lista) => {
+      const dokumenty = lista.map((d, i) => ({ ...d, id: `d${i}` }));
+      const licz = (jakie: Dok[], oznacza: string | null) => {
+        ustawKsiegi(forma, jakie, oznacza);
+        return wynikMiesiaca('2026-09');
+      };
+      const z = await licz(dokumenty, 't1');
+      expect(z.zdrowotna).toEqual((await licz(dokumenty.filter((d) => !d.ozn), null)).zdrowotna);
+      expect(z.reszta).toEqual((await licz(dokumenty, null)).reszta);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+it('błąd bazy: żadnej kwoty i ponowienie zadania; przed wgraniem 00252 kwota jak bez oznaczeń', async () => {
+  ustawKsiegi('skala', [zwykla('2026-04-10', 10_000)], null);
+  m.blad = { code: '57014', message: 'timeout' };
+  expect(await czytaj('2026-05')).toMatchObject({ ok: false, braki: [BLAD_ODCZYTU_OZNACZEN], bladOdczytu: true });
+  m.blad = { code: 'PGRST205', message: 'brak tabeli' };
+  expect((await wynikMiesiaca('2026-05')).zdrowotna).toBe(90_000);
+});
+
+it('czego program nie wie: uwaga tylko przy składce zdrowotnej z kwotą, a zakres modułu mówi o zawieszeniu', async () => {
+  const uwagi = async () => kwotyKlienta(await czytaj('2026-05')).filter((p) => 'uwaga' in p);
+  ustawKsiegi('skala', [zwykla('2026-04-10', 10_000)], null);
+  expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
+  ustawKsiegi('skala', [czescRzeczy('2026-03-15', 6_000), zwykla('2026-04-10', 10_000)], null);
+  expect(await uwagi()).toEqual([]);
+  for (const slowo of [/oznaczon/, /zawiesz/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowo);
+  expect(ZAKRES_V1_WARUNKI.join(' ')).toMatch(/zawieszon/);
 });
