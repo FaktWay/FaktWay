@@ -14,6 +14,7 @@ import { NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-r
 import type { WynikKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
+import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 /**
  * KPiR w zakładce „Ewidencja” przy skali i liniowym (plan księgowości JDG,
@@ -315,6 +316,9 @@ function PlikJpkPkpir({
   const doDnia = koniecMiesiaca < dzis ? koniecMiesiaca : dzis;
   const okres = `od ${formatIsoDatePl(od)} do ${formatIsoDatePl(doDnia)}`;
 
+  // Z-107: tych zaliczek nie ma w pliku, więc zdanie stoi także wtedy, gdy plik byłby pusty.
+  const czekajace = od > dzis ? null : zdanieCzekajacychZaliczek(kpir, doDnia);
+
   let tresc: React.ReactNode;
   if (od > dzis) {
     tresc = <p className="text-sm">Plik za {rok} r. powstanie po rozpoczęciu roku.</p>;
@@ -350,6 +354,7 @@ function PlikJpkPkpir({
       <CardContent className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">Plik JPK_PKPIR</h2>
         {tresc}
+        {czekajace ? <p className="text-sm">{czekajace}</p> : null}
       </CardContent>
     </Card>
   );
