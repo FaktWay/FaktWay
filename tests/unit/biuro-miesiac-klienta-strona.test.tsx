@@ -305,7 +305,7 @@ describe('wyjątki', () => {
     expect(host.querySelector('a[href^="/expenses"]')).toBeNull();
     await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
     expect(m.przelacz).toHaveBeenCalledExactlyOnceWith(T);
-    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}`);
+    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
   });
 
   it.each([
@@ -905,6 +905,25 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 85_894)), ...po } });
       expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
     });
+  });
+});
+
+describe('samochód z innego kraju UE (Z-095)', () => {
+  const auto = { expenses: [koszt(30, { document_number: 'RE-18' })], pojazdy_z_ue: [{ expense_id: id(30), tenant_id: T, stan: 'czeka', fakty: {}, fakty_zmieniono_o: null }] };
+
+  it.each(['dzialalnosc', 'spolka'] as const)('%s: sprawa z tego miesiąca ma formularz, a bez sprawy sekcji nie ma', async (rodzaj) => {
+    await otworz({ rodzaj, tabele: auto });
+    expect(sekcja('Samochód z innego kraju UE')?.textContent).toContain('Dokument RE-18 z 10.11.2026');
+    expect(sekcja('Samochód z innego kraju UE')?.querySelector('form')).not.toBeNull();
+    await otworz({ rodzaj });
+    expect(sekcja('Samochód z innego kraju UE')).toBeNull();
+    expect(tekst()).not.toContain('innego kraju UE');
+  });
+
+  it('błąd odczytu to komunikat z 14 dniami, a reszta strony zostaje', async () => {
+    await otworz({ tabele: auto, pada: ['pojazdy_z_ue'] });
+    expect(tekst()).toMatch(/Nie udało się sprawdzić, czy w tym miesiącu jest samochód z innego kraju UE\. Część terminów .* 14 dni/);
+    expect(sekcja('Lista kontrolna')).not.toBeNull();
   });
 });
 

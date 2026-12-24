@@ -7,6 +7,7 @@ import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
+import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
@@ -19,6 +20,7 @@ import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
 import { Odpowiedzi } from './_components/odpowiedzi';
+import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
 import { Zatwierdzenie } from './_components/zatwierdzenie';
 
@@ -47,7 +49,11 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   await wymagajDostepuDoBiura();
   const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(zAdresu);
-  const [wynik, odpowiedzi] = await Promise.all([czytajMiesiacKlienta(tenantId, miesiac), czytajOdpowiedziKlienta(tenantId, miesiac)]);
+  const [wynik, odpowiedzi, pojazdy] = await Promise.all([
+    czytajMiesiacKlienta(tenantId, miesiac),
+    czytajOdpowiedziKlienta(tenantId, miesiac),
+    czytajSprawyPojazdow(tenantId, miesiac),
+  ]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
   const powrot = (
@@ -103,6 +109,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         />
       </div>
       <Certyfikat firma={dane.firma} />
+      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {spolka ? (
         <>
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
