@@ -71,6 +71,6 @@ describe('artykuł „Zmiany od 1 stycznia 2027 r.”', () => {
   });
 
   it('data aktualizacji w nagłówku to dzień tej zmiany', () => {
-    expect(ARTYKUL).toMatch(/updated: "2026-11-1[6-9]"/);
+    expect(ARTYKUL).toMatch(/updated: "2026-12-24"/);
   });
 });

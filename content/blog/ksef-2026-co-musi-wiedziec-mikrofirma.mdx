@@ -1,6 +1,6 @@
 ---
 title: 'KSeF 2026: co musi wiedzieć mikrofirma'
-description: 'Terminy, kary i to, co realnie trzeba zrobić przed lutym. Bez urzędowego żargonu.'
+description: 'Terminy, kary i to, co realnie trzeba zrobić. Bez urzędowego żargonu.'
 date: '2026-04-15'
 readTime: 7
 tags:
@@ -9,34 +9,50 @@ tags:
   - obowiązki
 ---
 
-KSeF (Krajowy System e-Faktur) to ministerski system odbioru faktur, który od **1 lutego 2026 r.** staje się **obowiązkowy** dla wszystkich firm w Polsce wystawiających faktury VAT, w kolejnych falach, zależnie od skali i statusu VAT. Dla mikrofirmy jedno jest pewne: długo nie da się już „obchodzić” tematu papierem ani PDF-em wysłanym mailem poza oficjalnym kanałem.
+*Aktualizacja: 24 grudnia 2026 r. Poprawiliśmy terminy i opis kar według ustawy o VAT. To informacja ogólna, nie porada podatkowa.*
 
-Nie ma sensu udawać, że to tylko „kolejna integracja API”. KSeF zmienia moment, w którym faktura staje się dokumentem o skutkach prawnych: numer referencyjny, status w systemie MF, możliwość weryfikacji przez kontrahenta. Jeśli Twoja faktura nie przejdzie tej ścieżki, ryzykujesz spór o zapłatę, korektę i stratę czasu, czyli dokładnie to, czego mikrofirma nie potrzebuje.
+KSeF (Krajowy System e-Faktur) to państwowy system do wystawiania i odbierania faktur. Obowiązek wystawiania w nim faktur wchodził w 2026 r. etapami, zależnie od wielkości sprzedaży.
+
+Nie ma sensu udawać, że to tylko „kolejna integracja API”: KSeF wyznacza też datę faktury. Fakturę ustrukturyzowaną uznaje się co do zasady za wystawioną w dniu przesłania do KSeF, a za otrzymaną w KSeF w dniu, w którym system nadał jej numer (art. 106na ust. 1 i 3 ustawy o VAT).
 
 ## Najważniejsze daty
 
-- **1 lutego 2026**: obowiązek dla podatników o obrocie powyżej 200 mln PLN (pierwsza fala).
-- **1 kwietnia 2026**: obowiązek dla pozostałych czynnych podatników VAT (typowa mikrofirma na VAT zwykle wpada tutaj).
-- **1 października 2026**: obowiązek dla podatników zwolnionych z VAT (jeśli wystawiasz faktury z oznaczeniem „zwolnione”, sprawdź z księgową, czy dotyczy Cię ta fala).
+- **Od 1 lutego 2026 r.**: firmy, u których sprzedaż z podatkiem przekroczyła w 2024 r. 200 mln zł (art. 145l ustawy o VAT).
+- **Od 1 kwietnia 2026 r.**: pozostali podatnicy (art. 145l i 145m).
+- **Do 31 grudnia 2026 r.**: wyjątek dla małej sprzedaży. Poza KSeF można wystawiać faktury, jeśli sprzedaż z podatkiem na takich fakturach nie przekracza w danym miesiącu 10 000 zł (art. 145m ust. 1). Prawo do wystawiania poza KSeF traci się od faktury, którą przekroczono ten limit (art. 145m ust. 2).
 
-Po wejściu obowiązku dla Twojej grupy **faktura VAT wystawiona poza KSeF jest prawnie nieważna** w rozumieniu przepisów o KSeF: nabywca może podnieść zarzut i **odmówić zapłaty** do czasu wyjaśnienia statusu dokumentu. To nie jest dyskusja „marketingowej wygody”, tylko ryzyko operacyjne: opóźnienie wpływu środków, konieczność ponownego wystawienia dokumentu, czasem korekta łańcucha zakupowego u kontrahenta.
+Osobnego terminu dla firm zwolnionych z VAT ustawa nie ma. Obowiązek z art. 106ga ust. 1 dotyczy podatników, a wyjątki wymienia ust. 2. Są tam m.in. faktury dla osób fizycznych, które nie prowadzą działalności gospodarczej (pkt 4), i faktury podatników ze zwolnieniem z art. 113a ust. 1, czyli firm z siedzibą w innym państwie UE (pkt 6).
 
-## Kary i konsekwencje: bez paniki, ale z głową
+Źródła: [ustawa o VAT, tekst jednolity, Dz.U. 2026 poz. 1263](https://isap.sejm.gov.pl/isap.nsf/DocDetails.xsp?id=WDU20260001263), [ustawa z 6 listopada 2026 r., Dz.U. 2026 poz. 1745](https://isap.sejm.gov.pl/isap.nsf/DocDetails.xsp?id=WDU20260001745), [Ministerstwo Finansów, „Zakres obowiązkowego KSeF”](https://ksef.podatki.gov.pl/informacje-ogolne-ksef-20/zakres-obowiazkowego-ksef/).
 
-Ustawodawca wiązał KSeF z sankcjami administracyjnymi: od grzywien po ograniczenia w rozliczeniu VAT, gdy dokument nie spełnia wymogów strukturalnych FA(3) albo nie został poprawnie przyjęty przez system. W praktyce mikrofirma najczęściej „płaci” **czasem pracy** i **kosztem błędu**: cofnięcie wysyłki, poprawka NIP-u, zła stawka VAT na pozycji, brak zgodności z XSD: każda z tych rzeczy blokuje moment, w którym faktura zaczyna żyć jako dowód w sprawie o zapłatę.
+## Kary: od 1 stycznia 2028 r.
+
+Przepisy o karach pieniężnych za błędy związane z KSeF wchodzą w życie **1 stycznia 2028 r.** Wcześniej miał to być 1 stycznia 2027 r., a termin przesunęła ustawa z 6 listopada 2026 r. (Dz.U. 2026 poz. 1745, art. 2).
+
+Karę nakłada w drodze decyzji naczelnik urzędu skarbowego, gdy podatnik wbrew obowiązkowi:
+
+- nie wystawi faktury w KSeF,
+- wystawi fakturę offline, w czasie awarii albo niedostępności KSeF niezgodnie z urzędowym wzorem,
+- nie prześle takiej faktury do KSeF w terminie.
+
+Kara wynosi do 100% podatku z faktury wystawionej poza KSeF, a gdy faktura nie ma podatku, do 18,7% kwoty należności z tej faktury (art. 106ni ust. 1).
+
+Za niewystawienie faktury w KSeF nie wszczyna się postępowania o przestępstwo skarbowe ani wykroczenie skarbowe (art. 106ni ust. 4).
+
+Na co dzień mikrofirma najczęściej „płaci” **czasem pracy** i **kosztem błędu**: poprawką NIP-u, złą stawką VAT na pozycji albo ponowną wysyłką, bo fakturę niezgodną ze wzorem KSeF odrzuca (art. 106nd ust. 2 pkt 10 lit. b).
 
 Dlatego sensowne podejście to nie „minimalna zgodność”, tylko **pre-walidacja przed wysyłką** i **monitoring statusu po stronie MF** (czy dokument rzeczywiście został przyjęty, a nie utknął na fałszywie pozytywnym komunikacie). W FaktWay traktujemy to jako standard, nie dodatek, bo koszt jednej pomyłki często przewyższa miesięczny abonament oprogramowania.
 
 ## Co to znaczy w praktyce dla JDG
 
 1. **Kontrahent oczekuje numeru KSeF**: w mailu z fakturą warto podać link lub numer referencyjny; coraz więcej biur rachunkowych weryfikuje status przed zaksięgowaniem kosztu.
-2. **KSeF ≠ tylko wysyłka**: musisz mieć proces na **UPO**, archiwizację XML/PDF i spójność z KPiR (data, kwoty, kontrahenci).
+2. **KSeF ≠ tylko wysyłka**: warto mieć proces na **UPO**, archiwizację XML/PDF i spójność z KPiR (data, kwoty, kontrahenci).
 3. **Awarie MF się zdarzają**: warto mieć plan B (np. tryb offline zgodny z komunikatami resortu), żeby nie zatrzymać obiegu dokumentów w dniu, gdy „wszyscy naraz” próbują wysłać faktury.
 
 ### Najczęstsze pytania mikrofirm
 
 **Czy mogę jeszcze wystawiać PDF-y mailem?**  
-Tylko w okresie, gdy nie obowiązuje Cię jeszcze dana fala KSeF, i tylko wtedy, gdy przepisy przewidują wyjątek. Po starcie obowiązku dla Twojej grupy **ścieżka KSeF jest właściwa**.
+Zamiast faktury w KSeF tylko wtedy, gdy ustawa przewiduje wyjątek: do 31 grudnia 2026 r. przy małej sprzedaży (limit 10 000 zł miesięcznie opisany wyżej) albo stale w przypadkach z art. 106ga ust. 2, np. dla osoby fizycznej, która nie prowadzi działalności gospodarczej.
 
 **Czy muszę mieć księgową „pod telefonem” 24/7?**  
 Nie, ale musisz mieć **oprogramowanie**, które nie wymaga od Ciebie bycia ekspertem od XSD. Im mniej niezrozumiałych komunikatów z ministerstwa, tym spokojniejszy wieczór.
