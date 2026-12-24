@@ -1,11 +1,8 @@
 /**
- * Pulpit aplikacji na prawdziwym koncie (Z-045). Logika leży w pliku bez React
- * Native (`mobile/src/lib/pulpit.ts`) i działa na odpowiedziach `GET /pulpit`
- * i `GET /ksiegowosc`. Ekran jest w osobnym workspace, więc to, czego używa,
- * sprawdza odczyt źródła (jak `mobile-pasek-formularza-duzy-tekst.test.ts`).
- *
- * Czerwone przed zmianą: prawdziwe konto widziało na Pulpicie przykładowy
- * „Zysk w listopadzie”, przykładowe terminy i inicjały.
+ * Pulpit aplikacji na prawdziwym koncie (Z-045): decyzje ekranu z odpowiedzi
+ * `GET /pulpit` i `GET /ksiegowosc`. Ekran jest w osobnym workspace, więc to,
+ * czego używa, sprawdza odczyt źródła. Przed zmianą prawdziwe konto widziało
+ * przykładowy „Zysk w listopadzie” i przykładowe terminy.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

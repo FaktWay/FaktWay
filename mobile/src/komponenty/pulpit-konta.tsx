@@ -1,10 +1,7 @@
 /**
- * Pulpit prawdziwego konta (Z-045): układ jak na danych przykładowych, ale
- * każda liczba przychodzi z serwera albo z bazy. Wynik miesiąca z
- * `GET /pulpit`, „Do przejrzenia” z listy wydatków, „Nadchodzące” z
- * „Ten miesiąc” (`GET /ksiegowosc`). Czego nie ma, tego ekran nie zastępuje
- * przykładem: ten plik nie importuje danych przykładowych (pilnuje
- * `tests/unit/mobile-pulpit.test.ts`).
+ * Pulpit prawdziwego konta (Z-045): wynik miesiąca z `GET /pulpit`, „Do
+ * przejrzenia” z listy wydatków, „Nadchodzące” z `GET /ksiegowosc`. Czego nie
+ * ma, tego ekran nie zastępuje przykładem (pilnuje `tests/unit/mobile-pulpit.test.ts`).
  */
 import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useEffectEvent, useRef } from 'react';
