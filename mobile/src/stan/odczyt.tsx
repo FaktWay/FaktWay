@@ -82,6 +82,16 @@ export function wpiszOdczyt<T>(konto: string, firma: string, sciezka: string, da
 }
 
 /**
+ * Zmiana w odczycie, który już jest w pamięci (np. pytanie z odpowiedzią schodzi z listy, Z-030): ekrany
+ * widzą ją od razu, a nowa wersja pyta serwer jeszcze raz i odrzuca odpowiedź sprzed zapisu.
+ */
+export function zmienOdczyt<T>(konto: string, firma: string, sciezka: string, zmiana: (dane: T) => T): void {
+  const klucz = kluczOdczytu(konto, firma, sciezka);
+  const wpis = wpisy.get(klucz);
+  if (wpis?.dane !== undefined) ustaw(klucz, { ...wpis, dane: zmiana(wpis.dane as T), wersja: wpis.wersja + 1 });
+}
+
+/**
  * `GET /api/mobile/v1/{sciezka}` w wybranej firmie. `sciezka: null`: jeszcze
  * nie pytamy. Błąd przy starych danych zostawia dane i dopisuje zdanie
  * (`blad`), bez szkieletu.

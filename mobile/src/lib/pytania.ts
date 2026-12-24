@@ -1,0 +1,149 @@
+/**
+ * Pytania od biura (Z-030): które pytanie jest na ekranie, licznik, przyciski i wysłanie
+ * odpowiedzi. Bez React Native: czyta go test strony (`tests/unit/mobile-pytania.test.ts`),
+ * stąd importy względne. Treść pytań i odpowiedzi układa serwer (Z-007, Z-052).
+ */
+import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz, type OdpowiedzNaPytanieZadanie, type PytaniaOdpowiedz, type PytanieOdBiura } from './api/kontrakt-pytania';
+import type { Wynik } from './api/rdzen';
+import { odmiana } from './wiecej';
+
+export const SCIEZKA_PYTAN = 'biuro/pytania';
+
+/**
+ * Jedno otwarcie ekranu pytań. Kolejność jest stała, żeby odświeżenie listy w tle nie
+ * podmieniło pytania pod palcem; `odpowiedziane` zostają w kolejności i w liczniku.
+ */
+export type Przebieg = { kolejnosc: string[]; odpowiedziane: string[]; biezace: string | null };
+
+export const POCZATEK: Przebieg = { kolejnosc: [], odpowiedziane: [], biezace: null };
+
+/** Pierwsze pytanie bez odpowiedzi za `po` (w kółko, na końcu samo `po`); `null`, gdy takich nie ma. */
+function kolejne(kolejnosc: string[], odpowiedziane: string[], po: string | null): string | null {
+  const od = po === null ? 0 : kolejnosc.indexOf(po) + 1;
+  return [...kolejnosc.slice(od), ...kolejnosc.slice(0, od)].find((id) => !odpowiedziane.includes(id)) ?? null;
+}
+
+/**
+ * Stan po odświeżeniu listy: nowe pytania na koniec, zamknięte gdzie indziej znikają.
+ * Bez zmian oddaje ten sam obiekt (ekran woła to przy rysowaniu).
+ */
+export function zgraj(s: Przebieg, pytania: readonly PytanieOdBiura[]): Przebieg {
+  const naLiscie = pytania.map((p) => p.id);
+  const zostaje = (id: string) => s.odpowiedziane.includes(id) || naLiscie.includes(id);
+  const nowe = naLiscie.filter((id) => !s.kolejnosc.includes(id));
+  const kolejnosc = [...s.kolejnosc.filter(zostaje), ...nowe];
+  let { biezace } = s;
+  if (biezace === null || !zostaje(biezace) || s.odpowiedziane.includes(biezace)) {
+    // Miejsce po zniknięciu pytania: liczy się dawna kolejność.
+    const dawna = [...s.kolejnosc, ...nowe];
+    biezace = kolejne(dawna, [...s.odpowiedziane, ...dawna.filter((id) => !zostaje(id))], biezace);
+  }
+  const bezZmian = biezace === s.biezace && kolejnosc.length === s.kolejnosc.length && nowe.length === 0;
+  return bezZmian ? s : { ...s, kolejnosc, biezace };
+}
+
+/** Odpowiedź jest zapisana: następne pytanie albo koniec (`biezace: null`). */
+export function poOdpowiedzi(s: Przebieg, id: string): Przebieg {
+  if (s.odpowiedziane.includes(id)) return s;
+  const odpowiedziane = [...s.odpowiedziane, id];
+  if (!s.kolejnosc.includes(id)) {
+    // Odświeżona lista wróciła przed odpowiedzią i pytanie już zeszło: wraca do licznika przed bieżącym.
+    const miejsce = s.biezace === null ? s.kolejnosc.length : s.kolejnosc.indexOf(s.biezace);
+    return { ...s, odpowiedziane, kolejnosc: [...s.kolejnosc.slice(0, miejsce), id, ...s.kolejnosc.slice(miejsce)] };
+  }
+  return { ...s, odpowiedziane, biezace: s.biezace === id ? kolejne(s.kolejnosc, odpowiedziane, id) : s.biezace };
+}
+
+/** „Następne”: inne pytanie bez odpowiedzi na to. Potrzebne po dodaniu zdjęcia i osobie, która tylko ogląda. */
+export function nastepne(s: Przebieg): Przebieg {
+  return { ...s, biezace: kolejne(s.kolejnosc, s.odpowiedziane, s.biezace) };
+}
+
+export function licznik(s: Przebieg): string {
+  return `Pytanie ${s.kolejnosc.indexOf(s.biezace ?? '') + 1} z ${s.kolejnosc.length}`;
+}
+
+export const ileBezOdpowiedzi = (s: Przebieg): number => s.kolejnosc.length - s.odpowiedziane.length;
+
+type Odczyt = { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: PytaniaOdpowiedz; blad?: string };
+
+/** Pytania do pokazania; wyłączona funkcja nie pokazuje nic. */
+export const pytaniaDoPokazania = (dane: PytaniaOdpowiedz | undefined): PytanieOdBiura[] => (dane?.wlaczone ? dane.pytania : []);
+
+/** Wiersz na Pulpicie; `null`: bez wiersza. Nieudany odczyt ma swój, bo brak wiersza znaczy „biuro o nic nie pyta”. */
+export function wierszPytan(odczyt: Odczyt | null): { rodzaj: 'pytania'; tytul: string } | { rodzaj: 'blad'; zdanie: string } | null {
+  if (!odczyt) return null;
+  if (!odczyt.dane) return odczyt.stan === 'blad' ? { rodzaj: 'blad', zdanie: odczyt.blad ?? 'Spróbuj ponownie za chwilę.' } : null;
+  const ile = pytaniaDoPokazania(odczyt.dane).length;
+  return ile > 0 ? { rodzaj: 'pytania', tytul: odmiana(ile, ['pytanie od biura', 'pytania od biura', 'pytań od biura']) } : null;
+}
+
+export type PrzyciskPytania = {
+  tytul: string;
+  wyglad: 'glowny' | 'drugorzedny' | 'tekst';
+  akcja: { rodzaj: 'odpowiedz'; id: string } | { rodzaj: 'koszt'; id: string } | { rodzaj: 'zdjecie' };
+};
+
+/** Przyciski w kolejności na ekranie. Wszystkie zostają w aplikacji: odpowiedź, formularz kosztu albo zdjęcie. */
+export function przyciskiPytania(p: PytanieOdBiura, mozeOdpowiadac: boolean): PrzyciskPytania[] {
+  if (!mozeOdpowiadac) return [];
+  const odpowiedzi = (wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania[] =>
+    p.odpowiedzi.filter((o) => o.id !== ID_ODPOWIEDZI.nieWiem).map((o) => ({ tytul: o.etykieta, wyglad, akcja: { rodzaj: 'odpowiedz', id: o.id } }));
+  const nieWiem = p.odpowiedzi
+    .filter((o) => o.id === ID_ODPOWIEDZI.nieWiem)
+    .map((o): PrzyciskPytania => ({ tytul: o.etykieta, wyglad: 'tekst', akcja: { rodzaj: 'odpowiedz', id: o.id } }));
+
+  if (p.rodzaj === 'expense.review') {
+    const formularz = (tytul: string, wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania[] => (p.kosztId ? [{ tytul, wyglad, akcja: { rodzaj: 'koszt', id: p.kosztId } }] : []);
+    // Pusta lista odpowiedzi: koszt bez kursu waluty, nie ma czego potwierdzić.
+    return p.odpowiedzi.length === 0 ? formularz('Uzupełnij kwotę w złotych', 'glowny') : [...odpowiedzi('glowny'), ...nieWiem, ...formularz('Popraw', 'drugorzedny')];
+  }
+  if (p.rodzaj === 'expense.missing') return [{ tytul: 'Dodaj zdjęcie', wyglad: 'glowny', akcja: { rodzaj: 'zdjecie' } }, ...odpowiedzi('drugorzedny'), ...nieWiem];
+  // Równorzędne odpowiedzi: żadna nie jest podpowiedziana kolorem.
+  return [...odpowiedzi('drugorzedny'), ...nieWiem];
+}
+
+/** Lista bez pytania, na które serwer właśnie przyjął odpowiedź. */
+export function bezPytania(dane: PytaniaOdpowiedz, id: string): PytaniaOdpowiedz {
+  return { ...dane, pytania: dane.pytania.filter((p) => p.id !== id) };
+}
+
+/** Co ekran robi po wysłaniu. `ponow`: ta sama odpowiedź może się udać za drugim razem. */
+export type SkutekOdpowiedzi = { rodzaj: 'zapisana' } | { rodzaj: 'nieaktualne'; zdanie: string } | { rodzaj: 'nieudana'; zdanie: string; ponow: boolean };
+
+/** Skąd idzie odpowiedź i co robi z listą: konto (API) albo dane przykładowe (`stan/pytania.tsx`). */
+export type Wysylka = {
+  zapytaj: (sciezka: string, opcje: { metoda: 'POST'; cialo: OdpowiedzNaPytanieZadanie; firmaEkranu: string | null }) => Promise<Wynik<OdpowiedzNaPytanieOdpowiedz>>;
+  /** Odpowiedź zapisana: pytanie schodzi z listy. */
+  usun: (id: string) => void;
+  /** Lista na ekranie jest nieaktualna: wczytaj ją od nowa. */
+  odNowa: () => void;
+};
+
+/**
+ * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i
+ * oddaje `null`: blokada jest tutaj, bo stan przycisku zmienia się dopiero przy następnym rysowaniu.
+ * Ponowienie po zerwanym połączeniu jest bezpieczne, serwer nie zapisze odpowiedzi drugi raz.
+ */
+export function utworzWysylanie() {
+  let trwa = false;
+  return async (z: Wysylka, p: PytanieOdBiura, odpowiedz: string, firmaEkranu: string | null): Promise<SkutekOdpowiedzi | null> => {
+    if (trwa) return null;
+    trwa = true;
+    try {
+      const w = await z.zapytaj(`${SCIEZKA_PYTAN}/${encodeURIComponent(p.id)}/odpowiedz`, { metoda: 'POST', cialo: { wersja: p.wersja, odpowiedz }, firmaEkranu });
+      if (w.ok) {
+        z.usun(p.id);
+        return { rodzaj: 'zapisana' };
+      }
+      if (w.blad.rodzaj !== 'odmowa') return { rodzaj: 'nieudana', zdanie: w.blad.komunikat, ponow: true };
+      z.odNowa();
+      if (w.blad.kod === 'question_closed' || w.blad.kod === 'not_found') {
+        return { rodzaj: 'nieaktualne', zdanie: 'To pytanie ma już odpowiedź albo się zmieniło. Lista pytań wczytuje się od nowa.' };
+      }
+      return { rodzaj: 'nieudana', zdanie: w.blad.komunikat, ponow: false };
+    } finally {
+      trwa = false;
+    }
+  };
+}
