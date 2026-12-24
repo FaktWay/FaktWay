@@ -52,6 +52,8 @@ BEGIN
 END;
 $$;
 
+-- Tylko INSERT: process-ocr zapisuje koszt razem z ocr_extracted_data, a późniejsza zmiana tego pola
+-- (potwierdzenie złotych) nie może otworzyć sprawy, którą ktoś już wyłączył.
 DROP TRIGGER IF EXISTS trg_expenses_pojazd_z_ue ON public.expenses;
 CREATE TRIGGER trg_expenses_pojazd_z_ue
   AFTER INSERT ON public.expenses
@@ -136,7 +138,8 @@ BEGIN
   END IF;
 
   IF v_jest.stan = p_stan THEN RETURN 'bez_zmian'; END IF;
-  -- Załatwionej sprawy przełącznik klienta nie otwiera ani nie zdejmuje.
+  -- Czekającą sprawę klient może zdjąć (pomyłka odczytu, kryterium 2 zadania), ze śladem w dzienniku.
+  -- Załatwionej nie otwiera ani nie zdejmuje.
   IF (p_stan = 'zalatwione' OR v_jest.stan = 'zalatwione') AND NOT v_jest.moze_zamknac THEN
     RETURN 'tylko_biuro';
   END IF;

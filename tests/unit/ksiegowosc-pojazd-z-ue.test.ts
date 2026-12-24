@@ -5,7 +5,7 @@ import { getCosts } from '@/lib/dashboard/costs';
 import type { Row, Tables } from '@/lib/demo/fake-postgrest';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { ODMOWA_POJAZDU_Z_UE, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { bezPojazdowZUe, ODMOWA_POJAZDU_Z_UE, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
 import { getKpirData } from '@/lib/reports/kpir-data';
@@ -85,9 +85,9 @@ async function kpir(rok = 2027) {
   if (!wynik.ok) throw new Error(wynik.komunikat);
   return { koszty: wynik.kpir.wiersze.map((w) => [w.dowod, w.kwoty.k13]), braki: wynik.kpir.braki };
 }
-const eksport = (od = '2027-01-01', doDnia = '2027-01-31') =>
+const eksport = (od = '2027-01-01', doDnia = '2027-01-31', okresVat = false) =>
   fetchInvoicesForExport(
-    { tenantId: FIRMA, periodStart: od, periodEnd: doDnia, direction: 'both', includeExpenses: true, includeCorrections: true },
+    { tenantId: FIRMA, periodStart: od, periodEnd: doDnia, direction: 'both', includeExpenses: true, includeCorrections: true, okresVat },
     klient() as unknown as Parameters<typeof fetchInvoicesForExport>[1],
   );
 
@@ -134,6 +134,20 @@ describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', 
     } };
     const wynik = await czytajKpir(wTrakcie as unknown as SupabaseClient, FIRMA, 2027, { wersje: [SKALA] });
     expect(wynik.ok && wynik.kpir.braki.map((b) => b.dokument)).toEqual(['RE-2027-18']);
+  });
+
+  it('JPK_V7M (okresVat): samochód z 28.12.2026 należy do grudnia, a w styczniu nie ma ani jego, ani VAT', async () => {
+    tabele.expenses = [samochod({ issue_date: '2026-12-28', vat_amount: 1_000, vat_deductible_amount: 1_000 }), koszt('zwykly')];
+    await expect(eksport('2026-12-01', '2026-12-31', true)).rejects.toThrow('RE-2027-18 z 28.12.2026');
+    expect((await eksport('2027-01-01', '2027-01-31', true)).expenses.map((e) => [e.id, e.vatDeductibleAmount])).toEqual([['zwykly', 23]]);
+  });
+
+  it('samochód spoza okna dat, który trafił do odczytu, też zatrzymuje okres, a załatwiony wypada', async () => {
+    const auto = { id: 'auto' };
+    const okres = { od: '2027-02-01', doDnia: '2027-02-28', koszty: [auto, { id: 'zwykly' }] };
+    await expect(bezPojazdowZUe(klient(), FIRMA, okres)).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+    tabele.pojazdy_z_ue = [sprawa('zalatwione')];
+    expect(await bezPojazdowZUe(klient(), FIRMA, okres)).toEqual([{ id: 'zwykly' }]);
   });
 
   it('raport KPiR jest wstrzymany, a koszt nie jest w tabeli', async () => {
