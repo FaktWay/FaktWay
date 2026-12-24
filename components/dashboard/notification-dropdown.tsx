@@ -73,7 +73,10 @@ const KIND_ICONS: Record<AppNotificationKind, typeof RiNotification3Line> = {
   // Wpłata do faktury (krok 8.1, część 3, 00197).
   payment_received: RiHandCoinLine,
   // Koszt „Do poprawy” od księgowej (krok 6.2, część 5a, 00214).
-  expense_needs_changes: RiFileEditLine
+  expense_needs_changes: RiFileEditLine,
+  // Od biura rachunkowego (Z-033, 00249); bez linku, bo ekrany są w aplikacji na telefon.
+  biuro_pytania: RiChat3Line,
+  biuro_kwoty: RiCalendarEventLine
 }
 
 /** „1 nowe”, „3 nowe”, „5 nowych”, „22 nowe” (polska odmiana liczebnika). */

@@ -13,6 +13,7 @@ import { brakiKpirOkresu, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkresu, type Kpir, 
 import { NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
 import type { WynikKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
+import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
 
 /**
  * KPiR w zakładce „Ewidencja” przy skali i liniowym (plan księgowości JDG,
@@ -101,11 +102,11 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
             </AlertDescription>
           </Alert>
         ) : null}
-        {pominiete.length > 0 ? (
-          <p className="text-muted-foreground text-xs">
-            Poza księgą: {pominiete.map((p) => p.numer).join(', ')}. {pominiete[0].powod}
+        {zdaniaPominietych('Poza księgą', pominiete).map((zdanie) => (
+          <p key={zdanie} className="text-muted-foreground text-xs">
+            {zdanie}
           </p>
-        ) : null}
+        ))}
         {wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu KPiR nie ma wpisów.</p>
         ) : (

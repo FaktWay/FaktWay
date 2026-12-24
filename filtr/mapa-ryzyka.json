@@ -159,6 +159,7 @@
         "lib/ksiegowosc/{ten-miesiac,ten-miesiac-dane,miesiac-strony,zaplata-reczna,ten-miesiac-zapis,przelew}.ts",
         "lib/biuro/widok-kwot.ts",
         "lib/biuro/kwoty-miesiaca.ts",
+        "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "lib/api/mobile/{kwoty-biura,kontrakt-kwoty-biura}.ts",
@@ -888,8 +889,10 @@
         "lib/push/sender.ts",
         "lib/email/send.ts",
         "lib/app-notifications/**",
+        "lib/biuro/powiadomienia.ts",
         "lib/jobs/runners/{app-notifications,new-login-mail}.ts",
-        "supabase/migrations/{00187,00188,00197}_*.sql"
+        "supabase/migrations/{00187,00188,00197}_*.sql",
+        "supabase/migrations/00249_app_notifications_biuro.sql"
       ]
     },
     {
@@ -1138,7 +1141,8 @@
         "supabase/migrations/00215_*.sql",
         "supabase/migrations/00217_*.sql",
         "supabase/migrations/00220_*.sql",
-        "supabase/migrations/00242_*.sql"
+        "supabase/migrations/00242_*.sql",
+        "supabase/migrations/00251_*.sql"
       ]
     },
     {

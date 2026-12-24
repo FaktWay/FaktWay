@@ -213,7 +213,8 @@ describe('istniejące migracje (kalibracja)', () => {
       .map((f) => ocenMigracje(f, readFileSync(join(MIGRACJE, f), 'utf8')))
       .filter((o) => o.powody.length > 0)
       .map((o) => `${o.plik}: ${o.powody.join('; ')}`);
-    expect(problemy).toEqual([]);
+    // 00251 (Z-082) usuwa 18 sprzedawców po NIP z 00034: automat ma ją zatrzymać, wgrywa ją człowiek.
+    expect(problemy).toEqual(['00251_sprzedawcy_po_nip.sql: zakazane bez człowieka: DELETE FROM']);
   });
 
   it('łapie znane migracje z danymi (backfill) i usunięciem kolumny: wymagają człowieka', () => {
