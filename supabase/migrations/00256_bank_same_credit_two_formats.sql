@@ -187,6 +187,8 @@ BEGIN
           SELECT o.nr AS op, b.nr AS wiersz
             FROM w AS o
             JOIN w AS b ON b.grupa = o.grupa AND b.lp = o.lp AND NOT b.z_pliku AND b.format <> o.format
+             -- Wspólne pierwsze słowo wynika z warunków niżej; bez niego 2000 obcych nazw to 4 mln porównań.
+             AND split_part(b.nazwa, ' ', 1) = split_part(o.nazwa, ' ', 1)
              AND (o.rachunek IS NULL OR b.rachunek IS NULL)
              -- Do granicy słowa („Jan Kowal” to nie „Jan Kowalski”) albo na całej linii MT940 (27 znaków), gdy nazwa jest ucięta.
              AND (starts_with(o.nazwa || ' ', b.nazwa || ' ') OR starts_with(b.nazwa || ' ', o.nazwa || ' ')
