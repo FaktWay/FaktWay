@@ -97,6 +97,8 @@ export type DaneMiesiaca =
        * bez biura miesiąc nie miałby żadnej kwoty (`ok: false`). Strona i telefon tego pola nie pokazują.
        */
       vatBiura?: PozycjaZeSkrotem | null;
+      /** Jak w miesiącu bez pozycji niżej: przypomnienie bierze je, gdy pozycji nie używa (błąd albo brak VAT). */
+      brakSkladekSpolecznych?: true;
     }
   | {
       ok: false;
@@ -110,6 +112,11 @@ export type DaneMiesiaca =
        * co firma zapłaciła. Crony po ostatniej próbie nie wysyłają wtedy zdania „bez oznaczonej zapłaty”.
        */
       bladOdczytuRozliczen?: true;
+      /**
+       * Tylko dla przypomnienia o terminie (Z-071): silnik nie policzy składek społecznych za ten miesiąc, np. ulga na start
+       * minęła. Bez pozycji przypomnienie nie wie tego znikąd indziej. To samo „tak” bez kwoty, więc nie czeka na podpis sekcji.
+       */
+      brakSkladekSpolecznych?: true;
     };
 
 export const KOLUMNY_ROZLICZENIA =
@@ -214,7 +221,7 @@ export interface OpcjeMiesiaca {
   nadwyzkaVat?: number | null;
   /** Kto zobaczy kwoty (Z-018); bez opcji klient. `biuro` podaje tylko panel biura, z id zalogowanego z sesji. */
   odbiorca?: OdbiorcaKwot;
-  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `bezSkladekSpolecznych`; bez opcji wynik ich nie ma. */
+  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura`, `bezSkladekSpolecznych` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
 }
 
@@ -229,11 +236,16 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // który jej używa, więc nie zabiera ona miesięcy, które jej nie potrzebują.
   const brakPodpisu: BrakPodpisu = (r, sekcja) => brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby') ?? null;
   // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
-  const zapisane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
+  const odczytane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
   if (!wersjeOdczyt.ok) {
     console.error('[ten-miesiac] profil', trescBledu(wersjeOdczyt.e));
-    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...zapisane, bladOdczytu: true };
+    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...odczytane, bladOdczytu: true };
   }
+  const platnosci = zaplacone(odczyt.w);
+  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi) =>
+    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
+  // Z-071: składki społeczne nie zależą od ksiąg, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
+  const zapisane = { ...odczytane, ...(opcje.dlaPrzypomnienia && bezSpolecznych(policz(null, {})) ? { brakSkladekSpolecznych: true as const } : {}) };
   const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
@@ -244,10 +256,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
   if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
-  const platnosci = zaplacone(odczyt.w);
-  const policz = (zVat: VatWejscie | null) =>
-    tenMiesiac({ miesiac, ...ksiegi.wejscie, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
-  const wynik = policz(vat);
+  const wynik = policz(vat, ksiegi.wejscie);
   if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
@@ -267,10 +276,17 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
-    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz, wynik: wynik.wynik, zusZasloniety }) : {}),
+    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie), wynik: wynik.wynik, zusZasloniety }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }
+
+/** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy. */
+type Ksiegi = Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>;
+
+/** Czy silnik nie policzył składek społecznych (Z-071). */
+const bezSpolecznych = (w: ReturnType<typeof tenMiesiac>): boolean =>
+  w.ok ? w.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : w.brakSpolecznych === true;
 
 /** Bramka D7 podana przez `czytajTenMiesiac`: brak podpisu księgowej pod sekcją roku albo `null`. */
 type BrakPodpisu = (rok: number, sekcja: NazwaSekcji) => Brak | null;
@@ -495,7 +511,7 @@ async function czytajKsiegi(
   wersje: readonly WersjaProfilu[],
   kwotyDlaBiura: boolean,
 ): Promise<
-  | { ok: true; wejscie: Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>; bladOdczytuPoprzedniego?: true }
+  | { ok: true; wejscie: Ksiegi; bladOdczytuPoprzedniego?: true }
   | { ok: false; komunikat: string; bladOdczytu?: true }
 > {
   const rok = Number(miesiac.slice(0, 4));

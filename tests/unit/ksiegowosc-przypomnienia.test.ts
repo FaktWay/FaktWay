@@ -113,6 +113,15 @@ describe('o czym przypominać', () => {
     ]);
     expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje, profil: PROFIL })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
+
+  it('Z-071: brak składek z silnika liczy się tylko w miesiącu bez pozycji; pozycje mają pierwszeństwo', () => {
+    const w = { grupy: ['zus'] as const, rozliczenia: [], profil: { ...PROFIL, zusEtap: 'ulga_na_start' as const, zusOd: '2026-01-01' } };
+    const zdrowotna = { rodzaj: 'zdrowotna', kwotaGr: null };
+    expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, zdrowotna]);
+    expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: false })).toEqual([zdrowotna]);
+    const pozycje = [szkic('zus_spoleczne', 0), szkic('zdrowotna', 49_835)];
+    expect(niezaplacone({ ...w, pozycje, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
+  });
 });
 
 describe('F11-B5: VAT 0 zł', () => {

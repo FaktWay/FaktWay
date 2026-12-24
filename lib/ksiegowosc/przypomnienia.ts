@@ -114,8 +114,9 @@ export interface PozycjaPrzypomnienia {
  * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik daje
  * dla nich brak: ulga się skończyła (6 miesięcy), a ustawień nie zmieniono,
  * albo etap zmienia się w trakcie miesiąca (F11-B1). Wtedy przypomnienie
- * wymienia składki bez kwoty, jak przy każdym braku. Kwota zero nie wymaga
- * przypomnienia.
+ * wymienia składki bez kwoty, jak przy każdym braku. W miesiącu bez pozycji
+ * (`pozycje: null`) o braku mówi `brakSkladekSpolecznych` (Z-071). Kwota zero
+ * nie wymaga przypomnienia.
  */
 export function niezaplacone(w: {
   grupy: readonly Grupa[];
@@ -127,6 +128,8 @@ export function niezaplacone(w: {
   jpkPrzyjete?: boolean;
   /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
   bezSkladekSpolecznych?: boolean;
+  /** Silnik nie policzy składek społecznych, np. ulga na start minęła; liczy się tylko przy `pozycje: null` (Z-071). */
+  brakSkladekSpolecznych?: boolean;
   /**
    * VAT firmy z biurem sprzed zasłonięcia (Z-018; `null`: miesiąc nie liczyłby się w ogóle). Decyduje tak samo jak
    * w firmie bez biura, czy przypomnienie wychodzi, ale kwota nie wychodzi stąd nigdy.
@@ -142,7 +145,10 @@ export function niezaplacone(w: {
     return [...niezaplacone({ ...reszta, grupy: w.grupy.filter((g) => g !== 'vat') }), ...vat];
   }
   const wynik: PozycjaPrzypomnienia[] = [];
-  const brakSkladek = !w.bezSkladekSpolecznych && (w.pozycje?.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) ?? false);
+  const brakSkladek =
+    w.pozycje === null
+      ? w.brakSkladekSpolecznych === true
+      : !w.bezSkladekSpolecznych && w.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok);
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
     const etapBezSkladek = w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok';
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !brakSkladek) continue;

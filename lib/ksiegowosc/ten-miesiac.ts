@@ -128,7 +128,10 @@ export interface WynikMiesiaca {
   pozycje: PozycjaMiesiaca[];
 }
 
-export type TenMiesiac = { ok: true; wynik: WynikMiesiaca } | { ok: false; braki: string[] };
+export type TenMiesiac =
+  | { ok: true; wynik: WynikMiesiaca }
+  /** `brakSpolecznych` (Z-071): składek społecznych też nie da się policzyć, np. ulga na start minęła; samo „tak”, bez kwoty. */
+  | { ok: false; braki: string[]; brakSpolecznych?: boolean };
 
 export interface WejscieMiesiaca {
   /** RRRR-MM */
@@ -216,7 +219,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const wersja = wersjaMiesiaca(w.wersje, w.miesiac);
   if (!wersja) return { ok: false, braki: [`Na ${monthLabel(w.miesiac)} nie ma ustawień podatkowych, więc nic nie liczymy. ${PROFIL}`] };
   const p = w.parametry(rok);
-  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`] };
+  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`], brakSpolecznych: wersja.zusEtap !== 'etat_obok' };
 
   const przyrosty = przyrostyZaplat(w.platnosci);
   const zaplaconeW = (miesiac: string, rodzaj: RodzajRozliczenia, pole: 'kwotaGr' | 'spoleczneBezFpGr') =>
@@ -265,7 +268,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   }
 
   const ewidencja = w.ewidencja;
-  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'] };
+  if (!ewidencja) return { ok: false, braki: ['Nie udało się odczytać ewidencji przychodów, więc nic nie liczymy.'], brakSpolecznych: !zus.ok };
   const brakiRoku = brakiOkresu(ewidencja, `${rok}-01-01`, koniec);
   const brakEwidencji =
     brakiRoku.length > 0
