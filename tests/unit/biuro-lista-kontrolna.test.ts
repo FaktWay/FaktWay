@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 
-import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
 /** Z-029: każdy wiersz listy kontrolnej w każdym stanie, z tekstem zdania. */
 const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
@@ -90,6 +91,17 @@ const PRZYPADKI: Przypadek[] = [
 
   ['wyliczenie', 'obie składki', {}, 'ok', 'Policzone składki: 2 z 2.'],
   ['wyliczenie', 'jedna składka', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Policzone składki: 1 z 2. Brak przychodu.'],
+  // Z-102: kwota silnika jest, ale biuro jej nie dostaje, więc wiersz podaje powód.
+  [
+    'wyliczenie', 'skala: zdrowotną zna tylko program biura', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, profil: { forma: 'skala' }, zdrowotna: null })) },
+    'uwaga', `Policzone składki: 1 z 2. ${BRAK_ZDROWOTNEJ_OD_DOCHODU}`,
+  ],
+  [
+    'wyliczenie', 'ryczałt blisko progu', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, zdrowotna: { przychodNarastajacoGr: 6_500_000 } })) },
+    'uwaga',
+    'Policzone składki: 1 z 2. Przychód od stycznia po odjęciu znanych nam składek społecznych to 65 000,00 zł, czyli ponad próg 60 000,00 zł. ' +
+      'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.',
+  ],
   ['wyliczenie', 'żadna', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])) }, 'brak', 'Policzone składki: 0 z 2. Brak profilu. Brak przychodu.'],
   ['wyliczenie', 'spółka', { rodzaj: 'spolka', wyliczenie: ok(null) }, 'brak', 'Składek właściciela nie liczymy dla spółki.'],
   ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],

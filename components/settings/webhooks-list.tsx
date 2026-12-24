@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { RiAddLine, RiCloseLine, RiFileCopyLine, RiLoader4Line, RiWebhookLine } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { formatSettingsDate } from '@/components/settings/finora/format-date';
 import { createWebhookAction, deleteWebhookAction, enableWebhookAction } from '@/components/settings/webhooks-actions';
@@ -144,6 +145,7 @@ export function WebhooksList({ webhooks }: { webhooks: WebhookPublicRow[] }) {
 }
 
 function CreateWebhookForm({ onSuccess, onCancel }: { onSuccess: (signingSecret: string) => void; onCancel: () => void }) {
+  const firma = useFirmaKarty();
   const [url, setUrl] = useState('');
   const [events, setEvents] = useState<WebhookEventType[]>([...WEBHOOK_EVENT_TYPES]);
   const [stepUp, setStepUp] = useState<string | null>(null);
@@ -161,7 +163,7 @@ function CreateWebhookForm({ onSuccess, onCancel }: { onSuccess: (signingSecret:
     }
     setStepUp(null);
     startCreating(async () => {
-      const result = await createWebhookAction(parsed.data);
+      const result = await createWebhookAction(parsed.data, firma);
       if (result.success) {
         toast.success('Webhook dodany');
         onSuccess(result.signingSecret);
@@ -294,6 +296,7 @@ function deliveryDetails(delivery: WebhookDeliveryRow): string {
 }
 
 function WebhookRow({ webhook }: { webhook: WebhookPublicRow }) {
+  const firma = useFirmaKarty();
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const isDisabled = Boolean(webhook.disabled_at);
@@ -301,7 +304,7 @@ function WebhookRow({ webhook }: { webhook: WebhookPublicRow }) {
   const handleDelete = () => {
     if (!confirm(`Usunąć webhook ${webhook.url}? FaktWay przestanie wysyłać na ten adres zdarzenia, a dziennik dostaw zniknie.`)) return;
     startTransition(async () => {
-      const result = await deleteWebhookAction(webhook.id);
+      const result = await deleteWebhookAction(webhook.id, firma);
       if (result.success) {
         toast.success('Webhook usunięty');
         router.refresh();
@@ -313,7 +316,7 @@ function WebhookRow({ webhook }: { webhook: WebhookPublicRow }) {
 
   const handleEnable = () => {
     startTransition(async () => {
-      const result = await enableWebhookAction(webhook.id);
+      const result = await enableWebhookAction(webhook.id, firma);
       if (result.success) {
         toast.success('Webhook włączony');
         router.refresh();

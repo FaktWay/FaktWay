@@ -2,8 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { zWiersza } from '@/lib/ksiegowosc/profil';
+import { wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
 import { czytajEwidencje, czytajFakturyRoku } from '@/lib/ksiegowosc/ewidencja-dane';
-import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
+import { generujJpkEwp } from '@/lib/ksiegowosc/jpk-ewp';
+import { validateJpkEwp, validateJpkPkpir } from '@/lib/ksiegowosc/jpk-ewp-walidator';
+import { generujJpkPkpir } from '@/lib/ksiegowosc/jpk-pkpir';
+import { wierszeKpirOkresu, zbudujKpir } from '@/lib/ksiegowosc/kpir';
 
 /**
  * F11-C4: ewidencja i KPiR liczyły faktury z importu KSeF, którym JPK odmawia,
@@ -106,5 +110,43 @@ describe('F11-C4: faktury z importu, których danych FaktWay nie zna pewnie', ()
     const kpir = zbudujKpir({ rok: 2026, faktury: odczyt.faktury, koszty: [], wpisy: [], wersje, kursy: odczyt.kursy });
     expect(kpir.braki.map((b) => b.dokument).sort()).toEqual(['FA/1/09/2026', 'FA/2/09/2026', 'FA/3/09/2026']);
     expect(kpir.wiersze.map((w) => w.dowod)).toEqual(['FA/4/09/2026']);
+  });
+});
+
+/**
+ * Z-084: po uzupełnieniu adnotacji faktura z dawnym zapisem numeru („FV&#47;1”) nie jest już
+ * brakiem, więc wchodzi do ewidencji i plików. Ma tam numer z oryginału, a nie zapis z bazy.
+ */
+describe('Z-084: dawny zapis numeru z importu w JPK_EWP i JPK_PKPIR', () => {
+  const OKRES = { od: '2026-01-01', do: '2026-12-31' };
+  const DANE_PLIKU = {
+    ...OKRES, celZlozenia: 1 as const, kodUrzedu: '1433',
+    podatnik: { nip: '1234567890', imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01' },
+  };
+  async function pliki(f: Wiersz) {
+    const ryczalt = await czytajEwidencje(atrapa([f], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });
+    if (!ryczalt.ok) throw new Error(ryczalt.komunikat);
+    const ewp = generujJpkEwp({ ...DANE_PLIKU, wiersze: wierszeOkresu(ryczalt.ewidencja, OKRES.od, OKRES.do) });
+    const odczyt = await czytajFakturyRoku(atrapa([f], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });
+    if (!odczyt.ok) throw new Error(odczyt.komunikat);
+    const wersje = [zWiersza({ ...PROFIL_RYCZALT, id: 'p2', forma: 'skala', stawka_domyslna: null } as unknown as Parameters<typeof zWiersza>[0])];
+    const kpir = zbudujKpir({ rok: 2026, faktury: odczyt.faktury, koszty: [], wpisy: [], wersje, kursy: odczyt.kursy });
+    const pkpir = generujJpkPkpir({ ...DANE_PLIKU, wiersze: wierszeKpirOkresu(kpir, OKRES.od, OKRES.do) });
+    expect((await validateJpkEwp(ewp)).errors).toEqual([]);
+    expect((await validateJpkPkpir(pkpir)).errors).toEqual([]);
+    return { ewp, pkpir };
+  }
+
+  it.each(['FA&#47;6/09/2026', 'FA&#x2F;6/09/2026'])('%s po uzupełnieniu: numer z oryginału', async (zapis) => {
+    const { ewp, pkpir } = await pliki(faktura('f6', zapis, { numer_z_oryginalu: 'FA/6/09/2026' }));
+    expect(ewp).toContain('<K_4>FA/6/09/2026</K_4>');
+    expect(pkpir).toContain('<K_3A>FA/6/09/2026</K_3A>');
+  });
+
+  it.each(['app', 'ksef_import', 'file_import'])('bez numeru z oryginału zapis zostaje dosłownie (origin = %s)', async (origin) => {
+    const reczna = faktura('f7', 'FA&#47;7/09/2026', { origin, notes: '[import] ksef_history job=1', numer_z_oryginalu: origin === 'app' ? 'X' : null });
+    const odczyt = await czytajFakturyRoku(atrapa([reczna], [PROFIL_RYCZALT]), 'firma-1', 2026, { kurs: vi.fn() });
+    if (!odczyt.ok) throw new Error(odczyt.komunikat);
+    expect(odczyt.faktury.map((f) => f.numer)).toEqual(['FA&#47;7/09/2026']);
   });
 });

@@ -70,7 +70,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => client(),
 }));
 
-import { revokeAccountantTokenAction } from '@/components/settings/accountant-actions';
+import { revokeAccountantTokenAction as akcjaRevokeAccountantToken } from '@/components/settings/accountant-actions';
 import { escalateConversationAction, submitCsatAction } from '@/lib/support/support-actions';
 import {
   bulkValidateContractorsAction,
@@ -78,6 +78,9 @@ import {
   validateBankAccountAction,
   validateNipLiveAction,
 } from '@/app/actions/validation';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const revokeAccountantTokenAction = (dane: Parameters<typeof akcjaRevokeAccountantToken>[0]) => akcjaRevokeAccountantToken(dane, '11111111-1111-4111-8111-111111111111');
 
 /**
  * AUD-58: część akcji serwerowych sprawdzała tylko `getUser()`. Konto
