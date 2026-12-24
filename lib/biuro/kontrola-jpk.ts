@@ -51,6 +51,7 @@ export interface FakturaKsef extends KwotyGr {
   dataWystawienia: string;
   /** Tylko zwykła faktura sprzedaży, bo inne należą do miesiąca wystawienia; `null` też, gdy jej nie znamy. */
   dataSprzedazy: string | null;
+  // Pola niżej czyta dopiero ocena według reguły R-0092-v8 (Z-088); `porownajZJpk` ich nie używa.
   /** `null` albo brak pola: program treści tej faktury nie zna (np. zakup ze skrzynki KSeF). */
   tresc?: TrescFaktury | null;
   korekta?: boolean;

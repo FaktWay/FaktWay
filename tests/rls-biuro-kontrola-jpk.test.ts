@@ -46,7 +46,7 @@ const faktura = (n: number, o: Record<string, unknown> = {}) => ({
   id: uuid(100 + n), tenant_id: FIRMA, direction: 'outgoing', origin: 'app', internal_number: `JPK/${n}`, invoice_kind: 'regular', invoice_type: 'VAT',
   issue_date: '2026-11-10', sale_date: '2026-11-10', net_total: 100.1, vat_total: 23.02, gross_total: 123.12, currency: 'PLN',
   ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `1234567890-20261110-0240240000${String(n).padStart(2, '0')}-01`,
-  fa3_data: {}, seller_data: { nip: '1234567890', name: 'Sprzedawca' }, buyer_data: { nip: '1234567890', name: 'Nabywca' },
+  fa3_data: {}, seller_data: { nip: '1234567890', name: 'Sprzedawca', address: { countryCode: 'PL' } }, buyer_data: { nip: '1234567890', name: 'Nabywca', address: { countryCode: 'PL' } },
   seller_nip: '1234567890', buyer_nip: '1234567890', ...o,
 });
 const numer = (n: number, dzien: string) => `1234567890-${dzien}-0240240000${String(n).padStart(2, '0')}-01`;

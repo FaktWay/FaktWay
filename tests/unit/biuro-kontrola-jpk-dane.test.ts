@@ -198,6 +198,7 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
     ['do paragonu', { ...zPliku, ksef_fp: 'true' }, { doParagonu: true }],
     ['nabywca bez NIP', { ...zFaktway, buyer_nip: null }, { polskieFirmy: false }],
     ['polski NIP, ale adres za granicą', { ...zFaktway, buyer_country: 'DE' }, { polskieFirmy: false }],
+    ['kraju nabywcy nie znamy', { ...zFaktway, buyer_country: null }, { polskieFirmy: false }],
     ['waluta', { ...zFaktway, currency: 'EUR' }, { waluta: 'EUR' }],
   ])('%s', async (_, pola, tresc) => {
     expect((await jedna(pola)).tresc).toMatchObject(tresc);
