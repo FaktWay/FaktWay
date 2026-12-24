@@ -61,6 +61,8 @@ export interface SumaSprzedazy {
   nettoGr: number;
   /** Faktury, których kwoty w złotych nie znamy; są w `liczba`, nie ma ich w `nettoGr`. */
   bezKwoty: number;
+  /** Wysłane, offline albo odrzucone: bez przyjęcia w KSeF, poza `liczba` i sumą. */
+  nieprzyjete: number;
 }
 
 export interface WplatyMiesiaca {
@@ -159,16 +161,16 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
   return data as BiuroMiesiacRow | null;
 }
 
-/** Kopia kosztu z KSeF → ten koszt: to on jest dokumentem, także w pytaniach o kopię. */
-type Kopie = ReadonlyMap<string, string>;
+/** Id kosztów, które są kopią kosztu z KSeF: dokumentem jest koszt z KSeF. */
+type Kopie = ReadonlySet<string>;
 
 async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
-  const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
-    let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
+  const wiersze = await readAllById<{ id: string; copy_expense_id: string }>('połączone kopie', (afterId, limit) => {
+    let q = client.from('expense_ksef_copies').select('id, copy_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Map(wiersze.map((w) => [w.copy_expense_id, w.ksef_expense_id]));
+  return new Set(wiersze.map((w) => w.copy_expense_id));
 }
 
 interface WierszKosztu {
@@ -221,6 +223,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
 interface WierszSprzedazy {
   id: string;
   issue_date: string;
+  ksef_status: string;
   net_total: number | string | null;
   currency: string | null;
   invoice_kind: string | null;
@@ -231,7 +234,10 @@ interface WierszSprzedazy {
   fx_lines: unknown;
 }
 
-/** Przyjęte faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
+/** Wystawione, ale nie szkice (00018). */
+const STATUSY = ['accepted', 'queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+
+/** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
 async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string): Promise<DaneKlienta['sprzedaz']> {
   const poprzedni = shiftMonth(miesiac, -1);
   const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
@@ -240,33 +246,46 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       let q = client
         .from('invoices')
         .select(
-          'id, issue_date, net_total, currency, invoice_kind, advance_invoice_ids, ksef_environment, ' +
+          'id, issue_date, ksef_status, net_total, currency, invoice_kind, advance_invoice_ids, ksef_environment, ' +
             'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines',
         )
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
-        .eq('ksef_status', 'accepted')
+        .in('ksef_status', STATUSY)
         .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
         .gte('issue_date', monthRange(poprzedni).from)
         .lte('issue_date', monthRange(miesiac).to);
       if (afterId) q = q.gt('id', afterId);
       return q.order('id', { ascending: true }).limit(limit).returns<WierszSprzedazy[]>();
     });
-    return { wiersze, zaliczki: await fetchSettledAdvancesTotals(client, tenantId, wiersze) };
+    const idZaliczek = wiersze.flatMap((w) => w.advance_invoice_ids ?? []);
+    const [zaliczki, waluty] = await Promise.all([
+      fetchSettledAdvancesTotals(client, tenantId, wiersze),
+      readAllByIdInList<{ id: string; currency: string | null }>('waluty zaliczek', idZaliczek, (ids, afterId, limit) => {
+        let q = client.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', ids);
+        if (afterId) q = q.gt('id', afterId);
+        return q.order('id', { ascending: true }).limit(limit);
+      }),
+    ]);
+    // Suma zaliczek jest w ich walucie, więc od złotych odejmujemy tylko złote.
+    const obce = new Set(waluty.filter((z) => z.currency?.trim().toUpperCase() !== 'PLN').map((z) => z.id));
+    return { wiersze, nettoGr: (w: WierszSprzedazy) => (w.advance_invoice_ids?.some((id) => obce.has(id)) ? null : nettoGr(w, zaliczki.get(w.id)?.net ?? 0)) };
   });
   if (!odczyt.ok) return odczyt;
 
-  const { wiersze, zaliczki } = odczyt.dane;
-  if (wiersze.some((w) => w.ksef_environment === null)) {
+  const { wiersze, nettoGr: kwota } = odczyt.dane;
+  if (wiersze.some((w) => w.ksef_status === 'accepted' && w.ksef_environment === null)) {
     return { ok: false, komunikat: 'Sprzedaży nie pokazujemy: przyjęta faktura nie ma ustalonego środowiska KSeF. Napisz do nas przez Pomoc.' };
   }
   const suma = (m: string): SumaSprzedazy => {
-    const faktury = wiersze.filter((w) => w.issue_date.slice(0, 7) === m);
-    const kwoty = faktury.map((w) => nettoGr(w, zaliczki.get(w.id)?.net ?? 0));
+    const wszystkie = wiersze.filter((w) => w.issue_date.slice(0, 7) === m);
+    const faktury = wszystkie.filter((w) => w.ksef_status === 'accepted');
+    const kwoty = faktury.map(kwota);
     return {
       liczba: faktury.length,
       nettoGr: kwoty.reduce<number>((razem, k) => razem + (k ?? 0), 0),
       bezKwoty: kwoty.filter((k) => k === null).length,
+      nieprzyjete: wszystkie.length - faktury.length,
     };
   };
   return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni) } };
@@ -323,14 +342,12 @@ async function czytajKarty(client: SupabaseClient, tenantId: string) {
   return karty.map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }));
 }
 
-const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
-
 async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
   const karty = await czytajKarty(client, tenantId);
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
     .filter(({ karta, koszt }) => miesiacPytania(karta, koszt) === miesiac)
-    .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
+    .map(({ karta, koszt }) => ({ id: karta.id, kosztId: koszt?.id ?? null, utworzono: karta.created_at }));
 }
 
 /** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka. */

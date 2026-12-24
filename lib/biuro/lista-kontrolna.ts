@@ -32,12 +32,12 @@ const PYTANIA: PluralForms = ['pytanie', 'pytania', 'pytań'];
 const WPLYWY: PluralForms = ['wpływ', 'wpływy', 'wpływów'];
 
 const WIERSZE: readonly [IdWiersza, string, (d: DaneKlienta) => Ocena][] = [
-  ['dokumenty', 'Dokumenty', dokumenty],
+  ['dokumenty', 'Dokumenty', (d) => zNieprzyjetymi(d, dokumenty(d))],
   ['pytania', 'Pytania do klienta', pytania],
-  ['sprzedaz', 'Sprzedaż', sprzedaz],
+  ['sprzedaz', 'Sprzedaż', (d) => zNieprzyjetymi(d, sprzedaz(d))],
   ['koszty', 'Koszty', koszty],
   ['bank', 'Bank', bank],
-  ['zmiana', 'Co się zmieniło', zmiana],
+  ['zmiana', 'Co się zmieniło', (d) => zNieprzyjetymi(d, zmiana(d))],
   ['wyliczenie', 'Wyliczenie', wyliczenie],
   ['zatwierdzenie', 'Zatwierdzenie', zatwierdzenie],
 ];
@@ -47,6 +47,12 @@ export function listaKontrolna(dane: DaneKlienta): WierszListy[] {
     const [stan, zdanie] = ocena(dane);
     return { id, nazwa, stan, zdanie };
   });
+}
+
+/** Faktura, która czeka na KSeF albo została odrzucona, nie może zniknąć z wiersza bez śladu. */
+function zNieprzyjetymi(d: DaneKlienta, [stan, zdanie]: Ocena): Ocena {
+  const ile = d.sprzedaz.ok ? d.sprzedaz.dane.miesiac.nieprzyjete : 0;
+  return ile === 0 ? [stan, zdanie] : [stan === 'ok' ? 'uwaga' : stan, `${zdanie} Nie liczymy ${countLabel(ile, ['faktury', 'faktur', 'faktur'])} bez przyjęcia w KSeF.`];
 }
 
 const zl = (gr: number) => formatPlnPlain(gr / 100);
@@ -85,8 +91,8 @@ function pytania(d: DaneKlienta): Ocena {
 function sprzedaz(d: DaneKlienta): Ocena {
   if (!d.sprzedaz.ok) return ['brak', d.sprzedaz.komunikat];
   const { liczba, nettoGr, bezKwoty } = d.sprzedaz.dane.miesiac;
-  if (liczba === 0) return ['uwaga', '0 faktur sprzedaży w tym miesiącu.'];
-  return [bezKwoty === 0 ? 'ok' : 'uwaga', `${liczbaZSuma(liczba, FAKTURY, nettoGr, 'netto', bezKwoty)}.`];
+  if (liczba === 0) return ['uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'];
+  return [bezKwoty === 0 ? 'ok' : 'uwaga', `${liczbaZSuma(liczba, FAKTURY, nettoGr, 'netto', bezKwoty)}, po dacie wystawienia.`];
 }
 
 function sumaKosztow(lista: readonly KosztKlienta[]): { bruttoGr: number; bezKwoty: number } {

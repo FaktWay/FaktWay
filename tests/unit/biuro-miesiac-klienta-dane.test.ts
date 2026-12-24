@@ -149,15 +149,6 @@ describe('koszty i pytania', () => {
     expect(wiersz(kandydatka, 'koszty').zdanie).toBe('2 koszty na 246,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.');
   });
 
-  it('otwarte pytanie o auto przy połączonej kopii dotyczy kosztu z KSeF', async () => {
-    const d = await czytaj({
-      expenses: [zKsef(10), koszt(11), historia],
-      expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }],
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) })],
-    });
-    expect(tytuly(d)).toEqual([]);
-  });
-
   it('historia to sześć poprzednich miesięcy, NIP porównujemy bez kresek, a koszt w walucie bez kursu nie jest w złotych', async () => {
     const d = await czytaj({
       expenses: [
@@ -186,12 +177,23 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0 } } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 } } });
   });
 
   it('faktura rozliczeniowa wchodzi bez rozliczonej zaliczki', async () => {
     const d = await czytaj({ invoices: [faktura(60, { net_total: 1000, invoice_kind: 'final', advance_invoice_ids: [id(61)] }), faktura(61, { net_total: '300.10', invoice_kind: 'advance', issue_date: '2026-08-01' })] });
     expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac.nettoGr).toBe(69_990);
+  });
+
+  it.each([['EUR', 'PLN'], ['PLN', 'EUR']])('faktura rozliczeniowa w %s i zaliczka w %s nie mieszają walut w sumie', async (currency, waluta) => {
+    const d = await czytaj({ invoices: [faktura(60, { currency, invoice_kind: 'final', advance_invoice_ids: [id(61)] }), faktura(61, { currency: waluta, invoice_kind: 'advance', issue_date: '2026-08-01' })] });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac).toMatchObject({ liczba: 1, nettoGr: 0, bezKwoty: 1 });
+  });
+
+  it('faktury wysłane, offline i odrzucone są policzone osobno, a szkic nie', async () => {
+    const statusy = ['queued', 'sending', 'offline_queued', 'rejected', 'failed', 'draft'];
+    const d = await czytaj({ invoices: [faktura(60), ...statusy.map((ksef_status, i) => faktura(61 + i, { ksef_status, ksef_environment: null }))] });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.miesiac).toEqual({ liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 5 });
   });
 
   it('przyjęta faktura bez środowiska zatrzymuje wiersz, zamiast zniknąć z sumy', async () => {

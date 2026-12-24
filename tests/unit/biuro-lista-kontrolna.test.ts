@@ -11,7 +11,7 @@ const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
   return [stan, zdanie];
 };
 const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
-const suma = (nettoGr: number, liczba = 1, bezKwoty = 0) => ({ liczba, nettoGr, bezKwoty });
+const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
 const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni });
 const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
 const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
@@ -35,10 +35,12 @@ const PRZYPADKI: Przypadek[] = [
   ['pytania', 'dwa', { pytania: ok([pytanie(50), pytanie(51, null, '2026-12-01T10:00:00+00:00')]) }, 'uwaga', '2 pytania bez odpowiedzi, najstarsze czeka od 01.12.2026.'],
   ['pytania', 'błąd', { pytania: blad('Błąd pytań.') }, 'brak', 'Błąd pytań.'],
 
-  ['sprzedaz', 'faktury z kwotą', {}, 'ok', '3 faktury na 3 000,00 zł netto.'],
-  ['sprzedaz', 'faktura bez kwoty w złotych', { sprzedaz: sprzedaz(suma(100_050, 2, 1)) }, 'uwaga', '2 faktury na 1 000,50 zł netto, w tym 1 bez kwoty w złotych, poza sumą.'],
-  ['sprzedaz', 'żadna kwota nie jest znana', { sprzedaz: sprzedaz(suma(0, 2, 2)) }, 'uwaga', '2 faktury bez kwoty w złotych.'],
-  ['sprzedaz', 'bez faktur', pusto, 'uwaga', '0 faktur sprzedaży w tym miesiącu.'],
+  ['sprzedaz', 'faktury z kwotą', {}, 'ok', '3 faktury na 3 000,00 zł netto, po dacie wystawienia.'],
+  ['sprzedaz', 'faktura bez kwoty w złotych', { sprzedaz: sprzedaz(suma(100_050, 2, 1)) }, 'uwaga', '2 faktury na 1 000,50 zł netto, w tym 1 bez kwoty w złotych, poza sumą, po dacie wystawienia.'],
+  ['sprzedaz', 'żadna kwota nie jest znana', { sprzedaz: sprzedaz(suma(0, 2, 2)) }, 'uwaga', '2 faktury bez kwoty w złotych, po dacie wystawienia.'],
+  ['sprzedaz', 'faktura czeka na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 1)) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Nie liczymy 1 faktury bez przyjęcia w KSeF.'],
+  ['dokumenty', 'faktury czekają na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 2)) }, 'uwaga', '3 dokumenty, firma jest połączona z KSeF. Nie liczymy 2 faktur bez przyjęcia w KSeF.'],
+  ['sprzedaz', 'bez faktur', pusto, 'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'],
   ['sprzedaz', 'błąd', { sprzedaz: blad('Błąd sprzedaży.') }, 'brak', 'Błąd sprzedaży.'],
 
   ['koszty', 'wszystkie opisane', {}, 'ok', '2 koszty na 246,00 zł brutto, wszystkie opisane.'],
