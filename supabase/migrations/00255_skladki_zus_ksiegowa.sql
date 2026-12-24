@@ -15,9 +15,12 @@
 -- Bez wersji obowiązującej w tym dniu nie ma skąd wziąć formy opodatkowania:
 -- funkcja odmawia i mówi dlaczego (no_settings, before_first).
 --
--- Składki nie zależą od formy opodatkowania: więzy tax_profiles (00166, 00168,
--- 00253) łączą formę tylko ze stawką i najmem, a etap tylko z jego datą. Każdy
--- etap wolno więc zapisać przy każdej formie, tak samo jak właścicielowi.
+-- Każdy etap wolno zapisać przy każdej z trzech form programu (ryczałt, skala,
+-- liniowy), tak samo jak właścicielowi. Ustawa o systemie ubezpieczeń społecznych
+-- (Dz.U. 2025 poz. 350) uzależnia od formy tylko Mały ZUS plus i tylko przy karcie
+-- podatkowej ze zwolnieniem z VAT (art. 18c ust. 11 pkt 1), a karty program nie ma.
+-- Przy ryczałcie Mały ZUS plus przysługuje: art. 18c ust. 12 pkt 2 podaje dla niego
+-- dochód (połowa przychodu). Kwoty przy tym etapie program i tak nie liczy (Z-099).
 -- Wyłącznik modułu sprawdza akcja, nie baza, tak jak przy zapisie właściciela.
 -- ═══════════════════════════════════════════════════════════════
 

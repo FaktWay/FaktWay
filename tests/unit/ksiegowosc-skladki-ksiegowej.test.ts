@@ -1,17 +1,23 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { ETAPY_ZUS, FORMY, profilSchema, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
 import { sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
-import { ODPOWIEDZI } from '@/lib/ksiegowosc/skladki-pytania';
+import { ODPOWIEDZI, pytaniaEtapu } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
- * Z-100: księgowa nie podaje formy opodatkowania, więc `sprawdzSkladkiZus` sprawdza
- * składki przy podstawionej skali. Wolno, bo żadna reguła `profilSchema` nie łączy
- * składek z formą, stawką ani najmem. Gdy taka reguła dojdzie, ten test padnie:
- * dla każdej formy właściciel ma dostać dokładnie te same odmowy co księgowa.
+ * Z-100: które etapy ZUS wolno zapisać przy której formie opodatkowania.
+ *
+ * Źródło: ustawa o systemie ubezpieczeń społecznych (Dz.U. 2025 poz. 350).
+ * - Mały ZUS plus przy ryczałcie przysługuje: art. 18c ust. 12 pkt 2 mówi, że dochodem
+ *   jest wtedy przychód „pomnożony przez współczynnik 0,5”.
+ * - Wyłączenie zależne od formy jest jedno, art. 18c ust. 11 pkt 1: karta podatkowa ze
+ *   zwolnieniem z VAT. Karty podatkowej program nie ma w `FORMY`.
+ * - Składki preferencyjne (art. 18a) nie mają warunku o formie.
+ * Dlatego księgowa, która formy nie podaje, dostaje te same odmowy co właściciel.
  */
 
-const POLA_SKLADEK = ['validFrom', 'zusEtap', 'zusOd', 'chorobowe', 'inneOsoby', 'wylaczenieUlg'];
 const RESZTA = FORMY.flatMap((forma): Pick<ProfilWejscie, 'forma' | 'stawkaDomyslna' | 'najem' | 'nrsZus'>[] =>
   forma === 'ryczalt'
     ? [
@@ -45,12 +51,28 @@ describe('składki księgowej: te same odmowy co u właściciela przy każdej fo
     expect(rozne).toEqual([]);
   });
 
-  it('zestawy mają i zapisy, i odmowy, a odmowy dotyczą tylko pól składek', () => {
+  it('program zna trzy formy, bez karty podatkowej (art. 18c ust. 11 pkt 1 jej dotyczy)', () => {
+    expect(FORMY).toEqual(['ryczalt', 'skala', 'liniowy']);
+  });
+
+  it('Mały ZUS plus: właściciel i księgowa zapiszą go przy ryczałcie (art. 18c ust. 12 pkt 2), skali i liniowym', () => {
+    const maly = { validFrom: '2027-02-01', zusEtap: 'maly_zus_plus' as const, zusOd: null, chorobowe: false, inneOsoby: 'nie' as const, wylaczenieUlg: null };
+    expect(sprawdzSkladkiZus(maly).success).toBe(true);
+    for (const reszta of RESZTA) expect(profilSchema.safeParse({ ...maly, ...reszta }).success, reszta.forma).toBe(true);
+  });
+
+  it('odmowy dotyczą tylko pól składek, a każdy etap ma zestaw, który przechodzi', () => {
     const wyniki = ZESTAWY.map(sprawdzSkladkiZus);
-    // Każdy etap da się zapisać przy każdej formie, także „Mały ZUS plus” na ryczałcie.
     expect(new Set(wyniki.flatMap((w) => (w.success ? [w.data.zusEtap] : [])))).toEqual(new Set(ETAPY_ZUS));
     const pola = new Set(wyniki.flatMap((w) => (w.success ? [] : w.error.issues.map((i) => String(i.path[0])))));
     expect([...pola].sort()).toEqual(['inneOsoby', 'validFrom', 'wylaczenieUlg', 'zusOd']);
-    expect([...pola].every((p) => POLA_SKLADEK.includes(p))).toBe(true);
+  });
+
+  it('baza (00255) pyta o wyłączenie ulg przy tych samych etapach co formularz', () => {
+    const katalog = 'supabase/migrations';
+    const sql = readFileSync(`${katalog}/${readdirSync(katalog).find((p) => p.endsWith('_skladki_zus_ksiegowa.sql'))}`, 'utf8');
+    const lista = /p_etap IN \(([^)]*)\)\) <> \(p_wylaczenie_ulg IS NOT NULL\)/.exec(sql)?.[1] ?? '';
+    const zPytaniem = ETAPY_ZUS.filter((e) => pytaniaEtapu(e).some((p) => p.pole === 'wylaczenieUlg'));
+    expect(lista.split(',').map((e) => e.trim().replaceAll("'", ''))).toEqual(zPytaniem);
   });
 });

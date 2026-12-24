@@ -6,9 +6,11 @@
  * przeszedł: do bazy nie idą, a formę, stawkę, najem i rachunek przepisuje
  * funkcja `skladki_zus_zapisz` z wersji obowiązującej w podanym dniu.
  *
- * Podstawiona forma niczego nie zmienia: żadna reguła schematu ani więz bazy nie
- * łączy składek z formą (forma dotyczy tylko stawki i najmu). Pilnuje tego
- * ksiegowosc-skladki-ksiegowej.test.ts dla każdej formy i każdego zestawu składek.
+ * Podstawiona forma niczego nie zmienia, bo etap ZUS nie zależy od form, które
+ * zna program (ryczałt, skala, liniowy). Jedyny warunek o formie, art. 18c ust. 11
+ * pkt 1 ustawy o systemie ubezpieczeń społecznych (Dz.U. 2025 poz. 350), wyłącza
+ * z Małego ZUS plus kartę podatkową ze zwolnieniem z VAT. Ryczałt ma do niego
+ * prawo: jego dochód określa art. 18c ust. 12 pkt 2.
  */
 
 import { formatIsoDatePl } from '@/lib/format/iso-date';
