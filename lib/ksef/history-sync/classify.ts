@@ -24,10 +24,10 @@
  * Synchronizacja niczego tu nie zmienia w fakturach — tylko czyta.
  */
 
+import { dawnyNumerZImportu } from '@/lib/import/numer-z-importu';
 import { readDuplicateDecisionBlocker } from '@/lib/ksef/duplicate-decision-rpc';
 import { KeysetPageError, readAllById } from '@/lib/pagination/keyset';
 import type { createAdminClient } from '@/lib/supabase/admin';
-import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 import type { InvoiceMetadata } from '@/types/ksef';
 
 import {
@@ -309,17 +309,6 @@ interface LocalNumberRow {
 }
 
 type LegacyNumberRow = LocalNumberRow & { notes: string | null };
-
-/**
- * Z-064: import sprzed Z-013 zapisał numer dosłownie („FV&#47;1”), a KSeF podaje „FV/1”. Ta sama reguła co
- * w `lib/import/import-engine.ts`: rozkodowany numer tylko dla faktury z importu, inaczej `null` (numeru wpisanego
- * ręcznie nie dekodujemy). Importy między migracją 00065 a zapisem `origin` mają 'app' i ślad tylko w `notes`.
- */
-function dawnyNumerZImportu(row: { internal_number: string | null; origin: string | null; notes: string | null }): string | null {
-  if (!row.internal_number?.includes('&#')) return null;
-  if (row.origin !== 'file_import' && !row.notes?.startsWith('[import]')) return null;
-  return dekodujOdwolaniaXml(row.internal_number).trim();
-}
 
 const LOCAL_NUMBER_COLUMNS = 'id, origin, internal_number, ksef_number, ksef_status, ksef_environment, buyer_nip, issue_date, gross_total';
 
