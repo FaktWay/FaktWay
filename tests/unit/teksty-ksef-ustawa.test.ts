@@ -87,7 +87,9 @@ describe.each([
   });
 
   it('kary dopiero od 1 stycznia 2028, w wysokości z art. 106ni ust. 1', () => {
-    expect(tekst).toMatch(/1 stycznia 2028/);
+    expect(tekst).toMatch(/karach pieniężnych za błędy związane z KSeF wchodzą w życie \*\*1 stycznia 2028 r\.\*\*/);
+    // Pkt 3: każda faktura nieprzesłana w terminie, nie tylko niezgodna ze wzorem.
+    expect(tekst).toMatch(/- nie prześle w terminie do KSeF faktury wystawionej w trybie offline, w czasie niedostępności KSeF albo awarii/);
     expect(tekst).toMatch(/do 100% (?:kwoty )?podatku/);
     // Dz.U. 2026 poz. 1263, s. 134, art. 106ni ust. 1: „karę pieniężną w wysokości do 18,7 % kwoty należności
     // ogółem”; cały przepis i zmiana z poz. 1745 dosłownie w docs/budowa/postep/Z-015.md.
@@ -117,6 +119,8 @@ describe('zmiany od 1 stycznia 2027: faktury z kasy', () => {
     expect(tekst).toContain('Dz.U. 2026 poz. 1659');
     expect(tekst).toContain(isap('1659'));
     expect(tekst).not.toMatch(/projekt/i);
+    expect(tekst).toMatch(/Od 1\.01\.2027 faktur nie wystawia się przy użyciu kasy/);
+    expect(tekst).toMatch(/Kary pieniężne[^\n]*wchodzą w życie 1\.01\.2028/);
   });
 });
 
@@ -124,7 +128,7 @@ describe('FAQ: „Co to jest KSeF i czy muszę go używać?”', () => {
   const odpowiedz = LANDING_FAQ_ITEMS.find((i) => i.q.startsWith('Co to jest KSeF'))?.a ?? '';
 
   it('podaje terminy, próg i wyjątki z ustawy', () => {
-    for (const fragment of ['1 lutego 2026', '1 kwietnia 2026', '31 grudnia 2026', '10 000 zł', 'art. 106ga ust. 2']) {
+    for (const fragment of ['1 lutego 2026', 'z podatkiem przekroczyła w 2024 r. 200 mln zł', '1 kwietnia 2026', '31 grudnia 2026', '10 000 zł', 'art. 106ga ust. 2']) {
       expect(odpowiedz).toContain(fragment);
     }
     expect(odpowiedz).toMatch(/nie porada podatkowa/);

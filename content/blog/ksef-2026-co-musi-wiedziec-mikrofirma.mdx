@@ -13,13 +13,13 @@ tags:
 
 KSeF (Krajowy System e-Faktur) to państwowy system do wystawiania i odbierania faktur. Obowiązek wystawiania w nim faktur wchodził w 2026 r. etapami, zależnie od wielkości sprzedaży.
 
-Nie ma sensu udawać, że to tylko „kolejna integracja API”. Fakturę ustrukturyzowaną uznaje się co do zasady za wystawioną w dniu przesłania do KSeF, a za otrzymaną w KSeF w dniu, w którym system nadał jej numer (art. 106na ust. 1 i 3 ustawy o VAT). Inaczej jest w trybie offline (art. 106nda ust. 1): tam za datę wystawienia uznaje się datę wpisaną na fakturze (ust. 10). Za fakturę offline uznaje się też fakturę przesłaną do KSeF później niż w dniu, którego datę ma wpisaną (ust. 16).
+Nie ma sensu udawać, że to tylko „kolejna integracja API”. Fakturę ustrukturyzowaną uznaje się co do zasady za wystawioną w dniu przesłania do KSeF, a za otrzymaną w KSeF w dniu, w którym system nadał jej numer (art. 106na ust. 1 i 3 ustawy o VAT). Inaczej jest w trybie offline (art. 106nda ust. 1): tam za datę wystawienia uznaje się datę wpisaną na fakturze (ust. 10). Za fakturę offline uznaje się też fakturę przesłaną do KSeF później niż w dniu, którego datę ma wpisaną (ust. 16). Data z faktury liczy się też przy awarii i niedostępności KSeF (art. 106nf ust. 9 i art. 106nh ust. 4).
 
 ## Najważniejsze daty
 
 - **Od 1 lutego 2026 r.**: firmy, u których sprzedaż z podatkiem przekroczyła w 2024 r. 200 mln zł (art. 145l ustawy o VAT).
 - **Od 1 kwietnia 2026 r.**: pozostali podatnicy (art. 145l i 145m).
-- **Do 31 grudnia 2026 r.**: wyjątek dla małej sprzedaży. Poza KSeF można wystawiać faktury, jeśli sprzedaż z podatkiem na takich fakturach nie przekracza w danym miesiącu 10 000 zł (art. 145m ust. 1). Prawo do wystawiania poza KSeF traci się od faktury, którą przekroczono ten limit (art. 145m ust. 2).
+- **Do 31 grudnia 2026 r.**: wyjątek dla małej sprzedaży, od 1 kwietnia. Poza KSeF można wystawiać faktury, jeśli sprzedaż z podatkiem na takich fakturach nie przekracza w danym miesiącu 10 000 zł (art. 145m ust. 1). Prawo do wystawiania poza KSeF traci się od faktury, którą przekroczono ten limit (art. 145m ust. 2). Do 31 grudnia 2026 r. poza KSeF można też wystawiać faktury z kasy rejestrującej i paragony z NIP uznane za faktury uproszczone (art. 145n ust. 1).
 
 Osobnego terminu dla firm zwolnionych z VAT ustawa nie ma. Obowiązek z art. 106ga ust. 1 dotyczy podatników, a wyjątki wymienia ust. 2. Są tam m.in. faktury dla osób fizycznych, które nie prowadzą działalności gospodarczej (pkt 4), i faktury podatników ze zwolnieniem z art. 113a ust. 1, czyli firm z siedzibą w innym państwie UE (pkt 6).
 
@@ -33,7 +33,7 @@ Karę nakłada w drodze decyzji naczelnik urzędu skarbowego, gdy podatnik wbrew
 
 - nie wystawi faktury w KSeF,
 - wystawi fakturę niezgodnie z urzędowym wzorem w trybie offline, w czasie niedostępności KSeF albo awarii ogłoszonej w Biuletynie Informacji Publicznej,
-- nie prześle takiej faktury do KSeF w terminie.
+- nie prześle w terminie do KSeF faktury wystawionej w trybie offline, w czasie niedostępności KSeF albo awarii ogłoszonej w Biuletynie Informacji Publicznej.
 
 Kara wynosi do 100% podatku z faktury wystawionej poza KSeF, a gdy faktura nie ma podatku, do 18,7% kwoty należności ogółem z tej faktury (art. 106ni ust. 1).
 
@@ -47,12 +47,12 @@ Dlatego sensowne podejście to nie „minimalna zgodność”, tylko **pre-walid
 
 1. **Kontrahent oczekuje numeru KSeF**: w mailu z fakturą warto podać link lub numer referencyjny; coraz więcej biur rachunkowych weryfikuje status przed zaksięgowaniem kosztu.
 2. **KSeF ≠ tylko wysyłka**: warto mieć proces na **UPO**, archiwizację XML/PDF i spójność z KPiR (data, kwoty, kontrahenci).
-3. **Awarie MF się zdarzają**: warto mieć plan B (np. tryb offline zgodny z komunikatami resortu), żeby nie zatrzymać obiegu dokumentów w dniu, gdy „wszyscy naraz” próbują wysłać faktury.
+3. **Awarie MF się zdarzają**: warto mieć plan B (np. fakturę w trybie offline według art. 106nda ustawy o VAT), żeby nie zatrzymać obiegu dokumentów w dniu, gdy „wszyscy naraz” próbują wysłać faktury.
 
 ### Najczęstsze pytania mikrofirm
 
 **Czy mogę jeszcze wystawiać PDF-y mailem?**  
-Zamiast faktury w KSeF tylko wtedy, gdy ustawa przewiduje wyjątek: do 31 grudnia 2026 r. przy małej sprzedaży (limit 10 000 zł miesięcznie opisany wyżej) albo stale w przypadkach z art. 106ga ust. 2, np. dla osoby fizycznej, która nie prowadzi działalności gospodarczej.
+Zamiast faktury w KSeF tylko wtedy, gdy ustawa na to pozwala, m.in. do 31 grudnia 2026 r. przy małej sprzedaży (limit 10 000 zł miesięcznie opisany wyżej), a stale w przypadkach z art. 106ga ust. 2, np. dla osoby fizycznej, która nie prowadzi działalności gospodarczej.
 
 **Czy muszę mieć księgową „pod telefonem” 24/7?**  
 Nie, ale przyda się **oprogramowanie**, które nie wymaga od Ciebie bycia ekspertem od XSD. Im mniej niezrozumiałych komunikatów z ministerstwa, tym spokojniejszy wieczór.
