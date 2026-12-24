@@ -110,6 +110,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'tenant.ksef_verified': 'Weryfikacja KSeF (claim NIP)',
   'tenant.ksef_nip_ownership_claimed': 'Przypisanie NIP do organizacji (KSeF)',
   'expense.created_manually': 'Koszt wpisany ręcznie',
+  'expense.foreign_purchase_changed': 'Koszt: sprzedawca spoza Polski albo dzień usługi',
   'expense.document_requested': 'Prośba o dokument do kosztu',
   'expense.document_request_resolved': 'Prośba o dokument załatwiona',
   'expense.eu_vehicle_changed': 'Zmieniono oznaczenie samochodu z innego kraju UE przy koszcie',
