@@ -7,12 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * Z-101: pole „Sprzedawca spoza Polski” przy koszcie i zapis odpowiedzi. Prawdziwe: `ExpenseEditForm`
  * i `reviewExpense`. Atrapy: akcja serwera, router, lista wyboru (zwykły `select`), baza i dziennik.
  */
-const m = vi.hoisted(() => ({ review: vi.fn(), audit: vi.fn(), wiersz: {} as Record<string, unknown>, zapis: [] as Record<string, unknown>[] }));
+const m = vi.hoisted(() => ({ review: vi.fn(), audit: vi.fn(), wiersz: {} as Record<string, unknown>, zapis: [] as Record<string, unknown>[], rpc: vi.fn(), sesja: vi.fn() }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/app/actions/expenses', () => ({ deleteExpenseAction: vi.fn(), reviewExpenseAction: m.review }));
+vi.mock('@/lib/supabase/auth-context', () => ({ requireUserAndActiveOrg: m.sesja }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit }));
 vi.mock('@/components/ui/select', () => {
   const dzieci = ({ children }: { children?: ReactNode }) => <>{children}</>;
@@ -44,6 +45,8 @@ const koszt = (pola: Partial<Koszt> = {}): Koszt => ({
   source_file_mime: null, source_file_path: null, created_at: '2027-01-12T10:00:00Z', created_by: null, updated_at: '2027-01-12T10:00:00Z', ...pola,
 });
 
+/** Odpowiedź `pojazd_z_ue_stan` (00258): kto otworzył koszt. */
+const STAN = (pola: Record<string, unknown> = {}) => ({ data: [{ stan: 'zwykly', ma_biuro: false, moze_zmienic: true, moze_zamknac: true, ...pola }], error: null });
 let host: HTMLDivElement;
 let root: Root;
 const pokaz = (expense: Koszt, pytaj = true) =>
@@ -65,6 +68,7 @@ beforeEach(() => {
   m.review.mockReset().mockResolvedValue({ success: true });
   m.audit.mockReset();
   m.zapis = [];
+  m.rpc.mockReset().mockResolvedValue(STAN());
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
 });
@@ -177,6 +181,7 @@ describe('formularz kosztu', () => {
 
 it.each([
   ['firma bez biura', { stan: 'zwykly', maBiuro: false, mozeZmienic: true, mozeZamknac: true }, true],
+  ['pracownik bez roli', { stan: 'zwykly', maBiuro: false, mozeZmienic: false, mozeZamknac: false }, false],
   ['klient firmy z biurem', { stan: 'zwykly', maBiuro: true, mozeZmienic: true, mozeZamknac: false }, false],
   ['pracownik biura poprawia źle odczytany kraj', { stan: 'zwykly', maBiuro: true, mozeZmienic: true, mozeZamknac: true }, true],
   ['samochód z UE', { stan: 'czeka', maBiuro: false, mozeZmienic: true, mozeZamknac: true }, false],
@@ -185,6 +190,7 @@ it.each([
 
 describe('zapis odpowiedzi', () => {
   const supabase = {
+    rpc: m.rpc,
     from: () => {
       let zmiana: Record<string, unknown> | null = null;
       const q = {
@@ -203,7 +209,7 @@ describe('zapis odpowiedzi', () => {
     expect(await odpowiedz({ sellerAbroad: 'tak' })).toEqual({ success: true });
     expect(m.zapis[0]!.ocr_extracted_data).toEqual({ ...ODCZYT, zakup_z_zagranicy: 'tak', service_date: null });
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'expense.foreign_purchase_changed', entityId: 'k-1',
-      metadata: { z: { odpowiedz: null, dzienUslugi: null }, na: { odpowiedz: 'tak', dzienUslugi: null } },
+      metadata: { rozpoznanie: 'pytanie', z: { odpowiedz: null, dzienUslugi: null }, na: { odpowiedz: 'tak', dzienUslugi: null } },
     }));
   });
 
@@ -236,6 +242,36 @@ describe('zapis odpowiedzi', () => {
     expect(await odpowiedz(updates)).toEqual({ success: true });
     expect(m.zapis[0]).not.toHaveProperty('ocr_extracted_data');
     expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('od wyboru w formularzu przez prawdziwą akcję serwera do bazy', async () => {
+    const { reviewExpenseAction } = await vi.importActual<typeof import('@/app/actions/expenses')>('@/app/actions/expenses');
+    m.sesja.mockResolvedValue({ supabase, user: { id: 'u-1' }, tenantId: 'firma-a', role: 'owner' });
+    m.review.mockImplementation(reviewExpenseAction);
+    m.wiersz = koszt() as unknown as Record<string, unknown>;
+    await pokaz(koszt());
+    await wybierz('tak');
+    await zapisz();
+    expect(m.zapis[0]!.ocr_extracted_data).toMatchObject({ ...ODCZYT, zakup_z_zagranicy: 'tak' });
+  });
+
+  it.each([
+    ['klient firmy z biurem', STAN({ ma_biuro: true, moze_zamknac: false }), 'refused'],
+    ['pracownik bez roli', STAN({ moze_zmienic: false, moze_zamknac: false }), 'refused'],
+    ['samochód z UE', STAN({ stan: 'czeka' }), 'refused'],
+    ['błąd odczytu uprawnień', { data: null, error: { message: 'x' } }, 'read_failed'],
+  ])('%s: serwer odmawia i niczego nie zapisuje', async (_nazwa, stan, reason) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.rpc.mockResolvedValue(stan);
+    m.wiersz = koszt() as unknown as Record<string, unknown>;
+    for (const zmiana of [{ sellerAbroad: 'nie' }, { serviceDate: '2027-01-12' }]) {
+      expect(await odpowiedz(zmiana)).toMatchObject({ success: false, reason });
+    }
+    expect(m.zapis).toEqual([]);
+    // Zwykła poprawka kosztu nie pyta o te uprawnienia.
+    m.rpc.mockClear();
+    expect(await odpowiedz({ notes: 'x' })).toEqual({ success: true });
+    expect(m.rpc).not.toHaveBeenCalled();
   });
 
   it('koszt z KSeF odrzuca to pole', async () => {

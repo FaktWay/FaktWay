@@ -94,9 +94,10 @@ export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): 
 }
 
 /**
- * Kto widzi pole przy koszcie. Klient firmy z biurem pytania nie dostaje, bo jej VAT liczy program biura; pracownik
- * biura (`mozeZamknac`) pole ma, bo inaczej źle odczytany kraj zabierałby kwoty VAT bez wyjścia. Samochód z UE ma swoją kartę.
+ * Kto widzi pole przy koszcie i kto może je zapisać (`reviewExpense`). `mozeZamknac` to właściciel, administrator albo
+ * księgowa, a w firmie z biurem tylko pracownik biura. Klient takiej firmy pytania nie dostaje, bo jej VAT liczy program
+ * biura; pracownik biura pole ma, bo inaczej źle odczytany kraj zabierałby kwoty VAT bez wyjścia. Samochód z UE ma swoją kartę.
  */
 export function czyPokazacPoleSprzedawcy(pojazd: StanPrzyKoszcie | 'blad' | null): boolean {
-  return pojazd !== null && pojazd !== 'blad' && pojazd.stan === 'zwykly' && (!pojazd.maBiuro || pojazd.mozeZamknac);
+  return pojazd !== null && pojazd !== 'blad' && pojazd.stan === 'zwykly' && pojazd.mozeZamknac;
 }
