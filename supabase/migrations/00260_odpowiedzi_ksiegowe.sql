@@ -98,6 +98,16 @@ BEGIN
     RETURN jsonb_build_object('status', 'refused', 'code', 'not_found');
   END IF;
 
+  -- Znacznik 'czeka' wpisuje tylko wyzwalacz, a okres ma po kolei dni i najwyżej rok. Resztę zasad (okno miesięcy) sprawdza
+  -- API przed wywołaniem, a program jeszcze raz przy odczycie. Brak dat zatrzymuje CHECK.
+  IF p_rodzaj = 'okres_uslugi' AND (
+       p_odpowiedz ->> 'okres' = 'czeka'
+       OR (p_odpowiedz ->> 'okres' = 'inny' AND (
+             (p_odpowiedz ->> 'do')::date < (p_odpowiedz ->> 'od')::date
+             OR (p_odpowiedz ->> 'do')::date >= (p_odpowiedz ->> 'od')::date + INTERVAL '1 year'))) THEN
+    RETURN jsonb_build_object('status', 'refused', 'code', 'answer');
+  END IF;
+
   -- Najpierw nowy wiersz, a przy istniejącym blokada: dwa zapisy naraz ustawiają się w kolejce i każdy zna poprzednią odpowiedź.
   INSERT INTO public.odpowiedzi_ksiegowe AS o (tenant_id, rodzaj, dotyczy, dotyczy_id, odpowiedz, odpowiedzial)
   VALUES (v_tenant, p_rodzaj, p_dotyczy, p_dotyczy_id, p_odpowiedz, v_user)

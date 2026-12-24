@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { czytajOdpowiedziOkresu, czytajWzoryCykliczne } from '@/lib/ksiegowosc/pytania-dane';
+import { czytajPodstawyOkresu } from '@/lib/ksiegowosc/pytania-dane';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -120,9 +120,13 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         ['owner', { id: CUDZA }, 'not_found'], ['owner', { id: ZAKUP }, 'not_found'], ['owner', { id: 'nie-uuid' }, 'not_found'],
         ['owner', { dotyczy: 'szablon' }, 'not_found'], ['owner', { dotyczy: 'nabywca', id: '1234567890' }, 'not_found'],
       ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
-      for (const odpowiedz of [['tablica'], {}, { okres: 'kiedys' }, { okres: 'inny', od: '2026-11-01' }, { okres: 'inny', od: 'jutro', do: '2026-11-30' }]) {
+      for (const odpowiedz of [['tablica'], {}, { okres: 'kiedys' }, { okres: 'inny', od: '2026-11-01' }]) {
         await expect(zapisz('owner', { odpowiedz }), JSON.stringify(odpowiedz)).rejects.toMatchObject({ code: '23514' });
       }
+      for (const odpowiedz of [{ okres: 'czeka' }, { okres: 'inny', od: '2026-11-30', do: '2026-11-01' }, { okres: 'inny', od: '2026-01-01', do: '2027-01-01' }]) {
+        expect(await zapisz('owner', { odpowiedz }), JSON.stringify(odpowiedz)).toEqual({ status: 'refused', code: 'answer' });
+      }
+      await expect(zapisz('owner', { odpowiedz: { okres: 'inny', od: 'jutro', do: '2026-11-30' } })).rejects.toMatchObject({ code: '22007' });
       await expect(zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'inny', od: '2026-11-01', do: '2026-11-30' } })).rejects.toMatchObject({ code: '23514' });
     });
     expect([await wBazie(), dodane]).toEqual([[], []]);
@@ -143,11 +147,12 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
   it('odczyt programu: członek firmy widzi odpowiedzi i wzór szablonu, inna firma nie widzi niczego', async () => {
     await zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'poprzedni' } });
     // Okres dłuższy niż rok program odrzuca także przy odczycie, więc to brak odpowiedzi.
-    await zapisz('owner', { odpowiedz: { okres: 'inny', od: '2026-01-01', do: '2028-01-01' } });
-    expect([...(await czytajOdpowiedziOkresu(klienci.czlonek, FIRMA)).odpowiedzi]).toEqual([[`szablon:${SZABLON}`, { okres: 'poprzedni' }]]);
-    expect([...(await czytajWzoryCykliczne(klienci.czlonek, FIRMA))]).toEqual([FAKTURA]);
+    bezBledu(await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: FIRMA, rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczy_id: FAKTURA, odpowiedz: { okres: 'inny', od: '2026-01-01', do: '2028-01-01' } }));
+    const podstawy = await czytajPodstawyOkresu(klienci.czlonek, FIRMA);
+    expect([[...podstawy.odpowiedzi], [...podstawy.wzory]]).toEqual([[[`szablon:${SZABLON}`, { okres: 'poprzedni' }]], [FAKTURA]]);
     expect((await klienci.obcy.from('odpowiedzi_ksiegowe').select('id')).data).toEqual([]);
-    expect((await czytajOdpowiedziOkresu(klienci.obcy, FIRMA)).odpowiedzi.size).toBe(0);
+    const obce = await czytajPodstawyOkresu(klienci.obcy, FIRMA);
+    expect([obce.odpowiedzi.size, obce.wzory.size]).toEqual([0, 0]);
   });
 
   it('po zmianie wzoru dawny wzór czeka na odpowiedź, po usunięciu szablonu jego odpowiedź zostaje przy fakturach, a usunięcie firmy przechodzi', async () => {
@@ -165,8 +170,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       const przyFakturach = async () => (await wBazie()).filter((w) => w.dotyczy === 'faktura').map((w) => [w.dotyczy_id, w.odpowiedz]).sort();
       bezBledu(await klienci.owner.from('recurring_invoices').update({ template_invoice_id: DRUGA }).eq('id', SZABLON));
       expect(await przyFakturach()).toEqual([[FAKTURA, czeka]]);
-      expect((await czytajOdpowiedziOkresu(klienci.owner, FIRMA)).dawneWzory).toEqual([FAKTURA]);
-      expect([...(await czytajWzoryCykliczne(klienci.owner, FIRMA))]).toEqual([DRUGA]);
+      expect([...(await czytajPodstawyOkresu(klienci.owner, FIRMA)).wzory].sort()).toEqual([FAKTURA, DRUGA]);
       const kopie = await noweSlady(async () => bezBledu(await klienci.admin.from('recurring_invoices').delete().eq('id', SZABLON)));
       expect(kopie.map((k) => (k as { dotyczyId?: string }).dotyczyId).sort()).toEqual([DRUGA, MIESIECZNA]);
       expect(kopie.find((k) => (k as { dotyczyId?: string }).dotyczyId === DRUGA)).toMatchObject({ user_id: id.admin, zrodlo: 'dawny_wzor', po: czeka });
@@ -174,7 +178,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       expect(await przyFakturach()).toEqual([[FAKTURA, czeka], [DRUGA, czeka], [MIESIECZNA, poprzedni]]);
       // Odpowiedź klienta zastępuje znacznik.
       expect(await zapisz('owner', { id: DRUGA })).toEqual({ status: 'saved' });
-      expect((await czytajOdpowiedziOkresu(klienci.owner, FIRMA)).dawneWzory).toEqual([FAKTURA]);
+      expect([...(await czytajPodstawyOkresu(klienci.owner, FIRMA)).wzory]).toEqual([FAKTURA]);
 
       bezBledu(await admin.from('tenants').upsert({ id: ZNIKAJACA, nip: '9480000073', name: 'Firma do usunięcia 00260' }));
       bezBledu(await admin.from('invoices').insert(faktura('FV/6', JEJ_FV, ZNIKAJACA)));

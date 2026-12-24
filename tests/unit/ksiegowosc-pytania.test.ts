@@ -1,11 +1,13 @@
 import fc from 'fast-check';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ biuro: false, pytanOBiuro: 0 }));
 vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => (m.pytanOBiuro++, m.biuro) }));
 
-import { koniecOkresu, odczytajOdpowiedzOkres, okresFaktury, okresKorekty, pozaOknem, pytaniaMiesiaca, pytanieDlaTelefonu, type OdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
-import { okresyFaktur, type DokumentOkresu, type KorektaOkresu, type Wzory } from '@/lib/ksiegowosc/pytania-dane';
+import { koniecOkresu, miesiaceMozliwe, odczytajOdpowiedzOkres, okresFaktury, okresKorekty, pozaOknem, pytaniaMiesiaca, pytanieDlaTelefonu, type OdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
+import { czytajPodstawyOkresu, okresyFaktur, zakresWystawienia, type DokumentOkresu, type KorektaOkresu, type Wzory } from '@/lib/ksiegowosc/pytania-dane';
+import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
  * Z-074: zasady pytania o okres (R-0039-v4, art. 14 ust. 1e ustawy o PIT: przychód
@@ -106,7 +108,7 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   });
   const cykliczna = (id: string, dzien: string, okres = dzien.slice(0, 7), szablon: string | null = 's1') => dok(id, dzien, { szablon, okresCykliczny: okres });
   const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory } = {}) =>
-    okresyFaktur('t1', dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
+    okresyFaktur('t1', { rok: 2027, przeczytane: zakresWystawienia(2027) }, dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
   const cele = (w: Awaited<ReturnType<typeof licz>>) => w.pytania.map((p) => `${p.dotyczy}:${p.dotyczyId}`);
   const WZOR: Wzory = new Set(['wzor']);
 
@@ -175,5 +177,44 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   it('firma z biurem: bez pytań i bez okresów, także przy zapisanej odpowiedzi', async () => {
     m.biuro = true;
     expect(await licz([dok('a', '2027-05-10', { najem: true })], { odpowiedzi: { 'faktura:a': { okres: 'nastepny' } } })).toEqual({ okresy: new Map(), pytania: [] });
+  });
+
+  it('dawny wzór ze znacznikiem „czeka” pyta dalej: odczyt podstaw podaje go razem z obecnymi wzorami', async () => {
+    const klient = fakePostgrest({
+      odpowiedzi_ksiegowe: [
+        { id: 'o1', tenant_id: 't1', rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczy_id: 'dawny', odpowiedz: { okres: 'czeka' } },
+        { id: 'o2', tenant_id: 't1', rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczy_id: 'a', odpowiedz: { okres: 'nie' } },
+      ],
+      recurring_invoices: [{ id: 's1', tenant_id: 't1', template_invoice_id: 'wzor' }],
+    } as never) as unknown as SupabaseClient;
+    const podstawy = await czytajPodstawyOkresu(klient, 't1');
+    expect([[...podstawy.wzory], [...podstawy.odpowiedzi]]).toEqual([['wzor', 'dawny'], [['faktura:a', { okres: 'nie' }]]]);
+    const w = await okresyFaktur('t1', { rok: 2027, przeczytane: zakresWystawienia(2027) }, [dok('dawny', '2027-05-10')], [], podstawy.odpowiedzi, podstawy.wzory);
+    expect([w.okresy.get('dawny')?.stan, cele(w)]).toEqual(['pytanie', ['faktura:dawny']]);
+  });
+
+  it('przełom roku: faktura z grudnia za styczeń jest w obu odczytach z tym samym dniem, a węższy zakres faktur odmawia', async () => {
+    const grudniowa = [dok('a', '2027-12-28', { najem: true })];
+    const odpowiedzi = new Map([['faktura:a', { okres: 'nastepny' } as const]]);
+    for (const rok of [2027, 2028]) {
+      const { od, do: doDnia } = zakresWystawienia(rok);
+      expect(od <= '2027-12-28' && '2027-12-28' <= doDnia).toBe(true);
+      expect((await okresyFaktur('t1', { rok, przeczytane: { od, do: doDnia } }, grudniowa, [], odpowiedzi, new Set())).okresy.get('a')).toEqual({ stan: 'dzien', dzien: '2028-01-31' });
+    }
+    for (const przeczytane of [{ od: '2028-01-01', do: '2028-12-31' }, { od: '2027-01-01', do: '2028-12-31' }]) {
+      await expect(okresyFaktur('t1', { rok: 2028, przeczytane }, [], [], odpowiedzi, new Set())).rejects.toThrow('wystawione od 2027-01-01 do 2029-01-31');
+    }
+  });
+
+  it('niezmiennik: zakres wystawienia obejmuje każdą fakturę, której okno sięga czytanego roku', () => {
+    fc.assert(
+      fc.property(fc.date({ min: new Date('2026-01-01'), max: new Date('2030-12-31'), noInvalidDate: true }), fc.integer({ min: 2026, max: 2031 }), fc.constantFrom('faktura' as const, 'szablon' as const), (d, rok, dotyczy) => {
+        const wystawiona = d.toISOString().slice(0, 10);
+        const siega = miesiaceMozliwe({ dataWystawienia: wystawiona, dataSprzedazy: null }, dotyczy).some((x) => x.startsWith(String(rok)));
+        const { od, do: doDnia } = zakresWystawienia(rok);
+        if (siega) expect(wystawiona >= od && wystawiona <= doDnia).toBe(true);
+      }),
+      { numRuns: 1_000 },
+    );
   });
 });

@@ -27,10 +27,10 @@ export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
 const CZEKA = 'czeka';
 
 /**
- * Odpowiedzi firmy o okresach. Zapis, którego program nie rozumie, to brak odpowiedzi: pytanie wraca.
+ * Odpowiedzi firmy o okresach i faktury-wzory, zawsze razem: `czytajPodstawyOkresu`. Zapis, którego program nie rozumie, to brak odpowiedzi: pytanie wraca.
  * `dawneWzory`: faktury ze znacznikiem `czeka`, które pytają dalej jak faktury-wzory.
  */
-export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[] }> {
+async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[] }> {
   // `odpowiedzi_ksiegowe` dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
   const wiersze = await readCompletePagesByKey<{ id: string; dotyczy: string; dotyczy_id: string; odpowiedz: unknown }>('odpowiedzi o okres faktur', ({ afterId, limit, count, head }) => {
     let q = client
@@ -51,17 +51,34 @@ export async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: s
   return { odpowiedzi: mapa, dawneWzory };
 }
 
-/** Faktury-wzory szablonów cyklicznych, obecne i dawne (`dawneWzory`): też są cykliczne, choć powiązania z szablonem nie mają. */
+/** Faktury-wzory szablonów cyklicznych, obecne i dawne: też są cykliczne, choć powiązania z szablonem nie mają. */
 export type Wzory = ReadonlySet<string>;
 
-export async function czytajWzoryCykliczne(client: SupabaseClient, tenantId: string): Promise<Wzory> {
+async function czytajObecneWzory(client: SupabaseClient, tenantId: string): Promise<string[]> {
   const wiersze = await readCompletePagesByKey<{ id: string; template_invoice_id: string }>('wzory faktur cyklicznych', ({ afterId, limit, count, head }) => {
     let q = client.from('recurring_invoices').select('id, template_invoice_id', count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId);
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Set(wiersze.map((w) => w.template_invoice_id));
+  return wiersze.map((w) => w.template_invoice_id);
 }
+
+/** Podstawy okresu. Dawny wzór jest w tym samym zbiorze co obecne, więc wołający nie może go zgubić. */
+export async function czytajPodstawyOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; wzory: Wzory }> {
+  const [{ odpowiedzi, dawneWzory }, obecne] = await Promise.all([czytajOdpowiedziOkresu(client, tenantId), czytajObecneWzory(client, tenantId)]);
+  return { odpowiedzi, wzory: new Set([...obecne, ...dawneWzory]) };
+}
+
+export interface ZakresWystawienia {
+  od: string;
+  do: string;
+}
+
+/**
+ * Daty wystawienia faktur, których okres może kończyć się w roku: abonament z poprzedniego roku na cały ten i czynsz
+ * ze stycznia za grudzień (okno `miesiaceMozliwe`). Rok czytany tylko po dacie wystawienia zgubiłby je z obu lat.
+ */
+export const zakresWystawienia = (rok: number): ZakresWystawienia => ({ od: `${rok - 1}-01-01`, do: `${rok + 1}-01-31` });
 
 /**
  * Faktura sprzedaży w postaci, której potrzebuje pytanie. `faktura`: zwykła, bez zaliczek, paragonów i niepewnego
@@ -113,14 +130,20 @@ function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
  * wtedy, gdy powód zniknął (np. wyłączony najem), żeby kwota nie wróciła po cichu
  * do dat. Firma prowadzona przez biuro pytań nie dostaje i liczy się z samych dat:
  * podatek liczy program biura. Biuro sprawdzamy tylko, gdy jest o co pytać.
+ *
+ * `przeczytane`: zakres dat wystawienia, z którego wołający wziął faktury roku `rok`. Węższy niż
+ * `zakresWystawienia` rzuca. Faktura pierwotna korekty musi być w `dokumenty` także spoza zakresu.
  */
 export async function okresyFaktur(
   tenantId: string,
+  { rok, przeczytane }: { rok: number; przeczytane: ZakresWystawienia },
   dokumenty: readonly DokumentOkresu[],
   korekty: readonly KorektaOkresu[],
   odpowiedzi: OdpowiedziOkresu,
   wzory: Wzory,
 ): Promise<OkresyFaktur> {
+  const zakres = zakresWystawienia(rok);
+  if (przeczytane.od > zakres.od || przeczytane.do < zakres.do) throw new Error(`okresy faktur ${rok}: potrzebne faktury wystawione od ${zakres.od} do ${zakres.do}, a są od ${przeczytane.od} do ${przeczytane.do}`);
   const zapisana = (d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', id: string) => {
     const o = odpowiedzi.get(kluczOdpowiedzi(dotyczy, id)) ?? null;
     return o && !pozaOknem(o, d, dotyczy) ? o : null;
