@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00262: fakty o samochodzie z innego kraju UE (zadanie Z-095, reguła R-0095-v7).
+-- 00264: fakty o samochodzie z innego kraju UE (zadanie Z-095, reguła R-0095-v7).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem, po 00258. Addytywna: dwie nowe kolumny (NULL)
 -- i jedna funkcja. Istniejących wierszy nie zmienia.

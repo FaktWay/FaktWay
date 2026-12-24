@@ -4,9 +4,14 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAudit } from '@/lib/audit/log';
+import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type KontekstPliku } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
+import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -234,5 +239,75 @@ export async function usunSpis(ctx: KontekstZapisu, id: string): Promise<WynikWp
     metadata: { spis: zWierszaSpisu(usuniety as Parameters<typeof zWierszaSpisu>[0]) },
   });
   revalidatePath('/reports/ewidencja');
+  return { success: true };
+}
+
+/**
+ * Zapis odpowiedzi klienta na pytanie programu (Z-074). Przyjmuje tylko
+ * odpowiedź z listy na pytanie, które program zadaje przy podanym miesiącu.
+ * Rolę, firmę, dokument i ślad w audycie pilnuje funkcja bazy (00260).
+ *
+ * Ponowienie: ta sama odpowiedź drugi raz niczego nie zmienia i nie zostawia śladu.
+ */
+
+export interface OdpowiedzWejscie {
+  /** Miesiąc księgi, przy którym stoi pytanie (RRRR-MM). */
+  miesiac: string;
+  rodzaj: string;
+  dotyczy: string;
+  dotyczyId: string;
+  odpowiedz: Record<string, string>;
+}
+
+const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświeżeniu księgi widać aktualne pytania.';
+const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
+
+export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
+  if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
+  const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
+  if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
+
+  // Forma z ustawień na ten miesiąc, ten sam wyłącznik i ten sam odczyt co ekran (`ledgerForMobile`): na pytanie, które
+  // widać, da się odpowiedzieć, a na inne nie. Dotyczy to też faktur w walucie i z poprzedniego roku.
+  let wersje;
+  try {
+    wersje = await czytajWersjeProfilu(ctx.client, ctx.tenantId);
+  } catch {
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  const forma = wersjaMiesiaca(wersje, w.miesiac)?.forma;
+  const kpir = forma === 'skala' || forma === 'liniowy';
+  const stan = kpir ? await stanKpir(ctx.client, ctx.tenantId) : await stanEwidencji(ctx.client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, kpir ? KPIR_NIEDOSTEPNA : NIEDOSTEPNE) };
+  try {
+    if (await firmaMaBiuro(ctx.tenantId)) return { success: false, error: FIRMA_Z_BIUREM };
+  } catch {
+    return { success: false, error: BLAD_ZAPISU };
+  }
+
+  const rok = Number(w.miesiac.slice(0, 4));
+  const ksiega = kpir ? await czytajKpir(ctx.client, ctx.tenantId, rok, { wersje }) : await czytajEwidencje(ctx.client, ctx.tenantId, rok, { wersje });
+  // Odmowa, której ponowienie nie zmieni (np. faktury bez środowiska KSeF), wraca własnym zdaniem.
+  if (!ksiega.ok) return { success: false, error: ksiega.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : ksiega.komunikat };
+  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
+  if (!pytanie) return { success: false, error: NIE_MA_PYTANIA };
+  if (pozaOknem(odczytana.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
+
+  // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji, docs/runbooks/wgrywanie-migracji.md). Migracja
+  // jest na `main` z nagłówkiem PRZED, więc noc wgrywa ją przed tą trasą; parametry sprawdza test na bazie.
+  const { data, error } = await ctx.client.rpc('odpowiedz_ksiegowa_zapisz', {
+    p_firma: ctx.tenantId,
+    p_rodzaj: w.rodzaj,
+    p_dotyczy: pytanie.dotyczy,
+    p_dotyczy_id: pytanie.dotyczyId,
+    p_odpowiedz: odczytana.odpowiedz,
+  });
+  const { status, code } = (data ?? {}) as { status?: string; code?: string };
+  // Faktura albo szablon zniknęły między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.
+  if (!error && code === 'not_found') return { success: false, error: NIE_MA_PYTANIA };
+  if (error || (status !== 'saved' && status !== 'unchanged')) return { success: false, error: BLAD_ZAPISU };
+  // Ta strona pokazuje obie księgi, ewidencję i KPiR modułu; okres zmienia też kwoty w „Ten miesiąc”.
+  revalidatePath('/reports/ewidencja');
+  revalidatePath('/reports/ten-miesiac');
   return { success: true };
 }

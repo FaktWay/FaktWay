@@ -1,7 +1,7 @@
 # Samochód z innego kraju UE (Z-093 i Z-095, reguła R-0095-v7)
 
 Kod: `lib/expenses/pojazd-z-ue.ts`, tabela `pojazdy_z_ue` i funkcje z migracji 00258. Fakty i terminy:
-`lib/ksiegowosc/pojazd-z-ue-{fakty,terminy}.ts`, migracja 00262.
+`lib/ksiegowosc/pojazd-z-ue-{fakty,terminy}.ts`, migracja 00264.
 
 ## Co widzi klient
 

@@ -243,7 +243,7 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
   });
 
-  describe('fakty od biura (00262, Z-095)', () => {
+  describe('fakty od biura (00264, Z-095)', () => {
     const FAKTY = { ...czytajFakty({}), kraj: 'DE', vin: 'WVWZZZ1JZXW000001' };
     /** Zapis z sesji, w której aktywna jest `firma`; biuro zapisuje bez przełączania na klienta. */
     async function fakty(osoba: Osoba, expense: string, tresc: unknown, znane: string | null = null, firma: string = KLIENT, tenant: string = KLIENT) {

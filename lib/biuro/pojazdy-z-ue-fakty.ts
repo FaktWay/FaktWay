@@ -5,7 +5,7 @@ import { monthRange } from '@/lib/expenses/month';
 import { czytajPojazdyZUe, type PojazdZUe } from '@/lib/expenses/pojazd-z-ue';
 import { czytajFakty, type FaktyPojazdu } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
-/** Sprawa samochodu z UE w „Miesiącu klienta” z faktami zapisanymi przez biuro (00262). */
+/** Sprawa samochodu z UE w „Miesiącu klienta” z faktami zapisanymi przez biuro (00264). */
 export interface SprawaPojazdu extends PojazdZUe {
   fakty: FaktyPojazdu;
   /** Znacznik ostatniego zapisu słowami bazy; zapis odsyła go, żeby nie skasować cudzych faktów. */

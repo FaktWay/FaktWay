@@ -10,9 +10,11 @@ import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
+import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
+import { dzienSlownie } from '../../_components/dzien-slownie';
 import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
@@ -20,6 +22,7 @@ import { ListaKontrolna } from './_components/lista-kontrolna';
 import { Odpowiedzi } from './_components/odpowiedzi';
 import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
+import { Zatwierdzenie } from './_components/zatwierdzenie';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Miesiąc klienta' };
@@ -36,7 +39,7 @@ function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
 /**
  * „Miesiąc klienta” (Z-031): jedna firma i jeden miesiąc na jednej stronie.
  * Wejście czyta firmę z adresu i nie zmienia aktywnej firmy w ciasteczku. Do
- * komponentów przeglądarki idą tylko wyjątki i odpowiedzi klienta, nigdy całe `DaneKlienta`: wynik
+ * komponentów przeglądarki idą tylko wyjątki, odpowiedzi klienta i powody przy zatwierdzeniu, nigdy całe `DaneKlienta`: wynik
  * modułu ma też kwoty podatku dochodowego i VAT, których strona nie pokazuje.
  */
 export default async function MiesiacKlientaPage({ params, searchParams }: {
@@ -81,6 +84,9 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   const spolka = dane.rodzaj === 'spolka';
   const lista = listaKontrolna(dane).filter((w) => !spolka || WIERSZE_SPOLKI.includes(w.id));
 
+  const skrot = skrotMiesiaca(dane);
+  const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
+
   const pytaniaKlienta = (
     <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
   );
@@ -119,6 +125,16 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
           <Kwoty wyliczenie={dane.wyliczenie} />
+          {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
+          <Zatwierdzenie
+            key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
+            tenantId={tenantId}
+            miesiac={miesiac}
+            skrot={skrot}
+            przeszkody={przeszkody(dane)}
+            pytania={pytaniaDoBiura(dane)}
+            zatwierdzony={zatwierdzone && { kto: zatwierdzone.kto, kiedy: dzienSlownie(zatwierdzone.kiedy), powodPonowienia: powodPonowienia(dane) }}
+          />
         </>
       )}
     </div>

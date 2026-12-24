@@ -474,6 +474,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       'lib/api/mobile/ksiegowosc-ksiegi.ts: czytajEwidencje, zasłonięte',
       'lib/ksiegowosc/ewidencja-dane.ts: zbudujEwidencje, decyzja o biurze',
       'lib/ksiegowosc/ewidencja-pliki.ts: czytajEwidencje, komplet',
+      // Z-074: zapis odpowiedzi bierze z odczytu same pytania, tak jak ekran.
+      'lib/ksiegowosc/ewidencja-zapis.ts: czytajEwidencje, zasłonięte',
       'lib/ksiegowosc/ten-miesiac-dane.ts: czytajEwidencje, decyzja o biurze',
     ]);
   });
