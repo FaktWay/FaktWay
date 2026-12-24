@@ -30,7 +30,7 @@ import {
 } from '@/components/ui/sidebar'
 
 // Config Imports
-import { PANEL_BIURA, POZYCJE_BIURA, czyWPaneluBiura, type RamkaBiura } from '@/lib/biuro/nawigacja'
+import { PANEL_BIURA, czyWPaneluBiura, pozycjeBiura, type RamkaBiura } from '@/lib/biuro/nawigacja'
 import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca'
 import {
   dashboardNavSections,
@@ -146,11 +146,11 @@ const PANEL_BIURA_POZYCJA: DashboardNavItem = {
  * Ekrany panelu biura z miesiącem przepisanym z adresu. Bez miesiąca w adresie
  * (albo z powtórzonym) link go nie dokłada: strona sama bierze domyślny.
  */
-function PozycjeBiura({ pozycja }: { pozycja: RysujPozycje }) {
+function PozycjeBiura({ daneDemo, pozycja }: { daneDemo?: boolean; pozycja: RysujPozycje }) {
   const miesiace = useSearchParams().getAll(PARAMETR_MIESIACA)
   const search = miesiace.length === 1 ? `?${new URLSearchParams({ [PARAMETR_MIESIACA]: miesiace[0]! })}` : ''
 
-  return POZYCJE_BIURA.map(item => pozycja(item, search))
+  return pozycjeBiura(daneDemo).map(item => pozycja(item, search))
 }
 
 /** Nad menu poza panelem: w czyjej firmie jest pracownik biura i droga z powrotem. */
@@ -275,7 +275,7 @@ export function AppSidebar({ biuro = null }: { biuro?: RamkaBiura | null }) {
               </p>
               <SidebarGroupContent>
                 <SidebarMenu className='gap-0.5'>
-                  <PozycjeBiura pozycja={pozycja} />
+                  <PozycjeBiura daneDemo={biuro.daneDemo} pozycja={pozycja} />
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

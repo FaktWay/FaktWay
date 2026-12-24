@@ -85,6 +85,11 @@ function isNotFound(error: unknown): boolean {
  */
 export async function putTenantLogo(key: string, tenantId: string, data: Buffer, format: LogoFormat): Promise<void> {
   assertLogoKey(key, tenantId);
+  await zapiszObiektLogo(key, data, format, { 'tenant-id': tenantId, 'document-type': 'company-logo' });
+}
+
+/** Sam zapis obiektu, wspólny z logo biura (`logo-biura.ts`). Klucza nie sprawdza: robi to wywołujący. */
+export async function zapiszObiektLogo(key: string, data: Buffer, format: LogoFormat, metadata: Record<string, string>): Promise<void> {
   const { bucketName } = getR2Config();
   try {
     await getR2Client().send(
@@ -95,14 +100,14 @@ export async function putTenantLogo(key: string, tenantId: string, data: Buffer,
         ContentType: LOGO_CONTENT_TYPE[format],
         CacheControl: 'private, no-store',
         IfNoneMatch: '*',
-        Metadata: { 'tenant-id': tenantId, 'document-type': 'company-logo' },
+        Metadata: metadata,
       }),
       uploadRequestOptions(data.length),
     );
   } catch (error) {
     if (!isPreconditionFailed(error)) throw error;
     // Błąd odczytu leci dalej: bez porównania nie wiadomo, czy to plik tej próby.
-    const stored = await getTenantLogo(key, tenantId);
+    const stored = await czytajObiektLogo(key);
     if (!stored?.equals(data)) throw error;
   }
 }
