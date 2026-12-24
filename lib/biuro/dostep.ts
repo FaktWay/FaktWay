@@ -10,10 +10,11 @@ import { notFound } from 'next/navigation';
 
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
+import { inListChunks } from '@/lib/pagination/in-list';
 import { isBypassAllowedEnv } from '@/lib/security/environment';
 import { createClient } from '@/lib/supabase/server';
 
-import type { BiuroPracownikRow, BiuroRow } from './db-types';
+import type { BiuroKlientRow, BiuroPracownikRow, BiuroRow } from './db-types';
 import { PANEL_BIURA } from './nawigacja';
 
 type KlientSesji = Awaited<ReturnType<typeof createClient>>;
@@ -71,6 +72,30 @@ export async function nazwaBiura(): Promise<string | null> {
   } catch (e) {
     console.error('[biuro] nazwa:', e instanceof Error ? e.message : 'nieznany błąd');
     return null;
+  }
+}
+
+/**
+ * Firmy z podanej listy, które nie są klientami biura zalogowanego (Z-070). RLS oddaje tylko
+ * klientów jego biur, a `tenant_id` jest w tabeli unikalne, więc partia mieści się w jednej
+ * odpowiedzi. Błąd daje pustą listę: klient biura nie może wyglądać jak własna firma pracownika.
+ */
+export async function firmyPozaBiurem<T extends { organizationId: string }>(firmy: readonly T[]): Promise<T[]> {
+  if (firmy.length === 0) return [];
+  try {
+    const klient = await createClient();
+    const partie = await Promise.all(
+      inListChunks(firmy.map((f) => f.organizationId)).map(async (ids) => {
+        const { data, error } = await klient.from('biuro_klienci').select('tenant_id').in('tenant_id', ids);
+        if (error || !data) throw new Error(error?.message ?? 'brak odpowiedzi');
+        return (data as Pick<BiuroKlientRow, 'tenant_id'>[]).map((w) => w.tenant_id);
+      }),
+    );
+    const klienci = new Set(partie.flat());
+    return firmy.filter((f) => !klienci.has(f.organizationId));
+  } catch (e) {
+    console.error('[biuro] własne firmy:', e instanceof Error ? e.message : 'nieznany błąd');
+    return [];
   }
 }
 
