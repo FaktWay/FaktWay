@@ -3,7 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
-import { pasujeSlowo } from './dopasowanie-slowa';
+import { maPaliwoObok, pasujeSlowo } from './dopasowanie-slowa';
 import type { CategorizationMethod } from './methods';
 
 export type { CategorizationMethod } from './methods';
@@ -94,10 +94,16 @@ export async function classifyByNip(
 /**
  * Próbuj sklasyfikować po keyword w nazwie sprzedawcy. Słowo musi być całym
  * wyrazem nazwy („Uber” nie pasuje do „Huber”), patrz `pasujeSlowo`.
+ *
+ * Kolejność: dawne słowa i formy (reguły firmy, potem globalne),
+ * `przedNowymiFormami`, na końcu `NOWE_FORMY_SLOW`. Drugi krok daje
+ * pierwszeństwo dawnym słowom z heurystyk, więc „Restauracje Testowe”
+ * z pozycją „Nocleg” to podróż.
  */
 export async function classifyByKeyword(
   tenantId: string,
-  sellerName: string
+  sellerName: string,
+  przedNowymiFormami: () => CategorizationResult | null = () => null,
 ): Promise<CategorizationResult | null> {
   if (!sellerName.trim()) return null;
 
@@ -109,44 +115,36 @@ export async function classifyByKeyword(
     .eq('tenant_id', tenantId)
     .eq('match_type', 'keyword');
 
-  if (tenantRules?.length) {
-    const sorted = [...tenantRules].sort(
-      (a, b) => b.match_value.length - a.match_value.length
-    );
-    for (const rule of sorted) {
-      if (pasujeSlowo(sellerName, rule.match_value)) {
-        return {
-          kpir_column: rule.kpir_column,
-          category_label: rule.category_label,
-          confidence: 0.92,
-          method: 'rule_keyword',
-        };
-      }
-    }
-  }
-
   const { data: globalRules } = await supabase
     .from('kpir_global_rules')
     .select('keyword, kpir_column, category_label')
     .not('keyword', 'is', null);
 
-  if (globalRules?.length) {
-    const sorted = [...globalRules].sort(
-      (a, b) => (b.keyword?.length ?? 0) - (a.keyword?.length ?? 0)
-    );
-    for (const rule of sorted) {
-      if (rule.keyword && pasujeSlowo(sellerName, rule.keyword)) {
-        return {
-          kpir_column: rule.kpir_column,
-          category_label: rule.category_label,
-          confidence: 0.88,
-          method: 'rule_global_keyword',
-        };
-      }
-    }
-  }
+  const dluzszePierwsze = (a: { slowo: string }, b: { slowo: string }) => b.slowo.length - a.slowo.length;
+  // Własnej reguły firmy ze słowem „Stacja” warunek paliwa nie dotyczy: firma wpisała ją świadomie.
+  const stacjaBezPaliwa = !maPaliwoObok(sellerName);
+  const reguly = [
+    ...(tenantRules ?? [])
+      .map((r) => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' as const }))
+      .sort(dluzszePierwsze),
+    ...(globalRules ?? [])
+      .map((r) => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' as const }))
+      .filter((r) => !(stacjaBezPaliwa && r.slowo.toLowerCase() === 'stacja'))
+      .sort(dluzszePierwsze),
+  ];
 
-  return null;
+  const szukaj = (formy: 'dawne' | 'nowe'): CategorizationResult | null => {
+    const rule = reguly.find((r) => pasujeSlowo(sellerName, r.slowo, formy));
+    if (!rule) return null;
+    return {
+      kpir_column: rule.kpir_column,
+      category_label: rule.category_label,
+      confidence: rule.confidence,
+      method: rule.method,
+    };
+  };
+
+  return szukaj('dawne') ?? przedNowymiFormami() ?? szukaj('nowe');
 }
 
 /**

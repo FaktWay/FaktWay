@@ -119,6 +119,7 @@ describe('dotychczasowe słowa bez zmian', () => {
   it('kolejność reguł: wcześniejsza wygrywa', () => {
     expect(kategoria('Hotel, paliwo')).toBe('Paliwo');
     expect(kategoria('Hotel z restauracja')).toBe('Reprezentacja');
+    expect(kategoria('Hotel, pizza')).toBe('Reprezentacja');
   });
 
   /** Słowa i formy, które zaczęły pasować dopiero z Z-050. */
@@ -140,11 +141,44 @@ describe('dotychczasowe słowa bez zmian', () => {
   it.each([
     ['Pensjonat Testowy', ['Nocleg', 'Śniadanie'], 'Podróże służbowe'],
     ['Firma Testowa', ['Nocleg', 'Bar'], 'Podróże służbowe'],
-    // Zostaje jak przed Z-050: oba słowa są dotychczasowe, wygrywa wcześniejsza reguła.
-    ['Pensjonat Testowy', ['Nocleg', 'Kolacja'], 'Reprezentacja'],
+    // Świadoma zmiana: do tej pory „Reprezentacja”, czyli hotel z kolacją wypadał z KPiR.
+    ['Pensjonat Testowy', ['Nocleg', 'Kolacja'], 'Podróże służbowe'],
     ['Portal Testowy', ['Subskrypcja LinkedIn'], 'Marketing'],
   ])('„%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
+  });
+
+  describe('nocleg i posiłek na jednym rachunku', () => {
+    const NOCLEGI = [
+      'nocleg', 'noclegi', 'noclegów', 'usługa noclegowa', 'usługi noclegowe', 'usługa hotelowa', 'usługi hotelowe',
+      'doba hotelowa', 'doby hotelowe', 'pokój', 'pokój 1-osobowy', 'pokoje', 'hotel', 'pensjonat',
+    ];
+    const POSILKI = ['śniadanie', 'kolacja', 'obiad', 'obiadów'];
+
+    it.each(NOCLEGI)('„%s” wygrywa z każdym posiłkiem, w każdej kolejności', (nocleg) => {
+      for (const posilek of POSILKI) {
+        for (const pozycje of [[nocleg, posilek], [posilek, nocleg], [nocleg.toUpperCase(), posilek.normalize('NFD')]]) {
+          expect(klasyfikuj('Firma Testowa', pozycje)?.category_label, pozycje.join()).toBe('Podróże służbowe');
+        }
+      }
+    });
+
+    it.each([
+      // Bez posiłku słowa spoza dawnej listy nic nie wnoszą: „pokój” to także remont albo meble.
+      [['Pokój'], null],
+      [['Usługa noclegowa'], null],
+      [['Malowanie pokój', 'Pizza'], 'Reprezentacja'],
+      [['Nocleg', 'Restauracja', 'Śniadanie'], 'Reprezentacja'],
+      [['Pokój', 'Catering', 'Kolacja'], 'Reprezentacja'],
+      [['Pokój', 'Bar piwny', 'Kolacja'], 'Reprezentacja'],
+      [['Kolacja służbowa w hotelu'], 'Reprezentacja'],
+      [['Pokój', 'Paliwo', 'Kolacja'], 'Paliwo'],
+      [['Pokój', 'Reklama', 'Śniadanie'], 'Marketing'],
+      [['Pokój', 'Reklama', 'Kolacja'], 'Podróże służbowe'],
+      [['Niepokój', 'Śniadanie'], 'Reprezentacja'],
+    ])('%j to %s', (pozycje, oczekiwana) => {
+      expect(klasyfikuj('Firma Testowa', pozycje)?.category_label ?? null).toBe(oczekiwana);
+    });
   });
 
   it.each(['boltów', 'uberów', 'dieselów', 'internetów', 'prądów', 'hotelów'])(

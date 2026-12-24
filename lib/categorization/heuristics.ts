@@ -120,16 +120,40 @@ function calyWyraz(wzorce: readonly string[]): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${wzorce.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'u');
 }
 
+/**
+ * Rachunek za nocleg z posiłkiem to podróż służbowa. Same posiłki dają
+ * „Reprezentację”, a KPiR pomija koszty z tą kategorią
+ * (`lib/ksiegowosc/kpir-dane.ts`), więc wypadałby cały rachunek z hotelu.
+ *
+ * Lista rozstrzyga tylko spór z posiłkiem. Bez posiłku „pokój” czy „pensjonat”
+ * niczego nie podpowiadają (remont, meble). Nie ma na niej „hotelu”, bo
+ * „kolacja w hotelu” to miejsce posiłku, a nie nocleg.
+ */
+const NOCLEG = calyWyraz([
+  'nocleg', 'noclegi', 'noclegu', 'noclegów',
+  '(?:usługa|usługi|usług|usługę|doba|doby|dób|dobę) (?:noclegow|hotelow)(?:a|e|ych|ej|ą)',
+  'pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty',
+]);
+const DAWNE_POSILKI = ['obiad', 'obiadów', 'kolacja'];
+const POSILEK = calyWyraz([...DAWNE_POSILKI, 'śniadanie']);
+
 const doslownie = (slowo: string) => slowo.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
+const dotychczasowe = (rule: HeuristicRule, slowa: readonly string[]) =>
+  calyWyraz([
+    ...slowa.map(doslownie),
+    ...(rule.krotkie ? [`${rule.krotkie.slowo}(?= [a-z0-9_])`] : []),
+  ]);
 
 const REGULY = HEURISTIC_RULES.map((rule) => ({
   rule,
-  dotychczasowe: calyWyraz([
-    ...rule.keywords.map(doslownie),
-    ...(rule.krotkie ? [`${rule.krotkie.slowo}(?= [a-z0-9_])`] : []),
-  ]),
+  dotychczasowe: dotychczasowe(rule, rule.keywords),
+  /** To samo bez posiłków: restauracja, catering czy bar wygrywają także z noclegiem. */
+  bezPosilkow: dotychczasowe(rule, rule.keywords.filter((slowo) => !DAWNE_POSILKI.includes(slowo))),
   nowe: rule.nowe ? calyWyraz(rule.nowe.map(doslownie)) : null,
 }));
+
+const PODROZE = HEURISTIC_RULES.find((rule) => rule.category_label === 'Podróże służbowe')!;
 
 /** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */
 function ujednolic(tekst: string | null | undefined): string {
@@ -138,26 +162,35 @@ function ujednolic(tekst: string | null | undefined): string {
 
 /**
  * Próbuje sklasyfikować na podstawie heurystyk — skanuje seller_name + line_items.
+ *
+ * `tylkoDawne` pomija słowa dopisane w Z-050 (`nowe`, `krotkie`); nocleg
+ * z posiłkiem rozstrzyga w obu trybach.
  */
 export function classifyByHeuristics(
-  data: ExtractedInvoice
+  data: ExtractedInvoice,
+  { tylkoDawne = false }: { tylkoDawne?: boolean } = {},
 ): CategorizationResult | null {
   const sprzedawca = ujednolic(data.seller_name);
   const pola = [sprzedawca, ...(data.line_items?.map((l) => ujednolic(l.name)) ?? [])].filter(Boolean);
   const searchText = pola.join(' ');
 
-  const trafienie =
-    REGULY.find(({ dotychczasowe }) => dotychczasowe.test(searchText)) ??
+  const noclegZPosilkiem = NOCLEG.test(searchText) && POSILEK.test(searchText);
+
+  const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
+  // Regułę dał sam posiłek albo żadna dawna nie trafiła: rozstrzyga nocleg.
+  const wygrywaNocleg = noclegZPosilkiem && !dawna?.bezPosilkow.test(searchText);
+  const nowa = () =>
     REGULY.find(
       ({ rule: { krotkie }, nowe }) =>
         nowe?.test(searchText) ||
         (krotkie && (pola.some((pole) => krotkie.pole.test(pole)) || krotkie.sprzedawca?.test(sprzedawca))),
     );
-  if (!trafienie) return null;
+  const rule = wygrywaNocleg ? PODROZE : (dawna ?? (tylkoDawne ? undefined : nowa()))?.rule;
+  if (!rule) return null;
 
   return {
-    kpir_column: trafienie.rule.kpir_column,
-    category_label: trafienie.rule.category_label,
+    kpir_column: rule.kpir_column,
+    category_label: rule.category_label,
     confidence: 0.75,
     method: 'ml_heuristic',
   };

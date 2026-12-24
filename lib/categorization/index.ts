@@ -97,7 +97,11 @@ export async function categorizeExpense(
   );
   if (nameResult) return nameResult;
 
-  const keywordResult = await classifyByKeyword(tenantId, data.seller_name);
+  const keywordResult = await classifyByKeyword(
+    tenantId,
+    data.seller_name,
+    () => classifyByHeuristics(data, { tylkoDawne: true }),
+  );
   if (keywordResult) return keywordResult;
 
   const heuristicResult = classifyByHeuristics(data);

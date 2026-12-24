@@ -48,7 +48,7 @@ vi.mock('@/lib/ai/tenant-ai-budget', () => ({
 vi.mock('@/lib/categorization/ai-classifier', () => ({ classifyByAI: async () => null }));
 
 import { categorizeExpense } from '@/lib/categorization';
-import { FORMY_SLOW } from '@/lib/categorization/dopasowanie-slowa';
+import { FORMY_SLOW, NOWE_FORMY_SLOW } from '@/lib/categorization/dopasowanie-slowa';
 import { classifyByKeyword } from '@/lib/categorization/rule-engine';
 import type { ExtractedInvoice } from '@/lib/ocr/schema';
 
@@ -113,7 +113,9 @@ describe('lista słów z 00034 działa jak dotąd', () => {
   });
 
   it.each(GLOBAL_RULES.map((r) => r.keyword))('„%s” trafia w każdym miejscu nazwy', async (slowo) => {
-    const nazwy = [slowo, `${slowo} Testowa Firma`, `Firma ${slowo} Testowa`, `Firma Testowa ${slowo}`, `Firma ${slowo} Testowa`.toUpperCase()];
+    // „Stacja” sama nie mówi o paliwie (stacja narciarska), więc w nazwie stoi też paliwo.
+    const f = slowo === 'Stacja' ? 'Paliwowa Firma' : 'Firma';
+    const nazwy = [slowo === 'Stacja' ? 'Stacja Paliw' : slowo, `${slowo} Testowa ${f}`, `${f} ${slowo} Testowa`, `${f} Testowa ${slowo}`, `${f} ${slowo} Testowa`.toUpperCase()];
     for (const nazwa of nazwy) {
       expect(await klasyfikuj(nazwa), nazwa).toEqual(wynikGlobalny(slowo));
     }
@@ -150,7 +152,7 @@ const ODMIANA: Array<[nazwa: string, slowo: string]> = [
   ['Zapraszamy na Hurtownię', 'Hurtownia'],
   ['Hurtownie Testowe', 'Hurtownia'],
   ['Operator Stacji Paliw', 'Stacja'],
-  ['Zapraszamy na Stację', 'Stacja'],
+  ['Zapraszamy na Stację Paliw', 'Stacja'],
   ['Stacje Paliw', 'Stacja'],
   ['McDonalds Testowo', 'McDonald'],
   ["McDonald's Testowo", 'McDonald'],
@@ -164,7 +166,7 @@ describe('odmiana z jawnej listy', () => {
   });
 
   it('każda forma z listy ma przypadek wyżej', () => {
-    for (const [slowo, formy] of Object.entries(FORMY_SLOW)) {
+    for (const [slowo, formy] of [...Object.entries(FORMY_SLOW), ...Object.entries(NOWE_FORMY_SLOW)]) {
       const nazwy = ODMIANA.filter(([, s]) => s.toLowerCase() === slowo).map(([nazwa]) => nazwa.toLowerCase().split(' '));
       for (const forma of formy) {
         expect(nazwy.some((wyrazy) => wyrazy.includes(forma)), `${slowo}: ${forma}`).toBe(true);
@@ -227,5 +229,79 @@ describe('kolejność reguł', () => {
       ...GLOBAL_RULES,
     ];
     expect(await klasyfikuj('Google Ads Testowe')).toEqual(wynikGlobalny('Google Ads'));
+  });
+});
+
+/** Cała ścieżka kosztu: reguły po słowie, potem heurystyki; model nic nie odpowiada. */
+const kategoria = async (seller_name: string, pozycje: string[] = []) =>
+  (await categorizeExpense('ten-1', {
+    seller_name, seller_nip: null, gross_amount: 120, line_items: pozycje.map((name) => ({ name })),
+  } as unknown as ExtractedInvoice)).category_label;
+
+describe('nocleg wygrywa z posiłkiem na tym samym rachunku', () => {
+  it.each([
+    ['Pensjonat Testowy', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
+    ['Firma Testowa', ['Usługa hotelowa', 'Śniadanie'], 'Podróże służbowe'],
+    ['Firma Testowa', ['Pokój 1-osobowy', 'Śniadanie'], 'Podróże służbowe'],
+    ['Restauracje Testowe', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
+    ['Restauracje Testowe', ['Usługa noclegowa', 'Kolacja'], 'Podróże służbowe'],
+    // Restauracja to nie posiłek: rachunek od niej zostaje jak dotąd.
+    ['Restauracja Testowa', ['Nocleg', 'Śniadanie'], 'Reprezentacja'],
+    ['Restauracja Testowa', [], 'Reprezentacja'],
+    ['Firma Testowa', ['Śniadanie firmowe'], 'Reprezentacja'],
+  ])('„%s” z pozycjami %j to %s', async (sprzedawca, pozycje, oczekiwana) => {
+    expect(await kategoria(sprzedawca, pozycje)).toBe(oczekiwana);
+  });
+});
+
+describe('nowa forma ustępuje każdemu dawnemu słowu', () => {
+  it.each([
+    ['Hotele i Restauracje Testowe', [], 'Podróże służbowe'],
+    ['Restauracje i Hotel Testowy', [], 'Podróże służbowe'],
+    ['Hurtownie i Restauracja', [], 'Reprezentacja'],
+    ['Stacje Paliw i Hotele', [], 'Podróże służbowe'],
+    // Dawne słowo w pozycji też jest pierwsze: „Reprezentacja” wyrzuca koszt z KPiR.
+    ['Restauracje Testowe', ['Nocleg'], 'Podróże służbowe'],
+    ['Hurtownie Testowe', ['Papier ksero'], 'Materiały biurowe'],
+    ['Restauracje Testowe', ['Zestaw dnia'], 'Reprezentacja'],
+    ['Hurtownie Testowe', ['Towar'], 'Zakupy towarów'],
+  ])('„%s” z pozycjami %j to %s', async (sprzedawca, pozycje, oczekiwana) => {
+    expect(await kategoria(sprzedawca, pozycje)).toBe(oczekiwana);
+  });
+
+  it('nowa forma słowa firmy ustępuje dawnemu słowu globalnemu, a wygrywa z nową formą globalną', async () => {
+    st.tenant = [regulaFirmy('Restauracja')];
+    expect((await klasyfikuj('Hotele i Restauracje'))?.category_label).toBe('Podróże służbowe');
+    expect((await klasyfikuj('Restauracje Testowe'))?.method).toBe('rule_keyword');
+  });
+});
+
+describe('stacja to paliwo tylko z paliwem obok', () => {
+  it.each([
+    'Stacja Paliw', 'Stacje Paliw', 'Stacja paliwowa', 'STACJA BENZYNOWA', 'Stacje Benzynowe Testowe', 'Stacja LPG',
+    'Paliwa Testowe Stacja nr 3', 'Stacja Orlen', 'Stacje Orlen', 'Stacja Lotos', 'Stacja Shell', 'Stacja Circle K',
+    'Stacja BP 12', 'Stacja AMIC',
+  ])('„%s” to Paliwo', async (nazwa) => {
+    expect(await kategoria(nazwa)).toBe('Paliwo');
+  });
+
+  it.each([
+    'Stacje Narciarskie Testowe', 'Stacja Narciarska', 'Stacja Kontroli Pojazdów', 'Okręgowa Stacja Testowa', 'Zapraszamy na Stację',
+    'Operator Stacji Narciarskiej', 'Stacja Bezpaliwowa', 'Stacja ABP',
+  ])('„%s” nie dostaje paliwa', async (nazwa) => {
+    expect(await klasyfikuj(nazwa)).toBeNull();
+    expect(await kategoria(nazwa, ['Karnet'])).toBe('Pozostałe wydatki');
+  });
+
+  it('paliwo w pozycji dalej daje Paliwo, a inne słowo swoją kategorię', async () => {
+    expect(await kategoria('Stacja Testowa', ['ON'])).toBe('Paliwo');
+    expect(await kategoria('Stacja Testowa', ['Benzyna'])).toBe('Paliwo');
+    expect(await kategoria('Stacja Narciarska', ['Nocleg'])).toBe('Podróże służbowe');
+    expect(await kategoria('Stacja Narciarska i Hotel')).toBe('Podróże służbowe');
+  });
+
+  it('własna reguła firmy ze słowem „Stacja” działa bez paliwa', async () => {
+    st.tenant = [regulaFirmy('Stacja')];
+    expect((await klasyfikuj('Stacja Narciarska'))?.category_label).toBe('Z reguły firmy');
   });
 });
