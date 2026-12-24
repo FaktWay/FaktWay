@@ -109,7 +109,8 @@ export const ODMOWA_POJAZDU_Z_UE = 'Samochód z innego kraju UE: ';
 
 /**
  * Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
- * 14 dni to VAT-10, VAT-23 i zapłata VAT przy nowym samochodzie (reguła R-0095-v7); które
+ * 14 dni to VAT-10, VAT-23 i zapłata VAT u klienta zwolnionego z VAT przy nowym samochodzie (reguła R-0095-v7).
+ * U rozliczającego VAT co miesiąc VAT-23 dotyczy też używanego, ale do 25. dnia następnego miesiąca. Które
  * terminy dotyczą tego zakupu, mówi biuru lib/ksiegowosc/pojazd-z-ue-terminy.ts (Z-095).
  */
 export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem: boolean): string {
