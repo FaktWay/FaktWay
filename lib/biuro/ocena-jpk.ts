@@ -1,0 +1,460 @@
+/**
+ * Ocena faktur z KSeF względem pliku JPK_V7M (Z-088, reguła R-0092-v8).
+ *
+ * Czysta funkcja na danych z `porownajZJpk` (pole `dopasowanie`), bez bazy
+ * i bez importów serwerowych: ekran przelicza wynik sam, gdy biuro zmieni
+ * potwierdzenie albo wyjątek.
+ *
+ * Wynik inny niż „do sprawdzenia” dostaje tylko faktura, która spełnia całą
+ * listę: to, co program widzi sam (`powodyFaktury`, `powodyWierszy`,
+ * `powodyKorekt`), i to, co potwierdza biuro (`POTWIERDZENIA`). Lista jest
+ * zamknięta: czego program nie wie, to „do sprawdzenia” z powodem.
+ *
+ * Reguła jest zatwierdzona dla spółek. Działalność i klient o nieznanym
+ * rodzaju mają samo dopasowanie numerów i kwot, bez ocen i bez potwierdzeń.
+ */
+
+import { dzienNumeru, klucz, type DopasowanaFaktura, type DopasowanieJpk, type FakturaKsef, type KwotyGr, type WierszPliku } from '@/lib/biuro/kontrola-jpk';
+import { shiftMonth } from '@/lib/expenses/month';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { plural, type PluralForms } from '@/lib/i18n/plural';
+import type { RejestrJpkV7m } from '@/lib/import/jpk-v7m-parser';
+
+// ─── Potwierdzenia biura ────────────────────────────────────────
+
+export type GrupaPotwierdzen = 'spolka' | 'sprzedaz' | 'zakupy';
+
+/** Treść potwierdzeń: biuro potwierdza każdą grupę raz, dla całego pliku. */
+export const POTWIERDZENIA: Record<GrupaPotwierdzen, { tytul: string; punkty: readonly string[] }> = {
+  spolka: {
+    tytul: 'o spółce',
+    punkty: [
+      'Spółka ma siedzibę w Polsce i jest czynnym podatnikiem VAT.',
+      'Rozlicza VAT co miesiąc i bez metody kasowej, także we wcześniejszych miesiącach.',
+    ],
+  },
+  sprzedaz: {
+    tytul: 'o sprzedaży',
+    punkty: [
+      'Sprzedaż nie szła przez kasę ani na bon.',
+      'Towar doręczono w miesiącu nadania. Nie był dany na próbę ani do magazynu kupującego.',
+      'Nikt nie zapłacił przed miesiącem dostawy.',
+      'Nic nie jest rozliczane okresami ani częściami, nie trwało ponad rok i nie jest z listy w art. 19a ust. 5 ustawy o VAT (np. najem, media, budowa).',
+      'Prace, które umowa każe odebrać, odebrano w miesiącu ich skończenia.',
+      'Gdy na fakturze nie ma dnia dostawy, był to dzień wystawienia.',
+    ],
+  },
+  zakupy: {
+    tytul: 'o zakupach',
+    punkty: [
+      'Towar dotarł nie później niż w miesiącu numeru KSeF. Nie był dany na próbę ani do magazynu kupującego.',
+      'Nic nie jest rozliczane okresami ani częściami, nie trwało ponad rok i nie jest z listy w art. 19a ust. 5 ustawy o VAT (np. najem, media, budowa).',
+      'Zakup nie był na bon i nie służy sprzedaży w procedurze marży.',
+      'Gdy na fakturze nie ma dnia dostawy, był to dzień wystawienia.',
+      'Faktura nie przyszła wcześniej poza KSeF i nie odliczono jej w innym miesiącu.',
+    ],
+  },
+};
+
+export type Potwierdzenia = Record<GrupaPotwierdzen, boolean> & {
+  /** Numery KSeF faktur, których potwierdzenie nie dotyczy. */
+  wyjatki: readonly string[];
+};
+
+export const BRAK_POTWIERDZEN: Potwierdzenia = { spolka: false, sprzedaz: false, zakupy: false, wyjatki: [] };
+
+// ─── Wynik ──────────────────────────────────────────────────────
+
+export type WynikOceny = 'zgodne' | 'blad' | 'niezgodne_kwoty' | 'informacja' | 'do_sprawdzenia';
+
+export type KodOceny =
+  | 'zgodne'
+  | 'brak_w_pliku'
+  | 'zly_miesiac'
+  | 'za_wczesnie'
+  | 'niezgodne_kwoty'
+  | 'mozna_odliczyc'
+  | 'nizszy_vat'
+  | 'ta_sama_kwota'
+  | 'do_sprawdzenia';
+
+export interface PozycjaOceny {
+  /** `null` tylko przy samym dopasowaniu: numer i kwota się zgadzają, a oceny nie ma. */
+  wynik: WynikOceny | null;
+  kod: KodOceny;
+  /** Krótko, np. „błąd: brak w pliku”. */
+  tytul: string;
+  powody: string[];
+  /** Potwierdzenia, bez których tej faktury nie da się ocenić. */
+  czekaNa: GrupaPotwierdzen[];
+  /** Właściwy miesiąc (`RRRR-MM`) przy złym miesiącu. */
+  miesiac: string | null;
+  rejestr: RejestrJpkV7m;
+  /** `null`: wiersz pliku bez numeru KSeF. */
+  numerKsef: string | null;
+  numerDokumentu: string | null;
+  kontrahent: string | null;
+  nipKontrahenta: string | null;
+  dataWystawienia: string;
+  ksef: KwotyGr | null;
+  /** Kwoty z pliku (przy kilku różnych wierszach suma, przy powtórzonym jeden); `null`, gdy faktury nie ma w jej rejestrze. */
+  plik: KwotyGr | null;
+  /** Netto albo VAT różni się choćby o grosz: widać to od razu, bez potwierdzeń. */
+  inneKwoty: boolean;
+  wiersze: { rejestr: RejestrJpkV7m; lp: number }[];
+}
+
+/** Faktura z innego miesiąca, której w tym pliku nie ma: to nie różnica. */
+export interface FakturaPozaMiesiacem {
+  rejestr: RejestrJpkV7m;
+  numerKsef: string;
+  numerDokumentu: string | null;
+  kontrahent: string | null;
+  /** Miesiąc sprzedaży albo numeru KSeF zakupu; `null`, gdy program go nie ustala. */
+  miesiac: string | null;
+  tekst: string;
+}
+
+export interface LiczbyOceny {
+  /** Faktury z listy `faktury`, bez tych z innego miesiąca. */
+  razem: number;
+  zgodne: number;
+  brakWPliku: number;
+  zlyMiesiac: number;
+  zaWczesnie: number;
+  niezgodneKwoty: number;
+  informacje: number;
+  doSprawdzenia: number;
+  /** Wiersze pliku, do których firma nie ma faktury; poza `razem`. */
+  wierszeDoSprawdzenia: number;
+  /** Tylko przy samym dopasowaniu. */
+  tejSamejKwoty?: number;
+}
+
+export interface OcenaJpk {
+  tryb: 'ocena' | 'dopasowanie';
+  /** Najpierw błędy i niezgodne kwoty, potem do sprawdzenia, informacje i zgodne. */
+  faktury: PozycjaOceny[];
+  /** Numery, których firma nie ma, i wiersze bez numeru KSeF: zawsze do sprawdzenia. */
+  wierszePliku: PozycjaOceny[];
+  pozaMiesiacem: FakturaPozaMiesiacem[];
+  liczby: LiczbyOceny;
+  /** O co jeszcze pytamy biuro. */
+  brakujePotwierdzen: GrupaPotwierdzen[];
+  podsumowanie: string;
+}
+
+// ─── Daty i kwoty ───────────────────────────────────────────────
+
+const MIESIACE = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
+const nazwa = (miesiac: string) => MIESIACE[Number(miesiac.slice(5, 7)) - 1];
+/** „stycznia 2027 r.” */
+const miesiacSlownie = (miesiac: string) => `${nazwa(miesiac)} ${miesiac.slice(0, 4)} r.`;
+const okres = (od: string, doMiesiaca: string) =>
+  `od ${od.slice(0, 4) === doMiesiaca.slice(0, 4) ? nazwa(od) : miesiacSlownie(od)} do ${miesiacSlownie(doMiesiaca)}`;
+const miesiacZ = (dzien: string) => dzien.slice(0, 7);
+
+/** Odliczyć wolno w miesiącu numeru KSeF albo w jednym z trzech następnych (art. 86 ust. 10, 10b i 11 ustawy o VAT). */
+const ostatniMiesiacOdliczenia = (miesiacNumeru: string) => shiftMonth(miesiacNumeru, 3);
+const miesiacNumeru = (f: FakturaKsef) => dzienNumeru(f.numerKsef)?.slice(0, 7) ?? null;
+
+/** Bez dnia dostawy na fakturze to dzień wystawienia (potwierdza to biuro); `null`, gdy program go nie zna. */
+function dzienDostawy(f: FakturaKsef): string | null {
+  if (!f.tresc || f.tresc.dostawa === 'niejasna') return null;
+  return f.tresc.dostawa === 'brak' ? f.dataWystawienia : f.tresc.dostawa.dzien;
+}
+
+/** Kwoty w marży nie są ani netto, ani podatkiem, więc nie ma ich z czym porównać. */
+const sumaWierszy = (wiersze: readonly WierszPliku[]): KwotyGr =>
+  wiersze.some((w) => w.marzaBruttoGr !== 0)
+    ? { nettoGr: null, vatGr: null }
+    : { nettoGr: wiersze.reduce((s, w) => s + w.nettoGr, 0), vatGr: wiersze.reduce((s, w) => s + w.vatGr, 0) };
+
+const rozne = (a: number | null, b: number | null) => a !== null && b !== null && a !== b;
+const nieznane = (k: KwotyGr) => k.nettoGr === null || k.vatGr === null;
+
+// ─── Lista: co program sprawdza sam ─────────────────────────────
+
+const STAWKI = new Set(['23', '8', '5']);
+const RODZAJE: Record<string, string> = { ZAL: 'zaliczkowa', ROZ: 'rozliczająca zaliczkę', UPR: 'uproszczona' };
+
+function powodyFaktury(f: FakturaKsef): string[] {
+  if (f.korekta) return ['to korekta, a jej miesiąca program jeszcze nie ocenia'];
+  const t = f.tresc;
+  if (!t) return ['program nie zna treści tej faktury (dnia dostawy, stawek, metody kasowej)'];
+  const powody: string[] = [];
+  if (t.rodzaj !== 'VAT') powody.push(RODZAJE[t.rodzaj] ? `to faktura ${RODZAJE[t.rodzaj]}` : `rodzaj faktury to ${t.rodzaj}`);
+  if (t.metodaKasowa) powody.push('sprzedawca rozlicza ją metodą kasową, więc miesiąc zależy od zapłaty');
+  if (t.marza) powody.push('faktura jest w procedurze marży');
+  if (t.doParagonu) powody.push('to faktura do paragonu, a ta sprzedaż jest też w raporcie z kasy');
+  if (!t.polskieFirmy) powody.push('sprzedawca albo nabywca nie jest polską firmą z NIP');
+  if (t.waluta !== 'PLN') powody.push(`faktura jest w walucie ${t.waluta}`);
+  if (t.stawki.length === 0 || t.stawki.some((s) => !STAWKI.has(s))) powody.push('któraś pozycja ma stawkę inną niż 23, 8 albo 5 %');
+  if (nieznane(f)) powody.push('program nie zna kwot tej faktury w złotych');
+
+  const dostawa = dzienDostawy(f);
+  if (dostawa === null) return [...powody, 'faktura nie ma jednego dnia dostawy dla wszystkich pozycji'];
+  if (f.kierunek === 'sprzedaz') {
+    if (f.dataWystawienia > `${shiftMonth(miesiacZ(dostawa), 1)}-15`) powody.push('fakturę wystawiono po 15. dniu miesiąca po dostawie');
+    return powody;
+  }
+  const numer = miesiacNumeru(f);
+  if (numer === null) return [...powody, 'z numeru KSeF nie da się odczytać dnia'];
+  if (miesiacZ(f.dataWystawienia) !== numer) powody.push(`numer KSeF jest z ${miesiacSlownie(numer)}, a fakturę wystawiono ${formatIsoDatePl(f.dataWystawienia)}`);
+  if (miesiacZ(dostawa) > numer) powody.push(`dostawa była ${formatIsoDatePl(dostawa)}, po miesiącu numeru KSeF`);
+  return powody;
+}
+
+function powodyWierszy({ faktura: f, wiersze, tenSamDokument, tenSamKontrahent }: DopasowanaFaktura): string[] {
+  const powody: string[] = [];
+  const wlasne = wiersze.filter((w) => w.rejestr === f.kierunek);
+  if (wlasne.length > 1) powody.push('ten numer jest w pliku więcej niż raz');
+  if (wlasne.length < wiersze.length) powody.push(`ten numer jest w pliku w drugim rejestrze (${f.kierunek === 'sprzedaz' ? 'zakupów' : 'sprzedaży'})`);
+  for (const w of wlasne) {
+    if (w.typDokumentu !== null) powody.push(`wiersz w pliku ma oznaczenie ${w.typDokumentu}`);
+    if ('korektaPodstawy' in w && w.korektaPodstawy) powody.push('wiersz w pliku ma pole KorektaPodstawyOpodt (ulga na złe długi)');
+    if ('importTowarow' in w && w.importTowarow) powody.push('wiersz w pliku ma oznaczenie IMP (import towarów)');
+    if ('kwotyPozaNabyciem' in w && w.kwotyPozaNabyciem) powody.push('wiersz w pliku ma kwoty w innych polach niż K_40-K_43');
+    if (w.marzaBruttoGr !== 0) powody.push('wiersz w pliku ma kwotę w procedurze marży');
+  }
+  if (tenSamDokument) powody.push(`w pliku jest wiersz bez numeru KSeF z tym samym numerem dokumentu (Lp ${tenSamDokument.lp})`);
+  else if (tenSamKontrahent) powody.push(`w pliku jest wiersz bez numeru KSeF z NIP tego kontrahenta (Lp ${tenSamKontrahent.lp})`);
+  return [...new Set(powody)];
+}
+
+const cyfry = (nip: string | null) => (nip ?? '').replace(/\D/g, '');
+/** NIP i nazwa, bo korekta poprawia czasem sam NIP nabywcy albo go nie ma. */
+function kluczeKontrahenta(f: FakturaKsef): string[] {
+  const nip = cyfry(f.nipKontrahenta);
+  const nazwaFirmy = (f.kontrahent ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
+  return [...(nip ? [`${f.kierunek} NIP ${nip}`] : []), ...(nazwaFirmy ? [`${f.kierunek} nazwa ${nazwaFirmy}`] : [])];
+}
+
+/** Korekty, które dotyczą faktury albo mogą jej dotyczyć: ten sam kontrahent, wystawione w jej dniu albo później, bez znanej faktury. */
+function powodyKorekt(faktury: readonly DopasowanaFaktura[]): (f: FakturaKsef) => string[] {
+  const znane = new Map<string, FakturaKsef>();
+  const nieznanegoCelu = new Map<string, FakturaKsef>();
+  for (const { faktura: k } of faktury) {
+    if (!k.korekta) continue;
+    if (k.korygowanyNumerKsef) {
+      znane.set(klucz(k.korygowanyNumerKsef), k);
+      continue;
+    }
+    // Wystarczy najpóźniejsza korekta kontrahenta: jest w dniu faktury albo po nim, gdy choć jedna jest.
+    const klucze = kluczeKontrahenta(k);
+    for (const kto of klucze.length > 0 ? klucze : [`${k.kierunek} nieznany`]) {
+      const dotad = nieznanegoCelu.get(kto);
+      if (!dotad || dotad.dataWystawienia < k.dataWystawienia) nieznanegoCelu.set(kto, k);
+    }
+  }
+  const opis = (k: FakturaKsef) => `${k.numerDokumentu ? `${k.numerDokumentu} ` : ''}z ${formatIsoDatePl(k.dataWystawienia)}`;
+  return (f) => {
+    if (f.korekta) return [];
+    const wlasna = znane.get(f.numerKsef);
+    if (wlasna) return [`ta faktura ma korektę ${opis(wlasna)}`];
+    // Korekta bez NIP i bez nazwy może dotyczyć każdego.
+    const mozliwa = [...kluczeKontrahenta(f), `${f.kierunek} nieznany`].map((kto) => nieznanegoCelu.get(kto)).find((k) => k && k.dataWystawienia >= f.dataWystawienia);
+    return mozliwa ? [`kontrahent ma korektę ${opis(mozliwa)}, a program nie wie, której faktury dotyczy`] : [];
+  };
+}
+
+// ─── Miesiąc faktury, której w pliku nie ma ─────────────────────
+
+/** Czy sprzedaż może należeć do miesiąca pliku. Gdy miesiąc zależy od czegoś, czego nie znamy, to tak. */
+function mozeNalezec(f: FakturaKsef, miesiac: string, dzienZWystawienia: boolean): boolean {
+  const numer = miesiacNumeru(f);
+  if (f.korekta) return miesiacZ(f.dataWystawienia) === miesiac || numer === miesiac;
+  const dostawa = dzienDostawy(f);
+  if (!f.tresc || dostawa === null || numer === null || f.tresc.rodzaj !== 'VAT' || f.tresc.metodaKasowa) return true;
+  if (f.tresc.dostawa === 'brak' && !dzienZWystawienia) return true;
+  const miesiace = [miesiacZ(f.dataWystawienia), miesiacZ(dostawa), numer].sort();
+  return miesiace[0] <= miesiac && miesiac <= miesiace[2];
+}
+
+/**
+ * Faktura, której nie ma w pliku i która do niego nie należy: wpis poza listą różnic. `null`: ma stać na liście.
+ * `dzienZWystawienia`: fakturę bez dnia dostawy wolno liczyć z dnia wystawienia (spółka: dopiero po potwierdzeniu biura).
+ */
+function pozaMiesiacem(f: FakturaKsef, miesiac: string, naLiscie: boolean, dzienZWystawienia: boolean): Pick<FakturaPozaMiesiacem, 'miesiac' | 'tekst'> | null {
+  const inne = `wystawiona ${formatIsoDatePl(f.dataWystawienia)}`;
+  if (f.kierunek === 'zakupy') {
+    const numer = miesiacNumeru(f);
+    if (numer === null || numer === miesiac) return null;
+    if (f.korekta) return { miesiac: null, tekst: `korekta ${inne} ma numer KSeF z ${miesiacSlownie(numer)}; jej miesiąca program nie ustala` };
+    return { miesiac: numer, tekst: `numer KSeF jest z ${miesiacSlownie(numer)}, a podatek mógł być odliczony w pliku za inny miesiąc` };
+  }
+  const dostawa = dzienDostawy(f);
+  const bezDnia = f.tresc?.dostawa === 'brak';
+  if (naLiscie && dostawa !== null && (!bezDnia || dzienZWystawienia)) {
+    const wlasciwy = miesiacZ(dostawa);
+    const wedlug = bezDnia ? 'na fakturze nie ma dnia dostawy, a według dnia wystawienia' : 'według dnia dostawy';
+    return wlasciwy === miesiac ? null : { miesiac: wlasciwy, tekst: `${wedlug} (${formatIsoDatePl(dostawa)}) należy do ${miesiacSlownie(wlasciwy)}` };
+  }
+  if (mozeNalezec(f, miesiac, dzienZWystawienia)) return null;
+  return {
+    miesiac: null,
+    tekst: `${f.korekta ? 'korekta' : 'faktura'} ${inne} ma daty spoza miesiąca tego pliku${bezDnia ? ' i nie ma dnia dostawy' : ''}; jej miesiąca program nie ustala`,
+  };
+}
+
+// ─── Ocena ──────────────────────────────────────────────────────
+
+type Werdykt = Pick<PozycjaOceny, 'wynik' | 'kod' | 'tytul' | 'powody'> & { miesiac?: string };
+
+/** Wynik faktury z całej listy, już po potwierdzeniach. `plik`: `null`, gdy jej w nim nie ma (wtedy należy do miesiąca pliku). */
+function werdykt(f: FakturaKsef, wPliku: KwotyGr | null, miesiac: string): Werdykt {
+  const inneNetto = wPliku !== null && rozne(f.nettoGr, wPliku.nettoGr);
+  const innyVat = wPliku !== null && rozne(f.vatGr, wPliku.vatGr);
+  const kwoty = inneNetto || innyVat ? ['kwoty w pliku też są inne niż na fakturze'] : [];
+  const niezgodne: Werdykt = { wynik: 'niezgodne_kwoty', kod: 'niezgodne_kwoty', tytul: 'niezgodne kwoty', powody: ['kwoty w pliku są inne niż na fakturze'] };
+  const zgodne: Werdykt = { wynik: 'zgodne', kod: 'zgodne', tytul: 'zgodne', powody: [] };
+
+  if (f.kierunek === 'sprzedaz') {
+    if (wPliku === null) return { wynik: 'blad', kod: 'brak_w_pliku', tytul: 'błąd: brak w pliku', powody: [`sprzedaż należy do ${miesiacSlownie(miesiac)}, a w pliku jej nie ma`] };
+    const wlasciwy = miesiacZ(dzienDostawy(f) ?? f.dataWystawienia);
+    if (wlasciwy !== miesiac) {
+      return { wynik: 'blad', kod: 'zly_miesiac', tytul: 'błąd: zły miesiąc', miesiac: wlasciwy, powody: [`sprzedaż należy do ${miesiacSlownie(wlasciwy)}, a jest w pliku za ${miesiacPliku(miesiac)}`, ...kwoty] };
+    }
+    return kwoty.length > 0 ? niezgodne : zgodne;
+  }
+
+  const od = miesiacNumeru(f) ?? miesiac;
+  const wolno = okres(od, ostatniMiesiacOdliczenia(od));
+  if (wPliku === null) {
+    return { wynik: 'informacja', kod: 'mozna_odliczyc', tytul: 'informacja: brak w tym pliku', powody: [`nie ma jej w tym pliku; podatek wolno odliczyć ${wolno}`] };
+  }
+  if (miesiac < od) return { wynik: 'blad', kod: 'za_wczesnie', tytul: 'błąd: odliczone za wcześnie', powody: [`podatek wolno odliczyć ${wolno}`, ...kwoty] };
+  if (miesiac > ostatniMiesiacOdliczenia(od)) return doSprawdzenia(wPliku, [`podatek wolno było odliczyć ${wolno}`, ...kwoty], kwoty.length > 0);
+  if (innyVat && wPliku.vatGr !== null && f.vatGr !== null) {
+    // W pliku jest tylko podatek do odliczenia. Kwota poniżej zera nie jest częścią podatku z faktury.
+    if (wPliku.vatGr > f.vatGr) return niezgodne;
+    if (wPliku.vatGr < 0) return doSprawdzenia(wPliku, ['VAT w pliku jest ujemny, a na fakturze dodatni'], true);
+    return {
+      wynik: 'informacja', kod: 'nizszy_vat', tytul: 'informacja: niższy VAT w pliku',
+      powody: [`VAT w pliku jest niższy niż na fakturze; odliczenie bywa częściowe${inneNetto ? ', ale inne jest też netto' : ''}`],
+    };
+  }
+  return inneNetto ? doSprawdzenia(wPliku, ['VAT jest ten sam, a netto w pliku inne'], true) : zgodne;
+}
+
+/** „styczeń” do zdania „w pliku za …”. */
+const MIANOWNIK = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+const miesiacPliku = (miesiac: string) => `${MIANOWNIK[Number(miesiac.slice(5, 7)) - 1]} ${miesiac.slice(0, 4)} r.`;
+
+function doSprawdzenia(wPliku: KwotyGr | null, powody: string[], inneKwoty: boolean): Werdykt {
+  if (wPliku === null) return { wynik: 'do_sprawdzenia', kod: 'brak_w_pliku', tytul: 'brak w pliku, do sprawdzenia', powody };
+  if (inneKwoty) return { wynik: 'do_sprawdzenia', kod: 'niezgodne_kwoty', tytul: 'inna kwota, do sprawdzenia', powody };
+  return { wynik: 'do_sprawdzenia', kod: 'do_sprawdzenia', tytul: 'do sprawdzenia', powody };
+}
+
+const GRUPY = ['spolka', 'sprzedaz', 'zakupy'] as const;
+const KOLEJNOSC: (WynikOceny | null)[] = ['blad', 'niezgodne_kwoty', 'do_sprawdzenia', 'informacja', 'zgodne', null];
+
+export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_POTWIERDZEN): OcenaJpk {
+  const spolka = d.rodzaj === 'spolka';
+  const wyjatki = new Set(spolka ? potwierdzenia.wyjatki.map(klucz) : []);
+  const korekty = powodyKorekt(d.faktury);
+  const faktury: PozycjaOceny[] = [];
+  const poza: FakturaPozaMiesiacem[] = [];
+
+  for (const pozycja of d.faktury) {
+    const { faktura: f, wiersze } = pozycja;
+    const wlasne = wiersze.filter((w) => w.rejestr === f.kierunek);
+    // Powtórzony wiersz z kwotą faktury to powtórzenie, a nie inna kwota.
+    const powtorka = wlasne.length > 1 && wlasne.every((x) => x.nettoGr === f.nettoGr && x.vatGr === f.vatGr);
+    const wPliku = wlasne.length > 0 ? sumaWierszy(powtorka ? wlasne.slice(0, 1) : wlasne) : null;
+    const inneKwoty = wPliku !== null && (rozne(f.nettoGr, wPliku.nettoGr) || rozne(f.vatGr, wPliku.vatGr));
+    const powodyListy = powodyFaktury(f);
+    const wyjatek = wyjatki.has(f.numerKsef);
+
+    if (wiersze.length === 0 && !pozycja.tenSamDokument && !wyjatek) {
+      const inny = pozaMiesiacem(f, d.miesiac, spolka && powodyListy.length === 0, !spolka || (potwierdzenia.spolka && potwierdzenia.sprzedaz));
+      if (inny) {
+        poza.push({ rejestr: f.kierunek, numerKsef: f.numerKsef, numerDokumentu: f.numerDokumentu, kontrahent: f.kontrahent, ...inny });
+        continue;
+      }
+    }
+
+    let czekaNa: GrupaPotwierdzen[] = [];
+    let w: Werdykt;
+    if (spolka) {
+      const powody = [
+        ...(wyjatek ? ['biuro wskazało, że potwierdzenie nie dotyczy tej faktury'] : []),
+        ...powodyListy, ...powodyWierszy(pozycja), ...korekty(f),
+      ];
+      const pelny = powody.length > 0 ? doSprawdzenia(wPliku, powody, inneKwoty) : werdykt(f, wPliku, d.miesiac);
+      if (pelny.wynik !== 'do_sprawdzenia') czekaNa = GRUPY.filter((g) => (g === 'spolka' || g === f.kierunek) && !potwierdzenia[g]);
+      w = czekaNa.length === 0
+        ? pelny
+        : doSprawdzenia(wPliku, [`czeka na potwierdzenie biura: ${czekaNa.map((g) => POTWIERDZENIA[g].tytul).join(' i ')}`], inneKwoty);
+    } else {
+      const powody = [
+        ...(wPliku === null && wiersze.length === 0 ? ['nie ma jej w pliku'] : []),
+        ...(inneKwoty ? ['kwoty w pliku są inne niż na fakturze'] : []),
+        ...(wPliku !== null && (nieznane(f) || nieznane(wPliku)) ? ['tej kwoty nie da się porównać automatycznie'] : []),
+        // Samo dopasowanie: oznaczenia wierszy reguły nie dotyczą, a powtórzony numer i drugi rejestr tak.
+        ...(wiersze.length === 1 && wPliku !== null ? [] : powodyWierszy(pozycja)),
+      ];
+      w = powody.length > 0 ? doSprawdzenia(wPliku, powody, inneKwoty) : { wynik: null, kod: 'ta_sama_kwota', tytul: 'ta sama kwota', powody: [] };
+    }
+    faktury.push({
+      wynik: w.wynik, kod: w.kod, tytul: w.tytul, powody: w.powody, czekaNa, miesiac: w.miesiac ?? null,
+      rejestr: f.kierunek, numerKsef: f.numerKsef, numerDokumentu: f.numerDokumentu, kontrahent: f.kontrahent, nipKontrahenta: f.nipKontrahenta,
+      dataWystawienia: f.dataWystawienia, ksef: { nettoGr: f.nettoGr, vatGr: f.vatGr }, plik: wPliku, inneKwoty, wiersze: miejsca(wiersze),
+    });
+  }
+  faktury.sort((a, b) => KOLEJNOSC.indexOf(a.wynik) - KOLEJNOSC.indexOf(b.wynik));
+
+  const wierszePliku = [
+    ...d.obce.map((o) => ocenaWiersza(o.wiersze, o.numerKsef, 'tego numeru KSeF nie ma wśród faktur firmy')),
+    ...d.bezNumeru.map((w) => ocenaWiersza([w], null, `wiersz bez numeru KSeF (${w.oznaczenie.rodzaj})`)),
+  ];
+  const ile = (warunek: (p: PozycjaOceny) => boolean) => faktury.filter(warunek).length;
+  const liczby: LiczbyOceny = {
+    razem: faktury.length,
+    zgodne: ile((p) => p.wynik === 'zgodne'),
+    brakWPliku: ile((p) => p.wynik === 'blad' && p.kod === 'brak_w_pliku'),
+    zlyMiesiac: ile((p) => p.kod === 'zly_miesiac'),
+    zaWczesnie: ile((p) => p.kod === 'za_wczesnie'),
+    niezgodneKwoty: ile((p) => p.wynik === 'niezgodne_kwoty'),
+    informacje: ile((p) => p.wynik === 'informacja'),
+    doSprawdzenia: ile((p) => p.wynik === 'do_sprawdzenia'),
+    wierszeDoSprawdzenia: wierszePliku.length,
+    ...(spolka ? {} : { tejSamejKwoty: ile((p) => p.wynik === null) }),
+  };
+  return {
+    tryb: spolka ? 'ocena' : 'dopasowanie', faktury, wierszePliku, pozaMiesiacem: poza, liczby,
+    brakujePotwierdzen: GRUPY.filter((g) => faktury.some((p) => p.czekaNa.includes(g))),
+    podsumowanie: zdanieOceny(liczby),
+  };
+}
+
+const miejsca = (wiersze: readonly WierszPliku[]) => wiersze.map(({ rejestr, lp }) => ({ rejestr, lp }));
+
+function ocenaWiersza(wiersze: readonly WierszPliku[], numerKsef: string | null, powod: string): PozycjaOceny {
+  const w = wiersze[0];
+  return {
+    wynik: 'do_sprawdzenia', kod: 'do_sprawdzenia', tytul: 'do sprawdzenia', powody: [powod], czekaNa: [], miesiac: null, rejestr: w.rejestr, numerKsef,
+    numerDokumentu: w.numerDokumentu, kontrahent: null, nipKontrahenta: w.nipKontrahenta, dataWystawienia: w.dataWystawienia,
+    ksef: null, plik: sumaWierszy(wiersze), inneKwoty: false, wiersze: miejsca(wiersze),
+  };
+}
+
+// ─── Zdanie podsumowania ────────────────────────────────────────
+
+export function zdanieOceny(l: LiczbyOceny): string {
+  const czesci: string[] = [];
+  if (l.razem === 0) czesci.push('Nie ma faktur z KSeF do porównania');
+  else czesci.push(l.tejSamejKwoty === undefined ? `${l.zgodne} z ${l.razem} zgodne` : `W pliku z tą samą kwotą: ${l.tejSamejKwoty} z ${l.razem}`);
+  const dodaj = (n: number, jeden: string, formy: PluralForms) => {
+    if (n > 0) czesci.push(n === 1 ? `${jeden} ${formy[0]}` : `${n} ${plural(n, formy)}`);
+  };
+  if (l.brakWPliku > 0) czesci.push(`${l.brakWPliku === 1 ? 'jednej faktury' : `${l.brakWPliku} faktur`} z KSeF nie ma w pliku`);
+  dodaj(l.zlyMiesiac, 'jedna', ['faktura jest w pliku za zły miesiąc', 'faktury są w pliku za zły miesiąc', 'faktur jest w pliku za zły miesiąc']);
+  dodaj(l.zaWczesnie, 'jedna', ['faktura jest odliczona za wcześnie', 'faktury są odliczone za wcześnie', 'faktur jest odliczonych za wcześnie']);
+  dodaj(l.niezgodneKwoty, 'jedna', ['faktura ma niezgodne kwoty', 'faktury mają niezgodne kwoty', 'faktur ma niezgodne kwoty']);
+  dodaj(l.informacje, 'jedna', ['informacja', 'informacje', 'informacji']);
+  dodaj(l.doSprawdzenia, 'jedna', ['faktura do sprawdzenia', 'faktury do sprawdzenia', 'faktur do sprawdzenia']);
+  dodaj(l.wierszeDoSprawdzenia, 'jeden', ['wiersz pliku do sprawdzenia', 'wiersze pliku do sprawdzenia', 'wierszy pliku do sprawdzenia']);
+  return czesci.join('; ');
+}

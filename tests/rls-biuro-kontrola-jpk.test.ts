@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import type { PlikJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -128,6 +130,14 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
     expect(jedna(2)?.tresc).toBeNull();
     expect(jedna(10)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: { dzien: '2026-11-30' }, stawki: ['23'], polskieFirmy: true });
     expect(jedna(14)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: 'niejasna', stawki: ['8'], metodaKasowa: false });
+
+    // Odczyt, dopasowanie i ocena razem: dawny zakup znaleziony po numerze z pliku, a nie „numer, którego firma nie ma”.
+    const porownanie = porownajZJpk(wynik, PLIK);
+    if (!porownanie.ok) throw new Error(porownanie.komunikat);
+    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+    expect(ocena).toMatchObject({ tryb: 'ocena', wierszePliku: [] });
+    expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/8')).toMatchObject({ wynik: 'do_sprawdzenia', wiersze: [{ rejestr: 'zakupy', lp: 1 }] });
+    expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/10')).toMatchObject({ kod: 'brak_w_pliku' });
   });
 
   it('dawna faktura z pliku z innego środowiska KSeF zatrzymuje odczyt, a bez jej numeru w pliku nie', async () => {
