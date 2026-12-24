@@ -40,7 +40,7 @@ type Pasek = {
   opcjeStosuAndroid: (p: string, ciemny: boolean) => Record<string, unknown>;
   opcjeGradientuAndroid: (p: string, k: Kolory, czcionka: string) => Record<string, unknown>;
   koloryPaska: (p: string, k: Kolory, naGradiencie: boolean) => { ikona: string; ikonaAktywna: string; narzedzia: Record<string, unknown> };
-  koloryZnacznika: (p: string, k: Kolory, naGradiencie: boolean) => { color: string; backgroundColor: string };
+  koloryZnacznika: (k: Kolory, naGradiencie: boolean) => { color: string; backgroundColor: string };
   opcjeWyszukiwarkiAndroid: (p: string, k: Kolory) => Record<string, unknown>;
   stopyPodPaskiemAndroid: (nad: number, pod: number) => { y: number; kolor: keyof Kolory }[];
 };
@@ -213,13 +213,12 @@ describe('opcje pasków: iOS bez zmian, Android z paskiem Material', () => {
     }
   });
 
-  it('znacznik filtra: na niebieskim pasku Androida biały, gdzie indziej w kolorze marki, nigdy systemowy czerwony (Z-062)', () => {
+  it('znacznik filtra: na niebieskim gradiencie biały, gdzie indziej w kolorze marki, nigdy systemowy czerwony (Z-062)', () => {
     const p = pasek();
     for (const k of [JASNE, CIEMNE]) {
       // Obie pary kolorów mają próg 4.5:1 w mobile-kontrast.test.ts.
-      expect(p.koloryZnacznika('android', k, true)).toEqual({ color: k.gradientGora, backgroundColor: k.naGradiencie });
-      expect(p.koloryZnacznika('android', k, false)).toEqual({ color: k.naAkcencie, backgroundColor: k.akcentWypelnienie });
-      expect(p.koloryZnacznika('ios', k, true)).toEqual({ color: k.naAkcencie, backgroundColor: k.akcentWypelnienie });
+      expect(p.koloryZnacznika(k, true)).toEqual({ color: k.gradientGora, backgroundColor: k.naGradiencie });
+      expect(p.koloryZnacznika(k, false)).toEqual({ color: k.naAkcencie, backgroundColor: k.akcentWypelnienie });
     }
   });
 

@@ -59,12 +59,13 @@ export function koloryPaska(platforma: Platforma, k: Kolory, naGradiencie: boole
 }
 
 /**
- * Znacznik z liczbą włączonych filtrów przy ikonie w pasku (Z-062). Na
- * niebieskim pasku Androida biały z niebieską liczbą, poza nim i na iPhonie
- * niebieski. Bez własnych kolorów system rysuje go na czerwono, jak błąd.
+ * Znacznik z liczbą włączonych filtrów przy ikonie w pasku (Z-062), taki sam
+ * na obu systemach. Na niebieskim gradiencie biały z niebieską liczbą (niebieski
+ * się z nim zlewał, sprawdzone w symulatorze), poza nim niebieski. Bez własnych
+ * kolorów system rysuje go na czerwono, jak błąd.
  */
-export function koloryZnacznika(platforma: Platforma, k: Kolory, naGradiencie: boolean): { color: string; backgroundColor: string } {
-  if (platforma === 'android' && naGradiencie) return { color: k.gradientGora, backgroundColor: k.naGradiencie };
+export function koloryZnacznika(k: Kolory, naGradiencie: boolean): { color: string; backgroundColor: string } {
+  if (naGradiencie) return { color: k.gradientGora, backgroundColor: k.naGradiencie };
   return { color: k.naAkcencie, backgroundColor: k.akcentWypelnienie };
 }
 

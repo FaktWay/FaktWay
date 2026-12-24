@@ -70,7 +70,7 @@ export function useKoloryPaska(naGradiencie: boolean) {
 /** Styl znacznika z liczbą filtrów (`Stack.Toolbar.Badge`); `naGradiencie` jak w `useKoloryPaska`. */
 export function useStylZnacznika(naGradiencie: boolean) {
   const kolory = useKolory();
-  return { ...koloryZnacznika(Platform.OS, kolory, naGradiencie), fontFamily: czcionka('semibold'), fontSize: SKALA.caption1.fontSize };
+  return { ...koloryZnacznika(kolory, naGradiencie), fontFamily: czcionka('semibold'), fontSize: SKALA.caption1.fontSize };
 }
 
 /** Wyszukiwarka w pasku ekranu z gradientem: na Androidzie białe ikony i tekst na niebieskim pasku. */
