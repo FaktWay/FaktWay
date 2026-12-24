@@ -22,6 +22,12 @@ const KTO = id(2);
 const TERAZ = new Date('2026-12-10T12:00:00Z');
 const BANK = { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 };
 
+/** Wiersz tablicy klientów (00254): z niego strona wie, czy firma jest połączona z KSeF. */
+const STAN: Row = {
+  tenant_id: T, nazwa: 'Klient Testowy', nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0,
+  najstarszy_miesiac_pytan: null, koszty_do_opisania: 0, dokumenty: 0, ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: null,
+  dokumenty_komplet_kto: null, sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
+};
 const koszt = (n: number, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: 'Hurtownia', seller_nip: '525-224-15-85', gross_amount: '123.00', is_reviewed: false,
   source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
@@ -35,8 +41,8 @@ const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => 
   id: id(n), tenant_id: T, kind, status: 'open', payload, title: 'Pytanie?', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
 });
 
-function baza(tabele: MemoryTables, o: { padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
-  const pamiec = memoryClient({ tenants: [{ id: T, has_ksef_credentials: true, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: null }], ...tabele }, { maxRows: 1000 });
+function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
+  const pamiec = memoryClient(tabele, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
     const q: Record<string, unknown> = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
@@ -47,6 +53,7 @@ function baza(tabele: MemoryTables, o: { padaTabela?: string; padaRpc?: string; 
     rpc: (nazwa: string) => {
       uzyte.push(nazwa);
       if (nazwa === o.padaRpc) return padnij();
+      if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [{ ...STAN, ...o.stan }], error: null });
       if (nazwa === 'bank_operations') return Promise.resolve({ data: o.bank ?? BANK, error: null });
       return memoryClient({ klienci: o.klienci ?? [{ tenant_id: T, biuro_id: id(3), rodzaj: 'dzialalnosc' }] }).from('klienci').select();
     },
@@ -109,9 +116,16 @@ describe('dostęp', () => {
   });
 });
 
-it('dawne potwierdzenie w KSeF bez zapisanego certyfikatu to nie połączenie', async () => {
-  const d = await czytaj({ expenses: [koszt(10)], tenants: [{ id: T, has_ksef_credentials: false, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: null }] });
-  expect([d.ksef, wiersz(d, 'dokumenty').stan]).toEqual([{ ok: true, dane: 'brak' }, 'uwaga']);
+it.each([
+  ['połączona według tablicy, także klient biura pokazowego bez danych dostępowych', true, 'ok', '1 dokument, firma jest połączona z KSeF.'],
+  ['niepołączona według tablicy', false, 'uwaga', '1 dokument, komplet nieoznaczony.'],
+])('o połączeniu z KSeF mówi wiersz tablicy klientów: %s', async (_opis, ksef_podlaczony, stan, zdanie) => {
+  const uzyte = baza({ expenses: [koszt(10)] }, { stan: { ksef_podlaczony } });
+  const wynik = await czytajMiesiacKlienta(T, '2026-11', TERAZ);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  expect(wiersz(wynik.dane, 'dokumenty')).toMatchObject({ stan, zdanie });
+  // Danych dostępowych do KSeF strona nie czyta wcale.
+  expect(uzyte).not.toContain('tenants');
 });
 
 describe('koszty i pytania', () => {
@@ -216,7 +230,25 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 } } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })] } });
+  });
+
+  it('korekta bez przyczyny: z tego miesiąca i środowiska, przyjęta, także z importu; numer z oryginału', async () => {
+    const korekta = (n: number, o: Row = {}) => faktura(n, { invoice_kind: 'correction', invoice_type: 'KOR', internal_number: `KOR/${n}`, origin: 'app', net_total: '-50.05', correction_cause: null, ...o });
+    const d = await czytaj({
+      invoices: [
+        faktura(60, { correction_cause: null, invoice_type: 'VAT' }),
+        korekta(61), korekta(62, { origin: 'ksef_import', invoice_kind: 'regular', fa3_data: { numerZOryginalu: 'KOR/62/A' }, issue_date: '2026-11-02', currency: 'EUR' }),
+        korekta(63, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0, issue_date: '2026-11-30' }),
+        korekta(64, { correction_cause: 'nowa_okolicznosc' }), korekta(65, { ksef_environment: 'production' }), korekta(66, { issue_date: '2026-10-31' }),
+        korekta(67, { ksef_status: 'draft' }), korekta(68, { ksef_status: 'rejected' }), korekta(69, { direction: 'incoming' }),
+      ],
+    });
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.korektyBezPrzyczyny).toEqual([
+      { id: id(62), numer: 'KOR/62/A', dataWystawienia: '2026-11-02', nettoGr: -5_005, waluta: 'EUR' },
+      { id: id(61), numer: 'KOR/61', dataWystawienia: '2026-11-10', nettoGr: -5_005, waluta: 'PLN' },
+      { id: id(63), numer: 'KOR/63', dataWystawienia: '2026-11-30', nettoGr: null, waluta: 'PLN' },
+    ]);
   });
 
   it('faktura rozliczeniowa wchodzi bez rozliczonej zaliczki', async () => {
@@ -257,7 +289,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
 
 describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () => {
   it.each<[string, IdWiersza, Parameters<typeof baza>[1]]>([
-    ['tenants', 'dokumenty', { padaTabela: 'tenants' }],
+    ['biuro_stan_miesiaca', 'dokumenty', { padaRpc: 'biuro_stan_miesiaca' }],
     ['expenses', 'koszty', { padaTabela: 'expenses' }],
     ['expense_ksef_copies', 'koszty', { padaTabela: 'expense_ksef_copies' }],
     ['invoices', 'sprzedaz', { padaTabela: 'invoices' }],

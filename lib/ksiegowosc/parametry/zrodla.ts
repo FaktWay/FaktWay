@@ -24,12 +24,20 @@ export const ODLICZENIE_ZDROWOTNEJ =
   'podatki.gov.pl, „Odliczenie składek na ubezpieczenie zdrowotne PIT” (aktualizacja 5.11.2026), ' +
   'https://podatki.gov.pl/ulgi-i-odliczenia/odliczenie-skladek-na-ubezpieczenie-zdrowotne-pit';
 
-export const STAWKA_ZDROWOTNEJ =
-  'biznes.gov.pl, „Ile wynosi składka zdrowotna”, https://www.biznes.gov.pl/pl/portal/001052';
-
 export const LIMIT_VAT =
   'art. 113 ust. 1 ustawy o VAT (240 000 zł od 1.01.2026); biznes.gov.pl, „Kto musi płacić VAT”, ' +
   'https://www.biznes.gov.pl/pl/portal/00246';
+
+/**
+ * Akty, z których są liczby składki zdrowotnej (teksty jednolite, odczyt
+ * 23.12.2026). Strony ZUS wyżej są kontrolą pomocniczą, nie źródłem tych liczb.
+ */
+export const ODCZYT_SKLADEK = '2026-12-23';
+
+export const USTAWA_ZDROWOTNA =
+  'ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych (t.j. Dz.U. 2025 poz. 1461)';
+
+export const PLACA_MINIMALNA_2026 = 'Rozporządzenie Rady Ministrów z 11.09.2025, Dz.U. 2025 poz. 1242, § 1';
 
 export const PLACA_MINIMALNA_2027 =
   'Rozporządzenie Rady Ministrów z 14.09.2026, Dz.U. 2026 poz. 1213, § 1, ' +

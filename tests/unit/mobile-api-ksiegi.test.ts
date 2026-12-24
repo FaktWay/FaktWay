@@ -441,7 +441,7 @@ describe('eksport', () => {
       fake.start.mockClear();
       // Formularz strony: miesiąc, `includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true })`.
       const { includesFor } = await import('@/components/exports/export-formats');
-      await startExportAction({ format, periodStart: '2026-10-01', periodEnd: '2026-10-31', ...includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true }) });
+      await startExportAction({ format, periodStart: '2026-10-01', periodEnd: '2026-10-31', ...includesFor(format, { csv: { issued: true, received: false, corrections: true }, jpkCorrections: true }) }, ORG_A);
       const response = await startRoute(req('eksport', { method: 'POST', body: { format, miesiac: '2026-10' } }));
       expect(response.status).toBe(201);
       expect(await response.json()).toEqual({ jobId: 'job-1' });
@@ -466,7 +466,7 @@ describe('eksport', () => {
     for (const [body, zakres] of przypadki) {
       fake.start.mockClear();
       const format = body.format as 'kpir_excel' | 'csv_universal' | 'jpk_fa';
-      await startExportAction({ format, periodStart: zakres.from, periodEnd: zakres.to, ...includesFor(format, pola) });
+      await startExportAction({ format, periodStart: zakres.from, periodEnd: zakres.to, ...includesFor(format, pola) }, ORG_A);
       const response = await startRoute(req('eksport', { method: 'POST', body }));
       expect(response.status).toBe(201);
       const [[, paramStrony], [, paramTelefonu]] = fake.start.mock.calls as [[unknown, unknown], [unknown, unknown]];

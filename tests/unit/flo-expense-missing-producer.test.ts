@@ -39,9 +39,9 @@ function alphaFlag(tenantId = TENANT) {
 /** Hosting co miesiąc: czerwiec, lipiec, sierpień — i cisza we wrześniu. */
 function hostingHistory(): ExpenseRecord[] {
   return [
-    { id: 'e1', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-06-05' },
-    { id: 'e2', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-05' },
-    { id: 'e3', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-08-05' },
+    { id: 'e1', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-06-05' },
+    { id: 'e2', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-07-05' },
+    { id: 'e3', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-08-05' },
   ];
 }
 
@@ -103,7 +103,7 @@ describe('W-04 — kiedy agent milczy', () => {
       db.client,
       sources([
         ...hostingHistory(),
-        { id: 'e4', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-09-04' },
+        { id: 'e4', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-09-04' },
       ]).value,
     );
 
@@ -215,7 +215,7 @@ describe('W-04 — pytanie o zgubiony dokument', () => {
       db.client,
       sources([
         ...hostingHistory(),
-        { id: 'e4', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-09-12' },
+        { id: 'e4', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-09-12' },
       ]).value,
     );
 
@@ -242,7 +242,7 @@ describe('W-04 — pytanie o zgubiony dokument', () => {
       db.client,
       sources([
         ...hostingHistory(),
-        { id: 'e4', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-09-12' },
+        { id: 'e4', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-09-12' },
       ]).value,
     );
 
@@ -262,6 +262,7 @@ function costs(sellerName: string, grossAmount: number, ...months: string[]): Ex
     id: `${sellerName}-${month}`,
     sellerName,
     grossAmount,
+    currency: 'PLN',
     issueDate: `${month}-05`,
   }));
 }
@@ -402,7 +403,7 @@ describe('W-04: „Nie mam tych dokumentów”', () => {
   it('koszt z miesiąca pytania przywraca pytania tylko o tego sprzedawcę', async () => {
     const acc = await afterRefusal();
     // Inny zapis nazwy to ten sam sprzedawca, tak jak przy wykrywaniu cyklu.
-    acc.add({ id: 'late', sellerName: ' ovh ', grossAmount: 49, issueDate: '2026-08-01' });
+    acc.add({ id: 'late', sellerName: ' ovh ', grossAmount: 49, currency: 'PLN', issueDate: '2026-08-01' });
     expect(await acc.tick('2026-09-10')).toBe('created');
     expect(acc.sellers('2026-09')).toEqual(['Najem biura', 'OVH']);
   });
@@ -420,7 +421,7 @@ describe('W-04: „Nie mam tych dokumentów”', () => {
 
   it('koszt sprzed miesiąca pytania, dopisany później, niczego nie przywraca', async () => {
     const acc = await afterRefusal();
-    acc.add({ id: 'old', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-31' });
+    acc.add({ id: 'old', sellerName: 'OVH', grossAmount: 49, currency: 'PLN', issueDate: '2026-07-31' });
     await acc.tick('2026-09-10');
     expect(acc.sellers('2026-09')).toEqual(['Najem biura']);
   });

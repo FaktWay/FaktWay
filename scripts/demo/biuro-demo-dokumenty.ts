@@ -1,5 +1,6 @@
 /**
- * Dokumenty biura demo (Z-026): faktury, koszty, pytania i stany miesiąca 60 firm.
+ * Dokumenty biura demo (Z-026): faktury, koszty i stany miesiąca 60 firm.
+ * Pytania do klientów (Z-038): `biuro-demo-pytania.ts`.
  *
  * Treść to czysta funkcja firmy i miesiąca (`dokumentyFirmy`): kwoty, liczby
  * i dni losuje stałe ziarno z numeru firmy, a miesiąc tylko przesuwa daty.
@@ -14,15 +15,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
 import { shiftMonth } from '../../lib/expenses/month';
-import type { FloDbClient } from '../../lib/flo/db-types';
-import { buildExpenseReviewProposal } from '../../lib/flo/functions/expense-review';
-import { setKindForTenant } from '../../lib/flo/kind-switch';
-import { createProposal } from '../../lib/flo/proposals';
 import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environment';
 import type { InvoiceAnnotations } from '../../types/invoice';
 import type { KsefEnvironment } from '../../types/ksef';
 
-import { BIURO_ID, FIRMY_DEMO, KONTO_ID, PROFIL_OD, pulaNip } from './biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KONTO_ID, NR_KLIENTA, PROFIL_OD, pulaNip } from './biuro-demo-dane';
+import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './biuro-demo-pytania';
 
 export const MIESIAC_DOMYSLNY = '2026-11';
 /** Tyle miesięcy przed miesiącem demo ma mniejszą historię. */
@@ -30,8 +28,6 @@ const HISTORIA = 3;
 const PIERWSZY_MIESIAC = shiftMonth(PROFIL_OD.slice(0, 7), HISTORIA);
 /** Starsze niż 2 godziny, bo przez tyle po weryfikacji firma „pobiera historię” (`lib/demo/tryb-danych.ts`). */
 const KSEF_OD = '2026-01-02T08:00:00Z';
-/** Karta kosztu żyje zwykle 30 dni; pokaz ma działać dłużej bez ponownego uruchamiania skryptu. */
-const WAZNOSC_PYTANIA_MS = 365 * 86_400_000;
 
 export function sprawdz(krok: string, error: { message: string } | null): void {
   if (error) throw new Error(`${krok}: ${error.message}`);
@@ -74,12 +70,13 @@ const DO_DECYZJI = [3, 12, 20, 29, 38];
 /** Stan, który firma ma mieć w miesiącu demo według `stanKlienta`. */
 export function stanDocelowy(nr: number): StanKlienta {
   if (nr >= PIERWSZA_SPOLKA) return (nr - PIERWSZA_SPOLKA) % 5 === 2 ? 'brak_dokumentow' : 'gotowy';
-  if (nr % 5 === 1) return 'czeka';
+  if (nr in PYTANIA_FIRM) return 'czeka';
   return DO_DECYZJI.includes(nr) ? 'do_decyzji' : 'gotowy';
 }
 
 type Kontrahent = { nazwa: string; nip: string };
 type Dostawca = Kontrahent & { kategoria: string; kolumna: 'col_10' | 'col_13'; nettoGr: number };
+type ZrodloKosztu = Pick<Dostawca, 'nazwa' | 'nip' | 'kategoria' | 'kolumna' | 'nettoGr'>;
 
 const DOSTAWCY_OPIS: ReadonlyArray<readonly [nazwa: string, kategoria: string, kolumna: 'col_10' | 'col_13', nettoGr: number]> = [
   ['Telefonia Słuchaweczka', 'Telekomunikacja', 'col_13', 8_900],
@@ -92,19 +89,22 @@ const DOSTAWCY_OPIS: ReadonlyArray<readonly [nazwa: string, kategoria: string, k
   ['Lokale Kluczykowo', 'Usługi obce', 'col_13', 68_000],
 ];
 const NOWI_OPIS = ['Szkolenia Tabliczka', 'Serwis Drukarek Tonerek', 'Mebelki Biurkowo'];
+const PALIWO_OPIS = ['Stacja Paliw Kanisterek'];
 const PARAGONY_OPIS = ['Elektromarket Wtyczkowo', 'Sklep Wielobranżowy Drobiażdżek'];
 const KLIENCI_OPIS = [
   'Pracownia Wzorek', 'Zajazd Pod Dzwoneczkiem', 'Studio Kreseczka', 'Przychodnia Plasterkowo', 'Delikatesy Koszyczek',
   'Fundacja Latawczyk', 'Osiedle Parasolkowo', 'Klub Skakanka', 'Magazyn Półeczka', 'Wydawnictwo Zakładka',
 ];
 
-const NIPY = pulaNip(DOSTAWCY_OPIS.length + NOWI_OPIS.length + PARAGONY_OPIS.length + KLIENCI_OPIS.length, 5001);
+const NIPY = pulaNip(DOSTAWCY_OPIS.length + NOWI_OPIS.length + PARAGONY_OPIS.length + KLIENCI_OPIS.length + PALIWO_OPIS.length, 5001);
 const zNip = (nazwy: readonly string[], od: number): Kontrahent[] => nazwy.map((nazwa, i) => ({ nazwa, nip: NIPY[od + i]! }));
 const DOSTAWCY: Dostawca[] = DOSTAWCY_OPIS.map(([nazwa, kategoria, kolumna, nettoGr], i) => ({ nazwa, nip: NIPY[i]!, kategoria, kolumna, nettoGr }));
 const NOWI = zNip(NOWI_OPIS, DOSTAWCY.length);
 const PARAGONY = zNip(PARAGONY_OPIS, DOSTAWCY.length + NOWI.length);
 const KLIENCI = zNip(KLIENCI_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.length);
-
+const PALIWO = { ...zNip(PALIWO_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.length + KLIENCI.length)[0]!, kategoria: 'Paliwo', kolumna: 'col_13' as const };
+/** Koszt, o który pytamy klienta: 231,38 zł netto i 53,22 zł VAT, razem 284,60 zł. */
+const PALIWO_KLIENTA_NETTO_GR = 23_138;
 /** Tylu stałych dostawców ma firma; każdy jest w historii, więc w miesiącu demo żaden nie jest nowy. */
 const STALI = 6;
 
@@ -145,18 +145,13 @@ const strona = (k: Kontrahent) => ({
   nip: k.nip, name: k.nazwa, address: { countryCode: 'PL', addressLine1: 'ul. Zmyślona 1', addressLine2: '00-000 Demowo' },
 });
 
-export interface Pytanie {
-  kosztId: string;
-  /** Pewność odczytu zdjęcia: niska daje kartę „słabo czytelne”, wysoka pytanie o nieznanego sprzedawcę. */
-  pewnosc: number;
-}
 /** Kolumny wierszy, które skrypt wypełnia; reszta zostaje przy wartościach domyślnych bazy. */
 interface WierszFaktury {
   id: string; tenant_id: string; direction: 'outgoing' | 'incoming'; origin: 'ksef_import' | 'ksef_inbox';
   internal_number: string; invoice_kind: 'regular'; invoice_type: 'VAT';
   ksef_status: 'accepted'; ksef_environment: KsefEnvironment; ksef_number: string; ksef_accepted_at: string;
   issue_date: string; sale_date: string; payment_due_date: string;
-  seller_nip: string; buyer_nip: string; seller_data: object; buyer_data: object;
+  seller_nip: string; buyer_nip: string; seller_data: object; buyer_data: { name: string };
   currency: 'PLN'; net_total: number; vat_total: number; gross_total: number; paid_amount: number; paid_at: string | null;
   fa3_data: object; xml_storage_path: string | null;
 }
@@ -175,19 +170,19 @@ export interface DokumentyFirmy {
   faktury: WierszFaktury[];
   pozycje: WierszPozycji[];
   koszty: WierszKosztu[];
-  pytania: Pytanie[];
+  pytania: PytanieDemo[];
 }
 
 export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvironment): DokumentyFirmy {
   const faktury: WierszFaktury[] = [];
   const pozycje: WierszPozycji[] = [];
   const koszty: WierszKosztu[] = [];
-  const pytania: Pytanie[] = [];
+  const pytania: PytanieDemo[] = [];
   const firma = FIRMY_DEMO[nr]!;
   const losuj = losowanie(nr);
   const stan = stanDocelowy(nr);
   /** Stały identyfikator: rodzaj wiersza, numer firmy i kolejny numer w firmie. */
-  const id = (rodzaj: 'a' | 'b' | 'c', kolejny: number) =>
+  const id = (rodzaj: 'a' | 'b' | 'c' | 'f', kolejny: number) =>
     `0de0000${rodzaj}-0000-4000-8000-${String(nr + 1).padStart(4, '0')}${String(kolejny).padStart(8, '0')}`;
 
   const faktura = (kierunek: 'outgoing' | 'incoming', dzien: string, numer: string, obcy: Kontrahent, nettoGr: number, nazwaPozycji: string): WierszFaktury => {
@@ -235,7 +230,7 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     return wiersz;
   };
 
-  const koszt = (dzien: string, od: Pick<Dostawca, 'nazwa' | 'nip' | 'kategoria' | 'kolumna' | 'nettoGr'>, zKsef: boolean, opisany: boolean): WierszKosztu => {
+  const koszt = (dzien: string, od: ZrodloKosztu, zKsef: boolean, opisany: boolean): WierszKosztu => {
     const kolejny = koszty.length + 1;
     const numer = `${dzien.slice(0, 4)}/${dzien.slice(5, 7)}/${String(nr + 1).padStart(2, '0')}${String(kolejny).padStart(3, '0')}`;
     const vatGr = vat23(od.nettoGr);
@@ -281,8 +276,13 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     }
   };
 
+  const wzory = PYTANIA_FIRM[nr] ?? [];
+  const tankuje = wzory.some((p) => p.rodzaj === 'expense.vehicle');
+
   for (let h = HISTORIA; h >= 1; h -= 1) {
     const m = shiftMonth(miesiac, -h);
+    // Dzięki temu w miesiącu demo stacja paliw nie jest nowym dostawcą.
+    if (tankuje) koszt(`${m}-12`, { ...PALIWO, nettoGr: losuj(180, 320) * 100 }, true, true);
     // Po trzy koszty: w trzech miesiącach pojawia się każdy z sześciu stałych dostawców.
     for (let i = 0; i < 3; i += 1) zwykly(dzienSlotu(m, i, 3), (HISTORIA - h) * 2 + i);
     sprzedaz(m, firma.rodzaj === 'spolka' ? 4 : 2);
@@ -296,14 +296,30 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     if (n % 3 !== 1) koszt(`${miesiac}-17`, { ...NOWI[n % NOWI.length]!, kategoria, kolumna, nettoGr: losuj(300, 700) * 100 }, true, false);
     if (n % 3 !== 2) koszt(`${miesiac}-21`, { ...staly(0), nettoGr: losuj(4200, 5800) * 100 }, true, false);
   }
-  if (stan === 'czeka') {
-    const ile = nr % 3 === 0 ? 2 : 1;
-    for (let i = 0; i < ile; i += 1) {
-      const { kategoria, kolumna } = DOSTAWCY[3]!;
-      const k = koszt(`${miesiac}-${19 + i * 4}`, { ...PARAGONY[(nr + i) % PARAGONY.length]!, kategoria, kolumna, nettoGr: losuj(450, 780) * 100 }, false, false);
-      pytania.push({ kosztId: k.id, pewnosc: i === 0 ? 0.93 : 0.52 });
-    }
+  if (nr === NR_KLIENTA) {
+    // Dwa opisane koszty do obejrzenia: po jednym na każdy powód wyjątku z `lib/biuro/wyjatki.ts`.
+    const material = DOSTAWCY[2]!;
+    koszt(`${miesiac}-17`, { ...NOWI[1]!, kategoria: material.kategoria, kolumna: material.kolumna, nettoGr: losuj(300, 700) * 100 }, true, true);
+    koszt(`${miesiac}-21`, { ...material, nettoGr: losuj(4200, 5800) * 100 }, true, true);
   }
+  let doOpisania = 0;
+  wzory.forEach((wzor, i) => {
+    if (wzor.rodzaj === 'expense.review') {
+      const { kategoria, kolumna } = DOSTAWCY[3]!;
+      const paragon = PARAGONY[(nr + doOpisania) % PARAGONY.length]!;
+      const k = koszt(`${miesiac}-${19 + doOpisania * 4}`, { ...paragon, kategoria, kolumna, nettoGr: losuj(450, 780) * 100 }, false, false);
+      pytania.push({ rodzaj: wzor.rodzaj, kosztId: k.id, pewnosc: wzor.pewnosc });
+      doOpisania += 1;
+    } else if (wzor.rodzaj === 'expense.vehicle') {
+      const nettoGr = nr === NR_KLIENTA ? PALIWO_KLIENTA_NETTO_GR : losuj(180, 320) * 100;
+      const k = koszt(`${miesiac}-12`, { ...PALIWO, nettoGr }, true, true);
+      pytania.push({ rodzaj: wzor.rodzaj, kosztId: k.id, pojazdy: wzor.pojazdy });
+    } else if (wzor.rodzaj === 'expense.rule') {
+      pytania.push({ rodzaj: wzor.rodzaj, dostawcaNip: staly(0).nip });
+    } else {
+      pytania.push({ rodzaj: wzor.rodzaj, operacjaId: id('f', i + 1), kwotaGr: wzor.kwotaGr, odbiorca: wzor.odbiorca, data: `${miesiac}-14` });
+    }
+  });
   sprzedaz(miesiac, firma.rodzaj === 'spolka' ? losuj(10, 18) : losuj(3, 8));
 
   return { faktury, pozycje, koszty, pytania };
@@ -312,7 +328,6 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
 // ─── Zapis ──────────────────────────────────────────────────────
 
 const PACZKA = 500;
-const NARAZ = 10;
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 
 async function wstaw(admin: SupabaseClient, tabela: string, wiersze: readonly object[]): Promise<void> {
@@ -320,10 +335,6 @@ async function wstaw(admin: SupabaseClient, tabela: string, wiersze: readonly ob
     const { error } = await admin.from(tabela).insert(wiersze.slice(i, i + PACZKA));
     sprawdz(`Zapis do ${tabela}`, error);
   }
-}
-
-async function poKilka<T>(lista: readonly T[], praca: (x: T) => Promise<void>): Promise<void> {
-  for (let i = 0; i < lista.length; i += NARAZ) await Promise.all(lista.slice(i, i + NARAZ).map(praca));
 }
 
 /** Takiej faktury baza nie usunie (00224), więc mówimy o niej, zanim cokolwiek zniknie. */
@@ -351,9 +362,10 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   if (await agentZatrzymany(admin)) {
     throw new Error('Wyłącznik killFloAgent jest włączony, więc pytania o koszty nie powstaną. Dokumentów nie zmieniam. Wyłącz go w /admin i uruchom skrypt ponownie.');
   }
-  // Koszty przed fakturami, bo na nie wskazują.
+  // Operacje przed wpłatami, a koszty i wpłaty przed fakturami, bo na nie wskazują. Reguły kosztów i powiadomienia
+  // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
   for (const tabela of [
-    'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
+    'payment_imports', 'payments', 'categorization_rules', 'app_notifications', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
     'biuro_kwoty', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
   ]) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
@@ -384,7 +396,6 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   const zestawy = FIRMY_DEMO.map((_, nr) => dokumentyFirmy(nr, miesiac, srodowisko));
   const faktury = zestawy.flatMap((z) => z.faktury);
   const koszty = zestawy.flatMap((z) => z.koszty);
-  const pytania = zestawy.flatMap((z) => z.pytania);
   await wstaw(admin, 'invoices', faktury);
   await wstaw(admin, 'invoice_line_items', zestawy.flatMap((z) => z.pozycje));
   await wstaw(admin, 'expenses', koszty);
@@ -393,28 +404,8 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     dokumenty_komplet_o: `${miesiac}-28T15:00:00Z`, dokumenty_komplet_kto: KONTO_ID,
   })));
 
-  const db = admin as unknown as FloDbClient;
-  await poKilka(FIRMY, (tenantId) => setKindForTenant({ tenantId, kind: 'expense.review', enabled: true, reason: 'Biuro demo: pytania o koszty' }, db));
-  // Stali dostawcy demo spełniają regułę brakującej faktury. Jej karta też jest pytaniem (00254) i zmieniłaby stan „gotowy”.
-  await poKilka(FIRMY, (tenantId) => setKindForTenant({ tenantId, kind: 'expense.missing', enabled: false, reason: 'Biuro demo: stałe stany miesiąca' }, db));
-  await poKilka(pytania, async ({ kosztId, pewnosc }) => {
-    const k = koszty.find((x) => x.id === kosztId)!;
-    const karta = buildExpenseReviewProposal({
-      tenantId: k.tenant_id,
-      expenseId: k.id,
-      facts: {
-        sellerName: k.seller_name, sellerNip: k.seller_nip, netAmount: k.net_amount, vatAmount: k.vat_amount, grossAmount: k.gross_amount,
-        issueDate: k.issue_date, confidence: pewnosc, categoryLabel: k.category_label, amountCurrency: 'PLN',
-      },
-      history: { count: 0, medianGross: 0 },
-      applied: { kpirColumn: k.kpir_column, categoryLabel: k.category_label },
-    });
-    const { status } = await createProposal({ ...karta, expiresAt: new Date(Date.now() + WAZNOSC_PYTANIA_MS) }, db, () => agentZatrzymany(admin));
-    if (status !== 'created' && status !== 'updated') {
-      throw new Error(`Pytanie o koszt ${k.document_number} nie powstało (${status}). Uruchom skrypt ponownie.`);
-    }
-  });
-  return { faktury: faktury.length, koszty: koszty.length, pytania: pytania.length };
+  await zadajPytania(admin, zestawy, () => agentZatrzymany(admin));
+  return { faktury: faktury.length, koszty: koszty.length, pytania: zestawy.flatMap((z) => z.pytania).length };
 }
 
 /** Prosto z bazy: `getGlobalFlag` czyta przez Redis, a skrypt nie łączy się z niczym poza bazą. */

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { matchInvoice, type MatchCandidate } from '@/lib/import/bank/dopasowanie';
-import { operationKeys } from '@/lib/import/bank/klucz';
+import { operationKeys, senderKeys } from '@/lib/import/bank/klucz';
 import { canonicalKsefNumber, ksefNumbersInText } from '@/lib/import/bank/numer-ksef';
 import type { BankOperation } from '@/lib/import/bank/typy';
 
@@ -64,6 +66,51 @@ describe('klucz duplikatu', () => {
     ]) {
       expect(operationKeys([changed])[0]).not.toBe(base);
     }
+  });
+});
+
+describe('klucz wpływu z nadawcą (Z-104)', () => {
+  /** Rachunek z CAMT.053 zapisany z odwołaniem do znaku: dziś czytelny, dawniej nie. */
+  const zOdwolaniem = op({ dawnyRachunekKontrahenta: null });
+  const bezRachunku = op({ counterpartyAccount: null });
+
+  it('rachunek z odwołaniem daje ten sam klucz co zwykły zapis z MT940 i CSV; dawny klucz zostaje bez rachunku', () => {
+    expect(senderKeys([zOdwolaniem])).toEqual(senderKeys([op()]));
+    expect(senderKeys([op()])).toEqual(operationKeys([op()]));
+    expect(operationKeys([zOdwolaniem])).toEqual(operationKeys([bezRachunku]));
+  });
+
+  it('wpływ bez rachunku nadawcy nie ma klucza wspólnego z żadnym dawnym kluczem', () => {
+    const [klucz] = senderKeys([bezRachunku]);
+    expect([...operationKeys([bezRachunku, bezRachunku]), ...operationKeys([zOdwolaniem, op()])]).not.toContain(klucz);
+  });
+
+  it('wpływ bez rachunku nadawcy ma klucz z nazwą: inna osoba to inny klucz, inny zapis tej samej nazwy ten sam', () => {
+    const jan = { ...bezRachunku, counterpartyName: 'Jan Żółty' };
+    const ewa = { ...bezRachunku, counterpartyName: 'Ewa Nowak' };
+    const [kluczJana, kluczEwy] = senderKeys([jan, ewa]);
+    expect(senderKeys([ewa, { ...jan, counterpartyName: 'JAN  ZOLTY ' }])).toEqual([kluczEwy, kluczJana]);
+    expect(kluczJana).not.toBe(kluczEwy);
+  });
+
+  it('pozycja zbiorcza, w której dawniej czytelny był jeden z dwóch rachunków, zachowuje dawny klucz', () => {
+    const zbiorcza = op({ counterpartyAccount: null, counterpartyName: null, dawnyRachunekKontrahenta: KONTRAHENT });
+    expect(senderKeys([zbiorcza])).toEqual(operationKeys([zbiorcza]));
+  });
+
+  it('numeracja identycznych wpływów nie zależy od innych nadawców w pliku', () => {
+    const [, drugi] = senderKeys([bezRachunku, zOdwolaniem]);
+    expect(drugi).toBe(senderKeys([op()])[0]);
+    expect(new Set(senderKeys([op(), zOdwolaniem, bezRachunku, bezRachunku])).size).toBe(4);
+  });
+
+  it('klucze zapisane w bazach firm nie zmieniają się: wzór policzony poza kodem', () => {
+    const wzor = (rachunek: string, kwota = 123000) =>
+      `v1:${createHash('sha256').update(`v1|${RACHUNEK}|2026-11-05|${kwota}|${rachunek}|0`).digest('hex')}`;
+    expect(operationKeys([op()])).toEqual([wzor(KONTRAHENT)]);
+    expect(operationKeys([zOdwolaniem])).toEqual([wzor('')]);
+    // Wypływ (podatki, koszty): rachunek odbiorcy po rozkodowaniu.
+    expect(operationKeys([op({ amountGrosze: -123000, dawnyRachunekKontrahenta: null })])).toEqual([wzor(KONTRAHENT, -123000)]);
   });
 });
 

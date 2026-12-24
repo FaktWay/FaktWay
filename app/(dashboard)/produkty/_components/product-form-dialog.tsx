@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { createProductAction, updateProductAction } from '@/app/actions/produkty';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -82,6 +83,7 @@ export function ProductFormDialog({
   grossPrices?: boolean;
 }) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(() => initial(product));
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function ProductFormDialog({
     }
     setError(null);
     startSaving(async () => {
-      const result = product ? await updateProductAction(product.id, input) : await createProductAction(input);
+      const result = product ? await updateProductAction(product.id, input, firma) : await createProductAction(input, firma);
       if (!result.success) {
         setError(result.error);
         return;

@@ -7,6 +7,7 @@ import {
   INBOX_BACKFILL_ATTEMPTS_FIELD,
   INBOX_PENDING_FLAG,
 } from '@/lib/ksef/inbox-pending';
+import { backfillContent } from '@/lib/ksef/inbox-content';
 import { ksefPausedUntil } from '@/lib/ksef/rate-limit-pause';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { findWaitingJobsByDataField } from '@/lib/jobs/pending-jobs';
@@ -47,6 +48,10 @@ import { inboxInvoiceReceivedAutoCategorize } from '../events';
  * Po `INBOX_BACKFILL_MAX_ATTEMPTS` faktura wypada z automatu i trafia do
  * operatora (Sentry + log); `auto-categorize-inbox` kończy ją
  * `NonRetriableError` z przyczyną (np. brak waluty w metadanych).
+ *
+ * Na końcu, niezależnie od kosztów, przebieg dopisuje treść z plików w magazynie
+ * fakturom ze skrzynki i korektom z importu, które jej nie mają (Z-090,
+ * `lib/ksef/inbox-content.ts`). Błąd tego kroku nie wywraca zadania.
  */
 
 export const INBOX_BACKFILL_MIN_AGE_MS = 15 * 60 * 1000;
@@ -193,6 +198,16 @@ export async function runInboxBackfill({ step, logger }: JobContext) {
       tags: { job: 'inbox-backfill' },
       extra: { exhausted, maxAttempts: INBOX_BACKFILL_MAX_ATTEMPTS },
     });
+  }
+
+  try {
+    const content = await step.run('backfill-content', () => backfillContent(supabase, env));
+    if (content.scanned > 0) logger.info('Skrzynka: treść z oryginałów KSeF', content);
+  } catch (e) {
+    logger.warn('Skrzynka: nie udało się uzupełnić treści z oryginałów, następny przebieg spróbuje ponownie', {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    Sentry.captureException(e, { tags: { job: 'inbox-backfill', area: 'ksef.inbox-content' } });
   }
 
   logger.info('Skrzynka: uzupełnianie kategoryzacji', {

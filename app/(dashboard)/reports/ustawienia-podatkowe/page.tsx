@@ -26,7 +26,8 @@ export const dynamic = 'force-dynamic';
  *
  * Za wyłącznikiem modułu (obszar `ustawienia`): firma poza pilotażem dostaje
  * 404, tak jakby strony nie było. Profil czyta klient z sesji (RLS z 00166);
- * zapis robi `zapiszProfilPodatkowyAction`. Status VAT zostaje w ustawieniach
+ * zapis robi `zapiszProfilPodatkowyAction`, a u księgowej, tylko dla składek ZUS,
+ * `zapiszSkladkiZusAction` (Z-100). Status VAT zostaje w ustawieniach
  * firmy (D3), tu jest tylko pokazany.
  */
 export default async function UstawieniaPodatkowePage() {
@@ -55,6 +56,7 @@ export default async function UstawieniaPodatkowePage() {
             poczatkowa={poczatkowa}
             domyslnyOd={poczatkowa?.validFrom ?? domyslnyPoczatek(dzis, startDzialalnosci)}
             canEdit={canEdit}
+            tylkoSkladki={ctx.role === 'accountant'}
             statusVat={statusVat}
           />
         </CardContent>

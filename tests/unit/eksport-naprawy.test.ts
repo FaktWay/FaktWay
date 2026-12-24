@@ -9,6 +9,7 @@ import {
 } from '@/components/exports/export-fixes';
 import type { ManualExportJobWithFiles } from '@/components/exports/export-formats';
 import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { PojazdZUeError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { OptimaForeignCurrencyNotSupportedError } from '@/lib/exports/comarch-optima-generator';
 import { CsvForeignCurrencyNotSupportedError } from '@/lib/exports/csv-generators';
@@ -24,6 +25,7 @@ import { JPK_SCHEMA_ERROR_MESSAGES } from '@/lib/exports/jpk-schema-check';
 import { MissingTaxpayerEmailError } from '@/lib/exports/jpk-v7m-generator';
 import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
 import { SUSPENDED_EXPORT_FORMATS } from '@/lib/exports/suspended-formats';
+import { tenantChangedMessage } from '@/lib/supabase/auth-context';
 
 /**
  * Poprawka Bartosza 21.10.2026 (przeprojektowanie Księgowości): nieudany
@@ -75,6 +77,11 @@ describe('exportFixFor — prawdziwe błędy z lib/', () => {
     [
       'ten sam dokument kosztu dwa razy (FZ-022)',
       failed(new ZdublowanyKosztError({ numer: 'FV/7/02/2027', sprzedawca: 'Sklep Przykład', ile: 2, zKsef: true }), 'kpir_excel'),
+      link('Koszty', '/expenses?miesiac=2026-09'),
+    ],
+    [
+      'samochód z innego kraju UE czeka (Z-093)',
+      failed(new PojazdZUeError(powodPojazduZUe({ data: '2026-09-18', dokument: 'RE-18' }, false)), 'kpir_excel'),
       link('Koszty', '/expenses?miesiac=2026-09'),
     ],
     ['sprzedaż bez PLN', failed(new OutgoingInvoiceCurrencyNotSupportedError(), 'kpir_excel'), link('Faktury', '/invoices')],
@@ -154,6 +161,11 @@ describe('exportFixFor — prawdziwe błędy z lib/', () => {
 });
 
 describe('friendlyStartError', () => {
+  it('odmowa z firmą karty dochodzi do klienta w całości', () => {
+    // Tekst jak z `tenantChangedMessage`; „spróbuj ponownie” prowadziłoby donikąd.
+    expect(friendlyStartError(tenantChangedMessage('Firma B'))).toBe(tenantChangedMessage('Firma B'));
+  });
+
   it('daty → „Popraw daty okresu.”; powód wyłączenia bez zmian; reszta ogólnie', () => {
     expect(friendlyStartError('Niepoprawny format dat (YYYY-MM-DD)')).toBe('Popraw daty okresu.');
     expect(friendlyStartError('Data końcowa < początkowa')).toBe('Popraw daty okresu.');

@@ -21,6 +21,8 @@ import { cn } from '@/lib/utils'
 
 import { MoneyTooltipRow, zl } from './money'
 
+const kwota = (n: number | null) => (n === null ? 'Brak kwoty' : zl(n))
+
 /**
  * „Podsumowanie podatku VAT” w karcie Finory `views/dashboards/charts/chart-net-worth.tsx`
  * (lewa karta pierwszego rzędu strony Net Worth, plan Finora P2).
@@ -37,9 +39,14 @@ import { MoneyTooltipRow, zl } from './money'
 export interface VatSummaryCardProps {
   /** „październik 2026” — gotowy napis. */
   monthName: string
-  totalNet: number
-  totalVat: number
-  totalGross: number
+  /** Kwoty faktur z miesiącem VAT w tym miesiącu (Z-089); `null`: miesiąc bez kwoty. */
+  totalNet: number | null
+  totalVat: number | null
+  totalGross: number | null
+  /** Zdanie, dlaczego miesiąc nie ma kwoty. */
+  vatNote?: string
+  /** Kwoty są według miesiąca VAT, więc karta mówi, że reszta liczb jest po dacie wystawienia. */
+  vatMonthBasis?: boolean
   /** „25.11.2026”. */
   vatDueLabel: string
   daysToVatDue: number
@@ -71,6 +78,8 @@ const VatSummaryCard = ({
   totalNet,
   totalVat,
   totalGross,
+  vatNote,
+  vatMonthBasis,
   vatDueLabel,
   daysToVatDue,
   acceptedCount,
@@ -138,14 +147,16 @@ const VatSummaryCard = ({
       <CardContent className='grid grid-cols-1 gap-6 lg:grid-cols-5'>
         <div className='flex flex-col gap-4 lg:col-span-3'>
           <div className='flex flex-wrap items-center gap-3'>
-            <span className='text-4xl font-semibold' title={`VAT należny: ${zl(totalVat)}`}>
+            <span className='text-4xl font-semibold' title={`VAT należny: ${kwota(totalVat)}`}>
               <span className='sr-only'>VAT należny: </span>
-              {zl(totalVat)}
+              {kwota(totalVat)}
             </span>
             <Badge className='h-auto min-h-6 bg-amber-600/10 px-3 py-1 whitespace-normal text-amber-800 dark:bg-amber-400/10 dark:text-amber-400'>
               {vatDueText(vatDueLabel, daysToVatDue)}
             </Badge>
           </div>
+
+          {vatNote ? <p className='text-muted-foreground text-sm'>{vatNote}</p> : null}
 
           {noSales && !hasPrevSeries ? (
             <PulpitEmptyState message={PULPIT_EMPTY.noInvoices} action={PULPIT_EMPTY.issueInvoice} />
@@ -246,12 +257,15 @@ const VatSummaryCard = ({
               </Avatar>
               <div className='flex min-w-0 flex-1 items-center justify-between gap-2'>
                 <span className='text-muted-foreground text-sm'>{item.title}</span>
-                <span className='truncate text-base font-medium' title={zl(item.amount)}>
-                  {zl(item.amount)}
+                <span className='truncate text-base font-medium' title={kwota(item.amount)}>
+                  {kwota(item.amount)}
                 </span>
               </div>
             </div>
           ))}
+          {vatMonthBasis ? (
+            <p className='text-muted-foreground text-sm'>Kwoty według miesiąca VAT, wykres i liczba faktur według daty wystawienia.</p>
+          ) : null}
           <Separator />
           <p className='text-muted-foreground text-sm'>
             Przyjęte przez KSeF:{' '}

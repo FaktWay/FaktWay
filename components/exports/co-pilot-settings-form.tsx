@@ -16,6 +16,7 @@ import {
   triggerCoPilotNowAction,
   updateAccountantSettingsAction,
 } from '@/app/actions/exports';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
@@ -107,6 +108,7 @@ export function CoPilotSettingsForm({
   recentJobs,
 }: CoPilotSettingsFormProps) {
   const router = useRouter();
+  const firma = useFirmaKarty();
   const [settings, setSettings] = useState(() => ({
     co_pilot_enabled: initialSettings?.co_pilot_enabled ?? false,
     accountant_email: initialSettings?.accountant_email ?? '',
@@ -154,7 +156,7 @@ export function CoPilotSettingsForm({
         include_corrections: settings.include_corrections,
         cc_emails:
           settings.cc_emails.length > 0 ? settings.cc_emails : undefined,
-      });
+      }, firma);
       if (result.success) {
         toast.success('Ustawienia zapisane');
         router.refresh();
@@ -190,7 +192,7 @@ export function CoPilotSettingsForm({
         include_corrections: settings.include_corrections,
         cc_emails:
           settings.cc_emails.length > 0 ? settings.cc_emails : undefined,
-      });
+      }, firma);
       if (!saveResult.success) {
         if (saveResult.mfaStepUp) setStepUp(saveResult.error);
         else toast.error(saveResult.error ?? 'Nie udało się zapisać ustawień');
@@ -206,6 +208,7 @@ export function CoPilotSettingsForm({
       const result = await triggerCoPilotNowAction(
         previousMonth.getMonth() + 1,
         previousMonth.getFullYear(),
+        firma,
       );
       if (result.success) {
         toast.success(

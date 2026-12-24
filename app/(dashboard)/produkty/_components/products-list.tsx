@@ -10,6 +10,7 @@ import {
   restoreProductAction,
   type ProductActionResult,
 } from '@/app/actions/produkty';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -24,6 +25,7 @@ import { ContractorPricesDialog } from './contractor-prices-dialog';
 import { ProductFormDialog } from './product-form-dialog';
 
 function RowActions({ product, grossPrices, contractorPrices }: { product: ProductListItem; grossPrices: boolean; contractorPrices: boolean }) {
+  const firma = useFirmaKarty()
   const router = useRouter();
   const [pending, start] = useTransition();
 
@@ -61,11 +63,11 @@ function RowActions({ product, grossPrices, contractorPrices }: { product: Produ
         />
       ) : null}
       {product.isArchived ? (
-        <Button variant='ghost' size='sm' disabled={pending} onClick={() => run(() => restoreProductAction(product.id), 'Przywrócono produkt.')}>
+        <Button variant='ghost' size='sm' disabled={pending} onClick={() => run(() => restoreProductAction(product.id, firma), 'Przywrócono produkt.')}>
           Przywróć
         </Button>
       ) : (
-        <Button variant='ghost' size='sm' disabled={pending} onClick={() => run(() => archiveProductAction(product.id), 'Zarchiwizowano produkt.')}>
+        <Button variant='ghost' size='sm' disabled={pending} onClick={() => run(() => archiveProductAction(product.id, firma), 'Zarchiwizowano produkt.')}>
           Zarchiwizuj
         </Button>
       )}
@@ -77,7 +79,7 @@ function RowActions({ product, grossPrices, contractorPrices }: { product: Produ
           disabled={pending}
           onClick={() => {
             if (window.confirm(`Usunąć produkt „${product.name}”? Tej operacji nie da się cofnąć.`)) {
-              run(() => deleteProductAction(product.id), 'Usunięto produkt.');
+              run(() => deleteProductAction(product.id, firma), 'Usunięto produkt.');
             }
           }}
         >

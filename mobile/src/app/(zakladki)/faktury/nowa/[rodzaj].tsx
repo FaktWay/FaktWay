@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ActionSheetIOS, Alert, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ActionSheetIOS, Alert, Platform, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 
 import {
   bruttoPozycji,
@@ -21,7 +21,7 @@ import { Dotyk } from '@/komponenty/dotyk';
 import { PoleDaty, PolePrzelacznik, PoleTekstowe, PoleWyboru } from '@/komponenty/formularz';
 import { Ikona } from '@/komponenty/ikona';
 import { useStylKarty } from '@/komponenty/karta';
-import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
+import { EkranListy, Sekcja, usePrzewijanie, Wiersz } from '@/komponenty/lista';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { Tekst } from '@/komponenty/tekst';
@@ -42,6 +42,7 @@ import {
   type NabywcaZFaktury,
   type PozycjaFormularza,
 } from '@/lib/faktura/wystawienie';
+import { pierwszyBlad, pozycjaZPolaSerwera, type BledyFormularza, type MiejsceNaEkranie } from '@/lib/faktura/pierwszy-blad';
 import { KRAJE_UE_TELEFONU, type RodzajIdOsobyTelefonu, type WyliczenieZadanie } from '@/lib/api/kontrakt';
 import { grosze as groszeZApi } from '@/lib/dane/mapowanie';
 import {
@@ -144,6 +145,41 @@ const NABYWCY_PRZYKLADOWI: NabywcaZFaktury[] = KONTRAHENCI.map((k: Kontrahent) =
   return { nazwa: k.nazwa, nip: k.nip, osoba: false, adres1: adres1 ?? '', adres2: adres2 ?? '', email: k.email ?? '', terminDni: k.terminDni };
 });
 
+type MiejscaBledow = RefObject<Map<MiejsceNaEkranie, ViewInstance>>;
+
+/** Miejsce, do którego ekran przewija się po odmowie zapisu (kolejność: `lib/faktura/pierwszy-blad.ts`). */
+function MiejsceBledu({ pole, miejsca, children }: { pole: MiejsceNaEkranie; miejsca: MiejscaBledow; children: ReactNode }) {
+  return (
+    <View
+      collapsable={false}
+      ref={(widok) => {
+        if (widok) miejsca.current.set(pole, widok);
+        return () => {
+          miejsca.current.delete(pole);
+        };
+      }}>
+      {children}
+    </View>
+  );
+}
+
+function ZdanieBledu({ children }: { children: string }) {
+  return (
+    <Tekst styl="footnote" kolor="blad" style={styles.zdanieBledu}>
+      {children}
+    </Tekst>
+  );
+}
+
+/** Błąd całej części formularza, na jej początku: na końcu wysokiej karty nie byłoby go widać. */
+function BladCzesci({ pole, miejsca, zdanie }: { pole: MiejsceNaEkranie; miejsca: MiejscaBledow; zdanie: string | undefined }) {
+  return zdanie ? (
+    <MiejsceBledu pole={pole} miejsca={miejsca}>
+      <ZdanieBledu>{zdanie}</ZdanieBledu>
+    </MiejsceBledu>
+  ) : null;
+}
+
 /**
  * Na prawdziwym koncie z telefonu wystawisz zwykłą fakturę VAT (M8), zaliczkę,
  * rozliczenie zaliczek i korektę (M8b), szkic albo z wysyłką do KSeF. Zmiana
@@ -229,7 +265,21 @@ function FormularzFaktury() {
     wzorFaktury ? wzorFaktury.pozycje.map(zPozycji) : [PUSTA],
   );
   const [uwagi, setUwagi] = useState(edytowana?.uwagi ?? '');
-  const [bledy, setBledy] = useState<Record<string, string>>({});
+  const [bledy, setBledy] = useState<BledyFormularza>({});
+  const [pozycjaBledu, setPozycjaBledu] = useState<number | null>(null);
+  // Każda odmowa zapisu to nowy obiekt: ekran przewija się raz po odmowie, a nie przy poprawianiu pól.
+  const [odmowa, setOdmowa] = useState<{ bledy: BledyFormularza } | null>(null);
+  const miejsca: MiejscaBledow = useRef(new Map());
+  const { lista, przewinDo } = usePrzewijanie();
+  const pokazPierwszy = useEffectEvent((b: BledyFormularza) => {
+    const cel = miejsca.current.get(pierwszyBlad(b, (pole) => miejsca.current.has(pole)));
+    if (cel) przewinDo(cel);
+  });
+  useEffect(() => {
+    if (!odmowa) return;
+    const klatka = requestAnimationFrame(() => pokazPierwszy(odmowa.bledy));
+    return () => cancelAnimationFrame(klatka);
+  }, [odmowa]);
   // Jeden klucz zapisu na otwarcie formularza: ponowienie po zerwanym połączeniu nie wystawi drugiej faktury.
   const [klucz] = useState(() => kluczZapisu());
   const [trwa, setTrwa] = useState<'wyslij' | 'szkic' | null>(null);
@@ -288,6 +338,7 @@ function FormularzFaktury() {
     // „Jest” startuje jako kopia „było” z serwera; po korekcie kwotowej wolno tylko kolejną kwotową.
     setKontekstWpisany(kontekstKorekty.faktura.id);
     setPozycje(kontekstKorekty.pozycje.map(poleZPozycji));
+    setPozycjaBledu(null);
     if (kontekstKorekty.dozwolone === 'amount_change_only') setTypKorekty('kwotowa');
   }
   const stawkaBezVat = kontekstKorekty?.stawkaBezVat ?? null;
@@ -447,8 +498,26 @@ function FormularzFaktury() {
   const ustawPozycje = (i: number, zmiana: Partial<PozycjaFormularza>) =>
     setPozycje((lista) => lista.map((p, j) => (j === i ? { ...p, ...zmiana } : p)));
 
+  /** Odmowa zapisu, z telefonu albo z serwera: powrót z podglądu, rozwinięta pozycja z błędem i przewinięcie do pierwszego błędu. */
+  const pokazOdmowe = (b: BledyFormularza, pozycja: number | null = null) => {
+    setBledy(b);
+    setPodglad(false);
+    setPozycjaBledu(pozycja);
+    if (pozycja !== null) setRozwinieta(pozycja);
+    setOdmowa({ bledy: b });
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  };
+
   const sprawdz = (): boolean => {
-    const b: Record<string, string> = {};
+    const b: BledyFormularza = {};
+    let pozycja: number | null = null;
+    /** Błąd pierwszej pozycji, która nie spełnia warunku. */
+    const sprawdzPozycje = (zla: (p: PozycjaFormularza) => boolean, zdanie: string) => {
+      const i = pozycje.findIndex(zla);
+      if (i < 0) return;
+      b.pozycje = zdanie;
+      pozycja = i;
+    };
     if (!numer.trim()) b.numer = 'Wpisz numer faktury.';
     // Nabywcę korekty na prawdziwym koncie bierze serwer z faktury pierwotnej (M8b): telefon go nie zmienia.
     if (rodzaj !== 'korygujaca' || (zrodlo && !zBazy)) {
@@ -474,19 +543,18 @@ function FormularzFaktury() {
     else if (rodzaj === 'zaliczkowa' && zBazy && opisZaliczki.trim().length < 5) b.zaliczka = 'Opisz, za co jest zaliczka (co najmniej 5 znaków).';
     if (rodzaj === 'rozliczajaca' && wybrane.length === 0)
       b.zaliczki = zaliczki.length === 0 ? 'Najpierw wystaw fakturę zaliczkową.' : 'Zaznacz zaliczki, które rozliczasz.';
-    if ((rodzaj === 'vat' || rodzaj === 'rozliczajaca' || (rodzaj === 'korygujaca' && (zBazy ? typKorekty === 'dane' : typKorekty !== 'anulowanie'))) && pozycje.some((p) => !p.nazwa.trim()))
-      b.pozycje = 'Każda pozycja potrzebuje nazwy.';
+    if (rodzaj === 'vat' || rodzaj === 'rozliczajaca' || (rodzaj === 'korygujaca' && (zBazy ? typKorekty === 'dane' : typKorekty !== 'anulowanie')))
+      sprawdzPozycje((p) => !p.nazwa.trim(), 'Każda pozycja potrzebuje nazwy.');
     if (mpp && !rachunek.trim()) b.rachunek = 'MPP wymaga numeru rachunku.';
     // Stawki spoza telefonu (np. „0 WDT” z kopii) wystawia strona: nie zamieniamy ich na inną.
     const zPozycjami = rodzaj === 'vat' || rodzaj === 'rozliczajaca' || (rodzaj === 'korygujaca' && typKorekty === 'dane');
-    if (zBazy && zPozycjami && !b.pozycje && pozycje.some((p) => stawkaTelefonu(p.stawka) === null))
-      b.pozycje = 'Tę stawkę VAT wystawisz na faktway.pl.';
+    if (zBazy && zPozycjami && !b.pozycje) sprawdzPozycje((p) => stawkaTelefonu(p.stawka) === null, 'Tę stawkę VAT wystawisz na faktway.pl.');
     // Prawdziwe konto: liczby idą do serwera bez zaokrąglania, więc puste albo błędne pole mówimy od razu.
-    if (zBazy && zPozycjami && !b.pozycje && pozycje.some((p) => !(liczbaZPola(p.ilosc) > 0) || !(liczbaZPola(p.cena) >= 0)))
-      b.pozycje = 'Każda pozycja potrzebuje ilości i ceny netto.';
-    setBledy(b);
+    if (zBazy && zPozycjami && !b.pozycje)
+      sprawdzPozycje((p) => !(liczbaZPola(p.ilosc) > 0) || !(liczbaZPola(p.cena) >= 0), 'Każda pozycja potrzebuje ilości i ceny netto.');
     const ok = Object.keys(b).length === 0;
-    if (!ok) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    if (ok) setBledy(b);
+    else pokazOdmowe(b, pozycja);
     return ok;
   };
 
@@ -548,8 +616,7 @@ function FormularzFaktury() {
     if (zBazy) {
       const zlaFirma = bladFirmyZapisu(firmaFormularza, firmaTeraz);
       if (zlaFirma) {
-        setBledy({ serwer: zlaFirma });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        pokazOdmowe({ serwer: zlaFirma });
         return;
       }
     }
@@ -576,8 +643,7 @@ function FormularzFaktury() {
       const usuniety = await usunSzkic(edytowana.id);
       if (!usuniety.ok) {
         setTrwa(null);
-        setBledy({ serwer: usuniety.komunikat });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        pokazOdmowe({ serwer: usuniety.komunikat });
         return;
       }
     }
@@ -586,8 +652,9 @@ function FormularzFaktury() {
     if (!wynik.ok) {
       // Zdanie serwera (te same zasady co strona) pod polem, którego dotyczy, i na liście nad przyciskiem.
       const pole = kwotySerweraWlaczone ? poleRodzaju(wynik.pole) : poleFormularza(wynik.pole);
-      setBledy({ [pole === 'ogolny' ? 'serwer' : pole]: wynik.komunikat });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      const b: BledyFormularza = {};
+      b[pole === 'ogolny' ? 'serwer' : pole] = wynik.komunikat;
+      pokazOdmowe(b, pole === 'pozycje' ? pozycjaZPolaSerwera(wynik.pole, pozycje.length) : null);
       return;
     }
     setBezPytania(true);
@@ -623,11 +690,13 @@ function FormularzFaktury() {
   const terminData = dodajDni(dataWyst, Number(termin));
   const znanyNabywca = nabywcy.some((k) => k.nazwa === nazwa);
   const nabywcaZwiniety = znanyNabywca && !edycjaNabywcy && !bledy.nazwa && !bledy.nip && !bledy.adres;
-  const szczegolyZwiniete = rodzaj !== 'korygujaca' && !edycjaSzczegolow && !bledy.numer;
+  const szczegolyZwiniete = rodzaj !== 'korygujaca' && !edycjaSzczegolow && !bledy.numer && !bledy.termin;
   const mamPozycje = zBazy && rodzaj === 'korygujaca'
     ? Boolean(kontekstKorekty) && typKorekty === 'dane'
     : !(rodzaj === 'zaliczkowa' || (rodzaj === 'korygujaca' && (!zrodlo || typKorekty === 'anulowanie')));
   // Pozycja bez nazwy zostaje rozwinięta: tam trzeba coś wpisać.
+  // Zdanie o pozycji stoi przy niej; gdy nie wiadomo, o którą chodzi, na początku karty.
+  const bladPrzyPozycji = pozycjaBledu !== null && pozycjaBledu < pozycje.length ? pozycjaBledu : null;
   const rozwinietaPozycja = (i: number) => i === rozwinieta || !(pozycje[i]?.nazwa.trim() ?? '');
 
   const k = kwotySerwera;
@@ -687,7 +756,7 @@ function FormularzFaktury() {
       ) : null}
       <PrzyciskPaska strona="prawa" tytul={trwa === 'szkic' ? 'Zapisujemy…' : 'Szkic'} onPress={() => void zapisz(false)} />
 
-      <EkranListy keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingBottom: wysokoscPaska + ODSTEP.xl }}>
+      <EkranListy {...lista} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingBottom: wysokoscPaska + ODSTEP.xl }}>
         {podglad ? (
           // Podgląd przed KSeF (WZORCE-MOBBIN.md 3.2): to, co zobaczy nabywca, bez pól.
           <>
@@ -721,7 +790,8 @@ function FormularzFaktury() {
         ) : (
           <>
             {rodzaj === 'korygujaca' ? (
-              <Sekcja naglowek="Faktura pierwotna" stopka={bledy.zrodlo ?? (zBazy && kontekst.stan === 'blad' ? kontekst.komunikat : 'Korygować można fakturę przyjętą w KSeF.')}>
+              <Sekcja naglowek="Faktura pierwotna" stopka={zBazy && kontekst.stan === 'blad' && !bledy.zrodlo ? kontekst.komunikat : 'Korygować można fakturę przyjętą w KSeF.'}>
+                <BladCzesci pole="zrodlo" miejsca={miejsca} zdanie={bledy.zrodlo} />
                 {zrodlo && zBazy && kontekst.stan !== 'gotowe' ? (
                   // Faktura pierwotna z serwera (M8b): czekamy na stan po korektach albo mówimy, czemu jej nie skorygujemy.
                   <>
@@ -760,6 +830,7 @@ function FormularzFaktury() {
                           wypelnijZ(f.kontrahent);
                           // „Jest” startuje jako kopia „było”: zmienia się tylko to, co trzeba.
                           setPozycje(f.pozycje.map(zPozycji));
+                          setPozycjaBledu(null);
                         }}
                       />
                     ))
@@ -819,48 +890,54 @@ function FormularzFaktury() {
                     onZmiana={setRodzajNabywcy}
                   />
                 ) : null}
-                {zBazy && rodzaj === 'vat' && rodzajNabywcy === 'ue' ? (
-                  // Firma z UE (M8b): numer VAT-UE i kraj adresu jak na stronie (kraj domyślnie z prefiksu numeru).
-                  <>
+                <MiejsceBledu pole="nip" miejsca={miejsca}>
+                  {zBazy && rodzaj === 'vat' && rodzajNabywcy === 'ue' ? (
+                    // Firma z UE (M8b): numer VAT-UE i kraj adresu jak na stronie (kraj domyślnie z prefiksu numeru).
+                    <>
+                      <PoleTekstowe
+                        etykieta="Numer VAT-UE"
+                        wartosc={vatUe}
+                        onZmiana={(t) => {
+                          const zNumeru = krajZVatUe(t);
+                          if (zNumeru && (!kraj || kraj === krajZVatUe(vatUe))) setKraj(zNumeru);
+                          setVatUe(t);
+                        }}
+                        podpowiedz="DE123456789"
+                        blad={bledy.nip}
+                        cyfry
+                      />
+                      <PoleWyboru
+                        etykieta="Kraj adresu"
+                        wartosc={kraj}
+                        opcje={[{ wartosc: '', etykieta: 'Wybierz kraj' }, ...KRAJE_UE_TELEFONU.map((x) => ({ wartosc: x.kod, etykieta: x.nazwa }))]}
+                        onZmiana={setKraj}
+                      />
+                    </>
+                  ) : zBazy && rodzaj === 'vat' && rodzajNabywcy === 'osoba' ? (
+                    // Osoba prywatna (M8b): identyfikator jak na stronie; bez numeru jak dotąd.
+                    <>
+                      <PoleWyboru etykieta="Identyfikator" wartosc={idOsoby} opcje={IDENTYFIKATORY_OSOBY} onZmiana={setIdOsoby} />
+                      {idOsoby === 'pesel' ? (
+                        <PoleTekstowe etykieta="PESEL" wartosc={pesel} onZmiana={setPesel} podpowiedz="11 cyfr" klawiatura="number-pad" blad={bledy.nip} cyfry />
+                      ) : idOsoby !== 'no_id' ? (
+                        <PoleTekstowe etykieta="Numer dokumentu" wartosc={dokumentOsoby} onZmiana={setDokumentOsoby} podpowiedz="np. ABC123456" blad={bledy.nip} cyfry />
+                      ) : bledy.nip ? (
+                        <ZdanieBledu>{bledy.nip}</ZdanieBledu>
+                      ) : null}
+                    </>
+                  ) : rodzajNabywcy !== 'osoba' || rodzaj !== 'vat' ? (
                     <PoleTekstowe
-                      etykieta="Numer VAT-UE"
-                      wartosc={vatUe}
-                      onZmiana={(t) => {
-                        const zNumeru = krajZVatUe(t);
-                        if (zNumeru && (!kraj || kraj === krajZVatUe(vatUe))) setKraj(zNumeru);
-                        setVatUe(t);
-                      }}
-                      podpowiedz="DE123456789"
+                      etykieta={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'Numer VAT-UE' : 'NIP nabywcy'}
+                      wartosc={nip}
+                      onZmiana={setNip}
+                      podpowiedz={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'DE123456789' : '10 cyfr'}
+                      klawiatura={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'default' : 'number-pad'}
                       blad={bledy.nip}
-                      cyfry
                     />
-                    <PoleWyboru
-                      etykieta="Kraj adresu"
-                      wartosc={kraj}
-                      opcje={[{ wartosc: '', etykieta: 'Wybierz kraj' }, ...KRAJE_UE_TELEFONU.map((x) => ({ wartosc: x.kod, etykieta: x.nazwa }))]}
-                      onZmiana={setKraj}
-                    />
-                  </>
-                ) : zBazy && rodzaj === 'vat' && rodzajNabywcy === 'osoba' ? (
-                  // Osoba prywatna (M8b): identyfikator jak na stronie; bez numeru jak dotąd.
-                  <>
-                    <PoleWyboru etykieta="Identyfikator" wartosc={idOsoby} opcje={IDENTYFIKATORY_OSOBY} onZmiana={setIdOsoby} />
-                    {idOsoby === 'pesel' ? (
-                      <PoleTekstowe etykieta="PESEL" wartosc={pesel} onZmiana={setPesel} podpowiedz="11 cyfr" klawiatura="number-pad" blad={bledy.nip} cyfry />
-                    ) : idOsoby !== 'no_id' ? (
-                      <PoleTekstowe etykieta="Numer dokumentu" wartosc={dokumentOsoby} onZmiana={setDokumentOsoby} podpowiedz="np. ABC123456" blad={bledy.nip} cyfry />
-                    ) : null}
-                  </>
-                ) : rodzajNabywcy !== 'osoba' || rodzaj !== 'vat' ? (
-                  <PoleTekstowe
-                    etykieta={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'Numer VAT-UE' : 'NIP nabywcy'}
-                    wartosc={nip}
-                    onZmiana={setNip}
-                    podpowiedz={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'DE123456789' : '10 cyfr'}
-                    klawiatura={rodzajNabywcy === 'ue' && rodzaj === 'vat' ? 'default' : 'number-pad'}
-                    blad={bledy.nip}
-                  />
-                ) : null}
+                  ) : bledy.nip ? (
+                    <ZdanieBledu>{bledy.nip}</ZdanieBledu>
+                  ) : null}
+                </MiejsceBledu>
                 {!zBazy && /^\d{10}$/.test(nip.replace(/\D/g, '')) && !nazwa ? (
                   <Wiersz tytul="Uzupełnij danymi z GUS" akcja onPress={() => wypelnijZ(KONTRAHENCI[0]?.nazwa ?? '')} />
                 ) : null}
@@ -868,15 +945,20 @@ function FormularzFaktury() {
                   // „Pobierz z GUS” jak na stronie (M8b): najpierw kontrahenci firmy, potem GUS.
                   <Wiersz tytul={gusTrwa ? 'Szukamy w GUS…' : 'Uzupełnij danymi z GUS'} akcja onPress={() => void pobierzZGus()} />
                 ) : null}
-                <PoleTekstowe etykieta="Nazwa" wartosc={nazwa} onZmiana={setNazwa} podpowiedz="Nazwa firmy" blad={bledy.nazwa} />
-                <PoleTekstowe etykieta="Adres" wartosc={adres1} onZmiana={setAdres1} podpowiedz="Ulica i numer" />
-                <PoleTekstowe etykieta="Miejscowość" wartosc={adres2} onZmiana={setAdres2} podpowiedz="00-001 Warszawa" blad={bledy.adres} />
+                <MiejsceBledu pole="nazwa" miejsca={miejsca}>
+                  <PoleTekstowe etykieta="Nazwa" wartosc={nazwa} onZmiana={setNazwa} podpowiedz="Nazwa firmy" blad={bledy.nazwa} />
+                </MiejsceBledu>
+                <MiejsceBledu pole="adres" miejsca={miejsca}>
+                  <PoleTekstowe etykieta="Adres" wartosc={adres1} onZmiana={setAdres1} podpowiedz="Ulica i numer" />
+                  <PoleTekstowe etykieta="Miejscowość" wartosc={adres2} onZmiana={setAdres2} podpowiedz="00-001 Warszawa" blad={bledy.adres} />
+                </MiejsceBledu>
                 <PoleTekstowe etykieta="E-mail" wartosc={email} onZmiana={setEmail} podpowiedz="opcjonalnie" klawiatura="email-address" />
               </Sekcja>
             ) : null}
 
             {rodzaj === 'zaliczkowa' ? (
-              <Sekcja naglowek="Zaliczka" stopka={bledy.zaliczka}>
+              <Sekcja naglowek="Zaliczka">
+                <BladCzesci pole="zaliczka" miejsca={miejsca} zdanie={bledy.zaliczka} />
                 <PoleTekstowe etykieta={zBazy ? 'Wartość zamówienia (brutto)' : 'Wartość umowy (brutto)'} wartosc={wartoscUmowy} onZmiana={setWartoscUmowy} podpowiedz="zł" klawiatura="decimal-pad" />
                 <PoleTekstowe etykieta="Kwota zaliczki (brutto)" wartosc={kwotaZaliczki} onZmiana={setKwotaZaliczki} podpowiedz="zł" klawiatura="decimal-pad" />
                 <PoleWyboru etykieta="Stawka VAT zaliczki" wartosc={stawkaZaliczki} opcje={STAWKI_ZALICZKI} onZmiana={setStawkaZaliczki} />
@@ -889,7 +971,8 @@ function FormularzFaktury() {
             {rodzaj === 'rozliczajaca' ? (
               <Sekcja
                 naglowek="Faktury zaliczkowe do rozliczenia"
-                stopka={bledy.zaliczki ?? (zBazy ? 'Rozliczysz zaliczki przyjęte w KSeF i jeszcze nierozliczone, tego samego nabywcy.' : undefined)}>
+                stopka={zBazy ? 'Rozliczysz zaliczki przyjęte w KSeF i jeszcze nierozliczone, tego samego nabywcy.' : undefined}>
+                <BladCzesci pole="zaliczki" miejsca={miejsca} zdanie={bledy.zaliczki} />
                 {zBazy && zaliczkiSerwera.stan === 'ladowanie'
                   ? [<Wiersz key="laduje" tytul="Wczytujemy zaliczki…" />]
                   : zBazy && zaliczkiSerwera.stan === 'blad'
@@ -941,11 +1024,11 @@ function FormularzFaktury() {
               <Sekcja
                 naglowek="Zmiana kwoty"
                 stopka={
-                  bledy.zmiana ??
-                  (stawkaBezVat
+                  stawkaBezVat
                     ? `Stawka z faktury pierwotnej: ${stawkaBezVat === 'np_ii' ? 'np II' : stawkaBezVat}, bez VAT. Zmiana VAT wynosi 0, a brutto jest równe netto.`
-                    : 'Zwrot albo rabat wpisz ze znakiem minus.')
+                    : 'Zwrot albo rabat wpisz ze znakiem minus.'
                 }>
+                <BladCzesci pole="zmiana" miejsca={miejsca} zdanie={bledy.zmiana} />
                 <PoleTekstowe
                   etykieta="Zmiana netto (±)"
                   wartosc={zmianaNetto}
@@ -976,10 +1059,12 @@ function FormularzFaktury() {
             ) : null}
 
             {mamPozycje ? (
-              <Sekcja naglowek={rodzaj === 'korygujaca' ? 'Jest: pozycje' : 'Pozycje'} stopka={bledy.pozycje}>
+              <Sekcja naglowek={rodzaj === 'korygujaca' ? 'Jest: pozycje' : 'Pozycje'}>
+                {bladPrzyPozycji === null ? <BladCzesci pole="pozycje" miejsca={miejsca} zdanie={bledy.pozycje} /> : null}
                 {pozycje.flatMap((p, i) =>
                   rozwinietaPozycja(i)
                     ? [
+                        ...(i === bladPrzyPozycji ? [<BladCzesci key="blad" pole="pozycje" miejsca={miejsca} zdanie={bledy.pozycje} />] : []),
                         <Tekst key={`n${i}`} styl="footnote" waga="semibold" kolor="etykietaDrugorzedna" style={styles.numerPozycji}>
                           {`Pozycja ${i + 1}`}
                         </Tekst>,
@@ -1006,12 +1091,14 @@ function FormularzFaktury() {
                                 onPress={() => {
                                   setPozycje((l) => l.filter((_, j) => j !== i));
                                   setRozwinieta(null);
+                                  setPozycjaBledu(null);
                                 }}
                               />,
                             ]
                           : []),
                       ]
                     : [
+                        ...(i === bladPrzyPozycji ? [<BladCzesci key="blad" pole="pozycje" miejsca={miejsca} zdanie={bledy.pozycje} />] : []),
                         <Wiersz
                           key={`z${i}`}
                           tytul={p.nazwa}
@@ -1045,19 +1132,24 @@ function FormularzFaktury() {
               <Sekcja
                 naglowek={rodzaj === 'korygujaca' ? 'Dane korekty' : 'Szczegóły'}
                 stopka={rodzaj === 'korygujaca' ? 'Typ KSeF mówi, od kiedy korekta działa. Najczęściej: 2, od daty korekty.' : undefined}>
-                <PoleTekstowe etykieta={rodzaj === 'korygujaca' ? 'Numer korekty' : 'Numer faktury'} wartosc={numer} onZmiana={setNumer} blad={bledy.numer} cyfry />
+                <MiejsceBledu pole="numer" miejsca={miejsca}>
+                  <PoleTekstowe etykieta={rodzaj === 'korygujaca' ? 'Numer korekty' : 'Numer faktury'} wartosc={numer} onZmiana={setNumer} blad={bledy.numer} cyfry />
+                </MiejsceBledu>
                 <PoleDaty etykieta={rodzaj === 'korygujaca' ? 'Data korekty' : 'Data wystawienia'} wartosc={dataWyst} onZmiana={setDataWyst} />
                 {rodzaj === 'vat' ? <PoleDaty etykieta="Data sprzedaży" wartosc={dataSprz} onZmiana={setDataSprz} /> : null}
-                <PoleWyboru
-                  etykieta="Termin płatności"
-                  wartosc={termin}
-                  opcje={[
-                    { wartosc: '7', etykieta: '7 dni' },
-                    { wartosc: '14', etykieta: '14 dni' },
-                    { wartosc: '30', etykieta: '30 dni' },
-                  ]}
-                  onZmiana={setTermin}
-                />
+                <MiejsceBledu pole="termin" miejsca={miejsca}>
+                  <PoleWyboru
+                    etykieta="Termin płatności"
+                    wartosc={termin}
+                    opcje={[
+                      { wartosc: '7', etykieta: '7 dni' },
+                      { wartosc: '14', etykieta: '14 dni' },
+                      { wartosc: '30', etykieta: '30 dni' },
+                    ]}
+                    onZmiana={setTermin}
+                  />
+                  {bledy.termin ? <ZdanieBledu>{bledy.termin}</ZdanieBledu> : null}
+                </MiejsceBledu>
                 {rodzaj === 'korygujaca' ? (
                   <>
                     <PoleWyboru
@@ -1085,7 +1177,9 @@ function FormularzFaktury() {
                       ]}
                       onZmiana={(v) => setTypKsef(v as '1' | '2' | '3')}
                     />
-                    <PoleTekstowe etykieta="Przyczyna korekty" wartosc={przyczyna} onZmiana={setPrzyczyna} podpowiedz="np. rabat za opóźnienie" blad={bledy.przyczyna} wielowierszowe />
+                    <MiejsceBledu pole="przyczyna" miejsca={miejsca}>
+                      <PoleTekstowe etykieta="Przyczyna korekty" wartosc={przyczyna} onZmiana={setPrzyczyna} podpowiedz="np. rabat za opóźnienie" blad={bledy.przyczyna} wielowierszowe />
+                    </MiejsceBledu>
                   </>
                 ) : null}
               </Sekcja>
@@ -1100,7 +1194,13 @@ function FormularzFaktury() {
                   .map((m) => ({ wartosc: m, etykieta: m }))}
                 onZmiana={setMetoda}
               />
-              {metoda === 'Przelew' ? <PoleTekstowe etykieta="Rachunek" wartosc={rachunek} onZmiana={setRachunek} klawiatura="number-pad" blad={bledy.rachunek} /> : null}
+              <MiejsceBledu pole="rachunek" miejsca={miejsca}>
+                {metoda === 'Przelew' ? (
+                  <PoleTekstowe etykieta="Rachunek" wartosc={rachunek} onZmiana={setRachunek} klawiatura="number-pad" blad={bledy.rachunek} />
+                ) : bledy.rachunek ? (
+                  <ZdanieBledu>{bledy.rachunek}</ZdanieBledu>
+                ) : null}
+              </MiejsceBledu>
               <PolePrzelacznik etykieta="Podzielona płatność (MPP)" wartosc={mpp} onZmiana={setMpp} />
             </Sekcja>
 
@@ -1116,16 +1216,18 @@ function FormularzFaktury() {
 
         {Object.keys(bledy).length > 0 ? (
           // Błędy stoją pod polami wyżej; tu ich lista nad przyciskiem, żeby nie trzeba było ich szukać.
-          <View style={styles.bledy} accessibilityLiveRegion="polite">
-            <Tekst styl="subheadline" kolor="blad" pogrubiony>
-              {bledy.serwer && Object.keys(bledy).length === 1 ? 'Nie zapisaliśmy faktury:' : 'Do poprawy wyżej:'}
-            </Tekst>
-            {Object.values(bledy).map((b) => (
-              <Tekst key={b} styl="subheadline" kolor="blad">
-                {b}
+          <MiejsceBledu pole="lista" miejsca={miejsca}>
+            <View style={styles.bledy} accessibilityLiveRegion="polite">
+              <Tekst styl="subheadline" kolor="blad" pogrubiony>
+                {bledy.serwer && Object.keys(bledy).length === 1 ? 'Nie zapisaliśmy faktury:' : 'Do poprawy wyżej:'}
               </Tekst>
-            ))}
-          </View>
+              {Object.values(bledy).map((b) => (
+                <Tekst key={b} styl="subheadline" kolor="blad">
+                  {b}
+                </Tekst>
+              ))}
+            </View>
+          </MiejsceBledu>
         ) : null}
       </EkranListy>
 
@@ -1170,6 +1272,7 @@ const WYSOKOSC_PASKA = CEL_DOTYKU + ODSTEP.xxs + ODSTEP.xs + ODSTEP.xxl;
 
 const styles = StyleSheet.create({
   bledy: { gap: ODSTEP.linia, marginHorizontal: MARGINES + ODSTEP.xxs, marginTop: ODSTEP.l },
+  zdanieBledu: { paddingHorizontal: MARGINES, paddingVertical: ODSTEP.xs },
   numerPozycji: { paddingHorizontal: MARGINES, paddingTop: ODSTEP.s },
   pasek: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s, paddingHorizontal: MARGINES, paddingTop: ODSTEP.xs },
   okragly: { width: CEL_DOTYKU + ODSTEP.xxs, height: CEL_DOTYKU + ODSTEP.xxs, alignItems: 'center', justifyContent: 'center' },

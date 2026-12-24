@@ -13,6 +13,7 @@ import { exportScopeFor } from '@/lib/exports/export-scope';
 import { OutgoingInvoiceCurrencyNotSupportedError } from '@/lib/exports/currency-guard';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
 import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import { generateJpkFa, JpkDocumentNotSupportedError, JpkFaCorrectionNotSupportedError, JpkFaForeignCurrencyNotSupportedError } from '@/lib/exports/jpk-fa-generator';
@@ -219,7 +220,8 @@ export async function POST(req: NextRequest) {
     if (
       e instanceof KsefExpenseCurrencyNotSupportedError ||
       e instanceof KosztBezPotwierdzonychZlotychError ||
-      e instanceof ZdublowanyKosztError
+      e instanceof ZdublowanyKosztError ||
+      e instanceof PojazdZUeError
     ) {
       return NextResponse.json({ error: e.message }, { status: 422 });
     }

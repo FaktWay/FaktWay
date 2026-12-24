@@ -176,7 +176,7 @@ describe('startExportAction zapisuje zakres po regule, nie flagi od klienta', ()
     ['CSV według pól', { format: 'csv_universal', ...okres, includeIssued: false, includeReceived: true, includeCorrections: false },
       { include_issued: false, include_received: true, include_corrections: false }],
   ])('%s', async (_opis, params, flagi) => {
-    await expect(startExportAction(params)).resolves.toEqual({ success: true, jobId: 'job-1' });
+    await expect(startExportAction(params, 'ten-1')).resolves.toEqual({ success: true, jobId: 'job-1' });
     expect(mocks.inserts).toHaveLength(1);
     expect(mocks.inserts[0]).toMatchObject(flagi);
   });

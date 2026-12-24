@@ -35,6 +35,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { unlimitedCap, type DailyCap } from '@/lib/flo/daily-cap';
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
@@ -50,6 +51,7 @@ import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { createProposal } from '@/lib/flo/proposals';
 import { emptySweep, runSweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
+import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
@@ -64,9 +66,6 @@ export const ASK_FROM_DAY = 10;
  */
 export const HISTORY_MONTHS = 12;
 
-/** Górny limit odczytu kosztów jednego konta. */
-const EXPENSE_LIMIT = 500;
-
 export interface ExpenseMissingSources {
   /** Koszty konta z ostatnich `HISTORY_MONTHS` miesięcy. */
   readRecentExpenses: (tenantId: string, now: Date) => Promise<ExpenseRecord[]>;
@@ -78,6 +77,12 @@ export function productionExpenseMissingSources(): ExpenseMissingSources {
   return { readRecentExpenses };
 }
 
+/**
+ * Wszystkie koszty z okna, stronami. Przy stałym limicie firma z setkami
+ * kosztów miesięcznie nie miała trzech miesięcy z rzędu i nie dostawała pytania
+ * nigdy (Z-105). Niepełny odczyt rzuca: z części kosztów wyszłoby pytanie
+ * o dokument, który klient już wgrał.
+ */
 async function readRecentExpenses(
   tenantId: string,
   now: Date,
@@ -86,22 +91,33 @@ async function readRecentExpenses(
   since.setUTCMonth(since.getUTCMonth() - HISTORY_MONTHS);
 
   const client: SupabaseClient<Database> = createAdminClient();
-  const { data, error } = await client
-    .from('expenses')
-    .select('id, seller_name, gross_amount, issue_date')
-    .eq('tenant_id', tenantId)
-    .gte('issue_date', since.toISOString().slice(0, 10))
-    .order('issue_date', { ascending: false })
-    .limit(EXPENSE_LIMIT);
+  const rows = await readCompletePagesByKey('Koszty do pytania o brakujący dokument', (page) => {
+    const query = client
+      .from('expenses')
+      .select(
+        `id, seller_name, issue_date, ${STORED_GROSS_COLUMNS}` as const,
+        page.count ? { count: 'exact', head: page.head } : undefined,
+      )
+      .eq('tenant_id', tenantId)
+      .gte('issue_date', since.toISOString().slice(0, 10));
+    return (page.afterId === null ? query : query.gt('id', page.afterId))
+      .order('id', { ascending: true })
+      .limit(page.limit);
+  });
 
-  if (error) throw new Error(error.message);
-
-  return data.map((row) => ({
-    id: row.id,
-    sellerName: row.seller_name,
-    grossAmount: Number(row.gross_amount ?? 0),
-    issueDate: row.issue_date,
-  }));
+  return rows
+    .map((row) => {
+      const pln = storedGrossPln(row);
+      return {
+        id: row.id,
+        sellerName: row.seller_name,
+        grossAmount: pln ?? Number(row.gross_amount ?? 0),
+        currency: pln === null ? documentCurrency({ currency: row.currency }) : HOME_CURRENCY,
+        issueDate: row.issue_date,
+      };
+    })
+    // Od najnowszego: nazwa sprzedawcy na karcie jest z ostatniego dokumentu.
+    .sort((a, b) => (a.issueDate < b.issueDate ? 1 : a.issueDate > b.issueDate ? -1 : 0));
 }
 
 // ═══════════════════════════════════════════════════════════════

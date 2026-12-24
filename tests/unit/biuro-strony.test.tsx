@@ -85,7 +85,10 @@ beforeEach(() => {
   mocks.pathname = '/biuro';
   mocks.search = '';
   mocks.push.mockReset();
-  mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => (nazwa === 'moje_biura' ? mocks.biura : mocks.stan));
+  mocks.rpc.mockReset().mockImplementation(async (nazwa: string) => {
+    if (nazwa === 'biuro_klienci_bez_dostepu') return { data: 0, error: null };
+    return nazwa === 'moje_biura' ? mocks.biura : mocks.stan;
+  });
 });
 
 afterEach(() => {

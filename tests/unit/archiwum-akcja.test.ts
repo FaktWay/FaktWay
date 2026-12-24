@@ -56,7 +56,10 @@ vi.mock('@/lib/audit/log', () => ({ logAudit: h.audit }));
 vi.mock('@/lib/storage/r2', () => ({ getSignedInvoiceUrl: h.sign }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { getDocumentArchiveLinkAction, requestDocumentArchiveAction } from '@/app/actions/archiwum';
+import { getDocumentArchiveLinkAction, requestDocumentArchiveAction as akcjaRequestDocumentArchive } from '@/app/actions/archiwum';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const requestDocumentArchiveAction = (dane: Parameters<typeof akcjaRequestDocumentArchive>[0]) => akcjaRequestDocumentArchive(dane, T);
 
 const T = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const A1 = '0178cccc-0000-4000-8000-000000000001';

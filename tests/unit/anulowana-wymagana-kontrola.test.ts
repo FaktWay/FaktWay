@@ -106,11 +106,12 @@ describe('wymagane kontrole: dwa przebiegi na tym samym commicie nie anulują si
     for (const stary of ['opened', 'synchronize']) expect(przebieg(yml, stary, 1).grupa, stary).toBe(push.grupa);
   });
 
-  it.each(['ci.yml', 'filtr.yml', 'mobile.yml', 'security.yml'])('%s: push na main jak dotąd zastępuje poprzedni push na main', (plik) => {
+  // Do 24.12.2026 push na main zastępował poprzedni, a noc brała anulowaną kontrolę wydania za czerwoną.
+  it.each(['ci.yml', 'filtr.yml', 'mobile.yml', 'security.yml'])('%s: push na main nie anuluje poprzedniego pushu na main ani przebiegu PR', (plik) => {
     const yml = workflowy.find((w) => w.plik === plik)?.yml ?? '';
     const push = przebieg(yml, undefined, 3, 'push');
-    expect(push.anuluj).toBe(true);
-    expect(przebieg(yml, undefined, 1, 'push').grupa).toBe(push.grupa);
+    expect(push.anuluj).toBe(false);
+    expect(przebieg(yml, undefined, 1, 'push').grupa).not.toBe(push.grupa);
     expect(przebieg(yml, 'synchronize', 2).grupa).not.toBe(push.grupa);
   });
 });

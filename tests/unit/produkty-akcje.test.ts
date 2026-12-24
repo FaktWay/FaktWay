@@ -20,15 +20,16 @@ vi.mock('@/lib/supabase/auth-context', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: mocks.audit }));
 
-import {
-  archiveProductAction,
-  createProductAction,
-  deleteProductAction,
-  restoreProductAction,
-  updateProductAction,
-} from '@/app/actions/produkty';
+import * as akcje from '@/app/actions/produkty';
 import type { ProductFormInput } from '@/lib/produkty/model';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const createProductAction = (dane: ProductFormInput) => akcje.createProductAction(dane, TENANT);
+const updateProductAction = (id: string, dane: ProductFormInput) => akcje.updateProductAction(id, dane, TENANT);
+const archiveProductAction = (id: string) => akcje.archiveProductAction(id, TENANT);
+const restoreProductAction = (id: string) => akcje.restoreProductAction(id, TENANT);
+const deleteProductAction = (id: string) => akcje.deleteProductAction(id, TENANT);
 
 let db: MemoryDb;
 
