@@ -72,6 +72,7 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
           </Button>
         ) : null}
       </div>
+      <p role="status">{kwota.trim() !== (wpisana ?? '') ? 'Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.' : null}</p>
       {blad ? <p id={`${id}-blad`} role="alert" className="text-destructive">{blad}</p> : null}
       <p id={`${id}-opis`} className="text-muted-foreground">{opis}</p>
     </form>

@@ -815,7 +815,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
 
       it('zapis z pola; odmowa serwera zostawia wpisaną wartość z komunikatem przy polu', async () => {
         await otworz({ tabele: gotowy() });
+        expect(wierszeKwot()[1]).not.toContain('Ta kwota nie jest zapisana.');
         await wpisz(1, '830,585');
+        expect(wierszeKwot()[1]).toContain('Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.');
         await kliknij(przycisk('Zapisz kwotę składki zdrowotnej'));
         expect(pole(1).value).toBe('830,585');
         expect(document.getElementById(pole(1).getAttribute('aria-describedby')!.split(' ')[1]!)!.textContent).toContain('najwyżej dwoma miejscami po przecinku');
