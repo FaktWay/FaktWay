@@ -17,6 +17,7 @@ import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
+import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -211,11 +212,14 @@ async function fetchExpensesForExport(
     return query.order('id', { ascending: true }).limit(limit);
   });
 
+  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony:
+  // `okresVat` podaje czytajVat i zadanie JPK_V7M, a drugi format z kosztami to KPiR (export-scope.ts).
+  // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
   const eligible = await filterExpensesForKsefEnvironment(
     supabase,
     params.tenantId,
     environment,
-    rows,
+    await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true }),
   );
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));

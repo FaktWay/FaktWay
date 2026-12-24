@@ -136,6 +136,8 @@
       "opis": "Księga przychodów i rozchodów w module, spis z natury.",
       "sciezki": [
         "lib/ksiegowosc/{kpir,kpir-dane,spis-z-natury}.ts",
+        "lib/expenses/pojazd-z-ue.ts",
+        "supabase/migrations/00258_pojazdy_z_ue.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
       ]

@@ -129,6 +129,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return rows[0] ? Response.json(rows[0]) : Response.json({ code: 'PGRST116', message: 'no rows' }, { status: 406 });
   }
   zapytania.push({ tabela: nazwa, token });
+  // Samochody z innego kraju UE (Z-093): żadnych.
+  if (nazwa === 'pojazdy_z_ue') return Response.json([]);
   if (nazwa in baza) return tabela(nazwa as keyof typeof baza, url, request);
   return Response.json({ message: `nieznana ścieżka ${url.pathname}` }, { status: 404 });
 }
