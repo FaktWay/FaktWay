@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { resetInvoiceEmailTemplateAction, saveInvoiceEmailTemplateAction } from '@/app/actions/invoice-email-template';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -46,6 +47,7 @@ export function InvoiceEmailTemplateForm({
   /** Przykładowy termin płatności do podglądu (dziś + 14 dni, liczone na serwerze). */
   sampleDueDate: string;
 }) {
+  const firma = useFirmaKarty();
   const [saved, setSaved] = useState<InvoiceEmailTemplate | null>(initial);
   const [subject, setSubject] = useState(initial?.subject ?? DEFAULT_INVOICE_EMAIL_TEMPLATE.subject);
   const [body, setBody] = useState(initial?.body ?? DEFAULT_INVOICE_EMAIL_TEMPLATE.body);
@@ -86,7 +88,7 @@ export function InvoiceEmailTemplateForm({
   const save = () => {
     if (!checked.ok) return;
     startTransition(async () => {
-      const result = await saveInvoiceEmailTemplateAction({ subject, body }).catch(() => ({ success: false as const, error: SAVE_FAILED }));
+      const result = await saveInvoiceEmailTemplateAction({ subject, body }, firma).catch(() => ({ success: false as const, error: SAVE_FAILED }));
       if (!result.success) {
         toast.error(result.error);
         return;
@@ -100,7 +102,7 @@ export function InvoiceEmailTemplateForm({
 
   const reset = () => {
     startTransition(async () => {
-      const result = await resetInvoiceEmailTemplateAction().catch(() => ({ success: false as const, error: RESET_FAILED }));
+      const result = await resetInvoiceEmailTemplateAction(firma).catch(() => ({ success: false as const, error: RESET_FAILED }));
       if (!result.success) {
         toast.error(result.error);
         return;

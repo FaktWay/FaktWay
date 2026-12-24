@@ -24,9 +24,9 @@ export type ResetInvoiceDefaultsResult = { success: true } | { success: false; e
 const ROLE_MESSAGE = 'Ustawienia nowej faktury zmienia właściciel albo administrator firmy. Poproś jedną z tych osób o zmianę.';
 const SAVE_FAILED = 'Nie udało się zapisać ustawień. Sprawdź połączenie i spróbuj ponownie za chwilę.';
 
-async function ownerOrAdmin() {
+async function ownerOrAdmin(expectedTenantId: string) {
   try {
-    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin']) };
+    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin'], { expectedTenantId }) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { ok: false as const, error: e.message === 'Niewystarczające uprawnienia' ? ROLE_MESSAGE : e.message };
@@ -39,8 +39,8 @@ export async function saveInvoiceDefaultsAction(input: {
   paymentMethod: string | null;
   paymentDays: number | null;
   accountantCopyEmail: string | null;
-}): Promise<SaveInvoiceDefaultsResult> {
-  const auth = await ownerOrAdmin();
+}, expectedTenantId: string): Promise<SaveInvoiceDefaultsResult> {
+  const auth = await ownerOrAdmin(expectedTenantId);
   if (!auth.ok) return { success: false, error: auth.error };
   const checked = validateInvoiceDefaults(input);
   if (!checked.ok) return { success: false, error: checked.error };
@@ -69,8 +69,8 @@ export async function saveInvoiceDefaultsAction(input: {
   return { success: true, defaults };
 }
 
-export async function resetInvoiceDefaultsAction(): Promise<ResetInvoiceDefaultsResult> {
-  const auth = await ownerOrAdmin();
+export async function resetInvoiceDefaultsAction(expectedTenantId: string): Promise<ResetInvoiceDefaultsResult> {
+  const auth = await ownerOrAdmin(expectedTenantId);
   if (!auth.ok) return { success: false, error: auth.error };
   const { supabase, user, tenantId } = auth.ctx;
   const deleted = await deleteInvoiceDefaults(supabase as unknown as SupabaseClient, tenantId);

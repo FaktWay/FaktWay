@@ -8,6 +8,7 @@ import {
   type RemixiconComponentType,
 } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import {
   Field,
   FieldContent,
@@ -121,6 +122,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     'Stripe nie jest skonfigurowany. Skontaktuj się z administratorem.',
   forbidden:
     'Tylko właściciel lub admin organizacji może zarządzać subskrypcją.',
+  'firma-zmieniona':
+    'Nic nie zmieniliśmy: od otwarcia strony zmieniła się wybrana firma. Odśwież stronę, sprawdź w menu konta, która firma jest wybrana, i zacznij od nowa.',
   unexpected: 'Coś poszło nie tak. Spróbuj ponownie za chwilę.',
   'tenant-not-found': 'Nie znaleziono organizacji.',
   'plan-unavailable': 'Ten plan nie jest już dostępny. Wybierz plan miesięczny.',
@@ -163,6 +166,7 @@ export default async function BillingPage(props: {
   const errorMsg = params.error ? ERROR_MESSAGES[params.error] : null;
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <FieldGroup>
       <div>
         <FieldLabel>Subskrypcja i rozliczenia</FieldLabel>
@@ -253,6 +257,7 @@ export default async function BillingPage(props: {
 
       {subscriptionInvoices !== undefined ? <SubscriptionInvoices rows={subscriptionInvoices} /> : null}
     </FieldGroup>
+    </FirmaKarty>
   );
 }
 

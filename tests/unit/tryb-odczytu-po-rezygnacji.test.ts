@@ -99,7 +99,7 @@ describe('reguła D38 pkt 1 (czysta)', () => {
 
 describe('bramka zapisu we wspólnym wejściu akcji', () => {
   it('po rezygnacji prawdziwa akcja zapisu odmawia komunikatem i niczego nie zapisuje', async () => {
-    const result = await saveInvoiceDefaultsAction(input);
+    const result = await saveInvoiceDefaultsAction(input, h.tenantId);
     expect(result).toEqual({ success: false, error: KOMUNIKAT_TYLKO_ODCZYT });
     expect(KOMUNIKAT_TYLKO_ODCZYT).toContain('Ustawienia > Abonament');
     expect(h.written).not.toHaveBeenCalled();
