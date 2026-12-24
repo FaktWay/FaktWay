@@ -91,7 +91,8 @@ export function vatMonths<T extends VatMonthRow>(
  * Faktury wystawione przed `before`, które mogą zabrać kwotę miesiącowi od
  * `before`: sprzedaż od tego dnia albo niejasna data sprzedaży. Tylko dla
  * osobnych odczytów kart; wspólny odczyt Pulpitu ma te wiersze u siebie.
- * Faktura bez środowiska KSeF też się liczy: strona VAT zatrzymuje przez nią miesiąc.
+ * Faktura bez środowiska KSeF też się liczy, bo strona VAT zatrzymuje przez nią miesiąc;
+ * faktur z innego środowiska Pulpit nie liczy, jak dotąd (`dashboard-ksef-environment`).
  */
 export async function fetchEarlierVatRows(
   supabase: PageContext['supabase'],

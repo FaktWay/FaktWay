@@ -78,7 +78,7 @@ const StatisticsImpressionCard = ({
                 <ChartTooltipContent
                   labelFormatter={(_, payload) => String(payload?.[0]?.payload?.month ?? '')}
                   formatter={(itemValue, _name, item) => (
-                    <DymekWiersz color={item.color} label={seriesLabel} value={`${formatPlMoney(Number(itemValue))} zł`} />
+                    <DymekWiersz color={item.color} label={seriesLabel} value={itemValue == null ? 'brak kwoty' : `${formatPlMoney(Number(itemValue))} zł`} />
                   )}
                 />
               }
