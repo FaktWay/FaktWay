@@ -11,6 +11,10 @@
  * wersję (D6).
  */
 
+// Z-096: pilnuje `pnpm lint`; nowy warunek dostaje własną funkcję, a nie kolejną gałąź w `czytajTenMiesiac`.
+// Reguła stoi tutaj, bo `eslint.config.mjs` zmienia się tylko z gałęzi `ustawienia/*`; działa tak samo.
+/* eslint complexity: ["error", 25] */
+
 import { createHash } from 'node:crypto';
 
 import * as Sentry from '@sentry/nextjs';
@@ -26,7 +30,7 @@ import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
-import { brakujace, parametryRoku, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
+import { brakujace, parametryRoku, type Brak, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
 import { BLAD_ODCZYTU_OZNACZEN, czytajPozaZdrowotna, type PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import {
@@ -216,110 +220,36 @@ export interface OpcjeMiesiaca {
 }
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
-  const rok = Number(miesiac.slice(0, 4));
-
-  // VAT (K7.1) za obszarem `vat`; wołający sprawdził już globalny stop i flagę firmy.
-  const odczytVat: Promise<DaneVat | null> = statusObszaru('vat').wlaczony
-    ? czytajVat(client, tenantId, miesiac, opcje.nadwyzkaVat ?? null).catch((e: unknown) => {
-        // Błąd spoza obsługi w `czytajVat` (tam wpis w Sentry jest): ślad dla operatora (docs/runbooks/ksiegowosc-przypomnienia.md).
-        Sentry.captureException(e, { tags: { area: 'ksiegowosc.vat' }, extra: { tenantId, miesiac, krok: 'czytaj-vat' } });
-        return { ok: false as const, komunikat: BLAD_ODCZYTU_VAT };
-      })
-    : Promise.resolve(null);
-  const [odczyt, wersjeOdczyt, daneVat] = await Promise.all([
-    czytajRozliczenia(client, tenantId, miesiac).then(
-      (r) => ({ ok: true as const, r }),
-      (e: unknown) => ({ ok: false as const, e }),
-    ),
-    czytajWersjeProfilu(client, tenantId).then(
-      (w) => ({ ok: true as const, w }),
-      (e: unknown) => ({ ok: false as const, e }),
-    ),
-    odczytVat,
-  ]);
+  const [odczyt, wersjeOdczyt, daneVat] = await czytajZrodla(client, tenantId, miesiac, opcje.nadwyzkaVat ?? null);
   if (!odczyt.ok) {
-    console.error('[ten-miesiac] rozliczenia', odczyt.e instanceof Error ? odczyt.e.message : odczyt.e);
+    console.error('[ten-miesiac] rozliczenia', trescBledu(odczyt.e));
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true, bladOdczytuRozliczen: true };
   }
-  // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
-  const zPodpisem = (r: number, sekcja: NazwaSekcji) => !brakujace(r, [sekcja]).some((b) => b.powod !== 'brak_liczby');
-  // Z-021: rok kwot zdrowotnej zależy od formy, a forma mogła się zmienić po zapisie (albo zapis jest sprzed Z-021),
-  // więc zapisaną składkę za styczeń ukrywa podpis przy którymkolwiek z obu lat, jak zaliczkę PIT niżej.
-  const lataZapisanejZdrowotnej = [rokZdrowotnej(miesiac, 'ryczalt'), rokZdrowotnej(miesiac, 'skala')];
-  const tylkoBiuro: Record<RodzajRozliczenia, () => boolean> = {
-    ryczalt: () => zPodpisem(rok, 'ryczalt'),
-    pit: () => zPodpisem(rok, 'skala') || zPodpisem(rok, 'liniowy'),
-    zus_spoleczne: () => zPodpisem(rok, 'zus'),
-    zdrowotna: () => lataZapisanejZdrowotnej.some((r) => zPodpisem(r, 'zdrowotna')),
-    vat: () => false,
-  };
-  const tegoMiesiaca = odczyt.r
-    .filter((r) => r.miesiac === miesiac)
-    .map((r): Rozliczenie => (!r.reczna && tylkoBiuro[r.rodzaj]() ? { ...r, tylkoBiuro: true } : r));
-  // FZ-036: strony sprzed pierwszego miesiąca (styczeń 2026, `miesiacZParametrow` od 2026 r.) nie ma, więc zapłata
-  // z wcześniejszą datą stoi na liście pierwszego miesiąca (inaczej nie widać jej nigdzie i nie da się jej cofnąć).
-  const PIERWSZY_MIESIAC_STRONY = '2026-01';
-  const miesiacListy = (dzien: string) => (dzien.slice(0, 7) < PIERWSZY_MIESIAC_STRONY ? PIERWSZY_MIESIAC_STRONY : dzien.slice(0, 7));
-  const zaplatyReczne = odczyt.r.filter((r) => r.reczna && (r.status === 'zatwierdzone' || (r.zaplaconeO !== null && miesiacListy(r.zaplaconeO) === miesiac)));
-  if (!wersjeOdczyt.ok) {
-    console.error('[ten-miesiac] profil', wersjeOdczyt.e instanceof Error ? wersjeOdczyt.e.message : wersjeOdczyt.e);
-    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], rozliczenia: tegoMiesiaca, zaplatyReczne, bladOdczytu: true };
-  }
-  const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
-  const rokKwotZdrowotnej = rokZdrowotnej(miesiac, forma);
-  // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
-  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], rozliczenia: tegoMiesiaca, zaplatyReczne };
-
   // D7: bez sekcji potwierdzonej przez księgową nie ma kwoty tej pozycji. Liczbę
   // bez wartości (np. stopa wypadkowa ogłaszana w kwietniu) sprawdza silnik,
   // który jej używa, więc nie zabiera ona miesięcy, które jej nie potrzebują.
-  // Podatek to ryczałt albo zaliczka PIT (skala, liniowy) według formy.
-  const sekcje: [RodzajRozliczenia, number, NazwaSekcji][] = [
-    forma === 'ryczalt' ? ['ryczalt', rok, 'ryczalt'] : ['pit', rok, forma],
-    ['zus_spoleczne', rok, 'zus'],
-    ['zdrowotna', rokKwotZdrowotnej, 'zdrowotna'],
-  ];
-  const d7 = new Map<RodzajRozliczenia, string>();
-  const podpisane: [RodzajRozliczenia, NazwaSekcji][] = [];
-  for (const [rodzaj, r, sekcja] of sekcje) {
-    const brak = brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby');
-    if (brak) d7.set(rodzaj, brak.komunikat);
-    else podpisane.push([rodzaj, sekcja]);
+  const brakPodpisu: BrakPodpisu = (r, sekcja) => brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby') ?? null;
+  // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
+  const zapisane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
+  if (!wersjeOdczyt.ok) {
+    console.error('[ten-miesiac] profil', trescBledu(wersjeOdczyt.e));
+    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...zapisane, bladOdczytu: true };
   }
-  // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
-  const odbiorca = opcje.odbiorca ?? 'klient';
-  const pytanieOVat = vatMiesiaca(daneVat);
-  const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
-  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
-  // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
-  const vatBezKwoty: VatWejscie = { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
-  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : odbiorca === 'klient' ? await vatKlienta(pytanieOVat, tenantId, miesiac) : vatBezKwoty;
-  // VAT nie zależy od parametrów modułu: z kwotą albo z polem na nieznaną nadwyżkę miesiąc liczy się dalej
-  // (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
-  // klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
-  const vatNaEkranie = vat !== null && (vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT);
-  // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
-  const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
-  if (d7.size === sekcje.length && !vatNaEkranie) return { ok: false, braki: [...new Set([...d7.values(), ...brakVat])], rozliczenia: tegoMiesiaca, zaplatyReczne };
+  const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
+  // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
+  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
+
+  const { d7, dlaBiura, pytanieOVat, vat, zusZasloniety, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], rozliczenia: tegoMiesiaca, zaplatyReczne, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
-  const platnosci: Platnosc[] = odczyt.r
-    .filter((r) => r.status === 'zaplacone' && r.zaplaconeO)
-    .map((r) => ({
-      miesiac: r.miesiac,
-      rodzaj: r.rodzaj,
-      wersja: r.wersja,
-      kwotaGr: r.kwotaGr,
-      spoleczneBezFpGr: r.spoleczneBezFpGr,
-      zaplaconeO: r.zaplaconeO as string,
-    }));
-
+  const platnosci = zaplacone(odczyt.w);
   const policz = (zVat: VatWejscie | null) =>
     tenMiesiac({ miesiac, ...ksiegi.wejscie, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
   const wynik = policz(vat);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, rozliczenia: tegoMiesiaca, zaplatyReczne };
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
@@ -331,34 +261,154 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   const kontrola = sprawdzTenMiesiac(bezD7);
   zglosAlarmy(kontrola.alarmy, { tenantId, straznik: 'ten-miesiac' });
   const sprawdzony = bezKwot(bezD7, new Set(kontrola.alarmy.map((a) => a.rodzaj)), kontrola.pozycje);
-  const zeSkrotem = (poz: PozycjaMiesiaca): PozycjaZeSkrotem => (poz.ok ? { ...poz, wejsciaHash: skrotPozycji(miesiac, poz) } : poz);
-  const pozycje = kontrola.pozycje.map(zeSkrotem);
-  // Z-018: pozycja VAT sprzed zasłonięcia, z tym samym strażnikiem co wyżej, tylko dla przypomnienia o terminie.
-  let vatBiura: PozycjaZeSkrotem | null | undefined;
-  if (opcje.dlaPrzypomnienia && pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
-    const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? policz(pytanieOVat) : null;
-    const jawnaKontrola = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik) : null;
-    const jawnaPozycja = jawnaKontrola?.pozycje.find((poz) => poz.rodzaj === 'vat');
-    zglosAlarmy(jawnaKontrola?.alarmy.filter((a) => a.rodzaj === 'vat') ?? [], { tenantId, straznik: 'ten-miesiac' });
-    vatBiura = jawnaPozycja ? zeSkrotem(jawnaPozycja) : null;
-  }
-
-  const p = parametryRoku(rok);
-  const pz = parametryRoku(rokKwotZdrowotnej);
-  const podatek = forma === 'ryczalt' ? { ryczalt: wartosci(p?.ryczalt) } : { [forma]: wartosci(p?.[forma]) };
-  const parametryWersja = skrot(stabilnyJson({ ...podatek, zus: wartosci(p?.zus), zdrowotna: wartosci(pz?.zdrowotna) })).slice(0, 16);
 
   return {
     ok: true,
     wynik: sprawdzony,
-    pozycje,
-    parametryWersja,
-    rozliczenia: tegoMiesiaca,
-    zaplatyReczne,
-    ...(vatBiura !== undefined ? { vatBiura } : {}),
-    ...(opcje.dlaPrzypomnienia && !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') && sprawdzTenMiesiac(wynik.wynik).pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0) ? { bezSkladekSpolecznych: true as const } : {}),
+    pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
+    parametryWersja: skrotParametrow(miesiac, forma),
+    ...zapisane,
+    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz, wynik: wynik.wynik, zusZasloniety }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
+}
+
+/** Bramka D7 podana przez `czytajTenMiesiac`: brak podpisu księgowej pod sekcją roku albo `null`. */
+type BrakPodpisu = (rok: number, sekcja: NazwaSekcji) => Brak | null;
+
+const trescBledu = (e: unknown) => (e instanceof Error ? e.message : e);
+
+const wynikOdczytu = <T>(odczyt: Promise<T>) =>
+  odczyt.then(
+    (w) => ({ ok: true as const, w }),
+    (e: unknown) => ({ ok: false as const, e }),
+  );
+
+/** Rozliczenia, wersje profilu i VAT czytane naraz; błąd rozliczeń i profilu rozstrzyga wołający, w tej kolejności. */
+async function czytajZrodla(client: SupabaseClient, tenantId: string, miesiac: string, nadwyzkaVat: number | null) {
+  // VAT (K7.1) za obszarem `vat`; wołający sprawdził już globalny stop i flagę firmy.
+  const odczytVat: Promise<DaneVat | null> = statusObszaru('vat').wlaczony
+    ? czytajVat(client, tenantId, miesiac, nadwyzkaVat).catch((e: unknown) => {
+        // Błąd spoza obsługi w `czytajVat` (tam wpis w Sentry jest): ślad dla operatora (docs/runbooks/ksiegowosc-przypomnienia.md).
+        Sentry.captureException(e, { tags: { area: 'ksiegowosc.vat' }, extra: { tenantId, miesiac, krok: 'czytaj-vat' } });
+        return { ok: false as const, komunikat: BLAD_ODCZYTU_VAT };
+      })
+    : Promise.resolve(null);
+  return Promise.all([wynikOdczytu(czytajRozliczenia(client, tenantId, miesiac)), wynikOdczytu(czytajWersjeProfilu(client, tenantId)), odczytVat]);
+}
+
+/** Wersje rozliczeń tego miesiąca, z oznaczeniem tych, których kwotę widzi tylko biuro (Z-018). */
+function rozliczeniaMiesiaca(wszystkie: readonly Rozliczenie[], miesiac: string, brakPodpisu: BrakPodpisu): Rozliczenie[] {
+  const rok = Number(miesiac.slice(0, 4));
+  const zPodpisem = (r: number, sekcja: NazwaSekcji) => brakPodpisu(r, sekcja) === null;
+  // Z-021: rok kwot zdrowotnej zależy od formy, a forma mogła się zmienić po zapisie (albo zapis jest sprzed Z-021),
+  // więc zapisaną składkę za styczeń ukrywa podpis przy którymkolwiek z obu lat, jak zaliczkę PIT niżej.
+  const lataZapisanejZdrowotnej = [rokZdrowotnej(miesiac, 'ryczalt'), rokZdrowotnej(miesiac, 'skala')];
+  const tylkoBiuro: Record<RodzajRozliczenia, () => boolean> = {
+    ryczalt: () => zPodpisem(rok, 'ryczalt'),
+    pit: () => zPodpisem(rok, 'skala') || zPodpisem(rok, 'liniowy'),
+    zus_spoleczne: () => zPodpisem(rok, 'zus'),
+    zdrowotna: () => lataZapisanejZdrowotnej.some((r) => zPodpisem(r, 'zdrowotna')),
+    vat: () => false,
+  };
+  return wszystkie
+    .filter((r) => r.miesiac === miesiac)
+    .map((r): Rozliczenie => (!r.reczna && tylkoBiuro[r.rodzaj]() ? { ...r, tylkoBiuro: true } : r));
+}
+
+/** Zapłaty spoza wyliczenia (K7.2) na liście miesiąca: zapłacone w nim i jeszcze bez daty zapłaty. */
+function zaplatySpozaWyliczenia(wszystkie: readonly Rozliczenie[], miesiac: string): Rozliczenie[] {
+  // FZ-036: strony sprzed pierwszego miesiąca (styczeń 2026, `miesiacZParametrow` od 2026 r.) nie ma, więc zapłata
+  // z wcześniejszą datą stoi na liście pierwszego miesiąca (inaczej nie widać jej nigdzie i nie da się jej cofnąć).
+  const PIERWSZY_MIESIAC_STRONY = '2026-01';
+  const miesiacListy = (dzien: string) => (dzien.slice(0, 7) < PIERWSZY_MIESIAC_STRONY ? PIERWSZY_MIESIAC_STRONY : dzien.slice(0, 7));
+  return wszystkie.filter((r) => r.reczna && (r.status === 'zatwierdzone' || (r.zaplaconeO !== null && miesiacListy(r.zaplaconeO) === miesiac)));
+}
+
+/** Pozycje zależne od parametrów, z rokiem i sekcją; podatek to ryczałt albo zaliczka PIT (skala, liniowy) według formy. */
+function sekcjeMiesiaca(miesiac: string, forma: WersjaProfilu['forma']): [RodzajRozliczenia, number, NazwaSekcji][] {
+  const rok = Number(miesiac.slice(0, 4));
+  return [
+    forma === 'ryczalt' ? ['ryczalt', rok, 'ryczalt'] : ['pit', rok, forma],
+    ['zus_spoleczne', rok, 'zus'],
+    ['zdrowotna', rokZdrowotnej(miesiac, forma), 'zdrowotna'],
+  ];
+}
+
+/**
+ * Co zobaczy odbiorca: braki D7 i zasady biura przy pozycjach (`d7`) oraz VAT przed zasłonięciem (`pytanieOVat`) i po nim
+ * (`vat`). `bezKsiag`: żadnej pozycji nie da się pokazać, więc miesiąc kończy się na tych brakach, bez czytania ksiąg.
+ */
+async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaProfilu['forma']; brakPodpisu: BrakPodpisu; daneVat: DaneVat | null; odbiorca: OdbiorcaKwot }) {
+  const { tenantId, miesiac, odbiorca } = d;
+  const sekcje = sekcjeMiesiaca(miesiac, d.forma);
+  const d7 = new Map<RodzajRozliczenia, string>();
+  const podpisane: [RodzajRozliczenia, NazwaSekcji][] = [];
+  for (const [rodzaj, r, sekcja] of sekcje) {
+    const brak = d.brakPodpisu(r, sekcja);
+    if (brak) d7.set(rodzaj, brak.komunikat);
+    else podpisane.push([rodzaj, sekcja]);
+  }
+  // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
+  const pytanieOVat = vatMiesiaca(d.daneVat);
+  const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
+  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
+  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : await vatBezBiura(pytanieOVat, odbiorca, tenantId, miesiac);
+  // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
+  const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
+  const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
+  return { d7, dlaBiura, pytanieOVat, vat, bezKsiag, zusZasloniety: !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') };
+}
+
+/** Zapłacone rozliczenia jako płatności dla silnika (odliczenia liczą się po dniu zapłaty). */
+function zaplacone(rozliczenia: readonly Rozliczenie[]): Platnosc[] {
+  return rozliczenia
+    .filter((r) => r.status === 'zaplacone' && r.zaplaconeO)
+    .map((r) => ({
+      miesiac: r.miesiac,
+      rodzaj: r.rodzaj,
+      wersja: r.wersja,
+      kwotaGr: r.kwotaGr,
+      spoleczneBezFpGr: r.spoleczneBezFpGr,
+      zaplaconeO: r.zaplaconeO as string,
+    }));
+}
+
+const zeSkrotem = (miesiac: string, poz: PozycjaMiesiaca): PozycjaZeSkrotem => (poz.ok ? { ...poz, wejsciaHash: skrotPozycji(miesiac, poz) } : poz);
+
+/** Skrót wartości parametrów użytych w miesiącu (`parametryWersja`). */
+function skrotParametrow(miesiac: string, forma: WersjaProfilu['forma']): string {
+  const p = parametryRoku(Number(miesiac.slice(0, 4)));
+  const pz = parametryRoku(rokZdrowotnej(miesiac, forma));
+  const podatek = forma === 'ryczalt' ? { ryczalt: wartosci(p?.ryczalt) } : { [forma]: wartosci(p?.[forma]) };
+  return skrot(stabilnyJson({ ...podatek, zus: wartosci(p?.zus), zdrowotna: wartosci(pz?.zdrowotna) })).slice(0, 16);
+}
+
+/** Pola tylko dla przypomnienia o terminie (Z-018): `vatBiura` i `bezSkladekSpolecznych`, opis przy `DaneMiesiaca`. */
+function polaPrzypomnienia(d: {
+  tenantId: string;
+  miesiac: string;
+  /** VAT sprzed zasłonięcia i VAT dla odbiorcy. */
+  pytanieOVat: VatWejscie | null;
+  vat: VatWejscie | null;
+  policz: (vat: VatWejscie | null) => ReturnType<typeof tenMiesiac>;
+  /** Wynik silnika sprzed zasłonięcia. */
+  wynik: WynikMiesiaca;
+  /** Sekcja ZUS ma podpis, a jej pozycję zasłania zasada biura. */
+  zusZasloniety: boolean;
+}): Pick<Extract<DaneMiesiaca, { ok: true }>, 'vatBiura' | 'bezSkladekSpolecznych'> {
+  const { pytanieOVat, vat } = d;
+  let vatBiura: PozycjaZeSkrotem | null | undefined;
+  if (pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
+    // Pozycja sprzed zasłonięcia, z tym samym strażnikiem co w `czytajTenMiesiac`.
+    const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? d.policz(pytanieOVat) : null;
+    const jawnaKontrola = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik) : null;
+    const jawnaPozycja = jawnaKontrola?.pozycje.find((poz) => poz.rodzaj === 'vat');
+    zglosAlarmy(jawnaKontrola?.alarmy.filter((a) => a.rodzaj === 'vat') ?? [], { tenantId: d.tenantId, straznik: 'ten-miesiac' });
+    vatBiura = jawnaPozycja ? zeSkrotem(d.miesiac, jawnaPozycja) : null;
+  }
+  const bezSkladek = d.zusZasloniety && sprawdzTenMiesiac(d.wynik).pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0);
+  return { ...(vatBiura !== undefined ? { vatBiura } : {}), ...(bezSkladek ? { bezSkladekSpolecznych: true as const } : {}) };
 }
 
 /**
@@ -398,6 +448,23 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
   if (!d.wynik.ok) return { ok: false, brak: d.wynik.brak, nadwyzkaNieznana: false };
   const { ok: _ok, ...wynik } = d.wynik;
   return { ok: true, wynik, nadwyzka: d.nadwyzka };
+}
+
+/**
+ * VAT nie zależy od parametrów modułu: z kwotą albo z polem na nieznaną nadwyżkę miesiąc liczy się dalej
+ * (pozostałe pozycje z brakami D7). Z-018: tak samo VAT, który policzy biuro (zostaje termin), i błąd odczytu VAT:
+ * klient ma braki przy każdej innej pozycji, więc bez pozycji VAT zadanie w tle nie zobaczyłoby, że trzeba ponowić próbę.
+ */
+function vatNaEkranie(vat: VatWejscie | null): boolean {
+  if (vat === null) return false;
+  return vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT;
+}
+
+/** VAT, gdy odczyt nie jest dla potwierdzonego pracownika biura: klient według swoich zasad, a odmowa odbiorcy `biuro` bez kwoty. */
+async function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, tenantId: string, miesiac: string): Promise<VatWejscie> {
+  if (odbiorca === 'klient') return vatKlienta(vat, tenantId, miesiac);
+  // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
+  return { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
 }
 
 /**
