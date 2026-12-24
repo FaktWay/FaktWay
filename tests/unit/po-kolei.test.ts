@@ -362,6 +362,65 @@ describe('po-kolei.sh: pasy', () => {
     expect(wpisy()).toHaveLength(4);
   });
 
+  // 24.12.2026: `--help` szło jako polecenie, zbierało wszystkie pasy i wstrzymało kilkanaście sesji.
+  describe('opis i złe użycie nie wchodzą do kolejki', () => {
+    // Pas baza jest zajęty i trzymany do końca testu: wejście do kolejki dałoby „Czekam” i zablokowany proces.
+    const przyZajetej = async (...argumenty: string[]) => {
+      const a = koniec(start('a', ...pas('baza', ...trzymaj('a'))));
+      await ruszyl('a');
+      const b = start('b', ...argumenty);
+      const poB = koniec(b);
+      const w = await Promise.race([poB, new Promise<null>((ok) => setTimeout(ok, 8000, null))]);
+      if (!w) b.kill('SIGTERM');
+      zwolnij('a');
+      await Promise.all([a, poB]);
+      return w;
+    };
+    const opis = (out: string) => {
+      expect(out).toContain('bash scripts/dev/po-kolei.sh --pas baza ');
+      expect(out).toContain('bash scripts/dev/po-kolei.sh --pas build pnpm build');
+      expect(out).toContain('bash scripts/dev/po-kolei.sh --pas testy git push');
+      expect(out).not.toContain('Czekam');
+    };
+
+    it.each([[['--help']], [['-h']], [['--pas', 'testy', '--help']], [['--pas', 'baza', '-h']]])('%j: opis z przykładami i kod 0', async (argumenty) => {
+      const w = await przyZajetej(...argumenty);
+      expect(w?.kod).toBe(0);
+      opis(w!.out);
+    });
+
+    it.each([
+      [['--pomoc'], '--pomoc'],
+      [['-x', 'echo', 'nie'], '-x'],
+      [['--', 'echo', 'nie'], '--'],
+      [['--pas=testy', 'echo', 'nie'], '--pas=testy'],
+      [['--pas', 'testy', '--reporter', 'echo'], '--reporter'],
+      [['--pas', 'testy', '--pas', 'baza', 'echo', 'nie'], '--pas'],
+      [['--pas'], '--pas'],
+      [['--pas', 'inny', 'echo', 'nie'], 'inny'],
+      [['--pas', '--help'], '--help'],
+    ])('%j: błąd z nazwą złej opcji, ten sam opis i kod 2', async (argumenty, zla) => {
+      const w = await przyZajetej(...argumenty);
+      expect(w?.kod).toBe(2);
+      expect(w!.out.split('\n')[0]).toContain(zla);
+      expect(w!.out).not.toMatch(/^nie$/m);
+      opis(w!.out);
+    });
+
+    it('opcje samego polecenia przechodzą do niego bez zmian', async () => {
+      const wypisz = ['bash', '-c', 'printf "%s|" "$@"', '_', '--help', '-h', '--pas', 'x', ''];
+      for (const przed of [[], ['--pas', 'testy']]) expect(await koniec(start('a', ...przed, ...wypisz))).toEqual({ kod: 0, out: '--help|-h|--pas|x||' });
+    });
+
+    it('opis idzie na wyjście, błąd na wyjście błędów', () => {
+      const w = (...a: string[]) => spawnSync('bash', [SKRYPT, ...a], { cwd: join(dir, 'a'), env, encoding: 'utf8' });
+      expect(w('--help').stderr).toBe('');
+      const zle = w('--pomoc');
+      expect(zle.stdout).toBe('');
+      expect(zle.stderr).toContain(w('--help').stdout);
+    });
+  });
+
   it('stara wersja skryptu (jedna blokada) i nowy pas baza czekają na siebie', async () => {
     const plik = join(dir, 'a/.git/ciezkie-polecenie.lock');
     const stara = 'exec 9>>"$1"; if command -v lockf >/dev/null; then lockf -s -t 5 9; else flock -w 5 9; fi || exit 9; shift; exec "$@"';
