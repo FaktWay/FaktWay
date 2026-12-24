@@ -842,7 +842,6 @@
       "poziom": "R2",
       "opis": "Agent FLO, funkcje aktywne: ponaglenia i przegląd kosztów (proponuje, klient decyduje).",
       "sciezki": [
-        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "lib/flo/functions/{expense-review,expense-inbox}.ts",
         "lib/flo/copy.ts"
       ]
@@ -1210,6 +1209,7 @@
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
+        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",
