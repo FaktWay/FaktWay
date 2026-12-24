@@ -16,7 +16,6 @@ import {
   bladDatyZaplatyRecznej,
   ostatniMiesiacZaplatyRecznej,
   ZAPLATA_RECZNA_OD,
-  TYLKO_WLASCICIEL,
   zaplataRecznaSchema,
   type RodzajZaplatyRecznej,
 } from '@/lib/ksiegowosc/zaplata-reczna';
@@ -229,7 +228,7 @@ export function ZaplataReczna({ domyslnyMiesiac, domyslnaData, dzis }: { domysln
       <div className="flex flex-col gap-1">
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={tylkoWlasciciel} disabled={pending} onCheckedChange={(v) => setTylkoWlasciciel(Boolean(v))} aria-invalid={bledy.tylkoWlasciciel ? true : undefined} />
-          {TYLKO_WLASCICIEL}
+          To tylko składki właściciela, bez składek innych osób zgłoszonych do ZUS
         </label>
         {blad('tylkoWlasciciel')}
       </div>

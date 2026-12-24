@@ -70,8 +70,6 @@ export const zaplataRecznaSchema = z
     return { zaMiesiac: w.zaMiesiac, rodzaj: w.rodzaj, kwotaGr: w.kwota, bezFpGr, dataZaplaty: w.dataZaplaty };
   });
 
-export const TYLKO_WLASCICIEL = 'To tylko składki właściciela, bez składek innych osób zgłoszonych do ZUS';
-
 export type ZaplataRecznaWejscie = z.input<typeof zaplataRecznaSchema>;
 export type ZaplataReczna = z.output<typeof zaplataRecznaSchema>;
 
