@@ -14,7 +14,7 @@ import {
 /**
  * Zapis powiadomienia w dzwonku (plan kompletnej aplikacji, krok 8.1, część 2,
  * 00188). Jedno wywołanie RPC `app_notification_publish`: wpis dla każdego
- * aktywnego członka firmy, `ON CONFLICT DO NOTHING` na kluczu (odbiorca,
+ * aktywnego członka firmy (pytania i kwoty od biura bez jego pracowników, 00268), `ON CONFLICT DO NOTHING` na kluczu (odbiorca,
  * firma, rodzaj, obiekt). Ponowienie joba od zera z tym samym kluczem nic nie
  * dodaje (baza zwraca 0).
  *

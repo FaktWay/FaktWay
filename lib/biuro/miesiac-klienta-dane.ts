@@ -17,6 +17,7 @@ import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
@@ -475,7 +476,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -498,7 +499,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
   const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at')
+      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
       .eq('tenant_id', tenantId)
       .eq('status', status)
       .in('kind', [...rodzaje]);
@@ -534,37 +535,15 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-interface WpisOdpowiedzi {
-  id: string;
-  entity_id: string;
-  created_at: string;
-  odpowiedz: string | null;
-}
-
-/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+/** Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź. */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
   const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
     // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
     ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
   );
-  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
-    let q = client
-      .from('audit_logs')
-      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
-      .eq('tenant_id', tenantId)
-      .eq('entity_type', 'flo_proposal')
-      .eq('action', 'flo.proposal.executed')
-      .in('entity_id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
-  });
-  const najnowszy = new Map<string, WpisOdpowiedzi>();
-  for (const w of wpisy) {
-    const dotad = najnowszy.get(w.entity_id);
-    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
-  }
+  const zgody = await czytajZgody(client, tenantId, karty.map(({ karta }) => karta.id));
   return karty
-    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .filter(({ karta }) => odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
     .map(({ karta, koszt }) => ({
       kartaId: karta.id,
       tytul: karta.title,
