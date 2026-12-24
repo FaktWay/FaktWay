@@ -3,8 +3,9 @@
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem kodu, który zapisuje koszt z metodą
 -- rule_global_nip (00242). Stary kod działa po niej bez zmian.
--- WGRYWA CZŁOWIEK: plik ma DELETE FROM, więc kontrola-migracji.mjs zatrzymuje
--- go w nocnym wdrożeniu i we wgraj-migracje.sh (docs/runbooks/wgrywanie-migracji.md, zasada 4).
+-- DROP/DML: DELETE FROM 18 wierszy listy wspólnej, bo mają złe numery NIP.
+-- Wymaga zgody właściciela przed wgraniem. kontrola-migracji.mjs zatrzymuje plik
+-- w nocnym wdrożeniu i we wgraj-migracje.sh (docs/runbooks/wgrywanie-migracji.md, zasada 4).
 --
 -- 00034 wpisała do kpir_global_rules 18 sprzedawców po NIP. Dwanaście numerów
 -- ma złą sumę kontrolną, a dwa należą do innych firm niż w opisie: faktura za
