@@ -23,6 +23,7 @@ const PROFIL: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
+  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 
 const wersja = (rodzaj: Rozliczenie['rodzaj'], kwotaGr: number, z: Partial<Rozliczenie> = {}): Rozliczenie => ({

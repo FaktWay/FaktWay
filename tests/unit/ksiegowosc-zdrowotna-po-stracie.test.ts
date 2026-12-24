@@ -66,7 +66,7 @@ const baza = (() => {
 
 const ustaw = (z: Partial<WersjaProfilu>) =>
   void (m.profil = {
-    id: 'p1', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'preferencyjny', zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false, ...z,
+    id: 'p1', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'preferencyjny', zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false, inneOsoby: 'nie', wylaczenieUlg: 'nie', ...z,
   } satisfies WersjaProfilu);
 const kontrahent = { kraj: 'PL', identyfikator: '1234567890', nazwa: 'Klient', adres: 'ul. Prosta 1, 00-001 Warszawa' };
 

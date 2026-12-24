@@ -11,8 +11,7 @@
  * - Mały ZUS plus: podstawa zależy od dochodu z poprzedniego roku (art. 18c
  *   ustawy o systemie ubezpieczeń społecznych), a tego program nie liczy.
  *
- * Kwota jest tylko przy „nie”. Odczyt z bazy (`zWiersza`) podaje odpowiedź albo
- * `null`; `undefined` to wersja spoza bazy (testy silnika) i nic nie zatrzymuje.
+ * Kwota jest tylko przy „nie”. Każda inna wartość, także brak pola, to „brak”.
  */
 
 import { monthLabel } from '@/lib/expenses/month';
@@ -82,7 +81,7 @@ export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | nul
   }
   for (const p of pytaniaEtapu(wersja.zusEtap)) {
     const odpowiedz = wersja[p.pole];
-    if (odpowiedz === undefined || odpowiedz === 'nie') continue;
+    if (odpowiedz === 'nie') continue;
     if (odpowiedz === 'tak') return `${p.tak}, ${nieLiczymy} ${GDZIE_KWOTA} ${ZMIANA}`;
     if (odpowiedz === 'nie_wiem') return `W ustawieniach podatkowych na pytanie ${p.oCo} jest odpowiedź „nie wiem”, ${nieLiczymy} ${ZMIANA}`;
     // Każda wersja ustawień ma własne odpowiedzi, więc powód mówi, której brakuje.
@@ -93,7 +92,7 @@ export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | nul
 
 /** Czy składki społeczne tej wersji mają zawsze „brak”, niezależnie od miesiąca. */
 export function skladkiBezKwoty(w: WersjaProfilu): boolean {
-  return w.zusEtap === 'maly_zus_plus' || pytaniaEtapu(w.zusEtap).some((p) => w[p.pole] !== undefined && w[p.pole] !== 'nie');
+  return w.zusEtap === 'maly_zus_plus' || pytaniaEtapu(w.zusEtap).some((p) => w[p.pole] !== 'nie');
 }
 
 /** Czy wersje różnią się odpowiedzią na pytanie, które stoi przy etapie. */

@@ -26,6 +26,7 @@ const PROFIL: WersjaProfilu = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
+  inneOsoby: 'nie', wylaczenieUlg: 'nie',
 };
 
 function faktura(dzien: string, gr: number): FakturaEwidencji {

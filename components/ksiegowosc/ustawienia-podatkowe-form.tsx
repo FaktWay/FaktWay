@@ -348,7 +348,7 @@ export function UstawieniaPodatkoweForm({
           </div>
         </Field>
       ))}
-      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”.</FieldDescription> : null}
+      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
 
       {zSkladkamiSpolecznymi ? (
         <Field orientation="horizontal">

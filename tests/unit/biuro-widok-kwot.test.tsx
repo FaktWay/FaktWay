@@ -69,7 +69,7 @@ vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
 }));
 const PROFIL_PODSTAWA = {
   id: 'p1', validFrom: '2026-01-01', forma: 'ryczalt' as const, stawkaDomyslna: 1200, zusEtap: 'preferencyjny' as const,
-  zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false,
+  zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const,
 };
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),

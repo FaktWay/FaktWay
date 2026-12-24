@@ -9,6 +9,7 @@ import { ETAPY_ZUS, profilSchema, type EtapZus, type WersjaProfilu } from '@/lib
 import { niezaplacone } from '@/lib/ksiegowosc/przypomnienia';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
@@ -153,6 +154,12 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(powod).toContain(WYLACZENIE);
     expect(powod).toContain('składek społecznych za listopad 2026 nie liczymy');
     expect(powod).toContain(GDZIE);
+  });
+
+  it.each(ETAPY_ZUS)('wersja profilu bez pól odpowiedzi (spoza bazy), etap %s: brak, a nie kwota', (zusEtap) => {
+    const bez: WersjaProfilu = { id: 'x', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap, zusOd: '2026-09-01', chorobowe: true, nrsZus: null, najem: false };
+    expect(skladkiSpoleczne('2026-11', bez, PARAMETRY[2026]!.zus.liczby).ok).toBe(false);
+    expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: null, profil: bez }).map((p) => p.rodzaj)).toEqual(['zus_spoleczne', 'zdrowotna']);
   });
 
   it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {
