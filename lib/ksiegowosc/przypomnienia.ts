@@ -128,7 +128,7 @@ export function niezaplacone(w: {
   jpkPrzyjete?: boolean;
   /** Silnik potwierdził etap bez składek społecznych, a pozycję zasłania bramka parametrów (Z-018). */
   bezSkladekSpolecznych?: boolean;
-  /** Silnik nie policzy składek społecznych, np. ulga na start minęła; liczy się tylko przy `pozycje: null` (Z-071). */
+  /** Mimo etapu bez składek społecznych mogą być należne, np. ulga na start minęła; liczy się tylko przy `pozycje: null` (Z-071). */
   brakSkladekSpolecznych?: boolean;
   /**
    * VAT firmy z biurem sprzed zasłonięcia (Z-018; `null`: miesiąc nie liczyłby się w ogóle). Decyduje tak samo jak

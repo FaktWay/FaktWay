@@ -372,18 +372,19 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     for (const [, tresc] of kanaly) expect(tresc()).toContain(`${poczatek} Bez oznaczonej zapłaty: ryczałt, ${OBIE}.`);
   });
 
+  // Miesiąc firmy z VAT, który się nie liczy: treść jak przed zmianą (kryterium 3), sprawdzona na starym kodzie.
   it.each([
     ['brakiem', () => VAT_Z_BRAKIEM],
     ['błędem odczytu', () => ({ ok: false, komunikat: BLAD_ODCZYTU_VAT })],
-  ])('sekcje z podpisem, VAT z %s: miesiąc się nie liczy, więc tak samo, z biurem i bez', async (_n, vat) => {
+  ])('firma z VAT, sekcje z podpisem, VAT z %s: treść jak przed zmianą, z biurem i bez', async (_n, vat) => {
     m.bezPodpisu = new Set();
     m.vat = vat();
     for (const ustaw of [firmaBezBiura, firmaZBiurem]) {
-      for (const [dzis, sa] of [[PO_LIPCU, true], [PO_CZERWCU, false]] as const) {
+      for (const dzis of [PO_LIPCU, PO_CZERWCU]) {
         ustaw();
         wyczyscWysylki();
         expect(await przypomnij(dzis)).toBe('wyslane');
-        for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+        for (const [, tresc] of kanaly) expect(tresc()).toContain('Bez oznaczonej zapłaty: ryczałt, składka zdrowotna.');
       }
     }
   });
@@ -394,7 +395,6 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['błąd ewidencji w ostatniej próbie', {}, (): void => { m.bladEwidencji = true; }],
   ])('%s: składki społeczne po uldze, a w trakcie ulgi nie', async (_n, zmiany, ustaw) => {
     m.bezPodpisu = new Set();
-    m.vat = vatZKwota();
     m.profil = { ...ulga(), ...zmiany };
     ustaw();
     for (const [dzis, sa] of [[PO_LIPCU, true], [PO_CZERWCU, false]] as const) {
@@ -404,11 +404,19 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     }
   });
 
-  it('ustawienia ZUS zmienione w trakcie miesiąca: silnik daje brak, więc składki społeczne są, jak w firmie z VAT', async () => {
-    m.profil = { zusEtap: 'pelny', zusOd: null };
-    m.kolejneWersje = [{ id: 'p2', validFrom: '2026-07-10', zusEtap: 'etat_obok', zusOd: null }];
+  // Zmiana ustawień ZUS 10.07.2026: liczy się wersja z końca miesiąca, ta sama, której używa przypomnienie.
+  const ETAT = { zusEtap: 'etat_obok', zusOd: null };
+  it.each([
+    ['etat obok, potem ulga', ETAT, ulga('2026-07-10'), false],
+    ['ulga trwająca do 14.07, potem etat obok', ulga('2026-01-15'), ETAT, false],
+    ['data ulgi poprawiona z 15.01 na 1.02', ulga('2026-01-15'), ulga('2026-02-01'), false],
+    ['pełny ZUS, potem etat obok (jak przed zmianą)', { zusEtap: 'pelny', zusOd: null }, ETAT, false],
+    ['data ulgi poprawiona z 1.02 na 1.01: ulga minęła', ulga('2026-02-01'), ulga('2026-01-01'), true],
+  ])('zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
+    m.profil = przed;
+    m.kolejneWersje = [{ id: 'p2', validFrom: '2026-07-10', ...po }];
     expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
-    for (const [, tresc] of kanaly) zeSkladkami(tresc(), true);
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
   });
 
   it('klient, telefon i strona nie dostają nowego pola', async () => {

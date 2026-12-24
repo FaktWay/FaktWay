@@ -27,7 +27,7 @@ import { brakDlaKlienta, firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widzi
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { BLAD_ODCZYTU_VAT, brakNadwyzki, czytajVat, type DaneVat } from '@/lib/ksiegowosc/vat-dane';
 import { statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { brakujace, parametryRoku, type Brak, type Liczba, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -97,7 +97,7 @@ export type DaneMiesiaca =
        * bez biura miesiąc nie miałby żadnej kwoty (`ok: false`). Strona i telefon tego pola nie pokazują.
        */
       vatBiura?: PozycjaZeSkrotem | null;
-      /** Jak w miesiącu bez pozycji niżej: przypomnienie bierze je, gdy pozycji nie używa (błąd albo brak VAT). */
+      /** Jak w miesiącu bez pozycji niżej; przy pozycjach przypomnienie go nie używa. */
       brakSkladekSpolecznych?: true;
     }
   | {
@@ -113,8 +113,9 @@ export type DaneMiesiaca =
        */
       bladOdczytuRozliczen?: true;
       /**
-       * Tylko dla przypomnienia o terminie (Z-071): silnik nie policzy składek społecznych za ten miesiąc, np. ulga na start
-       * minęła. Bez pozycji przypomnienie nie wie tego znikąd indziej. To samo „tak” bez kwoty, więc nie czeka na podpis sekcji.
+       * Tylko dla przypomnienia o terminie, firma bez VAT (Z-071): etap z ustawień nie ma składek społecznych, a mogą być
+       * należne, np. ulga na start minęła. Bez pozycji przypomnienie nie wie tego znikąd indziej. To samo „tak” bez kwoty,
+       * więc nie czeka na podpis sekcji (opis zadania Z-071).
        */
       brakSkladekSpolecznych?: true;
     };
@@ -242,10 +243,13 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...odczytane, bladOdczytu: true };
   }
   const platnosci = zaplacone(odczyt.w);
-  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi) =>
-    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
+  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi, wersje: readonly WersjaProfilu[] = wersjeOdczyt.w) =>
+    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje, platnosci, parametry: parametryRoku });
   // Z-071: składki społeczne nie zależą od ksiąg, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
-  const zapisane = { ...odczytane, ...(opcje.dlaPrzypomnienia && bezSpolecznych(policz(null, {})) ? { brakSkladekSpolecznych: true as const } : {}) };
+  // Tylko firma zwolniona z VAT: firma z VAT ma pozycje, a jej przypomnienie zostaje, jakie było. Wersja ta sama co w przypomnieniu.
+  const wersjaPrzypomnienia = opcje.dlaPrzypomnienia && daneVat?.ok === false && daneVat.zwolniona ? wersjaNa(wersjeOdczyt.w, monthRange(miesiac).to) : null;
+  const brakSkladek = wersjaPrzypomnienia !== null && spoleczneMimoEtapu(wersjaPrzypomnienia, policz(null, {}, [wersjaPrzypomnienia]));
+  const zapisane = { ...odczytane, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
   const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
@@ -284,9 +288,14 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
 /** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy. */
 type Ksiegi = Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir'>;
 
-/** Czy silnik nie policzył składek społecznych (Z-071). */
-const bezSpolecznych = (w: ReturnType<typeof tenMiesiac>): boolean =>
-  w.ok ? w.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : w.brakSpolecznych === true;
+/**
+ * Z-071 (RP-ZUS-ULGA-01): etap z ustawień nie ma składek społecznych, ale silnik tego za ten miesiąc nie potwierdza:
+ * ulga na start minęła, kończy się w jego trakcie albo nie da się tego policzyć.
+ */
+function spoleczneMimoEtapu(wersja: WersjaProfilu, wynik: ReturnType<typeof tenMiesiac>): boolean {
+  if (wersja.zusEtap !== 'ulga_na_start' && wersja.zusEtap !== 'etat_obok') return false;
+  return wynik.ok ? wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : wynik.brakSpolecznych === true;
+}
 
 /** Bramka D7 podana przez `czytajTenMiesiac`: brak podpisu księgowej pod sekcją roku albo `null`. */
 type BrakPodpisu = (rok: number, sekcja: NazwaSekcji) => Brak | null;
