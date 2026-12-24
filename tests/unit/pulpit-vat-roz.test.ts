@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 
@@ -39,8 +40,7 @@ function database(): PageContext['supabase'] {
         },
         or(filter: string) {
           const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(filter);
-          if (!m) throw new Error(`Unexpected OR filter ${filter}`);
-          predicates.push((r) => r.ksef_environment == null || r.ksef_environment !== m[1]);
+          predicates.push(m ? (r) => r.ksef_environment == null || r.ksef_environment !== m[1] : orPredicate(filter));
           return query;
         },
         range(from: number, to: number) { window = [from, to]; return query; },

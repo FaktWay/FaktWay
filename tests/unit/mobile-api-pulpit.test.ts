@@ -83,7 +83,12 @@ function spelnia(row: Wiersz, kolumna: string, warunek: string): boolean {
   const kropka = warunek.indexOf('.');
   const op = warunek.slice(0, kropka);
   const arg = warunek.slice(kropka + 1);
-  const v = row[kolumna] ?? null;
+  if (kolumna === 'or') {
+    // `or=(a.gte.x,b->c->>d.eq.y)`: wspólny odczyt sprzedaży (Z-089).
+    return warunek.slice(1, -1).split(',').some((w) => spelnia(row, w.slice(0, w.indexOf('.')), w.slice(w.indexOf('.') + 1)));
+  }
+  const [pole, ...sciezka] = kolumna.split(/->>?/);
+  const v = sciezka.reduce<unknown>((o, k) => (o as Record<string, unknown> | null)?.[k], row[pole!]) ?? null;
   if (op === 'eq') return String(v) === arg;
   if (op === 'is' && arg === 'null') return v === null;
   if (op === 'gte') return v !== null && String(v) >= arg;

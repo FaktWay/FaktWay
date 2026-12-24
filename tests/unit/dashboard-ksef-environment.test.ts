@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 const configured = vi.hoisted(() => ({ environment: 'production' }));
@@ -78,6 +79,10 @@ function queryClient(source: Invoice[], failRangeStart?: number) {
         },
         lt: (column: 'issue_date', value: string) => {
           predicates.push((row) => row[column] < value);
+          return builder;
+        },
+        or: (filters: string) => {
+          predicates.push(orPredicate(filters) as unknown as (row: Invoice) => boolean);
           return builder;
         },
         order: (column: string) => {

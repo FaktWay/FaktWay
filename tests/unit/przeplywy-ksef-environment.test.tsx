@@ -7,6 +7,7 @@ vi.mock('@/lib/ksef/claim-environment', () => ({
 import { VatSummarySlotCard } from '@/components/przeplywy/przeplywy-grid';
 import type { VatSummaryCardProps } from '@/components/przeplywy/finora/chart-net-worth';
 import { getCashFlowData } from '@/lib/dashboard/cash-flow';
+import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 /**
@@ -92,6 +93,10 @@ function client(options: {
         },
         in: (column: string, values: string[]) => {
           filters.push((row) => values.includes(String(row[column])));
+          return builder;
+        },
+        or: (expression: string) => {
+          filters.push(orPredicate(expression));
           return builder;
         },
         order: (column: string) => {

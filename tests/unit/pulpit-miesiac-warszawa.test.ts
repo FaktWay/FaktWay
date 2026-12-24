@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
 
@@ -41,6 +42,7 @@ function database(): PageContext['supabase'] {
         in(key: string, values: unknown[]) { predicates.push((r) => values.includes(r[key])); return query; },
         gte(key: string, value: string) { predicates.push((r) => String(r[key]) >= value); return query; },
         lt(key: string, value: string) { predicates.push((r) => String(r[key]) < value); return query; },
+        or(filters: string) { predicates.push(orPredicate(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
         then(resolve: (v: unknown) => unknown) {
           if (table !== 'invoices') return Promise.resolve({ data: [], count: 0, error: null }).then(resolve);
