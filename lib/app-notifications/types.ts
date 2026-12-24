@@ -8,8 +8,9 @@
 
 /**
  * Rodzaje wpisów; ta sama lista jest w CHECK `app_notifications_kind_check`
- * (ostatnia definicja: 00214, koszt „Do poprawy” od księgowej, zapisywany przez
- * funkcję bazy `expense_acceptance_decide`; wcześniej 00197, wpłata do faktury
+ * (ostatnia definicja: 00249, pytania i kwoty od biura, `lib/biuro/powiadomienia.ts`;
+ * wcześniej 00214, koszt „Do poprawy” od księgowej, zapisywany przez funkcję bazy
+ * `expense_acceptance_decide`, 00197, wpłata do faktury
  * z kolejki `invoice.payment.received.bell`, i 00192, komentarz i prośba
  * o dokument przy koszcie, zapisywane przez funkcję bazy `expense_comment_add`).
  */
@@ -22,6 +23,8 @@ export const APP_NOTIFICATION_KINDS = [
   'expense_document_request',
   'payment_received',
   'expense_needs_changes',
+  'biuro_pytania',
+  'biuro_kwoty',
 ] as const;
 
 export type AppNotificationKind = (typeof APP_NOTIFICATION_KINDS)[number];

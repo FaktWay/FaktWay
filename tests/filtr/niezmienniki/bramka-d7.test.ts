@@ -44,6 +44,7 @@ const KANALY: ReadonlyArray<[string, string]> = [
   ['„Odłóż na podatek”: karta Pulpitu', 'components/przeplywy/finora-1do1/sloty.tsx'],
   ['telefon (API M10b)', 'lib/api/mobile/ksiegowosc.ts'],
   ['telefon: przepływy („Odłóż na podatek”)', 'lib/api/mobile/przeplywy.ts'],
+  ['panel biura: „Miesiąc klienta”', 'lib/biuro/miesiac-klienta-dane.ts'],
 ];
 /** Użycia bramki, które nie pokazują kwot klientowi wprost. */
 const INNE_UZYCIA: ReadonlyArray<[string, string]> = [['zatwierdzenie miesiąca (zapis wersji z kwotami po bramce)', 'lib/ksiegowosc/ten-miesiac-zapis.ts']];
