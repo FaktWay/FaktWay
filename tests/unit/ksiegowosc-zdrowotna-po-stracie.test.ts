@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji, type WpisReczny } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir, type KosztKpir, type WpisKpir } from '@/lib/ksiegowosc/kpir';
 import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -426,20 +426,21 @@ it('błąd bazy: żadnej kwoty i ponowienie zadania; przed wgraniem 00252 kwota 
   expect((await wynikMiesiaca('2026-05')).zdrowotna).toBe(90_000);
 });
 
-it('czego program nie wie: uwaga tylko przy składce zdrowotnej z kwotą, a zakres modułu mówi o zawieszeniu', async () => {
+it('czego program nie wie: uwaga przy składkach z kwotą, każda o swojej podstawie, a zakres modułu mówi o zawieszeniu', async () => {
+  const zus = expect.objectContaining({ rodzaj: 'zus_spoleczne', stan: 'kwota', uwaga: UWAGA_ZUS });
   const uwagi = async () => kwotyKlienta(await czytaj('2026-05')).filter((p) => 'uwaga' in p);
   ustawKsiegi('ryczalt', [zwykla('2026-04-10', 10_000)], null);
-  expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
+  expect(await uwagi()).toEqual([zus, expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
   // Oznaczona sprzedaż auta (Z-087) nie wchodzi do progu także u klienta biura, a uwaga zostaje; bez oznaczenia próg jest wyższy.
   const zAutem = [zwykla('2026-01-10', 45_000), auto];
   for (const [oznacza, kwotaGr] of [['t1', 49_835], [null, 83_058]] as const) {
     ustawKsiegi('ryczalt', zAutem, oznacza);
-    expect(await uwagi()).toEqual([expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, uwaga: UWAGA_ZDROWOTNEJ })]);
+    expect(await uwagi()).toEqual([zus, expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', kwotaGr, uwaga: UWAGA_ZDROWOTNEJ })]);
   }
-  // Skala i liniowy mają u klienta biura „brak”, więc bez uwagi (Z-102).
+  // Skala i liniowy mają u klienta biura „brak” zdrowotnej, więc bez jej uwagi (Z-102).
   for (const forma of ['skala', 'liniowy'] as const) {
     ustawKsiegi(forma, [zwykla('2026-04-10', 10_000)], null);
-    expect(await uwagi()).toEqual([]);
+    expect(await uwagi()).toEqual([zus]);
   }
   for (const slowo of [/oznaczon/, /zawiesz/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowo);
   expect(ZAKRES_V1_WARUNKI.join(' ')).toMatch(/zawieszon/);

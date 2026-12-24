@@ -134,7 +134,7 @@ describe('składki społeczne za listopad 2026', () => {
     expect(pelne.skladki?.funduszPracyGr).toBeGreaterThan(0);
     expect(pelne.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
     m.profil = profil({ chorobowe: false });
-    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: TERMIN });
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: TERMIN, uwaga: UWAGA_ZUS });
   });
 });
 
@@ -149,7 +149,7 @@ describe('parametry bez samej stopy Funduszu Pracy', () => {
     expect(pelneParametry).toMatchObject({ kwotaGr, wejsciaHash: skrot });
     expect(w.modul).toMatchObject({ ok: true, kwotaGr, wejsciaHash: skrot });
     expect(w.modul).toEqual(pelneParametry);
-    expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr, termin: TERMIN });
+    expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr, termin: TERMIN, uwaga: UWAGA_ZUS });
   });
 
   it('ulga na start: 0,00 zł to kwota', async () => {
@@ -333,7 +333,7 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
 
   it('„brak” zdrowotnej nie zmienia składek społecznych, podatku ani VAT', async () => {
     const lista = [
-      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN },
+      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN, uwaga: UWAGA_ZUS },
       { rodzaj: 'podatek_dochodowy', stan: 'liczy_program', tekst: 'liczy Twój program' },
       { rodzaj: 'vat', stan: 'liczy_program', tekst: 'liczy Twój program' },
     ];
