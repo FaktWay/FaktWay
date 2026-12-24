@@ -4,6 +4,7 @@ import { ZaplataKosztuKarta } from '@/components/expenses/do-zaplaty/zaplata-kos
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import { PojazdZUeKarta } from '@/components/expenses/pojazd-z-ue-karta';
 import { ZakupZZagranicyKarta } from '@/components/expenses/zakup-z-zagranicy-karta';
+import { powrotDoMiesiacaKlienta, type ParametryPowrotu } from '@/lib/biuro/powrot';
 import { listaDoZaplaty, type WierszKosztuDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -23,8 +24,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function ExpenseDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: ParametryPowrotu;
 }) {
   const { id } = await params;
   const supabase = await createClient();
@@ -53,11 +56,12 @@ export default async function ExpenseDetailPage({
 
   // Krok 1.3 (00175): faktura do paragonu i paragon z NIP (ostrzeżenie albo połączenie).
   // FZ-022, D29 (00215): kopia faktury z KSeF (zadanie „Połącz koszty” albo połączenie), równolegle z paragonem.
-  const [receiptMatch, ksefCopy, pojazd, zapisZakupu] = await Promise.all([
+  const [receiptMatch, ksefCopy, pojazd, zapisZakupu, powrot] = await Promise.all([
     loadReceiptMatchView(supabase, expense.tenant_id, expense.id),
     loadKsefCopyView(supabase, expense.tenant_id, expense.id),
     czytajStanPojazdu(supabase, expense.id),
     czytajZapisZakupu(supabase, expense.id),
+    powrotDoMiesiacaKlienta(expense.tenant_id, searchParams),
   ]);
   // Z-101: czy sprzedawca jest spoza Polski; kraj z dokumentu ustawia „Tak”, dopóki nikt nie odpowiedział.
   const zakup = { ...expense, zapis: zapisZakupu === 'blad' ? null : zapisZakupu };
@@ -83,6 +87,7 @@ export default async function ExpenseDetailPage({
         ksefCurrency={ksefCurrency}
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
+        powrot={powrot}
         pojazdSection={
           <>
             <PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />

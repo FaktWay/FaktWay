@@ -305,7 +305,7 @@ describe('wyjątki', () => {
     expect(host.querySelector('a[href^="/expenses"]')).toBeNull();
     await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
     expect(m.przelacz).toHaveBeenCalledExactlyOnceWith(T);
-    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}`);
+    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
   });
 
   it.each([
