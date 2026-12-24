@@ -32,7 +32,7 @@ import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { brakiOkresu, etykietaStawki, STAWKI_JPK_EWP_PB, sumyOkresu, type Ewidencja } from '@/lib/ksiegowosc/ewidencja';
+import { brakiOkresu, etykietaStawki, STAWKI_JPK_EWP_PB, sumyOkresu, type Ewidencja, type PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { pobierzJpkEwp, pobierzJpkPkpir } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { brakiKpirOkresu, KOLUMNY_KPIR, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkresu, type Kpir, type WierszKpir } from '@/lib/ksiegowosc/kpir';
@@ -43,6 +43,7 @@ import { SPIS_OD, spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU, RODZAJE_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
 import { getKpirData, kpirTotals } from '@/lib/reports/kpir-data';
 
 /**
@@ -181,8 +182,8 @@ function nazwaKolumny(w: WierszKpir): string {
 const jestPrzychodem = (w: WierszKpir) => w.kwoty.k7 !== 0 || w.kwoty.k8 !== 0;
 
 /** Faktury poza księgą jak „Poza ewidencją: …” strony; `null`, gdy nic nie pominięto. */
-function zdaniePominietych(prefiks: string, p: ReadonlyArray<{ numer: string; powod: string }>): string | null {
-  return p.length > 0 ? `${prefiks}: ${p.map((x) => x.numer).join(', ')}. ${p[0]!.powod}` : null;
+function zdaniePominietych(prefiks: 'Poza ewidencją' | 'Poza księgą', p: readonly PominietaFaktura[]): string | null {
+  return zdaniaPominietych(prefiks, p).join(' ') || null;
 }
 
 function plik(p: Omit<PlikKsiegiTelefonu, 'mozna' | 'powod' | 'spis'> & { mozna?: boolean; spis?: string | null }, mozePobrac: boolean): PlikKsiegiTelefonu {
