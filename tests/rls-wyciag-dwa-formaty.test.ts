@@ -282,6 +282,13 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       expect(await nadawcy()).toEqual([BEZ_RACHUNKU.nazwa, `${NABYWCA.nazwa}${ADRES}`]);
     });
 
+    it('dwa identyczne przelewy: jeden w bazie bez rachunku, drugi z rachunkiem, a w CSV oba z samą nazwą i adresem', async () => {
+      await wgraj(mt940([NABYWCA_SAMA_NAZWA]));
+      expect(await wgraj(camt([NABYWCA, NABYWCA]))).toEqual({ nowe: 1, pominiete: 1 });
+      const zAdresem = { rachunek: null, nazwa: `${NABYWCA.nazwa}${ADRES}` };
+      expect(await wgraj(csv([zAdresem, zAdresem]))).toEqual({ nowe: 0, pominiete: 2 });
+    });
+
     it('podobne nazwisko to inna osoba: „Jan Kowal” z rachunkiem i „Jan Kowalski” bez', async () => {
       await wgraj(csv([{ rachunek: null, nazwa: 'Jan Kowalski' }]));
       expect(await wgraj(camt([{ ...NABYWCA, nazwa: 'Jan Kowal' }]))).toEqual({ nowe: 1, pominiete: 0 });
@@ -314,7 +321,7 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       let ziarno = 20261224;
       const losowa = (n: number) => { ziarno = (ziarno * 48271) % 2147483647; return ziarno % n; };
       const tasuj = <T,>(lista: readonly T[]) => lista.map((w) => [losowa(1e6), w] as const).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
-      // NABYWCA jest dwa razy (dwa identyczne przelewy); trzeci nadawca ma rachunek tylko w CAMT.053.
+      // NABYWCA i TRZECI są po dwa razy (identyczne przelewy); TRZECI ma rachunek tylko w CAMT.053.
       const TRZECI: Wplyw = { rachunek: 'PL10105000997603123456789123', nazwa: 'Trzeci Nabywca' };
       const BEZ_NAZWY: Wplyw = { rachunek: null, nazwa: '' };
       const zapis = (w: Wplyw, format: keyof typeof FORMATY): Wplyw => ({
@@ -323,7 +330,7 @@ describe.skipIf(!hasDatabase)('Ten sam wpływ z dwóch formatów wyciągu (00256
       });
       for (let proba = 0; proba < 40; proba += 1) {
         await sprzataj();
-        const dzien = tasuj([NABYWCA, NABYWCA, DRUGI, TRZECI, BEZ_RACHUNKU, INNY_BEZ_RACHUNKU, BEZ_NAZWY]);
+        const dzien = tasuj([NABYWCA, NABYWCA, DRUGI, TRZECI, TRZECI, BEZ_RACHUNKU, INNY_BEZ_RACHUNKU, BEZ_NAZWY]);
         const historia: string[] = [];
         for (let ile = 1 + losowa(4); ile <= dzien.length; ile += 1 + losowa(3)) {
           const format = (['camt', 'mt940', 'csv'] as const)[losowa(3)]!;

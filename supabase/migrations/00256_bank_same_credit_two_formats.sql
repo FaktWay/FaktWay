@@ -44,6 +44,7 @@ DECLARE
   v_znane_op bigint[] := '{}';
   v_zajete_wiersze bigint[] := '{}';
   v_para record;
+  v_polaczono boolean;
 BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Bank import requires a session' USING ERRCODE = '42501';
@@ -177,29 +178,35 @@ BEGIN
 
     FOR v_etap IN 1..7 LOOP
       IF v_etap = 6 THEN
-        FOR v_para IN
-          WITH w AS (
-            -- `lp`: identyczne wpisy łączą się po kolei, pierwszy z pierwszym.
-            SELECT x.*, row_number() OVER (PARTITION BY x.z_pliku, x.grupa, x.rachunek, x.nazwa ORDER BY x.nr) AS lp
-              FROM jsonb_to_recordset(v_wpisy) AS x(z_pliku boolean, nr bigint, format text, grupa text, rachunek text, nazwa text)
-             WHERE x.nazwa IS NOT NULL AND NOT (x.nr = ANY (CASE WHEN x.z_pliku THEN v_znane_op ELSE v_zajete_wiersze END))
-          )
-          SELECT o.nr AS op, b.nr AS wiersz
-            FROM w AS o
-            JOIN w AS b ON b.grupa = o.grupa AND b.lp = o.lp AND NOT b.z_pliku AND b.format <> o.format
-             -- Wspólne pierwsze słowo wynika z warunków niżej; bez niego 2000 obcych nazw to 4 mln porównań.
-             AND split_part(b.nazwa, ' ', 1) = split_part(o.nazwa, ' ', 1)
-             AND (o.rachunek IS NULL OR b.rachunek IS NULL)
-             -- Do granicy słowa („Jan Kowal” to nie „Jan Kowalski”) albo na całej linii MT940 (27 znaków), gdy nazwa jest ucięta.
-             AND (starts_with(o.nazwa || ' ', b.nazwa || ' ') OR starts_with(b.nazwa || ' ', o.nazwa || ' ')
-                  OR (least(length(o.nazwa), length(b.nazwa)) >= 27 AND (starts_with(o.nazwa, b.nazwa) OR starts_with(b.nazwa, o.nazwa))))
-           WHERE o.z_pliku
-           ORDER BY (o.rachunek IS NULL AND b.rachunek IS NULL) DESC, abs(length(o.nazwa) - length(b.nazwa)), o.nr, b.nr
+        -- Powtarzane, dopóki coś łączy: identyczne przelewy mogą mieć w bazie raz rachunek, a raz samą nazwę.
         LOOP
-          IF NOT (v_para.op = ANY (v_znane_op) OR v_para.wiersz = ANY (v_zajete_wiersze)) THEN
-            v_znane_op := v_znane_op || v_para.op;
-            v_zajete_wiersze := v_zajete_wiersze || v_para.wiersz;
-          END IF;
+          v_polaczono := false;
+          FOR v_para IN
+            WITH w AS (
+              -- `lp`: identyczne wpisy łączą się po kolei, pierwszy z pierwszym.
+              SELECT x.*, row_number() OVER (PARTITION BY x.z_pliku, x.grupa, x.rachunek, x.nazwa ORDER BY x.nr) AS lp
+                FROM jsonb_to_recordset(v_wpisy) AS x(z_pliku boolean, nr bigint, format text, grupa text, rachunek text, nazwa text)
+               WHERE x.nazwa IS NOT NULL AND NOT (x.nr = ANY (CASE WHEN x.z_pliku THEN v_znane_op ELSE v_zajete_wiersze END))
+            )
+            SELECT o.nr AS op, b.nr AS wiersz
+              FROM w AS o
+              JOIN w AS b ON b.grupa = o.grupa AND b.lp = o.lp AND NOT b.z_pliku AND b.format <> o.format
+               -- Wspólne pierwsze słowo wynika z warunków niżej; bez niego 2000 obcych nazw to 4 mln porównań.
+               AND split_part(b.nazwa, ' ', 1) = split_part(o.nazwa, ' ', 1)
+               AND (o.rachunek IS NULL OR b.rachunek IS NULL)
+               -- Do granicy słowa („Jan Kowal” to nie „Jan Kowalski”) albo na całej linii MT940 (27 znaków), gdy nazwa jest ucięta.
+               AND (starts_with(o.nazwa || ' ', b.nazwa || ' ') OR starts_with(b.nazwa || ' ', o.nazwa || ' ')
+                    OR (least(length(o.nazwa), length(b.nazwa)) >= 27 AND (starts_with(o.nazwa, b.nazwa) OR starts_with(b.nazwa, o.nazwa))))
+             WHERE o.z_pliku
+             ORDER BY abs(length(o.nazwa) - length(b.nazwa)), (o.rachunek IS NULL AND b.rachunek IS NULL) DESC, o.nr, b.nr
+          LOOP
+            IF NOT (v_para.op = ANY (v_znane_op) OR v_para.wiersz = ANY (v_zajete_wiersze)) THEN
+              v_znane_op := v_znane_op || v_para.op;
+              v_zajete_wiersze := v_zajete_wiersze || v_para.wiersz;
+              v_polaczono := true;
+            END IF;
+          END LOOP;
+          EXIT WHEN NOT v_polaczono;
         END LOOP;
         CONTINUE;
       END IF;
