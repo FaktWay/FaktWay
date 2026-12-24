@@ -47,6 +47,9 @@ export default async function AdminBiuraPage() {
                     {b.demo ? (
                       <Badge variant="outline" className="ml-2 text-xs">Demo</Badge>
                     ) : null}
+                    {b.bezWlasciciela ? (
+                      <Badge variant="destructive" className="ml-2 text-xs">bez właściciela</Badge>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{b.pracownicy}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{b.klienci}</td>
