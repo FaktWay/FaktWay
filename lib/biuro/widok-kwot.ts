@@ -16,7 +16,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { pierwszyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -97,13 +97,13 @@ export async function widziKwotyBiura(tenantId: string, userId: string): Promise
 
 /**
  * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
- * (`domyslnyMiesiacBiura`), a wcześniejszy tylko z wierszem w `biuro_miesiace`. Błąd odczytu i zła data rzucają.
+ * (`pierwszyMiesiacBiura`), a wcześniejszy tylko z wierszem w `biuro_miesiace`. Błąd odczytu i zła data rzucają.
  * Flagę i obie tabele czyta klient serwisowy (`createAdminClient`), nie sesja, więc działa też w zadaniu w tle (Z-112).
  */
 export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
   const biuro = await powiazanie(tenantId, 'created_at');
   if (biuro === null) return false;
-  if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return true;
+  if (miesiac >= pierwszyMiesiacBiura(biuro.created_at)) return true;
   const admin = createAdminClient() as unknown as SupabaseClient;
   const { data, error } = await admin.from('biuro_miesiace').select('id').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
   if (error) throw new Error(`Nie udało się sprawdzić miesiąca biura: ${error.message}`);

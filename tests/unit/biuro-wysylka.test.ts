@@ -4,7 +4,7 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-054: wysłanie kwot klientom od wierszy bazy do wyniku akcji. Atrapą jest baza (z regułami `biuro_wyslij_kwoty`
@@ -126,7 +126,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   m.flaga = true;
-  tabele = { biuro_miesiace: [], biuro_kwoty: [], app_notifications: [], users: [] };
+  tabele = { biuro_miesiace: [], biuro_kwoty: [], app_notifications: [], users: [], biuro_klienci: [A, B, C].map((firma) => powiazanie(BIURO, firma)) };
   klienci = [A, B, C, SPOLKA];
   biura = [BIURO];
   bezDostepu = 0;

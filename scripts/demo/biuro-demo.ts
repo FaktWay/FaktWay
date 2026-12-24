@@ -31,7 +31,7 @@ import { getR2Client, getR2Config } from '../../lib/storage/r2-client';
 import { uploadRequestOptions } from '../../lib/storage/s3-timeouts';
 import { createScriptAdminClient } from '../_supabase';
 
-import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, PROFIL_OD } from './biuro-demo-dane';
+import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, POWIAZANIE_O, PROFIL_OD } from './biuro-demo-dane';
 import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from './biuro-demo-dokumenty';
 import { przygotujPlikiJpk } from './biuro-demo-jpk';
 import { odmowNaProdukcji } from './straznik-produkcji';
@@ -113,6 +113,9 @@ export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: str
   );
   sprawdz('Zapis do memberships', dostep.error);
   await uzupelnij(admin, 'biuro_klienci', FIRMY_DEMO.map((f) => ({ biuro_id: BIURO_ID, tenant_id: f.id, rodzaj: f.rodzaj })), 'tenant_id');
+  // Osobno, bo firmy z biura założonego przed Z-121 mają dzień pierwszego uruchomienia.
+  const powiazanie = await admin.from('biuro_klienci').update({ created_at: POWIAZANIE_O }).eq('biuro_id', BIURO_ID).in('tenant_id', FIRMY_DEMO.map((f) => f.id));
+  sprawdz('Zapis dnia powiązania firm', powiazanie.error);
 
   const biuro = await wierszBiura(admin);
   if (!biuro) throw new Error('Biuro demo zniknęło w trakcie pracy skryptu.');

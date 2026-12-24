@@ -13,6 +13,7 @@ import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
 
 /**
  * Z-099: składki społeczne tylko przy odpowiedzi „nie” na pytania z ustawień podatkowych.
@@ -89,7 +90,7 @@ async function policz(miesiac = '2026-11') {
   if (!dane.ok) throw new Error(dane.braki.join(' '));
   const pozycja = (rodzaj: RodzajRozliczenia) => dane.pozycje.find((x) => x.rodzaj === rodzaj);
   const spoleczne = pozycja('zus_spoleczne')!;
-  return { dane, pozycja, spoleczne, klient: kwotyKlienta(dane).find((p) => p.rodzaj === 'zus_spoleczne') };
+  return { dane, pozycja, spoleczne, klient: kwotyKlienta(zeStanemPrzychodu(dane)).find((p) => p.rodzaj === 'zus_spoleczne') };
 }
 const brak = async (miesiac?: string) => {
   const { spoleczne, klient } = await policz(miesiac);

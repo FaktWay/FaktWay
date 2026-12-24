@@ -142,9 +142,10 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
     pytania.push({
       id: 'wyzsze_skladki',
       tresc:
-        `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, ` +
-        'zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową?',
-      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura. Wpisz ją przy składce zdrowotnej.',
+        `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie (za osoby współpracujące, zaległe, z góry, ` +
+        `zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową) albo wybrał na ${dane.miesiac.slice(0, 4)} rok próg składki zdrowotnej z przychodu poprzedniego roku?`,
+      gdyTak:
+        'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej, a FaktWay liczy go tylko z przychodu tego roku. Kwotę tej składki ma program biura. Wpisz ją przy składce zdrowotnej.',
     });
   }
   // Tylko kwota programu: przy wakacjach składkowych (art. 17a) i zasiłku (art. 18 ust. 9 i 10 ustawy o systemie
@@ -161,7 +162,7 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   return pytania;
 }
 
-/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102). Wpisanej przez biuro to nie dotyczy. */
+/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102), i można wybrać próg z poprzedniego roku (art. 81 ust. 2h, `UWAGA_ZDROWOTNEJ`). Wpisanej przez biuro to nie dotyczy. */
 function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
   const wyliczenie = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
   return wyliczenie?.ok === true && wyliczenie.wynik.profil.forma === 'ryczalt' && zatwierdzaKwoteProgramu(dane, 'zdrowotna');
