@@ -36,7 +36,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 import { reviewExpense, type ExpenseReviewContext, type ExpenseReviewUpdates } from '@/lib/expenses/review';
 
 const SKASOWANY = '1234567890';
-const NOWY = '5260001246';
+const NOWY = '9876543210';
 
 function sesja(): ExpenseReviewContext['supabase'] {
   const from = (tabela: string) => {
