@@ -65,8 +65,8 @@ a w bazie zostaje bez zmian. Pozycje, które utknęły na nim wcześniej, same n
 `metadata_mismatch` (szczegół „plik: FV&#47;1 …”, próba sprzed 22.12.2026) oraz `repair_failed`
 albo `save_failed` (szczegół zwykle zawiera „(nagłówek)”). Numer faktury w bazie ma „&#”.
 Po wdrożeniu sprawdź je przez `pozycje <firma> blocked <powód>` i zwolnij przez `odblokuj`.
-Pozycja powiązana z dawnym importem tej samej faktury wraca wtedy jako naprawa
-(`repair_content`), niezależnie od powodu; bez tego skończyłaby jako `already_present`.
+Pozycja powiązana z dawnym importem tej samej faktury, z „&#” w numerze w bazie, wraca wtedy
+jako naprawa (`repair_content`), niezależnie od powodu; bez tego skończyłaby jako `already_present`.
 Uzupełnienie zapisuje przy takiej fakturze numer z oryginału (`fa3_data.numerZOryginalu`)
 i ten numer podają JPK i ewidencja. Bez niego podają zapis z bazy, bo „&#47;” zapisane
 po 22.12.2026 to prawdziwa część numeru. Korekta JPK za okres złożony przed uzupełnieniem

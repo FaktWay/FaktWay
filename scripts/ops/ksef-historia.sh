@@ -216,12 +216,14 @@ SELECT count(*) AS do_odblokowania FROM public.ksef_history_items
 BEGIN;
 WITH naprawa AS (
   -- Naprawa treści zostaje naprawą (z powiązaniem); reszta — świeże pobranie. Naprawą jest też
-  -- pozycja dawnego importu tej samej faktury (Z-084): bez powiązania skończyłaby jako
-  -- `already_present`, czyli bez uzupełnienia i bez drogi powrotu.
+  -- pozycja dawnego importu tej samej faktury z numerem zapisanym z odwołaniem do znaku (Z-084):
+  -- bez powiązania skończyłaby jako `already_present`, czyli bez uzupełnienia i bez drogi powrotu.
+  -- Numer i datę z pliku przebieg i tak porównuje z metadanymi, a numer w bazie sprawdza silnik.
   SELECT i.id, (:'reason' = 'repair_failed' OR EXISTS (
            SELECT 1 FROM public.invoices f
             WHERE f.id = i.invoice_id AND f.tenant_id = i.tenant_id
-              AND f.ksef_number = i.ksef_number AND f.origin = 'ksef_import')) AS tak
+              AND f.ksef_number = i.ksef_number AND f.origin = 'ksef_import'
+              AND f.internal_number LIKE '%&#%' AND f.internal_number <> i.invoice_number)) AS tak
     FROM public.ksef_history_items i
    WHERE i.tenant_id = :'tenant' AND i.environment = :'env' AND i.reason_code = :'reason'
      AND i.status IN ('blocked', 'skipped', 'deferred')

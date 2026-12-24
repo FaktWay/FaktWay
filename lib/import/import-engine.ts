@@ -857,7 +857,7 @@ async function backfillImportedContent(
   try {
     const { data: row, error: readErr } = await supabase
       .from('invoices')
-      .select('internal_number, fa3_data, sale_date')
+      .select('internal_number, origin, notes, fa3_data, sale_date')
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .single();
@@ -870,7 +870,7 @@ async function backfillImportedContent(
           ...stored,
           ...contentFa3Fields(content),
           // Z-084: po uzupełnieniu faktura wchodzi do JPK, więc obok dawnego zapisu zostaje numer z oryginału.
-          ...(row.internal_number?.trim() !== num ? { [NUMER_Z_ORYGINALU]: num } : {}),
+          ...(row.internal_number?.trim() !== num && dawnyNumerZImportu(row) === num ? { [NUMER_Z_ORYGINALU]: num } : {}),
         } as unknown as Json,
         ...(row.sale_date == null ? { sale_date: content.saleDate } : {}),
       })

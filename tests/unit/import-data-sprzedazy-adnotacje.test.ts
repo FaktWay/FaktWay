@@ -93,11 +93,11 @@ async function expectSchemaValid(xml: string) {
   expect(result.valid).toBe(true);
 }
 
-async function importXml(xml: string, o: { direction?: 'outgoing' | 'incoming'; ksef?: string } = {}) {
+async function importXml(xml: string, o: { direction?: 'outgoing' | 'incoming'; ksef?: string; source?: 'ksef_history' | 'fa3_xml' } = {}) {
   return processImportedInvoices({
     tenantId: T,
     importJobId: 'job-1',
-    source: 'ksef_history',
+    source: o.source ?? 'ksef_history',
     invoiceDirection: o.direction ?? 'outgoing',
     invoiceKsefStatus: 'accepted',
     ksefEnvironment: 'test',
@@ -452,6 +452,22 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     await importXml(xml23('FV/RECZNA/1'));
     Object.assign(stored('FV/RECZNA/1'), { internal_number: 'FV&#47;RECZNA/1', origin: 'app', notes });
     expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
+  });
+
+  it.each([
+    ['inny numer po rozkodowaniu', 'FV&#47;INNY/2', 'ksef_history', 1],
+    ['plik FA(3) dopasowany po numerze KSeF', 'FV&#47;INNY/1', 'fa3_xml', 0],
+  ] as const)('Z-084: %s: bez uzupełnienia i bez numeru z oryginału', async (_opis, zapis, source, bledy) => {
+    const xml = xml23('FV/INNY/1');
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    const row = stored('FV/INNY/1');
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    Object.assign(row, { internal_number: zapis, fa3_data: { import: meta, parsed } });
+    const wynik = await importXml(xml, { ksef, source });
+    expect(wynik).toMatchObject({ invoicesImported: 0, invoicesFailed: bledy });
+    expect(row.internal_number).toBe(zapis);
+    expect(row.fa3_data).toEqual({ import: meta, parsed });
   });
 
   it('Z-084: komunikat o wstrzymanym JPK po uzupełnieniu podaje numer z oryginału', async () => {
