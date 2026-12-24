@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils'
 
 import { MoneyTooltipRow, zl } from './money'
 
-const kwota = (n: number | null) => (n === null ? '—' : zl(n))
+const kwota = (n: number | null) => (n === null ? 'Brak kwoty' : zl(n))
 
 /**
  * „Podsumowanie podatku VAT” w karcie Finory `views/dashboards/charts/chart-net-worth.tsx`

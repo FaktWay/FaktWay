@@ -173,7 +173,7 @@ const FinanceCard = ({ subTitle, costsLabel, months, vatNote, report, financeMen
                         return <DymekWiersz color={item.color} label={m.result < 0 ? 'Strata' : 'Zysk'} value={zl(Math.abs(m.result))} />
                       }
 
-                      if (name === 'vat') return <DymekWiersz color={item.color} label='VAT należny' value={m.vatDue === null ? '—' : zl(m.vatDue)} />
+                      if (name === 'vat') return <DymekWiersz color={item.color} label='VAT należny' value={m.vatDue === null ? 'brak kwoty' : zl(m.vatDue)} />
 
                       return <DymekWiersz color={item.color} label={costsLabel} value={zl(m.costsAmount)} />
                     }}

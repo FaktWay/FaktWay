@@ -77,7 +77,7 @@ export function VatDueCard({ months, vat, note, net, vatDueLabel, daysToVatDue, 
       </CardContent>
       <CardContent className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xl font-semibold" title={current === null ? 'Brak kwoty w tym miesiącu' : `${formatPlMoney(current)} zł`}>
-          {current === null ? '—' : formatPlCompactMoney(current)}
+          {current === null ? 'Brak kwoty' : formatPlCompactMoney(current)}
         </span>
         <span className="text-muted-foreground text-right text-sm">
           Termin: {vatDueLabel}, {when}

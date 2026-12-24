@@ -176,10 +176,10 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     }
   });
 
-  it('bieżący miesiąc bez kwoty: „—” zamiast 0 zł, bez zmiany procentowej, także w „Podsumowaniu podatku VAT”', async () => {
+  it('bieżący miesiąc bez kwoty: „Brak kwoty” zamiast 0 zł, bez zmiany procentowej, także w „Podsumowaniu podatku VAT”', async () => {
     faktura('FV/1/01', '2027-01-05', '2027-01-05');
     faktura('FV/9/02', '2027-02-10', '2027-02-10', { fa3_data: { annotations: { cashMethod: 1 } } });
-    expect((await kartaVat()).props).toMatchObject({ value: '—', side: null });
+    expect((await kartaVat()).props).toMatchObject({ value: 'Brak kwoty', side: null });
     const el = await podsumowanie();
     expect(el.props).toMatchObject({ totalNet: null, totalVat: null, totalGross: null, acceptedCount: 1 });
     expect(renderToStaticMarkup(el)).toContain('Nie pokazujemy VAT należnego za luty 2027, bo miesiąc VAT faktury FV/9/02');

@@ -209,7 +209,7 @@ export type LiniaDane = Omit<StatisticsImpressionCardProps, 'className'>;
 
 /**
  * Płatnik VAT: VAT należny 12 miesięcy, wartość = bieżący miesiąc, % m/m ze znakiem.
- * Miesiąc bez kwoty (Z-089) to „—”, przerwa w linii i zdanie z numerem faktury.
+ * Miesiąc bez kwoty (Z-089) to „Brak kwoty”, przerwa w linii i zdanie z numerem faktury.
  */
 export function vatNaleznyProps(
   s: { months: readonly { label: string }[]; vatSeries: readonly (number | null)[]; vatBezMiesiaca?: VatBezMiesiaca },
@@ -223,7 +223,7 @@ export function vatNaleznyProps(
   return {
     title: 'VAT należny',
     description: empty && synchronizacja(tryb) ? POBIERAMY_PODPIS : 'Ostatni rok',
-    value: current === null ? '—' : formatPlCompactMoney(current),
+    value: current === null ? 'Brak kwoty' : formatPlCompactMoney(current),
     valueTitle: current === null ? 'Brak kwoty w tym miesiącu' : `${zl(current)} w tym miesiącu`,
     // Kolor napisu jak w Finorze (`text-primary`) — spadek niesie minus, nie nowy kolor (zasada 23.10.2026).
     side: change === null ? null : formatPlPercentChange(change),
