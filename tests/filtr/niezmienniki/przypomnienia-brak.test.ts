@@ -7,6 +7,10 @@ import type { PozycjaZeSkrotem, Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac
 import { profil } from '../generatory/ksiegowosc';
 import { opcje } from '../generatory/ustawienia';
 
+// Z-112: osobne linie, bo istniejących w tests/filtr/** się nie zmienia.
+import { terminDla } from '@/lib/ksiegowosc/kalendarz';
+import { trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
+
 /**
  * FZ-030 (niezmiennik przypomnień): gdy bieżące dane dają dla pozycji brak,
  * przypomnienie nie podaje kwoty (żadnej liczby z zatwierdzonej wersji), a gdy
@@ -164,5 +168,53 @@ describe('D64 (FZ-030): zapłata 0 zł i VAT 0 zł z przyjętym JPK_V7M', () => 
     const r: Rozliczenie[] = w('ryczalt', 0, 'zatwierdzone').map((v) => ({ ...v, rodzaj: 'vat' }));
     expect(niezaplacone({ grupy: ['vat'], rozliczenia: r, pozycje: null, profil: profil(), jpkPrzyjete: true })).toEqual([]);
     expect(niezaplacone({ grupy: ['vat'], rozliczenia: r, pozycje: null, profil: profil(), jpkPrzyjete: false })).toEqual([{ rodzaj: 'vat', kwotaGr: null }]);
+  });
+});
+
+/**
+ * Z-112: w miesiącu, który prowadzi biuro, o składce rozstrzyga ostatnia wysłana kwota biura. Dla dowolnych wersji
+ * modułu, zapłat i kwot biura: kwoty w treści nie ma, niezapłacona składka nie znika po cichu, a o zapłacie podatku
+ * i VAT przypomnienie nie pisze, bo klient nie ma gdzie jej oznaczyć.
+ */
+describe('Z-112: przypomnienie w miesiącu, który prowadzi biuro', () => {
+  const GRUPY = ['ryczalt', 'zus', 'vat'] as const;
+  const SKLADKI = ['zus_spoleczne', 'zdrowotna'] as const;
+  const termin = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 10 })!;
+  const kwotaBiuraArb = fc.option(fc.record({ kwota_gr: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 300_000 })), zaplacona: fc.boolean() }), { nil: null });
+  const modulArb = fc.array(fc.record({ kwotaGr: fc.integer({ min: 0, max: 300_000 }), zaplacona: fc.boolean(), reczna: fc.boolean() }), { maxLength: 3 });
+  const wersjeModulu = (rodzaj: Rozliczenie['rodzaj'], wersje: { kwotaGr: number; zaplacona: boolean; reczna: boolean }[]) =>
+    rozliczenia('zdrowotna', wersje.map((v) => ({ ...v, skrot: 'a' }))).map((r, i) => ({ ...r, rodzaj, reczna: wersje[i].reczna }));
+
+  it('bez kwot, z każdą niezapłaconą składką i bez słów o zapłacie podatku i VAT', () => {
+    fc.assert(
+      fc.property(kwotaBiuraArb, kwotaBiuraArb, modulArb, modulArb, modulArb, modulArb, (spoleczne, zdrowotna, mSpoleczne, mZdrowotna, mRyczalt, mVat) => {
+        const biura = { zus_spoleczne: spoleczne, zdrowotna };
+        const modulu = { zus_spoleczne: mSpoleczne, zdrowotna: mZdrowotna };
+        const wyslane = SKLADKI.flatMap((rodzaj) => {
+          const k = biura[rodzaj];
+          return k ? [{ rodzaj, kwota_gr: k.kwota_gr, zaplacono_o: k.zaplacona ? '2026-11-12T10:00:00Z' : null }] : [];
+        });
+        const pozycje = niezaplacone({
+          grupy: GRUPY,
+          rozliczenia: [...wersjeModulu('zus_spoleczne', mSpoleczne), ...wersjeModulu('zdrowotna', mZdrowotna), ...wersjeModulu('ryczalt', mRyczalt), ...wersjeModulu('vat', mVat)],
+          pozycje: null,
+          profil: profil(),
+          biuro: { wyslane },
+        });
+        expect(pozycje.every((p) => p.kwotaGr === null)).toBe(true);
+        for (const p of pozycje) if (p.rodzaj === 'ryczalt' || p.rodzaj === 'vat') expect(p.zdanie).toBe('biuro');
+        for (const rodzaj of SKLADKI) {
+          const k = biura[rodzaj];
+          const wynik = pozycje.filter((p) => p.rodzaj === rodzaj);
+          const recznieGr = Math.max(0, ...modulu[rodzaj].filter((v) => v.reczna && v.zaplacona).map((v) => v.kwotaGr));
+          if (k) expect(wynik).toEqual(k.zaplacona || k.kwota_gr <= recznieGr ? [] : [{ rodzaj, kwotaGr: null }]);
+          else if (!modulu[rodzaj].some((v) => v.reczna && v.zaplacona)) expect(wynik).toMatchObject([{ rodzaj, kwotaGr: null, zdanie: 'biuro' }]);
+        }
+        const { tresc } = trescTerminu({ miesiac: '2026-10', termin, dni: 5, pozycje });
+        expect(tresc).not.toMatch(/\d\s*zł/);
+        if (pozycje.length > 0) expect(tresc.includes('oznaczon')).toBe(pozycje.some((p) => !p.zdanie));
+      }),
+      opcje(),
+    );
   });
 });
