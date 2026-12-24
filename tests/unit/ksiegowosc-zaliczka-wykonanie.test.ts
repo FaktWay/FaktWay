@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,14 @@ import { tenMiesiac } from '@/lib/ksiegowosc/ten-miesiac';
 import { doZatwierdzenia, skrotPozycji } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
+
+// Tabela dochodzi w następnym PR; te testy sprawdzają księgę tak, jakby już była.
+const tabela = vi.hoisted(() => ({ jest: true }));
+vi.mock('@/lib/ksiegowosc/zaliczki-tabela', () => ({
+  get JEST_TABELA_DNI_WYKONANIA() {
+    return tabela.jest;
+  },
+}));
 
 /**
  * Z-107 (reguły R-0032-v4 i R-0076-v4, decyzja D36): zaliczki na całą cenę nie mają faktury rozliczającej
@@ -129,6 +137,18 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     expect(await przychody(miesiace, NA_CALA_CENE, [])).toEqual([0, 0]);
   });
 
+  it('stała mówi prawdę o tabeli: do migracji księga nie pyta o dni, a migracja bez zmiany stałej nie przejdzie', async () => {
+    const { JEST_TABELA_DNI_WYKONANIA } = await vi.importActual<typeof import('@/lib/ksiegowosc/zaliczki-tabela')>('@/lib/ksiegowosc/zaliczki-tabela');
+    const migracje = readdirSync('supabase/migrations').map((p) => readFileSync(`supabase/migrations/${p}`, 'utf8'));
+    expect(JEST_TABELA_DNI_WYKONANIA).toBe(migracje.some((sql) => /CREATE TABLE[^;(]*zaliczki_wykonanie/i.test(sql)));
+    tabela.jest = false;
+    try {
+      expect(await przychod('2027-01', NA_CALA_CENE, 'blad')).toBe(0);
+    } finally {
+      tabela.jest = true;
+    }
+  });
+
   it('korekta zaliczki z wpisanym dniem: brak, a nie pełna kwota bez korekty', async () => {
     const faktury = [...NA_CALA_CENE, dokument('kor-1', '2027-01-20', -1_000, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: 'zal-1' })];
     const { kpir, ewidencja } = await ksiegi(2027, faktury, wykonanie('2027-01-14', 'zal-1'));
@@ -147,12 +167,13 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     for (const k of [kpir, ewidencja]) expect([k.wiersze, k.braki.map((b) => [b.dokument, b.dzien])]).toEqual([[], [['ZAL-1', '2027-01-10']]]);
   });
 
-  it('wpisany dzień przy zaliczkach, które nie dają całej ceny albo są w różnych walutach: brak, nie niższy przychód', async () => {
+  it('wpisany dzień przy zaliczkach, które nie dają całej ceny albo nie są w złotych: brak, nie niższy przychód', async () => {
     const druga = (z: Record<string, unknown>) => [zaliczka('zal-1', '2027-01-10', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2027-01-11', 5_000, { ...zamowienie(8_000), ...z })];
     const inneSrodowisko = ENV === 'test' ? 'production' : 'test';
     for (const [faktury, dni] of [
       [druga({}), wykonanie('2027-02-14', 'zal-1')],
       [druga({ currency: 'EUR' }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
+      [[zaliczka('zal-1', '2027-01-10', 8_000, { currency: 'EUR' })], wykonanie('2027-02-14', 'zal-1')],
       [druga({ ksef_environment: inneSrodowisko, issue_date: '2026-12-20', sale_date: '2026-12-20' }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
       [druga({ fa3_data: {} }), wykonanie('2027-02-14', 'zal-1', 'zal-2')],
     ] as const) {
@@ -182,12 +203,10 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     }
   });
 
-  it('tabela dni wykonania: dwa dni jednej zaliczki, baza bez odpowiedzi, a od migracji także brak tabeli to błąd odczytu, nie niższy przychód', async () => {
+  it('tabela dni wykonania: dwa dni jednej zaliczki, baza bez odpowiedzi i brak tabeli to błąd odczytu, nie niższy przychód', async () => {
     const dwa = [...wykonanie('2027-01-14', 'zal-1'), ...wykonanie('2027-02-14', 'zal-1').map((w) => ({ ...w, id: 'w-drugi' }))];
     await expect(ksiegi(2027, NA_CALA_CENE, dwa)).rejects.toThrow(KOMUNIKAT_ODCZYT);
-    const jestMigracja = readdirSync('supabase/migrations').some((p) => p.endsWith('_zaliczki_wykonanie.sql'));
-    if (jestMigracja) await expect(ksiegi(2027, NA_CALA_CENE, null)).rejects.toThrow(KOMUNIKAT_ODCZYT);
-    else expect(await przychod('2027-01', NA_CALA_CENE, null)).toBe(0);
+    await expect(ksiegi(2027, NA_CALA_CENE, null)).rejects.toThrow(KOMUNIKAT_ODCZYT);
     await expect(ksiegi(2027, NA_CALA_CENE, 'blad')).rejects.toThrow(KOMUNIKAT_ODCZYT);
   });
 });
@@ -238,12 +257,14 @@ describe('zdanie o zaliczkach, które czekają', () => {
   it('grudniowa zaliczka bez wykonania jest w zdaniu za styczeń następnego roku, a z dniem wykonania już nie', async () => {
     expect(await zdania(2027, '2027-01-31', NA_CALA_CENE)).toMatch(/: ZAL-1\. .*po zgłoszeniu w Pomocy/);
     expect(await zdania(2027, '2027-01-31', NA_CALA_CENE, wykonanie('2027-01-14', 'zal-1'))).toBeNull();
-    expect(await zdania(2027, '2027-01-31', [...NA_CALA_CENE, rozliczajaca('roz-1', '2027-01-20', 8_000, ['zal-1'])])).toBeNull();
+    for (const dzien of ['2026-12-20', '2027-01-20']) {
+      expect(await zdania(2027, '2027-01-31', [...NA_CALA_CENE, rozliczajaca('roz-1', dzien, 8_000, ['zal-1'])])).toBeNull();
+    }
   });
 
   it('zaliczka otrzymana w grudniu, z fakturą ze stycznia: też jest w zdaniach nowego roku, a po wykonaniu w przychodzie', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-10', 8_000, { sale_date: '2026-12-28' })];
-    expect(await zdania(2027, '2027-01-31', faktury)).toContain(': ZAL-1. ');
+    expect((await zdania(2027, '2027-01-31', faktury))?.match(/ZAL-1/g)).toHaveLength(1);
     expect(await zdania(2026, '2026-12-31', faktury)).toContain(': ZAL-1. ');
     const dni = wykonanie('2027-01-14', 'zal-1');
     expect(await zdania(2027, '2027-01-31', faktury, dni)).toBeNull();

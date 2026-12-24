@@ -29,6 +29,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
+import { JEST_TABELA_DNI_WYKONANIA } from '@/lib/ksiegowosc/zaliczki-tabela';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -129,7 +130,7 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
   korekta_wykonanej:
     'to korekta zaliczki z wpisanym dniem wykonania zamówienia, więc nie wiadomo, jaka jest pełna kwota zamówienia po korekcie',
   nie_cala_cena:
-    'to zaliczka z zapisanym dniem wykonania, ale zaliczki tego zamówienia nie dają razem całej jego ceny w jednej walucie, więc nie wiadomo, jaka jest pełna kwota zamówienia',
+    'to zaliczka z zapisanym dniem wykonania, ale zaliczki tego zamówienia nie dają razem całej jego ceny w złotych, więc nie wiadomo, jaka jest pełna kwota zamówienia',
   zly_dzien: 'to zaliczka z zapisanym dniem wykonania wcześniejszym niż jej otrzymanie, więc nie wiadomo, w którym miesiącu wykonano zamówienie',
   paragon:
     'rozlicza zaliczkę do paragonu, której kwota weszła już do przychodu z raportem kasy, więc pełna kwota zamówienia policzyłaby ją drugi raz',
@@ -204,15 +205,9 @@ export interface WpisanyDzien {
   zamowienie: string;
 }
 
-/**
- * Tabela 00268 i pole na stronie faktury dochodzą w następnym PR, a do tego czasu nikt nie zapisał żadnego dnia. Razem
- * z migracją ta furtka znika, bo potem brak tabeli (także nieodświeżony PostgREST) zaniżyłby przychód: pilnuje tego
- * test „tabela dni wykonania”, który od pliku migracji wymaga błędu odczytu. Postgres 42P01, PostgREST PGRST205.
- */
-const BRAK_TABELI = ['42P01', 'PGRST205'];
-
-/** Wpisane dni wykonania po `id` zaliczki. Bez tabeli nie ma wpisów; inny błąd rzuca, bo bez dnia brakowałoby przychodu. */
+/** Wpisane dni wykonania po `id` zaliczki. Każdy błąd odczytu rzuca, bo bez dnia brakowałoby przychodu. */
 export async function czytajDniWykonania(client: SupabaseClient, tenantId: string): Promise<Map<string, WpisanyDzien>> {
+  if (!JEST_TABELA_DNI_WYKONANIA) return new Map();
   type Wiersz = { id: string; invoice_id: string; zamowienie_id: string; dzien_wykonania: string };
   const wiersze = await readCompletePagesByKey<Wiersz>('dni wykonania zamówień', async ({ afterId, limit, count, head }) => {
     let q = client
@@ -221,10 +216,6 @@ export async function czytajDniWykonania(client: SupabaseClient, tenantId: strin
       .eq('tenant_id', tenantId);
     if (afterId !== null) q = q.gt('id', afterId);
     const w = await q.order('id', { ascending: true }).limit(limit);
-    if (w.error && BRAK_TABELI.includes(w.error.code)) {
-      console.warn('[zaliczki] nie ma jeszcze tabeli zaliczki_wykonanie, księga liczy się bez wpisanych dni', w.error.code);
-      return { data: [], count: 0, error: null };
-    }
     return { data: w.data as Wiersz[] | null, count: w.count, error: w.error };
   });
   const dni = new Map(wiersze.map((w) => [w.invoice_id, { dzien: w.dzien_wykonania, zamowienie: w.zamowienie_id }]));
@@ -294,8 +285,8 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
 }
 
 /**
- * Zamówienia, których zaliczki (przyjęte w tym środowisku KSeF, w jednej walucie) dają razem dokładnie jego wartość brutto
- * z faktury. To samo sprawdza zapis (00268), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
+ * Zamówienia, których zaliczki (przyjęte w tym środowisku KSeF, w złotych) dają razem dokładnie jego wartość brutto
+ * z faktury. FaktWay wystawia zaliczki tylko w złotych, a dnia kursu dla waluty obcej żadna reguła jeszcze nie wskazuje, więc daje ona brak. To samo sprawdza zapis (00268), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
  */
 async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, wpisane: ReadonlyMap<string, WpisanyDzien>): Promise<Set<string>> {
   type Wiersz = { id: string; gross_total: number | string | null; currency: string | null; wartosc: unknown };
@@ -321,7 +312,7 @@ async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, s
   const pelne = new Set<string>();
   for (const [zamowienie, lista] of zamowienia) {
     const razem = lista.reduce((s, z) => s + toGrosze(Number(z?.gross_total ?? 0)), 0);
-    if (lista.every((z) => z && typeof z.wartosc === 'number' && toGrosze(z.wartosc) === razem && waluta(z.currency) === waluta(lista[0]?.currency ?? null))) pelne.add(zamowienie);
+    if (lista.every((z) => z && typeof z.wartosc === 'number' && toGrosze(z.wartosc) === razem && waluta(z.currency) === 'PLN')) pelne.add(zamowienie);
   }
   return pelne;
 }
