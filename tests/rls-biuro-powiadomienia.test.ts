@@ -149,7 +149,7 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
     const { data } = await ok(admin.rpc('app_notification_publish', { p_tenant_id: FIRMA, p_kind: 'invoice_rejected', p_object_key: 'fv-1', p_title: 'Faktura odrzucona' }));
     expect(data).toBe(3);
     for (const osoba of ['klient', 'pracownik', 'pracownik-innego'] as const) {
-      expect((await dzwonek(osoba, FIRMA)).filter((w) => w.kind === 'invoice_rejected'), osoba).toHaveLength(1);
+      expect((await dzwonek(osoba, FIRMA))!.filter((w) => w.kind === 'invoice_rejected'), osoba).toHaveLength(1);
     }
   });
 
