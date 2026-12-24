@@ -365,6 +365,22 @@ describe('pytanie i brak', () => {
     expect((await ewidencja(po)).ewidencja.braki.map((x) => x.komunikat).join()).toContain('Faktura IMP');
   });
 
+  it('faktura nieprzyjęta w KSeF nie jest w księdze w żadnym roku, z okresem i bez niego, więc nie wypada z obu lat przez okres', async () => {
+    const nieprzyjeta = { ksef_status: 'draft', ksef_number: null, ksef_environment: null };
+    for (const f of [cykliczna('czynsz', '2026-12-28', 100, nieprzyjeta), faktura('zwykla', '2026-12-28', 100, nieprzyjeta)]) {
+      for (const rok of [2026, 2027]) {
+        const w = await ewidencja({ faktury: [f], profil: 'ryczalt', odpowiedzi: [odp('szablon-1', { okres: 'nastepny' }, 'szablon')] }, rok);
+        expect([w.ewidencja.wiersze, w.ewidencja.braki, w.pytania]).toEqual([[], [], []]);
+      }
+    }
+  });
+
+  it('próg i zasłanianie najmu działają po odpowiedzi: klient ma brak w miesiącu okresu, a nie w miesiącu faktury', async () => {
+    const b = { faktury: [faktura('czynsz', '2027-05-28', 100)], odpowiedzi: [odp('czynsz', { okres: 'nastepny' })] };
+    const klientBezBiura = await czytajEwidencje(klient(b), FIRMA, 2027);
+    expect(klientBezBiura.ok && klientBezBiura.ewidencja.braki).toMatchObject([{ dokument: 'CZYNSZ', dzien: '2027-06-30', zasloniety: true }]);
+  });
+
   it('nie wiadomo, z jakiego środowiska KSeF jest faktura z grudnia za styczeń: odmowa; z innego środowiska: pominięta', async () => {
     const wynik = (srodowisko: string | null) =>
       czytajEwidencje(klient({ faktury: [cykliczna('czynsz', '2026-12-28', 100, { ksef_environment: srodowisko })], profil: 'ryczalt' }), FIRMA, 2027);

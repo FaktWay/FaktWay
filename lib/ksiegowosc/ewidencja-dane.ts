@@ -169,6 +169,15 @@ interface Pierwotna {
 /** Import z KSeF sprzed zapisu rodzaju z pliku (C0b); uzupełnianie importu tego rodzaju nie dopisuje. */
 const importBezRodzaju = (w: WierszFaktury) => w.origin === 'ksef_import' && !w.import_rodzaj?.trim();
 
+/**
+ * Wspólny warunek każdego odczytu faktur do księgi: sprzedaż firmy przyjęta w KSeF. Faktury spoza KSeF nie ma w księdze
+ * w żadnym roku, z okresem i bez niego; taki przychód to wpis ręczny.
+ */
+function przyjeteFaktury<Q>(zapytanie: Q, tenantId: string): Q {
+  type Filtr = { eq(kolumna: string, wartosc: string): Filtr };
+  return (zapytanie as unknown as Filtr).eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as Q;
+}
+
 /** Faktury firmy po numerze KSeF, który korekta z importu podaje w pliku; import nie zapisuje `parent_invoice_id`. */
 async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, korekty: readonly WierszFaktury[], znane: readonly WierszFaktury[]): Promise<Map<string, WierszFaktury>> {
   const numery = new Map<string, string>();
@@ -184,11 +193,7 @@ async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, sr
   znane.forEach(zapamietaj);
   for (const paczka of paczki([...new Set(numery.values())].filter((n) => !poNumerze.has(n)))) {
     const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury z korekt z importu', async ({ afterId, limit, count, head }) => {
-      let q = client
-        .from('invoices')
-        .select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined)
-        .eq('tenant_id', tenantId)
-        .eq('direction', 'outgoing')
+      let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
         .eq('ksef_environment', srodowisko)
         .in('ksef_number', paczka.flatMap(zapisyNumeru));
       if (afterId !== null) q = q.gt('id', afterId);
@@ -488,8 +493,7 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
   const czytaj = async (warunek: (q: ZapytanieFaktur) => ZapytanieFaktur) => {
     const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury z brzegów roku', async ({ afterId, limit, count, head }) => {
       let q = warunek(
-        client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined)
-          .eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as ZapytanieFaktur,
+        przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId) as unknown as ZapytanieFaktur,
       );
       if (afterId !== null) q = q.gt('id', afterId);
       const w = await q.order('id', { ascending: true }).limit(limit);
@@ -582,12 +586,7 @@ export async function czytajFakturyRoku(
 
   try {
     const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury', async ({ afterId, limit, count, head }) => {
-      let q = client
-        .from('invoices')
-        .select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined)
-        .eq('tenant_id', tenantId)
-        .eq('direction', 'outgoing')
-        .eq('ksef_status', 'accepted')
+      let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
         .eq('ksef_environment', srodowisko)
         .gte('issue_date', od)
         // D35: korekta z błędu rachunkowego wystawiona później należy do okresu pierwotnego.
