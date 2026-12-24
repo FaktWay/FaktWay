@@ -8,6 +8,7 @@
  */
 
 import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import { generateJpkV7m } from '../../lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '../../lib/exports/jpk-v7m-validator';
@@ -66,6 +67,9 @@ async function plikJpk(nr: number, miesiac: string, srodowisko: KsefEnvironment,
 
 /** Najpierw oba pliki powstają i przechodzą schemat, potem trafiają na dysk. Oddaje zapisane ścieżki. */
 export async function zapiszPlikiJpk(sciezki: SciezkiJpk, miesiac: string, srodowisko: KsefEnvironment): Promise<string[]> {
+  if (sciezki.spolka !== undefined && sciezki.klient !== undefined && resolve(sciezki.spolka) === resolve(sciezki.klient)) {
+    throw new Error('--plik-jpk i --plik-jpk-klient wskazują ten sam plik. Podaj dwie różne ścieżki.');
+  }
   const pliki: Array<[sciezka: string, xml: string]> = [];
   if (sciezki.spolka !== undefined) pliki.push([sciezki.spolka, await plikJpk(NR_SPOLKI_JPK, miesiac, srodowisko, POMINIETA)]);
   if (sciezki.klient !== undefined) pliki.push([sciezki.klient, await plikJpk(NR_KLIENTA, miesiac, srodowisko)]);

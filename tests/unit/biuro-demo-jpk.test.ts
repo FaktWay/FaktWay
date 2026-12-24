@@ -43,6 +43,12 @@ describe('pliki JPK_V7M biura demo', { timeout: 30_000 }, () => {
     }
   });
 
+  it('ta sama ścieżka dla obu plików: odmowa, zanim cokolwiek powstanie', async () => {
+    const plik = sciezka('jeden.xml');
+    await expect(zapiszPlikiJpk({ spolka: plik, klient: `${katalog}/./jeden.xml` }, '2026-11', 'test')).rejects.toThrow('ten sam plik');
+    expect(readdirSync(katalog)).not.toContain('jeden.xml');
+  });
+
   it('bez ścieżek nie zapisuje niczego, a zły folder to błąd', async () => {
     const przed = readdirSync(katalog);
     expect(await zapiszPlikiJpk({}, '2026-11', 'test')).toEqual([]);
