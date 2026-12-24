@@ -54,6 +54,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
   czytajWersjeProfilu: async () => mocks.profil,
 }));
+// Firma bez biura; miesiąc, który prowadzi biuro, sprawdza tests/unit/biuro-widok-kwot.test.tsx (Z-112).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), miesiacProwadziBiuro: async () => false }));
 vi.mock('@/lib/push/sender', () => ({
   sendPushToTenant: async (tenantId: string, type: string, payload: Record<string, unknown>) => {
     if (mocks.bladPusha) throw mocks.bladPusha;
