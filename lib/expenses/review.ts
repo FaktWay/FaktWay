@@ -1,5 +1,6 @@
 import 'server-only';
 
+import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
@@ -278,6 +279,32 @@ async function categoryInPln(
   return isDbCategorizationMethod(method) ? { ...result, method } : null;
 }
 
+/**
+ * Opisany koszt odpowiada na pytanie biura o ten koszt, więc karta `expense.review`
+ * gaśnie tak samo jak `closeFailedCard` w `process-ocr.ts` (`stale`). Oba stany są
+ * pytaniem: `open` i `approved`, czyli karta, która po nieudanym wykonaniu czeka na
+ * ponowną zgodę. Wykonywanej i zamkniętej nie ruszamy.
+ *
+ * Koszt jest już zapisany, więc błąd idzie do Sentry i nie zmienia wyniku.
+ * Kartę zgasi wtedy następny zapis tego kosztu albo jej termin.
+ *
+ * Klucz serwisowy: klient z sesji nie ma prawa zapisu do `flo_proposals` (00061).
+ */
+async function closeReviewCard(tenantId: string, expenseId: string): Promise<void> {
+  try {
+    const { error } = await createAdminClient()
+      .from('flo_proposals')
+      .update({ status: 'expired', dismissed_reason: 'stale' })
+      .eq('tenant_id', tenantId)
+      // Klucz tematu z `buildExpenseReviewProposal`: jeden koszt, jedna karta.
+      .eq('topic_key', `expense.review:${expenseId}`)
+      .in('status', ['open', 'approved']);
+    if (error) throw new Error(`Nie można zamknąć karty opisanego kosztu: ${error.message}`);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { step: 'close-review-card', tenant_id: tenantId }, extra: { expenseId } });
+  }
+}
+
 const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResult => ({ success: false, error, reason });
 
 const MISSING = 'Wydatek nie istnieje';
@@ -503,6 +530,9 @@ export async function reviewExpense(
       return refuse('not_found', MISSING);
     }
   }
+
+  // `is_reviewed: false` w zapisie: koszt dalej jest do opisania, więc pytanie zostaje.
+  if (patch.is_reviewed === true) await closeReviewCard(tenantId, expenseId);
 
   const resolvedKpir = updates.kpir_column ?? existing.kpir_column;
   const resolvedLabel = updates.category_label ?? existing.category_label;
