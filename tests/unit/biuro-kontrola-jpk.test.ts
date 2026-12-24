@@ -226,7 +226,7 @@ describe('porownajZJpk: szerszy odczyt faktur (Z-088)', () => {
 
   it('dawna faktura doczytana po numerze z pliku jest porównywana jak każda, a nowe pola wyniku nie zmieniają', () => {
     expect(skrot(porownaj([dawny], plik([], [wierszZ(dawny, { nettoGr: 1 })])))).toEqual([['inna_kwota', 'blad', null]]);
-    const zPolami = wszystkie.map((f): FakturaKsef => ({ ...f, tresc: null, korekta: f.korekta ?? false, korygowanyNumerKsef: null }));
+    const zPolami = wszystkie.map((f): FakturaKsef => ({ ...f, tresc: null, korekta: f.korekta ?? false, korygowaneNumeryKsef: [] }));
     const bezPol = wszystkie.map((f): FakturaKsef => ({ ...f, korekta: undefined }));
     const p = plik([wierszS(listopad)], [wierszZ(poznyNumer), wierszZ(dawny)]);
     const wynik = (faktury: FakturaKsef[]) => { const { roznice, liczby, podsumowanie } = porownaj(faktury, p); return { roznice, liczby, podsumowanie }; };

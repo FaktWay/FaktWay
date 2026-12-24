@@ -56,8 +56,10 @@ export interface FakturaKsef extends KwotyGr {
   /** `null` albo brak pola: program treści tej faktury nie zna (np. zakup ze skrzynki KSeF). */
   tresc?: TrescFaktury | null;
   korekta?: boolean;
-  /** Numer KSeF faktury, której dotyczy ta korekta; `null` albo brak pola: program go nie zna. */
-  korygowanyNumerKsef?: string | null;
+  /** Numery KSeF faktur firmy, których dotyczy ta korekta; pusta lista albo brak pola: program ich nie zna. */
+  korygowaneNumeryKsef?: readonly string[];
+  /** Ta korekta poprawia też fakturę, której program nie zna. */
+  korygujeNieznana?: boolean;
 }
 
 export type RodzajKlienta = 'spolka' | 'dzialalnosc';
@@ -234,8 +236,12 @@ function bezKopii(faktury: readonly FakturaKsef[]): Map<string, FakturaKsef> {
     if (grupa.length === 1) return {};
     const znane = grupa.filter((f) => f.tresc);
     const jedna = new Set(znane.map((f) => JSON.stringify(f.tresc))).size === 1 && grupa.every((f) => f.dataWystawienia === grupa[0].dataWystawienia);
-    const cele = new Set(grupa.map((f) => f.korygowanyNumerKsef ?? null).filter((n) => n !== null));
-    return { tresc: jedna ? znane[0].tresc : null, korekta: grupa.some((f) => f.korekta), korygowanyNumerKsef: cele.size === 1 ? [...cele][0] : null };
+    // Kopie to ten sam dokument, więc wystarczy, że pełną listę poprawianych faktur ma jedna z nich.
+    const pelna = grupa.some((f) => f.korygowaneNumeryKsef?.length && !f.korygujeNieznana);
+    return {
+      tresc: jedna ? znane[0].tresc : null, korekta: grupa.some((f) => f.korekta),
+      korygowaneNumeryKsef: [...new Set(grupa.flatMap((f) => f.korygowaneNumeryKsef ?? []))], korygujeNieznana: !pelna,
+    };
   };
   return new Map([...kopie].map(([numerKsef, grupa]) => [numerKsef, {
     ...grupa[0], ...jednaTresc(grupa), numerKsef, nettoGr: jednaKwota(grupa.map((f) => f.nettoGr)), vatGr: jednaKwota(grupa.map((f) => f.vatGr)),

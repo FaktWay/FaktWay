@@ -21,6 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { klucz, poczatekOdczytu, type FakturaKsef, type FakturyFirmy, type KwotyGr, type TrescFaktury } from '@/lib/biuro/kontrola-jpk';
+import { celeKorekt, czyKorekta, paczki, zapisyNumeru, type WierszKorekty } from '@/lib/biuro/korygowane-faktury';
 import { shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -39,11 +40,10 @@ const KOLUMNY =
   'receipt:fa3_data->receipt, ksef_fp:fa3_data->ksefMarkers->>fp, ksef_environment, parent_invoice_id, ' +
   'file_type:fa3_data->parsed->>invoiceTypeCode, metadata_type:fa3_data->>invoiceType, file_lines:fa3_data->parsed->lines, ' +
   'annotations:fa3_data->annotations, annotation_problems:fa3_data->annotationProblems, sale_dates:fa3_data->saleDates, ' +
-  'seller_country:seller_data->address->>countryCode, buyer_country:buyer_data->address->>countryCode';
+  'seller_country:seller_data->address->>countryCode, buyer_country:buyer_data->address->>countryCode, ' +
+  'corrected:fa3_data->parsed->correctedInvoices';
 
-interface WierszFaktury {
-  id: string;
-  direction: 'outgoing' | 'incoming';
+interface WierszFaktury extends WierszKorekty {
   ksef_number: string;
   internal_number: string | null;
   issue_date: string;
@@ -52,8 +52,6 @@ interface WierszFaktury {
   vat_total: number | string | null;
   currency: string | null;
   origin: string;
-  invoice_kind: string;
-  invoice_type: string | null;
   advance_invoice_ids: string[] | null;
   buyer_nip: string | null;
   buyer_name: string | null;
@@ -69,11 +67,6 @@ interface WierszFaktury {
   receipt: unknown;
   ksef_fp: string | null;
   ksef_environment: string | null;
-  parent_invoice_id: string | null;
-  /** `RodzajFaktury` z pliku FA(3); import zapisuje uproszczoną (UPR) w `invoice_type` jako VAT. */
-  file_type: string | null;
-  /** Rodzaj z metadanych skrzynki KSeF, której `invoice_type` to zawsze VAT. */
-  metadata_type: string | null;
   file_lines: unknown;
   annotations: unknown;
   annotation_problems: unknown;
@@ -118,12 +111,7 @@ function dataSprzedazy(w: WierszFaktury): string | null {
 
 // ─── Treść do oceny ─────────────────────────────────────────────
 
-type RodzajDokumentu = Pick<WierszFaktury, 'invoice_kind' | 'invoice_type' | 'file_type' | 'metadata_type'>;
-
-/** Skrzynka zapisuje korektę tylko w metadanych („Kor”, „KorZal”, „VatCorrective”). */
-const czyKorekta = (w: RodzajDokumentu): boolean =>
-  w.invoice_kind === 'correction' || [w.invoice_type, w.file_type].some((t) => /^KOR/i.test(t ?? '')) || /kor|corr/i.test(w.metadata_type ?? '');
-/** Ten sam warunek w zapytaniu; zgodność obu pilnuje test „korektę poznaje tak samo zapytanie i kod”. */
+/** Ten sam warunek co `czyKorekta`, w zapytaniu; zgodność obu pilnuje test „korektę poznaje tak samo zapytanie i kod”. */
 const FILTR_KOREKT = 'invoice_kind.eq.correction,invoice_type.ilike.KOR*,fa3_data->parsed->>invoiceTypeCode.ilike.KOR*,fa3_data->>invoiceType.ilike.*kor*,fa3_data->>invoiceType.ilike.*corr*';
 
 const obiekt = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -160,30 +148,6 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
 }
 
 // ─── Odczyt ─────────────────────────────────────────────────────
-
-/** Dwa zapisy każdego numeru po 36 znaków mieszczą się w adresie zapytania. */
-const NUMEROW_NARAZ = 50;
-const paczki = <T>(lista: readonly T[]): T[][] => Array.from({ length: Math.ceil(lista.length / NUMEROW_NARAZ) }, (_, i) => lista.slice(i * NUMEROW_NARAZ, (i + 1) * NUMEROW_NARAZ));
-
-/** Faktury korygowane spoza listy: korekta z FaktWay zna swoją fakturę po `parent_invoice_id`. */
-async function numeryKorygowanych(client: SupabaseClient, tenantId: string, environment: string, wiersze: readonly WierszFaktury[]): Promise<Map<string, string | null>> {
-  // Gdy poprawiana faktura sama jest korektą, nie wiemy, której faktury dotyczy ta zmiana.
-  const numer = (r: RodzajDokumentu & { ksef_number: string | null }) => (czyKorekta(r) ? null : r.ksef_number);
-  const znane = new Map(wiersze.map((w) => [w.id, numer(w)]));
-  const brakuje = [...new Set(wiersze.flatMap((w) => (czyKorekta(w) && w.parent_invoice_id && !znane.has(w.parent_invoice_id) ? [w.parent_invoice_id] : [])))];
-  for (const ids of paczki(brakuje)) {
-    const { data, error } = await client
-      .from('invoices')
-      .select('id, ksef_number, invoice_kind, invoice_type, file_type:fa3_data->parsed->>invoiceTypeCode, metadata_type:fa3_data->>invoiceType')
-      .eq('tenant_id', tenantId)
-      .eq('ksef_status', 'accepted')
-      .eq('ksef_environment', environment)
-      .in('id', ids);
-    if (error) throw new Error(`Nie można odczytać faktur, których dotyczą korekty: ${error.message}`);
-    for (const r of (data ?? []) as unknown as (RodzajDokumentu & { id: string; ksef_number: string | null })[]) znane.set(r.id, numer(r));
-  }
-  return znane;
-}
 
 /**
  * @param miesiac miesiąc pliku, `RRRR-MM`
@@ -228,9 +192,7 @@ export async function czytajFakturyFirmy(
   const mamy = new Set([...odczytane.values()].map((w) => klucz(w.ksef_number)));
   const zPliku = new Set([...plik.sprzedaz, ...plik.zakupy].flatMap((w) => (w.oznaczenie.rodzaj === 'numer' ? [klucz(w.oznaczenie.numer)] : [])));
   for (const numery of paczki([...zPliku].filter((n) => !mamy.has(n)))) {
-    // Schemat dopuszcza numer z dodatkową kreską i bez niej, a baza trzyma go tak, jak przyszedł.
-    const zapisy = numery.flatMap((n) => [n, n.replace(/-([0-9A-F]{6})([0-9A-F]{6})-/, '-$1-$2-')]);
-    await czytaj('faktury z pliku', (q) => q.in('ksef_number', zapisy));
+    await czytaj('faktury z pliku', (q) => q.in('ksef_number', numery.flatMap(zapisyNumeru)));
   }
   // Tu bez filtra środowiska: numer z pliku przy fakturze o nieznanym środowisku to nie „numer, którego firma nie ma”.
   if ([...odczytane.values()].some((w) => w.ksef_environment !== environment)) throw new AcceptedInvoiceEnvironmentIncompleteError();
@@ -254,7 +216,7 @@ export async function czytajFakturyFirmy(
   });
 
   const wiersze = [...odczytane.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
-  const korygowane = await numeryKorygowanych(client, tenantId, environment, wiersze);
+  const korygowane = await celeKorekt(client, { tenantId, environment }, wiersze);
   const zaliczki = await fetchSettledAdvancesTotals(client, tenantId, wiersze.filter((w) => w.direction === 'outgoing'));
 
   const faktury = wiersze.map((w): FakturaKsef => {
@@ -270,7 +232,8 @@ export async function czytajFakturyFirmy(
       ...kwoty(w, zaliczki.get(w.id)),
       tresc: tresc(w),
       korekta: czyKorekta(w),
-      korygowanyNumerKsef: czyKorekta(w) && w.parent_invoice_id ? (korygowane.get(w.parent_invoice_id) ?? null) : null,
+      korygowaneNumeryKsef: korygowane.get(w.id)?.numery ?? [],
+      korygujeNieznana: korygowane.get(w.id)?.niepelne ?? false,
     };
   });
   const rodzaj = (klient.data as Pick<BiuroKlientRow, 'rodzaj'> | null)?.rodzaj;
