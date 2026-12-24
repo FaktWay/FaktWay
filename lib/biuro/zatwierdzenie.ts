@@ -85,8 +85,8 @@ export function przeszkody(dane: DaneKlienta, teraz: Date = new Date()): string[
 
 // ─── Pytania do biura ───────────────────────────────────────────
 
-/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
-export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki'] as const;
+/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
+export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki', 'wakacje_albo_zasilek'] as const;
 export type IdPytania = (typeof ID_PYTAN)[number];
 export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
 
@@ -99,7 +99,8 @@ export interface PytanieDoBiura {
 
 export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   // Obie składki zależą od roku zatwierdzanego miesiąca, a grudzień zatwierdza się już w styczniu.
-  const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(monthRange(dane.miesiac).to)}`;
+  const { from, to } = monthRange(dane.miesiac);
+  const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(to)}`;
   const pytania: PytanieDoBiura[] = [
     {
       id: 'sprzedaz_albo_zawieszenie',
@@ -115,6 +116,15 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
         `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, ` +
         'zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową?',
       gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura.',
+    });
+  }
+  // Przy wakacjach składkowych (art. 17a) i zasiłku (art. 18 ust. 9 i 10 ustawy o systemie ubezpieczeń społecznych,
+  // t.j. Dz.U. 2026 poz. 1474) składka jest niższa albo jej nie ma, a program tego nie wie.
+  if (skladkiMiesiaca(dane).some((p) => p.rodzaj === 'zus_spoleczne' && p.stan === 'kwota')) {
+    pytania.push({
+      id: 'wakacje_albo_zasilek',
+      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo dostał zasiłek z ZUS, choćby za część tego czasu?`,
+      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić, bo jedno i drugie obniża składki społeczne, nawet do zera. Kwotę tych składek ma program biura.',
     });
   }
   return pytania;
