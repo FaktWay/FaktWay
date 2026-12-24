@@ -304,7 +304,7 @@ export async function proposeRuleAfterReview(
 
   const expense = await sources.readReviewedExpense(tenantId, expenseId);
   if (!expense) return 'missing';
-  if (!expense.kpirColumn || !expense.sellerName) return 'no_category';
+  if (!expense.kpirColumn || !expense.sellerName.trim()) return 'no_category';
 
   if (await sources.hasRuleFor(tenantId, expense)) return 'rule_exists';
 

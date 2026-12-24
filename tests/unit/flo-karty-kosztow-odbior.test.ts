@@ -591,11 +591,32 @@ describe('karta reguły nie powstaje, gdy sprzedawca ma już regułę (Z-081)', 
     expect(reguly()).toHaveLength(dotychczasowe.length + 1);
   });
 
-  it.each([['po nazwie', null], ['po NIP', NIP]])('błąd odczytu reguł (%s) nie tworzy karty', async (_nazwa, seller_nip) => {
-    opisane({ seller_nip });
-    podstaw('categorization_rules', () => {
-      throw new Error('baza niedostępna');
+  it('nazwa z samych odstępów bez NIP to brak sprzedawcy: karta nie powstaje', async () => {
+    opisane({ seller_name: '  ' });
+    expect(await utworz['expense.rule']()).toBe('no_category');
+    expect(db.tables.flo_proposals).toHaveLength(0);
+  });
+
+  it.each(['name_exact', 'nip'])('błąd odczytu reguł %s nie tworzy karty', async (rodzaj) => {
+    opisane({ seller_nip: NIP });
+    const blad = { data: null, error: { message: 'baza niedostępna' } };
+    // Pada tylko zapytanie o ten rodzaj reguł, drugie działa.
+    const zepsute: object = new Proxy({}, {
+      get: (_cel, pole) =>
+        pole === 'then' ? (gotowe: (wynik: object) => void) => gotowe(blad) : () => zepsute,
     });
+    const zepsuj = (zapytanie: object): object => new Proxy(zapytanie, {
+      get: (cel, pole) => {
+        const metoda = Reflect.get(cel, pole) as unknown;
+        if (typeof metoda !== 'function') return metoda;
+        return (...args: unknown[]) => {
+          if (pole === 'eq' && args[0] === 'match_type' && args[1] === rodzaj) return zepsute;
+          const wynik = metoda.apply(cel, args) as unknown;
+          return pole === 'select' || pole === 'eq' ? zepsuj(wynik as object) : wynik;
+        };
+      },
+    });
+    podstaw('categorization_rules', zepsuj);
     await expect(utworz['expense.rule']()).rejects.toThrow('baza niedostępna');
     expect(db.tables.flo_proposals).toHaveLength(0);
   });
