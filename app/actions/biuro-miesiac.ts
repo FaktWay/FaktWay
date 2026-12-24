@@ -116,6 +116,8 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     });
     if (!zapisano) return { success: false, error: BLAD_ZAPISU };
 
+    // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
+    // a ta akcja chroni przed pomyłką. Odmowę bazy dla spółki, przed końcem miesiąca i bez jednej ze składek dodaje Z-103.
     const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
     if (!zapis.ok) return { success: false, error: zapis.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {

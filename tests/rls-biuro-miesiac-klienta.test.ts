@@ -349,6 +349,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       const skrot = skrotMiesiaca(await czytaj())!;
       m.osoba = osoba;
       expect(await zatwierdz(skrot)).toEqual({ success: false, error: 'Nie masz już dostępu do tej firmy. Odśwież stronę.' });
+      // Wprost, z pominięciem akcji: granicę dostępu trzyma baza.
+      const kwoty = DWIE.map((k) => ({ ...k, termin: '2026-12-21' }));
+      const wprost = await ((await m.klient(A1)) as SupabaseClient).rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: kwoty });
+      expect(wprost.error?.code).toBe('42501');
       expect(await kwotyWBazie()).toEqual([]);
     });
 
