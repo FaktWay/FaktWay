@@ -36,7 +36,10 @@ export interface SkladkaMiesiaca {
 
 /**
  * Wpisana kwota zastępuje kwotę albo „brak” programu tylko przy swojej składce. Termin daje
- * zawsze kalendarz programu, ten sam, z którego bierze go silnik (`ten-miesiac.ts`).
+ * zawsze kalendarz programu, ten sam, z którego bierze go silnik (`ten-miesiac.ts`). Jest jeden dla każdej osoby fizycznej
+ * prowadzącej firmę, także gdy zgłasza pracowników: 20. dzień „dla pozostałych płatników składek”, art. 47 ust. 1 pkt 4 ustawy
+ * o systemie ubezpieczeń społecznych (t.j. Dz.U. 2026 poz. 1474). 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka
+ * pola nie ma. Źródło: `parametry/terminy.ts`, reguła R-0007-v3.
  */
 export function zKwotamiBiura(miesiac: string, program: readonly PozycjaSkladki[], wpisane: readonly KwotaBiura[]): SkladkaMiesiaca[] {
   const termin = terminDla({ rodzaj: 'zus', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) })?.faktyczny;
@@ -51,7 +54,7 @@ export function zKwotamiBiura(miesiac: string, program: readonly PozycjaSkladki[
   });
 }
 
-/** Złote z groszami z pola na ekranie, od 0,00 zł; `null`: to nie jest taka kwota. */
+/** Złote z groszami z pola na ekranie, od 0,00 zł; `null`: to nie jest taka kwota. Najwyżej 12 cyfr złotych, więc mieści się w bazie. */
 export function kwotaZPola(tekst: string): number | null {
   return tekst.includes('-') ? null : kwotaNaGrosze(tekst);
 }

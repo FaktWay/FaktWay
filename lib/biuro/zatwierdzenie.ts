@@ -194,7 +194,8 @@ export function powodPonowienia(dane: ZatwierdzonyMiesiac): string | null {
   const teraz = kwotyDoZapisu(dane);
   // Awaria odczytu albo „brak” to nie zmiana kwoty; powód stoi w `przeszkody`.
   if (teraz.length < RODZAJE_KWOT.length) return 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.';
-  // Bez źródła: ta sama kwota wpisana przez biuro po zatwierdzeniu kwoty programu nic klientowi nie zmienia.
+  // Bez źródła: ta sama kwota wpisana przez biuro po zatwierdzeniu kwoty programu nic klientowi nie zmienia,
+  // a `biuro_wyslij_kwoty` też porównuje kwoty, więc wysłanie idzie. Zapisane źródło mówi, skąd była kwota w chwili zatwierdzenia.
   const klucz = (kwoty: readonly KwotaDoZatwierdzenia[]) => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
   return klucz(zatwierdzone.kwoty) === klucz(teraz) ? null : 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
 }
