@@ -51,7 +51,7 @@ import { ACTIVE_ORG_COOKIE } from '@/lib/supabase/active-org';
 import { authorizeUpload } from '@/lib/uploads/server';
 
 /** Firma otwartej karty zgodna z aktywną (UX-01). */
-const inviteMemberAction = (dane: Parameters<typeof akcjaInviteMember>[0]) => akcjaInviteMember(dane, jar.get('ksef.active_org')!);
+const inviteMemberAction = (dane: Parameters<typeof akcjaInviteMember>[0]) => akcjaInviteMember(dane, jar.get(ACTIVE_ORG_COOKIE)!);
 
 const SUPABASE_URL = 'https://fixture.supabase.test';
 const COOKIE_NAME = 'sb-fixture-auth-token';
