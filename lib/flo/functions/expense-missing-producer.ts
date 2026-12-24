@@ -191,6 +191,12 @@ export async function produceMissingDocs(
 
   switch (result.status) {
     case 'created':
+      // Klient odpowiedział na kartę między naszym odczytem a zapisem, więc
+      // `createProposal` nie znalazł jej już żywej. Nowej ma nie zobaczyć.
+      if (live) {
+        await closeFound(result.id, db);
+        return { outcome: 'nothing', closed: 0 };
+      }
       cap.spend(tenantId);
       return { outcome: 'created', closed: 0 };
     case 'updated':
@@ -247,7 +253,7 @@ function closesMonth(card: MonthCard): boolean {
 }
 
 /**
- * Zamyka pytanie, na które odpowiedział świat, a nie człowiek.
+ * Zamyka pytanie, na które klient nie ma już po co odpowiadać.
  *
  * Powód `stale` — dane zmieniły się po pokazaniu karty. Warunek
  * `status = 'open'` chroni przed wyścigiem z klientem, który klika w tej

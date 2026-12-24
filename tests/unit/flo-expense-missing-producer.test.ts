@@ -326,6 +326,25 @@ describe('W-04: jedno pytanie na miesiąc', () => {
     },
   );
 
+  it('„Nie teraz” kliknięte w trakcie przebiegu też zamyka miesiąc', async () => {
+    const acc = account(costs('OVH', 49, '2026-06', '2026-07', '2026-08'));
+    await acc.tick('2026-09-15');
+
+    // Drugi odczyt wyłącznika robi `createProposal`, już po odczycie kart.
+    let reads = 0;
+    const result = await produceMissingDocs(TENANT, new Date('2026-09-16T05:30:00.000Z'), acc.db.client, {
+      ...sources(costs('OVH', 49, '2026-06', '2026-07', '2026-08')).value,
+      readGlobalKill: async () => {
+        if (++reads === 2) await acc.answer('2026-09-16', 'not_now');
+        return false;
+      },
+    });
+
+    expect(result).toEqual({ outcome: 'nothing', closed: 0 });
+    expect(acc.db.tables.flo_proposals.filter((row) => row.status === 'open')).toHaveLength(0);
+    expect(await acc.tick('2026-09-17')).toBe('nothing');
+  });
+
   it('karta po terminie bez odpowiedzi nie wraca w tym samym miesiącu', async () => {
     const acc = account(costs('OVH', 49, '2026-05', '2026-06', '2026-07'));
     expect(await acc.tick('2026-08-10')).toBe('created');
