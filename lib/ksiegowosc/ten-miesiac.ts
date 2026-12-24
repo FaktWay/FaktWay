@@ -131,7 +131,7 @@ export interface WynikMiesiaca {
   /** VAT (K7.1); null, gdy firma nie płaci VAT. */
   vat: VatWyniku | null;
   pozycje: PozycjaMiesiaca[];
-  /** D36: zdanie o zaliczkach poza przychodem, które czekają na fakturę rozliczającą; brak pola: nie ma takich. */
+  /** D36: zdanie o zaliczkach poza przychodem, także z poprzednich lat, które czekają na wykonanie zamówienia; brak pola: nie ma takich. */
   czekajaceZaliczki?: string;
 }
 
@@ -275,7 +275,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const termin = (rodzaj: 'ryczalt' | 'zaliczkaPit' | 'zus' | 'vatJpk') => terminDla({ rodzaj, rok, miesiac: nr });
   // VAT (K7.1) po podatku i składkach, w obu formach.
   const zVatem = (bezVatu: WynikMiesiaca): WynikMiesiaca => {
-    const czekajace = zdanieCzekajacychZaliczek((wersja.forma === 'ryczalt' ? w.ewidencja : w.kpir?.rok)?.pominiete ?? [], koniec);
+    const czekajace = zdanieCzekajacychZaliczek((wersja.forma === 'ryczalt' ? w.ewidencja : w.kpir?.rok) ?? { pominiete: [] }, koniec);
     const wynik = czekajace ? { ...bezVatu, czekajaceZaliczki: czekajace } : bezVatu;
     return w.vat ? { ...wynik, pozycje: [...wynik.pozycje, pozycjaVat(w.vat, termin('vatJpk'))], vat: vatWyniku(w.vat) } : wynik;
   };

@@ -407,8 +407,8 @@ describe('uwagi i powody', () => {
       zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1']),
       zaliczka('zal-2', '2027-02-20', 700), zaliczka('zal-3', '2027-03-02', 800),
     ]);
-    expect(zdanieCzekajacychZaliczek(pominiete, '2027-01-31')).toBeNull();
-    expect(zdanieCzekajacychZaliczek(pominiete, '2027-02-28')).toMatch(/: ZAL-2\. Jeśli zamówienie już wykonano.*po zgłoszeniu w Pomocy/);
+    expect(zdanieCzekajacychZaliczek({ pominiete }, '2027-01-31')).toBeNull();
+    expect(zdanieCzekajacychZaliczek({ pominiete }, '2027-02-28')).toMatch(/: ZAL-2\. .*zamówienie już wykonano.*po zgłoszeniu w Pomocy/);
   });
 
   it('miesiąc wykonania rozstrzyga: ten sam miesiąc innego roku to nie ten sam okres', () => {

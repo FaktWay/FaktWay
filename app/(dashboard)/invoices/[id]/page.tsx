@@ -41,8 +41,10 @@ import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
 import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
+import { stanWykonania, type StanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
+import { DzienWykonaniaZamowienia } from '@/components/ksiegowosc/dzien-wykonania-zamowienia';
 import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -326,11 +328,20 @@ export default async function InvoiceDetailPage({
 
   const majatek = await loadSprzedazMajatku(supabase, invoice, membership?.role ?? null);
   const widok = <InvoiceDetailView key={initial.id} initial={initial} />;
-  if (!majatek) return widok;
+  const wykonanie = await loadWykonanie(supabase, invoice, membership?.role ?? null);
+  const kartaWykonania = wykonanie ? (
+    <Card className="mt-6 shadow-none print:hidden">
+      <CardContent>
+        <DzienWykonaniaZamowienia firma={invoice.tenant_id as string} stan={wykonanie} dzis={todayInWarsaw()} />
+      </CardContent>
+    </Card>
+  ) : null;
+  if (!majatek) return kartaWykonania ? <>{widok}{kartaWykonania}</> : widok;
 
   return (
     <>
       {widok}
+      {kartaWykonania}
       <Card className="mt-6 shadow-none print:hidden">
         <CardContent>
           {majatek === 'z-kasy' ? (
@@ -351,6 +362,20 @@ export default async function InvoiceDetailPage({
       </Card>
     </>
   );
+}
+
+/** Dzień wykonania zamówienia opłaconego zaliczkami (Z-107): tylko przyjęta zaliczka, role zapisu i włączony moduł. */
+async function loadWykonanie(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  invoice: { id: unknown; tenant_id: unknown; direction: unknown; invoice_kind: unknown; ksef_status: unknown },
+  role: string | null,
+): Promise<StanWykonania | null> {
+  if (invoice.direction !== 'outgoing' || invoice.invoice_kind !== 'advance' || invoice.ksef_status !== 'accepted') return null;
+  if (!role || !['owner', 'admin', 'accountant'].includes(role)) return null;
+  const client = supabase as unknown as SupabaseClient;
+  const tenantId = invoice.tenant_id as string;
+  if ((await stanEwidencji(client, tenantId)) !== 'wlaczony') return null;
+  return stanWykonania(client, tenantId, invoice.id as string);
 }
 
 /**
