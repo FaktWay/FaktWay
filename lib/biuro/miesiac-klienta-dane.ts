@@ -90,8 +90,8 @@ export interface FakturaDoObejrzenia {
 
 /** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
 export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
-/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona): moduł jej nie liczy. */
-export type FakturaBezPrzyjecia = FakturaDoObejrzenia;
+/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona) albo po nieudanej wysyłce cofnięta do szkicu (Z-121): moduł jej nie liczy. */
+export type FakturaBezPrzyjecia = FakturaDoObejrzenia & { cofnieta: boolean };
 
 /** Ostatnia zatwierdzona wersja kwot miesiąca. */
 export interface ZatwierdzoneKwoty {
@@ -328,7 +328,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 
-type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
+type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'ksef_status' | 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
 
 interface WierszSprzedazy extends WierszDokumentu {
   ksef_status: string;
@@ -357,6 +357,7 @@ const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:
 
 /** Wystawione, ale nie szkice (00018). */
 const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+const SZKIC = 'draft';
 const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
@@ -411,35 +412,50 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia) } };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, (w) => ({ cofnieta: w.ksef_status === SZKIC })) } };
 }
 
 /**
  * Dzień przychodu jak w ewidencji (`dzienPrzychodu`): dzień sprzedaży, gdy był przed wystawieniem, a przy korekcie
  * dzień wystawienia. Faktura z grudnia za usługę z listopada jest więc w listopadzie. Granica: korekta z błędu
  * rachunkowego (D35) też stoi w dniu wystawienia, bo nieprzyjętej nie wiążemy tu z fakturą pierwotną.
+ *
+ * Szkic wchodzi tylko po nieudanej wysyłce: `reset_ksef_send` (00131) czyści pola wysyłki, a ślad zostawia w dzienniku.
+ * Dziennik trzyma wpisy 12 miesięcy, więc szkic cofnięty dawniej niż rok temu nie wróci na listę.
  */
-async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszDokumentu[]> {
+async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszBezPrzyjecia[]> {
   const od = `${miesiac.slice(0, 4)}-01-01`;
   const doDnia = monthRange(miesiac).to;
   const wiersze = await readAllById<WierszBezPrzyjecia>('faktury bez przyjęcia w KSeF', (afterId, limit) => {
     let q = client
       .from('invoices')
-      .select(`${KOLUMNY_DOKUMENTU}, sale_date, invoice_kind, invoice_type`)
+      .select(`${KOLUMNY_DOKUMENTU}, ksef_status, sale_date, invoice_kind, invoice_type`)
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
-      .in('ksef_status', BEZ_PRZYJECIA)
+      .in('ksef_status', [...BEZ_PRZYJECIA, SZKIC])
       .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
       .gte('issue_date', od)
       .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszBezPrzyjecia[]>();
   });
-  return wiersze.filter((w) => {
+  const wOkresie = wiersze.filter((w) => {
     const korekta = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
     const dzien = korekta ? w.issue_date : kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
     return dzien >= od && dzien <= doDnia;
   });
+  const cofniete = await czytajCofniete(client, tenantId, wOkresie.filter((w) => w.ksef_status === SZKIC).map((w) => w.id));
+  return wOkresie.filter((w) => w.ksef_status !== SZKIC || cofniete.has(w.id));
+}
+
+/** Szkice, które były już wysyłane: „Wróć do szkicu” klienta i operatora to ta sama `reset_ksef_send`. Dziennik firmy z nagłówka czyta każdy jej członek (00008), także pracownik biura. */
+async function czytajCofniete(client: SupabaseClient, tenantId: string, szkice: string[]): Promise<Set<string>> {
+  const wpisy = await readAllByIdInList<{ id: string; entity_id: string }>('faktury cofnięte do szkicu', szkice, (ids, afterId, limit) => {
+    let q = client.from('audit_logs').select('id, entity_id').eq('tenant_id', tenantId).eq('entity_type', 'invoice').eq('action', 'invoice.send_reset').in('entity_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Set(wpisy.map((w) => w.entity_id));
 }
 
 function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {
@@ -448,10 +464,11 @@ function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: strin
       .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
       // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
       .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause),
+    () => ({}),
   );
 }
 
-function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
+function dokumenty<W extends WierszDokumentu, T extends object>(wiersze: readonly W[], reszta: (w: W) => T): (FakturaDoObejrzenia & T)[] {
   return wiersze
     .map((w) => ({
       id: w.id,
@@ -459,6 +476,7 @@ function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
       dataWystawienia: w.issue_date,
       nettoGr: w.amounts_unknown === 'true' ? null : groszeZBazy(w.net_total),
       waluta: w.currency?.trim().toUpperCase() || 'PLN',
+      ...reszta(w),
     }))
     .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
 }

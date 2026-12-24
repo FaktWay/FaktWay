@@ -283,6 +283,27 @@ describe('sprzedaż, bank, wyliczenie', () => {
     expect(wyjatki({ ...d, rodzaj: 'spolka' }).otwarte).toEqual([]);
   });
 
+  it('faktura cofnięta do szkicu zostaje na liście, a szkic, którego nikt nie wysyłał, na nią nie trafia (Z-121)', async () => {
+    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', ...o });
+    const wpis = (n: number, o: Row = {}): Row => ({ id: id(700 + n), tenant_id: T, action: 'invoice.send_reset', entity_type: 'invoice', entity_id: id(n), ...o });
+    const d = await czytaj({
+      invoices: [szkic(60), szkic(61), szkic(62), szkic(63, { ksef_status: 'accepted', ksef_environment: 'test' }), szkic(64, { ksef_status: 'rejected' }), szkic(65, { issue_date: '2026-12-01' })],
+      audit_logs: [wpis(60), wpis(62, { action: 'invoice.created' }), wpis(63), wpis(64), wpis(65), wpis(61, { tenant_id: id(99) })],
+    });
+    const otwarte = wyjatki(d).otwarte;
+    expect(otwarte.map((w) => w.tytul)).toEqual(['Faktura cofnięta do szkicu: FV/60', 'Faktura bez przyjęcia w KSeF: FV/64']);
+    expect(otwarte[0]).toMatchObject({
+      klucz: `nieprzyjeta:${id(60)}:1500000`, link: `/invoices/${id(60)}`,
+      powod: expect.stringMatching(/FV\/60 z 12\.10\.2026 na 15\s000,00 zł netto wróciła do szkicu po nieudanej wysyłce do KSeF, więc program jej nie policzył\./),
+    });
+  });
+
+  it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {
+    const szkic = faktura(60, { ksef_status: 'draft', ksef_environment: null });
+    expect((await czytaj({ invoices: [szkic] }, { padaTabela: 'audit_logs' })).sprzedaz).toEqual({ ok: false, komunikat: 'Nie udało się odczytać faktur sprzedaży.' });
+    expect((await czytaj({ invoices: [faktura(61)] }, { padaTabela: 'audit_logs' })).sprzedaz.ok).toBe(true);
+  });
+
   it('faktura bez przyjęcia należy do miesiąca sprzedaży, a korekta do miesiąca wystawienia; kwota 0 zł i spółka nic nie dają', async () => {
     const f = (n: number, issue_date: string, sale_date: string | null, o: Row = {}) => faktura(n, { ksef_status: 'sending', issue_date, sale_date, ksef_environment: null, internal_number: `FV/${n}`, origin: 'app', ...o });
     const invoices = [

@@ -9,7 +9,7 @@ import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klie
 import { etapy } from '@/lib/biuro/stan-miesiaca';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { powodPonowienia, przeszkody, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -124,8 +124,8 @@ const wplyw = (tenant: string) =>
     amount: 50, file_format: 'mt940', import_batch_id: randomUUID(),
   });
 
-async function czytaj(): Promise<DaneKlienta> {
-  const wynik = await czytajMiesiacKlienta(A1, '2026-11', TERAZ);
+async function czytaj(miesiac = '2026-11'): Promise<DaneKlienta> {
+  const wynik = await czytajMiesiacKlienta(A1, miesiac, TERAZ);
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.dane;
 }
@@ -285,6 +285,41 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const sesja = (await m.klient(A1)) as SupabaseClient;
     expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: otwarte[0]!.klucz })).error).toBeNull();
     expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
+  });
+
+  it('faktura odrzucona i cofnięta do szkicu zostaje na liście, dopóki nikt jej nie usunie albo KSeF jej nie przyjmie (Z-121)', async () => {
+    const naLiscie = async (miesiac: string) => wyjatki(await czytaj(miesiac)).otwarte.map((w) => w.klucz);
+    const pola = { issue_date: '2026-10-12', net_total: 15_000, vat_total: 3_450, gross_total: 18_450, ksef_number: null, ksef_environment: null };
+    const nigdyNiewyslany = await faktura({ ...pola, ksef_status: 'draft' });
+    const odrzucona = await faktura({ ...pola, ksef_status: 'rejected' });
+    const klucz = `nieprzyjeta:${odrzucona}:1500000`;
+    expect(await naLiscie('2026-10')).toEqual([klucz]);
+
+    // Prawdziwe „Wróć do szkicu”: status zmienia baza, a ślad po wysyłce zostaje tylko w dzienniku.
+    const cofnij = async (id_: string) => {
+      const { error } = await admin.rpc('reset_ksef_send', { p_invoice_id: id_, p_tenant_id: A1, p_actor_user_id: id.wlasciciel });
+      if (error) throw new Error(error.message);
+    };
+    await cofnij(odrzucona);
+    expect((await admin.from('invoices').select('ksef_status').eq('id', odrzucona).single()).data).toEqual({ ksef_status: 'draft' });
+    for (const miesiac of ['2026-10', '2026-11']) {
+      const d = await czytaj(miesiac);
+      expect(wyjatki(d).otwarte).toEqual([expect.objectContaining({ klucz, tytul: expect.stringContaining('Faktura cofnięta do szkicu') })]);
+      expect(przeszkody(d, TERAZ)).toContain('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+    }
+    expect(await naLiscie('2026-09')).toEqual([]);
+
+    const usunieta = await admin.from('invoices').delete().eq('id', odrzucona);
+    expect(usunieta.error).toBeNull();
+    expect(await naLiscie('2026-10')).toEqual([]);
+
+    const wyslanaPonownie = await faktura({ ...pola, ksef_status: 'rejected' });
+    await cofnij(wyslanaPonownie);
+    expect(await naLiscie('2026-10')).toEqual([`nieprzyjeta:${wyslanaPonownie}:1500000`]);
+    const przyjeta = await admin.from('invoices').update({ ksef_status: 'accepted', ksef_environment: 'test', ksef_number: '9480000096-20261012-000000000121-AB' }).eq('id', wyslanaPonownie);
+    expect(przyjeta.error).toBeNull();
+    expect(await naLiscie('2026-10')).toEqual([]);
+    expect((await admin.from('invoices').select('ksef_status').eq('id', nigdyNiewyslany).single()).data).toEqual({ ksef_status: 'draft' });
   });
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
