@@ -49,7 +49,9 @@ const supabase = {
   },
 };
 
-const { pobierzJpkV7mAction } = await import('@/app/actions/ksiegowosc-vat');
+const { pobierzJpkV7mAction: akcjaPobierzJpkV7m } = await import('@/app/actions/ksiegowosc-vat');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkV7mAction = (dane: Parameters<typeof akcjaPobierzJpkV7m>[0]) => akcjaPobierzJpkV7m(dane, 'firma-1');
 const { vatMiesiaca } = await import('@/lib/ksiegowosc/vat');
 const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
 
