@@ -152,7 +152,7 @@ export interface BrakEwidencji {
   komunikat: string;
   /** Z-018: danych nie brakuje, tylko stawkę najmu widzi samo biuro; taki wiersz zabiera sumy na ekranie, ale nie plik JPK_EWP. */
   zasloniety?: true;
-  /** Z-016: kwota przychodu jest znana, brakuje samej stawki najmu. Próg składki zdrowotnej liczy się z tą kwotą. */
+  /** Z-016: kwota przychodu jest znana, brakuje samej stawki najmu (ustawia `rozliczNajem`; do składki zdrowotnej podłącza ją następny PR zadania). */
   bezStawki?: { kwotaGr: number; zrodlo: WierszEwidencji['zrodlo'] };
 }
 

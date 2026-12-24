@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { FakturaEwidencji, WierszEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { kluczNajmu, odczytajWyborNajmu, opcjeNajmu, pytanieNajmuDlaTelefonu, rozliczNajem, RODZAJE_PYTAN_NAJMU, type DaneNajmu, type StawkiNajmu } from '@/lib/ksiegowosc/najem-powiazani';
+import { kontrahentJpk } from '@/lib/ksiegowosc/ewidencja-dane';
 import { placacyFaktury } from '@/lib/ksiegowosc/najem-powiazani-dane';
 
-vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => false }));
+vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => false, brakDlaKlienta: () => '' }));
 
 /**
  * Z-016, reguła R-0099-v6 (art. 12 ust. 1 pkt 1 lit. b i pkt 4 ustawy o ryczałcie, Dz.U. 2026 poz. 1585): same zasady.
@@ -101,6 +102,9 @@ describe('odpowiedzi i płacący', () => {
     const k = { kraj: 'PL', identyfikator: '1234567890', nazwa: 'Firma', adres: null };
     expect(placacyFaktury(2027, k)).toEqual({ id: '2027:PL1234567890', nazwa: 'Firma' });
     expect(placacyFaktury(2027, { ...k, nazwa: null })?.nazwa).toBe('PL 1234567890');
+    // Różny zapis tego samego numeru na fakturach to jeden płacący.
+    const zFaktury = (nabywca: object) => placacyFaktury(2027, { ...kontrahentJpk(nabywca), nazwa: 'Firma' })?.id;
+    expect([{ nip: '123-456-78-90' }, { nip: 'PL1234567890' }, { vatUeNumber: 'PL 123.456.78-90' }].map(zFaktury)).toEqual(Array(3).fill('2027:PL1234567890'));
     const osoba = (nazwa: string, adres: string | null) => placacyFaktury(2027, { kraj: null, identyfikator: null, nazwa, adres })?.id;
     expect(osoba('Osoba Testowa', 'Prosta 1, Kraków')).toBe(osoba('OSOBA TESTOWA', 'prosta 1, kraków '));
     expect(osoba('Osoba Testowa', 'Prosta 1, Kraków')).not.toBe(osoba('Osoba Testowa', 'Prosta 2, Kraków'));

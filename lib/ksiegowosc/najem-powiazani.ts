@@ -11,7 +11,8 @@
  * Rok 2026 i wcześniejsze liczy po dawnemu `progNajmu` w `ewidencja.ts`.
  *
  * Funkcje czyste. Płacących i odpowiedzi czyta `najem-powiazani-dane.ts`, stawki
- * z parametrów roku podaje `progNajmuZParametrow`. Braki i pytania wynikają z jednego
+ * z parametrów roku podaje `progNajmuZParametrow`. Do ewidencji podłącza je następny PR; do podpisu
+ * sekcji ryczałtu na 2027 r. (`sprawdzila: null`) ewidencja nie podaje żadnej stawki najmu za ten rok. Braki i pytania wynikają z jednego
  * przebiegu, więc program pyta dokładnie o to, czego brakuje do stawki.
  */
 
@@ -149,7 +150,7 @@ type Wiersz = Omit<WierszEwidencji, 'lp'>;
 
 export interface WejscieNajmu {
   rok: number;
-  /** Wiersze najmu z roku, po dniu przychodu, z kwotą w złotych. */
+  /** Wiersze najmu z roku; `kwotaGr` to grosze PLN, także przy fakturze w walucie (po kursie NBP). */
   wiersze: readonly Wiersz[];
   faktury: readonly FakturaEwidencji[];
   /** Pierwszy dzień roku z brakiem dokumentu, którego kwoty nie ma: od niego suma od początku roku jest nieznana. */

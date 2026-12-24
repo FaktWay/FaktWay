@@ -15,6 +15,7 @@ import { czyPytanieNajmu, kluczNajmu, NAJEM_POWIAZANI_OD_ROKU, odczytajWyborNajm
 
 /**
  * Płacący z faktury: NIP albo numer VAT UE, a bez nich nazwa z adresem (osoba prywatna), jako skrót.
+ * `kraj` i `identyfikator` ujednolica już odczyt faktury (`kontrahentJpk`: NIP to 10 cyfr z krajem PL, numer UE bez kresek i prefiksu).
  * Sama nazwa nie wystarcza: dwie osoby o tym samym nazwisku to dwóch płacących.
  */
 export function placacyFaktury(rok: number, k: FakturaEwidencji['kontrahent']): Placacy | null {
