@@ -130,12 +130,25 @@ export class PojazdZUeCzekaError extends Error {
   }
 }
 
-/** Identyfikatory kosztów poza KPiR i VAT; rzuca `PojazdZUeCzekaError`, gdy któryś samochód okresu jeszcze czeka. */
-export async function kosztyPozaKsiegami(client: unknown, tenantId: string, od: string, doDnia: string): Promise<ReadonlySet<string>> {
-  const pojazdy = await czytajPojazdyZUe(client, tenantId, od, doDnia);
-  const [brak] = await brakiPojazdow(client, tenantId, pojazdy);
+/**
+ * Koszty odczytu bez samochodów z UE. Wyklucza po identyfikatorach odczytanych
+ * kosztów, nie po oknie dat, więc cena nie wejdzie do sum, nawet gdyby odczyt dobrał
+ * koszt spoza [od, do]. Rzuca `PojazdZUeCzekaError`, gdy czeka samochód z odczytu
+ * albo z datą w okresie (także z wyłączonym „Uwzględnij w KPiR”, więc spoza odczytu).
+ */
+export async function bezPojazdowZUe<T extends { id?: unknown }>(
+  client: unknown,
+  tenantId: string,
+  { od, doDnia, koszty }: { od: string; doDnia: string; koszty: readonly T[] },
+): Promise<T[]> {
+  const pojazdy = await czytajPojazdyZUe(client, tenantId, '0001-01-01', '9999-12-31');
+  if (pojazdy.length === 0) return [...koszty];
+  const odczytane = new Set(koszty.map((k) => String(k.id)));
+  const okresu = pojazdy.filter((p) => odczytane.has(p.expenseId) || (p.data >= od && p.data <= doDnia));
+  const [brak] = await brakiPojazdow(client, tenantId, okresu);
   if (brak) throw new PojazdZUeCzekaError(brak.komunikat);
-  return new Set(pojazdy.map((p) => p.expenseId));
+  const zUe = new Set(okresu.map((p) => p.expenseId));
+  return koszty.filter((k) => !zUe.has(String(k.id)));
 }
 
 /** Stan sprawy przy jednym koszcie dla osoby, która go otworzyła. */
