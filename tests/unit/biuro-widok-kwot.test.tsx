@@ -36,6 +36,7 @@ const m = vi.hoisted(() => ({
   kolejneWersje: [] as Record<string, unknown>[],
   kpirWylaczona: false,
   bladEwidencji: false,
+  bezParametrow: new Set<number>(),
 }));
 
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
@@ -54,6 +55,7 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
   return {
     ...prawdziwe,
+    parametryRoku: (rok: number) => (m.bezParametrow.has(rok) ? null : prawdziwe.parametryRoku(rok)),
     // Podpis księgowej w atrapie: brak tylko dla sekcji z `bezPodpisu`.
     brakujace: (rok: number, sekcje: Parameters<typeof prawdziwe.brakujace>[1]) => prawdziwe.brakujace(rok, sekcje).filter((b) => m.bezPodpisu.has(b.sekcja)),
   };
@@ -262,6 +264,7 @@ beforeEach(() => {
   m.kolejneWersje = [];
   m.kpirWylaczona = false;
   m.bladEwidencji = false;
+  m.bezParametrow = new Set();
   m.sentry.mockClear();
 });
 
@@ -414,11 +417,28 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     expect(JSON.stringify(await telefon()) + (await strona())).not.toContain('brakSkladekSpolecznych');
   });
 
-  it('rok bez parametrów: składek nie da się policzyć, przy etacie obok ich nie ma', () => {
-    const wersja = { ...PROFIL_PODSTAWA, chorobowe: false };
-    const wynik = (zusEtap: 'ulga_na_start' | 'etat_obok') => tenMiesiac({ miesiac: '2026-07', wersje: [{ ...wersja, zusEtap }], platnosci: [], parametry: () => null });
-    expect(wynik('ulga_na_start')).toMatchObject({ ok: false, brakSpolecznych: true });
-    expect(wynik('etat_obok')).toMatchObject({ ok: false, brakSpolecznych: false });
+  // Styczeń 2027 przy atrapie bez parametrów 2027: długość ulgi jest w parametrach roku, w którym się zaczęła.
+  it.each([
+    ['ulga od 1.10.2026 trwa', ulga('2026-10-01'), false],
+    ['ulga od 1.03.2026 minęła', ulga('2026-03-01'), true],
+    ['ulga od 15.07.2026 kończy się w styczniu', ulga('2026-07-15'), true],
+    ['ulga bez daty początku', ulga(null), true],
+    ['etat obok', { zusEtap: 'etat_obok', zusOd: null }, false],
+  ])('rok bez parametrów, %s', async (_n, profil, sa) => {
+    m.bezParametrow = new Set([2027]);
+    m.profil = profil;
+    expect(await przypomnij('2027-02-17')).toBe('wyslane'); // 5 dni przed terminem 22.02.2027
+    for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  it.each(['ryczalt', 'skala', 'liniowy'] as const)('silnik bez ksiąg, %s: o składkach społecznych mówi zawsze', async (forma) => {
+    const { parametryRoku } = await import('@/lib/ksiegowosc/parametry');
+    const wersje = [{ ...PROFIL_PODSTAWA, forma, zusEtap: 'ulga_na_start' as const }];
+    const brak = (miesiac: string) => {
+      const w = tenMiesiac({ miesiac, wersje, platnosci: [], parametry: parametryRoku });
+      return w.ok ? w.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : w.brakSpolecznych;
+    };
+    expect([brak('2026-06'), brak('2026-07')]).toEqual([false, true]);
   });
 });
 

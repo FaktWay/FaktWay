@@ -211,6 +211,17 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
   );
 }
 
+/**
+ * Z-071: rok miesiąca nie ma jeszcze parametrów. Etat obok ich nie potrzebuje, a czy ulga na start trwa, silnik wie
+ * z parametrów roku, w którym się zaczęła (jej długość). Każdy inny etap to składki, których nie da się policzyć.
+ */
+function bezSkladekBezParametrow(w: WejscieMiesiaca, wersja: WersjaProfilu): boolean {
+  if (wersja.zusEtap === 'etat_obok') return true;
+  if (wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null) return false;
+  const rokStartu = w.parametry(Number(wersja.zusOd.slice(0, 4)));
+  return rokStartu !== null && skladkiSpoleczne(w.miesiac, wersja, rokStartu.zus.liczby).ok;
+}
+
 export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const rok = Number(w.miesiac.slice(0, 4));
   const nr = Number(w.miesiac.slice(5, 7));
@@ -219,7 +230,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const wersja = wersjaMiesiaca(w.wersje, w.miesiac);
   if (!wersja) return { ok: false, braki: [`Na ${monthLabel(w.miesiac)} nie ma ustawień podatkowych, więc nic nie liczymy. ${PROFIL}`] };
   const p = w.parametry(rok);
-  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`], brakSpolecznych: wersja.zusEtap !== 'etat_obok' };
+  if (!p) return { ok: false, braki: [`Brak parametrów na ${rok} r., więc nic nie liczymy.`], brakSpolecznych: !bezSkladekBezParametrow(w, wersja) };
 
   const przyrosty = przyrostyZaplat(w.platnosci);
   const zaplaconeW = (miesiac: string, rodzaj: RodzajRozliczenia, pole: 'kwotaGr' | 'spoleczneBezFpGr') =>
