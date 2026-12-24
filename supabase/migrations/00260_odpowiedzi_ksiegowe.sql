@@ -98,13 +98,14 @@ BEGIN
     RETURN jsonb_build_object('status', 'refused', 'code', 'not_found');
   END IF;
 
-  -- Znacznik 'czeka' wpisuje tylko wyzwalacz, a okres ma po kolei dni i najwyżej rok. Resztę zasad (okno miesięcy) sprawdza
+  -- Znacznik 'czeka' wpisuje tylko wyzwalacz, a okres ma po kolei dni i najwyżej rok
+  -- (odejmowanie roku, bo od 29 lutego do 28 lutego to pełny rok, jak w pytania.ts). Resztę zasad (okno miesięcy) sprawdza
   -- API przed wywołaniem, a program jeszcze raz przy odczycie. Brak dat zatrzymuje CHECK.
   IF p_rodzaj = 'okres_uslugi' AND (
        p_odpowiedz ->> 'okres' = 'czeka'
        OR (p_odpowiedz ->> 'okres' = 'inny' AND (
              (p_odpowiedz ->> 'do')::date < (p_odpowiedz ->> 'od')::date
-             OR (p_odpowiedz ->> 'do')::date >= (p_odpowiedz ->> 'od')::date + INTERVAL '1 year'))) THEN
+             OR (p_odpowiedz ->> 'do')::date - INTERVAL '1 year' >= (p_odpowiedz ->> 'od')::date))) THEN
     RETURN jsonb_build_object('status', 'refused', 'code', 'answer');
   END IF;
 

@@ -60,6 +60,7 @@ async function czytajObecneWzory(client: SupabaseClient, tenantId: string): Prom
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
+  // `template_invoice_id` jest NOT NULL (00154).
   return wiersze.map((w) => w.template_invoice_id);
 }
 
@@ -69,16 +70,33 @@ export async function czytajPodstawyOkresu(client: SupabaseClient, tenantId: str
   return { odpowiedzi, wzory: new Set([...obecne, ...dawneWzory]) };
 }
 
-export interface ZakresWystawienia {
-  od: string;
-  do: string;
+/** Które faktury trzeba przeczytać, żeby policzyć rok: spełniające choć jeden warunek z `fakturaRoku`. */
+export interface ZakresFaktur {
+  wystawioneOd: string;
+  wystawioneDo: string;
+  /** Wystawione wcześniej, ale ze sprzedażą nie wcześniejszą niż ten dzień. */
+  sprzedazOd: string;
+  /** Wystawione później, ale ze sprzedażą nie późniejszą niż ten dzień. */
+  sprzedazDo: string;
 }
 
 /**
- * Daty wystawienia faktur, których okres może kończyć się w roku: abonament z poprzedniego roku na cały ten i czynsz
- * ze stycznia za grudzień (okno `miesiaceMozliwe`). Rok czytany tylko po dacie wystawienia zgubiłby je z obu lat.
+ * Okno `miesiaceMozliwe` sięga roku na dwa sposoby: przez datę wystawienia (abonament z poprzedniego roku na cały ten,
+ * czynsz ze stycznia za grudzień) i przez datę sprzedaży z innego roku niż wystawienie. Rok czytany tylko po dacie
+ * wystawienia zgubiłby takie faktury z obu lat.
  */
-export const zakresWystawienia = (rok: number): ZakresWystawienia => ({ od: `${rok - 1}-01-01`, do: `${rok + 1}-01-31` });
+export const zakresFaktur = (rok: number): ZakresFaktur => ({
+  wystawioneOd: `${rok - 1}-01-01`,
+  wystawioneDo: `${rok + 1}-01-31`,
+  sprzedazOd: `${rok}-01-01`,
+  sprzedazDo: `${rok}-12-31`,
+});
+
+/** Warunek zapytania o faktury roku, słowo w słowo; niezmiennik w teście sprawdza, że obejmuje każde okno. */
+export function fakturaRoku(f: { dataWystawienia: string; dataSprzedazy: string | null }, z: ZakresFaktur): boolean {
+  const { dataWystawienia: w, dataSprzedazy: s } = f;
+  return (w >= z.wystawioneOd && w <= z.wystawioneDo) || (s !== null && ((w < z.sprzedazOd && s >= z.sprzedazOd) || (w > z.sprzedazDo && s <= z.sprzedazDo)));
+}
 
 /**
  * Faktura sprzedaży w postaci, której potrzebuje pytanie. `faktura`: zwykła, bez zaliczek, paragonów i niepewnego
@@ -131,19 +149,20 @@ function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
  * do dat. Firma prowadzona przez biuro pytań nie dostaje i liczy się z samych dat:
  * podatek liczy program biura. Biuro sprawdzamy tylko, gdy jest o co pytać.
  *
- * `przeczytane`: zakres dat wystawienia, z którego wołający wziął faktury roku `rok`. Węższy niż
- * `zakresWystawienia` rzuca. Faktura pierwotna korekty musi być w `dokumenty` także spoza zakresu.
+ * `przeczytane`: zakres, z którego wołający wziął faktury roku `rok`. Węższy niż `zakresFaktur` rzuca. Faktura pierwotna korekty musi być w `dokumenty` także spoza zakresu.
  */
 export async function okresyFaktur(
   tenantId: string,
-  { rok, przeczytane }: { rok: number; przeczytane: ZakresWystawienia },
+  { rok, przeczytane }: { rok: number; przeczytane: ZakresFaktur },
   dokumenty: readonly DokumentOkresu[],
   korekty: readonly KorektaOkresu[],
   odpowiedzi: OdpowiedziOkresu,
   wzory: Wzory,
 ): Promise<OkresyFaktur> {
-  const zakres = zakresWystawienia(rok);
-  if (przeczytane.od > zakres.od || przeczytane.do < zakres.do) throw new Error(`okresy faktur ${rok}: potrzebne faktury wystawione od ${zakres.od} do ${zakres.do}, a są od ${przeczytane.od} do ${przeczytane.do}`);
+  const z = zakresFaktur(rok);
+  if (przeczytane.wystawioneOd > z.wystawioneOd || przeczytane.wystawioneDo < z.wystawioneDo || przeczytane.sprzedazOd > z.sprzedazOd || przeczytane.sprzedazDo < z.sprzedazDo) {
+    throw new Error(`okresy faktur ${rok}: za wąski zakres ${JSON.stringify(przeczytane)}, potrzebny ${JSON.stringify(z)}`);
+  }
   const zapisana = (d: DokumentOkresu, dotyczy: 'faktura' | 'szablon', id: string) => {
     const o = odpowiedzi.get(kluczOdpowiedzi(dotyczy, id)) ?? null;
     return o && !pozaOknem(o, d, dotyczy) ? o : null;

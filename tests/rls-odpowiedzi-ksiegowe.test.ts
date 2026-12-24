@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu } from '@/lib/ksiegowosc/pytania-dane';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -130,6 +131,14 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       await expect(zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'inny', od: '2026-11-01', do: '2026-11-30' } })).rejects.toMatchObject({ code: '23514' });
     });
     expect([await wBazie(), dodane]).toEqual([[], []]);
+  });
+
+  it('granica roku przy 29 lutego taka sama jak w aplikacji', async () => {
+    for (const [od, doDnia, status] of [['2028-02-29', '2029-02-28', 'saved'], ['2028-02-29', '2029-03-01', 'refused'], ['2027-03-01', '2028-02-29', 'saved'], ['2027-02-28', '2028-02-28', 'refused']] as const) {
+      const odpowiedz = { okres: 'inny', od, do: doDnia };
+      expect((await zapisz('owner', { odpowiedz })).status, `${od} ${doDnia}`).toBe(status);
+      expect(odczytajOdpowiedzOkres('faktura', odpowiedz).ok).toBe(status === 'saved');
+    }
   });
 
   it('bez funkcji nikt z sesji nie zapisze, nie zmieni i nie usunie, a gość nie wywoła funkcji', async () => {
