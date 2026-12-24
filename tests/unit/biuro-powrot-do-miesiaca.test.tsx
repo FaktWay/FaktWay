@@ -84,9 +84,12 @@ const korekta: Row = {
 /** Klient odpowiedział „nie wiem” na pytanie o przelew: wyjątek bez kosztu, który otwiera bank. */
 const pytanie: Row = {
   id: id(20), tenant_id: T, kind: 'payment.unknown', status: 'done', expires_at: '2027-12-31T00:00:00Z', payload: { month: '2026-11' }, title: 'Co to za przelew?', created_at: '2026-11-20T10:00:00Z',
+  executed_at: '2026-12-06T10:00:00Z',
 };
+/** Zgoda, która zamknęła kartę: ta sama chwila co `executed_at` (Z-109). */
 const nieWiem: Row = {
-  id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z',
+  id: id(40), tenant_id: T, proposal_id: id(20), user_id: id(2), consumed_at: '2026-12-06T10:00:00Z',
+  snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: [{ id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' }] } },
 };
 
 let tabele: MemoryTables;
@@ -170,7 +173,7 @@ beforeEach(() => {
     expenses: [koszt(10), koszt(11)],
     invoices: [{ ...korekta }],
     flo_proposals: [pytanie],
-    audit_logs: [nieWiem],
+    flo_approvals: [nieWiem],
     tax_profiles: [{ id: id(50), tenant_id: T, valid_from: '2026-01-01', forma: 'ryczalt' }],
   };
   ustawBaze();
