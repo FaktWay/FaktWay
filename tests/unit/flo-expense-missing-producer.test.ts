@@ -6,7 +6,9 @@ import {
   runMissingDocsSweep,
   type ExpenseMissingSources,
 } from '@/lib/flo/functions/expense-missing-producer';
+import { closeProposal, type FloCardDecision } from '@/lib/flo/decisions';
 import type { ExpenseRecord } from '@/lib/flo/functions/expense-missing';
+import { expireStale } from '@/lib/flo/proposals';
 import { ruleRun, runFloTick } from '@/lib/flo/tick';
 
 import { createFakeDb } from './flo-fake-db';
@@ -246,6 +248,217 @@ describe('W-04 — pytanie o zgubiony dokument', () => {
     expect(result).toEqual({ outcome: 'nothing', closed: 0 });
     expect(db.tables.flo_proposals[0]!.status).toBe('approved');
     expect(db.writes).toBe(writesBefore);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Raz w miesiącu i nie w kółko o to samo (Z-068)
+// ═══════════════════════════════════════════════════════════════
+
+/** Koszt sprzedawcy piątego dnia każdego z podanych miesięcy. */
+function costs(sellerName: string, grossAmount: number, ...months: string[]): ExpenseRecord[] {
+  return months.map((month) => ({
+    id: `${sellerName}-${month}`,
+    sellerName,
+    grossAmount,
+    issueDate: `${month}-05`,
+  }));
+}
+
+/** Konto, na którym puls chodzi dzień po dniu, a klient odpowiada na karty. */
+function account(...expenses: ExpenseRecord[][]) {
+  const history = expenses.flat();
+  const db = createFakeDb({ flo_kind_flags: [alphaFlag()] });
+  const cards = (month: string) =>
+    db.tables.flo_proposals.filter((row) => row.topic_key === `expense.missing:${month}`);
+  return {
+    db,
+    cards,
+    add: (...more: ExpenseRecord[]) => history.push(...more),
+    /** Jak `runFloTick`: najpierw terminy kart, potem producent. */
+    async tick(day: string) {
+      const now = new Date(`${day}T05:30:00.000Z`);
+      await expireStale(now, db.client);
+      return (await produceMissingDocs(TENANT, now, db.client, sources(history).value)).outcome;
+    },
+    /** Odpowiedź klienta tą samą drogą, którą idzie `dismissProposal`. */
+    async answer(day: string, decision: FloCardDecision) {
+      const open = db.tables.flo_proposals.find((row) => row.status === 'open')!;
+      const closed = await closeProposal(
+        { proposalId: String(open.id), tenantId: TENANT, userId: 'user-1', decision },
+        new Date(`${day}T12:00:00.000Z`),
+        db.client,
+      );
+      expect(closed).toBe(true);
+    },
+    sellers: (month: string) => {
+      const last = cards(month).at(-1);
+      const missing = (last?.payload as { missing: { sellerName: string }[] } | undefined)?.missing;
+      return (missing ?? []).map((entry) => entry.sellerName);
+    },
+  };
+}
+
+describe('W-04: jedno pytanie na miesiąc', () => {
+  it('po „Nie teraz” karta nie wraca w tym samym miesiącu, a w następnym agent pyta', async () => {
+    const acc = account(costs('OVH', 49, '2026-06', '2026-07', '2026-08'));
+    expect(await acc.tick('2026-09-15')).toBe('created');
+    await acc.answer('2026-09-15', 'not_now');
+
+    expect(await acc.tick('2026-09-16')).toBe('nothing');
+    expect(await acc.tick('2026-09-30')).toBe('nothing');
+    expect(acc.cards('2026-09')).toHaveLength(1);
+
+    expect(await acc.tick('2026-10-10')).toBe('created');
+    expect(acc.sellers('2026-10')).toEqual(['OVH']);
+  });
+
+  it.each(['never', 'silence_subject'] as const)(
+    'odrzucenie z powodem „%s” też zamyka miesiąc, nawet po zdjęciu wyciszenia',
+    async (decision) => {
+      const acc = account(costs('OVH', 49, '2026-06', '2026-07', '2026-08'));
+      await acc.tick('2026-09-15');
+      await acc.answer('2026-09-15', decision);
+      acc.db.tables.flo_decisions.length = 0;
+
+      expect(await acc.tick('2026-09-16')).toBe('nothing');
+      expect(acc.cards('2026-09')).toHaveLength(1);
+    },
+  );
+
+  it('karta po terminie bez odpowiedzi nie wraca w tym samym miesiącu', async () => {
+    const acc = account(costs('OVH', 49, '2026-05', '2026-06', '2026-07'));
+    expect(await acc.tick('2026-08-10')).toBe('created');
+
+    // Termin karty to 21 dni, więc mija 31 sierpnia o 5:30.
+    expect(await acc.tick('2026-08-30')).toBe('refreshed');
+    await expireStale(new Date('2026-08-31T05:31:00.000Z'), acc.db.client);
+    expect(acc.cards('2026-08')).toMatchObject([
+      { status: 'expired', dismissed_reason: 'auto_expired' },
+    ]);
+    const after = await produceMissingDocs(
+      TENANT,
+      new Date('2026-08-31T05:31:00.000Z'),
+      acc.db.client,
+      sources(costs('OVH', 49, '2026-05', '2026-06', '2026-07')).value,
+    );
+    expect(after.outcome).toBe('nothing');
+    expect(acc.cards('2026-08')).toHaveLength(1);
+  });
+
+  it('karta zamknięta, bo dokument się znalazł, nie blokuje nowej', async () => {
+    const acc = account(
+      costs('OVH', 49, '2026-06', '2026-07', '2026-08'),
+      costs('Biuro na godziny', 300, '2026-06', '2026-07', '2026-08', '2026-09'),
+    );
+    acc.db.tables.flo_proposals.push(liveCard({ status: 'expired', dismissed_reason: 'stale' }));
+
+    expect(await acc.tick('2026-09-20')).toBe('created');
+    expect(acc.cards('2026-09')).toHaveLength(2);
+    expect(acc.sellers('2026-09')).toEqual(['OVH']);
+  });
+});
+
+describe('W-04: „Nie mam tych dokumentów”', () => {
+  /** Trzech sprzedawców; w sierpniu brakuje dwóch i klient mówi, że ich nie ma. */
+  async function afterRefusal() {
+    const acc = account(
+      costs('OVH', 49, '2026-05', '2026-06', '2026-07'),
+      costs('Adobe', 120, '2026-05', '2026-06', '2026-07'),
+      costs('Najem biura', 900, '2026-05', '2026-06', '2026-07', '2026-08'),
+    );
+    expect(await acc.tick('2026-08-12')).toBe('created');
+    expect(acc.sellers('2026-08')).toEqual(['Adobe', 'OVH']);
+    await acc.answer('2026-08-12', 'never_subject');
+    // Cisza na temat sierpnia nie może tłumaczyć ciszy we wrześniu.
+    return acc;
+  }
+
+  it('następny miesiąc pyta tylko o trzeciego sprzedawcę', async () => {
+    const acc = await afterRefusal();
+    expect(await acc.tick('2026-09-10')).toBe('created');
+    expect(acc.sellers('2026-09')).toEqual(['Najem biura']);
+  });
+
+  it('koszt z miesiąca pytania przywraca pytania tylko o tego sprzedawcę', async () => {
+    const acc = await afterRefusal();
+    // Inny zapis nazwy to ten sam sprzedawca, tak jak przy wykrywaniu cyklu.
+    acc.add({ id: 'late', sellerName: ' ovh ', grossAmount: 49, issueDate: '2026-08-01' });
+    expect(await acc.tick('2026-09-10')).toBe('created');
+    expect(acc.sellers('2026-09')).toEqual(['Najem biura', 'OVH']);
+  });
+
+  it('koszt z późniejszego miesiąca też przywraca pytania', async () => {
+    const acc = await afterRefusal();
+    acc.add(...costs('Adobe', 120, '2026-09'));
+    expect(await acc.tick('2026-09-10')).toBe('created');
+    expect(acc.sellers('2026-09')).toEqual(['Najem biura']);
+    await acc.answer('2026-09-10', 'not_now');
+
+    expect(await acc.tick('2026-10-10')).toBe('created');
+    expect(acc.sellers('2026-10')).toEqual(['Najem biura', 'Adobe']);
+  });
+
+  it('koszt sprzed miesiąca pytania, dopisany później, niczego nie przywraca', async () => {
+    const acc = await afterRefusal();
+    acc.add({ id: 'old', sellerName: 'OVH', grossAmount: 49, issueDate: '2026-07-31' });
+    await acc.tick('2026-09-10');
+    expect(acc.sellers('2026-09')).toEqual(['Najem biura']);
+  });
+
+  it('po drugim „nie mam” liczy się późniejszy miesiąc pytania', async () => {
+    const acc = await afterRefusal();
+    acc.add(...costs('OVH', 49, '2026-08'));
+    await acc.tick('2026-09-10');
+    await acc.answer('2026-09-10', 'never_subject');
+    // Sierpniowy koszt cofnął pierwszą odpowiedź, ale nie tę z września.
+    expect(await acc.tick('2026-10-10')).toBe('nothing');
+    expect(acc.cards('2026-10')).toHaveLength(0);
+  });
+
+  it('„Nie teraz” nie zapomina sprzedawców, a odpowiedź innej firmy nie zmienia nic', async () => {
+    const acc = account(costs('OVH', 49, '2026-06', '2026-07', '2026-08'));
+    acc.db.tables.flo_proposals.push(
+      liveCard({
+        id: 'cudza', tenant_id: 'ten-2', topic_key: 'expense.missing:2026-08', status: 'dismissed',
+        dismissed_reason: 'never_subject', payload: { missing: [{ sellerName: 'OVH' }] },
+      }),
+      liveCard({
+        id: 'swoja', topic_key: 'expense.missing:2026-08', status: 'dismissed',
+        dismissed_reason: 'not_now', payload: { missing: [{ sellerName: 'OVH' }] },
+      }),
+    );
+    expect(await acc.tick('2026-09-10')).toBe('created');
+    expect(acc.sellers('2026-09')).toEqual(['OVH']);
+  });
+});
+
+describe('W-04: co jest cyklem', () => {
+  it('abonament zakończony w maju: pytanie w czerwcu i w lipcu, w sierpniu już nie', async () => {
+    const acc = account(costs('OVH', 49, '2026-03', '2026-04', '2026-05'));
+    expect(await acc.tick('2026-06-10')).toBe('created');
+    expect(await acc.tick('2026-07-10')).toBe('created');
+    expect(await acc.tick('2026-08-10')).toBe('nothing');
+    expect(acc.db.tables.flo_proposals).toHaveLength(2);
+  });
+
+  it('to samo na przełomie roku: ostatni koszt w listopadzie', async () => {
+    const acc = account(costs('OVH', 49, '2026-09', '2026-10', '2026-11'));
+    expect(await acc.tick('2026-12-10')).toBe('created');
+    expect(await acc.tick('2027-01-10')).toBe('created');
+    expect(await acc.tick('2027-02-10')).toBe('nothing');
+  });
+
+  it('koszty co trzy miesiące nie dają pytania w żadnym miesiącu', async () => {
+    const acc = account(costs('Księgi wieczyste', 200, '2025-09', '2025-12', '2026-03', '2026-06'));
+    for (const month of ['2026-06', '2026-07', '2026-08', '2026-09']) {
+      expect(await acc.tick(`${month}-15`)).toBe('nothing');
+    }
+  });
+
+  it('przerwa po trzech miesiącach z rzędu nie kończy cyklu, gdy koszt wrócił', async () => {
+    const acc = account(costs('OVH', 49, '2026-03', '2026-04', '2026-05', '2026-07'));
+    expect(await acc.tick('2026-08-10')).toBe('created');
   });
 });
 
