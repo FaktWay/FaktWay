@@ -148,7 +148,8 @@
         "lib/ksiegowosc/vat-plik.ts",
         "lib/ksiegowosc/ewidencja-pliki.ts",
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
-        "lib/biuro/{kontrola-jpk,kontrola-jpk-dane,ocena-jpk}.ts"
+        "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
+        "lib/biuro/ocena-jpk.ts"
       ]
     },
     {
