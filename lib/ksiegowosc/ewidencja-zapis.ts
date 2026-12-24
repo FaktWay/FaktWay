@@ -12,6 +12,8 @@ import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-da
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
+import { RODZAJ_DUBLA } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { zapiszOdpowiedzDubla } from '@/lib/ksiegowosc/pytanie-dubla-zapis';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -263,6 +265,7 @@ const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświe�
 const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
 
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
+  if (w.rodzaj === RODZAJ_DUBLA) return zapiszOdpowiedzDubla(ctx, w);
   if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
   const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
   if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };

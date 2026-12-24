@@ -23,6 +23,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { countLabel } from '@/lib/i18n/plural';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';
 import { miesiacZParametrow } from '@/lib/ksiegowosc/miesiac-strony';
+import { pytaniaDubla } from '@/lib/ksiegowosc/pytanie-dubla';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
 import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
@@ -165,7 +166,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
     throw new MobileUpstreamError('ksiegowosc.vat.wylacznik');
   }
   const pusta: VatTelefonuOdpowiedz & PytaniaTelefonu = {
-    // Pytania o VAT dołożą następne zadania (Z-075, Z-078); aplikacja już je pokazuje.
+    // Pytanie o podobne koszty (Z-077) dochodzi niżej; następne dołożą Z-075 i Z-078.
     pytania: [],
     wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis), dzis, komunikat: null, zwolniona: false, nadwyzka: null, kwoty: null, podpis: null,
     termin: termin ? { faktyczny: termin.faktyczny, nominalny: termin.nominalny, przesuniety: termin.przesuniety } : null,
@@ -186,7 +187,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
 
   // Jak strona: termin i przelew tylko przy odczytanym VAT (firma zwolniona nie składa JPK_V7M, więc nie dostaje jego terminu).
   if (!dane.ok) {
-    return mobileJson({ ...wspolne, termin: null, przelew: '', komunikat: dane.komunikat, zwolniona: dane.zwolniona === true } satisfies VatTelefonuOdpowiedz & PytaniaTelefonu, 200, headers);
+    return mobileJson({ ...wspolne, termin: null, przelew: '', komunikat: dane.komunikat, pytania: pytaniaDubla(dane.paryKosztow, miesiac), zwolniona: dane.zwolniona === true } satisfies VatTelefonuOdpowiedz & PytaniaTelefonu, 200, headers);
   }
 
   const wynik = dane.wynik;
@@ -196,6 +197,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
   const przedV7m3 = miesiac < '2026-02';
   const odpowiedz: VatTelefonuOdpowiedz & PytaniaTelefonu = {
     ...wspolne,
+    pytania: pytaniaDubla(dane.dane.paryKosztow, miesiac),
     komunikat: wynik && !wynik.ok ? wynik.brak : null,
     nadwyzka: poleNadwyzki(dane.nadwyzka, miesiac, 'vat'),
     kwoty: policzony

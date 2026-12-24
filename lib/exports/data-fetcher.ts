@@ -15,7 +15,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
-import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { sprawdzDubleKosztow, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
@@ -83,6 +83,8 @@ export interface FetchedInvoiceData {
   receivedInvoices: JpkInvoice[];
   /** Koszty do KPiR i JPK_V7M — tylko gdy eksport obejmuje stronę kosztów. */
   expenses: ExportExpense[];
+  /** Z-077: pary kosztów, na które klient odpowiedział „dwa różne dokumenty” (do zmiany odpowiedzi na ekranie VAT). */
+  paryKosztow?: ParaKosztow[];
 }
 
 export async function fetchInvoicesForExport(
@@ -167,12 +169,12 @@ export async function fetchInvoicesForExport(
 
   // Mapowanie rows → JpkInvoice też idzie równolegle dla obu kierunków
   // (każde robi swoje SELECT-y na liniach + parentach).
-  const [issuedInvoices, receivedInvoices, expenses, settledAdvances, advanceRows] = await Promise.all([
+  const [issuedInvoices, receivedInvoices, { koszty: expenses, pary }, settledAdvances, advanceRows] = await Promise.all([
     mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment),
     mapRowsToJpkInvoices(supabase, receivedRows, params.tenantId, environment),
     needExpenses
       ? fetchExpensesForExport(supabase, params, environment)
-      : Promise.resolve<ExportExpense[]>([]),
+      : { koszty: [], pary: [] },
     fetchSettledAdvancesNet(supabase, params.tenantId, issuedRows),
     fetchAdvanceSettlementRows(supabase, params.tenantId, issuedRows),
   ]);
@@ -187,7 +189,7 @@ export async function fetchInvoicesForExport(
     if (rows !== undefined) issuedInvoices[i].advanceSettlement = rows;
   });
 
-  return { issuer, issuedInvoices, receivedInvoices, expenses };
+  return { issuer, issuedInvoices, receivedInvoices, expenses, ...(pary.length > 0 ? { paryKosztow: pary } : {}) };
 }
 
 /**
@@ -199,7 +201,7 @@ async function fetchExpensesForExport(
   supabase: ReturnType<typeof createAdminClient>,
   params: FetchInvoicesParams,
   environment: KsefEnvironment,
-): Promise<ExportExpense[]> {
+): Promise<{ koszty: ExportExpense[]; pary: ParaKosztow[] }> {
   const rows = await readCompletePagesByKey('expenses', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('expenses')
@@ -234,7 +236,9 @@ async function fetchExpensesForExport(
   })));
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
-  assertJedenKosztNaDokument(eligible.map((row) => ({
+  // Z-077: podejrzenie bez odpowiedzi klienta też zatrzymuje eksport.
+  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, eligible.map((row) => ({
+    id: String(row.id),
     seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
     document_number: typeof row.document_number === 'string' ? row.document_number : null,
     issue_date: String(row.issue_date),
@@ -244,6 +248,7 @@ async function fetchExpensesForExport(
     document_type: typeof row.document_type === 'string' ? row.document_type : null,
     ocr_extracted_data: row.ocr_extracted_data,
     gross_amount: Number(row.gross_amount ?? 0),
+    vat_deductible_amount: Number(row.vat_deductible_amount ?? 0),
     kpir_column: typeof row.kpir_column === 'string' ? row.kpir_column : null,
   })));
   const out = eligible.map((row) => ({
@@ -293,7 +298,7 @@ async function fetchExpensesForExport(
     return new Map((data ?? []).map((row) => [row.id, row.currency]));
   });
   await attachKsefNumbers(supabase, params.tenantId, out, linked);
-  return out;
+  return { koszty: out, pary };
 }
 
 const KSEF_LOOKUP_CHUNK = 200;

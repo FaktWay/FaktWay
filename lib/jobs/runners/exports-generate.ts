@@ -40,7 +40,7 @@ import {
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
-import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { jestOdmowaDubla, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE, PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
 import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
@@ -282,7 +282,7 @@ export async function onExportsGenerateExhausted(
     // FZ-042: odmowa przy koszcie w walucie bez potwierdzonych złotych ma w treści jego numer.
     failure.message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
     // FZ-022: odmowa przy tym samym dokumencie kosztu dwa razy ma w treści jego numer.
-    failure.message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
+    jestOdmowaDubla(failure.message) ||
     // Z-093: samochód z innego kraju UE czeka na rozliczenie, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_POJAZDU_Z_UE) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);

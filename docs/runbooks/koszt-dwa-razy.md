@@ -34,6 +34,37 @@ Gdy kopia spoza KSeF ma źle odczytany numer albo datę i to w rzeczywistości
 inny dokument, poprawia się te dane w formularzu kosztu tak, jak są na
 dokumencie.
 
+## Dwa podobne koszty: pytanie do klienta (Z-077, 00267)
+
+Odmowa „Dwa koszty wyglądają na ten sam dokument: …” to podejrzenie, nie pewny
+dubel. Dają je te same litery i cyfry numeru przy tym samym NIP-ie i roku
+(„FV 12/2027” ze zdjęcia i „FV/12/2027” z KSeF), a przy paragonach ten sam numer
+i dzień z różnymi kwotami. Dwa koszty z KSeF nigdy nie są podejrzane.
+
+Wyjścia klienta:
+
+- pytanie w aplikacji na telefonie (Księgowość, ekran KPiR albo VAT; właściciel
+  i administrator, także w firmie z biurem). „Ten sam dokument” zostawia koszt
+  z KSeF, a bez niego niższą kwotę, i wyłącza drugi z KPiR; wyższą kwotę
+  potwierdza osobna odpowiedź. „Dwa różne dokumenty” liczy oba;
+- „Uwzględnij w KPiR” wyłączone przy jednym z kosztów, jak przy pewnym dublu.
+
+Pytanie widzi tylko firma z włączonym modułem księgowości. Bez modułu klient ma
+drugie wyjście, a gdy dokumenty naprawdę są różne, zgłasza to w Pomocy. Operator
+zapisuje wtedy odpowiedź „dwa różne dokumenty” za klienta, ze śladem w audycie:
+
+```bash
+./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> <koszt 1> <koszt 2>
+```
+
+`--osoba` to właściciel albo administrator firmy, który potwierdził, że to dwa
+dokumenty. Identyfikatory kosztów są w adresach ich stron. Karty kosztów porównują
+też fakturę z KSeF, która nie ma jeszcze kosztu: zamiast kosztu podaje się wtedy
+identyfikator tej faktury, a gdy koszt z niej powstanie, program zapyta o niego
+osobno. Ponowienie niczego nie zmienia. Pewnego dubla (ten sam NIP, numer i rok)
+ta odpowiedź nie zdejmuje (R-0071-v4). Skrypt operatora niżej (`koszt-dwa-razy.sh`)
+liczy tylko pewne duble.
+
 ## Łączenie kopii z kosztem z KSeF (decyzja D29, 00215)
 
 Za przełącznikiem `KOSZTY_LACZ_KOPIE_KSEF=true` w workerze (domyślnie

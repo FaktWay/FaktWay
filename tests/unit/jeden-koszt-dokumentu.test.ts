@@ -4,6 +4,10 @@ import {
   kluczDokumentuKosztu,
   komunikatDublaKosztu,
   ODMOWA_DUBLA_KOSZTU,
+  jestOdmowaDubla,
+  kluczPary,
+  komunikatPodejrzenia,
+  podejrzanePary,
   zdublowanyDokument,
   type DokumentKosztu,
 } from '@/lib/expenses/jeden-koszt-dokumentu';
@@ -139,5 +143,61 @@ describe('FZ-022: odmowa z numerem, datą i źródłami', () => {
       expect(t).not.toMatch(/[—–]/);
       expect(t).not.toMatch(/\b(wyłącz|zostaw|sprawdź|usuń|kliknij)\b/i);
     }
+  });
+});
+
+describe('Z-077: podejrzane pary (słabszy klucz: litery i cyfry numeru)', () => {
+  const para = (a: DokumentKosztu, b: DokumentKosztu) => podejrzanePary([{ ...a, id: 'a' }, { ...b, id: 'b' }]);
+  const zNumerem = (document_number: string, o: Partial<DokumentKosztu> = {}) => faktura({ document_number, ...o });
+
+  it.each(['FV-7-02-2027', 'fv 7.02.2027', 'FV7022027', 'FV/7/02/2027.'])('„%s” ze zdjęcia i „FV/7/02/2027” z KSeF: podejrzenie w obu kolejnościach, zostaje koszt z KSeF', (numer) => {
+    for (const p of [para(zNumerem(numer), zKsef()), para(zKsef(), zNumerem(numer))]) expect(p).toMatchObject([{ zostaje: { source: 'ksef_inbox' }, drugi: { document_number: numer }, zKsef: true, paragony: false, rozne: false }]);
+  });
+
+  it('bez podejrzenia: inny NIP, rok, litera albo zero na początku, sam KSeF i pewny dubel', () => {
+    for (const [a, b] of [
+      [zNumerem('FV 7/02/2027', { seller_nip: '1111111111' }), zKsef()],
+      [zNumerem('FV 7/02/2027', { issue_date: '2026-02-05' }), zKsef()],
+      [zNumerem('FA 7/02/2027'), zKsef()],
+      [zNumerem('FV 07/02/2027'), zKsef()],
+      [zKsef({ document_number: 'FV-7-02-2027' }), zKsef()],
+      [faktura(), zKsef()],
+      [faktura(), faktura({ source: 'manual' })],
+    ] as const) expect(para(a, b)).toEqual([]);
+  });
+
+  it('faktura rozpisana na dwie kolumny KPiR pod tym samym numerem nie jest podejrzana', () => {
+    expect(para(faktura({ kpir_column: 'col_10', gross_amount: 73.8 }), faktura({ kpir_column: 'col_11', gross_amount: 49.2 }))).toEqual([]);
+  });
+
+  it('paragony: ten sam dzień i numer z różną kwotą albo numer zapisany inaczej z tą samą; inny dzień to inny paragon', () => {
+    expect(para(paragon({ gross_amount: 73.8 }), paragon())).toMatchObject([{ zostaje: { gross_amount: 61.5 }, drugi: { gross_amount: 73.8 }, paragony: true }]);
+    expect(para(paragon({ document_number: '47-11' }), paragon())).toHaveLength(1);
+    expect(para(paragon({ issue_date: '2027-02-06', gross_amount: 73.8 }), paragon())).toEqual([]);
+  });
+
+  it('jeden odczytany jako paragon, drugi jako faktura: podejrzenie bez względu na dzień i zwykłe pytanie, nie o kasę', () => {
+    const uproszczona = zNumerem('FV 7/02/2027', { document_type: 'simplified_invoice', ocr_extracted_data: { document_type: 'simplified_invoice' } });
+    for (const issue_date of ['2027-02-05', '2027-02-06']) expect(para(uproszczona, faktura({ source: 'manual', issue_date }))).toMatchObject([{ paragony: false }]);
+    expect(para({ ...uproszczona, document_number: 'FV/7/02/2027' }, faktura({ source: 'manual', issue_date: '2027-02-06' }))).toHaveLength(1);
+  });
+
+  it('ten sam numer, różne kwoty i nieznana kolumna: nie wiadomo, czy to rozpisana faktura, więc podejrzenie', () => {
+    expect(para(faktura({ kpir_column: 'col_13' }), faktura({ gross_amount: 132, kpir_column: null }))).toHaveLength(1);
+  });
+
+  it('„1/12/2027” i „11/2/2027” mają te same cyfry: świadomie pytamy raz, zamiast ryzykować podwójny koszt', () => {
+    expect(para(zNumerem('1/12/2027'), zKsef({ document_number: '11/2/2027' }))).toHaveLength(1);
+  });
+
+  it('klucz pary nie zależy od kolejności i mieści się w kolumnie (64 znaki)', () => {
+    const [a, b] = ['eeeeeeee-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000002'];
+    expect(kluczPary(a, b)).toBe('aaaaaaaa000040008000000000000002eeeeeeee000040008000000000000001');
+    expect(kluczPary(b, a)).toBe(kluczPary(a, b));
+  });
+
+  it('odmowę rozpoznają historia eksportu i raport KPiR', () => {
+    const tresc = komunikatPodejrzenia(para(zNumerem('FV-7-02-2027'), zKsef()));
+    expect([jestOdmowaDubla(tresc), jestOdmowaDubla(`${ODMOWA_DUBLA_KOSZTU}x`), jestOdmowaDubla('Inny błąd')]).toEqual([true, true, false]);
   });
 });
