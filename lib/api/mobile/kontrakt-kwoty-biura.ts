@@ -1,0 +1,80 @@
+/**
+ * Kontrakt „Do zapłaty” w firmie z biurem rachunkowym (Z-046):
+ * `GET /api/mobile/v1/biuro/kwoty` i `POST /api/mobile/v1/biuro/kwoty/{id}/zaplata`.
+ * Czyta go też aplikacja przez Metro (`mobile/src/lib/api/kontrakt-kwoty-biura.ts`),
+ * więc plik nie ma importów (pilnuje `tests/unit/mobile-api-kwoty-biura.test.ts`).
+ *
+ * Kwoty zatwierdziło i wysłało biuro; serwer niczego tu nie liczy. Kwoty w groszach,
+ * liczby całkowite (`…Gr`), terminy RRRR-MM-DD. Pola `…O` to znaczniki ISO w UTC:
+ * dzień do pokazania bierze się z czasu polskiego.
+ */
+
+/** Składka z kwotą od biura. */
+export interface KwotaOdBiura {
+  stan: 'kwota';
+  /** Do `POST /biuro/kwoty/{id}/zaplata`. Po nowej wersji od biura jest inny. */
+  id: string;
+  rodzaj: 'zus_spoleczne' | 'zdrowotna';
+  nazwa: string;
+  kwotaGr: number;
+  termin: string;
+  /** Kiedy klient oznaczył tę kwotę jako zapłaconą; `null`: niezapłacona. */
+  zaplaconoO: string | null;
+  /** Dane do przelewu: zdanie strony z rachunkiem ZUS, a przy wyłączonym module księgowości samo wskazanie PUE ZUS. */
+  przelew: string;
+  /**
+   * Biuro zmieniło kwotę po zapłacie: ostatnia wcześniejsza kwota oznaczona jako zapłacona,
+   * tylko gdy różni się od obecnej. Różnicy serwer nie podaje: o dopłatę albo zwrot klient pyta biuro.
+   */
+  poprzednia: { kwotaGr: number; zaplaconoO: string } | null;
+}
+
+/** Podatek, który biuro liczy w swoim programie: nigdy nie ma kwoty ani terminu. */
+export interface PodatekPoliczyBiuro {
+  stan: 'policzy_biuro';
+  rodzaj: 'podatek_dochodowy' | 'vat';
+  nazwa: string;
+}
+
+interface MiesiacOdBiura {
+  biuro: { nazwa: string };
+  /** RRRR-MM. */
+  miesiac: string;
+  /** `false` dla członka, księgowej i pracownika biura (także we własnej firmie): kwoty bez przycisku. */
+  mozeOznaczycZaplate: boolean;
+}
+
+/** Biuro jeszcze nie wysłało kwot za ten miesiąc: żadnej liczby. */
+export interface KwotyBiuraCzekaja extends MiesiacOdBiura {
+  stan: 'czeka';
+  pozycje: PodatekPoliczyBiuro[];
+}
+
+/** Ostatnia wysłana wersja kwot. */
+export interface KwotyBiuraWyslane extends MiesiacOdBiura {
+  stan: 'wyslane';
+  zatwierdzono: {
+    o: string;
+    /** `false`: zatwierdziło je poprzednie biuro firmy, więc `biuro.nazwa` nie jest nazwą zatwierdzającego. */
+    przezObecneBiuro: boolean;
+  };
+  /** Najpierw składki, potem podatki. */
+  pozycje: (KwotaOdBiura | PodatekPoliczyBiuro)[];
+}
+
+/** Firma bez biura (albo wyłączony panel biura): nic poza tym. */
+export interface FirmaBezBiura {
+  biuro: null;
+}
+
+export type KwotyBiuraOdpowiedz = FirmaBezBiura | KwotyBiuraCzekaja | KwotyBiuraWyslane;
+
+/** Treść `POST /biuro/kwoty/{id}/zaplata`; `false` cofa oznaczenie. */
+export interface ZaplataKwotyBiuraZadanie {
+  zaplacone: boolean;
+}
+
+/** Ten sam stan wysłany drugi raz też daje 200, a data zapłaty zostaje pierwsza. */
+export interface ZaplataKwotyBiuraOdpowiedz {
+  zaplacone: boolean;
+}
