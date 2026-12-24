@@ -54,7 +54,7 @@ export interface RozliczoneZaliczki {
 }
 
 /** Dokument z importu bez powiązania z zaliczką albo z rozliczeniem; `waluta`: rozliczenie w innej walucie niż jego zaliczka. */
-export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'waluta';
+export type BezPowiazaniaZaliczki = 'zaliczka' | 'rozliczenie' | 'korekta' | 'korekta_nieznana' | 'waluta';
 
 /** Dzień przychodu z samych dat, jak `dzienPrzychodu` faktury innej niż korekta. */
 const dzienZDat = (saleDate: string | null, issueDate: string) => kpirSaleEventDate({ saleDate, issueDate });
@@ -83,6 +83,8 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
     'to faktura rozliczająca z importu bez powiązania z fakturami zaliczkowymi. Jej kwota może być samą resztą po zaliczkach, a przychodem w dniu wykonania jest pełna kwota zamówienia',
   korekta:
     'to korekta zaliczki bez powiązania z fakturą rozliczającą, więc nie wiadomo, jaka jest pełna kwota zamówienia i kiedy je wykonano',
+  korekta_nieznana:
+    'to korekta z importu bez zapisanego rodzaju z pliku KSeF, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, która przychodem nie jest',
   waluta: 'rozlicza zaliczkę w innej walucie, więc nie wiadomo, jaka część zamówienia jest już przychodem',
 };
 
@@ -123,7 +125,8 @@ export function uwagiRozliczenia(
     uwagi.push(`${uwagi.length === 0 ? 'Rozliczenie w pełnej kwocie, zaliczki' : 'Zaliczki'} poza przychodem ${kwotaTekst(poza.kwotaGr)} ${f.waluta}${numeryTekst(poza.numery)}`);
   }
   // FaktWay nie pyta dziś o dzień wykonania w fakturze rozliczającej, więc wiersz mówi, skąd jest data.
-  if (!f.dataSprzedazy) uwagi.push('Dzień wykonania przyjęty z daty wystawienia');
+  // Na początku, bo uwagi są obcinane do 256 znaków, a numery zaliczek mogą je wypełnić.
+  if (!f.dataSprzedazy) uwagi.unshift('Dzień wykonania przyjęty z daty wystawienia');
   return uwagi;
 }
 

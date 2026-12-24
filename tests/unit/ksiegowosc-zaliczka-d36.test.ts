@@ -215,6 +215,10 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
       expect(ksiega.wiersze).toEqual([]);
       expect(ksiega.braki.map((b) => [b.numer, /korekta zaliczki.*po zgłoszeniu w Pomocy/.test(b.tekst)])).toEqual([['IMP-2', true]]);
     }
+    // Import sprzed zapisu rodzaju z pliku: korekty zwykłej faktury nie da się odróżnić od korekty zaliczki.
+    for (const ksiega of await poza(2027, [zImportu('imp-3', 'KOR', '2027-02-11', -1_000)])) {
+      expect(ksiega.braki).toEqual([{ numer: 'IMP-3', dzien: '2027-02-11', tekst: expect.stringMatching(/bez zapisanego rodzaju.*po zgłoszeniu w Pomocy/) }]);
+    }
     const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR')];
     expect(await przychod('2027-02', faktury)).toBe(4_000);
   });

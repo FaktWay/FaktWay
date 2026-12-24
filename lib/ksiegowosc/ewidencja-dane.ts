@@ -244,7 +244,11 @@ export function rodzajFaktury(kind: string | null, type: string | null): RodzajF
 function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, innaWaluta: boolean): BezPowiazaniaZaliczki | null {
   const typ = (w.invoice_type ?? '').toUpperCase();
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
-    return pierwotna?.zaliczka === 'z_importu' || (!pierwotna && (typ === 'KOR_ZAL' || w.import_rodzaj?.trim().toUpperCase() === 'KOR_ZAL')) ? 'korekta' : null;
+    if (pierwotna) return pierwotna.zaliczka === 'z_importu' ? 'korekta' : null;
+    const rodzaj = w.import_rodzaj?.trim().toUpperCase();
+    if (typ === 'KOR_ZAL' || rodzaj === 'KOR_ZAL') return 'korekta';
+    // Import z KSeF sprzed zapisu rodzaju z pliku (C0b): nie wiadomo, czy to korekta zaliczki, a uzupełnianie importu rodzaju nie dopisuje.
+    return w.origin === 'ksef_import' && !rodzaj ? 'korekta_nieznana' : null;
   }
   if (typ === 'ZAL' && w.invoice_kind !== 'advance') return 'zaliczka';
   if (typ === 'ROZ' && w.invoice_kind !== 'final') return 'rozliczenie';
