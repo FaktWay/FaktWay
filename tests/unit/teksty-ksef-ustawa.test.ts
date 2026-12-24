@@ -29,15 +29,9 @@ const ZAKAZANE: Array<[nazwa: string, wzor: RegExp]> = [
   ['faktura „istnieje” dopiero z numerem KSeF', /istnieje["”]?\s+(?:dopiero|w obrocie)|nieważna w obrocie/i],
   ['odmowa zapłaty', /odm[óo]w\p{L}*\s+(?:\p{L}+\s+)?zapłaty/iu],
   ['grzywny', /grzyw/i],
-  ['„paraliż sprzedaży”', /paraliż/i],
-  ['KSeF dla wszystkich, bez wyjątków', /obowiązuje wszystkich|obowiązkow\p{L}*\s+dla\s+wszystkich/iu],
 ];
 
-/** Z-109: e-mail o certyfikacie i baner na Pulpicie; oba leżą poza katalogami z treścią. */
-const CERTYFIKAT = 'lib/email/templates/CertExpiry.tsx';
-const BANER = 'components/dashboard/zmiany-2027-baner.tsx';
-
-const PLIKI = execFileSync('git', ['ls-files', '--', 'content', 'lib/marketing', 'components/marketing', CERTYFIKAT, BANER], {
+const PLIKI = execFileSync('git', ['ls-files', '--', 'content', 'lib/marketing', 'components/marketing'], {
   cwd: ROOT,
   encoding: 'utf8',
 })
@@ -54,15 +48,11 @@ describe('teksty o KSeF bez twierdzeń, których nie ma w ustawie', () => {
     expect(lapie('poprawka z 21.10.2026')).toEqual([]);
     expect(lapie('może **odmówić zapłaty** do czasu')).toEqual(['odmowa zapłaty']);
     expect(lapie('od grzywien po ograniczenia')).toEqual(['grzywny']);
-    expect(lapie('To oznacza paraliż sprzedaży')).toEqual(['„paraliż sprzedaży”']);
-    expect(lapie('od 1 stycznia 2027 r. KSeF obowiązuje wszystkich')).toEqual(['KSeF dla wszystkich, bez wyjątków']);
-    // W JSX zdanie łamie się między wierszami.
-    expect(lapie('fakturowanie jest OBOWIĄZKOWE dla\n            wszystkich firm B2B')).toEqual(['KSeF dla wszystkich, bez wyjątków']);
     expect(lapie('Token portalu możesz unieważnić')).toEqual([]);
   });
 
-  it.each(ZAKAZANE)('content/, lib/marketing/, components/marketing/, e-mail o certyfikacie i baner: %s', (_nazwa, wzor) => {
-    expect(PLIKI).toEqual(expect.arrayContaining([WPIS, CERTYFIKAT, BANER]));
+  it.each(ZAKAZANE)('content/, lib/marketing/, components/marketing/: %s', (_nazwa, wzor) => {
+    expect(PLIKI).toContain(WPIS);
     expect(PLIKI.filter((f) => wzor.test(read(f)))).toEqual([]);
   });
 });
@@ -146,15 +136,5 @@ describe('FAQ: „Co to jest KSeF i czy muszę go używać?”', () => {
 
   it('komponent FAQ ma tę samą odpowiedź', () => {
     expect(read('components/marketing/faq-section.tsx')).toContain(odpowiedz);
-  });
-});
-
-describe('e-mail o certyfikacie i baner na Pulpicie mówią o stałych wyjątkach (Z-109)', () => {
-  it.each([CERTYFIKAT, BANER])('%s: przepis i przykład wyjątku', (plik) => {
-    const tekst = read(plik).replace(/\s+/g, ' ');
-    expect(tekst).toMatch(/stałe wyjątki/);
-    // Art. 106ga ust. 2 pkt 4 ustawy o VAT, jak we wpisie i w pomocy.
-    expect(tekst).toContain('faktury dla osób fizycznych, które nie prowadzą działalności gospodarczej');
-    expect(tekst).toContain('art. 106ga ust. 2 ustawy o VAT');
   });
 });

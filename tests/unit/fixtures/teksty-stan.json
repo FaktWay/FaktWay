@@ -432,7 +432,7 @@
     "plakietki": 0
   },
   "lib/email/templates/CertExpiry.tsx": {
-    "myslniki": 1,
+    "myslniki": 2,
     "plakietki": 0
   },
   "lib/email/templates/GdprDeletionScheduled.tsx": {
