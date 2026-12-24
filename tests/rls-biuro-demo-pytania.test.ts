@@ -107,7 +107,11 @@ async function stany(): Promise<Record<string, number>> {
   const { data, error } = await (await biuro(KLIENT)).rpc('biuro_stan_miesiaca', { p_miesiac: `${MIESIAC}-01`, p_ksef_environment: 'test' });
   if (error) throw error;
   const ile: Record<string, number> = {};
-  for (const w of data as BiuroStanMiesiacaRow[]) ile[`${w.rodzaj}/${stanKlienta(w)}`] = (ile[`${w.rodzaj}/${stanKlienta(w)}`] ?? 0) + 1;
+  for (const w of data as BiuroStanMiesiacaRow[]) {
+    // `false`: miesiąc demo jest zawsze zakończony.
+    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
+    ile[klucz] = (ile[klucz] ?? 0) + 1;
+  }
   return ile;
 }
 const STANY = {
