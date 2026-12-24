@@ -29,7 +29,7 @@ export interface KwotyGr {
 export interface TrescFaktury {
   /** `RodzajFaktury` z KSeF: VAT, ZAL, ROZ, UPR. Korektę mówi `FakturaKsef.korekta`. */
   rodzaj: string;
-  /** `brak`: na fakturze nie ma dnia dostawy; `niejasna`: okres, kilka różnych dni albo data nie do odczytania. */
+  /** `brak`: na fakturze nie ma dnia dostawy, więc był to dzień wystawienia, co potwierdza biuro; `niejasna`: okres, kilka różnych dni albo data nie do odczytania. */
   dostawa: { dzien: string } | 'brak' | 'niejasna';
   /** Różne stawki pozycji, tak jak zapisane („23”, „zw”, „0 WDT”). */
   stawki: string[];
@@ -52,7 +52,7 @@ export interface FakturaKsef extends KwotyGr {
   dataWystawienia: string;
   /** Tylko zwykła faktura sprzedaży, bo inne należą do miesiąca wystawienia; `null` też, gdy jej nie znamy. */
   dataSprzedazy: string | null;
-  // Pola niżej czyta dopiero ocena według reguły R-0092-v8 (Z-088); `porownajZJpk` ich nie używa.
+  // Pola niżej czyta ocena (`ocena-jpk.ts`). `porownajZJpk` tylko je przekazuje: jego różnice i liczby od nich nie zależą.
   /** `null` albo brak pola: program treści tej faktury nie zna (np. zakup ze skrzynki KSeF). */
   tresc?: TrescFaktury | null;
   korekta?: boolean;
