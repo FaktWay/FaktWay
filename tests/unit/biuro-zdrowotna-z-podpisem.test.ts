@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
-const m = vi.hoisted(() => ({ forma: 'ryczalt', przychodGr: 0, tabele: {} as Record<string, Record<string, unknown>[]> }));
+const m = vi.hoisted(() => ({ forma: 'ryczalt', przychodGr: 0, dzien: '10-05', tabele: {} as Record<string, Record<string, unknown>[]> }));
 
 const wersje = () => [
   { id: 'p1', validFrom: '2026-01-01', forma: m.forma, stawkaDomyslna: m.forma === 'ryczalt' ? 1200 : null, zusEtap: 'preferencyjny', zusOd: '2026-01-01', chorobowe: true, nrsZus: null, najem: false },
@@ -34,7 +34,7 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
     ewidencja: {
       rok, braki: [], pominiete: [], ryczaltWRoku: true,
       wiersze: [{
-        lp: 1, dataWpisu: `${rok}-10-05`, dataPrzychodu: `${rok}-10-05`, dowod: 'FV/1', numerKsef: null, krajKontrahenta: null, idKontrahenta: null,
+        lp: 1, dataWpisu: `${rok}-${m.dzien}`, dataPrzychodu: `${rok}-${m.dzien}`, dowod: 'FV/1', numerKsef: null, krajKontrahenta: null, idKontrahenta: null,
         kwotaGr: m.przychodGr, stawkaPb: 1200, uwagi: null, zrodlo: { typ: 'wpis', id: 'w1' },
       }],
     },
@@ -96,12 +96,13 @@ describe('składka zdrowotna z podpisem z pliku: kto widzi kwotę', () => {
   });
 
   it.each([
+    ['ryczałt, styczeń 2026 z kwot 2026 r.', 'ryczalt', '2026-01', 1_500_000, 49_835],
     ['ryczałt, do 60 tys. zł', 'ryczalt', '2026-10', 4_500_000, 49_835],
     ['ryczałt, do 300 tys. zł', 'ryczalt', '2026-10', 15_000_000, 83_058],
     ['ryczałt, ponad 300 tys. zł', 'ryczalt', '2026-10', 31_000_000, 149_504],
     ['skala, minimum za luty 2027', 'skala', '2027-02', 100_000, 44_550],
   ])('%s: pracownik biura ma kwotę, klient i obcy pracownik nie', async (_opis, forma, miesiac, przychodGr, kwotaGr) => {
-    Object.assign(m, { forma, przychodGr });
+    Object.assign(m, { forma, przychodGr, dzien: `${miesiac.slice(5)}-05` });
     expect((await zdrowotna(miesiac, 'pracownik')).pozycja).toMatchObject({ ok: true, kwotaGr });
 
     for (const osoba of [undefined, 'z-innego-biura']) {

@@ -12,6 +12,8 @@ import {
   ZUS_SKLADKI_2026,
 } from './zrodla';
 
+const NA_2027 = 'Pewność średnia: przepis w brzmieniu odczytanym 23.12.2026, a ZUS nie ogłosił jeszcze składek na 2027 r.';
+
 const RYCZALT_2027 =
   'Za cały 2027 r., także za styczeń: art. 81 ust. 2f ustawy o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461) ' +
   'liczy kwotę od przeciętnego wynagrodzenia „w czwartym kwartale roku poprzedniego”, a za IV kw. 2026 r. GUS ogłosi je w styczniu 2027 r.';
@@ -22,7 +24,7 @@ const RYCZALT_2027 =
  *
  * Reguła pewności: liczba potwierdzona w źródle NA 2027 r. ma `wysoka`;
  * stawka ustawowa bez komunikatu na 2027 r. ma `srednia` i powód w `uwagi`.
- * Sekcja z podpisem ma `wysoka`: reguła potwierdza przepis także na 2027 r.
+ * Podpis księgowej AI tej pewności nie podnosi.
  * Czego jeszcze nie ogłoszono, ma `wartosc: null` (fail-closed) z terminem,
  * kiedy się pojawi. Kwoty zdrowotnej na ryczałcie znamy dopiero w styczniu
  * 2027 r. (komunikat GUS o IV kw. 2026).
@@ -82,15 +84,16 @@ export const PARAMETRY_2027: ParametryRoku = {
   },
   zdrowotna: {
     liczby: {
-      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'wysoka', {
+      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”.',
+        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”. ' + NA_2027,
       }),
-      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'wysoka', {
+      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Przy podatku liniowym „wynosi 4,9 % podstawy wymiaru składki, jednak nie mniej niż kwota odpowiadająca 9 %: ' +
-          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”.',
+          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”. ' +
+          NA_2027,
       }),
       przecietneWynagrodzenieIvKw: nieznana(
         'gr',
@@ -99,22 +102,24 @@ export const PARAMETRY_2027: ParametryRoku = {
       ryczaltDo60Tys: nieznana('gr', RYCZALT_2027),
       ryczaltDo300Tys: nieznana('gr', RYCZALT_2027),
       ryczaltPonad300Tys: nieznana('gr', RYCZALT_2027),
-      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'wysoka', {
+      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
           '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe, jeżeli nie ' +
-          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”.',
+          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”. ' +
+          NA_2027,
       }),
-      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
+      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł.',
+        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł. ' + NA_2027,
       }),
-      minimalna: liczba(44_550, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2027}`, 'wysoka', {
+      minimalna: liczba(44_550, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2027}`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Skala i liniowy, od lutego 2027 do stycznia 2028: 9 % z 4 950 zł, czyli minimalnego wynagrodzenia z pierwszego dnia ' +
-          'roku składkowego. Za styczeń 2027 r. obowiązuje minimum z 2026 r. (432,54 zł).',
+          'roku składkowego. Za styczeń 2027 r. obowiązuje minimum z 2026 r. (432,54 zł). ' +
+          NA_2027,
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
