@@ -260,7 +260,7 @@ describe('oświadczenie przed płatnością', () => {
 
   it('bez oświadczenia nie ma przekierowania do Stripe', async () => {
     const { startCheckoutAction } = await import('@/app/(dashboard)/settings/billing/actions');
-    await expect(startCheckoutAction('monthly')).rejects.toThrow('redirect:/settings/billing?error=statement-required');
+    await expect(startCheckoutAction('monthly', undefined, undefined, 't-1')).rejects.toThrow('redirect:/settings/billing?error=statement-required');
     const checkout = await import('@/lib/stripe/checkout');
     expect(checkout.createCheckoutSession).not.toHaveBeenCalled();
   });

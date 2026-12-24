@@ -26,6 +26,7 @@ import { shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import { fetchSettledAdvancesTotals, type SettledAdvanceTotals } from '@/lib/invoices/settled-advances';
@@ -34,7 +35,7 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readAllById } from '@/lib/pagination/keyset';
 
 const KOLUMNY =
-  'id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, invoice_kind, invoice_type, advance_invoice_ids, ' +
+  `id, direction, ksef_number, internal_number, issue_date, sale_date, net_total, vat_total, currency, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}, invoice_kind, invoice_type, advance_invoice_ids, ` +
   'buyer_nip, buyer_name:buyer_data->>name, seller_nip, seller_name:seller_data->>name, inbox_seller_name:fa3_data->seller->>name, ' +
   'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, margin:fa3_data->annotations->>marginScheme, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ' +
   'receipt:fa3_data->receipt, ksef_fp:fa3_data->ksefMarkers->>fp, ksef_environment, parent_invoice_id, ' +
@@ -52,6 +53,7 @@ interface WierszFaktury extends WierszKorekty {
   vat_total: number | string | null;
   currency: string | null;
   origin: string;
+  numer_z_oryginalu: string | null;
   advance_invoice_ids: string[] | null;
   buyer_nip: string | null;
   buyer_name: string | null;
@@ -229,7 +231,7 @@ export async function czytajFakturyFirmy(
     return {
       kierunek: sprzedaz ? 'sprzedaz' : 'zakupy',
       numerKsef: w.ksef_number,
-      numerDokumentu: w.internal_number,
+      numerDokumentu: numerDokumentu(w),
       kontrahent: sprzedaz ? w.buyer_name : (w.seller_name ?? w.inbox_seller_name),
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,

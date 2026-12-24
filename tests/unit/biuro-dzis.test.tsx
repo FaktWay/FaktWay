@@ -210,6 +210,73 @@ describe('podsumowanie', () => {
   });
 });
 
+describe('starsze miesiące', () => {
+  const starsze = (n: number, miesiac: string) => ({ starsze_pytania: n, najstarszy_miesiac_pytan: `${miesiac}-01` });
+  const wiersze = () => [...host.querySelectorAll('a[href^="/biuro?"]')].map((a) => [a.textContent, a.getAttribute('href')]);
+
+  it.each([
+    ['najstarszy u pierwszej firmy', starsze(1, '2026-10'), starsze(2, '2026-11')],
+    ['najstarszy u dalszej firmy', starsze(2, '2026-11'), starsze(1, '2026-10')],
+  ])('dwie firmy dają jeden wiersz z linkiem do najstarszego miesiąca: %s', async (_, pierwsza, dalsza) => {
+    await otworz([wiersz(), wiersz(pierwsza), wiersz(), wiersz(dalsza)], '2026-12');
+    expect(wiersze()).toEqual([
+      ['Starsze miesiące: 3 pytania u 2 klientów, najstarsze z października 2026', '/biuro?miesiac=2026-10'],
+    ]);
+  });
+
+  it('stoi pod zdaniami podsumowania, przed terminami i listą', async () => {
+    await otworz([wiersz({ ...DECYZJA, ...starsze(1, '2026-10') })]);
+    const kolejnosc = [...host.querySelectorAll('[data-podsumowanie], a[href^="/biuro?"], h2')].map((e) => e.id || e.tagName);
+    expect(kolejnosc).toEqual(['DIV', 'A', 'dzis-terminy', 'dzis-do_decyzji']);
+  });
+
+  it('bez starszych pytań wiersza nie ma, także gdy są pytania z wybranego miesiąca', async () => {
+    await otworz([wiersz(), wiersz(CZEKA)]);
+    expect(wiersze()).toEqual([]);
+    expect(tekst()).not.toContain('Starsze miesiące');
+  });
+
+  it.each([
+    [[1], '1 pytanie u 1 klienta, z października 2026'],
+    [[2], '2 pytania u 1 klienta, najstarsze z października 2026'],
+    [[5], '5 pytań u 1 klienta, najstarsze z października 2026'],
+    [[21, 1], '22 pytania u 2 klientów, najstarsze z października 2026'],
+    [[1, 1, 1, 1, 1], '5 pytań u 5 klientów, najstarsze z października 2026'],
+  ])('odmiana pytań i klientów: %j', async (liczby, koniec) => {
+    await otworz(liczby.map((n) => wiersz(starsze(n, '2026-10'))));
+    expect(wiersze()).toEqual([[`Starsze miesiące: ${koniec}`, '/biuro?miesiac=2026-10']]);
+  });
+
+  it.each([
+    ['2026-01', 'ze stycznia 2026'],
+    ['2026-02', 'z lutego 2026'],
+    ['2026-08', 'z sierpnia 2026'],
+    ['2026-09', 'z września 2026'],
+  ])('przyimek przed miesiącem %s', async (miesiac, koniec) => {
+    await otworz([wiersz(starsze(1, miesiac))]);
+    expect(wiersze()).toEqual([[`Starsze miesiące: 1 pytanie u 1 klienta, ${koniec}`, `/biuro?miesiac=${miesiac}`]]);
+  });
+
+  it('przełom roku: w styczniu 2027 najstarsze pytanie jest z grudnia 2026', async () => {
+    vi.setSystemTime(new Date('2027-02-10T12:00:00Z'));
+    await otworz([wiersz(starsze(2, '2026-12'))], '2027-01');
+    expect(tekst()).toContain('Sprawy klientów biura, styczeń 2027.');
+    expect(wiersze()).toEqual([
+      ['Starsze miesiące: 2 pytania u 1 klienta, najstarsze z grudnia 2026', '/biuro?miesiac=2026-12'],
+    ]);
+  });
+
+  it('firma z samymi starszymi pytaniami nie jest na liście pracy ani wśród czekających, a odczyt jest jeden', async () => {
+    await otworz([wiersz(starsze(3, '2026-10')), wiersz({ nazwa: 'Beta', ...DECYZJA })]);
+    expect(wiersze()).toHaveLength(1);
+    expect(nazwy()).toEqual(['Beta']);
+    expect(podsumowanie()).toEqual(['2 działalności: 1 gotowa, 0 czeka na odpowiedź, 1 do Twojej decyzji']);
+    expect(wywolaniaStanu()).toHaveLength(1);
+    // Poza `moje_biura` (dostęp do panelu) nie ma żadnego innego zapytania.
+    expect(new Set(mocks.rpc.mock.calls.map(([nazwa]) => nazwa))).toEqual(new Set(['moje_biura', 'biuro_stan_miesiaca']));
+  });
+});
+
 describe('lista pracy', () => {
   it('kolejność: do decyzji, czeka od najstarszego pytania, brak dokumentów, bez KSeF', async () => {
     await otworz([

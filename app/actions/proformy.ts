@@ -15,7 +15,7 @@ import { quotePdfFilename, quotePdfInput, renderQuotePdf } from '@/lib/proformy/
 import { quoteDraftSchema, quoteIssueDateError, type QuoteDraftInput } from '@/lib/proformy/schemat';
 import { QUOTE_TEXTS, quoteEmailLimitMessage, quoteIssuedLockedMessage } from '@/lib/proformy/teksty';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { ActionAuthError, requireUserAndActiveOrg, type AuthContext } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireUserAndActiveOrg, type AuthContext, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 /**
  * Proforma i oferta (plan kompletnej aplikacji, krok 2.4): szkic, wystawienie,
@@ -58,9 +58,9 @@ function rpcClient(supabase: AuthContext['supabase']): SupabaseClient {
   return supabase as unknown as SupabaseClient;
 }
 
-async function writerContext(): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
+async function writerContext(formTenant?: FormTenantCheck): Promise<{ ok: true; ctx: AuthContext } | { ok: false; error: string }> {
   try {
-    const ctx = await requireUserAndActiveOrg();
+    const ctx = await requireUserAndActiveOrg(formTenant);
     if (!canWriteQuotes(ctx.role)) return { ok: false, error: QUOTE_TEXTS.role };
     return { ok: true, ctx };
   } catch (err) {
@@ -81,9 +81,9 @@ async function whyNotDraft(supabase: AuthContext['supabase'], tenantId: string, 
  * trafienia GUS z zapisem do bazy). Dokument dalej bierze kontrahenta
  * wyłącznie z bazy firmy, więc identyfikator czytamy z bazy klientem z sesji.
  */
-export async function addQuoteContractorAction(nip: string): Promise<AddQuoteContractorResult> {
+export async function addQuoteContractorAction(nip: string, expectedTenantId: string): Promise<AddQuoteContractorResult> {
   const clean = (typeof nip === 'string' ? nip : '').replace(/\D/g, '');
-  const auth = await writerContext();
+  const auth = await writerContext({ expectedTenantId });
   if (!auth.ok) return { success: false, error: auth.error };
   const lookup = await lookupBuyerAction(clean);
   if (!lookup.success) return { success: false, error: lookup.error };

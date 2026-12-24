@@ -8,21 +8,34 @@ import { setActiveOrganizationAction } from '@/app/actions/organizations';
 import { Button } from '@/components/ui/button';
 
 /**
- * „Otwórz” na ekranie „Moi klienci”: ta sama akcja co przełączanie w „Moje
+ * „Otwórz” na ekranie „Moi klienci” oraz „Otwórz dokumenty klienta” i „Otwórz dokument”
+ * w „Miesiącu klienta” biura: ta sama akcja co przełączanie w „Moje
  * firmy” (sesja po 2FA, członkostwo sprawdzone w bazie, ciasteczko aktywnej
- * firmy), potem pulpit tej firmy. Przycisk, nie link: link z przełączeniem
+ * firmy), potem pulpit tej firmy albo strona `cel`. Przycisk, nie link: link z przełączeniem
  * firmy byłby żądaniem GET ze skutkiem, które `next/link` potrafi wywołać
  * samym wstępnym pobraniem.
  */
-export function OtworzFirme({ organizationId, nazwa }: { organizationId: string; nazwa: string }) {
+export function OtworzFirme({ organizationId, nazwa, cel = '/dashboard', tekst = 'Otwórz', etykieta = `Otwórz firmę ${nazwa}` }: {
+  organizationId: string;
+  nazwa: string;
+  /** Strona, która otwiera się tylko w aktywnej firmie. */
+  cel?: string;
+  tekst?: string;
+  etykieta?: string;
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
   const otworz = () => {
     startTransition(async () => {
-      const wynik = await setActiveOrganizationAction(organizationId);
-      if (wynik.success) router.push('/dashboard');
-      else toast.error(wynik.error);
+      try {
+        const wynik = await setActiveOrganizationAction(organizationId);
+        if (wynik.success) router.push(cel);
+        else toast.error(wynik.error);
+      } catch {
+        // Bez tego utrata połączenia zamieniłaby ekran na stronę błędu.
+        toast.error('Nie udało się otworzyć firmy. Sprawdź połączenie i spróbuj ponownie.');
+      }
     });
   };
 
@@ -32,10 +45,10 @@ export function OtworzFirme({ organizationId, nazwa }: { organizationId: string;
       variant="outline"
       className="w-full sm:w-auto [@media(pointer:coarse)]:h-11"
       disabled={pending}
-      aria-label={`Otwórz firmę ${nazwa}`}
+      aria-label={etykieta}
       onClick={otworz}
     >
-      {pending ? 'Otwieram…' : 'Otwórz'}
+      {pending ? 'Otwieram…' : tekst}
     </Button>
   );
 }

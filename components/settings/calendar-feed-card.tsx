@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { RiFileCopyLine, RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { createCalendarFeedAction, deleteCalendarFeedAction } from '@/components/settings/calendar-feed-actions';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input';
  * Wygląd jak pozostałe wiersze „Firmy”: etykieta i opis po lewej, akcje pod nimi.
  */
 export function CalendarFeedCard({ initialActive }: { initialActive: boolean }) {
+  const firma = useFirmaKarty();
   const [active, setActive] = useState(initialActive);
   const [url, setUrl] = useState<string | null>(null);
   const [stepUp, setStepUp] = useState<string | null>(null);
@@ -26,7 +28,7 @@ export function CalendarFeedCard({ initialActive }: { initialActive: boolean }) 
   const create = () => {
     setStepUp(null);
     startTransition(async () => {
-      const result = await createCalendarFeedAction();
+      const result = await createCalendarFeedAction(firma);
       if (result.success) {
         setActive(true);
         setUrl(result.url);
@@ -41,7 +43,7 @@ export function CalendarFeedCard({ initialActive }: { initialActive: boolean }) 
 
   const remove = () => {
     startTransition(async () => {
-      const result = await deleteCalendarFeedAction();
+      const result = await deleteCalendarFeedAction(firma);
       if (result.success) {
         setActive(false);
         setUrl(null);

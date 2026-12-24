@@ -22,6 +22,8 @@ export function czegoBrakuje(w: BiuroStanMiesiacaRow): string {
   const zatwierdzony = e.zatwierdzenie === 'zrobione';
 
   if (braki.length === 0) {
+    // Miesiąca spółki nikt nie zatwierdza (etapy()), więc na nic nie czeka.
+    if (e.zatwierdzenie === undefined) return 'Niczego nie brakuje.';
     return `Niczego nie brakuje, miesiąc ${zatwierdzony ? 'jest zatwierdzony' : 'czeka na zatwierdzenie'}.`;
   }
   return `${zatwierdzony ? 'Miesiąc jest zatwierdzony, ale brakuje' : 'Brakuje'}: ${braki.join(', ')}.`;

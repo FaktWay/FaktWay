@@ -8,8 +8,9 @@
  * - Data przychodu: dzień sprzedaży, nie później niż wystawienie
  *   (`kpirSaleEventDate`, jak w KPiR). Korekta wchodzi różnicą w dniu swojego
  *   wystawienia.
- * - Rozliczenie (ROZ) jest pomniejszone o rozliczone zaliczki, jak w KPiR
- *   (`kpirRevenueNet`), więc zaliczki się nie dublują.
+ * - Zaliczka jest przychodem tylko w miesiącu wykonania zamówienia (D36,
+ *   `zaliczki.ts`). Rozliczenie (ROZ) jest pomniejszone o zaliczki, które były
+ *   przychodem, a poza tym wchodzi w pełnej kwocie, więc nic się nie dubluje.
  * - Faktura do paragonu (FP) nie jest przychodem: sprzedaż wchodzi z raportu kasy.
  *   FP jest poza ewidencją (`pominiete`), gdy raporty kasy z miesiąca paragonu
  *   obejmują kwotę faktur do paragonów z tego miesiąca (`pokrycieFakturDoParagonu`,
@@ -30,6 +31,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt } from '@/lib/format/pl';
 import { NAZWY_FORM, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { brakPowiazaniaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem, type BezPowiazaniaZaliczki, type GrupaZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 /** Słownik K_9 JPK_EWP(4) w punktach bazowych: 17, 15, 14, 12,5, 12, 10, 8,5, 5,5 i 3 %. */
 export const STAWKI_JPK_EWP_PB = [1700, 1500, 1400, 1250, 1200, 1000, 850, 550, 300] as const;
@@ -67,8 +69,19 @@ export interface FakturaEwidencji {
    * nazwa i adres nabywcy dla KPiR (K7: K_5A, K_5B).
    */
   kontrahent: { kraj: string | null; identyfikator: string | null; nazwa?: string | null; adres?: string | null };
-  /** Rozliczenie: netto zaliczek rozliczonych tą fakturą, w groszach waluty faktury. */
+  /**
+   * Rozliczenie: netto rozliczonych zaliczek, które były przychodem (z miesiąca
+   * wykonania, D36), w groszach waluty faktury; o tyle rozliczenie jest pomniejszone.
+   */
   rozliczoneZaliczkiGr: number;
+  /** Rozliczenie: zaliczki z innych miesięcy, które przychodem nie były (D36), do uwag. */
+  zaliczkiPozaPrzychodem?: GrupaZaliczek | null;
+  /** Zaliczka: dzień wykonania (dzień przychodu faktury rozliczającej); bez niego zaliczka czeka i nie jest przychodem (D36). */
+  zaliczkaRozliczonaDnia?: string | null;
+  /** Korekta faktury zaliczkowej: nie zmienia przychodu (D36). */
+  korektaZaliczki?: boolean;
+  /** Dokument zaliczki, którego FaktWay nie rozliczy (import bez powiązań, różne waluty): zawsze brak. */
+  bezPowiazania?: BezPowiazaniaZaliczki | null;
   /** Pozycje, gdy choć jedna ma własną stawkę ryczałtu; null, gdy żadna nie ma. */
   pozycje: Array<{ nettoGr: number; stawkaRyczaltu: number | string | null }> | null;
 }
@@ -396,10 +409,7 @@ function uwagiFaktury(f: FakturaEwidencji): string[] {
       : ['Korekta (różnica)'];
   }
   if (f.rodzaj === 'zaliczka') return ['Zaliczka'];
-  if (f.rodzaj === 'rozliczenie' && f.rozliczoneZaliczkiGr !== 0) {
-    return [`Rozliczenie, pomniejszone o zaliczki ${kwotaTekst(f.rozliczoneZaliczkiGr)} ${f.waluta}`];
-  }
-  return [];
+  return uwagiRozliczenia(f, kwotaTekst);
 }
 
 const wRoku = (dzien: string, rok: number) => dzien.slice(0, 4) === String(rok);
@@ -511,10 +521,20 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       braki.push({ dzien, dokument: f.numer, komunikat: brakFakturyZImportu(f.numer, dzien, f.niepewnyImport, 'ewidencji') });
       continue;
     }
+    // Przed FP: rozliczenie z importu do paragonu też może mieć samą resztę po zaliczkach, choć raport kasy ją pokrywa.
+    if (f.bezPowiazania) {
+      braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'ewidencji') });
+      continue;
+    }
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'ewidencji', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
+      continue;
+    }
+    const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);
+    if (pozaPrzychodem) {
+      pominiete.push({ numer: f.numer, dzien, powod: pozaPrzychodem });
       continue;
     }
 

@@ -22,16 +22,21 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audyt }));
+vi.mock('@/lib/api/v1/availability', async (orig) => ({
+  ...(await orig<typeof import('@/lib/api/v1/availability')>()),
+  isPublicApiEnabled: async () => true,
+}));
+vi.mock('@/lib/webhooks/network', () => ({ resolveHost: async () => [], httpsTransport: vi.fn() }));
 vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
   ...(await orig<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,
 }));
 vi.mock('@/lib/supabase/server', () => {
-  const zapytanie = (dane: unknown) => {
+  const zapytanie = (dane: unknown, wiersze: unknown[] | null = null) => {
     const q: Record<string, unknown> = {};
-    for (const n of ['select', 'eq', 'is', 'in', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
+    for (const n of ['select', 'eq', 'is', 'in', 'gt', 'not', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) q[n] = () => q;
     q.maybeSingle = q.single = async () => ({ data: dane, error: null });
-    q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok);
+    q.then = (ok: (w: unknown) => unknown) => Promise.resolve({ data: wiersze, error: null }).then(ok);
     return q;
   };
   const user = { id: 'u-1', email: 'osoba@example.test', factors: [{ id: 'f', factor_type: 'totp', status: 'verified' }] };
@@ -51,7 +56,8 @@ vi.mock('@/lib/supabase/server', () => {
       },
       from: (tabela: string) => {
         m.sesja.push(tabela);
-        return zapytanie(null);
+        const dostep = { id: 'dostep', tenant_id: B };
+        return tabela === 'accountant_access' ? zapytanie(dostep, [dostep]) : zapytanie(null);
       },
       rpc: async (nazwa: string) => {
         m.sesja.push(`rpc:${nazwa}`);
@@ -111,10 +117,34 @@ const AKCJE: Array<[string, Akcja]> = [
   ['cofnięcie zapłaty podatku', async (f) => (await import('@/app/actions/bank-statement')).undoBankTaxPaymentAction(ID_A, f)],
   ['zapłata kosztu z wyciągu', async (f) => (await import('@/app/actions/bank-statement')).confirmBankExpensePaymentAction({ ...PRZELEW, expenseIds: [ID_A], matchKind: 'manual' }, f)],
   ['cofnięcie zapłaty kosztu', async (f) => (await import('@/app/actions/bank-statement')).undoBankExpensePaymentAction(ID_A, f)],
+  ['zaproszenie do firmy', async (f) => (await import('@/app/actions/organizations')).inviteMemberAction({ email: 'nowy@example.test', role: 'admin' }, f)],
+  ['cofnięcie zaproszenia', async (f) => (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', f)],
+  ['przyjęcie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).approveJoinRequestAction('33333333-3333-4333-8333-333333333333', 'member', f)],
+  ['odrzucenie prośby o dostęp', async (f) => (await import('@/app/actions/organizations')).denyJoinRequestAction('33333333-3333-4333-8333-333333333333', f)],
+  ['zmiana roli', async (f) => (await import('@/app/actions/organizations')).changeMembershipRoleAction({ membershipId: '33333333-3333-4333-8333-333333333333', newRole: 'member' }, f)],
+  ['link dla księgowej', async (f) => (await import('@/components/settings/accountant-actions')).createAccountantTokenAction({ name: 'Anna', email: 'anna@example.test', accessLevel: 'download', validForDays: 30 }, f)],
+  ['odwołanie linku księgowej', async (f) => (await import('@/components/settings/accountant-actions')).revokeAccountantTokenAction(ID_A, f)],
+  ['adres kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).createCalendarFeedAction(f)],
+  ['usunięcie adresu kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).deleteCalendarFeedAction(f)],
+  ['klucz API', async (f) => (await import('@/components/settings/api-keys-actions')).createCompanyKeyAction({ name: 'Program', scopes: ['invoices:read'] }, f)],
+  ['odwołanie klucza API', async (f) => (await import('@/components/settings/api-keys-actions')).revokeCompanyKeyAction(ID_A, f)],
+  ['webhook', async (f) => (await import('@/components/settings/webhooks-actions')).createWebhookAction({ url: 'https://hooks.example.com/f', events: ['invoice.ksef_accepted'] }, f)],
+  ['usunięcie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).deleteWebhookAction(ID_A, f)],
+  ['włączenie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).enableWebhookAction(ID_A, f)],
+  ['domyślne ustawienia faktury', async (f) => (await import('@/app/actions/invoice-defaults')).saveInvoiceDefaultsAction({ paymentMethod: null, paymentDays: 14, accountantCopyEmail: null }, f)],
+  ['przywrócenie ustawień faktury', async (f) => (await import('@/app/actions/invoice-defaults')).resetInvoiceDefaultsAction(f)],
+  ['szablon maila', async (f) => (await import('@/app/actions/invoice-email-template')).saveInvoiceEmailTemplateAction({ subject: 'Faktura {numer}', body: 'Dzień dobry, faktura {numer}' }, f)],
+  ['przywrócenie szablonu maila', async (f) => (await import('@/app/actions/invoice-email-template')).resetInvoiceEmailTemplateAction(f)],
+  ['seria numeracji', async (f) => (await import('@/app/actions/numeracja')).createInvoiceSeriesAction({ name: 'Sklep', pattern: '', firstNumber: 1, defaultKinds: [] }, f)],
+  ['ustawienia przypomnień', async (f) => (await import('@/app/actions/reminders')).updateReminderSettingsAction({} as never, f)],
+  ['domyślna seria', async (f) => (await import('@/app/actions/numeracja')).setDefaultInvoiceSeriesAction(ID_A, 'regular', f)],
+  ['ukrycie serii', async (f) => (await import('@/app/actions/numeracja')).setInvoiceSeriesActiveAction(ID_A, false, f)],
+  ['usunięcie serii', async (f) => (await import('@/app/actions/numeracja')).deleteInvoiceSeriesAction(ID_A, f)],
+  ['kontrahent z proformy', async (f) => (await import('@/app/actions/proformy')).addQuoteContractorAction('5252241585', f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook', 'seria numeracji']);
 
 /** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
 beforeAll(async () => {
@@ -132,6 +162,16 @@ beforeAll(async () => {
   await import('@/app/actions/ksiegowosc-ten-miesiac');
   await import('@/app/actions/faktury-spoza-ksef');
   await import('@/app/actions/bank-statement');
+  await import('@/app/actions/organizations');
+  await import('@/components/settings/accountant-actions');
+  await import('@/components/settings/calendar-feed-actions');
+  await import('@/components/settings/api-keys-actions');
+  await import('@/components/settings/webhooks-actions');
+  await import('@/app/actions/invoice-defaults');
+  await import('@/app/actions/invoice-email-template');
+  await import('@/app/actions/numeracja');
+  await import('@/app/actions/reminders');
+  await import('@/app/actions/proformy');
 }, 120_000);
 
 beforeEach(() => {
@@ -139,6 +179,7 @@ beforeEach(() => {
   m.serwis = [];
   m.audyt.mockReset();
   m.aktywna = B;
+  vi.stubEnv('WEBHOOK_SECRETS_ENCRYPTION_KEY', 'k'.repeat(44));
 });
 
 describe.each(AKCJE)('%s', (nazwa, akcja) => {
@@ -165,4 +206,31 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
     if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
+});
+
+describe('uzupełnienie NIP-u firmy', () => {
+  // Osobno: akcja nie idzie przez `requireOrgRole`, a NIP-u nie da się potem nią zmienić.
+  const FIRMA = { nip: '1234567890', name: 'Firma A', street: 'Testowa', buildingNumber: '1', localNumber: '', postalCode: '00-001', city: 'Warszawa' };
+  const uzupelnij = async (firma: string) => (await import('@/app/actions/organizations')).completeCompanyNipAction(FIRMA as never, firma);
+
+  it.each([['karta firmy A', A], ['brak firmy', undefined as unknown as string], ['pusta firma', '']])('%s przy aktywnej B: odmowa bez odczytu i zapisu', async (_opis, firma) => {
+    expect(await uzupelnij(firma)).toEqual({ success: false, error: expect.stringContaining('Aktywna firma zmieniła się od otwarcia formularza.') });
+    expect({ sesja: m.sesja, serwis: m.serwis }).toEqual({ sesja: [], serwis: [] });
+  });
+
+  it('karta aktywnej firmy: NIP zapisuje się w niej', async () => {
+    expect(await uzupelnij(B)).toEqual({ success: true });
+    expect(m.serwis).toEqual(['memberships', 'tenants']);
+  });
+});
+
+it('cofnięcie zaproszenia, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
+  const wynik = await (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', B);
+  expect(wynik).toEqual({ success: false, error: expect.stringContaining('nie da się cofnąć') });
+  expect(m.audyt).not.toHaveBeenCalled();
+});
+
+it('wykluczenie z przypomnień kontrahenta, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
+  const wynik = await (await import('@/app/actions/reminders')).toggleContractorRemindersAction('33333333-3333-4333-8333-333333333333', true);
+  expect(wynik).toEqual({ success: false, error: expect.stringContaining('Nie znaleziono tego kontrahenta w aktywnej firmie') });
 });
