@@ -70,6 +70,7 @@ describe('komunikat na pulpicie', () => {
     expect(tekst).toMatch(/450 zł/);
     expect(tekst).toMatch(/faktur\S* uproszczon/i);
     expect(tekst).toMatch(/31 grudnia 2026/);
+    expect(tekst).toMatch(/Zostają stałe wyjątki, np\. faktury dla osób fizycznych/);
     // Numer KSeF w przelewie dotyczy czynnych podatników VAT, nie wszystkich „przelewów między firmami”.
     expect(tekst).toMatch(/czynni podatnicy VAT/i);
     expect(tekst).not.toMatch(/przelewach między firmami/i);
