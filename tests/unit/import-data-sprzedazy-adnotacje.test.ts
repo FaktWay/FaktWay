@@ -13,6 +13,7 @@ vi.mock('@/lib/supabase/admin', async () => {
 });
 
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { exportScopeFor } from '@/lib/exports/export-scope';
 import { generateJpkFa } from '@/lib/exports/jpk-fa-generator';
 import { validateJpkFa } from '@/lib/exports/jpk-fa-validator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
@@ -413,6 +414,37 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     expect(v7m).toContain('<DowodSprzedazy>FV/STARA/2</DowodSprzedazy>');
     expect((await validateJpkV7m(v7m)).errors).toEqual([]);
     for (const plik of [fa, v7m]) expect(plik).not.toMatch(/#47;|#x2F;/);
+  });
+
+  // Zakup z importu nie jest źródłem `DowodZakupu`: JPK_V7M bierze zakupy z kosztów, a koszt z KSeF
+  // powstaje tylko z faktury `ksef_inbox` (odmowa dla importu: `auto-categorize-dedupe`, „Z-084”).
+  it.each(['FV&#47;ZAKUP/1', 'FV&#x2F;ZAKUP/1'])('Z-084: zakup z dawnym zapisem %s po uzupełnieniu: eksporty zakupów mają numer z oryginału, a JPK_V7M go nie wykazuje', async (zapis) => {
+    await importXml(xml23('FV/SPRZEDAZ/1'));
+    const xml = xml23('FV/ZAKUP/1');
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef, direction: 'incoming' });
+    const row = stored('FV/ZAKUP/1');
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    Object.assign(row, { internal_number: zapis, fa3_data: { import: meta, parsed } });
+    expect((await importXml(xml, { ksef, direction: 'incoming' })).invoicesFailed).toBe(0);
+    expect(row.fa3_data).toHaveProperty('annotations');
+
+    const okres = { tenantId: T, periodStart: '2026-09-01', periodEnd: '2026-09-30' };
+    const zakupy = await fetchInvoicesForExport({ ...okres, direction: 'received' });
+    expect(zakupy.receivedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV/ZAKUP/1']);
+
+    // Zakres jak w `exports-generate` dla JPK_V7M.
+    const zakres = exportScopeFor('jpk_v7m');
+    const dane = await fetchInvoicesForExport({ ...okres, direction: zakres.invoiceDirection, includeExpenses: zakres.includeExpenses, okresVat: true });
+    expect(dane.expenses).toEqual([]);
+    const v7m = generateJpkV7m({
+      issuer: { nip: NIP, name: 'Firma testowa', email: 'biuro@example.test', taxOfficeCode: '1433' },
+      periodStart: okres.periodStart, periodEnd: okres.periodEnd, issuedInvoices: dane.issuedInvoices, expenses: dane.expenses,
+      generatedAt: new Date('2026-10-01T10:00:00Z'),
+    });
+    expect((await validateJpkV7m(v7m)).errors).toEqual([]);
+    expect(v7m).toContain('<DowodSprzedazy>FV/SPRZEDAZ/1</DowodSprzedazy>');
+    expect(v7m).not.toMatch(/DowodZakupu|ZAKUP\/1/);
   });
 
   it('Z-084: numer wpisany ręcznie z „&#47;” zostaje w danych do JPK dosłownie', async () => {

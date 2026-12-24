@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from 'xmlbuilder2';
 
 import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
 
@@ -125,5 +126,16 @@ describe('Z-084: numerDokumentu', () => {
   ])('numer z importu %s to %s, a wpisany ręcznie zostaje', (internal_number, numer) => {
     expect(numerDokumentu({ internal_number, origin: 'ksef_import', notes: null })).toBe(numer);
     expect(numerDokumentu({ internal_number, origin: 'app', notes: null })).toBe(internal_number);
+  });
+});
+
+// Od tego zależy, które pliki JPK sprzed Z-084 miały zły numer (runbook `synchronizacja-historii-ksef.md`).
+describe('Z-084: dawny zapis numeru wpisany do pliku przez xmlbuilder2', () => {
+  it.each([
+    ['dziesiętny zostaje odwołaniem, czyli „/”', 'FV&#47;1', 'FV&#47;1'],
+    ['szesnastkowy ma zakodowany „&”, czyli dosłowne „&#x2F;”', 'FV&#x2F;1', 'FV&amp;#x2F;1'],
+  ])('%s', (_opis, zapis, wPliku) => {
+    // Surowy tekst: czytnik `xmlbuilder2` rozkodowuje dwa razy i ukryłby różnicę.
+    expect(create().ele('Numer').txt(zapis).end()).toContain(`<Numer>${wPliku}</Numer>`);
   });
 });
