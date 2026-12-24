@@ -99,7 +99,7 @@ export async function widziKwotyBiura(tenantId: string, userId: string): Promise
  * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
  * (`domyslnyMiesiacBiura`), a wcześniejszy tylko z wierszem w `biuro_miesiace`. Błąd odczytu i zła data rzucają.
  */
-async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
+export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
   const biuro = await powiazanie(tenantId, 'created_at');
   if (biuro === null) return false;
   if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return true;

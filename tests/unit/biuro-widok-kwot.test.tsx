@@ -31,7 +31,7 @@ const m = vi.hoisted(() => ({
   tryb: 'prawdziwe',
   vat: null as unknown,
   pushe: [] as { title: string; body: string }[],
-  maile: [] as { tytul: string; tresc: string }[],
+  maile: [] as { tytul: string; tresc: string; adres: string; bezZdaniaOZaplacie?: true }[],
   dzwonki: [] as unknown[],
   sentry: vi.fn(),
   profil: {} as Record<string, unknown>,
@@ -126,7 +126,7 @@ vi.mock('@/lib/push/sender', () => ({
   },
 }));
 vi.mock('@/lib/email/send', () => ({
-  sendTerminRozliczeniaEmail: async (_e: string, p: { tytul: string; tresc: string }) => {
+  sendTerminRozliczeniaEmail: async (_e: string, p: (typeof m.maile)[number]) => {
     m.maile.push(p);
     return { sent: true, messageId: 'm1' };
   },
@@ -156,15 +156,19 @@ vi.mock('@/components/ksiegowosc/ten-miesiac-akcje', () => ({
 vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
 vi.mock('@/components/ksiegowosc/vat-akcje', () => ({ NadwyzkaPoprzednia: (p: object) => <span data-pole-nadwyzki>{JSON.stringify(p)}</span> }));
 
-/** Baza w pamięci: filtry `eq` i `in` działają, reszta łańcucha nic nie zmienia. */
+/** Baza w pamięci: filtry `eq` i `in` działają, przy `biuro_kwoty` także `not(…, 'is', null)` i kolejność; reszta łańcucha nic nie zmienia. */
 function zapytanie(tabela: string) {
   const filtry: ((w: Wiersz) => boolean)[] = [];
+  const kolejnosc: [pole: string, rosnaco: boolean][] = [];
   let zmiana: Wiersz | null = null;
   const wynik = () => {
     m.odczyty.push(tabela);
     const kolejny = m.odczyty.filter((t) => t === tabela).length > 1;
     if (m.bledy.has(tabela) || (kolejny && m.bledyOdDrugiego.has(tabela))) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
     const data = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w)));
+    for (const [pole, rosnaco] of [...kolejnosc].reverse()) {
+      data.sort((a, b) => (a[pole] === b[pole] ? 0 : (a[pole] as string) < (b[pole] as string) === rosnaco ? -1 : 1));
+    }
     if (zmiana) for (const w of data) Object.assign(w, zmiana);
     return { data, count: data.length, error: null };
   };
@@ -172,6 +176,10 @@ function zapytanie(tabela: string) {
   for (const n of ['select', 'lte', 'or', 'order', 'limit', 'gte', 'not']) l[n] = () => l;
   l.eq = (k: string, v: unknown) => (filtry.push((w) => w[k] === v), l);
   l.in = (k: string, v: unknown[]) => (filtry.push((w) => v.includes(w[k])), l);
+  if (tabela === 'biuro_kwoty') {
+    l.not = (k: string, _is: 'is', v: null) => (filtry.push((w) => w[k] !== v), l);
+    l.order = (k: string, o: { ascending: boolean }) => (kolejnosc.push([k, o.ascending]), l);
+  }
   l.update = (z: Wiersz) => ((zmiana = z), l);
   l.insert = async (w: Wiersz | Wiersz[]) => {
     (m.tabele[tabela] ??= []).push(...(Array.isArray(w) ? w : [w]));
@@ -207,6 +215,7 @@ const { cashFlowForMobile } = await import('@/lib/api/mobile/przeplywy');
 const { PierscienSlot } = await import('@/components/przeplywy/finora-1do1/sloty');
 const { default: TenMiesiacPage } = await import('@/app/(dashboard)/reports/ten-miesiac/page');
 const { formatPlMoney } = await import('@/lib/format/pl');
+const { default: TerminRozliczenia } = await import('@/lib/email/templates/TerminRozliczenia');
 
 const MIESIAC = '2026-10';
 const VAT_GR = 494_500;
@@ -807,8 +816,9 @@ describe('VAT klienta w firmie z biurem', () => {
         continue;
       }
       expect(tresc()).toContain('25.11.2026');
-      expect(tresc()).toContain(wychodzi === 'poZaplacie' ? 'Z oznaczoną zapłatą' : 'Bez oznaczonej zapłaty: VAT');
-      if (wychodzi === 'poZaplacie') expect(tresc()).not.toContain('Bez oznaczonej zapłaty');
+      // Z-112: miesiąc prowadzi biuro, więc o zapłacie VAT przypomnienie nie pisze w żadnym stanie.
+      expect(tresc()).toContain('Kwotę podaje biuro: VAT.');
+      expect(tresc()).not.toMatch(/oznaczon/i);
       expect(tresc()).not.toMatch(/\d zł/);
     }
   });
@@ -890,7 +900,9 @@ describe('VAT klienta w firmie z biurem', () => {
       expect(await przypomnij(PIEC_DNI_PRZED_ZUS)).toBe('wyslane');
       tresci.push(m.pushe[0].body);
     }
-    expect(tresci[1]).toBe(tresci[0]);
+    // Z-112: te same pozycje, a w miesiącu biura inne jest tylko zdanie przed nimi.
+    expect(tresci[1]).toBe(tresci[0].replace('Bez oznaczonej zapłaty:', 'Kwotę podaje biuro:'));
+    expect(tresci[1]).not.toBe(tresci[0]);
     expect(tresci[0]).toContain('składka zdrowotna');
     expect(tresci[0].includes('składki społeczne')).toBe(skladki);
   });
@@ -1126,7 +1138,7 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
     },
   );
 
-  it('przypomnienie o VAT wychodzi z datą i bez kwoty tak samo, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
+  it('przypomnienie o VAT wychodzi z datą i bez kwoty, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
     m.tabele.tax_settlements = [wiersz(MIESIAC, { status: 'zatwierdzone', zaplacone_o: null })];
     const tresci: string[][] = [];
     for (const miesiaceBiura of [[], [{ id: 'bm1', tenant_id: FIRMA, miesiac: `${MIESIAC}-01` }]]) {
@@ -1135,10 +1147,12 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       expect((await telefon()).historia).toHaveLength(miesiaceBiura.length === 0 ? 1 : 0);
       wyczyscWysylki();
       expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
-      tresci.push(kanaly.map(([, tresc]) => tresc()));
+      tresci.push([m.pushe[0].body, m.maile[0].tresc, JSON.stringify(m.dzwonki)]);
     }
-    expect(tresci[1]).toEqual(tresci[0]);
-    for (const tresc of tresci[0]) {
+    // Z-112: październik z wierszem w biuro_miesiace prowadzi biuro, więc zmienia się samo zdanie o VAT.
+    expect(tresci[1]).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
+    expect(tresci[1]).not.toEqual(tresci[0]);
+    for (const tresc of tresci.flat()) {
       expect(tresc).toContain('25.11.2026');
       expect(tresc).not.toMatch(/\d zł/);
     }
@@ -1152,5 +1166,172 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
     m.odczyty = [];
     await telefon(MIESIAC);
     expect(m.odczyty).not.toContain('biuro_miesiace');
+  });
+});
+
+describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', () => {
+  const LISTOPAD = '2026-11';
+  const PIEC_DNI_PRZED_21_12 = '2026-12-16'; // ryczałt, zaliczka PIT i składki za listopad: termin 21.12.2026
+  const PIEC_DNI_PRZED_28_12 = '2026-12-23'; // VAT za listopad: termin 28.12.2026
+  const POCZATEK = 'Za 5 dni, 21.12.2026, mija termin za listopad 2026.';
+  const BRAK_ZAPLATY = 'Bez oznaczonej zapłaty';
+  const ZAPLACONO = '2026-12-12T10:00:00Z';
+  type Kwota = { gr?: number; zaplacono?: string | null; wyslano?: string | null };
+  /** Wersja kwot biura w kształcie `biuro_kwoty` (00245); domyślnie wysłana i niezapłacona. */
+  const wersjaKwot = (wersja: number, kwoty: { zus_spoleczne?: Kwota; zdrowotna?: Kwota }, miesiac = LISTOPAD) => {
+    (m.tabele.biuro_kwoty ??= []).push(...Object.entries(kwoty).map(([rodzaj, k]) => ({
+      id: `${rodzaj}-${wersja}`, biuro_id: 'biuro-A', tenant_id: FIRMA, miesiac: `${miesiac}-01`, wersja, rodzaj, kwota_gr: k.gr ?? 83_058, termin: '2026-12-21',
+      zatwierdzil: PRACOWNIK, zatwierdzono_o: '2026-12-10T10:00:00Z', wyslano_o: k.wyslano === undefined ? '2026-12-11T10:00:00Z' : k.wyslano,
+      zaplacono_o: k.zaplacono ?? null, zaplacil: k.zaplacono ? 'wlasciciel' : null,
+    })));
+  };
+  const wierszModulu = (rodzaj: string, zmiany: Wiersz = {}) => ({
+    id: `m-${rodzaj}`, tenant_id: FIRMA, okres: `${LISTOPAD}-01`, rodzaj, wersja: 1, kwota_gr: 83_058, termin: '2026-12-21', status: 'zaplacone',
+    wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-12-02T10:00:00Z', zaplacone_o: '2026-12-04', spoleczne_bez_fp: 0, reczna: true, ...zmiany,
+  });
+  /** Treść przypomnienia, ta sama w pushu, mailu i dzwonku; `null`, gdy nie wyszło. Kwoty w niej nie ma nigdy. */
+  const tresc = async (dzis = PIEC_DNI_PRZED_21_12, opcje = {}): Promise<string | null> => {
+    wyczyscWysylki();
+    const wynik = await przypomnij(dzis, opcje);
+    if (wynik === 'pominiete') {
+      for (const [, wyslane] of kanaly) expect(wyslane()).toBe('[]');
+      expect(m.tabele.tax_notifications).toEqual([]);
+      return null;
+    }
+    expect(wynik).toBe('wyslane');
+    const push = m.pushe[0].body;
+    expect(m.maile[0].tresc).toBe(push);
+    expect(JSON.stringify(m.dzwonki)).toContain(push);
+    expect(push).not.toMatch(/\d\s*zł/);
+    // Cały mail z szablonu: poza treścią przypomnienia nie pisze o oznaczaniu zapłaty w „Ten miesiąc”.
+    expect(stopkaOZaplacie()).toBe(false);
+    return push;
+  };
+
+  const stopkaOZaplacie = () => renderToStaticMarkup(TerminRozliczenia(m.maile[0])).includes('oznaczanie zapłaty');
+
+  beforeEach(() => {
+    firmaZBiurem('2026-12-10T09:00:00Z');
+    m.tabele.biuro_miesiace = [];
+    m.tabele.biuro_kwoty = [];
+  });
+
+  it('obie składki zapłacone w aplikacji: nie ma ich w przypomnieniu, a po cofnięciu zdrowotnej jest sama zdrowotna', async () => {
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
+    expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt.`);
+    m.tabele.biuro_kwoty.find((k) => k.rodzaj === 'zdrowotna')!.zaplacono_o = null;
+    expect(await tresc()).toBe(`${POCZATEK} Bez oznaczonej zapłaty: składka zdrowotna. Kwotę podaje biuro: ryczałt.`);
+  });
+
+  describe.each(kanaly)('przed wysłaniem kwot, %s', (_n, wyslane) => {
+    it.each([
+      ['ryczałt', {}],
+      ['zaliczka PIT', { forma: 'skala', stawkaDomyslna: null }],
+      ['zaliczka PIT', { forma: 'liniowy', stawkaDomyslna: null }],
+    ])('składki i %s: kwotę podaje biuro, bez słów o oznaczonej zapłacie', async (podatek, profil) => {
+      m.profil = profil;
+      // Zatwierdzone, ale niewysłane kwoty nie zmieniają treści: klient ich nie widzi.
+      wersjaKwot(1, { zus_spoleczne: { wyslano: null }, zdrowotna: { wyslano: null } });
+      expect(await przypomnij(PIEC_DNI_PRZED_21_12)).toBe('wyslane');
+      expect(wyslane()).toContain(`${POCZATEK} Kwotę podaje biuro: ${podatek}, składki społeczne, składka zdrowotna.`);
+      expect(wyslane()).not.toMatch(/oznaczon/i);
+    });
+
+    it.each([['bez wersji w module', []], ['zatwierdzony w module, zanim firma miała biuro', [wierszModulu('vat', { status: 'zatwierdzone', zaplacone_o: null, reczna: false })]]])(
+      'VAT %s: kwotę podaje biuro, bez słów o oznaczonej zapłacie',
+      async (_v, wersje) => {
+        m.vat = vatZKwota();
+        m.tabele.tax_settlements = wersje;
+        // Wysłane i niezapłacone składki nie wchodzą do przypomnienia o VAT.
+        wersjaKwot(1, { zus_spoleczne: {}, zdrowotna: {} });
+        expect(await przypomnij(PIEC_DNI_PRZED_28_12)).toBe('wyslane');
+        expect(wyslane()).toContain('Za 5 dni, 28.12.2026, mija termin za listopad 2026. Kwotę podaje biuro: VAT.');
+        expect(wyslane()).not.toMatch(/oznaczon/i);
+      },
+    );
+  });
+
+  it('podatek zatwierdzony w module przed przyjściem biura też stoi w zdaniu o biurze', async () => {
+    m.tabele.tax_settlements = [wierszModulu('ryczalt', { status: 'zatwierdzone', zaplacone_o: null, reczna: false })];
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
+    expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt.`);
+  });
+
+  it('składka 0,00 zł nie jest wymieniona, a niezapłacona obok niej jest', async () => {
+    wersjaKwot(1, { zus_spoleczne: { gr: 0 }, zdrowotna: {} });
+    expect(await tresc()).toBe(`${POCZATEK} Bez oznaczonej zapłaty: składka zdrowotna. Kwotę podaje biuro: ryczałt.`);
+  });
+
+  it('nowa kwota po zapłaconej poprzedniej jest wymieniona, ale dopiero po wysłaniu', async () => {
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
+    wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO, wyslano: null }, zdrowotna: { gr: 90_000, wyslano: null } });
+    expect(await tresc()).not.toContain(BRAK_ZAPLATY);
+    for (const k of m.tabele.biuro_kwoty) k.wyslano_o ??= '2026-12-14T10:00:00Z';
+    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+  });
+
+  it('o składkach decyduje wersja wysłana przez biuro, także gdy moduł w tym etapie ZUS by ich nie wymienił', async () => {
+    m.profil = { zusEtap: 'ulga_na_start', zusOd: '2026-09-01', chorobowe: false };
+    expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt, składka zdrowotna.`);
+    wersjaKwot(1, { zus_spoleczne: {}, zdrowotna: {} });
+    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składki społeczne, składka zdrowotna.`);
+  });
+
+  it('zapłata wpisana ręcznie w module liczy się przed wysłaniem kwot i po nim, o ile pokrywa kwotę od biura', async () => {
+    m.tabele.tax_settlements = [wierszModulu('zdrowotna')];
+    expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt, składki społeczne.`);
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: {} });
+    expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt.`);
+    wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { gr: 83_059 } });
+    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+  });
+
+  it('dawna zapłata składki wyliczonej w module nie zastępuje zapłaty kwoty od biura, bo klient jej nie widzi (Z-065)', async () => {
+    m.tabele.tax_settlements = [wierszModulu('zdrowotna', { reczna: false })];
+    expect(await tresc()).toContain('Kwotę podaje biuro: ryczałt, składki społeczne, składka zdrowotna.');
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: {} });
+    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+  });
+
+  it('gdy nie zostaje żadna pozycja, przypomnienia nie ma', async () => {
+    m.tabele.tax_settlements = [wierszModulu('ryczalt', { reczna: false })];
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { gr: 0 } });
+    expect(await tresc()).toBeNull();
+  });
+
+  it.each<[string, () => void]>([
+    ['firma bez biura', firmaBezBiura],
+    ['wyłączona flaga biuroEnabled', biuroPrzyWylaczonejFladze],
+    ['miesiąc sprzed biura', () => firmaZBiurem('2027-01-10T09:00:00Z')],
+  ])('%s: treść co do znaku jak przed zmianą', async (_n, ustaw) => {
+    ustaw();
+    m.vat = vatZKwota();
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
+    expect(await przypomnij(PIEC_DNI_PRZED_21_12)).toBe('wyslane');
+    const oczekiwana = `${POCZATEK} ${BRAK_ZAPLATY}: ryczałt, składki społeczne, składka zdrowotna.`;
+    expect([m.pushe[0].body, m.maile[0].tresc]).toEqual([oczekiwana, oczekiwana]);
+    expect(kanaly[2][1]()).toContain(oczekiwana);
+    expect(stopkaOZaplacie()).toBe(true);
+    expect(m.odczyty).not.toContain('biuro_kwoty');
+  });
+
+  const SENTRY = (krok: string) => expect.objectContaining({ tags: { area: 'ksiegowosc.terminy' }, extra: expect.objectContaining({ krok }) });
+
+  it('błąd odczytu kwot biura ponawia zadanie, a ostatnia próba przypomina bez zdania o zapłacie', async () => {
+    wersjaKwot(1, { zus_spoleczne: {}, zdrowotna: {} });
+    m.bledy.add('biuro_kwoty');
+    await expect(przypomnij(PIEC_DNI_PRZED_21_12)).rejects.toThrow('Nie udało się odczytać kwot biura');
+    expect([m.pushe, m.maile, m.dzwonki, m.tabele.tax_notifications]).toEqual([[], [], [], []]);
+    expect(await tresc(PIEC_DNI_PRZED_21_12, { ostatniaProba: true })).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt, składki społeczne, składka zdrowotna.`);
+    expect(m.sentry).toHaveBeenCalledWith(expect.anything(), SENTRY('kwoty-biura-ostatnia-proba'));
+  });
+
+  it.each(['global_feature_flags', 'biuro_klienci', 'biuro_miesiace'])('nie wiadomo, czy miesiąc prowadzi biuro (%s): ponowienie, a ostatnia próba nie pisze ani o zapłacie, ani o biurze', async (tabela) => {
+    firmaZBiurem('2027-01-10T09:00:00Z');
+    m.bledy.add(tabela);
+    await expect(przypomnij(PIEC_DNI_PRZED_21_12)).rejects.toThrow('Nie udało się');
+    expect(m.pushe).toEqual([]);
+    expect(await tresc(PIEC_DNI_PRZED_21_12, { ostatniaProba: true })).toBe(`${POCZATEK} Rozliczenia z tym terminem: ryczałt, składki społeczne, składka zdrowotna.`);
+    expect(m.sentry).toHaveBeenCalledWith(expect.anything(), SENTRY('kwoty-biura-ostatnia-proba'));
   });
 });

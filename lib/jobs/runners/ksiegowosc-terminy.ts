@@ -18,6 +18,9 @@
  * na skali albo liniowym (K7); o składkach ZUS każdej; o VAT (25., K7.1)
  * płatnikowi VAT, gdy obszar `vat` jest puszczony w kodzie.
  *
+ * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
+ * przez biuro i zapłata oznaczona w aplikacji (Z-112).
+ *
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
  */
 
@@ -27,6 +30,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { publishAppNotification } from '@/lib/app-notifications/publish';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzPrzypomnienie } from '@/lib/bezpieczniki/przypomnienia';
+import { czytajWyslaneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { miesiacProwadziBiuro } from '@/lib/biuro/widok-kwot';
 import { taxDeadlineNotification } from '@/lib/app-notifications/texts';
 import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
 import { monthRange } from '@/lib/expenses/month';
@@ -35,7 +40,7 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { firmyWPilotazu, wlasciciel, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
 import { czytajWersjeProfilu, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
-import { grupyFormy, niezaplacone, terminyNaDzis, trescTerminu, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
+import { grupyFormy, niezaplacone, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
 import { BLAD_ODCZYTU_ROZLICZEN, czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
@@ -60,6 +65,37 @@ async function jpkPrzyjete(admin: SupabaseClient, tenantId: string, miesiac: str
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'ksiegowosc.terminy' }, extra: { tenantId, miesiac, krok: 'jpk-przyjete' } });
     return false;
+  }
+}
+
+/**
+ * Z-112: co klient dostał od biura w miesiącu, który ono prowadzi; `undefined`: miesiąc bez biura. Nieudany odczyt rzuca
+ * (kolejka ponawia), a w ostatniej próbie idzie do Sentry i przypomnienie wychodzi bez zdania o zapłacie: ze zdaniem, że
+ * kwotę podaje biuro, albo z samym terminem (`nieznane`), gdy nie wiadomo nawet, czy miesiąc prowadzi biuro.
+ */
+async function kwotyOdBiura(
+  admin: SupabaseClient,
+  tenantId: string,
+  t: TerminNaDzis,
+  grupy: readonly Grupa[],
+  ostatniaProba: boolean,
+): Promise<KwotyOdBiura | 'nieznane' | undefined> {
+  let prowadziBiuro = false;
+  try {
+    prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
+    if (!prowadziBiuro) return undefined;
+    // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, stąd odczyt samych wysłanych.
+    if (!grupy.includes('zus')) return { wyslane: [] };
+    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
+    return { wyslane: wynik.kwoty };
+  } catch (e) {
+    if (!ostatniaProba) throw e;
+    Sentry.captureException(e, {
+      tags: { area: 'ksiegowosc.terminy' },
+      extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
+    });
+    return prowadziBiuro ? { wyslane: [] } : 'nieznane';
   }
 }
 
@@ -120,6 +156,7 @@ export async function przypomnijOTerminie(
   // Z-018: klient dostaje pozycje także w miesiącu bez żadnej kwoty (błąd odczytu VAT, brak VAT w firmie z biurem), żeby
   // zobaczyć VAT z powodem. Dla przypomnienia to dalej miesiąc, który się nie liczy: `pozycje: null`, w każdej grupie.
   const bezKwot = !dane.ok || dane.vatBiura === null || dane.pozycje.some((p) => p.rodzaj === 'vat' && !p.ok && p.brak === BLAD_ODCZYTU_VAT);
+  const biuro = await kwotyOdBiura(admin, tenantId, t, grupy, opcje.ostatniaProba === true);
   const wejscie = {
     grupy,
     rozliczenia: dane.rozliczenia,
@@ -130,6 +167,7 @@ export async function przypomnijOTerminie(
     // `dane.ok` z `bezKwot` to firma z VAT z brakiem albo błędem VAT: jej treść zostaje bez zmian (kryterium 3).
     brakSkladekSpolecznych: !dane.ok && dane.brakSkladekSpolecznych === true,
     vatBiura: dane.ok ? dane.vatBiura : undefined,
+    biuro,
   };
   let pozycje = niezaplacone(wejscie);
   // F11-B5: VAT 0 zł przypomina o JPK_V7M, o ile MF nie przyjął już pliku z FaktWay za ten miesiąc.
@@ -163,7 +201,7 @@ export async function przypomnijOTerminie(
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tresc.tytul, tresc: tresc.tresc, adres: tresc.adres },
+          { tytul: tresc.tytul, tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;
