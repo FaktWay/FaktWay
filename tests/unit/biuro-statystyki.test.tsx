@@ -12,6 +12,8 @@ type Odpowiedz = { data: unknown; error: { message: string } | null };
 const h = vi.hoisted(() => ({
   biura: (() => ({ data: [], error: null })) as () => Odpowiedz,
   zapytania: [] as string[],
+  /** Ostatni dzień, który zna kalendarz; `null`: prawdziwy kalendarz bez końca. */
+  koniecKalendarza: null as string | null,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -19,6 +21,14 @@ vi.mock('next/navigation', () => ({
     throw new Error('NOT_FOUND');
   },
 }));
+vi.mock('@/lib/dashboard/moi-klienci', async (original) => {
+  const prawdziwe = await original<typeof import('@/lib/dashboard/moi-klienci')>();
+  const najblizszyTermin: typeof prawdziwe.najblizszyTermin = (dzis, opcje) => {
+    const termin = prawdziwe.najblizszyTermin(dzis, opcje);
+    return termin && h.koniecKalendarza !== null && termin.data > h.koniecKalendarza ? null : termin;
+  };
+  return { ...prawdziwe, najblizszyTermin };
+});
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -58,6 +68,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   h.biura = biura(true);
   h.zapytania = [];
+  h.koniecKalendarza = null;
 });
 
 afterEach(() => {
@@ -149,6 +160,21 @@ describe('terminy z najbliższych 14 dni', () => {
 
   it('bez dat w kalendarzu nie twierdzi, że terminów nie ma', () => {
     expect(terminyPrzykladowe('2019-03-10')).toBeNull();
+  });
+
+  it('kalendarz kończy się w środku 14 dni: niepełna lista nie udaje pełnej', async () => {
+    h.koniecKalendarza = '2026-12-22';
+    expect(terminyPrzykladowe('2026-12-14')).toBeNull();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+    const tekst = (await strona()).textContent;
+    expect(tekst).toContain('Kalendarz nie ma jeszcze dat na ten czas.');
+    expect(tekst).not.toContain('21.12.2026');
+  });
+
+  it('kalendarz kończy się po czternastym dniu: lista jest pełna', () => {
+    h.koniecKalendarza = '2026-12-21';
+    // Ostatni termin w oknie wypada czternastego dnia, więc dalej nie ma o co pytać.
+    expect(opisy('2026-12-07')).toEqual(['2026-12-21 ZUS i podatek dochodowy 48']);
   });
 
   it('ekran odróżnia brak terminów od braku dat', async () => {

@@ -2,7 +2,7 @@ import { Progress } from '@/components/ui/progress';
 
 export interface Slupek {
   nazwa: string;
-  /** Wartość słowami, np. „24 klientów”: to ona jest treścią, słupek tylko ją rysuje. */
+  /** Wartość słowami, np. „11 klientów”: to ona jest treścią, słupek tylko ją rysuje. */
   opis: string;
   wartosc: number;
   /** Długość pełnego słupka. */

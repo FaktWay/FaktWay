@@ -228,7 +228,8 @@ export type { StatystykiBiura } from './biuro-statystyki';
 
 /**
  * Statystyki biura (Z-039): zestaw przykładowy dostaje tylko pracownik, którego
- * wszystkie biura mają `demo = true` (RLS oddaje wyłącznie jego biura). `null` to
+ * wszystkie biura mają `demo = true`. Polityka `biura_select` (00243) oddaje
+ * wszystkie jego biura i żadnego cudzego (`tests/rls-biuro.test.ts`). `null` to
  * biuro bez pomiaru, a także błąd odczytu: przykład u prawdziwego biura jest
  * gorszy niż pusty ekran.
  */

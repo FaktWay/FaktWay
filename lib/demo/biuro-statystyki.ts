@@ -52,23 +52,28 @@ export interface StatystykiBiura {
   etapy: readonly { nazwa: string; klienci: number }[];
   zespol: readonly { nazwa: string; klienci: number; zatwierdzone: number }[];
   czas: readonly { nazwa: string; klienci: number; minutNaKlienta: number }[];
-  /** `null`: kalendarz nie ma dat na ten czas. */
+  /** `null`: kalendarz nie ma wszystkich dat na ten czas. */
   terminy: readonly TerminPrzykladowy[] | null;
 }
 
-/** Terminy działalności od `dzis` do czternastego dnia włącznie; `null`, gdy kalendarz nie zna żadnej daty. */
+/**
+ * Terminy działalności od `dzis` do czternastego dnia włącznie. `null`, gdy kalendarz
+ * nie zna dat do końca tego okna: niepełna lista wyglądałaby jak pełna.
+ */
 export function terminyPrzykladowe(dzis: string): TerminPrzykladowy[] | null {
   const ostatni = addDaysToIsoDate(dzis, DNI_TERMINOW);
-  let termin = najblizszyTermin(dzis, { vat: true });
-  if (ostatni === null || termin === null) return null;
+  if (ostatni === null) return null;
   const wynik: TerminPrzykladowy[] = [];
-  while (termin !== null && termin.data <= ostatni) {
+  let od: string | null = dzis;
+  while (od !== null && od <= ostatni) {
+    const termin = najblizszyTermin(od, { vat: true });
+    if (termin === null) return null;
     const { data, rodzaje } = termin;
+    if (data > ostatni) break;
     const bezVat = rodzaje.filter((r) => r !== 'vatJpk');
     if (bezVat.length > 0) wynik.push({ data, nazwa: opisTerminu(bezVat), klienci: DZIALALNOSCI });
     if (rodzaje.includes('vatJpk')) wynik.push({ data, nazwa: opisTerminu(['vatJpk']), klienci: PODATNICY_VAT });
-    const nastepny = addDaysToIsoDate(data, 1);
-    termin = nastepny === null ? null : najblizszyTermin(nastepny, { vat: true });
+    od = addDaysToIsoDate(data, 1);
   }
   return wynik;
 }
