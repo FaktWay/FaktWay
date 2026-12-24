@@ -25,10 +25,10 @@ import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 export type { WynikWpisu };
 export type { WynikPobrania };
 
-export async function dodajWpisRecznyAction(wejscie: WpisWejscie): Promise<WynikWpisu> {
+export async function dodajWpisRecznyAction(wejscie: WpisWejscie, expectedTenantId: string): Promise<WynikWpisu> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -49,10 +49,13 @@ export async function usunWpisRecznyAction(id: string): Promise<WynikWpisu> {
   return usunWpisReczny({ client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id }, id);
 }
 
-export async function pobierzJpkEwpAction(wejscie: z.input<typeof pobranieSchema>): Promise<WynikPobrania> {
+export async function pobierzJpkEwpAction(
+  wejscie: z.input<typeof pobranieSchema>,
+  expectedTenantId: string,
+): Promise<WynikPobrania> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin', 'accountant']);
+    ctx = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -61,10 +64,10 @@ export async function pobierzJpkEwpAction(wejscie: z.input<typeof pobranieSchema
   return pobierzJpkEwp({ client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id }, wejscie);
 }
 
-export async function dodajWpisKpirAction(wejscie: WpisKpirWejscie): Promise<WynikWpisu> {
+export async function dodajWpisKpirAction(wejscie: WpisKpirWejscie, expectedTenantId: string): Promise<WynikWpisu> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -73,10 +76,13 @@ export async function dodajWpisKpirAction(wejscie: WpisKpirWejscie): Promise<Wyn
   return dodajWpisKpir({ client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id }, wejscie);
 }
 
-export async function pobierzJpkPkpirAction(wejscie: z.input<typeof pobranieSchema>): Promise<WynikPobrania> {
+export async function pobierzJpkPkpirAction(
+  wejscie: z.input<typeof pobranieSchema>,
+  expectedTenantId: string,
+): Promise<WynikPobrania> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin', 'accountant']);
+    ctx = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -86,10 +92,10 @@ export async function pobierzJpkPkpirAction(wejscie: z.input<typeof pobranieSche
 }
 
 /** Spis z natury (K7.4, D19): data, wartość i opis; owner/admin, za obszarem `kpir`, z audytem. */
-export async function dodajSpisAction(wejscie: SpisWejscie): Promise<WynikWpisu> {
+export async function dodajSpisAction(wejscie: SpisWejscie, expectedTenantId: string): Promise<WynikWpisu> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

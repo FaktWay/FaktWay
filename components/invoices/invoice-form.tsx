@@ -6,6 +6,7 @@ import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import { czyFakturaWCenachBrutto } from '@/lib/invoices/ceny-brutto-wylacznik-wspolne';
+import { walutaDokumentu } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import {
   invoiceFormSchemaFor,
   lineItemSchema,
@@ -269,6 +270,12 @@ export function InvoiceForm({
   // (odznaczenie paragonu może je wtedy cofnąć).
   const cenyBruttoOdParagonu = useRef(false);
   const [restoreOffer, setRestoreOffer] = useState<LoadedAutosave | null>(restoredDraft);
+  /** Waluta z podkładu albo kopii roboczej razem z jej kursem (Z-083): kwoty nie zostają w walucie wybranej wcześniej. */
+  const ustawWalute = (v: Partial<InvoiceFormValues>) => {
+    if (!foreignCurrencyAvailable) return;
+    form.setValue('currency', walutaDokumentu(v));
+    form.setValue('exchangeRateManual', v.exchangeRateManual);
+  };
   const restoreAutosave = () => {
     if (!restoreOffer) return;
     const { lines, ...rest } = restorableValues(restoreOffer.values as Record<string, unknown>);
@@ -279,6 +286,7 @@ export function InvoiceForm({
     // Metoda cen z kopii; kopia sprzed cen brutto (bez metody) była w cenach netto,
     // a bez wyłącznika cen brutto formularz zostaje w cenach netto.
     form.setValue('pricesGross', cenyBruttoWFormularzu && czyFakturaWCenachBrutto(rest));
+    ustawWalute(rest);
     cenyBruttoOdParagonu.current = false;
     // Kolejne autozapisy nadpisują tę samą kopię, a zapis faktury niesie jej klucz.
     form.setValue('numberRequestKey', restoreOffer.requestKey);
@@ -388,6 +396,10 @@ export function InvoiceForm({
   const podpowiedzMpp = !splitPayment && suggestsSplitPayment(totals.grossTotal, buyerKind !== 'pl');
 
   const [prefillUzyty, setPrefillUzyty] = useState(false);
+  // Z-083: po „Wypełnij” z faktury w walucie obcej komunikat o walucie i nowym kursie
+  // stoi na ekranie, dopóki formularz jest w tej walucie.
+  const walutaFormularza = useWatch({ control: form.control, name: 'currency' });
+  const komunikatWaluty = prefillUzyty && walutaFormularza === prefill?.values.currency ? prefill?.currencyNotice : undefined;
 
   /**
    * Wypełnienie z ostatniej faktury.
@@ -416,6 +428,7 @@ export function InvoiceForm({
     // Faktura-podkład w cenach brutto wraca w cenach brutto, z ceną brutto pozycji (N1);
     // bez wyłącznika cen brutto podkład jest w cenach netto (serwer daje go wtedy bez cen brutto).
     form.setValue('pricesGross', cenyBruttoWFormularzu && czyFakturaWCenachBrutto(v));
+    ustawWalute(v);
     cenyBruttoOdParagonu.current = false;
     replace(v.lines);
     setPrefillUzyty(true);
@@ -566,6 +579,12 @@ export function InvoiceForm({
           nic się nie stało, a formularz jest już wypełniony. */}
       {prefill && !prefillUzyty ? (
         <PrefillBanner contractorName={prefill.contractorName} onFill={wypelnijZOstatniej} />
+      ) : null}
+      {/* Region stoi od początku, żeby czytnik ekranu odczytał wpisany później tekst. */}
+      {prefill?.currencyNotice ? (
+        <p role="status" data-slot="currency-notice" className={komunikatWaluty ? 'border p-4 text-sm leading-relaxed' : 'sr-only'}>
+          {komunikatWaluty}
+        </p>
       ) : null}
 
       {restoreOffer ? (
