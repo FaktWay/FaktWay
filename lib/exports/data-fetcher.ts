@@ -367,21 +367,11 @@ async function fetchInvoiceRows(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 }
 
-/**
- * Jedyne pola `fa3_data`, które widzi wybór miesiąca VAT (`tylkoPolaOkresu`),
- * więc zapytanie o same te pola (Pulpit, Z-089) daje ten sam miesiąc co cały wiersz.
- */
-export const POLA_FA3_OKRESU_VAT = ['annotations', 'saleDates', 'ksefMarkers', 'receipt'] as const;
-
 /** Pola wiersza `invoices`, z których wynika miesiąc VAT sprzedaży. */
-export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_type' | 'issue_date' | 'sale_date'> & {
+export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_type' | 'issue_date' | 'sale_date' | 'fa3_data'> & {
   invoice_kind: string | null;
   origin: string | null;
-  fa3_data: unknown;
 };
-
-const tylkoPolaOkresu = (fa3: unknown): Record<string, unknown> =>
-  isRecordJson(fa3) ? Object.fromEntries(POLA_FA3_OKRESU_VAT.map((pole) => [pole, fa3[pole]])) : {};
 
 /** Miesiąc VAT wiersza albo powód odmowy. */
 export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
@@ -390,12 +380,12 @@ export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
 
 /** Ten sam wybór dla odczytu, dla kontroli środowiska KSeF (Z-072) i dla Pulpitu (Z-089). */
 export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, periodEnd: string): boolean {
-  return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(tylkoPolaOkresu(row.fa3_data)));
+  return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
 }
 
 /** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */
-function zakresySprzedazyZFa3(fa3: Record<string, unknown>): ZakresSprzedazy[] {
-  const daty = isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
+function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
+  const daty = isRecordJson(fa3) && isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
   const dzien = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const pozycje = Array.isArray(daty.lines)
     ? daty.lines.flatMap((l: unknown) => (isRecordJson(l) && dzien(l.date) ? [{ od: l.date, doDnia: l.date }] : []))
@@ -406,14 +396,13 @@ function zakresySprzedazyZFa3(fa3: Record<string, unknown>): ZakresSprzedazy[] {
 
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
 function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
-  const fa3 = tylkoPolaOkresu(row.fa3_data);
-  const flags = importedContentFlags(row.origin, fa3);
+  const flags = importedContentFlags(row.origin, row.fa3_data);
   return {
     invoiceType: mapInvoiceKind(row.invoice_kind),
     importedDocumentType: importedDocumentType(row),
     issueDate: row.issue_date,
     saleDate: row.sale_date ?? undefined,
-    annotations: jpkAnnotationsFromJson(fa3.annotations),
+    annotations: annotationsFromFa3(row.fa3_data),
     importedSaleDateUnclear: flags.importedSaleDateUnclear,
     ksefMarkers: flags.ksefMarkers,
   };

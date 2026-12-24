@@ -1,8 +1,10 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
-import { okresVatWiersza, POLA_FA3_OKRESU_VAT, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
+import { okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
+import { filtryOkresuVat } from '@/lib/exports/okres-vat';
 import { plural } from '@/lib/i18n/plural';
 import type { PageContext } from '@/lib/supabase/page-context';
+import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
 
 /**
@@ -15,12 +17,10 @@ import type { KsefEnvironment } from '@/types/ksef';
 export const VAT_FA3_COLUMNS =
   'vat_annotations:fa3_data->annotations, vat_saleDates:fa3_data->saleDates, vat_ksefMarkers:fa3_data->ksefMarkers, vat_receipt:fa3_data->receipt';
 
-type PolaFa3 = { [Pole in (typeof POLA_FA3_OKRESU_VAT)[number] as `vat_${Pole}`]?: unknown };
-
 export const VAT_ROW_COLUMNS = `id, issue_date, sale_date, invoice_kind, invoice_type, origin, internal_number, ${VAT_FA3_COLUMNS}`;
 
 /** Wiersz faktury sprzedaży z polami potrzebnymi do miesiąca VAT. */
-export interface VatMonthRow extends PolaFa3 {
+export interface VatMonthRow {
   id: string;
   issue_date: string;
   sale_date?: string | null;
@@ -28,6 +28,10 @@ export interface VatMonthRow extends PolaFa3 {
   invoice_type?: string | null;
   origin?: string | null;
   internal_number?: string | null;
+  vat_annotations?: Json;
+  vat_saleDates?: Json;
+  vat_ksefMarkers?: Json;
+  vat_receipt?: Json;
 }
 
 export interface VatMonth {
@@ -45,7 +49,7 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
     origin: row.origin ?? null,
     issue_date: row.issue_date,
     sale_date: row.sale_date ?? null,
-    fa3_data: Object.fromEntries(POLA_FA3_OKRESU_VAT.map((pole) => [pole, row[`vat_${pole}`]])),
+    fa3_data: { annotations: row.vat_annotations, saleDates: row.vat_saleDates, ksefMarkers: row.vat_ksefMarkers, receipt: row.vat_receipt },
   };
 }
 
@@ -100,23 +104,18 @@ export async function fetchEarlierVatRows(
   before: string,
   errorMessage: string,
 ): Promise<VatMonthRow[]> {
-  const read = (column: 'sale_date' | 'unclear') => readCompletePages<VatMonthRow>(errorMessage, (from, to) => {
-    const query = supabase
-      .from('invoices')
-      .select(VAT_ROW_COLUMNS, { count: 'exact' })
-      .eq('tenant_id', tenantId)
-      .eq('direction', 'outgoing')
-      .eq('ksef_status', 'accepted')
-      .or(`ksef_environment.eq.${environment},ksef_environment.is.null`)
-      .lt('issue_date', before);
-    return (column === 'sale_date'
-      ? query.gte('sale_date', before)
-      : query.eq('fa3_data->saleDates->>unclear', 'true'))
-      .order('id', { ascending: true })
-      .range(from, to);
-  });
-  const [later, unclear] = await Promise.all([read('sale_date'), read('unclear')]);
-  return [...later, ...unclear];
+  const [odPoczatku] = filtryOkresuVat(before, before);
+  return readCompletePages<VatMonthRow>(errorMessage, (from, to) => supabase
+    .from('invoices')
+    .select(VAT_ROW_COLUMNS, { count: 'exact' })
+    .eq('tenant_id', tenantId)
+    .eq('direction', 'outgoing')
+    .eq('ksef_status', 'accepted')
+    .or(`ksef_environment.eq.${environment},ksef_environment.is.null`)
+    .or(odPoczatku)
+    .lt('issue_date', before)
+    .order('id', { ascending: true })
+    .range(from, to));
 }
 
 /** Miesiące bez kwoty VAT i numery faktur, przez które jej nie ma: „RRRR-MM” → numery. */

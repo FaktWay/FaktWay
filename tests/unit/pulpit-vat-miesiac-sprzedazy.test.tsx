@@ -26,7 +26,7 @@ const sloty = await import('@/components/dashboard/finora/sloty');
 const { PulpitCardError } = await import('@/components/dashboard/pulpit/card-states');
 const { pulpitMonthlyFigures, pulpitVatLimit } = await import('@/lib/dashboard/sales-history');
 const { VAT_FA3_COLUMNS, vatMonths } = await import('@/lib/dashboard/vat-miesiecy');
-const { okresVatWiersza, POLA_FA3_OKRESU_VAT, wierszWOkresieVat } = await import('@/lib/exports/data-fetcher');
+const { okresVatWiersza, wierszWOkresieVat } = await import('@/lib/exports/data-fetcher');
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
 type Row = Record<string, unknown>;
@@ -122,11 +122,14 @@ it('„Finanse” mają w każdym miesiącu ten sam VAT należny co karta „VAT
   faktura('FV/2', '2026-11-03', '2026-10-30', { vat_total: 22 });
   faktura('FV/3', '2026-12-28', '2027-01-02', { vat_total: 33 });
   faktura('FV/4', '2027-02-03', '2027-02-01', { vat_total: 44 });
+  // Wystawiona przed oknem „Finansów” (od sierpnia), sprzedaż już w oknie.
+  faktura('FV/5', '2026-07-20', '2026-10-02', { vat_total: 55 });
+  faktura('FV/6', '2026-10-05', '2026-10-05', { vat_total: 66 });
   const { points } = (await kartaVat()).props;
   const { months } = (await finanse()).props;
   expect(months).toHaveLength(7);
   expect(months.map((m) => m.vatDue)).toEqual(points.slice(-7).map((p) => p.value));
-  expect(months.map((m) => m.vatDue)).toEqual([11, 0, 22, 0, null, null, 44]);
+  expect(months.map((m) => m.vatDue)).toEqual([11, 0, null, 0, null, null, 44]);
 });
 
 describe('faktura, której miesiąca VAT program nie ustala', () => {
@@ -253,25 +256,28 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
 
 describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
   const niejasna = { unclear: true, period: { from: '2026-12-01', to: '2027-02-10' }, lines: [{ ordinal: 1, date: '2026-11-20' }] };
-  it.each<[string, Row]>([
-    ['zwykła', {}], ['zaliczka', { invoice_kind: 'advance' }], ['rozliczenie', { invoice_kind: 'final' }], ['korekta', { invoice_kind: 'correction' }],
-    ['korekta z importu', { origin: 'ksef_import', invoice_type: 'KOR' }], ['przed dostawą', { sale_date: '2027-02-20', issue_date: '2027-01-30' }],
-    ['metoda kasowa', { fa3_data: { annotations: { cashMethod: 1 } } }], ['niejasna data', { origin: 'ksef_import', fa3_data: { saleDates: niejasna } }],
-    ['do paragonu z FaktWay', { fa3_data: { receipt: { number: '7' } } }], ['do paragonu z importu', { fa3_data: { ksefMarkers: { fp: true } } }],
-  ])('%s: wiersz z samych kolumn Pulpitu daje ten sam miesiąc co cały wiersz', (_nazwa, pola) => {
-    const pelny = {
+  it.each<[string, Row, string[], string[]]>([
+    ['zwykła', {}, ['2027-01'], []],
+    ['zaliczka', { invoice_kind: 'advance' }, ['2027-02'], []],
+    ['rozliczenie', { invoice_kind: 'final' }, ['2027-02'], []],
+    ['korekta', { invoice_kind: 'correction' }, ['2027-02'], []],
+    ['korekta z importu', { origin: 'ksef_import', invoice_type: 'KOR' }, ['2027-02'], []],
+    ['do paragonu z FaktWay', { fa3_data: { receipt: { number: '7' } } }, ['2027-02'], []],
+    ['do paragonu z importu', { fa3_data: { ksefMarkers: { fp: true } } }, ['2027-02'], []],
+    ['przed dostawą', { sale_date: '2027-02-20', issue_date: '2027-01-30' }, [], ['2027-01', '2027-02']],
+    ['metoda kasowa', { fa3_data: { annotations: { cashMethod: 1 } } }, [], ['2027-01', '2027-02']],
+    ['niejasna data', { origin: 'ksef_import', fa3_data: { saleDates: niejasna } }, [], ['2026-11', '2026-12', '2027-01', '2027-02']],
+  ])('%s: cały wiersz i same kolumny Pulpitu dają ten sam miesiąc', (_nazwa, pola, kwota, brak) => {
+    const caly = {
       id: 'a', invoice_kind: 'regular', invoice_type: 'VAT', origin: 'faktway', issue_date: '2027-02-03', sale_date: '2027-01-30', ...pola,
       fa3_data: { type: 'VAT', annotationProblems: ['P_18'], lineAmountTotalsUnknown: true, lines: [{ vatRate: '23' }], ...(pola.fa3_data as Row | undefined) },
     };
-    expect(VAT_FA3_COLUMNS).toBe(POLA_FA3_OKRESU_VAT.map((pole) => `vat_${pole}:fa3_data->${pole}`).join(', '));
-    const { fa3_data: _fa3, ...zKolumn } = withJsonAliases(VAT_FA3_COLUMNS, pelny);
-    const wynik = okresVatWiersza(pelny);
+    const nalezy = OKNO.filter((key) => wierszWOkresieVat(caly as never, `${key}-01`, `${key}-28`));
+    expect('okres' in okresVatWiersza(caly as never) ? [nalezy, []] : [[], nalezy]).toEqual([kwota, brak]);
+    const { fa3_data: _fa3, ...zKolumn } = withJsonAliases(VAT_FA3_COLUMNS, caly);
     const miesiace = vatMonths(OKNO, [zKolumn as never], [], () => 1);
-    for (const key of OKNO) {
-      const nalezy = wierszWOkresieVat(pelny, `${key}-01`, `${key}-28`);
-      expect(miesiace.get(key)!.vat).toBe(nalezy && 'okres' in wynik ? 1 : 0);
-      expect(miesiace.get(key)!.bezMiesiaca).toHaveLength(nalezy && 'odmowa' in wynik ? 1 : 0);
-    }
+    expect(OKNO.filter((key) => miesiace.get(key)!.vat === 1)).toEqual(kwota);
+    expect(OKNO.filter((key) => miesiace.get(key)!.bezMiesiaca.length > 0)).toEqual(brak);
   });
 
   it('faktura z pierwszego miesiąca wykresu za sprzedaż sprzed niego nie wchodzi do wykresu', async () => {
