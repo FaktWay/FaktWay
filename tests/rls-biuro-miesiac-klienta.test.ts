@@ -276,7 +276,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
     await faktura({ ...korekta, correction_cause: 'nowa_okolicznosc' });
     await faktura({ ...korekta, ksef_environment: 'production' });
-    const odrzucona = await faktura({ ksef_status: 'rejected', ksef_environment: null, ksef_number: null, issue_date: '2026-03-10' });
+    const odrzucona = await faktura({ ksef_status: 'rejected', ksef_environment: null, ksef_number: null, issue_date: '2026-12-03', sale_date: '2026-11-30' });
     const { otwarte: wszystkie } = wyjatki(await czytaj());
     expect(wszystkie.map((w) => w.klucz)).toContain(`nieprzyjeta:${odrzucona}:10000`);
     const otwarte = wszystkie.filter((w) => w.klucz.startsWith('korekta:'));
