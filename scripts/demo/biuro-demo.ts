@@ -1,7 +1,7 @@
 /**
  * Biuro demo na bazie testowej (Z-005): biuro, konto właściciela i 60 firm
- * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta,
- * pytania i wpłaty (Z-038).
+ * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta
+ * i pytania do klientów (Z-038).
  *
  *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty odtwarza od zera
  *   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10    to samo dla innego miesiąca

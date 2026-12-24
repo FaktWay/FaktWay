@@ -1,6 +1,6 @@
 /**
- * Dokumenty biura demo (Z-026): faktury, koszty i stany miesiąca 60 firm, a przy
- * jednej działalności także wpłaty z wyciągu (Z-038). Pytania: `biuro-demo-pytania.ts`.
+ * Dokumenty biura demo (Z-026): faktury, koszty i stany miesiąca 60 firm.
+ * Pytania do klientów (Z-038): `biuro-demo-pytania.ts`.
  *
  * Treść to czysta funkcja firmy i miesiąca (`dokumentyFirmy`): kwoty, liczby
  * i dni losuje stałe ziarno z numeru firmy, a miesiąc tylko przesuwa daty.
@@ -11,8 +11,6 @@
  * sprzedaż ma pochodzenie `ksef_import`, więc zadania KSeF ich nie biorą.
  */
 
-import { createHash } from 'node:crypto';
-
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
@@ -21,7 +19,7 @@ import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environme
 import type { InvoiceAnnotations } from '../../types/invoice';
 import type { KsefEnvironment } from '../../types/ksef';
 
-import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, PROFIL_OD, pulaNip } from './biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KONTO_ID, NR_KLIENTA, PROFIL_OD, pulaNip } from './biuro-demo-dane';
 import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './biuro-demo-pytania';
 
 export const MIESIAC_DOMYSLNY = '2026-11';
@@ -107,9 +105,6 @@ const KLIENCI = zNip(KLIENCI_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.leng
 const PALIWO = { ...zNip(PALIWO_OPIS, DOSTAWCY.length + NOWI.length + PARAGONY.length + KLIENCI.length)[0]!, kategoria: 'Paliwo', kolumna: 'col_13' as const };
 /** Koszt, o który pytamy klienta: 231,38 zł netto i 53,22 zł VAT, razem 284,60 zł. */
 const PALIWO_KLIENTA_NETTO_GR = 23_138;
-/** Rachunek firmy demo: numer rozliczeniowy 99999999 nie należy do żadnego banku. */
-const RACHUNEK_KLIENTA = 'PL40999999990000000000003801';
-
 /** Tylu stałych dostawców ma firma; każdy jest w historii, więc w miesiącu demo żaden nie jest nowy. */
 const STALI = 6;
 
@@ -171,23 +166,11 @@ interface WierszKosztu {
   kpir_column: 'col_10' | 'col_13'; category_label: string; categorization_method: 'manual' | 'ml_heuristic';
   is_reviewed: boolean; is_deductible: true;
 }
-interface WierszWplaty {
-  id: string; tenant_id: string; invoice_id: string; amount: number; payment_date: string; payment_method: 'bank_transfer';
-  bank_import_id: string; is_confirmed: true; is_auto_matched: false; match_method: 'bank_import'; match_confidence: number; created_by: string;
-}
-/** Wpływ z wyciągu, który klient potwierdził jako zapłatę faktury, tak jak zapisuje go `confirm_bank_operation` (00180). */
-interface WierszOperacji {
-  id: string; tenant_id: string; provider: 'bank_file'; file_format: 'mt940'; import_batch_id: string; imported_by: string;
-  account_iban: string; transaction_id: string; transaction_date: string; booking_date: string; amount: number; currency: 'PLN';
-  counterparty_name: string; title: string; is_matched: true; matched_payment_id: string; decided_at: string; decided_by: string;
-}
 export interface DokumentyFirmy {
   faktury: WierszFaktury[];
   pozycje: WierszPozycji[];
   koszty: WierszKosztu[];
   pytania: PytanieDemo[];
-  wplaty: WierszWplaty[];
-  operacje: WierszOperacji[];
 }
 
 export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvironment): DokumentyFirmy {
@@ -199,7 +182,7 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
   const losuj = losowanie(nr);
   const stan = stanDocelowy(nr);
   /** Stały identyfikator: rodzaj wiersza, numer firmy i kolejny numer w firmie. */
-  const id = (rodzaj: 'a' | 'b' | 'c' | 'd' | 'e' | 'f', kolejny: number) =>
+  const id = (rodzaj: 'a' | 'b' | 'c' | 'f', kolejny: number) =>
     `0de0000${rodzaj}-0000-4000-8000-${String(nr + 1).padStart(4, '0')}${String(kolejny).padStart(8, '0')}`;
 
   const faktura = (kierunek: 'outgoing' | 'incoming', dzien: string, numer: string, obcy: Kontrahent, nettoGr: number, nazwaPozycji: string): WierszFaktury => {
@@ -339,24 +322,7 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
   });
   sprzedaz(miesiac, firma.rodzaj === 'spolka' ? losuj(10, 18) : losuj(3, 8));
 
-  const wplaty: WierszWplaty[] = [];
-  const operacje: WierszOperacji[] = [];
-  const zaplacone = nr === NR_KLIENTA ? faktury.filter((f) => f.paid_amount > 0) : [];
-  zaplacone.forEach((f, i) => {
-    const [wplata, operacja, dzien] = [id('d', i + 1), id('e', i + 1), f.issue_date];
-    wplaty.push({
-      id: wplata, tenant_id: firma.id, invoice_id: f.id, amount: f.paid_amount, payment_date: dzien, payment_method: 'bank_transfer',
-      bank_import_id: operacja, is_confirmed: true, is_auto_matched: false, match_method: 'bank_import', match_confidence: 0.9, created_by: KLIENT_ID,
-    });
-    operacje.push({
-      id: operacja, tenant_id: firma.id, provider: 'bank_file', file_format: 'mt940', import_batch_id: id('f', 1000 + Number(dzien.slice(5, 7))),
-      imported_by: KLIENT_ID, account_iban: RACHUNEK_KLIENTA, transaction_id: `v1:${createHash('sha256').update(operacja).digest('hex')}`,
-      transaction_date: dzien, booking_date: dzien, amount: f.paid_amount, currency: 'PLN', counterparty_name: f.buyer_data.name,
-      title: `Zapłata za ${f.internal_number}`, is_matched: true, matched_payment_id: wplata, decided_at: `${dzien}T12:00:00Z`, decided_by: KLIENT_ID,
-    });
-  });
-
-  return { faktury, pozycje, koszty, pytania, wplaty, operacje };
+  return { faktury, pozycje, koszty, pytania };
 }
 
 // ─── Zapis ──────────────────────────────────────────────────────
@@ -437,9 +403,6 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     biuro_id: BIURO_ID, tenant_id: f.id, miesiac: `${miesiac}-01`,
     dokumenty_komplet_o: `${miesiac}-28T15:00:00Z`, dokumenty_komplet_kto: KONTO_ID,
   })));
-
-  await wstaw(admin, 'payments', zestawy.flatMap((z) => z.wplaty));
-  await wstaw(admin, 'payment_imports', zestawy.flatMap((z) => z.operacje));
 
   await zadajPytania(admin, zestawy, () => agentZatrzymany(admin));
   return { faktury: faktury.length, koszty: koszty.length, pytania: zestawy.flatMap((z) => z.pytania).length };

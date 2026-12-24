@@ -135,7 +135,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await wybierz('Stan', 'Czeka na odpowiedź');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
-    // Nieopisany koszt mają tu tylko firmy z pytaniem o niego: czeka wtedy na klienta, a nie na przegląd biura (00254).
+    // Jedyny nieopisany koszt tej firmy to ten z pytania: czeka na klienta, a nie na przegląd biura (00254).
     await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
   });
 

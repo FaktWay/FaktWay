@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
- * Z-038 na prawdziwej bazie: pytania, bank i konto klienta biura demo.
+ * Z-038 na prawdziwej bazie: pytania i konto klienta biura demo.
  * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka), flagi globalne, wspólne w bazie
  * testowej dla wszystkich plików, i podpisy sekcji składek w parametrach roku.
  */
@@ -97,7 +97,7 @@ async function miesiacKlienta(): Promise<DaneKlienta> {
   return wynik.dane;
 }
 
-describe.skipIf(!hasDatabase)('pytania, bank i konto klienta biura demo', { timeout: 60_000 }, () => {
+describe.skipIf(!hasDatabase)('pytania i konto klienta biura demo', { timeout: 60_000 }, () => {
   const wypisane: unknown[] = [];
 
   beforeAll(async () => {
@@ -160,10 +160,6 @@ describe.skipIf(!hasDatabase)('pytania, bank i konto klienta biura demo', { time
       const dane = await miesiacKlienta();
       expect(dane.pytania).toEqual({ ok: true, dane: [] });
       expect(dane.koszty.ok && dane.koszty.dane.miesiac.every((k) => k.opisany)).toBe(true);
-      const zaplacone = (await wiersze<{ booking_date: string }>('payment_imports', 'booking_date', [KLIENT])).filter((o) => o.booking_date.startsWith(MIESIAC));
-      expect(zaplacone.length).toBeGreaterThan(0);
-      expect(dane.bank).toEqual({ ok: true, dane: { czekaja: 0, rozliczone: zaplacone.length, czekajaKomplet: true, rozliczoneKomplet: true } });
-
       const { otwarte: doObejrzenia, bledy } = wyjatki(dane);
       expect(bledy).toEqual([]);
       expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);

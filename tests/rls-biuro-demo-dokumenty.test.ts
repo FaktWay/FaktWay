@@ -71,8 +71,6 @@ async function dokumenty() {
     funkcje: await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled, exports_enabled', FIRMY, 'tenant_id'),
     logowanie: await wiersze('tenants', 'id, ksef_credentials_encrypted', FIRMY, 'id', 'id'),
     rodzaje: await wiersze('flo_kind_flags', 'tenant_id, kind, enabled', FIRMY, 'tenant_id').then((w) => w.map((x) => JSON.stringify(x)).sort()),
-    wplaty: await wiersze('payments', 'id, invoice_id, amount, payment_date, bank_import_id', FIRMY),
-    operacje: await wiersze('payment_imports', 'id, transaction_id, booking_date, amount, matched_payment_id, is_matched', FIRMY),
     komplety: await wiersze('biuro_miesiace', 'tenant_id, miesiac, dokumenty_komplet_o', FIRMY, 'tenant_id'),
   };
 }
@@ -429,7 +427,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await obca()).toEqual(obcaPrzed);
     for (const wiersze of Object.values(await dokumenty())) expect(wiersze).not.toEqual([]);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
-    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
+    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags']) {
       expect(await wiersze(tabela, 'tenant_id', FIRMY, 'tenant_id'), tabela).toEqual([]);
     }
     expect(await obca()).toEqual(obcaPrzed);
