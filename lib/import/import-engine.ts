@@ -14,7 +14,7 @@ import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { InvoiceOrigin } from '@/lib/flo/functions/import-history';
 import type { ParsedInvoice } from './fa3-parser';
-import { dawnyNumerZImportu, NUMER_Z_ORYGINALU } from './numer-z-importu';
+import { dawnyNumerZImportu, NUMER_ROZKODOWANY, NUMER_Z_ORYGINALU } from './numer-z-importu';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
 import type { ArchivedKsefXml } from './ksef-xml-archive';
@@ -743,7 +743,7 @@ async function insertInvoices(
       ksefNumber: ksefNorm ?? null,
       xmlStoragePath: inv.xmlArchive?.storagePath,
       notes: `[import] ${source} job=${importJobId}`,
-      provenance: { source, importJobId, importedAt: new Date().toISOString() },
+      provenance: { source, importJobId, importedAt: new Date().toISOString(), [NUMER_ROZKODOWANY]: true },
     }, content, amounts);
 
     const { data: inserted, error: invErr } = await supabase

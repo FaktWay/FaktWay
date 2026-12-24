@@ -51,6 +51,9 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  *
  * Z-090: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctedInvoices` (numer, dzień
  * wystawienia i numer KSeF z `DaneFaKorygowanej`). Ma je sama fikstura `korekta`, także w obu partiach.
+ *
+ * Z-108: migawka zmieniona ŚWIADOMIE tylko o znacznik śladu importu `fa3_data.import.numerRozkodowany: true`
+ * w każdym zapisanym nagłówku.
  * NIP fikcyjne: sprzedawca 1234567890, nabywca 1111111111.
  */
 

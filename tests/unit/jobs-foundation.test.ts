@@ -243,7 +243,9 @@ describe('CRON_JOBS', () => {
     // świadoma, nie automatyczna.
     // +1: `cron.ksef-unsent-alarm` (B2b-2, 30.11.2026), 5 razy na godzinę — alarm
     // o fakturze, która nie poszła do KSeF (RP-TERM-05); 120 lekkich przebiegów na dobę.
-    expect(CRON_JOBS.length).toBe(35);
+    // 35 → 36: `cron.import-number-repair` (Z-108, 24.12.2026), raz na dobę o 05:20: dawne numery
+    // faktur z importu; po poprawieniu wszystkich dwa zapytania na dobę.
+    expect(CRON_JOBS.length).toBe(36);
     const queues = CRON_JOBS.map((c) => c.queue);
     expect(new Set(queues).size).toBe(queues.length);
     for (const c of CRON_JOBS) {
