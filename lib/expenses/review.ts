@@ -12,9 +12,6 @@ import {
   type CategorizationResult,
 } from '@/lib/categorization';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
-import { logAudit } from '@/lib/audit/log';
-import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
-import { czyPokazacPoleSprzedawcy, dzienUslugi, ODPOWIEDZI, odpowiedzOSprzedawcy, POLE_ODPOWIEDZI, rozpoznajZakupZZagranicy, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -67,10 +64,6 @@ export type ExpenseReviewUpdates = {
    * ścisły schemat KSeF odrzuca to pole.
    */
   confirmPlnAmounts?: boolean;
-  /** Z-101: odpowiedź na pytanie, czy sprzedawca jest spoza Polski. Nie dla KSeF: ścisły schemat KSeF odrzuca to pole. */
-  sellerAbroad?: Odpowiedz;
-  /** Z-101: dzień usługi albo dostawy z dokumentu; null go usuwa. Też nie dla KSeF. */
-  serviceDate?: string | null;
 };
 
 export interface ExpenseReviewContext {
@@ -297,7 +290,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, vat_rate, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -478,32 +471,6 @@ export async function reviewExpense(
       );
   }
 
-  // Z-101: odpowiedź i dzień usługi stoją obok odczytu dokumentu (i potwierdzenia złotych z tego samego zapisu), nie zamiast niego.
-  const zagranicaPrzed = { odpowiedz: odpowiedzOSprzedawcy(existing), dzienUslugi: dzienUslugi(existing) };
-  const zagranicaPo = {
-    odpowiedz: ODPOWIEDZI.find((o) => o === updates.sellerAbroad) ?? zagranicaPrzed.odpowiedz,
-    dzienUslugi:
-      updates.serviceDate === null || (typeof updates.serviceDate === 'string' && isCalendarDate(updates.serviceDate))
-        ? updates.serviceDate
-        : zagranicaPrzed.dzienUslugi,
-  };
-  const zagranicaZmieniona =
-    !isKsefExpense && (zagranicaPo.odpowiedz !== zagranicaPrzed.odpowiedz || zagranicaPo.dzienUslugi !== zagranicaPrzed.dzienUslugi);
-  if (zagranicaZmieniona) {
-    // Ta sama zasada co w formularzu: klient firmy z biurem i osoba bez roli nie odpowiadają, a samochód z UE ma swoją kartę.
-    const pojazd = await czytajStanPojazdu(supabase, expenseId);
-    if (pojazd === 'blad') return refuse('read_failed', 'Nie udało się sprawdzić, kto może zmienić dane sprzedawcy. Spróbuj ponownie za chwilę.');
-    if (!czyPokazacPoleSprzedawcy(pojazd)) {
-      return refuse('refused', 'Kraj sprzedawcy i dzień usługi zmienia przy tym koszcie właściciel, administrator albo księgowa, a w firmie z biurem pracownik biura.');
-    }
-    const trace = patch.ocr_extracted_data ?? existing.ocr_extracted_data;
-    patch.ocr_extracted_data = {
-      ...(trace !== null && typeof trace === 'object' && !Array.isArray(trace) ? trace : {}),
-      ...(zagranicaPo.odpowiedz !== null ? { [POLE_ODPOWIEDZI]: zagranicaPo.odpowiedz } : {}),
-      service_date: zagranicaPo.dzienUslugi,
-    };
-  }
-
   if (isKsefExpense) {
     // The only privileged write path for a KSeF expense. The service-role-only
     // RPC repeats membership and tenant checks, compares updated_at, and writes
@@ -534,13 +501,6 @@ export async function reviewExpense(
     if (error) return refuse('write_failed', error.message);
     if (!updated) {
       return refuse('not_found', MISSING);
-    }
-    // Od tego będzie zależeć, czy miesiąc ma kwoty VAT i plik JPK_V7M (druga część Z-101), więc zostaje ślad.
-    if (zagranicaZmieniona) {
-      await logAudit({
-        tenantId, userId, action: 'expense.foreign_purchase_changed', entityType: 'expense', entityId: expenseId,
-        metadata: { rozpoznanie: rozpoznajZakupZZagranicy(existing), z: zagranicaPrzed, na: zagranicaPo },
-      });
     }
   }
 

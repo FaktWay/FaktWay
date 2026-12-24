@@ -156,6 +156,8 @@
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
         "lib/biuro/korygowane-faktury.ts",
         "lib/expenses/zakup-z-zagranicy.ts",
+        "app/actions/zakup-z-zagranicy.ts",
+        "supabase/migrations/00262_zakupy_z_zagranicy.sql",
         "lib/biuro/ocena-jpk.ts"
       ]
     },

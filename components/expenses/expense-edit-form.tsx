@@ -44,7 +44,6 @@ import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { costDocumentType, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross } from '@/lib/expenses/ocr-currency-review';
-import { czyPytacOSprzedawce, dzienUslugi, odpowiedzOSprzedawcy, rozpoznajZakupZZagranicy, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
 import { isAutoCategorized } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -98,15 +97,7 @@ interface ExpenseEditFormProps {
   ksefCopy?: KsefCopyView | null;
   /** Z-093: przełącznik „Samochód z innego kraju UE” pod kategorią KPiR. */
   pojazdSection?: ReactNode;
-  /** Z-101: pole „Sprzedawca spoza Polski”. Kto je widzi: `czyPokazacPoleSprzedawcy`. */
-  pytajOSprzedawce?: boolean;
 }
-
-const SPOZA_POLSKI: { value: Odpowiedz; label: string }[] = [
-  { value: 'tak', label: 'Tak, bez VAT na dokumencie' },
-  { value: 'obcy_vat', label: 'Tak, a na dokumencie jest VAT innego kraju' },
-  { value: 'nie', label: 'Nie, z Polski' },
-];
 
 interface FormState {
   seller_name: string;
@@ -138,16 +129,11 @@ function buildInitialForm(expense: ExpenseRow): FormState {
   };
 }
 
-export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, pytajOSprzedawce = false }: ExpenseEditFormProps) {
+export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection }: ExpenseEditFormProps) {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() => buildInitialForm(expense));
   const [confirmedForeignCurrency, setConfirmedForeignCurrency] = useState(false);
   const [confirmedPln, setConfirmedPln] = useState(false);
-  // Z-101: odpowiedź zapisana albo wynikająca z kraju na dokumencie; wysyłamy ją dopiero, gdy ktoś ją zmieni.
-  const spozaPolskiZapisane = odpowiedzOSprzedawcy(expense) ?? (rozpoznajZakupZZagranicy(expense) === 'zakup' ? 'tak' : null);
-  const [spozaPolski, setSpozaPolski] = useState<Odpowiedz | null>(spozaPolskiZapisane);
-  const dzienZapisany = dzienUslugi(expense) ?? '';
-  const [dzien, setDzien] = useState(dzienZapisany);
   const [isSaving, startSave] = useTransition();
   const [isDeleting, startDelete] = useTransition();
 
@@ -188,9 +174,6 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const method = expense.categorization_method;
   const wasAutoClassified = isAutoCategorized(method);
 
-  const kosztZFormularza = { ...expense, seller_nip: form.seller_nip, vat_amount: form.vat_amount };
-  const polaSprzedawcy = pytajOSprzedawce && czyPytacOSprzedawce(kosztZFormularza);
-
   const handleSave = () => {
     startSave(async () => {
       const result = await reviewExpenseAction(expense.id, {
@@ -207,8 +190,6 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
         confirmForeignCurrencyReview: foreignKsef && confirmedForeignCurrency,
         // Tylko dla kosztu OCR bez kursu: ścisły schemat KSeF odrzuca to pole.
         ...(ocrCurrency !== null ? { confirmPlnAmounts: confirmedPln } : {}),
-        ...(polaSprzedawcy && spozaPolski !== null && spozaPolski !== spozaPolskiZapisane ? { sellerAbroad: spozaPolski } : {}),
-        ...(polaSprzedawcy && dzien !== dzienZapisany ? { serviceDate: dzien || null } : {}),
         notes: form.notes.trim() ? form.notes.trim() : undefined,
       });
 
@@ -495,36 +476,6 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                   className="font-mono"
                 />
               </Field>
-              {polaSprzedawcy ? (
-                <Field label="Sprzedawca spoza Polski" htmlFor="expense-seller-abroad">
-                  <Select
-                    items={SPOZA_POLSKI}
-                    value={spozaPolski}
-                    onValueChange={(value: Odpowiedz | null) => setSpozaPolski(value)}
-                  >
-                    <SelectTrigger id="expense-seller-abroad" className="w-full">
-                      <SelectValue placeholder="Tak czy nie?" />
-                    </SelectTrigger>
-                    <SelectContent className="p-1" alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        {SPOZA_POLSKI.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <p className="text-muted-foreground text-xs">
-                    Gdy firma z zagranicy nie doliczyła VAT, nalicza go kupujący, a rozlicza go księgowa.
-                  </p>
-                </Field>
-              ) : null}
-              {polaSprzedawcy ? (
-                <Field label="Dzień usługi albo dostawy (jeśli jest na dokumencie)" htmlFor="expense-service-date">
-                  <Input id="expense-service-date" type="date" value={dzien} onChange={(e) => setDzien(e.target.value)} />
-                </Field>
-              ) : null}
             </CardContent>
           </Card>
 

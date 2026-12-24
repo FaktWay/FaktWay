@@ -6,17 +6,20 @@
  * przy koszcie; odmowa kwot VAT i pliku JPK_V7M przychodzi w następnym PR (Z-101).
  * Dokument z obcym VAT (hotel, paliwo) tu nie należy.
  *
- * Bez zależności serwerowych: rozpoznania używa też formularz kosztu.
+ * Bez zależności serwerowych: listę odpowiedzi czyta też karta przy koszcie.
  */
 
 import type { StanPrzyKoszcie } from '@/lib/expenses/pojazd-z-ue';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
 
-/** Odpowiedź na pytanie przy koszcie, w `expenses.ocr_extracted_data`. Pole opcjonalne. */
-export const POLE_ODPOWIEDZI = 'zakup_z_zagranicy';
 /** `obcy_vat`: sprzedawca spoza Polski, ale na dokumencie jest VAT innego kraju, więc kupujący niczego nie nalicza. */
 export const ODPOWIEDZI = ['tak', 'obcy_vat', 'nie'] as const;
 export type Odpowiedz = (typeof ODPOWIEDZI)[number];
+
+export interface ZapisZakupu {
+  odpowiedz: Odpowiedz | null;
+  dzienUslugi: string | null;
+}
 
 export interface KosztDoRozpoznania {
   source: string | null;
@@ -25,6 +28,8 @@ export interface KosztDoRozpoznania {
   vat_amount: number | string | null;
   vat_rate: string | null;
   ocr_extracted_data: unknown;
+  /** Wiersz `zakupy_z_zagranicy` (00262): zapisana odpowiedź i dzień; zastępuje dzień z odczytu, także pusty. */
+  zapis?: ZapisZakupu | null;
 }
 
 /** `zakup`: wiadomo, że z zagranicy. `pytanie`: kraju nie widać, a dokument na to wygląda. */
@@ -39,10 +44,6 @@ function odczytKosztu(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): Record
 function krajZOdczytu(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): string | null {
   const kraj = odczytKosztu(k).seller_country;
   return typeof kraj === 'string' && /^[A-Z]{2}$/.test(kraj) ? kraj : null;
-}
-
-export function odpowiedzOSprzedawcy(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): Odpowiedz | null {
-  return ODPOWIEDZI.find((o) => o === odczytKosztu(k)[POLE_ODPOWIEDZI]) ?? null;
 }
 
 /** VAT z dokumentu, a nie z formularza: wpisany ręką VAT nie zdejmuje odmowy, a wyzerowany obcy VAT jej nie włącza. */
@@ -66,7 +67,7 @@ const polskiNip = (k: KosztDoRozpoznania) => validateNipChecksum((k.seller_nip ?
  */
 export function rozpoznajZakupZZagranicy(k: KosztDoRozpoznania): Rozpoznanie {
   if (zKsef(k)) return null;
-  const odpowiedz = odpowiedzOSprzedawcy(k);
+  const odpowiedz = k.zapis?.odpowiedz ?? null;
   if (odpowiedz !== null) return odpowiedz === 'tak' ? 'zakup' : null;
   if (!bezVatNaDokumencie(k)) return null;
   const kraj = krajZOdczytu(k);
@@ -84,17 +85,44 @@ export function rozpoznajZakupZZagranicy(k: KosztDoRozpoznania): Rozpoznanie {
 export function czyPytacOSprzedawce(k: KosztDoRozpoznania): boolean {
   if (zKsef(k)) return false;
   const kraj = krajZOdczytu(k);
-  return odpowiedzOSprzedawcy(k) !== null || (kraj !== null && kraj !== 'PL') || wObcejWalucie(k) || (bezVatNaDokumencie(k) && !polskiNip(k));
+  return (k.zapis?.odpowiedz ?? null) !== null || (kraj !== null && kraj !== 'PL') || wObcejWalucie(k) || (bezVatNaDokumencie(k) && !polskiNip(k));
 }
 
-/** Dzień usługi albo dostawy z dokumentu (`service_date`, `lib/ocr/schema.ts`) albo poprawiony przy koszcie; null, gdy go nie ma. */
-export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): string | null {
+/** Dzień usługi albo dostawy: zapisany przy koszcie, a bez zapisu z odczytu dokumentu (`service_date`, `lib/ocr/schema.ts`). */
+export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data' | 'zapis'>): string | null {
+  if (k.zapis) return k.zapis.dzienUslugi;
   const dzien = odczytKosztu(k).service_date;
   return typeof dzien === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dzien) ? dzien : null;
 }
 
+/** Wiersz tabeli `zakupy_z_zagranicy` jako zapis przy koszcie. */
+export const zapisZWiersza = (w: { odpowiedz: string | null; dzien_uslugi: string | null }): ZapisZakupu => ({
+  odpowiedz: ODPOWIEDZI.find((o) => o === w.odpowiedz) ?? null,
+  dzienUslugi: w.dzien_uslugi,
+});
+
+interface OdczytZapisu {
+  from(tabela: 'zakupy_z_zagranicy'): {
+    select(kolumny: string): {
+      eq(kolumna: string, wartosc: string): {
+        maybeSingle(): PromiseLike<{ data: { odpowiedz: string | null; dzien_uslugi: string | null } | null; error: { message: string } | null }>;
+      };
+    };
+  };
+}
+
+/** Zapis przy jednym koszcie (RLS firmy); null, gdy go nie ma. Kształt ręczny, bo typy bazy przychodzą z produkcji po wgraniu 00262. */
+export async function czytajZapisZakupu(client: unknown, expenseId: string): Promise<ZapisZakupu | null | 'blad'> {
+  const { data, error } = await (client as OdczytZapisu).from('zakupy_z_zagranicy').select('odpowiedz, dzien_uslugi').eq('expense_id', expenseId).maybeSingle();
+  if (error) {
+    console.error('[koszty] zakup z zagranicy:', error.message);
+    return 'blad';
+  }
+  return data ? zapisZWiersza(data) : null;
+}
+
 /**
- * Kto widzi pole przy koszcie i kto może je zapisać (`reviewExpense`). `mozeZamknac` to właściciel, administrator albo
+ * Kto widzi pole przy koszcie i kto może je zapisać (baza sprawdza to samo, 00262). `mozeZamknac` to właściciel, administrator albo
  * księgowa, a w firmie z biurem tylko pracownik biura. Klient takiej firmy pytania nie dostaje, bo jej VAT liczy program
  * biura; pracownik biura pole ma, bo inaczej źle odczytany kraj zabierałby kwoty VAT bez wyjścia. Samochód z UE ma swoją kartę.
  */
