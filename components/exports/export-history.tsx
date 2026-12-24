@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 
 import { downloadExportFileAction, startExportAction } from '@/app/actions/exports';
 import { getExportJobStatusesAction } from '@/app/actions/job-statuses';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { DataTablePagination, DataTableView, FinoraListCard } from '@/components/lists/finora-data-table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -230,6 +231,7 @@ function JobAction({ job, className }: { job: ManualExportJobWithFiles; classNam
   const router = useRouter();
   const [isDownloading, startDownload] = useTransition();
   const [isRunning, startRun] = useTransition();
+  const firma = useFirmaKarty();
   const file = fileOf(job);
 
   if (job.status === 'completed' && file) {
@@ -274,7 +276,7 @@ function JobAction({ job, className }: { job: ManualExportJobWithFiles; classNam
             periodStart: job.period_start,
             periodEnd: job.period_end,
             ...includesForJob(job),
-          }).catch(() => ({ success: false as const, error: '' }));
+          }, firma).catch(() => ({ success: false as const, error: '' }));
           if (result.success) {
             toast.success('Generujemy plik');
             router.refresh();

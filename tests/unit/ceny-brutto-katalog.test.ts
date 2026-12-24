@@ -26,10 +26,14 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: mocks.audit }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: mocks.flag }));
 
-import { createProductAction, updateProductAction } from '@/app/actions/produkty';
+import * as akcje from '@/app/actions/produkty';
 import { listProducts, suggestProducts } from '@/lib/produkty/baza';
 import { productFormSchema, type ProductFormInput } from '@/lib/produkty/model';
 import { vatRateEnum } from '@/lib/schemas/invoice-form';
+
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const createProductAction = (dane: ProductFormInput) => akcje.createProductAction(dane, TENANT);
+const updateProductAction = (id: string, dane: ProductFormInput) => akcje.updateProductAction(id, dane, TENANT);
 
 let db: MemoryDb;
 

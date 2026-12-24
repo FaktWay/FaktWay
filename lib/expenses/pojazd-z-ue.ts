@@ -165,10 +165,13 @@ export class PojazdZUeError extends Error {
  * kosztów, nie po oknie dat, więc cena nie wejdzie do sum, nawet gdyby odczyt dobrał
  * koszt spoza [od, do]. Rzuca `PojazdZUeError`, gdy czeka samochód z odczytu
  * albo z datą w okresie (także z wyłączonym „Uwzględnij w KPiR”, więc spoza odczytu).
- * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony oraz miesiąc przed fakturą:
- * przy nowym samochodzie obowiązek podatkowy powstaje w dniu odbioru, a przy innym najpóźniej
- * 15. dnia miesiąca po dostawie, więc bywa wcześniejszy niż faktura, nigdy późniejszy. Dzień
- * odbioru zbierze Z-095 i wtedy zostanie jeden właściwy miesiąc.
+ *
+ * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony oraz miesiąc przed fakturą.
+ * Obowiązek podatkowy nie jest późniejszy niż faktura, a bywa wcześniejszy: przy nowym samochodzie
+ * w dniu odbioru, przy innym 15. dnia miesiąca po dostawie (odbiór 10.01, faktura 20.03: 15.02).
+ * Wystarcza jeden miesiąc wstecz, bo sprzedawca z UE wystawia fakturę najpóźniej 15. dnia miesiąca
+ * po dostawie (art. 222 dyrektywy 2006/112/WE). Fakturę spóźnioną ponad ten termin rozpozna dzień
+ * odbioru, który zbierze Z-095; wtedy zostanie jeden właściwy miesiąc.
  */
 export async function bezPojazdowZUe<T extends { id?: unknown }>(
   client: unknown,

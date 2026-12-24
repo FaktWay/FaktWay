@@ -22,9 +22,9 @@ export type ResetInvoiceEmailTemplateResult = { success: true } | { success: fal
 const ROLE_MESSAGE = 'Szablon maila z fakturą zmienia właściciel albo administrator firmy. Poproś jedną z tych osób o zmianę.';
 const SAVE_FAILED = 'Nie udało się zapisać szablonu. Sprawdź połączenie i spróbuj ponownie za chwilę.';
 
-async function ownerOrAdmin() {
+async function ownerOrAdmin(expectedTenantId: string) {
   try {
-    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin']) };
+    return { ok: true as const, ctx: await requireOrgRole(['owner', 'admin'], { expectedTenantId }) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { ok: false as const, error: e.message === 'Niewystarczające uprawnienia' ? ROLE_MESSAGE : e.message };
@@ -33,8 +33,11 @@ async function ownerOrAdmin() {
   }
 }
 
-export async function saveInvoiceEmailTemplateAction(input: { subject: string; body: string }): Promise<SaveInvoiceEmailTemplateResult> {
-  const auth = await ownerOrAdmin();
+export async function saveInvoiceEmailTemplateAction(
+  input: { subject: string; body: string },
+  expectedTenantId: string,
+): Promise<SaveInvoiceEmailTemplateResult> {
+  const auth = await ownerOrAdmin(expectedTenantId);
   if (!auth.ok) return { success: false, error: auth.error };
   const checked = validateInvoiceEmailTemplate(input);
   if (!checked.ok) return { success: false, error: checked.error };
@@ -53,8 +56,8 @@ export async function saveInvoiceEmailTemplateAction(input: { subject: string; b
   return { success: true, template };
 }
 
-export async function resetInvoiceEmailTemplateAction(): Promise<ResetInvoiceEmailTemplateResult> {
-  const auth = await ownerOrAdmin();
+export async function resetInvoiceEmailTemplateAction(expectedTenantId: string): Promise<ResetInvoiceEmailTemplateResult> {
+  const auth = await ownerOrAdmin(expectedTenantId);
   if (!auth.ok) return { success: false, error: auth.error };
   const { supabase, user, tenantId } = auth.ctx;
   const deleted = await deleteInvoiceEmailTemplate(supabase as unknown as SupabaseClient, tenantId);

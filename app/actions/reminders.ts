@@ -102,10 +102,11 @@ export async function toggleInvoiceRemindersAction(
 
 export async function updateReminderSettingsAction(
   settings: ReminderSettingsPayload,
+  expectedTenantId: string,
 ): Promise<{ success: boolean; error?: string }> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) {
       return { success: false, error: e.message };
@@ -150,16 +151,21 @@ export async function toggleContractorRemindersAction(
   }
   const { supabase, tenantId } = ctx;
 
-  const { error } = await supabase
+  const { data: zmienione, error } = await supabase
     .from('contractors')
     .update({
       reminder_excluded: excluded,
       reminder_exclusion_reason: excluded ? (reason ?? null) : null,
     })
     .eq('id', contractorId)
-    .eq('tenant_id', tenantId);
+    .eq('tenant_id', tenantId)
+    .select('id');
 
   if (error) return { success: false, error: error.message };
+  // Zero wierszy (np. kontrahent innej firmy) to nie sukces: ponaglenia szłyby dalej mimo „wyłączone”.
+  if (!zmienione?.length) {
+    return { success: false, error: 'Nie znaleziono tego kontrahenta w aktywnej firmie. Odśwież stronę albo przełącz firmę.' };
+  }
 
   revalidatePath('/contractors');
   return { success: true };

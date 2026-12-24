@@ -58,6 +58,7 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>
 
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
 const { sprawdzWyjatekAction } = await import('@/app/actions/biuro-miesiac');
+const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
 
 const T = id(1);
 /** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
@@ -80,15 +81,16 @@ interface Ustawienia {
   rodzaj?: Rodzaj;
   tabele?: MemoryTables;
   wygaslO?: string | null;
+  /** `ksef_podlaczony` z tablicy; domyślnie według certyfikatu. */
+  ksef?: boolean;
   biura?: string[];
   /** Firmy, które oddaje `moi_klienci_biura` (z aktywnym membership). */
   klienci?: string[];
   pada?: string[];
 }
 
-function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
+function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
   const pamiec = memoryClient({
-    tenants: [{ id: T, has_ksef_credentials: true, ksef_verified_at: '2026-01-01T00:00:00Z', ksef_verified_environment: 'test', ksef_certificate_expiry: wygaslO }],
     tax_profiles: [profil()],
     ...tabele,
   }, { maxRows: 1000 });
@@ -104,7 +106,7 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, biura 
       if (pada.includes(nazwa)) return padnij();
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') return lista(klienci.map((tenant_id) => ({ tenant_id, biuro_id: id(3), rodzaj })));
-      if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
+      if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_podlaczony: ksef, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
       }
@@ -384,7 +386,7 @@ describe('kwoty', () => {
 describe('spółka', () => {
   it('ma dokumenty, pytania i miejsce na kontrolę JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Dokumenty i pytania', 'Kontrola JPK']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
     expect([...sekcja('Dokumenty i pytania')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania']);
     expect(sekcja('Kwoty')).toBeNull();
     expect(tekst()).not.toMatch(/\d\s?zł|ZUS|zatwierdz/);
@@ -396,5 +398,54 @@ describe('spółka', () => {
     expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual([
       'dokumenty', 'pytania', 'sprzedaz', 'koszty', 'bank', 'zmiana', 'wyliczenie', 'zatwierdzenie',
     ]);
+  });
+});
+
+describe('„Odpowiedzi klienta” (Z-034)', () => {
+  const pytanie = (o: Row = {}): Row => ({
+    id: id(60), tenant_id: T, kind: 'payment.unknown', status: 'open', title: 'Co to było?', body: '', payload: { month: '2026-10' },
+    created_at: '2026-11-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
+  });
+
+  it.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s: pytanie z października czeka na ekranie listopada', async (rodzaj) => {
+    await otworz({ rodzaj, tabele: { flo_proposals: [pytanie()] } });
+    const s = sekcja('Odpowiedzi klienta')!;
+    expect(s.textContent).toContain('Co to było?');
+    expect(s.textContent).toContain('październik 2026');
+    // Biuro nie odpowiada za klienta.
+    expect(s.querySelectorAll('button, a, input')).toHaveLength(0);
+  });
+
+  it('błąd odczytu pytań nie zabiera reszty strony', async () => {
+    await otworz({ pada: ['flo_proposals'] });
+    expect(sekcja('Odpowiedzi klienta')?.textContent).toContain('Nie udało się odczytać pytań do klienta');
+    expect(sekcja('Lista kontrolna')).not.toBeNull();
+  });
+
+  describe('odpytywanie', () => {
+    const zapytaj = (miesiac = '2026-11', tenantId = T) => odpowiedziKlientaAction({ tenantId, miesiac });
+
+    it('oddaje to samo co strona', async () => {
+      ustawBaze({ tabele: { flo_proposals: [pytanie()] } });
+      expect(await zapytaj()).toEqual({
+        success: true,
+        dane: { czekaja: [{ id: id(60), pytanie: 'Co to było?', miesiac: '2026-10', od: '2026-11-05T10:00:00Z' }], odpowiedzi: [] },
+      });
+    });
+
+    it.each<[string, () => void, Parameters<typeof zapytaj>]>([
+      ['wyłączona flaga', () => { m.flaga = false; }, []],
+      ['osoba spoza biura', () => ustawBaze({ biura: [] }), []],
+      ['firma bez membership', () => ustawBaze({ klienci: [] }), []],
+      ['wygasła sesja', () => m.sesja.mockRejectedValue(new ActionAuthError('Niezalogowany')), []],
+      ['przyszły miesiąc', () => {}, ['2027-01']],
+      ['zły identyfikator firmy', () => {}, ['2026-11', 'nie-uuid']],
+      ['awaria bazy', () => ustawBaze({ pada: ['flo_proposals'] }), []],
+      ['awaria listy biur', () => { (m.baza as { rpc: unknown }).rpc = async () => ({ data: null, error: { message: 'awaria' } }); }, []],
+    ])('%s: bez danych', async (_opis, ustaw, wejscie) => {
+      ustawBaze({ tabele: { flo_proposals: [pytanie()] } });
+      ustaw();
+      expect(await zapytaj(...wejscie)).toEqual({ success: false });
+    });
   });
 });

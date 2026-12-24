@@ -73,8 +73,8 @@ function dokumenty(d: DaneKlienta): Ocena {
   const komplet = d.zapis.dane?.dokumenty_komplet_o;
   if (komplet) return ['ok', `${ile}, komplet oznaczony ${formatTimestampDatePl(komplet)}.`];
   if (d.rodzaj === 'dzialalnosc') {
-    if (!d.ksef.ok) return ['brak', d.ksef.komunikat];
-    if (d.ksef.dane === 'polaczono') return liczba > 0 ? ['ok', `${ile}, firma jest połączona z KSeF.`] : ['uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'];
+    if (!d.firma.ok) return ['brak', d.firma.komunikat];
+    if (d.firma.dane.ksefPodlaczony) return liczba > 0 ? ['ok', `${ile}, firma jest połączona z KSeF.`] : ['uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'];
   }
   return liczba > 0 ? ['uwaga', `${ile}, komplet nieoznaczony.`] : ['brak', '0 dokumentów, komplet nieoznaczony.'];
 }

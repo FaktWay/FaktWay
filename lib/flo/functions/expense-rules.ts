@@ -455,6 +455,7 @@ export async function invalidateRulesForTenant(
  * Wykonanie przerwane po zapisie albo taka sama reguła dodana obok to sukces,
  * bez drugiego wiersza. Inna reguła tego sprzedawcy (kolumna, kategoria albo
  * widełki, także ich brak) to odmowa bez nadpisania; zwykle zatrzyma ją już `readState`.
+ * Tak samo karta z NIP, którego nie ma już żaden koszt firmy (Z-105).
  */
 registerFloHandler('expense.rule', async (ctx) => {
   const payload = ctx.proposal.payload ?? {};
@@ -474,13 +475,14 @@ registerFloHandler('expense.rule', async (ctx) => {
   }
 
   // Ta sama reguła bywa zapisana pod innym kluczem (karta z NIP, reguła po nazwie).
-  const alreadySaved = async () =>
-    (await readState('expense.rule', payload, ctx.proposal.tenant_id)).alreadyApplied === true;
+  const state = () => readState('expense.rule', payload, ctx.proposal.tenant_id);
   const saved = {
     summary: `reguła już była zapisana: ${String(sellerName)} → ${categoryLabel}`,
     details: { alreadySaved: true },
   };
-  if (await alreadySaved()) return saved;
+  const before = await state();
+  if (before.alreadyApplied) return saved;
+  if (before.facts.nipGone) throw new Error('Żaden koszt nie ma już tego NIP — nie zapisuję reguły');
 
   const client = createAdminClient() as unknown as RulesClient;
   const { error } = await client.from('categorization_rules').insert({
@@ -493,7 +495,7 @@ registerFloHandler('expense.rule', async (ctx) => {
   });
 
   if (error?.code === '23505') {
-    if (await alreadySaved()) return saved;
+    if ((await state()).alreadyApplied) return saved;
     throw new Error('Ten sprzedawca ma już inną regułę — nie nadpisuję');
   }
   if (error) throw new Error(error.message);

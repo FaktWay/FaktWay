@@ -113,7 +113,7 @@ AS $$
     LEFT JOIN public.pojazdy_z_ue AS p ON p.expense_id = e.id
    WHERE e.id = p_expense_id
      AND e.tenant_id = public.get_current_tenant_id()
-     AND e.source <> 'ksef_inbox'
+     AND e.source IS DISTINCT FROM 'ksef_inbox'
      AND e.ksef_invoice_id IS NULL;
 $$;
 

@@ -48,6 +48,9 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * `buyer_data.nrInny`, `noIdMarker` false, bez ostrzeżenia „brak identyfikatora”;
  * `ff-stopka` — `footerNote`.
  * Wszystko inne — kwoty, stawki, adnotacje, daty, kolejność zapisów — bez zmian.
+ *
+ * Z-090: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctedInvoices` (numer, dzień
+ * wystawienia i numer KSeF z `DaneFaKorygowanej`). Ma je sama fikstura `korekta`, także w obu partiach.
  * NIP fikcyjne: sprzedawca 1234567890, nabywca 1111111111.
  */
 

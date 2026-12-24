@@ -16,7 +16,7 @@ import { formatJobSendError } from '@/lib/jobs/error-message';
 import { documentArchiveRequested } from '@/lib/jobs/events';
 import { getSignedInvoiceUrl } from '@/lib/storage/r2';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
-import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
+import { ActionAuthError, requireOrgRole, type AuthContext, type FormTenantCheck } from '@/lib/supabase/auth-context';
 
 /**
  * Archiwum dokumentów firmy i paczka na kontrolę (plan kompletnej aplikacji,
@@ -32,11 +32,11 @@ const LINK_SECONDS = 300;
 
 type ActionResult<T> = ({ success: true } & T) | { success: false; error: string };
 
-async function ownerOrAdmin() {
+async function ownerOrAdmin(firma: Partial<FormTenantCheck> = {}): Promise<AuthContext | string> {
   try {
-    return await requireOrgRole(['owner', 'admin'], { allowReadOnly: true });
+    return await requireOrgRole(['owner', 'admin'], { allowReadOnly: true, ...firma });
   } catch (e) {
-    if (e instanceof ActionAuthError) return null;
+    if (e instanceof ActionAuthError) return e.message === 'Niewystarczające uprawnienia' ? ARCHIVE_FORBIDDEN_MESSAGE : e.message;
     throw e;
   }
 }
@@ -45,9 +45,9 @@ export async function requestDocumentArchiveAction(input: {
   kind: string;
   from: string;
   to: string;
-}): Promise<ActionResult<{ id: string }>> {
-  const ctx = await ownerOrAdmin();
-  if (!ctx) return { success: false, error: ARCHIVE_FORBIDDEN_MESSAGE };
+}, expectedTenantId: string): Promise<ActionResult<{ id: string }>> {
+  const ctx = await ownerOrAdmin({ expectedTenantId });
+  if (typeof ctx === 'string') return { success: false, error: ctx };
   const { supabase, user, tenantId } = ctx;
 
   const parsed = archiveRequestSchema.safeParse(input);
@@ -80,7 +80,7 @@ export async function requestDocumentArchiveAction(input: {
 
 export async function getDocumentArchiveLinkAction(archiveId: string): Promise<ActionResult<{ url: string }>> {
   const ctx = await ownerOrAdmin();
-  if (!ctx) return { success: false, error: 'Paczkę pobierze właściciel albo administrator firmy.' };
+  if (typeof ctx === 'string') return { success: false, error: 'Paczkę pobierze właściciel albo administrator firmy.' };
   const { supabase, user, tenantId } = ctx;
   if (!UUID_RE.test(archiveId)) return { success: false, error: 'Nie znaleziono paczki.' };
 

@@ -610,7 +610,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     expect((await oznacz(await zaloguj('pracownik-a'), A1, true, '2027-01-01')).error).toBeNull();
     const styczen = await stanA1('2027-01-01');
     expect(styczen).toMatchObject({ pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 5 });
-    expect(stanKlienta(styczen)).toBe('gotowy');
+    expect(stanKlienta(styczen, false)).toBe('gotowy');
   });
 
   it('komplet dokumentów: zapis, ponowienie bez zmiany i cofnięcie', async () => {
@@ -639,7 +639,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
   it('działalność bez KSeF: komplet zapisuje i cofa tylko jej biuro, a stan idzie z „bez KSeF” na „gotowy” i z powrotem', async () => {
     expect(await stanA1()).toMatchObject({ rodzaj: 'dzialalnosc', ksef_podlaczony: false });
-    expect(stanKlienta(await stanA1())).toBe('bez_ksef');
+    expect(stanKlienta(await stanA1(), false)).toBe('bez_ksef');
     for (const obcy of ['wlasciciel-b', 'klient-a1', 'bez-biura'] as const) {
       expect((await oznacz(await zaloguj(obcy, A1), A1)).error?.code, obcy).toBe('42501');
     }
@@ -647,11 +647,11 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
 
     const biuro = await zaloguj('pracownik-a');
     expect((await oznacz(biuro, A1)).error).toBeNull();
-    expect(stanKlienta(await stanA1())).toBe('gotowy');
+    expect(stanKlienta(await stanA1(), false)).toBe('gotowy');
     expect((await oznacz(await zaloguj('wlasciciel-b', A1), A1, false)).error?.code).toBe('42501');
-    expect(stanKlienta(await stanA1())).toBe('gotowy');
+    expect(stanKlienta(await stanA1(), false)).toBe('gotowy');
     expect((await oznacz(biuro, A1, false)).error).toBeNull();
-    expect(stanKlienta(await stanA1())).toBe('bez_ksef');
+    expect(stanKlienta(await stanA1(), false)).toBe('bez_ksef');
   });
 
   it('wyjątek sprawdzony dwa razy zostawia jeden wpis, także przy zapisie równoległym', async () => {

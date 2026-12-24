@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { zapiszNazweDemoAction } from '@/app/actions/biuro-demo';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import type { BiuroFirmyRow, BiuroRow } from '@/lib/biuro/db-types';
-import { biuroDemo } from '@/lib/biuro/dostep';
+import { biuroDemo, firmyPozaBiurem } from '@/lib/biuro/dostep';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -172,6 +172,18 @@ describe.skipIf(!hasDatabase)('00243: biuro, pracownicy i klienci na prawdziwym 
       }
     },
   );
+
+  it('firmyPozaBiurem (Z-070): bez klientów swojego biura, bez względu na aktywną firmę; klient innego biura zostaje', async () => {
+    const firmy = FIRMY.map((organizationId) => ({ organizationId }));
+    const poza = async () => (await firmyPozaBiurem(firmy)).map((f) => f.organizationId);
+    for (const org of [undefined, FIRMA_A1, FIRMA_BEZ_BIURA]) {
+      sesja.klient = await zaloguj('pracownik-a', org);
+      expect(await poza()).toEqual([FIRMA_B1, FIRMA_BEZ_BIURA]);
+    }
+    // Bez sesji baza odmawia odczytu: pusta lista, a nie klienci pokazani jako własne firmy.
+    sesja.klient = klient();
+    expect(await poza()).toEqual([]);
+  });
 
   it('członek firmy klienta dostaje nazwę i logo swojego biura i nic więcej', async () => {
     const c = await zaloguj('klient-a1', FIRMA_A1);

@@ -178,7 +178,10 @@ describe('podsumowanie', () => {
     ]);
   });
 
-  it('każda kombinacja faktów: zdania, lista i filtry „Klientów” mówią to samo, a suma to liczba firm', async () => {
+  it.each([
+    ['2026-11', false],
+    ['2026-12', true],
+  ])('każda kombinacja faktów: zdania, lista i filtry „Klientów” mówią to samo, a suma to liczba firm: %s', async (miesiac, trwa) => {
     const tak = (n: number, bit: number) => (n >> bit) % 2 === 1;
     const firmy = Array.from({ length: 64 }, (_, n) =>
       wiersz({
@@ -186,15 +189,15 @@ describe('podsumowanie', () => {
         ksef_podlaczony: tak(n, 3), ...(tak(n, 4) ? ZATWIERDZONY : {}), dokumenty_komplet_o: tak(n, 5) ? '2026-12-05T10:00:00Z' : null,
       }),
     );
-    await otworz(firmy);
+    await otworz(firmy, miesiac);
     const liczba = (t: string | null | undefined, wzor: RegExp) => Number(wzor.exec(t ?? '')?.[1] ?? 0);
     const filtr = (stan: string, rodzaj?: string) =>
-      firmy.filter((f) => stanKlienta(f) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
+      firmy.filter((f) => stanKlienta(f, trwa) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
     const [dzialalnosci, spolki] = podsumowanie();
 
     for (const [zdanie, rodzaj] of [[dzialalnosci, 'dzialalnosc'], [spolki, 'spolka']] as const) {
       const zeZdania = {
-        gotowy: liczba(zdanie, /(\d+) gotow/), zatwierdzony: liczba(zdanie, /(\d+) zatwierdzon/),
+        gotowy: liczba(zdanie, /(\d+) gotow/), trwa: liczba(zdanie, /(\d+) bez otwartych spraw/), zatwierdzony: liczba(zdanie, /(\d+) zatwierdzon/),
         czeka: liczba(zdanie, /(\d+) czeka/), do_decyzji: liczba(zdanie, /(\d+) do Twojej/),
         bez_ksef: liczba(zdanie, /(\d+) bez połączenia/), brak_dokumentow: liczba(zdanie, /(\d+) z brakiem/),
       };
@@ -208,10 +211,11 @@ describe('podsumowanie', () => {
     );
     for (const [stan, n] of Object.entries(zListy)) expect([stan, n]).toEqual([stan, filtr(stan)]);
     const pozaLista = liczba(host.querySelector('a[href^="/biuro/klienci"]')?.textContent, /^(\d+)/);
-    expect(pozaLista).toBe(filtr('gotowy') + filtr('zatwierdzony'));
+    expect(pozaLista).toBe(filtr('gotowy') + filtr('trwa') + filtr('zatwierdzony'));
     expect(Object.values(zListy).reduce((a, b) => a + b) + pozaLista).toBe(64);
     // Każdy stan z reguły da się wybrać w filtrze, więc filtry też sumują się do wszystkich.
-    expect(new Set(firmy.map(stanKlienta))).toEqual(new Set(STANY.map((s) => s.value)));
+    const innyMiesiac = trwa ? 'gotowy' : 'trwa';
+    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set(STANY.map((s) => s.value).filter((s) => s !== innyMiesiac)));
   });
 });
 
@@ -287,6 +291,7 @@ describe('samochód z innego kraju UE (Z-093, R-0095-v7)', () => {
   const sekcja = () => host.querySelector('section[aria-labelledby="dzis-pojazdy"]');
 
   it('jest na „Dziś” z wybranym grudniem, choć faktura jest ze stycznia, i znika po załatwieniu', async () => {
+    vi.setSystemTime(new Date('2027-01-20T09:00:00Z'));
     mocks.pojazdy = { data: [POJAZD], error: null };
     await otworz([wiersz(ZATWIERDZONY)], '2026-12');
     expect(tekst()).toContain('grudzień 2026');
@@ -423,7 +428,7 @@ describe('długa grupa', () => {
 
 describe('pusto i błąd', () => {
   it('klienci bez spraw: komunikat pustej listy pracy', async () => {
-    await otworz([wiersz()]);
+    await otworz([wiersz(ZATWIERDZONY)]);
     expect(tekst()).toContain('Nie ma nic do zrobienia');
     expect(tekst()).not.toContain('Biuro nie ma jeszcze klientów');
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -461,6 +466,83 @@ describe('pusto i błąd', () => {
     await otworz(ile(1000, {}));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Napisz do nas');
     expect(host.querySelector('button')).toBeNull();
+  });
+});
+
+describe('klienci do zatwierdzenia (Z-080)', () => {
+  const linkDoTablicy = () => host.querySelector('a[href*="stan=gotowy"]')?.getAttribute('href');
+
+  it('dwie gotowe działalności i jedna zatwierdzona: dwie czekają na zatwierdzenie, z linkiem do tablicy', async () => {
+    await otworz([...ile(2, {}), wiersz(ZATWIERDZONY)]);
+    expect(tekst()).toContain('2 działalności czekają na zatwierdzenie');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+    expect(linkDoTablicy()).toBe('/biuro/klienci?miesiac=2026-11&stan=gotowy&rodzaj=dzialalnosc');
+    expect(wywolaniaStanu()).toHaveLength(1);
+  });
+
+  it.each([
+    [1, '1 działalność czeka na zatwierdzenie'],
+    [5, '5 działalności czeka na zatwierdzenie'],
+    [22, '22 działalności czekają na zatwierdzenie'],
+  ])('odmiana: %i', async (n, zdanie) => {
+    await otworz(ile(n, {}));
+    expect(tekst()).toContain(zdanie);
+  });
+
+  it('gotowe spółki nie czekają, bo ich miesiąca nikt nie zatwierdza', async () => {
+    await otworz([...ile(2, ZATWIERDZONY), ...ile(3, KOMPLET)]);
+    expect(tekst()).toContain('Nie ma nic do zrobienia');
+    expect(tekst()).not.toContain('na zatwierdzenie');
+    await otworz([wiersz(), ...ile(3, KOMPLET)]);
+    expect(tekst()).toContain('1 działalność czeka na zatwierdzenie');
+  });
+
+  it('gdy są inne sprawy, zostaje sama lista pracy', async () => {
+    await otworz([wiersz(), wiersz(DECYZJA)]);
+    expect(tekst()).not.toContain('na zatwierdzenie');
+  });
+});
+
+describe('miesiąc, który trwa (Z-080)', () => {
+  const NIE_KONIEC = /gotow|na zatwierdzenie|Nie ma nic do zrobienia/;
+
+  it('za grudzień lista pracy mówi, że na razie niczego nie brakuje, a za listopad jest jak dotąd', async () => {
+    await otworz([...ile(2, {}), wiersz(KOMPLET)], '2026-12');
+    expect(podsumowanie()).toEqual([
+      '2 działalności: 2 bez otwartych spraw, 0 czeka na odpowiedź, 0 do Twojej decyzji',
+      '1 spółka: 1 ma komplet dokumentów',
+    ]);
+    expect(tekst()).toContain('Na razie niczego nie brakuje');
+    expect(tekst()).toContain('Miesiąc jeszcze trwa');
+    expect(host.querySelector('a[href="/biuro/klienci?miesiac=2026-12"]')?.textContent).toBe('3 klienci bez otwartych spraw');
+    expect(tekst()).not.toMatch(NIE_KONIEC);
+
+    await otworz([...ile(2, {}), wiersz(KOMPLET)], '2026-11');
+    expect(podsumowanie()[0]).toBe('2 działalności: 2 gotowe, 0 czeka na odpowiedź, 0 do Twojej decyzji');
+    expect(host.querySelector('a[href="/biuro/klienci?miesiac=2026-11"]')?.textContent).toBe(
+      '3 klienci z miesiącem gotowym albo zatwierdzonym',
+    );
+    expect(tekst()).not.toContain('jeszcze trwa');
+  });
+
+  it('zatwierdzony przed końcem miesiąca ma w podsumowaniu i w linku swoją nazwę', async () => {
+    await otworz([wiersz(), wiersz(ZATWIERDZONY), wiersz(DECYZJA)], '2026-12');
+    expect(podsumowanie()).toEqual([
+      '3 działalności: 1 bez otwartych spraw, 1 zatwierdzona, 0 czeka na odpowiedź, 1 do Twojej decyzji',
+    ]);
+    expect(host.querySelector('a[href="/biuro/klienci?miesiac=2026-12"]')?.textContent).toBe(
+      '2 klienci bez otwartych spraw albo z miesiącem zatwierdzonym',
+    );
+    expect(tekst()).not.toMatch(NIE_KONIEC);
+  });
+
+  it('o północy w Warszawie grudzień przestaje trwać', async () => {
+    vi.setSystemTime(new Date('2026-12-31T22:59:00Z'));
+    await otworz([wiersz()], '2026-12');
+    expect(tekst()).toContain('Miesiąc jeszcze trwa');
+    vi.setSystemTime(new Date('2026-12-31T23:00:00Z'));
+    await otworz([wiersz()], '2026-12');
+    expect(tekst()).toContain('1 działalność czeka na zatwierdzenie');
   });
 });
 

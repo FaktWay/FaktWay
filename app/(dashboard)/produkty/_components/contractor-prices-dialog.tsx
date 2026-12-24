@@ -9,6 +9,7 @@ import {
   listContractorPricesAction,
   saveContractorPriceAction,
 } from '@/app/actions/produkty';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -33,6 +34,7 @@ type Option = { id: string; name: string; nip: string };
  * gdy nabywcą jest ten kontrahent; wystawionych faktur nie zmienia.
  */
 export function ContractorPricesDialog({ product, trigger }: { product: ProductListItem; trigger: ReactElement }) {
+  const firma = useFirmaKarty()
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<ContractorPriceItem[] | null>(null);
   const [options, setOptions] = useState<Option[]>([]);
@@ -74,7 +76,7 @@ export function ContractorPricesDialog({ product, trigger }: { product: ProductL
     }
     setError(null);
     start(async () => {
-      const r = await saveContractorPriceAction(product.id, contractorId, { priceNet: net, priceGross: gross });
+      const r = await saveContractorPriceAction(product.id, contractorId, { priceNet: net, priceGross: gross }, firma);
       if (!r.success) {
         setError(r.error);
         return;
@@ -88,7 +90,7 @@ export function ContractorPricesDialog({ product, trigger }: { product: ProductL
 
   function remove(id: string) {
     start(async () => {
-      const r = await deleteContractorPriceAction(product.id, id);
+      const r = await deleteContractorPriceAction(product.id, id, firma);
       if (!r.success) {
         toast.error(r.error);
         return;

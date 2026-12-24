@@ -181,3 +181,10 @@ describe('ABO-01: odczyt udany, zachowanie bez zmian', () => {
     expect(html).not.toContain(KOMUNIKAT_BLEDU);
   });
 });
+
+it('odmowa płatności po zmianie firmy mówi, jak iść dalej', async () => {
+  // Menu konta w karcie może jeszcze pokazywać starą firmę, więc pierwszym krokiem jest odświeżenie.
+  const html = renderToStaticMarkup(await BillingPage({ searchParams: Promise.resolve({ error: 'firma-zmieniona' }) }));
+  expect(html).toContain('Nic nie zmieniliśmy');
+  expect(html).toContain('Odśwież stronę');
+});
