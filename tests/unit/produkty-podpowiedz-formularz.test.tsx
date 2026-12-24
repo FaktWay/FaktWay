@@ -7,10 +7,11 @@ const m = vi.hoisted(() => ({
   suggest: vi.fn(),
   saveDraft: vi.fn(),
   send: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: m.toastError } }));
 vi.mock('@/components/invoices/actions', () => ({
   saveDraftAction: m.saveDraft,
   saveAndSendInvoiceAction: m.send,
@@ -491,6 +492,24 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(p.cena.value).toBe('');
     expect(container.textContent).toContain(ZDANIE);
     expect(pole<HTMLSelectElement>('#line-0-gtu').value).toBe('GTU_12');
+  });
+
+  it('zapis bez wpisanej ceny zatrzymuje formularz polskim komunikatem', async () => {
+    ustawUklad(false);
+    await act(async () => {
+      root.render(<InvoiceForm tenantId={TENANT} foreignCurrencyAvailable initialValues={{
+        internalNumber: 'FV/9/11/2026', buyerNip: '5252241585', buyerName: 'Klient Sp. z o.o.', buyerAddressLine1: 'ul. B 2', buyerAddressLine2: '00-002 Warszawa',
+        paymentMethod: 'transfer', bankAccount: 'PL61109010140000071219812874',
+      }} />);
+    });
+    await waluta('EUR');
+    await wybierzProdukt(pola(false).nazwa);
+    await act(async () => {
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Szkic')?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(m.saveDraft).not.toHaveBeenCalled();
+    expect(m.toastError).toHaveBeenCalledWith('Podaj cenę netto pozycji', expect.anything());
   });
 
   it('cena wpisana wcześniej w euro zostaje', async () => {

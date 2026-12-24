@@ -246,8 +246,9 @@ export const lineItemSchema = z.object({
     .positive('Ilość musi być > 0')
     .max(MAX_INVOICE_AMOUNT, 'Ilość za duża')
     .refine((v) => hasAtMostDecimals(v, 4), 'Ilość — najwyżej 4 miejsca po przecinku'),
+  // Puste pole ceny to NaN: bez własnego komunikatu klient widział angielski tekst biblioteki.
   unitPriceNet: z
-    .number()
+    .number({ message: 'Podaj cenę netto pozycji' })
     .nonnegative('Cena nie może być ujemna')
     .max(MAX_INVOICE_AMOUNT, 'Cena za duża')
     .refine((v) => hasAtMostDecimals(v, 4), 'Cena — najwyżej 4 miejsca po przecinku'),
