@@ -168,6 +168,21 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
   });
 
   it.each([
+    ['jeden taki miesiąc', ['2026-09-01']],
+    ['dwa takie miesiące', ['2026-08-01', '2026-09-01']],
+  ])('składki równe starym rozliczeniom, %s: w firmie z biurem bez gotowej propozycji, ze zdaniem o biurze', async (_opis, okresy) => {
+    db.rozliczenia = okresy.map((okres, i) => ({ ...zapisane[0]!, id: `stare-${i}`, okres, kwota_gr: 200000 }));
+    m.rpc.mockResolvedValue({ data: { ...RPC, pending: [{ ...PRZELEWY[0], booking_date: '2026-12-18' }], decided: [], links: [] }, error: null });
+    flagaBiura(true);
+    expect((await przelewy()).pending[0]!.propozycja!.przypisanie === null).toBe(okresy.length > 1);
+    zBiurem();
+    const [przelew] = (await przelewy()).pending;
+    expect(przelew!.propozycja).toMatchObject({ przypisanie: null });
+    expect(przelew!.propozycja!.opcje).toHaveLength(okresy.length);
+    expect(przelew!.opis).toContain(BIURO);
+  });
+
+  it.each([
     ['firma bez biura', () => flagaBiura(true)],
     ['wyłączona flaga', () => { flagaBiura(false); zBiurem(); }],
   ])('%s: tekst jak dotąd', async (_opis, ustaw) => {
