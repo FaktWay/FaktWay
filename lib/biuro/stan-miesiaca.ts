@@ -1,7 +1,7 @@
 /**
  * Stan miesiąca klientów biura (Z-019): miesiąc z adresu i jedna reguła stanu dla
  * wszystkich ekranów. Importują go też komponenty przeglądarki, dlatego odczyt
- * `biuro_stan_miesiaca` (00248) jest osobno, w `stan-miesiaca-odczyt.ts`.
+ * `biuro_stan_miesiaca` (00254) jest osobno, w `stan-miesiaca-odczyt.ts`.
  */
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';

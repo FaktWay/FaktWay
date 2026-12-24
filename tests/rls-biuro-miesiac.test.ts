@@ -9,7 +9,7 @@ import type { KsefEnvironment } from '@/types/ksef';
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00244 i 00248 na prawdziwej bazie (Z-017, Z-060): stan miesiąca klientów biura.
+ * 00244 i 00254 na prawdziwej bazie (Z-017, Z-060): stan miesiąca klientów biura.
  *
  * Pracownik biura A ma membership w A1 i A3, w A2 nie ma, a w B1 (klient
  * biura B) ma. Funkcja ma oddać część wspólną: tylko A1 i A3.
@@ -346,7 +346,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     expect(Object.fromEntries(wiersze.map((w) => [w.tenant_id, w.ksef_podlaczony]))).toEqual({ [A1]: false, [A3]: true });
   });
 
-  // ─── 00248 (Z-060) ──────────────────────────────────────────────
+  // ─── 00254 (Z-060) ──────────────────────────────────────────────
 
   /** Suma otwartych pytań A1 z podanych miesięcy. */
   async function pytaniaWMiesiacach(miesiace: string[]): Promise<Record<string, number>> {

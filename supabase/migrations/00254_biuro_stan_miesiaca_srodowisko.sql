@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00248: stan miesiąca klientów biura, poprawione liczby (zadanie Z-060).
+-- 00254: stan miesiąca klientów biura, poprawione liczby (zadanie Z-060).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Zmienia tylko funkcję biuro_stan_miesiaca
 -- z 00244, bez tabel i danych. Wersję z jednym argumentem usuwa od razu: między
@@ -24,7 +24,8 @@
 --      dostępowe (has_ksef_credentials). Jedyny wyjątek to klienci biura
 --      pokazowego (biura.demo): Z-026 celowo nie daje im danych, żeby zadania
 --      w tle ich nie ruszały, a mają być podłączeni.
---   Wersji z jednym argumentem nie woła żadna inna funkcja w bazie.
+--   Wersji z jednym argumentem nie woła żadna inna funkcja w bazie ani kod
+--   (pilnuje tego tests/unit/biuro-miesiac-migracja.test.ts).
 -- ═══════════════════════════════════════════════════════════════
 
 DROP FUNCTION IF EXISTS public.biuro_stan_miesiaca(DATE);
@@ -188,7 +189,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.biuro_stan_miesiaca(DATE, TEXT) IS
-  '00248: po jednym wierszu na klienta biura zalogowanego: liczniki miesiąca w środowisku KSeF z argumentu i zapis z biuro_miesiace. Bez treści dokumentów.';
+  '00254: po jednym wierszu na klienta biura zalogowanego: liczniki miesiąca w środowisku KSeF z argumentu i zapis z biuro_miesiace. Bez treści dokumentów.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_stan_miesiaca(DATE, TEXT) FROM PUBLIC, anon, authenticated, service_role;

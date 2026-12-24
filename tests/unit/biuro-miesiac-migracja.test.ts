@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -6,7 +6,7 @@ import { statusKsef } from '@/lib/dashboard/moi-klienci';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 
 /**
- * 00244 i 00248 bez bazy (Z-017, Z-060): skąd funkcje biorą firmy i kto może je wołać.
+ * 00244 i 00254 bez bazy (Z-017, Z-060): skąd funkcje biorą firmy i kto może je wołać.
  * Zachowanie na prawdziwej bazie: tests/rls-biuro-miesiac.test.ts.
  */
 const PLIK = 'supabase/migrations/00244_biuro_miesiace.sql';
@@ -24,8 +24,8 @@ function cialo(nazwa: string): string {
   return m?.[0] ?? '';
 }
 
-describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
-  const NOWA = 'supabase/migrations/00248_biuro_stan_miesiaca_srodowisko.sql';
+describe('00254: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', () => {
+  const NOWA = 'supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql';
   const nowa = existsSync(NOWA) ? readFileSync(NOWA, 'utf8').replace(/--.*$/gm, '') : '';
 
   it('certyfikat wygasa w tej samej chwili co w statusKsef: dopiero po dacie, nie w jej chwili', () => {
@@ -42,6 +42,15 @@ describe('00248: biuro_stan_miesiaca ze środowiskiem KSeF, treść migracji', (
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('nikt nie woła już wersji z jednym argumentem: strony, API telefonu, skrypty', () => {
+    const pliki = ['app', 'lib', 'scripts', 'mobile/src'].flatMap((k) =>
+      globSync(`${k}/**/*.{ts,tsx,sql,sh,mjs}`, { exclude: (p) => p.includes('node_modules') }),
+    );
+    const wola = pliki.filter((p) => /rpc\(\s*['"]biuro_stan_miesiaca|biuro_stan_miesiaca\(['$]/.test(readFileSync(p, 'utf8')));
+    expect(wola).toEqual(['lib/biuro/stan-miesiaca-odczyt.ts']);
+    expect(readFileSync(wola[0]!, 'utf8')).toContain('p_ksef_environment: ');
   });
 
   it('usuwa wersję z jednym argumentem, a nowy argument nie ma wartości domyślnej', () => {

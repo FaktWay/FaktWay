@@ -1,5 +1,5 @@
 /**
- * Odczyt `biuro_stan_miesiaca` (00248). Tylko serwer: środowisko KSeF bierze
+ * Odczyt `biuro_stan_miesiaca` (00254). Tylko serwer: środowisko KSeF bierze
  * z konfiguracji razem z klientem KSeF, którego nie wolno wciągnąć do przeglądarki.
  */
 
@@ -56,7 +56,7 @@ export async function czytajStanMiesiaca(client: KlientRpc, miesiac: string): Pr
       console.error('[biuro] stan miesiąca: lista firm doszła do limitu wierszy API');
       return { ok: false, powod: 'za_duzo_firm' };
     }
-    if (!data.every(poprawnyWiersz)) throw new Error('wiersz poza kształtem z 00248');
+    if (!data.every(poprawnyWiersz)) throw new Error('wiersz poza kształtem z 00254');
     return { ok: true, wiersze: data };
   } catch (e) {
     console.error('[biuro] stan miesiąca:', e instanceof Error ? e.message : e);

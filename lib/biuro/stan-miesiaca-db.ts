@@ -1,5 +1,5 @@
 /**
- * Stan miesiąca klientów biura: wiersz tabeli i wynik funkcji z migracji 00244 (Z-017) i 00248 (Z-060).
+ * Stan miesiąca klientów biura: wiersz tabeli i wynik funkcji z migracji 00244 (Z-017) i 00254 (Z-060).
  *
  * Ręcznie, bo `types/database.ts` powstaje z produkcji dopiero po wgraniu
  * migracji (docs/runbooks/wgrywanie-migracji.md); ta sama zasada co w
