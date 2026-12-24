@@ -130,5 +130,7 @@ const DATE_ERRORS = ['Niepoprawny format dat (YYYY-MM-DD)', 'Data końcowa < poc
 export function friendlyStartError(error: string): string {
   if (DATE_ERRORS.includes(error)) return 'Popraw daty okresu.';
   if (Object.values(SUSPENDED_EXPORT_FORMATS).includes(error)) return error;
+  // Odmowa z firmą karty (`tenantChangedMessage`): „spróbuj ponownie” nic by tu nie dało.
+  if (error.startsWith('Aktywna firma zmieniła się')) return error;
   return 'Nie udało się zlecić eksportu. Spróbuj ponownie.';
 }

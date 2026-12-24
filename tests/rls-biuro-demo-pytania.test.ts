@@ -80,21 +80,48 @@ const otwarte = async (firmy?: string[]) =>
 const tytuly = async () => (await otwarte([KLIENT])).map((k) => k.title).sort();
 const PYTANIA_KLIENTA = ['Przelew 2 300,00 zł. Co to było?', 'Stacja Paliw Kanisterek, 284,60 zł. Do którego auta?'];
 
-/** Klient odpowiada na każde otwarte pytanie firmy pierwszą odpowiedzią z karty. */
-async function odpowiedz(tenantId: string): Promise<number> {
-  const karty = await listOpen(tenantId);
+type Osoba = Parameters<typeof approveFloProposal>[0];
+
+/** Konto klienta tak, jak widzi je aplikacja: osoba z tokenu, rola i otwarte pytania z jego sesji (RLS). */
+async function kontoKlienta(): Promise<{ osoba: Osoba; widoczne: string[] }> {
+  const klient = await sesja(KLIENT_EMAIL, KLIENT);
+  const { data: { user } } = await klient.auth.getUser();
+  const rola = await klient.from('memberships').select('role').eq('organization_id', KLIENT).eq('user_id', user!.id).eq('status', 'active').single();
+  const karty = await klient.from('flo_proposals').select('id').eq('status', 'open');
+  if (rola.error ?? karty.error) throw rola.error ?? karty.error;
+  return { osoba: { tenantId: KLIENT, userId: user!.id, role: rola.data!.role }, widoczne: karty.data!.map((k) => k.id as string).sort() };
+}
+
+/** Odpowiada na każde otwarte pytanie firmy pierwszą odpowiedzią z karty. */
+async function odpowiedz(osoba: Osoba): Promise<number> {
+  const karty = await listOpen(osoba.tenantId);
   for (const k of karty) {
-    const wynik = await approveFloProposal({ tenantId, userId: KLIENT_ID, role: 'owner' }, k.id, k.approvalVersion!, { value: k.odpowiedzi?.[0]?.id });
+    const wynik = await approveFloProposal(osoba, k.id, k.approvalVersion!, { value: k.odpowiedzi?.[0]?.id });
     expect(wynik, k.title).toEqual({ ok: true });
   }
   return karty.length;
+}
+
+/** Klient odpowiada ze swojego konta; pracownik biura w tej samej firmie dostaje odmowę. */
+async function klientOdpowiada(): Promise<number> {
+  const { osoba, widoczne } = await kontoKlienta();
+  const karty = await listOpen(KLIENT);
+  expect(widoczne).toEqual(karty.map((k) => k.id).sort());
+  const [k] = karty;
+  const pracownik = { tenantId: KLIENT, userId: KONTO_ID, role: 'accountant' } as const;
+  expect(await approveFloProposal(pracownik, k!.id, k!.approvalVersion!, { value: k!.odpowiedzi![0]!.id })).toMatchObject({ ok: false, reason: 'blocked' });
+  return odpowiedz(osoba);
 }
 
 async function stany(): Promise<Record<string, number>> {
   const { data, error } = await (await biuro(KLIENT)).rpc('biuro_stan_miesiaca', { p_miesiac: `${MIESIAC}-01`, p_ksef_environment: 'test' });
   if (error) throw error;
   const ile: Record<string, number> = {};
-  for (const w of data as BiuroStanMiesiacaRow[]) ile[`${w.rodzaj}/${stanKlienta(w)}`] = (ile[`${w.rodzaj}/${stanKlienta(w)}`] ?? 0) + 1;
+  for (const w of data as BiuroStanMiesiacaRow[]) {
+    // `false`: miesiąc demo jest zawsze zakończony.
+    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
+    ile[klucz] = (ile[klucz] ?? 0) + 1;
+  }
   return ile;
 }
 const STANY = {
@@ -193,7 +220,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const podpisy = [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila];
     parametry.zus.sprawdzila = parametry.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
     try {
-      expect(await odpowiedz(KLIENT)).toBe(2);
+      expect(await klientOdpowiada()).toBe(2);
       const dane = await miesiacKlienta();
       expect(dane.pytania).toEqual({ ok: true, dane: [] });
       expect(dane.koszty.ok && dane.koszty.dane.miesiac.every((k) => k.opisany)).toBe(true);
@@ -240,7 +267,10 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
       expect(czyPytanieDoKlienta({ ...k, kind: k.kind as Parameters<typeof czyPytanieDoKlienta>[0]['kind'], status: 'open' }, koszt ? { ...koszt, polaczonaKopia: false } : null, zaTrzystaDni), k.title).toBe(true);
     }
     let odpowiedzi = 0;
-    for (const firma of new Set(karty.map((k) => k.tenant_id))) odpowiedzi += await odpowiedz(firma);
+    // Konto klienta ma tylko jedna firma. W pozostałych sprawdzamy, że sama karta przyjmuje odpowiedź właściciela, a nie dostęp osoby.
+    for (const tenantId of new Set(karty.map((k) => k.tenant_id))) {
+      odpowiedzi += tenantId === KLIENT ? await klientOdpowiada() : await odpowiedz({ tenantId, userId: KLIENT_ID, role: 'owner' });
+    }
     expect(odpowiedzi).toBe(karty.length);
     // Zgoda na „Zawsze tak?” zostawia regułę, która zmieniłaby następny pokaz.
     expect(await wiersze('categorization_rules', 'id')).not.toEqual([]);
@@ -256,7 +286,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await wiersze('categorization_rules', 'id')).toEqual([]);
 
-    await odpowiedz(KLIENT);
+    expect(await klientOdpowiada()).toBe(2);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
     for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
     await uruchom([]);

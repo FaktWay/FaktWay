@@ -1,0 +1,119 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+
+import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
+import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
+import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
+import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+import { monthLabel } from '@/lib/expenses/month';
+import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
+
+import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
+import { Certyfikat } from './_components/certyfikat';
+import { Kwoty } from './_components/kwoty';
+import { ListaKontrolna } from './_components/lista-kontrolna';
+import { Odpowiedzi } from './_components/odpowiedzi';
+import { Wyjatki } from './_components/wyjatki';
+
+export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Miesiąc klienta' };
+
+/** Miesiąca spółki program nie rozlicza: z listy kontrolnej zostają wiersze bez kwot. */
+const WIERSZE_SPOLKI: readonly string[] = ['dokumenty', 'pytania'];
+
+function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
+  if (rodzaj === 'spolka') return 'Spółka';
+  if (!forma.ok) return forma.komunikat;
+  return forma.dane === null ? 'Forma opodatkowania nieustawiona' : NAZWY_FORM[forma.dane];
+}
+
+/**
+ * „Miesiąc klienta” (Z-031): jedna firma i jeden miesiąc na jednej stronie.
+ * Wejście czyta firmę z adresu i nie zmienia aktywnej firmy w ciasteczku. Do
+ * komponentów przeglądarki idą tylko wyjątki i odpowiedzi klienta, nigdy całe `DaneKlienta`: wynik
+ * modułu ma też kwoty podatku dochodowego i VAT, których strona nie pokazuje.
+ */
+export default async function MiesiacKlientaPage({ params, searchParams }: {
+  params: Promise<{ tenantId: string }>;
+  searchParams: Promise<{ miesiac?: string | string[] }>;
+}) {
+  await wymagajDostepuDoBiura();
+  const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
+  const miesiac = miesiacBiura(zAdresu);
+  const [wynik, odpowiedzi] = await Promise.all([czytajMiesiacKlienta(tenantId, miesiac), czytajOdpowiedziKlienta(tenantId, miesiac)]);
+  if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
+
+  const powrot = (
+    <Link
+      href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`}
+      prefetch={false}
+      className="text-muted-foreground hover:text-foreground w-fit text-sm underline underline-offset-4"
+    >
+      Wszyscy klienci
+    </Link>
+  );
+  if (!wynik.ok) {
+    return (
+      <div className="flex flex-col gap-6">
+        {powrot}
+        <Alert>
+          <AlertDescription className="flex flex-col gap-3">
+            Nie udało się wczytać miesiąca klienta. Spróbuj ponownie za chwilę.
+            <PrzyciskPonow />
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  const { dane } = wynik;
+  const nazwa = dane.firma.ok ? dane.firma.dane.nazwa : 'Klient';
+  const spolka = dane.rodzaj === 'spolka';
+  const lista = listaKontrolna(dane).filter((w) => !spolka || WIERSZE_SPOLKI.includes(w.id));
+
+  const pytaniaKlienta = (
+    <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      {powrot}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{nazwa}</h1>
+          <p className="text-muted-foreground text-sm">
+            {rodzajFirmy(dane)}, {monthLabel(miesiac)}
+          </p>
+        </div>
+        <OtworzFirme
+          organizationId={tenantId}
+          nazwa={nazwa}
+          tekst="Otwórz dokumenty klienta"
+          etykieta={`Otwórz dokumenty klienta: ${nazwa}`}
+        />
+      </div>
+      <Certyfikat firma={dane.firma} />
+      {spolka ? (
+        <>
+          <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
+          {pytaniaKlienta}
+          <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
+            <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
+            <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Pliku JPK_V7M z tego miesiąca nikt tu jeszcze nie sprawdził.</p>
+          </section>
+        </>
+      ) : (
+        <>
+          <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+          {pytaniaKlienta}
+          <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
+          <Kwoty wyliczenie={dane.wyliczenie} />
+        </>
+      )}
+    </div>
+  );
+}

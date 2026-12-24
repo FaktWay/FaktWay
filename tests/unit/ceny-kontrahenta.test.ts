@@ -80,9 +80,9 @@ describe('contractorPriceSchema', () => {
 
 describe('saveContractorPriceAction', () => {
   it('zapisuje cenę firmy z sesji, drugi zapis zmienia ją zamiast dublować, audytuje', async () => {
-    const a = await saveContractorPriceAction(P1, C1, { priceNet: '120,00', priceGross: '' });
+    const a = await saveContractorPriceAction(P1, C1, { priceNet: '120,00', priceGross: '' }, TENANT);
     expect(a.success).toBe(true);
-    const b = await saveContractorPriceAction(P1, C1, { priceNet: '110,00', priceGross: '' });
+    const b = await saveContractorPriceAction(P1, C1, { priceNet: '110,00', priceGross: '' }, TENANT);
     expect(b.success).toBe(true);
     expect(db.tables.product_contractor_prices).toHaveLength(1);
     expect(db.tables.product_contractor_prices[0]).toMatchObject({ tenant_id: TENANT, product_id: P1, contractor_id: C1, price_net: 110 });
@@ -91,24 +91,24 @@ describe('saveContractorPriceAction', () => {
 
   it('odmawia przy wyłączonym wyłączniku i przy błędzie odczytu, bez dotykania bazy', async () => {
     mocks.flag.mockResolvedValueOnce(false);
-    const off = await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' });
+    const off = await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' }, TENANT);
     expect(off.success).toBe(false);
     mocks.flag.mockRejectedValueOnce(new Error('baza'));
-    const unknown = await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' });
+    const unknown = await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' }, TENANT);
     expect(unknown.success).toBe(false);
     expect(db.touched).toHaveLength(0);
   });
 
   it('odmawia produktu albo kontrahenta spoza firmy, z wyjściem w komunikacie', async () => {
     db.tables.contractors.push({ id: 'cx', tenant_id: OTHER_TENANT, nip: '5555555555', name: 'Obca' });
-    const r = await saveContractorPriceAction(P1, 'cx', { priceNet: '120', priceGross: '' });
+    const r = await saveContractorPriceAction(P1, 'cx', { priceNet: '120', priceGross: '' }, TENANT);
     expect(r).toMatchObject({ success: false });
     expect((r as { error: string }).error).toMatch(/Odśwież/);
     expect(db.tables.product_contractor_prices).toHaveLength(0);
   });
 
   it('odmawia złej ceny bez dotykania bazy', async () => {
-    const r = await saveContractorPriceAction(P1, C1, { priceNet: '', priceGross: '' });
+    const r = await saveContractorPriceAction(P1, C1, { priceNet: '', priceGross: '' }, TENANT);
     expect(r.success).toBe(false);
     expect(db.touched).toHaveLength(0);
   });
@@ -116,19 +116,25 @@ describe('saveContractorPriceAction', () => {
 
 describe('deleteContractorPriceAction i lista', () => {
   it('usuwa cenę i audytuje; lista pokazuje nazwę kontrahenta', async () => {
-    await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' });
+    await saveContractorPriceAction(P1, C1, { priceNet: '120', priceGross: '' }, TENANT);
     const list = await listContractorPricesAction(P1);
     expect(list).toMatchObject({ ok: true, items: [{ contractorId: C1, contractorName: 'Alfa sp. z o.o.', priceNet: 120, priceGross: null }] });
-    const r = await deleteContractorPriceAction(P1, C1);
+    const r = await deleteContractorPriceAction(P1, C1, TENANT);
     expect(r.success).toBe(true);
     expect(db.tables.product_contractor_prices).toHaveLength(0);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'product.contractor_price_deleted' }));
+  });
+
+  it('ceny, której nie ma w tej firmie, nie usuwa na niby: błąd i brak audytu', async () => {
+    mocks.audit.mockClear();
+    expect(await deleteContractorPriceAction(P1, C1, TENANT)).toEqual({ success: false, error: expect.stringContaining('Nie ma tej ceny w aktywnej firmie') });
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 });
 
 describe('suggestProductsAction z NIP-em nabywcy', () => {
   beforeEach(async () => {
-    await saveContractorPriceAction(P1, C1, { priceNet: '120,00', priceGross: '147,60' });
+    await saveContractorPriceAction(P1, C1, { priceNet: '120,00', priceGross: '147,60' }, TENANT);
     mocks.audit.mockClear();
   });
 

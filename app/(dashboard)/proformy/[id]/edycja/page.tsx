@@ -68,7 +68,7 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
         </Link>
         <h1 className='text-2xl font-semibold tracking-tight'>Edycja szkicu</h1>
       </div>
-      <QuoteForm
+      <QuoteForm key={tenantId}
         tenantId={tenantId}
         contractors={contractors}
         today={todayInWarsaw()}

@@ -5,6 +5,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { resetInvoiceDefaultsAction, saveInvoiceDefaultsAction } from '@/app/actions/invoice-defaults';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { PAYMENT_METHOD_ITEMS } from '@/components/invoices/invoice-form-parts/constants';
 import { Button } from '@/components/ui/button';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
@@ -27,6 +28,7 @@ const METHOD_ITEMS = [{ value: NONE, label: 'Domyślna (przelew)' }, ...PAYMENT_
  * `lib/invoices/invoice-defaults.ts`.
  */
 export function InvoiceDefaultsForm({ initial, canEdit }: { initial: InvoiceDefaults | null; canEdit: boolean }) {
+  const firma = useFirmaKarty();
   const [method, setMethod] = useState<string>(initial?.paymentMethod ?? NONE);
   const [days, setDays] = useState(initial?.paymentDays !== null && initial?.paymentDays !== undefined ? String(initial.paymentDays) : '');
   const [copy, setCopy] = useState(initial?.accountantCopyEmail ?? '');
@@ -40,7 +42,7 @@ export function InvoiceDefaultsForm({ initial, canEdit }: { initial: InvoiceDefa
         paymentMethod: method === NONE ? null : method,
         paymentDays: trimmed === '' ? null : Number(trimmed),
         accountantCopyEmail: copy.trim() === '' ? null : copy.trim(),
-      }).catch(() => ({ success: false as const, error: SAVE_FAILED }));
+      }, firma).catch(() => ({ success: false as const, error: SAVE_FAILED }));
       if (!result.success) {
         toast.error(result.error);
         return;
@@ -53,7 +55,7 @@ export function InvoiceDefaultsForm({ initial, canEdit }: { initial: InvoiceDefa
 
   const reset = () => {
     startTransition(async () => {
-      const result = await resetInvoiceDefaultsAction().catch(() => ({ success: false as const, error: RESET_FAILED }));
+      const result = await resetInvoiceDefaultsAction(firma).catch(() => ({ success: false as const, error: RESET_FAILED }));
       if (!result.success) {
         toast.error(result.error);
         return;

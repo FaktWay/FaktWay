@@ -131,10 +131,32 @@ const AKCJE: Array<[string, Akcja]> = [
   ['webhook', async (f) => (await import('@/components/settings/webhooks-actions')).createWebhookAction({ url: 'https://hooks.example.com/f', events: ['invoice.ksef_accepted'] }, f)],
   ['usunięcie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).deleteWebhookAction(ID_A, f)],
   ['włączenie webhooka', async (f) => (await import('@/components/settings/webhooks-actions')).enableWebhookAction(ID_A, f)],
+  ['domyślne ustawienia faktury', async (f) => (await import('@/app/actions/invoice-defaults')).saveInvoiceDefaultsAction({ paymentMethod: null, paymentDays: 14, accountantCopyEmail: null }, f)],
+  ['przywrócenie ustawień faktury', async (f) => (await import('@/app/actions/invoice-defaults')).resetInvoiceDefaultsAction(f)],
+  ['szablon maila', async (f) => (await import('@/app/actions/invoice-email-template')).saveInvoiceEmailTemplateAction({ subject: 'Faktura {numer}', body: 'Dzień dobry, faktura {numer}' }, f)],
+  ['przywrócenie szablonu maila', async (f) => (await import('@/app/actions/invoice-email-template')).resetInvoiceEmailTemplateAction(f)],
+  ['seria numeracji', async (f) => (await import('@/app/actions/numeracja')).createInvoiceSeriesAction({ name: 'Sklep', pattern: '', firstNumber: 1, defaultKinds: [] }, f)],
+  ['ustawienia przypomnień', async (f) => (await import('@/app/actions/reminders')).updateReminderSettingsAction({} as never, f)],
+  ['domyślna seria', async (f) => (await import('@/app/actions/numeracja')).setDefaultInvoiceSeriesAction(ID_A, 'regular', f)],
+  ['ukrycie serii', async (f) => (await import('@/app/actions/numeracja')).setInvoiceSeriesActiveAction(ID_A, false, f)],
+  ['usunięcie serii', async (f) => (await import('@/app/actions/numeracja')).deleteInvoiceSeriesAction(ID_A, f)],
+  ['eksport', async (f) => (await import('@/app/actions/exports')).startExportAction({ format: 'kpir_excel', periodStart: '2026-10-01', periodEnd: '2026-10-31' }, f)],
+  ['ustawienia wysyłki dla księgowej', async (f) => (await import('@/app/actions/exports')).updateAccountantSettingsAction({ co_pilot_enabled: false, accountant_email: '', accountant_name: '', preferred_formats: [], send_day_of_month: 1, include_issued_invoices: true, include_received_invoices: true, include_corrections: true }, f)],
+  ['wysyłka do księgowej teraz', async (f) => (await import('@/app/actions/exports')).triggerCoPilotNowAction(10, 2026, f)],
+  ['paczka archiwum', async (f) => (await import('@/app/actions/archiwum')).requestDocumentArchiveAction({ kind: 'archive', from: '2026-01', to: '2026-03' }, f)],
+  ['produkt w katalogu', async (f) => (await import('@/app/actions/produkty')).createProductAction({ name: 'Usługa', unit: 'szt.', priceNet: '10', vatRate: '23' } as never, f)],
+  ['kontrahent z noty', async (f) => (await import('@/app/actions/noty')).addNoteContractorAction('5252241585', f)],
+  ['kontrahent z proformy', async (f) => (await import('@/app/actions/proformy')).addQuoteContractorAction('5252241585', f)],
+  ['zmiana produktu', async (f) => (await import('@/app/actions/produkty')).updateProductAction(ID_A, { name: 'Usługa', unit: 'szt.', priceNet: '10', vatRate: '23' } as never, f)],
+  ['archiwizacja produktu', async (f) => (await import('@/app/actions/produkty')).archiveProductAction(ID_A, f)],
+  ['przywrócenie produktu', async (f) => (await import('@/app/actions/produkty')).restoreProductAction(ID_A, f)],
+  ['usunięcie produktu', async (f) => (await import('@/app/actions/produkty')).deleteProductAction(ID_A, f)],
+  ['cena kontrahenta', async (f) => (await import('@/app/actions/produkty')).saveContractorPriceAction(ID_A, ID_A, { priceNet: '10', priceGross: '' }, f)],
+  ['usunięcie ceny kontrahenta', async (f) => (await import('@/app/actions/produkty')).deleteContractorPriceAction(ID_A, ID_A, f)],
 ];
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
-const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook']);
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu', 'webhook', 'seria numeracji']);
 
 /** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
 beforeAll(async () => {
@@ -157,6 +179,15 @@ beforeAll(async () => {
   await import('@/components/settings/calendar-feed-actions');
   await import('@/components/settings/api-keys-actions');
   await import('@/components/settings/webhooks-actions');
+  await import('@/app/actions/invoice-defaults');
+  await import('@/app/actions/invoice-email-template');
+  await import('@/app/actions/numeracja');
+  await import('@/app/actions/reminders');
+  await import('@/app/actions/exports');
+  await import('@/app/actions/archiwum');
+  await import('@/app/actions/produkty');
+  await import('@/app/actions/noty');
+  await import('@/app/actions/proformy');
 }, 120_000);
 
 beforeEach(() => {
@@ -213,4 +244,9 @@ it('cofnięcie zaproszenia, którego nie ma w tej firmie, nie udaje sukcesu', as
   const wynik = await (await import('@/app/actions/organizations')).revokeInvitationAction('33333333-3333-4333-8333-333333333333', B);
   expect(wynik).toEqual({ success: false, error: expect.stringContaining('nie da się cofnąć') });
   expect(m.audyt).not.toHaveBeenCalled();
+});
+
+it('wykluczenie z przypomnień kontrahenta, którego nie ma w tej firmie, nie udaje sukcesu', async () => {
+  const wynik = await (await import('@/app/actions/reminders')).toggleContractorRemindersAction('33333333-3333-4333-8333-333333333333', true);
+  expect(wynik).toEqual({ success: false, error: expect.stringContaining('Nie znaleziono tego kontrahenta w aktywnej firmie') });
 });

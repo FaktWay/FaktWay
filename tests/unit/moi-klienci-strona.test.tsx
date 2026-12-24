@@ -21,25 +21,39 @@ const mocks = vi.hoisted(() => ({
   opcje: null as unknown,
   switchOrg: vi.fn(),
   push: vi.fn(),
+  flaga: true,
+  /** Odpowiedź `moje_biura`. */
+  biura: { data: [], error: null } as { data: unknown; error: { message: string } | null },
+  kontekst: vi.fn(),
+  odczyt: vi.fn(),
   toastError: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
+  redirect: (cel: string) => { throw new Error(`redirect:${cel}`); },
   useRouter: () => ({ push: mocks.push, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
 }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: mocks.switchOrg }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({
+  getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled' && mocks.flaga,
+}));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: async () => mocks.biura }) }));
 vi.mock('@/lib/supabase/page-context', () => ({
-  getPageContext: async () => ({
-    tenantId: 'firma-a',
-    role: 'accountant',
-    user: { id: 'u-1', email: 'ksiegowa@example.test' },
-    supabase: { rpc: async () => ({ data: [], error: null }) },
-  }),
+  getPageContext: async () => {
+    mocks.kontekst();
+    return {
+      tenantId: 'firma-a',
+      role: 'accountant',
+      user: { id: 'u-1', email: 'ksiegowa@example.test' },
+      supabase: { rpc: async () => ({ data: [], error: null }) },
+    };
+  },
 }));
 vi.mock('@/lib/dashboard/moi-klienci', async (orig) => ({
   ...(await orig<typeof import('@/lib/dashboard/moi-klienci')>()),
   czytajMoichKlientow: async (_client: unknown, opcje: unknown) => {
+    mocks.odczyt();
     mocks.opcje = opcje;
     return mocks.wynik;
   },
@@ -70,11 +84,35 @@ async function strona(): Promise<string> {
 beforeEach(() => {
   mocks.wynik = { ok: true, firmy: [] };
   mocks.opcje = null;
+  mocks.flaga = true;
+  mocks.biura = { data: [], error: null };
 });
 
 afterEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = '';
+});
+
+describe('pracownik biura ma jedną listę klientów (Z-070)', () => {
+  it('przenosi do /biuro/klienci, zanim odczyta aktywną firmę i listę', async () => {
+    mocks.biura = { data: ['biuro-1'], error: null };
+    await expect(strona()).rejects.toThrow('redirect:/biuro/klienci');
+    expect(mocks.kontekst).not.toHaveBeenCalled();
+    expect(mocks.odczyt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['księgowy dwóch firm bez biura', () => {}],
+    ['wyłączona flaga', () => { mocks.flaga = false; mocks.biura = { data: ['biuro-1'], error: null }; }],
+    ['błąd odczytu biura', () => { mocks.biura = { data: null, error: { message: 'baza nie odpowiada' } }; }],
+  ])('%s: ekran jak dotąd', async (_opis, ustaw) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.wynik = { ok: true, firmy: [firma(), firma({ organizationId: 'firma-b', nazwa: 'Beta S.A.', aktywna: false })] };
+    ustaw();
+    const html = await strona();
+    expect(html).toContain('Alfa sp. z o.o.');
+    expect(html).toContain('Beta S.A.');
+  });
 });
 
 describe('lista firm', () => {

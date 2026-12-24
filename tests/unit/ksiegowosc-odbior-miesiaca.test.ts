@@ -102,6 +102,9 @@ async function miesiac(ktory: string) {
   };
 }
 
+/** Lista z tests/filtr/niezmienniki/braki.test.ts (NZ-TRESC-04). */
+const TRYB_ROZKAZUJACY =
+  /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|oszczędzisz|zaoszczędzisz|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu;
 const FUNDUSZ = 'składka na Fundusz Pracy czeka na potwierdzenie';
 const LISTOPAD = '2026-11';
 const TERMIN = '2026-12-21';
@@ -343,12 +346,12 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     }
   });
 
-  it('uwaga przy kwocie mówi o przychodzie z poprzedniego roku i o składkach wyższych niż pełne za klienta', async () => {
+  it('uwaga przy kwocie mówi o przychodzie spoza FaktWay i z poprzedniego roku i o składkach wyższych niż pełne za klienta', async () => {
     // Osoba współpracująca na pełnych składkach: 80 000 zł minus 2 × 14 306,32 zł to już pierwszy próg, a program o niej nie wie.
     expect(8_000_000 - 2 * 8 * PELNE_SKLADKI_GR).toBeLessThan(6_000_000);
     const pozycja = await zPrzychodem('2026-08', 8_000_000);
     if (pozycja?.stan !== 'kwota') throw new Error('oczekiwana kwota');
-    for (const slowa of [/przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zapłacone z góry/, /zagraniczne/, /wyższej podstawy/]) {
+    for (const slowa of [/tylko przychód zapisany w FaktWay/, /sprzed założenia konta/, /drugiej działalności/, /zakończona/, /przychód z poprzedniego roku/, /najwyżej pełne składki społeczne za siebie/, /osoby współpracujące/, /zaległe/, /zapłacone z góry/, /zagraniczne/, /wyższej podstawy/]) {
       expect(pozycja.uwaga).toMatch(slowa);
     }
   });
@@ -364,9 +367,81 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
       expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
       expect(powod).toMatch(/ma program biura/);
       expect(powod).not.toMatch(/[—–]/);
-      expect(powod).not.toMatch(
-        /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|oszczędzisz|zaoszczędzisz|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu,
-      );
+      expect(powod).not.toMatch(TRYB_ROZKAZUJACY);
+    }
+  });
+});
+
+/**
+ * Zwolnienia ze składki zdrowotnej (art. 82 ust. 8-9b ustawy o świadczeniach opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461).
+ * Ust. 9b: „Składka na ubezpieczenie zdrowotne nie jest opłacana przez osobę, o której mowa w art. 66 ust. 1 pkt 1 lit. a, której
+ * miesięczna podstawa wymiaru składek na ubezpieczenia społeczne z tego tytułu jest nie wyższa niż minimalne wynagrodzenie
+ * obowiązujące w dniu 1 stycznia danego roku (…), w przypadku gdy osoba ta: 1) uzyskuje dodatkowe przychody z tego tytułu
+ * w wysokości nie wyższej niż 50 % minimalnego wynagrodzenia obowiązującego w dniu 1 stycznia danego roku oraz 2) opłaca od tych
+ * przychodów podatek dochodowy w formie ryczałtu”. Płaca minimalna na 2026 r.: 4 806 zł (Dz.U. 2025 poz. 1242), połowa to 2 403 zł.
+ */
+describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie', () => {
+  const POLOWA_GR = 240_300;
+  const ETAT = { zusEtap: 'etat_obok', zusOd: null } as const;
+  const ZWOLNIENIE = { rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('tej składki może nie być') };
+  const KWOTA = expect.objectContaining({ stan: 'kwota', kwotaGr: 49_835, uwaga: UWAGA_ZDROWOTNEJ });
+  /** Sam październik 2026 r.; wcześniejsze miesiące mają 30 000 zł, więc liczy się przychód miesiąca, a nie roku. */
+  const pazdziernik = async (przychodGr: number, z: Partial<WersjaProfilu> = ETAT) => {
+    m.profil = profil(z);
+    m.faktury = [faktura('2026-03-10', 3_000_000), ...(przychodGr === 0 ? [] : [faktura('2026-10-12', przychodGr)])];
+    return miesiac('2026-10');
+  };
+
+  it.each([
+    ['korekta większa niż przychód', -50_000, ZWOLNIENIE],
+    ['bez przychodu', 0, ZWOLNIENIE],
+    ['2 000 zł', 200_000, ZWOLNIENIE],
+    ['równo połowa płacy minimalnej', POLOWA_GR, ZWOLNIENIE],
+    ['grosz powyżej połowy', POLOWA_GR + 1, KWOTA],
+    ['10 000 zł', 1_000_000, KWOTA],
+  ])('etat obok, %s', async (_opis, przychodGr, oczekiwane) => {
+    const w = await pazdziernik(przychodGr);
+    expect(w.zdrowotnaSilnika).toMatchObject({ ok: true, kwotaGr: 49_835 });
+    expect(w.zdrowotna).toEqual(oczekiwane);
+    expect(w.zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
+  });
+
+  it.each([
+    ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-06-01' }],
+    ['preferencyjne', PREFERENCYJNE],
+    ['mały ZUS plus', { zusEtap: 'maly_zus_plus', zusOd: '2026-01-01' }],
+    ['pełne', PELNE],
+  ] as const)('ten sam mały przychód na etapie „%s” ma kwotę z uwagą, że przy etacie z niską pensją składki może nie być', async (_opis, z) => {
+    expect((await pazdziernik(200_000, z)).zdrowotna).toEqual(KWOTA);
+  });
+
+  it.each([
+    ['sekcja ZUS bez podpisu (D7)', { podpisZus: false }],
+    ['brak płacy minimalnej', { bezLiczby: 'placaMinimalna' }],
+  ])('%s: połowy płacy minimalnej nie znamy, więc przy etacie obok brak przy każdym przychodzie, a inne etapy bez zmian', async (_opis, zmiana) => {
+    parametry(zmiana);
+    expect((await pazdziernik(1_000_000)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('płaca minimalna na ten rok czeka u nas na potwierdzenie') });
+    expect((await pazdziernik(1_000_000, PELNE)).zdrowotna).toEqual(KWOTA);
+  });
+
+  it('uwaga przy kwocie wymienia pozostałe zwolnienia, a powody spełniają NZ-TRESC-04', async () => {
+    for (const slowa of [/emerytur/, /rent/, /niepełnosprawności/, /zasiłek macierzyński/, /część etatu/, /tej składki może nie być/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowa);
+    const powody: string[] = [];
+    for (const przychodGr of [200_000, 1_000_000]) {
+      parametry({ podpisZus: przychodGr === 200_000 });
+      const { zdrowotna } = await pazdziernik(przychodGr);
+      if (zdrowotna?.stan !== 'brak') throw new Error('oczekiwany brak');
+      powody.push(zdrowotna.powod);
+    }
+    expect(powody[0]).toContain('2 000,00 zł');
+    expect(powody[0]).toContain('połowa płacy minimalnej (2 403,00 zł). Trzeba to sprawdzić u klienta.');
+    for (const tekst of [...powody, UWAGA_ZDROWOTNEJ]) {
+      expect(tekst).not.toMatch(/[—–]/);
+      expect(tekst).not.toMatch(TRYB_ROZKAZUJACY);
+    }
+    for (const powod of powody) {
+      expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]/iu);
+      expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
     }
   });
 });

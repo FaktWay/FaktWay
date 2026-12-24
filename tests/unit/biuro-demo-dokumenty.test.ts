@@ -140,6 +140,7 @@ describe('dokumenty firm', () => {
   });
 
   it('do decyzji są koszty od nowego dostawcy i wyraźnie większe niż zwykle, a opisane są zwyczajne', () => {
+    const klienta: { nowy: boolean; duzy: boolean }[] = [];
     let nowych = 0;
     let duzych = 0;
     for (const { f, stan, d } of zestaw()) {
@@ -151,13 +152,17 @@ describe('dokumenty firm', () => {
       for (const k of w(d.koszty, MIESIAC)) {
         const nowy = !znani.has(k.seller_nip);
         const duzy = k.gross_amount >= 1000 && k.gross_amount > 3 * mediana;
-        if (k.is_reviewed && f.id !== FIRMY_DEMO[NR_KLIENTA]!.id) expect([nowy, duzy], `${f.nazwa} ${k.document_number}`).toEqual([false, false]);
+        if (f.id === FIRMY_DEMO[NR_KLIENTA]!.id) {
+          if (nowy || duzy) klienta.push({ nowy, duzy });
+        } else if (k.is_reviewed) expect([nowy, duzy], `${f.nazwa} ${k.document_number}`).toEqual([false, false]);
         if (stan === 'do_decyzji' && !k.is_reviewed) {
           expect(nowy !== duzy).toBe(true);
           if (nowy) nowych += 1; else duzych += 1;
         }
       }
     }
+    // Działalność z kontem klienta ma dokładnie dwa koszty do obejrzenia, po jednym na powód.
+    expect(klienta).toEqual([{ nowy: true, duzy: false }, { nowy: false, duzy: true }]);
     expect(nowych).toBeGreaterThan(0);
     expect(duzych).toBeGreaterThan(0);
   });

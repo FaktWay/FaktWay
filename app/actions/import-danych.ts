@@ -50,6 +50,7 @@ export async function skipImportStepAction(): Promise<void> {
 
 const PAUSE_ERROR_PATH = '/import-danych?wstrzymanie=blad';
 const PAUSE_MFA_PATH = '/import-danych?wstrzymanie=2fa';
+const PAUSE_FIRM_PATH = '/import-danych?wstrzymanie=firma';
 
 /**
  * Formularz karty „Historia z KSeF” (`paused` = `1` wstrzymuje, `0` wznawia).
@@ -73,6 +74,8 @@ export async function setKsefHistoryPausedAction(formData: FormData): Promise<vo
   if (outcome === 'mfa') redirect(PAUSE_MFA_PATH);
   // Sesja po biometrii ma już 2FA: „włącz” byłoby nieprawdą, wystarczy podać kod.
   if (outcome === 'mfa_code') redirect(mfaStepUpHref('/import-danych'));
+  // Po powrocie strona pokazuje już aktywną firmę, więc „spróbuj ponownie” zmieniłoby ustawienie nie tej.
+  if (outcome === 'firma') redirect(PAUSE_FIRM_PATH);
   if (outcome !== 'ok') redirect(PAUSE_ERROR_PATH);
   revalidatePath('/import-danych');
   redirect('/import-danych');
@@ -83,20 +86,20 @@ export async function setKsefHistoryPausedAction(formData: FormData): Promise<vo
  * i potwierdzonego 2FA (bez zapisu); `error` — każda inna odmowa albo błąd
  * (bez szczegółów dla klienta).
  */
-async function changeKsefHistoryPause(formData: FormData): Promise<'ok' | 'mfa' | 'mfa_code' | 'error'> {
+async function changeKsefHistoryPause(formData: FormData): Promise<'ok' | 'mfa' | 'mfa_code' | 'firma' | 'error'> {
   const raw = formData.get('paused');
   if (raw !== '1' && raw !== '0') return 'error';
   const paused = raw === '1';
 
   let context;
   try {
-    context = await requireOwner();
+    // Firma strony, z której wysłano formularz (UX-01): sprawdzana przed rolą, bo w innej firmie rola też bywa inna.
+    context = await requireOwner({ expectedTenantId: formData.get('tenantId') });
   } catch (error) {
-    if (error instanceof ActionAuthError) return 'error';
+    if (error instanceof ActionAuthError) return error.message.startsWith('Aktywna firma zmieniła się') ? 'firma' : 'error';
     throw error;
   }
   const { supabase, tenantId, user } = context;
-
   // Ten sam warunek co przy zmianie certyfikatu KSeF: MFA włączone i potwierdzone w tej sesji.
   const mfa = await getVerifiedMfaState(supabase).catch(() => null);
   if (!mfa || mfa.status === 'unauthenticated' || mfa.user.id !== user.id) return 'error';

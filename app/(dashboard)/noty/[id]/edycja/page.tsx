@@ -61,7 +61,7 @@ export default async function EditNotePage({ params }: { params: Promise<{ id: s
         </Link>
         <h1 className='text-2xl font-semibold tracking-tight'>Edycja szkicu noty</h1>
       </div>
-      <NoteForm
+      <NoteForm key={tenantId}
         tenantId={tenantId}
         contractors={contractors}
         today={todayInWarsaw()}

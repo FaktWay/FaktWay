@@ -275,7 +275,7 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
     const nalezy = OKNO.filter((key) => wierszWOkresieVat(caly as never, `${key}-01`, `${key}-28`));
     expect('okres' in okresVatWiersza(caly as never) ? [nalezy, []] : [[], nalezy]).toEqual([kwota, brak]);
     const { fa3_data: _fa3, ...zKolumn } = withJsonAliases(VAT_FA3_COLUMNS, caly);
-    const miesiace = vatMonths(OKNO, [zKolumn as never], [], () => 1);
+    const miesiace = vatMonths(OKNO, [zKolumn as never], [], () => ({ net: 1, vat: 1, gross: 1 }));
     expect(OKNO.filter((key) => miesiace.get(key)!.vat === 1)).toEqual(kwota);
     expect(OKNO.filter((key) => miesiace.get(key)!.bezMiesiaca.length > 0)).toEqual(brak);
   });
@@ -309,7 +309,7 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
 
   it('faktura sprzed okna z miesiącem VAT w oknie zabiera mu kwotę, zamiast zniknąć', () => {
     const luty = { id: 'a', invoice_kind: 'regular', issue_date: '2027-02-03', internal_number: 'FV/1' };
-    expect(vatMonths(OKNO, [], [luty], () => 1).get('2027-02')!.bezMiesiaca).toEqual(['FV/1']);
+    expect(vatMonths(OKNO, [], [luty], () => ({ net: 1, vat: 1, gross: 1 })).get('2027-02')!.bezMiesiaca).toEqual(['FV/1']);
   });
 
   it('faktura w walucie z kursem: miesiąc sprzedaży, VAT w złotych po kursie z faktury', async () => {

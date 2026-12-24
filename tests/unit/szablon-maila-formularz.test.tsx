@@ -11,6 +11,7 @@ vi.mock('@/app/actions/invoice-email-template', () => ({
   resetInvoiceEmailTemplateAction: m.reset,
 }));
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { InvoiceEmailTemplateForm } from '@/components/settings/invoice-email-template-form';
 import { DEFAULT_INVOICE_EMAIL_TEMPLATE } from '@/lib/email/invoice-email-template';
 
@@ -40,7 +41,7 @@ afterEach(() => {
 
 async function pokaz(props: Partial<Parameters<typeof InvoiceEmailTemplateForm>[0]> = {}) {
   await act(async () => {
-    root.render(<InvoiceEmailTemplateForm initial={null} canEdit sellerName="Moja Firma sp. z o.o." sampleDueDate="2026-12-15" {...props} />);
+    root.render(<FirmaKarty id="firma-karty"><InvoiceEmailTemplateForm initial={null} canEdit sellerName="Moja Firma sp. z o.o." sampleDueDate="2026-12-15" {...props} /></FirmaKarty>);
   });
 }
 
@@ -110,7 +111,7 @@ describe('formularz szablonu maila z fakturą', () => {
     await wpisz(temat(), 'Faktura {numer}');
     await wpisz(tresc(), 'Dzień dobry, wysyłamy {numer}.');
     await klik('Zapisz szablon');
-    expect(m.save).toHaveBeenCalledWith({ subject: 'Faktura {numer}', body: 'Dzień dobry, wysyłamy {numer}.' });
+    expect(m.save).toHaveBeenCalledWith({ subject: 'Faktura {numer}', body: 'Dzień dobry, wysyłamy {numer}.' }, 'firma-karty');
     expect(m.toast.success).toHaveBeenCalled();
     expect(container.textContent).toContain('własny szablon');
   });

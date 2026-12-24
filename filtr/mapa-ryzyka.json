@@ -94,6 +94,7 @@
         "app/actions/ksiegowosc-profil.ts",
         "components/ksiegowosc/ustawienia-podatkowe-form.tsx",
         "supabase/migrations/00166_*.sql",
+        "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
     },
@@ -150,6 +151,7 @@
         "lib/ksiegowosc/ewidencja-pliki.ts",
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
+        "lib/biuro/korygowane-faktury.ts",
         "lib/biuro/ocena-jpk.ts"
       ]
     },
@@ -1108,6 +1110,7 @@
       "sciezki": [
         "supabase/migrations/{00012,00014,00023,00068,00073,00082,00126,00145,00158,00176,00180,00183,00189,00191,00194,00200}_*.sql",
         "supabase/migrations/00216_*.sql",
+        "supabase/migrations/00256_*.sql",
         "supabase/migrations/00218_*.sql"
       ]
     },
@@ -1182,6 +1185,7 @@
         "supabase/migrations/00246_biuro_klienta.sql",
         "supabase/migrations/00250_biuro_poprzednia_zaplata.sql",
         "supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql",
+        "supabase/migrations/00257_biuro_klienci_bez_dostepu.sql",
         "lib/biuro/biuro-klienta.ts",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "app/api/mobile/v1/biuro/**",
@@ -1192,6 +1196,9 @@
         "lib/biuro/stan-miesiaca.ts",
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
+        "app/actions/biuro-miesiac.ts",
+        "app/actions/biuro-odpowiedzi.ts",
+        "lib/biuro/odpowiedzi.ts",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },
