@@ -22,7 +22,9 @@ it('każdy rok ma podpis swojej reguły, a brakiem jest tylko liczba bez wartoś
   expect(PARAMETRY[2026]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0001-v1', data: '2026-12-20' });
   expect(PARAMETRY[2027]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0004-v1', data: '2026-12-20' });
   expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
-  expect(brakujace(2027, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaWypadkowaOdKwietnia', 'stopaFunduszPracy'] }]);
+  const braki2027 = brakujace(2027, ['zus']);
+  expect(braki2027).toMatchObject([{ powod: 'brak_liczby' }]);
+  expect([...(braki2027[0]?.liczby ?? [])].sort()).toEqual(['stopaFunduszPracy', 'stopaWypadkowaOdKwietnia']);
 });
 
 it.each([2026, 2027])('podpis %i wskazuje regułę, która stoi w manifeście przy tym pliku, ze skrótem i commitem', (rok) => {

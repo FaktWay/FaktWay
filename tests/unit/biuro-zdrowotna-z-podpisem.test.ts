@@ -195,6 +195,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect(await telefon('2026-10')).not.toMatch(/83058|830,58|149504|1.495,04/);
   });
 
+  // Art. 82 ust. 9b ustawy o świadczeniach, t.j. Dz.U. 2025 poz. 1461: przychody „w wysokości nie wyższej niż 50 % minimalnego wynagrodzenia”.
   it('zdrowotna przy etacie obok: do połowy płacy minimalnej (2 403,00 zł) może jej nie być (art. 82 ust. 9b), grosz dalej kwota', async () => {
     Object.assign(m, { etap: 'etat_obok', zusOd: null, przychodGr: 240_300 });
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
