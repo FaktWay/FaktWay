@@ -134,7 +134,7 @@ export interface WynikMiesiaca {
 
 export type TenMiesiac =
   | { ok: true; wynik: WynikMiesiaca }
-  /** `brakSpolecznych` (Z-071): składek społecznych też nie da się policzyć, np. ulga na start minęła; samo „tak”, bez kwoty. */
+  /** `brakSpolecznych` (Z-071): składek społecznych też nie da się policzyć, np. ulga na start minęła; samo „tak”, bez kwoty. Bez ustawień na miesiąc pola nie ma: nie ma etapu do oceny. */
   | { ok: false; braki: string[]; brakSpolecznych?: boolean };
 
 export interface WejscieMiesiaca {

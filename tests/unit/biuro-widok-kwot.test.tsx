@@ -445,6 +445,22 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     }
   });
 
+  // Dowód do warunku `!dane.ok` w zadaniu: przypomnienie czyta miesiąc jak klient, więc firma bez VAT nigdy nie ma w nim pozycji.
+  it.each(['ryczalt', 'skala', 'liniowy'].flatMap((forma) => [[forma, 'z biurem', firmaZBiurem], [forma, 'bez biura', firmaBezBiura]] as const))(
+    'firma bez VAT, %s, %s: przy każdym układzie podpisów miesiąc bez pozycji i ta sama odpowiedź o składkach społecznych',
+    async (forma, _n, ustaw) => {
+      ustaw();
+      m.profil = { ...ulga(), forma, stawkaDomyslna: forma === 'ryczalt' ? 1200 : null };
+      const sekcje = [forma, 'zus', 'zdrowotna'];
+      for (let uklad = 0; uklad < 2 ** sekcje.length; uklad++) {
+        m.bezPodpisu = new Set(sekcje.filter((_s, i) => uklad & (2 ** i)));
+        const dane = await czytajTenMiesiac(baza, FIRMA, '2026-07', { dlaPrzypomnienia: true });
+        expect(dane, [...m.bezPodpisu].join()).toMatchObject({ ok: false, brakSkladekSpolecznych: true });
+        expect(await czytajTenMiesiac(baza, FIRMA, '2026-06', { dlaPrzypomnienia: true })).not.toHaveProperty('brakSkladekSpolecznych');
+      }
+    },
+  );
+
   it('klient, telefon i strona nie dostają nowego pola', async () => {
     expect(await czytajTenMiesiac(baza, FIRMA, '2026-07', { dlaPrzypomnienia: true })).toMatchObject({ ok: false, brakSkladekSpolecznych: true });
     expect(await czytajTenMiesiac(baza, FIRMA, '2026-07')).not.toHaveProperty('brakSkladekSpolecznych');
