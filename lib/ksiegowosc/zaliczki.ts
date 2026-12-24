@@ -31,7 +31,11 @@ import type { KsefEnvironment } from '@/types/ksef';
 const POWOD_ZALICZKA =
   'Zaliczka na zamówienie, którego nie wykonano w tym samym miesiącu, nie jest przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). ' +
   'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
-/** Bez przyjętej faktury rozliczającej: dnia wykonania nie znamy, więc zdanie mówi też, co dalej, gdy zamówienie już wykonano. */
+/**
+ * Bez przyjętej faktury rozliczającej. Opis zadania Z-073: „Zaliczka czekająca na wykonanie jest na liście pominiętych
+ * z powodem”, nie w brakach: do wykonania przychodem jest z przepisu 0 zł, a brak zatrzymałby każdy miesiąc z zamówieniem
+ * w toku. Dnia wykonania program nie zna, więc zdanie na ekranie i w telefonie mówi też, co dalej, gdy zamówienie już wykonano.
+ */
 const POWOD_ZALICZKA_CZEKA =
   'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
   'w dniu wykonania, z faktury rozliczającej przyjętej w KSeF. Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.';
