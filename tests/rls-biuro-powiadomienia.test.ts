@@ -6,7 +6,7 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
 /**
  * 00249 na prawdziwej bazie (Z-033): powiadomienia od biura z `zapytajKlienta`
  * i `powiadomOKwotach`, przez `biuro_klienta` (00246) i `app_notification_publish`
- * (00188, od 00268 bez pracowników biura, które prowadzi firmę). Bez 00249 CHECK odrzuca oba rodzaje. Atrapa: tylko flagi, w bazie
+ * (00188, od 00273 bez pracowników biura, które prowadzi firmę). Bez 00249 CHECK odrzuca oba rodzaje. Atrapa: tylko flagi, w bazie
  * testowej wspólne dla wszystkich plików.
  */
 
@@ -162,7 +162,7 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
     expect(await bez()).toEqual(new Set([FIRMA, FIRMA_BEZ_KLIENTA]));
   });
 
-  it('funkcje 00268: rodzaj firmy tylko dla jej aktywnego członka, lista odbiorców tylko dla zadań w tle', async () => {
+  it('funkcje 00273: rodzaj firmy tylko dla jej aktywnego członka, lista odbiorców tylko dla zadań w tle', async () => {
     const jako = async (osoba: Osoba) => {
       const c = createClient(environment!.url, environment!.anonKey, bezSesji);
       const { error } = await c.auth.signInWithPassword({ email: email(osoba), password: PASS });

@@ -51,13 +51,13 @@ export async function czytajBiuroKlienta(db: KlientRpc, tenantId: string): Promi
 }
 
 /**
- * Rodzaj firmy u jej biura (`biuro_rodzaj_klienta`, 00268), z tym samym dostępem co
+ * Rodzaj firmy u jej biura (`biuro_rodzaj_klienta`, 00273), z tym samym dostępem co
  * `czytajBiuroKlienta`. Wołaj dla firmy, która ma biuro: brak rodzaju rzuca jak błąd bazy.
  */
 export async function czytajRodzajKlienta(db: KlientRpc, tenantId: string): Promise<BiuroKlientRow['rodzaj']> {
   const { data, error } = await db.rpc('biuro_rodzaj_klienta', { p_tenant: tenantId });
   if (error || (data !== 'dzialalnosc' && data !== 'spolka')) {
-    console.error('[biuro] rodzaj firmy:', error?.message ?? 'odpowiedź poza kształtem z 00268');
+    console.error('[biuro] rodzaj firmy:', error?.message ?? 'odpowiedź poza kształtem z 00273');
     throw new Error('Nie udało się odczytać rodzaju firmy');
   }
   return data;

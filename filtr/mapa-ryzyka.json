@@ -1222,7 +1222,7 @@
         "app/actions/biuro-odpowiedzi.ts",
         "lib/biuro/odpowiedzi.ts",
         "lib/biuro/zgody-odpowiedzi.ts",
-        "supabase/migrations/00268_biuro_odbiorcy_i_rodzaj.sql",
+        "supabase/migrations/00273_biuro_odbiorcy_i_rodzaj.sql",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },

@@ -1,7 +1,7 @@
 /**
  * Powiadomienia od biura dla firmy klienta (Z-033): o pytaniach i o wysłanych
  * kwotach. Sam zapis w `app_notifications`, bez push (Z-049). Pracownicy biura, które
- * prowadzi firmę, ich nie dostają (warunek w `app_notification_publish`, 00268).
+ * prowadzi firmę, ich nie dostają (warunek w `app_notification_publish`, 00273).
  *
  * Są dodatkiem do pracy, która już się udała (karty pytań, wysłane kwoty), więc
  * zapis nie rzuca: błąd idzie do logu i Sentry i wraca jako `blad`.
@@ -65,7 +65,7 @@ export async function firmyBezPowiadomieniaOKwotach(miesiac: string, wersje: Rea
   const bez = [...wersje].filter(([firma, wersja]) => !sa.has(`${firma} ${kluczKwotBiura(miesiac, wersja)}`)).map(([firma]) => firma);
   if (bez.length === 0) return new Set();
   const { data, error } = await (db as unknown as KlientRpc).rpc('biuro_firmy_z_odbiorca', { p_tenants: bez });
-  if (error || !Array.isArray(data)) throw new Error(`odbiorcy powiadomień: ${error?.message ?? 'odpowiedź poza kształtem z 00268'}`);
+  if (error || !Array.isArray(data)) throw new Error(`odbiorcy powiadomień: ${error?.message ?? 'odpowiedź poza kształtem z 00273'}`);
   const zOdbiorca = new Set<unknown>(data);
   return new Set(bez.filter((firma) => zOdbiorca.has(firma)));
 }

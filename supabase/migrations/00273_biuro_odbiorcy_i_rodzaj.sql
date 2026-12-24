@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00268: powiadomienia od biura nie dla jego pracowników i rodzaj firmy
+-- 00273: powiadomienia od biura nie dla jego pracowników i rodzaj firmy
 -- klienta (zadanie Z-109).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe funkcje i nowe ciało
@@ -93,11 +93,11 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.app_notification_publish(UUID, TEXT, TEXT, TEXT, TEXT, TEXT) IS
-  'Dzwonek (00188, 00268): wpis dla każdego aktywnego członka firmy; biuro_pytania i biuro_kwoty bez pracowników biura, które ją prowadzi. ON CONFLICT DO NOTHING na kluczu (odbiorca, firma, rodzaj, obiekt). Tylko service_role.';
+  'Dzwonek (00188, 00273): wpis dla każdego aktywnego członka firmy; biuro_pytania i biuro_kwoty bez pracowników biura, które ją prowadzi. ON CONFLICT DO NOTHING na kluczu (odbiorca, firma, rodzaj, obiekt). Tylko service_role.';
 COMMENT ON FUNCTION public.biuro_firmy_z_odbiorca(UUID[]) IS
-  '00268: firmy z listy, które mają aktywnego członka spoza biura, które je prowadzi. Tylko service_role.';
+  '00273: firmy z listy, które mają aktywnego członka spoza biura, które je prowadzi. Tylko service_role.';
 COMMENT ON FUNCTION public.biuro_rodzaj_klienta(UUID) IS
-  '00268: rodzaj firmy u jej biura (dzialalnosc albo spolka) dla jej aktywnego członka i dla zadań w tle; NULL bez biura albo bez dostępu.';
+  '00273: rodzaj firmy u jej biura (dzialalnosc albo spolka) dla jej aktywnego członka i dla zadań w tle; NULL bez biura albo bez dostępu.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.app_notification_publish(UUID, TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;

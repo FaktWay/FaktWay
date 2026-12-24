@@ -39,7 +39,7 @@ let biura: string[];
 let bezDostepu: number | null;
 /** Dla tych firm zapis powiadomienia pada. */
 let padaPowiadomienie: Set<string>;
-/** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00268). */
+/** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00273). */
 let bezOdbiorcy: Set<string>;
 let padaRpc: Set<string>;
 /** Raz, tuż przed wysłaniem w bazie: tu test zmienia coś między planem a wysłaniem. */

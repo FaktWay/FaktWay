@@ -63,7 +63,7 @@ type Kwota = ReturnType<typeof skladka>;
 
 let kwoty: Kwota[];
 let biura: unknown[];
-/** `biuro_rodzaj_klienta` (00268). */
+/** `biuro_rodzaj_klienta` (00273). */
 let rodzaj: unknown;
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
