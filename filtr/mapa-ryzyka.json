@@ -1193,6 +1193,7 @@
         "lib/biuro/stan-miesiaca.ts",
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
+        "app/actions/biuro-miesiac.ts",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },

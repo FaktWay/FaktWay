@@ -7,14 +7,14 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { PARAMETR_MIESIACA, etapy, stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { PARAMETR_MIESIACA, etapy, stanKlienta, type EtapyFirmy } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { szukajFirm } from '@/lib/dashboard/szukaj-firm';
 import { countLabel } from '@/lib/i18n/plural';
 
 import { czegoBrakuje } from './braki';
 import { Filtry, RODZAJE, STANY, filtrZAdresu } from './filtry';
-import { ETAPY, KropkaEtapu } from './kropka-etapu';
+import { ETAPY, EtapNieDotyczy, KropkaEtapu } from './kropka-etapu';
 import { PrzyciskDokumenty } from './przycisk-dokumenty';
 
 const NAZWY_RODZAJU: Readonly<Record<BiuroStanMiesiacaRow['rodzaj'], string>> = {
@@ -147,7 +147,7 @@ export function TablicaKlientow({ wiersze, miesiac }: { wiersze: Wiersze; miesia
 interface Pozycja {
   w: BiuroStanMiesiacaRow;
   href: string;
-  etapy: ReturnType<typeof etapy>;
+  etapy: EtapyFirmy;
   braki: string;
   przycisk: ReactNode;
 }
@@ -191,11 +191,10 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
                 </Link>
                 <OpisFirmy w={w} />
               </TableCell>
-              {ETAPY.map(({ etap, nazwa }) => (
-                <TableCell key={etap}>
-                  <KropkaEtapu etap={etap} nazwa={nazwa} stan={stany[etap]} />
-                </TableCell>
-              ))}
+              {ETAPY.map(({ etap, nazwa }) => {
+                const stan = stany[etap];
+                return <TableCell key={etap}>{stan ? <KropkaEtapu etap={etap} nazwa={nazwa} stan={stan} /> : <EtapNieDotyczy />}</TableCell>;
+              })}
               <TableCell className="whitespace-normal">
                 {/* Przycisk stoi obok zdania, a w wąskiej tabeli przechodzi pod nie. */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -226,11 +225,14 @@ function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
           </div>
           <p data-braki>{braki}</p>
           <ul aria-label="Etapy" className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
-            {ETAPY.map(({ etap, nazwa }) => (
-              <li key={etap}>
-                <KropkaEtapu etap={etap} nazwa={nazwa} stan={stany[etap]} podpis />
-              </li>
-            ))}
+            {ETAPY.map(({ etap, nazwa }) => {
+              const stan = stany[etap];
+              return stan ? (
+                <li key={etap}>
+                  <KropkaEtapu etap={etap} nazwa={nazwa} stan={stan} podpis />
+                </li>
+              ) : null;
+            })}
           </ul>
           {przycisk ? <div className="relative z-10 w-fit">{przycisk}</div> : null}
         </li>

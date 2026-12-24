@@ -155,6 +155,28 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(d.ksef).toEqual({ ok: true, dane: 'brak' });
   });
 
+  it('nazwa, data wygaśnięcia certyfikatu i forma opodatkowania na wybrany miesiąc (Z-031)', async () => {
+    expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', certyfikatWygaslO: null } });
+    expect((await czytaj()).forma).toEqual({ ok: true, dane: null });
+    const certyfikat = async (pola: Record<string, unknown>) => {
+      const { error } = await admin.from('tenants').update(pola).eq('id', A1);
+      if (error) throw new Error(error.message);
+    };
+    await zapisz('tax_profiles', { tenant_id: A1, valid_from: '2026-01-01', forma: 'liniowy', zus_etap: 'pelny' });
+    try {
+      await certyfikat({ ksef_credentials_encrypted: `\\x${'ab'.repeat(40)}`, ksef_certificate_expiry: '2026-11-09T23:30:00Z' });
+      const d = await czytaj();
+      expect(d.forma).toEqual({ ok: true, dane: 'liniowy' });
+      expect(d.firma.ok && Date.parse(d.firma.dane.certyfikatWygaslO!)).toBe(Date.parse('2026-11-09T23:30:00Z'));
+      expect(d.ksef).toEqual({ ok: true, dane: 'certyfikat_wygasl' });
+      await certyfikat({ ksef_certificate_expiry: '2099-01-01T00:00:00Z' });
+      expect((await czytaj()).firma).toEqual({ ok: true, dane: { nazwa: 'Klient A1', certyfikatWygaslO: null } });
+    } finally {
+      await certyfikat({ ksef_credentials_encrypted: null, ksef_certificate_expiry: null });
+      await admin.from('tax_profiles').delete().eq('tenant_id', A1);
+    }
+  });
+
   it.each([
     ['bez membership w firmie klienta', 'pracownik', A2],
     ['z membership w firmie innego biura', 'pracownik', B1],
