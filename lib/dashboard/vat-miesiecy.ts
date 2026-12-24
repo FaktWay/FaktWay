@@ -1,28 +1,26 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
-import { okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
+import { okresVatWiersza, POLA_FA3_OKRESU_VAT, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
 import { plural } from '@/lib/i18n/plural';
 import type { PageContext } from '@/lib/supabase/page-context';
 import type { KsefEnvironment } from '@/types/ksef';
 
 /**
- * „VAT należny” Pulpitu w miesiącu sprzedaży (Z-089, reguły
- * R-0019-v3 i R-0101-v1), tak samo jak strona VAT, „Ten miesiąc” i plik
- * JPK_V7M. Miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`.
- *
- * Faktura, której miesiąca program nie ustala (przed dostawą, metoda kasowa,
- * niejasna data), zabiera kwotę każdemu miesiącowi, który ma przez nią „brak”
- * na stronie VAT. Karta mówi o tym zdaniem (`zdanieBezVat`).
+ * „VAT należny” Pulpitu w miesiącu sprzedaży (Z-089, R-0019-v3, R-0101-v1), jak strona
+ * VAT. Miesiąc faktury wybiera jedno miejsce, `lib/exports/okres-vat.ts`; faktura, której
+ * miesiąca program nie ustala, zabiera kwotę miesiącom z „brakiem” na stronie VAT.
  */
 
 /** Pola `fa3_data`, z których wynika miesiąc VAT (aliasy PostgREST, bez całego dokumentu). */
 export const VAT_FA3_COLUMNS =
-  'vat_annotations:fa3_data->annotations, vat_sale_dates:fa3_data->saleDates, vat_ksef_markers:fa3_data->ksefMarkers, vat_receipt:fa3_data->receipt';
+  'vat_annotations:fa3_data->annotations, vat_saleDates:fa3_data->saleDates, vat_ksefMarkers:fa3_data->ksefMarkers, vat_receipt:fa3_data->receipt';
 
-const VAT_ROW_COLUMNS = `id, issue_date, sale_date, invoice_kind, invoice_type, origin, internal_number, ${VAT_FA3_COLUMNS}`;
+type PolaFa3 = { [Pole in (typeof POLA_FA3_OKRESU_VAT)[number] as `vat_${Pole}`]?: unknown };
+
+export const VAT_ROW_COLUMNS = `id, issue_date, sale_date, invoice_kind, invoice_type, origin, internal_number, ${VAT_FA3_COLUMNS}`;
 
 /** Wiersz faktury sprzedaży z polami potrzebnymi do miesiąca VAT. */
-export interface VatMonthRow {
+export interface VatMonthRow extends PolaFa3 {
   id: string;
   issue_date: string;
   sale_date?: string | null;
@@ -30,10 +28,6 @@ export interface VatMonthRow {
   invoice_type?: string | null;
   origin?: string | null;
   internal_number?: string | null;
-  vat_annotations?: unknown;
-  vat_sale_dates?: unknown;
-  vat_ksef_markers?: unknown;
-  vat_receipt?: unknown;
 }
 
 export interface VatMonth {
@@ -51,13 +45,8 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
     origin: row.origin ?? null,
     issue_date: row.issue_date,
     sale_date: row.sale_date ?? null,
-    fa3_data: {
-      annotations: row.vat_annotations ?? null,
-      saleDates: row.vat_sale_dates ?? null,
-      ksefMarkers: row.vat_ksef_markers ?? null,
-      receipt: row.vat_receipt ?? null,
-    },
-  } as WierszOkresuVat;
+    fa3_data: Object.fromEntries(POLA_FA3_OKRESU_VAT.map((pole) => [pole, row[`vat_${pole}`]])),
+  };
 }
 
 /**
@@ -102,6 +91,7 @@ export function vatMonths<T extends VatMonthRow>(
  * Faktury wystawione przed `before`, które mogą zabrać kwotę miesiącowi od
  * `before`: sprzedaż od tego dnia albo niejasna data sprzedaży. Tylko dla
  * osobnych odczytów kart; wspólny odczyt Pulpitu ma te wiersze u siebie.
+ * Faktura bez środowiska KSeF też się liczy: strona VAT zatrzymuje przez nią miesiąc.
  */
 export async function fetchEarlierVatRows(
   supabase: PageContext['supabase'],
@@ -117,7 +107,7 @@ export async function fetchEarlierVatRows(
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
       .eq('ksef_status', 'accepted')
-      .eq('ksef_environment', environment)
+      .or(`ksef_environment.eq.${environment},ksef_environment.is.null`)
       .lt('issue_date', before);
     return (column === 'sale_date'
       ? query.gte('sale_date', before)

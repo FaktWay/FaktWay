@@ -83,7 +83,7 @@ const StatisticsImpressionCard = ({
                 />
               }
             />
-            {/* Przy przerwach w linii kropki: miesiąc między dwiema przerwami nie ma odcinka. */}
+            {/* Miesiąc między dwiema przerwami nie ma odcinka, stąd kropki. */}
             <Line dataKey='value' type='linear' dot={note ? { r: 2 } : false} stroke='var(--color-value)' strokeWidth={3} />
           </LineChart>
         </ChartContainer>

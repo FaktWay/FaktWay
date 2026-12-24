@@ -373,11 +373,7 @@ export interface SalesSeries {
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */
   vatBezMiesiaca?: VatBezMiesiaca;
-  /**
-   * Tylko razem z `vatBezMiesiaca`: ta sama seria dla firmy zwolnionej
-   * podmiotowo, której miesiąc VAT nie dotyczy. Faktury z ustalonym miesiącem
-   * są w nim, pozostałe w miesiącu wystawienia, więc nic nie znika.
-   */
+  /** Tylko z `vatBezMiesiaca`: seria firmy zwolnionej podmiotowo, faktury bez ustalonego miesiąca w miesiącu wystawienia. */
   vatSeriesZwolnionej?: number[];
 }
 
@@ -391,9 +387,8 @@ export interface SalesSeriesOptions {
    */
   withPrevYear?: boolean;
   /**
-   * `true`, gdy karta pokazuje `vatSeries`: czyta też faktury wystawione przed
-   * oknem, które mogą zabrać kwotę VAT jego miesiącom (Z-089). Domyślnie
-   * `false`: karty bez VAT nie potrzebują tych zapytań.
+   * `true`, gdy karta pokazuje `vatSeries`: czyta też faktury sprzed okna,
+   * które mogą zabrać kwotę VAT jego miesiącom (Z-089).
    */
   withVat?: boolean;
 }

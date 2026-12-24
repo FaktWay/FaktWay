@@ -84,7 +84,7 @@ describe.skipIf(!hasDatabase)('Z-072: sprzedaż po okresie VAT na prawdziwym Pos
   it('Pulpit (Z-089): te same miesiące bez kwoty, ze wspólnego odczytu i z osobnych odczytów', async () => {
     await insert('A-LUTY', '2027-02-10', '2027-02-10');
     await insert('B-ZA-STYCZEN', '2027-02-03', '2027-01-30');
-    // Wystawione przed oknem: jedna ze sprzedażą w oknie, druga tylko z niejasną datą, trzecia bez daty sprzedaży.
+    // Sprzed okna: ze sprzedażą w oknie, z niejasną datą i bez daty sprzedaży.
     await insert('F-PRZED-DOSTAWA', '2024-11-10', '2026-10-05');
     await insert('G-NIEJASNA', '2024-11-11', '2024-11-12', {
       ...niejasna, fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-12-04' }] } },

@@ -42,9 +42,6 @@ function jsonAliases(columns: string | undefined): Array<[string, string]> {
   });
 }
 
-/** Porównanie jak w SQL: `null` nie spełnia żadnego warunku `>`, `<`. */
-const porownaj = (value: unknown, test: (text: string) => boolean): boolean => value != null && test(String(value));
-
 /** `->>` daje w PostgREST tekst, więc `true` z JSON porównuje się z „true”. */
 const tekstJson = (key: string, value: unknown): unknown => (key.includes('->>') && value != null ? String(value) : value);
 
@@ -138,10 +135,11 @@ export function memoryClient(
         } else predicates.push((r) => r[k] !== v);
         return q;
       },
-      gte: (k: string, v: unknown) => { predicates.push((r) => porownaj(r[k], (t) => t >= String(v))); return q; },
-      lte: (k: string, v: unknown) => { predicates.push((r) => porownaj(r[k], (t) => t <= String(v))); return q; },
-      gt: (k: string, v: unknown) => { predicates.push((r) => porownaj(r[k], (t) => t > String(v))); return q; },
-      lt: (k: string, v: unknown) => { predicates.push((r) => porownaj(r[k], (t) => t < String(v))); return q; },
+      // `null` nie spełnia warunku, jak w SQL (tekst „null” jest większy od każdej daty).
+      gte: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) >= String(v)); return q; },
+      lte: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) <= String(v)); return q; },
+      gt: (k: string, v: unknown) => { predicates.push((r) => r[k] != null && String(r[k]) > String(v)); return q; },
+      lt: (k: string, v: unknown) => { predicates.push((r) => String(r[k]) < String(v)); return q; },
       or: (expr: string) => {
         // Kontrola proweniencji data-fetchera: przyjęte bez środowiska albo z innego.
         const m = /^ksef_environment\.is\.null,ksef_environment\.neq\.(test|demo|production)$/.exec(expr);

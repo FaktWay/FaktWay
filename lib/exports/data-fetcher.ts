@@ -21,14 +21,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import {
-  filtryOkresuVat,
-  nalezyDoOkresuVat,
-  okresVatSprzedazy,
-  type OkresVatSprzedazy,
-  type OkresVatWejscie,
-  type ZakresSprzedazy,
-} from './okres-vat';
+import { filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -374,22 +367,35 @@ async function fetchInvoiceRows(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 }
 
-/** Pola wiersza `invoices`, z których wynika miesiąc VAT sprzedaży. */
-export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_kind' | 'invoice_type' | 'origin' | 'issue_date' | 'sale_date' | 'fa3_data'>;
+/**
+ * Jedyne pola `fa3_data`, które widzi wybór miesiąca VAT (`tylkoPolaOkresu`),
+ * więc zapytanie o same te pola (Pulpit, Z-089) daje ten sam miesiąc co cały wiersz.
+ */
+export const POLA_FA3_OKRESU_VAT = ['annotations', 'saleDates', 'ksefMarkers', 'receipt'] as const;
 
-/** Miesiąc VAT wiersza albo powód odmowy: to samo wejście co w odczycie okresu VAT (Pulpit, Z-089). */
+/** Pola wiersza `invoices`, z których wynika miesiąc VAT sprzedaży. */
+export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_type' | 'issue_date' | 'sale_date'> & {
+  invoice_kind: string | null;
+  origin: string | null;
+  fa3_data: unknown;
+};
+
+const tylkoPolaOkresu = (fa3: unknown): Record<string, unknown> =>
+  isRecordJson(fa3) ? Object.fromEntries(POLA_FA3_OKRESU_VAT.map((pole) => [pole, fa3[pole]])) : {};
+
+/** Miesiąc VAT wiersza albo powód odmowy. */
 export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
   return okresVatSprzedazy(okresVatWejscieZWiersza(row));
 }
 
 /** Ten sam wybór dla odczytu, dla kontroli środowiska KSeF (Z-072) i dla Pulpitu (Z-089). */
 export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, periodEnd: string): boolean {
-  return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
+  return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(tylkoPolaOkresu(row.fa3_data)));
 }
 
 /** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */
-function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
-  const daty = isRecordJson(fa3) && isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
+function zakresySprzedazyZFa3(fa3: Record<string, unknown>): ZakresSprzedazy[] {
+  const daty = isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
   const dzien = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const pozycje = Array.isArray(daty.lines)
     ? daty.lines.flatMap((l: unknown) => (isRecordJson(l) && dzien(l.date) ? [{ od: l.date, doDnia: l.date }] : []))
@@ -400,13 +406,14 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
 function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
-  const flags = importedContentFlags(row.origin, row.fa3_data);
+  const fa3 = tylkoPolaOkresu(row.fa3_data);
+  const flags = importedContentFlags(row.origin, fa3);
   return {
     invoiceType: mapInvoiceKind(row.invoice_kind),
     importedDocumentType: importedDocumentType(row),
     issueDate: row.issue_date,
     saleDate: row.sale_date ?? undefined,
-    annotations: annotationsFromFa3(row.fa3_data),
+    annotations: jpkAnnotationsFromJson(fa3.annotations),
     importedSaleDateUnclear: flags.importedSaleDateUnclear,
     ksefMarkers: flags.ksefMarkers,
   };
@@ -872,14 +879,14 @@ export function attachKsefLineFields(
  * `invoice_kind = regular` (bez powiązań), a rodzaj z pliku zostaje
  * w `invoice_type`. JPK nie może ich policzyć jak zwykłej sprzedaży.
  */
-function importedDocumentType(row: Pick<InvoiceRow, 'invoice_kind' | 'invoice_type'>): JpkInvoice['importedDocumentType'] {
+function importedDocumentType(row: Pick<WierszOkresuVat, 'invoice_kind' | 'invoice_type'>): JpkInvoice['importedDocumentType'] {
   if (row.invoice_kind !== 'regular') return undefined;
   const type = (row.invoice_type ?? '').toUpperCase();
   return type === 'KOR' || type === 'ZAL' || type === 'ROZ' ? type : undefined;
 }
 
 function mapInvoiceKind(
-  kind: InvoiceRow['invoice_kind'],
+  kind: string | null,
 ): JpkInvoice['invoiceType'] {
   switch (kind) {
     case 'correction':

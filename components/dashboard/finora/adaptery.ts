@@ -207,10 +207,7 @@ export function przychodProps(
 
 export type LiniaDane = Omit<StatisticsImpressionCardProps, 'className'>;
 
-/**
- * Płatnik VAT: VAT należny 12 miesięcy, wartość = bieżący miesiąc, % m/m ze znakiem.
- * Miesiąc bez kwoty (Z-089) to „Brak kwoty”, przerwa w linii i zdanie z numerem faktury.
- */
+/** Płatnik VAT: VAT należny 12 miesięcy (`null`: miesiąc bez kwoty), wartość = bieżący miesiąc, % m/m ze znakiem. */
 export function vatNaleznyProps(
   s: { months: readonly { label: string }[]; vatSeries: readonly (number | null)[]; vatBezMiesiaca?: VatBezMiesiaca },
   tryb: TrybDanych,

@@ -29,7 +29,7 @@ import {
   type TopClient,
   type TopProduct,
 } from '@/lib/dashboard/rankings';
-import { VAT_FA3_COLUMNS, fetchEarlierVatRows, type VatMonthRow } from '@/lib/dashboard/vat-miesiecy';
+import { VAT_FA3_COLUMNS, VAT_ROW_COLUMNS, fetchEarlierVatRows, type VatMonthRow } from '@/lib/dashboard/vat-miesiecy';
 import {
   VAT_LIMIT_READ_ERROR,
   buildVatLimitOverview,
@@ -54,7 +54,7 @@ import type { KsefEnvironment } from '@/types/ksef';
  *
  * - przyjęte faktury sprzedaży w aktywnym środowisku od początku okna 24
  *   miesięcy do 1 stycznia następnego roku (limit VAT liczy też faktury
- *   z datą z przyszłości), z sumą kolumn wszystkich kart (i osobno `older`, Z-089);
+ *   z datą z przyszłości), z sumą kolumn wszystkich kart (i osobno `vatRows`, Z-089);
  * - daty przyjętych faktur BEZ środowiska w tym samym oknie (zamiast siedmiu
  *   liczników `assertAcceptedEnvironmentKnown`);
  * - zaliczki rozliczone fakturami ROZ z tego zbioru (raz, gdy karta ich
@@ -123,9 +123,9 @@ interface SalesHistory {
   range: Range;
   /** Przyjęte faktury w aktywnym środowisku z okna `range`, po `id` rosnąco: jedyne źródło kwot kart. */
   rows: Promise<SalesHistoryRow[]>;
-  /** Wystawione przed `range`: tylko do miesięcy bez kwoty VAT, żadna karta ich nie sumuje. */
-  older: Promise<VatMonthRow[]>;
-  /** `issue_date` przyjętych faktur bez środowiska. */
+  /** Także starsze niż `range` i bez środowiska: tylko do miesięcy bez kwoty VAT, żadna karta ich nie sumuje. */
+  vatRows: Promise<VatMonthRow[]>;
+  /** `issue_date` przyjętych faktur bez środowiska z okna `range`. */
   unknownEnvironmentDates: Promise<string[]>;
   /** Zaliczki ROZ całego zbioru — leniwie, przy pierwszej karcie, która ich potrzebuje. */
   settled(): Promise<Map<string, SettledAdvanceTotals>>;
@@ -174,35 +174,37 @@ const loadSalesHistory = cache((supabase: Supabase, tenantId: string, nowIso: st
     return query.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<RowsPage>;
   }), 'wspólny odczyt sprzedaży');
   const rows = handled(all.then((found) => found.filter((row) => inRange(row.issue_date, range))));
-  const older = handled(all.then((found) => found.filter((row) => row.issue_date < range.from)));
 
-  const unknownEnvironmentDates = logged(readCompletePagesByKey<{ id: string; issue_date: string }>(
+  const unknownEnvironment = logged(readCompletePagesByKey<VatMonthRow>(
     UNKNOWN_ENVIRONMENT_READ_LABEL,
     ({ afterId, limit, count, head }) => {
       let query = supabase
         .from('invoices')
-        .select('id, issue_date', count ? { count: 'exact', head } : undefined)
+        .select(VAT_ROW_COLUMNS, count ? { count: 'exact', head } : undefined)
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
         .eq('ksef_status', 'accepted')
         .is('ksef_environment', null)
-        .gte('issue_date', range.from)
+        .or(odPoczatkuOkna)
         .lt('issue_date', range.toExclusive);
       if (afterId !== null) query = query.gt('id', afterId);
       return query.order('id', { ascending: true }).limit(limit);
     },
-  ).then((found) => found.map((row) => row.issue_date)), 'wspólny odczyt faktur bez środowiska');
+  ), 'wspólny odczyt faktur bez środowiska');
+  const unknownEnvironmentDates = handled(unknownEnvironment.then((found) =>
+    found.map((row) => row.issue_date).filter((date) => inRange(date, range))));
+  const vatRows = handled(Promise.all([all, unknownEnvironment]).then(([known, unknown]) => [...known, ...unknown]));
 
   let settled: Promise<Map<string, SettledAdvanceTotals>> | null = null;
   return {
     environment,
     range,
     rows,
-    older,
+    vatRows,
     unknownEnvironmentDates,
     // Do logu tylko błąd samego odczytu zaliczek — błąd wierszy jest już w logu wyżej.
-    settled: () => (settled ??= rows.then((found) =>
-      logged(fetchSettledAdvancesTotals(supabase, tenantId, found), 'wspólny odczyt zaliczek ROZ'))),
+    settled: () => (settled ??= rows.then((all) =>
+      logged(fetchSettledAdvancesTotals(supabase, tenantId, all), 'wspólny odczyt zaliczek ROZ'))),
   };
 });
 
@@ -320,8 +322,7 @@ async function earlierVatRows(
   label: string,
 ): Promise<readonly VatMonthRow[]> {
   try {
-    const [rows, older] = await Promise.all([history.rows, history.older]);
-    return [...older, ...rows.filter((row) => row.issue_date < before)];
+    return (await history.vatRows).filter((row) => row.issue_date < before);
   } catch {
     return fetchEarlierVatRows(supabase, tenantId, history.environment, before, label);
   }
