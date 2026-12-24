@@ -63,6 +63,7 @@ const abonament: ExpenseMissingSources = {
       id: `hosting-${mm}`,
       sellerName: 'Hosting Testowy',
       grossAmount: 49,
+      currency: 'PLN',
       issueDate: `2026-${mm}-05`,
     })),
 };
@@ -619,6 +620,82 @@ describe('karta reguły nie powstaje, gdy sprzedawca ma już regułę (Z-081)', 
     podstaw('categorization_rules', zepsuj);
     await expect(utworz['expense.rule']()).rejects.toThrow('baza niedostępna');
     expect(db.tables.flo_proposals).toHaveLength(0);
+  });
+});
+
+describe('karta reguły z NIP, którego nie ma już żaden koszt (Z-105)', () => {
+  const NIP = '5260250995';
+  const NIEAKTUALNA = 'Dane się zmieniły: żaden Twój koszt nie ma już tego NIP. Reguła nie powstała, nic nie musisz robić.';
+  const nipKosztow = (...numery: (string | null)[]) =>
+    db.tables.expenses.forEach((e, i) => { e.seller_nip = numery[i] ?? null; });
+
+  it.each([
+    ['skasowany', [null, null]],
+    ['poprawiony na inny', ['1234567890', '1234567890']],
+    ['poprawiony na niepełny', ['526025099', '526025099']],
+    ['z dopisaną cyfrą', ['52602509951', '52602509951']],
+  ])('NIP %s po powstaniu karty: „dane się zmieniły”, reguła nie powstaje', async (_nazwa, poZmianie) => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    nipKosztow(...poZmianie);
+
+    expect(await zgoda(karta)).toEqual({ ok: false, reason: 'stale', message: NIEAKTUALNA });
+    expect(wiersz(karta.id)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect(reguly()).toHaveLength(0);
+    expect(zetony().filter((z) => z.consumed_at)).toHaveLength(0);
+  });
+
+  it('koszt z tym NIP ma tylko inna firma: karta nieaktualna', async () => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    nipKosztow(null, null);
+    db.tables.expenses.push(koszt('cudzy', { tenant_id: 'ten-2', seller_nip: NIP }));
+    expect(await zgoda(karta)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(reguly()).toHaveLength(0);
+  });
+
+  it.each(['526-025-09-95', 'PL 526 025 09 95'])('wystarczy jeden koszt z tym NIP, także zapisanym „%s”', async (zapis) => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    nipKosztow(null, zapis);
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(reguly()).toMatchObject([{ match_type: 'nip', match_value: NIP }]);
+  });
+
+  it('reguła zapisana przed skasowaniem NIP, karta niedomknięta: ponowna zgoda ją kończy', async () => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    wiersz(karta.id).status = 'approved';
+    nipKosztow(null, null);
+    expect(await zgoda(karta)).toEqual({ ok: true });
+    expect(stan(karta)).toBe('done');
+    expect(reguly()).toHaveLength(1);
+  });
+
+  it('NIP skasowany między sprawdzeniem a zapisem: wykonawca sam odmawia', async () => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    nipKosztow(null, null);
+    await expect(
+      getFloHandler('expense.rule')!({ proposal: wiersz(karta.id) as never, userId: 'user-1', approvalId: 'a', snapshot: {} }),
+    ).rejects.toThrow('nie ma już tego NIP');
+    expect(reguly()).toHaveLength(0);
+  });
+
+  it('błąd odczytu kosztów: reguła nie powstaje, karta czeka', async () => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    const zepsute: object = new Proxy({}, {
+      get: (_cel, pole) =>
+        pole === 'then'
+          ? (gotowe: (wynik: object) => void) => gotowe({ data: null, error: { message: 'baza niedostępna' } })
+          : () => zepsute,
+    });
+    podstaw('expenses', () => zepsute);
+    await zgoda(karta).catch(() => undefined);
+    expect(stan(karta)).toBe('open');
+    expect(reguly()).toHaveLength(0);
   });
 });
 
