@@ -44,6 +44,9 @@ describe('matcher proxy a trasy wgrywania', () => {
     // PDF faktury spoza KSeF (krok 1.6, część 2b, PR D).
     '/api/uploads/faktura-pdf',
     '/api/uploads/faktura-pdf/',
+    // Kontrola JPK w panelu biura (Z-032).
+    '/api/uploads/jpk-v7m',
+    '/api/uploads/jpk-v7m/',
     '/share-target',
     '/share-target/',
     '/api/mobile/v1/wydatki/zdjecie',
@@ -65,6 +68,8 @@ describe('matcher proxy a trasy wgrywania', () => {
     '/api/uploads/logos',
     '/api/uploads/faktura-pdf/x',
     '/api/uploads/faktura-pdfx',
+    '/api/uploads/jpk-v7m/x',
+    '/api/uploads/jpk-v7mx',
     '/share-target/x',
     '/share-target/x/strona',
     '/api/uploadsx/expense',
@@ -111,9 +116,9 @@ function routeFiles(dir: string): string[] {
 describe('każda trasa poza proxy pilnuje się sama', () => {
   const uploads = routeFiles(path.join(process.cwd(), 'app', 'api', 'uploads'));
 
-  it('pod /api/uploads/ są trasy kosztu, importu, logo firmy i PDF faktury spoza KSeF', () => {
+  it('pod /api/uploads/ są trasy kosztu, importu, logo firmy, PDF faktury spoza KSeF i kontroli JPK', () => {
     const names = uploads.map((file) => path.relative(process.cwd(), file).split(path.sep).join('/')).sort();
-    expect(names).toEqual(['app/api/uploads/expense/route.ts', 'app/api/uploads/faktura-pdf/route.ts', 'app/api/uploads/import/route.ts', 'app/api/uploads/logo/route.ts']);
+    expect(names).toEqual(['app/api/uploads/expense/route.ts', 'app/api/uploads/faktura-pdf/route.ts', 'app/api/uploads/import/route.ts', 'app/api/uploads/jpk-v7m/route.ts', 'app/api/uploads/logo/route.ts']);
   });
 
   it.each([
@@ -124,7 +129,8 @@ describe('każda trasa poza proxy pilnuje się sama', () => {
     (file) => {
       const source = readFileSync(path.join(process.cwd(), file), 'utf8');
       expect(source).toContain("from '@/lib/uploads/server'");
-      expect(source).toMatch(/authorizeUpload\(/);
+      // Kontrola JPK bierze firmę z adresu, a nie z ciasteczka, więc ma własną bramkę dostępu.
+      expect(source).toMatch(file === 'app/api/uploads/jpk-v7m/route.ts' ? /authorizeBiuroUpload\(/ : /authorizeUpload\(/);
       expect(source).toMatch(/checkUploadHeaders\(/);
       expect(source).toMatch(/checkUploadRate\(/);
       expect(source).toMatch(/reserveUploadBytes\(/);

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { czytajZapisZakupu } from '@/lib/expenses/zakup-z-zagranicy';
+import { czytajZakupyZZagranicy, czytajZapisZakupu, odmowPrzyZakupieZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -119,6 +119,51 @@ describe.skipIf(!hasDatabase)('zakup z zagranicy: zapis odpowiedzi na prawdziwej
     for (const osoba of ['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const) expect(await zapisz(osoba, k, KLIENT)).toBe('42501');
     expect(await dziennik(k)).toEqual([]);
     expect(await zapisz('biuro', k, KLIENT)).toBe('zapisano');
+  });
+
+  it('odczyt VAT widzi zapis: koszt z marca z dniem usługi w grudniu, a po odpowiedzi „nie” żaden', async () => {
+    const k = await koszt(SAMA, { issue_date: '2027-03-20' });
+    await zapisz('wlasciciel', k, SAMA, 'tak', '2026-12-15');
+    for (const klient of [await jako('wlasciciel', SAMA), admin]) {
+      const grudzien = await czytajZakupyZZagranicy(klient, SAMA, '2026-12-01', '2026-12-31');
+      expect(grudzien).toEqual([{ id: k, data: '2027-03-20', dzienUslugi: '2026-12-15', dokument: 'IE-77', rozpoznanie: 'zakup' }]);
+      expect(await czytajZakupyZZagranicy(klient, SAMA, '2027-02-01', '2027-02-28')).toEqual([]);
+    }
+    await zapisz('wlasciciel', k, SAMA, 'nie', '2026-12-15');
+    expect(await czytajZakupyZZagranicy(admin, SAMA, '2026-12-01', '2027-03-31')).toEqual([]);
+  });
+
+  it.each([[SAMA, 'Rozlicza go księgowa'], [KLIENT, 'Rozlicza go biuro rachunkowe']])('odmowa VAT z sesji i z klucza serwisowego (kolejka eksportu): %s, %s', async (firma, kto) => {
+    await koszt(firma, { source: 'ocr_photo', ocr_extracted_data: { currency: 'EUR', seller_country: 'IE' } });
+    for (const klient of [await jako('wlasciciel', firma), admin]) {
+      await expect(odmowPrzyZakupieZZagranicy(klient, firma, '2027-01-01', '2027-01-31')).rejects.toThrow(kto);
+      expect((await odmowPrzyZakupieZZagranicy(klient, firma, '2027-02-01', '2027-02-28')).size).toBe(0);
+    }
+  });
+
+  it.each(['wlasciciel', 'administrator', 'pracownik', 'ksiegowa', 'biuro'] as const)('kto widzi koszt, widzi też odpowiedź i dzień usługi, więc VAT jest taki sam: %s', async (osoba) => {
+    const [zUsluga, zObcymVat] = [await koszt(KLIENT, { issue_date: '2027-03-20' }), await koszt(KLIENT, { vat_amount: 80, gross_amount: 930 })];
+    await zapisz('biuro', zUsluga, KLIENT, 'tak', '2026-12-15');
+    await zapisz('biuro', zObcymVat, KLIENT, 'obcy_vat');
+    const sesja = await jako(osoba, KLIENT);
+    // Dostawa w grudniu z fakturą z marca: grudzień, styczeń (15. dzień po miesiącu dostawy) i marzec, ale nie luty.
+    for (const [od, doDnia] of [['2026-12-01', '2026-12-31'], ['2027-01-01', '2027-01-31'], ['2027-03-01', '2027-03-31']] as const) {
+      await expect(odmowPrzyZakupieZZagranicy(sesja, KLIENT, od, doDnia)).rejects.toThrow('IE-77 z 20.03.2027');
+    }
+    expect([...(await odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2027-02-01', '2027-02-28'))]).toEqual([zObcymVat]);
+  });
+
+  it('kto nie ma dostępu do firmy, nie widzi ani odpowiedzi, ani kosztu, więc VAT bez odpowiedzi nie policzy', async () => {
+    const k = await koszt(KLIENT);
+    await zapisz('biuro', k, KLIENT);
+    const czlonek = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', KLIENT).eq('user_id', id.administrator);
+    const sesja = await jako('administrator', KLIENT);
+    expect((await czlonek('suspended')).error).toBeNull();
+    try {
+      for (const tabela of ['expenses', 'zakupy_z_zagranicy']) expect((await sesja.from(tabela).select('id').eq('tenant_id', KLIENT)).data).toEqual([]);
+    } finally {
+      await czlonek('active');
+    }
   });
 
   it('brak roli, cudza firma, koszt z KSeF i zła odpowiedź: odmowa', async () => {

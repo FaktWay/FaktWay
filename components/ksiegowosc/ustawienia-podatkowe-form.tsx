@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
 import {
   ETAPY_ZUS,
   FORMY,
@@ -22,6 +23,7 @@ import {
   OPISY_ETAPOW_ZUS,
   PROFIL_OD_MIN,
   profilSchema,
+  sprawdzZmianeFormy,
   STAWKI_RYCZALTU,
   STAWKI_RYCZALTU_ZRODLO,
   ZAKRES_V1_ETYKIETA,
@@ -32,9 +34,36 @@ import {
   type EtapZus,
   type Forma,
   type WersjaProfilu,
+  wersjaNa,
 } from '@/lib/ksiegowosc/profil';
-import { SKLADKI_BEZ_USTAWIEN, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
+import { SKLADKI_BEZ_USTAWIEN, skladkiPrzedPierwszaWersja, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
 import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+
+/** Pola formularza, które należą do wersji ustawień. */
+interface Pola {
+  forma: Forma | '';
+  stawka: string;
+  zusEtap: EtapZus | '';
+  zusOd: string;
+  chorobowe: boolean;
+  odpowiedzi: Record<PoleZus, Odpowiedz | null>;
+  najem: boolean;
+  nrsZus: string;
+}
+
+const polaWersji = (w: WersjaProfilu | null): Pola => ({
+  forma: w?.forma ?? '',
+  stawka: w?.stawkaDomyslna ? String(w.stawkaDomyslna) : '',
+  zusEtap: w?.zusEtap ?? '',
+  zusOd: w?.zusOd ?? '',
+  chorobowe: w?.chorobowe ?? false,
+  odpowiedzi: { inneOsoby: w?.inneOsoby ?? null, wylaczenieUlg: w?.wylaczenieUlg ?? null },
+  najem: w?.najem ?? false,
+  nrsZus: w?.nrsZus ?? '',
+});
+
+/** Dzień, który przyjmie zapis; pusty, niepełny (rok 0202) i sprzed 2026 r. nim nie jest. */
+const dzienDoZapisu = (dzien: string) => profilSchema.shape.validFrom.safeParse(dzien).success;
 
 /**
  * Kreator ustawień podatkowych (plan księgowości JDG, K2, sekcja 8).
@@ -44,12 +73,15 @@ import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZu
  * w akcji. Teksty bez porad (D8): program nie dobiera stawki ani formy.
  */
 export function UstawieniaPodatkoweForm({
+  wersje,
   poczatkowa,
   domyslnyOd,
   canEdit,
   tylkoSkladki = false,
   statusVat,
 }: {
+  /** Wszystkie wersje firmy rosnąco po `validFrom` (`czytajWersjeProfilu`): z nich formularz wczytuje tę, która obowiązuje w wybranym dniu (Z-110). */
+  wersje: readonly WersjaProfilu[];
   poczatkowa: WersjaProfilu | null;
   domyslnyOd: string;
   /** Właściciel i administrator: wszystkie pola. */
@@ -61,17 +93,14 @@ export function UstawieniaPodatkoweForm({
 }) {
   const firma = useFirmaKarty();
   const [validFrom, setValidFrom] = useState(domyslnyOd);
-  const [forma, setForma] = useState<Forma | ''>(poczatkowa?.forma ?? '');
-  const [stawka, setStawka] = useState<string>(poczatkowa?.stawkaDomyslna ? String(poczatkowa.stawkaDomyslna) : '');
-  const [zusEtap, setZusEtap] = useState<EtapZus | ''>(poczatkowa?.zusEtap ?? '');
-  const [zusOd, setZusOd] = useState(poczatkowa?.zusOd ?? '');
-  const [chorobowe, setChorobowe] = useState(poczatkowa?.chorobowe ?? false);
-  const [odpowiedzi, setOdpowiedzi] = useState<Record<PoleZus, Odpowiedz | null>>({
-    inneOsoby: poczatkowa?.inneOsoby ?? null,
-    wylaczenieUlg: poczatkowa?.wylaczenieUlg ?? null,
-  });
-  const [najem, setNajem] = useState(poczatkowa?.najem ?? false);
-  const [nrsZus, setNrsZus] = useState(poczatkowa?.nrsZus ?? '');
+  const [pola, setPola] = useState(() => polaWersji(poczatkowa));
+  /** `validFrom` wersji, z której są pola. */
+  const [wczytana, setWczytana] = useState(poczatkowa?.validFrom ?? null);
+  /** Niezapisane pola wersji, z których dzień wyszedł. Miesiąc „10” przeglądarka podaje najpierw jako „01”, więc samo
+   *  wpisanie dnia potrafi przejść przez inną wersję; po powrocie wpisane zmiany mają być na miejscu. */
+  const [odlozone, setOdlozone] = useState<Readonly<Record<string, Pola>>>({});
+  const { forma, stawka, zusEtap, zusOd, chorobowe, odpowiedzi, najem, nrsZus } = pola;
+  const zmien = (zmiana: Partial<Pola>) => setPola((p) => ({ ...p, ...zmiana }));
   const [zakresV1, setZakresV1] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
@@ -92,6 +121,35 @@ export function UstawieniaPodatkoweForm({
       for (const p of pola) delete reszta[p];
       return reszta;
     });
+
+  const zmienDzien = (dzien: string) => {
+    setValidFrom(dzien);
+    wyczysc('validFrom');
+    const obowiazuje = dzienDoZapisu(dzien) ? wersjaNa(wersje, dzien) : null;
+    if (obowiazuje === null || obowiazuje.validFrom === wczytana) return;
+    if (wczytana !== null) setOdlozone((o) => ({ ...o, [wczytana]: pola }));
+    setPola(odlozone[obowiazuje.validFrom] ?? polaWersji(obowiazuje));
+    setWczytana(obowiazuje.validFrom);
+    // Komunikaty dotyczyły wartości, których już nie widać.
+    setBledy({});
+  };
+
+  /** Co jest w polach i co zrobi z tym zapis od wybranego dnia. Przy odmowie dnia mówi to jej komunikat. */
+  const opisDnia = (): string | null => {
+    if (!edycjaSkladek || bledy.validFrom) return null;
+    const przyjmie = dzienDoZapisu(validFrom);
+    if (wczytana === null) return przyjmie ? `Zapis utworzy pierwszą wersję ustawień, od ${formatIsoDatePl(validFrom)}.` : null;
+    const skad = `Wczytane są ustawienia od ${formatIsoDatePl(wczytana)}.`;
+    if (!przyjmie) return skad;
+    // Ta sama reguła odrzuci zapis w akcji; księgowa formy nie zapisuje.
+    const odmowaFormy = canEdit && forma !== '' ? sprawdzZmianeFormy(wersje, { validFrom, forma }) : null;
+    if (odmowaFormy) return `${skad} ${odmowaFormy}`;
+    if (validFrom === wczytana) return `${skad} Zapis je poprawi.`;
+    // Księgowa nie zaczyna ustawień: dzień sprzed pierwszej wersji odrzuca baza (00255).
+    if (!canEdit && wersje[0] && validFrom < wersje[0].validFrom) return `${skad} ${skladkiPrzedPierwszaWersja(wersje[0].validFrom)}`;
+    return `${skad} Zapis ich nie zmieni i utworzy nową wersję od ${formatIsoDatePl(validFrom)}.`;
+  };
+  const zdanieODniu = opisDnia();
 
   const skladki = () => ({
     validFrom,
@@ -132,6 +190,9 @@ export function UstawieniaPodatkoweForm({
         ? await zapiszProfilPodatkowyAction(wejscie(), firma)
         : await zapiszSkladkiZusAction(skladki(), firma);
       if (wynik.success) {
+        // Pola są teraz wersją od zapisanego dnia, a odłożone mogły powstać na danych sprzed zapisu.
+        setWczytana(validFrom);
+        setOdlozone({});
         toast.success(canEdit ? 'Ustawienia podatkowe zapisane' : 'Składki ZUS zapisane');
       } else {
         if (wynik.pole) setBledy({ [wynik.pole]: wynik.error });
@@ -156,7 +217,7 @@ export function UstawieniaPodatkoweForm({
         <FieldLabel>Ustawienia podatkowe</FieldLabel>
         <FieldDescription>
           Z nich liczymy ryczałt albo zaliczkę na PIT, składki ZUS i składkę zdrowotną. Zapis z inną datą tworzy
-          nową wersję od tego dnia, a z tą samą datą poprawia obecną.
+          nową wersję od tego dnia, a z datą zapisanej wersji poprawia tę wersję.
         </FieldDescription>
         {canEdit ? null : (
           <FieldDescription>
@@ -174,6 +235,11 @@ export function UstawieniaPodatkoweForm({
         <FieldContent>
           <FieldLabel htmlFor="profil-od">Obowiązują od</FieldLabel>
           <FieldDescription>Formę opodatkowania zmienia się tylko od 1 stycznia.</FieldDescription>
+          {edycjaSkladek ? (
+            <div aria-live="polite">
+              {zdanieODniu ? <FieldDescription id="profil-od-wersja">{zdanieODniu}</FieldDescription> : null}
+            </div>
+          ) : null}
           {blad('validFrom')}
         </FieldContent>
         <div className="flex w-full flex-col gap-2 sm:w-64">
@@ -183,12 +249,9 @@ export function UstawieniaPodatkoweForm({
             min={PROFIL_OD_MIN}
             value={validFrom}
             disabled={!edycjaSkladek || pending}
-            onChange={(e) => {
-              setValidFrom(e.target.value);
-              wyczysc('validFrom');
-            }}
+            onChange={(e) => zmienDzien(e.target.value)}
             aria-invalid={bledy.validFrom ? true : undefined}
-            aria-describedby={opisBledu('validFrom')}
+            aria-describedby={opisBledu('validFrom') ?? (zdanieODniu ? 'profil-od-wersja' : undefined)}
           />
         </div>
       </Field>
@@ -207,7 +270,7 @@ export function UstawieniaPodatkoweForm({
             value={forma}
             disabled={!canEdit || pending}
             onValueChange={(v) => {
-              setForma(v as Forma);
+              zmien({ forma: v as Forma });
               wyczysc('forma', 'stawkaDomyslna');
             }}
           >
@@ -242,7 +305,7 @@ export function UstawieniaPodatkoweForm({
               value={stawka}
               disabled={!canEdit || pending}
               onValueChange={(v) => {
-                setStawka(String(v));
+                zmien({ stawka: String(v) });
                 wyczysc('stawkaDomyslna');
               }}
             >
@@ -266,7 +329,7 @@ export function UstawieniaPodatkoweForm({
             id="profil-najem"
             checked={najem}
             disabled={!canEdit || pending}
-            onCheckedChange={(v) => setNajem(Boolean(v))}
+            onCheckedChange={(v) => zmien({ najem: Boolean(v) })}
           />
           <FieldContent>
             <FieldLabel htmlFor="profil-najem">Przychody ze stawką 8,5 % to najem, dzierżawa, zakwaterowanie albo badania i rozwój (B+R)</FieldLabel>
@@ -305,7 +368,7 @@ export function UstawieniaPodatkoweForm({
             value={zusEtap}
             disabled={!edycjaSkladek || pending}
             onValueChange={(v) => {
-              setZusEtap(v as EtapZus);
+              zmien({ zusEtap: v as EtapZus });
               wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg');
             }}
           >
@@ -335,7 +398,7 @@ export function UstawieniaPodatkoweForm({
             value={zusOd}
             disabled={!edycjaSkladek || pending}
             onChange={(e) => {
-              setZusOd(e.target.value);
+              zmien({ zusOd: e.target.value });
               wyczysc('zusOd');
             }}
             aria-invalid={bledy.zusOd ? true : undefined}
@@ -358,7 +421,7 @@ export function UstawieniaPodatkoweForm({
               value={odpowiedzi[p.pole] ?? ''}
               disabled={!edycjaSkladek || pending}
               onValueChange={(v) => {
-                setOdpowiedzi((o) => ({ ...o, [p.pole]: v as Odpowiedz }));
+                zmien({ odpowiedzi: { ...odpowiedzi, [p.pole]: v as Odpowiedz } });
                 wyczysc(p.pole);
               }}
             >
@@ -380,7 +443,7 @@ export function UstawieniaPodatkoweForm({
             id="profil-chorobowe"
             checked={chorobowe}
             disabled={!edycjaSkladek || pending}
-            onCheckedChange={(v) => setChorobowe(Boolean(v))}
+            onCheckedChange={(v) => zmien({ chorobowe: Boolean(v) })}
           />
           <FieldContent>
             <FieldLabel htmlFor="profil-chorobowe">Dobrowolne ubezpieczenie chorobowe</FieldLabel>
@@ -402,7 +465,7 @@ export function UstawieniaPodatkoweForm({
             value={nrsZus}
             disabled={!canEdit || pending}
             onChange={(e) => {
-              setNrsZus(e.target.value);
+              zmien({ nrsZus: e.target.value });
               wyczysc('nrsZus');
             }}
             aria-invalid={bledy.nrsZus ? true : undefined}
