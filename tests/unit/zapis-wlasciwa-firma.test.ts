@@ -26,6 +26,7 @@ vi.mock('@/lib/api/v1/availability', async (orig) => ({
   ...(await orig<typeof import('@/lib/api/v1/availability')>()),
   isPublicApiEnabled: async () => true,
 }));
+vi.mock('@/lib/webhooks/network', () => ({ resolveHost: async () => [], httpsTransport: vi.fn() }));
 vi.mock('@/lib/billing/dostep-tylko-odczyt', async (orig) => ({
   ...(await orig<typeof import('@/lib/billing/dostep-tylko-odczyt')>()),
   wymagajDostepuDoZapisu: async () => undefined,

@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { dolaczOryginalSpozaKsef } from '@/lib/import/outside-ksef-oryginal';
 import { odczytajPdfSpozaKsef } from '@/lib/import/outside-ksef-pdf-odczyt';
 import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
+import { tenantChangedMessage } from '@/lib/supabase/auth-context';
 import {
   authorizeUpload,
   checkUploadHeaders,
@@ -19,6 +20,10 @@ import {
 } from '@/lib/uploads/server';
 
 export const dynamic = 'force-dynamic';
+
+/** Faktura zapisała się przed zmianą firmy, więc klient ma wiedzieć, że brakuje tylko pliku. */
+const ORIGINAL_TENANT_CHANGED =
+  'Faktura jest zapisana w firmie, w której ją wpisano, ale pliku PDF nie dołączyliśmy: w międzyczasie zmieniła się wybrana firma. Zachowaj plik u siebie.';
 
 const ROUTE = '/api/uploads/faktura-pdf';
 
@@ -69,6 +74,10 @@ export async function POST(req: Request): Promise<Response> {
       const file = body.form.get('plik');
       if (!(file instanceof File)) return uploadJson({ success: false, error: 'Brak pliku' }, 400);
       const tryb = body.form.get('tryb');
+      // UX-01: plik z karty firmy A nie może zużyć limitu odczytów firmy B ani trafić do jej faktur.
+      if (body.form.get('tenantId') !== auth.ctx.tenantId) {
+        return uploadJson({ success: false, error: tryb === 'oryginal' ? ORIGINAL_TENANT_CHANGED : tenantChangedMessage(null) }, 409);
+      }
 
       if (tryb === 'odczyt') {
         const wynik = await odczytajPdfSpozaKsef({ tenantId: auth.ctx.tenantId, file });

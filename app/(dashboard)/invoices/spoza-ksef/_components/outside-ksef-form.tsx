@@ -78,7 +78,7 @@ export function OutsideKsefForm({ opis }: { opis: string }) {
     setBlad(null);
     if (!nowy) return;
     setOdczytuje(true);
-    const wynik = await postSpozaKsefOdczyt(nowy);
+    const wynik = await postSpozaKsefOdczyt(nowy, firma);
     setOdczytuje(false);
     if (!wynik.success) {
       // Odczyt nie wyszedł: plik nadal zostanie zapisany przy fakturze, a dane klient wpisuje ręcznie.
@@ -107,7 +107,7 @@ export function OutsideKsefForm({ opis }: { opis: string }) {
       if (wynik.success) {
         toast.success('Faktura dodana do historii FaktWay.');
         if (plik) {
-          const zapisPliku = await postSpozaKsefOryginal(wynik.id, plik);
+          const zapisPliku = await postSpozaKsefOryginal(wynik.id, plik, firma);
           if (!zapisPliku.success) toast.error(zapisPliku.error);
         }
         router.push(`/invoices/${wynik.id}`);
