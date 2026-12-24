@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
@@ -259,6 +260,25 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
       expect(await zPrzychodem(ktory, progGr + pomniejszenie)).toEqual(zProgiem(prog));
       expect(await zPrzychodem(ktory, progGr + pomniejszenie + 1)).toEqual(zKwota(wyzsza));
     }
+  });
+
+  it('niezmiennik: kwota jest dokładnie wtedy, gdy żadne pomniejszenie do pełnych składek od stycznia jej nie zmienia', async () => {
+    // Wzór z reguł, niezależny od kodu; skrajne pomniejszenia wystarczą, bo składka rośnie z przychodem.
+    const skladka = (przychodGr: number) => (przychodGr <= 6_000_000 ? 49_835 : przychodGr <= 30_000_000 ? 83_058 : 149_504);
+    const widziane = new Set<string>();
+    const przychod = fc.oneof(fc.integer({ min: 1, max: 40_000_000 }), fc.integer({ min: 5_900_000, max: 8_300_000 }), fc.integer({ min: 29_900_000, max: 32_300_000 }));
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 12 }), przychod, async (nr, przychodGr) => {
+        const kwotaGr = skladka(przychodGr);
+        const pewna = kwotaGr === skladka(przychodGr - PELNE_SKLADKI_GR * nr);
+        const wynik = await zPrzychodem(`2026-${String(nr).padStart(2, '0')}`, przychodGr);
+        widziane.add(`${pewna} ${kwotaGr}`);
+        expect(wynik).toEqual(pewna ? zKwota(kwotaGr) : zProgiem(kwotaGr === 83_058 ? PROG_60 : PROG_300));
+      }),
+      { numRuns: 300, seed: 102 },
+    );
+    // Losowanie trafiło w każdą kwotę i w „brak” przy obu progach.
+    expect([...widziane].sort()).toEqual(['false 149504', 'false 83058', 'true 149504', 'true 49835', 'true 83058']);
   });
 
   it('zapłata zapisana w module obniża przychód, z którego wychodzi próg', async () => {
