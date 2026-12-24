@@ -69,7 +69,7 @@ const skladkaSchema = z.object({ ...firmaIMiesiac, rodzaj: z.enum(RODZAJE_KWOT) 
 const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
 
 /**
- * Wspólne dla zapisu i wycofania kwoty z programu biura (Z-103). O dostępie do firmy decyduje baza (00263),
+ * Wspólne dla zapisu i wycofania kwoty z programu biura (Z-103). O dostępie do firmy decyduje baza (00271),
  * która pisze też dziennik, bez kwoty. Ponowienie nic nie zmienia.
  */
 async function zmienKwoteBiura(tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa>): Promise<WynikSprawdzenia> {
@@ -114,7 +114,7 @@ const zatwierdzenieSchema = z.object({
 /**
  * „Zatwierdź miesiąc” (Z-035). Serwer czyta miesiąc jeszcze raz i zapisuje kwoty, które sam policzył albo które
  * biuro wpisało wcześniej (Z-103); z żądania bierze tylko skrót ekranu i odpowiedzi biura. Spółkę, trwający
- * miesiąc i brak składki odrzuca też baza (00263), a pozostałe przeszkody tylko ta akcja. Nic nie wysyła do klienta.
+ * miesiąc i brak składki odrzuca też baza (00271), a pozostałe przeszkody tylko ta akcja. Nic nie wysyła do klienta.
  *
  * Ponowienie po każdym kroku jest bezpieczne: drugi wpis z odpowiedziami to druga odpowiedź,
  * a te same kwoty nie tworzą w bazie nowej wersji. Wpis z odpowiedziami nie znaczy, że miesiąc
@@ -161,6 +161,7 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
     const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
     if (!zapis.ok && zapis.powod === 'zmienione') {
       revalidatePath(strona);
       return { success: false, error: DANE_ZMIENIONE };

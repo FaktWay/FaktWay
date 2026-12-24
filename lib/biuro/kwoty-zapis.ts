@@ -36,7 +36,7 @@ export interface BiuroKwotaRow {
   wyslano_o: string | null;
   zaplacono_o: string | null;
   zaplacil: string | null;
-  /** Skąd biuro ma kwotę (00263). Ekrany klienta tego nie pokazują. */
+  /** Skąd biuro ma kwotę (00271). To nie tajemnica, ale trasa telefonu układa odpowiedź z wybranych pól i tego nie podaje. */
   zrodlo: ZrodloKwoty;
 }
 
@@ -61,11 +61,12 @@ const LIMIT_FIRM = 1000;
 
 /**
  * `nowsza_wersja`: biuro wysłało już poprawione kwoty, ekran trzeba odświeżyć.
- * `zmienione`: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00263).
  * `odrzucone`: baza nie przyjęła wartości. `blad`: nie wiadomo, co się stało.
  */
-export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'zmienione' | 'blad';
+export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'blad';
 export type Odmowa = { ok: false; powod: PowodOdmowy };
+/** Tylko przy zatwierdzaniu: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00271). Obsługuje ją `zatwierdzMiesiacAction`. */
+export type KwotyZmienione = { ok: false; powod: 'zmienione' };
 
 /** 22P02 to zły identyfikator, 22023 i 22008 z funkcji i rzutowania daty, 23502, 23505 i 23514 z więzów tabeli. */
 const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22P02', '22023', '22007', '22008', '23502', '23505', '23514']);
@@ -73,7 +74,6 @@ const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22P02', '22023', '22007',
 export function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
   if (error.code === '42501') return { ok: false, powod: 'brak_dostepu' };
   if (error.message === 'newer_version_sent') return { ok: false, powod: 'nowsza_wersja' };
-  if (error.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
   console.error(`[biuro] ${gdzie}:`, error.code, error.message);
   return { ok: false, powod: KODY_ODRZUCENIA.has(error.code ?? '') ? 'odrzucone' : 'blad' };
 }
@@ -95,13 +95,14 @@ export async function zatwierdzMiesiacKlienta(
   tenantId: string,
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
-): Promise<{ ok: true; wersja: number } | Odmowa> {
+): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
     const { data, error } = await client.rpc('biuro_zatwierdz_miesiac', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
       p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
     });
+    if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);
     if (!Number.isSafeInteger(data) || data < 1) throw new Error('odpowiedź funkcji nie jest numerem wersji');
     return { ok: true, wersja: data as number };

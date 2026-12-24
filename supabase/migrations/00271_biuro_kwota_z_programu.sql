@@ -1,9 +1,11 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00263: kwota składki z programu biura (zadanie Z-103).
+-- 00271: kwota składki z programu biura (zadanie Z-103).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa tabela, dwie nowe funkcje, kolumna z wartością
--- domyślną i ta sama funkcja biuro_zatwierdz_miesiac z ostrzejszymi warunkami. Potrzebuje 00245.
--- Aplikacja sprzed tej zmiany działa dalej: zatwierdza zawsze obie składki, a `zrodlo` jest nieobowiązkowe.
+-- domyślną oraz biuro_zatwierdz_miesiac i biuro_wyslij_kwoty z ostrzejszymi warunkami. Potrzebuje 00245.
+-- Aplikacja sprzed tej zmiany działa dalej: zatwierdza zawsze obie składki (jednej brakuje: `przeszkody` w lib/biuro/zatwierdzenie.ts
+-- odmawia), a `zrodlo` jest nieobowiązkowe. Kto płaci samą zdrowotną (ulga na start, etat obok), ma składki społeczne 0 gr
+-- z terminem, a nie brak pozycji: tests/unit/ksiegowosc-odbior-miesiaca.test.ts.
 --
 -- Program nie zna wszystkiego, co jest w księdze biura, i daje wtedy „brak”. Pracownik biura wpisuje tę
 -- kwotę ze swojego programu:
@@ -12,7 +14,8 @@
 --   * liczy się tylko u biura, które ją wpisało: nowe biuro jej nie widzi, a baza nie bierze jej pod uwagę;
 --   * klient nie ma do tabeli dostępu, a dziennik, który widzi, nie ma kwoty. Zobaczy ją po wysłaniu,
 --     w biuro_kwoty, jak każdą inną.
--- Zapis, wycofanie i zatwierdzenie jednego miesiąca idą po kolei (blokada doradcza).
+-- Zapis, wycofanie, zatwierdzenie i wysłanie jednego miesiąca idą po kolei (blokada doradcza). Kwota zmieniona po
+-- zatwierdzeniu wstrzymuje wysłanie, dopóki biuro nie zatwierdzi miesiąca ponownie.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE TABLE IF NOT EXISTS public.biuro_kwoty_wpisane (
@@ -175,7 +178,7 @@ BEGIN
   IF jsonb_typeof(p_kwoty) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
   END IF;
-  -- Zawsze obie składki: bez jednej klient zapłaciłby za mało. Powtórzony i zły rodzaj odpada w pętli i na końcu.
+  -- Zawsze obie składki: bez jednej klient zapłaciłby za mało. Składka, której klient nie płaci, to 0 gr. Powtórzony i zły rodzaj odpada w pętli i na końcu.
   IF jsonb_array_length(p_kwoty) <> 2 THEN
     RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
   END IF;
@@ -185,7 +188,8 @@ BEGIN
        OR jsonb_typeof(v_kwota -> 'termin') IS DISTINCT FROM 'string'
        OR jsonb_typeof(v_kwota -> 'kwota_gr') IS DISTINCT FROM 'number'
        OR (v_kwota ->> 'termin') !~ '^\d{4}-\d{2}-\d{2}$'
-       OR (v_kwota ->> 'kwota_gr') !~ '^-?\d{1,18}$' THEN
+       OR (v_kwota ->> 'kwota_gr') !~ '^-?\d{1,18}$'
+       OR v_kwota ->> 'zrodlo' NOT IN ('program', 'biuro') THEN
       RAISE EXCEPTION 'invalid_amounts' USING ERRCODE = '22023';
     END IF;
   END LOOP;
@@ -249,13 +253,14 @@ BEGIN
       FROM jsonb_array_elements(p_kwoty) AS e;
   END IF;
   -- Także przy tych samych kwotach: biuro mogło wpisać kwotę równą zatwierdzonej kwocie programu albo ją wycofać.
+  -- Wersja, którą klient już ma, zostaje bez zmian.
   UPDATE public.biuro_kwoty AS k
      SET zrodlo = CASE WHEN EXISTS (
            SELECT 1 FROM public.biuro_kwoty_wpisane AS w
             WHERE w.tenant_id = p_tenant AND w.miesiac = p_miesiac AND w.biuro_id = v_biuro
               AND w.rodzaj = k.rodzaj AND w.wycofano_o IS NULL
          ) THEN 'biuro' ELSE 'program' END
-   WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja;
+   WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja AND k.wyslano_o IS NULL;
 
   -- Bez numeru wersji: dziennik widzi klient, a o niewysłanej poprawce ma się nie dowiedzieć.
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
@@ -267,24 +272,139 @@ BEGIN
 END;
 $$;
 
+-- ─── Wysłanie ───────────────────────────────────────────────────
+
+-- Treść z 00245. Nowe są: blokada miesiąca i „niezatwierdzony”, gdy wpisana kwota zmieniła się po zatwierdzeniu.
+CREATE OR REPLACE FUNCTION public.biuro_wyslij_kwoty(
+  p_tenants UUID[],
+  p_miesiac DATE
+)
+RETURNS TABLE (tenant_id UUID, wynik TEXT)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_user UUID := auth.uid();
+  v_moje JSONB;
+  v_tenant UUID;
+  v_biuro UUID;
+  v_zatwierdzono TIMESTAMPTZ;
+  v_wersja INTEGER;
+  v_zaplacone JSONB;
+BEGIN
+  -- PostgREST oddaje najwyżej 1000 wierszy: przy dłuższej liście część wyników by zginęła.
+  IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1
+     OR p_tenants IS NULL OR cardinality(p_tenants) > 1000
+     OR array_position(p_tenants, NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
+  END IF;
+
+  -- Raz dla całej listy: firma i jej biuro, tylko klienci zalogowanego.
+  SELECT COALESCE(jsonb_object_agg(f.tenant_id, f.biuro_id), '{}'::jsonb) INTO v_moje
+    FROM public.moi_klienci_biura() AS f;
+
+  -- Stała kolejność firm: dwa wysłania naraz nie zablokują się nawzajem.
+  FOR v_tenant IN SELECT DISTINCT t.id FROM unnest(p_tenants) AS t(id) ORDER BY t.id LOOP
+    tenant_id := v_tenant;
+
+    v_biuro := (v_moje ->> v_tenant::text)::uuid;
+
+    IF v_biuro IS NULL THEN
+      wynik := 'brak_dostepu';
+      RETURN NEXT;
+      CONTINUE;
+    END IF;
+
+    -- Ta sama kolejność blokad co w zatwierdzeniu: miesiąc, potem wiersz w biuro_miesiace.
+    PERFORM pg_advisory_xact_lock(hashtextextended('biuro_kwoty:' || v_tenant::text || ':' || p_miesiac::text, 0));
+    v_zatwierdzono := NULL;
+    SELECT bm.zatwierdzono_o INTO v_zatwierdzono
+      FROM public.biuro_miesiace AS bm
+     WHERE bm.tenant_id = v_tenant AND bm.miesiac = p_miesiac
+       FOR UPDATE;
+    SELECT max(k.wersja) INTO v_wersja
+      FROM public.biuro_kwoty AS k
+     WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac;
+
+    -- Kwoty zatwierdzone przez poprzednie biuro czekają na zatwierdzenie przez obecne.
+    IF v_zatwierdzono IS NULL OR NOT EXISTS (
+      SELECT 1 FROM public.biuro_kwoty AS k
+       WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja AND k.biuro_id = v_biuro
+    ) OR EXISTS (
+      -- Po zatwierdzeniu biuro wpisało inną kwotę albo wycofało tę, której jeszcze nie wysłało.
+      SELECT 1
+        FROM public.biuro_kwoty AS k
+        LEFT JOIN public.biuro_kwoty_wpisane AS w
+          ON w.tenant_id = k.tenant_id AND w.miesiac = k.miesiac AND w.rodzaj = k.rodzaj
+         AND w.biuro_id = v_biuro AND w.wycofano_o IS NULL
+       WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+         AND (w.kwota_gr <> k.kwota_gr OR (w.id IS NULL AND k.zrodlo = 'biuro' AND k.wyslano_o IS NULL))
+    ) THEN
+      wynik := 'niezatwierdzony';
+      RETURN NEXT;
+      CONTINUE;
+    END IF;
+
+    wynik := 'wyslano';
+    RETURN NEXT;
+
+    -- Ponowienie nie zmienia daty wysłania i nie dopisuje dziennika.
+    -- Oznaczenie zapłaty przechodzi z ostatniej wysłanej wersji z tym samym rodzajem i kwotą.
+    UPDATE public.biuro_kwoty AS k
+       SET wyslano_o = now(),
+           (zaplacono_o, zaplacil) = (
+             SELECT p.zaplacono_o, p.zaplacil
+               FROM public.biuro_kwoty AS p
+              WHERE p.tenant_id = k.tenant_id AND p.miesiac = k.miesiac
+                AND p.rodzaj = k.rodzaj AND p.kwota_gr = k.kwota_gr
+                AND p.wyslano_o IS NOT NULL
+              ORDER BY p.wersja DESC
+              LIMIT 1
+           )
+     WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+       AND k.wyslano_o IS NULL;
+    CONTINUE WHEN NOT FOUND;
+
+    UPDATE public.biuro_miesiace AS bm
+       SET kwoty_wyslano_o = now()
+     WHERE bm.tenant_id = v_tenant AND bm.miesiac = p_miesiac;
+
+    SELECT COALESCE(jsonb_agg(k.rodzaj ORDER BY k.rodzaj), '[]'::jsonb) INTO v_zaplacone
+      FROM public.biuro_kwoty AS k
+     WHERE k.tenant_id = v_tenant AND k.miesiac = p_miesiac AND k.wersja = v_wersja
+       AND k.zaplacono_o IS NOT NULL;
+
+    INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+    VALUES (
+      v_tenant, v_user, 'biuro.amounts_sent', 'tenant', v_tenant,
+      jsonb_build_object('miesiac', p_miesiac, 'wersja', v_wersja, 'zaplacone_wczesniej', v_zaplacone)
+    );
+  END LOOP;
+END;
+$$;
+
 COMMENT ON TABLE public.biuro_kwoty_wpisane IS
-  '00263: kwoty składek wpisane przez biuro z jego programu, z historią poprawek. Widzi je tylko biuro, które je wpisało.';
+  '00271: kwoty składek wpisane przez biuro z jego programu, z historią poprawek. Widzi je tylko biuro, które je wpisało.';
 COMMENT ON COLUMN public.biuro_kwoty.zrodlo IS
-  '00263: skąd jest zatwierdzona kwota: program (policzył FaktWay) albo biuro (wpisana z programu biura).';
+  '00271: skąd jest zatwierdzona kwota: program (policzył FaktWay) albo biuro (wpisana z programu biura).';
 COMMENT ON FUNCTION public.biuro_wpisz_kwote(UUID, DATE, TEXT, BIGINT) IS
-  '00263: kwota składki z programu biura; zastępuje poprzednią. Tylko pracownik biura z aktywnym membership w firmie.';
+  '00271: kwota składki z programu biura; zastępuje poprzednią. Tylko pracownik biura z aktywnym membership w firmie.';
 COMMENT ON FUNCTION public.biuro_wycofaj_kwote(UUID, DATE, TEXT) IS
-  '00263: wycofuje kwotę wpisaną przez to biuro; wraca to, co liczy program.';
+  '00271: wycofuje kwotę wpisaną przez to biuro; wraca to, co liczy program.';
 COMMENT ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) IS
-  '00263: nowa wersja obu składek zakończonego miesiąca działalności [{rodzaj, kwota_gr, termin, zrodlo?}]; oddaje jej numer (te same kwoty: numer dotychczasowej). Tylko pracownik biura z aktywnym membership w firmie.';
+  '00271: nowa wersja obu składek zakończonego miesiąca działalności [{rodzaj, kwota_gr, termin, zrodlo?}]; oddaje jej numer (te same kwoty: numer dotychczasowej). Tylko pracownik biura z aktywnym membership w firmie.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_wpisz_kwote(UUID, DATE, TEXT, BIGINT) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_wycofaj_kwote(UUID, DATE, TEXT) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.biuro_wyslij_kwoty(UUID[], DATE) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.biuro_wpisz_kwote(UUID, DATE, TEXT, BIGINT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.biuro_wycofaj_kwote(UUID, DATE, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.biuro_wyslij_kwoty(UUID[], DATE) TO authenticated;
 
 -- ─── RLS ────────────────────────────────────────────────────────
 

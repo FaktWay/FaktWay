@@ -84,7 +84,7 @@ export async function skutkiDlaBiur(klient: KlientBiur, userId: string): Promise
 /**
  * Z-059: usuwa biura, w których po tej osobie nie zostaje nikt. Pozostałe
  * działają dalej, a wiersz osoby zabiera kaskada razem z kontem. Baza sama
- * czyści powiązania (00243-00245, 00263): `biuro_klienci` znika, a firmy klientów,
+ * czyści powiązania (00243-00245, 00271): `biuro_klienci` znika, a firmy klientów,
  * `biuro_miesiace`, `biuro_kwoty` i `biuro_kwoty_wpisane` zostają z pustym `biuro_id`.
  *
  * Nieodwracalne: wołać po wszystkich sprawdzeniach, tuż przed anonimizacją
