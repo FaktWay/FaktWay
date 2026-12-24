@@ -61,8 +61,10 @@ function kwota(kwotaGr: unknown, waluta: unknown): { kwotaGr: number; waluta: st
     : null;
 }
 
-/** Złote, gdy je znamy, a bez kursu kwota i waluta z dokumentu. */
+/** Złote, gdy je znamy, a bez kursu kwota i waluta z dokumentu. Nieznana kwota to `null`, nie zero. */
 function kwotaKosztu(koszt: Koszt) {
+  // `Number(null)` i `Number('')` to 0, a „0 zł” klient mógłby potwierdzić.
+  if (koszt.gross_amount === null || koszt.gross_amount === '' || !Number.isFinite(Number(koszt.gross_amount))) return null;
   const zlote = storedGrossPln({ ...koszt });
   return zlote === null
     ? kwota(toGrosze(Number(koszt.gross_amount)), documentCurrency(koszt))
@@ -70,17 +72,19 @@ function kwotaKosztu(koszt: Koszt) {
 }
 
 function pytanieOKoszt({ payload }: Karta, koszt: Koszt): Tresc {
-  // Bez kursu waluty „Zgadza się” potwierdziłoby kwotę, której nikt nie zna.
-  const bezKursu = payload?.primaryIntent === 'open';
+  // Bez złotych „Zgadza się” potwierdziłoby kwotę, której nikt nie zna. Rozstrzyga też obecny
+  // koszt, nie sama karta: po jej utworzeniu ktoś mógł zmienić walutę albo kwotę.
+  const kwotaTeraz = kwotaKosztu(koszt);
+  const bezZlotych = payload?.primaryIntent === 'open' || kwotaTeraz?.waluta !== HOME_CURRENCY;
   return {
-    pytanie: bezKursu
+    pytanie: bezZlotych
       ? 'Ile ten wydatek kosztował w złotych?'
       : 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?',
-    ...kwotaKosztu(koszt),
+    ...kwotaTeraz,
     kontrahent: tekst(koszt.seller_name),
     data: koszt.issue_date,
     kosztId: koszt.id,
-    odpowiedzi: bezKursu ? [] : [{ id: ID_ODPOWIEDZI.zgadzaSie, etykieta: 'Zgadza się' }],
+    odpowiedzi: bezZlotych ? [] : [{ id: ID_ODPOWIEDZI.zgadzaSie, etykieta: 'Zgadza się' }],
   };
 }
 

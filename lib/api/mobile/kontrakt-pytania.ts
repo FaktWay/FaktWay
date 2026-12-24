@@ -55,7 +55,7 @@ export interface PytanieOdBiura {
   rodzaj: RodzajPytania;
   /** Jedno zdanie do pokazania. Kwota, kontrahent i data są obok, w osobnych polach. */
   pytanie: string;
-  /** `null` razem z `waluta`: pytanie nie jest o jedną kwotę. */
+  /** `null` razem z `waluta`: pytanie nie jest o jedną kwotę albo kwoty nie znamy. */
   kwotaGr: number | null;
   /** Kod ISO. Inny niż PLN znaczy: kwota z dokumentu, której nikt jeszcze nie przeliczył. */
   waluta: string | null;
@@ -68,8 +68,8 @@ export interface PytanieOdBiura {
   /** Tylko przy `expense.missing`: wszyscy sprzedawcy, o których jest to jedno pytanie. */
   sprzedawcy: SprzedawcaBezDokumentu[];
   /**
-   * Przyciski w kolejności na ekranie. Pusto tylko przy `expense.review`, które powstało bez
-   * kursu waluty: nie ma czego potwierdzić, klient uzupełnia koszt `kosztId`.
+   * Przyciski w kolejności na ekranie. Pusto tylko przy `expense.review`, gdy nie znamy
+   * kwoty w złotych: nie ma czego potwierdzić, klient uzupełnia koszt `kosztId`.
    */
   odpowiedzi: OdpowiedzDoWyboru[];
 }
