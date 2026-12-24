@@ -49,6 +49,19 @@ export async function injectSupabaseSession(
 }
 
 /**
+ * Build produkcyjny bez klucza Turnstile odmawia logowania; serwer CI ma
+ * LOAD_TEST_MODE, więc nagłówek omija sprawdzenie (`lib/security/turnstile.ts`).
+ * Tylko żądania do aplikacji, nie do Supabase.
+ */
+export async function omijajTurnstile(page: Page, baseURL: string | undefined): Promise<void> {
+  const origin = new URL(baseURL ?? 'http://localhost:3100').origin;
+  await page.route(
+    (url) => url.origin === origin,
+    (route) => route.continue({ headers: { ...route.request().headers(), 'x-turnstile-bypass': '1' } }),
+  );
+}
+
+/**
  * UI-driven login — klikamy w prawdziwy formularz logowania. Wolniejsze niż
  * `injectSupabaseSession`, ale potrzebne do testów samego flow logowania.
  */
