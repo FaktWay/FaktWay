@@ -216,6 +216,19 @@ describe('dotychczasowe słowa bez zmian', () => {
     expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
   });
 
+  // Kolacja służbowa w pensjonacie bez noclegu na rachunku to dalej sam posiłek.
+  it.each([
+    ['Pensjonat Testowy', ['Kolacja'], 'Reprezentacja'],
+    ['Pensjonat Testowy', ['Obiad', 'Wino'], 'Reprezentacja'],
+    ['Hotel Testowy', ['Kolacja'], 'Reprezentacja'],
+    ['Noclegi Testowe', ['Obiad'], 'Reprezentacja'],
+    ['Pensjonat Testowy', [], null],
+    ['Pensjonat Testowy', ['Pobyt 2 doby', 'Kolacja'], 'Podróże służbowe'],
+    ['Pensjonat Testowy', ['Pokój 1-osobowy', 'Kolacja'], 'Podróże służbowe'],
+  ])('nocleg liczy się tylko z pozycji: „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
+    expect(klasyfikuj(sprzedawca, pozycje)?.category_label ?? null).toBe(oczekiwana);
+  });
+
   it.each(['boltów', 'uberów', 'dieselów', 'internetów', 'prądów', 'hotelów'])(
     'forma „%s” świadomie nie jest na liście',
     (forma) => {

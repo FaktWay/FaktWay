@@ -97,7 +97,8 @@ export async function classifyByNip(
  * Próbuj sklasyfikować po keyword w nazwie sprzedawcy. Słowo musi być całym
  * wyrazem nazwy („Uber” nie pasuje do „Huber”), patrz `pasujeSlowo`.
  *
- * Najpierw dawne słowa i formy (reguły firmy, potem globalne), na końcu
+ * Reguła firmy wygrywa zawsze, każdą formą i bez warunku paliwa: firma wpisała
+ * ją świadomie. Z listy globalnej najpierw idą dawne słowa i formy, na końcu
  * `NOWE_FORMY_SLOW`. Nowa forma ustępuje też dawnym słowom heurystyk w nazwie
  * sprzedawcy, a „restauracje” także w pozycjach, bo KPiR pomija reprezentację:
  * „Restauracje Testowe” z pozycją „Nocleg” to podróż. Hurtowni i stacji paliw
@@ -124,32 +125,31 @@ export async function classifyByKeyword(
     .not('keyword', 'is', null);
 
   const dluzszePierwsze = (a: { slowo: string }, b: { slowo: string }) => b.slowo.length - a.slowo.length;
-  // Własnej reguły firmy ze słowem „Stacja” warunek paliwa nie dotyczy: firma wpisała ją świadomie.
+  const firmowe = (tenantRules ?? [])
+    .map((r) => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' as const }))
+    .sort(dluzszePierwsze);
   const stacjaBezPaliwa = !maPaliwoObok(sellerName, (lineItems ?? []).map((l) => l.name ?? ''));
-  const reguly = [
-    ...(tenantRules ?? [])
-      .map((r) => ({ ...r, slowo: r.match_value, confidence: 0.92, method: 'rule_keyword' as const }))
-      .sort(dluzszePierwsze),
-    ...(globalRules ?? [])
-      .map((r) => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' as const }))
-      .filter((r) => !(stacjaBezPaliwa && r.slowo.toLowerCase() === 'stacja'))
-      .sort(dluzszePierwsze),
-  ];
+  const globalne = (globalRules ?? [])
+    .map((r) => ({ ...r, slowo: r.keyword ?? '', confidence: 0.88, method: 'rule_global_keyword' as const }))
+    .filter((r) => !(stacjaBezPaliwa && r.slowo.toLowerCase() === 'stacja'))
+    .sort(dluzszePierwsze);
 
-  const szukaj = (formy: 'dawne' | 'nowe'): CategorizationResult | null => {
-    const rule = reguly.find((r) => pasujeSlowo(sellerName, r.slowo, formy));
-    if (!rule) return null;
-    return {
-      kpir_column: rule.kpir_column,
-      category_label: rule.category_label,
-      confidence: rule.confidence,
-      method: rule.method,
-    };
-  };
+  const wynik = (rule: (typeof firmowe)[number] | (typeof globalne)[number] | undefined): CategorizationResult | null =>
+    rule
+      ? {
+          kpir_column: rule.kpir_column,
+          category_label: rule.category_label,
+          confidence: rule.confidence,
+          method: rule.method,
+        }
+      : null;
 
-  const dawna = szukaj('dawne');
-  if (dawna) return dawna;
-  const nowa = szukaj('nowe');
+  const pewna = wynik(
+    firmowe.find((r) => pasujeSlowo(sellerName, r.slowo) || pasujeSlowo(sellerName, r.slowo, 'nowe')) ??
+      globalne.find((r) => pasujeSlowo(sellerName, r.slowo)),
+  );
+  if (pewna) return pewna;
+  const nowa = wynik(globalne.find((r) => pasujeSlowo(sellerName, r.slowo, 'nowe')));
   if (!nowa) return null;
   const pozycje = nowa.category_label === 'Reprezentacja' ? lineItems : [];
   return classifyByHeuristics({ seller_name: sellerName, line_items: pozycje }, { tylkoDawne: true }) ?? nowa;

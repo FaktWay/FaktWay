@@ -274,10 +274,10 @@ describe('nowa forma ustępuje każdemu dawnemu słowu', () => {
     expect(await kategoria(sprzedawca, pozycje)).toBe(oczekiwana);
   });
 
-  it('nowa forma słowa firmy ustępuje dawnemu słowu globalnemu, a wygrywa z nową formą globalną', async () => {
+  it('własna reguła firmy wygrywa zawsze, także nową formą', async () => {
     st.tenant = [regulaFirmy('Restauracja')];
-    expect((await klasyfikuj('Hotele i Restauracje'))?.category_label).toBe('Podróże służbowe');
-    expect((await klasyfikuj('Restauracje Testowe'))?.method).toBe('rule_keyword');
+    expect((await klasyfikuj('Hotele i Restauracje'))?.category_label).toBe('Z reguły firmy');
+    expect(await kategoria('Restauracje Testowe', ['Nocleg'])).toBe('Z reguły firmy');
   });
 });
 

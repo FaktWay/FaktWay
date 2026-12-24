@@ -129,16 +129,19 @@ function calyWyraz(wzorce: readonly string[]): RegExp {
  * „Reprezentację”, a KPiR pomija koszty z tą kategorią
  * (`lib/ksiegowosc/kpir-dane.ts`), więc wypadałby cały rachunek z hotelu.
  *
- * Lista rozstrzyga tylko spór z posiłkiem. Bez posiłku „pokój” czy „pensjonat”
- * niczego nie podpowiadają (remont, meble). Nie ma na niej „hotelu”, bo
- * „kolacja w hotelu” to miejsce posiłku, a nie nocleg.
+ * Lista rozstrzyga tylko spór z posiłkiem i tylko w pozycjach: kolacja
+ * w „Pensjonacie Testowym” bez noclegu na rachunku to dalej sam posiłek. Bez
+ * posiłku „pokój” czy „pensjonat” niczego nie podpowiadają (remont, meble).
+ * Nie ma na niej „hotelu”, bo „kolacja w hotelu” to miejsce posiłku.
+ * „Śniadanie” to słowo z `nowe`, więc rachunek z innym dawnym słowem
+ * („Reklama”) zostaje przy jego kategorii.
  */
 const NOCLEG_PEWNY = calyWyraz([
   'nocleg', 'noclegi', 'noclegu', 'noclegów',
   '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
 ]);
 /** Od firmy gastronomicznej to może być miejsce dostawy („Obiad, pokój 12”), więc tam nie wystarcza. */
-const NOCLEG_MIEJSCE = calyWyraz(['pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty']);
+const NOCLEG_MIEJSCE = calyWyraz(['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'hotel', 'pensjonat', 'pensjonaty']);
 /** Odmiana „restauracji” w nazwie sprzedawcy; samo „restauracja” jest w regule. */
 const RESTAURACJE = calyWyraz(['restauracji', 'restaurację', 'restauracje']);
 const POSILEK = calyWyraz(['obiad', 'obiadów', 'kolacja', 'śniadanie']);
@@ -173,14 +176,15 @@ export function classifyByHeuristics(
   { tylkoDawne = false }: { tylkoDawne?: boolean } = {},
 ): CategorizationResult | null {
   const sprzedawca = ujednolic(data.seller_name);
-  const pola = [sprzedawca, ...(data.line_items?.map((l) => ujednolic(l.name)) ?? [])].filter(Boolean);
+  const pozycje = data.line_items?.map((l) => ujednolic(l.name)) ?? [];
+  const pola = [sprzedawca, ...pozycje].filter(Boolean);
   const searchText = pola.join(' ');
 
   const { krotkie: bar } = REPREZENTACJA.rule;
   const gastronomia =
     REPREZENTACJA.dotychczasowe.test(sprzedawca) || RESTAURACJE.test(sprzedawca) ||
     bar?.pole.test(sprzedawca) || bar?.sprzedawca?.test(sprzedawca);
-  const nocleg = NOCLEG_PEWNY.test(searchText) || (!gastronomia && NOCLEG_MIEJSCE.test(searchText));
+  const nocleg = pozycje.some((p) => NOCLEG_PEWNY.test(p) || (!gastronomia && NOCLEG_MIEJSCE.test(p)));
   const noclegZPosilkiem = nocleg && POSILEK.test(searchText);
 
   const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
