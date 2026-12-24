@@ -9,6 +9,8 @@ import type { VatSummaryCardProps } from '@/components/przeplywy/finora/chart-ne
 import { getCashFlowData } from '@/lib/dashboard/cash-flow';
 import type { PageContext } from '@/lib/supabase/page-context';
 
+import { warunekOr } from './helpers/warunek-or';
+
 /**
  * Odczyt liczb `/przeplywy` (plan Finora E5: przeniesiony ze strony do
  * `getCashFlowData`). Asercje z czasów, gdy strona czytała dane sama
@@ -92,6 +94,10 @@ function client(options: {
         },
         in: (column: string, values: string[]) => {
           filters.push((row) => values.includes(String(row[column])));
+          return builder;
+        },
+        or: (expression: string) => {
+          filters.push(warunekOr(expression));
           return builder;
         },
         order: (column: string) => {
