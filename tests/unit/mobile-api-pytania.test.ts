@@ -251,6 +251,12 @@ describe('GET /api/mobile/v1/biuro/pytania: treść', () => {
     ]);
   });
 
+  it('reguła bez nazwy kategorii: kodu kolumny KPiR klient nie widzi', async () => {
+    // Producent wpisuje wtedy w miejsce nazwy samą kolumnę (`category_label ?? kpir_column`).
+    dodajKarte(buildRuleProposal({ tenantId: ORG_A, sellerName: 'Hosting Testowy', sellerNip: null, categoryLabel: 'other_expenses', kpirColumn: 'other_expenses', amounts: [100, 120] })!);
+    expect((await lista()).pytania[0]!.pytanie).toBe('Czy wydatki od tego sprzedawcy zawsze opisywać tak samo?');
+  });
+
   it('brakujące dokumenty z karty sprzed zapisu kwot: same nazwy', async () => {
     dodajKarte({ kind: 'expense.missing', payload: { month: '2026-12', missing: [{ sellerName: 'OVH' }], primaryIntent: 'open' } });
     expect((await lista()).pytania[0]!.sprzedawcy).toEqual([{ nazwa: 'OVH', zwykle: null }]);

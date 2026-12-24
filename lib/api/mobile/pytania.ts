@@ -89,7 +89,10 @@ function pytanieORegule({ payload }: Karta): Tresc | null {
   const kategoria = tekst(payload?.categoryLabel);
   if (!kontrahent || !kategoria) return null;
   return {
-    pytanie: `Czy wydatki od tego sprzedawcy zawsze zaliczać do kategorii „${kategoria}”?`,
+    // Koszt bez nazwy kategorii ma w jej miejscu kod kolumny KPiR, a tego klient nie zna.
+    pytanie: kategoria === payload?.kpirColumn
+      ? 'Czy wydatki od tego sprzedawcy zawsze opisywać tak samo?'
+      : `Czy wydatki od tego sprzedawcy zawsze zaliczać do kategorii „${kategoria}”?`,
     kontrahent,
     odpowiedzi: [
       { id: ID_ODPOWIEDZI.zawszeTak, etykieta: 'Zawsze tak' },
