@@ -27,8 +27,8 @@ ALTER TABLE public.tax_profiles
   CHECK (zus_etap IN ('ulga_na_start', 'preferencyjny', 'maly_zus_plus', 'pelny', 'etat_obok'));
 
 COMMENT ON COLUMN public.tax_profiles.zus_inne_osoby IS
-  'Czy firma zgłasza do ZUS inne osoby albo miała średnio co najmniej 10 ubezpieczonych: nie, tak, nie_wiem. NULL = bez odpowiedzi, składek społecznych nie liczymy.';
+  'Inne osoby w ZUS (lib/ksiegowosc/skladki-pytania.ts). NULL = bez odpowiedzi, składek społecznych nie liczymy.';
 COMMENT ON COLUMN public.tax_profiles.zus_wylaczenie_ulg IS
-  'Czy zachodzi wyłączenie ulgi na start i składek preferencyjnych: nie, tak, nie_wiem. NULL = bez odpowiedzi albo etap bez tego pytania.';
+  'Wyłączenie ulgi na start i składek preferencyjnych. NULL = bez odpowiedzi albo etap bez tego pytania.';
 
 NOTIFY pgrst, 'reload schema';

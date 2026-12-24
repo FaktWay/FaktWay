@@ -134,7 +134,6 @@ describe('strona ustawień podatkowych', () => {
   it('kreator mówi o zakresie v1 i prosi o potwierdzenie', async () => {
     const html = renderToStaticMarkup(await UstawieniaPodatkowePage());
     expect(html).toContain('JPK_V7M');
-    // Z-099: te dwa warunki zastąpiły etap i pytanie.
     expect(html).not.toContain('nie zgłasza do ZUS innych osób');
     expect(html).not.toContain('nie płaci składek z Małego ZUS Plus');
     expect(html).toContain('Moje rozliczenie mieści się w zakresie modułu');
@@ -217,15 +216,9 @@ describe('kreator', () => {
     expect(kontener.textContent).toContain('Dobrowolne ubezpieczenie chorobowe');
   });
 
-  // Z-099: które pytanie stoi przy którym etapie; zapis bez odpowiedzi ma komunikat przy polu.
   const grupa = (pole: string) => kontener.querySelector(`[aria-labelledby="profil-${pole}"]`);
   const odpowiedz = (pole: string, etykieta: string) =>
     kliknij([...(grupa(pole)?.querySelectorAll('label') ?? [])].find((l) => l.textContent === etykieta)?.querySelector('[role="radio"]'));
-
-  it('bez wybranego etapu nie ma pytań', () => {
-    pokaz();
-    expect([grupa('inneOsoby'), grupa('wylaczenieUlg')]).toEqual([null, null]);
-  });
 
   it.each([
     ['Ulga na start', 'ulga_na_start', ['inneOsoby', 'wylaczenieUlg']],
@@ -234,7 +227,10 @@ describe('kreator', () => {
     ['Pełne składki', 'pelny', ['inneOsoby']],
     ['Etat obok działalności', 'etat_obok', ['inneOsoby']],
   ])('etap „%s”: pytania, komunikaty bez odpowiedzi i zapis z odpowiedzią', async (nazwa, zusEtap, pola) => {
-    pokaz({ poczatkowa: { ...WERSJA, zusEtap: 'pelny', zusOd: '2027-01-01' as never, inneOsoby: null } });
+    pokaz();
+    expect([grupa('inneOsoby'), grupa('wylaczenieUlg')]).toEqual([null, null]);
+    act(() => root?.unmount());
+    pokaz({ poczatkowa: { ...WERSJA, zusOd: '2027-01-01' as never, inneOsoby: null } });
     kliknij(radio(nazwa));
     expect(['inneOsoby', 'wylaczenieUlg'].filter((p) => grupa(p))).toEqual(pola);
     for (const p of pola) expect([...grupa(p)!.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Nie', 'Tak', 'Nie wiem']);

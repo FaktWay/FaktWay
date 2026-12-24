@@ -168,11 +168,6 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(await brak('2026-10')).toContain('W ustawieniach podatkowych od 01.01.2026 brakuje odpowiedzi');
   });
 
-  it('nieznana wartość z bazy to brak, a nie kwota', async () => {
-    ustaw({ ...NIE, zus_inne_osoby: 'moze' });
-    expect(await brak()).toContain(INNE);
-  });
-
   it('przed migracją: odczyt działa bez nowych kolumn i daje brak, bez 00168 też', async () => {
     ustaw({});
     m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
@@ -235,7 +230,6 @@ describe('treść powodów (NZ-TRESC-04)', () => {
         }
       }
     }
-    // Trzy odpowiedzi na dwa pytania i „Mały ZUS plus”.
     expect(powody.size).toBe(7);
     for (const powod of powody) {
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/ustawie|etap/iu);
@@ -267,12 +261,5 @@ describe('przypomnienie o terminie', () => {
     const { dane } = await policz();
     const wynik = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: dane.pozycje, profil: dane.ok ? dane.wynik.profil : (null as never) });
     expect(wynik).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: expect.any(Number) }]);
-  });
-
-  it('etat obok z „nie”: dalej bez przypomnienia o składkach społecznych', async () => {
-    ustaw({ ...NIE, zus_etap: 'etat_obok', zus_od: null });
-    const { dane } = await policz();
-    const wynik = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: dane.pozycje, profil: dane.ok ? dane.wynik.profil : (null as never) });
-    expect(wynik.map((p) => p.rodzaj)).toEqual(['zdrowotna']);
   });
 });

@@ -10,9 +10,8 @@
  * - Mały ZUS plus: podstawa zależy od dochodu z poprzedniego roku (art. 18c
  *   ustawy o systemie ubezpieczeń społecznych), a tego program nie liczy.
  *
- * Kwota jest tylko przy odpowiedzi „nie”. Odczyt z bazy (`zWiersza`) zawsze
- * podaje odpowiedź albo `null` (bez odpowiedzi). `undefined` znaczy, że wersja
- * nie pochodzi z bazy (wzorce i testy samego silnika), i niczego nie zatrzymuje.
+ * Kwota jest tylko przy „nie”. Odczyt z bazy (`zWiersza`) podaje odpowiedź albo
+ * `null`; `undefined` to wersja spoza bazy (testy silnika) i nic nie zatrzymuje.
  */
 
 import { monthLabel } from '@/lib/expenses/month';

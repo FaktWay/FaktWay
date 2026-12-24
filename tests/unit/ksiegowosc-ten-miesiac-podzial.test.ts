@@ -208,7 +208,7 @@ afterEach(() => {
 /** Cała odpowiedź z kolejnością pól i pełny ślad. `undefined` zostaje widoczne, bo zwykły JSON je gubi. */
 async function pelny(miesiac: string, opcje: Opcje = {}) {
   const dane = await czytajTenMiesiac(baza('klient'), FIRMA, miesiac, opcje);
-  // Odpowiedzi z Z-099 są nowsze niż migawka. Wycięte tylko przy „nie”, więc cała reszta nadal zgadza się z nią co do znaku.
+  // Odpowiedzi z Z-099 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
   const slad = m.slad.join('\n').replaceAll(', zus_inne_osoby, zus_wylaczenie_ulg', '');
   return { dane, slad, json: JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v)).replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie",', '') };
 }

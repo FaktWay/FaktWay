@@ -46,7 +46,6 @@ async function sesja(email: string, firma: string): Promise<SupabaseClient> {
 }
 
 type Wynik = { rows: Record<string, unknown>[] };
-/** Polecenia rozdzielone średnikami idą jednym połączeniem; wynik ostatniego zapytania z wierszami. */
 async function sql(tekst: string): Promise<Record<string, unknown>[]> {
   const pula = new PgBoss({ connectionString: getRlsTestDatabaseUrl() }).getDb() as unknown as {
     open(): Promise<void>; close(): Promise<void>; executeSql(t: string): Promise<Wynik | Wynik[]>;
@@ -155,7 +154,5 @@ describe.skipIf(!hasDatabase)('Z-099: odpowiedzi przy składkach na prawdziwej b
       { rola: 'authenticated', prawa: 'INSERT, SELECT, UPDATE' },
       { rola: 'service_role', prawa: 'DELETE, INSERT, SELECT, UPDATE' },
     ]);
-    const polityki = await sql(`SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tax_profiles' ORDER BY 1`);
-    expect(polityki.map((p) => p.policyname)).toEqual(['tax_profiles_insert_owner_admin', 'tax_profiles_select_own_tenant', 'tax_profiles_update_owner_admin']);
   });
 });

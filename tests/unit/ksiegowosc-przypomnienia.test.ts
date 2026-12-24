@@ -65,7 +65,7 @@ describe('składki społeczne przy pytaniach z ustawień, gdy miesiąc nie ma ż
   });
 
   it('odpowiedzi „nie”: dalej bez składek społecznych', () => {
-    expect(rodzaje({ zusEtap: 'ulga_na_start', inneOsoby: 'nie', wylaczenieUlg: 'nie' })).toEqual([OBIE[1]]);
+    for (const zusEtap of ['ulga_na_start', 'etat_obok'] as const) expect(rodzaje({ zusEtap, inneOsoby: 'nie', wylaczenieUlg: 'nie' })).toEqual([OBIE[1]]);
   });
 });
 
