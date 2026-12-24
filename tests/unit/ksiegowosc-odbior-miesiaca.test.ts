@@ -393,6 +393,7 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
   };
 
   it.each([
+    ['korekta większa niż przychód', -50_000, ZWOLNIENIE],
     ['bez przychodu', 0, ZWOLNIENIE],
     ['2 000 zł', 200_000, ZWOLNIENIE],
     ['równo połowa płacy minimalnej', POLOWA_GR, ZWOLNIENIE],
@@ -410,7 +411,7 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
     ['preferencyjne', PREFERENCYJNE],
     ['mały ZUS plus', { zusEtap: 'maly_zus_plus', zusOd: '2026-01-01' }],
     ['pełne', PELNE],
-  ] as const)('ten sam mały przychód na etapie „%s” ma kwotę z uwagą', async (_opis, z) => {
+  ] as const)('ten sam mały przychód na etapie „%s” ma kwotę z uwagą, że przy etacie z niską pensją składki może nie być', async (_opis, z) => {
     expect((await pazdziernik(200_000, z)).zdrowotna).toEqual(KWOTA);
   });
 
@@ -419,12 +420,12 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
     ['brak płacy minimalnej', { bezLiczby: 'placaMinimalna' }],
   ])('%s: połowy płacy minimalnej nie znamy, więc przy etacie obok brak przy każdym przychodzie, a inne etapy bez zmian', async (_opis, zmiana) => {
     parametry(zmiana);
-    expect((await pazdziernik(1_000_000)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('nie znamy jeszcze potwierdzonej płacy minimalnej') });
+    expect((await pazdziernik(1_000_000)).zdrowotna).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('płaca minimalna na ten rok czeka u nas na potwierdzenie') });
     expect((await pazdziernik(1_000_000, PELNE)).zdrowotna).toEqual(KWOTA);
   });
 
   it('uwaga przy kwocie wymienia pozostałe zwolnienia, a powody spełniają NZ-TRESC-04', async () => {
-    for (const slowa of [/emerytur/, /rent/, /niepełnosprawności/, /zasiłek macierzyński/, /tej składki może nie być/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowa);
+    for (const slowa of [/emerytur/, /rent/, /niepełnosprawności/, /zasiłek macierzyński/, /część etatu/, /tej składki może nie być/]) expect(UWAGA_ZDROWOTNEJ).toMatch(slowa);
     const powody: string[] = [];
     for (const przychodGr of [200_000, 1_000_000]) {
       parametry({ podpisZus: przychodGr === 200_000 });
@@ -433,6 +434,7 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
       powody.push(zdrowotna.powod);
     }
     expect(powody[0]).toContain('2 000,00 zł');
+    expect(powody[0]).toContain('połowa płacy minimalnej (2 403,00 zł). Trzeba to sprawdzić u klienta.');
     for (const tekst of [...powody, UWAGA_ZDROWOTNEJ]) {
       expect(tekst).not.toMatch(/[—–]/);
       expect(tekst).not.toMatch(TRYB_ROZKAZUJACY);
@@ -440,7 +442,6 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
     for (const powod of powody) {
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]/iu);
       expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
-      expect(powod).toMatch(/Trzeba to sprawdzić u klienta/);
     }
   });
 });

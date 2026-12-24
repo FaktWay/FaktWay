@@ -16,7 +16,8 @@
  *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
  * - Zwolnienia ze składki zdrowotnej (art. 82 ust. 8-9b ustawy o świadczeniach
  *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
- *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`.
+ *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`, także
+ *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
@@ -46,7 +47,7 @@ export const UWAGA_ZDROWOTNEJ =
   'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
   'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy. ' +
-  'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności albo niski zasiłek macierzyński. Wtedy tej składki może nie być.';
+  'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -111,17 +112,24 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * podstawa z etatu jest „nie wyższa niż minimalne wynagrodzenie”, a przychody
  * z działalności są „w wysokości nie wyższej niż 50 % minimalnego
  * wynagrodzenia”. Pensji program nie zna, więc mały przychód miesiąca to
- * „brak”. Bez podpisanej płacy minimalnej (D7) nie wiadomo, który przychód
- * jest mały, więc „brak” ma każdy.
+ * „brak”. Ustęp 9b nie mówi, za jaki okres liczyć przychód; miesiąc jest
+ * wykładnią (składka jest miesięczna, art. 79 ust. 2). Bez podpisanej płacy
+ * minimalnej (D7) nie wiadomo, który przychód jest mały, więc „brak” ma każdy.
  */
 function mozliweZwolnienie(przychodGr: number | null, { liczby, sprawdzila }: ParametryRoku['zus']): string | null {
+  if (przychodGr === null) return BEZ_POZYCJI;
   const placaGr = sprawdzila === null ? null : liczby.placaMinimalna.wartosc;
-  if (placaGr !== null && przychodGr !== null && przychodGr * 2 > placaGr) return null;
-  const przychod =
-    placaGr === null || przychodGr === null
-      ? 'małym przychodzie z działalności tej składki może nie być, a nie znamy jeszcze potwierdzonej płacy minimalnej, od której to zależy'
-      : `tak małym przychodzie z działalności (${zl(przychodGr)} w tym miesiącu) tej składki może nie być`;
-  return `Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie i ${przychod}. Trzeba to sprawdzić u klienta.`;
+  if (placaGr === null) {
+    return (
+      'Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie i przychodzie z działalności do połowy płacy minimalnej tej składki może nie być, ' +
+      'a płaca minimalna na ten rok czeka u nas na potwierdzenie. Tę kwotę ma program biura.'
+    );
+  }
+  if (przychodGr * 2 > placaGr) return null;
+  return (
+    `Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie tej składki może nie być: przychód z działalności w tym miesiącu to ${zl(przychodGr)}, ` +
+    `czyli nie więcej niż połowa płacy minimalnej (${zl(placaGr / 2)}). Trzeba to sprawdzić u klienta.`
+  );
 }
 
 /**
