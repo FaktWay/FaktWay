@@ -158,7 +158,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
