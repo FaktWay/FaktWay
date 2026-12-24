@@ -257,11 +257,14 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
     await faktura({ ...korekta, correction_cause: 'nowa_okolicznosc' });
     await faktura({ ...korekta, ksef_environment: 'production' });
-    const { otwarte } = wyjatki(await czytaj());
+    const odrzucona = await faktura({ ksef_status: 'rejected', ksef_environment: null, ksef_number: null, issue_date: '2026-03-10' });
+    const { otwarte: wszystkie } = wyjatki(await czytaj());
+    expect(wszystkie.map((w) => w.klucz)).toContain(`nieprzyjeta:${odrzucona}:10000`);
+    const otwarte = wszystkie.filter((w) => w.klucz.startsWith('korekta:'));
     expect(otwarte.map((w) => [w.klucz, w.tytul])).toEqual([[`korekta:${bezPrzyczyny}:-5005`, 'Korekta bez przyczyny: KOR/0035/1']]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
     expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: otwarte[0]!.klucz })).error).toBeNull();
-    expect(wyjatki(await czytaj()).otwarte).toEqual([]);
+    expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
   });
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
