@@ -87,7 +87,7 @@ export default async function ExpenseDetailPage({
           <>
             <PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />
             {czyPokazacPoleSprzedawcy(pojazd) && czyPytacOSprzedawce(zakup) ? (
-              <ZakupZZagranicyKarta tenantId={expense.tenant_id} expenseId={expense.id} zapisane={zakupZapisane} />
+              <ZakupZZagranicyKarta tenantId={expense.tenant_id} expenseId={expense.id} zapisane={zakupZapisane} pytanie={rozpoznajZakupZZagranicy(zakup) === 'pytanie'} />
             ) : null}
           </>
         }
