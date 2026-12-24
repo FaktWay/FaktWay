@@ -62,12 +62,30 @@ export interface KwotyBiuraWyslane extends MiesiacOdBiura {
   pozycje: (KwotaOdBiura | PodatekPoliczyBiuro)[];
 }
 
-/** Firma bez biura (albo wyłączony panel biura): nic poza tym. */
-export interface FirmaBezBiura {
-  biuro: null;
+/**
+ * Spółka z biurem: składek dla niej FaktWay nie liczy, więc biuro kwot tu nie wysyła
+ * i nie ma na co czekać. Ekran pokazuje samo `zdanie`; nie ma w nim żadnej liczby ani miesiąca.
+ */
+export interface KwotyBiuraSpolki {
+  biuro: { nazwa: string };
+  stan: 'spolka';
+  zdanie: string;
 }
 
-export type KwotyBiuraOdpowiedz = FirmaBezBiura | KwotyBiuraCzekaja | KwotyBiuraWyslane;
+/** Kwoty wysłane przez biuro, którego firma już nie ma: tylko do odczytu. */
+export interface KwotyPoBiurze {
+  miesiac: string;
+  zatwierdzonoO: string;
+  pozycje: KwotaOdBiura[];
+}
+
+/** Firma bez biura (albo wyłączony panel biura). */
+export interface FirmaBezBiura {
+  biuro: null;
+  wyslane?: KwotyPoBiurze;
+}
+
+export type KwotyBiuraOdpowiedz = FirmaBezBiura | KwotyBiuraSpolki | KwotyBiuraCzekaja | KwotyBiuraWyslane;
 
 /** Treść `POST /biuro/kwoty/{id}/zaplata`; `false` cofa oznaczenie. */
 export interface ZaplataKwotyBiuraZadanie {
