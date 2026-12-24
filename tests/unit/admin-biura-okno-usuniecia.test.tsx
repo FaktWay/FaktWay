@@ -39,7 +39,7 @@ beforeEach(async () => {
     root.render(
       <PracownikAkcje
         biuroId={BIURO}
-        pracownik={{ id: OSOBA, email: 'anna@example.test', rola: 'pracownik' } as never}
+        pracownik={{ id: OSOBA, email: 'anna@example.test', rola: 'pracownik' }}
       />,
     ),
   );
