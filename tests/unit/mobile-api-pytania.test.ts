@@ -105,7 +105,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 function dodajKoszt(pola: Record<string, unknown> = {}): string {
   const id = uuid(++licznik);
   baza.expenses.push({
-    id, tenant_id: ORG_A, source: 'ocr_ai', ksef_invoice_id: null, issue_date: '2026-12-03', seller_name: 'Stacja Testowa',
+    id, tenant_id: ORG_A, source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-12-03', seller_name: 'Stacja Testowa',
     gross_amount: 312.4, currency: null, fx: null, pln_confirmation: null, ...pola,
   });
   return id;

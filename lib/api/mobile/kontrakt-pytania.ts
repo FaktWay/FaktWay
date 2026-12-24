@@ -47,7 +47,10 @@ export interface SprzedawcaBezDokumentu {
 
 export interface PytanieOdBiura {
   id: string;
-  /** Odsyła się ją razem z odpowiedzią. Zmiana treści pytania zmienia wersję. */
+  /**
+   * Odsyła się ją razem z odpowiedzią. To wersja karty pytania: poprawka samego kosztu jej
+   * nie zmienia, a czy odpowiedź jest jeszcze aktualna, sprawdza serwer.
+   */
   wersja: string;
   rodzaj: RodzajPytania;
   /** Jedno zdanie do pokazania. Kwota, kontrahent i data są obok, w osobnych polach. */
@@ -65,8 +68,8 @@ export interface PytanieOdBiura {
   /** Tylko przy `expense.missing`: wszyscy sprzedawcy, o których jest to jedno pytanie. */
   sprzedawcy: SprzedawcaBezDokumentu[];
   /**
-   * Przyciski w kolejności na ekranie. Pusto tylko przy `expense.review` bez kwoty
-   * w złotych: nie ma czego potwierdzić, klient uzupełnia koszt `kosztId`.
+   * Przyciski w kolejności na ekranie. Pusto tylko przy `expense.review`, które powstało bez
+   * kursu waluty: nie ma czego potwierdzić, klient uzupełnia koszt `kosztId`.
    */
   odpowiedzi: OdpowiedzDoWyboru[];
 }

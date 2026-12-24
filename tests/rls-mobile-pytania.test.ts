@@ -98,7 +98,7 @@ let licznik = 100;
 async function koszt(tenant: string, pola: Record<string, unknown> = {}): Promise<string> {
   const nowy = uuid(++licznik);
   await zapisz('expenses', [{
-    id: nowy, tenant_id: tenant, created_by: id.klient, source: 'ocr_ai', seller_name: 'Stacja Testowa', issue_date: `${MIESIAC}-10`,
+    id: nowy, tenant_id: tenant, created_by: id.klient, source: 'ocr_photo', seller_name: 'Stacja Testowa', issue_date: `${MIESIAC}-10`,
     net_amount: 100, vat_amount: 23, gross_amount: 123, is_reviewed: false, ...pola,
   }]);
   return nowy;

@@ -74,15 +74,17 @@ describe('kwota na karcie ma walutę dokumentu (Z-105)', () => {
   });
 
   it.each([
-    ['w euro', [EUR, EUR, EUR], 'Hosting Testowy (zwykle 100,00 EUR). W tym miesiącu'],
-    ['bez wspólnej kwoty', [EUR, null, EUR], 'Hosting Testowy. W tym miesiącu'],
-  ])('karta %s na ekranie: kwota tylko w treści, a w ładunku sama nazwa', async (_nazwa, waluty, napis) => {
+    // Od Z-007 ładunek ma też zwykłą kwotę, bo aplikacja pokazuje ją klientowi. Zasada z Z-105
+    // zostaje: kwota nigdy bez waluty, a bez wspólnej waluty nie ma jej wcale.
+    ['w euro', [EUR, EUR, EUR], 'Hosting Testowy (zwykle 100,00 EUR). W tym miesiącu', { kwotaGr: 10_000, waluta: 'EUR' }],
+    ['bez wspólnej kwoty', [EUR, null, EUR], 'Hosting Testowy. W tym miesiącu', null],
+  ])('karta %s na ekranie: w treści i w ładunku ta sama kwota z walutą', async (_nazwa, waluty, napis, zwykle) => {
     MIESIACE.forEach((mm, i) => koszt('Hosting Testowy', `${mm}-05`, 100, waluty[i]));
     await tresc();
     const karta = db.tables.flo_proposals[0]!;
     expect(toProposalView({ created_at: NOW.toISOString(), ...karta } as never)?.body).toContain(napis);
     const payload = karta.payload as Record<string, unknown>;
-    expect(payload.missing).toEqual([{ sellerName: 'Hosting Testowy' }]);
+    expect(payload.missing).toEqual([{ sellerName: 'Hosting Testowy', zwykle }]);
     expect(sellersToForget(payload)).toEqual(['Hosting Testowy']);
   });
 
