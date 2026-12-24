@@ -37,13 +37,8 @@ export interface VatMonthRow {
   vat_receipt?: unknown;
 }
 
-export interface VatMonthAmounts {
-  net: number;
+export interface VatMonth {
   vat: number;
-  gross: number;
-}
-
-export interface VatMonth extends VatMonthAmounts {
   /** Numery faktur, przez które miesiąc nie ma kwoty; puste: kwoty są pełne. */
   bezMiesiaca: string[];
   /** VAT faktur wystawionych w tym miesiącu, których miesiąca VAT program nie ustala. */
@@ -67,7 +62,7 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
 }
 
 /**
- * Kwoty faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
+ * VAT faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
  * wystawione przed oknem: kwoty nie dodają (ich sprzedaż też jest sprzed okna),
  * ale faktura przed dostawą albo z niejasną datą może zabrać kwotę miesiącowi okna.
  */
@@ -75,9 +70,9 @@ export function vatMonths<T extends VatMonthRow>(
   months: readonly string[],
   rows: readonly T[],
   earlier: readonly VatMonthRow[],
-  amounts: (row: T) => VatMonthAmounts,
+  vatOf: (row: T) => number,
 ): Map<string, VatMonth> {
-  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
+  const out = new Map<string, VatMonth>(months.map((key) => [key, { vat: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
   const block = (row: VatMonthRow, wiersz: WierszOkresuVat) => {
     const numer = row.internal_number?.trim() || 'bez numeru';
     for (const [key, month] of out) {
@@ -91,15 +86,11 @@ export function vatMonths<T extends VatMonthRow>(
     if ('odmowa' in wynik) {
       block(row, wiersz);
       const wystawienie = out.get(row.issue_date.slice(0, 7));
-      if (wystawienie) wystawienie.nieustalonyVat += amounts(row).vat;
+      if (wystawienie) wystawienie.nieustalonyVat += vatOf(row);
       continue;
     }
     const month = out.get(wynik.okres);
-    if (!month) continue;
-    const kwoty = amounts(row);
-    month.net += kwoty.net;
-    month.vat += kwoty.vat;
-    month.gross += kwoty.gross;
+    if (month) month.vat += vatOf(row);
   }
   for (const row of earlier) {
     const wiersz = wierszOkresu(row);

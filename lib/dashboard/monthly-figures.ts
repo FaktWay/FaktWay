@@ -53,13 +53,6 @@ function remainder(
   return Number(amount ?? 0) - (settled.get(row.id)?.[part] ?? 0);
 }
 
-/** Netto, VAT i brutto faktury bez rozliczonych zaliczek (`remainder`). */
-const remainders = (settled: ReadonlyMap<string, SettledAdvanceTotals>) => (row: InvoiceSummary) => ({
-  net: remainder(settled, row, row.net_total, 'net'),
-  vat: remainder(settled, row, row.vat_total, 'vat'),
-  gross: remainder(settled, row, row.gross_total, 'gross'),
-});
-
 export interface MonthlyFigures {
   /** „sierpień 2026" */
   monthName: string;
@@ -532,7 +525,7 @@ export function buildSalesSeries(
   const prevByMonth = sumByMonth(previous, gross);
   const netByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const prevNetByMonth = sumByMonth(previous, (inv) => remainder(settled, inv, inv.net_total, 'net'));
-  const vat = vatMonths(months.map((m) => m.key), current, earlier, remainders(settled));
+  const vat = vatMonths(months.map((m) => m.key), current, earlier, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
   const vatBezMiesiaca = miesiaceBezVat(vat);
 
   /**
