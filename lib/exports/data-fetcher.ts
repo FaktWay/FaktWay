@@ -373,7 +373,6 @@ export type WierszOkresuVat = Pick<InvoiceRow, 'invoice_type' | 'issue_date' | '
   origin: string | null;
 };
 
-/** Miesiąc VAT wiersza albo powód odmowy. */
 export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
   return okresVatSprzedazy(okresVatWejscieZWiersza(row));
 }

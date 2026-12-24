@@ -122,7 +122,7 @@ it('„Finanse” mają w każdym miesiącu ten sam VAT należny co karta „VAT
   faktura('FV/2', '2026-11-03', '2026-10-30', { vat_total: 22 });
   faktura('FV/3', '2026-12-28', '2027-01-02', { vat_total: 33 });
   faktura('FV/4', '2027-02-03', '2027-02-01', { vat_total: 44 });
-  // Wystawiona przed oknem „Finansów” (od sierpnia), sprzedaż już w oknie.
+  // Sprzed okna „Finansów”.
   faktura('FV/5', '2026-07-20', '2026-10-02', { vat_total: 55 });
   faktura('FV/6', '2026-10-05', '2026-10-05', { vat_total: 66 });
   const { points } = (await kartaVat()).props;
@@ -156,7 +156,7 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     expect(renderToStaticMarkup(await kartaVat())).toContain(zdanie);
     expect(renderToStaticMarkup(await finanse())).toContain(zdanie);
 
-    // Reszta Pulpitu działa: faktura jest w przychodzie i w liczbie faktur miesiąca wystawienia.
+    // Reszta Pulpitu działa.
     expect((await finanse()).props.months.at(-3)!.revenue).toBe(1000);
     for (const slot of [sloty.KafelFakturSlot, sloty.KafelSredniejSlot, sloty.PrzychodSlot, sloty.NaleznosciSlot, sloty.RankingiSlot]) {
       expect((await karta(slot(props()))).type).not.toBe(PulpitCardError);

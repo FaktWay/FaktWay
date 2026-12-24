@@ -58,7 +58,6 @@ export type FinanceCardProps = {
   /** Nazwa serii kosztów w dymku — z zastrzeżeniem „KSeF od DD.MM” (Z9). */
   costsLabel: string
   months: FinanseMiesiac[]
-  /** Zdanie pod wykresem, gdy któryś miesiąc nie ma kwoty VAT (Z-089). */
   vatNote?: string
   report: { subTitle: string; rows: FinanceReportRow[] }
   financeMenu: CardMenuItem[]

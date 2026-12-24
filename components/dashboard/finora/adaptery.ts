@@ -88,7 +88,6 @@ export interface FinanseWejscie {
   net: readonly number[];
   /** VAT należny miesięcy (`vatSeries`, miesiąc sprzedaży); `null`: miesiąc bez kwoty. */
   vat: readonly (number | null)[];
-  /** Faktury, przez które miesiąc nie ma kwoty VAT; bez nich karta nie ma zdania o VAT. */
   vatBezMiesiaca?: VatBezMiesiaca;
   /** Koszty miesięcy (`sumCostsByMonth(getCostsWithKsefPurchases())`, E10). */
   costs: readonly number[];

@@ -61,6 +61,8 @@ import { GET as analizyRoute } from '@/app/api/mobile/v1/analizy/route';
 import { GET as pulpitRoute } from '@/app/api/mobile/v1/pulpit/route';
 import type { PulpitOdpowiedz } from '@/lib/api/mobile/kontrakt-pulpit';
 
+import { warunekOr } from './helpers/warunek-or';
+
 type Wiersz = Record<string, unknown> & { id: string };
 
 /** Baza jednego testu: tabele, które czytają loadery, i awarie wybranych tabel. */
@@ -83,12 +85,8 @@ function spelnia(row: Wiersz, kolumna: string, warunek: string): boolean {
   const kropka = warunek.indexOf('.');
   const op = warunek.slice(0, kropka);
   const arg = warunek.slice(kropka + 1);
-  if (kolumna === 'or') {
-    // `or=(a.gte.x,b->c->>d.eq.y)`: wspólny odczyt sprzedaży (Z-089).
-    return warunek.slice(1, -1).split(',').some((w) => spelnia(row, w.slice(0, w.indexOf('.')), w.slice(w.indexOf('.') + 1)));
-  }
-  const [pole, ...sciezka] = kolumna.split(/->>?/);
-  const v = sciezka.reduce<unknown>((o, k) => (o as Record<string, unknown> | null)?.[k], row[pole!]) ?? null;
+  if (kolumna === 'or') return warunekOr<Wiersz>(warunek.slice(1, -1))(row);
+  const v = row[kolumna] ?? null;
   if (op === 'eq') return String(v) === arg;
   if (op === 'is' && arg === 'null') return v === null;
   if (op === 'gte') return v !== null && String(v) >= arg;

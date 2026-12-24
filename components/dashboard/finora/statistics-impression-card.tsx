@@ -33,7 +33,6 @@ export type StatisticsImpressionCardProps = {
   /** Nazwa serii w dymku. */
   seriesLabel: string
   points: LiniaPunkt[]
-  /** Zdanie pod wartością, gdy któryś miesiąc nie ma kwoty (Z-089). */
   note?: string
   className?: string
 }
@@ -83,7 +82,6 @@ const StatisticsImpressionCard = ({
                 />
               }
             />
-            {/* Miesiąc między dwiema przerwami nie ma odcinka, stąd kropki. */}
             <Line dataKey='value' type='linear' dot={note ? { r: 2 } : false} stroke='var(--color-value)' strokeWidth={3} />
           </LineChart>
         </ChartContainer>
