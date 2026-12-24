@@ -33,7 +33,7 @@ describe('artykuł „Zmiany od 1 stycznia 2027 r.”', () => {
   });
 
   it.each([
-    ['KSeF dla wszystkich', /10 000 zł/, 'ksef.podatki.gov.pl/informacje-ogolne-ksef-20/zakres-obowiazkowego-ksef'],
+    ['Koniec limitu 10 000 zł poza KSeF', /10 000 zł/, 'ksef.podatki.gov.pl/informacje-ogolne-ksef-20/zakres-obowiazkowego-ksef'],
     ['Paragon a faktura dla firmy', /3 miesięcy/, 'gov.pl/attachment/'],
     ['Numer KSeF w tytule przelewu', /numer KSeF/, 'ksef.podatki.gov.pl/informacje-ogolne-ksef-20/numer-ksef-i-zbiorczy-identyfikator'],
   ])('sekcja „%s” ma treść i źródło urzędowe', (naglowek, tresc, zrodlo) => {
