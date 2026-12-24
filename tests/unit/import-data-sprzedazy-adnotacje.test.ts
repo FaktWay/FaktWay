@@ -415,7 +415,7 @@ describe('C5b: faktury zaimportowane przed C5b i ponowienie importu', () => {
     for (const plik of [fa, v7m]) expect(plik).not.toMatch(/#47;|#x2F;/);
   });
 
-  it('Z-084: numer wpisany ręcznie z „&#47;” zostaje w JPK dosłownie', async () => {
+  it('Z-084: numer wpisany ręcznie z „&#47;” zostaje w danych do JPK dosłownie', async () => {
     await importXml(xml23('FV/RECZNA/1'));
     Object.assign(stored('FV/RECZNA/1'), { internal_number: 'FV&#47;RECZNA/1', origin: 'app', notes: null });
     expect((await exportData()).issuedInvoices.map((i) => i.invoiceNumber)).toEqual(['FV&#47;RECZNA/1']);
