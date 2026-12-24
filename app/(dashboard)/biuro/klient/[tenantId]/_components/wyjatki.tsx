@@ -28,7 +28,7 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
   const [zapisywane, setZapisywane] = useState<readonly string[]>([]);
   const zniknalO = useRef<number | null>(null);
   const naglowek = useRef<HTMLHeadingElement>(null);
-  const lista = otwarte.filter((w) => !sprawdzone.includes(w.klucz));
+  const lista = otwarte.filter((w) => w.czekaNaDecyzje || !sprawdzone.includes(w.klucz));
 
   const sprawdz = async (klucz: string) => {
     if (zniknalO.current !== null && Math.abs(terazMs() - zniknalO.current) < PO_ZAPISIE) return;

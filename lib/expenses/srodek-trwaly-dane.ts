@@ -27,7 +27,7 @@ const OD_DNIA = '2027-01-01';
 const KOLUMNY_BEZ_RZECZY = new Set(['col_10', 'col_12']);
 /** Kategorie, które rzeczą nie są (nazwy z formularza kosztu i `lib/categorization/heuristics.ts`). Inna nazwa albo jej brak czeka. */
 const KATEGORIE_BEZ_RZECZY = new Set([
-  'paliwo', 'media', 'energia', 'telekomunikacja', 'marketing', 'podróże służbowe', 'reprezentacja',
+  'paliwo', 'media', 'energia', 'telekomunikacja', 'marketing', 'podróże służbowe',
   'usługi obce', 'usługi finansowe', 'czynsz', 'wynagrodzenia',
 ]);
 
@@ -74,7 +74,9 @@ function ponadProg(k: KosztDoProgu): boolean {
 function czyRzecz(k: KosztDoProgu): boolean {
   if (KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '')) return false;
   const samochod = (k.ocr_extracted_data as { vehicle_purchase?: unknown } | null)?.vehicle_purchase === true;
-  return samochod || !KATEGORIE_BEZ_RZECZY.has((k.category_label ?? '').trim().toLowerCase());
+  const kategoria = (k.category_label ?? '').trim().toLowerCase();
+  // Od „reprezentacj” zaczyna się każda kategoria, którą księga i tak pomija (`czyReprezentacja` w kpir-dane.ts).
+  return samochod || !(KATEGORIE_BEZ_RZECZY.has(kategoria) || kategoria.startsWith('reprezentacj'));
 }
 
 /** Forma opodatkowania to dane modułu księgowości, więc bez włączonego modułu jej nie znamy (NZ-WYL-01). */
@@ -117,7 +119,12 @@ export async function srodkiTrwale(
   if (drogie.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
-  const dotyczy = drogie.filter((k) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? ''));
+  // Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
+  // inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty.
+  const dotyczy = drogie.filter((k) => {
+    const forma = wersjaNa(profil, k.issue_date)?.forma;
+    return forma === undefined ? decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' : forma !== 'ryczalt';
+  });
   const wynik = new Map<string, StanZakupu>();
   const otwarte: KosztDoProgu[] = [];
   for (const k of dotyczy) {

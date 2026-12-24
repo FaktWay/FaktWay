@@ -86,7 +86,9 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     if (doOpisania.has(k.id)) {
       powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
     }
-    if (znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
+    // Z-106: kto zdecydował o środku trwałym, obejrzał ten dokument, więc dostawca ani kwota nie są już nowe.
+    const rozstrzygniety = k.srodekTrwaly !== undefined && k.srodekTrwaly !== 'czeka';
+    if (!rozstrzygniety && znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
     // Kwotę powyżej progu ogląda osoba, która decyduje o środku trwałym (Z-106), więc drugi raz o niej nie mówimy.

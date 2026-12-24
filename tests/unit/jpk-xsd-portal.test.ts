@@ -121,4 +121,17 @@ describe('portal: KPiR z tym samym dokumentem kosztu dwa razy (FZ-022)', () => {
     }));
     expect([odp.status, await odp.json()]).toEqual([422, { error: powod }]);
   });
+
+  it('Z-106: zakup powyżej 10 000 zł, który czeka na decyzję, to też 422 z powodem', async () => {
+    const { powodSrodkaTrwalego } = await import('@/lib/expenses/srodek-trwaly');
+    const { SrodekTrwalyError } = await import('@/lib/expenses/srodek-trwaly-dane');
+    const powod = powodSrodkaTrwalego({ data: '2027-01-12', dokument: 'FV/12' }, true);
+    mocks.bladDanych = new SrodekTrwalyError(powod);
+    const odp = await POST(new NextRequest('https://app.example.test/api/portal/exports/generate', {
+      method: 'POST',
+      headers: { 'x-accountant-token': 'token-ksiegowej' },
+      body: JSON.stringify({ tenantId: TENANT, format: 'kpir_excel', periodStart: '2027-01-01', periodEnd: '2027-01-31' }),
+    }));
+    expect([odp.status, await odp.json()]).toEqual([422, { error: powod }]);
+  });
 });

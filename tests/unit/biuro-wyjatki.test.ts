@@ -200,6 +200,11 @@ describe('zakup powyżej 10 000 zł (Z-106)', () => {
   it('zamyka go decyzja, a „Sprawdzone” i opisanie kosztu nie', () => {
     expect(wynik([drogi()], PIEC, sprawdzony).otwarte).toHaveLength(1);
     expect(wynik([drogi({ opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, koszt do opisania: Hurtownia Testowa']);
-    for (const srodekTrwaly of ['zwykly_koszt', 'srodek_trwaly'] as const) expect(wynik([drogi({ srodekTrwaly })]).otwarte).toEqual([]);
+    for (const srodekTrwaly of ['zwykly_koszt', 'srodek_trwaly'] as const) {
+      expect(wynik([drogi({ srodekTrwaly })]).otwarte).toEqual([]);
+      expect(wynik([drogi({ srodekTrwaly, nip: '1234567890' })]).otwarte).toEqual([]);
+      expect(wynik([drogi({ srodekTrwaly, opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Koszt do opisania: Hurtownia Testowa']);
+    }
+    expect(wynik([drogi({ nip: '1234567890' })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, nowy dostawca: Hurtownia Testowa']);
   });
 });

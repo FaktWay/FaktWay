@@ -238,10 +238,10 @@ describe('karta przy koszcie', () => {
 describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => {
   const raport = () => getKpirData(klient() as never, FIRMA, { month: '1', year: '2027' });
   const pulpit = () => getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' });
-  const eksport = () =>
+  const eksport = (client: unknown = klient()) =>
     fetchInvoicesForExport(
       { tenantId: FIRMA, periodStart: '2027-01-01', periodEnd: '2027-01-31', direction: 'both', includeExpenses: true, includeCorrections: true },
-      klient() as unknown as Parameters<typeof fetchInvoicesForExport>[1],
+      client as Parameters<typeof fetchInvoicesForExport>[1],
     );
   beforeEach(() => {
     tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
@@ -255,6 +255,7 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
     expect([(await raport()).currencyBlocked, (await raport()).expenses.map((e) => e.id)]).toEqual([null, ['zwykly']]);
     expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await pulpit()).map((k) => [k.id, k.cost, k.outflow, k.vatDeductible])).toEqual([['serwer', 0, 14_760, 2_760], ['zwykly', 100, 123, 23]]);
 
     tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
     expect((await raport()).expenses.map((e) => e.id)).toEqual(['serwer', 'zwykly']);
@@ -271,6 +272,21 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     await jakDotad();
     tabele.tax_profiles = [];
     await jakDotad();
+  });
+
+  it('wyłączenie modułu nie wpisuje z powrotem w koszty ceny z decyzją „środek trwały”', async () => {
+    m.wlaczony = false;
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await pulpit())[0]!.cost).toBe(0);
+  });
+
+  it('błąd odczytu decyzji zatrzymuje raport, eksport i Pulpit', async () => {
+    const pada = bezDecyzji() as never;
+    await expect(getKpirData(pada, FIRMA, { month: '1', year: '2027' })).rejects.toThrow('awaria');
+    await expect(getCosts(pada, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' })).rejects.toThrow('awaria');
+    await expect(eksport(pada)).rejects.toThrow('awaria');
   });
 
   it('kopia środka trwałego zatrzymuje raport i eksport tak samo jak księgę', async () => {

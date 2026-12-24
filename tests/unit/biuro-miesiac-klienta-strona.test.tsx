@@ -279,6 +279,24 @@ describe('wyjątki', () => {
     expect(sekcja('Do obejrzenia')?.textContent).toContain('Nie ma nic do obejrzenia');
   });
 
+  it('Z-106: zakup powyżej 10 000 zł nie ma „Sprawdzone”, tylko „Otwórz dokument”, bo zamyka go decyzja przy koszcie', async () => {
+    vi.setSystemTime(new Date('2027-02-10T12:00:00Z'));
+    ustawBaze({
+      tabele: {
+        expenses: [koszt(10, {
+          issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', vat_amount: '2760.00', gross_amount: '14760.00',
+          vat_deductible_amount: '2760.00', document_type: 'invoice', kpir_column: 'col_13', category_label: null,
+        })],
+      },
+    });
+    const element = await strona(T, '2027-01');
+    await act(async () => root.render(element));
+    const [wiersz] = wyjatkiNaEkranie();
+    expect(wiersz!.textContent).toContain('Czeka na decyzję: Dostawca 10');
+    expect(przycisk('Sprawdzone', wiersz)).toBeNull();
+    expect(przycisk('Otwórz dokument', wiersz)).not.toBeNull();
+  });
+
   it.each<[string, () => void, string]>([
     ['odmowa bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
     ['awaria bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
