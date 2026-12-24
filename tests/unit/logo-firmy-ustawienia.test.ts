@@ -134,7 +134,9 @@ describe('POST /api/uploads/logo', () => {
     expect(klucz).toMatch(KLUCZ);
     expect(tenant().logo_storage_key).toBe(klucz);
     const obiekt = m.magazyn.obiekty.get(klucz!)!;
-    expect(obiekt).toMatchObject({ contentType: 'image/png', cacheControl: 'private, no-store' });
+    expect(obiekt).toMatchObject({
+      contentType: 'image/png', cacheControl: 'private, no-store', metadata: { 'tenant-id': TENANT, 'document-type': 'company-logo' },
+    });
     expect(checkStoredLogo(obiekt.body)).toMatchObject({ format: 'png', width: 1200, height: 266 });
     expect(body.logo?.previewUrl).toContain(klucz);
     expect(audyt()).toEqual([

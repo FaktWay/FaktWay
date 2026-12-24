@@ -513,6 +513,9 @@ describe('ramka panelu biura w layoucie', () => {
     return JSON.parse(ramki[0]!.replaceAll('&quot;', '"')) as unknown;
   };
   const doBazy = () => h.wywolania.map((w) => w.sciezka).filter((s) => s.startsWith('/rest/v1/'));
+  // Koszt i ramka jak na produkcji; ekran „Dane demo” (Z-040) istnieje tylko poza nią.
+  beforeEach(() => { vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production'); });
+  afterEach(() => { vi.unstubAllEnvs(); });
   const wlacz = () => { h.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }]; };
 
   it('flaga wyłączona: bez ramki i bez pytania o biuro', async () => {
@@ -533,8 +536,19 @@ describe('ramka panelu biura w layoucie', () => {
     wlacz();
     h.biura = ['biuro-1'];
     h.tabele.biura = [{ nazwa: 'Biuro Testowe' }];
-    expect(ramka(await wejdz())).toEqual({ nazwa: 'Biuro Testowe', firma: 'Firma Atrapa' });
+    expect(ramka(await wejdz())).toEqual({ nazwa: 'Biuro Testowe', firma: 'Firma Atrapa', daneDemo: false });
     expect(liczniki()).toEqual({ ...RAZ, rpc: 1 });
+    expect(doBazy().filter((s) => s.includes('biuro_pracownicy'))).toEqual([]);
+  });
+
+  it('poza produkcją „Dane demo” dokłada odczyt roli, a do sieci dalej jedno sprawdzenie sesji', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'development');
+    wlacz();
+    h.biura = ['biuro-1'];
+    h.tabele.biura = [{ nazwa: 'Biuro Testowe' }];
+    expect(ramka(await wejdz())).toMatchObject({ daneDemo: false });
+    expect(liczniki()).toEqual({ ...RAZ, getUser: 2, rpc: 1 });
+    expect(doBazy().filter((s) => s.includes('biuro_pracownicy'))).toHaveLength(1);
   });
 
   it.each([
@@ -545,7 +559,7 @@ describe('ramka panelu biura w layoucie', () => {
     wlacz();
     h.biura = ['biuro-1'];
     ustaw();
-    expect(ramka(await wejdz())).toEqual({ nazwa: null, firma: 'Firma Atrapa' });
+    expect(ramka(await wejdz())).toEqual({ nazwa: null, firma: 'Firma Atrapa', daneDemo: false });
   });
 });
 

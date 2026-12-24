@@ -407,7 +407,12 @@ describe('wejście do /biuro bez firmy przechodzi przez całą bramkę', () => {
 });
 
 describe('użytkownik z firmą płaci tyle samo zapytań', () => {
-  beforeEach(() => { h.czlonkostwa = () => ({ data: [czlonkostwo], error: null }); });
+  beforeEach(() => {
+    h.czlonkostwa = () => ({ data: [czlonkostwo], error: null });
+    // Poza produkcją ramka pyta jeszcze o biuro demo (Z-040).
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('proxy: wybór firmy bez ciasteczka, a z ciasteczkiem nic', async () => {
     await proxy('/dashboard');
