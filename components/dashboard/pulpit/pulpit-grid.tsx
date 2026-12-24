@@ -56,7 +56,7 @@ const SALES_MONTHS = 12;
 const SHORT_MONTHS = 6;
 
 const loadSalesSeries = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
-  getSalesSeries(supabase, tenantId, new Date(nowIso), { months: SALES_MONTHS, withPrevYear: false, withVat: true }));
+  getSalesSeries(supabase, tenantId, new Date(nowIso), { months: SALES_MONTHS, withPrevYear: false }));
 
 const loadMonthlyFigures = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
   getMonthlyFigures(supabase, tenantId, new Date(nowIso)));

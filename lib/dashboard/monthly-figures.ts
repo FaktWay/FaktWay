@@ -367,8 +367,9 @@ export interface SalesSeries {
   /**
    * VAT należny per miesiąc okna, w miesiącu sprzedaży jak na stronie VAT
    * (Z-089); pozostałe serie są po dacie wystawienia. `null`: miesiąc bez
-   * kwoty, faktury są w `vatBezMiesiaca`. Wszystkie serie są zaokrąglone do
-   * groszy per miesiąc. Karta z VAT czyta z `withVat: true`.
+   * kwoty, faktury są w `vatBezMiesiaca`. Pokazują ją tylko karty „Finanse”
+   * i „VAT należny”; telefon bierze z Pulpitu samą liczbę faktur. Wszystkie serie są zaokrąglone do
+   * groszy per miesiąc.
    */
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */
@@ -386,11 +387,6 @@ export interface SalesSeriesOptions {
    * środowiska za rok wcześniej, a `prevSeries` to `[]`.
    */
   withPrevYear?: boolean;
-  /**
-   * `true`, gdy karta pokazuje `vatSeries`: czyta też faktury sprzed okna,
-   * które mogą zabrać kwotę VAT jego miesiącom (Z-089).
-   */
-  withVat?: boolean;
 }
 
 /** Etykieta błędu odczytu serii sprzedaży (Finanse, VAT należny, Przychód netto). */
@@ -475,9 +471,7 @@ export async function getSalesSeries(
           SALES_SERIES_READ_ERROR,
         )
       : Promise.resolve<InvoiceSummary[]>([]),
-    options.withVat
-      ? fetchEarlierVatRows(supabase, tenantId, environment, currentRange.from, SALES_SERIES_READ_ERROR)
-      : Promise.resolve<VatMonthRow[]>([]),
+    fetchEarlierVatRows(supabase, tenantId, environment, currentRange.from, SALES_SERIES_READ_ERROR),
   ]);
 
   const settled = await fetchSettledAdvancesTotals(supabase, tenantId, [
@@ -521,6 +515,7 @@ export function buildSalesSeries(
   const netByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const prevNetByMonth = sumByMonth(previous, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const vat = vatMonths(months.map((m) => m.key), current, earlier, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
+  const vatByMonth = new Map([...vat].map(([key, month]) => [key, month.vat]));
   const vatBezMiesiaca = miesiaceBezVat(vat);
 
   /**
@@ -539,10 +534,7 @@ export function buildSalesSeries(
     prevNetSeries: withPrevYear ? months.map((m) => cents(prevNetByMonth, m.prevKey)) : [],
     currentMonthKey: today.slice(0, 7),
     netSeries: months.map((m) => cents(netByMonth, m.key)),
-    vatSeries: months.map(({ key }) => {
-      const month = vat.get(key)!;
-      return month.bezMiesiaca.length > 0 ? null : roundToCents(month.vat) || 0;
-    }),
+    vatSeries: months.map((m) => (vatBezMiesiaca?.[m.key] ? null : cents(vatByMonth, m.key))),
     ...(vatBezMiesiaca
       ? {
           vatBezMiesiaca,

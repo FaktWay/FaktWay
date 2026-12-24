@@ -55,8 +55,7 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
 
 /**
  * VAT faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
- * wystawione przed oknem: kwoty nie dodają (ich sprzedaż też jest sprzed okna),
- * ale faktura przed dostawą albo z niejasną datą może zabrać kwotę miesiącowi okna.
+ * wystawione przed oknem, bez kwot: każda, która należy do miesiąca okna, zabiera mu kwotę.
  */
 export function vatMonths<T extends VatMonthRow>(
   months: readonly string[],
@@ -84,10 +83,7 @@ export function vatMonths<T extends VatMonthRow>(
     const month = out.get(wynik.okres);
     if (month) month.vat += vatOf(row);
   }
-  for (const row of earlier) {
-    const wiersz = wierszOkresu(row);
-    if ('odmowa' in okresVatWiersza(wiersz)) block(row, wiersz);
-  }
+  for (const row of earlier) block(row, wierszOkresu(row));
   return out;
 }
 

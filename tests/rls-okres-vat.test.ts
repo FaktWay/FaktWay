@@ -93,7 +93,7 @@ describe.skipIf(!hasDatabase)('Z-072: sprzedaż po okresie VAT na prawdziwym Pos
     const now = new Date('2027-02-15T10:00:00Z');
     const client = admin as unknown as Parameters<typeof getSalesSeries>[0];
     const wspolny = await pulpitSalesSeries(client, ORG, now.toISOString(), 6, false);
-    const osobny = await getSalesSeries(client, ORG, now, { months: 6, withPrevYear: false, withVat: true });
+    const osobny = await getSalesSeries(client, ORG, now, { months: 6, withPrevYear: false });
     for (const seria of [wspolny, osobny]) {
       expect(seria.months.map((m) => m.key)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02']);
       expect(seria.vatSeries).toEqual([0, null, 0, null, 230, 230]);

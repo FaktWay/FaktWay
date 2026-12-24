@@ -296,6 +296,22 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
     expect([vat['2027-01'], vat['2027-02']]).toEqual([0, kwota]);
   });
 
+  it('dwie faktury po kursie z ułamkiem grosza: suma do grosza jak dotąd', async () => {
+    for (const nr of ['FV/1', 'FV/2']) {
+      faktura(nr, '2027-02-03', '2027-01-30', {
+        currency: 'EUR', net_total: 10.1, vat_total: 2.32, gross_total: 12.42,
+        fa3_data: { exchangeRate: { rate: 4.2537 }, lines: [{ vatRate: '23', netAmount: 10.1, vatAmount: 2.32 }] },
+      });
+    }
+    // 2,32 × 4,2537 = 9,8686, na fakturze 9,87 zł.
+    expect((await vatKarty())['2027-01']).toBe(19.74);
+  });
+
+  it('faktura sprzed okna z miesiącem VAT w oknie zabiera mu kwotę, zamiast zniknąć', () => {
+    const luty = { id: 'a', invoice_kind: 'regular', issue_date: '2027-02-03', internal_number: 'FV/1' };
+    expect(vatMonths(OKNO, [], [luty], () => 1).get('2027-02')!.bezMiesiaca).toEqual(['FV/1']);
+  });
+
   it('faktura w walucie z kursem: miesiąc sprzedaży, VAT w złotych po kursie z faktury', async () => {
     faktura('FV/1/02', '2027-02-03', '2027-01-30', {
       currency: 'EUR', net_total: 100, vat_total: 23, gross_total: 123,

@@ -7,6 +7,7 @@ import { getCosts, sumCostsByMonth } from '@/lib/dashboard/costs';
 import { getSalesSeries } from '@/lib/dashboard/monthly-figures';
 import { buildMonthReport } from '@/lib/dashboard/pulpit-report';
 import { formatPlMoney } from '@/lib/format/pl';
+import { orPredicate } from '@/lib/demo/fake-postgrest';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 /**
@@ -94,6 +95,7 @@ function database(): PageContext['supabase'] {
         in(c: string, v: unknown[]) { predicates.push((r) => v.includes(r[c])); return query; },
         gte(c: string, v: string) { predicates.push((r) => String(r[c]) >= v); return query; },
         lt(c: string, v: string) { predicates.push((r) => String(r[c]) < v); return query; },
+        or(filters: string) { predicates.push(orPredicate(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
         then(resolve: (v: unknown) => unknown) {
