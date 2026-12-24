@@ -161,8 +161,10 @@ export function niezaplacone(w: {
     return w.grupy.flatMap((grupa): PozycjaPrzypomnienia[] => {
       const odModulu = niezaplacone({ ...bezBiura, grupy: [grupa], ...(grupa === 'zus' ? { rozliczenia: reczne } : {}) });
       return RODZAJE_GRUPY[grupa].flatMap((rodzaj): PozycjaPrzypomnienia[] => {
+        // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
         const kwota = biuro.wyslane.find((k) => k.rodzaj === rodzaj);
         if (kwota) {
+          // `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
           const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
           return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
         }

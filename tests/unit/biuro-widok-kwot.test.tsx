@@ -26,6 +26,8 @@ const m = vi.hoisted(() => ({
   /** Tabele, których pierwszy odczyt od wyzerowania `odczyty` się udaje, a każdy następny pada. */
   bledyOdDrugiego: new Set<string>(),
   odczyty: [] as string[],
+  /** Tabele czytane klientem z `createAdminClient`, a nie klientem podanym przez wołającego. */
+  odczytySerwisowe: [] as string[],
   bezPodpisu: new Set<string>(),
   modul: true,
   tryb: 'prawdziwe',
@@ -211,7 +213,8 @@ const baza = {
   rpc: async (_fn: string, args: unknown) => (m.dzwonki.push(args), { data: 1, error: null }),
   auth: { admin: { getUserById: async () => ({ data: { user: { email: 'wlasciciel@faktway.test' } }, error: null }) } },
 } as unknown as SupabaseClient;
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
+const klientSerwisowy = { ...baza, from: (tabela: string) => (m.odczytySerwisowe.push(tabela), zapytanie(tabela)) };
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => klientSerwisowy }));
 
 const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
 const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
@@ -1311,6 +1314,26 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(await tresc()).toContain('Kwotę podaje biuro: ryczałt, składki społeczne, składka zdrowotna.');
     wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: {} });
     expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+  });
+
+  it('o miesiąc biura pyta klientem serwisowym, bo zadanie w tle nie ma sesji, a RLS nie pokazuje klientowi tych tabel', async () => {
+    firmaZBiurem('2027-01-10T09:00:00Z');
+    m.tabele.biuro_miesiace = [{ id: 'bm1', tenant_id: FIRMA, miesiac: `${LISTOPAD}-01` }];
+    m.odczyty = [];
+    m.odczytySerwisowe = [];
+    expect(await tresc()).toContain('Kwotę podaje biuro');
+    for (const tabela of ['global_feature_flags', 'biuro_klienci', 'biuro_miesiace']) {
+      expect(m.odczytySerwisowe).toContain(tabela);
+      expect(m.odczyty.filter((t) => t === tabela)).toHaveLength(m.odczytySerwisowe.filter((t) => t === tabela).length);
+    }
+  });
+
+  it('dwie zapłaty ręczne tej samej składki: liczy się wyższa, a nie ich suma', async () => {
+    m.tabele.tax_settlements = [wierszModulu('zdrowotna', { kwota_gr: 50_000 }), wierszModulu('zdrowotna', { id: 'm-zdrowotna-2', wersja: 2, kwota_gr: 60_000 })];
+    wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { gr: 83_058 } });
+    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+    m.tabele.biuro_kwoty.find((k) => k.rodzaj === 'zdrowotna')!.kwota_gr = 60_000;
+    expect(await tresc()).not.toContain(BRAK_ZAPLATY);
   });
 
   it('gdy nie zostaje żadna pozycja, przypomnienia nie ma', async () => {
