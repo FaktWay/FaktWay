@@ -1689,10 +1689,14 @@
         "NZ-ZDR-01",
         "NZ-ZDR-02"
       ],
-      "pewnosc": "wysoka",
+      "pewnosc": "srednia",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": null,
+      "do_rozstrzygniecia": {
+        "kto": "prawnik",
+        "pytanie": "Potwierdzić numery artykułów po zmianie podstawy: art. 79 ust. 1 i art. 81 ust. 2e-2f zamiast ust. 2h.",
+        "przypadki": []
+      },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
@@ -1700,7 +1704,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r. Zwolnień ze składki (art. 82 ust. 8-9b) program nie zna."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0040-v1. Potwierdzone: kwoty 2026 r. (498,35, 830,58 i 1 495,04 zł) i przypisanie do progów. Kwoty na 2027 r. będą po obwieszczeniu GUS w styczniu 2027 r. Zwolnień ze składki (art. 82 ust. 8-9b) program nie zna."
     },
     {
       "id": "RP-ZDR-PROG-01",
@@ -1733,7 +1737,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza.",
+        "pytanie": "Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza. Prawnik: potwierdzić numery artykułów (art. 81 ust. 2f i 2g zamiast ust. 2h).",
         "przypadki": [
           "G5"
         ]
@@ -1769,16 +1773,16 @@
       ],
       "testy": [
         "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026: bez parametrów roku składkowego 2025/2026",
-        "tests/unit/ksiegowosc-ten-miesiac.test.ts > styczeń 2026 przy ryczałcie: zdrowotna z kwot 2026 r."
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > ryczałt, styczeń 2026 z kwot 2026 r."
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "srednia",
+      "pewnosc": "niska",
       "wzorzec": null,
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma.",
+        "pytanie": "Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma. Prawnik: potwierdzić numery artykułów (art. 81 ust. 2e-2g zamiast ust. 2h).",
         "przypadki": [
           "G5"
         ]
@@ -1831,7 +1835,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca.",
+        "pytanie": "Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Prawnik: potwierdzić numery artykułów (art. 79a ust. 1 pkt 1 i art. 81 ust. 2c-2d zamiast art. 79 ust. 1a i art. 81 ust. 2b).",
         "przypadki": [
           "G8",
           "G9"
@@ -1873,10 +1877,14 @@
       ],
       "parametry": [],
       "niezmienniki": [],
-      "pewnosc": "wysoka",
+      "pewnosc": "srednia",
       "wzorzec": null,
       "interpretacja": null,
-      "do_rozstrzygniecia": null,
+      "do_rozstrzygniecia": {
+        "kto": "prawnik",
+        "pytanie": "Potwierdzić numery artykułów po zmianie podstawy: art. 79a ust. 1 pkt 1 i art. 81 ust. 2, 2d-2f zamiast ust. 2h.",
+        "przypadki": []
+      },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
@@ -1884,7 +1892,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Zdrowotna, ryczałt”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1. Minimum za styczeń 2026 r. (rok składkowy 2025/2026) nie ma reguły ani parametrów, więc program daje brak."
+      "uwagi": "Dwa klucze księgowej AI: R-0002-v1, R-0005-v1, R-0043-v1. Potwierdzone: luty-styczeń przy skali i liniowym, rok kalendarzowy przy ryczałcie. Minimum za styczeń 2026 r. (rok składkowy 2025/2026) nie ma reguły ani parametrów, więc program daje brak."
     },
     {
       "id": "RP-ZDR-REFORMA-01",
@@ -2032,7 +2040,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r., stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.) i jaka stopa wypadkowa dla firmy zgłaszającej co najmniej 10 ubezpieczonych (art. 28 ust. 2)?",
+        "pytanie": "Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r., stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.) i jaka stopa wypadkowa dla firmy zgłaszającej co najmniej 10 ubezpieczonych (art. 28 ust. 2)? Prawnik: potwierdzić numery artykułów (art. 22 ust. 1 ustawy o sus i art. 28 ust. 1 ustawy wypadkowej).",
         "przypadki": []
       },
       "sprawdzil": {
@@ -2042,7 +2050,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2, bez Funduszu Pracy. Program liczy zawsze od podstawy minimalnej i ze stopą wypadkową 1,67 % (do 9 ubezpieczonych). Nie zna dobrowolnie wyższej podstawy, jej limitów (art. 19 ust. 1, art. 20 ust. 3) ani firmy z co najmniej 10 ubezpieczonymi."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Program liczy zawsze od podstawy minimalnej i ze stopą wypadkową 1,67 % (do 9 ubezpieczonych). Nie zna dobrowolnie wyższej podstawy, jej limitów (art. 19 ust. 1, art. 20 ust. 3) ani firmy z co najmniej 10 ubezpieczonymi."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2082,7 +2090,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24?",
+        "pytanie": "Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24? Prawnik: potwierdzić numery artykułów (art. 18a ust. 1 i art. 18aa ust. 3).",
         "przypadki": []
       },
       "sprawdzil": {
@@ -2092,7 +2100,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez), bez Funduszu Pracy i Funduszu Solidarnościowego. Program nie sprawdza wyłączeń z art. 18a ust. 2, nie zna składek od dochodu z art. 18c (mały ZUS plus) i liczy ze stopą wypadkową dla firmy do 9 ubezpieczonych."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez), bez Funduszu Pracy i Funduszu Solidarnościowego. Program nie sprawdza wyłączeń z art. 18a ust. 2, nie zna składek od dochodu z art. 18c (mały ZUS plus) i liczy ze stopą wypadkową dla firmy do 9 ubezpieczonych."
     },
     {
       "id": "RP-ZUS-ULGA-01",
@@ -2128,7 +2136,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca.",
+        "pytanie": "Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca. Prawnik: potwierdzić numery artykułów (art. 18 ust. 1 w nowym tekście jednolitym).",
         "przypadki": []
       },
       "sprawdzil": {
@@ -2138,7 +2146,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1: 6 miesięcy."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1. Potwierdzone: 6 miesięcy."
     },
     {
       "id": "RP-ZUS-ETAP-01",
@@ -2184,7 +2192,7 @@
       "interpretacja": "Podstawa proporcjonalna do dni nie jest liczona: zamiast zgadywania jest brak.",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia.",
+        "pytanie": "Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia. Prawnik: potwierdzić numery artykułów (art. 18 ust. 9 zamiast ust. 8, art. 79 ust. 2).",
         "przypadki": [
           "G13"
         ]

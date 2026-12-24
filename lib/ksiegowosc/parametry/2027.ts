@@ -14,6 +14,8 @@ import {
   USTAWA_ZDROWOTNA,
 } from './zrodla';
 
+const NA_2027 = 'Pewność średnia: przepis w brzmieniu odczytanym 23.12.2026, a ZUS nie ogłosił jeszcze składek na 2027 r.';
+
 const RYCZALT_2027 =
   'Za cały 2027 r., także za styczeń: art. 81 ust. 2f ustawy o świadczeniach opieki zdrowotnej (t.j. Dz.U. 2025 poz. 1461) ' +
   'liczy kwotę od przeciętnego wynagrodzenia „w czwartym kwartale roku poprzedniego”, a za IV kw. 2026 r. GUS ogłosi je w styczniu 2027 r.';
@@ -24,7 +26,7 @@ const RYCZALT_2027 =
  *
  * Reguła pewności: liczba potwierdzona w źródle NA 2027 r. ma `wysoka`;
  * stawka ustawowa bez komunikatu na 2027 r. ma `srednia` i powód w `uwagi`.
- * Sekcja z podpisem ma `wysoka`: reguła potwierdza przepis także na 2027 r.
+ * Podpis księgowej AI tej pewności nie podnosi.
  * Czego jeszcze nie ogłoszono, ma `wartosc: null` (fail-closed) z terminem,
  * kiedy się pojawi. Kwoty zdrowotnej na ryczałcie znamy dopiero w styczniu
  * 2027 r. (komunikat GUS o IV kw. 2026).
@@ -84,15 +86,16 @@ export const PARAMETRY_2027: ParametryRoku = {
   },
   zdrowotna: {
     liczby: {
-      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'wysoka', {
+      stawka: liczba(900, 'pb', `${USTAWA_ZDROWOTNA}, art. 79 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”.',
+        uwagi: '„Składka na ubezpieczenie zdrowotne wynosi 9 % podstawy wymiaru składki”. ' + NA_2027,
       }),
-      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'wysoka', {
+      stawkaLiniowy: liczba(490, 'pb', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Przy podatku liniowym „wynosi 4,9 % podstawy wymiaru składki, jednak nie mniej niż kwota odpowiadająca 9 %: ' +
-          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”.',
+          '1) minimalnego wynagrodzenia obowiązującego w pierwszym dniu roku składkowego”. ' +
+          NA_2027,
       }),
       przecietneWynagrodzenieIvKw: nieznana(
         'gr',
@@ -101,22 +104,24 @@ export const PARAMETRY_2027: ParametryRoku = {
       ryczaltDo60Tys: nieznana('gr', RYCZALT_2027),
       ryczaltDo300Tys: nieznana('gr', RYCZALT_2027),
       ryczaltPonad300Tys: nieznana('gr', RYCZALT_2027),
-      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'wysoka', {
+      progRyczaltu60Tys: liczba(6_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Przychody „osiągnięte od początku roku kalendarzowego, nie przekroczyły kwoty 60 000 zł”; według ust. 2g ' +
           '„są pomniejszane o kwoty opłaconych składek na ubezpieczenia emerytalne, rentowe, chorobowe i wypadkowe, jeżeli nie ' +
-          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”.',
+          'zostały zaliczone do kosztów uzyskania przychodów lub odliczone od dochodu”. ' +
+          NA_2027,
       }),
-      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'wysoka', {
+      progRyczaltu300Tys: liczba(30_000_000, 'gr', `${USTAWA_ZDROWOTNA}, art. 81 ust. 2f pkt 2 i 3`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł.',
+        uwagi: 'Drugi próg tego samego przychodu, 300 000 zł. ' + NA_2027,
       }),
-      minimalna: liczba(44_550, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2027}`, 'wysoka', {
+      minimalna: liczba(44_550, 'gr', `${USTAWA_ZDROWOTNA}, art. 79a ust. 1 pkt 1 i art. 81 ust. 2 i 2d; ${PLACA_MINIMALNA_2027}`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Skala i liniowy, od lutego 2027 do stycznia 2028: 9 % z 4 950 zł, czyli minimalnego wynagrodzenia z pierwszego dnia ' +
-          'roku składkowego. Za styczeń 2027 r. obowiązuje minimum z 2026 r. (432,54 zł).',
+          'roku składkowego. Za styczeń 2027 r. obowiązuje minimum z 2026 r. (432,54 zł). ' +
+          NA_2027,
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
@@ -134,32 +139,33 @@ export const PARAMETRY_2027: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi: '„przyjęta do jej ustalenia kwota prognozowanego przeciętnego wynagrodzenia wynosi 10 033 zł”. Podstawa składek społecznych, nie zdrowotnej.',
       }),
-      podstawaPelnaProc: liczba(6000, 'pb', `${USTAWA_SUS}, art. 18 ust. 8`, 'wysoka', {
+      podstawaPelnaProc: liczba(6000, 'pb', `${USTAWA_SUS}, art. 18 ust. 8`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„nieniższa jednak niż 60 % prognozowanego przeciętnego wynagrodzenia miesięcznego”: podstawa 6 019,80 zł.',
+        uwagi: '„nieniższa jednak niż 60 % prognozowanego przeciętnego wynagrodzenia miesięcznego”: podstawa 6 019,80 zł. ' + NA_2027,
       }),
-      podstawaPreferencyjnaProc: liczba(3000, 'pb', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
+      podstawaPreferencyjnaProc: liczba(3000, 'pb', `${USTAWA_SUS}, art. 18a ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 485 zł.',
+        uwagi: '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 485 zł. ' + NA_2027,
       }),
-      stopaEmerytalna: liczba(1952, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 1`, 'wysoka', {
+      stopaEmerytalna: liczba(1952, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„19,52 % podstawy wymiaru – na ubezpieczenie emerytalne”.',
+        uwagi: '„19,52 % podstawy wymiaru – na ubezpieczenie emerytalne”. ' + NA_2027,
       }),
-      stopaRentowa: liczba(800, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 2`, 'wysoka', {
+      stopaRentowa: liczba(800, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 2`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„8,00 % podstawy wymiaru – na ubezpieczenia rentowe”.',
+        uwagi: '„8,00 % podstawy wymiaru – na ubezpieczenia rentowe”. ' + NA_2027,
       }),
-      stopaChorobowa: liczba(245, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 3`, 'wysoka', {
+      stopaChorobowa: liczba(245, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 3`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„2,45 % podstawy wymiaru – na ubezpieczenie chorobowe”; dla przedsiębiorcy dobrowolne.',
+        uwagi: '„2,45 % podstawy wymiaru – na ubezpieczenie chorobowe”; dla przedsiębiorcy dobrowolne. ' + NA_2027,
       }),
-      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
+      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Rok składkowy od 1.04.2026 do 31.03.2027. Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy ' +
           'procentowej ustalonej na dany rok składkowy dla grup działalności”, czyli z 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874); ' +
-          'połowę zaokrągla się do 1,67 % (§ 6 ust. 2 rozporządzenia). Od 10 ubezpieczonych stopę ustala ZUS (ust. 2).',
+          'połowę zaokrągla się do 1,67 % (§ 6 ust. 2 rozporządzenia). Od 10 ubezpieczonych stopę ustala ZUS (ust. 2). ' +
+          NA_2027,
       }),
       stopaWypadkowaOdKwietnia: nieznana(
         'pb',
@@ -167,17 +173,19 @@ export const PARAMETRY_2027: ParametryRoku = {
           'Rozporządzenie sprawdza się w marcu 2027 r.',
       ),
       stopaFunduszPracy: nieznana('pb', BRAK_REGULY_FUNDUSZU_PRACY),
-      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'wysoka', {
+      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +
-          'Składka zdrowotna jest płatna.',
+          'Składka zdrowotna jest płatna. ' +
+          NA_2027,
       }),
-      preferencyjnyMiesiecy: liczba(24, 'mies', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
+      preferencyjnyMiesiecy: liczba(24, 'mies', `${USTAWA_SUS}, art. 18a ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           '„w okresie pierwszych 24 miesięcy kalendarzowych od dnia rozpoczęcia wykonywania działalności gospodarczej”; ' +
-          'po uldze na start od dnia objęcia ubezpieczeniami (art. 18aa ust. 3).',
+          'po uldze na start od dnia objęcia ubezpieczeniami (art. 18aa ust. 3). ' +
+          NA_2027,
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.

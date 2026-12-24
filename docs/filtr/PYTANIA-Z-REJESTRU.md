@@ -62,25 +62,25 @@
 - **RP-ZALICZKA-PIT-01** (pewność średnia): Potwierdzić zaliczki skali i liniowego na przypadkach G8-G11 (strata miesiąca, składki do wysokości dochodu). Przypadki: G8, G9, G10, G11.
   - Reguła: Zaliczka na PIT (skala i liniowy): dochód od początku roku z KPiR minus zapłacone w roku składki społeczne (bez FP, najwyżej do dochodu); podstawa do pełnych złotych; zaliczka to podatek od początku roku minus zaliczki należne za wcześniejsze miesiące, nie mniej niż zero.
   - Podstawa: art. 44 ust. 1a, 3f i 6 (ustawa o podatku dochodowym od osób fizycznych); art. 26 ust. 1 pkt 2 (ustawa o podatku dochodowym od osób fizycznych).
-- **RP-ZDR-PROG-01** (pewność średnia): Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza. Przypadki: G5.
+- **RP-ZDR-PROG-01** (pewność średnia): Które przychody z art. 81 ust. 2zd (np. sprzedaż środków trwałych, okres zawieszenia) pominąć w progu i po czym poznać je w ewidencji? Program jeszcze ich nie wyłącza. Prawnik: potwierdzić numery artykułów (art. 81 ust. 2f i 2g zamiast ust. 2h). Przypadki: G5.
   - Reguła: Próg zdrowotnej przy ryczałcie liczy się z przychodu od początku roku pomniejszonego o zapłacone składki społeczne bez FP; wyższa składka obowiązuje od miesiąca przekroczenia, bez korekty wcześniejszych miesięcy.
   - Podstawa: art. 81 ust. 2f i 2g (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
-- **RP-ZDR-STYCZEN-01** (pewność średnia): Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma. Przypadki: G5.
+- **RP-ZDR-STYCZEN-01** (pewność niska): Skąd program ma wiedzieć, że przedsiębiorca wybrał na cały rok przychód z poprzedniego roku (art. 81 ust. 2h)? Tej opcji jeszcze nie ma. Prawnik: potwierdzić numery artykułów (art. 81 ust. 2e-2g zamiast ust. 2h). Przypadki: G5.
   - Reguła: Przy ryczałcie zdrowotna za styczeń liczy się jak za każdy miesiąc roku kalendarzowego: próg z przychodu stycznia, kwota z przeciętnego wynagrodzenia za IV kwartał poprzedniego roku.
   - Podstawa: art. 81 ust. 2e-2g (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
-- **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Przypadki: G8, G9.
+- **RP-ZDR-DOCHOD-01** (pewność średnia): Jak liczyć dochód miesiąca, gdy wcześniej w tym samym roku była strata albo zostały nieodliczone składki (art. 81 ust. 2c pkt 3 i 4)? Program bierze dziś sam dochód poprzedniego miesiąca. Prawnik: potwierdzić numery artykułów (art. 79a ust. 1 pkt 1 i art. 81 ust. 2c-2d zamiast art. 79 ust. 1a i art. 81 ust. 2b). Przypadki: G8, G9.
   - Reguła: Składka zdrowotna przy skali 9 %, przy liniowym 4,9 % dochodu z poprzedniego miesiąca (przychód minus koszty z KPiR minus składki społeczne zapłacone w tamtym miesiącu); za styczeń dochód z grudnia; nie mniej niż minimum roku składkowego (9 % płacy minimalnej).
   - Podstawa: art. 79 ust. 1, art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2c i 2d (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
-- **RP-ZUS-PELNY-01** (pewność średnia): Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r., stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.) i jaka stopa wypadkowa dla firmy zgłaszającej co najmniej 10 ubezpieczonych (art. 28 ust. 2)?
+- **RP-ZUS-PELNY-01** (pewność średnia): Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r., stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.) i jaka stopa wypadkowa dla firmy zgłaszającej co najmniej 10 ubezpieczonych (art. 28 ust. 2)? Prawnik: potwierdzić numery artykułów (art. 22 ust. 1 ustawy o sus i art. 28 ust. 1 ustawy wypadkowej).
   - Reguła: Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Stopa Funduszu Pracy jest pusta, a bez niej program nie pokazuje pełnych składek.
   - Podstawa: art. 18 ust. 8, art. 22 ust. 1 (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych); art. 28 ust. 1 (t.j. Dz.U. 2025 poz. 1644) (ustawa o ubezpieczeniu społecznym z tytułu wypadków przy pracy i chorób zawodowych); M.P. 2025 poz. 1206 (9 420 zł na 2026 r.) i M.P. 2026 poz. 1098 (10 033 zł na 2027 r.) (obwieszczenia MRPiPS o prognozowanym przeciętnym wynagrodzeniu).
-- **RP-ZUS-PREF-01** (pewność średnia): Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24?
+- **RP-ZUS-PREF-01** (pewność średnia): Czy od podstawy preferencyjnej nie płaci się Funduszu Pracy (program pokazuje przelew bez niego) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24? Prawnik: potwierdzić numery artykułów (art. 18a ust. 1 i art. 18aa ust. 3).
   - Reguła: Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia; program nie dolicza Funduszu Pracy.
   - Podstawa: art. 18a ust. 1 i art. 18aa ust. 3 (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych).
-- **RP-ZUS-ULGA-01** (pewność średnia): Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca.
+- **RP-ZUS-ULGA-01** (pewność średnia): Jak liczyć 6 miesięcy ulgi na start, gdy działalność zaczyna się w trakcie miesiąca. Prawnik: potwierdzić numery artykułów (art. 18 ust. 1 w nowym tekście jednolitym).
   - Reguła: Ulga na start: przez 6 miesięcy bez składek społecznych, składka zdrowotna płatna.
   - Podstawa: art. 18 ust. 1 (t.j. Dz.U. 2026 poz. 1484) (Prawo przedsiębiorców).
-- **RP-ZUS-ETAP-01** (pewność średnia): Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia. Przypadki: G13.
+- **RP-ZUS-ETAP-01** (pewność średnia): Jak liczyć podstawę składek społecznych, gdy etap ZUS zmienia się w trakcie miesiąca, i zdrowotną za miesiąc zawieszenia. Prawnik: potwierdzić numery artykułów (art. 18 ust. 9 zamiast ust. 8, art. 79 ust. 2). Przypadki: G13.
   - Reguła: Etap ZUS, który zaczyna się albo kończy w trakcie miesiąca (poza startem ulgi), daje brak samych składek społecznych z wyjściem (PUE ZUS, księgowa); ryczałt i zdrowotna liczą się dalej; zdrowotna za miesiąc startu w pełnej kwocie.
   - Podstawa: art. 18 ust. 9 (podstawa za niepełny miesiąc) (t.j. Dz.U. 2026 poz. 1474) (ustawa o systemie ubezpieczeń społecznych); art. 79 ust. 2 (składka miesięczna i niepodzielna) (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych); PLAN-KSIEGOWOSC-JDG §5 K4 (zasada programu).
   - Jak liczy program: Podstawa proporcjonalna do dni nie jest liczona: zamiast zgadywania jest brak.
@@ -108,11 +108,17 @@
   - Reguła: Roczne rozliczenie składki zdrowotnej do 20 maja (do potwierdzenia).
   - Podstawa: art. 81 ust. 2ze (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
 
-## Dla prawnika (4)
+## Dla prawnika (6)
 
 - **RP-D8-01** (pewność średnia): Gdzie przebiega granica między informacją o wyniku obliczeń a czynnością doradztwa podatkowego (art. 2 ustawy o doradztwie podatkowym) dla programu bez doradcy?
   - Reguła: Teksty modułu nie doradzają: nie zalecają, nie porównują form opodatkowania i nie mówią „zapłać”; podają, ile wychodzi z danych klienta i jaki jest termin z przepisów.
   - Podstawa: art. 2 i art. 3 (ustawa o doradztwie podatkowym); PLAN-KSIEGOWOSC-JDG D8 (zasada programu).
+- **RP-ZDR-RYCZ-01** (pewność średnia): Potwierdzić numery artykułów po zmianie podstawy: art. 79 ust. 1 i art. 81 ust. 2e-2f zamiast ust. 2h.
+  - Reguła: Składka zdrowotna przy ryczałcie: 9 % od 60, 100 albo 180 % przeciętnego wynagrodzenia z IV kwartału roku poprzedniego, według przychodu od początku roku do 60 tys., do 300 tys. i ponad 300 tys. zł.
+  - Podstawa: art. 79 ust. 1 i art. 81 ust. 2e-2f (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych); M.P. 2026 poz. 117 (IV kwartał 2025 r.: 9 228,64 zł) (obwieszczenie Prezesa GUS z 22.01.2026).
+- **RP-ZDR-ROK-01** (pewność średnia): Potwierdzić numery artykułów po zmianie podstawy: art. 79a ust. 1 pkt 1 i art. 81 ust. 2, 2d-2f zamiast ust. 2h.
+  - Reguła: Rok składkowy zdrowotnej przy skali i liniowym trwa od lutego do stycznia: minimum ogłoszone na rok obowiązuje od 1 lutego, a styczeń należy do roku poprzedniego. Przy ryczałcie liczy się rok kalendarzowy.
+  - Podstawa: art. 79a ust. 1 pkt 1, art. 81 ust. 2, 2d-2f (t.j. Dz.U. 2025 poz. 1461) (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).
 - **RP-ZDR-REFORMA-01** (pewność niska): Sprawdzić w styczniu 2027, czy weszła zmiana zasad składki zdrowotnej.
   - Reguła: Reforma składki zdrowotnej z 2025 r. nie weszła (weto); projekt UD428 nieuchwalony; do zmiany ustawy obowiązują zasady z art. 79-81.
   - Podstawa: art. 79-81 (ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych).

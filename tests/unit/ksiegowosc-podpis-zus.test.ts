@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { brakujace, PARAMETRY, type KluczZus, type Liczba } from '@/lib/ksiegowosc/parametry';
@@ -20,6 +23,17 @@ it('każdy rok ma podpis swojej reguły, a brakiem jest tylko liczba bez wartoś
   expect(PARAMETRY[2027]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0004-v1', data: '2026-12-20' });
   expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
   expect(brakujace(2027, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaWypadkowaOdKwietnia', 'stopaFunduszPracy'] }]);
+});
+
+it.each([2026, 2027])('podpis %i wskazuje regułę, która stoi w manifeście przy tym pliku, ze skrótem i commitem', (rok) => {
+  type Wpis = { regula: string; wersja: number; commit: string; sha256: string };
+  const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'filtr/wzorce/manifest.json'), 'utf8')) as { pliki: Record<string, Wpis[]> };
+  const [, regula, wersja] = /^księgowa AI, dwa klucze, (R-\d{4})-v(\d+)$/.exec(PARAMETRY[rok]!.zus.sprawdzila!.kto) ?? [];
+  const wpis = manifest.pliki[`lib/ksiegowosc/parametry/${rok}.ts`]?.find((w) => w.regula === regula && w.wersja === Number(wersja));
+  expect(wpis, `${rok}: ${regula}-v${wersja}`).toBeDefined();
+  // Że skrót zgadza się z treścią zatwierdzonej reguły, sprawdza na PR kontrola „Wpis księgowej AI” (rejestr jest prywatny).
+  expect(wpis!.sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(wpis!.commit).toMatch(/^[0-9a-f]{40}$/);
 });
 
 /** Każda liczba podpisanej sekcji; `null`: reguła nie podaje wartości, więc w pliku jest pusta z powodem. */
@@ -55,7 +69,10 @@ describe.each([2026, 2027] as const)('podpis %i obejmuje każdą liczbę sekcji'
     for (const [klucz, l] of Object.entries(PARAMETRY[rok]!.zus.liczby)) {
       if (l.wartosc === null) continue;
       expect(l.zrodlo, `${rok} ${klucz}`).toMatch(/(?:Dz\.U\.|M\.P\.) 20\d\d poz\. \d+/);
-      expect(l.pewnosc, `${rok} ${klucz}`).toBe('wysoka');
+      // Na 2027 r. ogłoszono tylko te dwie kwoty; reszta ma pewność średnią z powodem (zasada w 2027.ts).
+      const ogloszona = rok === 2026 || klucz === 'placaMinimalna' || klucz === 'prognozowanePrzecietneWynagrodzenie';
+      expect(l.pewnosc, `${rok} ${klucz}`).toBe(ogloszona ? 'wysoka' : 'srednia');
+      if (!ogloszona) expect(l.uwagi, klucz).toContain('Pewność średnia');
     }
   });
 });
