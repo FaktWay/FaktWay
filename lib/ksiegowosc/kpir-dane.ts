@@ -29,7 +29,7 @@ import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, type OpcjeOdczytu } from '@/lib/ksiegowosc/ewidencja-dane';
 import { zaplatyFunduszuPracy, zbudujKpir, zmianyPodzialu, type KosztKpir, type Kpir, type WpisKpir, type ZaplaconeSkladki } from '@/lib/ksiegowosc/kpir';
 import { brakiPojazdow, czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
-import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajSpisy, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { czytajWpisyKpir, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
 import type { createAdminClient } from '@/lib/supabase/admin';
@@ -230,12 +230,9 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
   const [k, wpisy, wersje, skladki, spisy] = odczyt.r;
   if ('komunikat' in k) return { ok: false, komunikat: k.komunikat };
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
-  const kpir = zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), wersje, kursy: faktury.kursy });
-  // Dzień na ryczałcie nie należy do KPiR; dzień bez ustawień podatkowych zostaje brakiem.
-  const braki = k.braki.filter((b) => wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
   return {
     ok: true,
-    kpir: braki.length === 0 ? kpir : { ...kpir, braki: [...kpir.braki, ...braki].sort((a, b) => a.dzien.localeCompare(b.dzien)) },
+    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
     wpisy,
     wersje,
     spisy,
