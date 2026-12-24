@@ -75,9 +75,10 @@ export function Zmiany2027Baner({ userId, today }: { userId: string; today: stri
           Zmiany od 1 stycznia 2027 r.
         </h2>
         <p className="mt-1">
-          Według źródeł urzędowych od 1 stycznia 2027 r. KSeF obowiązuje wszystkich (kończy się wyjątek dla sprzedaży do
-          10 000 zł brutto miesięcznie), a paragon z NIP do 450 zł przestaje być fakturą uproszczoną, bo przepis
-          przejściowy działa do 31 grudnia 2026. Czynni podatnicy VAT podają też numer KSeF faktury w tytule przelewu,
+          Według źródeł urzędowych od 1 stycznia 2027 r. nie ma już wyjątku od KSeF dla sprzedaży do 10 000 zł brutto
+          miesięcznie. Zostają stałe wyjątki, np. faktury dla osób fizycznych, które nie prowadzą działalności
+          gospodarczej (art. 106ga ust. 2 ustawy o VAT). Paragon z NIP do 450 zł przestaje być fakturą uproszczoną, bo
+          przepis przejściowy działa do 31 grudnia 2026. Czynni podatnicy VAT podają też numer KSeF faktury w tytule przelewu,
           także przy podzielonej płatności. To informacja ogólna, nie porada podatkowa: jak to dotyczy Twojej firmy,
           ustal z księgową.
         </p>
