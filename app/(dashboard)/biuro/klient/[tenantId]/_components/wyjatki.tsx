@@ -11,6 +11,7 @@ import type { Wyjatek } from '@/lib/biuro/wyjatki';
 
 /** Tyle ms po zniknięciu wyjątku kliknięcie to jeszcze druga połowa dwukliku, a trafiłoby już w następny. */
 const PO_ZAPISIE = 600;
+const terazMs = () => Date.now();
 
 /**
  * Wyjątki miesiąca do obejrzenia. Wyjątek znika dopiero po odpowiedzi serwera i nie wraca:
@@ -30,12 +31,12 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
   const lista = otwarte.filter((w) => !sprawdzone.includes(w.klucz));
 
   const sprawdz = async (klucz: string) => {
-    if (zniknalO.current !== null && Math.abs(Date.now() - zniknalO.current) < PO_ZAPISIE) return;
+    if (zniknalO.current !== null && Math.abs(terazMs() - zniknalO.current) < PO_ZAPISIE) return;
     setZapisywane((z) => [...z, klucz]);
     try {
       const wynik = await sprawdzWyjatekAction({ tenantId, miesiac, klucz });
       if (wynik.success) {
-        zniknalO.current = Date.now();
+        zniknalO.current = terazMs();
         setSprawdzone((s) => [...s, klucz]);
         // Przycisk z fokusem znika razem z wyjątkiem; klawiatura i czytnik zostają przy liście.
         naglowek.current?.focus({ preventScroll: true });
