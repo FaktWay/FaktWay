@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Zapis z otwartej karty trafia tylko do firmy tej karty (UX-01, druga część).
@@ -114,6 +114,27 @@ const AKCJE: Array<[string, Akcja]> = [
 
 /** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
 const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
+
+/** Moduły akcji ładowane raz, przed testami: na obciążonym komputerze samo ładowanie przekraczało limit przypadku, a spóźniona akcja psuła następny. */
+beforeAll(async () => {
+  await import('@/app/actions/company-bank-account');
+  await import('@/app/actions/company-profile');
+  await import('@/app/actions/business-start');
+  await import('@/app/actions/cash-method');
+  await import('@/app/actions/vat-exemption');
+  await import('@/app/actions/company-logo');
+  await import('@/components/settings/actions');
+  await import('@/app/actions/tax-office');
+  await import('@/app/actions/ksiegowosc-vat');
+  await import('@/app/actions/ksiegowosc-ewidencja');
+  await import('@/app/actions/ksiegowosc-profil');
+  await import('@/app/actions/ksiegowosc-ten-miesiac');
+  await import('@/app/actions/faktury-spoza-ksef');
+  await import('@/app/actions/bank-statement');
+  await import('@/app/actions/organizations');
+  await import('@/components/settings/accountant-actions');
+  await import('@/components/settings/calendar-feed-actions');
+}, 120_000);
 
 beforeEach(() => {
   m.sesja = [];
