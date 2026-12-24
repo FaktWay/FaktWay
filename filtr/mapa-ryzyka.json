@@ -118,6 +118,7 @@
         "lib/ksiegowosc/ewidencja-zapis.ts",
         "lib/api/mobile/ksiegowosc-zapisy.ts",
         "components/ksiegowosc/wpis-reczny-form.tsx",
+        "supabase/migrations/00260_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },

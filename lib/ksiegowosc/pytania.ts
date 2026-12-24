@@ -1,0 +1,220 @@
+/**
+ * Pytania programu do klienta (Z-074). Odpowiedzi leżą w `odpowiedzi_ksiegowe`
+ * (00260), czyta je `pytania-dane.ts`, zapisuje `ewidencja-zapis.ts`; tu są same funkcje czyste:
+ * treść pytania, pola odpowiedzi dla telefonu, sprawdzenie odpowiedzi i brak.
+ * Następne pytanie to nowy `rodzaj` tutaj i w CHECK tabeli, bez zmiany aplikacji.
+ *
+ * Pierwsze pytanie: za jaki okres jest faktura (R-0039-v4, art. 14 ust. 1e
+ * ustawy o PIT: przychodem usługi rozliczanej okresami jest ostatni dzień
+ * okresu, nie rzadziej niż raz w roku; ryczałt przez art. 6 ust. 1 ustawy
+ * o ryczałcie). Program pyta tylko z powodu z listy `PowodOkresu`.
+ */
+
+import { z } from 'zod';
+
+import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
+import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+
+export type DotyczyPytania = PytanieTelefonu['dotyczy'];
+export type RodzajPytania = 'okres_uslugi';
+
+/** Cztery powody z R-0039-v4 i `korekta`: poprawia fakturę, której nie da się odnaleźć, a firma ma usługi za okres. */
+export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' | 'korekta';
+
+/**
+ * Okres faktury dla silnika ewidencji i KPiR. `dzien`: przychód ostatniego dnia
+ * okresu; `pytanie`: bez odpowiedzi; `ksiegowa`: to nie usługa za okres, a sprzedaż
+ * jest z miesiąca późniejszego niż wystawienie. Dwa ostatnie dają brak w `miesiace`.
+ */
+export type OkresFaktury =
+  | { stan: 'dzien'; dzien: string }
+  | { stan: 'pytanie'; numer: string; powod: PowodOkresu; miesiace: string[] }
+  | { stan: 'ksiegowa'; numer: string; miesiace: string[] };
+
+// ─── Odpowiedź ───────────────────────────────────────────────────────────────
+
+const MIESIECZNE = ['wystawienia', 'poprzedni', 'nastepny', 'nie'] as const;
+export type OdpowiedzOkres = { okres: (typeof MIESIECZNE)[number] } | { okres: 'inny'; od: string; do: string };
+
+const miesieczna = z.object({ okres: z.enum(MIESIECZNE) }).strict();
+const inny = z
+  .object({ okres: z.literal('inny'), od: z.iso.date('Brak pierwszego dnia okresu.'), do: z.iso.date('Brak ostatniego dnia okresu.') })
+  .strict()
+  .superRefine((o, ctx) => {
+    if (o.do < o.od) ctx.addIssue({ code: 'custom', path: ['do'], message: 'Ostatni dzień okresu nie może być wcześniejszy niż pierwszy.' });
+    else if (o.do >= rokPozniej(o.od)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['do'],
+        message: 'Okres jest dłuższy niż rok, a przychód z takiej usługi powstaje co najmniej raz w roku. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.',
+      });
+    }
+  });
+
+/** Ten sam dzień rok później: 29 lutego daje „RRRR-02-29”, co w porównaniu tekstów stoi po 28 lutego i przed 1 marca. */
+const rokPozniej = (dzien: string) => `${Number(dzien.slice(0, 4)) + 1}${dzien.slice(4)}`;
+
+/** Odpowiedź z bazy albo z telefonu; przy szablonie bez „innego okresu”, bo dotyczy też następnych faktur. */
+export function odczytajOdpowiedzOkres(dotyczy: string, odpowiedz: unknown): { ok: true; odpowiedz: OdpowiedzOkres } | { ok: false; komunikat: string; pole?: string } {
+  const wybor = odpowiedz && typeof odpowiedz === 'object' ? (odpowiedz as { okres?: unknown }).okres : undefined;
+  const schemat = dotyczy === 'faktura' && wybor === 'inny' ? inny : dotyczy === 'faktura' || dotyczy === 'szablon' ? miesieczna : null;
+  const wynik = schemat?.safeParse(odpowiedz);
+  if (wynik?.success) return { ok: true, odpowiedz: wynik.data };
+  const blad = schemat === inny ? wynik?.error?.issues[0] : undefined;
+  return { ok: false, komunikat: blad?.message ?? 'Takiej odpowiedzi nie ma na liście.', pole: blad?.path.join('.') || 'okres' };
+}
+
+const miesiacDnia = (dzien: string) => dzien.slice(0, 7);
+const PRZESUNIECIE = { poprzedni: -1, wystawienia: 0, nastepny: 1 } as const;
+
+/** Ostatni dzień okresu, za który jest faktura; `null`: to nie jest usługa za okres. */
+export function koniecOkresu(o: OdpowiedzOkres, dataWystawienia: string): string | null {
+  if (o.okres === 'nie') return null;
+  return o.okres === 'inny' ? o.do : monthRange(shiftMonth(miesiacDnia(dataWystawienia), PRZESUNIECIE[o.okres])).to;
+}
+
+/** Literówka w roku („2072”) wyniosłaby przychód z każdego oglądanego miesiąca, więc okres mieści się w dwóch latach od wystawienia. */
+export function okresDaleko(o: OdpowiedzOkres, dataWystawienia: string): boolean {
+  const rok = Number(dataWystawienia.slice(0, 4));
+  return o.okres === 'inny' && (Number(o.od.slice(0, 4)) < rok - 2 || Number(o.do.slice(0, 4)) > rok + 2);
+}
+
+// ─── Okres faktury ───────────────────────────────────────────────────────────
+
+export interface FakturaDoPytania {
+  numer: string;
+  dataWystawienia: string;
+  dataSprzedazy: string | null;
+}
+
+/** Miesiące od `a` do `b` w dowolnej kolejności; przy odległych (literówka w dacie sprzedaży) same końce. */
+function miesiaceMiedzy(a: string, b: string): string[] {
+  const [od, doMiesiaca] = a <= b ? [a, b] : [b, a];
+  const wynik = [od];
+  while (wynik.at(-1)! < doMiesiaca && wynik.length < 24) wynik.push(shiftMonth(wynik.at(-1)!, 1));
+  return wynik.at(-1) === doMiesiaca ? wynik : [od, doMiesiaca];
+}
+
+/** Ile miesięcy po wystawieniu może kończyć się okres: szablon miesięczny pyta o najwyżej następny miesiąc, faktura roczna o rok, pozostałe o kwartał. */
+export const DALEKO = { miesiac: 1, kwartal: 3, rok: 12 } as const;
+
+/**
+ * Bez odpowiedzi przychód może należeć do miesiąca sprzedaży, do miesiąca przed
+ * wystawieniem i do każdego, w którym może kończyć się okres (`daleko`), więc
+ * wszystkie mają brak, nigdy kwotę z samych dat.
+ */
+export function okresFaktury(f: FakturaDoPytania, powod: PowodOkresu, odpowiedz: OdpowiedzOkres | null, daleko: number = DALEKO.kwartal): OkresFaktury | null {
+  const wystawienie = miesiacDnia(f.dataWystawienia);
+  const sprzedaz = miesiacDnia(f.dataSprzedazy ?? f.dataWystawienia);
+  if (!odpowiedz) {
+    const miesiace = [...miesiaceMiedzy(shiftMonth(wystawienie, -1), shiftMonth(wystawienie, daleko)), ...miesiaceMiedzy(wystawienie, sprzedaz)];
+    return { stan: 'pytanie', numer: f.numer, powod, miesiace: [...new Set(miesiace)].sort() };
+  }
+  const dzien = koniecOkresu(odpowiedz, f.dataWystawienia);
+  if (dzien) return { stan: 'dzien', dzien };
+  return sprzedaz > wystawienie ? { stan: 'ksiegowa', numer: f.numer, miesiace: miesiaceMiedzy(wystawienie, sprzedaz) } : null;
+}
+
+/**
+ * Korekta idzie za okresem faktury: wystawiona, zanim się skończył, wchodzi razem
+ * z fakturą ostatniego dnia (R-0039-v4), a błąd rachunkowy zawsze (RP-KOR-01).
+ * Późniejsza zostaje w dniu wystawienia.
+ */
+export function okresKorekty(k: { dataWystawienia: string; bladRachunkowy: boolean }, pierwotna: OkresFaktury | null): OkresFaktury | null {
+  if (!pierwotna) return null;
+  if (pierwotna.stan === 'dzien') return k.bladRachunkowy || k.dataWystawienia <= pierwotna.dzien ? pierwotna : null;
+  const miesiac = miesiacDnia(k.dataWystawienia);
+  // Sprzedaż już była: korekta ma swój miesiąc bez względu na to, co ustali księgowa.
+  if (pierwotna.stan === 'ksiegowa' && !k.bladRachunkowy && miesiac > pierwotna.miesiace.at(-1)!) return null;
+  return { ...pierwotna, miesiace: [...new Set([...pierwotna.miesiace, miesiac])].sort() };
+}
+
+const POWODY: Readonly<Record<PowodOkresu, string>> = {
+  cykliczna: 'jest fakturą cykliczną',
+  najem: 'ma stawkę najmu',
+  import: 'ma w pliku z KSeF okres sprzedaży zamiast dnia',
+  sprzedaz_pozniej: 'ma dzień sprzedaży z miesiąca późniejszego niż wystawienie',
+  korekta: 'poprawia fakturę, której FaktWay nie odnalazł',
+};
+
+/** Braki faktury bez ustalonego okresu, po jednym na miesiąc, do którego przychód może należeć; `null`: okres nie przeszkadza. */
+export function brakiOkresuFaktury(f: { numer: string; dataWystawienia: string; okres?: OkresFaktury | null }, dzienZDat: string): { dzien: string; komunikat: string }[] | null {
+  const o = f.okres;
+  if (!o || o.stan === 'dzien') return null;
+  const czyja = o.numer === f.numer ? `${o.stan === 'pytanie' && o.powod === 'korekta' ? 'Korekta' : 'Faktura'} ${f.numer}` : `Korekta ${f.numer} dotyczy faktury ${o.numer}, która`;
+  return o.miesiace.map((m) => {
+    // Miesiąc wcześniejszy kończyłby się ostatnim dniem okresu, późniejszy zaczyna się od niewiadomej.
+    const dzien = m === miesiacDnia(dzienZDat) ? dzienZDat : m < miesiacDnia(dzienZDat) ? monthRange(m).to : monthRange(m).from;
+    const komunikat =
+      o.stan === 'pytanie'
+        ? `${czyja} ${POWODY[o.powod]}, a nie wiadomo, za jaki okres. Przychód z usługi rozliczanej okresami powstaje ostatniego dnia okresu, ` +
+          `więc tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, dopóki nie ma odpowiedzi. ` +
+          'Pytanie o okres jest w najnowszej aplikacji FaktWay na telefonie, w Księgowości, na ekranie księgi.'
+        : `${czyja} ${POWODY.sprzedaz_pozniej}, a według odpowiedzi to nie jest usługa za okres. Miesiąc przychodu ustala wtedy księgowa, ` +
+          `więc tego miesiąca (${monthLabel(m)}) FaktWay nie liczy. Policzymy go ręcznie po zgłoszeniu w Pomocy, a odpowiedź można zmienić w aplikacji na telefonie.`;
+    return { dzien, komunikat };
+  });
+}
+
+/** Uwaga wiersza (K_10 ewidencji, K_17 KPiR), gdy dzień przychodu wynika z okresu, a nie z dat na fakturze. */
+export const uwagaOkresu = (o: OkresFaktury | null | undefined, dzienZDat: string): string[] =>
+  o?.stan === 'dzien' && o.dzien !== dzienZDat ? [`Usługa za okres do ${formatIsoDatePl(o.dzien)}`] : [];
+
+// ─── Pytanie dla telefonu ────────────────────────────────────────────────────
+
+/** Pytanie znalezione przy odczycie roku; `miesiace`: gdzie je pokazać (także po odpowiedzi, żeby dało się ją zmienić). */
+export interface Pytanie {
+  rodzaj: RodzajPytania;
+  dotyczy: Extract<DotyczyPytania, 'faktura' | 'szablon'>;
+  dotyczyId: string;
+  faktura: FakturaDoPytania;
+  /** Okres z pliku KSeF (`fa3_data.saleDates.period`). */
+  okresZPliku: { od: string; do: string } | null;
+  /** Pytanie przy korekcie, której faktury nie odnaleziono: okres dotyczy poprawianej faktury. */
+  korekta?: true;
+  odpowiedz: OdpowiedzOkres | null;
+  miesiace: string[];
+}
+
+/** Pytania miesiąca, każde raz: faktury z jednego szablonu mają jedno. Bez odpowiedzi stoją pierwsze. */
+export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): Pytanie[] {
+  const wynik = new Map<string, Pytanie>();
+  for (const p of pytania) {
+    const klucz = kluczOdpowiedzi(p.dotyczy, p.dotyczyId);
+    if (p.miesiace.includes(miesiac) && !wynik.has(klucz)) wynik.set(klucz, p);
+  }
+  return [...wynik.values()].sort((a, b) => Number(a.odpowiedz !== null) - Number(b.odpowiedz !== null) || a.faktura.dataWystawienia.localeCompare(b.faktura.dataWystawienia));
+}
+
+export const kluczOdpowiedzi = (dotyczy: DotyczyPytania, id: string) => `${dotyczy}:${id}`;
+
+export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {
+  const szablon = p.dotyczy === 'szablon';
+  const { numer, dataWystawienia } = p.faktura;
+  const nazwa = (przesuniecie: number) => (szablon ? '' : ` (${monthLabel(shiftMonth(miesiacDnia(dataWystawienia), przesuniecie))})`);
+  const opcje = [
+    { wartosc: 'wystawienia', nazwa: `Za miesiąc wystawienia${nazwa(0)}` },
+    { wartosc: 'poprzedni', nazwa: `Za poprzedni miesiąc${nazwa(-1)}` },
+    { wartosc: 'nastepny', nazwa: `Za następny miesiąc${nazwa(1)}` },
+    ...(szablon ? [] : [{ wartosc: 'inny', nazwa: 'Za inny okres' }]),
+    { wartosc: 'nie', nazwa: 'To nie jest usługa za okres' },
+  ];
+  const o = p.odpowiedz;
+  return {
+    rodzaj: p.rodzaj,
+    dotyczy: p.dotyczy,
+    dotyczyId: p.dotyczyId,
+    tytul: `${p.korekta ? 'Korekta' : 'Faktura'} ${numer} z ${formatIsoDatePl(dataWystawienia)}`,
+    tresc: szablon
+      ? 'Za jaki miesiąc są faktury z tego szablonu? Odpowiedź obowiązuje też następne faktury.'
+      : (p.korekta ? 'Za jaki okres jest usługa z faktury, którą poprawia ta korekta?' : 'Za jaki okres jest ta usługa, na przykład czynsz albo abonament?') +
+        (p.okresZPliku ? ` W pliku z KSeF jest okres od ${formatIsoDatePl(p.okresZPliku.od)} do ${formatIsoDatePl(p.okresZPliku.do)}.` : ''),
+    pola: [
+      { klucz: 'okres', rodzaj: 'wybor', etykieta: 'Okres', opcje },
+      ...(szablon ? [] : [{ klucz: 'od', kluczDo: 'do', rodzaj: 'okres' as const, etykieta: 'Okres usługi', gdy: { klucz: 'okres', wartosc: 'inny' } }]),
+    ],
+    odpowiedz: o ? ({ ...o } as Record<string, string>) : null,
+    odpowiedzTekst: !o ? null : o.okres === 'inny' ? `Za okres od ${formatIsoDatePl(o.od)} do ${formatIsoDatePl(o.do)}` : opcje.find((x) => x.wartosc === o.okres)!.nazwa,
+  };
+}
