@@ -261,21 +261,22 @@ function powodyKorekt(faktury: readonly DopasowanaFaktura[]): (f: FakturaKsef) =
 // ─── Miesiąc faktury, której w pliku nie ma ─────────────────────
 
 /** Czy sprzedaż może należeć do miesiąca pliku. Gdy miesiąc zależy od czegoś, czego nie znamy, to tak. */
-function mozeNalezec(f: FakturaKsef, miesiac: string, dzienZWystawienia: boolean): boolean {
+function mozeNalezec(f: FakturaKsef, miesiac: string, potwierdzone: boolean): boolean {
   const numer = miesiacNumeru(f);
   if (f.korekta) return miesiacZ(f.dataWystawienia) === miesiac || numer === miesiac;
   const dostawa = dzienDostawy(f);
   if (!f.tresc || dostawa === null || numer === null || f.tresc.rodzaj !== 'VAT' || f.tresc.metodaKasowa) return true;
-  if (f.tresc.dostawa === 'brak' && !dzienZWystawienia) return true;
+  if (f.tresc.dostawa === 'brak' && !potwierdzone) return true;
   const miesiace = [miesiacZ(f.dataWystawienia), miesiacZ(dostawa), numer].sort();
   return miesiace[0] <= miesiac && miesiac <= miesiace[2];
 }
 
 /**
  * Faktura, której nie ma w pliku i która do niego nie należy: wpis poza listą różnic. `null`: ma stać na liście.
- * `dzienZWystawienia`: fakturę bez dnia dostawy wolno liczyć z dnia wystawienia (spółka: dopiero po potwierdzeniu biura).
+ * `potwierdzone`: spółka ma potwierdzenia o spółce i o sprzedaży. Bez nich dzień dostawy nie przesądza o miesiącu
+ * (metoda kasowa, art. 19a ust. 5), więc faktura, która może należeć do miesiąca pliku, zostaje na liście.
  */
-function pozaMiesiacem(f: FakturaKsef, miesiac: string, naLiscie: boolean, dzienZWystawienia: boolean): Pick<FakturaPozaMiesiacem, 'miesiac' | 'tekst'> | null {
+function pozaMiesiacem(f: FakturaKsef, miesiac: string, naLiscie: boolean, potwierdzone: boolean): Pick<FakturaPozaMiesiacem, 'miesiac' | 'tekst'> | null {
   const inne = `wystawiona ${formatIsoDatePl(f.dataWystawienia)}`;
   if (f.kierunek === 'zakupy') {
     const numer = miesiacNumeru(f);
@@ -285,12 +286,12 @@ function pozaMiesiacem(f: FakturaKsef, miesiac: string, naLiscie: boolean, dzien
   }
   const dostawa = dzienDostawy(f);
   const bezDnia = f.tresc?.dostawa === 'brak';
-  if (naLiscie && dostawa !== null && (!bezDnia || dzienZWystawienia)) {
+  if (naLiscie && dostawa !== null && potwierdzone) {
     const wlasciwy = miesiacZ(dostawa);
     const wedlug = bezDnia ? 'na fakturze nie ma dnia dostawy, a według dnia wystawienia' : 'według dnia dostawy';
     return wlasciwy === miesiac ? null : { miesiac: wlasciwy, tekst: `${wedlug} (${formatIsoDatePl(dostawa)}) należy do ${miesiacSlownie(wlasciwy)}` };
   }
-  if (mozeNalezec(f, miesiac, dzienZWystawienia)) return null;
+  if (mozeNalezec(f, miesiac, potwierdzone)) return null;
   return {
     miesiac: null,
     tekst: `${f.korekta ? 'korekta' : 'faktura'} ${inne} ma daty spoza miesiąca tego pliku${bezDnia ? ' i nie ma dnia dostawy' : ''}; jej miesiąca program nie ustala`,
@@ -329,10 +330,9 @@ function werdykt(f: FakturaKsef, wPliku: KwotyGr | null, miesiac: string): Werdy
     // W pliku jest tylko podatek do odliczenia. Kwota poniżej zera nie jest częścią podatku z faktury.
     if (wPliku.vatGr > f.vatGr) return niezgodne;
     if (wPliku.vatGr < 0) return doSprawdzenia(wPliku, ['VAT w pliku jest ujemny, a na fakturze dodatni'], true);
-    return {
-      wynik: 'informacja', kod: 'nizszy_vat', tytul: 'informacja: niższy VAT w pliku',
-      powody: [`VAT w pliku jest niższy niż na fakturze; odliczenie bywa częściowe${inneNetto ? ', ale inne jest też netto' : ''}`],
-    };
+    // Reguła nie mówi, co przy niższym VAT i innym netto naraz.
+    if (inneNetto) return doSprawdzenia(wPliku, ['w pliku jest niższy VAT i inne netto niż na fakturze'], true);
+    return { wynik: 'informacja', kod: 'nizszy_vat', tytul: 'informacja: niższy VAT w pliku', powody: ['VAT w pliku jest niższy niż na fakturze; odliczenie bywa częściowe'] };
   }
   return inneNetto ? doSprawdzenia(wPliku, ['VAT jest ten sam, a netto w pliku inne'], true) : zgodne;
 }

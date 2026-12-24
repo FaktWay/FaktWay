@@ -233,7 +233,7 @@ function bezKopii(faktury: readonly FakturaKsef[]): Map<string, FakturaKsef> {
   const jednaTresc = (grupa: FakturaKsef[]): Partial<FakturaKsef> => {
     if (grupa.length === 1) return {};
     const znane = grupa.filter((f) => f.tresc);
-    const jedna = new Set(znane.map((f) => JSON.stringify([f.tresc, f.dataWystawienia]))).size === 1 && znane[0].dataWystawienia === grupa[0].dataWystawienia;
+    const jedna = new Set(znane.map((f) => JSON.stringify(f.tresc))).size === 1 && grupa.every((f) => f.dataWystawienia === grupa[0].dataWystawienia);
     const cele = new Set(grupa.map((f) => f.korygowanyNumerKsef ?? null).filter((n) => n !== null));
     return { tresc: jedna ? znane[0].tresc : null, korekta: grupa.some((f) => f.korekta), korygowanyNumerKsef: cele.size === 1 ? [...cele][0] : null };
   };

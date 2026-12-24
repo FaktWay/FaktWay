@@ -33,7 +33,7 @@ const plik = (sprzedaz: WierszSprzedazyJpkV7m[] = [], zakupy: WierszZakupuJpkV7m
   sprzedaz: sprzedaz.map((w, i) => ({ ...w, lp: i + 1 })), zakupy: zakupy.map((w, i) => ({ ...w, lp: i + 1 })),
 });
 function dopasuj(faktury: FakturaKsef[], p: PlikJpkV7m, rodzaj: 'spolka' | 'dzialalnosc' | null = 'spolka') {
-  const w = porownajZJpk({ nip: NIP, miesiac: `2027-0${p.naglowek.miesiac}`, faktury, rodzaj }, p);
+  const w = porownajZJpk({ nip: NIP, miesiac: `2027-${String(p.naglowek.miesiac).padStart(2, '0')}`, faktury, rodzaj }, p);
   if (!w.ok) throw new Error(w.komunikat);
   return w.dopasowanie;
 }
@@ -107,7 +107,7 @@ describe('ocenJpk: zakupy w pliku za styczeń', () => {
 
   it.each([
     [{ vatGr: 17_250 }, 'informacja'], [{ vatGr: 0 }, 'informacja'], [{ vatGr: 34_501 }, 'niezgodne_kwoty'],
-    [{ nettoGr: 150_001 }, 'do_sprawdzenia'], [{ vatGr: -1 }, 'do_sprawdzenia'],
+    [{ nettoGr: 150_001 }, 'do_sprawdzenia'], [{ vatGr: -1 }, 'do_sprawdzenia'], [{ nettoGr: 75_000, vatGr: 17_250 }, 'do_sprawdzenia'],
   ] as const)('inna kwota %o: %s', (zmiana, wynik) => {
     const f = zakup(1, { wyst: '2027-01-10', netto: 150_000, vat: 34_500 });
     const w = jedna(f, plik([], [wZ(f, zmiana)]));
@@ -195,12 +195,18 @@ describe('ocenJpk: faktury z innego miesiąca', () => {
   it('faktura z 3.02 za dostawę z 30.01: brak w styczniu to błąd, brak w lutym to nie różnica', () => {
     const f = faktura(1, { wyst: '2027-02-03', dostawa: '2027-01-30' });
     expect(jedna(f, plik()).po.kod).toBe('brak_w_pliku');
-    for (const p of [BRAK_POTWIERDZEN, PELNE]) {
-      const luty = ocenJpk(dopasuj([f], plik([], [], 2)), p);
-      expect(luty.faktury).toEqual([]);
-      expect(luty.pozaMiesiacem).toMatchObject([{ numerKsef: f.numerKsef, miesiac: '2027-01' }]);
-      expect(luty.pozaMiesiacem[0].tekst).toContain('stycznia 2027 r.');
+    const d = dopasuj([f], plik([], [], 2));
+    const luty = ocenJpk(d, PELNE);
+    expect(luty.faktury).toEqual([]);
+    expect(luty.pozaMiesiacem).toMatchObject([{ numerKsef: f.numerKsef, miesiac: '2027-01' }]);
+    expect(luty.pozaMiesiacem[0].tekst).toContain('stycznia 2027 r.');
+    // Przy metodzie kasowej albo najmie mogłaby należeć do lutego, a wyklucza to dopiero biuro.
+    for (const p of [BRAK_POTWIERDZEN, { ...PELNE, spolka: false }, { ...PELNE, sprzedaz: false }]) {
+      expect(ocenJpk(d, p)).toMatchObject({ faktury: [{ wynik: 'do_sprawdzenia', tytul: 'brak w pliku, do sprawdzenia' }], pozaMiesiacem: [] });
     }
+    // Żadna data nie jest z miesiąca pliku: nie różnica, a miesiąc program podaje dopiero po potwierdzeniu.
+    const g = dopasuj([faktura(1, { wyst: '2026-12-10' })], plik());
+    expect([BRAK_POTWIERDZEN, PELNE].map((p) => ocenJpk(g, p).pozaMiesiacem.map((x) => x.miesiac))).toEqual([[null], ['2026-12']]);
   });
 
   it('bez dnia dostawy na fakturze miesiąc zna dopiero biuro: przed potwierdzeniem do sprawdzenia', () => {
@@ -346,6 +352,8 @@ describe('dopasowanie: ta sama faktura dwa razy w bazie', () => {
   it('znana treść jednej kopii wystarcza, dwie różne to treść nieznana', () => {
     const f = S();
     expect(jedna(f, plik([wS(f)]), [{ ...f, tresc: null }]).po.wynik).toBe('zgodne');
-    expect(jedna(f, plik([wS(f)]), [{ ...f, tresc: tresc('2026-12-31') }]).po.powody.join()).toMatch(/nie zna treści/);
+    for (const kopia of [{ tresc: tresc('2026-12-31') }, { tresc: null, dataWystawienia: '2027-01-11' }]) {
+      expect(jedna(f, plik([wS(f)]), [{ ...f, ...kopia }]).po.powody.join()).toMatch(/nie zna treści/);
+    }
   });
 });
