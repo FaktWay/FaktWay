@@ -7,12 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * Z-101: pole „Sprzedawca spoza Polski” przy koszcie i zapis odpowiedzi. Prawdziwe: `ExpenseEditForm`
  * i `reviewExpense`. Atrapy: akcja serwera, router, lista wyboru (zwykły `select`), baza i dziennik.
  */
-const m = vi.hoisted(() => ({ review: vi.fn(), audit: vi.fn(), wiersz: {} as Record<string, unknown>, zapis: [] as Record<string, unknown>[] }));
+const m = vi.hoisted(() => ({ review: vi.fn(), audit: vi.fn(), wiersz: {} as Record<string, unknown>, zapis: [] as Record<string, unknown>[], rpc: vi.fn(), sesja: vi.fn() }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/app/actions/expenses', () => ({ deleteExpenseAction: vi.fn(), reviewExpenseAction: m.review }));
+vi.mock('@/lib/supabase/auth-context', () => ({ requireUserAndActiveOrg: m.sesja }));
 vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit }));
 vi.mock('@/components/ui/select', () => {
   const dzieci = ({ children }: { children?: ReactNode }) => <>{children}</>;
@@ -44,6 +45,8 @@ const koszt = (pola: Partial<Koszt> = {}): Koszt => ({
   source_file_mime: null, source_file_path: null, created_at: '2027-01-12T10:00:00Z', created_by: null, updated_at: '2027-01-12T10:00:00Z', ...pola,
 });
 
+/** Odpowiedź `pojazd_z_ue_stan` (00258): kto otworzył koszt. */
+const STAN = (pola: Record<string, unknown> = {}) => ({ data: [{ stan: 'zwykly', ma_biuro: false, moze_zmienic: true, moze_zamknac: true, ...pola }], error: null });
 let host: HTMLDivElement;
 let root: Root;
 const pokaz = (expense: Koszt, pytaj = true) =>
@@ -65,6 +68,7 @@ beforeEach(() => {
   m.review.mockReset().mockResolvedValue({ success: true });
   m.audit.mockReset();
   m.zapis = [];
+  m.rpc.mockReset().mockResolvedValue(STAN());
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
 });
@@ -102,13 +106,17 @@ describe('rozpoznanie', () => {
     expect(rozpoznajZakupZZagranicy(doRozpoznania(pola, odczyt))).toBe(oczekiwane);
   });
 
-  it('pole przy koszcie: także przy ręcznym koszcie bez VAT i bez NIP, ale nie przy polskim NIP, VAT ani KSeF', () => {
-    const reczny = { ocr_extracted_data: null, vat_rate: null };
-    expect(czyPytacOSprzedawce(doRozpoznania(reczny))).toBe(true);
-    expect(czyPytacOSprzedawce(doRozpoznania({}, { zakup_z_zagranicy: 'nie' }))).toBe(true);
-    expect(czyPytacOSprzedawce(doRozpoznania({ ...reczny, seller_nip: POLSKI_NIP }))).toBe(false);
-    expect(czyPytacOSprzedawce(doRozpoznania({ ...reczny, vat_amount: 23 }))).toBe(false);
-    expect(czyPytacOSprzedawce(doRozpoznania({ source: 'ksef_inbox', ksef_invoice_id: 'k1' }))).toBe(false);
+  it.each([
+    ['koszt ręczny bez VAT i bez NIP', { ocr_extracted_data: null, vat_rate: null }, {}, true],
+    ['po odpowiedzi', { seller_nip: POLSKI_NIP }, { currency: 'PLN', zakup_z_zagranicy: 'nie' }, true],
+    ['kraj kupującego wzięty za kraj sprzedawcy', {}, { seller_country: 'PL', vat_amount: 0 }, true],
+    ['VAT, którego nie ma, widziany przez odczyt i wyzerowany', {}, { seller_country: 'IE', vat_amount: 46 }, true],
+    ['NIP kupującego wzięty za NIP sprzedawcy', { seller_nip: POLSKI_NIP }, {}, true],
+    ['polska firma z NIP, w złotych', { seller_nip: POLSKI_NIP }, { currency: 'PLN' }, false],
+    ['zwykła faktura z VAT, w złotych', { vat_amount: 23 }, { currency: 'PLN' }, false],
+    ['koszt z KSeF', { source: 'ksef_inbox', ksef_invoice_id: 'k1' }, {}, false],
+  ] as [string, Partial<Koszt>, Record<string, unknown>, boolean][])('pole przy koszcie, %s: %o %o', (_nazwa, pola, odczyt, widac) => {
+    expect(czyPytacOSprzedawce(doRozpoznania(pola, odczyt))).toBe(widac);
   });
 });
 
@@ -146,10 +154,26 @@ describe('formularz kosztu', () => {
     expect(await zapisz()).toMatchObject({ sellerAbroad: 'nie' });
   });
 
+  it('źle odczytany dzień usługi da się poprawić i usunąć, a bez zmiany nie idzie do zapisu', async () => {
+    await pokaz(koszt({ ocr_extracted_data: { ...ODCZYT, service_date: '2026-10-12' } }));
+    const pole = host.querySelector<HTMLInputElement>('#expense-service-date')!;
+    const wpisz = (v: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pole, v);
+        pole.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    expect(pole.value).toBe('2026-10-12');
+    expect(await zapisz()).not.toHaveProperty('serviceDate');
+    await wpisz('2027-01-12');
+    expect(await zapisz()).toMatchObject({ serviceDate: '2027-01-12' });
+    await wpisz('');
+    expect(await zapisz()).toMatchObject({ serviceDate: null });
+  });
+
   it.each([
     ['klient firmy z biurem', koszt(), false],
-    ['polski NIP', koszt({ seller_nip: POLSKI_NIP }), true],
-    ['VAT na dokumencie', koszt({ vat_amount: 80 }), true],
+    ['polski NIP w złotych', koszt({ seller_nip: POLSKI_NIP, ocr_extracted_data: { currency: 'PLN' } }), true],
+    ['VAT na dokumencie w złotych', koszt({ vat_amount: 80, ocr_extracted_data: { currency: 'PLN' } }), true],
     ['koszt z KSeF', koszt({ source: 'ksef_inbox', ksef_invoice_id: 'f-1' }), true],
   ])('%s: bez pytania', async (_nazwa, expense, pytaj) => {
     await pokaz(expense, pytaj);
@@ -159,6 +183,7 @@ describe('formularz kosztu', () => {
 
 it.each([
   ['firma bez biura', { stan: 'zwykly', maBiuro: false, mozeZmienic: true, mozeZamknac: true }, true],
+  ['pracownik bez roli', { stan: 'zwykly', maBiuro: false, mozeZmienic: false, mozeZamknac: false }, false],
   ['klient firmy z biurem', { stan: 'zwykly', maBiuro: true, mozeZmienic: true, mozeZamknac: false }, false],
   ['pracownik biura poprawia źle odczytany kraj', { stan: 'zwykly', maBiuro: true, mozeZmienic: true, mozeZamknac: true }, true],
   ['samochód z UE', { stan: 'czeka', maBiuro: false, mozeZmienic: true, mozeZamknac: true }, false],
@@ -167,6 +192,7 @@ it.each([
 
 describe('zapis odpowiedzi', () => {
   const supabase = {
+    rpc: m.rpc,
     from: () => {
       let zmiana: Record<string, unknown> | null = null;
       const q = {
@@ -183,14 +209,23 @@ describe('zapis odpowiedzi', () => {
   it('dochodzi obok odczytu dokumentu i zostawia ślad w dzienniku', async () => {
     m.wiersz = koszt() as unknown as Record<string, unknown>;
     expect(await odpowiedz({ sellerAbroad: 'tak' })).toEqual({ success: true });
-    expect(m.zapis[0]!.ocr_extracted_data).toEqual({ ...ODCZYT, zakup_z_zagranicy: 'tak' });
-    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'expense.seller_abroad_answered', entityId: 'k-1', metadata: { z: null, na: 'tak' } }));
+    expect(m.zapis[0]!.ocr_extracted_data).toEqual({ ...ODCZYT, zakup_z_zagranicy: 'tak', service_date: null });
+    expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'expense.foreign_purchase_changed', entityId: 'k-1',
+      metadata: { rozpoznanie: 'pytanie', z: { odpowiedz: null, dzienUslugi: null }, na: { odpowiedz: 'tak', dzienUslugi: null } },
+    }));
+  });
+
+  it.each(['2027-01-12', null])('dzień usługi %s zastępuje odczytany, odpowiedź zostaje', async (serviceDate) => {
+    m.wiersz = koszt({ ocr_extracted_data: { ...ODCZYT, zakup_z_zagranicy: 'tak', service_date: '2026-10-12' } }) as unknown as Record<string, unknown>;
+    expect(await odpowiedz({ serviceDate })).toEqual({ success: true });
+    expect(m.zapis[0]!.ocr_extracted_data).toEqual({ ...ODCZYT, zakup_z_zagranicy: 'tak', service_date: serviceDate });
+    expect(m.audit).toHaveBeenCalledTimes(1);
   });
 
   it('koszt ręczny bez odczytu dostaje samo pole', async () => {
     m.wiersz = koszt({ source: 'manual', ocr_extracted_data: null }) as unknown as Record<string, unknown>;
     await odpowiedz({ sellerAbroad: 'tak' });
-    expect(m.zapis[0]!.ocr_extracted_data).toEqual({ zakup_z_zagranicy: 'tak' });
+    expect(m.zapis[0]!.ocr_extracted_data).toEqual({ zakup_z_zagranicy: 'tak', service_date: null });
   });
 
   it('razem z potwierdzeniem złotych: zostają oba ślady', async () => {
@@ -203,11 +238,42 @@ describe('zapis odpowiedzi', () => {
     ['bez odpowiedzi', { notes: 'x' }],
     ['ponowienie tej samej', { sellerAbroad: 'tak' }],
     ['wartość spoza listy', { sellerAbroad: true }],
+    ['dzień, którego nie ma w kalendarzu', { serviceDate: '2027-02-30' }],
   ])('%s: odczytu nie rusza i nie pisze do dziennika', async (_nazwa, updates) => {
     m.wiersz = koszt({ ocr_extracted_data: { ...ODCZYT, zakup_z_zagranicy: 'tak' } }) as unknown as Record<string, unknown>;
     expect(await odpowiedz(updates)).toEqual({ success: true });
     expect(m.zapis[0]).not.toHaveProperty('ocr_extracted_data');
     expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('od wyboru w formularzu przez prawdziwą akcję serwera do bazy', async () => {
+    const { reviewExpenseAction } = await vi.importActual<typeof import('@/app/actions/expenses')>('@/app/actions/expenses');
+    m.sesja.mockResolvedValue({ supabase, user: { id: 'u-1' }, tenantId: 'firma-a', role: 'owner' });
+    m.review.mockImplementation(reviewExpenseAction);
+    m.wiersz = koszt() as unknown as Record<string, unknown>;
+    await pokaz(koszt());
+    await wybierz('tak');
+    await zapisz();
+    expect(m.zapis[0]!.ocr_extracted_data).toMatchObject({ ...ODCZYT, zakup_z_zagranicy: 'tak' });
+  });
+
+  it.each([
+    ['klient firmy z biurem', STAN({ ma_biuro: true, moze_zamknac: false }), 'refused'],
+    ['pracownik bez roli', STAN({ moze_zmienic: false, moze_zamknac: false }), 'refused'],
+    ['samochód z UE', STAN({ stan: 'czeka' }), 'refused'],
+    ['błąd odczytu uprawnień', { data: null, error: { message: 'x' } }, 'read_failed'],
+  ])('%s: serwer odmawia i niczego nie zapisuje', async (_nazwa, stan, reason) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.rpc.mockResolvedValue(stan);
+    m.wiersz = koszt() as unknown as Record<string, unknown>;
+    for (const zmiana of [{ sellerAbroad: 'nie' }, { serviceDate: '2027-01-12' }]) {
+      expect(await odpowiedz(zmiana)).toMatchObject({ success: false, reason });
+    }
+    expect(m.zapis).toEqual([]);
+    // Zwykła poprawka kosztu nie pyta o te uprawnienia.
+    m.rpc.mockClear();
+    expect(await odpowiedz({ notes: 'x' })).toEqual({ success: true });
+    expect(m.rpc).not.toHaveBeenCalled();
   });
 
   it('koszt z KSeF odrzuca to pole', async () => {
