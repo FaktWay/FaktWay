@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import type { Forma, WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -12,6 +13,9 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * Z-106 (art. 22d ust. 1 ustawy o PIT, R-0093-v3): zakup rzeczy droższej niż 10 000 zł czeka na decyzję,
  * czy to środek trwały. Prawdziwe odczyty na bazie w pamięci; kto decyduje: tests/rls-srodek-trwaly.test.ts.
  */
+const m = vi.hoisted(() => ({ wlaczony: true }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
+
 const FIRMA = 'firma-a';
 const ZWOLNIONA = 'art. 113 ust. 1 ustawy o VAT';
 const profil = (forma: Forma): WersjaProfilu => ({
@@ -61,6 +65,7 @@ const eksportVat = () =>
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   zBiurem = true;
+  m.wlaczony = true;
   tabele = {
     tenants: [{ id: FIRMA, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null }],
     expenses: [zakup(12_000), koszt('zwykly')],
@@ -122,6 +127,8 @@ describe('próg 10 000 zł', () => {
     ['czynny podatnik VAT, netto', null, zakup(10_000.01), true],
     ['zwolniony z VAT, brutto', ZWOLNIONA, koszt('serwer', { net_amount: 8_130.08, vat_amount: 1_869.92, gross_amount: 10_000, vat_deductible_amount: 0 }), false],
     ['zwolniony z VAT, brutto', ZWOLNIONA, koszt('serwer', { net_amount: 8_130.09, vat_amount: 1_869.92, gross_amount: 10_000.01, vat_deductible_amount: 0 }), true],
+    ['zwolniony z art. 43, brutto', 'art. 43 ust. 1 pkt 19 ustawy o VAT', zakup(9_000, { vat_deductible_amount: 0 }), true],
+    ['połowa VAT nieodliczona: w KPiR byłoby 10 592,50 zł', null, zakup(9_500, { vat_deductible_amount: 1_092.5 }), true],
   ])('%s (%s)', async (_opis, podstawa, k, wynik) => {
     tabele.tenants![0]!.vat_exemption_basis = podstawa;
     expect(await czeka(k)).toBe(wynik);
@@ -153,7 +160,8 @@ describe('działa jak dotąd', () => {
   it('towary i materiały (kolumna 10), wynagrodzenia (kolumna 12) i koszt z grudnia 2026 r.', async () => {
     expect(await czeka(zakup(12_000, { kpir_column: 'col_10' }))).toBe(false);
     tabele.expenses = [zakup(12_000, { kpir_column: 'col_12' })];
-    expect((await kpir()).braki).toEqual([]);
+    const w = await czytajKpir(klient(), FIRMA, 2027, { wersje: [profil('skala')] });
+    expect(w.ok && [w.kpir.wiersze.map((x) => x.kwoty.k12), w.kpir.braki]).toEqual([[1_200_000], []]);
     expect(await czeka(zakup(12_000, { issue_date: '2026-12-31' }))).toBe(false);
     expect(await czeka(zakup(12_000, { issue_date: '2027-01-01' }), 'liniowy')).toBe(true);
   });
@@ -165,9 +173,62 @@ describe('działa jak dotąd', () => {
   });
 });
 
+it('samochód z Polski ze zdjęcia czeka, choć automat dał kategorię „Paliwo” od słowa „diesel”', async () => {
+  const auto = zakup(100_000, { source: 'ocr_photo', category_label: 'Paliwo', ocr_extracted_data: { seller_country: 'PL', vehicle_purchase: true } });
+  expect(await czeka(auto)).toBe(true);
+});
+
+it('kopia środka trwałego: ten sam dokument drugi raz dalej zatrzymuje księgę', async () => {
+  const numer = { document_number: 'FV/12', seller_nip: '5252241585' };
+  tabele.expenses = [zakup(12_000, numer), zakup(12_000, { ...numer, id: 'kopia', category_label: 'Usługi obce', source: 'ocr_photo' })];
+  tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+  expect(await czytajKpir(klient(), FIRMA, 2027, { wersje: [profil('skala')] })).toMatchObject({ ok: false, komunikat: expect.stringContaining('w kosztach 2 razy') });
+});
+
+/** Psuje tylko odczyt decyzji, nie samochodów z UE z tej samej tabeli. */
+const bezDecyzji = () => {
+  const dobry = klient();
+  return {
+    ...dobry,
+    from: (t: string) => {
+      const q = dobry.from(t);
+      return t !== 'pojazdy_z_ue' ? q : { select: (k: string) => { if (k.includes('srodek_trwaly')) throw new Error('awaria'); return q.select(k); } };
+    },
+  } as unknown as SupabaseClient;
+};
+
 it('błąd odczytu decyzji zatrzymuje księgę, zamiast wpisać cenę w koszty', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const zwykly = klient();
-  const pada = { ...zwykly, from: (t: string) => (t === 'pojazdy_z_ue' ? { select: () => { throw new Error('awaria'); } } : zwykly.from(t)) } as unknown as SupabaseClient;
-  expect((await czytajKpir(pada, FIRMA, 2027, { wersje: [profil('skala')] })).ok).toBe(false);
+  expect((await czytajKpir(bezDecyzji(), FIRMA, 2027, { wersje: [profil('skala')] })).ok).toBe(false);
+});
+
+describe('karta przy koszcie', () => {
+  const PRAWO = { data: [{ ma_biuro: true, moze: false }], error: null };
+  const karta = (k: Row, client: SupabaseClient = klient(), prawo: unknown = PRAWO) =>
+    czytajDecyzjePrzyKoszcie({ ...client, rpc: async () => prawo }, FIRMA, k as never);
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+  });
+
+  it('jest przy każdym koszcie, który czeka albo ma decyzję, z prawem z bazy', async () => {
+    expect(await karta(zakup(12_000))).toEqual({ stan: 'czeka', brutto: 14_760, maBiuro: true, moze: false });
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await karta(zakup(12_000))).toMatchObject({ stan: 'srodek_trwaly' });
+  });
+
+  it('nie ma jej poniżej progu, poza KPiR, przy ryczałcie i bez modułu księgowości', async () => {
+    expect(await karta(zakup(10_000))).toBeNull();
+    expect(await karta(zakup(12_000, { is_deductible: false }))).toBeNull();
+    m.wlaczony = false;
+    expect(await karta(zakup(12_000))).toBeNull();
+    m.wlaczony = true;
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect(await karta(zakup(12_000))).toBeNull();
+  });
+
+  it('błąd odczytu decyzji albo prawa to „blad”, nie brak karty', async () => {
+    expect(await karta(zakup(12_000), bezDecyzji())).toBe('blad');
+    expect(await karta(zakup(12_000), klient(), { data: null, error: { message: 'x' } })).toBe('blad');
+  });
 });

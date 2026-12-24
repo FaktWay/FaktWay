@@ -82,7 +82,7 @@ BEGIN
 
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (v_tenant, v_user, 'expense.fixed_asset_decided', 'expense', p_expense_id,
-          jsonb_build_object('z', v_jest.decyzja, 'na', p_decyzja));
+          jsonb_build_object('z', v_jest.decyzja, 'na', p_decyzja, 'brutto', v_brutto));
   RETURN 'zapisano';
 END;
 $$;

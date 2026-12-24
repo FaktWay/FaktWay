@@ -134,7 +134,8 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number, wer
   }
   // F11-C1: KPiR ma jeden wiersz na dowód; ten sam dokument dwa razy to podwójny koszt
   // (np. zdjęcie i ta sama faktura ze Skrzynki). Klucz wspólny z eksportem (FZ-022).
-  const dubel = zdublowanyDokument(widoczne);
+  // Szukany także wśród zakupów powyżej 10 000 zł (Z-106): kopia środka trwałego nie może wejść w koszty po cichu.
+  const dubel = zdublowanyDokument(doKsiegi);
   if (dubel) return { komunikat: komunikatDublaKosztu(dubel) };
 
   // Numer KSeF faktury, z której powstał koszt (K_3B), tą samą drogą co eksport.

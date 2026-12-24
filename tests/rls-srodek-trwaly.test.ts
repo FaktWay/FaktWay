@@ -128,7 +128,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     for (const osoba of ['ksiegowa', 'pracownik'] as const) expect(await decyduj(osoba, SAMA, k, 'srodek_trwaly')).toBe('42501');
     expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
     expect(await decyduj('administrator', SAMA, k, 'srodek_trwaly')).toBe('zapisano');
-    expect(await dziennik(k)).toEqual([[id.wlasciciel, { z: null, na: 'zwykly_koszt' }], [id.administrator, { z: 'zwykly_koszt', na: 'srodek_trwaly' }]]);
+    expect(await dziennik(k)).toEqual([[id.wlasciciel, { z: null, na: 'zwykly_koszt', brutto: 14_760 }], [id.administrator, { z: 'zwykly_koszt', na: 'srodek_trwaly', brutto: 14_760 }]]);
   });
 
   it('inna firma, inne biuro, zła wartość i zapis wprost do tabeli: odmowa bez zapisu', async () => {

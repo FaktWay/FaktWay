@@ -12,9 +12,9 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
-import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllById } from '@/lib/pagination/keyset';
@@ -37,7 +37,10 @@ export interface KosztDoProgu {
   id: string;
   issue_date: string;
   net_amount: Kwota;
+  vat_amount: Kwota;
   gross_amount: Kwota;
+  vat_deductible_amount: Kwota;
+  document_type: string | null;
   kpir_column: string | null;
   category_label: string | null;
   ocr_extracted_data: unknown;
@@ -51,24 +54,29 @@ function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number 
 }
 
 /**
- * Czy cena najdroższej rzeczy przekracza próg: liczy się jedna rzecz, nie suma faktury. Cena to udział pozycji
+ * Czy cena najdroższej rzeczy przekracza próg. Kwota to ta, która weszłaby do KPiR (`kpirCostAmount`): netto u czynnego
+ * podatnika VAT, brutto u zwolnionego, a VAT nieodliczony (np. połowa przy samochodzie) dolicza się do ceny. Dalej liczy się jedna rzecz, nie suma faktury. Cena to udział pozycji
  * w sumie razy kwota kosztu w złotych, więc działa też po przeliczeniu waluty; porównanie na liczbach
  * całkowitych, bez zaokrągleń. Cały dokument liczy się, gdy pozycje nie składają się na jego sumę (do grosza
  * na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie i faktura ze Skrzynki KSeF,
  * z której program zapisuje tylko sumy. Lepiej zapytać niż wpisać cenę w koszty.
  */
-function ponadProg(k: KosztDoProgu, brutto: boolean): boolean {
-  const caloscGr = groszeZBazy(brutto ? k.gross_amount : k.net_amount);
+function ponadProg(k: KosztDoProgu): boolean {
+  const caloscGr = groszeZBazy(kpirCostAmount(k));
   if (caloscGr === null) return true;
   if (caloscGr <= PROG_GR) return false;
-  const { pozycjeGr, sumaGr } = pozycjeZdjecia(k.ocr_extracted_data, brutto);
+  const { pozycjeGr, sumaGr } = pozycjeZdjecia(k.ocr_extracted_data, caloscGr === groszeZBazy(k.gross_amount));
   const razem = pozycjeGr.reduce<number>((s, gr) => s + (gr ?? 0), 0);
   if (pozycjeGr.length === 0 || sumaGr === null || pozycjeGr.some((gr) => gr === null || gr <= 0) || Math.abs(razem - sumaGr) > pozycjeGr.length) return true;
   return pozycjeGr.some((gr) => caloscGr * gr! > PROG_GR * razem);
 }
 
-const czyRzecz = (k: KosztDoProgu) =>
-  !KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '') && !KATEGORIE_BEZ_RZECZY.has((k.category_label ?? '').trim().toLowerCase());
+/** Kategorię nadaje też automat (słowo „diesel” na fakturze za samochód to „Paliwo”), więc zakup samochodu z odczytu zdjęcia czeka mimo niej. */
+function czyRzecz(k: KosztDoProgu): boolean {
+  if (KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '')) return false;
+  const samochod = (k.ocr_extracted_data as { vehicle_purchase?: unknown } | null)?.vehicle_purchase === true;
+  return samochod || !KATEGORIE_BEZ_RZECZY.has((k.category_label ?? '').trim().toLowerCase());
+}
 
 /** Forma opodatkowania to dane modułu księgowości, więc bez włączonego modułu jej nie znamy (NZ-WYL-01). */
 async function wersjeFirmy(client: SupabaseClient, tenantId: string): Promise<readonly WersjaProfilu[]> {
@@ -87,7 +95,8 @@ interface WierszDecyzji {
  * Koszty, których dotyczy próg: czekające i rozstrzygnięte. Reszta liczy się jak zawsze. Podaj koszty z KPiR
  * (`is_deductible`) bez samochodów z innego kraju UE; wołaj po ich odczycie. Błąd odczytu rzuca, bo bez
  * tej listy cena weszłaby w koszty. „Zwykły koszt” dotyczy kwoty, którą widziała decydująca osoba; po jej
- * zmianie koszt czeka od nowa. „Środek trwały” zostaje do zmiany decyzji.
+ * zmianie koszt czeka od nowa. „Środek trwały” zostaje do zmiany decyzji. Korekta zmniejszająca cenę jest osobnym,
+ * ujemnym kosztem i liczy się jak dotąd: czy ma iść za decyzją o środku trwałym, rozstrzyga planista (postęp Z-106).
  */
 export async function srodkiTrwale(
   baza: unknown,
@@ -117,10 +126,7 @@ export async function srodkiTrwale(
     if (d && (d.srodek_trwaly === 'srodek_trwaly' || groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount))) wynik.set(k.id, d.srodek_trwaly);
     else if (czyRzecz(k)) otwarte.push(k);
   }
-  if (otwarte.length === 0) return wynik;
-
-  const brutto = isSubjectiveVatExemption(await readTenantVatExemption(client, tenantId));
-  for (const k of otwarte) if (ponadProg(k, brutto)) wynik.set(k.id, 'czeka');
+  for (const k of otwarte) if (ponadProg(k)) wynik.set(k.id, 'czeka');
   return wynik;
 }
 
