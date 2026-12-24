@@ -7,6 +7,7 @@
  */
 import { bezDlugichMyslnikow } from './api/bledy';
 import type { TenMiesiacOdpowiedz } from './api/kontrakt';
+import type { BiuroOdpowiedz } from './api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from './api/kontrakt-pulpit';
 import { doZaplatyGr } from './do-zaplaty';
 import { dataPelna } from './format';
@@ -114,13 +115,22 @@ export function terminyPulpitu(d: Rozliczenie | undefined): TerminPulpitu[] {
 }
 
 /**
- * Terminy i zdanie o nieudanym odczycie. Brak sekcji znaczy „nic do zapłaty”,
- * więc błąd widać także przy starych danych. Przy wyłączonym module i brakach
- * sekcji nie ma wcale.
+ * Sekcja „Nadchodzące”. Jej brak znaczy „nic do zapłaty”, więc nieudany odczyt
+ * (`blad`, także przy starych danych) i braki w rozliczeniu (`brak`) widać.
+ * O uzupełnienie danych prosimy tylko firmę bez biura: firmie z biurem kwoty
+ * daje biuro. Przy wyłączonym module sekcji nie ma.
  */
-export function stanTerminow(ten: { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: Rozliczenie; blad?: string } | null): { terminy: TerminPulpitu[]; blad: string | undefined } {
-  const bezSekcji = ten?.dane && (!ten.dane.wlaczona || ten.dane.braki);
-  return { terminy: terminyPulpitu(ten?.dane), blad: bezSekcji ? undefined : ten?.blad };
+export function stanTerminow(
+  ten: { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: Rozliczenie; blad?: string } | null,
+  biuro: { dane?: BiuroOdpowiedz; blad?: string } | null,
+): { terminy: TerminPulpitu[]; blad?: string; brak?: string } {
+  if (ten?.dane && !ten.dane.wlaczona) return { terminy: [] };
+  const braki = ten?.dane?.braki;
+  if (braki) {
+    if (!biuro?.dane) return { terminy: [], blad: biuro?.blad };
+    return { terminy: [], brak: biuro.dane.biuro ? undefined : bezDlugichMyslnikow(braki[0] ?? 'Uzupełnij dane w Księgowości.') };
+  }
+  return { terminy: terminyPulpitu(ten?.dane), blad: ten?.blad };
 }
 
 export type StanDoPrzejrzenia =

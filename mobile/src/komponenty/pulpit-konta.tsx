@@ -15,6 +15,7 @@ import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { NotaDanych, StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
+import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
 import { inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow } from '@/lib/pulpit';
@@ -71,15 +72,19 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const { koszty, dane, dzis } = useStanFaktur();
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
+  // Czy firmę prowadzi biuro, ma znaczenie tylko przy brakach w rozliczeniu.
+  const biuro = useOdczyt<BiuroOdpowiedz>(ten?.dane?.wlaczona && ten.dane.braki ? 'biuro' : null);
   const firma = konto.firma;
 
+  // Listę wydatków odświeża samo `stan/dane.tsx`: po każdym zapisie kosztu i po powrocie do aplikacji.
   useSwiezyPoPowrocie(() => {
     void pulpit?.odswiez();
     void ten?.odswiez();
+    void biuro?.odswiez();
   }, dane.bezSieci);
 
   const odswiez = async () => {
-    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), dane.odswiez()]);
+    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), dane.odswiez()]);
   };
 
   const pasek = (
@@ -105,7 +110,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     );
   }
 
-  const { terminy, blad: bladTerminow } = stanTerminow(ten);
+  const { terminy, blad: bladTerminow, brak } = stanTerminow(ten, biuro);
   return (
     <Ekran pasek={pasek}>
       <EkranListy gradient="pod-paskiem" onOdswiez={odswiez}>
@@ -122,7 +127,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={nieOdswiezono(bladTerminow)} bezKarty>
             <KartyTerminow
               dzis={dzis}
-              terminy={terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
+              terminy={terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p, i) => ({ klucz: `${p.rodzaj}-${i}`, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
               onPress={() => router.push('/ksiegowosc')}
             />
           </Sekcja>
@@ -130,7 +135,11 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
           // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
           <Sekcja naglowek="Nadchodzące">
             <Wiersz tytul="Nie udało się wczytać terminów" podtytul={bladTerminow} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
-            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void ten?.odswiez()} />
+            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void Promise.all([ten?.odswiez(), biuro?.odswiez()])} />
+          </Sekcja>
+        ) : brak ? (
+          <Sekcja naglowek="Nadchodzące">
+            <Wiersz tytul="Terminów jeszcze nie liczymy" podtytul={brak} strzalka onPress={() => router.push('/ksiegowosc')} />
           </Sekcja>
         ) : null}
 
@@ -264,6 +273,7 @@ function DoPrzejrzenia({ koszty, dane }: Pick<Stan, 'koszty' | 'dane'>) {
             wartoscKolor="etykieta"
             prawaStrona={<View style={[styles.kropka, { backgroundColor: kolory.akcent }]} />}
             onPress={() => router.push({ pathname: '/koszty/[id]', params: { id: k.id } })}
+            // `kategoria` jest zawsze: koszt bez niej ma z bazy „Pozostałe wydatki”.
             etykietaDostepnosci={`${k.dostawca}, ${k.kategoria}, ${brutto}, do opisania`}
           />
         );

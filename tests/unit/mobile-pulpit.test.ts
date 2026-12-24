@@ -209,19 +209,37 @@ describe('stanTerminow: brak sekcji znaczy „nic do zapłaty”, więc błąd z
   const zapytanie = { stan: 'gotowe' as const, dane: rozliczenie([pozycja({})]) };
 
   it('nieudane odświeżenie zostawia terminy i dopisuje zdanie', () => {
-    expect(stanTerminow(zapytanie)).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: undefined });
-    expect(stanTerminow({ ...zapytanie, blad: 'Brak internetu.' })).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: 'Brak internetu.' });
+    expect(stanTerminow(zapytanie, null)).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: undefined });
+    expect(stanTerminow({ ...zapytanie, blad: 'Brak internetu.' }, null)).toEqual({ terminy: [expect.objectContaining({ termin: '2026-12-21' })], blad: 'Brak internetu.' });
   });
 
   it('błąd widać także bez danych i przy pustych starych danych', () => {
-    expect(stanTerminow({ stan: 'blad', blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
-    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([]), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+    expect(stanTerminow({ stan: 'blad', blad: 'Brak internetu.' }, null)).toEqual({ terminy: [], blad: 'Brak internetu.' });
+    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([]), blad: 'Brak internetu.' }, null)).toEqual({ terminy: [], blad: 'Brak internetu.' });
   });
 
-  it('w czasie ładowania, przy wyłączonym module i brakach nie ma nic, także błędu', () => {
-    expect(stanTerminow({ stan: 'ladowanie' })).toEqual({ terminy: [], blad: undefined });
-    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([], { wlaczona: false }), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: undefined });
-    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([], { braki: ['Uzupełnij.'] }), blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: undefined });
+  it('w czasie ładowania i przy wyłączonym module nie ma nic, także błędu', () => {
+    expect(stanTerminow({ stan: 'ladowanie' }, null)).toEqual({ terminy: [] });
+    expect(stanTerminow({ stan: 'gotowe', dane: rozliczenie([], { wlaczona: false }), blad: 'Brak internetu.' }, null)).toEqual({ terminy: [] });
+  });
+
+  describe('braki w rozliczeniu', () => {
+    const zBrakami = { stan: 'gotowe' as const, dane: rozliczenie([pozycja({})], { braki: ['Uzupełnij formę opodatkowania.', 'Drugi brak.'] }) };
+
+    it('firma bez biura widzi, czego brakuje, bez żadnej kwoty', () => {
+      const s = stanTerminow(zBrakami, { dane: { biuro: null } });
+      expect(s).toEqual({ terminy: [], brak: 'Uzupełnij formę opodatkowania.' });
+      expect(JSON.stringify(s)).not.toMatch(/\d/);
+    });
+
+    it('firmy z biurem nie prosimy o dane: kwoty daje jej biuro', () => {
+      expect(stanTerminow(zBrakami, { dane: { biuro: { nazwa: 'Biuro Testowe', logo: null } } })).toEqual({ terminy: [] });
+    });
+
+    it('dopóki nie wiemy, czy jest biuro, nie prosimy; nieudane pytanie to błąd', () => {
+      expect(stanTerminow(zBrakami, {})).toEqual({ terminy: [] });
+      expect(stanTerminow(zBrakami, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+    });
   });
 });
 
