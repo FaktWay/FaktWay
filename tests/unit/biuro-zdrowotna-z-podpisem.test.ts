@@ -79,7 +79,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 const { PARAMETRY } = await import('@/lib/ksiegowosc/parametry');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
-const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
+const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
 
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 const TYLKO_BIURO_ZUS = TYLKO_BIURO.replace('składka zdrowotna', 'składki ZUS');
@@ -143,6 +143,7 @@ describe('kwotę ma tylko pracownik biura', () => {
     ['preferencyjne z chorobową, styczeń 2026', '2026-01', { chorobowe: true }, 45_618, /45618|456,18/],
     ['preferencyjne bez chorobowej, październik 2026', '2026-10', { chorobowe: false }, 42_086, /42086|420,86/],
     ['preferencyjne bez chorobowej, styczeń 2027', '2027-01', { chorobowe: false }, 43_347, /43347|433,47/],
+    ['preferencyjne z chorobową, marzec 2027', '2027-03', { chorobowe: true }, 46_985, /46985|469,85/],
   ])('składki ZUS %s: kwota na ekranie biura, klient i obcy pracownik bez kwoty', async (_opis, miesiac, z, kwotaGr, zapis) => {
     Object.assign(m, z);
     expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr, uwaga: UWAGA_ZUS });
@@ -157,11 +158,13 @@ describe('kwotę ma tylko pracownik biura', () => {
   });
 
   it.each([
-    ['ulga na start', { etap: 'ulga_na_start', zusOd: '2026-06-01' }],
-    ['etat obok', { etap: 'etat_obok', zusOd: null }],
-  ])('%s: składki społeczne 0,00 zł to kwota', async (_opis, z) => {
+    ['ulga na start', { etap: 'ulga_na_start', zusOd: '2026-06-01' }, undefined],
+    ['etat obok, z uwagą o pensji', { etap: 'etat_obok', zusOd: null }, UWAGA_ZERO_PRZY_ETACIE],
+  ])('%s: składki społeczne 0,00 zł to kwota', async (_opis, z, uwaga) => {
     Object.assign(m, z);
-    expect((await odczyt('2026-10', 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
+    const { zus } = await odczyt('2026-10', 'pracownik');
+    expect(zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
+    expect(zus && 'uwaga' in zus ? zus.uwaga : undefined).toBe(uwaga);
   });
 
   it('przy wyłączonej fladze panelu biura kwoty nie dostaje także pracownik biura', async () => {
