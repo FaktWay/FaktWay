@@ -18,6 +18,7 @@ import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
 import { resolveKpirPeriod } from '@/lib/reports/kpir-data';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -187,11 +188,11 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
           </Alert>
         ) : null}
         {zasloniete ? <p className="text-sm">{zasloniete}</p> : null}
-        {pominiete.length > 0 ? (
-          <p className="text-muted-foreground text-xs">
-            Poza ewidencją: {pominiete.map((p) => p.numer).join(', ')}. {pominiete[0].powod}
+        {zdaniaPominietych('Poza ewidencją', pominiete).map((zdanie) => (
+          <p key={zdanie} className="text-muted-foreground text-xs">
+            {zdanie}
           </p>
-        ) : null}
+        ))}
         {wiersze.length === 0 && zasloniete ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu ewidencja nie ma przychodów.</p>
         ) : (
