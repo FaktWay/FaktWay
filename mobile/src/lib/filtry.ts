@@ -8,7 +8,7 @@ export type FiltryListy = {
   ile: number;
   /** Treść znacznika przy ikonie filtra; `null`, gdy żaden filtr nie jest włączony. */
   znacznik: string | null;
-  /** Nazwa menu dla VoiceOver i TalkBack, ta sama liczba co na znaczniku. */
+  /** Nazwa menu dla VoiceOver i TalkBack, ta sama liczba co na znaczniku (na Androidzie expo-router dokleja jeszcze treść znacznika). */
   napis: string;
 };
 

@@ -52,7 +52,7 @@ export function koloryPaska(platforma: Platforma, k: Kolory, naGradiencie: boole
   if (platforma !== 'android') return { ikona: k.etykieta, ikonaAktywna: k.akcent, narzedzia: {} };
   return {
     ikona: naGradiencie ? k.naGradiencie : k.etykieta,
-    // Na niebieskim pasku niebieska ikona zniknęłaby: aktywny filtr zostaje biały, liczbę filtrów pokazuje treść.
+    // Na niebieskim pasku niebieska ikona zniknęłaby: aktywny filtr zostaje biały, liczbę filtrów pokazuje znacznik (`koloryZnacznika`).
     ikonaAktywna: naGradiencie ? k.naGradiencie : k.akcent,
     narzedzia: { tintColor: k.etykieta, backgroundColor: k.tloKomorki, buttonContainerColor: naGradiencie ? k.naGradiencieTlo : 'transparent' },
   };

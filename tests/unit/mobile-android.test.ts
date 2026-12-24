@@ -102,7 +102,7 @@ describe('pasek u góry na Androidzie: przyciski i menu', () => {
   /** Menu najwyższego poziomu: otwierający znacznik i to, co stoi w nim przed pierwszym podmenu albo pozycją. */
   const menuPaska = () =>
     ekrany.flatMap((e) => {
-      const wynik: { plik: string; znacznik: string; poczatek: string }[] = [];
+      const wynik: { plik: string; znacznik: string; poczatek: string; podmenu: number }[] = [];
       let glebokosc = 0;
       for (const m of e.zrodlo.matchAll(/<(\/?)Stack\.Toolbar\.Menu(?=[\s>])/g)) {
         if (m[1]) {
@@ -113,7 +113,9 @@ describe('pasek u góry na Androidzie: przyciski i menu', () => {
           const reszta = e.zrodlo.slice(m.index);
           const znacznik = znaczniki(reszta, 'Stack.Toolbar.Menu')[0] ?? '';
           const tresc = reszta.slice(znacznik.length);
-          wynik.push({ plik: e.plik, znacznik, poczatek: tresc.slice(0, tresc.search(/<\/?Stack\.Toolbar\.Menu/)) });
+          wynik.push({ plik: e.plik, znacznik, poczatek: tresc.slice(0, tresc.search(/<\/?Stack\.Toolbar\.Menu/)), podmenu: 0 });
+        } else if (glebokosc === 1) {
+          wynik[wynik.length - 1]!.podmenu++;
         }
         glebokosc++;
       }
@@ -144,7 +146,14 @@ describe('pasek u góry na Androidzie: przyciski i menu', () => {
     }
   });
 
-  it('do liczby wchodzi każdy filtr z menu', () => {
+  it('do liczby wchodzi każdy filtr z menu, a iPhone bez znacznika w pasku (przed iOS 26) dostaje ją nad listą', () => {
+    for (const plik of ['faktury/index.tsx', 'koszty/index.tsx', '(pulpit)/przeplywy.tsx']) {
+      const zrodlo = ekrany.find((e) => e.plik.endsWith(plik))?.zrodlo ?? '';
+      const podmenu = menuPaska().filter((m) => m.plik.endsWith(plik) && /IKONY_PASKA\.filtr\b/.test(m.znacznik)).map((m) => m.podmenu);
+      const policzone = [...zrodlo.matchAll(/filtryListy\(\[([^\]]*)\]\)/g)].map((m) => m[1]!.split(',').length);
+      expect(policzone, plik).toEqual(podmenu);
+      expect(zrodlo.match(/<NotaFiltrow filtry=\{filtry\} \/>/g), plik).toHaveLength(podmenu.length);
+    }
     const wywolania = (plik: string) => [...(ekrany.find((e) => e.plik.endsWith(plik))?.zrodlo ?? '').matchAll(/filtryListy\((\[[^\]]*\])\)/g)].map((m) => m[1]);
     expect(wywolania('faktury/index.tsx')).toEqual(["[statusKsef !== 'Wszystkie', platnosc !== 'Wszystkie', rodzaj !== 'Wszystkie']"]);
     expect(wywolania('koszty/index.tsx')).toEqual(["[tylkoDoOpisania, zrodlo !== 'Wszystkie źródła', kategoria !== 'Wszystkie kategorie']"]);
