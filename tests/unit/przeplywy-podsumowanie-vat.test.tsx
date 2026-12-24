@@ -20,7 +20,6 @@ const { VatSummarySlotCard } = await import('@/components/przeplywy/przeplywy-gr
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
 const T = 'firma-a';
-const STYCZEN = '2027-01-31T10:00:00.000Z';
 const LUTY = '2027-02-15T10:00:00.000Z';
 let tables: MemoryTables;
 
@@ -89,22 +88,30 @@ describe('„Podsumowanie podatku VAT” w miesiącu sprzedaży', () => {
     const markup = renderToStaticMarkup(await karta(LUTY));
     expect(markup).toContain('Nie pokazujemy VAT należnego za luty 2027, bo miesiąc VAT faktury FV/9/01 trzeba ustalić z księgową.');
     expect(markup).toContain('Brak kwoty');
+    expect(markup).not.toContain('Kwoty według miesiąca VAT');
   });
 
-  it('firma zwolniona (art. 113): kwoty wystawionych faktur zostają, bez zdania o miesiącu VAT', async () => {
+  it('faktura ze stawką bez podatku (VAT 0): netto i brutto wchodzą, VAT zostaje bez zmian', async () => {
+    faktura('FV/1/02', '2027-02-05', '2027-02-05', 100);
+    faktura('FV/2/02', '2027-02-06', '2027-02-06', 500, { vat_total: 0, gross_total: 500 });
+    expect(await kwoty(LUTY)).toEqual([600, 23, 623]);
+  });
+
+  it('firma zwolniona (art. 113): zawsze kwoty wystawionych faktur, bez zdania i bez podpisu o miesiącu VAT', async () => {
     tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }];
     const zw = { vat_total: 0, gross_total: 500 };
-    faktura('FV/1/02', '2027-02-05', '2027-02-05', 500, zw);
+    faktura('FV/1/02', '2027-02-05', '2027-01-30', 500, zw);
     expect(await kwoty(LUTY)).toEqual([500, 0, 500]);
     faktura('FV/2/02', '2027-02-10', '2027-03-02', 500, zw);
     expect(await kwoty(LUTY)).toEqual([1_000, 0, 1_000]);
-    expect((await karta(LUTY)).props.vatNote).toBeUndefined();
+    const markup = renderToStaticMarkup(await karta(LUTY));
+    expect(markup).not.toContain('Nie pokazujemy');
+    expect(markup).not.toContain('Kwoty według miesiąca VAT');
   });
 
-  it('zaliczka i rozliczenie: z rozliczenia tylko reszta, w miesiącu wystawienia', async () => {
-    faktura('ZAL', '2027-01-10', '2027-02-01', 100, { invoice_kind: 'advance' });
-    faktura('ROZ', '2027-01-20', '2027-02-01', 300, { invoice_kind: 'final', advance_invoice_ids: ['ZAL'] });
-    expect(await kwoty(STYCZEN)).toEqual([300, 69, 369]);
-    expect(await kwoty(LUTY)).toEqual([0, 0, 0]);
+  it('zaliczka i rozliczenie: z rozliczenia wchodzi tylko reszta', async () => {
+    faktura('ZAL', '2027-01-10', '2027-01-10', 100, { invoice_kind: 'advance' });
+    faktura('ROZ', '2027-02-10', '2027-02-10', 300, { invoice_kind: 'final', advance_invoice_ids: ['ZAL'] });
+    expect(await kwoty(LUTY)).toEqual([200, 46, 246]);
   });
 });

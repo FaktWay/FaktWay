@@ -53,6 +53,13 @@ function remainder(
   return Number(amount ?? 0) - (settled.get(row.id)?.[part] ?? 0);
 }
 
+/** Netto, VAT i brutto faktury bez rozliczonych zaliczek (`remainder`). */
+const remainders = (settled: ReadonlyMap<string, SettledAdvanceTotals>) => (row: InvoiceSummary) => ({
+  net: remainder(settled, row, row.net_total, 'net'),
+  vat: remainder(settled, row, row.vat_total, 'vat'),
+  gross: remainder(settled, row, row.gross_total, 'gross'),
+});
+
 export interface MonthlyFigures {
   /** „sierpień 2026" */
   monthName: string;
@@ -276,7 +283,7 @@ export async function getMonthlyFigures(
 
 /**
  * `getMonthlyFigures` i kwoty faktur z miesiącem VAT w bieżącym miesiącu (Z-089).
- * Netto, VAT i brutto wybiera ten sam `vatMonths`, więc są z tych samych faktur.
+ * Netto, VAT i brutto zbiera jeden przebieg `vatMonths`, więc są z tych samych faktur.
  */
 export async function getMonthlyFiguresWithVat(
   supabase: PageContext['supabase'],
@@ -286,14 +293,12 @@ export async function getMonthlyFiguresWithVat(
   const { range, environment, acceptedInvoices, settled, figures } = await readMonthlyFigures(supabase, tenantId, now);
   const earlier = await fetchEarlierVatRows(supabase, tenantId, environment, range.from, MONTHLY_FIGURES_READ_ERROR);
   const key = range.monthStart.slice(0, 7);
-  const months = (part: keyof SettledAdvanceTotals) =>
-    vatMonths([key], acceptedInvoices, earlier, (inv) => remainder(settled, inv, inv[`${part}_total`], part));
-  const vat = months('vat');
-  const vatBezMiesiaca = miesiaceBezVat(vat);
+  const months = vatMonths([key], acceptedInvoices, earlier, remainders(settled));
+  const vatBezMiesiaca = miesiaceBezVat(months);
   if (vatBezMiesiaca) return { ...figures, vatMonth: null, vatBezMiesiaca };
-  // `vat` w wyniku `vatMonths` to suma części, którą podał ostatni argument (tu netto, VAT albo brutto).
-  const suma = (month: ReturnType<typeof months>) => roundToCents(month.get(key)!.vat) || 0;
-  return { ...figures, vatMonth: { net: suma(months('net')), vat: suma(vat), gross: suma(months('gross')) } };
+  const { net, vat, gross } = months.get(key)!;
+  const grosze = (kwota: number) => roundToCents(kwota) || 0;
+  return { ...figures, vatMonth: { net: grosze(net), vat: grosze(vat), gross: grosze(gross) } };
 }
 
 /**
@@ -547,7 +552,7 @@ export function buildSalesSeries(
   const prevByMonth = sumByMonth(previous, gross);
   const netByMonth = sumByMonth(current, (inv) => remainder(settled, inv, inv.net_total, 'net'));
   const prevNetByMonth = sumByMonth(previous, (inv) => remainder(settled, inv, inv.net_total, 'net'));
-  const vat = vatMonths(months.map((m) => m.key), current, earlier, (inv) => remainder(settled, inv, inv.vat_total, 'vat'));
+  const vat = vatMonths(months.map((m) => m.key), current, earlier, remainders(settled));
   const vatByMonth = new Map([...vat].map(([key, month]) => [key, month.vat]));
   const vatBezMiesiaca = miesiaceBezVat(vat);
 

@@ -45,6 +45,8 @@ export interface VatSummaryCardProps {
   totalGross: number | null
   /** Zdanie, dlaczego miesiąc nie ma kwoty. */
   vatNote?: string
+  /** Kwoty są według miesiąca VAT, więc karta mówi, że reszta liczb jest po dacie wystawienia. */
+  vatMonthBasis?: boolean
   /** „25.11.2026”. */
   vatDueLabel: string
   daysToVatDue: number
@@ -77,6 +79,7 @@ const VatSummaryCard = ({
   totalVat,
   totalGross,
   vatNote,
+  vatMonthBasis,
   vatDueLabel,
   daysToVatDue,
   acceptedCount,
@@ -260,7 +263,9 @@ const VatSummaryCard = ({
               </div>
             </div>
           ))}
-          <p className='text-muted-foreground text-sm'>Kwoty według miesiąca VAT, wykres i liczba faktur według daty wystawienia.</p>
+          {vatMonthBasis ? (
+            <p className='text-muted-foreground text-sm'>Kwoty według miesiąca VAT, wykres i liczba faktur według daty wystawienia.</p>
+          ) : null}
           <Separator />
           <p className='text-muted-foreground text-sm'>
             Przyjęte przez KSeF:{' '}
