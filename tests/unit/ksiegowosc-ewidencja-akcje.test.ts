@@ -114,7 +114,11 @@ const supabase = {
   },
 };
 
-const { dodajWpisRecznyAction, pobierzJpkEwpAction, usunWpisRecznyAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+const { dodajWpisRecznyAction: akcjaDodajWpisReczny, pobierzJpkEwpAction: akcjaPobierzJpkEwp, usunWpisRecznyAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkEwpAction = (dane: Parameters<typeof akcjaPobierzJpkEwp>[0]) => akcjaPobierzJpkEwp(dane, 'firma-1');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const dodajWpisRecznyAction = (dane: Parameters<typeof akcjaDodajWpisReczny>[0]) => akcjaDodajWpisReczny(dane, 'firma-1');
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 const { validateJpkEwp } = await import('@/lib/ksiegowosc/jpk-ewp-walidator');
 
@@ -143,7 +147,7 @@ beforeEach(() => {
 describe('dodanie wpisu ręcznego', () => {
   it('właściciel dodaje wpis: kolumny treści bez daty wpisu i autora, audyt z całym wpisem', async () => {
     expect(await dodajWpisRecznyAction(WPIS)).toEqual({ success: true });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'firma-1' });
     expect(mocks.wstawione).toEqual([
       { tenant_id: 'firma-1', rodzaj: 'raport_kasy', data_przychodu: '2026-03-31', dokument: 'RK/03/2026', kwota_gr: 250000, stawka_pb: 300, opis: null },
     ]);
@@ -240,6 +244,6 @@ describe('pobranie pliku JPK_EWP', () => {
 
   it('księgowa firmy też pobiera plik', async () => {
     await pobierzJpkEwpAction(POBRANIE);
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'accountant']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin', 'accountant'], { expectedTenantId: 'firma-1' });
   });
 });

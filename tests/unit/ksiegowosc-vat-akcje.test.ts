@@ -113,7 +113,11 @@ const supabase = {
   },
 };
 
-const { pobierzJpkV7mAction, pobierzUpoJpkAction, sprawdzStatusJpkAction, wyslijJpkV7mAction } = await import('@/app/actions/ksiegowosc-vat');
+const { pobierzJpkV7mAction: akcjaPobierzJpkV7m, pobierzUpoJpkAction, sprawdzStatusJpkAction, wyslijJpkV7mAction: akcjaWyslijJpkV7m } = await import('@/app/actions/ksiegowosc-vat');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkV7mAction = (dane: Parameters<typeof akcjaPobierzJpkV7m>[0]) => akcjaPobierzJpkV7m(dane, 'firma-1');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const wyslijJpkV7mAction = (dane: Parameters<typeof akcjaWyslijJpkV7m>[0]) => akcjaWyslijJpkV7m(dane, 'firma-1');
 const { BladMf } = await import('@/lib/ksiegowosc/wysylka-jpk/klient');
 
 const faktura = {

@@ -18,7 +18,8 @@ import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { fetchSettledAdvancesTotals } from '@/lib/invoices/settled-advances';
@@ -52,6 +53,15 @@ export interface PytanieKlienta {
   utworzono: string;
 }
 
+/** Odpowiedź „Nie wiem, zapytaj biuro” na pytanie z tego miesiąca. */
+export interface NieWiem {
+  kartaId: string;
+  tytul: string;
+  kosztId: string | null;
+  /** Dzień z ładunku karty (przelew), RRRR-MM-DD. */
+  data: string | null;
+}
+
 export interface SumaSprzedazy {
   liczba: number;
   /** Netto w złotych: korekta jako różnica, faktura rozliczeniowa bez zaliczek. */
@@ -77,6 +87,7 @@ export interface DaneKlienta {
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
   sprzedaz: Odczyt<{ miesiac: SumaSprzedazy; poprzedni: SumaSprzedazy }>;
   pytania: Odczyt<PytanieKlienta[]>;
+  nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
   /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
@@ -111,16 +122,17 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
 
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
-  const [ksef, koszty, sprzedaz, pytania, bank, wyliczenie, zapis] = await Promise.all([
+  const [ksef, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis] = await Promise.all([
     czesc('połączenie z KSeF', 'Nie udało się sprawdzić połączenia z KSeF.', () => czytajKsef(client, tenantId, teraz)),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
     czytajSprzedaz(client, tenantId, miesiac),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
+    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => czytajZapis(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, ksef, koszty, sprzedaz, pytania, bank, wyliczenie, zapis } };
+  return { ok: true, dane: { miesiac, rodzaj, ksef, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -148,16 +160,16 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
   return data as BiuroMiesiacRow | null;
 }
 
-/** Id kosztów, które są kopią kosztu z KSeF: dokumentem jest koszt z KSeF. */
-type Kopie = ReadonlySet<string>;
+/** Id połączonej kopii → id kosztu z KSeF, który jest dokumentem. */
+type Kopie = ReadonlyMap<string, string>;
 
 async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
-  const wiersze = await readAllById<{ id: string; copy_expense_id: string }>('połączone kopie', (afterId, limit) => {
-    let q = client.from('expense_ksef_copies').select('id, copy_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
+  const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
+    let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Set(wiersze.map((w) => w.copy_expense_id));
+  return new Map(wiersze.map((w) => [w.copy_expense_id, w.ksef_expense_id]));
 }
 
 interface WierszKosztu {
@@ -290,7 +302,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -309,14 +321,14 @@ export function miesiacPytania(karta: Pick<Karta, 'payload' | 'created_at'>, kos
   return todayInWarsaw(new Date(karta.created_at)).slice(0, 7);
 }
 
-async function czytajKarty(client: SupabaseClient, tenantId: string) {
-  const karty = await readAllById<Karta>('otwarte karty', (afterId, limit) => {
+async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'open' | 'done', rodzaje: readonly string[]) {
+  const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, created_at')
+      .select('id, kind, status, expires_at, payload, title, created_at')
       .eq('tenant_id', tenantId)
-      .eq('status', 'open')
-      .in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+      .eq('status', status)
+      .in('kind', [...rodzaje]);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<Karta[]>();
   });
@@ -329,12 +341,54 @@ async function czytajKarty(client: SupabaseClient, tenantId: string) {
   return karty.map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }));
 }
 
+/** Dokument, na którym stoi koszt: połączona kopia to koszt z KSeF. */
+const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
+
 async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
-  const karty = await czytajKarty(client, tenantId);
+  const karty = await czytajKarty(client, tenantId, 'open', RODZAJE_PYTAN_DO_KLIENTA);
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
     .filter(({ karta, koszt }) => miesiacPytania(karta, koszt) === miesiac)
-    .map(({ karta, koszt }) => ({ id: karta.id, kosztId: koszt?.id ?? null, utworzono: karta.created_at }));
+    .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
+}
+
+interface WpisOdpowiedzi {
+  id: string;
+  entity_id: string;
+  created_at: string;
+  odpowiedz: string | null;
+}
+
+/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
+  const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
+    // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
+    ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
+  );
+  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
+    let q = client
+      .from('audit_logs')
+      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
+      .eq('tenant_id', tenantId)
+      .eq('entity_type', 'flo_proposal')
+      .eq('action', 'flo.proposal.executed')
+      .in('entity_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
+  });
+  const najnowszy = new Map<string, WpisOdpowiedzi>();
+  for (const w of wpisy) {
+    const dotad = najnowszy.get(w.entity_id);
+    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
+  }
+  return karty
+    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .map(({ karta, koszt }) => ({
+      kartaId: karta.id,
+      tytul: karta.title,
+      kosztId: dokument(koszt, kopie),
+      data: typeof karta.payload?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(karta.payload.data) ? karta.payload.data : null,
+    }));
 }
 
 /** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka;

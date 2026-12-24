@@ -7,13 +7,11 @@ import { previewInvoiceRateAction, type InvoiceRatePreview } from '@/components/
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { WALUTY_FORMULARZA } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 
 import { labelClass } from './constants';
 import { FieldErrorText, fieldErrorProps } from './field-error-text';
-
-/** Waluty z tabeli A NBP najczęściej używane na fakturach; „PLN” to złote (bez kursu). */
-export const WALUTY_FORMULARZA = ['PLN', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'SEK', 'NOK', 'DKK', 'HUF', 'CAD', 'AUD', 'JPY'] as const;
 
 /**
  * Waluta faktury i kurs (plan kompletnej aplikacji, krok 2.1, część 3; D56).
