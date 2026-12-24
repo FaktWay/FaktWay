@@ -128,11 +128,13 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
  * - art. 86 ust. 10: prawo do odliczenia powstaje w okresie, w którym u sprzedawcy powstał obowiązek podatkowy;
  *   przy metodzie kasowej to dzień otrzymania zapłaty (art. 21 ust. 1 pkt 1), a inaczej miesiąc wystawienia, jak dotąd;
  * - art. 86 ust. 10b pkt 1: nie wcześniej niż w okresie otrzymania faktury, a tę uznaje się za otrzymaną w dniu
- *   nadania numeru KSeF (art. 106na ust. 3) albo w dniu faktycznego otrzymania poza KSeF (ust. 4);
+ *   nadania numeru KSeF (art. 106na ust. 3, w trybie offline art. 106nda ust. 11). Wcześniejszy dzień liczy się tylko,
+ *   gdy sprzedawca dał samą fakturę poza KSeF, np. w czasie awarii (art. 106nf ust. 10); wydruk i podgląd się nie liczą;
  * - art. 86 ust. 11: albo w jednym z trzech następnych okresów. Dlatego miesiąc numeru jest dobry także wtedy, gdy
  *   klient miał fakturę wcześniej, dopóki numer nie jest późniejszy niż trzeci miesiąc po powstaniu prawa;
  * - art. 86 ust. 13: potem zostaje korekta deklaracji za okres, w którym prawo powstało;
- * - art. 86 ust. 19a: korekta zmniejszająca idzie do okresu otrzymania, bez wyboru następnych.
+ * - art. 86 ust. 19a: korekta zmniejszająca idzie do okresu otrzymania, bez wyboru następnych, więc przy numerze
+ *   z późniejszego miesiąca program zawsze pyta, czy nie dotarła wcześniej.
  * Koszt w KPiR zostaje w miesiącu wystawienia.
  */
 const NASTEPNE_OKRESY = 3;
@@ -191,7 +193,8 @@ export function dzienDozwolony(k: Pick<KosztKsefWejscie, 'wystawienie' | 'dzienN
 /** Miesiąc odliczenia, gdy obowiązek podatkowy sprzedawcy powstał w `obowiazek`; kilka miesięcy: bez odpowiedzi nie wiadomo. */
 function odObowiazku(obowiazek: string, numer: string, k: KosztKsefWejscie): { miesiace: string[]; wymagaKorekty: boolean } {
   const jeden = (miesiac: string, wymagaKorekty = false) => ({ miesiace: [miesiac], wymagaKorekty });
-  if (numer <= shiftMonth(obowiazek, NASTEPNE_OKRESY)) return jeden(pozniejszy(obowiazek, numer));
+  if (numer <= obowiazek) return jeden(obowiazek);
+  if (!k.zmniejsza && numer <= shiftMonth(obowiazek, NASTEPNE_OKRESY)) return jeden(numer);
   /** Prawo powstało w `prawo`; numer w jednym z trzech następnych okresów wystarcza. */
   const wedlugPrawa = (prawo: string) =>
     prawo !== numer && (k.zmniejsza || numer > shiftMonth(prawo, NASTEPNE_OKRESY)) ? jeden(prawo, true) : jeden(numer);
@@ -204,9 +207,6 @@ function odObowiazku(obowiazek: string, numer: string, k: KosztKsefWejscie): { m
 
 export function okresOdliczenia(k: KosztKsefWejscie): OkresOdliczenia {
   const wystawienie = miesiacDnia(k.wystawienie);
-  if (!k.dzienNumeru) return { stan: 'brak', powod: 'dzien_numeru', pytania: [], miesiace: [wystawienie] };
-  const numer = miesiacDnia(k.dzienNumeru);
-
   // Miesiące, w których sprzedawca mógł dostać pieniądze.
   let zaplata: string[] = [];
   if (k.zaplacono) {
@@ -217,6 +217,10 @@ export function okresOdliczenia(k: KosztKsefWejscie): OkresOdliczenia {
         ? [miesiacDnia(k.wplyw)]
         : [przelew, shiftMonth(przelew, 1)];
   }
+  if (!k.dzienNumeru) {
+    return { stan: 'brak', powod: 'dzien_numeru', pytania: [], miesiace: [...new Set([wystawienie, ...zaplata.map((m) => pozniejszy(wystawienie, m))])].sort() };
+  }
+  const numer = miesiacDnia(k.dzienNumeru);
   const kasowe = zaplata.map((m) => odObowiazku(pozniejszy(wystawienie, m), numer, k));
   const lacznie = (wyniki: { miesiace: string[] }[]) => [...new Set(wyniki.flatMap((w) => w.miesiace))].sort();
 

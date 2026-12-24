@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { dzienDozwolony, okresOdliczenia, wplywMozeBycPozniej, type KosztKsefWejscie } from '@/lib/exports/okres-vat';
 import { shiftMonth } from '@/lib/expenses/month';
-import { brakOdliczenia, odczytajOdpowiedzOdliczenia, pytanieOdliczeniaDlaTelefonu, uwagaOdliczenia, type KosztWTresci } from '@/lib/ksiegowosc/pytania-odliczenia';
+import { brakFakturyZKorekta, brakOdliczenia, odczytajOdpowiedzOdliczenia, pytanieOdliczeniaDlaTelefonu, uwagaOdliczenia, type KosztWTresci } from '@/lib/ksiegowosc/pytania-odliczenia';
 
 /**
  * Z-078, reguły R-0069-v4, R-0071-v4 i R-0087-v4: miesiąc odliczenia VAT z kosztu z KSeF.
@@ -11,7 +11,9 @@ import { brakOdliczenia, odczytajOdpowiedzOdliczenia, pytanieOdliczeniaDlaTelefo
  * - art. 86 ust. 10b pkt 1: „nie wcześniej niż w rozliczeniu za okres, w którym podatnik otrzymał fakturę”;
  * - art. 86 ust. 11: „w deklaracji podatkowej za jeden z trzech następnych okresów rozliczeniowych”; ust. 13: potem korekta deklaracji;
  * - art. 21 ust. 1 pkt 1: przy metodzie kasowej obowiązek powstaje „z dniem otrzymania całości lub części zapłaty”;
- * - art. 106na ust. 3: faktura jest otrzymana „w dniu przydzielenia (…) numeru identyfikującego tę fakturę”, ust. 4: poza KSeF w dniu faktycznego otrzymania.
+ * - art. 86 ust. 19a: korektę zmniejszającą nabywca rozlicza „w rozliczeniu za okres, w którym otrzymał fakturę korygującą”;
+ * - art. 106na ust. 3: faktura jest otrzymana „w dniu przydzielenia (…) numeru identyfikującego tę fakturę”; w trybie offline tak samo (art. 106nda ust. 11);
+ * - art. 106nf ust. 10: przy awarii KSeF „datę jej faktycznego otrzymania przez nabywcę”, więc dlatego program pyta o samą fakturę, a nie o wydruk.
  */
 const k = (o: Partial<KosztKsefWejscie> = {}): KosztKsefWejscie => ({
   wystawienie: '2027-01-15', dzienNumeru: '2027-01-15', metodaKasowa: false, zaplacono: null, zmniejsza: false, wplyw: null, otrzymanie: null, ...o,
@@ -35,6 +37,7 @@ describe('miesiąc odliczenia VAT z kosztu z KSeF', () => {
     ['dzień przed wystawieniem to nie odpowiedź', { dzienNumeru: '2027-06-10', otrzymanie: { dzien: '2027-01-14' } }, 'pytanie otrzymanie 2027-01 2027-02 2027-06'],
     ['przełom roku', { wystawienie: '2026-11-30', dzienNumeru: '2027-02-10' }, '2027-02'],
     ['nie wiadomo, kiedy nadano numer', { dzienNumeru: null }, 'dzien_numeru 2027-01'],
+    ['nie wiadomo, kiedy nadano numer, a zapłata w maju', { dzienNumeru: null, metodaKasowa: true, zaplacono: '2027-05-10' }, 'dzien_numeru 2027-01 2027-05'],
 
     ['metoda kasowa, zapłata w tym samym miesiącu', { metodaKasowa: true, zaplacono: '2027-01-20' }, '2027-01'],
     ['metoda kasowa, zapłata miesiąc później', { metodaKasowa: true, zaplacono: '2027-02-10' }, '2027-02'],
@@ -51,6 +54,10 @@ describe('miesiąc odliczenia VAT z kosztu z KSeF', () => {
     ['nieznane P_16 bez zapłaty', { metodaKasowa: null }, 'metoda_nieznana 2027-01'],
 
     ['korekta zmniejszająca z późnym numerem idzie do miesiąca otrzymania', { zmniejsza: true, dzienNumeru: '2027-06-10', otrzymanie: { dzien: '2027-04-20' } }, '2027-04 korekta'],
+    ['korekta zmniejszająca z numerem z miesiąca wystawienia', { zmniejsza: true }, '2027-01'],
+    ['korekta zmniejszająca z numerem z następnego miesiąca: pytanie', { zmniejsza: true, dzienNumeru: '2027-02-03' }, 'pytanie otrzymanie 2027-01 2027-02'],
+    ['korekta zmniejszająca, wcześniej jej nie było', { zmniejsza: true, dzienNumeru: '2027-02-03', otrzymanie: 'ksef' }, '2027-02'],
+    ['korekta zmniejszająca otrzymana w czasie awarii w styczniu', { zmniejsza: true, dzienNumeru: '2027-02-03', otrzymanie: { dzien: '2027-01-28' } }, '2027-01 korekta'],
     ['korekta zmniejszająca od sprzedawcy z metodą kasową', { zmniejsza: true, metodaKasowa: true, zaplacono: '2027-02-10' }, 'korekta_kasowa 2027-01 2027-02'],
   ])('%s', (_nazwa, wejscie, oczekiwany) => {
     expect(wynik(wejscie)).toBe(oczekiwany);
@@ -58,6 +65,7 @@ describe('miesiąc odliczenia VAT z kosztu z KSeF', () => {
 
   it('niezmiennik: każda dozwolona odpowiedź daje miesiąc, który bez odpowiedzi miał brak, i nigdy wcześniejszy niż wystawienie', () => {
     let sprawdzone = 0;
+    const zle: unknown[] = [];
     for (const numer of ['2027-02-01', '2027-05-04', '2027-06-10', '2028-01-20']) {
       for (const zaplacono of [null, '2027-01-29', '2027-03-31', '2027-04-14', '2027-12-31']) {
         for (const zmniejsza of [false, true]) {
@@ -69,15 +77,14 @@ describe('miesiąc odliczenia VAT z kosztu z KSeF', () => {
             for (const dzien of [null, ...dni]) {
               const po = okresOdliczenia({ ...w, wplyw, otrzymanie: dzien ? { dzien } : 'ksef' });
               const miesiace = po.stan === 'miesiac' ? [po.miesiac] : po.stan === 'brak' ? po.miesiace : [];
-              expect(miesiace.length).toBeGreaterThan(0);
-              for (const m of miesiace) expect(bez.miesiace, JSON.stringify([w, wplyw, dzien])).toContain(m);
-              expect(miesiace[0]! >= '2027-01').toBe(true);
+              if (miesiace.length === 0 || miesiace.some((m) => !bez.miesiace.includes(m) || m < '2027-01')) zle.push([w, wplyw, dzien, miesiace]);
               sprawdzone += 1;
             }
           }
         }
       }
     }
+    expect(zle).toEqual([]);
     expect(sprawdzone).toBeGreaterThan(5000);
   });
 
@@ -110,8 +117,9 @@ describe('odpowiedzi i treści', () => {
     const zdania = [
       ...[true, false].map((zBiurem) => brakOdliczenia(koszt, { stan: 'brak', powod: 'pytanie', pytania: ['otrzymanie', 'wplyw'], miesiace }, zBiurem)),
       ...(['metoda_nieznana', 'dzien_numeru', 'korekta_kasowa'] as const).map((powod) => brakOdliczenia(koszt, { stan: 'brak', powod, pytania: [], miesiace }, false)),
-      uwagaOdliczenia(koszt, { stan: 'bez_zaplaty', miesiac: '2027-01' }, null)!,
-      uwagaOdliczenia(koszt, { stan: 'miesiac', miesiac: '2027-01', wymagaKorekty: true }, { dzien: '2027-01-15' })!,
+      uwagaOdliczenia(koszt, { stan: 'bez_zaplaty', miesiac: '2027-01' }, { otrzymanie: null, zmniejsza: false })!,
+      uwagaOdliczenia(koszt, { stan: 'miesiac', miesiac: '2027-01', wymagaKorekty: true }, { otrzymanie: { dzien: '2027-01-15' }, zmniejsza: false })!,
+      brakFakturyZKorekta(koszt, 'KOR/1'),
       ...(['otrzymanie', 'wplyw'] as const).map((pytanie) => {
         const t = pytanieOdliczeniaDlaTelefonu({ pytanie, koszt, odpowiedz: null, miesiace });
         return `${t.tytul} ${t.tresc}`;
@@ -123,6 +131,6 @@ describe('odpowiedzi i treści', () => {
     }
     expect(zdania[0]).toMatch(/biuro rachunkowe/);
     expect(zdania[1]).toMatch(/w najnowszej aplikacji FaktWay/);
-    expect(uwagaOdliczenia(koszt, { stan: 'miesiac', miesiac: '2027-06', wymagaKorekty: false }, 'ksef')).toBeNull();
+    expect(uwagaOdliczenia(koszt, { stan: 'miesiac', miesiac: '2027-06', wymagaKorekty: false }, { otrzymanie: 'ksef', zmniejsza: false })).toBeNull();
   });
 });

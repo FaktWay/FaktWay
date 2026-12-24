@@ -5,8 +5,9 @@ import { kosztyKsefSprzedOkresu, wybierzKosztyOkresu, type WierszKosztu } from '
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-// Firma bez biura; powiązanie z biurem czyta osobny klient serwisowy z konfiguracji aplikacji, a sprawdza je `rls-biuro`.
-vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => false }));
+// Czy firma ma biuro, mówi test; powiązanie z biurem czyta osobny klient serwisowy z konfiguracji aplikacji, a sprawdza je `rls-biuro`.
+const m = vi.hoisted(() => ({ biuro: false }));
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => m.biuro }));
 
 /**
  * Z-078 na prawdziwej bazie: zapytania o koszty z KSeF odliczane w innym miesiącu niż wystawienie (`or()` z chwilą
@@ -27,33 +28,37 @@ const bezBledu = ({ error }: { error: unknown }) => {
 };
 
 /** Koszt ze skrzynki KSeF: faktura otrzymana i wydatek. */
-async function koszt(k: { wystawiony: string; numer: string | null; p16: 1 | 2 | null; zaplacono?: string }): Promise<string> {
+async function koszt(k: { wystawiony: string; numer: string | null; ksefNumer?: string; p16: 1 | 2 | null; zaplacono?: string; dataKosztu?: string; zmniejsza?: string[] }): Promise<string> {
   n += 1;
   const koniec = String(n).padStart(12, '0');
+  const znak = k.zmniejsza ? -1 : 1;
   const [faktura, wydatek] = [`f0781111-0000-4000-8000-${koniec}`, `f0782222-0000-4000-8000-${koniec}`];
   bezBledu(await admin.from('invoices').insert({
     id: faktura, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: `FZ/${n}`, invoice_type: 'VAT', invoice_kind: 'regular', issue_date: k.wystawiony,
     seller_nip: '1234567890', buyer_nip: '9480000014', net_total: 1000, vat_total: 230, gross_total: 1230, ksef_status: 'accepted', ksef_environment: 'test',
-    ksef_number: `1234567890-20270610-${koniec}-00`, ksef_accepted_at: k.numer, xml_storage_path: 'x.xml', seller_data: { nip: '1234567890' }, buyer_data: { nip: '9480000014' },
-    fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 } } },
+    ksef_number: k.ksefNumer ?? `1234567890-20270610-${koniec}-00`, ksef_accepted_at: k.numer, xml_storage_path: 'x.xml', seller_data: { nip: '1234567890' }, buyer_data: { nip: '9480000014' },
+    fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 }, ...(k.zmniejsza ? { correctedInvoices: k.zmniejsza.map((ksefNumber) => ({ ksefNumber })) } : {}) } },
   }));
   bezBledu(await admin.from('expenses').insert({
-    id: wydatek, tenant_id: FIRMA, source: 'ksef_inbox', ksef_invoice_id: faktura, issue_date: k.wystawiony, document_number: `FZ/${n}`, document_type: 'invoice', seller_name: 'Sprzedawca',
-    seller_nip: '1234567890', net_amount: 1000, vat_amount: 230, gross_amount: 1230, vat_deductible_amount: 230, vat_rate: '23', kpir_column: 'col_13', category_label: 'Inne',
+    id: wydatek, tenant_id: FIRMA, source: 'ksef_inbox', ksef_invoice_id: faktura, issue_date: k.dataKosztu ?? k.wystawiony, document_number: `FZ/${n}`, document_type: 'invoice', seller_name: 'Sprzedawca',
+    seller_nip: '1234567890', net_amount: 1000 * znak, vat_amount: 230 * znak, gross_amount: 1230 * znak, vat_deductible_amount: 230 * znak, vat_rate: '23', kpir_column: 'col_13', category_label: 'Inne',
     is_deductible: true, is_reviewed: true, paid_at: k.zaplacono ?? null,
   }));
   return wydatek;
 }
 
 const OSTATNI: Record<string, string> = { '2027-01': '31', '2027-02': '28', '2027-03': '31', '2027-04': '30', '2027-05': '31', '2027-06': '30' };
-/** Numery kosztów miesiąca; z gwiazdką te bez ustalonego miesiąca. */
-async function miesiac(m: string, client: SupabaseClient = owner): Promise<string[]> {
-  const okres = { periodStart: `${m}-01`, periodEnd: `${m}-${OSTATNI[m]}` };
+async function wybor(mies: string, client: SupabaseClient = owner) {
+  const okres = { periodStart: `${mies}-01`, periodEnd: `${mies}-${OSTATNI[mies]}` };
   const kolumny = 'id, issue_date, document_number, ksef_invoice_id, vat_deductible_amount, paid_at';
   const { data, error } = await client.from('expenses').select(kolumny).eq('tenant_id', FIRMA).gte('issue_date', okres.periodStart).lte('issue_date', okres.periodEnd);
   if (error) throw error;
   const dobrane = await kosztyKsefSprzedOkresu<WierszKosztu>(client, FIRMA, 'test', okres, kolumny);
-  const { koszty } = await wybierzKosztyOkresu(client, FIRMA, okres, [...(data as WierszKosztu[]), ...dobrane]);
+  return wybierzKosztyOkresu(client, FIRMA, okres, [...(data as WierszKosztu[]), ...dobrane]);
+}
+/** Numery kosztów miesiąca; z gwiazdką te bez ustalonego miesiąca. */
+async function miesiac(mies: string, client: SupabaseClient = owner): Promise<string[]> {
+  const { koszty } = await wybor(mies, client);
   return koszty.map(({ wiersz, odmowa }) => `${String(wiersz.document_number)}${odmowa ? '*' : ''}`).sort();
 }
 const zapisz = async (rodzaj: string, id: string, odpowiedz: object) => {
@@ -89,6 +94,7 @@ describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdz
   beforeEach(async () => {
     vi.stubEnv('KSEF_ENV', 'test');
     n = 0;
+    m.biuro = false;
     await sprzatnij();
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -106,9 +112,42 @@ describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdz
     await koszt({ wystawiony: '2027-05-20', numer: null, p16: 2 }); // FZ/5: dzień z numeru, 10.06.2027
     for (const client of [owner, admin]) {
       const wynik = [];
-      for (const m of Object.keys(OSTATNI)) wynik.push(await miesiac(m, client));
+      for (const mies of Object.keys(OSTATNI)) wynik.push(await miesiac(mies, client));
       expect(wynik).toEqual([[], ['FZ/2'], ['FZ/4*'], ['FZ/1'], [], ['FZ/5']]);
     }
+  });
+
+  it('data wystawienia poprawiona przy koszcie i korekta zmniejszająca sprzed zapłaty: VAT nie ginie i nie wychodzi za wysoki', async () => {
+    await koszt({ wystawiony: '2027-04-01', dataKosztu: '2027-03-31', numer: '2027-04-01T10:00:00+00:00', p16: 2 }); // FZ/1: kwiecień
+    await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-04-08' }); // FZ/2: kwiecień, z korektą
+    await koszt({ wystawiony: '2027-02-10', numer: '2027-02-10T10:00:00+00:00', p16: 1, zmniejsza: ['1234567890-20270610-000000000002-00'] }); // FZ/3
+    expect([await miesiac('2027-02'), await miesiac('2027-03'), await miesiac('2027-04')]).toEqual([['FZ/3*'], [], ['FZ/1', 'FZ/2*']]);
+  });
+
+  it('bez zapisanej chwili numer z ostatniego dnia miesiąca: brak w obu miesiącach, a przy późniejszej zapłacie kasowej kwota', async () => {
+    const ksefNumer = '1234567890-20270131-000000000009-00';
+    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer, p16: 2 }); // FZ/1: styczeń albo luty
+    await koszt({ wystawiony: '2027-01-12', numer: null, ksefNumer, p16: 1, zaplacono: '2027-05-10' }); // FZ/2: maj w obu przypadkach
+    expect([await miesiac('2027-01'), await miesiac('2027-02'), await miesiac('2027-05')]).toEqual([['FZ/1*'], ['FZ/1*'], ['FZ/2']]);
+  });
+
+  it('pytania i uwagi: bez odpowiedzi pierwsze, zbędne pytanie znika, firma z biurem nie dostaje żadnego', async () => {
+    const pozna = await koszt({ wystawiony: '2027-01-15', numer: '2027-06-10T09:00:00+00:00', p16: 2 });
+    const oba = await koszt({ wystawiony: '2027-01-10', numer: '2027-06-10T09:00:00+00:00', p16: 1, zaplacono: '2027-01-29' });
+    const pytania = async (mies: string) => (await wybor(mies)).pytania.map((p) => [p.koszt.numer, p.pytanie, p.odpowiedz !== null]);
+    expect(await pytania('2027-06')).toEqual([['FZ/2', 'wplyw', false], ['FZ/2', 'otrzymanie', false], ['FZ/1', 'otrzymanie', false]]);
+    expect(await pytania('2027-04')).toEqual([]);
+
+    m.biuro = true;
+    const zBiurem = await wybor('2027-06');
+    expect([zBiurem.pytania, zBiurem.koszty.map((k) => /biuro rachunkowe/.test(k.odmowa ?? ''))]).toEqual([[], [true, true]]);
+    m.biuro = false;
+
+    await zapisz('odliczenie_otrzymanie', oba, { otrzymanie: 'ksef' });
+    expect(await pytania('2027-06')).toEqual([['FZ/1', 'otrzymanie', false], ['FZ/2', 'otrzymanie', true]]);
+    await zapisz('odliczenie_otrzymanie', pozna, { otrzymanie: 'wczesniej', dzien: '2027-01-15' });
+    for (const mies of ['2027-01', '2027-06']) expect((await wybor(mies)).uwagi).toEqual([expect.stringMatching(/FZ\/1[\s\S]*styczeń 2027[\s\S]*wymaga korekty/)]);
+    expect((await wybor('2027-02')).uwagi).toEqual([]);
   });
 
   it('00266: odpowiedzi zapisuje funkcja z 00260, a po nich miesiąc jest znany', async () => {

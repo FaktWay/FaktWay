@@ -79,7 +79,7 @@ const faktura = (k: KosztWTresci) => `Faktura kosztowa ${k.numer} z ${formatIsoD
 const NIE_LICZYMY = 'więc kwot VAT i pliku JPK_V7M za ten miesiąc nie ma, żeby odliczenie nie trafiło do złego miesiąca.';
 
 const POWODY_PYTAN: Record<PytanieOOdliczenie, (k: KosztWTresci) => string> = {
-  otrzymanie: (k) => `ma numer KSeF dopiero z ${formatIsoDatePl(k.dzienNumeru!)}, a nie wiadomo, czy sprzedawca dał ją wcześniej poza KSeF`,
+  otrzymanie: (k) => `ma numer KSeF dopiero z ${formatIsoDatePl(k.dzienNumeru!)}, a nie wiadomo, czy sprzedawca dał samą fakturę wcześniej poza KSeF`,
   wplyw: (k) =>
     `jest rozliczana metodą kasową (P_16), a przelew z ${formatIsoDatePl(k.zaplacono!)} mógł dojść do sprzedawcy dopiero w następnym miesiącu`,
 };
@@ -109,8 +109,13 @@ export function brakOdliczenia(k: KosztWTresci, o: Extract<OkresOdliczenia, { st
   }
 }
 
+/** Brak przy zapłaconej fakturze metody kasowej, do której wcześniej przyszła korekta zmniejszająca (art. 86 ust. 19a zdanie drugie). */
+export const brakFakturyZKorekta = (k: KosztWTresci, korekta: string): string =>
+  `${faktura(k)} jest rozliczana metodą kasową (P_16), a przed odliczeniem VAT z niej przyszła korekta zmniejszająca ${korekta} od tego sprzedawcy, ` +
+  'więc kwot VAT i pliku JPK_V7M za ten miesiąc nie ma, żeby odliczenie nie wyszło za wysokie. Kwotę ustala księgowa, a VAT rozlicza się wtedy poza FaktWay.';
+
 /** Zdanie obok kwoty: VAT z tej faktury jest w innym miesiącu albo jeszcze w żadnym. `null`: nie ma o czym mówić. */
-export function uwagaOdliczenia(k: KosztWTresci, o: OkresOdliczenia, otrzymanie: OtrzymanieFaktury | null): string | null {
+export function uwagaOdliczenia(k: KosztWTresci, o: OkresOdliczenia, { otrzymanie, zmniejsza }: { otrzymanie: OtrzymanieFaktury | null; zmniejsza: boolean }): string | null {
   if (o.stan === 'bez_zaplaty') {
     return (
       `${faktura(k)} jest rozliczana metodą kasową (P_16), a w Kosztach nie ma dnia zapłaty, więc VAT z niej nie jest jeszcze odliczony. ` +
@@ -119,16 +124,16 @@ export function uwagaOdliczenia(k: KosztWTresci, o: OkresOdliczenia, otrzymanie:
   }
   if (o.stan !== 'miesiac' || !o.wymagaKorekty || !otrzymanie || otrzymanie === 'ksef') return null;
   return (
-    `${faktura(k)} dotarła poza KSeF ${formatIsoDatePl(otrzymanie.dzien)}, więc VAT z niej należy do rozliczenia za ${monthLabel(o.miesiac)}. ` +
-    'Gdy deklaracja za ten miesiąc jest już złożona, odliczenie wymaga korekty tej deklaracji.'
+    `${faktura(k)} dotarła poza KSeF ${formatIsoDatePl(otrzymanie.dzien)}, więc VAT z niej należy do rozliczenia za ${monthLabel(o.miesiac)}, a nie za miesiąc numeru KSeF. ` +
+    `Gdy deklaracja za ten miesiąc jest już złożona, ${zmniejsza ? 'zmniejszenie odliczenia' : 'odliczenie'} wymaga korekty tej deklaracji.`
   );
 }
 
 // ─── Pytanie dla telefonu ────────────────────────────────────────────────────
 
 const OPCJE_OTRZYMANIA = [
-  { wartosc: 'ksef', nazwa: 'Nie, była tylko w KSeF' },
-  { wartosc: 'wczesniej', nazwa: 'Tak, była wcześniej poza KSeF' },
+  { wartosc: 'ksef', nazwa: 'Nie, albo był to tylko wydruk lub podgląd' },
+  { wartosc: 'wczesniej', nazwa: 'Tak, sama faktura była wcześniej poza KSeF' },
 ];
 
 function trescPytania({ pytanie, koszt: k }: PytanieOdliczenia): Pick<PytanieTelefonu, 'tresc' | 'pola'> {
@@ -142,8 +147,8 @@ function trescPytania({ pytanie, koszt: k }: PytanieOdliczenia): Pick<PytanieTel
   }
   return {
     tresc:
-      `Numer KSeF tej faktury jest dopiero z ${formatIsoDatePl(k.dzienNumeru!)}. Czy sprzedawca dał ją wcześniej poza KSeF, na przykład e-mailem albo na papierze? ` +
-      'Od tego zależy miesiąc odliczenia VAT.',
+      `Numer KSeF tej faktury jest dopiero z ${formatIsoDatePl(k.dzienNumeru!)}. Czy sprzedawca dał samą fakturę wcześniej poza KSeF, na przykład w czasie awarii KSeF? ` +
+      'Wydruk, podgląd i faktura z trybu offline, która czekała na numer, to odpowiedź „Nie”. Od tego zależy miesiąc odliczenia VAT.',
     pola: [
       { klucz: 'otrzymanie', rodzaj: 'wybor', etykieta: 'Wcześniejsza faktura', opcje: OPCJE_OTRZYMANIA },
       { klucz: 'dzien', rodzaj: 'dzien', etykieta: 'Dzień otrzymania', gdy: { klucz: 'otrzymanie', wartosc: 'wczesniej' } },
