@@ -21,7 +21,7 @@
  *     tylko, gdy auto ma być zarejestrowane w Polsce. Do końca 2026 r.: 14 dni (uchylony art. 103 ust. 4 i 5).
  */
 
-import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
+import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
 import { KRAJE_UE_BEZ_PL } from '@/lib/expenses/pojazd-z-ue';
 import { parseVatUeInput } from '@/lib/invoices/vat-ue';
 import { najblizszyDzienRoboczy, terminDla } from '@/lib/ksiegowosc/kalendarz';
@@ -91,7 +91,8 @@ function dzienObowiazku(nowy: boolean, odbior: string, faktura: string): string 
 /** 14. dzień po dniu obowiązku (samego dnia się nie liczy, art. 12 § 1 Ordynacji), z soboty i święta na dzień roboczy (§ 5). */
 function za14Dni(dzien: string): string {
   const nominalny = addDaysToIsoDate(dzien, DNI_NA_VAT_10)!;
-  return najblizszyDzienRoboczy(new Date(`${nominalny}T00:00:00Z`)).toISOString().slice(0, 10);
+  // Kalendarz oddaje północ UTC polskiego dnia, czyli w Warszawie ten sam dzień, 1:00 albo 2:00.
+  return todayInWarsaw(najblizszyDzienRoboczy(new Date(`${nominalny}T00:00:00Z`)));
 }
 
 const numerZUe = (numer: string | null): boolean => {
