@@ -146,7 +146,7 @@ const MAKS_GLEBOKOSC_LANCUCHA = 5;
 
 interface Pierwotna {
   dzien: string;
-  /** Faktura zaliczkowa; `z_importu`: bez powiązania z rozliczeniem; `nieznana` (import bez rodzaju z pliku)
+  /** Faktura zaliczkowa; `z_importu`: zaliczka albo rozliczenie bez powiązania; `nieznana` (import bez rodzaju z pliku)
    * i `nieodczytana` (faktury pierwotnej nie da się odczytać): firma ma zaliczki, więc to może być korekta zaliczki. */
   zaliczka: 'wystawiona' | 'z_importu' | 'nieznana' | 'nieodczytana' | null;
 }
@@ -211,7 +211,7 @@ async function dniPierwotne(
     }
     wynik.set(w.id, {
       dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
-      zaliczka: rodzajFaktury(r.invoice_kind, r.invoice_type) !== 'zaliczka' ? null : r.invoice_kind === 'advance' ? 'wystawiona' : 'z_importu',
+      zaliczka: r.invoice_kind === 'advance' ? 'wystawiona' : zaliczkaAlboRozliczenieZImportu(r) ? 'z_importu' : null,
     });
   }
   return wynik;
@@ -252,22 +252,26 @@ export function rodzajFaktury(kind: string | null, type: string | null): RodzajF
   return 'zwykla';
 }
 
+function zaliczkaAlboRozliczenieZImportu(w: Pick<WierszFaktury, 'invoice_kind' | 'invoice_type'>): 'zaliczka' | 'rozliczenie' | null {
+  const typ = (w.invoice_type ?? '').toUpperCase();
+  if (typ === 'ZAL' && w.invoice_kind !== 'advance') return 'zaliczka';
+  return typ === 'ROZ' && w.invoice_kind !== 'final' ? 'rozliczenie' : null;
+}
+
 /**
  * Import zapisuje zaliczkę i fakturę rozliczającą jako zwykłą fakturę z typem
  * z pliku i bez powiązań (`normalizeInvoiceKindForInsert`), więc nie wiadomo,
  * czy zaliczka jest już przychodem ani jaka jest pełna kwota zamówienia (D36).
  */
 function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, przeszkoda: RozliczoneZaliczki['przeszkoda']): BezPowiazaniaZaliczki | null {
-  const typ = (w.invoice_type ?? '').toUpperCase();
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
     if (pierwotna?.zaliczka === 'nieznana') return 'korekta_nieznana';
     if (pierwotna?.zaliczka === 'nieodczytana') return 'korekta_nieodczytana';
     if (pierwotna) return pierwotna.zaliczka === 'z_importu' ? 'korekta' : null;
-    return typ === 'KOR_ZAL' || w.import_rodzaj?.trim().toUpperCase() === 'KOR_ZAL' ? 'korekta' : null;
+    // KOR_ROZ: różnica rozliczenia z importu to różnica reszty po zaliczkach, a nie zamówienia.
+    return /^KOR_(ZAL|ROZ)$/i.test(w.import_rodzaj?.trim() ?? '') ? 'korekta' : null;
   }
-  if (typ === 'ZAL' && w.invoice_kind !== 'advance') return 'zaliczka';
-  if (typ === 'ROZ' && w.invoice_kind !== 'final') return 'rozliczenie';
-  return przeszkoda;
+  return zaliczkaAlboRozliczenieZImportu(w) ?? przeszkoda;
 }
 
 /** Nazwa i adres nabywcy (KPiR, K_5A i K_5B); bez danych `null`. */

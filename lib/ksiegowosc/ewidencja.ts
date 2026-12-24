@@ -521,14 +521,15 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       braki.push({ dzien, dokument: f.numer, komunikat: brakFakturyZImportu(f.numer, dzien, f.niepewnyImport, 'ewidencji') });
       continue;
     }
+    // Przed FP: rozliczenie z importu do paragonu też może mieć samą resztę po zaliczkach, choć raport kasy ją pokrywa.
+    if (f.bezPowiazania) {
+      braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'ewidencji') });
+      continue;
+    }
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'ewidencji', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
-      continue;
-    }
-    if (f.bezPowiazania) {
-      braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'ewidencji') });
       continue;
     }
     const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);

@@ -90,7 +90,7 @@ const BEZ_POWIAZANIA: Readonly<Record<BezPowiazaniaZaliczki, string>> = {
   rozliczenie:
     'to faktura rozliczająca z importu bez powiązania z fakturami zaliczkowymi. Jej kwota może być samą resztą po zaliczkach, a przychodem w dniu wykonania jest pełna kwota zamówienia',
   korekta:
-    'to korekta zaliczki bez powiązania z fakturą rozliczającą, więc nie wiadomo, jaka jest pełna kwota zamówienia i kiedy je wykonano',
+    'to korekta zaliczki albo faktury rozliczającej z importu, bez powiązania między nimi, więc nie wiadomo, jaka jest pełna kwota zamówienia i kiedy je wykonano',
   korekta_nieznana:
     'to korekta z importu bez zapisanego rodzaju z pliku KSeF, więc nie wiadomo, czy koryguje zwykłą fakturę, czy zaliczkę, której korekta nie zmienia przychodu',
   korekta_nieodczytana:

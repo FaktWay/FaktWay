@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
 import { sumyOkresu, wierszeOkresu, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
-import { czytajEwidencje } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajEwidencje, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO } from '@/lib/ksiegowosc/ewidencja-dane';
 import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
@@ -50,8 +50,8 @@ const profil = (forma: 'skala' | 'ryczalt') => ({
 const kurs = vi.fn(async () => ({ found: true as const, gapDays: 1, rate: { currency: 'EUR', mid: 4, tableNo: '001/A/NBP/2027', effectiveDate: '2027-02-01' } }));
 type Zapytanie = { or(f: string): Zapytanie; lte?: unknown };
 /** Wspólna atrapa bazy z `lte`, którego nie ma (kontrola środowiska, wpisy ręczne, spis z natury). */
-function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt'): SupabaseClient {
-  const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)] } as never) as unknown as { from(t: string): Zapytanie };
+function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt', raporty: Wiersz[] = []): SupabaseClient {
+  const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)], ledger_manual_entries: raporty } as never) as unknown as { from(t: string): Zapytanie };
   return {
     from(tabela: string) {
       const q = baza.from(tabela);
@@ -61,13 +61,13 @@ function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt'): SupabaseClient 
   } as unknown as SupabaseClient;
 }
 
-async function kpir(rok: number, faktury: Wiersz[]) {
-  const w = await czytajKpir(klient(faktury, 'skala'), FIRMA, rok, { kurs });
+async function kpir(rok: number, faktury: Wiersz[], raport?: Wiersz) {
+  const w = await czytajKpir(klient(faktury, 'skala', raport ? [{ ...raport, kolumna: 'k7' }] : []), FIRMA, rok, { kurs });
   if (!w.ok) throw new Error(w.komunikat);
   return w.kpir;
 }
-async function ewidencja(rok: number, faktury: Wiersz[]) {
-  const w = await czytajEwidencje(klient(faktury, 'ryczalt'), FIRMA, rok, { kurs });
+async function ewidencja(rok: number, faktury: Wiersz[], raport?: Wiersz) {
+  const w = await czytajEwidencje(klient(faktury, 'ryczalt', raport ? [{ ...raport, stawka_pb: 850 }] : []), FIRMA, rok, { kurs });
   if (!w.ok) throw new Error(w.komunikat);
   return w.ewidencja;
 }
@@ -82,8 +82,8 @@ async function przychod(m: string, faktury: Wiersz[]): Promise<number> {
   return zKpir / 100;
 }
 /** Obie księgi naraz: braki i pominięte dokumenty. */
-async function poza(rok: number, faktury: Wiersz[]) {
-  const [k, e] = [await kpir(rok, faktury), await ewidencja(rok, faktury)];
+async function poza(rok: number, faktury: Wiersz[], raport?: Wiersz) {
+  const [k, e] = [await kpir(rok, faktury, raport), await ewidencja(rok, faktury, raport)];
   return [k, e].map((x) => ({
     wiersze: x.wiersze.map((w) => w.dowod),
     braki: x.braki.map((b) => ({ numer: b.dokument, dzien: b.dzien, tekst: b.komunikat })),
@@ -240,11 +240,26 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
     }
   });
 
-  it('korekta z importu: rodzaj z pliku (KOR_ZAL) daje brak, choć kolumna ma samo KOR; korekta zwykłej faktury wchodzi różnicą', async () => {
+  it('rozliczenie z importu do paragonu: brak także wtedy, gdy raport kasy pokrywa jego kwotę', async () => {
+    const roz = { ...zImportu('imp-1', 'ROZ', '2027-02-10', 15_000), fa3_data: { annotations: {}, ksefMarkers: { fp: true } } };
+    const raport = {
+      id: 'rk-1', tenant_id: FIRMA, rodzaj: 'raport_kasy', data_przychodu: '2027-02-28', data_wpisu: '2027-02-28',
+      dokument: 'RK/02', kwota_gr: 15_000_00, stawka_pb: null, kolumna: null, opis: null,
+    };
+    for (const ksiega of await poza(2027, [roz], raport)) {
+      expect(ksiega.pominiete).toEqual([]);
+      expect(ksiega.braki.map((b) => [b.numer, b.tekst.includes('faktura rozliczająca z importu')])).toEqual([['IMP-1', true]]);
+    }
+  });
+
+  it('korekta z importu: rodzaj z pliku (KOR_ZAL, KOR_ROZ) daje brak, choć kolumna ma samo KOR; korekta zwykłej faktury wchodzi różnicą', async () => {
     const korektaZPliku = (rodzaj: string) => ({ ...zImportu('imp-2', 'KOR', '2027-02-11', -1_000), fa3_data: { annotations: {}, parsed: { invoiceTypeCode: rodzaj } } });
-    for (const ksiega of await poza(2027, [korektaZPliku('KOR_ZAL')])) {
-      expect(ksiega.wiersze).toEqual([]);
-      expect(ksiega.braki.map((b) => [b.numer, /korekta zaliczki.*po zgłoszeniu w Pomocy/.test(b.tekst)])).toEqual([['IMP-2', true]]);
+    // KOR_ROZ też: rozliczenie z importu ma samą resztę po zaliczkach, więc jego różnica nie jest różnicą zamówienia.
+    for (const rodzaj of ['KOR_ZAL', 'KOR_ROZ']) {
+      for (const ksiega of await poza(2027, [korektaZPliku(rodzaj)])) {
+        expect(ksiega.wiersze).toEqual([]);
+        expect(ksiega.braki.map((b) => [b.numer, /korekta zaliczki.*po zgłoszeniu w Pomocy/.test(b.tekst)])).toEqual([['IMP-2', true]]);
+      }
     }
     // Import sprzed zapisu rodzaju z pliku: w firmie z zaliczkami korekty zwykłej faktury nie da się odróżnić od korekty zaliczki.
     const bezRodzaju = zImportu('imp-3', 'KOR', '2027-02-11', -1_000);
@@ -296,15 +311,13 @@ describe('korekta zaliczki', () => {
     expect(await przychod('2027-02', [kor])).toBe(-1_000);
   });
 
-  it('korekta zaliczki z importu: brak w miesiącu korekty, bo nie wiadomo, czy zaliczka jest przychodem', async () => {
-    const zWystawiona = [zImportu('imp-1', 'ZAL', '2027-01-10', 5_000), korekta('kor-1', '2027-02-05', -1_000, 'imp-1')];
-    for (const ksiega of await poza(2027, zWystawiona)) {
-      expect(ksiega.wiersze).toEqual([]);
-      expect(ksiega.braki.map((b) => [b.numer, b.dzien])).toEqual([['IMP-1', '2027-01-10'], ['KOR-1', '2027-02-05']]);
-    }
-    for (const ksiega of await poza(2027, [zImportu('imp-2', 'KOR_ZAL', '2027-02-05', -1_000)])) {
-      expect(ksiega.braki.map((b) => b.numer)).toEqual(['IMP-2']);
-      expect(ksiega.wiersze).toEqual([]);
+  it('korekta zaliczki i rozliczenia z importu: brak w miesiącu korekty, bo pełnej kwoty zamówienia nie znamy', async () => {
+    for (const typ of ['ZAL', 'ROZ']) {
+      const zWystawiona = [zImportu('imp-1', typ, '2027-01-10', 5_000), korekta('kor-1', '2027-02-05', -1_000, 'imp-1')];
+      for (const ksiega of await poza(2027, zWystawiona)) {
+        expect(ksiega.wiersze).toEqual([]);
+        expect(ksiega.braki.map((b) => [b.numer, b.dzien])).toEqual([['IMP-1', '2027-01-10'], ['KOR-1', '2027-02-05']]);
+      }
     }
   });
 });
@@ -318,6 +331,13 @@ describe('środowisko KSeF firmy', () => {
     expect(await przychod('2027-01', faktury)).toBe(20_000);
     for (const ksiega of await poza(2027, faktury)) expect([ksiega.pominiete, ksiega.braki, ksiega.wiersze]).toEqual([[], [], ['ROZ-1']]);
     expect((await kpir(2027, faktury)).wiersze[0].uwagi).toBeNull();
+  });
+
+  it('zaliczka z innego środowiska w tym samym roku zatrzymuje odczyt komunikatem, zamiast pomieszać kwoty', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const faktury = [zaliczka('zal-9', '2027-02-03', 5_000, { ksef_environment: INNE_ENV }), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-9'])];
+    expect(await czytajKpir(klient(faktury, 'skala'), FIRMA, 2027, { kurs })).toEqual({ ok: false, komunikat: KOMUNIKAT_SRODOWISKO });
+    vi.restoreAllMocks();
   });
 
   it('rozliczenie z innego środowiska albo z innej firmy nie jest wykonaniem zaliczki', async () => {
@@ -359,7 +379,8 @@ describe('odczyt i forma opodatkowania', () => {
           return b;
         },
       } as unknown as SupabaseClient;
-      expect(await czytajKpir(zBledem, FIRMA, 2027, { kurs })).toMatchObject({ ok: false });
+      expect(await czytajKpir(zBledem, FIRMA, 2027, { kurs })).toEqual({ ok: false, komunikat: KOMUNIKAT_ODCZYT });
+      expect(await czytajKpir(baza, FIRMA, 2027, { kurs })).toMatchObject({ ok: true });
     }
     vi.restoreAllMocks();
   });
