@@ -146,8 +146,11 @@ describe.skipIf(!hasDatabase)('zakup z zagranicy: zapis odpowiedzi na prawdziwej
     await zapisz('biuro', zUsluga, KLIENT, 'tak', '2026-12-15');
     await zapisz('biuro', zObcymVat, KLIENT, 'obcy_vat');
     const sesja = await jako(osoba, KLIENT);
-    await expect(odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2026-12-01', '2026-12-31')).rejects.toThrow('IE-77 z 20.03.2027');
-    expect([...(await odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2027-01-01', '2027-01-31'))]).toEqual([zObcymVat]);
+    // Dostawa w grudniu z fakturą z marca: grudzień, styczeń (15. dzień po miesiącu dostawy) i marzec, ale nie luty.
+    for (const [od, doDnia] of [['2026-12-01', '2026-12-31'], ['2027-01-01', '2027-01-31'], ['2027-03-01', '2027-03-31']] as const) {
+      await expect(odmowPrzyZakupieZZagranicy(sesja, KLIENT, od, doDnia)).rejects.toThrow('IE-77 z 20.03.2027');
+    }
+    expect([...(await odmowPrzyZakupieZZagranicy(sesja, KLIENT, '2027-02-01', '2027-02-28'))]).toEqual([zObcymVat]);
   });
 
   it('kto nie ma dostępu do firmy, nie widzi ani odpowiedzi, ani kosztu, więc VAT bez odpowiedzi nie policzy', async () => {
