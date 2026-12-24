@@ -27,13 +27,14 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, type OpcjeOdczytu } from '@/lib/ksiegowosc/ewidencja-dane';
 import { zaplatyFunduszuPracy, zbudujKpir, zmianyPodzialu, type KosztKpir, type Kpir, type WpisKpir, type ZaplaconeSkladki } from '@/lib/ksiegowosc/kpir';
 import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import type { Pytanie } from '@/lib/ksiegowosc/pytania';
 import { czytajSpisy, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { czytajWpisyKpir, type RodzajWpisu } from '@/lib/ksiegowosc/wpisy-reczne';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import type { Json } from '@/types/database';
 
 export type WynikKpir =
-  | { ok: true; kpir: Kpir; wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; wersje: WersjaProfilu[]; spisy: Spis[] }
+  | { ok: true; kpir: Kpir; wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; wersje: WersjaProfilu[]; spisy: Spis[]; pytania: Pytanie[] }
   | { ok: false; komunikat: string };
 
 const KOLUMNY_KOSZTU =
@@ -228,6 +229,7 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     wpisy,
     wersje,
     spisy,
+    pytania: faktury.pytania,
   };
 }
 

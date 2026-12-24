@@ -89,7 +89,12 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
-      if (tabela === 'tax_settlements' || tabela === 'sprzedaz_majatku') return { data: [], count: 0, error: null };
+      if (tabela === 'odpowiedzi_ksiegowe' && dane.wersje?.some((w) => w.najem)) {
+        // Z-074: o okres czynszu program pyta. Te testy są o progu i zasłanianiu, więc klient odpowiedział już „to nie usługa za okres”.
+        const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
+        return { data: o, count: o.length, error: null };
+      }
+      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices'].includes(tabela)) return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -138,7 +143,10 @@ describe('czytajEwidencje: zapytania jak w KPiR', () => {
     const { client, wywolania } = atrapa({ faktury: [faktura()], wersje: [PROFIL] });
     const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
     expect(wynik.ok).toBe(true);
-    const faktur = wywolania.filter((w) => w.tabela === 'invoices').slice(-9);
+    // Po zapytaniu o rok idą faktury z brzegów roku (Z-074), więc szukamy go po dacie, a nie na końcu.
+    const zapytania = wywolania.filter((w) => w.tabela === 'invoices');
+    const rok = zapytania.findIndex((w) => w.metoda === 'or' && String(w.args[0]).includes('correction_cause'));
+    const faktur = zapytania.slice(rok - 6, rok + 3);
     // Pierwsza strona po kluczu (QRY-07, sesja 33): COUNT i `limit`, bez OFFSET i bez `gt`.
     expect(faktur.map((w) => [w.metoda, ...w.args.slice(0, 2)])).toEqual([
       ['select', expect.stringContaining('fp:fa3_data->ksefMarkers->>fp'), { count: 'exact', head: false }],
@@ -304,13 +312,12 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.kwotaGr])).toEqual([['2026-03-10', -425_00]]);
   });
 
-  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty i zero odczytów faktury pierwotnej', async () => {
+  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, choć faktura pierwotna jest z marca', async () => {
     for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
-      const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
+      const { client } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
-      expect(wywolania.some((w) => w.tabela === 'invoices' && w.metoda === 'in')).toBe(false);
     }
   });
 });
