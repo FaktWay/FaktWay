@@ -31,6 +31,7 @@ export const blad = (komunikat: string) => ({ ok: false as const, komunikat });
 export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   miesiac: '2026-11',
   rodzaj: 'dzialalnosc',
+  biuroId: id(901),
   firma: ok({ nazwa: 'Klient Testowy', ksefPodlaczony: true, certyfikatWygaslO: null }),
   forma: ok('ryczalt' as const),
   koszty: ok({ miesiac: [koszt(1), koszt(2)], historia: [koszt(3, { dataWystawienia: '2026-10-05', bruttoGr: 24_600 })] }),
@@ -40,5 +41,6 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),
   wyliczenie: ok(wyliczenie()),
   zapis: ok(zapis({ zatwierdzono_o: '2026-12-05T10:00:00Z' })),
+  zatwierdzone: ok(null),
   ...o,
 });

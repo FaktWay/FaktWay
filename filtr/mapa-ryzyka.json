@@ -170,6 +170,8 @@
         "lib/biuro/widok-kwot.ts",
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
+        "lib/biuro/zatwierdzenie.ts",
+        "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "lib/api/mobile/{kwoty-biura,kontrakt-kwoty-biura}.ts",

@@ -490,6 +490,12 @@ async function uruchom(rozmiar: Rozmiar) {
     let wynik: unknown;
     try {
       wynik = await wejscie(liczacyKlient(dane, log));
+      // Z-074: lista pytań doszła po zapisaniu wzorca; w tych danych nie ma o co pytać, a reszta wyniku musi zostać co do znaku.
+      if (wynik && typeof wynik === 'object' && 'pytania' in wynik) {
+        const { pytania, ...reszta } = wynik;
+        expect(pytania).toEqual([]);
+        wynik = reszta;
+      }
     } catch (e) {
       wynik = { blad: e instanceof Error ? e.message : String(e) };
     }
