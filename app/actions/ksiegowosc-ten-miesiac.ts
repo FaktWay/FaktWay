@@ -38,10 +38,13 @@ import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
 export type { WynikZatwierdzenia, WynikZaplaty } from '@/lib/ksiegowosc/ten-miesiac-zapis';
 
-export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikZatwierdzenia> {
+export async function zatwierdzMiesiacAction(
+  wejscie: z.input<typeof zatwierdzenieSchema>,
+  expectedTenantId: string,
+): Promise<WynikZatwierdzenia> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;
@@ -66,10 +69,13 @@ export async function oznaczZaplaconeAction(wejscie: z.input<typeof zaplataSchem
  * liczy, z kwotą z PUE ZUS. Wersja rozliczenia z `migawka.reczna`, zaraz
  * potem oznaczona jako zapłacona w podanym dniu.
  */
-export async function dodajZaplateRecznaAction(wejscie: ZaplataRecznaWejscie): Promise<WynikZaplaty> {
+export async function dodajZaplateRecznaAction(
+  wejscie: ZaplataRecznaWejscie,
+  expectedTenantId: string,
+): Promise<WynikZaplaty> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

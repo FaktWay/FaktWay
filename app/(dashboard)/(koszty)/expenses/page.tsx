@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { CaptureButton } from '@/components/expenses/capture-button';
 import { KosztyDoZaplaty } from '@/components/expenses/do-zaplaty/koszty-do-zaplaty';
 import { ExpensesTable } from '@/components/expenses/finora/expenses-table';
@@ -142,7 +143,7 @@ export default async function ExpensesPage({
   // jak w Skrzynce KSeF, a na końcu przewijania stopka z `py-6` powłoki i tak
   // trzyma paginację z dala od przycisku.
   return (
-    <div className="ff-tab-panel flex w-full flex-1 flex-col pt-2">
+    <div className="ff-tab-panel flex w-full flex-1 flex-col pt-2"><FirmaKarty id={tenantId}>
       <h1 className="sr-only">Wydatki</h1>
 
       {/* Widok i miesiąc filtrują tylko tabelę — w jej pasku, w karcie. Linki bez
@@ -191,7 +192,7 @@ export default async function ExpensesPage({
       <div className="fixed bottom-[calc(1.5rem+var(--ff-bottom-nav-h)+var(--ff-safe-b))] right-6 z-30 lg:hidden">
         <CaptureButton triggerClassName="h-11 px-4 shadow-lg" />
       </div>
-    </div>
+    </FirmaKarty></div>
   );
 }
 

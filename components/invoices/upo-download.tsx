@@ -1,7 +1,7 @@
 'use client';
 
 import { useTransition } from 'react';
-import { Download, FileCheck2, FileText, Loader2 } from 'lucide-react';
+import { Download, FileCheck2, FileClock, FileText, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { getUpoPdfAction, getUpoXmlAction } from '@/app/(dashboard)/invoices/[id]/upo-actions';
@@ -63,7 +63,29 @@ export function UpoDownload({
     });
   };
 
-  if (!upoStatus || upoStatus === 'pending' || upoStatus === 'failed') {
+  // `failed` ma i wpis, który automat jeszcze ponawia, i wpis po błędzie trwałym
+  // (lib/ksef/upo-limits.ts); po trwałym `download-upo` wysyła alarm do operatora
+  // (test: upo-tenant-boundaries.test.ts, „UPO zamknięte”).
+  // Tekst jest prawdziwy w obu przypadkach, a pomoc to wyjście, gdy plik nie przychodzi.
+  // Numer KSeF jest tu zawsze (warunek wyżej), a stronę faktury dzieli od tego
+  // komponentu jeszcze `ksef_status === 'accepted'`.
+  if (upoStatus === 'failed') {
+    return (
+      <div className="flex items-center gap-3 border bg-muted/40 p-4">
+        <FileClock className="text-muted-foreground h-5 w-5 shrink-0" />
+        <div className="flex-1">
+          <p className="text-sm font-medium">UPO nie udało się jeszcze pobrać</p>
+          <p className="text-muted-foreground text-xs">
+            Faktura jest przyjęta w KSeF. Brakuje tylko pliku UPO i sprawdzamy to. Nie musisz nic
+            robić. Gdy plik będzie, pokaże się w tym miejscu. Jeśli potrzebujesz go już teraz,
+            napisz do pomocy FaktWay.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!upoStatus || upoStatus === 'pending') {
     return (
       <div className="flex items-center gap-3 border bg-muted/40 p-4">
         <Loader2 className="text-muted-foreground h-5 w-5 shrink-0 animate-spin" />

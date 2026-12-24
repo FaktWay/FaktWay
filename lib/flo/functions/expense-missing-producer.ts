@@ -8,7 +8,7 @@
  * zasady językowej: mówimy o DOKUMENCIE, nigdy o kwocie do dopisania. Tutaj
  * mieszka wyłącznie odczyt i decyzja, kiedy pytać.
  *
- * CZTERY ZASADY:
+ * PIĘĆ ZASAD:
  *
  * 1. NIE PRZED DZIESIĄTYM. Faktura za hosting potrafi przyjść piątego;
  *    pytanie pierwszego dnia miesiąca to nagabywanie o coś, co jest w drodze.
@@ -16,7 +16,8 @@
  *    nie kosztuje nawet odczytu flag.
  *
  * 2. JEDNA KARTA NA MIESIĄC. Klucz tematu to `expense.missing:RRRR-MM`, więc
- *    kolejne przebiegi aktualizują tę samą kartę zamiast stawiać nowe.
+ *    kolejne przebiegi aktualizują tę samą kartę zamiast stawiać nowe. Karta
+ *    odrzucona albo po terminie zamyka miesiąc: pytanie wraca w następnym.
  *
  * 3. KARTA ZNIKA, GDY DOKUMENT SIĘ ZNAJDZIE. Klient wgrywa fakturę, cykl jest
  *    kompletny — otwarte pytanie zamykamy przy najbliższym przebiegu.
@@ -25,6 +26,11 @@
  * 4. KONTO WYŁĄCZONE NIE KOSZTUJE ODCZYTU KOSZTÓW — chyba że jedyną
  *    przeszkodą jest kanarek; wtedy liczymy do trybu cichego
  *    (`shouldCompute`). `createProposal` sprawdza bramki jeszcze raz.
+ *
+ * 5. „NIE MAM TYCH DOKUMENTÓW” OBOWIĄZUJE TAKŻE W NASTĘPNYCH MIESIĄCACH,
+ *    dopóki sprzedawca nie przyśle nowego kosztu. Pamięcią są same karty.
+ *    Wpis w `flo_decisions` liczyłby się jak kolejna odrzucona sprawa
+ *    i uciszałby cały rodzaj.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -36,6 +42,8 @@ import {
   buildMissingDocsProposal,
   detectRecurringCycles,
   findMissingThisMonth,
+  monthsBefore,
+  withoutForgotten,
   type ExpenseRecord,
 } from '@/lib/flo/functions/expense-missing';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
@@ -51,11 +59,8 @@ const KIND = 'expense.missing' as const;
 export const ASK_FROM_DAY = 10;
 
 /**
- * Ile miesięcy wstecz czytamy, żeby rozpoznać rytm.
- *
- * Cykl wymaga trzech różnych miesięcy, a roczne okno pokazuje też przerwy:
- * abonament sprzed pół roku, z którego klient zrezygnował, nie ma już rytmu
- * w ostatnich miesiącach i sam wypada z wykrywania.
+ * Ile miesięcy wstecz czytamy koszty (żeby rozpoznać rytm) i karty (żeby
+ * wiedzieć, których dokumentów klient już nie ma).
  */
 export const HISTORY_MONTHS = 12;
 
@@ -146,13 +151,15 @@ export async function produceMissingDocs(
 
   const month = now.toISOString().slice(0, 7);
   const expenses = await sources.readRecentExpenses(tenantId, now);
-  const missing = findMissingThisMonth(
-    detectRecurringCycles(expenses),
-    now,
-    ASK_FROM_DAY,
+  const cards = await readCards(tenantId, month, db);
+  const missing = withoutForgotten(
+    findMissingThisMonth(detectRecurringCycles(expenses), now, ASK_FROM_DAY),
+    cards.filter((card) => card.status === 'dismissed' && card.dismissed_reason === 'never_subject'),
+    expenses,
   );
 
-  const live = await readLiveCard(tenantId, month, db);
+  const thisMonth = cards.filter((card) => card.month === month);
+  const live = thisMonth.find((card) => card.status === 'open' || card.status === 'approved');
 
   if (missing.length === 0) {
     // Dokument się znalazł (albo cykl się skończył). Otwarte pytanie o coś,
@@ -162,6 +169,9 @@ export async function produceMissingDocs(
     }
     return { outcome: 'nothing', closed: 0 };
   }
+
+  // O ten miesiąc już pytaliśmy: klient odmówił albo przemilczał kartę.
+  if (!live && thisMonth.some(closesMonth)) return { outcome: 'nothing', closed: 0 };
 
   const proposal = buildMissingDocsProposal({ tenantId, missing, month, now });
   if (!proposal) return { outcome: 'nothing', closed: 0 };
@@ -181,6 +191,12 @@ export async function produceMissingDocs(
 
   switch (result.status) {
     case 'created':
+      // Klient odpowiedział na kartę między naszym odczytem a zapisem, więc
+      // `createProposal` nie znalazł jej już żywej. Nowej ma nie zobaczyć.
+      if (live) {
+        await closeFound(result.id, db);
+        return { outcome: 'nothing', closed: 0 };
+      }
       cap.spend(tenantId);
       return { outcome: 'created', closed: 0 };
     case 'updated':
@@ -190,27 +206,54 @@ export async function produceMissingDocs(
   }
 }
 
-type LiveCard = Pick<FloProposalRow, 'id' | 'status' | 'expires_at'>;
+type MonthCard = Pick<
+  FloProposalRow,
+  'id' | 'status' | 'expires_at' | 'dismissed_reason' | 'payload'
+> & {
+  /** Miesiąc, o który karta pyta (YYYY-MM). */
+  month: string;
+};
 
-async function readLiveCard(
+/** Karty konta za ten miesiąc i `HISTORY_MONTHS` poprzednich, w każdym stanie. */
+async function readCards(
   tenantId: string,
   month: string,
   db: FloDbClient,
-): Promise<LiveCard | null> {
+): Promise<MonthCard[]> {
+  const topics = Array.from(
+    { length: HISTORY_MONTHS + 1 },
+    (_, back) => `${KIND}:${monthsBefore(month, back)}`,
+  );
   const { data, error } = await db
     .from('flo_proposals')
-    .select('id, status, expires_at')
+    .select('id, topic_key, status, expires_at, dismissed_reason, payload')
     .eq('tenant_id', tenantId)
-    .eq('topic_key', `${KIND}:${month}`)
-    .in('status', ['open', 'approved'])
-    .maybeSingle();
+    .in('topic_key', topics);
 
   if (error) throw new Error(error.message);
-  return (data as LiveCard | null) ?? null;
+  return ((data ?? []) as (Omit<MonthCard, 'month'> & { topic_key: string })[]).map((row) => ({
+    ...row,
+    payload: row.payload ?? {},
+    month: row.topic_key.slice(KIND.length + 1),
+  }));
 }
 
 /**
- * Zamyka pytanie, na które odpowiedział świat, a nie człowiek.
+ * Czy zamknięta karta kończy pytania o swój miesiąc.
+ *
+ * Tak, gdy klient ją odrzucił (z dowolnym powodem) albo minął jej termin.
+ * Karta zamknięta jako `stale` nie: tam odpowiedział dokument, a nie klient,
+ * więc nowy brak jest nową sprawą.
+ */
+function closesMonth(card: MonthCard): boolean {
+  return (
+    card.status === 'dismissed' ||
+    (card.status === 'expired' && card.dismissed_reason !== 'stale')
+  );
+}
+
+/**
+ * Zamyka pytanie, na które klient nie ma już po co odpowiadać.
  *
  * Powód `stale` — dane zmieniły się po pokazaniu karty. Warunek
  * `status = 'open'` chroni przed wyścigiem z klientem, który klika w tej

@@ -342,14 +342,15 @@ describe('FZ-027: zmiana podziału zapłaconych składek przy skali', () => {
     expect(zbudujKpir(wejscie({ rok: 2025, wersje: [{ ...SKALA, validFrom: '2025-01-01', forma: 'ryczalt' }], zmianyPodzialu: zmiany })).braki).toEqual([]);
   });
 
-  it('„Ten miesiąc” sam odmawia zaliczki od lutego i składki zdrowotnej od dochodu z lutego, także gdy KPiR braku nie ma', () => {
+  it('„Ten miesiąc” sam odmawia zaliczki od lutego i składki zdrowotnej od marca, także gdy KPiR braku nie ma', () => {
     const kpir = ksiega();
     expect(kpir.braki).toEqual([]);
-    for (const [miesiac, rodzaj] of [['2026-02', 'pit'], ['2026-03', 'pit'], ['2026-04', 'pit'], ['2026-03', 'zdrowotna']]) {
+    for (const [miesiac, rodzaj] of [['2026-02', 'pit'], ['2026-03', 'pit'], ['2026-04', 'pit'], ['2026-03', 'zdrowotna'], ['2026-04', 'zdrowotna']]) {
       expect(pozycja(miesiac, kpir, rodzaj), `${miesiac} ${rodzaj}`).toMatchObject({ ok: false, brak: expect.stringContaining('Składki ZUS za styczeń 2026') });
     }
-    // Styczeń jest przed tą zapłatą, a zdrowotna za kwiecień liczy się z dochodu z marca.
-    for (const [miesiac, rodzaj] of [['2026-01', 'pit'], ['2026-02', 'zdrowotna'], ['2026-04', 'zdrowotna']]) {
+    // Styczeń jest przed tą zapłatą. Z-086: zdrowotna za kwiecień ma teraz brak (lista wyżej), choć liczy się z dochodu z marca:
+    // bez podziału składek z lutego nie wiadomo, czy luty nie skończył się stratą.
+    for (const [miesiac, rodzaj] of [['2026-01', 'pit'], ['2026-02', 'zdrowotna']]) {
       expect(pozycja(miesiac, kpir, rodzaj), `${miesiac} ${rodzaj}`).toMatchObject({ ok: true });
     }
   });
