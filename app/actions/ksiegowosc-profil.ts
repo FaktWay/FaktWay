@@ -6,20 +6,22 @@ import { revalidatePath } from 'next/cache';
 import { logAudit } from '@/lib/audit/log';
 import {
   czytajWersjeProfilu,
-  doSkladekZus,
   doWiersza,
   KOLUMNY_PROFILU,
   profilSchema,
-  SKLADKI_BEZ_USTAWIEN,
-  skladkiPrzedPierwszaWersja,
-  skladkiZusSchema,
   sprawdzZmianeFormy,
   zWiersza,
   ZAKRES_V1_ODMOWA,
-  type SkladkiZusWejscie,
   type ZapisProfiluWejscie,
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
+import {
+  doSkladekZus,
+  SKLADKI_BEZ_USTAWIEN,
+  skladkiPrzedPierwszaWersja,
+  sprawdzSkladkiZus,
+  type SkladkiZusWejscie,
+} from '@/lib/ksiegowosc/skladki-ksiegowej';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
@@ -141,7 +143,7 @@ export async function zapiszSkladkiZusAction(
     throw e;
   }
 
-  const parsed = skladkiZusSchema.safeParse(wejscie);
+  const parsed = sprawdzSkladkiZus(wejscie);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return { success: false, error: issue?.message ?? 'Nieprawidłowe składki ZUS.', pole: issue?.path.join('.') };

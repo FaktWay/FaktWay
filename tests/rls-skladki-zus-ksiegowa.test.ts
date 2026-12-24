@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -19,13 +21,14 @@ const admin: SupabaseClient = environment
   ? createClient(environment.url, environment.serviceRoleKey, { auth: { persistSession: false } })
   : (null as unknown as SupabaseClient);
 
-const FIRMA = '01000100-0000-4000-8000-000000000001';
-const INNA = '01000100-0000-4000-8000-000000000002';
-const BIURO = '01000100-0000-4000-8000-00000000000b';
+// Firmy i konta ze śladem w dzienniku nie da się usunąć (00052), więc każdy przebieg ma własne.
+const FIRMA = randomUUID();
+const INNA = randomUUID();
+const BIURO = randomUUID();
 const PASS = 'RlsSkladkiKsiegowa2026Aa!';
 const OSOBY = ['wlasciciel', 'administrator', 'ksiegowa', 'biuro', 'czlonek', 'zawieszona', 'obca'] as const;
 type Osoba = (typeof OSOBY)[number];
-const email = (o: Osoba) => `rls-z100-${o}@ksef-saas.test`;
+const email = (o: Osoba) => `rls-z100-${o}-${FIRMA.slice(0, 8)}@ksef-saas.test`;
 
 const id = {} as Record<Osoba, string>;
 const klient = {} as Record<Osoba, SupabaseClient>;
@@ -73,9 +76,6 @@ async function sprzataj() {
 
 describe.skipIf(!hasDatabase)('Z-100: księgowa zapisuje składki ZUS firmy', () => {
   beforeAll(async () => {
-    await sprzataj();
-    const { data } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-    for (const u of data.users) if (OSOBY.some((o) => email(o) === u.email)) await admin.auth.admin.deleteUser(u.id);
     for (const o of OSOBY) {
       const konto = await admin.auth.admin.createUser({ email: email(o), password: PASS, email_confirm: true });
       if (konto.error || !konto.data.user) throw konto.error ?? new Error('createUser');

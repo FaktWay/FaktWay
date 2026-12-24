@@ -22,8 +22,6 @@ import {
   OPISY_ETAPOW_ZUS,
   PROFIL_OD_MIN,
   profilSchema,
-  SKLADKI_BEZ_USTAWIEN,
-  skladkiZusSchema,
   STAWKI_RYCZALTU,
   STAWKI_RYCZALTU_ZRODLO,
   ZAKRES_V1_ETYKIETA,
@@ -35,6 +33,7 @@ import {
   type Forma,
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
+import { SKLADKI_BEZ_USTAWIEN, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
 import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
@@ -112,7 +111,7 @@ export function UstawieniaPodatkoweForm({
   });
 
   const zapisz = () => {
-    const parsed = canEdit ? profilSchema.safeParse(wejscie()) : skladkiZusSchema.safeParse(skladki());
+    const parsed = canEdit ? profilSchema.safeParse(wejscie()) : sprawdzSkladkiZus(skladki());
     // Zakres modułu potwierdza ten, kto wpisuje całe ustawienia.
     const bezZakresu = canEdit && !zakresV1;
     if (!parsed.success || bezZakresu) {
