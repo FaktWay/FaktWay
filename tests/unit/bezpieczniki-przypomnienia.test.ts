@@ -49,6 +49,8 @@ vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
 vi.mock('@/lib/email/send', () => ({
   sendTerminRozliczeniaEmail: vi.fn(async (_do: string, d: { tresc: string }) => { m.maile.push({ tresc: d.tresc }); return { sent: true }; }),
 }));
+// Firma bez biura; miesiąc, który prowadzi biuro, sprawdza tests/unit/biuro-widok-kwot.test.tsx (Z-112).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), miesiacProwadziBiuro: async () => false }));
 vi.mock('@/lib/push/sender', () => ({
   sendPushToTenant: vi.fn(async (_t: string, _k: string, d: { body: string }) => { m.pushe.push({ body: d.body }); return { sent: 1 }; }),
 }));
