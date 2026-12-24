@@ -645,6 +645,37 @@ describe('karta reguły z NIP, którego nie ma już żaden koszt (Z-105)', () =>
     expect(zetony().filter((z) => z.consumed_at)).toHaveLength(0);
   });
 
+  it.each([
+    ['NIP zniknął z kosztów', null, { ok: false, reason: 'stale', message: NIEAKTUALNA }, 0],
+    ['NIP dalej jest w koszcie', NIP, { ok: true }, 1],
+  ])('karta zapisana przed Z-105, która czeka na odpowiedź; %s', async (_nazwa, nip, wynik, ileRegul) => {
+    // Wiersz dosłownie taki, jaki zostawiła poprzednia wersja, razem z odciskiem.
+    db.tables.flo_proposals.push({
+      id: 'stara', tenant_id: TENANT, kind: 'expense.rule', topic_key: `expense.rule:${NIP}`, status: 'open',
+      title: 'Sklep Biurowy', body: 'Zawsze tak księgować?', evidence: [], priority: 70,
+      created_at: '2026-11-19T10:00:00.000Z', expires_at: '2026-12-19T10:00:00.000Z',
+      fingerprint: 'd4685db5473fc05a99770c60debb8a77',
+      payload: {
+        sellerName: 'Sklep Biurowy', sellerNip: NIP, categoryLabel: 'biurowe', kpirColumn: 'col_13', minAmount: 40, maxAmount: 250,
+        primaryLabel: 'Tak, zawsze tak księguj', secondary: [{ label: 'Pytaj za każdym razem', intent: 'dismiss' }],
+      },
+    });
+    nipKosztow(nip);
+    expect(await zgoda(await otwartaKarta('expense.rule'))).toEqual(wynik);
+    expect(reguly()).toHaveLength(ileRegul);
+  });
+
+  it('NIP zniknął, a sprzedawca dostał inną regułę po nazwie: wykonawca nie zapisuje drugiej', async () => {
+    nipKosztow(NIP, NIP);
+    const karta = await nowaKarta('expense.rule');
+    nipKosztow(null, null);
+    reguly().push(regula({ kpir_column: 'col_10' }));
+    await expect(
+      getFloHandler('expense.rule')!({ proposal: wiersz(karta.id) as never, userId: 'user-1', approvalId: 'a', snapshot: {} }),
+    ).rejects.toThrow('nie ma już tego NIP');
+    expect(reguly()).toEqual([regula({ kpir_column: 'col_10' })]);
+  });
+
   it('koszt z tym NIP ma tylko inna firma: karta nieaktualna', async () => {
     nipKosztow(NIP, NIP);
     const karta = await nowaKarta('expense.rule');

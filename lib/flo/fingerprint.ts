@@ -388,7 +388,7 @@ export async function readState(
     // Zapisanej reguły zmiana NIP nie cofa: przerwane wykonanie ma się dokończyć.
     const key = ruleKeyOf(payload);
     const nipGone =
-      !other && !alreadyApplied && key.match_type === 'nip' && !(await hasExpenseWithNip(tenantId, key.match_value));
+      !alreadyApplied && key.match_type === 'nip' && !(await hasExpenseWithNip(tenantId, key.match_value));
     return {
       facts: {
         ...factsFromPayload(payload),
