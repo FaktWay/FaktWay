@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import type { PlikJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -94,6 +96,8 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       faktura(11, { issue_date: '2026-12-16', sale_date: '2026-11-30' }),
       faktura(12, { direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-12-18', ksef_number: numer(12, '20261218'), fa3_data: { invoiceType: 'KorZal' } }),
       faktura(13, { origin: 'ksef_import', invoice_type: 'KOR', issue_date: '2026-12-19', fa3_data: { parsed: { invoiceTypeCode: 'KOR' } } }),
+      // Rodzaj KOR tylko w pliku: znajduje ją sam warunek na `invoiceTypeCode`.
+      faktura(16, { origin: 'ksef_import', issue_date: '2026-12-19', fa3_data: { parsed: { invoiceTypeCode: 'KOR_ZAL' } } }),
       faktura(14, { origin: 'ksef_import', fa3_data: { parsed: { invoiceTypeCode: 'VAT', lines: [{ vatRate: '8' }] }, annotations: { cashMethod: 2 }, saleDates: { unclear: true } } }),
     ]) {
       const { error } = await admin.from('invoices').insert(wiersz);
@@ -126,12 +130,21 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       ['JPK/12', 'zakupy', 'Sprzedawca', '2026-12-18', 10_010, 2_302],
       ['JPK/13', 'sprzedaz', 'Nabywca', '2026-12-19', 10_010, 2_302],
       ['JPK/14', 'sprzedaz', 'Nabywca', '2026-11-10', 10_010, 2_302],
+      ['JPK/16', 'sprzedaz', 'Nabywca', '2026-12-19', 10_010, 2_302],
     ]);
     const jedna = (n: number) => wynik.faktury.find((f) => f.numerDokumentu === `JPK/${n}`);
-    expect(wynik.faktury.filter((f) => f.korekta).map((f) => f.numerDokumentu)).toEqual(['JPK/12', 'JPK/13']);
+    expect(wynik.faktury.filter((f) => f.korekta).map((f) => f.numerDokumentu)).toEqual(['JPK/12', 'JPK/13', 'JPK/16']);
     expect(jedna(2)?.tresc).toBeNull();
     expect(jedna(10)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: { dzien: '2026-11-30' }, stawki: ['23'], polskieFirmy: true });
     expect(jedna(14)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: 'niejasna', stawki: ['8'], metodaKasowa: false });
+
+    // Odczyt, dopasowanie i ocena razem: dawny zakup znaleziony po numerze z pliku, a nie „numer, którego firma nie ma”.
+    const porownanie = porownajZJpk(wynik, PLIK);
+    if (!porownanie.ok) throw new Error(porownanie.komunikat);
+    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+    expect(ocena).toMatchObject({ tryb: 'ocena', wierszePliku: [] });
+    expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/8')).toMatchObject({ wynik: 'do_sprawdzenia', wiersze: [{ rejestr: 'zakupy', lp: 1 }] });
+    expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/10')).toMatchObject({ kod: 'brak_w_pliku' });
   });
 
   it('dawna faktura z pliku z innego środowiska KSeF zatrzymuje odczyt, a bez jej numeru w pliku nie', async () => {
