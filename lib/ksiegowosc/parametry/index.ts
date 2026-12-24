@@ -66,8 +66,7 @@ export function parametryNa(dzien: string): ParametryRoku | null {
 
 /**
  * Rok składkowy zdrowotnej dla miesiąca RRRR-MM: od lutego do stycznia,
- * więc styczeń należy do roku poprzedniego. Tylko skala i liniowy; rok dla
- * każdej formy podaje `rokZdrowotnej` (`lib/ksiegowosc/rok-zdrowotnej.ts`).
+ * więc styczeń należy do roku poprzedniego.
  */
 export function rokSkladkowyZdrowotnej(miesiac: string): number {
   const m = MIESIAC.exec(miesiac);
@@ -157,7 +156,7 @@ function brak(rok: number, sekcja: NazwaSekcji, powod: PowodBraku, liczby?: stri
 
 /**
  * Czego brakuje, żeby liczyć z podanych sekcji roku. Pusta lista = wolno
- * liczyć. Zdrowotną sprawdza się dla roku z `rokZdrowotnej` (zależy od formy).
+ * liczyć. Zdrowotną sprawdza się dla roku SKŁADKOWEGO (`rokSkladkowyZdrowotnej`).
  */
 export function brakujace(rok: number, sekcje: readonly NazwaSekcji[]): Brak[] {
   const parametry = parametryRoku(rok);
