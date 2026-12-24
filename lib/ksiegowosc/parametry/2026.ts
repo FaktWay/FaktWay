@@ -21,7 +21,8 @@ import {
  * kluczy księgowej AI i ponowny odczyt aktów 23.12.2026.
  *
  * Kontrola spójności: stopy i podstawy ZUS dają co do grosza kwoty z tabeli
- * ZUS (1 926,76 zł i 456,18 zł), a 9 % podstawy z przeciętnego wynagrodzenia
+ * ZUS (456,18 zł, a pełne 1 926,76 zł dopiero ze stopą Funduszu Pracy 2,45 %,
+ * której w pliku nie ma), a 9 % podstawy z przeciętnego wynagrodzenia
  * daje kwoty zdrowotnej na ryczałcie. Pilnuje tego
  * `tests/unit/ksiegowosc-parametry.test.ts`.
  */
@@ -173,8 +174,9 @@ export const PARAMETRY_2026: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy procentowej ustalonej na dany rok składkowy ' +
-          'dla grup działalności”. Najwyższa to 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874), a połowę ZUS podaje jako 1,67 %: ' +
-          `${ZUS_SKLADKI_2026}. Rok składkowy od 1.04.2025 do 31.03.2026.`,
+          'dla grup działalności”. Najwyższa to 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874), a połowę zaokrągla się do 1,67 % (§ 6 ust. 2 rozporządzenia). ' +
+          'Od 10 ubezpieczonych stopę ustala ZUS (ust. 2). ' +
+          `Kontrola: ${ZUS_SKLADKI_2026}. Rok składkowy od 1.04.2025 do 31.03.2026.`,
       }),
       stopaWypadkowaOdKwietnia: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,

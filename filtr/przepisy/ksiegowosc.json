@@ -2032,7 +2032,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.).",
+        "pytanie": "Stopa i obowiązek Funduszu Pracy i Funduszu Solidarnościowego w 2026 i 2027 r., stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.) i jaka stopa wypadkowa dla firmy zgłaszającej co najmniej 10 ubezpieczonych (art. 28 ust. 2)?",
         "przypadki": []
       },
       "sprawdzil": {
@@ -2042,11 +2042,11 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2, bez Funduszu Pracy."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2, bez Funduszu Pracy. Program liczy zawsze od podstawy minimalnej i ze stopą wypadkową 1,67 % (do 9 ubezpieczonych). Nie zna dobrowolnie wyższej podstawy, jej limitów (art. 19 ust. 1, art. 20 ust. 3) ani firmy z co najmniej 10 ubezpieczonymi."
     },
     {
       "id": "RP-ZUS-PREF-01",
-      "regula": "Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia, bez Funduszu Pracy.",
+      "regula": "Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia; program nie dolicza Funduszu Pracy.",
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
@@ -2092,7 +2092,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez), bez Funduszu Pracy i Funduszu Solidarnościowego. Program nie sprawdza wyłączeń z art. 18a ust. 2, nie zna składek od dochodu z art. 18c (mały ZUS plus) i liczy ze stopą wypadkową dla firmy do 9 ubezpieczonych."
     },
     {
       "id": "RP-ZUS-ULGA-01",

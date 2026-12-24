@@ -147,6 +147,14 @@ describe('składki ZUS z podpisem z pliku: kto widzi kwotę', () => {
       expect(JSON.stringify(dane)).toContain('Kwoty z tej części (składki ZUS) pokazujemy tylko biuru rachunkowemu');
       expect(JSON.stringify(dane)).not.toContain(String(kwotaGr));
     }
+    const wywolujacy = { headers: {}, org: { tenantId: FIRMA, role: 'owner' }, db: baza, user: { id: 'wlasciciel' } } as never;
+    const telefon = await (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${miesiac}`))).text();
+    expect(telefon).toContain('(składki ZUS) pokazujemy tylko biuru rachunkowemu');
+    expect(telefon).not.toContain(String(kwotaGr));
+    expect(telefon.replace(/[\s\u00a0\u202f]/g, '')).not.toContain((kwotaGr / 100).toFixed(2).replace('.', ','));
+
+    m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: false }];
+    expect(JSON.stringify((await zus(miesiac, 'pracownik')).dane)).not.toContain(String(kwotaGr));
   });
 
   it.each(['2026-10', '2027-01'])('pełne składki za %s: także pracownik biura ma brak, bo nie ma stopy Funduszu Pracy', async (miesiac) => {

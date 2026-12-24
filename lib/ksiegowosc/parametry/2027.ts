@@ -158,7 +158,8 @@ export const PARAMETRY_2027: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Rok składkowy od 1.04.2026 do 31.03.2027. Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy ' +
-          'procentowej ustalonej na dany rok składkowy dla grup działalności”, czyli połowa z 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874).',
+          'procentowej ustalonej na dany rok składkowy dla grup działalności”, czyli z 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874); ' +
+          'połowę zaokrągla się do 1,67 % (§ 6 ust. 2 rozporządzenia). Od 10 ubezpieczonych stopę ustala ZUS (ust. 2).',
       }),
       stopaWypadkowaOdKwietnia: nieznana(
         'pb',

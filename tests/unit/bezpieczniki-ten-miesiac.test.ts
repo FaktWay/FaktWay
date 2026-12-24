@@ -89,7 +89,7 @@ const PROFIL: WersjaProfilu = {
   nrsZus: null,
   najem: false,
 };
-// Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na prognozowane przeciętne wynagrodzenie).
+// Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na stopę Funduszu Pracy).
 const PREFERENCYJNY: WersjaProfilu = { ...PROFIL, zusEtap: 'preferencyjny', zusOd: '2026-01-01' };
 const SKALA: WersjaProfilu = { ...PREFERENCYJNY, forma: 'skala', stawkaDomyslna: null };
 const LINIOWY: WersjaProfilu = { ...PREFERENCYJNY, forma: 'liniowy', stawkaDomyslna: null };

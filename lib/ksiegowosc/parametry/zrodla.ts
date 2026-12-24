@@ -52,8 +52,8 @@ export const PLACA_MINIMALNA_2027 =
 
 /** Stopa bez wartości w obu latach (Z-023): pełnych składek nie pokazujemy, dopóki jej nie ma. */
 export const BRAK_REGULY_FUNDUSZU_PRACY =
-  'Fundusz Pracy i Fundusz Solidarnościowy: stopa i obowiązek nie mają zatwierdzonej reguły księgowej AI ' +
-  '(R-0096 i R-0097 czekają na rozstrzygnięcie). Wartość wraca razem z zatwierdzoną regułą.';
+  'Fundusz Pracy i Fundusz Solidarnościowy: stopa i obowiązek nie mają zatwierdzonej reguły księgowej AI. ' +
+  'Wartość wraca razem z zatwierdzoną regułą.';
 
 /** Rok bez komunikatu na ten rok: liczba przeniesiona z ustawy, `pewnosc: 'srednia'`. */
 export const BEZ_ZAPOWIEDZI_ZMIAN =
