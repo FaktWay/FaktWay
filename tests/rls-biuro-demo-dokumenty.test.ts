@@ -18,6 +18,10 @@ import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
 import { numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
 
+import { parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
@@ -63,7 +67,7 @@ async function dokumenty() {
     faktury: await wiersze('invoices', 'id, direction, issue_date, ksef_number, internal_number, net_total, vat_total, gross_total, paid_amount, xml_storage_path, fa3_data, invoice_line_items(name, quantity, net_amount, vat_amount, gross_amount)', FIRMY),
     koszty: await wiersze('expenses', 'id, issue_date, source, ksef_invoice_id, seller_nip, document_number, gross_amount, is_reviewed', FIRMY),
     karty: (await wiersze('flo_proposals', 'topic_key, tenant_id, kind, status, title, body, payload', FIRMY, 'topic_key')),
-    profile: await wiersze('tax_profiles', 'tenant_id, valid_from, forma, stawka_domyslna, zus_etap, zus_od', FIRMY, 'tenant_id'),
+    profile: await wiersze('tax_profiles', 'tenant_id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, zus_inne_osoby, zus_wylaczenie_ulg', FIRMY, 'tenant_id'),
     funkcje: await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled, exports_enabled', FIRMY, 'tenant_id'),
     logowanie: await wiersze('tenants', 'id, ksef_credentials_encrypted', FIRMY, 'id', 'id'),
     rodzaje: await wiersze('flo_kind_flags', 'tenant_id, kind, enabled', FIRMY, 'tenant_id').then((w) => w.map((x) => JSON.stringify(x)).sort()),
@@ -242,6 +246,16 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(profile.every((p) => p.zus_etap === 'preferencyjny' && p.zus_od === '2026-01-01')).toBe(true);
     const flagi = await wiersze('tenant_feature_flags', 'tenant_id, ksiegowosc_enabled', FIRMY, 'tenant_id');
     expect(flagi.filter((f) => f.ksiegowosc_enabled).map((f) => f.tenant_id).sort()).toEqual([...dzialalnosci].sort());
+  });
+
+  // Z-099: bez odpowiedzi „nie” te firmy miałyby „brak” zamiast kwoty.
+  it('działalności mają odpowiedzi „nie”, więc składki społeczne to dalej 420,86 zł', async () => {
+    for (const f of FIRMY_DEMO.filter((x) => x.rodzaj === 'dzialalnosc')) {
+      const [wersja, ...reszta] = await czytajWersjeProfilu(admin, f.id);
+      expect(reszta).toEqual([]);
+      expect(wersja, f.nazwa).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
+      expect(skladkiSpoleczne(MIESIAC, wersja!, parametryRoku(2026)!.zus.liczby), f.nazwa).toMatchObject({ ok: true, skladki: { razemGr: 42_086, funduszPracyGr: 0 } });
+    }
   });
 
   it('każda firma ma prawdziwe dane, a nie przykładowe', async () => {

@@ -37,6 +37,7 @@ import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { rokSkladkowyZdrowotnej, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { inneOdpowiedzi } from '@/lib/ksiegowosc/skladki-pytania';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
 import { PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -228,7 +229,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
       (v) =>
         v.validFrom > odDnia &&
         v.validFrom <= koniec &&
-        (v.zusEtap !== wersja.zusEtap || v.zusOd !== wersja.zusOd || v.chorobowe !== wersja.chorobowe),
+        (v.zusEtap !== wersja.zusEtap || v.zusOd !== wersja.zusOd || v.chorobowe !== wersja.chorobowe || inneOdpowiedzi(wersja, v)),
     );
     if (zmiana) {
       return {

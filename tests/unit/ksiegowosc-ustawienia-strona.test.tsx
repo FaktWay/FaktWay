@@ -52,6 +52,8 @@ const WERSJA = {
   chorobowe: true,
   nrsZus: null,
   najem: false,
+  inneOsoby: 'nie' as const,
+  wylaczenieUlg: null,
 };
 
 function elementy(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
@@ -126,13 +128,15 @@ describe('strona ustawień podatkowych', () => {
     const html = renderToStaticMarkup(drzewo);
     expect(html).toContain('Historia ustawień');
     expect(html).toContain('od 01.01.2027');
-    expect(html).toContain('Pełne składki, z chorobowym');
+    expect(html).toContain('Pełne składki, z chorobowym, inne osoby w ZUS: nie');
   });
 
   it('kreator mówi o zakresie v1 i prosi o potwierdzenie', async () => {
     const html = renderToStaticMarkup(await UstawieniaPodatkowePage());
-    expect(html).toContain('Małego ZUS Plus');
     expect(html).toContain('JPK_V7M');
+    // Z-099: te dwa warunki zastąpiły etap i pytanie.
+    expect(html).not.toContain('nie zgłasza do ZUS innych osób');
+    expect(html).not.toContain('nie płaci składek z Małego ZUS Plus');
     expect(html).toContain('Moje rozliczenie mieści się w zakresie modułu');
   });
 });
@@ -188,6 +192,8 @@ describe('kreator', () => {
       chorobowe: true,
       najem: false,
       nrsZus: null,
+      inneOsoby: 'nie',
+      wylaczenieUlg: null,
       zakresV1: true,
     });
     expect(mocks.toastSuccess).toHaveBeenCalled();
@@ -209,6 +215,43 @@ describe('kreator', () => {
     expect(kontener.textContent).not.toContain('Dobrowolne ubezpieczenie chorobowe');
     kliknij(radio('Pełne składki'));
     expect(kontener.textContent).toContain('Dobrowolne ubezpieczenie chorobowe');
+  });
+
+  // Z-099: które pytanie stoi przy którym etapie; zapis bez odpowiedzi ma komunikat przy polu.
+  const grupa = (pole: string) => kontener.querySelector(`[aria-labelledby="profil-${pole}"]`);
+  const odpowiedz = (pole: string, etykieta: string) =>
+    kliknij([...(grupa(pole)?.querySelectorAll('label') ?? [])].find((l) => l.textContent === etykieta)?.querySelector('[role="radio"]'));
+
+  it('bez wybranego etapu nie ma pytań', () => {
+    pokaz();
+    expect([grupa('inneOsoby'), grupa('wylaczenieUlg')]).toEqual([null, null]);
+  });
+
+  it.each([
+    ['Ulga na start', 'ulga_na_start', ['inneOsoby', 'wylaczenieUlg']],
+    ['Składki preferencyjne', 'preferencyjny', ['inneOsoby', 'wylaczenieUlg']],
+    ['Mały ZUS plus', 'maly_zus_plus', ['inneOsoby']],
+    ['Pełne składki', 'pelny', ['inneOsoby']],
+    ['Etat obok działalności', 'etat_obok', ['inneOsoby']],
+  ])('etap „%s”: pytania, komunikaty bez odpowiedzi i zapis z odpowiedzią', async (nazwa, zusEtap, pola) => {
+    pokaz({ poczatkowa: { ...WERSJA, zusEtap: 'pelny', zusOd: '2027-01-01' as never, inneOsoby: null } });
+    kliknij(radio(nazwa));
+    expect(['inneOsoby', 'wylaczenieUlg'].filter((p) => grupa(p))).toEqual(pola);
+    for (const p of pola) expect([...grupa(p)!.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Nie', 'Tak', 'Nie wiem']);
+
+    potwierdzZakres();
+    kliknij(przycisk('Zapisz'));
+    expect(mocks.akcja).not.toHaveBeenCalled();
+    for (const p of pola) expect(kontener.querySelector(`#blad-${p}`)?.textContent).toContain('Brak odpowiedzi na pytanie');
+
+    for (const p of pola) odpowiedz(p, 'Nie wiem');
+    expect(kontener.querySelector('[id^="blad-"]')).toBeNull();
+    await act(async () => {
+      przycisk('Zapisz')!.click();
+    });
+    expect(mocks.akcja).toHaveBeenCalledWith(
+      expect.objectContaining({ zusEtap, inneOsoby: 'nie_wiem', wylaczenieUlg: pola.includes('wylaczenieUlg') ? 'nie_wiem' : null }),
+    );
   });
 
   it('członek firmy widzi ustawienia bez przycisku zapisu', () => {

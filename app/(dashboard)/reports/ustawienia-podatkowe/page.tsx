@@ -14,6 +14,7 @@ import {
   STAWKI_RYCZALTU,
   wersjaNa,
 } from '@/lib/ksiegowosc/profil';
+import { opisOdpowiedzi } from '@/lib/ksiegowosc/skladki-pytania';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -72,6 +73,7 @@ export default async function UstawieniaPodatkowePage() {
                     {w.zusOd ? ` od ${formatIsoDatePl(w.zusOd)}` : ''}
                     {w.chorobowe ? ', z chorobowym' : ''}
                     {w.najem ? ', najem z progiem 100 000 zł' : ''}
+                    {opisOdpowiedzi(w).map((o) => `, ${o}`).join('')}
                   </span>
                 </li>
               ))}
