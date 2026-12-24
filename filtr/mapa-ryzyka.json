@@ -838,6 +838,7 @@
       "poziom": "R2",
       "opis": "Agent FLO, funkcje aktywne: ponaglenia i przegląd kosztów (proponuje, klient decyduje).",
       "sciezki": [
+        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "lib/flo/functions/{expense-review,expense-inbox}.ts",
         "lib/flo/copy.ts"
       ]
