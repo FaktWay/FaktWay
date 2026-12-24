@@ -7,7 +7,7 @@
  *
  * Czyta klient serwisowy, bo z tych odczytów wynika odmowa: RLS pokazuje
  * `biuro_klienci` tylko pracownikowi biura, więc sesja właściciela dostałaby
- * pustą listę i firma z biurem wyglądałaby na firmę bez biura. Oba pytania
+ * pustą listę i firma z biurem wyglądałaby na firmę bez biura. Pytania
  * oddają samo „tak” albo „nie”, a `tenantId` i `userId` podaje wołający
  * z sesji albo z zadania w tle, nigdy z treści żądania.
  */
@@ -16,6 +16,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
+import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -35,9 +36,6 @@ export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie p
 export const brakZasadyBiura = (brak: string) =>
   brak === VAT_POLICZY_BIURO || brak === VAT_BEZ_DOSTEPU || (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s));
 
-/** Rozliczenia na ekran klienta (strona, telefon) bez wersji, których kwotę widzi tylko biuro (`Rozliczenie.tylkoBiuro`). */
-export const rozliczeniaDlaKlienta = <T extends { tylkoBiuro?: true }>(rozliczenia: readonly T[]): T[] => rozliczenia.filter((r) => !r.tylkoBiuro);
-
 /**
  * Zdanie dla klienta o zasłoniętych wierszach najmu (Z-018); `null`, gdy ich nie ma. Zasłonięta jest ewidencja z podziałem
  * na stawki, który robi moduł; lista wpisów ręcznych niżej dalej pokazuje to, co klient sam wpisał.
@@ -55,18 +53,20 @@ export function zdanieZaslonietych(braki: readonly BrakEwidencji[]): string | nu
 export const VAT_BEZ_DOSTEPU = 'Nie potwierdziliśmy dostępu pracownika biura do tej firmy, więc kwoty VAT nie pokazujemy.';
 
 /**
- * Biuro firmy; `null`, gdy panel biura jest wyłączony albo firma nie ma biura. Błąd odczytu rzuca.
+ * Wiersz powiązania firmy z biurem; `null`, gdy panel biura jest wyłączony albo firma nie ma biura. Błąd odczytu rzuca.
  * Firma ma najwyżej jedno biuro, a osoba jeden wiersz w biurze (UNIQUE w 00243). Tabele nie mają
  * stanu: koniec współpracy to usunięty wiersz.
  */
-async function biuroFirmy(tenantId: string): Promise<string | null> {
+async function powiazanie<K extends keyof BiuroKlientRow>(tenantId: string, kolumna: K): Promise<Pick<BiuroKlientRow, K> | null> {
   if (!(await getGlobalFlagForExecution('biuroEnabled'))) return null;
   // Tabele biura dojdą do types/database.ts po wgraniu 00243 (typy z produkcji).
   const admin = createAdminClient() as unknown as SupabaseClient;
-  const { data, error } = await admin.from('biuro_klienci').select('biuro_id').eq('tenant_id', tenantId).maybeSingle();
+  const { data, error } = await admin.from('biuro_klienci').select(kolumna).eq('tenant_id', tenantId).maybeSingle();
   if (error) throw new Error(`Nie udało się sprawdzić biura firmy: ${error.message}`);
-  return (data as Pick<BiuroKlientRow, 'biuro_id'> | null)?.biuro_id ?? null;
+  return data as Pick<BiuroKlientRow, K> | null;
 }
+
+const biuroFirmy = async (tenantId: string) => (await powiazanie(tenantId, 'biuro_id'))?.biuro_id ?? null;
 
 /** Czy firma ma biuro. Błąd odczytu rzuca: „nie wiem” to nie „firma bez biura”. */
 export async function firmaMaBiuro(tenantId: string): Promise<boolean> {
@@ -92,5 +92,45 @@ export async function widziKwotyBiura(tenantId: string, userId: string): Promise
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, krok: 'pracownik-biura' } });
     return false;
+  }
+}
+
+/**
+ * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
+ * (`domyslnyMiesiacBiura`), a wcześniejszy tylko z wierszem w `biuro_miesiace`. Błąd odczytu i zła data rzucają.
+ */
+async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
+  const biuro = await powiazanie(tenantId, 'created_at');
+  if (biuro === null) return false;
+  if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return true;
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const { data, error } = await admin.from('biuro_miesiace').select('id').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
+  if (error) throw new Error(`Nie udało się sprawdzić miesiąca biura: ${error.message}`);
+  return data !== null;
+}
+
+/**
+ * Rozliczenia miesiąca na ekran klienta (strona, telefon): bez wersji, których kwotę widzi tylko biuro
+ * (`Rozliczenie.tylkoBiuro`, Z-018), a w miesiącu biura bez żadnej wersji z wyliczenia modułu, także sprzed
+ * przyjścia biura (Z-065). Zapłata wpisana ręcznie zostaje: to kwota z PUE ZUS. Fail-closed: przy błędzie
+ * odczytu dawnych kwot nie ma, a błąd idzie do Sentry. Tylko dla ekranu: zadania w tle potrzebują pełnej listy.
+ *
+ * Pozycja VAT z kwotą znaczy, że ten sam odczyt miesiąca sprawdził już, że firma nie ma biura (`czytajTenMiesiac`),
+ * więc drugiego pytania nie ma: jego błąd zabrałby zapłatę spod kwoty i klient zapłaciłby VAT drugi raz.
+ */
+export async function rozliczeniaDlaKlienta<T extends { tylkoBiuro?: true; reczna: boolean }>(
+  tenantId: string,
+  miesiac: string,
+  odczyt: { rozliczenia: readonly T[]; pozycje?: readonly { rodzaj: string; ok: boolean }[] },
+): Promise<T[]> {
+  const jawne = odczyt.rozliczenia.filter((r) => !r.tylkoBiuro);
+  const reczne = jawne.filter((r) => r.reczna);
+  const vatZKwota = odczyt.pozycje?.some((p) => p.rodzaj === 'vat' && p.ok) ?? false;
+  if (vatZKwota || reczne.length === jawne.length) return jawne;
+  try {
+    return (await miesiacProwadziBiuro(tenantId, miesiac)) ? reczne : jawne;
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, miesiac, krok: 'miesiac-biura' } });
+    return reczne;
   }
 }
