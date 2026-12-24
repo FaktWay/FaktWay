@@ -1,0 +1,135 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+import { kosztyKsefSprzedOkresu, wybierzKosztyOkresu, type WierszKosztu } from '@/lib/exports/odliczenie-dane';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+// Firma bez biura; powiązanie z biurem czyta osobny klient serwisowy z konfiguracji aplikacji, a sprawdza je `rls-biuro`.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => false }));
+
+/**
+ * Z-078 na prawdziwej bazie: zapytania o koszty z KSeF odliczane w innym miesiącu niż wystawienie (`or()` z chwilą
+ * nadania numeru, ścieżki JSON adnotacji) i 00266, czyli dwa nowe rodzaje odpowiedzi zapisywane funkcją z 00260.
+ */
+const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey) : (null as unknown as SupabaseClient);
+
+const FIRMA = 'f0780000-0000-4000-8000-0000000000c1';
+const EMAIL = 'rls-odliczenie-owner@ksef-saas.test';
+const PASS = 'RlsOdliczeniePass2027Aa!';
+let owner: SupabaseClient;
+let n = 0;
+
+const bezBledu = ({ error }: { error: unknown }) => {
+  if (error) throw error;
+};
+
+/** Koszt ze skrzynki KSeF: faktura otrzymana i wydatek. */
+async function koszt(k: { wystawiony: string; numer: string | null; p16: 1 | 2 | null; zaplacono?: string }): Promise<string> {
+  n += 1;
+  const koniec = String(n).padStart(12, '0');
+  const [faktura, wydatek] = [`f0781111-0000-4000-8000-${koniec}`, `f0782222-0000-4000-8000-${koniec}`];
+  bezBledu(await admin.from('invoices').insert({
+    id: faktura, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: `FZ/${n}`, invoice_type: 'VAT', invoice_kind: 'regular', issue_date: k.wystawiony,
+    seller_nip: '1234567890', buyer_nip: '9480000014', net_total: 1000, vat_total: 230, gross_total: 1230, ksef_status: 'accepted', ksef_environment: 'test',
+    ksef_number: `1234567890-20270610-${koniec}-00`, ksef_accepted_at: k.numer, xml_storage_path: 'x.xml', seller_data: { nip: '1234567890' }, buyer_data: { nip: '9480000014' },
+    fa3_data: k.p16 === null ? { _ksefContent: 'unreadable' } : { _ksefContent: 'ok', inboxContent: { annotations: { cashMethod: k.p16 } } },
+  }));
+  bezBledu(await admin.from('expenses').insert({
+    id: wydatek, tenant_id: FIRMA, source: 'ksef_inbox', ksef_invoice_id: faktura, issue_date: k.wystawiony, document_number: `FZ/${n}`, document_type: 'invoice', seller_name: 'Sprzedawca',
+    seller_nip: '1234567890', net_amount: 1000, vat_amount: 230, gross_amount: 1230, vat_deductible_amount: 230, vat_rate: '23', kpir_column: 'col_13', category_label: 'Inne',
+    is_deductible: true, is_reviewed: true, paid_at: k.zaplacono ?? null,
+  }));
+  return wydatek;
+}
+
+const OSTATNI: Record<string, string> = { '2027-01': '31', '2027-02': '28', '2027-03': '31', '2027-04': '30', '2027-05': '31', '2027-06': '30' };
+/** Numery kosztów miesiąca; z gwiazdką te bez ustalonego miesiąca. */
+async function miesiac(m: string, client: SupabaseClient = owner): Promise<string[]> {
+  const okres = { periodStart: `${m}-01`, periodEnd: `${m}-${OSTATNI[m]}` };
+  const kolumny = 'id, issue_date, document_number, ksef_invoice_id, vat_deductible_amount, paid_at';
+  const { data, error } = await client.from('expenses').select(kolumny).eq('tenant_id', FIRMA).gte('issue_date', okres.periodStart).lte('issue_date', okres.periodEnd);
+  if (error) throw error;
+  const dobrane = await kosztyKsefSprzedOkresu<WierszKosztu>(client, FIRMA, 'test', okres, kolumny);
+  const { koszty } = await wybierzKosztyOkresu(client, FIRMA, okres, [...(data as WierszKosztu[]), ...dobrane]);
+  return koszty.map(({ wiersz, odmowa }) => `${String(wiersz.document_number)}${odmowa ? '*' : ''}`).sort();
+}
+const zapisz = async (rodzaj: string, id: string, odpowiedz: object) => {
+  const { data, error } = await owner.rpc('odpowiedz_ksiegowa_zapisz', { p_firma: FIRMA, p_rodzaj: rodzaj, p_dotyczy: 'koszt', p_dotyczy_id: id, p_odpowiedz: odpowiedz });
+  if (error) throw error;
+  return data as { status: string };
+};
+
+async function sprzatnij() {
+  for (const t of ['odpowiedzi_ksiegowe', 'expenses', 'invoices']) bezBledu(await admin.from(t).delete().eq('tenant_id', FIRMA));
+}
+
+describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdziwym PostgREST', () => {
+  beforeAll(async () => {
+    const { data } = await admin.auth.admin.createUser({ email: EMAIL, password: PASS, email_confirm: true });
+    let id = data.user?.id;
+    for (let page = 1; !id && page < 50; page++) {
+      id = (await admin.auth.admin.listUsers({ page, perPage: 1000 })).data.users.find((u) => u.email === EMAIL)?.id;
+    }
+    if (!id) throw new Error('nie ma konta testowego');
+    bezBledu(await admin.from('users').upsert({ id, name: 'owner' }, { onConflict: 'id' }));
+    // `audit_logs` jest tylko do dopisywania, więc firma zostaje między przebiegami (upsert).
+    bezBledu(await admin.from('tenants').upsert({ id: FIRMA, nip: '9480000014', name: 'Firma 00266' }));
+    await sprzatnij();
+    bezBledu(await admin.from('memberships').delete().eq('organization_id', FIRMA));
+    bezBledu(await admin.from('memberships').insert({ organization_id: FIRMA, user_id: id, role: 'owner', status: 'active' }));
+    owner = createClient(environment!.url, environment!.anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { headers: { 'x-active-org': FIRMA } },
+    });
+    bezBledu(await owner.auth.signInWithPassword({ email: EMAIL, password: PASS }));
+  }, 60_000);
+  beforeEach(async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    n = 0;
+    await sprzatnij();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  afterAll(async () => {
+    if (!hasDatabase) return;
+    await sprzatnij();
+    bezBledu(await admin.from('memberships').delete().eq('organization_id', FIRMA));
+  });
+
+  it('numer z następnego miesiąca czasu polskiego, metoda kasowa i nieznane P_16: miesiące z sesji klienta i z klucza serwisowego', async () => {
+    await koszt({ wystawiony: '2027-03-31', numer: '2027-03-31T22:30:00+00:00', p16: 2 }); // FZ/1: kwiecień
+    await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-02-10' }); // FZ/2: luty
+    await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1 }); // FZ/3: bez zapłaty nigdzie
+    await koszt({ wystawiony: '2027-03-02', numer: '2027-03-02T10:00:00+00:00', p16: null }); // FZ/4: brak w marcu
+    await koszt({ wystawiony: '2027-05-20', numer: null, p16: 2 }); // FZ/5: dzień z numeru, 10.06.2027
+    for (const client of [owner, admin]) {
+      const wynik = [];
+      for (const m of Object.keys(OSTATNI)) wynik.push(await miesiac(m, client));
+      expect(wynik).toEqual([[], ['FZ/2'], ['FZ/4*'], ['FZ/1'], [], ['FZ/5']]);
+    }
+  });
+
+  it('00266: odpowiedzi zapisuje funkcja z 00260, a po nich miesiąc jest znany', async () => {
+    const pozna = await koszt({ wystawiony: '2027-01-15', numer: '2027-06-10T09:00:00+00:00', p16: 2 });
+    const kasowa = await koszt({ wystawiony: '2027-01-12', numer: '2027-01-12T10:00:00+00:00', p16: 1, zaplacono: '2027-01-29' });
+    expect([await miesiac('2027-01'), await miesiac('2027-02'), await miesiac('2027-06')]).toEqual([['FZ/1*', 'FZ/2*'], ['FZ/1*', 'FZ/2*'], ['FZ/1*']]);
+    expect(await zapisz('odliczenie_otrzymanie', pozna, { otrzymanie: 'wczesniej', dzien: '2027-01-15' })).toEqual({ status: 'saved' });
+    expect(await zapisz('odliczenie_wplyw', kasowa, { wplyw: '2027-02-01' })).toEqual({ status: 'saved' });
+    expect(await zapisz('odliczenie_wplyw', kasowa, { wplyw: '2027-02-01' })).toEqual({ status: 'unchanged' });
+    expect([await miesiac('2027-01'), await miesiac('2027-02'), await miesiac('2027-06')]).toEqual([['FZ/1'], ['FZ/2'], []]);
+    expect(await zapisz('odliczenie_otrzymanie', pozna, { otrzymanie: 'ksef' })).toEqual({ status: 'saved' });
+    expect([await miesiac('2027-01'), await miesiac('2027-06')]).toEqual([[], ['FZ/1']]);
+  });
+
+  it('00266: zły kształt odpowiedzi zatrzymuje baza, także przy innym `dotyczy`', async () => {
+    const id = 'f0782222-0000-4000-8000-000000000001';
+    for (const [rodzaj, odpowiedz] of [
+      ['odliczenie_otrzymanie', {}], ['odliczenie_otrzymanie', { otrzymanie: 'wczesniej' }], ['odliczenie_otrzymanie', { otrzymanie: 'ksef', dzien: '2027-01-15' }],
+      ['odliczenie_otrzymanie', { wplyw: '2027-01-15' }], ['odliczenie_wplyw', { wplyw: 'jutro' }], ['odliczenie_wplyw', { wplyw: '2027-02-01', x: 1 }], ['nieznany_rodzaj', { wplyw: '2027-02-01' }],
+    ] as const) await expect(zapisz(rodzaj, id, odpowiedz), JSON.stringify([rodzaj, odpowiedz])).rejects.toMatchObject({ code: '23514' });
+    const przyFirmie = await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: FIRMA, rodzaj: 'odliczenie_wplyw', dotyczy: 'firma', dotyczy_id: '2027', odpowiedz: { wplyw: '2027-02-01' } });
+    expect(przyFirmie.error?.code).toBe('23514');
+  });
+});
