@@ -13,7 +13,7 @@ import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { PROGI } from '@/lib/biuro/wyjatki';
-import { statusKsef, type KlientRpc, type StatusKsef } from '@/lib/dashboard/moi-klienci';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
@@ -23,8 +23,10 @@ import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, type KosztPyta
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
+import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { fetchSettledAdvancesTotals } from '@/lib/invoices/settled-advances';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajWersjeProfilu, type Forma } from '@/lib/ksiegowosc/profil';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac, type DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
@@ -75,6 +77,16 @@ export interface SumaSprzedazy {
   nieprzyjete: number;
 }
 
+/** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
+export interface KorektaBezPrzyczyny {
+  id: string;
+  numer: string;
+  dataWystawienia: string;
+  /** Różnica netto w walucie `waluta`; `null`, gdy import nie ustalił kwot. */
+  nettoGr: number | null;
+  waluta: string;
+}
+
 export interface WplatyMiesiaca {
   czekaja: number;
   rozliczone: number;
@@ -85,6 +97,8 @@ export interface WplatyMiesiaca {
 
 export interface FirmaKlientaBiura {
   nazwa: string;
+  /** `ksef_podlaczony` z 00254: prawda także u klienta biura pokazowego, który celowo nie ma danych dostępowych (Z-026). */
+  ksefPodlaczony: boolean;
   /** `ksef_certyfikat_wygasl_o` z 00254: chwila wygaśnięcia, `null` przy ważnym certyfikacie i bez jego daty. */
   certyfikatWygaslO: string | null;
 }
@@ -95,9 +109,8 @@ export interface DaneKlienta {
   firma: Odczyt<FirmaKlientaBiura>;
   /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. */
   forma: Odczyt<Forma | null>;
-  ksef: Odczyt<StatusKsef>;
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
-  sprzedaz: Odczyt<{ miesiac: SumaSprzedazy; poprzedni: SumaSprzedazy }>;
+  sprzedaz: Odczyt<{ miesiac: SumaSprzedazy; poprzedni: SumaSprzedazy; korektyBezPrzyczyny: KorektaBezPrzyczyny[] }>;
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
@@ -140,10 +153,9 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
 
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
-  const [firma, forma, ksef, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis] = await Promise.all([
-    czesc('firma', 'Nie udało się odczytać nazwy firmy ani daty certyfikatu.', () => czytajFirme(client, tenantId, miesiac)),
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis] = await Promise.all([
+    czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
-    czesc('połączenie z KSeF', 'Nie udało się sprawdzić połączenia z KSeF.', () => czytajKsef(client, tenantId, teraz)),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
     czytajSprzedaz(client, tenantId, miesiac),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
@@ -152,7 +164,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => czytajZapis(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, firma, forma, ksef, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis } };
+  return { ok: true, dane: { miesiac, rodzaj, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -164,13 +176,13 @@ async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<
   }
 }
 
-/** Ten sam wiersz co na „Dziś” i tablicy klientów (00254), więc data i granica wygaśnięcia certyfikatu są wszędzie jedne. */
+/** Ten sam wiersz co na „Dziś” i tablicy klientów (00254), więc połączenie z KSeF i data wygaśnięcia certyfikatu są wszędzie jedne. */
 async function czytajFirme(client: SupabaseClient, tenantId: string, miesiac: string): Promise<FirmaKlientaBiura> {
   const stan = await czytajStanMiesiaca(client as unknown as KlientRpc, miesiac);
   if (!stan.ok) throw new Error(stan.powod);
   const wiersz = stan.wiersze.find((w) => w.tenant_id === tenantId);
   if (!wiersz) throw new Error('brak firmy w stanie miesiąca');
-  return { nazwa: wiersz.nazwa, certyfikatWygaslO: wiersz.ksef_certyfikat_wygasl_o };
+  return { nazwa: wiersz.nazwa, ksefPodlaczony: wiersz.ksef_podlaczony, certyfikatWygaslO: wiersz.ksef_certyfikat_wygasl_o };
 }
 
 /** Ustawienia podatkowe to dane modułu księgowości, więc bez włączonego modułu ich nie czytamy (NZ-WYL-01). */
@@ -183,16 +195,6 @@ async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: st
   if (!odczyt.ok) return odczyt;
   if (odczyt.dane === null) return { ok: false, komunikat: 'Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy' };
   return { ok: true, dane: odczyt.dane.forma };
-}
-
-async function czytajKsef(client: SupabaseClient, tenantId: string, teraz: Date): Promise<StatusKsef> {
-  const { data, error } = await client
-    .from('tenants')
-    .select('has_ksef_credentials, ksef_verified_at, ksef_verified_environment, ksef_certificate_expiry')
-    .eq('id', tenantId)
-    .maybeSingle();
-  if (error || !data) throw new Error(error?.message ?? 'brak firmy');
-  return statusKsef(data, teraz);
 }
 
 async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: string): Promise<BiuroMiesiacRow | null> {
@@ -272,6 +274,12 @@ interface WierszSprzedazy {
   amounts_unknown: string | null;
   fx_rate: unknown;
   fx_lines: unknown;
+  invoice_type: string | null;
+  correction_cause: string | null;
+  internal_number: string | null;
+  ksef_number: string | null;
+  origin: string | null;
+  numer_z_oryginalu: string | null;
 }
 
 /** Wystawione, ale nie szkice (00018). */
@@ -287,7 +295,8 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
         .from('invoices')
         .select(
           'id, issue_date, ksef_status, net_total, currency, invoice_kind, advance_invoice_ids, ksef_environment, ' +
-            'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines',
+            'amounts_unknown:fa3_data->>lineAmountTotalsUnknown, fx_rate:fa3_data->exchangeRate, fx_lines:fa3_data->lines, ' +
+            `invoice_type, correction_cause, internal_number, ksef_number, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}`,
         )
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
@@ -328,7 +337,22 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni) } };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac) } };
+}
+
+function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {
+  return wiersze
+    .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
+    // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
+    .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause)
+    .map((w) => ({
+      id: w.id,
+      numer: (numerDokumentu(w) ?? w.ksef_number ?? '').trim() || 'bez numeru',
+      dataWystawienia: w.issue_date,
+      nettoGr: w.amounts_unknown === 'true' ? null : groszeZBazy(w.net_total),
+      waluta: w.currency?.trim().toUpperCase() || 'PLN',
+    }))
+    .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
 }
 
 function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {

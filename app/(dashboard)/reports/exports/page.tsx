@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { ExportHistorySkeleton, RecentExports } from '@/components/exports/export-history';
 import type { ManualExportJobWithFiles } from '@/components/exports/export-formats';
 import { parseExportPreset } from '@/components/exports/export-period';
@@ -76,7 +77,7 @@ export default async function ExportsCenterPage({
   const presetKey = `${preset.format}:${preset.from}:${preset.to}`;
 
   return (
-    <ExportsScreen
+    <FirmaKarty id={tenantId}><ExportsScreen
       form={
         <NewExportForm
           key={presetKey}
@@ -91,6 +92,6 @@ export default async function ExportsCenterPage({
           <RecentExportsSection supabase={supabase} tenantId={tenantId} />
         </Suspense>
       }
-    />
+    /></FirmaKarty>
   );
 }

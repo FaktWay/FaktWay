@@ -13,12 +13,13 @@ const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
 };
 const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
 const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
-const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni });
+const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, korektyBezPrzyczyny: [] });
 const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
 const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
 const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
 const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brak przychodu.' };
 const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
+const firma = (ksefPodlaczony: boolean, certyfikatWygaslO: string | null = null) => ok({ nazwa: 'Klient Testowy', ksefPodlaczony, certyfikatWygaslO });
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
 const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
@@ -28,10 +29,11 @@ const PRZYPADKI: Przypadek[] = [
   ['dokumenty', 'działalność z KSeF', {}, 'ok', '5 dokumentów, firma jest połączona z KSeF.'],
   ['dokumenty', 'oznaczony komplet', { rodzaj: 'spolka', zapis: ok(zapis({ dokumenty_komplet_o: '2026-12-02T23:30:00Z' })) }, 'ok', '5 dokumentów, komplet oznaczony 03.12.2026.'],
   ['dokumenty', 'spółka bez kompletu', { rodzaj: 'spolka' }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
-  ['dokumenty', 'działalność z wygasłym certyfikatem', { ksef: ok('certyfikat_wygasl') }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'działalność z wygasłym certyfikatem', { firma: firma(false, '2026-11-09T23:30:00Z') }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'działalność niepołączona z KSeF', { firma: firma(false) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'KSeF bez żadnego dokumentu', pusto, 'uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'],
   ['dokumenty', 'spółka bez dokumentów', { ...pusto, rodzaj: 'spolka' }, 'brak', '0 dokumentów, komplet nieoznaczony.'],
-  ['dokumenty', 'błąd odczytu KSeF', { ksef: blad('Błąd KSeF.') }, 'brak', 'Błąd KSeF.'],
+  ['dokumenty', 'błąd odczytu KSeF', { firma: blad('Błąd KSeF.') }, 'brak', 'Błąd KSeF.'],
 
   ['pytania', 'bez pytań', {}, 'ok', '0 otwartych pytań z tego miesiąca.'],
   ['pytania', 'jedno', { pytania: ok([pytanie(50)]) }, 'uwaga', '1 pytanie bez odpowiedzi, czeka od 03.12.2026.'],

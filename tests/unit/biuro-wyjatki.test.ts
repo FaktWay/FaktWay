@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DaneKlienta, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { blad, dane, id, koszt, ok, zapis } from './helpers/miesiac-klienta';
@@ -11,6 +11,47 @@ const historia = (...kwotyGr: number[]) => kwotyGr.map((bruttoGr, i) => koszt(10
 const PIEC = historia(10_000, 50_000, 50_000, 60_000, 900_000);
 const wynik = (miesiac: KosztKlienta[], h: KosztKlienta[] = PIEC, o: Partial<DaneKlienta> = {}) => wyjatki(dane({ koszty: ok({ miesiac, historia: h }), ...o }));
 const nieWiem = (o: Partial<NieWiem> = {}): NieWiem => ({ kartaId: id(70), tytul: 'Przelew 200,00 zł. Co to było?', kosztId: null, data: '2026-11-03', ...o });
+
+const korekta = (o: Partial<KorektaBezPrzyczyny> = {}): KorektaBezPrzyczyny => ({ id: id(80), numer: 'KOR/1/11/2026', dataWystawienia: '2026-11-12', nettoGr: -5_005, waluta: 'PLN', ...o });
+const zKorekta = (k: KorektaBezPrzyczyny, o: Partial<DaneKlienta> = {}) => {
+  const baza = dane();
+  if (!baza.sprzedaz.ok) throw new Error('dane testu');
+  return dane({ sprzedaz: ok({ ...baza.sprzedaz.dane, korektyBezPrzyczyny: [k] }), ...o });
+};
+
+describe('korekta bez przyczyny (Z-035)', () => {
+  it('ma numer, datę, kwotę i miesiąc, w którym ją policzyliśmy, a w kluczu nie ma numeru', () => {
+    expect(wyjatki(zKorekta(korekta())).otwarte).toEqual([
+      {
+        klucz: `korekta:${id(80)}:-5005`, tytul: 'Korekta bez przyczyny: KOR/1/11/2026', link: `/invoices/${id(80)}`,
+        powod:
+          'Korekta sprzedaży KOR/1/11/2026 z 12.11.2026 na -50,05 zł netto nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ' +
+          'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+      },
+    ]);
+  });
+
+  it('kwota w walucie i kwota nieznana nie udają złotych', () => {
+    const powod = (o: Partial<KorektaBezPrzyczyny>) => wyjatki(zKorekta(korekta(o))).otwarte[0]!.powod;
+    expect(powod({ waluta: 'EUR' })).toContain('na -50,05 EUR netto');
+    expect(powod({ nettoGr: null })).toContain('z 12.11.2026 bez czytelnej kwoty nie ma');
+  });
+
+  it('korekta na 0 zł (np. danych nabywcy) nie zmienia przychodu, więc wyjątku nie daje', () => {
+    expect(wyjatki(zKorekta(korekta({ nettoGr: 0 })))).toEqual({ otwarte: [], bledy: [] });
+  });
+
+  it('sprawdzona znika, a korekta spółki wyjątku nie daje', () => {
+    const zapisany = ok(zapis({ sprawdzone_wyjatki: [`korekta:${id(80)}:-5005`] }));
+    expect(wyjatki(zKorekta(korekta(), { zapis: zapisany }))).toEqual({ otwarte: [], bledy: [] });
+    expect(wyjatki(zKorekta(korekta(), { rodzaj: 'spolka' }))).toEqual({ otwarte: [], bledy: [] });
+  });
+
+  it('nieodczytana sprzedaż działalności to błąd, a nie „nic do obejrzenia”', () => {
+    expect(wyjatki(dane({ sprzedaz: blad('Błąd sprzedaży.') }))).toEqual({ otwarte: [], bledy: ['Błąd sprzedaży.'] });
+    expect(wyjatki(dane({ rodzaj: 'spolka', sprzedaz: blad('Błąd sprzedaży.') })).bledy).toEqual([]);
+  });
+});
 
 describe('wyjatki', () => {
   it('koszt opisany, od znanego dostawcy i o zwykłej kwocie nie jest wyjątkiem', () => {

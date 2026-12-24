@@ -21,7 +21,8 @@ import {
 } from '@/lib/dashboard/cash-movements';
 import { getCosts } from '@/lib/dashboard/costs';
 import { getInflows } from '@/lib/dashboard/inflows';
-import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
+import { getMonthlyFiguresWithVat, getSalesSeries } from '@/lib/dashboard/monthly-figures';
+import { zdanieBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
 import { getReceivables, RECEIVABLES_NOTE } from '@/lib/dashboard/receivables';
 import { getVatLimit } from '@/lib/dashboard/vat-limit';
@@ -107,7 +108,7 @@ const loadReceivables = cache((supabase: PageContext['supabase'], tenantId: stri
   getReceivables(supabase, tenantId, new Date(nowIso)));
 
 const loadMonthlyFigures = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
-  getMonthlyFigures(supabase, tenantId, new Date(nowIso)));
+  getMonthlyFiguresWithVat(supabase, tenantId, new Date(nowIso)));
 
 const loadExemption = cache((supabase: PageContext['supabase'], tenantId: string) =>
   readTenantVatExemption(supabase, tenantId));
@@ -308,16 +309,23 @@ export async function RecentSlotCard({ supabase, tenantId, nowIso, className }: 
 
 export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className }: WithClass) {
   return loadCard('Podsumowanie podatku VAT', className, async () => {
-    const [figures, series] = await Promise.all([
+    const [figures, series, exemption] = await Promise.all([
       loadMonthlyFigures(supabase, tenantId, nowIso),
       getSalesSeries(supabase, tenantId, new Date(nowIso)),
+      loadExemption(supabase, tenantId),
     ]);
+    // Netto, VAT i brutto faktur z miesiącem VAT w tym miesiącu (Z-089), jak na stronie VAT. Firmy zwolnionej
+    // podmiotowo strona VAT nie dotyczy, więc jej kwoty są zawsze z faktur wystawionych w miesiącu.
+    const zwolniona = isSubjectiveVatExemption(exemption);
+    const vatMonth = zwolniona ? { net: figures.totalNet, vat: figures.totalVat, gross: figures.totalGross } : figures.vatMonth;
     return (
       <VatSummaryCard
         monthName={figures.monthName}
-        totalNet={figures.totalNet}
-        totalVat={figures.totalVat}
-        totalGross={figures.totalGross}
+        totalNet={vatMonth?.net ?? null}
+        totalVat={vatMonth?.vat ?? null}
+        totalGross={vatMonth?.gross ?? null}
+        vatNote={zwolniona ? undefined : zdanieBezVat(figures.vatBezMiesiaca)}
+        vatMonthBasis={!zwolniona && figures.vatMonth !== null}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}
         acceptedCount={figures.acceptedCount}

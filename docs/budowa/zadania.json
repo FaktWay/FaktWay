@@ -378,6 +378,21 @@
       ]
     },
     {
+      "id": "Z-110",
+      "tytul": "Ustawienia podatkowe: dzień wcześniejszej wersji wczytuje jej pola, a zapis nie podmienia stawki",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-100"],
+      "opis": "Błąd z postępów Z-099 i Z-100. „Ustawienia podatkowe” mają w polach zawsze wartości bieżącej wersji. Gdy ktoś wpisze w „Obowiązują od” dzień wcześniejszej, pola się nie zmieniają, a zapis nadpisuje tamtą wersję tym, co widać (upsert po dniu w app/actions/ksiegowosc-profil.ts). Firma z ryczałtem 12 % od stycznia i 8,5 % od czerwca, która dopisuje do stycznia samą odpowiedź o składkach, traci więc 12 %: ryczałt za styczeń od 10 000 zł spada z 1 200 na 850 zł. Prowadzi tam sam program, bo powód „brakuje odpowiedzi” dotyczy konkretnej wersji. Po zmianie dnia formularz ma wczytać wersję, która w tym dniu obowiązuje (wersjaNa z lib/ksiegowosc/profil.ts na liście wersji ze strony), także gdy dzień leży między dwiema i zapis utworzy nową. Pola zmieniają się tylko wtedy, gdy obowiązuje inna wersja niż wczytana, więc przy dniu z tej samej wersji wpisane zmiany zostają. Dzień pusty, niepełny albo sprzed pierwszej wersji niczego nie wczytuje. Zdanie pod dniem mówi, od kiedy są wczytane ustawienia i czy zapis je poprawi, czy utworzy nową wersję. To samo dotyczy księgowej, której Z-100 odblokowało część „Składki ZUS”. Akcje i baza się nie zmieniają. Wchodzi przed włączeniem modułu firmie z kilkoma wersjami ustawień. Potrzebna karta reguły: nie. Pliki: components/ksiegowosc/ustawienia-podatkowe-form.tsx, app/(dashboard)/reports/ustawienia-podatkowe/page.tsx, tests/unit/ksiegowosc-ustawienia-strona.test.tsx.",
+      "kryteria": [
+        "Test (najpierw czerwony): wersje od 1.01.2026 (ryczałt 12 %, składki preferencyjne) i od 1.06.2026 (ryczałt 8,5 %, pełne). Po wpisaniu 1.01.2026 widać 12 % i preferencyjne, a zapis samej odpowiedzi o inne osoby zostawia w tej wersji 12 % i preferencyjne (dziś wpisuje 8,5 % i pełne). Wersja od 1.06 się nie zmienia.",
+        "Test: 1.03.2026 wczytuje wersję od 1.01, a zapis tworzy od 1.03 nową z jej wartościami. Przy 1.09.2026 zostają pola wersji od 1.06 razem z wpisanymi już zmianami.",
+        "Test: kolejne stany roku wpisywanego cyfra po cyfrze (0002, 0020, 0202), puste pole i dzień sprzed pierwszej wersji nie zmieniają pól ani wpisanych zmian.",
+        "Test (najpierw czerwony): u księgowej po wpisaniu 1.01.2026 część „Składki ZUS” pokazuje składki preferencyjne z ich datą i odpowiedziami, a zapis nie wpisuje tam pełnych.",
+        "Test: zdanie pod dniem zgadza się z tym, co zrobi zapis, i spełnia NZ-TRESC-04. Firma z jedną wersją i firma bez ustawień mają pola jak dziś.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-ustawienia-strona i ksiegowosc-profil*, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
       "id": "Z-066",
       "tytul": "„Dziś” biura: wiersz o pytaniach ze starszych miesięcy",
       "status": "do-zrobienia",
@@ -707,16 +722,17 @@
       "tytul": "Zatwierdzenie miesiąca klienta",
       "status": "do-zrobienia",
       "zalezy_od": ["Z-025", "Z-034"],
-      "opis": "W „Miesiącu klienta” działalności przycisk „Zatwierdź miesiąc”. Serwer liczy kwoty jeszcze raz funkcją odczytu z lib/biuro/miesiac-klienta-dane.ts i kwotyKlienta i porównuje ze skrótem tego, co było na ekranie: różnica to odmowa „Dane się zmieniły, sprawdź jeszcze raz”. Kwoty z przeglądarki nie są przyjmowane. Akcja nie woła czytajTenMiesiac sama, więc lista KANALY w bramka-d7.test.ts się nie zmienia; gdyby musiała, dopisz tam jedną nową linię. Zatwierdzić nie można przy otwartym pytaniu do klienta (w znaczeniu z Z-029), otwartym wyjątku, braku kwoty ZUS albo zdrowotnej, przed końcem miesiąca (miesiacZakonczony) i przy wygasłym certyfikacie KSeF klienta (Z-060), dopóki biuro nie oznaczy dokumentów miesiąca jako kompletnych; powód jest przy przycisku. Przy certyfikacie mówi, od kiedy faktury nie spływają i że komplet oznacza się na liście klientów. Przed zatwierdzeniem biuro odpowiada też na pytanie, którego program sam nie rozstrzygnie: czy od początku roku klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze (Z-087), albo zawiesił działalność. „Nie” pozwala zatwierdzić i ma ślad w dzienniku. „Tak” i brak odpowiedzi blokują: sprzedaż oznacza się przy fakturze, a rok z zawieszeniem biuro rozlicza poza programem. Do wyjątków z Z-029 dochodzi „korekta bez przyczyny”. Korekta sprzedaży pobrana z KSeF albo wystawiona w aplikacji nie ma przyczyny i liczy się dziś bez słowa w miesiącu wystawienia, także do składki zdrowotnej, a część korekt należy do miesiąca sprzedaży (R-0031-v5). Powód podaje numer, datę i kwotę korekty oraz to, że program policzył ją w tym miesiącu; biuro zamyka go jak każdy inny. Gdy Z-076 jest już na main, wyjątku nie dodawaj, bo zastępuje go „brak” z pytaniem. Zatwierdzony miesiąc pokazuje, kto i kiedy, oraz „Zatwierdź ponownie”, gdy dane się zmieniły albo kwoty zatwierdziło poprzednie biuro (obecne nie wyśle cudzych, 00245). Bez wysyłania do klienta (Z-054). Spółek nie obejmuje: akcja odmawia sama, bo baza tego nie sprawdza. tax_settlements się nie zmienia. Potrzebna karta reguły: nie. Pliki: lib/biuro/{wyjatki,miesiac-klienta-dane}.ts, app/actions/biuro-miesiac.ts, app/(dashboard)/biuro/klient/[tenantId]/page.tsx i _components/*.",
+      "opis": "W „Miesiącu klienta” działalności przycisk „Zatwierdź miesiąc”. Serwer liczy kwoty jeszcze raz funkcją odczytu z lib/biuro/miesiac-klienta-dane.ts i kwotyKlienta i porównuje ze skrótem tego, co było na ekranie: różnica to odmowa „Dane się zmieniły, sprawdź jeszcze raz”. Kwoty z przeglądarki nie są przyjmowane. Akcja nie woła czytajTenMiesiac sama, więc lista KANALY w bramka-d7.test.ts się nie zmienia; gdyby musiała, dopisz tam jedną nową linię. Zatwierdzić nie można przy otwartym pytaniu do klienta (w znaczeniu z Z-029), otwartym wyjątku, braku kwoty ZUS albo zdrowotnej, przed końcem miesiąca (miesiacZakonczony) i przy wygasłym certyfikacie KSeF klienta (Z-060), dopóki biuro nie oznaczy dokumentów miesiąca jako kompletnych; powód jest przy przycisku. Przy certyfikacie mówi, od kiedy faktury nie spływają i że komplet oznacza się na liście klientów. O tym, czy firma jest połączona z KSeF, decyduje na stronie, w liście kontrolnej i przy zatwierdzaniu ten sam wiersz biuro_stan_miesiaca co na tablicy (czytajFirme w lib/biuro/miesiac-klienta-dane.ts), a nie osobny odczyt danych dostępowych (czytajKsef), bo klienci pokazowi celowo ich nie mają (Z-026): dziś tablica ma u nich „Dokumenty” zrobione, a strona „komplet nieoznaczony”. Firma niepołączona czeka na komplet tak jak przy wygasłym certyfikacie. Przed zatwierdzeniem biuro odpowiada też na pytanie, którego program sam nie rozstrzygnie: czy od początku roku klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze (Z-087), albo zawiesił działalność. Przy ryczałcie z kwotą zdrowotnej program pyta też, czy klient zapłacił w tym roku więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, od wyższej podstawy albo z wyższą stopą wypadkową (postęp Z-102), bo mogą one obniżyć próg tej składki; przy „tak” kwotę ma program biura. „Nie” pozwala zatwierdzić i ma ślad w dzienniku. „Tak” i brak odpowiedzi blokują: sprzedaż oznacza się przy fakturze, a rok z zawieszeniem biuro rozlicza poza programem. Do wyjątków z Z-029 dochodzi „korekta bez przyczyny”. Korekta sprzedaży pobrana z KSeF albo wystawiona w aplikacji nie ma przyczyny i liczy się dziś bez słowa w miesiącu wystawienia, także do składki zdrowotnej, a część korekt należy do miesiąca sprzedaży (R-0031-v5). Powód podaje numer, datę i kwotę korekty oraz to, że program policzył ją w tym miesiącu; biuro zamyka go jak każdy inny. Gdy Z-076 jest już na main, wyjątku nie dodawaj, bo zastępuje go „brak” z pytaniem. Zatwierdzony miesiąc pokazuje, kto i kiedy, oraz „Zatwierdź ponownie”, gdy dane się zmieniły albo kwoty zatwierdziło poprzednie biuro (obecne nie wyśle cudzych, 00245). Bez wysyłania do klienta (Z-054). Spółek nie obejmuje: akcja odmawia sama, bo baza tego nie sprawdza. tax_settlements się nie zmienia. Potrzebna karta reguły: nie. Pliki: lib/biuro/{wyjatki,miesiac-klienta-dane,lista-kontrolna}.ts, app/actions/biuro-miesiac.ts, app/(dashboard)/biuro/klient/[tenantId]/page.tsx i _components/*.",
       "kryteria": [
         "Test (najpierw czerwony): zatwierdzenie zapisuje dokładnie dwie pozycje (ZUS i zdrowotna) z kwotami policzonymi na serwerze; kwota podmieniona w żądaniu nie ma wpływu.",
         "Test: każda z przeszkód osobno (spółka też) blokuje zatwierdzenie z własnym powodem, także przy wywołaniu akcji z pominięciem ekranu.",
         "Test (najpierw czerwony): miesiąca klienta z wygasłym certyfikatem KSeF nie da się zatwierdzić, a powód podaje datę wygaśnięcia; po oznaczeniu kompletu dokumentów da się. Klient z ważnym certyfikatem zatwierdza się bez oznaczania kompletu.",
-        "Test (najpierw czerwony): bez odpowiedzi na pytanie o sprzedaż rzeczy używanych w firmie i o zawieszenie oraz przy „tak” akcja odmawia z powodem, także wywołana wprost; przy „nie” zatwierdza, a dziennik mówi, kto i kiedy odpowiedział.",
+        "Test (najpierw czerwony): bez odpowiedzi na pytanie o sprzedaż rzeczy używanych w firmie i o zawieszenie oraz przy „tak” akcja odmawia z powodem, także wywołana wprost; przy „nie” zatwierdza, a dziennik mówi, kto i kiedy odpowiedział. Tak samo działa pytanie o składki wyższe niż pełne; przy skali, podatku liniowym i „braku” zdrowotnej go nie ma.",
         "Test (najpierw czerwony): korekta sprzedaży działalności bez przyczyny daje w miesiącu wystawienia wyjątek „korekta bez przyczyny” z numerem, datą i kwotą, a zatwierdzenie czeka, aż biuro go zamknie. Korekta z przyczyną, z innego środowiska KSeF i korekta spółki wyjątku nie dają, a w jego kluczu nie ma NIP-u ani nazwy.",
         "Test: zmiana kosztu między otwarciem a kliknięciem daje odmowę; dwa kliknięcia naraz zapisują jedną wersję.",
         "Test: klient i pracownik innego biura dostają odmowę, a po zatwierdzeniu bez wysłania klient dalej nie widzi kwot; miesiąc zatwierdzony przez poprzednie biuro obecne może zatwierdzić jeszcze raz bez zmiany danych.",
         "Test: sama karta nieudanego zdjęcia albo zbiorcza karta skrzynki KSeF nie blokuje zatwierdzenia; nieopisany koszt z KSeF blokuje je jako wyjątek, który biuro może zamknąć.",
+        "Test (najpierw czerwony): działalność biura pokazowego bez danych dostępowych do KSeF i bez oznaczonego kompletu ma „Dokumenty” w porządku na tablicy i na stronie (dziś na stronie „komplet nieoznaczony”), a jej miesiąc zatwierdza się bez oznaczania kompletu. Działalność zwykłego biura bez tych danych jest na obu ekranach niepołączona, a jej miesiąc czeka na komplet.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
       ]
     },
@@ -728,13 +744,44 @@
       "opis": "Nasz program nie zna wszystkiego, co jest w księdze biura, i wtedy daje „brak”: przy zdrowotnej na skali i podatku liniowym (Z-102), a przy ZUS u klienta z pracownikami albo na Małym ZUS plus (Z-099); firma bez ustawień podatkowych ma go przy obu. Takiego miesiąca nie da się dziś zatwierdzić, choć program biura tę kwotę ma. (1) Pole. W „Miesiącu klienta” działalności przy ZUS i przy zdrowotnej jest pole „kwota z programu biura”: złote z groszami, od 0,00 zł. Podpis mówi, że to cała ta część przelewu do ZUS, za wszystkie osoby i z funduszami. Terminu się nie wpisuje, daje go kalendarz programu, także przy „braku”. Przy kwocie stoi, kto i kiedy ją wpisał. (2) Poprawka i wycofanie. Przed zatwierdzeniem kwotę można poprawić albo wycofać, a wycofanie przywraca to, co liczy program. Po zatwierdzeniu taka zmiana wymaga „Zatwierdź ponownie”, jak każda zmiana danych. (3) Dwie kwoty. Gdy program też ma kwotę, a biuro wpisało inną, widać obie obok siebie z podpisem, która jest czyja. Do zatwierdzenia idzie kwota biura. (4) Zatwierdzenie z Z-035 bierze zapisaną kwotę biura zamiast naszej, więc „brak” programu przy tej pozycji już go nie blokuje; pozostałe przeszkody zostają. Wpisana kwota wchodzi do skrótu tego, co było na ekranie, a kwota w samym żądaniu zatwierdzenia dalej nie jest przyjmowana. (5) Klient dostaje ją jak każdą kwotę od biura: przez biuro_kwoty, po wysłaniu, bez dopisku, skąd jest. (6) W danych demo jedna z gotowych działalności na skali ma wpisaną kwotę zdrowotnej. Migracja: następny wolny numer, addytywna: tabela kwot biura (biuro, firma, miesiąc, rodzaj, kwota, kto i kiedy wpisał, kto i kiedy wycofał) i funkcje SECURITY DEFINER zapisu i wycofania z tym samym prawem co biuro_zatwierdz_miesiac (00245). Klient tej tabeli nie widzi, a wpis w dzienniku nie ma kwoty, bo dziennik widzi klient. Kwota wpisana przez poprzednie biuro nowego biura nie obowiązuje. types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md). Podatek dochodowy i VAT zostają bez pola. Potrzebna karta reguły: nie. Pliki: nowa migracja, nowy lib/biuro/kwota-biura.ts, lib/biuro/{kwoty-miesiaca,miesiac-klienta-dane,lista-kontrolna}.ts, app/actions/biuro-miesiac.ts, app/(dashboard)/biuro/klient/[tenantId]/*, scripts/demo/biuro-demo-dokumenty.ts, docs/runbooks/biuro-demo.md, testy jednostkowe i RLS.",
       "kryteria": [
         "Test (najpierw czerwony): działalność na skali ma „brak” zdrowotnej, więc miesiąca nie da się zatwierdzić. Po wpisaniu 858,94 zł da się; biuro_kwoty mają tę kwotę z terminem z kalendarza, a po biuro_wyslij_kwoty klient widzi ją tak samo jak kwotę z programu.",
-        "Test: tak samo działa ZUS klienta z innymi osobami w ZUS i na Małym ZUS plus oraz obie pozycje firmy bez ustawień podatkowych. Kwota wpisana przy jednej pozycji nie odblokowuje „braku” drugiej ani innych przeszkód z Z-035.",
+        "Test: tak samo działa ZUS klienta z innymi osobami w ZUS i na Małym ZUS plus oraz obie pozycje firmy bez ustawień podatkowych. Kwota wpisana przy jednej pozycji nie odblokowuje „braku” drugiej ani innych przeszkód z Z-035. Wyjątek: pytanie o składki wyższe niż pełne dotyczy kwoty programu, więc przy wpisanej kwocie zdrowotnej go nie ma.",
         "Test: poprawka i wycofanie przed zatwierdzeniem; po wycofaniu wraca kwota albo „brak” programu. Zmiana po zatwierdzeniu wymaga ponownego zatwierdzenia, a do wysłania klient widzi poprzednią kwotę.",
         "Test komponentu: program ma 498,35 zł, biuro wpisało 830,58 zł: widać obie z podpisami, a zatwierdza się 830,58 zł. Przy tej samej kwocie stoi jedna. Wiersz „Wyliczenie” na liście kontrolnej liczy ją jako policzoną i mówi, że jest z programu biura. Odmowa serwera zostawia wpisaną wartość z komunikatem.",
         "Test na bazie: wpisuje i wycofuje pracownik biura z członkostwem w firmie; klient, inne biuro i poprzednie biuro dostają odmowę. Klient nie odczyta kwoty z tabeli ani z dziennika. Dwa zapisy naraz zostawiają jedną obowiązującą kwotę i ślad obu.",
         "Test: kwota ujemna, z trzema miejscami po przecinku, pusta i tekst dają odmowę przy polu, a 0,00 zł przechodzi. Kwota podmieniona w żądaniu zatwierdzenia nie ma wpływu.",
         "Test: skrypt danych demo daje jednego takiego klienta, a stany 31, 9 i 5 zostają.",
         "Sprawdzenie: pnpm vitest run na testach biuro-* i mobile-api-kwoty-biura, pnpm vitest run -c vitest.rls.config.ts na nowym teście i na rls-biuro-demo-dokumenty, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-116",
+      "tytul": "Dokument otwarty z „Miesiąca klienta” ma powrót do tej strony",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-035"],
+      "opis": "W „Miesiącu klienta” przycisk „Otwórz dokument” przełącza firmę i otwiera koszt (/expenses/<id>). Stamtąd da się wrócić tylko do listy „Wydatki”, a po „Zaakceptuj” formularz też tam prowadzi (components/expenses/expense-edit-form.tsx), więc przy ośmiu wyjątkach księgowa osiem razy szuka klienta od nowa. (1) Dokument otwarty z tej strony ma u góry powrót do „Miesiąca klienta” tej firmy i tego miesiąca: koszt w miejscu dzisiejszego powrotu do listy, a faktura (wyjątek „korekta bez przyczyny” z Z-035) i ekran „Bank” w jednej linii nad treścią. (2) Po udanym zapisie kosztu przeglądarka wraca na tę samą stronę, z aktualną listą wyjątków. Odmowa zostawia formularz jak dziś. (3) Adres niesie w parametrze sam miesiąc. Powrót układa serwer z firmy dokumentu i tego miesiąca, tylko dla osoby z dostępem do panelu biura (pokazPanelBiura z lib/biuro/dostep.ts). Każda inna wartość parametru daje zwykły ekran, więc nie da się nią wysłać nikogo pod obcy adres. Bez parametru nic się nie zmienia i nie ma dodatkowego zapytania do bazy. Bez migracji. Potrzebna karta reguły: nie. Pliki: app/(dashboard)/biuro/klient/[tenantId]/_components/wyjatki.tsx, app/(dashboard)/expenses/[id]/page.tsx, components/expenses/expense-edit-form.tsx, app/(dashboard)/invoices/[id]/page.tsx, app/(dashboard)/bank/page.tsx, nowy lib/biuro/powrot.ts, testy.",
+      "kryteria": [
+        "Test (najpierw czerwony): koszt otwarty z wyjątku za listopad 2026 r. ma u góry powrót do /biuro/klient/<firma>?miesiac=2026-11 (dziś tylko do listy „Wydatki”), a udane „Zaakceptuj”, „Zapisz zmiany” i usunięcie kosztu prowadzą tam samo. Zaakceptowanego kosztu nie ma już wśród „do opisania”, bez odświeżania strony.",
+        "Test: faktura z wyjątku „korekta bez przyczyny” i ekran „Bank” otwarte z tej strony mają ten sam powrót.",
+        "Test: ten sam koszt otwarty z listy „Wydatki” ma powrót, przejście po zapisie i liczbę zapytań do bazy jak dziś.",
+        "Test, każde osobno: zły i przyszły miesiąc, pełny adres w parametrze, osoba spoza biura i wyłączona flaga biuroEnabled dają zwykły ekran.",
+        "Test: odmowa zapisu zostawia wpisane dane, komunikat i powrót.",
+        "Sprawdzenie: pnpm vitest run na testach biuro-miesiac-klienta-strona, koszt-* i nowych, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-111",
+      "tytul": "Etat obok działalności: pytanie o najniższą pensję, żeby biuro nie sprawdzało składki zdrowotnej co miesiąc",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-110"],
+      "opis": "Warunek: na main jest PR 1327 („brak” przy możliwym zwolnieniu ze składki zdrowotnej, mozliweZwolnienie w lib/biuro/kwoty-miesiaca.ts); bez niego odłóż zadanie. Od tego PR klient biura na ryczałcie z etapem „etat obok” ma „brak” składki zdrowotnej w każdym miesiącu z przychodem do połowy płacy minimalnej (2 403 zł w 2026 r.), bo przy najniższej pensji tej składki może nie być (art. 82 ust. 9b ustawy o świadczeniach opieki zdrowotnej). Pensji program nie zna, więc biuro sprawdza to co miesiąc od nowa, także u klienta, który na etacie zarabia więcej. (1) W części „Składki ZUS” ustawień, tylko przy ryczałcie i etapie „etat obok”, stoi pytanie, czy pensja brutto z umowy o pracę to najniższa krajowa. Odpowiedzi i zapis są jak w Z-099: „nie”, „tak”, „nie wiem”, a zapis bez odpowiedzi jest odrzucony. (2) „Nie” znaczy, że pensja jest wyższa: kwota wraca przy każdym przychodzie, z tą samą uwagą, także gdy płaca minimalna roku czeka na podpis. „Tak”, „nie wiem” i brak odpowiedzi, także w ustawieniach zapisanych wcześniej, działają jak po PR 1327. Zera program nie podaje, bo zwolnienie nie ma zatwierdzonej reguły. (3) Płaca minimalna rośnie co roku (4 806 zł w 2026 r., 4 950 zł w 2027 r.), więc odpowiedź liczy się tylko w roku, w którym zaczyna się ta wersja ustawień (validFrom). W styczniu wraca „brak” z powodem, że potrzebna jest odpowiedź na nowy rok. (4) Odpowiada właściciel, administrator i księgowa, więc odpowiedź przyjmuje też skladki_zus_zapisz z Z-100. Składki społeczne, podatek, czytajTenMiesiac i ekrany klienta się nie zmieniają. Migracja: następny wolny numer, addytywna (kolumna bez wartości z CHECK i funkcja z nową odpowiedzią); types/database.ts nie zmieniaj (typy przychodzą z produkcji, docs/runbooks/wgrywanie-migracji.md). Plik lib/biuro/kwoty-miesiaca.ts zmienia też Z-103, więc przed swoim PR wciągnij main. Potrzebna karta reguły: nie, program dalej nie rozstrzyga zwolnienia. Pliki: nowa migracja, lib/ksiegowosc/{skladki-pytania,skladki-ksiegowej,profil}.ts, lib/biuro/kwoty-miesiaca.ts, app/actions/ksiegowosc-profil.ts, components/ksiegowosc/ustawienia-podatkowe-form.tsx, testy jednostkowe i RLS.",
+      "kryteria": [
+        "Test (najpierw czerwony): ryczałt, etat obok, październik 2026 r. z przychodem 2 000 zł, od stycznia 32 000 zł. Przy „nie” składka zdrowotna to 498,35 zł z uwagą (dziś „brak”). Bez odpowiedzi, przy „tak” i przy „nie wiem”, każde osobno, zostaje „brak” z powodem.",
+        "Test: przychód miesiąca 2 403,01 zł daje kwotę przy każdej odpowiedzi. Skala, podatek liniowy i pozostałe etapy mają to samo co przed zmianą.",
+        "Test (parametry 2027 r. z atrapy): „nie” w wersji od 1.06.2026 nie działa w styczniu 2027 r., wraca „brak” z powodem o nowym roku. Po zapisie wersji od 1.01.2027 z „nie” jest kwota.",
+        "Test formularza: pytanie stoi tylko przy ryczałcie i etapie „etat obok”, a zapis bez odpowiedzi ma komunikat przy polu. Historia ustawień pokazuje odpowiedź.",
+        "Test na bazie: odpowiada właściciel, administrator i księgowa, member i inna firma nie. Stare wiersze zostają bez odpowiedzi, a wywołanie funkcji z poprzedniego wydania dalej działa.",
+        "Powody spełniają NZ-TRESC-04. Brak odpowiedzi podaje odczyt osobnym polem, więc PR nie zmienia istniejących linii w tests/filtr/** ani plików w lib/ksiegowosc/parametry/** i filtr/przepisy/**.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-* i biuro-*, pnpm vitest run -c vitest.rls.config.ts na nowym teście, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
       ]
     },
     {
@@ -749,6 +796,22 @@
         "Test: nowa wersja po poprawce wymaga ponownego wysłania i daje jedno nowe powiadomienie.",
         "Test: klient i pracownik innego biura dostają odmowę; błąd powiadomienia zostawia kwoty wysłane.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-112",
+      "tytul": "Przypomnienie o terminie w firmie z biurem: zna zapłatę z aplikacji i nie pisze o tym, czego klient nie oznaczy",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-065", "Z-071"],
+      "opis": "Klient biura z włączonym modułem dostaje 5 i 1 dzień przed terminem push, mail i dzwonek (lib/jobs/runners/ksiegowosc-terminy.ts). O zapłacie rozstrzyga w nich tylko tax_settlements, a klient biura oznacza zapłatę w aplikacji przy kwocie od biura (biuro_kwoty, Z-025 i Z-046). Po zapłacie dalej więc czyta „Bez oznaczonej zapłaty: składki społeczne, składka zdrowotna”. Podatku dochodowego i VAT nie ma gdzie oznaczyć wcale, bo te kwoty podaje biuro poza aplikacją, a przypomnienie pisze to samo, także o VAT zatwierdzonym w module, zanim firma miała biuro (postęp Z-065). W miesiącu, który prowadzi biuro (miesiacProwadziBiuro w lib/biuro/widok-kwot.ts): (1) O składkach rozstrzyga ostatnia wysłana wersja kwot (czytajWyslaneKwoty). Zapłacona i 0 zł nie są wymieniane, a niezapłacona stoi w zdaniu „Bez oznaczonej zapłaty”. (2) Przed wysłaniem kwot składki, a podatek dochodowy i VAT zawsze, stoją w zdaniu, że termin mija, a kwotę podaje biuro. (3) Gdy nie zostaje żadna pozycja, przypomnienia nie ma. Kwot w treści dalej nie ma, a to, kiedy wychodzi przypomnienie o podatku i VAT, zostaje jak w Z-018. Firma bez biura i miesiąc sprzed biura mają treść jak dziś. Nieudany odczyt kwot biura to ponowienie zadania, a w ostatniej próbie przypomnienie bez zdania o zapłacie, jak przy innych odczytach w tym pliku (RP-PRZYP-01). Bez migracji. Potrzebna karta reguły: nie. Pliki: lib/jobs/runners/ksiegowosc-terminy.ts, lib/ksiegowosc/przypomnienia.ts, lib/biuro/widok-kwot.ts, tests/unit/{ksiegowosc-przypomnienia,ksiegowosc-powiadomienia}.test.ts i tests/unit/biuro-widok-kwot.test.tsx.",
+      "kryteria": [
+        "Test (najpierw czerwony): ryczałt, kwoty biura za listopad 2026 r. wysłane i obie oznaczone w aplikacji jako zapłacone. Przypomnienie z 16.12.2026 (termin 21.12) nie wymienia składek; dziś pisze o nich „Bez oznaczonej zapłaty”. Po cofnięciu zapłaty zdrowotnej wymienia samą zdrowotną.",
+        "Test: przed wysłaniem kwot składki, a ryczałt, zaliczka PIT i VAT zawsze, są w zdaniu, że kwotę podaje biuro, bez słów o oznaczonej zapłacie; osobno push, mail i dzwonek. Tak samo VAT zatwierdzony w module, zanim firma miała biuro.",
+        "Test: składka 0,00 zł z wysłanej wersji nie jest wymieniona, a nowa kwota po zapłaconej poprzedniej jest. Zapłata składek wpisana ręcznie w module też się liczy.",
+        "Test: firma bez biura, wyłączona flaga biuroEnabled i miesiąc sprzed biura mają treść co do znaku jak dziś.",
+        "Test: błąd odczytu kwot biura ponawia zadanie, a w ostatniej próbie przypomnienie wychodzi bez zdania o zapłacie i z wpisem w Sentry.",
+        "W treści nie ma żadnej kwoty, a tekst spełnia NZ-TRESC-04. W istniejących testach zmienia się tylko zdanie dla miesiąca, który prowadzi biuro; istniejące linie w tests/filtr/** zostają.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-* i biuro-widok-kwot, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
       ]
     },
     {
@@ -777,6 +840,7 @@
         "Test: dwie kontrole tego samego miesiąca, lista pokazuje ostatnią.",
         "Test tabelaryczny wiersza: brak kontroli, zgodne, błędy, niezgodne kwoty, do sprawdzenia, faktury po kontroli. Liczby podmienione w żądaniu nie mają wpływu na zapis.",
         "Test: w zapisanym wierszu nie ma numeru faktury, NIP kontrahenta ani treści pliku.",
+        "Test (najpierw czerwony; postęp Z-031): strona spółki ma wyjątki „koszt do opisania” i „klient nie zna odpowiedzi” z linkiem do dokumentu. Gdy tablica pisze „Brakuje: opisu 3 kosztów”, strona pokazuje te trzy (dziś żadnego). „Nowy dostawca”, „nietypowa kwota” i kwoty składek zostają tylko przy działalności.",
         "Sprawdzenie: pnpm vitest run na nowych testach, pnpm vitest run -c vitest.rls.config.ts, pnpm typecheck i pnpm build zielone."
       ]
     },
@@ -1046,6 +1110,7 @@
         "Test: odmowa zapisu „zapłacone” zostawia poprzedni stan ze zdaniem serwera, a 404 i 409 wczytują kwoty od nowa; osoba bez prawa zapisu, także pracownik biura we własnej firmie, widzi kwoty bez przycisku.",
         "Zrzuty: przed wysłaniem, po wysłaniu, po zapłacie, po zmianie zapłaconej kwoty, po terminie oraz firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
         "Test: firma z biurem nie ma wejścia do VAT ani z listy, ani z linku i nie pyta o GET /ksiegowosc/vat; błąd odczytu biura też nie otwiera ekranu z kwotą; firma bez biura widzi VAT jak dziś.",
+        "Test (najpierw czerwony; postęp Z-045): w firmie bez biura, gdy „Nadchodzące” na Pulpicie ma kwotę samego VAT, pod kartami stoi zdanie, że kwot pozostałych pozycji, np. ZUS, aplikacja nie pokazuje (dziś VAT wygląda na wszystko, co jest do zapłaty). Gdy każda pozycja ma kwotę, zdania nie ma (mobile/src/lib/pulpit.ts).",
         "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
       ]
     },
@@ -1059,6 +1124,7 @@
         "Test (najpierw czerwony): biuro z logo, biuro bez logo, błąd obrazka i brak biura dają właściwy wariant znaku.",
         "Test: adres obrazka nie zawiera tokenu, a po zmianie firmy znak poprzedniego biura znika.",
         "Zrzuty: jasne i ciemne logo, nazwa 60 znaków, firma bez biura (bez zmian). Zrzuty z symulatora iPhone'a w PR: tryb jasny i ciemny, najmniejszy i największy iPhone, największy tekst z ustawień dostępności; stany ładowanie, pusty, błąd i treść.",
+        "Test (najpierw czerwony; postęp Z-059): GET /api/mobile/v1/konto/usuniecie oddaje biura, które zmieni usunięcie konta (skutkiDlaBiur z lib/gdpr/account-deletion-steps.ts), a ekran konta pokazuje przed potwierdzeniem to samo zdanie co strona. Osoba bez biura ma ekran jak dziś, a nieudany odczyt widać i nie blokuje on usunięcia.",
         "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na nowych testach zielone. Kod bez rozwiązań tylko dla iOS; to, co wymaga sprawdzenia na Androidzie, jest wypisane w postępie."
       ]
     },
@@ -1222,6 +1288,20 @@
       ]
     },
     {
+      "id": "Z-115",
+      "tytul": "Aplikacja na Androidzie: zdjęcie kosztu po zamknięciu aplikacji i punkty z postępów",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-045", "Z-061"],
+      "opis": "Wymaga emulatora Androida i konta testowego (skrypty scripts/ci/android-*, wzór: docs/mobile/OBCHOD-ANDROID-2026-12-22.md). Z-061 odbiera zdjęcie, gdy system zamknął aplikację przy otwartym aparacie, ale na Androidzie nikt tego nie sprawdził. Z kodu biblioteki Expo wynika, że system może zdjęcia nie oddać, a wtedy ginie ono po cichu, więc usterka AN7 zostaje otwarta. Rozwijasz istniejącą aplikację, niczego nie zaczynasz od zera: mobile/AGENTS.md, docs/mobile/ZASADY-DESIGNU.md i skill telefon-app. (1) Przejdź trzy sposoby z postępu Z-061, każdy z aparatem i z galerią. (2) Gdy w którymś zdjęcie nie wraca, klient ma się o tym dowiedzieć: zapis sprzed otwarcia aparatu już jest, więc po powrocie aplikacja mówi, że zdjęcia nie dostała i trzeba zrobić je jeszcze raz. Łata albo nowsza wersja biblioteki to osobne zadanie, opisz ją w postępie. (3) Sprawdź punkty „na Androidzie do sprawdzenia” z postępu Z-045: odświeżenie po powrocie na zakładkę i do aplikacji, kółko odświeżania pod paskiem i wykres straty. Drobny błąd popraw z testem. To zadanie idzie samo: nie rób go obok zadania, które buduje stronę albo bazę na Macu. Potrzebna karta reguły: nie. Pliki: mobile/src/lib/wydatek/przerwane-zdjecie.ts, mobile/src/stan/przerwane-zdjecie.tsx, docs/mobile/OBCHOD-ANDROID-2026-12-22.md (stan AN7), tests/unit/mobile-przerwane-zdjecie.test.ts.",
+      "kryteria": [
+        "Postęp ma tabelę: trzy sposoby, aparat i galeria, czy zdjęcie wróciło i ile kosztów jest na liście (nigdy dwa), ze zrzutami z emulatora.",
+        "Test czystej funkcji (najpierw czerwony, gdy choć jeden sposób gubi zdjęcie): ważny zapis bez wyniku z systemu daje po powrocie jedno zdanie, że zdjęcia nie ma. Otwarty jeszcze aparat, anulowanie, zwykły powrót, wylogowanie, inne konto i iPhone są ciche jak dziś.",
+        "AN7 jest oznaczone jako naprawione tylko wtedy, gdy zdjęcie wraca albo klient dostaje to zdanie.",
+        "Punkty z postępu Z-045 mają w tabeli wynik i zrzut; każda poprawka kodu ma test w tests/unit/.",
+        "Sprawdzenie: pnpm run sprawdz w mobile/ i pnpm vitest run na testach mobile-* zielone."
+      ]
+    },
+    {
       "id": "Z-093",
       "tytul": "Samochód kupiony w innym kraju UE: koszt czeka na biuro, a biuro wie o nim od razu",
       "status": "do-zrobienia",
@@ -1368,6 +1448,20 @@
       ]
     },
     {
+      "id": "Z-113",
+      "tytul": "Przypomnienie o ZUS: składki społeczne w trzech układach, których nie objęło Z-071",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-112"],
+      "opis": "Trzy układy z postępu Z-071, w których przypomnienie o terminie ZUS mówi o składkach społecznych nieprawdę. (1) Firma z VAT w trakcie ulgi na start, gdy sekcja ZUS czeka na podpis: przypomnienie je wymienia, choć firma ich nie płaci. (2) Firma z VAT po końcu ulgi, gdy sekcje mają podpis, a VAT ma „brak” w firmie z biurem albo nie dał się odczytać: przypomnienie wymienia samą zdrowotną, choć społeczne są należne. (3) Pełne składki przez część miesiąca, a potem etat obok: za ten miesiąc są należne, a przypomnienie firmy bez VAT o nich milczy, bo bierze ustawienia z ostatniego dnia miesiąca. O tym, czy składki są należne, mówi brakSkladekSpolecznych z Z-071, czyli silnik. Rozszerz to pole na firmy z VAT i na każdą wersję ustawień, która obowiązywała w miesiącu, zamiast dodawać drugi warunek. Kwoty przypomnienie przy tym nie podaje. Bez migracji. Potrzebna karta reguły: nie. Pliki: lib/ksiegowosc/{ten-miesiac-dane,przypomnienia}.ts, lib/jobs/runners/ksiegowosc-terminy.ts, tests/unit/biuro-widok-kwot.test.tsx i tests/unit/ksiegowosc-przypomnienia.test.ts.",
+      "kryteria": [
+        "Test (najpierw czerwony): firma z VAT, ulga na start od 1.06.2026 i sekcja ZUS bez podpisu: przypomnienie za lipiec 2026 r. ma samą składkę zdrowotną (dziś także społeczne).",
+        "Test (najpierw czerwony): firma z VAT, ulga od 1.01.2026 i sekcje z podpisem: za lipiec 2026 r. są obie składki, osobno gdy VAT ma „brak” w firmie z biurem i gdy odczyt VAT zawiódł w ostatniej próbie (dziś sama zdrowotna).",
+        "Test (najpierw czerwony): firma bez VAT, pełne składki do 9.07.2026, a od 10.07.2026 etat obok: za lipiec są obie składki (dziś sama zdrowotna), a za sierpień sama zdrowotna.",
+        "Test: układy z Z-071 oraz firma z VAT na pełnych i na preferencyjnych składkach mają treść jak dziś, a składki oznaczone jako zapłacone nie wracają.",
+        "Sprawdzenie: pnpm vitest run na testach ksiegowosc-* i biuro-widok-kwot, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
+      ]
+    },
+    {
       "id": "Z-072",
       "tytul": "VAT należny w miesiącu sprzedaży, tak samo na ekranie i w pliku",
       "status": "zrobione",
@@ -1434,6 +1528,7 @@
         "Test: bez odpowiedzi, od której zależy miesiąc, VAT ma „brak” z pytaniem, nie kwotę; firma, która nie sprzedaje usług z listy, nie dostaje pytania przy fakturach, a firma prowadzona przez biuro żadnego z tych pytań. Zapłata części i metoda kasowa w VAT dają „brak” z drogą do księgowej.",
         "Plik JPK_V7M z modułu i z kolejki eksportu ma tę fakturę w tym samym miesiącu co kwota na ekranie, tylko raz.",
         "Pytania korzystają z tabeli i kontraktu telefonu z Z-074, bez nowej tabeli i bez zmian w mobile/. PR nie zmienia filtr/przepisy/** ani istniejących linii w tests/filtr/**.",
+        "Test (najpierw czerwony; postęp Z-089): faktura rozliczająca z importu ze sprzedażą z innego miesiąca niż wystawienie daje „brak” VAT w obu miesiącach, z drogą do księgowej (dziś kwota jest w miesiącu wystawienia), bo nie ma na to zatwierdzonej reguły. Gdy oba dni są z jednego miesiąca, liczy się jak dziś. To drugie i ostatnie miejsce, w którym zmieniają się oczekiwania istniejących testów.",
         "Sprawdzenie: pnpm vitest run na testach jpk-v7m-*, ksiegowosc-vat-* i mobile-api-ksiegowosc-vat, pnpm vitest run -c vitest.filtr.config.ts i pnpm typecheck zielone."
       ]
     },
@@ -1471,6 +1566,7 @@
         "Test: VAT przy dwóch nowych przyczynach odmawia z drogą do księgowej, a przy trzech dotychczasowych i bez przyczyny działa jak dziś (jpk-v7m-okres-korekty bez zmiany oczekiwań).",
         "Migracja tylko dopuszcza dwie nowe wartości, stare wiersze zostają. Pytania korzystają z tabeli i kontraktu telefonu z Z-074, bez nowej tabeli i bez zmian w mobile/, a w app/(dashboard) nie ma nowego ekranu. PR nie zmienia filtr/przepisy/** ani istniejących linii w tests/filtr/** ani docs/filtr/PYTANIA-Z-REJESTRU.md.",
         "Test na bazie: na pytanie o korektę odpowiada właściciel, administrator i księgowa tej firmy, inna firma nie, a zmiana odpowiedzi zostawia ślad w audycie.",
+        "Test (postęp Z-073): w firmie z zaliczkami korekta z importu bez zapisanego rodzaju z pliku (sprzed 10.10.2026) bierze go z faktury, którą poprawia (Z-090). Korekta zwykłej faktury nie daje już „braku” z powodu nieznanego rodzaju; zostaje on, gdy tej faktury program nie zna.",
         "Sprawdzenie: pnpm vitest run na testach ksiegowosc-ewidencja*, ksiegowosc-kpir*, korekta-* i jpk-v7m-okres-korekty, test RLS odpowiedzi, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
       ]
     },
@@ -1642,12 +1738,12 @@
       "id": "Z-108",
       "tytul": "Faktury z importu: numer „FV&#47;1/2026” w bazie staje się „FV/1/2026”",
       "status": "do-zrobienia",
-      "zalezy_od": ["Z-084"],
-      "opis": "Import sprzed Z-013 zapisał numer faktury dosłownie, z odwołaniem do znaku. Z-084 poprawia go w plikach JPK i w eksportach, ale lista faktur, strona faktury, PDF, spis archiwum, telefon i starszy raport KPiR dalej pokazują „FV&#47;1/2026”, a korekta do takiej faktury poda KSeF dawny zapis numeru (NrFaKorygowanej). Miejsc, które czytają numer, jest około czterdziestu, więc zamiast dekodować go w każdym, popraw go w bazie. Robi to zadanie w tle, paczkami i kluczem serwisowym (istniejące inbox-backfill albo nowy krok obok niego): numer faktury z importu zamienia na wynik dawnyNumerZImportu z Z-084, tylko gdy w bazie stoi jeszcze dawny zapis. Nie zmienia numeru wpisanego ręcznie, faktury wystawionej w FaktWay ani faktury, którą FaktWay wysłał do KSeF. Gdy poprawny numer ma już inna faktura tej firmy, zostawia dawny i zapisuje to dla operatora. Każda zmiana ma ślad w audycie z dawnym i nowym numerem. To nie migracja, bo migracja nie zmienia istniejących wierszy (scripts/ops/kontrola-migracji.mjs). Potrzebna karta reguły: nie. Pliki: lib/jobs/runners/inbox-backfill.ts albo nowy runner z wpisem w lib/jobs/queues.ts, lib/import/numer-z-importu.ts, docs/runbooks/synchronizacja-historii-ksef.md, testy.",
+      "zalezy_od": ["Z-084", "Z-090"],
+      "opis": "Import sprzed Z-013 zapisał numer faktury dosłownie, z odwołaniem do znaku. Z-084 podaje w plikach JPK i w eksportach numer z oryginału KSeF, ale tylko przy fakturach, które potem uzupełniło (fa3_data.numerZOryginalu). Pozostałe, z pliku i z historii KSeF, dalej idą tam w zapisie z bazy, a „FV&#x2F;1/2026” w JPK to zły numer dowodu. Lista faktur, strona faktury, PDF, spis archiwum, telefon i starszy raport KPiR pokazują dawny zapis zawsze, a korekta do takiej faktury poda go KSeF (NrFaKorygowanej). Miejsc, które czytają numer, jest około czterdziestu, więc zamiast dekodować go w każdym, popraw go w bazie. Robi to zadanie w tle, paczkami i kluczem serwisowym (istniejące inbox-backfill albo nowy krok obok niego). Nowy numer to numerZOryginalu, a bez niego wynik dawnyNumerZImportu z Z-084. Samo „&#” i pochodzenie nie wystarczają: od Z-013 import sam rozkodowuje numer, więc „&#47;” zapisane później to prawdziwa część numeru. Nowy import zapisuje więc w swoim śladzie (fa3_data.import), że numer jest rozkodowany, i takiej faktury zadanie nie rusza. Kod z Z-013 nie był jeszcze wydany, dlatego faktura bez śladu jest dawna; gdy pierwsze wydanie wyjdzie przed tym zadaniem, dawna jest tylko faktura zapisana przed tym wydaniem. Zadanie nie zmienia numeru wpisanego ręcznie, faktury wystawionej w FaktWay ani faktury, którą FaktWay wysłał do KSeF. Zostawia dawny numer i zapisuje to dla operatora w dwóch przypadkach: gdy poprawny ma już inna faktura tej firmy i gdy do faktury czeka w FaktWay niewysłana korekta, bo ma ona w sobie dawny numer i po zmianie by nie wyszła (assertSubmitReferences w lib/ksef/submit-reference-boundary.ts). Każda zmiana ma ślad w audycie z dawnym i nowym numerem. To nie migracja, bo migracja nie zmienia istniejących wierszy (scripts/ops/kontrola-migracji.mjs). Potrzebna karta reguły: nie. Pliki: lib/jobs/runners/inbox-backfill.ts albo nowy runner z wpisem w lib/jobs/queues.ts, lib/import/{numer-z-importu,import-engine}.ts, docs/runbooks/synchronizacja-historii-ksef.md, testy.",
       "kryteria": [
-        "Test na bazie (najpierw czerwony): faktura z importu z numerem „FV&#47;1/2026” i druga z zapisem szesnastkowym mają po przebiegu „FV/1/2026” i swój numer bez odwołań. Drugi przebieg niczego nie zmienia.",
-        "Test, każde osobno: numer z „&#” wpisany ręcznie, faktura wystawiona w FaktWay, faktura wysłana stąd do KSeF i numer zajęty przez inną fakturę firmy zostają bez zmian; przy zajętym jest wpis dla operatora.",
-        "Test: po poprawce historia KSeF i ponowny import tego samego pliku poznają fakturę i nie tworzą drugiej, a pliki JPK mają ten sam numer co przed nią.",
+        "Test na bazie (najpierw czerwony): faktury z importu „FV&#47;1/2026” i „FV&#x2F;2/2026”, bez numeru z oryginału, mają po przebiegu „FV/1/2026” i „FV/2/2026”. JPK_V7M podaje te numery w DowodSprzedazy (dziś przy drugiej „FV&#x2F;2/2026”). Drugi przebieg niczego nie zmienia.",
+        "Test, każde osobno: numer z „&#” wpisany ręcznie, numer z „&#47;” z nowego importu, faktura wystawiona w FaktWay, faktura wysłana stąd do KSeF, faktura z niewysłaną korektą i numer zajęty przez inną fakturę firmy zostają bez zmian; przy dwóch ostatnich jest wpis dla operatora.",
+        "Test: po poprawce historia KSeF i ponowny import tego samego pliku poznają fakturę i nie tworzą drugiej. Faktura, która miała numerZOryginalu, ma w plikach JPK ten sam numer co przed nią.",
         "Test: korekta do poprawionej faktury ma w pliku FA(3) numer „FV/1/2026”.",
         "Test: przerwany przebieg kończy się przy następnym, a błąd jednej faktury nie zatrzymuje pozostałych.",
         "Sprawdzenie: pnpm vitest run na testach ksef-historia-*, import-* i nowych, pnpm vitest run -c vitest.rls.config.ts na nowym teście i pnpm typecheck zielone."
@@ -1666,6 +1762,21 @@
         "Test (najpierw czerwony): produkt za 1 000 zł wybrany w fakturze w euro zostawia pustą cenę i pokazuje zdanie, a cena wpisana wcześniej zostaje. Faktura w złotych, także w cenach brutto i z cennikiem kontrahenta, działa jak dziś.",
         "Test na bazie (najpierw czerwony): odpowiedź „nie wiem” jest wyjątkiem także bez wpisu w dzienniku. Późniejsza inna odpowiedź na to samo pytanie zdejmuje go tak jak dziś.",
         "Sprawdzenie: pnpm vitest run na testach teksty-*, biuro-*, mobile-api-kwoty-biura i waluta-*, pnpm vitest run -c vitest.rls.config.ts na zmienionych testach, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-114",
+      "tytul": "Pięć drobnych poprawek: powód braku i „Dziś” w panelu biura, karta kosztu, pomoc i reguła po nazwie sprzedawcy",
+      "status": "do-zrobienia",
+      "zalezy_od": ["Z-069", "Z-080"],
+      "opis": "Drobne błędy z obejrzenia „Miesiąca klienta” i z postępów Z-066, Z-059 i Z-069. (1) Powód braku. Gdy stawki roku czekają na podpis, „Miesiąc klienta” pisze „Stawki na 2026 r. (składki ZUS) czekają na sprawdzenie przez księgową”. Księgowa w biurze czyta to jako polecenie dla siebie, a sprawdza je FaktWay. W wierszu „Wyliczenie” to zdanie stoi dwa razy, osobno dla ZUS i dla zdrowotnej. Przy tym powodzie (brakujace(), „niesprawdzone”) kwotyKlienta z lib/biuro/kwoty-miesiaca.ts ma dać zdanie dla biura: stawki sprawdza jeszcze FaktWay, a biuro nie ma tu nic do zrobienia. „Wyliczenie” mówi to raz, z nazwami obu części. Tekstu w lib/ksiegowosc/parametry/** nie zmieniaj, bo to wiedza (gałąź wzorce/*). Ekrany klienta zostają. (2) Karta kosztu pisze „Pewność: 74% (metoda: ai_claude)”. Wewnętrzna nazwa metody znika, sama pewność zostaje. (3) „Dziś” biura. Gdy wybrany miesiąc jest gotowy, a klienci mają pytania ze starszych miesięcy, pod wierszem „Starsze miesiące: 3 pytania u 2 klientów” stoi „Nie ma nic do zrobienia”. Nagłówek ma wtedy mówić o wybranym miesiącu: „Za listopad 2026 nie ma nic do zrobienia”. (4) Pomoc. content/help/rodo-i-usuwanie-konta.mdx nie mówi, co usunięcie konta robi z biurem rachunkowym, a ekran „Konto i dane” już tak. Dochodzi jeden akapit, zgodny z tym ekranem. (5) Reguła po nazwie. Gdy klient poprawia kategorię kosztu bez NIP, np. paragonu, program zapisuje regułę pod nazwą sprzedawcy co do znaku (learnFromCorrection w lib/categorization/index.ts). Szuka jej potem bez wielkości liter i nadmiarowych spacji i bierze pierwszą według id (classifyByExactName w lib/categorization/name-rule.ts). Ten sam sprzedawca zapisany inaczej ma więc dwie reguły i wygrywa przypadkowa: następny koszt znów dostaje starą kategorię, a z nią złą kolumnę KPiR. Poprawka ma zmieniać wszystkie reguły firmy o tej samej nazwie, znalezione tym samym porównaniem, a nową dodawać tylko wtedy, gdy żadnej nie ma. Bez migracji. Pliki z lib/biuro zmieniają też Z-035 i Z-103, więc przed swoim PR wciągnij main. Potrzebna karta reguły: nie. Pliki: lib/biuro/{kwoty-miesiaca,lista-kontrolna}.ts, components/expenses/expense-edit-form.tsx, app/(dashboard)/biuro/page.tsx i _components/dzis-lista.tsx, content/help/rodo-i-usuwanie-konta.mdx, lib/categorization/{index,name-rule}.ts, testy.",
+      "kryteria": [
+        "Test (najpierw czerwony): przy sekcjach bez podpisu obie składki i „Wyliczenie” mówią, że stawki sprawdza jeszcze FaktWay, bez słowa „księgowa”, a w „Wyliczenie” zdanie jest jedno (dziś dwa). Tak samo w miesiącu, w którym program nie ma żadnej kwoty. Pozostałe powody i ekrany klienta są bez zmian, a treść spełnia NZ-TRESC-04.",
+        "Test (najpierw czerwony): karta kosztu z kategorią od automatu pokazuje „Pewność: 74%” i żadnej wartości z CATEGORIZATION_METHODS (dziś „ai_claude”).",
+        "Test (najpierw czerwony): wszystkie działalności zatwierdzone za listopad 2026 r. i jedno pytanie z października: „Dziś” pisze „Za listopad 2026 nie ma nic do zrobienia”. Bez starszych pytań zostaje „Nie ma nic do zrobienia”.",
+        "Test: artykuł pomocy mówi to samo co ekran „Konto i dane”: biuro, w którym nikt nie zostaje, znika, a biuro z innymi pracownikami działa dalej; firmy klientów i ich dane zostają.",
+        "Test (najpierw czerwony): reguła „SKLEP Pod Lipą” i poprawka kosztu „Sklep  pod lipą” na inną kategorię: następny koszt tego sprzedawcy ma nową kategorię, a reguła jest jedna (dziś dwie). Dwie sprzeczne reguły z przeszłości mają po poprawce tę samą kategorię, przy każdej kolejności id. Reguły po NIP, innych nazw i innych firm się nie zmieniają.",
+        "Sprawdzenie: pnpm vitest run na testach biuro-*, kategorie-*, pomoc-* i ksiegowosc-odbior-miesiaca, pnpm typecheck i pnpm build zielone."
       ]
     },
     {

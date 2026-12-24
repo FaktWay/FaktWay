@@ -34,8 +34,13 @@ export interface VatMonthRow {
   vat_receipt?: Json;
 }
 
-export interface VatMonth {
+export interface VatMonthAmounts {
+  net: number;
   vat: number;
+  gross: number;
+}
+
+export interface VatMonth extends VatMonthAmounts {
   /** Numery faktur, przez które miesiąc nie ma kwoty; puste: kwoty są pełne. */
   bezMiesiaca: string[];
   /** VAT faktur wystawionych w tym miesiącu, których miesiąca VAT program nie ustala. */
@@ -54,16 +59,16 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
 }
 
 /**
- * VAT faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
+ * Netto, VAT i brutto faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
  * wystawione przed oknem, bez kwot: każda, która należy do miesiąca okna, zabiera mu kwotę.
  */
 export function vatMonths<T extends VatMonthRow>(
   months: readonly string[],
   rows: readonly T[],
   earlier: readonly VatMonthRow[],
-  vatOf: (row: T) => number,
+  amounts: (row: T) => VatMonthAmounts,
 ): Map<string, VatMonth> {
-  const out = new Map<string, VatMonth>(months.map((key) => [key, { vat: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
+  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
   const block = (row: VatMonthRow, wiersz: WierszOkresuVat) => {
     const numer = row.internal_number?.trim() || 'bez numeru';
     for (const [key, month] of out) {
@@ -77,11 +82,15 @@ export function vatMonths<T extends VatMonthRow>(
     if ('odmowa' in wynik) {
       block(row, wiersz);
       const wystawienie = out.get(row.issue_date.slice(0, 7));
-      if (wystawienie) wystawienie.nieustalonyVat += vatOf(row);
+      if (wystawienie) wystawienie.nieustalonyVat += amounts(row).vat;
       continue;
     }
     const month = out.get(wynik.okres);
-    if (month) month.vat += vatOf(row);
+    if (!month) continue;
+    const kwoty = amounts(row);
+    month.net += kwoty.net;
+    month.vat += kwoty.vat;
+    month.gross += kwoty.gross;
   }
   for (const row of earlier) block(row, wierszOkresu(row));
   return out;

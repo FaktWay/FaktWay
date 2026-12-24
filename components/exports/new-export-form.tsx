@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner';
 
 import { startExportAction } from '@/app/actions/exports';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { monthOptions } from '@/components/expenses/finora/month-selector';
 import { SegmentedControl, type SegmentedOption } from '@/components/reports/segmented-control';
 import { Button } from '@/components/ui/button';
@@ -109,6 +110,7 @@ export function NewExportForm({
   const router = useRouter();
   const id = useId();
   // Raz na życie formularza: bez propsa liczymy miesiąc w czasie polskim, a nie przy każdym renderze.
+  const firma = useFirmaKarty();
   const [currentMonth] = useState(() => currentMonthProp ?? parseExpenseMonth(undefined));
   const defaultMonth = shiftMonth(currentMonth, -1);
   const initialRange = periodRange(initialPeriod ?? { mode: 'month', month: defaultMonth });
@@ -185,7 +187,7 @@ export function NewExportForm({
         periodStart: range.from,
         periodEnd: range.to,
         ...includesFor(format, { csv, jpkCorrections }),
-      }).catch(() => ({ success: false as const, error: '' }));
+      }, firma).catch(() => ({ success: false as const, error: '' }));
       if (result.success) {
         toast.success('Generujemy plik');
         // Od razu: nowy wiersz „Oczekuje” w historii, dalej odświeża ją sama historia.

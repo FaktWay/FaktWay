@@ -1,5 +1,5 @@
 /**
- * Wyjątki miesiąca klienta (Z-029): dokumenty, które biuro ma obejrzeć, z powodem.
+ * Wyjątki miesiąca klienta (Z-029, korekty: Z-035): dokumenty, które biuro ma obejrzeć, z powodem.
  * Funkcja czysta. Wyjątek to prośba o obejrzenie, nie ocena podatkowa.
  *
  * Jeden koszt daje jeden wyjątek z połączonymi powodami. Klucz trafia do
@@ -9,7 +9,7 @@
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -60,7 +60,9 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 type Powod = { etykieta: string; zdanie: string };
 
 export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
-  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis].flatMap((o) => (o.ok ? [] : [o.komunikat]));
+  // Korekty spółki nic tu nie zmieniają: jej miesiąca program nie rozlicza.
+  const sprzedaz = dane.rodzaj === 'spolka' ? null : dane.sprzedaz;
+  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
   const nieWiem = dane.nieWiem.ok ? dane.nieWiem.dane : [];
@@ -112,8 +114,28 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     });
   }
 
+  // Korekta na 0 zł (np. danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
+  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
+
   const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
   return { otwarte: lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz))), bledy };
+}
+
+/**
+ * Bez przyczyny nie wiadomo, do którego miesiąca korekta należy: korekta błędu rachunkowego
+ * albo oczywistej omyłki należy do miesiąca sprzedaży, inna do miesiąca wystawienia (D35),
+ * a moduł bez przyczyny przyjmuje miesiąc wystawienia (`dzienPrzychodu`).
+ */
+function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
+  const kwota = k.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(k.nettoGr / 100, k.waluta)} netto`;
+  return {
+    klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
+    tytul: `Korekta bez przyczyny: ${k.numer}`,
+    powod:
+      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwota} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
+      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+    link: `/invoices/${k.id}`,
+  };
 }
 
 function nietypowa(k: KosztKlienta, mediana2: number): boolean {

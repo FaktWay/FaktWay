@@ -48,7 +48,7 @@ beforeEach(() => {
 
 describe('eksport JPK_V7M wstrzymany', () => {
   it('akcja serwera odmawia przed zapisem joba — także z pominięciem interfejsu', async () => {
-    const result = await startExportAction({ format: 'jpk_v7m', ...okres });
+    const result = await startExportAction({ format: 'jpk_v7m', ...okres }, 'ten-1');
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toContain('JPK_V7M(3)');
     expect(mocks.inserts).toEqual([]);
@@ -56,7 +56,7 @@ describe('eksport JPK_V7M wstrzymany', () => {
   });
 
   it('inne formaty działają jak dotąd', async () => {
-    await expect(startExportAction({ format: 'jpk_fa', ...okres })).resolves.toEqual({
+    await expect(startExportAction({ format: 'jpk_fa', ...okres }, 'ten-1')).resolves.toEqual({
       success: true,
       jobId: 'job-1',
     });
