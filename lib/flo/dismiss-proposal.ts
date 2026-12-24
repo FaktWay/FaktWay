@@ -9,8 +9,9 @@ import type { FloDismissMode, FloDismissResult } from '@/types/flo';
 
 /**
  * Odrzucenie propozycji. Wspólne dla akcji strony (`dismissProposal` w
- * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu
- * (`lib/api/mobile/pytania-odpowiedz.ts`).
+ * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu (Z-052, następny PR).
+ * Rolę sprawdza ta funkcja, dla obu dróg. Tryby z przeglądarki zawęża wcześniej
+ * `isDismissMode`; `silence_subject` podaje tylko kod serwera.
  *
  * `not_now` odkłada sprawę, `never` wycisza rodzaj NATYCHMIAST. To drugie
  * nie jest kolejnym odrzuceniem w liczniku, tylko jasną prośbą — czekanie

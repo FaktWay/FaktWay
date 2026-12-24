@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  *
  * Test zgodności (charakterystyka): akcja strony i funkcja z `lib/` na tych
  * samych danych robią te same zapytania i zapisy w tej samej kolejności
- * (odczyt wydatku, waluta faktury KSeF, UPDATE albo RPC `review_ksef_expense`),
+ * (odczyt wydatku, waluta faktury KSeF, UPDATE albo RPC `review_ksef_expense`,
+ * a po opisaniu kosztu zgaszenie karty `expense.review`, Z-118),
  * uczą się kategorii tymi samymi argumentami, odświeżają te same ścieżki
  * i oddają to samo. Atrapy tylko dla bazy (klient Supabase z sesji, klient
  * serwisowy) i granic: sesja z ciasteczek, uczenie reguł, `revalidatePath`.
@@ -47,6 +48,10 @@ function fakeSupabase() {
           call.filters.push([column, value]);
           return q;
         },
+        in: async (column: string, values: unknown) => {
+          call.filters.push([column, values]);
+          return { data: null, error: null };
+        },
         update: (payload: unknown) => {
           call.op = 'update';
           call.payload = payload;
@@ -72,6 +77,7 @@ vi.mock('@/lib/supabase/auth-context', () => ({ requireUserAndActiveOrg: mocks.a
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }));
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
+    from: (table: string) => fakeSupabase().from(table),
     rpc: async (fn: string, args: Record<string, unknown>) => {
       mocks.rpc.push({ fn, args });
       return mocks.rpcResult;
@@ -287,6 +293,41 @@ describe('reviewExpense z lib/ robi to samo co reviewExpenseAction', () => {
     expect(action.learn).toEqual(lib.learn);
     expect(action.revalidate).toEqual(lib.revalidate);
     expect(action.result).toEqual(asAction(lib.result));
+  });
+
+  it.each([
+    ['ze zdjęcia', () => ocrExpense()],
+    ['z KSeF', () => ksefExpense()],
+  ])('koszt %s: po zapisie obie drogi gaszą kartę expense.review tego kosztu', async (_opis, expense) => {
+    mocks.expense = expense();
+    const { action, lib } = await bothReview('exp-1', { is_deductible: true });
+    const karty = lib.calls.filter((c) => c.table === 'flo_proposals');
+    expect(karty).toEqual([
+      {
+        table: 'flo_proposals',
+        op: 'update',
+        payload: { status: 'expired', dismissed_reason: 'stale' },
+        filters: [['tenant_id', TENANT], ['topic_key', 'expense.review:exp-1'], ['status', ['open', 'approved']]],
+      },
+    ]);
+    expect(action.calls).toEqual(lib.calls);
+  });
+
+  it.each<[string, ExpenseReviewUpdates, () => void]>([
+    ['UPDATE nie trafił w wiersz', { is_deductible: true }, () => { mocks.updateResult = { data: null, error: null }; }],
+    ['koszt z KSeF zmienił się w międzyczasie', { is_deductible: true }, () => {
+      mocks.expense = ksefExpense();
+      mocks.rpcResult = { data: null, error: null };
+    }],
+    ['koszt z KSeF w EUR bez kursu, poza KPiR', { is_deductible: false }, () => {
+      mocks.expense = ksefExpense();
+      mocks.invoiceCurrency = 'EUR';
+    }],
+  ])('koszt dalej nieopisany (%s): karty nikt nie rusza', async (_opis, updates, setup) => {
+    mocks.expense = ocrExpense();
+    setup();
+    const { action, lib } = await bothReview('exp-1', updates);
+    for (const { calls } of [action, lib]) expect(calls.filter((c) => c.table === 'flo_proposals')).toEqual([]);
   });
 
   it('akcja bez sesji: „Brak autoryzacji” bez zapytań', async () => {

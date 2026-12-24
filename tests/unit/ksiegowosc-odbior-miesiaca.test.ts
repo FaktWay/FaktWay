@@ -3,12 +3,14 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyDoZapisu, przeszkody } from '@/lib/biuro/zatwierdzenie';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
+import { dane as daneEkranu, ok } from './helpers/miesiac-klienta';
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
 /**
@@ -470,6 +472,22 @@ describe('uwaga przy kwocie składek ZUS', () => {
     m.profil = profil({ zusEtap: 'etat_obok', zusOd: null });
     expect((await miesiac(LISTOPAD)).zus).toEqual({ ...zero, uwaga: UWAGA_ZERO_PRZY_ETACIE });
     expect(UWAGA_ZERO_PRZY_ETACIE).toMatch(/części etatu/);
+  });
+
+  // 00271 przyjmuje tylko obie składki, więc klient, który płaci samą zdrowotną, musi mieć składki społeczne równe zero, a nie ich brak.
+  it.each<[string, Partial<WersjaProfilu>]>([
+    ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-08-01' }],
+    ['etat obok (zbieg tytułów)', { zusEtap: 'etat_obok', zusOd: null }],
+  ])('%s: do bazy idą obie składki, społeczne jako 0,00 zł z terminem, i nic nie blokuje zatwierdzenia', async (_opis, ustawienia) => {
+    m.profil = profil(ustawienia);
+    const { dane } = await miesiac(LISTOPAD);
+    const ekran = daneEkranu({ wyliczenie: ok(dane) });
+    expect(kwotyDoZapisu(ekran)).toMatchObject([
+      { rodzaj: 'zus_spoleczne', kwota_gr: 0, termin: TERMIN },
+      // Przychód 10 000 zł, więc najniższy próg.
+      { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: TERMIN },
+    ]);
+    expect(przeszkody(ekran, new Date('2026-12-10T12:00:00Z'))).toEqual([]);
   });
 
   it('„brak” nie ma uwagi', async () => {

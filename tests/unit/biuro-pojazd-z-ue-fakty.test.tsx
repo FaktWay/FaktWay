@@ -38,7 +38,7 @@ const sprawa = (o: Partial<SprawaPojazdu> = {}): SprawaPojazdu => ({
 
 let host: HTMLDivElement;
 let root: Root;
-const pokaz = (sprawy: SprawaPojazdu[] | null) => act(async () => root.render(<PojazdyZUe tenantId={TENANT} nazwa="Klient Testowy" sprawy={sprawy} />));
+const pokaz = (sprawy: SprawaPojazdu[] | null) => act(async () => root.render(<PojazdyZUe tenantId={TENANT} miesiac="2026-11" nazwa="Klient Testowy" sprawy={sprawy} />));
 const pole = (nazwa: string) => host.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${nazwa}"]`)!;
 const wpisz = (nazwa: string, wartosc: string) =>
   act(async () => {
