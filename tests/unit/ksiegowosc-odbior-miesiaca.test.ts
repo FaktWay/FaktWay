@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -134,7 +134,7 @@ describe('składki społeczne za listopad 2026', () => {
     expect(pelne.skladki?.funduszPracyGr).toBeGreaterThan(0);
     expect(pelne.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
     m.profil = profil({ chorobowe: false });
-    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: TERMIN });
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: TERMIN, uwaga: UWAGA_ZUS });
   });
 });
 
@@ -149,7 +149,7 @@ describe('parametry bez samej stopy Funduszu Pracy', () => {
     expect(pelneParametry).toMatchObject({ kwotaGr, wejsciaHash: skrot });
     expect(w.modul).toMatchObject({ ok: true, kwotaGr, wejsciaHash: skrot });
     expect(w.modul).toEqual(pelneParametry);
-    expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr, termin: TERMIN });
+    expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr, termin: TERMIN, uwaga: UWAGA_ZUS });
   });
 
   it('ulga na start: 0,00 zł to kwota', async () => {
@@ -333,7 +333,7 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
 
   it('„brak” zdrowotnej nie zmienia składek społecznych, podatku ani VAT', async () => {
     const lista = [
-      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN },
+      { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN, uwaga: UWAGA_ZUS },
       { rodzaj: 'podatek_dochodowy', stan: 'liczy_program', tekst: 'liczy Twój program' },
       { rodzaj: 'vat', stan: 'liczy_program', tekst: 'liczy Twój program' },
     ];
@@ -443,5 +443,37 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]/iu);
       expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
     }
+  });
+});
+
+/**
+ * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń społecznych, t.j. Dz.U. 2026 poz. 1474): podstawę deklaruje
+ * klient, a 60 i 30 % to tylko jej dolna granica (art. 18 ust. 8 i art. 18a ust. 1: „zadeklarowana kwota, nieniższa jednak niż”).
+ * Za część miesiąca najniższą podstawę zmniejsza się proporcjonalnie: ust. 9, a przy chorobie z prawem do zasiłku ust. 10.
+ * Wakacje składkowe: art. 17a. Emeryt podlega „dobrowolnie”: art. 9 ust. 5. Etat z podstawą niższą od płacy minimalnej:
+ * „podlegają również obowiązkowo ubezpieczeniom emerytalnemu i rentowym z innych tytułów”: art. 9 ust. 1a.
+ */
+describe('uwaga przy kwocie składek ZUS', () => {
+  it('kwota od najniższej podstawy ma uwagę, co może ją zmienić, także do zera', async () => {
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN, uwaga: UWAGA_ZUS });
+    for (const slowa of [/najniższej podstawy/, /wyższą/, /zasiłk/, /wakacji składkowych/, /emeryturę lub rentę/, /zawieszona albo zakończona/, /do zera/]) expect(UWAGA_ZUS).toMatch(slowa);
+    for (const tekst of [UWAGA_ZUS, UWAGA_ZERO_PRZY_ETACIE]) {
+      expect(tekst).not.toMatch(/[—–]/);
+      expect(tekst).not.toMatch(TRYB_ROZKAZUJACY);
+    }
+  });
+
+  it('zero: w uldze na start bez uwagi, a przy etacie obok z uwagą o pensji', async () => {
+    const zero = { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 0, termin: TERMIN };
+    m.profil = profil({ zusEtap: 'ulga_na_start', zusOd: '2026-08-01' });
+    expect((await miesiac(LISTOPAD)).zus).toEqual(zero);
+    m.profil = profil({ zusEtap: 'etat_obok', zusOd: null });
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ ...zero, uwaga: UWAGA_ZERO_PRZY_ETACIE });
+    expect(UWAGA_ZERO_PRZY_ETACIE).toMatch(/części etatu/);
+  });
+
+  it('„brak” nie ma uwagi', async () => {
+    m.profil = profil(PELNE);
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
   });
 });

@@ -1,4 +1,5 @@
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
+import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
@@ -10,6 +11,7 @@ import { BrakListy } from './_components/brak-listy';
 import { DzisLista } from './_components/dzis-lista';
 import { OdswiezPoPowrocie } from './_components/dzis-odswiezanie';
 import { DzisPodsumowanie } from './_components/dzis-podsumowanie';
+import { DzisPojazdy } from './_components/dzis-pojazdy';
 import { DzisStarszePytania } from './_components/dzis-starsze-pytania';
 import { DzisTerminy } from './_components/dzis-terminy';
 
@@ -26,7 +28,10 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
   const wybrany = miesiacBiura(miesiac, teraz);
   const trwa = miesiacTrwa(wybrany, teraz);
   const dzis = todayInWarsaw(teraz);
-  const wynik = await czytajStanMiesiaca(supabase as unknown as KlientRpc, wybrany);
+  const [wynik, pojazdy] = await Promise.all([
+    czytajStanMiesiaca(supabase as unknown as KlientRpc, wybrany),
+    czytajPojazdyBiura(supabase as unknown as KlientRpc),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -35,6 +40,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
         <h1 className="text-2xl font-semibold">Dziś</h1>
         <p className="text-muted-foreground text-sm">Sprawy klientów biura, {monthLabel(wybrany)}.</p>
       </div>
+      <DzisPojazdy pojazdy={pojazdy} />
       <BrakListy wynik={wynik} />
       {wynik.ok && wynik.wiersze.length > 0 ? (
         <>
@@ -45,7 +51,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
           {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
           <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">
             {wynik.wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
-            <DzisLista wiersze={wynik.wiersze} miesiac={wybrany} trwa={trwa} dzis={dzis} />
+            <DzisLista wiersze={wynik.wiersze} miesiac={wybrany} trwa={trwa} dzis={dzis} inneSprawy={pojazdy === null || pojazdy.length > 0} />
           </div>
         </>
       ) : null}

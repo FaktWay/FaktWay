@@ -95,6 +95,8 @@ interface ExpenseEditFormProps {
   receiptMatch?: ReceiptMatchView | null;
   /** FZ-022, D29 (00215): kopia faktury z KSeF (zadanie „Połącz koszty” albo połączenie). */
   ksefCopy?: KsefCopyView | null;
+  /** Z-093: przełącznik „Samochód z innego kraju UE” pod kategorią KPiR. */
+  pojazdSection?: ReactNode;
 }
 
 interface FormState {
@@ -127,7 +129,7 @@ function buildInitialForm(expense: ExpenseRow): FormState {
   };
 }
 
-export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null }: ExpenseEditFormProps) {
+export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection }: ExpenseEditFormProps) {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() => buildInitialForm(expense));
   const [confirmedForeignCurrency, setConfirmedForeignCurrency] = useState(false);
@@ -654,6 +656,8 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
               </label>
             </CardContent>
           </Card>
+
+          {pojazdSection}
 
           <Card>
             <CardHeader>
