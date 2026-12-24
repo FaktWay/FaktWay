@@ -348,7 +348,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
-      await admin.from('flo_kind_flags').insert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }),
+      await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];
     for (const { error } of zmiany) expect(error).toBeNull();
     expect(policz(await stanMiesiaca(MIESIAC))).not.toEqual(STANY);
