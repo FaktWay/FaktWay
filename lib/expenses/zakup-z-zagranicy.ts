@@ -51,6 +51,11 @@ function bezVatNaDokumencie(k: KosztDoRozpoznania): boolean {
   return (typeof zOdczytu === 'number' ? zOdczytu : Number(k.vat_amount ?? 0)) === 0;
 }
 
+function wObcejWalucie(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): boolean {
+  const waluta = odczytKosztu(k).currency;
+  return typeof waluta === 'string' && waluta.trim() !== '' && waluta.trim().toUpperCase() !== 'PLN';
+}
+
 const zKsef = (k: KosztDoRozpoznania) => k.source === 'ksef_inbox' || k.ksef_invoice_id !== null;
 const polskiNip = (k: KosztDoRozpoznania) => validateNipChecksum((k.seller_nip ?? '').replace(/^PL/i, '').replace(/[\s-]/g, ''));
 
@@ -67,19 +72,25 @@ export function rozpoznajZakupZZagranicy(k: KosztDoRozpoznania): Rozpoznanie {
   const kraj = krajZOdczytu(k);
   if (kraj !== null) return kraj === 'PL' ? null : 'zakup';
   if (polskiNip(k)) return null;
-  const { currency, vat_rate } = odczytKosztu(k);
-  const obcaWaluta = typeof currency === 'string' && currency.trim() !== '' && currency.trim().toUpperCase() !== 'PLN';
-  const stawka = k.vat_rate ?? vat_rate;
-  return obcaWaluta || stawka === 'oo' || stawka === 'np' ? 'pytanie' : null;
+  const stawka = k.vat_rate ?? odczytKosztu(k).vat_rate;
+  return wObcejWalucie(k) || stawka === 'oo' || stawka === 'np' ? 'pytanie' : null;
 }
 
 /**
- * Czy formularz pokazuje pole „Sprzedawca”: przy rozpoznanym zakupie, po odpowiedzi (można ją zmienić)
- * i przy koszcie bez VAT, bez kraju i bez polskiego NIP (np. reklamy wpisane ręcznie w złotych).
+ * Czy formularz pokazuje pole „Sprzedawca spoza Polski”: zawsze, gdy odczyt mógł się pomylić w którąkolwiek stronę.
+ * Poza kosztem rozpoznanym i z odpowiedzią to obcy kraj albo waluta (także z VAT, który odczyt widział) i koszt bez VAT
+ * i bez polskiego NIP (np. reklamy wpisane ręcznie albo kraj kupującego wzięty za kraj sprzedawcy).
  */
 export function czyPytacOSprzedawce(k: KosztDoRozpoznania): boolean {
   if (zKsef(k)) return false;
-  return rozpoznajZakupZZagranicy(k) !== null || odpowiedzOSprzedawcy(k) !== null || (bezVatNaDokumencie(k) && krajZOdczytu(k) === null && !polskiNip(k));
+  const kraj = krajZOdczytu(k);
+  return odpowiedzOSprzedawcy(k) !== null || (kraj !== null && kraj !== 'PL') || wObcejWalucie(k) || (bezVatNaDokumencie(k) && !polskiNip(k));
+}
+
+/** Dzień usługi albo dostawy z dokumentu (`service_date`, `lib/ocr/schema.ts`) albo poprawiony przy koszcie; null, gdy go nie ma. */
+export function dzienUslugi(k: Pick<KosztDoRozpoznania, 'ocr_extracted_data'>): string | null {
+  const dzien = odczytKosztu(k).service_date;
+  return typeof dzien === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dzien) ? dzien : null;
 }
 
 /**

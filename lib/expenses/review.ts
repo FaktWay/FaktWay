@@ -13,7 +13,7 @@ import {
 } from '@/lib/categorization';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
 import { logAudit } from '@/lib/audit/log';
-import { ODPOWIEDZI, odpowiedzOSprzedawcy, POLE_ODPOWIEDZI, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
+import { dzienUslugi, ODPOWIEDZI, odpowiedzOSprzedawcy, POLE_ODPOWIEDZI, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -68,6 +68,8 @@ export type ExpenseReviewUpdates = {
   confirmPlnAmounts?: boolean;
   /** Z-101: odpowiedź na pytanie, czy sprzedawca jest spoza Polski. Nie dla KSeF: ścisły schemat KSeF odrzuca to pole. */
   sellerAbroad?: Odpowiedz;
+  /** Z-101: dzień usługi albo dostawy z dokumentu; null go usuwa. Też nie dla KSeF. */
+  serviceDate?: string | null;
 };
 
 export interface ExpenseReviewContext {
@@ -475,14 +477,23 @@ export async function reviewExpense(
       );
   }
 
-  // Z-101: odpowiedź stoi obok odczytu dokumentu (i potwierdzenia złotych z tego samego zapisu), nie zamiast niego.
-  const abroadBefore = odpowiedzOSprzedawcy(existing);
-  const abroad = isKsefExpense ? undefined : ODPOWIEDZI.find((o) => o === updates.sellerAbroad && o !== abroadBefore);
-  if (abroad) {
+  // Z-101: odpowiedź i dzień usługi stoją obok odczytu dokumentu (i potwierdzenia złotych z tego samego zapisu), nie zamiast niego.
+  const zagranicaPrzed = { odpowiedz: odpowiedzOSprzedawcy(existing), dzienUslugi: dzienUslugi(existing) };
+  const zagranicaPo = {
+    odpowiedz: ODPOWIEDZI.find((o) => o === updates.sellerAbroad) ?? zagranicaPrzed.odpowiedz,
+    dzienUslugi:
+      updates.serviceDate === null || (typeof updates.serviceDate === 'string' && isCalendarDate(updates.serviceDate))
+        ? updates.serviceDate
+        : zagranicaPrzed.dzienUslugi,
+  };
+  const zagranicaZmieniona =
+    !isKsefExpense && (zagranicaPo.odpowiedz !== zagranicaPrzed.odpowiedz || zagranicaPo.dzienUslugi !== zagranicaPrzed.dzienUslugi);
+  if (zagranicaZmieniona) {
     const trace = patch.ocr_extracted_data ?? existing.ocr_extracted_data;
     patch.ocr_extracted_data = {
       ...(trace !== null && typeof trace === 'object' && !Array.isArray(trace) ? trace : {}),
-      [POLE_ODPOWIEDZI]: abroad,
+      ...(zagranicaPo.odpowiedz !== null ? { [POLE_ODPOWIEDZI]: zagranicaPo.odpowiedz } : {}),
+      service_date: zagranicaPo.dzienUslugi,
     };
   }
 
@@ -517,11 +528,11 @@ export async function reviewExpense(
     if (!updated) {
       return refuse('not_found', MISSING);
     }
-    // Odpowiedź rozstrzyga, czy miesiąc ma kwoty VAT i plik JPK_V7M, więc zostaje po niej ślad.
-    if (abroad) {
+    // Od tego będzie zależeć, czy miesiąc ma kwoty VAT i plik JPK_V7M (druga część Z-101), więc zostaje ślad.
+    if (zagranicaZmieniona) {
       await logAudit({
-        tenantId, userId, action: 'expense.seller_abroad_answered', entityType: 'expense', entityId: expenseId,
-        metadata: { z: abroadBefore, na: abroad },
+        tenantId, userId, action: 'expense.foreign_purchase_changed', entityType: 'expense', entityId: expenseId,
+        metadata: { z: zagranicaPrzed, na: zagranicaPo },
       });
     }
   }

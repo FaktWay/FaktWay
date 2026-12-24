@@ -44,7 +44,7 @@ import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { costDocumentType, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross } from '@/lib/expenses/ocr-currency-review';
-import { czyPytacOSprzedawce, odpowiedzOSprzedawcy, rozpoznajZakupZZagranicy, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
+import { czyPytacOSprzedawce, dzienUslugi, odpowiedzOSprzedawcy, rozpoznajZakupZZagranicy, type Odpowiedz } from '@/lib/expenses/zakup-z-zagranicy';
 import { isAutoCategorized } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -146,6 +146,8 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   // Z-101: odpowiedź zapisana albo wynikająca z kraju na dokumencie; wysyłamy ją dopiero, gdy ktoś ją zmieni.
   const spozaPolskiZapisane = odpowiedzOSprzedawcy(expense) ?? (rozpoznajZakupZZagranicy(expense) === 'zakup' ? 'tak' : null);
   const [spozaPolski, setSpozaPolski] = useState<Odpowiedz | null>(spozaPolskiZapisane);
+  const dzienZapisany = dzienUslugi(expense) ?? '';
+  const [dzien, setDzien] = useState(dzienZapisany);
   const [isSaving, startSave] = useTransition();
   const [isDeleting, startDelete] = useTransition();
 
@@ -206,6 +208,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
         // Tylko dla kosztu OCR bez kursu: ścisły schemat KSeF odrzuca to pole.
         ...(ocrCurrency !== null ? { confirmPlnAmounts: confirmedPln } : {}),
         ...(polaSprzedawcy && spozaPolski !== null && spozaPolski !== spozaPolskiZapisane ? { sellerAbroad: spozaPolski } : {}),
+        ...(polaSprzedawcy && dzien !== dzienZapisany ? { serviceDate: dzien || null } : {}),
         notes: form.notes.trim() ? form.notes.trim() : undefined,
       });
 
@@ -515,6 +518,11 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                   <p className="text-muted-foreground text-xs">
                     Gdy firma z zagranicy nie doliczyła VAT, nalicza go kupujący, a rozlicza go księgowa.
                   </p>
+                </Field>
+              ) : null}
+              {polaSprzedawcy ? (
+                <Field label="Dzień usługi albo dostawy (jeśli jest na dokumencie)" htmlFor="expense-service-date">
+                  <Input id="expense-service-date" type="date" value={dzien} onChange={(e) => setDzien(e.target.value)} />
                 </Field>
               ) : null}
             </CardContent>
