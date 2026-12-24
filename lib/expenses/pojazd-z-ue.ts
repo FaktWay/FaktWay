@@ -100,7 +100,11 @@ async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> 
 /** Początek obu powodów: rozpoznają go zadanie eksportu, historia eksportu i raport KPiR. */
 export const ODMOWA_POJAZDU_Z_UE = 'Samochód z innego kraju UE: ';
 
-/** Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04). */
+/**
+ * Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
+ * 14 dni to VAT-10, VAT-23 i zapłata VAT przy nowym samochodzie (reguła R-0095-v7); które
+ * terminy dotyczą tego zakupu, powie dopiero Z-095.
+ */
 export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem: boolean): string {
   const dalej = zBiurem
     ? 'Zakup rozlicza biuro rachunkowe i ono oznacza sprawę jako załatwioną.'

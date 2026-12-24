@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   uploads: [] as string[],
   invoiceLookupError: null as { message: string } | null,
   bladDanych: null as Error | null,
+  zalatwiony: false,
   zapisy: [] as unknown[],
 }));
 
@@ -81,7 +82,24 @@ vi.mock('@/lib/exports/suspended-formats', async (orig) => {
 });
 vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
   ...(await orig<typeof import('@/lib/exports/data-fetcher')>()),
-  fetchInvoicesForExport: async () => db.bladDanych ? Promise.reject(db.bladDanych) : ({
+  fetchInvoicesForExport: async (p: { tenantId: string; periodStart: string; periodEnd: string; okresVat?: boolean }) => {
+    if (db.bladDanych) throw db.bladDanych;
+    // Prawdziwe wykluczenie z parametrami, które podało zadanie (tak woła je `fetchExpensesForExport`).
+    if (db.zalatwiony) {
+      const { bezPojazdowZUe } = await import('@/lib/expenses/pojazd-z-ue');
+      const wiersze: Record<string, unknown[]> = {
+        pojazdy_z_ue: [{ expense_id: 'auto', stan: 'zalatwione' }],
+        expenses: [{ id: 'auto', issue_date: '2026-08-18', document_number: 'RE-18' }],
+      };
+      const q = (t: string) => ({ eq: () => q(t), in: async () => ({ data: wiersze[t], error: null }) });
+      await bezPojazdowZUe({ from: (t: string) => ({ select: () => q(t) }) }, p.tenantId, {
+        od: p.periodStart, doDnia: p.periodEnd, koszty: [{ id: 'auto' }], vat: p.okresVat === true,
+      });
+    }
+    return DANE;
+  },
+}));
+const DANE = vi.hoisted(() => ({
     issuer: { nip: '5260001246', name: 'Moja Firma' },
     issuedInvoices: [
       {
@@ -100,13 +118,14 @@ vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
     ],
     receivedInvoices: [],
     expenses: [],
-  }),
 }));
 
 import { attachKsefNumbers } from '@/lib/exports/data-fetcher';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTaxpayerEmail } from '@/lib/exports/taxpayer-email';
-import { PojazdZUeError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { PojazdZUeError, powodPojazduZUe, powodVatPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { Constants } from '@/types/database';
+import { exportScopeFor } from '@/lib/exports/export-scope';
 import { onExportsGenerateExhausted, runExportsGenerate } from '@/lib/jobs/runners/exports-generate';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -159,6 +178,21 @@ describe('job eksportu JPK_V7M(3)', () => {
     } finally {
       db.bladDanych = null;
     }
+  });
+
+  it('samochód załatwiony (Z-093): zadanie JPK_V7M dalej odmawia, a poza nim koszty ma tylko KPiR, w którym VAT nie ma', async () => {
+    db.zalatwiony = true;
+    try {
+      await expect(runExportsGenerate({ exportJobId: 'job-1' }, ctx)).rejects.toMatchObject({
+        name: 'NonRetriableError', message: powodVatPojazduZUe({ data: '2026-08-18', dokument: 'RE-18' }),
+      });
+      expect(db.uploads).toEqual([]);
+    } finally {
+      db.zalatwiony = false;
+    }
+    const wszystko = { includeIssued: true, includeReceived: true, includeCorrections: true };
+    const zKosztami = Constants.public.Enums.export_format_enum.filter((f) => exportScopeFor(f, wszystko).includeExpenses);
+    expect(zKosztami.sort()).toEqual(['jpk_v7m', 'kpir_excel']);
   });
 
   it('bez urzędu: koniec bez ponawiania', async () => {
