@@ -8,8 +8,7 @@
  * z art. 106i ust. 1 ustawy o VAT. Faktury spóźnionej, której nie ma też w pliku,
  * ten odczyt nie widzi: pokaże ją kontrola pliku za miesiąc wystawienia.
  *
- * Nic w aplikacji jeszcze tego nie woła. Pierwsza będzie trasa wgrania pliku
- * z ekranu kontroli (Z-032), która ma już odczytany plik.
+ * Woła to trasa wgrania pliku z ekranu kontroli (`kontrola-jpk-plik.ts`), która ma już odczytany plik.
  *
  * Klient z sesji użytkownika: o tym, czyje faktury widać, decyduje RLS. Błąd
  * odczytu rzuca, bo lista niepełna wyglądałaby jak lista różnic. Faktury bez
