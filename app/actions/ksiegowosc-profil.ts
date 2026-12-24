@@ -37,10 +37,13 @@ const BLAD_ZAPISU = 'Nie udało się zapisać ustawień podatkowych i nic się n
  * sam wiersz; wpis audytu przy ponowieniu powtarza się z tym samym „przed
  * i po”, co jest prawdą o dwóch kliknięciach.
  */
-export async function zapiszProfilPodatkowyAction(wejscie: ZapisProfiluWejscie): Promise<ZapisProfiluWynik> {
+export async function zapiszProfilPodatkowyAction(
+  wejscie: ZapisProfiluWejscie,
+  expectedTenantId: string,
+): Promise<ZapisProfiluWynik> {
   let ctx;
   try {
-    ctx = await requireOrgRole(['owner', 'admin']);
+    ctx = await requireOrgRole(['owner', 'admin'], { expectedTenantId });
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     throw e;

@@ -39,6 +39,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   czytajWersjeProfilu: async () => mocks.wersje,
 }));
 
+const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
 const { default: UstawieniaPodatkowePage } = await import('@/app/(dashboard)/reports/ustawienia-podatkowe/page');
 const { UstawieniaPodatkoweForm } = await import('@/components/ksiegowosc/ustawienia-podatkowe-form');
 
@@ -74,7 +75,7 @@ function pokaz(props: Partial<Parameters<typeof UstawieniaPodatkoweForm>[0]> = {
   root = createRoot(kontener);
   act(() => {
     root!.render(
-      <UstawieniaPodatkoweForm poczatkowa={null} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" {...props} />,
+      <FirmaKarty id="firma-karty"><UstawieniaPodatkoweForm poczatkowa={null} domyslnyOd="2027-01-01" canEdit statusVat="Czynny podatnik VAT" {...props} /></FirmaKarty>,
     );
   });
 }
@@ -194,7 +195,7 @@ describe('kreator', () => {
       inneOsoby: 'nie',
       wylaczenieUlg: null,
       zakresV1: true,
-    });
+    }, 'firma-karty');
     expect(mocks.toastSuccess).toHaveBeenCalled();
   });
 

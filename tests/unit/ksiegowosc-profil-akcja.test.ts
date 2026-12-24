@@ -50,7 +50,9 @@ const supabase = {
   },
 };
 
-const { zapiszProfilPodatkowyAction } = await import('@/app/actions/ksiegowosc-profil');
+const { zapiszProfilPodatkowyAction: akcjaZapiszProfilPodatkowy } = await import('@/app/actions/ksiegowosc-profil');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const zapiszProfilPodatkowyAction = (dane: Parameters<typeof akcjaZapiszProfilPodatkowy>[0]) => akcjaZapiszProfilPodatkowy(dane, 'firma-1');
 const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const WEJSCIE = {
@@ -85,7 +87,7 @@ describe('zapis profilu podatkowego', () => {
   it('tylko właściciel i administrator', async () => {
     mocks.requireOrgRole.mockRejectedValueOnce(new ActionAuthError('Brak uprawnień do tej akcji.'));
     expect(await zapiszProfilPodatkowyAction(WEJSCIE)).toEqual({ success: false, error: 'Brak uprawnień do tej akcji.' });
-    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin']);
+    expect(mocks.requireOrgRole).toHaveBeenCalledWith(['owner', 'admin'], { expectedTenantId: 'firma-1' });
     expect(mocks.zapisy).toEqual([]);
   });
 
