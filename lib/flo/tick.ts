@@ -20,7 +20,7 @@ import {
   readTodayCardCounts,
   type DailyCap,
 } from '@/lib/flo/daily-cap';
-import { floDb, type FloDbClient } from '@/lib/flo/db-types';
+import { floDb, type FloDbClient, type FloProposalRow, type FloResult } from '@/lib/flo/db-types';
 import { runKsefAuditSweep } from '@/lib/flo/functions/audit-sweep';
 import {
   productionExpenseMissingSources,
@@ -42,10 +42,12 @@ import {
   runPaymentConfirmSweep,
   type PaymentConfirmSources,
 } from '@/lib/flo/functions/payment-confirm-producer';
-import { expireStale, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
+import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { emptySweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
 import type { JobContext } from '@/lib/jobs/registry';
+import { inListChunks, readAllByIdInList } from '@/lib/pagination/in-list';
+import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { FloProposalKind } from '@/types/flo';
 
@@ -382,32 +384,131 @@ async function readActiveTenantIds(): Promise<string[]> {
  *
  * PYTANIE Z WYBOREM (Z-020) WRACA JAKO OTWARTE: jako zatwierdzone zniknęłoby
  * z listy klienta i z licznika biura bez odpowiedzi.
+ *
+ * NAJPIERW GASNĄ KARTY ZASTĄPIONE (Z-069). Zapis obejmuje wszystkie firmy, więc
+ * jedna karta, której sprawa ma już żywą następczynię, zatrzymałaby na
+ * unikalnym indeksie `flo_proposals_topic_live` karty wszystkich. Nowa karta
+ * może powstać między odczytem a zapisem, stąd ponowienie po kolizji.
  */
 async function releaseStuck(now: Date, db: FloDbClient): Promise<number> {
   const cutoff = new Date(now.getTime() - STUCK_AFTER_MS).toISOString();
+  await expireSuperseded(cutoff, db);
 
   // Pytania pierwsze: po tym zapisie nie są już „wykonywane”, więc drugi ich nie ruszy.
-  const pytania = await db
-    .from('flo_proposals')
-    .update({ status: 'open', approved_at: null, approved_by: null })
-    .eq('status', 'executing')
-    .in('kind', [...RODZAJE_Z_WYBOREM])
-    .lt('approved_at', cutoff)
-    .select('id, tenant_id, kind');
-  if (pytania.error) throw new Error(pytania.error.message);
+  const pytania = await releaseWithRetry(cutoff, db, () =>
+    db
+      .from('flo_proposals')
+      .update({ status: 'open', approved_at: null, approved_by: null })
+      .eq('status', 'executing')
+      .in('kind', [...RODZAJE_Z_WYBOREM])
+      .lt('approved_at', cutoff)
+      .select('id, tenant_id, kind'),
+  );
+  const reszta = await releaseWithRetry(cutoff, db, () =>
+    db
+      .from('flo_proposals')
+      .update({ status: 'approved' })
+      .eq('status', 'executing')
+      .lt('approved_at', cutoff)
+      .select('id, tenant_id, kind'),
+  );
+  return pytania + reszta;
+}
 
-  const { data, error } = await db
-    .from('flo_proposals')
-    .update({ status: 'approved' })
-    .eq('status', 'executing')
-    .lt('approved_at', cutoff)
-    .select('id, tenant_id, kind');
-  if (error) throw new Error(error.message);
-  const rows = [...(pytania.data ?? []), ...(data ?? [])];
+/** Ile razy próbować zapisu, który trafił na kartę powstałą po odczycie. */
+const RELEASE_ATTEMPTS = 3;
 
+async function releaseWithRetry(
+  cutoff: string,
+  db: FloDbClient,
+  write: () => PromiseLike<FloResult<FloProposalRow[] | null>>,
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const { data, error } = await write();
+    if (!error) {
+      await auditAbandoned(data ?? [], 'podniesiona przez flo.tick');
+      return (data ?? []).length;
+    }
+    if (!isUniqueViolation(error) || attempt === RELEASE_ATTEMPTS) throw new Error(error.message);
+    await expireSuperseded(cutoff, db);
+  }
+}
+
+type TopicCard = Pick<FloProposalRow, 'id' | 'tenant_id' | 'topic_key' | 'status' | 'created_at'>;
+const TOPIC_CARD = 'id, tenant_id, topic_key, status, created_at';
+
+/**
+ * Wygasza porzucone karty, których sprawę prowadzi już inna karta: nowsza
+ * (żywa, wykonywana albo też porzucona) albo jakakolwiek żywa, bo obok niej
+ * indeks i tak drugiej nie wpuści. W „wykonuję” jest naraz kilka kart, więc
+ * zwykle to jeden pusty odczyt.
+ *
+ * Karty porównujemy w pamięci, po firmach: klucz tematu niesie nazwę
+ * sprzedawcy, a cudzysłów w liście wartości psuje adres zapytania.
+ */
+async function expireSuperseded(cutoff: string, db: FloDbClient): Promise<void> {
+  const stuck = await readAllById<TopicCard>('porzucone karty FLO', (afterId, limit) => {
+    let query = db.from('flo_proposals').select(TOPIC_CARD).eq('status', 'executing').lt('approved_at', cutoff);
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
+  if (stuck.length === 0) return;
+
+  const current = await readAllByIdInList<TopicCard>(
+    'karty FLO w toku',
+    stuck.map((card) => card.tenant_id),
+    (tenantIds, afterId, limit) => {
+      let query = db
+        .from('flo_proposals')
+        .select(TOPIC_CARD)
+        .in('tenant_id', tenantIds)
+        .in('status', ['open', 'approved', 'executing']);
+      if (afterId) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    },
+  );
+
+  const topicOf = (card: TopicCard) => JSON.stringify([card.tenant_id, card.topic_key]);
+  const byTopic = new Map<string, TopicCard[]>();
+  for (const card of current) {
+    const same = byTopic.get(topicOf(card));
+    if (same) same.push(card);
+    else byTopic.set(topicOf(card), [card]);
+  }
+  const superseded = stuck.filter((card) =>
+    (byTopic.get(topicOf(card)) ?? []).some(
+      (other) => other.id !== card.id && (other.status !== 'executing' || isNewer(other, card)),
+    ),
+  );
+
+  for (const ids of inListChunks(superseded.map((card) => card.id))) {
+    const { data, error } = await db
+      .from('flo_proposals')
+      .update({ status: 'expired', dismissed_reason: 'stale' })
+      .eq('status', 'executing')
+      .lt('approved_at', cutoff)
+      .in('id', ids)
+      .select('id, tenant_id, kind');
+    if (error) throw new Error(error.message);
+    await auditAbandoned(data ?? [], 'wygaszona przez flo.tick, bo tę sprawę prowadzi inna karta');
+  }
+}
+
+/** Późniejsza karta; przy tym samym czasie rozstrzyga `id`, żeby z dwóch została dokładnie jedna. */
+function isNewer(a: TopicCard, b: TopicCard): boolean {
+  const diff = Date.parse(a.created_at) - Date.parse(b.created_at);
+  return diff === 0 ? a.id > b.id : diff > 0;
+}
+
+/**
+ * Operator ma wiedzieć o każdej porzuconej karcie: pojedynczy przypadek to
+ * restart kontenera, seria oznacza, że wykonawca gdzieś się wiesza.
+ */
+async function auditAbandoned(
+  rows: readonly Pick<FloProposalRow, 'id' | 'tenant_id' | 'kind'>[],
+  outcome: string,
+): Promise<void> {
   for (const row of rows) {
-    // Operator ma o tym wiedzieć: pojedynczy przypadek to restart kontenera,
-    // seria oznacza, że wykonawca gdzieś się wiesza.
     await logAuditSystem({
       tenantId: row.tenant_id,
       userId: null,
@@ -417,12 +518,10 @@ async function releaseStuck(now: Date, db: FloDbClient): Promise<number> {
       metadata: {
         actor: 'flo',
         kind: row.kind,
-        error: 'porzucona w stanie „wykonuję" — podniesiona przez flo.tick',
+        error: `porzucona w stanie „wykonuję" — ${outcome}`,
       },
     });
   }
-
-  return rows.length;
 }
 
 /**
