@@ -212,7 +212,8 @@ async function fetchExpensesForExport(
     return query.order('id', { ascending: true }).limit(limit);
   });
 
-  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony.
+  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony:
+  // `okresVat` podaje czytajVat i zadanie JPK_V7M, a drugi format z kosztami to KPiR (export-scope.ts).
   // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
   const eligible = await filterExpensesForKsefEnvironment(
     supabase,

@@ -102,6 +102,7 @@ export async function getKpirData(
     return query.order('id', { ascending: true }).limit(limit);
   });
   // Z-093: samochód z innego kraju UE jest poza KPiR, a dopóki czeka na rozliczenie, wstrzymuje raport.
+  // Te same granice co odczyt kosztów wyżej: `issue_date` od periodStart do periodEnd włącznie.
   const pojazdy = await czytajPojazdyZUe(supabase, tenantId, periodStart, periodEnd);
   const [pojazdCzeka] = await brakiPojazdow(supabase, tenantId, pojazdy);
   const pojazdyIds = new Set(pojazdy.map((p) => p.expenseId));
