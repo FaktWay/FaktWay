@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import type { PlikJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-/** Z-024 na prawdziwym PostgREST: odczyt faktur firmy klientem z sesji (kolumny, filtry i RLS). */
+/** Z-024 i Z-088 na prawdziwym PostgREST: odczyt faktur firmy klientem z sesji (kolumny, filtry i RLS). */
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
     process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
@@ -17,6 +18,8 @@ const admin: SupabaseClient = environment ? createClient(environment.url, enviro
 const uuid = (n: number) => `00240240-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const FIRMA = uuid(1);
 const OBCA = uuid(2);
+const BIURO = uuid(3);
+const DZIS = '2026-12-20';
 const PASS = 'RlsKontrolaJpkPass2026Aa!';
 const EMAIL = 'rls-kontrola-jpk@ksef-saas.test';
 
@@ -34,17 +37,30 @@ async function userId(): Promise<string> {
 }
 
 async function sprzatnij() {
-  await admin.from('invoices').delete().in('tenant_id', [FIRMA, OBCA]);
-  await admin.from('memberships').delete().in('organization_id', [FIRMA, OBCA]);
+  for (const { error } of [
+    await admin.from('invoices').delete().in('tenant_id', [FIRMA, OBCA]),
+    await admin.from('memberships').delete().in('organization_id', [FIRMA, OBCA]),
+    await admin.from('biuro_klienci').delete().eq('biuro_id', BIURO),
+    await admin.from('biuro_pracownicy').delete().eq('biuro_id', BIURO),
+    await admin.from('biura').delete().eq('id', BIURO),
+  ]) if (error) throw error;
 }
 
 const faktura = (n: number, o: Record<string, unknown> = {}) => ({
   id: uuid(100 + n), tenant_id: FIRMA, direction: 'outgoing', origin: 'app', internal_number: `JPK/${n}`, invoice_kind: 'regular', invoice_type: 'VAT',
   issue_date: '2026-11-10', sale_date: '2026-11-10', net_total: 100.1, vat_total: 23.02, gross_total: 123.12, currency: 'PLN',
   ksef_status: 'accepted', ksef_environment: 'test', ksef_number: `1234567890-20261110-0240240000${String(n).padStart(2, '0')}-01`,
-  fa3_data: {}, seller_data: { nip: '1234567890', name: 'Sprzedawca' }, buyer_data: { nip: '1234567890', name: 'Nabywca' },
+  fa3_data: {}, seller_data: { nip: '1234567890', name: 'Sprzedawca', address: { countryCode: 'PL' } }, buyer_data: { nip: '1234567890', name: 'Nabywca', address: { countryCode: 'PL' } },
   seller_nip: '1234567890', buyer_nip: '1234567890', ...o,
 });
+const numer = (n: number, dzien: string) => `1234567890-${dzien}-0240240000${String(n).padStart(2, '0')}-01`;
+/** Zakup z września z drugim zapisem numeru w bazie (z kreską) i zakup spoza pliku. */
+const DAWNY = numer(8, '20260910');
+const wierszZakupu = (n: string): WierszZakupuJpkV7m => ({
+  lp: 1, numerDokumentu: 'JPK/8', nipKontrahenta: '1234567890', numerKontrahenta: '1234567890', krajKontrahenta: null, dataWystawienia: '2026-09-10',
+  oznaczenie: { rodzaj: 'numer', numer: n }, nettoGr: 10_010, vatGr: 2_302, marzaBruttoGr: 0, typDokumentu: null, dataWplywu: null,
+});
+const PLIK: PlikJpkV7m = { naglowek: { kodSystemowy: 'JPK_V7M (3)', nip: '1234567890', rok: 2026, miesiac: 11, cel: 'zlozenie' }, sprzedaz: [], zakupy: [wierszZakupu(DAWNY)] };
 
 describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
   let sesja: SupabaseClient;
@@ -57,6 +73,9 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       await admin.from('tenants').upsert([{ id: FIRMA, nip: '1234567890', name: 'Kontrola JPK' }, { id: OBCA, nip: '1234567890', name: 'Obca JPK' }], { onConflict: 'id' }),
       await admin.from('users').upsert([{ id: user, name: 'Kontrola JPK' }], { onConflict: 'id' }),
       await admin.from('memberships').insert([{ organization_id: FIRMA, user_id: user, role: 'member', status: 'active' }]),
+      await admin.from('biura').insert([{ id: BIURO, nazwa: 'Biuro testowe JPK' }]),
+      await admin.from('biuro_pracownicy').insert([{ biuro_id: BIURO, user_id: user, rola: 'pracownik' }]),
+      await admin.from('biuro_klienci').insert([{ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'spolka' }]),
     ];
     for (const { error } of kroki) if (error) throw error;
     // Osobno: w jednym wstawieniu brakujące klucze dostałyby NULL zamiast wartości domyślnej.
@@ -68,6 +87,14 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
       faktura(7, { origin: 'ksef_import', net_total: 0, vat_total: 0, gross_total: 123, fa3_data: { lineAmountTotalsUnknown: true } }),
       faktura(5, { issue_date: '2026-09-30', sale_date: '2026-09-30' }),
       faktura(6, { tenant_id: OBCA }),
+      faktura(15, { issue_date: '2026-03-01', sale_date: '2026-03-01', ksef_number: numer(15, '20260301'), ksef_environment: 'production' }),
+      faktura(8, { direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-09-10', ksef_number: DAWNY.replace('-024024000008-', '-024024-000008-') }),
+      faktura(9, { direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-10-05', ksef_number: numer(9, '20261005') }),
+      faktura(10, { issue_date: '2026-12-15', sale_date: '2026-11-30', fa3_data: { lines: [{ vatRate: '23' }] } }),
+      faktura(11, { issue_date: '2026-12-16', sale_date: '2026-11-30' }),
+      faktura(12, { direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-12-18', ksef_number: numer(12, '20261218'), fa3_data: { invoiceType: 'KorZal' } }),
+      faktura(13, { origin: 'ksef_import', invoice_type: 'KOR', issue_date: '2026-12-19', fa3_data: { parsed: { invoiceTypeCode: 'KOR' } } }),
+      faktura(14, { origin: 'ksef_import', fa3_data: { parsed: { invoiceTypeCode: 'VAT', lines: [{ vatRate: '8' }] }, annotations: { cashMethod: 2 }, saleDates: { unclear: true } } }),
     ]) {
       const { error } = await admin.from('invoices').insert(wiersz);
       if (error) throw new Error(`invoices ${wiersz.internal_number}: ${error.message}`);
@@ -85,19 +112,34 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
     await sprzatnij();
   });
 
-  it('czyta oba kierunki z dwóch miesięcy, z nazwą kontrahenta i kwotami w groszach', async () => {
-    const wynik = await czytajFakturyFirmy(sesja, FIRMA, '2026-11');
-    expect(wynik.nip).toBe('1234567890');
+  it('czyta sprzedaż, zakupy po numerze, dawną fakturę z pliku i korekty, z nazwą kontrahenta i kwotami w groszach', async () => {
+    const wynik = await czytajFakturyFirmy(sesja, FIRMA, '2026-11', PLIK, DZIS);
+    expect(wynik).toMatchObject({ nip: '1234567890', rodzaj: 'spolka' });
     expect(wynik.faktury.map((f) => [f.numerDokumentu, f.kierunek, f.kontrahent, f.dataWystawienia, f.nettoGr, f.vatGr])).toEqual([
       ['JPK/1', 'sprzedaz', 'Nabywca', '2026-10-01', 10_010, 2_302],
       ['JPK/2', 'zakupy', 'Sprzedawca', '2026-11-10', 10_010, 2_302],
       ['JPK/3', 'sprzedaz', 'Nabywca', '2026-11-10', null, null],
       ['JPK/4', 'sprzedaz', 'Nabywca', '2026-11-10', 42_543, 9_784],
       ['JPK/7', 'sprzedaz', 'Nabywca', '2026-11-10', null, null],
+      ['JPK/8', 'zakupy', 'Sprzedawca', '2026-09-10', 10_010, 2_302],
+      ['JPK/10', 'sprzedaz', 'Nabywca', '2026-12-15', 10_010, 2_302],
+      ['JPK/12', 'zakupy', 'Sprzedawca', '2026-12-18', 10_010, 2_302],
+      ['JPK/13', 'sprzedaz', 'Nabywca', '2026-12-19', 10_010, 2_302],
+      ['JPK/14', 'sprzedaz', 'Nabywca', '2026-11-10', 10_010, 2_302],
     ]);
+    const jedna = (n: number) => wynik.faktury.find((f) => f.numerDokumentu === `JPK/${n}`);
+    expect(wynik.faktury.filter((f) => f.korekta).map((f) => f.numerDokumentu)).toEqual(['JPK/12', 'JPK/13']);
+    expect(jedna(2)?.tresc).toBeNull();
+    expect(jedna(10)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: { dzien: '2026-11-30' }, stawki: ['23'], polskieFirmy: true });
+    expect(jedna(14)?.tresc).toMatchObject({ rodzaj: 'VAT', dostawa: 'niejasna', stawki: ['8'], metodaKasowa: false });
+  });
+
+  it('dawna faktura z pliku z innego środowiska KSeF zatrzymuje odczyt, a bez jej numeru w pliku nie', async () => {
+    const zInnego = { ...PLIK, zakupy: [...PLIK.zakupy, wierszZakupu(numer(15, '20260301'))] };
+    await expect(czytajFakturyFirmy(sesja, FIRMA, '2026-11', zInnego, DZIS)).rejects.toMatchObject({ name: 'AcceptedInvoiceEnvironmentIncompleteError' });
   });
 
   it('cudza firma to odmowa, a nie pusta lista', async () => {
-    await expect(czytajFakturyFirmy(sesja, OBCA, '2026-11')).rejects.toThrow('brak dostępu');
+    await expect(czytajFakturyFirmy(sesja, OBCA, '2026-11', PLIK, DZIS)).rejects.toThrow('brak dostępu');
   });
 });
