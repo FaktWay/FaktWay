@@ -43,6 +43,7 @@ import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
 import { firmaMaZaliczki, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { nbpRateForCost } from '@/lib/nbp/client';
+import type { KsefEnvironment } from '@/types/ksef';
 
 /**
  * `wpisy`: wszystkie wpisy ręczne roku, także te, które ewidencja odrzuciła
