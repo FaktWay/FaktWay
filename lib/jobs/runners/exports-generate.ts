@@ -41,7 +41,7 @@ import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
-import { ODMOWA_POJAZDU_Z_UE, PojazdZUeCzekaError } from '@/lib/expenses/pojazd-z-ue';
+import { ODMOWA_POJAZDU_Z_UE, PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
 import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
@@ -382,7 +382,7 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
         // Z-093: samochód z innego kraju UE czeka na biuro albo właściciela.
-        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeCzekaError) {
+        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError) {
           throw new NonRetriableError(error.message);
         }
         throw error;

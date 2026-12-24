@@ -5,6 +5,8 @@
  * Sprawa (`pojazdy_z_ue`, 00258) trzyma koszt poza księgami, a dopóki czeka,
  * miesiąc ma „brak” z powodem. Zamyka ją biuro, a w firmie bez biura właściciel;
  * cena zostaje wtedy poza kosztami, bo amortyzację wpisuje się wpisem ręcznym.
+ * VAT i JPK_V7M tego miesiąca nie mają kwot także po załatwieniu: program nie wykazuje
+ * nabycia z innego kraju UE, więc podatek do zapłaty wyszedłby za niski.
  *
  * Poza `lib/ksiegowosc`, bo wstrzymanie działa też bez modułu księgowości (raport
  * KPiR, eksporty, karty), jak `jeden-koszt-dokumentu.ts`. Bez zależności
@@ -77,8 +79,8 @@ async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> 
   return data;
 }
 
-/** Początek powodu: rozpoznają go zadanie eksportu, historia eksportu i raport KPiR. */
-export const ODMOWA_POJAZDU_Z_UE = 'Koszt za samochód z innego kraju UE czeka na rozliczenie: ';
+/** Początek obu powodów: rozpoznają go zadanie eksportu, historia eksportu i raport KPiR. */
+export const ODMOWA_POJAZDU_Z_UE = 'Samochód z innego kraju UE: ';
 
 /** Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04). */
 export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem: boolean): string {
@@ -86,9 +88,17 @@ export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem
     ? 'Zakup rozlicza biuro rachunkowe i ono oznacza sprawę jako załatwioną.'
     : 'Księgowej potrzebne są: faktura, umowa, dzień odbioru, przebieg w dniu odbioru i dzień pierwszej rejestracji. Po rozliczeniu z księgową sprawę oznacza się jako załatwioną przy tym koszcie na stronie faktway.pl.';
   return (
-    `${ODMOWA_POJAZDU_Z_UE}${p.dokument} z ${formatIsoDatePl(p.data)}. ` +
+    `${ODMOWA_POJAZDU_Z_UE}koszt ${p.dokument} z ${formatIsoDatePl(p.data)} czeka na rozliczenie. ` +
     'Ceny samochodu nie ma w kosztach ani w VAT do odliczenia, więc kwot za ten okres teraz nie liczymy. ' +
     `Część terminów przy takim zakupie to tylko 14 dni. ${dalej}`
+  );
+}
+
+/** Powód braku VAT po załatwieniu sprawy. */
+export function powodVatPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>): string {
+  return (
+    `${ODMOWA_POJAZDU_Z_UE}zakupu ${p.dokument} z ${formatIsoDatePl(p.data)} FaktWay nie wykazuje w JPK_V7M, ` +
+    'więc kwot VAT za ten miesiąc nie liczymy i rozlicza się je poza FaktWay, np. u księgowej.'
   );
 }
 
@@ -104,31 +114,33 @@ export async function brakiPojazdow(
   return czekaja.map((p) => ({ dzien: p.data, dokument: p.dokument, komunikat: powodPojazduZUe(p, zBiurem) }));
 }
 
-/** Odczyt okresu (JPK_V7M, eksport KPiR), w którym samochód z UE czeka na rozliczenie. */
-export class PojazdZUeCzekaError extends Error {
+/** Odmowa odczytu okresu (JPK_V7M, eksport KPiR) z powodu samochodu z UE; powód jest w treści. */
+export class PojazdZUeError extends Error {
   constructor(powod: string) {
     super(powod);
-    this.name = 'PojazdZUeCzekaError';
+    this.name = 'PojazdZUeError';
   }
 }
 
 /**
  * Koszty odczytu bez samochodów z UE. Wyklucza po identyfikatorach odczytanych
  * kosztów, nie po oknie dat, więc cena nie wejdzie do sum, nawet gdyby odczyt dobrał
- * koszt spoza [od, do]. Rzuca `PojazdZUeCzekaError`, gdy czeka samochód z odczytu
+ * koszt spoza [od, do]. Rzuca `PojazdZUeError`, gdy czeka samochód z odczytu
  * albo z datą w okresie (także z wyłączonym „Uwzględnij w KPiR”, więc spoza odczytu).
+ * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony.
  */
 export async function bezPojazdowZUe<T extends { id?: unknown }>(
   client: unknown,
   tenantId: string,
-  { od, doDnia, koszty }: { od: string; doDnia: string; koszty: readonly T[] },
+  { od, doDnia, koszty, vat }: { od: string; doDnia: string; koszty: readonly T[]; vat: boolean },
 ): Promise<T[]> {
   const pojazdy = await czytajPojazdyZUe(client, tenantId, '0001-01-01', '9999-12-31');
   if (pojazdy.length === 0) return [...koszty];
   const odczytane = new Set(koszty.map((k) => String(k.id)));
   const okresu = pojazdy.filter((p) => odczytane.has(p.expenseId) || (p.data >= od && p.data <= doDnia));
   const [brak] = await brakiPojazdow(client, tenantId, okresu);
-  if (brak) throw new PojazdZUeCzekaError(brak.komunikat);
+  if (brak) throw new PojazdZUeError(brak.komunikat);
+  if (vat && okresu[0]) throw new PojazdZUeError(powodVatPojazduZUe(okresu[0]));
   const zUe = new Set(okresu.map((p) => p.expenseId));
   return koszty.filter((k) => !zUe.has(String(k.id)));
 }

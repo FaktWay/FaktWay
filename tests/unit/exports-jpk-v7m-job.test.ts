@@ -106,7 +106,7 @@ vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
 import { attachKsefNumbers } from '@/lib/exports/data-fetcher';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTaxpayerEmail } from '@/lib/exports/taxpayer-email';
-import { PojazdZUeCzekaError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { PojazdZUeError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import { onExportsGenerateExhausted, runExportsGenerate } from '@/lib/jobs/runners/exports-generate';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -150,7 +150,7 @@ describe('job eksportu JPK_V7M(3)', () => {
 
   it('samochód z innego kraju UE czeka (Z-093): koniec bez ponawiania, a klient widzi powód', async () => {
     const powod = powodPojazduZUe({ data: '2026-08-18', dokument: 'RE-18' }, true);
-    db.bladDanych = new PojazdZUeCzekaError(powod);
+    db.bladDanych = new PojazdZUeError(powod);
     try {
       const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
       expect(blad).toMatchObject({ name: 'NonRetriableError', message: powod });

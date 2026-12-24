@@ -5,7 +5,7 @@ import { getCosts } from '@/lib/dashboard/costs';
 import type { Row, Tables } from '@/lib/demo/fake-postgrest';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { bezPojazdowZUe, ODMOWA_POJAZDU_Z_UE, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { bezPojazdowZUe, ODMOWA_POJAZDU_Z_UE, powodPojazduZUe, powodVatPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
 import { getKpirData } from '@/lib/reports/kpir-data';
@@ -144,7 +144,7 @@ describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', 
 
   it('samochód spoza okna dat, który trafił do odczytu, też zatrzymuje okres, a załatwiony wypada', async () => {
     const auto = { id: 'auto' };
-    const okres = { od: '2027-02-01', doDnia: '2027-02-28', koszty: [auto, { id: 'zwykly' }] };
+    const okres = { od: '2027-02-01', doDnia: '2027-02-28', koszty: [auto, { id: 'zwykly' }], vat: false };
     await expect(bezPojazdowZUe(klient(), FIRMA, okres)).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
     tabele.pojazdy_z_ue = [sprawa('zalatwione')];
     expect(await bezPojazdowZUe(klient(), FIRMA, okres)).toEqual([{ id: 'zwykly' }]);
@@ -175,11 +175,16 @@ describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', 
   });
 });
 
-it('po załatwieniu brak znika, a kosztów ani VAT nie przybywa', async () => {
+it('po załatwieniu brak w KPiR znika, a kosztów nie przybywa; VAT i JPK_V7M zostają bez kwot, bo program nie wykazuje nabycia z UE', async () => {
   tabele.pojazdy_z_ue = [sprawa('zalatwione')];
   expect(await kpir()).toEqual({ koszty: [ZWYKLY], braki: [] });
   expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
-  expect((await czytajVat(sesja(), FIRMA, '2027-01', 0)).ok).toBe(true);
+  const powod = powodVatPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' });
+  await expect(eksport('2027-01-01', '2027-01-31', true)).rejects.toThrow(powod);
+  expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toEqual({ ok: false, komunikat: powod });
+  expect((await czytajVat(sesja(), FIRMA, '2027-02', 0)).ok).toBe(true);
+  tabele.tenants[0]!.vat_exemption_basis = 'Art. 113 ust. 1 ustawy o VAT';
+  expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toMatchObject({ ok: false, zwolniona: true });
 });
 
 describe('koszt wpisany ręcznie i przełącznik', () => {
@@ -214,11 +219,18 @@ it('błąd odczytu spraw to błąd, nie zwykły koszt', async () => {
 describe('treść powodu (NZ-TRESC-04)', () => {
   /** Wyrażenia z tests/filtr/niezmienniki/braki-dubel.test.ts. */
   const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy(?!\s+do\s+[^\d\s])|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu;
+  it('VAT po załatwieniu: jedno zdanie z dokumentem, skutkiem i tym, gdzie rozlicza się VAT', () => {
+    const powod = powodVatPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' });
+    expect(powod).not.toMatch(ZAKAZANE);
+    expect(powod).not.toMatch(/[—–]/);
+    expect(powod).toMatch(/^Samochód z innego kraju UE: zakupu RE-2027-18 z 18\.01\.2027 .*JPK_V7M.*kwot VAT za ten miesiąc nie liczymy.*poza FaktWay, np\. u księgowej\.$/);
+  });
+
   it.each([true, false])('biuro: %s', (zBiurem) => {
     const powod = powodPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, zBiurem);
     expect(powod).not.toMatch(ZAKAZANE);
     expect(powod).not.toMatch(/[—–]/);
-    expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/Koszt za samochód z innego kraju UE/);
+    expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/^Samochód z innego kraju UE: koszt RE-2027-18/);
     expect(powod).toMatch(/kosztach.*VAT.*nie liczymy/);
     expect(powod).toContain('tylko 14 dni');
     // Bez biura powód mówi, co przygotować dla księgowej; z biurem mówi, kto to zamyka.
