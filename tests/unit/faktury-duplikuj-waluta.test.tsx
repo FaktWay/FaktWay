@@ -168,6 +168,24 @@ describe('„Wypełnij z ostatniej faktury”', () => {
     expect([waluta()?.value, cena()?.value, kurs()?.value]).toEqual(['EUR', '1000', '']);
   });
 
+  it('faktura w EUR: po kliknięciu na ekranie stoi komunikat o walucie i nowym kursie, znika po zmianie waluty', async () => {
+    m.ostatnia.mockResolvedValue(W_EUR);
+    await strona();
+    expect(container.textContent).not.toContain(podkladZWaluta('EUR'));
+    await klik('Wypełnij →');
+    expect(container.querySelector('[role="status"][data-slot="currency-notice"]')?.textContent).toBe(podkladZWaluta('EUR'));
+    await wpisz(waluta(), 'PLN');
+    expect(container.textContent).not.toContain(podkladZWaluta('EUR'));
+  });
+
+  it('strona odczytała flagę z błędem, a podpowiedź bez błędu: po „Wypełnij” pole waluty pokazuje EUR', async () => {
+    m.waluty = false;
+    m.ostatnia.mockResolvedValue(W_EUR);
+    await strona();
+    await klik('Wypełnij →');
+    expect(waluta()?.value).toBe('EUR');
+  });
+
   it('faktura w złotych po wybraniu EUR w formularzu: wraca do złotych, 1 000 zł nie staje się 1 000 EUR', async () => {
     m.ostatnia.mockResolvedValue(W_PLN);
     await strona();
@@ -183,5 +201,6 @@ describe('„Wypełnij z ostatniej faktury”', () => {
     await klik('Wypełnij →');
     await klik('Przywróć');
     expect(waluta()?.value).toBe('PLN');
+    expect(container.textContent).not.toContain(podkladZWaluta('EUR'));
   });
 });

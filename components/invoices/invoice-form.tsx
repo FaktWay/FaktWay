@@ -396,6 +396,10 @@ export function InvoiceForm({
   const podpowiedzMpp = !splitPayment && suggestsSplitPayment(totals.grossTotal, buyerKind !== 'pl');
 
   const [prefillUzyty, setPrefillUzyty] = useState(false);
+  // Z-083: po „Wypełnij” z faktury w walucie obcej komunikat o walucie i nowym kursie
+  // stoi na ekranie, dopóki formularz jest w tej walucie.
+  const walutaFormularza = useWatch({ control: form.control, name: 'currency' });
+  const komunikatWaluty = prefillUzyty && walutaFormularza === prefill?.values.currency ? prefill?.currencyNotice : undefined;
 
   /**
    * Wypełnienie z ostatniej faktury.
@@ -575,6 +579,12 @@ export function InvoiceForm({
           nic się nie stało, a formularz jest już wypełniony. */}
       {prefill && !prefillUzyty ? (
         <PrefillBanner contractorName={prefill.contractorName} onFill={wypelnijZOstatniej} />
+      ) : null}
+      {/* Region stoi od początku, żeby czytnik ekranu odczytał wpisany później tekst. */}
+      {prefill?.currencyNotice ? (
+        <p role="status" data-slot="currency-notice" className={komunikatWaluty ? 'border p-4 text-sm leading-relaxed' : 'sr-only'}>
+          {komunikatWaluty}
+        </p>
       ) : null}
 
       {restoreOffer ? (
