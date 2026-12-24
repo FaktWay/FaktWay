@@ -6,7 +6,8 @@ import {
   runMissingDocsSweep,
   type ExpenseMissingSources,
 } from '@/lib/flo/functions/expense-missing-producer';
-import { closeProposal, type FloCardDecision } from '@/lib/flo/decisions';
+import type { FloCardDecision } from '@/lib/flo/db-types';
+import { closeProposal } from '@/lib/flo/decisions';
 import type { ExpenseRecord } from '@/lib/flo/functions/expense-missing';
 import { expireStale } from '@/lib/flo/proposals';
 import { ruleRun, runFloTick } from '@/lib/flo/tick';
