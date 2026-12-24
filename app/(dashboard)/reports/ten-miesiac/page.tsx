@@ -63,6 +63,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const miesiac = miesiacZParametrow(sp, dzis);
   // Adres przeżywa przełączenie firmy, więc kwota liczy się tylko w firmie, w której ją wpisano.
+  // Dopisuje ją wyłącznie `NadwyzkaPoprzednia` (niżej, przy pozycji VAT), zawsze razem z firmą.
   const nadwyzkaVat = sp.firma === ctx.tenantId ? nadwyzkaZAdresu(sp.nadwyzka) : null;
   const tytul = monthLabel(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';

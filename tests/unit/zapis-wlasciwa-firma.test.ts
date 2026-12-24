@@ -112,6 +112,7 @@ const AKCJE: Array<[string, Akcja]> = [
   ['usunięcie adresu kalendarza', async (f) => (await import('@/components/settings/calendar-feed-actions')).deleteCalendarFeedAction(f)],
 ];
 
+/** Certyfikat ma też odpaść na sprawdzeniu pliku, nie wcześniej. */
 const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV', 'wyciąg bankowy', 'przelewy do dostawców z wyciągu']);
 
 beforeEach(() => {
@@ -139,7 +140,7 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
     // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
-    if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: expect.any(String) });
+    if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: nazwa === 'certyfikat KSeF' ? expect.stringMatching(/plik|certyfikat/i) : expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
 });
