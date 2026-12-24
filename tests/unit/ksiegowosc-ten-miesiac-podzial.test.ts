@@ -210,7 +210,9 @@ async function pelny(miesiac: string, opcje: Opcje = {}) {
   const dane = await czytajTenMiesiac(baza('klient'), FIRMA, miesiac, opcje);
   // Odpowiedzi z Z-099 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
   const slad = m.slad.join('\n').replaceAll(', zus_inne_osoby, zus_wylaczenie_ulg', '');
-  return { dane, slad, json: JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v)).replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie",', '') };
+  const json = JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v));
+  if (dane.ok) expect(dane.wynik.profil).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
+  return { dane, slad, json: json.replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie",', '') };
 }
 
 /**

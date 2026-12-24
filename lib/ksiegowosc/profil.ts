@@ -157,6 +157,8 @@ export type Profil = z.output<typeof profilSchema>;
 export type ZapisProfiluWejscie = ProfilWejscie & { zakresV1?: boolean };
 
 export const ZAKRES_V1_WSTEP = 'Moduł księgowości FaktWay liczy na razie tylko jednoosobową działalność, która:';
+// Warunek o innych osobach zostaje obok pytania z Z-099: pytanie zatrzymuje tylko składki społeczne, a „tak” zaznacza też firma,
+// która dziś nikogo nie zgłasza, ale miała co najmniej 10 ubezpieczonych.
 export const ZAKRES_V1_WARUNKI = [
   'nie zgłasza do ZUS innych osób (pracowników, zleceniobiorców ani osób współpracujących),',
   'płaci zaliczki na podatek dochodowy albo ryczałt co miesiąc,',

@@ -6,7 +6,7 @@ import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidenc
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { ETAPY_ZUS, profilSchema, type EtapZus, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { niezaplacone } from '@/lib/ksiegowosc/przypomnienia';
+import { niezaplacone, trescTerminu } from '@/lib/ksiegowosc/przypomnienia';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -282,5 +282,7 @@ describe('przypomnienie o terminie', () => {
     const { dane } = await policz();
     const wynik = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: dane.pozycje, profil: dane.ok ? dane.wynik.profil : (null as never) });
     expect(wynik).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: expect.any(Number) }]);
+    const { tresc } = trescTerminu({ miesiac: '2026-11', termin: dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')!.termin!, dni: 5, pozycje: wynik });
+    expect(tresc).toMatch(/składki społeczne, składka zdrowotna \d/);
   });
 });
