@@ -18,6 +18,8 @@
  *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
  *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`, także
  *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
+ * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`): podstawę zgłasza klient,
+ *   a program zna tylko najniższą. Zero przy etacie obok zależy od pensji.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
@@ -50,6 +52,19 @@ export const UWAGA_ZDROWOTNEJ =
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
   'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy. ' +
   'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
+/**
+ * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń
+ * społecznych, t.j. Dz.U. 2026 poz. 1474). Liczy od najniższej podstawy, a klient
+ * mógł zgłosić wyższą (art. 18 ust. 8, art. 18a ust. 1). Mniej albo zero:
+ * zasiłek (art. 9 ust. 1c, art. 18 ust. 9 i 10), wakacje składkowe (art. 17a),
+ * emerytura lub renta (art. 9 ust. 5), niepełny miesiąc działalności.
+ */
+export const UWAGA_ZUS =
+  'Liczymy od najniższej podstawy. Nie wiemy, czy klient zgłosił do ZUS wyższą, czy w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
+  'Każda z tych rzeczy może zmienić tę kwotę, także do zera.';
+/** Zero przy etacie obok: przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy). */
+export const UWAGA_ZERO_PRZY_ETACIE =
+  'Zero jest przy pensji co najmniej równej płacy minimalnej. Nie wiemy, ile klient zarobił na etacie w tym miesiącu. Przy niższej pensji, na przykład na części etatu albo przy urlopie bezpłatnym, składki ZUS z działalności trzeba zapłacić.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -85,7 +100,14 @@ function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
     if (powod !== null) return brak(powod);
   }
   if (!poz.termin) return brak(BEZ_TERMINU);
-  return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(rodzaj === 'zdrowotna' ? { uwaga: UWAGA_ZDROWOTNEJ } : {}) };
+  const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : uwagaZus(poz.kwotaGr, dane.wynik.profil.zusEtap);
+  return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(uwaga === null ? {} : { uwaga }) };
+}
+
+/** Ulga na start to zero bez uwagi: składek społecznych wtedy nie ma. */
+function uwagaZus(kwotaGr: number, etap: WynikMiesiaca['profil']['zusEtap']): string | null {
+  if (kwotaGr > 0) return UWAGA_ZUS;
+  return etap === 'etat_obok' ? UWAGA_ZERO_PRZY_ETACIE : null;
 }
 
 /** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura; `null`: wychodzi. */
