@@ -149,6 +149,25 @@ describe('koszty i pytania', () => {
     expect(wiersz(kandydatka, 'koszty').zdanie).toBe('2 koszty na 246,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.');
   });
 
+  it('pytanie o auto przy połączonej kopii dotyczy kosztu z KSeF: otwarte i po „nie wiem”', async () => {
+    const z = (status: string) => czytaj({
+      expenses: [zKsef(10), koszt(11), historia],
+      expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status })],
+      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+    });
+    expect(tytuly(await z('open'))).toEqual([]);
+    expect(tytuly(await z('done'))).toEqual(['Koszt do opisania, klient nie zna odpowiedzi: Hurtownia']);
+  });
+
+  it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
+    const d = await czytaj({
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z' })],
+      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-11-06T10:00:00Z' }],
+    });
+    expect(d.nieWiem).toEqual({ ok: true, dane: [] });
+  });
+
   it('historia to sześć poprzednich miesięcy, NIP porównujemy bez kresek, a koszt w walucie bez kursu nie jest w złotych', async () => {
     const d = await czytaj({
       expenses: [
@@ -165,6 +184,18 @@ describe('koszty i pytania', () => {
     expect(miesiacPytania(k({ month: '2026-09' }), { issue_date: '2026-10-31' })).toBe('2026-10');
     expect(miesiacPytania(k({ month: '2026-09' }), null)).toBe('2026-09');
     expect(miesiacPytania(k({ month: '2026-13' }), null)).toBe('2026-12');
+  });
+
+  it('„nie wiem” liczy się z najnowszego wpisu przy zamkniętej karcie z tego miesiąca', async () => {
+    const wpis = (n: number, kartaId: string, odpowiedz: string, godzina: number): Row => ({
+      id: id(n), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: kartaId, metadata: { odpowiedz }, created_at: `2026-12-06T${godzina}:00:00Z`,
+    });
+    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done' });
+    const d = await czytaj({
+      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23)],
+      audit_logs: [wpis(40, id(20), 'nie_wiem', 12), wpis(41, id(20), 'inne', 10), wpis(42, id(21), 'nie_wiem', 10), wpis(43, id(21), 'inne', 12), wpis(44, id(22), 'nie_wiem', 10), wpis(45, id(23), 'prywatne', 10)],
+    });
+    expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
   });
 });
 
@@ -230,6 +261,11 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
     const d = await czytaj({ expenses: [koszt(10)], invoices: [faktura(60)] }, o);
     expect(wiersz(d, szukany)).toMatchObject({ stan: 'brak', zdanie: expect.stringMatching(/^Nie udało się/) });
     expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
+  });
+
+  it('awaria dziennika z odpowiedziami jest w błędach wyjątków', async () => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done' })] }, { padaTabela: 'audit_logs' });
+    expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się odczytać odpowiedzi klienta.'] });
   });
 
   it('awaria wyliczenia nie zabiera reszty', async () => {

@@ -148,7 +148,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
   it('każda część czyta się z bazy bez błędu, także w firmie bez danych', async () => {
     const d = await czytaj();
-    const czesci = [d.ksef, d.koszty, d.sprzedaz, d.pytania, d.bank, d.wyliczenie, d.zapis];
+    const czesci = [d.ksef, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis];
     expect(czesci.map((c) => c.ok)).toEqual(czesci.map(() => true));
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: [] });
     // Dawne potwierdzenie bez zapisanego certyfikatu to nie połączenie.
@@ -205,5 +205,14 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     for (let i = 0; i < 2; i++) expect(wyjatki(await czytaj()).otwarte).toEqual([]);
     expect((await admin.from('expenses').update({ gross_amount: 124 }).eq('id', expense)).error).toBeNull();
     expect(wyjatki(await czytaj()).otwarte).toHaveLength(1);
+  });
+
+  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem', async () => {
+    const pytanie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
+    const { error } = await admin.from('audit_logs').insert({
+      tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id: pytanie, metadata: { odpowiedz: 'nie_wiem' },
+    });
+    expect(error).toBeNull();
+    expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${pytanie}`]);
   });
 });

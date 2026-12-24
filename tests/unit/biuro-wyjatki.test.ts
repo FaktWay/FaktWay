@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { blad, dane, id, koszt, ok, zapis } from './helpers/miesiac-klienta';
@@ -10,6 +10,7 @@ const historia = (...kwotyGr: number[]) => kwotyGr.map((bruttoGr, i) => koszt(10
 /** Pięć kosztów z medianą 500,00 zł. */
 const PIEC = historia(10_000, 50_000, 50_000, 60_000, 900_000);
 const wynik = (miesiac: KosztKlienta[], h: KosztKlienta[] = PIEC, o: Partial<DaneKlienta> = {}) => wyjatki(dane({ koszty: ok({ miesiac, historia: h }), ...o }));
+const nieWiem = (o: Partial<NieWiem> = {}): NieWiem => ({ kartaId: id(70), tytul: 'Przelew 200,00 zł. Co to było?', kosztId: null, data: '2026-11-03', ...o });
 
 describe('wyjatki', () => {
   it('koszt opisany, od znanego dostawcy i o zwykłej kwocie nie jest wyjątkiem', () => {
@@ -30,6 +31,15 @@ describe('wyjatki', () => {
     expect(w).toMatchObject({ tytul: 'Nowy dostawca: Hurtownia Testowa', powod: 'W 6 poprzednich miesiącach nie było kosztu od tego dostawcy (NIP 1234567890).' });
     expect(w!.klucz).not.toContain('1234567890');
     expect(wynik([koszt(1, { nip: null })]).otwarte).toEqual([]);
+  });
+
+  it.each([
+    ['bez historii (nowy klient biura)', [], false],
+    ['4 koszty z NIP-em', PIEC.slice(0, 4), false],
+    ['5 kosztów, w tym jeden bez NIP-u', [...PIEC.slice(0, 4), koszt(120, { nip: null })], false],
+    ['5 kosztów z NIP-em', PIEC, true],
+  ])('nowy dostawca ma sens dopiero przy historii: %s', (_opis, h, nowy) => {
+    expect(wynik([koszt(1, { nip: '1234567890' })], h).otwarte).toHaveLength(nowy ? 1 : 0);
   });
 
   it.each([
@@ -78,7 +88,51 @@ describe('wyjatki', () => {
     expect(zmieniony[0]!.klucz).not.toBe(klucz);
   });
 
-  it.each(['koszty', 'pytania', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
+  it('„nie wiem” o przelewie to osobny wyjątek, o koszcie miesiąca dołącza do kosztu', () => {
+    expect(wynik([koszt(1)], PIEC, { nieWiem: ok([nieWiem()]) }).otwarte).toEqual([
+      {
+        klucz: `pytanie:${id(70)}`, tytul: 'Klient nie zna odpowiedzi', link: '/bank',
+        powod: 'Na pytanie „Przelew 200,00 zł. Co to było?” (03.11.2026) klient odpowiedział „Nie wiem, zapytaj biuro”.',
+      },
+    ]);
+    const { otwarte } = wynik([koszt(1, { opisany: false })], PIEC, { nieWiem: ok([nieWiem({ kosztId: id(1), data: null })]) });
+    expect(otwarte).toHaveLength(1);
+    expect(otwarte[0]!.tytul).toBe('Koszt do opisania, klient nie zna odpowiedzi: Hurtownia Testowa');
+  });
+
+  it('„nie wiem” po sprawdzeniu kosztu wraca na listę', () => {
+    const doOpisania = koszt(1, { opisany: false });
+    const zapisany = ok(zapis({ sprawdzone_wyjatki: [wynik([doOpisania]).otwarte[0]!.klucz] }));
+    expect(wynik([doOpisania], PIEC, { zapis: zapisany, nieWiem: ok([nieWiem({ kosztId: id(1) })]) }).otwarte).toHaveLength(1);
+  });
+
+  it('sprawdzony koszt z „nie wiem” nie wraca, gdy odpowiedzi nie da się już odczytać', () => {
+    const doOpisania = koszt(1, { opisany: false });
+    const odpowiedzi = ok([nieWiem({ kosztId: id(1) })]);
+    const zapisany = ok(zapis({ sprawdzone_wyjatki: [wynik([doOpisania], PIEC, { nieWiem: odpowiedzi }).otwarte[0]!.klucz] }));
+    for (const n of [odpowiedzi, ok([]), blad('Awaria.')]) expect(wynik([doOpisania], PIEC, { zapis: zapisany, nieWiem: n }).otwarte).toEqual([]);
+    expect(wynik([{ ...doOpisania, bruttoGr: 1_230 }], PIEC, { zapis: zapisany }).otwarte).toHaveLength(1);
+  });
+
+  it.each([[70, 71], [71, 70]])('druga odpowiedź „nie wiem” o tym samym koszcie wraca na listę (karta %i, potem %i)', (pierwsza, druga) => {
+    const odp = (...n: number[]) => ok(n.map((k) => nieWiem({ kartaId: id(k), kosztId: id(1) })));
+    const zapisany = ok(zapis({ sprawdzone_wyjatki: [wynik([koszt(1)], PIEC, { nieWiem: odp(pierwsza) }).otwarte[0]!.klucz] }));
+    const { otwarte } = wynik([koszt(1)], PIEC, { zapis: zapisany, nieWiem: odp(pierwsza, druga) });
+    expect(otwarte).toHaveLength(1);
+    expect(otwarte[0]!.klucz.length).toBeLessThanOrEqual(200);
+  });
+
+  it('awaria odczytu kosztów nie zmienia „nie wiem” o koszcie w osobny wyjątek z innym kluczem', () => {
+    const o = { koszty: blad('Awaria.'), nieWiem: ok([nieWiem({ kosztId: id(1) }), nieWiem({ kartaId: id(71) })]) };
+    expect(wyjatki(dane(o)).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${id(71)}`]);
+  });
+
+  it('klucz mieści się w granicy bazy (200 znaków)', () => {
+    const { otwarte } = wynik([koszt(1, { opisany: false, bruttoGr: 999_999_999_999_999 })], PIEC, { nieWiem: ok([nieWiem({ kosztId: id(1) })]) });
+    expect(otwarte[0]!.klucz.length).toBeLessThanOrEqual(200);
+  });
+
+  it.each(['koszty', 'pytania', 'nieWiem', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
     expect(wyjatki(dane({ [czesc]: blad('Awaria.') })).bledy).toEqual(['Awaria.']);
   });
 });
