@@ -268,17 +268,16 @@ function FormularzFaktury() {
   const [bledy, setBledy] = useState<BledyFormularza>({});
   const [pozycjaBledu, setPozycjaBledu] = useState<number | null>(null);
   // Każda odmowa zapisu to nowy obiekt: ekran przewija się raz po odmowie, a nie przy poprawianiu pól.
-  const [odmowa, setOdmowa] = useState<{ miejsce: MiejsceNaEkranie } | null>(null);
+  const [odmowa, setOdmowa] = useState<{ bledy: BledyFormularza } | null>(null);
   const miejsca: MiejscaBledow = useRef(new Map());
   const { lista, przewinDo } = usePrzewijanie();
-  const pokazMiejsce = useEffectEvent((miejsce: MiejsceNaEkranie) => {
-    // Pole, którego ten rodzaj faktury nie pokazuje, ma swój błąd na liście.
-    const cel = miejsca.current.get(miejsce) ?? miejsca.current.get('lista');
+  const pokazPierwszy = useEffectEvent((b: BledyFormularza) => {
+    const cel = miejsca.current.get(pierwszyBlad(b, (pole) => miejsca.current.has(pole)));
     if (cel) przewinDo(cel);
   });
   useEffect(() => {
     if (!odmowa) return;
-    const klatka = requestAnimationFrame(() => pokazMiejsce(odmowa.miejsce));
+    const klatka = requestAnimationFrame(() => pokazPierwszy(odmowa.bledy));
     return () => cancelAnimationFrame(klatka);
   }, [odmowa]);
   // Jeden klucz zapisu na otwarcie formularza: ponowienie po zerwanym połączeniu nie wystawi drugiej faktury.
@@ -339,6 +338,7 @@ function FormularzFaktury() {
     // „Jest” startuje jako kopia „było” z serwera; po korekcie kwotowej wolno tylko kolejną kwotową.
     setKontekstWpisany(kontekstKorekty.faktura.id);
     setPozycje(kontekstKorekty.pozycje.map(poleZPozycji));
+    setPozycjaBledu(null);
     if (kontekstKorekty.dozwolone === 'amount_change_only') setTypKorekty('kwotowa');
   }
   const stawkaBezVat = kontekstKorekty?.stawkaBezVat ?? null;
@@ -504,7 +504,7 @@ function FormularzFaktury() {
     setPodglad(false);
     setPozycjaBledu(pozycja);
     if (pozycja !== null) setRozwinieta(pozycja);
-    setOdmowa({ miejsce: pierwszyBlad(b) });
+    setOdmowa({ bledy: b });
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
   };
 
@@ -543,7 +543,7 @@ function FormularzFaktury() {
     else if (rodzaj === 'zaliczkowa' && zBazy && opisZaliczki.trim().length < 5) b.zaliczka = 'Opisz, za co jest zaliczka (co najmniej 5 znaków).';
     if (rodzaj === 'rozliczajaca' && wybrane.length === 0)
       b.zaliczki = zaliczki.length === 0 ? 'Najpierw wystaw fakturę zaliczkową.' : 'Zaznacz zaliczki, które rozliczasz.';
-    if ((rodzaj === 'vat' || rodzaj === 'rozliczajaca' || (rodzaj === 'korygujaca' && (zBazy ? typKorekty === 'dane' : typKorekty !== 'anulowanie'))))
+    if (rodzaj === 'vat' || rodzaj === 'rozliczajaca' || (rodzaj === 'korygujaca' && (zBazy ? typKorekty === 'dane' : typKorekty !== 'anulowanie')))
       sprawdzPozycje((p) => !p.nazwa.trim(), 'Każda pozycja potrzebuje nazwy.');
     if (mpp && !rachunek.trim()) b.rachunek = 'MPP wymaga numeru rachunku.';
     // Stawki spoza telefonu (np. „0 WDT” z kopii) wystawia strona: nie zamieniamy ich na inną.
@@ -830,6 +830,7 @@ function FormularzFaktury() {
                           wypelnijZ(f.kontrahent);
                           // „Jest” startuje jako kopia „było”: zmienia się tylko to, co trzeba.
                           setPozycje(f.pozycje.map(zPozycji));
+                          setPozycjaBledu(null);
                         }}
                       />
                     ))

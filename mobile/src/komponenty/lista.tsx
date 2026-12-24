@@ -121,6 +121,15 @@ export function usePrzewijanie() {
   const tresc = useRef<ViewInstance>(null);
   const pasek = useHeaderHeight();
   const bezRuchu = useReducedMotion();
+  // iOS: ujemne przesunięcie (sam początek listy pod paskiem) przechodzi tylko ze `scrollToOverflowEnabled`. Na stałe
+  // ta opcja psuje chowanie klawiatury: lista zostaje przewinięta za koniec, z pustym miejscem. Stąd włączenie na chwilę.
+  const [zaPoczatek, setZaPoczatek] = useState<number | null>(null);
+  useEffect(() => {
+    if (zaPoczatek === null) return;
+    okno.current?.scrollTo({ y: zaPoczatek, animated: !bezRuchu });
+    const koniec = setTimeout(() => setZaPoczatek(null), 500);
+    return () => clearTimeout(koniec);
+  }, [zaPoczatek, bezRuchu]);
   const przewinDo = (cel: ViewInstance) => {
     if (!okno.current || !tresc.current) return;
     const ios = Platform.OS === 'ios';
@@ -128,14 +137,14 @@ export function usePrzewijanie() {
       tresc.current?.measure((_x1, _y1, _s1, wysokoscTresci) => {
         okno.current?.measure((_x2, _y2, _s2, wysokoscOkna) => {
           const klawiatura = ios && Keyboard.isVisible() ? (Keyboard.metrics()?.height ?? 0) : 0;
-          const cele = { y, zasloniete: ios ? pasek : 0, wysokoscOkna, wysokoscTresci, klawiatura, margines: ODSTEP.xl };
-          okno.current?.scrollTo({ y: miejscePrzewiniecia(cele), animated: !bezRuchu });
+          const miejsce = miejscePrzewiniecia({ y, zasloniete: ios ? pasek : 0, wysokoscOkna, wysokoscTresci, klawiatura, margines: ODSTEP.xl });
+          if (miejsce < 0) setZaPoczatek(miejsce);
+          else okno.current?.scrollTo({ y: miejsce, animated: !bezRuchu });
         });
       });
     });
   };
-  // iOS bez `scrollToOverflowEnabled` nie wraca na sam początek (ujemne przesunięcie), więc góra treści zostawałaby pod paskiem.
-  return { lista: { scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: true }, przewinDo };
+  return { lista: { scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: zaPoczatek !== null }, przewinDo };
 }
 
 type SekcjaProps = {

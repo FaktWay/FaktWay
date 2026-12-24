@@ -30,6 +30,14 @@ describe('pierwszyBlad', () => {
   });
 });
 
+describe('pierwszyBlad, gdy ekran nie pokazuje wszystkich pól', () => {
+  it('pomija pole bez miejsca na ekranie: korekta nie ma pól nabywcy', () => {
+    const bledy = { nip: 'NIP ma 10 cyfr.', przyczyna: 'Podaj przyczynę.' };
+    expect(pierwszyBlad(bledy, (pole) => pole !== 'nip')).toBe('przyczyna');
+    expect(pierwszyBlad(bledy, () => false)).toBe('lista');
+  });
+});
+
 describe('miejsce każdego błędu na ekranie', () => {
   it('każdy klucz, który ekran wpisuje do błędów, jest w kolejności', () => {
     const klucze = [
@@ -64,6 +72,7 @@ describe('pozycjaZPolaSerwera', () => {
 
   it('bez numeru, z numerem spoza formularza i dla innego pola nie zgaduje', () => {
     expect(pozycjaZPolaSerwera('lines', 3)).toBeNull();
+    expect(pozycjaZPolaSerwera('linesBefore.1.name', 3)).toBeNull();
     expect(pozycjaZPolaSerwera('lines.3.name', 3)).toBeNull();
     expect(pozycjaZPolaSerwera('advanceInvoiceIds.0', 3)).toBeNull();
     expect(pozycjaZPolaSerwera(undefined, 3)).toBeNull();

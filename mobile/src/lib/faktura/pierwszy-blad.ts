@@ -31,16 +31,20 @@ export type BledyFormularza = Partial<Record<PoleNaEkranie | 'serwer', string>>;
 /** Miejsce, do którego przewija się ekran. */
 export type MiejsceNaEkranie = PoleNaEkranie | 'lista';
 
-/** Pole z błędem stojące najwyżej; bez błędu przy polu lista błędów. */
-export function pierwszyBlad(bledy: BledyFormularza): MiejsceNaEkranie {
-  return KOLEJNOSC_POL.find((pole) => bledy[pole]) ?? 'lista';
+/**
+ * Pole z błędem stojące najwyżej; bez błędu przy polu lista błędów. `naEkranie` pomija pola, których
+ * ten rodzaj faktury nie pokazuje (np. nabywca w korekcie): ich zdania są tylko na liście.
+ */
+export function pierwszyBlad(bledy: BledyFormularza, naEkranie: (pole: PoleNaEkranie) => boolean = () => true): MiejsceNaEkranie {
+  return KOLEJNOSC_POL.find((pole) => bledy[pole] && naEkranie(pole)) ?? 'lista';
 }
 
 /**
  * Indeks pozycji z pola odmowy serwera (`lines.2.name`, `linesAfter.0.unit`);
- * `null`, gdy serwer nie wskazał pozycji albo formularz takiej nie ma.
+ * `null`, gdy serwer nie wskazał pozycji, formularz takiej nie ma albo chodzi
+ * o stan sprzed korekty (`linesBefore`): jego pozycji się nie zmienia, a numery mogą się rozjechać.
  */
 export function pozycjaZPolaSerwera(pole: string | undefined, ilePozycji: number): number | null {
-  const numer = /^lines(?:After|Before)?\.(\d+)(?:\.|$)/.exec(pole ?? '')?.[1];
+  const numer = /^lines(?:After)?\.(\d+)(?:\.|$)/.exec(pole ?? '')?.[1];
   return numer !== undefined && Number(numer) < ilePozycji ? Number(numer) : null;
 }
