@@ -108,29 +108,35 @@ export interface DaneKlienta {
 
 export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
 
-/** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
-export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
+export type OtwartyKlient =
+  | { ok: true; client: SupabaseClient; userId: string; rodzaj: BiuroKlientRow['rodzaj'] }
+  | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
+
+/** Klient sesji z firmą w nagłówku, gdy zalogowany prowadzi ją w biurze i ma w niej aktywne membership. */
+export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
   if (!isUuid(tenantId)) return { ok: false, powod: 'brak_dostepu' };
   const client = (await createClientForOrg(tenantId)) as unknown as SupabaseClient;
-
-  let rodzaj: BiuroKlientRow['rodzaj'];
-  let userId: string;
   try {
     const { data: sesja, error: bladSesji } = await client.auth.getUser();
     // Awaria logowania to nie brak dostępu.
     if (bladSesji && (isAuthRetryableFetchError(bladSesji) || (bladSesji.status ?? 0) >= 500)) throw bladSesji;
     if (bladSesji || !sesja.user) return { ok: false, powod: 'brak_dostepu' };
-    userId = sesja.user.id;
     const { data, error } = await client.rpc('moi_klienci_biura').eq('tenant_id', tenantId);
     if (error) throw new Error(error.message);
     if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
     const firma = (data as Pick<BiuroKlientRow, 'tenant_id' | 'rodzaj'>[]).find((f) => f.tenant_id === tenantId);
-    if (!firma) return { ok: false, powod: 'brak_dostepu' };
-    rodzaj = firma.rodzaj;
+    return firma ? { ok: true, client, userId: sesja.user.id, rodzaj: firma.rodzaj } : { ok: false, powod: 'brak_dostepu' };
   } catch (e) {
     console.error('[biuro] miesiąc klienta, dostęp:', e instanceof Error ? e.message : e);
     return { ok: false, powod: 'odczyt' };
   }
+}
+
+/** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
+export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
+  const otwarty = await otworzKlienta(tenantId);
+  if (!otwarty.ok) return otwarty;
+  const { client, userId, rodzaj } = otwarty;
 
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
@@ -198,7 +204,7 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
 /** Id połączonej kopii → id kosztu z KSeF, który jest dokumentem. */
 type Kopie = ReadonlyMap<string, string>;
 
-async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
+export async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
   const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
     let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
     if (afterId) q = q.gt('id', afterId);
@@ -338,7 +344,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
 }
 
 type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
-type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
+export type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
   const id = karta.payload?.expenseId;
@@ -367,6 +373,15 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<Karta[]>();
   });
+  return zKosztami(client, tenantId, karty);
+}
+
+/** Karty z kosztem o id z ładunku; `null`, gdy karta go nie wskazuje albo koszt usunięto. */
+export async function zKosztami<K extends Pick<Karta, 'payload'>>(
+  client: SupabaseClient,
+  tenantId: string,
+  karty: readonly K[],
+): Promise<{ karta: K; koszt: KosztKarty | null }[]> {
   const koszty = await readAllByIdInList<KosztKarty>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
     let q = client.from('expenses').select('id, source, ksef_invoice_id, issue_date').eq('tenant_id', tenantId).in('id', ids);
     if (afterId) q = q.gt('id', afterId);
