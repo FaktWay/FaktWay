@@ -42,7 +42,7 @@ const KOLUMNY =
   'file_type:fa3_data->parsed->>invoiceTypeCode, metadata_type:fa3_data->>invoiceType, file_lines:fa3_data->parsed->lines, ' +
   'annotations:fa3_data->annotations, annotation_problems:fa3_data->annotationProblems, sale_dates:fa3_data->saleDates, ' +
   'seller_country:seller_data->address->>countryCode, buyer_country:buyer_data->address->>countryCode, ' +
-  'file_seller_country:fa3_data->parsed->seller->>countryCode, file_buyer_country:fa3_data->parsed->buyer->>countryCode, corrected:fa3_data->parsed->correctedInvoices';
+  'corrected:fa3_data->parsed->correctedInvoices, inbox_content:fa3_data->inboxContent';
 
 interface WierszFaktury extends WierszKorekty {
   ksef_number: string;
@@ -75,9 +75,8 @@ interface WierszFaktury extends WierszKorekty {
   sale_dates: unknown;
   seller_country: string | null;
   buyer_country: string | null;
-  /** Skrzynka KSeF nie wypełnia `seller_data` ani `buyer_data`: kraj jest w treści z pliku. */
-  file_seller_country: string | null;
-  file_buyer_country: string | null;
+  /** Treść z oryginału faktury ze skrzynki KSeF (`lib/ksef/inbox-content.ts`); jej pola trafiają do pól wyżej w `zTresciaSkrzynki`. */
+  inbox_content: unknown;
 }
 
 const NIEZNANE: KwotyGr = { nettoGr: null, vatGr: null };
@@ -123,6 +122,20 @@ const obiekt = (v: unknown): Record<string, unknown> | null => (typeof v === 'ob
 /** Bez kodu kraju nie wiemy, czy firma jest polska. */
 const polskaFirma = (nip: string | null, kraj: string | null) => (nip ?? '').replace(/\D/g, '').length === 10 && kraj?.trim().toUpperCase() === 'PL';
 
+/** Skrzynka KSeF ma w kolumnach same metadane, więc pola z pliku bierze z `inboxContent`. Inne faktury bez zmian. */
+function zTresciaSkrzynki(w: WierszFaktury): WierszFaktury {
+  const t = w.origin === 'ksef_inbox' ? obiekt(w.inbox_content) : null;
+  if (!t) return w;
+  const tekst = (v: unknown) => (typeof v === 'string' ? v : null);
+  return {
+    ...w,
+    file_type: tekst(t.invoiceTypeCode), file_lines: t.lines, corrected: t.correctedInvoices ?? null,
+    annotations: t.annotations ?? null, annotation_problems: t.annotationProblems ?? null, sale_dates: t.saleDates ?? null,
+    margin: tekst(obiekt(t.annotations)?.marginScheme), ksef_fp: obiekt(t.ksefMarkers)?.fp === true ? 'true' : null,
+    seller_country: tekst(obiekt(t.seller)?.countryCode), buyer_country: tekst(obiekt(t.buyer)?.countryCode),
+  };
+}
+
 /**
  * Treść z dokumentu FaktWay albo z pliku FA(3) z importu i ze skrzynki KSeF (`lib/ksef/inbox-content.ts`); `null`,
  * gdy zapis jej nie ma (oryginału nie odczytano, import sprzed odczytu adnotacji, JPK_FA, CSV). Brak dnia dostawy to co innego: `dostawa: 'brak'`.
@@ -140,17 +153,14 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
   if (Array.isArray(w.annotation_problems) && w.annotation_problems.length > 0) return null;
   if (!wlasna && adnotacje.cashMethod !== 1 && adnotacje.cashMethod !== 2) return null;
   const daty = obiekt(w.sale_dates);
-  // Skrzynka zapisuje dzień z pliku w `saleDates.day`, bo kolumny faktury otrzymanej zostają bez zmian.
+  // Dzień z pliku faktury ze skrzynki jest w `saleDates.day`: jej kolumna `sale_date` zostaje bez zmian.
   const dzien = w.sale_date ?? (typeof daty?.day === 'string' ? daty.day : null);
-  const zeSkrzynki = w.origin === 'ksef_inbox';
-  const krajSprzedawcy = zeSkrzynki ? w.file_seller_country : w.seller_country;
-  const krajNabywcy = zeSkrzynki ? w.file_buyer_country : w.buyer_country;
   return {
     rodzaj,
     dostawa: daty?.unclear || daty?.period ? 'niejasna' : dzien ? { dzien } : 'brak',
     stawki: [...new Set(stawki as string[])],
     waluta: w.currency?.trim().toUpperCase() || 'nieznana',
-    polskieFirmy: polskaFirma(w.seller_nip, krajSprzedawcy) && polskaFirma(w.buyer_nip, krajNabywcy),
+    polskieFirmy: polskaFirma(w.seller_nip, w.seller_country) && polskaFirma(w.buyer_nip, w.buyer_country),
     metodaKasowa: adnotacje.cashMethod === 1,
     marza: Boolean(w.margin),
     doParagonu: isReceiptInvoiceColumns(w.receipt, w.ksef_fp),
@@ -192,7 +202,7 @@ export async function czytajFakturyFirmy(
       if (afterId) zapytanie = zapytanie.gt('id', afterId);
       return zapytanie.order('id', { ascending: true }).limit(limit).returns<WierszFaktury[]>();
     });
-    for (const w of strony) odczytane.set(w.id, w);
+    for (const w of strony) odczytane.set(w.id, zTresciaSkrzynki(w));
   };
 
   await czytaj('sprzedaż', (q) => q.eq('ksef_environment', environment).eq('direction', 'outgoing').gte('issue_date', od).lte('issue_date', doDnia));

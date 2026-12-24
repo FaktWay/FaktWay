@@ -2,18 +2,15 @@
  * Treść z oryginału KSeF przy fakturze ze skrzynki i lista poprawianych faktur przy korekcie z importu (Z-090).
  *
  * Skrzynka zapisuje same metadane. Tu ten sam parser co w imporcie (`parseFa3Xml`, `fa3ImportContent`) czyta
- * zapisany plik i dopisuje do `fa3_data`:
- * - `parsed`: rodzaj z pliku, stawki pozycji, kraj obu stron i `correctedInvoices`. Nie cały `ParsedInvoice`:
- *   listy czytają `fa3_data` w całości, a kwoty i warunki płatności mają już swoje miejsca. Klucz jest ten sam co
- *   przy imporcie, bo te same pola czyta stamtąd porównanie z JPK_V7M. Reszta kodu bierze z `parsed` tylko dzień
- *   zapłaty i rodzaj, przy sprzedaży; pilnuje tego test „kto czyta fa3_data.parsed”;
- * - `annotations`, `annotationProblems`, `saleDates`, `ksefMarkers` w kształcie importu (`contentFa3Fields`),
- *   z jedną różnicą: dzień dostawy jest w `saleDates.day`, bo kolumna `sale_date` zostaje bez zmian.
+ * zapisany plik i dopisuje pod jednym, osobnym kluczem `fa3_data.inboxContent`: rodzaj z pliku, stawki pozycji, kraj
+ * obu stron, poprawiane faktury oraz adnotacje, dni dostawy i oznaczenia w kształcie importu (`contentFa3Fields`).
+ * Klucz czyta tylko porównanie z JPK_V7M (`lib/biuro/kontrola-jpk-dane.ts`). Nie jest to `fa3_data.parsed` z importu:
+ * tam leży cały wynik parsera, z kwotami i stronami, i tak ma to rozumieć reszta programu.
  *
  * Kwoty, koszt, kategoria, daty w kolumnach, `invoice_type`, `parent_invoice_id` i status się nie zmieniają.
  *
  * `_ksefContent` mówi, czy plik był już czytany: `ok`, `unreadable` (nie da się odczytać) albo `gave-up` (nie dało
- * się go pobrać z magazynu albo zapisać jego treści przez tydzień prób). W dwóch ostatnich przypadkach faktura nie ma `parsed`: „nie wiemy”, a nie „nie ma”.
+ * się go pobrać z magazynu albo zapisać jego treści przez tydzień prób). W dwóch ostatnich przypadkach faktura nie ma treści: „nie wiemy”, a nie „nie ma”.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -41,7 +38,7 @@ export const CONTENT_BACKFILL_LIMIT = 100;
  */
 export const CONTENT_BACKFILL_MAX_ATTEMPTS = 6;
 export const CONTENT_BACKFILL_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1000;
-/** Tyle błędów z rzędu kończy listę (osobno skrzynka, osobno korekty z importu). Następny przebieg zaczyna od innych faktur, bo nieudana próba przesuwa fakturę na koniec kolejki. */
+/** Tyle błędów z rzędu (pobrania albo zapisu) kończy listę (osobno skrzynka, osobno korekty z importu). Następny przebieg zaczyna od innych faktur, bo nieudana próba przesuwa fakturę na koniec kolejki. */
 const STORAGE_FAILURES_IN_ROW = 3;
 
 /**
@@ -53,11 +50,12 @@ function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefi
   return saleDate ? { ...dates, day: saleDate } : dates;
 }
 
+/** Dzień dostawy jest w `saleDates.day`, bo kolumna `sale_date` zostaje bez zmian. */
 function inboxContent(inv: ParsedInvoice): Record<string, unknown> {
   const content = fa3ImportContent(inv);
   return {
-    ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates) }),
-    parsed: {
+    inboxContent: {
+      ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates) }),
       ...(inv.invoiceTypeCode ? { invoiceTypeCode: inv.invoiceTypeCode } : {}),
       lines: inv.lines.map(({ position, vatRate }) => ({ position, vatRate })),
       seller: { countryCode: inv.seller.countryCode },
@@ -151,7 +149,7 @@ async function candidates(client: SupabaseClient, environment: KsefEnvironment):
     .eq('ksef_status', 'accepted').eq('ksef_environment', environment)
     .not('xml_storage_path', 'is', null).is(`fa3_data->>${CONTENT_FIELD}`, null);
   const batches = await Promise.all([
-    withFile().eq('origin', 'ksef_inbox').eq('direction', 'incoming').is('fa3_data->parsed', null)
+    withFile().eq('origin', 'ksef_inbox').eq('direction', 'incoming')
       .order(`fa3_data->${TRY_FIELD}->>last`, { ascending: true, nullsFirst: true }).order('created_at', { ascending: true }).limit(CONTENT_BACKFILL_LIMIT),
     // Import zapisuje KOR, KOR_ZAL i KOR_ROZ tak samo, jako `KOR` (`mapParsedKindToFaVatType`).
     withFile().eq('origin', 'ksef_import').eq('invoice_type', 'KOR').is('fa3_data->parsed->correctedInvoices', null)
@@ -183,20 +181,20 @@ export async function backfillContent(client: SupabaseClient, environment: KsefE
         errors.push(e);
         return null;
       });
-      failuresInRow = bytes ? 0 : failuresInRow + 1;
+      let done = false;
       try {
         if (bytes) {
           const result = await saveContent(client, key, bytes);
           if (result === 'saved') saved += 1;
           if (result === 'unreadable') unreadable.push(row.id);
-        } else if (await recordFailure(client, key)) {
-          gaveUp.push(row.id);
+          done = true;
         }
       } catch (e) {
         errors.push(e);
-        // Treści nie dało się zapisać: sama próba to mały zapis, więc zwykle przejdzie i zwolni początek kolejki.
-        if (bytes && (await recordFailure(client, key).catch(() => false))) gaveUp.push(row.id);
       }
+      failuresInRow = done ? 0 : failuresInRow + 1;
+      // Gdy nie przeszedł zapis treści, sama próba to mały zapis, więc zwykle przejdzie i zwolni początek kolejki.
+      if (!done && (await recordFailure(client, key).catch((e: unknown) => { errors.push(e); return false; }))) gaveUp.push(row.id);
     }
   }
   reportMissing('unreadable', unreadable);

@@ -31,7 +31,6 @@ const sciezka = (n: number) => `${FIRMA}/ksef-import/${numer(n)}.xml`;
 const faktura = (n: number, o: Record<string, unknown> = {}) => ({
   id: uuid(100 + n), tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: `TRESC/${n}`, invoice_kind: 'regular', invoice_type: 'VAT', issue_date: '2027-01-30',
   net_total: 1000, vat_total: 230, gross_total: 1230, currency: 'PLN', ksef_status: 'accepted', ksef_environment: 'test', ksef_number: numer(n), seller_nip: '5252241585', buyer_nip: '1234567890',
-  // Najdawniejsze w bazie: przebieg zaczyna od nich, a nie od wierszy innych testów.
   created_at: `2001-01-01T00:00:${String(n).padStart(2, '0')}Z`,
   xml_storage_path: sciezka(n), fa3_data: { _source: 'inbox-metadata', _pendingFullFetch: false }, ...o,
 });
@@ -40,6 +39,10 @@ const czytaj = async (n: number) => {
   if (error) throw error;
   return data as Record<string, unknown> & { fa3_data: Record<string, unknown> };
 };
+/** Zadanie obejmuje wszystkie firmy, a baza testów jest wspólna: odczyty zawężamy do firmy tego testu. */
+const tylkoFirma = {
+  from: (t: string) => ({ select: (k: string) => admin.from(t).select(k).eq('tenant_id', FIRMA), update: (p: Record<string, unknown>) => admin.from(t).update(p) }),
+} as unknown as SupabaseClient;
 const sprzatnij = async () => {
   const { error } = await admin.from('invoices').delete().eq('tenant_id', FIRMA);
   if (error) throw error;
@@ -63,13 +66,17 @@ describe.skipIf(!hasDatabase)('Z-090: treść z oryginału KSeF na bazie', () =>
     pliki.set(sciezka(2), 'uszkodzony');
     pliki.set(sciezka(3), plikFa3({ rodzaj: 'KOR', korygowane: korygowana('2027-01-30', 'TRESC/6', numer(6)) }));
   }, 60_000);
-  afterAll(sprzatnij);
+  afterAll(async () => {
+    await sprzatnij();
+    const { error } = await admin.from('tenants').delete().eq('id', FIRMA);
+    if (error) throw error;
+  });
 
   it('uzupełnia tylko faktury bez treści, a drugi przebieg nie zapisuje niczego', async () => {
     const przed = await Promise.all([1, 4, 5, 6].map(czytaj));
-    await backfillContent(admin, 'test');
+    await backfillContent(tylkoFirma, 'test');
     const pierwsza = await czytaj(1);
-    expect(pierwsza.fa3_data).toMatchObject({ _source: 'inbox-metadata', _pendingFullFetch: false, _ksefContent: 'ok', saleDates: { day: '2027-01-29' }, annotations: { cashMethod: 1 }, parsed: { invoiceTypeCode: 'VAT' } });
+    expect(pierwsza.fa3_data).toMatchObject({ _source: 'inbox-metadata', _pendingFullFetch: false, _ksefContent: 'ok', inboxContent: { saleDates: { day: '2027-01-29' }, annotations: { cashMethod: 1 }, invoiceTypeCode: 'VAT' } });
     expect({ ...pierwsza, fa3_data: null, updated_at: null }).toEqual({ ...przed[0], fa3_data: null, updated_at: null });
     expect((await czytaj(2)).fa3_data).toEqual({ _source: 'inbox-metadata', _pendingFullFetch: false, _ksefContent: 'unreadable' });
     expect((await czytaj(3)).fa3_data).toMatchObject({ parsed: { lines: [{ vatRate: '23' }], correctedInvoices: [{ number: 'TRESC/6', ksefNumber: numer(6) }] }, annotations: { cashMethod: 2 } });
@@ -79,7 +86,7 @@ describe.skipIf(!hasDatabase)('Z-090: treść z oryginału KSeF na bazie', () =>
     expect((await czytaj(8)).fa3_data).toMatchObject({ _source: 'inbox-metadata', _ksefContentTry: { count: 1 } });
 
     const poPierwszym = await Promise.all([1, 2, 3].map(czytaj));
-    await backfillContent(admin, 'test');
+    await backfillContent(tylkoFirma, 'test');
     expect(await Promise.all([1, 2, 3].map(czytaj))).toEqual(poPierwszym);
   }, 30_000);
 
@@ -104,7 +111,7 @@ describe.skipIf(!hasDatabase)('Z-090: treść z oryginału KSeF na bazie', () =>
     await saveContentFromOriginal(wyscig, dane);
     expect((await czytaj(7)).fa3_data).toEqual({ nowsze: true });
     await saveContentFromOriginal(admin, dane);
-    expect((await czytaj(7)).fa3_data).toMatchObject({ nowsze: true, _ksefContent: 'ok', parsed: { invoiceTypeCode: 'VAT' } });
+    expect((await czytaj(7)).fa3_data).toMatchObject({ nowsze: true, _ksefContent: 'ok', inboxContent: { invoiceTypeCode: 'VAT' } });
   });
 
   it('korekta z listą z pliku znajduje fakturę firmy w obu zapisach numeru, a innego kierunku i środowiska nie', async () => {
