@@ -186,7 +186,7 @@ describe('brak i zły token', () => {
 describe('zapis wpisu ręcznego: ta sama droga co strona', () => {
   it('ewidencja ryczałtu: wiersz do bazy i audyt takie same jak z akcji strony (grosze, stawka, firma)', async () => {
     const { typ: _typ, ...wejscie } = WPIS;
-    expect(await dodajWpisRecznyAction(wejscie)).toEqual({ success: true });
+    expect(await dodajWpisRecznyAction(wejscie, ORG_A)).toEqual({ success: true });
     const response = await wpisRoute(req('ksiegowosc/ewidencja/wpisy', { body: WPIS }));
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ zapisano: true });
@@ -202,7 +202,7 @@ describe('zapis wpisu ręcznego: ta sama droga co strona', () => {
   it('KPiR: kolumna zamiast stawki, audyt `ledger_entry.kpir_created`; forma ryczałt odmawia zdaniem strony z polem', async () => {
     fake.forma = 'skala';
     const { typ: _typ, ...wejscie } = WPIS_KPIR;
-    expect(await dodajWpisKpirAction(wejscie)).toEqual({ success: true });
+    expect(await dodajWpisKpirAction(wejscie, ORG_A)).toEqual({ success: true });
     expect((await wpisRoute(req('ksiegowosc/ewidencja/wpisy', { body: WPIS_KPIR }))).status).toBe(201);
     expect(fake.wstawione[1]).toEqual(fake.wstawione[0]);
     expect(fake.wstawione[1]).toMatchObject({ kolumna: 'k13', kwota_gr: 20000, rodzaj: 'inny', opis: 'Opłata' });
@@ -273,7 +273,7 @@ describe('usunięcie wpisu i spisu, spis z natury', () => {
 
   it('spis: zapis jak z akcji strony, KPiR wyłączona odmawia, spis z tego samego dnia zdanie z polem, usunięcie jak z akcji', async () => {
     fake.forma = 'skala';
-    expect(await dodajSpisAction(SPIS)).toEqual({ success: true });
+    expect(await dodajSpisAction(SPIS, ORG_A)).toEqual({ success: true });
     const ok = await spisRoute(req('ksiegowosc/ewidencja/spisy', { body: SPIS }));
     expect(ok.status).toBe(201);
     expect(fake.wstawione[1]).toEqual(fake.wstawione[0]);

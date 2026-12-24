@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { RiCalculatorLine, RiFileList3Line, RiHeartPulseLine, RiPercentLine, RiScales3Line, RiShieldUserLine, RiShoppingBag3Line } from '@remixicon/react';
 import type { ComponentType } from 'react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { StatCell, StatCellError, StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
 import { ZaplaconeRozliczenie, ZaplataReczna, ZatwierdzMiesiac } from '@/components/ksiegowosc/ten-miesiac-akcje';
@@ -77,6 +78,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const podatek = dane.ok && dane.wynik.profil.forma !== 'ryczalt' ? 'Zaliczka na podatek dochodowy' : 'Ryczałt';
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">Rozliczenie miesiąca</h1>
       <Card>
@@ -155,6 +157,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
         />
       ) : null}
     </div>
+    </FirmaKarty>
   );
 }
 

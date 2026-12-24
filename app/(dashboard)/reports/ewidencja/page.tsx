@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
 import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-reczny-form';
@@ -111,6 +112,7 @@ export default async function EwidencjaPage({
       );
     }
     return (
+      <FirmaKarty id={ctx.tenantId}>
       <div className="ff-tab-panel flex flex-1 flex-col gap-6">
         <h1 className="sr-only">KPiR</h1>
         {naglowek}
@@ -126,12 +128,14 @@ export default async function EwidencjaPage({
           mozePobrac={mozePobrac}
         />
       </div>
+      </FirmaKarty>
     );
   }
 
   const wynik = wersje === null ? { ok: false as const, komunikat: KOMUNIKAT_ODCZYT } : await czytajEwidencje(ctx.supabase, ctx.tenantId, year, { wersje });
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">Ewidencja przychodów</h1>
       {naglowek}
@@ -153,6 +157,7 @@ export default async function EwidencjaPage({
         </Alert>
       )}
     </div>
+    </FirmaKarty>
   );
 }
 

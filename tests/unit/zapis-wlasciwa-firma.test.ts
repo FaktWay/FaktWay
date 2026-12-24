@@ -72,7 +72,26 @@ const AKCJE: Array<[string, Akcja]> = [
   ['zwolnienie z VAT', async (f) => (await import('@/app/actions/vat-exemption')).updateVatExemptionAction('art. 113 ust. 1 ustawy o VAT', f)],
   ['usunięcie logo', async (f) => (await import('@/app/actions/company-logo')).deleteCompanyLogoAction(f)],
   ['certyfikat KSeF', async (f) => (await import('@/components/settings/actions')).uploadCertificateAction({ certificate: 'YQ==', privateKey: 'YQ==' }, f)],
+  ['urząd skarbowy', async (f) => (await import('@/app/actions/tax-office')).updateTaxOfficeAction('1433', f)],
+  ['wysyłka JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).wyslijJpkV7mAction({ miesiac: '2026-10', nadwyzka: 0, imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01', email: 'jan@example.test', kwotaGr: 100 }, f)],
+  ['wpis w ewidencji', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajWpisRecznyAction({} as never, f)],
+  ['wpis w KPiR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajWpisKpirAction({} as never, f)],
+  ['spis z natury', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).dodajSpisAction({} as never, f)],
+  ['ustawienia podatkowe', async (f) => (await import('@/app/actions/ksiegowosc-profil')).zapiszProfilPodatkowyAction({} as never, f)],
+  ['zapłata spoza wyliczenia', async (f) => (await import('@/app/actions/ksiegowosc-ten-miesiac')).dodajZaplateRecznaAction({} as never, f)],
+  ['zatwierdzenie miesiąca', async (f) => (await import('@/app/actions/ksiegowosc-ten-miesiac')).zatwierdzMiesiacAction({} as never, f)],
+  ['pobranie JPK_V7M', async (f) => (await import('@/app/actions/ksiegowosc-vat')).pobierzJpkV7mAction({} as never, f)],
+  ['pobranie JPK_EWP', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkEwpAction({} as never, f)],
+  ['pobranie JPK_PKPIR', async (f) => (await import('@/app/actions/ksiegowosc-ewidencja')).pobierzJpkPkpirAction({} as never, f)],
+  ['faktura spoza KSeF', async (f) => (await import('@/app/actions/faktury-spoza-ksef')).dodajFakturaSpozaKsefAction({}, undefined, f)],
+  ['faktury z CSV', async (f) => {
+    const dane = new FormData();
+    if (f !== undefined) dane.set('tenantId', f);
+    return (await import('@/app/actions/faktury-spoza-ksef')).wliczCsvDoKsiegAction(dane);
+  }],
 ];
+
+const ODPADA_NA_DANYCH = new Set(['certyfikat KSeF', 'wpis w ewidencji', 'wpis w KPiR', 'spis z natury', 'ustawienia podatkowe', 'zapłata spoza wyliczenia', 'zatwierdzenie miesiąca', 'pobranie JPK_V7M', 'pobranie JPK_EWP', 'pobranie JPK_PKPIR', 'faktura spoza KSeF', 'faktury z CSV']);
 
 beforeEach(() => {
   m.sesja = [];
@@ -98,8 +117,8 @@ describe.each(AKCJE)('%s', (nazwa, akcja) => {
   it('z karty aktywnej firmy: akcja idzie dalej', async () => {
     const wynik = await akcja(B);
     expect(wynik.error ?? '').not.toContain('Aktywna firma zmieniła się');
-    // Certyfikat z tego testu odpada na sprawdzeniu pliku, reszta dochodzi do danych firmy.
-    if (nazwa === 'certyfikat KSeF') expect(wynik.error).toMatch(/plik|certyfikat/i);
+    // Część wejść z tego testu odpada zaraz potem na sprawdzeniu danych; reszta dochodzi do danych firmy.
+    if (ODPADA_NA_DANYCH.has(nazwa)) expect({ serwis: m.serwis, blad: wynik.error }).toEqual({ serwis: ['memberships'], blad: expect.any(String) });
     else expect(m.serwis.length + m.sesja.length).toBeGreaterThan(1);
   });
 });

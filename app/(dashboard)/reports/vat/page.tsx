@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { RiArrowDownCircleLine, RiArrowUpCircleLine, RiScales3Line } from '@remixicon/react';
 
+import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { StatCell, StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
 import { JpkV7mPobierz, JpkV7mWyslij, NadwyzkaPoprzednia, PobierzUpo, SprawdzStatus } from '@/components/ksiegowosc/vat-akcje';
@@ -63,6 +64,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const adres = `/reports/vat?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
   return (
+    <FirmaKarty id={ctx.tenantId}>
     <div className="ff-tab-panel flex flex-1 flex-col gap-6">
       <h1 className="sr-only">VAT</h1>
       <Card>
@@ -137,6 +139,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
         </>
       )}
     </div>
+    </FirmaKarty>
   );
 }
 
