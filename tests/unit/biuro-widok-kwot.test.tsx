@@ -889,7 +889,7 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
     expect(kwotyW(w.stronaHistoria ?? '', [tekst(733_307), tekst(KWOTY[LISTOPAD])])).toEqual([tekst(733_307)]);
     expect(w.calaStrona).toContain('Zapłacone 30.11.2026');
     expect(w.telefonHistoria.map((h) => [h.rodzaj, h.kwotaGr])).toEqual([['zus_spoleczne', 733_307]]);
-    expect(JSON.parse(w.telefonReszta).zaplatyReczne).toEqual([expect.objectContaining({ kwotaGr: 733_307 })]);
+    expect(JSON.parse(w.telefonReszta).zaplatyReczne).toEqual([expect.objectContaining({ id: 'wpisana-recznie' })]);
     expect(w.calaStrona + w.telefonReszta).not.toContain(String(KWOTY[LISTOPAD]));
     expect(kwotyW(w.calaStrona, [tekst(KWOTY[LISTOPAD])])).toEqual([]);
   });
