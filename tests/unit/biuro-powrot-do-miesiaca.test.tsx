@@ -296,6 +296,15 @@ describe('zwykły ekran', () => {
     }
   });
 
+  it('bieżący miesiąc liczy się według Polski (RP-MIES-01): grudzień daje powrót od północy w Warszawie', async () => {
+    vi.setSystemTime(new Date('2026-11-30T22:59:59Z'));
+    await otworz(`${KOSZT}?miesiac=2026-12`);
+    expect(powrot()).toBeNull();
+    vi.setSystemTime(new Date('2026-11-30T23:00:00Z'));
+    await otworz(`${KOSZT}?miesiac=2026-12&chwila=pozniej`);
+    expect(powrot()).toBe(`/biuro/klient/${T}?miesiac=2026-12`);
+  });
+
   it.each<[string, () => void]>([
     ['osoba spoza biura', () => void (m.biura = [])],
     ['wyłączona flaga biuroEnabled', () => void (m.flaga = false)],
