@@ -107,7 +107,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
         await page.goto('/dashboard');
         await expect(page.getByRole('navigation', { name: 'Nawigacja główna' })).toBeVisible();
         expect(await link.count(), 'link do panelu biura w menu').toBeGreaterThan(0);
-      }).toPass({ timeout: 90_000 });
+      }).toPass({ timeout: 90_000, intervals: [3_000] });
       await kliknij(link);
       await page.waitForURL(/\/biuro(\?|$)/);
     }
