@@ -204,7 +204,7 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
   const wzor = { rodzaj: 'VAT', dostawa: { dzien: '2026-11-09' }, stawki: ['23'], waluta: 'PLN', polskieFirmy: true, metodaKasowa: false, marza: false, doParagonu: false };
 
   it('faktura z FaktWay i z importu', async () => {
-    expect(await jedna(zFaktway)).toMatchObject({ tresc: { ...wzor, stawki: ['23', '8'] }, korekta: false, korygowanyNumerKsef: null });
+    expect(await jedna(zFaktway)).toMatchObject({ tresc: { ...wzor, stawki: ['23', '8'] }, korekta: false, korygowaneNumeryKsef: [], korygujeNieznana: false });
     expect((await jedna(zPliku)).tresc).toEqual(wzor);
   });
 
@@ -281,13 +281,13 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
     });
   });
 
-  it('korekta z FaktWay zna swoją fakturę, także spoza odczytu; z importu nie', async () => {
+  it('korekta z FaktWay zna swoją fakturę, także spoza odczytu; z importu bez listy z pliku nie', async () => {
     const korekta = (o: Wiersz) => ({ invoice_kind: 'correction', invoice_type: 'KOR', ...o });
     const dawna = wiersz(2, { issue_date: '2026-03-01' });
-    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [dawna])).toMatchObject({ korekta: true, korygowanyNumerKsef: 'K2' });
-    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [wiersz(2)])).toMatchObject({ korygowanyNumerKsef: 'K2' });
-    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [wiersz(2, { ...korekta({}), issue_date: '2026-03-01' })])).toMatchObject({ korygowanyNumerKsef: null });
-    expect(await jedna(korekta({ origin: 'ksef_import', invoice_kind: 'regular' }))).toMatchObject({ korekta: true, korygowanyNumerKsef: null });
+    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [dawna])).toMatchObject({ korekta: true, korygowaneNumeryKsef: ['K2'], korygujeNieznana: false });
+    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [wiersz(2)])).toMatchObject({ korygowaneNumeryKsef: ['K2'] });
+    expect(await jedna(korekta({ parent_invoice_id: id(2) }), [wiersz(2, { ...korekta({}), issue_date: '2026-03-01' })])).toMatchObject({ korygowaneNumeryKsef: [], korygujeNieznana: true });
+    expect(await jedna(korekta({ origin: 'ksef_import', invoice_kind: 'regular' }))).toMatchObject({ korekta: true, korygowaneNumeryKsef: [], korygujeNieznana: true });
   });
 });
 

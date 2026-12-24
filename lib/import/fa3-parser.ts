@@ -92,6 +92,8 @@ export interface ParsedInvoice {
   footerNote?: string;
   /** C0b: surowe `Fa/RodzajFaktury` (przycięte, wielkość liter z pliku); `invoiceType` to jego odwzorowanie. */
   invoiceTypeCode?: string;
+  /** Z-090: faktury, które poprawia ta korekta (`Fa/DaneFaKorygowanej`, w kolejności pliku). Brak pola = plik ich nie podaje. */
+  correctedInvoices?: CorrectedInvoiceRef[];
   /**
    * Chwila nadania numeru w KSeF (`acquisitionDate`, zapasowo
    * `permanentStorageDate` z metadanych) — podaje synchronizacja historii
@@ -115,6 +117,18 @@ export interface ParsedInvoice {
   foreignCurrency?: ForeignCurrencyFacts;
 
   warnings: string[];
+}
+
+/**
+ * Faktura poprawiana według pliku korekty (Z-090). Brak pola = pliku nie dało się w tym miejscu odczytać
+ * („nie wiemy”); `withoutKsefNumber` = plik mówi wprost, że faktura nie miała numeru KSeF (`NrKSeFN` = 1).
+ */
+export interface CorrectedInvoiceRef {
+  number?: string;
+  /** `RRRR-MM-DD`. */
+  issueDate?: string;
+  ksefNumber?: string;
+  withoutKsefNumber?: true;
 }
 
 export interface ForeignCurrencyFacts {
@@ -288,13 +302,13 @@ function readForeignCurrency(code: unknown, allowForeign: boolean | undefined): 
 
 export function parseFa3Xml(
   xmlContent: string,
-  options?: { ksefNumber?: string; /** Wyłącznik walut włączony: przyjmij fakturę w walucie obcej (krok 2.1). */ allowForeignCurrency?: boolean },
+  options?: { ksefNumber?: string; /** Wyłącznik walut włączony: przyjmij fakturę w walucie obcej (krok 2.1). */ allowForeignCurrency?: boolean; /** Odrzuć plik ucięty albo uszkodzony: bez tego parser odczytuje jego część bez błędu (Z-090). */ requireWellFormed?: boolean },
 ): ParsedInvoice {
   const warnings: string[] = [];
   let parsed: unknown;
 
   try {
-    parsed = xmlParser.parse(xmlContent);
+    parsed = xmlParser.parse(xmlContent, options?.requireWellFormed === true);
   } catch (e) {
     throw new Error(`XML parse error: ${e instanceof Error ? e.message : 'unknown'}`);
   }
@@ -391,6 +405,7 @@ export function parseFa3Xml(
   // C0b: uwagi i surowy rodzaj faktury — bez nich zapisany wiersz byłby uboższy niż plik.
   const footerNote = readFooterNote(root.Stopka);
   const invoiceTypeCode = readText(fa.RodzajFaktury);
+  const correctedInvoices = readCorrectedInvoices(fa.DaneFaKorygowanej);
 
   const totalsHeader = summarizeTotalsFromFa(fa);
   const totalsFromLines = summarizeTotalsFromLines(lines);
@@ -434,9 +449,31 @@ export function parseFa3Xml(
     ksefSums: rawFields(fa, FA3_SUM_FIELDS),
     ...(footerNote ? { footerNote } : {}),
     ...(invoiceTypeCode ? { invoiceTypeCode } : {}),
+    ...(correctedInvoices.length ? { correctedInvoices } : {}),
     ...(foreignCurrency ? { currency: foreignCurrency.code, foreignCurrency } : {}),
     warnings,
   };
+}
+
+/**
+ * Z-090: `Fa/DaneFaKorygowanej` (schemat: 1 do 50 000 razy). Wpis, którego nie da się odczytać, zostaje na liście
+ * jako pusty: lista krótsza niż w pliku udawałaby komplet. Numer KSeF i „bez numeru KSeF” naraz wykluczają się
+ * w schemacie, więc przy obu nie wiemy, które jest prawdą.
+ */
+function readCorrectedInvoices(raw: unknown): CorrectedInvoiceRef[] {
+  return ensureArray(raw).map((item) => {
+    const dane = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const number = readText(dane.NrFaKorygowanej);
+    const issueDate = readTDataT(dane.DataWystFaKorygowanej);
+    const ksefNumber = readText(dane.NrKSeFFaKorygowanej);
+    const withoutKsefNumber = readText(dane.NrKSeFN) === '1';
+    return {
+      ...(number ? { number } : {}),
+      ...(issueDate ? { issueDate } : {}),
+      ...(ksefNumber && !withoutKsefNumber ? { ksefNumber } : {}),
+      ...(withoutKsefNumber && !ksefNumber ? { withoutKsefNumber: true as const } : {}),
+    };
+  });
 }
 
 /** Tekst elementu przycięty; brak, pusty albo element złożony → `undefined`. */

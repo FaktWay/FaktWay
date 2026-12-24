@@ -164,6 +164,8 @@ export function memoryClient(
         predicates.push((r) => tests.some((t) => t(r)));
         return q;
       },
+      /** `filter('fa3_data->>pole', 'gte', '6')`: jeden warunek w zapisie PostgREST. */
+      filter: (k: string, operator: string, v: unknown) => { predicates.push(orPredicate(`${k}.${operator}.${String(v)}`)); return q; },
       order: (key: string, o?: { ascending?: boolean }) => { sort = { key, ascending: o?.ascending ?? true }; return q; },
       limit: (n: number) => { limitN = n; return q; },
       range: (a: number, b: number) => { window = [a, b]; return q; },

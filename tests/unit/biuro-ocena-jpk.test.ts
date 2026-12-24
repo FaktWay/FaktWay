@@ -161,7 +161,9 @@ const PRZYPADKI: Przypadek[] = [
   ['korekta bez NIP, ale z tą samą nazwą kontrahenta', S(), wSprzedazy, /korektę/, [korektaZ('2027-01-12', { nipKontrahenta: null, kontrahent: 'KLIENT  testowy ' })]],
   ['korekta z poprawionym NIP i tą samą nazwą', S(), wSprzedazy, /korektę/, [korektaZ('2027-01-12', { nipKontrahenta: '1111111111' })]],
   ['korekta bez NIP i bez nazwy może dotyczyć każdego', S(), wSprzedazy, /korektę/, [korektaZ('2027-01-12', { nipKontrahenta: null, kontrahent: null })]],
-  ['korekta właśnie tej faktury', S(), wSprzedazy, /korektę/, [korektaZ('2027-01-12', { korygowanyNumerKsef: S().numerKsef, nipKontrahenta: null })]],
+  ['korekta innej znanej faktury i jeszcze jednej, której program nie zna', S(), wSprzedazy, /nie wie, której faktury/, [korektaZ('2027-03-02', { korygowaneNumeryKsef: [nr(5, '2026-12-01')], korygujeNieznana: true })]],
+  ['korekta kilku faktur, w tym tej', S(), wSprzedazy, /ta faktura ma korektę/, [korektaZ('2027-03-02', { korygowaneNumeryKsef: [nr(5, '2026-12-01'), S().numerKsef], nipKontrahenta: null })]],
+  ['korekta właśnie tej faktury', S(), wSprzedazy, /korektę/, [korektaZ('2027-01-12', { korygowaneNumeryKsef: [S().numerKsef], nipKontrahenta: null })]],
 ];
 
 describe('ocenJpk: zawsze „do sprawdzenia” z powodem', () => {
@@ -183,9 +185,17 @@ describe('ocenJpk: zawsze „do sprawdzenia” z powodem', () => {
     expect(o.podsumowanie).toBe('1 z 1 zgodne; 3 wiersze pliku do sprawdzenia');
   });
 
+  it('kopie tej samej korekty: wystarczy, że poprawiane faktury zna jedna z nich', () => {
+    const f = S();
+    const znana = korektaZ('2027-03-02', { korygowaneNumeryKsef: [nr(5, '2026-12-01')] });
+    const nieznana = { ...znana, korygowaneNumeryKsef: [], korygujeNieznana: true };
+    expect(jedna(f, plik([wS(f)]), [znana, nieznana]).po.wynik).toBe('zgodne');
+    expect(jedna(f, plik([wS(f)]), [nieznana, { ...nieznana }]).po.wynik).toBe('do_sprawdzenia');
+  });
+
   it('korekta innej faktury, innego kontrahenta albo wcześniejsza niczego nie zmienia', () => {
     const f = S();
-    for (const k of [korektaZ('2027-03-02', { korygowanyNumerKsef: nr(5, '2026-12-01') }), korektaZ('2027-03-02', { nipKontrahenta: '1111111111', kontrahent: 'Ktoś inny' }), korektaZ('2027-03-02', { nipKontrahenta: null, kontrahent: 'Ktoś inny' }), korektaZ('2027-01-09'), korektaZ('2027-03-02', { kierunek: 'zakupy' })]) {
+    for (const k of [korektaZ('2027-03-02', { korygowaneNumeryKsef: [nr(5, '2026-12-01')] }), korektaZ('2027-03-02', { nipKontrahenta: '1111111111', kontrahent: 'Ktoś inny' }), korektaZ('2027-03-02', { nipKontrahenta: null, kontrahent: 'Ktoś inny' }), korektaZ('2027-01-09'), korektaZ('2027-03-02', { kierunek: 'zakupy' })]) {
       expect(jedna(f, plik([wS(f)]), [k]).po.wynik).toBe('zgodne');
     }
   });
