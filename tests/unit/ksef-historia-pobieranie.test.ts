@@ -372,6 +372,11 @@ describe('classifyForProcessing', () => {
       }
     });
 
+    it.each(ZAPISY)('Z-084: faktura z historii KSeF (%s) zajmuje numer także bez notatki [import]', async (internal_number) => {
+      const patch = { origin: 'ksef_import', ksef_number: 'INNY-KSEF', notes: null, internal_number };
+      expect(await wynik('outgoing', sprzedaz(patch))).toEqual({ action: 'block', reason: 'number_taken_local', invoiceId: 'lok-1' });
+    });
+
     it('inna firma, inny numer i drugi kierunek nie zajmują numeru', async () => {
       const internal_number = ZAPISY[0]!;
       expect(await wynik('outgoing',
@@ -735,6 +740,42 @@ describe('pobranie → archiwum → odczyt → silnik', () => {
     m.engine.mockResolvedValueOnce(engineResult({ invoicesImported: 0, invoicesFailed: 0 }));
     await runKsefHistorySyncTenant(event, ctx);
     expect(item()).toMatchObject({ status: 'imported', reason_code: 'repaired', invoice_id: 'stara' });
+  });
+
+  describe('Z-084: naprawa faktury z dawnym zapisem numeru, prawdziwy parser i silnik', () => {
+    const NUMER = 'FV/1/2026';
+    const plik = `<Faktura><Podmiot1><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Sprzedawca</Nazwa></DaneIdentyfikacyjne></Podmiot1><Podmiot2><DaneIdentyfikacyjne><NIP>${NIP}</NIP><Nazwa>Nabywca</Nazwa></DaneIdentyfikacyjne></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-09-10</P_1><P_2>FV&#47;1/2026</P_2><P_6>2026-09-08</P_6><P_13_1>100.00</P_13_1><P_14_1>23.00</P_14_1><P_15>123.00</P_15><Adnotacje><P_16>1</P_16><P_17>2</P_17><P_18>2</P_18><P_18A>2</P_18A><Zwolnienie><P_19N>1</P_19N></Zwolnienie><NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu><P_23>2</P_23><PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy></Adnotacje><RodzajFaktury>VAT</RodzajFaktury><FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa</P_7><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>100</P_9A><P_11>100.00</P_11><P_12>23</P_12></FaWiersz></Fa></Faktura>`;
+
+    it.each([
+      ['sprzedaż, zapis dziesiętny', 'outgoing', 'FV&#47;1/2026', '[import] ksef_history job=dawny'],
+      ['sprzedaż, zapis szesnastkowy', 'outgoing', 'FV&#x2F;1/2026', '[import] ksef_history job=dawny'],
+      ['sprzedaż, notatka zmieniona przez klienta', 'outgoing', 'FV&#47;1/2026', 'zapłacone gotówką'],
+      ['zakup, zapis dziesiętny', 'incoming', 'FV&#47;1/2026', null],
+      ['sprzedaż, zwykły zapis', 'outgoing', NUMER, null],
+    ])('%s: oryginał XML, data sprzedaży i adnotacje uzupełnione, numer bez zmian', async (_opis, direction, internal_number, notes) => {
+      const silnik = await vi.importActual<typeof import('@/lib/import/import-engine')>('@/lib/import/import-engine');
+      const parser = await vi.importActual<typeof import('@/lib/import/fa3-parser')>('@/lib/import/fa3-parser');
+      m.engine.mockImplementationOnce(silnik.processImportedInvoicesDetailed);
+      m.parse.mockImplementationOnce(parser.parseFa3Xml);
+      m.fetch.mockResolvedValueOnce(Buffer.from(plik));
+      db.tables.invoices = [{
+        id: 'dawna', tenant_id: TENANT, direction, origin: 'ksef_import', ksef_status: 'accepted', ksef_number: N, ksef_environment: 'test',
+        internal_number, notes, seller_nip: NIP, issue_date: '2026-09-10', sale_date: null, xml_storage_path: null, fa3_data: { import: { importJobId: 'dawny' } },
+      }];
+      db.tables.invoice_line_items = [{ id: 'poz-1', invoice_id: 'dawna' }];
+      db.tables.ksef_history_items = [itemRow({ tenant_id: TENANT, direction, invoice_number: NUMER, reason_code: 'repair_content', invoice_id: 'dawna' })];
+
+      await runKsefHistorySyncTenant(event, ctx);
+
+      await expect(m.engine.mock.results[0]!.value).resolves.toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
+      expect(item()).toMatchObject({ status: 'imported', reason_code: 'repaired', invoice_id: 'dawna', attempts: 0 });
+      expect(rows('invoices')).toHaveLength(1);
+      expect(rows('invoices')[0]).toMatchObject({
+        id: 'dawna', internal_number, notes, sale_date: '2026-09-08', xml_storage_path: `${TENANT}/ksef-import/${N}.xml`,
+        fa3_data: { import: { importJobId: 'dawny' }, annotations: { cashMethod: 1, splitPayment: 2 } },
+      });
+      expect(rows('xml_documents')).toEqual([expect.objectContaining({ invoice_id: 'dawna', storage_path: `${TENANT}/ksef-import/${N}.xml` })]);
+    });
   });
 
   it('silnik zapisał fakturę, ale nie oryginał XML (`xml_documents`) — nie `imported`; następny przebieg uzupełnia ją silnikiem i liczy jako pobraną z notatką JPK', async () => {

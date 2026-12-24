@@ -14,7 +14,7 @@ import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { InvoiceOrigin } from '@/lib/flo/functions/import-history';
 import type { ParsedInvoice } from './fa3-parser';
-import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
+import { dawnyNumerZImportu } from './numer-z-importu';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
 import type { ArchivedKsefXml } from './ksef-xml-archive';
@@ -536,8 +536,7 @@ async function insertInvoices(
   // Z-013: import JPK_FA sprzed dekodowania odwołań zapisywał numer dosłownie
   // („FV&#47;1”). Ta sama faktura z ponownego JPK_FA, CSV albo historii KSeF ma
   // „FV/1”, więc bez tego odczytu weszłaby drugi raz (podwójny przychód i VAT).
-  // Tylko faktury z importu: numeru wpisanego ręcznie nie dekodujemy. Importy między
-  // migracją 00065 a zapisem `origin` w silniku mają 'app' i ślad tylko w `notes`.
+  // Tylko faktury z importu: numeru wpisanego ręcznie nie dekodujemy (`dawnyNumerZImportu`).
   if (numbers.length > 0) {
     let dawne: Array<{ id: string; internal_number: string | null; seller_nip: string | null; issue_date: string; ksef_number: string | null; origin: string; notes: string | null }>;
     try {
@@ -556,8 +555,7 @@ async function insertInvoices(
       throw new Error(`Faktury: odczyt duplikatów (numer z odwołaniem): ${error.reason}`);
     }
     for (const row of dawne) {
-      if (row.origin !== 'file_import' && !row.notes?.startsWith('[import]')) continue;
-      const numer = dekodujOdwolaniaXml(row.internal_number ?? '').trim();
+      const numer = dawnyNumerZImportu(row);
       if (numer) rememberNumber(numberKey(numer, row.seller_nip, row.issue_date), row.ksef_number?.trim() || null);
     }
   }
@@ -569,6 +567,7 @@ async function insertInvoices(
     ksef_environment: string | null;
     xml_storage_path: string | null;
     origin: string | null;
+    notes: string | null;
     /** C5b: `fa3_data->annotations` — NULL przy imporcie sprzed C5b. */
     stored_annotations?: unknown;
   };
@@ -579,7 +578,7 @@ async function insertInvoices(
       ksefExisting = await readAllByIdInList('Faktury: odczyt duplikatów (ksef)', ksefNumbers, (values, afterId, limit) => {
         let query = supabase
           .from('invoices')
-          .select('id, ksef_number, internal_number, ksef_status, ksef_environment, xml_storage_path, origin, stored_annotations:fa3_data->annotations')
+          .select('id, ksef_number, internal_number, ksef_status, ksef_environment, xml_storage_path, origin, notes, stored_annotations:fa3_data->annotations')
           .eq('tenant_id', tenantId)
           .eq('direction', invoiceDirection);
         if (invoiceDirection === 'incoming' && ksefEnvironment) {
@@ -637,7 +636,8 @@ async function insertInvoices(
       if (matches?.length) {
         if (source === 'ksef_history') {
           const stored = matches.length === 1 ? matches[0] : null;
-          if (!stored?.id || stored.internal_number?.trim() !== num ||
+          // Z-084: dawny zapis numeru („FV&#47;1”) to ta sama faktura; numeru w bazie nie zmieniamy.
+          if (!stored?.id || (stored.internal_number?.trim() !== num && dawnyNumerZImportu(stored) !== num) ||
               stored.ksef_status !== 'accepted' ||
               stored.ksef_environment !== ksefEnvironment) {
             warnings.push(`${num}: nie można potwierdzić kompletności duplikatu KSeF ${ksefNorm} (nagłówek)`);

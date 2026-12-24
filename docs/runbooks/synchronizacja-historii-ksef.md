@@ -59,6 +59,12 @@ uzupełnienia — pozycja wraca do kolejki i silnik w trybie uzupełnienia (bez
 katalogów) dopisuje brakujące. Nagłówek bez pozycji nie przejdzie jego
 sprawdzenia liczby pozycji i po 3 próbach trafia do operatora (`save_failed`).
 
+**Dawny zapis numeru (Z-084).** Uzupełnienie wymaga tego samego numeru faktury. Numer
+z importu zapisany dawniej z odwołaniem do znaku (`FV&#47;1`) liczy się jak `FV/1`,
+a w bazie zostaje bez zmian. Pozycje, które utknęły na nim wcześniej (`repair_failed`
+albo `save_failed`, szczegół kończy się na „(nagłówek)”), same nie wrócą: po wdrożeniu
+sprawdź je przez `pozycje <firma> blocked <powód>` i zwolnij przez `odblokuj`.
+
 ## 2. Budżet i ustępowanie
 
 KSeF pozwala na (NIP, IP): 20 zapytań o metadane/h i 64 pobrania/h (16/min).

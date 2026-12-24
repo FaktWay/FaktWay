@@ -1,0 +1,17 @@
+import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
+
+/**
+ * Import sprzed Z-013 zapisał numer faktury dosłownie („FV&#47;1”), a KSeF i ponowny
+ * plik podają „FV/1”. Zwraca numer rozkodowany, a `null`, gdy zapis nie ma odwołań
+ * albo faktura nie jest z importu: numeru wpisanego ręcznie nie dekodujemy.
+ *
+ * Importy między migracją 00065 a zapisem `origin` w silniku mają 'app' i ślad tylko
+ * w `notes`. Notatkę klient może zmienić, więc `ksef_import` i `file_import` wystarczą same.
+ */
+export function dawnyNumerZImportu(
+  row: { internal_number: string | null; origin: string | null; notes: string | null },
+): string | null {
+  if (!row.internal_number?.includes('&#')) return null;
+  const zImportu = row.origin === 'ksef_import' || row.origin === 'file_import' || row.notes?.startsWith('[import]');
+  return zImportu ? dekodujOdwolaniaXml(row.internal_number).trim() : null;
+}
