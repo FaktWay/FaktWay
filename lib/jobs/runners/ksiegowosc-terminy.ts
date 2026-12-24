@@ -176,7 +176,8 @@ export async function przypomnijOTerminie(
   const vat = wejscie.vatBiura;
   const mozeZero = vat === undefined ? wejscie.pozycje === null : vat === null || (vat.ok && vat.kwotaGr === 0);
   const vatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && (p.kwotaGr === 0 || (p.kwotaGr === null && mozeZero));
-  if (pozycje.some(vatZero) && (await jpkPrzyjete(admin, tenantId, t.miesiac))) {
+  // Z-112: pozycje sprzed zdań miesiąca biura, bo te nie mają już kwoty 0.
+  if (niezaplacone({ ...wejscie, biuro: undefined }).some(vatZero) && (await jpkPrzyjete(admin, tenantId, t.miesiac))) {
     pozycje = niezaplacone({ ...wejscie, jpkPrzyjete: true });
   }
   if (bladVat) pozycje = pozycje.filter((p) => !(p.rodzaj === 'vat' && p.poZaplacie));

@@ -1334,4 +1334,20 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(await tresc(PIEC_DNI_PRZED_21_12, { ostatniaProba: true })).toBe(`${POCZATEK} Rozliczenia z tym terminem: ryczałt, składki społeczne, składka zdrowotna.`);
     expect(m.sentry).toHaveBeenCalledWith(expect.anything(), SENTRY('kwoty-biura-ostatnia-proba'));
   });
+
+  it('firma bez biura, VAT 0 zł z przyjętym JPK_V7M: ostatnia próba milczy także wtedy, gdy pada dopiero pytanie o miesiąc biura', async () => {
+    vi.stubEnv('JPK_MF_ENV', 'test');
+    firmaBezBiura();
+    m.vat = vatZKwota(0);
+    m.bledyOdDrugiego.add('biuro_klienci');
+    // Bez pliku wychodzi sam termin, bez kwoty 0 zł.
+    m.odczyty = [];
+    expect(await tresc(PIEC_DNI_PRZED_28_12, { ostatniaProba: true })).toContain('Rozliczenia z tym terminem: VAT.');
+    m.tabele.jpk_submissions = [{
+      id: 'w1', tenant_id: FIRMA, rodzaj: 'JPK_V7M', okres: `${LISTOPAD}-01`, cel: 1, srodowisko: 'test', skrot_pliku: 'x', stan: 'przyjeta',
+      deklaracja: { P_38: 0, P_48: 0, P_51: 0, P_62: 0 }, utworzono_o: '2026-12-10T10:00:00Z', zakonczono_o: '2026-12-10T10:05:00Z',
+    }];
+    m.odczyty = [];
+    expect(await tresc(PIEC_DNI_PRZED_28_12, { ostatniaProba: true })).toBeNull();
+  });
 });
