@@ -458,11 +458,14 @@ function zWierszaFaktury(
 ): FakturaEwidencji {
   const pierwotna = pierwotne.dni.get(w.id);
   const rozliczenie = zaliczki.rozliczenia.get(w.id);
-  // Dnia przed otrzymaniem zaliczki baza nie przyjmuje (00268). Gdyby jednak był, zaliczka daje brak w dniu otrzymania, a nie znika z obu lat.
   // Zaliczka do paragonu jest w raporcie kasy ze swojego miesiąca, więc wpisany dzień jej nie przesuwa.
   const fp = isReceiptInvoiceColumns(w.fp_paragon, w.fp);
-  const wykonana = fp ? null : (zaliczki.wykonanaDnia.get(w.id) ?? null);
-  const zlyDzien = wykonana !== null && wykonana < (w.sale_date ?? w.issue_date);
+  const niepelna = zaliczki.nieCalaCena.get(w.id);
+  const wpisany = fp ? null : (zaliczki.wykonanaDnia.get(w.id) ?? niepelna ?? null);
+  // Dnia przed otrzymaniem zaliczki i części ceny baza nie przyjmuje (00268). Gdyby jednak były, brak stoi w dniu wykonania, nie wcześniej
+  // niż dzień samej faktury: tak trafia do roku, który tę zaliczkę czyta, i nie zostaje w zamkniętym miesiącu jej otrzymania.
+  const zlyWpis = wpisany === null ? null : niepelna ? 'nie_cala_cena' : wpisany < (w.sale_date ?? w.issue_date) ? 'zly_dzien' : null;
+  const zDat = kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
   return {
     id: w.id,
     numer: numerFaktury(w),
@@ -480,9 +483,9 @@ function zWierszaFaktury(
     rozliczoneZaliczkiGr: rozliczenie?.wPrzychodzie.kwotaGr ?? 0,
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
-    zaliczkaWykonanaDnia: zlyDzien ? null : wykonana,
+    zaliczkaWykonanaDnia: zlyWpis && wpisany && wpisany < zDat ? zDat : wpisany,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
-    bezPowiazania: zlyDzien ? 'zly_dzien' : !fp && zaliczki.nieCalaCena.has(w.id) ? 'nie_cala_cena' : bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
+    bezPowiazania: zlyWpis ?? bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
     pozycje: zeStawkami.get(w.id) ?? null,
     okres,
   };
@@ -630,7 +633,7 @@ export async function czytajFakturyRoku(
     const [wpisaneDni, stareZaliczki] = await Promise.all([czytajDniWykonania(client, tenantId), zaliczkiSprzedRoku(client, tenantId, srodowisko, od)]);
     // Zaliczka i rozliczenie to nie usługa za okres, więc wśród faktur dołączonych z brzegów roku ich nie ma (`okresyFaktur`).
     const zaliczki = await zaliczkiOkresowe(client, tenantId, srodowisko, [...wiersze, ...stareZaliczki], wpisaneDni);
-    const wykonaneWRoku = stareZaliczki.filter((w) => zaliczki.wykonanaDnia.get(w.id)?.startsWith(String(rok)));
+    const wykonaneWRoku = stareZaliczki.filter((w) => (zaliczki.wykonanaDnia.get(w.id) ?? zaliczki.nieCalaCena.get(w.id))?.startsWith(String(rok)));
     const zBrzegow = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, new Set(wiersze.map((w) => w.id)));
     const pierwotne = await dniPierwotne(client, tenantId, srodowisko, wiersze, zBrzegow);
     const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !pierwotne.faktury.has(w.id));

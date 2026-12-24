@@ -181,8 +181,8 @@ export function uwagiRozliczenia(
 const MAKS_CZEKAJACYCH = 10;
 
 /** Zaliczka bez faktury rozliczającej i bez dnia wykonania. */
-export const zaliczkaCzeka = (f: Parameters<typeof zaliczkaNieJestPrzychodem>[0] & Pick<FakturaEwidencji, 'fp'>): boolean =>
-  !f.fp && zaliczkaNieJestPrzychodem(f) === POWOD_ZALICZKA_CZEKA;
+export const zaliczkaCzeka = (f: Parameters<typeof zaliczkaNieJestPrzychodem>[0] & Pick<FakturaEwidencji, 'fp' | 'bezPowiazania'>): boolean =>
+  !f.fp && !f.bezPowiazania && zaliczkaNieJestPrzychodem(f) === POWOD_ZALICZKA_CZEKA;
 
 /**
  * Zdanie w „Ten miesiąc” i przy pliku JPK: zaliczki do `doDnia`, które czekają na wykonanie, także z poprzednich lat.
@@ -243,8 +243,8 @@ export interface ZaliczkiOkresowe {
    * zaliczkę zamówienia (także bez daty) wyłącza go wszystkim: pełną kwotę zamówienia ma ona, więc przychód jest jeden.
    */
   wykonanaDnia: Map<string, string>;
-  /** Zaliczki z wpisanym dniem, które razem nie dają całej ceny zamówienia: dzień nie działa, a zaliczka daje brak. */
-  nieCalaCena: Set<string>;
+  /** Jak `wykonanaDnia`, ale zaliczki zamówienia nie dają razem całej jego ceny: tego dnia jest brak, a nie przychód. */
+  nieCalaCena: Map<string, string>;
 }
 
 /** Tyle identyfikatorów na jedno zapytanie (długość adresu PostgREST). */
@@ -339,7 +339,7 @@ export async function zaliczkiOkresowe(
   wiersze: ReadonlyArray<{ id: string; invoice_kind: string | null; issue_date: string; sale_date: string | null; currency: string | null; advance_invoice_ids: string[] | null }>,
   wpisane: ReadonlyMap<string, WpisanyDzien> = new Map(),
 ): Promise<ZaliczkiOkresowe> {
-  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), nieCalaCena: new Set() };
+  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), nieCalaCena: new Map() };
   const rozliczoneZamowienia = new Set<string>();
 
   const rozliczajace = wiersze.filter((w) => w.invoice_kind === 'final' && (w.advance_invoice_ids?.length ?? 0) > 0);
@@ -415,7 +415,7 @@ export async function zaliczkiOkresowe(
   for (const [id, w] of wpisane) {
     if (rozliczoneZamowienia.has(w.zamowienie)) continue;
     if (pelne.has(w.zamowienie)) wynik.wykonanaDnia.set(id, w.dzien);
-    else wynik.nieCalaCena.add(id);
+    else wynik.nieCalaCena.set(id, w.dzien);
   }
   return wynik;
 }

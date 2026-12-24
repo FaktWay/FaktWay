@@ -159,8 +159,18 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
       const { kpir, ewidencja } = await ksiegi(2027, [...faktury], [...dni]);
       for (const k of [kpir, ewidencja]) {
         expect(k.wiersze).toEqual([]);
-        expect(k.braki).toContainEqual({ dokument: 'ZAL-1', dzien: '2027-01-10', komunikat: expect.stringMatching(/nie dają razem całej jego ceny.*po zgłoszeniu w Pomocy/) });
+        expect(k.braki).toContainEqual({ dokument: 'ZAL-1', dzien: '2027-02-14', komunikat: expect.stringMatching(/nie dają razem całej jego ceny.*po zgłoszeniu w Pomocy/) });
       }
+    }
+  });
+
+  it('zły wpis przy zaliczce z poprzedniego roku: brak w roku wpisanego dnia, a zdanie nie mówi, że dnia nie znamy', async () => {
+    const czesc = [zaliczka('zal-1', '2026-12-15', 3_000, zamowienie(8_000))];
+    const wystawionaPrzedZaplata = [zaliczka('zal-1', '2026-12-20', 8_000, { sale_date: '2027-01-15' })];
+    for (const [faktury, dzien] of [[czesc, '2027-01-14'], [wystawionaPrzedZaplata, '2027-01-10']] as const) {
+      const { kpir, ewidencja } = await ksiegi(2027, faktury, wykonanie(dzien, 'zal-1'));
+      for (const k of [kpir, ewidencja]) expect([k.wiersze, k.braki.map((b) => [b.dokument, b.dzien])]).toEqual([[], [['ZAL-1', dzien]]]);
+      expect(await zdania(2027, '2027-01-31', faktury, wykonanie(dzien, 'zal-1'))).toBeNull();
     }
   });
 
