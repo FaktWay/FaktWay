@@ -104,7 +104,7 @@ const p38 = async (miesiac: string) => {
   const { wynik } = await vat(miesiac);
   return wynik?.ok ? wynik.naleznyGr / 100 : wynik;
 };
-const adres = (miesiac: string) => ({ searchParams: Promise.resolve({ month: String(Number(miesiac.slice(5))), year: miesiac.slice(0, 4), nadwyzka: '0' }) });
+const adres = (miesiac: string) => ({ searchParams: Promise.resolve({ month: String(Number(miesiac.slice(5))), year: miesiac.slice(0, 4), nadwyzka: '0', firma: T }) });
 const stronaVat = async (miesiac: string) => renderToStaticMarkup(await VatPage(adres(miesiac)));
 const stronaMiesiaca = async (miesiac: string) => renderToStaticMarkup(await TenMiesiacPage(adres(miesiac) as never));
 async function telefon(miesiac: string) {

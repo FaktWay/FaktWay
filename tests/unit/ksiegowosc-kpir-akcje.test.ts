@@ -85,7 +85,13 @@ const supabase = {
   },
 };
 
-const { dodajSpisAction, dodajWpisKpirAction, pobierzJpkPkpirAction, usunSpisAction, usunWpisRecznyAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+const { dodajSpisAction: akcjaDodajSpis, dodajWpisKpirAction: akcjaDodajWpisKpir, pobierzJpkPkpirAction: akcjaPobierzJpkPkpir, usunSpisAction, usunWpisRecznyAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const dodajSpisAction = (dane: Parameters<typeof akcjaDodajSpis>[0]) => akcjaDodajSpis(dane, 'firma-1');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const pobierzJpkPkpirAction = (dane: Parameters<typeof akcjaPobierzJpkPkpir>[0]) => akcjaPobierzJpkPkpir(dane, 'firma-1');
+/** Firma otwartej karty zgodna z aktywną (UX-01). */
+const dodajWpisKpirAction = (dane: Parameters<typeof akcjaDodajWpisKpir>[0]) => akcjaDodajWpisKpir(dane, 'firma-1');
 
 const WPIS = { rodzaj: 'inny' as const, dataPrzychodu: '2026-10-15', dokument: 'NOTA/1', kwota: '123,45', kolumna: 'k8' as const, opis: 'Odsetki' };
 const OSOBA = { imie: 'Jan', nazwisko: 'Testowy', dataUrodzenia: '1980-01-01' };

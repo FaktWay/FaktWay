@@ -6,6 +6,7 @@ import { RiLoader4Line } from '@remixicon/react';
 import { toast } from 'sonner';
 
 import { zapiszProfilPodatkowyAction } from '@/app/actions/ksiegowosc-profil';
+import { useFirmaKarty } from '@/components/dashboard/firma-karty';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -53,6 +54,7 @@ export function UstawieniaPodatkoweForm({
   /** Status VAT z ustawień firmy (D3). */
   statusVat: string;
 }) {
+  const firma = useFirmaKarty();
   const [validFrom, setValidFrom] = useState(domyslnyOd);
   const [forma, setForma] = useState<Forma | ''>(poczatkowa?.forma ?? '');
   const [stawka, setStawka] = useState<string>(poczatkowa?.stawkaDomyslna ? String(poczatkowa.stawkaDomyslna) : '');
@@ -104,7 +106,7 @@ export function UstawieniaPodatkoweForm({
     }
     setBledy({});
     startTransition(async () => {
-      const wynik = await zapiszProfilPodatkowyAction(wejscie());
+      const wynik = await zapiszProfilPodatkowyAction(wejscie(), firma);
       if (wynik.success) {
         toast.success('Ustawienia podatkowe zapisane');
       } else {
