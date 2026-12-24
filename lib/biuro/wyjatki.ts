@@ -14,7 +14,6 @@ import type { DaneKlienta, KosztKlienta } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
-  /** Tyle poprzednich miesięcy to historia firmy. */
   miesiaceHistorii: 6,
   /** Kwota nietypowa: co najmniej 1 000 zł brutto… */
   nietypowaOdGr: 100_000,
@@ -22,7 +21,7 @@ export const PROGI = {
   krotnoscMediany: 3,
   /** …gdy historia ma co najmniej tyle kosztów. */
   minKosztowHistorii: 5,
-  /** Suma sprzedaży albo kosztów zmieniona o więcej procent niż tyle to „uwaga”. */
+  /** „Co się zmieniło”: większa zmiana sumy to „uwaga”. */
   duzaZmianaProc: 50,
 } as const;
 
@@ -40,8 +39,7 @@ export interface WynikWyjatkow {
   bledy: string[];
 }
 
-/** Kwota kosztu w walucie, w której stoi w bazie. */
-export function kwotaKosztu(k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>): string {
+function kwotaKosztu(k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>): string {
   if (k.bruttoGr === null) return 'bez czytelnej kwoty';
   return k.waluta ? formatMoneyPlain(k.bruttoGr / 100, k.waluta) : `${formatMoneyPlain(k.bruttoGr / 100, 'PLN').replace(/ zł$/, '')} w nieustalonej walucie`;
 }
@@ -52,8 +50,7 @@ export function kosztyDoOpisania(koszty: readonly KosztKlienta[], oKtorePytamy: 
 }
 
 /** Podwojona mediana w groszach: przy parzystej liczbie kosztów połowa grosza zostaje liczbą całkowitą. */
-export function podwojonaMediana(kwotyGr: readonly number[]): number | null {
-  if (kwotyGr.length === 0) return null;
+function podwojonaMediana(kwotyGr: readonly number[]): number {
   const rosnaco = [...kwotyGr].sort((a, b) => a - b);
   const gorny = rosnaco.length >> 1;
   const dolny = (rosnaco.length - 1) >> 1;
@@ -103,7 +100,6 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
   return { otwarte: lista.filter((w) => !sprawdzone.has(w.klucz)), bledy };
 }
 
-/** Porównanie na podwojonych groszach, bez ułamków. */
 function nietypowa(k: KosztKlienta, mediana2: number): boolean {
   return k.waluta === 'PLN' && k.bruttoGr !== null && k.bruttoGr >= PROGI.nietypowaOdGr && 2 * k.bruttoGr > PROGI.krotnoscMediany * mediana2;
 }

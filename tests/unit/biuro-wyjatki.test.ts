@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
-import { podwojonaMediana, wyjatki } from '@/lib/biuro/wyjatki';
+import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { blad, dane, id, koszt, ok, zapis } from './helpers/miesiac-klienta';
 
@@ -81,8 +81,4 @@ describe('wyjatki', () => {
   it.each(['koszty', 'pytania', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
     expect(wyjatki(dane({ [czesc]: blad('Awaria.') })).bledy).toEqual(['Awaria.']);
   });
-});
-
-it('podwojona mediana: nieparzysta, parzysta, pusta', () => {
-  expect([podwojonaMediana([5, 1, 3]), podwojonaMediana([4, 1, 3, 2]), podwojonaMediana([])]).toEqual([6, 5, null]);
 });

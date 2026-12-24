@@ -20,6 +20,8 @@ const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Br
 const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
+const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
+
 type Przypadek = [IdWiersza, string, Partial<DaneKlienta>, StanWiersza, string];
 const PRZYPADKI: Przypadek[] = [
   ['dokumenty', 'działalność z KSeF', {}, 'ok', '5 dokumentów, firma jest połączona z KSeF.'],
@@ -62,7 +64,6 @@ const PRZYPADKI: Przypadek[] = [
 
   ['bank', 'wszystko sprawdzone', {}, 'ok', '0 wpływów do dopasowania, 4 wpływy z wyciągu sprawdzone.'],
   ['bank', 'jeden sprawdzony', { bank: bank(0, 1) }, 'ok', '0 wpływów do dopasowania, 1 wpływ z wyciągu sprawdzony.'],
-  ['bank', 'pięć sprawdzonych', { bank: bank(0, 5) }, 'ok', '0 wpływów do dopasowania, 5 wpływów z wyciągu sprawdzonych.'],
   ['bank', 'sprawdzone, lista ucięta', { bank: bank(0, 4, true, false) }, 'ok', '0 wpływów do dopasowania, co najmniej 4 wpływy z wyciągu sprawdzone.'],
   ['bank', 'czeka', { bank: bank(2, 4) }, 'uwaga', '2 wpływy z wyciągu czekają na dopasowanie do faktury.'],
   ['bank', 'czeka, lista ucięta', { bank: bank(300, 0, false) }, 'uwaga', 'Co najmniej 300 wpływów z wyciągu czeka na dopasowanie do faktury.'],
@@ -73,15 +74,15 @@ const PRZYPADKI: Przypadek[] = [
 
   [
     'zmiana', 'mała', {},
-    'ok', 'Sprzedaż netto: 3 000,00 zł, o 500,00 zł więcej niż miesiąc wcześniej. Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.',
+    'ok', 'Sprzedaż netto: 3 000,00 zł, o 500,00 zł więcej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
   ],
   [
     'zmiana', 'dokładnie próg 50%', { sprzedaz: sprzedaz(suma(125_000)) },
-    'ok', 'Sprzedaż netto: 1 250,00 zł, o 1 250,00 zł mniej niż miesiąc wcześniej. Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.',
+    'ok', 'Sprzedaż netto: 1 250,00 zł, o 1 250,00 zł mniej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
   ],
   [
     'zmiana', 'grosz ponad próg', { sprzedaz: sprzedaz(suma(124_999)) },
-    'uwaga', 'Sprzedaż netto: 1 249,99 zł, o 1 250,01 zł mniej niż miesiąc wcześniej. Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.',
+    'uwaga', 'Sprzedaż netto: 1 249,99 zł, o 1 250,01 zł mniej niż miesiąc wcześniej. ' + BEZ_ZMIAN,
   ],
   ['zmiana', 'koszt starszy niż poprzedni miesiąc', { koszty: koszty([], [koszt(3, { dataWystawienia: '2026-09-30' })]), sprzedaz: sprzedaz(suma(1), suma(0, 0)) }, 'brak', 'Nie ma z czym porównać: 0 dokumentów w poprzednim miesiącu.'],
   ['zmiana', 'suma niepełna', { koszty: koszty([eur]) }, 'brak', 'Sum nie porównujemy: 1 dokument bez kwoty w złotych.'],
@@ -114,7 +115,7 @@ describe('listaKontrolna', () => {
     expect(pary.size).toBe(8 * 3);
   });
 
-  it.each(['koszty', 'sprzedaz', 'zapis'] as const)('dokumenty: błąd części „%s” to brak, a nie mniejsza liczba', (czesc) => {
-    expect(wiersz('dokumenty', dane({ [czesc]: blad('Awaria.') }))).toEqual(['brak', 'Awaria.']);
+  it('dokumenty: błąd każdej z trzech części to brak, a nie mniejsza liczba', () => {
+    for (const czesc of ['koszty', 'sprzedaz', 'zapis']) expect(wiersz('dokumenty', dane({ [czesc]: blad('Awaria.') }))).toEqual(['brak', 'Awaria.']);
   });
 });

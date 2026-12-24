@@ -57,14 +57,13 @@ function zNieprzyjetymi(d: DaneKlienta, [stan, zdanie]: Ocena): Ocena {
 
 const zl = (gr: number) => formatPlnPlain(gr / 100);
 
-/** Suma bez ani jednej znanej kwoty to nie zero, więc wtedy jej nie ma. */
+/** Bez ani jednej znanej kwoty nie ma sumy, zamiast zera. */
 function liczbaZSuma(liczba: number, formy: PluralForms, sumaGr: number, rodzaj: 'netto' | 'brutto', bezKwoty: number): string {
   const ile = countLabel(liczba, formy);
   if (bezKwoty === liczba) return `${ile} bez kwoty w złotych`;
   return `${ile} na ${zl(sumaGr)} ${rodzaj}${bezKwoty > 0 ? `, w tym ${bezKwoty} bez kwoty w złotych, poza sumą` : ''}`;
 }
 
-/** Oznaczony komplet zamyka sprawę, a działalność z działającym połączeniem z KSeF go nie potrzebuje. */
 function dokumenty(d: DaneKlienta): Ocena {
   if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
   if (!d.koszty.ok) return ['brak', d.koszty.komunikat];

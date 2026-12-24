@@ -4,9 +4,7 @@
  * Klient z sesji z tą firmą w nagłówku, bez zmiany aktywnej firmy w ciasteczku.
  * Najpierw `moi_klienci_biura()` (00244): firma, której zalogowany nie prowadzi
  * w biurze z aktywnym membership, nie daje żadnego innego odczytu.
- *
- * Każda część ma własny wynik: awaria jednej to brak w jej wierszu, a nie zero
- * i nie pusty ekran.
+ * Każda część ma własny wynik: awaria jednej to brak w jej wierszu, a nie zero.
  */
 
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
@@ -37,7 +35,6 @@ export type Odczyt<T> = { ok: true; dane: T } | { ok: false; komunikat: string }
 
 export interface KosztKlienta {
   id: string;
-  /** RRRR-MM-DD */
   dataWystawienia: string;
   dostawca: string;
   /** Dziesięć cyfr albo `null` (brak NIP-u, numer zagraniczny). */
@@ -59,16 +56,14 @@ export interface SumaSprzedazy {
   liczba: number;
   /** Netto w złotych: korekta jako różnica, faktura rozliczeniowa bez zaliczek. */
   nettoGr: number;
-  /** Faktury, których kwoty w złotych nie znamy; są w `liczba`, nie ma ich w `nettoGr`. */
+  /** Bez znanej kwoty w złotych: są w `liczba`, nie ma ich w `nettoGr`. */
   bezKwoty: number;
   /** Wysłane, offline albo odrzucone: bez przyjęcia w KSeF, poza `liczba` i sumą. */
   nieprzyjete: number;
 }
 
 export interface WplatyMiesiaca {
-  /** Wpływy z tego miesiąca, które czekają na dopasowanie do faktury. */
   czekaja: number;
-  /** Wpływy potwierdzone albo pominięte. */
   rozliczone: number;
   /** Baza oddaje najwyżej 300 czekających i 50 rozstrzygniętych; `false`: liczba może być za mała. */
   czekajaKomplet: boolean;
@@ -76,30 +71,23 @@ export interface WplatyMiesiaca {
 }
 
 export interface DaneKlienta {
-  /** RRRR-MM */
   miesiac: string;
   rodzaj: BiuroKlientRow['rodzaj'];
   ksef: Odczyt<StatusKsef>;
-  /** Bez kopii połączonych z kosztem z KSeF. */
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
   sprzedaz: Odczyt<{ miesiac: SumaSprzedazy; poprzedni: SumaSprzedazy }>;
   pytania: Odczyt<PytanieKlienta[]>;
   bank: Odczyt<WplatyMiesiaca>;
   /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
-  /** `null`: biuro nic jeszcze w tym miesiącu nie zapisało. */
   zapis: Odczyt<BiuroMiesiacRow | null>;
 }
 
 export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
 
-/**
- * @param miesiac RRRR-MM, już sprawdzony (`miesiacBiura`).
- * Flagę panelu sprawdza strona (`wymagajDostepuDoBiura`).
- */
+/** `miesiac` po `miesiacBiura`; flagę panelu sprawdza strona (`wymagajDostepuDoBiura`). */
 export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
   if (!isUuid(tenantId)) return { ok: false, powod: 'brak_dostepu' };
-  // Tabele biura i funkcje z 00244 dojdą do types/database.ts po wgraniu migracji.
   const client = (await createClientForOrg(tenantId)) as unknown as SupabaseClient;
 
   let rodzaj: BiuroKlientRow['rodzaj'];
@@ -121,7 +109,6 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     return { ok: false, powod: 'odczyt' };
   }
 
-  // Jeden odczyt dla kosztów i pytań; jego błąd zgłasza każda z nich.
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
   const [ksef, koszty, sprzedaz, pytania, bank, wyliczenie, zapis] = await Promise.all([

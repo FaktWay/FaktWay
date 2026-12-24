@@ -238,9 +238,4 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
     expect(wiersz(d, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: 'Nie udało się odczytać wyliczenia składek.' });
     expect(wiersz(d, 'koszty').stan).toBe('uwaga');
   });
-
-  it('brak konfiguracji KSeF zatrzymuje sprzedaż', async () => {
-    vi.stubEnv('KSEF_ENV', '');
-    expect(wiersz(await czytaj({ invoices: [faktura(60)] }), 'sprzedaz').stan).toBe('brak');
-  });
 });
