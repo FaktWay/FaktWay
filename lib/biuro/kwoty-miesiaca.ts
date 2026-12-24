@@ -14,6 +14,9 @@
  *   liczą ją od dochodu po ich odjęciu (R-0042-v2), więc zawsze mają „brak”.
  *   Przy ryczałcie zależy od nich tylko próg (R-0041-v1), więc kwota zostaje,
  *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
+ * - Zwolnienia ze składki zdrowotnej (art. 82 ust. 8-9b ustawy o świadczeniach
+ *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
+ *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
@@ -42,7 +45,8 @@ const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.
 export const UWAGA_ZDROWOTNEJ =
   'Pominęliśmy tylko sprzedaż i koszty oznaczone jako rzeczy używane w firmie. Nie wiemy, czy była też inna taka sprzedaż ani czy działalność była w tym roku zawieszona. Jedno i drugie zmienia tę składkę. ' +
   'Próg składki bierzemy z przychodu tego roku. Klient mógł wybrać przychód z poprzedniego roku, a tego nie wiemy. ' +
-  'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy.';
+  'Przyjęliśmy też, że od stycznia zapłacił najwyżej pełne składki społeczne za siebie. Składki za osoby współpracujące, zaległe, zapłacone z góry, zagraniczne albo od wyższej podstawy mogą obniżyć próg, a o nich nie wiemy. ' +
+  'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności albo niski zasiłek macierzyński. Wtedy tej składki może nie być.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -82,11 +86,15 @@ function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
 }
 
 /** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura; `null`: wychodzi. */
-function brakZdrowotnej({ miesiac, profil, zdrowotna }: WynikMiesiaca): string | null {
+function brakZdrowotnej({ miesiac, profil, przychodGr: przychodMiesiacaGr, zdrowotna }: WynikMiesiaca): string | null {
   if (profil.forma !== 'ryczalt') return BRAK_ZDROWOTNEJ_OD_DOCHODU;
   // Przy ryczałcie progi i kwoty są z roku kalendarzowego, także w styczniu (`rokZdrowotnej`).
   const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
   if (!zdrowotna || !parametry) return BEZ_POZYCJI;
+  if (profil.zusEtap === 'etat_obok') {
+    const powod = mozliweZwolnienie(przychodMiesiacaGr, parametry.zus);
+    if (powod !== null) return powod;
+  }
   const przychodGr = zdrowotna.przychodNarastajacoGr;
   const progGr = progNiepewny(przychodGr, Number(miesiac.slice(5, 7)), parametry);
   if (progGr === null) return null;
@@ -97,6 +105,24 @@ function brakZdrowotnej({ miesiac, profil, zdrowotna }: WynikMiesiaca): string |
 }
 
 const zl = (gr: number) => formatPlnPlain(gr / 100);
+
+/**
+ * Etat obok i ryczałt: art. 82 ust. 9b zwalnia ze składki z działalności, gdy
+ * podstawa z etatu jest „nie wyższa niż minimalne wynagrodzenie”, a przychody
+ * z działalności są „w wysokości nie wyższej niż 50 % minimalnego
+ * wynagrodzenia”. Pensji program nie zna, więc mały przychód miesiąca to
+ * „brak”. Bez podpisanej płacy minimalnej (D7) nie wiadomo, który przychód
+ * jest mały, więc „brak” ma każdy.
+ */
+function mozliweZwolnienie(przychodGr: number | null, { liczby, sprawdzila }: ParametryRoku['zus']): string | null {
+  const placaGr = sprawdzila === null ? null : liczby.placaMinimalna.wartosc;
+  if (placaGr !== null && przychodGr !== null && przychodGr * 2 > placaGr) return null;
+  const przychod =
+    placaGr === null || przychodGr === null
+      ? 'małym przychodzie z działalności tej składki może nie być, a nie znamy jeszcze potwierdzonej płacy minimalnej, od której to zależy'
+      : `tak małym przychodzie z działalności (${zl(przychodGr)} w tym miesiącu) tej składki może nie być`;
+  return `Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie i ${przychod}. Trzeba to sprawdzić u klienta.`;
+}
 
 /**
  * Próg, nad którym jest przychód, a po odjęciu pełnych składek za każdy miesiąc
