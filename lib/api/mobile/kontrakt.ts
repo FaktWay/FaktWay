@@ -128,6 +128,9 @@ export const MOBILE_API_ERROR_CODES = [
   // Ręczny eksport (M10d część 2).
   /** 422: eksportu nie zlecono (wstrzymany format, brak urzędu skarbowego, plik niegotowy); `message` to zdanie strony z tym, co zrobić. Porażka techniczna (zapis joba, zdarzenie) to 503 do ponowienia, nie ten kod. */
   'export_refused',
+  // Kwoty od biura (Z-046, typy w `kontrakt-kwoty-biura.ts`).
+  /** 409: biuro wysłało już poprawione kwoty, więc zapłaty za poprzednie nie zapisano; telefon wczytuje kwoty od nowa. */
+  'amounts_changed',
   /** 500, opis z identyfikatorem żądania. */
   'internal_error',
 ] as const;
