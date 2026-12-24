@@ -17,6 +17,7 @@ import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
+import { kosztyPozaKsiegami } from '@/lib/expenses/pojazd-z-ue';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -211,12 +212,14 @@ async function fetchExpensesForExport(
     return query.order('id', { ascending: true }).limit(limit);
   });
 
-  const eligible = await filterExpensesForKsefEnvironment(
+  // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT, a dopóki czeka na rozliczenie, zatrzymuje okres.
+  const pozaKsiegami = await kosztyPozaKsiegami(supabase, params.tenantId, params.periodStart, params.periodEnd);
+  const eligible = (await filterExpensesForKsefEnvironment(
     supabase,
     params.tenantId,
     environment,
     rows,
-  );
+  )).filter((row) => !pozaKsiegami.has(String(row.id)));
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje

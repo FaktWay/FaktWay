@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto';
+
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/**
+ * 00258 na prawdziwej bazie (Z-093): kto zmienia i kto zamyka sprawę samochodu
+ * z innego kraju UE. KLIENT ma biuro A, SAMA nie ma biura, OBCY jest klientem
+ * biura B. „ksiegowa” jest w firmie KLIENT, ale nie w biurze A.
+ */
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const opcje = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+const admin: SupabaseClient = environment
+  ? createClient(environment.url, environment.serviceRoleKey, opcje)
+  : (null as unknown as SupabaseClient);
+
+const uuid = (n: number) => `00930093-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [BIURO_A, BIURO_B, KLIENT, SAMA, OBCY] = [uuid(901), uuid(902), uuid(1), uuid(2), uuid(3)] as const;
+const FIRMY = [KLIENT, SAMA, OBCY];
+const PASS = 'RlsPojazdy2027Aa!';
+const OSOBY = ['wlasciciel', 'administrator', 'pracownik', 'biuro_a', 'biuro_b', 'ksiegowa'] as const;
+type Osoba = (typeof OSOBY)[number];
+const id = {} as Record<Osoba, string>;
+const email = (o: string) => `rls-pojazdy-${o}@ksef-saas.test`;
+
+const sesje = new Map<string, SupabaseClient>();
+async function jako(osoba: Osoba, firma: string = KLIENT): Promise<SupabaseClient> {
+  const klucz = `${osoba}|${firma}`;
+  const gotowa = sesje.get(klucz);
+  if (gotowa) return gotowa;
+  const c = createClient(environment!.url, environment!.anonKey, { ...opcje, global: { headers: { 'x-active-org': firma } } });
+  const { error } = await c.auth.signInWithPassword({ email: email(osoba), password: PASS });
+  if (error) throw error;
+  sesje.set(klucz, c);
+  return c;
+}
+
+async function konto(adres: string): Promise<string> {
+  for (let page = 1; page < 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const hit = data.users.find((u) => u.email?.toLowerCase() === adres);
+    if (hit) return hit.id;
+    if (data.users.length < 1000) break;
+  }
+  const { data, error } = await admin.auth.admin.createUser({ email: adres, password: PASS, email_confirm: true });
+  if (error || !data.user) throw error ?? new Error('createUser');
+  return data.user.id;
+}
+
+async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<string> {
+  const nowy = { id: randomUUID(), ...wiersz };
+  const { error } = await admin.from(tabela).insert(nowy);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+  return nowy.id;
+}
+
+const koszt = (pola: Record<string, unknown> = {}, tenant: string = KLIENT) =>
+  zapisz('expenses', {
+    tenant_id: tenant, created_by: id.wlasciciel, source: 'manual', seller_name: 'Autohaus Muster GmbH', document_number: 'RE-18',
+    issue_date: '2027-01-18', net_amount: 127_500, vat_amount: 0, gross_amount: 127_500, ...pola,
+  });
+const zeZdjecia = (tenant: string = KLIENT) => koszt({ source: 'ocr_photo', ocr_extracted_data: { pojazd_z_ue: true } }, tenant);
+
+async function zmien(osoba: Osoba, expense: string, stan: string, firma: string = KLIENT): Promise<string> {
+  const { data, error } = await (await jako(osoba, firma)).rpc('pojazd_z_ue_zapisz', { p_expense_id: expense, p_stan: stan });
+  return error ? (error.code ?? error.message) : (data as string);
+}
+async function stan(expense: string): Promise<{ stan: string; zmienil: string | null } | null> {
+  const { data, error } = await admin.from('pojazdy_z_ue').select('stan, zmienil').eq('expense_id', expense).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+/** Wiersz dla formularza: [stan, zamyka biuro, może zmienić, może zamknąć]; pusty dla cudzego kosztu. */
+async function widok(osoba: Osoba, expense: string, firma: string = KLIENT): Promise<unknown[]> {
+  const { data, error } = await (await jako(osoba, firma)).rpc('pojazd_z_ue_stan', { p_expense_id: expense });
+  if (error) throw error;
+  return (data as Record<string, unknown>[]).flatMap((w) => [w.stan, w.ma_biuro, w.moze_zmienic, w.moze_zamknac]);
+}
+async function dziennik(expense: string): Promise<unknown[]> {
+  const { data, error } = await admin
+    .from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.eu_vehicle_changed').order('created_at');
+  if (error) throw error;
+  return data.map((w) => [w.user_id, w.metadata]);
+}
+async function sprzatnij() {
+  await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
+  await admin.from('expenses').delete().in('tenant_id', FIRMY);
+  await admin.from('memberships').delete().in('organization_id', FIRMY);
+}
+
+describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie', () => {
+  beforeAll(async () => {
+    for (const o of OSOBY) id[o] = await konto(email(o));
+    await sprzatnij();
+    const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
+    if (osoby.error) throw osoby.error;
+    const firmy = await admin.from('tenants').upsert([
+      { id: KLIENT, nip: '9930000096', name: 'Klient biura A' },
+      { id: SAMA, nip: '9930000104', name: 'Firma bez biura' },
+      { id: OBCY, nip: '9930000110', name: 'Klient biura B' },
+    ]);
+    if (firmy.error) throw firmy.error;
+    const czlonkowie: [string, Osoba, string][] = [
+      [KLIENT, 'wlasciciel', 'owner'], [KLIENT, 'administrator', 'admin'], [KLIENT, 'pracownik', 'member'],
+      [KLIENT, 'biuro_a', 'accountant'], [KLIENT, 'ksiegowa', 'accountant'],
+      [SAMA, 'wlasciciel', 'owner'], [OBCY, 'biuro_b', 'accountant'],
+    ];
+    for (const [firma, osoba, role] of czlonkowie) {
+      await zapisz('memberships', { organization_id: firma, user_id: id[osoba], role, status: 'active' });
+    }
+    await zapisz('biura', { id: BIURO_A, nazwa: 'Biuro testowe A' });
+    await zapisz('biura', { id: BIURO_B, nazwa: 'Biuro testowe B' });
+    await zapisz('biuro_pracownicy', { biuro_id: BIURO_A, user_id: id.biuro_a, rola: 'pracownik' });
+    await zapisz('biuro_pracownicy', { biuro_id: BIURO_B, user_id: id.biuro_b, rola: 'pracownik' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: KLIENT, rodzaj: 'dzialalnosc' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_B, tenant_id: OBCY, rodzaj: 'spolka' });
+  }, 60_000);
+
+  beforeEach(async () => {
+    await admin.from('expenses').delete().in('tenant_id', FIRMY);
+  });
+  afterAll(sprzatnij);
+
+  it('koszt ze znakiem z odczytu ma sprawę od razu, a zwykły koszt jej nie ma', async () => {
+    expect(await stan(await zeZdjecia())).toEqual({ stan: 'czeka', zmienil: null });
+    expect(await stan(await koszt())).toBeNull();
+    expect(await stan(await koszt({ source: 'ocr_photo', ocr_extracted_data: { pojazd_z_ue: 'true', currency: 'EUR' } }))).toBeNull();
+  });
+
+  it.each(['wlasciciel', 'administrator', 'biuro_a', 'ksiegowa'] as const)('%s włącza i wyłącza przełącznik, a dziennik mówi kto', async (osoba) => {
+    const k = await koszt();
+    expect(await zmien(osoba, k, 'czeka')).toBe('zapisano');
+    expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: id[osoba] });
+    expect(await zmien(osoba, k, 'zwykly')).toBe('zapisano');
+    expect(await dziennik(k)).toEqual([
+      [id[osoba], { z: 'zwykly', na: 'czeka' }],
+      [id[osoba], { z: 'czeka', na: 'zwykly' }],
+    ]);
+  });
+
+  it('w firmie z biurem zamyka tylko jego pracownik, a klient załatwionej sprawy nie rusza', async () => {
+    const k = await zeZdjecia();
+    for (const osoba of ['wlasciciel', 'administrator', 'ksiegowa'] as const) expect(await zmien(osoba, k, 'zalatwione')).toBe('tylko_biuro');
+    expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    expect(await zmien('biuro_a', k, 'zalatwione')).toBe('zapisano');
+    expect(await zmien('wlasciciel', k, 'zwykly')).toBe('tylko_biuro');
+    expect(await zmien('wlasciciel', k, 'czeka')).toBe('tylko_biuro');
+    expect(await stan(k)).toEqual({ stan: 'zalatwione', zmienil: id.biuro_a });
+    expect(await zmien('biuro_a', k, 'czeka')).toBe('zapisano');
+  });
+
+  it('biuro, którego nikt nie ma już w firmie dostępu, nie blokuje: zamyka właściciel', async () => {
+    const k = await zeZdjecia();
+    const czlonek = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', KLIENT).eq('user_id', id.biuro_a);
+    expect((await czlonek('suspended')).error).toBeNull();
+    try {
+      expect(await widok('wlasciciel', k)).toEqual(['czeka', false, true, true]);
+      expect(await zmien('wlasciciel', k, 'zalatwione')).toBe('zapisano');
+    } finally {
+      await czlonek('active');
+    }
+    const biuro = async (osoba: Osoba, firma: string) => (await (await jako(osoba, firma)).rpc('pojazd_z_ue_zamyka_biuro', { p_tenant: KLIENT })).data;
+    expect([await biuro('wlasciciel', KLIENT), await biuro('biuro_b', OBCY)]).toEqual([true, null]);
+  });
+
+  it('w firmie bez biura zamyka właściciel, ale tylko sprawę, która czeka', async () => {
+    const k = await koszt({}, SAMA);
+    expect(await zmien('wlasciciel', k, 'zalatwione', SAMA)).toBe('nie_czeka');
+    expect(await zmien('wlasciciel', k, 'czeka', SAMA)).toBe('zapisano');
+    expect(await zmien('wlasciciel', k, 'zalatwione', SAMA)).toBe('zapisano');
+    expect(await widok('wlasciciel', k, SAMA)).toEqual(['zalatwione', false, true, true]);
+  });
+
+  it('zwykły pracownik, inna firma i koszt z KSeF: odmowa bez zapisu', async () => {
+    const k = await zeZdjecia();
+    expect(await zmien('pracownik', k, 'zwykly')).toBe('42501');
+    expect(await zmien('biuro_b', k, 'zalatwione', OBCY)).toBe('42501');
+    expect(await zmien('wlasciciel', k, 'zwykly', SAMA)).toBe('42501');
+    expect(await zmien('wlasciciel', await koszt({ source: 'ksef_inbox' }), 'czeka')).toBe('42501');
+    expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    expect(await widok('pracownik', k)).toEqual(['czeka', true, false, false]);
+    expect(await widok('biuro_b', k, OBCY)).toEqual([]);
+  });
+
+  it('dwa kliknięcia naraz zostawiają jeden stan i jeden wpis w dzienniku', async () => {
+    const k = await koszt();
+    const wyniki = await Promise.all([zmien('wlasciciel', k, 'czeka'), zmien('administrator', k, 'czeka'), zmien('biuro_a', k, 'czeka')]);
+    expect(wyniki.sort()).toEqual(['bez_zmian', 'bez_zmian', 'zapisano']);
+    expect(await dziennik(k)).toHaveLength(1);
+  });
+
+  it('„Zgadza się”, opis kosztu i „Uwzględnij w KPiR” nie zamykają sprawy', async () => {
+    const k = await zeZdjecia();
+    const { error } = await (await jako('wlasciciel'))
+      .from('expenses').update({ is_reviewed: true, is_deductible: false, category_label: 'Pozostałe wydatki' }).eq('id', k);
+    expect(error).toBeNull();
+    expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+  });
+
+  it('odczyt do ksiąg: tylko własna firma i okres, a zapis wprost do tabeli odmawia', async () => {
+    const k = await zeZdjecia();
+    const u = await jako('wlasciciel');
+    expect(await czytajPojazdyZUe(u, KLIENT, '2027-01-01', '2027-01-31')).toEqual([{ expenseId: k, stan: 'czeka', data: '2027-01-18', dokument: 'RE-18' }]);
+    expect(await czytajPojazdyZUe(u, KLIENT, '2027-02-01', '2027-02-28')).toEqual([]);
+    expect(await czytajPojazdyZUe(await jako('biuro_b', OBCY), KLIENT, '2027-01-01', '2027-01-31')).toEqual([]);
+    expect((await u.from('pojazdy_z_ue').update({ stan: 'zalatwione' }).eq('expense_id', k)).error?.code).toBe('42501');
+    expect((await u.from('pojazdy_z_ue').insert({ expense_id: await koszt(), tenant_id: KLIENT })).error?.code).toBe('42501');
+  });
+});

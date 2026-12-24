@@ -1,0 +1,213 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { getCosts } from '@/lib/dashboard/costs';
+import type { Row, Tables } from '@/lib/demo/fake-postgrest';
+import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
+import { ODMOWA_POJAZDU_Z_UE, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
+import { getKpirData } from '@/lib/reports/kpir-data';
+
+/**
+ * Z-093, reguła R-0095-v7: samochód od sprzedawcy z innego kraju UE nie wchodzi
+ * do KPiR ani do odliczenia VAT, a dopóki czeka, miesiąc ma „brak” z powodem.
+ * Prawdziwe odczyty na atrapie PostgREST-a. Sprawę zakłada i zmienia baza
+ * (tests/rls-pojazdy-z-ue.test.ts).
+ */
+const FIRMA = 'firma-a';
+const SKALA: WersjaProfilu = {
+  id: 'p1', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false,
+};
+/** 30 000 EUR po kursie NBP 4,2500. */
+const CENA_PLN = 127_500;
+
+const koszt = (id: string, pola: Row = {}): Row => ({
+  id, tenant_id: FIRMA, source: 'manual', ksef_invoice_id: null, issue_date: '2027-01-20', document_number: `FV/${id}`, document_type: 'invoice',
+  seller_name: 'Dostawca', seller_nip: null, seller_address: null, net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23,
+  kpir_column: 'col_13', category_label: 'Usługi obce', is_deductible: true, is_reviewed: true, ocr_extracted_data: null, ...pola,
+});
+/** Zdjęcie faktury z Niemiec z 18.01.2027, tak jak zapisuje je process-ocr. */
+const samochod = (pola: Row = {}): Row => koszt('auto', {
+  source: 'ocr_photo', issue_date: '2027-01-18', document_number: 'RE-2027-18', seller_name: 'Autohaus Muster GmbH',
+  net_amount: CENA_PLN, vat_amount: 0, gross_amount: CENA_PLN, vat_deductible_amount: 0, is_reviewed: false,
+  ocr_extracted_data: { currency: 'EUR', gross_amount: 30_000, seller_country: 'DE', vehicle_purchase: true, fx: { currency: 'EUR', mid: 4.25 }, pojazd_z_ue: true },
+  ...pola,
+});
+
+let tabele: Tables;
+let zBiurem: boolean;
+const sprawa = (stan: string, expense_id = 'auto', tenant_id = FIRMA): Row => ({ id: `s-${expense_id}`, expense_id, tenant_id, stan });
+
+/** Tabela z filtrami, od których zależy wynik; pozostałe metody (`or`, `is`, `not`) dotyczą tylko pustej sprzedaży. */
+function zapytanie(tabela: string) {
+  let wynik = tabele[tabela] ?? [];
+  let limit = Infinity;
+  const porownaj = (test: (a: string, b: string) => boolean) => (k: string, v: unknown) => zostaw((w) => test(String(w[k]), String(v)));
+  const zostaw = (test: (w: Row) => boolean) => {
+    wynik = wynik.filter(test);
+    return q;
+  };
+  const metody: Record<string, unknown> = {
+    eq: (k: string, v: unknown) => zostaw((w) => w[k] === v),
+    in: (k: string, v: unknown[]) => zostaw((w) => v.includes(w[k])),
+    gt: porownaj((x, y) => x > y), gte: porownaj((x, y) => x >= y), lt: porownaj((x, y) => x < y), lte: porownaj((x, y) => x <= y),
+    order: (k: string) => {
+      wynik = [...wynik].sort((x, y) => String(x[k]).localeCompare(String(y[k])));
+      return q;
+    },
+    limit: (n: number) => {
+      limit = n;
+      return q;
+    },
+    single: async () => ({ data: wynik[0] ?? null, error: null }),
+    maybeSingle: async () => ({ data: wynik[0] ?? null, error: null }),
+    then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: wynik.slice(0, limit), count: wynik.length, error: null }).then(ok),
+  };
+  const q: Record<string, unknown> = new Proxy(metody, { get: (m, k: string) => m[k] ?? (() => q) });
+  return q;
+}
+
+function klient() {
+  return {
+    from: zapytanie,
+    rpc: async (nazwa: string, a: { p_tenant: string }) => {
+      if (nazwa !== 'pojazd_z_ue_zamyka_biuro' || a.p_tenant !== FIRMA) throw new Error(nazwa);
+      return { data: zBiurem, error: null };
+    },
+  };
+}
+const sesja = () => klient() as unknown as SupabaseClient;
+
+async function kpir(rok = 2027) {
+  const wynik = await czytajKpir(sesja(), FIRMA, rok, { wersje: [SKALA] });
+  if (!wynik.ok) throw new Error(wynik.komunikat);
+  return { koszty: wynik.kpir.wiersze.map((w) => [w.dowod, w.kwoty.k13]), braki: wynik.kpir.braki };
+}
+const eksport = (od = '2027-01-01', doDnia = '2027-01-31') =>
+  fetchInvoicesForExport(
+    { tenantId: FIRMA, periodStart: od, periodEnd: doDnia, direction: 'both', includeExpenses: true, includeCorrections: true },
+    klient() as unknown as Parameters<typeof fetchInvoicesForExport>[1],
+  );
+
+beforeEach(() => {
+  vi.stubEnv('KSEF_ENV', 'test');
+  zBiurem = true;
+  tabele = {
+    tenants: [{ id: FIRMA, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null }],
+    expenses: [samochod(), koszt('zwykly')],
+    pojazdy_z_ue: [sprawa('czeka')],
+    invoices: [], invoice_line_items: [], tax_settlements: [], ledger_inventory_counts: [], ledger_manual_entries: [], jpk_submissions: [],
+  };
+});
+afterEach(() => vi.unstubAllEnvs());
+
+const ZWYKLY = ['FV/zwykly', 10_000];
+
+describe('samochód z Niemiec za 30 000 EUR z 18.01.2027 czeka na rozliczenie', () => {
+  it('KPiR: ceny nie ma w kosztach, a styczeń ma brak z dokumentem i powodem', async () => {
+    const { koszty, braki } = await kpir();
+    expect(koszty).toEqual([ZWYKLY]);
+    expect(braki).toEqual([{ dzien: '2027-01-18', dokument: 'RE-2027-18', komunikat: expect.stringContaining('RE-2027-18 z 18.01.2027') }]);
+  });
+
+  it('VAT i eksport stycznia odmawiają z tym samym powodem, a luty i grudzień liczą się jak zawsze', async () => {
+    await expect(eksport()).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+    expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toMatchObject({ ok: false, komunikat: expect.stringContaining('RE-2027-18') });
+    expect((await eksport('2027-02-01', '2027-02-28')).expenses).toEqual([]);
+    expect((await eksport('2026-12-01', '2026-12-31')).expenses).toEqual([]);
+  });
+
+  it('firma zwolniona z VAT dalej jest zwolniona, a nie „z brakiem VAT”', async () => {
+    tabele.tenants[0]!.vat_exemption_basis = 'Art. 113 ust. 1 ustawy o VAT';
+    expect(await czytajVat(sesja(), FIRMA, '2027-01', 0)).toMatchObject({ ok: false, zwolniona: true });
+  });
+
+  it('koszt i sprawa zapisane w trakcie odczytu: cena nie wchodzi do KPiR bez braku', async () => {
+    tabele.pojazdy_z_ue = [];
+    const baza = klient();
+    const wTrakcie = { ...baza, from: (t: string) => {
+      const q = baza.from(t);
+      if (t === 'expenses') tabele.pojazdy_z_ue = [sprawa('czeka')];
+      return q;
+    } };
+    const wynik = await czytajKpir(wTrakcie as unknown as SupabaseClient, FIRMA, 2027, { wersje: [SKALA] });
+    expect(wynik.ok && wynik.kpir.braki.map((b) => b.dokument)).toEqual(['RE-2027-18']);
+  });
+
+  it('raport KPiR jest wstrzymany, a koszt nie jest w tabeli', async () => {
+    const raport = await getKpirData(klient() as never, FIRMA, { month: '1', year: '2027' } as never, new Date('2027-02-10T10:00:00Z'));
+    expect(raport.currencyBlocked).toContain(ODMOWA_POJAZDU_Z_UE);
+    expect(raport.expenses.map((e) => e.id)).toEqual(['zwykly']);
+  });
+
+  it('karty kosztów: pieniądze wyszły, ale to nie koszt ani VAT do odliczenia', async () => {
+    tabele.expenses = [samochod({ vat_amount: 1_000, vat_deductible_amount: 1_000 })];
+    const [wpis] = await getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' });
+    expect(wpis).toMatchObject({ cost: 0, vatDeductible: 0, outflow: CENA_PLN });
+  });
+
+  it.each([
+    ['„Zgadza się” i opisanie kosztu', { is_reviewed: true, category_label: 'Pozostałe wydatki', kpir_column: 'col_13' }],
+    ['wyłączone „Uwzględnij w KPiR”', { is_deductible: false, is_reviewed: true }],
+    ['bez kursu NBP, w euro, bez potwierdzonych złotych', { gross_amount: 30_000, ocr_extracted_data: { currency: 'EUR', pojazd_z_ue: true } }],
+  ])('%s: sprawa dalej czeka', async (_nazwa, pola) => {
+    tabele.expenses = [samochod(pola), koszt('zwykly')];
+    const { koszty, braki } = await kpir();
+    expect(koszty).toEqual([ZWYKLY]);
+    expect(braki.map((b) => b.dokument)).toEqual(['RE-2027-18']);
+    await expect(eksport()).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+  });
+});
+
+it('po załatwieniu brak znika, a kosztów ani VAT nie przybywa', async () => {
+  tabele.pojazdy_z_ue = [sprawa('zalatwione')];
+  expect(await kpir()).toEqual({ koszty: [ZWYKLY], braki: [] });
+  expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+  expect((await czytajVat(sesja(), FIRMA, '2027-01', 0)).ok).toBe(true);
+});
+
+describe('koszt wpisany ręcznie i przełącznik', () => {
+  it('oznaczony czeka tak samo, a wyłączony przełącznik przywraca zwykły koszt', async () => {
+    tabele.expenses = [koszt('reczny', { net_amount: 50_000, vat_amount: 0, gross_amount: 50_000, vat_deductible_amount: 0 })];
+    tabele.pojazdy_z_ue = [sprawa('czeka', 'reczny')];
+    expect(await kpir()).toMatchObject({ koszty: [], braki: [{ dokument: 'FV/reczny' }] });
+    tabele.pojazdy_z_ue = [sprawa('zwykly', 'reczny')];
+    expect(await kpir()).toEqual({ koszty: [['FV/reczny', 5_000_000]], braki: [] });
+    expect((await eksport()).expenses).toHaveLength(1);
+  });
+
+  it('sprawa innej firmy niczego nie zmienia', async () => {
+    tabele.pojazdy_z_ue = [sprawa('czeka', 'zwykly', 'firma-b')];
+    expect((await kpir()).koszty).toContainEqual(ZWYKLY);
+  });
+});
+
+it('ryczałt nie prowadzi KPiR, więc sprawa nie daje w niej braku', async () => {
+  const wynik = await czytajKpir(sesja(), FIRMA, 2027, { wersje: [{ ...SKALA, forma: 'ryczalt' }] });
+  expect(wynik.ok && wynik.kpir.braki.filter((b) => b.dokument === 'RE-2027-18')).toEqual([]);
+});
+
+it('błąd odczytu spraw to błąd, nie zwykły koszt', async () => {
+  const baza = klient();
+  const odmowa = { select: () => odmowa, eq: () => odmowa, in: async () => ({ data: null, error: { message: 'x' } }) };
+  const zBledem = { ...baza, from: (t: string) => (t === 'pojazdy_z_ue' ? odmowa : baza.from(t)) } as unknown as SupabaseClient;
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect((await czytajKpir(zBledem, FIRMA, 2027, { wersje: [SKALA] })).ok).toBe(false);
+});
+
+describe('treść powodu (NZ-TRESC-04)', () => {
+  /** Wyrażenia z tests/filtr/niezmienniki/braki-dubel.test.ts. */
+  const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|musicie|powinieneś|powinnaś|powinniście|należy(?!\s+do\s+[^\d\s])|zalecamy|radzimy|wybierz\p{L}*|opłaca się|lepiej|najkorzystniej\p{L}*|uzupełnij|sprawdź|dodaj|wpisz|zmień|kliknij|przejdź|otwórz|zostaw|wyłącz|włącz|przygotuj|napisz|zapisz|skontaktuj|pamiętaj|ustaw|podaj|złóż|prześlij|wyślij|popraw|zaznacz)(?![\p{L}])/iu;
+  it.each([true, false])('biuro: %s', (zBiurem) => {
+    const powod = powodPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, zBiurem);
+    expect(powod).not.toMatch(ZAKAZANE);
+    expect(powod).not.toMatch(/[—–]/);
+    expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/Koszt za samochód z innego kraju UE/);
+    expect(powod).toMatch(/kosztach.*VAT.*nie liczymy/);
+    expect(powod).toContain('tylko 14 dni');
+    // Bez biura powód mówi, co przygotować dla księgowej; z biurem mówi, kto to zamyka.
+    expect(powod).toContain(zBiurem ? 'biuro rachunkowe' : 'Księgowej potrzebne są: faktura, umowa, dzień odbioru');
+  });
+});

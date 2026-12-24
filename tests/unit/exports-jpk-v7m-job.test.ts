@@ -10,6 +10,8 @@ const db = vi.hoisted(() => ({
   email: 'wlasciciel@example.test' as string | null,
   uploads: [] as string[],
   invoiceLookupError: null as { message: string } | null,
+  bladDanych: null as Error | null,
+  zapisy: [] as unknown[],
 }));
 
 function builder(table: string) {
@@ -19,7 +21,10 @@ function builder(table: string) {
     eq: () => q,
     in: () => q,
     limit: () => q,
-    update: () => q,
+    update: (w: unknown) => {
+      db.zapisy.push(w);
+      return q;
+    },
     upsert: () => q,
     single: async () => ({
       data: {
@@ -76,7 +81,7 @@ vi.mock('@/lib/exports/suspended-formats', async (orig) => {
 });
 vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
   ...(await orig<typeof import('@/lib/exports/data-fetcher')>()),
-  fetchInvoicesForExport: async () => ({
+  fetchInvoicesForExport: async () => db.bladDanych ? Promise.reject(db.bladDanych) : ({
     issuer: { nip: '5260001246', name: 'Moja Firma' },
     issuedInvoices: [
       {
@@ -101,7 +106,8 @@ vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
 import { attachKsefNumbers } from '@/lib/exports/data-fetcher';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTaxpayerEmail } from '@/lib/exports/taxpayer-email';
-import { runExportsGenerate } from '@/lib/jobs/runners/exports-generate';
+import { PojazdZUeCzekaError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { onExportsGenerateExhausted, runExportsGenerate } from '@/lib/jobs/runners/exports-generate';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
@@ -140,6 +146,19 @@ describe('job eksportu JPK_V7M(3)', () => {
     await expect(run).rejects.toMatchObject({ name: 'NonRetriableError' });
     await expect(run).rejects.toThrow(/e-mail podatnika/);
     expect(db.uploads).toEqual([]);
+  });
+
+  it('samochód z innego kraju UE czeka (Z-093): koniec bez ponawiania, a klient widzi powód', async () => {
+    const powod = powodPojazduZUe({ data: '2026-08-18', dokument: 'RE-18' }, true);
+    db.bladDanych = new PojazdZUeCzekaError(powod);
+    try {
+      const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
+      expect(blad).toMatchObject({ name: 'NonRetriableError', message: powod });
+      await onExportsGenerateExhausted(blad as Error, { exportJobId: 'job-1' });
+      expect(db.zapisy.at(-1)).toMatchObject({ status: 'failed', error_message: powod });
+    } finally {
+      db.bladDanych = null;
+    }
   });
 
   it('bez urzędu: koniec bez ponawiania', async () => {

@@ -4,6 +4,7 @@ import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard/ksef-invoice-cost';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
+import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
@@ -155,6 +156,9 @@ export async function getCosts(
   visible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
+  // Z-093: samochód z innego kraju UE to wydane pieniądze (`outflow`), ale nie koszt ani VAT do odliczenia.
+  const zUe = new Set((await czytajPojazdyZUe(supabase, tenantId, range.from, range.toExclusive)).map((p) => p.expenseId));
+
   return visible.map((row) => ({
     id: row.id,
     issueDate: row.issue_date,
@@ -166,10 +170,10 @@ export async function getCosts(
       ? row.seller_name
       : null,
     // PIT bez zmian do odpowiedzi księgowej (krok 1.3): paragon z NIP z 2027 r. dalej netto.
-    cost: kpirCostAmount(row),
+    cost: zUe.has(row.id) ? 0 : kpirCostAmount(row),
     outflow: Number(row.gross_amount ?? 0),
     // Ta sama reguła co JPK_V7M: rodzaj (paragon z NIP ze zdjęcia z odczytu OCR) i data wystawienia.
-    vatDeductible: documentAllowsVatDeduction({ documentType: costDocumentType(row), issueDate: row.issue_date, grossAmount: row.gross_amount })
+    vatDeductible: !zUe.has(row.id) && documentAllowsVatDeduction({ documentType: costDocumentType(row), issueDate: row.issue_date, grossAmount: row.gross_amount })
       ? Number(row.vat_deductible_amount ?? 0)
       : 0,
     categoryLabel: typeof row.category_label === 'string' && row.category_label.trim()
