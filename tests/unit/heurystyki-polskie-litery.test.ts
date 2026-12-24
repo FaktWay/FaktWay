@@ -201,6 +201,21 @@ describe('dotychczasowe słowa bez zmian', () => {
     });
   });
 
+  // Od firmy gastronomicznej „pokój” i „hotel” to miejsce dostawy, a sam posiłek nie jest kosztem w KPiR.
+  it.each([
+    ['Catering Testowy', ['Obiad', 'Dostawa: pokój 12'], 'Reprezentacja'],
+    ['Catering Testowy', ['Obiad firmowy', 'Dostawa: Hotel Testowy'], 'Reprezentacja'],
+    ['Kawiarnia Testowa', ['Kolacja', 'Pokój 204'], 'Reprezentacja'],
+    ['Mleczny Bar', ['Śniadanie', 'Pokój 204'], 'Reprezentacja'],
+    ['Bar „Pod Lipą”', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
+    ['Restauracje Testowe', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
+    ['Sieć Restauracji Testowych', ['Obiad', 'Pokój 204'], 'Reprezentacja'],
+    ['Kawiarnia Testowa', ['Usługa noclegowa', 'Śniadanie'], 'Podróże służbowe'],
+    ['Kawiarnia Testowa', ['Doba hotelowa', 'Kolacja'], 'Podróże służbowe'],
+  ])('firma gastronomiczna „%s” z pozycjami %j to %s', (sprzedawca, pozycje, oczekiwana) => {
+    expect(klasyfikuj(sprzedawca, pozycje)?.category_label).toBe(oczekiwana);
+  });
+
   it.each(['boltów', 'uberów', 'dieselów', 'internetów', 'prądów', 'hotelów'])(
     'forma „%s” świadomie nie jest na liście',
     (forma) => {

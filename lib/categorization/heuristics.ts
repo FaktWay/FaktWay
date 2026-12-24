@@ -133,11 +133,14 @@ function calyWyraz(wzorce: readonly string[]): RegExp {
  * niczego nie podpowiadają (remont, meble). Nie ma na niej „hotelu”, bo
  * „kolacja w hotelu” to miejsce posiłku, a nie nocleg.
  */
-const NOCLEG = calyWyraz([
+const NOCLEG_PEWNY = calyWyraz([
   'nocleg', 'noclegi', 'noclegu', 'noclegów',
   '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób|dobę) (?:(?:noclegow|hotelow)(?:a|e|ych|ej|ą)|hotelarsk(?:a|ie|ich|iej|ą))',
-  'pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty',
 ]);
+/** Od firmy gastronomicznej to może być miejsce dostawy („Obiad, pokój 12”), więc tam nie wystarcza. */
+const NOCLEG_MIEJSCE = calyWyraz(['pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pensjonaty']);
+/** Odmiana „restauracji” w nazwie sprzedawcy; samo „restauracja” jest w regule. */
+const RESTAURACJE = calyWyraz(['restauracji', 'restaurację', 'restauracje']);
 const POSILEK = calyWyraz(['obiad', 'obiadów', 'kolacja', 'śniadanie']);
 
 const doslownie = (slowo: string) => slowo.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
@@ -152,6 +155,7 @@ const REGULY = HEURISTIC_RULES.map((rule) => ({
 }));
 
 const PODROZE = HEURISTIC_RULES.find((rule) => rule.category_label === 'Podróże służbowe')!;
+const REPREZENTACJA = REGULY.find(({ rule }) => rule.category_label === 'Reprezentacja')!;
 
 /** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */
 function ujednolic(tekst: string | null | undefined): string {
@@ -172,10 +176,15 @@ export function classifyByHeuristics(
   const pola = [sprzedawca, ...(data.line_items?.map((l) => ujednolic(l.name)) ?? [])].filter(Boolean);
   const searchText = pola.join(' ');
 
-  const noclegZPosilkiem = NOCLEG.test(searchText) && POSILEK.test(searchText);
+  const { krotkie: bar } = REPREZENTACJA.rule;
+  const gastronomia =
+    REPREZENTACJA.dotychczasowe.test(sprzedawca) || RESTAURACJE.test(sprzedawca) ||
+    bar?.pole.test(sprzedawca) || bar?.sprzedawca?.test(sprzedawca);
+  const nocleg = NOCLEG_PEWNY.test(searchText) || (!gastronomia && NOCLEG_MIEJSCE.test(searchText));
+  const noclegZPosilkiem = nocleg && POSILEK.test(searchText);
 
   const dawna = REGULY.find((regula) => regula.dotychczasowe.test(searchText));
-  const wygrywaNocleg = noclegZPosilkiem && (!dawna || dawna.rule.category_label === 'Reprezentacja');
+  const wygrywaNocleg = noclegZPosilkiem && (!dawna || dawna === REPREZENTACJA);
   const nowa = () =>
     REGULY.find(
       ({ rule: { krotkie, noweBezObok }, nowe }) =>

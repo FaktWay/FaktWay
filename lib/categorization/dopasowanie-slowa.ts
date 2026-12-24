@@ -30,7 +30,7 @@ const PALIWO_W_NAZWIE =
   /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|orlenu?|lotosu?|shell|circle ?k|bp|amic)(?![\p{L}\p{M}])/u;
 /** Paliwo w pozycji: także nazwy z paragonu. „ON” tylko na początku, bo „roll on” i „on-line” to nie paliwo. */
 const PALIWO_W_POZYCJI =
-  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|autogaz|olej napędowy|diesel|pb ?9[58]|eurosuper|verva)(?![\p{L}\p{M}])|^(?:(?:tankowanie|zakup|dostawa|olej) )?on(?![\p{L}\p{M}-])/u;
+  /(?<![\p{L}\p{M}])(?:(?:paliw|benzyn)\p{L}*|lpg|autogaz|olej napędowy|(?:eko)?diesel|pb[ -]?9[58]|eurosuper|verva)(?![\p{L}\p{M}])|^(?:(?:tankowanie|zakup|dostawa|olej) )?on(?![\p{L}\p{M}-])/u;
 
 /** „Stacja” sama nie znaczy paliwa: jest też stacja narciarska i kontroli pojazdów. */
 export function maPaliwoObok(nazwa: string, pozycje: readonly string[]): boolean {
