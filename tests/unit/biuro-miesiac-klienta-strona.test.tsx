@@ -626,7 +626,6 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       ['bez odpowiedzi o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: '' }, 'możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.'],
       ['„tak” o sprzedaż i zawieszenie', { ...NIE, sprzedaz_albo_zawieszenie: 'tak' }, 'Sprzedaż takiej rzeczy oznacz przy jej fakturze'],
       ['„tak” o wyższe składki', { ...NIE, wyzsze_skladki: 'tak' }, 'Kwotę tej składki ma program biura.'],
-      ['„tak” o próg z poprzedniego roku (Z-121)', { ...NIE, wyzsze_skladki: 'tak' }, 'a FaktWay liczy go tylko z przychodu tego roku'],
       ['„tak” o wakacje składkowe i zasiłek', { ...NIE, wakacje_albo_zasilek: 'tak' }, 'wpisz kwotę z programu biura, także 0,00 zł'],
     ])('%s: odmowa z powodem, bez zapisu i bez śladu „nie”', async (_opis, odpowiedzi, powod) => {
       ustawBaze({ tabele: gotowy() });

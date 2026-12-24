@@ -170,7 +170,7 @@ function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta,
           tytul: 'Przychód od stycznia',
           powod:
             `Biuro prowadzi firmę w FaktWay od rozliczenia za ${monthLabel(p.doPotwierdzenia.odMiesiaca)}, a próg składki zdrowotnej zależy od przychodu od 1 stycznia ${p.doPotwierdzenia.rok}. Sprawdź przychód sprzed współpracy, z kasy, z innego programu i z drugiej działalności na ryczałcie. ` +
-            `Oznacz jako sprawdzone tylko wtedy, gdy to wszystko jest w FaktWay: wróci wtedy kwota w każdym miesiącu ${p.doPotwierdzenia.rok} roku. W innym razie wpisz przy składce zdrowotnej kwotę ze swojego programu.`,
+            `Oznacz jako sprawdzone tylko wtedy, gdy to wszystko jest w FaktWay: potwierdzenie działa w każdym miesiącu ${p.doPotwierdzenia.rok} roku. W innym razie wpisz przy składce zdrowotnej kwotę ze swojego programu.`,
           link: `/reports/ewidencja?year=${miesiac.slice(0, 4)}&month=${Number(miesiac.slice(5, 7))}`,
         }]
       : [],

@@ -95,7 +95,7 @@ export const BRAK_ODCZYTU_POCZATKU =
 
 export const brakPrzychodu = ({ rok, odMiesiaca }: PrzychodNiepewny) =>
   `Kwoty składki zdrowotnej nie pokazujemy, bo jej próg zależy od przychodu od 1 stycznia ${rok}, a biuro prowadzi firmę w FaktWay od rozliczenia za ${monthLabel(odMiesiaca)} ` +
-  'i nie wiemy, czy jest tu cały wcześniejszy przychód. Tę kwotę ma program biura.';
+  'i nie wiemy, czy jest tu cały wcześniejszy przychód. Potwierdzenie przychodu czeka na liście „Do obejrzenia”, a kwotę ma program biura.';
 
 export function kwotyKlienta(dane: WyliczenieKlienta): PozycjaKlienta[] {
   return [
@@ -145,12 +145,12 @@ function brakZdrowotnej(
   }
   const przychodGr = zdrowotna.przychodNarastajacoGr;
   const progGr = progNiepewny(przychodGr, Number(miesiac.slice(5, 7)), parametry);
-  if (przychodOdStycznia.stan === 'niepewny') {
-    // Wyższego progu nie ma, więc nieznany przychód już nic nie zmieni.
+  if (progGr === null) {
+    if (przychodOdStycznia.stan === 'znany') return null;
+    // Ponad najwyższym progiem nieznany przychód już nic nie zmieni.
     const najwyzszyGr = parametry.zdrowotna.liczby.progRyczaltu300Tys.wartosc;
-    if (najwyzszyGr === null || przychodGr <= najwyzszyGr || progGr !== null) return przychodOdStycznia;
+    return najwyzszyGr !== null && przychodGr > najwyzszyGr ? null : przychodOdStycznia;
   }
-  if (progGr === null) return null;
   return (
     `Przychód od stycznia po odjęciu znanych nam składek społecznych to ${zl(przychodGr)}, czyli ponad próg ${zl(progGr)}. ` +
     'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.'

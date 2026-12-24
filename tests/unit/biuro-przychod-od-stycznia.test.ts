@@ -156,7 +156,6 @@ describe('kiedy przychód od stycznia jest znany bez potwierdzenia', () => {
 
   it.each<[string, number, 'kwota' | 'brak']>([
     ['400 000 zł zostaje ponad 300 000 zł także po odjęciu pełnych składek', 40_000_000, 'kwota'],
-    ['310 000 zł mogłoby spaść pod próg', 31_000_000, 'brak'],
     ['równo 300 000 zł', 30_000_000, 'brak'],
     ['200 000 zł, z dala od obu progów', 20_000_000, 'brak'],
   ])('znany przychód: %s', async (_opis, przychodGr, stan) => {
@@ -165,9 +164,16 @@ describe('kiedy przychód od stycznia jest znany bez potwierdzenia', () => {
     expect(wynik).toMatchObject(stan === 'kwota' ? { stan, kwotaGr: 149_504 } : { stan, doPotwierdzenia: { rok: '2026', odMiesiaca: '2026-12' } });
   });
 
-  it('bez podpisu sekcji ZUS także 400 000 zł czeka na potwierdzenie', async () => {
-    PARAMETRY[2026]!.zus.sprawdzila = null;
-    expect(zdrowotna(await czytaj('2026-12', { przychodGr: 40_000_000 }))).toMatchObject({ stan: 'brak' });
+  it.each<[string, number, boolean]>([
+    ['65 000 zł blisko progu 60 000 zł', 6_500_000, true],
+    ['310 000 zł blisko progu 300 000 zł', 31_000_000, true],
+    ['400 000 zł bez podpisu sekcji ZUS', 40_000_000, false],
+  ])('%s: potwierdzenie kwoty by nie oddało, więc go nie ma, a „brak” mówi o progu', async (_opis, przychodGr, podpis) => {
+    PARAMETRY[2026]!.zus.sprawdzila = podpis ? { kto: 'test', data: '2026-12-01' } : null;
+    const nieznany = await czytaj('2026-12', { przychodGr });
+    expect(zdrowotna(nieznany)).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('ponad próg') });
+    expect(wyjatekPrzychodu(nieznany)).toBeUndefined();
+    expect(zdrowotna(await czytaj('2026-12', { przychodGr, powiazano: '2025-06-01T10:00:00Z' }))).toEqual(zdrowotna(nieznany));
   });
 });
 

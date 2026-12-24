@@ -467,7 +467,7 @@ async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, mies
   return wOkresie.filter((w) => w.ksef_status !== SZKIC || cofniete.has(w.id));
 }
 
-/** Szkice, które były już wysyłane („Wróć do szkicu” klienta albo operatora). */
+/** Szkice, które były już wysyłane: „Wróć do szkicu” klienta i operatora to ta sama `reset_ksef_send`. Dziennik firmy z nagłówka czyta każdy jej członek (00008), także pracownik biura. */
 async function czytajCofniete(client: SupabaseClient, tenantId: string, szkice: string[]): Promise<Set<string>> {
   const wpisy = await readAllByIdInList<{ id: string; entity_id: string }>('faktury cofnięte do szkicu', szkice, (ids, afterId, limit) => {
     let q = client.from('audit_logs').select('id, entity_id').eq('tenant_id', tenantId).eq('entity_type', 'invoice').eq('action', 'invoice.send_reset').in('entity_id', ids);
@@ -661,6 +661,7 @@ async function czytajPrzychodOdStycznia(client: SupabaseClient, tenantId: string
     if (!powiazanoO) throw new Error('brak dnia powiązania firmy z biurem');
     const stan = poczatekPrzychodu({ miesiac, biuroId, powiazanoO, startDzialalnosci });
     if (stan.stan === 'znany') return stan;
+    // Bez filtra po biurze: jego identyfikator jest w kluczu, a `biuro_id` wiersza zmienia się przy przejęciu firmy.
     const { data, error } = await client
       .from('biuro_miesiace')
       .select('sprawdzone_wyjatki')
