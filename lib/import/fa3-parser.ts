@@ -302,13 +302,13 @@ function readForeignCurrency(code: unknown, allowForeign: boolean | undefined): 
 
 export function parseFa3Xml(
   xmlContent: string,
-  options?: { ksefNumber?: string; /** Wyłącznik walut włączony: przyjmij fakturę w walucie obcej (krok 2.1). */ allowForeignCurrency?: boolean; },
+  options?: { ksefNumber?: string; /** Wyłącznik walut włączony: przyjmij fakturę w walucie obcej (krok 2.1). */ allowForeignCurrency?: boolean; /** Odrzuć plik ucięty albo uszkodzony: bez tego parser odczytuje jego część bez błędu (Z-090). */ requireWellFormed?: boolean },
 ): ParsedInvoice {
   const warnings: string[] = [];
   let parsed: unknown;
 
   try {
-    parsed = xmlParser.parse(xmlContent);
+    parsed = xmlParser.parse(xmlContent, options?.requireWellFormed === true);
   } catch (e) {
     throw new Error(`XML parse error: ${e instanceof Error ? e.message : 'unknown'}`);
   }
