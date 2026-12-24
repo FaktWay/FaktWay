@@ -12,8 +12,19 @@ import { PoleWyjatku, PozycjaJpk, type Wyjatek } from './pozycja-jpk';
 
 const GRUPY = Object.keys(POTWIERDZENIA) as GrupaPotwierdzen[];
 
-/** Faktura jest w pliku z tą samą kwotą i brakuje jej tylko potwierdzenia biura. */
-const samaCzeka = (p: PozycjaOceny) => p.czekaNa.length > 0 && p.plik !== null && !p.inneKwoty;
+type Miejsce = 'bledy' | 'doSprawdzenia' | 'czekaja' | 'zgodne' | 'informacje';
+
+/** Każda faktura ma dokładnie jedno miejsce na ekranie; czego nie da się przypisać, to „do sprawdzenia”. */
+function miejsce(p: PozycjaOceny): Miejsce {
+  const taSamaKwota = p.plik !== null && !p.inneKwoty;
+  if (p.wynik === 'blad' || p.wynik === 'niezgodne_kwoty') return 'bledy';
+  if (p.wynik === 'informacja') return 'informacje';
+  if (p.wynik === 'zgodne') return 'zgodne';
+  // Bez oceny (działalność) o miejscu mówi samo dopasowanie: faktura jest w pliku z tą samą kwotą albo nie.
+  if (p.wynik === null) return taSamaKwota ? 'zgodne' : 'doSprawdzenia';
+  // Brakuje jej tylko potwierdzenia biura.
+  return p.czekaNa.length > 0 && taSamaKwota ? 'czekaja' : 'doSprawdzenia';
+}
 
 /** Każda porównana faktura jest zgodna i plik nie ma wierszy, do których brakuje faktury. */
 const bezRoznic = ({ liczby: l, brakujePotwierdzen }: OcenaJpk) =>
@@ -43,12 +54,9 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
     </ul>
   );
 
-  const z = (warunek: (p: PozycjaOceny) => boolean) => ocena.faktury.filter(warunek);
-  const bledy = z((p) => p.wynik === 'blad' || p.wynik === 'niezgodne_kwoty');
-  const doSprawdzenia = z((p) => p.wynik === 'do_sprawdzenia' && !samaCzeka(p));
-  const czekaja = z(samaCzeka);
-  const zgodne = z((p) => p.wynik === 'zgodne' || p.wynik === null);
-  const informacje = z((p) => p.wynik === 'informacja');
+  const miejsca: Record<Miejsce, PozycjaOceny[]> = { bledy: [], doSprawdzenia: [], czekaja: [], zgodne: [], informacje: [] };
+  for (const p of ocena.faktury) miejsca[miejsce(p)].push(p);
+  const { bledy, doSprawdzenia, czekaja, zgodne, informacje } = miejsca;
 
   return (
     <div className="flex flex-col gap-6">

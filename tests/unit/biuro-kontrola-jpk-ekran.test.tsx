@@ -82,6 +82,7 @@ const GRUPY = ['Potwierdzam: o spółce', 'Potwierdzam: o sprzedaży', 'Potwierd
 const potwierdz = async () => { for (const g of GRUPY) await zaznacz(g); };
 const podsumowanie = () => host.querySelector('[data-podsumowanie]')?.textContent;
 const sekcja = (id: string) => (host.querySelector(`[data-sekcja="${id}"]`)?.textContent ?? '').replace(/\u00a0/g, ' ');
+const naLiscie = (id?: string) => [...host.querySelectorAll(`${id ? `[data-sekcja="${id}"] ` : ''}li[data-faktura]`)].map((l) => l.getAttribute('data-faktura'));
 const wyjatek = (n: number) => `Potwierdzenie nie dotyczy faktury FV/${n}`;
 
 beforeEach(async () => {
@@ -227,6 +228,26 @@ describe('pozostałe wyniki', () => {
     expect(host.querySelector('[data-bez-roznic]')).toBeNull();
   });
 
+  it.each<[RodzajKlienta]>([['spolka'], ['dzialalnosc']])('%s: każda faktura stoi w dokładnie jednej sekcji, przed potwierdzeniami i po nich', async (rodzaj) => {
+    const inna = { ...faktura(3), vatGr: 1 };
+    // Zgodna, brak w pliku, inna kwota, nieznana treść, zakup zgodny, zakup spoza pliku i zakup z niższym VAT.
+    const faktury = [faktura(1), faktura(2), faktura(3), faktura(4, { tresc: null }), zakup(5), zakup(6), zakup(7)];
+    await strona();
+    await wgraj(odpowiedz(faktury, [faktura(1), inna, faktura(4), zakup(5), { ...zakup(7), vatGr: 100 }], rodzaj));
+    const rozwinWszystko = async () => {
+      for (const b of [...host.querySelectorAll<HTMLElement>('button[aria-expanded="false"]')]) await act(async () => b.click());
+    };
+    const wszystkie = faktury.map((f) => f.numerKsef).sort();
+    await rozwinWszystko();
+    expect(naLiscie().sort()).toEqual(wszystkie);
+    if (rodzaj === 'dzialalnosc') return;
+    await potwierdz();
+    await rozwinWszystko();
+    expect(naLiscie().sort()).toEqual(wszystkie);
+    expect(naLiscie('bledy').sort()).toEqual([nr(2), nr(3)]);
+    expect(naLiscie('informacje').sort()).toEqual([nr(6), nr(7)]);
+  });
+
   it('faktura uznana po potwierdzeniach za inny miesiąc też może być wyjątkiem i wraca do sprawdzenia', async () => {
     // Dostawa w grudniu, ale biuro wie o zapłacie w listopadzie, więc potwierdzenie o zapłacie jej nie dotyczy.
     const f = faktura(2);
@@ -264,6 +285,9 @@ describe('pozostałe wyniki', () => {
     expect(podsumowanie()).toBe('W pliku z tą samą kwotą: 1 z 2; jedna faktura do sprawdzenia');
     expect(host.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
     expect(tekst()).not.toMatch(/błąd|Potwierdz|zgodne/);
+    expect(naLiscie('do-sprawdzenia')).toEqual([nr(2)]);
+    await rozwin('Ta sama kwota (1)');
+    expect(naLiscie('zgodne')).toEqual([nr(1)]);
     await wgraj(odpowiedz([faktura(1)], [faktura(1)], 'dzialalnosc'));
     expect(host.querySelector('[data-bez-roznic]')?.textContent).toContain('Bez różnic');
   });

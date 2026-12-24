@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BRAK_POTWIERDZEN, ocenJpk } from '@/lib/biuro/ocena-jpk';
 import type { DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
+import { sentryPrivacyOptions } from '@/lib/observability/scrub';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 import { UPLOAD_BODY_LIMIT_BYTES } from '@/lib/upload-limit';
 
@@ -147,6 +148,13 @@ describe('plik poprawny', () => {
     expect(status).toBe(200);
     expect(body.dopasowanie!.bezNumeru.map((w) => w.numerDokumentu)).toContain('KOR/ŁÓDŹ/2');
   });
+
+  it('deklaracja kodowania wygrywa, także gdy bajty przypadkiem są poprawnym UTF-8', async () => {
+    // C5 81 to „Ł” w UTF-8, a w ISO 8859-2 „Ĺ” i znak sterujący.
+    const [przed, po] = PLIK.replace('encoding="UTF-8"', 'encoding="ISO-8859-2"').replace(/<!--[\s\S]*?-->/, '').split('KOR/002/11/2026');
+    const { body } = await wyslij(new Uint8Array(Buffer.concat([Buffer.from(`${przed}KOR/`), Buffer.from([0xc5, 0x81]), Buffer.from(`/2${po}`)])));
+    expect(body.dopasowanie!.bezNumeru.map((w) => w.numerDokumentu)).toContain('KOR/Ĺ\x81/2');
+  });
 });
 
 describe('dostęp: odmowa przed odczytem treści', () => {
@@ -218,6 +226,13 @@ describe('treść pliku zostaje w pamięci', () => {
     expect(wszystko()).not.toContain(NUMER);
     expect(zapisy).not.toHaveBeenCalled();
     expect(m.magazyn).not.toHaveBeenCalled();
+  });
+
+  it('ślad zapytania do bazy w Sentry nie ma numerów z pliku: filtr z adresu usuwa ustawienie wspólne', () => {
+    const url = `https://db.test/rest/v1/invoices?ksef_number=in.(${NUMER})`;
+    const slad = sentryPrivacyOptions.beforeBreadcrumb({ category: 'http', type: 'http', data: { url, method: 'GET', 'http.query': `?ksef_number=in.(${NUMER})` } });
+    expect(JSON.stringify(slad)).not.toContain(NUMER.slice(11));
+    expect(JSON.stringify(slad)).toContain('/rest/v1/invoices');
   });
 
   it('odmowa odczytu nie zostawia treści w logu', async () => {

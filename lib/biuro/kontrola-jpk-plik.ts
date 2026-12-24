@@ -54,13 +54,14 @@ export async function authorizeBiuroUpload(tenantId: string): Promise<UploadRefu
 
 type Odmowa = { ok: false; status: number; komunikat: string };
 
-/** UTF-8 albo kodowanie z deklaracji XML. Zgadywane litery dałyby zły numer dokumentu, więc inny plik to `null`. */
+/** Kodowanie z deklaracji XML, a bez niej UTF-8. Zgadywane litery dałyby zły numer dokumentu, więc inny plik to `null`. */
 function tekstXml(bajty: Buffer): string | null {
+  const kodowanie = /^\s*<\?xml[^>]*encoding=["']([A-Za-z0-9_.:-]+)["']/.exec(bajty.subarray(0, 200).toString('latin1'))?.[1] ?? 'utf-8';
+  if (!/^utf-?8$/i.test(kodowanie)) return iconv.encodingExists(kodowanie) ? iconv.decode(bajty, kodowanie) : null;
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bajty);
   } catch {
-    const kodowanie = /^\s*<\?xml[^>]*encoding=["']([A-Za-z0-9_.:-]+)["']/.exec(bajty.subarray(0, 200).toString('latin1'))?.[1];
-    return kodowanie && !/^utf-?8$/i.test(kodowanie) && iconv.encodingExists(kodowanie) ? iconv.decode(bajty, kodowanie) : null;
+    return null;
   }
 }
 
