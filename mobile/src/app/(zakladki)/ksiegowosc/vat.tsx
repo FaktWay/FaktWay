@@ -10,9 +10,11 @@ import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { odmowaPlikuNaStronie, otworzStrone } from '@/komponenty/na-stronie';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { OdmowaPliku } from '@/komponenty/odmowa-pliku';
+import { PytaniaKsiegi } from '@/komponenty/pytania-ksiegi';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
+import type { PytaniaTelefonu } from '@/lib/api/kontrakt-ksiegi';
 import type { PlikVatOdpowiedz, VatTelefonuOdpowiedz } from '@/lib/api/kontrakt-ksiegowosc';
 import { dataPelna, kwota, kwotaKrotka } from '@/lib/format';
 import { udostepnijXml } from '@/lib/plik-jpk';
@@ -49,7 +51,7 @@ function EkranVatZBazy({ konto }: { konto: KontoFirmy }) {
   const [miesiac, setMiesiac] = useState(parametry.miesiac);
   const [nadwyzka, setNadwyzka] = useState(parametry.nadwyzka && PELNE_ZLOTE.test(parametry.nadwyzka) ? parametry.nadwyzka : undefined);
   const zapytanie = [miesiac ? `miesiac=${miesiac}` : '', nadwyzka ? `nadwyzka=${nadwyzka}` : ''].filter(Boolean).join('&');
-  const vat = useOdczyt<VatTelefonuOdpowiedz>(zapytanie ? `ksiegowosc/vat?${zapytanie}` : 'ksiegowosc/vat');
+  const vat = useOdczyt<VatTelefonuOdpowiedz & PytaniaTelefonu>(zapytanie ? `ksiegowosc/vat?${zapytanie}` : 'ksiegowosc/vat');
   const d = vat?.dane;
   const [firmaEkranu] = useState(konto.firma?.id ?? null);
 
@@ -177,6 +179,8 @@ function EkranVatZBazy({ konto }: { konto: KontoFirmy }) {
             <Tekst styl="body">{d.komunikat}</Tekst>
           </Sekcja>
         ) : null}
+
+        <PytaniaKsiegi pytania={d.pytania} miesiac={d.miesiac} konto={konto} firmaEkranu={firmaEkranu} poZapisie={() => void vat?.odswiez()} />
 
         {d.nadwyzka && (d.nadwyzka.pole || d.nadwyzka.opis) ? (
           <Sekcja naglowek="Nadwyżka z poprzedniej deklaracji" opis={d.nadwyzka.opis ?? undefined} bezKarty={!d.nadwyzka.pole}>

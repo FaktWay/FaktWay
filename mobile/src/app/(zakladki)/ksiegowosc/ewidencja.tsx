@@ -10,6 +10,7 @@ import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { odmowaPlikuNaStronie, otworzStrone } from '@/komponenty/na-stronie';
 import { OdmowaPliku } from '@/komponenty/odmowa-pliku';
 import { ZapisyKsiegi } from '@/komponenty/zapisy-ksiegi';
+import { PytaniaKsiegi } from '@/komponenty/pytania-ksiegi';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
@@ -263,6 +264,8 @@ function EkranEwidencjiZBazy({ konto }: { konto: KontoFirmy }) {
             ))}
           </Sekcja>
         ) : null}
+
+        <PytaniaKsiegi pytania={d.pytania} miesiac={d.miesiac} konto={konto} firmaEkranu={firmaEkranu} poZapisie={() => void ks.odswiez()} />
 
         {pominiete ? (
           <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.nota}>

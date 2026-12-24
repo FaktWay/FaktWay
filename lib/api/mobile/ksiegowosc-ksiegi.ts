@@ -39,6 +39,7 @@ import { brakiKpirOkresu, KOLUMNY_KPIR, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkres
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { odeslanieDoKsiegi } from '@/lib/ksiegowosc/odeslanie';
 import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { pytaniaMiesiaca, pytaniaOdczytu, pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { SPIS_OD, spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU, RODZAJE_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
@@ -308,7 +309,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
     throw new MobileUpstreamError('ksiegowosc.ewidencja.wylacznik');
   }
   const pusta: KsiegaTelefonuOdpowiedz = {
-    wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis, PROFIL_OD_MIN.slice(0, 7), 12), dzis, rodzaj: null, komunikat: null, braki: [], pominiete: null,
+    wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis, PROFIL_OD_MIN.slice(0, 7), 12), dzis, rodzaj: null, komunikat: null, braki: [], pytania: [], pominiete: null,
     wiersze: [], sumy: null, podpisSum: null, uwaga: null, wpisyReczne: [], spisy: [], plik: null, mozeEdytowac: canEdit, formularz: null,
   };
   if (!wlaczona) return mobileJson(pusta, 200, headers);
@@ -337,6 +338,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       ...pusta,
       rodzaj: 'kpir',
       braki: braki.map((b) => b.komunikat),
+      pytania: pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu),
       pominiete: zdaniePominietych('Poza księgą', kpir.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
       wiersze: wiersze.map(
         (w): WierszKsiegiTelefonu => ({
@@ -390,6 +392,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       : zdanieZaslonietych(braki),
     ...(braki.some((b) => b.zasloniety) ? { zasloniete: true as const } : {}),
     braki: braki.filter((b) => !b.zasloniety).map((b) => b.komunikat),
+    pytania: pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu),
     pominiete: zdaniePominietych('Poza ewidencją', ewidencja.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
     wiersze: wiersze.map(
       (w): WierszKsiegiTelefonu => ({

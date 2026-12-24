@@ -4,9 +4,12 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAudit } from '@/lib/audit/log';
+import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type KontekstPliku } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { czytajFakturyRoku, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
+import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -233,6 +236,63 @@ export async function usunSpis(ctx: KontekstZapisu, id: string): Promise<WynikWp
     entityId: id,
     metadata: { spis: zWierszaSpisu(usuniety as Parameters<typeof zWierszaSpisu>[0]) },
   });
+  revalidatePath('/reports/ewidencja');
+  return { success: true };
+}
+
+/**
+ * Zapis odpowiedzi klienta na pytanie programu (Z-074). Przyjmuje tylko
+ * odpowiedź z listy na pytanie, które program zadaje przy podanym miesiącu.
+ * Rolę, firmę, dokument i ślad w audycie pilnuje funkcja bazy (00260).
+ *
+ * Ponowienie: ta sama odpowiedź drugi raz niczego nie zmienia i nie zostawia śladu.
+ */
+
+export interface OdpowiedzWejscie {
+  /** Miesiąc księgi, przy którym stoi pytanie (RRRR-MM). */
+  miesiac: string;
+  rodzaj: string;
+  dotyczy: string;
+  dotyczyId: string;
+  odpowiedz: Record<string, string>;
+}
+
+const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświeżeniu księgi widać aktualne pytania.';
+const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
+
+export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
+  if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
+  const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
+  if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
+
+  const stan = await stanEwidencji(ctx.client, ctx.tenantId);
+  if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, NIEDOSTEPNE) };
+  try {
+    if (await firmaMaBiuro(ctx.tenantId)) return { success: false, error: FIRMA_Z_BIUREM };
+  } catch {
+    return { success: false, error: BLAD_ZAPISU };
+  }
+
+  // Te same pytania co na ekranie; kursy NBP nie są tu potrzebne.
+  const rok = await czytajFakturyRoku(ctx.client, ctx.tenantId, Number(w.miesiac.slice(0, 4)), { kurs: async () => ({ found: false, reason: 'unknown_currency' }) });
+  // Odmowa, której ponowienie nie zmieni (np. faktury bez środowiska KSeF), wraca własnym zdaniem.
+  if (!rok.ok) return { success: false, error: rok.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : rok.komunikat };
+  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(rok), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
+  if (!pytanie) return { success: false, error: NIE_MA_PYTANIA };
+  if (pozaOknem(odczytana.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
+
+  // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
+  const { data, error } = await ctx.client.rpc('odpowiedz_ksiegowa_zapisz', {
+    p_firma: ctx.tenantId,
+    p_rodzaj: w.rodzaj,
+    p_dotyczy: pytanie.dotyczy,
+    p_dotyczy_id: pytanie.dotyczyId,
+    p_odpowiedz: odczytana.odpowiedz,
+  });
+  const { status, code } = (data ?? {}) as { status?: string; code?: string };
+  // Faktura albo szablon zniknęły między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.
+  if (!error && code === 'not_found') return { success: false, error: NIE_MA_PYTANIA };
+  if (error || (status !== 'saved' && status !== 'unchanged')) return { success: false, error: BLAD_ZAPISU };
   revalidatePath('/reports/ewidencja');
   return { success: true };
 }
