@@ -8,7 +8,7 @@
  */
 
 import { formatIsoDatePl } from '@/lib/format/iso-date';
-import { doWiersza, profilSchema, type Profil, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
+import { profilSchema, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
 
 export type SkladkiZusWejscie = Pick<
   ProfilWejscie,
@@ -28,19 +28,6 @@ export const sprawdzSkladkiZus = (w: SkladkiZusWejscie) =>
     najem: false,
     nrsZus: null,
   });
-
-/** Argumenty `skladki_zus_zapisz`: tylko składki, w tej samej postaci co w wierszu właściciela. */
-export function doSkladekZus(p: Profil) {
-  const w = doWiersza('', p);
-  return {
-    p_od: w.valid_from,
-    p_etap: w.zus_etap,
-    p_etap_od: w.zus_od,
-    p_chorobowe: w.chorobowe,
-    p_inne_osoby: w.zus_inne_osoby,
-    p_wylaczenie_ulg: w.zus_wylaczenie_ulg,
-  };
-}
 
 export const SKLADKI_BEZ_USTAWIEN =
   'Ta firma nie ma jeszcze ustawień podatkowych. Zaczyna je właściciel albo administrator firmy, bo wpisuje formę ' +

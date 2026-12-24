@@ -16,7 +16,6 @@ import {
   type WersjaProfilu,
 } from '@/lib/ksiegowosc/profil';
 import {
-  doSkladekZus,
   SKLADKI_BEZ_USTAWIEN,
   skladkiPrzedPierwszaWersja,
   sprawdzSkladkiZus,
@@ -149,12 +148,22 @@ export async function zapiszSkladkiZusAction(
     return { success: false, error: issue?.message ?? 'Nieprawidłowe składki ZUS.', pole: issue?.path.join('.') };
   }
 
+  // Ta sama postać wartości co w wierszu właściciela; do bazy idą z niej tylko składki.
+  const skladki = doWiersza(ctx.tenantId, parsed.data);
+
   let odpowiedz: OdpowiedzSkladek;
   try {
     const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ustawienia');
     if (!werdykt.wlaczony) return { success: false, error: NIEDOSTEPNE };
     // `skladki_zus_zapisz` dojdzie do types/database.ts po wgraniu 00255 (typy z produkcji).
-    const { data, error } = await (ctx.supabase as unknown as SupabaseClient).rpc('skladki_zus_zapisz', doSkladekZus(parsed.data));
+    const { data, error } = await (ctx.supabase as unknown as SupabaseClient).rpc('skladki_zus_zapisz', {
+      p_od: skladki.valid_from,
+      p_etap: skladki.zus_etap,
+      p_etap_od: skladki.zus_od,
+      p_chorobowe: skladki.chorobowe,
+      p_inne_osoby: skladki.zus_inne_osoby,
+      p_wylaczenie_ulg: skladki.zus_wylaczenie_ulg,
+    });
     if (error || !data) return { success: false, error: BLAD_ZAPISU };
     odpowiedz = data as OdpowiedzSkladek;
   } catch {
