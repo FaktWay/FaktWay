@@ -105,7 +105,7 @@ describe('pole dnia wykonania', () => {
   it('część ceny: bez pola, z odesłaniem do faktury rozliczającej; druga zaliczka na to samo zamówienie je odsłania', async () => {
     await render(karta({ rodzaj: 'bez_dnia', ta: { ...ta, bruttoGr: 400_000 }, wartoscGr: 984_000, inne: [druga] }));
     expect(pole()).toBeNull();
-    expect(ekran.textContent).toContain('Potrzebna jest faktura rozliczająca');
+    expect(ekran.textContent).toMatch(/Potrzebna jest faktura rozliczająca.*po zgłoszeniu w Pomocy/);
     await act(async () => ekran.querySelector<HTMLElement>('[role="checkbox"]')!.click());
     // Zamówienie nie jest wykonane przed ostatnią zaliczką.
     expect(pole()?.min).toBe('2027-01-04');

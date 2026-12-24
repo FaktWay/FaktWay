@@ -115,7 +115,7 @@ BEGIN
   END IF;
 
   -- Jedno zamówienie: te same strony, środowisko KSeF i wartość zamówienia (WartoscZamowienia w pliku FA(3) to
-  -- fa3_data.advanceEnvelope.totalContractAmount), a zaliczki razem dają dokładnie tę wartość brutto.
+  -- fa3_data.advanceEnvelope.totalContractAmount, zaokrąglone do grosza), a zaliczki razem dają dokładnie tę wartość brutto.
   -- Dokument innej firmy wygląda jak brak dokumentu.
   SELECT pg_catalog.count(*) AS ile,
          pg_catalog.bool_and(i.invoice_kind = 'advance' AND i.ksef_status = 'accepted' AND i.ksef_environment IS NOT NULL) AS przyjete,
@@ -139,7 +139,7 @@ BEGIN
     FROM public.invoices AS i
     CROSS JOIN LATERAL (
       SELECT CASE WHEN pg_catalog.jsonb_typeof(i.fa3_data -> 'advanceEnvelope' -> 'totalContractAmount') = 'number'
-                  THEN (i.fa3_data -> 'advanceEnvelope' ->> 'totalContractAmount')::numeric END AS wartosc
+                  THEN pg_catalog.round((i.fa3_data -> 'advanceEnvelope' ->> 'totalContractAmount')::numeric, 2) END AS wartosc
     ) AS k
    WHERE i.id = ANY (v_zaliczki) AND i.tenant_id = v_tenant AND i.direction = 'outgoing';
 

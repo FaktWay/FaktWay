@@ -73,7 +73,7 @@ function BezDnia({ firma, stan, dzis }: { firma: string; stan: Extract<StanWykon
       ) : (
         <p className="text-muted-foreground text-xs" role="status">
           {razem < stan.wartoscGr
-            ? `Zaliczki obejmują ${zl(razem)} z ${zl(stan.wartoscGr)} brutto, czyli część ceny. Potrzebna jest faktura rozliczająca: przychód wejdzie do księgi w dniu wykonania, który ona podaje.`
+            ? `Zaliczki obejmują ${zl(razem)} z ${zl(stan.wartoscGr)} brutto, czyli część ceny. Potrzebna jest faktura rozliczająca: przychód wejdzie do księgi w dniu wykonania, który ona podaje. Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.`
             : `Zaznaczone zaliczki dają razem ${zl(razem)}, więcej niż wartość zamówienia ${zl(stan.wartoscGr)} brutto, więc nie są na jedno zamówienie.`}
         </p>
       )}

@@ -170,7 +170,7 @@ const ODMOWY_WYKONANIA: Readonly<Record<string, string>> = {
   not_found: 'Tej zaliczki już nie ma. Odśwież stronę.',
   not_advance: 'Dzień wykonania wpisuje się tylko przy fakturze zaliczkowej przyjętej w KSeF, wystawionej bez paragonu.',
   other_order: 'Te zaliczki mają różnych nabywców albo różną wartość zamówienia, więc nie są na jedno zamówienie. Nic się nie zmieniło.',
-  partial: 'Zaliczki nie obejmują dokładnie całej ceny zamówienia. Przy części ceny dzień wykonania podaje faktura rozliczająca.',
+  partial: 'Zaliczki nie obejmują dokładnie całej ceny zamówienia. Przy części ceny dzień wykonania podaje faktura rozliczająca, a gdy nie ma jej w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.',
   grouped: 'Jedna z tych zaliczek ma już dzień wykonania razem z innymi. Usuń tamten dzień na jej stronie i zapisz go od nowa.',
   settled: 'Tę zaliczkę rozlicza już faktura rozliczająca, więc dzień i kwotę przychodu bierzemy z niej.',
   corrected: 'Ta zaliczka ma korektę, więc nie wiemy, jaka jest pełna kwota zamówienia. Przychód ustalimy po zgłoszeniu w Pomocy.',

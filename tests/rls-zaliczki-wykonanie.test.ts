@@ -18,7 +18,7 @@ const [FIRMA, INNA] = [uuid('01'), uuid('02')];
 /** CALA: cała cena; A1 i A2: razem cała cena; CZESC: część ceny; ROZLICZONA: ma fakturę rozliczającą; reszta: odmowy. */
 const F = {
   CALA: uuid('a1'), A1: uuid('b1'), A2: uuid('b2'), CZESC: uuid('c1'), ROZLICZONA: uuid('d1'), ROZ: uuid('d2'),
-  INNY_NABYWCA: uuid('e1'), SZKIC: uuid('e2'), PARAGON: uuid('e3'), ZWYKLA: uuid('e4'), BEZ_WARTOSCI: uuid('e5'),
+  INNY_NABYWCA: uuid('e1'), SZKIC: uuid('e2'), PARAGON: uuid('e3'), ZWYKLA: uuid('e4'), BEZ_WARTOSCI: uuid('e5'), GROSZE: uuid('e6'),
 };
 const PASS = 'RlsWykonaniePass2026Aa!';
 const OSOBY = ['owner', 'admin', 'ksiegowa', 'czlonek', 'obcy'] as const;
@@ -167,6 +167,11 @@ describe.skipIf(!hasDatabase)('00268: dzień wykonania zamówienia na prawdziwym
     expect(dodane).toEqual([]);
     expect(await wBazie()).toEqual(przed);
     expect((await klienci.obcy.from('zaliczki_wykonanie').select('invoice_id')).data).toEqual([]);
+  });
+
+  it('wartość zamówienia liczy się co do grosza, jak w pliku FA(3)', async () => {
+    bezBledu(await admin.from('invoices').insert(faktura(F.GROSZE, 100.01, 100.005)));
+    expect(await zapisz('owner', [F.GROSZE], '2026-12-01')).toEqual({ status: 'saved' });
   });
 
   it('dzień otrzymania zaliczki i dzisiejszy są przyjęte', async () => {
