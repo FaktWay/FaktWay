@@ -109,4 +109,16 @@ describe('portal: KPiR z tym samym dokumentem kosztu dwa razy (FZ-022)', () => {
     expect(body.error).toContain('FV/7/02/2027');
     expect(body.error).toContain('Uwzględnij w KPiR');
   });
+
+  it('Z-093: czekający samochód z innego kraju UE to też 422 z powodem', async () => {
+    const { PojazdZUeError, powodPojazduZUe } = await import('@/lib/expenses/pojazd-z-ue');
+    const powod = powodPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, true);
+    mocks.bladDanych = new PojazdZUeError(powod);
+    const odp = await POST(new NextRequest('https://app.example.test/api/portal/exports/generate', {
+      method: 'POST',
+      headers: { 'x-accountant-token': 'token-ksiegowej' },
+      body: JSON.stringify({ tenantId: TENANT, format: 'kpir_excel', periodStart: '2027-01-01', periodEnd: '2027-01-31' }),
+    }));
+    expect([odp.status, await odp.json()]).toEqual([422, { error: powod }]);
+  });
 });

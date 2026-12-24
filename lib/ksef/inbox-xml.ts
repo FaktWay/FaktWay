@@ -9,6 +9,8 @@
  * Błąd nie blokuje kosztu (kategoryzacja idzie dalej): PDF zostaje wtedy
  * podglądem z dopiskiem (decyzja B14), a zdarzenie widać w Sentry.
  *
+ * Po zapisie pliku jego treść trafia do `fa3_data` (Z-090, `inbox-content.ts`).
+ *
  * 429 z KSeF albo lokalna pauza firmy po 429 (L1a, `rate-limit-pause.ts`) to
  * nie awaria, tylko czekanie: wynik `rate_limited`, bez zgłoszenia do Sentry.
  * Znacznik `_pendingFullFetch` zostaje, a cron `inbox-backfill` pomija firmę
@@ -20,6 +22,7 @@ import * as Sentry from '@sentry/nextjs';
 import { archiveImportedKsefXml } from '@/lib/import/ksef-xml-archive';
 import { KsefApiError } from '@/lib/ksef/client';
 import { fetchInvoiceXmlBytes } from '@/lib/ksef/history-fetcher';
+import { saveContentFromOriginal } from '@/lib/ksef/inbox-content';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -66,6 +69,13 @@ export async function archiveInboxInvoiceXml(params: {
       .maybeSingle();
     if (updateError || updated?.id !== invoiceId) {
       throw new Error(updateError?.message ?? 'Faktura zmieniła się podczas zapisu XML');
+    }
+    // Z-090: treść z pliku (dzień dostawy, stawki, adnotacje, poprawiane faktury). Oryginał jest już zapisany,
+    // więc błąd tego kroku niczego nie cofa: fakturę bez treści dobierze `inbox-backfill` z magazynu.
+    try {
+      await saveContentFromOriginal(supabase, { tenantId, invoiceId, bytes });
+    } catch (e) {
+      Sentry.captureException(e, { tags: { area: 'ksef.inbox-content' }, extra: { invoiceId } });
     }
     return { archived: true };
   } catch (e) {

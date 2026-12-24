@@ -8,19 +8,21 @@ import { Segmenty } from '@/komponenty/formularz';
 import { NotaDanych, StanBledu } from '@/komponenty/stan-danych';
 import { SzkieletListy } from '@/komponenty/szkielet';
 import { Karta } from '@/komponenty/karta';
+import { NotaFiltrow } from '@/komponenty/nota-filtrow';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { RzadLiczb } from '@/komponenty/rzad-liczb';
 import { SprawdzKsefNaKoncie } from '@/komponenty/sprawdz-ksef';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { Tekst } from '@/komponenty/tekst';
+import { filtryListy } from '@/lib/filtry';
 import { dataKrotka, dzienTygodnia, kwota } from '@/lib/format';
 import { vatKosztu } from '@/lib/wydatek/zatwierdzenie';
 import { useStanFaktur } from '@/stan/faktury';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKolory } from '@/wyglad/kolory';
-import { GRUPY_MENU_W_LINII, useKoloryPaska, useOpcjeWyszukiwarki } from '@/wyglad/naglowki';
+import { GRUPY_MENU_W_LINII, useKoloryPaska, useOpcjeWyszukiwarki, useStylZnacznika } from '@/wyglad/naglowki';
 
 const ZRODLA: { etykieta: string; zrodlo?: ZrodloKosztu }[] = [
   { etykieta: 'Wszystkie źródła' },
@@ -42,6 +44,7 @@ export default function EkranKosztow() {
   const wyszukiwarka = useOpcjeWyszukiwarki();
   const kolory = useKolory();
   const pasek = useKoloryPaska(true);
+  const stylZnacznika = useStylZnacznika(true);
   const router = useRouter();
   const { koszty, skrzynka: wszystkieZKsef, dane, dzis } = useStanFaktur();
   const zBazy = dane.zrodlo === 'baza';
@@ -49,6 +52,7 @@ export default function EkranKosztow() {
   const [tylkoDoOpisania, setTylkoDoOpisania] = useState(false);
   const [zrodlo, setZrodlo] = useState('Wszystkie źródła');
   const [kategoria, setKategoria] = useState('Wszystkie kategorie');
+  const filtry = filtryListy([tylkoDoOpisania, zrodlo !== 'Wszystkie źródła', kategoria !== 'Wszystkie kategorie']);
   const [szukaj, setSzukaj] = useState('');
   const [pobranie, setPobranie] = useState('dziś, 7:45');
   const [sprawdzam, setSprawdzam] = useState(false);
@@ -104,7 +108,8 @@ export default function EkranKosztow() {
       <Stack.SearchBar {...wyszukiwarka} placeholder="Sprzedawca, NIP, numer" onChangeText={(e) => setSzukaj(e.nativeEvent.text)} />
       {widok === 0 ? (
         <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={pasek.ikona} title="Filtry wydatków">
+          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtry.ile > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtry wydatków" accessibilityLabel={filtry.napis}>
+            {filtry.znacznik ? <Stack.Toolbar.Badge style={stylZnacznika}>{filtry.znacznik}</Stack.Toolbar.Badge> : null}
             <Stack.Toolbar.Menu title="Widok" inline={GRUPY_MENU_W_LINII}>
               <Stack.Toolbar.MenuAction isOn={!tylkoDoOpisania} onPress={() => setTylkoDoOpisania(false)}>
                 Wszystkie
@@ -192,6 +197,8 @@ export default function EkranKosztow() {
         )}
 
         <Segmenty wartosci={['Wydatki', 'Skrzynka KSeF']} wybrany={widok} onZmiana={setWidok} etykieta="Rodzaje kosztów" liczniki={[undefined, nowychWSkrzynce > 0 ? nowychWSkrzynce : undefined]} />
+
+        {widok === 0 ? <NotaFiltrow filtry={filtry} /> : null}
 
         {widok === 0 ? (
           wczytujeWydatki ? (

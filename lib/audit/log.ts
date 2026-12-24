@@ -387,6 +387,8 @@ export type AuditAction =
   // Sprzedaż rzeczy używanej w firmie (00252, Z-087): wpisuje baza razem z oznaczeniem.
   | 'asset_sale.marked'
   | 'asset_sale.unmarked'
+  // Z-074: zapisuje funkcja bazy `odpowiedz_ksiegowa_zapisz` (00260).
+  | 'ledger_answer.saved'
   | 'ledger_inventory.created'
   | 'ledger_inventory.deleted'
   | 'jpk_pkpir.downloaded';

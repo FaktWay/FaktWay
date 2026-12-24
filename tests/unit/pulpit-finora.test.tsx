@@ -95,8 +95,9 @@ const NOW = new Date('2026-10-23T08:00:00Z');
  * niżej 15 (`tests/unit/pulpit-jeden-odczyt.test.tsx`).
  * Odwołanie D-W (02.11.2026) świadomie +1: prawdziwa firma ma w Należnościach
  * `getReceivables` (faktury, korekty i ROZ) zamiast wpływów od dziś z korektami.
+ * Z-093 świadomie +1: odczyt kosztów pyta o samochody z innego kraju UE (`pojazdy_z_ue`).
  */
-const READS_PULPITU = 25;
+const READS_PULPITU = 26;
 const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvironment: 'test' };
 
 async function html(node: ReactNode): Promise<string> {

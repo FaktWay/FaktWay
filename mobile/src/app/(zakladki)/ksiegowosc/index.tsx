@@ -109,7 +109,7 @@ function EkranKsiegowosciZBazy({ konto }: { konto: KontoFirmy }) {
 
   const menu = d ? (
     <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia">
+      <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia" accessibilityLabel="Miesiąc rozliczenia">
         {d.miesiace.map((m) => (
           <Stack.Toolbar.MenuAction key={m} isOn={d.miesiac === m} onPress={() => zmienMiesiac(m)}>
             {nazwaMiesiaca(m)}
@@ -334,7 +334,7 @@ function EkranKsiegowosciPrzyklad() {
   return (
     <>
       <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-        <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia">
+        <Stack.Toolbar.Menu icon={IKONY_PASKA.kalendarz} iconRenderingMode="template" tintColor={pasek.ikona} title="Miesiąc rozliczenia" accessibilityLabel="Miesiąc rozliczenia">
           {MIESIACE.map((m) => (
             <Stack.Toolbar.MenuAction key={m} isOn={miesiac === m} onPress={() => setMiesiac(m)}>
               {m}

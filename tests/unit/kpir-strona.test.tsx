@@ -238,6 +238,15 @@ describe('KpirBlocked — wyjście z blokady', () => {
     expect(html).not.toContain('href="/invoices');
   });
 
+  it('samochód z innego kraju UE (Z-093) w miesiącu z fakturą do paragonu: koszty miesiąca obok faktur', async () => {
+    const { powodPojazduZUe } = await import('@/lib/expenses/pojazd-z-ue');
+    const html = renderToStaticMarkup(
+      <KpirBlocked message={powodPojazduZUe({ data: '2027-01-18', dokument: 'RE-2027-18' }, true)} period="2027-01" blockingInvoices={[{ id: 'fp-1', number: 'FP/1/01/2027' }]} />,
+    );
+    expect(html).toContain('RE-2027-18 z 18.01.2027');
+    expect(html).toContain('href="/expenses?miesiac=2027-01"');
+  });
+
   it('ten sam dokument kosztu dwa razy (FZ-022) w miesiącu z fakturą do paragonu: koszty miesiąca obok faktur', async () => {
     const { ZdublowanyKosztError } = await import('@/lib/expenses/jeden-koszt-dokumentu');
     const html = renderToStaticMarkup(

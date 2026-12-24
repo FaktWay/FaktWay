@@ -3,6 +3,7 @@ import { outgoingRowsToPln } from '@/lib/exports/currency-guard';
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
+import { brakiPojazdow, czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 import { komunikatDublaKosztu, zdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { RECEIPT_REVENUE_COLUMNS, ReceiptInvoiceRevenueError, receiptInvoiceNumbers, receiptRevenueRow } from '@/lib/invoices/receipt-revenue-guard';
@@ -100,9 +101,14 @@ export async function getKpirData(
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit);
   });
-  const visibleExpenses = await filterExpensesForKsefEnvironment(
+  // Z-093: samochód z innego kraju UE jest poza KPiR, a dopóki czeka na rozliczenie, wstrzymuje raport.
+  // Te same granice co odczyt kosztów wyżej: `issue_date` od periodStart do periodEnd włącznie.
+  const pojazdy = await czytajPojazdyZUe(supabase, tenantId, periodStart, periodEnd);
+  const [pojazdCzeka] = await brakiPojazdow(supabase, tenantId, pojazdy);
+  const pojazdyIds = new Set(pojazdy.map((p) => p.expenseId));
+  const visibleExpenses = (await filterExpensesForKsefEnvironment(
     supabase, tenantId, environment, expenses,
-  );
+  )).filter((e) => !pojazdyIds.has(e.id));
   visibleExpenses.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
@@ -166,7 +172,7 @@ export async function getKpirData(
   // faktura ze Skrzynki KSeF) to podwójny koszt: raport wstrzymany z numerem.
   const dubel = zdublowanyDokument(visibleExpenses);
   const duplicateError = dubel ? komunikatDublaKosztu(dubel) : null;
-  const currencyBlocked = currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
+  const currencyBlocked = pojazdCzeka?.komunikat ?? currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
 
   // ROZ niesie pełną wartość zamówienia — przychód liczy tylko resztę ponad
   // zaliczki, które KPiR już ma (`kpirRevenueNet`). Bez tej sumy przychód

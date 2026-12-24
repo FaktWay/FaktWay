@@ -72,6 +72,57 @@ export interface KpirRaportOdpowiedz {
   wpisy: WpisRaportuKpirTelefonu[];
 }
 
+// ─── Pytania programu (Z-074) ────────────────────────────────────────────────
+
+/**
+ * Pole odpowiedzi. Aplikacja rysuje je po `rodzaj`, więc nowe pytanie nie wymaga jej zmiany.
+ * Wartości to teksty: `wybor` to `opcje[].wartosc`, `dzien` RRRR-MM-DD, `okres` dwa dni pod
+ * kluczami `klucz` i `kluczDo`, `kwota` jak w polu strony („1234,56”), `tekst` do `maks` znaków.
+ */
+export type PolePytaniaTelefonu = {
+  klucz: string;
+  etykieta: string;
+  /** Pole widać (i wysyła się) tylko przy tej wartości innego pola. */
+  gdy?: { klucz: string; wartosc: string };
+} & (
+  | { rodzaj: 'wybor'; opcje: Array<{ wartosc: string; nazwa: string }> }
+  | { rodzaj: 'dzien' }
+  /** `domyslnie`: okres z pliku KSeF, od którego zaczyna puste pole. */
+  | { rodzaj: 'okres'; kluczDo: string; domyslnie?: { od: string; do: string } }
+  | { rodzaj: 'kwota' }
+  | { rodzaj: 'tekst'; maks: number }
+);
+
+export interface PytanieTelefonu {
+  rodzaj: string;
+  /** Czego dotyczy: faktura, szablon faktury cyklicznej, nabywca, koszt, miesiąc albo cała firma. */
+  dotyczy: 'faktura' | 'szablon' | 'nabywca' | 'koszt' | 'miesiac' | 'firma';
+  dotyczyId: string;
+  /** „Faktura FV/11/2027 z 28.10.2027”. */
+  tytul: string;
+  tresc: string;
+  pola: PolePytaniaTelefonu[];
+  /** Zapisana odpowiedź po kluczach pól; `null`: pytanie czeka. */
+  odpowiedz: Record<string, string> | null;
+  odpowiedzTekst: string | null;
+}
+
+/** Odpowiedzi ksiąg i VAT: lista stoi obok zdań o brakach; starsza aplikacja jej nie czyta. */
+export interface PytaniaTelefonu {
+  /** Pytania miesiąca, najpierw te bez odpowiedzi. Brak pola: serwer sprzed Z-074. */
+  pytania?: PytanieTelefonu[];
+}
+
+/** `POST /api/mobile/v1/ksiegowosc/odpowiedzi`: 201 `ZapisKsiegiOdpowiedz`, odmowa 422 `ledger_refused` z `field`. */
+export interface OdpowiedzNaPytanieZadanie {
+  /** Miesiąc ekranu, przy którym stoi pytanie (RRRR-MM). */
+  miesiac: string;
+  rodzaj: string;
+  dotyczy: string;
+  dotyczyId: string;
+  odpowiedz: Record<string, string>;
+}
+
 // ─── Ewidencja albo KPiR modułu (`GET /api/mobile/v1/ksiegowosc/ewidencja`) ──
 
 export interface WierszKsiegiTelefonu {
@@ -136,7 +187,7 @@ export interface PlikKsiegiTelefonu {
   powod: string | null;
 }
 
-export interface KsiegaTelefonuOdpowiedz {
+export interface KsiegaTelefonuOdpowiedz extends PytaniaTelefonu {
   /** Obszar `ewidencja` modułu włączony (strona daje inaczej 404). */
   wlaczona: boolean;
   miesiac: string;

@@ -15,18 +15,20 @@ import {
 import { Segmenty } from '@/komponenty/formularz';
 import { Kafle } from '@/komponenty/kafle';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
+import { NotaFiltrow } from '@/komponenty/nota-filtrow';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { Wykres } from '@/komponenty/wykres';
 import { EkranOdczytu } from '@/komponenty/ekran-odczytu';
 import { bezDlugichMyslnikow } from '@/lib/api/bledy';
 import type { PrzeplywyOdpowiedz } from '@/lib/api/kontrakt-wiecej';
 import { grosze } from '@/lib/dane/mapowanie';
+import { filtryListy } from '@/lib/filtry';
 import { dzienZnacznika } from '@/lib/wiecej';
 import { dataKrotka, kwota, kwotaKrotka, zmiana, znakZmiany } from '@/lib/format';
 import { doZaplaty, kiedyTermin } from '@/lib/status-faktury';
 import { type Kolory } from '@/wyglad/kolory';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
-import { GRUPY_MENU_W_LINII, useKoloryPaska } from '@/wyglad/naglowki';
+import { GRUPY_MENU_W_LINII, useKoloryPaska, useStylZnacznika } from '@/wyglad/naglowki';
 import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
 
 const OKRESY: { klucz: Okres; nazwa: string }[] = [
@@ -83,10 +85,12 @@ function BladKarty({ naglowek, blad }: { naglowek: string; blad: string }) {
  */
 function EkranPrzeplywowZBazy({ odczyt }: { odczyt: StanOdczytu<PrzeplywyOdpowiedz> }) {
   const pasek = useKoloryPaska(false);
+  const stylZnacznika = useStylZnacznika(false);
   const router = useRouter();
   const [okres, setOkres] = useState(1);
   const [kategoria, setKategoria] = useState('Wszystkie');
   const [status, setStatus] = useState<'Wszystkie' | Operacja['status']>('Wszystkie');
+  const filtry = filtryListy([kategoria !== 'Wszystkie', status !== 'Wszystkie']);
   const d = odczyt.dane;
   const operacjeWszystkie = d?.operacje.ok ? d.operacje.dane : [];
   const kategorie = ['Wszystkie', ...new Set(operacjeWszystkie.map((o) => o.kategoria))];
@@ -98,7 +102,8 @@ function EkranPrzeplywowZBazy({ odczyt }: { odczyt: StanOdczytu<PrzeplywyOdpowie
     <>
       {d?.operacje.ok ? (
         <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={pasek.ikona} title="Filtruj operacje">
+          <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtry.ile > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtruj operacje" accessibilityLabel={filtry.napis}>
+            {filtry.znacznik ? <Stack.Toolbar.Badge style={stylZnacznika}>{filtry.znacznik}</Stack.Toolbar.Badge> : null}
             <Stack.Toolbar.Menu title="Kategoria" inline={GRUPY_MENU_W_LINII}>
               {kategorie.map((k) => (
                 <Stack.Toolbar.MenuAction key={k} isOn={kategoria === k} onPress={() => setKategoria(k)}>
@@ -228,6 +233,7 @@ function EkranPrzeplywowZBazy({ odczyt }: { odczyt: StanOdczytu<PrzeplywyOdpowie
                 <BladKarty naglowek="Największe źródła przepływów" blad={dane.zrodla.blad} />
               )}
 
+              {dane.operacje.ok ? <NotaFiltrow filtry={filtry} /> : null}
               {dane.operacje.ok ? (
                 <Sekcja
                   naglowek="Wszystkie operacje"
@@ -260,10 +266,12 @@ function EkranPrzeplywowZBazy({ odczyt }: { odczyt: StanOdczytu<PrzeplywyOdpowie
 /** Przepływy pieniężne na danych przykładowych: odpowiednik `app/(dashboard)/przeplywy`. */
 function EkranPrzeplywowPrzyklad() {
   const pasek = useKoloryPaska(false);
+  const stylZnacznika = useStylZnacznika(false);
   const router = useRouter();
   const [okres, setOkres] = useState(1);
   const [kategoria, setKategoria] = useState<(typeof KATEGORIE)[number]>('Wszystkie');
   const [status, setStatus] = useState<(typeof STATUSY)[number]>('Wszystkie');
+  const filtry = filtryListy([kategoria !== 'Wszystkie', status !== 'Wszystkie']);
   const dane = PRZEPLYWY[OKRESY[okres]?.klucz ?? 'miesiecznie'];
   const sumaWplywow = dane.reduce((s, p) => s + p.wplywy, 0);
   const sumaKosztow = dane.reduce((s, p) => s + p.koszty, 0);
@@ -278,7 +286,8 @@ function EkranPrzeplywowPrzyklad() {
   return (
     <>
       <Stack.Toolbar placement="right" {...pasek.narzedzia}>
-        <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={pasek.ikona} title="Filtruj operacje">
+        <Stack.Toolbar.Menu icon={IKONY_PASKA.filtr} iconRenderingMode="template" tintColor={filtry.ile > 0 ? pasek.ikonaAktywna : pasek.ikona} title="Filtruj operacje" accessibilityLabel={filtry.napis}>
+          {filtry.znacznik ? <Stack.Toolbar.Badge style={stylZnacznika}>{filtry.znacznik}</Stack.Toolbar.Badge> : null}
           <Stack.Toolbar.Menu title="Kategoria" inline={GRUPY_MENU_W_LINII}>
             {KATEGORIE.map((k) => (
               <Stack.Toolbar.MenuAction key={k} isOn={kategoria === k} onPress={() => setKategoria(k)}>
@@ -356,6 +365,7 @@ function EkranPrzeplywowPrzyklad() {
           ))}
         </Sekcja>
 
+        <NotaFiltrow filtry={filtry} />
         <Sekcja
           naglowek="Wszystkie operacje"
           stopka={kategoria !== 'Wszystkie' || status !== 'Wszystkie' ? `Filtr: ${kategoria}, ${status}.` : undefined}>
