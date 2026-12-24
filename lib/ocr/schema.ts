@@ -2,6 +2,8 @@
 
 import { z } from 'zod';
 
+import { isCalendarDate } from '@/lib/api/v1/pagination';
+
 const CURRENCY_ALIASES: Record<string, string> = {
   'ZŁ': 'PLN',
   ZL: 'PLN',
@@ -46,6 +48,12 @@ export const extractedInvoiceSchema = z.object({
     .preprocess((v) => (typeof v === 'boolean' ? v : undefined), z.boolean().optional())
     .optional()
     .describe('true tylko, gdy dokument jest za zakup samochodu'),
+
+  // Z-101: opcjonalne jak pola wyżej; zły zapis to brak pola, a nie odrzucony odczyt.
+  service_date: z
+    .preprocess((v) => (typeof v === 'string' && isCalendarDate(v) ? v : undefined), z.string().optional())
+    .optional()
+    .describe('Dzień wykonania usługi albo dostawy (YYYY-MM-DD); przy usłudze za okres ostatni dzień okresu'),
 
   document_number: z.string().describe('Numer faktury / paragonu'),
   document_type: z
@@ -113,6 +121,7 @@ Zwróć STRICT JSON o następującej strukturze. Kwoty w walucie dokumentu. Daty
   "seller_address": "Adres lub null",
   "seller_country": "Kod kraju sprzedawcy, np. PL, DE, FR, lub null",
   "vehicle_purchase": false,
+  "service_date": "YYYY-MM-DD lub null",
   "document_number": "Numer faktury/paragonu",
   "document_type": "invoice | receipt | simplified_invoice | other",
   "issue_date": "YYYY-MM-DD",
@@ -133,6 +142,8 @@ Zasady:
 - seller_country: kraj z adresu sprzedawcy albo z przedrostka jego numeru VAT (DE..., FR...). Nie zgaduj z waluty ani języka; gdy go nie widać - null.
 - vehicle_purchase: true TYLKO, gdy dokument jest za zakup samochodu (nowego albo używanego, także zaliczka na niego).
   Paliwo, naprawa, części, opony, wynajem, leasing, myjnia, parking, transport auta i ubezpieczenie → false.
+- service_date: dzień wykonania usługi albo dostawy towaru, tylko gdy dokument go podaje; przy usłudze za okres (np. 1-31 grudnia) ostatni dzień okresu.
+  Nie przepisuj daty wystawienia ani terminu płatności. Gdy dnia nie widać - null.
 - Daty: ZAWSZE format YYYY-MM-DD (np. "2026-04-15"), nie "15.04.2026".
 - Kwoty: liczby (NIE stringi). Kropka jako separator dziesiętny. NIE dodawaj symbolu waluty.
 - Waluta: podaj "currency" dokumentu (np. faktura w euro → "EUR"). Kwoty przepisz DOKŁADNIE
