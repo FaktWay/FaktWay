@@ -5,6 +5,7 @@ import { Share, StyleSheet, View } from 'react-native';
 
 import { DZIS } from '@/dane-przykladowe';
 import { ROZLICZENIE } from '@/dane-przykladowe/ksiegowosc';
+import { ArkuszKwotyBiura } from '@/komponenty/kwoty-biura';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
@@ -18,12 +19,21 @@ import type { ZaplataRozliczeniaOdpowiedz } from '@/lib/api/kontrakt';
 import { useKontoFirmy, type KontoFirmy } from '@/stan/dane';
 import { useFlaga } from '@/stan/faktury';
 import { doZaplatyGr, nazwaMiesiaca, useTenMiesiac } from '@/stan/ksiegowosc';
+import { useKwotyBiura } from '@/stan/kwoty-biura';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 
 export default function EkranPrzelewu() {
   const konto = useKontoFirmy();
-  if (konto) return <EkranPrzelewuZBazy konto={konto} />;
+  if (konto) return <PrzelewKonta konto={konto} />;
   return <EkranPrzelewuPrzyklad />;
+}
+
+/** Ten sam wybór co na liście: kwota od biura albo, w firmie bez biura, własne wyliczenie. */
+function PrzelewKonta({ konto }: { konto: KontoFirmy }) {
+  const { id, miesiac } = useLocalSearchParams<{ id: string; miesiac?: string }>();
+  const { widok, odswiez } = useKwotyBiura(miesiac);
+  if (widok.rodzaj === 'bez-biura') return <EkranPrzelewuZBazy konto={konto} />;
+  return <ArkuszKwotyBiura konto={konto} widok={widok} rodzaj={id} odswiez={odswiez} />;
 }
 
 /**

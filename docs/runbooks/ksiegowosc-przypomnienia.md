@@ -18,9 +18,10 @@ chroni przed drugim przypomnieniem przy ponowieniu.
 |---|---|---|
 | Moduł włączony i ustawienia podatkowe, miesiąca nie prowadzi biuro | podatek, składki i VAT według wyliczenia i oznaczonych zapłat | „Ten miesiąc” |
 | Moduł włączony i ustawienia podatkowe, miesiąc prowadzi biuro | składki z kwot od biura, reszta w zdaniu „Kwotę podaje biuro” (Z-112) | push i dzwonek: Pulpit; mail bez przycisku, ze zdaniem o aplikacji na telefonie |
-| Działalność z biurem, której FaktWay nic nie liczy: moduł wyłączony w firmie albo globalnie (`killKsiegowosc`), albo brak ustawień podatkowych (Z-138) | tylko składki z ostatniej wysłanej wersji kwot, niezapłacone i większe niż 0 zł; o podatku i VAT nic | jak wyżej |
+| Moduł włączony i ustawienia podatkowe, miesiąc rozliczyło biuro, które odeszło (Z-132) | jak wyżej, ale reszta w zdaniu „Rozliczenia za ten miesiąc przygotowało biuro…” | „Ten miesiąc”; mail bez zdania o oznaczaniu zapłaty |
+| Działalność z biurem, której FaktWay nic nie liczy: moduł wyłączony w firmie albo globalnie (`killKsiegowosc`), albo brak ustawień podatkowych (Z-138) | tylko składki z ostatniej wysłanej wersji kwot, niezapłacone i większe niż 0 zł; o podatku i VAT nic | push i dzwonek: Pulpit; mail bez przycisku, ze zdaniem o aplikacji na telefonie |
 | Ta sama działalność, zanim biuro wysłało kwoty | nie ma przypomnienia, bo nie wiadomo, czy firma ma co płacić | |
-| Spółka z biurem bez wyliczenia, firma odpięta od biura, firma bez modułu i bez biura | nie ma przypomnienia | |
+| Spółka z biurem bez wyliczenia, firma bez modułu odpięta od biura, firma bez modułu i bez biura | nie ma przypomnienia | |
 
 Działalności z biurem (`biuro_klienci`) dochodzą do listy tylko przy włączonej
 fladze `biuroEnabled`. Firma z obu list jest sprawdzana raz. Globalny stop modułu

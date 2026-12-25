@@ -115,6 +115,8 @@
       "opis": "Ewidencja przychodów (ryczałt): wpisy z faktur i wpisy ręczne.",
       "sciezki": [
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
+        "lib/ksiegowosc/{korekty,korekty-dane}.ts",
+        "supabase/migrations/00285_*.sql",
         "app/actions/ksiegowosc-ewidencja.ts",
         "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",
         "lib/ksiegowosc/ewidencja-zapis.ts",
@@ -926,6 +928,7 @@
         "lib/email/send.ts",
         "lib/app-notifications/**",
         "lib/biuro/powiadomienia.ts",
+        "lib/biuro/pytania-rano.ts",
         "lib/jobs/runners/{app-notifications,new-login-mail}.ts",
         "supabase/migrations/{00187,00188,00197}_*.sql",
         "supabase/migrations/00249_app_notifications_biuro.sql"
@@ -1005,6 +1008,10 @@
         "mobile/src/lib/api/kontrakt-ksiegi.ts",
         "mobile/src/lib/api/kontrakt-kwoty-biura.ts",
         "mobile/src/lib/kwoty-biura.ts",
+        "mobile/src/stan/kwoty-biura.tsx",
+        "mobile/src/stan/odczyt.tsx",
+        "mobile/src/lib/odczyty.ts",
+        "mobile/src/komponenty/kwoty-biura.tsx",
         "mobile/src/lib/api/kontrakt-pulpit.ts",
         "mobile/src/lib/pulpit.ts",
         "mobile/src/lib/do-zaplaty.ts",

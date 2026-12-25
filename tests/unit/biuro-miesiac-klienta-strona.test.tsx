@@ -4,13 +4,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
+import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
 import { terminyNa } from '@/lib/ksiegowosc/parametry';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { dane, id, ok, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { dane, id, kontrola, ok, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-031: „Miesiąc klienta” od wierszy bazy do ekranu. Atrapą jest baza, wynik modułu
@@ -131,6 +133,10 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef =
       if (pada.includes(tabela)) return padnij();
       const q = pamiec.from(tabela) as unknown as Record<string, unknown>;
       q.returns = () => q;
+      // Wzorca LIKE po miesiącu numeru KSeF atrapa nie zna; ten filtr sprawdza `biuro-kontrola-jpk-dane.test.ts`.
+      q.like = () => q;
+      const or = q.or as (warunek: string) => unknown;
+      q.or = (warunek: string) => (warunek.includes('.like.') ? q : or(warunek));
       return q;
     },
   };
@@ -505,10 +511,10 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 
 describe('spółka', () => {
   // Koszt jest opisany; stronę spółki z nieopisanym sprawdza następny test.
-  it('ma dokumenty, pytania i miejsce na kontrolę JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
+  it('ma pytania i listę z kontrolą JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })] } });
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
-    expect([...sekcja('Dokumenty i pytania')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Odpowiedzi klienta', 'Lista kontrolna']);
+    expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania', 'kontrola_jpk']);
     expect(sekcja('Kwoty')).toBeNull();
     expect(tekst()).not.toMatch(/\d\s?zł|ZUS|zatwierdz/);
     expect(m.tenMiesiac).not.toHaveBeenCalled();
@@ -518,7 +524,7 @@ describe('spółka', () => {
   it('nieopisany koszt stoi w „Do obejrzenia” z przyciskiem „Sprawdzone”', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
     expect(wyjatkiNaEkranie()).toHaveLength(1);
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Odpowiedzi klienta', 'Lista kontrolna']);
     // Jedyna kwota na stronie to brutto tego kosztu: składek i podatku spółki dalej nie ma.
     expect(tekst().match(/[\d\s]+,\d\d\s?zł/g)?.map((k) => k.trim())).toEqual(['123,00 zł']);
     expect(tekst()).not.toMatch(/ZUS|składk|podat|zatwierdz/i);
@@ -529,15 +535,65 @@ describe('spółka', () => {
     expect(wyjatkiNaEkranie()).toHaveLength(0);
   });
 
-  it.each<Rodzaj>(['spolka', 'dzialalnosc'])('%s: „Kontrola JPK” prowadzi do wgrania pliku za ten miesiąc', async (rodzaj) => {
-    await otworz({ rodzaj });
-    expect(sekcja('Kontrola JPK')!.querySelector('a')?.getAttribute('href')).toBe(`/biuro/klient/${T}/kontrola-jpk?miesiac=2026-11`);
+  // Z-037: nieopisane koszty z listy klientów stoją na stronie, ale kosztów spółki program nie ocenia.
+  it('trzy nieopisane koszty z tablicy stoją na stronie z linkiem, bez nowego dostawcy i nietypowej kwoty', async () => {
+    const historia = Array.from({ length: 6 }, (_, i) => koszt(30 + i, { issue_date: '2026-10-05', is_reviewed: true }));
+    // Nowy NIP i kwota ponad trzy razy większa od typowej: u działalności to dwa kolejne powody.
+    const nowe = [koszt(10, { seller_nip: '1234567890', gross_amount: '9000.00' }), koszt(11), koszt(12)];
+    const tabele = { expenses: [...historia, ...nowe] };
+    await otworz({ rodzaj: 'spolka', tabele });
+    const wynik = await czytajMiesiacKlienta(T, '2026-11');
+    expect(wynik.ok && stanFirmy(wynik.dane, new Date())).toMatchObject({ stan: 'do_decyzji', etapy: { przeglad: 'otwarte' } });
+    expect(wyjatkiNaEkranie().map((w) => w.querySelector('p')?.textContent)).toEqual([10, 11, 12].map((n) => `Koszt do opisania: Dostawca ${n}`));
+    await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
+    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
+    await otworz({ rodzaj: 'dzialalnosc', tabele });
+    expect(wyjatkiNaEkranie()[0]!.querySelector('p')?.textContent).toBe('Koszt do opisania, nowy dostawca, nietypowa kwota: Dostawca 10');
+  });
+
+  it('odpowiedź „nie wiem” klienta stoi na stronie spółki z linkiem do kosztu', async () => {
+    const zamkniete = '2026-12-02T10:00:00Z';
+    const pytanie = { id: id(40), tenant_id: T, kind: 'expense.vehicle', status: 'done', payload: { expenseId: id(10) }, title: 'Co kupiono?', created_at: '2026-12-01T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', executed_at: zamkniete };
+    const zgoda = { id: id(41), tenant_id: T, proposal_id: id(40), user_id: id(5), consumed_at: zamkniete, snapshot: { input: { value: NIE_WIEM.id }, payload: { odpowiedzi: [{ id: 'prywatne', label: 'Prywatne' }, { id: 'firmowe', label: 'Firmowe' }, NIE_WIEM] } } };
+    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })], flo_proposals: [pytanie], flo_approvals: [zgoda] } });
+    expect(wyjatkiNaEkranie().map((w) => w.querySelector('p')?.textContent)).toEqual(['Klient nie zna odpowiedzi: Dostawca 10']);
+    expect(przycisk('Sprawdzone', wyjatkiNaEkranie()[0])).not.toBeNull();
+    await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
+    expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
+  });
+
+  describe.each<Rodzaj>(['spolka', 'dzialalnosc'])('kontrola JPK na liście, %s', (rodzaj) => {
+    const wiersz = () => sekcja('Lista kontrolna')!.querySelector('[data-wiersz="kontrola_jpk"]')!;
+
+    it('bez kontroli: „brak danych” i link do wgrania pliku za ten miesiąc', async () => {
+      await otworz({ rodzaj });
+      expect(wiersz().textContent).toContain('nikt jeszcze nie sprawdzał');
+      expect(wiersz().textContent).toContain('brak danych');
+      expect(wiersz().querySelector('a')?.getAttribute('href')).toBe(`/biuro/klient/${T}/kontrola-jpk?miesiac=2026-11`);
+    });
+
+    it('dwie kontrole tego samego miesiąca: ostatnia', async () => {
+      const tryb = rodzaj === 'spolka' ? 'ocena' : 'dopasowanie';
+      const biuro_kontrole_jpk = [
+        kontrola({ id: id(921), kiedy: '2026-12-01T10:00:00Z', faktur: 87, zgodnych: 86, bledow: 1, faktur_miesiaca: 0 }),
+        kontrola({ tryb, kiedy: '2026-12-02T10:00:00Z', faktur: 87, zgodnych: 87, faktur_miesiaca: 0 }),
+        kontrola({ id: id(922), kiedy: '2026-12-05T10:00:00Z', miesiac: '2026-10-01', faktur: 1, zgodnych: 1 }),
+      ] as unknown as Row[];
+      await otworz({ rodzaj, tabele: { biuro_kontrole_jpk, tenants: [{ id: T, nip: '1234567890' }], biuro_klienci: [{ tenant_id: T, rodzaj }] } });
+      expect(wiersz().textContent).toContain(`${rodzaj === 'spolka' ? '87 z 87 zgodne' : 'W pliku z tą samą kwotą: 87 z 87'}, sprawdzono 2 grudnia 2026.`);
+      expect(wiersz().textContent).toContain('w porządku');
+    });
+
+    it('błąd odczytu to nie „nie było kontroli”', async () => {
+      await otworz({ rodzaj, pada: ['biuro_kontrole_jpk'] });
+      expect(wiersz().textContent).toContain('Nie udało się odczytać wyniku kontroli JPK.');
+    });
   });
 
   it('działalność ma całą listę kontrolną', async () => {
     await otworz();
     expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual([
-      'dokumenty', 'pytania', 'sprzedaz', 'koszty', 'bank', 'zmiana', 'wyliczenie', 'zatwierdzenie',
+      'dokumenty', 'pytania', 'sprzedaz', 'koszty', 'bank', 'zmiana', 'kontrola_jpk', 'wyliczenie', 'zatwierdzenie',
     ]);
   });
 });

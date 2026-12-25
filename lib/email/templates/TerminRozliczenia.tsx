@@ -13,7 +13,7 @@ export interface TerminRozliczeniaProps {
   tresc: string;
   /** Pełny adres strony „Ten miesiąc” za ten miesiąc; w miesiącu biura nieużywany, bo mail nie ma wtedy przycisku. */
   adres: string;
-  /** Z-112: nie wiadomo, czy miesiąc prowadzi biuro, więc mail nie pisze, gdzie oznacza się zapłatę. */
+  /** Z-112: nie wiadomo, czy miesiąc prowadzi biuro, albo rozliczyło go biuro, które odeszło (Z-132), więc mail nie pisze, gdzie oznacza się zapłatę. */
   bezZdaniaOZaplacie?: true;
   /** Z-138: miesiąc prowadzi biuro. Jego kwot nie ma w „Ten miesiąc”, a bez modułu nie ma też tej strony, więc zamiast przycisku stoi zdanie o aplikacji. */
   miesiacBiura?: true;

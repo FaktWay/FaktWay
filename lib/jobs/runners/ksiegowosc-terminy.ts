@@ -19,7 +19,8 @@
  * płatnikowi VAT, gdy obszar `vat` jest puszczony w kodzie.
  *
  * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
- * przez biuro i zapłata oznaczona w aplikacji (Z-112).
+ * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
+ * już odeszło (Z-132).
  *
  * Do firm z modułem dochodzą działalności, które prowadzi biuro (Z-138). Gdy
  * moduł nic u nich nie liczy (wyłączony albo bez ustawień podatkowych),
@@ -85,23 +86,24 @@ async function kwotyOdBiura(
   grupy: readonly Grupa[],
   ostatniaProba: boolean,
 ): Promise<KwotyOdBiura | 'nieznane' | undefined> {
-  let prowadziBiuro = false;
+  let prowadziBiuro: Awaited<ReturnType<typeof miesiacProwadziBiuro>> = false;
+  const wynikKwot = (wyslane: KwotyOdBiura['wyslane']): KwotyOdBiura => (prowadziBiuro === 'dawne-biuro' ? { wyslane, dawne: true } : { wyslane });
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
     // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
     // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
-    if (!grupy.includes('zus')) return { wyslane: [] };
+    if (!grupy.includes('zus')) return wynikKwot([]);
     const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    return { wyslane: wynik.kwoty };
+    return wynikKwot(wynik.kwoty);
   } catch (e) {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, {
       tags: { area: 'ksiegowosc.terminy' },
       extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
     });
-    return prowadziBiuro ? { wyslane: [] } : 'nieznane';
+    return prowadziBiuro ? wynikKwot([]) : 'nieznane';
   }
 }
 
@@ -231,7 +233,8 @@ export async function przypomnijOTerminie(
   return wyslijPrzypomnienie(admin, tenantId, t, {
     pozycje,
     forma: dane.ok ? dane.wynik.profil.forma : profil.forma,
-    prowadziBiuro: biuro === 'nieznane' ? 'nieznane' : biuro !== undefined,
+    // Po odejściu biura zapłaty nie oznacza się już na telefonie (Z-119), więc mail i push prowadzą do „Ten miesiąc” (Z-132).
+    prowadziBiuro: biuro === undefined ? false : biuro === 'nieznane' ? biuro : biuro.dawne ? 'dawne-biuro' : true,
   });
 }
 
@@ -240,7 +243,7 @@ async function wyslijPrzypomnienie(
   admin: SupabaseClient,
   tenantId: string,
   t: TerminNaDzis,
-  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'nieznane' },
+  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane' },
 ): Promise<WynikFirmy> {
   if (w.pozycje.length === 0) return 'pominiete';
 
@@ -254,7 +257,7 @@ async function wyslijPrzypomnienie(
 
   if ((await zajmij(admin, tenantId, t.miesiac, t.etap)) === 'duplikat') return 'duplikaty';
   const tresc = trescTerminu({ miesiac: t.miesiac, termin: t.termin, dni: t.dni, pozycje: kontrola.pozycje, forma: w.forma, miesiacBiura: w.prowadziBiuro === true });
-  const trescMaila = w.prowadziBiuro === true ? { miesiacBiura: true as const } : w.prowadziBiuro === 'nieznane' ? { bezZdaniaOZaplacie: true as const } : {};
+  const trescMaila = w.prowadziBiuro === true ? { miesiacBiura: true as const } : w.prowadziBiuro ? { bezZdaniaOZaplacie: true as const } : {};
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.
