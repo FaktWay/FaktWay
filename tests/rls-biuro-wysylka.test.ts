@@ -97,9 +97,9 @@ async function sprzatnij() {
   await ok(admin.from('memberships').delete().in('organization_id', FIRMY));
 }
 
-async function zatwierdz(firma: string, zdrowotna = 49_835) {
+async function zatwierdz(firma: string, zdrowotna = 49_835, osoba: Osoba = 'pracownik') {
   const kwoty = [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const;
-  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
+  const wynik = await zatwierdzMiesiacKlienta(await sesja(osoba, firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
 }
 const akcje = () => import('@/app/actions/biuro-wysylka');
@@ -118,6 +118,8 @@ const wersje = async () => (await wyslane()).map((w) => [w.tenant_id, w.wersja])
 const powiadomienia = async () =>
   (await ok(admin.from('app_notifications').select('tenant_id, object_key').in('tenant_id', FIRMY).eq('user_id', id.klient).eq('kind', 'biuro_kwoty').order('tenant_id').order('object_key'))).data!
     .map((w) => [w.tenant_id, w.object_key]);
+const tytuly = async () =>
+  (await ok(admin.from('app_notifications').select('title').eq('tenant_id', A1).eq('user_id', id.klient).eq('kind', 'biuro_kwoty').order('object_key'))).data!.map((w) => w.title);
 const dziennik = async (od: string) =>
   (await ok(admin.from('audit_logs').select('tenant_id').in('tenant_id', FIRMY).eq('action', 'biuro.amounts_sent').gte('created_at', od).order('tenant_id'))).data!.map((w) => w.tenant_id);
 
@@ -162,7 +164,7 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     await zatwierdz(A2);
     const od = new Date(Date.now() - 1000).toISOString();
     const p = await podsumuj();
-    expect(p).toMatchObject({ doWyslania: ['Firma 0054 1', 'Firma 0054 2'], pominieci: [{ powod: 'Miesiąc nie jest zatwierdzony.', firmy: ['Firma 0054 3'] }], bezDostepu: 0 });
+    expect(p).toMatchObject({ doWyslania: [{ nazwa: 'Firma 0054 1', maKonto: true, poprawka: false }, { nazwa: 'Firma 0054 2', maKonto: true, poprawka: false }], pominieci: [{ powod: 'Miesiąc nie jest zatwierdzony.', firmy: ['Firma 0054 3'] }], bezDostepu: 0 });
 
     const wyniki = await Promise.all([wyslij(p.skrot), wyslij(p.skrot)]);
     expect(wyniki.some((w) => w.success)).toBe(true);
@@ -186,9 +188,35 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     expect((await podsumuj()).pominieci).toContainEqual({ powod: expect.stringContaining('Dane się zmieniły'), firmy: ['Firma 0054 1'] });
     await zatwierdz(A1, 60_000);
     expect(await wersje()).toEqual([[A1, 1]]);
-    expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }] });
+    const p = await podsumuj();
+    expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1', poprawka: true, skladki: [{ rodzaj: 'zus_spoleczne', kwotaGr: 42_086 }, { rodzaj: 'zdrowotna', kwotaGr: 60_000, termin: '2026-12-21' }] }]);
+    expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }] });
     expect(await wersje()).toEqual([[A1, 1], [A1, 2]]);
     expect(await powiadomienia()).toEqual([[A1, '2026-11:1'], [A1, '2026-11:2']]);
+    expect(await tytuly()).toEqual(['Biuro Testowe A: kwoty do zapłaty za listopad', 'Biuro Testowe A: poprawione kwoty za listopad']);
+  });
+
+  it('klient bez konta (Z-145): kwoty wychodzą, wynik mówi, że nikt ich nie zobaczy, a po dołączeniu klienta czeka powiadomienie', async () => {
+    const konto = (status: string) => ok(admin.from('memberships').update({ status }).eq('organization_id', A1).eq('user_id', id.klient));
+    // Pracownik innego biura jest w A1 zwykłym członkiem, więc on też musi zniknąć.
+    const inny = (status: string) => ok(admin.from('memberships').update({ status }).eq('organization_id', A1).eq('user_id', id['pracownik-b']));
+    await zatwierdz(A1);
+    await konto('suspended');
+    await inny('suspended');
+    try {
+      const p = await podsumuj();
+      expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1', maKonto: false }]);
+      expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }], bezKonta: [{ tenantId: A1 }], bezPowiadomienia: [] });
+      expect((await podsumuj()).bezPowiadomienia).toEqual([]);
+      await konto('active');
+      const zalegle = await podsumuj();
+      expect(zalegle.bezPowiadomienia).toEqual(['Firma 0054 1']);
+      expect(await wyslij(zalegle.skrot)).toMatchObject({ success: true, bezKonta: [], ponowione: 1 });
+      expect(await powiadomienia()).toEqual([[A1, '2026-11:1']]);
+    } finally {
+      await konto('active');
+      await inny('active');
+    }
   });
 
   it('kwota z programu biura (Z-103): zatwierdzona wychodzi, a zmieniona po zatwierdzeniu czeka', async () => {
@@ -199,7 +227,7 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     await zatwierdz(A1, 85_894);
     // Ta sama kwota wpisana jeszcze raz niczego nie wstrzymuje.
     await wpisz(85_894);
-    expect((await podsumuj()).doWyslania).toEqual(['Firma 0054 1']);
+    expect((await podsumuj()).doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1' }]);
     await wpisz(90_000);
     const p = await podsumuj();
     expect(p.doWyslania).toEqual([]);
@@ -210,7 +238,7 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     await zatwierdz(A1);
     await ok((await sesja('pracownik', A1)).rpc('biuro_wpisz_kwote', { p_tenant: A1, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 49_835 }));
     const p = await podsumuj();
-    expect(p.doWyslania).toEqual(['Firma 0054 1']);
+    expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1' }]);
     expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }], niewyslane: [] });
     expect(await wersje()).toEqual([[A1, 1]]);
   });
@@ -238,6 +266,28 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     const wprost = await ok((await sesja(osoba, A1)).rpc('biuro_wyslij_kwoty', { p_tenants: [A1], p_miesiac: '2026-11-01' }));
     expect(wprost.data).toEqual([{ tenant_id: A1, wynik: 'brak_dostepu' }]);
     expect([await wyslane(), await powiadomienia()]).toEqual([[], []]);
+  });
+
+  it.each([
+    [60_000, true, 'poprawione kwoty'],
+    [49_835, false, 'kwoty do zapłaty'],
+  ])('po zmianie biura: poprzednie wysłało %i gr, nowe wysyła 49835 gr, poprawka: %s (Z-145)', async (poprzednia, poprawka, tytul) => {
+    m.wyliczenie = wyliczenie([SKLADKI[0], { ...SKLADKI[1], kwotaGr: poprzednia }]);
+    await zatwierdz(A1, poprzednia);
+    await wyslij((await podsumuj()).skrot);
+    await ok(admin.from('biuro_klienci').update({ biuro_id: BIURO_B }).eq('tenant_id', A1));
+    try {
+      m.wyliczenie = wyliczenie();
+      await zatwierdz(A1, 49_835, 'pracownik-b');
+      const p = await podsumuj();
+      // Wersję poprzedniego biura nowe widzi przez RLS (`biuro_kwoty_select_biuro`, 00245).
+      expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1', poprawka }]);
+      expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }], bezPowiadomienia: [] });
+      expect(await wersje()).toEqual([[A1, 1], [A1, 2]]);
+      expect(await tytuly()).toEqual(['Biuro Testowe A: kwoty do zapłaty za listopad', `Biuro Testowe B: ${tytul} za listopad`]);
+    } finally {
+      await ok(admin.from('biuro_klienci').update({ biuro_id: BIURO_A }).eq('tenant_id', A1));
+    }
   });
 
   it('po zmianie biura nowe biuro nie wysyła kwot poprzedniego', async () => {

@@ -27,6 +27,18 @@ describe('reguła korekt', () => {
     }
   });
 
+  it.each<[string, DaneKorekty, string[]]>([
+    ['data sprzedaży na korekcie w innym miesiącu', dane({ dataSprzedazy: '2027-03-01' }), ['2027-01', '2027-02']],
+    ['korekta ze stycznia do sprzedaży z grudnia', dane({ dataWystawienia: '2027-01-05' }, { dataWystawienia: '2026-12-10', sprzedaz: '2026-12-10', dzien: '2026-12-10' }), ['2026-12', '2027-01']],
+    ['cofnięcie i nowa faktura', dane({ dataWystawienia: '2027-03-10', wczesniejsze: [wczesniejsza(100_000, '2027-02-20')] }), ['2027-01', '2027-02', '2027-03']],
+    ['wyzerowana faktura z nową dla innego nabywcy', dane({ kwoty: kwoty(-500_000), noweFaktury: [{ id: 'n1', numer: 'FV/2' }] }), ['2027-01', '2027-02']],
+  ])('%s: pytanie stoi też w miesiącu wystawienia, a wszystkie jego pola to wybór z listy (tylko takie zna strona korekty)', (_, k, miesiace) => {
+    const { pytanie } = ocenKorekte(k);
+    expect(pytanie?.miesiace).toEqual(miesiace);
+    expect(miesiace).toContain(k.dataWystawienia.slice(0, 7));
+    expect(pytanieOKorekteDlaTelefonu(pytanie!).pola.map((p) => p.rodzaj).filter((r) => r !== 'wybor')).toEqual([]);
+  });
+
   it.each<[string, DaneKorekty, RegExp]>([
     ['zbiorcza', dane({ ilePoprawia: 2 }), /kilka faktur/],
     ['nieznana faktura', dane({ pierwotna: null, datyPoprawianych: ['2027-01-03'] }), /nie ma w FaktWay/],

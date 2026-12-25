@@ -3,7 +3,7 @@ import type { InflowTerms } from '@/lib/dashboard/inflow-terms';
 import type { ReceivablesAging } from '@/lib/dashboard/receivables-aging';
 import { buildMonthReport } from '@/lib/dashboard/pulpit-report';
 import type { TopClient, TopProduct } from '@/lib/dashboard/rankings';
-import { zdanieBezVat, type VatBezMiesiaca } from '@/lib/dashboard/vat-miesiecy';
+import { zdaniaBezVat, type VatBezMiesiaca, type ZakupyBezVat } from '@/lib/dashboard/vat-miesiecy';
 import type { VatLimitOverview } from '@/lib/dashboard/vat-limit';
 import type { TrybDanych } from '@/lib/demo/tryb-danych';
 import { formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -89,6 +89,7 @@ export interface FinanseWejscie {
   /** VAT należny miesięcy (`vatSeries`, miesiąc sprzedaży); `null`: miesiąc bez kwoty. */
   vat: readonly (number | null)[];
   vatBezMiesiaca?: VatBezMiesiaca;
+  zakupyBezVat?: ZakupyBezVat;
   /** Koszty miesięcy (`sumCostsByMonth(getCostsWithKsefPurchases())`, E10). */
   costs: readonly number[];
   tryb: TrybDanych;
@@ -124,7 +125,7 @@ export function finanseProps(w: FinanseWejscie): FinanseDane {
 
   const report = buildMonthReport(w.net, w.costs);
   const loss = report.profit < 0;
-  const vatNote = zdanieBezVat(w.vatBezMiesiaca, w.months.map((m) => m.key));
+  const vatNote = zdaniaBezVat(w, w.months.map((m) => m.key));
 
   return {
     subTitle: empty && synchronizacja(w.tryb)
@@ -208,12 +209,12 @@ export type LiniaDane = Omit<StatisticsImpressionCardProps, 'className'>;
 
 /** Płatnik VAT: VAT należny 12 miesięcy (`null`: miesiąc bez kwoty), wartość = bieżący miesiąc, % m/m ze znakiem. */
 export function vatNaleznyProps(
-  s: { months: readonly { label: string }[]; vatSeries: readonly (number | null)[]; vatBezMiesiaca?: VatBezMiesiaca },
+  s: { months: readonly { label: string }[]; vatSeries: readonly (number | null)[]; vatBezMiesiaca?: VatBezMiesiaca; zakupyBezVat?: ZakupyBezVat },
   tryb: TrybDanych,
 ): LiniaDane {
   const last = s.vatSeries.at(-1);
   const current = last === undefined ? 0 : last;
-  const note = zdanieBezVat(s.vatBezMiesiaca);
+  const note = zdaniaBezVat(s);
   const change = zmianaProcentowa(current, s.vatSeries.at(-2));
   const empty = s.vatSeries.every((v) => v === 0);
   return {
