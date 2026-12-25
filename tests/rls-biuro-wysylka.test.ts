@@ -181,6 +181,29 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     expect(await powiadomienia()).toHaveLength(2);
   });
 
+  it('ze strony klienta (Z-144): wersję, wpis w dzienniku i w dzwonku ma tylko ten klient, a klient innego biura nic', async () => {
+    const { podsumujWysylkeAction, wyslijKwotyAction } = await akcje();
+    const jeden = async (tenantId: string) => {
+      const wynik = await podsumujWysylkeAction({ miesiac: MIESIAC, tenantId });
+      if (!wynik.success) throw new Error(wynik.error);
+      return wynik.podsumowanie;
+    };
+    await zatwierdz(A1);
+    await zatwierdz(A2);
+    await zatwierdz(B1, 49_835, 'pracownik-b');
+    m.osoba = 'pracownik';
+    // Bez zapasu wstecz: dziennika nic nie czyści, a poprzedni test też wysyłał z A1.
+    const od = new Date().toISOString();
+    const p = await jeden(A1);
+    expect(p).toMatchObject({ doWyslania: [{ nazwa: 'Firma 0054 1' }], pominieci: [] });
+    expect(await wyslijKwotyAction({ miesiac: MIESIAC, tenantId: A1, skrot: p.skrot })).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }] });
+    const obcy = await jeden(B1);
+    expect(obcy).toMatchObject({ doWyslania: [], pominieci: [{ powod: 'Nie masz już dostępu do tej firmy.' }] });
+    expect(await wyslijKwotyAction({ miesiac: MIESIAC, tenantId: B1, skrot: obcy.skrot })).toMatchObject({ success: true, wyslane: [] });
+    expect([await wersje(), await powiadomienia(), await dziennik(od)]).toEqual([[[A1, 1]], [[A1, '2026-11:1']], [A1]]);
+    expect(await podsumuj()).toMatchObject({ doWyslania: [{ nazwa: 'Firma 0054 2' }], juzWyslane: 1 });
+  });
+
   it('nowa wersja po poprawce wychodzi dopiero po ponownym wysłaniu i daje jedno nowe powiadomienie', async () => {
     await zatwierdz(A1);
     await wyslij((await podsumuj()).skrot);

@@ -7,7 +7,8 @@ import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
 import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
-import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { kluczKwot } from '@/lib/biuro/kwoty-zapis';
+import { czytajMiesiacKlienta, type DaneKlienta, type ZatwierdzoneKwoty } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
@@ -42,6 +43,17 @@ function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
   // Bez modułu jest większość klientów, więc zdanie o module stałoby pod prawie każdą nazwą (Z-144).
   if (forma.dane === 'bez_modulu') return 'Działalność';
   return forma.dane === null ? 'Forma opodatkowania nieustawiona' : NAZWY_FORM[forma.dane];
+}
+
+/** Zdanie przy „Wyślij klientowi” (Z-144): zatwierdzone kwoty jeszcze nie wyszły. */
+function coMaPrzedWyslaniem({ kwoty }: ZatwierdzoneKwoty, wyslane: DaneKlienta['wyslane']): string {
+  if (!wyslane.ok) return 'Te kwoty nie są jeszcze wysłane.';
+  const poprzednio = wyslane.dane[0]?.wyslano_o;
+  if (!poprzednio) return 'Klient nie ma jeszcze tych kwot.';
+  // Nowe biuro zatwierdza czasem te same kwoty, które wysłało poprzednie.
+  return kluczKwot(wyslane.dane) === kluczKwot(kwoty)
+    ? `Klient ma już takie same kwoty, wysłane ${dzienSlownie(poprzednio)}.`
+    : `Klient nie ma jeszcze tych kwot. Ma te, które wysłano ${dzienSlownie(poprzednio)}.`;
 }
 
 /**
@@ -101,6 +113,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   };
 
   const doObejrzenia = wyjatki(dane);
+  const wyslano = zatwierdzone?.kwoty.find((k) => k.wyslano_o !== null)?.wyslano_o ?? null;
   const doPonowienia = spolka ? null : ponowienie(dane);
 
   return (
@@ -148,9 +161,8 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       {spolka ? null : (
         <NiezapisaneKwoty>
           <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
-          {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
-            key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
+            key={`zatwierdzenie-${tenantId}-${miesiac}`}
             tenantId={tenantId}
             miesiac={miesiac}
             nazwa={nazwa}
@@ -163,7 +175,8 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
               kiedy: dzienSlownie(zatwierdzone.kiedy),
               ponowienie: doPonowienia,
               granica: zdrowotnaZBiura(dane) ? granicaPorownania(miesiac) : null,
-              wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
+              wyslano: wyslano && dzienSlownie(wyslano),
+              uKlienta: coMaPrzedWyslaniem(zatwierdzone, dane.wyslane),
             }}
           />
         </NiezapisaneKwoty>

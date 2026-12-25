@@ -47,6 +47,7 @@ vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumu
 
 const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-klient');
 const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/page');
+const { Zatwierdzenie } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie');
 
 const MIESIAC = '2026-11';
 const SKROT = 'a'.repeat(64);
@@ -252,5 +253,63 @@ describe('okno „Wyślij klientom”', () => {
     m.wiersze = [wiersz(4, { rodzaj: 'spolka' })];
     await otworz();
     expect(przycisk('Wyślij klientom')).toBeNull();
+  });
+});
+
+describe('„Wyślij klientowi” na stronie klienta (Z-144)', () => {
+  const WYSLANE = 'Kwoty wysłane klientowi 10 grudnia 2026.';
+  const strona = (wyslano: string | null) =>
+    act(async () => root.render(
+      <Zatwierdzenie
+        tenantId={uuid(1)} miesiac={MIESIAC} nazwa="Firma 1" skrot={SKROT} przeszkody={[]} pytania={[]} bezOdpowiedzi=""
+        zatwierdzony={{ kto: 'Osoba Testowa', kiedy: '5 grudnia 2026', ponowienie: null, granica: null, wyslano, uKlienta: 'Klient nie ma jeszcze tych kwot.' }}
+      />,
+    ));
+  beforeEach(() => {
+    m.podsumuj.mockResolvedValue(plan({ doWyslania: [pozycja(1)] }));
+    m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1)] }));
+  });
+
+  it('dwa kliknięcia: okno tylko z tą firmą i wysłanie; wynik zostaje, gdy strona pokazuje już dzień wysłania', async () => {
+    await strona(null);
+    expect(host.textContent).toContain('Klient nie ma jeszcze tych kwot.');
+    await kliknij('Wyślij klientowi');
+    expect(m.podsumuj).toHaveBeenCalledExactlyOnceWith({ miesiac: MIESIAC, tenantId: uuid(1) });
+    expect(okno()).toContain('Dotyczy tylko tego klienta: Firma 1.');
+    expect(firmyWOknie()).toHaveLength(1);
+    await kliknij('Wyślij kwoty');
+    expect(m.wyslij).toHaveBeenCalledExactlyOnceWith({ miesiac: MIESIAC, tenantId: uuid(1), skrot: SKROT });
+
+    // Akcja odświeża stronę klienta, a okno niesie wynik, którego nie ma nigdzie indziej.
+    await strona('10 grudnia 2026');
+    expect(okno()).toContain('Kwoty wysłane, klient dostał powiadomienie: 1Firma 1');
+    await kliknij('Zamknij');
+    expect(okno()).toBe('');
+    expect(host.textContent).toContain(WYSLANE);
+    expect(host.textContent).not.toContain('Klient nie ma jeszcze');
+    expect(przycisk('Wyślij klientowi')).toBeNull();
+  });
+
+  it('klient bez konta i brak powiadomienia: wynik mówi, gdzie je ponowić, bo tego przycisku już nie ma', async () => {
+    for (const [wynik, zdanie] of [
+      [{ bezPowiadomienia: [firma(1)] }, 'Kliknij „Wyślij klientom” na liście klientów, żeby ponowić samo powiadomienie.'],
+      [{ bezKonta: [firma(1)] }, 'Wtedy kliknij „Wyślij klientom” na liście klientów, żeby dostał też powiadomienie.'],
+    ] as const) {
+      m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1)], ...wynik, bezKonta: 'bezKonta' in wynik ? [firma(1)] : [], bezPowiadomienia: 'bezPowiadomienia' in wynik ? [firma(1)] : [] }));
+      await strona(null);
+      await kliknij('Wyślij klientowi');
+      await kliknij('Wyślij kwoty');
+      expect(okno()).toContain(zdanie);
+      await kliknij('Zamknij');
+    }
+  });
+
+  it('utrata połączenia każe odświeżyć stronę, a nie klikać przycisk z listy', async () => {
+    m.wyslij.mockRejectedValue(new Error('sieć'));
+    await strona(null);
+    await kliknij('Wyślij klientowi');
+    await kliknij('Wyślij kwoty');
+    expect(okno()).toContain('Sprawdź połączenie i odśwież stronę. Gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem.');
+    expect(okno()).not.toContain('Wyślij klientom');
   });
 });
