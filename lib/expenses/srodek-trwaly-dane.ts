@@ -122,12 +122,11 @@ type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
  * z innego kraju UE: ceny takiego samochodu nie ma w KPiR, więc o korektę od jego sprzedawcy też trzeba zapytać.
  */
 async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
-  const zakupy = await readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
+  return readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
     let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).gt('gross_amount', PROG_GR / 100);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
-  return zakupy.length === 0 ? [] : filterExpensesForKsefEnvironment(client, tenantId, requireConfiguredKsefEnvironment(), zakupy);
 }
 
 /** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP (inaczej zapisanej nazwy nie połączy). */
@@ -181,10 +180,15 @@ export async function srodkiTrwale(
   const drogi = (k: KosztDoProgu) => czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
   const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => czyRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
-  const zakupy = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
-  if (drogie.length === 0 && zakupy.length === 0) return new Map();
+  const wszystkie = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  if (drogie.length === 0 && wszystkie.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
+  // Bez KPiR w programie i bez decyzji „środek trwały” nic nie czeka. Koniec przed sprawdzeniem środowiska KSeF: rzuca ono
+  // przy fakturze bez środowiska, więc zakup z innego miesiąca zatrzymałby okres firmie, której próg nie dotyczy.
+  if (!profil.some((w) => ['skala', 'liniowy'].includes(w.forma)) && !zapisane.some((d) => d.srodek_trwaly === 'srodek_trwaly')) return new Map();
+  const zakupy = wszystkie.length === 0 ? [] : await filterExpensesForKsefEnvironment(client, tenantId, requireConfiguredKsefEnvironment(), wszystkie);
+
   const wczesniejszeTegoSprzedawcy = (k: KosztDoProgu) => {
     const tenSam = new Set(sprzedawca(k));
     return zakupy.filter((z) => z.id !== k.id && z.issue_date <= k.issue_date && sprzedawca(z).some((s) => tenSam.has(s)));
@@ -208,7 +212,7 @@ export async function srodkiTrwale(
   const powyzejProgu = (k: KosztDoProgu) => czyRzecz(k) && ponadProg(k);
   /**
    * Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
-   * inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty.
+   * inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty. Korekta takiego zakupu bez własnej decyzji idzie za nim.
    */
   const stan = (k: KosztDoProgu): StanZakupu | null => {
     if (!wersjaNa(profil, k.issue_date)) return decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' ? 'srodek_trwaly' : null;
@@ -218,9 +222,9 @@ export async function srodkiTrwale(
   // Decyzja przy koszcie, który nie jest ani zakupem powyżej progu, ani korektą wstrzymanego zakupu, nic nie zmienia.
   const wynik = new Map<string, { stan: StanZakupu; korekta: boolean }>();
   for (const k of new Set([...drogie, ...mozeKorekta])) {
-    const s = stan(k);
-    if (!s) continue;
     const korekta = jestKorekta(k) && wczesniejszeTegoSprzedawcy(k).some(wstrzymany);
+    const s = stan(k) ?? (korekta && !wersjaNa(profil, k.issue_date) && !decyzje.has(k.id) ? 'srodek_trwaly' : null);
+    if (!s) continue;
     if (korekta || powyzejProgu(k)) wynik.set(k.id, { stan: s, korekta });
   }
   return wynik;

@@ -439,6 +439,31 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     expect((await pulpit())[0]!.cost).toBe(0);
   });
 
+  it('bez modułu korekta środka trwałego też nie zmienia kosztów, chyba że ma decyzję „zwykły koszt”', async () => {
+    m.wlaczony = false;
+    tabele.expenses = [zakup(12_000), { ...zakup(-1_000, { document_number: 'KOR/1', issue_date: '2027-01-20' }), id: 'korekta' }];
+    const wKosztach = async () => [(await raport()).expenses.map((e) => e.id), (await eksport()).expenses.map((e) => e.id), (await pulpit()).filter((k) => k.cost !== 0).map((k) => k.id)];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await wKosztach()).toEqual([[], [], []]);
+    tabele.pojazdy_z_ue.push({ ...decyzja('zwykly_koszt', -1_230), id: 's2', expense_id: 'korekta' });
+    expect(await wKosztach()).toEqual([['korekta'], ['korekta'], ['korekta']]);
+    tabele.pojazdy_z_ue = [];
+    expect(await wKosztach()).toEqual([['serwer', 'korekta'], ['serwer', 'korekta'], ['serwer', 'korekta']]);
+  });
+
+  it('bez modułu i przy ryczałcie drogi zakup z innego miesiąca, bez środowiska KSeF, nie zatrzymuje raportu', async () => {
+    tabele.invoices = [
+      { id: 'f1', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } },
+      { id: 'f2', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: null, currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } },
+    ];
+    tabele.expenses = [koszt('zwykly', { source: 'ksef_inbox', ksef_invoice_id: 'f1' }), zakup(12_000, { source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-03-10' })];
+    m.wlaczony = false;
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    m.wlaczony = true;
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+  });
+
   it('błąd odczytu decyzji zatrzymuje raport, eksport i Pulpit', async () => {
     const pada = bezDecyzji() as never;
     await expect(getKpirData(pada, FIRMA, { month: '1', year: '2027' })).rejects.toThrow('awaria');

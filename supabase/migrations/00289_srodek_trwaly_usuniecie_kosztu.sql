@@ -26,12 +26,10 @@ BEGIN
   -- Usunięcie całej firmy: jej wiersza już nie ma, koszty znikają kaskadą za nim.
   IF NOT EXISTS (SELECT 1 FROM public.tenants AS t WHERE t.id = OLD.tenant_id) THEN RETURN OLD; END IF;
 
-  -- Zmiana od 00282: wiersz z samą decyzją o środku trwałym (00268) nie jest sprawą samochodu, więc jego usunięcie
-  -- nie dostaje wpisu o samochodzie. Każda zmiana takiej sprawy zostawia wpis (00261), a stan „czeka” od wyzwalacza z 00258 nie jest „zwykly”.
-  IF v_sprawa.srodek_trwaly IS NOT NULL AND v_sprawa.stan = 'zwykly' AND NOT EXISTS (
-    SELECT 1 FROM public.audit_logs AS a
-     WHERE a.entity_type = 'expense' AND a.entity_id = OLD.id AND a.action = 'expense.eu_vehicle_changed'
-  ) THEN RETURN OLD; END IF;
+  -- Zmiana od 00282: wiersz z samą decyzją o środku trwałym nie jest sprawą samochodu, więc jego usunięcie nie dostaje wpisu
+  -- o samochodzie. Zakłada go srodek_trwaly_zapisz (00268) ze stanem „zwykly”, a oba czasy to wtedy DEFAULT now() z 00258.
+  -- Każda zmiana sprawy samochodu (pojazd_z_ue_zapisz, 00261) ustawia zmieniono_o na nowo. Dziennik do tego nie wystarczy: jest czyszczony po 12 miesiącach.
+  IF v_sprawa.srodek_trwaly IS NOT NULL AND v_sprawa.stan = 'zwykly' AND v_sprawa.zmieniono_o = v_sprawa.created_at THEN RETURN OLD; END IF;
 
   -- Bez zalogowanej osoby (operator, klucz serwera) nie ma kogo zatrzymać: zostaje wpis. Na prośbę klienta koszt
   -- usuwa tylko deleteExpenseAction, w jego sesji; pilnuje tego tests/unit/koszt-pojazd-z-ue.test.tsx.
