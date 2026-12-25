@@ -227,7 +227,8 @@ export const kluczKwot = (kwoty: readonly KwotaDoZatwierdzenia[]): string => kwo
 
 /**
  * Czy ta wersja poprawia kwoty, które klient już dostał (Z-145): przed nią wysłano inną kwotę albo termin. Sam numer tego
- * nie mówi: wersja 2 bywa pierwszą wysłaną, a nowe biuro wysyła czasem te same kwoty co poprzednie. `null`: nie wiadomo.
+ * nie mówi: wersja 2 bywa pierwszą wysłaną, a nowe biuro wysyła czasem te same kwoty co poprzednie.
+ * Biuro widzi w RLS wszystkie wersje swojego klienta, także wysłane przez poprzednie biuro (00245). `null`: nie wiadomo.
  */
 export async function czyPoprawka(client: SupabaseClient, kwoty: readonly BiuroKwotaRow[]): Promise<boolean | null> {
   const [ta] = kwoty;

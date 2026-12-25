@@ -97,9 +97,9 @@ async function sprzatnij() {
   await ok(admin.from('memberships').delete().in('organization_id', FIRMY));
 }
 
-async function zatwierdz(firma: string, zdrowotna = 49_835) {
+async function zatwierdz(firma: string, zdrowotna = 49_835, osoba: Osoba = 'pracownik') {
   const kwoty = [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const;
-  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
+  const wynik = await zatwierdzMiesiacKlienta(await sesja(osoba, firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
 }
 const akcje = () => import('@/app/actions/biuro-wysylka');
@@ -266,6 +266,28 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     const wprost = await ok((await sesja(osoba, A1)).rpc('biuro_wyslij_kwoty', { p_tenants: [A1], p_miesiac: '2026-11-01' }));
     expect(wprost.data).toEqual([{ tenant_id: A1, wynik: 'brak_dostepu' }]);
     expect([await wyslane(), await powiadomienia()]).toEqual([[], []]);
+  });
+
+  it.each([
+    [60_000, true, 'poprawione kwoty'],
+    [49_835, false, 'kwoty do zapłaty'],
+  ])('po zmianie biura: poprzednie wysłało %i gr, nowe wysyła 49835 gr, poprawka: %s (Z-145)', async (poprzednia, poprawka, tytul) => {
+    m.wyliczenie = wyliczenie([SKLADKI[0], { ...SKLADKI[1], kwotaGr: poprzednia }]);
+    await zatwierdz(A1, poprzednia);
+    await wyslij((await podsumuj()).skrot);
+    await ok(admin.from('biuro_klienci').update({ biuro_id: BIURO_B }).eq('tenant_id', A1));
+    try {
+      m.wyliczenie = wyliczenie();
+      await zatwierdz(A1, 49_835, 'pracownik-b');
+      const p = await podsumuj();
+      // Wersję poprzedniego biura nowe widzi przez RLS (`biuro_kwoty_select_biuro`, 00245).
+      expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1', poprawka }]);
+      expect(await wyslij(p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }], bezPowiadomienia: [] });
+      expect(await wersje()).toEqual([[A1, 1], [A1, 2]]);
+      expect(await tytuly()).toEqual(['Biuro Testowe A: kwoty do zapłaty za listopad', `Biuro Testowe B: ${tytul} za listopad`]);
+    } finally {
+      await ok(admin.from('biuro_klienci').update({ biuro_id: BIURO_A }).eq('tenant_id', A1));
+    }
   });
 
   it('po zmianie biura nowe biuro nie wysyła kwot poprzedniego', async () => {
