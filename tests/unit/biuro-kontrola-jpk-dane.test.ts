@@ -7,10 +7,14 @@ import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/im
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { NUMER_Z_ORYGINALU } from '@/lib/import/numer-z-importu';
 import { buildInvoiceFromForm, draftInvoiceRow } from '@/lib/invoices/build-from-form';
+import { saveContentFromOriginal } from '@/lib/ksef/inbox-content';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { generateCorrectionInvoiceXml } from '@/lib/ksef/fa3-correction-generator';
 import { generateFA3Xml } from '@/lib/xml/fa3-generator';
 import type { CorrectionInvoiceData } from '@/types/invoice-types';
+
+import { memoryClient } from './helpers/baza-w-pamieci';
+import { korygowana, plikFa3, wierszKorekty } from './helpers/fa3-plik';
 
 /** Z-024 i Z-088: odczyt faktur firmy do porównania z JPK. Atrapa filtruje wiersze tak, jak każe zapytanie. */
 const T = '00000000-0000-4000-8000-000000000001';
@@ -363,6 +367,19 @@ describe('czytajFakturyFirmy: dane do oceny korekt', () => {
     const zImportu = { ...wiersz(3, { ...wspolne, origin: 'ksef_import', fa3_data: { parsed: parseFa3Xml(generateCorrectionInvoiceXml(koperta)) } }), prawdziwy: true };
     expect((await czytaj([zApki, wiersz(2)]))[0]).toMatchObject({ korekta: true, zmianaPozycji });
     expect((await czytaj([zImportu]))[0]).toMatchObject({ korekta: true, zmianaPozycji });
+  });
+
+  it.each([['<OkresFaKorygowanej>IV kwartał 2026</OkresFaKorygowanej>', true], ['', false]])('opust za okres z importu i ze skrzynki: %s', async (okres, korektaOkresu) => {
+    const xml = plikFa3({ rodzaj: 'KOR', kwoty: ['-500.00', '-115.00'], wiersze: wierszKorekty('Rabat', '-500.00'), korygowane: korygowana('2026-11-10', 'FV/2', nr(2, '20261110')) + okres });
+    const zImportu = { ...wiersz(1, { origin: 'ksef_import', invoice_type: 'KOR', net_total: -500, vat_total: -115, fa3_data: { parsed: parseFa3Xml(xml) } }), prawdziwy: true };
+    expect((await czytaj([zImportu]))[0]).toMatchObject({ korektaOkresu, zmianaPozycji: { wDol: true } });
+
+    // Prawdziwy zapis treści ze skrzynki, a potem odczyt z `fa3_data.inboxContent`.
+    const zeSkrzynki = { ...zakup(3, { origin: 'ksef_inbox', net_total: -500, vat_total: -115, fa3_data: { invoiceType: 'Kor' }, updated_at: 'a' }), prawdziwy: true };
+    const magazyn = memoryClient({ invoices: [zeSkrzynki] });
+    await saveContentFromOriginal(magazyn as unknown as SupabaseClient, { tenantId: T, invoiceId: id(3), bytes: Buffer.from(xml, 'utf8') });
+    const { data } = await magazyn.from('invoices').select('*').eq('id', id(3)).maybeSingle();
+    expect((await czytaj([data as Wiersz]))[0]).toMatchObject({ korektaOkresu, zmianaPozycji: { wDol: true } });
   });
 
   it('korekta kwotowa z FaktWay ma w dokumencie samą różnicę, a zwykła faktura nie ma zmiany pozycji', async () => {
