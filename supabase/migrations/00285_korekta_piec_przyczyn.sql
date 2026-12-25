@@ -2,34 +2,25 @@
 -- 00285: pięć przyczyn korekty i pytanie o korektę (Z-076; reguły R-0031-v5,
 -- R-0075-v7 i R-0039-v4, art. 14 ust. 1m ustawy o PIT, decyzja D35)
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem. Tylko dopuszcza nowe wartości: dwie przyczyny
--- w invoices.correction_cause i rodzaj pytania w odpowiedzi_ksiegowe. Stare
--- wiersze zostają bez zmian i spełniają nowe warunki. Stary kod nowych wartości
--- nie zapisuje. Bez tej migracji nie zapisze się ani nowa przyczyna, ani odpowiedź.
+-- KIEDY WGRAĆ: PRZED wdrożeniem. Tylko dopuszcza rodzaj pytania „korekta” w
+-- odpowiedzi_ksiegowe, z pięcioma przyczynami. Stare wiersze zostają bez zmian
+-- i spełniają nowe warunki. Bez tej migracji odpowiedź się nie zapisze.
 --
 -- Odpowiedzi o korekty nikt jeszcze nie czyta: ani VAT, ani ewidencja, ani KPiR. Wszystkie
 -- trzy zaczną razem, w części Z-076 z ewidencją, więc zapis niczego teraz nie zmienia
 -- w kwotach. Księgowa odpowiada, bo tak mówi zadanie (kryterium o rolach), ze śladem w audycie.
 --
--- Nowe przyczyny: bledny_nip (korekta do zera i nowa faktura) i cofniecie_korekty
--- (cofnięcie wcześniejszej błędnej korekty).
+-- Kolumna invoices.correction_cause zostaje przy trzech przyczynach z 00222: dwie nowe,
+-- bledny_nip (korekta do zera i nowa faktura) i cofniecie_korekty (cofnięcie wcześniejszej
+-- błędnej korekty), dopuści osobna migracja razem z formularzem korekty.
 --
--- DROP CONSTRAINT tylko z ponownym ADD: lista z 00222 i 00260 plus nowe wartości.
+-- DROP CONSTRAINT tylko z ponownym ADD: lista z 00260 plus nowe wartości.
 -- Funkcja jest z 00260 i żadna migracja od 00261 do 00284 jej nie zmieniała (00265
 -- i 00266 zmieniły same warunki CHECK). Dochodzą trzy rzeczy: rodzaj 'korekta' tylko
 -- dla korekty sprzedaży, odpowiedź księgowej firmy na ten rodzaj i odmowa dla
 -- rodzaju bez własnego CHECK. Rodzaje z 00265 i 00266 zapisują się jak dotąd
 -- (tests/rls-odpowiedzi-ksiegowe.test.ts, tests/rls-odliczenie-vat.test.ts).
 -- ═══════════════════════════════════════════════════════════════
-
-ALTER TABLE public.invoices
-  DROP CONSTRAINT IF EXISTS invoices_correction_cause_check,
-  ADD CONSTRAINT invoices_correction_cause_check
-  CHECK (correction_cause IS NULL
-         OR correction_cause IN ('blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'));
-
-COMMENT ON COLUMN public.invoices.correction_cause IS
-  'Przyczyna korekty wybrana przy wystawieniu (D35, Z-076): ustala okres korekty w VAT, PIT i ryczałcie. Null: nieznana, moduł księgowości pyta o nią (odpowiedzi_ksiegowe, rodzaj korekta).';
 
 ALTER TABLE public.odpowiedzi_ksiegowe
   DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_rodzaj_check,

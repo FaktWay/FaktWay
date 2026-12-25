@@ -116,8 +116,8 @@ describe('korekty firmy', () => {
 });
 
 describe('00285', () => {
-  it('funkcję zapisu odpowiedzi bierze z 00260: żadna migracja pomiędzy jej nie zmieniła', () => {
-    const zmieniaja = readdirSync('supabase/migrations').filter((f) => f > '00260' && f < '00285' && /FUNCTION\s+public\.odpowiedz_ksiegowa_zapisz/.test(readFileSync(`supabase/migrations/${f}`, 'utf8')));
-    expect(zmieniaja).toEqual(['00260_odpowiedzi_ksiegowe.sql']);
+  it('funkcję zapisu odpowiedzi zmienia tylko 00285, na podstawie 00260; następna taka migracja musi zachować rolę księgowej i odmowę `kind`', () => {
+    const zmieniaja = readdirSync('supabase/migrations').filter((f) => /FUNCTION\s+public\.odpowiedz_ksiegowa_zapisz/.test(readFileSync(`supabase/migrations/${f}`, 'utf8')));
+    expect(zmieniaja).toEqual(['00260_odpowiedzi_ksiegowe.sql', '00285_korekta_piec_przyczyn.sql']);
   });
 });
