@@ -1,7 +1,7 @@
 /**
  * `cron.ksiegowosc-miesiac` (plan księgowości JDG, K5, sekcja 9): 1-3. dnia
  * miesiąca o 07:00 liczy rozliczenie za poprzedni miesiąc każdej firmy
- * w pilotażu i wysyła push „rozliczenie jest wyliczone”. Firma bez kwot
+ * w pilotażu i wysyła właścicielowi i administratorowi push „rozliczenie jest wyliczone”. Firma bez kwot
  * (brak profilu, parametry czekają na księgową, D7) nie dostaje nic.
  *
  * Szkic nie trafia do bazy (00168), więc idempotencję trzyma
@@ -24,6 +24,7 @@ import { trescWyliczenia } from '@/lib/ksiegowosc/przypomnienia';
 import { BLAD_ODCZYTU_ROZLICZEN, czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -66,8 +67,8 @@ export async function powiadomOWyliczeniu(
       body: tresc.tresc,
       url: tresc.adres,
       // Ten sam tag: powtórzony push zastępuje poprzedni, zamiast dzwonić drugi raz.
-      tag: `ksiegowosc-${miesiac}-wyliczone`,
-    });
+      tag: tagKsiegowosci(tenantId, miesiac, 'wyliczone'),
+    }, ODBIORCY_KSIEGOWOSCI);
     await zamknij(admin, tenantId, miesiac, 'wyliczone', { status: 'sent', wynik: { push: push.sent } });
   } catch (e) {
     await zamknij(admin, tenantId, miesiac, 'wyliczone', { status: 'failed', blad: e instanceof Error ? e.message : String(e) }).catch(() => undefined);

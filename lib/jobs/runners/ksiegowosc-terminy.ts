@@ -4,7 +4,7 @@
  * PIT i składek ZUS,
  * 5 i 1 dzień przed terminem, jeśli rozliczenie nie ma oznaczonej zapłaty
  * albo (D32) najnowsza zapłacona wersja wyliczona ma brak w bieżących danych.
- * Push do członków firmy, mail do właściciela i wpis w dzwonku (00188).
+ * Push do właściciela i administratora (Z-129), mail do właściciela i wpis w dzwonku (00188).
  *
  * Idempotencja: `tax_notifications` (etap `termin-N:RRRR-MM-DD`), wpis przed
  * wysyłką; mail ma klucz idempotencji Resend z tym samym etapem. Ponowienie
@@ -46,6 +46,7 @@ import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -200,7 +201,7 @@ export async function przypomnijOTerminie(
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tresc.tytul, tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
+          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;
@@ -208,8 +209,8 @@ export async function przypomnijOTerminie(
       title: tresc.tytul,
       body: tresc.tresc,
       url: tresc.adres,
-      tag: `ksiegowosc-${t.miesiac}-${t.etap}`,
-    });
+      tag: tagKsiegowosci(tenantId, t.miesiac, t.etap),
+    }, ODBIORCY_KSIEGOWOSCI);
     await zamknij(admin, tenantId, t.miesiac, t.etap, {
       status: 'sent',
       wynik: { push: push.sent, mail: mail?.sent ?? false, ...(mail && !mail.sent ? { mailPowod: mail.reason ?? null } : {}) },
