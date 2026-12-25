@@ -33,39 +33,46 @@ export interface WynikResetu {
 const bladMagazynu = (e: unknown) =>
   console.error('[biuro] dawne logo demo zostało w magazynie:', e instanceof Error ? e.message : 'nieznany błąd');
 
-/** Worker czeka na milczący magazyn do 3 razy po minucie, a pokaz tyle nie poczeka. */
-const LIMIT_LISTY_MS = 5_000;
+/** Osobno na listę i na całe usuwanie. Sam klient magazynu czeka w workerze do 3 razy po minucie na każde polecenie. */
+const LIMIT_MAGAZYNU_MS = 5_000;
 
-/** Logo sprzed resetu. Błąd albo cisza magazynu to pusta lista: dane wracają, a pliki sprząta następny reset. */
-async function logaPrzedResetem(): Promise<string[]> {
+async function wLimicie<T>(praca: Promise<T>, ms: number): Promise<T> {
   let zegar: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, odrzuc) => {
-    zegar = setTimeout(() => odrzuc(new Error('magazyn nie odpowiada')), LIMIT_LISTY_MS);
+    zegar = setTimeout(() => odrzuc(new Error('magazyn nie odpowiada')), ms);
   });
   try {
-    return await Promise.race([listaLogBiura(BIURO_ID), limit]);
-  } catch (e) {
-    bladMagazynu(e);
-    return [];
+    return await Promise.race([praca, limit]);
   } finally {
     clearTimeout(zegar);
   }
 }
 
+/** Logo sprzed resetu. Błąd albo cisza magazynu to pusta lista: dane wracają, a pliki sprząta następny reset. */
+async function logaPrzedResetem(): Promise<string[]> {
+  try {
+    return await wLimicie(listaLogBiura(BIURO_ID), LIMIT_MAGAZYNU_MS);
+  } catch (e) {
+    bladMagazynu(e);
+    return [];
+  }
+}
+
 /**
- * Usuwa pliki logo sprzed resetu poza bieżącym. Awaria magazynu nie psuje resetu: dane są już
- * przywrócone, a pliki usunie następny. Wskaźnik czytamy przed każdym usunięciem, bo ktoś może
- * właśnie zapisywać logo: trasa najpierw wysyła plik, a dopiero potem zmienia wskaźnik.
+ * Usuwa pliki logo sprzed resetu poza bieżącym. Błąd albo cisza magazynu nie psuje resetu: dane są
+ * już przywrócone, a resztę plików usunie następny. Wskaźnik czytamy przed każdym usunięciem, bo ktoś
+ * może właśnie zapisywać logo: trasa najpierw wysyła plik, a dopiero potem zmienia wskaźnik.
  * Zostaje ułamek sekundy między odczytem a usunięciem: gdyby wskaźnik zmienił się właśnie wtedy
- * (wgranie zaczęte przed resetem albo zapis nazwy ze starym kluczem w drugiej karcie), biuro demo
- * straciłoby logo. Ekran to pokazuje, a wyjściem jest wgranie logo jeszcze raz.
+ * (wgranie zaczęte przed resetem albo zapis nazwy, który klucz logo czyta z bazy tuż przed zapisem,
+ * a nie z formularza), biuro demo straciłoby logo. Ekran to pokazuje, a wyjściem jest ponowne wgranie.
  */
 async function usunDawneLoga(admin: SupabaseClient, dawne: readonly string[]): Promise<void> {
+  const koniec = Date.now() + LIMIT_MAGAZYNU_MS;
   try {
     for (const klucz of dawne) {
       const biuro = await wierszBiura(admin);
       if (biuro?.demo !== true) return;
-      if (klucz !== biuro.logo_storage_key) await usunLogoBiura(klucz, BIURO_ID);
+      if (klucz !== biuro.logo_storage_key) await wLimicie(usunLogoBiura(klucz, BIURO_ID), koniec - Date.now());
     }
   } catch (e) {
     bladMagazynu(e);

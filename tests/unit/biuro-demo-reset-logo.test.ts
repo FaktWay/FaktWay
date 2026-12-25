@@ -124,7 +124,22 @@ describe('reset danych demo sprząta dawne logo', () => {
     expect(pliki()).toEqual(razem(logo(3)));
   });
 
-  it('magazyn, który milczy, wstrzymuje przywracanie najwyżej na 5 sekund', async () => {
+  it('milczy tylko usuwanie: reset kończy się w 5 sekund wynikiem, a nie błędem, i nie próbuje kolejnych plików', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      m.magazyn.przed = (polecenie) => (polecenie === 'DELETE' ? new Promise<void>(() => {}) : undefined);
+      let wynik: unknown = 'trwa';
+      void runBiuroDemoReset({ miesiac: '2026-11' }).then((w) => { wynik = w; }, (e: unknown) => { wynik = e; });
+      await vi.advanceTimersByTimeAsync(5_200);
+      expect(wynik).toMatchObject({ faktury: 1, pytania: 2 });
+      expect(m.magazyn.wywolania.filter((w) => w.startsWith('DELETE'))).toHaveLength(1);
+      expect(pliki()).toEqual(razem(logo(1), logo(2), logo(3)));
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 2_000);
+
+  it('milczy cały magazyn: przywracanie czeka najwyżej 5 sekund', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       m.magazyn.przed = () => new Promise<void>(() => {});
