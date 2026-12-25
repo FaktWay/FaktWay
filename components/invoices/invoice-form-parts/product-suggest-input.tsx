@@ -58,6 +58,7 @@ function countText(n: number): string {
 export function ProductSuggestInput({
   field,
   onChoose,
+  notice = null,
   pricesGross = false,
   buyerNip,
   multiline = false,
@@ -73,6 +74,8 @@ export function ProductSuggestInput({
   field: UseFormRegisterReturn;
   /** Wstawia produkt do formularza dokumentu; zwraca uwagę dla klienta albo `null`. */
   onChoose: (p: ProductSuggestion) => string | null;
+  /** Zdanie, które zależy od reszty formularza (np. od waluty), a nie tylko od wyboru produktu. */
+  notice?: string | null;
   pricesGross?: boolean;
   /** NIP nabywcy: z włączonym cennikiem kontrahenta podpowiedź bierze jego ceny (krok 2.6). */
   buyerNip?: string;
@@ -246,6 +249,7 @@ export function ProductSuggestInput({
       ) : null}
       {unavailable ? <p className="text-muted-foreground mt-1 text-xs">{UNAVAILABLE}</p> : null}
       {note ? <p className="text-muted-foreground mt-1 text-xs">{note}</p> : null}
+      {notice ? <p role="status" className="text-muted-foreground mt-1 text-xs">{notice}</p> : null}
       <span role="status" className="sr-only">
         {status}
       </span>

@@ -33,7 +33,8 @@ const user = {
 };
 const client = { auth: {
   getSession: mocks.getSession, getUser: mocks.getUser, getClaims: mocks.getClaims,
-} };
+  // Osoba bez biura: biuro_czeka_na_kod (00277) mówi „nie”.
+}, rpc: async () => ({ data: false, error: null }) };
 const query = { select: mocks.select, eq: mocks.eq, maybeSingle: mocks.maybeSingle };
 type Membership = { user_id: string; organization_id: string; status: string; role: string };
 let memberships: Membership[];

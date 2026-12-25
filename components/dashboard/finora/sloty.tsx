@@ -12,6 +12,7 @@ import { PULPIT_GENERIC_ERROR, pulpitErrorMessage } from '@/components/dashboard
 import { SectionErrorBoundary } from '@/components/dashboard/section-error-boundary';
 import { shiftMonthKey } from '@/lib/analytics-finance/months';
 import { salesMonthStats } from '@/lib/analytics-finance/sales';
+import { zdanieOVatZFaktur } from '@/lib/biuro/widok-kwot';
 import { getCostsWithKsefPurchases, sumCostsByMonth } from '@/lib/dashboard/costs';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
 import { inflowTerms } from '@/lib/dashboard/inflow-terms';
@@ -231,10 +232,15 @@ async function VatKarta({ supabase, tenantId, nowIso, tryb, className }: SlotPro
   }
   const exempt = isSubjectiveVatExemption(exemption);
   return zaladujKarte(exempt ? 'Limit VAT' : 'VAT należny', className, async () => {
-    const dane = exempt
-      ? limitVatProps(await pulpitVatLimit(supabase, tenantId, nowIso), tryb)
-      : vatNaleznyProps(await serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false), tryb);
-    return <StatisticsImpressionCard {...dane} className={className} />;
+    if (exempt) {
+      return <StatisticsImpressionCard {...limitVatProps(await pulpitVatLimit(supabase, tenantId, nowIso), tryb)} className={className} />;
+    }
+    const [seria, dopisek] = await Promise.all([
+      serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false),
+      // Dane przykładowe to nie firma klienta, więc biura tam nie ma.
+      tryb === 'przyklad' ? null : zdanieOVatZFaktur(tenantId),
+    ]);
+    return <StatisticsImpressionCard {...vatNaleznyProps(seria, tryb)} {...(dopisek ? { dopisek } : {})} className={className} />;
   });
 }
 
