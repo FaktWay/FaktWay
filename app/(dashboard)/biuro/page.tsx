@@ -18,7 +18,7 @@ import { OdswiezPoPowrocie } from './_components/dzis-odswiezanie';
 import { DzisPodsumowanie } from './_components/dzis-podsumowanie';
 import { DzisPojazdy } from './_components/dzis-pojazdy';
 import { DzisStarszePytania } from './_components/dzis-starsze-pytania';
-import { DzisTerminy } from './_components/dzis-terminy';
+import { DzisTerminy, KwotyPoTerminie, KwotyPrzyTerminie, minionyTerminSkladek } from './_components/dzis-terminy';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Dziś' };
@@ -33,6 +33,11 @@ const useFirmyZeStanem = ({ wiersze, stany }: Firmy) => {
 const Podsumowanie = (p: Firmy) => <DzisPodsumowanie firmy={useFirmyZeStanem(p)} trwa={p.trwa} />;
 const Lista = ({ miesiac, dzis, inneSprawy, ...p }: Firmy & { miesiac: string; dzis: string; inneSprawy: boolean }) => (
   <DzisLista firmy={useFirmyZeStanem(p)} miesiac={miesiac} trwa={p.trwa} dzis={dzis} inneSprawy={inneSprawy} />
+);
+
+const PrzyTerminie = (p: Firmy) => <KwotyPrzyTerminie firmy={useFirmyZeStanem(p)} />;
+const PoTerminie = ({ miesiac, termin, ...p }: Firmy & { miesiac: string; termin: string }) => (
+  <KwotyPoTerminie firmy={useFirmyZeStanem(p)} miesiac={miesiac} termin={termin} />
 );
 
 /** „Dziś” biura (Z-027): lista firm z jednego odczytu, a po chwili podsumowanie i lista pracy ze stanów (Z-117). */
@@ -51,6 +56,8 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
   const wiersze = wynik.ok ? wynik.wiersze : [];
   // Bez `await`: strona pokazuje firmy, zanim policzą się stany. Ta obietnica nigdy się nie odrzuca: cała awaria to `nieznany` przy każdej firmie.
   const firmy: Firmy = { wiersze, stany: czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz), trwa: miesiacTrwa(wybrany, teraz) };
+  const saDzialalnosci = wiersze.some((w) => w.rodzaj === 'dzialalnosc');
+  const minionyTermin = minionyTerminSkladek(wybrany, dzis);
 
   return (
     <div className="flex flex-col gap-6">
@@ -59,6 +66,12 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
         <h1 className="text-2xl font-semibold">Dziś</h1>
         <p className="text-muted-foreground text-sm">Sprawy klientów biura, {monthLabel(wybrany)}.</p>
       </div>
+      {/* Po terminie składek to zdanie jest pierwsze, także przed samochodami (Z-146). */}
+      {saDzialalnosci && minionyTermin !== null ? (
+        <Suspense key={wybrany} fallback={null}>
+          <PoTerminie {...firmy} miesiac={wybrany} termin={minionyTermin} />
+        </Suspense>
+      ) : null}
       <DzisPojazdy pojazdy={pojazdy} />
       <BrakListy wynik={wynik} />
       {wiersze.length > 0 ? (
@@ -72,7 +85,13 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
           </div>
           {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
           <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">
-            {wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? <DzisTerminy dzis={dzis} /> : null}
+            {saDzialalnosci ? (
+              <DzisTerminy
+                miesiac={wybrany}
+                dzis={dzis}
+                kwoty={<Suspense key={wybrany} fallback={null}><PrzyTerminie {...firmy} /></Suspense>}
+              />
+            ) : null}
             <Suspense key={wybrany} fallback={<DzisLiczymy wiersze={wiersze} miesiac={wybrany} />}>
               <Lista {...firmy} miesiac={wybrany} dzis={dzis} inneSprawy={pojazdy === null || pojazdy.length > 0} />
             </Suspense>
