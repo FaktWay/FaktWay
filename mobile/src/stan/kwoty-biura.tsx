@@ -7,6 +7,7 @@
 import type { KwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { drogaVat, miesiacDoDopytania, sciezkaKwot, widokKwot, zeZmienionaZaplata, type WidokKwot } from '@/lib/kwoty-biura';
 import { useStanFaktur } from '@/stan/faktury';
+import { useTenMiesiac } from '@/stan/ksiegowosc';
 import { oznaczNieaktualne, useOdczyt, zmienOdczyt } from '@/stan/odczyt';
 
 /** `miesiac`: RRRR-MM z menu albo z linku; bez niego ostatni miesiąc z wysłanymi kwotami. */
@@ -21,6 +22,14 @@ export function useKwotyBiura(miesiac?: string): { widok: WidokKwot; odswiez: ()
       await Promise.all([glowny?.odswiez(), dokladny?.odswiez()]);
     },
   };
+}
+
+/**
+ * Czy moduł księgowości firmy jest włączony; do odpowiedzi i po błędzie `false`. Kwoty biura od niego
+ * nie zależą (mają własną flagę): mówi tylko, które wejścia nie skończą się zdaniem o wyłączonym module.
+ */
+export function useModulKsiegowosci(): boolean {
+  return useTenMiesiac()?.dane?.wlaczona === true;
 }
 
 /** Bramka ekranu VAT: sam odczyt, czy firma ma biuro. */

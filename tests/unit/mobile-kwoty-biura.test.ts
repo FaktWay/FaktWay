@@ -209,6 +209,15 @@ describe('arkusz przelewu i zapłata', () => {
     for (const d of [CZEKA, SPOLKA, BEZ_BIURA]) expect(skladkaZWidoku(widok(d), 'zdrowotna')).toBeNull();
   });
 
+  it('wyłączony moduł księgowości: te same kwoty, terminy i prawo zapłaty, inne tylko zdanie o rachunku', () => {
+    // Trasa oddaje wtedy samo wskazanie PUE ZUS (`RACHUNEK_BEZ_MODULU`); kwoty mają własną flagę.
+    const przelew = 'Numer rachunku składkowego jest w PUE ZUS.';
+    const bez = kwoty(wyslane([zus({ przelew }), zdrowotna({ przelew })]));
+    const z = kwoty(wyslane());
+    expect(bez).toEqual({ ...z, skladki: z.skladki.map((s) => ({ ...s, przelew })) });
+    expect([bez.sumaGr, bez.mozeOznaczyc, bez.bezPrzycisku]).toEqual([214_516, true, null]);
+  });
+
   it('osoba bez prawa zapisu, także pracownik biura we własnej firmie, widzi kwoty i powód zamiast przycisku', () => {
     const k = kwoty(wyslane(undefined, { mozeOznaczycZaplate: false }));
     expect([k.sumaGr, k.mozeOznaczyc, k.bezPrzycisku]).toEqual([214_516, false, 'Zapłatę oznacza właściciel albo administrator firmy, a nie pracownik jej biura.']);

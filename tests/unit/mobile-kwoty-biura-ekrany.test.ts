@@ -43,8 +43,27 @@ describe('VAT', () => {
     expect(bramka).toContain("dismissTo('/ksiegowosc')");
     expect(bramka).not.toContain('useOdczyt');
     expect(KOMPONENT.match(/\/ksiegowosc\/vat/g)).toHaveLength(1);
-    expect(KOMPONENT).toMatch(/\{vat \? \(\s*<Wiersz[^>]*VAT i JPK_V7M/);
+    expect(KOMPONENT).toMatch(/\{vat && modul \? \(\s*<Wiersz[^>]*VAT i JPK_V7M/);
     expect(KOMPONENT).toContain("vat={widok.rodzaj === 'kwoty' && widok.dawne}");
+  });
+});
+
+describe('wyłączony moduł księgowości', () => {
+  it('kwoty biura idą przed pytaniem o moduł w „Ten miesiąc”, w arkuszu i na Pulpicie', () => {
+    // Zdanie „Księgowość nie jest jeszcze włączona” rysuje tylko ekran firmy bez biura.
+    const wejscie = INDEX.slice(INDEX.indexOf('function KsiegowoscKonta'), INDEX.indexOf('function EkranKsiegowosciZBazy'));
+    expect(wejscie).not.toMatch(/wlaczona|useTenMiesiac/);
+    expect(INDEX.indexOf('if (!d.wlaczona)')).toBeGreaterThan(INDEX.indexOf('function EkranKsiegowosciZBazy'));
+    const arkusz = PRZELEW_EKRAN.slice(PRZELEW_EKRAN.indexOf('function PrzelewKonta'), PRZELEW_EKRAN.indexOf('function EkranPrzelewuZBazy'));
+    expect(arkusz).not.toMatch(/wlaczona|useTenMiesiac/);
+    const pulpit = plik('komponenty/pulpit-konta.tsx');
+    expect(pulpit.indexOf('<NadchodzaceOdBiura ')).toBeLessThan(pulpit.indexOf('terminy.length > 0 ?'));
+  });
+
+  it('moduł decyduje tylko o wejściach, które bez niego odmawiają, a nie o kwotach', () => {
+    expect(KOMPONENT.match(/useModulKsiegowosci\(\)/g)).toHaveLength(1);
+    expect(KOMPONENT.indexOf('useModulKsiegowosci()')).toBeGreaterThan(KOMPONENT.indexOf('function RejestryFirmyZBiurem'));
+    for (const tytul of ['Ewidencja i księga', 'Ustawienia podatkowe']) expect(KOMPONENT).toContain(`{modul ? <Wiersz tytul="${tytul}"`);
   });
 });
 

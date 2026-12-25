@@ -23,7 +23,7 @@ import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
 import { nazwaMiesiaca } from '@/stan/ksiegowosc';
-import { oznaczKwotyNieaktualne, zapiszZaplateKwoty } from '@/stan/kwoty-biura';
+import { oznaczKwotyNieaktualne, useModulKsiegowosci, zapiszZaplateKwoty } from '@/stan/kwoty-biura';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -206,19 +206,23 @@ export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odsw
   );
 }
 
-/** Wejścia bez kwot podatku. Ekran VAT pokazuje kwotę do wpłaty z pominięciem biura, więc ma go tylko firma bez biura. */
+/**
+ * Wejścia bez kwot podatku. Ekran VAT pokazuje kwotę do wpłaty z pominięciem biura, więc ma go tylko firma bez biura.
+ * Przy wyłączonym module (pierwsi klienci biur) ewidencja i ustawienia podatkowe odmawiają, więc ich tu nie ma.
+ */
 function RejestryFirmyZBiurem({ miesiac, vat }: { miesiac: string | undefined; vat: boolean }) {
   const router = useRouter();
+  const modul = useModulKsiegowosci();
   const params = miesiac ? { miesiac } : {};
   return (
-    <Sekcja naglowek="Rejestry i pliki" stopka="Wpisy ręczne, spis z natury i ustawienia podatkowe prowadzisz na faktway.pl.">
-      {vat ? (
+    <Sekcja naglowek="Rejestry i pliki" stopka={modul ? 'Wpisy ręczne, spis z natury i ustawienia podatkowe prowadzisz na faktway.pl.' : undefined}>
+      {vat && modul ? (
         <Wiersz tytul="VAT i JPK_V7M" podtytul="Deklaracja, termin, przelew i plik" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/vat', params })} />
       ) : null}
-      <Wiersz tytul="Ewidencja i księga" podtytul="Wpisy, sumy i plik JPK" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/ewidencja', params })} />
+      {modul ? <Wiersz tytul="Ewidencja i księga" podtytul="Wpisy, sumy i plik JPK" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/ewidencja', params })} /> : null}
       <Wiersz tytul="KPiR raportu" podtytul="Wynik, koszty według kolumn i księga" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/kpir', params })} />
       <Wiersz tytul="Eksport" podtytul="Pliki dla księgowej i programów" strzalka onPress={() => router.push('/ksiegowosc/eksport')} />
-      <Wiersz tytul="Ustawienia podatkowe" strzalka onPress={() => otworzStrone('/reports/ustawienia-podatkowe')} />
+      {modul ? <Wiersz tytul="Ustawienia podatkowe" strzalka onPress={() => otworzStrone('/reports/ustawienia-podatkowe')} /> : null}
     </Sekcja>
   );
 }
