@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-149: dokument, który doszedł po zatwierdzeniu miesiąca z kwotami biura. Strona klienta, stan na listach i okno wysyłki
@@ -190,6 +190,7 @@ beforeEach(() => {
     expenses: [koszt(10, '100.00'), koszt(11, '599.92'), koszt(12, '50.00', { issue_date: '2026-10-31' })],
     invoices: [faktura(60, '1000.00', { issue_date: '2026-11-12' })],
     biuro_kwoty_wpisane: [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 49_835)],
+    biuro_klienci: [powiazanie(BIURO)], tenants: [{ id: T, business_started_on: null }],
     biuro_miesiace: [], biuro_kwoty: [], app_notifications: [], expense_ksef_copies: [], flo_proposals: [], flo_approvals: [], users: [{ id: id(2), name: 'Osoba Testowa' }],
   };
   m.baza = {
