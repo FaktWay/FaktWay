@@ -44,7 +44,8 @@ export type WynikKpir =
 
 const KOLUMNY_KOSZTU =
   'id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, ' +
-  'net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, is_reviewed, ocr_extracted_data';
+  'net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, ' +
+  'categorization_method, categorization_confidence, is_reviewed, ocr_extracted_data';
 
 interface WierszKosztu {
   id: string;
@@ -62,6 +63,8 @@ interface WierszKosztu {
   vat_deductible_amount: number | string | null;
   kpir_column: string | null;
   category_label: string | null;
+  categorization_method: string | null;
+  categorization_confidence: number | string | null;
   is_reviewed: boolean;
   ocr_extracted_data: Json;
 }

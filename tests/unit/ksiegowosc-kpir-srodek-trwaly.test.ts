@@ -24,7 +24,8 @@ const profil = (forma: Forma): WersjaProfilu => ({
 const koszt = (id: string, pola: Row = {}): Row => ({
   id, tenant_id: FIRMA, source: 'manual', ksef_invoice_id: null, issue_date: '2027-01-12', document_number: `FV/${id}`, document_type: 'invoice',
   seller_name: 'Dostawca', seller_nip: null, seller_address: null, net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23,
-  kpir_column: 'col_13', category_label: 'Pozostałe wydatki', is_deductible: true, is_reviewed: true, ocr_extracted_data: null, ...pola,
+  kpir_column: 'col_13', category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: null,
+  is_deductible: true, is_reviewed: true, ocr_extracted_data: null, ...pola,
 });
 /** Koszt o podanej kwocie netto i VAT 23 %. */
 const zakup = (netto: number, pola: Row = {}): Row => {
@@ -173,6 +174,103 @@ describe('działa jak dotąd', () => {
   });
 });
 
+/** Kategoria od automatu: trafia obok (panele to „Energia”, centrala to „Telekomunikacja”), więc sama nie zwalnia z pytania. */
+describe('kategoria nadana przez automat', () => {
+  const automat = (category_label: string, pola: Row = {}) => zakup(12_000, { source: 'ocr_photo', category_label, categorization_method: 'ml_heuristic', categorization_confidence: 0.75, is_reviewed: false, ...pola });
+  beforeEach(() => {
+    tabele.invoices = [{ id: 'f1', tenant_id: FIRMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } }];
+  });
+
+  it.each([
+    ['panele fotowoltaiczne jako „Energia”', automat('Energia')],
+    ['ekran LED jako „Marketing”', automat('Marketing', { categorization_method: 'ai_claude', categorization_confidence: 0.7 })],
+    ['sprzęt jako „Usługi obce” z listy globalnej', automat('Usługi obce', { categorization_method: 'rule_global_keyword', categorization_confidence: 0.88 })],
+    ['sprzęt jako towar (kolumna 10)', automat('Zakup towarów', { categorization_method: 'ai_claude', kpir_column: 'col_10' })],
+    ['faktura ze Skrzynki opisana bez człowieka (pewność powyżej 0,9)', automat('Telekomunikacja', { source: 'ksef_inbox', ksef_invoice_id: 'f1', categorization_method: 'rule_global_nip', categorization_confidence: 0.95, is_reviewed: true })],
+  ])('%s: czeka', async (_opis, k) => {
+    expect(await czeka(k)).toBe(true);
+  });
+
+  it.each([
+    ['klient potwierdził opis kosztu', automat('Energia', { is_reviewed: true })],
+    ['klient potwierdził fakturę ze Skrzynki', automat('Energia', { source: 'ksef_inbox', ksef_invoice_id: 'f1', is_reviewed: true })],
+    ['klient zmienił kategorię', automat('Usługi obce', { categorization_method: 'manual', is_reviewed: true })],
+    ['reguła firmy z jej wcześniejszej poprawki', automat('Usługi obce', { categorization_method: 'learned', categorization_confidence: 0.98 })],
+  ])('%s: nie czeka', async (_opis, k) => {
+    expect(await czeka(k)).toBe(false);
+  });
+});
+
+describe('korekta ceny zakupu powyżej 10 000 zł', () => {
+  const NIP = { seller_nip: '5252241585' };
+  const serwer = zakup(12_000, NIP);
+  const korekta = (netto: number, pola: Row = {}) => ({ ...zakup(netto, { ...NIP, document_number: 'KOR/1', issue_date: '2027-03-02', ...pola }), id: 'korekta' });
+  const zKsef = (typ: string) => {
+    tabele.invoices = [{ id: 'f2', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: typ } }];
+    return { source: 'ksef_inbox', ksef_invoice_id: 'f2' };
+  };
+  const dokumenty = async () => {
+    const w = await kpir();
+    return { koszty: w.koszty.map((k) => k[0]), braki: w.braki.map((b) => b.dokument) };
+  };
+
+  it('po „środek trwały” korekta na minus nie obniża kosztów, tylko czeka na własną decyzję', async () => {
+    tabele.expenses = [serwer, korekta(-1_000)];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    const { koszty, braki } = await kpir();
+    expect(koszty).toEqual([]);
+    expect(braki).toEqual([{ dzien: '2027-03-02', dokument: 'KOR/1', komunikat: expect.stringContaining('korekta KOR/1 z 02.03.2027') }]);
+    const wlasna = (d: string) => ({ ...decyzja(d, -1_230), id: 's2', expense_id: 'korekta' });
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly'), wlasna('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: [], braki: [] });
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly'), wlasna('zwykly_koszt')];
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+  });
+
+  it('czeka razem z zakupem, a po „zwykły koszt” liczy się jak dotąd', async () => {
+    tabele.expenses = [serwer, korekta(-1_000)];
+    expect(await dokumenty()).toEqual({ koszty: [], braki: ['FV/serwer', 'KOR/1'] });
+    tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
+    expect(await dokumenty()).toEqual({ koszty: ['FV/serwer', 'KOR/1'], braki: [] });
+  });
+
+  it('korekta z KSeF podnosząca cenę o kwotę poniżej progu czeka, a zwykła faktura tego sprzedawcy nie', async () => {
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    for (const typ of ['Kor', 'VatCorrective']) {
+      tabele.expenses = [serwer, korekta(500, zKsef(typ))];
+      expect(await dokumenty()).toEqual({ koszty: [], braki: ['KOR/1'] });
+    }
+    tabele.expenses = [serwer, korekta(500, zKsef('Vat'))];
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+  });
+
+  it('zakup z innego roku niż korekta też się liczy, a karta jest przy samej korekcie', async () => {
+    const k = korekta(-1_000, { issue_date: '2028-02-10' });
+    tabele.expenses = [serwer, k];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect((await kpir('skala', 2028)).braki.map((b) => b.dokument)).toEqual(['KOR/1']);
+    tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+    const client = { ...klient(), rpc: async () => ({ data: [{ ma_biuro: false, moze: true }], error: null }) };
+    expect(await czytajDecyzjePrzyKoszcie(client, FIRMA, k as never)).toEqual({ stan: 'czeka', korekta: true, brutto: -1_230, maBiuro: false, moze: true });
+  });
+
+  it.each([
+    ['inny sprzedawca', { seller_nip: '1234563218', seller_name: 'Inny' }],
+    ['korekta sprzed zakupu', { issue_date: '2027-01-05' }],
+    ['korekta usługi, z kategorią od klienta', { category_label: 'Usługi obce', categorization_method: 'manual' }],
+  ])('%s: liczy się jak dotąd', async (_opis, pola) => {
+    tabele.expenses = [serwer, korekta(-1_000, pola)];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+  });
+
+  it('sprzedawca bez NIP: liczy się nazwa', async () => {
+    tabele.expenses = [zakup(12_000), korekta(-1_000, { seller_nip: null, seller_name: ' DOSTAWCA ' })];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: [], braki: ['KOR/1'] });
+  });
+});
+
 it('samochód z Polski ze zdjęcia czeka, choć automat dał kategorię „Paliwo” od słowa „diesel”', async () => {
   const auto = zakup(100_000, { source: 'ocr_photo', category_label: 'Paliwo', ocr_extracted_data: { seller_country: 'PL', vehicle_purchase: true } });
   expect(await czeka(auto)).toBe(true);
@@ -212,7 +310,7 @@ describe('karta przy koszcie', () => {
   });
 
   it('jest przy każdym koszcie, który czeka albo ma decyzję, z prawem z bazy', async () => {
-    expect(await karta(zakup(12_000))).toEqual({ stan: 'czeka', brutto: 14_760, maBiuro: true, moze: false });
+    expect(await karta(zakup(12_000))).toEqual({ stan: 'czeka', korekta: false, brutto: 14_760, maBiuro: true, moze: false });
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
     expect(await karta(zakup(12_000))).toMatchObject({ stan: 'srodek_trwaly' });
   });

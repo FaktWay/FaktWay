@@ -9,6 +9,11 @@
 -- opodatkowania, VAT, kwoty i kategorii. Baza pilnuje, kto decyduje:
 --   * w firmie z biurem tylko pracownik tego biura (rola owner, admin albo accountant);
 --   * w firmie bez biura właściciel albo administrator.
+--
+-- Wiersz założony tu ze stanem „zwykly” nie blokuje sprawy samochodu z innego kraju UE:
+-- wyzwalacz z 00258 działa tylko przy INSERT kosztu, czyli zanim decyzja może powstać, a zmiana
+-- stanu przy koszcie (pojazd_z_ue_zapisz, 00261) robi ON CONFLICT DO UPDATE samego stanu.
+-- Obie kolejności sprawdza na bazie tests/rls-srodek-trwaly.test.ts.
 -- ═══════════════════════════════════════════════════════════════
 
 ALTER TABLE public.pojazdy_z_ue

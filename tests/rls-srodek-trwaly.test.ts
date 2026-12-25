@@ -82,6 +82,7 @@ async function dziennik(expense: string): Promise<unknown[]> {
 async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
   await admin.from('expenses').delete().in('tenant_id', FIRMY);
+  await admin.from('invoices').delete().in('tenant_id', FIRMY);
   await admin.from('memberships').delete().in('organization_id', FIRMY);
 }
 
@@ -158,6 +159,40 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
     expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: 'zwykly_koszt' });
     expect(await czytajPojazdyZUe(await jako('wlasciciel', SAMA), SAMA, '2027-01-01', '2027-01-31')).toHaveLength(1);
+  });
+
+  it('odwrotna kolejność: po decyzji sprawa samochodu z innego kraju UE dalej powstaje, a decyzja zostaje', async () => {
+    const k = await koszt(SAMA, { source: 'ocr_photo' });
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    const u = await jako('wlasciciel', SAMA);
+    const oznacz = async (stan: string) => (await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan: stan })).data;
+    expect(await oznacz('czeka')).toBe('zapisano');
+    expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: 'zwykly_koszt' });
+    expect(await czytajPojazdyZUe(u, SAMA, '2027-01-01', '2027-01-31')).toMatchObject([{ expenseId: k, stan: 'czeka' }]);
+    expect(await oznacz('zalatwione')).toBe('zapisano');
+    expect(await decyduj('wlasciciel', SAMA, k, 'srodek_trwaly')).toBe('zapisano');
+    expect(await zapisane(k)).toMatchObject({ stan: 'zalatwione', srodek_trwaly: 'srodek_trwaly' });
+  });
+
+  it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
+    const serwer = await koszt(SAMA);
+    await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
+    const u = await jako('wlasciciel', SAMA);
+    const faktura = await zapisz('invoices', {
+      tenant_id: SAMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: 'KOR/2', invoice_type: 'VAT', issue_date: '2027-03-02', currency: 'PLN',
+      net_total: 500, vat_total: 115, gross_total: 615, fa3_data: { invoiceType: 'Kor' }, ksef_status: 'accepted', ksef_environment: 'test',
+    });
+    const minus = await koszt(SAMA, { document_number: 'KOR/1', issue_date: '2027-03-01', net_amount: -1_000, vat_amount: -230, gross_amount: -1_230, vat_deductible_amount: -230 });
+    await koszt(SAMA, { document_number: 'KOR/2', issue_date: '2027-03-02', net_amount: 500, vat_amount: 115, gross_amount: 615, vat_deductible_amount: 115, ksef_invoice_id: faktura });
+    const odczyt = async () => {
+      const { data, error } = await u.from('expenses').select('*').eq('tenant_id', SAMA).gte('issue_date', '2027-03-01').order('issue_date');
+      if (error) throw error;
+      const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
+      return [w.koszty.length, w.braki.map((b) => b.dokument)];
+    };
+    expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
+    expect(await decyduj('wlasciciel', SAMA, minus, 'srodek_trwaly', -1_230)).toBe('zapisano');
+    expect(await odczyt()).toEqual([0, ['KOR/2']]);
   });
 
   it('odczyt do ksiąg przy koszcie z KSeF: „czeka” i obie decyzje', async () => {
