@@ -5,7 +5,9 @@ import { useId, useState, type FormEvent } from 'react';
 import { zapiszAutaAction } from '@/app/actions/biuro-miesiac';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { MAX_AUT } from '@/lib/biuro/auta';
+import { MAX_AUT, nazwyAut } from '@/lib/biuro/auta';
+
+const doPol = (auta: readonly string[]) => Array.from({ length: MAX_AUT }, (_, i) => auta[i] ?? '');
 
 /**
  * Nazwy aut klienta (Z-137), odpowiedzi w pytaniu „Do którego auta?”. Nazwy sprawdza serwer;
@@ -18,7 +20,7 @@ export function AutaForm({ tenantId, auta, spolka }: {
   spolka: boolean;
 }) {
   const id = useId();
-  const [pola, setPola] = useState(() => Array.from({ length: MAX_AUT }, (_, i) => auta[i] ?? ''));
+  const [pola, setPola] = useState(() => doPol(auta));
   const [zapisane, setZapisane] = useState(pola);
   const [blad, setBlad] = useState<string | null>(null);
   const [zapisuje, setZapisuje] = useState(false);
@@ -33,7 +35,11 @@ export function AutaForm({ tenantId, auta, spolka }: {
     try {
       const wynik = await zapiszAutaAction({ tenantId, auta: wyslane });
       if (wynik.success) {
-        setZapisane(wyslane);
+        // Serwer zapisał nazwy po `nazwyAut`, więc pola pokazują to samo, chyba że ktoś w tym czasie pisał dalej.
+        const nazwy = nazwyAut(wyslane);
+        const wBazie = nazwy.ok ? doPol(nazwy.auta) : wyslane;
+        setZapisane(wBazie);
+        setPola((p) => (p === wyslane ? wBazie : p));
         setPoZapisie(true);
       } else setBlad(wynik.error);
     } catch {

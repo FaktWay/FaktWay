@@ -1399,6 +1399,8 @@ describe('„Auta klienta” (Z-137)', () => {
     await wyslij();
     expect(zapisane()).toEqual([{ p_tenant: T, p_auta: ['Bus dostawczy', 'Auto osobowe'] }]);
     expect(sekcja('Auta klienta')!.querySelector('[role=status]')!.textContent).toBe('Zapisane.');
+    // Na ekranie to, co w bazie, a nie to, co wpisano.
+    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
   });
 

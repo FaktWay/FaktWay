@@ -1,6 +1,7 @@
 /**
  * Nazwy aut klienta, które wpisuje biuro (Z-137): wspólne granice dla ekranu, akcji i pytania
- * „Do którego auta?”. Te same sprawdza baza (`biuro_zapisz_auta`, 00290). Bez importów z serwera.
+ * „Do którego auta?”. Sprawdza je też baza (`biuro_zapisz_auta`, 00290); przy emoji i nietypowych odstępach ekran jest
+ * od niej ostrzejszy, nigdy łagodniejszy. Bez importów z serwera.
  */
 
 /** Z „Nie wiem, zapytaj biuro” daje najwyżej sześć odpowiedzi. */
