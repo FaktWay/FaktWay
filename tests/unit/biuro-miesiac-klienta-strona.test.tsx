@@ -1137,7 +1137,8 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         ['tylko zdrowotna', () => zWpisana(obie[1]!), `Składki społeczne ZUS: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
         ['tylko ZUS', () => zWpisana(obie[0]!), `Składka zdrowotna: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
         ['otwarte pytanie do klienta', () => ({ ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }), '1 pytanie do klienta czeka na odpowiedź.'],
-        ['pozycja „Do obejrzenia”', () => ({ ...zWpisana(...obie), invoices: [korekta()] }), '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+        // Do Z-136 stała tu korekta bez przyczyny; przy zdrowotnej z programu biura miesiąca już nie wstrzymuje (test niżej).
+        ['pozycja „Do obejrzenia”', () => ({ ...zWpisana(...obie), expenses: [koszt(10)] }), '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
         ['miesiąc, który trwa', () => zWpisana(...obie.map((k) => ({ ...k, miesiac: '2026-12-01' }))), 'Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.', '2026-12'],
       ])('%s: ta sama odmowa co przy włączonym module', async (_opis, tabele, powod, miesiac = '2026-11') => {
         const tylkoTen = tabele();
@@ -1145,6 +1146,27 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         ustawBaze({ tabele: tylkoTen });
         expect(await wynikAkcji({ miesiac, odpowiedzi: {} })).toBe(powod);
         expect(zapisaneKwoty()).toEqual([]);
+      });
+
+      it('korekta bez przyczyny i odrzucona faktura nie są do obejrzenia i nie wstrzymują zatwierdzenia (Z-136)', async () => {
+        await otworz({ tabele: { ...zWpisana(...obie), invoices: [korekta(), { ...odrzucona, id: id(62) }] } });
+        expect(wyjatkiNaEkranie()).toEqual([]);
+        await kliknij(zatwierdzPrzycisk());
+        expect(zapisaneKwoty()).toEqual([zapisaneObie]);
+      });
+
+      it.each([
+        ['ryczałt', [profil({ forma: 'ryczalt' })], 1],
+        ['skala', [profil({ forma: 'skala' })], 0],
+        ['bez ustawień podatkowych', [], 0],
+      ])('włączony moduł bez żadnej pozycji, %s: o liście „Do obejrzenia” decyduje forma z ustawień (Z-136)', async (_opis, tax_profiles, ile) => {
+        m.modul = true;
+        m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Brak stawek.'], rozliczenia: [], zaplatyReczne: [] });
+        await otworz({ tabele: gotowy({ tax_profiles, invoices: [odrzucona] }) });
+        expect(wyjatkiNaEkranie()).toHaveLength(ile);
+        // Awaria odczytu ustawień: formy nie znamy, więc faktura zostaje do obejrzenia.
+        await otworz({ tabele: gotowy({ tax_profiles, invoices: [odrzucona] }), pada: ['tax_profiles'] });
+        expect(wyjatkiNaEkranie()).toHaveLength(1);
       });
 
       it.each<[string, () => void, string]>([

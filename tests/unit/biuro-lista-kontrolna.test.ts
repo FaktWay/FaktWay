@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
-import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, FakturaBezPrzyjecia } from '@/lib/biuro/miesiac-klienta-dane';
 
 import { blad, dane, id, kontrola, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
@@ -14,6 +14,8 @@ const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
 const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
 const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
 const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, faktury: [], korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] });
+const marcowa: FakturaBezPrzyjecia = { id: id(81), numer: 'FV/7', dataWystawienia: '2026-03-10', nettoGr: 10_000, waluta: 'PLN', szkic: null };
+const zNieprzyjetymi = (miesiac: ReturnType<typeof suma>, ...bezPrzyjeciaWRoku: FakturaBezPrzyjecia[]) => ok({ ...sprzedaz(miesiac).dane, bezPrzyjeciaWRoku });
 const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
 const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
 const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
@@ -50,6 +52,12 @@ const PRZYPADKI: Przypadek[] = [
   ['sprzedaz', 'żadna kwota nie jest znana', { sprzedaz: sprzedaz(suma(0, 2, 2)) }, 'uwaga', '2 faktury bez kwoty w złotych, po dacie wystawienia.'],
   ['sprzedaz', 'faktura czeka na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 1)) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Nie liczymy 1 faktury bez przyjęcia w KSeF.'],
   ['dokumenty', 'faktury czekają na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 2)) }, 'uwaga', '3 dokumenty, firma jest połączona z KSeF. Nie liczymy 2 faktur bez przyjęcia w KSeF.'],
+  // Z-136: numery od początku roku; faktura wystawiona teraz, a ze sprzedażą z zeszłego roku, dalej ma samą liczbę.
+  ['sprzedaz', 'faktura z marca bez przyjęcia w KSeF', { sprzedaz: zNieprzyjetymi(suma(100), marcowa) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Bez przyjęcia w KSeF od początku roku, więc poza sumą: FV/7 z 10.03.2026.'],
+  [
+    'sprzedaz', 'faktury bez przyjęcia z tego miesiąca i z marca, szkic i jedna spoza roku', { sprzedaz: zNieprzyjetymi(suma(0, 0, 0, 2), marcowa, { ...marcowa, numer: 'FV/90', dataWystawienia: '2026-11-05' }, { ...marcowa, numer: 'FV/91', dataWystawienia: '2026-11-06', szkic: 'cofniety' }) },
+    'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu. Nie liczymy 1 faktury bez przyjęcia w KSeF. Bez przyjęcia w KSeF od początku roku, więc poza sumą: FV/7 z 10.03.2026, FV/90 z 05.11.2026, FV/91 z 06.11.2026.',
+  ],
   ['sprzedaz', 'bez faktur', pusto, 'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'],
   ['sprzedaz', 'błąd', { sprzedaz: blad('Błąd sprzedaży.') }, 'brak', 'Błąd sprzedaży.'],
 

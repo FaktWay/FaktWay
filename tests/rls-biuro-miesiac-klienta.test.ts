@@ -281,6 +281,8 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   });
 
   it('korekta bez przyczyny z bazy jest wyjątkiem, a baza przyjmuje jego klucz (Z-035)', async () => {
+    // Ryczałt z kwotą zdrowotnej z programu: tylko wtedy sprzedaż jest do obejrzenia (Z-136).
+    m.wyliczenie = wyliczenie();
     // Korekta pobrana z KSeF: bez faktury pierwotnej, więc `invoice_kind` zostaje `regular` (00118), a o korekcie mówi `invoice_type`.
     const korekta = { origin: 'ksef_import', invoice_kind: 'regular', invoice_type: 'KOR', net_total: -50.05, vat_total: -11.51, gross_total: -61.56 };
     const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
@@ -297,6 +299,8 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   });
 
   it('faktura odrzucona i cofnięta do szkicu zostaje na liście, dopóki nikt jej nie usunie albo KSeF jej nie przyjmie (Z-121)', async () => {
+    // Ryczałt z kwotą zdrowotnej z programu: tylko wtedy sprzedaż jest do obejrzenia (Z-136).
+    m.wyliczenie = wyliczenie();
     const naLiscie = async (miesiac: string) => wyjatki(await czytaj(miesiac)).otwarte.map((w) => w.klucz);
     const pola = { issue_date: '2026-10-12', net_total: 15_000, vat_total: 3_450, gross_total: 18_450, ksef_number: null, ksef_environment: null };
     const nigdyNiewyslany = await faktura({ ...pola, ksef_status: 'draft' });

@@ -151,6 +151,7 @@ async function ekrany(u: Ustawienia = {}, miesiac = MIESIAC) {
     przeszkody: [...host.querySelectorAll('section[aria-labelledby="zatwierdzenie"] li')].map((li) => li.textContent!),
     doObejrzenia: [...host.querySelectorAll('section[aria-labelledby="wyjatki"] li')].map((li) => li.textContent!),
     zatwierdzenie: host.querySelector('section[aria-labelledby="zatwierdzenie"]')?.textContent ?? '',
+    sprzedaz: host.querySelector('[data-wiersz="sprzedaz"]')?.textContent ?? '',
   };
   return { dzis, tablica, druga, firmy, strona };
 }
@@ -292,6 +293,19 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
     expect(dzis.grupa).toBeNull();
     expect(dzis.tekst).toContain('2 działalności: 1 gotowa');
     expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
+  it('kwoty z programu biura: korekta bez przyczyny i odrzucona faktura nie wstrzymują miesiąca, a numer faktury zostaje w wierszu „Sprzedaż” (Z-136)', async () => {
+    m.modul = false;
+    const biuro_kwoty_wpisane = SKLADKI.map((s) => ({ id: `w-${s.rodzaj}`, tenant_id: T, biuro_id: BIURO, miesiac: '2026-11-01', rodzaj: s.rodzaj, kwota_gr: 50_000, wpisal: null, wpisano_o: CZAS, wycofano_o: null }));
+    const korekta = faktura({ id: id(63), internal_number: 'KOR/1', invoice_kind: 'correction', invoice_type: 'KOR', net_total: '-50.05' });
+    const u = { tabele: { invoices: [faktura(), ODRZUCONA, korekta], biuro_kwoty_wpisane } };
+    const { dzis, tablica, strona } = await ekrany(u);
+    expect([strona.doObejrzenia, strona.przeszkody]).toEqual([[], []]);
+    expect(dzis.grupa).toBeNull();
+    expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    expect(await przyFiltrze(u, 'gotowy')).toBe(true);
+    expect(strona.sprzedaz).toContain('poza sumą: FV/3 z 10.03.2026.');
   });
 
   it('klient z KSeF bez dokumentów: tablica o tym mówi', async () => {
