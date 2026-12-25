@@ -1,4 +1,4 @@
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -40,9 +40,20 @@ export default function EkranKsiegowosci() {
 
 /** Kwoty od biura (Z-036) albo, tylko gdy serwer powie, że firma nie ma biura, własne wyliczenie. */
 function KsiegowoscKonta({ konto }: { konto: KontoFirmy }) {
-  const [miesiac, setMiesiac] = useState<string>();
+  // Karta wcześniejszego miesiąca na Pulpicie (Z-139). Parametry zostają w zakładce, więc po zmianie firmy się nie liczą.
+  const link = useLocalSearchParams<{ miesiac?: string; firma?: string; klik?: string }>();
+  const zPulpitu = link.miesiac && link.firma === konto.firma?.id ? link.miesiac : undefined;
+  const [miesiac, setMiesiac] = useState(zPulpitu);
+  const [ostatniKlik, setOstatniKlik] = useState(link.klik);
   // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony. Tutaj, żeby przetrwało nieudany odczyt biura.
   const [nadwyzka, setNadwyzka] = useState<string>();
+  if (link.klik !== ostatniKlik) {
+    setOstatniKlik(link.klik);
+    if (zPulpitu) {
+      setNadwyzka(undefined);
+      setMiesiac(zPulpitu);
+    }
+  }
   const { widok, odswiez } = useKwotyBiura(miesiac);
   const { dane } = useStanFaktur();
   // Biuro mogło w tym czasie wysłać kwoty albo dopiero zacząć prowadzić firmę.

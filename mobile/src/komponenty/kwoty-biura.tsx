@@ -75,7 +75,8 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
   return (
     <>
       {menu}
-      <EkranListy gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
+      {/* Klucz: miesiąc otwarty z „Wcześniejszych miesięcy” (nisko na liście) zaczyna się od góry. */}
+      <EkranListy key={otwarty} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
         {widok.rodzaj === 'kwoty' ? (
           <>
             <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
@@ -93,6 +94,21 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
                 <WierszPodatku key={p.rodzaj} podatek={p} />
               ))}
             </Sekcja>
+            {widok.wczesniejsze.length > 0 ? (
+              <Sekcja naglowek="Wcześniejsze miesiące">
+                {widok.wczesniejsze.map((m) => (
+                  <Wiersz
+                    key={m.miesiac}
+                    tytul={m.tytul}
+                    podtytul={m.opis}
+                    wartosc={kwota(m.kwotaGr)}
+                    strzalka
+                    onPress={() => onMiesiac(m.miesiac)}
+                    etykietaDostepnosci={`${m.tytul}, do zapłaty ${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
+                  />
+                ))}
+              </Sekcja>
+            ) : null}
           </>
         ) : (
           <>
@@ -157,7 +173,7 @@ function WierszPodatku({ podatek }: { podatek: PodatekPoliczyBiuro }) {
   return <Wiersz tytul={podatek.nazwa} wartosc="policzy biuro" />;
 }
 
-/** Kwota zmieniona po zapłacie: poprzednia obok nowej, bez policzonej różnicy. */
+/** Zmieniona kwota: poprzednia obok nowej, bez policzonej różnicy. */
 function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
   return (
     <View style={styles.zmiana} accessible>
@@ -172,10 +188,12 @@ function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
 }
 
 /** „Nadchodzące” na Pulpicie: te same kwoty co w „Ten miesiąc” (`nadchodzaceBiura`). */
-export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odswiez: () => Promise<void> }) {
+export function NadchodzaceOdBiura({ widok, odswiez, firma }: { widok: WidokBiura; odswiez: () => Promise<void>; firma: string | undefined }) {
   const router = useRouter();
   const { dzis } = useStanFaktur();
   const otworz = () => router.push('/ksiegowosc');
+  // `klik` odróżnia drugie dotknięcie tej samej karty: zakładka jest już otwarta, może na innym miesiącu.
+  const otworzMiesiac = (miesiac: string) => router.push({ pathname: '/ksiegowosc', params: { miesiac, firma, klik: String(Date.now()) } });
   if (widok.rodzaj === 'ladowanie') return null;
   if (widok.rodzaj === 'blad') {
     // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
@@ -194,7 +212,11 @@ export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odsw
         <KartyTerminow
           dzis={dzis}
           terminy={n.terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
-          onPress={otworz}
+          onPress={(klucz) => {
+            const miesiac = n.terminy.flatMap((t) => t.pozycje).find((p) => p.rodzaj === klucz)?.miesiac;
+            if (miesiac) otworzMiesiac(miesiac);
+            else otworz();
+          }}
         />
       </Sekcja>
     );
@@ -275,7 +297,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
 
   const zaplacone = s.zaplacono !== null;
   // Klient już coś za tę kwotę zapłacił, więc zamiast terminu stoi to samo zdanie co nad sumą.
-  const zmieniona = !zaplacone && s.zmiana !== null && s.kwotaGr > 0;
+  const zmieniona = !zaplacone && s.zmiana?.poZaplacie === true && s.kwotaGr > 0;
   const przycisk = przyciskZaplaty(widok, s);
 
   const zapisz = async () => {

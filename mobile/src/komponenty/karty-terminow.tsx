@@ -14,7 +14,8 @@ import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 type Props = {
   dzis: string;
   terminy: { termin: string; pozycje: { klucz: string; nazwa: string; kwotaGr: number }[] }[];
-  onPress: () => void;
+  /** Dostaje `klucz` dotkniętej pozycji. */
+  onPress: (klucz: string) => void;
 };
 
 export function KartyTerminow({ dzis, terminy, onPress }: Props) {
@@ -24,7 +25,8 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
       {terminy.map(({ termin, pozycje }) => (
-        <View key={termin} style={styles.grupa}>
+        // Sam termin nie wystarcza: wcześniejszy miesiąc (Z-139) może mieć taki sam.
+        <View key={`${termin}-${pozycje[0]?.klucz}`} style={styles.grupa}>
           <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.kiedy}>
             {`${dataKrotka(termin)}, ${kiedyTermin(dzis, termin)}`}
           </Tekst>
@@ -32,7 +34,7 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
             {pozycje.map((p) => (
               <Pressable
                 key={p.klucz}
-                onPress={onPress}
+                onPress={() => onPress(p.klucz)}
                 accessibilityRole="button"
                 accessibilityLabel={`${p.nazwa}, ${kwota(p.kwotaGr)}, termin ${dataKrotka(termin)}`}
                 style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, stylKarty]}>

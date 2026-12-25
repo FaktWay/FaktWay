@@ -23,6 +23,22 @@ describe('kwota zmieniona po zapłacie', () => {
   });
 });
 
+describe('wcześniejsze miesiące (Z-139)', () => {
+  it('„Ten miesiąc” rysuje je pod kwotami, a dotknięcie otwiera tamten miesiąc', () => {
+    const lista = KOMPONENT.indexOf('<Sekcja naglowek="Wcześniejsze miesiące">');
+    expect(lista).toBeGreaterThan(KOMPONENT.indexOf('naglowek="Do zapłaty"'));
+    expect(KOMPONENT.slice(lista, lista + 900)).toContain('onPress={() => onMiesiac(m.miesiac)}');
+  });
+
+  it('karta z Pulpitu otwiera swój miesiąc tylko w tej samej firmie, także przy drugim dotknięciu', () => {
+    expect(KOMPONENT).toContain("params: { miesiac, firma, klik: String(Date.now()) }");
+    expect(plik('komponenty/pulpit-konta.tsx')).toContain('firma={konto.firma?.id}');
+    expect(INDEX).toContain('link.miesiac && link.firma === konto.firma?.id ? link.miesiac : undefined');
+    expect(INDEX).toContain('if (link.klik !== ostatniKlik) {');
+    expect(plik('komponenty/karty-terminow.tsx')).toContain('onPress={() => onPress(p.klucz)}');
+  });
+});
+
 describe('własne wyliczenie', () => {
   it('ekrany wchodzą do własnego wyliczenia jedną drogą, a nagłówki mówią „nie pokazujemy”', () => {
     expect(INDEX).toContain("if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy ");
