@@ -30,7 +30,8 @@ export function sumyMiesiaca(
 ): SumyMiesiaca {
   const miesiac = odczyt.dane?.miesiac ?? konto.dzis.slice(0, 7);
   const brak = (zdanie: string, ponow: boolean): SumyMiesiaca => ({ miesiac, rodzaj: 'brak', zdanie: zKropka(bezDlugichMyslnikow(zdanie)), ponow });
-  if (konto.bezSieci) return brak(KOMUNIKATY.polaczenie, true);
+  // Bez drugiego „Spróbuj ponownie”: ma je już zdanie o braku internetu pod kartą.
+  if (konto.bezSieci) return brak(KOMUNIKATY.polaczenie, false);
   if (!konto.maFirme) {
     // Bez firmy nie ma o co pytać: konto się wczytuje, nie wczytało się albo nie ma żadnej firmy.
     if (konto.stan === 'ladowanie') return { miesiac, rodzaj: 'ladowanie' };

@@ -1,15 +1,16 @@
 /**
  * Wydatki i VAT do odliczenia miesiąca nad listą Kosztów (Z-143) z `GET /wydatki/podsumowanie`,
  * w magazynie odczytów (klucz konta i firmy: po zmianie firmy nie widać kwot poprzedniej).
- * Co z odpowiedzi wynika, mówi `lib/wydatek/podsumowanie.ts`.
+ * Co z odpowiedzi wynika, mówi `lib/wydatek/podsumowanie.ts`. Importy względne, bo hook uruchamia
+ * też `tests/unit/mobile-sumy-wydatkow-odswiezanie.test.tsx`.
  */
-import type { WydatkiPodsumowanieOdpowiedz } from '@/lib/api/kontrakt-wydatki-podsumowanie';
-import { oznaczNieaktualne } from '@/lib/odczyty';
-import { SCIEZKA_PODSUMOWANIA, sumyMiesiaca, type SumyMiesiaca } from '@/lib/wydatek/podsumowanie';
-import { useKontoFirmy } from '@/stan/dane';
-import { useStanFaktur } from '@/stan/faktury';
-import { useOdczyt } from '@/stan/odczyt';
-import { useSwiezyPoPowrocie } from '@/stan/swiezy';
+import type { WydatkiPodsumowanieOdpowiedz } from '../lib/api/kontrakt-wydatki-podsumowanie';
+import { oznaczNieaktualne } from '../lib/odczyty';
+import { SCIEZKA_PODSUMOWANIA, sumyMiesiaca, type SumyMiesiaca } from '../lib/wydatek/podsumowanie';
+import { useKontoFirmy } from './dane';
+import { useStanFaktur } from './faktury';
+import { useOdczyt } from './odczyt';
+import { useSwiezyPoPowrocie } from './swiezy';
 
 /** `null` na danych przykładowych. */
 export function useSumyWydatkow(): { sumy: SumyMiesiaca; odswiez: () => Promise<void> } | null {

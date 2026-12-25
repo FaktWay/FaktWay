@@ -52,7 +52,10 @@ export function wpisTenMiesiac(klucz: string | undefined): WpisTenMiesiac {
 }
 
 function zapisz(klucz: string, wpis: WpisTenMiesiac): void {
-  if (wpisTenMiesiac(klucz).numer <= wpis.numer) wpisy.set(klucz, wpis);
+  const byl = wpisTenMiesiac(klucz);
+  if (byl.numer <= wpis.numer) wpisy.set(klucz, wpis);
+  // Nowsze pytanie padło, zanim były jakiekolwiek kwoty: starsza odpowiedź jest lepsza niż pusty ekran, a zdanie o błędzie zostaje.
+  else if (!byl.dane && wpis.dane) wpisy.set(klucz, { ...byl, stan: 'gotowe', dane: wpis.dane });
 }
 
 type Zapytaj = (sciezka: string, opcje: { firmaEkranu: string }) => Promise<Wynik<unknown>>;

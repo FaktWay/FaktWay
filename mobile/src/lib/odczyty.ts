@@ -39,12 +39,14 @@ export function kluczOdczytu(konto: string, firma: string, sciezka: string): str
 
 /**
  * Po zapisie: odczyty tej firmy, których ścieżka spełnia `ktore` (np. lista
- * kontrahentów z wyszukiwaniami), pobiorą się od nowa.
+ * kontrahentów z wyszukiwaniami), pobiorą się od nowa. Także ten, na który pierwsza
+ * odpowiedź jeszcze nie przyszła: wyszła przed zapisem, więc się nie liczy.
  */
 export function oznaczNieaktualne(konto: string, firma: string, ktore: (sciezka: string) => boolean): void {
   const poczatek = kluczOdczytu(konto, firma, '');
   let zmiana = false;
-  for (const [klucz, wpis] of wpisy) {
+  for (const klucz of new Set([...wpisy.keys(), ...wToku.keys()])) {
+    const wpis = wpisOdczytu(klucz);
     if (klucz.startsWith(poczatek) && ktore(klucz.slice(poczatek.length))) {
       wpisy.set(klucz, { ...wpis, wersja: wpis.wersja + 1 });
       zmiana = true;

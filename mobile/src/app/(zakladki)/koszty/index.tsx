@@ -282,7 +282,7 @@ function BrakKwot({ zdanie, ponow }: { zdanie: string; ponow?: () => Promise<voi
       {zdanie}
       {ponow ? (
         <Tekst styl="footnote" kolor="akcent" waga="medium">
-          {trwa ? ' Sprawdzam…' : ' Spróbuj ponownie'}
+          {trwa ? ' Sprawdzam…' : ' Ponów'}
         </Tekst>
       ) : null}
     </Tekst>
@@ -297,7 +297,7 @@ function BrakKwot({ zdanie, ponow }: { zdanie: string; ponow?: () => Promise<voi
     }
   };
   return (
-    <Pressable onPress={trwa ? undefined : () => void sprobuj()} accessibilityRole="button" accessibilityLabel={`${zdanie} Spróbuj ponownie.`} hitSlop={ODSTEP.xs} android_ripple={{ color: kolory.fala }} style={styles.brakKwot}>
+    <Pressable onPress={trwa ? undefined : () => void sprobuj()} accessibilityRole="button" accessibilityLabel={`${zdanie} Ponów.`} hitSlop={ODSTEP.xs} android_ripple={{ color: kolory.fala }} style={styles.brakKwot}>
       {tresc}
     </Pressable>
   );

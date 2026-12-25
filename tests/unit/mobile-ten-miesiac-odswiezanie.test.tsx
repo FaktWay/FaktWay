@@ -126,6 +126,14 @@ describe('„Ten miesiąc” po powrocie', () => {
     expect(pojemnik.textContent).toBe(`gotowe | ${PO}`);
   });
 
+  it('nowsze pytanie padło, a starsze przyniosło kwoty: widać je z informacją zamiast pustego ekranu', async () => {
+    await rysuj();
+    await wyjdzIWroc();
+    await odpowiedz(1, blad);
+    await odpowiedz(0, kwoty(PRZED));
+    expect(pojemnik.textContent).toBe(`gotowe | ${PRZED} | Nie udało się odświeżyć: ${blad.blad.komunikat}`);
+  });
+
   it('powrót do aplikacji pyta, gdy ostatnie pytanie jest starsze niż 2 minuty', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-10T10:00:00Z'), toFake: ['Date'] });
     await rysuj();
