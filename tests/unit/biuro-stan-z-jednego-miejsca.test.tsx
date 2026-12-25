@@ -347,10 +347,10 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
 });
 
 describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
-  const PYTANIE = 'Przelew 1 230,00 zł. Co to było?';
+  const PYTANIE = 'Za co był ten przelew?';
   /** Pytanie o przelew z 20.11.2026 r., zadane 21 listopada na 30 dni. */
-  const przelew = (o: Row = {}) => karta('payment.unknown', { month: MIESIAC, data: '2026-11-20', kwotaGr: 123_000 }, {
-    topic_key: 'payment.unknown:op-1', title: PYTANIE, created_at: '2026-11-21T10:00:00Z', expires_at: '2026-12-21T10:00:00Z', dismissed_reason: null, ...o,
+  const przelew = (o: Row = {}) => karta('payment.unknown', { month: MIESIAC, data: '2026-11-20', kwotaGr: 123_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, {
+    topic_key: 'payment.unknown:op-1', title: 'Tytuł karty', created_at: '2026-11-21T10:00:00Z', expires_at: '2026-12-21T10:00:00Z', dismissed_reason: null, ...o,
   });
   const PO_TERMINIE = { status: 'expired', dismissed_reason: 'auto_expired' };
   const NIE_TERAZ = { status: 'dismissed', dismissed_reason: 'not_now' };
@@ -366,7 +366,7 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
       const otwarte = await ekrany(z([pytanie], { wiersz: { rodzaj } }));
       expect(otwarte.strona.doObejrzenia).toHaveLength(1);
-      for (const tekst of ['Klient nie odpowiedział', PYTANIE, '20.11.2026', powod]) expect(otwarte.strona.doObejrzenia[0]).toContain(tekst);
+      for (const tekst of ['Klient nie odpowiedział', PYTANIE, '1 230,00 zł, odbiorca: Jan Testowy, 20.11.2026', powod]) expect(otwarte.strona.doObejrzenia[0]).toContain(tekst);
       expect(otwarte.dzis.grupa).toBe('Do decyzji');
       expect(otwarte.tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
       expect(await przyFiltrze(z([pytanie], { wiersz: { rodzaj } }), 'do_decyzji')).toBe(true);
@@ -393,6 +393,26 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     expect(strona.doObejrzenia[0]).toContain('Odpowiedź klienta się nie zapisała');
     expect(strona.doObejrzenia[0]).not.toContain('nie odpowiedział');
     expect(dzis.grupa).toBe('Do decyzji');
+  });
+
+  it('dwa przelewy na tę samą kwotę: każda pozycja ma odbiorcę i dzień, a zamiast „Otwórz bank” zostaje samo „Sprawdzone” (Z-136)', async () => {
+    const nieWie = (n: number, kontrahent: string, data: string) => przelew({
+      id: id(n), topic_key: `payment.unknown:op-${n}`, status: 'done', executed_at: CZAS, payload: { month: MIESIAC, data, kwotaGr: 230_000, waluta: 'PLN', kontrahent },
+    });
+    const zgoda = (n: number) => ({
+      id: id(n + 10), tenant_id: T, proposal_id: id(n), user_id: id(6), consumed_at: CZAS, input: { value: 'nie_wiem' }, odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })),
+      snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
+    });
+    const { strona } = await ekrany(z([nieWie(20, 'Jan Testowy', '2026-11-12'), nieWie(21, 'Anna Zmyślona', '2026-11-20')], { tabele: { flo_approvals: [zgoda(20), zgoda(21)] } }));
+    const [jan, anna] = strona.doObejrzenia.map((t) => t.replace(/\u00a0/g, ' '));
+    expect(strona.doObejrzenia).toHaveLength(2);
+    expect(jan).toContain('Klient nie zna odpowiedzi');
+    expect(jan).toContain('„Za co był ten przelew?” (2 300,00 zł, odbiorca: Jan Testowy, 12.11.2026)');
+    expect(anna).toContain('(2 300,00 zł, odbiorca: Anna Zmyślona, 20.11.2026)');
+    for (const pozycja of [jan, anna]) {
+      expect(pozycja).toMatch(/Sprawdzone$/);
+      expect(pozycja).not.toContain('Otwórz');
+    }
   });
 
   it('pytanie o auto dołącza do pozycji swojego kosztu', async () => {

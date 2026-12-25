@@ -19,14 +19,15 @@ const { Odpowiedzi } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/_
 
 /** Kryterium zadania: nowa odpowiedź najpóźniej po 10 s. */
 const NAJPOZNIEJ_MS = 10_000;
-const PYTANIE = 'Przelew 23,00 zł. Co to było?';
+const PYTANIE = 'Za co był ten przelew?';
+const SZCZEGOLY = '23,00 zł, odbiorca: Jan Testowy, 30.10.2026';
 const CZEKA: OdpowiedziKlienta = {
-  czekaja: [{ id: 'k1', pytanie: PYTANIE, miesiac: '2026-10', od: '2026-10-31T23:30:00Z' }],
+  czekaja: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', od: '2026-10-31T23:30:00Z' }],
   odpowiedzi: [],
 };
 const ODPOWIEDZIAL: OdpowiedziKlienta = {
   czekaja: [],
-  odpowiedzi: [{ id: 'k1', pytanie: PYTANIE, miesiac: '2026-10', odpowiedz: 'Prywatne', nieWiem: false, kto: 'Osoba Testowa', kiedy: '2026-12-03T10:15:00Z' }],
+  odpowiedzi: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', odpowiedz: 'Prywatne', nieWiem: false, kto: 'Osoba Testowa', kiedy: '2026-12-03T10:15:00Z' }],
 };
 
 let host: HTMLDivElement;
@@ -65,7 +66,7 @@ afterEach(() => {
 it('czekające pytanie ma miesiąc i dzień zadania w Polsce', async () => {
   await pokaz(CZEKA);
   const wiersz = host.querySelector('[data-czeka="k1"]')?.textContent;
-  expect(wiersz).toContain(PYTANIE);
+  expect(wiersz).toContain(`${PYTANIE}${SZCZEGOLY}`);
   expect(wiersz).toContain('październik 2026');
   // 31 października 23:30 UTC to w Polsce już 1 listopada.
   expect(wiersz).toContain('Czeka od 1 listopada 2026');
@@ -82,6 +83,7 @@ describe('odpytywanie', () => {
     m.akcja.mockResolvedValue({ success: true, dane: ODPOWIEDZIAL });
     await minie(NAJPOZNIEJ_MS);
     const wiersz = host.querySelector('[data-odpowiedz="k1"]')?.textContent;
+    expect(wiersz).toContain(`${PYTANIE}${SZCZEGOLY}`);
     expect(wiersz).toContain('Prywatne');
     expect(wiersz).toContain('październik 2026');
     expect(wiersz).toMatch(/Osoba Testowa, 03\.12\.2026, 11:15/);

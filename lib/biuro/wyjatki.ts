@@ -32,7 +32,8 @@ export interface Wyjatek {
   klucz: string;
   tytul: string;
   powod: string;
-  link: string;
+  /** `null`: nie ma czego otworzyć, np. wypływów bez decyzji klienta nie zapisujemy (00196), więc na „Banku” takiego przelewu nie ma. */
+  link: string | null;
   /** Zamyka go tylko decyzja przy dokumencie (Z-106): „Sprawdzone” nic by nie zmieniło, a koszt dalej byłby poza KPiR. */
   czekaNaDecyzje?: true;
 }
@@ -125,7 +126,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
       klucz: `pytanie:${n.kartaId}`,
       tytul: wielka(etykietaNieWiem(n)),
       powod: zdanieNieWiem(n),
-      link: n.kosztId ? `/expenses/${n.kosztId}` : '/bank',
+      link: n.kosztId ? `/expenses/${n.kosztId}` : null,
     });
   }
 
@@ -285,9 +286,8 @@ const etykietaNieWiem = (n: NieWiem) => (n.brak === 'niezapisana' ? 'odpowiedź 
 
 const WYJASNIJ = 'Wyjaśnij to z klientem i oznacz jako sprawdzone.';
 
-/** Kwota i sprzedawca stoją w tytule karty (`lib/flo/copy.ts`). */
 function zdanieNieWiem(n: NieWiem): string {
-  const pytanie = `pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''}`;
+  const pytanie = `pytanie „${n.pytanie}”${n.szczegoly ? ` (${n.szczegoly})` : ''}`;
   if (n.brak === 'niezapisana') return `Klient odpowiedział na ${pytanie}, ale zapis się nie udał i odpowiedzi nie znamy. ${WYJASNIJ}`;
   if (n.brak === 'odlozone') return `Klient zamknął ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
   return n.brak ? `Na ${pytanie} klient nie odpowiedział w terminie. ${WYJASNIJ}` : `Na ${pytanie} klient odpowiedział „Nie wiem, zapytaj biuro”.`;

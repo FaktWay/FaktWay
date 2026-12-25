@@ -138,7 +138,7 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
 
     const wynik = await czytajOdpowiedziKlienta(A1, '2026-11');
     if (!wynik.ok) throw new Error(wynik.powod);
-    expect(wynik.dane.czekaja).toMatchObject([{ id: czeka.id, miesiac: '2026-10', pytanie: czeka.title }]);
+    expect(wynik.dane.czekaja).toMatchObject([{ id: czeka.id, miesiac: '2026-10', pytanie: 'Którego auta dotyczy ten wydatek?', szczegoly: expect.stringContaining('15.10.2026') }]);
     const { odpowiedzi } = wynik.dane;
     expect(odpowiedzi).toHaveLength(2);
     expect(odpowiedzi.find((o) => o.id === odpowiedziane.id)).toMatchObject({ odpowiedz: 'Bus WB 54321', kto: 'Osoba wlasciciel', miesiac: '2026-10' });

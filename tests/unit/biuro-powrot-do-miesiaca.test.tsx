@@ -122,7 +122,7 @@ const korekta: Row = {
   id: id(61), tenant_id: T, direction: 'outgoing', origin: 'app', ksef_status: 'accepted', ksef_environment: 'test', invoice_kind: 'correction',
   invoice_type: 'KOR', internal_number: 'KOR/61', issue_date: '2026-11-12', sale_date: null, net_total: '-50.05', currency: 'PLN', correction_cause: null,
 };
-/** Klient odpowiedział „nie wiem” na pytanie o przelew: wyjątek bez kosztu, który otwiera bank. */
+/** Klient odpowiedział „nie wiem” na pytanie o przelew: wyjątek bez kosztu, więc bez przycisku do otwarcia (Z-136). */
 const pytanie: Row = {
   id: id(20), tenant_id: T, kind: 'payment.unknown', status: 'done', expires_at: '2027-12-31T00:00:00Z', payload: { month: '2026-11' }, title: 'Co to za przelew?', created_at: '2026-11-20T10:00:00Z',
   executed_at: '2026-12-06T10:00:00Z',
@@ -302,10 +302,11 @@ describe('koszt otwarty z wyjątku za listopad 2026 r.', () => {
 
 describe('faktura i bank', () => {
   it.each([
-    ['faktura z wyjątku „korekta bez przyczyny”', 'Otwórz dokument: Korekta bez przyczyny: KOR/61', 'treść faktury'],
-    ['ekran „Bank” z pytania o przelew', 'Otwórz bank: Klient nie zna odpowiedzi', 'treść banku'],
-  ])('%s: ten sam powrót w linii nad treścią', async (_opis, etykieta, tresc) => {
-    await otworzZWyjatku(etykieta);
+    ['faktura z wyjątku „korekta bez przyczyny”', () => otworzZWyjatku('Otwórz dokument: Korekta bez przyczyny: KOR/61'), 'treść faktury'],
+    // Od Z-136 pozycja o przelewie nie otwiera banku, ale adres z miesiącem, np. z otwartej karty przeglądarki, dalej ma powrót.
+    ['ekran „Bank” z miesiącem w adresie', () => otworz('/bank?miesiac=2026-11'), 'treść banku'],
+  ])('%s: ten sam powrót w linii nad treścią', async (_opis, wejdz, tresc) => {
+    await wejdz();
     expect(powrot()).toBe(MIESIAC_KLIENTA);
     expect(host.textContent?.indexOf('Miesiąc klienta')).toBeLessThan(host.textContent!.indexOf(tresc));
   });

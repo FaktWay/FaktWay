@@ -11,7 +11,7 @@ const historia = (...kwotyGr: number[]) => kwotyGr.map((bruttoGr, i) => koszt(10
 /** Pięć kosztów z medianą 500,00 zł. */
 const PIEC = historia(10_000, 50_000, 50_000, 60_000, 900_000);
 const wynik = (miesiac: KosztKlienta[], h: KosztKlienta[] = PIEC, o: Partial<DaneKlienta> = {}) => wyjatki(dane({ koszty: ok({ miesiac, historia: h }), ...o }));
-const nieWiem = (o: Partial<NieWiem> = {}): NieWiem => ({ kartaId: id(70), tytul: 'Przelew 200,00 zł. Co to było?', kosztId: null, data: '2026-11-03', ...o });
+const nieWiem = (o: Partial<NieWiem> = {}): NieWiem => ({ kartaId: id(70), pytanie: 'Za co był ten przelew?', szczegoly: '200,00 zł, odbiorca: Jan Testowy, 03.11.2026', kosztId: null, ...o });
 
 const korekta = (o: Partial<KorektaBezPrzyczyny> = {}): KorektaBezPrzyczyny => ({ id: id(80), numer: 'KOR/1/11/2026', dataWystawienia: '2026-11-12', nettoGr: -5_005, waluta: 'PLN', ...o });
 const zKorekta = (k: KorektaBezPrzyczyny, o: Partial<DaneKlienta> = {}) => {
@@ -198,11 +198,11 @@ describe('wyjatki', () => {
   it('„nie wiem” o przelewie to osobny wyjątek, o koszcie miesiąca dołącza do kosztu', () => {
     expect(wynik([koszt(1)], PIEC, { nieWiem: ok([nieWiem()]) }).otwarte).toEqual([
       {
-        klucz: `pytanie:${id(70)}`, tytul: 'Klient nie zna odpowiedzi', link: '/bank',
-        powod: 'Na pytanie „Przelew 200,00 zł. Co to było?” (03.11.2026) klient odpowiedział „Nie wiem, zapytaj biuro”.',
+        klucz: `pytanie:${id(70)}`, tytul: 'Klient nie zna odpowiedzi', link: null,
+        powod: 'Na pytanie „Za co był ten przelew?” (200,00 zł, odbiorca: Jan Testowy, 03.11.2026) klient odpowiedział „Nie wiem, zapytaj biuro”.',
       },
     ]);
-    const { otwarte } = wynik([koszt(1, { opisany: false })], PIEC, { nieWiem: ok([nieWiem({ kosztId: id(1), data: null })]) });
+    const { otwarte } = wynik([koszt(1, { opisany: false })], PIEC, { nieWiem: ok([nieWiem({ kosztId: id(1), szczegoly: null })]) });
     expect(otwarte).toHaveLength(1);
     expect(otwarte[0]!.tytul).toBe('Koszt do opisania, klient nie zna odpowiedzi: Hurtownia Testowa');
   });
@@ -236,7 +236,7 @@ describe('wyjatki', () => {
 
   it('klucz mieści się w granicy bazy (200 znaków) także przy wielu odpowiedziach, a sprawdzony znika', () => {
     const k = koszt(1, { opisany: false, bruttoGr: 999_999_999_999_999 });
-    const wiele = ok(Array.from({ length: 40 }, (_, i) => nieWiem({ kartaId: crypto.randomUUID(), kosztId: id(1), tytul: `Pytanie ${i}` })));
+    const wiele = ok(Array.from({ length: 40 }, (_, i) => nieWiem({ kartaId: crypto.randomUUID(), kosztId: id(1), pytanie: `Pytanie ${i}` })));
     const { klucz } = wynik([k], PIEC, { nieWiem: wiele }).otwarte[0]!;
     expect(klucz.length).toBeLessThanOrEqual(200);
     expect(wynik([k], PIEC, { nieWiem: wiele, zapis: ok(zapis({ sprawdzone_wyjatki: [klucz] })) }).otwarte).toEqual([]);

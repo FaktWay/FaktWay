@@ -17,7 +17,8 @@ const OBCA = 'cccccccc-0000-4000-8000-000000000003';
 const SESJA = 'dddddddd-0000-4000-8000-000000000009';
 const TERAZ = new Date('2026-12-20T10:00:00Z');
 
-const fake = vi.hoisted(() => ({ flaga: vi.fn(async (_nazwa: string): Promise<boolean> => true) }));
+const fake = vi.hoisted(() => ({ flaga: vi.fn(async (_nazwa: string): Promise<boolean> => true), biuro: null as unknown }));
+vi.mock('@/lib/supabase/server', async (orig) => ({ ...(await orig<object>()), createClientForOrg: async () => fake.biuro }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlagForExecution: fake.flaga,
@@ -29,8 +30,11 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
 }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
 
+import { createClient } from '@supabase/supabase-js';
+
 import { GET } from '@/app/api/mobile/v1/biuro/pytania/route';
 import { ID_ODPOWIEDZI, type PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
+import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { GLOBAL_FLAGS } from '@/lib/feature-flags/global-flags';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -69,12 +73,12 @@ function filtruj(wiersze: Wiersz[], url: URL): Wiersz[] {
   let wynik = wiersze;
   for (const [pole, wartosc] of url.searchParams) {
     if (['select', 'order', 'limit'].includes(pole)) continue;
-    const [, op, arg] = /^(eq|gt|in)\.(.*)$/.exec(wartosc) ?? [];
+    const [, op, arg] = /^(eq|gte?|in)\.(.*)$/.exec(wartosc) ?? [];
     if (!op) throw new Error(`atrapa nie zna filtra ${pole}=${wartosc}`);
     const lista = arg!.replace(/^\(|\)$/g, '').split(',').map((v) => v.replace(/^"|"$/g, ''));
     wynik = wynik.filter((w) => {
       const v = String(w[pole]);
-      return op === 'eq' ? v === arg : op === 'gt' ? v > arg! : lista.includes(v);
+      return op === 'eq' ? v === arg : op === 'gt' ? v > arg! : op === 'gte' ? v >= arg! : lista.includes(v);
     });
   }
   return [...wynik].sort((a, b) => a.id.localeCompare(b.id)).slice(0, Number(url.searchParams.get('limit') ?? 1000));
@@ -100,6 +104,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const { p_tenant } = (await request.json()) as { p_tenant: string };
     return Response.json(zBiurem.includes(p_tenant) ? [{ biuro_id: uuid(990), nazwa: 'Wzorcowe', logo_storage_key: null }] : []);
   }
+  if (tabela === 'rpc/moi_klienci_biura') return Response.json([{ tenant_id: ORG_A, biuro_id: uuid(990), rodzaj: 'dzialalnosc' }]);
+  if (tabela === 'users') return Response.json([]);
   if (awaria === tabela) return Response.json({ code: 'XX000', message: 'awaria' }, { status: 500 });
   const wiersze = baza[tabela as keyof typeof baza];
   if (!wiersze) return Response.json({ message: tabela }, { status: 404 });
@@ -309,6 +315,59 @@ describe('GET /api/mobile/v1/biuro/pytania: treść', () => {
     dodajKarte(regula());
     expect((await lista()).pytania.map((p) => p.rodzaj)).toEqual(['expense.rule']);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('[api.mobile.pytania]'), expect.anything());
+  });
+});
+
+describe('biuro czyta to samo, co klient dostał z trasy (Z-136)', () => {
+  const CHWILA = '2026-12-20T09:00:00+00:00';
+  const wBiurze = async () => {
+    // Pracownik biura czyta tę samą bazę swoją sesją, a nie tokenem telefonu klienta.
+    fake.biuro = createClient('https://db.fixture.test', 'anon', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { 'x-active-org': ORG_A, authorization: `Bearer ${token('accountant')}` } },
+    });
+    vi.spyOn((fake.biuro as ReturnType<typeof createClient>).auth, 'getUser').mockResolvedValue({ data: { user: { id: SUB.accountant } }, error: null } as never);
+    const wynik = await czytajOdpowiedziKlienta(ORG_A, '2026-11', TERAZ);
+    if (!wynik.ok) throw new Error(wynik.powod);
+    return wynik.dane;
+  };
+  /** Tak kartę zostawia odpowiedź z telefonu (Z-052): odrzucenie albo zgoda z id odpowiedzi. */
+  function odpowiedz(karta: FloProposalRow, value: string) {
+    const powod = { nie_mam_dokumentow: 'never_subject', pytaj_za_kazdym_razem: 'silence_subject' }[value];
+    if (powod) return void Object.assign(karta, { status: 'dismissed', dismissed_reason: powod, dismissed_by: null, dismissed_at: CHWILA });
+    Object.assign(karta, { status: 'done', approved_by: null, executed_at: CHWILA });
+    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, user_id: null, consumed_at: CHWILA, input: { value }, odpowiedzi: karta.payload.odpowiedzi });
+  }
+
+  const RODZAJE: [string, () => FloProposalRow, string][] = [
+    ['expense.review', () => dodajKarte(przeglad(dodajKoszt())), '312,40 zł, Stacja Testowa, 03.12.2026'],
+    ['expense.rule', () => dodajKarte(regula()), 'Hosting Testowy'],
+    ['expense.missing, jeden sprzedawca', () => dodajKarte(braki(['Prąd Testowy', 180.5])), 'Prąd Testowy (zwykle 180,50 zł)'],
+    ['expense.missing, dwóch sprzedawców', () => dodajKarte(braki(['Prąd Testowy', 180.5], ['Różne Waluty', null])), 'Prąd Testowy (zwykle 180,50 zł), Różne Waluty'],
+    ['payment.unknown', () => dodajKarte(przelew()), '2 300,00 zł, odbiorca: Jan Testowy, 28.11.2026'],
+    ['expense.vehicle', () => dodajKarte(pojazd(dodajKoszt())), '312,40 zł, Stacja Testowa, 03.12.2026'],
+  ];
+  it.each(RODZAJE)('%s: pytanie, szczegóły i każda odpowiedź', async (_opis, dodaj, szczegoly) => {
+    dodaj();
+    const [klient] = (await lista()).pytania;
+    const { czekaja } = await wBiurze();
+    expect(czekaja.map((p) => [p.pytanie, p.szczegoly?.replace(/\u00a0/g, ' ')])).toEqual([[klient!.pytanie, szczegoly]]);
+    expect(klient!.odpowiedzi.length).toBeGreaterThan(0);
+    for (const wybor of klient!.odpowiedzi) {
+      baza.flo_proposals = [];
+      baza.flo_approvals = [];
+      odpowiedz(dodaj(), wybor.id);
+      // Dnia zakupu karta nie zapisuje, więc po zgodzie na koszt go nie ma.
+      const poOdpowiedzi = klient!.rodzaj === 'expense.review' ? '312,40 zł, Stacja Testowa' : szczegoly;
+      expect((await wBiurze()).odpowiedzi.map((o) => [o.pytanie, o.szczegoly?.replace(/\u00a0/g, ' '), o.odpowiedz])).toEqual([[klient!.pytanie, poOdpowiedzi, wybor.etykieta]]);
+    }
+  });
+
+  it('zgoda ze strony, która utworzyła regułę, ma słowa z przycisku na stronie', async () => {
+    const karta = dodajKarte(regula());
+    odpowiedz(karta, 'zawsze_tak');
+    baza.flo_approvals[0]!.input = null;
+    expect((await wBiurze()).odpowiedzi).toMatchObject([{ odpowiedz: 'Tak, zawsze tak księguj' }]);
   });
 });
 

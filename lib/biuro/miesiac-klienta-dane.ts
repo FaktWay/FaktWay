@@ -21,6 +21,7 @@ import { firmyZKontemKlienta } from '@/lib/biuro/powiadomienia';
 import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { miesiacPytania, opisPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
@@ -49,6 +50,7 @@ import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac, miesiacZakonczony } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { czytajZaliczkiBezDnia } from '@/lib/ksiegowosc/zaliczki';
+import { STORED_GROSS_COLUMNS } from '@/lib/ocr/currency';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { isUuid } from '@/lib/supabase/active-org';
@@ -83,14 +85,11 @@ export interface PytanieKlienta {
 }
 
 /** Pytanie z tego miesiąca, z którym zostaje biuro: odpowiedź „Nie wiem, zapytaj biuro”, żadna albo niezapisana. */
-export interface NieWiem {
+export interface NieWiem extends OpisPytania {
   kartaId: string;
   /** Tylko bez odpowiedzi (Z-124). */
   brak?: BrakOdpowiedzi;
-  tytul: string;
   kosztId: string | null;
-  /** Dzień z ładunku karty (przelew), RRRR-MM-DD. */
-  data: string | null;
 }
 
 export interface SumaSprzedazy {
@@ -664,23 +663,12 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
 }
 
 type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'topic_key' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'approved_at' | 'executed_at' | 'dismissed_reason'>;
-type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
+export type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & KosztTresci;
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
   const id = karta.payload?.expenseId;
   return isUuid(id) ? id : null;
 };
-
-/**
- * Miesiąc pytania (RRRR-MM): data wystawienia kosztu, o który pyta, bez kosztu
- * pole `month` z ładunku, a bez niego miesiąc utworzenia w Polsce.
- */
-export function miesiacPytania(karta: Pick<Karta, 'payload' | 'created_at'>, koszt: { issue_date: string } | null): string {
-  if (koszt) return koszt.issue_date.slice(0, 7);
-  const zLadunku = karta.payload?.month;
-  if (typeof zLadunku === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(zLadunku)) return zLadunku;
-  return todayInWarsaw(new Date(karta.created_at)).slice(0, 7);
-}
 
 /** Bez `stany`: także zamknięte. */
 async function czytajKarty(client: SupabaseClient, tenantId: string, rodzaje: readonly string[], stany?: readonly string[]) {
@@ -704,7 +692,7 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
   karty: readonly K[],
 ): Promise<{ karta: K; koszt: KosztKarty | null }[]> {
   const koszty = await readAllByIdInList<KosztKarty>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
-    let q = client.from('expenses').select('id, source, ksef_invoice_id, is_reviewed, issue_date').eq('tenant_id', tenantId).in('id', ids);
+    let q = client.from('expenses').select(`id, source, ksef_invoice_id, is_reviewed, issue_date, seller_name, ${STORED_GROSS_COLUMNS}`).eq('tenant_id', tenantId).in('id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<KosztKarty[]>();
   });
@@ -755,9 +743,8 @@ async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt, brak }) => ({
       kartaId: karta.id,
       ...(brak === null ? {} : { brak }),
-      tytul: karta.title,
+      ...opisPytania(karta, koszt),
       kosztId: dokument(koszt, kopie),
-      data: typeof karta.payload?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(karta.payload.data) ? karta.payload.data : null,
     }));
 }
 
