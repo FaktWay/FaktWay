@@ -546,6 +546,7 @@
         "app/api/mobile/v1/import/**",
         "lib/ksef/{hwm,history-fetcher}.ts",
         "lib/jobs/runners/{inbox-backfill,bulk-import}.ts",
+        "lib/jobs/runners/numery-z-importu.ts",
         "app/actions/import-danych.ts",
         "app/actions/faktury-spoza-ksef.ts",
         "app/api/uploads/import/route.ts"
