@@ -191,7 +191,8 @@
         "app/actions/ksiegowosc-ten-miesiac.ts",
         "components/ksiegowosc/ten-miesiac-akcje.tsx",
         "supabase/migrations/{00168,00172}_*.sql",
-        "supabase/migrations/00252_*.sql"
+        "supabase/migrations/00252_*.sql",
+        "supabase/migrations/00279_*.sql"
       ]
     },
     {
