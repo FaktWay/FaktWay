@@ -673,6 +673,7 @@
         "lib/exports/co-pilot-formats.ts",
         "app/api/portal/exports/generate/**",
         "lib/api/v1/{invoices,expenses}.ts",
+        "supabase/migrations/00291_api_fakty_podatkowe_kosztow.sql",
         "app/api/v1/invoices/[id]/route.ts",
         "lib/api/mcp/**",
         "lib/webhooks/{deliver,payloads}.ts",

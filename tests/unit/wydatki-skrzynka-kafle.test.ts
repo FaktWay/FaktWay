@@ -125,6 +125,14 @@ beforeEach(() => {
 });
 
 describe('getExpenseMonthTotals i getRecurringExpenseStats — kafle P8', () => {
+  it('Z-142: koszt z odpowiedzią „obcy VAT” nie daje VAT do odliczenia, a brutto zostaje', async () => {
+    tables.expenses = [expense('hotel', { source: 'ocr_photo', net_amount: 500, vat_amount: 115, gross_amount: 615, vat_deductible_amount: 115 })];
+    tables.zakupy_z_zagranicy = [];
+    expect(await getExpenseMonthTotals(database(), TENANT, '2026-10')).toMatchObject({ gross: 615, vatDeductible: 115 });
+    tables.zakupy_z_zagranicy = [{ id: 'z-1', tenant_id: TENANT, expense_id: 'hotel', odpowiedz: 'obcy_vat', dzien_uslugi: null }];
+    expect(await getExpenseMonthTotals(database(), TENANT, '2026-10')).toMatchObject({ gross: 615, vatDeductible: 0 });
+  });
+
   it('brutto i VAT do odliczenia tylko z miesiąca; paragon bez VAT do odliczenia', async () => {
     tables.expenses = [
       expense('e-1'),

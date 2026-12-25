@@ -64,7 +64,11 @@ function fakeDb() {
       chain.then = (ok: (v: unknown) => unknown, fail?: (e: unknown) => unknown) => Promise.resolve(result()).then(ok, fail);
       return chain;
     },
-    rpc: async () => ({ data: [], error: null }),
+    // Fakty podatkowe (00291) mają wiersz dla każdego kosztu.
+    rpc: async (funkcja: string, pola: { p_expense_ids: string[] }) => ({
+      data: funkcja === 'api_expense_tax_facts' ? pola.p_expense_ids.map((id) => ({ expense_id: id, eu_vehicle: false, foreign_vat: false })) : [],
+      error: null,
+    }),
   };
 }
 
