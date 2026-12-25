@@ -192,7 +192,8 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     await zatwierdz(A2);
     await zatwierdz(B1, 49_835, 'pracownik-b');
     m.osoba = 'pracownik';
-    const od = new Date(Date.now() - 1000).toISOString();
+    // Bez zapasu wstecz: dziennika nic nie czyści, a poprzedni test też wysyłał z A1.
+    const od = new Date().toISOString();
     const p = await jeden(A1);
     expect(p).toMatchObject({ doWyslania: [{ nazwa: 'Firma 0054 1' }], pominieci: [] });
     expect(await wyslijKwotyAction({ miesiac: MIESIAC, tenantId: A1, skrot: p.skrot })).toMatchObject({ success: true, wyslane: [{ tenantId: A1 }] });

@@ -23,7 +23,7 @@ export type WynikAkcjiWysylki = ({ success: true } & WynikWyslania) | (Odmowa & 
 const ZLE_DANE = 'Nieprawidłowe dane. Odśwież stronę.';
 const BLAD_PODSUMOWANIA = 'Nie udało się przygotować podsumowania. Spróbuj ponownie za chwilę.';
 const BLAD_WYSYLKI = 'Nie udało się potwierdzić wysłania. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz: zobaczysz, które kwoty już poszły. Drugi raz się nie wyślą.';
-const BLAD_WYSYLKI_JEDNEMU = 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej dzień wysłania. Drugi raz się nie wyślą.';
+const BLAD_WYSYLKI_JEDNEMU = 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.';
 const NOWA_WERSJA_JEDNEGO = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Odśwież stronę i sprawdź je.';
 const NOWA_WERSJA = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz.';
 

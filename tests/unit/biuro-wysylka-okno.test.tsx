@@ -291,11 +291,17 @@ describe('„Wyślij klientowi” na stronie klienta (Z-144)', () => {
   });
 
   it('klient bez konta i brak powiadomienia: wynik mówi, gdzie je ponowić, bo tego przycisku już nie ma', async () => {
-    m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1)], bezPowiadomienia: [firma(1)] }));
-    await strona(null);
-    await kliknij('Wyślij klientowi');
-    await kliknij('Wyślij kwoty');
-    expect(okno()).toContain('Kliknij „Wyślij klientom” na liście klientów, żeby ponowić samo powiadomienie.');
+    for (const [wynik, zdanie] of [
+      [{ bezPowiadomienia: [firma(1)] }, 'Kliknij „Wyślij klientom” na liście klientów, żeby ponowić samo powiadomienie.'],
+      [{ bezKonta: [firma(1)] }, 'Wtedy kliknij „Wyślij klientom” na liście klientów, żeby dostał też powiadomienie.'],
+    ] as const) {
+      m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1)], ...wynik, bezKonta: 'bezKonta' in wynik ? [firma(1)] : [], bezPowiadomienia: 'bezPowiadomienia' in wynik ? [firma(1)] : [] }));
+      await strona(null);
+      await kliknij('Wyślij klientowi');
+      await kliknij('Wyślij kwoty');
+      expect(okno()).toContain(zdanie);
+      await kliknij('Zamknij');
+    }
   });
 
   it('utrata połączenia każe odświeżyć stronę, a nie klikać przycisk z listy', async () => {
@@ -303,7 +309,7 @@ describe('„Wyślij klientowi” na stronie klienta (Z-144)', () => {
     await strona(null);
     await kliknij('Wyślij klientowi');
     await kliknij('Wyślij kwoty');
-    expect(okno()).toContain('Sprawdź połączenie i odśwież stronę: gdy kwoty poszły, stoi na niej dzień wysłania.');
+    expect(okno()).toContain('Sprawdź połączenie i odśwież stronę. Gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem.');
     expect(okno()).not.toContain('Wyślij klientom');
   });
 });

@@ -567,7 +567,7 @@ describe('jeden klient ze swojej strony (Z-144)', () => {
     zatwierdz(A);
     const { skrot } = await podsumujJednego(A);
     padaRpc.add('biuro_wyslij_kwoty');
-    expect(await wyslijJednemu(A, skrot)).toEqual({ success: false, error: 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej dzień wysłania. Drugi raz się nie wyślą.' });
+    expect(await wyslijJednemu(A, skrot)).toEqual({ success: false, error: 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.' });
   });
 });
 

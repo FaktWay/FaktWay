@@ -16,7 +16,7 @@ const PRZYCISK = 'max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]';
 const KLIENCI = ['klient', 'klienci', 'klientów'] as const;
 const DOSTANIE = ['dostanie', 'dostaną', 'dostanie'] as const;
 const BRAK_ODPOWIEDZI = 'Serwer nie odpowiedział. Sprawdź połączenie, zamknij to okno i kliknij „Wyślij klientom” jeszcze raz.';
-const BRAK_ODPOWIEDZI_JEDNEMU = 'Serwer nie odpowiedział. Sprawdź połączenie i odśwież stronę: gdy kwoty poszły, stoi na niej dzień wysłania.';
+const BRAK_ODPOWIEDZI_JEDNEMU = 'Serwer nie odpowiedział. Sprawdź połączenie i odśwież stronę. Gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem.';
 
 type Krok =
   | { etap: 'sprawdza' | 'wysyla' }

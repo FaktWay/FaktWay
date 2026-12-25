@@ -161,9 +161,8 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       {spolka ? null : (
         <NiezapisaneKwoty>
           <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
-          {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
-            key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
+            key={`zatwierdzenie-${tenantId}-${miesiac}`}
             tenantId={tenantId}
             miesiac={miesiac}
             nazwa={nazwa}
