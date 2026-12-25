@@ -349,6 +349,18 @@ describe('droga odpowiedzi: pytanie, zapis, księgi i VAT', () => {
     }
   });
 
+  it('korekta ze stycznia do sprzedaży z grudnia: księgi ujmują ją w roku sprzedaży, a VAT liczy w styczniu, bez odmowy w żadnym roku', async () => {
+    const b: Baza = {
+      faktury: [faktura('fv-1', '2026-12-15', 10_000), korekta('kor-1', '2027-01-10', -1_000, 'fv-1', 'nowa_okolicznosc')],
+      odpowiedzi: [{ ...odp('kor-1'), odpowiedz: { okolicznosci: 'nie', przyczyna: 'blad_rachunkowy' } }],
+    };
+    for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-12'), await zKsiegi(b, '2027-01')]).toEqual([9_000, 0]);
+    expect([await zVat(b, '2026-12'), await zVat(b, '2027-01')]).toEqual([[['FV-1', undefined]], [['KOR-1', 'blad_rachunkowy']]]);
+    // Ta sama korekta z odpowiedzią, której księgi nie przyjęły: brak i odmowa w obu latach.
+    b.odpowiedzi = [{ ...odp('kor-1'), odpowiedz: { okolicznosci: 'tak', przyczyna: 'blad_rachunkowy' } }];
+    for (const miesiac of ['2026-12', '2027-01']) expect([await zEwidencji(b, miesiac), await zKpir(b, miesiac), await zVat(b, miesiac)]).toEqual(['brak', 'brak', 'odmowa']);
+  });
+
   it('odpowiedź, której księgi nie przyjęły: VAT też jej nie liczy, tylko odmawia w tych samych miesiącach i odsyła do braku', async () => {
     const odpowiedz = (b: Baza, z: Record<string, string>): Baza => ({ ...b, odpowiedzi: [...(b.odpowiedzi ?? []), { ...odp('kor-1'), odpowiedz: { okolicznosci: 'nie', ...z } }] });
     const wGore = (zapisana: string) => ({ ...baza(zapisana), faktury: [faktura('fv-1', '2027-01-15', 10_000), korekta('kor-1', '2027-02-10', 1_000, 'fv-1', zapisana)] });

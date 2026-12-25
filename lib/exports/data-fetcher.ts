@@ -513,6 +513,7 @@ async function answeredCorrectionCauses(
   const [from, to] = [periodStart.slice(0, 7), periodEnd.slice(0, 7)];
   const possible = changed
     .filter((row) => {
+      if (known.has(row.id)) return true;
       // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
       const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;
       const sprzedaz = parent && !isCorrectionRow(parent) ? (parent.sale_date ?? parent.issue_date) : null;
@@ -538,11 +539,12 @@ async function answeredCorrectionCauses(
     const numer = numerDokumentu({ internal_number: row.internal_number, origin: row.origin, numer_z_oryginalu: numerZOryginalu(row.fa3_data) }) ?? row.ksef_number ?? '';
     throw new SpornaKorektaVatError({ numer, numerKsef: row.ksef_number, dataWystawienia: row.issue_date }, powod);
   }
-  return new Map(changed.filter((row) => known.has(row.id)).map((row) => [row.id, answers.get(row.id)!.przyczyna]));
+  return new Map(possible.filter((row) => known.has(row.id)).map((row) => [row.id, answers.get(row.id)!.przyczyna]));
 }
 
 /**
- * Korekta, której miesiąca VAT FaktWay nie rozstrzyga (te same warunki co odmowy w `addRowAmounts`): błąd z dnia sprzedaży, który zwiększa
+ * Korekta, której miesiąca VAT FaktWay nie rozstrzyga. Kierunek jak w `addRowAmounts` (`JpkV7mCorrectionPeriodError`): suma netto albo suma VAT
+ * ze wszystkich stawek powyżej zera, a sumy korekty to różnice z nagłówka. Zmiana samej stawki w górę ma VAT w górę, więc też tu wpada: błąd z dnia sprzedaży, który zwiększa
  * podatek albo sprzedaż (art. 29a ust. 17 ustawy o VAT), błędny NIP i cofnięcie korekty. Zmniejszenie i nowa okoliczność: miesiąc wystawienia.
  */
 function okresVatNierozstrzygniety(przyczyna: PrzyczynaKorekty, row: InvoiceRow): boolean {

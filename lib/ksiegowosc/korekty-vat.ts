@@ -9,6 +9,8 @@ import { czytajFakturyRoku } from '@/lib/ksiegowosc/ewidencja-dane';
 
 export async function korektyZBrakiem(client: SupabaseClient, tenantId: string, korekty: readonly { id: string; issue_date: string }[]): Promise<Set<string>> {
   const wynik = new Set<string>();
+  // `faktury` z odczytu roku mają wszystkie korekty firmy, także ujęte w innym roku niż wystawienie (rok wybiera dopiero silnik księgi), więc
+  // rok wystawienia wystarcza: ocena korekty od czytanego roku nie zależy.
   for (const rok of new Set(korekty.map((k) => Number(k.issue_date.slice(0, 4))))) {
     const zRoku = korekty.filter((k) => Number(k.issue_date.slice(0, 4)) === rok);
     // Kurs zmienia kwotę w złotych, a nie to, czy korekta ma brak.

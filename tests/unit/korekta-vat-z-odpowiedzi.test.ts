@@ -17,12 +17,12 @@ const STYCZEN = { issue_date: '2027-01-15', sale_date: '2027-01-15', net_total: 
 /** Z-076: miesiąc VAT i miesiąc przychodu korekty wynikają z jednej przyczyny (D35). */
 describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
   /** Prawdziwy odczyt eksportu i podsumowanie VAT za luty, w którym wystawiono korektę: przyczyna i to, czy plik powstaje. */
-  const luty = async (zapisana: string | null, odpowiedz: string | null, netto = 100, z: Record<string, unknown> = {}, { vat: doVat = true, awaria = false, rodzaj = 'correction', miesiac = '2027-02', pierwotna = STYCZEN as Record<string, unknown> | null } = {}) => {
+  const luty = async (zapisana: string | null, odpowiedz: string | null, netto = 100, z: Record<string, unknown> = {}, { vat: doVat = true, awaria = false, rodzaj = 'correction', miesiac = '2027-02', pierwotna = STYCZEN as Record<string, unknown> | null, kwoty = {} as Record<string, unknown> } = {}) => {
     const vat = netto * 0.23;
     const korekta = {
       id: 'k1', tenant_id: 'f', direction: 'outgoing', ksef_status: 'accepted', ksef_environment: process.env.KSEF_ENV, internal_number: 'KOR/1', ksef_number: 'N-2', issue_date: '2027-02-10', sale_date: rodzaj === 'correction' ? '2027-01-15' : '2027-02-10',
       net_total: netto, vat_total: vat, gross_total: netto + vat, invoice_kind: rodzaj, invoice_type: rodzaj === 'correction' ? 'KOR' : 'VAT', correction_type: 'amount_change', correction_cause: zapisana, parent_invoice_id: pierwotna ? 'p' : null, currency: 'PLN', fa3_data: {}, special_data: null,
-      buyer_data: { name: 'Klient', nip: '5252241585' }, seller_data: null,
+      buyer_data: { name: 'Klient', nip: '5252241585' }, seller_data: null, ...kwoty,
     };
     const pozycja = { id: 'p1', invoice_id: 'k1', ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: netto, net_amount: netto, vat_rate: '23', vat_amount: vat, gross_amount: netto + vat };
     const odpowiedzi = odpowiedz ? [{ id: 'o', tenant_id: 'f', rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: 'k1', odpowiedz: { okolicznosci: 'nie', przyczyna: odpowiedz }, ...z }] : [];
@@ -147,5 +147,11 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
       expect(await luty(zapisana, odpowiedz, netto, {}, { miesiac: '2027-01', pierwotna })).toMatchObject({ spor: null, plik: true, ile: 1 });
       expect(await luty(zapisana, odpowiedz, netto, {}, { pierwotna })).toMatchObject({ spor: null, przyczyna: odpowiedz, plik: true });
     }
+  });
+
+  it('netto w dół, a VAT w górę (zmiana stawki): błąd z dnia sprzedaży zatrzymuje miesiąc korekty i sprzedaży, a nowa okoliczność nie', async () => {
+    const wynik = async (odpowiedz: string, miesiac: string) => (await luty(null, odpowiedz, -100, {}, { miesiac, kwoty: { net_total: -100, vat_total: 50, gross_total: -50 } })).spor !== null;
+    expect([await wynik('blad_w_dniu_sprzedazy', '2027-01'), await wynik('blad_w_dniu_sprzedazy', '2027-02')]).toEqual([true, true]);
+    expect([await wynik('nowa_okolicznosc', '2027-01'), await wynik('nowa_okolicznosc', '2027-02')]).toEqual([false, false]);
   });
 });
