@@ -304,10 +304,13 @@ interface WierszPozycji {
 
 const doGroszy = (zl: number | string | null | undefined) => Math.round(Number(zl ?? 0) * 100);
 
-/** Korekta w kolumnach `invoices`: jedno źródło dla `rodzajFaktury` i dla zapytania o korekty firmy (`WARUNEK_KOREKTY`). */
+/**
+ * Korekta w kolumnach `invoices`: jedno źródło dla `rodzajFaktury` i dla zapytania o korekty firmy (`WARUNEK_KOREKTY`), oba bez względu na
+ * wielkość liter. Innych typów korekty nie ma: `InvoiceType` w `types/invoice.ts`, a import zapisuje VAT, KOR, ZAL albo ROZ.
+ */
 const RODZAJ_KOREKTY = 'correction';
 const TYPY_KOREKTY = ['KOR', 'KOR_ZAL', 'KOR_ROZ'];
-const WARUNEK_KOREKTY = [`invoice_kind.eq.${RODZAJ_KOREKTY}`, ...TYPY_KOREKTY.map((t) => `invoice_type.eq.${t}`)].join(',');
+const WARUNEK_KOREKTY = [`invoice_kind.eq.${RODZAJ_KOREKTY}`, ...TYPY_KOREKTY.map((t) => `invoice_type.ilike.${t}`)].join(',');
 
 /**
  * Kwoty przychodu liczy się jak w KPiR (`kpirRevenueNet`): tylko `final`

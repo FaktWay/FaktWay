@@ -13,7 +13,7 @@ import { PIERWSZY_ROK, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
  */
 export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {
   const rok = Number(korekta.dataWystawienia.slice(0, 4));
-  if (rok < PIERWSZY_ROK) return null;
+  if (!(rok >= PIERWSZY_ROK)) return null;
   const w = await czytajFakturyRoku(client, tenantId, rok, { kurs: async () => ({ found: false, reason: 'no_table_before' }) });
   if (!w.ok) return { komunikat: `Powód widać w Księgowości, w roku ${rok}.` };
   return w.pytania.find((p): p is PytanieOKorekte => p.rodzaj === 'korekta' && p.dotyczyId === korekta.id) ?? null;
