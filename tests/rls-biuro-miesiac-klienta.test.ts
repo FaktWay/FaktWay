@@ -302,6 +302,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     };
     await cofnij(odrzucona);
     expect((await admin.from('invoices').select('ksef_status').eq('id', odrzucona).single()).data).toEqual({ ksef_status: 'draft' });
+    // Wpis dziennika czyta sesja pracownika biura, który nie jest właścicielem firmy, przez RLS, a nie klient serwisowy.
+    const pracownik = (await m.klient(A1)) as SupabaseClient;
+    const wpisy = await pracownik.from('audit_logs').select('entity_id').eq('action', 'invoice.send_reset').eq('entity_id', odrzucona);
+    expect(wpisy).toMatchObject({ error: null, data: [{ entity_id: odrzucona }] });
     for (const miesiac of ['2026-10', '2026-11']) {
       const d = await czytaj(miesiac);
       expect(wyjatki(d).otwarte).toEqual([expect.objectContaining({ klucz, tytul: expect.stringContaining('Faktura cofnięta do szkicu') })]);

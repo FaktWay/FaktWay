@@ -284,7 +284,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
   });
 
   it('faktura cofnięta do szkicu zostaje na liście, a szkic, którego nikt nie wysyłał, na nią nie trafia (Z-121)', async () => {
-    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', ...o });
+    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', created_at: '2026-10-12T10:00:00Z', ...o });
     const wpis = (n: number, o: Row = {}): Row => ({ id: id(700 + n), tenant_id: T, action: 'invoice.send_reset', entity_type: 'invoice', entity_id: id(n), ...o });
     const d = await czytaj({
       invoices: [szkic(60), szkic(61), szkic(62), szkic(63, { ksef_status: 'accepted', ksef_environment: 'test' }), szkic(64, { ksef_status: 'rejected' }), szkic(65, { issue_date: '2026-12-01' })],
@@ -296,6 +296,16 @@ describe('sprzedaż, bank, wyliczenie', () => {
       klucz: `nieprzyjeta:${id(60)}:1500000`, link: `/invoices/${id(60)}`,
       powod: expect.stringMatching(/FV\/60 z 12\.10\.2026 na 15\s000,00 zł netto wróciła do szkicu po nieudanej wysyłce do KSeF, więc program jej nie policzył\./),
     });
+  });
+
+  it.each([
+    ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
+    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Szkic faktury sprzed ponad roku: FV/60']],
+  ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
+    const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
+    const otwarte = wyjatki(d).otwarte;
+    expect(otwarte.map((w) => w.tytul)).toEqual(tytulyWyjatkow);
+    for (const w of otwarte) expect(w.powod).toContain('jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
   });
 
   it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {
