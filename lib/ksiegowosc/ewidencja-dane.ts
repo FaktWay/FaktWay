@@ -232,6 +232,8 @@ async function dniPierwotne(
   const wszystkie = [...wiersze, ...zBrzegow].filter(czyKorekta);
   const ogniwa = [...korektyFirmy, ...wiersze, ...zBrzegow];
   const znane = new Map(ogniwa.map((w) => [w.id, w]));
+  // Każda przyjęta korekta firmy z tego środowiska jest już w `korektyFirmy`, więc niżej po `parent_invoice_id` dochodzą tylko faktury
+  // i dokumenty nieprzyjęte albo z innego środowiska: import nie zapisuje `parent_invoice_id`, a jego korekty są tu wszystkie.
   const zPliku = await fakturyZPlikuKorekty(client, tenantId, srodowisko, [...znane.values()].filter((w) => czyKorekta(w) && !w.parent_invoice_id), ogniwa);
   const poprzednia = (w: WierszFaktury) => (w.parent_invoice_id ? znane.get(w.parent_invoice_id) : zPliku.get(w.id));
   let kolejka = [...wszystkie, ...zPliku.values()].flatMap((w) => (czyKorekta(w) && w.parent_invoice_id ? [w.parent_invoice_id] : []));
@@ -531,7 +533,10 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
   return [...wynik.values()];
 }
 
-/** Przyjęte korekty sprzedaży firmy z tego środowiska KSeF, ze wszystkich lat. */
+/**
+ * Przyjęte korekty sprzedaży firmy z tego środowiska KSeF, ze wszystkich lat. Warunek zapytania to `rodzajFaktury(...) === 'korekta'`: te same dwie
+ * kolumny. Import „bez rodzaju” (`importBezRodzaju`) też ma w kolumnie KOR; brakuje mu tylko rodzaju z pliku w `fa3_data`.
+ */
 async function czytajKorektyFirmy(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<WierszFaktury[]> {
   const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: korekty sprzedaży', async ({ afterId, limit, count, head }) => {
     let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)

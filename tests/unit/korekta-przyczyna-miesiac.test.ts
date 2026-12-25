@@ -195,7 +195,12 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
       odpowiedzi: [{ ...odp('kor-2'), odpowiedz: { okolicznosci: 'nie', przyczyna: 'blad_rachunkowy' } }],
     });
     expect(await miesiaceBraku(dwaImporty('2027'))).toEqual([['2027-01', '2027-04'], ['2027-01', '2027-04']]);
-    expect((await ewidencja(dwaImporty('2028'), 2028)).ewidencja.braki.map((x) => x.dokument)).toEqual(['KOR-2']);
+    // Sporna korekta bez rodzaju z pliku, z innego roku niż czytany: brak jest w obu latach.
+    for (const [rok, miesiac] of [[2027, '2027-01'], [2028, '2028-04']] as const) {
+      for (const k of [(await ewidencja(dwaImporty('2028'), rok)).ewidencja, (await kpir(dwaImporty('2028'), rok)).kpir]) {
+        expect(k.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', miesiac]]);
+      }
+    }
     // Numeru nie ma w FaktWay: data z pliku może być datą innej korekty, więc brak stoi w każdym miesiącu do wystawienia.
     expect(await miesiaceBraku(lancuch(zNumeru('kor-2', '2027-04-10', 'OBCY', 'KOR'), 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
   });
