@@ -187,8 +187,11 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     const stara = lancuch({ ...zPliku, issue_date: '2028-04-10' }, 'blad_rachunkowy');
     expect((await ewidencja(stara, 2028)).ewidencja.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', '2028-04']]);
     expect((await ewidencja(stara, 2027)).ewidencja.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', '2027-01']]);
-    const obcy = { ...zPliku, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: 'OBCY' }] } } };
-    expect(await miesiaceBraku(lancuch(obcy, 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
+    // Numeru nie ma w FaktWay: miesiąc daty z pliku i poprzedni, a bez daty albo przy cofnięciu każdy do wystawienia.
+    const obcy = (issueDate?: string) => ({ ...zPliku, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: 'OBCY', issueDate }] } } });
+    expect(await miesiaceBraku(lancuch(obcy(), 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
+    expect(await miesiaceBraku(lancuch(obcy('2027-02-02'), 'blad_rachunkowy'))).toEqual([['2027-01', '2027-02', '2027-04'], ['2027-01', '2027-02', '2027-04']]);
+    expect(await miesiaceBraku(lancuch(obcy('2027-02-02'), 'cofniecie_korekty'))).toEqual([wszystkie, wszystkie]);
   });
 
   it('korekta zaliczki z wpisanym dniem wykonania: brak stoi też w miesiącu wykonania, w którym jest przychód', async () => {

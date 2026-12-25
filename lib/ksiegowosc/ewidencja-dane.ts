@@ -31,7 +31,7 @@ import type { RateLookup } from '@/lib/flo/nbp';
 import { klucz as kluczNumeruKsef } from '@/lib/biuro/kontrola-jpk';
 import { paczki, zapisyNumeru } from '@/lib/biuro/korygowane-faktury';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
-import { monthRange } from '@/lib/expenses/month';
+import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
@@ -176,13 +176,20 @@ function przyjeteFaktury<Q>(zapytanie: Q, tenantId: string): Q {
   return (zapytanie as unknown as Filtr).eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as Q;
 }
 
+/** Faktury, które według pliku KSeF poprawia korekta z importu (Z-090). */
+const poprawianeZPliku = (w: WierszFaktury) =>
+  (Array.isArray(w.import_korygowane) ? (w.import_korygowane as { ksefNumber?: unknown; issueDate?: unknown }[]) : []).map((r) => ({
+    numerKsef: typeof r.ksefNumber === 'string' ? r.ksefNumber : null,
+    dataWystawienia: typeof r.issueDate === 'string' ? r.issueDate : null,
+  }));
+
 /** Dokumenty firmy (faktury i korekty) po numerze KSeF, który korekta z importu podaje w pliku; import nie zapisuje `parent_invoice_id`. */
 async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, korekty: readonly WierszFaktury[], znane: readonly WierszFaktury[]): Promise<Map<string, WierszFaktury>> {
   const numery = new Map<string, string>();
   for (const k of korekty) {
-    const lista = Array.isArray(k.import_korygowane) ? (k.import_korygowane as { ksefNumber?: unknown }[]) : [];
-    // Korekta zbiorcza (kilka faktur) może poprawiać kilka okresów naraz, więc nie idzie za żadnym: zostaje pytanie.
-    if (lista.length === 1 && typeof lista[0].ksefNumber === 'string') numery.set(k.id, kluczNumeruKsef(lista[0].ksefNumber));
+    const lista = poprawianeZPliku(k);
+    // Korekta zbiorcza (kilka faktur) może poprawiać kilka miesięcy naraz, więc nie idzie za żadną fakturą.
+    if (lista.length === 1 && lista[0].numerKsef) numery.set(k.id, kluczNumeruKsef(lista[0].numerKsef));
   }
   const poNumerze = new Map<string, WierszFaktury>();
   const zapamietaj = (w: WierszFaktury) => {
@@ -201,6 +208,21 @@ async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, sr
     wiersze.forEach(zapamietaj);
   }
   return new Map([...numery].flatMap(([id, n]) => (poNumerze.has(n) ? [[id, poNumerze.get(n) as WierszFaktury] as const] : [])));
+}
+
+/**
+ * Dni z miesięcy, w których mógł powstać przychód z faktury, której korekta dotyczy, a FaktWay jej nie rozpoznaje: miesiąc jej daty z pliku
+ * i poprzedni (sprzedaż bywa przed fakturą), a bez dat każdy od początku modułu. Tak samo, gdy korekta cofa inną (`cofa`): miesiąca tamtej
+ * nie znamy. Gdy firma ma usługi za okres, także sąsiednie miesiące,
+ * bo czynsz albo abonament wystawia się z góry.
+ */
+function dniNieznanejFaktury(w: WierszFaktury, uslugiZaOkres: boolean, cofa: boolean): string[] {
+  const daty = poprawianeZPliku(w).map((z) => z.dataWystawienia?.slice(0, 7) ?? null);
+  const wystawienia = w.issue_date.slice(0, 7);
+  const miesiace = new Set(daty.flatMap((m) => (m ? [shiftMonth(m, -1), m, ...(uslugiZaOkres ? [shiftMonth(m, 1)] : [])] : [])));
+  if (cofa || daty.length === 0 || daty.includes(null)) for (let m = `${PIERWSZY_ROK}-01`; m < wystawienia; m = shiftMonth(m, 1)) miesiace.add(m);
+  if (uslugiZaOkres) for (const o of [-1, 1]) miesiace.add(shiftMonth(wystawienia, o));
+  return [...miesiace].map((m) => `${m}-01`);
 }
 
 interface Pierwotne {
@@ -670,13 +692,14 @@ export async function czytajFakturyRoku(
     const poprawiane = pierwotne.faktury;
     // Korekta zaliczki i rozliczenia ma własne zasady (D36), a błąd rachunkowy bez faktury pierwotnej kończy odczyt wcześniej.
     const bezFaktury = new Set(korektyBezFaktury.flatMap((w) => (pierwotne.dni.has(w.id) || bezPowiazania(w, undefined, null) ? [] : [w.id])));
+    const uslugiZaOkres = bezFaktury.size > 0 && (await firmaMaUslugiZaOkres(client, tenantId, { odpowiedzi, wzory }, wersje));
     const poId = new Map([...poprawiane.values(), ...zBrzegow, ...wiersze].map((w) => [w.id, w]));
     const wszystkie = [...poId.values()];
     const zeStawkami = await pozycjeZeStawkami(client, [...new Set([...wszystkie, ...wykonaneWRoku].map((w) => w.id))]);
     const { okresy, pytania } = await okresyFaktur(
       tenantId,
       // Rok i jego brzegi (`fakturyZBrzegowRoku`); faktur z przyszłą datą wystawienia nie ma, więc koniec zakresu jest zawsze spełniony.
-      { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: bezFaktury.size > 0 && (await firmaMaUslugiZaOkres(client, tenantId, { odpowiedzi, wzory }, wersje)), noclegi },
+      { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres, noclegi },
       wszystkie.map((w) => ({
         id: w.id,
         numer: numerFaktury(w),
@@ -721,7 +744,10 @@ export async function czytajFakturyRoku(
     const korekta = (w: WierszFaktury): Pick<FakturaEwidencji, 'korekta'> => {
       if (!sporna(w)) return {};
       const p = poprawiane.get(w.id);
-      const miesiace = miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: p ? dzienFaktury(p) : null }, odpowiedziKorekt.get(w.id)!, `${PIERWSZY_ROK}-01`);
+      const odpowiedz = odpowiedziKorekt.get(w.id)!;
+      const miesiace = p
+        ? miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: dzienFaktury(p) }, odpowiedz, `${PIERWSZY_ROK}-01`)
+        : [w.issue_date, ...dniNieznanejFaktury(w, uslugiZaOkres, odpowiedz.przyczyna === 'cofniecie_korekty')].map((d) => d.slice(0, 7));
       // Przychód z poprawianej faktury może powstać innego dnia niż sprzedaż z jej dat, np. przy zaliczce w dniu wykonania zamówienia.
       const dniPrzychodu = p ? [dzienPrzychodu(zWierszaFaktury(p, zaliczki, zeStawkami, pierwotne, okresy.get(p.id) ?? null)), zaliczki.rozliczonaDnia.get(p.id)] : [];
       return { korekta: brakPrzySporze({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, [...miesiace, ...dniPrzychodu.flatMap((d) => (d ? [d.slice(0, 7)] : [])), ...zOkresu(okresy.get(w.id)), ...(p ? zOkresu(okresy.get(p.id)) : [])]) };
