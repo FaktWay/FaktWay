@@ -354,6 +354,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       } finally {
         await zmien('active');
       }
+      // `beforeEach` pliku przed każdym testem przywraca osobę i czyści wszystkie wiersze firm (`wyczysc`).
       m.osoba = 'wlasciciel';
       expect((await odczyt(A1)).otwarte).toEqual([]);
     });

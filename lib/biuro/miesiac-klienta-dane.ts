@@ -216,6 +216,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
 /**
  * Te same dane co na stronie klienta dla wielu firm (Z-117). Zalogowanego i jego biuro czytamy raz, a nazwa
  * i połączenie z KSeF są w wierszach listy, więc na firmę zostają tylko jej własne odczyty. `null`: firmy nie udało się odczytać.
+ * Wiersze czyta to samo żądanie tuż przed tą funkcją, więc połączenie z KSeF jest tak świeże jak lista na ekranie.
  * `moi_klienci_biura` pyta o `auth.uid()`, a nie o firmę z nagłówka, więc jedno wywołanie daje tę samą odpowiedź co `otworzKlienta`
  * dla każdej firmy osobno. Firma spoza niej nie dostaje klienta, więc nic z niej nie czytamy (test na bazie: „odmowa na liście wielu firm”).
  */

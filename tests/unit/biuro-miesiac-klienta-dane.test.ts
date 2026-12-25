@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -14,7 +15,7 @@ import { id, wyliczenie } from './helpers/miesiac-klienta';
  */
 const m = vi.hoisted(() => ({ client: null as unknown, org: vi.fn(), wlaczony: true, tenMiesiac: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async (org: string) => { m.org(org); return m.client; } }));
-vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: m.tenMiesiac }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 
 const T = id(1);
@@ -120,6 +121,15 @@ describe('dostęp', () => {
     expect(m.org).toHaveBeenCalledWith(T);
     expect(m.tenMiesiac).toHaveBeenCalledWith(m.client, T, '2026-11', { odbiorca: { biuro: KTO } });
   });
+});
+
+it('pytanie ze starszego miesiąca nie zmienia stanu, a z tego miesiąca tak (Z-117)', async () => {
+  const stan = async (month: string) => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month })] }, { stan: { ksef_podlaczony: true } });
+    return stanFirmy(d, new Date('2026-12-23T12:00:00Z'));
+  };
+  expect(await stan('2026-10')).toMatchObject({ stan: 'gotowy', pytania: 0, etapy: { pytania: 'zrobione' } });
+  expect(await stan('2026-11')).toMatchObject({ stan: 'czeka', pytania: 1, etapy: { pytania: 'otwarte' } });
 });
 
 it.each([
