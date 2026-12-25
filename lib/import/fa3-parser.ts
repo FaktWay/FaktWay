@@ -94,6 +94,10 @@ export interface ParsedInvoice {
   invoiceTypeCode?: string;
   /** Z-090: faktury, które poprawia ta korekta (`Fa/DaneFaKorygowanej`, w kolejności pliku). Brak pola = plik ich nie podaje. */
   correctedInvoices?: CorrectedInvoiceRef[];
+  /** Z-092: pozycje korekty ze znacznikiem stanu przed korektą. Brak pola = to nie korekta albo korekta bez pozycji. */
+  correctionLines?: CorrectionLine[];
+  /** Z-092: `OkresFaKorygowanej`, czyli opust do wszystkich dostaw z okresu (art. 106j ust. 3), a nie do jednej faktury. */
+  correctedPeriod?: string;
   /**
    * Chwila nadania numeru w KSeF (`acquisitionDate`, zapasowo
    * `permanentStorageDate` z metadanych) — podaje synchronizacja historii
@@ -129,6 +133,19 @@ export interface CorrectedInvoiceRef {
   issueDate?: string;
   ksefNumber?: string;
   withoutKsefNumber?: true;
+}
+
+/**
+ * Pozycja korekty (Z-092). FA(3) dopuszcza dwa zapisy: samą różnicę albo osobne wiersze przed korektą
+ * (`StanPrzed` = 1) i po niej. Kwoty to tekst z pliku (P_11, P_11A, P_11Vat); brak pola = brak elementu.
+ */
+export interface CorrectionLine {
+  name: string;
+  vatRate: string;
+  before?: true;
+  net?: string;
+  gross?: string;
+  vat?: string;
 }
 
 export interface ForeignCurrencyFacts {
@@ -406,6 +423,9 @@ export function parseFa3Xml(
   const footerNote = readFooterNote(root.Stopka);
   const invoiceTypeCode = readText(fa.RodzajFaktury);
   const correctedInvoices = readCorrectedInvoices(fa.DaneFaKorygowanej);
+  const correctionLines = invoiceType === 'correction' ? lines.map((line, i) => correctionLine(line, wierszeNodes[i]!)) : [];
+
+  const correctedPeriod = fa.OkresFaKorygowanej === undefined ? undefined : (readText(fa.OkresFaKorygowanej) ?? 'nieczytelny');
 
   const totalsHeader = summarizeTotalsFromFa(fa);
   const totalsFromLines = summarizeTotalsFromLines(lines);
@@ -450,6 +470,8 @@ export function parseFa3Xml(
     ...(footerNote ? { footerNote } : {}),
     ...(invoiceTypeCode ? { invoiceTypeCode } : {}),
     ...(correctedInvoices.length ? { correctedInvoices } : {}),
+    ...(correctionLines.length ? { correctionLines } : {}),
+    ...(correctedPeriod ? { correctedPeriod } : {}),
     ...(foreignCurrency ? { currency: foreignCurrency.code, foreignCurrency } : {}),
     warnings,
   };
@@ -474,6 +496,16 @@ function readCorrectedInvoices(raw: unknown): CorrectedInvoiceRef[] {
       ...(withoutKsefNumber && !ksefNumber ? { withoutKsefNumber: true as const } : {}),
     };
   });
+}
+
+function correctionLine({ name, vatRate, ksef }: ParsedLine, node: Record<string, unknown>): CorrectionLine {
+  return {
+    name, vatRate,
+    ...(readText(node.StanPrzed) === '1' ? { before: true as const } : {}),
+    ...(ksef?.P_11 !== undefined ? { net: ksef.P_11 } : {}),
+    ...(ksef?.P_11A !== undefined ? { gross: ksef.P_11A } : {}),
+    ...(ksef?.P_11Vat !== undefined ? { vat: ksef.P_11Vat } : {}),
+  };
 }
 
 /** Tekst elementu przycięty; brak, pusty albo element złożony → `undefined`. */

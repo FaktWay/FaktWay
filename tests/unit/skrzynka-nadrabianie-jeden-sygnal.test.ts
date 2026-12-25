@@ -305,3 +305,24 @@ describe('skrzynka: nadrabianie w kilku przebiegach (E1-W10-d)', () => {
     expect(liveCard().payload.documentIds).toHaveLength(250);
   });
 });
+
+describe('Z-129: błąd odczytu odbiorców pusha o nowej fakturze', () => {
+  const blad = (name: string) => Object.assign(new Error('awaria biuro_pracownicy'), { name });
+
+  it('push jest ponawiany w tym samym przebiegu i wychodzi raz, a faktura jest zapisana raz', async () => {
+    st.ksefInvoices = invoices(NOW - 2 * HOUR, 1);
+    st.push.mockRejectedValueOnce(blad('PushReadError'));
+    await runAt(NOW);
+    // Pierwsza próba padła przed wysyłką (`PushReadError`), druga się udała.
+    expect(await Promise.allSettled(st.push.mock.results.map((r) => r.value))).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled' }]);
+    expect(st.push.mock.calls[1]).toEqual(st.push.mock.calls[0]);
+    expect(st.tables.invoices).toHaveLength(1);
+  });
+
+  it('inny błąd (część mogła już wyjść): bez ponowienia', async () => {
+    st.ksefInvoices = invoices(NOW - 2 * HOUR, 1);
+    st.push.mockRejectedValueOnce(blad('Error'));
+    await runAt(NOW);
+    expect(st.push).toHaveBeenCalledTimes(1);
+  });
+});

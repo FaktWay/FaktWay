@@ -19,6 +19,16 @@ export function EtapNieDotyczy() {
   return <span className="text-muted-foreground">nie dotyczy</span>;
 }
 
+/** Stanu firmy jeszcze nie policzono albo nie udało się go sprawdzić. */
+export function EtapNieznany() {
+  return (
+    <span className="text-muted-foreground">
+      <span aria-hidden>…</span>
+      <span className="sr-only">nie wiadomo</span>
+    </span>
+  );
+}
+
 /** Pełna z ptaszkiem albo pusta: stan widać po kształcie, a tekst czyta czytnik ekranu. */
 export function KropkaEtapu({ etap, nazwa, stan, podpis = false }: {
   etap: Etap;
