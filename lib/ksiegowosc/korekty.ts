@@ -150,6 +150,9 @@ export interface OcenaKorekty {
   pytanie: PytanieOKorekte | null;
 }
 
+/** Moduł liczy od 2026 r. (00166). */
+export const PIERWSZY_ROK = 2026;
+
 const miesiac = (dzien: string) => dzien.slice(0, 7);
 
 /** Powody z danych, których żadna odpowiedź nie zmieni. */

@@ -338,6 +338,14 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
     }
     const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR')];
     expect(await przychod('2027-02', faktury)).toBe(4_000);
+    // Z-076: korekta sprzed zapisu rodzaju bierze go z faktury, którą wskazuje numer w pliku (Z-090), także w firmie z zaliczkami.
+    const poprawia = (f: Wiersz) => ({ ...bezRodzaju, correction_cause: 'nowa_okolicznosc', fa3_data: { annotations: {}, parsed: { correctedInvoices: [{ ksefNumber: f.ksef_number }] } } });
+    const zal = zaliczka('zal-1', '2027-01-12', 5_000);
+    expect(await przychod('2027-02', [zal, faktury[0], poprawia(faktury[0])])).toBe(4_000);
+    // Numer zaliczki: korekta zaliczki nie zmienia przychodu (D36).
+    for (const ksiega of await poza(2027, [{ ...zal, ksef_number: 'ZAL-W-KSEF' }, faktury[0], poprawia({ ...zal, ksef_number: 'ZAL-W-KSEF' })])) {
+      expect(ksiega.pominiete.find((p) => p.numer === 'IMP-3')?.tekst).toContain('Korekta zaliczki');
+    }
   });
 });
 
