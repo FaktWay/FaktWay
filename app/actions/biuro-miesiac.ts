@@ -93,7 +93,7 @@ const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
 
 /**
  * Wspólne dla kwoty z programu biura (Z-103, 00271), aut klienta (Z-137, 00290) i cofnięcia sprawdzenia (Z-147, 00292). O dostępie do firmy decyduje baza,
- * która pisze też dziennik, bez kwoty i bez nazw. Ponowienie nic nie zmienia.
+ * która pisze też dziennik, bez składek i bez nazw. Klucz cofniętej pozycji ma w sobie kwotę dokumentu, jak przy „Sprawdzone” (00244). Ponowienie nic nie zmienia.
  */
 async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa | { ok: false; powod: 'zatwierdzony' }>): Promise<WynikSprawdzenia> {
   try {
@@ -162,6 +162,7 @@ const zatwierdzenieSchema = z.object({
  * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
  * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
  * Tak samo pozycja cofnięta w tym ułamku sekundy (Z-147): miesiąc się zatwierdzi, a ona wróci na listę „Do obejrzenia”.
+ * Po cofnięciu przychodu od stycznia albo zaliczki kwoty i tak nie wyjdą do klienta: wysyłka liczy je od nowa (`powodPonowienia`, `sprzedazDoSprawdzenia`).
  * Razem z nimi zapisuje się lista dokumentów z tego samego odczytu, a dokumentu, który wpadł w trakcie, na niej nie ma (Z-149).
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {

@@ -71,8 +71,55 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, 
   const cofnij = (w: Wyjatek | SprawdzonyWyjatek) =>
     zapisz(w.klucz, () => cofnijWyjatekAction({ tenantId, miesiac, klucze: [...new Set([...('zapisane' in w ? w.zapisane : []), w.klucz])] }), false);
 
-  const pozycja = (w: Wyjatek, przycisk: ReactNode) => (
-    <li key={w.klucz} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+  const wspolne = { tenantId, miesiac, nazwa };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <section aria-labelledby="wyjatki" className="flex flex-col gap-2">
+        <h2 ref={naglowek} id="wyjatki" tabIndex={-1} className="text-sm font-medium outline-none">
+          Do obejrzenia <span className="text-muted-foreground font-normal">({doObejrzenia.length})</span>
+        </h2>
+        {bledy.length > 0 ? (
+          <Alert>
+            <AlertDescription className="text-foreground text-sm">{[...new Set(bledy)].join(' ')} Lista może być niepełna.</AlertDescription>
+          </Alert>
+        ) : null}
+        {doObejrzenia.length > 0 ? (
+          <ul aria-labelledby="wyjatki" className="bg-card divide-y border text-sm">
+            {doObejrzenia.map((w) => (
+              <Pozycja key={w.klucz} {...wspolne} w={w}>
+                {w.czekaNaDecyzje ? null : <Guzik tekst="Sprawdzone" w={w} zapisywany={zapisywane.includes(w.klucz)} onClick={() => void sprawdz(w)} />}
+              </Pozycja>
+            ))}
+          </ul>
+        ) : null}
+        {doObejrzenia.length === 0 && bledy.length === 0 ? (
+          <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">
+            {zmienionePoZatwierdzeniu
+              ? 'Dokumenty zmienione po zatwierdzeniu są niżej, w części „Zatwierdzenie miesiąca”. Poza nimi nie ma nic do obejrzenia.'
+              : 'Nie ma nic do obejrzenia w tym miesiącu.'}
+          </p>
+        ) : null}
+      </section>
+      {obejrzane.length > 0 ? (
+        <details data-czesc="sprawdzone" className="text-sm">
+          <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer underline underline-offset-4">Sprawdzone ({obejrzane.length})</summary>
+          <ul aria-label="Sprawdzone" className="bg-card mt-2 divide-y border">
+            {obejrzane.map((w) => (
+              <Pozycja key={w.klucz} {...wspolne} w={w}>
+                {zatwierdzony ? null : <Guzik tekst="Cofnij" w={w} zapisywany={zapisywane.includes(w.klucz)} onClick={() => void cofnij(w)} />}
+              </Pozycja>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function Pozycja({ tenantId, miesiac, nazwa, w, children }: { tenantId: string; miesiac: string; nazwa: string; w: Wyjatek; children: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
       <div className="min-w-60 flex-1">
         <p className="font-medium [overflow-wrap:anywhere]">{w.tytul}</p>
         <p className="text-muted-foreground [overflow-wrap:anywhere]">{w.powod}</p>
@@ -88,55 +135,16 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, 
             etykieta={`${otworz(w.link)}: ${w.tytul}`}
           />
         )}
-        {przycisk}
+        {children}
       </div>
     </li>
   );
-  const guzik = (tekst: string, w: Wyjatek, akcja: () => Promise<void>) => (
-    <Button
-      type="button"
-      variant="outline"
-      className="[@media(pointer:coarse)]:h-11"
-      disabled={zapisywane.includes(w.klucz)}
-      aria-label={`${tekst}: ${w.tytul}`}
-      onClick={() => void akcja()}
-    >
-      {zapisywane.includes(w.klucz) ? 'Zapisuję…' : tekst}
-    </Button>
-  );
+}
 
+function Guzik({ tekst, w, zapisywany, onClick }: { tekst: string; w: Wyjatek; zapisywany: boolean; onClick: () => void }) {
   return (
-    <div className="flex flex-col gap-2">
-      <section aria-labelledby="wyjatki" className="flex flex-col gap-2">
-        <h2 ref={naglowek} id="wyjatki" tabIndex={-1} className="text-sm font-medium outline-none">
-          Do obejrzenia <span className="text-muted-foreground font-normal">({doObejrzenia.length})</span>
-        </h2>
-        {bledy.length > 0 ? (
-          <Alert>
-            <AlertDescription className="text-foreground text-sm">{[...new Set(bledy)].join(' ')} Lista może być niepełna.</AlertDescription>
-          </Alert>
-        ) : null}
-        {doObejrzenia.length > 0 ? (
-          <ul aria-labelledby="wyjatki" className="bg-card divide-y border text-sm">
-            {doObejrzenia.map((w) => pozycja(w, w.czekaNaDecyzje ? null : guzik('Sprawdzone', w, () => sprawdz(w))))}
-          </ul>
-        ) : null}
-        {doObejrzenia.length === 0 && bledy.length === 0 ? (
-          <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">
-            {zmienionePoZatwierdzeniu
-              ? 'Dokumenty zmienione po zatwierdzeniu są niżej, w części „Zatwierdzenie miesiąca”. Poza nimi nie ma nic do obejrzenia.'
-              : 'Nie ma nic do obejrzenia w tym miesiącu.'}
-          </p>
-        ) : null}
-      </section>
-      {obejrzane.length > 0 ? (
-        <details data-czesc="sprawdzone" className="text-sm">
-          <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer underline underline-offset-4">Sprawdzone ({obejrzane.length})</summary>
-          <ul aria-label="Sprawdzone" className="bg-card mt-2 divide-y border">
-            {obejrzane.map((w) => pozycja(w, zatwierdzony ? null : guzik('Cofnij', w, () => cofnij(w))))}
-          </ul>
-        </details>
-      ) : null}
-    </div>
+    <Button type="button" variant="outline" className="[@media(pointer:coarse)]:h-11" disabled={zapisywany} aria-label={`${tekst}: ${w.tytul}`} onClick={onClick}>
+      {zapisywany ? 'Zapisuję…' : tekst}
+    </Button>
   );
 }

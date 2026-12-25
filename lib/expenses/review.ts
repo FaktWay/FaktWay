@@ -319,7 +319,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('is_reviewed, seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -542,7 +542,8 @@ export async function reviewExpense(
   // `is_reviewed: false` w zapisie: koszt dalej jest do opisania, więc pytanie zostaje.
   if (patch.is_reviewed === true) {
     await closeReviewCard(tenantId, expenseId);
-    await oznaczOpisanyKoszt(supabase, tenantId, {
+    // Tylko opis nieopisanego kosztu (Z-147): poprawka opisanego nie zastępuje kliknięcia „Sprawdzone” przy nietypowej kwocie.
+    if (existing.is_reviewed === false) await oznaczOpisanyKoszt(supabase, tenantId, {
       id: expenseId,
       dataWystawienia: updates.issue_date ?? existing.issue_date,
       brutto: updates.gross_amount ?? existing.gross_amount,

@@ -542,6 +542,17 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
       expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
     });
 
+    it.each([...PRZYPADKI, ['nietypowa kwota podniesiona w tym samym zapisie', { ...zwykly }, 'Nietypowa kwota: Dostawca 10'] as [string, Row, string]])(
+      'poprawka kosztu, który był już opisany, nie zastępuje „Sprawdzone”: %s', async (powod, pola, tytul) => {
+        const { miesiac, u } = przygotuj({ ...pola, is_reviewed: true });
+        ustawBaze(u());
+        const kwoty = powod.includes('podniesiona') ? { net_amount: 9756.1, vat_amount: 2243.9, gross_amount: 12_000 } : {};
+        expect(await reviewExpenseAction(id(10), { notes: 'Poprawka', ...kwoty })).toEqual({ success: true });
+        expect(miesiac.sprawdzone_wyjatki).toEqual([]);
+        await otworz(u());
+        expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
+      });
+
     it('kwota zmieniona później przywraca go na listę', async () => {
       const { wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
       ustawBaze(u());
