@@ -100,7 +100,6 @@ function database(): PageContext['supabase'] {
         order(key: string) { sortKey = key; return query; },
         limit(n: number) { window = [0, n - 1]; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
-        limit(n: number) { window = [0, n - 1]; return query; },
         then(resolve: (v: unknown) => unknown) {
           const matching = (tables[table] ?? []).filter((r) => predicates.every((p) => p(r)));
           if (sortKey) {
