@@ -668,7 +668,7 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
   karty: readonly K[],
 ): Promise<{ karta: K; koszt: KosztKarty | null }[]> {
   const koszty = await readAllByIdInList<KosztKarty>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
-    let q = client.from('expenses').select('id, source, ksef_invoice_id, issue_date').eq('tenant_id', tenantId).in('id', ids);
+    let q = client.from('expenses').select('id, source, ksef_invoice_id, is_reviewed, issue_date').eq('tenant_id', tenantId).in('id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<KosztKarty[]>();
   });

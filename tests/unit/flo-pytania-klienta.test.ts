@@ -41,7 +41,7 @@ import {
   type KosztPytania,
   type Pytanie,
 } from '@/lib/flo/functions/pytanie-klienta';
-import { listOpen, toProposalView } from '@/lib/flo/proposals';
+import { listOpen, maWyborOdpowiedzi, RODZAJE_Z_WYBOREM, toProposalView } from '@/lib/flo/proposals';
 import { runFloTick, type FloTickSources } from '@/lib/flo/tick';
 import type { FloApproveInput } from '@/types/flo';
 
@@ -492,7 +492,7 @@ describe('czyPytanieDoKlienta', () => {
   const karta = (kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) =>
     ({ kind, payload, status: 'open', expires_at: '2026-12-01T00:00:00.000Z', ...pola }) as Parameters<typeof czyPytanieDoKlienta>[0];
   const koszt = (pola: Partial<KosztPytania> = {}): KosztPytania => ({
-    id: 'exp-1', source: 'manual', ksef_invoice_id: null, polaczonaKopia: false, ...pola,
+    id: 'exp-1', source: 'manual', ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false, ...pola,
   });
   const przeglad = karta('expense.review', { expenseId: 'exp-1' });
 
@@ -509,6 +509,7 @@ describe('czyPytanieDoKlienta', () => {
     ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
     ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
     ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
+    ['koszt opisany, karta jeszcze otwarta', przeglad, koszt({ is_reviewed: true }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
     ['payment.unknown', karta('payment.unknown'), null, true],
@@ -519,17 +520,32 @@ describe('czyPytanieDoKlienta', () => {
     expect(czyPytanieDoKlienta(k, e, NOW)).toBe(wynik);
   });
 
-  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zatwierdzona, zamknięta i otwarta po terminie to nie pytanie', (kind) => {
+  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zamknięta i po terminie to nie pytanie, a po nieudanym wykonaniu jest nim dalej', (kind) => {
     const pytanie = (pola: Record<string, unknown>) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, pola), koszt(), NOW);
     expect(pytanie({})).toBe(true);
-    for (const status of ['approved', 'executing', 'done', 'dismissed', 'expired', 'blocked']) {
+    // Zgoda bez skutku wraca do `approved` (Z-124): to pytanie tylko wtedy, gdy klient ma odpowiedź, która ją domknie.
+    const chwila = '2026-11-20T09:00:00.000Z';
+    const przerwana = (value: string | null, pola: Record<string, unknown> = {}, opisany = false) =>
+      czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, { status: 'approved', approved_at: chwila, ...pola }), koszt({ is_reviewed: opisany }), NOW,
+        value === null ? [] : [{ created_at: chwila, consumed_at: chwila, snapshot: { input: { value } } }]);
+    const odpowiedz = { 'expense.review': 'zgadza_sie', 'expense.rule': 'zawsze_tak' }[kind as string];
+    expect(przerwana(odpowiedz ?? 'inne')).toBe(odpowiedz !== undefined);
+    expect(przerwana(null)).toBe(false);
+    expect(przerwana(odpowiedz ?? 'inne', { expires_at: NOW.toISOString() })).toBe(false);
+    if (kind === 'expense.review') expect(przerwana('zgadza_sie', {}, true)).toBe(false);
+    for (const status of ['executing', 'done', 'dismissed', 'expired', 'blocked']) {
       expect(pytanie({ status }), status).toBe(false);
     }
     expect(pytanie({ expires_at: '2026-11-20T09:59:59.999Z' })).toBe(false);
     // Jak `expires_at > now()` w bazie: równa chwila to już po terminie.
     expect(pytanie({ expires_at: NOW.toISOString() })).toBe(false);
     expect(pytanie({ expires_at: 'nie data' })).toBe(false);
+  });
+
+  it('każdy rodzaj z wyborem odpowiedzi jest pytaniem do klienta: przelew i auto', () => {
+    expect(RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi)).toEqual(['payment.unknown', 'expense.vehicle']);
+    expect([...RODZAJE_Z_WYBOREM].filter((r) => !(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(r))).toEqual([]);
   });
 
   it('pięć rodzajów z 00244', () => {
