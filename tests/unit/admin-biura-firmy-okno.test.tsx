@@ -5,20 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Z-058: operator wybiera firmę z listy pasujących do NIP i widzi, co zostaje po odpięciu. Akcje sprawdza `admin-biura-firmy.test.ts`. */
 
-const m = vi.hoisted(() => ({ szukaj: vi.fn(), podepnij: vi.fn(), odepnij: vi.fn(), modul: vi.fn() }));
+const m = vi.hoisted(() => ({ szukaj: vi.fn(), podepnij: vi.fn(), odepnij: vi.fn(), modul: vi.fn(), pytania: vi.fn() }));
 
 vi.mock('@/app/admin/biura/actions', () => ({
   szukajFirmyAction: m.szukaj,
   podepnijFirmeAction: m.podepnij,
   odepnijFirmeAction: m.odepnij,
   przelaczModulAction: m.modul,
+  przelaczPytaniaAction: m.pytania,
   dodajPracownikaAction: vi.fn(),
   zalozBiuroAction: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu } from '@/app/admin/biura/_components/firmy';
+import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu, PrzelacznikPytan } from '@/app/admin/biura/_components/firmy';
 
 const BIURO = 'biuro-1';
 const NIP = '1234567890';
@@ -89,14 +90,14 @@ describe('podpięcie firmy', () => {
   });
 });
 
-const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, usunieta: false };
+const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, usunieta: false };
 
 it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async () => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
   await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={podpieta} />));
   await kliknij(przycisk('Odepnij'));
   const tekst = String(okno.mock.calls[0]![0]);
-  for (const zdanie of ['Odpiąć firmę Pierwsza', 'tylko do odczytu', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
+  for (const zdanie of ['Odpiąć firmę Pierwsza', 'tylko do odczytu', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'pytania do klienta też', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
   expect(m.odepnij).not.toHaveBeenCalled();
 
   okno.mockReturnValue(true);
@@ -133,5 +134,54 @@ describe('przełącznik „Licz składki w FaktWay”', () => {
     okno.mockReturnValue(true);
     await kliknij(przelacznik());
     expect(m.modul.mock.calls).toEqual([[BIURO, 'a', false, false]]);
+  });
+});
+
+describe('przełącznik „Zadawaj pytania klientowi” (Z-127)', () => {
+  const przelacznik = () => host.querySelector<HTMLElement>('[role=switch]')!;
+  const powod = () => host.querySelector<HTMLInputElement>('input[id^=powod-pytan]')!;
+  const pokaz = (pytania: 'wlaczone' | 'wylaczone' | 'niepelne' | 'bez_wpisow') =>
+    act(async () => root.render(<PrzelacznikPytan biuroId={BIURO} firma={{ ...podpieta, pytania }} />));
+
+  it('włączenie czeka na powód', async () => {
+    m.pytania.mockResolvedValue({ success: true, message: 'ok' });
+    await pokaz('wylaczone');
+    await kliknij(przelacznik());
+    expect(przycisk('Włącz pytania').disabled).toBe(true);
+    await wpisz(powod(), '   abc ');
+    expect(przycisk('Włącz pytania').disabled).toBe(true);
+    expect(m.pytania).not.toHaveBeenCalled();
+    await wpisz(powod(), 'Klient ma aplikację');
+    await kliknij(przycisk('Włącz pytania'));
+    expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', true, 'Klient ma aplikację']]);
+    expect(powod()).toBeNull();
+  });
+
+  it('po niepełnej zmianie formularz zostaje, a drugie kliknięcie ponawia to samo', async () => {
+    m.pytania.mockResolvedValueOnce({ success: false, error: 'niepełna' }).mockResolvedValueOnce({ success: true, message: 'ok' });
+    await pokaz('wlaczone');
+    await kliknij(przelacznik());
+    expect(host.textContent).toContain('większości odpowiedzi program już nie');
+    await wpisz(powod(), 'Klient prosił o przerwę');
+    await kliknij(przycisk('Wyłącz pytania'));
+    // Lista po odświeżeniu pokazuje już stan niepełny, a cel zostaje ten sam.
+    await pokaz('niepelne');
+    await kliknij(przycisk('Wyłącz pytania'));
+    expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', false, 'Klient prosił o przerwę'], [BIURO, 'a', false, 'Klient prosił o przerwę']]);
+  });
+
+  it.each(['niepelne', 'bez_wpisow'] as const)('stan „%s” da się dokończyć w obie strony', async (stan) => {
+    await pokaz(stan);
+    await kliknij(przycisk('Wyłącz wszystkie'));
+    expect(przycisk('Wyłącz pytania')).toBeDefined();
+    await kliknij(przycisk('Anuluj'));
+    await kliknij(przelacznik());
+    expect(przycisk('Włącz pytania')).toBeDefined();
+    expect(m.pytania).not.toHaveBeenCalled();
+  });
+
+  it('pełny stan ma sam przełącznik, bez „Wyłącz wszystkie”', async () => {
+    await pokaz('wlaczone');
+    expect(przycisk('Wyłącz wszystkie')).toBeUndefined();
   });
 });
