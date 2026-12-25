@@ -122,8 +122,8 @@ export type KwotyMiesiaca = {
   bezPrzycisku: string | null;
   /** Firma nie ma już biura, które wysłało te kwoty. */
   dawne: boolean;
-  /** Zatwierdziło je biuro, które prowadzi firmę teraz: tylko wtedy pod kwotami stoi jego znak (Z-047). */
-  odObecnegoBiura: boolean;
+  /** Nazwa biura, które je zatwierdziło i dalej prowadzi firmę: tylko jego znak może stać pod kwotami (Z-047). */
+  odBiura: string | null;
   /** Ostatnie odświeżenie się nie udało, kwoty są z poprzedniego. */
   blad?: string;
 };
@@ -242,7 +242,7 @@ function odBiura(d: KwotyBiuraWyslane, wybrany: string | undefined, dzis: string
     mozeOznaczyc: d.mozeOznaczycZaplate,
     bezPrzycisku: d.mozeOznaczycZaplate ? null : 'Zapłatę oznacza właściciel albo administrator firmy, a nie pracownik jej biura.',
     dawne: false,
-    odObecnegoBiura: d.zatwierdzono.przezObecneBiuro,
+    odBiura: d.zatwierdzono.przezObecneBiuro ? d.biuro.nazwa : null,
     blad,
   };
 }
@@ -259,7 +259,7 @@ function poBiurze(d: NonNullable<FirmaBezBiura['wyslane']>, dzis: string): Kwoty
     mozeOznaczyc: false,
     bezPrzycisku: 'Tych kwot nie da się już oznaczyć, bo firma nie ma teraz tego biura.',
     dawne: true,
-    odObecnegoBiura: false,
+    odBiura: null,
   };
 }
 

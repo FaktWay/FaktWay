@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 
 import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { Obraz } from '@/lib/api/rdzen';
-import { kluczLogo, pobierzLogo, SCIEZKA_BIURA, SCIEZKA_LOGO, subskrybujLoga, wpisLogo, znakBiura, type Znak } from '@/lib/znak-biura';
+import { kluczBiura, pobierzLogo, SCIEZKA_BIURA, SCIEZKA_LOGO, subskrybujLoga, wpisLogo, znakBiura, type Znak } from '@/lib/znak-biura';
 import { useKontoFirmy } from '@/stan/dane';
 import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
 
@@ -16,7 +16,7 @@ export function useBiuro(): { znak: Znak | null; odczyt: StanOdczytu<BiuroOdpowi
   const konto = k?.konto?.konto.id;
   const firma = k?.firma?.id;
   const biuro = odczyt?.dane?.biuro;
-  const klucz = konto && firma && biuro?.logo ? kluczLogo(konto, firma, biuro.logo) : undefined;
+  const klucz = kluczBiura(konto, firma, biuro);
   const wpis = useSyncExternalStore(subskrybujLoga, () => wpisLogo(klucz));
 
   const pobierz = async (): Promise<void> => {

@@ -88,6 +88,7 @@ import { GET as stanUsunieciaRoute, POST as usunRoute } from '@/app/api/mobile/v
 import { POST as anulujRoute } from '@/app/api/mobile/v1/konto/usuniecie/anuluj/route';
 import type { UsuniecieKontaOdpowiedz } from '@/lib/api/mobile/kontrakt';
 import { GdprDeletionBlockedError } from '@/lib/gdpr/deletion-blockers';
+import { oBiurzePrzedUsunieciem } from '../../mobile/src/lib/biuro-po-koncie';
 
 // ─── Tokeny i atrapa GoTrue ───────────────────────────────────────────
 
@@ -299,13 +300,23 @@ describe('GET /api/mobile/v1/konto/usuniecie', () => {
     expect((await stan()).dane.biura).toEqual([]);
   });
 
-  it('Z-047: ekran konta pokazuje zdania i nieudany odczyt nad przyciskiem usunięcia, a przycisk od nich nie zależy', () => {
+  it('Z-047: ekran konta mówi to samo co serwer, bez biura nic, a po nieudanym odczycie prosi o sprawdzenie', async () => {
+    expect(oBiurzePrzedUsunieciem((await stan()).dane.biura)).toEqual({ rodzaj: 'nic' });
+    pracownicyBiur = [{ id: '1', biuro_id: BIURO, user_id: USER_PASS, rola: 'wlasciciel' }];
+    const { biura } = (await stan()).dane;
+    expect(oBiurzePrzedUsunieciem(biura)).toEqual({ rodzaj: 'zdania', zdania: [biura![0]!.zdanie] });
+    for (const nieWiadomo of [null, undefined]) {
+      expect(oBiurzePrzedUsunieciem(nieWiadomo)).toEqual({ rodzaj: 'nieudane', zdanie: expect.stringMatching(/^Nie udało się sprawdzić, czy usunięcie konta zmieni coś w Twoim biurze/) });
+    }
+    // Ponowienie, które też się nie udało, widać.
+    expect(oBiurzePrzedUsunieciem(null, 'Sprawdź internet.')).toMatchObject({ zdanie: expect.stringMatching(/Sprawdź internet\.$/) });
+  });
+
+  it('Z-047: zapowiedź stoi nad przyciskiem usunięcia, a przycisk od niej nie zależy', () => {
     const ekran = readFileSync(join(__dirname, '../../mobile/src/app/(zakladki)/wiecej/ustawienia/konto.tsx'), 'utf8');
     const sekcja = ekran.indexOf('<BiuroPoKoncie biura={stan.biura} ');
     expect(sekcja).toBeGreaterThan(0);
     expect(sekcja).toBeLessThan(ekran.indexOf("'Usuń moje konto'"));
-    expect(ekran).toContain('{b.zdanie}');
-    expect(ekran).toContain('Nie udało się sprawdzić, czy usunięcie konta zmieni coś w Twoim biurze rachunkowym.');
     expect(ekran).toContain("{zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'}");
   });
 });

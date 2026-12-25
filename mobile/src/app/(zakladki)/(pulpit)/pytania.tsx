@@ -61,6 +61,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
+  useSwiezyPoPowrocie(() => void biuro.odswiez(), konto.bezSieci);
 
   const lista = pytaniaDoPokazania(pytania.dane);
   // Bez odpowiedzi serwera nie ma czego zgrywać. W trakcie wysyłania też nie: serwer zdejmuje wtedy pytanie z
@@ -150,7 +151,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
     <EkranOdczytu
       key={przebieg.biezace ?? ''}
-      odczyt={pytania}
+      odczyt={{ ...pytania, odswiez: async () => void (await Promise.all([pytania.odswiez(), biuro.odswiez()])) }}
       tytulBledu="Nie udało się wczytać pytań"
       szkielet="Wczytujemy pytania od biura"
       nadTrescia={

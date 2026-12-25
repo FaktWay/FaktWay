@@ -184,12 +184,15 @@ export function checkStoredLogo(input: Uint8Array): PreparedLogo | null {
   return null;
 }
 
-/** Od tej jasności (0-255) piksel jest na białym tle niewidoczny albo prawie niewidoczny. */
-const PRAWIE_BIALY = 230;
+/** Poniżej takiego kontrastu z bielą (WCAG, 1 do 21) kolor na białym tle prawie znika: biel, krem, jasna żółć. */
+const KONTRAST_ZNIKA = 1.5;
+/** Krycie (0-255), od którego piksel jest rysunkiem, a nie tłem: półprzezroczyste białe logo też jest rysunkiem. */
+const KRYCIE_RYSUNKU = 32;
+const LINIOWO = Float64Array.from({ length: 256 }, (_, v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
 
 /**
  * Logo, którego na białym tle nie widać (Z-047): PNG z przezroczystym tłem, w którym co najmniej połowa rysunku
- * jest biała albo prawie biała. Logo z własnym tłem (JPEG, PNG bez przezroczystości) widać zawsze. Plik, którego
+ * na bieli znika. Logo z własnym tłem (JPEG, PNG bez przezroczystości) widać zawsze. Plik, którego
  * nie da się odczytać, to `false`: zostaje zwykłe, białe tło.
  */
 export function logoGinieNaBialym(input: Uint8Array): boolean {
@@ -200,19 +203,20 @@ export function logoGinieNaBialym(input: Uint8Array): boolean {
   const rgba = decodePng(png);
   if (!rgba) return false;
   let rysunek = 0;
-  let bialy = 0;
+  let znika = 0;
   let tlo = 0;
   for (let i = 0; i < rgba.length; i += 4) {
     const krycie = rgba[i + 3]!;
-    if (krycie < 128) {
+    if (krycie < KRYCIE_RYSUNKU) {
       tlo += 1;
       continue;
     }
     rysunek += 1;
-    if (0.299 * rgba[i]! + 0.587 * rgba[i + 1]! + 0.114 * rgba[i + 2]! >= PRAWIE_BIALY) bialy += 1;
+    const luminancja = 0.2126 * LINIOWO[rgba[i]!]! + 0.7152 * LINIOWO[rgba[i + 1]!]! + 0.0722 * LINIOWO[rgba[i + 2]!]!;
+    if (1.05 / (luminancja + 0.05) < KONTRAST_ZNIKA) znika += 1;
   }
   // Same przezroczyste rogi białej etykiety to jeszcze nie przezroczyste tło.
-  return rysunek > 0 && tlo * 10 >= rysunek + tlo && bialy * 2 >= rysunek;
+  return rysunek > 0 && tlo * 10 >= rysunek + tlo && znika * 2 >= rysunek;
 }
 
 // ---------------------------------------------------------------------------

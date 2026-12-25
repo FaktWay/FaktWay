@@ -48,6 +48,11 @@ export function subskrybujLoga(sluchacz: () => void): () => void {
 
 export const kluczLogo = (konto: string, firma: string, skrot: string): string => `${konto}:${firma}:${skrot}`;
 
+/** Klucz obrazka biura tej firmy; `undefined`: nie ma czego pobierać. */
+export function kluczBiura(konto: string | undefined, firma: string | undefined, biuro: BiuroFirmy | null | undefined): string | undefined {
+  return konto && firma && biuro?.logo ? kluczLogo(konto, firma, biuro.logo) : undefined;
+}
+
 export const wpisLogo = (klucz: string | undefined): WpisLogo | undefined => (klucz === undefined ? undefined : loga.get(klucz));
 
 /**
@@ -58,6 +63,12 @@ export function znakBiura(biuro: BiuroFirmy | null | undefined, klucz: string | 
   if (!biuro) return null;
   return { nazwa: biuro.nazwa, logo: klucz !== undefined && wpis?.stan === 'gotowe' ? { klucz, adres: wpis.adres, ciemneTlo: wpis.ciemneTlo, wymiary: wpis.wymiary } : null };
 }
+
+/**
+ * Znak pod kwotami. Kwoty i biuro to dwa odczyty: po zmianie biura jeden z nich może być jeszcze stary, a logo
+ * poprzedniego biura pod kwotami nowego byłoby nieprawdą.
+ */
+export const znakPodKwotami = (znak: Znak | null, odBiura: string | null): Znak | null => (znak !== null && znak.nazwa === odBiura ? znak : null);
 
 /** Pobiera obrazek raz; po awarii próbuje ponownie dopiero przy następnym wywołaniu (otwarcie albo odświeżenie ekranu). */
 export async function pobierzLogo(klucz: string, pytaj: () => Promise<Wynik<Obraz>>): Promise<void> {

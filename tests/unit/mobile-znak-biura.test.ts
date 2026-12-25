@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOGO_CIEMNE_TLO_HEADER, type BiuroOdpowiedz } from '../../lib/api/mobile/kontrakt-biuro';
 import { utworzKlienta, type Obraz, type Zaleznosci } from '../../mobile/src/lib/api/rdzen';
 import { kluczOdczytu, pobierzOdczyt, wpisOdczytu } from '../../mobile/src/lib/odczyty';
-import { kluczLogo, odrzucLogo, pobierzLogo, rozmiarLogo, SCIEZKA_BIURA, SCIEZKA_LOGO, wpisLogo, zapiszWymiary, znakBiura } from '../../mobile/src/lib/znak-biura';
+import { kluczBiura, kluczLogo, odrzucLogo, pobierzLogo, rozmiarLogo, SCIEZKA_BIURA, SCIEZKA_LOGO, wpisLogo, zapiszWymiary, znakBiura, znakPodKwotami } from '../../mobile/src/lib/znak-biura';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
 
 const TOKEN = 'tajny-token-sesji';
@@ -156,10 +156,10 @@ describe('pobieranie obrazka', () => {
 });
 
 describe('zmiana firmy', () => {
-  /** To samo złożenie co `useBiuro`: odczyt `biuro` firmy z klucza i obrazek pod kontem, firmą i skrótem. */
+  /** Te same funkcje co w `useBiuro`: odczyt `biuro` firmy z klucza i `kluczBiura`. */
   const naEkranie = (firma: string) => {
     const biuro = (wpisOdczytu(kluczOdczytu(KONTO, firma, SCIEZKA_BIURA)).dane as BiuroOdpowiedz | undefined)?.biuro;
-    return znakBiura(biuro, biuro?.logo ? kluczLogo(KONTO, firma, biuro.logo) : undefined);
+    return znakBiura(biuro, kluczBiura(KONTO, firma, biuro));
   };
 
   it('znak poprzedniego biura znika od razu, także gdy obie firmy mają to samo logo', async () => {
@@ -183,6 +183,17 @@ describe('zmiana firmy', () => {
   });
 });
 
+describe('znak pod kwotami', () => {
+  it('tylko, gdy kwoty zatwierdziło to samo biuro, które podał odczyt biura', () => {
+    expect(znakPodKwotami(znak(), NAZWA)).toEqual(znak());
+    // Firma zmieniła biuro, a jeden z odczytów jest jeszcze stary: logo jednego nie staje pod kwotami drugiego.
+    expect(znakPodKwotami(znak(), 'Inne Biuro Testowe')).toBeNull();
+    expect(znakPodKwotami(znak(), null)).toBeNull();
+    expect(znakPodKwotami(null, null)).toBeNull();
+    expect(znakPodKwotami(null, NAZWA)).toBeNull();
+  });
+});
+
 describe('rozmiar logo', () => {
   it('mieści się w miejscu bez zniekształcenia i bez powiększania ponad wysokość', () => {
     expect(rozmiarLogo({ szer: 600, wys: 200 }, { szer: 72, wys: 24 })).toEqual({ szer: 72, wys: 24 });
@@ -198,6 +209,7 @@ describe('podłączenie ekranów', () => {
 
   it('stan czyta `biuro` przez useOdczyt, a obrazek dla firmy z klucza', () => {
     expect(STAN).toContain('useOdczyt<BiuroOdpowiedz>(SCIEZKA_BIURA)');
+    expect(STAN).toContain('kluczBiura(konto, firma, biuro)');
     expect(STAN).toContain('zapytaj<Obraz>(SCIEZKA_LOGO, { firmaEkranu: firma, obraz: true })');
   });
 
@@ -207,11 +219,21 @@ describe('podłączenie ekranów', () => {
     expect(ZNAK).not.toMatch(/https?:|headers|token/i);
   });
 
+  it('po powrocie do aplikacji i przy pociągnięciu biuro odświeża się razem z pytaniami i kwotami', () => {
+    for (const ekran of ['komponenty/kwoty-biura.tsx', 'app/(zakladki)/(pulpit)/pytania.tsx']) {
+      expect(plik(ekran)).toContain('useSwiezyPoPowrocie(() => void biuro.odswiez(), ');
+      expect(plik(ekran)).toMatch(/Promise\.all\(\[[^\]]*biuro\.odswiez\(\)\]\)/);
+    }
+  });
+
   it('znak jest na Pulpicie, w pytaniach, pod kwotami obecnego biura i w Więcej', () => {
     expect(plik('komponenty/pasek-marki.tsx')).toMatch(/\{biuro \? \([\s\S]*<ZnakBiura znak=\{biuro\} naGradiencie \/>/);
     expect(plik('komponenty/pulpit-konta.tsx')).toContain('biuro={biuro.znak}');
     expect(plik('app/(zakladki)/(pulpit)/pytania.tsx')).toContain('<ZnakBiura znak={biuro.znak} />');
-    expect(plik('komponenty/kwoty-biura.tsx')).toMatch(/widok\.odObecnegoBiura && biuro\.znak \? \([\s\S]{0,120}<ZnakBiura znak=\{biuro\.znak\} \/>/);
+    expect(plik('komponenty/ekran-odczytu.tsx')).toContain('{nadTrescia}');
+    const kwoty = plik('komponenty/kwoty-biura.tsx');
+    expect(kwoty).toContain('znakPodKwotami(biuro.znak, widok.odBiura)');
+    expect(kwoty).toContain('<ZnakBiura znak={znak} />');
     expect(plik('app/(zakladki)/wiecej/index.tsx')).toContain("tytul: 'Twoje biuro', podtytul: biuro.znak.nazwa");
   });
 });

@@ -21,11 +21,13 @@ import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/
 import { dataPelna, kwota } from '@/lib/format';
 import { miesiaceKwot, nadchodzaceBiura, numerDotkniecia, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
+import { znakPodKwotami } from '@/lib/znak-biura';
 import { useBiuro } from '@/stan/biuro';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
 import { nazwaMiesiaca } from '@/stan/ksiegowosc';
 import { oznaczKwotyNieaktualne, useModulKsiegowosci, zapiszZaplateKwoty } from '@/stan/kwoty-biura';
+import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -38,9 +40,11 @@ type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: s
 /** „Ten miesiąc” firmy z biurem oraz miesiąca, za który kwoty wysłało biuro, którego firma już nie ma. */
 export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: PropsEkranu) {
   const pasek = useKoloryPaska(true);
-  const { dzis } = useStanFaktur();
+  const { dzis, dane } = useStanFaktur();
   const modul = useModulKsiegowosci();
   const biuro = useBiuro();
+  // Kwoty po powrocie do aplikacji odświeża zakładka, a biuro mogło się w tym czasie zmienić.
+  useSwiezyPoPowrocie(() => void biuro.odswiez(), dane.bezSieci);
   const { lista, naPoczatek } = usePrzewijanie();
   const naPoczatekTeraz = useEffectEvent(naPoczatek);
   const pierwszyKlik = useRef(klik);
@@ -84,6 +88,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
     );
   }
 
+  const znak = widok.rodzaj === 'kwoty' ? znakPodKwotami(biuro.znak, widok.odBiura) : null;
   return (
     <>
       {menu}
@@ -104,9 +109,9 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
               {widok.podatki.map((p) => (
                 <WierszPodatku key={p.rodzaj} podatek={p} />
               ))}
-              {widok.odObecnegoBiura && biuro.znak ? (
+              {znak ? (
                 <View key="biuro" style={styles.znak}>
-                  <ZnakBiura znak={biuro.znak} />
+                  <ZnakBiura znak={znak} />
                 </View>
               ) : null}
             </Sekcja>
