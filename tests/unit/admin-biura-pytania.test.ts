@@ -201,14 +201,14 @@ describe('błąd zapisu', () => {
   });
 
   it.each([
-    ['po dwóch zapisach', 3, 1],
-    ['przy pierwszym zapisie', 1, 0],
-  ])('gdy pada też odczyt po błędzie (%s), ekran nie zgaduje, a dziennik ma tylko to, co na pewno zaszło', async (_opis, ktory, wpisow) => {
+    ['nic nie weszło', 1, false],
+    ['weszło wszystko', 5, true],
+  ])('gdy pada też odczyt po błędzie (%s), ani ekran, ani dziennik nie zgadują wyniku', async (_opis, ktory, weszlo) => {
     ustaw(FIRMA, false);
-    bladZapisu = { ktory, weszlo: false };
+    bladZapisu = { ktory, weszlo };
     poBledzie = () => (db.failures['flo_kind_flags:select'] = AWARIA);
     expect(await przelaczPytaniaAction(BIURO, FIRMA, true, POWOD)).toEqual({ success: false, error: expect.stringMatching(/nie wiemy, czy/i) });
-    expect(m.audyt).toHaveBeenCalledTimes(wpisow);
+    expect(dziennik()).toEqual([expect.objectContaining({ tenantId: FIRMA, metadata: { wlaczone: true, powod: POWOD, wynik_nieznany: true } })]);
   });
 });
 
@@ -242,6 +242,10 @@ describe('przełącznik na liście firm', () => {
     const pokazowa = await wiersz('Firma Pokazowa', DEMO);
     expect(pokazowa).toContain('Firma Pokazowa');
     expect(pokazowa).not.toContain(NAPIS);
+    // Rada o przełączniku też jest tylko tam, gdzie on jest.
+    const strona = async (biuro: string) => renderToStaticMarkup(await BiuroPage({ params: Promise.resolve({ id: biuro }) }));
+    expect(await strona(BIURO)).toMatch(/pytaniaKlientaEnabled.*killFloAgent/s);
+    expect(await strona(DEMO)).not.toContain('pytaniaKlientaEnabled');
   });
 
   it('błąd odczytu nie udaje wyłączonych pytań', async () => {

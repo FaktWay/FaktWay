@@ -229,7 +229,7 @@ export function PrzelacznikPytan({ biuroId, firma }: { biuroId: string; firma: F
               przyjmie.
             </p>
           )}
-          <Label htmlFor={pole}>Powód (klient może go przeczytać w danych swojej firmy)</Label>
+          <Label htmlFor={pole}>Powód (klient ma prawo go odczytać, nie wpisuj danych osobowych)</Label>
           <Input id={pole} value={powod} onChange={(e) => setPowod(e.target.value)} minLength={5} maxLength={300} disabled={trwa} required />
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={trwa || powod.trim().length < 5}>

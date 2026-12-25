@@ -160,10 +160,13 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
           </Link>
           .
         </p>
-        <p>
-          Pytania do klienta też zostają po odpięciu. Wyłącz je wcześniej, bo przełącznik jest tylko przy podpiętej firmie.
-          Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled.
-        </p>
+        {demo ? null : (
+          <p>
+            Pytania do klienta też zostają po odpięciu. Wyłącz je wcześniej, bo przełącznik jest tylko przy podpiętej firmie.
+            Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
+            włączonej fladze killFloAgent nowe pytania nie powstają.
+          </p>
+        )}
       </div>
     </>
   );

@@ -62,12 +62,9 @@ export async function przelaczPytania(
   const niepelna: Slad = { biuroId, firmaId: tenantId, dane: { ...dane, niepelna: true } };
   const mialyCel = new Set(przed.data.filter((w) => w.enabled === wlacz).map((w) => w.kind));
 
-  /** Rodzaje, które na pewno zmieniły stan. */
-  let zmienione = 0;
   try {
     for (const kind of RODZAJE_PYTAN_DO_KLIENTA) {
       await setKindForTenant({ tenantId, kind, enabled: wlacz, reason: czysty }, klient as unknown as FloDbClient);
-      if (!mialyCel.has(kind)) zmienione += 1;
     }
     return calosc;
   } catch (e) {
@@ -76,7 +73,8 @@ export async function przelaczPytania(
 
   // Zapis mógł wejść, a zginęła tylko odpowiedź.
   const po = await wpisyPytan(klient, [tenantId]);
-  if (po.error || !po.data) return { ...odmowa('pytaniaNieznane'), ...(zmienione > 0 ? { slad: niepelna } : {}) };
+  // Zmiana mogła wejść w całości, w części albo wcale: dziennik mówi, że wyniku nie znamy.
+  if (po.error || !po.data) return { ...odmowa('pytaniaNieznane'), slad: { biuroId, firmaId: tenantId, dane: { ...dane, wynik_nieznany: true } } };
   const stan = stanPytan(po.data);
   if (stan === cel) return calosc;
   const cosZmienione = po.data.some((w) => w.enabled === wlacz && !mialyCel.has(w.kind));
