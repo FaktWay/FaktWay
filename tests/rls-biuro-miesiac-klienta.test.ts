@@ -89,7 +89,7 @@ async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<
 /** Jak na produkcji: sesja akcji ma w nagłówku aktywną firmę z ciasteczka, zwykle inną (B1) niż zatwierdzana (A1). */
 m.sesja = async () => ({ supabase: await m.klient(B1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
 
-const TABELE = ['biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
+const TABELE = ['zaliczki_wykonanie', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
 async function wyczysc() {
   for (const tabela of TABELE) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
@@ -366,6 +366,33 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     } finally {
       await powiaz({ biuro_id: BIURO_A, created_at: POWIAZANA_O });
     }
+  });
+
+  it('zaliczka bez dnia wykonania: „brak” zdrowotnej, dopóki pracownik biura jej nie sprawdzi albo nie wpisze dnia przy fakturze (Z-125)', async () => {
+    m.wyliczenie = wyliczenie();
+    const stan = async (miesiac: string) => {
+      const d = await czytaj(miesiac);
+      return { zdrowotna: skladkiMiesiaca(d).find((p) => p.rodzaj === 'zdrowotna')?.stan, zaliczki: wyjatki(d).otwarte.filter((w) => w.klucz.startsWith('zaliczka:')) };
+    };
+    // Atrapa modułu ma 30 000 zł przychodu, więc z zamówieniem za 40 000 zł próg 60 000 zł byłby przekroczony.
+    const zaliczka = (pola: Record<string, unknown> = {}) =>
+      faktura({
+        invoice_type: 'ZAL', invoice_kind: 'advance', issue_date: '2026-05-10', sale_date: '2026-05-10', net_total: 40_000, vat_total: 9_200, gross_total: 49_200, advance_amount: 49_200,
+        seller_data: { nip: '9480000096' }, buyer_data: { nip: '1234567890', name: 'Kontrahent testowy' }, xml_storage_path: 'x.xml', fa3_data: { advanceEnvelope: { totalContractAmount: 49_200 } }, ...pola,
+      });
+    const nr = await zaliczka();
+    await zaliczka({ ksef_environment: 'production' });
+    const pazdziernik = await stan('2026-10');
+    expect(pazdziernik).toMatchObject({ zdrowotna: 'brak', zaliczki: [{ link: `/invoices/${nr}` }] });
+
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-10-01', p_klucz: pazdziernik.zaliczki[0]!.klucz })).error).toBeNull();
+    expect(await stan('2026-10')).toEqual({ zdrowotna: 'kwota', zaliczki: [] });
+    expect(await stan('2026-11')).toMatchObject({ zdrowotna: 'brak', zaliczki: [{ link: `/invoices/${nr}` }] });
+
+    // Dzień z 00279 zapisuje i czyta pracownik biura jako księgowa firmy, nie klient serwisowy.
+    expect(await sesja.rpc('zaliczki_wykonanie_zapisz', { p_firma: A1, p_zaliczki: [nr], p_dzien: '2026-05-20' })).toMatchObject({ error: null, data: { status: 'saved' } });
+    expect(await stan('2026-11')).toEqual({ zdrowotna: 'kwota', zaliczki: [] });
   });
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
