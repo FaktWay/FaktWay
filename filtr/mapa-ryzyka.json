@@ -1216,6 +1216,7 @@
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
         "supabase/migrations/00277_biuro_drugi_krok.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
+        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",
