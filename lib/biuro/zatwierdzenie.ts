@@ -6,6 +6,7 @@
  * Kwoty są zawsze z serwera: z programu (`kwotyKlienta`) albo wpisane przez biuro (Z-103); przeglądarka oddaje tylko skrót i odpowiedzi.
  */
 
+import { powodZeZmian, zmianyDokumentow, type ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
@@ -71,7 +72,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
   // Bez osoby i czasu wpisu: ta sama kwota wpisana jeszcze raz to nie zmiana.
   const skladki = skladkiZBiurem(dane).map(({ program, biuro }) => ({ program, biuroGr: biuro?.kwotaGr ?? null }));
-  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, faktury: sprzedaz.dane.faktury, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────
@@ -194,17 +195,40 @@ export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi
 
 // ─── Zatwierdzony miesiąc ───────────────────────────────────────
 
+const NIE_SPRAWDZONO_DOKUMENTOW = 'Nie udało się sprawdzić, czy po zatwierdzeniu doszły dokumenty.';
+const NIECZYTELNA_LISTA = 'Nie wiemy, jakie dokumenty były w tym miesiącu przy zatwierdzeniu, więc nie wiemy, czy coś doszło. Sprawdź kwoty w swoim programie i zatwierdź ponownie.';
+
+/** Z `zmiany` tylko wtedy, gdy powodem są dokumenty: strona pokazuje pod nim ich listę. */
+export interface Ponowienie {
+  powod: string;
+  zmiany: ZmianaDokumentu[];
+}
+
 /** Dlaczego zatwierdzony miesiąc trzeba zatwierdzić jeszcze raz; `null`: nie trzeba albo nie był zatwierdzony. */
-export function powodPonowienia(dane: ZatwierdzonyMiesiac): string | null {
+export function ponowienie(dane: ZatwierdzonyMiesiac): Ponowienie | null {
   const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
   if (zatwierdzone === null) return null;
+  const powod = (tekst: string): Ponowienie => ({ powod: tekst, zmiany: [] });
   // Obecne biuro nie wyśle cudzych kwot (00245); `null` to biuro, którego już nie ma.
-  if (zatwierdzone.kwoty.some((k) => k.biuro_id !== dane.biuroId)) return 'Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.';
+  if (zatwierdzone.kwoty.some((k) => k.biuro_id !== dane.biuroId)) return powod('Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.');
   const teraz = kwotyDoZapisu(dane);
   // Awaria odczytu albo „brak” to nie zmiana kwoty; powód stoi w `przeszkody`.
-  if (teraz.length < RODZAJE_KWOT.length) return 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.';
+  if (teraz.length < RODZAJE_KWOT.length) return powod('Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.');
   // Bez źródła: ta sama kwota wpisana przez biuro po zatwierdzeniu kwoty programu nic klientowi nie zmienia,
   // a `biuro_wyslij_kwoty` też porównuje kwoty, więc wysłanie idzie. Zapisane źródło mówi, skąd była kwota w chwili zatwierdzenia.
   const klucz = (kwoty: readonly KwotaDoZatwierdzenia[]) => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
-  return klucz(zatwierdzone.kwoty) === klucz(teraz) ? null : 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
+  if (klucz(zatwierdzone.kwoty) !== klucz(teraz)) return powod('Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.');
+
+  // Kwota zdrowotnej z programu zmienia się razem z dokumentami, więc wystarczy porównanie wyżej. Wpisana przez biuro nie
+  // (Z-149). Składki społeczne od dokumentów nie zależą, więc sama wpisana składka społeczna nic tu nie daje.
+  if (teraz.find((k) => k.rodzaj === 'zdrowotna')?.zrodlo !== 'biuro') return null;
+  const { koszty, sprzedaz } = dane;
+  // Nieudany odczyt to nie „nic nie doszło”.
+  if (!koszty.ok) return powod(`${NIE_SPRAWDZONO_DOKUMENTOW} ${koszty.komunikat}`);
+  if (!sprzedaz.ok) return powod(`${NIE_SPRAWDZONO_DOKUMENTOW} ${sprzedaz.komunikat}`);
+  if (zatwierdzone.dokumenty === 'nieczytelne') return powod(NIECZYTELNA_LISTA);
+  const zmiany = zmianyDokumentow({ koszty: koszty.dane.miesiac, faktury: sprzedaz.dane.faktury }, zatwierdzone.dokumenty, zatwierdzone.kiedy);
+  return zmiany.length > 0 ? { powod: powodZeZmian(zmiany), zmiany } : null;
 }
+
+export const powodPonowienia = (dane: ZatwierdzonyMiesiac): string | null => ponowienie(dane)?.powod ?? null;

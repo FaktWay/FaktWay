@@ -13,7 +13,7 @@ const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
 };
 const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
 const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
-const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] });
+const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, faktury: [], korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] });
 const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
 const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
 const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };

@@ -13,7 +13,7 @@ import { FIRMY_DEMO, KONTO_EMAIL } from '@/scripts/demo/biuro-demo-dane';
 import { stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
-import { klientFirmyZSesji } from './helpers/stany-biura';
+import { dokumentyEkranu, klientFirmyZSesji } from './helpers/stany-biura';
 
 /**
  * Z-117 na prawdziwej bazie: dla każdego stanu tablica, jej filtr i strona klienta mówią to samo.
@@ -120,7 +120,7 @@ describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', 
     for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
       const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
       if (!wynik.ok) throw new Error(wynik.powod);
-      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
     }
     expect(await wyslijKwotyKlientom(sesja, [WYSLANA.id, ZMIENIONA.id], MIESIAC)).toMatchObject({ ok: true });
     const zmiana = await sesja.rpc('biuro_wpisz_kwote', { p_tenant: ZMIENIONA.id, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 99_999 });

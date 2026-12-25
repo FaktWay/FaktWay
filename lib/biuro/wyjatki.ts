@@ -9,6 +9,7 @@
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
+import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
 import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
@@ -39,10 +40,7 @@ export interface WynikWyjatkow {
   bledy: string[];
 }
 
-function kwotaKosztu(k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>): string {
-  if (k.bruttoGr === null) return 'bez czytelnej kwoty';
-  return k.waluta ? formatMoneyPlain(k.bruttoGr / 100, k.waluta) : `${formatMoneyPlain(k.bruttoGr / 100, 'PLN').replace(/ zł$/, '')} w nieustalonej walucie`;
-}
+const kwotaKosztu = (k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>) => kwotaSlownie({ kwotaGr: k.bruttoGr, waluta: k.waluta });
 
 /** Nieopisane koszty, o które nikt nie pyta klienta. Ta sama reguła w wierszu „koszty” i w wyjątkach. */
 export function kosztyDoOpisania(koszty: readonly KosztKlienta[], oKtorePytamy: ReadonlySet<string>): KosztKlienta[] {

@@ -8,7 +8,7 @@
 import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
-import { skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
+import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -169,5 +169,7 @@ function wyliczenie(d: DaneKlienta): Ocena {
 function zatwierdzenie(d: DaneKlienta): Ocena {
   if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
   const kiedy = d.zapis.dane?.zatwierdzono_o;
-  return kiedy ? ['ok', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.`] : ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+  if (!kiedy) return ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+  const powod = powodPonowienia(d);
+  return [powod === null ? 'ok' : 'uwaga', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.${powod === null ? '' : ` ${powod}`}`];
 }

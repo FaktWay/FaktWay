@@ -10,7 +10,7 @@ import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -144,10 +144,16 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
             tenantId={tenantId}
             miesiac={miesiac}
+            nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
             pytania={pytaniaDoBiura(dane)}
-            zatwierdzony={zatwierdzone && { kto: zatwierdzone.kto, kiedy: dzienSlownie(zatwierdzone.kiedy), powodPonowienia: powodPonowienia(dane) }}
+            zatwierdzony={zatwierdzone && {
+              kto: zatwierdzone.kto,
+              kiedy: dzienSlownie(zatwierdzone.kiedy),
+              ponowienie: ponowienie(dane),
+              wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
+            }}
           />
         </>
       )}

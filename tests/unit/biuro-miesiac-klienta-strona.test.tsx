@@ -88,7 +88,7 @@ const stan = (o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => ({
 });
 const koszt = (n: number, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: `Dostawca ${n}`, seller_nip: '5252241585', gross_amount: '123.00', is_reviewed: false,
-  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
+  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, created_at: '2026-11-10T10:00:00Z', ...o,
 });
 const profil = (o: Row = {}): Row => ({ id: id(50), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy', ...o });
 
@@ -568,7 +568,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   /** Akcja wywołana wprost, z pominięciem ekranu. */
   const zatwierdz = async (o: Record<string, unknown> & { miesiac?: string } = {}) =>
     zatwierdzMiesiacAction({ tenantId: T, miesiac: '2026-11', skrot: await skrotEkranu(o.miesiac), odpowiedzi: NIE, ...o } as Parameters<typeof zatwierdzMiesiacAction>[0]);
-  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac').map(([, argumenty]) => argumenty as Row);
+  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami').map(([, argumenty]) => {
+    // Listę dokumentów sprawdza biuro-dokument-po-zatwierdzeniu.test.tsx.
+    const { p_dokumenty: _dokumenty, ...kwoty } = argumenty as Row;
+    return kwoty;
+  });
   const sekcjaZatwierdzenia = () => sekcja('Zatwierdzenie miesiąca')!;
   const zaznacz = async (odpowiedz: 'Tak' | 'Nie', ktore = 0) => {
     const grupa = sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')[ktore]!;

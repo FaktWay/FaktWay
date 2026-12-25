@@ -6,12 +6,13 @@ import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 export const id = (n: number) => `00290290-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 export const koszt = (n: number, o: Partial<KosztKlienta> = {}): KosztKlienta => ({
-  id: id(n), dataWystawienia: '2026-11-10', dostawca: 'Hurtownia Testowa', nip: '5252241585', bruttoGr: 12_300, waluta: 'PLN', opisany: true, ...o,
+  id: id(n), dataWystawienia: '2026-11-10', dostawca: 'Hurtownia Testowa', nip: '5252241585', bruttoGr: 12_300, waluta: 'PLN', opisany: true,
+  utworzono: '2026-11-10T10:00:00Z', kopie: [], ...o,
 });
 
 export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({
   id: id(900), biuro_id: id(901), tenant_id: id(1), miesiac: '2026-11-01', dokumenty_komplet_o: null, dokumenty_komplet_kto: null,
-  sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null, created_at: '2026-12-01T10:00:00Z', ...o,
+  sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null, zatwierdzone_dokumenty: null, created_at: '2026-12-01T10:00:00Z', ...o,
 });
 
 const TERMIN = { rodzaj: 'zus', nominalny: '2026-12-20', faktyczny: '2026-12-21', przesuniety: true };
@@ -35,7 +36,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   firma: ok({ nazwa: 'Klient Testowy', ksefPodlaczony: true, certyfikatWygaslO: null }),
   forma: ok('ryczalt' as const),
   koszty: ok({ miesiac: [koszt(1), koszt(2)], historia: [koszt(3, { dataWystawienia: '2026-10-05', bruttoGr: 24_600 })] }),
-  sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] }),
+  sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 }, faktury: [], korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] }),
   pytania: ok([]),
   nieWiem: ok([]),
   bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),

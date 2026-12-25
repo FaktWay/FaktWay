@@ -10,6 +10,8 @@
  * `biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz)`: bez wyniku, odmowa to
  * błąd 42501 (`insufficient_role`).
  *
+ * Listę dokumentów z chwili zatwierdzenia zapisuje `biuro_zatwierdz_miesiac_z_dokumentami` (00287, Z-149).
+ *
  * `biuro_klienci_bez_dostepu()` (00257, Z-080) oddaje samą liczbę: ilu klientów
  * swojego biura zalogowany nie widzi, bo nie ma do nich dostępu.
  */
@@ -29,12 +31,14 @@ export interface BiuroMiesiacRow {
   zatwierdzono_o: string | null;
   zatwierdzil: string | null;
   kwoty_wyslano_o: string | null;
+  /** Dokumenty z ekranu w chwili zatwierdzenia (00287); czyta je `czytajZapisaneDokumenty`. */
+  zatwierdzone_dokumenty: unknown;
   created_at: string;
 }
 
 /** Wiersz `biuro_stan_miesiaca(p_miesiac, p_ksef_environment)`; bez zapisu w `biuro_miesiace` pola miesiąca są puste. */
 export interface BiuroStanMiesiacaRow
-  extends Omit<BiuroMiesiacRow, 'id' | 'biuro_id' | 'miesiac' | 'created_at'> {
+  extends Omit<BiuroMiesiacRow, 'id' | 'biuro_id' | 'miesiac' | 'created_at' | 'zatwierdzone_dokumenty'> {
   nazwa: string;
   nip: string;
   rodzaj: BiuroKlientRow['rodzaj'];

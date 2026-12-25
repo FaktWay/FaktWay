@@ -255,7 +255,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
         { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
         { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
       ]);
-      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty)).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
       expect(await wyslijKwotyKlientom(pracownik, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
       expect(await czytajWyslaneKwoty(await sesja(KLIENT_EMAIL, KLIENT), KLIENT, MIESIAC)).toMatchObject({ ok: true, kwoty });
     } finally {

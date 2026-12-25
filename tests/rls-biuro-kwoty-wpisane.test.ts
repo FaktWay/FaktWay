@@ -165,7 +165,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
           SELECT pg_sleep(1);
           COMMIT;`);
         await new Promise((r) => setTimeout(r, 400));
-        expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, kwoty(42_086, 100))).toEqual({ ok: false, powod: 'zmienione' });
+        expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, kwoty(42_086, 100), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
         await zmiana;
       } finally {
         await boss.stop({ graceful: false, close: true });
@@ -183,7 +183,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       ['kwota programu podana jako wpisana', kwoty(42_086, 85_894).map((k) => ({ ...k, zrodlo: 'biuro' }))],
     ])('kwota zmieniona między odczytem a zapisem, %s: odmowa bez śladu', async (_opis, lista) => {
       await wpisz('pracownik-a', 85_894);
-      expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, lista)).toEqual({ ok: false, powod: 'zmienione' });
+      expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, lista, { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
       expect(await zatwierdzone()).toEqual([]);
     });
   });
@@ -265,7 +265,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       expect((await sesje['pracownik-b'].from('biuro_kwoty_wpisane').select('*')).data).toEqual([]);
       // Nowe biuro zatwierdza kwotę programu, choć poprzednie wpisało inną.
       const zProgramu = kwoty(42_086, 49_835).map((k) => ({ ...k, zrodlo: 'program' as const }));
-      expect(await zatwierdzMiesiacKlienta(sesje['pracownik-b'], FIRMA, MIESIAC, zProgramu)).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzMiesiacKlienta(sesje['pracownik-b'], FIRMA, MIESIAC, zProgramu, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
       expect(await wycofajKwoteBiura(sesje['pracownik-b'], gdzie())).toEqual({ ok: true });
       expect((await wBazie())[0]).toMatchObject({ wycofano_o: null });
       expect(await wpisz('pracownik-b', 90_000)).toEqual({ ok: true });
