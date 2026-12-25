@@ -6,7 +6,9 @@
  * dokończyć przerwane uruchomienie i usunąć tylko to, co założył skrypt.
  */
 
-export const BIURO_ID = '0de00000-0000-4000-8000-000000000001';
+import { BIURO_DEMO_ID } from '@/lib/biuro/dane-demo';
+
+export const BIURO_ID = BIURO_DEMO_ID;
 export const KONTO_ID = '0de00000-0000-4000-8000-000000000002';
 export const KONTO_EMAIL = 'biuro-demo@ksef-saas.test';
 export const BIURO_NAZWA = 'Biuro Demo';
