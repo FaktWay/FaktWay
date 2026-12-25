@@ -46,10 +46,15 @@ export interface ApprovalOptions {
    * aplikacja nie ma Flo, plan D13). Inny rodzaj odmawia przed żetonem.
    */
   onlyKind?: FloProposalKind;
+  /** Stan, w którym wołający widział kartę; inny w chwili przejęcia to odmowa. */
+  fromStatus?: 'open' | 'approved';
 }
 
 export const APPROVAL_ROLE_REFUSAL = 'Działania FLO zatwierdza właściciel albo administrator firmy.';
 export const OTHER_KIND_REFUSAL = 'Tę propozycję zatwierdzisz na faktway.pl.';
+
+/** Zgodę na tę kartę ma już inne żądanie: jego wynik widać na karcie za chwilę. */
+export const IN_PROGRESS_REFUSAL = 'Ta sprawa jest już w toku.';
 
 const NO_APPROVAL_REFUSAL = 'Tej sprawy nie da się zatwierdzić jednym kliknięciem. Otwórz ją i uzupełnij dane.';
 
@@ -178,7 +183,7 @@ export async function approveFloProposal(
     return {
       ok: false,
       reason: 'blocked',
-      message: 'Ta sprawa jest już w toku.',
+      message: IN_PROGRESS_REFUSAL,
     };
   }
 
@@ -190,6 +195,7 @@ export async function approveFloProposal(
     approvalId,
     proposalVersion: expectedVersion,
     input,
+    tylkoZeStanu: options.fromStatus,
     poZamknieciu: () => {
       zamknela = true;
     },

@@ -3,13 +3,14 @@ import 'server-only';
 import { revalidatePath } from 'next/cache';
 
 import { mayApproveProposal, type ApprovalActor } from '@/lib/flo/approve-proposal';
-import { floDb, type FloCardDecision } from '@/lib/flo/db-types';
+import { floDb, type FloCardDecision, type FloProposalContent } from '@/lib/flo/db-types';
 import { closeProposal } from '@/lib/flo/decisions';
 import type { FloDismissMode, FloDismissResult } from '@/types/flo';
 
 /**
  * Odrzucenie propozycji. Wspólne dla akcji strony (`dismissProposal` w
- * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu (Z-052, następny PR).
+ * `app/actions/flo.ts`) i odpowiedzi klienta z telefonu
+ * (`lib/api/mobile/pytania-odpowiedz.ts`).
  * Rolę sprawdza ta funkcja, dla obu dróg. Tryby z przeglądarki zawęża wcześniej
  * `isDismissMode`; `silence_subject` podaje tylko kod serwera.
  *
@@ -52,6 +53,8 @@ export async function dismissFloProposal(
   actor: ApprovalActor,
   id: string,
   decision: Exclude<FloCardDecision, 'accepted'>,
+  /** Karta, na którą odpowiada klient: zmieniona w międzyczasie zostaje otwarta. Strona jej nie podaje. */
+  unchanged?: FloProposalContent,
 ): Promise<FloDismissResult> {
   const { tenantId, userId, role } = actor;
   if (!mayApproveProposal(role)) return FORBIDDEN;
@@ -61,6 +64,7 @@ export async function dismissFloProposal(
     tenantId,
     userId,
     decision: decision === 'not_now' && (await isRuleQuestion(id, tenantId)) ? 'silence_subject' : decision,
+    unchanged,
   });
 
   revalidatePath('/flo');

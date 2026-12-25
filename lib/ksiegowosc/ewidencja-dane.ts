@@ -463,7 +463,7 @@ function zWierszaFaktury(
   const fp = isReceiptInvoiceColumns(w.fp_paragon, w.fp);
   const niepelna = zaliczki.nieCalaCena.get(w.id);
   const wpisany = fp ? null : (zaliczki.wykonanaDnia.get(w.id) ?? niepelna ?? null);
-  // Dnia przed otrzymaniem zaliczki i części ceny baza nie przyjmuje (00268). Gdyby jednak były, brak stoi w dniu wykonania, nie wcześniej
+  // Dnia przed otrzymaniem zaliczki i części ceny baza nie przyjmuje (00279). Gdyby jednak były, brak stoi w dniu wykonania, nie wcześniej
   // niż dzień samej faktury: tak trafia do roku, który tę zaliczkę czyta, i nie zostaje w zamkniętym miesiącu jej otrzymania.
   const zlyWpis = wpisany === null ? null : niepelna ? 'nie_cala_cena' : wpisany < (w.sale_date ?? w.issue_date) ? 'zly_dzien' : null;
   const zDat = kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
