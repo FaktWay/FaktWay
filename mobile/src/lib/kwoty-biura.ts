@@ -72,7 +72,10 @@ export type Skladka = {
 export type KwotyMiesiaca = {
   rodzaj: 'kwoty';
   miesiac: string;
-  /** Suma niezapłaconych składek; po zmianie zapłaconej kwoty wchodzi cała nowa. */
+  /**
+   * Suma niezapłaconych składek. Po zmianie zapłaconej kwoty wchodzi cała nowa (decyzja z zadania): serwer podaje ją
+   * z `zaplaconoO: null` i starą w `poprzednia`, a różnicy aplikacja nie liczy. Dlatego `status` każe wtedy pytać biuro.
+   */
   sumaGr: number;
   najblizszy: string | null;
   status: string;
@@ -110,7 +113,8 @@ const doZaplaty = (s: Skladka) => (s.zaplacono === null ? s.kwotaGr : 0);
 
 function skladka(k: KwotaOdBiura, dzis: string, dawne: boolean): Skladka {
   const zaplacono = dzienZnacznika(k.zaplaconoO);
-  const poTerminie = zaplacono === null && k.kwotaGr > 0 && k.termin < dzis;
+  // Za zmienioną kwotę klient już coś zapłacił, więc nie straszymy terminem: o resztę pyta biuro.
+  const poTerminie = zaplacono === null && k.kwotaGr > 0 && k.termin < dzis && k.poprzednia === null;
   return {
     id: k.id,
     rodzaj: k.rodzaj,
@@ -137,7 +141,7 @@ type Podsumowanie = Pick<KwotyMiesiaca, 'sumaGr' | 'najblizszy' | 'status' | 'st
 function podsumuj(pozycje: KwotaOdBiura[], dzis: string, dawne: boolean): Podsumowanie {
   const skladki = pozycje
     .map((k) => skladka(k, dzis, dawne))
-    .sort((a, b) => a.termin.localeCompare(b.termin) || KOLEJNOSC[a.rodzaj] - KOLEJNOSC[b.rodzaj]);
+    .sort((a, b) => a.termin.localeCompare(b.termin) || (KOLEJNOSC[a.rodzaj] ?? 9) - (KOLEJNOSC[b.rodzaj] ?? 9));
   const sumaGr = skladki.reduce((s, k) => s + doZaplaty(k), 0);
   const platne = skladki.filter((k) => k.kwotaGr > 0 || k.zaplacono !== null);
   const zaplacono = platne.length > 0 ? `Zapłacono ${platne.filter((k) => k.zaplacono !== null).length} z ${platne.length}` : undefined;
@@ -146,6 +150,10 @@ function podsumuj(pozycje: KwotaOdBiura[], dzis: string, dawne: boolean): Podsum
     // Suma obejmuje same składki, więc „wszystko zapłacone” byłoby nieprawdą: podatki podaje biuro.
     const status = skladki.some((k) => k.zaplacono !== null) ? 'Składki zapłacone' : 'Bez składek do zapłaty';
     return { skladki, zaplacono, sumaGr, najblizszy, status, statusKolor: 'sukces' };
+  }
+  // „Do zapłaty” przy całej nowej kwocie kazałoby zapłacić drugi raz to, co klient już zapłacił.
+  if (skladki.some((k) => doZaplaty(k) > 0 && k.zmiana)) {
+    return { skladki, zaplacono, sumaGr, najblizszy, status: dawne ? 'Kwota zmieniona po zapłacie' : 'Zmieniona kwota, zapytaj biuro', statusKolor: 'ostrzezenie' };
   }
   const minal = najblizszy < dzis;
   // Krótko: plakietka ma dwie linie, a przy największym tekście dłuższa ucinała datę.
@@ -251,7 +259,7 @@ export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 
   if (widok.rodzaj !== 'kwoty') return { rodzaj: 'zdanie', tytul: widok.rodzaj === 'czeka' ? widok.zdanie : 'Kwoty i terminy podaje Twoje biuro', opis: widok.rodzaj === 'czeka' ? widok.biuro : widok.zdanie };
   const grupy = new Map<string, { rodzaj: string; nazwa: string; kwotaGr: number }[]>();
   for (const s of widok.skladki) {
-    if (doZaplaty(s) > 0) grupy.set(s.termin, [...(grupy.get(s.termin) ?? []), { rodzaj: s.rodzaj, nazwa: s.nazwa, kwotaGr: s.kwotaGr }]);
+    if (doZaplaty(s) > 0) grupy.set(s.termin, [...(grupy.get(s.termin) ?? []), { rodzaj: s.rodzaj, nazwa: s.zmiana ? `${s.nazwa}, kwota zmieniona` : s.nazwa, kwotaGr: s.kwotaGr }]);
   }
   const podatki = widok.podatki.length > 0 ? 'Podatek dochodowy i VAT policzy biuro.' : null;
   if (grupy.size > 0) {

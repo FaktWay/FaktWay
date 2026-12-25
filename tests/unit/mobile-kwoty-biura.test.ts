@@ -3,6 +3,9 @@
  * `GET /biuro/kwoty`. Podłączenie ekranów wchodzi
  * osobnym PR i ma własny test. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraCzekaja, KwotyBiuraOdpowiedz, KwotyBiuraSpolki, KwotyBiuraWyslane, PodatekPoliczyBiuro } from '../../mobile/src/lib/api/kontrakt-kwoty-biura';
@@ -121,6 +124,11 @@ describe('kwota zmieniona po zapłacie', () => {
     expect(s.zmiana?.poprzednia.replace(/\s/g, ' ')).toBe('Poprzednia: 1500,00 zł, zapłacona 12 grudnia 2026');
     expect(s.zmiana?.zdanie).toBe('Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.');
     expect(k.sumaGr).toBe(nowaGr + 49_835);
+    // Cała nowa kwota nie stoi pod „do zapłaty” ani „termin minął”, także po terminie.
+    for (const dzis of [DZIS, '2026-12-28']) {
+      const w = kwoty(wyslane([zus({ kwotaGr: nowaGr, poprzednia }), zdrowotna()]), dzis);
+      expect([w.status, w.statusKolor, w.skladki[0]?.poTerminie, w.skladki[0]?.opis]).toEqual(['Zmieniona kwota, zapytaj biuro', 'ostrzezenie', false, 'Termin 21 grudnia']);
+    }
     const tresc = JSON.stringify(k);
     expect(tresc).not.toContain(roznica);
     expect(tresc).not.toContain(String(Math.abs(nowaGr - poprzednia.kwotaGr)));
@@ -314,12 +322,17 @@ describe('„Nadchodzące” na Pulpicie', () => {
 
   it('kwota zmieniona po zapłacie: Pulpit mówi o zmianie, żeby nikt nie zapłacił drugi raz całości', () => {
     const zmieniona = zus({ kwotaGr: 120_050, poprzednia: { kwotaGr: 150_000, zaplaconoO: '2026-12-12T10:00:00Z' } });
-    expect(pulpit(wyslane([zmieniona]))).toMatchObject({ rodzaj: 'terminy', zdanie: expect.stringContaining('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą') });
+    expect(pulpit(wyslane([zmieniona]))).toMatchObject({ rodzaj: 'terminy', terminy: [{ pozycje: [{ nazwa: 'Składki społeczne, kwota zmieniona' }] }], zdanie: expect.stringContaining('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą') });
     expect(pulpit(wyslane())).toMatchObject({ zdanie: 'Podatek dochodowy i VAT policzy biuro.' });
   });
 });
 
 describe('miesiące', () => {
+  it('lista zaczyna się w tym samym miesiącu co w API strony', () => {
+    const strona = readFileSync(join(__dirname, '../../lib/api/mobile/ksiegowosc-vat.ts'), 'utf8');
+    expect(strona).toContain(`const PIERWSZY_MIESIAC = '${miesiaceKwot('2026-05-01').at(-1)}';`);
+  });
+
   it('ścieżka, poprzedni miesiąc i lista jak w „Ten miesiąc”', () => {
     expect([sciezkaKwot(), sciezkaKwot('2026-10')]).toEqual(['biuro/kwoty', 'biuro/kwoty?miesiac=2026-10']);
     expect([poprzedniMiesiac('2027-01-05'), poprzedniMiesiac(DZIS)]).toEqual(['2026-12', '2026-11']);
