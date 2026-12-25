@@ -19,7 +19,9 @@ import type { RodzajKwoty } from '../../lib/biuro/kwoty-zapis';
 import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
 import { shiftMonth } from '../../lib/expenses/month';
 import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environment';
-import { brakujace } from '../../lib/ksiegowosc/parametry';
+import { brakujace, parametryRoku } from '../../lib/ksiegowosc/parametry';
+import { zWiersza } from '../../lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '../../lib/ksiegowosc/zus';
 import type { InvoiceAnnotations } from '../../types/invoice';
 import type { KsefEnvironment } from '../../types/ksef';
 
@@ -79,17 +81,32 @@ export const KWOTA_BIURA_GR = 85_894;
 /**
  * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
  * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
- * Społeczne to kwota, którą program policzy po podpisie (preferencyjne, 2026 r.); zdrowotna jest zmyślona.
+ * Społeczne liczy ten sam silnik, który poda je po podpisie; zdrowotna jest zmyślona.
  */
 export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {
   const { rodzaj, forma } = FIRMY_DEMO[nr]!;
   if (rodzaj !== 'dzialalnosc' || stanDocelowy(nr) !== 'gotowy') return [];
+  // Sama liczba bez wartości to nie brak podpisu: program podaje wtedy swoją kwotę albo swój powód.
+  const bezPodpisu = brakujace(Number(miesiac.slice(0, 4)), ['zus']).some((b) => b.powod !== 'brak_liczby');
   return [
-    ...(brakujace(Number(miesiac.slice(0, 4)), ['zus']).some((b) => b.powod !== 'brak_liczby') ? [{ rodzaj: 'zus_spoleczne' as const, kwota_gr: SPOLECZNE_PREFERENCYJNE_GR }] : []),
+    ...(bezPodpisu ? [{ rodzaj: 'zus_spoleczne' as const, kwota_gr: spoleczneDemoGr(miesiac) }] : []),
     ...(forma === 'ryczalt' ? [] : [{ rodzaj: 'zdrowotna' as const, kwota_gr: nr === NR_Z_KWOTA_BIURA ? KWOTA_BIURA_GR : losowanie(nr)(50_000, 120_000) }]),
   ];
 }
-const SPOLECZNE_PREFERENCYJNE_GR = 42_086;
+
+/** Etap i odpowiedzi o składkach każdej działalności demo: te same idą do `tax_profiles` i do wyliczenia niżej. */
+const profilZus = (miesiac: string) => ({
+  zus_etap: 'preferencyjny' as const, zus_od: poczatekPreferencyjnych(miesiac),
+  zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const,
+});
+
+function spoleczneDemoGr(miesiac: string): number {
+  const profil = zWiersza({ id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac) });
+  const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
+  const wynik = parametry ? skladkiSpoleczne(miesiac, profil, parametry.zus.liczby) : { ok: false as const, brak: 'Program nie ma stawek na ten rok.' };
+  if (!wynik.ok) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. ${wynik.brak} Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
+  return wynik.skladki.razemGr;
+}
 
 /** Stan, który firma ma mieć w miesiącu demo na „Dziś” i na tablicy (`stanFirmy`). */
 export function stanDocelowy(nr: number): StanKlienta {
@@ -435,6 +452,10 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   if (await agentZatrzymany(admin)) {
     throw new Error('Wyłącznik killFloAgent jest włączony, więc pytania o koszty nie powstaną. Dokumentów nie zmieniam. Wyłącz go w /admin i uruchom skrypt ponownie.');
   }
+  // Przed usuwaniem: miesiąc bez stawek zatrzymuje skrypt, zanim cokolwiek zniknie.
+  const kwotyBiura = FIRMY.flatMap((tenant_id, nr) => kwotyBiuraDemo(nr, miesiac).map((kwota) => ({
+    biuro_id: BIURO_ID, tenant_id, miesiac: `${miesiac}-01`, ...kwota, wpisal: KONTO_ID, wpisano_o: `${miesiac}-28T15:00:00Z`,
+  })));
   // Operacje przed wpłatami, a koszty i wpłaty przed fakturami, bo na nie wskazują. Reguły kosztów i powiadomienia
   // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
   for (const tabela of [
@@ -454,8 +475,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   const profile = await admin.from('tax_profiles').upsert(
     dzialalnosci.map((f) => ({
       tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka,
-      zus_etap: 'preferencyjny', zus_od: poczatekPreferencyjnych(miesiac),
-      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie',
+      ...profilZus(miesiac),
     })),
     { onConflict: 'tenant_id,valid_from' },
   );
@@ -477,9 +497,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     dokumenty_komplet_o: `${miesiac}-28T15:00:00Z`, dokumenty_komplet_kto: KONTO_ID,
   })));
 
-  await wstaw(admin, 'biuro_kwoty_wpisane', FIRMY.flatMap((tenant_id, nr) => kwotyBiuraDemo(nr, miesiac).map((kwota) => ({
-    biuro_id: BIURO_ID, tenant_id, miesiac: `${miesiac}-01`, ...kwota, wpisal: KONTO_ID, wpisano_o: `${miesiac}-28T15:00:00Z`,
-  }))));
+  await wstaw(admin, 'biuro_kwoty_wpisane', kwotyBiura);
 
   await wstaw(admin, 'payments', zestawy.flatMap((z) => z.wplaty));
   await wstaw(admin, 'payment_imports', zestawy.flatMap((z) => z.operacje));

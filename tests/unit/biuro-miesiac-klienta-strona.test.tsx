@@ -495,6 +495,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 });
 
 describe('spółka', () => {
+  // Koszt jest opisany; stronę spółki z nieopisanym sprawdza następny test.
   it('ma dokumenty, pytania i miejsce na kontrolę JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })] } });
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
@@ -508,6 +509,12 @@ describe('spółka', () => {
   it('nieopisany koszt stoi w „Do obejrzenia” z przyciskiem „Sprawdzone”', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
     expect(wyjatkiNaEkranie()).toHaveLength(1);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
+    // Jedyna kwota na stronie to brutto tego kosztu: składek i podatku spółki dalej nie ma.
+    expect(tekst().match(/[\d\s]+,\d\d\s?zł/g)?.map((k) => k.trim())).toEqual(['123,00 zł']);
+    expect(tekst()).not.toMatch(/ZUS|składk|podat|zatwierdz/i);
+    expect(sekcja('Kwoty')).toBeNull();
+    expect(m.tenMiesiac).not.toHaveBeenCalled();
     await kliknij(przycisk('Sprawdzone'));
     expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-11-01', p_klucz: `koszt:${id(10)}:12300` });
     expect(wyjatkiNaEkranie()).toHaveLength(0);

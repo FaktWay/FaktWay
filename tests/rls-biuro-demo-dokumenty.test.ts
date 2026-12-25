@@ -20,6 +20,8 @@ import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
 import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
 
+import { shiftMonth } from '@/lib/expenses/month';
+import { terminDla } from '@/lib/ksiegowosc/kalendarz';
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -115,7 +117,9 @@ async function policz(miesiac: string): Promise<Record<string, number>> {
   m.klient = await klientFirmyZSesji(sesja, environment!);
   return policzStany(await stanyBiura(sesja, miesiac, TERAZ));
 }
-const TERAZ = new Date('2026-12-23T12:00:00Z');
+/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DOMYSLNY`); 23. dzień następnego miesiąca. */
+const TERAZ = new Date(`${shiftMonth(MIESIAC, 1)}-23T12:00:00Z`);
+const TERMIN = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!.faktyczny;
 const STANY = {
   'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,
 };
@@ -376,7 +380,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to.
       await (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', {
         p_tenant: FIRMY[NR_Z_KWOTA_BIURA], p_miesiac: `${MIESIAC}-01`,
-        p_kwoty: [['zus_spoleczne', 42_086, 'biuro'], ['zdrowotna', KWOTA_BIURA_GR, 'biuro']].map(([rodzaj, kwota_gr, zrodlo]) => ({ rodzaj, kwota_gr, zrodlo, termin: '2026-12-21' })),
+        p_kwoty: [['zus_spoleczne', 42_086, 'biuro'], ['zdrowotna', KWOTA_BIURA_GR, 'biuro']].map(([rodzaj, kwota_gr, zrodlo]) => ({ rodzaj, kwota_gr, zrodlo, termin: TERMIN })),
       }),
       await admin.from('biuro_kwoty_wpisane').update({ kwota_gr: 1 }).eq('tenant_id', FIRMY[NR_Z_KWOTA_BIURA]!),
       await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
@@ -460,14 +464,17 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await policz(MIESIAC)).toEqual(STANY);
     const gotowe = FIRMY_DEMO.filter((f, nr) => f.rodzaj === 'dzialalnosc' && stanDocelowy(nr) === 'gotowy');
     expect(gotowe).toHaveLength(31);
-    for (const f of gotowe) {
-      const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, TERAZ);
-      if (!wynik.ok) throw new Error(`${f.nazwa}: ${wynik.powod}`);
-      expect(przeszkody(wynik.dane, TERAZ), f.nazwa).toEqual([]);
-      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
+    try {
+      for (const f of gotowe) {
+        const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, TERAZ);
+        if (!wynik.ok) throw new Error(`${f.nazwa}: ${wynik.powod}`);
+        expect(przeszkody(wynik.dane, TERAZ), f.nazwa).toEqual([]);
+        expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
+      }
+      expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
+    } finally {
+      await uruchom([]);
     }
-    expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
-    await uruchom([]);
   });
 
   it('--reset usuwa dokumenty, koszty, karty i profile firm demo, a firma spoza demo zostaje nietknięta', async () => {
