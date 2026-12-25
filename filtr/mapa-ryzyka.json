@@ -701,6 +701,7 @@
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
         "lib/api/mobile/wydatki-akceptacja.ts",
+        "lib/api/mobile/{wydatki-podsumowanie,kontrakt-wydatki-podsumowanie}.ts",
         "app/api/mobile/v1/wydatki/**",
         "supabase/migrations/00202_*.sql",
         "supabase/migrations/00226_*.sql"
@@ -990,6 +991,8 @@
       "opis": "Telefon: wydatki i faktury kosztowe (od M9 zapis ze zdjęcia): kwoty, VAT i kategoria, które trafiają do KPiR i rozliczenia VAT.",
       "sciezki": [
         "mobile/src/app/(zakladki)/koszty/**",
+        "mobile/src/stan/sumy-wydatkow.tsx",
+        "mobile/src/lib/api/kontrakt-wydatki-podsumowanie.ts",
         "mobile/src/lib/wydatek/**"
       ]
     },

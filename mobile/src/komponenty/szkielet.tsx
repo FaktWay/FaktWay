@@ -71,8 +71,19 @@ export function SzkieletKwoty() {
   );
 }
 
+/** Jedna liczba w `RzadLiczb`, zanim przyjdzie z serwera. */
+export function SzkieletLiczby() {
+  const puls = usePuls();
+  return (
+    <Animated.View style={[styles.liczba, puls]}>
+      <Kreska szerokosc={72} wysokosc={14} />
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
   odstep: { marginTop: ODSTEP.l },
+  liczba: { paddingVertical: ODSTEP.xxs },
   naglowek: { paddingHorizontal: MARGINES + ODSTEP.xxs, paddingBottom: ODSTEP.s },
   wiersz: { flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s, paddingHorizontal: MARGINES, minHeight: 66 },
   kolo: { width: 40, height: 40, borderRadius: 20 },

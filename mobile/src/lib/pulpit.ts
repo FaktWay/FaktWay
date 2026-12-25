@@ -19,6 +19,11 @@ const W_MIESIACU = [
   'w lipcu', 'w sierpniu', 'we wrześniu', 'w październiku', 'w listopadzie', 'w grudniu',
 ] as const;
 
+/** „w grudniu” z RRRR-MM. */
+export function wMiesiacu(miesiac: string): string {
+  return W_MIESIACU[Number(miesiac.slice(5, 7)) - 1] ?? 'w tym miesiącu';
+}
+
 /** Liczby, której serwer nie podał, nie zastępujemy zerem. */
 const BRAK_DANYCH = 'b.d.';
 
@@ -54,10 +59,10 @@ export function kartaPulpitu(d: PulpitOdpowiedz): KartaPulpitu {
     return { rodzaj: 'podlacz', tytul: 'Podłącz KSeF', zdanie: 'Wynik miesiąca policzymy z Twoich faktur, gdy połączysz firmę z KSeF.' };
   }
   const [rok, miesiac] = d.miesiac.split('-').map(Number) as [number, number];
-  const wMiesiacu = W_MIESIACU[miesiac - 1] ?? '';
+  const kiedy = wMiesiacu(d.miesiac);
   const faktury = d.fakturyWKsef.ok ? String(d.fakturyWKsef.dane.liczba) : BRAK_DANYCH;
   if (!d.wynik.ok) {
-    return { rodzaj: 'blad', tytul: `Nie udało się policzyć wyniku ${wMiesiacu}`, zdanie: bezDlugichMyslnikow(d.wynik.blad), faktury };
+    return { rodzaj: 'blad', tytul: `Nie udało się policzyć wyniku ${kiedy}`, zdanie: bezDlugichMyslnikow(d.wynik.blad), faktury };
   }
 
   const { przychodGr, kosztyGr, wynikGr } = d.wynik.dane;
@@ -76,7 +81,7 @@ export function kartaPulpitu(d: PulpitOdpowiedz): KartaPulpitu {
 
   return {
     rodzaj: 'wynik',
-    podpis: `${wynikGr < 0 ? 'Strata' : 'Zysk'} ${wMiesiacu}`,
+    podpis: `${wynikGr < 0 ? 'Strata' : 'Zysk'} ${kiedy}`,
     wynikGr,
     przychodGr,
     kosztyGr,

@@ -11,15 +11,16 @@
  * wysłane przed zapisem odrzuca (`wersja`), żeby nowy kontrahent nie zniknął
  * z listy.
  *
+ * Importy względne, bo hook uruchamia też `tests/unit/mobile-sumy-wydatkow-odswiezanie.test.tsx`.
  * Na danych przykładowych `useOdczyt` zwraca `null`: ekran pokazuje wtedy swoją
  * wersję przykładową. Czyszczenie przy końcu sesji: `stan/czyszczenie.ts`.
  */
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
 
-import { kluczOdczytu, numerOdpowiedzi, pobierzOdczyt, subskrybujOdczyty, wpisOdczytu } from '@/lib/odczyty';
-import { useKontoFirmy } from '@/stan/dane';
+import { kluczOdczytu, numerOdpowiedzi, pobierzOdczyt, subskrybujOdczyty, wpisOdczytu } from '../lib/odczyty';
+import { useKontoFirmy } from './dane';
 
-export { oznaczNieaktualne, wpiszOdczyt } from '@/lib/odczyty';
+export { oznaczNieaktualne, wpiszOdczyt } from '../lib/odczyty';
 
 export type StanOdczytu<T> = {
   stan: 'ladowanie' | 'gotowe' | 'blad';
