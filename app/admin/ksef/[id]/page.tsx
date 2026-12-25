@@ -5,6 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { listInvoiceAttempts } from '@/lib/admin/centrum/attempts';
 import { attemptMessage, effectiveStatus, STAGE_LABELS, STATUS_LABELS } from '@/lib/admin/centrum/send-errors';
+import { getInvoiceUpo } from '@/lib/admin/invoice-upo';
 import { getInvoiceLifecycle, type InvoiceLifecycle } from '@/lib/admin/ksef-lifecycle';
 import {
   gateProblemsText,
@@ -13,6 +14,7 @@ import {
 } from '@/lib/admin/ksef-operator-policy';
 
 import { OperatorActions } from '../_components/operator-actions';
+import { UpoSection } from '../_components/upo-section';
 
 export const dynamic = 'force-dynamic';
 
@@ -132,6 +134,8 @@ export default async function AdminKsefInvoicePage(props: { params: Promise<{ id
   // A5 (00150): każde wykonanie joba wysyłki i odmowa przed kolejką — także porażki sprzed wysłania pliku.
   const attempts = await listInvoiceAttempts(id);
   const { invoice, submissions, audit, openSent, evidence, resendFacts, environment, duplicateDecision, duplicateNotice, originalRecordable } = data;
+  const showUpo = invoice.direction === 'outgoing' && invoice.ksefStatus === 'accepted';
+  const upo = showUpo ? await getInvoiceUpo(id) : null;
   // Chwila odczytu dla reguły 24 h „Przypomnij klientowi” — ta sama w renderze serwera i klienta.
   const now = new Date();
 
@@ -200,6 +204,10 @@ export default async function AdminKsefInvoicePage(props: { params: Promise<{ id
           now={now}
         />
       </section>
+
+      {showUpo ? (
+        <UpoSection invoiceId={invoice.id} internalNumber={invoice.internalNumber} upo={upo} lastAttempt={when(upo?.lastAttemptAt ?? null)} />
+      ) : null}
 
       <section className="space-y-3">
         <h2 className="font-semibold text-lg">

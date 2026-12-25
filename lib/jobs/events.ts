@@ -192,7 +192,7 @@ export const invoiceUpoRequested = jobEvent<{
     environment: 'test' | 'demo' | 'production';
     /**
      * `upo_receipts.download_attempts` z chwili zlecenia przez `upo-retry-stale`
-     * (Z-010). Ponowienia zadania niosą tę samą wartość, więc jedno zlecenie to
+     * (Z-010) albo 0 przy „Pobierz UPO ponownie” operatora (Z-011). Ponowienia zadania niosą tę samą wartość, więc jedno zlecenie to
      * najwyżej jedna próba w liczniku. Brak (zdarzenie po wysyłce): liczy się pierwsze wykonanie.
      */
     attemptsBefore?: number;

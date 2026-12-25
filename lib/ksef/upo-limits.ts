@@ -10,8 +10,9 @@
  *    zlecenia nie zwiększają licznika (`attemptsBefore` w zdarzeniu),
  *  - cron bierze najpierw wpisy z najmniejszą liczbą prób. Wpis po
  *    `UPO_MAX_DOWNLOAD_ATTEMPTS` próbach dostaje kod `UPO_RETRY_EXHAUSTED`
- *    (sygnał dla operatora) i tylko miejsca, które zostały po reszcie.
- *    Po długiej awarii KSeF wraca więc sam,
+ *    i tylko miejsca, które zostały po reszcie, najwyżej raz na dobę
+ *    (`last_attempt_at`, 00284). Po długiej awarii KSeF wraca więc sam.
+ *    Operator otwiera go od razu przyciskiem „Pobierz UPO ponownie” (/admin/ksef/<id>),
  *  - błąd z listy trwałych zamyka wpis: cron go nie bierze, a runner wysyła alert do Sentry.
  *
  * 429 (pauza firmy, L1a) i kwarantanna `UPO_IDENTITY_MISMATCH` tu nie wchodzą.
@@ -23,6 +24,23 @@ export const UPO_RETRY_EXHAUSTED = 'UPO_RETRY_EXHAUSTED';
 
 /** Początek `last_error` wpisu zamkniętego błędem trwałym. Cron go nie bierze. */
 export const UPO_PERMANENT_ERROR = 'UPO_PERMANENT_ERROR';
+
+/** `last_error` wpisu, który nie zgadza się z fakturą. Automat go nie bierze, najpierw trzeba uzgodnić dane. */
+export const UPO_IDENTITY_MISMATCH = 'UPO_IDENTITY_MISMATCH';
+
+/** Po limicie automat próbuje najwyżej raz na tyle czasu, licząc od `last_attempt_at`. */
+export const UPO_EXHAUSTED_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** Czy automat może wziąć wpis po limicie. Brak czasu (wpis sprzed 00284) albo nieczytelny czas: tak. */
+export function isExhaustedUpoDue(lastAttemptAt: string | null, nowMs: number): boolean {
+  const last = lastAttemptAt === null ? Number.NaN : Date.parse(lastAttemptAt);
+  return Number.isNaN(last) || last < nowMs - UPO_EXHAUSTED_RETRY_MS;
+}
+
+/** To samo co `isExhaustedUpoDue` jako filtr PostgREST (`or`). */
+export function exhaustedUpoDueFilter(nowMs: number): string {
+  return `last_attempt_at.is.null,last_attempt_at.lt.${new Date(nowMs - UPO_EXHAUSTED_RETRY_MS).toISOString()}`;
+}
 
 /**
  * Jedyne kody (`errorCode` klienta UPO), po których ponawianie nic nie da.
