@@ -23,8 +23,8 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
   // Przy dużym tekście kwota obok nazwy wychodziła poza ekran, więc stoi pod nią.
   const { fontScale, width } = useWindowDimensions();
   const pionowo = fontScale >= SKALA_PIONOWA;
-  // Dłuższa nazwa („Składki za październik 2026”) zawija się na szerokość ekranu, zamiast z niego wychodzić (Z-139).
-  const najszersza = pionowo ? { maxWidth: width - 2 * MARGINES } : null;
+  // Długa nazwa („Składki za październik 2026, kwota zmieniona”) zawija się, zamiast wypychać kwotę poza ekran (Z-139).
+  const najszersza = { maxWidth: width - 2 * MARGINES };
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
       {terminy.map(({ termin, pozycje }) => (
@@ -41,7 +41,7 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
                 accessibilityRole="button"
                 accessibilityLabel={`${p.nazwa}, ${kwota(p.kwotaGr)}, termin ${dataKrotka(termin)}`}
                 style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, najszersza, stylKarty]}>
-                <Tekst styl="callout">{p.nazwa}</Tekst>
+                <Tekst styl="callout" style={styles.nazwa}>{p.nazwa}</Tekst>
                 <Tekst styl="callout" waga="semibold" cyfry>
                   {kwota(p.kwotaGr)}
                 </Tekst>
@@ -59,6 +59,7 @@ const styles = StyleSheet.create({
   grupa: { gap: ODSTEP.xs },
   kiedy: { paddingLeft: ODSTEP.xxs },
   platnosci: { flexDirection: 'row', gap: ODSTEP.s },
-  platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
+  platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, paddingVertical: ODSTEP.xs, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
+  nazwa: { flexShrink: 1 },
   platnoscPionowa: { flexDirection: 'column', alignItems: 'flex-start', gap: ODSTEP.linia, paddingVertical: ODSTEP.s },
 });
