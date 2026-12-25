@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
+import { przeszkody } from '@/lib/biuro/zatwierdzenie';
 import { brakujace } from '@/lib/ksiegowosc/parametry';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca, PozycjaPoliczona, PozycjaZeSkrotem } from '@/lib/ksiegowosc/ten-miesiac-dane';
@@ -110,9 +111,9 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
   const bezKwot = (...braki: string[]): DaneMiesiaca => ({ ok: false, braki, rozliczenia: [], zaplatyReczne: [] });
   const wyliczenie = (d: DaneMiesiaca) => listaKontrolna(daneKlienta({ wyliczenie: ok(d) })).find((w) => w.id === 'wyliczenie')!.zdanie;
 
-  const ZUS = 'Stawki na 2026 r. (składki ZUS) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.';
-  const ZDROWOTNA = 'Stawki na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.';
-  const OBIE = 'Stawki na 2026 r. (składki ZUS i składka zdrowotna) sprawdza jeszcze FaktWay, więc tych kwot na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.';
+  const ZUS = 'Stawki na 2026 r. (składki ZUS) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
+  const ZDROWOTNA = 'Stawki na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
+  const OBIE = 'Stawki na 2026 r. (składki ZUS i składka zdrowotna) sprawdza jeszcze FaktWay, więc tych kwot na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
   const powody = (d: DaneMiesiaca) => kwotyKlienta(d).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
 
   it.each([
@@ -122,6 +123,13 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
     expect(powody(d)).toEqual([ZUS, ZDROWOTNA]);
     expect(wyliczenie(d)).toBe(`Policzone składki: 0 z 2. ${OBIE}`);
     expect(powody(d).join() + wyliczenie(d)).not.toMatch(/księgow|ryczałt/i);
+  });
+
+  it('powód przy zatwierdzaniu nie przeczy podpowiedzi o kwocie z programu biura (Z-103)', () => {
+    const lista = przeszkody(daneKlienta({ wyliczenie: ok(bezKwot(zModulu(2026, 'ryczalt'), zModulu(2026, 'zus'), zModulu(2026, 'zdrowotna'))) }));
+    const podpowiedz = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
+    expect(lista).toEqual(expect.arrayContaining([`Składki społeczne ZUS: brak kwoty. ${ZUS} ${podpowiedz}`, `Składka zdrowotna: brak kwoty. ${ZDROWOTNA} ${podpowiedz}`]));
+    expect(lista.join(' ')).not.toMatch(/nic do zrobienia|księgow/i);
   });
 
   it('jedna sekcja bez podpisu: druga składka ma swój powód albo kwotę', () => {
@@ -141,7 +149,7 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
 
   it('jedyny powód to stawki podatku bez podpisu: zdanie o FaktWay, a nie nieudane liczenie', () => {
     const d = bezKwot(zModulu(2026, 'ryczalt'));
-    const zdanie = 'Stawki na 2026 r. (ryczałt) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.';
+    const zdanie = 'Stawki na 2026 r. (ryczałt) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
     expect(powody(d)).toEqual([zdanie, zdanie]);
     expect(wyliczenie(d)).toBe(`Policzone składki: 0 z 2. ${zdanie}`);
   });

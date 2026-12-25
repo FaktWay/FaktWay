@@ -26,6 +26,7 @@
  *   za samego klienta (Z-102).
  * - Stawki roku bez podpisu (Z-114): zdanie modułu jest dla klienta, więc biuro
  *   dostaje własne. Stawki sprawdza FaktWay, nie księgowa w biurze.
+ * - Kwota wpisana przez biuro z jego programu (Z-103) dochodzi dopiero w `kwota-biura.ts`.
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
@@ -40,7 +41,7 @@ import { procentGr } from '@/lib/ksiegowosc/zus';
 export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
-const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
+export const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /**
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
  * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu
@@ -111,7 +112,7 @@ function zdanieStawek(stawki: readonly StawkiBezPodpisu[]): string {
   const lata = [...new Set(stawki.map((s) => s.rok))].map(
     (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
   );
-  return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.`;
+  return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.`;
 }
 
 /** Powody braków do jednego wiersza, każdy raz; stawki bez podpisu przy obu składkach to jedno zdanie. */

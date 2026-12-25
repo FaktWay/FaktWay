@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { PozycjaRozliczeniaTelefonu } from '../../mobile/src/lib/api/kontrakt';
 import type { PulpitFirmy, PulpitPrzykladowy } from '../../mobile/src/lib/api/kontrakt-pulpit';
 import { doZaplatyGr } from '../../mobile/src/lib/do-zaplaty';
-import { inicjalyFirmy, kartaPulpitu, porownanieZeSrednia, skalaWyniku, stanDoPrzejrzenia, stanTerminow, terminyPulpitu } from '../../mobile/src/lib/pulpit';
+import { brakTerminow, inicjalyFirmy, kartaPulpitu, porownanieZeSrednia, skalaWyniku, stanDoPrzejrzenia, stanTerminow, stopkaTerminow, terminyPulpitu } from '../../mobile/src/lib/pulpit';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 
@@ -240,6 +240,87 @@ describe('stanTerminow: brak sekcji znaczy „nic do zapłaty”, więc błąd z
       expect(stanTerminow(zBrakami, {})).toEqual({ terminy: [] });
       expect(stanTerminow(zBrakami, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
     });
+  });
+});
+
+/**
+ * Z-120: u czynnego podatnika VAT serwer oddaje „braki: null” i pozycje bez kwot, każdą z własnym powodem
+ * (`vatNaEkranie`, lib/ksiegowosc/ten-miesiac-dane.ts). Przed zmianą sekcja znikała, choć składki i podatki trzeba zapłacić.
+ */
+describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
+  const TERMIN_VAT = { faktyczny: '2026-12-28', nominalny: '2026-12-25', przesuniety: true };
+  const bezKwoty = (rodzaj: PozycjaRozliczeniaTelefonu['rodzaj'], nazwa: string, brak: string | null) => pozycja({ rodzaj, nazwa, kwotaGr: null, brak });
+  const ryczalt = bezKwoty('ryczalt', 'Ryczałt od przychodów ewidencjonowanych', 'Stawki ryczałtu czekają na sprawdzenie.');
+  const zus = bezKwoty('zus_spoleczne', 'Składki społeczne', 'Stawki ZUS czekają na sprawdzenie.');
+  const vat = (zmiany: Partial<PozycjaRozliczeniaTelefonu>) => pozycja({ rodzaj: 'vat', nazwa: 'Podatek VAT', termin: TERMIN_VAT, ...zmiany });
+  const gotowe = (pozycje: PozycjaRozliczeniaTelefonu[]) => ({ stan: 'gotowe' as const, dane: rozliczenie(pozycje) });
+  const BEZ_BIURA = { dane: { biuro: null } };
+  const Z_BIUREM = { dane: { biuro: { nazwa: 'Biuro Testowe', logo: null } } };
+
+  it.each([
+    ['nieznana nadwyżka VAT', 'Do wyliczenia VAT potrzebna jest nadwyżka z poprzedniej deklaracji.'],
+    ['nieudany odczyt VAT', 'Nie udało się odczytać faktur, więc nie pokazujemy kwot VAT.'],
+  ])('%s: firma z biurem widzi jego nazwę, a firma bez biura powód przy VAT', (_opis, brak) => {
+    const ten = gotowe([ryczalt, zus, vat({ kwotaGr: null, brak })]);
+    expect(stanTerminow(ten, Z_BIUREM)).toEqual({ terminy: [], odBiura: 'Biuro Testowe' });
+    // Stawki sprawdzamy my, a na VAT klient może coś poradzić: ten powód jest pierwszy.
+    expect(stanTerminow(ten, BEZ_BIURA)).toEqual({ terminy: [], brak });
+  });
+
+  it('bez powodu przy VAT stoi pierwszy powód z listy, bez długiego myślnika', () => {
+    expect(stanTerminow(gotowe([bezKwoty('ryczalt', 'Ryczałt od przychodów ewidencjonowanych', 'Stawki czekają — sprawdzamy.'), zus]), BEZ_BIURA).brak).toBe('Stawki czekają: sprawdzamy.');
+    // Pozycja bez kwoty i bez powodu też nie znaczy „nic do zapłaty”.
+    expect(stanTerminow(gotowe([bezKwoty('ryczalt', 'Ryczałt', null)]), BEZ_BIURA).brak).toMatch(/Księgowości/);
+  });
+
+  it('zapłacony albo zerowy VAT nie chowa pozycji bez kwot', () => {
+    expect(stanTerminow(gotowe([zus, vat({ kwotaGr: 0 })]), BEZ_BIURA)).toEqual({ terminy: [], brak: zus.brak });
+    expect(stanTerminow(gotowe([zus, vat({ zaplaconoGr: 100_000 })]), BEZ_BIURA)).toEqual({ terminy: [], brak: zus.brak });
+  });
+
+  it('o biuro ekran pyta także przy samych pozycjach bez kwot; nieudane pytanie to błąd', () => {
+    const ten = gotowe([ryczalt, zus]);
+    expect(brakTerminow(ten.dane)).toBe(ryczalt.brak);
+    expect(plik('komponenty/pulpit-konta.tsx')).toContain("useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro')");
+    expect(stanTerminow(ten, null)).toEqual({ terminy: [] });
+    expect(stanTerminow(ten, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+  });
+
+  it('sam VAT z kwotą: termin VAT i zdanie o pozostałych', () => {
+    const s = stanTerminow(gotowe([ryczalt, zus, vat({ kwotaGr: 230_000 })]), null);
+    expect(s.terminy).toEqual([{ termin: '2026-12-28', pozycje: [{ rodzaj: 'vat', nazwa: 'Podatek VAT', kwotaGr: 230_000 }] }]);
+    expect(s.reszta).toBe('Kwot pozostałych rozliczeń tu nie pokazujemy: Ryczałt od przychodów ewidencjonowanych, Składki społeczne. Powód jest w „Ten miesiąc”.');
+    expect(s).not.toHaveProperty('brak');
+  });
+
+  it('gdy każda pozycja ma kwotę, zdania o pozostałych nie ma', () => {
+    const s = stanTerminow(gotowe([pozycja({}), pozycja({ rodzaj: 'zdrowotna', kwotaGr: 0 }), vat({ kwotaGr: 230_000 })]), null);
+    expect(s.terminy).toHaveLength(2);
+    expect(s.reszta).toBeUndefined();
+  });
+
+  it('zwykły Pulpit (każda pozycja z kwotą, odczyt udany) nie ma stopki, a nie pusty napis', () => {
+    const s = stanTerminow(gotowe([pozycja({}), vat({ kwotaGr: 230_000 })]), null);
+    expect(stopkaTerminow(s.reszta, s.blad)).toBeUndefined();
+    expect(stopkaTerminow(undefined, 'Nie udało się odświeżyć: Brak internetu.')).toBe('Nie udało się odświeżyć: Brak internetu.');
+    expect(stopkaTerminow('Kwot pozostałych rozliczeń tu nie pokazujemy.', 'Nie udało się odświeżyć.')).toBe('Kwot pozostałych rozliczeń tu nie pokazujemy. Nie udało się odświeżyć.');
+    expect(plik('komponenty/pulpit-konta.tsx')).toContain('stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty');
+  });
+
+  it('wszystko zapłacone, same kwoty 0 zł i wyłączony moduł dają pustą sekcję', () => {
+    const pusta = { terminy: [], blad: undefined, reszta: undefined };
+    expect(stanTerminow(gotowe([pozycja({ zaplaconoGr: 100_000 }), vat({ zaplaconoGr: 100_000 })]), BEZ_BIURA)).toEqual(pusta);
+    expect(stanTerminow(gotowe([pozycja({ kwotaGr: 0 }), vat({ kwotaGr: 0 })]), BEZ_BIURA)).toEqual(pusta);
+    const wylaczona = rozliczenie([ryczalt, zus], { wlaczona: false });
+    expect(stanTerminow({ stan: 'gotowe', dane: wylaczona }, Z_BIUREM)).toEqual({ terminy: [] });
+    expect(brakTerminow(wylaczona)).toBeNull();
+  });
+
+  it('nieudany odczyt bez danych to błąd, a przy starych danych powód zostaje i widać, że nie odświeżono', () => {
+    expect(stanTerminow({ stan: 'blad', blad: 'Brak internetu.' }, BEZ_BIURA)).toEqual({ terminy: [], blad: 'Brak internetu.' });
+    const stare = { ...gotowe([ryczalt, zus]), blad: 'Brak internetu.' };
+    expect(stanTerminow(stare, BEZ_BIURA)).toEqual({ terminy: [], brak: ryczalt.brak, blad: 'Brak internetu.' });
+    expect(stanTerminow(stare, Z_BIUREM)).toEqual({ terminy: [], odBiura: 'Biuro Testowe', blad: 'Brak internetu.' });
   });
 });
 
