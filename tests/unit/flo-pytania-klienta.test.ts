@@ -123,6 +123,8 @@ describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () =>
     );
     const wolajacy = pliki.filter((p) => /\.(ts|tsx|mjs)$/.test(p) && readFileSync(p, 'utf8').includes('zapytajKlienta('));
     expect(wolajacy.sort()).toEqual([
+      // „Bank” mówi, ile przelewów zostało, a po odpowiedzi ten sam plik pokazuje je jeszcze raz (`wyciag-bez-dokumentu.test.ts`).
+      'app/actions/bank-statement.ts',
       // Każdy wynik inny niż `created` i `updated` kończy skrypt i reset błędem.
       'lib/demo/biuro/pytania.ts',
       'lib/flo/functions/pytanie-klienta.ts',

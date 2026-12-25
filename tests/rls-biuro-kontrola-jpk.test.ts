@@ -141,7 +141,7 @@ describe.skipIf(!hasDatabase)('Z-024: faktury firmy do kontroli JPK', () => {
     // Odczyt, dopasowanie i ocena razem: dawny zakup znaleziony po numerze z pliku, a nie „numer, którego firma nie ma”.
     const porownanie = porownajZJpk(wynik, PLIK);
     if (!porownanie.ok) throw new Error(porownanie.komunikat);
-    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] });
     expect(ocena).toMatchObject({ tryb: 'ocena', wierszePliku: [] });
     expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/8')).toMatchObject({ wynik: 'do_sprawdzenia', wiersze: [{ rejestr: 'zakupy', lp: 1 }] });
     expect(ocena.faktury.find((f) => f.numerDokumentu === 'JPK/10')).toMatchObject({ kod: 'brak_w_pliku' });

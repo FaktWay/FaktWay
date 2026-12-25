@@ -464,9 +464,10 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   })));
   // Operacje przed wpłatami, a koszty i wpłaty przed fakturami, bo na nie wskazują. Reguły kosztów i powiadomienia
   // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
+  // Odpowiedzi klienta też: odtworzone dokumenty mają te same identyfikatory, więc odpowiedź z pokazu dalej by do nich pasowała.
   for (const tabela of [
     'payment_imports', 'payments', 'categorization_rules', 'app_notifications', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
-    'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_kontrole_jpk', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
+    'odpowiedzi_ksiegowe', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_kontrole_jpk', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
   ]) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     sprawdz(`Usunięcie z ${tabela}`, error);

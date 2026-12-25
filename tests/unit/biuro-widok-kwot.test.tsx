@@ -651,14 +651,29 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
     expect(tresc()).not.toMatch(/\d zł/);
   });
 
-  it.each([['firma z biurem', firmaZBiurem], ['firma bez biura', firmaBezBiura]])('%s: strona, telefon i zatwierdzenie bez kwot', async (_n, ustaw) => {
+  // Z-131: o biurze czyta tylko firma, która je ma. Przy błędzie odczytu nie wiadomo, czy je ma, więc zdanie też o nim nie mówi.
+  it.each<[string, () => void, boolean]>([
+    ['firma z biurem', firmaZBiurem, true],
+    ['firma bez biura', firmaBezBiura, false],
+    ['firma z biurem przy wyłączonej fladze', biuroPrzyWylaczonejFladze, false],
+    ['błąd odczytu flagi', () => m.bledy.add('global_feature_flags'), false],
+    ['błąd odczytu biura', () => m.bledy.add('biuro_klienci'), false],
+  ])('%s: strona, telefon i zatwierdzenie bez kwot', async (_n, ustaw, zdanieOBiurze) => {
     const { teksty, gr } = await kwotyBiura();
     ustaw();
     const html = await strona();
     expect(kwotyW(html, teksty)).toEqual([]);
-    expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+    expect(html).toContain('nie pokazujemy');
     expect(html).not.toContain('nie liczymy');
     const odpowiedz = await telefon();
+    for (const tresc of [html, JSON.stringify(odpowiedz)]) {
+      for (const sekcja of ['ryczałt', 'składki ZUS', 'składka zdrowotna']) {
+        expect(tresc).toContain(zdanieOBiurze
+          ? `Kwoty z tej części (${sekcja}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.`
+          : `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`);
+      }
+      expect(/biur/i.test(tresc)).toBe(zdanieOBiurze);
+    }
     expect(odpowiedz.wlaczona).toBe(true);
     for (const k of gr) expect(JSON.stringify(odpowiedz)).not.toContain(String(k));
     expect(await zatwierdz()).toMatchObject({ success: false });
@@ -822,9 +837,18 @@ describe('odbiorca „biuro”', () => {
     expect(await strona()).toContain('(składki ZUS) czekają na sprawdzenie przez księgową');
   });
 
-  it('o biuro pyta tylko wtedy, gdy zmienia to wynik', async () => {
+  it('o biuro pyta tylko wtedy, gdy zmienia to wynik, i najwyżej raz', async () => {
+    m.vat = vatZKwota();
     await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(m.odczyty.filter((t) => t === 'biuro_klienci')).toHaveLength(1);
+    // Firma bez VAT: o zdaniu przy sekcjach z podpisem też decyduje to jedno pytanie.
+    m.vat = ZWOLNIONA;
+    m.odczyty = [];
+    await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(m.odczyty.filter((t) => t === 'biuro_klienci')).toHaveLength(1);
+    m.odczyty = [];
     m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
+    await czytajTenMiesiac(baza, FIRMA, MIESIAC);
     await dlaBiura();
     expect(m.odczyty.filter((t) => t !== 'tax_settlements')).toEqual([]);
   });
@@ -832,7 +856,7 @@ describe('odbiorca „biuro”', () => {
 
 describe('przychód z najmu', () => {
   it('próg najmu z podpisaną sekcją: klient dostaje brak, pracownik biura próg', () => {
-    expect(progNajmuZParametrow(2026)).toEqual({ brak: expect.stringContaining('pokazujemy tylko biuru rachunkowemu'), zasloniety: true });
+    expect(progNajmuZParametrow(2026)).toEqual({ brak: 'Kwot z tej części (ryczałt) tutaj nie pokazujemy.', zasloniety: true });
     expect(progNajmuZParametrow(2026, true)).toMatchObject({ progGr: expect.any(Number) });
     m.bezPodpisu.add('ryczalt');
     expect(progNajmuZParametrow(2026, true)).toEqual({ brak: expect.stringContaining('czekają na sprawdzenie') });
@@ -986,12 +1010,24 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(m.tabele.tax_settlements).toEqual([]);
   });
 
-  it('firma bez biura z brakiem w danych VAT: strona podaje powód obok zasady biura', async () => {
+  it('firma bez biura, VAT z kwotą: pełna treść pozycji dla klienta', async () => {
+    firmaBezBiura();
+    const dane = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(dane.ok && dane.pozycje.map((p) => (p.ok ? [p.rodzaj, p.kwotaGr] : [p.rodzaj, p.brak]))).toEqual([
+      ['ryczalt', 'Kwot z tej części (ryczałt) tutaj nie pokazujemy.'],
+      ['zus_spoleczne', 'Kwot z tej części (składki ZUS) tutaj nie pokazujemy.'],
+      ['zdrowotna', 'Kwot z tej części (składka zdrowotna) tutaj nie pokazujemy.'],
+      ['vat', VAT_GR],
+    ]);
+  });
+
+  it('firma bez biura z brakiem w danych VAT: strona podaje powód obok zasłoniętych kwot, bez słowa o biurze', async () => {
     firmaBezBiura();
     m.vat = VAT_Z_BRAKIEM;
     const html = await strona();
     expect(html).toContain('Faktury z brakami.');
-    expect(html).toContain('pokazujemy tylko biuru rachunkowemu');
+    expect(html).toContain('(ryczałt) tutaj nie pokazujemy');
+    expect(html).not.toMatch(/biur/i);
   });
 
   it('ulga na start: przypomnienie nie wymienia składek społecznych, a klient nie dowiaduje się, że zasłonięta kwota to 0 zł', async () => {
@@ -1552,6 +1588,9 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
       expect(await vatDoZatwierdzenia(LISTOPAD)).toEqual([]);
       const ekran = await strona(LISTOPAD);
       expect(ekran).toContain(VAT_POLICZYLO_BIURO);
+      // Z-131: biura już nie ma, więc zdanie przy składkach o nim nie mówi, choć VAT tego miesiąca policzyło dawne biuro.
+      expect(ekran).toContain('Kwot z tej części (składki ZUS) tutaj nie pokazujemy.');
+      expect(ekran).not.toContain('pokazujemy tylko biuru rachunkowemu');
       expect(kwotyW(ekran, [formatPlMoney(VAT_GR / 100), formatPlMoney(5_111.05)])).toEqual([]);
     });
 

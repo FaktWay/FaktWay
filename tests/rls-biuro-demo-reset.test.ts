@@ -123,12 +123,14 @@ async function pokaz(): Promise<void> {
   for (const k of karty) {
     expect(await approveFloProposal({ tenantId: KLIENT, userId: KLIENT_ID, role: 'owner' }, k.id, k.approvalVersion!, { value: k.odpowiedzi![0]!.id })).toEqual({ ok: true });
   }
+  const { error } = await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: KLIENT, rodzaj: 'noclegi', dotyczy: 'firma', dotyczy_id: KLIENT, odpowiedz: { doby: 'tak' } });
+  expect(error).toBeNull();
   // Baza przyjmuje tylko obie składki naraz (00271).
   const kwoty = [
     { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
     { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
   ] as const;
-  expect(await zatwierdzMiesiacKlienta(sesjaBiura, KLIENT, MIESIAC, kwoty)).toEqual({ ok: true, wersja: 1 });
+  expect(await zatwierdzMiesiacKlienta(sesjaBiura, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
   expect(await wyslijKwotyKlientom(sesjaBiura, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
   expect(await zapiszKontroleJpk(sesjaBiura, KLIENT, MIESIAC, {
     ocena: {
@@ -184,7 +186,7 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
   it('po pokazie przywraca pytania i stany, a zatwierdzenia, kwoty, wynik kontroli i odpowiedzi znikają', async () => {
     await pokaz();
     expect(await pytaniaKlienta()).toEqual([]);
-    expect([(await wiersze('biuro_kwoty')).length, (await wiersze('biuro_kontrole_jpk')).length]).toEqual([2, 1]);
+    expect([(await wiersze('biuro_kwoty')).length, (await wiersze('biuro_kontrole_jpk')).length, (await wiersze('odpowiedzi_ksiegowe')).length]).toEqual([2, 1, 1]);
     expect((await zestaw()).odpowiedzi).toBeGreaterThan(pelny.odpowiedzi);
 
     await reset();
@@ -192,6 +194,7 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
     expect(await stany()).toEqual(STANY);
     expect(await wiersze('biuro_kwoty')).toEqual([]);
     expect(await wiersze('biuro_kontrole_jpk')).toEqual([]);
+    expect(await wiersze('odpowiedzi_ksiegowe')).toEqual([]);
     expect((await wiersze<{ zatwierdzono_o: string | null }>('biuro_miesiace', 'zatwierdzono_o')).filter((w) => w.zatwierdzono_o !== null)).toEqual([]);
     expect(await zestaw()).toEqual(pelny);
   });

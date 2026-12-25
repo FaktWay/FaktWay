@@ -44,11 +44,9 @@ export function miesiacTrwa(miesiac: string, teraz: Date = new Date()): boolean 
 /**
  * Stany z `stanFirmy` (`stan-klienta.ts`). Spółki nikt nie zatwierdza, więc ma tylko `czeka`, `do_decyzji`,
  * `brak_dokumentow`, `trwa` i `gotowy`. `nieznany`: czegoś nie udało się odczytać, więc nie wiadomo.
- * `bez_ksef` daje tylko dawna reguła z wierszy listy (`stanKlienta`), którą ekrany zamieniają w następnych PR.
  */
 export type StanKlienta =
-  | 'czeka' | 'do_ponownego' | 'do_decyzji' | 'do_wyslania' | 'zatwierdzony' | 'brak_dokumentow' | 'trwa' | 'gotowy' | 'nieznany'
-  | 'bez_ksef';
+  | 'czeka' | 'do_ponownego' | 'do_decyzji' | 'do_wyslania' | 'zatwierdzony' | 'brak_dokumentow' | 'trwa' | 'gotowy' | 'nieznany';
 
 export type Etap = 'dokumenty' | 'pytania' | 'przeglad' | 'zatwierdzenie' | 'kwoty';
 export type StanEtapu = 'zrobione' | 'otwarte';
@@ -85,46 +83,4 @@ export const NIEZNANY: StanFirmy = {
 /** Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko bez KSeF: biuro nie widzi wtedy jej faktur. */
 export function etapDokumentow(rodzaj: BiuroStanMiesiacaRow['rodzaj'], ksefPodlaczony: boolean, komplet: boolean): StanEtapu {
   return komplet || (rodzaj === 'dzialalnosc' && ksefPodlaczony) ? 'zrobione' : 'otwarte';
-}
-
-// ─── Dawna reguła z wierszy listy (do usunięcia razem z „Dziś”, Z-117) ───
-
-/**
- * Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko
- * bez KSeF, także po wygaśnięciu certyfikatu: biuro nie widzi wtedy jej faktur. Oznaczony komplet zamyka sprawę u obu.
- */
-function brakujeDokumentow(w: BiuroStanMiesiacaRow): boolean {
-  return w.dokumenty_komplet_o === null && (w.rodzaj === 'spolka' || !w.ksef_podlaczony);
-}
-
-/**
- * Jeden stan firmy, ten sam na każdym ekranie. Kolejność warunków to reguła:
- * wygrywa pierwszy spełniony. Zatwierdzony miesiąc z nowym pytaniem albo kosztem
- * znów wymaga pracy, dlatego te dwa są pierwsze. „Gotowy” jest dopiero po końcu
- * miesiąca; wcześniej firma bez otwartych spraw ma stan „trwa” (`trwa` z `miesiacTrwa`).
- * Stan służy tylko do pokazania na ekranach „Dziś” i „Klienci”; o tym, kto co może
- * zapisać, decyduje baza (00244).
- */
-export function stanKlienta(w: BiuroStanMiesiacaRow, trwa: boolean): StanKlienta {
-  if (w.pytania_otwarte > 0) return 'czeka';
-  if (w.koszty_do_opisania > 0) return 'do_decyzji';
-  if (w.zatwierdzono_o !== null) return 'zatwierdzony';
-  if (brakujeDokumentow(w)) return w.rodzaj === 'spolka' ? 'brak_dokumentow' : 'bez_ksef';
-  return trwa ? 'trwa' : 'gotowy';
-}
-
-/**
- * Każdy etap mówi o swoim fakcie, więc po zatwierdzeniu wcześniejszy może być znów otwarty.
- * Miesiąca spółki nikt nie zatwierdza i nie wysyła jej kwot, więc tych dwóch etapów nie ma:
- * nigdy by się nie zamknęły (Z-031).
- */
-export function etapy(w: BiuroStanMiesiacaRow): EtapyFirmy {
-  const stan = (zrobione: boolean): StanEtapu => (zrobione ? 'zrobione' : 'otwarte');
-  const wspolne = {
-    dokumenty: stan(!brakujeDokumentow(w)),
-    pytania: stan(w.pytania_otwarte === 0),
-    przeglad: stan(w.koszty_do_opisania === 0),
-  };
-  if (w.rodzaj === 'spolka') return wspolne;
-  return { ...wspolne, zatwierdzenie: stan(w.zatwierdzono_o !== null), kwoty: stan(w.kwoty_wyslano_o !== null) };
 }

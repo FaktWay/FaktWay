@@ -121,7 +121,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
       '15 spółek: 12 ma komplet dokumentów',
     ]);
 
-    const grupa = tresc().getByRole('region', { name: 'Czeka na odpowiedź (9)' });
+    const grupa = tresc().getByRole('region', { name: 'Czeka na klienta (9)' });
     czekajaca = await grupa.getByRole('link').first().innerText();
     expect(czekajaca).not.toBe('');
   });
@@ -151,7 +151,8 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      '45 działalności: 45 gotowych, 0 czeka na odpowiedź, 0 do Twojej decyzji',
+      // W ostatnim miesiącu historii demo każda działalność ma koszt od nowego dostawcy; kosztów spółek program nie ocenia (Z-037).
+      '45 działalności: 0 gotowych, 0 czeka na odpowiedź, 45 do Twojej decyzji',
       '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
     ]);
   });
