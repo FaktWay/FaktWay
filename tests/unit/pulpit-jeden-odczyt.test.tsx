@@ -651,13 +651,12 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
       // Poza sesją 19: koszty (E10), należności, ustawienia firmy (VAT w karcie i w kosztach), tryb danych.
       // Należności po odwołaniu D-W (02.11.2026) świadomie +1: `getReceivables` czyta trzy razy
       // (otwarte faktury, korekty, faktury rozliczające), a wpływy od dziś (E11) dwa razy.
-      // Z-122 świadomie +2 w sumie: miesiące bez kwoty VAT przez zakupy z zagranicy (+3: koszty z 12 miesięcy, odpowiedzi
-      // przy kosztach i samochody z UE), a zwolnienie z VAT czyta się raz na wejście (−1).
+      // Z-122 świadomie +2: miesiące bez kwoty VAT (+3: koszty, odpowiedzi przy nich i samochody), zwolnienie z VAT raz (−1).
       koszty: 6,
       należności: 3,
       firma: 1,
       'historia KSeF': 1,
-      // Z-093: samochody z innego kraju UE nie są kosztem. Osobno od Z-122, bo koszty pytają o nie po swoim odczycie.
+      // Z-093: koszty pytają o samochody z innego kraju UE po swoim odczycie, więc osobno od Z-122.
       inne: 3,
     });
     expect(zapytania).toHaveLength(18);

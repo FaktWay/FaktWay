@@ -364,7 +364,7 @@ function purchaseCost(row: PurchaseRow, vatExempt: boolean): CostEntry {
  *
  * Posortowane po dacie dokumentu, potem `id`. Wyjątki kart jak w `getCosts`
  * oraz `KsefPurchaseCurrencyError` (faktura w walucie obcej bez wydatku).
- * `czytajZwolnienie`: Pulpit podaje swój odczyt pamiętany na żądanie, żeby nie pytać o firmę drugi raz.
+ * `czytajZwolnienie`: Pulpit podaje odczyt pamiętany na żądanie.
  */
 export async function getCostsWithKsefPurchases(
   supabase: PageContext['supabase'],
