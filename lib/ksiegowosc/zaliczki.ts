@@ -204,6 +204,25 @@ export function zdanieCzekajacychZaliczek(ksiega: { pominiete: readonly Pominiet
   );
 }
 
+/** Przyjęta zaliczka bez faktury rozliczającej i bez wpisanego dnia wykonania: nie jest przychodem w żadnym miesiącu. */
+export interface ZaliczkaBezDnia {
+  id: string;
+  numer: string;
+  /** Dzień z dat faktury, jak w ewidencji. */
+  dzien: string;
+  /** Netto zaliczki w groszach waluty `waluta`; `null`: nieczytelne. */
+  nettoGr: number | null;
+  waluta: string;
+  /** Wartość całego zamówienia brutto z faktury; `null`: faktura jej nie podaje. */
+  zamowienieGr: number | null;
+  /** Z importu: bez powiązania z rozliczeniem, a dnia wykonania nie ma gdzie wpisać. */
+  zImportu: boolean;
+  /** Zaliczka obejmuje całą cenę, więc dzień wykonania wpisuje się na jej stronie (Z-107). */
+  calaCena: boolean;
+  /** Najwięcej, ile to zamówienie doda do przychodu w dniu wykonania, w groszach; `null`: nie wiadomo (waluta obca albo faktura bez wartości zamówienia). */
+  przychodDoGr: number | null;
+}
+
 /** Dzień wykonania wpisany przez firmę (00279); `zamowienie` łączy zaliczki, które razem obejmują całą cenę. */
 export interface WpisanyDzien {
   dzien: string;
@@ -448,4 +467,105 @@ export async function zaliczkiOkresowe(
     else wynik.nieCalaCena.set(id, w.dzien);
   }
   return wynik;
+}
+
+interface WierszCzekajacej {
+  id: string;
+  internal_number: string | null;
+  ksef_number: string | null;
+  issue_date: string;
+  sale_date: string | null;
+  net_total: number | string | null;
+  gross_total: number | string | null;
+  currency: string | null;
+  invoice_kind: string | null;
+  zamowienie_brutto: unknown;
+  bez_kwot: string | boolean | null;
+  fp: string | boolean | null;
+  fp_paragon: unknown;
+}
+
+/** Kwota z bazy w groszach; `null`: nieczytelna. */
+function groszeAlboBrak(zl: number | string | null): number | null {
+  const liczba = zl === null ? NaN : Number(zl);
+  return Number.isFinite(liczba) ? toGrosze(liczba) : null;
+}
+
+/**
+ * Netto całego zamówienia z proporcji zaliczki. Faktura podaje wartość zamówienia tylko brutto, a netto małej zaliczki jest
+ * zaokrąglone do grosza, więc zaokrąglamy w górę: za niska kwota mogłaby ukryć przekroczony próg. Bez wartości zamówienia
+ * zaliczka może być dowolnie małą jego częścią, więc granicy nie ma (`null`).
+ */
+function nettoZamowienia(nettoGr: number, bruttoGr: number | null, zamowienieGr: number | null): number | null {
+  if (zamowienieGr === null || bruttoGr === null || bruttoGr <= 0) return null;
+  if (zamowienieGr <= bruttoGr) return Math.max(0, nettoGr);
+  return Math.min(zamowienieGr, Math.ceil((zamowienieGr * (nettoGr + 1)) / bruttoGr));
+}
+
+/**
+ * Zaliczki otrzymane do `doDnia` (także w poprzednich latach), o których program nie wie, kiedy wykonano zamówienie (Z-125).
+ * O tym, czy zaliczka czeka, rozstrzyga ta sama `zaliczkaCzeka` co w ewidencji. Faktura rozliczająca i wpisany dzień
+ * wystarczają także wtedy, gdy są późniejsze niż `doDnia`: wtedy wiadomo, że to przychód późniejszego miesiąca. Błąd odczytu rzuca.
+ *
+ * Zaliczka z importu ma `invoice_kind` zwykłej faktury i sam typ ZAL. W roku otrzymania brak daje przy niej ewidencja
+ * (`bezPowiazania`), ale ewidencja następnego roku już jej nie widzi, więc tu jest na liście razem z pozostałymi.
+ *
+ * Korekt zaliczek tu nie ma: do zaliczki z FaktWay baza ich nie przyjmuje (00118), a zaliczka z importu nie podaje wartości
+ * zamówienia, więc `przychodDoGr` jest przy niej `null` i korekta, która ją zwiększa, niczego już nie dołoży.
+ */
+export async function czytajZaliczkiBezDnia(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, doDnia: string): Promise<ZaliczkaBezDnia[]> {
+  const przeczytane = await readCompletePagesByKey<WierszCzekajacej>('zaliczki bez dnia wykonania', async ({ afterId, limit, count, head }) => {
+    let q = client
+      .from('invoices')
+      .select(
+        'id, internal_number, ksef_number, issue_date, sale_date, net_total, gross_total, currency, invoice_kind, bez_kwot:fa3_data->>lineAmountTotalsUnknown, zamowienie_brutto:fa3_data->advanceEnvelope->totalContractAmount, ' +
+          'fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt',
+        count ? { count: 'exact', head } : undefined,
+      )
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .or('invoice_kind.eq.advance,invoice_type.eq.ZAL')
+      .eq('ksef_status', 'accepted')
+      .eq('ksef_environment', srodowisko)
+      .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
+    if (afterId !== null) q = q.gt('id', afterId);
+    const w = await q.order('id', { ascending: true }).limit(limit);
+    return { data: w.data as WierszCzekajacej[] | null, count: w.count, error: w.error };
+  });
+  const wiersze = przeczytane.filter((w) => dzienZDat(w.sale_date, w.issue_date) <= doDnia);
+  if (wiersze.length === 0) return [];
+  const { rozliczonaDnia, wykonanaDnia, nieCalaCena } = await zaliczkiOkresowe(
+    client,
+    tenantId,
+    srodowisko,
+    wiersze.map((w) => ({ ...w, invoice_kind: 'advance', advance_invoice_ids: null })),
+    await czytajDniWykonania(client, tenantId),
+  );
+  return wiersze
+    .filter((w) =>
+      zaliczkaCzeka({
+        rodzaj: 'zaliczka',
+        dataWystawienia: w.issue_date,
+        dataSprzedazy: w.sale_date,
+        zaliczkaRozliczonaDnia: rozliczonaDnia.get(w.id) ?? null,
+        // Dzień przy niepełnej cenie daje w ewidencji brak w miesiącu wykonania, więc zaliczka już nie czeka.
+        zaliczkaWykonanaDnia: wykonanaDnia.get(w.id) ?? nieCalaCena.get(w.id) ?? null,
+        fp: isReceiptInvoiceColumns(w.fp_paragon, w.fp),
+      }),
+    )
+    .map((w): ZaliczkaBezDnia => {
+      const [nettoGr, bruttoGr, zamowienieGr] = [String(w.bez_kwot) === 'true' ? null : groszeAlboBrak(w.net_total), groszeAlboBrak(w.gross_total), wartoscZamowieniaGr(w.zamowienie_brutto)];
+      return {
+        id: w.id,
+        numer: numerDokumentu(w, 'bez numeru'),
+        dzien: dzienZDat(w.sale_date, w.issue_date),
+        nettoGr,
+        waluta: waluta(w.currency),
+        zamowienieGr,
+        zImportu: w.invoice_kind !== 'advance',
+        calaCena: zamowienieGr !== null && bruttoGr !== null && bruttoGr >= zamowienieGr,
+        przychodDoGr: nettoGr === null || waluta(w.currency) !== 'PLN' ? null : nettoZamowienia(nettoGr, bruttoGr, zamowienieGr),
+      };
+    })
+    .sort((a, b) => a.dzien.localeCompare(b.dzien) || a.numer.localeCompare(b.numer, 'pl'));
 }

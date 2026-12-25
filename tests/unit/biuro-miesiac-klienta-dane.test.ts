@@ -402,7 +402,8 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
   ])('%s: wiersz „%s”', async (_co, szukany, o) => {
     const d = await czytaj({ expenses: [koszt(10)], invoices: [faktura(60)] }, o);
     expect(wiersz(d, szukany)).toMatchObject({ stan: 'brak', zdanie: expect.stringMatching(/^Nie udało się/) });
-    expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
+    // Bez faktur nie wiadomo, czy są zaliczki bez dnia wykonania, a od nich zależy próg składki zdrowotnej (Z-125).
+    expect(wiersz(d, 'wyliczenie').stan).toBe(o?.padaTabela === 'invoices' ? 'uwaga' : 'ok');
   });
 
   it('awaria odczytu zgód z odpowiedziami jest w błędach wyjątków', async () => {
