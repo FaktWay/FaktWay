@@ -161,8 +161,8 @@ type WierszZapisu = { id: string; expense_id: string; odpowiedz: string | null; 
 interface Zapytanie {
   eq(kolumna: string, wartosc: string): Zapytanie;
   in(kolumna: string, wartosci: readonly string[]): Zapytanie;
-  gte(kolumna: string, wartosc: string): Zapytanie;
-  lte(kolumna: string, wartosc: string): Zapytanie;
+  is(kolumna: string, wartosc: null): Zapytanie;
+  or(warunki: string): Zapytanie;
   gt(kolumna: string, wartosc: string): Zapytanie;
   order(kolumna: string, opcje: { ascending: boolean }): Zapytanie;
   limit(n: number): PromiseLike<{ data: unknown; count: number | null; error: { message: string } | null }>;
@@ -191,21 +191,43 @@ export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, 
   return (await czytajOkres(client, tenantId, od, doDnia)).zakupy;
 }
 
+/** Komplet wierszy firmy albo wyjątek z początkiem `opis`. */
+function czytajWiersze<T extends { id: string }>(
+  client: unknown, tenantId: string, opis: string, tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie,
+): Promise<T[]> {
+  return readCompletePagesByKey<T>(opis, async ({ afterId, limit, count, head }: KeysetPageQuery) => {
+    const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
+    const wynik = await (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
+    return { ...wynik, data: wynik.data as T[] | null };
+  });
+}
+
+/**
+ * Koszty z odpowiedzią „VAT innego kraju” (Z-142): JPK_V7M nie ma ich w ewidencji zakupu (`odmowPrzyZakupieZZagranicy`),
+ * więc nie dają VAT do odliczenia także w Wydatkach i Analizach. Błąd odczytu rzuca, bo bez tej listy kwota byłaby za wysoka.
+ */
+export async function kosztyZObcymVat(client: unknown, tenantId: string): Promise<ReadonlySet<string>> {
+  const zapisy = await czytajWiersze<{ id: string; expense_id: string }>(
+    client, tenantId, 'Nie można odczytać zakupów z zagranicy', 'zakupy_z_zagranicy', 'id, expense_id', (q) => q.eq('odpowiedz', 'obcy_vat'));
+  return new Set(zapisy.map((z) => z.expense_id));
+}
+
 async function czytajOkres(client: unknown, tenantId: string, od: string, doDnia: string): Promise<{ zakupy: ZakupZZagranicy[]; obcyVat: ReadonlySet<string> }> {
   const czytaj = <T extends { id: string }>(tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie) =>
-    readCompletePagesByKey<T>('zakupy z zagranicy', async ({ afterId, limit, count, head }: KeysetPageQuery) => {
-      const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
-      const wynik = await (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
-      return { ...wynik, data: wynik.data as T[] | null };
-    });
+    czytajWiersze<T>(client, tenantId, 'zakupy z zagranicy', tabela, kolumny, zawez);
   // Dzień usługi sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
   const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
-  const [zOkresu, zOdczytu, zapisy] = await Promise.all([
-    czytaj<Wiersz>('expenses', KOLUMNY, (q) => q.gte('issue_date', od).lte('issue_date', doDnia)),
-    czytaj<Wiersz>('expenses', KOLUMNY, (q) => q.gte(DZIEN_Z_ODCZYTU, poprzedni).lte(DZIEN_Z_ODCZYTU, doDnia)),
+  // Jeden odczyt po obu datach (Z-122: Pulpit czyta to przy każdym wejściu); bez dnia usługi zostaje sama data wystawienia. Koszt z datami
+  // po dwóch stronach okresu odrzuca `miesiaceZakupu` niżej. Kosztu z `ksef_invoice_id` `zKsef` nigdy nie uznaje za zakup z zagranicy, bez względu
+  // na `source`. Dwa `or` PostgREST łączy przez AND, jak `filtryOkresuVat`; na bazie: tests/rls-zakup-z-zagranicy.test.ts (kontrola „RLS isolation”).
+  const [zOkresu, zapisy] = await Promise.all([
+    czytaj<Wiersz>('expenses', KOLUMNY, (q) => q
+      .is('ksef_invoice_id', null)
+      .or(`issue_date.gte.${od},${DZIEN_Z_ODCZYTU}.gte.${poprzedni}`)
+      .or(`issue_date.lte.${doDnia},${DZIEN_Z_ODCZYTU}.lte.${doDnia}`)),
     czytaj<WierszZapisu>('zakupy_z_zagranicy', 'id, expense_id, odpowiedz, dzien_uslugi', (q) => q),
   ]);
-  const koszty = new Map([...zOkresu, ...zOdczytu].map((w) => [w.id, w]));
+  const koszty = new Map(zOkresu.map((w) => [w.id, w]));
   // Koszt wystawiony w innym miesiącu, z dniem usługi wpisanym przy koszcie.
   const brakujace = zapisy
     .filter((z) => z.dzien_uslugi !== null && z.dzien_uslugi >= poprzedni && z.dzien_uslugi <= doDnia && !koszty.has(z.expense_id))

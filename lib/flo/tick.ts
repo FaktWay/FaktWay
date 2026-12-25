@@ -28,6 +28,7 @@ import {
   runMissingDocsSweep,
   type ExpenseMissingSources,
 } from '@/lib/flo/functions/expense-missing-producer';
+import { runExpenseVehicleSweep } from '@/lib/flo/functions/expense-vehicle-producer';
 import {
   productionInvoiceMissingSources,
   runMissingInvoiceSweep,
@@ -135,6 +136,13 @@ export interface FloTickSources {
   expenseMissing: ExpenseMissingSources;
   invoiceMissing: InvoiceMissingSources;
   onboarding: OnboardingSources;
+  /** „Do którego auta?” o koszty paliwa w firmach z biurem (Z-137). */
+  pytajOAuta: (
+    tenantIds: readonly string[],
+    now: Date,
+    cap: DailyCap,
+    logger?: JobLogger,
+  ) => Promise<FloSweepResult>;
   /** Wpis w dzwonku o pytaniach od biura, po wszystkich regułach (Z-134). */
   powiadomOPytaniach: (tenantIds: readonly string[], now: Date) => Promise<WynikPytanRano>;
   /**
@@ -214,6 +222,13 @@ const RULES: readonly FloRule[] = [
     kind: 'onboarding.step',
     sweep: ({ tenantIds, now, db, sources, cap, logger }) =>
       runOnboardingSweep(tenantIds, now, db, sources.onboarding, logger, cap),
+  },
+  {
+    // W-05 (Z-137): „do którego auta?” o paliwo klienta biura. Limit pięciu otwartych
+    // pytań o przelew i auto pilnuje `zapytajKlienta` (Z-135).
+    kind: 'expense.vehicle',
+    sweep: ({ tenantIds, now, sources, cap, logger }) =>
+      sources.pytajOAuta(tenantIds, now, cap, logger),
   },
 ];
 
@@ -357,6 +372,7 @@ export function productionTickSources(): FloTickSources {
     expenseMissing: productionExpenseMissingSources(),
     invoiceMissing: productionInvoiceMissingSources(),
     onboarding: productionOnboardingSources(),
+    pytajOAuta: runExpenseVehicleSweep,
     powiadomOPytaniach: powiadomRanoOPytaniach,
   };
 }

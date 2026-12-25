@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getCosts } from '@/lib/dashboard/costs';
 import { exportFixFor } from '@/components/exports/export-fixes';
 import type { Row, Tables } from '@/lib/demo/fake-postgrest';
 import {
@@ -205,9 +206,11 @@ describe('kwoty VAT stycznia', () => {
       const wynik = await vat('2027-01');
       return wynik.ok && wynik.wynik?.ok ? wynik.wynik.naliczonyGr : null;
     };
-    expect(await odliczenie()).toBe(8_000);
+    // Z-142: „VAT do odliczenia” w Wydatkach i Analizach (`getCosts`) to ta sama kwota co P_43.
+    const wydatki = async () => (await getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' })).map((k) => [k.vatDeductible, k.cost, k.outflow]);
+    expect([await odliczenie(), await wydatki()]).toEqual([8_000, [[80, 420, 500]]]);
     zapisz('obcy_vat');
-    expect(await odliczenie()).toBe(0);
+    expect([await odliczenie(), await wydatki()]).toEqual([0, [[0, 420, 500]]]);
     expect((await eksport(false)).expenses).toMatchObject([{ vatAmount: 80, vatDeductibleAmount: 80 }]);
   });
 

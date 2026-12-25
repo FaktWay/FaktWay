@@ -127,6 +127,8 @@ describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () =>
       'app/actions/bank-statement.ts',
       // Każdy wynik inny niż `created` i `updated` kończy skrypt i reset błędem.
       'lib/demo/biuro/pytania.ts',
+      // Poranna reguła o autach: przy `limit` przestaje pytać i wraca następnego dnia (`flo-pytania-o-auto.test.ts`).
+      'lib/flo/functions/expense-vehicle-producer.ts',
       'lib/flo/functions/pytanie-klienta.ts',
     ]);
   });
@@ -273,7 +275,7 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
     expect(karty()).toHaveLength(1);
 
-    const puste = { listTenantIds: async () => [], powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
+    const puste = { listTenantIds: async () => [], pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
     await runFloTick(undefined, NOW, db.client, puste);
     expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
     const [wrocila] = await listOpen(TENANT);
@@ -509,7 +511,6 @@ describe('czyPytanieDoKlienta', () => {
     ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
     ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
     ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
-    // Wykonanie się udało, a nie zamknęła się karta: `flo.tick` oddaje ją jako "approved" (Z-124).
     ['koszt opisany, karta jeszcze otwarta', przeglad, koszt({ is_reviewed: true }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
@@ -529,7 +530,7 @@ describe('czyPytanieDoKlienta', () => {
     const chwila = '2026-11-20T09:00:00.000Z';
     const przerwana = (value: string | null, pola: Record<string, unknown> = {}, opisany = false) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, { status: 'approved', approved_at: chwila, ...pola }), koszt({ is_reviewed: opisany }), NOW,
-        value === null ? [] : [{ created_at: chwila, consumed_at: chwila, snapshot: { input: { value } } }]);
+        value === null ? [] : [{ consumed_at: chwila, snapshot: { input: { value } } }]);
     const odpowiedz = { 'expense.review': 'zgadza_sie', 'expense.rule': 'zawsze_tak' }[kind as string];
     expect(przerwana(odpowiedz ?? 'inne')).toBe(odpowiedz !== undefined);
     expect(przerwana(null)).toBe(false);

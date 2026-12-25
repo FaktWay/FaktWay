@@ -19,6 +19,7 @@ poprzednich. Na ekranach biura wychodzi z tego:
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+Cztery działalności mają wpisane auta i po jednym koszcie paliwa, o który skrypt już pyta, więc poranny przebieg nie dokłada pytań.
 
 Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:
 zdrowotną przy skali i podatku liniowym, a społeczne wszystkim, dopóki stawki ZUS na ten rok nie mają podpisu księgowej.
@@ -117,13 +118,16 @@ usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędz
 ## Reset w tle
 
 To samo przywracanie działa też jako zadanie workera (kolejka `biuro.demo-reset.requested`), bez terminala i bez
-haseł. Przycisk doda ekran „Dane demo” (Z-055). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
+haseł. Uruchamia je przycisk „Zresetuj dane demo” na ekranie „Dane demo” (właściciel biura demo). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
 biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Biuro musi już istnieć: zakłada je skrypt.
 
 - **Działa tylko poza produkcją.** Aplikacja i worker potrzebują `APP_ENV` ze znacznikiem środowiska testowego
   (`lib/security/environment.ts`). Serwer bez znacznika liczy się jak produkcja i zadanie odmawia. Worker potrzebuje też `KSEF_ENV`.
 - **Najwyżej jeden reset naraz.** Drugie zlecenie nie trafia do kolejki. Blokada nie obejmuje skryptu z terminala:
   nie uruchamiaj go w trakcie resetu.
+- **Dawne logo.** Ekran „Dane demo” zapisuje każde logo pod nowym kluczem. Reset po przywróceniu danych usuwa z magazynu
+  wszystkie logo biura demo poza bieżącym. Gdy magazyn nie odpowiada, dane i tak wracają, a pliki usunie następny reset;
+  w logu workera jest wtedy „dawne logo demo zostało w magazynie”.
 - **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
   z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
 - **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia

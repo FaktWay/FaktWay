@@ -35,7 +35,7 @@ import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
 import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
-import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
+import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
@@ -74,9 +74,9 @@ async function wiersze<T = Record<string, unknown>>(tabela: string, kolumny: str
   return data as T[];
 }
 
-type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; payload: Record<string, unknown> };
+type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; approved_at: string | null; payload: Record<string, unknown> };
 const otwarte = async (firmy?: string[]) =>
-  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, payload', firmy)).filter((k) => k.status === 'open');
+  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, approved_at, payload', firmy)).filter((k) => k.status === 'open');
 const tytuly = async () => (await otwarte([KLIENT])).map((k) => k.title).sort();
 const PYTANIA_KLIENTA = ['Przelew 2 300,00 zł. Co to było?', 'Stacja Paliw Kanisterek, 284,60 zł. Do którego auta?'];
 
@@ -191,6 +191,17 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     for (const haslo of Object.values(HASLA)) expect(wyjscie).not.toContain(haslo);
   });
 
+  it('cztery firmy mają wpisane auta (Z-137), a zmienione na pokazie wracają po ponownym uruchomieniu', async () => {
+    const auta = async () => new Map((await wiersze<{ tenant_id: string; auta: string[] }>('biuro_klienci', 'tenant_id, auta')).map((w) => [w.tenant_id, w.auta]));
+    const wpisane = new Map(FIRMY.map((f, nr) => [f, autaFirmy(nr)]));
+    expect([...wpisane.values()].filter((a) => a.length > 1)).toHaveLength(4);
+    expect(await auta()).toEqual(wpisane);
+    for (const tenant_id of [KLIENT, SPOLKA]) expect((await admin.from('biuro_klienci').update({ auta: ['Inne'] }).eq('tenant_id', tenant_id)).error).toBeNull();
+    await uruchom([]);
+    expect(await auta()).toEqual(wpisane);
+    expect(await stany()).toEqual(STANY);
+  });
+
   it('konto klienta jest właścicielem tylko tej jednej firmy', async () => {
     const { data } = await admin.from('memberships').select('organization_id, role, status').eq('user_id', KLIENT_ID);
     expect(data).toEqual([{ organization_id: KLIENT, role: 'owner', status: 'active' }]);
@@ -267,7 +278,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     await uruchom([]);
     const karty = await otwarte();
     expect(karty).toHaveLength(Object.values(PYTANIA_FIRM).flat().length);
-    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
+    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id, is_reviewed', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
     for (const k of karty) {
       const koszt = koszty.get(String(k.payload.expenseId));
       const zaTrzystaDni = new Date(Date.now() + 300 * 86_400_000);

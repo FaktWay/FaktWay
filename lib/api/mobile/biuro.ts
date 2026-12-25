@@ -6,10 +6,10 @@ import * as Sentry from '@sentry/nextjs';
 import { NextResponse } from 'next/server';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
-import type { BiuroOdpowiedz } from '@/lib/api/mobile/kontrakt-biuro';
+import { LOGO_CIEMNE_TLO_HEADER, type BiuroOdpowiedz } from '@/lib/api/mobile/kontrakt-biuro';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { czytajBiuroKlienta, type BiuroKlienta } from '@/lib/biuro/biuro-klienta';
-import { detectLogoFormat } from '@/lib/pdf/logo-obraz';
+import { detectLogoFormat, logoGinieNaBialym } from '@/lib/pdf/logo-obraz';
 import { LOGO_CONTENT_TYPE } from '@/lib/storage/logo';
 import { czytajLogoBiura } from '@/lib/storage/logo-biura';
 
@@ -85,8 +85,14 @@ export async function officeLogoForMobile(caller: MobileCaller, request: Request
   // Typ z bajtów, nie z nazwy pliku: nic innego niż PNG i JPG nie wychodzi jako obrazek.
   const format = detectLogoFormat(bajty);
   if (!format) throw new Error('biuro_logo: plik nie jest obrazkiem PNG ani JPG');
+  // Liczone tylko przy pełnej odpowiedzi: telefon pobiera obrazek raz na sesję, a znane logo kończy się wyżej na 304.
   return new NextResponse(new Uint8Array(bajty), {
     status: 200,
-    headers: { ...headers, 'Content-Type': LOGO_CONTENT_TYPE[format], 'Content-Length': String(bajty.length) },
+    headers: {
+      ...headers,
+      'Content-Type': LOGO_CONTENT_TYPE[format],
+      'Content-Length': String(bajty.length),
+      ...(logoGinieNaBialym(bajty) ? { [LOGO_CIEMNE_TLO_HEADER]: '1' } : {}),
+    },
   });
 }

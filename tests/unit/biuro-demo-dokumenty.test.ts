@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { miesiaceDemo } from '@/lib/biuro/dane-demo';
+import { shiftMonth } from '@/lib/expenses/month';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { zWiersza } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -8,7 +10,7 @@ import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@
 import {
   dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
 } from '@/lib/demo/biuro/dokumenty';
-import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
+import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -62,6 +64,20 @@ describe('miesiąc demo', () => {
   it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {
     expect(miesiacDemo(undefined, TERAZ)).toBe('2026-11');
     expect(miesiacDemo('2026-04', TERAZ)).toBe('2026-04');
+  });
+
+  it('ekran „Dane demo” podaje dokładnie te miesiące, które reset przyjmuje i dla których ma składki', () => {
+    expect(miesiaceDemo(TERAZ)).toEqual(['2026-11', '2026-10', '2026-09', '2026-08', '2026-07', '2026-06', '2026-05', '2026-04']);
+    // Za kilka lat ogranicza je już tylko tabela składek, a pierwszy miesiąc wynika z profilu firm.
+    const pozniej = new Date('2028-06-15T12:00:00Z');
+    const wszystkie = Array.from({ length: 36 }, (_, i) => shiftMonth('2025-06', i)).filter((m) => {
+      try {
+        return SPOLECZNE_DEMO.some((k) => k.od <= miesiacDemo(m, pozniej) && m <= k.do);
+      } catch {
+        return false;
+      }
+    });
+    expect(miesiaceDemo(pozniej).reverse()).toEqual(wszystkie);
   });
 
   it.each(['2026-03', '2026-12', '2027-01', '2026-13', '2026-1', '11-2026', ''])('odrzuca %j', (raw) => {
@@ -244,6 +260,17 @@ describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
     expect(rodzaje).toHaveLength(8);
     for (const r of rodzaje) expect(r.filter((x) => x === 'payment.unknown' || x === 'expense.vehicle')).toHaveLength(1);
     expect(rodzaje.filter((r) => r.includes('expense.rule'))).toEqual([['expense.review', 'expense.rule', 'payment.unknown']]);
+  });
+
+  it('cztery firmy mają wpisane auta i po jednym koszcie paliwa, tym z pytania, więc poranny przebieg nie dołoży im nic (Z-137)', () => {
+    const zAutami = FIRMY_DEMO.flatMap((_, nr) => (autaFirmy(nr).length > 0 ? [nr] : []));
+    expect(zAutami).toEqual([NR_KLIENTA, 16, 26, 31]);
+    for (const nr of zAutami) {
+      const d = dokumentyFirmy(nr, MIESIAC, 'test');
+      const oAuto = d.pytania.flatMap((p) => (p.rodzaj === 'expense.vehicle' ? [p] : []));
+      expect(oAuto.map((p) => p.pojazdy)).toEqual([autaFirmy(nr)]);
+      expect(d.koszty.filter((k) => k.category_label === 'Paliwo').map((k) => k.id)).toEqual([oAuto[0]!.kosztId]);
+    }
   });
 
   it('każda zapłacona faktura klienta ma wpłatę i wpływ z wyciągu na tę samą kwotę, a inne firmy nie mają ich wcale', () => {

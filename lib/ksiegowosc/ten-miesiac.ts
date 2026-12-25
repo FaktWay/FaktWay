@@ -67,7 +67,8 @@ export const NAZWY_ROZLICZEN: Readonly<Record<RodzajRozliczenia, string>> = {
  */
 export type VatWejscie =
   | { ok: true; wynik: WynikVat; nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } }
-  | { ok: false; brak: string; nadwyzkaNieznana: boolean };
+  /** `powodNadwyzki` (Z-141): przez jaki miesiąc i dokument nadwyżka jest nieznana. */
+  | { ok: false; brak: string; nadwyzkaNieznana: boolean; powodNadwyzki?: { miesiac: string; tresc: string } };
 
 /** VAT w wyniku miesiąca: dla kafla, podpisu i pola nadwyżki na ekranie. */
 export interface VatWyniku {
@@ -75,6 +76,7 @@ export interface VatWyniku {
   nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
   /** Brak, bo nadwyżka z poprzedniej deklaracji jest nieznana (ekran pokazuje pole). */
   nadwyzkaNieznana: boolean;
+  powodNadwyzki?: { miesiac: string; tresc: string };
 }
 
 /** Zapłacona wersja rozliczenia (status `zaplacone`). */
@@ -490,7 +492,8 @@ function pozycjaVat(v: VatWejscie, termin: Termin | null): PozycjaMiesiaca {
 }
 
 function vatWyniku(v: VatWejscie): VatWyniku {
-  return v.ok ? { wynik: v.wynik, nadwyzka: v.nadwyzka, nadwyzkaNieznana: false } : { wynik: null, nadwyzka: null, nadwyzkaNieznana: v.nadwyzkaNieznana };
+  if (v.ok) return { wynik: v.wynik, nadwyzka: v.nadwyzka, nadwyzkaNieznana: false };
+  return { wynik: null, nadwyzka: null, nadwyzkaNieznana: v.nadwyzkaNieznana, ...(v.powodNadwyzki ? { powodNadwyzki: v.powodNadwyzki } : {}) };
 }
 
 type Przyrost = ReturnType<typeof przyrostyZaplat>[number];

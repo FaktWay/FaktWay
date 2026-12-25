@@ -10,6 +10,9 @@ import { dzienSlownie } from './dzien-slownie';
  * tylko on. `dzis` to dzień w Polsce (RRRR-MM-DD): w dniu terminu termin jeszcze nie minął.
  */
 
+/** Nikt spoza biura nie ma dostępu do firmy (Z-145). To samo zdanie w oknie „Wyślij klientom” i na stronie klienta. */
+export const BEZ_KONTA = 'Po stronie klienta nikt nie ma jeszcze konta w FaktWay. Kwoty zobaczy, gdy je założy.';
+
 /** Zdanie przy jednej składce na stronie klienta. `teraz`: kwota, która idzie dziś do zatwierdzenia. */
 export function zdanieOKwocieKlienta(k: BiuroKwotaRow | undefined, teraz: PozycjaSkladki, biuroId: string, dzis: string): string {
   if (!k?.wyslano_o) return 'Klient nie ma jeszcze tej kwoty.';

@@ -28,7 +28,7 @@ const TERMIN = { rodzaj: 'zus' as const, nominalny: '2026-12-20', faktyczny: '20
 const pozycja = (rodzaj: RodzajRozliczenia, kwotaGr: number, z: Partial<PozycjaPoliczona> = {}): PozycjaZeSkrotem => ({
   ok: true, rodzaj, kwotaGr, termin: TERMIN, wejscia: {}, wejsciaHash: 'a'.repeat(64), ...(rodzaj === 'zus_spoleczne' ? { spoleczneBezFpGr: kwotaGr } : {}), ...z,
 });
-const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [], przychodOdStycznia: { stan: 'znany' } }) as unknown as DaneMiesiaca;
+const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [], przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } }) as unknown as DaneMiesiaca;
 const znajdz = (lista: PozycjaKlienta[], rodzaj: PozycjaKlienta['rodzaj']) => lista.find((p) => p.rodzaj === rodzaj);
 
 const SKLADKI = [pozycja('zus_spoleczne', 42_086), pozycja('zdrowotna', 49_835)];

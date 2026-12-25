@@ -77,6 +77,11 @@ export type DaneMiesiaca = {
    * „tak” bez kwoty, więc nie czeka na podpis sekcji, księgi ani VAT. Przy innym etapie pola nie ma: przypomnienie zawsze je wymienia.
    */
   brakSkladekSpolecznych?: true;
+  /**
+   * Tylko dla karty „Odłóż na podatek” (Z-122): VAT bez kwoty i powód, który widzi odbiorca: ze strony VAT, a w miesiącu biura zdanie o biurze. Osobne pole,
+   * bo przy brakach wszystkich sekcji miesiąc kończy się bez pozycji VAT. Nieznanej nadwyżki tu nie ma: kwotę daje jej wpisanie.
+   */
+  vatWstrzymany?: string;
 } & (
   | {
       ok: true;
@@ -84,6 +89,11 @@ export type DaneMiesiaca = {
       pozycje: PozycjaZeSkrotem[];
       /** Skrót wartości parametrów (bez opisów), do audytu i kolumny `parametry_wersja`. */
       parametryWersja: string;
+      /**
+       * Z-141: VAT ma tę samą kwotę co ostatnia wersja, ale nadwyżkę, która bez wpisu klienta byłaby nieznana, właśnie wpisał klient.
+       * Zatwierdza się wtedy mimo tego samego skrótu: bez nowej wersji program pytałby o nią przy każdym otwarciu i w kolejnym miesiącu.
+       */
+      wpisanaNadwyzkaDoZapisania?: true;
       /** Wszystkie wersje rozliczeń tego miesiąca, rosnąco. */
       rozliczenia: Rozliczenie[];
       /** Zapłaty spoza wyliczenia (K7.2): zapłacone w tym miesiącu i jeszcze bez daty zapłaty. */
@@ -219,6 +229,8 @@ export interface OpcjeMiesiaca {
   odbiorca?: OdbiorcaKwot;
   /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
+  /** Tylko karta „Odłóż na podatek”: dokłada `vatWstrzymany`. */
+  dlaKarty?: true;
 }
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
@@ -249,14 +261,14 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
 
-  const { d7, dlaBiura, pytanieOVat, vat, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
-  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
+  const { d7, dlaBiura, pytanieOVat, vat, powodVat, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient', dlaKarty: opcje.dlaKarty });
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane, ...powodVat };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...powodVat, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const wynik = policz(vat, ksiegi.wejscie);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane, ...powodVat };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
@@ -269,15 +281,37 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   zglosAlarmy(kontrola.alarmy, { tenantId, straznik: 'ten-miesiac' });
   const sprawdzony = bezKwot(bezD7, new Set(kontrola.alarmy.map((a) => a.rodzaj)), kontrola.pozycje);
 
+  const pozycje = kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz));
+
   return {
     ok: true,
     wynik: sprawdzony,
-    pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
+    pozycje,
+    ...(await wpisanaNadwyzka(client, tenantId, miesiac, pozycje, wiersze.rozliczenia)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
+    ...powodVat,
     ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie) }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
+}
+
+/**
+ * Pole `wpisanaNadwyzkaDoZapisania`. Drugi odczyt VAT, bez wpisu klienta, jest tylko przy kwotach równych ostatniej wersji:
+ * zwykły miesiąc ma nadwyżkę także bez wpisu, więc nic się w nim nie zmienia. Nieudany odczyt niczego nie dokłada, a kwoty
+ * z wpisem klienta zostają (wpis w Sentry robi `czytajVat`).
+ */
+async function wpisanaNadwyzka(
+  client: SupabaseClient,
+  tenantId: string,
+  miesiac: string,
+  pozycje: readonly PozycjaZeSkrotem[],
+  rozliczenia: readonly Rozliczenie[],
+): Promise<{ wpisanaNadwyzkaDoZapisania?: true }> {
+  const vat = pozycje.find((p) => p.rodzaj === 'vat');
+  if (!vat?.ok || vat.szczegoly?.zrodloNadwyzki !== 'klient' || aktualne(rozliczenia).get('vat')?.wejsciaHash !== vat.wejsciaHash) return {};
+  const bezWpisu = await czytajVat(client, tenantId, miesiac, null);
+  return bezWpisu.ok && !bezWpisu.nadwyzka ? { wpisanaNadwyzkaDoZapisania: true } : {};
 }
 
 /** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy, i sprzedaż poza składką zdrowotną. */
@@ -349,7 +383,7 @@ function sekcjeMiesiaca(miesiac: string, forma: WersjaProfilu['forma']): [Rodzaj
  * Co zobaczy odbiorca: braki D7 i zasady biura przy pozycjach (`d7`) oraz VAT przed zasłonięciem (`pytanieOVat`) i po nim
  * (`vat`). `bezKsiag`: żadnej pozycji nie da się pokazać, więc miesiąc kończy się na tych brakach, bez czytania ksiąg.
  */
-async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaProfilu['forma']; brakPodpisu: BrakPodpisu; daneVat: DaneVat | null; odbiorca: OdbiorcaKwot }) {
+async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaProfilu['forma']; brakPodpisu: BrakPodpisu; daneVat: DaneVat | null; odbiorca: OdbiorcaKwot; dlaKarty?: true }) {
   const { tenantId, miesiac, odbiorca } = d;
   const sekcje = sekcjeMiesiaca(miesiac, d.forma);
   const d7 = new Map<RodzajRozliczenia, string>();
@@ -370,8 +404,9 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, brakOdBiura);
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
+  const powodVat = d.dlaKarty && vat && !vat.ok && !vat.nadwyzkaNieznana ? { vatWstrzymany: vat.brak } : {};
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
-  return { d7, dlaBiura, pytanieOVat, vat, bezKsiag };
+  return { d7, dlaBiura, pytanieOVat, vat, powodVat, bezKsiag };
 }
 
 /** Zapłacone rozliczenia jako płatności dla silnika (odliczenia liczą się po dniu zapłaty). */
@@ -450,8 +485,9 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
   if (!d.nadwyzka || !d.wynik) {
     return {
       ok: false,
-      brak: `${brakNadwyzki(d.miesiac)} Kwotę wpisuje się przy tej pozycji; po zatwierdzeniu miesiąca kolejny bierze nadwyżkę z tego rozliczenia.`,
+      brak: `${brakNadwyzki(d.miesiac, d.powodNadwyzki)} Kwotę wpisuje się przy tej pozycji; po zatwierdzeniu miesiąca kolejny bierze nadwyżkę z tego rozliczenia.`,
       nadwyzkaNieznana: true,
+      ...(d.powodNadwyzki ? { powodNadwyzki: d.powodNadwyzki } : {}),
     };
   }
   if (!d.wynik.ok) return { ok: false, brak: d.wynik.brak, nadwyzkaNieznana: false };
@@ -561,10 +597,13 @@ export const PO_KONCU_MIESIACA = 'Miesiąc zatwierdza się po jego zakończeniu,
 /** Czy miesiąc już się skończył (zatwierdza się dopiero wtedy). */
 export const miesiacZakonczony = (miesiac: string, dzis: string) => monthRange(miesiac).to < dzis;
 
-/** Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja. */
+/** Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja i VAT z `wpisanaNadwyzkaDoZapisania`. */
 export function doZatwierdzenia(dane: Extract<DaneMiesiaca, { ok: true }>): PozycjaPoliczona[] {
   const ostatnie = aktualne(dane.rozliczenia);
-  return dane.pozycje.filter((p): p is PozycjaPoliczona => p.ok && ostatnie.get(p.rodzaj)?.wejsciaHash !== p.wejsciaHash);
+  return dane.pozycje.filter(
+    (p): p is PozycjaPoliczona =>
+      p.ok && (ostatnie.get(p.rodzaj)?.wejsciaHash !== p.wejsciaHash || (p.rodzaj === 'vat' && dane.wpisanaNadwyzkaDoZapisania === true)),
+  );
 }
 
 /**

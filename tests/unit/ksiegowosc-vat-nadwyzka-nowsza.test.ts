@@ -59,7 +59,8 @@ const wrzesien = (p62Gr: number, zatwierdzoneO: string, wersja = 1) => ({
   okres: '2026-09-01',
   wersja,
   zatwierdzone_o: zatwierdzoneO,
-  migawka: { wejscia: { nadwyzkaNaNastepnyGr: p62Gr } },
+  // P_39 ma każde zatwierdzenie VAT; bez niej wrzesień sam nie miałby kwoty (Z-141).
+  migawka: { wejscia: { nadwyzkaPoprzedniaGr: 0, nadwyzkaNaNastepnyGr: p62Gr } },
 });
 const pazdziernik = (p39Gr: number, zatwierdzoneO: string, wersja = 1) => ({
   okres: '2026-10-01',

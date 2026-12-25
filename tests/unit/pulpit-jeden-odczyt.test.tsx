@@ -640,7 +640,7 @@ describe('izolacja błędów: strażnik zabiera tylko kartę, której okno obejm
 });
 
 describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
-  it('dane przykładowe: sprzedaż jednym odczytem — 16 zapytań zamiast 27 (wzrost wymaga świadomej zmiany)', async () => {
+  it('dane przykładowe: sprzedaż jednym odczytem — 19 zapytań zamiast 27 (wzrost wymaga świadomej zmiany)', async () => {
     const { zapytania } = await renderuj(scenariusz('dane przykładowe jako prawdziwe'));
     expect(licznik(zapytania).rodzaje).toEqual({
       // Wspólny odczyt sprzedaży: jedna strona i jeden odczyt faktur bez środowiska (dawniej 7 stron i 7 COUNT).
@@ -651,14 +651,16 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
       // Poza sesją 19: koszty (E10), należności, ustawienia firmy (VAT w karcie i w kosztach), tryb danych.
       // Należności po odwołaniu D-W (02.11.2026) świadomie +1: `getReceivables` czyta trzy razy
       // (otwarte faktury, korekty, faktury rozliczające), a wpływy od dziś (E11) dwa razy.
-      koszty: 5,
+      // Z-122 świadomie +2: miesiące bez kwoty VAT (+3: koszty, odpowiedzi przy nich i samochody), zwolnienie z VAT raz (−1).
+      koszty: 6,
       należności: 3,
-      firma: 2,
+      firma: 1,
       'historia KSeF': 1,
-      // Z-093 świadomie +1: samochody z innego kraju UE nie są kosztem.
-      inne: 1,
+      // Z-093: koszty pytają o samochody z innego kraju UE po swoim odczycie, więc osobno od Z-122.
+      // Z-142 świadomie +1: koszty z odpowiedzią „VAT innego kraju” (naraz z samochodami, więc bez dłuższego czekania).
+      inne: 4,
     });
-    expect(zapytania).toHaveLength(16);
+    expect(zapytania).toHaveLength(19);
   });
 
   it('mikrofirma 40 FV/mies.: 36 → 23 zapytań; licznik COUNT tylko na pierwszej stronie i raz na końcu', async () => {
@@ -671,8 +673,8 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
     expect(rodzaje['strażnik środowiska (COUNT)']).toBeUndefined();
     // Pozycje: paczki po 100 faktur (długość adresu), do czterech naraz — liczba bez zmian, czas krótszy.
     expect(rodzaje.pozycje).toBe(6);
-    // Z-093 świadomie +1: samochody z innego kraju UE.
-    expect(zapytania).toHaveLength(28);
+    // Z-093 świadomie +1: samochody z innego kraju UE. Z-122 świadomie +2 i Z-142 świadomie +1, jak wyżej.
+    expect(zapytania).toHaveLength(31);
     // Strony 2 i 3 wspólnego odczytu idą po kluczu, bez COUNT.
     const strony = zapytania.filter(czyOdczytSprzedazy);
     expect(strony.map((z) => [z.count, z.calls.some(([m]) => m === 'gt'), z.calls.some(([m]) => m === 'range')]))

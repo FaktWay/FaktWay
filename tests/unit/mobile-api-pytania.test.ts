@@ -317,7 +317,7 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
   function przerwana(karta: CreateProposalInput, input: Record<string, unknown> | null, pola: Partial<FloProposalRow> = {}): FloProposalRow {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wiersz = dodajKarte(karta, { status: 'approved', approved_at: chwila, ...pola });
-    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wiersz.id, consumed_at: chwila, snapshot: { input } });
+    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wiersz.id, consumed_at: chwila, snapshot: { input, clickedAt: '2026-12-20T08:59:59.990Z' } });
     return wiersz;
   }
   const ZGADZA_SIE = [{ id: 'zgadza_sie', etykieta: 'Zgadza się' }];
@@ -344,9 +344,17 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
   it('zgoda bez pary z chwilą na karcie: liczy się poprzednia zużyta albo jeszcze niezużyta, a karta bez żadnej zgody się nie pokazuje', async () => {
     przerwana(regula(), { value: 'zawsze_tak' }, { approved_at: '2026-12-20T09:30:00.000Z' });
     przerwana(przeglad(dodajKoszt()), { value: 'zgadza_sie' });
-    Object.assign(baza.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T08:59:59.900Z' });
+    baza.flo_approvals.at(-1)!.consumed_at = null;
     dodajKarte(przeglad(dodajKoszt()), { status: 'approved', approved_at: '2026-12-20T09:30:00.000Z' });
     expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }], ZGADZA_SIE]);
+  });
+
+  it('zgoda unieważniona później niż przejęcie karty nie zasłania tej, która kartę zatwierdziła', async () => {
+    const karta = przerwana(przeglad(dodajKoszt()), { value: 'zgadza_sie' });
+    baza.flo_approvals.push({
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, consumed_at: '2026-12-20T09:10:00.000Z', snapshot: { input: { value: 'col_10' } },
+    });
+    expect(await przyciski()).toEqual([ZGADZA_SIE]);
   });
 
   it('koszt już opisany, a nie zamknęła się tylko karta: klient nie dostaje tego pytania drugi raz', async () => {

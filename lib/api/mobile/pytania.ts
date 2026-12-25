@@ -28,12 +28,11 @@ import { isUuid } from '@/lib/supabase/active-org';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 /**
- * Pytania od biura w aplikacji klienta (Z-007): otwarte karty, które są pytaniem do
- * klienta według `czyPytanieDoKlienta`, czyli te same, które biuro widzi jako
- * czekające (strona klienta, „Dziś” i tablica). Tylko odczyt; odpowiedź to Z-052.
+ * Pytania od biura w aplikacji klienta (Z-007): karty, które czekają na klienta według
+ * `czyPytanieDoKlienta`. Tylko odczyt; odpowiedź to Z-052.
  *
- * Zgoda, której wykonanie się nie udało (`approved`, Z-124), wraca na listę z odpowiedzią, którą
- * telefon może domknąć (`domykaZgode`). Karty bez takiej odpowiedzi nie liczy też biuro ani powiadomienie.
+ * Zgoda, której wykonanie się nie udało (`approved`), wraca na listę z odpowiedzią, którą telefon może
+ * domknąć (`domykaZgode`). Tak samo liczy ją powiadomienie i ekrany biura.
  *
  * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
  * dlatego nie wychodzą do klienta (D13).

@@ -84,7 +84,13 @@ function currencyTrace(row: Row): Json | null {
   };
 }
 
-export function toApiExpense(row: Row, ksefInvoiceCurrency: string | null | undefined): ApiExpense {
+/** Fakty spoza tabeli kosztów (Z-142): samochód z innego kraju UE (Z-093) i VAT innego kraju na dokumencie (Z-101). */
+export interface ExpenseTaxFacts {
+  euVehicle: boolean;
+  foreignVat: boolean;
+}
+
+export function toApiExpense(row: Row, ksefInvoiceCurrency: string | null | undefined, facts: ExpenseTaxFacts): ApiExpense {
   const issueDate = String(row.issue_date);
   return {
     id: String(row.id),
@@ -99,9 +105,10 @@ export function toApiExpense(row: Row, ksefInvoiceCurrency: string | null | unde
     net_amount: text(row.net_amount) ?? '0.00',
     vat_amount: text(row.vat_amount) ?? '0.00',
     gross_amount: text(row.gross_amount) ?? '0.00',
-    vat_deductible_amount: text(row.vat_deductible_amount) ?? '0.00',
+    // Samochód z UE nie wchodzi do KPiR ani do VAT, a VAT innego kraju nie wchodzi tylko do VAT (`getCosts`).
+    vat_deductible_amount: facts.euVehicle || facts.foreignVat ? '0.00' : text(row.vat_deductible_amount) ?? '0.00',
     vat_rate: text(row.vat_rate),
-    deductible: row.is_deductible === true,
+    deductible: row.is_deductible === true && !facts.euVehicle,
     review_status: row.is_reviewed === true ? 'reviewed' : 'unreviewed',
     category: text(row.category_label),
     kpir_column: text(row.kpir_column),
@@ -162,6 +169,27 @@ async function ksefInvoiceCurrencies(db: SupabaseClient, rows: Row[]): Promise<M
   return out;
 }
 
+/**
+ * Fakty podatkowe z 00291 (RPC sprawdza firmę i zakres klucza). Oddaje wiersz dla każdego kosztu, więc brak
+ * wiersza to nieudany odczyt, a nie „zwykły koszt”: trasa zwraca błąd, zamiast podać samochód jako koszt.
+ */
+async function expenseTaxFacts(db: SupabaseClient, rows: Row[]): Promise<(id: string) => ExpenseTaxFacts> {
+  const out = new Map<string, ExpenseTaxFacts>();
+  if (rows.length > 0) {
+    const { data, error } = await db.rpc('api_expense_tax_facts', { p_expense_ids: rows.map((row) => String(row.id)) });
+    if (error) throw new ApiUpstreamError('expenses.tax_facts');
+    for (const entry of (data ?? []) as { expense_id: unknown; eu_vehicle: unknown; foreign_vat: unknown }[]) {
+      if (typeof entry.eu_vehicle !== 'boolean' || typeof entry.foreign_vat !== 'boolean') continue;
+      out.set(String(entry.expense_id), { euVehicle: entry.eu_vehicle, foreignVat: entry.foreign_vat });
+    }
+  }
+  return (id) => {
+    const facts = out.get(id);
+    if (!facts) throw new ApiUpstreamError('expenses.tax_facts');
+    return facts;
+  };
+}
+
 export async function listExpenses(db: SupabaseClient, tenantId: string, query: ExpenseListQuery): Promise<ApiPage<ApiExpense>> {
   let request = db.from('expenses').select(EXPENSE_SELECT).eq('tenant_id', tenantId);
   if (query.reviewStatus) request = request.eq('is_reviewed', query.reviewStatus === 'reviewed');
@@ -176,8 +204,8 @@ export async function listExpenses(db: SupabaseClient, tenantId: string, query: 
 
   const rows = (data ?? []) as unknown as Row[];
   const page = rows.slice(0, query.limit);
-  const currencies = await ksefInvoiceCurrencies(db, page);
-  const items = page.map((row) => toApiExpense(row, currencies.get(String(row.id))));
+  const [currencies, factsOf] = await Promise.all([ksefInvoiceCurrencies(db, page), expenseTaxFacts(db, page)]);
+  const items = page.map((row) => toApiExpense(row, currencies.get(String(row.id)), factsOf(String(row.id))));
   const last = items.at(-1);
   return {
     data: items,

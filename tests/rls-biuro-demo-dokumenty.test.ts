@@ -117,7 +117,7 @@ async function policz(miesiac: string): Promise<Record<string, number>> {
   m.klient = await klientFirmyZSesji(sesja, environment!);
   return policzStany(await stanyBiura(sesja, miesiac, TERAZ));
 }
-/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DOMYSLNY`); 23. dzień następnego miesiąca. */
+/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DEMO_DOMYSLNY`); 23. dzień następnego miesiąca. */
 const TERAZ = new Date(`${shiftMonth(MIESIAC, 1)}-23T12:00:00Z`);
 const TERMIN = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!.faktyczny;
 const STANY = {

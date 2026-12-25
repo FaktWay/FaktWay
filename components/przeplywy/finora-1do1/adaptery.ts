@@ -234,7 +234,7 @@ export function podatekProps(estimate: TaxEstimate, tryb: TrybDanych): Pierscien
         : estimate.label.replace('Szac. podatek', 'Szacunek PIT'),
     pct: STAWKA_LINIOWA,
     lines: [`${STAWKA_LINIOWA}%`, formatPlCompactMoney(estimate.amount), 'do odłożenia'],
-    caption: 'Szacunek: liniowy, bez ZUS',
+    caption: 'Szacunek: liniowy, bez ZUS i VAT',
   };
 }
 
@@ -257,7 +257,7 @@ const BEZ_PROFILU = /nie ma ustawień podatkowych/;
  * Firma w pilotażu księgowości (K5, D13): szacunek z modułu za bieżący
  * miesiąc (podatek, składki społeczne, zdrowotna, a przy czynnym VAT także VAT, K7.1) zamiast 19 % liniowego.
  * W środku udział w przychodzie miesiąca, kwota i „do odłożenia”. Bez kwot
- * (brak profilu, parametry czekające na księgową, D7) karta mówi, dlaczego.
+ * (wstrzymany VAT, brak profilu, parametry czekające na księgową, D7) karta mówi, dlaczego: brak to nie „0 zł” (Z-122).
  * Kwota ma podpis jak na stronie „Ten miesiąc” (NZ-TRESC-02), z rokiem
  * miesiąca szacunku i, w styczniu przy skali i liniowym, rokiem składkowym zdrowotnej.
  */
@@ -267,11 +267,12 @@ export function odlozycProps(w: Odlozyc): PierscienDane {
     return {
       title: 'Odłóż na podatek',
       subtitle,
+      // Pusty łuk; napisy są w `lines`, także w aplikacji.
       pct: 0,
-      lines: ['0%', formatPlCompactMoney(0), 'bez szacunku'],
-      caption: w.braki.some((b) => BEZ_PROFILU.test(b))
+      lines: ['', 'Brak kwoty', 'bez szacunku'],
+      caption: w.vatWstrzymany ?? (w.braki.some((b) => BEZ_PROFILU.test(b))
         ? 'Bez ustawień podatkowych nie liczymy szacunku.'
-        : 'Szacunku jeszcze nie liczymy; powód jest w „Ten miesiąc”.',
+        : 'Szacunku jeszcze nie liczymy; powód jest w „Ten miesiąc”.'),
     };
   }
   const pct = w.przychodGr && w.przychodGr > 0 ? Math.round((w.kwotaGr / w.przychodGr) * 100) : 0;

@@ -51,6 +51,7 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
 }));
 
 import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
+import { GET } from '@/app/api/mobile/v1/biuro/pytania/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -367,7 +368,7 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wynik = dodajKarte(karta, { status: 'approved', approved_at: chwila, approved_by: SUB.owner });
     db.tables.flo_approvals.push({
-      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input, clickedAt: '2026-12-20T08:59:59.990Z' }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
     });
     return wynik;
   }
@@ -382,6 +383,31 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(db.tables.categorization_rules).toHaveLength(1);
   });
 
+  it('wykonawca pada po zużyciu zgody: pytanie wraca na listę, ta sama odpowiedź opisuje koszt, a potem lista jest pusta', async () => {
+    const lista = async () => {
+      const r = await GET(new Request('https://app.example.test/api/mobile/v1/biuro/pytania', { headers: { 'x-active-org': ORG_A, authorization: `Bearer ${token('owner')}` } }));
+      return ((await r.json()) as { pytania: { id: string; wersja: string; odpowiedzi: { id: string }[] }[] }).pytania;
+    };
+    const kosztId = dodajKoszt();
+    const karta = structuredClone(dodajKarte(przeglad(kosztId)));
+    let padl = false;
+    m.przedZapisem = () => {
+      if (padl || wiersz(karta.id).status !== 'executing' || !db.tables.flo_approvals.some((z) => z.consumed_at !== null)) return;
+      padl = true;
+      throw new Error('baza nie odpowiada');
+    };
+    expect((await odpowiedz(karta, 'zgadza_sie')).status).toBe(503);
+    expect(padl).toBe(true);
+    expect(wiersz(karta.id).status).toBe('approved');
+
+    const [pytanie, ...reszta] = await lista();
+    expect(reszta).toEqual([]);
+    expect(pytanie).toMatchObject({ id: karta.id, wersja: proposalApprovalVersion(karta), odpowiedzi: [{ id: 'zgadza_sie' }] });
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: true });
+    expect(await lista()).toEqual([]);
+  });
+
   it('ponowienie przerwane przed zużyciem zgody (Z-124): liczy się poprzednia zgoda, więc telefon dalej domyka pytanie', async () => {
     const karta = przerwana(regula(), { value: 'zawsze_tak' });
     // Przejęcie wpisało nową chwilę, a zgoda się nie zużyła: żadna nie ma czasu z karty.
@@ -390,10 +416,10 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(wiersz(karta.id).status).toBe('done');
   });
 
-  /** Proces padł między przejęciem karty a zużyciem zgody: zgoda powstaje wcześniej, więc jest, tylko niezużyta. */
+  /** Zegar bazy spieszy się tu o 15 ms względem zegara aplikacji: `created_at` jest późniejsze niż `approved_at`. Proces padł między przejęciem karty a zużyciem zgody: zgoda powstaje wcześniej, więc jest, tylko niezużyta. */
   function przerwanaPrzedZuzyciem(karta: Parameters<typeof dodajKarte>[0], input: FloApproveInput | null): FloProposalRow {
     const wynik = przerwana(karta, input);
-    Object.assign(db.tables.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T08:59:59.900Z' });
+    Object.assign(db.tables.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T09:00:00.015Z' });
     return wynik;
   }
 

@@ -356,6 +356,47 @@ describe.skipIf(!hasDatabase)('00181: klucze API i rola api_key_client na prawdz
     expect(await ids(expensesOnly.from('expenses').select('id'))).toEqual([EXP_KSEF, EXP_MANUAL].sort());
   });
 
+  it('Z-142: fakty podatkowe (00291) tylko dla firmy klucza z zakresem expenses:read; samochód z UE i obcy VAT w liście kosztów', async () => {
+    const wszystkie = { p_expense_ids: [EXP_KSEF, EXP_MANUAL, EXP_OTHER] };
+    const fakty = async (db: SupabaseClient) => {
+      const { data, error } = await db.rpc('api_expense_tax_facts', wszystkie);
+      if (error) throw new Error(error.message);
+      return Object.fromEntries((data as { expense_id: string; eu_vehicle: boolean; foreign_vat: boolean }[]).map((f) => [f.expense_id, [f.eu_vehicle, f.foreign_vat]]));
+    };
+    const manual = async () => {
+      const query = parseExpenseListQuery(new URLSearchParams());
+      if (!query.ok) throw new Error(query.message);
+      const koszt = (await listExpenses(db, ORG, query.value)).data.find((e) => e.id === EXP_MANUAL);
+      return [koszt?.deductible, koszt?.vat_deductible_amount];
+    };
+    const db = apiDb(keys.all.hash);
+    expect(await fakty(db)).toEqual({ [EXP_KSEF]: [false, false], [EXP_MANUAL]: [false, false] });
+    expect(await manual()).toEqual([true, '23.00']);
+
+    // Zapis tak, jak robi go strona: funkcjami 00262 i 00258 z sesji właściciela.
+    const owner = await signedIn(OWNER_EMAIL, ORG);
+    const zapisz = async (funkcja: string, pola: Record<string, unknown>) => (await owner.rpc(funkcja, { p_expense_id: EXP_MANUAL, ...pola })).data;
+    expect(await zapisz('zakup_z_zagranicy_zapisz', { p_odpowiedz: 'obcy_vat', p_dzien_uslugi: null })).toBe('zapisano');
+    expect(await fakty(db)).toMatchObject({ [EXP_MANUAL]: [false, true] });
+    expect(await manual()).toEqual([true, '0.00']);
+    expect(await zapisz('zakup_z_zagranicy_zapisz', { p_odpowiedz: 'nie', p_dzien_uslugi: null })).toBe('zapisano');
+    for (const [stan, samochod] of [['czeka', true], ['zalatwione', true], ['zwykly', false]] as const) {
+      expect(await zapisz('pojazd_z_ue_zapisz', { p_stan: stan }), stan).toBe('zapisano');
+      expect(await fakty(db), stan).toMatchObject({ [EXP_MANUAL]: [samochod, false] });
+      expect(await manual(), stan).toEqual(samochod ? [false, '0.00'] : [true, '23.00']);
+    }
+
+    expect(Object.keys(await fakty(apiDb(keys.other.hash)))).toEqual([EXP_OTHER]);
+    expect(await fakty(apiDb(keys.invoicesOnly.hash))).toEqual({});
+    expect(await fakty(apiDb('f'.repeat(64)))).toEqual({});
+    for (const bezPrawa of [sessionClient(ORG), owner, admin]) {
+      expect((await bezPrawa.rpc('api_expense_tax_facts', wszystkie)).error?.message).toMatch(/permission denied/);
+    }
+    for (const tabela of ['pojazdy_z_ue', 'zakupy_z_zagranicy']) {
+      expect((await db.from(tabela).select('*').limit(1)).error?.message, tabela).toMatch(/permission denied/);
+    }
+  });
+
   it('strony kursorem i filtry działają na prawdziwym PostgREST', async () => {
     const db = apiDb(keys.all.hash);
     const seen: string[] = [];

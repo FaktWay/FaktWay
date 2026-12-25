@@ -14,9 +14,10 @@ import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajZapisaneDokumenty, type ZapisaneDokumenty } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { czytajKontroleJpk, type KontrolaJpkMiesiaca } from '@/lib/biuro/kontrola-jpk-zapis';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
-import { BEZ_WYLICZENIA, type WyliczenieKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { BEZ_WYLICZENIA, type WyliczenieKlienta, type ZaliczkiBezDnia } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { partiami } from '@/lib/biuro/partiami';
+import { firmyZKontemKlienta } from '@/lib/biuro/powiadomienia';
 import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -42,8 +43,9 @@ import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajWersjeProfilu, type Forma } from '@/lib/ksiegowosc/profil';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
-import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { czytajTenMiesiac, miesiacZakonczony } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { czytajZaliczkiBezDnia } from '@/lib/ksiegowosc/zaliczki';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { isUuid } from '@/lib/supabase/active-org';
@@ -181,10 +183,12 @@ export interface DaneKlienta {
   kontrolaJpk: Odczyt<KontrolaJpkMiesiaca | null>;
   /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
   wyslane: Odczyt<BiuroKwotaRow[]>;
+  /** Czy ktoś spoza biura ma konto z dostępem do firmy, czyli zobaczy kwoty (Z-145). */
+  klientMaKonto: Odczyt<boolean>;
 }
 
 /** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
-export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane'>;
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane' | 'klientMaKonto'>;
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
 export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'koszty' | 'sprzedaz' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
@@ -237,14 +241,16 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
   const { client, rodzaj } = otwarty;
-  const [stan, forma, bank, wyslane, kontrolaJpk] = await Promise.all([
+  const [stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk] = await Promise.all([
     czytajDaneStanu(otwarty, tenantId, miesiac, teraz, () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyslane(client, tenantId, miesiac, rodzaj),
+    // Dostęp zalogowanego do tej firmy sprawdził wyżej `otworzKlienta`.
+    czesc('konto klienta', 'Nie udało się sprawdzić, czy klient ma konto w FaktWay.', async () => (await firmyZKontemKlienta([tenantId])).has(tenantId)),
     czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { ...stan, forma, bank, wyslane, kontrolaJpk } };
+  return { ok: true, dane: { ...stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk } };
 }
 
 /**
@@ -282,7 +288,7 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
     czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, teraz, await kopie)),
-    czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId, biuroId),
+    czytajWyliczenie({ client, userId, biuroId, rodzaj }, tenantId, miesiac, teraz, () => zapisany),
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
@@ -294,12 +300,16 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
 export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string): Promise<{ ok: true; dane: MiesiacDoWysylki } | Odmowa> {
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
-  const { client, userId, biuroId, rodzaj } = otwarty;
+  const { client, biuroId, rodzaj } = otwarty;
+  const teraz = new Date();
   const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
   const [koszty, sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
     odczytKosztow(client, tenantId, miesiac, czytajPolaczoneKopie(client, tenantId)),
-    czytajSprzedaz(client, tenantId, miesiac, rodzaj, new Date()),
-    czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId, biuroId),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
+    czytajWyliczenie(otwarty, tenantId, miesiac, teraz, async () => {
+      if (!zapis.ok) throw new Error(zapis.komunikat);
+      return zapis.dane;
+    }),
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
   ]);
@@ -743,13 +753,13 @@ async function czytajWplaty(client: SupabaseClient, miesiac: string): Promise<Wp
   };
 }
 
+/** `zapisany`: wiersz miesiąca ze sprawdzonymi wyjątkami, ten sam odczyt co `zapis`. */
 async function czytajWyliczenie(
-  client: SupabaseClient,
+  { client, userId, biuroId, rodzaj }: Klient,
   tenantId: string,
   miesiac: string,
-  rodzaj: BiuroKlientRow['rodzaj'],
-  userId: string,
-  biuroId: string,
+  teraz: Date,
+  zapisany: () => Promise<BiuroMiesiacRow | null>,
 ): Promise<DaneKlienta['wyliczenie']> {
   if (rodzaj === 'spolka') return { ok: true, dane: null };
   const odczyt = await czesc('wyliczenie', 'Nie udało się odczytać wyliczenia składek.', async () => {
@@ -767,8 +777,30 @@ async function czytajWyliczenie(
   // Awarię, którą moduł zgłasza sam (`bladOdczytu`), oddajemy bez zmian: to „brak” z jego powodem. Kwoty biura od niej nie zależą (Z-117, `awariaOdczytu`).
   if (!dane.ok) return { ok: true, dane };
   // Skala i podatek liniowy mają „brak” składki zdrowotnej zawsze (Z-102), więc od przychodu nic tam nie zależy.
-  const przychodOdStycznia = dane.wynik.profil.forma === 'ryczalt' ? await czytajPrzychodOdStycznia(client, tenantId, miesiac, biuroId) : ({ stan: 'znany' } as const);
-  return { ok: true, dane: { ...dane, przychodOdStycznia } };
+  if (dane.wynik.profil.forma !== 'ryczalt') return { ok: true, dane: { ...dane, przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } } };
+  const [przychodOdStycznia, zaliczkiBezDnia] = await Promise.all([
+    czytajPrzychodOdStycznia(client, tenantId, miesiac, biuroId),
+    czytajNiesprawdzoneZaliczki(client, tenantId, miesiac, biuroId, teraz, zapisany),
+  ]);
+  return { ok: true, dane: { ...dane, przychodOdStycznia, zaliczkiBezDnia } };
+}
+
+/**
+ * Zaliczki bez dnia wykonania zamówienia, których biuro nie sprawdziło w tym miesiącu (Z-125). „Sprawdzone” znaczy „do końca tego
+ * miesiąca nie wykonano”, więc liczy się tylko wiersz tego miesiąca. W kluczu jest biuro, bo wiersz przechodzi na następne
+ * razem ze sprawdzonymi wyjątkami (00244), i to, że miesiąc jeszcze trwał: zamówienie można było wykonać po kliknięciu.
+ */
+async function czytajNiesprawdzoneZaliczki(client: SupabaseClient, tenantId: string, miesiac: string, biuroId: string, teraz: Date, zapisany: () => Promise<BiuroMiesiacRow | null>): Promise<ZaliczkiBezDnia> {
+  const odczyt = await czesc('zaliczki bez dnia wykonania', '', async () => {
+    const zaliczki = await czytajZaliczkiBezDnia(client, tenantId, requireConfiguredKsefEnvironment(), monthRange(miesiac).to);
+    if (zaliczki.length === 0) return [];
+    const sprawdzone = (await zapisany())?.sprawdzone_wyjatki ?? [];
+    const trwa = !miesiacZakonczony(miesiac, todayInWarsaw(teraz));
+    return zaliczki
+      .map((z) => ({ ...z, trwa, klucz: `zaliczka:${z.id}:${z.przychodDoGr ?? 'brak'}:${biuroId}${trwa ? ':w-trakcie' : ''}` }))
+      .filter((z) => !sprawdzone.includes(z.klucz));
+  });
+  return odczyt.ok ? { stan: 'odczytane', niesprawdzone: odczyt.dane } : { stan: 'nieodczytane' };
 }
 
 /** Potwierdzenie z dowolnego miesiąca działa w całym roku, więc szukamy klucza w każdym jego wierszu. */

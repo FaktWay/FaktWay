@@ -28,3 +28,6 @@ export interface BiuroOdpowiedz {
  * `If-None-Match` z tym samym `ETag` daje 304 bez treści. 404 `not_found`: firma
  * bez biura albo biuro bez logo. Przy każdym błędzie obrazka aplikacja pokazuje samą nazwę.
  */
+
+/** Nagłówek obrazka (Z-047): `1`, gdy logo jest białe z przezroczystym tłem i na białej tabliczce by zniknęło. */
+export const LOGO_CIEMNE_TLO_HEADER = 'X-Logo-Ciemne-Tlo';

@@ -12,7 +12,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
+import { MAX_AUT } from '@/lib/biuro/auta';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
@@ -33,6 +33,7 @@ import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln }
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
+import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
@@ -65,13 +66,14 @@ export interface KosztPytania {
   polaczonaKopia: boolean;
 }
 
-/** Chwila ostatniego przejęcia karty przez wykonawcę. */
-type ChwilaZgody = { approved_at?: string | null };
-export type ZgodaKarty = Pick<FloApprovalRow, 'created_at' | 'consumed_at' | 'snapshot'>;
+export type ZgodaKarty = Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>;
 
 /** Zgoda zużyta dokładnie w tej chwili: wykonawca wpisuje ją do zgody i do karty, więc zgoda z innej próby nie pasuje. */
-export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null | undefined): ZgodaKarty | undefined =>
+export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null): ZgodaKarty | undefined =>
   zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
+
+/** Chwila kliknięcia z migawki (`approveFloProposal`): zegar aplikacji, ten sam co `approved_at`. `created_at` nadaje baza i może się różnić o milisekundy. */
+const klikniecie = (zgoda: ZgodaKarty): number => Date.parse(String(zgoda.snapshot.clickedAt));
 
 /** Co klient wpisał w zgodzie. `{}`: zwykłe „tak” bez danych. */
 export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {};
@@ -85,26 +87,27 @@ export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot
  *
  * Zgoda powstaje, zanim wykonawca przejmie kartę, a zużywa się po przejęciu. Przerwane pomiędzy ponowienie zostawia więc
  * na karcie chwilę bez pary, a obok niezużytą zgodę (Z-124). Kartę tłumaczy ostatnia zużyta, a bez niej niezużyta sprzed
- * przejęcia; młodsza jest z innego żądania. Pasować musi ona i każda niezużyta. Karty bez takiej zgody telefon nie rusza.
+ * przejęcia; młodsza jest z innego żądania. Zgoda wycofana przez `createApproval` też ma `consumed_at`,
+ * dlatego najpierw szukamy tej z chwilą karty. Pasować musi ona i każda niezużyta. Karty bez takiej zgody telefon nie rusza.
  */
-export function domykaZgode(karta: Pick<FloProposalRow, 'kind'> & ChwilaZgody, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
+export function domykaZgode(karta: Pick<FloProposalRow, 'kind' | 'approved_at'>, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
   const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
   const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
   if (!koszt && !regula) return false;
   const [ostatnia] = zgody.filter((z) => z.consumed_at !== null).sort((a, b) => Date.parse(b.consumed_at!) - Date.parse(a.consumed_at!));
   const niezuzyte = zgody.filter((z) => z.consumed_at === null);
-  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => Date.parse(z.created_at) <= Date.parse(karta.approved_at ?? ''));
+  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => klikniecie(z) <= Date.parse(karta.approved_at ?? ''));
   return powod !== undefined && [powod, ...niezuzyte].every((zgoda) => {
     const { value, ...inne } = daneZgody(zgoda);
     return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
   });
 }
 
-/** Zgody kart `approved`, po id karty; bez takich kart nie pyta bazy. */
+/** Zgody kart `approved`, po id karty, wszystkich osób z firmy (RLS w 00061 pokazuje je każdemu jej członkowi); bez takich kart nie pyta bazy. */
 export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: string, karty: readonly Pick<FloProposalRow, 'id' | 'status'>[]): Promise<Map<string, ZgodaKarty[]>> {
   const przerwane = karty.flatMap((k) => (k.status === 'approved' ? [k.id] : []));
   const zgody = await readAllByIdInList<ZgodaKarty & Pick<FloApprovalRow, 'id' | 'proposal_id'>>('zgody przerwanych pytań', przerwane, (ids, afterId, limit) => {
-    let q = client.from('flo_approvals').select('id, proposal_id, created_at, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
+    let q = client.from('flo_approvals').select('id, proposal_id, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
@@ -118,12 +121,13 @@ export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: s
  * karta czeka na klienta, gdy ma on odpowiedź, która ją domknie. Bez takiej koszt jest do opisania przez biuro.
  */
 export function czyPytanieDoKlienta(
-  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload'> & ChwilaZgody,
+  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload' | 'approved_at'>,
   koszt: KosztPytania | null,
   teraz: Date,
   zgody: readonly ZgodaKarty[] = [],
 ): boolean {
   if (!czeka(karta, teraz)) return false;
+  // Tylko koszt i stały opis bywają `approved`: przelew i auto wracają po awarii do `open` (`losOdpowiedzi`, `flo.tick`), a brakujący dokument nie ma zgody.
   if (karta.status === 'approved' && ![ID_ODPOWIEDZI.zgadzaSie, ID_ODPOWIEDZI.zawszeTak].some((o) => domykaZgode(karta, zgody, o))) return false;
   if (!(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind)) return false;
   if (karta.kind !== 'expense.review') return true;
@@ -187,8 +191,8 @@ export const STANY_ZAJMUJACE_MIEJSCE = ['open', 'approved', 'executing'] as cons
 /** Temat karty przelewu: po kluczu operacji poznaje się, że pytanie już było. */
 export const tematPrzelewu = (operacjaId: string): string => `payment.unknown:${operacjaId}`;
 
-/** Z „Nie wiem” daje najwyżej sześć odpowiedzi. */
-const MAX_POJAZDOW = 5;
+/** Temat karty o auto: jeden na koszt, więc po nim poznaje się, że o ten koszt już pytano. */
+export const tematAuta = (expenseId: string): string => `expense.vehicle:${expenseId}`;
 
 /** Odpowiedź z listy na karcie albo `null`, gdy wartości nie ma lub jest spoza listy. */
 export function wybranaOdpowiedz(
@@ -236,8 +240,8 @@ export type WynikPytania =
   | { status: 'no_expense' }
   /**
    * Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy i nikt nie zada go sam.
-   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Zadania w tle tych pytań nie stawiają
-   * (`flo.tick` tylko otwiera przerwane): woła to skrypt biura demo, który przy `limit` kończy się błędem.
+   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Poranna reguła o autach
+   * (`expense-vehicle-producer.ts`) próbuje następnego dnia, a skrypt biura demo kończy się błędem.
    */
   | { status: 'limit' };
 
@@ -485,7 +489,7 @@ async function kartaPojazdu(
   return {
     tenantId,
     kind: 'expense.vehicle',
-    topicKey: `expense.vehicle:${pytanie.expenseId}`,
+    topicKey: tematAuta(pytanie.expenseId),
     ...renderCopy('expense.vehicle', {
       sprzedawca: koszt.seller_name.trim() || 'Koszt bez nazwy sprzedawcy',
       kwota: formatMoneyPlain(kwota, waluta),
@@ -535,8 +539,8 @@ function sprawdzPytanie(pytanie: Pytanie): void {
     return;
   }
   const nazwy = pytanie.pojazdy.map((nazwa) => nazwa.trim());
-  if (nazwy.length < 1 || nazwy.length > MAX_POJAZDOW || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
-    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_POJAZDOW} różnych nazw`);
+  if (nazwy.length < 1 || nazwy.length > MAX_AUT || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
+    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_AUT} różnych nazw`);
   }
 }
 

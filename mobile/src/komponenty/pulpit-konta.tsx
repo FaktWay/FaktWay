@@ -16,10 +16,10 @@ import { NotaDanych, StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { WierszPytan } from '@/komponenty/wiersz-pytan';
-import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
-import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow, stopkaTerminow } from '@/lib/pulpit';
+import { inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow, stopkaTerminow } from '@/lib/pulpit';
+import { useBiuro } from '@/stan/biuro';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
@@ -48,8 +48,8 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const ten = useTenMiesiac();
   // Kwoty od biura mają pierwszeństwo: własne terminy tylko, gdy serwer powie, że firma nie ma biura (Z-036).
   const kwotyBiura = useKwotyBiura();
-  // Czy firmę prowadzi biuro, ma znaczenie tylko, gdy nie ma żadnej kwoty do zapłaty.
-  const biuro = useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro');
+  // Znak biura na pasku (Z-047), a przy braku kwot także to, czy firmę prowadzi biuro.
+  const biuro = useBiuro();
   const pytania = usePytania();
   const firma = konto.firma;
 
@@ -57,18 +57,18 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   useSwiezyPoPowrocie(() => {
     void pulpit?.odswiez();
     void ten?.odswiez();
-    void biuro?.odswiez();
+    void biuro.odswiez();
     void kwotyBiura.odswiez();
   }, dane.bezSieci);
   // Pytania od biura przy każdym powrocie: powiadomień jeszcze nie ma (Z-049), więc klient dowiaduje się o nich tutaj.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), dane.bezSieci, 0);
 
   const odswiez = async () => {
-    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), kwotyBiura.odswiez(), pytania.odswiez(), dane.odswiez()]);
+    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro.odswiez(), kwotyBiura.odswiez(), pytania.odswiez(), dane.odswiez()]);
   };
 
   const pasek = (
-    <PasekMarki inicjaly={inicjalyFirmy(firma?.nazwa)} etykietaAwatara={firma ? `${firma.nazwa}: firma i ustawienia` : 'Firma i ustawienia'} onAwatar={() => router.push('/wiecej')} />
+    <PasekMarki inicjaly={inicjalyFirmy(firma?.nazwa)} etykietaAwatara={firma ? `${firma.nazwa}: firma i ustawienia` : 'Firma i ustawienia'} onAwatar={() => router.push('/wiecej')} biuro={biuro.znak} />
   );
 
   // Bez firmy nie ma o co pytać: konto jeszcze się wczytuje, nie wczytało się albo nie ma żadnej firmy.
@@ -90,7 +90,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     );
   }
 
-  const { terminy, blad: bladTerminow, brak, odBiura, reszta } = stanTerminow(ten, biuro);
+  const { terminy, blad: bladTerminow, brak, odBiura, reszta } = stanTerminow(ten, biuro.odczyt);
   return (
     <Ekran pasek={pasek}>
       <EkranListy gradient="pod-paskiem" onOdswiez={odswiez}>
@@ -127,7 +127,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
           // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
           <Sekcja naglowek="Nadchodzące">
             <Wiersz tytul="Nie udało się wczytać terminów" podtytul={bladTerminow} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
-            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void Promise.all([ten?.odswiez(), biuro?.odswiez()])} />
+            <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void Promise.all([ten?.odswiez(), biuro.odswiez()])} />
           </Sekcja>
         ) : null}
 

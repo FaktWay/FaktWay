@@ -151,6 +151,7 @@
         "lib/expenses/{srodek-trwaly,srodek-trwaly-dane}.ts",
         "app/actions/srodek-trwaly.ts",
         "supabase/migrations/00268_srodek_trwaly.sql",
+        "supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql",
         "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
@@ -673,6 +674,7 @@
         "lib/exports/co-pilot-formats.ts",
         "app/api/portal/exports/generate/**",
         "lib/api/v1/{invoices,expenses}.ts",
+        "supabase/migrations/00291_api_fakty_podatkowe_kosztow.sql",
         "app/api/v1/invoices/[id]/route.ts",
         "lib/api/mcp/**",
         "lib/webhooks/{deliver,payloads}.ts",
@@ -964,6 +966,7 @@
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
         "lib/demo/**",
+        "lib/biuro/dane-demo.ts",
         "lib/jobs/runners/biuro-demo-reset.ts",
         "scripts/demo/**"
       ]
@@ -1265,6 +1268,9 @@
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",
         "app/actions/biuro-odpowiedzi.ts",
+        "supabase/migrations/00290_biuro_auta_klienta.sql",
+        "lib/biuro/auta.ts",
+        "lib/biuro/auta-dane.ts",
         "lib/biuro/odpowiedzi.ts",
         "lib/biuro/zgody-odpowiedzi.ts",
         "supabase/migrations/00273_biuro_odbiorcy_i_rodzaj.sql",

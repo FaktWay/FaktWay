@@ -2,9 +2,10 @@
 
 import type { z } from 'zod';
 
-import { EKRAN_NIEDOSTEPNY, daneDemoSchema } from '@/lib/biuro/dane-demo';
+import { BIURO_DEMO_ID, EKRAN_NIEDOSTEPNY, daneDemoSchema, miesiaceDemo } from '@/lib/biuro/dane-demo';
 import { biuroDemo } from '@/lib/biuro/dostep';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { stanResetuDemo, zlecResetDemo, type StanResetu } from '@/lib/jobs/biuro-demo-reset';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
 export type WynikNazwyDemo = { success: true } | { success: false; error: string };
@@ -37,5 +38,49 @@ export async function zapiszNazweDemoAction(wejscie: z.input<typeof daneDemoSche
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
     console.error('[biuro] nazwa demo:', e instanceof Error ? e.message : 'nieznany błąd');
     return { success: false, error: BLAD_ZAPISU };
+  }
+}
+
+export type WynikStanuResetu = { success: true; stan: StanResetu } | { success: false; error: string };
+/** `dodano: false`: poprzedni reset jeszcze czeka albo trwa, więc drugi nie trafił do kolejki. */
+export type WynikZleceniaResetu = { success: true; dodano: boolean; stan: StanResetu } | { success: false; error: string };
+
+/**
+ * Reset ma tylko biuro, które zakłada skrypt. `biuroDemo` oddaje biuro demo tej osoby
+ * (rola wlasciciel, demo = true, poza produkcją), a to może być inne.
+ */
+async function mozeResetowac(): Promise<boolean> {
+  await requireVerifiedUser();
+  return (await biuroDemo())?.id === BIURO_DEMO_ID;
+}
+
+function bladResetu(e: unknown, komunikat: string): { success: false; error: string } {
+  if (e instanceof ActionAuthError) return { success: false, error: e.message };
+  console.error('[biuro] reset demo:', e instanceof Error ? e.message : 'nieznany błąd');
+  return { success: false, error: komunikat };
+}
+
+/** Uruchamia reset danych demo (Z-055). Najwyżej jeden naraz pilnuje `zlecResetDemo`, więc ponowienie jest bezpieczne. */
+export async function zresetujDaneDemoAction(miesiac: string): Promise<WynikZleceniaResetu> {
+  try {
+    if (!(await mozeResetowac())) return { success: false, error: EKRAN_NIEDOSTEPNY };
+    if (!miesiaceDemo().includes(miesiac)) return { success: false, error: 'Wybierz miesiąc z listy.' };
+
+    const dodano = (await zlecResetDemo(miesiac)) === 'zlecony';
+    // Zadanie jest już w kolejce: nieudany odczyt stanu nie może wyglądać jak nieudane uruchomienie.
+    const stan = await stanResetuDemo().catch((): StanResetu => ({ stan: 'trwa', od: new Date().toISOString() }));
+    return { success: true, dodano, stan };
+  } catch (e) {
+    return bladResetu(e, 'Nie udało się uruchomić resetu. Spróbuj ponownie za chwilę.');
+  }
+}
+
+/** Stan ostatniego resetu; ekran pyta o niego co kilka sekund, dopóki reset trwa. */
+export async function stanResetuDemoAction(): Promise<WynikStanuResetu> {
+  try {
+    if (!(await mozeResetowac())) return { success: false, error: EKRAN_NIEDOSTEPNY };
+    return { success: true, stan: await stanResetuDemo() };
+  } catch (e) {
+    return bladResetu(e, 'Nie udało się sprawdzić stanu resetu. Spróbujemy jeszcze raz za chwilę.');
   }
 }

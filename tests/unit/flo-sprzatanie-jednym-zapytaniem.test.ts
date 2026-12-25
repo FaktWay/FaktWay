@@ -217,7 +217,7 @@ function noTenants(listTenantIds: () => Promise<string[]> = async () => []): Flo
     expenseMissing: { readRecentExpenses: async () => [], readGlobalKill: async () => false },
     invoiceMissing: { readIssuedInvoices: async () => [], readGlobalKill: async () => false },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
-    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+    pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
   };
 }
 
@@ -401,7 +401,8 @@ describe('FLO-01 — izolacja kroków sprzątania', () => {
     expect(result.released).toBe(1);
     expect(proposals[1]!.status).toBe('approved');
     expect(listTenantIds).toHaveBeenCalledOnce();
-    expect(result.rules).toHaveLength(5);
+    // Sześć reguł od Z-137.
+    expect(result.rules).toHaveLength(6);
 
     // Awaria jest widoczna: w wyniku, w logu, w Sentry i w linii operatora.
     expect(result.failedCleanup).toEqual(['expire']);
@@ -427,7 +428,8 @@ describe('FLO-01 — izolacja kroków sprzątania', () => {
     expect(result.expired).toBe(1);
     expect(proposals[0]!.status).toBe('expired');
     expect(listTenantIds).toHaveBeenCalledOnce();
-    expect(result.rules).toHaveLength(5);
+    // Sześć reguł od Z-137.
+    expect(result.rules).toHaveLength(6);
 
     expect(result.failedCleanup).toEqual(['release']);
     expect(result.released).toBe(0);
