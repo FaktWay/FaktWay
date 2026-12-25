@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { klucz, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
@@ -32,7 +33,11 @@ const bezRoznic = ({ liczby: l, brakujePotwierdzen }: OcenaJpk) =>
   l.razem > 0 && brakujePotwierdzen.length === 0 && l.wierszeDoSprawdzenia === 0 && (l.tejSamejKwoty ?? l.zgodne) === l.razem;
 
 /** Ocena według reguły R-0092-v8, liczona w przeglądarce od nowa po każdej odpowiedzi biura. */
-export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
+export function WynikJpk({ dopasowanie, zapisz }: {
+  dopasowanie: DopasowanieJpk;
+  /** Oddaje komunikat błędu albo `null`, gdy wynik jest zapisany. */
+  zapisz: (potwierdzenia: Potwierdzenia) => Promise<string | null>;
+}) {
   const [potwierdzenia, setPotwierdzenia] = useState<Potwierdzenia>(BRAK_POTWIERDZEN);
   const ocena = useMemo(() => ocenJpk(dopasowanie, potwierdzenia), [dopasowanie, potwierdzenia]);
   const spolka = ocena.tryb === 'ocena';
@@ -105,6 +110,8 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
         </section>
       ) : null}
 
+      <ZapisWyniku potwierdzenia={potwierdzenia} czekaNaPotwierdzenie={ocena.brakujePotwierdzen.length > 0} zapisz={zapisz} />
+
       {bledy.length > 0 ? <Sekcja id="bledy" tytul={`Błędy i niezgodne kwoty (${bledy.length})`}>{lista(bledy)}</Sekcja> : null}
 
       {doSprawdzenia.length + czekaja.length + ocena.wierszePliku.length > 0 ? (
@@ -150,6 +157,46 @@ export function WynikJpk({ dopasowanie }: { dopasowanie: DopasowanieJpk }) {
         </Sekcja>
       ) : null}
     </div>
+  );
+}
+
+/** Zapis dotyczy odpowiedzi z chwili kliknięcia: po ich zmianie ekran prosi o nowy zapis. */
+function ZapisWyniku({ potwierdzenia, czekaNaPotwierdzenie, zapisz }: {
+  potwierdzenia: Potwierdzenia;
+  czekaNaPotwierdzenie: boolean;
+  zapisz: (potwierdzenia: Potwierdzenia) => Promise<string | null>;
+}) {
+  const [trwa, setTrwa] = useState(false);
+  const [zapisane, setZapisane] = useState<Potwierdzenia | null>(null);
+  const [blad, setBlad] = useState<string | null>(null);
+
+  const kliknij = async () => {
+    setTrwa(true);
+    setBlad(null);
+    const komunikat = await zapisz(potwierdzenia);
+    if (komunikat === null) setZapisane(potwierdzenia);
+    setBlad(komunikat);
+    setTrwa(false);
+  };
+
+  return (
+    <section data-zapis className="flex flex-col gap-2 text-sm">
+      <p className="text-muted-foreground">
+        Na listę kontrolną klienta trafią same liczby, bez pliku i numerów faktur. Klient ich nie widzi.
+        {czekaNaPotwierdzenie ? ' Faktury, które czekają na potwierdzenie, zapiszą się jako „do sprawdzenia”.' : ''}
+      </p>
+      <Button type="button" className="w-fit" disabled={trwa || zapisane === potwierdzenia} onClick={() => void kliknij()}>
+        {trwa ? 'Zapisuję…' : 'Zapisz wynik'}
+      </Button>
+      <p role="status" className="empty:hidden">
+        {zapisane === null || trwa ? null : zapisane === potwierdzenia ? 'Wynik jest zapisany na liście kontrolnej klienta.' : 'Odpowiedzi zmieniły się po zapisie. Zapisz wynik jeszcze raz.'}
+      </p>
+      {blad ? (
+        <Alert variant="destructive">
+          <AlertDescription>{blad}</AlertDescription>
+        </Alert>
+      ) : null}
+    </section>
   );
 }
 

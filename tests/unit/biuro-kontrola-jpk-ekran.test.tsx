@@ -51,7 +51,7 @@ function odpowiedz(faktury: FakturaKsef[], wPliku: FakturaKsef[], rodzaj: Rodzaj
   };
   const w = porownajZJpk({ nip: NIP, miesiac: '2026-11', faktury, rodzaj }, plik);
   if (!w.ok) throw new Error(w.komunikat);
-  return { success: true, dopasowanie: w.dopasowanie };
+  return { success: true, dopasowanie: w.dopasowanie, odcisk: `odcisk ${faktury.length}`, zapisano: true };
 }
 
 let host: HTMLDivElement;
@@ -332,5 +332,80 @@ describe('pozostałe wyniki', () => {
     await wgraj({ success: true });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Nie udało się wysłać pliku');
     expect(podsumowanie()).toBeUndefined();
+  });
+});
+
+describe('zapis wyniku (Z-037)', () => {
+  const f = [faktura(1), faktura(2)];
+  const przycisk = () => [...host.querySelectorAll<HTMLButtonElement>('[data-zapis] button')][0]!;
+  const zapis = () => host.querySelector('[data-zapis]')?.textContent ?? '';
+  async function zapisz(body: unknown, status = 200) {
+    wyslane.mockResolvedValue(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+    await act(async () => przycisk().click());
+  }
+  const pole = (nr: number) => (wyslane.mock.calls[nr]![1] as { body: FormData }).body;
+
+  beforeEach(async () => {
+    await strona();
+    await wgraj(odpowiedz(f, [f[0]!]));
+  });
+
+  it('samo wgranie niczego nie zapisuje; przycisk wysyła ten sam plik z odpowiedziami, bez liczb', async () => {
+    expect(pole(0).has('zapisz')).toBe(false);
+    await potwierdz();
+    await zaznacz(wyjatek(2));
+    await zapisz(odpowiedz(f, [f[0]!]));
+    expect(wyslane).toHaveBeenCalledTimes(2);
+    expect(wyslane.mock.calls[1]![0]).toBe(wyslane.mock.calls[0]![0]);
+    expect((pole(1).get('plik') as File).name).toBe('jpk.xml');
+    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, korekty: false, wyjatki: [nr(2)], odcisk: 'odcisk 2' });
+    expect(zapis()).toContain('Wynik jest zapisany na liście kontrolnej klienta.');
+    expect(przycisk().disabled).toBe(true);
+  });
+
+  it('gdy faktury zmieniły się od porównania, nic nie jest zapisane: nowa lista i potwierdzenia od nowa', async () => {
+    const uwaga = () => host.querySelector('[data-zmienione]')?.textContent;
+    await potwierdz();
+    expect(podsumowanie()).toBe('1 z 2 zgodne; jednej faktury z KSeF nie ma w pliku');
+    const teraz = odpowiedz([...f, faktura(3)], [f[0]!]);
+    await zapisz({ ...teraz, zapisano: false });
+    expect(uwaga()).toContain('nie jest zapisany');
+    expect(zapis()).not.toContain('Wynik jest zapisany');
+    expect(zapis()).toContain('zapiszą się jako „do sprawdzenia”');
+    expect(host.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(0);
+    await potwierdz();
+    expect(podsumowanie()).toBe('1 z 3 zgodne; 2 faktur z KSeF nie ma w pliku');
+    await zapisz(teraz);
+    expect(JSON.parse(String(pole(2).get('zapisz')))).toMatchObject({ sprzedaz: true, odcisk: 'odcisk 3' });
+    expect(zapis()).toContain('Wynik jest zapisany');
+    expect(uwaga()).toBeUndefined();
+  });
+
+  it('w trakcie zapisu nie da się wgrać następnego pliku', async () => {
+    let odpowiedzSerwera: (r: Response) => void = () => {};
+    wyslane.mockReturnValue(new Promise<Response>((tak) => (odpowiedzSerwera = tak)));
+    await act(async () => przycisk().click());
+    const plik = () => host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(plik().disabled).toBe(true);
+    await act(async () => odpowiedzSerwera(new Response(JSON.stringify(odpowiedz(f, [f[0]!])), { status: 200, headers: { 'content-type': 'application/json' } })));
+    expect(plik().disabled).toBe(false);
+  });
+
+  it('zmiana odpowiedzi po zapisie prosi o nowy zapis', async () => {
+    await potwierdz();
+    await zapisz(odpowiedz(f, [f[0]!]));
+    await zaznacz(GRUPY[1]!);
+    expect(zapis()).toContain('Zapisz wynik jeszcze raz.');
+    expect(zapis()).toContain('zapiszą się jako „do sprawdzenia”');
+    expect(przycisk().disabled).toBe(false);
+  });
+
+  it('błąd zapisu zostawia wynik i odpowiedzi, a przycisk pozwala ponowić', async () => {
+    await potwierdz();
+    await zapisz({ success: false, error: 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' }, 500);
+    expect(host.querySelector('[data-zapis] [role="alert"]')?.textContent).toContain('Nie udało się zapisać wyniku.');
+    expect(zapis()).not.toContain('Wynik jest zapisany');
+    expect(podsumowanie()).toBe('1 z 2 zgodne; jednej faktury z KSeF nie ma w pliku');
+    expect(przycisk().disabled).toBe(false);
   });
 });
