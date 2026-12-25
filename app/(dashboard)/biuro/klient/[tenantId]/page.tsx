@@ -28,7 +28,7 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Miesiąc klienta' };
 
 /** Miesiąca spółki program nie rozlicza: z listy kontrolnej zostają wiersze bez kwot. */
-const WIERSZE_SPOLKI: readonly string[] = ['dokumenty', 'pytania'];
+const WIERSZE_SPOLKI: readonly string[] = ['dokumenty', 'pytania', 'kontrola_jpk'];
 
 function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
   if (rodzaj === 'spolka') return 'Spółka';
@@ -87,20 +87,9 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   const skrot = skrotMiesiaca(dane);
   const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
 
-  const pytaniaKlienta = (
-    <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
-  );
-
-  const kontrolaJpk = (
-    <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
-      <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
-      <p className="bg-card border px-4 py-3 text-sm">
-        <Link href={`/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`} prefetch={false} className="underline underline-offset-4">
-          Porównaj plik JPK_V7M z fakturami z KSeF
-        </Link>
-      </p>
-    </section>
-  );
+  const linki = {
+    kontrola_jpk: { href: `/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`, tekst: 'Porównaj plik JPK_V7M z fakturami z KSeF' },
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -121,18 +110,11 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       </div>
       <Certyfikat firma={dane.firma} />
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
-      {spolka ? (
+      <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+      <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
+      <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
+      {spolka ? null : (
         <>
-          <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
-          {pytaniaKlienta}
-          {kontrolaJpk}
-        </>
-      ) : (
-        <>
-          <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
-          {pytaniaKlienta}
-          <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
-          {kontrolaJpk}
           <Kwoty wyliczenie={dane.wyliczenie} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie

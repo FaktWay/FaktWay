@@ -10,6 +10,7 @@
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
+import { czytajKontroleJpk, type KontrolaJpkMiesiaca } from '@/lib/biuro/kontrola-jpk-zapis';
 import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -140,6 +141,8 @@ export interface DaneKlienta {
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** `null`: pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał. */
+  kontrolaJpk: Odczyt<KontrolaJpkMiesiaca | null>;
 }
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
@@ -186,7 +189,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone] = await Promise.all([
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone, kontrolaJpk] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
@@ -197,8 +200,9 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
+    czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone, kontrolaJpk } };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */

@@ -4,7 +4,7 @@ import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 
-import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
+import { blad, dane, id, kontrola, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
 /** Z-029: każdy wiersz listy kontrolnej w każdym stanie, z tekstem zdania. */
 const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
@@ -20,6 +20,8 @@ const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
 const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brak przychodu.' };
 const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
 const firma = (ksefPodlaczony: boolean, certyfikatWygaslO: string | null = null) => ok({ nazwa: 'Klient Testowy', ksefPodlaczony, certyfikatWygaslO });
+const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) => ({ kontrolaJpk: ok({ wynik: kontrola(o), doszlo }) });
+const JPK_86 = { faktur: 87, zgodnych: 86 };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
 const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
@@ -91,6 +93,28 @@ const PRZYPADKI: Przypadek[] = [
   ['zmiana', 'suma niepełna', { koszty: koszty([eur]) }, 'brak', 'Sum nie porównujemy: 1 dokument bez kwoty w złotych.'],
   ['zmiana', 'błąd kosztów', { koszty: blad('Błąd kosztów.') }, 'brak', 'Błąd kosztów.'],
 
+  // Z-037. 1 grudnia o 23:30 UTC to w Polsce już 2 grudnia.
+  ['kontrola_jpk', 'zgodne', jpk(), 'ok', '3 z 3 zgodne, sprawdzono 2 grudnia 2026.'],
+  ['kontrola_jpk', 'zgodne i same informacje', jpk({ faktur: 87, zgodnych: 85, informacji: 2 }), 'ok', '85 z 87 zgodne, sprawdzono 2 grudnia 2026. Informacje: 2.'],
+  ['kontrola_jpk', 'błędy', jpk({ ...JPK_86, bledow: 1 }), 'uwaga', '86 z 87 zgodne, sprawdzono 2 grudnia 2026. Błędy: 1.'],
+  ['kontrola_jpk', 'niezgodne kwoty', jpk({ ...JPK_86, niezgodnych_kwot: 1 }), 'uwaga', '86 z 87 zgodne, sprawdzono 2 grudnia 2026. Niezgodne kwoty: 1.'],
+  ['kontrola_jpk', 'do sprawdzenia', jpk({ ...JPK_86, do_sprawdzenia: 1 }), 'uwaga', '86 z 87 zgodne, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
+  ['kontrola_jpk', 'wiersz pliku bez faktury firmy', jpk({ wierszy_do_sprawdzenia: 2 }), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Wiersze pliku do sprawdzenia: 2.'],
+  [
+    'kontrola_jpk', 'wszystko naraz', jpk({ faktur: 20, zgodnych: 10, bledow: 1, niezgodnych_kwot: 2, do_sprawdzenia: 3, informacji: 4 }),
+    'uwaga', '10 z 20 zgodne, sprawdzono 2 grudnia 2026. Błędy: 1, niezgodne kwoty: 2, do sprawdzenia: 3, informacje: 4.',
+  ],
+  ['kontrola_jpk', 'po kontroli doszła 1 faktura', jpk({}, 1), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszła 1 faktura, wgraj plik jeszcze raz.'],
+  ['kontrola_jpk', 'po kontroli doszły 2 faktury', jpk({}, 2), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszły 2 faktury, wgraj plik jeszcze raz.'],
+  ['kontrola_jpk', 'po kontroli doszło 5 faktur', jpk({}, 5), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszło 5 faktur, wgraj plik jeszcze raz.'],
+  ['kontrola_jpk', 'faktura wypadła z miesiąca', jpk({}, -1), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.'],
+  ['kontrola_jpk', 'nie wiadomo, czy coś doszło', jpk({}, null), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Nie udało się sprawdzić, czy po kontroli doszły faktury.'],
+  ['kontrola_jpk', 'bez faktur do porównania', jpk({ faktur: 0, zgodnych: 0 }), 'uwaga', 'Nie było faktur z KSeF do porównania, sprawdzono 2 grudnia 2026.'],
+  ['kontrola_jpk', 'działalność bez różnic', jpk({ tryb: 'dopasowanie' }), 'ok', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026.'],
+  ['kontrola_jpk', 'działalność z różnicą', jpk({ tryb: 'dopasowanie', zgodnych: 2, do_sprawdzenia: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
+  ['kontrola_jpk', 'bez kontroli', { kontrolaJpk: ok(null) }, 'brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'],
+  ['kontrola_jpk', 'błąd', { kontrolaJpk: blad('Błąd kontroli.') }, 'brak', 'Błąd kontroli.'],
+
   ['wyliczenie', 'obie składki', {}, 'ok', 'Policzone składki: 2 z 2.'],
   ['wyliczenie', 'jedna składka', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Policzone składki: 1 z 2. Brak przychodu.'],
   // Z-102: kwota silnika jest, ale biuro jej nie dostaje, więc wiersz podaje powód.
@@ -114,9 +138,9 @@ const PRZYPADKI: Przypadek[] = [
 ];
 
 describe('listaKontrolna', () => {
-  it('zawsze osiem wierszy w tej samej kolejności', () => {
+  it('zawsze dziewięć wierszy w tej samej kolejności', () => {
     expect(listaKontrolna(dane()).map((w) => w.nazwa)).toEqual([
-      'Dokumenty', 'Pytania do klienta', 'Sprzedaż', 'Koszty', 'Bank', 'Co się zmieniło', 'Wyliczenie', 'Zatwierdzenie',
+      'Dokumenty', 'Pytania do klienta', 'Sprzedaż', 'Koszty', 'Bank', 'Co się zmieniło', 'Z Twoim programem', 'Wyliczenie', 'Zatwierdzenie',
     ]);
   });
 
@@ -126,7 +150,7 @@ describe('listaKontrolna', () => {
 
   it('tabela obejmuje każdy wiersz w każdym stanie', () => {
     const pary = new Set(PRZYPADKI.map(([w, , , stan]) => `${w} ${stan}`));
-    expect(pary.size).toBe(8 * 3);
+    expect(pary.size).toBe(9 * 3);
   });
 
   it('dokumenty: błąd każdej z trzech części to brak, a nie mniejsza liczba', () => {

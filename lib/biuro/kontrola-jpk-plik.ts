@@ -5,7 +5,10 @@ import 'server-only';
  * firmy z adresu, odczyt pliku i porównanie z fakturami z KSeF.
  *
  * Plik żyje tylko w pamięci tego żądania: nic tu nie zapisuje ani nie loguje.
+ * Na prośbę biura trasa zapisuje sam wynik (`kontrola-jpk-zapis.ts`).
  */
+
+import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import iconv from 'iconv-lite';
@@ -13,6 +16,7 @@ import iconv from 'iconv-lite';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { porownajZJpk, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { liczbaFakturMiesiaca } from '@/lib/biuro/ocena-jpk';
 import { otworzKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { parseJpkV7mXml, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
@@ -33,7 +37,9 @@ const odmowa = (status: number, reason: UploadRefusal['reason'], error: string):
  * sesji i bez drugiego składnika (AAL1), potem przerwa techniczna, flaga i praca
  * w biurze, a na końcu `moi_klienci_biura()` w `otworzKlienta`: firma prowadzona
  * przez to biuro, w której ta osoba ma aktywne membership.
- * Firma po końcu abonamentu też przechodzi, bo kontrola niczego nie zapisuje.
+ * Firma po końcu abonamentu też przechodzi: kontrola niczego nie zmienia w jej danych,
+ * a wynik to notatka biura, jak „Sprawdzone” (`app/actions/biuro-miesiac.ts`). O prawie do
+ * zapisu decyduje jeszcze raz baza (00274).
  */
 export async function authorizeBiuroUpload(tenantId: string): Promise<UploadRefusal | { ok: true; ctx: KlientKontroli }> {
   const sesja = await authorizeUpload({ maintenanceGate: true, granica: requireVerifiedUser });
@@ -65,13 +71,16 @@ function tekstXml(bajty: Buffer): string | null {
   }
 }
 
-export async function odczytajPlikJpk(plik: File): Promise<Odmowa | { ok: true; plik: PlikJpkV7m }> {
-  const xml = tekstXml(Buffer.from(await plik.arrayBuffer()));
+export async function odczytajPlikJpk(plik: File): Promise<Odmowa | { ok: true; plik: PlikJpkV7m; sha256: string }> {
+  const bajty = Buffer.from(await plik.arrayBuffer());
+  const xml = tekstXml(bajty);
   if (xml === null) {
     return { ok: false, status: 422, komunikat: 'Nie da się odczytać znaków w tym pliku. Wgraj plik XML w kodowaniu UTF-8, tak jak zapisuje go program do JPK.' };
   }
   const wynik = parseJpkV7mXml(xml);
-  return wynik.ok ? wynik : { ok: false, status: wynik.kod === 'za_duzy' ? 413 : 422, komunikat: wynik.komunikat };
+  return wynik.ok
+    ? { ...wynik, sha256: createHash('sha256').update(bajty).digest('hex') }
+    : { ok: false, status: wynik.kod === 'za_duzy' ? 413 : 422, komunikat: wynik.komunikat };
 }
 
 /** Błąd bazy rzuca. Zły NIP i zły miesiąc odmawiają przed odczytem faktur. */
@@ -79,15 +88,16 @@ export async function porownajPlikFirmy(
   { client, tenantId }: Pick<KlientKontroli, 'client' | 'tenantId'>,
   miesiac: string,
   plik: PlikJpkV7m,
-): Promise<Odmowa | { ok: true; dopasowanie: DopasowanieJpk }> {
+): Promise<Odmowa | { ok: true; dopasowanie: DopasowanieJpk; fakturMiesiaca: number }> {
   const firma = await client.from('tenants').select('nip').eq('id', tenantId).maybeSingle();
   if (firma.error || !firma.data) throw new Error('Nie można odczytać NIP firmy do kontroli JPK');
   // Bez faktur porównanie sprawdza sam nagłówek pliku.
   const zlyPlik = porownajZJpk({ nip: (firma.data as { nip: string | null }).nip, miesiac, faktury: [] }, plik);
   if (!zlyPlik.ok) return { ok: false, status: 422, komunikat: zlyPlik.komunikat };
   try {
-    const wynik = porownajZJpk(await czytajFakturyFirmy(client, tenantId, miesiac, plik), plik);
-    return wynik.ok ? { ok: true, dopasowanie: wynik.dopasowanie } : { ok: false, status: 422, komunikat: wynik.komunikat };
+    const faktury = await czytajFakturyFirmy(client, tenantId, miesiac, plik);
+    const wynik = porownajZJpk(faktury, plik);
+    return wynik.ok ? { ok: true, dopasowanie: wynik.dopasowanie, fakturMiesiaca: liczbaFakturMiesiaca(faktury) } : { ok: false, status: 422, komunikat: wynik.komunikat };
   } catch (error) {
     if (!(error instanceof AcceptedInvoiceEnvironmentIncompleteError)) throw error;
     return {

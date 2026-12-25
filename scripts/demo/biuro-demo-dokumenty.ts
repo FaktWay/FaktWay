@@ -417,7 +417,7 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
   for (const tabela of [
     'payment_imports', 'payments', 'categorization_rules', 'app_notifications', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
-    'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
+    'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_kontrole_jpk', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
   ]) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     sprawdz(`Usunięcie z ${tabela}`, error);

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { czytajKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
@@ -359,5 +360,34 @@ describe('czytajFakturyFirmy: kwoty', () => {
     expect(await jedna({ margin: 'P_PMarzy_3_1' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ origin: 'ksef_import', net_total: 0, vat_total: 0, amounts_unknown: 'true' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ vat_total: null })).toMatchObject({ nettoGr: 10_010, vatGr: null });
+  });
+});
+
+describe('czytajKontroleJpk: faktury, które doszły po kontroli (Z-037)', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00Z'), toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  /** Baza z zapisaną kontrolą, która znała `faktur_miesiaca` faktur. */
+  const zKontrola = (invoices: Wiersz[], faktur_miesiaca: number | null, o: Parameters<typeof baza>[1] = {}) => {
+    const faktury = baza(invoices, o);
+    const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, maybeSingle: async () => ({ data: faktur_miesiaca === null ? null : { faktur_miesiaca }, error: null }) };
+    return { from: (tabela: string) => (tabela === 'biuro_kontrole_jpk' ? q : faktury.from(tabela)) } as unknown as SupabaseClient;
+  };
+  const doszlo = async (...a: Parameters<typeof zKontrola>) => (await czytajKontroleJpk(zKontrola(...a), T, '2026-11'))?.doszlo;
+  const sprzedaz = (n: number, o: Wiersz = {}) => wiersz(n, { ksef_number: nr(n, '20261110'), ...o });
+  // Sprzedaż i zakup z listopada; faktura z grudnia i zakup z numerem z grudnia do miesiąca nie należą.
+  const listopad = [sprzedaz(1), zakup(2), sprzedaz(3, { issue_date: '2026-12-10', sale_date: '2026-12-09', ksef_number: nr(3, '20261210'), fx_lines: [{ vatRate: '23' }] }), zakup(4, { ksef_number: nr(4, '20261202') })];
+
+  it('bez kontroli nie czyta faktur', async () => {
+    expect(await czytajKontroleJpk(zKontrola([], null, { tenants: [] }), T, '2026-11')).toBeNull();
+  });
+
+  it('te same faktury: zero; nowa sprzedaż i zakup z miesiąca: dwie, także gdy KSeF przyjął je przed kontrolą', async () => {
+    expect(await doszlo(listopad, 2)).toBe(0);
+    expect(await doszlo([...listopad, sprzedaz(5, { ksef_accepted_at: '2026-11-10T08:00:00Z' }), zakup(6)], 2)).toBe(2);
+  });
+
+  it('awaria odczytu faktur to „nie wiadomo”, a wynik kontroli zostaje', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await czytajKontroleJpk(zKontrola(listopad, 2, { bladStrony: 1 }), T, '2026-11')).toMatchObject({ wynik: { faktur_miesiaca: 2 }, doszlo: null });
   });
 });

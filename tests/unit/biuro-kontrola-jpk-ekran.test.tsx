@@ -308,3 +308,57 @@ describe('pozostałe wyniki', () => {
     expect(podsumowanie()).toBeUndefined();
   });
 });
+
+describe('zapis wyniku (Z-037)', () => {
+  const f = [faktura(1), faktura(2)];
+  const przycisk = () => [...host.querySelectorAll<HTMLButtonElement>('[data-zapis] button')][0]!;
+  const zapis = () => host.querySelector('[data-zapis]')?.textContent ?? '';
+  async function zapisz(body: unknown, status = 200) {
+    wyslane.mockResolvedValue(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+    await act(async () => przycisk().click());
+  }
+  const pole = (nr: number) => (wyslane.mock.calls[nr]![1] as { body: FormData }).body;
+
+  beforeEach(async () => {
+    await strona();
+    await wgraj(odpowiedz(f, [f[0]!]));
+  });
+
+  it('samo wgranie niczego nie zapisuje; przycisk wysyła ten sam plik z odpowiedziami, bez liczb', async () => {
+    expect(pole(0).has('zapisz')).toBe(false);
+    await potwierdz();
+    await zaznacz(wyjatek(2));
+    await zapisz(odpowiedz(f, [f[0]!]));
+    expect(wyslane).toHaveBeenCalledTimes(2);
+    expect(wyslane.mock.calls[1]![0]).toBe(wyslane.mock.calls[0]![0]);
+    expect((pole(1).get('plik') as File).name).toBe('jpk.xml');
+    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, wyjatki: [nr(2)] });
+    expect(zapis()).toContain('Wynik jest zapisany na liście kontrolnej klienta.');
+    expect(przycisk().disabled).toBe(true);
+  });
+
+  it('po zapisie ekran pokazuje dopasowanie, z którego policzył go serwer, i zostawia odpowiedzi', async () => {
+    await potwierdz();
+    expect(podsumowanie()).toBe('1 z 2 zgodne; jednej faktury z KSeF nie ma w pliku');
+    await zapisz(odpowiedz([...f, faktura(3)], [f[0]!]));
+    expect(podsumowanie()).toBe('1 z 3 zgodne; 2 faktur z KSeF nie ma w pliku');
+  });
+
+  it('zmiana odpowiedzi po zapisie prosi o nowy zapis', async () => {
+    await potwierdz();
+    await zapisz(odpowiedz(f, [f[0]!]));
+    await zaznacz(GRUPY[1]!);
+    expect(zapis()).toContain('Zapisz wynik jeszcze raz.');
+    expect(zapis()).toContain('zapiszą się jako „do sprawdzenia”');
+    expect(przycisk().disabled).toBe(false);
+  });
+
+  it('błąd zapisu zostawia wynik i odpowiedzi, a przycisk pozwala ponowić', async () => {
+    await potwierdz();
+    await zapisz({ success: false, error: 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' }, 500);
+    expect(host.querySelector('[data-zapis] [role="alert"]')?.textContent).toContain('Nie udało się zapisać wyniku.');
+    expect(zapis()).not.toContain('Wynik jest zapisany');
+    expect(podsumowanie()).toBe('1 z 2 zgodne; jednej faktury z KSeF nie ma w pliku');
+    expect(przycisk().disabled).toBe(false);
+  });
+});

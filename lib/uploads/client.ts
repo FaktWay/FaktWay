@@ -1,4 +1,5 @@
 import type { DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
+import type { Potwierdzenia } from '@/lib/biuro/ocena-jpk';
 import type { WypelnienieZPdf } from '@/lib/import/outside-ksef-pdf';
 import { UPLOAD_FAILED_MESSAGE } from '@/lib/upload-limit';
 
@@ -161,10 +162,12 @@ export type KontrolaJpkResult = { success: true; dopasowanie: DopasowanieJpk } |
  * Plik JPK_V7M do porównania z fakturami z KSeF (panel biura, Z-032). Firma
  * i miesiąc idą w adresie, żeby trasa odmówiła obcej osobie przed odczytem
  * pliku. Trasa oddaje samo dopasowanie, a wynik liczy ekran (`ocenJpk`).
+ * Z `zapisz` serwer liczy wynik sam i zapisuje jego liczby (Z-037).
  */
-export async function postKontrolaJpk(plik: File, tenantId: string, miesiac: string): Promise<KontrolaJpkResult> {
+export async function postKontrolaJpk(plik: File, tenantId: string, miesiac: string, zapisz?: Potwierdzenia): Promise<KontrolaJpkResult> {
   const form = new FormData();
   form.set('plik', plik);
+  if (zapisz) form.set('zapisz', JSON.stringify(zapisz));
   const result = await postForm(`${KONTROLA_JPK_UPLOAD_URL}?${new URLSearchParams({ tenantId, miesiac })}`, form);
   if (!('ok' in result)) return result;
   const d = result.body.dopasowanie as Partial<DopasowanieJpk> | null | undefined;
