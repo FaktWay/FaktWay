@@ -381,7 +381,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       strona.supabase = atrapa(dane).client;
       expect(renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never))).toBe(html);
       const zBiurem = { ...(wywolujacy as object), db: atrapa(dane).client } as never;
-      expect(await (await ledgerForMobile(zBiurem, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json()).toEqual(telefon);
+      expect(await (await ledgerForMobile(zBiurem, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json()).toEqual({ ...telefon, pytania: [] }); // pytań o fakturę firma z biurem nie dostaje
       strona.zBiurem = false;
 
       // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
