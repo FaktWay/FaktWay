@@ -116,9 +116,6 @@ export interface CreateApprovalInput {
   ttlMinutes?: number;
 }
 
-/** Ważność żetonu. Termin liczy zegar aplikacji, tak jak `flo_proposals.approved_at`, a `created_at` zegar bazy. */
-export const APPROVAL_TTL_MINUTES = 30;
-
 /**
  * Wystawia żeton zgody.
  *
@@ -137,7 +134,7 @@ export async function createApproval(
     throw new FloApprovalError('version_changed', DENIAL_MESSAGE.version_changed);
   }
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + (input.ttlMinutes ?? APPROVAL_TTL_MINUTES) * 60_000).toISOString();
+  const expiresAt = new Date(now.getTime() + (input.ttlMinutes ?? 30) * 60_000).toISOString();
 
   // The partial unique index includes expired tokens. Retire those first;
   // a live token issued by another user must never be reused or overwritten.

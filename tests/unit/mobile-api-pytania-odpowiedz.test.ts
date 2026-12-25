@@ -368,7 +368,7 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wynik = dodajKarte(karta, { status: 'approved', approved_at: chwila, approved_by: SUB.owner });
     db.tables.flo_approvals.push({
-      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input, clickedAt: '2026-12-20T08:59:59.990Z' }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
     });
     return wynik;
   }

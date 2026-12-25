@@ -64,7 +64,7 @@ async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): 
 async function zgodyKarty({ db }: MobileCaller, karta: Karta): Promise<ZgodaKarty[]> {
   const { data, error } = await db
     .from('flo_approvals')
-    .select('id, expires_at, consumed_at, snapshot')
+    .select('id, consumed_at, snapshot')
     .eq('tenant_id', karta.tenant_id)
     .eq('proposal_id', karta.id);
   if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');

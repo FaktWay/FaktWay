@@ -202,6 +202,8 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     const zTelefonu = await przerwana('zawsze_tak');
     // Dawna zgoda ze strony, bez wartości: telefon jej nie domyka, więc wiersz zgody naprawdę został odczytany.
     await przerwana(null);
+    // Niezużyta zgoda innej osoby z tej firmy: polityka z 00061 pokazuje ją telefonowi, więc karta też nie wraca.
+    await zapisz('flo_approvals', [{ proposal_id: await przerwana('zawsze_tak'), tenant_id: FIRMA, user_id: id.pracownik, snapshot: { input: null }, consumed_at: null, expires_at: chwila }]);
     const { pytania } = await lista('klient', FIRMA);
     expect(pytania.map((p) => [p.id, p.odpowiedzi.map((o) => o.id)])).toEqual([[zTelefonu, ['zawsze_tak']]]);
     // Powiadomienie liczy te same karty. Licznik biura w bazie (`pytania_otwarte`, 00254) zna tylko `open`, ale od Z-117 nie czyta go żaden ekran.

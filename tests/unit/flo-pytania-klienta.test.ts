@@ -528,7 +528,7 @@ describe('czyPytanieDoKlienta', () => {
     const chwila = '2026-11-20T09:00:00.000Z';
     const przerwana = (value: string | null, pola: Record<string, unknown> = {}, opisany = false) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, { status: 'approved', approved_at: chwila, ...pola }), koszt({ is_reviewed: opisany }), NOW,
-        value === null ? [] : [{ expires_at: chwila, consumed_at: chwila, snapshot: { input: { value } } }]);
+        value === null ? [] : [{ consumed_at: chwila, snapshot: { input: { value } } }]);
     const odpowiedz = { 'expense.review': 'zgadza_sie', 'expense.rule': 'zawsze_tak' }[kind as string];
     expect(przerwana(odpowiedz ?? 'inne')).toBe(odpowiedz !== undefined);
     expect(przerwana(null)).toBe(false);

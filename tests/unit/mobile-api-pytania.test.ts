@@ -317,7 +317,7 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
   function przerwana(karta: CreateProposalInput, input: Record<string, unknown> | null, pola: Partial<FloProposalRow> = {}): FloProposalRow {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wiersz = dodajKarte(karta, { status: 'approved', approved_at: chwila, ...pola });
-    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wiersz.id, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z', snapshot: { input } });
+    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wiersz.id, consumed_at: chwila, snapshot: { input, clickedAt: '2026-12-20T08:59:59.990Z' } });
     return wiersz;
   }
   const ZGADZA_SIE = [{ id: 'zgadza_sie', etykieta: 'Zgadza się' }];
@@ -352,7 +352,7 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
   it('zgoda unieważniona później niż przejęcie karty nie zasłania tej, która kartę zatwierdziła', async () => {
     const karta = przerwana(przeglad(dodajKoszt()), { value: 'zgadza_sie' });
     baza.flo_approvals.push({
-      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, consumed_at: '2026-12-20T09:10:00.000Z', expires_at: '2026-12-20T09:35:00.000Z', snapshot: { input: { value: 'col_10' } },
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, consumed_at: '2026-12-20T09:10:00.000Z', snapshot: { input: { value: 'col_10' } },
     });
     expect(await przyciski()).toEqual([ZGADZA_SIE]);
   });
