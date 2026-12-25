@@ -16,7 +16,7 @@ const SPOLKI = 12;
 const PODATNICY_VAT = 36;
 
 /** Nazwy jak w filtrze na ekranie „Klienci”; `Record` wymusza komplet stanów. Przykład to zakończony i sprawdzony miesiąc, więc bez „trwa” i „nieznany”. */
-const ETAPY: Readonly<Record<Exclude<StanKlienta, 'trwa' | 'nieznany' | 'bez_ksef'>, { nazwa: string; klienci: number }>> = {
+const ETAPY: Readonly<Record<Exclude<StanKlienta, 'trwa' | 'nieznany'>, { nazwa: string; klienci: number }>> = {
   brak_dokumentow: { nazwa: 'Brak dokumentów', klienci: 4 },
   do_decyzji: { nazwa: 'Do decyzji', klienci: 9 },
   do_ponownego: { nazwa: 'Do ponownego zatwierdzenia', klienci: 1 },

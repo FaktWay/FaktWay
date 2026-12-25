@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act, type ReactElement } from 'react';
+import { act, startTransition, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+
+import { daneZWiersza } from './helpers/stan-klientow';
 
 /**
  * Z-027: ekran „Dziś” biura od wierszy z bazy do tekstu na stronie. Atrapą jest
@@ -30,11 +32,16 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: mocks.otworz }));
+vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
+  ...(await orig<object>()),
+  // Dane firmy z liczb jej wiersza; od wierszy bazy idzie `biuro-stan-z-jednego-miejsca.test.tsx`.
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => wiersze.map((w) => daneZWiersza(w, miesiac)),
+}));
 const klient = { rpc: mocks.rpc };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
 
-const { stanKlienta } = await import('@/lib/biuro/stan-miesiaca');
+const { stanFirmy } = await import('@/lib/biuro/stan-klienta');
 const { STANY } = await import('@/app/(dashboard)/biuro/klienci/_components/filtry');
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
 
@@ -57,14 +64,17 @@ const KOMPLET = { rodzaj: 'spolka', dokumenty_komplet_o: '2026-12-05T10:00:00Z' 
 const BEZ_KSEF = { ksef_podlaczony: false };
 /** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
 const WYGASL = { ...BEZ_KSEF, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
-const ZATWIERDZONY = { zatwierdzono_o: '2026-12-10T10:00:00Z' };
+const NIEWYSLANY = { zatwierdzono_o: '2026-12-10T10:00:00Z' };
+const ZATWIERDZONY = { ...NIEWYSLANY, kwoty_wyslano_o: '2026-12-11T10:00:00Z' };
+const BEZ_KSEF_POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
 
 let host: HTMLElement;
 let root: Root;
 
 async function renderuj(miesiac = '2026-11') {
   const strona = (await Dzis({ searchParams: Promise.resolve({ miesiac }) })) as ReactElement;
-  await act(async () => root.render(strona));
+  // `router.refresh()` w Next to przejście: poprzedni widok zostaje, dopóki nowy nie jest gotowy.
+  await act(async () => startTransition(() => root.render(strona)));
 }
 async function otworz(wiersze: BiuroStanMiesiacaRow[], miesiac?: string) {
   mocks.stan = { data: wiersze, error: null };
@@ -160,7 +170,8 @@ describe('podsumowanie', () => {
     [ile(2, SPOLKA), '2 spółki: żadna nie ma jeszcze kompletu dokumentów'],
     [[...ile(2, SPOLKA), wiersz({ ...SPOLKA, ...CZEKA })], '3 spółki: żadna nie ma jeszcze kompletu dokumentów; 1 czeka na odpowiedź, 2 z brakiem dokumentów'],
     [[wiersz(KOMPLET), wiersz({ ...KOMPLET, ...DECYZJA }), ...ile(2, { ...SPOLKA, ...CZEKA })], '4 spółki: 2 mają komplet dokumentów; 1 gotowa, 2 czekają na odpowiedź, 1 do Twojej decyzji'],
-    [[wiersz({ ...SPOLKA, ...ZATWIERDZONY })], '1 spółka: nie ma jeszcze kompletu dokumentów; 1 zatwierdzona'],
+    // Spółki nikt nie zatwierdza, więc dawny zapis zatwierdzenia nic nie znaczy (Z-117).
+    [[wiersz({ ...SPOLKA, ...ZATWIERDZONY })], '1 spółka: nie ma jeszcze kompletu dokumentów'],
   ])('spółki: zero słowami oraz ile czeka na odpowiedź i decyzję (%#)', async (firmy, zdanie) => {
     await otworz(firmy);
     expect(podsumowanie()).toEqual([zdanie]);
@@ -171,10 +182,10 @@ describe('podsumowanie', () => {
     expect(podsumowanie()).toEqual(['1 działalność: 1 gotowa, 0 czeka na odpowiedź, 0 do Twojej decyzji']);
   });
 
-  it('działalność bez KSeF nie jest gotowa i ma osobną liczbę', async () => {
+  it('działalność bez KSeF nie jest gotowa, tylko do decyzji', async () => {
     await otworz([wiersz(), wiersz(CZEKA), ...ile(2, DECYZJA), ...ile(41, BEZ_KSEF)]);
     expect(podsumowanie()).toEqual([
-      '45 działalności: 1 gotowa, 1 czeka na odpowiedź, 2 do Twojej decyzji, 41 bez połączenia z KSeF',
+      '45 działalności: 1 gotowa, 1 czeka na odpowiedź, 43 do Twojej decyzji',
     ]);
   });
 
@@ -186,20 +197,22 @@ describe('podsumowanie', () => {
     const firmy = Array.from({ length: 64 }, (_, n) =>
       wiersz({
         rodzaj: tak(n, 0) ? 'spolka' : 'dzialalnosc', pytania_otwarte: tak(n, 1) ? 1 : 0, koszty_do_opisania: tak(n, 2) ? 1 : 0,
-        ksef_podlaczony: tak(n, 3), ...(tak(n, 4) ? ZATWIERDZONY : {}), dokumenty_komplet_o: tak(n, 5) ? '2026-12-05T10:00:00Z' : null,
+        ksef_podlaczony: tak(n, 3), ...(tak(n, 4) ? (tak(n, 3) ? ZATWIERDZONY : NIEWYSLANY) : {}), dokumenty_komplet_o: tak(n, 5) ? '2026-12-05T10:00:00Z' : null,
       }),
     );
     await otworz(firmy, miesiac);
     const liczba = (t: string | null | undefined, wzor: RegExp) => Number(wzor.exec(t ?? '')?.[1] ?? 0);
+    const teraz = new Date();
+    const stanWiersza = (f: BiuroStanMiesiacaRow) => stanFirmy(daneZWiersza(f, miesiac), teraz).stan;
     const filtr = (stan: string, rodzaj?: string) =>
-      firmy.filter((f) => stanKlienta(f, trwa) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
+      firmy.filter((f) => stanWiersza(f) === stan && (rodzaj === undefined || f.rodzaj === rodzaj)).length;
     const [dzialalnosci, spolki] = podsumowanie();
 
     for (const [zdanie, rodzaj] of [[dzialalnosci, 'dzialalnosc'], [spolki, 'spolka']] as const) {
       const zeZdania = {
         gotowy: liczba(zdanie, /(\d+) gotow/), trwa: liczba(zdanie, /(\d+) bez otwartych spraw/), zatwierdzony: liczba(zdanie, /(\d+) zatwierdzon/),
         czeka: liczba(zdanie, /(\d+) czeka/), do_decyzji: liczba(zdanie, /(\d+) do Twojej/),
-        bez_ksef: liczba(zdanie, /(\d+) bez połączenia/), brak_dokumentow: liczba(zdanie, /(\d+) z brakiem/),
+        do_wyslania: liczba(zdanie, /(\d+) do wysłania/), brak_dokumentow: liczba(zdanie, /(\d+) z brakiem/),
       };
       for (const [stan, n] of Object.entries(zeZdania)) expect([rodzaj, stan, n]).toEqual([rodzaj, stan, filtr(stan, rodzaj)]);
       expect(Object.values(zeZdania).reduce((a, b) => a + b)).toBe(32);
@@ -207,17 +220,17 @@ describe('podsumowanie', () => {
     expect(liczba(spolki, /(\d+) maj?ą? komplet/)).toBe(16);
 
     const zListy = Object.fromEntries(
-      ['do_decyzji', 'czeka', 'brak_dokumentow', 'bez_ksef'].map((g) => [g, liczba(host.querySelector(`#dzis-${g}`)?.textContent, /\((\d+)\)/)]),
+      ['do_decyzji', 'czeka', 'brak_dokumentow', 'do_wyslania'].map((g) => [g, liczba(host.querySelector(`#dzis-${g}`)?.textContent, /\((\d+)\)/)]),
     );
     for (const [stan, n] of Object.entries(zListy)) expect([stan, n]).toEqual([stan, filtr(stan)]);
-    const pozaLista = liczba(host.querySelector('a[href^="/biuro/klienci"]')?.textContent, /^(\d+)/);
+    const pozaLista = liczba([...host.querySelectorAll('a[href^="/biuro/klienci"]')].at(-1)?.textContent, /^(\d+)/);
     expect(pozaLista).toBe(filtr('gotowy') + filtr('trwa') + filtr('zatwierdzony'));
     expect(Object.values(zListy).reduce((a, b) => a + b) + pozaLista).toBe(64);
     // Każdy stan z reguły da się wybrać w filtrze, więc filtry też sumują się do wszystkich.
     const innyMiesiac = trwa ? 'gotowy' : 'trwa';
-    // Tablica ma już stany z danych firmy (Z-117), a „Dziś” do następnego PR liczy je z wiersza listy.
-    const zDanychFirmy: string[] = [innyMiesiac, 'do_ponownego', 'do_wyslania', 'nieznany'];
-    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set([...STANY.map((s) => s.value).filter((s) => !zDanychFirmy.includes(s)), 'bez_ksef']));
+    // „Do ponownego” i „nieznany” nie wynikają z liczb wiersza; mają swoje testy w `biuro-stan-z-jednego-miejsca`.
+    const pozaWierszem: string[] = [innyMiesiac, 'do_ponownego', 'nieznany'];
+    expect(new Set(firmy.map(stanWiersza))).toEqual(new Set(STANY.map((s) => s.value).filter((s) => !pozaWierszem.includes(s))));
   });
 });
 
@@ -338,9 +351,9 @@ describe('samochód z innego kraju UE (Z-093, R-0095-v7)', () => {
 });
 
 describe('lista pracy', () => {
-  it('kolejność: do decyzji, czeka od najstarszego pytania, brak dokumentów, bez KSeF', async () => {
+  it('kolejność: do decyzji, czeka od najstarszego pytania, brak dokumentów, do wysłania', async () => {
     await otworz([
-      wiersz({ nazwa: 'Bez KSeF', ksef_podlaczony: false }),
+      wiersz({ nazwa: 'Do wysłania', ...NIEWYSLANY }),
       wiersz({ nazwa: 'Czeka krótko', ...CZEKA, najstarsze_pytanie_o: '2026-12-21T10:00:00Z' }),
       wiersz({ nazwa: 'Czeka bez daty', pytania_otwarte: 1 }),
       wiersz({ nazwa: 'Bez dokumentów', ...SPOLKA }),
@@ -348,14 +361,16 @@ describe('lista pracy', () => {
       wiersz({ nazwa: 'Do decyzji', ...DECYZJA }),
       wiersz({ nazwa: 'Gotowa' }),
       wiersz({ nazwa: 'Zatwierdzona bez KSeF', ...ZATWIERDZONY, ksef_podlaczony: false }),
+      wiersz({ nazwa: 'Zatwierdzona', ...ZATWIERDZONY }),
     ]);
-    expect(nazwy()).toEqual(['Do decyzji', 'Czeka długo', 'Czeka krótko', 'Czeka bez daty', 'Bez dokumentów', 'Bez KSeF']);
+    expect(nazwy()).toEqual(['Do decyzji', 'Zatwierdzona bez KSeF', 'Czeka długo', 'Czeka krótko', 'Czeka bez daty', 'Bez dokumentów', 'Do wysłania']);
+    expect(host.querySelector('a[href*="stan=do_wyslania"]')?.textContent).toBe('Wyślij z listy klientów');
   });
 
-  it('firma z pytaniem i kosztem do opisania jest raz, a zdanie mówi o obu sprawach', async () => {
+  it('firma z pytaniem i kosztem do opisania jest raz, a zdanie mówi, że spraw jest więcej', async () => {
     await otworz([wiersz({ nazwa: 'Alfa', ...CZEKA, ...DECYZJA, ksef_podlaczony: false })]);
     expect(nazwy()).toEqual(['Alfa']);
-    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni; do opisania 2 koszty');
+    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni. I jeszcze 2 powody.');
   });
 
   it.each([
@@ -367,17 +382,19 @@ describe('lista pracy', () => {
     ['zła data', 'czekają na odpowiedź'],
   ])('dni liczone w kalendarzu Warszawy: %s', async (od, koniec) => {
     await otworz([wiersz({ nazwa: 'Alfa', pytania_otwarte: 2, najstarsze_pytanie_o: od })]);
-    expect(zdanieFirmy('Alfa')).toBe(`2 pytania do klienta, ${koniec}`);
+    expect(zdanieFirmy('Alfa')).toBe(`2 pytania do klienta, ${koniec}.`);
   });
 
   it.each([
-    [{ koszty_do_opisania: 1 }, 'Do opisania 1 koszt'],
-    [{ koszty_do_opisania: 5 }, 'Do opisania 5 kosztów'],
-    [SPOLKA, 'Dokumenty nie są oznaczone jako kompletne'],
-    [{ ...SPOLKA, ...BEZ_KSEF }, 'Dokumenty nie są oznaczone jako kompletne; klient nie ma połączenia z KSeF'],
-    [BEZ_KSEF, 'Klient nie ma połączenia z KSeF'],
-    [WYGASL, 'Certyfikat KSeF klienta wygasł 10 listopada 2026'],
-    [{ ...SPOLKA, ...WYGASL }, 'Dokumenty nie są oznaczone jako kompletne; certyfikat KSeF klienta wygasł 10 listopada 2026'],
+    [{ koszty_do_opisania: 1 }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+    [{ koszty_do_opisania: 5 }, '5 pozycji z listy „Do obejrzenia” czeka na sprawdzenie.'],
+    [SPOLKA, 'Brakuje: kompletu dokumentów.'],
+    [{ ...SPOLKA, ...BEZ_KSEF }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
+    [BEZ_KSEF, BEZ_KSEF_POWOD],
+    [{ ...BEZ_KSEF, ...DECYZJA }, '2 pozycje z listy „Do obejrzenia” czekają na sprawdzenie. I jeszcze 1 powód.'],
+    [WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
+    [{ ...SPOLKA, ...WYGASL }, 'Brakuje: kompletu dokumentów, ważnego certyfikatu KSeF (wygasł 10 listopada 2026).'],
+    [NIEWYSLANY, 'Miesiąc jest zatwierdzony, kwoty czekają na wysłanie.'],
   ])('zdanie dla %o', async (zmiany, zdanie) => {
     await otworz([wiersz({ nazwa: 'Alfa', ...zmiany })]);
     expect(zdanieFirmy('Alfa')).toBe(zdanie);
@@ -400,9 +417,9 @@ describe('długa grupa', () => {
   const rozwin = () => przyciski().find((b) => b.hasAttribute('aria-expanded'));
 
   it('pokazuje 5 firm, a przycisk rozwija resztę w miejscu, przenosi do niej fokus i zwija', async () => {
-    await otworz([...ile(41, BEZ_KSEF), wiersz({ nazwa: 'Do decyzji', ...DECYZJA })]);
+    await otworz([...ile(41, NIEWYSLANY), wiersz({ nazwa: 'Do decyzji', ...DECYZJA })]);
     expect(nazwy()).toHaveLength(6);
-    expect(host.querySelector('#dzis-bez_ksef')?.textContent).toContain('(41)');
+    expect(host.querySelector('#dzis-do_wyslania')?.textContent).toContain('(41)');
     expect(rozwin()?.textContent).toContain('Pokaż wszystkie (41)');
     expect(rozwin()?.getAttribute('aria-expanded')).toBe('false');
     const lista = document.getElementById(rozwin()!.getAttribute('aria-controls')!)!;
@@ -463,8 +480,8 @@ describe('pusto i błąd', () => {
       wiersz({ nazwa: 'Gamma', ...ZATWIERDZONY }),
     ]);
     expect(nazwy()).toEqual(['Beta', 'Alfa']);
-    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni; miesiąc jest już zatwierdzony');
-    expect(zdanieFirmy('Beta')).toBe('Do opisania 2 koszty; miesiąc jest już zatwierdzony');
+    expect(zdanieFirmy('Alfa')).toBe('1 pytanie do klienta, czeka 3 dni; miesiąc jest już zatwierdzony.');
+    expect(zdanieFirmy('Beta')).toBe('Miesiąc jest już zatwierdzony. 2 pozycje z listy „Do obejrzenia” czekają na sprawdzenie.');
     expect(tekst()).toContain('3 działalności: 0 gotowych, 1 zatwierdzona, 1 czeka na odpowiedź, 1 do Twojej decyzji');
     expect(tekst()).toContain('1 klient z miesiącem gotowym albo zatwierdzonym');
     expect(tekst()).not.toContain('Nie ma nic do zrobienia');
