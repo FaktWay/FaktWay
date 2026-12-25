@@ -10,7 +10,7 @@ import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@
 import {
   dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
 } from '@/lib/demo/biuro/dokumenty';
-import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
+import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -260,6 +260,17 @@ describe('pytania, bank i firmy z plikiem JPK (Z-038)', () => {
     expect(rodzaje).toHaveLength(8);
     for (const r of rodzaje) expect(r.filter((x) => x === 'payment.unknown' || x === 'expense.vehicle')).toHaveLength(1);
     expect(rodzaje.filter((r) => r.includes('expense.rule'))).toEqual([['expense.review', 'expense.rule', 'payment.unknown']]);
+  });
+
+  it('cztery firmy mają wpisane auta i po jednym koszcie paliwa, tym z pytania, więc poranny przebieg nie dołoży im nic (Z-137)', () => {
+    const zAutami = FIRMY_DEMO.flatMap((_, nr) => (autaFirmy(nr).length > 0 ? [nr] : []));
+    expect(zAutami).toEqual([NR_KLIENTA, 16, 26, 31]);
+    for (const nr of zAutami) {
+      const d = dokumentyFirmy(nr, MIESIAC, 'test');
+      const oAuto = d.pytania.flatMap((p) => (p.rodzaj === 'expense.vehicle' ? [p] : []));
+      expect(oAuto.map((p) => p.pojazdy)).toEqual([autaFirmy(nr)]);
+      expect(d.koszty.filter((k) => k.category_label === 'Paliwo').map((k) => k.id)).toEqual([oAuto[0]!.kosztId]);
+    }
   });
 
   it('każda zapłacona faktura klienta ma wpłatę i wpływ z wyciągu na tę samą kwotę, a inne firmy nie mają ich wcale', () => {

@@ -220,7 +220,7 @@ describe('tryb cichy przez CAŁY puls, nie tylko przez createProposal', () => {
 
     const result = await runFloTick(undefined, new Date('2026-09-17T05:30:00.000Z'), db.client, {
       listTenantIds: async () => [TENANT],
-      powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+      pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
       readGlobalKill: noKill,
       paymentConfirm: {
         readOverdueInvoices: async () => [

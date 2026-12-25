@@ -360,7 +360,8 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
   for (let h = HISTORIA; h >= 1; h -= 1) {
     const m = shiftMonth(miesiac, -h);
     // Dzięki temu w miesiącu demo stacja paliw nie jest nowym dostawcą.
-    if (tankuje) koszt(`${m}-12`, { ...PALIWO, nettoGr: losuj(180, 320) * 100 }, true, true);
+    // To myjnia, nie paliwo: o paliwo z niezatwierdzonych miesięcy poranny przebieg dołożyłby pytania (Z-137).
+    if (tankuje) koszt(`${m}-12`, { ...PALIWO, kategoria: 'Pozostałe wydatki', nettoGr: losuj(180, 320) * 100 }, true, true);
     // Po trzy koszty: w trzech miesiącach pojawia się każdy z sześciu stałych dostawców.
     for (let i = 0; i < 3; i += 1) zwykly(dzienSlotu(m, i, 3), (HISTORIA - h) * 2 + i);
     sprzedaz(m, firma.rodzaj === 'spolka' ? 4 : 2);

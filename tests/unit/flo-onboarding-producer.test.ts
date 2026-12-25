@@ -297,7 +297,7 @@ describe('O-01 — wszystkie konta', () => {
 
     const result = await runFloTick(undefined, NOW, db.client, {
       listTenantIds: async () => [TENANT],
-      powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+      pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
       readGlobalKill: async () => false,
       paymentConfirm: {
         readOverdueInvoices: async () => [],
