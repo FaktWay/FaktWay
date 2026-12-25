@@ -188,6 +188,16 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(k)).toMatchObject({ stan: 'zalatwione', srodek_trwaly: 'srodek_trwaly' });
   });
 
+  it('ta sama decyzja po nowszej, innej decyzji przy innym koszcie firmy to nowa decyzja, z osobą i dziennikiem', async () => {
+    const [serwer, korekta] = [await koszt(SAMA), await koszt(SAMA, { document_number: 'KOR/1', net_amount: -1_000, vat_amount: -230, gross_amount: -1_230, vat_deductible_amount: -230 })];
+    expect(await decyduj('wlasciciel', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    expect(await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly')).toBe('zapisano');
+    expect(await decyduj('administrator', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    expect((await dziennik(korekta)).slice(1)).toEqual([[id.administrator, { z: 'zwykly_koszt', na: 'zwykly_koszt', brutto: -1_230 }]]);
+    expect(await zapisane(korekta)).toMatchObject({ srodek_trwaly_zmienil: id.administrator });
+    expect(await decyduj('administrator', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
+  });
+
   it('usunięcie kosztu z samą decyzją nie zostawia wpisu o samochodzie z UE, a po sprawie samochodu zostawia (00289)', async () => {
     const u = await jako('wlasciciel', SAMA);
     const wpisyPoUsunieciu = async (sprawa: readonly string[]) => {
@@ -232,11 +242,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     await decyduj('wlasciciel', SAMA, serwer, 'zwykly_koszt');
     await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
     expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
-    const wpisy = (await dziennik(minus)).length;
     expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
-    expect((await dziennik(minus)).slice(wpisy)).toEqual([[id.administrator, { z: 'zwykly_koszt', na: 'zwykly_koszt', brutto: -1_230 }]]);
-    expect(await zapisane(minus)).toMatchObject({ srodek_trwaly_zmienil: id.administrator });
-    expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
     expect(await odczyt()).toEqual([1, ['KOR/2']]);
   });
 });
