@@ -10,6 +10,7 @@ import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
+import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
 /**
  * Z-073 (decyzja D36, reguły R-0032-v4 i R-0076-v4): zaliczka na zamówienie
@@ -38,7 +39,7 @@ const zaliczka = (id: string, dzien: string, netto: number, z: Record<string, un
 const rozliczajaca = (id: string, dzien: string, netto: number, zaliczki: string[], z: Record<string, unknown> = {}) =>
   dokument(id, dzien, netto, { invoice_kind: 'final', invoice_type: 'ROZ', advance_invoice_ids: zaliczki, ...z });
 const korekta = (id: string, dzien: string, netto: number, pierwotna: string | null, z: Record<string, unknown> = {}) =>
-  dokument(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: pierwotna, ...z });
+  dokument(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', parent_invoice_id: pierwotna, correction_cause: 'nowa_okolicznosc', ...z });
 /** Import z KSeF: zwykła faktura z typem z pliku, bez powiązań, z odczytaną treścią. */
 const zImportu = (id: string, typ: string, dzien: string, netto: number) =>
   dokument(id, dzien, netto, { invoice_type: typ, origin: 'ksef_import', fa3_data: { annotations: {} } });
@@ -51,7 +52,7 @@ const kurs = vi.fn(async () => ({ found: true as const, gapDays: 1, rate: { curr
 type Zapytanie = { or(f: string): Zapytanie; lte?: unknown };
 /** Wspólna atrapa bazy z `lte`, którego nie ma (kontrola środowiska, wpisy ręczne, spis z natury). */
 function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt', raporty: Wiersz[] = []): SupabaseClient {
-  const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)], ledger_manual_entries: raporty } as never) as unknown as { from(t: string): Zapytanie };
+  const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)], ledger_manual_entries: raporty, odpowiedzi_ksiegowe: odpowiedziKorekt(invoices) } as never) as unknown as { from(t: string): Zapytanie };
   return {
     from(tabela: string) {
       const q = baza.from(tabela);
