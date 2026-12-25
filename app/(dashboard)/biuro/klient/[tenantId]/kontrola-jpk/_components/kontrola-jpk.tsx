@@ -22,6 +22,8 @@ type Stan =
 export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: string }) {
   const [stan, setStan] = useState<Stan>({ etap: 'brak' });
   const [numer, setNumer] = useState(0);
+  /** Bez nowego pliku w trakcie zapisu: wolny zapis poprzedniego zostałby ostatnią kontrolą na liście. */
+  const [zapisuje, setZapisuje] = useState(false);
 
   const wgraj = async (e: ChangeEvent<HTMLInputElement>) => {
     const pole = e.currentTarget;
@@ -41,7 +43,9 @@ export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: 
 
   /** Ten sam plik idzie jeszcze raz, a wynik liczy serwer. Oddaje dopasowanie, z którego go policzył: faktura mogła dojść w międzyczasie. */
   const zapisz = async (plik: File, dla: number, potwierdzenia: Potwierdzenia): Promise<string | null> => {
+    setZapisuje(true);
     const wynik = await postKontrolaJpk(plik, tenantId, miesiac, potwierdzenia);
+    setZapisuje(false);
     if (!wynik.success) return wynik.error;
     setStan((s) => (s.etap === 'wynik' && s.numer === dla ? { ...s, dopasowanie: wynik.dopasowanie } : s));
     return null;
@@ -51,7 +55,7 @@ export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: 
     <div className="flex flex-col gap-6">
       <section className="bg-card flex flex-col gap-3 border p-4 text-sm">
         <Label htmlFor="plik-jpk" className="text-sm font-medium">Plik JPK_V7M z programu biura</Label>
-        <Input id="plik-jpk" type="file" accept=".xml,text/xml,application/xml" className="max-w-md" disabled={stan.etap === 'trwa'} onChange={(e) => void wgraj(e)} />
+        <Input id="plik-jpk" type="file" accept=".xml,text/xml,application/xml" className="max-w-md" disabled={stan.etap === 'trwa' || zapisuje} onChange={(e) => void wgraj(e)} />
         <p className="text-muted-foreground">
           Gdy za ten miesiąc jest kilka plików, liczy się ostatni, który ma ewidencję. Porównujemy go z fakturami z KSeF, a samego pliku nigdzie nie zapisujemy.
         </p>

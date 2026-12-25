@@ -20,7 +20,9 @@ const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
 const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brak przychodu.' };
 const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
 const firma = (ksefPodlaczony: boolean, certyfikatWygaslO: string | null = null) => ok({ nazwa: 'Klient Testowy', ksefPodlaczony, certyfikatWygaslO });
-const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) => ({ kontrolaJpk: ok({ wynik: kontrola(o), doszlo }) });
+const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) => ({
+  rodzaj: o.tryb === 'dopasowanie' ? 'dzialalnosc' as const : 'spolka' as const, kontrolaJpk: ok({ wynik: kontrola(o), doszlo }),
+});
 const JPK_86 = { faktur: 87, zgodnych: 86 };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
@@ -113,8 +115,12 @@ const PRZYPADKI: Przypadek[] = [
   ['kontrola_jpk', 'działalność bez różnic', jpk({ tryb: 'dopasowanie' }), 'ok', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026.'],
   ['kontrola_jpk', 'działalność z różnicą', jpk({ tryb: 'dopasowanie', zgodnych: 2, do_sprawdzenia: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
   [
-    'kontrola_jpk', 'spółka z kontrolą z czasu, gdy była działalnością', { rodzaj: 'spolka', ...jpk({ tryb: 'dopasowanie' }) },
-    'uwaga', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026. Ta kontrola nie oceniała miesiąca faktur, wgraj plik jeszcze raz.',
+    'kontrola_jpk', 'działalność z kontrolą z czasu, gdy była spółką', { ...jpk({}, 1), rodzaj: 'dzialalnosc' },
+    'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.',
+  ],
+  [
+    'kontrola_jpk', 'spółka z kontrolą z czasu, gdy była działalnością', { ...jpk({ tryb: 'dopasowanie' }), rodzaj: 'spolka' },
+    'uwaga', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.',
   ],
   ['kontrola_jpk', 'bez kontroli', { kontrolaJpk: ok(null) }, 'brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'],
   ['kontrola_jpk', 'błąd', { kontrolaJpk: blad('Błąd kontroli.') }, 'brak', 'Błąd kontroli.'],

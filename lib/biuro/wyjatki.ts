@@ -30,6 +30,8 @@ export interface Wyjatek {
   tytul: string;
   powod: string;
   link: string;
+  /** Znika dopiero po opisaniu kosztu, więc nie ma „Sprawdzone”. Tylko u spółki. */
+  czekaNaOpis?: true;
 }
 
 export interface WynikWyjatkow {
@@ -100,6 +102,8 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
       tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
+      // Miesiąca spółki się nie zatwierdza, więc „Sprawdzone” niczego by nie odblokowało, a schowało koszt, na który dalej czeka tablica.
+      ...(!zHistoria && doOpisania.has(k.id) ? { czekaNaOpis: true as const } : {}),
     });
   }
 
@@ -132,7 +136,7 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
 
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
-  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+  return lista.filter((w) => w.czekaNaOpis || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */

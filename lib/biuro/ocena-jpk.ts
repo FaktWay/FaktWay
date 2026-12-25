@@ -436,7 +436,8 @@ export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_P
  *
  * Miesiąc wyznacza ta sama reguła co na ekranie, jak po wszystkich potwierdzeniach: bez nich faktura z początku
  * następnego miesiąca bez dnia dostawy też „może należeć” i dawałaby fałszywe „doszły”.
- * Granica: gdy jedna faktura dojdzie, a inna wypadnie z miesiąca (np. odczytano jej treść), liczba się nie zmieni.
+ * Granice: gdy jedna faktura dojdzie, a inna wypadnie z miesiąca (np. odczytano jej treść), liczba się nie zmieni.
+ * Późniejsza korekta z innego miesiąca też jej nie zmienia, bo nie jest fakturą tego miesiąca.
  */
 export function liczbaFakturMiesiaca(firma: FakturyFirmy): number {
   const { miesiac } = firma;

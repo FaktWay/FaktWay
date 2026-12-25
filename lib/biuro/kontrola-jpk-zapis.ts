@@ -93,7 +93,8 @@ export async function czytajKontroleJpk(client: SupabaseClient, tenantId: string
     const teraz = liczbaFakturMiesiaca(await czytajFakturyFirmy(client, tenantId, miesiac, { sprzedaz: [], zakupy: [] }));
     return { wynik, doszlo: teraz - wynik.faktur_miesiaca };
   } catch (e) {
-    console.error('[biuro] faktury po kontroli JPK:', e instanceof Error ? e.message : e);
+    // Sama nazwa: komunikat bazy potrafi zacytować zapytanie z numerami KSeF.
+    console.error('[biuro] faktury po kontroli JPK:', e instanceof Error ? e.name : 'nieznany błąd');
     return { wynik, doszlo: null };
   }
 }

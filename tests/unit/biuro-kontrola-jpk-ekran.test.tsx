@@ -344,6 +344,16 @@ describe('zapis wyniku (Z-037)', () => {
     expect(podsumowanie()).toBe('1 z 3 zgodne; 2 faktur z KSeF nie ma w pliku');
   });
 
+  it('w trakcie zapisu nie da się wgrać następnego pliku', async () => {
+    let odpowiedzSerwera: (r: Response) => void = () => {};
+    wyslane.mockReturnValue(new Promise<Response>((tak) => (odpowiedzSerwera = tak)));
+    await act(async () => przycisk().click());
+    const plik = () => host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(plik().disabled).toBe(true);
+    await act(async () => odpowiedzSerwera(new Response(JSON.stringify(odpowiedz(f, [f[0]!])), { status: 200, headers: { 'content-type': 'application/json' } })));
+    expect(plik().disabled).toBe(false);
+  });
+
   it('zmiana odpowiedzi po zapisie prosi o nowy zapis', async () => {
     await potwierdz();
     await zapisz(odpowiedz(f, [f[0]!]));

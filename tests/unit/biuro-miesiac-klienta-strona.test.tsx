@@ -415,6 +415,10 @@ describe('spółka', () => {
     expect(wyjatkiNaEkranie().map((w) => w.querySelector('p')?.textContent)).toEqual([10, 11, 12].map((n) => `Koszt do opisania: Dostawca ${n}`));
     await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
     expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
+    // Tablica czeka na opis, więc „Sprawdzone” nie ma, a dawne sprawdzenie (z czasu działalności) kosztu nie chowa.
+    expect(przycisk('Sprawdzone')).toBeNull();
+    await otworz({ rodzaj: 'spolka', tabele: { ...tabele, biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [`koszt:${id(11)}:12300`] }] } });
+    expect(wyjatkiNaEkranie()).toHaveLength(3);
     await otworz({ rodzaj: 'dzialalnosc', tabele });
     expect(wyjatkiNaEkranie()[0]!.querySelector('p')?.textContent).toBe('Koszt do opisania, nowy dostawca, nietypowa kwota: Dostawca 10');
   });
@@ -424,6 +428,7 @@ describe('spółka', () => {
     const wpis = { id: id(41), tenant_id: T, entity_type: 'flo_proposal', entity_id: id(40), action: 'flo.proposal.executed', created_at: '2026-12-02T10:00:00Z', metadata: { odpowiedz: NIE_WIEM.id } };
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })], flo_proposals: [pytanie], audit_logs: [wpis] } });
     expect(wyjatkiNaEkranie().map((w) => w.querySelector('p')?.textContent)).toEqual(['Klient nie zna odpowiedzi: Dostawca 10']);
+    expect(przycisk('Sprawdzone', wyjatkiNaEkranie()[0])).not.toBeNull();
     await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));
     expect(m.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${id(10)}?miesiac=2026-11`);
   });
@@ -439,13 +444,14 @@ describe('spółka', () => {
     });
 
     it('dwie kontrole tego samego miesiąca: ostatnia', async () => {
+      const tryb = rodzaj === 'spolka' ? 'ocena' : 'dopasowanie';
       const biuro_kontrole_jpk = [
-        kontrola({ kiedy: '2026-12-02T10:00:00Z', faktur: 87, zgodnych: 87, faktur_miesiaca: 0 }),
+        kontrola({ tryb, kiedy: '2026-12-02T10:00:00Z', faktur: 87, zgodnych: 87, faktur_miesiaca: 0 }),
         kontrola({ id: id(921), kiedy: '2026-12-01T10:00:00Z', faktur: 87, zgodnych: 86, bledow: 1, faktur_miesiaca: 0 }),
         kontrola({ id: id(922), kiedy: '2026-12-05T10:00:00Z', miesiac: '2026-10-01', faktur: 1, zgodnych: 1 }),
       ] as unknown as Row[];
       await otworz({ rodzaj, tabele: { biuro_kontrole_jpk, tenants: [{ id: T, nip: '1234567890' }], biuro_klienci: [{ tenant_id: T, rodzaj }] } });
-      expect(wiersz().textContent).toContain('87 z 87 zgodne, sprawdzono 2 grudnia 2026.');
+      expect(wiersz().textContent).toContain(`${rodzaj === 'spolka' ? '87 z 87 zgodne' : 'W pliku z tą samą kwotą: 87 z 87'}, sprawdzono 2 grudnia 2026.`);
       expect(wiersz().textContent).toContain('w porządku');
     });
 
