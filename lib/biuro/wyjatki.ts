@@ -70,9 +70,11 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
 
   const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
   const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
-  const znaneNipy = nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
+  // Kosztów spółki program nie ocenia (Z-037): zostaje opis i odpowiedź „nie wiem”.
+  const zHistoria = dane.rodzaj !== 'spolka';
+  const znaneNipy = zHistoria && nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
   const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
-  const mediana2 = kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
+  const mediana2 = zHistoria && kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
 
   const lista: Wyjatek[] = [];
   for (const k of koszty) {

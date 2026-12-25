@@ -1,3 +1,4 @@
+import type { BiuroKontrolaJpkRow } from '@/lib/biuro/kontrola-jpk-zapis';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import type { WyliczenieKlienta } from '@/lib/biuro/kwoty-miesiaca';
@@ -20,6 +21,12 @@ export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({
 export const zeStanemPrzychodu = (dane: DaneMiesiaca, przychodOdStycznia: PrzychodOdStycznia = { stan: 'znany' }): WyliczenieKlienta => (dane.ok ? { ...dane, przychodOdStycznia } : dane);
 /** Wiersz `biuro_klienci` firmy, którą biuro prowadzi od dawna. */
 export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at });
+
+/** Zapisana kontrola JPK bez różnic: 3 z 3 zgodne. */
+export const kontrola = (o: Partial<BiuroKontrolaJpkRow> = {}): BiuroKontrolaJpkRow => ({
+  faktur: 3, zgodnych: 3, bledow: 0, niezgodnych_kwot: 0, do_sprawdzenia: 0, informacji: 0, wierszy_do_sprawdzenia: 0, faktur_miesiaca: 3, plik_sha256: 'a'.repeat(64),
+  miesiac: '2026-11-01', kiedy: '2026-12-01T23:30:00Z', tryb: 'ocena', kto: id(2), tenant_id: id(1), biuro_id: id(901), id: id(920), ...o,
+});
 
 const TERMIN = { rodzaj: 'zus', nominalny: '2026-12-20', faktyczny: '2026-12-21', przesuniety: true };
 export const SKLADKI = [
@@ -50,6 +57,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   kwotyBiura: ok([]),
   zapis: ok(zapis({ zatwierdzono_o: '2026-12-05T10:00:00Z' })),
   zatwierdzone: ok(null),
+  kontrolaJpk: ok({ wynik: kontrola(), doszlo: 0 }),
   wyslane: ok([]),
   ...o,
 });
