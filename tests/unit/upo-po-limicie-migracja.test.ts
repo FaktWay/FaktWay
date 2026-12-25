@@ -11,7 +11,7 @@ const sql = read('00286_upo_po_limicie.sql');
 
 function blocks(source: string): string[] {
   const start = source.indexOf('CREATE OR REPLACE FUNCTION public.ksef_lifecycle_violations()');
-  return source.slice(start, source.indexOf('$$;', start)).replace(/--[^\n]*/g, '')
+  return source.slice(start, source.indexOf('$$;', start)).replace(/--[^\n]*/g, '').replace(/END;\s*$/, '')
     .split(/RETURN\s+QUERY/).map((block) => block.replace(/\s+/g, ' ').trim());
 }
 const block = (invariant: string) => blocks(sql).find((b) => b.startsWith(`SELECT '${invariant}'::text`)) ?? '';
@@ -30,6 +30,10 @@ describe('00286: UPO po limicie prób', () => {
   it('pozostałe bloki strażnika znak w znak jak w 00221', () => {
     const isUpo = (b: string) => /^SELECT 'I3[WX]?'::text/.test(b);
     expect(blocks(sql).filter((b) => !isUpo(b))).toEqual(blocks(read('00221_faktury_spoza_ksef.sql')).filter((b) => !isUpo(b)));
+  });
+
+  it('I3W jest ostatnie: limit 1000 wierszy PostgREST ucina najpierw ostrzeżenia', () => {
+    expect(blocks(sql).at(-1)).toMatch(/^SELECT 'I3W'::text/);
   });
 
   it('da się wgrać drugi raz', () => {

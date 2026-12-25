@@ -831,6 +831,9 @@ const I5R_ALARM_AFTER_MS = 72 * 60 * 60 * 1000;
  * = nowy przegląd).
  *
  * Z-011 (00286): `I3W` (przyjęta bez wpisu UPO, przed upływem 24 h) to ostrzeżenie: raport i panel, bez alarmu.
+ * `I3X` (UPO po limicie prób) alarmuje, chyba że ponowienie nic nie da: faktura nie ma sesji KSeF (UPO ręcznie,
+ * runbook `ksef-error-codes.md`, „UPO faktury zapisanej z KSeF”) albo jest z innego środowiska niż bieżące
+ * (automat i przycisk jej nie biorą). Taki wiersz zostaje w raporcie i w panelu.
  */
 function alertingInvariant(row: { invariant: string; detail?: unknown }, environment: string | null, now: number): string | null {
   const detail = typeof row.detail === 'object' && row.detail !== null ? (row.detail as Record<string, unknown>) : null;
@@ -840,6 +843,10 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
     case 'I3K':
     case 'I3W':
       return null;
+    case 'I3X': {
+      const otherEnvironment = environment !== null && typeof detail?.ksef_environment === 'string' && detail.ksef_environment !== environment;
+      return detail?.no_session === true || otherEnvironment ? null : row.invariant;
+    }
     case 'I5R': {
       const checkedAt = typeof detail?.checked_at === 'string' ? Date.parse(detail.checked_at) : Number.NaN;
       return Number.isNaN(checkedAt) || now - checkedAt >= I5R_ALARM_AFTER_MS ? I5R_ALARM_INVARIANT : null;
@@ -859,23 +866,16 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
  * widzi fakturę w raporcie i w /admin/ksef); I5D-env — alarm, bo klient nie
  * zapisze decyzji. PR C (00156): I5R (przegląd pliku) — alarm `I5R-72h` po 72 h,
  * I3K — bez alarmu z monitora (patrz `alertingInvariant`).
- * Z-011 (00286): I3X (UPO po limicie prób) alarmuje, chyba że ta sama faktura ma I3K `no_session`:
- * bez sesji KSeF nie odda UPO, więc ponowienie nic nie da, a sygnałem zostaje raport i panel (runbook
- * `ksef-error-codes.md`, „UPO faktury zapisanej z KSeF”).
  */
 export async function checkKsefLifecycleViolations(): Promise<AlertCheckResult> {
   // Błąd i odpowiedź bez listy wierszy to nie „brak naruszeń” (ustalenie z #802).
-  const violations = rowsOrThrow<{ invariant: string; invoice_id?: string; detail?: unknown }>(
+  const violations = rowsOrThrow<{ invariant: string; detail?: unknown }>(
     'ksef_lifecycle_violations',
     await createAdminClient().rpc('ksef_lifecycle_violations'),
   );
   const environment = configuredKsefEnvironment();
   const now = Date.now();
-  const withoutSession = new Set(violations
-    .filter((row) => row.invariant === 'I3K' && (row.detail as { no_session?: unknown } | null | undefined)?.no_session === true)
-    .map((row) => row.invoice_id));
   const alerting = violations
-    .filter((row) => row.invariant !== 'I3X' || !withoutSession.has(row.invoice_id))
     .map((row) => alertingInvariant(row, environment, now))
     .filter((inv): inv is string => inv !== null);
   if (alerting.length === 0) {

@@ -55,8 +55,18 @@ async function violations(): Promise<Record<string, string[]>> {
   return out;
 }
 async function cleanup() {
-  for (const table of ['upo_receipts', 'invoices']) await admin.from(table).delete().eq('tenant_id', ORG);
-  await admin.from('tenants').delete().eq('id', ORG);
+  // Faktury z datą wysyłki baza nie pozwala usunąć (00224), więc najpierw znika data.
+  const steps = [
+    admin.from('invoices').update({ submitted_to_ksef_at: null }).eq('tenant_id', ORG).not('submitted_to_ksef_at', 'is', null),
+    admin.from('upo_receipts').delete().eq('tenant_id', ORG),
+    admin.from('ksef_submissions').delete().eq('tenant_id', ORG),
+    admin.from('invoices').delete().eq('tenant_id', ORG),
+    admin.from('tenants').delete().eq('id', ORG),
+  ];
+  for (const step of steps) {
+    const { error } = await step;
+    if (error) throw new Error(`sprzątanie: ${error.message}`);
+  }
 }
 
 describe.skipIf(!hasDatabase)('Z-011: UPO po limicie prób na prawdziwej bazie', { timeout: 60_000 }, () => {
@@ -80,6 +90,26 @@ describe.skipIf(!hasDatabase)('Z-011: UPO po limicie prób na prawdziwej bazie',
     await receipt(5, { status: 'downloaded', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS + 2 });
 
     expect(await violations()).toEqual({ [exhausted]: ['I3X'], [inProgress]: ['I3X'], [permanent]: ['I3X'] });
+  });
+
+  it('I3X mówi, czy ponowienie ma sens: środowisko faktury i brak sesji KSeF', async () => {
+    const limit = { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: `${UPO_RETRY_EXHAUSTED}: 503` };
+    const withSession = await invoice(1);
+    await receipt(1, limit);
+    const { error: submissionError } = await admin.from('ksef_submissions').insert({
+      tenant_id: ORG, invoice_id: withSession, submission_type: 'online', status: 'accepted',
+      session_reference_number: 'SES-00286', invoice_reference_number: 'REF-00286', response_ksef_number: ksefNumber(1),
+    });
+    expect(submissionError).toBeNull();
+    const withoutSession = await invoice(2);
+    await receipt(2, limit);
+
+    const { data, error } = await admin.rpc('ksef_lifecycle_violations');
+    expect(error).toBeNull();
+    const rows = (data ?? []) as Array<{ invariant: string; invoice_id: string; detail: Record<string, unknown> }>;
+    const detail = (id: string) => rows.find((v) => v.invariant === 'I3X' && v.invoice_id === id)?.detail;
+    expect(detail(withSession)).toMatchObject({ no_session: false, ksef_environment: 'test', upo_status: 'failed' });
+    expect(detail(withoutSession)).toMatchObject({ no_session: true, ksef_environment: 'test' });
   });
 
   it('brak wiersza UPO: do 24 h po przyjęciu I3W, potem I3, a brak pliku XML to I3 od razu', async () => {

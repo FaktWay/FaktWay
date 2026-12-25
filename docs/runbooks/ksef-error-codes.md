@@ -874,8 +874,8 @@ tej faktury” i alarm Sentry `ksef-duplicate-import-no-session`; I3K (`no_sessi
    liczbą prób (niżej, „Limit prób UPO”).
    Policz je w sekcji 5 `kontrola-faktur-ksef.sh` (wiersz „Brak numeru sesji KSeF
    dla tej faktury…”, kod `NO_SESSION_REFERENCE`).
-4. Po 10 próbach taka faktura ma też I3X, w raporcie i w panelu. Alarmu z tego powodu
-   nie ma, dopóki trwa I3K `no_session`: bez sesji „Pobierz UPO ponownie” nic nie da.
+4. Po 10 próbach taka faktura ma też I3X, w raporcie i w panelu, ale bez alarmu:
+   bez sesji „Pobierz UPO ponownie” nic nie da.
 
 #### Wpłata na dokumencie przy 440
 
@@ -1125,7 +1125,8 @@ co dalej:
 - inny tekst: błąd przejściowy, automat wróci do wpisu sam.
 
 Wpis po limicie (dwa pierwsze przypadki) to naruszenie **I3X**: jest w raporcie dziennym
-i w `/admin/ksef`, a monitor alarmuje. Gdy przyczyna zniknęła, otwórz kartę faktury
+i w `/admin/ksef`, a monitor alarmuje. Bez alarmu są tylko wpisy, którym ponowienie nic nie da:
+bez sesji KSeF i z innego środowiska niż bieżące. Gdy przyczyna zniknęła, otwórz kartę faktury
 `/admin/ksef/<id>`, sekcja „UPO”, i kliknij „Pobierz UPO ponownie”. Przycisk zeruje licznik
 i `last_error` tylko tej faktury i od razu zleca pobranie; ślad w audycie:
 `invoice.operator_retry_upo`. Przy wpisie `UPO_IDENTITY_MISMATCH` przycisku nie ma.

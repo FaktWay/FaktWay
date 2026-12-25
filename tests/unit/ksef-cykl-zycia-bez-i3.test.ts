@@ -43,7 +43,8 @@ const normalized = (s: string) => s.replace(/\s+/g, ' ').trim();
 function parts(definition: string) {
   const open = definition.indexOf('$$');
   const header = normalized(definition.slice(0, open));
-  const body = definition.slice(open + 2, definition.lastIndexOf('$$'));
+  // Bez końcowego END;: pełna funkcja kończy się od 00286 innym blokiem (I3W) niż lekka.
+  const body = definition.slice(open + 2, definition.lastIndexOf('$$')).replace(/END;\s*$/, '');
   const blocks = body.split(/RETURN\s+QUERY/i).map(normalized);
   return { header, blocks };
 }

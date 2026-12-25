@@ -3,12 +3,13 @@
 --
 -- Z-011: UPO po limicie prób ma sygnał (część 2 z #1005). W ksef_lifecycle_violations I3 za brak
 -- UPO przychodzi dopiero 24 h po przyjęciu, wcześniej jest I3W (ostrzeżenie), a I3X to wpis po
--- limicie prób. Ciało z 00221 znak w znak poza blokiem I3 i dwoma nowymi blokami po nim.
+-- limicie prób. Ciało z 00221 znak w znak poza blokiem I3 i dwoma nowymi blokami (I3X po I3, I3W na końcu).
 -- ksef_lifecycle_violations_without_i3 (00186) bez zmian: cron uzgadniania czyta z niej tylko
 -- I1, I2 i I5.
 --
 -- Między wgraniem a wdrożeniem stary kod alarmuje I3W jak zwykłe naruszenie. Dziś te same
--- faktury alarmują jako I3, więc alarmów z tego powodu nie przybywa.
+-- faktury alarmują jako I3, więc alarmów z tego powodu nie przybywa. I3X to nowy sygnał
+-- i alarmuje od razu, przez te kilka minut także dla faktur bez sesji.
 --
 -- Wycofanie: ciało ksef_lifecycle_violations z 00221.
 
@@ -73,22 +74,6 @@ BEGIN
              AND COALESCE(i.ksef_accepted_at, i.submitted_to_ksef_at, i.created_at, '-infinity'::timestamptz) < now() - interval '24 hours')
        );
 
-  -- I3W (00286): ta sama przyjęta faktura bez wiersza UPO, ale przed upływem 24 h.
-  -- Ostrzeżenie: raport i panel pokazują je osobno, alarmu nie ma.
-  RETURN QUERY
-    SELECT 'I3W'::text, i.id, i.tenant_id,
-           jsonb_build_object('ksef_accepted_at', i.ksef_accepted_at)
-      FROM public.invoices i
-     WHERE i.direction = 'outgoing'
-       AND i.ksef_status = 'accepted'
-       AND i.origin <> 'outside_ksef'
-       AND i.ksef_number IS NOT NULL
-       AND i.ksef_environment IS NOT NULL
-       AND i.xml_storage_path IS NOT NULL
-       AND public.ksef_upo_expected(i)
-       AND NOT EXISTS (SELECT 1 FROM public.upo_receipts u WHERE u.invoice_id = i.id)
-       AND COALESCE(i.ksef_accepted_at, i.submitted_to_ksef_at, i.created_at, '-infinity'::timestamptz) >= now() - interval '24 hours';
-
   -- I3X (00286): wiersz UPO jest, ale po limicie prób (10 = UPO_MAX_DOWNLOAD_ATTEMPTS
   -- z lib/ksef/upo-limits.ts, zgodność sprawdza tests/unit/upo-po-limicie-migracja.test.ts).
   -- Także `pending`, bo w trakcie ponowienia wiersz jest przez chwilę bez kodu błędu.
@@ -98,7 +83,13 @@ BEGIN
            jsonb_build_object(
              'upo_status', u.status,
              'download_attempts', u.download_attempts,
-             'last_error', u.last_error)
+             'last_error', u.last_error,
+             'ksef_environment', i.ksef_environment,
+             -- Bez sesji KSeF nie odda UPO (NO_SESSION_REFERENCE): sygnał zostaje w raporcie, alarmu nie ma.
+             'no_session', NOT EXISTS (SELECT 1 FROM public.ksef_submissions s
+                                        WHERE s.invoice_id = i.id AND s.tenant_id = i.tenant_id
+                                          AND s.response_ksef_number = i.ksef_number
+                                          AND s.session_reference_number IS NOT NULL))
       FROM public.upo_receipts u
       JOIN public.invoices i ON i.id = u.invoice_id
      WHERE u.status IN ('pending', 'failed')
@@ -211,6 +202,23 @@ BEGIN
      WHERE i.direction = 'outgoing'
        AND i.ksef_status IN ('failed', 'rejected')
        AND i.ksef_number IS NOT NULL;
+
+  -- I3W (00286): ta sama przyjęta faktura bez wiersza UPO, ale przed upływem 24 h.
+  -- Ostrzeżenie: raport i panel pokazują je osobno, alarmu nie ma. Ostatni blok, bo PostgREST ucina
+  -- odpowiedź po 1000 wierszach: przy zatorze UPO mają przepaść ostrzeżenia, a nie naruszenia.
+  RETURN QUERY
+    SELECT 'I3W'::text, i.id, i.tenant_id,
+           jsonb_build_object('ksef_accepted_at', i.ksef_accepted_at)
+      FROM public.invoices i
+     WHERE i.direction = 'outgoing'
+       AND i.ksef_status = 'accepted'
+       AND i.origin <> 'outside_ksef'
+       AND i.ksef_number IS NOT NULL
+       AND i.ksef_environment IS NOT NULL
+       AND i.xml_storage_path IS NOT NULL
+       AND public.ksef_upo_expected(i)
+       AND NOT EXISTS (SELECT 1 FROM public.upo_receipts u WHERE u.invoice_id = i.id)
+       AND COALESCE(i.ksef_accepted_at, i.submitted_to_ksef_at, i.created_at, '-infinity'::timestamptz) >= now() - interval '24 hours';
 END;
 $$;
 REVOKE ALL ON FUNCTION public.ksef_lifecycle_violations() FROM PUBLIC, anon, authenticated;
