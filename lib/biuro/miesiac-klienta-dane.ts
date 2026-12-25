@@ -9,6 +9,7 @@
 
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
+import { dziennikPamietaOd } from '@/lib/audit/retencja';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
 import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
@@ -390,8 +391,6 @@ const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:
 /** Wystawione, ale nie szkice (00018). */
 const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
 const SZKIC = 'draft';
-/** Po 12 miesiącach wpis znika z dziennika (`cleanup-audit-logs.ts`); 365 dni to nigdy nie więcej, także w roku przestępnym. */
-const DZIENNIK_PAMIETA_MS = 365 * 86_400_000;
 const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
@@ -480,10 +479,12 @@ async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, mies
     return dzien >= od && dzien <= doDnia;
   });
   const cofniete = await czytajCofniete(client, tenantId, wOkresie.filter((w) => w.ksef_status === SZKIC).map((w) => w.id));
+  const pamietaOd = dziennikPamietaOd(teraz).getTime();
   return wOkresie.flatMap((w): (WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[] => {
     if (w.ksef_status !== SZKIC) return [{ ...w, szkic: null }];
     if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' }];
-    return teraz.getTime() - Date.parse(w.created_at) > DZIENNIK_PAMIETA_MS ? [{ ...w, szkic: 'dawny' }] : [];
+    // Wpis o cofnięciu jest zawsze młodszy niż szkic. Bez czytelnej daty wieku nie znamy, więc szkic też jest `dawny`.
+    return Date.parse(w.created_at) >= pamietaOd ? [] : [{ ...w, szkic: 'dawny' }];
   });
 }
 

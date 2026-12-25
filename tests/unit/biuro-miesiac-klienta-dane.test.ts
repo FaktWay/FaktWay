@@ -34,7 +34,7 @@ const koszt = (n: number, o: Row = {}): Row => ({
 });
 const zKsef = (n: number, o: Row = {}) => koszt(n, { source: 'ksef_inbox', ksef_invoice_id: id(n + 500), faktura: { currency: 'PLN' }, ...o });
 const faktura = (n: number, o: Row = {}): Row => ({
-  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-10', net_total: '100.10',
+  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', created_at: '2026-11-10T10:00:00Z', issue_date: '2026-11-10', net_total: '100.10',
   currency: 'PLN', invoice_kind: 'regular', advance_invoice_ids: [], fa3_data: {}, ...o,
 });
 const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
@@ -311,12 +311,13 @@ describe('sprzedaż, bank, wyliczenie', () => {
 
   it.each([
     ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
-    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Szkic faktury sprzed ponad roku: FV/60']],
+    ['bez daty', null, ['Stary szkic faktury: FV/60']],
+    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Stary szkic faktury: FV/60']],
   ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
     const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
     const otwarte = wyjatki(d).otwarte;
     expect(otwarte.map((w) => w.tytul)).toEqual(tytulyWyjatkow);
-    for (const w of otwarte) expect(w.powod).toContain('jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
+    for (const w of otwarte) expect(w.powod).toContain('jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
   });
 
   it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {

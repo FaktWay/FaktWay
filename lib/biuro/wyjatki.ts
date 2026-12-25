@@ -157,7 +157,7 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
 const OPIS_BEZ_PRZYJECIA = {
   wyslana: { tytul: 'Faktura bez przyjęcia w KSeF', stan: 'nie jest przyjęta w KSeF' },
   cofniety: { tytul: 'Faktura cofnięta do szkicu', stan: 'wróciła do szkicu po nieudanej wysyłce do KSeF' },
-  dawny: { tytul: 'Szkic faktury sprzed ponad roku', stan: 'jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF' },
+  dawny: { tytul: 'Stary szkic faktury', stan: 'jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF' },
 } as const;
 
 /** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF i po usunięciu szkicu. */
