@@ -400,6 +400,46 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect([await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')]).toEqual([przed, miesiac, wpisy]);
   });
 
+  describe('sprawdzona pozycja cofnięta przed zapisem zatwierdzenia (00292)', () => {
+    const PRZYCHOD = `przychod-od-stycznia:2026:2026-10:${BIURO_A}`;
+    const BEZ = { koszty: [], sprzedaz: [] };
+    const sprawdzony = async (c: SupabaseClient, klucz: string, miesiac: string) =>
+      expect((await c.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: `${miesiac}-01`, p_klucz: klucz })).error).toBeNull();
+    const cofnij = async (c: SupabaseClient, klucz: string, miesiac: string) =>
+      (await c.rpc('biuro_cofnij_wyjatek', { p_tenant: A1, p_miesiac: `${miesiac}-01`, p_klucze: [klucz] })).error?.message ?? null;
+    const stanMiesiecy = async () => {
+      const { data } = await admin.from('biuro_miesiace').select('miesiac, sprawdzone_wyjatki, zatwierdzono_o').eq('tenant_id', A1).order('miesiac');
+      return data!.map((w) => [w.miesiac, w.sprawdzone_wyjatki, w.zatwierdzono_o !== null]);
+    };
+
+    it('zatwierdzenie z odczytu sprzed cofnięcia odmawia i niczego nie zapisuje, a z aktualną listą przechodzi', async () => {
+      const c = await jako('pracownik-a');
+      await sprawdzony(c, PRZYCHOD, '2026-10');
+      for (const k of ['koszt:1', 'koszt:2']) await sprawdzony(c, k, MIESIAC);
+      expect(await cofnij(c, 'koszt:1', MIESIAC)).toBeNull();
+      // Klucz zapisany w innym miesiącu liczy się tylko przy przychodzie od stycznia.
+      await sprawdzony(c, 'koszt:1', '2026-10');
+      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD, 'koszt:1'])).toEqual({ ok: false, powod: 'zmienione' });
+      expect(await wBazie()).toEqual([]);
+      expect(await stanMiesiecy()).toEqual([['2026-10-01', [PRZYCHOD, 'koszt:1'], false], ['2026-11-01', ['koszt:2'], false]]);
+      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD])).toEqual({ ok: true, wersja: 1 });
+      expect(await cofnij(c, PRZYCHOD, '2026-10')).toBe('month_approved');
+    });
+
+    it.each([['przychód od stycznia potwierdzony w innym miesiącu', PRZYCHOD, '2026-10'], ['koszt tego samego miesiąca', 'koszt:1', MIESIAC]])(
+      'zatwierdzenie i „Cofnij” naraz: udaje się dokładnie jedno: %s', async (_opis, klucz, gdzie) => {
+        const c = await jako('pracownik-a');
+        for (let raz = 0; raz < 6; raz++) {
+          await wyczysc();
+          await sprawdzony(c, klucz, gdzie);
+          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
+          const zapisany = (await stanMiesiecy()).find(([m]) => m === `${gdzie}-01`)![1];
+          if (zatwierdzenie.ok) expect([cofniecie, zapisany]).toEqual(['month_approved', [klucz]]);
+          else expect([zatwierdzenie.powod, cofniecie, zapisany, await wBazie()]).toEqual(['zmienione', null, [], []]);
+        }
+      });
+  });
+
   it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
     const c = await jako('pracownik-a');
     const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));

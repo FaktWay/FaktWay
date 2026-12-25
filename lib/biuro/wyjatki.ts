@@ -185,6 +185,12 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
 
 const kluczeSprawdzonych = (zapis: DaneKlienta['zapis']): string[] => (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
 
+/** Zapisane klucze, na których opiera się zatwierdzenie miesiąca: z jego wiersza i przychód od stycznia, potwierdzony może w innym miesiącu (Z-147). */
+export function kluczeDoZatwierdzenia({ zapis, wyliczenie }: Pick<DaneKlienta, 'zapis' | 'wyliczenie'>): string[] {
+  const przychod = wyliczenie.ok && wyliczenie.dane?.ok ? wyliczenie.dane.przychodOdStycznia : null;
+  return [...new Set([...kluczeSprawdzonych(zapis), ...(przychod?.stan === 'znany' && przychod.potwierdzony ? [przychod.potwierdzony.klucz] : [])])];
+}
+
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = kluczeSprawdzonych(zapis);
   return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => obejmuje(s, w.klucz)));

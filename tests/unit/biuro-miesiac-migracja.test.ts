@@ -130,15 +130,15 @@ describe('00244: stan miesiąca klientów biura, treść migracji', () => {
 describe('00292: cofnięcie sprawdzonego wyjątku, treść migracji (Z-147)', () => {
   const plik = readFileSync('supabase/migrations/00292_biuro_cofnij_wyjatek.sql', 'utf8');
   const sql = plik.replace(/--.*$/gm, '');
-  const podpis = 'public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[])';
+  const PODPISY = ['public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[])', 'public.biuro_zatwierdz_miesiac_sprawdzony(UUID, DATE, JSONB, JSONB, TEXT[])'];
 
   it('ten sam dostęp co przy „Sprawdzone”, tylko dla zalogowanych, do wgrania przed wdrożeniem', () => {
     expect(plik).toContain('-- KIEDY WGRAĆ: PRZED wdrożeniem');
-    expect(sql).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    expect(sql.match(/SECURITY DEFINER\s+SET search_path = ''/g)).toHaveLength(2);
     expect(sql).toMatch(/FROM public\.moi_klienci_biura\(\)/);
     expect(sql).not.toMatch(/public\.(biuro_klienci|biuro_pracownicy|memberships)\b/);
-    expect(sql).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
-    expect(sql.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`]);
+    for (const podpis of PODPISY) expect(sql).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(sql.match(/GRANT [^;]+;/g)).toEqual(PODPISY.map((podpis) => `GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`));
     expect(sql).toContain("NOTIFY pgrst, 'reload schema';");
   });
 

@@ -855,9 +855,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   /** Akcja wywołana wprost, z pominięciem ekranu. */
   const zatwierdz = async (o: Record<string, unknown> & { miesiac?: string } = {}) =>
     zatwierdzMiesiacAction({ tenantId: T, miesiac: '2026-11', skrot: await skrotEkranu(o.miesiac), odpowiedzi: NIE, ...o } as Parameters<typeof zatwierdzMiesiacAction>[0]);
-  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami').map(([, argumenty]) => {
+  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_sprawdzony').map(([, argumenty]) => {
     // Listę dokumentów sprawdza osobny test niżej.
-    const { p_dokumenty: _dokumenty, ...kwoty } = argumenty as Row;
+    const { p_dokumenty: _dokumenty, p_sprawdzone: _sprawdzone, ...kwoty } = argumenty as Row;
     return kwoty;
   });
   const sekcjaZatwierdzenia = () => sekcja('Zatwierdzenie miesiąca')!;
@@ -903,7 +903,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         invoices: [faktura(63), faktura(64, { currency: 'EUR' }), faktura(65, { issue_date: '2026-10-31' })],
       }) });
       expect(await zatwierdz()).toEqual({ success: true });
-      const [, argumenty] = m.zapisz.mock.calls.find(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami')!;
+      const [, argumenty] = m.zapisz.mock.calls.find(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_sprawdzony')!;
       expect((argumenty as Row).p_dokumenty).toEqual({
         koszty: [{ id: id(10), kwota_gr: 12_300, waluta: 'PLN' }, { id: id(11), kwota_gr: 5_000, waluta: 'EUR' }],
         sprzedaz: [{ id: id(63), kwota_gr: 100_000 }, { id: id(64), kwota_gr: null }],
@@ -1040,6 +1040,16 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(zdrowotna()).toMatch(/498,35\szł/);
       expect(wyjatkiNaEkranie()).toHaveLength(0);
       expect(await zatwierdz()).toEqual({ success: true });
+    });
+
+    it('zatwierdzenie podaje bazie, na czym się opiera: pozycje sprawdzone w tym miesiącu i przychód potwierdzony w innym (00292)', async () => {
+      const klucz = `przychod-od-stycznia:2026:2026-11:${id(3)}`;
+      ustawBaze({ tabele: nowy({ biuro_miesiace: [zapisMiesiaca({ id: id(902), miesiac: '2026-10-01', sprawdzone_wyjatki: [klucz, 'koszt:z-pazdziernika:1'] }), zapisMiesiaca({ sprawdzone_wyjatki: ['koszt:z-listopada:1'] })] }) });
+      expect(await zatwierdz()).toEqual({ success: true });
+      const [, argumenty] = m.zapisz.mock.calls.find(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_sprawdzony')!;
+      expect((argumenty as Row).p_sprawdzone).toEqual(['koszt:z-listopada:1', klucz]);
+      m.zapisz.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'amounts_changed' } });
+      expect(await zatwierdz()).toEqual({ success: false, error: ZMIANA });
     });
 
     it('kwota z programu biura zastępuje potwierdzenie: wyjątku nie ma i miesiąc da się zatwierdzić', async () => {

@@ -1,14 +1,14 @@
 -- ═══════════════════════════════════════════════════════════════
 -- 00292: „Cofnij” przy sprawdzonej pozycji miesiąca klienta (zadanie Z-147).
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa funkcja, bez zmiany tabel i danych.
--- Poprzednie wydanie jej nie woła i działa bez zmian.
+-- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe funkcje, bez zmiany tabel i danych.
+-- Poprzednie wydanie ich nie woła i działa bez zmian.
 --
 -- Odwrotność biuro_sprawdz_wyjatek (00244), z tym samym dostępem. Lista kluczy, a nie jeden, bo tę samą pozycję
 -- zamyka czasem kilka zapisanych kluczy (np. koszt sprawdzony drugi raz po odpowiedzi „nie wiem”), a zdjęcie
 -- tylko części zostawiłoby ją zamkniętą. Po zatwierdzeniu miesiąca odmawia: zatwierdzenie opiera się na tym,
--- co biuro sprawdziło. Samo zatwierdzenie (00271) listy nie czyta, robi to aplikacja tuż przed nim, więc „Cofnij”
--- kliknięte w tym ułamku sekundy przechodzi, a miesiąc i tak zostaje zatwierdzony. Kwot to nie zmienia.
+-- co biuro sprawdziło. Dlatego zatwierdzenie dostaje listę sprawdzonych pozycji z odczytu aplikacji
+-- (biuro_zatwierdz_miesiac_sprawdzony) i odmawia, gdy którąś cofnięto przed zapisem.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.biuro_cofnij_wyjatek(
@@ -83,11 +83,56 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.biuro_zatwierdz_miesiac_sprawdzony(
+  p_tenant UUID,
+  p_miesiac DATE,
+  p_kwoty JSONB,
+  p_dokumenty JSONB,
+  p_sprawdzone TEXT[]
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_wersja INTEGER;
+  v_klucz TEXT;
+BEGIN
+  -- Dostęp, warunki, zapis i dziennik są w tej funkcji (00287), a jej wiersz miesiąca zostaje zablokowany do końca
+  -- transakcji. Odmowa niżej cofa wszystko.
+  v_wersja := public.biuro_zatwierdz_miesiac_z_dokumentami(p_tenant, p_miesiac, p_kwoty, p_dokumenty);
+  IF p_sprawdzone IS NULL THEN
+    RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
+  END IF;
+
+  -- FOR SHARE czeka na „Cofnij” w toku i czyta wiersz po nim, a następne „Cofnij” czeka na to zatwierdzenie i już
+  -- je widzi. Przychód od stycznia bywa potwierdzony w innym miesiącu tego roku, inne pozycje tylko w swoim.
+  FOREACH v_klucz IN ARRAY p_sprawdzone LOOP
+    PERFORM 1
+       FROM public.biuro_miesiace AS bm
+      WHERE bm.tenant_id = p_tenant AND v_klucz = ANY (bm.sprawdzone_wyjatki)
+        AND CASE WHEN v_klucz LIKE 'przychod-od-stycznia:%'
+              THEN date_trunc('year', bm.miesiac) = date_trunc('year', p_miesiac)
+              ELSE bm.miesiac = p_miesiac END
+        FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'amounts_changed' USING ERRCODE = 'P0001';
+    END IF;
+  END LOOP;
+  RETURN v_wersja;
+END;
+$$;
+
+COMMENT ON FUNCTION public.biuro_zatwierdz_miesiac_sprawdzony(UUID, DATE, JSONB, JSONB, TEXT[]) IS
+  '00292: biuro_zatwierdz_miesiac_z_dokumentami, które odmawia (amounts_changed), gdy pozycji sprawdzonej przy odczycie już nie ma. Tylko pracownik biura z aktywnym membership w firmie.';
 COMMENT ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) IS
   '00292: zdejmuje klucze sprawdzonej pozycji, dopóki miesiąc nie jest zatwierdzony, a przychód od stycznia, dopóki żaden miesiąc roku nie jest (month_approved); tylko pracownik biura z aktywnym membership w firmie.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.biuro_zatwierdz_miesiac_sprawdzony(UUID, DATE, JSONB, JSONB, TEXT[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac_sprawdzony(UUID, DATE, JSONB, JSONB, TEXT[]) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';

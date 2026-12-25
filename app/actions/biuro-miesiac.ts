@@ -14,6 +14,7 @@ import { odmowa, RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/li
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { kluczeDoZatwierdzenia } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { faktySchema } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
@@ -161,8 +162,7 @@ const zatwierdzenieSchema = z.object({
  * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
  * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
  * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
- * Tak samo pozycja cofnięta w tym ułamku sekundy (Z-147): miesiąc się zatwierdzi, a ona wróci na listę „Do obejrzenia”.
- * Po cofnięciu przychodu od stycznia albo zaliczki kwoty i tak nie wyjdą do klienta: wysyłka liczy je od nowa (`powodPonowienia`, `sprzedazDoSprawdzenia`; test w `biuro-wysylka.test.ts`).
+ * Pozycję cofniętą między odczytem a zapisem (Z-147) baza też zauważy i odmówi (00292).
  * Razem z nimi zapisuje się lista dokumentów z tego samego odczytu, a dokumentu, który wpadł w trakcie, na niej nie ma (Z-149).
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
@@ -207,8 +207,8 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     const dokumenty = dokumentyDoZapisu({ koszty: dane.koszty.dane.miesiac, faktury: dane.sprzedaz.dane.faktury });
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
-    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane), dokumenty);
-    // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
+    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane), dokumenty, kluczeDoZatwierdzenia(dane));
+    // Kwotę wpisano albo wycofano (00271) albo sprawdzoną pozycję cofnięto (00292) między odczytem a zapisem.
     if (!zapis.ok && zapis.powod === 'zmienione') {
       revalidatePath(strona);
       return { success: false, error: DANE_ZMIENIONE };
