@@ -179,20 +179,13 @@ function przyjeteFaktury<Q>(zapytanie: Q, tenantId: string): Q {
   return (zapytanie as unknown as Filtr).eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as Q;
 }
 
-/** Faktury, które według pliku KSeF poprawia korekta z importu (Z-090). */
-const poprawianeZPliku = (w: WierszFaktury) =>
-  (Array.isArray(w.import_korygowane) ? (w.import_korygowane as { ksefNumber?: unknown; issueDate?: unknown }[]) : []).map((r) => ({
-    numerKsef: typeof r.ksefNumber === 'string' ? r.ksefNumber : null,
-    dataWystawienia: typeof r.issueDate === 'string' ? r.issueDate : null,
-  }));
-
 /** Faktury firmy po numerze KSeF, który korekta z importu podaje w pliku; import nie zapisuje `parent_invoice_id`. */
 async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, korekty: readonly WierszFaktury[], znane: readonly WierszFaktury[]): Promise<Map<string, WierszFaktury>> {
   const numery = new Map<string, string>();
   for (const k of korekty) {
-    const lista = poprawianeZPliku(k);
+    const lista = Array.isArray(k.import_korygowane) ? (k.import_korygowane as { ksefNumber?: unknown }[]) : [];
     // Korekta zbiorcza (kilka faktur) może poprawiać kilka okresów naraz, więc nie idzie za żadnym: zostaje pytanie.
-    if (lista.length === 1 && lista[0].numerKsef) numery.set(k.id, kluczNumeruKsef(lista[0].numerKsef));
+    if (lista.length === 1 && typeof lista[0].ksefNumber === 'string') numery.set(k.id, kluczNumeruKsef(lista[0].ksefNumber));
   }
   const poNumerze = new Map<string, WierszFaktury>();
   const zapamietaj = (w: WierszFaktury) => {

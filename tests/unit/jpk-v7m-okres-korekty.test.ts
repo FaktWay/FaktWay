@@ -94,15 +94,3 @@ describe('JPK_V7M: przyczyny bez ustalonego okresu VAT (Z-076, okres ustali Z-09
     });
   }
 });
-
-describe('JPK_V7M: inna przyczyna w odpowiedzi, której przy wyłączonym module nie widać (Z-076)', () => {
-  it('odmowa w górę i w dół, z numerem i drogą do Pomocy, także w podsumowaniu; bez znaku plik powstaje jak dotąd', () => {
-    for (const [netto, vat] of [[1000, 230], [-1000, -230]] as const) {
-      const inv = korekta(netto, vat, { correctionCause: 'nowa_okolicznosc' });
-      const e = odmowa({ ...inv, correctionCauseHidden: true });
-      for (const tekst of [JPK_DOCUMENT_REFUSAL_PREFIX, 'FK/1/10', 'zgłoszeniu w Pomocy']) expect(e.message).toContain(tekst);
-      expect(() => summarizeJpkV7m(dane([{ ...inv, correctionCauseHidden: true }]))).toThrow(JpkDocumentNotSupportedError);
-      expect(generateJpkV7m(dane([inv]))).toContain('FK/1/10');
-    }
-  });
-});

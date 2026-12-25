@@ -115,7 +115,8 @@
       "opis": "Ewidencja przychodów (ryczałt): wpisy z faktur i wpisy ręczne.",
       "sciezki": [
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
-        "lib/ksiegowosc/{korekty,korekty-dane,pytanie-korekty}.ts",
+        "lib/ksiegowosc/{korekty,korekty-dane}.ts",
+        "lib/ksiegowosc/pytanie-korekty.ts",
         "components/ksiegowosc/pytanie-o-korekte-form.tsx",
         "supabase/migrations/00285_*.sql",
         "app/actions/ksiegowosc-ewidencja.ts",

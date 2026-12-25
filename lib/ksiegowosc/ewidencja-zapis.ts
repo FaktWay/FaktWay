@@ -274,7 +274,10 @@ const RODZAJE = {
   korekta: { odczytaj: odczytajOdpowiedzKorekta, odmowa: (p: Pytanie, o: unknown): OdmowaOdpowiedzi => brakWOdpowiedzi(p as PytanieOKorekte, o as OdpowiedzKorekta) },
 };
 
-/** Rolę sprawdza wołający, a drugi raz funkcja w bazie (na pytanie o korektę odpowiada też księgowa). */
+/**
+ * Rolę sprawdza wołający, a drugi raz `odpowiedz_ksiegowa_zapisz` (00285): na pytanie o korektę odpowiada też księgowa,
+ * na pytanie o okres nie, a członek i inna firma na żadne. Każdy z tych przypadków sprawdza na bazie `rls-odpowiedzi-ksiegowe`.
+ */
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
   if (w.rodzaj !== 'okres_uslugi' && w.rodzaj !== 'korekta') return { success: false, error: NIE_MA_PYTANIA };
   const rodzaj = RODZAJE[w.rodzaj];

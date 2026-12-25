@@ -181,6 +181,7 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     const pliki = readdirSync('app/(dashboard)', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(pliki.length).toBeGreaterThan(100);
     expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual(['invoices/[id]/page.tsx']);
-    expect(readFileSync('app/(dashboard)/invoices/[id]/page.tsx', 'utf8')).not.toContain('zapiszOdpowiedz');
+    // Strona pokazuje tylko pytanie o korektę, a jej akcja nie przyjmuje innego rodzaju (`pytanie-o-korekte-strona`).
+    expect(readFileSync('app/(dashboard)/invoices/[id]/page.tsx', 'utf8')).not.toMatch(/zapiszOdpowiedz|pytaniaMiesiaca|okres_uslugi/);
   });
 });

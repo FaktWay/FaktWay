@@ -9,7 +9,7 @@ import { memoryDb, type Row } from './helpers/ponowienie-specjalne-baza';
 
 /**
  * Z-076: pytanie o korektę na jej stronie. Prawdziwe są strona, formularz, akcja i `zapiszOdpowiedz`; atrapy: baza, rola,
- * wyłącznik i odczyt księgi. Kiedy program pyta: `korekta-przyczyna-miesiac`, zapis w bazie: `rls-odpowiedzi-ksiegowe`.
+ * wyłącznik i odczyt pytań, bo księgi o korekty jeszcze nie pytają (test niżej). Kiedy program pyta: `korekta-przyczyna-miesiac`, zapis w bazie: `rls-odpowiedzi-ksiegowe`.
  */
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
@@ -98,6 +98,14 @@ describe('pytanie o korektę na jej stronie', () => {
     const from = vi.fn(() => { throw new Error('odczyt roku'); });
     expect(await czytajPytanieOKorekte({ from } as never, FIRMA, { id: KOREKTA, dataWystawienia: '2027-02-10' })).toBeNull();
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it('akcja strony zapisuje tylko odpowiedź o korektę: innego rodzaju pytania ani obcego pola nie przyjmie', async () => {
+    const { odpowiedzOKorekteAction } = await import('@/app/actions/ksiegowosc-ewidencja');
+    const dobre = { firma: FIRMA, korekta: KOREKTA, miesiac: '2027-02', odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' } };
+    for (const zmiana of [{ rodzaj: 'okres_uslugi' }, { dotyczy: 'szablon' }]) expect(await odpowiedzOKorekteAction({ ...dobre, ...zmiana })).toMatchObject({ success: false });
+    expect(await odpowiedzOKorekteAction({ ...dobre, odpowiedz: { okres: 'nie' } })).toMatchObject({ success: false });
+    expect(m.rpc).not.toHaveBeenCalled();
   });
 
   it('niepełna odpowiedź: komunikat przy polu, bez zapisu', async () => {

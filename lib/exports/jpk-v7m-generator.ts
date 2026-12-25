@@ -159,18 +159,6 @@ export class JpkV7mCorrectionCauseError extends JpkDocumentNotSupportedError {
   }
 }
 
-/** Z-076: odpowiedź o przyczynie jest inna niż przyczyna na korekcie, a moduł, w którym ją zapisano, jest wyłączony. */
-export class JpkV7mCorrectionHiddenCauseError extends JpkDocumentNotSupportedError {
-  constructor(inv: JpkInvoice) {
-    super(inv.invoiceNumber, inv.ksefNumber, 'to korekta, przy której w Księgowości zapisano inną przyczynę.');
-    this.message =
-      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''} jest korektą, przy której w Księgowości ` +
-      'zapisano inną przyczynę niż na samej korekcie, a Księgowość jest teraz dla tej firmy wyłączona. Od przyczyny zależy miesiąc VAT, więc plik nie powstał. ' +
-      'Po zgłoszeniu w Pomocy ustalimy, która przyczyna obowiązuje; do tego czasu JPK_V7M za ten miesiąc można przygotować poza FaktWay, np. z księgową.';
-    this.name = 'JpkV7mCorrectionHiddenCauseError';
-  }
-}
-
 /**
  * Dlaczego FaktWay nie oznaczy korekty kodami GTU (krok 2.6, część 2b-3):
  * nie zna oznaczeń pozycji, których korekta dotyczy; korekta dopisuje pozycję
@@ -438,7 +426,6 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
   const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
-  if (inv.correctionCauseHidden) throw new JpkV7mCorrectionHiddenCauseError(inv);
   if (inv.invoiceType === 'correction' && (inv.correctionCause === 'bledny_nip' || inv.correctionCause === 'cofniecie_korekty')) throw new JpkV7mCorrectionCauseError(inv);
   if (
     inv.invoiceType === 'correction' &&
