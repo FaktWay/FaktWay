@@ -24,6 +24,7 @@ export const LIFECYCLE_REPORT_ACTIONS = [
   'invoice.operator_requeue',
   'invoice.operator_reconcile',
   'invoice.operator_reset',
+  'invoice.operator_retry_upo',
   // D-A4-1b-3 PR B: decyzja klienta przy 440 (RPC), zapis operatora i powiadomienie klienta.
   'invoice.ksef_duplicate_decided',
   'invoice.operator_duplicate_decision',

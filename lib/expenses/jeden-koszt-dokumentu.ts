@@ -1,4 +1,8 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { formatPlMoney } from '@/lib/format/pl';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 
 /**
@@ -25,10 +29,16 @@ import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
  * i korekta z tym samym numerem) i faktura spoza KSeF rozpisana na dwie
  * kolumny KPiR z różnymi kwotami. Każdy odczyt sprawdza tylko swoje wiersze,
  * więc inne okresy liczą się jak dotąd. Nie łapie: pary w dwóch okresach
- * albo przez przełom roku (np. OCR wziął datę sprzedaży), numeru zapisanego
- * inaczej niż odstępami i wielkością liter („FV-7” i „FV/7”, zero na początku),
- * NIP-u z błędną cyfrą, dwóch kopii spoza KSeF z różną kwotą i kolumną
- * (FZ-022; parę ze Skrzynką zamknie zapis przy drugim źródle).
+ * albo przez przełom roku (np. OCR wziął datę sprzedaży), zera na początku
+ * numeru, NIP-u z błędną cyfrą, dwóch kopii spoza KSeF z tym samym numerem,
+ * a różną kwotą i kolumną (FZ-022; parę ze Skrzynką zamknie zapis przy drugim źródle).
+ *
+ * Podejrzenie (Z-077, R-0029-v4 i R-0070-v4; odczyty podłącza drugi PR Z-077): słabszy klucz to same litery
+ * i cyfry numeru („FV 12/2027” i „FV/12/2027”), a przy paragonach ten sam numer
+ * i dzień z różnymi kwotami. Podejrzenie samo niczego nie łączy ani nie wyłącza:
+ * odczyt odmawia jak przy pewnym dublu, a klient odpowiada w aplikacji
+ * (`lib/ksiegowosc/pytanie-dubla.ts`). „Dwa różne dokumenty” zdejmuje tylko
+ * podejrzenie: pewny dubel sprawdzamy wcześniej i odpowiedzi nie czyta (R-0071-v4).
  *
  * Wyjście dla klienta: przy kopii wyłącza się „Uwzględnij w KPiR” (koszt ze
  * zdjęcia w formularzu kosztu, koszt z KSeF w przeglądzie kosztu KSeF,
@@ -52,8 +62,12 @@ export interface DokumentKosztu {
   document_type?: string | null;
   ocr_extracted_data?: unknown;
   gross_amount?: number | string | null;
+  vat_deductible_amount?: number | string | null;
   kpir_column?: string | null;
 }
+
+/** Koszt z identyfikatorem: na nim stoi odpowiedź klienta. */
+export type KosztZId = DokumentKosztu & { id: string };
 
 export interface ZdublowanyDokument {
   /** Numer z kosztu z KSeF, a bez niego z pierwszego kosztu grupy, bez spacji na brzegach. */
@@ -175,17 +189,162 @@ export function komunikatDublaKosztu(d: ZdublowanyDokument): string {
 }
 
 export class ZdublowanyKosztError extends Error {
-  readonly dokument: ZdublowanyDokument;
+  /** Pewny dubel; przy samym podejrzeniu (`PodejrzanyDubelError`) go nie ma. Odczyty pokazują `message`, tego pola nikt nie czyta. */
+  readonly dokument?: ZdublowanyDokument;
 
-  constructor(dokument: ZdublowanyDokument) {
-    super(komunikatDublaKosztu(dokument));
+  constructor(dokument: ZdublowanyDokument | string) {
+    super(typeof dokument === 'string' ? dokument : komunikatDublaKosztu(dokument));
     this.name = 'ZdublowanyKosztError';
-    this.dokument = dokument;
+    if (typeof dokument !== 'string') this.dokument = dokument;
   }
 }
 
-/** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest dubel dokumentu kosztu. */
+// ─── Podejrzenie (Z-077) ─────────────────────────────────────────────────────
+
+/** Początek odmowy przy podejrzeniu, rozpoznawany w tych samych miejscach co `ODMOWA_DUBLA_KOSZTU`. */
+export const ODMOWA_PODEJRZENIA_DUBLA = 'Dwa koszty wyglądają na ten sam dokument: ';
+
+/** Odmowa przy pewnym dublu albo przy podejrzeniu, po treści zapisanej np. w historii eksportu. */
+export const jestOdmowaDubla = (tresc: string): boolean => tresc.startsWith(ODMOWA_DUBLA_KOSZTU) || tresc.startsWith(ODMOWA_PODEJRZENIA_DUBLA);
+
+/** Dwa podejrzane koszty: koszt z KSeF pierwszy, a bez niego ten z niższą kwotą. */
+export interface ParaKosztow {
+  zostaje: KosztZId;
+  drugi: KosztZId;
+  zKsef: boolean;
+  /** Dwa paragony spoza KSeF: rozstrzyga numer kasy. */
+  paragony: boolean;
+  /** Klient odpowiedział „dwa różne dokumenty”: oba koszty się liczą. */
+  rozne: boolean;
+}
+
+export const RODZAJ_DUBLA = 'dubel_kosztu';
+
+/** Identyfikator pary w `odpowiedzi_ksiegowe.dotyczy_id`: oba UUID bez kresek, zawsze w tej samej kolejności (64 znaki). */
+export const kluczPary = (a: string, b: string): string => [a, b].sort().join('').replace(/-/g, '');
+
+/** Słabszy klucz: NIP, same litery i cyfry numeru i rok. Numer bez liter i cyfr nie ma klucza. */
+function slabyKlucz(w: DokumentKosztu): string | null {
+  const nip = nipDoPorownan(w.seller_nip);
+  const numer = (w.document_number ?? '').toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return nip && numer ? `${nip}|${numer}|${dzien(w.issue_date).slice(0, 4)}` : null;
+}
+
+/** Para o tym samym słabszym kluczu, która nie jest pewnym dublem (ten odmawia wcześniej). */
+function podejrzane(a: DokumentKosztu, b: DokumentKosztu): boolean {
+  if (zeSkrzynki(a) && zeSkrzynki(b)) return false;
+  const tenSamNumer = kluczDokumentuKosztu(a) === kluczDokumentuKosztu(b);
+  if (zeSkrzynki(a) || zeSkrzynki(b)) return !tenSamNumer;
+  if (tenSamNumer && kopiaSpozaKsef(a, b)) return false;
+  if (paragon(a) && paragon(b)) return dzien(a.issue_date) === dzien(b.issue_date);
+  // OCR nazywa fakturę paragonem i odwrotnie, więc przy różnych rodzajach dzień nie rozstrzyga. Bez podejrzenia zostaje
+  // tylko faktura rozpisana na dwie znane kolumny KPiR pod tym samym numerem.
+  return !tenSamNumer || paragon(a) !== paragon(b) || kolumna(a) === null || kolumna(b) === null;
+}
+
+const kwota = (v: unknown) => Number(v ?? 0);
+
+/** Kolejność w parze: koszt z KSeF, potem niższe brutto, niższy VAT do odliczenia i stały porządek po `id`. */
+function kolejnosc(a: KosztZId, b: KosztZId): number {
+  return (
+    Number(zeSkrzynki(b)) - Number(zeSkrzynki(a)) ||
+    kwota(a.gross_amount) - kwota(b.gross_amount) ||
+    kwota(a.vat_deductible_amount) - kwota(b.vat_deductible_amount) ||
+    (a.id < b.id ? -1 : 1)
+  );
+}
+
+/** Podejrzane pary wśród kosztów, w kolejności wierszy; `rozne`: klucze par (`kluczPary`) z odpowiedzią „dwa różne dokumenty”. */
+export function podejrzanePary(wiersze: readonly KosztZId[], rozne: ReadonlySet<string> = new Set()): ParaKosztow[] {
+  const grupy = new Map<string, KosztZId[]>();
+  for (const w of wiersze) {
+    const klucz = slabyKlucz(w);
+    if (klucz) grupy.set(klucz, [...(grupy.get(klucz) ?? []), w]);
+  }
+  return [...grupy.values()].flatMap((grupa) =>
+    grupa.flatMap((a, i) =>
+      grupa.slice(i + 1).filter((b) => podejrzane(a, b)).map((b) => {
+        const [zostaje, drugi] = [a, b].sort(kolejnosc) as [KosztZId, KosztZId];
+        const zKsef = zeSkrzynki(zostaje);
+        return { zostaje, drugi, zKsef, paragony: !zKsef && paragon(a) && paragon(b), rozne: rozne.has(kluczPary(a.id, b.id)) };
+      }),
+    ),
+  );
+}
+
+/** „FV/12/2027 z 05.02.2027 (ze Skrzynki KSeF, 1230,00 zł brutto)”, bez nazwy sprzedawcy. */
+export function opisKosztu(w: DokumentKosztu): string {
+  const data = dzien(w.issue_date);
+  return `${(w.document_number ?? '').trim()}${data ? ` z ${formatIsoDatePl(data)}` : ''} (${zrodlo(w)}, ${formatPlMoney(kwota(w.gross_amount))} zł brutto)`;
+}
+
+/** Odmowa przy pierwszej parze bez odpowiedzi: oba koszty, skutek i wyjścia (NZ-TRESC-04, bez nazwy sprzedawcy). */
+export function komunikatPodejrzenia(pary: readonly ParaKosztow[]): string {
+  const { zostaje, drugi, paragony, zKsef } = pary[0]!;
+  const inne = pary.length > 1 ? ` Takich par w tym okresie jest ${pary.length}.` : '';
+  return (
+    `${ODMOWA_PODEJRZENIA_DUBLA}${opisKosztu(zostaje)} i ${opisKosztu(drugi)}. ` +
+    'Dopóki to nie jest wyjaśnione, kosztów tego okresu nie liczymy, żeby nie wpisać kosztu ani VAT do odliczenia podwójnie. ' +
+    `Jeżeli to ten sam dokument, wystarczy ${zKsef ? 'przy koszcie spoza KSeF' : 'przy jednym z tych kosztów'} wyłączyć w Kosztach „Uwzględnij w KPiR”. ` +
+    `W firmie z włączoną Księgowością pytanie o ${paragony ? 'numer kasy z obu paragonów' : 'te dwa dokumenty'} jest też w najnowszej aplikacji FaktWay na telefonie, na ekranie KPiR albo VAT. ` +
+    `Dwa różne dokumenty, o które aplikacja nie pyta, sprawdzimy po zgłoszeniu w Pomocy.${inne}`
+  );
+}
+
+export class PodejrzanyDubelError extends ZdublowanyKosztError {
+  /** Wszystkie podejrzane pary odczytu, także te z odpowiedzią. */
+  readonly pary: readonly ParaKosztow[];
+
+  constructor(pary: readonly ParaKosztow[]) {
+    super(komunikatPodejrzenia(pary.filter((p) => !p.rozne)));
+    this.name = 'PodejrzanyDubelError';
+    this.pary = pary;
+  }
+}
+
+/** Dokładnie `{ dokument: 'rozne' }` przy kluczu pary; zapis w innym kształcie to brak odpowiedzi. */
+const toRozne = (w: { dotyczy_id: string; odpowiedz: Record<string, unknown> | null }) =>
+  /^[0-9a-f]{64}$/.test(w.dotyczy_id) && w.odpowiedz?.dokument === 'rozne' && Object.keys(w.odpowiedz).length === 1;
+
+/** Pary z odpowiedzią „dwa różne dokumenty”. Inny zapis niczego nie zdejmuje, a błąd odczytu rzuca. */
+async function czytajRozne(client: SupabaseClient, tenantId: string): Promise<Set<string>> {
+  const wiersze = await readCompletePagesByKey<{ id: string; dotyczy_id: string; odpowiedz: Record<string, unknown> | null }>('odpowiedzi o kosztach', ({ afterId, limit, count, head }) => {
+    let q = client
+      .from('odpowiedzi_ksiegowe')
+      .select('id, dotyczy_id, odpowiedz', count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', tenantId)
+      .eq('rodzaj', RODZAJ_DUBLA)
+      .eq('dotyczy', 'koszt');
+    if (afterId !== null) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Set(wiersze.filter(toRozne).map((w) => w.dotyczy_id));
+}
+
+/** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest pewny dubel. Odczyty przejdą na `sprawdzDubleKosztow` w następnym PR (Z-077). */
 export function assertJedenKosztNaDokument(wiersze: readonly DokumentKosztu[]): void {
   const dubel = zdublowanyDokument(wiersze);
   if (dubel) throw new ZdublowanyKosztError(dubel);
+}
+
+/**
+ * Jedyna droga odczytów kosztów (KPiR, raport, eksport, VAT, karty): najpierw pewny dubel, potem podejrzenia bez
+ * odpowiedzi. Rzuca `ZdublowanyKosztError` albo `PodejrzanyDubelError`; zwraca pary, na które klient już odpowiedział.
+ * Odpowiedzi czytamy tylko wtedy, gdy jest podejrzana para.
+ */
+export async function sprawdzDubleKosztow(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
+  const dubel = zdublowanyDokument(wiersze);
+  if (dubel) throw new ZdublowanyKosztError(dubel);
+  return sprawdzPodejrzenia(client, tenantId, wiersze);
+}
+
+/**
+ * Same podejrzenia, dla kart kosztów: faktura z KSeF bez wiersza kosztu przy pewnym dublu się nie liczy (`purchasesWithExpense`).
+ * Karty pokazują tylko odmowę z wyjściem. Pytania z odpowiedziami powstają z par KPiR i VAT, a tam są same koszty.
+ */
+export async function sprawdzPodejrzenia(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
+  if (podejrzanePary(wiersze).length === 0) return [];
+  const pary = podejrzanePary(wiersze, await czytajRozne(client, tenantId));
+  if (pary.some((p) => !p.rozne)) throw new PodejrzanyDubelError(pary);
+  return pary;
 }

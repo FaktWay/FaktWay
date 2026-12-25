@@ -96,7 +96,7 @@ Pełne opisy, sposób odtworzenia i propozycje napraw: `REJESTR-USTALEN.md`.
 ### Obalone po sprawdzeniu
 
 SEC-C-02 (funkcje DEFINER bez `search_path` — zero na produkcji). Rozjazd
-migracji (67=67, zgodne). Widoki `mv_tenant_*` (bez grantu dla ról aplikacyjnych).
+migracji (67=67, zgodne). Widoki `mv_tenant_*`: do sprawdzenia na produkcji.
 Pełna lista czystych obszarów: `REJESTR-USTALEN.md`, sekcja „Świadomie odrzucone".
 
 ---

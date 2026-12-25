@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ewidencja } from '@/lib/ksiegowosc/ewidencja';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
+
 /**
  * Z-018: kwoty modułu działalności widzi tylko pracownik biura, a w firmie
  * z biurem klient nie widzi też VAT. Cała droga od danych do wyjścia: push,
@@ -219,6 +221,7 @@ const baza = {
 const klientSerwisowy = { ...baza, from: (tabela: string) => (m.odczytySerwisowe.push(tabela), zapytanie(tabela)) };
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => klientSerwisowy }));
 
+const { kwotyKlienta } = await import('@/lib/biuro/kwoty-miesiaca');
 const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
 const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
@@ -806,6 +809,17 @@ describe('odbiorca „biuro”', () => {
     expect(dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')).toMatchObject({ ok: false, brak: expect.stringContaining('czekają na sprawdzenie przez księgową') });
     expect(dane.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)).toEqual(['ryczalt', 'zdrowotna']);
     expect(dane.wynik.skladki).toBeNull();
+  });
+
+  it.each([
+    ['miesiąc bez żadnej kwoty', ['ryczalt', 'zus', 'zdrowotna'], ['(składki ZUS)', '(składka zdrowotna)']],
+    ['miesiąc z kwotą zdrowotnej', ['zus'], ['(składki ZUS)']],
+  ])('%s: biuro czyta, że stawki sprawdza FaktWay, a klient ma zdanie jak dotąd (Z-114)', async (_opis, sekcje, nazwy) => {
+    m.bezPodpisu = new Set(sekcje);
+    const powody = kwotyKlienta(zeStanemPrzychodu(await dlaBiura())).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
+    expect(powody).toEqual(nazwy.map((nazwa) => expect.stringContaining(`${nazwa} sprawdza jeszcze FaktWay`)));
+    expect(powody.join()).not.toMatch(/księgow/i);
+    expect(await strona()).toContain('(składki ZUS) czekają na sprawdzenie przez księgową');
   });
 
   it('o biuro pyta tylko wtedy, gdy zmienia to wynik', async () => {
