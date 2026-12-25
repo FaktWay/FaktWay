@@ -16,7 +16,7 @@ import { MAX_AUT } from '@/lib/biuro/auta';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
-import { floDb, type FloApprovalRow, type FloProposalRow } from '@/lib/flo/db-types';
+import { floDb, type FloApprovalRow, type FloDismissedReason, type FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { registerFloHandler, type FloHandler } from '@/lib/flo/handlers';
 import { formatMoneyPlain } from '@/lib/flo/money';
@@ -143,6 +143,30 @@ export function czyPytanieDoKlienta(
     // Zgoda się wykonała, a nie zamknęła się tylko karta: `flo.tick` oddaje ją jako `approved`, ale pytać nie ma już o co.
     !(karta.status === 'approved' && koszt.is_reviewed)
   );
+}
+
+/** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”) albo odpowiedział, a zapis przepadł. */
+export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana';
+
+/** Powody, które zapisuje odpowiedź klienta (`FloCardDecision` bez zgody). Inne odrzucenie nie znaczy, że klient odłożył pytanie. */
+const ODLOZONE_PRZEZ_KLIENTA: readonly (FloDismissedReason | null)[] = ['not_now', 'never', 'never_subject', 'silence_subject'];
+
+/**
+ * Pytanie z wyborem, na które biuro nie ma odpowiedzi (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
+ * albo zgasło, bo sprawa sama zniknęła (`stale`). Karta po terminie liczy się od razu, zanim `flo.tick` zmieni jej stan.
+ * `approved_at` ma karta, na którą klient już odpowiadał. Po awarii takie pytanie wraca do `open` bez tej chwili (`losOdpowiedzi`,
+ * `flo.tick`), więc `niezapisana` to ostatnie zabezpieczenie: biuro nie czyta wtedy, że klient nie odpowiedział.
+ * Czy tej samej sprawy nie prowadzi już nowsza karta, sprawdza wołający.
+ */
+export function brakOdpowiedzi(
+  karta: Pick<FloProposalRow, 'status' | 'expires_at' | 'dismissed_reason' | 'approved_at'>,
+  teraz: Date,
+): BrakOdpowiedzi | null {
+  if (karta.dismissed_reason === 'stale') return null;
+  if (karta.status === 'dismissed') return ODLOZONE_PRZEZ_KLIENTA.includes(karta.dismissed_reason) ? 'odlozone' : null;
+  if (karta.status === 'approved') return 'niezapisana';
+  const poTerminie = karta.status === 'expired' || (karta.status === 'open' && !czeka(karta, teraz));
+  return poTerminie ? (karta.approved_at ? 'niezapisana' : 'termin') : null;
 }
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */

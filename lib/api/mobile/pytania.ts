@@ -32,8 +32,7 @@ import { toGrosze } from '@/lib/xml/invoice-calculator';
  * `czyPytanieDoKlienta`. Tylko odczyt; odpowiedź to Z-052.
  *
  * Zgoda, której wykonanie się nie udało (`approved`), wraca na listę z odpowiedzią, którą telefon może
- * domknąć (`domykaZgode`). Liczy ją też powiadomienie. Ekrany biura czytają na razie tylko karty `open`,
- * a taki koszt mają jako „do opisania”; tę samą regułę dostają w Z-124.
+ * domknąć (`domykaZgode`). Tak samo liczy ją powiadomienie i ekrany biura.
  *
  * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
  * dlatego nie wychodzą do klienta (D13).
