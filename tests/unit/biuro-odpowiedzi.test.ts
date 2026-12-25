@@ -227,7 +227,7 @@ describe('miesiąc pytania', () => {
     expect(skrot((await biuro('2026-10')).czekaja)).toEqual(skrot(czekaja));
   });
 
-  it('odpowiedzi od pierwszego dnia miesiąca na ekranie, na pytania z tego miesiąca i wcześniejszych', async () => {
+  it('odpowiedzi od pierwszego dnia miesiąca na ekranie, każda z miesiącem swojego pytania', async () => {
     const odpowiedz = (n: number, expenseId: string, executed_at: string) =>
       przegladKosztu(n, expenseId, { status: 'done', approved_by: 'klient', executed_at });
     db.tables.flo_proposals.push(
@@ -236,7 +236,26 @@ describe('miesiąc pytania', () => {
       odpowiedz(22, KOSZT_LISTOPADA, '2026-12-02T10:00:00Z'),
     );
     expect(skrot((await biuro('2026-11')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11']]);
-    expect(skrot((await biuro('2026-10')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(21), '2026-10']]);
+    // Do Z-124 odpowiedzi na pytanie z listopada nie było na stronie października.
+    expect(skrot((await biuro('2026-10')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11'], [id(21), '2026-10']]);
+  });
+
+  it('pytanie o stały opis zadane w grudniu, gdy biuro pracuje nad listopadem: odpowiedź jest na stronie obu miesięcy', async () => {
+    const regula = (n: number, dnia: string, odpowiedziano: string) =>
+      karta(n, 'expense.rule', { created_at: dnia, status: 'done', approved_by: 'klient', executed_at: odpowiedziano, payload: { primaryLabel: 'Tak, zawsze tak księguj' } });
+    db.tables.flo_proposals.push(regula(20, '2026-12-10T10:00:00Z', '2026-12-11T10:00:00Z'), regula(21, '2026-10-10T10:00:00Z', '2026-10-11T10:00:00Z'));
+    czas('2026-12-12T12:00:00Z');
+    for (const miesiac of ['2026-11', '2026-12']) {
+      expect((await biuro(miesiac)).odpowiedzi).toMatchObject([{ id: id(20), miesiac: '2026-12', odpowiedz: 'Tak, zawsze tak księguj' }]);
+    }
+  });
+
+  it('zgoda, której wykonanie się nie udało, czeka na klienta do terminu (Z-124)', async () => {
+    db.tables.flo_proposals.push(
+      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'approved' }),
+      przegladKosztu(21, KOSZT_PAZDZIERNIKA, { status: 'approved', expires_at: '2026-12-10T12:00:00Z' }),
+    );
+    expect(await biuro('2026-11')).toMatchObject({ czekaja: [{ id: id(20), miesiac: '2026-11' }], odpowiedzi: [] });
   });
 
   it.each([

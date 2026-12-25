@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { czyPytaniaWlaczone, czytajPytania } from '@/lib/api/mobile/pytania';
+import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
@@ -66,17 +66,14 @@ async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): 
  * karty (`approved_at` przy przejęciu, `executed_at` przy zamknięciu), więc zgoda z innej próby
  * nie pasuje. `{}`: zwykłe „tak” bez danych, jak zgoda ze strony na regułę. `null`: nie ma takiej zgody.
  */
-async function daneZgody({ db }: MobileCaller, karta: Karta, chwila: string | null): Promise<FloApproveInput | null> {
+async function zgodaKarty({ db }: MobileCaller, karta: Karta, chwila: string | null): Promise<FloApproveInput | null> {
   const { data, error } = await db
     .from('flo_approvals')
     .select('id, consumed_at, snapshot')
     .eq('tenant_id', karta.tenant_id)
     .eq('proposal_id', karta.id);
   if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
-  const zgoda = (data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]).find(
-    (z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''),
-  );
-  return zgoda ? ((zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {}) : null;
+  return daneZgody(data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[], chwila);
 }
 
 /** Id odpowiedzi, z którą zamknięto kartę, także na stronie. `null`: zamknęło ją coś innego. */
@@ -89,28 +86,18 @@ async function zapisanaOdpowiedz(caller: MobileCaller, karta: Karta): Promise<st
   if (karta.status !== 'done') return null;
   if (karta.kind === 'expense.review') return ID_ODPOWIEDZI.zgadzaSie;
   if (karta.kind === 'expense.rule') return ID_ODPOWIEDZI.zawszeTak;
-  return maWyborOdpowiedzi(karta.kind) ? ((await daneZgody(caller, karta, karta.executed_at))?.value ?? null) : null;
+  return maWyborOdpowiedzi(karta.kind) ? ((await zgodaKarty(caller, karta, karta.executed_at))?.value ?? null) : null;
 }
 
 /**
  * Karta `approved`: zgoda jest, a wykonanie nie doszło do końca (`flo.tick` podnosi
- * tak przerwane). Ta sama odpowiedź ją domyka, zamiast czekać na termin karty.
- * Koszt tylko po zgodzie na to samo: z telefonu albo zwykłym „tak” ze strony.
- * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony ma utworzyć regułę, a domknięcie
- * stąd zamknęłoby kartę bez niej. Taką kartę ponawia się na stronie.
+ * tak przerwane). Ta sama odpowiedź ją domyka, zamiast czekać na termin karty; którą zgodę wolno, mówi `domykaZgode`.
  *
  * `approved` nie jest stanem przejściowym zgody: `executeProposal` przejmuje kartę z `open` od razu
  * do `executing`, więc równoległe żądanie widzi „w toku” i czeka. Pytanie z wyborem wraca do `open`.
  */
 async function doDokonczenia(caller: MobileCaller, karta: Karta, odpowiedz: string): Promise<boolean> {
-  if (karta.status !== 'approved') return false;
-  const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
-  const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
-  if (!koszt && !regula) return false;
-  const dane = await daneZgody(caller, karta, karta.approved_at);
-  if (!dane) return false;
-  const { value, ...inne } = dane;
-  return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
+  return karta.status === 'approved' && domykaZgode(karta.kind, await zgodaKarty(caller, karta, karta.approved_at), odpowiedz);
 }
 
 /** Wyłącznik agenta i rodzaju, sprawdzany przed zgodą: wykonawca odmówiłby dopiero po jej zapisie. */

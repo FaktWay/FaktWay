@@ -58,7 +58,7 @@ const token = (rola: Rola) =>
 
 const uuid = (n: number) => `11111111-0000-4000-8000-${String(n).padStart(12, '0')}`;
 type Wiersz = Record<string, unknown> & { id: string; tenant_id: string };
-let baza: Record<'flo_proposals' | 'expenses' | 'expense_ksef_copies', Wiersz[]>;
+let baza: Record<'flo_proposals' | 'flo_approvals' | 'expenses' | 'expense_ksef_copies', Wiersz[]>;
 let awaria: string | null;
 /** Firmy prowadzone przez biuro (`biuro_klienta`, 00246). */
 let zBiurem: string[];
@@ -170,7 +170,7 @@ const lista = async (rola: Rola = 'owner', org = ORG_A) => {
 const kodBledu = async (r: Response) => [r.status, ((await r.json()) as { error: { code: string } }).error.code];
 
 beforeEach(() => {
-  baza = { flo_proposals: [], expenses: [], expense_ksef_copies: [] };
+  baza = { flo_proposals: [], flo_approvals: [], expenses: [], expense_ksef_copies: [] };
   awaria = null;
   zBiurem = [ORG_A, ORG_B];
   zapytania = [];
@@ -312,12 +312,50 @@ describe('GET /api/mobile/v1/biuro/pytania: treść', () => {
   });
 });
 
+describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie udało (Z-124)', () => {
+  /** Karta `approved` i zgoda zużyta w tej samej chwili, jak po `executeProposal`. */
+  function przerwana(karta: CreateProposalInput, input: Record<string, unknown> | null, pola: Partial<FloProposalRow> = {}): FloProposalRow {
+    const chwila = '2026-12-20T09:00:00.000Z';
+    const wiersz = dodajKarte(karta, { status: 'approved', approved_at: chwila, ...pola });
+    baza.flo_approvals.push({ id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wiersz.id, consumed_at: chwila, snapshot: { input } });
+    return wiersz;
+  }
+  const ZGADZA_SIE = [{ id: 'zgadza_sie', etykieta: 'Zgadza się' }];
+  const przyciski = async () => (await lista()).pytania.map((p) => p.odpowiedzi);
+
+  it.each([['ze strony', null], ['z telefonu', { value: 'zgadza_sie' }]])('koszt potwierdzony %s wraca z tym samym przyciskiem', async (_opis, input) => {
+    przerwana(przeglad(dodajKoszt()), input);
+    expect(await przyciski()).toEqual([ZGADZA_SIE]);
+  });
+
+  it('koszt poprawiany na stronie ponawia się na stronie, a koszt bez kwoty w złotych dalej prosi o kwotę', async () => {
+    przerwana(przeglad(dodajKoszt()), { value: 'col_10' });
+    const kosztId = dodajKoszt({ gross_amount: 100, currency: 'EUR' });
+    przerwana(przeglad(kosztId), null);
+    expect((await lista()).pytania).toMatchObject([{ kosztId, pytanie: 'Ile ten wydatek kosztował w złotych?', odpowiedzi: [] }]);
+  });
+
+  it('stały opis wraca tylko z odpowiedzią, którą telefon domknie; zgodę ze strony ponawia się na stronie', async () => {
+    przerwana(regula(), { value: 'zawsze_tak' });
+    przerwana(regula(), null);
+    expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }]]);
+  });
+
+  it('po terminie nie ma jej na liście, a awaria odczytu zgód to 503', async () => {
+    przerwana(przeglad(dodajKoszt()), null, { expires_at: '2026-12-20T09:59:59+00:00' });
+    expect(await przyciski()).toEqual([]);
+    przerwana(przeglad(dodajKoszt()), null);
+    awaria = 'flo_approvals';
+    expect((await zapytaj()).status).toBe(503);
+  });
+});
+
 describe('GET /api/mobile/v1/biuro/pytania: czego na liście nie ma', () => {
   const pomijane: Record<string, () => void> = {
     'karta innego rodzaju': () => void dodajKarte({ kind: 'payment.chase' }),
     'karta zamknięta odpowiedzią': () => void dodajKarte(regula(), { status: 'done' }),
     'karta odrzucona': () => void dodajKarte(regula(), { status: 'dismissed' }),
-    'karta zatwierdzona, w trakcie zapisu': () => void dodajKarte(regula(), { status: 'approved' }),
+    'karta w trakcie zapisu': () => void dodajKarte(regula(), { status: 'executing' }),
     'karta po terminie, jeszcze ze statusem open': () => void dodajKarte(regula(), { expires_at: '2026-12-20T09:59:59+00:00' }),
     'karta nieudanego zdjęcia': () => void dodajKarte(buildOcrFailedProposal(ORG_A, uuid(700), TERAZ)),
     'zbiorcza karta skrzynki KSeF': () =>

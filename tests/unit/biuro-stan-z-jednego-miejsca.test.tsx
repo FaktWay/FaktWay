@@ -332,6 +332,97 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
   });
 });
 
+describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
+  const PYTANIE = 'Przelew 1 230,00 zł. Co to było?';
+  /** Pytanie o przelew z 20.11.2026 r., zadane 21 listopada na 30 dni. */
+  const przelew = (o: Row = {}) => karta('payment.unknown', { month: MIESIAC, data: '2026-11-20', kwotaGr: 123_000 }, {
+    topic_key: 'payment.unknown:op-1', title: PYTANIE, created_at: '2026-11-21T10:00:00Z', expires_at: '2026-12-21T10:00:00Z', dismissed_reason: null, ...o,
+  });
+  const PO_TERMINIE = { status: 'expired', dismissed_reason: 'auto_expired' };
+  const NIE_TERAZ = { status: 'dismissed', dismissed_reason: 'not_now' };
+  const z = (karty: Row[], o: Ustawienia = {}): Ustawienia => ({ ...o, tabele: { invoices: [faktura()], flo_proposals: karty, ...o.tabele } });
+  /** Dzień po terminie pytania. */
+  beforeEach(() => void vi.setSystemTime(new Date('2026-12-22T12:00:00Z')));
+
+  it.each<[string, Row, string]>([
+    ['po 30 dniach, zanim poranny przebieg zmieni stan karty', przelew(), 'nie odpowiedział w terminie'],
+    ['po 30 dniach, gdy karta już wygasła', przelew(PO_TERMINIE), 'nie odpowiedział w terminie'],
+    ['po „Nie teraz”', przelew(NIE_TERAZ), 'Klient odłożył pytanie'],
+  ])('%s: „Do decyzji” na listach i pozycja „Do obejrzenia”, a „Sprawdzone” zamyka ją wszędzie', async (_opis, pytanie, powod) => {
+    for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
+      const otwarte = await ekrany(z([pytanie], { wiersz: { rodzaj } }));
+      expect(otwarte.strona.doObejrzenia).toHaveLength(1);
+      for (const tekst of ['Klient nie odpowiedział', PYTANIE, '20.11.2026', powod]) expect(otwarte.strona.doObejrzenia[0]).toContain(tekst);
+      expect(otwarte.dzis.grupa).toBe('Do decyzji');
+      expect(otwarte.tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+      expect(await przyFiltrze(z([pytanie], { wiersz: { rodzaj } }), 'do_decyzji')).toBe(true);
+
+      const sprawdzone = await ekrany(z([pytanie], { wiersz: { rodzaj }, tabele: { biuro_miesiace: [zapisMiesiaca(T, { dokumenty_komplet_o: CZAS, sprawdzone_wyjatki: [`pytanie:${id(20)}`] })] } }));
+      expect(sprawdzone.strona.doObejrzenia).toEqual([]);
+      expect(sprawdzone.dzis.grupa).toBeNull();
+      expect(sprawdzone.tablica).toContain('Niczego nie brakuje');
+    }
+  });
+
+  it('pytanie o auto dołącza do pozycji swojego kosztu', async () => {
+    const auto = karta('expense.vehicle', { expenseId: id(10) }, { topic_key: `expense.vehicle:${id(10)}`, ...NIE_TERAZ });
+    const { strona, dzis } = await ekrany(z([auto], { tabele: { expenses: [koszt()] } }));
+    expect(strona.doObejrzenia).toHaveLength(1);
+    expect(strona.doObejrzenia[0]).toContain('Koszt do opisania, klient nie odpowiedział: Dostawca');
+    expect(dzis.grupa).toBe('Do decyzji');
+  });
+
+  const nowsza = (o: Row) => przelew({ id: id(21), created_at: '2026-12-21T12:00:00Z', expires_at: '2027-01-20T12:00:00Z', ...o });
+  it.each<[string, Row[]]>([
+    ['zgaszona, bo sprawa sama zniknęła', [przelew({ status: 'expired', dismissed_reason: 'stale' })]],
+    ['z nowszą kartą, na którą klient odpowiedział', [nowsza({ status: 'done', executed_at: '2026-12-21T13:00:00Z' }), przelew(PO_TERMINIE)]],
+    ['z nowszą kartą zgaszoną, bo sprawa zniknęła', [przelew(NIE_TERAZ), nowsza({ status: 'expired', dismissed_reason: 'stale' })]],
+    ['o usuniętym koszcie', [karta('expense.vehicle', { expenseId: id(99) }, { topic_key: 'a', created_at: '2026-11-21T10:00:00Z', ...NIE_TERAZ })]],
+    ['o innym miesiącu', [przelew({ payload: { month: '2026-10', data: '2026-10-20' }, ...PO_TERMINIE })]],
+    ['innego rodzaju niż pytanie z wyborem', [karta('expense.rule', { month: MIESIAC }, { topic_key: 'r', ...PO_TERMINIE })]],
+  ])('nie daje jej karta %s', async (_opis, karty) => {
+    const { strona, dzis, tablica } = await ekrany(z(karty));
+    expect(strona).toMatchObject({ doObejrzenia: [], przeszkody: [] });
+    expect(dzis.grupa).toBeNull();
+    expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
+  it('to samo pytanie zadane jeszcze raz znów czeka na klienta, a stara karta nie dokłada pozycji', async () => {
+    const { strona, dzis } = await ekrany(z([przelew(PO_TERMINIE), nowsza({})]));
+    expect(strona).toMatchObject({ doObejrzenia: [], przeszkody: ['1 pytanie do klienta czeka na odpowiedź.'] });
+    expect(dzis.grupa).toBe('Czeka na klienta');
+  });
+});
+
+describe('zgoda klienta, której wykonanie się nie udało (Z-124)', () => {
+  /** Zdjęcie paragonu na 123,00 zł i karta „Zgadza się”, którą `executeProposal` oddał do ponownej zgody. */
+  const u = (o: Row = {}): Ustawienia => ({
+    tabele: {
+      invoices: [faktura()],
+      expenses: [koszt({ source: 'ocr_photo', ksef_invoice_id: null, faktura: null })],
+      flo_proposals: [karta('expense.review', { expenseId: id(10) }, { status: 'approved', topic_key: `expense.review:${id(10)}`, ...o })],
+    },
+  });
+
+  it('jest pytaniem do klienta na stronie i na listach, a koszt nie jest „do opisania”', async () => {
+    const { strona, dzis, tablica } = await ekrany(u());
+    expect(strona).toMatchObject({ przeszkody: ['1 pytanie do klienta czeka na odpowiedź.'], doObejrzenia: [] });
+    expect(dzis).toMatchObject({ grupa: 'Czeka na klienta', zdanie: '1 pytanie do klienta, czeka 9 dni.' });
+    expect(tablica).toBe('Brakuje: odpowiedzi na 1 pytanie.');
+  });
+
+  it.each<[string, Row]>([
+    ['po ponownej zgodzie', { status: 'done', executed_at: '2026-12-10T11:00:00Z' }],
+    ['w trakcie ponownego wykonania', { status: 'executing' }],
+    ['po terminie', { expires_at: '2026-12-10T12:00:00Z' }],
+  ])('%s przestaje się liczyć', async (_opis, o) => {
+    const { strona, dzis } = await ekrany(u(o));
+    expect(strona.przeszkody).toEqual(['1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']);
+    expect(strona.doObejrzenia[0]).toContain('Koszt do opisania: Dostawca');
+    expect(dzis.grupa).toBe('Do decyzji');
+  });
+});
+
 describe('odczyt', () => {
   it.each(['expenses', 'invoices', 'flo_proposals', 'biuro_miesiace', 'biuro_kwoty_wpisane'])('awaria %s u jednej firmy: przy niej „Nie udało się sprawdzić”, druga ma swój stan', async (tabela) => {
     const { dzis, tablica, druga, firmy } = await ekrany({ pada: [tabela] });

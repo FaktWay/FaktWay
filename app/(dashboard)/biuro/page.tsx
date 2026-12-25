@@ -5,7 +5,7 @@ import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { miesiacBiura, miesiacTrwa, NIEZNANY, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
@@ -49,6 +49,8 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
     czytajPojazdyBiura(supabase as unknown as KlientRpc),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
+  // Pusta lista to biuro bez klientów albo osoba bez dostępu do żadnego: rozstrzyga ta sama liczba co na „Klientach” (Z-080).
+  const bezDostepu = wynik.ok && wiersze.length === 0 ? await czytajKlientowBezDostepu(supabase as unknown as KlientRpc) : 0;
   // Bez `await`: strona pokazuje firmy, zanim policzą się stany. Ta obietnica nigdy się nie odrzuca: cała awaria to `nieznany` przy każdej firmie.
   const firmy: Firmy = { wiersze, stany: czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz), trwa: miesiacTrwa(wybrany, teraz) };
 
@@ -60,7 +62,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
         <p className="text-muted-foreground text-sm">Sprawy klientów biura, {monthLabel(wybrany)}.</p>
       </div>
       <DzisPojazdy pojazdy={pojazdy} />
-      <BrakListy wynik={wynik} />
+      <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
       {wiersze.length > 0 ? (
         <>
           <div className="flex flex-col gap-1">

@@ -517,11 +517,14 @@ describe('czyPytanieDoKlienta', () => {
     expect(czyPytanieDoKlienta(k, e, NOW)).toBe(wynik);
   });
 
-  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zatwierdzona, zamknięta i otwarta po terminie to nie pytanie', (kind) => {
+  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zamknięta i po terminie to nie pytanie, a po nieudanym wykonaniu jest nim dalej', (kind) => {
     const pytanie = (pola: Record<string, unknown>) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, pola), koszt(), NOW);
     expect(pytanie({})).toBe(true);
-    for (const status of ['approved', 'executing', 'done', 'dismissed', 'expired', 'blocked']) {
+    // Zgoda bez skutku wraca do `approved` i czeka na ponowną (Z-124).
+    expect(pytanie({ status: 'approved' })).toBe(true);
+    expect(pytanie({ status: 'approved', expires_at: NOW.toISOString() })).toBe(false);
+    for (const status of ['executing', 'done', 'dismissed', 'expired', 'blocked']) {
       expect(pytanie({ status }), status).toBe(false);
     }
     expect(pytanie({ expires_at: '2026-11-20T09:59:59.999Z' })).toBe(false);

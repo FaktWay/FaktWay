@@ -28,8 +28,8 @@ import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
-import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
+import { brakOdpowiedzi, czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
@@ -69,9 +69,11 @@ export interface PytanieKlienta {
   utworzono: string;
 }
 
-/** Odpowiedź „Nie wiem, zapytaj biuro” na pytanie z tego miesiąca. */
+/** Pytanie z tego miesiąca, z którym zostaje biuro: odpowiedź „Nie wiem, zapytaj biuro” albo żadna. */
 export interface NieWiem {
   kartaId: string;
+  /** Tylko bez odpowiedzi (Z-124). */
+  brak?: BrakOdpowiedzi;
   tytul: string;
   kosztId: string | null;
   /** Dzień z ładunku karty (przelew), RRRR-MM-DD. */
@@ -268,7 +270,7 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
     czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
-    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
+    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, teraz, await kopie)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId, biuroId),
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
@@ -604,7 +606,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'topic_key' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at' | 'dismissed_reason'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -623,14 +625,15 @@ export function miesiacPytania(karta: Pick<Karta, 'payload' | 'created_at'>, kos
   return todayInWarsaw(new Date(karta.created_at)).slice(0, 7);
 }
 
-async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'open' | 'done', rodzaje: readonly string[]) {
-  const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
+/** Bez `stany`: także zamknięte. */
+async function czytajKarty(client: SupabaseClient, tenantId: string, rodzaje: readonly string[], stany?: readonly string[]) {
+  const karty = await readAllById<Karta>('karty pytań', (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
+      .select('id, kind, status, topic_key, expires_at, payload, title, created_at, executed_at, dismissed_reason')
       .eq('tenant_id', tenantId)
-      .eq('status', status)
       .in('kind', [...rodzaje]);
+    if (stany) q = q.in('status', [...stany]);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<Karta[]>();
   });
@@ -656,24 +659,39 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
 const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
 
 async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
-  const karty = await czytajKarty(client, tenantId, 'open', RODZAJE_PYTAN_DO_KLIENTA);
+  const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE);
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
     .filter(({ karta, koszt }) => miesiacPytania(karta, koszt) === miesiac)
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-/** Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź. */
-async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
-  const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
-    // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
-    ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
-  );
-  const zgody = await czytajZgody(client, tenantId, karty.map(({ karta }) => karta.id));
+/** Id kart, których sprawę prowadzi już nowsza karta: to samo pytanie zadane jeszcze raz. */
+function zastapione(karty: readonly Karta[]): Set<string> {
+  const odNajnowszej = [...karty].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const sprawy = new Set<string>();
+  return new Set(odNajnowszej.flatMap((k) => (sprawy.has(k.topic_key) ? [k.id] : (sprawy.add(k.topic_key), []))));
+}
+
+/**
+ * Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź.
+ * Pytanie bez odpowiedzi (Z-124) zostaje, dopóki biuro nie zada go jeszcze raz albo nie oznaczy jako sprawdzonego.
+ */
+async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
+  const wszystkie = await czytajKarty(client, tenantId, RODZAJE_Z_WYBOREM);
+  const stare = zastapione(wszystkie.map(({ karta }) => karta));
+  const karty = wszystkie
+    .map((w) => ({ ...w, brak: stare.has(w.karta.id) ? null : brakOdpowiedzi(w.karta, teraz) }))
+    .filter(
+      // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
+      ({ karta, koszt, brak }) => (karta.status === 'done' || brak !== null) && (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
+    );
+  const zgody = await czytajZgody(client, tenantId, karty.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
   return karty
-    .filter(({ karta }) => odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
-    .map(({ karta, koszt }) => ({
+    .filter(({ karta, brak }) => brak !== null || odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
+    .map(({ karta, koszt, brak }) => ({
       kartaId: karta.id,
+      ...(brak === null ? {} : { brak }),
       tytul: karta.title,
       kosztId: dokument(koszt, kopie),
       data: typeof karta.payload?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(karta.payload.data) ? karta.payload.data : null,

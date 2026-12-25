@@ -43,6 +43,16 @@ export const RODZAJE_PYTAN_DO_KLIENTA = [
   'expense.vehicle',
 ] as const satisfies readonly FloProposalKind[];
 
+/**
+ * Stany karty, która czeka na klienta. `approved` to zgoda, której wykonanie się nie udało: `executeProposal`
+ * oddaje kartę do ponownej zgody, więc dla biura to dalej pytanie bez odpowiedzi (Z-124).
+ */
+export const STANY_CZEKAJACE = ['open', 'approved'] as const;
+
+const czeka = (karta: Pick<FloProposalRow, 'status' | 'expires_at'>, teraz: Date): boolean =>
+  // Nieczytelna data daje NaN, a porównanie z NaN to „nie”.
+  (STANY_CZEKAJACE as readonly string[]).includes(karta.status) && Date.parse(karta.expires_at) > teraz.getTime();
+
 export interface KosztPytania {
   id: string;
   source: string;
@@ -61,9 +71,7 @@ export function czyPytanieDoKlienta(
   koszt: KosztPytania | null,
   teraz: Date,
 ): boolean {
-  if (karta.status !== 'open') return false;
-  // Nieczytelna data daje NaN, a porównanie z NaN to „nie”.
-  if (!(Date.parse(karta.expires_at) > teraz.getTime())) return false;
+  if (!czeka(karta, teraz)) return false;
   if (!(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind)) return false;
   if (karta.kind !== 'expense.review') return true;
 
@@ -76,6 +84,24 @@ export function czyPytanieDoKlienta(
     koszt.ksef_invoice_id === null &&
     !koszt.polaczonaKopia
   );
+}
+
+/** Dlaczego pytanie zostało bez odpowiedzi: minął termin albo klient je odłożył („Nie teraz”). */
+export type BrakOdpowiedzi = 'termin' | 'odlozone';
+
+/**
+ * Pytanie z wyborem, na które klient nie odpowiedział (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
+ * albo zgasło, bo sprawa sama zniknęła (`stale`). Karta po terminie liczy się od razu, zanim `flo.tick` zmieni jej stan.
+ * Czy tej samej sprawy nie prowadzi już nowsza karta, sprawdza wołający.
+ */
+export function brakOdpowiedzi(
+  karta: Pick<FloProposalRow, 'status' | 'expires_at' | 'dismissed_reason'>,
+  teraz: Date,
+): BrakOdpowiedzi | null {
+  if (karta.dismissed_reason === 'stale') return null;
+  if (karta.status === 'dismissed') return 'odlozone';
+  if (karta.status === 'expired') return 'termin';
+  return (STANY_CZEKAJACE as readonly string[]).includes(karta.status) && !czeka(karta, teraz) ? 'termin' : null;
 }
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
@@ -226,7 +252,7 @@ export async function otwartePytania(tenantId: string, teraz: Date): Promise<Flo
       .from('flo_proposals')
       .select('*')
       .eq('tenant_id', tenantId)
-      .eq('status', 'open')
+      .in('status', STANY_CZEKAJACE)
       .in('kind', RODZAJE_PYTAN_DO_KLIENTA);
     if (ostatnie !== null) zapytanie = zapytanie.gt('id', ostatnie);
     const { data, error } = await zapytanie.order('id', { ascending: true }).limit(STRONA_PYTAN);

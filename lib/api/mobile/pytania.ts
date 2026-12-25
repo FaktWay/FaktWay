@@ -16,19 +16,23 @@ import { czytajPolaczoneKopie, miesiacPytania } from '@/lib/biuro/miesiac-klient
 import { monthLabel } from '@/lib/expenses/month';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
-import type { FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import type { FloApprovalRow, FloProposalRow } from '@/lib/flo/db-types';
+import { czyPytanieDoKlienta, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
 import { readOdpowiedzi } from '@/lib/flo/proposals';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { isUuid } from '@/lib/supabase/active-org';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
+import type { FloApproveInput } from '@/types/flo';
 
 /**
  * Pytania od biura w aplikacji klienta (Z-007): otwarte karty, które są pytaniem do
  * klienta według `czyPytanieDoKlienta`, czyli te same, które biuro widzi jako
- * czekające (`biuro_stan_miesiaca`, 00254). Tylko odczyt; odpowiedź to Z-052.
+ * czekające (strona klienta, „Dziś” i tablica). Tylko odczyt; odpowiedź to Z-052.
+ *
+ * Zgoda, której wykonanie się nie udało (`approved`, Z-124), wraca na listę z odpowiedzią, którą
+ * telefon może domknąć. Poprawkę kosztu i zgodę na stały opis ze strony ponawia się na stronie, więc ich tu nie ma.
  *
  * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
  * dlatego nie wychodzą do klienta (D13).
@@ -171,11 +175,38 @@ function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
 
 const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
 
-/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego (odpowiedź, Z-052). */
+/** Zgoda zużyta przy ostatnim przejęciu karty: wykonawca wpisuje tę samą chwilę do obu. `null`: nie ma takiej zgody. */
+export function daneZgody(zgody: readonly Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[], chwila: string | null): FloApproveInput | null {
+  const zgoda = zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
+  return zgoda ? ((zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {}) : null;
+}
+
+/**
+ * Czy ta odpowiedź z telefonu domyka przerwaną zgodę z danymi `dane`.
+ * Koszt tylko po zgodzie na to samo: z telefonu albo zwykłym „tak” ze strony.
+ * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony ma utworzyć regułę, a domknięcie
+ * stąd zamknęłoby kartę bez niej. Taką kartę ponawia się na stronie.
+ */
+export function domykaZgode(kind: string, dane: FloApproveInput | null, odpowiedz: string): boolean {
+  const koszt = kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
+  const regula = kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
+  if (!dane || (!koszt && !regula)) return false;
+  const { value, ...inne } = dane;
+  return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
+}
+
+/** Pytanie z przerwaną zgodą i tylko tymi odpowiedziami, które ją domkną; `null`, gdy żadna. Koszt bez kwoty w złotych klient uzupełnia jak zwykle. */
+function zPrzerwanaZgoda(pytanie: PytanieOdBiura, dane: FloApproveInput | null): PytanieOdBiura | null {
+  if (pytanie.odpowiedzi.length === 0) return pytanie;
+  const odpowiedzi = pytanie.odpowiedzi.filter((o) => domykaZgode(pytanie.rodzaj, dane, o.id));
+  return odpowiedzi.length > 0 ? { ...pytanie, odpowiedzi } : null;
+}
+
+/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego, jeszcze otwartego (odpowiedź, Z-052). */
 export async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date, id?: string): Promise<PytanieOdBiura[]> {
   const karty = await readAllById<Karta>('pytania od biura', (afterId, limit) => {
     // Cały wiersz: z niego liczy się wersja, którą odpowiedź porówna z kartą.
-    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('status', 'open').in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', id ? ['open'] : [...STANY_CZEKAJACE]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
     if (id) q = q.eq('id', id);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
@@ -193,11 +224,22 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some((k) => k.kind === 'expense.review') ? await czytajPolaczoneKopie(db, tenantId) : new Map<string, string>();
 
+  const przerwane = karty.flatMap((k) => (k.status === 'approved' ? [k.id] : []));
+  const zgody = await readAllByIdInList<Pick<FloApprovalRow, 'id' | 'proposal_id' | 'consumed_at' | 'snapshot'>>('zgody na pytania', przerwane, (ids, afterId, limit) => {
+    let q = db.from('flo_approvals').select('id, proposal_id, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+
   return karty
     .map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }))
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
     .sort((a, b) => Date.parse(a.karta.created_at) - Date.parse(b.karta.created_at))
-    .flatMap(({ karta, koszt }) => doPytania(karta, koszt) ?? []);
+    .flatMap(({ karta, koszt }) => {
+      const pytanie = doPytania(karta, koszt);
+      if (!pytanie || karta.status === 'open') return pytanie ?? [];
+      return zPrzerwanaZgoda(pytanie, daneZgody(zgody.filter((z) => z.proposal_id === karta.id), karta.approved_at)) ?? [];
+    });
 }
 
 /**

@@ -241,6 +241,15 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(1)]]);
   });
 
+  it('zgoda, której wykonanie się nie udało, liczy się jak otwarte pytanie, także gdy jest jedyną kartą (Z-124)', async () => {
+    await sprawdzenieKosztu();
+    await sprawdzenieKosztu(DRUGA);
+    await stalyOpis();
+    for (const k of db.tables.flo_proposals.filter((k) => k.kind === 'expense.review')) k.status = 'approved';
+    await przebieg(RANO);
+    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(2)], [DRUGA, '2026-11-20', tytul(1)]]);
+  });
+
   it('dwa przebiegi naraz dają jeden wpis', async () => {
     await sprawdzenieKosztu();
     await Promise.all([przebieg(RANO), przebieg(RANO)]);
