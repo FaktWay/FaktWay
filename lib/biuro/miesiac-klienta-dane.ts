@@ -610,6 +610,7 @@ async function czytajWyliczenie(
     const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
     return wlaczony ? czytajTenMiesiac(client, tenantId, miesiac, { odbiorca: { biuro: userId } }) : null;
   });
+  // Tu trafia też błąd odczytu wyłącznika: `czyKsiegowoscWlaczona` rzuca, gdy nie odczyta flagi firmy albo globalnego stopu (RP-WYL-01).
   if (!odczyt.ok) return odczyt;
   // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
   if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };

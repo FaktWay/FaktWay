@@ -22,8 +22,8 @@ import { dane, id, ok, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './help
 
 const m = vi.hoisted(() => ({
   flaga: true,
-  /** `null`: odczyt wyłącznika się nie udał. */
-  modul: true as boolean | null,
+  /** `null`: odczyt wyłącznika się nie udał. `prawdziwy`: `czyKsiegowoscWlaczona` bez atrapy, z obiema flagami z bazy. */
+  modul: true as boolean | null | 'prawdziwy',
   baza: null as unknown,
   naglowki: [] as (string | undefined)[],
   ustawCiasteczko: vi.fn(),
@@ -55,13 +55,18 @@ vi.mock('@supabase/ssr', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => m.flaga }));
+vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({ ...(await orig<object>()), getGlobalFlag: async () => m.flaga }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/audit/log', () => ({ logAuditWithResult: m.dziennik }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => {
-  if (m.modul === null) throw new Error('awaria wyłącznika');
-  return { wlaczony: m.modul };
-} }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
+  const prawdziwy = await orig<typeof import('@/lib/ksiegowosc/wylacznik')>();
+  return { ...prawdziwy, czyKsiegowoscWlaczona: async (...a: Parameters<typeof prawdziwy.czyKsiegowoscWlaczona>) => {
+    if (m.modul === 'prawdziwy') return prawdziwy.czyKsiegowoscWlaczona(...a);
+    if (m.modul === null) throw new Error('awaria wyłącznika');
+    return { wlaczony: m.modul };
+  } };
+});
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
@@ -970,6 +975,40 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect(zapisaneKwoty()).toEqual([]);
         await otworz({ tabele: gotowy() });
         expect(wierszeKwot().slice(0, 2).every((w) => w.includes(powod))).toBe(true);
+      });
+
+      describe('prawdziwy wyłącznik modułu, obie flagi z bazy', () => {
+        const flagi = (firma: boolean, stop: boolean): MemoryTables => ({
+          ...zWpisana(...obie),
+          tenant_feature_flags: [{ tenant_id: T, ksiegowosc_enabled: firma }],
+          global_feature_flags: [{ flag: 'killKsiegowosc', enabled: stop }],
+        });
+        beforeEach(() => { m.modul = 'prawdziwy'; });
+
+        it.each([['flagi firmy', 'tenant_feature_flags'], ['globalnego stopu', 'global_feature_flags']])('nieudany odczyt %s to odmowa, a nie wyłączony moduł', async (_opis, tabela) => {
+          await otworz({ tabele: flagi(false, false), pada: [tabela] });
+          expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+          expect(tekst()).not.toContain('FaktWay nie liczy składek');
+          expect(await wynikAkcji({ odpowiedzi: {} })).toBe('Nie udało się odczytać wyliczenia składek.');
+          expect(zapisaneKwoty()).toEqual([]);
+        });
+
+        it.each([['wyłączony w firmie', false, false], ['zatrzymany globalnie', true, true]])('moduł %s: obie kwoty biura się zatwierdzają', async (_opis, firma, stop) => {
+          ustawBaze({ tabele: flagi(firma, stop) });
+          expect(await wynikAkcji({ odpowiedzi: {} })).toBe('zatwierdzone');
+          expect(zapisaneKwoty()).toEqual([zapisaneObie]);
+          expect(m.tenMiesiac).not.toHaveBeenCalled();
+        });
+      });
+
+      // Moduł oddaje wtedy `ok: true` z `bladOdczytuPoprzedniego`, a nie `bladOdczytu`: ksiegowosc-ten-miesiac-dane.test.ts, „styczeń: komunikat odczytu KPiR…”.
+      it('nieodczytana KPiR poprzedniego roku nie blokuje obu kwot biura: zabiera tylko zdrowotną, którą i tak wpisuje biuro', async () => {
+        m.modul = true;
+        const skalaBezPoprzedniego = wyliczenie([SKLADKI[0], brak('zdrowotna', 'Nie udało się odczytać KPiR.')], { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null });
+        m.tenMiesiac.mockResolvedValue({ ...skalaBezPoprzedniego, bladOdczytuPoprzedniego: true });
+        ustawBaze({ tabele: zWpisana(...obie) });
+        expect(await wynikAkcji({ odpowiedzi: {} })).toBe('zatwierdzone');
+        expect(zapisaneKwoty()).toEqual([zapisaneObie]);
       });
 
       it('włączony moduł: przy obu kwotach biura nie ma pytań, a przy jednej kwocie programu akcja bez odpowiedzi odmawia', async () => {

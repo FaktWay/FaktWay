@@ -434,12 +434,21 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       // Bez pytań o kwotę programu, więc i bez odpowiedzi.
       const zatwierdzEkran = async () => zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot: skrotMiesiaca(await czytaj())!, odpowiedzi: {} });
       const modul = (wlaczony: boolean) => zmien('tenant_feature_flags', { ksiegowosc_enabled: wlaczony }, 'tenant_id', A1);
+      const wDzienniku = async (action: string) => {
+        const { data, error } = await admin.from('audit_logs').select('user_id').eq('tenant_id', A1).eq('action', action).contains('metadata', { miesiac: '2026-11-01' });
+        if (error) throw new Error(error.message);
+        return data.filter((w) => w.user_id === id.pracownik).length;
+      };
+      const przed = [await wDzienniku('biuro.month_approved'), await wDzienniku('biuro.approval_questions_answered')] as const;
       await modul(false);
       try {
         expect(await wpisz('zus_spoleczne', '1 200,00')).toEqual({ success: true });
         expect(await zatwierdzEkran()).toEqual({ success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty. FaktWay nie liczy składek tej firmy') });
         expect(await wpisz('zdrowotna', '498,35')).toEqual({ success: true });
         expect(await zatwierdzEkran()).toEqual({ success: true });
+        // Bez pytań nie ma wpisu o odpowiedziach, a kto zatwierdził, zapisuje sama baza.
+        expect(await wDzienniku('biuro.month_approved')).toBe(przed[0] + 1);
+        expect(await wDzienniku('biuro.approval_questions_answered')).toBe(przed[1]);
 
         await modul(true);
         const poWlaczeniu = await czytaj();
