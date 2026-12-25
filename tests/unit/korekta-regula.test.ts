@@ -143,7 +143,7 @@ describe('VAT bierze przyczynę z odpowiedzi', () => {
     const { issuedInvoices } = await fetchInvoicesForExport({ tenantId: 'f', periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'issued' } as never, { from: (t: string) => (t === 'tenants' ? firma : from(t)) } as never);
     let plik = true;
     try {
-      summarizeJpkV7m({ issuer: { nip: '5252241585', name: 'Firma', email: 'a@example.test', taxOfficeCode: '1433' }, periodStart: '2027-02-01', periodEnd: '2027-02-28', generatedAt: new Date('2027-03-01T10:00:00Z'), issuedInvoices });
+      summarizeJpkV7m({ issuedInvoices });
     } catch (e) {
       if (!(e instanceof JpkDocumentNotSupportedError)) throw e;
       plik = false;

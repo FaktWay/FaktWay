@@ -90,7 +90,7 @@ const dateSchema = z
 // Pozycja faktury
 // ============================================================================
 
-/** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00283). */
+/** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00285). */
 export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'] as const;
 export type CorrectionCause = (typeof CORRECTION_CAUSES)[number];
 /**

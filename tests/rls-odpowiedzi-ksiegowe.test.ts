@@ -139,7 +139,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     expect([await wBazie(), dodane]).toEqual([[], []]);
   });
 
-  it('pytanie o korektę (Z-076, 00283): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
+  it('pytanie o korektę (Z-076, 00285): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
     const KOREKTA = uuid('a8');
     const kor = (z: { odpowiedz?: object; firma?: string; id?: string; dotyczy?: string } = {}) => ({ rodzaj: 'korekta', id: KOREKTA, odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' }, ...z });
     bezBledu(await admin.from('invoices').delete().eq('id', KOREKTA));

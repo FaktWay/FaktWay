@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00283: pięć przyczyn korekty i pytanie o korektę (Z-076; reguły R-0031-v5,
+-- 00285: pięć przyczyn korekty i pytanie o korektę (Z-076; reguły R-0031-v5,
 -- R-0075-v7 i R-0039-v4, art. 14 ust. 1m ustawy o PIT, decyzja D35)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Tylko dopuszcza nowe wartości: dwie przyczyny
@@ -11,7 +11,7 @@
 -- (cofnięcie wcześniejszej błędnej korekty).
 --
 -- DROP CONSTRAINT tylko z ponownym ADD: lista z 00222 i 00260 plus nowe wartości.
--- Funkcja jest z 00260 i żadna migracja od 00261 do 00282 jej nie zmieniała (00265
+-- Funkcja jest z 00260 i żadna migracja od 00261 do 00284 jej nie zmieniała (00265
 -- i 00266 zmieniły same warunki CHECK). Dochodzą trzy rzeczy: rodzaj 'korekta' tylko
 -- dla korekty sprzedaży, odpowiedź księgowej firmy na ten rodzaj i odmowa dla
 -- rodzaju bez własnego CHECK. Rodzaje z 00265 i 00266 zapisują się jak dotąd
@@ -29,10 +29,10 @@ COMMENT ON COLUMN public.invoices.correction_cause IS
 
 ALTER TABLE public.odpowiedzi_ksiegowe
   DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_rodzaj_check,
-  -- Pełna lista rodzajów zadań Z-016, Z-074, Z-075, Z-076, Z-077 i Z-078, ta sama w każdej ich migracji: kolejność wgrania
+  -- Pełna lista rodzajów zadań Z-016, Z-074, Z-075, Z-076, Z-077, Z-078 i Z-132, ta sama w każdej ich migracji: kolejność wgrania
   -- niczego wtedy nie skreśla. Rodzaju, którego kształtu nie pilnuje jeszcze żaden CHECK, funkcja niżej nie zapisze.
   ADD CONSTRAINT odpowiedzi_ksiegowe_rodzaj_check CHECK (rodzaj IN ('okres_uslugi', 'korekta', 'najem_warunki', 'najem_wlasnosc', 'najem_powiazanie',
-    'vat_usluga', 'vat_zaplata', 'dubel_kosztu', 'odliczenie_otrzymanie', 'odliczenie_wplyw')),
+    'vat_usluga', 'vat_zaplata', 'dubel_kosztu', 'odliczenie_otrzymanie', 'odliczenie_wplyw', 'noclegi')),
   -- Kształt odpowiedzi o korektę; które pola są potrzebne, sprawdza aplikacja (lib/ksiegowosc/korekty.ts). COALESCE, bo NULL przeszedłby przez CHECK.
   DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_korekta_check,
   ADD CONSTRAINT odpowiedzi_ksiegowe_korekta_check CHECK (rodzaj <> 'korekta' OR COALESCE(

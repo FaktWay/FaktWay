@@ -188,7 +188,7 @@ describe.skipIf(!hasDatabase)('Z-078: miesiąc odliczenia VAT z kosztu na prawdz
       ['odliczenie_otrzymanie', {}], ['odliczenie_otrzymanie', { otrzymanie: 'wczesniej' }], ['odliczenie_otrzymanie', { otrzymanie: 'ksef', dzien: '2027-01-15' }],
       ['odliczenie_otrzymanie', { wplyw: '2027-01-15' }], ['odliczenie_wplyw', { wplyw: 'jutro' }], ['odliczenie_wplyw', { wplyw: '2027-02-01', x: 1 }],
     ] as const) await expect(zapisz(rodzaj, id, odpowiedz), JSON.stringify([rodzaj, odpowiedz])).rejects.toMatchObject({ code: '23514' });
-    // Rodzaju, którego nie ma na liście, nie przyjmuje już funkcja (00283), a wpisu obok niej dalej baza.
+    // Rodzaju, którego nie ma na liście, nie przyjmuje już funkcja (00285), a wpisu obok niej dalej baza.
     expect(await zapisz('nieznany_rodzaj', id, { wplyw: '2027-02-01' })).toEqual({ status: 'refused', code: 'kind' });
     expect((await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: FIRMA, rodzaj: 'nieznany_rodzaj', dotyczy: 'koszt', dotyczy_id: id, odpowiedz: { wplyw: '2027-02-01' } })).error?.code).toBe('23514');
     const przyFirmie = await admin.from('odpowiedzi_ksiegowe').insert({ tenant_id: FIRMA, rodzaj: 'odliczenie_wplyw', dotyczy: 'firma', dotyczy_id: '2027', odpowiedz: { wplyw: '2027-02-01' } });

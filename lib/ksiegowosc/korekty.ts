@@ -22,7 +22,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES, type CorrectionCause } from '@/lib/validators/invoice-validators';
 
-/** Przyczyna korekty (kolumna `invoices.correction_cause`, 00222 i 00283). */
+/** Przyczyna korekty (kolumna `invoices.correction_cause`, 00222 i 00285). */
 export type PrzyczynaKorekty = CorrectionCause;
 export const przyczynaKorekty = (v: unknown): PrzyczynaKorekty | null => CORRECTION_CAUSES.find((p) => p === v) ?? null;
 
