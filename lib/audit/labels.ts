@@ -116,6 +116,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'expense.document_requested': 'Prośba o dokument do kosztu',
   'expense.document_request_resolved': 'Prośba o dokument załatwiona',
   'expense.eu_vehicle_changed': 'Zmieniono oznaczenie samochodu z innego kraju UE przy koszcie',
+  'expense.fixed_asset_decided': 'Decyzja przy koszcie powyżej 10 000 zł: środek trwały albo zwykły koszt',
   'expense.eu_vehicle_facts_changed': 'Biuro zapisało fakty o samochodzie z innego kraju UE',
   'expense.eu_vehicle_deleted': 'Usunięto koszt za samochód z innego kraju UE',
   'expense.accepted': 'Koszt zaakceptowany przez księgową',

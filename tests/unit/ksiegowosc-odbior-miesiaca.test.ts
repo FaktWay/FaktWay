@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_ODCZYTU_POCZATKU, BRAK_ZDROWOTNEJ_OD_DOCHODU, brakPrzychodu, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import { kwotyDoZapisu, przeszkody, pytaniaDoBiura } from '@/lib/biuro/zatwierdzenie';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
@@ -10,7 +10,7 @@ import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/param
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
-import { dane as daneEkranu, ok } from './helpers/miesiac-klienta';
+import { dane as daneEkranu, ok, zeStanemPrzychodu } from './helpers/miesiac-klienta';
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
 /**
@@ -92,7 +92,7 @@ const faktura = (dzien: string, nettoGr: number): FakturaEwidencji => ({
 async function miesiac(ktory: string) {
   const dane = await czytajTenMiesiac(baza, 't1', ktory, { odbiorca: { biuro: 'pracownik' } });
   if (!dane.ok) throw new Error(dane.braki.join(' '));
-  const lista = kwotyKlienta(dane);
+  const lista = kwotyKlienta(zeStanemPrzychodu(dane));
   return {
     dane,
     skladki: dane.wynik.skladki,
@@ -363,7 +363,8 @@ describe('Z-102: składka zdrowotna klienta biura', () => {
     if (zRyczaltu?.stan !== 'brak') throw new Error('oczekiwany brak');
     expect(zRyczaltu.powod).toContain('65 000,00 zł');
     expect(BRAK_ZDROWOTNEJ_OD_DOCHODU).toMatch(/składek społecznych.*księdze biura/);
-    for (const powod of [zRyczaltu.powod, BRAK_ZDROWOTNEJ_OD_DOCHODU]) {
+    const nieznany = brakPrzychodu({ stan: 'niepewny', rok: '2026', odMiesiaca: '2026-12', klucz: 'k' });
+    for (const powod of [zRyczaltu.powod, BRAK_ZDROWOTNEJ_OD_DOCHODU, nieznany, BRAK_ODCZYTU_POCZATKU]) {
       // Reguły z tests/filtr/niezmienniki/braki.test.ts: nazwa braku w pierwszym zdaniu, skutek dla tej składki, bez trybu rozkazującego.
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/kwot[ay]|próg/iu);
       expect(powod).toMatch(/składki zdrowotnej nie pokazujemy/iu);
@@ -481,7 +482,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
   ])('%s: do bazy idą obie składki, społeczne jako 0,00 zł z terminem, i nic nie blokuje zatwierdzenia', async (_opis, ustawienia) => {
     m.profil = profil(ustawienia);
     const { dane } = await miesiac(LISTOPAD);
-    const ekran = daneEkranu({ wyliczenie: ok(dane) });
+    const ekran = daneEkranu({ wyliczenie: ok(zeStanemPrzychodu(dane)) });
     expect(kwotyDoZapisu(ekran)).toMatchObject([
       { rodzaj: 'zus_spoleczne', kwota_gr: 0, termin: TERMIN },
       // Przychód 10 000 zł, więc najniższy próg.
@@ -496,7 +497,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
       m.profil = profil(ustawienia);
       m.faktury = [faktura('2026-11-10', przychodGr)];
       const { dane } = await miesiac(LISTOPAD);
-      return daneEkranu({ wyliczenie: ok(dane), kwotyBiura: ok([{ rodzaj: 'zus_spoleczne', kwotaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }]) });
+      return daneEkranu({ wyliczenie: ok(zeStanemPrzychodu(dane)), kwotyBiura: ok([{ rodzaj: 'zus_spoleczne', kwotaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }]) });
     };
     const NA_10_GRUDNIA = new Date('2026-12-10T12:00:00Z');
 

@@ -13,7 +13,12 @@ import {
 } from '@/lib/jobs/events';
 import { jpkFaBlocker } from '@/lib/exports/jpk-fa-readiness';
 import { readTenantTaxOffice } from '@/lib/exports/tax-office';
-import { formatsWithCsvInsteadOfJpkFa, formatsWithoutUnaddressedJpkFa, parseFormats } from '@/lib/exports/co-pilot-formats';
+import {
+  formatsWithCsvInsteadOfJpkFa,
+  formatsWithoutUnaddressedJpkFa,
+  nazwaFormatuPaczki,
+  parseFormats,
+} from '@/lib/exports/co-pilot-formats';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { downloadFromR2, getSignedInvoiceUrl } from '@/lib/storage/r2';
@@ -243,6 +248,27 @@ interface CoPilotDownloadLink {
   url: string;
 }
 
+type ExportOutcome = Pick<
+  Database['public']['Tables']['export_jobs']['Row'],
+  'id' | 'format' | 'status' | 'error_message'
+>;
+
+/**
+ * Czego brakuje w paczce i dlaczego (Z-140). Powód tylko z `error_message`:
+ * szczegóły techniczne zamienia tam na ogólne zdanie `onExportsGenerateExhausted`.
+ */
+function missingFilesHtml(missing: readonly ExportOutcome[]): string {
+  if (missing.length === 0) return '';
+  const items = missing.map((o) => {
+    const name = `<strong>${escapeHtml(nazwaFormatuPaczki(o.format))}</strong>`;
+    if (o.status === 'completed') return `<li>${name}: pusty, w tym okresie nie ma dokumentów do tego pliku.</li>`;
+    return o.error_message
+      ? `<li>${name}: plik nie powstał. Powód: ${escapeHtml(o.error_message)}</li>`
+      : `<li>${name}: plik nie powstał, a program nie zapisał powodu.</li>`;
+  });
+  return `<p><strong>W tej paczce brakuje:</strong></p><ul>${items.join('')}</ul>`;
+}
+
 /**
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-c.ts
@@ -304,8 +330,8 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
       throw new NonRetriableError('Brak formatów eksportu (Co-Pilot)');
     }
 
-    // JPK_FA bez urzędu firmy odmawia — a jeden nieudany format wywraca całą
-    // paczkę. Bez urzędu księgowa dostaje zamiast JPK_FA uniwersalny CSV.
+    // JPK_FA bez urzędu firmy odmawia, a wtedy w paczce nie byłoby faktur, tylko
+    // informacja o braku. Bez urzędu księgowa dostaje zamiast JPK_FA uniwersalny CSV.
     const taxOfficeCode = formats.includes('jpk_fa')
       ? await step.run('read-tax-office', () => readTenantTaxOffice(supabase, tenantId))
       : null;
@@ -377,6 +403,10 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
 
     // Polling z eksponencjalnym backoffem zamiast sztywnego 5s × 60.
     // Małe paczki kończą się w ≤30 s, duże dostają budżet ≈24 min.
+    //
+    // Czekamy, aż skończą się WSZYSTKIE eksporty (Z-140): do 25.12.2026 pierwszy
+    // nieudany kończył zadanie i księgowa nie dostawała także plików, które powstały.
+    let finished: ExportOutcome[] | null = null;
     for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
       if (i > 0) {
         const sec = POLL_DELAYS_SEC[Math.min(i - 1, POLL_DELAYS_SEC.length - 1)];
@@ -386,29 +416,25 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
       const poll = await step.run(`poll-export-jobs-${i}`, async () => {
         const { data: jobs, error } = await supabase
           .from('export_jobs')
-          .select('id, status')
+          .select('id, format, status, error_message')
           .in('id', jobIds);
 
         if (error) throw new Error(error.message);
         return jobs ?? [];
       });
 
-      if (poll.length < jobIds.length) continue;
-
-      if (poll.some((j) => j.status === 'failed')) {
-        throw new NonRetriableError(
-          'Co najmniej jeden eksport zakończył się błędem',
-        );
-      }
-
-      if (poll.every((j) => j.status === 'completed')) {
+      if (
+        poll.length === jobIds.length &&
+        poll.every((j) => j.status === 'completed' || j.status === 'failed')
+      ) {
+        finished = poll;
         break;
       }
-
-      if (i === POLL_MAX_ATTEMPTS - 1) {
-        throw new Error('Timeout oczekiwania na eksport (polling wyczerpany)');
-      }
     }
+    if (!finished) {
+      throw new Error('Timeout oczekiwania na eksport (polling wyczerpany)');
+    }
+    const outcomes = finished;
 
     const sendResult = await step.run('download-and-email', async () => {
       const apiKey = process.env.RESEND_API_KEY;
@@ -426,13 +452,17 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
       const { data: files, error } = await supabase
         .from('export_files')
         .select('*')
-        .in('export_job_id', jobIds)
+        // Tylko gotowe eksporty: nieudany mógł paść już po zapisaniu pliku.
+        .in('export_job_id', outcomes.filter((o) => o.status === 'completed').map((o) => o.id))
         .eq('tenant_id', tenantId);
 
       if (error) throw new Error(error.message);
       if (!files || files.length === 0) {
-        throw new NonRetriableError('Brak plików do załączenia');
+        throw new NonRetriableError('Brak plików do wysłania: każdy eksport paczki jest nieudany albo pusty');
       }
+
+      const sentJobIds = [...new Set(files.map((f) => f.export_job_id))];
+      const missingHtml = missingFilesHtml(outcomes.filter((o) => !sentJobIds.includes(o.id)));
 
       // Sumaryczny rozmiar liczymy z `size_bytes` w DB (tańsze niż HEAD do R2).
       // Powyżej budżetu — pre-signed URLe zamiast attachów (Resend i tak by się
@@ -510,6 +540,7 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
   <ul>
     ${itemsHtml}
   </ul>
+  ${missingHtml}
   <p style="color: #666; font-size: 13px; margin-top: 32px;">
     Email wygenerowany automatycznie przez FaktWay.<br/>
     W razie pytań prosimy o kontakt z właścicielem konta.
@@ -549,10 +580,11 @@ export async function runCoPilotSendPackage(data: Parameters<typeof exportsCoPil
       // Znacznik dla ponowienia (patrz `check-already-emailed`) i dla historii
       // paczek w ustawieniach — UI czytało `emailed_at`, ale nikt go nie
       // zapisywał. Mail już wyszedł, więc błąd zapisu tylko logujemy.
+      // Tylko eksporty, których plik poszedł (Z-140): nieudany i pusty zostają bez daty.
       const { error: markError } = await supabase
         .from('export_jobs')
         .update({ emailed_at: new Date().toISOString() })
-        .in('id', jobIds)
+        .in('id', sentJobIds)
         .eq('tenant_id', tenantId);
       if (markError) {
         console.error('[co-pilot] paczka wysłana, ale nie zapisano emailed_at', { tenantId, periodStart });

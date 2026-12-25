@@ -7,7 +7,7 @@ import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-117: tablica i strona klienta mówią to samo o tej samej firmie, od wierszy bazy do ekranów.
@@ -77,7 +77,7 @@ interface Ustawienia {
 }
 
 function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [] }: Ustawienia) {
-  const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })] });
+  const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })], biuro_klienci: [powiazanie(BIURO, T), powiazanie(BIURO, DRUGA)] });
   const pamiec = memoryClient(wszystko, { maxRows: 1000 });
   const wierszListy = (tenant_id: string, nazwa: string, o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => {
     const z = wszystko.biuro_miesiace!.find((w) => w.tenant_id === tenant_id) as unknown as BiuroStanMiesiacaRow | undefined;

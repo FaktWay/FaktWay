@@ -1,7 +1,7 @@
 /**
  * „Do zapłaty” z kwotami od biura w aplikacji (Z-036): decyzje ekranu z odpowiedzi
- * `GET /biuro/kwoty`. Podłączenie ekranów wchodzi
- * osobnym PR i ma własny test. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
+ * `GET /biuro/kwoty`. Podłączenie ekranów sprawdza
+ * `mobile-kwoty-biura-ekrany.test.ts`. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,8 +17,11 @@ import {
   nazwaZBiurem,
   poOdmowieZaplaty,
   poprzedniMiesiac,
+  przyciskZaplaty,
   sciezkaKwot,
   skladkaZWidoku,
+  wejscieVat,
+  wiadomoscPrzelewu,
   widokKwot,
   zeZmienionaZaplata,
   type KwotyMiesiaca,
@@ -124,6 +127,10 @@ describe('kwota zmieniona po zapłacie', () => {
     expect(s.zmiana?.poprzednia.replace(/\s/g, ' ')).toBe('Poprzednia: 1500,00 zł, zapłacona 12 grudnia 2026');
     expect(s.zmiana?.zdanie).toBe('Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.');
     expect(k.sumaGr).toBe(nowaGr + 49_835);
+    // Kto dostanie dane przelewu, nie zapłaci całej nowej kwoty drugi raz bez pytania.
+    const wiadomosc = wiadomoscPrzelewu(s);
+    for (const zdanie of [s.zmiana!.poprzednia, s.zmiana!.zdanie, s.przelew]) expect(wiadomosc).toContain(zdanie);
+    expect(wiadomoscPrzelewu(k.skladki[1]!)).not.toContain('Poprzednia');
     // Cała nowa kwota nie stoi pod „do zapłaty” ani „termin minął”, także po terminie.
     for (const dzis of [DZIS, '2026-12-28']) {
       const w = kwoty(wyslane([zus({ kwotaGr: nowaGr, poprzednia }), zdrowotna()]), dzis);
@@ -235,7 +242,35 @@ describe('VAT', () => {
   });
 });
 
+describe('wejście do VAT na liście', () => {
+  it('firma z biurem go nie ma; po odejściu biura miesiąc z jego składkami ma VAT jak firma bez biura, bez kwoty VAT od biura', () => {
+    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(wejscieVat(widok(d), true)).toBe(false);
+    const dawny = kwoty(DAWNE);
+    expect(dawny.podatki).toEqual([]);
+    expect([wejscieVat(dawny, true), wejscieVat(dawny, false)]).toEqual([true, false]);
+    expect(drogaVat(gotowe(DAWNE))).toEqual({ rodzaj: 'vat' });
+  });
+
+  it('błąd odczytu biura nie otwiera ani wejścia, ani własnego wyliczenia', () => {
+    const blad = widokKwot({ stan: 'blad', blad: 'Awaria.', swiezy: true }, null, undefined, DZIS);
+    expect(blad).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    expect(wejscieVat(blad, true)).toBe(false);
+  });
+});
+
 describe('arkusz przelewu i zapłata', () => {
+  it.each([
+    ['niezapłacona', {}, true, 'oznacz'],
+    ['zapłacona', { zaplaconoO: '2026-12-14T10:00:00Z' }, true, 'cofnij'],
+    ['0 zł', { kwotaGr: 0 }, true, null],
+    ['zapłacone 0 zł', { kwotaGr: 0, zaplaconoO: '2026-12-14T10:00:00Z' }, true, 'cofnij'],
+    ['niezapłacona, pracownik biura', {}, false, null],
+    ['zapłacona, pracownik biura', { zaplaconoO: '2026-12-14T10:00:00Z' }, false, null],
+  ])('przycisk: %s', (_, z, mozeOznaczycZaplate, przycisk) => {
+    const k = kwoty(wyslane([zus(z)], { mozeOznaczycZaplate }));
+    expect(przyciskZaplaty(k, k.skladki[0]!)).toBe(przycisk);
+  });
+
   it('bierze kwotę, termin i rachunek z tej samej odpowiedzi; pozycji spoza kwot biura nie ma', () => {
     expect(skladkaZWidoku(widok(wyslane()), 'zdrowotna')).toMatchObject({ id: 'zdr-1', kwotaGr: 49_835, termin: '2026-12-21', przelew: PRZELEW });
     for (const id of ['vat', 'pit', 'ryczalt', 'podatek_dochodowy', undefined]) expect(skladkaZWidoku(widok(wyslane()), id)).toBeNull();

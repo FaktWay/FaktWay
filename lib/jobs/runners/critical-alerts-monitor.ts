@@ -829,6 +829,11 @@ const I5R_ALARM_AFTER_MS = 72 * 60 * 60 * 1000;
  * `I5R-72h` od razu (fail-closed: nie wiemy, od kiedy klient czeka). Zegar liczy od ostatniego sprawdzenia:
  * „Tylko uzgodnij”, które pobierze plik, zapisuje nowe `checkedAt` i zaczyna 72 h od nowa (nowa ocena
  * = nowy przegląd).
+ *
+ * Z-011 (00286): `I3W` (przyjęta bez wpisu UPO, przed upływem 24 h) to ostrzeżenie: raport i panel, bez alarmu.
+ * `I3X` (UPO po limicie prób) alarmuje, chyba że ponowienie nic nie da: faktura nie ma sesji KSeF (UPO ręcznie,
+ * runbook `ksef-error-codes.md`, „UPO faktury zapisanej z KSeF”) albo jest z innego środowiska niż bieżące
+ * (automat i przycisk jej nie biorą). Taki wiersz zostaje w raporcie i w panelu.
  */
 function alertingInvariant(row: { invariant: string; detail?: unknown }, environment: string | null, now: number): string | null {
   const detail = typeof row.detail === 'object' && row.detail !== null ? (row.detail as Record<string, unknown>) : null;
@@ -836,7 +841,12 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
     case 'I5D':
       return environment !== null && detail?.env === environment ? null : I5D_ENV_INVARIANT;
     case 'I3K':
+    case 'I3W':
       return null;
+    case 'I3X': {
+      const otherEnvironment = environment !== null && typeof detail?.ksef_environment === 'string' && detail.ksef_environment !== environment;
+      return detail?.no_session === true || otherEnvironment ? null : row.invariant;
+    }
     case 'I5R': {
       const checkedAt = typeof detail?.checked_at === 'string' ? Date.parse(detail.checked_at) : Number.NaN;
       return Number.isNaN(checkedAt) || now - checkedAt >= I5R_ALARM_AFTER_MS ? I5R_ALARM_INVARIANT : null;
@@ -881,7 +891,7 @@ export async function checkKsefLifecycleViolations(): Promise<AlertCheckResult> 
   }
   await alertCritical(
     'Strażnik cyklu życia faktury: naruszenia',
-    'Faktury w stanie sprzecznym z cyklem życia. I1 (queued bez zlecenia) i klasę transient naprawia cron ponowień; pozostałe wymagają operatora: I2 sending ponad dzierżawę, I3 accepted bez UPO/XML, I4 failed bez kodu z katalogu, I5 wpis sent starszy niż 48 h, I9 failed z numerem KSeF. ' +
+    'Faktury w stanie sprzecznym z cyklem życia. I1 (queued bez zlecenia) i klasę transient naprawia cron ponowień; pozostałe wymagają operatora: I2 sending ponad dzierżawę, I3 accepted bez UPO/XML, I3X UPO po limicie prób („Pobierz UPO ponownie” na karcie faktury), I4 failed bez kodu z katalogu, I5 wpis sent starszy niż 48 h, I9 failed z numerem KSeF. ' +
       OPERATOR_DUPLICATE_MESSAGES.i5dEnv +
       (counts.has(I5R_ALARM_INVARIANT) ? ` ${OPERATOR_DUPLICATE_MESSAGES.i5r72h}` : ''),
     {
